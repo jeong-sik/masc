@@ -2,6 +2,7 @@
 // picture, and the facts read from the page and from its pixels.
 import { LOST, MARK, MEANT, OF, OURS } from '../expand.ts'
 import { lengthOf } from '../frames.ts'
+import { sidesIn } from './box-sides.ts'
 import type { Browser, Page } from './browser.ts'
 import { type Counts, countsOf } from './counts.ts'
 import type { Measured } from './checks.ts'
@@ -230,7 +231,8 @@ export async function draw(browser: Browser, html: string): Promise<Drawing> {
       return {
         frame, whole, facts, lines, nodes, worn, prints: prints(await pixels(whole, 1)), tally: own, palette, counts: countsOf(facts, patches(own), frame),
         room: room && { x: room.x / HALF, y: room.y / HALF, width: room.width / HALF, height: room.height / HALF },
-        measured: measure({ facts: { ...facts, controls }, lines, typed, meetings, figures, struck, nodes, frame, blank }), unread: unreadOf(facts, lines, worn),
+        measured: measure({ facts: { ...facts, controls }, lines, typed, meetings, figures, struck, showsSide: sidesIn(bare, HALF), nodes, frame, blank }),
+        unread: unreadOf(facts, lines, worn),
       }
     },
     picture: (region = whole, scale = 1) => shoot(region, scale, { format: 'webp', quality: QUALITY }),

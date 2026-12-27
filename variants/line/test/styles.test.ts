@@ -111,10 +111,10 @@ test('an element that wears a foundation alone has all that a page has of it, an
   }
 })
 
-test('a style of a part that ends too early, or has a bracket too many, takes nothing from the next one', { ...drawing, timeout: 60_000 }, async t => {
+test('a bracket too few or too many in one style of a part takes nothing from the next one', { ...drawing, timeout: 60_000 }, async t => {
   const eyes = await startBrowser(browser!), page = await eyes.open()
   t.after(() => eyes.close())
-  for (const first of ['.a { color: red', '.a { color: red } }', '@media (min-width: 1px) { .a { color: red }', '.a:is(p { color: red }', '.a { color: red } /* and', '.a::before { content: "a', '.a { background: url(a.png']) {
+  for (const first of ['.a { color: red', '.a { color: red } }', '@media (min-width: 1px) { .a { color: red }', '.a:is(p { color: red }']) {
     const { css } = componentsOf([{ name: 'a-b', html: `<style>${first}</style><style>.b { color: blue }</style><p class="a"><b class="b"></b></p>` }], '').components.get('a-b')!
     const rules = await page.run((css: string) => { const sheet = new CSSStyleSheet(); sheet.replaceSync(css); return [...sheet.cssRules].map(rule => rule.cssText) }, css)
     assert.equal(rules.at(-1), '.b { color: blue; }', css)

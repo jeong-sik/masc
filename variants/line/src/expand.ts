@@ -5,7 +5,7 @@
 import type { DefaultTreeAdapterTypes as Tree } from 'parse5'
 import { brief, type Built, hash, HOLE, holesIn, isRaw, ONE_HOLE, type Place, slotOf, writtenIn } from './built.ts'
 import { elementsIn } from './nodes.ts'
-import { attributeOf, closedBy, drawnOf, isBlank, isComment, isElement, isPlain, isText, nodesOf, partOf } from './tree.ts'
+import { attributeOf, closedBy, isBlank, isComment, isElement, isPlain, isText, nodesOf, partOf } from './tree.ts'
 
 export interface Part { readonly name: string; readonly html: string }
 
@@ -87,7 +87,7 @@ export const marksIn = (tree: Tree.Document | Tree.DocumentFragment): ReadonlyMa
 
 /** Builds what the body holds anew, with every part in its places. Gives the styles of the parts that are used, which belong into the head. */
 export function expand(body: Tree.Element, marks: ReadonlyMap<number, string>, texts: readonly Part[]): { readonly told: Expanded; readonly styles: readonly { readonly part: string; readonly style: Tree.Element }[] } {
-  const parts = new Map(texts.map(({ name, html }) => { const tree = partOf(html); return [name, { html, tree, drawn: drawnOf(tree), marks: marksIn(tree), holes: holesIn(tree), slots: new Set([...nodesOf(tree)].flatMap(n => slotOf(n) ?? [])) }] as const }))
+  const parts = new Map(texts.map(({ name, html }) => { const tree = partOf(html); return [name, { html, tree, marks: marksIn(tree), holes: holesIn(tree), slots: new Set([...nodesOf(tree)].flatMap(n => slotOf(n) ?? [])) }] as const }))
   const used = new Set<string>(), unknown = new Set<string>(), circular = new Set<string>(), inDrawing = new Set<string>(), unplaced: Unplaced[] = [], untaken: Untaken[] = []
   const places = new Map<string, Omit<Place, 'draws' | 'bare'>>(), draws = new Map<string, string[]>(), bare = new Map<string, string[]>()
   const nodes = atMost(MOST_NODES, 'elements and texts'), letters = atMost(MOST_LETTERS, 'letters')
@@ -177,7 +177,7 @@ export function expand(body: Tree.Element, marks: ReadonlyMap<number, string>, t
         })
       }
       const why = attrs.find(a => a.name === 'data-meant')
-      go(part.drawn.map(child => ({
+      go(part.tree.childNodes.map(child => ({
         node: child, scope: { marks: part.marks, within: [...scope.within, name], given: { mark: at, attrs, slots, of: outer && given ? `${given.of} ${name}` : name } },
         by: name, mark, from: at ? [...from, at] : from, meant: why ? [why.value, ...meant] : meant,
       })), into)

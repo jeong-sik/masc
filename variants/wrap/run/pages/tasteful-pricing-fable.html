@@ -1,0 +1,372 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pricing — Sheaf PDF to JSON API</title>
+<!--
+  Figures given in the brief: Hobby free / 500 pages a month, Team $49 / 20,000 pages,
+  Scale $0.0018 per page after 250,000. Per-page costs are derived from those.
+  PLACEHOLDERS to confirm before publishing: the product name "Sheaf", the rate-limit
+  numbers (requests per minute, concurrent jobs), the 429 header example, and the
+  wording that Scale's first 250,000 pages sit in a quoted base agreement.
+-->
+<style>
+  :root {
+    --paper: #eceef2;
+    --sheet: #ffffff;
+    --ink: #12151c;
+    --soft: #565d6d;
+    --line: #d3d7df;
+    --box: #2440e6;
+    --mark: #ffe35a;
+    --sans: "Helvetica Neue", Helvetica, "Segoe UI", Arial, sans-serif;
+    --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0;
+    background: var(--paper);
+    color: var(--ink);
+    font-family: var(--sans);
+    font-size: 16px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+  a { color: inherit; }
+  a:focus-visible, .btn:focus-visible { outline: 2px solid var(--box); outline-offset: 3px; }
+  .wrap { width: 100%; max-width: 1168px; margin: 0 auto; padding: 0 24px; }
+  .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+
+  /* ---------- nav ---------- */
+  .nav { display: flex; align-items: center; height: 72px; gap: 40px; }
+  .logo { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 19px; letter-spacing: -0.02em; text-decoration: none; }
+  .logo i { position: relative; width: 18px; height: 22px; border: 1.5px solid var(--ink); background: var(--sheet); display: block; }
+  .logo i::after { content: ""; position: absolute; left: 3px; top: 3px; width: 18px; height: 22px; border: 1.5px solid var(--box); }
+  .nav ul { display: flex; gap: 28px; list-style: none; margin: 0; padding: 0; font-size: 15px; }
+  .nav ul a { text-decoration: none; color: var(--soft); padding: 6px 0; }
+  .nav ul a:hover { color: var(--ink); }
+  .nav ul a[aria-current] { color: var(--ink); box-shadow: 0 2px 0 var(--ink); }
+  .nav .right { margin-left: auto; display: flex; align-items: center; gap: 22px; font-size: 15px; }
+  .nav .right > a:first-child { text-decoration: none; color: var(--soft); }
+  .nav .right > a:first-child:hover { color: var(--ink); }
+
+  .btn {
+    display: inline-block; text-decoration: none; text-align: center; white-space: nowrap;
+    font-weight: 600; font-size: 15px; line-height: 1;
+    padding: 13px 18px; border-radius: 4px;
+    border: 1.5px solid var(--ink); background: transparent; color: var(--ink);
+    transition: background .12s, color .12s, transform .12s;
+  }
+  .btn:hover { background: var(--ink); color: #fff; }
+  .btn:active { transform: translateY(1px); }
+  .btn.fill { background: var(--box); border-color: var(--box); color: #fff; }
+  .btn.fill:hover { background: #1730c2; border-color: #1730c2; }
+  .btn.sm { padding: 10px 14px; font-size: 14px; }
+
+  /* ---------- hero ---------- */
+  .hero { display: grid; grid-template-columns: 430px 1fr; gap: 56px; align-items: center; padding: 56px 0 72px; }
+  .hero h1 { font-size: 76px; line-height: 0.96; letter-spacing: -0.04em; margin: 0 0 26px; font-weight: 700; }
+  .hero h1 em { font-style: normal; background: linear-gradient(transparent 56%, var(--mark) 56% 92%, transparent 92%); padding: 0 4px; margin: 0 -4px; }
+  .hero p { font-size: 19px; line-height: 1.5; color: var(--soft); margin: 0 0 30px; max-width: 400px; }
+  .hero p b { color: var(--ink); font-weight: 600; }
+  .hero .acts { display: flex; gap: 12px; align-items: center; }
+
+  .demo { display: grid; grid-template-columns: 268px 34px 1fr; align-items: center; margin: 0; }
+  .pdf {
+    background: var(--sheet); height: 356px; padding: 26px 22px; position: relative;
+    box-shadow: 0 1px 0 #c5c9d2, 0 18px 34px -18px rgba(18,21,28,.35);
+    transform: rotate(-1.4deg);
+  }
+  .pdf::before { content: "rate-card.pdf · p.1"; position: absolute; left: 0; top: -22px; font: 11px var(--mono); color: var(--soft); }
+  .pdf h4 { margin: 0 0 4px; font-size: 13px; letter-spacing: .14em; font-weight: 700; }
+  .ln { height: 5px; background: #e3e6ec; margin: 7px 0; }
+  .ln.s { width: 62%; } .ln.m { width: 84%; }
+  .hit { position: relative; border: 1.5px solid var(--box); background: rgba(36,64,230,.05); padding: 9px 9px 8px; margin: 19px 0 0; display: flex; justify-content: space-between; align-items: baseline; font-size: 13px; }
+  .hit b { font-weight: 700; }
+  .hit span { font-family: var(--mono); font-size: 11.5px; }
+  .hit::before { content: attr(data-k); position: absolute; left: -1.5px; top: -13px; background: var(--box); color: #fff; font: 9.5px/13px var(--mono); padding: 0 5px; }
+  .arrow { height: 1.5px; background: var(--ink); position: relative; margin: 0 6px; }
+  .arrow::after { content: ""; position: absolute; right: 0; top: -4px; width: 8px; height: 8px; border-top: 1.5px solid var(--ink); border-right: 1.5px solid var(--ink); transform: rotate(45deg); }
+  pre { margin: 0; font-family: var(--mono); }
+  .json { background: var(--ink); color: #c9cfdc; font-size: 12.5px; line-height: 1.72; padding: 20px 20px 22px; border-radius: 4px; overflow-x: auto; }
+  .json .k { color: #fff; } .json .n { color: var(--mark); } .json .s { color: #9fb1ff; }
+  .json .c { color: #7b8394; }
+
+  /* ---------- rate card ---------- */
+  .card-head { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 16px; }
+  .card-head h2 { font-size: 15px; letter-spacing: .12em; text-transform: uppercase; margin: 0; font-weight: 700; }
+  .card-head span { font: 12.5px var(--mono); color: var(--soft); }
+  .scroll { overflow-x: auto; border: 1.5px solid var(--ink); background: var(--sheet); }
+  table.rates { width: 100%; min-width: 880px; border-collapse: separate; border-spacing: 0; table-layout: fixed; }
+  .rates col.lab { width: 218px; }
+  .rates th, .rates td {
+    text-align: left; vertical-align: top; padding: 22px 26px; font-weight: 400;
+    border-top: 1px solid var(--line);
+    --t: 0px; --b: 0px; --l: 0px; --r: 0px;
+    box-shadow: inset 0 var(--t) 0 var(--box), inset 0 calc(-1 * var(--b)) 0 var(--box), inset var(--l) 0 0 var(--box), inset calc(-1 * var(--r)) 0 0 var(--box);
+  }
+  .rates thead th { border-top: 0; padding-top: 28px; padding-bottom: 24px; }
+  .rates td + td, .rates thead th + th + th, .rates tfoot td + td { border-left: 1px solid var(--line); }
+  .rates thead th + th { border-left: 1px solid var(--line); }
+  .rates tbody td:first-of-type, .rates tfoot td:first-of-type { border-left: 1px solid var(--line); }
+  .plan { font-size: 26px; font-weight: 700; letter-spacing: -0.025em; display: block; line-height: 1.1; }
+  .who { display: block; margin-top: 6px; font-size: 14px; color: var(--soft); }
+  .rates tbody th { font-size: 14px; color: var(--ink); font-weight: 600; position: relative; }
+  .rates tbody th small { display: block; font: 11.5px var(--mono); color: var(--soft); font-weight: 400; margin-top: 3px; }
+  .big { font-family: var(--mono); font-size: 40px; line-height: 1; letter-spacing: -0.04em; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .unit { display: block; margin-top: 8px; font-size: 13.5px; color: var(--soft); }
+  .val { font-family: var(--mono); font-size: 21px; font-weight: 600; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+  .note { display: block; margin-top: 5px; font-size: 13px; color: var(--soft); }
+  .track { height: 6px; background: #e6e9ee; margin-top: 12px; }
+  .track i { display: block; height: 100%; background: var(--ink); }
+  tr.bx > :first-child { --l: 1.5px; } tr.bx > :last-child { --r: 1.5px; }
+  tr.bx.top > * { --t: 1.5px; } tr.bx.bot > * { --b: 1.5px; }
+  tr.bx > * { background: rgba(36,64,230,.035); }
+  .tag { position: absolute; left: 0; top: -9px; background: var(--box); color: #fff; font: 10.5px/17px var(--mono); padding: 0 7px; white-space: nowrap; }
+  .rates tfoot td { padding-top: 20px; padding-bottom: 24px; }
+  .rates tfoot .btn { width: 100%; }
+  .fine { margin: 14px 0 0; font-size: 13px; color: var(--soft); }
+
+  /* ---------- sections ---------- */
+  section.blk { padding: 96px 0 0; display: grid; grid-template-columns: 400px 1fr; gap: 72px; align-items: start; }
+  .blk h2 { font-size: 36px; line-height: 1.08; letter-spacing: -0.03em; margin: 0 0 18px; font-weight: 700; }
+  .blk p { color: var(--soft); margin: 0 0 14px; font-size: 16.5px; }
+  .blk p b { color: var(--ink); font-weight: 600; }
+  .eyebrow { font: 12px var(--mono); color: var(--box); display: block; margin-bottom: 14px; }
+
+  .bars { list-style: none; margin: 6px 0 0; padding: 0; }
+  .bars li { display: grid; grid-template-columns: 148px 1fr; align-items: center; gap: 18px; padding: 13px 0; border-top: 1px solid var(--line); }
+  .bars li:first-child { border-top: 1.5px solid var(--ink); }
+  .bars .q { font-size: 14.5px; }
+  .bars .q small { display: block; font-size: 12.5px; color: var(--soft); }
+  .bar { display: flex; align-items: center; gap: 12px; }
+  .bar i { display: block; height: 22px; background: var(--ink); flex: none; }
+  .bar span { font: 600 15px var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .bars li.scale { border-top: 1.5px solid var(--ink); }
+  .bars li.scale .bar i { background: var(--box); }
+  .bars li.scale .bar span { color: var(--box); }
+  .bars li.full .bar span { background: var(--mark); padding: 1px 5px; }
+  .cap { font-size: 13px; color: var(--soft); margin: 14px 0 0; }
+
+  .http { background: var(--sheet); border: 1.5px solid var(--ink); font-size: 13.5px; line-height: 1.8; padding: 22px 24px; overflow-x: auto; }
+  .http .st { font-weight: 700; }
+  .http .h { color: var(--soft); }
+  .http mark { background: var(--mark); color: var(--ink); padding: 1px 3px; }
+  .limits { display: grid; grid-template-columns: repeat(3, 1fr); margin: 0 0 20px; border-top: 1.5px solid var(--ink); }
+  .limits div { padding: 14px 0 0; }
+  .limits dt { font-size: 13px; color: var(--soft); }
+  .limits dd { margin: 2px 0 0; font: 600 28px var(--mono); letter-spacing: -0.03em; }
+  .limits dd small { font: 400 12.5px var(--sans); color: var(--soft); letter-spacing: 0; margin-left: 4px; }
+
+  /* ---------- closing ---------- */
+  .start { margin: 104px 0 0; background: var(--ink); color: #fff; padding: 52px 56px; display: grid; grid-template-columns: 1fr 520px; gap: 56px; align-items: center; }
+  .start h2 { font-size: 40px; line-height: 1.05; letter-spacing: -0.035em; margin: 0 0 12px; }
+  .start p { margin: 0 0 24px; color: #aab1c0; font-size: 16.5px; }
+  .start .btn { border-color: #fff; color: var(--ink); background: #fff; }
+  .start .btn:hover { background: var(--mark); border-color: var(--mark); color: var(--ink); }
+  .start .btn:focus-visible { outline-color: var(--mark); }
+  .curl { font-size: 13px; line-height: 1.8; color: #c9cfdc; border: 1px solid #3a404d; padding: 20px 22px; overflow-x: auto; }
+  .curl b { color: #fff; font-weight: 400; } .curl u { color: var(--mark); text-decoration: none; }
+
+  footer { display: flex; justify-content: space-between; align-items: center; gap: 24px; padding: 32px 0 44px; font-size: 13.5px; color: var(--soft); }
+  footer nav { display: flex; gap: 24px; }
+  footer a { text-decoration: none; }
+  footer a:hover { color: var(--ink); text-decoration: underline; }
+
+  @media (max-width: 960px) {
+    .nav ul { display: none; }
+    .hero, section.blk, .start { grid-template-columns: 1fr; gap: 36px; }
+    .hero h1 { font-size: 54px; }
+    .demo { grid-template-columns: 1fr; gap: 28px; }
+    .arrow { display: none; }
+    .start { padding: 36px 24px; }
+    .bars li { grid-template-columns: 104px 1fr; }
+    .bar.wide i { max-width: 55%; }
+    footer { flex-direction: column; align-items: flex-start; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header class="nav">
+    <a class="logo" href="#"><i aria-hidden="true"></i>Sheaf</a>
+    <ul>
+      <li><a href="#">Docs</a></li>
+      <li><a href="#" aria-current="page">Pricing</a></li>
+      <li><a href="#">Changelog</a></li>
+      <li><a href="#">Status</a></li>
+    </ul>
+    <div class="right">
+      <a href="#">Sign in</a>
+      <a class="btn sm" href="#">Get an API key</a>
+    </div>
+  </header>
+
+  <main>
+    <div class="hero">
+      <div>
+        <h1>Pay by the <em>page</em>.</h1>
+        <p>Send a PDF, get structured JSON back. <b>The unit on your bill is a page</b>, so the only two numbers worth comparing are what a page costs and how fast you can send them.</p>
+        <div class="acts">
+          <a class="btn fill" href="#">Start free with 500 pages</a>
+          <a class="btn" href="#rates">See the rate card</a>
+        </div>
+      </div>
+
+      <figure class="demo" role="img" aria-label="A one-page PDF rate card with its three plan rows detected, next to the JSON the API returns for it.">
+        <div class="pdf" aria-hidden="true">
+          <h4>RATE CARD</h4>
+          <div class="ln m"></div><div class="ln s"></div>
+          <div class="hit" data-k="plans[0]"><b>Hobby</b><span>free · 500 pp</span></div>
+          <div class="hit" data-k="plans[1]"><b>Team</b><span>$49 · 20,000 pp</span></div>
+          <div class="hit" data-k="plans[2]"><b>Scale</b><span>$0.0018 / pp</span></div>
+          <div class="ln" style="margin-top:22px"></div><div class="ln m"></div><div class="ln s"></div>
+        </div>
+        <div class="arrow" aria-hidden="true"></div>
+        <pre class="json" aria-hidden="true">{
+  <span class="k">"plans"</span>: [
+    { <span class="k">"name"</span>: <span class="s">"hobby"</span>,
+      <span class="k">"usd_per_month"</span>: <span class="n">0</span>,
+      <span class="k">"pages"</span>: <span class="n">500</span> },
+    { <span class="k">"name"</span>: <span class="s">"team"</span>,
+      <span class="k">"usd_per_month"</span>: <span class="n">49</span>,
+      <span class="k">"pages"</span>: <span class="n">20000</span> },
+    { <span class="k">"name"</span>: <span class="s">"scale"</span>,
+      <span class="k">"metered_after"</span>: <span class="n">250000</span>,
+      <span class="k">"usd_per_page"</span>: <span class="n">0.0018</span> }
+  ]
+}</pre>
+      </figure>
+    </div>
+
+    <div id="rates">
+      <div class="card-head">
+        <h2>Rate card</h2>
+        <span>USD · quotas reset monthly</span>
+      </div>
+      <div class="scroll">
+        <table class="rates">
+          <colgroup><col class="lab"><col><col><col></colgroup>
+          <thead>
+            <tr>
+              <th><span style="position:absolute;left:-9999px">Plan</span></th>
+              <th scope="col"><span class="plan">Hobby</span><span class="who">Side projects and trying the parser on your own files.</span></th>
+              <th scope="col"><span class="plan">Team</span><span class="who">A product in production with steady monthly volume.</span></th>
+              <th scope="col"><span class="plan">Scale</span><span class="who">Pipelines that run past a quarter-million pages.</span></th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th scope="row">Price<small>price</small></th>
+              <td><span class="big">$0</span><span class="unit">free, no card</span></td>
+              <td><span class="big">$49</span><span class="unit">per month</span></td>
+              <td><span class="big">$0.0018</span><span class="unit">per page after 250,000</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Pages each month<small>pages_per_month</small></th>
+              <td><span class="val">500</span></td>
+              <td><span class="val">20,000</span></td>
+              <td><span class="val">250,000</span><span class="note">then metered, with no ceiling</span></td>
+            </tr>
+            <tr class="bx top">
+              <th scope="row"><span class="tag">the rows you came for</span>Cost per page<small>usd_per_page</small></th>
+              <td><span class="val">$0</span><span class="note">up to the 500th page</span><div class="track"><i style="width:0"></i></div></td>
+              <td><span class="val">$0.00245</span><span class="note">$49 ÷ 20,000, at full quota</span><div class="track"><i style="width:100%"></i></div></td>
+              <td><span class="val">$0.0018</span><span class="note">every page past 250,000</span><div class="track"><i style="width:73.5%"></i></div></td>
+            </tr>
+            <tr class="bx">
+              <th scope="row">Requests per minute<small>rate_limit.rpm</small></th>
+              <td><span class="val">10</span></td>
+              <td><span class="val">120</span></td>
+              <td><span class="val">600</span></td>
+            </tr>
+            <tr class="bx bot">
+              <th scope="row">Concurrent jobs<small>rate_limit.concurrency</small></th>
+              <td><span class="val">1</span></td>
+              <td><span class="val">8</span></td>
+              <td><span class="val">40</span></td>
+            </tr>
+          </tbody>
+          <tfoot>
+            <tr>
+              <td></td>
+              <td><a class="btn fill" href="#">Get an API key</a></td>
+              <td><a class="btn" href="#">Start Team</a></td>
+              <td><a class="btn" href="#">Talk to us about Scale</a></td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+      <p class="fine">A page is one page of the source PDF: a 12-page file uses 12. On Scale, the first 250,000 pages sit in a base agreement quoted per account.</p>
+    </div>
+
+    <section class="blk">
+      <div>
+        <span class="eyebrow">usd_per_page, in practice</span>
+        <h2>A Team page costs $0.00245 only if you use all 20,000.</h2>
+        <p>Team is a flat $49, so the real per-page figure depends on how much of the quota you parse. At half the quota it doubles.</p>
+        <p>Scale's metered rate is <b>26.5% below Team's best case</b>, and it stays put however many pages you add.</p>
+      </div>
+      <div>
+        <ul class="bars">
+          <li><div class="q">2,000 pages<small>10% of Team</small></div><div class="bar wide"><i style="width:78%"></i><span>$0.0245</span></div></li>
+          <li><div class="q">5,000 pages<small>25% of Team</small></div><div class="bar"><i style="width:31.2%"></i><span>$0.0098</span></div></li>
+          <li><div class="q">10,000 pages<small>50% of Team</small></div><div class="bar"><i style="width:15.6%"></i><span>$0.0049</span></div></li>
+          <li class="full"><div class="q">20,000 pages<small>all of Team</small></div><div class="bar"><i style="width:7.8%"></i><span>$0.00245</span></div></li>
+          <li class="scale"><div class="q">Scale, metered<small>past 250,000</small></div><div class="bar"><i style="width:5.73%"></i><span>$0.0018</span></div></li>
+        </ul>
+        <p class="cap">Effective cost per page = $49 ÷ pages parsed that month. Bars share one scale.</p>
+      </div>
+    </section>
+
+    <section class="blk">
+      <div>
+        <span class="eyebrow">rate_limit</span>
+        <h2>Limits you can read from the response.</h2>
+        <p>Two limits apply to every plan: requests per minute and jobs running at once. Each response carries the current count, so a client can pace itself without guessing.</p>
+        <p>Go over and the API answers <b>429</b> with the seconds to wait. Nothing is dropped quietly.</p>
+      </div>
+      <div>
+        <dl class="limits">
+          <div><dt>Hobby</dt><dd>10<small>req / min</small></dd></div>
+          <div><dt>Team</dt><dd>120<small>req / min</small></dd></div>
+          <div><dt>Scale</dt><dd>600<small>req / min</small></dd></div>
+        </dl>
+        <pre class="http"><span class="st">HTTP/1.1 429 Too Many Requests</span>
+<span class="h">X-RateLimit-Limit:</span>     120
+<span class="h">X-RateLimit-Remaining:</span> 0
+<span class="h">Retry-After:</span>           <mark>7</mark>
+
+{ "error": "rate_limited", "plan": "team" }</pre>
+      </div>
+    </section>
+
+    <div class="start">
+      <div>
+        <h2>500 pages are on us, every month.</h2>
+        <p>Parse your own PDFs before you decide which column you belong in.</p>
+        <a class="btn" href="#">Get an API key</a>
+      </div>
+      <pre class="curl"><b>curl</b> https://api.sheaf.dev/v1/parse \
+  -H <u>"Authorization: Bearer $SHEAF_KEY"</u> \
+  -F <u>file=@invoice.pdf</u></pre>
+    </div>
+  </main>
+
+  <footer>
+    <span>© 2026 Sheaf</span>
+    <nav aria-label="Footer">
+      <a href="#">Docs</a>
+      <a href="#">API reference</a>
+      <a href="#">Status</a>
+      <a href="#">Terms</a>
+      <a href="#">Privacy</a>
+    </nav>
+  </footer>
+
+</div>
+</body>
+</html>

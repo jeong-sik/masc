@@ -18,13 +18,12 @@
 //
 // It ends with 1 when it could not do what was asked. A promise that a drawing
 // breaks is told, and is no failure.
-import { existsSync } from 'node:fs'
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
 import { basename, extname, join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { afar } from './src/board.ts'
 import { carry, NAME, type Release, VERSION } from './src/carry/carry.ts'
-import { placeOf, put } from './src/carry/folder.ts'
+import { inTheWay, placesOf, put } from './src/carry/folder.ts'
 import { type Browser, startBrowser } from './src/eyes/browser.ts'
 import { cross, write } from './src/cross.ts'
 import { describe } from './src/css.ts'
@@ -172,10 +171,10 @@ async function read(path: string, name: string): Promise<void> {
 }
 
 async function pack(release: Release): Promise<void> {
-  const { files, lost } = await carry(release, openFonts(values.fonts))
+  const { files, lost } = await carry(release, openFonts(values.fonts)), { folder, file } = placesOf(release)
   await put(values.out, release, files)
   process.stdout.write(linesOf(lost))
-  say(`${files.length} files in ${join(placeOf(values.out, release), release.name)}, and beside it all of them as one .tar`)
+  say(`${files.length} files in ${join(values.out, folder)}, and as one in ${file}`)
 }
 
 /** A draft after a change, and the keys of what was written in it. Without marks the page was typed anew. */
@@ -263,8 +262,8 @@ else switch (verb) {
   case 'carry': {
     const [, name = '', version = ''] = /^(.*)@(.*)$/.exec(more ?? '') ?? []
     if (!NAME.test(name) || !VERSION.test(version)) stop('say what the release is called and which version it is, such as slow-bread@1.0.0')
-    const there = placeOf(values.out, { name, version })
-    await (existsSync(there) ? stop(`${there} is there already, and a release is not written over another one. Give the next version, or name another folder with --out.`) : draw(file, { name, version }))
+    const there = inTheWay(values.out, { name, version })
+    await (there ? stop(`${there} is there already, and a release is not written over another one. Take it away, or name another folder with --out.`) : draw(file, { name, version }))
     break
   }
   case 'look': {

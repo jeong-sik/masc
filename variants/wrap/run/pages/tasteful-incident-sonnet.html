@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1440">
+<title>SEV1 결제 승인 실패 · 당직실</title>
+<style>
+:root{--bg:#13110f;--panel:#1b1815;--line:#342f29;--ink:#eee6d8;--sub:#ada291;--red:#ff6242;--amber:#f2ab35;--yel:#cfc07a;--ok:#86a57f}
+*{box-sizing:border-box;margin:0;padding:0}
+body{width:1440px;margin:0 auto;background:var(--bg);color:var(--ink);font:14px/1.55 "Pretendard","Apple SD Gothic Neo","Noto Sans KR",sans-serif;font-variant-numeric:tabular-nums;word-break:keep-all}
+.mono,time{font-family:"IBM Plex Mono","SF Mono",Menlo,Consolas,monospace}
+h2{font-size:13px;font-weight:700;display:flex;justify-content:space-between;align-items:baseline;border-bottom:2px solid var(--ink);padding-bottom:7px}
+h2 span{font-weight:400;color:var(--sub)}
+header{display:grid;grid-template-columns:200px 1fr auto;align-items:center;gap:32px;padding:18px 40px;border-bottom:1px solid var(--line)}
+.clock{font-size:42px;line-height:1;letter-spacing:-2px}
+.clock small{display:block;font-size:12px;letter-spacing:0;color:var(--sub);margin-top:6px}
+.say{font-size:19px}
+.say b{color:var(--red)}
+.me{text-align:right;color:var(--sub)}
+.me strong{display:block;color:var(--ink);font-size:16px}
+main{display:grid;grid-template-columns:968px 360px;gap:32px;padding:28px 40px}
+.sev{font:700 12px/1 "IBM Plex Mono",Menlo,monospace;padding:4px 7px;display:inline-block;border:1px solid currentColor}
+.s1{color:var(--red)}.s2{color:var(--amber)}.s3{color:var(--yel)}
+.hero{border:2px solid var(--red);background:#22130f}
+.bar{display:flex;justify-content:space-between;align-items:center;background:var(--red);color:#1a0804;padding:8px 24px;font-weight:700}
+.top{display:grid;grid-template-columns:1fr 230px;gap:24px;padding:22px 24px 18px}
+h1{font-size:38px;line-height:1.25;letter-spacing:-1.2px}
+.lead{color:#d8c9bb;margin-top:8px;font-size:15px}
+.elapsed{text-align:right;border-left:1px solid #5a2b20}
+.elapsed b{display:block;font-size:76px;line-height:1;letter-spacing:-4px;color:var(--red)}
+.elapsed b i{font-style:normal;font-size:22px;letter-spacing:0;margin-left:4px}
+.elapsed span{color:var(--sub)}
+.nums{display:grid;grid-template-columns:repeat(4,1fr);border-top:1px solid #5a2b20;border-bottom:1px solid #5a2b20}
+.nums div{padding:12px 24px;border-right:1px solid #5a2b20}
+.nums div:last-child{border:0}
+.nums b{display:block;font-size:26px;line-height:1.3}
+.nums small{color:var(--sub)}
+.work{display:grid;grid-template-columns:1fr 1fr}
+.work>div{padding:18px 24px}
+.work>div+div{border-left:1px solid #5a2b20}
+.work h3{font-size:13px;margin-bottom:10px}
+ol{list-style:none;counter-reset:n}
+ol li{counter-increment:n;display:grid;grid-template-columns:26px 1fr;padding:7px 0;border-top:1px solid #47251d}
+ol li:before{content:counter(n);font:700 18px/1.3 Menlo,monospace;color:var(--red)}
+ol small{display:block;color:var(--sub)}
+.log li{grid-template-columns:52px 1fr}
+.log li:before{content:none}
+.log time{color:var(--sub)}
+.actions{display:flex;gap:10px;padding:16px 24px;border-top:1px solid #5a2b20;align-items:center}
+button{font:700 15px/1 inherit;font-family:inherit;height:46px;padding:0 22px;border:1px solid var(--ink);background:none;color:var(--ink);cursor:pointer}
+button.go{background:var(--ink);color:var(--bg);min-width:260px}
+button:focus-visible{outline:3px solid var(--amber);outline-offset:2px}
+.actions p{margin-left:auto;text-align:right;color:var(--sub)}
+.actions p b{color:var(--red)}
+.others{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:16px}
+.card{background:var(--panel);border-top:4px solid currentColor;padding:14px 18px}
+.card>*{color:var(--ink)}
+.card .head{display:flex;justify-content:space-between}
+.card h3{font-size:19px;margin:8px 0 2px}
+.card p{color:var(--sub)}
+.card dl{display:grid;grid-template-columns:64px 1fr;margin-top:10px;border-top:1px solid var(--line);padding-top:8px}
+dt{color:var(--sub)}
+aside section+section{margin-top:26px}
+.duty{width:100%;border-collapse:collapse}
+.duty td{padding:7px 0;border-bottom:1px solid var(--line)}
+.duty td:first-child{color:var(--sub);width:96px}
+.duty td:last-child{text-align:right}
+.week{display:grid;grid-template-columns:repeat(7,1fr);margin-top:10px;text-align:center;font-size:12px;border:1px solid var(--line)}
+.week div{padding:5px 0;border-right:1px solid var(--line);color:var(--sub)}
+.week div:last-child{border:0}
+.week b{display:block;color:var(--ink);font-weight:500}
+.week .now{background:var(--ink);color:var(--bg)}
+.week .now b{color:var(--bg);font-weight:800}
+.note{font-size:12px;color:var(--sub);margin-top:6px}
+.svc{list-style:none}
+.svc li{display:grid;grid-template-columns:12px 1fr auto;gap:8px;align-items:center;padding:5px 6px;border-bottom:1px solid var(--line)}
+.svc i{width:9px;height:9px;border-radius:50%;background:var(--ok)}
+.svc span{color:var(--sub);font-size:12px}
+.svc .down{background:var(--red);color:#1a0804;font-weight:700}
+.svc .down i{background:#1a0804;border-radius:0}
+.svc .down span{color:#1a0804}
+.svc .slow i{background:var(--amber);border-radius:0;transform:rotate(45deg)}
+.svc .slow span{color:var(--amber)}
+.history{padding:8px 40px 40px}
+.axis,.day{display:grid;grid-template-columns:88px 1fr 48px;align-items:center}
+.axis{color:var(--sub);font-size:11px;margin-top:10px}
+.axis div{display:grid;grid-template-columns:repeat(8,1fr)}
+.day{height:24px;border-bottom:1px solid var(--line);font-size:12px}
+.day>span:last-child{text-align:right;color:var(--sub)}
+.track{position:relative;height:100%;background:repeating-linear-gradient(90deg,var(--line) 0 1px,transparent 1px 12.5%)}
+.track u{position:absolute;top:5px;height:14px;left:calc(var(--s)/1440*100%);width:calc(var(--d)/1440*100%);min-width:5px;background:currentColor;text-decoration:none}
+.track u.live{opacity:.55;top:2px;height:4px}
+.track em{position:absolute;top:0;bottom:0;left:13.33%;border-left:2px solid var(--ink)}
+table.hist{width:100%;border-collapse:collapse;margin-top:24px}
+.hist th{text-align:left;font-weight:400;color:var(--sub);font-size:12px;padding:0 8px 6px;border-bottom:1px solid var(--sub)}
+.hist td{padding:5px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
+.hist .r{text-align:right}
+.hist tr.same{background:#2b2213;box-shadow:inset 3px 0 var(--amber)}
+footer{padding:14px 40px;border-top:1px solid var(--line);color:var(--sub);font-size:12px}
+</style>
+</head>
+<body>
+
+<header>
+  <div class="clock mono">03:12<small>12월 26일 토요일 · KST</small></div>
+  <p class="say">진행 중 3건. <b>결제 승인이 25분째 실패하고 있습니다.</b> 이것부터 보세요. 나머지 둘은 지금 손대지 않아도 됩니다.</p>
+  <div class="me">지금 1차 당번<strong>김도현 (나)</strong>오늘 09:00까지</div>
+</header>
+
+<main>
+<div>
+  <article class="hero">
+    <div class="bar"><span>SEV1 · INC-2041 · payment-api</span><span>아직 아무도 확인(ACK)하지 않았습니다</span></div>
+    <div class="top">
+      <div>
+        <h1>카드 결제 10건 중<br>4건이 실패합니다</h1>
+        <p class="lead">PG A사 승인 요청이 8초 제한을 넘겨 끊깁니다. 주문 생성(order)도 함께 느려졌습니다.</p>
+      </div>
+      <div class="elapsed"><b class="mono">25<i>분</i></b><span>02:47 시작</span></div>
+    </div>
+    <div class="nums">
+      <div><small>승인 실패율</small><b class="s1">38.2%</b><small>평소 0.4%</small></div>
+      <div><small>실패한 결제</small><b>1,204건</b><small>02:47 이후</small></div>
+      <div><small>PG A 응답 p95</small><b>8.0초</b><small>평소 0.6초</small></div>
+      <div><small>PG B 상태</small><b style="color:var(--ok)">정상</b><small>응답 0.5초</small></div>
+    </div>
+    <div class="work">
+      <div>
+        <h3>지금 할 일 · 런북 RB-07</h3>
+        <ol>
+          <li><div>알림을 확인(ACK)한다<small>03:17이 지나면 2차 당번에게 넘어갑니다</small></div></li>
+          <li><div>결제 경로를 PG B로 전환한다<small>12/22 같은 증상은 이 조치로 11분 만에 복구</small></div></li>
+          <li><div>5분 뒤 실패율이 2% 아래인지 본다<small>아니면 결제 담당 정하늘을 호출</small></div></li>
+        </ol>
+      </div>
+      <div>
+        <h3>지금까지</h3>
+        <ol class="log">
+          <li><time>03:05</time><div>모니터: PG A 타임아웃이 원인으로 분류됨</div></li>
+          <li><time>03:02</time><div>실패율 30% 초과, SEV2에서 SEV1로 상향<small>당번 호출 발송</small></div></li>
+          <li><time>02:47</time><div>실패율 경보 시작<small>직전 배포 없음 (마지막 배포 12/24 16:20)</small></div></li>
+        </ol>
+      </div>
+    </div>
+    <div class="actions">
+      <button class="go">확인하고 내가 맡기</button>
+      <button>런북 RB-07 열기</button>
+      <button>정하늘 호출</button>
+      <p>자동 에스컬레이션까지<br><b>5분</b> · 이수민</p>
+    </div>
+  </article>
+
+  <div class="others">
+    <article class="card s2">
+      <div class="head"><span class="sev s2">SEV2</span><span class="mono">74분째</span></div>
+      <h3>푸시·문자 알림이 밀립니다</h3>
+      <p>notification · 대기 48,200건, 평균 12분 지연</p>
+      <dl><dt>담당</dt><dd>박서연 대응 중 (02:10부터)</dd><dt>상태</dt><dd>워커 8대에서 16대로 증설, 대기열 감소 중</dd><dt>내 할 일</dt><dd>없음. 03:30 갱신 예정</dd></dl>
+    </article>
+    <article class="card s3">
+      <div class="head"><span class="sev s3">SEV3</span><span class="mono">2시간 52분째</span></div>
+      <h3>검색에 새 상품이 늦게 뜹니다</h3>
+      <p>search · 색인 지연 41분, 검색 자체는 정상</p>
+      <dl><dt>담당</dt><dd>오지훈 관찰 중</dd><dt>상태</dt><dd>야간 재색인과 겹침, 04:30 종료 예상</dd><dt>내 할 일</dt><dd>없음. 06:00에 재확인</dd></dl>
+    </article>
+  </div>
+</div>
+
+<aside>
+  <section>
+    <h2>당번 <span>12/25 09:00 ~ 12/26 09:00</span></h2>
+    <table class="duty">
+      <tr><td>1차</td><td><b>김도현</b> (나)</td><td class="mono">내선 2104</td></tr>
+      <tr><td>2차</td><td><b>이수민</b></td><td class="mono">내선 2117</td></tr>
+      <tr><td>결제 담당</td><td><b>정하늘</b></td><td class="mono">내선 2231</td></tr>
+      <tr><td>인프라</td><td><b>최민재</b></td><td class="mono">내선 2302</td></tr>
+    </table>
+    <div class="week">
+      <div class="now">25 금<b>김도현</b></div><div>26 토<b>이수민</b></div><div>27 일<b>박서연</b></div><div>28 월<b>오지훈</b></div><div>29 화<b>최민재</b></div><div>30 수<b>정하늘</b></div><div>31 목<b>한유진</b></div>
+    </div>
+    <p class="note">1차 당번 주간표 · 매일 09:00 교대</p>
+  </section>
+  <section>
+    <h2>서비스 14 <span>장애 1 · 저하 3 · 정상 10</span></h2>
+    <ul class="svc">
+      <li class="down"><i></i>payment-api<span>장애 · 실패 38%</span></li>
+      <li class="slow"><i></i>order<span>저하 · p95 2.9초</span></li>
+      <li class="slow"><i></i>notification<span>저하 · 12분 지연</span></li>
+      <li class="slow"><i></i>search<span>저하 · 색인 41분</span></li>
+      <li><i></i>api-gateway<span>정상</span></li>
+      <li><i></i>auth<span>정상</span></li>
+      <li><i></i>user-profile<span>정상</span></li>
+      <li><i></i>payment-worker<span>정상</span></li>
+      <li><i></i>inventory<span>정상</span></li>
+      <li><i></i>image-resize<span>정상</span></li>
+      <li><i></i>settlement-batch<span>정상</span></li>
+      <li><i></i>admin-web<span>정상</span></li>
+      <li><i></i>mysql-primary<span>정상</span></li>
+      <li><i></i>redis-cluster<span>정상</span></li>
+    </ul>
+  </section>
+</aside>
+</main>
+
+<section class="history">
+  <h2>최근 7일, 종료된 장애 21건 <span><b class="s1">SEV1 2건</b> · <b class="s2">SEV2 9건</b> · <b class="s3">SEV3 10건</b></span></h2>
+  <div class="axis"><span></span><div class="mono"><span>00시</span><span>03시</span><span>06시</span><span>09시</span><span>12시</span><span>15시</span><span>18시</span><span>21시</span></div><span></span></div>
+  <div class="day"><span>12/26 토</span><div class="track"><u class="s3" style="--s:72;--d:14"></u><u class="s1 live" style="--s:167;--d:25"></u><em></em></div><span>1건</span></div>
+  <div class="day"><span>12/25 금</span><div class="track"><u class="s2" style="--s:570;--d:47"></u><u class="s3" style="--s:1085;--d:9"></u><u class="s2" style="--s:1360;--d:32"></u></div><span>3건</span></div>
+  <div class="day"><span>12/24 목</span><div class="track"><u class="s3" style="--s:663;--d:12"></u><u class="s1" style="--s:1152;--d:26"></u><u class="s2" style="--s:1430;--d:10"></u></div><span>3건</span></div>
+  <div class="day"><span>12/23 수</span><div class="track"><u class="s3" style="--s:250;--d:55"></u><u class="s3" style="--s:944;--d:7"></u><u class="s2" style="--s:1290;--d:41"></u></div><span>3건</span></div>
+  <div class="day"><span>12/22 화</span><div class="track"><u class="s2" style="--s:153;--d:38"></u><u class="s2" style="--s:845;--d:11"></u><u class="s2" style="--s:1218;--d:22"></u></div><span>3건</span></div>
+  <div class="day"><span>12/21 월</span><div class="track"><u class="s3" style="--s:15;--d:19"></u><u class="s1" style="--s:602;--d:64"></u><u class="s3" style="--s:1070;--d:16"></u></div><span>3건</span></div>
+  <div class="day"><span>12/20 일</span><div class="track"><u class="s3" style="--s:320;--d:24"></u><u class="s3" style="--s:820;--d:8"></u><u class="s2" style="--s:1267;--d:29"></u></div><span>3건</span></div>
+  <div class="day"><span>12/19 토</span><div class="track"><u class="s3" style="--s:738;--d:15"></u><u class="s2" style="--s:1255;--d:33"></u></div><span>2건</span></div>
+  <p class="note">막대 길이는 지속 시간입니다. 흰 세로선은 현재 시각(03:12), 그 앞의 가는 빨간 선은 진행 중인 INC-2041입니다.</p>
+
+  <table class="hist">
+    <thead><tr><th>시작</th><th>등급</th><th>서비스</th><th>무슨 일</th><th>어떻게 끝났나</th><th class="r">지속</th></tr></thead>
+    <tbody>
+      <tr><td class="mono">12/26 01:12</td><td class="s3">SEV3</td><td>image-resize</td><td>썸네일 생성 지연</td><td>워커 재시작</td><td class="r">14분</td></tr>
+      <tr><td class="mono">12/25 22:40</td><td class="s2">SEV2</td><td>order</td><td>주문 조회 응답 지연</td><td>느린 쿼리 차단</td><td class="r">32분</td></tr>
+      <tr><td class="mono">12/25 18:05</td><td class="s3">SEV3</td><td>admin-web</td><td>관리자 로그인 오류</td><td>인증서 갱신</td><td class="r">9분</td></tr>
+      <tr><td class="mono">12/25 09:30</td><td class="s2">SEV2</td><td>settlement-batch</td><td>일 정산 배치 실패</td><td>입력 데이터 수정 후 재실행</td><td class="r">47분</td></tr>
+      <tr><td class="mono">12/24 23:50</td><td class="s2">SEV2</td><td>auth</td><td>토큰 갱신 실패 증가</td><td>캐시 노드 교체</td><td class="r">10분</td></tr>
+      <tr><td class="mono">12/24 19:12</td><td class="s1">SEV1</td><td>api-gateway</td><td>전체 API 502</td><td>배포 롤백</td><td class="r">26분</td></tr>
+      <tr><td class="mono">12/24 11:03</td><td class="s3">SEV3</td><td>search</td><td>자동완성 빈 결과</td><td>색인 별칭 복구</td><td class="r">12분</td></tr>
+      <tr><td class="mono">12/23 21:30</td><td class="s2">SEV2</td><td>notification</td><td>문자 발송 실패</td><td>발송 업체 전환</td><td class="r">41분</td></tr>
+      <tr><td class="mono">12/23 15:44</td><td class="s3">SEV3</td><td>user-profile</td><td>프로필 이미지 누락</td><td>CDN 캐시 비움</td><td class="r">7분</td></tr>
+      <tr><td class="mono">12/23 04:10</td><td class="s3">SEV3</td><td>settlement-batch</td><td>정산 리포트 지연</td><td>자연 해소</td><td class="r">55분</td></tr>
+      <tr><td class="mono">12/22 20:18</td><td class="s2">SEV2</td><td>inventory</td><td>재고 차감 지연</td><td>컨슈머 증설</td><td class="r">22분</td></tr>
+      <tr class="same"><td class="mono">12/22 14:05</td><td class="s2">SEV2</td><td>payment-api</td><td><b>PG A 승인 타임아웃 (지금과 같은 증상)</b></td><td><b>PG B로 전환 (RB-07)</b></td><td class="r"><b>11분</b></td></tr>
+      <tr><td class="mono">12/22 02:33</td><td class="s2">SEV2</td><td>mysql-primary</td><td>복제 지연</td><td>대량 작업 중단</td><td class="r">38분</td></tr>
+      <tr><td class="mono">12/21 17:50</td><td class="s3">SEV3</td><td>image-resize</td><td>업로드 간헐 실패</td><td>디스크 정리</td><td class="r">16분</td></tr>
+      <tr><td class="mono">12/21 10:02</td><td class="s1">SEV1</td><td>order</td><td>주문 생성 불가</td><td>DB 커넥션 풀 확장</td><td class="r">64분</td></tr>
+      <tr><td class="mono">12/21 00:15</td><td class="s3">SEV3</td><td>notification</td><td>메일 발송 지연</td><td>대기열 재처리</td><td class="r">19분</td></tr>
+      <tr><td class="mono">12/20 21:07</td><td class="s2">SEV2</td><td>redis-cluster</td><td>메모리 한계 도달</td><td>만료 정책 수정</td><td class="r">29분</td></tr>
+      <tr><td class="mono">12/20 13:40</td><td class="s3">SEV3</td><td>admin-web</td><td>통계 화면 오류</td><td>수정 배포</td><td class="r">8분</td></tr>
+      <tr><td class="mono">12/20 05:20</td><td class="s3">SEV3</td><td>search</td><td>색인 지연</td><td>재색인 작업 조정</td><td class="r">24분</td></tr>
+      <tr><td class="mono">12/19 20:55</td><td class="s2">SEV2</td><td>auth</td><td>소셜 로그인 실패</td><td>외부 키 교체</td><td class="r">33분</td></tr>
+      <tr><td class="mono">12/19 12:18</td><td class="s3">SEV3</td><td>inventory</td><td>재고 수치 불일치</td><td>동기화 재실행</td><td class="r">15분</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<footer>화면의 장애, 수치, 이름, 연락처는 모두 시안용 예시 데이터입니다. 기준 시각 12/26 03:12.</footer>
+</body>
+</html>

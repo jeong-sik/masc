@@ -35,38 +35,30 @@ const HANGUL = /[\u3130-\u318f\uac00-\ud7a3]/
 const EMOJI = /^(?:\p{Emoji_Presentation}|\p{Emoji}\ufe0f|\p{Emoji_Modifier}|[\u200d\u20e3\ufe0f\s])+$/u
 
 type Boxed = Facts['boxes'][number]
-type Span = readonly [from: number, to: number]
+export type Span = readonly [from: number, to: number]
 const across = ({ x, w }: Area): Span => [x, x + w], down = ({ y, h }: Area): Span => [y, y + h]
 /** Whether two things that differ in one direction are at the same height in the other. */
 const beside = (a: Span, b: Span) => Math.min(a[1], b[1]) - Math.max(a[0], b[0]) > Math.min(a[1] - a[0], b[1] - b[0]) * 0.6
 /** The sides of a box, in the order in which it has their lines. */
-const TOP = 0, RIGHT = 1, BOTTOM = 2, LEFT = 3
-type Side = typeof TOP | typeof RIGHT | typeof BOTTOM | typeof LEFT
-
-/** Whether a side can be seen, by its line or by where the fill of the box ends. */
-function showsSide(b: Boxed, side: Side, boxes: readonly Boxed[]): boolean {
-  if (b.border[side] > 0) return true
-  if (b.fill === null || (b.on !== null && alike(b.fill, b.on))) return false
-  const level = side === LEFT || side === RIGHT, along = level ? across : down, other = level ? down : across, [start, end] = along(b), at = side === LEFT || side === TOP ? start : end
-  // Cells of one colour, next to each other, show no side between them.
-  return !boxes.some(o => o !== b && o.fill === b.fill && beside(other(o), other(b)) && along(o).some(place => Math.abs(place - at) < 1.5) && (along(o)[0] < at - 2 !== start < at - 2))
-}
+export const TOP = 0, RIGHT = 1, BOTTOM = 2, LEFT = 3
+export type Side = typeof TOP | typeof RIGHT | typeof BOTTOM | typeof LEFT
 
 /** The box whose left or right side the text touches, where that side can be seen. */
-const touched = (l: Line, boxes: readonly Boxed[]): Boxed | undefined => boxes.find(b => {
-  const [left, right] = across(b), touches = (x: number) => across(l.ink).some(end => Math.abs(end - x) <= TOUCHES_BOX)
-  return !b.inline && b.w >= l.h && beside(down(l), down(b)) && ((touches(left) && showsSide(b, LEFT, boxes)) || (touches(right) && showsSide(b, RIGHT, boxes)))
+const touched = (l: Line, { facts: { boxes }, showsSide }: Sight): Boxed | undefined => boxes.find(b => {
+  const [left, right] = across(b)
+  const touches = (x: number, side: Side) => across(l.ink).some(end => Math.abs(end - x) <= TOUCHES_BOX) && showsSide(b, side, down(l.ink))
+  return !b.inline && b.w >= l.h && beside(down(l), down(b)) && (touches(left, LEFT) || touches(right, RIGHT))
 })
 
 /** The box around a text with its upper or lower side on the letters, and how. One as wide as its words underlines them. */
-function stoodOn(l: Lettered, { facts: { boxes }, nodes }: Sight): { readonly box: Boxed; readonly how: string } | undefined {
+function stoodOn(l: Lettered, { facts: { boxes }, nodes, showsSide }: Sight): { readonly box: Boxed; readonly how: string } | undefined {
   const [left, right] = across(l.ink), [top, foot] = down(l.ink), over = boundOf('outside') * l.size
   for (const box of boxes) {
     const { border } = box, [start, end] = across(box), [upper, lower] = down(box)
     if (box.inline || left - start - border[LEFT] <= TOUCHES_BOX || end - border[RIGHT] - right <= TOUCHES_BOX) continue
     for (const [side, name, gap] of [[TOP, 'upper', top - upper - border[TOP]], [BOTTOM, 'lower', lower - border[BOTTOM] - foot]] as const) {
       // Words that go on past the box are told as that.
-      if (gap > STANDS_ON || gap + border[side] < -over || !showsSide(box, side, boxes) || !holdersOf(l.by, nodes).has(box.at)) continue
+      if (gap > STANDS_ON || gap + border[side] < -over || !showsSide(box, side, [left, right]) || !holdersOf(l.by, nodes).has(box.at)) continue
       return { box, how: `stands ${cutTo(Math.abs(gap), 1)}px ${gap < 0 ? 'over' : 'from'} the ${name} side` }
     }
   }
@@ -198,7 +190,7 @@ export function measureWords(sight: Sight, note: Notes): void {
     }
     if (words.length) note(check, [0, 1], '', undefined)
   }
-  close('touch', words, l => { const box = touched(l, facts.boxes); return box && { box, how: 'touches the side' } })
+  close('touch', clear, l => { const box = touched(l, sight); return box && { box, how: 'touches the side' } })
   close('touch.line', clear, l => stoodOn(l, sight))
 
   for (const here of Map.groupBy(blocks.filter(b => b.loose !== null), b => note.meantAt('loose', b.at)).values()) {

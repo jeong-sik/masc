@@ -5,7 +5,7 @@ import type { Sight } from './checks.ts'
 import type { Blot, Lettered } from './ink.ts'
 import type { Placed } from './nodes.ts'
 
-const ALMOST = 0.02     // In OKLab: nobody sees where one ends and the other begins.
+export const ALMOST = 0.02     // In OKLab: nobody sees where one ends and the other begins.
 export const alike = (one: string, other: string): boolean => distance(toRgb(fromHex(one)!), toRgb(fromHex(other)!)) < ALMOST
 
 type Around = Pick<Sight, 'facts' | 'nodes' | 'lines'>

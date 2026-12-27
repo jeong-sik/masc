@@ -4,6 +4,7 @@
 // data/eyes.json.
 import data from '../../data/eyes.json' with { type: 'json' }
 import type { Share } from '../share.ts'
+import type { ShowsSide } from './box-sides.ts'
 import type { Frame } from './look.ts'
 import type { Lettered, Read } from './ink.ts'
 import type { Facts, Meeting, Writing } from './page.ts'
@@ -48,6 +49,7 @@ export interface Sight {
   readonly figures: readonly Figured[]
   /** Lines that run through words and on past them. */
   readonly struck: readonly Struck[]
+  readonly showsSide: ShowsSide
   /** Where each element lies that has a mark, in the order in which they are written. */
   readonly nodes: readonly Placed[]
   /** The picture has one colour, and no words stand on it. */

@@ -3,12 +3,12 @@
 // one more of them, for React.
 import type { DefaultTreeAdapterTypes as Tree } from 'parse5'
 import { HOLE, holesIn, slotOf } from '../../built.ts'
-import { bodyOf, withPictures } from '../../compose.ts'
+import { bodyOf } from '../../compose.ts'
 import type { Part } from '../../expand.ts'
 import type { Loss } from '../../loss.ts'
 import { type Asked, still, type Stilled } from '../../still.ts'
 import { ended } from '../../syntax.ts'
-import { attributeOf, drawnOf, isComment, isElement, isPlain, isStyles, isText, nodesOf, pageOf, partOf, written } from '../../tree.ts'
+import { attributeOf, isComment, isElement, isPlain, isStyles, isText, nodesOf, pageOf, partOf, written } from '../../tree.ts'
 
 /** `{name}` or `{name=otherwise}`, which the attribute of that name fills. */
 export interface Hole { readonly name: string; readonly otherwise: string | undefined }
@@ -17,7 +17,7 @@ export interface Component {
   readonly name: string
   /** What its author says of it, in the comments beside its markup. */
   readonly about: readonly string[]
-  /** What it puts in its place, as its author wrote it, without these, its styles and what no component has. */
+  /** As its author wrote it, without these, its styles and what no component has. */
   readonly tree: Tree.DocumentFragment
   readonly css: string
   /** What the attributes of its element fill, each with the words it has when there is none, in the order they are written. */
@@ -99,7 +99,7 @@ export const PAGE = 'Page'
 
 /** The components of a design by their names, those of the parts first and the page last, where there is one. */
 export function componentsOf(parts: readonly Part[], sheet: string | undefined): { readonly components: Components; readonly lost: readonly Loss[] } {
-  const lost: Loss[] = [], trees = new Map(parts.map(({ name, html }) => { const tree = partOf(html); tree.childNodes = drawnOf(tree); return [name, tree] as const }))
+  const lost: Loss[] = [], trees = new Map(parts.map(({ name, html }) => [name, partOf(html)]))
   const isPart = (element: Tree.Element): boolean => isPlain(element) && trees.has(element.tagName)
   const partsIn = (tree: Tree.DocumentFragment) => new Set([...nodesOf(tree)].flatMap(n => (isElement(n) && isPart(n) ? [n.tagName] : [])))
   const uses = new Map([...trees].map(([name, tree]) => [name, partsIn(tree)]))
@@ -182,7 +182,7 @@ export function withNeeds(names: Iterable<string>, components: Components): read
 }
 
 /** Its element as a page writes it, with every attribute that it takes and the words of each that is not given. */
-export function elementOf({ name, holes }: Component, address: (picture: string) => string | undefined): string {
-  const given = [...holes].map(([hole, otherwise]) => ` ${hole}="${withPictures(otherwise ?? '…', address).replaceAll('&', '&amp;').replaceAll('"', '&quot;')}"`)
+export function elementOf({ name, holes }: Component): string {
+  const given = [...holes].map(([hole, otherwise]) => ` ${hole}="${(otherwise ?? '…').replaceAll('&', '&amp;').replaceAll('"', '&quot;')}"`)
   return `<${name}${given.join('')}>`
 }

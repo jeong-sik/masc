@@ -57,7 +57,7 @@ export async function coloursOf(bytes: Uint8Array, browser: Browser): Promise<re
     ...papers.map(p => `  ${p.hex}: ${percent(p.covers)} of the picture and ${percent(p.border)} of its edge. ${seenAt(p)}`),
     ...(inks.length ? ['For ink, what stands on these in small pieces, as letters do, and can be read there:'] : ['For ink, nothing stands on these in small pieces that can be read there.']),
     ...inks.map(i => `  ${i.hex} on ${i.on}: contrast ${cutTo(i.contrast, 2)}. ${seenAt(i)}`),
-    ...(accents.length ? ['For accent, the most vivid areas besides the first paper:'] : ['For accent, nothing: besides the first paper no area is more than a grey. A colour that only thin letters have, as a link in a text does, is not looked for.']),
+    ...(accents.length ? ['For accent, the most vivid besides the first paper:'] : ['For accent, nothing: besides the first paper no colour is more than a grey.']),
     ...accents.map(a => `  ${a.hex}: ${percent(a.covers)} of the picture. ${seenAt(a)}`),
   ]
 }

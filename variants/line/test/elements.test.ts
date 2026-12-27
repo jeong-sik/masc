@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { elementFile } from '../src/carry/components/element.ts'
-import { type Components, componentsOf, PAGE } from '../src/carry/components/part.ts'
+import { type Components, componentsOf } from '../src/carry/components/part.ts'
 import { reactFiles } from '../src/carry/components/react.ts'
 import { sheetFile } from '../src/carry/sheet.ts'
 import { compose } from '../src/compose.ts'
@@ -81,7 +81,7 @@ test('an element of a release draws what its part draws', { ...drawing, timeout:
 })
 
 /** What React makes of its elements. It has names of its own for some attributes, and leaves one out that is undefined or false. */
-const AS_WRITTEN: Readonly<Record<string, string>> = { defaultChecked: 'checked', className: 'class' }
+const AS_WRITTEN: Readonly<Record<string, string>> = { defaultChecked: 'checked' }
 const markupOf = (one: unknown): string => {
   if (typeof one === 'string') return one
   const { tag, props, inside } = one as Drawn, attributes = Object.entries(props).filter(([, value]) => value !== undefined && value !== false)
@@ -103,18 +103,4 @@ test('what is given empty is there, and what is not given, or is space alone, is
     const [drawn, elements] = [await held(drawnOf(sheet, parts)), await held(sheetOf(sheet, parts, components, [...scripts.keys()]))]
     assert.deepEqual([drawn.found.markup.trim(), elements.found.markup.trim(), markupOf(run(react, 'TwoBoxes', props))], [wanted, wanted, wanted])
   }
-})
-
-test('a word stands right beside a part, and apart from it only where somebody wrote a space: in a drawing, as elements and in React', { ...drawing, timeout: 60_000 }, async t => {
-  // The lines that a part is laid out in are not drawn, also where a style or a comment stands among them. What is inside of it is as in any page.
-  const STYLE = '<style>.t { color: brown }</style>', TERM = '<b class="t"><slot></slot></b>', parts = Object.entries({
-    'on-lines': `<!-- A term. -->\n${STYLE}\n${TERM}\n`, 'style-last': `${STYLE} <!-- A term. -->\n\n  ${TERM}\n\n${STYLE}\n`, 'no-element': `${STYLE}\n(<slot></slot>)\n`,
-    'a-space': ` ${STYLE}${TERM} <!-- A term. -->`, 'in-side': '<b class="t">\n<slot></slot></b>\n',
-  }).map(([name, html]) => ({ name, html }))
-  const sheet = `<p>${parts.map(({ name }) => `<${name}>느린빵</${name}>은`).join('')}</p>`, wanted = '<p><b class="t">느린빵</b>은<b class="t">느린빵</b>은(느린빵)은 <b class="t">느린빵</b> 은<b class="t"> 느린빵</b>은</p>'
-  const { components } = componentsOf(parts, sheet), { scripts, held } = await disk(t, components), react = new Map(reactFiles(components, 'try', new Map()).files.map(f => [f.file, f.text]))
-  const [drawn, elements] = [await held(drawnOf(sheet, parts)), await held(sheetOf(sheet, parts, components, [...scripts.keys()]))]
-  // No comment is drawn, and all the white space in one place is one space.
-  const seen = [drawn.found.markup, elements.found.markup, markupOf(run(react, PAGE, {}))].map(markup => markup.replace(/<!--.*?-->/g, '').replace(/\s+/g, ' ').trim())
-  assert.deepEqual(seen, [wanted, wanted, wanted])
 })

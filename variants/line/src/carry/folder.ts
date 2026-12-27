@@ -1,6 +1,7 @@
-// A release on a disk, for whoever runs the program by hand: the folder that
-// goes out, and all of it as one file. Every version has a place of its own, so
-// nothing of an older one stays among the files of the next.
+// A release on a disk, for whoever runs the program by hand: a folder, and the
+// same as one file. Both come to their places when they are whole. Neither is
+// written over another release, whose parts and pictures would stay among the new.
+import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import type { Release } from './carry.ts'
@@ -8,19 +9,19 @@ import { type Parcel, tar } from './tar.ts'
 
 type Called = Pick<Release, 'name' | 'version'>
 
-const called = ({ name, version }: Called) => `${name}-${version}`
-export const placeOf = (out: string, release: Called): string => join(out, called(release))
+export const placesOf = ({ name, version }: Called) => ({ folder: name, file: `${name}-${version}.tar` })
 
-/** Everything comes to its place in one move, so there is a whole release or none. One that is there already stays as it is. */
+/** What is there already in the place of this release. */
+export const inTheWay = (out: string, release: Called): string | undefined =>
+  Object.values(placesOf(release)).map(place => join(out, place)).find(place => existsSync(place))
+
+/** To be called when nothing is in the way. When it fails, it leaves nothing. */
 export async function put(out: string, release: Called, files: readonly Parcel[]): Promise<void> {
-  const made = await mkdtemp(join(out, '.release-')), whole = placeOf(made, release)
+  const { folder, file } = placesOf(release), packed = tar(files), made = await mkdtemp(join(out, '.release-'))
   try {
-    for (const { name, data } of [...files, { name: `${called(release)}.tar`, data: tar(files) }]) {
-      const file = join(whole, name)
-      await mkdir(dirname(file), { recursive: true })
-      await writeFile(file, data)
-    }
-    // Nothing moves a folder onto one that has files in it.
-    await rename(whole, placeOf(out, release))
+    for (const { name, data } of files) { await mkdir(dirname(join(made, name)), { recursive: true }); await writeFile(join(made, name), data) }
+    await writeFile(join(made, file), packed)
+    // Nothing moves a folder onto one that has files in it, so the folder goes first.
+    for (const place of [folder, file]) await rename(join(made, place), join(out, place))
   } finally { await rm(made, { recursive: true, force: true }) }
 }

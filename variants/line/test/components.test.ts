@@ -82,7 +82,7 @@ test('a row of a table is a component and no element, and so is what is built fr
 
 test('a row of a table is all that its component makes, whatever stands before it', () => {
   // React calls a space beside the rows of a table a mistake.
-  const { react } = made({ 'day-row': '<!-- A day. --> <style>.a { color: red }</style> <tr class="a"><td>{day}</td></tr> ', 'day-link': '<!-- A day. --> <style>.b { color: red }</style> <a class="b">{day}</a> ' })
+  const { react } = made({ 'day-row': '<!-- A day. -->\n<style>.a { color: red }</style>\n<tr class="a"><td>{day}</td></tr>\n', 'day-link': '<!-- A day. -->\n<style>.b { color: red }</style>\n<a class="b">{day}</a>\n' })
   assert.equal(run(react, 'DayRow', {}).tag, 'tr')
   // Beside a word it is drawn, and once.
   assert.equal(wordsIn({ inside: run(react, 'DayLink', { day: 'Thu' }) }), ' Thu ')

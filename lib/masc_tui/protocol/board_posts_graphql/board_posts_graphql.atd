@@ -140,7 +140,7 @@ type board_post_media = [
 type board_post <graphql fragment="BoardPost"> = {
   post_id <json name="postId"> : string;
   author : string;
-  author_karma <json name="authorKarma"> : int;
+  author_karma <json name="authorKarma"> : int nullable;
   title : string;
   body : string;
   post_kind <json name="postKind"> : board_post_kind;
@@ -205,6 +205,7 @@ type board_comment = {
   comment_id <json name="commentId"> : string;
   parent : board_comment_reference nullable;
   author : string;
+  author_karma <json name="authorKarma"> : int nullable;
   content : string;
   audience : board_audience nullable;
   created_at <json name="createdAt"> : float;

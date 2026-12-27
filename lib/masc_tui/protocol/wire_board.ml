@@ -148,6 +148,7 @@ type board_comment = {
   id : string;
   parent_id : string option;
   author : string;
+  author_karma : int Observed.t;
   body : string;
   audience_label : string option;
   created_at_unix : float;
@@ -357,6 +358,12 @@ let post_extras ~closed_successor (row : G.board_post) =
         reactions;
       }
 
+let author_karma ~observed_at = function
+  | Some credits -> Observed.known ~observed_at credits
+  | None ->
+      Observed.failed ~reason:"the Board could not read all posts, comments or votes"
+        ~retryable:true ~at:observed_at
+
 let decode_post ~observed_at ~line ?closed_successor (row : G.board_post) =
   let* id = board_nonblank_str ~field:"postId" row.post_id in
   let* author = board_nonblank_str ~field:"author" row.author in
@@ -396,7 +403,7 @@ let decode_post ~observed_at ~line ?closed_successor (row : G.board_post) =
       updated_at_unix = Some updated_at_unix;
       score = row.votes;
       comment_count;
-      author_karma = Observed.known ~observed_at row.author_karma;
+      author_karma = author_karma ~observed_at row.author_karma;
       line;
       extras = post_extras ~closed_successor row;
       pinned = row.pinned;
@@ -404,7 +411,7 @@ let decode_post ~observed_at ~line ?closed_successor (row : G.board_post) =
       typed_media = List.filter_map typed_media row.media;
     }
 
-let decode_comment (row : G.board_comment) =
+let decode_comment ~observed_at (row : G.board_comment) =
   let* id = board_nonblank_str ~field:"commentId" row.comment_id in
   let* author = board_nonblank_str ~field:"author" row.author in
   let* created_at_unix =
@@ -421,6 +428,7 @@ let decode_comment (row : G.board_comment) =
           (fun (parent : G.board_comment_reference) -> parent.comment_id)
           row.parent;
       author;
+      author_karma = author_karma ~observed_at row.author_karma;
       body = row.content;
       audience_label = audience_label row.audience;
       created_at_unix;
@@ -502,7 +510,7 @@ let decode_board_thread ~observed_at json =
       let* post = decode_post ~observed_at ~line ?closed_successor post in
       let* comments =
         decode_list "comments"
-          (fun (edge : G.board_comment_edge) -> decode_comment edge.node)
+          (fun (edge : G.board_comment_edge) -> decode_comment ~observed_at edge.node)
           comments.edges
       in
       Ok (post, comments)

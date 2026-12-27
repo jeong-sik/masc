@@ -65,12 +65,12 @@ let post_visibility_label ~lang = function
   | Some Wire_board.Vis_direct ->
       Say.resolve lang (Say.make ~ko:"직접" ~en:"Direct")
 
-let format_karma_badge ~lang (p : Wire_board.board_post) =
+let entry_scores ~lang score author_karma =
   let score_part =
-    Printf.sprintf "%s+%d" (Glyph.to_utf8 Glyph.Delta_up) p.score
+    Printf.sprintf "%s%+d" (Glyph.to_utf8 Glyph.Delta_up) score
   in
   let karma_part =
-    match p.author_karma with
+    match author_karma with
     | Observed.Value { data; freshness = _; observed_at = _; reading = _ } as obs ->
         let prefix =
           if Observed.is_stale obs then Glyph.to_utf8 Glyph.Transport_stale ^ " " else ""
@@ -150,7 +150,7 @@ let draw_board_preview ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
         in
         let karma_b =
           H.make_badge ~glyph:Glyph.Delta_up ~tone:Theme.Status_ok
-            (format_karma_badge ~lang p)
+            (entry_scores ~lang p.score p.author_karma)
         in
         let hotkey =
           match selected with
@@ -186,8 +186,7 @@ let draw_board_preview ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
                   c.author aud_s
               in
               let meta =
-                Printf.sprintf "%s%d · %s" (Glyph.to_utf8 Glyph.Delta_up) c.score
-                  age
+                Printf.sprintf "%s · %s" (entry_scores ~lang c.score c.author_karma) age
               in
               let header = Rect.make ~x:inner.x ~y:inner.y ~w:inner.w ~h:1 in
               Card.draw_section_band ~pad_x:(H.pad_x ~bp inner) grid
@@ -258,7 +257,7 @@ let draw_board_preview ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
     | Some p ->
         let karma_b =
           H.make_badge ~glyph:Glyph.Delta_up ~tone:Theme.Status_ok
-            (format_karma_badge ~lang p)
+            (entry_scores ~lang p.score p.author_karma)
         in
         (preview_title, Some (chain_subtitle p), Some karma_b)
   in
@@ -477,8 +476,8 @@ let draw_board_preview ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
                               | None -> ""
                             in
                             let hdr =
-                              Printf.sprintf "%s@%s%s · %s%d" indent c.author
-                                aud_s (Glyph.to_utf8 Glyph.Delta_up) c.score
+                              Printf.sprintf "%s@%s%s · %s" indent c.author
+                                aud_s (entry_scores ~lang c.score c.author_karma)
                             in
                             let body_indent = tc.depth * 2 in
                             let wrap_w = Int.max 8 (content.w - 2 - body_indent) in

@@ -96,11 +96,10 @@
 #   --from          build and install the commit REF names from the deploy
 #                   worktree <main checkout>/.worktrees/deploy instead of this
 #                   checkout, e.g. `git fetch origin main &&
-#                   scripts/install-local-build.sh --from origin/main`. The
-#                   worktree is detached and only --from moves it, so the
-#                   server, Dashboard and guest exec shim use one source
-#                   while other sessions pull or edit this checkout. The
-#                   selected revision supplies its own installer. Not with
+#                   scripts/install-local-build.sh --from origin/main`.
+#                   A clean main checkout defaults to --from HEAD. Other
+#                   branches and local edits build in place. The selected
+#                   revision supplies its own installer. Not with
 #                   --skip-build or --build-dir, which install another build
 #   --skip-build    install what --build-dir already holds
 #   --build-dir     directory holding main_eio.exe, masc_tui.exe,
@@ -199,6 +198,25 @@ if [ "$machine_workers" = true ] && [ "$browser_addon" = false ]; then
   exit 2
 fi
 
+# Include new source files even when status.showUntrackedFiles hides them.
+checkout_changes() {
+  git --no-optional-locks -C "$1" status --porcelain --untracked-files=normal
+}
+
+# A pull in the shared checkout can change an .ml after Dune has already
+# read its .mli. Use the detached deploy worktree for a clean main build.
+# Keep local edits (including new files) and prebuilt inputs in place.
+if [ -z "$from_ref" ] && [ "$skip_build" = false ] && [ "$build_dir_given" = false ] &&
+   [ "$print_build_targets" = false ] && [ -d "$repo/.git" ]; then
+  branch=$(git -C "$repo" branch --show-current)
+  if [ "$branch" = main ]; then
+    changes=$(checkout_changes "$repo")
+    if [ -z "$changes" ]; then
+      from_ref=HEAD
+    fi
+  fi
+fi
+
 # A machine worker an earlier install put beside masc is built and replaced
 # from this build too. Left as it was, it would write screens in the format of
 # its own build, which the new server can refuse to read. --print-build-targets
@@ -236,6 +254,8 @@ if [ "$print_build_targets" = true ]; then
   exit 0
 fi
 
+# Resolve the ref before waiting for the lock. Another session can move
+# the branch while the previous install finishes.
 # --from installs from the deploy worktree, so it takes that checkout's lock:
 # the same one the deploy worktree's own copy of this script and its
 # dune-local.sh take, inherited below through MASC_DUNE_LOCK_HELD. The
@@ -246,6 +266,10 @@ deploy=""
 if [ -n "$from_ref" ]; then
   if [ "$skip_build" = true ] || [ "$build_dir_given" = true ]; then
     echo "install-local-build: --from builds the commit it names; --skip-build and --build-dir install another build; nothing installed" >&2
+    exit 2
+  fi
+  if ! commit=$(git -C "$repo" rev-parse --verify --quiet "$from_ref^{commit}"); then
+    echo "install-local-build: --from $from_ref names no commit in $repo; nothing installed" >&2
     exit 2
   fi
   if ! main_checkout=$(git -C "$repo" worktree list --porcelain | sed -n '1s/^worktree //p') ||
@@ -279,10 +303,6 @@ fi
 # installs from there and never sees --from. A deploy worktree with changes is
 # not a copy of any commit, so it is refused rather than overwritten.
 if [ -n "$from_ref" ]; then
-  if ! commit=$(git -C "$repo" rev-parse --verify --quiet "$from_ref^{commit}"); then
-    echo "install-local-build: --from $from_ref names no commit in $repo; nothing installed" >&2
-    exit 2
-  fi
   common_dir=$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir)
   if [ -e "$deploy" ] || [ -L "$deploy" ]; then
     if [ "$(git -C "$deploy" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)" != "$common_dir" ] ||
@@ -290,7 +310,8 @@ if [ -n "$from_ref" ]; then
       echo "install-local-build: $deploy is not a worktree of $main_checkout; nothing installed" >&2
       exit 2
     fi
-    if [ -n "$(git -C "$deploy" status --porcelain)" ]; then
+    changes=$(checkout_changes "$deploy")
+    if [ -n "$changes" ]; then
       echo "install-local-build: $deploy has changes, so it is no copy of a commit; nothing installed. git -C $deploy status shows them" >&2
       exit 2
     fi

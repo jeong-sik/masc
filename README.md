@@ -311,9 +311,10 @@ scripts/install-local-build.sh --base-path "$HOME/MASC"
 "$HOME/.local/bin/masc" setup --base-path "$HOME/MASC"
 ```
 
-To build and install a specific commit without interfering with active edits in
-your working tree, use `--from` (which uses the detached worktree
-`.worktrees/deploy`):
+On a clean `main` in the primary checkout, the installer builds the starting
+commit in `.worktrees/deploy`. Pulling new commits during the build leaves its
+inputs unchanged. Other branches and checkouts with local edits build in
+place. To select a specific commit, use `--from`:
 
 ```bash
 git fetch origin main && scripts/install-local-build.sh --from origin/main

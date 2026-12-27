@@ -24,6 +24,7 @@ function edit(profile, notes, overrides = {}) {
   }
   const actions = {
     move: vi.fn(), select: vi.fn(), selectRange: vi.fn(), seek: vi.fn(), place: vi.fn(),
+    pickAt: vi.fn(), clearSelection: vi.fn(),
     insert: vi.fn(), preview: vi.fn(), message: vi.fn(), command: vi.fn(),
   }
   const host = document.createElement('div')
@@ -96,7 +97,10 @@ it('a slash addresses its chord, horizontal drag moves all attacks and vertical 
   const x = xAt(row.bars[0], 0), y = row.bottomLine
   pointer(hit, 'pointerdown', x, y)
   pointer(host, 'pointerup', x, y)
-  expect(actions.select).toHaveBeenCalledWith(['a', 'b'])
+  expect(actions.pickAt).toHaveBeenCalledWith({ ids: ['a', 'b'], startTick: 0, tick: 0 })
+  expect(actions.select).not.toHaveBeenCalled()
+  expect(actions.selectRange).not.toHaveBeenCalled()
+  expect(actions.seek).not.toHaveBeenCalled()
   pointer(hit, 'pointerdown', x, y)
   const next = xAt(row.bars[0], 240)
   pointer(host, 'pointermove', next, y - 25)

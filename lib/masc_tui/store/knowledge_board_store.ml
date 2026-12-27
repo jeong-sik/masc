@@ -183,6 +183,29 @@ let post_extras (post : Wire_board.board_post) t =
       then post.extras
       else detail.extras
 
+type author_read =
+  | Author_post of Wire_board.board_post * Wire_board.author_version
+  | Reader_post
+  | Needs_thread
+
+(* Only the thread query returns the caller's author revision. Never combine
+   a title from the list with a revision from a different read. *)
+let author_read (t : Knowledge_state.t) =
+  match board_detail_post t, t.active_thread with
+  | Some selected, Observed.Value { data = (post, _); reading = Observed.Idle; _ }
+    when String.equal selected.id post.id && not (Observed.is_stale t.active_thread) ->
+      (match Option.bind post.extras (fun extras -> extras.author_version) with
+       | None -> Reader_post
+       | Some version ->
+           match post_extras selected t with
+           | Some { author_version = Some current; _ }
+             when String.equal current.node_id version.node_id
+                  && String.equal current.revision version.revision ->
+               Author_post (post, version)
+           | Some _ | None -> Needs_thread)
+  | (None | Some _), (Observed.Value _ | Observed.Loading _ | Observed.Unreported
+                     | Observed.Absent | Observed.Failed _) -> Needs_thread
+
 let comment_refusal ~post_id (t : Knowledge_state.t) =
   (* A form belongs to a post even when the selection or filter changes. *)
   let listed =

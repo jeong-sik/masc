@@ -127,6 +127,13 @@ val post_extras :
     For a tie, keep the thread's successor title unless the two answers
     disagree about closure. Then use the more recently observed answer. *)
 
+type author_read =
+  | Author_post of Wire_board.board_post * Wire_board.author_version
+  | Reader_post
+  | Needs_thread
+
+val author_read : Knowledge_state.t -> author_read
+
 val comment_refusal : post_id:string -> Knowledge_state.t -> Say.t option
 (** A known closure stops a comment. The server still decides whether to
     accept any request, including one sent before a notice arrived. *)

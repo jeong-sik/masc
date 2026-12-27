@@ -43,7 +43,7 @@ permissions:
 jobs:
   dashboard-looks:
     if: inputs.target == 'dashboard-looks'
-    name: Exercise dashboard themes in Chromium
+    name: Recover listener receipts across tabs and reloads with a loopback station
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -53,13 +53,14 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
-      - name: Build the dashboard and install Chromium
+      - name: Install the locked browser and receiver test dependencies
         working-directory: dashboard
         run: |
           corepack enable && corepack prepare pnpm@12.26.0 --activate
-          pnpm install --frozen-lockfile
-          pnpm build
+          pnpm install --frozen-lockfile --ignore-scripts
           pnpm exec playwright install --with-deps chromium
+          python3 -m venv "$RUNNER_TEMP/receiver"
+          "$RUNNER_TEMP/receiver/bin/python" -m pip install --quiet --no-deps --only-binary=:all: --require-hashes -r ../addons/tests/radio_ci_requirements.txt
       - name: Provide Korean fonts for the screenshots
         working-directory: ${{ runner.temp }}
         run: |
@@ -68,9 +69,23 @@ jobs:
           mkdir -p "$HOME/.local/share/fonts"
           cp noto/usr/share/fonts/opentype/noto/NotoSansCJK-{Regular,Bold}.ttc "$HOME/.local/share/fonts/"
           fc-cache "$HOME/.local/share/fonts"
-      - name: Switch themes on desktop and phone with local fixtures
-        working-directory: dashboard
-        run: pnpm exec tsx e2e/theme-gallery.mjs --built
+      - name: Exercise the request form and the SQLite receiver sequentially
+        run: |
+          result=0
+          python="$RUNNER_TEMP/receiver/bin/python"
+          node --test --test-concurrency=1 addons/tests/radio_player/live_room.test.cjs || result=1
+          PYTHONPATH=addons/tests "$python" -m unittest -v \
+            test_radio_reading_slot.ReadingRequestFormTest \
+            test_radio_web.InstallerAndCliTests.test_site_assets_and_js_player_behavior \
+            test_radio_web.InstallerAndCliTests.test_voice_onset_catchup_track_ended_and_off_schedule_ui \
+            test_radio_web.MultiChannelWebReceiverTests.test_multichannel_station_on_air_and_voice_range \
+            test_radio_web.RadioScriptHistoryUiTests.test_scripts_follow_filter_channel_and_cursor \
+            test_radio_realtime_ops.RadioRealtimeHttpTests.test_app_js_eventsource_instant_push_and_channel_switch \
+            test_radio_broadcast_station.BroadcastStationCoreTests.test_executable_node_player_plays_all_six_sources \
+            test_radio_broadcast_station.BroadcastStationCoreTests.test_js_player_vault_video_audio_overlap_and_app_stage_progress_regressions \
+            test_radio_broadcast_station.BroadcastStationCoreTests.test_cr_403cc4_p2_and_p3_fixes_direct_audio_ffprobe_gen_stop_soloist_shutdown || result=1
+          "$python" addons/tests/radio_retry_browser.py --screens artifacts/dashboard/looks || result=1
+          exit "$result"
       - name: Upload the views reached before success or failure
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

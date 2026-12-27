@@ -260,7 +260,8 @@ describe('Goals tab: the latest measurement and its evidence', () => {
     const write = vi.fn(() => ({ goals: [initial], result, isError: false }))
     const { view, save } = await start(write)
     fireEvent.change(view.getByLabelText('근거 유형'), { target: { value: 'task' } })
-    const field = view.getByLabelText<HTMLTextAreaElement>('근거로 쓸 할 일 ID')
+    const field = view.getByLabelText('근거로 쓸 할 일 ID')
+    if (!(field instanceof HTMLTextAreaElement)) throw new Error('Expected a task evidence textarea')
     fireEvent.change(field, { target: { value: 'task:first' } })
     fireEvent.click(view.getByRole('checkbox', { name: 'task:까지 ID에 포함' }))
     if (from === null) {

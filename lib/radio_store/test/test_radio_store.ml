@@ -130,10 +130,8 @@ let test_added_on_the_air ~state ~file:_ =
     Alcotest.(check int) "two programmes" 2 (write (fun writing -> Channels.clear_timetable writing "main"));
     Alcotest.check on_air "as in the file again" [ "main", Some "sangsu" ] (hosts db 6))
 
-let test_late_handover ~state ~file:_ =
+let publish_handover db ~outputs ~returns ~at =
   let module Presenters = Radio_store.Presenters in
-  let module Signal = Radio_store.Signal in
-  let module Signals = Radio_store.Signals in
   let station = ok (Config.of_toml {|
 station = { timezone = "UTC", handover_seconds = 60 }
 [[channels]]
@@ -147,14 +145,62 @@ shows = [
   let channel = match station.channels with
     | [ one ] -> one
     | [] | _ :: _ :: _ -> Alcotest.fail "expected one channel" in
+  ok (Database.transaction db (fun writing ->
+    let open Result.Syntax in
+    let* place, _ = Presenters.enter writing station channel ~now:at in
+    let* programme = Presenters.key place in
+    let context : Radio_store.Clock.context = { station; place; programme; playing = None; at } in
+    Radio_store.Cues.publish writing context ~current:true ~outputs ~returns))
+
+let test_preemption phase ~state ~file:_ =
+  let module Signal = Radio_store.Signal in
+  let module Signals = Radio_store.Signals in
+  let mic = ok (Radio_station.Text.port "mic" "sangsu") in
+  let back = ok (Radio_station.Text.port "return" "sangsu") in
+  let returns line = if String.equal line mic then Some back else None in
+  let publish db at = publish_handover db ~outputs:[mic; back] ~returns ~at in
   let write db act = ok (Database.transaction db act) in
-  let publish db ~outputs ~at =
-    write db (fun writing ->
-      let open Result.Syntax in
-      let* place, _ = Presenters.enter writing station channel ~now:at in
-      let* programme = Presenters.key place in
-      let context : Radio_store.Clock.context = { station; place; programme; playing = None; at } in
-      Radio_store.Cues.publish writing context ~current:true ~outputs ~returns:(fun _ -> None)) in
+  let find db id = match ok (Signal.find db id) with
+    | Some kept -> kept
+    | None -> Alcotest.fail "the preparation disappeared" in
+  let at = 3600. -. 30. in
+  let id = using state (fun db ->
+    Alcotest.(check bool) "the clock announces the next presenter" true (publish db at);
+    let due = ok (Signals.due db ~busy:[] ~early:false ~most:5 ~now:at) in
+    let first = match List.filter (fun kept -> String.equal (Signal.line kept) back) due with
+      | [first] -> first
+      | [] | _ :: _ :: _ -> Alcotest.fail "expected one preparation on the private line" in
+    Alcotest.(check bool) "not sent yet" true first.signal.sg_unsent;
+    let interrupt seen = write db (fun w -> Signals.interrupt w seen Preempted) in
+    (match phase with
+     | `Before_claim ->
+       Alcotest.(check bool) "cancel before reservation" true (interrupt first);
+       Alcotest.(check bool) "the sender cannot claim it" false (write db (fun w -> Signals.claim w first))
+     | `After_loss ->
+       Alcotest.(check bool) "reserve the call" true (write db (fun w -> Signals.claim w first));
+       let lost = Signals.Lost { reconnected = false; never_left = None } in
+       write db (fun w -> Signals.failed w first.id lost ~at);
+       let retry = find db first.id in
+       Alcotest.(check bool) "an old flight cannot stop the retry" false (interrupt first);
+       Alcotest.(check bool) "the retry still waits" true (Signal.Laws.waits (find db first.id).signal);
+       Alcotest.(check bool) "cancel the retry before its claim" true (interrupt retry));
+    first.id) in
+  using state (fun db ->
+    ignore (publish db (at +. 5.) : bool);
+    let current = find db id in
+    let possible = phase = `After_loss in
+    Alcotest.(check bool) "the clock cannot requeue it" false (ok (Signals.needed db id));
+    Alcotest.(check bool) "no retry after reopening" false (Signal.Laws.waits current.signal);
+    Alcotest.(check bool) "earlier attempts still count" (not possible) current.signal.sg_unsent;
+    Alcotest.(check int) "cancellation is not an attempt" (if possible then 1 else 0) current.signal.sg_attempts;
+    Alcotest.(check bool) "only a possible delivery can settle" possible
+      (write db (fun w -> Signals.delivered w id ~receipt:"arrived" ~at:(at +. 6.))))
+
+let test_late_handover ~state ~file:_ =
+  let module Signal = Radio_store.Signal in
+  let module Signals = Radio_store.Signals in
+  let write db act = ok (Database.transaction db act) in
+  let publish = publish_handover ~returns:(fun _ -> None) in
   let due db now = ok (Signals.due db ~busy:[] ~early:false ~most:3 ~now) in
   let deliver db (notice : Signal.kept) receipt at =
     let claim () = write db (fun writing -> Signals.claim writing notice) in
@@ -223,9 +269,17 @@ let test_reopened_song_gap ~state ~file:_ =
   let posted = using state Radio_break_cases.first_gap in
   using state (Radio_break_cases.check_gap posted)
 
+let test_break_reminder ~state ~file:_ =
+  let posted = using state Radio_break_delivery_cases.prepare in
+  using state (Radio_break_delivery_cases.recheck posted)
+
 let test_standby_after_restart ~state ~file:_ =
   let ids = using state Radio_relief_cases.reserve in
   using state (Radio_relief_cases.after_restart ids)
+
+let test_recipient_after_restart ~state ~file:_ =
+  let id = using state Radio_recipient_cases.preparation in
+  using state (Radio_recipient_cases.recheck id)
 
 let test_listener_reply ~state ~file:_ =
   let module Requests = Radio_store.Requests in
@@ -383,11 +437,23 @@ let () =
                  case "reopen after ending the cues" (test_stop_recovery Cues_ended);
                  case "reopen after acknowledgement" (test_stop_recovery Stop_acknowledged) ];
       "channels", [ case "added on the air" test_added_on_the_air ];
-      "handover", [ case "open and close once after a late first tick" test_late_handover ];
+      "handover", [ case "open and close once after a late first tick" test_late_handover;
+                    case "preempt before reservation" (test_preemption `Before_claim);
+                    case "preempt a retry without losing an earlier receipt" (test_preemption `After_loss);
+                    case "recheck the private recipient after restart" test_recipient_after_restart ];
       "breaks", [ station "a line across the closing boundary" Radio_break_cases.closing;
                   station "bulletins belong to a particular shift" Radio_break_cases.bulletins;
                   station "a failed review invitation releases the presenter" Radio_break_cases.review;
                   case "recover a fill interrupted by a bulletin" test_interrupted_fill;
-                  case "one new call after a song covers a fill" test_reopened_song_gap ];
+                  case "one new call after a song covers a fill" test_reopened_song_gap;
+                  case "a reminder follows a break across clips and restart" test_break_reminder ];
       "standby", [ case "honour outstanding offers after restart" test_standby_after_restart ];
-      "listener requests", [ case "reply authority and persistence" test_listener_reply ] ]
+      "listener requests", [ case "reply authority and persistence" test_listener_reply ];
+      "assignments", [
+        station "older listener request after dismissal" Radio_assignment_cases.listener;
+        station "a replacement show at the same hour" Radio_assignment_cases.booking;
+        station "a substitute is needed elsewhere" (Radio_assignment_cases.substitute ~expired:false);
+        station "timeout takes precedence over withdrawal" (Radio_assignment_cases.substitute ~expired:true);
+        station "a guest declines before the question airs" Radio_assignment_cases.early_decline;
+        station "a recorded reply is withdrawn before airing" Radio_assignment_cases.cancelled_reply;
+      ] ]

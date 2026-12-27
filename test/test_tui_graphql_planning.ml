@@ -377,6 +377,7 @@ let test_atdgen_denormalize_roundtrip () =
       Planning_t.id = "node-" ^ id;
       goal_id = id;
       criterion_revision = "rev-1";
+      measurement = Planning_t.GoalMeasurementNotRecorded { criterion_revision = "rev-1" };
       title;
       measure;
       procedure = "Verify criterion";

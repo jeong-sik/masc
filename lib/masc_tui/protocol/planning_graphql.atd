@@ -191,12 +191,47 @@ type goal_verification_result = [
   | GoalVerificationLedgerError <json name="GoalVerificationLedgerError"> of goal_verification_ledger_error
 ] <ocaml repr="classic">
 
+type measurement_reference = {
+  reference : string;
+}
+
+type measurement_evidence = [
+  | EvidenceArtifact <json name="EvidenceArtifact"> of measurement_reference
+  | EvidenceBoardPost <json name="EvidenceBoardPost"> of measurement_reference
+  | EvidenceNote <json name="EvidenceNote"> of measurement_reference
+  | EvidenceTask <json name="EvidenceTask"> of measurement_reference
+  | EvidenceUnresolvable <json name="EvidenceUnresolvable"> of measurement_reference
+] <ocaml repr="classic">
+
+type goal_measurement_reported = {
+  criterion_revision <json name="criterionRevision"> : string;
+  observed_value <json name="observedValue"> : string;
+  evidence : measurement_evidence;
+  actor : string;
+  recorded_at <json name="recordedAt"> : string;
+}
+
+type goal_measurement_not_recorded = {
+  criterion_revision <json name="criterionRevision"> : string;
+}
+
+type goal_measurement_unavailable = {
+  detail : string;
+}
+
+type goal_measurement = [
+  | GoalMeasurementReported <json name="GoalMeasurementReported"> of goal_measurement_reported
+  | GoalMeasurementNotRecorded <json name="GoalMeasurementNotRecorded"> of goal_measurement_not_recorded
+  | GoalMeasurementUnavailable <json name="GoalMeasurementUnavailable"> of goal_measurement_unavailable
+] <ocaml repr="classic">
+
 type goal = {
   id : string;
   goal_id <json name="goalId"> : string;
   criterion_revision <json name="criterionRevision"> : string;
   title : string;
   measure : goal_measure;
+  measurement : goal_measurement;
   procedure : string;
   due_date <json name="dueDate"> : string nullable;
   priority : int;

@@ -41,6 +41,19 @@ type goal_proof_refusal =
   | Proof_unreadable of string
       (** The ledger could not be read, or its refusal names no reason. *)
 
+(** Only a report for the current criterion supplies a value. Neither a
+    missing record nor a failed read implies anything about completion. *)
+type goal_measurement =
+  | Measurement_not_recorded
+  | Measurement_reported of {
+      observed_value : string;
+      evidence : string;
+      actor : string;
+      recorded_at : string;
+    }
+  | Measurement_unavailable of string
+  | Measurement_criterion_mismatch
+
 type goal = {
   id : string;
   node_id : string;  (** GraphQL [Goal.id]; [id] is [Goal.goalId]. *)
@@ -49,6 +62,7 @@ type goal = {
   priority : int;
   due_date : string option;
   measure : string;
+  measurement : goal_measurement;
   procedure : string;
   criterion_revision : string option;
   criterion_verdict : goal_criterion_verdict;

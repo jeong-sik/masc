@@ -692,8 +692,8 @@ let inline_modal_for kind =
           {
             Model.key = "text";
             label =
-              Say.make ~ko:"다음 턴 운영자 노트 (최대 4KB)"
-                ~en:"Next-turn operator note (max 4KB)";
+              Say.concat ~sep:" "
+                [ Say.Keeper.next_turn_words; Say.make ~ko:"(최대 4KB)" ~en:"(max 4KB)" ];
             value = "";
             required = true;
             secret = false;

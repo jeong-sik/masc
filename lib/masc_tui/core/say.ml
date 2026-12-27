@@ -60,6 +60,10 @@ module Common = struct
     make ~ko:(Printf.sprintf "[%d항목]" n) ~en:(Printf.sprintf "[%d items]" n)
 end
 
+module Keeper = struct
+  let next_turn_words = make ~ko:"다음 턴에 전할 말" ~en:"Words for the next turn"
+end
+
 module Settings = struct
   let changed_and_active =
     make ~ko:"핵심 · 변경값" ~en:"Changed & Active"

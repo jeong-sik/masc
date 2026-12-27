@@ -959,9 +959,9 @@ let draw_flow_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
           push (Typography.whisper ~bg theme)
             (Printf.sprintf "    (+%d more facts)" (List.length mo.facts - 5))
     | Some { memory_os = None; _ } | None -> ());
-    (* 3. Checkpoints & Operator Note & Control Quick Strip *)
-    sec_hdr ~ko:"체크포인트 · 운영자 노트 · 제어 (/ctl)"
-      ~en:"Checkpoints · Operator Note · Control (/ctl)";
+    (* 3. Checkpoints & words for the next turn & Control Quick Strip *)
+    sec_hdr ~ko:"체크포인트 · 다음 턴에 전할 말 · 제어 (/ctl)"
+      ~en:"Checkpoints · Words for the next turn · Control (/ctl)";
     (if st.checkpoints_auth_denied then
        push (Typography.status ~bg theme Theme.Status_attention)
          (Ops_common.say model
@@ -1031,15 +1031,19 @@ let draw_flow_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
              rpt.reasoning_blocks_stripped rpt.tool_results_cleared
              p.apply_allowed)
     | None -> ());
+    let words = "  " ^ Say.resolve model.lang Say.Keeper.next_turn_words in
     (match st.operator_note with
     | Observed.Value { data = n; _ } as obs ->
         let stale = Observed.is_stale obs in
         let st_s =
-          if n.pending then "PENDING"
+          if n.pending then Ops_common.say model ~ko:"아직 안 읽음" ~en:"not read yet"
           else
             match n.consumed_turn with
-            | Some t -> Printf.sprintf "consumed @turn #%d" t
-            | None -> "consumed"
+            | Some t ->
+                Ops_common.say model
+                  ~ko:(Printf.sprintf "턴 #%d에서 읽음" t)
+                  ~en:(Printf.sprintf "read at turn #%d" t)
+            | None -> Ops_common.say model ~ko:"읽음" ~en:"read"
         in
         let txt_one =
           Ops_common.scrub_secrets_in_text n.text
@@ -1052,21 +1056,16 @@ let draw_flow_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
           else st_s, (if n.pending then Theme.Status_attention else Theme.Status_ok)
         in
         push (Typography.status ~bg theme tone)
-          (Printf.sprintf "  Note [%s · %s]: %s" status n.created_by
-             (Grapheme.truncate_to_width
-                ~max_width:(Int.max 16 (content.w - 26))
-                txt_one))
+          (Printf.sprintf "%s [%s · %s]: %s" words status n.created_by txt_one)
     | Observed.Absent ->
         push (Typography.whisper ~bg theme)
-          (Ops_common.say model ~ko:"  운영자 노트: 없음 (/ctl note로 작성)"
-             ~en:"  Operator note: none (use /ctl note to set)")
+          (words ^ Ops_common.say model ~ko:": 없음 (/ctl note로 작성)" ~en:": none (use /ctl note to set)")
     | Observed.Loading _ ->
         push (Typography.whisper ~bg theme)
-          (Ops_common.say model ~ko:"  운영자 노트: 불러오는 중…"
-             ~en:"  Operator note: loading…")
+          (words ^ ": " ^ Say.resolve model.lang Say.Common.loading)
     | Observed.Failed { reason; _ } ->
         push (Typography.status ~bg theme Theme.Status_critical)
-          ("  Operator note err: " ^ reason)
+          (words ^ Ops_common.say model ~ko:": 읽지 못함 · " ~en:": not read · " ^ reason)
     | Observed.Unreported -> ());
     push (Typography.whisper ~bg theme)
       "  /ctl boot|up|pause|resume|wakeup|shutdown|reset|clear|purge-preview|purge-apply|delete-history|note|run-next";

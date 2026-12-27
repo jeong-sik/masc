@@ -28,7 +28,8 @@ let block_name : Prompt_block_id.t -> Say.t = function
       Say.make ~ko:"불러온 기억" ~en:"Recalled memory"
   | Prompt_block_id.Recalled_memory_status ->
       Say.make ~ko:"회상 판정" ~en:"Recall judgment"
-  | Prompt_block_id.Operator_note -> Say.make ~ko:"운영자 메모" ~en:"Operator note"
+  | Prompt_block_id.Operator_note ->
+      Say.make ~ko:"운영자가 전한 말" ~en:"Words from the operator"
   | Prompt_block_id.Arrived_stimuli ->
       Say.make ~ko:"턴 중 도착" ~en:"Arrived during the turn"
   | Prompt_block_id.Meter -> Say.make ~ko:"계기판" ~en:"Meter"

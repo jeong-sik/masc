@@ -675,8 +675,8 @@ let all : spec list =
       ~en:"Open Keeper Context & Cache drawer" ();
     mk Cmd_ctl "/ctl"
       ~arg_hint:(subcommand_hint Cmd_ctl (Say.make ~ko:"[대상]" ~en:"[target]"))
-      ~ko:"Keeper 수명주기·체크포인트·운영자 노트·우선실행 제어"
-      ~en:"Keeper lifecycle, checkpoints, operator note, and run-next control" ();
+      ~ko:"Keeper 수명주기·체크포인트·다음 턴에 전할 말·우선실행 제어"
+      ~en:"Keeper lifecycle, checkpoints, words for the next turn, and run-next control" ();
     mk Cmd_gate "/gate"
       ~arg_hint:(subcommand_hint Cmd_gate (Say.literal "..."))
       ~ko:"승인 게이트 모드·규칙·재시도·Keeper 승인모드·지연승인 복구"

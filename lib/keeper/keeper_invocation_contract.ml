@@ -172,14 +172,6 @@ let direct_message
     }
 ;;
 
-(* Only the request names the Keeper; the converted blocks, whose media are
-   already stored, are kept. *)
-let direct_message_with_keeper_name message keeper_name =
-  Result.map
-    (fun request -> { message with request })
-    (request ~keeper_name ~prompt:message.request.prompt)
-;;
-
 let direct_message_request message = message.request
 let direct_message_target_name message =
   match message.request.target with

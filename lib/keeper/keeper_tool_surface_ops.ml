@@ -639,10 +639,6 @@ let keeper_status_body ~keeper_caller ~(config : Workspace.config) ~(agent_name 
 let handle_keeper_status ~keeper_caller ctx args : tool_result =
   keeper_status_body ~keeper_caller ~config:ctx.config ~agent_name:ctx.agent_name args
 (* ctx-free body for keeper_dispatch_ref path. *)
-let keeper_name_lookup_candidates raw_name =
-  let trimmed = String.trim raw_name in
-  if String.equal trimmed "" then [] else [ trimmed ]
-
 (* Resolution carries the meta it read. The name-only shape
    below discarded it, which forced the preflight one call later to read the
    same keeper again from disk — two reads per submitted message for one
@@ -651,31 +647,18 @@ let keeper_name_lookup_candidates raw_name =
    which must see overlay-owned fields. *)
 let resolve_keeper_config ~(config : Workspace.config) name =
   let name = String.trim name in
-  let rec loop = function
-    | [] -> Error (Keeper_turn_setup.keeper_absent_detail ~config name)
-    | candidate :: rest ->
-        let* resolved = read_effective_meta_resolved config candidate in
-        (match resolved with
-         | Some (resolved_name, meta) -> Ok (resolved_name, meta)
-         | None -> loop rest)
-  in
-  loop (keeper_name_lookup_candidates name)
-
-let resolve_keeper_name_string_config ~(config : Workspace.config) name =
-  Result.map fst (resolve_keeper_config ~config name)
+  let* resolved = read_effective_meta_resolved config name in
+  match resolved with
+  | Some keeper -> Ok keeper
+  | None -> Error (Keeper_turn_setup.keeper_absent_detail ~config name)
 
 let resolve_keeper_name_config ?judged_keeper ~(config : Workspace.config) args =
-  match judged_keeper with
-  | Some k ->
-    let name = Keeper_id.Keeper_name.to_string k in
-    let* resolved = read_effective_meta_resolved config name in
-    (match resolved with
-     | Some (resolved_name, _meta) -> Ok resolved_name
-     | None -> Error (Keeper_turn_setup.keeper_absent_detail ~config name))
-  | None ->
-    resolve_keeper_name_string_config
-      ~config
-      (get_string args "name" "")
+  let name =
+    match judged_keeper with
+    | Some k -> Keeper_id.Keeper_name.to_string k
+    | None -> get_string args "name" ""
+  in
+  Result.map fst (resolve_keeper_config ~config name)
 
 
 let resolve_keeper ctx message =
@@ -874,11 +857,6 @@ let submit_keeper_msg ?continuation_channel ~submitter ctx message =
   let* name, meta =
     (* The caller named a keeper that is not there. *)
     message_error ~class_:Tool_result.Workflow_rejection (resolve_keeper ctx message)
-  in
-  let* message =
-    Keeper_invocation_contract.direct_message_with_keeper_name message name
-    |> Result.map_error Keeper_invocation_contract.request_error_to_string
-    |> message_error ~class_:Tool_result.Policy_rejection
   in
   let* message =
     message_error ~class_:Tool_result.Workflow_rejection

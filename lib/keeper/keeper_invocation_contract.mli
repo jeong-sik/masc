@@ -44,9 +44,6 @@ val direct_message :
     ({!Keeper_multimodal_input.normalize_user_blocks}). An attachment that no
     block names is not sent. *)
 
-val direct_message_with_keeper_name :
-  direct_message -> string -> (direct_message, request_error) result
-
 val direct_message_request : direct_message -> request
 val direct_message_target_name : direct_message -> string
 val direct_message_prompt : direct_message -> string

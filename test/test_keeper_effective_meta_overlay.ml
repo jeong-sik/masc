@@ -234,7 +234,7 @@ let resolved_keeper_name config name =
   | Error err -> Alcotest.failf "resolve_keeper_name_config failed: %s" err
 
 (* Typed existence for the channel-gate routes. Pins that the
-   new keeper_exists_config answers through the same candidate spellings as
+   new keeper_exists_config answers through the same read as
    the status resolver, and that unknown and invalid names are a typed
    [Ok false] — the answer the removed "keeper not found" substring
    classifier used to reverse-engineer out of a rendered error. *)

@@ -40,10 +40,6 @@ type status_options =
 
 let normalize_status_name = String.trim
 
-let status_name_lookup_candidates raw_name =
-  let trimmed = normalize_status_name raw_name in
-  if String.equal trimmed "" then [] else [ trimmed ]
-
 let status_argument_fields = function
   | `Assoc fields ->
       let rec collect seen = function
@@ -239,23 +235,11 @@ let apply_tail_order order items =
   | Newest_first -> List.rev items
 
 (* ctx-free body for keeper_dispatch_ref path. *)
-(* Existence, answered by the same candidate spellings and the same
-   effective-meta read the status resolver uses — but as a typed bool, so
-   callers stop deriving it by substring-matching "keeper not found" in a
-   rendered status error. *)
+(* Existence, answered by the same effective-meta read the status resolver
+   uses — but as a typed bool, so callers stop deriving it by
+   substring-matching "keeper not found" in a rendered status error. *)
 let keeper_exists_config ~(config : Workspace.config) raw_name =
-  let candidates =
-    status_name_lookup_candidates raw_name |> List.filter validate_name
-  in
-  let rec loop = function
-    | [] -> Ok false
-    | candidate :: rest ->
-        (match read_effective_meta_resolved config candidate with
-         | Error e -> Error e
-         | Ok (Some _) -> Ok true
-         | Ok None -> loop rest)
-  in
-  loop candidates
+  Result.map Option.is_some (read_effective_meta_resolved config raw_name)
 
 (* The class travels with the error: a record or a declaration that does not
    read is not the caller's mistake. *)
@@ -265,21 +249,15 @@ let resolve_status_target_config ~(config : Workspace.config) ~(agent_name : str
   let* requested_name =
     effective_status_name_config ~agent_name fields |> Result.map_error by_caller
   in
-  let candidates =
-    status_name_lookup_candidates requested_name |> List.filter validate_name
-  in
-  if candidates = []
-  then Error (by_caller (invalid_name_error requested_name))
-  else
-    let rec loop = function
-      | [] -> Error (by_caller (Printf.sprintf "keeper not found: %s" requested_name))
-      | candidate :: rest ->
-          (match read_effective_meta_resolved config candidate with
-           | Error detail -> Error (Tool_result.Runtime_failure, detail)
-           | Ok (Some (resolved_name, meta)) -> Ok (resolved_name, meta)
-           | Ok None -> loop rest)
-    in
-    loop candidates
+  match read_effective_meta_resolved config requested_name with
+  | Error detail -> Error (Tool_result.Runtime_failure, detail)
+  | Ok (Some target) -> Ok target
+  | Ok None ->
+    Error
+      (by_caller
+         (if validate_name requested_name
+          then Printf.sprintf "keeper not found: %s" requested_name
+          else invalid_name_error requested_name))
 
 let chat_operation_status_to_json ~base_path ~keeper_name =
   match Keeper_owner_registry.operation_projection ~base_path ~keeper_name with

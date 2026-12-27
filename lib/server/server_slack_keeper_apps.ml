@@ -268,10 +268,6 @@ let fsync_dir_best_effort dir =
   with
   | Unix.Unix_error _ -> ()
 
-let valid_keeper keeper_name =
-  Result.is_ok (Keeper_id.Keeper_name.of_string keeper_name)
-  && String.equal keeper_name (Common.safe_filename keeper_name)
-
 let recognizable_app ~dir name =
   Result.is_ok (read_assignment (Filename.concat dir name))
 
@@ -293,7 +289,7 @@ let orphan_apps ~(config : Workspace.config) =
       let* declared = declared_keeper_names config in
       let orphan name =
         match Filename.chop_suffix_opt ~suffix:".toml" name with
-        | Some keeper_name when valid_keeper keeper_name
+        | Some keeper_name when Keeper_config.validate_name keeper_name
                                 && not (List.mem keeper_name declared)
                                 && recognizable_app ~dir name -> Some (keeper_name, name)
         | None | Some _ -> None
@@ -329,7 +325,7 @@ let unlink_app_file ~base_path ~keeper_name ~removal =
 let delete_app_file ~(config : Workspace.config) ~keeper_name ~removal =
   let base_path = config.base_path in
   let remove () = unlink_app_file ~base_path ~keeper_name ~removal in
-  if not (valid_keeper keeper_name) then Ok false
+  if not (Keeper_config.validate_name keeper_name) then Ok false
   else
     match removal with
     | Keeper_app -> remove ()

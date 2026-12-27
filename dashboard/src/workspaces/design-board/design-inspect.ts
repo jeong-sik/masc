@@ -4,7 +4,6 @@ import { signal } from '@preact/signals-react'
 import { useEffect, useMemo } from 'react'
 import { html } from '../../lib/html'
 import type { MeasuredElement, Shot, Word } from './design-answers'
-import { shotOf, type Lot } from './design-frames'
 import type { Line } from './design-line'
 import './design-inspect.css'
 
@@ -19,20 +18,21 @@ type Properties =
       choose(item: MeasuredElement): void
     }
 
-export type Inspection = Properties | null
+export type Inspection = Properties | { readonly kind: 'changed' } | null
 
-export function useInspection(line: Line, lot: Lot, position: Omit<Word, 'say'> | undefined): Inspection {
-  const { design } = lot
-  const { draft, frame, x, y } = position ?? {}
-  const picture = position && shotOf(lot, position.draft, position.frame)?.picture
+export function useInspection(
+  line: Line, design: string, position: Omit<Word, 'say'> | undefined, shown: string | undefined,
+): Inspection {
+  const { draft, frame, x, y, picture } = position ?? {}
+  const changed = picture !== undefined && picture !== shown
   // A late result can only write the signal for its own picture and point.
   // The same drawing may have been made again since the vote opened.
   const selection = useMemo(() => {
-    if (draft === undefined || frame === undefined || picture === undefined || x === undefined || y === undefined) return null
+    if (changed || !picture || draft === undefined || frame === undefined || x === undefined || y === undefined) return null
     const fields = { design, draft, frame, picture, x, y }
     const view = signal<Properties>({ kind: 'reading' })
     return { fields, view }
-  }, [design, draft, frame, picture, x, y])
+  }, [design, draft, frame, picture, x, y, changed])
 
   useEffect(() => {
     if (!selection) return
@@ -52,7 +52,7 @@ export function useInspection(line: Line, lot: Lot, position: Omit<Word, 'say'> 
     })
     return () => { active = false }
   }, [line, selection])
-  return selection?.view.value ?? null
+  return changed ? { kind: 'changed' } : selection?.view.value ?? null
 }
 
 export function SelectionBox({ item, shot }: { item: MeasuredElement; shot: Shot }) {
@@ -89,6 +89,7 @@ function paint(name: string, value: string | undefined) {
 
 export function ElementProperties({ inspection }: { inspection: Inspection }) {
   if (!inspection) return null
+  if (inspection.kind === 'changed') return html`<p className="db-inspect" role="status">다른 그림에 남긴 메모입니다.</p>`
   if (inspection.kind === 'reading') return html`<p className="db-inspect" role="status">요소를 찾고 있습니다.</p>`
   if (inspection.kind === 'failed') return html`<p className="db-inspect" role="status">${inspection.reason} 메모는 남길 수 있습니다.</p>`
   if (inspection.kind === 'empty') return html`<p className="db-inspect">이 위치에는 측정한 요소가 없습니다.</p>`

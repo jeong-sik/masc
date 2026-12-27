@@ -7,7 +7,7 @@ import { html } from '../../lib/html'
 import { isDismissEscape, isUnmodifiedKeyDown } from '../../lib/keyboard'
 import type { Shot, Word } from './design-answers'
 import type { Board } from './design-board'
-import type { Lot } from './design-frames'
+import { shotOf, type Lot } from './design-frames'
 import { ElementProperties, SelectionBox, useInspection, type Inspection } from './design-inspect'
 import type { Left } from './design-pins'
 
@@ -21,7 +21,7 @@ const READY = [
 ] as const
 export const glassOf = (say: string) => READY.find(ready => ready.say === say)?.glass
 
-type Place = Omit<Word, 'say'>
+type Place = Omit<Word, 'say'> & Pick<Shot, 'picture'>
 
 /** What the person points at. */
 export type Pointed = { readonly kind: 'place'; readonly place: Place } | { readonly kind: 'word'; readonly word: Left }
@@ -38,7 +38,7 @@ export interface Pinning {
   send(): void
 }
 
-export function usePinning({ pins, line }: Board, lot: Lot): Pinning {
+export function usePinning({ pins, line }: Board, lot: Lot, frame: string): Pinning {
   const { design } = lot
   const [at, point] = useState<Pointed | null>(null)
   useEffect(() => { void pins.send(design) }, [pins, design])
@@ -46,7 +46,9 @@ export function usePinning({ pins, line }: Board, lot: Lot): Pinning {
   // A word is shown as it is now, and no more when it is gone.
   const word = at?.kind === 'word' ? words.find(({ key }) => key === at.word.key) : undefined
   const pointed = at?.kind !== 'word' ? at : word === undefined ? null : { kind: 'word' as const, word }
-  const inspection = useInspection(line, lot, pointed?.kind === 'place' ? pointed.place : pointed?.word)
+  const position = pointed?.kind === 'place' ? pointed.place : pointed?.word
+  const shown = position?.frame === frame ? shotOf(lot, position.draft, frame)?.picture : undefined
+  const inspection = useInspection(line, design, position, shown)
 
   const pointing = pointed !== null
   useEffect(() => {
@@ -63,7 +65,7 @@ export function usePinning({ pins, line }: Board, lot: Lot): Pinning {
   return {
     words, pointed, point, inspection,
     leave(say) {
-      if (at?.kind !== 'place') return
+      if (at?.kind !== 'place' || inspection?.kind === 'changed') return
       pins.leave(design, { ...at.place, say })
       point(null)
     },
@@ -76,9 +78,10 @@ const within = (at: number, size: number) => Math.round(Math.max(0, Math.min(siz
 
 /** A point of the window as a place of the page that is drawn in this box, in the page's own pixels. A page that has no
  *  size on the screen yet has no places. */
-export function placeOn({ width, height }: Shot, box: DOMRect, left: number, top: number) {
+export function placeOn({ width, height, frame, picture }: Shot, box: DOMRect, left: number, top: number) {
   if (box.width === 0 || box.height === 0) return null
   return {
+    frame, picture,
     x: within(((left - box.left) / box.width) * width, width),
     y: within(((top - box.top) / box.height) * height, height),
   }
@@ -136,7 +139,7 @@ function PinInHand({ shot, scale, at, onMove, measured }: {
 export const wordsOn = (words: readonly Left[], draft: number, frame: string): readonly Left[] =>
   words.filter(at => at.draft === draft && at.frame === frame).sort((one, other) => one.y - other.y || one.x - other.x)
 
-const turned = ({ x }: Place, shot: Shot, scale: number) => (shot.width - x) * scale < TAG_ROOM || undefined
+const turned = ({ x }: Pick<Word, 'x'>, shot: Shot, scale: number) => (shot.width - x) * scale < TAG_ROOM || undefined
 
 /** What a control does for as long as it is held, by a finger, a button of the mouse or a key. */
 export const holding = (start: () => void, stop: () => void) => ({
@@ -174,7 +177,7 @@ export function DesignPins({ pinning, draft, shot, scale }: { pinning: Pinning; 
   const open = pointed?.kind === 'word' ? pointed.word.key : undefined
   const at = pointed?.kind === 'place' ? pointed.place : pointed?.word
   return html`
-    ${inspection?.kind === 'found' && at?.draft === draft && at.frame === shot.frame && html`
+    ${inspection?.kind === 'found' && at?.draft === draft && at.frame === shot.frame && at.picture === shot.picture && html`
       <span className="db-selection-layer"><${SelectionBox} item=${inspection.item} shot=${shot} /></span>`}
     ${wordsOn(words, draft, shot.frame).map(word => html`
       <button
@@ -184,10 +187,11 @@ export function DesignPins({ pinning, draft, shot, scale }: { pinning: Pinning; 
         style=${{ left: word.x * scale, top: word.y * scale }}
         onClick=${() => point(word.key === open ? null : { kind: 'word', word })}
       ><span>${word.say}</span><i aria-hidden="true" /></button>`)}
-    ${pointed?.kind === 'place' && pointed.place.draft === draft && pointed.place.frame === shot.frame && html`
+    ${pointed?.kind === 'place' && pointed.place.draft === draft && pointed.place.frame === shot.frame
+      && pointed.place.picture === shot.picture && html`
       <${PinInHand}
         shot=${shot} scale=${scale} at=${pointed.place} measured=${inspection?.kind === 'found'}
-        onMove=${(to: { x: number; y: number }) => point({ kind: 'place', place: { draft, frame: shot.frame, ...to } })}
+        onMove=${({ x, y }: { x: number; y: number }) => point({ kind: 'place', place: { ...pointed.place, x, y } })}
       />`}`
 }
 
@@ -201,12 +205,15 @@ function Close({ onClose }: { onClose: () => void }) {
 function NewWord({ inspection, onSay, onClose }: { inspection: Inspection; onSay: (say: string) => void; onClose: () => void }) {
   const [own, setOwn] = useState('')
   const said = own.trim()
+  const changed = inspection?.kind === 'changed'
   return html`
     <div className="db-hand" role="group" aria-label="이 자리에 남길 말">
-      <${ElementProperties} inspection=${inspection} />
+      ${changed
+        ? html`<p className="db-inspect" role="status">그림이 바뀌었습니다. 메모를 남길 위치를 다시 골라 주세요.</p>`
+        : html`<${ElementProperties} inspection=${inspection} />`}
       <div className="db-ready">
         ${READY.map(({ say, glass }) => html`
-          <button key=${say} type="button" className="db-ready-word" data-glass=${glass} onClick=${() => onSay(say)}>
+          <button key=${say} type="button" disabled=${changed} className="db-ready-word" data-glass=${glass} onClick=${() => onSay(say)}>
             <i aria-hidden="true" />${say}
           </button>`)}
       </div>
@@ -217,10 +224,10 @@ function NewWord({ inspection, onSay, onClose }: { inspection: Inspection; onSay
           onKeyDown=${(event: KeyboardEvent) => {
             if (event.key !== 'Enter' || !isUnmodifiedKeyDown(event)) return
             event.preventDefault()
-            if (said !== '') onSay(said)
+            if (!changed && said !== '') onSay(said)
           }}
         ></textarea>
-        <button type="button" className="db-key" disabled=${said === ''} onClick=${() => onSay(said)}>남기기</button>
+        <button type="button" className="db-key" disabled=${changed || said === ''} onClick=${() => onSay(said)}>남기기</button>
         <${Close} onClose=${onClose} />
       </div>
     </div>`
@@ -249,7 +256,8 @@ function LeftWord({ word: { say, way }, inspection, onTakeBack, onSend, onClose 
     <div ref=${words} className="db-hand db-said" role="group" aria-label="남긴 말" tabIndex=${-1}>
       <${ElementProperties} inspection=${inspection} />
       <p className=${glassOf(say) === undefined ? 'db-quote' : 'db-verdict'}>${say}</p>
-      ${inspection?.kind !== 'found' && way.kind === 'kept' && way.pin.on && html`<p className="db-quote">「${way.pin.on}」</p>`}
+      ${inspection && inspection.kind !== 'found' && inspection.kind !== 'changed'
+        && way.kind === 'kept' && way.pin.on && html`<p className="db-quote">「${way.pin.on}」</p>`}
       ${way.kind === 'kept' && html`<p className="db-quiet">${formatRelativeTime(way.pin.at)}</p>`}
       <p className="db-note" role="status">${trouble}</p>
       <div className="db-next">

@@ -94,7 +94,7 @@ function Pane({ shelf, sheet, place, stand, pinning, children }: {
               shelf=${shelf} shot=${shot} name=${name}
               onTouch=${({ currentTarget, clientX, clientY }: MouseEvent<HTMLElement>) => {
                 const at = placeOn(shot, currentTarget.getBoundingClientRect(), clientX, clientY)
-                if (at !== null) pinning.point({ kind: 'place', place: { draft, frame: shot.frame, ...at } })
+                if (at !== null) pinning.point({ kind: 'place', place: { draft, ...at } })
               }}
             />
             ${before !== undefined && html`
@@ -128,7 +128,7 @@ function Cushion({ stand, sheet, pinning }: { stand: Stand; sheet: DraftSheet; p
     if (view === undefined || box === undefined) return
     const top = (Math.max(view.top, box.top) + Math.min(view.bottom, box.bottom)) / 2
     const at = placeOn(shot, box, (box.left + box.right) / 2, top)
-    if (at !== null) pinning.point({ kind: 'place', place: { draft, frame: shot.frame, ...at } })
+    if (at !== null) pinning.point({ kind: 'place', place: { draft, ...at } })
   }
   return html`
     <button type="button" className="db-cushion" aria-label="그림에 말 남기기" title="그림에 말 남기기" onClick=${put}>

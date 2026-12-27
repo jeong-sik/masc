@@ -442,7 +442,16 @@ let make_fields ~authorize (board : _ Graphql_board.bundle) =
            (* An I/O error can follow an append. Only a new read can settle it. *)
            | Error (Board.Io_error _ as error) ->
                sub_board_unconfirmed (detail_of_error error)
-           | Error error -> sub_board_failed (detail_of_error error)))
+           | Error
+               (( Board.Invalid_id _
+                | Board.Post_not_found _
+                | Board.Comment_not_found _
+                | Board.Validation_error _
+                | Board.Already_voted _
+                | Board.Already_exists _
+                | Board.Unauthorized _
+                | Board.Recipient_lookup_failed _ ) as error) ->
+               sub_board_failed (detail_of_error error)))
   ; mutation "editBoardPost" ~typ:edit_result_typ
       ~input:
         (Arg.obj "EditBoardPostInput"

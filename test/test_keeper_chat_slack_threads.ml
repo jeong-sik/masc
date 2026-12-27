@@ -135,8 +135,8 @@ let test_tool_made_files_go_with_the_reply () =
        in
        List.iter (Masc.Keeper_chat_events.publish stream)
          [ Masc.Keeper_chat_events.Run_started { run_id = "r1"; thread_id = "t1" }
-         ; attachment Masc.Keeper_chat_events.Attachment_tool generated
-         ; attachment Masc.Keeper_chat_events.Attachment_tool capture
+         ; attachment (Masc.Keeper_chat_events.Attachment_tool None) generated
+         ; attachment (Masc.Keeper_chat_events.Attachment_tool None) capture
          ; attachment Masc.Keeper_chat_events.Attachment_user uploaded
          ; reply_details "Here is the picture."
          ; Masc.Keeper_chat_events.Run_finished { run_id = "r1" }
@@ -308,7 +308,7 @@ let test_local_media_delivery () =
        let media_only = reply_details ~turn_outcome:Outcome.No_visible_reply "" in
        let made attachment_id =
          E.Attachment_emitted
-           { attachment_id; role = Attachment_tool; tool_call_id = Some "speak"; caption = None }
+           { attachment_id; role = Attachment_tool None; tool_call_id = Some "speak"; caption = None }
        in
        let value = "orchard-fixture" in
        check (result unit string) "keeper-specific masking" (Ok ())
@@ -800,7 +800,7 @@ let test_local_media_delivery () =
            [ Masc.Keeper_chat_events.Run_started { run_id = "r6"; thread_id = "t6" }
            ; Masc.Keeper_chat_events.Attachment_emitted
                { attachment_id = tool_capture_meta.id
-               ; role = Masc.Keeper_chat_events.Attachment_tool
+               ; role = Masc.Keeper_chat_events.Attachment_tool None
                ; tool_call_id = Some "tc-1"
                ; caption = None
                }

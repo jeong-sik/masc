@@ -1303,10 +1303,12 @@ let test_turn_stream_shows_what_a_call_made_behind_its_result () =
     Eio_main.run @@ fun _env ->
     let keeper_name = "made-attachments-keeper" in
     let published = ref [] in
+    let reads = ref [] in
     let stream =
       turn_stream ~base_dir ~keeper_name
         ~redaction:(Keeper_secret_redaction.snapshot ~base_path:base_dir ~keeper_name)
         ~stored_attachments:(fun execution_id ->
+          reads := execution_id :: !reads;
           [ "made-by-" ^ Ids.Execution_id.to_string execution_id ])
         ~publish:(fun event -> published := event :: !published)
         ()
@@ -1322,7 +1324,20 @@ let test_turn_stream_shows_what_a_call_made_behind_its_result () =
          | Keeper_chat_events.Tool_result_ready { tool_call_id; _ } -> Some ("result", tool_call_id)
          | Keeper_chat_events.Attachment_emitted { attachment_id; tool_call_id; _ } ->
            Some (attachment_id, tool_call_id)
-         | _ -> None)))
+         | _ -> None));
+    let results = List.filter_map (function
+      | Keeper_chat_events.Tool_result_ready { occurrence; _ } -> Some occurrence
+      | _ -> None) !published
+    and files = List.filter_map (function
+      | Keeper_chat_events.Attachment_emitted
+          { role = Attachment_tool (Some occurrence); _ } -> Some occurrence
+      | _ -> None) !published in
+    check bool "the file carries the exact published occurrence" true
+      (not (List.is_empty results) && results = files);
+    let (_ : Keeper_chat_agent_core_stream_bridge.state) = Keeper_turn_stream.close stream in
+    let before = !reads in
+    check bool "a late result is ignored" true (Result.is_ok (report_its_result stream));
+    check bool "a closed stream does not reload any attachments" true (!reads = before))
 
 exception Turn_stopped
 

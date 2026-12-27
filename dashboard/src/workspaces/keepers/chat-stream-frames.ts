@@ -1,6 +1,5 @@
 /** The frames of a chat reply stream, turned into the callbacks the chat listens to. */
 
-import type { AttachmentRef } from '../../api/attachments'
 import { isWorkspaceMediaPath, isWorkspaceRasterMime } from '../../lib/keeper-media'
 import { formatNativeCompletionSummary, formatNativeProgressLabel } from './chat-blocks'
 import { decodeKeeperChatEvent } from '../../schemas/sse'
@@ -17,11 +16,7 @@ import type { ChatProviderRetry, ChatRuntimeAttempt, RetainedChatImage } from '.
 import { admitOwner, FRESH_OWNERSHIP, retireAttempt } from './chat-reply-owner'
 import { isMessageRefused } from './chat-submit'
 
-interface StreamAttachmentEvent {
-  readonly attachment: AttachmentRef
-  readonly role: 'user' | 'assistant' | 'tool'
-  readonly toolCallId?: string
-}
+type StreamAttachmentEvent = Omit<Extract<KeeperChatStreamEvent, { type: 'masc.KEEPER_ATTACHMENT' }>, 'type'>
 
 export interface StreamKeeperChatCallbacks {
   readonly onBatchBound?: (operationId: string, executionId: string) => void
@@ -165,7 +160,8 @@ export function createChatStreamFrameDispatcher(params: {
   let isOpened = false
   let mediaOwnership = FRESH_OWNERSHIP
   const completedMedia = new Map<string, RetainedChatImage>()
-  const emittedAttachments = new Set<string>()
+  const submittedAttachments = new Set<string>()
+  const replyAttachments = new Set<string>()
 
   /** False for a late piece of a response that a newer one replaced. What the
    *  server wrote itself belongs to no response. */
@@ -178,6 +174,10 @@ export function createChatStreamFrameDispatcher(params: {
 
   const startAttempt = (attempt: ChatRuntimeAttempt | null) => {
     mediaOwnership = retireAttempt(mediaOwnership)
+    // The live reply is replaced. Keep the input and the retired response
+    // boundary, but none of the previous attempt's gallery or deduplication.
+    completedMedia.clear()
+    replyAttachments.clear()
     callbacks.onAttemptStarted?.(attempt)
   }
 
@@ -281,9 +281,11 @@ export function createChatStreamFrameDispatcher(params: {
         callbacks.onToolApprovalSettled?.(event)
         return
       case 'masc.KEEPER_ATTACHMENT': {
-        const key = `${event.role}:${event.toolCallId ?? ''}:${event.attachment.attachment_id}`
-        if (!admits(event.response) || emittedAttachments.has(key)) return
-        emittedAttachments.add(key)
+        if (!admits(event.response)) return
+        const seen = event.role === 'user' ? submittedAttachments : replyAttachments
+        const key = JSON.stringify([event.role, event.streamKey, event.attachment.attachment_id])
+        if (seen.has(key)) return
+        seen.add(key)
         callbacks.onAttachment?.(event)
         return
       }

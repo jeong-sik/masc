@@ -486,7 +486,7 @@ let on_event t (event : Events.keeper_chat_event) =
        The asker's upload is never sent back. *)
     (match role with
      | Events.Attachment_user -> Media.keep_private t.media attachment_id
-     | Events.Attachment_tool | Events.Attachment_assistant ->
+     | Events.Attachment_tool _ | Events.Attachment_assistant ->
        Media.attachment t.media ~title:caption attachment_id);
     Reading
   (* The reply is settled once, at Run_finished, from Reply_details, which names

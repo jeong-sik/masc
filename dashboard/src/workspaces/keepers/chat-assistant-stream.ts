@@ -294,12 +294,13 @@ export function createAssistantStream(host: AssistantStreamHost, opts: {
         }))
         return
       }
-      if (event.toolCallId) liveTools = toolAttachmentReceived(liveTools, event.toolCallId, event.attachment)
-      const toolCalls = liveTools
+      const toolCalls = toolAttachmentReceived(liveTools, event)
+      const changed = toolCalls !== liveTools
+      liveTools = toolCalls
       updateAssistant((m) => ({
         ...m,
         attachments: dedupeAttachments([...(m.attachments ?? []), event.attachment]),
-        toolCalls: event.toolCallId && toolCalls.length > 0 ? toolCalls : m.toolCalls,
+        toolCalls: changed ? toolCalls : m.toolCalls,
         deliveryState: promoteStreaming(m.deliveryState),
       }), 'Streaming')
     },
@@ -317,32 +318,25 @@ export function createAssistantStream(host: AssistantStreamHost, opts: {
       showRunningTools()
     },
     onToolAdmitted: (toolName, toolCallId, streamKey) => {
-      const index = findToolCallIndex(liveTools, { toolCallId, streamKey })
-      const before = liveTools[index]
       liveTools = toolAdmitted(liveTools, toolName, toolCallId, streamKey)
-      // The card was drawn under its position; from here on it has the stream's key.
-      if (before && !before.streamKey) {
-        const wasOpen = expansion.currentCards()[toolCardKey(assistantId, before, index)]
-        if (wasOpen !== undefined) expansion.setCard(toolCardKey(assistantId, { streamKey }, index), wasOpen)
-      }
       showTools()
     },
-    onToolArgsDelta: (toolCallId, delta, streamKey) => {
-      liveTools = toolArgsAppended(liveTools, toolCallId, delta, streamKey)
+    onToolArgsDelta: (_toolCallId, delta, streamKey) => {
+      liveTools = toolArgsAppended(liveTools, delta, streamKey)
       showRunningTools()
     },
-    onToolArgsSnapshot: (toolCallId, snapshot, streamKey) => {
-      liveTools = toolArgsReplaced(liveTools, toolCallId, snapshot, streamKey)
+    onToolArgsSnapshot: (_toolCallId, snapshot, streamKey) => {
+      liveTools = toolArgsReplaced(liveTools, snapshot, streamKey)
       showRunningTools()
     },
-    onToolEnd: (toolCallId, streamKey) => {
-      liveTools = toolCallSent(liveTools, toolCallId, streamKey)
+    onToolEnd: (_toolCallId, streamKey) => {
+      liveTools = toolCallSent(liveTools, streamKey)
       showTools()
     },
     onToolResultReady: (info) => {
-      const { executionId, toolCallId, streamKey } = info
+      const { executionId, streamKey } = info
       liveTools = toolResultReady(liveTools, info)
-      const index = findToolCallIndex(liveTools, { toolCallId, streamKey })
+      const index = findToolCallIndex(liveTools, streamKey)
       const cardKey = toolCardKey(assistantId, liveTools[index], index)
       const explicitOpen = expansion.currentCards()[cardKey]
       const isCardOpen = explicitOpen ?? expansion.currentPrefs().tools === 'full'

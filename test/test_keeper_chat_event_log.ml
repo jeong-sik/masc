@@ -176,7 +176,7 @@ let all_events : E.keeper_chat_event list =
       }
   ; E.Attachment_emitted
       { attachment_id = "att_" ^ String.make 64 'b'
-      ; role = E.Attachment_tool
+      ; role = E.Attachment_tool (Some occurrence)
       ; tool_call_id = Some "tc-img-1"
       ; caption = Some "generated"
       }
@@ -1416,7 +1416,7 @@ let golden_events : E.keeper_chat_event list =
       }
   ; E.Attachment_emitted
       { attachment_id = "att_" ^ String.make 64 'b'
-      ; role = E.Attachment_tool
+      ; role = E.Attachment_tool None
       ; tool_call_id = Some "tc-img-1"
       ; caption = Some "generated"
       }

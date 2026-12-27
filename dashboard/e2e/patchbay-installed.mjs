@@ -37,6 +37,15 @@ async function measureGoal() {
     check = stage
   }
   goalStage('new')
+  receipt.goalLoads = []
+  page.on('response', response => {
+    if (!stage.startsWith('goal-')) return
+    const type = response.request().resourceType()
+    const status = response.status()
+    const bucket = receipt.goalLoads.find(row => row.stage === stage && row.type === type && row.status === status)
+    if (bucket) bucket.count++
+    else receipt.goalLoads.push({ stage, type, status, count: 1 })
+  })
   await page.goto(origin + '/dashboard/#/work/goals', { waitUntil: 'domcontentloaded' })
   page.setDefaultTimeout(15000)
   const title = '진열대 30곳의 수량을 확인한다'
@@ -89,27 +98,30 @@ async function measureGoal() {
     await summary.waitFor()
     if (!await summary.evaluate(el => el.parentElement.open)) await summary.click()
   }
-  const value = page.getByLabel('측정값', { exact: true })
-  const kind = page.getByLabel('근거 유형', { exact: true })
-  const save = page.getByRole('button', { name: '측정값 저장', exact: true })
+  const entry = page.locator('details').filter({ has: page.locator('summary').filter({ hasText: '측정값 기록' }) })
+  const value = entry.getByRole('textbox', { name: '측정값', exact: true })
+  const kind = entry.getByRole('combobox')
+  const save = entry.getByRole('button', { name: '측정값 저장', exact: true })
+  const field = entry.locator('textarea')
   const waitForValue = async expected => {
     await latest.locator('strong').filter({ hasText: new RegExp('^' + expected + '$') }).waitFor()
     await evidence.waitFor()
   }
   const copy = async text => {
     await kind.selectOption('note')
-    const field = page.getByLabel('근거 메모', { exact: true })
     await field.fill(text)
     await field.press('Control+a')
     await field.press('Control+c')
     await kind.selectOption('task')
   }
-  goalStage('partial-paste')
+  goalStage('value-without-evidence')
   await openEntry()
   await value.fill('0')
   if (!await save.isDisabled()) throw new Error('A measurement without evidence was offered')
+  goalStage('copy-reference-id')
   await copy('shelf-12')
-  const task = page.getByLabel('근거로 쓸 할 일 ID', { exact: true })
+  goalStage('mark-literal')
+  const task = entry.getByRole('textbox', { name: '근거로 쓸 할 일 ID', exact: true })
   const literal = page.getByRole('checkbox', { name: 'task:까지 ID에 포함', exact: true })
   const paste = async expected => {
     await task.press('Control+v')
@@ -118,6 +130,7 @@ async function measureGoal() {
   }
   await task.fill('task:shelf-1')
   await literal.check()
+  goalStage('partial-paste')
   await task.focus()
   await task.evaluate(el => el.setSelectionRange('task:'.length, el.value.length))
   await paste('task:shelf-12')
@@ -154,7 +167,7 @@ async function measureGoal() {
   await openEntry()
   await value.fill('12')
   await kind.selectOption('note')
-  await page.getByLabel('근거 메모', { exact: true }).fill(note)
+  await field.fill(note)
   goalStage('write-twelve')
   await save.click()
   await waitForValue('12')
@@ -232,6 +245,7 @@ try {
     await measureGoal()
   } catch (error) {
     const failedAt = stage
+    receipt.goalFailureKind = error.name
     await capture('goal-failure')
     check = failedAt
     throw error

@@ -2,7 +2,7 @@
 import { type A11yCheck, evaluateSemanticA11y } from './a11y.ts'
 import type { Browser } from './eyes/browser.ts'
 import { allOf, asWritten, draw, type Drawing, type Frame, type Region, type Seen, TALLEST } from './eyes/look.ts'
-import { between } from './between.ts'
+import { below, type Below, between } from './between.ts'
 import { type BriefFinding, checkBriefFidelity } from './brief.ts'
 import { type Cased, type Cases, inCases } from './cases.ts'
 import { type Asset, compose, type Composed, type Cut, face } from './compose.ts'
@@ -15,7 +15,7 @@ import {
   type CustomFontAsset, type CustomFontReport, type FontLoadStatus, type FontStore, type Lacking,
   mergeCustomReport, type Unfetched, type Unheld, withCustomFonts,
 } from './fonts.ts'
-import type { Foundation, Keep } from './foundation.ts'
+import { type Foundation, type Keep, SCREEN } from './foundation.ts'
 import { nameOf, readFrame } from './frames.ts'
 import { fold, folded, type Sized } from './board.ts'
 import { ground } from './ground.ts'
@@ -70,8 +70,8 @@ export interface Made extends Omit<Composed, 'drawn' | 'leaving' | 'outside'> {
   /** The page as it stands alone, with parts, fonts and pictures inside it. */
   readonly page: string
   readonly shown: readonly Shown[]
-  /** Widths that nobody asked for, some of them measured without a picture. */
-  readonly between: { readonly measured: readonly Frame[]; readonly left: readonly Frame[] }
+  /** Widths that nobody asked for, some of them measured without a picture. What is below all of them is told where no reason stands behind the screens. */
+  readonly between: { readonly measured: readonly Frame[]; readonly left: readonly Frame[]; readonly below: Below | undefined }
   /** What the foundation promises and what every drawing does, with all that was measured. */
   readonly bounds: readonly Bound[]
   readonly fonts: readonly Font[]
@@ -287,6 +287,7 @@ export function openHand(browser: Browser, fonts: FontStore): Hand {
         },
         async (drawing, { drawn: page, leaving, parts, misplaced, vain, stilled, outside, missing }, shown, { cuts, unfetched, lacking, unheld, custom, leads }): Promise<Made> => {
           const all = [...shown.map(s => s.seen), ...glimpsed].sort((a, b) => a.frame.width - b.frame.width), values: Values = job.foundation?.values ?? new Map(), carried = new Set(cuts.map(c => c.family.toLowerCase())), names = written(job).toLowerCase()
+          const isMeant = job.foundation?.read.definitions.some(d => d.name === SCREEN && d.because !== undefined)
           const customByFamily = new Map(custom.map(r => [r.family.toLowerCase(), r]))
           const seenCustom = new Set<string>()
           const resolvedFonts: Font[] = (await drawing.fonts()).map(({ asked, drew }): Font => {
@@ -349,7 +350,7 @@ export function openHand(browser: Browser, fonts: FontStore): Hand {
             stray: specimen ? [] : strays(await drawing.styles(), values),
             page: leaving(rules(cuts, leads, true)),
             shown, parts, misplaced, vain, stilled, missing, unfetched, lacking, unheld, carried: [...carried],
-            between: { measured: glimpsed.map(g => g.frame), left },
+            between: { measured: glimpsed.map(g => g.frame), left, below: specimen || isMeant ? undefined : below(all.map(s => s.frame), all[0]?.worn.rules.map(r => r.when) ?? []) },
             bounds: [...(job.foundation?.read.promises ?? []).flatMap(promise => hold([promise], values, specimen && !isJudged(promise) ? [] : all)), ...house(all)],
             unnamed: unnamed([job.html, ...job.parts.map(p => p.html)].join('\n'), job.foundation?.read),
             // What a part is given is only in the page, and a part that stands nowhere is not in it.

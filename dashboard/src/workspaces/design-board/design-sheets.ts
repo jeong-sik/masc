@@ -8,6 +8,7 @@ import { usePinning, wordsOn, type Pinning } from './design-pinning'
 import type { ReferenceImage } from './design-reference'
 import type { DraftSheet, Sheet } from './design-stage'
 import { useStand, type Stand } from './design-stand'
+import { screenOf } from './design-still'
 
 export interface Sheets {
   readonly sheets: readonly Sheet[]
@@ -15,7 +16,7 @@ export interface Sheets {
   /** The name of the frame on display. */
   readonly frame: string
   setFrame(name: string): void
-  /** The height of the longest page, in CSS pixels. */
+  /** The height of the tallest thing on the stage, in CSS pixels. */
   readonly tall: number
   readonly stand: Stand
   readonly pinning: Pinning
@@ -60,9 +61,15 @@ export function useSheets(
   }
   const shots = sheets.flatMap(({ shot }) => shot ? [shot] : [])
 
-  const tall = Math.max(1, ...shots.map(shot => shot.height))
+  // One whose page is not there stays a picture while the others are tried out.
+  const pictured = sheets.flatMap(({ page, shot }) => page === undefined && shot !== undefined ? [shot.height] : [])
+  const trying = shown === undefined || sheets.every(({ page }) => page === undefined) ? undefined
+    : { screen: screenOf({ frame, width: shown.width }), pictured: Math.max(0, ...pictured) }
   const front = chosen !== null && reference ? chosen + 1 : chosen
-  const stand = useStand({ count: sheets.length, chosen: front, page: Math.max(1, ...shots.map(shot => shot.width)), tall })
+  const stand = useStand({
+    count: sheets.length, chosen: front, page: Math.max(1, ...shots.map(shot => shot.width)),
+    tall: Math.max(1, ...shots.map(shot => shot.height)), trying,
+  })
 
   // The pictures of the frame on display come first, and then their pages, for whoever comes nearer. The rest are there
   // before anybody turns to them, and so is a draft before, when a word was left on it.
@@ -70,5 +77,5 @@ export function useSheets(
   const earlier = sheets.flatMap(({ before }) => before?.shot.picture ?? [])
   const files = [...picturesIn(lot, [shown]), ...pages, ...picturesIn(lot, frames.filter(one => one !== shown)), ...earlier]
   useEffect(() => board.shelf.want(files), [board.shelf, files.map(file => (typeof file === 'string' ? file : file.sha)).join()])
-  return { sheets, frames, frame, setFrame, tall, stand, pinning }
+  return { sheets, frames, frame, setFrame, tall: stand.tall, stand, pinning }
 }

@@ -4,7 +4,7 @@ import { useEffect, useState, type ChangeEvent, type MouseEvent, type ReactNode 
 import './design-stage.css'
 import { html } from '../../lib/html'
 import type { Shot } from './design-answers'
-import { scaleFor } from './design-lie'
+import { scaleFor, UNDER_THE_END } from './design-lie'
 import { Near } from './design-near'
 import { usePinch } from './design-pinch'
 import type { DraftPage, Shelf } from './design-pictures'
@@ -12,9 +12,7 @@ import { DesignPins, EarlierWords, holding, placeOn, type Pinning } from './desi
 import type { Left } from './design-pins'
 import { ReferencePicture, type ReferenceImage } from './design-reference'
 import type { Stand } from './design-stand'
-
-/** Under the end of a page there is room for the clip, so that nothing of the page stays behind it. */
-const UNDER_THE_END = 88
+import { Tried, TryKey } from './design-try'
 
 const SHORTCUTS: readonly (readonly [string, string])[] = [
   ['1–9', '시안 선택'],
@@ -52,8 +50,8 @@ export type Sheet = DraftSheet | {
 }
 
 function Page({ shelf, shot, page, scale, name, onTouch }: {
-  shelf: Shelf; shot: Shot; page: DraftPage | undefined; scale: number; name: string
-  onTouch: (event: MouseEvent<HTMLElement>) => void
+  shelf: Shelf; shot: Shot; page?: DraftPage | undefined; scale: number; name: string
+  onTouch?: ((event: MouseEvent<HTMLElement>) => void) | undefined
 }) {
   const picture = shelf.picture(shot.picture).value
   switch (picture.kind) {
@@ -166,15 +164,17 @@ function ShortcutHelp({ onClose }: { onClose: () => void }) {
 }
 
 /** One draft in its place. A page that is shorter than the others stays at its end while they scroll on. */
-function Pane({ shelf, sheet, paneWidth, left, inert, stand, pinning, overlay, children }: {
-  shelf: Shelf; sheet: Sheet; paneWidth: number; left: number; inert: boolean
+function Pane({ shelf, sheet, paneWidth, left, inert, stands, stand, pinning, overlay, children }: {
+  shelf: Shelf; sheet: Sheet; paneWidth: number; left: number; inert: boolean; stands: boolean
   stand: Stand; pinning: Pinning; overlay?: Sheet | undefined; children: ReactNode
 }) {
   const { draft, name, shot, page, before } = sheet
   const [held, hold] = useState<string | null>(null)
-  const { pane, zoom, height } = stand
-  const scale = shot === undefined ? 1 : scaleFor(pane, shot.width, zoom)
-  const drawn = shot === undefined ? null : { width: shot.width * scale, height: shot.height * scale }
+  const { pane, zoom, most, height, tried } = stand
+  const scale = shot === undefined ? 1 : scaleFor(pane, shot.width, zoom, most)
+  // One whose page is not there stays the picture that it is.
+  const seen = tried !== null && page !== undefined ? tried.screen : shot
+  const drawn = seen === undefined ? null : { width: seen.width * scale, height: seen.height * scale }
   return html`
     <figure
       className="db-pane" data-draft=${draft} aria-label=${name} inert=${inert}
@@ -184,7 +184,11 @@ function Pane({ shelf, sheet, paneWidth, left, inert, stand, pinning, overlay, c
         ? html`<p className="db-sheet db-none">이 폭으로 그린 그림이 없습니다.</p>`
         : html`
           <div className="db-sheet" style=${{ ...drawn, top: Math.min(0, height - UNDER_THE_END - drawn.height) }}>
-            ${draft === null ? html`<${ReferencePicture} image=${shot} />` : html`
+            ${draft === null ? html`<${ReferencePicture} image=${shot} />` : tried !== null ? html`
+            <${Tried}
+              key=${shot.picture} shelf=${shelf} shot=${shot} page=${page} name=${name}
+              screen=${tried.screen} scale=${scale} from=${tried.from} stands=${stands}
+            ><${Page} shelf=${shelf} shot=${shot} scale=${scale} name=${name} /><//>` : html`
             <${Page}
               shelf=${shelf} shot=${shot} page=${page} scale=${scale} name=${name}
               onTouch=${({ currentTarget, clientX, clientY }: MouseEvent<HTMLElement>) => {
@@ -230,11 +234,9 @@ function Cushion({ stand, sheet, pinning }: { stand: Stand; sheet: DraftSheet; p
     if (at !== null) pinning.point({ kind: 'place', place: { draft, ...at } })
   }
   return html`
-    <div className="db-corner" style=${{ width: stand.width }}>
-      <button type="button" className="db-cushion" aria-label="그림에 말 남기기" title="그림에 말 남기기" onClick=${put}>
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18.5 5.5a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM13.6 7.8 5 20" /></svg>
-      </button>
-    </div>`
+    <button type="button" className="db-cushion" aria-label="그림에 말 남기기" title="그림에 말 남기기" onClick=${put}>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18.5 5.5a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM13.6 7.8 5 20" /></svg>
+    </button>`
 }
 
 export function DesignStage({ shelf, sheets, tall, stand, pinning, foot, children }: {
@@ -261,11 +263,13 @@ export function DesignStage({ shelf, sheets, tall, stand, pinning, foot, childre
   const front = pinVisibleIndices.map(index => sheets[index]).find((sheet): sheet is DraftSheet =>
     sheet !== undefined && sheet.draft !== null)
 
-  // What was pointed at on a draft that has gone, in another frame, or on a hidden saved pin is out of sight.
+  // What was pointed at on a draft that has gone, in another frame, or on a hidden saved pin is out of sight. A page that
+  // is tried out has no pins at all.
   const { pointed, point } = pinning
   const at = pointed?.kind === 'place' ? pointed.place : pointed?.word
   const hiddenWord = stand.pinsHidden && pointed?.kind === 'word'
-  const seen = !hiddenWord && (at === undefined || stand.held
+  const isTried = stand.tried !== null
+  const seen = !isTried && !hiddenWord && (at === undefined || stand.held
     || pinVisibleIndices.some(index => {
       const sheet = sheets[index]
       return sheet?.draft === at.draft && sheet.shot?.frame === at.frame
@@ -304,7 +308,7 @@ export function DesignStage({ shelf, sheets, tall, stand, pinning, foot, childre
               ? html`
                 <${Pane}
                   key=${primarySheet.draft ?? 'reference'} shelf=${shelf} sheet=${primarySheet}
-                  paneWidth=${slot} left=${Math.max(0, (groundWidth - slot) / 2)} inert=${false}
+                  paneWidth=${slot} left=${Math.max(0, (groundWidth - slot) / 2)} inert=${false} stands=${true}
                   stand=${stand} pinning=${pinning} overlay=${compareSheet}
                 >${foot(primaryIndex)}<//>`
               : sheets.map((sheet, index) => {
@@ -334,11 +338,14 @@ export function DesignStage({ shelf, sheets, tall, stand, pinning, foot, childre
                 return html`
                   <${Pane}
                     key=${sheet.draft ?? 'reference'} shelf=${shelf} sheet=${sheet}
-                    paneWidth=${paneWidth} left=${left} inert=${inert}
+                    paneWidth=${paneWidth} left=${left} inert=${inert} stands=${stand.standing.includes(index)}
                     stand=${stand} pinning=${pinning}
                   >${foot(index)}<//>`
               })}
-            ${front !== undefined && html`<${Cushion} stand=${stand} sheet=${front} pinning=${pinning} />`}
+            <div className="db-corner" style=${{ width }}>
+              <${TryKey} stand=${stand} waits=${pointed?.kind === 'place'} />
+              ${front !== undefined && !isTried && html`<${Cushion} stand=${stand} sheet=${front} pinning=${pinning} />`}
+            </div>
           </div>
         </div>
       </div>

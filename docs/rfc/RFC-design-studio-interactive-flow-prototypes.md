@@ -154,17 +154,22 @@ export type Step =
 
 - **기본 화면 유지**: `DesignChoose`(`design-choose.ts`)와 `DesignDraft`(`design-draft.ts`)의 기본 비교 화면은 지금처럼 정적 WebP(`DesignStage`)다. 휴대폰 5분 선택(앞선 RFC 6장)과 좌표 기반 `DesignPins`가 깨지지 않는다.
 - **페이지 넘기기**: 페이지가 여럿인 시안은 `DesignFrames` 옆에 페이지 선택기를 띄워 각 페이지의 WebP를 같은 자리에서 넘겨 본다. 링크의 자리는 그림과 함께 온다. 그림을 누르면 지금은 그 자리의 요소를 보여 주고 메모를 받는다. 그래서 링크를 따라가는 누르기는 따로 켠다.
-- **선택적 「프로토타입 체험」 패널**:
-  - 같은 페이지 목록과 링크에서 두 문서를 만든다. 독립 파일 `prototype.html`의 링크는 `#screen-<id>`, 보드용 문서의 링크는 `about:srcdoc#screen-<id>`다. 유효한 폼에서만 나타나는 이동 링크에도 출력별 주소를 적용한다. `srcdoc`에 상대 조각 주소를 쓰면 부모 문서의 기준 주소로 해석된다.
-  - 보드용 문서에서 페이지로 가지 않는 링크는 지금 페이지를 가리키게 바꾼다. 눌러도 프레임이 바깥 주소로 가지 않는다.
-  - 사용자가 「프로토타입 체험」을 열면 보드는 선택한 디자인·시안 리비전·렌더 결과에 대해 새 읽기 전용 `lane_operator` 동작으로 보드용 문서를 요청한다. 이 동작은 선택과 보관한 문서의 출처가 일치할 때만 바이트를 반환한다. 선택을 바꾼 뒤 도착한 이전 응답은 표시하지 않는다.
-  - 기존 `Picture` 동작은 그림과 발행 TAR를 읽는다. 보드용 HTML 동작은 청크 전송 형식(원시 768 KiB, base64 인코딩 후 1 MiB)과 수신 SHA-256 대조를 재사용한다. 별도 HTTP 경로는 필요 없다.
+- **선택적 「써 보기」**: 무대의 단추를 누르면 그림 자리에 페이지가 열린다. 페이지가 하나인 시안에는 이미 있다(`design-try.ts`, `design-live.ts`). 여럿인 시안은 같은 창에 `prototype.html`을 연다.
+  - **보드용 문서를 따로 만들지 않는다.** 보드가 받은 문서를 보이기 전에 밖에서 고친다.
+    - `#screen-<id>`처럼 문서 안을 가리키는 링크는 `about:srcdoc#screen-<id>`로 바꾼다. 유효한 폼에서만 나타나는 이동 링크도 같다. `srcdoc` 안에서는 상대 조각 주소가 부모 문서의 기준 주소로 풀린다. 링크를 그 주소로 고르는 스타일(`a[href="#…"]`)도 같이 바꾼다.
+    - 다른 곳으로 가는 링크는 주소를 그대로 두고 새 창을 달라고 하게 한다(`<base target="_blank">`). 샌드박스가 그 창을 막으니 눌러도 아무 데도 가지 않고, 링크의 모습은 그림과 같다.
+    - 폼도 새 창을 달라고 하게 한다. `target="_self"`인 폼을 대시보드의 CSP가 막으면 Chrome 158은 문서 자리에 「차단됨」 화면을 띄운다. 새 창으로 돌리면 문서가 그대로 남는다.
+    - 마우스가 있는지, 어두운 화면인지 묻는 미디어 쿼리에는 틀의 기기로 답한다. 움직임을 줄일지는 보는 사람의 설정을 따른다.
+  - 페이지가 하나인 시안의 문서는 이미 있는 `Page` 동작이 준다. 여럿인 시안에서 「써 보기」를 누르면 보드는 선택한 디자인·시안 리비전·렌더 결과에 대해 새 읽기 전용 `lane_operator` 동작으로 `prototype.html`을 요청한다. 이 동작은 선택과 보관한 문서의 출처가 일치할 때만 바이트를 반환한다. 선택을 바꾼 뒤 도착한 이전 응답은 표시하지 않는다.
+  - 새 동작은 `Picture`와 `Page`의 청크 전송 형식(원시 768 KiB, base64 인코딩 후 1 MiB)과 수신 SHA-256 대조를 재사용한다. 별도 HTTP 경로는 필요 없다.
   - 받아온 HTML은 격리된 iframe 안에서만 띄운다.
     ```html
-    <iframe sandbox="allow-forms" srcdoc="..." title="인터랙티브 프로토타입"></iframe>
+    <iframe sandbox="allow-same-origin allow-forms" srcdoc="..." title="2번 써 보기"></iframe>
     ```
-  - `allow-forms` 하나만 넣는다. 이것이 없으면 브라우저가 폼을 검증하기 전에 멈춰서, 빈 칸으로 「다음」을 눌러도 아무 일이 없다. 보내기는 `SEALED` CSP의 `form-action 'none'`이 막는다.
-  - `allow-scripts`, `allow-same-origin`, `allow-top-navigation`은 넣지 않는다. 문서 자체의 `SEALED` CSP와 합쳐져 대시보드 세션 쿠키·DOM·네트워크에 닿을 경로가 없다.
+  - **`allow-forms`**: 브라우저는 샌드박스부터 보고, 그다음에 칸을 검증하고 대화상자를 닫는다. 이것이 없으면 빈 칸으로 「다음」을 눌러도 아무 일이 없고, `<form method="dialog">`의 「닫기」도 듣지 않는다. 보내기는 문서의 `SEALED` CSP가 막고, `srcdoc`이 물려받는 대시보드의 CSP도 막는다. 둘 다 `form-action 'none'`이다.
+  - **`allow-same-origin`**: 보드가 문서를 밖에서 고치고, 그림에서 보던 줄로 옮기고, 돌아올 때 그 줄을 읽으려면 있어야 한다. 페이지가 이것으로 할 수 있는 일은 없다. 쿠키나 대시보드의 DOM을 읽으려면 스크립트가 돌아야 한다. 폼이 정말 나가면 대시보드의 쿠키가 붙지만, 위의 두 CSP가 보내기를 막는다.
+  - `allow-scripts`는 넣지 않는다. `allow-same-origin`과 함께 넣으면 페이지가 제 샌드박스를 벗길 수 있다. `allow-popups`와 `allow-top-navigation`도 넣지 않는다.
+  - **창의 크기**: 틀의 크기다. 창 안의 손가락과 휠은 무대가 아니라 문서를 움직인다. 창이 무대 밖으로 나가면 거기 있는 것을 누를 길이 없어서, 창을 무대에 통째로 넣는다. 넓은 무대에서는 70%까지 줄이고, 그래도 모자라면 400줄까지 낮춘다. 휴대폰에서는 먼저 낮추고, 400줄이 안 들어갈 때만 70%까지 줄인다. 무대가 368px보다 낮으면 무대를 내려서 나머지를 본다.
 
 ## 3. 보안 증명 (Defense-in-Depth)
 
@@ -172,8 +177,9 @@ export type Step =
 |---|---|---|---|
 | `<script>`, `on*`, `javascript:` | `still.ts:20,112`에서 제거 | `default-src 'none'` (`compose.ts:62`), `script-src 'none'` (`eyes/look.ts:127`) | `Emulation.setScriptExecutionDisabled(true)` (`eyes/browser.ts:193`), 보드 iframe에 `allow-scripts` 미부여 |
 | 외부 그림·스타일·글꼴 요청 | `still.ts:28-33,63-125`에서 제거 | `img-src data:; font-src data:` | `--host-resolver-rules=MAP * ~NOTFOUND`, `--proxy-server=http://127.0.0.1:9`, `Fetch.failRequest` |
-| `<form action="https://...">` 데이터 유출 | 페이지로 가지 않는 폼을 자리와 함께 알린다 | `form-action 'none'` | 엔진은 오프라인 Chromium. 보드 iframe의 `allow-forms`는 검증만 살리고, 보내기는 CSP가 막는다 |
-| 링크의 바깥 주소(`../`, `http://`) | 페이지 이름에 `.html`을 붙인 것만 페이지로 읽는다. 보드용 문서에서는 나머지를 지금 페이지로 바꾼다 | `base-uri 'none'` | 가상 라우터가 시안에 있는 페이지만 응답한다. iframe에 `allow-top-navigation`과 `allow-popups` 미부여 |
+| `<form action="https://...">` 데이터 유출 | 페이지로 가지 않는 폼을 자리와 함께 알린다 | `form-action 'none'` | 엔진은 오프라인 Chromium. 보드 iframe의 `allow-forms`는 검증과 대화상자 닫기만 살리고, 보내기는 문서의 CSP와 대시보드의 CSP가 각각 막는다 |
+| 링크의 바깥 주소(`../`, `http://`) | 페이지 이름에 `.html`을 붙인 것만 페이지로 읽는다. 보드에서는 나머지가 새 창을 달라고 하게 바꾼다 | `base-uri 'none'` | 가상 라우터가 시안에 있는 페이지만 응답한다. iframe에 `allow-top-navigation`과 `allow-popups` 미부여 |
+| 대시보드의 쿠키와 DOM | `still.ts`에서 스크립트 제거 | `default-src 'none'` | 보드 iframe에 `allow-same-origin`은 있고 `allow-scripts`는 없다. 읽을 스크립트가 돌지 못한다 |
 | 무한 루프·거대 플로우 DoS | 흐름은 16단계, 한 번에 그리는 그림은 40장 | — | `limits.ts:20` CPU 60s · RSS 3,000MB · 시계 300s 감시 |
 
 ## 4. 증명, 판 번호와 프로토콜
@@ -207,7 +213,7 @@ export type Step =
 | `lib/design_studio_worker/design_studio_exports.ml:154-187`, `design_studio_tools.{mli,ml}` | `how` 형상에 `flow` 추가, 여러 페이지를 적는 법 |
 | `lib/design_studio_worker/design_studio_read_draft.ml:33-38`, `design_studio_report.ml` | 페이지 하나의 글과 개요, 페이지 목록과 흐름 한 줄 |
 | `lib/design_studio_worker/design_studio_pieces.ml:14-27`, `design_studio_releases.ml:104-111` | 페이지 파일을 `A_part` 조각으로 |
-| `lib/design_studio_worker/design_studio_board.ml:90-94`, `design_studio_operator.ml:27-67` | 그림마다 페이지와 링크. 새 `Read` 동작 `prototype`에서 선택과 출처를 확인한 뒤 보드용 HTML을 청크로 반환 |
+| `lib/design_studio_worker/design_studio_board.ml:90-94`, `design_studio_operator.ml:27-67` | 그림마다 페이지와 링크. 새 `Read` 동작 `prototype`에서 선택과 출처를 확인한 뒤 `prototype.html`을 청크로 반환 |
 
 ### TypeScript 엔진·대시보드·문서 지점
 
@@ -217,7 +223,7 @@ export type Step =
 - `tools/design/src/eyes/look.ts:119-216`: 시안에 있는 다른 페이지를 `Fetch.requestPaused`에서 응답한다.
 - `tools/design/src/flow.ts`(신규), `tools/design/src/tell-flow.ts`(신규), `tools/design/src/studio.ts:86-98`: `Hand.flow` 구현과 기본 약속 + `keep` 연쇄 측정.
 - `tools/design/src/carry/carry.ts`, `tools/design/src/carry/prototype.ts`(신규), `tools/design/src/carry/guide.ts`: 페이지 파일과 무JS `prototype.html` 생성.
-- `dashboard/src/workspaces/design-board/`: `design-answers.ts`, `design-look.ts`, `design-sheets.ts`, `design-stage.ts`, `design-draft.ts`, `design-choose.ts`, `design-prototype.ts`(신규 미리보기).
+- `dashboard/src/workspaces/design-board/`: `design-answers.ts`, `design-look.ts`, `design-sheets.ts`, `design-stage.ts`, `design-draft.ts`, `design-choose.ts`. 창은 `design-try.ts`와 `design-live.ts`에 이미 있다.
 - `addons/design-studio/skills/design-studio/SKILL.md`, `addons/design-studio/guide.md`: 여러 페이지 적는 법과 `design_look flow` 안내.
 
 ## 6. 범위 밖 (Out of Scope)
@@ -247,11 +253,11 @@ export type Step =
 | 위험 | 지금 아는 것 | 대응 |
 |---|---|---|
 | 스크립트를 끈 채 실제로 눌러 다음 페이지로 가는 길 | 표준과 Chromium 소스에서 읽었다. 폰 폭에서는 `emulationOf`(`eyes/look.ts`)가 마우스 누름을 손가락 누름으로 바꾼다 | 폰 폭과 넓은 폭에서 링크, 폼, `details`, `popover`, `dialog`를 눌러 본다 |
-| `prototype.html`의 `:target` 규칙과 `about:srcdoc#screen-<id>` | 아직 띄워 보지 않았다 | Chromium, Firefox, WebKit에서 눌러 본다 |
+| `prototype.html`의 `:target` 규칙과 `about:srcdoc#screen-<id>` | 페이지가 하나인 시안에서는 `about:srcdoc#…` 링크가 문서를 다시 읽지 않고 그 자리로 가고, `:target` 규칙도 적용된다(`theme-design-try.mjs`, Chromium). `prototype.html`은 아직 띄워 보지 않았다 | Chromium, Firefox, WebKit에서 눌러 본다 |
 | `@scope (#screen-<id>)` 지원 범위와 스타일 격리 | 최신 Chromium·Safari·Firefox가 `@scope`를 지원하지만, 페이지 안에 적은 CSS에 `:root`나 `body` 규칙이 있으면 스코프 밖으로 샐 수 있다 | `prototype.ts`가 페이지 안에 적은 CSS의 `:root`/`body` 셀렉터를 `#screen-<id>`로 재작성하고, 다시 그려 다른 곳을 `Loss`에 적는다 |
 | 16단계 플로우나 40장 그리기가 `limits.ts` 60초 CPU 한도에 걸릴 수 있다 | 페이지 열한 장을 두 폭으로 그릴 때 한 장에 평균 0.39초였다(GitHub Ubuntu, 2026-12-27, 시계로 잼). CPU 시간은 재지 않았다 | 1단계의 첫 실행에서 열두 페이지를 두 폭으로 그려 CPU 시간을 재고 한도를 정한다. `flow`는 단계당 `see()`에서 변하지 않은 글꼴 재계산을 건너뛴다 |
 | `form:valid`/`:invalid` CSS 전환만으로 입력 필드 내 직통 `Enter` 제출이나 다중 단계 분기를 `prototype.html`에서 완전히 표현하기 어렵다 | 무JS 제약의 본질적 한계다 | 검증이 필요한 여정은 `design_look flow`가 Chromium의 실제 제출로 확인하고, 클릭·키보드 동치를 보장하지 못하는 전환은 `Loss`에 `approximated`로 빠짐없이 적는다 |
-| 보드 iframe 안에서 `popover`나 `<dialog>` 상단 레이어가 일부 브라우저에서 클리핑될 수 있다 | iframe 뷰포트 크기에 갇힌다 | 보드의 미리보기 iframe 높이를 선택 프레임 크기(예: `390×844`)로 명시하고 모바일 스크롤을 내부에 둔다 |
+| 보드 iframe 안에서 `popover`나 `<dialog>` 상단 레이어가 일부 브라우저에서 클리핑될 수 있다 | iframe 뷰포트 크기에 갇힌다 | 창을 무대에 통째로 넣는다(C5). 그러면 창 가운데에 열리는 것도 보인다. 스크롤은 문서 안에 둔다 |
 
 ## 9. 두 방식을 견준 것
 
@@ -281,6 +287,6 @@ export type Step =
 
 1. **이동은 `data-go` 대신 `href`와 `action`으로 적는다.** `data-go`만 붙인 `<a>`는 브라우저에게 링크가 아니다. Tab이 서지 않고, `a[href]` 스타일이 적용되지 않고, `state: focus`가 찾지 못한다. 내보낼 때 `<button>`을 `<a>`로 바꾸면 `button`에 준 스타일도 떨어진다.
 2. **틀린 칸은 실제로 제출해서 찾는다.** `checkValidity()`는 틀린 칸을 찾지만 그 칸을 `:user-invalid`로 만들지 않는다. 제출하거나 고친 칸을 떠나야 그렇게 된다([폼 제출](https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#form-submission-algorithm), [`:user-invalid`](https://html.spec.whatwg.org/multipage/semantics-other.html#selector-user-invalid)). `checkValidity()`만 부르면 거절된 단계의 그림에 빨간 칸이 없다.
-3. **보드 iframe에 `allow-forms`를 넣는다.** 표준의 제출 순서에서 샌드박스 검사가 폼 검증보다 앞이다. `sandbox=""`이면 틀린 칸을 알리기 전에 제출이 끝난다.
+3. **보드 iframe에 `allow-forms`를 넣는다.** 표준의 제출 순서에서 샌드박스 검사가 폼 검증보다 앞이다. `sandbox=""`이면 틀린 칸을 알리기 전에 제출이 끝난다. `<form method="dialog">`로 대화상자를 닫는 것도 그 뒤라서 함께 막힌다.
 4. **숨기는 규칙을 가장 세게 한다.** 페이지의 `body { display: grid }`가 `#screen-order { display: grid }`로 바뀌면 `.ds-screen { display: none }`을 이긴다. 그러면 여러 페이지가 한꺼번에 보인다.
 5. **페이지 안의 자리로 가는 링크를 살핀다.** `#pay`로 가면 `:target`이 페이지에서 그 자리로 옮겨 가서 첫 페이지가 나온다. 두 페이지가 같은 `id`를 쓰면 첫 페이지의 것만 찾는다.

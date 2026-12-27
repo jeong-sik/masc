@@ -28,25 +28,17 @@ let path ~base_path ~subject (d:Lane_addon_config.declaration) (connection:C.t) 
   Filename.concat (root ~base_path) (Filename.concat subject (Filename.concat installation (connection.id ^ ".json")))
 let record_fields = Json_decode_fields.object_fields ~context:"webhook approval record"
   ~required:["version";"principal";"approval_revision";"key"]
-let exact_key ~subject ~declaration ~connection body =
+type unusable_record = Unreadable of string | Not_approved
+let record_key ~subject ~declaration ~connection body =
+  let unreadable detail = Unreadable detail in
   try
-    let* fields = record_fields (Yojson.Safe.from_string body) in
+    let* fields = record_fields (Yojson.Safe.from_string body) |> Result.map_error unreadable in
     match List.assoc "version" fields,List.assoc "principal" fields,List.assoc "approval_revision" fields,List.assoc "key" fields with
     | `Int 1,`String owner,`String revision,`String key
       when String.equal owner subject && String.equal revision (approval_revision declaration connection) ->
-        let+ _ = decode_key connection.C.protocol key in key
-    | _ -> Error "webhook approval does not match its current owner and connection"
-  with Yojson.Json_error _ -> Error "invalid webhook approval record"
-let inspect_record ~subject ~declaration ~connection body =
-  try match record_fields (Yojson.Safe.from_string body) with
-    | Error _ -> Grant_invalid_key
-    | Ok fields ->
-        (match List.assoc "version" fields,List.assoc "principal" fields,List.assoc "approval_revision" fields,List.assoc "key" fields with
-         | `Int 1,`String owner,`String revision,`String key when String.equal owner subject ->
-             if not (String.equal revision (approval_revision declaration connection)) then Grant_needs_reapproval
-             else (match decode_key connection.C.protocol key with Ok _ -> Grant_ready | Error _ -> Grant_invalid_key)
-         | _ -> Grant_needs_reapproval)
-  with Yojson.Json_error _ -> Grant_invalid_key
+        decode_key connection.C.protocol key |> Result.map_error unreadable
+    | _ -> Error Not_approved
+  with Yojson.Json_error _ -> Error (Unreadable "invalid webhook approval record")
 let inspect ~base_path ~declaration ~connection =
   match connection.C.identity with
   | Installation -> Grant_storage_unavailable
@@ -59,7 +51,11 @@ let inspect ~base_path ~declaration ~connection =
                ~ownership_root:(secrets_root ~base_path) file with
            | Error _ -> Grant_storage_unavailable
            | Ok None -> Grant_missing
-           | Ok (Some row) -> inspect_record ~subject ~declaration ~connection row.content)
+           | Ok (Some row) ->
+               match record_key ~subject ~declaration ~connection row.content with
+               | Ok _ -> Grant_ready
+               | Error Not_approved -> Grant_needs_reapproval
+               | Error (Unreadable _) -> Grant_invalid_key)
 let read ~base_path ~subject ~declaration ~connection =
   let* keeper = match connection.C.identity with Keeper name -> Ok name | Installation -> Error "not a personal webhook" in
   let* current = Keeper_connection_subject.(keeper_subject keeper |> Result.map_error no_principal_to_string) in
@@ -70,7 +66,9 @@ let read ~base_path ~subject ~declaration ~connection =
       |> Result.map_error (fun _ -> "webhook approval unavailable") in
   match observed with
   | None -> Error "webhook owner has not provisioned this connection"
-  | Some row -> exact_key ~subject ~declaration ~connection row.content
+  | Some row -> record_key ~subject ~declaration ~connection row.content |> Result.map_error (function
+      | Unreadable detail -> detail
+      | Not_approved -> "webhook approval does not match its current owner and connection")
 let authorize_declaration ~base_path (d:Lane_addon_config.declaration) =
   List.fold_left (fun prior (connection:C.t) -> let* () = prior in match connection.identity with
     | Installation -> Ok () | Keeper name ->

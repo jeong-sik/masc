@@ -49,7 +49,7 @@ let read_key ~base_path ~subject declaration (item:C.t) = match item.identity wi
   | Keeper _ -> Lane_webhook_grant.read ~base_path ~subject ~declaration ~connection:item
   | Installation ->
       let ownership_root,path = installation_secret_path ~base_path ~declaration item in
-      (match read_secret ~ownership_root ~path with Ok (Some value) -> Ok value
+      (match read_secret ~ownership_root ~path with Ok (Some value) -> Lane_webhook_grant.decode_key item.protocol value
        | Ok None | Error _ -> Error "webhook credential unavailable")
 let selected (d:Lane_addon_config.declaration) binding_id =
   if not d.enabled then Error Binding_unavailable else
@@ -65,9 +65,7 @@ let materialize ~declaration:(d:Lane_addon_config.declaration) ~owner ~principal
     | Installation,None -> Ok ()
     | Installation,Some _ -> Error Owner_mismatch in
   let* principal = principal item.identity in
-  let* encoded_key = read_key ~subject:(digest principal) d item |> Result.map_error (fun _ -> Credential_unavailable) in
-  let* key = Lane_webhook_grant.decode_key item.protocol encoded_key
-      |> Result.map_error (fun _ -> Credential_unavailable) in
+  let* key = read_key ~subject:(digest principal) d item |> Result.map_error (fun _ -> Credential_unavailable) in
   let owner = Option.fold ~none:`Null ~some:(fun value -> `String value) owner in
   let authority_revision = digest (`Assoc ["run",`String d.run_id;"installation",`String d.id;
       "configuration_revision",`String d.revision;"connection",C.to_json item;"principal",principal;"owner",owner;
@@ -284,9 +282,11 @@ module For_testing = struct
   let principal ~keeper_admitted identity = match identity with
     | Installation -> Ok (identity_to_json identity)
     | Keeper keeper -> if keeper_admitted then Ok (operator_principal keeper) else Error Identity_unavailable
-  let fixture_reader ~read_secret ~base_path ~subject:_ declaration connection =
+  let fixture_reader ~read_secret ~base_path ~subject:_ declaration (connection:C.t) =
     let ownership_root,path = installation_secret_path ~base_path ~declaration connection in
-    match read_secret ~ownership_root ~path with Ok (Some key) -> Ok key | Ok None | Error _ -> Error "fixture key unavailable"
+    match read_secret ~ownership_root ~path with
+    | Ok (Some key) -> Lane_webhook_grant.decode_key connection.protocol key
+    | Ok None | Error _ -> Error "fixture key unavailable"
   let resolve_inbound ~declaration ~owner ~keeper_admitted ~read_secret ~base_path ~binding_id =
     make_inbound ~declaration ~owner ~principal:(principal ~keeper_admitted)
       ~read_key:(fixture_reader ~read_secret ~base_path) ~binding_id

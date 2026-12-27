@@ -28,6 +28,6 @@ val provision : config:Workspace.config -> caller:Keeper_access.caller -> keeper
     first refuse any other retained installation owner. No worker is started. *)
 val read : base_path:string -> subject:string -> declaration:Lane_addon_config.declaration ->
   connection:Lane_webhook_config.t -> (string, string) result
-(** Serialized key only after matching current principal and exact approval. *)
+(** The decoded key, only after matching current principal and exact approval. *)
 val authorize_declaration : base_path:string -> Lane_addon_config.declaration -> (unit, string) result
 (** Every personal connection needs its own owner's matching durable approval. *)

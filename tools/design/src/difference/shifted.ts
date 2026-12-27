@@ -141,7 +141,7 @@ export function shifted(laid: Laid, causes: Causes, { room, moving }: Wrote): Fi
     return {
       ...(came.length && last ? { parts: ends(last, axis) } : {}),
       hangs: [
-        ...own(t), ...laying(t, axis), ...laying(above, axis), ...came.flatMap(own), `${t.mark} dress`,
+        ...own(t), ...laying(t, axis), ...laying(above, axis), ...came.flatMap(own), ...(last ? [...ends(last, axis), ...laying(last, axis)] : []), `${t.mark} dress`,
         ...(above ? [`${above.mark} dress`] : []), ...(above && inText(laid, t) ? words(above) : []),
       ],
       far: [

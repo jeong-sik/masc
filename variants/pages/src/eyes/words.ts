@@ -67,8 +67,6 @@ export interface Line extends Writing {
   readonly past: readonly number[]
   /** What lies between two of its words, in px. */
   readonly space: number
-  /** Its author takes it back, in `s` or `del`, so a line through it is meant. */
-  readonly withdrawn: boolean
 }
 export type Point = readonly [number, number]
 /** What is known of a line once it is set again. */
@@ -188,7 +186,7 @@ export function readWords(tools: Inside): Words {
     const rooms = down || rolls || s.direction === 'rtl' ? [] : roomsOf(e)
     let block = blockOf.get(host)
     if (!block) { block = { index: blockOf.size, rows: [], size, chars: 0 }; blockOf.set(host, block) }
-    const drawn = isDrawn(e), idle = isIdle(e), at = placeOf(host), by = placeOf(e), filled = fill[3] < 1 && isFilled(e), withdrawn = !!e.closest('s, del, strike')
+    const drawn = isDrawn(e), idle = isIdle(e), at = placeOf(host), by = placeOf(e), filled = fill[3] < 1 && isFilled(e)
     runs.forEach((q, k) => {
       const before = runs[k - 1], after = runs[k + 1], words = text.slice(q.from, q.to), h = q.bottom - q.top, y = q.top + scrollY
       // A raised figure or a smaller word goes on with the last row, beside its end. The next line of a text does not, nor does the next of its columns.
@@ -213,7 +211,7 @@ export function readWords(tools: Inside): Words {
           ? brokenAt(own, q.to, host) : null,
         lost: tenth(Math.max(0, Math.max(right - shut.right, shut.left - left, bottom - shut.bottom, shut.top - top) - (setting ? 0 : size * ROOM))),
         within: Math.round(extent(seen) / Math.max(1, letters.w * letters.h) * 100) / 100,
-        out: frame && past > 0 ? { box: placeOf(frame), by: tenth(past) } : null, past: rooms.map(one => tenth(one + scrollX)).filter(one => right > one + 1), space, withdrawn,
+        out: frame && past > 0 ? { box: placeOf(frame), by: tenth(past) } : null, past: rooms.map(one => tenth(one + scrollX)).filter(one => right > one + 1), space,
       })
       block.chars += words.length
     })

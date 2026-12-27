@@ -101,8 +101,7 @@ export interface Foundation {
 export interface Problem { readonly line: number; readonly why: string }
 export type Read<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly problems: readonly Problem[] }
 
-/** What a line can decide. */
-export const NAME = /^[a-z][a-z0-9-]*(\.[a-z0-9][a-z0-9-]*)*$/
+const NAME = /^[a-z][a-z0-9-]*(\.[a-z0-9][a-z0-9-]*)*$/
 /** A name as CSS can have it, without its dots. */
 export const dashed = (name: string): string => name.replaceAll('.', '-')
 /** The one name that belongs to no facet: the screens that ranges run between. */

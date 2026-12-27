@@ -1,6 +1,6 @@
 import { append, attr, field, gpTree, one, refs } from './gp-tree.mjs'
 import { alignVoices } from './gp-rhythm.mjs'
-import { copyHarmony } from './gp-harmony-edit.mjs'
+import { copyBarSettings } from './gp-harmony-edit.mjs'
 import { relocateEvents } from './gp-continuity.mjs'
 import { arrangeEvents, copyEvents } from './gp-range-events.mjs'
 import { checkInstruments, checkWritten, insertion, instruments, rememberBars, selection } from './gp-range-structure.mjs'
@@ -45,7 +45,7 @@ export function copyWritten({ archiveId, tree, score }, first, last, { cut = fal
   const bars = append(doc.documentElement, 'MasterBars')
   for (const master of tree.masters.slice(first, end)) bars.appendChild(doc.importNode(master, true))
   const snapshot = gpTree(doc)
-  snapshot.masters.forEach((master, i) => copyHarmony(tree, tree.masters[first + i], snapshot, master))
+  snapshot.masters.forEach((master, i) => copyBarSettings(tree, tree.masters[first + i], snapshot, master))
   transfer(tree, snapshot, snapshot.masters)
   const block = Object.freeze({ first, last, length: end - first })
   clips.set(block, {
@@ -70,7 +70,7 @@ function arrange(tree, score, pieces, deleting) {
     const rows = clip ? clip.tree.masters.map(master => tree.doc.importNode(master, true))
       : tree.masters.slice(start, end)
     if (clip) {
-      rows.forEach((master, i) => copyHarmony(clip.tree, clip.tree.masters[i], tree, master))
+      rows.forEach((master, i) => copyBarSettings(clip.tree, clip.tree.masters[i], tree, master))
       transfer(clip.tree, tree, rows)
     }
     const entries = clip ? clip.written : rememberBars(score, start, end)

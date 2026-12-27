@@ -63,15 +63,21 @@ let request_line_read_timeout_s = 10.0
 let socket_name_bytes = 16
 let auth_bytes = 24
 
-let matches ~(backend : Keeper_microvm_backend.t option)
+type listener_change = Keep_listener | Restart_lane | Unsupported_policy
+
+let listener_change ~(backend : Keeper_microvm_backend.t option)
     ~(mode : Keeper_types_profile_sandbox.network_mode) endpoint =
   match mode, endpoint with
-  | (Network_none | Network_inherit), None -> true
-  | (Network_none | Network_inherit), Some _ | Network_policy, None -> false
-  | Network_policy, Some bound ->
-    match Option.bind backend Keeper_microvm_backend.policy_transport, bound.address with
-    | Some Guest_vsock, Vsock _ | Some Host_gateway, Tcp _ -> true
-    | Some Guest_vsock, Tcp _ | Some Host_gateway, Vsock _ | None, _ -> false
+  | (Network_none | Network_inherit), None -> Keep_listener
+  | (Network_none | Network_inherit), Some _ -> Restart_lane
+  | Network_policy, current ->
+    match Option.bind backend Keeper_microvm_backend.policy_transport, current with
+    | None, _ -> Unsupported_policy
+    | Some Guest_vsock, Some { address = Vsock _; _ }
+    | Some Host_gateway, Some { address = Tcp _; _ } -> Keep_listener
+    | Some _, None
+    | Some Guest_vsock, Some { address = Tcp _; _ }
+    | Some Host_gateway, Some { address = Vsock _; _ } -> Restart_lane
 ;;
 
 let with_listener ~net ~(transport : Keeper_microvm_backend.policy_transport) ~slot serve =

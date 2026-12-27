@@ -135,6 +135,12 @@ let with_proxy ~base_path ~keeper_name ~net ~clock ~slot upstream use =
     | Some transport -> transport
     | None -> failwith "missing Firecracker policy transport" in
   Egress.with_listener ~net ~transport ~slot @@ fun endpoint socket ->
+  let change runtime =
+    Egress.listener_change ~backend:(Some runtime) ~mode:Network_policy (Atomic.get slot) in
+  expect "the active Firecracker proxy would be restarted"
+    (change backend = Egress.Keep_listener);
+  expect "an Apple guest would reuse a vsock proxy"
+    (change Keeper_microvm_backend.Apple_container = Egress.Restart_lane);
   let path = match endpoint.address, Eio.Net.listening_addr socket with
     | Vsock {path; _}, `Unix actual when path = actual -> path
     | (Tcp _ | Vsock _), (`Unix _ | `Tcp _) -> failwith "expected a private vsock proxy" in

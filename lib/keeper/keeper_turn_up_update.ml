@@ -163,19 +163,29 @@ let runtime_synced_result ~keeper_name (updated : keeper_meta) runtime_sync =
 type deferral_blocker =
   | No_running_lane
   | Egress_proxy_change_required
+  | Policy_runtime_required
 
 let deferral_blocker ~base_path (updated : keeper_meta) =
-  match Keeper_registry.get ~base_path updated.name with
-  | None -> Some No_running_lane
-  | Some entry ->
-    let backend = Keeper_meta_contract.microvm_backend_for_profile
-        ~sandbox_profile:updated.sandbox_profile updated.microvm_backend in
-    if Keeper_egress_lane.matches ~backend ~mode:updated.network_mode (Atomic.get entry.egress_proxy)
-    then None
-    else Some Egress_proxy_change_required
+  let backend = Keeper_meta_contract.microvm_backend_for_profile
+      ~sandbox_profile:updated.sandbox_profile updated.microvm_backend in
+  let lane = Keeper_registry.get ~base_path updated.name in
+  let endpoint = match lane with
+    | None -> None
+    | Some entry -> Atomic.get entry.egress_proxy in
+  match Keeper_egress_lane.listener_change ~backend ~mode:updated.network_mode endpoint, lane with
+  | Unsupported_policy, _ -> Some Policy_runtime_required
+  | (Keep_listener | Restart_lane), None -> Some No_running_lane
+  | Restart_lane, Some _ -> Some Egress_proxy_change_required
+  | Keep_listener, Some _ -> None
 ;;
 
 let deferral_blocker_message ~keeper_name = function
+  | Policy_runtime_required ->
+    Printf.sprintf
+      "keeper %s configuration was saved and published, but the selected \
+       runtime cannot open a policy proxy. Choose a microvm_backend that \
+       supports policy or change network_mode before calling masc_keeper_up again."
+      keeper_name
   | No_running_lane ->
     Printf.sprintf
       "keeper %s configuration was saved and published, but a turn holds the \

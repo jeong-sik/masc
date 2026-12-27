@@ -48,13 +48,15 @@ type endpoint =
     private Unix socket to which Firecracker forwards guest connections.
     The credential belongs to this listener only. *)
 
-val matches
+type listener_change = Keep_listener | Restart_lane | Unsupported_policy
+
+val listener_change
   :  backend:Keeper_microvm_backend.t option
   -> mode:Keeper_types_profile_sandbox.network_mode
   -> endpoint option
-  -> bool
-(** A change can wait for the next turn only if the existing lane already
-    has exactly the listener that turn needs. *)
+  -> listener_change
+(** Only [Keep_listener] can wait for the next turn. Restarting a lane
+    cannot supply a transport that its runtime does not implement. *)
 
 val with_listener
   :  net:[> 'tag Eio.Net.ty] Eio.Net.t

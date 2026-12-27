@@ -154,22 +154,32 @@ let test_a_listener_holds_only_the_last_valid_rules () =
 let test_a_turn_can_defer_only_with_the_right_listener () =
   let module Backend = Masc.Keeper_microvm_backend in
   let tcp = Some { Lane.address = Tcp 50123; auth = "fixture" } in
-  let accepts backend mode endpoint = Lane.matches ~backend:(Some backend) ~mode endpoint in
+  let change backend mode endpoint =
+    Lane.listener_change ~backend ~mode endpoint in
+  let policy backend endpoint =
+    change backend Keeper_types_profile_sandbox.Network_policy endpoint in
   check bool "an Apple gateway can stay on its lane" true
-    (accepts Backend.Apple_container Network_policy tcp);
+    (policy (Some Backend.Apple_container) tcp = Lane.Keep_listener);
+  check bool "Firecracker must replace an Apple gateway" true
+    (policy (Some Backend.Firecracker) tcp = Lane.Restart_lane);
   List.iter (fun backend ->
-    check bool "no other backend can inherit the Apple proxy" false
-      (accepts backend Network_policy tcp))
-    [ Backend.Firecracker; Backend.Microsandbox; Backend.Nerdctl_kata ];
+    check bool "restarting cannot add a missing policy transport" true
+      (policy backend None = Lane.Unsupported_policy);
+    check bool "an old gateway cannot supply the missing transport" true
+      (policy backend tcp = Lane.Unsupported_policy))
+    [ None; Some Backend.Microsandbox; Some Backend.Nerdctl_kata ];
   List.iter (fun backend ->
-    check bool "a policy listener must start before the change can apply" false
-      (accepts backend Network_policy None);
+    check bool "the policy listener must start before the change can apply" true
+      (policy (Some backend) None = Lane.Restart_lane))
+    [ Backend.Firecracker; Backend.Apple_container ];
+  List.iter (fun backend ->
     List.iter (fun mode ->
-      check bool "removing policy requires stopping the open listener" false
-        (accepts backend mode tcp);
-      check bool "no listener needed" true (accepts backend mode None))
+      check bool "removing policy requires stopping the open listener" true
+        (change backend mode tcp = Lane.Restart_lane);
+      check bool "no listener needed" true
+        (change backend mode None = Lane.Keep_listener))
       Keeper_types_profile_sandbox.[Network_none; Network_inherit])
-    Backend.all
+    (None :: List.map Option.some Backend.all)
 ;;
 
 let () =

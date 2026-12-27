@@ -230,17 +230,18 @@ let versions db id ?before ~most () =
         ORDER BY v.revision DESC LIMIT ?3" of_the_version)
     [ Db.text id; Db.number_or_null before; Db.number most ] (fun row -> version_at row 0)
 
+let collection channel author = [ "s.channel = ?", channel; "s.author = ?", author ]
+
+let belongs db ~channel ~author id =
+  let conditions, values = given (collection channel author) in
+  let where = all_of ("s.script_id = ?" :: conditions) in
+  let+ matches = Database.rows db ("SELECT 1 FROM radio_scripts s WHERE " ^ where)
+      (Db.text id :: values) (fun row -> Column.flag_at row 0) in
+  not (List.is_empty matches)
+
 let all db ?channel ?author ?before ~most () =
-  (* An id outside the reader's collection must not reveal even its
-     position among the scripts. Bind the cursor to the same scope. *)
-  let cursor =
-    "s.rowid < (SELECT old.rowid FROM radio_scripts old WHERE old.script_id = ?" ^
-    (if Option.is_some author then " AND old.author = s.author" else "") ^
-    (if Option.is_some channel then " AND old.channel = s.channel" else "") ^ ")" in
-  let conditions, values =
-    given
-      [ "s.channel = ?", channel; "s.author = ?", author;
-        cursor, before ] in
+  let cursor = "s.rowid < (SELECT rowid FROM radio_scripts WHERE script_id = ?)" in
+  let conditions, values = given (collection channel author @ [ cursor, before ]) in
   found db (all_of ("1" :: conditions) ^ " ORDER BY s.rowid DESC LIMIT ?") (values @ [ Db.number most ])
 
 (* -- What they keep. -- *)

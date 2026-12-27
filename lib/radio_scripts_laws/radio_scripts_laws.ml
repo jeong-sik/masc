@@ -377,3 +377,17 @@ let open_notice kind actor current first s =
         | Sent_back -> (&&) first (on_shelf (Some actor) s)
         | Queued -> on_shelf (Some actor) s
         | Cancelled -> false))
+
+(** val history_for :
+    bool -> bool -> 'a1 -> 'a1 list -> int option -> ('a1 list * int option)
+    option **)
+
+let history_for invitation older offered versions oldest =
+  if invitation
+  then if older then None else Some ((offered :: []), None)
+  else let cursor =
+         match oldest with
+         | Some n -> if (<) (Stdlib.Int.succ 0) n then Some n else None
+         | None -> None
+       in
+       Some (versions, cursor)

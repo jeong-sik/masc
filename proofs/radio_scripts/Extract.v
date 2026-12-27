@@ -19,4 +19,4 @@ Extraction "radio_scripts_laws.ml"
   withdrawn may_decide at_the_head for_the_editor brings delivery_of can_help
   may_be_replaced keeps_song keeps_request keeps_the_turn keeps_story
   shown_answer says_what_was_accepted may_recall only_news reviewed_intro
-  full_hearing reusable on_shelf listed open_notice.
+  full_hearing reusable on_shelf listed open_notice history_for.

@@ -79,11 +79,16 @@ val versions :
   Radio_store_database.t -> string -> ?before:int -> most:int -> unit -> (version list, string) result
 (** Of one script, the last first. *)
 
+val belongs :
+  Radio_store_database.t -> channel:string option -> author:string option -> string -> (bool, string) result
+(** Check a page cursor or an author's lookup in the requested scope
+    without reading anyone else's text. *)
+
 val all :
   Radio_store_database.t -> ?channel:string -> ?author:string -> ?before:string -> most:int -> unit ->
   (kept list, string) result
-(** Latest first, including closed scripts. An optional cursor must
-    belong to the requested channel and author scope. *)
+(** Latest first, including closed scripts. [before] is a position in
+    the whole ledger. A reader's page checks [belongs] in its snapshot. *)
 
 (** {1 What they keep} *)
 

@@ -83,7 +83,12 @@ let history_size = 12
 
 let ordinary db inputs ~actor (form : request) =
   let* rows =
-    if form.archive then Script.all db ?channel:form.channel ?author:actor ?before:form.before ~most:page_size ()
+    if form.archive then
+      let* in_scope = match form.before with
+        | None -> Ok true
+        | Some id -> Script.belongs db ~channel:form.channel ~author:actor id in
+      if in_scope then Script.all db ?channel:form.channel ?author:actor ?before:form.before ~most:page_size ()
+      else Ok []
     else Script.outstanding db ?channel:form.channel ?author:actor () in
   let rec take left items cursor = function
     | _ when left = 0 -> Ok (List.rev items, if form.archive then cursor else `Null)
@@ -123,7 +128,8 @@ let delivered db inputs ~installation ~actor ~event =
     if Laws.open_notice kind actor eligible first s then Ok (kept, kind) else stale ()
 
 let by_id db ~actor id =
-  let* found = Command.failed (Script.find db id) in
+  let* visible = Command.failed (Script.belongs db ~channel:None ~author:actor id) in
+  let* found = if visible then Command.failed (Script.find db id) else Ok None in
   match found with
   | Some kept when Laws.on_shelf actor kept.script -> Ok kept
   | Some _ | None -> Command.refused "unknown_script" "No such script for this reader"
@@ -140,13 +146,21 @@ type context = {
   more : detail -> (Fields.fields, string) result;
 }
 
-let detail db context ~invited (form : request) (kept : Script.kept) =
+let history db (form : request) ~invitation (kept : Script.kept) =
+  let* rows =
+    if invitation then Ok []
+    else Command.failed (Script.versions db kept.script.sc_id ?before:form.revision ~most:history_size ()) in
+  let oldest = List.fold_left (fun _ (v : Script.version) -> Some v.revision) None rows in
+  match Laws.history_for invitation (Option.is_some form.revision) kept.version rows oldest with
+  | Some page -> Ok page
+  | None -> Command.refused "invalid_input" "An invitation opens only the offered revision"
+
+let detail db context ~invited (form : request) (kept : Script.kept) (versions, cursor) =
   let* summary = Summary.summary db ~refusal:context.inputs.refusal kept in
-  let* versions = Script.versions db kept.script.sc_id ?before:form.revision ~most:history_size () in
   let* history = Masc_result_list.map (Summary.version ~previous:(context.previous kept)) versions in
-  let next = match List.rev versions with
-    | oldest :: _ when oldest.revision > 1 -> [ "next_before_revision", `Int oldest.revision ]
-    | [] | _ :: _ -> [] in
+  let next = match cursor with
+    | Some n -> [ "next_before_revision", `Int n ]
+    | None -> [] in
   let* extra = context.more { kept; invited; latest = Option.is_none form.revision } in
   let fields = summary @ [ "programme", `Assoc kept.context; "history", `List history;
                            "untrusted_content", `Bool true ] @ next @ extra in
@@ -162,19 +176,22 @@ let inspect db station context ~installation ~actor form =
     | Some id when not (List.exists (fun (ch : Config.channel) -> String.equal ch.id id) station.channels) ->
       Command.refused "unknown_channel" "Unknown radio channel"
     | None | Some _ -> Ok () in
-  let single ~invited (kept : Script.kept) =
+  let single ~invitation (kept : Script.kept) =
     if Option.fold ~none:false ~some:(fun id -> id <> kept.script.sc_id) form.script then stale ()
     else if Option.fold ~none:false ~some:(fun id -> id <> kept.channel) form.channel then
       Command.refused "invalid_input" "Script belongs to another channel"
-    else Command.failed (detail db context ~invited form kept) in
+    else
+      let* page = history db form ~invitation kept in
+      let invited = invitation && not (Laws.on_shelf actor kept.script) in
+      Command.failed (detail db context ~invited form kept page) in
   match form.event, actor, form.script with
   | Some event, Some actor, _ ->
     let* kept, kind = delivered db context.inputs ~installation ~actor ~event in
-    single ~invited:(kind = Laws.Invitation && not (String.equal actor kept.script.sc_author)) kept
+    single ~invitation:(kind = Laws.Invitation) kept
   | Some _, None, _ -> stale ()
   | None, _, Some id ->
     let* kept = by_id db ~actor id in
-    single ~invited:false kept
+    single ~invitation:false kept
   | None, _, None -> Command.failed (ordinary db context.inputs ~actor form)
 
 let read db ~load ~installation ~actor ~fits form =

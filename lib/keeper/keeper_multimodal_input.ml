@@ -751,10 +751,12 @@ let resolve_media_payload ?base_path ~attachments kind media =
        | Attachment_store.Image | Attachment_store.Audio | Attachment_store.Document ->
          Ok (att, media_type, b64))
 
-let media_block_to_agent_core ?base_path ~attachments kind make_block media =
+let audio_block_to_agent_core ?base_path ~attachments media =
   Result.map
-    (fun (_att, media_type, data) -> make_block ~media_type ~data ())
-    (resolve_media_payload ?base_path ~attachments kind media)
+    (fun (_att, media_type, data) ->
+       Llm_provider.Types.audio_block ~media_type
+         ~source:(Llm_provider.Types.Base64 data))
+    (resolve_media_payload ?base_path ~attachments "audio" media)
 
 let hydrate_attachments ~base_path ~readers ~attachments blocks =
   let store = Attachment_store.create ~base_path in
@@ -841,8 +843,30 @@ let document_projection_of_media_type media_type =
     Preserve_document
   | None -> Unsupported_document
 
-(* The reading of a document block names only its digest, so a text block
-   before it names the file: its name, attachment id, MIME type and size. *)
+(* Neither the pixels of a picture nor the reading of a document, which names
+   only a digest, says which file it is. So a text block right before the file
+   names it: its name, attachment id, MIME type and size. The id of a stored
+   file is the one a tool takes; a file sent inside the request keeps the id
+   its sender gave it. *)
+let attachment_label ~(att : Keeper_chat_store.attachment) ~media_type ~bytes =
+  let name =
+    match String.trim att.name with
+    | "" -> att.id
+    | name -> name
+  in
+  let metadata =
+    Yojson.Safe.to_string
+      (`Assoc
+        [ "kind", `String "user_attachment"
+        ; "name", `String name
+        ; "attachment_id", `String att.id
+        ; "media_type", `String media_type
+        ; "bytes", `Int bytes
+        ])
+  in
+  Llm_provider.Types.Text
+    (Printf.sprintf "User-provided attachment metadata: %s" metadata)
+
 let text_attachment_blocks
     ~(att : Keeper_chat_store.attachment)
     ~attachment_id
@@ -871,24 +895,8 @@ let text_attachment_blocks
             (byte %d)"
            attachment_id offset)
     | None ->
-      let name =
-        match String.trim att.name with
-        | "" -> attachment_id
-        | name -> name
-      in
-      let metadata =
-        Yojson.Safe.to_string
-          (`Assoc
-            [ "kind", `String "user_attachment"
-            ; "name", `String name
-            ; "attachment_id", `String attachment_id
-            ; "media_type", `String media_type
-            ; "bytes", `Int (String.length raw)
-            ])
-      in
       Ok
-        [ Llm_provider.Types.Text
-            (Printf.sprintf "User-provided attachment metadata: %s" metadata)
+        [ attachment_label ~att ~media_type ~bytes:(String.length raw)
         ; Llm_provider.Types.document_block ~media_type
             ~source:(Llm_provider.Types.Base64 data)
         ]
@@ -919,24 +927,38 @@ let document_block_to_agent_core ?base_path ~attachments media =
   | Ok (att, media_type, data) ->
       document_blocks ~att ~attachment_id:media.attachment_id ~media_type data
 
+(* How many bytes [data] holds, without decoding a whole picture to count
+   them: four characters of padded base64 hold three bytes, less one for each
+   [=] at the end. What is not padded base64 is refused when it enters
+   history, so its count reaches nobody. *)
+let base64_byte_count data =
+  let padding =
+    if String.ends_with ~suffix:"==" data then 2
+    else if String.ends_with ~suffix:"=" data then 1
+    else 0
+  in
+  (String.length data / 4 * 3) - padding
+
+(* The label goes right before its picture, so that several pictures of one
+   message can be told apart. *)
+let picture_blocks ~att ~media_type data =
+  [ attachment_label ~att ~media_type ~bytes:(base64_byte_count data)
+  ; Llm_provider.Types.image_block ~media_type ~source:(Llm_provider.Types.Base64 data)
+  ]
+
+let image_block_to_agent_core ?base_path ~attachments media =
+  Result.map
+    (fun (att, media_type, data) -> picture_blocks ~att ~media_type data)
+    (resolve_media_payload ?base_path ~attachments "image" media)
+
 let attachment_block_to_agent_core ?base_path ~attachments (media : user_media_block) =
   match find_attachment ~attachments media.attachment_id with
   | Some att when not (is_stored att) ->
     (match user_block_of_attachment att with
-     | User_image (Attached m) ->
-       Result.map (fun block -> [ block ])
-         (media_block_to_agent_core ?base_path ~attachments "image"
-            (fun ~media_type ~data () ->
-               Llm_provider.Types.image_block ~media_type
-                 ~source:(Llm_provider.Types.Base64 data))
-            m)
+     | User_image (Attached m) -> image_block_to_agent_core ?base_path ~attachments m
      | User_audio m ->
        Result.map (fun block -> [ block ])
-         (media_block_to_agent_core ?base_path ~attachments "audio"
-            (fun ~media_type ~data () ->
-               Llm_provider.Types.audio_block ~media_type
-                 ~source:(Llm_provider.Types.Base64 data))
-            m)
+         (audio_block_to_agent_core ?base_path ~attachments m)
      | User_document m | User_attachment m ->
        document_block_to_agent_core ?base_path ~attachments m
      | User_text _ | User_image (Url_ref _) | User_image (File_id_ref _) ->
@@ -947,7 +969,7 @@ let attachment_block_to_agent_core ?base_path ~attachments (media : user_media_b
     in
     (match kind with
      | Attachment_store.Image ->
-       Ok [ Llm_provider.Types.image_block ~media_type ~source:(Llm_provider.Types.Base64 data) ]
+       Ok (picture_blocks ~att ~media_type data)
      | Attachment_store.Audio ->
        Ok [ Llm_provider.Types.audio_block ~media_type ~source:(Llm_provider.Types.Base64 data) ]
      | Attachment_store.Video ->
@@ -990,14 +1012,8 @@ let to_agent_core_blocks ?base_path ~media_store ~attachments blocks =
         in
         loop acc rest
     | User_image (Attached media) :: rest -> (
-        match
-          media_block_to_agent_core ?base_path ~attachments "image"
-            (fun ~media_type ~data () ->
-               Llm_provider.Types.image_block ~media_type
-                 ~source:(Llm_provider.Types.Base64 data))
-            media
-        with
-        | Ok block -> loop (block :: acc) rest
+        match image_block_to_agent_core ?base_path ~attachments media with
+        | Ok blocks -> loop (List.rev_append blocks acc) rest
         | Error err -> Error err)
     | User_image (Url_ref reference) :: rest ->
         loop
@@ -1018,13 +1034,7 @@ let to_agent_core_blocks ?base_path ~media_store ~attachments blocks =
         | Ok blocks -> loop (List.rev_append blocks acc) rest
         | Error err -> Error err)
     | User_audio media :: rest -> (
-        match
-          media_block_to_agent_core ?base_path ~attachments "audio"
-            (fun ~media_type ~data () ->
-               Llm_provider.Types.audio_block ~media_type
-                 ~source:(Llm_provider.Types.Base64 data))
-            media
-        with
+        match audio_block_to_agent_core ?base_path ~attachments media with
         | Ok block -> loop (block :: acc) rest
         | Error err -> Error err)
     | User_attachment media :: rest -> (

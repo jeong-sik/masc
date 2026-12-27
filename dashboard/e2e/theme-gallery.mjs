@@ -243,7 +243,9 @@ async function scenario(origin, mobile, journey, route) {
       await capture(page, size + '-' + id)
     }
 
-    await checkExtension(page, choose, PICTURE_THEMES)
+    const extension = await checkExtension(page, choose)
+    await writeFile(join(directory, size + '-extension.json'), JSON.stringify(extension, null, 2))
+    console.info('Late-mounted shadow root and shared card follow the same themes', size, extension.length)
     // On the phone, finish editing before the schedule success toast appears.
     if (mobile) await checkWorkshop({ page, size, capture, fixtures })
     else await checkLanesPicture(page, choose)

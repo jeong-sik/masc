@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { PICTURE_THEMES, THEME_PRESETS, isPictureTheme } from '../src/lib/appearance-names.ts'
 
 // WebKit can report the new innerWidth while the shell still paints the
 // previous frame. Read control bounds only after both surfaces have resized.
@@ -133,7 +134,7 @@ export async function inspect(page, mobile) {
 
 // This view arrives after the theme was selected. No route, name, plug-in
 // registration or theme script connects its shadow root to the dashboard.
-export async function checkExtension(page, choose, pictures) {
+export async function checkExtension(page, choose) {
   const extension = await page.evaluateHandle(() => {
     const mount = document.createElement('aside')
     mount.inert = true
@@ -142,7 +143,9 @@ export async function checkExtension(page, choose, pictures) {
     card.className = 'ap-card'
     const heading = document.createElement('h2')
     heading.className = 'ap-card-title'
-    card.append(heading)
+    const action = document.createElement('button')
+    action.className = 'btn-primary'
+    card.append(heading, action)
     const host = document.createElement('section')
     const shadow = host.attachShadow({ mode: 'open' })
     const panel = document.createElement('article')
@@ -150,51 +153,60 @@ export async function checkExtension(page, choose, pictures) {
     const title = document.createElement('h2')
     title.style.fontFamily = 'var(--look-heading, inherit)'
     title.textContent = 'Extension'
-    panel.append(title)
+    const button = document.createElement('button')
+    button.style.cssText = 'background: var(--cta-bg); color: var(--cta-fg)'
+    panel.append(title, button)
     shadow.append(panel)
     mount.append(card, host)
     document.body.append(mount)
-    return { mount, card, panel, title, heading }
+    return { mount, card, panel, title, heading, action, button }
   })
   try {
     const sample = async () => {
       await waitForColours(extension)
-      return extension.evaluate(({ card, panel, title, heading }) => {
-        const read = (node, label) => {
+      return extension.evaluate(({ card, panel, title, heading, action, button }) => {
+        const read = (node, label, control) => {
           const style = getComputedStyle(node)
+          const paint = getComputedStyle(control)
           return { fill: style.backgroundColor, texture: style.backgroundImage,
-            shadow: style.boxShadow, font: getComputedStyle(label).fontFamily }
+            shadow: style.boxShadow, font: getComputedStyle(label).fontFamily,
+            action: paint.backgroundColor, ink: paint.color }
         }
         return { selected: document.documentElement.dataset.dashboardLook ?? null,
-          shared: read(card, heading), custom: read(panel, title) }
+          shared: read(card, heading, action), custom: read(panel, title, button) }
       })
     }
     const before = await sample()
     assert.deepEqual(before.custom, before.shared)
     assert.notEqual(before.custom.texture, 'none')
-    await choose('dark')
-    const plain = await sample()
-    assert.equal(plain.selected, null)
-    assert.equal(plain.custom.texture, 'none')
-    assert.equal(plain.custom.shadow, 'none')
-    assert.notEqual(plain.custom.fill, before.custom.fill)
+    const results = []
     const surfaces = new Set()
-    for (const picture of pictures) {
-      await choose(picture)
+    for (const id of THEME_PRESETS) {
+      await choose(id)
       const { selected, custom, shared } = await sample()
-      assert.equal(selected, picture)
-      assert.deepEqual(custom, shared, 'Shadow root must inherit the ' + picture + ' surface')
-      assert.notEqual(custom.texture, 'none')
-      surfaces.add(JSON.stringify(custom))
+      const illustrated = isPictureTheme(id)
+      assert.equal(selected, illustrated ? id : null)
+      assert.deepEqual(custom, shared, 'Shadow root must inherit the ' + id + ' surface')
+      assert.notEqual(custom.action, custom.ink)
+      assert.notEqual(custom.action, 'rgba(0, 0, 0, 0)')
+      if (illustrated) {
+        assert.notEqual(custom.texture, 'none')
+        surfaces.add(JSON.stringify([custom.fill, custom.texture, custom.shadow, custom.font]))
+      } else {
+        assert.equal(custom.texture, 'none')
+        assert.equal(custom.shadow, 'none')
+        if (id === 'dark') assert.notEqual(custom.fill, before.custom.fill)
+      }
+      results.push({ id, selected, custom, shared })
     }
-    assert.equal(surfaces.size, pictures.length, 'Each illustration must reach the mounted card')
-    if (before.selected !== pictures.at(-1)) await choose(before.selected)
+    assert.equal(surfaces.size, PICTURE_THEMES.length, 'Each illustration must reach the mounted card')
+    if (before.selected !== THEME_PRESETS.at(-1)) await choose(before.selected)
     assert.deepEqual(await sample(), before)
+    return results
   } finally {
     await extension.evaluate(({ mount }) => mount.remove())
     await extension.dispose()
   }
-  console.info('Late-mounted shadow root and shared card follow the same themes', pictures)
 }
 
 export async function checkButton(button) {

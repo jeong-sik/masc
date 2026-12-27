@@ -124,6 +124,9 @@ The six colour choices have matching Lanes captures such as
 `phone-saved-dark.png`. System follows the simulated light preference
 and must match explicit light. The other palettes must remain distinct.
 Dark and light high-contrast captures use the colours in the design source.
+The extension reports (`desktop-extension.json` and `phone-extension.json`)
+compare the rendered panel, title font and button colours inside a late
+shadow root with those of a shared card for every built-in choice.
 Each route starts at Lanes with fresh storage. The test follows the same
 element through all picture choices. The report records its identity
 check as `retained` and the actual default card colours on returning

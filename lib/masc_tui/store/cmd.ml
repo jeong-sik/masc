@@ -439,6 +439,12 @@ type post_request =
       due_date : string option;
       expected_workspace : Wire_common.expected_workspace option;
     }
+  | Post_board_author of {
+      post_id : string;
+      modal_submission_id : int;
+      version : Wire_board.author_version;
+      change : Wire_board.author_change;
+    }
   | Post_board_pin of {
       post_id : string;
       pinned : bool;
@@ -976,7 +982,7 @@ let post_request_path = function
   | Post_tool_approval _ -> Wire_approvals.keeper_tool_approval_path
   | Post_gate_resolution _ -> "/api/v1/dashboard/gate/resolve"
   | Post_goal_transition _ -> "/api/v1/tools/masc_goal_transition"
-  | Post_goal_confirmation _ -> "/graphql"
+  | Post_goal_confirmation _ | Post_board_author _ -> "/graphql"
   | Post_verification_verdict _ -> Wire_verification.verification_verdict_path
   | Post_memory_act { keeper; _ } ->
       Wire_world_memory.keeper_memory_act_path ~keeper
@@ -1167,6 +1173,7 @@ let mcp_tool_name_of_post_request = function
   | Post_keeper_personal_memory_retraction _
   | Post_github_token _
   | Post_task_link_goal _
+  | Post_board_author _
   | Post_board_pin _
   | Post_board_delete _
   | Post_keeper_lifecycle _
@@ -1353,6 +1360,7 @@ let post_request_body = function
       in
       Wire_mcp_tools.encode_mcp_tools_call_body ~id:(`String "tui-goal-upsert")
         ~tool_name:"masc_goal_upsert" ~arguments
+  | Post_board_author { version; change; _ } -> Wire_board.author_body version change
   | Post_board_pin { post_id; pinned } ->
       Wire_board.encode_board_pin ~post_id ~pinned
   | Post_board_delete { post_id; modal_submission_id = _ } ->
@@ -1674,6 +1682,7 @@ let wait_for_post : post_request -> post_wait = function
   | Post_task_link_goal _
   | Post_goal_measure _
   | Post_goal_upsert _
+  | Post_board_author _
   | Post_board_pin _
   | Post_board_delete _
   | Post_verification_verdict _
@@ -1829,6 +1838,7 @@ let request_answered_by : post_request -> Answer_guard.request option = function
   | Post_task_link_goal _
   | Post_goal_measure _
   | Post_goal_upsert _
+  | Post_board_author _
   | Post_board_pin _
   | Post_board_delete _
   | Post_keeper_lifecycle _

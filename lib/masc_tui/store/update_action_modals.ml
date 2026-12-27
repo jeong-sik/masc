@@ -212,6 +212,36 @@ let open_goal_upsert_modal (m : Model.t) ?(goal : Wire_goals.goal option) () =
   in
   ({ m with nav; drafts; config; inline_modal = Some modal; ask_modal }, [])
 
+let open_board_author ~now ~operation (m : Model.t) =
+  let message ~ko ~en =
+    Model.with_toast ~now ~level:Model.Toast_info (Say.make ~ko ~en) m
+  in
+  match selected_board_post_for_crud m with
+  | None -> (m, [])
+  | Some _ when Pane_focus.is_board_detail_active m
+                && m.knowledge.thread_view = Knowledge_state.Thread_comments -> (m, [])
+  | Some selected ->
+      match Knowledge_board_store.author_read m.knowledge with
+      | Reader_post ->
+          (message ~ko:"글쓴이만 이 글을 바꿀 수 있습니다."
+             ~en:"Only the author can change this post.", [])
+      | Needs_thread ->
+          let next = message ~ko:"글을 다시 읽은 뒤 키를 한 번 더 누르세요."
+              ~en:"Press the key again after the post reloads." in
+          Update_board_mutation.recheck_post ~now ~post_id:selected.id (next, [])
+      | Author_post (post, version) ->
+          let action =
+            match operation with
+            | `Edit -> Nav.Edit_board_post { title = post.title; body = post.body }
+            | `Closure ->
+                match Option.bind post.extras (fun extras -> extras.closed_by) with
+                | None -> Nav.Close_board_post
+                | Some _ -> Nav.Reopen_board_post
+          in
+          Nav_forms.open_inline_modal m
+            (Nav.Board_author_form { post_id = post.id; node_id = version.node_id;
+                                     revision = version.revision; action })
+
 let open_board_comment_for_selected ~now (m : Model.t) =
   match selected_board_post_for_crud m with
   | None -> (m, [])
@@ -222,7 +252,7 @@ let open_board_comment_for_selected ~now (m : Model.t) =
       in
       match Knowledge_board_store.comment_refusal ~post_id m.knowledge with
       | Some reason ->
-          Update_board_mutation.recheck_closed_post ~now ~post_id
+          Update_board_mutation.recheck_post ~now ~post_id
             (Model.with_toast ~now ~level:Model.Toast_warning reason m, [])
       | None ->
           if Pane_focus.is_board_detail_active m

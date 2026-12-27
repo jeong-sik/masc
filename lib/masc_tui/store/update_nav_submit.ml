@@ -30,6 +30,8 @@ let submit (form : Form.t) =
   | Nav.Schedule_form -> Work.create_schedule form
   | Nav.Board_new_post -> Knowledge.post_to_board form
   | Nav.Board_goal_proposal -> Knowledge.propose_goal form
+  | Nav.Board_author_form { post_id; node_id; revision; action } ->
+      Knowledge.author_change form ~post_id ~node_id ~revision ~action
   | Nav.Board_comment { post_id; parent_id } ->
       Knowledge.comment form ~post_id ~parent_id
   | Nav.Board_delete_post { post_id; title = _ } ->

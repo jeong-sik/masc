@@ -37,6 +37,9 @@ val open_task_link_goal_modal :
 val open_goal_upsert_modal :
   Model.t -> ?goal:Wire_goals.goal -> unit -> Model.t * Cmd.t list
 
+val open_board_author :
+  now:Clock.Mono.t -> operation:[ `Edit | `Closure ] -> Model.t -> Model.t * Cmd.t list
+
 val open_board_comment_for_selected :
   now:Clock.Mono.t -> Model.t -> Model.t * Cmd.t list
 

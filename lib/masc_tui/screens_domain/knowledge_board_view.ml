@@ -100,9 +100,22 @@ let board_keys (model : Model.t) (post : Wire_board.board_post option) =
         (reply, Some (Say.make ~ko:"+ / - 투표(2회)" ~en:"+ / - Vote (2x)"))
     | Some _ | None -> (None, None)
   in
+  let author =
+    if not (Rbac.is_allowed model.auth_session Rbac.Workspace_write)
+       || (Pane_focus.is_board_detail_active model
+           && model.knowledge.thread_view = Knowledge_state.Thread_comments)
+    then None
+    else
+      match Knowledge_board_store.author_read model.knowledge with
+      | Reader_post | Needs_thread -> None
+      | Author_post (current, _) ->
+          match Option.bind current.extras (fun extras -> extras.closed_by) with
+          | Some _ -> Some (Say.make ~ko:"[e] 수정 · [x] 다시 열기" ~en:"[e] Edit · [x] Reopen")
+          | None -> Some (Say.make ~ko:"[e] 수정 · [x] 닫기" ~en:"[e] Edit · [x] Close")
+  in
   let with_actions navigation =
     Say.concat ~sep:Typography.sep_dot
-      (navigation :: List.filter_map Fun.id [ reply; vote ])
+      (List.filter_map Fun.id [ author; Some navigation; reply; vote ])
   in
   (reply, with_actions)
 
@@ -138,8 +151,7 @@ let draw_board_preview ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
             when String.equal post.id post_id ->
               slot
           | (Observed.Loading _ | Observed.Failed _) as slot
-            when Option.equal String.equal k.active_thread_target (Some post_id)
-            ->
+            when Knowledge_state.targets_post ~post_id k ->
               slot
           | Observed.Value _
           | Observed.Loading _
@@ -427,10 +439,10 @@ let draw_board_preview ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
             | Observed.Value { data = tp, cs; _ } when String.equal tp.id p.id ->
                 (`Ready, cs, tp.comment_count)
             | Observed.Loading _
-              when Option.equal String.equal k.active_thread_target (Some p.id) ->
+              when Knowledge_state.targets_post ~post_id:p.id k ->
                 (`Loading, [], 0)
             | Observed.Failed { reason; _ }
-              when Option.equal String.equal k.active_thread_target (Some p.id) ->
+              when Knowledge_state.targets_post ~post_id:p.id k ->
                 (`Failed reason, [], 0)
             | Observed.Value _ | Observed.Loading _ | Observed.Failed _
             | Observed.Absent | Observed.Unreported ->
@@ -438,8 +450,7 @@ let draw_board_preview ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
           in
           let threaded = Knowledge_board_store.order_comments_threaded comments in
           let body_lines =
-            if content.w <= 0 then []
-            else Markdown.render_lines ~width:content.w ~theme p.body
+            Knowledge_board_store.post_lines ~width:content.w ~theme ~lang p k
           in
           let body_count = List.length body_lines in
           let comment_rows_list =
@@ -769,7 +780,8 @@ let render_board ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
   let all_posts =
     match Observed.to_option k.board with Some f -> f.posts | None -> []
   in
-  let filtered = Knowledge_board_store.filtered_posts k in
+  let { Knowledge_board_store.filtered; groups; highlighted = selected_list_post;
+        detail = selected_post } = Knowledge_board_store.board_selection k in
   let filtered_len = List.length filtered in
   let all_posts_len, verify_count, direct_count =
     let total = ref 0
@@ -867,36 +879,6 @@ let render_board ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
       ]
   in
   ignore (H.draw_pills ~grid ~rect:panes.bar ~theme pills);
-  let groups = Knowledge_board_store.group_succession_chains filtered in
-  let display_posts =
-    List.concat_map
-      (fun (grp : Knowledge_board_store.succession_group) ->
-        let is_expanded =
-          match grp.chain_root_id with
-          | Some root_id ->
-              Knowledge_board_store.is_succession_chain_expanded ~root_id k
-              && List.length grp.members > 1
-          | None -> false
-        in
-        if is_expanded then grp.members else [ grp.lead ])
-      groups
-  in
-  let selected_list_post =
-    List.nth_opt display_posts
-      (Text_util.clamp_index (List.length display_posts) k.selected_index)
-  in
-  let selected_post =
-    match k.active_thread_target with
-    | Some post_id
-      when not
-             (List.exists
-                (fun (p : Wire_board.board_post) -> String.equal p.id post_id)
-                display_posts) -> (
-        match Observed.to_option k.active_thread with
-        | Some (tp, _) when String.equal tp.Wire_board.id post_id -> Some tp
-        | Some _ | None -> None)
-    | Some _ | None -> selected_list_post
-  in
   if Model.is_zoomed_active model then
     draw_board_preview ~grid ~cache ~rect:panes.detail ~theme ~bp ~lang ~now_unix
       ~model ~k selected_post ~focused:(Pane_focus.body_has_focus model)
@@ -1170,8 +1152,9 @@ let render_board ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                          cx := !cx + adv + 2
                      | Some _ | None -> ()
                    end;
+                   let p = Knowledge_board_store.current_post p k in
                    let closed_prefix =
-                     match Knowledge_board_store.post_extras p k with
+                     match p.extras with
                      | Some { Wire_board.closed_by = Some _; _ } -> "[CLOSED] "
                      | Some { Wire_board.closed_by = None; _ } | None -> ""
                    in

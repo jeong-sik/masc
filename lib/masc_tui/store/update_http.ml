@@ -94,6 +94,8 @@ let apply_http_reply ~now (m : Model.t) reply =
       Update_http_knowledge.board_thread ~now ~post_id result m
   | Msg.Reply_board_hearths result ->
       Update_http_knowledge.board_hearths ~now result m
+  | Msg.Reply_board_author { post_id; modal_submission_id; result } ->
+      Update_board_mutation.author ~now ~post_id ~modal_submission_id result m
   | Msg.Reply_board_comment { post_id; modal_submission_id; result } ->
       Update_board_mutation.comment ~now ~post_id ~modal_submission_id result m
   | Msg.Reply_board_vote { post_id; result } ->

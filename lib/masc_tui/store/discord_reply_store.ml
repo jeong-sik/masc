@@ -371,6 +371,7 @@ let target_of_form (kind : Nav.inline_action_kind) =
   | Nav.Ma_keeper_assign_form _
   | Nav.Ma_keeper_turn_form _
   | Nav.Board_comment _
+  | Nav.Board_author_form _
   | Nav.Github_token_form _
   | Nav.Code_finder_form
   | Nav.Code_search_form

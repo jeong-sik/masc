@@ -39,8 +39,7 @@ let board_feed ~now ~filter
                     String.equal tp.id post_id
                 | Observed.Failed { retryable = false; _ }
                 | Observed.Loading { invalidated = false; _ } ->
-                    Option.equal String.equal
-                      next0.knowledge.active_thread_target (Some post_id)
+                    Knowledge_state.targets_post ~post_id next0.knowledge
                 (* A notice came during the first read, so its answer may be
                    the older one. *)
                 | Observed.Loading { invalidated = true; _ }
@@ -76,51 +75,39 @@ let board_thread ~now
     (m : Model.t) =
   (* The tabs share one list position, so on another tab it can point at
      another post. The slot still waits on this read. *)
-  let awaited =
-    Option.equal String.equal m.knowledge.active_thread_target (Some post_id)
+  let expected =
+    if Nav.equal_knowledge_tab m.knowledge.active_tab Nav.Knowledge_board then
+      Knowledge_board_store.board_detail_post_id m.knowledge
+    else Knowledge_state.active_thread_id m.knowledge
+  in
+  if not (Option.equal String.equal expected (Some post_id)) then (m, []) else
+  let result =
+    match result with
+    | Ok (tp, _) when not (String.equal post_id tp.Wire_board.id) ->
+        Error (Msg.Decode_error "Board thread reply belongs to a different post")
+    | Ok _ | Error _ -> result
   in
   match result with
   | Ok ((tp, _) as thread) ->
-      let matches_active =
-        awaited
-        ||
-        match Knowledge_board_store.board_detail_post_id m.knowledge with
-        | Some id -> String.equal id post_id || String.equal id tp.id
-        | None -> true
+      let knowledge =
+        Knowledge_board_store.apply_thread ~observed_at:now thread m.knowledge
+        |> Knowledge_board_store.restore_thread_comment ~post_id:tp.id ~previous:m.knowledge
       in
-      if not matches_active then (m, [])
-      else
-        ( {
-            m with
-            knowledge =
-              Knowledge_board_store.apply_thread ~observed_at:now thread m.knowledge
-              |> Knowledge_board_store.restore_thread_comment ~post_id:tp.id
-                   ~previous:m.knowledge;
-          }
-        , [] )
+      ({ m with knowledge }, [])
   | Error err ->
-      let matches_active =
-        awaited
-        ||
-        match Knowledge_board_store.board_detail_post_id m.knowledge with
-        | Some id -> String.equal id post_id
-        | None -> true
+      let retryable =
+        match err with
+        | Msg.Transport _ -> true
+        | Msg.Http_error { status; _ } -> status >= 500 || status = 429
+        | Msg.Workspace_mismatch _ | Msg.Decode_error _ -> false
       in
-      if not matches_active then (m, [])
-      else
-        let retryable =
-          match err with
-          | Msg.Transport _ -> true
-          | Msg.Http_error { status; _ } -> status >= 500 || status = 429
-          | Msg.Workspace_mismatch _ | Msg.Decode_error _ -> false
-        in
-        Update_reply_failure.err_reply ~now
-          ~fail:
-            (on_knowledge (fun (x : Knowledge_state.t) ->
-                 Knowledge_board_store.mark_thread_failed ~target:post_id ~at:now
-                   ~reason:(Msg.http_error_detail err) ~retryable x))
-          ~source:Health.Source_client_http ~ko:"Board 스레드 조회"
-          ~en:"Board thread fetch" err m
+      Update_reply_failure.err_reply ~now
+        ~fail:
+          (on_knowledge (fun (x : Knowledge_state.t) ->
+               Knowledge_board_store.mark_thread_failed ~target:post_id ~at:now
+                 ~reason:(Msg.http_error_detail err) ~retryable x))
+        ~source:Health.Source_client_http ~ko:"Board 스레드 조회"
+        ~en:"Board thread fetch" err m
 
 let board_hearths ~now
     (result : (Wire_board.board_hearth_entry list, Msg.http_error) result)

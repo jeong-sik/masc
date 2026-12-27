@@ -16,6 +16,9 @@ val order_comments_threaded :
     promoting orphans and breaking cycles safely. *)
 
 val reset_thread_view : Knowledge_state.t -> Knowledge_state.t
+val follow_highlight : Knowledge_state.t -> Knowledge_state.t
+(** End a thread that a change to the list selection left behind. *)
+
 val toggle_thread_view : Knowledge_state.t -> Knowledge_state.t
 val restore_thread_comment : post_id:string -> previous:Knowledge_state.t -> Knowledge_state.t -> Knowledge_state.t
 (** Keep the same comment and scroll position when a thread refresh returns it,
@@ -110,9 +113,20 @@ val selected_pulse_thread : Knowledge_state.t -> Wire_board.board_post option
 val move_pulse_thread : delta:int -> Knowledge_state.t -> Knowledge_state.t
 val selected_post : Knowledge_state.t -> Wire_board.board_post option
 
+type board_selection = {
+  filtered : Wire_board.board_post list;
+  groups : succession_group list;
+  highlighted : Wire_board.board_post option;
+  detail : Wire_board.board_post option;
+}
+
+val board_selection : Knowledge_state.t -> board_selection
+(** Compute the list, highlight and preview together. A jump outside the feed
+    can open a different post. A collapsed row always opens the lead. *)
+
 val board_detail_post_id : Knowledge_state.t -> string option
-(** The post the Board detail shows: an [active_thread_target] the feed does
-    not list (set by a jump to an uncached post) until the list selection moves
+(** The post the Board detail shows. An explicit [Unlisted_jump] takes priority
+    until the list selection moves
     to another row or a feed that lists it arrives ({!apply_board} then selects
     its row), otherwise the list selection. Feed and thread replies, the
     detail scroll bound, comment stepping, votes and Board CRUD all read it. *)
@@ -121,11 +135,23 @@ val board_detail_post : Knowledge_state.t -> Wire_board.board_post option
 (** The post of {!board_detail_post_id}. For an uncached jump target it is the
     loaded thread's post, and [None] while that thread is not loaded. *)
 
+val current_post : Wire_board.board_post -> Knowledge_state.t -> Wire_board.board_post
+(** Use one edition of the post in the preview and its author form. *)
+
 val post_extras :
   Wire_board.board_post -> Knowledge_state.t -> Wire_board.board_post_extras option
-(** Read the newer revision of the same post from the feed and thread.
-    For a tie, keep the thread's successor title unless the two answers
-    disagree about closure. Then use the more recently observed answer. *)
+(** The metadata of {!current_post}, including the successor when known. *)
+
+val post_lines :
+  theme:Theme.t -> lang:Say.lang -> width:int -> Wire_board.board_post ->
+  Knowledge_state.t -> Masc_tui_ui.Markdown.rendered_line list
+
+type author_read =
+  | Author_post of Wire_board.board_post * Wire_board.author_version
+  | Reader_post
+  | Needs_thread
+
+val author_read : Knowledge_state.t -> author_read
 
 val comment_refusal : post_id:string -> Knowledge_state.t -> Say.t option
 (** A known closure stops a comment. The server still decides whether to

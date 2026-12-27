@@ -460,6 +460,12 @@ type post_request =
       due_date : string option;
       expected_workspace : Wire_common.expected_workspace option;
     }
+  | Post_board_author of {
+      post_id : string;
+      modal_submission_id : int;
+      version : Wire_board.author_version;
+      change : Wire_board.author_change;
+    }
   | Post_board_pin of {
       post_id : string;
       pinned : bool;

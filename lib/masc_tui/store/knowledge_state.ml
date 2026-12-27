@@ -202,6 +202,7 @@ type threaded_comment = {
 }
 
 type thread_view = Thread_post | Thread_comments
+type thread_target = Listed_post of string | Unlisted_jump of string
 
 type memory_subview =
   | Mem_diff_flow
@@ -237,7 +238,7 @@ type t = {
   expanded_succession_chains : String_set.t;
   active_thread :
     (Wire_board.board_post * Wire_board.board_comment list) Observed.t;
-  active_thread_target : string option;
+  active_thread_target : thread_target option;
   thread_view : thread_view;
   thread_selected_comment : string option;
   thread_comment_scroll : int;
@@ -315,6 +316,12 @@ type t = {
 }
 
 let max_open_doc_tabs = 6
+
+let active_thread_id t =
+  Option.map (function Listed_post id | Unlisted_jump id -> id) t.active_thread_target
+
+let targets_post ~post_id t =
+  Option.equal String.equal (active_thread_id t) (Some post_id)
 
 let empty_doc_tabs = { open_tabs = []; active = None }
 

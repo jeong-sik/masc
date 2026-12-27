@@ -991,12 +991,12 @@ let bindings : binding list =
       bind ~scope:Unfocused_nav ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Entity_reject_or_cancel ~key_display:"x"
         ~hint_label:(Say.make ~ko:"반려/취소" ~en:"Reject/Cancel")
-        ~help_desc:(Say.make ~ko:"Task 취소 / 검증·하네스 반려 / Goal 일시정지 / 승인 규칙·스킬·프리셋 삭제 / 프롬프트·파라미터 초기화 / Add-on 분리 / Keeper 수명주기" ~en:"Cancel Task, reject verification/harness, pause Goal, delete gate rule/skill/preset, clear prompt/param, detach Add-on, or Keeper lifecycle")
+        ~help_desc:(Say.make ~ko:"Board 글 닫기·다시 열기 / Task 취소 / 검증·하네스 반려 / Goal 일시정지 / 승인 규칙·스킬·프리셋 삭제 / 프롬프트·파라미터 초기화 / Add-on 분리 / Keeper 수명주기" ~en:"Close or reopen a Board post, cancel Task, reject verification/harness, pause Goal, delete gate rule/skill/preset, clear prompt/param, detach Add-on, or Keeper lifecycle")
         ~footer_priority:0 (bare_char 'x');
       bind ~scope:Unfocused_nav ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Edit_or_export ~key_display:"e"
         ~hint_label:(Say.make ~ko:"편집/내보내기" ~en:"Edit/Export")
-        ~help_desc:(Say.make ~ko:"Goal·Wiki·스킬·프롬프트·파라미터·Keeper·샌드박스·Add-on 편집 / 도구 실행 / 산출물 내보내기 / 기억 변천" ~en:"Edit Goal/Wiki/skill/prompt/param/Keeper/sandbox/Add-on, execute tool, export artifact, or Memory Evolution")
+        ~help_desc:(Say.make ~ko:"Board 글·Goal·Wiki·스킬·프롬프트·파라미터·Keeper·샌드박스·Add-on 편집 / 도구 실행 / 산출물 내보내기 / 기억 변천" ~en:"Edit a Board post, Goal, Wiki, skill, prompt, param, Keeper, sandbox or Add-on, execute tool, export artifact, or Memory Evolution")
         ~footer_priority:0 (bare_char 'e');
       bind ~scope:Unfocused_nav ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Delete_selected ~key_display:"d"

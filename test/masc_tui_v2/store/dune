@@ -109,6 +109,7 @@
    test_store_keeper_group
    test_store_keepers
    test_store_keepers_workspace
+   test_store_board_author
    test_store_knowledge
    test_store_knowledge_tabs
    test_store_memory

@@ -3624,7 +3624,9 @@ let test_put_clipped_keeps_spaces () =
 let closed_for closed_successor : Wire_board.board_post_extras =
   {
     audience_label = None;
+    author_version = None;
     closed_by = Some "alpha";
+    closed_summary = None;
     closed_successor;
     flair_label = None;
     reactions = None;

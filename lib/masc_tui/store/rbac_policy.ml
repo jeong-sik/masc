@@ -186,6 +186,7 @@ let route_access_of_post_request : Cmd.post_request -> Rbac.route_access =
   | Cmd.Post_task_transition _
   | Cmd.Post_board_create _
   | Cmd.Post_board_comment _
+  | Cmd.Post_board_author _
   | Cmd.Post_board_vote _
   | Cmd.Post_board_comment_vote _
   | Cmd.Post_mcp_tools_list _
@@ -350,6 +351,7 @@ let route_access_of_inline_action : Nav.inline_action_kind -> Rbac.route_access
   | Nav.Board_new_post
   | Nav.Board_goal_proposal
   | Nav.Board_comment _
+  | Nav.Board_author_form _
   | Nav.Task_create_form
   | Nav.Task_transition_form _
   | Nav.Goal_upsert_form _
@@ -666,9 +668,9 @@ let edit_or_export_access (m : Model.t) : Rbac.route_access =
             when Knowledge_state.equal_memory_subview m.knowledge.memory_subview
                    Knowledge_state.Mem_diff_flow ->
               Rbac.Workspace_read
+          | Nav.Knowledge_board -> Rbac.Workspace_write
           | Nav.Knowledge_wiki
           | Nav.Knowledge_artifacts
-          | Nav.Knowledge_board
           | Nav.Knowledge_studio
           | Nav.Knowledge_memory ->
               Rbac.Admin_only)
@@ -868,6 +870,8 @@ let entity_reject_access (m : Model.t) : Rbac.route_access =
       Rbac.Admin_only
   | None -> (
       match m.nav.workspace with
+      | Nav.Knowledge when Nav.equal_knowledge_tab m.knowledge.active_tab Nav.Knowledge_board ->
+          Rbac.Workspace_write
       | Nav.Work
         when Nav.equal_work_tab m.work.active_tab Nav.Work_pipeline
              && not

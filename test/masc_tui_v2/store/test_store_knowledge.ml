@@ -1037,27 +1037,6 @@ let test_media_viewer_follows_artifact_dive_target () =
   Alcotest.(check int) "filtered-empty Copy_public_url emits 0 cmds" 0
     (List.length cmds_url_empty)
 
-let board_post id : Wire_board.board_post =
-  {
-    id;
-    title = "Title " ^ id;
-    body = "body " ^ id ^ " https://example.com/" ^ id;
-    author = "alpha-1";
-    hearth = Some "ops";
-    post_kind = Some Wire_board.Human_post;
-    visibility = Some Wire_board.Vis_public;
-    created_at_unix = 100.0;
-    updated_at_unix = None;
-    score = 1;
-    comment_count = 0;
-    author_karma = Observed.known ~observed_at:t0 10;
-    line = None;
-    extras = None;
-    pinned = false;
-    typed_media = [];
-    attachments = [];
-  }
-
 let test_board_closes_during_reply () =
   let open_post = { (board_post "topic") with updated_at_unix = Some 101. } in
   let closed =
@@ -1065,6 +1044,7 @@ let test_board_closes_during_reply () =
       updated_at_unix = Some 102.;
       extras = Some {
         Wire_board.closed_by = Some open_post.author; closed_successor = None;
+        author_version = None; closed_summary = None;
         audience_label = None; flair_label = None; reactions = None;
       } }
   in
@@ -1108,7 +1088,8 @@ let test_board_closes_during_reply () =
   List.iter (refused closed_feed) [char_key "c"; char_key "a"; char_key ~shift:true "R"];
   let same_time = { open_post with updated_at_unix = closed.updated_at_unix } in
   refused (read |> thread t1 same_time |> feed t2 [closed]) (char_key "c");
-  refused (on_board |> thread t1 closed) (char_key "c");
+  let from_link, _ = Nav_jump.jump_to_knowledge_thread on_board closed.id in
+  refused (from_link |> thread t1 closed) (char_key "c");
   let armed = type_key closed_feed "+" in
   let _, votes = press armed (char_key "+") in
   Alcotest.(check bool) "a closed post can still be voted on" true

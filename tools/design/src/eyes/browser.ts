@@ -1,8 +1,8 @@
 // A headless Chromium that this program starts, and talks to over a pipe. No
 // port is opened, so nothing else on the machine can reach it.
 import { type ChildProcess, spawn } from 'node:child_process'
-import { mkdtemp, readdir, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
+import { platform, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Readable, Writable } from 'node:stream'
 import { reason } from '../reason.ts'
@@ -67,6 +67,18 @@ const FLAGS = [
 ]
 
 /**
+ * Only a headless shell hears `--font-render-hinting`. An installed Chrome on Linux asks Fontconfig, which has it hint
+ * unless it is told otherwise: the strokes of letters then move to whole rows of points. Where those rows lie is
+ * reckoned from a few letters that a cut font may not have, so a page came out otherwise than with its whole fonts.
+ */
+const UNHINTED = '<fontconfig><match target="font"><edit name="hinting" mode="assign"><bool>false</bool></edit></match></fontconfig>'
+async function leaveLetters(home: string): Promise<void> {
+  const folder = join(home, '.config', 'fontconfig')
+  await mkdir(folder, { recursive: true })
+  await writeFile(join(folder, 'fonts.conf'), UNHINTED)
+}
+
+/**
  * What the functions that read a page know as `document`. An image that is named
  * "body" or "createRange" takes the place of those of its document for whoever
  * asks the document itself.
@@ -98,6 +110,7 @@ const runs = (program: number): boolean => {
 /** Starts a browser. `ending` stops it, also while it is still starting. */
 export async function startBrowser(program: string, ending?: AbortSignal): Promise<Browser> {
   const profile = await mkdtemp(join(tmpdir(), `design-eyes-${process.pid}-`))
+  if (platform() === 'linux') await leaveLetters(profile)
   const child: ChildProcess = spawn(program, [...FLAGS, `--user-data-dir=${profile}`, 'about:blank'],
     // It draws what others wrote, so it gets nothing of what this program was given: no variable, and no home but its own folder.
     { env: { HOME: profile, TMPDIR: profile }, stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'], killSignal: 'SIGKILL', ...(ending ? { signal: ending } : {}) })

@@ -1,0 +1,97 @@
+// @vitest-environment jsdom
+import { expect, it, onTestFinished, vi } from 'vitest'
+import * as engine from '@coderline/alphatab'
+import * as zip from 'fflate'
+import { showGpEditor } from '../../../../tools/alphatex/studio-web/gp-editor.mjs'
+import { playedSelection, selectedBars } from '../../../../tools/alphatex/studio-web/gp-selection.mjs'
+
+function editor() {
+  const host = document.createElement('section')
+  document.body.append(host)
+  const modal = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, 'showModal')
+  Object.defineProperty(HTMLDialogElement.prototype, 'showModal', {
+    configurable: true, value() { this.setAttribute('open', '') },
+  })
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  let current
+  const plays = []
+  const bridge = {
+    notationEngine: engine, signal: new AbortController().signal,
+    drawScore(paper, score) {
+      current = score
+      paper.replaceChildren()
+      return new Map(score.masterBars.map(bar => [bar.index, { x: 10 + 90 * bar.index, y: 5, w: 90, h: 40 }]))
+    },
+    createPlayer() { return { stop() {}, close() {}, play(make, wish, start) { plays.push({ start, repeat: wish.repeat }) } } },
+  }
+  const bytes = String.raw`\track "Test" \instrument 25 :4 0.1 r r r | 0.1 r r r | 0.1 r r r`
+  const panel = showGpEditor(host, { bridge, zip, bytes, title: 'Three', position: {}, saved() {}, closed() {} })
+  onTestFinished(() => {
+    panel.destroy()
+    host.remove()
+    vi.unstubAllGlobals()
+    if (modal) Object.defineProperty(HTMLDialogElement.prototype, 'showModal', modal)
+    else Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal')
+  })
+  const field = key => host.querySelector('[data-gp-field=' + key + ']')
+  const action = key => host.querySelector('[data-gp-action=' + key + ']')
+  const pick = key => host.querySelector('[data-gp=' + key + ']')
+  const key = (name, modifiers = {}) => pick('paper').dispatchEvent(
+    new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true, ...modifiers }))
+  return { host, plays, current: () => current, field, pick, action, key, panel }
+}
+
+it('expands in reverse, repeats the exact measures, and restores the cursor on undo and redo', () => {
+  const { host, plays, current, field, action, key, pick, panel } = editor()
+  pick('after').click()
+  pick('after').click()
+  key('ArrowLeft', { shiftKey: true })
+  expect([field('fromBar').value, field('toBar').value]).toEqual(['2', '3'])
+  expect(host.querySelectorAll('.ms-gp-range-bar:not([hidden])')).toHaveLength(1)
+  pick('repeat').click()
+  expect(plays[0]).toEqual({ start: 3840, repeat: { startTick: 3840, endTick: 11520 } })
+  pick('repeat').click()
+  key('c', { metaKey: true })
+  expect(panel.dirty()).toBe(false)
+  key('v', { ctrlKey: true })
+  expect(current().masterBars).toHaveLength(5)
+  expect([field('fromBar').value, field('toBar').value]).toEqual(['4', '5'])
+  pick('undo').click()
+  expect(panel.dirty()).toBe(false)
+  expect([field('fromBar').value, field('toBar').value]).toEqual(['2', '3'])
+  expect(pick('bar').value).toBe('2')
+  pick('redo').click()
+  expect([field('fromBar').value, field('toBar').value]).toEqual(['4', '5'])
+  field('beforeBar').value = '1'
+  action('moveBars').click()
+  expect([field('fromBar').value, field('toBar').value]).toEqual(['1', '2'])
+  action('cutBars').click()
+  expect(current().masterBars).toHaveLength(3)
+  action('pasteBars').click()
+  expect(current().masterBars).toHaveLength(5)
+})
+
+it('checks and fills only the selected voice on the stored measures in one undo step', () => {
+  const { host, pick, action, current } = editor()
+  host.querySelector('[data-panel=notes]').click()
+  action('deleteBeat').click()
+  const voice = () => current().tracks[0].staves[0].bars[0].voices[0]
+  expect(voice().beats).toHaveLength(3)
+  expect(pick('meter').dataset.meter).toBe('under')
+  pick('meter').click()
+  action('allBars').click()
+  action('fillBars').click()
+  expect(voice().beats).toHaveLength(4)
+  expect(voice().beats.at(-1).isRest).toBe(true)
+  expect(action('fillBars').disabled).toBe(true)
+  pick('undo').click()
+  expect(voice().beats).toHaveLength(3)
+})
+
+it('resolves a played window without including a skipped first ending', () => {
+  const bars = [0, 1, 0, 2].map((index, i) => ({ index, tick: 100 * i, end: 100 * (i + 1) }))
+  expect(playedSelection(selectedBars({ bar: 1 }), bars)).toEqual({ startTick: 100, endTick: 200 })
+  expect(playedSelection({ first: 0, last: 2 }, bars)).toEqual({ startTick: 0, endTick: 400 })
+  expect(() => playedSelection({ first: 1, last: 2 }, bars)).toThrow()
+  expect(() => playedSelection({ first: 4, last: 4 }, bars)).toThrow()
+})

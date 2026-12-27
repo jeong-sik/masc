@@ -33,9 +33,10 @@ async function openGp(base) {
     score: load, encode, remember() {}, recall() {},
     createPlayer(listener) {
       return {
-        async play(make) {
+        async play(make, wish) {
           const output = midiSourcePattern(importMidiSource(await make()))
           results.attacks = output.notes.length
+          if (wish.repeat) results.loop = wish.repeat
           listener.began()
         },
         stop() {}, change() {}, move() {}, close() {},
@@ -175,6 +176,40 @@ async function checkPublication(page, studio, directory, size) {
   console.info(size, 'MusicXML and MXL reopened, GP part copy, written score pagination and SVG/PNG export passed')
 }
 
+async function checkBarSelection(page, app, dialog, pick, action, control, directory, size) {
+  if (size === 'desktop') {
+    const [start, end] = await app.evaluate(({ host, blackHead }) => {
+      const glyphs = [...host.querySelectorAll('[data-gp=paper] g.at > text')].filter(el => el.textContent === blackHead)
+      return [glyphs[0], glyphs.at(-1)].map(el => {
+        const x = el.getAttribute('text-anchor') === 'middle' ? 0 : el.getComputedTextLength() / 2
+        const p = new DOMPoint(x, 0).matrixTransform(el.getScreenCTM())
+        return { x: p.x, y: p.y }
+      })
+    })
+    await page.mouse.move(start.x, start.y)
+    await page.mouse.down()
+    await page.mouse.move(end.x, end.y, { steps: 10 })
+    await page.mouse.up()
+  } else {
+    await pick('span').tap()
+    await control('toBar').fill('2')
+    await action('chooseBars').tap()
+  }
+  assert.deepEqual([await control('fromBar').inputValue(), await control('toBar').inputValue()], ['1', '2'])
+  assert.equal(await dialog.locator('.ms-gp-range-bar:visible').count(), 1)
+  await pick('repeat').click()
+  await page.waitForFunction(({ results }) => results.loop, app)
+  assert.deepEqual(await app.evaluate(({ results }) => results.loop), { startTick: 0, endTick: 7680 })
+  await pick('repeat').click()
+  await action('copyBars').click()
+  await action('pasteBars').click()
+  assert.equal(await pick('bar').getAttribute('max'), '4')
+  assert.deepEqual([await control('fromBar').inputValue(), await control('toBar').inputValue()], ['3', '4'])
+  await dialog.screenshot({ path: join(directory, size + '-gp-selection.png') })
+  await pick('undo').click()
+  assert.equal(await pick('bar').getAttribute('max'), '2')
+}
+
 export async function checkGpEditor(page, url, directory, size) {
   const app = await page.evaluateHandle(openGp, url)
   const studio = page.locator('.gp-test-host')
@@ -240,6 +275,7 @@ export async function checkGpEditor(page, url, directory, size) {
     await studio.locator('.ms-gp-editor').waitFor({ state: 'detached' })
     await studio.locator('[data-el=gpEditor]').click()
     await dialog.locator('[data-gp=paper] svg').first().waitFor()
+    await checkBarSelection(page, app, dialog, pick, action, control, directory, size)
     await page.keyboard.press('Escape')
     await dialog.waitFor({ state: 'detached' })
     await studio.locator('[data-print=open]').click()

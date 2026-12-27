@@ -149,6 +149,44 @@ it('keeps a component request, its recipient and the receipt apart from the new 
   expect(messages).toHaveLength(1)
 })
 
+it('keeps reference attachments separate between a new screen and basic components', async () => {
+  await start()
+  write(brief)
+  choose(keeper(), 'court')
+  await press('참고 화면 붙이기')
+  fireEvent.input(screen.getByLabelText('원본 링크'), { target: { value: 'https://example.org/screen' } })
+  await press('가져오기')
+  await screen.findByRole('button', { name: '참고 화면 변경' })
+  expect(screen.getByRole('link', { name: '원본 열기' }).getAttribute('href')).toBe('https://example.org/screen')
+
+  await press('참고 화면 변경')
+  expect(screen.getByRole('group', { name: '참고 화면 가져오기' })).toBeTruthy()
+  await press('기본 컴포넌트')
+  expect(screen.queryByRole('group', { name: '참고 화면 가져오기' })).toBeNull()
+  expect(screen.getByRole('button', { name: '참고 화면 붙이기' }).getAttribute('aria-expanded')).toBe('false')
+  expect(screen.queryByRole('link', { name: '원본 열기' })).toBeNull()
+
+  fireEvent.input(screen.getByRole('textbox', { name: /어떤 컴포넌트/ }), { target: { value: '버튼 견본' } })
+  choose(keeper(), 'artist')
+  await press('참고 화면 붙이기')
+  expect(screen.getByLabelText<HTMLInputElement>('원본 링크').value).toBe('')
+  fireEvent.input(screen.getByLabelText('원본 링크'), { target: { value: 'https://example.org/parts' } })
+  await press('가져오기')
+  await screen.findByRole('button', { name: '참고 화면 변경' })
+  expect(screen.getByRole('link', { name: '원본 열기' }).getAttribute('href')).toBe('https://example.org/parts')
+
+  await press('새 화면')
+  expect(screen.getByRole('link', { name: '원본 열기' }).getAttribute('href')).toBe('https://example.org/screen')
+
+  await press('기본 컴포넌트')
+  fireEvent.click(send())
+  await screen.findByText(/서버가 접수했습니다/)
+  expect(messages).toHaveLength(1)
+  expect(messages[0]?.name).toBe('artist')
+  expect(messages[0]?.message).toContain('https://example.org/parts')
+  expect(messages[0]?.message).not.toContain('https://example.org/screen')
+})
+
 it('opens the existing revision on an explicit version and sends only its selected notes to the owner', async () => {
   const pin = { id: 2, draft: 1, frame: '390', at: 1, say: '버튼 위치', x: 24, y: 45 }
   studio = designStudio({ installation, designs: [{

@@ -282,7 +282,7 @@ let selected_rows ~instance_id selection (rows : row list) =
   | Selected_lanes lanes ->
       let identities = List.map (fun lane -> instance_id ^ "/" ^ lane) lanes in
       List.filter (fun (row : row) -> List.mem row.lane_id identities) rows
-let observation_prefix ~instance_id seq = instance_id ^ "/" ^ string_of_int seq ^ "/"
+let observation_prefix = Lane_worker_reply.observation_prefix
 let renumbered_rows ~instance_id ~from ~seq (rows : row list) =
   let stored = observation_prefix ~instance_id from in
   let prefix = observation_prefix ~instance_id seq in

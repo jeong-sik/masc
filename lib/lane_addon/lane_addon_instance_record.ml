@@ -218,25 +218,11 @@ let publish_resource lifecycle e resource detail =
       package_id = e.Lane_addon_instance.package.id; package_revision = e.Lane_addon_instance.package.revision;
       resource; detail }
 let namespace ~instance_id seq output =
-  let prefix value = Lane_addon_types.observation_prefix ~instance_id seq ^ value in
+  let prefix = Lane_addon_types.observation_prefix ~instance_id seq in
+  let lane = Lane_worker_reply.lane_prefix ~instance_id in
   { output with rows = List.map (fun (row : row) -> { row with
-      id = prefix row.id; lane_id = instance_id ^ "/" ^ row.lane_id;
-      related_ids = List.map prefix row.related_ids }) output.rows }
-let add_output_bytes left right =
-  if left > Int64.sub Int64.max_int right
-  then Error "namespaced observation size overflow"
-  else Ok (Int64.add left right)
-let namespace_allowance ~instance_id seq output =
-  let escaped_bytes value =
-    Int64.of_int (String.length (Yojson.Safe.to_string (`String value)) - 2) in
-  let lane_prefix = escaped_bytes (instance_id ^ "/") in
-  let row_prefix = escaped_bytes (Lane_addon_types.observation_prefix ~instance_id seq) in
-  List.fold_left (fun total (row : row) ->
-    let* total = total in
-    let* total = add_output_bytes total lane_prefix in
-    let* total = add_output_bytes total row_prefix in
-    List.fold_left (fun total _ -> let* total = total in add_output_bytes total row_prefix)
-      (Ok total) row.related_ids) (Ok 0L) output.rows
+      id = prefix ^ row.id; lane_id = lane ^ row.lane_id;
+      related_ids = List.map (( ^ ) prefix) row.related_ids }) output.rows }
 type observation_writer = store:Lane_addon_store.t -> instance_id:string -> seq:int ->
   sources:Yojson.Safe.t -> output -> (unit, Lane_addon_store.observation_write_error) result
 let observation_writer_key : observation_writer Eio.Fiber.key = Eio.Fiber.create_key ()
@@ -247,9 +233,9 @@ let named_observation ~instance_id ~max_bytes ~ports ~committed_seq ~committed ~
      package-controlled relation lists cannot manufacture extra retained
      capacity. The allowance is never negative, so this one check also covers
      the package's own bytes. *)
-  let* allowance = namespace_allowance ~instance_id seq output in
-  let* namespaced_bytes = add_output_bytes
-    (Int64.of_int (String.length (Yojson.Safe.to_string (output_to_json output)))) allowance in
+  let encoded_bytes = String.length (Yojson.Safe.to_string (output_to_json output)) in
+  let* namespaced_bytes = Lane_worker_reply.observation_bytes ~instance_id ~seq ~encoded_bytes
+    ~related_ids:(fun (row : row) -> row.related_ids) output.rows in
   let* () =
     if namespaced_bytes <= Int64.of_int max_bytes
     then Ok () else Error "namespaced observation exceeds the declared host observation envelope" in

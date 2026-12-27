@@ -28,6 +28,7 @@
   },
   "dependencies": {
     "@coderline/alphatab": "1.8.4",
+    "@cp949/wasm-media-encoders": "1.2.0",
     "@leeoniya/ufuzzy": "^1.0.19",
     "@preact/signals-react": "^3.12.0",
     "@rhwp/editor": "0.9.1",

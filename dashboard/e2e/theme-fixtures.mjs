@@ -60,6 +60,10 @@ export const boardSearch = {
   other: fakePost('yesterday', { title: '어제의 기록', body: '저녁 산책', hearth: 'walks' }),
 }
 const boardReads = new Map([boardList, boardPost, boardFeed].map(({ params }) => [params.name, params.text]))
+export const reviewedSubmission = {
+  hash: 'a'.repeat(64),
+  note: '2월 1일 밤 9시 관측 기록입니다.\n일지 뒷장에 사진을 덧붙였습니다.',
+}
 
 async function query(url, init) {
   const data = fields => Response.json({ data: fields })
@@ -105,11 +109,14 @@ async function query(url, init) {
           verdict: {
             taskId: 'task-31', taskTitle: '관측 일지의 빠진 날짜 확인', agentName: 'dawn',
             evaluatorRuntime: 'reviewer', timestamp: 1770000000, decision: 'REJECT',
-            reason: '빠진 날짜의 관측 자료를 찾지 못했습니다.', notesHash: 'a'.repeat(64),
+            reason: '빠진 날짜의 관측 자료를 찾지 못했습니다.', notesHash: reviewedSubmission.hash,
           },
-          latestReadableLabel: { decision: 'REJECT', timestamp: 1770000300 },
+          latestReadableLabel: { decision: 'REJECT', timestamp: 1770000300, sharesSubmittedNote: false },
         }],
       } })
+    case 'HarnessSubmissionQuery':
+      if (request.vars.key !== reviewedSubmission.hash) throw new Error('Unexpected submission identity')
+      return data({ harnessCorrections: { submittedNote: reviewedSubmission.note } })
     case 'TaskSourcesPlanningQuery':
     case inboxGoals.params.name:
     case 'WorkflowsTabQuery':

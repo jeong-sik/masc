@@ -2273,10 +2273,9 @@ let checked_for_save ~config_root ~caller ~existing ~group_members
                                    cable completes its connector path, and then
                                    beside the peers that break none on their
                                    own. Only a refusal about this patch refuses
-                                   the save. This patch goes last: a Keeper
-                                   whose guests a peer already answers, or
-                                   whose tool calls a peer already judges, is
-                                   refused in the later of the two. *)
+                                   the save. This patch goes last so that an
+                                   overlap by Keeper and writer or effect
+                                   refuses this save, never an earlier one. *)
                                 let walk_laws () =
                                   let sound_peers =
                                     List.filter

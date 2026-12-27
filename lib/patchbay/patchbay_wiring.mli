@@ -29,8 +29,8 @@ val check_written : patch list -> refusal list
 
 val refused_patch : refusal -> string
 (** The id of the patch the refusal is about: the one whose walk it names, or
-    whose cable names the Keeper. When two cables start from one jack that takes
-    only one, that is the later of the two in the order {!check} was given the
-    patches. *)
+    whose cable names the Keeper. When two cables take the same writer in
+    one direction, or the same tool effect, this names the later patch
+    in the order {!check} was given the patches. *)
 
 val refusal_to_string : refusal -> string

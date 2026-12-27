@@ -409,6 +409,6 @@ val save_atomic :
     alone and then beside the enabled peers. A peer that breaks a law by what is
     written in it ({!Patchbay_wiring.check_written}) is left out, as {!scan_dir}
     leaves it out. A peer that {!scan_dir} refuses for anything else counts: once
-    it is mended, two patches would answer one Keeper's guests or judge its tool
-    calls. [is_operator_keeper k] holds when [k] is a registered Operator Keeper;
+    it is mended, two patches could answer the same writer or judge the same
+    effect. [is_operator_keeper k] holds when [k] is a registered Operator Keeper;
     a walk that borrows any other Keeper is refused. *)

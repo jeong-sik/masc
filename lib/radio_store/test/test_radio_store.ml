@@ -437,6 +437,12 @@ let () =
                  case "reopen after ending the cues" (test_stop_recovery Cues_ended);
                  case "reopen after acknowledgement" (test_stop_recovery Stop_acknowledged) ];
       "channels", [ case "added on the air" test_added_on_the_air ];
+      "curation",
+      [ case "only the latest receipt can reissue a request after a restart" (fun ~state ~file:_ ->
+          let first = using state (Radio_curation_cases.invite ~home:state) in
+          using state (Radio_curation_cases.reissue ~home:state first));
+        case "a private suggestion follows its recording through a handoff" (fun ~state ~file:_ ->
+          using state (Radio_curation_cases.recommend ~home:state)) ];
       "scripts", [ station "a second invitation for the same revision" Radio_script_cases.reinvitation;
                    station "lost, refused and recalled invitations" Radio_script_cases.retry;
                    station "feedback expires when the author revises" Radio_script_cases.revision;

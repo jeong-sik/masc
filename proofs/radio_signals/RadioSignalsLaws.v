@@ -640,10 +640,12 @@ Theorem only_a_colleagues_bulletin_carries_its_start :
     trace same aired fill automatic colleague edge = Before_bulletin ->
     same = true /\ aired = true /\ fill = false /\ automatic = false /\ colleague = true.
 Proof.
-  intros. unfold trace. destruct (same && (aired || (fill && reclaimed edge))) eqn:E.
-  - rewrite andb_true_iff, orb_true_iff, andb_true_iff in E.
-    destruct fill, automatic, colleague; intuition discriminate.
-  - discriminate.
+  intros same aired fill automatic colleague edge H. unfold trace in H.
+  destruct (same && (aired || (fill && reclaimed edge))) eqn:E; [|discriminate H].
+  destruct fill, automatic, colleague; try discriminate H.
+  apply andb_true_iff in E as [S A].
+  cbn [andb] in A. rewrite orb_false_r in A.
+  repeat split; assumption.
 Qed.
 
 (** A payload cannot move the start of the wait outside its own show

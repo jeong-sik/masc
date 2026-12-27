@@ -13,10 +13,8 @@ export function writtenRange(score, bars, pos) {
   if (!isBeatRange(pos)) return range
   selectedStaff(score, pos)
   integer(pos.voice, 0, 3, '성부')
-  if (pos.anchor === undefined) throw new Error('박 선택의 시작 마디를 확인하세요.')
   const { start, end } = beatSpan(pos)
   function boundary(where, tail) {
-    if (!Number.isInteger(where.beat)) throw new Error('선택한 구간의 양 끝 박을 확인하세요.')
     const beat = beatIn(score, where)
     if (!beat) throw new Error('선택한 구간의 양 끝 박을 확인하세요.')
     const row = bars[where.bar]

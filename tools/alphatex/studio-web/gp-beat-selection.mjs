@@ -7,9 +7,19 @@ export const beatIn = (score, pos) =>
 export const beforeBeat = (a, b) => a.bar < b.bar || a.bar === b.bar && a.beat < b.beat
 
 export function beatSpan(pos) {
-  const head = { ...pos, bar: pos.anchor, beat: pos.anchorBeat }
+  if (!Number.isInteger(pos.beat) || !Number.isInteger(pos.anchorBeat))
+    throw new Error('선택한 구간의 양 끝 박을 확인하세요.')
+  const head = { ...pos, bar: pos.anchor ?? pos.bar, beat: pos.anchorBeat }
   const [start, end] = beforeBeat(pos, head) ? [pos, head] : [head, pos]
   return { start, end }
+}
+
+// A grace and its principal beat can share a printed tick. Their
+// performed ranges still differ. The direction of the drag is immaterial.
+export function selectionKey(pos) {
+  if (!isBeatRange(pos)) return
+  const { start, end } = beatSpan(pos)
+  return JSON.stringify([pos.staff, pos.voice, start.bar, start.beat, end.bar, end.beat])
 }
 
 export function withBeatAnchor(score, pos, previous, change, mode) {
@@ -18,13 +28,13 @@ export function withBeatAnchor(score, pos, previous, change, mode) {
   const keep = isBeatRange(previous) && change.bar === undefined && change.beat === undefined &&
     change.anchor === undefined && sameVoice(pos, previous)
   const anchorBeat = change.anchorBeat ?? (keep ? previous.anchorBeat : undefined)
-  if (anchorBeat === undefined || !beatIn(score, { ...pos, bar: pos.anchor, beat: anchorBeat })) return reset()
+  if (anchorBeat === undefined || !beatIn(score, { ...pos, bar: pos.anchor ?? pos.bar, beat: anchorBeat })) return reset()
   return { ...pos, anchorBeat }
 }
 
 export function passageName(pos) {
   if (!isBeatRange(pos)) {
-    const first = Math.min(pos.anchor, pos.bar), last = Math.max(pos.anchor, pos.bar)
+    const { first, last } = selectedBars(pos)
     return (first === last ? String(first + 1) : (first + 1) + '–' + (last + 1)) + '마디'
   }
   const label = ({ bar, beat }) => (bar + 1) + '마디 ' + (beat + 1) + '번째 박'

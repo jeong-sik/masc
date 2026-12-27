@@ -3,7 +3,7 @@ import { ticksPerQuarter } from '../score-performance.mjs'
 import { controllers } from '../score-mix.mjs'
 import { auditionMidi } from '../studio-audition-midi.mjs'
 import { openGpArchive } from './gp-archive.mjs'
-import { beatIn, fromPlayedBeats, performedBeat } from './gp-beat-selection.mjs'
+import { beatIn, fromPlayedBeats, performedBeat, selectionKey } from './gp-beat-selection.mjs'
 import { writtenMusic } from './gp-composition.mjs'
 import { writtenRange } from './gp-composition-range.mjs'
 import { noteAt } from './gp-pitches.mjs'
@@ -103,7 +103,8 @@ export async function writtenNote(current, pos, { pitch, tick }, state, archive)
   const { bars } = writtenMusic(current)
   const expected = writtenRange(current.score, bars, pos)
   const here = bars[pos.bar].tick + (beatIn(current.score, pos)?.displayStart ?? 0)
-  if (archive.current !== current || song.ppq !== ticksPerQuarter || track.id !== 'gp-' + pos.track + '-' + pos.staff
+  if (archive.current !== current || song.ppq !== ticksPerQuarter || state.selectionKey !== selectionKey(pos)
+      || track.id !== 'gp-' + pos.track + '-' + pos.staff
       || entry.tick !== here || nextTick !== bars[last].end || Object.keys(expected).some(key => expected[key] !== range[key]))
     throw new Error('현재 보표와 선택 구간을 다시 확인하세요.')
   integer(pitch, 0, 127, 'MIDI 음높이')

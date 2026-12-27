@@ -1,0 +1,56 @@
+
+(** val negb : bool -> bool **)
+
+let negb = function
+| true -> false
+| false -> true
+
+type decision =
+| Deliver
+| Wait
+| Retire
+
+(** val route : bool -> bool -> decision **)
+
+let route intended installed =
+  if intended then if installed then Deliver else Wait else Retire
+
+(** val prepare : bool -> bool -> bool -> bool -> bool -> bool -> decision **)
+
+let prepare successor own connected speaking committed queued =
+  route ((&&) successor own)
+    ((&&) ((&&) ((&&) connected (negb speaking)) (negb committed))
+      (negb queued))
+
+(** val returning : bool -> bool -> bool -> decision **)
+
+let returning same_role same_person connected =
+  route ((&&) same_role same_person) connected
+
+(** val guest :
+    bool -> bool -> bool -> bool -> bool -> bool -> bool -> bool -> decision **)
+
+let guest shared started early back panel named usable ready =
+  if shared
+  then route ((&&) ((&&) started (negb early)) (negb back)) ready
+  else if (||) (negb panel) (negb named)
+       then Retire
+       else if started
+            then route true ready
+            else if early then route true usable else Retire
+
+(** val together : decision -> decision -> decision **)
+
+let together assignment link =
+  match assignment with
+  | Deliver -> link
+  | Wait -> (match link with
+             | Deliver -> Wait
+             | Wait -> Wait
+             | Retire -> Retire)
+  | Retire -> Retire
+
+(** val presenter : bool -> bool -> bool -> bool -> bool -> bool **)
+
+let presenter same scheduled shift fresh programme =
+  (&&) same (if scheduled then (&&) shift fresh else programme)

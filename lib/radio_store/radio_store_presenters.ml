@@ -124,22 +124,41 @@ let elsewhere db station ~channel ~at =
 (* Relief offers are accepted on the introduction. Its song still occupies
    the relief presenter after the introduction finishes. A guest or a reader
    speaking as such is not covering a microphone. *)
-let relief_work db ~channel ~who ~at =
+type work = { other : string; programme : string; speaker : string; panel : bool; news : bool }
+
+let contributions db ~channel ~who ~at =
+  let speaker, values = match who with
+    | Some who -> "AND s.speaker = ?", [ Db.text who ]
+    | None -> "", [] in
   Database.rows db
-    "SELECT DISTINCT s.channel, s.programme_key FROM segments s \
-     LEFT JOIN track_intros i ON i.track_segment_id = s.id \
-     JOIN standby_offers o ON o.accepted_segment_id = COALESCE(i.intro_segment_id, s.id) \
-       AND o.state = 'accepted' AND o.channel = s.channel AND o.relief_host = s.speaker \
-     WHERE s.speaker = ? AND s.channel <> ? AND s.programme_key IS NOT NULL AND s.is_panel = 0 \
-       AND (s.status = 'queued' OR (s.status = 'playing' AND s.ends_at > ?)) \
-       AND NOT EXISTS (SELECT 1 FROM newsroom_items n WHERE n.aired_segment_id = s.id AND n.handled_by = s.speaker) \
-       AND NOT EXISTS (SELECT 1 FROM radio_scripts r \
-         JOIN radio_script_versions v ON v.script_id = r.script_id AND v.revision = r.revision \
-         WHERE r.voice_segment_id = s.id AND r.state = 'queued' AND json_type(v.copy_json, '$.newsroom') IS NOT NULL)"
-    [ Db.text who; Db.text channel; Db.real at ] (fun row ->
+    ("SELECT DISTINCT s.channel, s.programme_key, s.speaker, s.is_panel, \
+        n.aired_segment_id IS NOT NULL OR v.script_id IS NOT NULL \
+      FROM segments s \
+      LEFT JOIN track_intros i ON i.track_segment_id = s.id \
+      LEFT JOIN standby_offers o ON o.accepted_segment_id = COALESCE(i.intro_segment_id, s.id) \
+        AND o.state = 'accepted' AND o.channel = s.channel AND o.relief_host = s.speaker \
+      LEFT JOIN newsroom_items n ON n.aired_segment_id = s.id AND n.handled_by = s.speaker \
+      LEFT JOIN radio_scripts r ON r.voice_segment_id = s.id AND r.state = 'queued' \
+      LEFT JOIN radio_script_versions v ON v.script_id = r.script_id AND v.revision = r.revision \
+        AND json_type(v.copy_json, '$.newsroom') IS NOT NULL \
+      WHERE s.channel <> ? AND s.programme_key IS NOT NULL AND s.speaker IS NOT NULL \
+        AND (s.status = 'queued' OR s.status = 'playing') AND (s.status = 'queued' OR s.ends_at > ?) \
+        AND (s.is_panel OR n.aired_segment_id IS NOT NULL OR v.script_id IS NOT NULL \
+             OR o.accepted_segment_id IS NOT NULL) " ^ speaker)
+    (Db.text channel :: Db.real at :: values) (fun row ->
       let* other = Db.text_at row 0 in
-      let+ programme = Db.text_at row 1 in
-      other, programme)
+      let* programme = Db.text_at row 1 in
+      let* speaker = Db.text_at row 2 in
+      let* panel = Radio_store_column.flag_at row 3 in
+      let+ news = Radio_store_column.flag_at row 4 in
+      { other; programme; speaker; panel; news })
+
+let assignment there work =
+  match List.find_opt (fun place -> String.equal place.channel.id work.other) there with
+  | None -> Ok None
+  | Some place ->
+    let+ programme = key place in
+    if Option.equal String.equal (Some work.programme) programme then Some place else None
 
 let guests (station : Config.t) =
   let invited (ch : Config.channel) =
@@ -147,6 +166,27 @@ let guests (station : Config.t) =
   station.panelists @ List.concat_map invited station.channels
 
 let guest station who = List.mem who (guests station)
+
+let occupied db (station : Config.t) (place : t) ~at =
+  let channel = place.channel.id in
+  let* there = other_places db station ~channel ~at in
+  let* work = contributions db ~channel ~who:None ~at in
+  let hosts = List.filter_map (fun other -> other.presenter) there in
+  let valid (other : t) work =
+    if work.panel then
+      station.allow_open_hosting || List.mem work.speaker (Schedule.panel station other.channel other.on_air)
+    else if work.news then List.mem work.speaker station.newsroom
+    else Laws.may_relieve (is_host station work.speaker)
+        (List.mem work.speaker station.standby_hosts) (guest station work.speaker) in
+  let rec add busy = function
+    | [] -> Ok (List.sort_uniq String.compare busy)
+    | line :: rest when presents line.speaker place || List.mem line.speaker busy -> add busy rest
+    | line :: rest ->
+      let* other = assignment there line in
+      match other with
+      | Some other when valid other line -> add (line.speaker :: busy) rest
+      | Some _ | None -> add busy rest in
+  add hosts work
 
 let require_participant station ~by =
   match by with
@@ -167,11 +207,10 @@ let for_participant db ~load ~by =
 let position db (station : Config.t) (channel : Config.channel) ~at who =
   let* here = now db station channel ~at in
   let* there = other_places db station ~channel:channel.id ~at in
-  let* work = relief_work db ~channel:channel.id ~who ~at in
-  let current (id, programme) =
-    match List.find_opt (fun place -> String.equal place.channel.id id) there with
-    | None -> Ok false
-    | Some place -> Result.map (Option.equal String.equal (Some programme)) (key place) in
+  let* work = contributions db ~channel:channel.id ~who:(Some who) ~at in
+  let current line =
+    if line.panel || line.news then Ok false
+    else Result.map Option.is_some (assignment there line) in
   let+ other = first_where current work in
   { Laws.at_name = who; at_mic = microphone here; at_enabled = channel.air.ch_enabled;
     at_scheduled = not (List.is_empty channel.air.ch_shows); at_open = station.allow_open_hosting;

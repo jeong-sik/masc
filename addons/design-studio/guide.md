@@ -58,10 +58,11 @@ write data-meant="overlap: why" on the element if it is on purpose. The kinds th
 spill clipped covered outside margin columns overlap tight contrast cut tiny edge touch sideways loose
 control field picture figure lone uneven seam. Up to four widths that you did not ask for are measured
 too, without a picture: the narrowest `screen`, and where your @media rules change. A line says at which
-widths it is so. `not looked at here` names what nothing measured: look at that yourself. e12 is the
-twelfth element that you wrote; design_edit and design_read take it as a place. day-row/e2 is the second
-one in the part day-row, for design_edit. After an edit read `also, not asked for` first: there an edit
-breaks what was right. When a promise breaks, change the page, not the promise.
+widths it is so. `not looked at here` names what could not be measured on this page, `not looked at` the
+faults that nothing looks for on any page: look for both yourself. e12 is the twelfth element that you
+wrote; design_edit and design_read take it as a place. day-row/e2 is the second one in the part day-row,
+for design_edit. After an edit read `also, not asked for` first: there an edit breaks what was right. When
+a promise breaks, change the page, not the promise.
 
 THEN
 - Look at the picture once: is the thing seen first the one you decided on?

@@ -84,6 +84,8 @@ nothing.
 2. Read the report from the top. What stands under `to fix` was measured, not judged. Repair it, or mark it
    as meant: `data-meant="overlap: the ticket is torn here"`. `not looked at here` names what nothing
    measured, such as words that come into view when somebody scrolls. Look at those places yourself.
+   `not looked at` names faults that nothing looks for on any page, such as two boxes that run into each
+   other. Look for them in the picture.
 3. Look at the whole picture once, small, as somebody who has just come in. Is the thing seen first the one
    that you decided on? Is anything on it that you would not miss? Does a half of it stand empty? Then look
    at each thing that you drew yourself once, large: a nail can look like an eye. A silent report does not

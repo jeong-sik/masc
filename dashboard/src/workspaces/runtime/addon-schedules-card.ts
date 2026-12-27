@@ -183,8 +183,11 @@ export function AddonSchedulesCard({ installationId, canAdmin, studySchedule, on
   })
   const handleToggle = (event: SyntheticEvent<HTMLDetailsElement>) => setOpen(event.currentTarget.open)
 
+  // While a study draft is open, choosing a different schedule must not
+  // discard its questions or time. Refreshing the ledger remains available.
+  const canOpen = canAdmin && !busy && (!study || form === null)
   const openCreate = () => {
-    if (!canAdmin || busy) return
+    if (!canOpen) return
     setFormError(null)
     setScheduleId('')
     setActionText('{}')
@@ -193,7 +196,7 @@ export function AddonSchedulesCard({ installationId, canAdmin, studySchedule, on
   }
 
   const openEdit = (row: ScheduleRow) => {
-    if (!canAdmin || busy || checkOwner(row)) return
+    if (!canOpen || checkOwner(row)) return
     setFormError(null)
     const action = row.definition?.kind === 'lane' ? row.definition.action : {}
     setPlan(study ? storedPlan(action) : null)
@@ -202,7 +205,7 @@ export function AddonSchedulesCard({ installationId, canAdmin, studySchedule, on
   }
 
   const copyStudy = (row: ScheduleRow, saved: StudyPlan, time: WhenEdit) => {
-    if (!canAdmin || busy) return
+    if (!canOpen) return
     setFormError(null)
     setScheduleId('')
     setPlan(saved)
@@ -212,7 +215,7 @@ export function AddonSchedulesCard({ installationId, canAdmin, studySchedule, on
   }
 
   const openCancel = (row: ScheduleRow) => {
-    if (!canAdmin || busy) return
+    if (!canOpen) return
     setFormError(null)
     setCancelReason('')
     setForm({ kind: 'cancel', row })
@@ -355,7 +358,7 @@ export function AddonSchedulesCard({ installationId, canAdmin, studySchedule, on
                   type="button"
                   className="btn-ghost"
                   data-testid="addon-schedule-new-btn"
-                  disabled=${busy}
+                  disabled=${!canOpen}
                   onClick=${openCreate}
                 >
                   ${study ? '출제 예약하기' : '새 예약 추가'}
@@ -373,7 +376,7 @@ export function AddonSchedulesCard({ installationId, canAdmin, studySchedule, on
             </div>
           </div>
 
-          ${changed && html`<p role="alert">예약이 바뀌었습니다. 목록에서 현재 예약을 다시 선택하세요.</p>`}
+          ${changed && html`<p role="alert">예약이 바뀌었습니다. 편집을 닫고 목록에서 현재 예약을 다시 선택하세요.</p>`}
           ${canAdmin && form !== null && (form.kind === 'create' || form.kind === 'edit') && html`
             <form
               key=${form.kind === 'edit' ? form.row.scheduleId : 'new'}
@@ -413,7 +416,7 @@ export function AddonSchedulesCard({ installationId, canAdmin, studySchedule, on
                 </label>
               `}
               ${plan && html`
-                <${StudyPlanFields} plan=${plan} disabled=${busy}
+                <${StudyPlanFields} plan=${plan} disabled=${busy} scheduled
                   onChange=${(next: StudyPlan) => { setPlan(next); setFormError(null) }} />
                 <button type="button" className="btn-ghost" disabled=${busy} onClick=${() => {
                   const built = studyAction(plan)
@@ -573,7 +576,7 @@ export function AddonSchedulesCard({ installationId, canAdmin, studySchedule, on
                           ${row.scheduleInstanceId && html`<a className="btn-ghost"
                             href=${`#${scheduleHistoryRoute(null, row)}`}>기존 예약 확인</a>`}
                           ${copyTime && saved && html`
-                            <button type="button" className="btn-ghost" disabled=${busy}
+                            <button type="button" className="btn-ghost" disabled=${!canOpen}
                               aria-label=${`${row.scheduleId} 설정으로 새 예약`}
                               onClick=${() => copyStudy(row, saved, copyTime)}>내 권한으로 새 예약</button>
                           `}
@@ -603,7 +606,7 @@ export function AddonSchedulesCard({ installationId, canAdmin, studySchedule, on
                             className="btn-ghost"
                             data-testid="addon-schedule-edit-btn"
                             aria-label=${`${row.scheduleId} 수정`}
-                            disabled=${busy}
+                            disabled=${!canOpen}
                             style=${{ padding: 'var(--sp-0) var(--sp-1)', fontSize: 'var(--fs-11)', whiteSpace: 'nowrap' }}
                             onClick=${() => openEdit(row)}
                           >
@@ -616,7 +619,7 @@ export function AddonSchedulesCard({ installationId, canAdmin, studySchedule, on
                             className="btn-ghost"
                             data-testid="addon-schedule-cancel-btn"
                             aria-label=${`${row.scheduleId} 취소`}
-                            disabled=${busy || running}
+                            disabled=${!canOpen || running}
                             title=${running ? '전달 시도 중인 예약은 취소할 수 없습니다.' : undefined}
                             style=${{ padding: 'var(--sp-0) var(--sp-1)', fontSize: 'var(--fs-11)', color: 'var(--err-fg)', whiteSpace: 'nowrap' }}
                             onClick=${() => openCancel(row)}

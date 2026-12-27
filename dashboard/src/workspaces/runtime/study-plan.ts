@@ -51,17 +51,18 @@ export function studyAction(plan: StudyPlan): Result<Record<string, unknown>, st
 
 export function describePlan(plan: StudyPlan) {
   const heading = formats.find((entry) => entry.mode === plan.mode)?.name
-  return `${heading} · 최대 ${plan.questions}문제${plan.windowHours ? ` · 첫 ${plan.windowHours}시간` : ''}`
+  return `${heading} · 최대 ${plan.questions}문제${plan.mode !== 'review' && plan.windowHours ? ` · 첫 ${plan.windowHours}시간` : ''}`
 }
 
-export function StudyPlanFields({ plan, disabled, onChange }: {
+export function StudyPlanFields({ plan, disabled, onChange, scheduled = false }: {
+  scheduled?: boolean
   plan: StudyPlan
   disabled: boolean
   onChange: (plan: StudyPlan) => void
 }) {
   return html`
     <fieldset className="study-setup" disabled=${disabled}>
-      <legend>출제 방식</legend>
+      <legend>${scheduled ? '예약할 문제' : '출제 방식'}</legend>
       <div className="study-switch">
         ${formats.map(({ mode, name }) => html`
           <button key=${mode} type="button" aria-pressed=${plan.mode === mode}

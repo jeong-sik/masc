@@ -164,77 +164,45 @@ let openai_audio_format_wire ~backend media_type =
       (Printf.sprintf "%s does not support audio media_type %S" backend raw)
 ;;
 
-let openai_content_parts_of_blocks blocks =
+let openai_content_parts_of_blocks blocks : Chat_message.part list =
+  let backend = "openai_chat" in
+  let part kind fields =
+    Some (Chat_message.Other (`Assoc [ "type", `String kind; kind, `Assoc fields ]))
+  in
+  let file_reference file_id = part "file" [ "file_id", `String file_id ] in
   blocks
   |> List.filter_map (function
-    | Text s ->
-      Some (`Assoc [ "type", `String "text"; "text", `String (Utf8_sanitize.sanitize s) ])
-    | Image { media_type; source } -> (
+    | Text text -> Some (Chat_message.Text (Utf8_sanitize.sanitize text))
+    | Image { media_type; source } ->
       (* The three carriers the closed media_source names map to the
          three wire forms the chat surface documents: an inline base64 data
          URL, an external https URL passed through as the image_url, and a
-         Files API reference as {"type":"file","file_id":…} — file_id and
-         inline data are mutually exclusive on the wire. [Url] and [File_id]
-         carry the URL or the file id verbatim for the two reference forms; the
-         base64_data_url below still rejects them, which is what kept these
-         sources dead until the catalog gained a Files surface. *)
-      match source with
-      | Url url ->
-        Some (`Assoc [ "type", `String "image_url"; "image_url", `Assoc [ "url", `String url ] ])
-      | File_id file_id ->
-        Some (`Assoc [ "type", `String "file"; "file", `Assoc [ "file_id", `String file_id ] ])
-      | Base64 _ ->
-        let url =
-          Api_common.base64_media_data_url
-            ~backend:"openai_chat"
-            ~block:"image"
-            ~media_type
-            source
-        in
-        Some
-          (`Assoc
-              [ "type", `String "image_url"; "image_url", `Assoc [ "url", `String url ] ]))
+         Files API reference. *)
+      (match source with
+       | Url url -> part "image_url" [ "url", `String url ]
+       | File_id file_id -> file_reference file_id
+       | Base64 _ ->
+         let url =
+           Api_common.base64_media_data_url ~backend ~block:"image" ~media_type source
+         in
+         part "image_url" [ "url", `String url ])
     | Document { media_type; source } ->
       (* agent-core boundary — a document is not an image. Chat Completions
          accepts either a Files API [file_id] or an inline base64 [file_data]
          URL inside the [file] object; URL references have no Chat Completions
          document carrier and fail closed explicitly. *)
       (match source with
-       | File_id file_id ->
-         Some
-           (`Assoc
-               [ "type", `String "file"; "file", `Assoc [ "file_id", `String file_id ] ])
-       | Url _ ->
-         Api_common.unsupported_media_source
-           ~backend:"openai_chat"
-           ~block:"document"
-           source
+       | File_id file_id -> file_reference file_id
+       | Url _ -> Api_common.unsupported_media_source ~backend ~block:"document" source
        | Base64 _ ->
          let file_data =
-           Api_common.base64_media_data_url
-             ~backend:"openai_chat"
-             ~block:"document"
-             ~media_type
-             source
+           Api_common.base64_media_data_url ~backend ~block:"document" ~media_type source
          in
-         Some
-           (`Assoc
-               [ "type", `String "file"
-               ; "file", `Assoc [ "file_data", `String file_data ]
-               ]))
+         part "file" [ "file_data", `String file_data ])
     | Audio { media_type; source } ->
-      let format = openai_audio_format_wire ~backend:"openai_chat" media_type in
-      let data =
-        Api_common.base64_media_payload
-          ~backend:"openai_chat"
-          ~block:"audio"
-          source
-      in
-      Some
-        (`Assoc
-            [ "type", `String "input_audio"
-            ; "input_audio", `Assoc [ "data", `String data; "format", `String format ]
-            ])
+      let format = openai_audio_format_wire ~backend media_type in
+      let data = Api_common.base64_media_payload ~backend ~block:"audio" source in
+      part "input_audio" [ "data", `String data; "format", `String format ]
     | Thinking _ | ReasoningDetails _ | RedactedThinking _ | ToolUse _ | ToolReference _ | ToolResult _ ->
       None)
 ;;
@@ -301,13 +269,13 @@ let assistant_reasoning_details_of_blocks blocks =
    and answers 422 to a reasoning_content member (probed live 2026-11-06),
    so replay renders Thinking as a thinking chunk ahead of the text chunks
    instead of using the reasoning side-channel. *)
-let assistant_chunk_list_content_of_blocks blocks =
+let assistant_chunks_of_blocks blocks : Chat_message.part list =
   let thinking =
     blocks
     |> List.filter_map (function
          | Thinking { content; _ } when not (Api_common.string_is_blank content) ->
            Some (Utf8_sanitize.sanitize content)
-         | Thinking _ -> None
+         | Thinking _
          | ReasoningDetails _
          | RedactedThinking _
          | Text _
@@ -319,12 +287,12 @@ let assistant_chunk_list_content_of_blocks blocks =
          | Audio _ -> None)
     |> String.concat ""
   in
-  let text_chunks =
+  let texts =
     blocks
     |> List.filter_map (function
          | Text text when not (Api_common.string_is_blank text) ->
-           Some (`Assoc [ "type", `String "text"; "text", `String (Utf8_sanitize.sanitize text) ])
-         | Text _ -> None
+           Some (Chat_message.Text (Utf8_sanitize.sanitize text))
+         | Text _
          | Thinking _
          | ReasoningDetails _
          | RedactedThinking _
@@ -335,19 +303,15 @@ let assistant_chunk_list_content_of_blocks blocks =
          | Document _
          | Audio _ -> None)
   in
-  if thinking = "" && text_chunks = [] then None
+  if thinking = ""
+  then texts
   else
-    let thinking_chunk =
-      if thinking = ""
-      then []
-      else
-        [ `Assoc
-            [ "type", `String "thinking"
-            ; "thinking", `List [ `Assoc [ "type", `String "text"; "text", `String thinking ] ]
-            ]
-        ]
-    in
-    Some (`List (thinking_chunk @ text_chunks))
+    Chat_message.Other
+      (`Assoc
+          [ "type", `String "thinking"
+          ; "thinking", `List [ `Assoc [ "type", `String "text"; "text", `String thinking ] ]
+          ])
+    :: texts
 ;;
 
 let tool_result_content_string ~content ~content_blocks =
@@ -375,20 +339,16 @@ let tool_result_content_string ~content ~content_blocks =
   | None -> Utf8_sanitize.sanitize content
 ;;
 
-let openai_tool_message_of_result ~tool_use_id ~content ~content_blocks =
-  let content_str = tool_result_content_string ~content ~content_blocks in
-  `Assoc
-    [ "role", `String "tool"
-    ; "tool_call_id", `String (Tool_call_id_wire.wire_id_for_openai tool_use_id)
-    ; "content", `String content_str
-    ]
-;;
-
 let openai_tool_messages_of_blocks blocks =
   blocks
   |> List.filter_map (function
     | ToolResult { tool_use_id; content; content_blocks; _ } ->
-      Some (openai_tool_message_of_result ~tool_use_id ~content ~content_blocks)
+      Some
+        (Chat_message.Tool
+           { answers = Tool_call_id (Tool_call_id_wire.wire_id_for_openai tool_use_id)
+           ; text = tool_result_content_string ~content ~content_blocks
+           ; images = []
+           })
     | Text _
     | Thinking _
     | ReasoningDetails _
@@ -441,111 +401,74 @@ let validate_tool_result_role (msg : message) =
   | (User | Assistant | System), false, _ -> ()
 ;;
 
-(* Only text and media produce Chat Completions user parts. Decide the
-   shape before sanitizing any payload. The scalar form still uses the
-   original block order and the shared text projection, even for [Text ""]. *)
-let user_messages ~modality_priority blocks =
-  let user content = [ `Assoc [ "role", `String "user"; "content", content ] ] in
-  let rec select has_text = function
-    | [] ->
-      if has_text then user (`String (Api_common.text_blocks_to_string blocks)) else []
-    | (Image _ | Document _ | Audio _) :: _ ->
-      let ordered = Modality.reorder modality_priority blocks in
-      user (`List (openai_content_parts_of_blocks ordered))
-    | Text _ :: rest -> select true rest
-    | (Thinking _ | ReasoningDetails _ | RedactedThinking _
-      | ToolUse _ | ToolReference _ | ToolResult _) :: rest -> select has_text rest
-  in
-  select false blocks
+(* Only text and media produce Chat Completions user parts. The scalar form
+   keeps the block order and the shared text projection, even for [Text ""]. *)
+let user_content blocks : Chat_message.content option =
+  let holds kind = List.exists kind blocks in
+  if
+    holds (function
+      | Image _ | Document _ | Audio _ -> true
+      | Text _ | Thinking _ | ReasoningDetails _ | RedactedThinking _ | ToolUse _
+      | ToolReference _ | ToolResult _ -> false)
+  then Some (Parts (openai_content_parts_of_blocks blocks))
+  else if
+    holds (function
+      | Text _ -> true
+      | Image _ | Document _ | Audio _ | Thinking _ | ReasoningDetails _
+      | RedactedThinking _ | ToolUse _ | ToolReference _ | ToolResult _ -> false)
+  then Some (Scalar (Api_common.text_blocks_to_string blocks))
+  else None
 ;;
 
-let messages_of_message_with
-      ?(tool_calls_fn = tool_calls_to_openai_json)
-      ?(tool_messages_fn = openai_tool_messages_of_blocks)
-      ?(include_reasoning_content = false)
-      ?(include_reasoning_details = false)
-      ?(reasoning_wire_field = "reasoning_content")
-      ?(assistant_tool_content_format = Capability_vocab.Assistant_tool_content_null)
-      ?(modality_priority = Modality.Preserve_input_order)
-      (msg : message)
-  : Yojson.Safe.t list
+(* Blank text beside tool calls is [null], or stays as it is for an endpoint
+   that wants a string. *)
+let assistant_message
+      ~(assistant_tool_content_format : Capability_vocab.assistant_tool_content_format)
+      ~reasoning
+      ~tool_calls
+      blocks
+  : Chat_message.t
   =
+  let text = assistant_text_content_of_blocks blocks in
+  let content =
+    match assistant_tool_content_format, tool_calls with
+    | Assistant_tool_content_null, _ :: _ when Api_common.string_is_blank text -> None
+    | (Assistant_tool_content_null | Assistant_tool_content_empty_string), _ ->
+      Some (Chat_message.Scalar text)
+  in
+  Chat_message.Assistant { content; reasoning; tool_calls }
+;;
+
+(* The messages one history row becomes. [assistant] is what differs between
+   the dialects. *)
+let chat_messages_of_message ~control_lowering ~assistant (msg : message) =
   validate_tool_result_role msg;
   match msg.role with
-  | User -> user_messages ~modality_priority msg.content
-  | Assistant ->
-    let text_content = assistant_text_content_of_blocks msg.content in
-    let reasoning_content =
-      if include_reasoning_content
-      then assistant_reasoning_content_of_blocks msg.content
-      else ""
-    in
-    let reasoning_details =
-      if include_reasoning_details
-      then assistant_reasoning_details_of_blocks msg.content
-      else None
-    in
-    let tool_calls = tool_calls_fn msg.content in
-    let assistant_content =
-      if Api_common.string_is_blank text_content && tool_calls <> []
-      then (
-        match assistant_tool_content_format with
-        | Capability_vocab.Assistant_tool_content_null -> `Null
-        | Capability_vocab.Assistant_tool_content_empty_string -> `String text_content)
-      else `String text_content
-    in
-    let fields = [ "role", `String "assistant"; "content", assistant_content ] in
-    let fields =
-      match reasoning_details with
-      | Some details -> ("reasoning_details", `List details) :: fields
-      | None
-        when include_reasoning_content
-             && not (Api_common.string_is_blank reasoning_content) ->
-        (reasoning_wire_field, `String reasoning_content) :: fields
-      | None -> fields
-    in
-    let fields =
-      if
-        include_reasoning_content
-        && reasoning_details <> None
-        && not (Api_common.string_is_blank reasoning_content)
-      then (reasoning_wire_field, `String reasoning_content) :: fields
-      else fields
-    in
-    let fields =
-      if tool_calls = [] then fields else ("tool_calls", `List tool_calls) :: fields
-    in
-    [ `Assoc fields ]
-  | System ->
-    let text = Api_common.text_blocks_to_string msg.content in
-    [ `Assoc [ "role", `String "system"; "content", `String text ] ]
-  | Tool ->
-    msg.content
-    |> tool_messages_fn
-    |> (function
-     | [] ->
-       invalid_arg
-         "Backend_openai_serialize.openai_messages_of_message: tool message projection \
-          produced no results"
-     | tool_msgs -> tool_msgs)
+  | User ->
+    user_content msg.content
+    |> Option.map (fun content ->
+      let content =
+        Chat_message.within_template control_lowering ~origin:msg.origin content
+      in
+      Chat_message.User { content; images = [] })
+    |> Option.to_list
+  | System -> [ Chat_message.System (Api_common.text_blocks_to_string msg.content) ]
+  | Assistant -> [ assistant msg ]
+  | Tool -> openai_tool_messages_of_blocks msg.content
 ;;
 
 let openai_messages_of_message msg =
+  let assistant (msg : message) =
+    assistant_message
+      ~assistant_tool_content_format:Assistant_tool_content_null
+      ~reasoning:[]
+      ~tool_calls:(tool_calls_to_openai_json msg.content)
+      msg.content
+  in
   Tool_result_projection.with_image_followups [ msg ]
-  |> List.concat_map (messages_of_message_with ~tool_calls_fn:tool_calls_to_openai_json)
-;;
-
-type history_projection =
-  { messages : Yojson.Safe.t list
-  ; reasoning_replay_drops : Reasoning_history_projection.reasoning_replay_drop list
-  ; removed_empty_assistant_indices : int list
-  }
-[@@deriving show]
-
-let content_has_reasoning =
-  List.exists (function
-    | Thinking _ | ReasoningDetails _ | RedactedThinking _ -> true
-    | Text _ | ToolUse _ | ToolReference _ | ToolResult _ | Image _ | Document _ | Audio _ -> false)
+  |> List.concat_map
+       (chat_messages_of_message ~control_lowering:Preserve_positions ~assistant)
+  |> List.map Chat_message.to_json
 ;;
 
 let content_has_visible_assistant_text content =
@@ -588,9 +511,7 @@ let openai_assistant_has_wire_payload (dialect : Reasoning_dialect.t) content =
   || (include_reasoning_details && reasoning_details <> None)
 ;;
 
-let typed_history_projection
-      ?(control_lowering = Message_origin_lowering.Preserve_positions)
-      ~replay_capability dialect messages =
+let typed_history_projection ~control_lowering ~replay_capability dialect messages =
   Reasoning_history_projection.project
     ~control_lowering
     ~assistant_has_payload:(openai_assistant_has_wire_payload dialect)
@@ -624,91 +545,80 @@ let outside_carrier blocks positions =
   loop 0 [] positions blocks
 ;;
 
-let render_history_projection
-      ?(content_inline_reasoning = Capabilities.No_content_inline_reasoning)
-      ?(control_lowering = Message_origin_lowering.Preserve_positions)
-      ?(assistant_tool_content_format = Capability_vocab.Assistant_tool_content_null)
+(* The request-side replay field mirrors the response-side streaming field:
+   every dialect that names a reasoning side-channel reads and writes the
+   same member (DeepSeek [reasoning_content], Ollama /v1 and OpenRouter
+   [reasoning]). Emitting a fixed "reasoning_content" made replay a silent
+   wire no-op on endpoints that only read "reasoning" — Ollama's
+   OpenAI-compat layer maps incoming [reasoning] to the template's thinking
+   slot and ignores unknown members (ollama/openai/openai.go,
+   verified 2026-08-24). *)
+let reasoning_wire_field (dialect : Reasoning_dialect.t) =
+  match dialect.streaming with
+  | Delta_field field
+  | Delta_field_either { replayed = field; also_read = _ }
+  | Delta_field_and_details field -> field
+  | No_streaming_reasoning | Template_parser -> "reasoning_content"
+;;
+
+let reasoning_fields dialect blocks =
+  let text = assistant_reasoning_content_of_blocks blocks in
+  let details =
+    if replays_reasoning_details dialect
+    then assistant_reasoning_details_of_blocks blocks
+    else None
+  in
+  (if Api_common.string_is_blank text
+   then []
+   else [ reasoning_wire_field dialect, `String text ])
+  @
+  match details with
+  | None -> []
+  | Some details -> [ "reasoning_details", `List details ]
+;;
+
+(* An assistant message with its reasoning where this model reads it back: in a
+   field beside the content, as chunks of the content, or as the exact text it
+   once sent. *)
+let dialect_assistant_message
+      ~(content_inline_reasoning : Capabilities.content_inline_reasoning)
+      ~assistant_tool_content_format
       dialect
-      (projection : Reasoning_history_projection.t)
+      (msg : message)
+  : Chat_message.t
   =
-  (* The request-side replay field mirrors the response-side streaming field:
-     every dialect that names a reasoning side-channel reads and writes the
-     same member (DeepSeek [reasoning_content], Ollama /v1 and OpenRouter
-     [reasoning]). Emitting a fixed "reasoning_content" made replay a silent
-     wire no-op on endpoints that only read "reasoning" — Ollama's
-     OpenAI-compat layer maps incoming [reasoning] to the template's thinking
-     slot and ignores unknown members (ollama/openai/openai.go,
-     verified 2026-08-24). *)
-  let reasoning_wire_field =
-    match dialect.Reasoning_dialect.streaming with
-    | Reasoning_dialect.Delta_field field
-    | Reasoning_dialect.Delta_field_either { replayed = field; also_read = _ }
-    | Reasoning_dialect.Delta_field_and_details field -> field
-    | Reasoning_dialect.No_streaming_reasoning | Reasoning_dialect.Template_parser ->
-      "reasoning_content"
+  let beside_content blocks =
+    assistant_message
+      ~assistant_tool_content_format
+      ~reasoning:(reasoning_fields dialect blocks)
+      ~tool_calls:(tool_calls_to_openai_json blocks)
+      blocks
   in
-  let projected_messages =
-    List.fold_left
-      (fun projected (msg : Types.message) ->
-         let inline_replay = match content_inline_reasoning with
-           | Capabilities.No_content_inline_reasoning | Capabilities.Think_tags -> None
-           | Capabilities.Think_tags_with_chat_replay ->
-             (match Inline_content_replay.of_metadata ~content:msg.content msg.metadata with
-              | Ok replay -> replay | Error detail -> invalid_arg detail)
-           | Capabilities.Content_chunks -> None in
-         let wire_message = match inline_replay with
-           | None -> msg
-           | Some replay -> {msg with content=outside_carrier msg.content replay.block_indices} in
-         let tool_calls = tool_calls_to_openai_json wire_message.content in
-         let chunk_carrier = content_inline_reasoning = Capabilities.Content_chunks in
-         let include_reasoning =
-           (not chunk_carrier) && content_has_reasoning wire_message.content
-         in
-         let include_reasoning_details =
-           include_reasoning
-           && replays_reasoning_details dialect
-         in
-         let rendered =
-           messages_of_message_with
-             ~tool_calls_fn:(fun _ -> tool_calls)
-             ~include_reasoning_content:include_reasoning
-             ~include_reasoning_details
-             ~reasoning_wire_field
-             ~assistant_tool_content_format
-             wire_message
-         in
-         let rendered = match inline_replay with
-           | None -> rendered
-           | Some replay -> List.map (function
-               | `Assoc fields -> `Assoc (("content",`String replay.Inline_content_replay.raw_content)
-                   :: List.remove_assoc "content" fields)
-               | other -> other) rendered in
-         let rendered =
-           if not chunk_carrier then rendered
-           else
-             match assistant_chunk_list_content_of_blocks wire_message.content with
-             | Some chunks ->
-               List.map (function
-                   | `Assoc fields when List.assoc_opt "role" fields = Some (`String "assistant") ->
-                     `Assoc (("content", chunks) :: List.remove_assoc "content" fields)
-                   | other -> other)
-                 rendered
-             | None -> rendered
-         in
-         let rendered =
-           match Message_origin_lowering.encode_user_boundary control_lowering ~message:msg rendered with
-           | Ok messages -> messages
-           | Error error -> invalid_arg (Message_origin_lowering.error_to_string error)
-         in
-         List.rev_append rendered projected)
-      []
-      (Tool_result_projection.with_image_followups projection.messages)
-    |> List.rev
-  in
-  { messages = projected_messages
-  ; reasoning_replay_drops = projection.reasoning_replay_drops
-  ; removed_empty_assistant_indices = projection.removed_empty_assistant_indices
-  }
+  match content_inline_reasoning with
+  | No_content_inline_reasoning | Think_tags -> beside_content msg.content
+  | Think_tags_with_chat_replay ->
+    (match Inline_content_replay.of_metadata ~content:msg.content msg.metadata with
+     | Error detail -> invalid_arg detail
+     | Ok None -> beside_content msg.content
+     | Ok (Some replay) ->
+       let blocks = outside_carrier msg.content replay.block_indices in
+       Chat_message.Assistant
+         { content = Some (Scalar replay.raw_content)
+         ; reasoning = reasoning_fields dialect blocks
+         ; tool_calls = tool_calls_to_openai_json blocks
+         })
+  | Content_chunks ->
+    let tool_calls = tool_calls_to_openai_json msg.content in
+    (match assistant_chunks_of_blocks msg.content with
+     | [] ->
+       assistant_message
+         ~assistant_tool_content_format
+         ~reasoning:[]
+         ~tool_calls
+         msg.content
+     | _ :: _ as chunks ->
+       Chat_message.Assistant
+         { content = Some (Parts chunks); reasoning = []; tool_calls })
 ;;
 
 (* The reasoning blocks the OpenAI-compatible codecs put on the wire, and the
@@ -728,35 +638,42 @@ let project_history ?(tools_present = false) config messages =
           ~replay_capability (Reasoning_dialect.for_provider_config config) messages)
 ;;
 
+type history =
+  { standing : Chat_message.t list
+  ; turn_local : Chat_message.t list
+  }
+
 let dialect_messages_of_history
       ?(content_inline_reasoning = Capabilities.No_content_inline_reasoning)
       ?(control_lowering = Message_origin_lowering.Preserve_positions)
-      ?assistant_tool_content_format
+      ?(assistant_tool_content_format = Capability_vocab.Assistant_tool_content_null)
       ~replay_capability
       ~stream
       dialect
       messages
   =
-  match typed_history_projection ~control_lowering ~replay_capability dialect messages with
-  | Error _ as error -> error
-  | Ok projection ->
+  let render messages =
+    Tool_result_projection.with_image_followups messages
+    |> List.concat_map
+         (chat_messages_of_message
+            ~control_lowering
+            ~assistant:
+              (dialect_assistant_message
+                 ~content_inline_reasoning
+                 ~assistant_tool_content_format
+                 dialect))
+  in
+  typed_history_projection ~control_lowering ~replay_capability dialect messages
+  |> Result.map (fun (projection : Reasoning_history_projection.t) ->
     Reasoning_history_projection.observe ~component:"backend_openai" ~stream projection;
-    let rendered =
-      render_history_projection ~content_inline_reasoning ~control_lowering ?assistant_tool_content_format dialect projection
-    in
-    Ok rendered.messages
+    match
+      Prompt_cache_boundary.split ~prior_outside:Allow_history projection.messages
+    with
+    | None -> { standing = render projection.messages; turn_local = [] }
+    | Some (standing, turn_local) ->
+      { standing = render standing; turn_local = render turn_local })
 ;;
 
-(** Ollama native [/api/chat] user message serialization.
-    Unlike OpenAI-compatible endpoints where [content] may be a string or an
-    array of content parts, Ollama's native chat API requires [content] to be a
-    plain string and carries image payloads in a separate [images] array of
-    base64-encoded strings. Audio is not supported by the native endpoint and
-    fails closed instead of being silently dropped.
-
-    Returns [None] when the message carries no representable user content (e.g.
-    an orphaned-tool-result message), so callers do not emit an empty
-    [content:""] placeholder on the wire. *)
 let ollama_unsupported_media_error ~block source =
   Printf.sprintf
     "ollama_native does not support %s media source kind %s"
@@ -764,28 +681,23 @@ let ollama_unsupported_media_error ~block source =
     (Types.media_source_wire_tag source)
 ;;
 
-let ollama_native_user_message ~modality_priority content
-  : (Yojson.Safe.t option, string) result
+(* Unlike OpenAI-compatible endpoints where [content] may be a string or an
+   array of content parts, Ollama's native chat API requires [content] to be a
+   plain string and carries image payloads in a separate [images] array of
+   base64-encoded strings. Audio is not supported by the native endpoint and
+   fails closed instead of being silently dropped.
+
+   [None] when the message carries no representable user content, so callers
+   do not emit an empty [content:""] placeholder on the wire. *)
+let ollama_text_and_images ~modality_priority content
+  : ((string * string list) option, string) result
   =
-  let ordered_content = Modality.reorder modality_priority content in
   let rec loop texts images = function
     | [] ->
-      let text_content =
-        match List.rev texts with
-        | [] -> ""
-        | parts -> String.concat "\n" parts
-      in
-      (match List.rev images with
-       | [] when text_content = "" -> Ok None
-       | [] -> Ok (Some (`Assoc [ "role", `String "user"; "content", `String text_content ]))
-       | imgs ->
-         Ok
-           (Some
-              (`Assoc
-                  [ "role", `String "user"
-                  ; "content", `String text_content
-                  ; "images", `List (List.map (fun img -> `String img) imgs)
-                  ])))
+      Ok
+        (match String.concat "\n" (List.rev texts), List.rev images with
+         | "", [] -> None
+         | text, images -> Some (text, images))
     | Text s :: rest -> loop (Utf8_sanitize.sanitize s :: texts) images rest
     | Image { source = Base64 data; _ } :: rest ->
       (* Ollama native /api/chat accepts base64 image payloads in the
@@ -808,7 +720,7 @@ let ollama_native_user_message ~modality_priority content
     | (Thinking _ | ReasoningDetails _ | RedactedThinking _ | ToolUse _
       | ToolReference _ | ToolResult _) :: rest -> loop texts images rest
   in
-  loop [] [] ordered_content
+  loop [] [] (Modality.reorder modality_priority content)
 ;;
 
 (* Native Message.images is role-independent. Keep media with its owning tool
@@ -855,18 +767,12 @@ let ollama_tool_messages_of_blocks blocks =
       (match content_blocks_result with
        | Error _ as err -> err
        | Ok (content_blocks, images) ->
-         let content = tool_result_content_string ~content ~content_blocks in
-         let fields =
-           [ "role", `String "tool"
-           ; "tool_name", `String tool_name
-           ; "content", `String content
-           ]
-         in
          let message =
-           match images with
-           | _ :: _ ->
-             `Assoc (fields @ [ "images", `List (List.map (fun data -> `String data) images) ])
-           | [] -> `Assoc fields
+           Chat_message.Tool
+             { answers = Tool_name tool_name
+             ; text = tool_result_content_string ~content ~content_blocks
+             ; images
+             }
          in
          loop (message :: messages) rest)
     | (ToolResult { tool_use_id; _ }, None) :: _ ->
@@ -933,6 +839,60 @@ let ollama_tool_block_role_contract (message : message) =
     else Ok ()
 ;;
 
+let rec ollama_admits ~supports_image_input ~supports_document_input blocks =
+  let admits = ollama_admits ~supports_image_input ~supports_document_input in
+  match blocks with
+  | [] -> Ok ()
+  | Image _ :: _ when not supports_image_input ->
+    Error "Ollama native image input is not declared by the frozen capability snapshot"
+  | Document _ :: _ when not supports_document_input ->
+    Error "Ollama native document input is not declared by the frozen capability snapshot"
+  | Document _ :: _ -> Error "Ollama native wire cannot represent document input"
+  | ToolResult { content_blocks = Some blocks; _ } :: rest ->
+    Result.bind (admits blocks) (fun () -> admits rest)
+  | ( Text _
+    | Thinking _
+    | ReasoningDetails _
+    | RedactedThinking _
+    | ToolUse _
+    | ToolReference _
+    | ToolResult { content_blocks = None; _ }
+    | Image _
+    | Audio _ )
+    :: rest -> admits rest
+;;
+
+(* The model's own thinking goes back in the message's [thinking] field. *)
+let ollama_assistant_message blocks =
+  let thinking = assistant_reasoning_content_of_blocks blocks in
+  assistant_message
+    ~assistant_tool_content_format:Assistant_tool_content_null
+    ~reasoning:
+      (if Api_common.string_is_blank thinking
+       then []
+       else [ "thinking", `String thinking ])
+    ~tool_calls:(tool_calls_to_ollama_json blocks)
+    blocks
+;;
+
+let ollama_messages_of_message ~control_lowering ~modality_priority resolved =
+  let open Result.Syntax in
+  let message = Tool_result_projection.original_message resolved in
+  match message.role with
+  | Tool -> ollama_tool_messages_of_blocks (Tool_result_projection.content resolved)
+  | System -> Ok [ Chat_message.System (Api_common.text_blocks_to_string message.content) ]
+  | Assistant -> Ok [ ollama_assistant_message message.content ]
+  | User ->
+    let+ user = ollama_text_and_images ~modality_priority message.content in
+    (match user with
+     | None -> []
+     | Some (text, images) ->
+       let content =
+         Chat_message.within_template control_lowering ~origin:message.origin (Scalar text)
+       in
+       [ Chat_message.User { content; images } ])
+;;
+
 let ollama_messages_of_history
       ?(control_lowering = Message_origin_lowering.Preserve_positions)
       ~modality_priority
@@ -940,92 +900,30 @@ let ollama_messages_of_history
       ~supports_document_input
       messages
   =
-  let rec validate_content = function
-    | [] -> Ok ()
-    | Image _ :: _ when not supports_image_input ->
-      Error "Ollama native image input is not declared by the frozen capability snapshot"
-    | Document _ :: _ when not supports_document_input ->
-      Error
-        "Ollama native document input is not declared by the frozen capability snapshot"
-    | Document _ :: _ -> Error "Ollama native wire cannot represent document input"
-    | ToolResult { content_blocks = Some blocks; _ } :: rest ->
-      (match validate_content blocks with
-       | Error _ as error -> error
-       | Ok () -> validate_content rest)
-    | (Text _
-      | Thinking _
-      | ReasoningDetails _
-      | RedactedThinking _
-      | ToolUse _
-      | ToolReference _
-      | ToolResult { content_blocks = None; _ }
-      | Image _
-      | Audio _)
-      :: rest -> validate_content rest
-  in
+  let open Result.Syntax in
   let rec validate = function
     | [] -> Ok ()
     | (message : Types.message) :: rest ->
-      (match validate_content message.content with
-       | Error _ as error -> error
-       | Ok () ->
-         (match ollama_tool_block_role_contract message with
-          | Error _ as error -> error
-          | Ok () -> validate rest))
+      let* () =
+        ollama_admits ~supports_image_input ~supports_document_input message.content
+      in
+      let* () = ollama_tool_block_role_contract message in
+      validate rest
   in
-  match validate messages with
-  | Error _ as error -> error
-  | Ok () ->
-    (match Tool_result_projection.of_messages messages with
-     | Error error -> Error (Tool_result_projection.error_to_string error)
-     | Ok projection ->
-       let modality_priority = modality_priority in
-       let rec render rendered = function
-         | [] -> Ok (List.rev rendered |> List.concat)
-         | resolved_message :: rest ->
-           let msg = Tool_result_projection.original_message resolved_message in
-           (match
-              Tool_result_projection.content resolved_message
-              |> ollama_tool_messages_of_blocks
-            with
-            | Error _ as error -> error
-            | Ok tool_messages ->
-              let wire_messages_result =
-                match msg.role with
-                | User ->
-                  (* Native /api/chat: content is scalar; images are separate. *)
-                  (match ollama_native_user_message ~modality_priority msg.content with
-                   | Error _ as err -> err
-                   | Ok None -> Ok tool_messages
-                   | Ok (Some user_message) -> Ok (tool_messages @ [ user_message ]))
-                | Assistant ->
-                  let thinking = assistant_reasoning_content_of_blocks msg.content in
-                  Ok
-                    (messages_of_message_with
-                       ~tool_calls_fn:tool_calls_to_ollama_json
-                       ~tool_messages_fn:(fun _ -> tool_messages)
-                       ~modality_priority
-                       msg
-                     |> List.map (function
-                       | `Assoc fields when not (Api_common.string_is_blank thinking) ->
-                         `Assoc (("thinking", `String thinking) :: fields)
-                       | message -> message))
-                | System | Tool ->
-                  Ok
-                    (messages_of_message_with
-                       ~tool_calls_fn:tool_calls_to_ollama_json
-                       ~tool_messages_fn:(fun _ -> tool_messages)
-                       ~modality_priority
-                       msg)
-              in
-              (match wire_messages_result with
-               | Error _ as err -> err
-               | Ok wire_messages ->
-                 (match Message_origin_lowering.encode_user_boundary control_lowering ~message:msg wire_messages with
-                  | Error error -> Error (Message_origin_lowering.error_to_string error)
-                  | Ok wire_messages -> render (wire_messages :: rendered) rest)))
-       in
-       render [] (Tool_result_projection.messages projection))
+  let rec render rendered = function
+    | [] -> Ok (List.concat (List.rev rendered))
+    | resolved :: rest ->
+      let* messages =
+        ollama_messages_of_message ~control_lowering ~modality_priority resolved
+      in
+      render (messages :: rendered) rest
+  in
+  let* () = validate messages in
+  let* projection =
+    Tool_result_projection.of_messages messages
+    |> Result.map_error Tool_result_projection.error_to_string
+  in
+  render [] (Tool_result_projection.messages projection)
 ;;
 
 let tool_choice_to_openai_json = function

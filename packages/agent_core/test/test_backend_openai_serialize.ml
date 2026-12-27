@@ -115,6 +115,7 @@ let rules =
           [ Audio { media_type = "audio/mpeg"; source = Types.Base64 "YWJj" }
           ; Document { media_type = "application/pdf"; source = Types.File_id "file-123" }
           ]
+        |> List.map Chat_message.part_to_json
       in
       let url_rejected =
         match

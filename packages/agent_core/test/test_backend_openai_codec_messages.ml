@@ -14,7 +14,7 @@ let ollama_messages ~supports_image_input messages =
       ~supports_document_input:caps.supports_document_input
       messages
   with
-  | Ok messages -> messages
+  | Ok messages -> List.map Chat_message.to_json messages
   | Error error -> Alcotest.fail ("Ollama history serialization failed: " ^ error)
 ;;
 
@@ -30,6 +30,7 @@ let test_content_parts_cover_modalities () =
       ; RedactedThinking "redacted"
       ; ToolUse { id = "tc"; name = "tool"; input = `Assoc [] }
       ]
+    |> List.map Chat_message.part_to_json
   in
   check_int "parts" 4 (List.length parts);
   let text = List.nth parts 0 in
@@ -67,6 +68,7 @@ let test_content_parts_reference_carriers () =
       [ Image { media_type = "image/png"; source = Types.Url "https://example.com/a.png" }
       ; Image { media_type = "image/png"; source = Types.File_id "file-api-1" }
       ]
+    |> List.map Chat_message.part_to_json
   in
   check_int "reference parts" 2 (List.length parts);
   let url_part = List.nth parts 0 in

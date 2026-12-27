@@ -5,6 +5,10 @@ open Backend_openai
 
 let effective_tool_choice = Backend_openai_request.effective_tool_choice
 
+let openai_content_parts_of_blocks =
+  Backend_openai_serialize.openai_content_parts_of_blocks
+;;
+
 (* Test-only copy of preset numerics (SSOT F6): replace with a catalog
    lookup in the same step that sets the presets to [None]. *)
 let deepseek_v4_capabilities =

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { expect, it } from 'vitest'
+import { afterEach, expect, it } from 'vitest'
 import * as engine from '@coderline/alphatab'
 import * as zip from 'fflate'
 import { importMidiSource, midiSourcePattern } from '../../../../tools/alphatex/midi-source.mjs'
@@ -23,6 +23,8 @@ const f = { name: 'F', strings: [1, 1, 2, 3, 3, 1], firstFret: 1,
 const staffNode = (tree, track = 0) => one(one(tree.row('Tracks', tree.order[track]), 'Staves'), 'Staff')
 const items = (node, key = 'DiagramCollection') => children(one(property(node, key), 'Items'), 'Item')
 const ids = (editor, key) => items(staffNode(editor.current.tree), key).map(item => attr(item, 'id'))
+
+afterEach(() => document.body.replaceChildren())
 
 it('round-trips an offset diagram, open string, skipped strings, display settings and barre without touching the performance', () => {
   const editor = guitar(':2 0.1 r')
@@ -119,6 +121,7 @@ it('rejects invalid positions, barres, visibility, links and empty slots without
 
 function panel(editor, pos = at) {
   const host = document.createElement('div')
+  document.body.append(host)
   function render() {
     const { tree, score } = editor.current
     host.replaceChildren()
@@ -169,7 +172,12 @@ it('reads frets using drop D and a capo, finds alternate bass positions, and com
 it('edits the board directly, restores a chosen finger, attaches the same shape to a rest, and removes one reference', () => {
   const editor = guitar(':2 0.1 r')
   const { get, cell, finger, change } = panel(editor)
-  for (const key of ['1:0', '2:1', '3:0']) cell(key).click()
+  cell('2:0').focus()
+  cell('2:0').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+  expect(document.activeElement).toBe(cell('2:1'))
+  cell('2:1').click()
+  expect(document.activeElement).toBe(cell('2:1'))
+  for (const key of ['1:0', '3:0']) cell(key).click()
   get('adopt').click()
   expect(get('name').value).toBe('C/G')
   change(finger(2), 'Middle')

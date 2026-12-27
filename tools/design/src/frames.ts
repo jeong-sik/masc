@@ -1,10 +1,12 @@
 // The sizes a sheet is drawn at, as a person writes them: "390" is a page on
 // a screen that wide, "1080x1350" a poster or card of that size, and named
 // presets ("slide", "og", "poster", "card", "a4", "email") expand to their standard sizes.
+// Where a sheet has several pages, "menu 390" is one of them, and "390" stands for all.
 import type { Frame } from './eyes/look.ts'
 import { few } from './few.ts'
+import { isPageName } from './page-name.ts'
 
-const WRITTEN = /^([1-9]\d{1,3})(?:x([1-9]\d{1,4}))?( dark)?$/
+const SIZE = /^([1-9]\d{1,3})(?:x([1-9]\d{1,4}))?$/
 export const MEDIA: ReadonlyMap<string, string> = new Map([
   ['slide', '1920x1080'],
   ['og', '1200x630'],
@@ -17,10 +19,12 @@ export const PHONE = 700
 const PHONE_HEIGHT = 844, DESK_HEIGHT = 900
 
 export function readFrame(text: string): Frame | undefined {
-  const m = WRITTEN.exec(text.trim().replace(/^[a-z][a-z\d]*/, medium => MEDIA.get(medium) ?? medium))
-  if (!m) return undefined
-  const width = Number(m[1]), height = m[2] ? Number(m[2]) : undefined
-  return { width, height: height ?? (width < PHONE ? PHONE_HEIGHT : DESK_HEIGHT), fixed: height !== undefined, dark: !!m[3] }
+  const words = text.trim().split(' '), dark = words.length > 1 && words.at(-1) === 'dark'
+  // A page is never named without a size, so "card" is a size and "card 390" a page that is called so.
+  const [size = '', page, ...more] = words.slice(0, dark ? -1 : undefined).reverse(), [, wide, high] = SIZE.exec(MEDIA.get(size) ?? size) ?? []
+  if (wide === undefined || more.length || (page !== undefined && !isPageName(page))) return undefined
+  const width = Number(wide), height = high === undefined ? undefined : Number(high)
+  return { ...(page === undefined ? {} : { page }), width, height: height ?? (width < PHONE ? PHONE_HEIGHT : DESK_HEIGHT), fixed: height !== undefined, dark }
 }
 /** Whether a frame represents a phone screen (narrow, non-fixed viewport) that should emulate touch and a coarse pointer. */
 export const isPhone = ({ width, fixed }: Pick<Frame, 'width' | 'fixed'>): boolean => !fixed && width < PHONE
@@ -40,4 +44,10 @@ export function apart(some: readonly Frame[], all: readonly Frame[]): readonly s
   const pages = new Set(some.map(({ page }) => page)), sizes = new Set(some.map(sizeOf))
   if (are(({ page }) => pages.has(page))) return [few([...pages].map(page => page ?? ''))]
   return are(frame => sizes.has(sizeOf(frame))) ? [...sizes] : [few([...names])]
+}
+
+/** All of them in few words, with the pages that have the same sizes together: "home and menu at 390, 1440; share at 1200x630". */
+export const together = (frames: readonly Frame[]): string => {
+  const alike = Map.groupBy(Map.groupBy(frames, ({ page }) => page), ([, own]) => own.map(sizeOf).join(', '))
+  return [...alike].map(([sizes, all]) => { const pages = all.flatMap(([page]) => page ?? []); return pages.length ? `${few(pages)} at ${sizes}` : sizes }).join('; ')
 }

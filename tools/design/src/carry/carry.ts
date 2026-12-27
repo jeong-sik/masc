@@ -8,7 +8,7 @@ import type { Foundation } from '../foundation.ts'
 import type { Loss } from '../loss.ts'
 import { few } from '../few.ts'
 import { flowOf } from '../leads.ts'
-import { NAME, pageIn } from '../page-name.ts'
+import { fileOf, NAME, pageIn } from '../page-name.ts'
 import { still, stillText } from '../still.ts'
 import { partOf, xmlOf } from '../tree.ts'
 import type { Values } from '../values.ts'
@@ -65,7 +65,7 @@ function picturesOf(pictures: readonly Asset[]): ReadonlyMap<string, string> {
 /** Every file of a release stands in a folder of its name. A newer version takes the place of that folder, and what a site says of the files stays right. */
 export async function carry(release: Release, fonts: WholeFonts): Promise<{ readonly files: readonly Parcel[]; readonly lost: readonly Loss[] }> {
   const { name, version, foundation, sheet = '', parts, pages, lang } = release, design = `${name} ${version}`, isPage = release.sheet !== undefined
-  const names = pages.flatMap(page => page.name ?? []), fileOf = (page: string | undefined) => `${page ?? (isPage ? 'page' : 'specimen')}.html`
+  const names = pages.flatMap(page => page.name ?? []), leavesAs = (page: string | undefined) => (isPage ? fileOf(page) : 'specimen.html')
   if (!NAME.test(name)) throw new Error(`"${name}" cannot name a release; write it like slow-bread`)
   if (!VERSION.test(version)) throw new Error(`"${version}" is not a version; write it like 1.0.0`)
   for (const part of parts) if (!NAME.test(part.name)) throw new Error(`"${part.name}" cannot name a part; write it like day-row`)
@@ -86,7 +86,7 @@ export async function carry(release: Release, fonts: WholeFonts): Promise<{ read
     lost.push(...left)
   }
 
-  const worn = await fontsOf(pages.map(({ html }) => html), few(pages.map(page => fileOf(page.name))), foundation?.values, fonts), styles: string[] = []
+  const worn = await fontsOf(pages.map(({ html }) => html), few(pages.map(page => leavesAs(page.name))), foundation?.values, fonts), styles: string[] = []
   for (const [file, data] of worn.files) files.set(file, data)
   if (foundation) {
     const css = foundationCss(foundation, worn.rules), format = tokens(foundation), theme = tailwind(foundation)
@@ -115,13 +115,13 @@ export async function carry(release: Release, fonts: WholeFonts): Promise<{ read
   const inUse = parts.flatMap(p => (used.includes(p.name) ? components.get(p.name) ?? [] : []))
   // Each page is asked for where it leads, since a part on it can lead somewhere too.
   const leads = names.flatMap(page => without(sheet, page).leads), asking = names.filter(page => leads.some(lead => lead.by === 'form' && 'page' in lead && (pageIn(lead.at) ?? page) === page))
-  if (asking.length) lost.push({ in: few(asking.map(fileOf)), what: 'form', outcome: 'dropped', say: 'These files send nothing, so a form in them does not lead on. In a site it does, by the address that it has.' })
+  if (asking.length) lost.push({ in: few(asking.map(leavesAs)), what: 'form', outcome: 'dropped', say: 'These files send nothing, so a form in them does not lead on. In a site it does, by the address that it has.' })
 
   const opens = sheetFile({
     sheet, lang, parts, components, address: from('pictures/'),
     styles: [...styles, ...inUse.flatMap(c => (c.css ? `components/${c.name}.css` : []))], scripts: inUse.flatMap(c => (c.element ? `components/${c.name}.js` : [])),
   })
-  for (const page of pages) files.set(fileOf(page.name), handedOn(page.html))
+  for (const page of pages) files.set(leavesAs(page.name), handedOn(page.html))
   if (isPage) files.set(SHEET, opens.page)
   for (const { frame, picture } of release.drawings) files.set(`drawings/${inPath(frame)}.webp`, picture)
   if (story.length) files.set('story.txt', `${story.join('\n')}\n`)

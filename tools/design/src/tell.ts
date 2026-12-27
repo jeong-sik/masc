@@ -3,7 +3,6 @@
 // says where. The add-on writes the same lines, with its own verdicts.
 import eyes from '../data/eyes.json' with { type: 'json' }
 import { isA11yPass } from './a11y.ts'
-import type { Below } from './between.ts'
 import { cssName } from './css.ts'
 import { quoted } from './difference/say.ts'
 import { local, swapped } from './drawn-fonts.ts'
@@ -11,10 +10,12 @@ import { type Frame, type Seen, TALLEST } from './eyes/look.ts'
 import { sayUnread } from './eyes/unread.ts'
 import { few } from './few.ts'
 import type { Unheld } from './fonts.ts'
-import { lengthOf, nameOf } from './frames.ts'
-import type { Made } from './made.ts'
+import { lengthOf, nameOf, sizeOf, together } from './frames.ts'
+import { flowOf, sayFlow, unreached } from './leads.ts'
+import type { Made, Shown, WideOnly } from './made.ts'
 import type { Bound, Reading } from './protocol.ts'
 import { partOf, type Stray } from './stray.ts'
+import type { Spread } from './together.ts'
 import { sayUsual } from './usual.ts'
 import { verdictOf } from './verdict.ts'
 
@@ -28,7 +29,7 @@ export const pageless = ({ specimen }: Made): string[] =>
   (specimen ? ['there is no page yet, so this is a specimen of what is decided; promises about a page are measured once there is one'] : [])
 
 /** What the draft refers to and is not there. A picture that stands empty tells of its file itself. */
-export function lackingIn({ shown, unnamed, missing, parts, misplaced, vain, refused }: Pick<Made, 'shown' | 'unnamed' | 'missing' | 'parts' | 'misplaced' | 'vain' | 'refused'>): string[] {
+export function lackingIn({ lost, leads, shown, unnamed, missing, parts, misplaced, vain, refused }: Pick<Made, 'lost' | 'leads' | 'shown' | 'unnamed' | 'missing' | 'parts' | 'misplaced' | 'vain' | 'refused'>): string[] {
   const told = new Set(shown.flatMap(({ seen }) => seen.facts.pictures.map(p => p.lost))), files = new Map(missing.map(name => [`asset:${name}`, name]))
   const unmoved = new Map(shown.flatMap(({ seen }) => seen.facts.unmoved.map(({ name, at }) => [name, at] as const)))
   /** What is wrong in the text of a part is told by its place there, as `day-row/e2`, and once, however often the part is used. */
@@ -37,6 +38,8 @@ export function lackingIn({ shown, unnamed, missing, parts, misplaced, vain, ref
   const wherever = <T extends { readonly at: string }>(all: readonly T[], say: (places: string, one: T) => string) =>
     some([...Map.groupBy(all, one => say('', one)).values()].map(same => say(few([...new Set(same.map(({ at }) => where(at)))]), same[0]!)))
   return [
+    ...lost,
+    ...wherever(leads.flatMap(lead => ('instead' in lead ? [lead] : [])), (places, { address, instead }) => `"${address}" at ${places} leads to no page: ${instead}`),
     ...some(unnamed.map(name => `var(${name}) has no value: no line of the foundation decides it`)),
     ...some([...unmoved].map(([name, at]) => `there is no @keyframes named ${name}, so nothing moves by it (${at})`)),
     ...[...files].filter(([address]) => !told.has(address)).map(([, name]) => `there is no picture named ${name}: send its file in pictures`),
@@ -66,7 +69,13 @@ function sayStray({ property, value, at, times, nearest }: Stray): string {
 
 /** The name of a poster says how large it is, unless it has more rows than a picture can have. */
 const drawnAt = ({ frame, whole }: Seen) => (frame.fixed && whole.height === frame.height ? nameOf(frame) : `${nameOf(frame)} (${whole.width}x${whole.height}px)`)
-const byWidth = (frames: readonly Frame[]) => frames.toSorted((a, b) => a.width - b.width).map(nameOf).join(', ')
+const byWidth = (frames: readonly Frame[]) => together(frames.toSorted((a, b) => a.width - b.width))
+/** Pages at one size, with how long each of them is. */
+const lengths = (all: readonly Pick<Shown, 'seen'>[]) => all.map(({ seen: { frame, whole } }) => `${frame.page ?? ''}${frame.fixed ? '' : ` ${whole.height}px`}`).join(', ')
+/** Of a sheet with pages, a line for each size. */
+const drawnIn = ({ shown }: Made): string[] => (shown.some(({ seen }) => seen.frame.page !== undefined)
+  ? [...Map.groupBy(shown, ({ seen }) => sizeOf(seen.frame))].map(([size, all]) => `drawn at ${size}: ${lengths(all)}`)
+  : [`drawn at ${shown.map(({ seen }) => drawnAt(seen)).join(', ')}`])
 
 /** For an answer that shows more of a page than the largest picture holds, which is the one that is measured. */
 export const MEASURED_TO = `whether words and drawings are too pale or covered was measured only in the first ${TALLEST}px of the page`
@@ -74,12 +83,16 @@ export const MEASURED_TO = `whether words and drawings are too pale or covered w
 /** What was planted into pages that look right and was not found, so that nobody takes silence for praise. */
 const UNSEEN = eyes.counted.kinds.flatMap(kind => ('unseen' in kind ? [kind.unseen] : []))
 
+/** What is told of a size in one line, since a sheet can have many pages. */
+const bySize = <T extends { readonly frame: Frame }>(all: readonly T[]): readonly T[][] => [...Map.groupBy(all, ({ frame }) => sizeOf(frame)).values()]
+
 /** Places where nothing stands. Held against 60 pages that people made, none of them is told to end too early, at 1280 or at 390. */
 export function emptyIn(shown: readonly Pick<Seen, 'frame' | 'ends' | 'room'>[]): string[] {
   const early = shown.flatMap(({ frame, ends }) => (ends ? [`${ends} of ${frame.height}px at ${nameOf(frame)}`] : []))
   return [
     ...(early.length ? [`nothing stands below ${few(early)}; each of 60 pages that people made goes on to the end of its screen, or stands in the middle`] : []),
-    ...shown.flatMap(({ frame, room }) => (room ? [`nothing stands in ${room.width}x${room.height}px from ${room.x},${room.y} at ${nameOf(frame)}`] : [])),
+    ...bySize(shown.flatMap(({ frame, room }) => (room ? [{ frame, ...room }] : [])))
+      .map(alike => `nothing stands ${few(alike.map(({ frame, x, y, width, height }) => `in ${width}x${height}px from ${x},${y} at ${nameOf(frame)}`))}`),
   ]
 }
 
@@ -91,19 +104,35 @@ function sayUnheld({ first, last, letters }: Unheld, shown: Made['shown']): stri
 }
 
 /** Somebody who draws a page for a desk alone can have good reasons, and says them in the foundation. */
-const sayBelow = ({ narrowest, turns }: Below): string =>
-  `not looked at here: how it stands on a phone${turns.length ? `, and what its rules change at ${few(turns.map(turn => `${turn}px`))}` : ''}, since ${narrowest}px is the narrowest that it was drawn or measured at; ` +
-  'draw it at 390, or say on the line screen, after because, why nobody opens it on one'
+function sayBelow({ pages, narrowest, turns }: WideOnly): string {
+  const isOne = pages.length < 2, it = isOne ? 'it' : 'them'
+  return `not looked at here: how ${pages.length ? few(pages) : 'it'} ${isOne ? 'stands' : 'stand'} on a phone${turns.length ? `, and what ${isOne ? 'its' : 'their'} rules change at ${few(turns.map(turn => `${turn}px`))}` : ''}, since ${narrowest}px is the narrowest that ${isOne ? 'it' : 'any of them'} was drawn or measured at; ` +
+    `draw ${it} at 390, or say on the line screen, after because, why nobody opens ${it} on one`
+}
+
+/** How somebody goes from page to page, and where nobody comes to. Nothing of one page, or of a talk. */
+function wayThrough({ pages, leads }: Pick<Made, 'pages' | 'leads'>): string[] {
+  const flow = flowOf(pages.flatMap(({ name }) => name ?? []), leads), said = sayFlow(flow), left = unreached(flow), [first] = flow.keys()
+  return [...(said === undefined ? [] : [`pages: ${said}`]), ...(left.length ? [`no link or form leads from ${first} to ${few(left)}, not even by way of others`] : [])]
+}
+
+/** A picture of several pages in words. */
+export const tellTogether = ({ frame, scale, pages }: Spread, made: Pick<Made, 'pages' | 'leads'>): string => [
+  `${pages.length} pages at ${nameOf(frame)}, each at ${Math.round(scale * 100)}% of its size: ${lengths(pages.map(({ page }) => page))}`, ...wayThrough(made),
+  `each of them has an outline of its own, such as that of "${nameOf(pages[0]!.page.seen.frame)}"`,
+].join('\n')
 
 /** What is worth knowing and breaks nothing. */
-export const notesOn = ({ specimen, crowded, shown, between, fonts, stray, unused, unfetched, lacking, unheld, stilled, a11y, briefFindings, usual }: Made, today = new Date()): string[] => [
+export const notesOn = ({ specimen, crowded, pages, leads, undrawn, shown, between, fonts, stray, unused, unfetched, lacking, unheld, stilled, a11y, briefFindings, usual }: Made, today = new Date()): string[] => [
   ...crowded,
+  ...wayThrough({ pages, leads }),
+  ...(undrawn.length ? [`not drawn, since these are too many for one time: ${together(undrawn)}; look at one by its name, such as "${nameOf(undrawn[0]!)}"`] : []),
   ...(between.measured.length ? [`measured without a picture too: ${byWidth(between.measured)}`] : []),
   ...(between.left.length ? [`not looked at, though the page can break there: ${byWidth(between.left)}`] : []),
   ...(specimen ? [] : emptyIn(shown.map(({ seen }) => seen))),
   ...(stilled.length ? [`nothing runs in a drawing, so this was left out: ${some(stilled).join(', ')}`] : []),
-  ...shown.map(({ seen: { frame, facts, whole } }) => ({ frame, long: lengthOf(frame, facts.height), drawn: whole.height })).filter(({ long, drawn }) => long > drawn)
-    .map(({ frame, long, drawn }) => `the page is ${long}px long at ${nameOf(frame)}, and only its first ${drawn}px were drawn`),
+  ...bySize(shown.map(({ seen: { frame, facts, whole } }) => ({ frame, long: lengthOf(frame, facts.height), drawn: whole.height })).filter(({ long, drawn }) => long > drawn))
+    .map(alike => `the page is ${few(alike.map(({ frame, long }) => `${long}px long at ${nameOf(frame)}`))}, and only its first ${alike[0]!.drawn}px were drawn`),
   ...group('fonts', [
     ...fonts.filter(f => !f.named).map(f => `no style gives some words a font; this browser sets them in "${f.drew}", and another can take a different one`),
     ...fonts.filter(f => f.status !== undefined).map(f => {
@@ -146,7 +175,7 @@ export function tell(made: Made): string {
   const all = made.bounds.map(bound => ({ bound, ...judged(bound) })), own = all.filter(b => b.bound.sort !== 'house'), house = all.filter(b => b.bound.sort === 'house')
   const broken = own.filter(b => b.kind === 'broken'), kept = own.filter(b => b.kind === 'kept'), unmeasured = own.filter(b => b.kind === 'unmeasured')
   return [
-    `drawn at ${made.shown.map(({ seen }) => drawnAt(seen)).join(', ')}`,
+    ...drawnIn(made),
     ...pageless(made),
     ...(broken.length ? group(`promises: ${broken.length} of ${own.length} broken`, broken.map(({ bound, by }) => `keep ${bound.text}: ${by[0]!.say}`)) : []),
     ...(kept.length ? [`promises kept: ${some(kept.map(({ bound }) => withItsMeasure(bound)), MOST_IN_A_LINE).join(' · ')}`] : []),

@@ -2,7 +2,7 @@
 // at those that were: the narrowest of its screens, and where its rules change.
 import type { Frame } from './eyes/look.ts'
 import { SCREEN } from './foundation.ts'
-import { isPhone, readFrame } from './frames.ts'
+import { isPhone, nameOf, readFrame } from './frames.ts'
 import type { Values } from './values.ts'
 
 const LENGTH = String.raw`([\d.]+)(px|r?em)`, OP = String.raw`(<=|>=|<|>)`, EM = 16
@@ -45,7 +45,7 @@ export function between(frames: readonly Frame[], conditions: Iterable<string>, 
   const screen = values.get(SCREEN)?.light, narrowest = screen?.kind === 'number' && screen.narrow < low ? [Math.ceil(screen.narrow)] : []
   // The arrangement for wide screens has least room where it begins.
   const widths = new Set([...narrowest, ...turns.map(turn => turn + 1), ...turns].filter(width => !asked.includes(width)))
-  return [...widths].flatMap(width => readFrame(`${width}${open[0]!.dark ? ' dark' : ''}`) ?? [])
+  return [...widths].flatMap(width => readFrame(nameOf({ ...open[0]!, width })) ?? [])
 }
 
 /** What nobody saw of a page that was seen on wide screens alone: all below the narrowest of them, and the widths there at which its rules change. */

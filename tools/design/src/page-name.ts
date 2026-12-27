@@ -21,6 +21,9 @@ export function pageNamed(element: Tree.Element): string | undefined {
   return name !== undefined && isPageName(name) ? name : undefined
 }
 
+/** What a page is called once it has left. The one page of a sheet that names none is page.html. */
+export const fileOf = (page = 'page'): string => `${page}.html`
+
 /** `menu:` before the marks of a page, and nothing before those of what stands outside of all pages. */
 export const before = (page: string | undefined): string => (page === undefined ? '' : `${page}:`)
 /** The page that a mark is on, such as `menu:e12/e3`. */

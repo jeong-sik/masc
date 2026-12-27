@@ -3,9 +3,10 @@
 import { isAbsolute } from 'node:path'
 import { NAME, VERSION } from '../carry/carry.ts'
 import { FACETS, type Sort } from '../foundation.ts'
+import { isPageName } from '../page-name.ts'
 import type {
-  Ask, Beside, Carry, Case, CustomFont, Differ, Draft, DrawDraft, EditSheet, FetchFonts, Foundation, Hello, Lift, Line, Look, Picture, Piece, Place, Question,
-  Inspect, ReadChanges, ReadElement, ReadFoundation, ReadFrames, SheetEdit, State, Stress,
+  Ask, Beside, Carry, Case, CustomFont, Differ, Draft, DrawDraft, DrawnPage, EditSheet, FetchFonts, Foundation, Hello, Lift, Line, Look, Picture, Piece, Place, Question,
+  Inspect, ReadChanges, ReadElement, ReadFoundation, ReadFrames, ReadPages, SheetEdit, State, Stress,
 } from '../protocol.ts'
 import { isSha } from '../store.ts'
 import { refuse } from './refused.ts'
@@ -129,6 +130,7 @@ const questions: { readonly [A in Ask]: Read<Extract<Question, { readonly ask: A
   read: record<ReadFoundation>({ ask: one('read'), text }),
   changes: record<ReadChanges>({ ask: one('changes'), text, known: list(record<ReadChanges['known'][number]>({ key: text, sort })) }),
   frames: record<ReadFrames>({ ask: one('frames'), frames: list(text, 1) }),
+  pages: record<ReadPages>({ ask: one('pages'), sheet: sha, parts: distinct(list(piece)) }),
   element: record<ReadElement>({ ask: one('element'), sheet: sha, parts: distinct(list(piece)), mark: text }),
   edit: record<EditSheet>({ ask: one('edit'), sheet: sha, parts: distinct(list(piece)), edits }),
   fonts: record<FetchFonts>({ ask: one('fonts'), draft }),
@@ -142,8 +144,9 @@ const questions: { readonly [A in Ask]: Read<Extract<Question, { readonly ask: A
   }),
   beside: record<Beside>({ ask: one('beside'), cells: list(record<Beside['cells'][number]>({ label: text, picture: sha, width: whole(1), height: whole(1) }), 1) }),
   carry: record<Carry>({
-    ask: one('carry'), draft, page: sha, pictures: list(record<Carry['pictures'][number]>({ frame: text, picture: sha })), story: list(text),
+    ask: one('carry'), draft, pictures: list(record<Carry['pictures'][number]>({ frame: text, picture: sha })), story: list(text),
     // They name files.
+    pages: list(record<DrawnPage>({ name: maybe(such(isPageName, 'the name of a page, such as menu')), page: sha }), 1),
     name: such(t => NAME.test(t), 'a name such as slow-bread'), version: such(t => VERSION.test(t), 'a version such as 1.0.0'),
   }),
   lift: record<Lift>({ ask: one('lift'), from: one('page', 'css', 'tokens', 'tailwind', 'design.md', 'picture'), bytes: sha, name: such(t => NAME.test(t), 'a name such as slow-bread'), lang }),

@@ -29,10 +29,11 @@ type
 test('a drawing says what it shares with many that models drew, and not what is as usual with people or was chosen', { ...drawing, timeout: 240_000 }, async t => {
   const { hello, told, draft } = await start(t)
   await hello()
+  const lineOf = (notes: readonly string[]) => notes.find(note => note.startsWith('what it shares')) ?? ''
   /** The habits that are told, and the marks of what has them. */
   const toldOf = async (page: string, text?: string) => {
     const made = { ...await draft(page), ...(text === undefined ? {} : { foundation: await told({ ask: 'read', text }), order: ['paper', 'title.face'] }) }
-    const { notes } = await told({ ask: 'draw', draft: made, frames: ['390', '1440 dark', '1440'], brief: '' }), line = notes.find(note => note.startsWith('what it shares')) ?? ''
+    const { notes } = await told({ ask: 'draw', draft: made, frames: ['390', '1440 dark', '1440'], brief: '' }), line = lineOf(notes)
     return [HABITS.filter(({ what }) => line.includes(what)).map(({ key }) => key), [...new Set(line.match(/\be\d+\b/g))].sort(), /\bat 1440: /.test(line)]
   }
   // It has equal boxes in a row, round corners and a dashed line as well. The line above the title, the title and the link that is turned have a place.
@@ -41,6 +42,9 @@ test('a drawing says what it shares with many that models drew, and not what is 
   assert.deepEqual(await toldOf(LIKE_MANY, DECIDED.replace('#f6f1e7', '#f6f1e7 because the bags are of this paper')), [['terracotta', 'serif', 'eyebrow', 'tilted'], ['e1', 'e2', 'e4'], true])
   // Without a page only what is decided can be told, and nobody wrote the elements that show it.
   assert.deepEqual(await toldOf(' ', DECIDED), [['cream', 'serif'], [], true])
+  // Of several pages it says which of them have it, by a mark on each or else by its name.
+  const { notes } = await told({ ask: 'draw', draft: await draft(`<section data-page="home">${LIKE_MANY}</section><section data-page="menu">${OWN}</section>`), frames: ['1440'], brief: '' })
+  for (const says of [/ at 1440: /, /a cream ground \(home; /, /in a serif \(home:e3; /]) assert.match(lineOf(notes), says)
 })
 
 // The words are short and each box says how large it is, so another font changes nothing here.

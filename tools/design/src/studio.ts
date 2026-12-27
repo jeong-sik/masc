@@ -3,7 +3,7 @@ import type { Browser } from './eyes/browser.ts'
 import { allOf, draw, type Drawing, type Frame, type Region, type Seen, TALLEST } from './eyes/look.ts'
 import { between } from './between.ts'
 import { type Cased, type Cases, inCases } from './cases.ts'
-import { type Asset, compose, type Composed, type Cut, face } from './compose.ts'
+import { type Asset, compose, type Composed, type Cut, face, type Sheet } from './compose.ts'
 import { toCss } from './css.ts'
 import { toWoff2 } from './cut.ts'
 import { find, type Found } from './eyes/found.ts'
@@ -16,12 +16,15 @@ import { nameOf, readFrame } from './frames.ts'
 import { fold, folded, type Sized } from './board.ts'
 import { ground } from './ground.ts'
 import { lettersOf } from './letters.ts'
-import { type Dressed, type Made, madeOf, type Shown } from './made.ts'
+import { type Dressed, type Leaf, type Made, madeOf, type Shown } from './made.ts'
 import { atMoments, type Still, type Strip, type Timed } from './moments.ts'
+import { type Pages, pagesIn } from './pages.ts'
+import { planned, type Sitting } from './plan.ts'
 import { crowdedIn, leadRules, type Leads } from './specimen/crowded.ts'
 import { isJudged, type Page } from './specimen.ts'
 import { type Asked, inState, type Nothing, type Stage, type States } from './states.ts'
 import { type Other, type Stressed, type Unchanged, under } from './stress.ts'
+import { type Together, togetherAt } from './together.ts'
 import { madeFor, type Values } from './values.ts'
 
 export interface Job extends Page {
@@ -62,8 +65,8 @@ export interface Hand {
 const NARROW = 480, FINE = 2
 export const fineness = ({ frame, whole }: Pick<Seen, 'frame' | 'whole'>): number => (frame.width > NARROW ? 1 : Math.max(1, Math.min(FINE, TALLEST / whole.height)))
 
-/** At so many more widths a page is measured, and at none when it is longer than this, in px. */
-const MOST_BETWEEN = 4, LONGEST = 8000
+/** A page that is longer than this, in px, is measured at no other widths. */
+const LONGEST = 8000
 
 const rules = (cuts: readonly Cut[], leads: Leads, packed: boolean) =>
   [...cuts.map(c => face(c, packed && c.format !== 'woff2' ? toWoff2(c.data) : undefined)), ...leadRules(leads)].join('\n')
@@ -78,16 +81,25 @@ const settledAt = ({ foundation, frames, specimen }: Job): readonly Frame[] => {
 /** The axes that a sheet moves by their own names. */
 const axesIn = (text: string) => [...new Set([...text.matchAll(/["']([A-Za-z]{4})["']\s+-?[\d.]/g)].map(m => m[1]!))]
 
+/** A job as far as one page goes, which is all of a sheet that names none. */
+interface Turn extends Job {
+  readonly page: Sheet['page']
+  /** For these there is no room among the pictures. */
+  readonly undrawn: readonly Frame[]
+}
+
+/** The pages of a sheet. */
+export const pagesOf = ({ html, parts }: Pick<Job, 'html' | 'parts'>): Pages => pagesIn(html, parts.map(p => p.name))
+
 export function openHand(browser: Browser, fonts: FontStore): Hand {
   const css = ({ foundation }: Job) => (foundation ? toCss(foundation.read, foundation.values) + ground(foundation.values) : '')
-  const written = (job: Job) => [css(job), job.html, ...job.parts.map(p => p.html)].join('\n')
 
-  /** Lays the sheet out at each frame, brings in the fonts it asks for there, and does the work. The first one can name `more` frames, which are only seen. */
-  const drawn = async <T, R>(job: Job, at: (drawing: Drawing, seen: Seen, dress: (frame: Frame) => Promise<void>, composed: Composed) => Promise<T>, end: (drawing: Drawing, composed: Composed, all: readonly T[], dressed: Dressed) => Promise<R>, more?: (first: Seen) => { readonly frames: readonly Frame[]; readonly glimpsed: (seen: Seen) => void }): Promise<R> => {
+  /** Lays the page out at each frame, brings in the fonts it asks for there, and does the work. The first one can name `more` frames, which are only seen. */
+  const drawn = async <T, R>(job: Turn, at: (drawing: Drawing, seen: Seen, dress: (frame: Frame) => Promise<void>, composed: Composed) => Promise<T>, end: (drawing: Drawing, composed: Composed, all: readonly T[], dressed: Dressed) => Promise<R>, more?: (first: Seen) => { readonly frames: readonly Frame[]; readonly glimpsed: (seen: Seen) => void }): Promise<R> => {
     const activeFonts = job.fonts?.length ? withCustomFonts(fonts, job.fonts) : fonts
-    const composed = compose({ html: job.html, lang: job.lang, css: css(job), parts: job.parts, assets: job.assets }), drawing = await draw(browser, composed.drawn)
+    const composed = compose({ html: job.html, lang: job.lang, css: css(job), parts: job.parts, assets: job.assets, page: job.page }), drawing = await draw(browser, composed.drawn)
     try {
-      const all: T[] = [], source = written(job), letters = lettersOf([job.html, ...job.parts.map(p => p.html)]), axes = axesIn(source)
+      const all: T[] = [], parts = job.parts.map(p => p.html), letters = lettersOf([composed.source, ...parts]), axes = axesIn([css(job), composed.source, ...parts].join('\n'))
       const cuts = new Map<string, Cut>(), unfetched = new Map<string, Unfetched>(), lacking = new Map<string, Lacking>(), unheld = new Map<string, Unheld>(), custom = new Map<string, CustomFontReport>(), asked = new Set<string>()
       let leads: Leads = new Map()
       const dress = async (frame: Frame): Promise<void> => {
@@ -122,6 +134,7 @@ export function openHand(browser: Browser, fonts: FontStore): Hand {
         return drawing.see(frame)
       }
       for (const frame of settledAt(job)) await see(frame)
+      for (const frame of job.undrawn) await dress(frame)
       for (const [i, frame] of job.frames.entries()) {
         const seen = await see(frame), also = i ? undefined : more?.(seen)
         all.push(await at(drawing, seen, dress, composed))
@@ -132,32 +145,46 @@ export function openHand(browser: Browser, fonts: FontStore): Hand {
     } finally { await drawing.close() }
   }
 
+  /** A page at all its sizes, and at widths that nobody asked for. */
+  const leafOf = (job: Job, { page: name, frames, undrawn }: Sitting, among: readonly string[], most: number): Promise<Leaf> => {
+    const glimpsed: Seen[] = []
+    let left: readonly Frame[] = []
+    return drawn({ ...job, frames, undrawn, page: name === undefined ? undefined : { name, among } },
+      async (drawing, seen, _dress, { parts: { built } }): Promise<Shown> => {
+        const fine = fineness(seen), picture = await drawing.picture(undefined, fine), { width, height } = seen.whole, { columns, scale } = folded(width, height)
+        // Only a page that is cut into columns has to be put together again.
+        return { seen, picture, glance: columns > 1 ? (await fold(browser, { picture, width, height })).picture : scale === fine ? picture : await drawing.picture(undefined, scale), built }
+      },
+      async (drawing, composed, shown, dressed): Promise<Leaf> => ({
+        name, composed, shown, glimpsed, left, dressed, drawn: await drawing.fonts(), styles: job.specimen ? [] : await drawing.styles(),
+        html: composed.leaving(rules(dressed.cuts, dressed.leads, true)), refused: drawing.refused,
+      }),
+      // Where the widths of a specimen turn is tested with the engine, and no author could mend it.
+      job.specimen ? undefined : ({ worn, whole }) => {
+        const all = between(frames, worn.rules.map(r => r.when), job.foundation?.values ?? new Map()), looked = whole.height > LONGEST ? [] : all.slice(0, most)
+        left = all.slice(looked.length)
+        return { frames: looked, glimpsed: seen => { glimpsed.push(seen) } }
+      })
+  }
+
+  /** Where a sheet names pages, the frame says which of them is laid out. */
+  const alone = (job: Job, frame: Frame): Turn => ({ ...job, frames: [frame], undrawn: [], page: frame.page === undefined ? undefined : { name: frame.page, among: pagesOf(job).names } })
   /** Lays it out at one frame, and hands it to whoever does something to it there. */
-  const once = <T>(job: Job, frame: Frame, work: (stage: Stage) => Promise<T>): Promise<T> => drawn({ ...job, frames: [frame] },
+  const once = <T>(job: Job, frame: Frame, work: (stage: Stage) => Promise<T>): Promise<T> => drawn(alone(job, frame),
     (drawing, seen, dress, { parts: { built } }) => work({ browser, drawing, seen, dress, built, values: job.foundation?.values ?? new Map(), promises: heldIn(job), lang: job.lang }), async (_drawing, _composed, [came]) => came!)
 
   return {
-    make: job => {
-      const glimpsed: Seen[] = [], { specimen = false } = job
-      let left: readonly Frame[] = []
-      return drawn(job,
-        async (drawing, seen, _dress, { parts: { built } }): Promise<Shown> => {
-          const fine = fineness(seen), picture = await drawing.picture(undefined, fine), { width, height } = seen.whole, { columns, scale } = folded(width, height)
-          // Only a page that is cut into columns has to be put together again.
-          return { seen, picture, glance: columns > 1 ? (await fold(browser, { picture, width, height })).picture : scale === fine ? picture : await drawing.picture(undefined, scale), built }
-        },
-        async (drawing, composed, shown, dressed): Promise<Made> => madeOf(job, css(job), {
-          composed, shown, glimpsed, left, dressed, drawn: await drawing.fonts(), styles: specimen ? [] : await drawing.styles(),
-          html: composed.leaving(rules(dressed.cuts, dressed.leads, true)), refused: drawing.refused,
-        }),
-        // Where its widths turn is tested with the engine, and no author could mend it.
-        specimen ? undefined : ({ worn, whole }) => {
-          const all = between(job.frames, worn.rules.map(r => r.when), job.foundation?.values ?? new Map()), frames = whole.height > LONGEST ? [] : all.slice(0, MOST_BETWEEN)
-          left = all.slice(frames.length)
-          return { frames, glimpsed: seen => { glimpsed.push(seen) } }
-        })
+    make: async job => {
+      const { names, lost } = pagesOf(job), plan = planned(names, job.frames), leaves: Leaf[] = [], together: Together[] = []
+      for (const sitting of plan.sittings) leaves.push(await leafOf(job, sitting, names, plan.between))
+      const made = madeOf(job, css(job), leaves)
+      if (names.length) for (const frame of job.frames) {
+        const all = frame.page === undefined ? await togetherAt(browser, frame, made.shown) : undefined
+        if (all) together.push(all)
+      }
+      return { ...made, together, undrawn: plan.sittings.flatMap(({ undrawn }) => undrawn), lost: [...lost, ...plan.idle] }
     },
-    look: (job, frame, where, asked) => drawn({ ...job, frames: [frame] },
+    look: (job, frame, where, asked) => drawn(alone(job, frame),
       async (drawing, seen): Promise<Scaled | undefined> => {
         const region = where === undefined ? allOf(seen) : await drawing.find(where)
         if (!region?.width || !region.height) return undefined

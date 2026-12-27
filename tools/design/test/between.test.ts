@@ -33,6 +33,7 @@ test('a page is measured where it changes and at the narrowest of its screens, a
   // A box of its own width takes the place of no screen, however many of them there are.
   assert.deepEqual(at('390,1440', ...[420, 480, 560, 640].map(px => `@container (min-width: ${px}px)`), '@media (min-width: 900px)'), ['360', '900', '899'])
   assert.deepEqual(at('390 dark', '@media (min-width: 900px)'), ['360 dark'])
+  assert.deepEqual(at('menu 390,menu 1440', '@media (min-width: 900px)'), ['menu 360', 'menu 900', 'menu 899'])
   assert.deepEqual(at('360,1440', '@media (min-width: 1440px)', '@media (max-width: 300px)'), ['1439'])
   assert.deepEqual(at('1080x1350', '@media (min-width: 900px)'), [])
 })

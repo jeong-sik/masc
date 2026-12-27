@@ -1,7 +1,7 @@
 // Pictures side by side in one. A long page is cut into columns, so that a
 // reader who sees only so many pixels sees more of the letters.
 import type { Browser } from './eyes/browser.ts'
-import { filling, type Region } from './eyes/look.ts'
+import { filling, type Frame, type Region } from './eyes/look.ts'
 import { putUp } from './eyes/put-up.ts'
 
 export interface Sized { readonly picture: Buffer; readonly width: number; readonly height: number }
@@ -113,4 +113,34 @@ export async function sets(browser: Browser, all: readonly (readonly Glimpse[])[
   const style = `body { margin: 0; background: #c8c8c8; } figure { position: absolute; margin: 0; }
     figcaption { height: ${LABEL}px; font: 600 20px/${LABEL}px system-ui; color: #111; white-space: nowrap; }`
   return { ...(await shoot(browser, `<!doctype html><style>${style}</style><body>${figures.join('')}</body>`, width, height, 1)), shown: [Math.min(...sizes), Math.max(...sizes)] }
+}
+
+/** A name and, under it, how far the page goes on. */
+const NAMES = 48
+/** In how many columns pages of one size are shown largest, and at what scale. */
+export function tiled(count: number, { width, height }: Pick<Frame, 'width' | 'height'>): { readonly columns: number; readonly scale: number } {
+  let best = { columns: 1, scale: 0 }
+  for (let columns = 1; columns <= count; columns++) {
+    const rows = Math.ceil(count / columns), area = (scale: number) => (columns * (width * scale + GAP) + GAP) * (rows * (height * scale + NAMES + GAP) + GAP)
+    let scale = Math.min(1, ((EDGE - GAP) / columns - GAP) / width, ((EDGE - GAP) / rows - GAP - NAMES) / height)
+    while (area(scale) > PIXELS) scale *= 0.98
+    if (scale >= best.scale) best = { columns, scale }
+  }
+  return best
+}
+
+/** The first screens of some pages in their order, as large as they find room together. Tells where each of them lies. */
+export async function spread(browser: Browser, frame: Pick<Frame, 'width' | 'height'>, pages: readonly Cell[]): Promise<Sized & { readonly scale: number; readonly at: readonly Region[] }> {
+  const { columns, scale } = tiled(pages.length, frame), width = Math.floor(frame.width * scale), height = Math.floor(frame.height * scale)
+  const at = pages.map((_, i): Region => ({ x: GAP + (i % columns) * (width + GAP), y: GAP + NAMES + Math.floor(i / columns) * (height + NAMES + GAP), width, height }))
+  const figures = pages.map((page, i) => {
+    const more = page.height - frame.height
+    return `<figure style="left:${at[i]!.x}px;top:${at[i]!.y - NAMES}px"><b>${escaped(page.label)}</b><span>${more > 0 ? `+${more}px below` : ''}</span>` +
+      `<div style="background:url(${url(page.picture)}) 0 0/${page.width * scale}px ${page.height * scale}px no-repeat"></div></figure>`
+  })
+  const style = `body { margin: 0; background: #c8c8c8; } figure { position: absolute; margin: 0; width: ${width}px; color: #111; }
+    b, span { display: block; height: ${NAMES / 2}px; font: 600 20px/${NAMES / 2}px system-ui; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } span { font-size: 16px; font-weight: 400; }
+    div { height: ${height}px; }`
+  const wide = GAP + columns * (width + GAP), high = GAP + Math.ceil(pages.length / columns) * (height + NAMES + GAP)
+  return { ...(await shoot(browser, `<!doctype html><style>${style}</style><body>${figures.join('')}</body>`, wide, high, 1)), scale, at }
 }

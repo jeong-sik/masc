@@ -191,6 +191,44 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   assert(messages[1].message.includes(brief) && messages[1].message.includes(goalId))
   assert.notEqual(messages[0].request_id, messages[1].request_id)
 
+  await press('기존 시안 변경')
+  await board.getByRole('combobox', { name: '디자인' }).selectOption(design)
+  await board.getByRole('combobox', { name: '기준 시안' }).selectOption('2')
+  const revision = board.getByLabel('수정할 내용')
+  await revision.fill('두 번째 시안에서 날짜만 옮겨 주세요.')
+  assert(await revision.evaluate(field => {
+    const rect = field.getBoundingClientRect()
+    const style = getComputedStyle(field)
+    const extent = parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset)
+    for (let node = field.parentElement; node; node = node.parentElement) {
+      if (getComputedStyle(node).overflowX === 'visible') continue
+      const clip = node.getBoundingClientRect()
+      if (rect.left - extent < clip.left || rect.right + extent > clip.right) return false
+    }
+    return field.matches(':focus-visible') && extent > 0
+  }), 'The revision field needs room for its focus ring on both sides')
+  assert.equal(await board.getByRole('link', { name: '시안 2 보기' }).getAttribute('href'),
+    '#' + designDraftLink(installation, design, 2))
+  await capture(page, size + '-design-change')
+  await press('기본 컴포넌트')
+  const parts = '경기 카드와 복사 버튼의 기본, 눌림, 완료 상태를 보여 주세요.'
+  const entry = board.getByRole('textbox', { name: /컴포넌트/ })
+  assert.equal(await entry.inputValue(), '')
+  await entry.fill(parts)
+  await recipient.selectOption(owner)
+  assert.equal(messages.length, 2)
+  assert(await start.evaluate(panel => panel.scrollWidth <= panel.clientWidth + 1))
+  await capture(page, size + '-design-components')
+  await press('요청 보내기')
+  await board.getByText(/서버가 접수했습니다/).waitFor()
+  assert.equal(messages.length, 3)
+  assert.equal(messages[2].name, owner)
+  assert(messages[2].message.includes(parts) && !messages[2].message.includes(goalId))
+  await press('기존 시안 변경')
+  assert.equal(await board.getByLabel('수정할 내용').inputValue(), '두 번째 시안에서 날짜만 옮겨 주세요.')
+  await press('새 화면')
+  assert.equal(messages.length, 3)
+  console.info(size, 'independent briefs for a new screen, a revision and components passed')
   const chat = board.getByRole('link', { name: '대화 보기' })
   assert.equal(await chat.getAttribute('href'), '#' + keeperPath(owner, 'chat'))
   studio.stop('gone')

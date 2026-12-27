@@ -1,11 +1,13 @@
 /** `3 Knowledge > Board`: the list of posts beside the one that is open. */
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { RecordSourceProxy } from 'relay-runtime'
+import { RelayEnvironmentProvider } from 'react-relay'
+import type { Environment, RecordSourceProxy } from 'relay-runtime'
 import type { BoardListQuery } from '../../__generated__/BoardListQuery.graphql'
 import type { BoardPostQuery } from '../../__generated__/BoardPostQuery.graphql'
 import { MasterDetail } from '../../components/primitives/master-detail'
 import { authSession, canAccessMemberWorkspace, sessionEpoch } from '../../core/auth'
+import { createRelayEnvironment } from '../../core/relay-environment'
 import { useLiveQuery } from '../../core/relay-live-query'
 import { html } from '../../lib/html'
 import { boardFeedConnection, type BoardFeedPost } from './board/board-feed'
@@ -24,10 +26,12 @@ function invalidateThread(store: RecordSourceProxy, { postId }: BoardPostQuery['
   store.getRoot().getLinkedRecord('boardPost', { id: postId })?.invalidateRecord()
 }
 
-function BoardScreen({ entityId, route }: WorkspaceViewProps) {
-  const list = useLiveQuery<BoardListQuery>(boardListQuery, { mostRows: BOARD_MOST_ROWS, invalidate: invalidateFeed })
+function BoardScreen({ entityId, route, onDenied }: WorkspaceViewProps & { readonly onDenied: () => void }) {
+  const list = useLiveQuery<BoardListQuery>(boardListQuery, {
+    mostRows: BOARD_MOST_ROWS, invalidate: invalidateFeed, onDenied,
+  })
   const post = useLiveQuery<BoardPostQuery>(boardPostQuery, {
-    mostRows: BOARD_MOST_ROWS, refusal: boardPostRefusal, invalidate: invalidateThread,
+    mostRows: BOARD_MOST_ROWS, refusal: boardPostRefusal, invalidate: invalidateThread, onDenied,
   })
   const [filters, setFilters] = useState(OPENING_FILTERS)
   const asked = useRef(filters)
@@ -105,10 +109,33 @@ function BoardScreen({ entityId, route }: WorkspaceViewProps) {
   `
 }
 
+/** The list, every filter and every thread share one read permission. Dropping the provider
+ * also keeps a late answer from writing into the store the reader gets on retry. */
+function BoardSession(props: WorkspaceViewProps) {
+  const [environment, setEnvironment] = useState<Environment | null>(createRelayEnvironment)
+  const onDenied = useCallback(() => setEnvironment(null), [])
+  if (environment === null) {
+    return html`
+      <div className="kn-detail-pad">
+        <div className="kn-notice kn-notice--err" role="alert">
+          게시판 읽기 권한이 없어 목록과 글을 닫았습니다. 보내지 않은 글과 댓글은 저장되지 않았습니다.
+        </div>
+        <button type="button" className="btn-ghost" autoFocus onClick=${() => setEnvironment(createRelayEnvironment())}>
+          다시 시도
+        </button>
+      </div>
+    `
+  }
+  return html`
+    <${RelayEnvironmentProvider} environment=${environment}>
+      <${BoardScreen} ...${props} onDenied=${onDenied} />
+    <//>
+  `
+}
+
 export function BoardTab(props: WorkspaceViewProps) {
   if (!canAccessMemberWorkspace(authSession.value)) {
     return html`<div className="kn-detail-pad"><span className="dtable-absent">게시판을 읽을 권한이 없습니다.</span></div>`
   }
-  // Each session has a Relay store of its own, so what this screen asked of the last one goes with it.
-  return html`<${BoardScreen} key=${sessionEpoch.value} ...${props} />`
+  return html`<${BoardSession} key=${sessionEpoch.value} ...${props} />`
 }

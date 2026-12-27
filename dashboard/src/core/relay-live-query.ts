@@ -93,9 +93,11 @@ function observedStanding({ out, failure, drawnSince }: Standing): Observed<null
   return { kind: 'value', data: null, stale: out === 'again', updatedAt: drawnSince, refreshError: failure ?? undefined }
 }
 
-export function useLiveQuery<Q extends ListQuery>(query: GraphQLTaggedNode, { mostRows, refusal, invalidate }: {
+export function useLiveQuery<Q extends ListQuery>(query: GraphQLTaggedNode, { mostRows, refusal, invalidate, onDenied }: {
   /** The longest list the server gives in one answer. */
   readonly mostRows: number
+  /** The owning view drops every answer that requires the same permission. */
+  readonly onDenied: () => void
   /** Mark the record shared by all pages of this question stale for the next environment.check. */
   readonly invalidate: (store: RecordSourceProxy, variables: Q['variables']) => void
   readonly refusal?: FetchRelayQueryOptions<Q['response']>['refusal']
@@ -128,13 +130,12 @@ export function useLiveQuery<Q extends ListQuery>(query: GraphQLTaggedNode, { mo
     reading.current = null
     readBehind.current = null
     rows.current = 0
-    if (question !== null) {
-      question.answered = false
-      commitLocalUpdate(environment, store => invalidate(store, question.variables))
-    }
+    if (question !== null) question.answered = false
     show(null)
     setStanding({ out: null, failure, drawnSince: null })
-  }, [environment, invalidate, show])
+    if (accessLost(failure)) onDenied()
+    else if (question !== null) commitLocalUpdate(environment, store => invalidate(store, question.variables))
+  }, [environment, invalidate, onDenied, show])
 
   /** Reads the question asked last in place of the read that is out. */
   const read = useCallback(async (leastRows: number): Promise<void> => {

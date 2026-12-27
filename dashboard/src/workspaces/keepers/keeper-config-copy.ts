@@ -87,19 +87,19 @@ const keeperFields = new Map<string, FieldCopy>([
   ['keeper.sandbox_image', { label: '샌드박스 이미지', description: 'Docker와 microVM은 등록된 이미지 이름이 필요합니다.' }],
   [DOCKER_LIMITS.memory, {
     label: 'Docker 메모리 한도',
-    description: '512m, 2g처럼 단위를 붙여 6m 이상으로 정하세요. 비우면 작업 공간 설정을 따릅니다.',
+    description: '512m, 2g처럼 단위를 붙여 6m 이상으로 정하세요.',
   }],
   [DOCKER_LIMITS.pids, {
     label: 'Docker PID 한도',
-    description: '컨테이너의 프로세스와 스레드 수를 합친 한도입니다. 비우면 작업 공간 설정을 따릅니다.',
+    description: '컨테이너의 프로세스와 스레드 수를 합친 한도입니다.',
   }],
   [DOCKER_LIMITS.nofile, {
     label: 'Docker 프로세스당 열린 파일 수',
-    description: '한 프로세스가 동시에 열 수 있는 파일 수입니다. 비우면 작업 공간 설정을 따릅니다.',
+    description: '한 프로세스가 동시에 열 수 있는 파일 수입니다.',
   }],
   [DOCKER_LIMITS.tmpfs, {
     label: 'Docker 임시 공간 크기',
-    description: '/tmp에 쓸 수 있는 크기를 64m, 1g처럼 적으세요. 비우면 작업 공간 설정을 따릅니다.',
+    description: '/tmp에 쓸 수 있는 크기를 64m, 1g처럼 적으세요.',
   }],
   ['keeper.microvm_backend', {
     label: 'microVM 백엔드',
@@ -139,7 +139,6 @@ export const SETTING_FOR_ALL: Readonly<Record<string, { readonly page: SettingsP
   'keeper.instructions': { page: 'prompts' },
   'keeper.board_interests': { page: 'typesafeai' },
   'keeper.skills.names': { page: 'memory', section: 'skills' },
-  ...Object.fromEntries(Object.values(DOCKER_LIMITS).map(key => [key, { page: 'sandbox', section: 'container' } as const] as const)),
   'keeper.microvm_memory': { page: 'sandbox', section: 'microvm' },
   'keeper.microvm_cpus': { page: 'sandbox', section: 'microvm' },
   'keeper.remote_endpoint': { page: 'sandbox', section: 'ssh' },

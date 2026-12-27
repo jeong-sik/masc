@@ -15,7 +15,7 @@ import { openScreenLabel } from '../../routes/screen-name'
 import { SettingsLink } from '../settings/settings-link'
 import { reloadScopeNotice } from '../settings/types'
 import { INSTRUCTIONS_FIELD, keeperCategoryTitle, keeperFieldCopy, NATIVE_TOOLS_FIELD, NATIVE_WITHOUT_LIMITS, SCREEN_FOR_ALL, SETTING_FOR_ALL } from './keeper-config-copy'
-import { changedKeeperField, choiceFits, keeperValue, optionalKeeperScalar, usesAllowList, type KeeperFieldDraft, type KeeperFieldProblem } from './keeper-config-value'
+import { changedKeeperField, choiceFits, isDockerLimit, keeperValue, optionalKeeperScalar, usesAllowList, type KeeperFieldDraft, type KeeperFieldProblem } from './keeper-config-value'
 import { APPROVAL_WORDS } from './keeper-tool-approval-modes'
 import './keeper-config-sections.css'
 
@@ -135,6 +135,7 @@ function renderFieldEditor(
         <input
           type=${field.secret ? 'password' : 'text'}
           className="kp-input"
+          placeholder=${isDockerLimit(field) ? resolveCopy({ ko: '작업 공간 기본값 사용', en: 'Use workspace default' }) : undefined}
           ...${control}
           value=${currentText}
           onInput=${(e: SyntheticEvent) => edit((e.currentTarget as HTMLInputElement).value)}
@@ -233,7 +234,7 @@ export function KeeperConfigSections({ categories, askedFor, broughtTo, drafts, 
   const allFields = categories.flatMap(({ fields }) => fields)
   if (categories.length === 0) return html`<div className="kp-empty" role="status">이 Keeper에 표시할 설정이 없습니다.</div>`
 
-  const renderFieldRow = (field: ConfigFieldSpec, edit: (next: KeeperFieldDraft) => void) => {
+  const renderFieldRow = (field: ConfigFieldSpec, firstLimit: ConfigFieldSpec | undefined, edit: (next: KeeperFieldDraft) => void) => {
     const key = field.full_key
     const draft = drafts[key]
     const copy = keeperFieldCopy(field)
@@ -267,6 +268,10 @@ export function KeeperConfigSections({ categories, askedFor, broughtTo, drafts, 
             <div id=${`${target}-help`}><${MarkdownContent} class="kp-config-description" text=${copy.description} /></div>
           `}
           ${forAll && html`<${SettingsLink} page=${forAll.page} section=${forAll.section} newTab />`}
+          ${field === firstLimit && html`
+            <div>${resolveCopy({ ko: '비운 한도는 작업 공간 기본값을 따릅니다.', en: 'Blank limits use workspace defaults.' })}</div>
+            <${SettingsLink} page="sandbox" section="container" newTab />
+          `}
           ${screenForAll && html`<a href=${`#${screenForAll}`} target="_blank" rel="noopener">${openScreenLabel(screenForAll)} ↗</a>`}
           ${key === NATIVE_TOOLS_FIELD && asksInChat && keeperValue(field, draft) === NATIVE_WITHOUT_LIMITS && html`
             <div className="ap-error sev-warn" role="status" data-testid="keeper-native-held-back">지금은 「${configChoiceWord(key, 'read')}」으로 씁니다. 아래 「대화 중 승인」을 「${APPROVAL_WORDS.yolo}」으로 바꿔야 「${configChoiceWord(key, NATIVE_WITHOUT_LIMITS)}」 쓰고, 그때는 승인 없이 명령을 실행하고 파일을 고칩니다.</div>
@@ -294,10 +299,13 @@ export function KeeperConfigSections({ categories, askedFor, broughtTo, drafts, 
       if (promoted || editedAbove.has(field.full_key) || ALWAYS_SHOWN.has(field.full_key)) shown.push(field)
       else folded.push(field)
     }
+    // One link stays with the first visible limit, including when all four
+    // settings start inside the defaults disclosure.
+    const firstLimit = shown.find(isDockerLimit) ?? folded.find(isDockerLimit)
     return html`
       <section key=${category.id} id=${`${id}-group-${category.id}`} tabIndex=${-1} className="kp-config-group" aria-label=${keeperCategoryTitle(category)} data-group=${category.id}>
         ${category.id !== UNDER_THE_CARD_TITLE && html`<h4>${keeperCategoryTitle(category)}</h4>`}
-        ${shown.map((field) => renderFieldRow(field, (next) => {
+        ${shown.map((field) => renderFieldRow(field, firstLimit, (next) => {
           setEditedAbove((keys) => keys.has(field.full_key) ? keys : new Set(keys).add(field.full_key))
           onEdit(field, next)
         }))}
@@ -323,7 +331,7 @@ export function KeeperConfigSections({ categories, askedFor, broughtTo, drafts, 
               </button>
               ${!defaultsOpen && html`<span className="kp-config-defaults-names">${folded.map((field) => keeperFieldCopy(field).label).join(', ')}</span>`}
             </div>
-            ${defaultsOpen && folded.map((field) => renderFieldRow(field, (next) => onEdit(field, next)))}
+            ${defaultsOpen && folded.map((field) => renderFieldRow(field, firstLimit, (next) => onEdit(field, next)))}
           </div>
         `}
       </section>

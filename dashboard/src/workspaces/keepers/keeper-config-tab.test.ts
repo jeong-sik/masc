@@ -1076,14 +1076,34 @@ describe('KeeperConfigTab categories', () => {
     }
     const defaults = view.getAllByRole('link').filter((link) =>
       link.getAttribute('href') === `#${settingsPagePath('sandbox', 'container')}`)
-    expect(defaults).toHaveLength(limits.length)
-    for (const link of defaults) expect(link.getAttribute('target')).toBe('_blank')
+    expect(defaults).toHaveLength(1)
+    expect(defaults[0]?.getAttribute('target')).toBe('_blank')
     preview()
     await waitFor(() => expect(api.patchBodies[0]).toMatchObject({
       dry_run: true,
       changes: limits.map(({ table, key, full_key }) => ({ op: 'remove', table, key, full_key })),
     }))
     for (const change of api.patchBodies[0]?.changes ?? []) expect(change).not.toHaveProperty('value')
+  })
+
+  it('finds workspace defaults with no override yet and drops a cleared unsaved edit', async () => {
+    const field = { ...keeperField('docker_pids_limit', 'integer', null), provenance: 'default', value_state: 'optional_unset' }
+    const api = stubConfigApi({ readSchema: () => envelope({
+      ...CONTEXT_AND_ACTIVATION_SCHEMA, categories: [category('sandbox_infra', [field])],
+    }) })
+    const { view } = renderAlpha()
+    const defaults = await view.findByTestId('keeper-config-defaults-disclosure')
+    fireEvent.click(within(defaults).getByRole('button'))
+    const count = within(defaults).getByLabelText(nameOf(field))
+    const link = within(defaults).getByRole('link')
+    expect(link.getAttribute('href')).toBe(`#${settingsPagePath('sandbox', 'container')}`)
+    fireEvent.input(count, { target: { value: '64' } })
+    const save = view.getByRole<HTMLButtonElement>('button', { name: '저장' })
+    expect(save.disabled).toBe(false)
+    fireEvent.input(count, { target: { value: '' } })
+    expect(save.disabled).toBe(true)
+    fireEvent.click(save)
+    expect(api.patchBodies).toHaveLength(0)
   })
 
   it('blocks the entire save outside the offered range, then writes sizes and counts with their types', async () => {

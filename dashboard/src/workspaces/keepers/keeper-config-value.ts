@@ -11,6 +11,11 @@ export const DOCKER_LIMITS = {
   nofile: 'keeper.docker_nofile_limit',
   tmpfs: 'keeper.docker_tmpfs_size',
 } as const
+const dockerLimitKeys: ReadonlySet<string> = new Set(Object.values(DOCKER_LIMITS))
+
+export function isDockerLimit(field: ConfigFieldSpec): boolean {
+  return dockerLimitKeys.has(field.full_key)
+}
 
 const PROFILE_FIELD = 'keeper.sandbox_profile'
 const NETWORK_FIELD = 'keeper.network_mode'
@@ -56,14 +61,11 @@ export function hasHiddenListEdit(field: ConfigFieldSpec, draft?: KeeperFieldDra
 }
 
 export function optionalKeeperScalar(field: ConfigFieldSpec): boolean {
+  if (isDockerLimit(field)) return true
   switch (field.full_key) {
     case 'keeper.group':
     case 'keeper.max_context_override':
     case 'keeper.sandbox_image':
-    case DOCKER_LIMITS.memory:
-    case DOCKER_LIMITS.pids:
-    case DOCKER_LIMITS.nofile:
-    case DOCKER_LIMITS.tmpfs:
     case 'keeper.microvm_backend':
     case 'keeper.microvm_memory':
     case 'keeper.microvm_cpus':

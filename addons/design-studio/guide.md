@@ -59,8 +59,8 @@ or three of them.
 THE ANSWER says what is broken before what is there. `to fix` was measured, not judged: repair it, or
 write data-meant="overlap: why" on the element if it is on purpose. The kinds that can stand there are
 spill clipped covered struck outside margin columns overlap tight contrast cut tiny edge touch sideways
-loose control field picture figure lone uneven seam. Up to four widths that you did not ask for are measured
-too, without a picture: the narrowest `screen`, and where your @media rules change. A line says at which
+loose control field picture figure bars lone uneven seam. Up to four widths that you did not ask for are
+measured too, without a picture: the narrowest `screen`, and where your @media rules change. A line says at which
 widths it is so. `not looked at here` names what could not be measured on this page, `not looked at` the
 faults that nothing looks for on any page: look for both yourself. e12 is the twelfth element that you
 wrote, and day-row/e2 the second one in the part day-row: design_edit and design_read take both as places.

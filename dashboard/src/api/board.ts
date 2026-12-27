@@ -3,7 +3,6 @@ import { asInt, asNonEmptyString, asNumber, asString } from '../lib/json-coerce'
 import { isRecord } from '../lib/type-guards'
 import { normalizeKeeperApprovalOrigin } from '../lib/keeper-approval-origin'
 import { decodeApprovalQueuePhase } from '../lib/gate-approval-labels'
-import { decodeGateDecisionRoute } from '../lib/gate-decision-route'
 import type {
     KeeperApprovalCableHandover, KeeperApprovalQueueItem, KeeperExactAttemptState,
     KeeperExactAttemptStatus, KeeperExactAttemptQuarantineCause,
@@ -256,8 +255,6 @@ export function normalizeKeeperApprovalQueueItem(raw: unknown): KeeperApprovalQu
   if (!isRecord(raw)) return null
   const canonicalKeys = [
     'id',
-    'decision_route',
-    'waits_for_person',
     'keeper_name',
     'tool_name',
     'input_hash',
@@ -375,8 +372,6 @@ export function normalizeKeeperApprovalQueueItem(raw: unknown): KeeperApprovalQu
   if (!validPair) return null
   return {
     origin,
-    ...('decision_route' in raw ? { decision_route: decodeGateDecisionRoute(raw.decision_route) } : {}),
-    ...(typeof raw.waits_for_person === 'boolean' ? { waits_for_person: raw.waits_for_person } : {}),
     id,
     keeper_name: keeperName,
     tool_name: toolName,

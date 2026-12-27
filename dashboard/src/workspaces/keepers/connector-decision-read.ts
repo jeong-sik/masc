@@ -237,7 +237,7 @@ async function send({ decision, keeper, requestId }: TimelineDecision, submissio
     return unconfirmed
   }
   if (decision.kind === 'gate' && submission.kind === 'gate') {
-    const path = gateDecisionPath(decision.item.decision_route ?? null, authSession.peek())
+    const path = gateDecisionPath(decision.item.decisionRoute, authSession.peek())
     if (path === null) return { ok: false, message: GATE_DECISION_LOCKED }
     const res = await resolveGateApproval(requestId, submission.decision === 'approve'
       ? { decision: 'approve', rememberRule: false } : { decision: 'reject', reason: submission.reason }, path)
@@ -303,7 +303,7 @@ export function useTimelineDecisions(readers: ReadonlySet<string>, personal: boo
   const canWrite = (row: TimelineDecision) => row.outcome === 'waiting' && readers.has(row.keeper) && !settled.has(row.id)
     && (row.decision.kind !== 'input' || row.decision.item.expires > performance.now())
     && (row.decision.kind === 'gate'
-      ? row.decision.inputSource !== null && gateDecisionPath(row.decision.item.decision_route ?? null, authSession.peek()) !== null
+      ? row.decision.inputSource !== null && gateDecisionPath(row.decision.item.decisionRoute, authSession.peek()) !== null
       : canWriteWorkspaceContent(authSession.peek()))
   const submit = async (row: TimelineDecision, submission: Submission) => {
     const read = sources[row.source]

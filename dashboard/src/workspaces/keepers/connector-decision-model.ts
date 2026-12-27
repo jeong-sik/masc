@@ -1,4 +1,4 @@
-import type { GateTimeline } from '../../api/dashboard-gate'
+import type { GateTimeline, GateTimelinePending } from '../../api/dashboard-gate'
 import type { KeeperToolApprovalRow } from '../../api/keeper-tool-approvals'
 import type { KeeperApprovalQueueItem, KeeperResolvedApprovalItem } from '../../types/gate'
 import { isSecretJsonValue } from '../../components/primitives/structured-payload'
@@ -16,7 +16,7 @@ export type Decision =
   | { readonly kind: 'ask'; readonly item: TimelineAsk }
   | { readonly kind: 'approval'; readonly item: KeeperToolApprovalRow }
   | { readonly kind: 'settled'; readonly askedAt: number; readonly result: Settlement }
-  | { readonly kind: 'gate'; readonly item: KeeperApprovalQueueItem; readonly inputSource: string | null
+  | { readonly kind: 'gate'; readonly item: GateTimelinePending; readonly inputSource: string | null
     readonly identity?: IdentityOperation }
   | { readonly kind: 'resolved'; readonly item: KeeperResolvedApprovalItem; readonly identity?: IdentityOperation }
 
@@ -149,10 +149,10 @@ export function decisionPage(rows: readonly (TimelineDecision | null)[]): Decisi
   return { rows: accepted, issue: accepted.length < rows.length ? '중복되거나 형식이 다른 요청 제외' : undefined }
 }
 
-function gateOutcome(item: KeeperApprovalQueueItem): TimelineDecision['outcome'] {
+function gateOutcome(item: GateTimelinePending): TimelineDecision['outcome'] {
   switch (item.phase) {
     case 'judging': return 'judging'
-    case 'queued': return item.waits_for_person === true ? 'waiting' : 'queued'
+    case 'queued': return item.waitsForPerson ? 'waiting' : 'queued'
     case 'blocked':
     case 'human_required': return 'waiting'
   }

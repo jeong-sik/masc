@@ -1,7 +1,7 @@
 // MASC Dashboard — Gate / HITL transport and normalization boundary.
 
 import { ApiRequestError, post } from './core'
-import { gateResolvePath, type GateDecisionPath } from '../lib/gate-decision-route'
+import { decodeGateDecisionRoute, gateResolvePath, type GateDecisionPath, type GateDecisionRoute } from '../lib/gate-decision-route'
 import { asInt, asString } from '../lib/json-coerce'
 import { isCount, isNonBlank, isRecord } from '../lib/type-guards'
 import {
@@ -109,10 +109,24 @@ function normalizeKeeperResolvedApprovalItem(raw: unknown): KeeperResolvedApprov
   }
 }
 
+/** Viewer and scheduler facts belong to the timeline, never to shared queue events. */
+export interface GateTimelinePending extends KeeperApprovalQueueItem {
+  readonly decisionRoute: GateDecisionRoute
+  readonly waitsForPerson: boolean
+}
+
+function timelinePending(raw: unknown): GateTimelinePending | null {
+  if (!isRecord(raw)) return null
+  const { decision_route, waits_for_person, ...entry } = raw
+  if (typeof waits_for_person !== 'boolean' || !('decision_route' in raw)) return null
+  const item = normalizeKeeperApprovalQueueItem(entry)
+  return item && { ...item, decisionRoute: decodeGateDecisionRoute(decision_route), waitsForPerson: waits_for_person }
+}
+
 /** What the connector timeline shows of the Gate. */
 export interface GateTimeline {
   /** The requests that wait. Null when unavailable or malformed. */
-  readonly queue: readonly KeeperApprovalQueueItem[] | null
+  readonly queue: readonly GateTimelinePending[] | null
   /** The decisions of the last `windowMinutes`. `partial`: a cap on rows came
    *  first, so older ones in that time are missing. Null when unavailable or malformed. */
   readonly resolved: {
@@ -133,7 +147,7 @@ export function decodeGateTimeline(raw: Record<string, unknown>): GateTimeline {
     return accepted
   }
   const { approval_queue: waiting, recent_resolved: decided, recent_resolved_page: page } = raw
-  const queue = Array.isArray(waiting) ? accept(waiting, normalizeKeeperApprovalQueueItem) : null
+  const queue = Array.isArray(waiting) ? accept(waiting, timelinePending) : null
   if (!Array.isArray(decided) || !isRecord(page) || !isCount(page.window_minutes)
     || typeof page.truncated !== 'boolean' || typeof page.scan_exhausted !== 'boolean') {
     return { queue, resolved: null, rowsLeftOut }

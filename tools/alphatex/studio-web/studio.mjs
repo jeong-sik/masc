@@ -1,17 +1,24 @@
 import { bindArrangementPort } from './arrangement-port.mjs'
 import { arrangementPanel } from './arrangement-panel.mjs'
 import { barsSelection, selectionBar, selectionSpan, proposalAudition } from './proposal-audition.mjs'
-import { noteMidi, plainly } from './note-midi.mjs'
+import { chordMidi, noteMidi, plainly } from './note-midi.mjs'
 import { keeperAccessPanel } from './keeper-access.mjs'
 import { applySourceEdits, fileSounds, lacksChannel, neutralSound, newPartSound, partLane, partSoundAt, performanceMidi, trackSoundAt, trackSounds, validatePartRoutes } from '../studio-performance.mjs'
 import { instrumentName, instrumentOptions } from './instruments.mjs'
 import { pianoRoll, pitchName, write, arrangementView, observeStudioGestures, trackColor, studioPalette, rhythmTicks } from './piano-roll.mjs'
-import { editOverlaps, phraseOf, placed, portAt, quantized, shifted, stepOccupancy, tieTarget } from './note-edits.mjs'
+import { editOverlaps, phraseOf, placed, portAt, quantized, shifted, stepOccupancy, stepPortProblem, tieTarget } from './note-edits.mjs'
 import { changedTracks, isSameState, stepsAfterSave, stepsOnTop, stepTo, takenIn } from './song-merge.mjs'
 import { fields, sourceEditsFor, scoreBody, checkedDraft, fingering, retuned, keptNotation, notesIn, transformed } from './score-draft.mjs'
 import { emptySheet, instrumentFor, playable, staffFor, stringsFor, withSection, withStaff } from '../studio-sheet.mjs'
 import { editBars, scoreSong, writtenEnd } from './score-bars.mjs'
 import { scoreWorkspace } from './score-workspace.mjs'
+import { parseAlphaTex, scoreExtensions, scoreSource } from './score-formats.mjs'
+import { practiceControls } from './practice.mjs'
+import { backingTrack } from './backing-track.mjs'
+import { instrumentInput } from './instrument-input.mjs'
+import { mountScorePrint } from './score-print.mjs'
+import { showGpEditor } from './gp-editor.mjs'
+import { drawWrittenScore } from './gp-preview.mjs'
 import { compositionAudition, transitionMidi, passageMidi } from './composition-audition.mjs'
 
 const decode = (data) => Uint8Array.from(atob(data), (c) => c.charCodeAt(0))
@@ -75,7 +82,7 @@ export function mountStudio(host, bridge) {
           <span data-el="libraryStatus" role="status" hidden></span><button data-el="refreshLibrary">목록 새로고침</button>
           <form data-el="newForm"><input data-el="title" aria-label="새 프로젝트 제목" placeholder="새 프로젝트 제목"><button data-el="create" type="submit">새 MIDI 곡</button>
             <button data-el="createGuitar" type="submit">새 기타 악보</button></form></div></details>
-      <button data-el="import">파일 열기</button><input data-el="file" type="file" accept=".wav,.wave,.mid,.midi,.rmi,.rmid,.gp,.gpx,.gp3,.gp4,.gp5,.cpr,.dawproject" hidden>
+      <button data-el="import">파일 열기</button><input data-el="file" type="file" accept=".wav,.wave,.mid,.midi,.rmi,.rmid,${scoreExtensions.join(',')},.cpr,.dawproject" hidden>
       <details class="ms-popover ms-import-details" data-el="warnings" hidden><summary>가져오기 정보</summary><div><ul data-el="warningList"></ul></div></details>
       <button data-el="cprShow" hidden>Cubase 편곡 보기</button>
       <button class="ms-primary" data-el="save">저장</button>
@@ -112,7 +119,7 @@ export function mountStudio(host, bridge) {
       <div class="ms-transport">
         <div class="ms-controls"><button data-el="stop" title="정지">정지</button><button data-el="play" title="재생 / 일시정지 · Space">재생</button></div>
         <output class="ms-position" data-el="time" aria-label="재생 위치 (마디.박)"></output>
-        <span class="ms-tempo" data-el="meter"></span><input data-el="seek" type="range" aria-label="재생 위치" min="0">
+        <span class="ms-tempo" data-el="meter" title="악보의 빠르기와 박자"></span><input data-el="seek" type="range" aria-label="재생 위치" min="0">
         <div class="ms-practice"><label>빠르기<select data-el="speed" aria-label="재생 빠르기"><option value="1">100%</option><option value=".9">90%</option><option value=".8">80%</option><option value=".7">70%</option><option value=".6">60%</option><option value=".5">50%</option></select></label>
           <button data-el="metronome" aria-pressed="false">메트로놈</button><button data-el="countIn" aria-pressed="false" title="재생하기 전에 한 마디를 셉니다">한 마디 세기</button></div>
         <div class="ms-loop"><button data-el="loop" aria-pressed="false">구간 반복</button>
@@ -134,7 +141,10 @@ export function mountStudio(host, bridge) {
             <label>좌우 <input data-el="pan" type="range" min="0" max="127"><output data-el="panText"></output></label></div>
           <div class="ms-view-tabs"><button data-el="rollView" title="MIDI 피아노롤">피아노 롤</button><button data-el="scoreView">악보 · TAB</button>
             <button data-el="sourceView" hidden>원본 악보</button></div>
-          <select data-el="profile" aria-label="악보 형식"><option value="score-tab">악보 + TAB</option><option value="tab">TAB</option><option value="score">오선보</option></select>
+          <button data-el="gpEditor" aria-haspopup="dialog" hidden>GP 기보 편집</button>
+          <select data-el="profile" aria-label="악보 형식"><option value="score-tab">악보 + TAB</option><option value="tab">TAB</option><option value="score">오선보</option>
+            <option value="numbered">숫자보</option><option value="slash">리듬 슬래시</option></select>
+          <div data-el="printHost"></div>
           <select data-el="paperZoom" aria-label="악보 확대" hidden>
             <option value=".75">75%</option><option value="1" selected>100%</option>
             <option value="1.25">125%</option><option value="1.5">150%</option><option value="2">200%</option>
@@ -170,6 +180,7 @@ export function mountStudio(host, bridge) {
         </div>
       </section>
       <div class="ms-collaboration">
+        <details data-el="inputTools" hidden></details>
         <div data-el="composition"></div>
         <details class="ms-score-coach" data-el="coach" hidden></details>
         <details class="ms-arrange-panel" data-el="arrangePanel" hidden></details>
@@ -191,7 +202,7 @@ export function mountStudio(host, bridge) {
     future = [],
     score,
     view = 'roll'
-  let inspecting = false, waveEditor, cubaseView
+  let inspecting = false, waveEditor, cubaseView, gpEditor
   const span = () => Number(ui.zoom.value)
   let first = 0,
     high = 78,
@@ -341,7 +352,7 @@ export function mountStudio(host, bridge) {
     }
   }
   function beforeUnload(e) {
-    if (song && dirty()) {
+    if (song && (dirty() || gpEditor?.dirty())) {
       e.preventDefault()
       e.returnValue = ''
     }
@@ -375,6 +386,7 @@ export function mountStudio(host, bridge) {
     }
     arrangement.position(tick)
     notation.position(tick, follow)
+    backing.position()
     ui.seek.value = String(tick)
     // The page does not turn under a drag, which would carry its notes along.
     if (follow && !roll.dragging() && (tick < first || tick >= first + song.ppq * span())) {
@@ -392,9 +404,18 @@ export function mountStudio(host, bridge) {
     const midi = noteMidi(timing, note, soundAt(t, n, at))
     notePlayer.play(() => midi, plainly, 0)
   }
+  function previewChord(chord) {
+    stopTake()
+    const t = track()
+    if (!t || !audibleTrackIds().includes(t.id)) return notePlayer.stop()
+    const at = chord.tick ?? insertionPoint().tick
+    const midi = chordMidi(timing, { ...chord, tick: at, channel: t.channel }, soundAt(t, t, at))
+    notePlayer.play(() => midi, plainly, 0)
+  }
   const loadingMessage = '바꾼 악기를 받고 있습니다. 그동안 앞의 소리로 이어집니다.'
   const player = bridge.createPlayer({
     began: () => enter('playing'),
+    practice: status => practice.report(status),
     place: (at) => updateTime(at, true),
     ended: () => stop(),
     loading(count) {
@@ -426,8 +447,14 @@ export function mountStudio(host, bridge) {
   function stop(reset = true) {
     stopTake()
     player.stop()
+    practice.stopped()
+    backing.position()
     made = null
-    if (song && reset) updateTime(0, true)
+    if (song && reset) {
+      updateTime(0, true)
+      // Leaving playback already refreshes the entry controls in enter().
+      if (mode !== 'playing' && !disposed) drawNotation()
+    }
     enter('idle')
   }
   function bounds() {
@@ -440,12 +467,30 @@ export function mountStudio(host, bridge) {
   const isOn = (button) => button.getAttribute('aria-pressed') === 'true'
   // How the song is played.
   const wish = () => ({
-    repeat: loop, speed: Math.round(100 * ui.speed.value), metronome: isOn(ui.metronome), countIn: isOn(ui.countIn),
+    repeat: loop, ...practice.settings(loop), metronome: isOn(ui.metronome), countIn: isOn(ui.countIn),
   })
   // The music goes on as it is wanted now.
   const adjust = () => player.change(songMidi, wish())
+  const practice = practiceControls(ui, {
+    adjust, fail,
+    start() {
+      if (!song || busy || song.kind === 'audio' || inspecting) throw new Error('연습할 악보를 여세요.')
+      const { startTick, endTick } = loop ?? range ?? played()
+      if (endTick <= startTick) throw new Error('연습할 마디를 선택하세요.')
+      stop(false)
+      ui.loopA.value = startTick / song.ppq
+      ui.loopB.value = endTick / song.ppq
+      setLoop({ startTick, endTick })
+      seek(startTick)
+      play()
+    },
+  })
+  const backing = backingTrack(ui, {
+    player, adjust, fail, state: () => ({ song, timing, tick, maxTick }),
+  })
   function resetLoop() {
     loop = null
+    practice.reset()
     ui.loop.setAttribute('aria-pressed', 'false')
     ui.loopA.value = 0
     ui.loopB.value = song.meters[0].numerator * 4 / song.meters[0].denominator
@@ -453,6 +498,7 @@ export function mountStudio(host, bridge) {
   function setLoop(range) {
     const previous = loop?.endTick
     loop = range
+    practice.loop(range)
     if ((range && range.endTick > maxTick) || (!range && previous === maxTick)) {
       made = null
       render()
@@ -728,12 +774,18 @@ export function mountStudio(host, bridge) {
     clone: duplicateTrack,
     convert: editableCopy,
   })
+  const printing = mountScorePrint(ui.printHost, () => ({
+    song: timing, tracks: all(), track: track(), range, horizon: writtenEnd(timing, draft), profile: ui.profile.value,
+  }), bridge.scoreFontUrl)
+  const inputs = instrumentInput(ui.inputTools, { preview: previewNote, previewChord, insertChord })
   function drawNotation() {
     if (!song || song.kind === 'audio' || inspecting || !track()) return
-    notation.draw({ song: timing, draft, track: track(), tracks: all(), view, range, rangeAnchor, loop, dirty: dirty(), horizon: horizon(),
+    const state = { song: timing, draft, track: track(), tracks: all(), view, range, rangeAnchor, loop, dirty: dirty(), horizon: horizon(),
       writable: writable(), busy, picked: new Set(picked), entry, step: step(), tick, playing: mode === 'playing',
       profile: ui.profile.value, scale: Number(ui.paperZoom.value),
-      isPart: draft.parts.includes(track()), lastPart: song.kind === 'phrase' && draft.parts.length === 1 })
+      isPart: draft.parts.includes(track()), lastPart: song.kind === 'phrase' && draft.parts.length === 1 }
+    notation.draw(state)
+    inputs.update(state)
   }
   function duplicateTrack() {
     const t = track(), notes = [], strings = stringsFor(draft.sheet, t), copied = new Map()
@@ -902,6 +954,20 @@ export function mountStudio(host, bridge) {
   const newNote = (t, n) => (draft.parts.includes(t)
     ? { ...n, id: crypto.randomUUID() }
     : { ...n, id: 'new:' + crypto.randomUUID(), channel: t.channel, port: portAt(t, n.tick) })
+  function insertChord({ tick, duration, notes }) {
+    if (busy || !track() || !writable() || mode !== 'idle' || !notes.length) return false
+    const t = track(), problem = stepPortProblem(t, tick, duration)
+    if (problem) throw new Error(problem)
+    if (duration <= 0 || !Number.isSafeInteger(tick + duration)) throw new Error('입력할 음가를 확인하세요.')
+    const added = notes.map(({ pitch, velocity }) => newNote(t, { pitch, velocity, tick, duration }))
+    if (editOverlaps(draft, t, added.map(n => [undefined, n])))
+      throw new Error('같은 음이 겹쳐 화음을 넣지 않았습니다. 시작 박을 옮기세요.')
+    const positions = notes.flatMap(({ string }, i) => string ? [{ string, id: added[i].id }] : [])
+    setNotes([...t.notes, ...added], { positions })
+    const last = notes.at(-1)
+    placeEntry(tick + duration, last.pitch, last.velocity, last.string)
+    return true
+  }
   function addNote(n, advance = false, string) {
     if (busy || sourceOnly()) return
     const t = track()
@@ -1095,7 +1161,7 @@ export function mountStudio(host, bridge) {
     const i = song.tracks.findIndex((t) => t.id === selectedTrack)
     const index = song.tracks[i]?.index
     if (score.tracks[index]) {
-      barBoxes = bridge.drawScore(ui.score, score, index, ui.profile.value)
+      barBoxes = drawWrittenScore(ui.score, bridge.drawScore, score, index, ui.profile.value)
       scoreCursor = document.createElement('span')
       scoreCursor.className = 'ms-bar-highlight'
       ui.score.append(scoreCursor)
@@ -1210,17 +1276,20 @@ export function mountStudio(host, bridge) {
     // proposals without switching the editor to a different project.
     if (inspecting) {
       ui.arrangePanel.open = false
+      inputs.update(null)
       return
     }
     if (!song || audio) {
       updateProposalPanel()
       notation.draw(null)
+      inputs.update(null)
     }
     if (!song) return
     write(ui.name, song.title)
     write(ui.saved, dirty() ? '편집 중' : '저장됨')
     ui.original.hidden = !audio && !song.source
     ui.exportGp.hidden = song.id.startsWith('native-') || !['phrase', 'midi', 'dawproject'].includes(song.kind)
+    ui.gpEditor.hidden = !bridge.notationEngine || (ui.exportGp.hidden && !score)
     ui.cprShow.hidden = song.kind !== 'cubase' || !song.source
     write(ui.export, audio ? 'WAV 내보내기' : 'MIDI 내보내기')
     if (audio) {
@@ -1243,6 +1312,13 @@ export function mountStudio(host, bridge) {
     ui.redo.disabled = busy || !future.length
     ui.scoreView.disabled = !track()
     ui.sourceView.hidden = !score || !song.tracks.some((t) => t.id === selectedTrack)
+    ui.printHost.hidden = !track()
+    ui.printHost.inert = busy
+    for (const option of ui.profile.options) {
+      if (option.value !== 'slash' && option.value !== 'numbered') continue
+      option.disabled = view === 'source'
+      if (option.disabled && option.selected) ui.profile.value = 'score-tab'
+    }
     ui.score.hidden = view !== 'source'
     ui.profile.hidden = view === 'roll' || view === 'score' && track()?.channel === 9
     ui.paperZoom.hidden = view !== 'score'
@@ -1260,6 +1336,7 @@ export function mountStudio(host, bridge) {
     } else {
       range = rangeAnchor = rangeFocus = undefined
       notation.draw(null)
+      inputs.update(null)
     }
     updateProposalPanel()
     ui.seek.max = maxTick
@@ -1288,6 +1365,7 @@ export function mountStudio(host, bridge) {
   function install(s) {
     notePlayer.stop()
     stop(false)
+    backing.project(s.id)
     waveEditor?.deactivate()
     if (song?.id !== s.id || song.revision !== s.revision) range = rangeAnchor = rangeFocus = undefined
     song = s
@@ -1327,7 +1405,8 @@ export function mountStudio(host, bridge) {
     ui.score.replaceChildren()
     if (song.kind === 'gp' && song.source) {
       try {
-        score = bridge.score(decode(song.source.data))
+        const input = scoreSource(song.source.name, decode(song.source.data))
+        score = typeof input === 'string' ? parseAlphaTex(bridge.notationEngine, input) : bridge.score(input)
       } catch (e) {
         fail(e)
       }
@@ -1469,7 +1548,7 @@ export function mountStudio(host, bridge) {
     render()
     const id = ++owner
     const commands = [ui.create, ui.createGuitar, ui.startGuitar, ui.import, ui.startImport, ui.cprImport, ui.library,
-      ui.reload, ui.export, ui.exportGp, ui.addTrack]
+      ui.reload, ui.export, ui.exportGp, ui.gpEditor, ui.addTrack]
     for (const el of commands) el.disabled = true
     try {
       message('')
@@ -1862,6 +1941,31 @@ export function mountStudio(host, bridge) {
       message('GP 악보를 만들었습니다. 자동화와 악기 효과는 원본 파일에 남습니다.')
     }
   }))
+  listen(ui.gpEditor, () => operation(async () => {
+    if (gpEditor) return
+    stop(false)
+    notePlayer.stop()
+    ui.inputTools.open = false
+    const source = song.kind === 'gp'
+    const choice = lead() ?? entry
+    const at = choice?.tick ?? range?.startTick ?? tick
+    const trackIndex = source ? track()?.index : all().indexOf(track())
+    const timingBar = meterAt(timing, at)
+    const written = source ? song.bars?.findLast(b => b.tick <= at) : null
+    const bar = written?.index ?? timingBar.bar - 1
+    const quarters = (at - (written?.tick ?? timingBar.barStart)) / song.ppq
+    const [zip, file] = await Promise.all([
+      bridge.loadScoreArchive(),
+      source ? song.source : bridge.command({ op: 'export', format: 'gp', ...body() }),
+    ])
+    if (!active()) return
+    gpEditor = showGpEditor(host.firstElementChild, {
+      bridge, zip, bytes: scoreSource(file.name, decode(file.data)), title: song.title, profile: ui.profile.value,
+      position: { track: trackIndex, bar, quarters, pitch: choice?.pitch }, sourceOnly: source,
+      saved() { void library() },
+      closed() { gpEditor = null; if (active()) ui.gpEditor.focus() },
+    })
+  }))
   listen(ui.original, () => {
     if (song.kind !== 'audio') return download(song.source, 'application/octet-stream')
     return operation(async () => {
@@ -1873,7 +1977,6 @@ export function mountStudio(host, bridge) {
   listen(ui.stop, () => stop())
   ui.seek.oninput = () => seek(Number(ui.seek.value))
   listen(ui.loop, () => setLoop(loop ? null : bounds()))
-  ui.speed.onchange = adjust
   for (const name of ['metronome', 'countIn']) {
     listen(ui[name], () => {
       ui[name].setAttribute('aria-pressed', String(!isOn(ui[name])))
@@ -2030,6 +2133,7 @@ export function mountStudio(host, bridge) {
     waveEditor?.repaint()
     cubaseView?.repaint()
     drawScore()
+    gpEditor?.repaint()
   }
   // A second tab can replace the colours of the same palette. A contrast
   // change can hide just the picture. Neither needs to change the preset.
@@ -2063,6 +2167,9 @@ export function mountStudio(host, bridge) {
     libraryRequest?.abort()
     selectAccess?.(undefined)
     proposals?.close()
+    inputs.destroy()
+    gpEditor?.destroy()
+    printing.destroy()
     notation.destroy()
     owner++
     resize.disconnect()
@@ -2072,6 +2179,7 @@ export function mountStudio(host, bridge) {
     stopObservingGestures()
     window.removeEventListener('beforeunload', beforeUnload)
     stop(false)
+    backing.destroy()
     for (const one of [player, notePlayer, takePlayer, samples]) one?.close()
     waveEditor?.close()
     cubaseView?.close()

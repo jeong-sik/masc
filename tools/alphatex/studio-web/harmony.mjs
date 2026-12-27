@@ -43,10 +43,11 @@ const chords = new Map([
   ['7b9', '1 3 5 b7 b2'], ['7#9', '1 3 5 b7 #2'], ['maj7#11', '1 3 5 7 #4'],
   ['7#11', '1 3 5 b7 #4'], ['7b5', '1 3 b5 b7'], ['7#5', '1 3 #5 b7'], ['5', '1 5'],
 ].map(([name, formula]) => [name, shape(formula)]))
+export const chordSuffixes = [...chords.keys()]
 const chordSymbols = new Map(tonics.flatMap(tonic =>
   [...chords].map(([name, intervals]) => [tonic + name, { tonic, intervals }])))
 
-function readChord(symbol) {
+export function readChord(symbol) {
   if (typeof symbol !== 'string') throw new Error('코드 이름을 입력하거나 비워 두세요.')
   const [name, bass, extra] = symbol.split('/')
   const found = chordSymbols.get(name)
@@ -77,7 +78,7 @@ function spell(tonic, intervals) {
     return { pc: pitch, name: alphabet[letter] + accidental(delta), delta }
   })
 }
-function scaleOf({ tonic, scale }) { return { tonic, scale, notes: spell(tonic, scales.get(scale)) } }
+export function scaleOf({ tonic, scale }) { return { tonic, scale, notes: spell(tonic, scales.get(scale)) } }
 
 // Only an explicit section changes staff spelling. A chord can use a
 // different letter from the surrounding scale for the same piano key.
@@ -88,7 +89,7 @@ export function accidentalsFor(section) {
 
 // Try the bass first, then other inversions. Only exact pitch-class sets
 // identify a chord. Never report a collection as simultaneous attacks.
-function chordIn(classes) {
+export function chordIn(classes) {
   for (const root of classes) for (const [suffix, intervals] of chords) {
     if (intervals.length === classes.size && intervals.every(tone => classes.has(pc(root + tone.pitch))))
       return readChord(names[root] + suffix)

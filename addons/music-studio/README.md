@@ -4,6 +4,8 @@ Music Studio is a native Lane Add-on for the workspace's music library. Its work
 
 See [악보에서 연주하고 구간별로 작곡하기](../../docs/guides/MUSIC-STUDIO-SCORE.md) for the Dashboard score editor, TAB, bar and track changes, scales, the fretboard, comparison and questions for an invited Keeper.
 
+See [GP 기보 편집, 악기 입력과 인쇄](../../docs/guides/MUSIC-STUDIO-GP.md) for written measures, voices, techniques, MusicXML and AlphaTex import, GP copies, practice with local backing, MIDI step input, the tuner and print settings. Install matching versions of the Dashboard and the Music add-on to use the GP editor.
+
 ## Install in a workspace
 
 masc brings the worker (`masc-addon-worker music-studio`), the page of the Dashboard and the programs that read and write songs. The programs need Node.js 22 or newer on the MASC host's `PATH`. Declare the Lane in `.masc/config/lane-addons/music-studio.toml`, or paste the same text into **Lanes → Add-ons**. `--project-root` takes the whole path of the workspace's songs:

@@ -3,7 +3,7 @@ import { PlayerCore } from './core'
 import { readSmf } from './smf'
 import { instrumentsOf, songOf, TempoMap, type Song, type Wish } from './song'
 import { Ear } from './test-support/ear'
-import { midiFile, note, said, smallFont, type Said } from './test-support/files'
+import { meter, midiFile, note, said, smallFont, type Said } from './test-support/files'
 import { random } from './test-support/random'
 
 const RATE = 48_000
@@ -104,6 +104,18 @@ describe('a song in the audio thread', () => {
     expect(room.struck()).toEqual([[62, start + 1000]])
   })
 
+  it.each([1, TICKS / 4, TICKS / 2])('counts a shortened final beat before starting %i ticks into a beat', offset => {
+    const room = new Room()
+    const from = TICKS + offset, beat = TICKS * FRAMES_IN_TICK
+    room.play(songIn(2 * TICKS, note(from, 10, 60), { countIn: true }, from), from)
+    const start = begun(room)
+    room.reach(from * FRAMES_IN_TICK + QUANTUM)
+    expect(room.struck()).toEqual([
+      [33, start], [33, start + beat], [33, start + 2 * beat], [33, start + 3 * beat],
+      [60, start + 3 * beat + offset * FRAMES_IN_TICK],
+    ])
+  })
+
   it('counts a bar in, and stands still meanwhile', () => {
     const room = new Room()
     room.play(songIn(2 * TICKS, note(TICKS, 10, 60), { countIn: true }, TICKS), TICKS)
@@ -113,6 +125,70 @@ describe('a song in the audio thread', () => {
     while (room.core.where()?.frame === null) room.turn()
     room.turn()
     expect(room.struck()).toEqual([...[0, 1, 2, 3].map(count => [33, start + count * beat]), [60, start + 4 * beat]])
+  })
+
+  it('changes speed after complete passes, including a final step shorter than the others', () => {
+    const room = new Room()
+    room.play(songIn(100, note(20, 1, 60), {
+      repeat: { startTick: 20, endTick: 56 }, speed: 50,
+      practice: { target: 90, step: 25, repetitions: 2 },
+    }), 20)
+    const start = begun(room)
+    while (room.ear.frame < start + 16_100) room.turn()
+    // The same 1800-frame section at 50, 75 and 90 percent. None of
+    // the changes need to wait for the next audio buffer or page repaint.
+    expect(room.ear.struck.map(hit => hit.at - start)).toEqual([0, 3600, 7200, 9600, 12_000, 14_000, 16_000])
+    expect(room.core.where()?.practice?.speed).toBe(90)
+  })
+
+  it('handles more than one pace change in a single audio buffer', () => {
+    const room = new Room()
+    room.play(songIn(4, note(0, 1, 60), {
+      repeat: { startTick: 0, endTick: 1 }, speed: 95,
+      practice: { target: 100, step: 3, repetitions: 1 },
+    }))
+    const start = begun(room)
+    expect(room.ear.struck.map(hit => hit.at - start)).toEqual([0, 53, 104])
+    expect(room.core.where()?.practice?.speed).toBe(100)
+  })
+
+  it('keeps the remainder of a frame when slowing down across a repeat boundary', () => {
+    const room = new Room()
+    room.play(songIn(100, note(0, 1, 60), {
+      repeat: { startTick: 0, endTick: 11 }, speed: 80,
+      practice: { target: 40, step: 25, repetitions: 1 },
+    }))
+    const start = begun(room)
+    while (room.ear.frame < start + 4500) room.turn()
+    // At 80% the first 688 frames carry 40 hundredths into the next pass.
+    expect(room.ear.struck.map(hit => hit.at - start)).toEqual([0, 688, 1688, 3062, 4437])
+  })
+
+  it('ignores a partial first pass and keeps the pace when a track changes', () => {
+    const room = new Room()
+    const how = { repeat: { startTick: 20, endTick: 40 }, speed: 50,
+      practice: { target: 100, step: 50, repetitions: 1 } }
+    room.play(songIn(100, note(20, 1, 60), how), 24)
+    const start = begun(room)
+    while (room.ear.frame < start + 3800) room.turn()
+    room.core.tell({ kind: 'change', song: songIn(100, note(20, 1, 62), how) })
+    while (room.ear.frame < start + 6000) room.turn()
+    expect(room.ear.struck.map(({ key, at }) => [key, at - start])).toEqual([
+      [60, 1600], [60, 3600], [62, 4600], [62, 5600],
+    ])
+  })
+
+  it('counts in once and keeps clicks on the first beat of each pass as the pace changes', () => {
+    const room = new Room()
+    room.play(songIn(2 * TICKS, [meter(0, 1, 2), ...note(0, 10, 60)], {
+      repeat: { startTick: 0, endTick: TICKS }, countIn: true, metronome: true, speed: 50,
+      practice: { target: 100, step: 50, repetitions: 1 },
+    }))
+    const start = begun(room)
+    while (room.ear.frame < start + 120_100) room.turn()
+    const onsets = (key: number) => room.ear.struck.filter(hit => hit.key === key).map(hit => hit.at - start)
+    expect(onsets(33)).toEqual([0, 48_000, 96_000, 120_000])
+    expect(onsets(60)).toEqual([48_000, 96_000, 120_000])
   })
 
   it('goes back to the start of the repeated part, and makes it what it was there', () => {

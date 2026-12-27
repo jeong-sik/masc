@@ -2,9 +2,11 @@
 // player reads the song, brings the instruments, and tells the audio thread.
 import program from 'virtual:masc-sound'
 import workletUrl from './worklet.ts?worker&url'
+import { backingPath, checkBacking, type Backing } from './backing'
+import type { Progress, Where } from './core'
 import { PLAYER, type Setup, type ToAudio, type ToPage } from './protocol'
 import { readSmf } from './smf'
-import { instrumentsOf, songOf, TempoMap, type Instrument, type Song, type Wish } from './song'
+import { instrumentsOf, playbackTiming, songOf, type FrameBasis, type Instrument, type Song, type TempoMap, type Wish } from './song'
 
 /** A SoundFont, and the name that the player keeps it under. */
 export interface FontFile {
@@ -17,6 +19,8 @@ export interface Listener {
   began(): void
   /** The tick that is heard. */
   place(tick: number): void
+  /** The practice pass that reached the speakers. */
+  practice?(progress: Progress): void
   /** The song came to its end. */
   ended(): void
   /** So many instruments are still on their way. What plays goes on until they are here. */
@@ -99,10 +103,8 @@ interface Line {
   readonly fonts: Set<string>
 }
 
-interface Report {
+interface Report extends Where {
   readonly at: number
-  readonly song: number
-  readonly frame: number | null
 }
 
 /** Where a song begins, and whether a bar may be counted before it. */
@@ -119,6 +121,11 @@ export class MusicPlayer {
   /** The song that was last told to begin. What is still said of an earlier one is old. */
   private begun = 0
   private readonly maps = new Map<number, TempoMap>()
+  private basis: FrameBasis | null = null
+  private backing: Backing | null = null
+  private backingId = 0
+  private backingNode: AudioWorkletNode | null = null
+  private backingGain = 1 / LEVEL
   /** Where the next song begins, unless it goes on in the place of one that plays. */
   private start: Start | null = null
   private sounding = false
@@ -127,6 +134,7 @@ export class MusicPlayer {
   /** Places that are not heard yet, and the last one that is. */
   private reports: Report[] = []
   private heard: Report | null = null
+  private progress: Progress | undefined
   private coming = 0
   private tick = 0
   private picture = 0
@@ -135,6 +143,42 @@ export class MusicPlayer {
     private readonly listener: Listener,
     private readonly fontWith: (instrument: Instrument) => Promise<FontFile>,
   ) {}
+
+  /** Only the local audio thread gets the recording. The next play or change
+   * builds the time mapping from the same MIDI and tempo map as the notes. */
+  setBacking(input: Omit<Backing, 'id'> | null): void {
+    const old = this.backing
+    const id = old && old.clip === input?.clip ? old.id : ++this.backingId
+    const next = input && { ...input, id }
+    if (next) checkBacking(next)
+    if (this.backingNode && next?.id !== old?.id) this.sendBacking(this.backingNode, next)
+    this.backing = next
+  }
+
+  setBackingVolume(volume: number): void {
+    if (!Number.isFinite(volume) || volume < 0 || volume > 1) throw new Error('반주 음량을 확인하세요.')
+    // The shared output gain compensates for the synthesizer's headroom.
+    // A recording is already at its own level.
+    this.backingGain = volume / LEVEL
+    if (this.backingNode && this.backing) this.post(this.backingNode, { kind: 'backingGain', gain: this.backingGain })
+  }
+
+  get backingTime(): number | null {
+    if (this.start !== null) return null
+    const place = this.heard?.backing
+    return place && place.id === this.backing?.id ? place.seconds : null
+  }
+
+  private sendBacking(node: AudioWorkletNode, track: Backing | null): void {
+    if (!track) {
+      this.post(node, { kind: 'backing', audio: null })
+      return
+    }
+    // A transfer must not detach the original used by the waveform.
+    const channels = track.clip.channels.map(channel => channel.slice())
+    const audio = { id: track.id, clip: { sampleRate: track.clip.sampleRate, channels }, gain: this.backingGain }
+    this.post(node, { kind: 'backing', audio }, channels.map(channel => channel.buffer))
+  }
 
   /** Plays the song from a tick on. */
   play(make: Make, wish: Wish, tick: number): void {
@@ -164,7 +208,13 @@ export class MusicPlayer {
 
   /** Nothing is heard from this player any more. */
   close(): void {
+    this.backing = null
+    this.disconnect()
+  }
+
+  private disconnect(): void {
     this.stop()
+    this.backingNode = null
     const { line } = this
     this.line = null
     rest(this)
@@ -194,15 +244,30 @@ export class MusicPlayer {
       const [midi, line] = await Promise.all([making, this.line, woken])
       if (midi === null || !latest()) return
       const smf = readSmf(midi)
-      const map = new TempoMap(smf.clock, smf.tempos, context.sampleRate)
-      const countIn = wish.countIn && (this.start?.counts ?? true)
-      const song = songOf(id, smf, map, { ...wish, countIn }, this.start?.tick ?? this.tick)
-      await Promise.all(instrumentsOf(song).map(instrument => this.bring(line, instrument)))
+      const timing = playbackTiming(smf, context.sampleRate, wish)
+      const { map, speed } = timing
+      const basis: FrameBasis = timing.basis
+      const changed = !this.basis || this.basis.rate !== basis.rate || this.basis.fixedBpm !== basis.fixedBpm
+      const countIn = wish.countIn && (this.start?.counts ?? (!changed || this.counting))
+      const score = songOf(id, smf, map, { ...wish, speed, countIn }, this.start?.tick ?? this.tick)
+      await Promise.all(instrumentsOf(score).map(instrument => this.bring(line, instrument)))
       // The song that was to be changed can have ended meanwhile.
       if (!latest() || !this.busy) return
+      const song = this.backing
+        ? { ...score, backing: backingPath(this.backing, smf, map, context.sampleRate) } : score
+      if (this.backingNode !== line.node) {
+        if (this.backing) this.sendBacking(line.node, this.backing)
+        this.backingNode = line.node
+      }
       this.maps.set(id, map)
-      if (this.start === null) this.post(line.node, { kind: 'change', song })
-      else this.begin(line.node, song, map.frameAt(this.start.tick), this.start.tick)
+      if (this.start === null && !changed) this.post(line.node, { kind: 'change', song })
+      else {
+        // The same frame denotes a different tick under the new clock.
+        // The old performance may have continued while the fonts loaded.
+        const tick = this.start?.tick ?? this.tick
+        this.basis = basis
+        this.begin(line.node, song, map.frameAt(tick), tick)
+      }
     } catch (error) {
       if (!latest()) return
       const playing = this.start === null && this.sounding
@@ -277,7 +342,9 @@ export class MusicPlayer {
   private hear(message: ToPage): void {
     switch (message.kind) {
       case 'place':
-        if (message.where.song >= this.begun) this.reports.push({ at: message.at, ...message.where })
+        // An old audio block may still be in transit when the page stops or seeks.
+        if (!this.sounding || this.start !== null || message.where.song < this.begun) return
+        this.reports.push({ at: message.at, ...message.where })
         // A hidden page draws no pictures, and the places would pile up.
         this.listen()
         return
@@ -300,7 +367,8 @@ export class MusicPlayer {
 
   /** The audio thread can do nothing more for this player. The next song gets a new one. */
   private fail(error: Error): void {
-    this.close()
+    // Recreate the audio thread on the next play with the same local file.
+    this.disconnect()
     this.listener.failed(error, false)
   }
 
@@ -308,6 +376,7 @@ export class MusicPlayer {
     this.sounding = false
     this.reports = []
     this.heard = null
+    this.progress = undefined
     cancelAnimationFrame(this.picture)
   }
 
@@ -328,11 +397,16 @@ export class MusicPlayer {
     })
   }
 
-  private show({ song, frame }: Report): void {
+  private show({ song, frame, practice }: Report): void {
     const map = this.maps.get(song)
     if (map === undefined || frame === null) return
     this.counting = false
     for (const id of this.maps.keys()) if (id < song) this.maps.delete(id)
+    // A whole pass can fit between two pictures at the very same tick.
+    if (practice && (!this.progress || this.progress.speed !== practice.speed || this.progress.pass !== practice.pass)) {
+      this.listener.practice?.(practice)
+    }
+    this.progress = practice
     const tick = map.tickAt(frame)
     if (tick === this.tick) return
     this.tick = tick

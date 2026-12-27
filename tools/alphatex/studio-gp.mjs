@@ -107,6 +107,8 @@ function writeTrack(score, sheet, source, bars, durations) {
   for (const [index, timing] of bars.entries()) {
     const bar = new model.Bar()
     bar.clef = clef
+    bar.keySignature = timing.key.fifths
+    bar.keySignatureType = timing.key.minor
     staff.addBar(bar)
     for (const stream of streams) {
       const voice = new model.Voice()
@@ -130,6 +132,11 @@ function writeTrack(score, sheet, source, bars, durations) {
 
 function checkStaff({ staff, fingers, noteOf }, read, source, bars) {
   if (!read || read.isPercussion !== staff.isPercussion) fail(source.name + ' 트랙')
+  for (const [i, expected] of staff.bars.entries()) {
+    const bar = read.bars[i]
+    if (!bar || bar.keySignature !== expected.keySignature || bar.keySignatureType !== expected.keySignatureType)
+      fail(source.name + ' 트랙 ' + (i + 1) + '마디의 조표')
+  }
   if (!fingers) return
   if (read.capo !== staff.capo || read.tuning.length !== staff.tuning.length ||
     read.tuning.some((pitch, i) => pitch !== staff.tuning[i])) fail(source.name + ' 튜닝')

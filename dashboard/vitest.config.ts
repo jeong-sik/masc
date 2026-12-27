@@ -10,7 +10,7 @@ export default defineConfig({
   define: { __MASC_SOURCE_IDENTITY__: 'null', __MASC_DASHBOARD_BUNDLE_HASH__: 'null' },
   test: {
     environment: 'happy-dom',
-    include: ['src/**/*.test.ts', 'design-system/**/*.test.ts'],
+    include: ['src/**/*.test.{ts,mjs}', 'design-system/**/*.test.ts'],
     globals: true,
     setupFiles: ['./vitest-setup.ts'],
     // Vitest replaces every CSS import with an empty string unless it matches

@@ -270,13 +270,17 @@ export function renderScoreToSvgChunks(
   palette: AlphaTabThemePalette,
   trackIndex = 0,
   onBar?: (index: number, box: { x: number; y: number; w: number; h: number }) => void,
+  onBeat?: (beat: AlphaTabNs.rendering.BeatBounds) => void,
+  onFragment?: (x: number, y: number) => void,
 ): readonly string[] {
   const settings = new alphaTab.Settings()
+  settings.core.includeNoteBounds = Boolean(onBeat)
   settings.core.engine = 'svg'
   settings.core.useWorkers = false
   settings.display.staveProfile = toAlphaTabStaveProfile(alphaTab, profile)
   settings.display.scale = 0.9
   settings.display.stretchForce = 0.9
+  if (onBeat) settings.display.justifyLastSystem = true
   applyAlphaTabPalette(alphaTab, settings, palette)
 
   const renderer = new alphaTab.rendering.ScoreRenderer(settings)
@@ -291,11 +295,13 @@ export function renderScoreToSvgChunks(
   })
   renderer.partialRenderFinished.on((ev) => {
     if (typeof ev.renderResult === 'string' && ev.renderResult.length > 0) {
+      onFragment?.(ev.x, ev.y)
       chunks.push(ev.renderResult)
     }
   })
   renderer.renderFinished.on((ev) => {
     if (typeof ev.renderResult === 'string' && ev.renderResult.length > 0) {
+      onFragment?.(ev.x, ev.y)
       chunks.push(ev.renderResult)
     }
   })
@@ -305,10 +311,12 @@ export function renderScoreToSvgChunks(
 
   try {
     renderer.renderScore(score, score.tracks.length > 0 ? [trackIndex] : [])
-    if (onBar && renderer.boundsLookup) {
+    if ((onBar || onBeat) && renderer.boundsLookup) {
       for (const bar of score.masterBars) {
-        const bounds = renderer.boundsLookup.findMasterBarByIndex(bar.index)?.visualBounds
-        if (bounds) onBar(bar.index, bounds)
+        const bounds = renderer.boundsLookup.findMasterBarByIndex(bar.index)
+        if (!bounds) continue
+        onBar?.(bar.index, bounds.visualBounds)
+        if (onBeat) for (const staff of bounds.bars) for (const beat of staff.beats) onBeat(beat)
       }
     }
   } finally {

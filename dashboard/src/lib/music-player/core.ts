@@ -12,11 +12,14 @@ import {
   type Timeline,
 } from '../../../../tools/music-rules/music-rules.mjs'
 import type { Arithmetic } from './arithmetic'
-import { MESSAGE, type Line, type Song } from './song'
+import { backingTime, mixBacking, type BackingAudio } from './backing'
+import { FULL_SPEED, MESSAGE, type Line, type Practice, type Song } from './song'
 
 export type Order =
   | { readonly kind: 'font'; readonly id: string; readonly bytes: Uint8Array }
   | { readonly kind: 'instrument'; readonly font: string; readonly bank: number; readonly program: number }
+  | { readonly kind: 'backing'; readonly audio: BackingAudio | null }
+  | { readonly kind: 'backingGain'; readonly gain: number }
   /** Plays the song from a frame on. */
   | { readonly kind: 'play'; readonly song: Song; readonly from: number }
   /** Goes on with this song in the place of the one that plays. */
@@ -27,6 +30,20 @@ export type Order =
 export interface Where {
   readonly song: number
   readonly frame: number | null
+  readonly practice?: Progress
+  readonly backing?: { readonly id: number; readonly seconds: number }
+}
+
+export interface Progress {
+  readonly speed: number
+  /** Zero while playing the rest of a pass after a seek into the middle. */
+  readonly pass: number
+}
+
+interface Training {
+  readonly plan: Practice
+  readonly asked: Asked
+  progress: Progress
 }
 
 type Loading = Extract<Order, { kind: 'font' | 'instrument' }>
@@ -53,6 +70,7 @@ interface Now {
   readonly song: Song
   /** What holds where the repeated part begins. */
   readonly again: Before | null
+  readonly training: Training | null
 }
 
 function accepted<T extends object>(answer: T | Refused): T {
@@ -99,6 +117,32 @@ function askedOf({ line, countIn, repeat, speed }: Song): Asked {
 
 const markOf = ({ line, repeat }: Song): number => (repeat === null ? Infinity : countBefore(line, repeat.from))
 
+function trainingFor(song: Song, asked: Asked, from: number, previous?: Now): Training | null {
+  if (!song.practice) return null
+  const plan = song.practice
+  const old = previous?.training
+  if (old && old.asked.from === asked.from && old.asked.upto === asked.upto && old.asked.speed === asked.speed
+    && old.plan.step === plan.step && old.plan.repetitions === plan.repetitions && old.plan.target === plan.target) {
+    return { plan, asked, progress: old.progress }
+  }
+  const partial = from > asked.from && from < asked.upto
+  return { plan, asked, progress: { speed: song.speed, pass: partial ? 0 : 1 } }
+}
+
+function completePass(timeline: Timeline, training: Training): void {
+  const { plan, progress, asked } = training
+  if (progress.pass < plan.repetitions) {
+    training.progress = { ...progress, pass: progress.pass + 1 }
+    return
+  }
+  const speed = progress.speed < plan.target
+    ? Math.min(plan.target, progress.speed + plan.step)
+    : Math.max(plan.target, progress.speed - plan.step)
+  // The timeline has already wrapped. Keep its fractional frame and pending first event.
+  accepted(timeline.change({ ...asked, speed })).follow()
+  training.progress = { speed, pass: 1 }
+}
+
 /** How many messages of the song lie behind a place, without the mark. */
 function messagesBehind(song: Song, place: Place): number | null {
   if (place.length === 0) return null
@@ -115,6 +159,7 @@ export class PlayerCore {
   private next: Playing | null = null
   private turns: { readonly order: Playing; readonly work: Generator<void, void> } | null = null
   private now: Now | null = null
+  private backing: BackingAudio | null = null
 
   constructor(private readonly arithmetic: Arithmetic, rate: number) {
     this.rules = accepted(musicRules.player(rate))
@@ -131,20 +176,35 @@ export class PlayerCore {
 
   where(): Where | null {
     if (this.now === null) return null
-    const { song, timeline } = this.now
+    const { song, timeline, training } = this.now
     const place = timeline.place()
     if (place.length === 0) return null
-    const [line, whole] = place
-    return { song: song.id, frame: line === SONG ? whole : null }
+    const [line, whole, part] = place
+    const audio = this.backing
+    const backing = line === SONG && audio && song.backing?.id === audio.id
+      ? { id: audio.id, seconds: backingTime(song.backing, audio.clip, whole + part / FULL_SPEED) } : undefined
+    return { song: song.id, frame: line === SONG ? whole : null,
+      ...(backing && { backing }),
+      ...(training && { practice: training.progress }) }
   }
 
   tell(order: Order): void {
     switch (order.kind) {
+      case 'backing':
+        this.backing = order.audio
+        return
+      case 'backingGain':
+        if (this.backing) this.backing = { ...this.backing, gain: order.gain }
+        return
       case 'font':
       case 'instrument':
         this.loading.push(order)
         return
       case 'play':
+        // A seek replaces the running timeline. Silence it before budgeting
+        // preparation work so the next block cannot replay its old position.
+        this.now = null
+        this.arithmetic.follow(this.rules.stop())
         this.turns = null
         this.next = order
         return
@@ -179,10 +239,42 @@ export class PlayerCore {
     const frames = left.length
     let done = 0
     if (now !== null) {
-      for (const [offset, line, first, last] of now.timeline.play(frames)) {
-        this.sound(left, right, done, offset)
-        done = offset
-        this.hear(now, line, first, last)
+      const { timeline, training } = now
+      const audio = this.backing
+      const path = audio && audio.gain > 0 && now.song.backing?.id === audio.id ? now.song.backing : null
+      let start = 0
+      while (start < frames) {
+        let length = frames - start
+        let completed = false
+        let position: number | null = null
+        const speed = training?.progress.speed ?? now.song.speed
+        const advancing = training && speed !== training.plan.target
+        if (advancing || path) {
+          const place = timeline.place()
+          if (place.length === 0) break
+          const [lane, whole, part] = place
+          // Stop the request at the first frame of the next pass. The proved
+          // timeline still places every event and owns the wrap itself.
+          const end = lane === SONG ? now.song.repeat?.upto ?? now.song.line.end : now.song.countIn.end
+          const until = Math.ceil(((end - whole) * FULL_SPEED - part) / speed)
+          length = Math.min(length, until)
+          if (lane === SONG) {
+            position = whole + part / FULL_SPEED
+            completed = !!advancing && length === until
+          }
+        }
+        for (const [offset, line, first, last] of timeline.play(length)) {
+          this.sound(left, right, done, start + offset)
+          done = start + offset
+          this.hear(now, line, first, last)
+        }
+        if (audio && path && position !== null) {
+          this.sound(left, right, done, start + length)
+          done = start + length
+          mixBacking(audio, path, left, right, start, length, position, speed)
+        }
+        start += length
+        if (training && completed) completePass(timeline, training)
       }
     }
     this.sound(left, right, done, frames)
@@ -283,19 +375,16 @@ export class PlayerCore {
     return { count, moment }
   }
 
-  /** What played stops first: it is not the music any more, and in silence this is ready sooner. */
   private *begin(song: Song, from: number): Generator<void, void> {
-    this.now = null
-    this.arithmetic.follow(this.rules.stop())
-    yield
-    const timeline = accepted(musicRules.start(askedOf(song), from))
+    const asked = askedOf(song)
+    const timeline = accepted(musicRules.start(asked, from))
     const again = yield* this.beforeRepeat(song, null)
     const behind = messagesBehind(song, timeline.place()) ?? 0
     const near = again !== null && again.count <= behind ? again : { count: 0, moment: this.rules.moment() }
     const moment = near.moment.copy()
     yield* this.hearSilently(moment, song.line, near.count, behind)
     this.arithmetic.follow(moment.takeUp(false))
-    this.now = { timeline, song, again }
+    this.now = { timeline, song, again, training: trainingFor(song, asked, from) }
   }
 
   /** The song that plays is heard until this one is ready, so the place moves on meanwhile. */
@@ -306,7 +395,9 @@ export class PlayerCore {
     const same = alike(playing.song.line, song.line)
     const known = playing.again !== null && playing.again.count <= same ? playing.again : null
     const again = yield* this.beforeRepeat(song, known)
-    const change = accepted(playing.timeline.change(askedOf(song)))
+    const asked = askedOf(song)
+    const preparedSpeed = song.practice && playing.training ? playing.training.progress.speed : song.speed
+    const change = accepted(playing.timeline.change({ ...asked, speed: preparedSpeed }))
     let ready: Before | null = null
     for (;;) {
       if (this.now === null) return
@@ -327,7 +418,14 @@ export class PlayerCore {
       yield* this.hearSilently(ready.moment, song.line, ready.count, until)
       ready = { count: until, moment: ready.moment }
     }
-    change.follow()
-    this.now = { timeline: playing.timeline, song, again }
+    // A complete pass may have sounded during preparation. Read the pace now.
+    // The requested speed changes the next advance, never the place to resume.
+    const place = change.place()
+    const from = place.length === 0 || place[0] !== SONG ? asked.from : place[1]
+    const training = trainingFor(song, asked, from, playing)
+    const speed = training?.progress.speed ?? song.speed
+    if (speed === preparedSpeed) change.follow()
+    else accepted(playing.timeline.change({ ...asked, speed })).follow()
+    this.now = { timeline: playing.timeline, song, again, training }
   }
 }

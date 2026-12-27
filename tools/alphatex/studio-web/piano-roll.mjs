@@ -32,7 +32,7 @@ export function studioPalette(host) {
     keyLabel: token(light ? '--fg-1' : '--bg-0'), tracks: trackTokens.map(token),
   }
 }
-const drumNames = new Map([
+export const drumNames = new Map([
   [35, 'Kick 2'],
   [36, 'Kick'],
   [37, 'Stick'],
@@ -50,10 +50,40 @@ const drumNames = new Map([
   [49, 'Crash'],
   [50, 'High tom'],
   [51, 'Ride'],
+  [52, 'China'],
+  [53, 'Ride bell'],
+  [54, 'Tambourine'],
+  [55, 'Splash'],
+  [56, 'Cowbell'],
+  [57, 'Crash 2'],
+  [58, 'Vibraslap'],
+  [59, 'Ride 2'],
+  [60, 'High bongo'],
+  [61, 'Low bongo'],
+  [62, 'Mute conga'],
+  [63, 'Open conga'],
+  [64, 'Low conga'],
+  [65, 'High timbale'],
+  [66, 'Low timbale'],
+  [67, 'High agogo'],
+  [68, 'Low agogo'],
+  [69, 'Cabasa'],
+  [70, 'Maracas'],
+  [71, 'Short whistle'],
+  [72, 'Long whistle'],
+  [73, 'Short guiro'],
+  [74, 'Long guiro'],
+  [75, 'Claves'],
+  [76, 'High block'],
+  [77, 'Low block'],
+  [78, 'Mute cuica'],
+  [79, 'Open cuica'],
+  [80, 'Mute triangle'],
+  [81, 'Open triangle'],
 ])
 export const pitchName = (value) =>
   ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'][value % 12] + (Math.floor(value / 12) - 1)
-const blackKey = (n) => [1, 3, 6, 8, 10].includes(n % 12)
+export const blackKey = (n) => [1, 3, 6, 8, 10].includes(n % 12)
 const limit = (x, lo, hi) => Math.max(lo, Math.min(hi, x))
 function paint(canvas) {
   const { width, height } = canvas.getBoundingClientRect(),

@@ -67,6 +67,12 @@ DASHBOARD_BUILD_INPUTS = frozenset({
 NOT_BUILD_INPUT_FILES = ("CHANGELOG.md",)
 # A change to the shared action should exercise it on the PR checkout too.
 DASHBOARD_INPUTS = ("dashboard/", ".github/actions/check-dashboard/")
+DESIGN_ENGINE_DIRS = (
+    "tools/design/",
+    "addons/design-studio/",
+    ".github/actions/check-design-engine/",
+)
+DESIGN_ENGINE_FILES = ("scripts/build-design-studio.sh",)
 GRAPHQL_SCHEMA = "schema.graphql"
 # The package files that pin the Hive CLI the schema check runs.
 HIVE_CLI = "scripts/ci/hive-cli/"
@@ -176,6 +182,13 @@ def needs_type_check(paths: Iterable[str]) -> bool:
 
 def needs_dashboard_check(paths: Iterable[str]) -> bool:
     return any(path.startswith(DASHBOARD_INPUTS) or path == GRAPHQL_SCHEMA for path in paths)
+
+
+def needs_design_engine_check(paths: Iterable[str]) -> bool:
+    return any(
+        path.startswith(DESIGN_ENGINE_DIRS) or path in DESIGN_ENGINE_FILES
+        for path in paths
+    )
 
 
 def is_rocq_input(path: str) -> bool:
@@ -480,6 +493,7 @@ class Checks:
     rocq: bool
     radio_web: bool
     alphatex: bool
+    design_engine: bool
     graphql_schema: bool
     binary_free: bool
     dashboard_since: str | None
@@ -493,6 +507,7 @@ def checks(found: Scope, *, rocq: bool, radio_web: bool | None = None) -> Checks
         rocq=rocq,
         radio_web=needs_radio_web_check(paths) if radio_web is None else radio_web,
         alphatex=needs_alphatex_check(paths),
+        design_engine=needs_design_engine_check(paths),
         graphql_schema=needs_graphql_schema_check(paths),
         binary_free=needs_binary_free(paths),
         dashboard_since=found.since if needs_dashboard_check(paths) else None,

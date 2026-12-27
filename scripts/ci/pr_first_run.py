@@ -70,6 +70,7 @@ class Coverage:
     ocaml: str | None = None
     dashboard: str | None = None
     alphatex: str | None = None
+    design_engine: str | None = None
 
 
 def run_jobs(repo: str, run_id: int) -> list[Job]:
@@ -156,6 +157,7 @@ def first_run_coverage(runs: list[Run], merge: str, run_number: int, repo: str, 
         ocaml=covered_by(peer, records, comparison.suite) if selected_suites(comparison.selection) else None,
         dashboard=covered_by(peer, records, "dashboard"),
         alphatex=covered_by(peer, records, "alphatex-stack / Compile and run the alphatex native harnesses"),
+        design_engine=covered_by(peer, records, "design-engine"),
     )
 
 

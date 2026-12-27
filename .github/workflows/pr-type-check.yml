@@ -60,6 +60,14 @@ name: PR type-check (dune build @check)
 # approved in Hive. A pull request from a fork cannot read the check token and
 # shows the job skipped. A native stack is checked at its top, like
 # `type-check`.
+#
+# 2026-12-27: the `design-engine` job. `tools/design` had no pull-request CI
+# gate, so TypeScript or Chromium drawing regressions only surfaced later or in
+# release builds. Changes to `tools/design/`, `addons/design-studio/`,
+# `scripts/build-design-studio.sh` or `.github/actions/check-design-engine/`
+# run `pnpm --dir tools/design typecheck`, `scripts/build-design-studio.sh`,
+# Chromium sandbox verification and `pnpm --dir tools/design test`. A native
+# stack is checked once at its top, like `dashboard` and `type-check`.
 on:
   # workflow_dispatch lets a maintainer re-check a branch on demand, and is the
   # only way to time this job without opening a throwaway source change.
@@ -211,6 +219,8 @@ jobs:
       run_alphatex: >-
         ${{ steps.filter.outputs.alphatex == 'true' &&
             (steps.share.outcome != 'success' || steps.share.outputs.alphatex_elsewhere != 'true') }}
+      design_engine: ${{ steps.filter.outputs.design_engine }}
+      design_engine_elsewhere: ${{ steps.share.outcome == 'success' && steps.share.outputs.design_engine_elsewhere == 'true' }}
       graphql_schema: ${{ steps.filter.outputs.graphql_schema }}
       binary_free: ${{ steps.filter.outputs.binary_free }}
       suite_since: ${{ steps.filter.outputs.suite_since }}
@@ -288,6 +298,8 @@ jobs:
             echo "radio_web=true" >> "$GITHUB_OUTPUT"
             # Alphatex has its own full manual dispatch.
             echo "alphatex=false" >> "$GITHUB_OUTPUT"
+            # Design Studio engine has its own manual dispatch input in pr-check.yml.
+            echo "design_engine=false" >> "$GITHUB_OUTPUT"
             # The Hive check groups its result under the pull request number
             # (--contextId), which a dispatch does not have.
             echo "graphql_schema=false" >> "$GITHUB_OUTPUT"
@@ -340,6 +352,7 @@ jobs:
               "rocq=\(.rocq|flag)",
               "radio_web=\(.radio_web|flag)",
               "alphatex=\(.alphatex|flag)",
+              "design_engine=\(.design_engine|flag)",
               "graphql_schema=\(.graphql_schema|flag)",
               "binary_free=\(.binary_free|flag)",
               "dashboard_since=\(.dashboard_since|base)",
@@ -511,6 +524,7 @@ jobs:
         if: >-
           steps.select.outcome == 'success' && github.run_attempt == '1'
           && (steps.select.outputs.suites != '' || steps.filter.outputs.dashboard_since != ''
+              || steps.filter.outputs.design_engine == 'true'
               || (steps.filter.outputs.alphatex == 'true' && github.event.pull_request.stack.number))
         continue-on-error: true
         timeout-minutes: 2
@@ -521,6 +535,7 @@ jobs:
           HAS_SUITES: ${{ steps.select.outputs.suites != '' }}
           ALPHATEX_STACK: ${{ steps.filter.outputs.alphatex == 'true' && github.event.pull_request.stack.number != null }}
           DASHBOARD_SINCE: ${{ steps.filter.outputs.dashboard_since }}
+          DESIGN_ENGINE: ${{ steps.filter.outputs.design_engine }}
         shell: bash
         run: |
           set -euo pipefail
@@ -531,6 +546,7 @@ jobs:
             ocaml="$(jq -r '.ocaml // ""' <<< "$coverage")"
             dashboard="$(jq -r '.dashboard // ""' <<< "$coverage")"
             alphatex="$(jq -r '.alphatex // ""' <<< "$coverage")"
+            design_engine="$(jq -r '.design_engine // ""' <<< "$coverage")"
             if [ -n "$alphatex" ] && [ "$ALPHATEX_STACK" = true ]; then
               printf 'The Alphatex stack tests from `%s` to `%s` run in %s.\n' "$SINCE" "$GITHUB_SHA" "$alphatex" >> "$GITHUB_STEP_SUMMARY"
               echo "alphatex_elsewhere=true" >> "$GITHUB_OUTPUT"
@@ -542,6 +558,10 @@ jobs:
             if [ -n "$dashboard" ] && [ "$DASHBOARD_SINCE" = "$SINCE" ]; then
               printf 'The dashboard checks from `%s` to `%s` run in %s.\n' "$SINCE" "$GITHUB_SHA" "$dashboard" >> "$GITHUB_STEP_SUMMARY"
               echo "dashboard_elsewhere=true" >> "$GITHUB_OUTPUT"
+            fi
+            if [ -n "$design_engine" ] && [ "$DESIGN_ENGINE" = true ]; then
+              printf 'The Design Studio engine checks from `%s` to `%s` run in %s.\n' "$SINCE" "$GITHUB_SHA" "$design_engine" >> "$GITHUB_STEP_SUMMARY"
+              echo "design_engine_elsewhere=true" >> "$GITHUB_OUTPUT"
             fi
           else
             echo "::warning::could not tell whether another run tests this merge commit; testing it here"
@@ -920,3 +940,21 @@ jobs:
       - uses: ./.github/actions/check-dashboard
         with:
           since: ${{ needs.changes.outputs.dashboard_since }}
+
+  design-engine:
+    # The merge sweep reads the newest check of each name. A skipped copy
+    # must leave the original design-engine result visible if it later fails.
+    name: ${{ needs.changes.outputs.design_engine_elsewhere == 'true' && 'design-engine (duplicate)' || 'design-engine' }}
+    needs: [changes]
+    if: needs.changes.outputs.design_engine == 'true' && needs.changes.outputs.design_engine_elsewhere != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      # The steps below install packages and execute PR test code; keep the
+      # job token out of .git/config, as in type-check and dashboard.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/check-design-engine

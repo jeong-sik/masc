@@ -71,6 +71,13 @@ type-checks the dashboard, checks module reachability (`check:unreached`),
 checks text-size tokens (`check:text-sizes`) and phone media rules
 (`check:phone-media`), lints with oxlint, and runs the tests that import a
 changed `dashboard/` file; a native stack runs it once, at its top.
+When a file under `tools/design/`, `addons/design-studio/`,
+`.github/actions/check-design-engine/` or `scripts/build-design-studio.sh`
+changed, the `design-engine` job runs `pnpm --dir tools/design typecheck`,
+bundles the engine via `scripts/build-design-studio.sh`, installs system CJK
+fonts, verifies sandboxed Chromium startup and runs `pnpm --dir tools/design test`;
+a native stack runs it once, at its top. The manual `design_engine` input on
+`pr-check.yml` runs the same action without OCaml or Rocq jobs.
 The `changes` job passes every changed path to the Dune suite selector,
 including deletions and both names of a move. It reads the diff once, keeps
 paths in a NUL-delimited file and shares one checkout with the radio tests.
@@ -265,8 +272,8 @@ therefore lengthen the time to the final verdict. Manual runs, ordinary
 PRs and release branches compile independently.
 
 Once one `changes` job succeeds, the other can use an OCaml suite, dashboard
-job or full Alphatex stack job queued, running or successful for the same
-comparison base. A browser-only Alphatex run cannot cover a stack. A job reporting
+job, Design Studio engine job or full Alphatex stack job queued, running or
+successful for the same comparison base. A browser-only Alphatex run cannot cover a stack. A job reporting
 a failed suite selection cannot stand in for a test. The `changes` summary
 links the run doing the work. A skipped copy has a separate name so the merge
 sweep still sees the selected job's result if it fails later.

@@ -80,7 +80,9 @@ export function scoreScreen(ui, dialog, { engine, current, position, redraw, fai
     ui.focus.textContent = on ? '도구 표시' : '악보만'
     ui.paper.focus({ preventScroll: true })
   }
-  ui.focus.onclick = () => focus(!dialog.classList.contains('is-reading'))
+  ui.focus.onclick = () => {
+    if (commit()) focus(!dialog.classList.contains('is-reading'))
+  }
   function exitFocus() {
     if (!dialog.classList.contains('is-reading')) return false
     focus(false)

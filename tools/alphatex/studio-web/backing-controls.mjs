@@ -3,10 +3,10 @@ import { waveWidth } from './backing-track-grid.mjs'
 
 export const initialVolume = 65
 
-export function backingControls(ui) {
+export function backingControls(ui, pane) {
   const panel = document.createElement('details')
-  panel.className = 'ms-popover ms-backing'
-  panel.dataset.el = 'backing'
+  panel.className = pane ? 'ms-backing' : 'ms-popover ms-backing'
+  if (!pane) panel.dataset.el = 'backing'
   panel.innerHTML = `
     <summary>반주</summary>
     <div>
@@ -81,7 +81,13 @@ export function backingControls(ui) {
         </div>
       </section>
     </div>`
-  ui.loop.closest('.ms-loop').after(panel)
+  if (pane) {
+    panel.querySelector('p').textContent = '이 편집 창에서만 사용합니다. 반주를 파일에 담으려면 직접 선택하세요.'
+    panel.querySelector('[data-backing=gp] p').textContent =
+      '지금 편집한 악보에 반주 파일 전체와 동기화점을 넣습니다. 잘라 둔 소리도 포함합니다. 음량과 필터는 따로 저장하세요.'
+    panel.open = true
+    pane.append(panel)
+  } else ui.loop.closest('.ms-loop').after(panel)
   const field = key => panel.querySelector('[data-backing="' + key + '"]')
   for (const { label, value } of filters) {
     const item = document.createElement('option')

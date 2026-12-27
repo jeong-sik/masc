@@ -22,8 +22,9 @@ let address =
 let row lane fields =
   `Assoc ["lane_id", `String lane; "observed_at", `Int 2; "fields", `Assoc fields]
 
+let fraction n d = `Assoc ["n", `Int n; "d", `Int d]
+
 let totals =
-  let fraction n d = `Assoc ["n", `Int n; "d", `Int d] in
   ["score", fraction 1 2; "participation", fraction 2 2; "recovery", fraction 0 1]
 
 let snapshot ?(owner = target.declaration_id) ?(stopping = false) ?revision () =
@@ -37,7 +38,7 @@ let snapshot ?(owner = target.declaration_id) ?(stopping = false) ?revision () =
   let score = row (study.instance_id ^ "/" ^ study.measures_lane) fields in
   `Assoc ["instances", `List [instance]; "rows", `List [score]]
 
-let record quote =
+let record ?(totals = totals) quote =
   let session = "session_id", `String "s" in
   let card =
     ["topic", `String "Wiki"; "item_id", `String "note";
@@ -158,6 +159,13 @@ let read_boundaries () =
        && match model.runtime.study_session.page with Failed _ -> true | _ -> false) in
   fails [get query (snapshot ~owner:"other" ~revision ())];
   fails [get query (snapshot ~stopping:true ~revision ())];
+  let one_page bytes = [initial; post revision 0 (page revision bytes 0 (String.length bytes))] in
+  (match read (one_page data) (open_study ()) with
+   | Ok (Results { measures = Some { recovery = { n = 0; d = 1 }; _ }; _ }), _ -> ()
+   | _ -> Alcotest.fail "a matching page should publish the advertised counts");
+  (* 0/1 and 0/2 show the same percentage but describe different attempts. *)
+  let changed = ("recovery", fraction 0 2) :: List.remove_assoc "recovery" totals in
+  fails (one_page (record ~totals:changed "citation"));
   let denied, _ = read [initial; first; post revision 1 (fun () -> 403, `Assoc [])] (open_study ()) in
   Alcotest.(check bool) "a denied page keeps its HTTP status" true
     (match denied with Error (Msg.Http_error { status = 403; _ }) -> true | _ -> false);

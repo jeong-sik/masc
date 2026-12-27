@@ -44,7 +44,9 @@ type reply =
   | Recorded_awaiting_worker of { declaration_id : string; ask_id : string }
   | Results of report
 
-type read = Complete of reply | Pages of target * Wire_study_pages.t
+type read =
+  | Complete of reply
+  | Pages of { target : target; summary : measures; cursor : Wire_study_pages.t }
 
 let path = function
   | Latest -> Wire_lane_addons.lane_addon_asks_path ~include_resolved:true ()
@@ -240,22 +242,21 @@ let split_rows source target rows =
   in
   read [] [] None None rows
 
-let results round review totals =
+let results round review measures =
   let cards field = map_result (fun (row, fields) -> card ~field ~row fields) in
   let* round = cards "verdict" round in
   let* review = cards "latest" review in
-  let* measures = match totals with
-    | None -> Ok None
-    | Some fields -> Result.map Option.some (measures fields) in
   Ok (Results { round; review; measures })
 
-let decode_pages target bytes =
+let decode_pages target ~summary bytes =
   if not (String.is_valid_utf_8 bytes) then Error "invalid UTF-8 in the study record"
   else match Yojson.Safe.from_string bytes with
     | `List rows ->
         let* round, review, totals = split_rows Addressed target rows in
-        if Option.is_none totals then Error "the study record is missing its totals"
-        else results round review totals
+        let* fields = Option.to_result ~none:"the study record is missing its totals" totals in
+        let* counts = measures fields in
+        if counts <> summary then Error "the study totals differ from the published summary"
+        else results round review (Some counts)
     | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `Null | `String _ ->
         Error "expected an array of study rows"
     | exception Yojson.Json_error _ -> Error "invalid JSON in the study record"
@@ -284,11 +285,14 @@ let snapshot target json =
   let* rows = required_list_field body "rows" in
   let* round, review, totals = split_rows Installation target rows in
   match totals with
-  | Some fields when has_field fields "study_pages" ->
-      let* marker = required_object_field fields "study_pages" in
-      let* cursor = Wire_study_pages.start ~instance ~ask_id:target.ask_id marker in
-      Ok (Pages (target, cursor))
-  | Some _ | None -> complete (results round review totals)
+  | None -> complete (results round review None)
+  | Some fields ->
+      let* summary = measures fields in
+      if has_field fields "study_pages" then
+        let* marker = required_object_field fields "study_pages" in
+        let* cursor = Wire_study_pages.start ~instance ~ask_id:target.ask_id marker in
+        Ok (Pages { target; summary; cursor })
+      else complete (results round review (Some summary))
 
 (* An addressed read returns no titles, question text or answers. Identify
    this sheet by the installation that the operator was answering. *)

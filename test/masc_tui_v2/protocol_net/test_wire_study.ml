@@ -84,6 +84,10 @@ let read_pages () =
       measures_lane = "quiz/measures"; review_lane = "quiz/review" } in
   let target = { study; declaration_id = "course"; ask_id = "s01-ask"; title = "Course" } in
   let expected = expect_ok "unabridged study" (inline (Snapshot target) (observation study.instance_id)) in
+  let summary = match expected with
+    | Results { measures = Some counts; _ } -> counts
+    | Results _ | Latest_answer _ | Recorded_awaiting_worker _ -> Alcotest.fail "missing published totals" in
+  let decode = decode_pages target ~summary in
   let rows = worker_rows () in
   let lane id row = json_field "lane_id" row = `String id in
   let in_session id row = json_field "session_id" (json_field "fields" row) = `String id in
@@ -94,10 +98,10 @@ let read_pages () =
   let common = totals :: reviews in
   let bytes rows = Yojson.Safe.to_string (`List rows) in
   let focused = session "s01" :: questions "s01" @ common in
-  let result = expect_ok "addressed record" (decode_pages target (bytes focused)) in
+  let result = expect_ok "addressed record" (decode (bytes focused)) in
   Alcotest.(check bool) "all verdicts, review cards, citations and totals survive paging"
     true (result = expected);
-  (match expect_ok "new answer before the worker sees it" (decode_pages target (bytes common)) with
+  (match expect_ok "new answer before the worker sees it" (decode (bytes common)) with
    | Results { round = []; review = _ :: _; measures = Some _ } -> ()
    | Results _ | Latest_answer _ | Recorded_awaiting_worker _ -> Alcotest.fail "lost the cumulative review");
   let pointer = `Assoc ["lane_id", `String study.measures_lane;
@@ -105,7 +109,7 @@ let read_pages () =
                        :: Yojson.Safe.Util.to_assoc (json_field "fields" totals))] in
   List.iter (fun payload ->
     Alcotest.(check bool) "a mixed or incomplete record yields no partial score" true
-      (Result.is_error (decode_pages target payload)))
+      (Result.is_error (decode payload)))
     [ "["; "{}"; bytes reviews; bytes (totals :: common); bytes (pointer :: reviews);
       bytes (session "s02" :: focused); bytes (session "s02" :: questions "s01" @ common);
       bytes (questions "s02" @ focused); bytes (questions "s01" @ common);

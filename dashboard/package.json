@@ -27,7 +27,7 @@
     "tokens:build": "tsx design-system/tokens/build.ts"
   },
   "dependencies": {
-    "@coderline/alphatab": "1.8.4",
+    "@coderline/alphatab": "1.9.0",
     "@cp949/wasm-media-encoders": "1.2.0",
     "@leeoniya/ufuzzy": "^1.0.19",
     "@preact/signals-react": "^3.12.0",

@@ -19,6 +19,9 @@ const named = ({ mark }: Placed, lines: Around['lines']): string => {
   return words ? `${mark} "${words.text}"` : mark
 }
 
+/** The box of `mark`, told of words at `at`. An element that is named twice reads as two. */
+export const boxOf = (mark: string, at: string): string => (mark === at ? 'its own box' : mark)
+
 /** The mark of the element that words stand in, and those of all that hold it. */
 export function holdersOf(by: string, nodes: readonly Placed[]): Set<string> {
   const within = new Map(nodes.map(n => [n.mark, n.within])), holders = new Set<string>()

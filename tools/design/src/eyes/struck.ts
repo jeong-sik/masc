@@ -10,6 +10,7 @@ import type { Region } from './look.ts'
 import type { Line } from './page.ts'
 import type { Pixels } from './png.ts'
 import { most, ratio, struckWords } from './reading.ts'
+import { boxOf } from './whose.ts'
 
 const CLEAR = 4          // In px: so far above a line and below it, its ground shows again.
 const SHOWS = 0.1        // Summed over three channels.
@@ -86,7 +87,7 @@ function ownerOf({ from, to, y }: Stretch, boxes: Sight['facts']['boxes']): stri
 export function measureStruck(sight: Sight, note: Notes): void {
   const bound = boundOf('struck')
   for (const here of Map.groupBy(struckWords(sight), ({ l }) => JSON.stringify([l.at, note.meantAt('struck', l.by)])).values()) {
-    const worst = most(here, one => one.by), { l, by } = worst, owner = ownerOf(worst, sight.facts.boxes), whose = owner ? ` of ${owner}` : ''
+    const worst = most(here, one => one.by), { l, by } = worst, owner = ownerOf(worst, sight.facts.boxes), whose = owner ? ` of ${boxOf(owner, l.at)}` : ''
     const strong = `with a contrast of ${toNumber(onItsSide(by, HUNDREDTHS, 0, bound))}; up to ${bound} it would count as ground`
     note('struck', inParts(by, MILLIONTHS), `${l.at} "${l.text}" is crossed by a line${whose} that goes on past it, ${strong}`, l.by, l.at)
   }

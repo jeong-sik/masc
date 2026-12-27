@@ -67,6 +67,18 @@ let of_account ~now (account : account) =
       | None, None -> None)
     account.usage
 
+let tightest ~now (account : account) =
+  let is_current (usage : usage) =
+    Option.fold ~none:true ~some:(fun at -> at > now) usage.resets_at
+  in
+  let share (usage : usage) = Option.map (fun used -> (name usage, used)) usage.used_fraction in
+  let fuller most ((_, used) as one) =
+    match most with
+    | Some (_, other) when other >= used -> most
+    | Some _ | None -> Some one
+  in
+  List.filter is_current account.usage |> List.filter_map share |> List.fold_left fuller None
+
 let sentence ~clock = function
   | Balance { name; left } ->
       Say.make

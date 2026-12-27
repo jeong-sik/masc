@@ -3,7 +3,7 @@ import { makeAccount, makeOffer, makeOrder, makeService, makeSettings, makeStep 
 import type { ListedModel } from './connect/listed-models'
 import type { Listings } from './listings'
 import { groupsFor, indexModels, NOT_TAKEN, readTyped, unfitServices, type Group, type ModelRow } from './model-groups'
-import type { ModelSettings } from './model-types'
+import type { ModelAccount, ModelSettings, ModelUsage } from './model-types'
 import { placesOfModel } from './parts'
 import { foundApartAt } from './replace-edit'
 import { foundApart, withModel } from './step-draft'
@@ -147,4 +147,19 @@ it('offers nothing in the place of a model that does not take what was typed aft
   expect(said('opus 128k', true)).toEqual([['claude/opus', 'claude/opus-1m'], false])
   // Not all of the name was typed, so those that take it are left.
   expect(said('mini low')).toEqual([['MiniMax/m3-mini'], false])
+})
+
+it('says over the models of a service how much is left of the account with the most, among those that can answer', () => {
+  const used = (window: 'FIVE_HOUR' | 'SEVEN_DAY', usedFraction: number, resetsAt: number | null = null): ModelUsage =>
+    ({ window, minutes: null, label: null, usedFraction, remaining: null, currency: null, resetsAt, observedAt: 0 })
+  const head = (...own: readonly ModelAccount[]) =>
+    groups(makeSettings({ services: [makeService('box', own, { offers: [makeOffer('sol')] })] }), new Map())[0]?.head
+  const busy = makeAccount('busy', 0, { usage: [used('FIVE_HOUR', 0.1), used('SEVEN_DAY', 0.9)] })
+  const free = makeAccount('free', 1, { usage: [used('FIVE_HOUR', 0.6), used('SEVEN_DAY', 0.2)] })
+  expect(head(busy, free)).toMatch(/free.*60%/)
+  expect(head(busy, { ...free, standing: { state: 'BLOCKED_ACCOUNT', cause: 'WINDOW', until: null } })).toMatch(/busy.*90%/)
+  expect(head(busy, { ...free, place: null })).toMatch(/busy.*90%/)
+  // What was used of a limit that is filled again by now, nobody knows.
+  expect(head({ ...busy, usage: [used('FIVE_HOUR', 0.95, 0), used('SEVEN_DAY', 0.2)] })).toMatch(/20%/)
+  expect(head(makeAccount('silent', 0))).not.toMatch(/%/)
 })

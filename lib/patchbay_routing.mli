@@ -111,6 +111,17 @@ val broadcast_patchbay_updated : unit -> unit
 
 val gate_reader : config:Workspace.config -> groups:(Patchbay_engine.group_roster list * (Patchbay_first_class.slug -> string option) * (Patchbay_first_class.slug -> String.t Patchbay_loop_laws.Roles.roster) * String.t list) Lazy.t -> assuming:(Patchbay_first_class.slug * String.t) option -> Patchbay_signal.gate_condition -> Patchbay_engine.gate_reading
 
+val preview_draft :
+  config:Workspace.config ->
+  reading:Runtime_account_access.reading ->
+  caller:Auth_gate.authenticated ->
+  patch:Patchbay_toml.patch_doc ->
+  Patchbay_producer.t ->
+  Patchbay_engine.dispatched_effect list
+(** Decide one fresh example event on this draft alone, with no previous
+    receipt or subject owner. Reads the roster and gate state. The approval
+    queue stays unread for a non-operator. Cannot send or record the result. *)
+
 type subject_owner =
   | Owner_in_backlog
       (** The performer the backlog names when routing runs. *)

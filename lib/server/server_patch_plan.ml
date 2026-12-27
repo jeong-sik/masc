@@ -96,11 +96,19 @@ let rec check_gate catalog (gate : Signal.gate_condition) =
   | Gate_all gates ->
       List.fold_left (fun acc g -> Result.bind acc (fun () -> check_gate catalog g)) (Ok ()) gates
 
+let require_source catalog (from : FC.out_jack) =
+  let* source = require_module catalog from.owner in
+  let is_source (o : Offered.out_jack_view) = FC.equal_out_port o.jack.port from.port && o.produced in
+  if List.exists (FC.equal_module_addr from.owner) catalog.finished_goals then
+    Error "A finished goal cannot emit a new change until reopened."
+  else if not (List.exists is_source source.out_jacks) then
+    Error ("Unavailable or silent source: " ^ FC.out_jack_to_string from)
+  else Ok ()
+
 let offered catalog (c : Signal.cable) =
   let from = c.from_jack and target = c.to_jack in
-  let* source = require_module catalog from.owner in
+  let* () = require_source catalog from in
   let* receiver = require_module catalog target.target in
-  let is_source (o : Offered.out_jack_view) = FC.equal_out_port o.jack.port from.port && o.produced in
   let is_target (i : Inputs.in_jack_view) = FC.equal_in_port i.in_jack.port target.port in
   let quorum (Inputs.Group_quorum group) =
     FC.equal_module_addr group target.target
@@ -111,10 +119,6 @@ let offered catalog (c : Signal.cable) =
        | In_walk_run | In_connector_turn | In_connector_reply | In_tool_run -> false
   in
   if managed c then Error "Use the dedicated channel or tool editor for this connection."
-  else if List.exists (FC.equal_module_addr from.owner) catalog.finished_goals then
-    Error "A finished goal cannot emit a new change until reopened."
-  else if not (List.exists is_source source.out_jacks) then
-    Error ("Unavailable or silent source: " ^ FC.out_jack_to_string from)
   else if not (List.exists is_target receiver.in_jacks || List.exists quorum receiver.in_jack_forms) then
     Error ("Input unavailable: " ^ FC.in_jack_to_string target)
   else

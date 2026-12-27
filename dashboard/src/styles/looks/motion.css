@@ -160,3 +160,8 @@
   from { clip-path: inset(0 50%); animation-timing-function: steps(12); }
   to { clip-path: inset(0); }
 }
+
+@keyframes dl-curtain {
+  from { clip-path: inset(0 50%); }
+  to { clip-path: inset(0); }
+}

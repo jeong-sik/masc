@@ -1,0 +1,87 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="400" viewBox="0 0 1200 400">
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#101921"/><stop offset=".33" stop-color="#3a666a"/>
+      <stop offset=".62" stop-color="#d5bb91"/><stop offset="1" stop-color="#152323"/>
+    </linearGradient>
+    <radialGradient id="corona">
+      <stop offset=".35" stop-color="#fff7cb"/><stop offset=".44" stop-color="#f9c275"/>
+      <stop offset=".63" stop-color="#f99959" stop-opacity=".44"/><stop offset="1" stop-color="#de5041" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="fog" x2="0" y2="1">
+      <stop stop-color="#afd5c7" stop-opacity="0"/><stop offset="1" stop-color="#ccdcc7" stop-opacity=".76"/>
+    </linearGradient>
+    <linearGradient id="velvet">
+      <stop stop-color="#230710"/><stop offset=".21" stop-color="#64101d"/><stop offset=".36" stop-color="#ba343c"/>
+      <stop offset=".52" stop-color="#690816"/><stop offset=".8" stop-color="#39040e"/><stop offset="1" stop-color="#18050c"/>
+    </linearGradient>
+    <linearGradient id="pool" x2="0" y2="1">
+      <stop stop-color="#12101a"/><stop offset="1" stop-color="#4f242d"/>
+    </linearGradient>
+    <pattern id="folds" patternUnits="userSpaceOnUse" width="58" height="400">
+      <path fill="url(#velvet)" d="M0 0h58v400H0z"/>
+    </pattern>
+    <pattern id="tiles" width="106" height="34" patternUnits="userSpaceOnUse">
+      <path d="m0 16 53-14 53 14v6L53 8 0 22Z" fill="#e8d9b6" opacity=".65"/>
+    </pattern>
+    <path id="fir" d="m0 0-5 19 3-2-8 14 6-2-11 16 8-3-11 17 10-3-16 23 11-4-15 17 25-4v17h6V87l23 7-14-20 10 4-15-22 10 5L6 41l9 5L4 28l6 3-8-14 3 2Z"/>
+    <g id="stand">
+      <use href="#fir" transform="translate(0 9) scale(.95)"/><use href="#fir" transform="translate(26 27) scale(.79)"/>
+      <use href="#fir" transform="translate(50 3)"/><use href="#fir" transform="translate(82 36) scale(.73)"/>
+      <use href="#fir" transform="translate(110 21) scale(.86)"/><use href="#fir" transform="translate(142 -6) scale(1.17)"/>
+      <use href="#fir" transform="translate(170 17) scale(.9)"/>
+    </g>
+    <g id="wood">
+      <use href="#stand"/><use href="#stand" x="184" y="8"/><use href="#stand" x="369"/>
+      <use href="#stand" x="552" y="7"/><use href="#stand" x="739"/><use href="#stand" x="930" y="12"/>
+    </g>
+    <g id="curtain">
+      <path d="M0 0H322Q279 36 260 95T169 245Q177 324 245 400H0Z" fill="url(#folds)"/>
+      <path d="M323 0Q249 183 163 245Q166 327 244 400" fill="none" stroke="#350710" stroke-width="12"/>
+      <path d="M316 0Q248 172 162 245Q161 320 237 400" fill="none" stroke="#ec9271" stroke-width="2"/>
+      <path d="M97 0Q87 83 52 134M234 0Q217 83 151 175" fill="none" stroke="#180410" stroke-width="26" opacity=".35"/>
+      <path d="M20 206Q78 244 167 237L157 259Q67 257 20 206" fill="#926139" stroke="#edc989" stroke-width="3"/>
+      <path d="m144 244 19 18 5 54-18-29-4 16-11-35Z" fill="#eab277"/>
+    </g>
+    <path id="star" d="m0-9 1 7 6 2-6 1-1 8-1-8-6-1 6-2Z"/>
+  </defs>
+  <path fill="url(#sky)" d="M0 0h1200v400H0z"/>
+  <g fill="#f5d9af">
+    <use href="#star" x="382" y="101"/><use href="#star" x="709" y="35"/><use href="#star" x="828" y="92"/>
+    <use href="#star" x="451" y="45"/><use href="#star" x="905" y="43"/>
+  </g>
+  <circle cx="600" cy="110" r="153" fill="url(#corona)"/>
+  <g fill="none" stroke="#f5d598">
+    <circle cx="600" cy="110" r="83" opacity=".55"/><circle cx="600" cy="110" r="90" stroke-dasharray="1 7"/>
+    <path d="M475 110h250M600 0v233M537 47l126 126M537 173 663 47" opacity=".55"/>
+  </g>
+  <circle cx="600" cy="110" r="55" fill="#142126" stroke="#ffe1a0" stroke-width="3"/>
+  <path d="M567 110q33-28 66 0-33 27-66 0Z" stroke="#dc985a" stroke-width="2" fill="none"/>
+  <circle cx="600" cy="110" r="10" fill="#ffdf96"/><circle cx="600" cy="110" r="5" fill="#3f161d"/>
+  <path d="M0 168 174 96l82 53 94-62 123 83 45-6 94 55L787 97l63 43 133-57 217 81v144H0Z" fill="#25494a"/>
+  <path d="m350 87 123 83-59-16-32-22 4 15-35-27-52 14Zm437 10-107 77 79-33 18 9 11-29 53 18Z" fill="#8bb0a1" opacity=".53"/>
+  <path fill="url(#fog)" d="M0 103h1200v133H0z"/>
+  <use href="#wood" transform="translate(0 147) scale(1.1)" fill="#255354"/>
+  <path d="M0 220q180-75 428 13t420-8 352 23v94H0Z" fill="#224448"/>
+  <path fill="url(#fog)" d="M0 173h1200v120H0z"/>
+  <use href="#wood" transform="translate(62 185)" fill="#112c30"/>
+  <path d="M105 263q321-13 495 13 246-27 515-24v93H105Z" fill="#102226"/>
+  <g fill="#10181b">
+    <path d="M536 278v-61l64-38 64 38v61ZM512 276v-37l27-13v50ZM653 276v-39l31-14v53Z"/>
+    <path d="M632 187h11v29h-11Z"/>
+    <path d="m522 222 78-46 78 46" fill="none" stroke="#eaaa71" stroke-width="3"/>
+    <g fill="#ffce8c">
+      <path d="M548 223h12v14h-12zm18 0h11v14h-11zm58 0h11v14h-11zm18 0h11v14h-11zm-49-21h14v12h-14Z"/>
+      <path d="M589 278v-29q11-18 22 0v29Z" fill="#fd9a52"/>
+    </g>
+  </g>
+  <g fill="#08171d">
+    <use href="#stand" transform="translate(185 94) scale(1.94)"/>
+    <use href="#stand" transform="translate(1014 94) scale(-1.94 1.94)"/>
+  </g>
+  <path d="M0 286h1200v114H0Z" fill="url(#pool)"/>
+  <path d="M158 286h884l110 114H48Z" fill="url(#tiles)" opacity=".46"/>
+  <path d="M589 278h22l89 122H485Z" fill="#ffbb79" opacity=".29"/>
+  <use href="#curtain"/><use href="#curtain" transform="translate(1200) scale(-1 1)"/>
+  <path d="M0 1h1200M0 395h1200" stroke="#e9b970" stroke-width="3"/>
+</svg>

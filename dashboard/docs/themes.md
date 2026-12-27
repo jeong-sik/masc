@@ -19,6 +19,7 @@
 | 자개 | 옻칠한 장과 빛나는 학, 꽃넝쿨 | `/dashboard/?theme=najeon` |
 | 촛불시티 | 밤바다에 비친 촛불 탑과 현수교 | `/dashboard/?theme=city` |
 | 촛불지 | 픽셀로 그린 산길과 성문, 돌다리 | `/dashboard/?theme=samguk` |
+| 심야극장 | 붉은 막 사이로 보이는 숲과 산장, 오래된 라디오 | `/dashboard/?theme=lodge` |
 
 주소에 `?theme=`이 있으면 열 때마다 그 테마를 저장합니다.
 다른 테마를 계속 쓰려면 다음에는 이 값을 뺀 주소로 여세요.

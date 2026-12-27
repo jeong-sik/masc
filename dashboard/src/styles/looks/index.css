@@ -11,6 +11,7 @@
 @import './najeon/theme.css';
 @import './city/theme.css';
 @import './samguk/theme.css';
+@import './lodge/theme.css';
 @import './palettes.css';
 @import './surfaces.css';
 @import './motion.css';
@@ -81,4 +82,10 @@
   --look-panorama: url('./samguk/panorama.svg?no-inline');
   --look-vignette: url('./samguk/vignette.svg?no-inline');
   --look-arrival: dl-scroll;
+}
+
+:root[data-dashboard-look="lodge"], [data-theme-option="lodge"] {
+  --look-panorama: url('../../assets/illustrations/lodge.svg?no-inline');
+  --look-vignette: url('./lodge/vignette.svg?no-inline');
+  --look-arrival: dl-curtain;
 }

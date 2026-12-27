@@ -1840,7 +1840,8 @@ let operator_quiz_worker_speaks_the_host_contract () = with_directory (fun _root
     {|"tools/list", "params": {}|};
     Printf.sprintf {|"tools/call", "params": {"name": "lane_observe", "arguments": {"context": %s, "binding": %s, "sources": []}}|} context binding;
     Printf.sprintf {|"tools/call", "params": {"name": "lane_act", "arguments": {"context": %s, "request_id": "act-1", "action": {"kind": "compose", "questions": 2}}}|} context;
-    {|"tools/call", "params": {"name": "lane_host_requests", "arguments": {}}|}] in
+    {|"tools/call", "params": {"name": "lane_host_requests", "arguments": {}}|};
+    {|"tools/call", "params": {"name": "lane_operator", "arguments": {"kind":"study_page","revision":"old","offset":0}}|}] in
   let input = String.concat "" (List.mapi (fun index call ->
     Printf.sprintf {|{"jsonrpc": "2.0", "id": %d, "method": %s}|} (index + 1) call ^ "\n") calls) in
   let state = Filename.concat directory "state" in
@@ -1857,7 +1858,17 @@ let operator_quiz_worker_speaks_the_host_contract () = with_directory (fun _root
   let structured position = Yojson.Safe.Util.member "structuredContent" (result position) in
   let tools = Yojson.Safe.Util.(result 1 |> member "tools" |> to_list) in
   let tool name = List.find (fun tool -> Yojson.Safe.Util.(member "name" tool) = `String name) tools in
-  check int "the worker advertises its four tools" 4 (List.length tools);
+  let name = Lane_addon_types.operator_tool in
+  let schema = Yojson.Safe.Util.member "inputSchema" (tool name) in
+  ignore (unwrap (Lane_addon_action.validate_value_schema schema));
+  let read extra = Lane_addon_action.validate_input ~name ~schema
+      (`Assoc (["kind", `String "study_page"; "revision", `String "old"] @ extra)) in
+  ignore (unwrap (read ["offset", `Int 0]));
+  ignore (unwrap (read ["offset", `Int 3; "ask_id", `String "q"]));
+  check bool "the private port refuses negative offsets" true (Result.is_error (read ["offset", `Int (-1)]));
+  check bool "a missing snapshot never retires the worker" true
+    (Yojson.Safe.Util.member "isError" (result 5) = `Bool false
+     && Yojson.Safe.Util.member "kind" (structured 5) = `String "study_unavailable");
   let schema = Yojson.Safe.Util.member "inputSchema" (tool "lane_act") in
   ignore (unwrap (Lane_addon_action.validate_schema schema));
   (* Each kind is its own closed alternative, so the host refuses a member

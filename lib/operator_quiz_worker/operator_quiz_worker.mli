@@ -2,6 +2,7 @@
     MCP server on stdio: [compose] opens a
     session, then the host asks what the worker waits for
     ([lane_host_requests]) and delivers each result ([lane_host_result]).
+    The private operator port reads a single revision of the revealed rows.
     Every decision is in [masc.operator_quiz] and every fact in the log
     under the state directory. *)
 
@@ -19,7 +20,7 @@ val call : State.t -> string -> Yojson.Safe.t option -> Mcp_protocol.Mcp_types.t
 
 module Server (T : Mcp_protocol.Transport.S) : sig
   val run : State.t -> Manifest.t -> transport:T.t -> unit
-  (** Serve the four tools over [transport] until it closes, as the MCP
+  (** Serve the quiz tools over [transport] until it closes, as the MCP
       server [masc-addon-worker operator-quiz] runs over stdio. The frame
     uses the id on the wire, including its JSON escaping. If even an
     empty tool error cannot carry the id, close before dispatch.
@@ -37,4 +38,4 @@ val options_of_args : string list -> (options, string) result
     read here, so a worker without one does not start. *)
 
 val run : options -> Eio_unix.Stdenv.base -> unit
-(** Serve the four tools over stdio until the host closes it. *)
+(** Serve the quiz tools over stdio until the host closes it. *)

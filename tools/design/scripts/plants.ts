@@ -32,6 +32,9 @@ function lone(page: Right): Planted | undefined {
   if (em <= wide(short) * WIDER || em * SET > FITS) return undefined
   return added(() => `<div ${PLANTED} style="margin:16px 0;font-size:${SET}px;line-height:1.3;${ALONE}">${broken(rest, short)}</div>`)(page)
 }
+/** A text whose first line is full with these words, in any font: the same words above it make the width. */
+const endingWith = (line: string, rest: string) => `<div ${PLANTED} style="width:max-content;margin:16px 0;font-size:16px;word-break:keep-all">` +
+  `<p style="margin:0">${line}</p><p style="margin:0;width:0;min-width:100%">${line}${rest}</p></div>`
 
 // -- The kinds. --
 
@@ -123,6 +126,16 @@ export const PLANTS: readonly Plant[] = [
   { kind: 'a date in a column that is too narrow for it', checks: ['cut'], unseen: 'words broken for want of room', plant: narrowed(() => '') },
   { kind: 'a date broken in a part that is not read out', checks: ['cut'], unseen: 'words broken inside a picture',
     plant: narrowed(page => oneOf(page, [' role="img" aria-label="Day"', ' aria-hidden="true"'])) },
+  { kind: 'a particle on another line than its quotation', checks: ['cut'], unseen: 'lines that end between a closing mark and its particle',
+    plant: added((_, page) => {
+      const [line, particle] = oneOf<readonly [string, string]>(page, [['그래서 ‘가나’', '의'], ['그래서 (가나)', '는'], ['그래서 『가나』', '를']])
+      return endingWith(line, particle)
+    }) },
+  { kind: 'a line that ends inside a phrase', checks: [], unseen: 'lines that end inside a phrase',
+    plant: added((_, page) => {
+      const [line, rest] = oneOf<readonly [string, string]>(page, [['이 빵은 하루', '60개만 굽습니다.'], ['예약은 전날', '저녁 6시까지 받습니다.'], ['We are open until nine', "o'clock."]])
+      return endingWith(line, ` ${rest}`)
+    }) },
   { kind: 'a column 3px out of line with the others', checks: [], unseen: 'edges that are nearly in line',
     plant: styled(() => 'margin-left:3px', page => {
       const inLine = (a: Both, b: Both) => a !== b && !!a.n.words && Math.abs(a.n.x - b.n.x) < 0.6 && Math.abs(a.w.x - b.w.x) < 0.6

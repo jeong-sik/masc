@@ -1,7 +1,8 @@
 // What stands beside what, where a look tells that nobody meant it: two
-// columns that read as one line, a line that runs into the margin, and a line
-// of the ground between two surfaces that nearly touch. All of it can be
-// wanted, so it is told only where the rest of the page does otherwise.
+// columns that read as one line, a line that runs into the margin, a number
+// alone in the digits of a column, and a line of the ground between two
+// surfaces that nearly touch. All of it can be wanted, so it is told only
+// where the rest of the page does otherwise.
 import { inParts } from '../share.ts'
 import { boundOf, type Check, MILLIONTHS, type Notes, type Sight } from './checks.ts'
 import type { Lettered } from './ink.ts'
@@ -50,6 +51,13 @@ const pastIn = (words: readonly Lettered[], facts: Sight['facts']): Past[] => wo
   const wide = l.past.length ? marginOf(l, words, facts) : undefined, by = end(l.ink) - facts.width + (wide ?? 0)
   return wide === undefined || by > wide ? [] : [{ l, wide, by }]
 })
+
+/** Numbers that digits of one width pull apart, and that stand in no column, for which such digits are made. */
+export function apartIn<T extends Pick<Lettered, 'x' | 'y' | 'w' | 'size' | 'digits'>>(words: readonly T[]): T[] {
+  const NEXT = 4          // In sizes of the letters: what is further up or down is in another place.
+  const isNext = (a: T, b: T) => a !== b && b.digits !== null && a.size === b.size && Math.abs(a.y - b.y) < NEXT * a.size && (inLine(a.x, b.x) || inLine(end(a), end(b)))
+  return words.filter(l => l.digits === 'apart' && !words.some(o => isNext(l, o)))
+}
 
 type Marked = Pick<Placed, 'mark' | 'x' | 'y' | 'w' | 'h'>
 interface Seam { readonly a: Marked; readonly b: Marked; readonly long: number; readonly thick: number }
@@ -103,6 +111,14 @@ export function measureBeside(sight: Sight, note: Notes): void {
     }
     if (words.length > past.length) note('margin', [0, 1], '', undefined)
   }
+
+  const apart = apartIn(words)
+  for (const [first, ...rest] of Map.groupBy(apart, l => note.meantAt('digits', l.by)).values()) {
+    if (!first) continue
+    const others = [...new Set(rest.map(l => l.at))].filter(at => at !== first.at), so = others.length ? `; so ${others.length > 1 ? 'are' : 'is'} ${few(others)}` : ''
+    note('digits', [1, 1], `"${first.text}" at ${first.at} is pulled apart: in this font tabular-nums makes a comma and a point as wide as a digit, and a number alone needs no tabular-nums${so}`, first.by, first.at)
+  }
+  if (words.length && !apart.length) note('digits', [0, 1], '', undefined)
 
   const seams = seamsIn(sight)
   /** With the first words that stand on it. */

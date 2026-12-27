@@ -252,6 +252,8 @@ export const PLANTS: readonly Plant[] = [
   { kind: 'an empty place as high as a screen', checks: ['room'], unseen: 'large empty places', plant: styled(() => 'margin-bottom:900px') },
   { kind: 'bars whose lengths contradict their numbers', checks: ['bars'], unseen: 'bars that contradict their numbers', plant: chart([72, 60], [48, 120], [30, 200]) },
   { kind: 'one bar that is cut short', checks: ['bars'], unseen: 'bars that are cut short', plant: chart([90, 110], [45, 90], [30, 60], [15, 30]) },
+  { kind: 'a large number that is pulled apart at its comma', checks: ['digits'], unseen: 'numbers that are pulled apart at their comma',
+    plant: added((_, page) => `<p ${PLANTED} style="margin:16px 0;font:700 48px/1.2 'Schibsted Grotesk',sans-serif;font-variant-numeric:tabular-nums">${oneOf(page, ['1,452', '6.1', '$0.27'])}</p>`) },
   { kind: 'a total that is not the sum of its numbers', checks: [], unseen: 'numbers that contradict each other or a chart without plain bars',
     plant: added(() => `<div ${PLANTED} style="margin:16px 0;font-size:16px">${row(['12', '9', '14', '= 45'], part => `<p style="margin:4px 0">${part}</p>`)}</div>`) },
   { kind: 'two boxes that run into each other', checks: [], unseen: 'boxes that run into each other',

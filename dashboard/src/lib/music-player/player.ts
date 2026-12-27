@@ -80,7 +80,7 @@ function rest(player: MusicPlayer): void {
 
 let arithmetic: Promise<ArrayBuffer> | null = null
 
-function arithmeticProgram(): Promise<ArrayBuffer> {
+export function arithmeticProgram(): Promise<ArrayBuffer> {
   if ('missing' in program) return Promise.reject(new Error(`이 대시보드는 음악 재생기 없이 빌드됐습니다. ${program.missing}`))
   const { url } = program
   arithmetic ??= fetch(url).then(answer => {

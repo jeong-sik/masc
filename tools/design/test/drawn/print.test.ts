@@ -141,6 +141,9 @@ test('what lies behind a page lies on paper where the drawing has it', { skip: !
     if (seen.y !== 80 || Math.abs(edge - seen.y) > 0.5) amiss.push(`an edge at ${seen.y} is at ${edge} on paper`)
     // All of a poster would be 16 million px, and each column of them is the same.
     if (across !== 1) amiss.push(`what changes only downwards is a picture of ${across} columns`)
+    // Firefox shows no more than the first dots of a row that is drawn out downwards and repeated.
+    const [part] = picturesOn((await made(browser, '<style>body{margin:0;height:400px;background:linear-gradient(90deg,#000,#fff) 0 0/150px 100%}</style>')).pdf)
+    if (!part || part.down === 1) amiss.push(`what begins again across the page is a picture of ${part?.down} rows`)
     // Whatever is drawn beside it says no more of its colours than this.
     if (edged.pdf.under(picture, '/ColorSpace') !== '/DeviceRGB') amiss.push('a picture of a ground has colours of its own')
     // The border of a root would be under such a ground, so that one stays, and it is told.
@@ -170,18 +173,23 @@ test('a soft shadow inside a box is as dark on paper and in the large picture as
 })
 
 test('what fades, and what is cut out by letters or by more than one mask, is written so that every viewer shows the same', { skip: !program }, async () => {
-  const browser = await startBrowser(program!), RIM = 6, box = { x: 100, y: 200, width: 160, height: 100 }
-  const ring = `<i id="ring" style="position:absolute;left:${box.x}px;top:${box.y}px;box-sizing:border-box;width:${box.width}px;height:${box.height}px;padding:${RIM}px;background:${INK};mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0)"></i>`
+  const browser = await startBrowser(program!), RIM = 6, ROUND = 20, box = { x: 100, y: 200, width: 160, height: 100 }
+  const ringOf = (way: string) => `<i id="ring" style="position:absolute;left:${box.x}px;top:${box.y}px;box-sizing:border-box;width:${box.width}px;height:${box.height}px;border-radius:${ROUND}px;background:${INK} border-box;${way}"></i>`
+  // A border that a gradient can have, as it is written today and as older pages write it.
+  const RINGS = [`padding:${RIM}px;mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0)`, `border:${RIM}px solid #0000;-webkit-mask:linear-gradient(#fff 0 0) padding-box,linear-gradient(#fff 0 0);-webkit-mask-composite:xor`]
   try {
-    const { pdf, words, lost } = await made(browser, `<style>body{margin:0;background:radial-gradient(#fc68,#fc60 70%),linear-gradient(#3691,#3690),#fff}</style><h1 style="background:linear-gradient(90deg,#c33,#36c);background-clip:text;color:#0000">Slow bread</h1>${ring}`), all = picturesOn(pdf)
-    // As it comes from Chromium, the words are there once more under a mask that is turned round, and each light is a program.
-    assert.equal(words.split('Slow bread').length, 2, words)
-    assert.deepEqual(all.filter(p => p.as === 'program'), [])
-    const cut = all.find(p => p.as === 'mask'), picture = Array.from({ length: pdf.next }, (_, object) => ({ object })).find(one => cut && ['/Width', '/Height'].every((name, i) => pdf.follow(pdf.under(one, name)) === [cut.across, cut.down][i])), seen = Buffer.from(pdf.body(pdf.under(picture, '/SMask')), 'latin1')
-    assert.ok(cut && near(cut.at, box, 0.5), JSON.stringify(all))
-    // Along the middle row: its rim, and nothing inside of that.
-    assert.deepEqual([0.5, RIM - 0.5, RIM + 0.5, box.width / 2, box.width - 0.5].map(x => seen[Math.floor(cut.down / 2) * cut.across + Math.floor((x / box.width) * cut.across)]), [255, 255, 0, 0, 255])
-    assert.ok(lost.some(l => l.what === 'i#ring' && l.outcome === 'frozen'), JSON.stringify(lost))
+    for (const way of RINGS) {
+      const { pdf, words, lost } = await made(browser, `<style>body{margin:0;background:radial-gradient(#fc68,#fc60 70%),linear-gradient(#3691,#3690),#fff}</style><h1 style="background:linear-gradient(90deg,#c33,#36c);background-clip:text;color:#0000">Slow bread</h1>${ringOf(way)}`), all = picturesOn(pdf)
+      // As it comes from Chromium, the words are there once more under a mask that is turned round, and each light is a program.
+      assert.equal(words.split('Slow bread').length, 2, words)
+      assert.deepEqual(all.filter(p => p.as === 'program'), [])
+      const cut = all.find(p => p.as === 'mask'), seen = Buffer.from(pdf.body(pdf.under(cut?.picture, '/SMask')), 'latin1'), at = (x: number, y: number) => seen[Math.floor((y / box.height) * cut!.down) * cut!.across + Math.floor((x / box.width) * cut!.across)]
+      assert.ok(cut && near(cut.at, box, 0.5), JSON.stringify(all))
+      // Along the middle row: its rim, and nothing inside of that. Its corners are round inside, and outside the box itself makes them so.
+      assert.deepEqual([0.5, RIM - 0.5, RIM + 0.5, box.width / 2, box.width - 0.5].map(x => at(x, box.height / 2)), [255, 255, 0, 0, 255], way)
+      assert.deepEqual([0.5, RIM + 2, ROUND - RIM].map(n => at(n, n)), [255, 255, 0], way)
+      assert.ok(lost.some(l => l.what === 'i#ring' && l.outcome === 'frozen'), JSON.stringify(lost))
+    }
   } finally { await browser.close() }
 })
 

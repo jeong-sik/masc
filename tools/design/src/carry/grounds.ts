@@ -213,12 +213,15 @@ sink.uses = [shown, blursOf, dotsBeside, sinkIn]
  * border with the colours of a gradient, all of the box was seen.
  */
 async function maskOf(style: CSSStyleDeclaration): Promise<{ readonly address: string; readonly dots: number } | undefined> {
-  const PARTS = ['image', 'size', 'position', 'repeat', 'origin', 'clip', 'mode', 'composite'], images = listed(style.maskImage), ways = listed(style.maskComposite)
+  const PARTS = ['image', 'size', 'position', 'repeat', 'origin', 'mode'], images = listed(style.maskImage), joined = style.maskComposite, ways = listed(joined)
   // A box is painted from one whole px to another.
   const [width = 0, height = 0] = boxOf(style).whole.map(Math.round)
   // One that stands in the page itself cannot be taken along.
   if (images.slice(1).every((_, i) => ways[i % ways.length] === 'add') || images.some(image => image.startsWith('url("#')) || !(width > 0 && height > 0)) return undefined
-  return pictureOf(`box-sizing:border-box;border:solid #0000;border-width:${style.borderWidth};padding:${style.padding};background:#000;${PARTS.map(name => `mask-${name}:${style.getPropertyValue(`mask-${name}`)}`).join(';')}`, { width, height }, {})
+  // Its round corners are for what is cut out inside. The box itself cuts them outside, so there the picture has none: a border image goes on into the corners, as does a mask that is not clipped.
+  const box = `box-sizing:border-box;border:solid #0000;border-width:${style.borderWidth};border-radius:${style.borderRadius};padding:${style.padding};background:#000;border-image:linear-gradient(#000 0 0) 0 fill/0`
+  // Each way of joining is read only under the name that it was written with, and an older page says xor where others say exclude.
+  return pictureOf(`${box};${PARTS.map(name => `mask-${name}:${style.getPropertyValue(`mask-${name}`)}`).join(';')};mask-clip:${style.maskClip.replaceAll('border-box', 'no-clip')};mask-composite:${joined};-webkit-mask-composite:${joined}`, { width, height }, {})
 }
 maskOf.uses = [listed, boxOf, pictureOf]
 
@@ -249,7 +252,8 @@ export async function raise(): Promise<readonly Raised[]> {
         if (!tile) continue
         const edges = !gradient || tile.small || hasEdges(image, Math.hypot(tile.width, tile.height))
         if (!tile.repeated && !(gradient && (edges || comesBack(image) || meetsElsewhere(image)))) continue
-        const picture = await pictureOf(`color:${style.color};background:${image} 0 0/${tile.width}px ${tile.height}px`, tile, { edges, way: gradient ? wayOf(image) : undefined })
+        // Firefox takes the larger scale of a tile for the one across (_getCombinedScales of pdf.js), so of a row that is drawn out downwards and repeated it shows only the first few dots.
+        const way = gradient ? wayOf(image) : undefined, picture = await pictureOf(`color:${style.color};background:${image} 0 0/${tile.width}px ${tile.height}px`, tile, { edges, way: way === 'across' && tile.repeated ? undefined : way })
         images[layer] = `url("${picture.address}")`; sizes[layer] = `${tile.width}px ${tile.height}px`
         found.push({ what, as: kind, dots: picture.dots })
       }

@@ -119,8 +119,11 @@ layout. Only Chromium also writes a PDF.
 All three engines reload the saved picture with increased system contrast
 and again without it. For live changes, Chromium and WebKit switch contrast
 alone. In Playwright Firefox 151 the contrast override updated a new media
-query but left a mounted one unchanged. The Firefox run switches the system
-colour scheme together with contrast and requires a native contrast event.
+query but left a mounted one unchanged. When both overrides arrive together,
+[the Firefox handler](https://github.com/microsoft/playwright/blob/v1.61.1/browser_patches/firefox/juggler/protocol/PageHandler.js#L270-L275)
+sets the colour scheme first. The Firefox run applies contrast, checks the
+new query, then changes the colour scheme. All engines require a native
+contrast event on the original query before the UI checks continue.
 
 Chromium uploads the desktop and phone captures under `dashboard-looks-<commit>`.
 The other runs append `-firefox` or `-webkit`. Each archive includes

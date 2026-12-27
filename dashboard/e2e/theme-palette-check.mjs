@@ -223,6 +223,13 @@ export async function checkCustomPalettes(page, choose, size, capture, directory
   console.info(size, 'palette download, install, contrast, reload and removal')
 }
 
+// Click and measure in the active tab. A background tab can stop receiving
+// the animation frames that determine whether its buttons are stable.
+async function showTab(tab) {
+  await tab.bringToFront()
+  await tab.waitForFunction(() => document.visibilityState === 'visible')
+}
+
 // The other tab exists before the first import. Its next preference write
 // must not erase the first file, and importing there must preserve both.
 async function checkSharedStorage(page, other, example) {
@@ -236,8 +243,10 @@ async function checkSharedStorage(page, other, example) {
   const selected = (tab, id) => profile(tab).locator('[data-theme-option="palette:' + id + '"][aria-pressed=true]').waitFor()
   await other.goto(page.url())
   await files(other).locator('summary').click()
+  await showTab(page)
   await files(page).locator('summary').click()
   await upload(files(page), dark)
+  await showTab(other)
   await selected(other, dark.id)
   await files(other).getByRole('group', { name: '밤바다 · night' }).and(files(other).locator('[aria-current=true]')).waitFor()
   const scale = profile(other).getByRole('slider', { name: '전체 크기' })
@@ -245,12 +254,15 @@ async function checkSharedStorage(page, other, example) {
   await scale.press('ArrowRight')
   assert.notEqual(await scale.inputValue(), initial)
   await upload(files(other), light)
+  await showTab(page)
   await selected(page, light.id)
   await page.reload()
   await selected(page, light.id)
   assert.equal(await profile(page).locator('.dl-local-grid button').count(), 2)
   assert.equal(await profile(page).getByRole('slider', { name: '전체 크기' }).inputValue(), await scale.inputValue())
+  await showTab(other)
   await scale.press('ArrowLeft')
+  await showTab(page)
   await page.waitForFunction(value =>
     document.querySelector('[data-testid=account-appearance] input[type=range]')?.value === value, initial)
   return [dark, light]
@@ -306,7 +318,9 @@ async function checkPlainBases({ page, other, visit, choose, palettes, capture }
   // from the account tab and check that the open drawer stays mounted.
   const original = await paper.elementHandle()
   for (const file of palettes) {
+    await showTab(other)
     await other.getByTestId('account-appearance').locator('[data-theme-option="palette:' + file.id + '"]').click()
+    await showTab(page)
     await page.locator('html[data-local-palette="' + file.id + '"]').waitFor()
     await waitForColours(wall)
     await waitForColours(paper)

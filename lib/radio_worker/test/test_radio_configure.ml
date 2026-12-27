@@ -153,7 +153,7 @@ let refused expected = function
   | Error (Failed reason) -> Alcotest.fail reason
   | Ok _ -> Alcotest.fail ("accepted instead of " ^ expected)
 
-let station_library ~folder db station ~at ~first ~past =
+let station_library ?music_end ~folder db station ~at ~first ~past =
   let manifest = Filename.concat folder "station-breaks.json" in
   let masters = Filename.concat folder "station-breaks" in
   let reel = Reel.create ~manifest ~folder:(Filename.concat folder "play") in
@@ -161,9 +161,12 @@ let station_library ~folder db station ~at ~first ~past =
   Alcotest.(check bool) "no calendar before publication" true
     (Option.is_none (ok (Preview.build reel station ~at)));
   Unix.mkdir masters 0o700;
+  let music_dates = match music_end with
+    | None -> []
+    | Some last -> ["ends_at", `String last] in
   let clips = [
     recording masters 10 "bumper" [];
-    recording masters 11 "original" ["music_after", `Float 0.1];
+    recording masters 11 "original" (("music_after", `Float 0.1) :: music_dates);
     recording masters 12 "campaign" [
       "channels", `List [`String "main"]; "minute", `Int 15;
       "starts_at", `String first; "ends_at", `String past];
@@ -172,7 +175,10 @@ let station_library ~folder db station ~at ~first ~past =
     Yojson.Safe.to_file manifest (`Assoc ["version", `Int 2; "clips", `List clips]);
     ok (Reel.refresh reel db station) in
   let interrupt () =
+    let previous = Reel.view reel station in
     Out_channel.with_open_bin manifest (fun out -> output_string out "{");
+    Alcotest.(check bool) "suspend the stale inventory before reload" true
+      (Result.is_error (Reel.supply previous ~channel:"main" ~at));
     Alcotest.(check bool) "reject an incomplete publication" true (Result.is_error (Reel.refresh reel db station)) in
   reel, publish, interrupt
 
@@ -196,7 +202,8 @@ let test_supply ~folder db =
   let day = Date.day (ok (Date.of_string "2026-12-31")) in
   let at = float_of_int (Radio_station.Schedule.boundary station.zone ~day ~hour:23) +. 900. in
   let past = at +. 3600. in
-  let reel, publish, interrupt = station_library ~folder db station ~at
+  let music_end = past +. 3600. in
+  let reel, publish, interrupt = station_library ~music_end:"2027-01-01T01:15:00+09:00" ~folder db station ~at
       ~first:"2026-12-31T23:15:00+09:00" ~past:"2027-01-01T00:15:00+09:00" in
   let calendar = Calendar.create reel in
   let outputs = [ok (Radio_station.Text.port "desk" "desk")] in
@@ -219,6 +226,14 @@ let test_supply ~folder db =
   let near_end = report (past -. 0.125) Preview.Operator in
   Alcotest.(check string) "local month after midnight" "2027-01" (field "month" near_end.calendar);
   absent "campaign" (Json.member "eligible" near_end.calendar);
+  Alcotest.(check (float 0.)) "only the later expiry still applies" music_end
+    (Json.member "expires_at" near_end.calendar |> Json.to_float);
+  let notice_only = report music_end Preview.Operator in
+  flag "ready" false notice_only.calendar;
+  let eligible = Json.member "eligible" notice_only.calendar in
+  Alcotest.(check int) "the notice alone remains" 1 (Json.member "bumper" eligible |> Json.to_int);
+  absent "original" eligible;
+  Alcotest.(check bool) "unbounded material has no expiry" true (Json.member "expires_at" notice_only.calendar = `Null);
   (* The master still supplies the forecast. Reading the page cannot restore
      the play copy or treat the booked campaign as an untimed notice. *)
   let view = Reel.view reel station in
@@ -226,7 +241,7 @@ let test_supply ~folder db =
    | Available { ready; eligible; expires_at } ->
      Alcotest.(check bool) "other channels retain the general material" true ready;
      absent "campaign" eligible;
-     Alcotest.(check (option (float 0.))) "no expiry from a different channel" None expires_at
+     Alcotest.(check (option (float 0.))) "no expiry from a different channel" (Some music_end) expires_at
    | Unpublished | Interrupted_supply -> Alcotest.fail "expected a published library");
   let bumper = match List.find_opt (fun (clip : Reel.clip) -> clip.kind = Reel.Laws.Bumper) (Reel.clips view) with
     | Some clip -> clip

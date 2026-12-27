@@ -174,9 +174,9 @@ let looks_without_leaving_words ~sw folder =
         is "the place on the page" true (get "x" asked.question = `Int 195 && get "y" asked.question = `Int 40);
         Answers sample));
   List.iter (fun fields ->
-      let ending, _, effect = operates run (action "inspect" fields) in
+      let ending, _, does_ = operates run (action "inspect" fields) in
       check "no measurement for this place" "failed_before_effect" ending;
-      is "no write" true (effect = Some Call.Reads_only))
+      is "no write" true (does_ = Some Call.Reads_only))
     [ inspect (Bytes.name "another picture") at_a_place;
       inspect picture (("x", `Int 390) :: List.remove_assoc "x" at_a_place);
       inspect picture (("frame", string "no such frame") :: List.remove_assoc "frame" at_a_place) ];

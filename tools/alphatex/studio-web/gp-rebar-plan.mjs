@@ -151,15 +151,20 @@ export function planRebar(tree, score, { track, staff, voice }, first, last, lim
   if (!stave.bars.some(b => b.voices[voice])) throw new Error('보표에서 정리할 성부를 선택하세요.')
   const { staffSlot } = gpPlace(tree, score, pos)
   const rows = [], sources = []
-  let zone = 0
+  let zone = 0, startAt = 0
   for (let bar = first; bar <= last; bar++) {
     if (bar > first && jump(tree, score, bar)) zone++
-    rows.push(readBar(tree, score, { ...pos, bar }, sources, zone))
+    const row = readBar(tree, score, { ...pos, bar }, sources, zone)
+    // A missing voice is silence in this measure, not an invitation to
+    // pull the next phrase forward. Only earlier overflow can fill it.
+    if (!row.ids.length) startAt = rows.length + 1
+    rows.push({ ...row, startAt })
   }
   checkConnections(sources)
   checkFollowingSimile(tree, staffSlot, last)
   let cursor = 0
   for (const [index, source] of sources.entries()) {
+    cursor = Math.max(cursor, rows[source.pos.bar - first].startAt)
     let left = lengthOf(source.beat)
     if (left[0] <= 0n) problem(source, '길이가 있는 박을 선택하세요.')
     while (left[0] > 0n) {
@@ -181,7 +186,7 @@ export function planRebar(tree, score, { track, staff, voice }, first, last, lim
       if (row.remaining[0] === 0n) cursor++
     }
   }
-  for (const row of rows) complete(row)
+  for (const row of rows) if (row.ids.length || row.parts.length) complete(row)
   const changed = rows.some(({ ids, parts }) => ids.length !== parts.length ||
     parts.some((p, i) => p.value || p.source.id !== ids[i]))
   if (!changed) throw new Error('선택한 성부가 이미 마디마다 박자표에 맞습니다.')

@@ -104,13 +104,19 @@ dispatch `alphatex-native.yml` directly.
 
 The Alphatex job keeps its JavaScript suite and installation checks on web
 changes. It omits the standalone Swift probes only for ordinary PRs to main
-whose checkout matches the event's base and head, with changes to Studio web
+whose checkout matches the selected base and PR head, with changes to Studio web
 modules or styles and optionally dashboard sources, UI tests, documentation
 or the top-level `tools/alphatex/test/*.test.mjs` entries run by Node.
 Changing only tests still runs the full job. So does changing a test helper,
 since the native probes import shared fixtures from `test/helpers/`.
 The probes and their helpers do not read `studio-web/` or the Node test
 entries. Update `scripts/ci/alphatex_native_scope.py` if that changes.
+
+GitHub can build the merge against a newer main than the event names.
+The caller passes the base it actually compared (`suite_since`). The macOS
+job verifies the checkout's merge SHA, first parent and second parent
+against the run's SHA, that base and the PR head respectively. If any
+value is missing or differs, it runs both suites.
 
 The native step holds one CoreMIDI client while Bash runs the Swift probes.
 It creates no ports or endpoints. This keeps MIDIServer alive while the next

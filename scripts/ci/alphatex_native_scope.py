@@ -44,9 +44,10 @@ def web_only(repo: Path, event: Mapping[str, str]) -> bool:
     ):
         return False
 
-    # A stale event or shallow checkout cannot identify the inputs that changed.
+    # For an ordinary PR the selector compared the merge with its first
+    # parent. Require the same comparison here, even if main advanced.
     commit = git_output(repo, "rev-list", "-1", "--parents", "HEAD")
-    expected = [event.get("GITHUB_SHA"), event.get("BASE_SHA"), event.get("HEAD_SHA")]
+    expected = [event.get("GITHUB_SHA"), event.get("SINCE"), event.get("HEAD_SHA")]
     if commit is None or os.fsdecode(commit).split() != expected:
         return False
 

@@ -8,7 +8,12 @@ on:
   workflow_dispatch: {}
   # PR type-check selects the entire stack's diff at the top, including
   # when only a lower layer touches this package.
-  workflow_call: {}
+  workflow_call:
+    inputs:
+      since:
+        description: Base of the merge diff used to select this job
+        type: string
+        required: true
 
 permissions:
   contents: read
@@ -32,7 +37,8 @@ jobs:
       - name: Check the inputs to the Swift probes
         id: scope
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          # The event can still name an older main than the merge GitHub built.
+          SINCE: ${{ inputs.since }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           STACK_JSON: ${{ toJSON(github.event.pull_request.stack) }}
         run: python3 scripts/ci/alphatex_native_scope.py >> "$GITHUB_OUTPUT"

@@ -1,9 +1,0 @@
-foundation menu
-colour
-  paper = #f7f0e6
-  ink = #2f2118
-  accent = #a8431c
-scale
-  title.size = 30px..46px
-space
-  gap = 16px

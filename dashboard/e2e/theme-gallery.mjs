@@ -12,6 +12,7 @@ import { graphqlOperation } from '../src/test-support/graphql-request.ts'
 import { settingsPagePath } from '../src/workspaces/settings/settings-catalog.ts'
 import { themeFixtures } from './theme-fixtures.mjs'
 import { checkConversations } from './theme-conversations.mjs'
+import { checkFlowOrders, withFlowReadings } from './theme-flow-orders.mjs'
 import { checkCustomPalettes } from './theme-palette-check.mjs'
 import { checkWorkshop } from './theme-workshop.mjs'
 import { boardArticleSelector, checkRoutes } from './theme-routes.mjs'
@@ -118,7 +119,7 @@ async function checkScheduleReturn(page) {
   }
 }
 
-async function scenario(origin, mobile, conversations) {
+async function scenario(origin, mobile, journey) {
   const size = mobile ? 'phone' : 'desktop'
   const viewport = mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 }
   const context = await browser.newContext({ viewport, screen: viewport, isMobile: mobile, hasTouch: mobile,
@@ -151,11 +152,13 @@ async function scenario(origin, mobile, conversations) {
       await page.evaluate(address => { location.hash = address }, path)
       await page.locator('.ap-main:not([aria-busy]) ' + selector).first().waitFor()
     }
+    if (journey === 'flows') await withFlowReadings(page, origin)
     await page.goto(origin + '/dashboard/#' + ROUTE.lanes)
     const filter = page.getByTestId('lanes-filter-input')
     const dawn = page.getByTestId('lanes-spotlight-card-dawn')
     await dawn.waitFor()
-    if (conversations) {
+    if (journey === 'flows') return await checkFlowOrders(page, capture)
+    if (journey === 'conversation') {
       await checkConversations({ page, mobile, size, visit, choose, capture })
       return
     }
@@ -262,7 +265,7 @@ async function scenario(origin, mobile, conversations) {
     console.info(size, 'selected, navigated, reloaded, restored')
   } catch (error) {
     const [page] = context.pages()
-    if (page) await capture(page, size + (conversations ? '-conversation-failure' : '-failure'))
+    if (page) await capture(page, size + '-' + journey + '-failure')
     throw error
   } finally {
     await context.close()
@@ -279,10 +282,10 @@ try {
   }
   const origin = `http://127.0.0.1:${vite.httpServer.address().port}`
   browser = await chromium.launch()
-  for (const conversations of [true, false]) {
-    for (const mobile of [false, true]) {
+  for (const journey of ['conversation', 'flows', 'gallery']) {
+    for (const mobile of journey === 'flows' ? [false] : [false, true]) {
       try {
-        await scenario(origin, mobile, conversations)
+        await scenario(origin, mobile, journey)
       } catch (error) {
         errors.push(error instanceof Error ? error.stack : String(error))
       }

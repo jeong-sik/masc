@@ -191,6 +191,8 @@ export function onlySource(flow: SceneFlow): SceneEnd | undefined {
   return sources.length === 1 ? sources[0] : undefined
 }
 
+export const isSilentEvent = (event: SceneEvent) => event.produced === false
+
 /** Only a personal jack attributes the passage to one Keeper. A group's
  * roster is current, while its counters include earlier deliveries. */
 export function directKeeper(end: SceneEnd): string | undefined {

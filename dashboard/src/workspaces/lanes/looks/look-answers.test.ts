@@ -11,6 +11,7 @@ import {
 } from '../../../shell/shell-state'
 import { makeSignedInSession } from '../../../test-support/auth-session'
 import { stillClock } from '../../../test-support/still-clock'
+import { lineOrders } from '../../../flow-views/line-order'
 import type { Candle } from '../../../flow-views/candle'
 import type { LaneLook } from './look-stage'
 import type { MoveQuestion, MoveWords } from './lane-moves'
@@ -45,7 +46,7 @@ let reply: (response: Response) => void
 async function look() {
   const stages: LookStage[] = []
   const entry: LaneLook = {
-    id: 'ink',
+    id: 'ink', order: lineOrders.lowVolume,
     loadCards: async () => '',
     name: '시험', ground: 'black', ink: 'white', accent: 'gold', small: '',
     load: async () => ({

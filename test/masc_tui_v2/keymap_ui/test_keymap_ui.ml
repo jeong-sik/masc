@@ -1185,8 +1185,14 @@ let test_json_tree_non_string_secrets_and_bearer () =
        (value_of raw_lines "$.credentials.pin"));
   Alcotest.(check bool) "Bearer prose sentence not redacted" false
     (Json_tree.is_secret_value "Send a Bearer authentication header");
-  Alcotest.(check bool) "Bearer prose phrase not redacted" false
-    (Json_tree.is_secret_value "Bearer authentication");
+  Alcotest.(check bool) "Bearer multi-word prose phrase not redacted" false
+    (Json_tree.is_secret_value "Bearer authentication header");
+  Alcotest.(check bool) "Bearer sentence starting with Bearer not redacted" false
+    (Json_tree.is_secret_value "Bearer tokens open the door; ./next.sh");
+  Alcotest.(check bool) "standalone opaque Bearer token redacted" true
+    (Json_tree.is_secret_value "Bearer abcdefghijkl");
+  Alcotest.(check bool) "standalone hyphenated Bearer token redacted" true
+    (Json_tree.is_secret_value "Bearer sample-value");
   Alcotest.(check bool) "Bearer token with digit redacted" true
     (Json_tree.is_secret_value "Bearer abcdef123");
   Alcotest.(check bool) "sk- underscore body redacted" true

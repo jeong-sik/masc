@@ -73,6 +73,7 @@ const SECRET_VALUE_TOKEN_RES: readonly RegExp[] = [
   /\b(?:github_pat_|gh[pousr]_)[A-Za-z0-9_.-]+/,
   /\b(?:mpat_|msvc_|mplay_)[A-Za-z0-9_.-]+/,
   /\bBearer[ \t]+[A-Za-z0-9._~+/-]*[0-9][A-Za-z0-9._~+/=-]*/i,
+  /^Bearer[ \t]+[A-Za-z0-9][A-Za-z0-9._~+/=-]{5,}$/i,
 ]
 
 function formatPayloadBytes(bytes: number): string {

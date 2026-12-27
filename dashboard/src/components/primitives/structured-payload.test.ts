@@ -288,10 +288,12 @@ describe('StructuredPayloadView', () => {
     expect(proseHoldsSecret('accessTokenCount=4')).toBe(false)
   })
 
-  it('matches Secret_patterns on Bearer digit requirement, underscore sk-/xox- bodies, and command-key masking outside approvals', () => {
+  it('matches Secret_patterns on Bearer prose vs standalone tokens, underscore sk-/xox- bodies, and command-key masking outside approvals', () => {
     expect(isSecretJsonValue('Send a Bearer authentication header')).toBe(false)
-    expect(isSecretJsonValue('Bearer authentication')).toBe(false)
-    expect(isSecretJsonValue('Bearer abcdefghijkl')).toBe(false)
+    expect(isSecretJsonValue('Bearer authentication header')).toBe(false)
+    expect(isSecretJsonValue('Bearer tokens open the door; ./next.sh')).toBe(false)
+    expect(isSecretJsonValue('Bearer abcdefghijkl')).toBe(true)
+    expect(isSecretJsonValue('Bearer sample-value')).toBe(true)
     expect(isSecretJsonValue('Bearer abcdef123')).toBe(true)
     expect(isSecretJsonValue('sk-_proj_abc123')).toBe(true)
     expect(isSecretJsonValue('xoxb-_123_abc')).toBe(true)

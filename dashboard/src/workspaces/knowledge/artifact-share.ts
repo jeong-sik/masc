@@ -21,6 +21,7 @@ import { uuidV7 } from '../../lib/uuid'
 import { pushShellToast } from '../../shell/shell-state'
 import { readWorkspacePrecondition } from '../work/types'
 import { artifactReaderPath, documentShare, shareSnapshot } from './artifact-share-state'
+import { beginShareRequest, sharePending } from './artifact-share-requests'
 import type { ArtifactRevisionRef, ArtifactShareSnapshot, ArtifactShareState } from './types'
 
 export type ArtifactShareOutcome =
@@ -140,9 +141,6 @@ export function ArtifactShareControl(props: {
    */
   readonly share: ArtifactShareState
   readonly canManage: boolean
-  /** A revision switch remounts the control while the publication is still changing. */
-  readonly busy: boolean
-  readonly onBusy: (artifactId: string, busy: boolean) => void
   /**
    * The control learned the server's state, from an answer or a read. The page keeps it for the control that
    * is drawn next, if it still shows that artifact. The control reports also after it is gone.
@@ -155,10 +153,7 @@ export function ArtifactShareControl(props: {
   readonly onReread: (artifactId: string) => void
 }) {
   const share = props.share
-  const busy = props.busy
-  const setBusy = (value: boolean) => props.onBusy(props.artifactId, value)
-  // Two clicks can arrive before the render that disables the button.
-  const inFlight = useRef(false)
+  const busy = sharePending(props.artifactId)
   const mounted = useRef(true)
   useEffect(() => {
     mounted.current = true
@@ -167,13 +162,13 @@ export function ArtifactShareControl(props: {
   const shared = share !== 'unknown' && share.shared
 
   const toggle = async () => {
-    if (busy || inFlight.current || share === 'unknown') return
+    if (share === 'unknown') return
+    const finish = beginShareRequest(props.artifactId)
+    if (!finish) return
     const turningOn = !share.shared
     const epoch = currentSessionEpoch()
     const sameSession = () => isEpochCurrent(epoch)
     const noticeFor = (message: string) => mounted.current ? message : `${props.artifactId} · ${message}`
-    inFlight.current = true
-    setBusy(true)
     let reread = false
     try {
       const outcome = await changeArtifactShare(props.artifactId, props.latestShown, turningOn, epoch)
@@ -200,28 +195,27 @@ export function ArtifactShareControl(props: {
       const now = await readArtifactShare(props.artifactId)
       if (sameSession()) props.onShare(props.artifactId, now)
     } finally {
-      inFlight.current = false
-      setBusy(false)
+      finish()
       // Gone before the answer came: the page may show the document as it was before the change.
       if (!mounted.current && sameSession()) reread = true
-      if (reread) props.onReread(props.artifactId)
+      if (reread && sameSession()) props.onReread(props.artifactId)
     }
   }
 
   const recheck = async () => {
-    if (busy || inFlight.current) return
+    const finish = beginShareRequest(props.artifactId)
+    if (!finish) return
     const epoch = currentSessionEpoch()
-    inFlight.current = true
-    setBusy(true)
-    const now = await readArtifactShare(props.artifactId)
-    inFlight.current = false
-    setBusy(false)
-    if (!isEpochCurrent(epoch)) return
-    props.onShare(props.artifactId, now)
+    try {
+      const now = await readArtifactShare(props.artifactId)
+      if (isEpochCurrent(epoch)) props.onShare(props.artifactId, now)
+    } finally {
+      finish()
+    }
   }
 
   const copyLink = async () => {
-    if (busy || inFlight.current || share === 'unknown' || !share.shared || share.reader === 'invalid') return
+    if (sharePending(props.artifactId) || share === 'unknown' || !share.shared || share.reader === 'invalid') return
     const epoch = currentSessionEpoch()
     const href = share.reader === 'workspace' ? artifactShareUrl(props.artifactId) : share.reader.href
     const copied = await copyToClipboard(href)

@@ -13,6 +13,9 @@
     let muted = false;
     let reading = false;
     let leavingCall = false;
+    const preview = window.RadioLivePreview?.bind({
+      language: t, channel, interrupt, useDraft, inCall: () => Boolean(call) || dialog.open,
+    });
     const openingLine = () => part("opening").value.trim();
 
     function status(code, message) {
@@ -79,11 +82,10 @@
             "이 탭의 방송을 잠시 멈춥니다. 마이크 음성과 요청한 방송 정보를 OpenAI에 보내며 통화 시간과 도구 사용에 따라 요금이 듭니다."));
       put("start", studio ? t("Start private rehearsal", "비공개 리허설 시작") : t("Start voice call", "마이크로 대화 시작"));
       const supported = window.isSecureContext && window.RTCPeerConnection && window.AudioContext &&
-        window.RadioLiveAudio && window.RadioLiveTools && (studio || navigator.mediaDevices?.getUserMedia);
+        window.RadioLivePeer && window.RadioLiveAudio && window.RadioLiveTools &&
+        (studio || navigator.mediaDevices?.getUserMedia);
       part("start").disabled = !supported || availability !== "ready";
-      if (availability !== "ready") {
-        status("problem", t("Check the private Live settings on this Mac.", "Mac의 openai-live.toml 설정과 파일 권한을 확인하세요."));
-      } else if (!supported) {
+      if (!supported) {
         status("problem", t("Open this page in a browser with WebRTC on localhost.", "WebRTC를 지원하는 로컬 브라우저에서 열어 주세요."));
       } else {
         idle();
@@ -132,7 +134,8 @@
     }
 
     function start() {
-      if (call || part("start").disabled || channel() !== target?.id || !dialog.open) return;
+      if (availability !== "ready" || preview?.active() || call || part("start").disabled
+          || channel() !== target?.id || !dialog.open) return;
       const opening = openingLine();
       if (studio && !opening) {
         status("missing-opening", t("Write an opening line first.", "진행자의 첫 멘트를 입력해 주세요."));
@@ -186,7 +189,8 @@
       clear();
     }
     button.addEventListener("click", () => {
-      if (!target || call || dialog.open) return;
+      if (availability !== "ready" || preview?.active() || !target || call || dialog.open) return;
+      window.RadioListening?.closePanel();
       put("channel", target.name);
       put("title", t("Talk to the station", "라디오와 대화"));
       put("dismiss", t("Close", "닫기"));
@@ -246,11 +250,12 @@
         if (!next || target?.id !== next.id || availability !== state) dismiss({ leaving: true });
         availability = state;
         target = next;
-        button.hidden = !next || !["ready", "configuration"].includes(state);
-        button.textContent = t("Talk to the station", "라디오와 대화");
+        button.hidden = !next || state !== "ready";
+        button.textContent = t("Voice call · Paid", "라디오와 대화 · 유료");
+        preview?.configure(state, next);
       },
-      busy: () => Boolean(call),
-      reading(value) { reading = value; review(); },
+      busy: () => Boolean(call || preview?.busy()),
+      reading(value) { reading = value; review(); preview?.reading(value); },
     };
   }
 

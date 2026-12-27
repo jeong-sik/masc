@@ -47,6 +47,7 @@
         default: return { status: "unknown_tool" };
       }
       const result = await context(channel, signal);
+      if (signal.aborted) return { status: "channel_changed" };
       if (!result.facts) return result;
       const { facts } = result;
       onContext(facts);

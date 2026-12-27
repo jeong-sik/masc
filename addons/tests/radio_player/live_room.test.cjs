@@ -44,7 +44,7 @@ function receiver(availability = "ready", receipt) {
     addEventListener(name, listener) { (pageEvents[name] ||= []).push(listener); },
     isSecureContext: true, AudioContext: class {}, RTCPeerConnection: class {},
     navigator: { language: "ko", mediaDevices: { getUserMedia() { assert.fail("physical microphone"); } } },
-    crypto: {}, RadioLiveTools: {},
+    crypto: {}, RadioLiveTools: {}, RadioLivePeer: {},
     RadioRequestReceipts: {
       async reserve() { return { id: require("node:crypto").randomBytes(16).toString("hex"), release() {} }; },
     },

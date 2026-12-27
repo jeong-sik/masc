@@ -1,0 +1,45 @@
+<style>
+body{margin:0;font:16px/1.6 sans-serif;color:var(--ink);background:var(--paper)}
+header{display:flex;justify-content:space-between;align-items:center;padding:16px 24px;border-bottom:1px solid #d9cbb8}
+nav{display:flex;gap:16px}
+nav a{color:inherit;text-decoration:none}
+main{max-width:960px;margin:0 auto;padding:24px}
+h1{font-size:var(--title-size);line-height:1.15;margin:0 0 16px}
+h2{font-size:22px;margin:0 0 12px}
+.lede{font-size:18px;max-width:38em;margin:0 0 32px}
+.loaves{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:var(--gap);margin-bottom:40px}
+.loaf{background:#fff;border-radius:12px;padding:16px;box-shadow:0 1px 3px rgba(60,40,20,.2)}
+.loaf h3{font-size:18px;margin:0 0 4px}
+.loaf p{margin:0}
+.loaf .price{color:var(--accent);font-weight:700}
+table{border-collapse:collapse;width:100%;margin-bottom:32px}
+td,th{padding:8px 12px;border-bottom:1px solid #d9cbb8;text-align:left}
+td:last-child{text-align:right}
+.order{display:inline-block;background:var(--accent);color:#fff;padding:10px 20px;border-radius:999px}
+footer{padding:24px;text-align:center;font-size:14px;color:#6b5a48}
+.quiet{opacity:.6;font-size:.9em}
+.wide{grid-column:1/-1;padding:24px}
+@media (max-width:600px){
+.lede{font-size:16px}
+}
+</style>
+<header><strong class="name">Slow Loaf</strong><nav><a href="#today">Today</a><a href="#week">This week</a><a href="#find">Find us</a></nav></header>
+<main>
+  <h1>Bread that takes two days</h1>
+  <p class="lede">We mix in the evening, wait through the night and bake before the street wakes up. What is on the shelf by eight is all there is.</p>
+  <section class="loaves">
+    <article class="loaf"><h3>Dark rye</h3><p>Sour and dense, keeps for a week.</p><p class="price">6.50</p></article>
+    <article class="loaf"><h3>Country white</h3><p>A thick crust and large holes.</p><p class="price">5.20</p></article>
+    <article class="loaf"><h3>Walnut and fig</h3><p>On Thursdays, when the figs are good.</p><p class="price">7.80</p></article>
+    <article class="loaf"><h3>Seeded roll</h3><p>Four kinds of seeds.</p><p class="price">1.40</p></article>
+  </section>
+  <h2>This week</h2>
+  <table>
+    <tr><th>Day</th><th>From the oven</th><th>Left</th></tr>
+    <tr><td>Thursday</td><td>Walnut and fig, dark rye</td><td>12</td></tr>
+    <tr><td>Friday</td><td>Country white, seeded rolls</td><td>30</td></tr>
+    <tr><td>Saturday</td><td>All of them, until noon</td><td>48</td></tr>
+  </table>
+  <a class="order" href="#order">Keep one for me</a>
+</main>
+<footer><p>Open from Thursday to Saturday, eight to two</p></footer>

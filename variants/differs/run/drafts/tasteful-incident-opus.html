@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>결제 장애 진행 중 · 당직실</title>
+<!-- 화면의 이름, 수치, 시각은 모두 예시 데이터입니다. -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@500;600;700&family=Gothic+A1:wght@400;500;600;700;800&display=swap">
+<style>
+:root{
+  --ground:#1b282e;
+  --raise:#24343b;
+  --rule:#34474f;
+  --text:#dde4e0;
+  --dim:#a3b3b5;
+  --s1:#f0775c; --s2:#dcae48; --s3:#84a0aa;
+  --red:#a83622; --red-ink:#fff0e4; --red-dim:#ffd3c2;
+  --ochre:#57461b; --ochre-ink:#f8ebc9;
+  --steel:#2d424b;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html{background:var(--ground);color-scheme:dark}
+body{
+  width:1440px;margin:0 auto;color:var(--text);
+  font:500 16px/1.5 "Barlow Semi Condensed","Gothic A1","Apple SD Gothic Neo","Malgun Gothic",sans-serif;
+  font-variant-numeric:tabular-nums;word-break:keep-all;
+  -webkit-font-smoothing:antialiased;
+}
+a{color:inherit;text-underline-offset:4px;text-decoration-thickness:1px}
+button{font:inherit;color:inherit;cursor:pointer}
+:focus-visible{outline:3px solid #fff0e4;outline-offset:3px}
+h2{font-size:24px;font-weight:700;line-height:1.3}
+
+/* 상단 */
+.top{display:flex;align-items:center;height:68px;padding:0 40px;gap:40px}
+.name{font-size:21px;font-weight:800;text-decoration:none}
+.top nav{display:flex;gap:26px}
+.top nav a{text-decoration:none;color:var(--dim);padding:8px 0}
+.top nav a:hover{color:var(--text);text-decoration:underline}
+.me{margin-left:auto;color:var(--dim)}
+.me b{color:var(--text);font-weight:600}
+.clock{font-size:30px;font-weight:600;line-height:1}
+
+/* 진행 중 */
+.live{display:grid;grid-template-columns:900px 540px}
+.now{grid-row:1/3;background:var(--red);color:var(--red-ink);padding:34px 40px 24px}
+.meta{display:flex;gap:18px;font-size:17px;font-weight:600}
+.now .meta span:last-child{margin-left:auto}
+.now h1{font-size:68px;line-height:1.16;font-weight:800;letter-spacing:-.035em;margin:18px 0 18px -3px}
+.now p{font-size:19px;line-height:1.6;max-width:680px}
+.acts{display:flex;gap:12px;margin:26px 0 12px}
+.acts button,.acts a{
+  height:56px;padding:0 24px;font-size:19px;font-weight:700;border-radius:4px;
+  display:flex;align-items:center;text-decoration:none;white-space:nowrap;
+  background:transparent;border:2px solid #e79a86;
+}
+.acts button:hover,.acts a:hover{background:#8f2b19}
+.acts .take{background:var(--red-ink);color:#7d2212;border-color:var(--red-ink);padding:0 38px}
+.acts .take:hover{background:#fff}
+.now .esc{font-size:17px}
+.plot{display:block;width:100%;height:auto;margin-top:22px}
+.plot text{font-size:16px;font-weight:600;fill:var(--red-ink)}
+.plot .ax{fill:var(--red-dim);font-weight:500}
+
+.other{padding:30px 40px 28px 36px;display:flex;flex-direction:column}
+.watch{background:var(--ochre);color:var(--ochre-ink)}
+.morning{background:var(--steel)}
+.other .meta span:last-child{margin-left:auto}
+.other h2{font-size:29px;letter-spacing:-.02em;margin:12px 0 8px}
+.other p{font-size:17px;line-height:1.6}
+.other .foot{margin-top:auto;padding-top:16px;display:flex;justify-content:space-between}
+
+/* 아래 */
+.below{display:grid;grid-template-columns:820px 440px;column-gap:100px;padding:48px 40px 64px}
+.head{display:flex;align-items:baseline;justify-content:space-between;margin-bottom:6px}
+.head a{color:var(--dim)}
+.head a:hover{color:var(--text)}
+.sub{color:var(--dim);margin-bottom:18px}
+table{width:100%;border-collapse:collapse}
+th{font-weight:500;text-align:left;color:var(--dim)}
+td,th{white-space:nowrap}
+
+.log{table-layout:fixed}
+.log td,.log tbody th{height:36px}
+.log thead th{height:30px;font-size:15px}
+.log tbody{border-top:1px solid var(--rule)}
+.log tbody th{vertical-align:top;padding-top:6px;color:var(--text);font-weight:600}
+.log .sev{font-weight:600}
+.v1{color:var(--s1)}.v2{color:var(--s2)}.v3{color:var(--dim)}
+.log .svc{color:var(--dim)}
+.log .dur{text-align:right;padding-right:20px}
+.log .on td{font-weight:700}
+.log .on .svc{color:var(--text)}
+.log tbody tr:hover td{background:var(--raise)}
+.log td.tr,.log tbody tr:hover td.tr{
+  padding:0;position:relative;
+  background:
+    linear-gradient(var(--rule),var(--rule)) 50% 0/1px 100% no-repeat,
+    linear-gradient(90deg,#293c44 25%,transparent 25%);
+}
+.tr i{
+  position:absolute;top:11px;height:14px;min-width:4px;
+  left:calc(var(--s)/1440*100%);width:calc(var(--d)/1440*100%);
+  background:var(--s3);
+}
+.tr .b1{background:var(--s1)}.tr .b2{background:var(--s2)}
+.hours{display:flex;justify-content:space-between}
+
+.svcs td{height:33px}
+.svcs th{height:30px;font-size:15px}
+.svcs td+td+td,.svcs th+th+th{text-align:right}
+.svcs td:nth-child(n+2){color:var(--dim)}
+.svcs td:first-child{font-size:17px}
+.svcs .bad td{height:40px;font-weight:700;color:var(--text)}
+.svcs .bad td:first-child{padding-left:12px}
+.svcs .bad td:last-child{padding-right:12px}
+.svcs .d1 td{background:var(--red);color:var(--red-ink)}
+.svcs .d2 td{background:var(--ochre);color:var(--ochre-ink)}
+.svcs .d3 td{background:var(--steel)}
+.svcs .bad+tr:not(.bad) td{padding-top:6px;height:39px}
+
+.duty{margin-top:44px}
+.duty td,.duty tbody th{height:34px}
+.duty tbody tr{border-top:1px solid var(--rule)}
+.duty thead th{height:30px;font-size:15px}
+.duty tbody th{color:var(--text)}
+.duty td{color:var(--dim)}
+.duty .mine{color:var(--text);font-weight:700}
+.duty .cur{background:var(--text);color:#1b282e;font-weight:700;padding-left:10px}
+.duty .past{color:#7f9296}
+.call{margin-top:16px}
+</style>
+</head>
+<body>
+
+<header class="top">
+  <a class="name" href="#now">당직실</a>
+  <nav aria-label="주 메뉴">
+    <a href="#log">장애 기록</a>
+    <a href="#services">서비스</a>
+    <a href="#duty">당번</a>
+    <a href="#runbooks">런북</a>
+  </nav>
+  <div class="me"><b>한도윤</b> 님, 09:00까지 1차 당번</div>
+  <time class="clock" datetime="2026-12-25T03:12+09:00">03:12</time>
+</header>
+
+<main>
+<section class="live" aria-label="진행 중인 장애 3건">
+  <article class="now" id="now">
+    <div class="meta"><span>SEV1</span><span>payment-api</span><span>03:01 시작, 11분째</span></div>
+    <h1>결제 10건 중 4건이<br>실패하고 있습니다</h1>
+    <p>카드 결제만 실패합니다. 간편결제와 계좌이체는 정상입니다. 02:55 배포 직후부터 실패율이 올랐습니다.</p>
+    <div class="acts">
+      <button class="take" type="button">내가 맡기</button>
+      <button type="button">v4.18.1로 되돌리기</button>
+      <a href="#runbooks">카드 결제 런북</a>
+    </div>
+    <p class="esc">아직 맡은 사람이 없습니다. 03:16이 지나면 2차 당번 서지안 님에게 전화가 갑니다.</p>
+
+    <svg class="plot" viewBox="0 0 880 148" role="img" aria-label="카드 결제 실패율. 02:55 배포 전 1% 미만에서 현재 38%까지 상승">
+      <path d="M0 118.500L355 118L383 117L410 114L437 106L465 95L492 80L519 65L574 42L629 28L711 16L765 13L820 15.500V120H0Z" fill="#7d2212"/>
+      <path d="M0 118.500L355 118L383 117L410 114L437 106L465 95L492 80L519 65L574 42L629 28L711 16L765 13L820 15.500" fill="none" stroke="#fff0e4" stroke-width="3" stroke-linejoin="round"/>
+      <path d="M355 12V120" stroke="#ffd3c2" stroke-width="1.500"/>
+      <circle cx="519" cy="65" r="5.500" fill="#fff0e4"/>
+      <circle cx="820" cy="15.500" r="5.500" fill="#fff0e4"/>
+      <text x="345" y="25" text-anchor="end">02:55 배포 v4.18.2</text>
+      <text x="507" y="58" text-anchor="end">03:01 알림</text>
+      <text x="833" y="22" style="font-size:22px;font-weight:700">38%</text>
+      <text x="0" y="25">카드 결제 실패율</text>
+      <text class="ax" x="0" y="142">02:42</text>
+      <text class="ax" x="820" y="142" text-anchor="end">03:12</text>
+    </svg>
+  </article>
+
+  <article class="other watch">
+    <div class="meta"><span>SEV2</span><span>search</span><span>41분째</span></div>
+    <h2>새 상품이 검색에 늦게 나옵니다</h2>
+    <p>색인이 41분 밀려 있습니다. 기존 상품 검색은 정상이고, 밀린 양은 02:50부터 줄고 있습니다.</p>
+    <div class="foot"><span>오세린 님이 02:44부터 확인 중</span><a href="#log">자세히</a></div>
+  </article>
+
+  <article class="other morning">
+    <div class="meta"><span>SEV3</span><span>batch-settle</span><span>2시간 24분째</span></div>
+    <h2>정산은 아침에 봐도 됩니다</h2>
+    <p>정산 배치가 세 번 실패했고 03:30에 다시 시도합니다. 정산 마감은 오늘 14:00입니다.</p>
+    <div class="foot"><span>09:30 정산팀에 자동 전달</span><a href="#log">자세히</a></div>
+  </article>
+</section>
+
+<div class="below">
+  <section id="log">
+    <div class="head"><h2>최근 7일 장애 21건</h2><a href="#log">전체 기록</a></div>
+    <p class="sub">진행 중 3건 포함. 9건이 자정에서 06시 사이에 시작됐습니다.</p>
+    <table class="log">
+      <colgroup><col style="width:72px"><col style="width:54px"><col style="width:52px"><col style="width:106px"><col><col style="width:104px"><col style="width:200px"></colgroup>
+      <thead><tr><th scope="col">날짜</th><th scope="col">시작</th><th scope="col">등급</th><th scope="col">서비스</th><th scope="col">내용</th><th scope="col" class="dur">지속</th><th scope="col"><span class="hours"><span>0시</span><span>12시</span><span>24시</span></span></th></tr></thead>
+      <tbody>
+        <tr class="on"><th scope="rowgroup" rowspan="3">25 금</th><td>03:01</td><td class="sev v1">SEV1</td><td class="svc">payment-api</td><td>카드 결제 실패 급증</td><td class="dur v1">11분째</td><td class="tr"><i class="b1" style="--s:181;--d:11"></i></td></tr>
+        <tr class="on"><td>02:31</td><td class="sev v2">SEV2</td><td class="svc">search</td><td>상품 색인 지연</td><td class="dur v2">41분째</td><td class="tr"><i class="b2" style="--s:151;--d:41"></i></td></tr>
+        <tr class="on"><td>00:48</td><td class="sev v3">SEV3</td><td class="svc">batch-settle</td><td>정산 배치 반복 실패</td><td class="dur">2시간 24분째</td><td class="tr"><i style="--s:48;--d:144"></i></td></tr>
+      </tbody>
+      <tbody>
+        <tr><th scope="rowgroup" rowspan="3">24 목</th><td>23:10</td><td class="sev v2">SEV2</td><td class="svc">auth</td><td>로그인 응답 지연</td><td class="dur">18분</td><td class="tr"><i class="b2" style="--s:1390;--d:18"></i></td></tr>
+        <tr><td>14:22</td><td class="sev v3">SEV3</td><td class="svc">notify</td><td>푸시 발송 밀림</td><td class="dur">35분</td><td class="tr"><i style="--s:862;--d:35"></i></td></tr>
+        <tr><td>03:40</td><td class="sev v2">SEV2</td><td class="svc">payment-api</td><td>PG사 연결 시간 초과</td><td class="dur">26분</td><td class="tr"><i class="b2" style="--s:220;--d:26"></i></td></tr>
+      </tbody>
+      <tbody>
+        <tr><th scope="rowgroup" rowspan="3">23 수</th><td>19:05</td><td class="sev v3">SEV3</td><td class="svc">image-cdn</td><td>썸네일 일부 404</td><td class="dur">52분</td><td class="tr"><i style="--s:1145;--d:52"></i></td></tr>
+        <tr><td>12:18</td><td class="sev v2">SEV2</td><td class="svc">member-api</td><td>회원 정보 조회 오류</td><td class="dur">14분</td><td class="tr"><i class="b2" style="--s:738;--d:14"></i></td></tr>
+        <tr><td>04:15</td><td class="sev v2">SEV2</td><td class="svc">inventory</td><td>재고 수량 불일치</td><td class="dur">1시간 10분</td><td class="tr"><i class="b2" style="--s:255;--d:70"></i></td></tr>
+      </tbody>
+      <tbody>
+        <tr><th scope="rowgroup" rowspan="4">22 화</th><td>16:48</td><td class="sev v2">SEV2</td><td class="svc">gateway</td><td>5xx 순간 증가</td><td class="dur">7분</td><td class="tr"><i class="b2" style="--s:1008;--d:7"></i></td></tr>
+        <tr><td>11:30</td><td class="sev v3">SEV3</td><td class="svc">admin</td><td>관리자 로그인 불가</td><td class="dur">24분</td><td class="tr"><i style="--s:690;--d:24"></i></td></tr>
+        <tr><td>02:05</td><td class="sev v3">SEV3</td><td class="svc">batch-settle</td><td>디스크 사용률 95%</td><td class="dur">44분</td><td class="tr"><i style="--s:125;--d:44"></i></td></tr>
+        <tr><td>01:20</td><td class="sev v2">SEV2</td><td class="svc">order-api</td><td>주문 생성 지연</td><td class="dur">31분</td><td class="tr"><i class="b2" style="--s:80;--d:31"></i></td></tr>
+      </tbody>
+      <tbody>
+        <tr><th scope="rowgroup" rowspan="2">21 월</th><td>10:02</td><td class="sev v1">SEV1</td><td class="svc">order-api</td><td>DB 커넥션 고갈</td><td class="dur">38분</td><td class="tr"><i class="b1" style="--s:602;--d:38"></i></td></tr>
+        <tr><td>09:12</td><td class="sev v2">SEV2</td><td class="svc">coupon</td><td>쿠폰 중복 발급</td><td class="dur">1시간 25분</td><td class="tr"><i class="b2" style="--s:552;--d:85"></i></td></tr>
+      </tbody>
+      <tbody>
+        <tr><th scope="rowgroup" rowspan="2">20 일</th><td>22:37</td><td class="sev v2">SEV2</td><td class="svc">search</td><td>검색 결과 빈 응답</td><td class="dur">16분</td><td class="tr"><i class="b2" style="--s:1357;--d:16"></i></td></tr>
+        <tr><td>03:30</td><td class="sev v3">SEV3</td><td class="svc">batch-settle</td><td>정산 배치 미실행</td><td class="dur">1시간 50분</td><td class="tr"><i style="--s:210;--d:110"></i></td></tr>
+      </tbody>
+      <tbody>
+        <tr><th scope="rowgroup" rowspan="4">19 토</th><td>21:14</td><td class="sev v2">SEV2</td><td class="svc">delivery</td><td>배송 위치 갱신 중단</td><td class="dur">47분</td><td class="tr"><i class="b2" style="--s:1274;--d:47"></i></td></tr>
+        <tr><td>15:40</td><td class="sev v3">SEV3</td><td class="svc">notify</td><td>문자 발송 실패</td><td class="dur">29분</td><td class="tr"><i style="--s:940;--d:29"></i></td></tr>
+        <tr><td>13:06</td><td class="sev v3">SEV3</td><td class="svc">recommend</td><td>추천 목록 비어 있음</td><td class="dur">1시간 5분</td><td class="tr"><i style="--s:786;--d:65"></i></td></tr>
+        <tr><td>05:02</td><td class="sev v1">SEV1</td><td class="svc">payment-api</td><td>인증서 갱신 실패</td><td class="dur">12분</td><td class="tr"><i class="b1" style="--s:302;--d:12"></i></td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <div>
+    <section id="services">
+      <div class="head"><h2>서비스 14개 중 10개 정상</h2></div>
+      <p class="sub">order-api는 결제 장애의 영향을 받고 있습니다.</p>
+      <table class="svcs">
+        <thead><tr><th scope="col">서비스</th><th scope="col">상태</th><th scope="col">오류율</th><th scope="col">p95 응답</th></tr></thead>
+        <tbody>
+          <tr class="bad d1"><td>payment-api</td><td>장애</td><td>38%</td><td>4,210ms</td></tr>
+          <tr class="bad d2"><td>search</td><td>색인 지연</td><td>0.3%</td><td>186ms</td></tr>
+          <tr class="bad d2"><td>order-api</td><td>영향 받음</td><td>2.1%</td><td>940ms</td></tr>
+          <tr class="bad d3"><td>batch-settle</td><td>재시도 대기</td><td>해당 없음</td><td>해당 없음</td></tr>
+          <tr><td>gateway</td><td>정상</td><td>0.2%</td><td>48ms</td></tr>
+          <tr><td>auth</td><td>정상</td><td>0.1%</td><td>92ms</td></tr>
+          <tr><td>member-api</td><td>정상</td><td>0.0%</td><td>71ms</td></tr>
+          <tr><td>inventory</td><td>정상</td><td>0.1%</td><td>115ms</td></tr>
+          <tr><td>coupon</td><td>정상</td><td>0.0%</td><td>64ms</td></tr>
+          <tr><td>delivery</td><td>정상</td><td>0.2%</td><td>133ms</td></tr>
+          <tr><td>notify</td><td>정상</td><td>0.1%</td><td>210ms</td></tr>
+          <tr><td>image-cdn</td><td>정상</td><td>0.0%</td><td>22ms</td></tr>
+          <tr><td>recommend</td><td>정상</td><td>0.1%</td><td>158ms</td></tr>
+          <tr><td>admin</td><td>정상</td><td>0.0%</td><td>240ms</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section class="duty" id="duty">
+      <div class="head"><h2>당번 표</h2><a href="#duty">당번 바꾸기</a></div>
+      <table>
+        <thead><tr><th scope="col">날짜</th><th scope="col">주간 09–21시</th><th scope="col">야간 21–09시</th><th scope="col">2차</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">24 목</th><td class="past">문태오</td><td class="cur">한도윤, 지금</td><td class="mine">서지안</td></tr>
+          <tr><th scope="row">25 금</th><td>배유림</td><td class="mine">한도윤</td><td>서지안</td></tr>
+          <tr><th scope="row">26 토</th><td>배유림</td><td>문태오</td><td>서지안</td></tr>
+          <tr><th scope="row">27 일</th><td>오세린</td><td>문태오</td><td>노건우</td></tr>
+          <tr><th scope="row">28 월</th><td>오세린</td><td>노건우</td><td>배유림</td></tr>
+          <tr><th scope="row">29 화</th><td>서지안</td><td>노건우</td><td>배유림</td></tr>
+          <tr><th scope="row">30 수</th><td>서지안</td><td class="mine">한도윤</td><td>오세린</td></tr>
+        </tbody>
+      </table>
+      <p class="call">지금 도움이 필요하면 서지안 님, 내선 4127</p>
+    </section>
+  </div>
+</div>
+</main>
+</body>
+</html>

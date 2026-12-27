@@ -3,12 +3,18 @@
   "use strict";
   const ICE_WAIT_MS = 10_000;
   const CHECK_WAIT_MS = 25_000;
+  const AUDIO_WAIT_MS = 5_000;
   const STATS_INTERVAL_MS = 200;
+  const TEST_LEVEL = 0.25;
+  class GatheringTimeout extends Error {}
 
   function gathered(pc, signal) {
     if (pc.iceGatheringState === "complete") return Promise.resolve();
     return new Promise((resolve, reject) => {
-      const timeout = setTimeout(cancel, ICE_WAIT_MS);
+      const timeout = setTimeout(() => {
+        finish();
+        reject(new GatheringTimeout());
+      }, ICE_WAIT_MS);
       function finish() {
         clearTimeout(timeout);
         pc.removeEventListener("icegatheringstatechange", ready);
@@ -51,64 +57,115 @@
     return description(pc, await pc.createOffer(), signal);
   }
 
-  // Both endpoints and both silent tracks live in this tab. This path has
-  // neither a microphone acquisition callback nor a remote signalling URL.
-  async function check(signal) {
+  // Settle once, including when the user leaves during audio.resume() or ICE.
+  async function measure(signal, duration, inspect) {
     if (signal.aborted) return "cancelled";
     const lifetime = new AbortController();
-    const streams = [];
-    let audio, silence, local, other, timer, statsTimer, settle;
+    const stop = lifetime.signal;
+    let settle;
     const result = new Promise(resolve => { settle = resolve; });
-    const finish = outcome => {
-      if (lifetime.signal.aborted) return;
+    function finish(outcome) {
+      if (stop.aborted) return;
       lifetime.abort();
       settle(outcome);
-    };
+    }
     const cancel = () => finish("cancelled");
-    const failed = () => finish("failed");
-    async function receivedAudio(pc) {
-      const stats = await pc.getStats();
-      for (const report of stats.values()) {
-        if (report.type === "inbound-rtp" && report.kind === "audio" && report.packetsReceived > 0) return true;
+    const failed = error => finish(error instanceof GatheringTimeout ? "gathering" : "failed");
+    const audio = new AudioContext();
+    const timer = setTimeout(() => finish("timeout"), duration);
+    signal.addEventListener("abort", cancel, { once: true });
+    try {
+      void audio.resume().then(() => {
+        if (!stop.aborted) return inspect(audio, stop, finish);
+      }).catch(failed);
+      return await result;
+    } finally {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", cancel);
+      lifetime.abort();
+      if (audio.state !== "closed") await audio.close();
+    }
+  }
+
+  function generatedTrack(audio, stop, level) {
+    const source = audio.createConstantSource();
+    const output = audio.createMediaStreamDestination();
+    stop.addEventListener("abort", () => {
+      source.disconnect();
+      for (const track of output.stream.getTracks()) track.stop();
+    }, { once: true });
+    source.offset.value = level;
+    source.connect(output);
+    source.start();
+    return output.stream;
+  }
+
+  // Feed a known signal through the same stream bridge used by the two roles.
+  // The analyser has no output connection. This check never opens a peer.
+  function checkAudio(signal) {
+    return measure(signal, AUDIO_WAIT_MS, (audio, stop, finish) => {
+      const stream = generatedTrack(audio, stop, TEST_LEVEL);
+      const input = audio.createMediaStreamSource(stream);
+      const analyser = audio.createAnalyser();
+      const samples = new Float32Array(analyser.fftSize);
+      let timer;
+      stop.addEventListener("abort", () => {
+        clearTimeout(timer);
+        input.disconnect();
+      }, { once: true });
+      input.connect(analyser);
+      function sample() {
+        if (stop.aborted) return;
+        try {
+          analyser.getFloatTimeDomainData(samples);
+          if (samples.some(value => Number.isFinite(value) && value > 0)) finish("passed");
+          else timer = setTimeout(sample, STATS_INTERVAL_MS);
+        } catch { finish("failed"); }
       }
-      return false;
+      sample();
+    });
+  }
+
+  async function receivedAudio(pc) {
+    const stats = await pc.getStats();
+    for (const report of stats.values()) {
+      if (report.type === "inbound-rtp" && report.kind === "audio" && report.packetsReceived > 0) return true;
     }
-    // A negotiated track alone doesn't tell us if media crossed the link.
-    async function verifyAudio() {
-      if (lifetime.signal.aborted) return;
-      try {
-        const received = await Promise.all([receivedAudio(local.pc), receivedAudio(other)]);
-        if (lifetime.signal.aborted) return;
-        if (received.every(Boolean)) finish("passed");
-        else statsTimer = setTimeout(verifyAudio, STATS_INTERVAL_MS);
-      } catch { failed(); }
-    }
-    function monitor(pc) {
-      pc.onconnectionstatechange = () => {
-        if (["failed", "closed", "disconnected"].includes(pc.connectionState)) failed();
-      };
-      pc.ontrack = ({ track }) => {
-        track.onended = failed;
-      };
-    }
-    function silentTrack() {
-      const output = audio.createMediaStreamDestination();
-      streams.push(output);
-      silence.connect(output);
-      return output.stream;
-    }
-    async function connect() {
-      const stop = lifetime.signal;
-      audio = new AudioContext();
-      await audio.resume();
-      if (stop.aborted) return;
-      silence = audio.createConstantSource();
-      silence.offset.value = 0;
-      silence.start();
-      local = sender(silentTrack());
+    return false;
+  }
+
+  async function check(signal) {
+    let echoed = false;
+    const outcome = await measure(signal, CHECK_WAIT_MS, connect);
+    return outcome === "timeout" && echoed ? "media" : outcome;
+
+    async function connect(audio, stop, finish) {
+      const failed = () => finish("failed");
+      const local = sender(generatedTrack(audio, stop, 0));
+      let other, statsTimer;
+      stop.addEventListener("abort", () => {
+        clearTimeout(statsTimer);
+        local.events.close();
+        local.pc.close();
+        other?.close();
+      }, { once: true });
       other = new RTCPeerConnection({ iceServers: [] });
-      monitor(local.pc);
-      monitor(other);
+      for (const pc of [local.pc, other]) {
+        pc.onconnectionstatechange = () => {
+          if (["failed", "closed", "disconnected"].includes(pc.connectionState)) failed();
+        };
+        pc.ontrack = ({ track }) => { track.onended = failed; };
+      }
+      // A negotiated track alone doesn't tell us if media crossed the link.
+      async function verifyAudio() {
+        if (stop.aborted) return;
+        try {
+          const received = await Promise.all([receivedAudio(local.pc), receivedAudio(other)]);
+          if (stop.aborted) return;
+          if (received.every(Boolean)) finish("passed");
+          else statsTimer = setTimeout(verifyAudio, STATS_INTERVAL_MS);
+        } catch { failed(); }
+      }
       local.events.onerror = failed;
       local.events.onopen = () => {
         if (!stop.aborted) {
@@ -116,7 +173,9 @@
         }
       };
       local.events.onmessage = ({ data }) => {
-        if (data === "received") void verifyAudio();
+        if (data !== "received" || echoed) return;
+        echoed = true;
+        void verifyAudio();
       };
       other.ondatachannel = ({ channel }) => {
         channel.onerror = failed;
@@ -128,29 +187,12 @@
       };
       await other.setRemoteDescription(await offer(local.pc, stop));
       if (stop.aborted) return;
-      const returning = silentTrack();
+      const returning = generatedTrack(audio, stop, 0);
       other.addTrack(returning.getAudioTracks()[0], returning);
       const answer = await description(other, await other.createAnswer(), stop);
       await local.pc.setRemoteDescription(answer);
     }
-
-    try {
-      signal.addEventListener("abort", cancel, { once: true });
-      timer = setTimeout(() => finish("timeout"), CHECK_WAIT_MS);
-      void connect().catch(failed);
-      return await result;
-    } finally {
-      clearTimeout(timer);
-      clearTimeout(statsTimer);
-      signal.removeEventListener("abort", cancel);
-      local?.events.close();
-      local?.pc.close();
-      other?.close();
-      silence?.disconnect();
-      for (const output of streams) for (const track of output.stream.getTracks()) track.stop();
-      if (audio && audio.state !== "closed") await audio.close();
-    }
   }
 
-  window.RadioLivePeer = { sender, offer, check };
+  window.RadioLivePeer = { sender, offer, check, checkAudio };
 })();

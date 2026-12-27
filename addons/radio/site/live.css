@@ -160,9 +160,11 @@
 #preview-check dl div { padding: 14px 0; font-size: .92rem; line-height: 1.55; }
 #preview-check dl div + div { border-top: 1px solid var(--line); }
 #preview-check dt { color: var(--muted); font-size: .81rem; margin-bottom: 3px; }
-#preview-result[data-state="passed"] { color: var(--ok); }
-#preview-result[data-state="busy"] { color: var(--accent); }
-#preview-result:is([data-state="failed"], [data-state="timeout"]) { color: var(--live-ink); }
+#preview-check [data-state="passed"] { color: var(--ok); }
+#preview-check [data-state="busy"] { color: var(--accent); }
+#preview-check :is([data-state="failed"], [data-state="timeout"], [data-state="gathering"], [data-state="media"]) {
+  color: var(--live-ink);
+}
 @media (max-width: 370px) {
   :is(#live-room, #preview-room) .call-modes button { font-size: .82rem; }
   #preview-room .call-controls button { flex: 1 1 100%; }

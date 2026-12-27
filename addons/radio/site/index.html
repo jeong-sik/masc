@@ -355,10 +355,14 @@
       <dl>
         <div><dt id="preview-config-label"></dt><dd id="preview-config"></dd></div>
         <div><dt id="preview-mic-label"></dt><dd id="preview-mic"></dd></div>
+        <div><dt id="preview-audio-label"></dt><dd id="preview-audio-result" role="status"></dd></div>
         <div><dt>WebRTC</dt><dd id="preview-result" role="status"></dd></div>
       </dl>
       <p id="preview-limit" class="preview-caption"></p>
-      <button type="button" class="btn-primary preview-action" id="preview-run"></button>
+      <div class="call-controls">
+        <button type="button" class="btn-secondary" id="preview-audio" aria-describedby="preview-audio-result"></button>
+        <button type="button" class="btn-primary" id="preview-run" aria-describedby="preview-limit preview-result"></button>
+      </div>
     </div>
   </dialog>
 

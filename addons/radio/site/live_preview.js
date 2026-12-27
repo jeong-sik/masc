@@ -16,8 +16,8 @@
     const current = () => dialog.open && target && target.id === channel();
     const voices = () => window.RadioListening?.localVoices() ?? [];
     const level = () => window.RadioPlayer?.outputLevel() ?? 0;
-    const supported = () => window.isSecureContext && window.RTCPeerConnection &&
-      window.AudioContext && window.RadioLivePeer;
+    const supported = id => window.AudioContext && window.RadioLivePeer &&
+      (id === "audio" || (window.isSecureContext && window.RTCPeerConnection));
 
     function handoff() {
       const waiting = Boolean(read);
@@ -157,39 +157,54 @@
       // Browsers that block speech still allow stepping through the script.
     }
 
-    function device(outcome) {
-      const available = supported();
-      el("run").disabled = !available;
-      put("run", checking ? t("Stop check", "점검 중지") : t("Check silent connection", "무음 연결 점검"));
+    function device(check, outcome) {
+      const sound = check === "audio";
+      const available = supported(check);
+      for (const id of ["audio", "run"]) {
+        el(id).disabled = !supported(id) || Boolean(checking && checking.id !== id);
+      }
+      put(check, checking?.id === check ? t("Stop check", "점검 중지")
+        : sound ? t("Check audio", "오디오 점검") : t("Check connection", "무음 연결 점검"));
       const statuses = {
         idle: t("Ready to check", "점검 전"),
-        busy: t("Connecting in this tab…", "이 탭에서 연결 중…"),
-        passed: t("Audio packets received both ways and data echoed", "양방향 무음 패킷과 데이터 왕복 확인"),
+        busy: sound ? t("Reading the test stream…", "오디오 신호 확인 중…") : t("Connecting in this tab…", "이 탭에서 연결 중…"),
+        passed: sound ? t("Test signal received", "오디오 신호 수신 확인")
+          : t("Audio packets received both ways and data echoed", "양방향 무음 패킷과 데이터 왕복 확인"),
         cancelled: t("Stopped", "점검 중지됨"),
-        timeout: t("Timed out. Check browser network permissions.", "시간 초과 · 브라우저의 네트워크 권한을 확인하세요."),
-        failed: t("Could not connect in this tab.", "이 탭에서 연결하지 못했어요."),
+        gathering: t("The browser could not finish finding connection addresses.", "브라우저가 연결 주소를 준비하지 못했어요."),
+        media: t("Data returned, but two-way audio was not verified.", "데이터는 도착했지만 양방향 오디오는 확인하지 못했어요."),
+        timeout: sound ? t("No audio signal received in time.", "제한 시간 안에 오디오 신호를 받지 못했어요.")
+          : t("No data reply. Check local network access.", "응답이 없어요. 로컬 네트워크 권한을 확인하세요."),
+        failed: t("Could not complete this check.", "점검을 마치지 못했어요."),
       };
-      el("result").dataset.state = available ? outcome : "unsupported";
-      put("result", available ? statuses[outcome] : t("WebRTC or Web Audio unavailable", "WebRTC 또는 웹 오디오 미지원"));
+      const result = sound ? "audio-result" : "result";
+      el(result).dataset.state = available ? outcome : "unsupported";
+      put(result, available ? statuses[outcome] : t("Unavailable in this browser", "이 브라우저에서 지원하지 않아요."));
     }
+
     function cancelCheck() {
       if (!checking) return;
-      checking.abort();
+      const { id, controller } = checking;
       checking = null;
-      device("cancelled");
+      controller.abort();
+      device(id, "cancelled");
     }
-    el("run").onclick = async () => {
-      if (checking) return cancelCheck();
-      if (!current() || mode !== "device" || !supported()) return;
-      const run = checking = new AbortController();
-      device("busy");
+
+    async function startCheck(id) {
+      if (checking?.id === id) return cancelCheck();
+      if (checking || !current() || mode !== "device" || !supported(id)) return;
+      const run = checking = { id, controller: new AbortController() };
+      device(id, "busy");
+      const inspect = id === "audio" ? window.RadioLivePeer.checkAudio : window.RadioLivePeer.check;
       let outcome;
-      try { outcome = await window.RadioLivePeer.check(run.signal); }
+      try { outcome = await inspect(run.controller.signal); }
       catch { outcome = "failed"; }
       if (checking !== run) return;
       checking = null;
-      device(outcome);
-    };
+      device(id, outcome);
+    }
+    el("audio").onclick = () => startCheck("audio");
+    el("run").onclick = () => startCheck("run");
 
     function select(next) {
       if (next === mode) return;
@@ -226,7 +241,8 @@
       el("panel").value = t("Something quiet, until the onions start sizzling.", "처음엔 잔잔한 곡을 틀어요. 양파를 볶기 시작하면 다 묻히더라고요.");
       nextLine = 0;
       el("line").hidden = true;
-      device("idle");
+      device("audio", "idle");
+      device("run", "idle");
       dialog.showModal();
       select("listener");
     };
@@ -265,8 +281,9 @@
       put("mic-label", t("Microphone", "마이크"));
       put("mic", navigator.mediaDevices?.getUserMedia ? t("Supported, permission untested", "기능 지원 · 권한 미확인")
         : t("Unavailable", "기능 미지원"));
-      put("limit", t("Checks only the connection inside this tab. No microphone, speakers or OpenAI account are tested.",
-        "이 탭 안에서만 연결합니다. 마이크·스피커와 OpenAI 계정은 검사하지 않아요."));
+      put("audio-label", t("Browser audio", "브라우저 오디오"));
+      put("limit", t("Neither check tests your mic, speakers or account. Only the connection check may prompt for local network access.",
+        "마이크·스피커와 계정은 검사하지 않아요. 연결 점검 때만 로컬 네트워크 권한을 물을 수 있어요."));
     }
     return {
       configure(state, next) {

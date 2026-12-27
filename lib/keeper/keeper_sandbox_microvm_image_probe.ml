@@ -164,7 +164,7 @@ let phase_label = function
    is how a build gets into its store: [masc sandbox-image] builds into
    container's and nerdctl's, msb loads archives and Firecracker needs a
    kernel and a disk image. *)
-let missing_image_recovery backend ~name ~image =
+let missing_image_recovery (backend : Backend.t) ~name ~image =
   let runtime = Backend.to_string backend in
   match backend, name with
   | Backend.Firecracker, name ->
@@ -336,7 +336,7 @@ let image_lock_marker_from_inspect raw =
   | exception Yojson.Json_error _ -> None
 ;;
 
-let classify_image_probe_for backend ~image ~inspect ~listing =
+let classify_image_probe_for (backend : Backend.t) ~image ~inspect ~listing =
   match backend, inspect with
   | Backend.Firecracker, (Unix.WEXITED 0 as status, stdout, stderr) ->
     let invalid reason = probe_failure ~phase:Image_inspect ~status ~stdout ~stderr ~reason in

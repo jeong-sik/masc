@@ -11,14 +11,17 @@ let all = [Docker; Apple_container; Nerdctl_kata; Firecracker; Microsandbox; Rem
 let profile = function Docker -> Keeper_sandbox_config.Docker
   | Apple_container | Nerdctl_kata | Firecracker | Microsandbox -> Keeper_sandbox_config.Micro_vm
   | Remote_ssh -> Keeper_sandbox_config.Remote_ssh
-let microvm_backend = function
+let microvm_backend : backend -> Keeper_microvm_backend.t option = function
   | Apple_container -> Some Keeper_microvm_backend.Apple_container
   | Nerdctl_kata -> Some Keeper_microvm_backend.Nerdctl_kata
   | Firecracker -> Some Keeper_microvm_backend.Firecracker
   | Microsandbox -> Some Keeper_microvm_backend.Microsandbox
   | Docker | Remote_ssh -> None
-let of_microvm = function Keeper_microvm_backend.Apple_container -> Apple_container
-  | Nerdctl_kata -> Nerdctl_kata | Firecracker -> Firecracker | Microsandbox -> Microsandbox
+let of_microvm : Keeper_microvm_backend.t -> backend = function
+  | Keeper_microvm_backend.Apple_container -> Apple_container
+  | Keeper_microvm_backend.Nerdctl_kata -> Nerdctl_kata
+  | Keeper_microvm_backend.Firecracker -> Firecracker
+  | Keeper_microvm_backend.Microsandbox -> Microsandbox
 let backend_id backend =
   match microvm_backend backend with
   | Some runtime -> Keeper_microvm_backend.to_string runtime
@@ -174,7 +177,8 @@ let probe ~host ~run ~require_rootless ~require_userns backend =
      | (Missing_prerequisite _ | Unsupported_host _ | Unsupported_capability _ | Probe_failed _ | Needs_configuration _) as unanswered -> unanswered)
   | Firecracker, Macos -> Unsupported_host "Firecracker requires Linux with read/write access to /dev/kvm"
   | Firecracker, Linux (Arm64 | X64) ->
-    command ~run [Keeper_microvm_backend.cli_name Firecracker; "check"] (fun stdout ->
+    let cli = Keeper_microvm_backend.cli_name Keeper_microvm_backend.Firecracker in
+    command ~run [cli; "check"] (fun stdout ->
       json stdout (function
         | `Assoc ["ready", `Bool true] -> Service_ready
         | _ -> Probe_failed "The Firecracker host check did not confirm readiness"))

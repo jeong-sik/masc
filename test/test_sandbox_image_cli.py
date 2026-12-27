@@ -123,7 +123,7 @@ class SandboxImageCatalogCliTest(unittest.TestCase):
                               env=env, text=True, capture_output=True)
 
     def install_fake_stores(self, root, *commands):
-        """Each command answers `image inspect` with TEST_INSPECT_EXIT: 0 holds the tag, 1 does not."""
+        """Firecracker checks the reference. Other stores use TEST_INSPECT_EXIT."""
         capture = root / 'capture.py'
         capture.write_text('''import json, os, pathlib, sys
 args = sys.argv[2:]
@@ -133,8 +133,10 @@ if pathlib.Path(sys.argv[1]).name == 'masc-firecracker':
     if args[2] == 'guest:malformed':
         print('{}')
     else:
-        print(json.dumps({'reference': 'guest:installed'}))
-    sys.exit(int(os.environ['TEST_INSPECT_EXIT']))
+        # Even a matching payload must be discarded on a nonzero exit.
+        reference = 'guest:installed' if args[2] == 'guest:wrong' else args[2]
+        print(json.dumps({'reference': reference}))
+    sys.exit({'guest:absent': 1, 'guest:corrupt': 2}.get(args[2], 0))
 if args[:2] == ['image', 'inspect']:
     sys.exit(int(os.environ['TEST_INSPECT_EXIT']))
 sys.exit(0)
@@ -210,18 +212,16 @@ sys.exit(0)
             config.mkdir(parents=True)
             catalog = config / 'sandbox-image-builds.toml'
 
-            def promote(tag: str, code: int = 0) -> subprocess.CompletedProcess[str]:
-                return self.run_cli(root, base, 'promote', 'base', tag, '--runtime', 'firecracker',
-                                    inspect_exit=code)
+            def promote(tag: str) -> subprocess.CompletedProcess[str]:
+                return self.run_cli(root, base, 'promote', 'base', tag, '--runtime', 'firecracker')
 
             first = promote('guest:installed')
             self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
             selected = tomllib.loads(catalog.read_text())
             self.assertEqual(selected['images']['base']['firecracker']['reference'], 'guest:installed')
-            for tag, code in (('guest:absent', 1), ('guest:corrupt', 2),
-                              ('guest:wrong', 0), ('guest:malformed', 0)):
+            for tag in ('guest:absent', 'guest:corrupt', 'guest:wrong', 'guest:malformed'):
                 with self.subTest(tag=tag):
-                    self.assertNotEqual(promote(tag, code).returncode, 0)
+                    self.assertNotEqual(promote(tag).returncode, 0)
                     self.assertEqual(tomllib.loads(catalog.read_text()), selected)
 
     def test_promote_asks_each_microvm_runtime_its_own_store(self):

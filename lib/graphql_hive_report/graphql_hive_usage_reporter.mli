@@ -12,11 +12,18 @@
       batch: [accepted] count as sent, [rejected] as "Hive rejected".
       Any other 200 body: the batch is gone (Hive took it), its records count
       as "result unknown", and sending stops until the process restarts.
-    - {b No response, 5xx, 429}: the batch returns to the front of the
-      buffer and goes again next interval; a return that overflows drops the
-      oldest and counts them as "buffer full". After 429 the shutdown does
-      not send. An answer over {!max_answer_bytes} is judged by its status:
-      a 200 is "result unknown", other statuses as below.
+    - {b No response, 5xx}: the batch returns to the front of the buffer and
+      goes again next interval; a return that overflows drops the oldest and
+      counts them as "buffer full". An answer over {!max_answer_bytes} is
+      judged by its status: a 200 is "result unknown", other statuses as
+      below.
+    - {b 429}: the batch returns to the front of the buffer and sending waits
+      out a cooldown before the next attempt — at least the response's
+      [Retry-After] header (delta-seconds or IMF-fixdate) when present, and
+      capped exponential backoff ([60s], [120s], ..., capped at [3600s]) on
+      consecutive 429s, resetting on a non-429 outcome or a new token record.
+      Ticks during cooldown still prepare queued items but skip batch
+      serialization and HTTP POST. After 429 the shutdown does not send.
     - {b 413}: the batch is halved, front half first; when a half fails, every
       unsent half returns in order. 413 for one record stops.
     - {b Anything else} stops with the batch returned. Every interval the

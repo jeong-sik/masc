@@ -13,8 +13,6 @@ type output_admission_error =
       }
   | Unsupported_exact_cross_feature
   | Global_admission_not_allowed
-  | Invalid_connect_timeout of float
-  | Invalid_body_timeout of float
   | Missing_deadline of { provider_id : string option }
       (** No body timeout is declared. The body timeout is the only budget
           that bounds the whole request; the connect timeout ends when the
@@ -144,13 +142,7 @@ let contract_is_supported
   | Types.JsonSchema _ -> capabilities.supports_structured_output
 ;;
 
-let validate_timeout ~invalid = function
-  | None -> Ok ()
-  | Some seconds when Float.is_finite seconds && seconds > 0.0 -> Ok ()
-  | Some seconds -> Error (invalid seconds)
-;;
-
-(* Each [validate_timeout] accepts [None] on its own; this rule decides which
+(* The resolver judged the values of both timeouts; this rule decides which
    absence is refused. The connect deadline ends when the response headers
    arrive, so a connect-only wire still reads the body with no deadline. The
    body deadline is a total request ceiling, so it is the one budget every
@@ -435,16 +427,6 @@ let preflight
     else if Option.is_some config.max_concurrent_requests
     then Error Global_admission_not_allowed
     else
-      let* () =
-        validate_timeout
-          ~invalid:(fun seconds -> Invalid_connect_timeout seconds)
-          config.connect_timeout_s
-      in
-      let* () =
-        validate_timeout
-          ~invalid:(fun seconds -> Invalid_body_timeout seconds)
-          request.body_timeout_s
-      in
       let* () =
         require_body_deadline ~body_timeout_s:request.body_timeout_s
         |> Result.map_error (fun `Missing_deadline ->

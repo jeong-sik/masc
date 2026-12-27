@@ -80,8 +80,6 @@ type wire_admission_error =
   | Output_contract_unavailable
   | Cross_feature_not_allowed
   | Global_admission_not_allowed
-  | Invalid_connect_timeout
-  | Invalid_body_timeout
   | Missing_deadline of { provider_id : string option }
       (** No body timeout reached the plan; the response body would be read
           with no deadline. [provider_id] names the provider whose

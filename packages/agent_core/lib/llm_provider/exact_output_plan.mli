@@ -33,8 +33,6 @@ type output_admission_error =
       }
   | Unsupported_exact_cross_feature
   | Global_admission_not_allowed
-  | Invalid_connect_timeout of float
-  | Invalid_body_timeout of float
   | Missing_deadline of { provider_id : string option }
       (** No body timeout is declared. The connect timeout ends at the
           response headers, so without a body timeout the response body is

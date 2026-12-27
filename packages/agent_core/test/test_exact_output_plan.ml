@@ -10,8 +10,6 @@ let rejection_name = function
   | Unsupported_output_contract _ -> "unsupported_output_contract"
   | Unsupported_exact_cross_feature -> "unsupported_exact_cross_feature"
   | Global_admission_not_allowed -> "global_admission_not_allowed"
-  | Invalid_connect_timeout _ -> "invalid_connect_timeout"
-  | Invalid_body_timeout _ -> "invalid_body_timeout"
   | Missing_deadline _ -> "missing_deadline"
   | Caller_supplied_header_not_allowed name ->
     "caller_supplied_header_not_allowed:" ^ name
@@ -105,8 +103,6 @@ let rules =
            | Unsupported_output_contract _
            | Unsupported_exact_cross_feature
            | Global_admission_not_allowed
-           | Invalid_connect_timeout _
-           | Invalid_body_timeout _
            | Caller_supplied_header_not_allowed _
            | Unsupported_image_input
            | Unsupported_document_input
@@ -143,7 +139,6 @@ let rules =
           expected_err = Some reported
         | Error (Explicit_capability_snapshot_required) | Error (Unsupported_output_contract _)
         | Error (Unsupported_exact_cross_feature) | Error (Global_admission_not_allowed)
-        | Error (Invalid_connect_timeout _) | Error (Invalid_body_timeout _)
         | Error (Missing_deadline _) | Error (Unsupported_image_input)
         | Error (Unsupported_document_input) | Error (Unsupported_audio_input)
         | Error (Unsupported_system_prompt) | Error (Provider_request_rejected _)

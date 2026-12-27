@@ -632,8 +632,6 @@ let target_selection_error_disposition = function
 let wire_admission_error_disposition = function
   | Capability_snapshot_missing
   | Global_admission_not_allowed
-  | Invalid_connect_timeout
-  | Invalid_body_timeout
   | Missing_deadline _
   | Context_limit_unavailable
   | Invalid_context_limit
@@ -722,8 +720,6 @@ let wire_admission_error_reason = function
   | Output_contract_unavailable -> "output_contract_unavailable"
   | Cross_feature_not_allowed -> "cross_feature_not_allowed"
   | Global_admission_not_allowed -> "global_admission_not_allowed"
-  | Invalid_connect_timeout -> "invalid_connect_timeout"
-  | Invalid_body_timeout -> "invalid_body_timeout"
   | Missing_deadline { provider_id } ->
     Printf.sprintf
       "missing_deadline(%s)"

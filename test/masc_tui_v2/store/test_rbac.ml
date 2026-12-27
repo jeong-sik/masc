@@ -468,7 +468,7 @@ let test_streams_and_d4_elevations () =
   let schedule =
     match
       Wire_schedules.make_schedule_create ~keeper_name:"alpha" ~message:"Scheduled wake"
-        ~first_due_in_sec:(Some 60) ~repeat:Wire_schedules.One_shot
+        ~first_run:(Wire_schedules.After_seconds 60) ~repeat:Wire_schedules.One_shot
     with
     | Ok request -> Cmd.Post_schedule_create request
     | Error detail -> Alcotest.fail (Say.resolve Say.Lang_en detail)

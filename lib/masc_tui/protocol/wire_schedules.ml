@@ -781,10 +781,20 @@ type schedule_repeat = Schedule_recurrence.recurrence =
   | Daily of { hour : int; minute : int; second : int; timezone : string }
   | Cron of { expression : string; timezone : string }
 
+type local_date = string
+
+let local_date text =
+  Option.map (fun _ -> text) (Schedule_recurrence.start_date text)
+
+type schedule_start =
+  | Next_occurrence
+  | After_seconds of int
+  | From_date of local_date
+
 type schedule_create_request = {
   keeper_name : string;
   message : string;
-  first_due_in_sec : int option;
+  first_run : schedule_start;
   repeat : schedule_repeat;
 }
 
@@ -810,19 +820,19 @@ let recurrence_error_say =
       say ~ko:"해당하는 날짜가 없습니다. 월과 일을 확인하세요."
         ~en:"No date matches. Check the month and day."
 
-let make_schedule_create ~keeper_name ~message ~first_due_in_sec ~repeat =
+let make_schedule_create ~keeper_name ~message ~first_run ~repeat =
   let* repeat =
     Schedule_recurrence.check_recurrence_shape repeat |> Result.map_error recurrence_error_say
   in
   let* () =
-    match first_due_in_sec with
-    | Some delay ->
+    match first_run with
+    | After_seconds delay ->
         if delay > 0 then Ok ()
         else
           Error
             (Masc_tui_core.Say.make ~ko:"첫 실행까지의 시간은 1초 이상이어야 합니다."
                ~en:"The first delay must be at least one second.")
-    | None -> (
+    | Next_occurrence | From_date _ -> (
         match repeat with
         | Daily _ | Cron _ -> Ok ()
         | One_shot | Interval _ ->
@@ -831,13 +841,14 @@ let make_schedule_create ~keeper_name ~message ~first_due_in_sec ~repeat =
                  ~ko:"once와 every는 첫 실행까지의 시간을 10m처럼 적으세요."
                  ~en:"Enter a first delay such as 10m for once or every."))
   in
-  Ok { keeper_name; message; first_due_in_sec; repeat }
+  Ok { keeper_name; message; first_run; repeat }
 
 let encode_schedule_create (req : schedule_create_request) =
   let due =
-    match req.first_due_in_sec with
-    | None -> []
-    | Some seconds -> [ ("due_in_sec", `Int seconds) ]
+    match req.first_run with
+    | Next_occurrence -> []
+    | After_seconds seconds -> [ ("due_in_sec", `Int seconds) ]
+    | From_date date -> [ ("recurrence_start_date", `String date) ]
   in
   let settings =
     match req.repeat with

@@ -99,6 +99,32 @@ let reject_verification_request ~now (m : Model.t)
       | Error msg -> (Model.with_toast ~now ~level:Model.Toast_info msg m, [])
       | Ok () -> Nav_forms.open_inline_modal m (Nav.Verification_reject v.request_id))
 
+(* Use the same target when the form opens and when the operator submits.
+   A new observation belongs to a criterion, independently of its phase. *)
+let goal_measure_target (m : Model.t) : (Nav.goal_measure_target, Say.t) result =
+  let open Result.Syntax in
+  let* () =
+    match Rbac.decide m.auth_session Rbac.Workspace_write with
+    | Rbac.Allowed -> Ok ()
+    | Rbac.Denied reason -> Error (Rbac.deny_reason_say reason)
+  in
+  if Observed.is_stale (Work_store.goals_read m.work) then
+    Error (Say.make ~ko:"목표를 다시 읽은 뒤 기록하세요."
+             ~en:"Refresh goals before recording a value.")
+  else
+    match Work_store.selected_goal m.work, Model.expected_workspace_of m with
+    | None, _ ->
+        Error (Say.make ~ko:"기록할 목표를 선택하세요." ~en:"Select a goal to measure.")
+    | Some _, None ->
+        Error (Say.make ~ko:"서버의 작업 공간을 먼저 확인하세요."
+                 ~en:"Load the server workspace before recording a value.")
+    | Some { criterion_revision = None; _ }, Some _ ->
+        Error (Say.make ~ko:"목표의 성공 기준을 다시 읽어 주세요."
+                 ~en:"Reload the goal criterion before recording a value.")
+    | Some { id; criterion_revision = Some criterion_revision; _ }, Some workspace ->
+        Ok { goal_id = id; criterion_revision;
+             workspace_base_path = workspace.base_path; workspace_masc_root = workspace.masc_root }
+
 let request_goal_complete_guarded ~now (m : Model.t) (g : Wire_goals.goal) =
   match Rbac.decide m.auth_session Rbac.Workspace_write with
   | Rbac.Denied reason ->

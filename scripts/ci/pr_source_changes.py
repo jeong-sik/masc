@@ -37,14 +37,23 @@ from types import ModuleType
 from typing import Protocol, assert_never, cast
 
 _SHA = re.compile(r"[0-9a-f]{40}")
-# The directories whose files no build rule reads. Everything outside them is
-# a source: `dune build @check` runs each rule a compiled module depends on,
+# Default to compiling. `dune build @check` runs each rule a module depends on,
 # and a rule names its inputs by path, in any directory and with any
 # extension (lib/exec/parser/bash_subset.mly, config/tools/*.toml,
 # scripts/embed-setup.py, masc.opam.locked). A list of source extensions
 # missed those and skipped the check (#51595), so the list is of what is
 # known not to be read.
 NOT_BUILD_INPUTS = ("changelog.d/", "dashboard/", "docs/", "proofs/")
+# The merge worker has no Dune checkout. The full-checkout test compares
+# these paths with the inputs of the rules that generate OCaml sources.
+DASHBOARD_BUILD_INPUTS = frozenset({
+    "dashboard/src/lib/artifact-foundation/components.css",
+    "dashboard/src/lib/artifact-foundation/elements.css",
+    "dashboard/src/lib/artifact-foundation/fonts.css",
+    "dashboard/src/lib/artifact-foundation/tokens.json",
+    "dashboard/src/lib/diagram-fence-tags.json",
+    "dashboard/src/lib/sse-wire.mjs",
+})
 # The files no build rule reads. `CHANGELOG.md` is the folded changelog at the
 # root of the tree, and a release refold pull request rewrites it while it
 # deletes fragments, which ran `dune build @check` for 7 to 9 minutes on each
@@ -149,12 +158,15 @@ type Plan = Alone | Lower | Top
 def is_source(path: str) -> bool:
     """True when a change to `path` can change what `dune build @check` reads.
 
-    The root `dune` file builds every tracked directory (#48323), so a path is
-    a source unless it sits in a directory no build rule reads or is a file
-    no rule reads. The workflow, this script and the reusable actions are
-    sources by the same rule, so a change to any of them starts the job that
-    runs them.
+    A few dashboard files also supply the server. The review worker's
+    Python modules have their own tests and no compiled consumer. Other
+    scripts, including generators and embedded programs, still compile.
     """
+    if path in DASHBOARD_BUILD_INPUTS:
+        return True
+    directory, _, name = path.rpartition("/")
+    if directory == "scripts/review" and name.endswith(".py"):
+        return False
     return not path.startswith(NOT_BUILD_INPUTS) and path not in NOT_BUILD_INPUT_FILES
 
 

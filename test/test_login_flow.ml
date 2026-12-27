@@ -670,7 +670,8 @@ let a_github_code_for_another_login_is_refused () =
     let code, _ = sign_in_at_github t.github ~user_id:583231 first.authorization_url in
     let _, state = sign_in_at_github t.github ~user_id:583231 second.authorization_url in
     match github_refusal_of "crossed" (github_callback t second.sealed ~state (Gh_flow.Code code)) with
-    | Gh_flow.Exchange_failed (Github_oauth.Token_refused { status = 200; error = Some "bad_verification_code" }) ->
+    | Gh_flow.Exchange_failed
+        (Github_oauth.Token_refused { status = 200; error = Some Github_oauth.Bad_verification_code }) ->
       Alcotest.(check int) "no token issued" 0 (Hashtbl.length t.github.tokens)
     | error -> Alcotest.fail (Gh_flow.callback_error_to_string error))
 ;;

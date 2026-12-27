@@ -347,7 +347,10 @@ masc start --base-path <base> --port <port>
 - `masc restart` replaces the running server. The new server takes the
   environment of the shell that runs `masc restart`, so export the
   `client_secret_env` variables there too. A `client_secret_file` needs
-  nothing in the shell.
+  nothing in the shell. It also needs the `HOME` and `XDG_CONFIG_HOME` that the
+  running server was started with: when the install record or the external
+  store is not found through them, restart leaves the running server in place
+  and names the folder it looked in.
 
 ## 4. Sign in as the first Admin
 
@@ -371,21 +374,28 @@ requests below.
   CSRF token, as for invitations. The body is
   `{"provider":"github","user_id":<id>}` or
   `{"provider":"google","sub":"<sub>"}`, with the members in this order.
+  A last member `"permission_set_id":"<id>"` is optional: the person then
+  holds that permission set from the moment they join.
   A GitHub login can change, so the key is the numeric user id:
   `gh api users/<login> --jq .id`. The answer names a `registration_id`;
   `DELETE /api/v1/auth/allowlist/<registration_id>` removes the entry.
 - **Who is in.** An Admin's browser session reads three lists, with no
   CSRF token: `GET /api/v1/auth/allowlist` (`{"registrations": [...]}`),
   `GET /api/v1/auth/invites` (`{"invites": [...]}`, with no token) and
-  `GET /api/v1/auth/members` (`{"members": [...]}`). Each item has a
-  `status`. An entry that is `removal_pending`, an invitation that is
-  `revocation_pending` and a member whose `held` is not empty carry a
+  `GET /api/v1/auth/members` (`{"recorded_since_ms": ..., "members": [...]}`).
+  Each item has a `status`. An entry that is `removal_pending`, an invitation
+  that is `revocation_pending` and a member whose `held` is not empty carry a
   change the log did not record: the store holds it, nobody joins or acts
   through it, and making the same change again closes it. For a member `held`
   names which: `revoke`, `disable`, `delete`, or `policy_revoke`, a permission
-  set that was attached; attach one again, after a detach when the member has
-  one. With no session the answer is 401; a session of a person who is not an
-  Admin, or a request from another origin, gets 403.
+  set that was attached; attach one again, the one the member has or another.
+  A member also says how they came in: `joined_at_ms`, `joined_through` (the
+  invitation or the allowlist entry) and `let_in_by`, the user id of the Admin
+  who wrote it, or `null` when the host operator made the invitation.
+  `last_used_at_ms` is the latest use of a sign-in or an access token of theirs,
+  and `null` when the server knows of none since `recorded_since_ms`.
+  With no session the answer is 401; a session of a person who is not an Admin,
+  or a request from another origin, gets 403.
 - **Roles.** A person is an Admin or a Member. An Admin invitation makes an
   Admin; an invitation for a Member and an allowlist entry make a Member.
   Account → Members in the dashboard makes an active Member an Admin
@@ -404,7 +414,11 @@ requests below.
   and every sign-in but the one they ask from with
   `POST /api/v1/auth/sessions/end-others`. An Admin reads the sign-ins and
   tokens of everybody at `GET /api/v1/auth/credentials` and ends any of them
-  with the same two requests. An Admin issues none for somebody else. In the
+  with the same two requests. An Admin issues none for somebody else. The same
+  answer says who let each Slack guest of an Operator Keeper in and when, and
+  how many guests a person's Keeper has. Any Admin ends a guest of an Operator
+  Keeper with `DELETE
+  /api/v1/auth/keepers/slack-guests/<grant_id>?keeper=<name>`. In the
   dashboard a person does this in Account → Profile & UI
   (`/dashboard#/account/profile`) and Account → Access Tokens
   (`/dashboard#/account/pats`), and an Admin for everybody in Account →
@@ -422,30 +436,45 @@ requests below.
   themselves: an invitation the person issued works for a day, and `DELETE
   /api/v1/auth/invites/<invite_id>` takes it back. A Slack account they linked
   acts as the person until the person unlinks it.
+- **What one person holds.** An Admin who thinks about stopping somebody reads
+  `GET /api/v1/auth/members/<user_id>/access`: the permissions of the person and
+  the permission set that narrows them, the runtimes they own, lend and borrow,
+  their model accounts, Keepers and patches, and how many open tokens, Slack
+  accounts, Slack guests, invitations and allowlist entries there are. The
+  answer has no key and no Slack id. Everybody who is signed in reads the same
+  about themselves at `GET /api/v1/auth/access`. With `?tool=<name>` both say
+  whether the person may call that tool, and `keeper` beside the answer says on
+  whose Keepers. `patches` is `null` while the server refuses a patch file, and
+  the server log names the file.
 - **Stopping a person.** `POST /api/v1/auth/members/<user_id>/disable` ends
   every browser session and every PAT the person has, and every invitation
   they issued. After `.../enable` they sign in again and issue new tokens: a
   cookie, a token or an invitation from before does not come back. Taking the
   Admin role away with the cause `security_incident` ends them too, and the
   person signs in again as a Member. With the cause `operational` they stay
-  signed in, and their invitations end.
+  signed in, and their invitations end. While a person is stopped, nobody uses a
+  runtime they lent, and their Keepers do not answer Slack guests. The files and
+  conversations of their Keepers, the keys of their model accounts and their
+  patches stay on the server, after a deletion too.
 - **What a stop does not undo.** An identity that an Admin added to the
-  allowlist stays on it when that Admin is stopped, and whoever signs in with
-  it becomes a Member. The access changes say who added each entry, and
-  `DELETE /api/v1/auth/allowlist/<registration_id>` takes one off. After the
-  enable, the Slack accounts linked to the person, the guests of their
-  Keepers' Slack apps and the people they opened their Keepers to are as they
-  were before. When the reason was that someone else had a cookie of theirs,
-  the person goes through these first: whoever had it could have linked a
-  Slack account of their own or let a guest in.
+  allowlist stays on it when that Admin is stopped or deleted, and whoever
+  signs in with it becomes a Member. The access changes say who added each
+  entry, and `DELETE /api/v1/auth/allowlist/<registration_id>` takes one off.
+  After the enable, the Slack accounts linked to the person, the guests of
+  their Keepers' Slack apps and the people they opened their Keepers to are as
+  they were before. When the reason was that someone else had a cookie of
+  theirs, the person goes through these first: whoever had it could have
+  linked a Slack account of their own or let a guest in.
 - **Authentication refusals.** The account gates log 401 and 403 responses
   for requests that present credentials. These entries contain a fixed route
   label, status, and error category. Resource-specific denials after the
   gate, such as attachment or queued-message ownership checks, are outside
   this log. An unsuccessful GitHub or Google callback is also logged, unless
-  the browser no longer had the cookie of its start, which lasts ten minutes. An
-  Admin reads them under Observability, Logs, and in `<base>/.masc/logs/`, where
-  they stay for seven days.
+  the browser no longer had the cookie of its start, which lasts ten minutes.
+  When the line says that GitHub or Google refused the client ID or the client
+  secret, nobody signs in with that provider until you correct the login client
+  and restart the server. An Admin reads the lines under Observability, Logs,
+  and in `<base>/.masc/logs/`, where they stay for seven days.
 
 ## 6. Declare what people connect
 

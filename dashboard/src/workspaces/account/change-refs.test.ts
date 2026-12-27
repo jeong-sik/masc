@@ -9,7 +9,8 @@ const GOOGLE = { provider: 'google', sub: 'sub-0001' } as const
 /** A change and the IDs its row puts beside the sentence, in that order. */
 const CASES: readonly (readonly [AccessChange, readonly string[]])[] = [
   [{ kind: 'mode_changed', mode: 'fresh_bootstrap' }, []],
-  [{ kind: 'invite_issued', inviteId: 'inv-1', role: 'member', expiresAtMs: AT }, ['inv-1']],
+  [{ kind: 'invite_issued', inviteId: 'inv-1', role: 'admin', expiresAtMs: AT, permissionSetId: null }, ['inv-1']],
+  [{ kind: 'invite_issued', inviteId: 'inv-1', role: 'member', expiresAtMs: AT, permissionSetId: 'ps-1' }, ['inv-1', 'ps-1']],
   [{ kind: 'invite_revoked', inviteId: 'inv-1' }, ['inv-1']],
   // The invite or the registration a person joined through is not listed, only the person.
   [{ kind: 'person_joined', userId: 'u-1', identity: GITHUB, through: { kind: 'invite', id: 'inv-1' } }, ['u-1']],
@@ -19,7 +20,8 @@ const CASES: readonly (readonly [AccessChange, readonly string[]])[] = [
   [{ kind: 'person_disabled', userId: 'u-1' }, ['u-1']],
   [{ kind: 'person_enabled', userId: 'u-1' }, ['u-1']],
   [{ kind: 'person_deleted', userId: 'u-1', identity: GITHUB }, ['u-1']],
-  [{ kind: 'allowlist_registered', registrationId: 'reg-1', identity: GOOGLE }, ['reg-1']],
+  [{ kind: 'allowlist_registered', registrationId: 'reg-1', identity: GOOGLE, permissionSetId: null }, ['reg-1']],
+  [{ kind: 'allowlist_registered', registrationId: 'reg-1', identity: GOOGLE, permissionSetId: 'ps-1' }, ['reg-1', 'ps-1']],
   [{ kind: 'allowlist_removed', registrationId: 'reg-1' }, ['reg-1']],
   [{ kind: 'permission_set_created', permissionSetId: 'ps-1' }, ['ps-1']],
   [{ kind: 'permission_set_revised', permissionSetId: 'ps-1' }, ['ps-1']],

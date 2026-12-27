@@ -72,7 +72,9 @@ type failure =
   | Forbidden
   | Not_found
   | Conflict
+  | Already_joined
   | Internal_error
+  | Login_client_refused
   | Bad_gateway
   | Unavailable
 
@@ -81,23 +83,49 @@ let failure_status = function
   | Unauthorized -> Unauthorized_401
   | Forbidden -> Forbidden_403
   | Not_found -> Not_found_404
-  | Conflict -> Conflict_409
-  | Internal_error -> Internal_error_500
+  | Conflict | Already_joined -> Conflict_409
+  | Internal_error | Login_client_refused -> Internal_error_500
   | Bad_gateway -> Bad_gateway_502
   | Unavailable -> Service_unavailable_503
 ;;
 
-(* The sentence of a refused page. None names what was refused, so a page
-   tells a visitor nothing about an invitation or an account. *)
+(* The sentence of a refused page. It names no invitation and no account that
+   was refused, so a page tells a visitor nothing about them. [Already_joined]
+   is the exception: the provider has just proved that the account is the
+   visitor's own. *)
 let failure_sentence = function
   | Bad_request -> "로그인 요청을 읽을 수 없습니다."
   | Unauthorized -> "로그인이 끝나지 않았습니다. 처음부터 다시 시도해 주세요."
   | Forbidden -> "이 계정은 여기에 로그인할 수 없습니다."
   | Not_found -> "이 서버에는 이 로그인 방법이 설정되어 있지 않습니다."
   | Conflict -> "이 초대나 계정으로 다른 로그인이 먼저 끝났습니다."
+  | Already_joined ->
+    "이미 이 서버에 가입한 계정입니다. 이번 로그인에는 초대를 쓰지 않았습니다. 초대 링크 없이 로그인해 주세요."
   | Internal_error -> "서버가 로그인을 마치지 못했습니다."
+  | Login_client_refused ->
+    "이 서버에 이 로그인 방법이 잘못 설정되어 있습니다. 이 서버 운영자가 고치기 전에는 다시 시도해도 이 방법으로 로그인할 수 없습니다."
   | Bad_gateway -> "로그인 서비스가 예상과 다르게 응답했습니다. 다시 시도해 주세요."
   | Unavailable -> "지금은 서버가 로그인을 받을 수 없습니다. 잠시 뒤에 다시 시도해 주세요."
+;;
+
+let if_it_goes_on = "계속 안 되면 이 서버 운영자에게 알려 주세요."
+
+(* What a refused page says to do next. The failures share two steps, so the
+   steps tell a visitor no more about an invitation or an account than the
+   sentence does. Two failures drop what does not help: the invitation link
+   brings a person who joined before back to the same page, and nothing a
+   visitor does gets past a login client that the provider refuses. *)
+let next_steps = function
+  | Bad_request
+  | Unauthorized
+  | Forbidden
+  | Not_found
+  | Conflict
+  | Internal_error
+  | Bad_gateway
+  | Unavailable -> [ "초대를 받았다면 받은 초대 링크를 다시 열어 주세요."; if_it_goes_on ]
+  | Already_joined -> [ if_it_goes_on ]
+  | Login_client_refused -> [ "이 서버 운영자에게 알려 주세요." ]
 ;;
 
 (* ---- answers ---- *)
@@ -132,8 +160,6 @@ let card parts =
     ([ "<main>"; "<div class=\"narrow\">"; "<div class=\"card\">" ] @ parts @ [ "</div>"; "</div>"; "</main>" ])
 ;;
 
-(* Every failure gets the same two next steps, so the steps tell a visitor no
-   more about an invitation or an account than the sentence does. *)
 let refused_page ~nonce failure =
   { status = failure_status failure
   ; headers =
@@ -148,14 +174,13 @@ let refused_page ~nonce failure =
         ~nonce
         ~title:"MASC 로그인 실패"
         (card
-           [ "<h1>로그인하지 못했습니다</h1>"
-           ; "<p>" ^ failure_sentence failure ^ "</p>"
-           ; "<p><a class=\"button primary block\" href=\"/\">로그인 화면으로</a></p>"
-           ; "<ul class=\"notes\">"
-           ; "<li>초대를 받았다면 받은 초대 링크를 다시 열어 주세요.</li>"
-           ; "<li>계속 안 되면 이 서버 운영자에게 알려 주세요.</li>"
-           ; "</ul>"
-           ])
+           ([ "<h1>로그인하지 못했습니다</h1>"
+            ; "<p>" ^ failure_sentence failure ^ "</p>"
+            ; "<p><a class=\"button primary block\" href=\"/\">로그인 화면으로</a></p>"
+            ; "<ul class=\"notes\">"
+            ]
+            @ List.map (fun step -> "<li>" ^ step ^ "</li>") (next_steps failure)
+            @ [ "</ul>" ]))
   ; refusal = None
   }
 ;;
@@ -374,7 +399,7 @@ let provider_name = function
   | Github -> "GitHub"
 ;;
 
-(* The page of a refusal tells the person one sentence per status
+(* The page of a refusal tells the person one sentence per failure
    ([failure_sentence]), so every 401 and every 403 of a sign-in reads the
    same to them. The server log is where the operator reads which one it was. *)
 let not_finished ~provider reason =
@@ -388,7 +413,13 @@ let google_failure = function
   | Oidc_google_exchange.Token_unavailable (_ : string)
   | Oidc_google_exchange.Token_answer_malformed
   | Oidc_google_exchange.Keys_unavailable (_ : string) -> Bad_gateway
-  | Oidc_google_exchange.Token_refused { status = _; error = _ }
+  | Oidc_google_exchange.Token_refused { status = _; error = Some Oidc_google_exchange.Invalid_client } ->
+    Login_client_refused
+  | Oidc_google_exchange.Token_refused
+      { status = _
+      ; error =
+          Some (Oidc_google_exchange.Invalid_grant | Oidc_google_exchange.Other_token_error (_ : string)) | None
+      }
   | Oidc_google_exchange.Signature_refused (_ : Oidc_id_token_signature.error)
   | Oidc_google_exchange.Claims_refused (_ : Oidc_google.error) -> Unauthorized
 ;;
@@ -398,7 +429,12 @@ let github_failure = function
   | Github_oauth.User_unavailable (_ : string)
   | Github_oauth.User_answer_malformed
   | Github_oauth.Identity_refused (_ : Authz_external_identity.error) -> Bad_gateway
-  | Github_oauth.Token_refused { status = _; error = _ } -> Unauthorized
+  | Github_oauth.Token_refused { status = _; error = Some Github_oauth.Incorrect_client_credentials } ->
+    Login_client_refused
+  | Github_oauth.Token_refused
+      { status = _
+      ; error = Some (Github_oauth.Bad_verification_code | Github_oauth.Other_token_error (_ : string)) | None
+      } -> Unauthorized
 ;;
 
 let not_written = function
@@ -408,19 +444,17 @@ let not_written = function
 ;;
 
 let login_failure refusal =
-  if Authz_login.is_conflict refusal
-  then Conflict
-  else (
-    match refusal with
-    | Authz_login.Already_joined (_ : Authz_types.User_id.t) -> Conflict
-    | Authz_login.Not_invited
-    | Authz_login.Disabled (_ : Authz_types.User_id.t)
-    | Authz_login.Blocked (_ : Authz_types.User_id.t)
-    | Authz_login.Invitation_unknown
-    | Authz_login.Issuer_ended (_ : Authz_types.Invite_id.t)
-    | Authz_login.Admission_refused (_ : Authz_principal_state.refusal) -> Forbidden
-    | Authz_login.Uncertain | Authz_login.Not_bootstrapped -> Unavailable
-    | Authz_login.Not_written error -> not_written error)
+  match refusal with
+  | Authz_login.Already_joined (_ : Authz_types.User_id.t) -> Already_joined
+  | Authz_login.Admission_refused (_ : Authz_principal_state.refusal) ->
+    if Authz_login.is_conflict refusal then Conflict else Forbidden
+  | Authz_login.Not_invited
+  | Authz_login.Disabled (_ : Authz_types.User_id.t)
+  | Authz_login.Blocked (_ : Authz_types.User_id.t)
+  | Authz_login.Invitation_unknown
+  | Authz_login.Issuer_ended (_ : Authz_types.Invite_id.t) -> Forbidden
+  | Authz_login.Uncertain | Authz_login.Not_bootstrapped -> Unavailable
+  | Authz_login.Not_written error -> not_written error
 ;;
 
 let login_refused ~provider refusal =

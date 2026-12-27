@@ -57,19 +57,15 @@ let create_ok
   | Error err -> fail (service_error_to_string err)
 ;;
 
-(* These cases are about what a tick emits and dispatches, not about how long
-   a finished schedule is kept, so they pass the library's own window. *)
-let tick_ok ?consumer ?clock ?(pending_settlements = []) config ~now =
+(* These cases are about what a tick dispatches, not about how long a finished
+   schedule is kept, so they pass the library's own window. *)
+let tick_ok ~consumer ?clock ?(pending_settlements = []) config ~now =
   match
-    tick ?consumer ?clock config ~pending_settlements ~now
+    tick ~consumer ?clock config ~pending_settlements ~now
       ~retention_days:Schedule_store.terminal_schedule_retention_days
   with
   | Ok result -> result
   | Error err -> fail (tick_failure_to_string err)
-;;
-
-let check_kind label expected actual =
-  check string label (signal_kind_to_string expected) (signal_kind_to_string actual)
 ;;
 
 let check_dispatch_status label expected actual =
@@ -82,12 +78,6 @@ let test_occurrence_id schedule_id =
     ~schedule_id
     ~due_at:200.0
     ~payload_digest:"test-payload"
-;;
-
-let read_recent_signal_rows config n =
-  Dated_jsonl.read_recent
-    (Schedule_runner.signal_store config)
-    n
 ;;
 
 let json_field key = function
@@ -117,11 +107,6 @@ let json_float key json =
   | None -> failf "missing float field %s" key
 ;;
 
-let replace_json_field key value = function
-  | `Assoc fields -> `Assoc ((key, value) :: List.remove_assoc key fields)
-  | json -> json
-;;
-
 let accepting_consumer
       ?(accept = Ok ())
       ?dispatch_result
@@ -147,362 +132,6 @@ let accepting_consumer
   ; defer_wake = (fun _config ~now:_ ~occurrence_id:_ _request -> None)
   ; may_have_begun = (fun _config _request -> false)
   }
-;;
-
-let accepted_detail = `Assoc [ "queued", `Bool true ]
-
-let test_tick_emits_due_candidate_once () =
-  with_workspace
-  @@ fun config ->
-  let request = create_ok ~schedule_id:"read-1" config in
-  let before_due = tick_ok config ~now:199.0 in
-  check int "no early signal" 0 (List.length before_due.emitted);
-  let due = tick_ok config ~now:201.0 in
-  check int "one signal" 1 (List.length due.emitted);
-  check int "one status transition" 1 due.due_changed;
-  check int "one-shot not rescheduled" 0 due.rescheduled;
-  let signal = List.hd due.emitted in
-  check_kind "kind" Due_candidate signal.kind;
-  check string "schedule id" request.schedule_id signal.schedule_id;
-  check string "payload digest"
-    (Schedule_domain.payload_digest request.payload)
-    signal.payload_digest;
-  let repeated = tick_ok config ~now:202.0 in
-  check int "dedupe repeated tick" 0 (List.length repeated.emitted);
-  check int "durable signal count" 1
-    (List.length (read_recent_signal_rows config 10))
-;;
-
-(* The seen-key list changes only when a tick emits a signal or drops a key
-   no tick can produce again. A tick that does neither must leave the file
-   alone. The list is stored compact here, so a
-   rewrite, which pretty-prints, would change its bytes. *)
-let test_tick_without_a_new_signal_leaves_the_seen_keys_file_alone () =
-  with_workspace
-  @@ fun config ->
-  let _request = create_ok ~schedule_id:"quiet-1" config in
-  let due = tick_ok config ~now:201.0 in
-  check int "the due tick emits" 1 (List.length due.emitted);
-  let seen_path =
-    Filename.concat (Filename.dirname (signals_dir config)) "signal_keys.json"
-  in
-  if not (Sys.file_exists seen_path)
-  then failf "the emitting tick left no seen-key file at %s" seen_path;
-  let compact = Yojson.Safe.to_string (Yojson.Safe.from_file seen_path) in
-  Out_channel.with_open_bin seen_path (fun channel -> output_string channel compact);
-  let repeated = tick_ok config ~now:202.0 in
-  check int "the repeated tick emits nothing" 0 (List.length repeated.emitted);
-  check
-    string
-    "the seen-key file keeps the bytes it had"
-    compact
-    (In_channel.with_open_bin seen_path In_channel.input_all)
-;;
-
-let busy_worker_polls = 50
-let busy_worker_poll_interval_s = 0.01
-
-(* The tick below finds the ledger and the seen-key file unchanged, so the only
-   work it has is judging the keys. It hands that to the pool: while the pool's
-   one worker is busy, the tick waits for it. *)
-let test_a_tick_judges_the_seen_keys_on_the_pool () =
-  Eio_main.run
-  @@ fun env ->
-  Fs_compat.set_fs (Eio.Stdenv.fs env);
-  let dir = temp_dir () in
-  Eio.Switch.run
-  @@ fun sw ->
-  Eio.Switch.on_release sw (fun () -> rm_rf dir);
-  let config = Workspace_core.default_config dir in
-  ignore (Workspace_core.init config ~agent_name:(Some "test"));
-  ignore (create_ok ~schedule_id:"quiet-1" config);
-  ignore (tick_ok config ~now:201.0);
-  ignore (tick_ok config ~now:202.0);
-  let pool = Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env) in
-  let previous_pool = Domain_pool_ref.get () in
-  Fun.protect
-    ~finally:(fun () ->
-      match previous_pool with
-      | None -> Domain_pool_ref.clear_for_tests ()
-      | Some previous -> Domain_pool_ref.set previous)
-  @@ fun () ->
-  Domain_pool_ref.set pool;
-  let occupied, occupied_u = Eio.Promise.create () in
-  let release, release_u = Eio.Promise.create () in
-  Eio.Fiber.fork ~sw (fun () ->
-    Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
-      Eio.Promise.resolve occupied_u ();
-      Eio.Promise.await release));
-  Eio.Promise.await occupied;
-  let ticked = ref None in
-  let came_back_before_release = ref false in
-  let clock = Eio.Stdenv.clock env in
-  Eio.Fiber.both
-    (fun () -> ticked := Some (tick_ok config ~now:203.0))
-    (fun () ->
-      let rec wait polls =
-        if polls > 0 && Option.is_none !ticked
-        then (
-          Eio.Time.sleep clock busy_worker_poll_interval_s;
-          wait (polls - 1))
-      in
-      wait busy_worker_polls;
-      came_back_before_release := Option.is_some !ticked;
-      Eio.Promise.resolve release_u ());
-  check bool "the tick waits for the busy worker" false !came_back_before_release;
-  match !ticked with
-  | Some result -> check int "and emits nothing" 0 (List.length result.emitted)
-  | None -> fail "the tick never finished"
-;;
-
-let seen_keys_path config =
-  Filename.concat (Filename.dirname (signals_dir config)) "signal_keys.json"
-;;
-
-let read_seen_keys config =
-  match Yojson.Safe.from_file (seen_keys_path config) with
-  | `List rows ->
-    List.map
-      (function
-        | `String key -> key
-        | other -> failf "seen key is not a string: %s" (Yojson.Safe.to_string other))
-      rows
-  | other -> failf "seen-key file is not a list: %s" (Yojson.Safe.to_string other)
-;;
-
-let occurrence_key (request : schedule_request) ~due_at =
-  Schedule_occurrence_id.make
-    ~schedule_instance_id:request.schedule_instance_id
-    ~schedule_id:request.schedule_id
-    ~due_at
-    ~payload_digest:(Schedule_domain.payload_digest request.payload)
-  |> Schedule_occurrence_id.to_string
-;;
-
-(* A forgotten schedule is gone from the ledger, and a schedule created under
-   the same id later gets a fresh instance id, so no tick can produce its key
-   again. The tick that forgets it drops the key. *)
-let test_tick_prunes_the_key_of_a_forgotten_schedule () =
-  with_workspace
-  @@ fun config ->
-  let calls = ref [] in
-  let request = create_ok ~schedule_id:"forgotten-1" config in
-  let due = tick_ok config ~now:201.0 ~consumer:(accepting_consumer calls) in
-  check int "the due tick emits" 1 (List.length due.emitted);
-  check
-    Alcotest.(list string)
-    "the emitted occurrence is recorded seen"
-    [ occurrence_key request ~due_at:200.0 ]
-    (read_seen_keys config);
-  (* The ledger stamps its own writes with the wall clock, and a pass whose
-     [now] is behind that stamp forgets nothing, so this pass runs later. *)
-  let later = Unix.gettimeofday () +. 3600.0 in
-  let forgetting =
-    match tick config ~pending_settlements:[] ~now:later ~consumer:(accepting_consumer calls) ~retention_days:0 with
-    | Ok result -> result
-    | Error err -> fail (tick_failure_to_string err)
-  in
-  check int "the forgetting tick emits nothing" 0 (List.length forgetting.emitted);
-  (match Schedule_store.get_schedule config ~schedule_id:request.schedule_id with
-   | None -> ()
-   | Some _ -> fail "the finished schedule was not forgotten");
-  check
-    Alcotest.(list string)
-    "the forgotten schedule's key is pruned"
-    []
-    (read_seen_keys config)
-;;
-
-(* A recurring schedule's next due time is always after the [now] that
-   advanced it, and the emitted occurrence was due at or before that [now],
-   so the schedule never returns to an occurrence it left. Its old key is
-   dropped; a tick that then neither emits nor prunes writes nothing. *)
-let test_tick_prunes_the_key_of_an_occurrence_the_schedule_moved_past () =
-  with_workspace
-  @@ fun config ->
-  let request =
-    create_ok ~schedule_id:"moved-1" ~recurrence:(Interval { interval_sec = 60 }) config
-  in
-  let first = tick_ok config ~now:201.0 in
-  check int "the first occurrence emits" 1 (List.length first.emitted);
-  check
-    Alcotest.(list string)
-    "the first occurrence is recorded seen"
-    [ occurrence_key request ~due_at:200.0 ]
-    (read_seen_keys config);
-  let between = tick_ok config ~now:259.0 in
-  check int "nothing is due between occurrences" 0 (List.length between.emitted);
-  check
-    Alcotest.(list string)
-    "the key of the occurrence left behind is pruned"
-    []
-    (read_seen_keys config);
-  let compact = Yojson.Safe.to_string (Yojson.Safe.from_file (seen_keys_path config)) in
-  Out_channel.with_open_bin (seen_keys_path config) (fun channel ->
-    output_string channel compact);
-  let idle = tick_ok config ~now:259.5 in
-  check int "the idle tick emits nothing" 0 (List.length idle.emitted);
-  check
-    string
-    "a tick that neither emits nor prunes leaves the file's bytes alone"
-    compact
-    (In_channel.with_open_bin (seen_keys_path config) In_channel.input_all);
-  let second = tick_ok config ~now:260.0 in
-  check int "the next occurrence emits" 1 (List.length second.emitted);
-  check
-    Alcotest.(list string)
-    "only the current occurrence is recorded seen"
-    [ occurrence_key request ~due_at:260.0 ]
-    (read_seen_keys config);
-  check int "two durable signals" 2 (List.length (read_recent_signal_rows config 10))
-;;
-
-(* A retried occurrence keeps its identity and stays due, so it is still the
-   schedule's current occurrence: the prune keeps its key even on a tick that
-   drops another schedule's key, and the retry is not emitted a second time. *)
-let test_tick_prune_keeps_a_key_the_schedule_can_still_produce () =
-  with_workspace
-  @@ fun config ->
-  let retry_request = create_ok ~schedule_id:"retry-keep-1" config in
-  let moving_request =
-    create_ok ~schedule_id:"moving-1" ~recurrence:(Interval { interval_sec = 60 }) config
-  in
-  let consumer : Schedule_runner.consumer =
-    { accepts = (fun _request -> Ok ())
-    ; dispatch =
-        (fun _config ~now:_ _signal request ~commit_acceptance ->
-           if String.equal request.schedule_id retry_request.schedule_id
-           then Error (Retryable_dispatch_failure "queue storage unavailable")
-           else
-             Result.map
-               (fun acceptance_commit ->
-                  Work_accepted { detail = accepted_detail; acceptance_commit })
-               (commit_acceptance accepted_detail))
-    ; defer_wake = (fun _config ~now:_ ~occurrence_id:_ _request -> None)
-    ; may_have_begun = (fun _config _request -> false)
-    }
-  in
-  let retry_key = occurrence_key retry_request ~due_at:200.0 in
-  let first = tick_ok config ~now:201.0 ~consumer in
-  check int "both schedules emit" 2 (List.length first.emitted);
-  check
-    Alcotest.(list string)
-    "both occurrences are recorded seen"
-    (List.sort String.compare [ retry_key; occurrence_key moving_request ~due_at:200.0 ])
-    (List.sort String.compare (read_seen_keys config));
-  let second = tick_ok config ~now:202.0 ~consumer in
-  check int "the retried occurrence is not emitted again" 0 (List.length second.emitted);
-  check int "the retried occurrence is dispatched again" 1 (List.length second.dispatches);
-  check
-    Alcotest.(list string)
-    "the moved-past key is pruned and the retried key is kept"
-    [ retry_key ]
-    (read_seen_keys config);
-  let third = tick_ok config ~now:203.0 ~consumer in
-  check int "the retry after the prune is still not emitted" 0 (List.length third.emitted);
-  check int "two durable signals" 2 (List.length (read_recent_signal_rows config 10))
-;;
-
-(* The cancellation arrives between the signal's row and its seen key: the
-   append guard cancels the tick as soon as the append has returned. *)
-let test_a_tick_cancelled_after_a_row_still_records_its_key () =
-  with_workspace
-  @@ fun config ->
-  let (_ : schedule_request) = create_ok config in
-  let cancelled_after_a_row = ref false in
-  Fun.protect
-    ~finally:(fun () -> Dated_jsonl.set_append_guard (fun append -> append ()))
-    (fun () ->
-       match
-         Eio.Cancel.sub (fun cc ->
-           Dated_jsonl.set_append_guard (fun append ->
-             append ();
-             cancelled_after_a_row := true;
-             Eio.Cancel.cancel cc Exit);
-           ignore (tick_ok config ~now:201.0 : tick_result))
-       with
-       | () | (exception Eio.Cancel.Cancelled Exit) -> ());
-  check bool "the tick was cancelled after its row" true !cancelled_after_a_row;
-  check int "one row was written" 1 (List.length (read_recent_signal_rows config 10));
-  check int "the row's occurrence is recorded seen" 1 (List.length (read_seen_keys config));
-  let later = tick_ok config ~now:202.0 in
-  check int "the next tick emits nothing" 0 (List.length later.emitted);
-  check int "the occurrence has one row" 1 (List.length (read_recent_signal_rows config 10))
-;;
-
-(* #26686 item 1: a primary that exists but will not parse must not
-   permanently block dispatch. [write_seen] always commits a [.last-good]
-   mirror alongside the primary, so corrupting only the primary recovers
-   from that mirror instead of failing every future tick — the previous
-   version returned [Error] straight from [read_seen] and stayed there
-   forever, because nothing could write a fresh file over the broken one. *)
-let test_tick_recovers_seen_keys_from_last_good_mirror_when_primary_is_corrupt () =
-  with_workspace
-  @@ fun config ->
-  let _first = create_ok ~schedule_id:"corrupt-1" config in
-  let first_due = tick_ok config ~now:201.0 in
-  check int "first tick emits" 1 (List.length first_due.emitted);
-  let seen_path =
-    Filename.concat (Filename.dirname (signals_dir config)) "signal_keys.json"
-  in
-  let recovery_path = seen_path ^ ".last-good" in
-  if not (Sys.file_exists recovery_path)
-  then failf "expected a .last-good mirror at %s after the first tick" recovery_path;
-  (* Corrupt only the primary; the mirror stays intact. *)
-  Out_channel.with_open_bin seen_path (fun channel -> output_string channel "{not json");
-  let _second = create_ok ~schedule_id:"corrupt-2" config in
-  let second_due =
-    tick config ~pending_settlements:[] ~now:301.0
-      ~retention_days:Schedule_store.terminal_schedule_retention_days
-  in
-  (match second_due with
-   | Error err ->
-     failf "tick did not recover from the corrupt primary: %s"
-       (tick_failure_to_string err)
-   | Ok result ->
-     check int "recovered tick emits only the new occurrence" 1
-       (List.length result.emitted);
-     let signal = List.hd result.emitted in
-     check string
-       "recovered tick emits the new schedule, not a re-fire of the first"
-       "corrupt-2" signal.schedule_id);
-  (* The primary heals itself because this tick emitted a signal, so
-     [write_seen] ran and rewrote it with valid bytes. *)
-  match Yojson.Safe.from_file seen_path with
-  | `List _ -> ()
-  | _ -> fail "primary did not heal into a parseable JSON list after recovery"
-;;
-
-(* #26686 item 2: a write that cannot commit must not be reported as a
-   successful, empty tick. [write_json] (used before this fix) folds a write
-   failure into [Log.Misc.warn] and returns [unit], so the caller had no way
-   to know the seen-key commit was lost; [write_seen] now returns that
-   result and [append_new_signals] binds it, so the tick itself fails
-   instead of silently telling the scheduler this occurrence is durably
-   recorded when it is not. *)
-let test_tick_reports_failure_when_the_seen_keys_write_cannot_commit () =
-  with_workspace
-  @@ fun config ->
-  let _first = create_ok ~schedule_id:"readonly-1" config in
-  let first_due = tick_ok config ~now:201.0 in
-  check int "first tick emits" 1 (List.length first_due.emitted);
-  let seen_dir = Filename.dirname (signals_dir config) in
-  Unix.chmod seen_dir 0o555;
-  Fun.protect
-    ~finally:(fun () -> Unix.chmod seen_dir 0o755)
-    (fun () ->
-       let _second = create_ok ~schedule_id:"readonly-2" config in
-       let result =
-         tick config ~pending_settlements:[] ~now:301.0
-           ~retention_days:Schedule_store.terminal_schedule_retention_days
-       in
-       match result with
-       | Error _ -> ()
-       | Ok tick_result ->
-         failf
-           "expected the tick to report the seen-key write failure instead \
-            of succeeding with %d emitted signal(s)"
-           (List.length tick_result.emitted))
 ;;
 
 let check_replacement_after_candidate_snapshot ~accepted =
@@ -575,19 +204,21 @@ let test_tick_dispatches_due_candidate_to_success () =
   @@ fun config ->
   let calls = ref [] in
   let request = create_ok ~schedule_id:"dispatch-1" config in
+  let early = tick_ok config ~now:199.0 ~consumer:(accepting_consumer calls) in
+  check int "nothing is dispatched before it is due" 0 (List.length early.dispatches);
   let result =
     tick_ok config ~now:201.0 ~consumer:(accepting_consumer calls)
   in
-  check int "one dispatch" 1 (List.length result.dispatches);
-  check_dispatch_status "dispatch status" Dispatch_succeeded
-    (List.hd result.dispatches).status;
-  (match result.emitted, result.dispatches with
-   | [ signal ], [ dispatch ] ->
-     check bool "dispatch keeps exact occurrence identity" true
-       (String.equal
-          (Schedule_occurrence_id.to_string signal.occurrence_id)
-          (Schedule_occurrence_id.to_string dispatch.occurrence_id))
-   | _ -> fail "expected one emitted and dispatched occurrence");
+  check int "one schedule came due" 1 result.due_changed;
+  (match result.dispatches with
+   | [ dispatch ] ->
+     check_dispatch_status "dispatch status" Dispatch_succeeded dispatch.status;
+     check string "dispatch keeps exact occurrence identity"
+       (Schedule_occurrence_id.to_string (Schedule_runner.occurrence_id request))
+       (Schedule_occurrence_id.to_string dispatch.occurrence_id)
+   | dispatches -> failf "expected one dispatch, got %d" (List.length dispatches));
+  let later = tick_ok config ~now:202.0 ~consumer:(accepting_consumer calls) in
+  check int "a finished schedule is not dispatched again" 0 (List.length later.dispatches);
   check Alcotest.(list string) "consumer called" [ request.schedule_id ] !calls;
   (match Schedule_store.get_schedule config ~schedule_id:request.schedule_id with
    | None -> fail "schedule missing after dispatch"
@@ -687,33 +318,6 @@ let test_tick_marks_unsupported_candidate_failed () =
     (List.length repeated.dispatches)
 ;;
 
-let test_tick_reschedules_recurring_candidate_after_signal () =
-  with_workspace
-  @@ fun config ->
-  let request =
-    create_ok ~schedule_id:"loop-1"
-      ~recurrence:(Interval { interval_sec = 60 })
-      config
-  in
-  let due = tick_ok config ~now:201.0 in
-  check int "first signal" 1 (List.length due.emitted);
-  check int "first reschedule" 1 due.rescheduled;
-  (match Schedule_store.get_schedule config ~schedule_id:request.schedule_id with
-   | None -> fail "schedule missing after first tick"
-   | Some stored ->
-     check string "first status" "scheduled"
-       (schedule_status_to_string stored.status);
-     check (float 0.001) "first next due" 260.0 stored.due_at);
-  let before_next_due = tick_ok config ~now:259.0 in
-  check int "no early repeat" 0 (List.length before_next_due.emitted);
-  check int "no early reschedule" 0 before_next_due.rescheduled;
-  let second_due = tick_ok config ~now:260.0 in
-  check int "second signal" 1 (List.length second_due.emitted);
-  check int "second reschedule" 1 second_due.rescheduled;
-  check int "two durable signals" 2
-    (List.length (read_recent_signal_rows config 10))
-;;
-
 let test_tick_dispatches_recurring_candidate_to_next_due () =
   with_workspace
   @@ fun config ->
@@ -727,7 +331,6 @@ let test_tick_dispatches_recurring_candidate_to_next_due () =
     tick_ok config ~now:201.0 ~consumer:(accepting_consumer calls)
   in
   check int "one dispatch" 1 (List.length result.dispatches);
-  check int "consumer mode does not separately reschedule" 0 result.rescheduled;
   check Alcotest.(list string) "consumer called" [ request.schedule_id ] !calls;
   (match Schedule_store.get_schedule config ~schedule_id:request.schedule_id with
    | None -> fail "schedule missing after recurring dispatch"
@@ -910,7 +513,7 @@ let test_tick_dispatches_every_recurring_occurrence () =
    interval (#38176): [next_due_after] skips the seconds the runner did not
    look at. Such a row can only exist when it was stored under a shorter tick
    (create and modify refuse it now); it still loads, and this is how often it
-   fires. Four ticks, the production default spacing apart, emit four
+   fires. Four ticks, the production default spacing apart, dispatch four
    occurrences, not one per second as the interval declares. *)
 let test_sub_tick_interval_fires_once_per_tick () =
   with_workspace
@@ -923,15 +526,12 @@ let test_sub_tick_interval_fires_once_per_tick () =
   in
   let production_tick_spacing = 15.0 in
   let ticks = 4 in
-  let emitted =
-    List.init ticks (fun index ->
-      let now = request.due_at +. (float_of_int index *. production_tick_spacing) in
-      let result = tick_ok config ~now ~consumer:(accepting_consumer calls) in
-      check int (Printf.sprintf "tick %d dispatches once" index) 1
-        (List.length result.dispatches);
-      List.length result.emitted)
-  in
-  check int "one occurrence per tick" ticks (List.fold_left ( + ) 0 emitted);
+  for index = 0 to ticks - 1 do
+    let now = request.due_at +. (float_of_int index *. production_tick_spacing) in
+    let result = tick_ok config ~now ~consumer:(accepting_consumer calls) in
+    check int (Printf.sprintf "tick %d dispatches once" index) 1
+      (List.length result.dispatches)
+  done;
   check int "one consumer call per tick" ticks (List.length !calls)
 ;;
 
@@ -1060,7 +660,6 @@ let test_tick_retries_same_occurrence_without_blocking_other_schedule () =
                       (schedule_status_to_string stored.status)
    | None -> fail "healthy schedule missing");
   let second = tick_ok config ~now:202.0 ~consumer in
-  check int "durable signal is not duplicated" 0 (List.length second.emitted);
   check int "only retry schedule dispatched" 1 (List.length second.dispatches);
   check Alcotest.(list string) "same occurrence identity reused"
     [ occurrence_id; occurrence_id ]
@@ -1079,35 +678,6 @@ let test_tick_retries_same_occurrence_without_blocking_other_schedule () =
        wake_status_to_string wake.status))
 ;;
 
-let test_occurrence_decode_rejects_tampered_facts () =
-  with_workspace
-  @@ fun config ->
-  let _request = create_ok ~schedule_id:"codec-1" config in
-  let signal =
-    tick_ok config ~now:201.0 |> fun result -> List.hd result.emitted
-  in
-  let encoded = List.hd (read_recent_signal_rows config 1) in
-  (match wake_signal_of_yojson encoded with
-   | Ok decoded ->
-     check bool "round trip occurrence identity" true
-       (String.equal
-          (Schedule_occurrence_id.to_string signal.occurrence_id)
-          (Schedule_occurrence_id.to_string decoded.occurrence_id))
-   | Error error -> fail error);
-  let tampered_id =
-    replace_json_field "occurrence_id" (`String "tampered") encoded
-  in
-  (match wake_signal_of_yojson tampered_id with
-   | Error _ -> ()
-   | Ok _ -> fail "tampered occurrence_id was accepted");
-  let tampered_payload =
-    replace_json_field "payload" (payload_json "different payload") encoded
-  in
-  match wake_signal_of_yojson tampered_payload with
-  | Error _ -> ()
-  | Ok _ -> fail "payload facts diverging from payload_digest were accepted"
-;;
-
 let test_runner_status_snapshot_tracks_liveness () =
   Schedule_runner_status.reset_for_test ();
   let render ?(now = 0.0) ?(stale_after_sec = 10.0) () =
@@ -1120,8 +690,6 @@ let test_runner_status_snapshot_tracks_liveness () =
     (json_string "status" (render ~now:1.5 ()));
   let ok_result =
     { due_changed = 1
-    ; emitted = []
-    ; rescheduled = 2
     ; held = []
     ; held_at = 1.0
     ; pending_settlements = []
@@ -1151,7 +719,6 @@ let test_runner_status_snapshot_tracks_liveness () =
     | None -> fail "missing last_counts"
   in
   check int "last due count" 1 (json_int "due_changed" counts);
-  check int "last reschedule count" 2 (json_int "rescheduled" counts);
   check int "last success dispatch count" 1 (json_int "dispatch_succeeded" counts);
   check int "last failed dispatch count" 0 (json_int "dispatch_failed" counts);
   check int "last unsupported dispatch count" 0 (json_int "dispatch_unsupported" counts);
@@ -1163,19 +730,15 @@ let test_runner_status_snapshot_tracks_liveness () =
      | Some _ | None -> fail "held is not a list");
   let held_signal : wake_signal =
     { occurrence_id = test_occurrence_id "status-held"
-    ; kind = Due_candidate
     ; schedule_instance_id = "instance-status-held"
     ; schedule_id = "status-held"
-    ; emitted_at = 1.5
     ; due_at = 200.0
-    ; payload_digest = "test-payload"
-    ; payload = `Assoc []
     }
   in
   Schedule_runner_status.record_tick_ok ~started_at:1.5 ~finished_at:1.75
     (* A hold-only tick: zero counts, so the totals checked below are the
        other ticks' sums. *)
-    { ok_result with due_changed = 0; rescheduled = 0; dispatches = []; held = [ { signal = held_signal; reason = Previous_occurrence_unconsumed } ] };
+    { ok_result with due_changed = 0; dispatches = []; held = [ { signal = held_signal; reason = Previous_occurrence_unconsumed } ] };
   let held_ids () =
     match json_field "held" (render ~now:2.0 ()) with
     | Some (`List held) ->
@@ -1191,8 +754,6 @@ let test_runner_status_snapshot_tracks_liveness () =
     (held_ids ());
   let dispatch_failure_result =
     { due_changed = 3
-    ; emitted = []
-    ; rescheduled = 0
     ; held = []
     ; held_at = 2.0
     ; pending_settlements = []
@@ -1277,7 +838,6 @@ let test_runner_status_snapshot_tracks_liveness () =
     | None -> fail "missing totals"
   in
   check int "total due changed" 5 (json_int "due_changed" totals);
-  check int "total rescheduled" 4 (json_int "rescheduled" totals);
   check int "total succeeded dispatches" 2 (json_int "dispatch_succeeded" totals);
   check int "total failed dispatches" 1 (json_int "dispatch_failed" totals);
   check int "total unsupported dispatches" 1 (json_int "dispatch_unsupported" totals);
@@ -1327,8 +887,8 @@ let test_runner_status_cross_domain_updates_are_lossless () =
 ;;
 
 (* Self-clock (#36213): when the consumer holds a due schedule back, the tick
-   emits no signal, calls no dispatch, and leaves the schedule at its current
-   due — it does not advance to the next occurrence. *)
+   calls no dispatch and leaves the schedule at its current due — it does not
+   advance to the next occurrence. *)
 let test_tick_defers_held_wake_without_advancing () =
   with_workspace
   @@ fun config ->
@@ -1352,7 +912,6 @@ let test_tick_defers_held_wake_without_advancing () =
   in
   let result = tick_ok config ~now:201.0 ~consumer in
   check int "held wake is not dispatched" 0 (List.length !calls);
-  check int "held wake emits no signal" 0 (List.length result.emitted);
   check int "a held wake is not a dispatch" 0 (List.length result.dispatches);
   check (list string) "held wake is reported as held once" [ request.schedule_id ]
     (List.map (fun ({ signal; _ } : held) -> signal.schedule_id) result.held);
@@ -1444,7 +1003,6 @@ let test_pending_settlements_replay_only_original_store_decision () =
         ~pending_settlements:first.pending_settlements config ~now:1001.0 in
     check (list string) "replay never reruns the consumer" [] !calls;
     check int "replay is not counted as a fresh dispatch" 0 (List.length replayed.dispatches);
-    check int "replay is not counted as a fresh signal" 0 (List.length replayed.emitted);
     check int "successful exact settlement clears pending intent" 0 (List.length replayed.pending_settlements);
     check int "successful replay clears settlement errors" 0 (List.length replayed.settlement_errors);
     let current = pending_request config request in
@@ -1522,7 +1080,7 @@ let test_pending_stamp_and_input_survive_later_tick_errors () =
       ~pending_settlements:unstamped.pending_settlements
       ~retention_days:Schedule_store.terminal_schedule_retention_days with
    | Error ({ error = Tick_raised _; _ } as failure) -> failure
-   | Error ({ error = (Service_error _ | Signal_store_error _); _ } as failure) ->
+   | Error ({ error = Service_error _; _ } as failure) ->
      fail ("fixture did not reach the pre-start exception: " ^ tick_failure_to_string failure)
    | Ok _ -> fail "pre-start exception did not produce a typed failure envelope" in
   check int "failure envelope retains the newly observed stamp" 1 (List.length failure.pending_settlements);
@@ -1584,7 +1142,8 @@ let test_pending_read_error_does_not_block_unrelated_due_work () =
   Schedule_runner_status.reset_for_test ();
   Fun.protect ~finally:Schedule_runner_status.reset_for_test @@ fun () ->
   Schedule_runner_status.record_tick_ok ~started_at:401.0 ~finished_at:402.0 result;
-  let only_replay = tick_ok config ~now:403.0 ~pending_settlements:result.pending_settlements in
+  let only_replay = tick_ok ~consumer:(accepting_consumer calls) config ~now:403.0
+      ~pending_settlements:result.pending_settlements in
   Schedule_runner_status.record_tick_ok ~started_at:403.0 ~finished_at:404.0 only_replay;
   check int "a failing replay alone has no consumer dispatch count" 0 (List.length only_replay.dispatches);
   let status = Schedule_runner_status.snapshot () in
@@ -1661,7 +1220,6 @@ let test_tick_refuses_stale_mirror_after_terminal_primary () =
             Schedule_store.finished_schedules_filename
       in
       let authoritative = Workspace_core.read_text config broken_path in
-      let signal_count = List.length (read_recent_signal_rows config 10) in
       calls := [];
       Workspace_core.write_text config mirror_path stale_mirror;
       let broken = "{broken file" in
@@ -1677,8 +1235,6 @@ let test_tick_refuses_stale_mirror_after_terminal_primary () =
        | Error failure -> fail (tick_failure_to_string failure)
        | Ok _ -> fail "tick promoted stale scheduled mirror over a terminal primary");
       check (list string) "no consumer execution from mirror" [] !calls;
-      check int "no new wake signal" signal_count
-        (List.length (read_recent_signal_rows config 10));
       check string "stale mirror preserved" stale_mirror
         (Workspace_core.read_text config mirror_path);
       (match cause with
@@ -1700,25 +1256,7 @@ let test_tick_refuses_stale_mirror_after_terminal_primary () =
 let () =
   run "Schedule_runner"
     [ ( "tick",
-        [ test_case "emits due candidate once" `Quick
-            test_tick_emits_due_candidate_once
-        ; test_case "a tick without a new signal leaves the seen-key file alone" `Quick
-            test_tick_without_a_new_signal_leaves_the_seen_keys_file_alone
-        ; test_case "judges the seen keys on the pool" `Quick
-            test_a_tick_judges_the_seen_keys_on_the_pool
-        ; test_case "prunes the key of a forgotten schedule" `Quick
-            test_tick_prunes_the_key_of_a_forgotten_schedule
-        ; test_case "prunes the key of an occurrence the schedule moved past" `Quick
-            test_tick_prunes_the_key_of_an_occurrence_the_schedule_moved_past
-        ; test_case "prune keeps a key the schedule can still produce" `Quick
-            test_tick_prune_keeps_a_key_the_schedule_can_still_produce
-        ; test_case "a tick cancelled after a row still records its key" `Quick
-            test_a_tick_cancelled_after_a_row_still_records_its_key
-        ; test_case "recovers seen keys from the .last-good mirror when the primary is corrupt" `Quick
-            test_tick_recovers_seen_keys_from_last_good_mirror_when_primary_is_corrupt
-        ; test_case "reports failure when the seen-keys write cannot commit" `Quick
-            test_tick_reports_failure_when_the_seen_keys_write_cannot_commit
-        ; test_case "dispatches due candidate to success" `Quick
+        [ test_case "dispatches due candidate to success" `Quick
             test_tick_dispatches_due_candidate_to_success
         ; test_case "stale mirror cannot revive cancelled or completed work" `Quick
             test_tick_refuses_stale_mirror_after_terminal_primary
@@ -1730,8 +1268,6 @@ let () =
             test_tick_completes_wake_on_durable_acceptance
         ; test_case "marks unsupported candidate failed" `Quick
             test_tick_marks_unsupported_candidate_failed
-        ; test_case "reschedules recurring candidate after signal" `Quick
-            test_tick_reschedules_recurring_candidate_after_signal
         ; test_case "dispatches recurring candidate to next due" `Quick
             test_tick_dispatches_recurring_candidate_to_next_due
         ; test_case "stamps wakes from the clock and anchors recurrence on now" `Quick
@@ -1758,8 +1294,6 @@ let () =
             test_pending_supersession_does_not_settle_a_new_attempt
         ; test_case "pending finish clock propagates actual cancellation" `Quick
             test_pending_finish_clock_propagates_actual_cancellation
-        ; test_case "occurrence decode rejects tampered facts" `Quick
-            test_occurrence_decode_rejects_tampered_facts
         ; test_case "defers held wake without advancing" `Quick
             test_tick_defers_held_wake_without_advancing
         ] )

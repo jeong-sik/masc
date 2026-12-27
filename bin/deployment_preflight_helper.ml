@@ -9,54 +9,6 @@ let cmdliner_result = function
   | Error (`Msg message) -> `Error (false, message)
 ;;
 
-let validate_signal_file path =
-  try
-    In_channel.with_open_text path (fun input ->
-      let rec loop line_number row_count =
-        match In_channel.input_line input with
-        | None -> Ok row_count
-        | Some line ->
-          let* json =
-            try Ok (Yojson.Safe.from_string line) with
-            | Yojson.Json_error detail ->
-              errorf
-                "schedule signal JSON is malformed path=%s line=%d: %s"
-                path
-                line_number
-                detail
-          in
-          let* (_ : Schedule_runner.wake_signal) =
-            Schedule_runner.wake_signal_of_yojson json
-            |> Result.map_error (fun detail ->
-              `Msg
-                (Printf.sprintf
-                   "schedule signal contract rejected path=%s line=%d: %s"
-                   path
-                   line_number
-                   detail))
-          in
-          loop (line_number + 1) (row_count + 1)
-      in
-      loop 1 0)
-  with
-  | Sys_error detail ->
-    errorf "schedule signal file is unreadable path=%s: %s" path detail
-;;
-
-let validate_signals paths =
-  let* row_count =
-    List.fold_left
-      (fun result path ->
-         let* count = result in
-         let* file_count = validate_signal_file path in
-         Ok (count + file_count))
-      (Ok 0)
-      paths
-  in
-  Printf.printf "%d\n%!" row_count;
-  Ok ()
-;;
-
 (* The two rejection classes call for different operator action, so each
    verdict carries a single-token [class=] label: cmdliner re-wraps the error
    text at the terminal margin and can split a phrase across lines, a token
@@ -633,18 +585,6 @@ let handoff_base_path_lease
                 "deployment runtime handoff failed executable=%s: %s"
                 next_executable
                 (Printexc.to_string exn))))
-;;
-
-let signal_files =
-  let doc = "Validate each schedule signal JSONL file with the production decoder." in
-  Arg.(non_empty & pos_all file [] & info [] ~docv:"SIGNAL_FILE" ~doc)
-;;
-
-let validate_signals_cmd =
-  let doc = "validate current schedule signal rows" in
-  Cmd.v
-    (Cmd.info "validate-signals" ~doc)
-    Term.(ret (const (fun paths -> cmdliner_result (validate_signals paths)) $ signal_files))
 ;;
 
 let durable_filenames_cmd =
@@ -1538,7 +1478,6 @@ let () =
           ; validate_task_backlog_cmd
           ; build_commit_cmd
           ; validate_schedule_ledger_cmd
-          ; validate_signals_cmd
           ; cut_run_registries_cmd
           ; validate_stores_cmd
           ; validate_runtime_config_cmd

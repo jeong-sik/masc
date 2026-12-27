@@ -245,18 +245,6 @@ let distributed_lock_acquire_failed_fn
   : (key:string -> Masc_domain.System_error.lock_refusal -> unit) Atomic.t
   = Atomic.make (fun ~key:_ _refusal -> ())
 
-(** Tool assignment telemetry — wraps Tool_assignment_telemetry.emit_assigned.
-    Wired at startup to record which tools were provisioned to which agent. *)
-let tool_assigned_fn
-  : (agent_id:string ->
-     profile:string ->
-     tool_list:string list ->
-     ?config_hash:string ->
-     ?reason:string ->
-     unit ->
-     string) Atomic.t
-  = Atomic.make (fun ~agent_id:_ ~profile:_ ~tool_list:_ ?config_hash:_ ?reason:_ () -> "")
-
 (** Wall-clock latency of a successfully committed
     [Workspace_broadcast.broadcast], including
     [next_seq] (state.json file lock + read + write), agent.json read

@@ -8,6 +8,7 @@ type proposal = {
       (** Relative to the last proposal shown to the person. Its removed
           ids belong to that proposal, added ids to this one. *)
   explanation : string;
+  evidence : Server_patch_plan_sources.t;
 }
 
 type answer =
@@ -30,6 +31,9 @@ type catalog = {
   at : Patchbay_first_class.module_addr -> Patchbay_offered_in_jacks.jacks option;
 }
 
+val require_source : catalog -> Patchbay_first_class.out_jack -> (unit, string) result
+(** The same visible and actively produced output for proposing and previewing. *)
+
 (** Check the offered ports, identity and deliverability of a previous
     suggestion before starting another turn. Only its cables may carry over. *)
 val resume :
@@ -37,6 +41,14 @@ val resume :
   check:(Patchbay_toml.patch_doc -> (Patchbay_toml.patch_doc, string) result) ->
   history:exchange list -> preview:Patchbay_signal.cable list option ->
   Patchbay_toml.patch_doc -> (edit, string) result
+
+(** Recheck just the cables a person kept. Preserve their temporary ids
+    so the browser can compare the checked result with its selection. *)
+val review_selection :
+  read:(unit -> (catalog, string) result) ->
+  check:(Patchbay_toml.patch_doc -> (Patchbay_toml.patch_doc, string) result) ->
+  Patchbay_toml.patch_doc -> Patchbay_signal.cable list ->
+  (Patchbay_toml.patch_doc * Patchbay_cable_changes.t, string) result
 
 (** Both tools and the final handoff go through [read] again. [check] is
     the non-publishing check against the selected revision.

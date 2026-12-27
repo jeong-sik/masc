@@ -24,6 +24,13 @@ let registration = registration_of "registration-1"
 let google = identity_of (X.google ~sub:"110169484474386276334")
 let github = identity_of (X.github ~user_id:583231)
 let registered identity = E.Registered { registration_id = registration; identity }
+let permission_set = get (Permission_set_id.of_string "set-1")
+
+let narrowed identity =
+  E.Registered_narrowed
+    { registration_id = registration; identity; permission_set_id = permission_set }
+;;
+
 let removed = E.Removed { registration_id = registration }
 
 let body_of_json json =
@@ -50,6 +57,10 @@ let bytes_of_the_body () =
     {|{"event":"registered","registration_id":"registration-1","identity":{"provider":"github","user_id":583231}}|}
     (Authz_body.to_string (to_body_exn (registered github)));
   Alcotest.(check string)
+    "registered, narrowed"
+    {|{"event":"registered_narrowed","registration_id":"registration-1","identity":{"provider":"github","user_id":583231},"permission_set_id":"set-1"}|}
+    (Authz_body.to_string (to_body_exn (narrowed github)));
+  Alcotest.(check string)
     "removed"
     {|{"event":"removed","registration_id":"registration-1"}|}
     (Authz_body.to_string (to_body_exn removed))
@@ -66,8 +77,14 @@ let a_body_reads_back () =
     List.concat_map
       (fun text ->
         let registration_id = registration_of text in
+        let permission_set_id = get (Permission_set_id.of_string text) in
         E.Removed { registration_id }
-        :: List.map (fun identity -> E.Registered { registration_id; identity }) identities)
+        :: List.concat_map
+             (fun identity ->
+               [ E.Registered { registration_id; identity }
+               ; E.Registered_narrowed { registration_id; identity; permission_set_id }
+               ])
+             identities)
       ids
   in
   List.iter
@@ -113,12 +130,21 @@ let error_name : E.error -> string = function
   | E.Wrong_members -> "wrong members"
   | E.Invalid_registration_id error -> "invalid registration id: " ^ id_error_name error
   | E.Invalid_identity error -> "invalid identity: " ^ identity_error_name error
+  | E.Invalid_permission_set_id error -> "invalid permission set id: " ^ id_error_name error
 ;;
 
 let google_identity = `Assoc [ "provider", `String "google"; "sub", `String "110169484474386276334" ]
 
 let registered_members ?(registration = `String "registration-1") ?(identity = google_identity) () =
   [ "event", `String "registered"; "registration_id", registration; "identity", identity ]
+;;
+
+let narrowed_members ?(identity = google_identity) ?(set = `String "set-1") () =
+  [ "event", `String "registered_narrowed"
+  ; "registration_id", `String "registration-1"
+  ; "identity", identity
+  ; "permission_set_id", set
+  ]
 ;;
 
 let refusals =
@@ -184,6 +210,21 @@ let refusals =
   ; ( "an invalid registration comes before an invalid identity"
     , `Assoc (registered_members ~registration:(`String "") ~identity:(`Assoc []) ())
     , "invalid registration id: empty" )
+  ; ( "registered with a permission set"
+    , `Assoc (registered_members () @ [ "permission_set_id", `String "set-1" ])
+    , "wrong members" )
+  ; ( "narrowed with no permission set"
+    , `Assoc (List.filter (fun (name, _) -> name <> "permission_set_id") (narrowed_members ()))
+    , "wrong members" )
+  ; ( "narrowed with a permission set of another type"
+    , `Assoc (narrowed_members ~set:(`Int 1) ())
+    , "wrong members" )
+  ; ( "narrowed with a permission set that is a path segment"
+    , `Assoc (narrowed_members ~set:(`String "..") ())
+    , "invalid permission set id: path segment" )
+  ; ( "an invalid identity comes before an invalid permission set"
+    , `Assoc (narrowed_members ~identity:(`Assoc [ "provider", `String "gitlab" ]) ~set:(`String "") ())
+    , {|invalid identity: unknown provider "gitlab"|} )
   ]
 ;;
 
@@ -213,6 +254,7 @@ let errors_are_told_apart () =
       ; E.Invalid_registration_id Authz_id.Path_segment
       ; E.Invalid_identity X.Not_an_object
       ; E.Invalid_identity X.Wrong_members
+      ; E.Invalid_permission_set_id Authz_id.Empty
       ]
   in
   Alcotest.(check int)
@@ -228,7 +270,7 @@ let errors_are_told_apart () =
 (* ---- the body in a record ---- *)
 
 let alice = Author.Authenticated (Principal.Human (get (User_id.of_string "alice")))
-let events = [ registered google; registered github; removed ]
+let events = [ registered google; registered github; narrowed google; removed ]
 
 let a_record_carries_the_body () =
   List.iter

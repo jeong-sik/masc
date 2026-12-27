@@ -5,6 +5,6 @@
 
 ### Changed
 
-- Design Studio phone frames (`!fixed && width < 700`) now emulate mobile layout (`mobile: true`), 5-point touch (`Emulation.setTouchEmulationEnabled`), and coarse-pointer/no-hover media features (`pointer: coarse`, `hover: none`, `any-pointer: coarse`, `any-hover: none`), with explicit resets on non-phone frames so emulation state never leaks across frames.
-- Design Studio breakpoint discovery now extracts `@container` width and `inline-size` queries (including Media Queries Level 4 range syntax) alongside `@media`.
+- Design Studio measures and draws a page on a phone (a width under 700px without a height) with a finger: `pointer: coarse`, `hover: none` and five touch points. Every other frame keeps the mouse.
+- Design Studio looks at both ends of a range such as `@media (400px <= width < 700px)`, where it looked at one of them before.
 - Design Studio release exports now scope part CSS in `@layer components` and `@scope` (hoisting global at-rules such as `@keyframes`), and custom elements render non-destructively into their host with `display: contents` and `observedAttributes` so VDOM frameworks can reconcile them without losing host nodes.

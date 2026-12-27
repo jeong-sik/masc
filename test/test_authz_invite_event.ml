@@ -28,8 +28,19 @@ let issued role =
   I.Issued { invite_id = invite; token_digest = digest; expires_at_ms = 1_800_000_000_000; role }
 ;;
 
+let permission_set = get (Permission_set_id.of_string "set-1")
+
+let narrowed =
+  I.Issued_narrowed
+    { invite_id = invite
+    ; token_digest = digest
+    ; expires_at_ms = 1_800_000_000_000
+    ; permission_set_id = permission_set
+    }
+;;
+
 let revoked = I.Revoked { invite_id = invite }
-let events = [ issued I.Member; issued I.Admin; revoked ]
+let events = [ issued I.Member; issued I.Admin; narrowed; revoked ]
 
 let body_of_json json =
   match Authz_body.of_yojson json with
@@ -112,6 +123,12 @@ let bytes_of_the_body () =
      ^ {|","expires_at_ms":1800000000000,"role":"admin"}|})
     (Authz_body.to_string (to_body_exn (issued I.Admin)));
   Alcotest.(check string)
+    "issued, narrowed"
+    ({|{"event":"issued_narrowed","invite_id":"invite-1","token_digest":"|}
+     ^ token_1_digest_hex
+     ^ {|","expires_at_ms":1800000000000,"permission_set_id":"set-1"}|})
+    (Authz_body.to_string (to_body_exn narrowed));
+  Alcotest.(check string)
     "revoked"
     {|{"event":"revoked","invite_id":"invite-1"}|}
     (Authz_body.to_string (to_body_exn revoked))
@@ -128,12 +145,17 @@ let a_body_reads_back () =
         let invite_id = invite_of text in
         [ I.Revoked { invite_id } ]
         @ List.concat_map
-            (fun role ->
-              List.map
-                (fun expires_at_ms ->
-                  I.Issued { invite_id; token_digest = digest; expires_at_ms; role })
-                [ 0; -1; 1_800_000_000_000 ])
-            I.roles)
+            (fun expires_at_ms ->
+              I.Issued_narrowed
+                { invite_id
+                ; token_digest = digest
+                ; expires_at_ms
+                ; permission_set_id = get (Permission_set_id.of_string text)
+                }
+              :: List.map
+                   (fun role -> I.Issued { invite_id; token_digest = digest; expires_at_ms; role })
+                   I.roles)
+            [ 0; -1; 1_800_000_000_000 ])
       ids
   in
   List.iter
@@ -165,6 +187,7 @@ let error_name : I.error -> string = function
   | I.Invalid_invite_id error -> "invalid invite id: " ^ id_error_name error
   | I.Invalid_token_digest -> "invalid token digest"
   | I.Unknown_role label -> Printf.sprintf "unknown role %S" label
+  | I.Invalid_permission_set_id error -> "invalid permission set id: " ^ id_error_name error
 ;;
 
 let issued_members ?(invite = `String "invite-1") ?(digest = `String token_1_digest_hex)
@@ -174,6 +197,15 @@ let issued_members ?(invite = `String "invite-1") ?(digest = `String token_1_dig
   ; "token_digest", digest
   ; "expires_at_ms", expires
   ; "role", role
+  ]
+;;
+
+let narrowed_members ?(digest = `String token_1_digest_hex) ?(set = `String "set-1") () =
+  [ "event", `String "issued_narrowed"
+  ; "invite_id", `String "invite-1"
+  ; "token_digest", digest
+  ; "expires_at_ms", `Int 1
+  ; "permission_set_id", set
   ]
 ;;
 
@@ -205,6 +237,14 @@ let refusals =
   ; "issued with an unknown role", `Assoc (issued_members ~role:(`String "owner") ()), {|unknown role "owner"|}
   ; "an invalid invite comes before an invalid digest", `Assoc (issued_members ~invite:(`String "") ~digest:(`String "abc") ()), "invalid invite id: empty"
   ; "an invalid digest comes before an invalid role", `Assoc (issued_members ~digest:(`String "abc") ~role:(`String "owner") ()), "invalid token digest"
+  ; "issued with a permission set beside its role", `Assoc (issued_members () @ [ "permission_set_id", `String "set-1" ]), "wrong members"
+  ; "narrowed with a role beside its permission set", `Assoc (narrowed_members () @ [ "role", `String "admin" ]), "wrong members"
+  ; ( "narrowed with a role in the place of its permission set"
+    , `Assoc (List.filter (fun (name, _) -> name <> "permission_set_id") (narrowed_members ()) @ [ "role", `String "admin" ])
+    , "wrong members" )
+  ; "narrowed with a permission set of another type", `Assoc (narrowed_members ~set:(`Int 1) ()), "wrong members"
+  ; "narrowed with a permission set that is a path segment", `Assoc (narrowed_members ~set:(`String "..") ()), "invalid permission set id: path segment"
+  ; "an invalid digest comes before an invalid permission set", `Assoc (narrowed_members ~digest:(`String "abc") ~set:(`String "") ()), "invalid token digest"
   ]
 ;;
 
@@ -234,6 +274,7 @@ let errors_are_told_apart () =
       ; I.Invalid_invite_id Authz_id.Path_segment
       ; I.Invalid_token_digest
       ; I.Unknown_role "r"
+      ; I.Invalid_permission_set_id Authz_id.Empty
       ]
   in
   Alcotest.(check int)

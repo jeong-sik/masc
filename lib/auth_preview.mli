@@ -95,12 +95,16 @@ val unknown_dashboard_page : nonce:Csp_nonce.t -> unit -> Login_routes.answer
 (** [GET /api/v1/auth/whoami], judged as [Read_auth] by {!Auth_gate.decide}
     on a snapshot the zone could be trusted for ({!Authz_zone.read}), as
     every judgment of this interface is. A 200 JSON
-    [{"principal": ..., "identity_provider": ..., "role": ..., "binding": ...}],
+    [{"principal": ..., "identity_provider": ..., "role": ..., "permission_set": ..., "binding": ...}],
     or a JSON [{"error": ...}] with a 401 or a 403
     ({!Auth_gate.is_unauthenticated}). [identity_provider] is the provider the
     person signs in with, ["google"], ["github"] or ["local_operator"]
     ({!Authz_external_identity.provider_label}). A service has none, so the
-    member is not in its answer. *)
+    member is not in its answer. [permission_set] is the set that narrows the
+    role, an object of its [name] and [narrowed_permissions], the permissions of
+    the role that it cuts, or [null] when none does: a set that an Admin holds
+    narrows nothing. The scope of a personal access token cuts further, and the
+    answer does not say it. *)
 val whoami : Authz_zone.trusted -> now_ms:int -> Auth_gate.request -> Login_routes.answer
 
 (** [/api/v1/setup/accounts/login], the subscription connect route of the

@@ -38,9 +38,7 @@ let test_shared_prune_skips_ancestor_links () =
       ["keepers";"keeper-a"], ["turn-records";"2020-01";"01.jsonl"];
       ["keepers";"keeper-a";"raw-traces"], ["old.jsonl"];
       ["keepers";"keeper-a";"reaction-ledger";"v7"], ["2020-01";"01.jsonl"];
-      ["decision_audit";"keeper-a"], ["2020-01";"01.jsonl"];
-      ["agent-core-events";"2020-01"], ["01.jsonl"];
-      ["schedules"], ["signals";"2020-01";"01.jsonl"] ]
+      ["agent-core-events";"2020-01"], ["01.jsonl"] ]
 
 let test_shared_prune_accepts_base_alias () =
   let base = fresh_dir "masc_prune_alias_base" in
@@ -168,13 +166,10 @@ let test_prune_shared_jsonl_stores_production_geometry () =
   let raw_old = p [ "keepers"; "keeper-a"; "raw-traces"; "turn-old.jsonl" ] in
   let manifest_old = p [ "keepers"; "keeper-a"; "runtime-manifests"; "trace-x.jsonl.1" ] in
   let manifest_fresh = p [ "keepers"; "keeper-a"; "runtime-manifests"; "trace-x.jsonl" ] in
-  (* costs and audit-approvals are dated stores at the root; decision_audit
-     keeps one folder per keeper at the masc root. *)
+  (* costs and audit-approvals are dated stores at the root. *)
   let costs_old = p [ "costs"; "2020-01"; "01.jsonl" ] in
   let costs_fresh = p [ "costs"; "2999-01"; "01.jsonl" ] in
   let approvals_old = p [ "audit-approvals"; "2020-01"; "01.jsonl" ] in
-  let decision_old = p [ "decision_audit"; "keeper-a"; "2020-01"; "01.jsonl" ] in
-  let decision_fresh = p [ "decision_audit"; "keeper-a"; "2999-01"; "01.jsonl" ] in
   (* messages/: flat .json files, stale by mtime — the dated pruner was a
      no-op on this layout the whole time it sat on the dated list. *)
   let message_old = p [ "messages"; "000000001_bravo_wmsg-old_broadcast.json" ] in
@@ -184,9 +179,7 @@ let test_prune_shared_jsonl_stores_production_geometry () =
      (3 days by default). *)
   let provider_usage_old = p [ "provider_usage_history"; "2020-01"; "01.jsonl" ] in
   let wire_capture_old = p [ "wire-capture"; "2020-01"; "01.jsonl" ] in
-  (* Written under <base>/.masc and on no prune list until the store list
-     gave them rules: tool events follow the window, verdicts are kept. *)
-  let tool_events_old = p [ "tool-events"; "2020-01"; "01.jsonl" ] in
+  (* Verdicts are kept. *)
   let verdicts_old = p [ "verdicts"; "2020-01"; "01.jsonl" ] in
   (* reaction-ledger: versioned generation dir between store and months. *)
   let reaction_old = p [ "keepers"; "keeper-a"; "reaction-ledger"; "v7"; "2020-01"; "01.jsonl" ] in
@@ -205,28 +198,23 @@ let test_prune_shared_jsonl_stores_production_geometry () =
     ; costs_old
     ; costs_fresh
     ; approvals_old
-    ; decision_old
-    ; decision_fresh
     ; message_old
     ; message_fresh
     ; reaction_old
     ; reaction_fresh
     ; provider_usage_old
     ; wire_capture_old
-    ; tool_events_old
     ; verdicts_old
     ];
   List.iter
     (fun f -> Unix.utimes f old_ts old_ts)
     [ logs_old; raw_old; manifest_old; message_old ];
   let n = SM.prune_shared_jsonl_stores ~days:30 ~masc_root in
-  Alcotest.(check int) "fourteen stale files pruned" 14 n;
+  Alcotest.(check int) "twelve stale files pruned" 12 n;
   Alcotest.(check bool)
     "stale provider usage day removed" false (Sys.file_exists provider_usage_old);
   Alcotest.(check bool)
     "stale wire capture day removed" false (Sys.file_exists wire_capture_old);
-  Alcotest.(check bool)
-    "stale tool-events day removed" false (Sys.file_exists tool_events_old);
   Alcotest.(check bool) "kept verdicts day stays" true (Sys.file_exists verdicts_old);
   Alcotest.(check bool) "stale message removed" false (Sys.file_exists message_old);
   Alcotest.(check bool) "fresh message kept" true (Sys.file_exists message_fresh);
@@ -238,10 +226,6 @@ let test_prune_shared_jsonl_stores_production_geometry () =
   Alcotest.(check bool) "future costs day kept" true (Sys.file_exists costs_fresh);
   Alcotest.(check bool)
     "stale audit-approvals day removed" false (Sys.file_exists approvals_old);
-  Alcotest.(check bool)
-    "stale decision_audit day removed" false (Sys.file_exists decision_old);
-  Alcotest.(check bool)
-    "future decision_audit day kept" true (Sys.file_exists decision_fresh);
   Alcotest.(check bool) "stale agent-core-events day removed" false (Sys.file_exists agent_core_old);
   Alcotest.(check bool) "future agent-core-events day kept" true (Sys.file_exists agent_core_fresh);
   Alcotest.(check bool) "stale log day removed" false (Sys.file_exists logs_old);
@@ -1051,8 +1035,6 @@ let test_sweep_stale_current_tasks_fail_closed_and_terminal_cleanup () =
   let tasks_dir = Filename.concat masc_root Workspace_utils_paths_backend.tasks_dirname in
   Fs_compat.mkdir_p ct_dir;
   Fs_compat.mkdir_p tasks_dir;
-  let legacy_root = Filename.concat masc_root "current_task" in
-  Fs_compat.save_file legacy_root "task-legacy\n";
   let ptr hex = Filename.concat ct_dir (String.make 64 hex) in
   let p_todo = ptr '1' in
   let p_claimed = ptr '2' in
@@ -1076,20 +1058,17 @@ let test_sweep_stale_current_tasks_fail_closed_and_terminal_cleanup () =
   Fs_compat.save_file p_blank "   \n";
   Fs_compat.save_file p_non_hex "task-done\n";
   Unix.symlink outside_target p_symlink;
-  (* Missing primary backlog fails closed while still removing retired legacy root file. *)
+  (* Missing primary backlog fails closed. *)
   let missing_report = SM.sweep_stale_current_tasks ~base_path in
-  Alcotest.(check bool) "legacy root file removed" true missing_report.removed_legacy_root;
   Alcotest.(check bool) "missing backlog skips pointer sweep" true
     missing_report.skipped_backlog_unavailable;
   Alcotest.(check int) "no pointer removed when backlog missing" 0
     missing_report.removed_stale_pointers;
   Alcotest.(check int) "no failures on missing backlog" 0 missing_report.failed;
-  Alcotest.(check bool) "legacy root gone" false (Sys.file_exists legacy_root);
   Alcotest.(check bool) "done pointer preserved when backlog missing" true (Sys.file_exists p_done);
   (* Corrupt primary backlog fails closed. *)
   Fs_compat.save_file (Filename.concat tasks_dir "backlog.json") "{invalid";
   let corrupt_report = SM.sweep_stale_current_tasks ~base_path in
-  Alcotest.(check bool) "legacy root already absent" false corrupt_report.removed_legacy_root;
   Alcotest.(check bool) "corrupt backlog skips pointer sweep" true
     corrupt_report.skipped_backlog_unavailable;
   Alcotest.(check int) "no pointer removed when backlog corrupt" 0
@@ -1788,9 +1767,7 @@ let test_startup_sweep_orphan_hygiene_runs_in_systhread_without_eio_effects () =
        Fs_compat.mkdir_p traces_dir;
        let dead_trace_lock = Filename.concat traces_dir "dead-session.checkpoint.lock" in
        Fs_compat.save_file dead_trace_lock "";
-       (* 2b. Stale current-task legacy root and pointer *)
-       let legacy_current_task = Filename.concat masc_root "current_task" in
-       Fs_compat.save_file legacy_current_task "task-old\n";
+       (* 2b. Stale current-task pointer *)
        let ct_dir = Filename.concat masc_root Common.current_tasks_dirname in
        Fs_compat.mkdir_p ct_dir;
        let active_ptr = Filename.concat ct_dir (String.make 64 '1') in
@@ -1905,7 +1882,6 @@ let test_startup_sweep_orphan_hygiene_runs_in_systhread_without_eio_effects () =
        Alcotest.(check bool) "phase 2: dead .prepare.lock removed" false (Sys.file_exists dead_agy_lock);
        Alcotest.(check bool) "phase 2: live .prepare.lock kept" true (Sys.file_exists live_agy_lock);
        Alcotest.(check bool) "phase 2: dead .checkpoint.lock removed" false (Sys.file_exists dead_trace_lock);
-       Alcotest.(check bool) "phase 2b: legacy current_task removed" false (Sys.file_exists legacy_current_task);
        Alcotest.(check bool) "phase 2b: active current_tasks pointer kept" true (Sys.file_exists active_ptr);
        Alcotest.(check bool) "phase 2b: stale current_tasks pointer removed" false (Sys.file_exists stale_ptr);
        Alcotest.(check bool) "phase 3: aged terminal shutdown op removed" false (Sys.file_exists settled_path);
@@ -1940,8 +1916,6 @@ let test_orphan_hygiene_phases_run_in_raw_os_systhread_outside_eio () =
   Fs_compat.mkdir_p traces_dir;
   let dead_trace_lock = Filename.concat traces_dir "raw-dead.checkpoint.lock" in
   Fs_compat.save_file dead_trace_lock "";
-  let legacy_current_task = Filename.concat masc_root "current_task" in
-  Fs_compat.save_file legacy_current_task "task-old\n";
   let ct_dir = Filename.concat masc_root Common.current_tasks_dirname in
   Fs_compat.mkdir_p ct_dir;
   let stale_ptr = Filename.concat ct_dir (String.make 64 '3') in
@@ -2038,10 +2012,8 @@ let test_orphan_hygiene_phases_run_in_raw_os_systhread_outside_eio () =
     Alcotest.(check int) "0 atomic failures" 0 (List.length atomic.failures);
     Alcotest.(check int) "2 stale locks removed (.prepare.lock + .checkpoint.lock)" 2 locks.removed;
     Alcotest.(check int) "0 lock failures" 0 locks.failed;
-    Alcotest.(check bool) "legacy current_task removed" true current_tasks.removed_legacy_root;
     Alcotest.(check int) "1 stale current_tasks pointer removed" 1 current_tasks.removed_stale_pointers;
     Alcotest.(check int) "0 current_tasks failures" 0 current_tasks.failed;
-    Alcotest.(check bool) "legacy current_task gone" false (Sys.file_exists legacy_current_task);
     Alcotest.(check bool) "stale current_tasks pointer gone" false (Sys.file_exists stale_ptr);
     (match shutdown_res with
      | Error err -> Alcotest.fail (Masc.Keeper_shutdown_store.error_to_string err)

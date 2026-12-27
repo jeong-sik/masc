@@ -406,7 +406,7 @@ describe('Keeper Config → who a Keeper answers in Slack (SlackGuestsCard)', ()
     await waitFor(() => expect(view.getByTestId('slack-guest-empty')).toBeTruthy())
     fireEvent.click(button(view.container, 'take-code')!)
     await waitFor(() => expect(view.getByTestId('slack-guest-banner').textContent)
-      .toBe('현재 이 Keeper에 등록된 Slack 주인만 손님을 관리할 수 있습니다.'))
+      .toBe('현재 이 Keeper에 등록된 Slack 주인만 여기서 손님을 관리할 수 있습니다.'))
     expect(view.queryByTestId('slack-guest-code')).toBeNull()
   })
 

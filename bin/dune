@@ -48,6 +48,7 @@
   masc.http_client
   masc.json_field
   masc_cli_keeper_create
+  masc_cli_transcription
    masc.agent_core.digest
   masc.cli_editor
   masc.crypto_rng
@@ -273,7 +274,7 @@
   eio_main))
 
 ;; Deployment preflight helper.  The shell gate delegates runtime lease
-;; ownership and schedule signal decoding to the same OCaml authorities used
+;; ownership and schedule ledger decoding to the same OCaml authorities used
 ;; by the server instead of reimplementing either contract in shell.
 (executable
  (name deployment_preflight_helper)
@@ -323,6 +324,14 @@
  (name masc_tui_keys_doc_cli)
  (modules masc_tui_keys_doc_cli)
  (libraries masc_tui_keymap))
+
+;; What became of a recording and how [masc voice-transcribe] ends, pure, so
+;; that a test says which failures may have sent it.
+(library
+ (name masc_cli_transcription)
+ (wrapped false)
+ (modules masc_cli_transcription)
+ (libraries masc masc.voice_runtime_overlay yojson))
 
 ;; The declaration [masc keeper-create] sends and the answer it reads, both
 ;; pure, so the flag surface is a test rather than a running server.
@@ -377,12 +386,13 @@
 
 (executable
  (name masc_addon_worker)
- (modules masc_addon_worker)
+ (modules masc_addon_worker masc_radio_heard)
  (public_name masc-addon-worker)
  (package masc)
  (libraries masc.addon_worker masc.camera_worker masc.operator_quiz_worker masc.signal_bridge
   masc.signal_triggers_worker masc.trpg_table_worker masc.webhook_worker masc.candle_appraiser_worker
-  masc.vst_phrase_worker masc.music_studio_worker masc.design_studio_worker masc.radio_station unix eio eio_main))
+  masc.vst_phrase_worker masc.music_studio_worker masc.design_studio_worker masc.radio_station
+  masc.radio_heard masc.http_client cmdliner unix eio eio_main))
 
 (executable
  (name masc_native_addon_launcher)
@@ -418,10 +428,3 @@
  (public_name masc-radio-recording)
  (package masc)
  (libraries masc.radio_recording masc.radio_recording_wire masc.radio_source))
-
-(executable
- (name masc_radio_heard)
- (modules masc_radio_heard)
- (public_name masc-radio-heard)
- (package masc)
- (libraries masc.http_client masc.radio_heard cmdliner eio eio_main))

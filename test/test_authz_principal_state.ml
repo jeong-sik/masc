@@ -101,8 +101,9 @@ let check_refused label expected result =
 let alice_in () = admitted_ok (admit P.empty ~user_id:alice ~identity:(google "111") ~invite_id:first)
 
 let an_admission_makes_an_admin () =
-  let { P.principals; invites = spent; role; registrations = (_ : G.t) } = alice_in () in
+  let { P.principals; invites = spent; role; registrations = (_ : G.t); narrowed_to } = alice_in () in
   Alcotest.(check string) "the role of the invitation" "admin" (E.role_label role);
+  Alcotest.(check bool) "it names no permission set" true (Option.is_none narrowed_to);
   (match P.find principals alice with
    | Some { P.identity; status = P.Active } ->
      Alcotest.(check string) "the identity" "google:111" (X.to_string identity)
@@ -118,6 +119,7 @@ let an_admission_makes_an_admin () =
      Alcotest.(check string) "the workspace" "workspace-1" (Workspace_id.to_string workspace_id);
      Alcotest.(check string) "the namespace" "ns-alice" (Account_home_namespace.to_string account_home_namespace)
    | None -> Alcotest.fail "no membership was made");
+  Alcotest.(check (option int)) "the time of the record" (Some at_ms) (P.joined_at_ms principals alice);
   Alcotest.(check (option string))
     "the namespace names the member"
     (Some "alice")
@@ -226,18 +228,32 @@ let the_order_of_the_checks () =
 
 let registration = get (Registration_id.of_string "registration-1")
 
-(* An Admin registered google:333. *)
-let registered =
+let allowlist_of event =
   match
     G.apply
       G.empty
       ~author:(as_person alice)
       ~is_admin:(fun _ -> true)
       ~is_bound:(fun _ -> false)
-      (GE.Registered { registration_id = registration; identity = google "333" })
+      event
   with
   | Ok registrations -> registrations
   | Error refusal -> Alcotest.failf "fixture registration refused: %s" (G.refusal_to_string refusal)
+;;
+
+(* An Admin registered google:333. *)
+let registered =
+  allowlist_of (GE.Registered { registration_id = registration; identity = google "333" })
+;;
+
+(* The same, with a permission set. *)
+let registered_narrowed =
+  allowlist_of
+    (GE.Registered_narrowed
+       { registration_id = registration
+       ; identity = google "333"
+       ; permission_set_id = get (Permission_set_id.of_string "set-1")
+       })
 ;;
 
 let registration_status registrations =
@@ -251,7 +267,7 @@ let registration_status registrations =
 (* A registration makes a Member and spends the entry; the invitations stay as
    they were (plan C2d). *)
 let a_registration_admits_a_member () =
-  let { P.principals; invites = after; registrations = spent; role } =
+  let { P.principals; invites = after; registrations = spent; role; narrowed_to } =
     admitted_ok
       (admit_through
          P.empty
@@ -261,6 +277,7 @@ let a_registration_admits_a_member () =
          (A.Registration registration))
   in
   Alcotest.(check string) "a Member" "member" (E.role_label role);
+  Alcotest.(check bool) "with the whole role" true (Option.is_none narrowed_to);
   Alcotest.(check bool) "not an Admin" false (P.is_admin principals bob);
   Alcotest.(check (option string))
     "the identity names the principal"
@@ -289,7 +306,13 @@ let a_registration_admits_a_member () =
    registration admission that comes after it is a conflict, which the login
    answers with 409 (design 5.1-3). *)
 let an_invitation_spends_the_open_entry () =
-  let { P.principals; invites = spent_invites; registrations = spent; role } =
+  let { P.principals
+      ; invites = spent_invites
+      ; registrations = spent
+      ; role
+      ; narrowed_to = (_ : Permission_set_id.t option)
+      }
+    =
     admitted_ok
       (admit P.empty ~registrations:registered ~user_id:alice ~identity:(google "333") ~invite_id:first)
   in
@@ -310,6 +333,39 @@ let an_invitation_spends_the_open_entry () =
       (admit P.empty ~registrations:registered ~user_id:alice ~identity:(google "111") ~invite_id:first)
   in
   Alcotest.(check string) "the entry of another identity" "open" (registration_status untouched)
+;;
+
+(* The way in that a person used says which permission set they hold. An
+   invitation spends the entry of the identity too, and a set that only the
+   entry names is not given with it: the Admin who sent the invitation gave the
+   whole role. *)
+let the_way_in_says_the_permission_set () =
+  let set_of { P.narrowed_to; _ } = Option.map Permission_set_id.to_string narrowed_to in
+  Alcotest.(check (option string))
+    "through the entry"
+    (Some "set-1")
+    (set_of
+       (admitted_ok
+          (admit_through
+             P.empty
+             ~registrations:registered_narrowed
+             ~user_id:bob
+             ~identity:(google "333")
+             (A.Registration registration))));
+  let through_invitation =
+    admitted_ok
+      (admit
+         P.empty
+         ~registrations:registered_narrowed
+         ~user_id:alice
+         ~identity:(google "333")
+         ~invite_id:first)
+  in
+  Alcotest.(check (option string)) "through an invitation" None (set_of through_invitation);
+  Alcotest.(check string)
+    "which spends the entry"
+    "spent by alice"
+    (registration_status through_invitation.P.registrations)
 ;;
 
 let refusals_are_told_apart () =
@@ -540,6 +596,7 @@ let a_deletion () =
   Alcotest.(check bool) "not active" false (P.is_active deleted bob);
   Alcotest.(check bool) "the identity is free" true (Option.is_none (P.find_identity deleted (google "222")));
   Alcotest.(check bool) "no membership" true (Option.is_none (P.find_membership deleted bob));
+  Alcotest.(check (option int)) "no time they joined" None (P.joined_at_ms deleted bob);
   Alcotest.(check (option string))
     "the namespace stays given"
     (Some "bob")
@@ -627,6 +684,7 @@ let () =
         ; Alcotest.test_case "refusals told apart" `Quick refusals_are_told_apart
         ; Alcotest.test_case "through a registration" `Quick a_registration_admits_a_member
         ; Alcotest.test_case "an invitation spends the entry" `Quick an_invitation_spends_the_open_entry
+        ; Alcotest.test_case "the permission set of the way in" `Quick the_way_in_says_the_permission_set
         ] )
     ; ( "admin assignment"
       , [ Alcotest.test_case "revokes another" `Quick an_admin_revokes_another

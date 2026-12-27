@@ -10,6 +10,7 @@ module B = Authz_bootstrap
 module Bs = Authz_browser_session
 module E = Authz_invite_event
 module I = Login_invite_routes
+module Ps = Login_permission_set_routes
 module Q = Authz_browser_request
 module R = Login_routes
 module Z = Authz_zone
@@ -183,6 +184,24 @@ let joins zone ~token identity =
 
 let body role = Printf.sprintf {|{"role":%S}|} role
 
+let narrowed_body permission_set_id =
+  Printf.sprintf {|{"role":"member","permission_set_id":%S}|} permission_set_id
+;;
+
+(* The id of a permission set that the Admin makes, with the name "read only". *)
+let a_permission_set t =
+  let answer =
+    Ps.create
+      t.routes
+      (request (Some t.admin))
+      ~body:
+        {|{"name":"read only","permissions":["CanReadState"],"scope":{"runtimes":"all","allowed_effects":"all"}}|}
+  in
+  match member "permission_set_id" answer with
+  | Some (`String id) -> id
+  | _ -> Alcotest.failf "no permission set in %S" answer.R.body
+;;
+
 let contains ~part text =
   let part_length = String.length part in
   let rec from index =
@@ -327,7 +346,11 @@ let a_request_that_is_refused () =
       ; "a role that is not text", {|{"role":1}|}
       ; "another member", {|{"role":"member","expires_at_ms":1}|}
       ; "the role twice", {|{"role":"member","role":"admin"}|}
+      ; "an Admin with a permission set", {|{"role":"admin","permission_set_id":"set-1"}|}
+      ; "a Player with a permission set", {|{"role":"player","permission_set_id":"set-1"}|}
+      ; "a permission set id that is not one", narrowed_body ".."
       ];
+    check "a permission set that does not exist" (I.issue t.routes (request admin) ~body:(narrowed_body "set-1")) 404;
     check "an id no invitation had" (I.revoke t.routes (request admin) ~invite_id:"invite-9") 404;
     check "a path segment" (I.revoke t.routes (request admin) ~invite_id:"..") 400)
 ;;
@@ -364,6 +387,7 @@ let an_admin_lists_every_invitation () =
       | None -> Alcotest.failf "%s: not listed" label
       | Some fields ->
         Alcotest.(check (option json)) (label ^ ": role") (text role) (field "role" fields);
+        Alcotest.(check (option json)) (label ^ ": no permission set") (Some `Null) (field "permission_set" fields);
         Alcotest.(check (option json)) (label ^ ": issuer") issuer (field "issuer" fields);
         Alcotest.(check (option json)) (label ^ ": status") (text status) (field "status" fields);
         Alcotest.(check (option json))
@@ -372,7 +396,7 @@ let an_admin_lists_every_invitation () =
           (field "user_id" fields);
         Alcotest.(check (list string))
           (label ^ ": the members, and no token")
-          ([ "invite_id"; "role"; "issuer"; "expires_at_ms"; "status" ]
+          ([ "invite_id"; "role"; "permission_set"; "issuer"; "expires_at_ms"; "status" ]
            @ if Option.is_some user_id then [ "user_id" ] else [])
           (List.map fst fields)
     in
@@ -417,6 +441,55 @@ let an_admin_lists_every_invitation () =
       "nor a revoked one"
       "revoked"
       (status_of revoked.invite_id (at open_admin.expires_at_ms)))
+;;
+
+(* The list says which set the holder of the link will have. The set stays
+   while the link is open, and the list keeps its id after it is deleted. *)
+let the_list_names_the_permission_set () =
+  with_installation (fun t ->
+    let admin = Some t.admin in
+    let set = a_permission_set t in
+    let narrowed = issued ~role:"member" (I.issue t.routes (request admin) ~body:(narrowed_body set)) in
+    let check label name =
+      Alcotest.(check (option json))
+        label
+        (Some (`Assoc [ "permission_set_id", `String set; "name", name ]))
+        (Option.bind
+           (List.assoc_opt narrowed.invite_id (listed (I.list t.routes (read admin))))
+           (field "permission_set"))
+    in
+    let delete () = code (Ps.delete t.routes (request admin) ~permission_set_id:set) in
+    check "open" (`String "read only");
+    Alcotest.(check int) "the set stays while the link is open" 409 (delete ());
+    Alcotest.(check int) "revoked" 204 (code (I.revoke t.routes (request admin) ~invite_id:narrowed.invite_id));
+    Alcotest.(check int) "the set is deleted" 204 (delete ());
+    check "the set is gone" `Null)
+;;
+
+(* Nobody attached the set to the person: the admission did, and the log says
+   it again after a restart. *)
+let who_joins_holds_the_permission_set () =
+  with_installation (fun t ->
+    let set = a_permission_set t in
+    let narrowed = issued ~role:"member" (I.issue t.routes (request (Some t.admin)) ~body:(narrowed_body set)) in
+    let joined =
+      match joins t.zone ~token:narrowed.token (github 583231) with
+      | Some (user_id, (_ : E.role)) -> user_id
+      | None -> Alcotest.fail "the holder of the link did not join"
+    in
+    let restarted =
+      match Z.open_at_start ~changes:None ~now_ms:(fun () -> start_ms) ~log_path:t.log_path ~store_path:t.store_path with
+      | Ok zone -> zone
+      | Error error -> Alcotest.failf "zone not reopened: %s" (Z.open_error_to_string error)
+    in
+    List.iter
+      (fun (label, zone) ->
+        Alcotest.(check (option string))
+          label
+          (Some set)
+          (Authz_permission_set_state.held_by (Z.snapshot zone).state.permission_sets joined
+           |> Option.map Permission_set_id.to_string))
+      [ "from the admission on", t.zone; "after a restart", restarted ])
 ;;
 
 (* The clock of the server is set back after a record. An admission is
@@ -540,6 +613,8 @@ let () =
         ; Alcotest.test_case "an Admin lists every invitation" `Quick an_admin_lists_every_invitation
         ; Alcotest.test_case "a Member does not list" `Quick a_member_does_not_list_invitations
         ; Alcotest.test_case "a held revocation is not open" `Quick a_held_revocation_is_not_listed_as_open
+        ; Alcotest.test_case "the list names the permission set" `Quick the_list_names_the_permission_set
+        ; Alcotest.test_case "who joins holds the permission set" `Quick who_joins_holds_the_permission_set
         ; Alcotest.test_case "a clock set back" `Quick a_clock_set_back_does_not_reopen_an_invitation
         ; Alcotest.test_case "the link of a demoted Admin" `Quick the_link_of_a_demoted_admin_is_not_listed_as_open
         ] )

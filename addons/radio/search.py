@@ -442,6 +442,9 @@ def _measured_seconds(millis: object) -> int | None:
 OEMBED_NO_PAGE = frozenset({400, 401, 404})
 # YouTube answers 403 for a private video. From Spotify or SoundCloud it can mean that they refuse this host.
 YOUTUBE_NO_PAGE = OEMBED_NO_PAGE | {403}
+# What a 404 from the services with a catalog says, written as an answer that lists no song.
+NO_APPLE_SONG = {"results": {}, "data": []}
+NO_SPOTIFY_TRACK = {"tracks": {"items": []}}
 
 
 def _http_get_json_sync(url: str, *, timeout: float = 6.0, no_page: Collection[int] = ()) -> dict | list | None:
@@ -464,6 +467,13 @@ def _http_get_json_sync(url: str, *, timeout: float = 6.0, no_page: Collection[i
         return {} if exc.code in no_page else None
     except (OSError, HTTPException, ValueError):
         return None
+
+
+def _listed(answer: object, *path: str) -> list | None:
+    """The list that an answer has under these names. None if it has something else there, which is no answer."""
+    for name in path:
+        answer = answer.get(name) if isinstance(answer, dict) else None
+    return answer if isinstance(answer, list) else None
 
 
 def youtube_metadata(vid: str) -> dict | None:
@@ -969,7 +979,7 @@ class TrackSearcher:
                     if self._apple_token_cache[1] == tok:
                         self._apple_token_cache = (None, None)
             # A 404 says that this storefront does not have the song.
-            return {} if exc.code == 404 else None
+            return NO_APPLE_SONG if exc.code == 404 else None
         except (OSError, HTTPException, ValueError):
             return None
 
@@ -1015,41 +1025,36 @@ class TrackSearcher:
             "url": clean_url,
         }
 
-    def _search_apple_catalog_sync(
-        self, query: str, limit: int, country: str = "KR", *, exact_storefront: bool = False
-    ) -> list[dict] | None:
+    def _search_apple_catalog_sync(self, query: str, limit: int, country: str) -> list[dict] | None:
+        """What Apple Music sells in this country. None if it did not answer."""
         if not self.has_apple_credentials():
             return None
-        saw_ok = False
-        lim = max(1, min(limit, 12))
-        storefronts = (_safe_country(country).lower(),) if exact_storefront else _apple_storefronts(country)
-        for cc in storefronts:
-            params = urllib.parse.urlencode({"types": "songs", "limit": lim, "term": query})
-            data = self._apple_get_json_sync(f"https://api.music.apple.com/v1/catalog/{cc}/search?{params}")
-            if data is None:
-                continue
-            saw_ok = True
-            songs = ((data.get("results") or {}).get("songs") or {}).get("data") or []
-            out = [parsed for item in songs if (parsed := self._parse_apple_song_item(item, cc)) is not None]
-            if out:
-                return out
-        return [] if saw_ok else None
+        cc = _safe_country(country).lower()
+        params = urllib.parse.urlencode({"types": "songs", "limit": max(1, min(limit, 12)), "term": query})
+        data = self._apple_get_json_sync(f"https://api.music.apple.com/v1/catalog/{cc}/search?{params}")
+        results = data.get("results") if data is not None else None
+        # Apple Music leaves out its songs when it finds none.
+        songs = [] if isinstance(results, dict) and "songs" not in results else _listed(results, "songs", "data")
+        if songs is None:
+            return None
+        return [parsed for item in songs if (parsed := self._parse_apple_song_item(item, cc)) is not None]
 
     def _lookup_apple_song_sync(self, aid: str, country: str = "KR") -> dict | None:
         """Empty if Apple Music has no such song, None if it did not answer."""
         if not self.has_apple_credentials() or not APPLE_SONG_RE.fullmatch(aid):
             return None
-        saw_ok = False
+        answered = True
         for cc in _apple_storefronts(country):
             data = self._apple_get_json_sync(f"https://api.music.apple.com/v1/catalog/{cc}/songs/{aid}")
-            if data is None:
+            songs = _listed(data, "data")
+            if songs is None:
+                answered = False
                 continue
-            saw_ok = True
-            for item in data.get("data") or []:
+            for item in songs:
                 parsed = self._parse_apple_song_item(item, cc)
                 if parsed is not None and parsed["apple_song"] == aid:
                     return parsed
-        return {} if saw_ok else None
+        return {} if answered else None
 
     def _lookup_apple_by_isrc_checked_sync(
         self, isrc: str, country: str = "KR", *, exact_storefront: bool = False
@@ -1057,37 +1062,48 @@ class TrackSearcher:
         clean_isrc = normalize_isrc(isrc)
         if not clean_isrc or not self.has_apple_credentials():
             return []
-        saw_ok = False
+        answered = True
         storefronts = (_safe_country(country).lower(),) if exact_storefront else _apple_storefronts(country)
         for cc in storefronts:
             params = urllib.parse.urlencode({"filter[isrc]": clean_isrc})
             data = self._apple_get_json_sync(f"https://api.music.apple.com/v1/catalog/{cc}/songs?{params}")
-            if data is None:
+            songs = _listed(data, "data")
+            if songs is None:
+                answered = False
                 continue
-            saw_ok = True
             out = [
                 parsed
-                for item in data.get("data") or []
+                for item in songs
                 if (parsed := self._parse_apple_song_item(item, cc)) is not None
                 and parsed["isrc"] == clean_isrc
             ]
             if out:
                 return out
-        return [] if saw_ok else None
+        return [] if answered else None
 
     def _lookup_apple_by_isrc_sync(
         self, isrc: str, country: str = "KR", *, exact_storefront: bool = False
     ) -> list[dict]:
         return self._lookup_apple_by_isrc_checked_sync(isrc, country, exact_storefront=exact_storefront) or []
 
-    def _search_apple_music_sync(self, query: str, limit: int, country: str = "KR") -> list[dict] | None:
-        if not self.has_apple_credentials():
-            return self._discover_itunes_sync(query, limit, country)
-        catalog = self._search_apple_catalog_sync(query, limit, country)
-        if catalog is not None:
-            return catalog
-        # iTunes can lack a song that Apple Music has here, so finding nothing there answers nothing.
-        return self._discover_itunes_sync(query, limit, country) or None
+    def _search_apple_music_sync(
+        self, query: str, limit: int, country: str, unanswered: set[TrackSource]
+    ) -> list[dict]:
+        """The songs of the first store that has any. A store that did not answer may have had the one
+        that was meant, so `unanswered` names the service even when another store had songs."""
+        if self.has_apple_credentials():
+            silent = False
+            for cc in _apple_storefronts(country):
+                songs = self._search_apple_catalog_sync(query, limit, cc)
+                if songs is None:
+                    silent = True
+                    unanswered.add(TrackSource.APPLE_MUSIC)
+                elif songs:
+                    return songs
+            if not silent:
+                return []
+        # iTunes can lack a song that Apple Music has here, so it does not answer for a silent store.
+        return self._discover_itunes_sync(query, limit, country, unanswered)
 
     @staticmethod
     def _parse_spotify_track_item(item: object) -> dict | None:
@@ -1127,7 +1143,7 @@ class TrackSearcher:
         }
 
     def _spotify_get_json_sync(self, url: str) -> dict | None:
-        """None if Spotify did not answer. Empty if it says that there is no such track."""
+        """None if Spotify did not answer."""
         if not isinstance(url, str) or not url.startswith("https://api.spotify.com/"):
             return None
         tok = self._spotify_access_token_sync()
@@ -1150,7 +1166,7 @@ class TrackSearcher:
                 return data if isinstance(data, dict) else None
         except urllib.error.HTTPError as exc:
             if exc.code == 404:
-                return {}
+                return NO_SPOTIFY_TRACK
             if exc.code == 401:
                 with self._spotify_lock:
                     if self._spotify_token is not None and self._spotify_token[0] == tok:
@@ -1170,10 +1186,9 @@ class TrackSearcher:
             "limit": max(1, min(limit, 12)),
             "market": _safe_country(country),
         })
-        data = self._spotify_get_json_sync(f"https://api.spotify.com/v1/search?{params}")
-        if data is None:
+        items = _listed(self._spotify_get_json_sync(f"https://api.spotify.com/v1/search?{params}"), "tracks", "items")
+        if items is None:
             return None
-        items = (data.get("tracks") or {}).get("items") or []
         return [parsed for item in items if (parsed := self._parse_spotify_track_item(item)) is not None]
 
     def _verify_spotify_api_sync(self, suri: str) -> dict | None:
@@ -1192,10 +1207,9 @@ class TrackSearcher:
             "limit": 3,
             "market": _safe_country(country),
         })
-        data = self._spotify_get_json_sync(f"https://api.spotify.com/v1/search?{params}")
-        if data is None:
+        items = _listed(self._spotify_get_json_sync(f"https://api.spotify.com/v1/search?{params}"), "tracks", "items")
+        if items is None:
             return None
-        items = (data.get("tracks") or {}).get("items") or []
         return [
             parsed
             for item in items
@@ -1235,16 +1249,16 @@ class TrackSearcher:
         catalog = self._lookup_apple_song_sync(aid, country) if self.has_apple_credentials() else {}
         if catalog:
             return catalog
-        saw_ok = False
+        answered = catalog is not None
         for cc in _itunes_storefronts(country):
             url = "https://itunes.apple.com/lookup?" + urllib.parse.urlencode({
                 "id": aid, "entity": "song", "country": cc,
             })
-            data = _http_get_json_sync(url, timeout=6.0)
-            if not isinstance(data, dict):
+            songs = _listed(_http_get_json_sync(url, timeout=6.0), "results")
+            if songs is None:
+                answered = False
                 continue
-            saw_ok = True
-            for item in data.get("results", []):
+            for item in songs:
                 if not isinstance(item, dict):
                     continue
                 if item.get("wrapperType") != "track" or str(item.get("trackId")) != aid:
@@ -1274,7 +1288,7 @@ class TrackSearcher:
                     "isrc": None,
                     "url": f"https://music.apple.com/{cc.lower()}/song/{aid}",
                 }
-        return {} if saw_ok and catalog is not None else None
+        return {} if answered else None
 
     def _verify_soundcloud_oembed_sync(self, sc_url: str, *, measure: bool) -> dict | None:
         """Empty if SoundCloud has no such track, None if it did not answer."""
@@ -1506,7 +1520,7 @@ class TrackSearcher:
         # Step 2: Exact storefront search in safe_cc.
         pool: list[dict] = []
         for q_term in plan["plan"]["queries"]:
-            rows = await asyncio.to_thread(self._search_apple_catalog_sync, q_term, 5, safe_cc, exact_storefront=True)
+            rows = await asyncio.to_thread(self._search_apple_catalog_sync, q_term, 5, safe_cc)
             if rows is None:
                 saw_network_error = True
                 continue
@@ -1525,9 +1539,7 @@ class TrackSearcher:
 
         # Step 3: US -> safe_cc ISRC bridge when safe_cc != US.
         if safe_cc != "US" and us_bridge_query:
-            us_rows = await asyncio.to_thread(
-                self._search_apple_catalog_sync, us_bridge_query, 5, "US", exact_storefront=True
-            )
+            us_rows = await asyncio.to_thread(self._search_apple_catalog_sync, us_bridge_query, 5, "US")
             if us_rows is None:
                 return None, False
             us_hit = await _judge(decider, reference, us_rows, key="apple_song", preferred_isrc=isrc)
@@ -1789,7 +1801,7 @@ class TrackSearcher:
             if not want_apple_q and not want_spotify_q:
                 break
             apple_res, spotify_res = await asyncio.gather(
-                asyncio.to_thread(self._search_apple_catalog_sync, q_term, 5, country, exact_storefront=True)
+                asyncio.to_thread(self._search_apple_catalog_sync, q_term, 5, country)
                 if want_apple_q else asyncio.sleep(0, result=None),
                 asyncio.to_thread(self._search_spotify_api_sync, q_term, 5, country)
                 if want_spotify_q else asyncio.sleep(0, result=None),
@@ -1904,7 +1916,7 @@ class TrackSearcher:
                     seen_queries.add(clean_ap_key)
                     try:
                         by_clean = await asyncio.to_thread(
-                            self._search_apple_catalog_sync, clean_ap_q, 5, country, exact_storefront=True
+                            self._search_apple_catalog_sync, clean_ap_q, 5, country
                         )
                     except Exception as exc:
                         LOG.warning(
@@ -1923,7 +1935,7 @@ class TrackSearcher:
         us_q = plan["us_bridge_query"]
         if apple_match is None and want_apple and _safe_country(country) != "US" and us_q:
             try:
-                us_rows = await asyncio.to_thread(self._search_apple_catalog_sync, us_q, 5, "US", exact_storefront=True)
+                us_rows = await asyncio.to_thread(self._search_apple_catalog_sync, us_q, 5, "US")
             except Exception as exc:
                 LOG.warning(
                     "Unexpected Apple Music US bridge search error for %r (%s): %s",
@@ -2230,11 +2242,8 @@ class TrackSearcher:
             cached_ap = self._apple_cache.get(ap_key)
             if cached_ap and now - cached_ap[0] <= YOUTUBE_CACHE_TTL:
                 return [dict(c) for c in cached_ap[1]]
-            cands = await asyncio.to_thread(self._search_apple_music_sync, q, lim, safe_cc)
-            if cands is None:
-                unanswered.add(TrackSource.APPLE_MUSIC)
-                return []
-            if cands:
+            cands = await asyncio.to_thread(self._search_apple_music_sync, q, lim, safe_cc, unanswered)
+            if cands and TrackSource.APPLE_MUSIC not in unanswered:
                 self._apple_cache[ap_key] = (now, [dict(c) for c in cands])
             return cands
 
@@ -2404,8 +2413,10 @@ class TrackSearcher:
         annotated.sort(key=lambda tr: (bool(tr["recently_played"]),))
         return annotated[:lim]
 
-    def _discover_itunes_sync(self, query: str, limit: int, country: str) -> list[dict] | None:
-        saw_ok = False
+    def _discover_itunes_sync(
+        self, query: str, limit: int, country: str, unanswered: set[TrackSource]
+    ) -> list[dict]:
+        """The songs of the first store that has any. `unanswered` is told of a silent one, as above."""
         for cc in _itunes_storefronts(country):
             params = urllib.parse.urlencode({
                 "term": query,
@@ -2414,12 +2425,12 @@ class TrackSearcher:
                 "country": cc,
                 "limit": max(1, min(limit, 12)),
             })
-            data = _http_get_json_sync(f"https://itunes.apple.com/search?{params}", timeout=5.0)
-            if not isinstance(data, dict):
+            songs = _listed(_http_get_json_sync(f"https://itunes.apple.com/search?{params}", timeout=5.0), "results")
+            if songs is None:
+                unanswered.add(TrackSource.APPLE_MUSIC)
                 continue
-            saw_ok = True
             out: list[dict] = []
-            for item in data.get("results", []):
+            for item in songs:
                 if not isinstance(item, dict):
                     continue
                 artist = item.get("artistName")
@@ -2456,7 +2467,7 @@ class TrackSearcher:
                 })
             if out:
                 return out
-        return [] if saw_ok else None
+        return []
 
     async def discover_public(
         self, query: str, *, limit: int = 8, country: str = "US", gaps: Gaps | None = None
@@ -2639,10 +2650,9 @@ class TrackSearcher:
                     results.append(proj)
 
         if len(results) < lim and self.allow_live_network:
-            itunes = await asyncio.to_thread(self._discover_itunes_sync, q, lim - len(results), safe_cc)
-            if itunes is None:
-                unanswered.add(TrackSource.APPLE_MUSIC)
-            for item in itunes or []:
+            itunes = await asyncio.to_thread(
+                self._discover_itunes_sync, q, lim - len(results), safe_cc, unanswered)
+            for item in itunes:
                 k = normalize_text(f"{item['artist']} {item['title']}")
                 if k not in seen_keys:
                     seen_keys.add(k)

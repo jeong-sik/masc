@@ -199,6 +199,34 @@ let test_authorize_tool_enforces_catalog_permission () =
     [ "masc_start"; "masc_keeper_up"; "masc_keeper_reset"; "masc_keeper_down" ]
 ;;
 
+(* An Admin who uses a PAT comes with the role of a Member. Without the
+   permission in the refusal they read only that they, an Admin, cannot use an
+   Admin tool, and a PAT with every scope is refused the same way. *)
+let test_authorize_tool_says_what_no_pat_carries () =
+  let refused_action pat_binding =
+    match
+      Auth.authorize_tool_for_principal ~agent_name:"person" ~role:Masc_domain.Worker
+        ~pat_binding ~narrowing:Auth.Unnarrowed ~tool_name:"masc_keeper_down"
+    with
+    | Error (Masc_domain.Auth (Masc_domain.Auth_error.Forbidden { action; agent = _ })) -> action
+    | Ok () -> fail "a Member was let through to an Admin tool"
+    | Error e -> fail (Masc_domain.masc_error_to_string e)
+  in
+  let names_the_permission action =
+    String_util.contains_substring action
+      (Masc_domain.permission_to_string Masc_domain.CanAdmin)
+  in
+  check bool "the widest PAT is told what it does not get" true
+    (names_the_permission
+       (refused_action
+          (Authz_types.Pat_binding.Pat
+             { Authz_types.Pat_scope.scope = Authz_types.Authorization_scope.all
+             ; expires_at = None
+             })));
+  check bool "a session of a Member is not told about a PAT" false
+    (names_the_permission (refused_action Authz_types.Pat_binding.Not_pat))
+;;
+
 let test_authorize_tool_unknown_keeper_prefix_denied () =
   let result =
     authorize_tool ~agent_name:"keeper-delta-agent"
@@ -241,6 +269,8 @@ let () =
         `Quick test_authorize_tool_unknown_internal_denied;
       test_case "catalog permission enforced"
         `Quick test_authorize_tool_enforces_catalog_permission;
+      test_case "refusal says what no PAT carries"
+        `Quick test_authorize_tool_says_what_no_pat_carries;
       test_case "fake keeper prefix denied"
         `Quick test_authorize_tool_unknown_keeper_prefix_denied;
     ];

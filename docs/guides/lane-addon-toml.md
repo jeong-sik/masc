@@ -88,6 +88,8 @@ DOS·MSX의 컨테이너 패키지는 서버가 가진 패키지가 아니어서
 `--declared`를 주면 workspace의 선언이 `package`로 부르는 package와 `masc-addon-worker`가 도는 package를 모두
 설치한다. 선언은 서버와 같은 규칙으로 읽고, 폴더가 아직 없어도 이름은 센다. 릴리스 설치(`scripts/install.sh`)는
 설치마다 이렇게 부른다.
+`masc init`과 `masc setup`도 같은 package를 쓴다. 그래서 설치를 마친 뒤에 만든 workspace에도 폴더가 있다.
+쓰지 못한 package는 이름을 적어 알리고 명령은 계속한다. `masc init --config-only`와 `--skills-only`는 쓰지 않는다.
 
 로컬 설치와 설정을 포함한 릴리스 설치 모두 같은 명령으로 운영자가 등록한 패키지도 확인할 수 있다.
 개인 계정의 `~/.local/bin/masc`를 일반 사용자로 실행하는 경우에만 동작한다.

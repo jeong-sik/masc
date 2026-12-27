@@ -249,6 +249,20 @@ type t =
 
 val envelope : t -> Patchbay_signal.trigger_envelope
 
+(** A fresh example, with no previous delivery or owner. [For_task] can
+    name a Keeper actor and a linked Goal. A schedule needs its actual
+    configured recipient. These are inputs to a read-only routing decision. *)
+type example =
+  | Fixed of t
+  | For_task of (actor:string option -> goal:string option -> t)
+  | For_goal of (goal_id:string -> t)
+  | For_check of (keeper_name:string -> t)
+  | For_schedule of (keeper_name:string -> t)
+
+val example : Patchbay_first_class.out_jack -> example option
+(** Only a port with an unambiguous sample. Receipts, host-only jacks
+    and utility outputs are never synthesized. *)
+
 val of_task_work :
   event_id:string ->
   task_id:string ->

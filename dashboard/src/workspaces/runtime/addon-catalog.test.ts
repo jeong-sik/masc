@@ -579,6 +579,7 @@ describe('AddonsTab 새 선언 만들기 (Layer 4)', () => {
     fireEvent.click(await tab.findByTestId('addon-new-declaration-btn'))
     const form = within(await tab.findByTestId('addon-create-declaration-panel'))
     await form.findByText('report-output')
+    expect(form.queryByText('masc carried-addon-setup --declared')).toBeNull()
     const choices = form.getByLabelText<HTMLSelectElement>('내장 패키지')
     expect(Array.from(choices.options, option => option.value)).not.toContain(unavailable.carried)
     fireEvent.change(choices, { target: { value: camera.carried } })
@@ -600,6 +601,8 @@ describe('AddonsTab 새 선언 만들기 (Layer 4)', () => {
     fireEvent.input(input, { target: { value: 'addons/reader/lane.toml' } })
     expect(submit.disabled).toBe(false)
     expect(within(container).queryByLabelText('내장 패키지')).toBeNull()
+    // Nothing else on the page says how a built-in package gets into the workspace.
+    within(container).getByText('masc carried-addon-setup --declared')
     expect(previews).toEqual([])
     fireEvent.click(within(container).getByRole('button', { name: '이 파일의 기능 확인' }))
     await within(container).findByText('custom-output')

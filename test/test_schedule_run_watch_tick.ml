@@ -213,23 +213,19 @@ let test_the_schedule_runner_takes_the_woken_row () =
   with_config
   @@ fun config ->
   ignore (create_row config (keeper_wake ~message:"check" (Some (target 9))));
-  let runner_pass ~now =
+  (* The runner's first step, and what it dispatches from the result. *)
+  let due_rows ~now =
     match
-      Schedule_runner.tick
-        config
-        ~pending_settlements:[]
-        ~now
+      Schedule_store.refresh_due config ~now
         ~retention_days:Schedule_store.terminal_schedule_retention_days
     with
-    | Ok result -> result
-    | Error failure -> fail (Schedule_runner.tick_failure_to_string failure)
+    | Ok (state, _) -> List.length (Schedule_store.due_wake_candidates state)
+    | Error error -> fail (Schedule_store.store_error_to_string error)
   in
-  check int "before the run ends nothing is due" 0 (runner_pass ~now:120.0).Schedule_runner.due_changed;
+  check int "before the run ends nothing is due" 0 (due_rows ~now:120.0);
   let read, _ = counting_reader ~answer:(fun _ -> Ok (Watch.Completed (Some Watch.Failure))) in
   ignore (tick_ok config ~read);
-  let result = runner_pass ~now:152.0 in
-  check int "the woken row is due" 1 result.Schedule_runner.due_changed;
-  check int "and its wake is emitted" 1 (List.length result.Schedule_runner.emitted);
+  check int "the woken row is due" 1 (due_rows ~now:152.0);
   check string "due" "due" (status_to_string (row config "s-1"))
 ;;
 

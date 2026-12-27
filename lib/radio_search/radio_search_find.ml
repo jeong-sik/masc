@@ -2,6 +2,7 @@ module Answers = Radio_search_answers
 module Database = Radio_store.Database
 module Json = Addon_records.Json
 module Laws = Radio_searches_laws
+module Links = Radio_search_links
 module Order = Radio_search_order
 module Recordings = Radio_store.Recordings
 module Services = Radio_search_services
@@ -71,11 +72,11 @@ let nothing = Words { asked = ""; known = []; told = []; videos = [] }
 (* No service gives more songs at once. *)
 let most_told = 12
 
-let ask services ~country ~most text : Track.source -> _ = function
+let ask services ~country ~most text : Track.source -> Links.findings = function
   | Spotify -> Services.named_on_spotify services ~country ~most text
   | Apple_music -> Services.named_on_apple services ~country ~most text
   | Youtube -> Services.named_on_youtube services ~most text
-  | Soundcloud | Vault | Local -> Ok []
+  | Soundcloud | Vault | Local -> Links.of_one (Ok [])
 
 let same_source : Track.source -> Track.source -> bool = ( = )
 
@@ -99,12 +100,11 @@ let by_words db services station wanted ~most ~missed text =
     Eio.Fiber.List.map (fun source ->
       source, ask services ~country:station.country ~most:(min most most_told) text source)
       (whom_to_ask services station wanted ~most text shown) in
-  let songs source = match List.assoc_opt source answers with
-    | Some (Ok songs) -> songs
-    | Some (Error _) | None -> [] in
+  let songs source =
+    Option.fold (List.assoc_opt source answers) ~none:[] ~some:(fun (found : Links.findings) -> found.songs) in
   let missed =
-    missed @ List.filter_map (fun (source, answer) ->
-      match answer with Ok _ -> None | Error reason -> Some (source, reason)) answers in
+    missed @ List.filter_map (fun (source, (found : Links.findings)) ->
+      Option.map (fun reason -> source, reason) found.silent) answers in
   let told = songs Spotify @ songs Apple_music in
   let told, videos = match wanted with
     | All -> told, songs Youtube

@@ -8,9 +8,7 @@
 (** Stores directly under [<base>/.masc]. *)
 module Root : sig
   type t =
-    | Transition_audit
     | Audit_approvals
-    | Tool_events
     | Verdicts
     | Audit
     | Telemetry
@@ -21,15 +19,13 @@ module Root : sig
     | Costs
     | Provider_usage_history
     | Wire_capture
-    | Schedule_signals
     | Telemetry_coverage_gaps
     | Patchbay_passages
 
   val all : t list
 
   val relative_path : t -> string
-  (** The store's path below [<base>/.masc]. One segment for every store but
-      schedule signals, which sit beside the schedule ledger. *)
+  (** The store's path below [<base>/.masc]. *)
 end
 
 (** Stores under [<base>/.masc/keepers/<keeper>/], one per keeper. *)
@@ -54,7 +50,6 @@ type t =
   | Keeper of Keeper.t
   | Reaction_ledger
       (** [<base>/.masc/keepers/<keeper>/reaction-ledger/<generation>/] *)
-  | Decision_audit  (** [<base>/.masc/decision_audit/<keeper directory>/] *)
 
 val all : t list
 (** Every store, derived from the constructors. *)
@@ -78,10 +73,6 @@ val keeper : root -> keeper:string -> Keeper.t -> location
 val reaction_ledger : root -> keeper:string -> generation:string -> location
 (** [generation] is the storage generation directory the ledger's wire
     module owns. *)
-
-val decision_audit : root -> keeper_dirname:string -> location
-(** [keeper_dirname] is the keeper's name already made into a directory
-    name by the decision audit's owner. *)
 
 val dir : location -> string
 (** The store's directory, spelled as its root was given. Paths made from it
@@ -177,6 +168,3 @@ val dated_path : location -> ts:float -> dated_path
     [Jsonl_writer.utc_calendar_day] gives. *)
 
 val dated_path_now : location -> dated_path
-
-val decision_audit_dirname : string
-(** The decision audit directory below [<base>/.masc]. *)

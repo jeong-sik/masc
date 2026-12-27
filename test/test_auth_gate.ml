@@ -601,7 +601,33 @@ let permission_set_narrows_member_across_paths_and_role_transitions () =
           | Error err -> Alcotest.fail (Play_room.error_message err)
         in
         let trusted = snapshot () in
+        (* What whoami tells a person of the set they are judged with. *)
+        let whoami_says trusted cookie =
+          let { Login_routes.body; status = _; headers = _; refusal = _ } =
+            Auth_preview.whoami trusted ~now_ms:start_ms (request (Cookie cookie))
+          in
+          match
+            List.assoc_opt "permission_set" (Yojson.Safe.Util.to_assoc (Yojson.Safe.from_string body))
+          with
+          | Some `Null -> "no set"
+          | Some (`Assoc [ ("name", `String name); ("narrowed_permissions", `List cut) ]) ->
+            let cuts permission =
+              List.exists
+                (Yojson.Safe.equal (`String (Masc_domain.permission_to_string permission)))
+                cut
+            in
+            Printf.sprintf
+              "%s, cuts reading: %b, cuts adding a task: %b"
+              name
+              (cuts Masc_domain.CanReadState)
+              (cuts Masc_domain.CanAddTask)
+          | Some _ | None -> Alcotest.failf "whoami does not say it in %S" body
+        in
         (* 1. Unattached Member2 is unchanged across HTTP gate, MCP tool check, and Play Room. *)
+        Alcotest.(check string)
+          "whoami of unattached Member2"
+          "no set"
+          (whoami_says trusted m2_session);
         Alcotest.(check string)
           "unattached Member2 adds task over HTTP gate"
           "worker by sess-m2"
@@ -631,6 +657,10 @@ let permission_set_narrows_member_across_paths_and_role_transitions () =
          | Ok (G.Anonymous | G.Judged_by_route) | Error _ ->
            Alcotest.fail "unattached Member2 must authenticate");
         (* 2. Narrowed Member1 is allowed CanReadState, refused CanAddTask & CanPlayMachine. *)
+        Alcotest.(check string)
+          "whoami of narrowed Member1"
+          "read only, cuts reading: false, cuts adding a task: true"
+          (whoami_says trusted m1_session);
         Alcotest.(check string)
           "narrowed Member1 reads state over HTTP gate"
           "worker by sess-m1"
@@ -701,6 +731,10 @@ let permission_set_narrows_member_across_paths_and_role_transitions () =
           (get (Authz_admin_event.to_body (Authz_admin_event.Granted { user_id = member1 })));
         let trusted_promoted = snapshot () in
         Alcotest.(check string)
+          "whoami of promoted Admin"
+          "no set"
+          (whoami_says trusted_promoted m1_session);
+        Alcotest.(check string)
           "promoted Admin adds task over HTTP gate"
           "admin by sess-m1"
           (outcome trusted_promoted add_task (request (Cookie m1_session)));
@@ -736,7 +770,66 @@ let permission_set_narrows_member_across_paths_and_role_transitions () =
           (refused
              (G.Permission_set_lacks
                 { permission = Masc_domain.CanAddTask; permission_set_name = "read only" }))
-          (outcome trusted_demoted add_task (request (Bearer m1_pat)))))
+          (outcome trusted_demoted add_task (request (Bearer m1_pat)));
+        (* 5. Whoever joins through an invitation or an allowlist entry that names
+           the set is narrowed on their first request: no attachment was written
+           for them. *)
+        let written label = function
+          | Ok value -> value
+          | Error error -> Alcotest.failf "%s: %s" label (Authz_write.error_to_string error)
+        in
+        let invitation =
+          written
+            "the invitation"
+            (Authz_invite.issue
+               zone
+               ~admin
+               ~draw:(drawing [ "inv-m3"; String.make 64 'd' ])
+               ~now_ms
+               (Authz_invite.Narrowed_member ps_id))
+        in
+        let (_ : Authz_allowlist.registered) =
+          written
+            "the entry"
+            (Authz_allowlist.register
+               zone
+               ~admin
+               ~draw:(drawing [ "entry-m4" ])
+               ~narrowed_to:(Some ps_id)
+               (get (Authz_external_identity.google ~sub:"member-4")))
+        in
+        List.iter
+          (fun (label, name, invite) ->
+            let user_id =
+              match
+                Login.sign_in
+                  zone
+                  ~now_ms
+                  ~draw:(drawing [ "user-" ^ name; "ns-" ^ name ])
+                  ~identity:(get (Authz_external_identity.google ~sub:name))
+                  ~invite
+              with
+              | Ok (Login.Admitted { user_id; _ }) -> user_id
+              | Ok (Login.Signed_in _) | Error _ -> Alcotest.failf "%s did not join" label
+            in
+            let session_id = "sess-" ^ name in
+            let cookie = session zone ~user_id ~id:session_id in
+            let first_request access = outcome (snapshot ()) access (request (Cookie cookie)) in
+            Alcotest.(check string)
+              (label ^ " adds no task")
+              (refused
+                 (G.Permission_set_lacks
+                    { permission = Masc_domain.CanAddTask; permission_set_name = "read only" }))
+              (first_request add_task);
+            Alcotest.(check string)
+              (label ^ " reads")
+              ("worker by " ^ session_id)
+              (first_request Route_access.Read_auth))
+          [ ( "who came with the invitation"
+            , "member-3"
+            , Some (E.Token_digest.of_token invitation.Authz_invite.token) )
+          ; "who is on the allowlist", "member-4", None
+          ]))
 ;;
 
 let () =

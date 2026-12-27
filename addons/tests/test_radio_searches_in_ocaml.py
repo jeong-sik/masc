@@ -294,9 +294,9 @@ async def offered_by_python(station: asks.Station, step: Step, services: Service
     """What a listener is shown, whether a service did not answer, and what the services were asked."""
     of_itunes, gaps, most = station._discover_itunes_sync, search.Gaps(), min(step.most, MOST_OFFERS)
 
-    def whole_page(name: str, _missing: int, country: str) -> list[dict] | None:
+    def whole_page(name: str, _missing: int, country: str, unanswered: set[search.TrackSource]) -> list[dict]:
         """The OCaml station asks for a whole page, so that it can remember the answer for any listener."""
-        return of_itunes(name, most, country)
+        return of_itunes(name, most, country, unanswered)
 
     with mock.patch.object(station, "_discover_itunes_sync", whole_page):
         found = await station.discover_public(listener_text(step.text), limit=most, country=step.country, gaps=gaps)

@@ -188,22 +188,44 @@ let log_refusal ~protocol ~path ~status =
     (Printf.sprintf "HTTP auth rejected: %s %s -> %d" protocol route status)
 ;;
 
+(* A 401 carries a challenge (RFC 9110 section 15.5.2), and so does the page a
+   browser gets. [Bearer] starts no password prompt there: Chromium answers
+   Basic, Digest, NTLM and Negotiate itself and shows the page when a 401
+   names none of them (its net/http/http_auth_controller.cc, read 2026-12-26). *)
+let challenge = function
+  | Login_routes.Unauthorized_401 -> [ "www-authenticate", "Bearer" ]
+  | Login_routes.Ok_200
+  | Login_routes.No_content_204
+  | Login_routes.See_other_303
+  | Login_routes.Bad_request_400
+  | Login_routes.Forbidden_403
+  | Login_routes.Not_found_404
+  | Login_routes.Conflict_409
+  | Login_routes.Too_many_requests_429
+  | Login_routes.Internal_error_500
+  | Login_routes.Bad_gateway_502
+  | Login_routes.Service_unavailable_503
+  | Login_routes.Gateway_timeout_504 -> []
+;;
+
 let respond reqd { Login_routes.status; headers; body; refusal } =
-  let status = Login_routes.status_code status in
+  let code = Login_routes.status_code status in
   Option.iter
     (fun _ ->
       let request = Http_reqd.request reqd in
       log_refusal
         ~protocol:(Transport_metrics.http_protocol_to_string (Http_reqd.protocol reqd))
         ~path:(Http_server_eio.Request.path request)
-        ~status)
+        ~status:code)
     refusal;
-  let headers = headers @ [ "content-length", string_of_int (String.length body) ] in
+  let headers =
+    headers @ challenge status @ [ "content-length", string_of_int (String.length body) ]
+  in
   Http_reqd.respond_with_string
     reqd
     (Httpun.Response.create
        ~headers:(Httpun.Headers.of_list headers)
-       (Httpun.Status.of_code status))
+       (Httpun.Status.of_code code))
     body
 ;;
 

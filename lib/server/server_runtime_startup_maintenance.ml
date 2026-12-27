@@ -128,10 +128,10 @@ let pruned_store ~masc_root location =
       Workspace_dataset_event.announce Workspace_dataset_event.Patchbay
     | Store.Root
         Store.Root.(
-          ( Transition_audit | Audit_approvals | Tool_events | Verdicts | Audit | Telemetry | Events
+          ( Audit_approvals | Verdicts | Audit | Telemetry | Events
           | Activity_events | Tool_calls | Agent_core_events | Costs | Provider_usage_history
-          | Wire_capture | Schedule_signals | Telemetry_coverage_gaps ))
-    | Store.Reaction_ledger | Store.Decision_audit -> ()
+          | Wire_capture | Telemetry_coverage_gaps ))
+    | Store.Reaction_ledger -> ()
     (* [Store.keeper_store] names every location [Store.keeper] made, so a
        per-keeper store never reaches this match. *)
     | Store.Keeper (_ : Store.Keeper.t) -> ())
@@ -951,8 +951,7 @@ let sweep_stale_temp_orphans
 ;;
 
 type stale_current_task_sweep_report =
-  { removed_legacy_root : bool
-  ; removed_stale_pointers : int
+  { removed_stale_pointers : int
   ; kept_active_pointers : int
   ; skipped_backlog_unavailable : bool
   ; failed : int
@@ -1085,52 +1084,24 @@ let read_active_backlog_task_ids ~expected_uid backlog_path =
 let sweep_stale_current_tasks ~base_path =
   let masc_root = Common.masc_dir_from_base_path ~base_path in
   let expected_uid = Unix.geteuid () in
-  let legacy_root_path = Filename.concat masc_root "current_task" in
-  let removed_legacy_root, failed =
-    Task.Planning_eio.with_pointer_lock legacy_root_path (fun () ->
-      match Unix.lstat legacy_root_path with
-      | exception Unix.Unix_error (Unix.ENOENT, _, _) -> false, 0
-      | exception Unix.Unix_error _ -> false, 1
-      | stat ->
-        (match stat.Unix.st_kind with
-         | Unix.S_REG when stat.Unix.st_uid = expected_uid ->
-           let id0 = identity_of_stat stat in
-           (match Unix.lstat legacy_root_path with
-            | exception Unix.Unix_error (Unix.ENOENT, _, _) -> false, 0
-            | exception Unix.Unix_error _ -> false, 1
-            | stat2 ->
-              (match stat2.Unix.st_kind with
-               | Unix.S_REG
-                 when stat2.Unix.st_uid = expected_uid
-                      && same_regular_file_identity (identity_of_stat stat2) id0 ->
-                 (match Unix.unlink legacy_root_path with
-                  | () -> true, 0
-                  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> false, 0
-                  | exception Unix.Unix_error _ -> false, 1)
-               | Unix.S_REG | Unix.S_DIR | Unix.S_LNK | Unix.S_CHR | Unix.S_BLK
-               | Unix.S_FIFO | Unix.S_SOCK -> false, 0))
-         | Unix.S_REG | Unix.S_DIR | Unix.S_LNK | Unix.S_CHR | Unix.S_BLK
-         | Unix.S_FIFO | Unix.S_SOCK -> false, 0))
-  in
   let base_report =
-    { removed_legacy_root
-    ; removed_stale_pointers = 0
+    { removed_stale_pointers = 0
     ; kept_active_pointers = 0
     ; skipped_backlog_unavailable = false
-    ; failed
+    ; failed = 0
     }
   in
   let current_tasks_dir = Filename.concat masc_root Common.current_tasks_dirname in
   match Unix.lstat current_tasks_dir with
   | exception Unix.Unix_error (Unix.ENOENT, _, _) -> base_report
-  | exception Unix.Unix_error _ -> { base_report with failed = base_report.failed + 1 }
+  | exception Unix.Unix_error _ -> { base_report with failed = 1 }
   | stat ->
     (match stat.Unix.st_kind with
      | Unix.S_DIR when stat.Unix.st_uid = expected_uid ->
        (* Step 1: snapshot candidate pointer identities BEFORE reading backlog.json
           so any pointer created after this snapshot is never unlinked by this sweep. *)
        (match list_dir_entries_nofollow current_tasks_dir with
-        | Error _ -> { base_report with failed = base_report.failed + 1 }
+        | Error _ -> { base_report with failed = 1 }
         | Ok entries ->
           let candidates_rev, pre_scan_failed =
             List.fold_left
@@ -1153,7 +1124,7 @@ let sweep_stale_current_tasks ~base_path =
           in
           let candidates = List.rev candidates_rev in
           let initial_report =
-            { base_report with failed = base_report.failed + pre_scan_failed }
+            { base_report with failed = pre_scan_failed }
           in
           let backlog_path =
             Filename.concat
@@ -1324,7 +1295,7 @@ let startup_sweep_orphan_hygiene (state : Mcp_server.server_state) =
   Log.Server.info
     "startup orphan hygiene: atomic_deleted=%d atomic_preserved=%d atomic_failures=%d \
      locks_removed=%d locks_kept_held=%d locks_failed=%d \
-     current_tasks_legacy=%b current_tasks_removed=%d current_tasks_kept=%d \
+     current_tasks_removed=%d current_tasks_kept=%d \
      shutdown_ops=%d shutdown_dirs=%d \
      verifier_exec_dirs=%d addon_empty_body_scopes=%d temp_dirs=%d temp_skipped_live=%d temp_failed=%d"
     atomic.deleted
@@ -1333,7 +1304,6 @@ let startup_sweep_orphan_hygiene (state : Mcp_server.server_state) =
     locks.removed
     locks.kept_held
     locks.failed
-    current_tasks.removed_legacy_root
     current_tasks.removed_stale_pointers
     current_tasks.kept_active_pointers
     shutdown_ops

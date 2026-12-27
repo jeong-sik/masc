@@ -122,7 +122,6 @@ let test_mutations cause =
         ~schedule_id:request.schedule_id ~cancellation
         ~withdraw_queued_wakes:(fun _ _ -> incr withdrawals; Ok ()) |> Result.map ignore)
     ; "due refresh", (fun () -> Store.refresh_due config ~now:203.0 ~retention_days |> Result.map ignore)
-    ; "recurrence advance", (fun () -> Store.reschedule_due_recurring config ~now:203.0 ~schedule_ids:[request.schedule_id] |> Result.map ignore)
     ; "startup recovery", (fun () -> Store.recover_running_on_startup config ~now:203.0 |> Result.map ignore)
     ; "retire consumer", (fun () -> Store.cancel_matching config ~should_cancel:(fun _ -> true))
     ; "prune", (fun () -> Store.prune_completed config |> Result.map ignore)
@@ -194,10 +193,7 @@ let tick config calls =
   Runner.tick config ~consumer:(consumer calls) ~pending_settlements:[]
     ~now:203.0 ~retention_days
 
-let signals config = Dated_jsonl.read_recent (Runner.signal_store config) 100
-
 let check_runner_refusal config cause =
-  let before = signals config in
   let calls = ref 0 in
   (match tick config calls with
    | Error {Runner.error = Runner.Service_error (Service.Store_error
@@ -205,9 +201,7 @@ let check_runner_refusal config cause =
      check bool "runner preserves cause" true (observed = cause)
    | Error error -> fail (Runner.tick_failure_to_string error)
    | Ok _ -> fail "runner accepted mirror");
-  check int "no consumer hooks" 0 !calls;
-  check (list string) "signal rows unchanged"
-    (List.map Yojson.Safe.to_string before) (List.map Yojson.Safe.to_string (signals config))
+  check int "no consumer hooks" 0 !calls
 
 let reopen_child base_path cause =
   with_backend base_path @@ fun config ->
@@ -262,14 +256,12 @@ let test_runner ~completed ~restart cause =
     | Error error -> fail (Runner.tick_failure_to_string error))
   else ignore (cancel config request.schedule_id);
   let authoritative = read (broken_path config cause) in
-  let before = signals config in
   write (mirror config) stale;
   break_file config cause;
   check_runner_refusal config cause;
   if restart then child_reopen config cause;
   check_file_unchanged config cause;
   check string "runner preserves mirror" stale (read (mirror config));
-  check int "no additional signal" (List.length before) (List.length (signals config));
   write (broken_path config cause) authoritative;
   let calls = ref 0 in
   (match tick config calls with

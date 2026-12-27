@@ -123,11 +123,10 @@ let emit_transition ?ctx ~keeper_name ~turn_id ?prev state =
     ; turn_fsm_wall_clock_at = Unix.gettimeofday ()
     }
   in
-  (* No log line for an ordinary transition. The record itself is kept: the
-     next line writes it to the transition-audit store, and the OTel counter
-     below carries the same (from, to, action) for rates. The INFO line was a
-     third copy of both, and it spent the operator log on internal
-     state-machine vocabulary -- an operator reading
+  (* No log line for an ordinary transition. The OTel counter below carries
+     the same (from, to, action) for rates, and [MASC_KEEPER_TRANSITION_LOG]
+     names a file for every record. The INFO line spent the operator log on
+     internal state-machine vocabulary -- an operator reading
      "streaming -> failed:provider_error action=ProviderError" learns nothing
      the keeper's own failure line does not already say, and a busy keeper
      emits one per transition. Violations and unclassified transitions still

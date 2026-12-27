@@ -13,10 +13,11 @@ import {
   type SyntheticEvent,
 } from 'react'
 import { RefreshButton } from '../../components/primitives/refresh-button'
-import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
+import { authSession, currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { useUnnamedReads } from '../../core/followed-reads'
 import { pushShellToast } from '../../shell/shell-state'
 import { ShortId } from '../../components/common/short-id'
+import { EntrySetBadge, NoSignInYet, PermissionSetField, nobodyCanComeIn } from './way-in'
 import { allowlistStatusWords, consumedBy } from './words'
 import {
   GOOGLE_SUB_RE,
@@ -35,6 +36,7 @@ export function AllowlistTab(): ReactElement {
   const [error, setError] = useState<string | null>(null)
   const [provider, setProvider] = useState<'google' | 'github'>('google')
   const [rawIdentifier, setRawIdentifier] = useState('')
+  const [permissionSetId, setPermissionSetId] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [removingId, setRemovingId] = useState<string | null>(null)
   const [loadedOnce, setLoadedOnce] = useState(false)
@@ -97,7 +99,7 @@ export function AllowlistTab(): ReactElement {
     setSubmitting(true)
     setError(null)
     try {
-      const res = await registerAllowlist(identity)
+      const res = await registerAllowlist(identity, permissionSetId)
       if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
       if (!res.ok) {
         setError(res.error.message)
@@ -145,39 +147,44 @@ export function AllowlistTab(): ReactElement {
           </div>
         </header>
 
-        <form className="ap-form-row" onSubmit=${(e: SyntheticEvent) => { void handleRegister(e) }}>
-          <label className="ap-field">
-            <span>로그인 제공자</span>
-            <select
-              className="ap-input"
-              value=${provider}
-              onChange=${(e: SyntheticEvent) => {
-                setProvider((e.currentTarget as HTMLSelectElement).value as 'google' | 'github')
-                setRawIdentifier('')
-                setError(null)
-              }}
-            >
-              <option value="google">Google OIDC (sub)</option>
-              <option value="github">GitHub OAuth (user_id)</option>
-            </select>
-          </label>
+        ${nobodyCanComeIn(authSession.value) ? html`<${NoSignInYet} />` : html`
+          <form className="ap-form-row" onSubmit=${(e: SyntheticEvent) => { void handleRegister(e) }}>
+            <label className="ap-field">
+              <span>로그인 제공자</span>
+              <select
+                className="ap-input"
+                name="provider"
+                value=${provider}
+                onChange=${(e: SyntheticEvent) => {
+                  setProvider((e.currentTarget as HTMLSelectElement).value as 'google' | 'github')
+                  setRawIdentifier('')
+                  setError(null)
+                }}
+              >
+                <option value="google">Google OIDC (sub)</option>
+                <option value="github">GitHub OAuth (user_id)</option>
+              </select>
+            </label>
 
-          <label className="ap-field ap-field--grow">
-            <span>${provider === 'google' ? 'Google sub' : 'GitHub 숫자 user_id'}</span>
-            <input
-              type="text"
-              className="ap-input mono"
-              required
-              placeholder=${provider === 'google' ? '109876543210987654321' : '1234567'}
-              value=${rawIdentifier}
-              onInput=${(e: SyntheticEvent) => setRawIdentifier((e.currentTarget as HTMLInputElement).value)}
-            />
-          </label>
+            <label className="ap-field ap-field--grow">
+              <span>${provider === 'google' ? 'Google sub' : 'GitHub 숫자 user_id'}</span>
+              <input
+                type="text"
+                className="ap-input mono"
+                required
+                placeholder=${provider === 'google' ? '109876543210987654321' : '1234567'}
+                value=${rawIdentifier}
+                onInput=${(e: SyntheticEvent) => setRawIdentifier((e.currentTarget as HTMLInputElement).value)}
+              />
+            </label>
 
-          <button type="submit" className="btn-primary" disabled=${submitting}>
-            ${submitting ? '추가하는 중…' : '추가'}
-          </button>
-        </form>
+            <${PermissionSetField} value=${permissionSetId} onChange=${setPermissionSetId} />
+
+            <button type="submit" className="btn-primary" disabled=${submitting}>
+              ${submitting ? '추가하는 중…' : '추가'}
+            </button>
+          </form>
+        `}
       </section>
 
       <section className="ap-card">
@@ -204,6 +211,7 @@ export function AllowlistTab(): ReactElement {
                             <span className=${`ap-badge ap-badge--${entry.status.kind === 'open' ? 'ok' : entry.status.kind === 'removal_pending' ? 'warn' : 'muted'}`}>
                               ${allowlistStatusWords(entry.status)}
                             </span>
+                            <${EntrySetBadge} set=${entry.permissionSet} />
                             ${joined !== null && html`<${ShortId} value=${joined} what="사용한 계정 ID" />`}
                           </div>
                           <div className="ap-muted mono">

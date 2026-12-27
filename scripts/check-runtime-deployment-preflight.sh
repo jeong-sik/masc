@@ -127,14 +127,9 @@ check_runtime_config() {
 run_gate() {
   local runtime_root="$BASE_PATH/.masc"
   local keepers_root="$runtime_root/keepers"
-  local signals_root="$runtime_root/schedules/signals"
   local schedule_ledger_count=0
   local schedules_path
   local schedule_report
-  local signal_file_count=0
-  local signal_row_count=0
-  local signal_path
-  local rows_in_file
   local keeper_meta_count=0
   local in_progress_count_total=0
 
@@ -182,22 +177,6 @@ run_gate() {
     in_progress_count_total=$((in_progress_count_total + in_progress_count))
   done
 
-  if [[ -e "$signals_root" || -L "$signals_root" ]]; then
-    [[ -d "$signals_root" && ! -L "$signals_root" ]] \
-      || fail "schedule signal store is not an exact directory: $signals_root"
-    reject_symlinks_below "$signals_root" "schedule signal store"
-    while IFS= read -r -d '' signal_path; do
-      signal_file_count=$((signal_file_count + 1))
-      [[ -f "$signal_path" && ! -L "$signal_path" ]] \
-        || fail "schedule signal segment is not an exact regular file: $signal_path"
-      rows_in_file="$("$PREFLIGHT_HELPER" validate-signals "$signal_path")" \
-        || fail "schedule signal segment violates the current contract: $signal_path"
-      [[ "$rows_in_file" =~ ^[0-9]+$ ]] \
-        || fail "typed signal validator returned an invalid row count: $rows_in_file"
-      signal_row_count=$((signal_row_count + rows_in_file))
-    done < <(find "$signals_root" -name '*.jsonl' -print0)
-  fi
-
   if ! "$PREFLIGHT_HELPER" validate-stores --base-path "$BASE_PATH"; then
     fail "durable store validation rejected current runtime state"
   fi
@@ -243,9 +222,8 @@ run_gate() {
       || fail "task backlog contract is invalid: $backlog_path"
   done
 
-  printf '[runtime-deployment-preflight] OK: base_path=%s schedule_ledgers=%d signal_files=%d signal_rows=%d keeper_meta=%d in_progress=%d%s\n' \
-    "$BASE_PATH" "$schedule_ledger_count" "$signal_file_count" \
-    "$signal_row_count" "$keeper_meta_count" \
+  printf '[runtime-deployment-preflight] OK: base_path=%s schedule_ledgers=%d keeper_meta=%d in_progress=%d%s\n' \
+    "$BASE_PATH" "$schedule_ledger_count" "$keeper_meta_count" \
     "$in_progress_count_total" "$(helper_identity)"
 }
 

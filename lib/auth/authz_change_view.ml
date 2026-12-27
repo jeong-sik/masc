@@ -9,6 +9,7 @@ type change =
       { invite_id : Authz_types.Invite_id.t
       ; role : Authz_invite_event.role
       ; expires_at_ms : int
+      ; permission_set_id : Authz_types.Permission_set_id.t option
       }
   | Invite_revoked of { invite_id : Authz_types.Invite_id.t }
   | Person_joined of
@@ -30,6 +31,7 @@ type change =
   | Allowlist_registered of
       { registration_id : Authz_types.Registration_id.t
       ; identity : Authz_external_identity.t
+      ; permission_set_id : Authz_types.Permission_set_id.t option
       }
   | Allowlist_removed of { registration_id : Authz_types.Registration_id.t }
   | Permission_set_created of { permission_set_id : Authz_types.Permission_set_id.t }
@@ -126,7 +128,15 @@ let of_record ~(state : Authz_state.t) (record : R.t) =
       ~error_to_string:Authz_invite_event.error_to_string
       ~change:(function
         | Authz_invite_event.Issued { invite_id; role; expires_at_ms; token_digest = _ } ->
-          Invite_issued { invite_id; role; expires_at_ms }
+          Invite_issued { invite_id; role; expires_at_ms; permission_set_id = None }
+        | Authz_invite_event.Issued_narrowed
+            { invite_id; permission_set_id; expires_at_ms; token_digest = _ } ->
+          Invite_issued
+            { invite_id
+            ; role = Authz_invite_event.Member
+            ; expires_at_ms
+            ; permission_set_id = Some permission_set_id
+            }
         | Authz_invite_event.Revoked { invite_id } -> Invite_revoked { invite_id })
   | K.Admission ->
     read
@@ -164,7 +174,11 @@ let of_record ~(state : Authz_state.t) (record : R.t) =
       ~error_to_string:Authz_registration_event.error_to_string
       ~change:(function
         | Authz_registration_event.Registered { registration_id; identity } ->
-          Allowlist_registered { registration_id; identity }
+          Allowlist_registered { registration_id; identity; permission_set_id = None }
+        | Authz_registration_event.Registered_narrowed
+            { registration_id; identity; permission_set_id } ->
+          Allowlist_registered
+            { registration_id; identity; permission_set_id = Some permission_set_id }
         | Authz_registration_event.Removed { registration_id } ->
           Allowlist_removed { registration_id })
   | K.Permission_set ->

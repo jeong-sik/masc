@@ -12,7 +12,7 @@ export type PlanTurn = { readonly request: string } & (
 )
 
 export type PlanSuggestion = Extract<PlanTurn, { readonly kind: 'proposed' }>
-export type PlanPage = 'review' | 'history' | 'difference'
+export type PlanPage = 'review' | 'history' | 'difference' | 'selection'
 
 /** Only turns through the selected proposal are sent. Retain the rest
  * locally until a new response has actually passed validation. */
@@ -42,9 +42,9 @@ function latestProposal(turns: readonly PlanTurn[]): PlanSuggestion | null {
 }
 
 export function continuation(turns: readonly PlanTurn[]) {
-  const previous = latestProposal(turns)?.change.patch ?? null
+  const previous = latestProposal(turns)?.change ?? null
   const followUp: PlanRequest['followUp'] = turns.length
-    ? { history: turns.map(exchange), proposalToml: previous?.toml ?? null } : undefined
+    ? { history: turns.map(exchange), proposalToml: previous?.patch.toml ?? null } : undefined
   return { previous, followUp }
 }
 
@@ -61,6 +61,12 @@ function explanation(change: CheckedPlan) {
       ${change.note && html`<p>${change.note}</p>`}
     </section>
   `
+}
+
+function selectionLabel(plan: CheckedPlan): string {
+  const cited = new Set(Array.from(plan.sources.values()).flat().map(line => line.id))
+  const missing = plan.lines.length - cited.size
+  return missing ? `인용 안 된 원문 ${missing}줄` : `원문 ${plan.lines.length}줄`
 }
 
 export function PlanConversation(props: {
@@ -151,6 +157,10 @@ export function PlanConversation(props: {
           <span>${last.change.patch.name} · 전체 변경</span>
           <span>추가 ${last.change.added.length}개 · 제거 ${last.change.removed.length}개</span>
         </strong>
+        <button type="button" className="pb-btn pb-plan-pick" disabled=${props.disabled}
+          onClick=${() => props.open('selection')}>
+          <span>계획 대조 · 연결 선택 · 시험</span><span>${selectionLabel(last.change)} ›</span>
+        </button>
         ${changes(last.change)}
         <p className="pb-plan-note">${last.change.patch.enabled
           ? '켜짐 · 저장하면 다음 신호부터 적용됩니다.'

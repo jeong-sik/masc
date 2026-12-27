@@ -439,14 +439,6 @@ let handle_list_tools_eio
       | Some wanted -> List.filter (fun (name, _) -> List.mem name wanted))
     |> List.sort (fun (a, _) (b, _) -> String.compare a b)
   in
-  (* The same name tools/call looks the assignment up by. *)
-  ignore
-    (Tool_assignment_telemetry.emit_assigned
-       ~agent_id:bearer.agent_name
-       ~profile:(Mcp_server_eio_types.tool_profile_to_string profile)
-       ~tool_list:(List.map fst tools)
-       ~reason:"mcp tools/list response"
-       ());
   let total_count = List.length tools in
   match TP.page_items_with_cursor ~kind:"tools" tools cursor with
   | Error msg -> Mcp_error_code.response ~id Mcp_error_code.Invalid_params msg

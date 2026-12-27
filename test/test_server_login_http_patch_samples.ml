@@ -38,6 +38,26 @@ let add (c : Patchbay_signal.cable) =
     "gate", (match c.gate with None -> `Null | Some g -> `String (Toml.gate_to_string g))
   ]
 
+(* Drive the concrete examples through the producer. A supported output
+   must actually hear the event, including a specific Goal and a schedule. *)
+let exercise_example (case : Cases.case) (cable : Patchbay_signal.cable) =
+  let jack = cable.from_jack in
+  let event = match Patchbay_producer.example jack with
+    | None -> Alcotest.failf "no example for %s" (F.out_jack_to_string jack)
+    | Some (Fixed event) -> event
+    | Some (For_goal make) -> make ~goal_id:"launch"
+    | Some (For_task make) -> make ~actor:None ~goal:None
+    | Some (For_check make) -> make ~keeper_name:"starter"
+    | Some (For_schedule make) ->
+        let id = Option.get (F.schedule_id_of_module_addr jack.owner) in
+        make ~keeper_name:(List.assoc id case.schedule_targets)
+  in
+  let envelope = Patchbay_producer.envelope event in
+  Alcotest.(check bool) "example actually rings the projected source" true
+    (Patchbay_signal.out_port_matches_fact jack.port envelope.fact
+     && List.exists (F.equal_module_addr jack.owner)
+          (Patchbay_signal.heard_at ~groups_of_keeper:(fun _ -> []) envelope))
+
 let scenario name () =
   let case = Cases.read name in
   let offer = catalog case in
@@ -47,13 +67,14 @@ let scenario name () =
   let initial = Test_server_login_http_fixture.get_ok (parse "[patch]\nname = \"Example\"\nenabled = false\n") in
   let turn ~prompt ~tools =
     let input = Yojson.Safe.from_string prompt in
-    Alcotest.(check string) "the case's request" case.request (U.member "plan" input |> U.to_string);
+    Alcotest.(check string) "the case's request" case.request (U.member "plan" input |> Client.request_text);
     List.iter (fun address ->
       let module_ = F.module_addr_to_string address in
       Client.expect module_ true (Client.call tools "patchbay_catalog" (`Assoc ["module", `String module_])))
       case.catalog;
     match case.expected with
     | Wiring patch ->
+        List.iter (exercise_example case) patch.cables;
         Client.expect "reference proposal" true (Client.propose tools (List.map add patch.cables));
         Ok "checked"
     | Reply_only _ ->

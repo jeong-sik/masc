@@ -441,53 +441,19 @@ let tenant_identity () =
     [None; Some "T2"; Some "T1"]
     (List.map (fun row -> Yojson.Safe.Util.(row |> member "tenant_id" |> to_string_option)) rows)
 
-let webhook_diagnostics_and_v0_migration () =
-  in_workspace @@ fun base_path directory ->
-  (* Seed a legacy v0 database (no receipt_id/detail columns, user_version = 0). *)
-  let db_path = Filename.concat directory "external-activity.sqlite3" in
-  let fd = Unix.openfile db_path [Unix.O_CREAT; Unix.O_EXCL; Unix.O_WRONLY; Unix.O_CLOEXEC] 0o600 in
-  Unix.close fd;
-  let db = Sqlite3.db_open ~mode:`NO_CREATE db_path in
-  Fun.protect ~finally:(fun () -> ignore (Sqlite3.db_close db : bool)) (fun () ->
-    let rc = Sqlite3.exec db {|
-      CREATE TABLE activity (
-        id TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(32)))),
-        event_key TEXT UNIQUE NOT NULL, scope TEXT NOT NULL, at REAL NOT NULL CHECK(at>0),
-        service TEXT NOT NULL, kind TEXT NOT NULL, state TEXT NOT NULL,
-        label TEXT, installation TEXT, http INTEGER
-      ) STRICT;
-      INSERT INTO activity(event_key,scope,at,service,kind,state,label,installation,http)
-        VALUES ('legacy-key-1','installation',10.0,'webhook','webhook_in','received','incoming','webhook',NULL);
-    |} in
-    if not (Sqlite3.Rc.is_success rc) then fail (Sqlite3.errmsg db));
-  (* Read-only page on v0 succeeds without modifying schema. *)
-  let legacy_rows = entries (read ~base_path ~readers:[Installation] None) in
-  check int "legacy v0 row readable" 1 (List.length legacy_rows);
-  check bool "legacy row emits null receipt_id" true
-    (Yojson.Safe.Util.member "receipt_id" (List.hd legacy_rows) = `Null);
-  let legacy_id = field "id" (List.hd legacy_rows) in
-  let linked () = A.from_receipt ~base_path ~readers:[Installation] ~id:legacy_id ~before:None in
-  let check_link () = match linked () with
-    | Ok page -> check (list string) "the same link starts with the original event" [legacy_id]
-        (List.map (field "id") (entries page))
-    | Error _ -> fail "could not open the original receipt" in
-  check_link ();
-  (* The first write updates the schema and preserves the original row. *)
+let webhook_diagnostics () =
+  in_workspace @@ fun base_path _ ->
   let event_id = "webhook:" ^ String.make 64 'a' in
-  A.observe ~base_path ~owner:Installation ~key:"v1-in" ~at:20. ~receipt_id:event_id (webhook Received);
-  A.observe ~base_path ~owner:Installation ~key:"v1-rej" ~at:30. ~detail:A.Signature_invalid (webhook (Rejected 401));
-  A.observe ~base_path ~owner:Installation ~key:"v1-to" ~at:40. ~detail:A.Timeout (webhook (Unknown None));
+  A.observe ~base_path ~owner:Installation ~key:"in" ~at:20. ~receipt_id:event_id (webhook Received);
+  A.observe ~base_path ~owner:Installation ~key:"rejected" ~at:30. ~detail:A.Signature_invalid (webhook (Rejected 401));
+  A.observe ~base_path ~owner:Installation ~key:"out" ~at:40. ~detail:A.Timeout (webhook (Unknown None));
   let rows = entries (read ~base_path ~readers:[Installation] None) in
-  check int "all 4 rows present after migration" 4 (List.length rows);
-  check (list string) "kinds newest first"
-    ["webhook_out"; "webhook_rejected"; "webhook_in"; "webhook_in"] (List.map (field "kind") rows);
-  check (option string) "timeout detail code" (Some "timeout")
-    Yojson.Safe.Util.(List.nth rows 0 |> member "detail" |> to_string_option);
-  check (option string) "rejected detail code" (Some "signature_invalid")
-    Yojson.Safe.Util.(List.nth rows 1 |> member "detail" |> to_string_option);
+  let detail row = Yojson.Safe.Util.(row |> member "detail" |> to_string_option) in
+  check (list (pair string (option string))) "each kind with its cause, newest first"
+    ["webhook_out", Some "timeout"; "webhook_rejected", Some "signature_invalid"; "webhook_in", None]
+    (List.map (fun row -> field "kind" row, detail row) rows);
   check int "rejected http status" 401
     Yojson.Safe.Util.(List.nth rows 1 |> member "http_status" |> to_int);
-  check_link ();
   check (option string) "received receipt_id retained" (Some event_id)
     Yojson.Safe.Util.(List.nth rows 2 |> member "receipt_id" |> to_string_option)
 
@@ -511,85 +477,41 @@ let continuation_tenants () =
   check bool "no DM address recorded" true
     (List.for_all (fun row -> Yojson.Safe.Util.member "label" row = `Null) rows)
 
-let visibility_upgrade () =
-  in_workspace @@ fun base_path directory ->
+let raw_sql directory query =
   let path = Filename.concat directory "external-activity.sqlite3" in
-  let sql ?cb query =
-    let db = Sqlite3.db_open ~mode:`NO_CREATE path in
-    Fun.protect ~finally:(fun () -> ignore (Sqlite3.db_close db : bool)) (fun () ->
-      let rc = Sqlite3.exec db ?cb query in
-      if not (Sqlite3.Rc.is_success rc) then fail (Sqlite3.errmsg db)) in
-  let values query =
+  let db = Sqlite3.db_open ~mode:`NO_CREATE path in
+  Fun.protect ~finally:(fun () -> ignore (Sqlite3.db_close db : bool)) (fun () ->
     let rows = ref [] in
-    sql ~cb:(fun row _ -> rows := row.(0) :: !rows) query;
-    List.rev !rows in
+    let rc = Sqlite3.exec db ~cb:(fun row _ -> rows := row.(0) :: !rows) query in
+    if not (Sqlite3.Rc.is_success rc) then fail (Sqlite3.errmsg db);
+    List.rev !rows)
+
+(* INDEXED BY rejects indexes whose predicate cannot serve the requested view. *)
+let filtered_views_have_an_index () =
+  in_workspace @@ fun base_path directory ->
   let add key at event = A.observe ~base_path ~owner:keeper ~key ~at event in
-  add "chat" 1. (chat ~team_id:"T1" Message);
+  add "chat" 1. (chat Message);
   add "issue" 2. (webhook (Rejected 401));
   add "delivery" 3. (webhook Received);
-  add "older-delivery" 0.5 (webhook Received);
-  let index () = values "SELECT name FROM pragma_index_list('activity') WHERE name='by_scope_outcome'" in
-  let expected = latest ~base_path [keeper] in
-  sql "DROP INDEX by_scope_outcome";
-  check bool "pre-index v3 reads the same latest outcomes" true
-    (latest ~base_path [keeper] = expected);
-  check (list (option string)) "v3 read stays read-only" [] (index ());
-  add "delivery" 3. (webhook Received);
-  check (list (option string)) "v3 write installs the access path" [Some "by_scope_outcome"] (index ());
-  (* v2 has exactly the same rows and only the unfiltered scope index. *)
-  sql "DROP INDEX by_scope_outcome; DROP INDEX IF EXISTS by_scope_problems; DROP INDEX IF EXISTS by_scope_hidden; PRAGMA user_version=2;";
-  let previous = read ~base_path ~readers:[keeper] None in
-  check bool "v2 reads the same latest outcomes" true (latest ~base_path [keeper] = expected);
-  check (list (option string)) "read keeps v2 unchanged" [Some "2"] (values "PRAGMA user_version");
-  check (list (option string)) "no index created on read" []
-    (values "SELECT name FROM pragma_index_list('activity') WHERE partial=1");
-  add "delivery" 3. (webhook Received);
-  check (list (option string)) "upgrade recorded after the first write" [Some "3"] (values "PRAGMA user_version");
-  check bool "index migration preserves every id and tenant" true
-    (Yojson.Safe.equal previous (read ~base_path ~readers:[keeper] None));
-  (* INDEXED BY rejects indexes whose predicate cannot serve the requested view. *)
   check (list (option string)) "chat and failed deliveries" [Some "rejected"; Some "received"]
-    (values "SELECT state FROM activity INDEXED BY by_scope_problems \
+    (raw_sql directory "SELECT state FROM activity INDEXED BY by_scope_problems \
              WHERE (service <> 'webhook' OR state NOT IN ('received','confirmed')) ORDER BY at DESC");
   check (list (option string)) "only chat" [Some "slack"]
-    (values "SELECT service FROM activity INDEXED BY by_scope_hidden WHERE service <> 'webhook'")
+    (raw_sql directory "SELECT service FROM activity INDEXED BY by_scope_hidden WHERE service <> 'webhook'")
 
-let tenant_upgrade () =
+let another_format_is_refused () =
   in_workspace @@ fun base_path directory ->
-  let path = Filename.concat directory "external-activity.sqlite3" in
-  let use_db f =
-    let db = Sqlite3.db_open path in
-    Fun.protect ~finally:(fun () -> ignore (Sqlite3.db_close db : bool)) (fun () -> f db) in
-  use_db (fun db ->
-    Unix.chmod path 0o600;
-    let rc = Sqlite3.exec db {|
-      CREATE TABLE activity (
-        id TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(32)))),
-        event_key TEXT UNIQUE NOT NULL, scope TEXT NOT NULL, at REAL NOT NULL,
-        service TEXT NOT NULL, kind TEXT NOT NULL, state TEXT NOT NULL,
-        label TEXT, installation TEXT, http INTEGER, receipt_id TEXT, detail TEXT
-      ) STRICT;
-      INSERT INTO activity(event_key,scope,at,service,kind,state,label,installation,http,detail)
-        VALUES ('e','installation',10.0,'webhook','webhook_rejected','rejected','deploy','ops',401,'signature_invalid');
-      PRAGMA user_version=1;
-    |} in
-    if not (Sqlite3.Rc.is_success rc) then fail (Sqlite3.errmsg db));
-  let all () = entries (read ~base_path ~readers:[Installation; keeper] None) in
-  let old = List.hd (all ()) in
-  check bool "latest can read the previous format without upgrading" true
-    (latest ~base_path [Installation; keeper] = [old]);
-  check string "v1 detail" "signature_invalid" (field "detail" old);
-  check bool "no invented tenant" true (Yojson.Safe.Util.member "tenant_id" old = `Null);
-  use_db (fun db ->
-    let rc = Sqlite3.exec db ~cb:(fun row _ ->
-      check (option string) "read has not upgraded the database" (Some "1") row.(0)) "PRAGMA user_version" in
-    if not (Sqlite3.Rc.is_success rc) then fail (Sqlite3.errmsg db));
-  A.observe ~base_path ~owner:keeper ~at:20. ~key:"new" (chat ~team_id:"T1" Message);
-  match all () with
-  | [fresh; previous] ->
-      check string "new team" "T1" (field "tenant_id" fresh);
-      check bool "old id and receipt preserved" true (Yojson.Safe.equal old previous)
-  | _ -> fail "upgrade lost a receipt"
+  let add key = A.observe ~base_path ~owner:keeper ~key ~at:1. (chat Message) in
+  add "first";
+  let version = List.hd (raw_sql directory "PRAGMA user_version") |> Option.get |> int_of_string in
+  let set version = ignore (raw_sql directory (Printf.sprintf "PRAGMA user_version=%d" version)) in
+  List.iter (fun other ->
+    set other;
+    check bool "no page" true (A.page ~base_path ~readers:[keeper] ~before:None = Error Unavailable);
+    check bool "no latest" true (A.latest ~base_path ~readers:[keeper] = Error Unavailable);
+    add "second") [0; version - 1; version + 1];
+  set version;
+  check int "and nothing was written" 1 (List.length (entries (read ~base_path ~readers:[keeper] None)))
 
 let decision_history () =
   in_workspace @@ fun base_path directory ->
@@ -712,46 +634,6 @@ let chat_sources () =
      [Some "reply"; None; Some "op"; Some "trace#3"; None]] (sources ());
   ignore (values "DELETE FROM activity WHERE id IN (SELECT activity_id FROM message_sources WHERE kind='post')");
   check int "a source goes with its row" 2 (List.length (sources ()))
-
-(* The first reference table, [chat_sources], is left to older binaries: the
-   store keeps format 3, so a rolled-back server still reads and writes it,
-   and this binary neither reads nor changes it. *)
-let first_reference_table_untouched () =
-  in_workspace @@ fun base_path directory ->
-  let path = Filename.concat directory "external-activity.sqlite3" in
-  let values query =
-    let db = Sqlite3.db_open ~mode:`NO_CREATE path in
-    Fun.protect ~finally:(fun () -> ignore (Sqlite3.db_close db : bool)) (fun () ->
-      let rows = ref [] in
-      let rc = Sqlite3.exec db ~cb:(fun row _ -> rows := Array.to_list row :: !rows)
-        ("PRAGMA foreign_keys=ON; " ^ query) in
-      if not (Sqlite3.Rc.is_success rc) then fail (Sqlite3.errmsg db);
-      List.rev !rows) in
-  A.observe ~base_path ~owner:keeper ~key:"old" ~at:1. (chat Message);
-  ignore (values {|
-    CREATE TABLE chat_sources (
-      activity_id TEXT PRIMARY KEY REFERENCES activity(id) ON DELETE CASCADE,
-      kind TEXT NOT NULL,
-      event_id TEXT, operation_id TEXT, first_seq INTEGER, last_seq INTEGER, execution_id TEXT,
-      CHECK (CASE kind
-        WHEN 'attention' THEN event_id IS NOT NULL AND event_id <> ''
-          AND operation_id IS NULL AND first_seq IS NULL AND last_seq IS NULL AND execution_id IS NULL
-        ELSE 0 END)
-    ) STRICT;
-    INSERT INTO chat_sources(activity_id,kind,event_id) SELECT id,'attention','evt-old' FROM activity;|});
-  let old_id = match values "SELECT id FROM activity" with
-    | [[Some id]] -> id
-    | _ -> fail "one activity row" in
-  let first_table () = values "SELECT activity_id,kind,event_id FROM chat_sources" in
-  let before = first_table () in
-  check bool "a row known only to the first table has no source" true
-    (A.chat_sources ~base_path [old_id] = Ok []);
-  A.observe ~base_path ~owner:keeper ~key:"evt-new" ~at:2.
-    ~source:(A.Attention { event_id = "evt-new" }) (chat Message);
-  check (list (list (option string))) "the format stays 3" [[Some "3"]] (values "PRAGMA user_version");
-  check bool "the first table is unchanged" true (first_table () = before);
-  check (list (list (option string))) "the new source is in the new table" [[Some "evt-new"]]
-    (values "SELECT event_id FROM message_sources")
 
 let same_event_in_two_workspaces () =
   Eio_main.run @@ fun _ ->
@@ -1286,17 +1168,16 @@ let () =
                  test_case "link to an older chat" `Quick linked_history;
                  test_case "link to an older Webhook" `Quick linked_port;
                  test_case "Webhook visibility before pagination" `Quick webhook_visibility;
-                 test_case "index v2 activity on the first write" `Quick visibility_upgrade;
+                 test_case "filtered views have an index" `Quick filtered_views_have_an_index;
+                 test_case "another format is refused" `Quick another_format_is_refused;
                  test_case "post and reply tenant evidence" `Quick continuation_tenants;
                  test_case "independent provider tenants" `Quick tenant_identity;
-                 test_case "preserve unscoped activity" `Quick tenant_upgrade;
                  test_case "resumed reply" `Quick resumed_reply;
                  test_case "workspace cursor" `Quick workspace_cursor;
                  test_case "overlapping time windows" `Quick interleaved;
                  test_case "private cursor" `Quick continuation;
-                 test_case "webhook diagnostics and v0 migration" `Quick webhook_diagnostics_and_v0_migration;
+                 test_case "webhook diagnostics" `Quick webhook_diagnostics;
                  test_case "chat sources beside earlier rows" `Quick chat_sources;
-                 test_case "first reference table left to older binaries" `Quick first_reference_table_untouched;
                  test_case "chat messages from their record" `Quick chat_messages;
                  test_case "outgoing messages from the conversation" `Quick outgoing_messages;
                  test_case "lists and callouts around a table" `Quick written_documents;

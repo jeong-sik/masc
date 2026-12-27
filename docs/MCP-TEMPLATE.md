@@ -27,6 +27,9 @@ masc mcp-config --base-path /path/to/project --port 8935 --client env
   `manage_own_keeper`·`manage_operator_keeper`입니다. Admin 권한은 없습니다.
 - `manage_operator_keeper`가 있어서 운영자 계정이 Admin인 동안 이 PAT로 운영 Keeper를
   읽고 다룹니다. 이 효과가 없는 예전 PAT는 `masc mcp-config`로 다시 받습니다.
+- `masc_keeper_up`·`masc_keeper_down`·`masc_keeper_reset`처럼 Admin 권한이 필요한 도구는
+  예외입니다. 운영자 계정이 Admin이어도, PAT의 범위를 넓혀도 거절됩니다. 그런 일은
+  Admin으로 로그인한 대시보드에서 합니다.
 - 90일 뒤에 만료됩니다. `--expiring`(24시간), `--expiry-hours N`,
   `--no-expiry`(만료 없음)로 기간을 바꿉니다. 서버를 다시 시작해도 그대로 씁니다.
 - 이름은 `mcp-config codex`처럼 클라이언트를 따라 붙습니다. `--name NAME`을 주면 그
@@ -104,10 +107,11 @@ curl -sS \
 연결 후 첫 작업은 다음 두 도구로 시작합니다.
 
 ```text
-masc_start(task_title="첫 작업 설명")
 masc_status()
+masc_add_task(title="첫 작업 설명")
 ```
 
-작업 공간은 서버를 시작할 때 정한 하나입니다. `masc_start`의 답에 그 경로가 나옵니다.
+작업 공간은 서버를 시작할 때 정한 하나입니다. PAT를 붙여 부른 `/health`의 `paths`에 그
+경로가 나옵니다. `masc_start`는 Admin 권한이 필요해서 PAT로 부르면 거절됩니다.
 
 대시보드·TUI 로그인과 Admin 요청은 [로그인 가이드(영문)](guides/sign-in.md)를 참고하세요.

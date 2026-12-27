@@ -86,8 +86,10 @@ export function messageOf(
     reference?.link ? `참고할 원본 — ${reference.link.href}` : '',
     reference?.image ? '첨부한 화면도 참고해 주세요.' : '',
     parts ? '색·글꼴·간격은 foundation으로 정리하고, 반복할 요소는 이름을 붙여 parts로 등록해 주세요.' : null,
+    parts ? '누르거나 적는 부품은 input, select, button 같은 실제 요소로 만들어 주세요.' : null,
     parts ? '한 견본 화면에 사용 예와 요청한 상태를 보여 주세요. 다음 시안에서 재사용할 수 있게 해 주세요.'
       : '시안 수를 따로 정하지 않았다면 서로 다른 시안 두 개를 만들어 주세요.',
+    '어디에 쓸지, 이번에 무엇을 고르려는지 이 글로 알 수 없으면 그리기 전에 먼저 물어 주세요.',
     '보드에 올려 제가 고르게 해 주세요. 기존 디자인과 제품 코드는 그대로 두고 내보내지 마세요.',
   ].filter(Boolean).join('\n')
 }
@@ -183,7 +185,7 @@ function NewDesign({ kind, request, owners }: { kind: NewKind; request: Signal<S
   return html`
       <label>${kind === 'parts' ? '어떤 컴포넌트가 필요한가요?' : '어떤 화면이 필요한가요?'}
         <textarea className="db-words" rows="3" autoFocus value=${state.text}
-          placeholder=${kind === 'parts' ? '예) 경기 카드와 복사 버튼의 기본·눌림·완료 상태'
+          placeholder=${kind === 'parts' ? '예) 설정 화면에 쓸 입력 칸과 드롭다운의 기본·눌림·오류 상태'
             : '예) 오늘 경기의 장소와 중계 링크를 한눈에 볼 수 있는 모바일 화면'}
           onInput=${({ currentTarget }: ChangeEvent<HTMLTextAreaElement>) => write({ text: currentTarget.value })}></textarea>
       </label>

@@ -7,9 +7,12 @@
     name a Keeper of the state: a Person Keeper, or a registered Operator
     Keeper.
 
-    {b Who may write.} The Keeper manager must be active. For a code
-    grant {!Authz_state} additionally verifies the registered OAuth owner
-    and the original registration.
+    {b Who may write.} The Keeper manager must be active: the owner of a
+    Person Keeper, or an Admin for an Operator Keeper. {!Authz_state} asks more
+    of a code grant. Only the registered OAuth owner makes one, for the
+    registration that issued the code, and only that owner ends one of a Person
+    Keeper. The registered owner of an Operator Keeper may be away, so every
+    active Admin ends its guests.
 
     {b One id.} A grant id names one grant for good: a revoked grant keeps its
     id, so a later grant of the same guest takes another.
@@ -25,6 +28,13 @@
 type grant =
   { engine_name : Authz_types.Engine_name.t
   ; subject : Authz_slack_guest_event.subject
+  }
+
+(** Who let a guest in, and when: the author and the time of the record that
+    made the grant. *)
+type let_in =
+  { by : Authz_types.User_id.t
+  ; at_ms : int
   }
 
 type t
@@ -43,6 +53,12 @@ val grants_of_keeper
   :  t
   -> Authz_types.Engine_name.t
   -> (Authz_types.Slack_guest_grant_id.t * grant) list
+
+(** {!grants_of_keeper}, each with who let its guest in. *)
+val let_in_to_keeper
+  :  t
+  -> Authz_types.Engine_name.t
+  -> (Authz_types.Slack_guest_grant_id.t * grant * let_in) list
 
 (** Keepers with a live ledger entry in name order, including historical
     subjects. Use {!Authz_slack_guest.current_keepers} for a caller's view. *)
@@ -89,14 +105,15 @@ type refusal =
 
 val refusal_to_string : refusal -> string
 
-(** What one Slack guest record does to the grants. [is_active] says whether
-    a human principal is there and active, [is_admin] whether it has an
-    Admin assignment in force while active, and [keeper_of] what Keeper an
-    engine name names. A revocation is judged on the Keeper of the grant it
-    names. *)
+(** What one Slack guest record does to the grants. [at_ms] is the time of the
+    record, [is_active] says whether a human principal is there and active,
+    [is_admin] whether it has an Admin assignment in force while active, and
+    [keeper_of] what Keeper an engine name names. A revocation is judged on
+    the Keeper of the grant it names. *)
 val apply
   :  t
   -> author:Authz_records.Author.t
+  -> at_ms:int
   -> is_active:(Authz_types.User_id.t -> bool)
   -> is_admin:(Authz_types.User_id.t -> bool)
   -> keeper_of:(Authz_types.Engine_name.t -> keeper option)

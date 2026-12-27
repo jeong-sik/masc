@@ -57,7 +57,8 @@ const FLAGS = [
   // Desktop baseline: without being told, a headless browser on a machine with no mouse misses `(hover: hover)` and `(pointer: fine)`.
   // Phone frames switch to `(pointer: coarse)` / `(hover: none)` per session via CDP `Emulation.setTouchEmulationEnabled` and
   // `Emulation.setEmitTouchEventsForMouse`, and non-phone frames disable both to restore the desktop baseline.
-  '--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4',
+  // The last of them has a page paint all of itself, also what lies beyond its window. The picture of a phone needs that, see `shoot` in look.ts.
+  '--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4,mainFrameClipsContent=false',
   // Lets `drawAll` in rest.ts stop pictures that move, such as a GIF. The setting that does so for all of a page, `imageAnimationPolicy`, stops the clocks of its drawings too, before they have begun.
   '--enable-blink-features=CSSImageAnimation',
   // One picture of one drawing is the same on every run. A graphics card that paints it gives thousands of points another colour the next time, by one step,

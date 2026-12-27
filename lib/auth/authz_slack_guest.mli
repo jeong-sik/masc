@@ -34,8 +34,31 @@ type refusal =
 
 val refusal_to_string : refusal -> string
 
-(** Match the sender's exact Slack team and user. A channel gives no
-    authority. Only an active registration and its current code grant
+(** A Slack person whom a code of the Keeper's registration in force let in. *)
+type guest =
+  { grant_id : Authz_types.Slack_guest_grant_id.t
+  ; team_id : Authz_types.Slack_team_id.t
+  ; slack_user_id : Authz_types.Slack_user_id.t
+        (** Only the registered owner is shown the two Slack ids
+            ({!Slack_guest_routes.list}). *)
+  ; let_in : Authz_slack_guest_state.let_in
+  ; admitted : bool
+        (** Whether the grant admits the person now. [false] while a revocation
+            of it is held, because its record did not reach the log (design
+            8.3). Revoking the grant again closes that. *)
+  }
+
+(** The guests of a Keeper, in the order of the ids of their grants. None while
+    no registration is in force, and none for a historical subject or a code of
+    an earlier registration: those grants admit nobody. It does not ask whether
+    the Keeper's app is connected now. *)
+val guests
+  :  Authz_state.t
+  -> engine_name:Authz_types.Engine_name.t
+  -> guest list
+
+(** Match the sender's exact Slack team and user among {!guests}. A channel
+    gives no authority. Only an active registration and its current code grant
     are accepted, on the same trusted snapshot. *)
 val admits
   :  Authz_zone.trusted

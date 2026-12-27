@@ -157,9 +157,10 @@ export function fileFailureText(error: ApiError): string {
   return error.message
 }
 
-/** The text a 404 leaves behind as `absent`, said for what was read. The server
- *  gives a folder this account may not open the same 404 as a missing one. */
-export const TREE_ABSENT_TEXT = '이 Keeper의 작업 폴더가 없거나, 이 계정으로는 열 수 없습니다.'
+/** The text a 404 leaves behind as `absent`, said for what was read. */
+export const TREE_ABSENT_TEXT = '이 Keeper의 작업 폴더를 찾지 못했습니다.'
+/** The same 404 for somebody the server does not show the files to. */
+export const TREE_NOT_YOURS_TEXT = '이 Keeper의 파일은 Keeper 주인과 관리자만 볼 수 있습니다.'
 export const FILE_ABSENT_TEXT = '파일이 없습니다.'
 
 /* --- which files a language server answers about ----------------------- */

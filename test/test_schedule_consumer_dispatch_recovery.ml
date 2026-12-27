@@ -118,7 +118,7 @@ let test_keeper_wake_reconfirms_unpublished_pending ~workspace_directory () =
       let retry = tick_ok config ~now:202. in
       check bool "the next tick durably accepts the occurrence" true
         ((List.hd retry.dispatches).status = Schedule_runner.Dispatch_succeeded);
-      check int "no new occurrence" 0 (List.length retry.emitted);
+      check string "the retried occurrence is the original one" id (single_occurrence_id retry);
       check bool "same selection and original delivery destination" true
         (pending_selection_exn ~base_path ~keeper_name = exact);
       check bool "registered Keeper sees exactly the original occurrence" true
@@ -165,7 +165,6 @@ let test_keeper_wake_durable_state_failure_retries_same_occurrence () =
           ~base_path:config.Workspace_utils.base_path
           "schedule-keeper"));
   let retried = tick_ok config ~now:202.0 in
-  check int "signal log is not duplicated" 0 (List.length retried.emitted);
   (match List.hd retried.dispatches with
    | { status = Schedule_runner.Dispatch_succeeded; _ } -> ()
    | _ -> fail "next sequential tick did not retry the durable enqueue");
@@ -293,13 +292,7 @@ let test_cancelled_occurrence_recovery_does_not_enqueue_again () =
     ~finally:(fun () -> Keeper_registry.For_testing.unregister ~base_path keeper_name)
     (fun () ->
       let request = create_keeper_wake_schedule config in
-      let signal =
-        match Schedule_runner.tick ~pending_settlements:[] config ~now:201.0
-          ~retention_days:Schedule_store.terminal_schedule_retention_days with
-        | Ok { emitted = [ signal ]; _ } -> signal
-        | Ok _ -> fail "expected one durable schedule signal"
-        | Error err -> fail (Schedule_runner.tick_failure_to_string err)
-      in
+      come_due config ~now:201.0;
       let running =
         match
           Schedule_store.start_due_candidate
@@ -315,7 +308,7 @@ let test_cancelled_occurrence_recovery_does_not_enqueue_again () =
          Server_schedule_consumers.consumer.dispatch
            config
            ~now:202.0
-           signal
+           (signal_of_request request)
            running
            ~commit_acceptance:(fun _detail ->
              Error
@@ -453,7 +446,7 @@ let test_cancelled_occurrence_recovery_does_not_enqueue_again () =
            (Schedule_domain.wake_status_to_string wake.status)
        | None -> fail "cancelled occurrence wake missing");
       let stimulus_id =
-        Schedule_occurrence_id.to_string signal.occurrence_id
+        Schedule_occurrence_id.to_string (signal_of_request request).occurrence_id
       in
       match
         Keeper_reaction_ledger.event_queue_reaction_evidence_result
@@ -662,12 +655,7 @@ let test_terminal_retry_requires_acceptance_commit () =
       ~schedule_id:"terminal-acceptance-commit"
       ~keeper_name
   in
-  let first = tick_ok config ~now:201.0 in
-  let signal =
-    match first.emitted with
-    | [ signal ] -> signal
-    | signals -> failf "expected one terminal retry signal, got %d" (List.length signals)
-  in
+  ignore (tick_ok config ~now:201.0 |> single_occurrence_id : string);
   Sys.remove ledger_path;
   mkdir_p ledger_path;
   let selection = pending_selection_exn ~base_path ~keeper_name in
@@ -708,7 +696,7 @@ let test_terminal_retry_requires_acceptance_commit () =
      Server_schedule_consumers.consumer.dispatch
        config
        ~now:202.0
-       signal
+       (signal_of_request request)
        running
        ~commit_acceptance:(fun _detail ->
          Atomic.incr commit_calls;
@@ -807,7 +795,6 @@ let test_interval_wake_retries_acceptance_commit ~complete_before_retry () =
     ((List.hd repaired.dispatches).status = Schedule_runner.Dispatch_succeeded);
   check string "repair uses the original occurrence" occurrence_id
     (Schedule_occurrence_id.to_string (List.hd repaired.dispatches).occurrence_id);
-  check int "repair emits no duplicate signal" 0 (List.length repaired.emitted);
   check int "repair preserves pending or completed queue disposition"
     (if complete_before_retry then 0 else 1)
     (Keeper_registry_event_queue.snapshot ~base_path keeper_name |> Keeper_event_queue.length);

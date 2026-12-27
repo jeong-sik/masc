@@ -142,7 +142,9 @@ val session_cookie_values : Httpun.Request.t -> string list
 val log_refusal : protocol:string -> path:string -> status:int -> unit
 
 (** Write a {!Login_routes.answer} directly onto [reqd]. An answer with a
-    [refusal] leaves a line ({!log_refusal}). *)
+    [refusal] leaves a line ({!log_refusal}). A 401 goes out with
+    [www-authenticate: Bearer], whatever its body is: a browser shows the page
+    and starts no password prompt for that scheme. *)
 val respond : Http_reqd.t -> Login_routes.answer -> unit
 
 (** Build a [no-store] JSON refusal response. *)

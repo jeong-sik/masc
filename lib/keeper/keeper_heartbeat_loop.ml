@@ -1647,35 +1647,10 @@ let run_keepalive_unified_turn
       let available_tools =
         Keeper_tool_policy.keeper_model_tool_names ()
       in
-      let tool_diversity_summary =
-        let stats = Keeper_tool_diversity.stats_of_registry_entries tool_usage_entries in
-        Keeper_tool_diversity.compute_diversity ~available_tools stats
-      in
       Keeper_tool_diversity.record_underused_tool_metrics
         ~keeper_name:meta_after_triage.name
-        tool_diversity_summary;
-      let audit_wall_clock = Time_compat.now () in
-      let tool_diversity_entropy =
-        if tool_usage_entries = []
-        then None
-        else Some tool_diversity_summary.normalized_entropy
-      in
-      Keeper_decision_audit.append
-        ~keeper_name:meta_after_triage.name
-        (Keeper_decision_audit.make
-           ~cycle_id:
-             (Printf.sprintf
-                "cycle-%s-%Ld"
-                meta_after_triage.name
-                (Int64.of_float (audit_wall_clock *. 1000.0)))
-           ~keeper_name:meta_after_triage.name
-           ~turn_verdict:turn_decision.verdict
-           ~wall_clock:audit_wall_clock
-           ?tool_diversity_entropy
-           ());
-      Keeper_decision_audit.flush_if_needed
-        ~base_path:ctx.config.base_path
-        ~keeper_name:meta_after_triage.name;
+        ~available_tools
+        (Keeper_tool_diversity.stats_of_registry_entries tool_usage_entries);
       let meta_after_cycle =
         if Atomic.get stop
         then meta_after_triage

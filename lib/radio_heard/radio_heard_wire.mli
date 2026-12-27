@@ -1,4 +1,5 @@
-(** The lines that [masc-radio-heard] reads and writes: one JSON object each.
+(** The lines that [masc-addon-worker radio-heard] reads and writes: one JSON
+    object each.
 
     A question has an [id], a number that its answer repeats, and an [op].
     Answers come in the order in which they are ready.

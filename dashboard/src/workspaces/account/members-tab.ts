@@ -37,7 +37,18 @@ import {
 } from './account-keyboard'
 import { credentialsEndedBefore, endMemberCredentials } from './credentials-wire'
 import { MemberAccessPanel } from './member-access'
-import { CAUSE_WORDS, ROLE_WORDS, THIS_BROWSER_ENDS_WORDS, endedWords } from './words'
+import { MemberLeavingLists } from './member-leaving'
+import {
+  CAUSE_WORDS,
+  HELD_WORDS,
+  LOCAL_OPERATOR_WORDS,
+  ROLE_WORDS,
+  THIS_BROWSER_ENDS_WORDS,
+  endedWords,
+  formatUtcTime,
+  letInByLabel,
+  memberLastUseWords,
+} from './words'
 import {
   REVOKE_ADMIN_CAUSES,
   attachMemberPermissionSet,
@@ -52,6 +63,7 @@ import {
   revokeAdminMember,
   type MemberRecord,
   type MemberStatus,
+  type MembersList,
   type PermissionSetRecord,
   type RevokeAdminCause,
 } from './wire'
@@ -64,7 +76,7 @@ const STATUS_WORDS: Readonly<Record<MemberStatus, string>> = Object.freeze({
 
 // The row actions that wait for a second click. One confirmation is open at a
 // time, so opening one closes whichever was open.
-type ConfirmAction = 'disable' | 'end-credentials' | 'grant-admin' | 'revoke-admin' | 'delete'
+type ConfirmAction = 'disable' | 'end-credentials' | 'grant-admin' | 'revoke-admin' | 'detach-permission-set' | 'delete'
 
 interface Confirming {
   readonly action: ConfirmAction
@@ -73,6 +85,17 @@ interface Confirming {
 
 /** What a person who stops being an Admin takes along: the server ends the invitations they issued. */
 const INVITES_END_WORDS = '이 관리자가 낸, 아직 쓰지 않은 초대도 끝납니다.'
+
+/** What becomes of a person without their set. An Admin only keeps one for the time after. The block of an attachment that
+ *  did not reach the record stays: only another attachment ends it. */
+function detachWords(role: MemberRecord['role'], attachPending: boolean): string {
+  if (role === 'admin') return '관리자인 동안에는 달라지는 것이 없고, 관리자에서 내리면 구성원 권한을 모두 갖습니다.'
+  return attachPending
+    ? '권한 묶음 붙이기가 보류 중이라, 떼어도 이 구성원은 계속 아무 작업도 할 수 없습니다. 먼저 묶음을 다시 붙여 보류를 푸세요.'
+    : '이 구성원은 구성원 권한을 모두 다시 갖습니다. 계속 제한하려면 떼지 말고 다른 묶음으로 바꾸세요.'
+}
+
+const NO_MEMBERS: MembersList = Object.freeze({ recordedSinceMs: null, members: [] })
 
 function endCredentialsFailedWords(error: ApiError): string {
   const ended = credentialsEndedBefore(error)
@@ -85,8 +108,10 @@ export function MembersTab(): ReactElement {
   const epoch = sessionEpoch.value
   const session = authSession.value
   const myUserId = session.kind === 'signed_in' ? session.accountId : null
-  const [members, setMembers] = useState<readonly MemberRecord[]>([])
-  const [permissionSets, setPermissionSets] = useState<readonly PermissionSetRecord[]>([])
+  const [{ recordedSinceMs, members }, setList] = useState<MembersList>(NO_MEMBERS)
+  // Null while the sets are not read, or could not be.
+  const [readSets, setReadSets] = useState<readonly PermissionSetRecord[] | null>(null)
+  const permissionSets = readSets ?? []
   const [selectedSetByUser, setSelectedSetByUser] = useState<Readonly<Record<string, string>>>({})
   const [accessRefreshSeq, setAccessRefreshSeq] = useState(0)
   const [loading, setLoading] = useState(true)
@@ -115,14 +140,14 @@ export function MembersTab(): ReactElement {
     ])
     if (!mountedRef.current || ctrl.signal.aborted || !isEpochCurrent(startEpoch)) return
     if (membersRes.ok) {
-      setMembers(membersRes.value)
+      setList(membersRes.value)
       setLoadedOnce(true)
     } else if (membersRes.error.kind !== 'epoch_stale' && membersRes.error.kind !== 'aborted') {
       setError(membersRes.error.message)
     }
     if (setsRes.ok) {
       const liveIds = new Set(setsRes.value.sets.map((ps) => ps.id))
-      setPermissionSets(setsRes.value.sets)
+      setReadSets(setsRes.value.sets)
       setSelectedSetByUser((prev) => {
         let changed = false
         const next: Record<string, string> = {}
@@ -137,7 +162,7 @@ export function MembersTab(): ReactElement {
       && setsRes.error.kind !== 'epoch_stale'
       && setsRes.error.kind !== 'aborted'
     ) {
-      setPermissionSets([])
+      setReadSets(null)
       setError(`권한 묶음 목록을 불러오지 못했습니다: ${setsRes.error.message}`)
     }
     setLoading(false)
@@ -145,8 +170,8 @@ export function MembersTab(): ReactElement {
 
   useEffect(() => {
     mountedRef.current = true
-    setMembers([])
-    setPermissionSets([])
+    setList(NO_MEMBERS)
+    setReadSets(null)
     setSelectedSetByUser({})
     setAccessRefreshSeq(0)
     setLoadedOnce(false)
@@ -250,7 +275,7 @@ export function MembersTab(): ReactElement {
       member.status,
       attachedSet?.name,
       attachedSet?.id,
-      ...member.held,
+      ...member.held.flatMap((change) => [change, HELD_WORDS[change]]),
     ])
   })
 
@@ -278,6 +303,7 @@ export function MembersTab(): ReactElement {
           <h2 className="ap-card-title">구성원 (${members.length})</h2>
           <p className="ap-card-sub">
             관리자 전용 화면입니다. 역할 변경·비활성화·삭제를 관리합니다. 마지막 관리자는 해제하거나 삭제할 수 없습니다.
+            마지막 사용은 열린 로그인과 모든 토큰에서 읽습니다. 끝난 로그인의 사용 기록은 남지 않습니다.
           </p>
         </div>
         <${RefreshButton} onRefresh=${reload} />
@@ -314,7 +340,16 @@ export function MembersTab(): ReactElement {
                   const rawSelected = selectedSetByUser[member.userId]
                   const chosenSetId = (rawSelected !== undefined && permissionSets.some((ps) => ps.id === rawSelected))
                     ? rawSelected
-                    : (permissionSets[0]?.id ?? '')
+                    : (attachedSet?.id ?? permissionSets[0]?.id ?? '')
+                  // The set they hold is written again only to close an attachment that did not reach the record.
+                  const attachPending = member.held.includes('policy_revoke')
+                  const holdsChosen = chosenSetId === attachedSet?.id
+                  const attachWord = attachedSet === undefined
+                    ? '묶음 붙이기'
+                    : holdsChosen && attachPending ? '묶음 다시 붙이기' : '묶음 바꾸기'
+                  // A log restored from before they became an Admin can hold a revocation of somebody who is none. Only
+                  // the same change ends that block.
+                  const revokePending = member.held.includes('revoke')
                   return html`
                     <li
                       key=${member.userId}
@@ -347,10 +382,21 @@ export function MembersTab(): ReactElement {
                               </span>
                             `}
                             ${member.held.map((h) => html`
-                              <span key=${h} className="ap-badge ap-badge--err" title="기록되지 않은 변경입니다. 같은 변경을 다시 실행하세요.">보류: ${h}</span>
+                              <span key=${h} className="ap-badge ap-badge--err" data-held=${h} title="기록되지 않은 변경입니다. 같은 변경을 다시 실행하세요.">보류: ${HELD_WORDS[h]}</span>
                             `)}
                           </div>
                           <div className="ap-muted mono">${formatIdentity(member.identity)}</div>
+                          <div className="ap-muted mono" data-testid="member-joined">
+                            가입 ${formatUtcTime(member.joinedAtMs)} · ${letInByLabel(member.joinedThrough)}: ${member.letInBy === null
+                              ? LOCAL_OPERATOR_WORDS
+                              : html`<${ShortId} value=${member.letInBy} what="구성원 ID" />`}
+                          </div>
+                          <div className="ap-muted mono" data-testid="member-last-use">
+                            ${memberLastUseWords(member.lastUsedAtMs, recordedSinceMs)}
+                          </div>
+                          ${attachPending && member.role === 'member' && readSets?.length === 0 && html`
+                            <div className="ap-muted">붙일 권한 묶음이 없습니다. 「권한 묶음」 화면에서 먼저 만드세요.</div>
+                          `}
                         </div>
 
                         <div className="ap-acct-actions">
@@ -368,15 +414,13 @@ export function MembersTab(): ReactElement {
                               type="button"
                               className="btn-ghost"
                               disabled=${busy}
-                              data-action="detach-permission-set"
-                              onClick=${() => {
-                                void runAction(member.userId, `권한 묶음 떼기 (${attachedSet.name})`, () => detachMemberPermissionSet(member.userId))
-                              }}
+                              data-action="open-detach-permission-set"
+                              onClick=${() => toggleConfirm('detach-permission-set', member.userId)}
                             >
                               묶음 떼기
                             </button>
                           `}
-                          ${!attachedSet && member.role === 'member' && permissionSets.length > 0 && html`
+                          ${member.role === 'member' && permissionSets.length > 0 && html`
                             <select
                               className="ap-input"
                               aria-label="붙일 권한 묶음"
@@ -395,15 +439,15 @@ export function MembersTab(): ReactElement {
                             <button
                               type="button"
                               className="btn-ghost"
-                              disabled=${busy || chosenSetId.length === 0}
+                              disabled=${busy || (holdsChosen && !attachPending)}
                               data-action="attach-permission-set"
                               onClick=${() => {
                                 const targetSet = permissionSets.find((ps) => ps.id === chosenSetId)
                                 const setName = targetSet ? targetSet.name : chosenSetId
-                                void runAction(member.userId, `권한 묶음 붙이기 (${setName})`, () => attachMemberPermissionSet(member.userId, chosenSetId))
+                                void runAction(member.userId, `권한 ${attachWord} (${setName})`, () => attachMemberPermissionSet(member.userId, chosenSetId))
                               }}
                             >
-                              묶음 붙이기
+                              ${attachWord}
                             </button>
                           `}
                           ${member.status === 'active'
@@ -453,7 +497,7 @@ export function MembersTab(): ReactElement {
                             </button>
                           `}
 
-                          ${member.role === 'admin' && html`
+                          ${(member.role === 'admin' || revokePending) && html`
                             <button
                               type="button"
                               className="btn-ghost"
@@ -479,13 +523,38 @@ export function MembersTab(): ReactElement {
 
                       ${accessOpenFor === member.userId && html`<${MemberAccessPanel} key=${`${member.userId}-${accessRefreshSeq}`} userId=${member.userId} />`}
 
+                      ${confirmingHere === 'detach-permission-set' && attachedSet && html`
+                        <div className="ap-inline-panel" data-testid="detach-permission-set-confirm">
+                          <span>
+                            <code className="mono">${member.userId}</code> 계정에서 묶음 <strong>${attachedSet.name}</strong> 항목을 뗍니다. ${detachWords(member.role, attachPending)}
+                          </span>
+                          <div className="ap-acct-actions">
+                            <button
+                              type="button"
+                              className="btn-primary"
+                              disabled=${busy}
+                              data-action="confirm-detach-permission-set"
+                              onClick=${() => {
+                                void runAction(member.userId, `권한 묶음 떼기 (${attachedSet.name})`, () => detachMemberPermissionSet(member.userId))
+                              }}
+                            >
+                              묶음 떼기 확인
+                            </button>
+                            <button type="button" className="btn-ghost" onClick=${() => setConfirming(null)}>
+                              취소
+                            </button>
+                          </div>
+                        </div>
+                      `}
+
                       ${confirmingHere === 'disable' && html`
-                        <div className="ap-inline-panel ap-inline-panel--err">
+                        <div className="ap-inline-panel ap-inline-panel--err ap-inline-panel--col">
                           <span>
                             <code className="mono">${member.userId}</code> 계정을 비활성화합니다. 로그인과 토큰이 모두 끝나고, 다시 켜도 돌아오지 않습니다. 다시 켤 때까지 로그인할 수 없습니다.
                             ${member.role === 'admin' && ` ${INVITES_END_WORDS}`}
                             ${member.userId === myUserId && ` ${THIS_BROWSER_ENDS_WORDS}`}
                           </span>
+                          <${MemberLeavingLists} userId=${member.userId} leaving="disable" />
                           <div className="ap-acct-actions">
                             <button
                               type="button"
@@ -573,7 +642,11 @@ export function MembersTab(): ReactElement {
                               `)}
                             </select>
                           </label>
-                          <span>${INVITES_END_WORDS}</span>
+                          <span>
+                            ${member.role === 'admin'
+                              ? INVITES_END_WORDS
+                              : '지금은 관리자가 아닙니다. 기록되지 않은 관리자 내리기를 다시 기록해서 보류를 풉니다.'}
+                          </span>
                           ${revokeCause === 'security_incident' && html`
                             <span data-testid="revoke-admin-ends-credentials">
                               이 구성원의 로그인과 토큰도 모두 끝나고 돌아오지 않습니다. 일반 구성원으로 다시 로그인할 수 있습니다.
@@ -596,17 +669,19 @@ export function MembersTab(): ReactElement {
                       `}
 
                       ${confirmingHere === 'delete' && html`
-                        <div className="ap-inline-panel ap-inline-panel--err" data-testid="delete-member-confirm">
+                        <div className="ap-inline-panel ap-inline-panel--err ap-inline-panel--col" data-testid="delete-member-confirm">
                           <span>
                             <code className="mono">${member.userId}</code> 계정을 삭제합니다. 로그인과 토큰도 모두 끝납니다. 되돌릴 수 없으며, 마지막 관리자는 삭제할 수 없습니다.
                             ${member.role === 'admin' && ` ${INVITES_END_WORDS}`}
                             ${member.userId === myUserId && ` ${THIS_BROWSER_ENDS_WORDS}`}
                           </span>
+                          <${MemberLeavingLists} userId=${member.userId} leaving="delete" />
                           <div className="ap-acct-actions">
                             <button
                               type="button"
                               className="btn-primary ap-danger-solid"
                               disabled=${busy}
+                              data-action="confirm-delete"
                               onClick=${() => { void runAction(member.userId, '삭제', () => deleteMember(member.userId)) }}
                             >
                               삭제 확인

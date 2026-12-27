@@ -11,6 +11,7 @@ import {
   type ChangeSubject,
   type ChangeThrough,
   type CredentialUse,
+  type HeldChange,
   type InviteStatus,
   type MemberRole,
   type PatStatus,
@@ -86,6 +87,15 @@ export const CAUSE_WORDS: Readonly<Record<RevokeAdminCause, string>> = Object.fr
 
 const UNKNOWN_CHANGE_WORDS = '알 수 없는 변경'
 
+/** A change that did not reach the record, in the words of the button that makes it again. */
+export const HELD_WORDS: Readonly<Record<HeldChange, string>> = Object.freeze({
+  revoke: '관리자 내리기',
+  disable: '비활성화',
+  delete: '삭제',
+  policy_revoke: '권한 묶음 붙이기',
+  unrecognised: UNKNOWN_CHANGE_WORDS,
+})
+
 const MODE_WORDS: Readonly<Record<ChangeMode, string>> = Object.freeze({
   fresh_bootstrap: '계정 기능을 처음 설정했습니다',
   off: '계정 기능을 껐습니다',
@@ -102,6 +112,15 @@ function joinedWords(through: ChangeThrough): string {
     case 'invite': return '초대로 가입했습니다'
     case 'registration': return '허용 목록으로 가입했습니다'
     case 'unrecognised': return '알 수 없는 경로로 가입했습니다'
+  }
+}
+
+/** Who let a person in, named by the way the person came. */
+export function letInByLabel(through: ChangeThrough): string {
+  switch (through.kind) {
+    case 'invite': return '초대한 사람'
+    case 'registration': return '허용 목록에 올린 사람'
+    case 'unrecognised': return '들여보낸 사람'
   }
 }
 
@@ -134,10 +153,20 @@ export function lastUseWords(lastUse: CredentialUse | null, recordedSinceMs: num
   return recordedSinceMs === null ? '마지막 사용 기록 없음' : `${formatUtcTime(recordedSinceMs)} 이후 쓴 적 없음`
 }
 
-/** What a list says of the end of one session or token. */
+/** When a person was last here. The server forgets the use of a session that ended, so one without a use reads as "no
+ *  record", never as "did nothing since". */
+export function memberLastUseWords(lastUsedAtMs: number | null, recordedSinceMs: number | null): string {
+  if (lastUsedAtMs !== null) return `마지막 사용 ${formatUtcTime(lastUsedAtMs)}`
+  return recordedSinceMs === null
+    ? '마지막 사용 기록 없음'
+    : `마지막 사용 기록 없음 (${formatUtcTime(recordedSinceMs)}부터 기록)`
+}
+
+/** What a list says of the end of one session or token, or of what lets one guest in. */
 export const END_WORDS = Object.freeze({
   session: { done: '로그인을 끝냈습니다.', already: '이미 끝난 로그인입니다.', failed: '로그인을 끝내지 못했습니다' },
   pat: { done: '토큰을 해지했습니다.', already: '이미 끝난 토큰입니다.', failed: '토큰을 해지하지 못했습니다' },
+  guest: { done: '손님 허락을 끝냈습니다.', already: '이미 끝난 손님 허락입니다.', failed: '손님 허락을 끝내지 못했습니다' },
 })
 
 /** What an Admin who ends their own sign-ins takes along. */
@@ -152,6 +181,11 @@ export function endSessionQuestion(who: string): string {
 export function endPatQuestion(who: string, name: string | null): string {
   const which = name === null ? '이름 없는 토큰' : `토큰 「${name}」`
   return `${who}의 ${which}입니다. 끝내면 이 토큰을 쓰는 프로그램이 바로 멈추고, 되살릴 수 없습니다.`
+}
+
+/** What an Admin is asked before a Slack guest of an Operator Keeper ends. The server gives no Slack name. */
+export function endGuestQuestion(keeper: string): string {
+  return `${keeper}의 Slack 손님입니다. 끝내면 이 손님은 ${keeper}에게 말을 걸 수 없고, 다시 하려면 새로 허락받아야 합니다.`
 }
 
 /** Why a list could not be read. `kept` is whether the one that was read before still shows. */
@@ -230,11 +264,16 @@ function subjectRefs(subject: ChangeSubject): readonly ChangeRef[] {
   }
 }
 
+/** The set that an invitation or an allowlist entry puts on the person it lets in, when it names one. */
+function entrySetRefs(permissionSetId: string | null): readonly ChangeRef[] {
+  return permissionSetId === null ? [] : [{ label: PERMISSION_SET_LABEL, id: permissionSetId }]
+}
+
 /** The IDs a change is about, in the order its sentence names them. */
 export function changeRefs(change: AccessChange): readonly ChangeRef[] {
   switch (change.kind) {
     case 'mode_changed': return []
-    case 'invite_issued': return [{ label: INVITE_LABEL, id: change.inviteId }]
+    case 'invite_issued': return [{ label: INVITE_LABEL, id: change.inviteId }, ...entrySetRefs(change.permissionSetId)]
     case 'invite_revoked': return [{ label: INVITE_LABEL, id: change.inviteId }]
     case 'person_joined': return [{ label: MEMBER_LABEL, id: change.userId }]
     case 'admin_granted': return [{ label: MEMBER_LABEL, id: change.userId }]
@@ -242,7 +281,8 @@ export function changeRefs(change: AccessChange): readonly ChangeRef[] {
     case 'person_disabled': return [{ label: MEMBER_LABEL, id: change.userId }]
     case 'person_enabled': return [{ label: MEMBER_LABEL, id: change.userId }]
     case 'person_deleted': return [{ label: MEMBER_LABEL, id: change.userId }]
-    case 'allowlist_registered': return [{ label: REGISTRATION_LABEL, id: change.registrationId }]
+    case 'allowlist_registered':
+      return [{ label: REGISTRATION_LABEL, id: change.registrationId }, ...entrySetRefs(change.permissionSetId)]
     case 'allowlist_removed': return [{ label: REGISTRATION_LABEL, id: change.registrationId }]
     case 'permission_set_created': return [{ label: PERMISSION_SET_LABEL, id: change.permissionSetId }]
     case 'permission_set_revised': return [{ label: PERMISSION_SET_LABEL, id: change.permissionSetId }]
@@ -261,6 +301,8 @@ export function changeRefs(change: AccessChange): readonly ChangeRef[] {
   }
 }
 
+export const LOCAL_OPERATOR_WORDS = '로컬 운영자'
+
 /** Who made a change: the words and, for a person or a service, the ID the row draws as a ShortId after them. */
 export interface AuthorWords {
   readonly label: string
@@ -271,7 +313,7 @@ export function authorWords(author: ChangeAuthor): AuthorWords {
   switch (author.kind) {
     case 'human': return { label: '사용자', id: author.userId }
     case 'service': return { label: '서비스', id: author.serviceId }
-    case 'local_operator': return { label: '운영자(로컬)', id: null }
+    case 'local_operator': return { label: LOCAL_OPERATOR_WORDS, id: null }
     case 'system_cron': return { label: '시스템(주기 작업)', id: null }
     case 'system_maintenance': return { label: '시스템(정리)', id: null }
     case 'unrecognised': return { label: '알 수 없는 작성자', id: null }

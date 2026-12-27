@@ -38,7 +38,7 @@ to 128 characters of `A-Za-z0-9._:-` is a 400, `Invalid MCP session ID`.
 
 | Tool | What it does | Effect the PAT needs |
 | --- | --- | --- |
-| `masc_whoami` | Who the server takes the credential for, which provider a person signs in with, and the role. | `read_state` |
+| `masc_whoami` | Who the server takes the credential for, which provider a person signs in with, the role, and the permission set that narrows it. | `read_state` |
 | `masc_my_runtimes` | Your subscriptions and the Runtimes on them. | `manage_own_provider` |
 | `masc_my_keepers` | Your Keepers, each with its Runtime and who reads it. | `manage_own_keeper` |
 | `masc_my_keeper_create` | Makes a Keeper you own, with your instructions and its mode when you give them. | `manage_own_keeper` |
@@ -111,7 +111,10 @@ credential on its own. A read-only PAT lists the `masc_my_*` tools and is
 refused at the call, for example `masc_my_keepers` with `the scope of the PAT
 does not allow manage_own_keeper`. The server's own tools are on the list too.
 A token with `read_state` calls the tools that need only `read_state`, such as
-`masc_board_list`, `masc_wiki_read` and `masc_status`.
+`masc_board_list`, `masc_wiki_read` and `masc_status`. No token calls a tool
+that needs the Admin's permission, such as `masc_keeper_up`, whatever its scope
+and whoever made it: the refusal says that a PAT does not get `CanAdmin`. An
+Admin does that work in the dashboard.
 
 ## Connect a client
 
@@ -189,7 +192,8 @@ line. The second answer is a
 `text/event-stream` with one event. Its `data:` line is a JSON-RPC result
 whose text holds your principal, `"identity_provider"` (`google`, `github` or
 `local_operator`; a service credential, whose `principal.kind` is `service`,
-has none), your role and `"binding":{"kind":"pat",...}`.
+has none), your role, `"permission_set"` (the permission set that narrows
+your role, or `null`) and `"binding":{"kind":"pat",...}`.
 
 | Status | Meaning |
 | --- | --- |
@@ -453,7 +457,7 @@ Keeper effect, has no `code`.
   subscription while one runs is refused, and so are a new conversation of
   a Keeper whose current conversation is on that subscription and the
   deletion of a conversation that began on it.
-- **No OAuth.** A 401 carries no `WWW-Authenticate` challenge and the
-  server publishes no protected resource metadata, so a client that
-  connects only through MCP OAuth cannot connect. Use a client that sends a
-  bearer header.
+- **No OAuth.** A 401 carries `WWW-Authenticate: Bearer`, which names no
+  authorization server, and the server publishes no protected resource
+  metadata, so a client that connects only through MCP OAuth cannot connect.
+  Use a client that sends a bearer header.

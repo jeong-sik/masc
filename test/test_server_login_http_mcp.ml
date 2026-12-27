@@ -233,10 +233,12 @@ let a_person_calls_mcp () =
       send admin router ~meth:"DELETE" ~path:("/api/v1/auth/pats/" ^ pat_id) ~headers:(changing ~csrf ())
     in
     Alcotest.(check int) ("revoked: " ^ revoked.body) 204 revoked.status;
+    let ended = as_pat (rpc ~id:13 "tools/list") in
     Alcotest.(check string)
       "the revoked PAT sends no message"
       ("401 " ^ Masc.Auth_gate.reason_to_string (Masc.Auth_gate.Pat_refused Authz_pat.Ended))
-      (whoami_line (as_pat (rpc ~id:13 "tools/list"))))
+      (whoami_line ended);
+    Alcotest.(check (list string)) "its client reads what the server takes" [ "Bearer" ] (all "www-authenticate" ended))
 ;;
 
 (* The Runtime and Keeper tools of the MCP endpoint (plan S1b-1b, S1b-1c). Each tool

@@ -984,6 +984,44 @@ let test_short_account_overlay_draws_the_selected_account () =
   let last = press (Keymap.Input.Char "G") next in
   check_visible ~label:"G selects the last account" ~expected:"own-23" last
 
+let test_short_account_overlay_keeps_a_login_in_view () =
+  (* The providers a person can connect used to be drawn before the login and
+     the accounts, so on a short terminal they left no row for the code that
+     the person has to type. *)
+  let cols, rows = 100, 16 in
+  let offered index : Wire_account.person_integration =
+    { integration_id = Printf.sprintf "service-%02d" index; display_name = "Service";
+      connect = [ Connect_login ]; models = []; calls = Calls_allowed }
+  in
+  let own : Wire_account.provider_account =
+    { provider_account_id = "own-login"; integration_id = "service-00";
+      kind = Provider_login; blocked = None }
+  in
+  let waiting : Wire_setup_login.setup_login_receipt =
+    { login_id = "login-1"; integration_id = "service-00"; status = "waiting";
+      account = None; account_ref = None; authentication = None }
+  in
+  let initial = Model.initial ~auth_session:Rbac.admin_session ~cols ~rows ~lang:Say.Lang_en () in
+  let account =
+    initial.account
+    |> Account_store.apply_integrations ~observed_at:Clock.Mono.zero
+         { integrations = List.init 20 offered }
+    |> Account_store.apply_provider_accounts ~observed_at:Clock.Mono.zero
+         { provider_accounts = [ own ]; runtimes = [] }
+  in
+  let runtime =
+    { initial.runtime with setup_login = Some waiting; setup_login_device_code = Some "WXYZ-2468" }
+  in
+  let text =
+    render_full ~cols ~rows
+      ~model:
+        { initial with nav = { initial.nav with overlay = Some Nav.Account }; account; runtime }
+    |> fst |> grid_all_text
+  in
+  assert_contains ~label:"the code of the login" ~needle:"WXYZ-2468" text;
+  assert_contains ~label:"the person's account" ~needle:"own-login" text;
+  assert_contains ~label:"the first provider" ~needle:"service-00 (Service)" text
+
 (* The line about a checkpoint used to be drawn but not counted, so End stopped
    one row above the last one. *)
 let test_queue_drawer_scrolls_to_its_last_row () =
@@ -2792,6 +2830,8 @@ let () =
             Test_footer_controls.test_notice_fits;
           Alcotest.test_case "short account overlay draws the selected account" `Quick
             test_short_account_overlay_draws_the_selected_account;
+          Alcotest.test_case "short account overlay keeps a login in view" `Quick
+            test_short_account_overlay_keeps_a_login_in_view;
           Alcotest.test_case "the Keeper drawer scrolls to its last row" `Quick
             test_queue_drawer_scrolls_to_its_last_row;
           Alcotest.test_case "micro 60x18 cockpit guard and <40x12 blocker" `Quick

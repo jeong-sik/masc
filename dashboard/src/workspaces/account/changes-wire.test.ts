@@ -26,7 +26,13 @@ function jsonResp(body: unknown, status = 200): Response {
 /** The changes of `allKindsPage`, as the decoder is to read them. */
 const EXPECTED_CHANGES: readonly AccessChange[] = [
   { kind: 'mode_changed', mode: 'fresh_bootstrap' },
-  { kind: 'invite_issued', inviteId: 'inv-0001', role: 'member', expiresAtMs: BASE_AT_MS + WEEK_MS },
+  {
+    kind: 'invite_issued',
+    inviteId: 'inv-0001',
+    role: 'member',
+    expiresAtMs: BASE_AT_MS + WEEK_MS,
+    permissionSetId: 'ps-0001',
+  },
   { kind: 'invite_revoked', inviteId: 'inv-0001' },
   {
     kind: 'person_joined',
@@ -39,7 +45,12 @@ const EXPECTED_CHANGES: readonly AccessChange[] = [
   { kind: 'person_disabled', userId: 'u-member-0001' },
   { kind: 'person_enabled', userId: 'u-member-0001' },
   { kind: 'person_deleted', userId: 'u-member-0001', identity: { provider: 'google', sub: 'sub-0001' } },
-  { kind: 'allowlist_registered', registrationId: 'reg-0001', identity: { provider: 'github', userId: 7 } },
+  {
+    kind: 'allowlist_registered',
+    registrationId: 'reg-0001',
+    identity: { provider: 'github', userId: 7 },
+    permissionSetId: null,
+  },
   { kind: 'allowlist_removed', registrationId: 'reg-0001' },
   { kind: 'permission_set_created', permissionSetId: 'ps-0001' },
   { kind: 'permission_set_revised', permissionSetId: 'ps-0001' },

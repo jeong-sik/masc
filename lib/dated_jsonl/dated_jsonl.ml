@@ -2424,7 +2424,7 @@ let prune_listed_stores_bound root held ~operator_window_days ~on_pruned =
          | Some days when days <= 0 -> non_keeper, keepers, reaction
          | Some days ->
            (match store with
-            | Store.Root _ | Store.Decision_audit ->
+            | Store.Root _ ->
               (store, days) :: non_keeper, keepers, reaction
             | Store.Keeper k ->
               non_keeper, (k, days) :: keepers, reaction

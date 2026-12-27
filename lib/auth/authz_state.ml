@@ -155,6 +155,20 @@ let key_replacement_given_up state provider_account_id =
   is_change_held state C.Credential_replace (Authz_records.Subject.Credential provider_account_id)
 ;;
 
+let attachment_given_up state user_id =
+  is_change_held
+    state
+    C.Policy_revoke
+    (Authz_records.Subject.Principal (Authz_types.Principal.Human user_id))
+;;
+
+let ways_in state ~at_ms permission_set_id =
+  { Authz_permission_set_state.invitations =
+      Authz_invite_state.open_under state.invites permission_set_id ~at_ms
+  ; registrations = Authz_registration_state.open_under state.registrations permission_set_id
+  }
+;;
+
 let provider_account_removal state ~owner provider_account_id =
   match account_removal state ~owner provider_account_id with
   | Removal_not_begun -> Authz_provider_account_state.Not_begun
@@ -515,6 +529,17 @@ let mode_event state (record : R.t) =
      | Error refusal -> Error (Mode refusal))
 ;;
 
+(* A way in names only a permission set that exists: an admission through any
+   other is refused, so nobody could join. It is asked once the layer of the
+   record took it, so an author who may not write the record learns nothing of
+   the sets. *)
+let check_named_set state permission_set_id =
+  match Authz_permission_set_state.find state.permission_sets permission_set_id with
+  | Some (_ : Authz_permission_set_state.permission_set) -> Ok ()
+  | None ->
+    Error (Permission_set (Authz_permission_set_state.Unknown_permission_set permission_set_id))
+;;
+
 (* An invitation raises no scoped epoch (design 8.1), so the external store
    takes no intent for its issue. Its revocation closes what the token opens
    (design 5.1-4), so it is a [Revoke] intent: a log restored from before it
@@ -531,17 +556,23 @@ let invite state (record : R.t) =
          event
      with
      | Ok invites ->
-       let high_water =
-         match event with
-         | Authz_invite_event.Issued _ -> None
-         | Authz_invite_event.Revoked { invite_id } ->
-           Some
-             (Authz_external_store.Change.Authz
-                { event = Authz_external_store.Change.Revoke
-                ; subject = Authz_records.Subject.Invite invite_id
-                })
-       in
-       Ok { state = { state with invites }; high_water }
+       let state = { state with invites } in
+       (match event with
+        | Authz_invite_event.Issued _ -> Ok { state; high_water = None }
+        | Authz_invite_event.Issued_narrowed { permission_set_id; _ } ->
+          Result.map
+            (fun () -> { state; high_water = None })
+            (check_named_set state permission_set_id)
+        | Authz_invite_event.Revoked { invite_id } ->
+          Ok
+            { state
+            ; high_water =
+                Some
+                  (Authz_external_store.Change.Authz
+                     { event = Authz_external_store.Change.Revoke
+                     ; subject = Authz_records.Subject.Invite invite_id
+                     })
+            })
      | Error refusal -> Error (Invite refusal))
 ;;
 
@@ -565,17 +596,23 @@ let registration state (record : R.t) =
          event
      with
      | Ok registrations ->
-       let high_water =
-         match event with
-         | Authz_registration_event.Registered _ -> None
-         | Authz_registration_event.Removed { registration_id } ->
-           Some
-             (Authz_external_store.Change.Authz
-                { event = Authz_external_store.Change.Revoke
-                ; subject = Authz_records.Subject.Registration registration_id
-                })
-       in
-       Ok { state = { state with registrations }; high_water }
+       let state = { state with registrations } in
+       (match event with
+        | Authz_registration_event.Registered _ -> Ok { state; high_water = None }
+        | Authz_registration_event.Registered_narrowed { permission_set_id; _ } ->
+          Result.map
+            (fun () -> { state; high_water = None })
+            (check_named_set state permission_set_id)
+        | Authz_registration_event.Removed { registration_id } ->
+          Ok
+            { state
+            ; high_water =
+                Some
+                  (Authz_external_store.Change.Authz
+                     { event = Authz_external_store.Change.Revoke
+                     ; subject = Authz_records.Subject.Registration registration_id
+                     })
+            })
      | Error refusal -> Error (Registration refusal))
 ;;
 
@@ -602,7 +639,8 @@ let subject_of_through = function
    assignment, which raises the role epoch of that principal (design 8.1). A log
    restored from before the admission would open what it spent again, so every
    admission is a [Grant] on the principal it makes, and the restored log
-   disagrees with the store. *)
+   disagrees with the store. The permission set that the way in names is put on
+   the person in the same step, so no state has the person without it. *)
 let admission state ~workspace_id (record : R.t) =
   match Authz_admission_event.of_body record.R.body, latest_after state record with
   | Error error, (_ : int option) -> Error (Admission_unreadable error)
@@ -623,18 +661,27 @@ let admission state ~workspace_id (record : R.t) =
          event
      with
      | Error refusal -> Error (Admission refusal)
-     | Ok { Authz_principal_state.principals; invites; registrations; role = _ } ->
-       Ok
-         { state = { state with principals; invites; registrations }
-         ; high_water =
-             Some
-               (Authz_external_store.Change.Authz
-                  { event = Authz_external_store.Change.Grant
-                  ; subject =
-                      Authz_records.Subject.Principal
-                        (Authz_types.Principal.Human event.Authz_admission_event.user_id)
-                  })
-         })
+     | Ok { Authz_principal_state.principals; invites; registrations; role = _; narrowed_to } ->
+       let user_id = event.Authz_admission_event.user_id in
+       let permission_sets =
+         match narrowed_to with
+         | None -> Ok state.permission_sets
+         | Some permission_set_id ->
+           Authz_permission_set_state.add_holder state.permission_sets user_id permission_set_id
+       in
+       (match permission_sets with
+        | Error refusal -> Error (Permission_set refusal)
+        | Ok permission_sets ->
+          Ok
+            { state = { state with principals; invites; registrations; permission_sets }
+            ; high_water =
+                Some
+                  (Authz_external_store.Change.Authz
+                     { event = Authz_external_store.Change.Grant
+                     ; subject =
+                         Authz_records.Subject.Principal (Authz_types.Principal.Human user_id)
+                     })
+            }))
 ;;
 
 (* A person who is stopped comes back as themselves, and not with the cookies and
@@ -1027,7 +1074,14 @@ let slack_guest state (record : R.t) =
         by_owner engine_name (Some owner_link)
       | Revoked { grant_id } ->
         (match Authz_slack_guest_state.find state.slack_guests grant_id with
-         | Some { engine_name; subject = By_code _ } -> by_owner engine_name None
+         | Some { engine_name; subject = By_code _ } ->
+           (match guest_keeper state engine_name with
+            (* The registered owner may be away, so every active Admin ends a
+               guest of an Operator Keeper. [Authz_slack_guest_state.apply]
+               asks for the role. *)
+            | Some Authz_slack_guest_state.Operator_keeper -> Ok ()
+            | Some (Authz_slack_guest_state.Person_keeper (_ : Authz_types.User_id.t)) | None ->
+              by_owner engine_name None)
          | Some { subject = Person _ | Channel _; _ } | None -> Ok ())
       | Granted { subject = Person _ | Channel _; _ } -> Ok ()
     in
@@ -1038,6 +1092,7 @@ let slack_guest state (record : R.t) =
        Authz_slack_guest_state.apply
          state.slack_guests
          ~author:record.R.author
+         ~at_ms:record.R.at_ms
          ~is_active:(Authz_principal_state.is_active state.principals)
          ~is_admin:(Authz_principal_state.is_admin state.principals)
          ~keeper_of:(guest_keeper state)
@@ -1433,7 +1488,9 @@ let candidate state user_id : Authz_permission_set_state.candidate =
    [Policy_revoke] intent: an attachment on the person it narrows, a revision on
    the set. A revision has one whatever it allows, because an Admin who goes on
    with the set as it was closes the block of a given-up revision with one more
-   revision. A set that is made, deleted or detached has none: cut back to
+   revision. An attachment has one whatever the person held before it: another
+   set, which it replaces, or this one, when it closes the block of a given-up
+   attachment. A set that is made, deleted or detached has none: cut back to
    before it, nobody may do more. *)
 let policy_revoked subject = Some (C.Authz { event = C.Policy_revoke; subject })
 
@@ -1458,6 +1515,7 @@ let permission_set state (record : R.t) =
          ~author:record.R.author
          ~at_ms:record.R.at_ms
          ~is_admin:(Authz_principal_state.is_admin state.principals)
+         ~ways_in:(ways_in state ~at_ms:record.R.at_ms)
          event
      with
      | Error refusal -> Error (Permission_set refusal)

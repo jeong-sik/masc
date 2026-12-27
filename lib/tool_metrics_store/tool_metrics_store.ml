@@ -155,101 +155,6 @@ let in_transaction db ~operation f =
     rollback ();
     raise exn
 
-let callers_table_has_ts db =
-  let has_ts = ref false in
-  let* _ =
-    with_statement
-      db
-      ~operation:"inspect tool_metric_callers columns"
-      "PRAGMA table_info(tool_metric_callers)"
-      (fun statement ->
-        fold_statement
-          db
-          statement
-          ~operation:"inspect tool_metric_callers columns"
-          ~f:(fun row ->
-            (match Sqlite3.column row 1 with
-             | Sqlite3.Data.TEXT "ts" -> has_ts := true
-             | Sqlite3.Data.TEXT _
-             | Sqlite3.Data.NONE
-             | Sqlite3.Data.NULL
-             | Sqlite3.Data.INT _
-             | Sqlite3.Data.FLOAT _
-             | Sqlite3.Data.BLOB _ -> ());
-            Ok ()))
-  in
-  Ok !has_ts
-
-let ensure_callers_caller_ts_index db =
-  exec
-    db
-    ~operation:"create tool metric caller-timestamp index"
-    "CREATE INDEX IF NOT EXISTS tool_metric_callers_caller_ts \
-     ON tool_metric_callers(caller, ts DESC, record_id DESC)"
-
-let migrate_callers_to_v1 db =
-  let* has_ts = callers_table_has_ts db in
-  let* user_version =
-    single_int db ~operation:"read schema version" "PRAGMA user_version"
-  in
-  let* () =
-    if not has_ts || user_version < 1
-    then
-      in_transaction
-        db
-        ~operation:"migrate tool_metric_callers to v1"
-        (fun () ->
-          let* () =
-            exec
-              db
-              ~operation:"drop legacy tool metric caller index"
-              "DROP INDEX IF EXISTS tool_metric_callers_caller"
-          in
-          let* () =
-            if not has_ts
-            then
-              let* () =
-                exec
-                  db
-                  ~operation:"create tool_metric_callers_v1 table"
-                  {|
-CREATE TABLE tool_metric_callers_v1 (
-  record_id TEXT PRIMARY KEY NOT NULL,
-  caller TEXT NOT NULL,
-  ts REAL
-) WITHOUT ROWID
-|}
-              in
-              let* () =
-                exec
-                  db
-                  ~operation:"backfill tool_metric_callers_v1"
-                  "INSERT INTO tool_metric_callers_v1 (record_id, caller, ts) \
-                   SELECT c.record_id, c.caller, e.ts \
-                   FROM tool_metric_callers c \
-                   LEFT JOIN tool_metric_events e ON e.record_id = c.record_id"
-              in
-              let* () =
-                exec
-                  db
-                  ~operation:"drop v0 tool_metric_callers table"
-                  "DROP TABLE tool_metric_callers"
-              in
-              exec
-                db
-                ~operation:"rename tool_metric_callers_v1"
-                "ALTER TABLE tool_metric_callers_v1 RENAME TO tool_metric_callers"
-            else Ok ()
-          in
-          let* () = ensure_callers_caller_ts_index db in
-          exec
-            db
-            ~operation:"set schema version to 1"
-            "PRAGMA user_version = 1")
-    else Ok ()
-  in
-  ensure_callers_caller_ts_index db
-
 (* The journal mode decides how the series readers open
    this file (#36195). *)
 let configure db =
@@ -295,7 +200,13 @@ let configure db =
           ~operation:"create tool metric caller table"
           callers_schema_sql
       in
-      let* () = migrate_callers_to_v1 db in
+      let* () =
+        exec
+          db
+          ~operation:"create tool metric caller-timestamp index"
+          "CREATE INDEX IF NOT EXISTS tool_metric_callers_caller_ts \
+           ON tool_metric_callers(caller, ts DESC, record_id DESC)"
+      in
       let* () =
         exec
           db

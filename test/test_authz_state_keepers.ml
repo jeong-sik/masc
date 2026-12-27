@@ -11,6 +11,10 @@ module I = Authz_invite_event
 
 module Pe = Authz_principal_event
 
+module Invites = Authz_invite_state
+module People = Authz_principal_state
+module Regs = Authz_registration_state
+
 (* ---- the log of a real bootstrap ---- *)
 
 let rec remove_tree path =
@@ -1047,14 +1051,14 @@ let read_only = id_of_string Authz_types.Permission_set_id.of_string "ps-1"
 
 let other_set = id_of_string Authz_types.Permission_set_id.of_string "ps-2"
 
-let read_only_definition =
+let definition_of name permissions =
   let name =
-    match Ps.Name.of_string "read only" with
+    match Ps.Name.of_string name with
     | Ok name -> name
     | Error _ -> Alcotest.fail "fixture name refused"
   in
   { Ps.name
-  ; permissions = Ps.Permissions.of_list [ Masc_domain.CanReadState ]
+  ; permissions = Ps.Permissions.of_list permissions
   ; scope =
       { Ps.runtimes = Authz_types.Runtime_scope.all
       ; allowed_effects = Authz_types.Effect_scope.all
@@ -1062,10 +1066,12 @@ let read_only_definition =
   }
 ;;
 
-let permission_set_record ~by event =
+let read_only_definition = definition_of "read only" [ Masc_domain.CanReadState ]
+
+let permission_set_record ?at_ms ~by event =
   match Ps.to_body event with
   | Error _ -> Alcotest.fail "fixture permission set refused"
-  | Ok body -> record_by ~author:(human by) K.Permission_set body
+  | Ok body -> record_by ?at_ms ~author:(human by) K.Permission_set body
 ;;
 
 let attachment_record ~by event =
@@ -1094,6 +1100,23 @@ let admins_and_a_member () =
   step_ok state (admission_record ~user_id:carol ~identity:(identity_of "333") ~invite:third_invite ())
 ;;
 
+(* What a request of a Member is judged with: the role and the set they hold in
+   [state]. *)
+let member_may state user_id permission =
+  match
+    Auth.check_permission
+      ~role:Masc_domain.Worker
+      ~narrowing:(Auth.narrowing_of_principal state (Authz_types.Principal.Human user_id))
+      ~permission
+  with
+  | Auth.Permission_allowed -> true
+  | Auth.Permission_outside_role | Auth.Permission_outside_set { name = (_ : string) } -> false
+;;
+
+let policy_revoke_of user_id =
+  Some ("policy_revoke of " ^ Authz_records.Subject.to_string (principal_subject user_id))
+;;
+
 (* RFC a-person-is-narrowed-inside-their-role 2.2 and 2.4: an Admin writes a
    set, a Member holds at most one, a disabled holder still holds it, and a
    deleted one holds nothing. An attachment narrows its person, so it takes an
@@ -1118,18 +1141,7 @@ let test_permission_sets () =
     attachment_record ~by:user (Psa.Attached { user_id; permission_set_id = read_only })
   in
   refused_as "an Admin holds no set" state (attach bob) (S.Permission_set (Pss.Holder_is_an_admin bob));
-  let state =
-    applied_change
-      "a Member holds it"
-      state
-      (attach carol)
-      (Some ("policy_revoke of " ^ Authz_records.Subject.to_string (principal_subject carol)))
-  in
-  refused_as
-    "a person holds one set"
-    state
-    (attach carol)
-    (S.Permission_set (Pss.Already_attached { user_id = carol; permission_set_id = read_only }));
+  let state = applied_change "a Member holds it" state (attach carol) (policy_revoke_of carol) in
   let state = step_ok state (principal_record ~by:user (Pe.Disabled { user_id = carol })) in
   let deleted_set = permission_set_record ~by:user (Ps.Deleted { permission_set_id = read_only }) in
   refused_as
@@ -1156,6 +1168,224 @@ let test_permission_sets () =
     (S.Permission_set (Pss.Already_created read_only))
 ;;
 
+(* Another set takes the place of the first in the one record, so there is no
+   state in which carol has the whole role again. The set she holds already is
+   taken too: a record of it is how an Admin closes the block of an attachment
+   that was given up (design 8.3). *)
+let test_an_attachment_replaces_the_set_of_the_person () =
+  let attach permission_set_id =
+    attachment_record ~by:user (Psa.Attached { user_id = carol; permission_set_id })
+  in
+  let state =
+    List.fold_left
+      step_ok
+      (admins_and_a_member ())
+      [ permission_set_record
+          ~by:user
+          (Ps.Created { permission_set_id = read_only; definition = read_only_definition })
+      ; permission_set_record
+          ~by:user
+          (Ps.Created
+             { permission_set_id = other_set; definition = definition_of "votes" [ Masc_domain.CanVote ] })
+      ; attach read_only
+      ]
+  in
+  let replaced =
+    applied_change "another set in the place of the first" state (attach other_set) (policy_revoke_of carol)
+  in
+  Alcotest.(check bool) "she votes" true (member_may replaced carol Masc_domain.CanVote);
+  Alcotest.(check bool) "she reads no more" false (member_may replaced carol Masc_domain.CanReadState);
+  Alcotest.(check bool)
+    "and has not the rest of her role"
+    false
+    (member_may replaced carol Masc_domain.CanAddTask);
+  let given_up =
+    held ~event:Authz_external_store.Change.Policy_revoke (principal_subject carol)
+  in
+  let blocked = S.hold_revocations replaced [ given_up ] in
+  Alcotest.(check bool) "given up" true (S.attachment_given_up blocked carol);
+  let closed =
+    applied_change
+      "the set she holds, once more"
+      blocked
+      (R.closing (attach other_set) ~closes:[ given_up.S.aborted ])
+      (policy_revoke_of carol)
+  in
+  Alcotest.(check bool) "closed" false (S.attachment_given_up closed carol);
+  Alcotest.(check bool) "she still votes" true (member_may closed carol Masc_domain.CanVote);
+  Alcotest.(check bool)
+    "and has not the rest of her role"
+    false
+    (member_may closed carol Masc_domain.CanAddTask)
+;;
+
+(* An invitation and an entry that give the set read_only. *)
+let narrowed_invite ~by id token =
+  match
+    I.to_body
+      (I.Issued_narrowed
+         { invite_id = id
+         ; token_digest = I.Token_digest.of_token token
+         ; expires_at_ms = at_ms + 1000
+         ; permission_set_id = read_only
+         })
+  with
+  | Error _ -> Alcotest.fail "fixture invite refused"
+  | Ok body -> record_by ~author:(human by) K.Invite body
+;;
+
+let narrowed_entry ~by identity =
+  registration_record
+    ~by
+    (Reg.Registered_narrowed
+       { registration_id = first_registration; identity; permission_set_id = read_only })
+;;
+
+let admins_and_a_set () =
+  step_ok
+    (admins_and_a_member ())
+    (permission_set_record
+       ~by:user
+       (Ps.Created { permission_set_id = read_only; definition = read_only_definition }))
+;;
+
+(* erin holds the set of her way in in the very state that has her, so no
+   request of hers is answered with the whole role. *)
+let test_a_person_joins_with_the_set_of_their_way_in () =
+  let joins label way_in admission =
+    let let_in = applied_change label (admins_and_a_set ()) way_in None in
+    let joined =
+      applied_change
+        (label ^ ", the admission")
+        let_in
+        admission
+        (Some ("grant of " ^ Authz_records.Subject.to_string (principal_subject erin)))
+    in
+    Alcotest.(check bool) (label ^ ", she reads") true (member_may joined erin Masc_domain.CanReadState);
+    Alcotest.(check bool)
+      (label ^ ", she adds no task")
+      false
+      (member_may joined erin Masc_domain.CanAddTask)
+  in
+  joins
+    "an invitation"
+    (narrowed_invite ~by:user fourth_invite "token-4")
+    (admission_record ~user_id:erin ~identity:dana_identity ~invite:fourth_invite ());
+  joins
+    "an entry of the allowlist"
+    (narrowed_entry ~by:user dana_identity)
+    (registration_admission ~user_id:erin dana_identity)
+;;
+
+(* A way in through a set that does not exist would let nobody in, so it is not
+   written. Who may not write one is told that, and nothing of the sets. *)
+let test_a_way_in_names_a_set_that_exists () =
+  let state = admins_and_a_member () in
+  let unknown = S.Permission_set (Pss.Unknown_permission_set read_only) in
+  refused_as "an invitation" state (narrowed_invite ~by:user fourth_invite "token-4") unknown;
+  refused_as "an entry" state (narrowed_entry ~by:user dana_identity) unknown;
+  refused_as
+    "an invitation by a Member"
+    state
+    (narrowed_invite ~by:carol fourth_invite "token-4")
+    (S.Invite (Invites.Author_is_not_an_admin (Authz_types.Principal.Human carol)));
+  refused_as
+    "an entry by a Member"
+    state
+    (narrowed_entry ~by:carol dana_identity)
+    (S.Registration (Regs.Author_is_not_an_admin (Authz_types.Principal.Human carol)))
+;;
+
+(* A set that somebody can still join with stays: they would join with the
+   whole role, or not at all. Once nobody can, it goes, and an admission that
+   names it makes nobody. *)
+let test_a_set_stays_while_somebody_can_join_with_it () =
+  let deleted ?at_ms () =
+    permission_set_record ?at_ms ~by:user (Ps.Deleted { permission_set_id = read_only })
+  in
+  let still_named invitations registrations =
+    S.Permission_set
+      (Pss.Still_named
+         { permission_set_id = read_only; ways_in = { Pss.invitations; registrations } })
+  in
+  let invited = step_ok (admins_and_a_set ()) (narrowed_invite ~by:bob fourth_invite "token-4") in
+  let both = step_ok invited (narrowed_entry ~by:user dana_identity) in
+  refused_as
+    "an open invitation and an open entry"
+    both
+    (deleted ())
+    (still_named [ fourth_invite ] [ first_registration ]);
+  let entry_only = step_ok both (revoke_record ~closes:[] fourth_invite) in
+  refused_as "the entry alone" entry_only (deleted ()) (still_named [] [ first_registration ]);
+  let (_ : S.t) =
+    applied_change "neither" (step_ok entry_only (removed_by ~by:user)) (deleted ()) None
+  in
+  let join ?at_ms () =
+    admission_record ?at_ms ~user_id:erin ~identity:dana_identity ~invite:fourth_invite ()
+  in
+  let expires_at_ms = at_ms + 1000 in
+  let expired = step_ok invited (deleted ~at_ms:expires_at_ms ()) in
+  refused_as
+    "the invitation expired, and lets nobody in"
+    expired
+    (join ~at_ms:expires_at_ms ())
+    (S.Admission
+       (People.Invitation
+          (Invites.Invitation_expired
+             { invite_id = fourth_invite; expires_at_ms; at_ms = expires_at_ms })));
+  let issuer_ended = step_ok invited (admin_record ~by:user ~user_id:bob) in
+  refused_as
+    "its issuer ended, and an admission without the set makes nobody"
+    (step_ok issuer_ended (deleted ()))
+    (join ())
+    (S.Permission_set (Pss.Unknown_permission_set read_only))
+;;
+
+(* The log of an installation from before a way in could name a set: its
+   invitations and entries say nothing of one, and an Admin gave a person
+   another set with a detachment and an attachment. It leads where it led. *)
+let test_a_log_from_before_the_narrowed_ways_in () =
+  let text value = `String value in
+  let by_user kind members = record_by ~author:(human user) kind (body_of_json (`Assoc members)) in
+  let attachment = attachment_record ~by:user in
+  let state =
+    List.fold_left
+      step_ok
+      (two_admins ())
+      [ permission_set_record
+          ~by:user
+          (Ps.Created { permission_set_id = read_only; definition = read_only_definition })
+      ; permission_set_record
+          ~by:user
+          (Ps.Created
+             { permission_set_id = other_set; definition = definition_of "votes" [ Masc_domain.CanVote ] })
+      ; by_user
+          K.Invite
+          [ "event", text "issued"
+          ; "invite_id", text "invite-3"
+          ; "token_digest", text (I.Token_digest.to_hex (I.Token_digest.of_token "token-3"))
+          ; "expires_at_ms", `Int (at_ms + 1000)
+          ; "role", text "member"
+          ]
+      ; admission_record ~user_id:carol ~identity:(identity_of "333") ~invite:third_invite ()
+      ; attachment (Psa.Attached { user_id = carol; permission_set_id = read_only })
+      ; attachment (Psa.Detached { user_id = carol })
+      ; attachment (Psa.Attached { user_id = carol; permission_set_id = other_set })
+      ; by_user
+          K.Registration
+          [ "event", text "registered"
+          ; "registration_id", text "registration-1"
+          ; "identity", `Assoc [ "provider", text "google"; "sub", text "444" ]
+          ]
+      ; permission_set_record ~by:user (Ps.Deleted { permission_set_id = read_only })
+      ; registration_admission ~user_id:erin dana_identity
+      ]
+  in
+  Alcotest.(check bool) "carol votes" true (member_may state carol Masc_domain.CanVote);
+  Alcotest.(check bool) "and does not read" false (member_may state carol Masc_domain.CanReadState);
+  Alcotest.(check bool) "erin has the whole role" true (member_may state erin Masc_domain.CanAddTask)
+;;
+
 (* A revision that never reached the log may have allowed less. So the set keeps
    no permission until an Admin revises it again, which also closes the block
    when the set stays as it was. The block goes with the set, as nobody could
@@ -1165,16 +1395,7 @@ let test_a_set_whose_revision_was_given_up () =
   let given_up = held ~event:Authz_external_store.Change.Policy_revoke set in
   let written = permission_set_record ~by:user in
   let attachment = attachment_record ~by:user in
-  let reads state =
-    match
-      Auth.check_permission
-        ~role:Masc_domain.Worker
-        ~narrowing:(Auth.narrowing_of_principal state (Authz_types.Principal.Human carol))
-        ~permission:Masc_domain.CanReadState
-    with
-    | Auth.Permission_allowed -> true
-    | Auth.Permission_outside_role | Auth.Permission_outside_set { name = (_ : string) } -> false
-  in
+  let reads state = member_may state carol Masc_domain.CanReadState in
   let state =
     List.fold_left
       step_ok
@@ -1220,6 +1441,16 @@ let suites =
       ] )
   ; ( "permission sets"
     , [ Alcotest.test_case "written by an Admin, held by a Member" `Quick test_permission_sets
+      ; Alcotest.test_case "another set in one record" `Quick
+          test_an_attachment_replaces_the_set_of_the_person
+      ; Alcotest.test_case "a person joins with one" `Quick
+          test_a_person_joins_with_the_set_of_their_way_in
+      ; Alcotest.test_case "a way in names one that exists" `Quick
+          test_a_way_in_names_a_set_that_exists
+      ; Alcotest.test_case "stays while somebody can join with it" `Quick
+          test_a_set_stays_while_somebody_can_join_with_it
+      ; Alcotest.test_case "a log from before the narrowed ways in" `Quick
+          test_a_log_from_before_the_narrowed_ways_in
       ; Alcotest.test_case "a revision that was given up" `Quick
             test_a_set_whose_revision_was_given_up
       ] )

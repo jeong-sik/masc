@@ -1,6 +1,6 @@
 (** Browser sessions with Keeper management rights can read their ownership
-    state. Only the active owner lists guests, issues and withdraws invitations and
-    revokes grants. The gateway accepts invitations exclusively in DMs. *)
+    state and revoke grants. Only the active owner lists guests, and issues and
+    withdraws invitations. The gateway accepts invitations exclusively in DMs. *)
 type path_refusal =
   | Not_the_granter  (** The person may not let guests in to the Keeper. *)
   | Patches_refused
@@ -89,7 +89,11 @@ val list
   -> Login_routes.answer
 
 (** Ends the grant and every other live grant of the same Slack account for
-    that Keeper, those of an earlier registration included.
+    that Keeper, those of an earlier registration included. Whoever may change
+    the Keeper may ask: any Admin for an Operator Keeper, whose registered owner
+    may be away, and only the owner for a Person Keeper. An Admin reads the
+    grant ids in {!Login_credential_routes.list}. Neither that list nor an
+    answer here holds a Slack ID.
 
     [grant_id] is the rest of the path after {!entry_prefix}, and [query]
     holds [keeper] once and nothing else; the body is not read. The answer is

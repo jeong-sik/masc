@@ -2027,6 +2027,12 @@ let ffmpeg_first_frame_argv ~input_demuxer ~in_file ~out_file ~max_px =
   @ [ "-f"; "image2"; "-vcodec"; "png"; out_file ]
 ;;
 
+(* Why there is no picture. [No_program]: none of the programs is installed on
+   this computer. [Not_made]: one of them is, and it did not make the picture. *)
+type transform_failure =
+  | No_program of string
+  | Not_made of string
+
 let run_transform_argv ~blocking ~in_file ~out_file ~max_px ~src_raster ~out_raster =
   let sips_argv =
     let fmt =
@@ -2069,8 +2075,10 @@ let run_transform_argv ~blocking ~in_file ~out_file ~max_px ~src_raster ~out_ras
   let plans =
     [ sips_argv; magick_plan "magick"; magick_plan "convert" ] @ ffmpeg_fallback
   in
-  let rec try_plans errors = function
-    | [] -> Error (String.concat "; " (List.rev errors))
+  let rec try_plans ~installed errors = function
+    | [] ->
+      let detail = String.concat "; " (List.rev errors) in
+      Error (if installed then Not_made detail else No_program detail)
     | argv :: rest ->
       blocking.run_blocking (fun () ->
         try remove_file_if_exists out_file with Unix.Unix_error _ -> ());
@@ -2089,8 +2097,18 @@ let run_transform_argv ~blocking ~in_file ~out_file ~max_px ~src_raster ~out_ras
              (List.hd argv)
              (Process_eio.spawn_refusal_to_string refusal)
          in
-         try_plans (msg :: errors) rest
+         let installed =
+           match refusal with
+           | Process_eio.Executable_not_found _ -> installed
+           | Process_eio.Empty_argv
+           | Process_eio.Spawn_failed _
+           | Process_eio.Child_setup_failed _
+           | Process_eio.Cwd_unavailable _
+           | Process_eio.Send_buffer_refused _ -> true
+         in
+         try_plans ~installed (msg :: errors) rest
        | Ok (status, _stdout, stderr) ->
+         let next msg = try_plans ~installed:true (msg :: errors) rest in
          (match Process_eio.exit_reason_of_status status with
           | Process_eio.Completed 0 ->
             let read_and_validate =
@@ -2133,25 +2151,17 @@ let run_transform_argv ~blocking ~in_file ~out_file ~max_px ~src_raster ~out_ras
                        (List.hd argv) (String.trim stderr)))
             in
             (match read_and_validate with
-             | Ok _ as ok -> ok
-             | Error msg -> try_plans (msg :: errors) rest)
+             | Ok made -> Ok made
+             | Error msg -> next msg)
           | Process_eio.Completed code ->
-            let msg =
-              Printf.sprintf "%s exited %d (%s)" (List.hd argv) code (String.trim stderr)
-            in
-            try_plans (msg :: errors) rest
-          | Process_eio.Timed_out ->
-            try_plans (Printf.sprintf "%s timed out" (List.hd argv) :: errors) rest
+            next (Printf.sprintf "%s exited %d (%s)" (List.hd argv) code (String.trim stderr))
+          | Process_eio.Timed_out -> next (Printf.sprintf "%s timed out" (List.hd argv))
           | Process_eio.Signaled sig_n ->
-            try_plans
-              (Printf.sprintf "%s signaled %d" (List.hd argv) sig_n :: errors)
-              rest
+            next (Printf.sprintf "%s signaled %d" (List.hd argv) sig_n)
           | Process_eio.Stopped sig_n ->
-            try_plans
-              (Printf.sprintf "%s stopped %d" (List.hd argv) sig_n :: errors)
-              rest))
+            next (Printf.sprintf "%s stopped %d" (List.hd argv) sig_n)))
   in
-  try_plans [] plans
+  try_plans ~installed:false [] plans
 ;;
 
 let remove_temp_quietly path =
@@ -2177,8 +2187,8 @@ let transform_raster_bytes ~blocking ~raw_bytes ~max_px ~src_raster ~out_raster 
           output_string oc raw_bytes));
         run_transform_argv ~blocking ~in_file ~out_file ~max_px ~src_raster ~out_raster)
   with
-  | Sys_error detail -> Error detail
-  | Unix.Unix_error (code, fn, _) -> Error (fn ^ ": " ^ Unix.error_message code)
+  | Sys_error detail -> Error (Not_made detail)
+  | Unix.Unix_error (code, fn, _) -> Error (Not_made (fn ^ ": " ^ Unix.error_message code))
 ;;
 
 let private_png_thumbnail ?(blocking = inline_blocking) ~max_px ~bytes () =
@@ -2198,7 +2208,8 @@ let private_png_thumbnail ?(blocking = inline_blocking) ~max_px ~bytes () =
       | (R_png | R_jpeg | R_webp | R_gif), _ ->
         transform_raster_bytes ~blocking ~raw_bytes:bytes ~max_px:(Some px)
           ~src_raster ~out_raster:R_png
-        |> Result.map snd |> Result.map_error (fun detail -> Transform_failed detail)
+        |> Result.map snd
+        |> Result.map_error (fun (No_program detail | Not_made detail) -> Transform_failed detail)
 ;;
 
 let run_ffmpeg_poster_argv ~blocking ~input_demuxer ~in_file ~out_file ~max_px =
@@ -2380,11 +2391,20 @@ let get_image_derivative
            else size_key
          in
          let cache_path = thumb_path t ~sha256:meta.sha256 ~variant_key ~ext:out_ext in
+         (* [Native_format] names no format. A WebP becomes a PNG there only
+            because sips writes no WebP. *)
+         let already_in_asked_format =
+           match target_format with
+           | Native_format -> true
+           | Force_png -> src_raster = R_png
+         in
          let generate () =
            let res = transform_raster_bytes ~blocking ~raw_bytes ~max_px:quantized_px
                ~src_raster ~out_raster in
            match res with
-           | Error detail -> Error (Transform_failed detail)
+           | Error (No_program _) when already_in_asked_format ->
+             Ok (mime_type_of_content meta.content, raw_bytes)
+           | Error (No_program detail | Not_made detail) -> Error (Transform_failed detail)
            | Ok (actual_mime, out_bytes) ->
              blocking.run_blocking (fun () ->
                match ensure_owned_dir t (Filename.dirname cache_path) with
@@ -2503,7 +2523,8 @@ let resize_png_to_cache_path
                   ~out_raster:R_png)
           in
           (match res with
-           | Error detail -> Error (Transform_failed detail)
+           | Error (No_program _) -> Ok png_bytes
+           | Error (Not_made detail) -> Error (Transform_failed detail)
            | Ok (_actual_mime, out_bytes) ->
              blocking.run_blocking (fun () ->
                match ensure_owned_dir t (Filename.dirname cache_path) with

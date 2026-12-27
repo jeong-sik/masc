@@ -1647,6 +1647,11 @@ export function AddonsTab(props: WorkspaceViewProps) {
           ${samePackage.length > 0 && html`
             <p className="la-notice la-existing" role="status">이미 등록된 설치 ID는 ${samePackage.map(d => d.id).join(', ')}입니다. 새로 등록하면 같은 이름의 도구가 겹칠 수 있습니다.</p>
           `}
+          ${createDraft.lastPackageName === null && html`
+            <p className="la-notice la-existing" role="status">
+              이 작업 공간에는 쓸 수 있는 서버 내장 패키지가 없습니다. 서버가 도는 컴퓨터의 작업 공간 폴더에서 <code className="mono">masc carried-addon-setup --declared</code> 명령을 실행하고 <b>+ 등록</b>을 다시 누르세요.
+            </p>
+          `}
           <div className="la-creation">
             <label style=${{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
               <span>패키지 지정</span>

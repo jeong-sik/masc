@@ -55,9 +55,13 @@ let of_text text =
   let* keep_hours = Table.whole ~least:1 ~most:most_keep_hours ~default:most_keep_hours document "keep_hours" in
   let* rows = Table.items document "programme" in
   let* programmes = Masc_result_list.mapi programme rows in
-  match Addon_records.Json.repeated (List.map (fun programme -> programme.id) programmes) with
-  | Some id -> Table.error "two programmes have the id %s" id
-  | None -> Ok { keep_hours; programmes }
+  let twice of_one = Addon_records.Json.repeated (List.map of_one programmes) in
+  (* An episode is known by the id of its programme, so a feed under two ids is
+     transcribed and paid for twice. *)
+  match twice (fun programme -> programme.id), twice (fun programme -> programme.feed) with
+  | Some id, _ -> Table.error "two programmes have the id %s" id
+  | None, Some feed -> Table.error "two programmes have the url %s" feed
+  | None, None -> Ok { keep_hours; programmes }
 
 let read folder =
   let* text = Radio_station.File.read (Filename.concat folder file) ~most:most_bytes in

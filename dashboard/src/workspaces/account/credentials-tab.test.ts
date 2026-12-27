@@ -18,6 +18,8 @@ import {
   wirePlayerCredential,
   wireServiceCredential,
   wireSession,
+  wireSlackGuest,
+  wireSlackGuestCount,
   writes,
 } from './credentials.test-fixture'
 import { AccountWorkspace } from './index'
@@ -162,15 +164,55 @@ describe('Account → 로그인과 토큰 (CredentialsTab)', () => {
     await waitFor(() => expect(endButton('data-pat-id', 'p-1')?.disabled).toBe(false))
   })
 
-  it('shows this browser, Service credentials and players without an action', async () => {
+  const GUEST = wireSlackGuest('g-1', { keeper: 'operator-keeper' })
+  const END_GUEST = 'DELETE /api/v1/auth/keepers/slack-guests/g-1?keeper=operator-keeper'
+
+  it('ends a Slack guest of an Operator Keeper only after the confirmation, and reads the list again', async () => {
+    const left = { now: { slack_guests: [GUEST] } as Readonly<Record<string, unknown>> }
+    const sent = await openWith(left, {
+      [END_GUEST]: () => {
+        left.now = {}
+        return new Response(null, { status: NO_CONTENT })
+      },
+    })
+    await press(endButton('data-guest-id', 'g-1'))
+    expect(writes(sent)).toEqual([])
+    await press(confirmButton())
+    await waitFor(() => expect(container.querySelector('[data-guest-id="g-1"]')).toBeNull())
+    expect(writes(sent)).toEqual([END_GUEST])
+  })
+
+  // The guest that was asked for is gone, so the list is another one, and the same person may still stand in it.
+  it('reads the list again, and says so, when another grant of the same guest did not end', async () => {
+    const left = { now: { slack_guests: [GUEST, wireSlackGuest('g-older', { keeper: 'operator-keeper' })] } }
+    await openWith(left, {
+      [END_GUEST]: () => {
+        left.now = { slack_guests: left.now.slack_guests.slice(1) }
+        return answer({ error: 'the log takes no records', code: 'slack_guest_older_grants_left' }, 503)
+      },
+    })
+    await press(endButton('data-guest-id', 'g-1'))
+    await press(confirmButton())
+    await waitFor(() => expect(container.querySelector('[data-guest-id="g-1"]')).toBeNull())
+    expect(container.querySelector('[role="alert"]')).not.toBeNull()
+    expect(endButton('data-guest-id', 'g-older')).not.toBeNull()
+  })
+
+  it('shows this browser, Service credentials, players and the guests of a person\'s Keeper without an action', async () => {
     await openWith({
       now: {
         sessions: [HERE],
         service_credentials: [wireServiceCredential('c-service')],
         player_credentials: [wirePlayerCredential('c-player')],
+        slack_guests: [wireSlackGuestCount('keeper-of-a-person', 'u-member', 2)],
       },
     })
-    for (const row of ['[data-session-id="s-here"]', '[data-credential-id="c-service"]', '[data-credential-id="c-player"]']) {
+    for (const row of [
+      '[data-session-id="s-here"]',
+      '[data-credential-id="c-service"]',
+      '[data-credential-id="c-player"]',
+      '[data-guests-of="keeper-of-a-person"]',
+    ]) {
       expect(container.querySelector(row)).not.toBeNull()
       expect(container.querySelector(`${row} [data-action]`)).toBeNull()
     }
@@ -183,11 +225,13 @@ describe('Account → 로그인과 토큰 (CredentialsTab)', () => {
         sessions: [{ ...SESSION, ...pending }],
         service_credentials: [wireServiceCredential('c-service', pending), wireServiceCredential('c-open')],
         player_credentials: [wirePlayerCredential('c-player', pending)],
+        slack_guests: [{ ...GUEST, ...pending }],
       },
     })
-    const row = (id: string) => container.querySelector(`[data-session-id="${id}"], [data-credential-id="${id}"]`)
+    const row = (id: string) =>
+      container.querySelector(`[data-session-id="${id}"], [data-credential-id="${id}"], [data-guest-id="${id}"]`)
     const mark = standingStatusWords('revocation_pending')!
-    for (const id of ['s-1', 'c-service', 'c-player']) expect(row(id)?.textContent).toContain(mark)
+    for (const id of ['s-1', 'c-service', 'c-player', 'g-1']) expect(row(id)?.textContent).toContain(mark)
     expect(row('c-open')?.textContent).not.toContain(mark)
   })
 

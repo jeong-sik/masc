@@ -1,6 +1,7 @@
 module R = Login_routes
 module T = Patchbay_toml
 module Plan = Server_patch_plan
+module Sample = Server_patch_plan_sample
 module Runtime = Server_patch_plan_runtime
 module Store = Patchbay_patch_store
 module Offered = Patchbay_offered_jacks
@@ -9,6 +10,7 @@ open Result.Syntax
 
 let path = "/api/v1/auth/patch-plans"
 let choices_path = path ^ "/runtimes"
+let review_path = path ^ "/review"
 
 let error status message = R.json status ["error", `String message]
 
@@ -46,16 +48,15 @@ let follow_up fields =
   | _ -> Error bad
 
 let request body =
-  let bad = error R.Bad_request_400 "Provide a runtime_id, plan, patch_id, draft_toml and expected_revision." in
+  let bad = error R.Bad_request_400 "Provide a runtime_id, patch_id, draft_toml and expected_revision." in
   match Yojson.Safe.from_string body with
   | exception Yojson.Json_error _ -> Error bad
   | `Assoc fields ->
-      let previous, fields = List.partition (fun (key, _) -> String.equal key "follow_up") fields in
-      let* previous = follow_up previous in
-      (match sorted fields with
+      let common, action = List.partition (fun (key, _) ->
+        List.mem key ["draft_toml"; "expected_revision"; "patch_id"; "runtime_id"]) fields in
+      (match sorted common with
        | ["draft_toml", `String draft_toml; "expected_revision", revision;
-          "patch_id", `String patch_id; "plan", `String plan; "runtime_id", `String runtime]
-         when not (String.equal "" (String.trim plan)) ->
+          "patch_id", `String patch_id; "runtime_id", `String runtime] ->
            let* runtime_id = Authz_types.Runtime_id.of_string runtime |> Result.map_error (fun _ -> bad) in
            let* expected_revision = match revision with
              | `Null -> Ok None
@@ -67,7 +68,7 @@ let request body =
                         "expected_revision must be a saved patch revision or null for a new patch.")
              | _ -> Error bad
            in
-           Ok (runtime_id, plan, patch_id, draft_toml, expected_revision, previous)
+           Ok (runtime_id, patch_id, draft_toml, expected_revision, sorted action)
        | _ -> Error bad)
   | _ -> Error bad
 
@@ -147,7 +148,9 @@ let ids cables = `List (List.map (fun (c : Patchbay_signal.cable) -> `String c.i
 let change_ids (changes : Patchbay_cable_changes.t) =
   ["added", ids changes.added; "removed", ids changes.removed]
 
-let plan ~base_path ~current ~turn ~patch_id ~expected_revision ~draft_toml ~follow_up ~plan =
+(* A review has the same edit, credential and activation boundaries as a
+   model proposal. Only the model path receives a function to run a turn. *)
+let with_draft ~base_path ~current ~patch_id ~expected_revision ~draft_toml decide =
   let answer =
     let config = Workspace.default_config base_path in
     let replaces = match expected_revision with None -> Store.Nothing | Some r -> Store.Revision r in
@@ -167,59 +170,107 @@ let plan ~base_path ~current ~turn ~patch_id ~expected_revision ~draft_toml ~fol
       delivery ~config ~caller ~base doc
     in
     let read = catalog ~config ~current ~base in
-    let prepared = match follow_up with
-      | None -> Ok (Plan.start base)
-      | Some {history; proposal_toml} ->
-          let* preview = match proposal_toml with
-            | None -> Ok None
-            | Some text ->
-                let* previous, _ = parse text in
-                Ok (Some previous.cables)
-          in
-          Plan.resume ~read ~check ~history ~preview base
-          |> Result.map_error (fun message -> R.Bad_request_400, message)
-    in
-    let result =
-      let* edit = prepared in
-      Plan.ask ~read ~check ~turn ~plan edit
-      |> Result.map_error (fun reason -> R.Bad_gateway_502, reason)
-    in
+    let result = decide ~base ~parse ~read ~check in
     let* caller = recheck () in
     (* A conflict or a lost grant during preview checks or a tool call
        must take precedence over a bad preview or client failure. *)
     let* _ = checked caller input in
     let* answer = result in
+    let checked_fields (draft : T.patch_doc) changes =
+      (* Even a disabled edit may not be safe to switch on. The selection
+         may have left out the removal that made activation possible. *)
+      let* activation =
+        if draft.enabled then Ok (`Allowed draft)
+        else match checked caller (submit {draft with enabled = true}) with
+          | Ok candidate -> Ok (`Allowed candidate)
+          | Error (status, why) when status = R.Bad_request_400 -> Ok (`Blocked why)
+          | Error failure -> Error failure
+      in
+      let blocked = match activation with `Allowed _ -> `Null | `Blocked why -> `String why in
+      Ok (activation, ["toml", `String (submit draft); "activation_blocked", blocked] @ change_ids changes)
+    in
     match answer with
-    | Plan.Replied message -> Ok ["kind", `String "reply"; "message", `String message]
-    | Plan.Proposed {proposal = {draft; changes; since_previous; explanation}; note} ->
-        (* Even a disabled edit may not be safe to switch on. Query the same
-           storage rules without changing its switch or publishing anything. *)
-        let* blocked =
-          if draft.enabled then Ok `Null
-          else match checked caller (submit {draft with enabled = true}) with
-            | Ok _ -> Ok `Null
-            | Error (status, why) when status = R.Bad_request_400 -> Ok (`String why)
-            | Error failure -> Error failure
-        in
+    | `Turn (Plan.Replied message) -> Ok ["kind", `String "reply"; "message", `String message]
+    | `Turn (Plan.Proposed {proposal = {draft; changes; since_previous; explanation; evidence}; note}) ->
+        let* _, fields = checked_fields draft changes in
         let since_previous = match since_previous with
           | None -> `Null
           | Some step -> `Assoc (change_ids step)
         in
         Ok (["kind", `String "proposed"; "explanation", `String explanation;
              "note", (match note with None -> `Null | Some note -> `String note);
-             "toml", `String (submit draft); "since_previous", since_previous;
-             "activation_blocked", blocked] @ change_ids changes)
+             "evidence", Server_patch_plan_sources.to_json evidence;
+             "examples", Sample.choices draft changes;
+             "since_previous", since_previous] @ fields)
+    | `Selection (draft, changes, sample) ->
+        let* activation, fields = checked_fields draft changes in
+        let* result = match activation, sample with
+          | `Blocked _, _ | `Allowed _, None -> Ok `Null
+          | `Allowed candidate, Some input ->
+              let* catalog = read () |> Result.map_error (fun e -> R.Bad_request_400, e) in
+              let preview = Sample.preview ~config ~caller ~catalog ~draft:candidate input in
+              let* caller = recheck () in
+              let* _ = checked caller (submit candidate) in
+              preview |> Result.map_error (fun e -> R.Bad_request_400, e)
+        in
+        Ok (["kind", `String "checked"; "sample", result] @ fields)
   in
   match answer with Ok fields -> R.json R.Ok_200 fields | Error (status, reason) -> error status reason
 
-let run ~env ~base_path ~current ~body =
+let plan ~base_path ~current ~turn ~patch_id ~expected_revision ~draft_toml ~follow_up ~plan =
+  with_draft ~base_path ~current ~patch_id ~expected_revision ~draft_toml
+    (fun ~base ~parse ~read ~check ->
+      let* edit = match follow_up with
+        | None -> Ok (Plan.start base)
+        | Some {history; proposal_toml} ->
+            let* preview = match proposal_toml with
+              | None -> Ok None
+              | Some text ->
+                  let* (previous : T.patch_doc), _ = parse text in
+                  Ok (Some previous.cables)
+            in
+            Plan.resume ~read ~check ~history ~preview base
+            |> Result.map_error (fun message -> R.Bad_request_400, message)
+      in
+      Plan.ask ~read ~check ~turn ~plan edit
+      |> Result.map (fun answer -> `Turn answer)
+      |> Result.map_error (fun reason -> R.Bad_gateway_502, reason))
+
+let with_account ~current ~body f =
   let current () = current () |> Result.map_error (fun _ -> "The original session is no longer authorized.") in
   match request body with
   | Error answer -> answer
-  | Ok (runtime_id, instruction, patch_id, draft_toml, expected_revision, follow_up) ->
+  | Ok (runtime_id, patch_id, draft_toml, expected_revision, action) ->
       match Runtime.admit ~current ~runtime_id with
       | Error reason -> error R.Forbidden_403 reason
       | Ok authorized ->
-          plan ~base_path ~current:(fun () -> Runtime.refresh authorized)
-            ~turn:(Runtime.turn ~env ~base_path authorized)
-            ~patch_id ~expected_revision ~draft_toml ~follow_up ~plan:instruction
+          f ~authorized ~current:(fun () -> Runtime.refresh authorized)
+            ~patch_id ~expected_revision ~draft_toml action
+
+let run ~env ~base_path ~current ~body =
+  with_account ~current ~body (fun ~authorized ~current ~patch_id ~expected_revision ~draft_toml fields ->
+    let previous, fields = List.partition (fun (key, _) -> String.equal key "follow_up") fields in
+    match follow_up previous, fields with
+    | Error answer, _ -> answer
+    | Ok follow_up, ["plan", `String instruction] when String.trim instruction <> "" ->
+        plan ~base_path ~current ~turn:(Runtime.turn ~env ~base_path authorized)
+          ~patch_id ~expected_revision ~draft_toml ~follow_up ~plan:instruction
+    | Ok _, _ -> error R.Bad_request_400 "Provide a plan.")
+
+let review ~base_path ~current ~body =
+  with_account ~current ~body (fun ~authorized:_ ~current ~patch_id ~expected_revision ~draft_toml ->
+    function
+    | (["selection_toml", `String text]
+      | ["sample", _; "selection_toml", `String text]) as fields ->
+        with_draft ~base_path ~current ~patch_id ~expected_revision ~draft_toml
+          (fun ~base ~parse ~read ~check ->
+            let* sample = match List.assoc_opt "sample" fields with
+              | None -> Ok None
+              | Some value -> Sample.read value |> Result.map Option.some
+                              |> Result.map_error (fun message -> R.Bad_request_400, message)
+            in
+            let* (selection : T.patch_doc), _ = parse text in
+            let* draft, changes = Plan.review_selection ~read ~check base selection.cables
+              |> Result.map_error (fun message -> R.Bad_request_400, message) in
+            Ok (`Selection (draft, changes, sample)))
+    | _ -> error R.Bad_request_400 "Provide only the connections to review.")

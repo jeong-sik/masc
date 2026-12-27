@@ -70,7 +70,17 @@ let a_browser_signs_in_acts_and_signs_out () =
     Alcotest.(check int) "the first Admin's invitation" 1 (listed "/api/v1/auth/invites" "invites");
     Alcotest.(check int) "the Admin and the Member" 2 (listed "/api/v1/auth/members" "members");
     Alcotest.(check int) "no permission sets yet" 0 (listed "/api/v1/auth/permission-sets" "permission_sets");
-    (* What one person may do, as an Admin reads it. *)
+    (* What one person may do, as an Admin reads it. The answer names the patches
+       of the person, so a route of the workspace gives it. *)
+    let person_router =
+      Server_login_http.add_person_routes
+        t.routes
+        ~sw:t.sw
+        ~env:t.env
+        ~base_path:t.base
+        ~observer_cursor:no_observer_position
+        t.router
+    in
     let member_id =
       let reply = send admin t.router ~meth:"GET" ~path:"/api/v1/auth/members" in
       let is_member item = Yojson.Safe.Util.member "role" item = `String "member" in
@@ -82,7 +92,7 @@ let a_browser_signs_in_acts_and_signs_out () =
       | _ -> Alcotest.failf "no members in %S" reply.body
     in
     let access ?(query = "") browser =
-      send browser t.router ~meth:"GET" ~path:("/api/v1/auth/members/" ^ member_id ^ "/access" ^ query)
+      send browser person_router ~meth:"GET" ~path:("/api/v1/auth/members/" ^ member_id ^ "/access" ^ query)
     in
     let read = access admin in
     Alcotest.(check int) ("access: " ^ read.body) 200 read.status;
@@ -135,11 +145,11 @@ let a_browser_signs_in_acts_and_signs_out () =
     Alcotest.(check int)
       "an id no one has"
       404
-      (send admin t.router ~meth:"GET" ~path:"/api/v1/auth/members/user-nobody/access").status;
+      (send admin person_router ~meth:"GET" ~path:"/api/v1/auth/members/user-nobody/access").status;
     Alcotest.(check int)
       "a path past access"
       404
-      (send admin t.router ~meth:"GET" ~path:("/api/v1/auth/members/" ^ member_id ^ "/access/more")).status;
+      (send admin person_router ~meth:"GET" ~path:("/api/v1/auth/members/" ^ member_id ^ "/access/more")).status;
     List.iter
       (fun path ->
         Alcotest.(check int) (path ^ " for a Member") 403 (send a_member t.router ~meth:"GET" ~path).status;
@@ -321,6 +331,60 @@ let a_browser_signs_in_acts_and_signs_out () =
       "the old cookie does not act"
       401
       (send old t.router ~meth:"GET" ~path:"/auth/session").status)
+;;
+
+(* Everybody who signed in reads what they hold, and an Admin reads the same of
+   them. Their patches are files of the workspace. A file that the rack refuses
+   does not say whose it is, so while there is one the answer does not claim to
+   know the patches of anybody. *)
+let a_person_reads_what_they_hold () =
+  with_installation (fun t ->
+    let router =
+      Server_login_http.add_person_routes
+        t.routes
+        ~sw:t.sw
+        ~env:t.env
+        ~base_path:t.base
+        ~observer_cursor:no_observer_position
+        t.router
+    in
+    let admin = fresh_browser () in
+    Alcotest.(check int)
+      "the Admin joins"
+      200
+      (sign_in t admin ~fields:[ "invite", admin_token ] ~user_id:583231).status;
+    let (_ : string) =
+      registration_of (register t admin ~csrf:(csrf_of t admin) {|{"provider":"github","user_id":7}|})
+    in
+    let a_member = fresh_browser () in
+    Alcotest.(check int) "a Member joins" 200 (sign_in t a_member ~user_id:7).status;
+    let user_id = user_of t a_member in
+    let config_root = Config_dir_resolver.config_root_path_for_base_path ~base_path:t.base in
+    Fs_compat.mkdir_p (Patchbay_toml.patches_dir ~config_root);
+    let write_patch id text = Fs_compat.save_file (Patchbay_toml.patch_file_path ~config_root ~id) text in
+    let owned_by person = Printf.sprintf "[patch]\nname = \"A patch\"\nowner = \"%s\"\n" (User_id.to_string person) in
+    write_patch "of-the-member" (owned_by user_id);
+    write_patch "of-the-admin" (owned_by (user_of t admin));
+    write_patch "of-nobody" "[patch]\nname = \"A patch\"\n";
+    let own = Login_member_routes.own_access_path in
+    let read browser path name =
+      let reply = send browser router ~meth:"GET" ~path in
+      Alcotest.(check int) (path ^ ": " ^ reply.body) 200 reply.status;
+      Option.map Yojson.Safe.to_string (member name reply)
+    in
+    let check label expected shown = Alcotest.(check (option string)) label (Some expected) shown in
+    check "their own" {|["of-the-member"]|} (read a_member own "patches");
+    check
+      "as an Admin reads it"
+      {|["of-the-member"]|}
+      (read admin (Printf.sprintf "/api/v1/auth/members/%s/access" (User_id.to_string user_id)) "patches");
+    check
+      "the tool they ask about"
+      {|{"name":"masc_keeper_msg","answer":"allowed","permission":"CanBroadcast","keeper":"own_keeper"}|}
+      (read a_member (own ^ "?tool=masc_keeper_msg") "tool");
+    check_owner_bound_read ~router ~browser:a_member ~user_id ~path:own ~rows_field:"patches";
+    write_patch "broken" "[patch\n";
+    check "while a file is refused" "null" (read a_member own "patches"))
 ;;
 
 (* The provider that a who-am-I answer names for the person, if it names one. *)
@@ -836,7 +900,13 @@ let the_preview_follows_a_login () =
 
 let what_the_server_reads () =
   with_installation (fun t ->
-    let check label expected (reply : reply) = Alcotest.(check int) (label ^ ": " ^ reply.body) expected reply.status in
+    let check label expected (reply : reply) =
+      Alcotest.(check int) (label ^ ": " ^ reply.body) expected reply.status;
+      Alcotest.(check (list string))
+        (label ^ ": a 401 says what the server takes, and nothing else does")
+        (if expected = 401 then [ "Bearer" ] else [])
+        (all "www-authenticate" reply)
+    in
     let b = fresh_browser () in
     check "a start from another origin" 403 (start t ~headers:[ "Origin", "https://evil.example" ] b []);
     check "a start with no origin" 403 (start t ~headers:[] b []);
@@ -923,7 +993,6 @@ let the_route_table () =
       ; "/api/v1/auth/invites"
       ; "/api/v1/auth/invites/"
       ; "/api/v1/auth/members"
-      ; "/api/v1/auth/members/"
       ; "/api/v1/auth/members/"
       ; "/api/v1/auth/members/"
       ; "/api/v1/auth/pats"
@@ -1093,6 +1162,7 @@ let cookie_diagnostic_uses_browser_origin () =
 let suites =
   [ ( "browser sign-in"
     , [ Alcotest.test_case "a browser signs in, acts and signs out" `Quick a_browser_signs_in_acts_and_signs_out
+      ; Alcotest.test_case "a person reads what they hold" `Quick a_person_reads_what_they_hold
       ; Alcotest.test_case "the preview follows a login" `Quick the_preview_follows_a_login
       ; Alcotest.test_case
             "preview return_to validation and loopback HTTP diagnostic"

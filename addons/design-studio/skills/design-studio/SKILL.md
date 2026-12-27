@@ -57,6 +57,9 @@ told to be distinctive 13 had. What leads away from it is a fact about this subj
    however good it looks.
 
 If the brief is too thin for step 1, ask whoever wrote it for one or two facts instead of inventing them.
+Ask before the first drawing, also where two drafts were ordered, when you cannot tell where the thing will
+be used or what the person wants to decide now: its look, its arrangement, or which parts there are. Drafts
+made without knowing differ in everything at once, and whoever turns them down cannot say why.
 
 ## 2. The skeleton before the colours
 
@@ -121,7 +124,8 @@ was measured and what you saw.
 ## 5. Let a person choose
 
 - Show two to four drafts that differ in what comes first and in how they are built. One page in three
-  colours is one choice.
+  colours is one choice. Where one thing is to be decided, let only that one differ: people choose between two
+  looks on the same page, with the same parts in the same places.
 - Draw each from its own direction and to the same finish. People take what looks finished.
 - Ask one question in their language, about what the page is for:
   「처음 온 손님이 무엇부터 보면 좋을까요?」. Name no favourite.
@@ -131,7 +135,8 @@ was measured and what you saw.
 - "This one, with the letters of that one" is `take` in `design_edit`. It is computed; do not retype it.
 - If they name one thing, change that thing and leave the rest.
 - If they turn everything down, go back to the facts for one that you have not used. A variation of
-  what was turned down is turned down again.
+  what was turned down is turned down again. When they gave no reason, ask what they missed before you draw
+  again.
 
 ## 6. Say only what you were given
 
@@ -150,6 +155,7 @@ was measured and what you saw.
 | An example of the guide or of this skill turns up in a design | Its values are odd on purpose, and its idea fits its own subject. Take yours from the brief |
 | A design looks like your last one | Put the two beside each other with `design_look`. Start from another fact, not from another colour |
 | A heading is explained by a line above it and a sentence below | Say it once |
+| A set of components was asked for | Write them as `parts` with real controls in them, `<input>`, `<select>`, `<button>`. Nobody can build with the picture of a field, and a release hands over parts |
 | The page needs what you do not know, such as a telephone number | Leave its place out and ask |
 | You were told that something is not decided yet | Say so where people will look for it: 「번호는 아직 정하는 중이에요」 |
 

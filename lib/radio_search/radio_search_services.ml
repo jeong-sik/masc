@@ -191,14 +191,14 @@ let most_named = 384
 let remembered t question ask =
   let now = instant t in
   match Laws.recalled now question t.named with
-  | Some songs -> Ok songs
+  | Some songs -> { Links.songs; silent = None }
   | None ->
-    let answer = ask () in
-    (match answer with
-     | Ok (_ :: _ as songs) ->
+    let found = ask () in
+    (match found with
+     | { Links.songs = _ :: _ as songs; silent = None } ->
        t.named <- Laws.with_answer most_named now question songs (now + ten_minutes) t.named
-     | Ok [] | Error _ -> ());
-    answer
+     | { Links.songs = []; silent = _ } | { Links.songs = _ :: _; silent = Some _ } -> ());
+    found
 
 (* -- For a person who searches. -- *)
 
@@ -213,13 +213,11 @@ let named_on_apple t ~country ~most name =
     let in_catalog login =
       Links.anywhere (apple_shop t ~most login) ~country (fun (shop : Links.shop) -> shop.named name) in
     match Option.map in_catalog (t.apple ()) with
-    | Some (Ok _ as answer) -> answer
     | None -> search_itunes t ~country ~most name
-    | Some (Error _ as unanswered) ->
-      (* iTunes can lack a song that Apple Music has, so finding none there says nothing. *)
-      match search_itunes t ~country ~most name with
-      | Ok (_ :: _) as answer -> answer
-      | Ok [] | Error _ -> unanswered)
+    | Some { Links.songs = []; silent = Some _ as silent } ->
+      (* iTunes can lack a song that Apple Music has, so it does not answer for a silent shop. *)
+      { (search_itunes t ~country ~most name) with Links.silent }
+    | Some found -> found)
 
 let named_on_itunes t ~country ~most name =
   remembered t (question [ "itunes"; country; string_of_int most ] name) (fun () ->
@@ -227,15 +225,15 @@ let named_on_itunes t ~country ~most name =
 
 let named_on_spotify t ~country ~most name =
   remembered t (question [ "spotify"; country; string_of_int most ] name) (fun () ->
-    match t.spotify () with
-    | None -> Error "the station has no login for Spotify"
-    | Some login -> (spotify_shop t ~country ~most login).named name)
+    Links.of_one (match t.spotify () with
+      | None -> Error "the station has no login for Spotify"
+      | Some login -> (spotify_shop t ~country ~most login).named name))
 
 let named_on_youtube t ~most name =
   remembered t (question [ "youtube"; string_of_int most ] name) (fun () ->
-    match t.yt_dlp with
-    | None -> Error "the station has no yt-dlp"
-    | Some run -> Yt_dlp.search run ~most name)
+    Links.of_one (match t.yt_dlp with
+      | None -> Error "the station has no yt-dlp"
+      | Some run -> Yt_dlp.search run ~most name))
 
 (* -- The song of a link. Several ways can lead to it, one after the other. -- *)
 
@@ -275,11 +273,12 @@ let song_of t ~measured ~country (place : Track.place) =
   let ways = match place.id with
     | Track.Apple_song song ->
       let in_catalog login () =
-        Result.map of_songs (Links.anywhere (apple_shop t ~most:to_compare login) ~country itself) in
+        Result.map of_songs
+          (Links.certain (Links.anywhere (apple_shop t ~most:to_compare login) ~country itself)) in
       let in_itunes () =
         Result.map of_songs
           (Links.only place.id
-             (itunes t ~country "https://itunes.apple.com/lookup" [ "id", song; "entity", "song" ])) in
+             (Links.certain (itunes t ~country "https://itunes.apple.com/lookup" [ "id", song; "entity", "song" ]))) in
       Option.to_list (Option.map in_catalog (t.apple ())) @ [ in_itunes ]
     | Track.Spotify_song _ ->
       let by_login login () = Result.map of_songs (itself (spotify_shop t ~country ~most:to_compare login)) in

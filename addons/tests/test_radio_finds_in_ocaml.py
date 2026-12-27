@@ -200,14 +200,14 @@ async def finds(rng: random.Random, services: Services) -> list[tuple[records.Re
         songs = some(apple_song)
         services.answer = rng.choice(({"results": {"songs": {"data": songs}}},) * 9 + ({"results": {}},))
         ask(["apple search", services.answer],
-            services._search_apple_catalog_sync("a song", 6, "KR", exact_storefront=True) or [])
+            services._search_apple_catalog_sync("a song", 6, "KR") or [])
         songs = some(apple_song)
         ask(["apple songs", {"data": songs}],
             [row for item in songs if (row := services._parse_apple_song_item(item, "kr")) is not None])
         services.answer = {"results": some(itunes_song)}
         ask(["itunes", services.answer], [
             {**row, "id": f"apple:{row['apple_song']}"}
-            for row in services._discover_itunes_sync("a song", 6, "US") or [] if row["apple_song"]])
+            for row in services._discover_itunes_sync("a song", 6, "US", set()) if row["apple_song"]])
         services.answer = {"tracks": {"items": some(spotify_song)}}
         ask(["spotify search", services.answer], services._search_spotify_api_sync("a song", 6, "KR") or [])
         services.answer = spotify_song(rng)

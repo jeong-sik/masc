@@ -4,11 +4,11 @@ type init_scope = All | Config_only | Skills_only
 
 type init_tally = { written : int; skipped : int; failed : int }
 
-(* [masc init] prints one line per file and per Skill. [masc setup] runs the
-   same work as one step of a longer install, where hundreds of routine lines
-   bury the ones that need a look, so it asks for [Summary]: routine lines are
-   left out and the closing count line, failures and Skills kept for operator
-   review are still printed. *)
+(* [masc init] prints one line per file, per Skill and per Add-on package.
+   [masc setup] runs the same work as one step of a longer install, where
+   hundreds of routine lines bury the ones that need a look, so it asks for
+   [Summary]: routine lines are left out and the closing count line, failures
+   and Skills kept for operator review are still printed. *)
 type init_report = Every_line | Summary
 
 let seed_one ~report ~target_root ~force tally rel =
@@ -105,6 +105,57 @@ let init_builtin_skills_reconcile ~report = function
 let print_skill_lock_wait lock =
   Printf.eprintf "waiting for another Skill installation to release %s\n%!" lock
 
+module Packages = Masc.Carried_addon_setup
+
+(* The Add-on packages this binary carries. The Dashboard offers the ones whose
+   folder is in the workspace, and an installer writes them only into a
+   workspace that is there when it runs, so the command that makes a workspace
+   writes them too. As in the installers, a package that is not written is
+   named and fails nothing: the rest of the workspace works without it. The
+   answer is how many were written. *)
+let init_carried_packages ~report ~base_path =
+  let routine line =
+    match report with
+    | Every_line -> print_endline line
+    | Summary -> ()
+  in
+  let trouble line = prerr_endline ("init: " ^ line) in
+  let say_what_tries_again () =
+    trouble
+      (Printf.sprintf
+         "masc carried-addon-setup --declared --base-path %s tries the Add-on packages again"
+         (Filename.quote base_path))
+  in
+  match
+    Packages.run ~base_path ~scope:Packages.Declared
+      ~host_packages:Packages.Skip_host_packages
+  with
+  | Error error ->
+    trouble (Packages.error_message error);
+    say_what_tries_again ();
+    0
+  | Ok { Packages.reports; not_requested; unread; pruned } ->
+    List.iter (fun issue -> trouble (Packages.unread_line issue)) unread;
+    List.iter (fun id -> routine (Packages.not_requested_line id)) not_requested;
+    let written, missing =
+      List.fold_left (fun (written, missing) (package : Packages.report) ->
+        let line = Packages.report_line package in
+        match package.result with
+        | Ok { Packages.folder = Masc.Lane_addon_carried.Written; _ } ->
+          routine line;
+          written + 1, missing
+        | Ok { Packages.folder = Masc.Lane_addon_carried.Already_installed; _ } ->
+          routine line;
+          written, missing
+        | Error (Packages.Folder _ | Packages.Manifest_unloadable _) ->
+          trouble line;
+          written, true)
+        (0, false) reports
+    in
+    List.iter (fun path -> routine (Packages.pruned_line path)) pruned;
+    if missing then say_what_tries_again ();
+    written
+
 let init_cmd_exit_with ~report base_path force scope record_default =
   (* [init] seeds the explicitly requested workspace. *)
   let target_root =
@@ -128,8 +179,12 @@ let init_cmd_exit_with ~report base_path force scope record_default =
       init_builtin_skills_reconcile ~report
         (Server_runtime_config_root_bootstrap.install_builtin_skills
            ~on_wait:print_skill_lock_wait ~base_path) in
-  Printf.printf "init: %d written, %d skipped, %d failed, %d builtin Skill package(s) changed (root=%s)\n"
-    result.written result.skipped result.failed skills.changed target_root;
+  let packages = match scope with
+    | Config_only | Skills_only -> 0
+    | All -> init_carried_packages ~report ~base_path in
+  Printf.printf "init: %d written, %d skipped, %d failed, %d builtin Skill package(s) changed, \
+                 %d Add-on package(s) written (root=%s)\n"
+    result.written result.skipped result.failed skills.changed packages target_root;
   (* A seeded workspace is the one thing a later bare `masc` needs to know
      about, and until now nothing wrote it down: the operator had to re-supply
      --base-path on every command. Recorded on success only,
@@ -195,7 +250,7 @@ let init_cmd =
       Skills_only, info ["skills-only"]
         ~doc:"Install or update unmodified builtin Skills without changing runtime config files";
       Config_only, info ["config-only"]
-        ~doc:"Seed runtime config without publishing builtin Skill packages";
+        ~doc:"Seed runtime config without publishing builtin Skill or Add-on packages";
     ])
   in
   let doc =
@@ -210,7 +265,10 @@ let init_cmd =
      release's when only those differ. Server start only installs missing \
      packages and records matching ones; the rest waits for this command. \
      Operator edits and other packages without installation receipts are kept, \
-     and each package's result is printed."
+     and each package's result is printed. The Add-on packages this masc carries \
+     are written to .masc/packages/ the way `masc carried-addon-setup --declared` \
+     writes them, so the Dashboard can register them. One that is not written is \
+     named and does not fail the command."
   in
   let info = Cmd.info "init" ~doc in
   Cmd.v info

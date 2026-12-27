@@ -161,6 +161,23 @@ val account_removal
     replacement again, or removes the account. *)
 val key_replacement_given_up : t -> Authz_types.Provider_account_id.t -> bool
 
+(** Whether the attachment of a permission set to the person wrote its intent
+    and no record (design 8.3): a [Policy_revoke] on the person is held. They
+    act no more until an Admin attaches a set to them, the one they hold in
+    this log or another, or cancels the block. *)
+val attachment_given_up : t -> Authz_types.User_id.t -> bool
+
+(** The invitations and the allowlist entries that name a permission set and can
+    still let somebody in at [at_ms] ({!Authz_invite_state.open_under} and
+    {!Authz_registration_state.open_under}). While there is one, the set is not
+    deleted ({!Authz_permission_set_state.Still_named}), so an admission through
+    it finds the set. *)
+val ways_in
+  :  t
+  -> at_ms:int
+  -> Authz_types.Permission_set_id.t
+  -> Authz_permission_set_state.ways_in
+
 (** The generation of the key of [provider_account_id] that [user_id] may
     replace now, as a record that replaces it is read
     ({!Authz_provider_account_state.key_to_replace}). It asks about the
@@ -367,6 +384,10 @@ type refusal =
   | Permission_set_unreadable of Authz_permission_set_event.error
   | Permission_set_attachment_unreadable of Authz_permission_set_attachment_event.error
   | Permission_set of Authz_permission_set_state.refusal
+      (** Of a permission set or an attachment record. An invitation, an
+          allowlist entry, and an admission through one are refused with
+          {!Authz_permission_set_state.Unknown_permission_set} when they name a
+          set that does not exist. *)
   | Slack_link_unreadable of Authz_slack_link_event.error
   | Slack_link of Authz_slack_link_state.refusal
   | Slack_guest_unreadable of Authz_slack_guest_event.error
@@ -382,7 +403,9 @@ val refusal_to_string : refusal -> string
     so a log restored from before the revocation does not open the invitation
     again (design 5.1-4). An admission has one, a [Grant] on the principal it
     makes: it spends a token that opens once (design 5.1-3), and an Admin
-    invitation also raises the role epoch of that principal. The grant of an
+    invitation also raises the role epoch of that principal. The permission set
+    that the invitation or the registration names is on the person in the state
+    of the admission, and no record of its own says so. The grant of an
     Admin assignment is a [Grant] on its principal for the same epoch, and
     the revocation of an Admin assignment is a [Revoke] on its principal, a disable a
     [Disable], and a deletion a [Delete]. An enable has none: a log restored
@@ -413,7 +436,9 @@ val refusal_to_string : refusal -> string
     permission set is a [Policy_revoke] on the person it narrows, and the
     revision of a set one on the set, so a log restored from before either
     does not give the people who hold the set more than an Admin left them
-    (RFC a-person-is-narrowed-inside-their-role 2.2). A set that is made,
+    (RFC a-person-is-narrowed-inside-their-role 2.2). An attachment to a person
+    who holds another set replaces it, so no state in between has the person
+    without one. A set that is made,
     deleted or detached has none: a log restored from before it lets nobody do
     more. The deletion of a set drops the blocks of its given-up revisions,
     which nobody could close any more. The deletion of a person

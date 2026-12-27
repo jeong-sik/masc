@@ -31,17 +31,14 @@ let dated_tree root =
     }
 ;;
 
-(* Every dated store but schedule signals is one directory below .masc. *)
 let dated_store root =
   let name = Dated_jsonl.Store.Root.relative_path root in
   let open Dated_jsonl.Store.Root in
   match root with
   (* Tool-call rows can be the only owner of a result. The bounded wire
      capture owns its references for as long as its row stays in retention. *)
-  | Tool_calls | Wire_capture -> Some (dated_tree root)
-  | Transition_audit
+  | Tool_calls | Wire_capture -> dated_tree root
   | Audit_approvals
-  | Tool_events
   | Verdicts
   | Audit
   | Telemetry
@@ -51,15 +48,13 @@ let dated_store root =
   | Provider_usage_history
   | Telemetry_coverage_gaps
   (* A passage line names records by id and digest. *)
-  | Patchbay_passages -> Some (no_reference name)
+  | Patchbay_passages -> no_reference name
   (* Rows carry observability previews truncated to 200 bytes
      ([Observability_redact.default_max_len]) and [_seq] is a plain counter;
      no reader resolves blobs from here, while authoritative stores
      ([tool_calls], [wire-capture], [board_posts.jsonl], [keepers]) stay in
      scope. *)
-  | Activity_events -> Some (excluded M.Truncated_copies name)
-  (* [schedules/signals]: inside the schedule directory classified below. *)
-  | Schedule_signals -> None
+  | Activity_events -> excluded M.Truncated_copies name
 ;;
 
 let lane_addons =
@@ -97,7 +92,7 @@ let lane_addons =
 ;;
 
 let workspace =
-  List.filter_map dated_store Dated_jsonl.Store.Root.all
+  List.map dated_store Dated_jsonl.Store.Root.all
   @ [ tree Keeper_gate_path.dirname
     ; tree Common.keepers_runtime_dirname
     ; tree Keeper_chat_store.chat_dirname
@@ -174,8 +169,6 @@ let workspace =
     ; attachment_only Config_dir_resolver.wiki_dirname
     ; no_reference Config_dir_resolver.microvm_dirname
     ; no_reference Config_dir_resolver.runtime_dirname
-    ; no_reference Dated_jsonl.Store.decision_audit_dirname
-    ; no_reference Schedule_runner.schedules_dirname
     ; no_reference Schedule_store.schedules_filename
     ; no_reference Schedule_store.finished_schedules_filename
     ; no_reference Schedule_store.schedule_notes_filename
@@ -243,13 +236,6 @@ let workspace =
     ; no_reference Keeper_efficiency.cache_dirname
     ; no_reference Keeper_volume_repair.store_dirname
     ; no_reference Keeper_ask_store.dirname
-    (* The person-notes store was deleted; a workspace that ran it still has the
-       directory, so the name stays a known writes-no-reference entry. *)
-    ; no_reference "keeper_person_notes"
-    (* Nothing reads or writes the old chat media folder; a workspace that ran
-       it still has the directory of media bytes, so the name stays a known
-       writes-no-reference entry. *)
-    ; no_reference "media"
     ; no_reference Keeper_microvm_shim_readiness.recovery_namespace
     ; no_reference Keeper_paused_work_disposition_receipt.store_dirname
     ; no_reference Keeper_secret_projection.secrets_dirname
@@ -257,9 +243,6 @@ let workspace =
     ; no_reference Keeper_secret_redaction.ssh_dirname
     ; no_reference Candle_ledger.file_name
     ; no_reference Common.current_tasks_dirname
-      (* A workspace can contain an unattributed marker from before actor
-         selections. Its Task ID is not a blob reference. *)
-    ; no_reference "current_task"
     ; no_reference Task.Planning_eio.trash_dirname
       (* Nothing writes this cache any more; a workspace from before still
          holds the file. *)
@@ -268,6 +251,12 @@ let workspace =
     ; no_reference "dated-jsonl-count-cache.json"
       (* Nor these copies of the tool-call rows. *)
     ; no_reference "tool_usage"
+    ; no_reference "tool-events"
+      (* Nor these records of Keeper state changes and decisions. *)
+    ; no_reference "transition-audit"
+    ; no_reference "decision_audit"
+      (* Nor this log of what came due in the schedules. *)
+    ; no_reference "schedules"
     ; no_reference Server_mcp_transport_http_session.sessions_filename
     ; no_reference Host_fd_pressure_poller.state_filename
     ; no_reference Builtin_skill_package.skills_dirname

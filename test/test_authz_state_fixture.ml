@@ -113,6 +113,8 @@ let second_invite = id_of_string Authz_types.Invite_id.of_string "invite-2"
 
 let third_invite = id_of_string Authz_types.Invite_id.of_string "invite-3"
 
+let fourth_invite = id_of_string Authz_types.Invite_id.of_string "invite-4"
+
 let issue_record ?(at_ms = at_ms) id token =
   match
     I.to_body
@@ -128,6 +130,16 @@ let issue_record ?(at_ms = at_ms) id token =
     (match R.make ~head:R.genesis ~at_ms ~author:Authz_records.Author.Local_operator ~kind:K.Invite ~body with
      | Ok record -> record
      | Error _ -> Alcotest.fail "fixture invite record refused")
+;;
+
+(* The revocation of an invitation that closes the given blocks. *)
+let revoke_record ~closes id =
+  match I.to_body (I.Revoked { invite_id = id }) with
+  | Error error -> Alcotest.failf "fixture revocation refused: %s" (Authz_body.error_to_string error)
+  | Ok body ->
+    (match R.make ~head:R.genesis ~at_ms ~author:Authz_records.Author.Local_operator ~kind:K.Invite ~body with
+     | Ok record -> R.closing record ~closes:(List.map (fun held -> held.S.aborted) closes)
+     | Error _ -> Alcotest.fail "fixture revocation record refused")
 ;;
 
 let admission_through_record ?author ?(at_ms = at_ms) ~user_id ~identity through =
@@ -233,7 +245,7 @@ let human id = Authz_records.Author.Authenticated (Authz_types.Principal.Human i
 
 let carol = id_of_string Authz_types.User_id.of_string "user-3"
 
-let record_by ~author kind body =
+let record_by ?(at_ms = at_ms) ~author kind body =
   match R.make ~head:R.genesis ~at_ms ~author ~kind ~body with
   | Ok record -> record
   | Error _ -> Alcotest.failf "fixture %s record refused" (K.to_string kind)
@@ -265,6 +277,28 @@ let keeper_service = id_of_string Authz_types.Service_id.of_string "keeper-runne
 
 let refused_as label state record expected =
   Alcotest.(check string) label (S.refusal_to_string expected) (step_word state record)
+;;
+
+(* ---- registrations ---- *)
+
+module Reg = Authz_registration_event
+
+let first_registration = id_of_string Authz_types.Registration_id.of_string "registration-1"
+
+let erin = id_of_string Authz_types.User_id.of_string "user-5"
+
+let dana_identity = identity_of "444"
+
+let registration_record ~by event =
+  match Reg.to_body event with
+  | Error _ -> Alcotest.fail "fixture registration refused"
+  | Ok body -> record_by ~author:(human by) K.Registration body
+;;
+
+let removed_by ~by = registration_record ~by (Reg.Removed { registration_id = first_registration })
+
+let registration_admission ~user_id identity =
+  admission_through_record ~user_id ~identity (Adm.Registration first_registration)
 ;;
 
 (* ---- provider accounts ---- *)

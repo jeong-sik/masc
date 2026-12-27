@@ -18,14 +18,21 @@ let commit zone ~admin event =
     (Authz_registration_event.to_body event)
 ;;
 
-let register zone ~admin ~draw identity =
+let register zone ~admin ~draw ~narrowed_to identity =
   let* registration_id =
     Authz_write.draw_id ~draw ~of_string:Registration_id.of_string ~taken:(fun id ->
       Option.is_some
         (Authz_registration_state.find (Authz_zone.snapshot zone).state.registrations id))
   in
   let* committed =
-    commit zone ~admin (Authz_registration_event.Registered { registration_id; identity })
+    commit
+      zone
+      ~admin
+      (match narrowed_to with
+       | None -> Authz_registration_event.Registered { registration_id; identity }
+       | Some permission_set_id ->
+         Authz_registration_event.Registered_narrowed
+           { registration_id; identity; permission_set_id })
   in
   Ok
     { registration_id

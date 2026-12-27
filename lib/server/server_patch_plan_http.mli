@@ -2,12 +2,19 @@
     where it can be reviewed and taken into a draft. *)
 
 val choices_path : string
+val review_path : string
 val path : string
 
 type follow_up = { history : Server_patch_plan.exchange list; proposal_toml : string option }
 
 val run :
   env:Eio_unix.Stdenv.base ->
+  base_path:string ->
+  current:(unit -> (Server_patch_plan_runtime.caller, Login_routes.answer) result) ->
+  body:string -> Login_routes.answer
+
+(** Read a person's selected cables without starting a model turn. *)
+val review :
   base_path:string ->
   current:(unit -> (Server_patch_plan_runtime.caller, Login_routes.answer) result) ->
   body:string -> Login_routes.answer

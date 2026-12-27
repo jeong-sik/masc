@@ -6,10 +6,16 @@ val cmd : int Cmdliner.Cmd.t
     the port or the workspace is refused untouched, an owner that announces
     nothing is refused by its pid, and so is a [host] that is not an IP address
     or that 127.0.0.1 cannot reach. Before the running server is asked to stop,
-    this build reads the stores whose policy can refuse boot and loads the
-    settings the replacement's boot loads, its runtime.toml and this command's
-    environment, which the replacement inherits, by the function that boot
-    uses ({!Keeper_runtime_config.load_and_apply}). It then judges the login
+    this build looks for the external store that confirms the accounts of the
+    workspace: it reads the install record in the masc config directory of this
+    command's environment, which the replacement inherits, and checks that the
+    store the record names is there ({!Authz_install_record},
+    {!Authz_presence}). It opens neither the store nor the authorization log, so
+    whether the two agree is left to the replacement's boot. It then reads the
+    stores whose policy can refuse boot and loads the settings the
+    replacement's boot loads, its runtime.toml and this command's environment,
+    by the function that boot uses ({!Keeper_runtime_config.load_and_apply}).
+    Then it judges the login
     clients of the workspace's config.json as that boot judges them
     ({!Server_account_login.judge_boot}): built from this environment and the
     files they name, and their redirects compared with the base URL those

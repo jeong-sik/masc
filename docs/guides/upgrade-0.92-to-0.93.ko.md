@@ -88,6 +88,7 @@ grep -rnE \
   -e '(selfChatGuid|self_chat_guid|gate/connector/status|fusionSeats)' \
   -e '(inputJson|outputExcerpt|PatchbayCheckRun|VerificationToolObservation)' \
   -e '(attached-tools|masc_operator_snapshot|masc_operator_digest|withheld_change_count)' \
+  -e 'transition[_-]audit|decision_audit|schedule_runner' \
   -e '/graphql([^a-zA-Z]|$)' \
   "$WATCHERS"
 ```
@@ -184,6 +185,14 @@ diff -U0 -F '^[a-z]' schema-v0.92.0.graphql schema-v0.93.0.graphql | grep -E '^(
 `dashboardLogs`에서는 로그 출처(`source`)와 설치 ID(`query.installation`)를 계속 읽을 수 있습니다.
 읽지 못한 줄 수(`query.unreadableRows`)는 실시간 로그에서 `null`입니다.
 설치별 로그 파일을 모두 읽으면 `0`입니다.
+
+**지표 `masc_keeper_transition_audit_queue_depth`와 `masc_keeper_decision_audit_ring_overflows_total`이
+없어집니다.** `masc_store_bytes`와 `masc_store_files`에서도 `store="transition-audit"`가 빠집니다. 이 지표가 세던
+기록을 0.93.0은 남기지 않습니다.
+
+**`GET /health`의 `schedule_runner`에서 `emitted`와 `rescheduled`가 없어집니다.** `last_counts`와 `totals`에 함께 있던
+칸입니다. `emitted`가 세던 기록은 이제 남기지 않고, `rescheduled`는 늘 0이었습니다. 예약이 몇 번 나갔는지는
+`dispatch_succeeded`에 있습니다.
 
 ## Keeper와 Add-on의 읽기 권한
 
@@ -364,6 +373,14 @@ grep -nE '^[[:space:]]*url[[:space:]]*=.*https?://[^/"]+@' "$BASE/.masc/config/r
     -o -name 'masc-muse-workspace-*' -o -name 'masc-setup-*' -o -name 'masc-remote-gh-token-*' \)
   ```
 
+- **더 쓰지 않는 기록 폴더는 지울 수 있습니다.** 0.93.0은 아래 폴더에 적지도, 읽지도 않고 오래된 파일을 치우지도
+  않습니다. 크기를 보고 지웁니다. 지운 뒤에 0.92.0으로 돌아가도 0.92.0이 폴더를 새로 만듭니다. 이름이 비슷한
+  `schedules.json`과 `schedules-finished.json`은 예약 자체이니 지우지 않습니다.
+
+  ```sh
+  (cd /path/to/workspace/.masc && du -sh tool-events transition-audit decision_audit schedules/)
+  ```
+
 - **라디오 방송국을 서비스 관리자로 따로 켜 두었으면** 라디오를 새로 게시한 뒤 그 서비스를 새 폴더에서 다시 켭니다.
 - **TUI에서 곡을 열거나 녹음하거나 Keeper가 WAV를 만든다면 0.93.0 소스에서 `scripts/install-alphatex.sh`를 다시
   실행합니다.** TUI는 서버와 판이 다른 음악 프로그램(`masc-alphatex`)으로는 곡을 열지 않습니다. `masc-alphatex`를 직접
@@ -371,3 +388,29 @@ grep -nE '^[[:space:]]*url[[:space:]]*=.*https?://[^/"]+@' "$BASE/.masc/config/r
 - `… is not a folder of the current user, and masc keeps there what its programs read`라는 오류가 나오면, 임시 폴더의
   `masc-<사용자 번호>` 자리에 링크나 다른 사용자의 폴더가 있는 것입니다. 그것을 치우면 됩니다. 0.93.0은 공식
   클라이언트, 음성, 사진과 영상, 브라우저, Music Studio가 잠시 쓰는 파일을 그 자리의 폴더에 둡니다.
+- **macOS에서 작업 공간을 `/System/Volumes/Data/`로 시작하는 경로로 등록했으면** 서버를 멈춘 채로
+  `masc auth recover --base-path <작업 공간>`을 한 번 실행합니다 (#63529). 계정은 그대로입니다. Keeper마다 공식
+  클라이언트의 폴더와 microVM의 작업 볼륨이 새로 생기고, 옛것은 디스크에 남습니다.
+
+## 되돌아가야 한다면
+
+0.90 안내의 [되돌아가야 한다면](upgrade-0.89-to-0.90.ko.md#되돌아가야-한다면)에서 **번호 1부터** 차례로 실행하고,
+명령마다 아래 이름을 바꿉니다. 그 앞의 글은 0.90.0의 설정에 관한 것이라 하지 않습니다.
+패널을 쓰면 [Patchbay 패널](#patchbay-패널)의 끝도 봅니다.
+
+| 그 안내의 이름 | 바꿀 이름 |
+|---|---|
+| `masc-0.89.0-backup` | `masc-0.92.0-backup` |
+| `.masc-0.90.0` | `.masc-0.93.0` |
+| `v0.89.0` | `v0.92.0` |
+| 다시 설치한 뒤 나와야 하는 `0.89.0` | `0.92.0` |
+
+백업한 뒤에 한 일은 되돌린 작업 공간에 없습니다. TUI도 0.92.0으로 다시 설치합니다.
+
+**계정 기록:** 0.93.0에서 아래 일을 한 번이라도 했으면 0.92.0은 계정 기록을 읽지 못해 켜지지 않습니다. 백업을 풀 때 0.90
+안내의 [되돌리기-계정]까지 해야 합니다.
+
+- 구성원에게 권한 묶음을 붙이거나 묶음을 고쳤을 때 (#63531)
+- 백업에서 되돌린 기록이 구성원으로 아는 사람의 관리자 권한을 다시 내렸을 때 (#63529)
+- 운영 Keeper의 Slack 손님을, 그 Keeper의 Slack 앱을 등록하지 않은 관리자가 끝냈을 때
+- 초대나 허용 목록에 권한 묶음을 적었을 때

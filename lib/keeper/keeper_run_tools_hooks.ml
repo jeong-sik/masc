@@ -71,8 +71,6 @@ type ctx =
   ; compute_tool_surface :
       current_tool_choice:Agent_core.Types.tool_choice option -> unit ->
       string list * turn_lane
-  ; record_tool_assignment :
-      turn:int -> tool_list:string list -> lane:turn_lane -> unit
   ; config : Workspace.config
   ; media_readers : Keeper_media_reading.source_readers
   ; keeper_tools_cleanup : unit -> unit
@@ -265,7 +263,6 @@ let assemble_hooks
   let gate_replay_evidence = model_message.replay_evidence in
   let acc = ctx.acc in
   let compute_tool_surface = ctx.compute_tool_surface in
-  let record_tool_assignment = ctx.record_tool_assignment in
   let config = ctx.config in
   let working_context_keepers_dir =
     Config_dir_resolver.keepers_dir_for_base_path
@@ -919,7 +916,6 @@ let assemble_hooks
                   relax_strict_tool_choice_for_keeper current_params.tool_choice
                 in
                 let lane = computed_turn_lane in
-                record_tool_assignment ~turn ~tool_list:schema_filter ~lane;
                 Keeper_run_tools_hook_accumulator.record_requested_tool_names
                   acc
                   schema_filter;

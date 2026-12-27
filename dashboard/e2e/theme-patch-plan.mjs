@@ -132,6 +132,8 @@ async function measure(page, action, name, capture) {
       reachable: reachable(button), actionHeight: r.height,
       touchTarget: touch ? parseFloat(getComputedStyle(button).getPropertyValue('--mobile-touch-target-min')) : null,
       ...(content && {
+        contentWidth: content.clientWidth,
+        gutter: content.offsetWidth - content.clientWidth,
         contentOverflow: content.scrollWidth - content.clientWidth,
         contentScroll: content.scrollHeight - content.clientHeight,
         addresses: ports.length, wrappedAddresses: wrapped.length,
@@ -246,6 +248,20 @@ export async function checkPatchPlan({ page, origin, mobile, capture }) {
   await earlier.scrollIntoViewIfNeeded()
   await shot('history', earlier)
   assert.equal(await apply.count(), 0)
+  const historyId = sheet.locator('.pb-plan-history').getByText(runtime, { exact: true })
+  await historyId.scrollIntoViewIfNeeded()
+  assert(await historyId.evaluate(code => {
+    const body = code.closest('.pb-plan-body')
+    const pane = body.getBoundingClientRect()
+    const start = pane.left + body.clientLeft
+    const range = document.createRange()
+    range.selectNodeContents(code)
+    const lines = Array.from(range.getClientRects())
+    return lines.length > 0 && body.scrollLeft === 0 && lines.every(line =>
+      line.left >= start && line.right <= start + body.clientWidth &&
+      line.top >= pane.top && line.bottom <= pane.bottom)
+  }), 'Read the complete runtime ID in history without horizontal scrolling')
+  await capture(page, name + 'history-runtime')
   await earlier.click()
   await changes.getByText(first.toJack, { exact: false }).waitFor()
   assert.equal(requests.length, 3)

@@ -41,6 +41,9 @@
   flex-direction: column;
   gap: inherit;
   overflow-y: auto;
+  /* The history is taller than the proposal. Lay out both against the
+     same available width when a vertical scrollbar takes up space. */
+  scrollbar-gutter: stable;
   overscroll-behavior: contain;
   margin: calc(-1 * var(--sp-1));
   padding: var(--sp-1);

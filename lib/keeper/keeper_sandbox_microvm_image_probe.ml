@@ -380,15 +380,14 @@ let image_probe_with_inspect_for backend ~image ~timeout_sec =
       (image_inspect_argv_for backend ~image)
   in
   let listing =
-    match backend, inspect with
+    match backend with
     (* The Firecracker store reserves exit 1 for an absent pair. *)
-    | Backend.Firecracker, _ -> None
-    | (Backend.Apple_container | Backend.Microsandbox | Backend.Nerdctl_kata), (Unix.WEXITED 1, _, _) ->
-      Some
-        (Process_eio.run_argv_with_status_split
-           ~timeout_sec
-           (image_listing_argv_for backend))
-    | (Backend.Apple_container | Backend.Microsandbox | Backend.Nerdctl_kata), _ -> None
+    | Backend.Firecracker -> None
+    | Backend.Apple_container | Backend.Microsandbox | Backend.Nerdctl_kata ->
+      match inspect with
+      | Unix.WEXITED 1, _, _ ->
+        Some (Process_eio.run_argv_with_status_split ~timeout_sec (image_listing_argv_for backend))
+      | (Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _), _, _ -> None
   in
   classify_image_probe_for backend ~image ~inspect ~listing, inspect
 ;;

@@ -13,7 +13,7 @@ export function rhythmicValue(rhythm) {
     denominator: Number(attr(tuplet, 'den') || 1),
   }
 }
-function writeRhythm(rhythm, { duration, dots = 0, numerator = 1, denominator = 1 }) {
+export function writeRhythm(rhythm, { duration, dots = 0, numerator = 1, denominator = 1 }) {
   if (!Object.hasOwn(durations, duration)) throw new Error('음표 길이를 선택하세요.')
   integer(dots, 0, 3, '점 개수')
   integer(numerator, 1, 64, '잇단음표 개수')

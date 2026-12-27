@@ -1,0 +1,148 @@
+import { cmpRational, reduceRational, subRational } from '../exact-time.mjs'
+import { ordinaryRests, planRests, writtenCapacity } from './gp-capacity.mjs'
+import { checkFollowingSimile, checkRhythm, fileReference, inspectNote, writtenDuration } from './gp-beat-check.mjs'
+import { noteLinks, problem } from './gp-transpose-fingering.mjs'
+import { selectedStaff } from './gp-transpose-instrument.mjs'
+import { gpPlace, integer, one, refs, textOf } from './gp-tree.mjs'
+import { quarterLength } from './musicxml-note.mjs'
+
+export const lengthOf = beat => quarterLength(beat).map(BigInt)
+const model = ({ duration, dots = 0, numerator = 1, denominator = 1 }) => ({
+  duration: writtenDuration(duration), dots, hasTuplet: numerator !== denominator,
+  tupletNumerator: numerator, tupletDenominator: denominator,
+})
+
+// The model inserts an unwritten quarter in an empty voice. Keep explicit
+// rests, including a whole rest whose length is the original time signature.
+function readBar(tree, score, pos, sources, zone) {
+  const { bar, measure, line, master } = gpPlace(tree, score, pos)
+  const meter = writtenCapacity(score, pos)
+  if (!measure || !bar || meter.status === 'invalid' || meter.status === 'free' || meter.status === 'simile')
+    problem({ pos }, meter.reason || '보표와 마디를 확인하세요.')
+  if (bar.masterBar.isAnacrusis) problem({ pos }, '못갖춘마디를 제외하고 선택하세요.')
+  if (one(master, 'Fermatas')?.childElementCount) problem({ pos }, '늘임표가 있는 마디의 박은 옮길 수 없습니다.')
+  const capacity = reduceRational(BigInt(meter.numerator * 4), BigInt(meter.denominator))
+  const ids = refs(line, 'Beats').filter(id => id !== '-1')
+  const voice = bar.voices[pos.voice]
+  const beats = !voice || voice.isEmpty ? [] : voice.beats
+  if (ids.length !== beats.length) problem({ pos }, '파일과 악보의 박 수가 다릅니다.')
+  for (const [i, beat] of beats.entries()) {
+    const id = ids[i], pulse = tree.row('Beats', id)
+    const heads = refs(pulse, 'Notes').filter(n => n !== '-1').map(n => tree.row('Notes', n))
+    const rhythm = tree.at(pulse, 'Rhythms', 0)
+    const source = { pos: { ...pos, beat: i }, beat, id, pulse, heads, rhythm, parts: [], zone }
+    if (!rhythm || heads.length !== beat.notes.length || fileReference(pulse, one(pulse, 'Rhythm')) || fileReference(rhythm))
+      problem(source, '박의 음표와 길이를 확인할 수 없습니다.')
+    checkRhythm(source)
+    if (beat.graceType) problem(source, '앞꾸밈음과 본음이 있는 박을 먼저 정리하세요.')
+    if (beat.isLegatoOrigin || beat.isLegatoDestination || one(pulse, 'Legato'))
+      problem(source, '레가토로 연결된 박을 먼저 분리하세요.')
+    heads.forEach((head, j) => inspectNote(beat.notes[j], head, source))
+    sources.push(source)
+  }
+  return { pos, capacity, remaining: capacity, zone, ids, parts: [] }
+}
+
+function jump(tree, score, index) {
+  const from = score.masterBars[index - 1], to = score.masterBars[index]
+  const directions = one(tree.masters[index - 1], 'Directions')
+  return from.isRepeatEnd || to?.isRepeatStart || from.alternateEndings !== (to?.alternateEndings ?? 0)
+    || one(directions, 'Jump') || textOf(directions, 'Target') === 'Fine'
+    || one(one(tree.masters[index], 'Directions'), 'Target')
+}
+
+function checkConnections(sources) {
+  const selected = new Set(sources.map(s => s.beat))
+  for (const source of sources) for (const head of source.beat.notes) {
+    if (noteLinks.some(key => head[key] && !selected.has(head[key].beat)))
+      problem(source, '붙임줄이나 연결 주법의 양쪽 음을 함께 선택하세요.')
+  }
+}
+
+// Work in quarters throughout. Subdivide a tuplet in its own written
+// units, so two tied 16ths in 7:4 still occupy exactly 2/7 of a quarter.
+function divide(source, amount, previous) {
+  const beat = source.beat
+  if (!beat.hasTuplet) {
+    const values = ordinaryRests(amount)
+    if (values) return values
+  }
+  const context = beat.hasTuplet ? beat : previous
+  if (context?.hasTuplet) {
+    const numerator = context.tupletNumerator, denominator = context.tupletDenominator
+    const written = [amount[0] * BigInt(numerator), amount[1] * BigInt(denominator)]
+    const values = ordinaryRests(written)
+    if (values) return values.map(value => ({ ...value, numerator, denominator }))
+  }
+  problem(source, '경계를 넘는 음가를 정확히 나눌 수 없습니다. 잇단음표와 점을 확인하세요.')
+}
+
+function place(row, source, amount, entire) {
+  if (source.zone !== row.zone)
+    problem(source, '도돌이표나 이동 기호를 넘어 박을 옮길 수 없습니다.')
+  const keep = entire && (!source.beat.isFullBarRest || cmpRational(amount, row.capacity) === 0)
+  const previous = row.parts.at(-1) ?? source.parts.at(-1)
+  const values = keep ? [null] : divide(source, amount, previous?.beat)
+  const after = subRational(row.remaining, amount)
+  for (const value of values) {
+    const beat = value ? model(value) : source.beat
+    const part = { source, value, beat, length: lengthOf(beat), index: source.parts.length }
+    row.parts.push(part)
+    source.parts.push(part)
+    row.remaining = subRational(row.remaining, part.length)
+  }
+  if (cmpRational(row.remaining, after) !== 0) problem(source, '나눈 음표의 길이가 원래 길이와 다릅니다.')
+}
+
+function complete(row) {
+  if (row.remaining[0] === 0n) return
+  const rests = planRests(row.parts.map(p => p.beat), row.remaining)
+  if (!rests) problem(row, '남는 시간을 정확한 쉼표로 채울 수 없습니다.')
+  for (const value of rests) {
+    const beat = model(value)
+    row.parts.push({ value, beat, length: row.parts.length ? lengthOf(beat) : row.capacity })
+  }
+}
+
+export function planRebar(tree, score, { track, staff, voice }, first, last) {
+  const pos = { track, staff, voice, bar: first, beat: 0, note: 0 }
+  const stave = selectedStaff(score, pos)
+  integer(voice, 0, 3, '성부')
+  integer(first, 0, score.masterBars.length - 1, '첫 마디')
+  integer(last, first, score.masterBars.length - 1, '마지막 마디')
+  if (!stave.bars.some(b => b.voices[voice])) throw new Error('보표에서 정리할 성부를 선택하세요.')
+  const { staffSlot } = gpPlace(tree, score, pos)
+  const rows = [], sources = []
+  let zone = 0
+  for (let bar = first; bar <= last; bar++) {
+    if (bar > first && jump(tree, score, bar)) zone++
+    rows.push(readBar(tree, score, { ...pos, bar }, sources, zone))
+  }
+  checkConnections(sources)
+  checkFollowingSimile(tree, staffSlot, last)
+  let cursor = 0
+  for (const source of sources) {
+    let left = lengthOf(source.beat)
+    if (left[0] <= 0n) problem(source, '길이가 있는 박을 선택하세요.')
+    while (left[0] > 0n) {
+      if (cursor === rows.length) {
+        if (last !== score.masterBars.length - 1)
+          problem(source, '선택 구간의 시간이 부족합니다. 다음 마디까지 선택하거나 빈 마디를 넣으세요.')
+        if (jump(tree, score, last + 1)) problem(source, '반복이나 이동 기호 뒤에 새 마디를 이어 붙일 수 없습니다.')
+        const { capacity } = rows.at(-1)
+        rows.push({ pos: { ...pos, bar: first + cursor }, capacity, remaining: capacity, zone, ids: [], parts: [] })
+      }
+      const row = rows[cursor]
+      const fits = cmpRational(left, row.remaining) <= 0
+      const amount = fits ? left : row.remaining
+      place(row, source, amount, !source.parts.length && fits)
+      left = subRational(left, amount)
+      if (row.remaining[0] === 0n) cursor++
+    }
+  }
+  for (const row of rows) complete(row)
+  const changed = rows.some(({ ids, parts }) => ids.length !== parts.length ||
+    parts.some((p, i) => p.value || p.source.id !== ids[i]))
+  if (!changed) throw new Error('선택한 성부가 이미 마디마다 박자표에 맞습니다.')
+  return { rows, sources, staffSlot, stave, voice }
+}

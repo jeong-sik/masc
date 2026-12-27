@@ -280,12 +280,12 @@ export const contrastHidesArtwork = computed(() => {
   return forcedColors.value || contrast === 'high' || (contrast === 'auto' && systemHighContrast.value)
 })
 
-/** A conversation link can supply its own illustration. The same accessibility
- * setting suppresses all artwork, including pictures selected on that link. */
-export function visiblePicture(override: PictureId | null = null): PictureId | null {
-  if (contrastHidesArtwork.value) return null
+/** High contrast hides the illustration. Keep the selection available to
+ * controls such as the jump to a visible message in a conversation. */
+export function pictureChoice(override: PictureId | null = null) {
   const preset = concreteTheme.value
-  return override ?? (isPictureTheme(preset) ? preset : null)
+  const selected = override ?? (isPictureTheme(preset) ? preset : null)
+  return { selected, artwork: contrastHidesArtwork.value ? null : selected }
 }
 
 export const activeContrast = computed<ContrastId | null>(() => {
@@ -305,7 +305,7 @@ function applyDocumentPrefs(): void {
   else root.dataset.contrast = contrast
 
   root.dataset.themePreset = concreteTheme.value
-  const picture = visiblePicture()
+  const picture = pictureChoice().artwork
   const hidden = contrastHidesArtwork.value
   applyLocalPalette(root, hidden ? undefined : prefs.palettes.find(p => paletteKey(p) === prefs.theme))
   if (picture !== null) root.dataset.dashboardLook = picture

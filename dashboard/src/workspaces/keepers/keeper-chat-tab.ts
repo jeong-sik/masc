@@ -16,7 +16,7 @@ import type { WorkspaceInspectPayload } from '../types'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { authSession, canAccessAdmin, currentSessionEpoch, sessionEpoch } from '../../core/auth'
 import { html } from '../../lib/html'
-import { visiblePicture } from '../../lib/user-prefs'
+import { pictureChoice } from '../../lib/user-prefs'
 import { isMobileViewport } from '../../shell/shell-state'
 import { callNames } from '../runtime/model-names'
 import type { AssistantStreamHost } from './chat-assistant-stream'
@@ -53,6 +53,8 @@ import { useChatLive, useChatRefresh } from './keeper-chat-live'
 import { LiveTurnCard, useLiveTurn } from './keeper-chat-live-turn'
 import { KeeperChatMessage } from './keeper-chat-message'
 import { useChatMessages } from './keeper-chat-messages'
+import { chatLandmark } from './chat-landmarks'
+import { useChatLandmark, type ChatMark } from './use-chat-landmark'
 import type { ChatPictureChoice } from './keeper-chat-picture'
 import { useChatQueue, type ChatQueue } from './keeper-chat-queue'
 import { KeeperChatQueueStrip } from './keeper-chat-queue-strip'
@@ -180,7 +182,8 @@ function needsWaitingStrip(
   return !(mobile && chipSaysIt)
 }
 
-function QueuedMessages({ queue, keeperName, canAdmin, onRetry }: {
+function QueuedMessages({ queue, keeperName, canAdmin, onRetry, mark }: {
+  readonly mark?: ChatMark
   readonly queue: ChatQueue
   readonly keeperName: string
   readonly canAdmin: boolean
@@ -190,6 +193,7 @@ function QueuedMessages({ queue, keeperName, canAdmin, onRetry }: {
   if (read === null || (read.operations.length === 0 && read.kind !== 'error')) return null
   return html`
     <${KeeperChatQueueStrip}
+      mark=${mark}
       key=${`${read.epoch}:${keeperName}`}
       keeperName=${keeperName}
       queuedOps=${read.operations}
@@ -374,6 +378,13 @@ function KeeperChatView(props: KeeperChatTabProps) {
     && turn.isObserved
     && turn.hasCardContent
 
+  const picture = pictureChoice(props.picture?.requested)
+  const landmark = useChatLandmark(chatLandmark(picture.selected, {
+    items: shown.items, prefs, canReadPrivate,
+    activeTurn: !turn.isObserved || !turn.isWorking ? null : isTurnCardShown ? 'live-card' : 'progress',
+    failedCard: isTurnCardShown && Boolean(turn.failure),
+    hasQueue: queue.read?.kind === 'ready' && queue.read.operations.length > 0,
+  }), scroll.onScroll)
   const isLoading = history.isLoading || messages.isSwitching
   const rowCount = shown.visible.length
   useFollowTail(scroll, {
@@ -392,6 +403,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
   const toolbar = html`
     <${KeeperChatToolbar}
       picture=${props.picture}
+      jump=${landmark.jump}
       prefs=${prefs}
       updatePrefs=${updatePrefs}
       onToggleBroadcasts=${toggleBroadcasts}
@@ -423,12 +435,13 @@ function KeeperChatView(props: KeeperChatTabProps) {
       `
     }
     return shown.items.map((item) => {
-      if (item.kind === 'tool_group') return html`<${ToolActivityGroup} key=${item.id} item=${item} cards=${cards} />`
+      if (item.kind === 'tool_group') return html`<${ToolActivityGroup} key=${item.id} item=${item} cards=${cards} mark=${landmark.mark(item)} />`
       const { msg } = item.entry
       return html`
         <${KeeperChatMessage}
           key=${msg.id}
           entry=${item.entry}
+          mark=${landmark.mark(item)}
           keeperName=${keeperName}
           prefs=${prefs}
           names=${names}
@@ -453,7 +466,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
       data-companion-resizable="true"
       style=${panel.isOpen ? { '--kp-companion-w': `${panelWidth.size}px` } : undefined}
     >
-      <div className="kp-chat-main" data-illustration=${visiblePicture(props.picture?.requested) ?? undefined}>
+      <div className="kp-chat-main" data-illustration=${picture.artwork ?? undefined}>
         ${!mobile && toolbar}
 
         ${problem && html`
@@ -486,7 +499,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
             ${mobile && toolbar}
             <div className="kp-chat-feed" ref=${scroll.feedRef}>
               ${rows()}
-              ${isTurnCardShown && html`<${LiveTurnCard} turn=${turn} names=${names} />`}
+              ${isTurnCardShown && html`<${LiveTurnCard} turn=${turn} names=${names} mark=${landmark.mark('live-card')} />`}
             </div>
           </div>
           ${!scroll.isNearBottom && (rowCount > 0 || isTurnCardShown) && html`
@@ -509,6 +522,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
         `}
         ${isStripShown && html`<${KeeperWaitingStrip} inventory=${waiting.inventory} />`}
         <${QueuedMessages}
+          mark=${landmark.mark('queue')}
           queue=${queue}
           keeperName=${keeperName}
           canAdmin=${canAdminKeeper}
@@ -517,6 +531,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
 
         <!-- Hermes-style Composer Footer -->
         <${KeeperChatComposer}
+          progressMark=${landmark.mark('progress')}
           keeper=${keeper}
           draft=${draft}
           draftScope=${draftScope}

@@ -25,6 +25,7 @@ import {
 } from '../runtime/addon-webhooks'
 import { splitInJack, splitOutJack } from '../../lib/patchbay-address'
 import { buildAppsScriptExample } from './patchbay-apps-script'
+import { buildCalendarExample, calendarManifest } from './patchbay-google-calendar'
 import { buildGoogleFormsExample } from './patchbay-google-forms'
 import type { SenderRecipe } from '../runtime/addon-trigger-choices'
 import {
@@ -447,6 +448,7 @@ function TestSignalReceipt(props: {
 function recipeCode(recipe: SenderRecipe, endpoint: string, token: string | undefined): string {
   switch (recipe) {
     case 'apps_script': return buildAppsScriptExample(endpoint, token)
+    case 'google_calendar': return buildCalendarExample(endpoint)
     case 'google_forms': return buildGoogleFormsExample(endpoint, token)
   }
 }
@@ -486,15 +488,29 @@ function SenderExample(props: {
   const [askedFor, setAskedFor] = useState<HeldKeys | null>(null)
   const fill = askedFor === held
   const example = senderExample(props.completion, props.endpoint, fill ? { ...held, secret } : NO_KEYS)
+  const calendar = props.completion.choice.example === 'google_calendar' && props.completion.protocol === 'bearer_v1'
   return html`
     <div className="pb-wiz-box">
+      ${calendar && html`
+        <div className="pb-wiz-box-head">
+          <span className="pb-wiz-label">appsscript.json</span>
+          <button type="button" className="pb-btn pb-btn--sm pb-btn--quiet"
+            onClick=${() => void copyWithToast('appsscript.json', calendarManifest)}>
+            <${Copy} size=${13} aria-hidden="true" /> 설정 복사
+          </button>
+        </div>
+        <details>
+          <summary>Google에 요청할 권한 보기</summary>
+          <pre className="pb-sig-cmd" data-testid="pb-wiz-calendar-manifest"><code>${calendarManifest}</code></pre>
+        </details>
+      `}
       <div className="pb-wiz-box-head">
-        <span className="pb-wiz-label">${example.title}</span>
+        <span className="pb-wiz-label">${calendar ? 'Code.gs' : example.title}</span>
         <button type="button" className="pb-btn pb-btn--sm pb-btn--quiet" onClick=${() => void copyWithToast(example.name, example.text)}>
           <${Copy} size=${13} aria-hidden="true" /> ${example.copy}
         </button>
       </div>
-      ${secret !== '' && html`
+      ${!calendar && secret !== '' && html`
         <label className="pb-wiz-optin">
           <input
             type="checkbox"

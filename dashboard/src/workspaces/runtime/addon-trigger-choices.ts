@@ -30,7 +30,7 @@ export const WIZARD_CATEGORIES: readonly WizardCategoryMeta[] = [
 ]
 
 /** The senders whose code step 3 writes, ready to paste. */
-export type SenderRecipe = 'apps_script' | 'google_forms'
+export type SenderRecipe = 'apps_script' | 'google_forms' | 'google_calendar'
 
 export interface WizardTriggerChoice {
   readonly id: string
@@ -93,6 +93,31 @@ const HTTP_WEBHOOK_WIZARD_CHOICES: readonly WizardTriggerChoice[] = [
       '단축어 본문은 매번 같아도 됩니다. id가 없는 요청은 보낼 때마다 새 이벤트로 받습니다.',
     ],
     example: 'apps_script',
+  },
+  {
+    id: 'wh-google-calendar',
+    source: 'webhook',
+    category: 'http_webhook',
+    popular: true,
+    label: 'Google Calendar 일정별 변경',
+    shortLabel: 'Google Calendar',
+    summary: '기본 캘린더에서 바뀐 일정의 ID, 상태, 시각과 링크를 보냅니다. 제목, 설명, 참석자와 메일은 읽지 않습니다.',
+    keywords: ['google calendar', '구글', '캘린더', '일정', '취소', '변경', 'apps script'],
+    defaultDirection: 'inbound',
+    bidirectional: false,
+    defaultProtocol: 'bearer_v1',
+    defaultBindingId: 'google-calendar',
+    defaultPort: 'calendar_event',
+    setupSteps: [
+      '외부에서 열리는 HTTPS 수신 주소와 Bearer 토큰을 사용합니다. 이벤트 키는 비워 두세요.',
+      'script.google.com에서 본인만 쓰는 새 프로젝트를 만듭니다. 프로젝트 설정에서 appsscript.json 표시를 켭니다.',
+      '편집기에서 appsscript.json과 Code.gs에 각각 붙여 넣습니다. 별도 Cloud 프로젝트를 연결했다면 Calendar API도 켜세요.',
+      '프로젝트 설정의 스크립트 속성에 MASC_WEBHOOK_TOKEN을 추가하고 위 토큰을 값으로 넣습니다.',
+      'installCalendarEvents를 한 번 실행하고 권한을 허용합니다. 첫 조회는 기존 일정을 보내지 않습니다.',
+      '5분마다 계정 이메일과 변경된 일정 정보를 MASC로 보냅니다. 연결한 Keeper와 그 모델도 볼 수 있습니다.',
+      'calendar_sync_reset은 변경 기록이 끊겼다는 알림입니다. 그동안 바뀐 일정은 캘린더에서 직접 확인하세요.',
+    ],
+    example: 'google_calendar',
   },
   {
     id: 'wh-google-forms',

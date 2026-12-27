@@ -119,6 +119,8 @@ class PublishTests(unittest.TestCase):
         self.release("What main holds by the time the build is done")
         # MASC is built and installed from a detached commit.
         self.git("switch", "-q", "--detach", "HEAD~1")
+        programs = ["--decide", self.program("masc-radio-decide", clock_model.names_line()),
+                    "--recording", self.program("masc-radio-recording", recording_decider.names_line())]
         self.assertIn("Published the radio of " + self.git("rev-parse", "HEAD")[:11], self.upgrade(*programs))
 
         after = tomllib.loads(self.declaration.read_text(encoding="utf-8"))
@@ -148,6 +150,7 @@ class PublishTests(unittest.TestCase):
 
         # The new program gives its greeting after the old options were read,
         # before the upgrade has a preview ID. Publish once at that exact point.
+        decide = self.program("masc-radio-decide", clock_model.names_line())
         with Path(decide).open("a", encoding="utf-8") as stream:
             move = shlex.join(["mv", str(pending), str(self.declaration)])
             stream.write(f"if test -f {shlex.quote(str(pending))}; then {move}; fi\n")
@@ -295,9 +298,9 @@ class PublishTests(unittest.TestCase):
         self.assertIn(", ".join(added), refusal)
 
     def test_an_upgrade_that_could_lose_something_leaves_the_station_alone(self):
-        decide = ["--decide", self.program("masc-radio-decide", clock_model.names_line())]
         first = self.git("rev-parse", "HEAD")
         self.release("What the station runs")
+        decide = ["--decide", self.program("masc-radio-decide", clock_model.names_line())]
         self.install(*decide)
         live = self.declaration.read_bytes()
 
@@ -308,9 +311,11 @@ class PublishTests(unittest.TestCase):
         worker = self.repo / "addons/radio/worker.py"
         worker.write_bytes(worker.read_bytes() + b"\n# unmerged\n")
         self.git("commit", "-qam", "Unmerged")
-        self.assertIn("not merged", self.upgrade(*decide, refused=True))
+        unmerged_decide = ["--decide", self.program("masc-radio-decide", clock_model.names_line())]
+        self.assertIn("not merged", self.upgrade(*unmerged_decide, refused=True))
         self.git("switch", "-q", "main")
         self.release("A newer worker")
+        decide = ["--decide", self.program("masc-radio-decide", clock_model.names_line())]
 
         # A station that is turned off is no trouble to report on every install.
         self.declaration.write_text("enabled = false\n" + live.decode(), encoding="utf-8")
@@ -341,6 +346,7 @@ class PublishTests(unittest.TestCase):
         self.install(*apart, "--publish", self.install(*apart, "--dry-run")["publish_id"])
         linked = self.declaration.read_bytes()
         self.release("One more worker")
+        decide = ["--decide", self.program("masc-radio-decide", clock_model.names_line())]
         self.assertIn("separate service", self.upgrade(*decide, refused=True))
         self.assertEqual(self.declaration.read_bytes(), linked)
 
@@ -573,10 +579,32 @@ class PublishTests(unittest.TestCase):
         self.git("add", "addons/radio/bad_link.py")
         self.assertIn("symlink", self.refusal("--dry-run").lower())
 
-    def program(self, name: str, greeting: str) -> str:
+    def current_source_stamp(self) -> str:
+        record = json.loads(subprocess.check_output(
+            ["sh", "scripts/lib/radio-source-id.sh", "."], cwd=self.repo, env=self.env, text=True,
+        ))
+        changed_at = "unknown" if record["changed_at"] is None else str(record["changed_at"])
+        return f"{record['source']}@{changed_at}"
+
+    def program(self, name: str, greeting: str, *, source_id: str | None = None) -> str:
         path = self.base / "bin" / name
         path.parent.mkdir(exist_ok=True)
-        path.write_text(f"#!/bin/sh\ncat <<'NAMES'\n{greeting}\nNAMES\n", encoding="utf-8")
+        stamp = self.current_source_stamp() if source_id is None else source_id
+        if stamp:
+            source_branch = (
+                'if [ "${1:-}" = "--source-id" ]; then\n'
+                f"  printf '%s\\n' {shlex.quote(stamp)}\n"
+                "  exit 0\n"
+                "fi\n"
+            )
+        else:
+            source_branch = (
+                'if [ "${1:-}" = "--source-id" ]; then\n'
+                f"  printf 'usage: %s\\n' {shlex.quote(name)} >&2\n"
+                "  exit 2\n"
+                "fi\n"
+            )
+        path.write_text(f"#!/bin/sh\n{source_branch}cat <<'NAMES'\n{greeting}\nNAMES\n", encoding="utf-8")
         path.chmod(0o755)
         return str(path)
 
@@ -598,11 +626,20 @@ class PublishTests(unittest.TestCase):
             self.assertTrue(knows(said))
 
     def test_a_program_that_the_worker_would_refuse_is_not_published(self):
-        for flag, name in (("--decide", "masc-radio-decide"), ("--recording", "masc-radio-recording")):
+        for flag, name, valid_greeting in (
+            ("--decide", "masc-radio-decide", clock_model.names_line()),
+            ("--recording", "masc-radio-recording", recording_decider.names_line()),
+        ):
             with self.subTest(name):
                 other = self.program(name, '{"names":{"key":["left"]}}')
                 for mode in (["--dry-run"], []):
                     self.assertIn(f"{name} names other keys", self.refusal(flag, other, *mode))
+                stale = self.program(name, valid_greeting, source_id="0" * 40 + "@1")
+                for mode in (["--dry-run"], []):
+                    self.assertIn(f"{name} was built from radio source {'0' * 40}", self.refusal(flag, stale, *mode))
+                legacy = self.program(name, valid_greeting, source_id="")
+                for mode in (["--dry-run"], []):
+                    self.assertIn(f"{name} does not report a valid radio source ID", self.refusal(flag, legacy, *mode))
                 Path(other).chmod(0o644)
                 self.assertIn("Pass the one built from the commit you publish", self.refusal(flag, other))
         # The worker runs the copy. A program that reads a file beside it answers only where it was built.

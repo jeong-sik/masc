@@ -20,11 +20,19 @@ let report path render =
       print_string (render result);
       exit (if result.failures = [] then 0 else 1)
 
+let print_source_id () =
+  match Radio_source_generated.stamp with
+  | Some stamp -> print_endline stamp
+  | None ->
+      prerr_endline "radio source ID unavailable";
+      exit 1
+
 let () =
   match Sys.argv with
   | [| _ |] -> serve ()
+  | [| _; "--source-id" |] -> print_source_id ()
   | [| _; "--report"; path |] -> report path Radio_clock_render.text
   | [| _; "--report"; path; "--json" |] -> report path (fun r -> Radio_clock_render.json r ^ "\n")
   | _ ->
-      prerr_endline "usage: masc-radio-decide [--report LOG [--json]]";
+      prerr_endline "usage: masc-radio-decide [--source-id | --report LOG [--json]]";
       exit 2

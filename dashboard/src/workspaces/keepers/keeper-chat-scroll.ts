@@ -3,9 +3,10 @@ import { useCallback, useEffect, useLayoutEffect, useRef, type RefObject } from 
 
 type Reading = 'following' | 'earlier' | 'unseen'
 
-/** Scroll heights are whole CSS pixels, but scrollTop can be fractional. */
+/** Scroll heights are whole CSS pixels, but scrollTop can be fractional.
+ *  A list with zero clientHeight is hidden or not yet laid out. */
 function atEnd(list: HTMLElement): boolean {
-  return Math.ceil(Math.max(0, list.scrollTop)) + list.clientHeight >= list.scrollHeight
+  return list.clientHeight > 0 && Math.ceil(Math.max(0, list.scrollTop)) + list.clientHeight >= list.scrollHeight
 }
 
 /** Where the reader is in the conversation, and whether it follows new messages. */
@@ -49,7 +50,8 @@ export function useTranscriptScroll(): TranscriptScroll {
     reading.value = 'following'
     list.scrollTop = list.scrollHeight
     // Keep the browser's clamped position, including any fractional part.
-    followedTop.current = list.scrollTop
+    // Before layout or while hidden, scrollTop 0 is not a followed end.
+    followedTop.current = atEnd(list) ? list.scrollTop : null
   }, [reading])
 
   const go = useCallback(() => {
@@ -62,9 +64,12 @@ export function useTranscriptScroll(): TranscriptScroll {
     const list = listRef.current
     if (!feed || !list || typeof ResizeObserver === 'undefined') return
     const observer = new ResizeObserver(() => {
-      if (heldPlace.current) return
+      if (heldPlace.current || list.clientHeight === 0) return
       if (reading.peek() === 'following') toBottom()
-      else if (atEnd(list)) reading.value = 'following'
+      else if (atEnd(list)) {
+        followedTop.current = list.scrollTop
+        reading.value = 'following'
+      }
     })
     observer.observe(feed)
     // A growing draft or the software keyboard can resize the history while
@@ -75,7 +80,7 @@ export function useTranscriptScroll(): TranscriptScroll {
 
   const onScroll = useCallback(() => {
     const list = listRef.current
-    if (!list) return
+    if (!list || list.clientHeight === 0) return
     if (reading.peek() === 'following' && list.scrollTop === followedTop.current) return
     if (atEnd(list)) {
       followedTop.current = list.scrollTop

@@ -3518,10 +3518,14 @@
 
 ; The browser consumes this data even when it is served without an OCaml build.
 (rule
- (alias runtest)
+ (alias runtest-account_check_contract)
  (action
   (diff %{workspace_root}/dashboard/src/workspaces/account/account-check-contract.json
         account-check-contract.json)))
+
+(alias
+ (name runtest)
+ (deps (alias runtest-account_check_contract)))
 
 (test
  (name test_runtime_verification_account)
@@ -4950,6 +4954,10 @@
  (action
   (run python3 %{dep:test_model_independent_owner.py} --binary %{dep:../bin/main_eio.exe})))
 
+(alias
+ (name runtest)
+ (deps (alias runtest-test_model_independent_owner)))
+
 (test
  (name test_keeper_declared_roster)
  (modules test_keeper_declared_roster)
@@ -5837,9 +5845,13 @@
 
 
 (rule
- (alias runtest)
+ (alias runtest-test_mcp_http_wire)
  (deps ../scripts/tests/test_mcp_http_wire.py ../scripts/lib/mcp_http_wire.py)
  (action (run python3 -I %{dep:../scripts/tests/test_mcp_http_wire.py})))
+
+(alias
+ (name runtest)
+ (deps (alias runtest-test_mcp_http_wire)))
 (include stanzas/test_runtime_standing_laws.inc)
 (include stanzas/test_runtime_standing_projection.inc)
 

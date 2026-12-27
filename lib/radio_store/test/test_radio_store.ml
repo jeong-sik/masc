@@ -440,7 +440,8 @@ let () =
       "editors",
       [ station "the production plan belongs to its date and editor" Radio_editor_cases.plans;
         station "only unresolved editions need attention" Radio_editor_cases.editions;
-        station "research follows the next programme and its own desk" Radio_editor_cases.research ];
+        station "research follows the next programme and its own desk" Radio_editor_cases.research;
+        station "the private desk does not read tomorrow's calendar" Radio_editor_cases.desk ];
       "curation",
       [ case "only the latest receipt can reissue a request after a restart" (fun ~state ~file:_ ->
           let first = using state (Radio_curation_cases.invite ~home:state) in

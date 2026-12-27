@@ -159,3 +159,23 @@ let research db =
   no_assignment (work db config other);
   save db config start (draft Briefs.Called_off);
   no_assignment (work db config editor)
+
+let desk db =
+  let config = station () in
+  request db config Editors.Music_research;
+  let expected = only (work db config editor).research in
+  (* A broken date in the temporary station makes any visit to the
+     production calendar fail. A research-only read still has a desk. *)
+  write db (fun writer -> Database.set_meta writer "production_day_start" "damaged");
+  let full = Database.snapshot db (fun file ->
+    Editors.mine file config ~actor:editor ~outputs ~current:true ~at:now ~heartbeat:None) in
+  Alcotest.(check bool) "the general report reads the production calendar" true (Result.is_error full);
+  let assignments actor = ok (Database.snapshot db (fun file ->
+    Editors.assignments file config ~actor ~outputs ~current:true ~at:now)) in
+  let before = changes db in
+  let item = only (assignments editor) in
+  let slot = number "slot_start" (Json.member "suggested_call" expected) in
+  suggested item "brief" slot;
+  Alcotest.(check string) "same research status" (text "state" expected) (text "state" item);
+  Alcotest.(check bool) "another editor has no assignment" true (List.is_empty (assignments other));
+  Alcotest.(check (list int)) "the short report made no writes" before (changes db)

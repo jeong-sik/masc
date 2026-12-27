@@ -127,10 +127,7 @@ val validate_nonexact_thinking_controls : Provider_config.t -> (unit, string) re
 
 (** Optional Claude [output_config], including adaptive [effort] and native
     JSON-schema format when requested. *)
-val output_config_for_config
-  :  Capabilities.anthropic_thinking_control
-  -> Provider_config.t
-  -> Yojson.Safe.t option
+val output_config_for_config : Provider_config.t -> Yojson.Safe.t option
 
 (** Resolve the Messages required [max_tokens] decision. Caller [None] falls
     back to a model-catalog ceiling or an explicit capability-override ceiling,

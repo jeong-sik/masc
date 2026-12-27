@@ -597,6 +597,40 @@ let test_spent_context_row_does_not_refuse_the_request () =
      | None -> false)
 ;;
 
+(* Reasoning with no producer leaves the request, and the context row it
+   answered goes with it. The request that sends the history reports that
+   once; asking about the same history reports nothing. *)
+let test_only_the_request_reports_a_spent_context_row () =
+  let config = native_context_config () in
+  let context = message ~origin:System_context User [Text "current context"] in
+  let orphan = message Assistant [Thinking {content="orphan"; signature=Some "synthetic"}] in
+  let messages = [message User [Text "first"]; context; orphan; message User [Text "second"]] in
+  let reports ask =
+    let count = ref 0 in
+    Diag.with_sink
+      (fun _ ~ctx:_ line ->
+         match Yojson.Safe.from_string line with
+         | `Assoc fields when List.assoc_opt "event" fields = Some (`String "spent_context_lowered")
+           -> incr count
+         | _ | (exception Yojson.Json_error _) -> ())
+      ask;
+    !count
+  in
+  check_int "the request reports the row" 1
+    (reports (fun () -> ignore (Backend_anthropic.build_request ~config ~messages () : string)));
+  check_int "a question about its reasoning reports nothing" 0
+    (reports (fun () ->
+       check_bool "the history can be read" true
+         (Result.is_ok
+            (Backend_anthropic.retained_prefix_reasoning_indices ~config ~tools:[] messages))));
+  check_int "stamping its response reports nothing" 0
+    (reports (fun () ->
+       check_bool "the response is stamped" true
+         (Option.is_some
+            (Backend_anthropic.transmitted_reasoning_prefix ~config ~messages ~tools:[]
+               ~response_content:[Thinking {content="answer"; signature=Some "synthetic"}] ()))))
+;;
+
 let test_inline_carrier_admission () =
   let module P = Reasoning_history_projection in
   let module I = Inline_content_replay in
@@ -651,6 +685,8 @@ let suites =
             test_native_context_placement_and_removed_assistant
       ; Alcotest.test_case "a spent context row does not refuse the request" `Quick
             test_spent_context_row_does_not_refuse_the_request
+      ; Alcotest.test_case "only the request reports a spent context row" `Quick
+            test_only_the_request_reports_a_spent_context_row
       ; Alcotest.test_case "other providers omit historical context" `Quick
             test_other_providers_omit_historical_context
       ; Alcotest.test_case "initial System preserves the native caller boundary" `Quick

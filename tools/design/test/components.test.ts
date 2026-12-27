@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { elementFile } from '../src/carry/components/element.ts'
 import { componentsOf, PAGE, scopeRootOf } from '../src/carry/components/part.ts'
 import { reactFiles } from '../src/carry/components/react.ts'
-import { partOf, written } from '../src/tree.ts'
+import { drawnOf, isText, partOf, written } from '../src/tree.ts'
 import { type Drawn, run } from './reacted.ts'
 
 /** Words that would end whatever they are written into, if they could. */
@@ -128,6 +128,15 @@ test('white space between tags is left out of a component only where no style of
   assert.equal(hours('<a-foot></a-foot>', '<pre><slot></slot></pre>'), 'Thu 10 to 6\nFri 10 to 8')
   assert.equal(hours('<style>main { white-space: pre-line }</style><main><a-foot></a-foot></main>'), 'Thu 10 to 6\nFri 10 to 8')
   assert.equal(hours('<style>p.c { white-space: pre-line }</style><p class="c">x</p><a-foot></a-foot>'), 'Thu 10 to 6 Fri 10 to 8')
+})
+
+test('a line end beside something that draws nothing is no space around a part', () => {
+  const textsOf = (html: string) => drawnOf(partOf(html)).filter(isText).map(t => t.value)
+  for (const undrawn of ['<style>b{}</style>', '<script>0</script>', '<template><i>No</i></template>', '<link rel="icon" href="a.svg">', '<meta name="a" content="b">', '<title>No</title>', '<!-- No -->']) {
+    assert.deepEqual([textsOf(`<b>Rye</b>\n${undrawn}\n`), textsOf(`\n${undrawn}\n<b>Rye</b>`)], [[], []], undrawn)
+  }
+  // A line that is broken is drawn, so what stands before it is inside of the part.
+  assert.deepEqual(textsOf('<b>Rye</b>\n<br>\n'), ['\n'])
 })
 
 test('words beside an element are one text in a component, as in the page', () => {

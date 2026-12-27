@@ -96,8 +96,8 @@ function groupOf(way: Way): Group {
   }
   // Count only what came or went with each element. The quoted words may say the same thing.
   if (!('text' in first.what) || !first.what.enclosed) return group
-  const n = first.what.enclosed, count = `with ${n} element${n > 1 ? 's' : ''} in ${way.length > 1 ? 'each' : 'it'}`
-  return first.thing?.is ? { ...group, said: [...group.said, count] } : { ...group, always: `${group.always}, ${count}` }
+  const n = first.what.enclosed
+  return { ...group, always: `${group.always}, with ${n} element${n > 1 ? 's' : ''} in ${way.length > 1 ? 'each' : 'it'}` }
 }
 
 /** The order of the page. Those that the first frame does not have come last. */

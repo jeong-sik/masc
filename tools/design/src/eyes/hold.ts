@@ -2,7 +2,7 @@
 // go again. Attributes and the browser's own dialogs do some of it, and its
 // inspector does what only a hand brings about. No script of the page runs.
 import type { State } from '../protocol.ts'
-import { HELD } from './able.ts'
+import { choiceAround, HELD } from './able.ts'
 import type { Drawing } from './look.ts'
 
 /** Under this name the page keeps how to take back what was done to it. */
@@ -17,7 +17,7 @@ export interface Hold {
   back(): Promise<void>
 }
 
-/** Runs inside the page, so it holds everything it uses. Gives the pseudo-classes to force, in the order of the elements that ask for them. */
+/** Runs inside the page. Gives the pseudo-classes to force, in the order of the elements that ask for them. */
 function turn(state: State, which: readonly number[], HELD: string, UNDO: string, FORCE: string): string[][] {
   const held: readonly HTMLElement[] = Reflect.get(globalThis, HELD) ?? [], undo: (() => void)[] = []
   Reflect.set(globalThis, UNDO, undo)
@@ -56,14 +56,11 @@ function turn(state: State, which: readonly number[], HELD: string, UNDO: string
     // A press leaves no ring on what it opens.
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
   }
-  /** What holds several of which one is chosen at a time. */
-  const GROUPS = new Map([['tab', '[role="tablist"]'], ['radio', '[role="radiogroup"]'], ['option', '[role="listbox"]'], ['menuitemradio', ':is([role="group"], [role="menu"])']])
   const check = (e: HTMLElement) => {
     if (e instanceof HTMLInputElement) { e.checked = !e.checked; return }
     const name = ['aria-pressed', 'aria-selected', 'aria-checked'].find(name => e.hasAttribute(name)) ?? (e.matches('[role="tab"], [role="option"]') ? 'aria-selected' : 'aria-checked')
     flip(e, name)
-    const role = e.getAttribute('role') ?? '', holds = GROUPS.get(role)
-    const group = holds && e.getAttribute(name) === 'true' ? e.closest(`${holds}:not([aria-multiselectable="true"])`) : null
+    const role = e.getAttribute('role') ?? '', group = e.getAttribute(name) === 'true' ? choiceAround(e) : null
     if (!group) return
     // On the page a script lets go of the one that was chosen, and shows the panel of the new one instead.
     const comes = named(e, 'aria-controls')
@@ -107,6 +104,7 @@ function turn(state: State, which: readonly number[], HELD: string, UNDO: string
   }
   return [...document.querySelectorAll(`[${FORCE}]`)].map(e => e.getAttribute(FORCE)!.split(' '))
 }
+turn.uses = [choiceAround]
 
 /** Takes the marks away, and names the animations that run. In a page at rest none does. */
 function begun(FORCE: string): string[] {

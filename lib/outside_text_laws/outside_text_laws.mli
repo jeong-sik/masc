@@ -82,6 +82,8 @@ type answerer =
 | Asks_judge
 | Asks_person
 
+val queue_chat_review : answerer -> bool -> bool
+
 type ('p, 's) tool_ref =
 | Known of effect_kind * ('p, 's) identity list
 | Unresolved

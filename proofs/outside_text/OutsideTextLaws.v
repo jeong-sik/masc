@@ -125,6 +125,15 @@ Inductive answerer : Type :=
 | Asks_judge
 | Asks_person.
 
+(** Only a rule requiring a person can replace a live chat wait with a
+    question on the Gate. Ordinary chat policy and the judge keep their
+    own routes. The absence of a deadline never supplies an answer. *)
+Definition queue_chat_review (who : answerer) (bounded : bool) : bool :=
+  match who with
+  | Asks_person => negb bounded
+  | No_question | Asks_judge => false
+  end.
+
 (** [answerer_le a b]: [b] is at least as strict as [a]. *)
 Definition answerer_le (a b : answerer) : Prop :=
   match a, b with

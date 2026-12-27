@@ -1221,5 +1221,7 @@ let suites =
             test_study_observation
       ; Alcotest.test_case "Read the published quiz and its review" `Quick
             Test_wire_study.read_observation
+      ; Alcotest.test_case "Study pages keep the same question, revision and byte range" `Quick
+            Test_wire_study.page_protocol
       ] )
   ]

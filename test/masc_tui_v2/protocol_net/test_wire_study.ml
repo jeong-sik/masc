@@ -1,6 +1,49 @@
 open Masc_tui_protocol
 open Test_protocol_net_fixture
 
+let package max_reply_bytes =
+  `Assoc ["resources", `Assoc ["max_reply_bytes", `Int max_reply_bytes]]
+
+let page_protocol () =
+  let module Pages = Wire_study_pages in
+  let revision = " v:오늘 / 1 " and ask_id = "ask-7" in
+  let frame = 512 in
+  let start marker =
+    Pages.start ~instance:(`Assoc ["package", package frame]) ~ask_id marker in
+  let rejects label result = Alcotest.(check bool) label true (Result.is_error result) in
+  List.iter (fun marker -> rejects "cannot start without an unambiguous revision" (start marker))
+    [`Null; `Assoc []; `Assoc ["revision", `String " "];
+     `Assoc ["revision", `String revision; "revision", `String "other"]];
+  let first = expect_ok "start the published study" (start (`Assoc ["revision", `String revision])) in
+  let request cursor offset =
+    let args = Pages.arguments cursor in
+    Alcotest.(check bool) "the worker sees the original revision and the raw byte offset" true
+      (json_field "kind" args = `String "study_page" && json_field "revision" args = `String revision
+       && json_field "ask_id" args = `String ask_id && json_field "offset" args = `Int offset)
+  in
+  request first 0;
+  let page ?(revision = revision) ?(ask_id = ask_id) ?(bytes = 3) offset data =
+    `Assoc [ "kind", `String "study_page"; "ask_id", `String ask_id; "revision", `String revision;
+             "offset", `Int offset; "bytes", `Int bytes; "data_base64", `String data;
+             "io.github.jeong-sik/masc.observation-effect", `String "reads_only" ] in
+  List.iter (fun invalid -> rejects "the first page must fit and advance" (Pages.decode first invalid))
+    [ page 0 ""; page 0 "%%%%"; page 0 "YR=="; page 0 "YWJjZA=="; page (-1) "YQ==";
+      page ~bytes:0 0 "YQ=="; page ~bytes:(Sys.max_string_length + 1) 0 "YQ==";
+      page ~bytes:frame 0 (String.make (frame + 4) 'A') ];
+  let next = match expect_ok "first byte" (Pages.decode first (page 0 "YQ==")) with
+    | { data = "a"; next = Some next } -> next
+    | _ -> Alcotest.fail "a prefix is not the complete record" in
+  request next 1;
+  let valid = page 1 "YmM=" in
+  List.iter (fun invalid -> rejects "never append a different or stalled page" (Pages.decode next invalid))
+    [ page 1 ""; page 0 "YmM="; page 2 "Yw=="; page 1 "YWJj"; page ~bytes:2 1 "Yg==";
+      page ~revision:(String.trim revision) 1 "YmM="; page ~ask_id:"other" 1 "YmM=";
+      `Assoc (("offset", `Int 1) :: Yojson.Safe.Util.to_assoc valid);
+      `Assoc ["kind", `String "study_changed"]; `Assoc ["kind", `String "study_unavailable"] ];
+  match expect_ok "last two bytes" (Pages.decode next valid) with
+  | { data = "bc"; next = None } -> ()
+  | _ -> Alcotest.fail "the reader must stop exactly at the declared length"
+
 (* The projection used by test_operator_quiz_golden. The host adds the
    instance namespace and the live installation to the worker's output. *)
 let observation ?explanation instance_id =

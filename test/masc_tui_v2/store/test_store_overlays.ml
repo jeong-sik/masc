@@ -499,6 +499,7 @@ let test_ux_batch2_modals_settings_overlays () =
             decision = Wire_verification.Harness_reject;
             reason = "";
             evaluator_runtime = "claude";
+            review_request_id = None;
             notes_hash =
               "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
           };

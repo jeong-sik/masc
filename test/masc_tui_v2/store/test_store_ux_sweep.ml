@@ -569,6 +569,7 @@ let test_ux_sweep_12_fixes () =
             reason = "";
             evaluator_runtime = "glm";
             notes_hash = hash64;
+            review_request_id = Some v1.request_id;
           };
         ];
       unreadable_verdicts_count = 0;
@@ -840,7 +841,7 @@ let test_ux_sweep_12_fixes () =
   let hash_tk2 =
     "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
   in
-  let mk_hv tid h : Wire_verification.harness_verdict_row =
+  let mk_hv ?review_request_id tid h : Wire_verification.harness_verdict_row =
     {
       timestamp = 1000.0;
       task_id = tid;
@@ -850,6 +851,7 @@ let test_ux_sweep_12_fixes () =
       reason = "";
       evaluator_runtime = "claude";
       notes_hash = h;
+      review_request_id;
     }
   in
   let hh_two : Wire_verification.harness_health =
@@ -871,7 +873,9 @@ let test_ux_sweep_12_fixes () =
           distinct_runtime_rate = Some 1.0;
           unreadable_record_count = 0;
         };
-      recent_verdicts = [ mk_hv "tk-1" hash_tk1; mk_hv "tk-2" hash_tk2 ];
+      recent_verdicts =
+        [ mk_hv ~review_request_id:v1.request_id tk1.id hash_tk1
+        ; mk_hv ~review_request_id:v2.request_id tk2.id hash_tk2 ];
       unreadable_verdicts_count = 0;
     }
   in
@@ -901,6 +905,39 @@ let test_ux_sweep_12_fixes () =
            (fun (f : Model.modal_form_field) -> f.key)
            (List.nth_opt md.fields md.active_field)
      | None -> None);
+  let correct model health =
+    let work = Work_store.apply_harness_health ~observed_at:t0 health model.Model.work in
+    let updated, _ = step { model with work } (char_k "h") in
+    updated.nav.overlay
+  in
+  let first = mk_hv ~review_request_id:v1.request_id tk1.id hash_tk1 in
+  let second = mk_hv ~review_request_id:v2.request_id tk2.id hash_tk2 in
+  let previous = mk_hv ~review_request_id:"earlier" tk1.id hash64 in
+  Alcotest.(check bool) "no other task is substituted when the selected task has no judgment"
+    true (Option.is_none (correct m_gd_two hh_linked));
+  Alcotest.(check bool) "an earlier review cannot stand for the pending submission"
+    true (Option.is_none (correct m_gd { hh_two with recent_verdicts = [ previous; second ] }));
+  Alcotest.(check bool) "the active submission wins even if an older one appears first"
+    true (Option.equal Nav.equal_overlay
+      (Some (Nav.Inline_action (Nav.Harness_overrule hash_tk1)))
+      (correct m_gd { hh_two with recent_verdicts = [ previous; first ] }));
+  Alcotest.(check bool) "a finished task with different submissions requires choosing the verdict"
+    true (Option.is_none (correct m_gd_two
+      { hh_two with recent_verdicts = [ second; mk_hv tk2.id hash64 ] }));
+  Alcotest.(check bool) "a repeat judgment for the same submission has one label target"
+    true (Option.equal Nav.equal_overlay
+      (Some (Nav.Inline_action (Nav.Harness_overrule hash_tk2)))
+      (correct m_gd_two { hh_two with recent_verdicts = [ second; second ] }));
+  Alcotest.(check bool) "one visible submission in a truncated history may not be unique"
+    true (Option.is_none (correct m_gd_two { hh_two with recent_verdicts = [ second ] }));
+  Alcotest.(check bool) "an unreadable judgment prevents guessing a task's sole submission"
+    true (Option.is_none (correct m_gd_two { hh_two with unreadable_verdicts_count = 1 }));
+  let stale =
+    { m_gd_two.work with harness_health = Observed.invalidate m_gd_two.work.harness_health }
+  in
+  let stale_h, _ = step { m_gd_two with work = stale } (char_k "h") in
+  Alcotest.(check bool) "a stale list cannot pick a submission on behalf of the operator"
+    true (Option.is_none stale_h.nav.overlay);
   (* 9g. Finding #7: Zoomed Goal Raw JSON scrolls json_scroll_offset on wide & <88 cols *)
   let m_gd_json =
     let m1, _ = Nav_jump.jump_to_goal ~zoomed:true m_work "g-exec" in

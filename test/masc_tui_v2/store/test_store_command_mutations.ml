@@ -390,17 +390,36 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
             reason = "";
             evaluator_runtime = "glm";
             notes_hash = valid_hash64;
+            review_request_id = Some "ver-100";
           };
         ];
       unreadable_verdicts_count = 0;
     }
   in
-  let m_vdive_hh =
-    {
-      m_vdive with
-      work = Work_store.apply_harness_health ~observed_at:t0 hh_snap_for_task m_vdive.work;
-    }
+  let reviewed =
+    match hh_snap_for_task.recent_verdicts with
+    | [ row ] -> row
+    | _ -> Alcotest.fail "expected a single review fixture"
   in
+  let same_task =
+    { reviewed with review_request_id = Some "ver-previous"; notes_hash = String.make 64 'f' }
+  in
+  let other_task = { reviewed with task_id = "task-101"; notes_hash = String.make 64 'e' } in
+  let with_verdicts (model : Model.t) recent_verdicts =
+    let calibration = { hh_snap_for_task.calibration with total_verdicts = List.length recent_verdicts } in
+    let health = { hh_snap_for_task with recent_verdicts; calibration } in
+    { model with work = Work_store.apply_harness_health ~observed_at:t0 health model.work }
+  in
+  let no_correction verdicts =
+    let model, commands = step (with_verdicts m_vdive verdicts) (char_key "h") in
+    Option.is_none model.nav.overlay && Option.is_some model.toast
+    && not (has_cmd (function Cmd.Http_post _ -> true | _ -> false) commands)
+  in
+  Alcotest.(check bool) "a different submission to this task cannot stand for the selected request"
+    true (no_correction [ same_task; other_task; { reviewed with review_request_id = None } ]);
+  Alcotest.(check bool) "two different submissions under one request require a direct choice"
+    true (no_correction [ reviewed; { reviewed with notes_hash = same_task.notes_hash } ]);
+  let m_vdive_hh = with_verdicts m_vdive [ same_task; other_task; reviewed ] in
   let m_hov, _ = step m_vdive_hh (char_key "h") in
   Alcotest.(check bool)
     "Verification_inspector [h] auto-seeds linked 64-hex notes_hash and focuses reason"
@@ -412,25 +431,24 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
      | Some md -> md.active_field = 1
      | None -> false);
   let m_hov_typed, _ = step m_hov (char_key "r") in
+  let m_hov_typed = with_verdicts m_hov_typed [ other_task; reviewed; same_task ] in
   let _, cmds_hov = step m_hov_typed (key Keymap.Input.Enter) in
-  Alcotest.(check bool) "Harness_overrule submit emits Post_harness_overrule" true
-    (has_cmd
-       (function
-         | Cmd.Http_post
-             {
-               req =
-                 Cmd.Post_harness_overrule
-                   {
-                     notes_hash;
-                     verdict = `Approve;
-                     reason = "r";
-                   };
-               _;
-             }
-           when String.equal notes_hash valid_hash64 ->
-             true
-         | _ -> false)
-       cmds_hov);
+  let bodies =
+    List.filter_map (function
+      | Cmd.Http_post { req = (Cmd.Post_harness_overrule _ as post); _ } ->
+          Some (Cmd.post_request_body post)
+      | _ -> None) cmds_hov
+  in
+  (match bodies with
+   | [ body ] ->
+       let member key = Yojson.Safe.Util.member key body |> Yojson.Safe.Util.to_string in
+       Alcotest.(check string) "refresh preserves the selected request on submit" valid_hash64
+         (member "notes_hash");
+       Alcotest.(check string) "correction decision" "approve" (member "verdict");
+       Alcotest.(check string) "correction reason" "r" (member "reason");
+       Alcotest.(check bool) "the terminal does not share a note without a preview" false
+         (List.mem_assoc "shared_note" (Yojson.Safe.Util.to_assoc body))
+   | _ -> Alcotest.fail "the correction should send one request");
   let m_vjson, _ = step m_vdive (char_key " ") in
   Alcotest.(check bool) "Work_dive [Space] toggles show_raw_json" true
     m_vjson.infra.show_raw_json;

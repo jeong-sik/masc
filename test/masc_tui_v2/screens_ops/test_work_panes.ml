@@ -778,6 +778,7 @@ let test_harness_list () =
           reason = "";
           evaluator_runtime = "judge";
           notes_hash = "";
+          review_request_id = None;
         }
       in
       Work_store.apply_harness_health ~observed_at:at

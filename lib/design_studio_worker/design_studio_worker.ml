@@ -11,6 +11,7 @@ module Foundation = Design_studio_foundation
 module Jobs = Design_studio_jobs
 module Judge = Design_studio_judge
 module Kit = Design_studio_kit
+module Mix = Design_studio_mix
 module Names = Design_studio_names
 module Operator = Design_studio_operator
 module Pieces = Design_studio_pieces

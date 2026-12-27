@@ -55,7 +55,7 @@ let questions_and_what_became_of_them ~sw folder =
   let hears said words =
     shows (ask [ 1; 2 ]);
     let asked = List.hd (ok (Store.read run.kit.store (fun db -> Rounds.newest db ~most:1))) in
-    let answer = { Rounds.said; because = [ Colour ]; words; who = None; at = 7. } in
+    let answer = { Rounds.said; because = [ Colour ]; words; who = Some "acct-mina"; at = 7. } in
     ok (Rounds.finish run.kit.store asked (Answered answer) ~now:7.) in
   hears (This 2) "제목은 작게요";
   shows (ask [ 2 ]);
@@ -69,9 +69,9 @@ let questions_and_what_became_of_them ~sw folder =
   texts "and all designs are there" [ card ] designs;
   is "on one page" true (next = None);
   texts "what became of each" [
-      "6 open"; "5 이름 없는 사람 words 간판을 보고 오세요"; "4 이름 없는 사람 none 둘 다 어두워요";
-      "3 이름 없는 사람 alike 글자만 달라요"; "2 withdrawn: 전화로 들었습니다";
-      "1 이름 없는 사람 this 제목은 작게요" ] (story run).rounds
+      "6 open"; "5 acct-mina words 간판을 보고 오세요"; "4 acct-mina none 둘 다 어두워요";
+      "3 acct-mina alike 글자만 달라요"; "2 withdrawn: 전화로 들었습니다";
+      "1 acct-mina this 제목은 작게요" ] (story run).rounds
 
 (* The board has it from the disk, and the host in the question that it puts into the Inbox. *)
 let a_line_above_the_question ~sw folder =
@@ -196,7 +196,7 @@ let what_went_out_comes_with_its_files ~sw folder =
   goes_out ();
   let releases = (story run).releases in
   texts "each says who had chosen it" [
-    "1.0.1 patch, draft 1 by bakery, chosen by 이름 없는 사람 in round 1";
+    "1.0.1 patch, draft 1 by bakery, chosen by no account in round 1";
     "1.0.0 first, draft 1 by bakery, chosen by nobody" ] (List.map fst releases);
   let _, _, designs, _ = reads run Board.front "board" [] in
   texts "the design has the newest" [ "slow-bread: 2 drafts, the last one is 2. Out: 1.0.1" ] designs;

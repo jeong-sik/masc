@@ -48,7 +48,8 @@ export interface Draft {
 export type Answer = {
   readonly because: readonly Facet[]
   readonly words: string
-  readonly who: string
+  /** The account of whoever gave it. */
+  readonly who: string | null
   readonly at: number
 } & (
   | { readonly answer: 'this'; readonly draft: number }
@@ -122,7 +123,7 @@ export interface Release {
   readonly at: number
   readonly who: string
   /** The person who chose this draft, and in which round. `null` when nobody did. */
-  readonly chosen: { readonly who: string; readonly round: number; readonly at: number } | null
+  readonly chosen: { readonly who: string | null; readonly round: number; readonly at: number } | null
   readonly tar: string
   readonly bytes: number
 }
@@ -251,7 +252,7 @@ const DraftShape: WireSchema<Draft> = Schema.Struct({
   })),
 })
 
-const answerRest = { because: Schema.Array(FacetWord), words: Schema.String, who: Schema.String, at: Seconds }
+const answerRest = { because: Schema.Array(FacetWord), words: Schema.String, who: Schema.NullOr(Schema.String), at: Seconds }
 const AnswerShape: WireSchema<Answer> = Schema.Union(
   Schema.Struct({ answer: Schema.Literal('this'), draft: FromOne, ...answerRest }),
   Schema.Struct({ answer: Schema.Literal('alike', 'none', 'words'), ...answerRest }),
@@ -290,7 +291,7 @@ const CardShape: WireSchema<Card> = Schema.Struct({
 
 const ReleaseShape: WireSchema<Release> = Schema.Struct({
   version: Schema.NonEmptyString, draft: FromOne, kind: Schema.String, at: Seconds, who: Schema.String,
-  chosen: Schema.NullOr(Schema.Struct({ who: Schema.String, round: FromOne, at: Seconds })),
+  chosen: Schema.NullOr(Schema.Struct({ who: Schema.NullOr(Schema.String), round: FromOne, at: Seconds })),
   tar: Sha, bytes: FromOne,
 })
 

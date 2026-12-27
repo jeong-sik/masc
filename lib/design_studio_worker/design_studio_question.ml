@@ -25,8 +25,6 @@ let facet_label = function
   | Shape -> "모양"
   | Motion -> "움직임"
 
-let called who = Option.value who ~default:"이름 없는 사람"
-
 let choice id label : Yojson.Safe.t = `Assoc [ "choice_id", `String id; "label", `String label ]
 
 let question ?hint id ~header ~mode ~choices prompt : Yojson.Safe.t =
@@ -135,12 +133,9 @@ let answer (round : Rounds.t) result =
   let* said = picked round (to_question which) in
   let* because = reasons round (to_question why) in
   let* responder = Json.required_object_field result "responder" in
-  let* name = Json.optional_string_field responder "display_name" in
-  let* id = Json.optional_string_field responder "actor_id" in
+  let* who = Json.optional_string_field responder "actor_id" in
   let* at = Json.required_nullable_float_field result "answered_at" in
   let+ at = Option.to_result at ~none:"the host says no time" in
-  let is_there name = not (String.equal (String.trim name) "") in
-  let who = List.find_opt is_there (List.concat_map Option.to_list [ name; id ]) in
   { Rounds.said; because; words = written responses; who; at }
 
 (* -- What the host is asked, and what it answers. -- *)

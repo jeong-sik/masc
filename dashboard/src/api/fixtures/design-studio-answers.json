@@ -161,7 +161,7 @@
         "shown": { "1": [{ "frame": "390", "width": 390, "height": 865, "picture": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a", "glance": "1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b" }] },
         "who": "bakery",
         "at": 1798243580.25,
-        "answer": { "answer": "words", "because": [], "words": "간판을 보고 오세요", "who": "operator", "at": 1798243585.5 },
+        "answer": { "answer": "words", "because": [], "words": "간판을 보고 오세요", "who": null, "at": 1798243585.5 },
         "withdrawn": null
       },
       {

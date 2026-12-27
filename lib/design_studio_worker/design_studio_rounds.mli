@@ -28,7 +28,7 @@ type answer = {
   said : said;
   because : Foundation.facet list;
   words : string;  (** Perhaps empty. *)
-  who : string option;  (** As the host named them. *)
+  who : string option;  (** Their account. The host has no names of people. *)
   at : float;
 }
 

@@ -21,9 +21,6 @@ val label : int -> string
 val facet_label : Foundation.facet -> string
 (** What the person sees for a reason. *)
 
-val called : string option -> string
-(** What whoever answered is called where people read it. *)
-
 type t
 (** The questions of a store as the host hears of them. *)
 

@@ -302,6 +302,7 @@ val update_post_with_outcome :
   post_id:string ->
   editor:string ->
   content:string ->
+  ?check_current:(post -> (unit, board_error) result) ->
   ?title:string ->
   ?body:string ->
   ?new_author:string ->

@@ -598,10 +598,10 @@ let emit_post_edited (post : Board.post) =
   emit_board_sse_event ~visibility:(Some post.visibility)
     (Post_changed { post_id = Board.Post_id.to_string post.id; change = Post_edited })
 
-let update_post_with_unresolved ~post_id ~editor ~content ?title ?body ?new_author () =
+let update_post_with_unresolved ~post_id ~editor ~content ?check_current ?title ?body ?new_author () =
   let store = backend () in
       match Board.update_post_with_outcome store ~lookup:(recipient_lookup ())
-        ~post_id ~editor ~content ?title ?body ?new_author () with
+        ~post_id ~editor ~content ?check_current ?title ?body ?new_author () with
       | Error _ as error -> error
       | Ok { edited = post; content_changed = false; recorded_audience = _; unresolved } ->
         emit_post_edited post;

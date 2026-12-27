@@ -1,6 +1,6 @@
-// Saves the page as it stands now as one file that runs nothing, for design_import with "from": "page".
-// All of it is one expression, for the `source` of an `evaluate` step. It sends nothing to anybody.
 (async () => {
+  // Saves the page as it stands now as one file that runs nothing, for design_import with "from": "page".
+  // All of it is one expression, for the `source` of an `evaluate` step. It sends nothing to anybody.
   let room = 400000 // letters for pictures; with 0 all of them stay behind
   const left = new Map(), moves = [], live = document.documentElement
   const leave = what => left.set(what, (left.get(what) ?? 0) + 1)

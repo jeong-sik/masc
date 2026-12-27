@@ -315,9 +315,8 @@ type http_error =
       }
   (** A connection function could not open a connection to the origin: the
       name lookup, the TLS setup, the TCP connect or the TLS handshake
-      failed. No byte of the request was written. Only the connection
-      functions of this module and of the exact-output measurement transport
-      return it, and only before a request is dispatched: {!post_sync_once}
+      failed. No byte of the request was written. Only {!Http_connection}
+      returns it, and only before a request is dispatched: {!post_sync_once}
       refuses a [Connect_failed] carried in {!Dispatch_started_error} or
       {!Response_received_error}. Every other failure, including a failure on
       an open connection, stays {!NetworkError}. [kind] is read the way
@@ -366,9 +365,7 @@ val classify_network_exn : exn -> http_error option
     a {!Connect_failed} of the same [kind], except that [EADDRNOTAVAIL] is
     [Local_resource_exhaustion] here; a [Failure] becomes a
     [Connect_failed] of kind [Unknown]. A reserved exception, a deadline and
-    an unclassified exception are raised again with [bt]. Every connection
-    function calls this one, so the provider transport and the exact-output
-    measurement transport read the same exception the same way. *)
+    an unclassified exception are raised again with [bt]. *)
 val connection_failure : exn -> Printexc.raw_backtrace -> ('a, http_error) result
 
 (** [true] for {!Connect_failed}. A receipt that carries it after dispatch

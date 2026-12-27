@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { gzipSync } from 'node:zlib'
 import { build, type Rollup } from 'vite'
 import { afterEach, describe, expect, it } from 'vitest'
 
@@ -74,7 +75,7 @@ describe('dashboard production bundle preloads', () => {
     }
   })
 
-  it('keeps only the vendor runtime chunk in the initial preload list', async () => {
+  it.each([1, 2048, 4096, 8192, 16384, 32768])('measures cold JavaScript for a target of %i bytes', async (target) => {
     const outDir = mkdtempSync(join(tmpdir(), 'masc-dashboard-preload-'))
     outDirs.push(outDir)
 
@@ -87,6 +88,7 @@ describe('dashboard production bundle preloads', () => {
       logLevel: 'silent',
       build: {
         outDir,
+        rollupOptions: { output: { experimentalMinChunkSize: target } },
         emptyOutDir: true,
         manifest: true,
         sourcemap: false,
@@ -145,6 +147,29 @@ describe('dashboard production bundle preloads', () => {
     expect(chunks.some(chunk => chunk.code.includes(JSON.stringify(identity.source_identity)))).toBe(true)
     const entryChunk = chunks.find(chunk => chunk.isEntry && chunk.facadeModuleId?.endsWith('/index.html'))
     if (!entryChunk) throw new Error('dashboard entry chunk missing')
+    const sizes = new Map(chunks.map(chunk => [chunk.fileName, gzipSync(chunk.code).byteLength]))
+    const report = (name: string, ...modules: string[]) => {
+      const roots = modules.map(suffix => {
+        const owner = chunks.find(chunk => chunk.moduleIds.some(id => id.endsWith('/src/workspaces/' + suffix)))
+        if (!owner) throw new Error('not in bundle: ' + suffix)
+        return owner
+      })
+      const closure = new Set([entryChunk, ...roots].flatMap(chunk => staticChunkClosure(chunks, chunk)))
+      const gzipBytes = [...closure].reduce((sum, file) => {
+        const bytes = sizes.get(file.fileName)
+        if (bytes === undefined) throw new Error('no gzip data')
+        return sum + bytes
+      }, 0)
+      process.stdout.write('CASEBOOK_BUNDLE ' + JSON.stringify({
+        name, target, requests: closure.size, gzipBytes, totalChunks: chunks.length,
+      }) + '\n')
+    }
+    report('shell')
+    report('keepers', 'keepers/index.ts')
+    report('chat', 'keepers/index.ts', 'keepers/keeper-chat-tab.ts')
+    report('portrait', 'keepers/index.ts', 'keepers/keeper-portrait-candle-tab.ts')
+    report('goals', 'work/index.ts', 'work/goals-tab.ts')
+    report('lanes', 'lanes/workflows-tab.ts')
     const initialModuleIds = staticChunkClosure(chunks, entryChunk)
       .flatMap(chunk => Object.keys(chunk.modules))
       .map(moduleId => moduleId.replaceAll('\\', '/'))

@@ -4,7 +4,6 @@ open Types
    [Agent_tools]. *)
 open Llm_provider.Types
 open Agent_tool_execution_types
-open Result.Syntax
 
 let tool_use_blocks blocks =
   List.filter_map
@@ -145,37 +144,19 @@ let recovered_batch_completion ~invocations tool_results =
         | Audio _ -> None)
       tool_results
   in
-  let terminal_invocations =
-    List.filter
+  let terminal_dispositions =
+    List.filter_map
       (fun invocation ->
          match Tool_contract.Invocation.completion invocation with
-         | Tool_contract.Terminal_after_success _ -> true
-         | Tool_contract.Continue_after_success -> false)
+         | Tool_contract.Terminal_after_success disposition -> Some disposition
+         | Tool_contract.Continue_after_success -> None)
       invocations
   in
-  match invocations, terminal_invocations with
+  match invocations, terminal_dispositions with
   | _, [] -> Ok Continue_after_batch
-  | [ invocation ], [ terminal_invocation ] ->
-    let schedule = Tool_contract.Invocation.schedule terminal_invocation in
-    let* () =
-      Execution_tool_schedule.validate_completion
-        ~completion:(Tool_contract.Invocation.completion terminal_invocation)
-        schedule
-      |> Result.map_error (fun _ ->
-        Error.Internal "persisted terminal invocation violates singleton admission")
-    in
-    if
-      not
-        (String.equal
-           (Tool_contract.Invocation.tool_use_id invocation)
-           (Tool_contract.Invocation.tool_use_id terminal_invocation))
-    then
-      Error
-        (Error.Internal
-           "persisted terminal invocation identity differs from terminal authority")
-    else (
-      let tool_use_id = Tool_contract.Invocation.tool_use_id invocation in
-      match List.assoc_opt tool_use_id result_by_id with
+  | [ invocation ], [ disposition ] ->
+    let tool_use_id = Tool_contract.Invocation.tool_use_id invocation in
+    (match List.assoc_opt tool_use_id result_by_id with
       | None ->
         Error
           (Error.Internal ("missing durable result for terminal invocation " ^ tool_use_id))
@@ -192,28 +173,18 @@ let recovered_batch_completion ~invocations tool_results =
                   | Unattributed_tool_error)
               ; _
               } ) ->
-        (match Tool_contract.Invocation.completion invocation with
-         | Tool_contract.Terminal_after_success Tool_contract.Proven_pre_effect ->
-           Ok Continue_after_batch
-         | Tool_contract.Terminal_after_success
-             ((Tool_contract.Proven_post_effect | Tool_contract.Effect_outcome_unknown) as
-              effect_disposition) ->
-           Ok (Terminal_failed { invocation; effect_disposition; detail })
-         | Tool_contract.Continue_after_success ->
-           Error
-             (Error.Internal "persisted terminal invocation lost its terminal completion"))
+        (match disposition with
+         | Tool_contract.Proven_pre_effect -> Ok Continue_after_batch
+         | (Tool_contract.Proven_post_effect | Tool_contract.Effect_outcome_unknown) as
+           effect_disposition ->
+           Ok (Terminal_failed { invocation; effect_disposition; detail }))
       | Some (detail, Tool_failed { failure_kind = Writer_exited_tool_error; _ }) ->
-        (match Tool_contract.Invocation.completion invocation with
-         | Tool_contract.Terminal_after_success _ ->
-           Ok
-             (Terminal_failed
-                { invocation
-                ; effect_disposition = Tool_contract.Effect_outcome_unknown
-                ; detail
-                })
-         | Tool_contract.Continue_after_success ->
-           Error
-             (Error.Internal "persisted terminal invocation lost its terminal completion")))
+        Ok
+          (Terminal_failed
+             { invocation
+             ; effect_disposition = Tool_contract.Effect_outcome_unknown
+             ; detail
+             }))
   | _, [ _ ] ->
     Error
       (Error.Internal "persisted terminal invocation is mixed with an ordinary invocation")

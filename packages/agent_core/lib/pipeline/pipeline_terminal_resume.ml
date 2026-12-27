@@ -5,7 +5,6 @@ open Result.Syntax
 let replay ~persist_checkpoint ~refusal agent ~response ~turn ~invocations ~tool_results tool_uses =
   let* report =
     Pipeline_terminal_tool.recovered_report
-      ~response
       ~turn
       ~invocations
       ~tool_results

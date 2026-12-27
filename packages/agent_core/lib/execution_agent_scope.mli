@@ -235,9 +235,9 @@ val provider_invocations_settled : provider_attempt -> (bool, error) result
     ordered by planned index. *)
 val provider_invocations : provider_attempt -> (invocation_authority list, error) result
 
-(** Compare a restored ToolUse occurrence to exact persisted authority. This
-    validates id, order, turn, name, input, schedule, and completion without
-    consulting the current tool catalog. *)
+(** Compare a restored ToolUse occurrence to exact persisted authority: id,
+    order, turn, name and input, without consulting the current tool catalog.
+    [Execution_event.make_node] judged the schedule and the completion. *)
 val validate_invocation_authority
   :  invocation_authority
   -> turn:int

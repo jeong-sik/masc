@@ -648,26 +648,17 @@ let validate_invocation_authority
       ~input
   =
   let invocation = authority.invocation in
-  let schedule = Tool_contract.Invocation.schedule invocation in
-  match
-    Execution_tool_schedule.validate_completion
-      ~completion:(Tool_contract.Invocation.completion invocation)
-      schedule
-  with
-  | Error error ->
-    Error (Resume_topology_mismatch (Execution_tool_schedule.error_to_string error))
-  | Ok () ->
-    if
-      Tool_contract.Invocation.turn invocation = turn
-      && schedule.planned_index = planned_index
-      && String.equal (Tool_contract.Invocation.tool_use_id invocation) tool_use_id
-      && String.equal authority.tool_name tool_name
-      && Yojson.Safe.equal authority.input input
-    then Ok ()
-    else
-      Error
-        (Resume_topology_mismatch
-           "restored ToolUse identity differs from persisted invocation authority")
+  if
+    Tool_contract.Invocation.turn invocation = turn
+    && Tool_contract.Invocation.planned_index invocation = planned_index
+    && String.equal (Tool_contract.Invocation.tool_use_id invocation) tool_use_id
+    && String.equal authority.tool_name tool_name
+    && Yojson.Safe.equal authority.input input
+  then Ok ()
+  else
+    Error
+      (Resume_topology_mismatch
+         "restored ToolUse identity differs from persisted invocation authority")
 ;;
 
 let provider_invocations_settled provider =

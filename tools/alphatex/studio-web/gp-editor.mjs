@@ -15,13 +15,16 @@ import { panelDivider } from './gp-divider.mjs'
 import { writtenPractice } from './gp-practice.mjs'
 import { shell, locate } from './gp-editor-ui.mjs'
 import { writtenEntry } from './gp-entry.mjs'
+import { adjacentBeat, fromPlayedBeats, isBeatRange, passageName, withBeatAnchor } from './gp-beat-selection.mjs'
+import { passageTools } from './gp-passage-tools.mjs'
+import { moveToString } from './gp-transpose.mjs'
 import { writtenCommands } from './gp-command-list.mjs'
 import { commandPalette } from './gp-command-palette.mjs'
 import { copyHarmonyFields, projectHarmony } from './gp-harmony.mjs'
 import { harmonyOf } from './gp-harmony-edit.mjs'
 import { compositionTools } from './gp-compose-panel.mjs'
 
-export function showGpEditor(host, { bridge, zip, bytes, title, profile, position, sourceOnly, project, saved, closed }) {
+export function showGpEditor(host, { bridge, zip, bytes, title, profile, position, sourceOnly, project, saved, closed, clipboard = {} }) {
   const engine = bridge.notationEngine
   const archive = openGpArchive(bytes, { engine, zip, harmony: projectHarmony(project) })
   let linked = archive.converted ? null : project, composer
@@ -42,9 +45,13 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     ui.message.textContent = text
     ui.message.classList.toggle('is-error', error)
   }
-  const surface = previewSurface(ui.paper, bridge.drawScore, select)
+  const surface = previewSurface(ui.paper, bridge.drawScore, select, {
+    mode: () => ui.unit.value, string: () => entry.state().string,
+    moveString: (start, string) => apply(moveToString(start, string), { inputString: string }),
+  })
   const positions = new Map()
   const selection = writtenTools({ archive, position: () => pos, select, report, fail, apply, refresh: inspect })
+  const passage = passageTools({ archive, clipboard, position: () => pos, select, apply, refresh: inspect, report, fail, mode })
   const entry = writtenEntry({
     archive, position: () => pos, profile: () => ui.profile.value, select, apply, report, fail,
     changed({ string, fret, digits }) {
@@ -60,11 +67,8 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     commands: () => writtenCommands({ current: archive.current, pos, ui, select, apply, selection }),
     focus: focusPaper, commit: entry.commit, fail,
   })
-  const rememberCursor = () => positions.set(archive.current.id, { ...pos, inputString: entry.state().string })
-  const spanLabel = () => {
-    const { first, last } = selectedBars(pos)
-    return (first === last ? String(first + 1) : (first + 1) + '–' + (last + 1)) + '마디'
-  }
+  const rememberCursor = () => positions.set(archive.current.id, { ...pos, inputString: entry.state().string, unit: ui.unit.value })
+  const repeatLabel = () => isBeatRange(pos) ? '선택 박 반복' : pos?.anchor !== pos?.bar ? '구간 반복' : '마디 반복'
   const practice = writtenPractice(ui.practice, {
     adjust() { if (playing) player.change(playing.make, practice.wish(playing.range)) },
     start() { playback(true, true) }, fail,
@@ -74,7 +78,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     playing = null
     surface.play(undefined)
     ui.play.textContent = '처음부터 재생'
-    ui.repeat.textContent = pos && pos.anchor !== pos.bar ? '구간 반복' : '마디 반복'
+    ui.repeat.textContent = repeatLabel()
   }
   const stop = () => {
     composer?.stop()
@@ -87,7 +91,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     report(error.message, true)
   }
   function writtenRange({ bars }) {
-    return playedSelection(selectedBars(pos), bars)
+    return fromPlayedBeats(archive.current.score, pos, bars, playedSelection(selectedBars(pos), bars))
   }
   function listen(repeat, resume) {
     const performance = archive.performance({ listen: true })
@@ -140,9 +144,9 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
   }
   function inspect() {
     for (const node of ui.tabs.children) node.setAttribute('aria-pressed', String(node.dataset.panel === page))
-    ui.span.setAttribute('aria-pressed', String(pos.bar !== pos.anchor))
-    ui.span.textContent = pos.bar === pos.anchor ? '구간 선택' : spanLabel()
-    if (!playing?.repeat) ui.repeat.textContent = pos.bar !== pos.anchor ? '구간 반복' : '마디 반복'
+    ui.span.setAttribute('aria-pressed', String(pos.bar !== pos.anchor || isBeatRange(pos)))
+    ui.span.textContent = pos.bar === pos.anchor && !isBeatRange(pos) ? '구간 선택' : passageName(pos)
+    if (!playing?.repeat) ui.repeat.textContent = repeatLabel()
     beatCount(ui.meter, archive.current.score, pos)
     ui.tools.hidden = Object.hasOwn(lower, page)
     for (const [id, section] of Object.entries(lower)) section.hidden = id !== page
@@ -162,23 +166,40 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     soundDesk?.update(archive.current, pos, page === 'mix')
     if (ui.tools.hidden) return
     if (page === 'range') return selection.draw(ui.tools)
+    if (page === 'passage') return passage.draw(ui.tools)
     gpInspector(ui.tools, page, archive.current, pos, apply, { engine, zip, stringCursor: entry.state().string })
   }
   function select(change = {}, redraw = false) {
     if (pending) return
     const { score } = archive.current
     const previous = pos
-    pos = locate(ui, score, { ...pos, ...change, anchor: change.anchor ?? change.bar ?? previous?.anchor })
+    if (change.unit) ui.unit.value = change.unit
+    const cursor = locate(ui, score, { ...pos, ...change, anchor: change.anchor ?? change.bar ?? previous?.anchor })
+    const tab = score.tracks[cursor.track].staves[cursor.staff]
+    const stringMode = ui.unit.querySelector('[value=string]')
+    stringMode.disabled = !tab.isStringed || !tab.showTablature || tab.isPercussion || ui.profile.value === 'score'
+    if (stringMode.disabled && ui.unit.value === 'string') ui.unit.value = 'bars'
+    ui.paper.dataset.unit = ui.unit.value
+    pos = withBeatAnchor(score, cursor, previous, change, ui.unit.value)
     entry.cancel(true, change.inputString)
-    if (previous && (pos.bar !== previous.bar || pos.anchor !== previous.anchor)) {
+    if (previous && (pos.bar !== previous.bar || pos.anchor !== previous.anchor || pos.anchorBeat !== previous.anchorBeat ||
+        isBeatRange(pos) && ['track', 'staff', 'voice', 'beat'].some(key => pos[key] !== previous[key]))) {
       if (playing?.repeat) stop()
       practice.reset()
     }
-    if (!Object.hasOwn(lower, page) && change.anchor !== undefined && pos.anchor !== pos.bar && !redraw) page = 'range'
+    if (!Object.hasOwn(lower, page) && change.anchor !== undefined && !redraw) {
+      if (isBeatRange(pos)) page = 'passage'
+      else if (pos.anchor !== pos.bar) page = 'range'
+    }
     if (redraw || pos.track !== previous?.track || pos.staff !== previous?.staff) surface.paint(score, pos, ui.profile.value)
     surface.highlight(pos, true)
     refresh()
     inspect()
+  }
+  function mode(unit, move = {}) {
+    if (unit === 'beats' && !Object.hasOwn(lower, page)) page = 'passage'
+    select({ unit, bar: pos.bar, beat: pos.beat, ...move })
+    focusPaper()
   }
   function apply(change, move = {}) {
     return commit(() => archive.edit(change), move)
@@ -270,7 +291,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
           waveExport = openWaveExport(host, {
             bridge, title: name(), mastering,
             tracks: current.score.tracks.map(({ name }, id) => ({ name, id })),
-            ranges: [{ label: spanLabel() + ' · 첫 연주', ticks: writtenRange }],
+            ranges: [{ label: passageName(pos) + ' · 첫 연주', ticks: writtenRange }],
             performance: part => archive.performance({ listen: true, part }),
             closed() { waveExport = null; if (active()) ui.download.focus() },
           })
@@ -314,7 +335,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     if (pending || archive.dirty && !window.confirm('저장하지 않은 GP 기보 편집을 닫을까요?')) return
     dispose()
   }
-  for (const [key, title] of Object.entries({ compose: '작곡', mix: '믹서', practice: '연습', ...inspectorTabs, range: '구간' })) {
+  for (const [key, title] of Object.entries({ compose: '작곡', mix: '믹서', practice: '연습', ...inspectorTabs, range: '구간', passage: '박 · 성부' })) {
     const button = document.createElement('button')
     button.dataset.panel = key
     button.textContent = title
@@ -338,7 +359,9 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
   ui.profile.onchange = () => select({}, true)
   ui.before.onclick = e => select({ bar: pos.bar - 1, beat: 0, note: 0, anchor: e.shiftKey ? pos.anchor : undefined })
   ui.after.onclick = e => select({ bar: pos.bar + 1, beat: 0, note: 0, anchor: e.shiftKey ? pos.anchor : undefined })
-  ui.span.onclick = ui.meter.onclick = () => { page = 'range'; ui.tools.scrollTop = 0; inspect() }
+  ui.unit.onchange = () => mode(ui.unit.value)
+  ui.span.onclick = () => { page = isBeatRange(pos) ? 'passage' : 'range'; ui.tools.scrollTop = 0; inspect() }
+  ui.meter.onclick = () => { page = 'range'; ui.tools.scrollTop = 0; inspect() }
   ui.play.onclick = () => playback(false)
   ui.repeat.onclick = () => playback(true)
   ui.undo.onclick = () => history('undo')
@@ -386,11 +409,23 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     }
     if (event.target.closest('input,textarea,select')) return
     if (event.target === ui.paper && (event.metaKey || event.ctrlKey) && !event.altKey) {
+      if (/^[1-4]$/.test(key)) {
+        event.preventDefault()
+        if (!event.repeat && entry.commit()) select({ voice: Number(key) - 1, beat: 0, note: 0 })
+        return
+      }
+      const beats = isBeatRange(pos) && !event.shiftKey
+      const part = beats && { c: 'copyBeats', x: 'cutBeats', v: 'pasteBeats' }[key]
+      if (part) {
+        event.preventDefault()
+        if (!event.repeat && entry.commit()) passage.command(part)
+        return
+      }
       const action = { c: 'copyBars', x: 'cutBars', v: 'pasteBars', d: 'doubleBars' }[key]
       if (action || key === 'a') {
         event.preventDefault()
-        if (event.repeat) return
-        if (key === 'a') select({ anchor: 0, bar: archive.current.score.masterBars.length - 1, beat: 0, note: 0 })
+        if (event.repeat || !entry.commit()) return
+        if (key === 'a') select({ unit: 'bars', anchor: 0, bar: archive.current.score.masterBars.length - 1, beat: 0, note: 0 })
         else selection.command(action)
         return
       }
@@ -402,6 +437,11 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
       event.preventDefault()
       const delta = event.key === 'ArrowRight' ? 1 : -1
       if (event.shiftKey) {
+        if (isBeatRange(pos)) {
+          const next = adjacentBeat(archive.current.score, pos, delta)
+          if (next) select(next)
+          return
+        }
         select({ anchor: pos.anchor, bar: pos.bar + delta, beat: 0, note: 0 })
         return
       }

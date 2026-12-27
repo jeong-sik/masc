@@ -8,9 +8,8 @@ import { closeStudy, currentQuestion, progressOf, putAnswer, sendRound } from '.
 import { addonAskKey } from './addon-asks-read'
 import { decisionPending } from './addon-workshop-receipts'
 import { AskQuestionEditor } from '../work/ask-question-editor'
-import type { AskPlace, LaneAddonAskRow } from './types'
-
 import type { WorkshopReply } from './addon-workshop'
+import type { AskPlace, LaneAddonAskRow } from './types'
 
 function replyLabel(policy: WorkshopReply | undefined, answer: ReturnType<typeof answersOf>): string {
   const response = answer.kind === 'complete' ? answer.answers[0]?.response : undefined
@@ -18,10 +17,10 @@ function replyLabel(policy: WorkshopReply | undefined, answer: ReturnType<typeof
     if (response.kind === 'wrote') return '의견만 저장하고 닫기'
     if (response.kind === 'skipped') return '선택 미루고 닫기'
     const id = response.choice_ids[0]
-    if (policy === 'choose') return '비용·제출에 동의하고 이 안으로 제작'
+    if (policy === 'choose') return '제작 비용과 기록 전송에 동의하고 시작'
     if (policy === 'choose_local') return '비용에 동의하고 이 안으로 제작'
     if (policy === 'directions' && id === 'compare') return '기획 비용에 동의하고 두 안 받기'
-    if (id === 'private') return '비공개로 보관'
+    if (id === 'private') return '추가 전송 없이 보관'
     if (id === 'public') return '공개 요청 보내기'
   }
   return '질문 응답 제출'

@@ -5,6 +5,13 @@
   container-type: inline-size;
   overflow-wrap: anywhere;
 }
+.lw-answer > .wk-notice,
+.lw-answer .wk-section {
+  border: 0;
+  padding: 0;
+  background: transparent;
+}
+.lw-answer > .wk-notice { color: var(--fg-2); line-height: 1.55; }
 .lw-answer .wk-ask-choices {
   display: grid;
   grid-template-columns: 1fr;
@@ -38,6 +45,7 @@
 .lw-answer .wk-ask-choice-card > .wk-chip[aria-pressed="true"]::before { content: '✓ '; }
 .lw-answer .wk-ask-choice-card > .wk-chip::after { content: ''; position: absolute; inset: 0; border-radius: inherit; }
 .lw-answer .wk-ask-choice-card a { position: relative; }
+.lw-answer .wk-ask-choice-card:has(> .wk-chip:focus-visible) { outline: 2px solid var(--info-fg); outline-offset: 2px; }
 .lw-answer .wk-ask-choice-card .wk-prose { color: var(--fg-2); font-size: var(--fs-13); line-height: 1.55; }
 .lw-answer .wk-ask-choice-card .wk-prose p { margin: 0; }
 .lw-answer .btn-primary { height: auto; min-height: var(--btn-h); white-space: normal; max-width: 100%; }

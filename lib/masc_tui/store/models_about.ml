@@ -77,10 +77,23 @@ let followers settings name =
           ~en:(Printf.sprintf "%s %s it%s." what.en (if count = 1 then "follows" else "follow") also_en);
       ]
 
+let patches settings name =
+  match List.map (fun (p : patch) -> p.name) (Models_rows.patches settings name) with
+  | [] -> []
+  | first :: rest ->
+      let said = Models_words.some_patches first rest in
+      [
+        Say.make
+          ~ko:(Printf.sprintf "%s에서 이 순서를 호출합니다." said.ko)
+          ~en:(Printf.sprintf "Called from %s." said.en);
+      ]
+
 let order settings name =
   match List.find_opt (fun (o : order) -> String.equal o.name name) settings.orders with
   | None -> []
-  | Some order -> users settings name :: (narrowest settings order @ followers settings name)
+  | Some order ->
+      (users settings name :: patches settings name)
+      @ narrowest settings order @ followers settings name
 
 (* {1 A step} *)
 

@@ -170,6 +170,12 @@ export const modelsScreenQueryNode = graphql`
           account
         }
       }
+      patches {
+        id
+        name
+        orders
+        followsDefault
+      }
     }
   }
 `

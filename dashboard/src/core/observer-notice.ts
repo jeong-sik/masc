@@ -38,7 +38,7 @@ export type ServerRead =
   | 'runtime_resolved'
   /** The settings and their values, `/api/v1/config/schema`. */
   | 'settings'
-  /** What the Models screen shows, `Query.modelSettings`: runtime.toml, the standing of its accounts and the Keeper names. */
+  /** What the Models screen shows, `Query.modelSettings`: runtime.toml, the standing of its accounts, the Keeper names and the patches that call its orders. */
   | 'model_settings'
   /** A person's provider accounts and the Runtimes on them, `Query.providerAccounts`. */
   | 'provider_accounts'
@@ -152,7 +152,8 @@ export const DATASET_READS: ReadsByName = {
   // result can change without a new question.
   lane_addon_declarations: ['lane_addon_asks'],
   browser_observation: [],
-  patchbay: ['patchbay', 'lane_addon_impact'],
+  // The Models screen names the patches that call an order.
+  patchbay: ['patchbay', 'lane_addon_impact', 'model_settings'],
 }
 
 /** Events that change a read no notice above names. */

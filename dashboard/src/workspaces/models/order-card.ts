@@ -7,7 +7,7 @@ import { Answers } from './answers'
 import { useAsking } from './asking'
 import { Chain } from './chain'
 import { dragged, letGo } from './dragging'
-import { answersIn, followersOf, isAwaited, keepersOf, orderNamed, type ModelOrder } from './model-types'
+import { answersIn, followersOf, isAwaited, keepersOf, orderNamed, patchesOf, type ModelOrder } from './model-types'
 import { useModels } from './models-view'
 import { OrderKeepers, useMoveKeeper } from './order-keepers'
 import { OrderMenu, OrderRemoval, OrderRename } from './order-menu'
@@ -114,7 +114,7 @@ export function OrderCard({ order, isHidden, onRenamed, onHold, onNewOrder }: {
       <${StuckLine} order=${order} />
       <${SpareLine} order=${order} />
       <${CardNote} spot=${`order ${order.name}`} />
-      <${OrderKeepers} keepers=${keepers} jobs=${followersOf(shown, order.name).length} onNewOrder=${onNewOrder} />
+      <${OrderKeepers} keepers=${keepers} jobs=${followersOf(shown, order.name).length} patches=${patchesOf(shown, order.name)} onNewOrder=${onNewOrder} />
     </article>
   `
 }

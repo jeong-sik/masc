@@ -172,6 +172,12 @@ type media_seat = {
   picked : pick nullable;
 }
 
+type patch = {
+  name : string;
+  orders : string list;
+  follows_default <json name="followsDefault"> : bool;
+}
+
 type model_settings = {
   revision : string;
   running : bool;
@@ -185,6 +191,7 @@ type model_settings = {
   keepers : keeper list;
   jobs : job list;
   media : media_seat list;
+  patches : patch list;
 }
 
 type query_root = {

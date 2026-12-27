@@ -52,6 +52,11 @@ let harness_verdict_detail_lines ~width (m : Model.t) : Detail_text.styled_line 
   | None -> push "No harness verdict selected."
   | Some v ->
       push (Printf.sprintf "Task: %s (%s)" v.task_title v.task_id);
+      Option.iter
+        (fun id ->
+          let prefix = say ~ko:"검토 요청 · " ~en:"Verification · " in
+          push_all (Detail_text.wrap_lines ~width:w (prefix ^ id)))
+        v.review_request_id;
       push (Printf.sprintf "Keeper: %s" v.agent_name);
       push
         (Printf.sprintf "Verdict: %s · Evaluator: %s"

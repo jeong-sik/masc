@@ -418,6 +418,12 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     let rows =
       (match kind with
        | Nav.Addon_detach_confirm { target; _ } -> detach_rows model target
+       | Nav.Harness_overrule _ ->
+           let say ~ko ~en = Say.resolve lang (Say.make ~ko ~en) in
+           [ `Warning, say ~ko:"저장하면 이 제출문 공유가 해제됩니다."
+                        ~en:"Saving stops sharing this submission note."
+           ; `Hint, say ~ko:"제목과 판정은 예시로 쓰일 수 있습니다."
+                      ~en:"Examples can still include the title and verdict." ]
        | _ -> discord_reply_rows model kind modal) [@warning "-4"]
     in
     List.map (fun (tone, line) -> (tone, Chat_secrets.scrub_secrets_in_text line)) rows
@@ -840,7 +846,7 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
             match modal.kind with
             | Nav.Code_finder_form ->
                 Int.max 0 (Int.min 7 (inner.h - status_rows - 4))
-            | Nav.Discord_reply_form _ | Nav.Addon_detach_confirm _ ->
+            | Nav.Discord_reply_form _ | Nav.Addon_detach_confirm _ | Nav.Harness_overrule _ ->
                 Int.max 0
                   (Int.min (List.length review_rows)
                      (inner.h - status_rows - 4))
@@ -865,7 +871,6 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
             | Nav.Btw_query
                 | Nav.Gate_reject _
                 | Nav.Verification_reject _
-                | Nav.Harness_overrule _
                 | Nav.Task_cancel _
                 | Nav.Goal_drop _
                 | Nav.Schedule_form
@@ -1071,7 +1076,7 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                   (Cell_grid.put_text ~clip:er grid ~x:er.x ~y:er.y
                      ~style:(if chips <> [] then acc_st else whisper_st)
                      (Grapheme.truncate_to_width ~max_width:er.w hint))
-            | Nav.Discord_reply_form _ | Nav.Addon_detach_confirm _ ->
+            | Nav.Discord_reply_form _ | Nav.Addon_detach_confirm _ | Nav.Harness_overrule _ ->
                 draw_toned_rows er review_rows
             | Nav.Skill_create_form -> (
                 match Observed.to_option model.runtime.skill_editor_preview with
@@ -1113,7 +1118,6 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
             | Nav.Btw_query
                 | Nav.Gate_reject _
                 | Nav.Verification_reject _
-                | Nav.Harness_overrule _
                 | Nav.Task_cancel _
                 | Nav.Goal_drop _
                 | Nav.Schedule_form

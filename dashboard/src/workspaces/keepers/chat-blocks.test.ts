@@ -18,7 +18,7 @@ import {
   formatTurnLaneLabel,
   formatWaitingSourceLabel,
   groupTranscriptEntries,
-  mergeLatestHistoryPage,
+  mergeHistoryPage,
   parseChatMessageBlocks,
   shouldRenderChatEntry,
   summarizePayloadLine,
@@ -1032,8 +1032,39 @@ describe('Chat Hierarchy Grouping, Delegate Cards, Live Autonomous Turn & Waitin
       decodeHistoryRow({ id: 'm3', role: 'user', content: 'overlap', ts: 100 })!,
       decodeHistoryRow({ id: 'm4', role: 'assistant', content: 'newest', ts: 100 })!,
     ]
-    const merged = mergeLatestHistoryPage([...earlier, optimistic], incoming)
+    const merged = mergeHistoryPage([...earlier, optimistic], incoming)
     expect(merged.map((m) => m.id)).toEqual(['m1', 'm2', 'm3', 'm4', 'asst-op-live'])
+  })
+
+  it('replaces only the question whose operation was read on an earlier page', () => {
+    const question = (operationId: string): ChatTranscriptEntry => ({
+      id: `user-${operationId}`, role: 'user', content: 'Again?', ts: 100, operationId, deliveryState: 'Delivered',
+    })
+    const key = { kind: 'operation', operation_id: 'first' }
+    const asked = decodeHistoryRow({
+      id: 'stored', role: 'user', content: 'Again?', ts: 100,
+      delivery_key: key, transcript_slot: { kind: 'accepted_user' },
+    })!
+    const answer = decodeHistoryRow({
+      id: 'answer', role: 'assistant', content: 'Yes', ts: 100,
+      delivery_key: key, transcript_slot: { kind: 'terminal_result' },
+    })!
+    const streamed: ChatTranscriptEntry = {
+      id: 'local-reply', role: 'assistant', operationId: 'first', content: 'Yes', ts: 100, deliveryState: 'Delivered',
+    }
+    const local = [question('first'), streamed, question('second')]
+    const tail = mergeHistoryPage(local, [answer])
+    expect(tail.map((row) => row.id)).toEqual(['user-first', 'answer', 'user-second'])
+    // The answer may already have arrived on a refresh while we waited for the older page.
+    for (const shown of [local, tail]) {
+      const older = mergeHistoryPage(shown, [asked, answer], { side: 'earlier' })
+      expect(older.map((row) => row.id)).toEqual(['stored', 'answer', 'user-second'])
+    }
+    const live = mergeHistoryPage(local, [asked, answer], {
+      side: 'earlier', streaming: { operationId: 'first', executionId: 'first' },
+    })
+    expect(live.map((row) => row.id)).toEqual(['stored', 'local-reply', 'user-second'])
+    expect(mergeHistoryPage(live, [asked, answer])).toEqual([asked, answer, question('second')])
   })
 
   it('parses real OCaml Observer SSE envelopes (observation.preview + owner_key + turn_complete) strictly scoped to active Keeper', () => {
@@ -1358,7 +1389,7 @@ describe('Chat Hierarchy Grouping, Delegate Cards, Live Autonomous Turn & Waitin
       delivery_key: { kind: 'operation', operation_id: 'op-tui-9' },
       transcript_slot: { kind: 'accepted_user' },
     })!
-    const midTurn = mergeLatestHistoryPage([persistedBefore, observerLive, observerPending], [persistedBefore, acceptedUser])
+    const midTurn = mergeHistoryPage([persistedBefore, observerLive, observerPending], [persistedBefore, acceptedUser])
     expect(midTurn.map((m) => m.id)).toEqual(['m1', 'u-tui-9', 'obs-asst-op-tui-9', 'obs-asst-op-tui-10'])
 
     // Authoritative persisted terminal_result matching replyOperationId replaces observerLive cleanly (zero duplicates)
@@ -1370,7 +1401,7 @@ describe('Chat Hierarchy Grouping, Delegate Cards, Live Autonomous Turn & Waitin
       delivery_key: { kind: 'operation', operation_id: 'op-batch-exec' },
       transcript_slot: { kind: 'terminal_result' },
     })!
-    const settled = mergeLatestHistoryPage(midTurn, [persistedBefore, acceptedUser, persistedReply])
+    const settled = mergeHistoryPage(midTurn, [persistedBefore, acceptedUser, persistedReply])
     expect(settled.map((m) => m.id)).toEqual(['m1', 'u-tui-9', 'a-tui-9', 'obs-asst-op-tui-10'])
 
     // Tool-only / Terminal_effect_settled observer turn (no terminal_result row in history)
@@ -1394,11 +1425,10 @@ describe('Chat Hierarchy Grouping, Delegate Cards, Live Autonomous Turn & Waitin
       delivery_key: { kind: 'operation', operation_id: 'op-ext-1' },
       transcript_slot: { kind: 'tool_delivery', ordinal: 0 },
     })!
-    const reconciled = mergeLatestHistoryPage(
+    const reconciled = mergeHistoryPage(
       [persistedBefore, observerToolOnly, observerPending],
       [persistedBefore, persistedToolRow],
-      null,
-      new Set(['op-ext-1']),
+      { reconciledObserverOpIds: new Set(['op-ext-1']) },
     )
     expect(reconciled.map((m) => m.id)).toEqual(['m1', 'tool-ext-1', 'obs-asst-op-tui-10'])
   })
@@ -1424,8 +1454,8 @@ describe('Chat Hierarchy Grouping, Delegate Cards, Live Autonomous Turn & Waitin
       transcript_slot: { kind: 'terminal_result' },
       blocks: [{ t: 'image', src: image }],
     })!
-    expect(mergeLatestHistoryPage([live('trace#4')], [waited]).map((m) => m.id)).toEqual(['a-wait'])
-    expect(mergeLatestHistoryPage([live('trace#5')], [waited]).map((m) => m.id)).toEqual(['a-wait', 'live-op-wait'])
+    expect(mergeHistoryPage([live('trace#4')], [waited]).map((m) => m.id)).toEqual(['a-wait'])
+    expect(mergeHistoryPage([live('trace#5')], [waited]).map((m) => m.id)).toEqual(['a-wait', 'live-op-wait'])
     expect(hasSettledOperation([waited], 'op-wait')).toBe(false)
 
     // The request is open while it waits, and the run that goes on writes in the same bubble.
@@ -1453,13 +1483,13 @@ describe('Chat Hierarchy Grouping, Delegate Cards, Live Autonomous Turn & Waitin
     })
     const drawn = () => entries.map((m) => [m.id, m.content])
     const imagesDrawn = () => entries.flatMap((m) => (m.retainedImages ?? []).map((shown) => [m.id, shown.path]))
-    entries = mergeLatestHistoryPage(entries, [waited])
+    entries = mergeHistoryPage(entries, [waited])
     expect(drawn()).toEqual([['a-wait', 'The image waits for approval.'], ['live-op-wait', '']])
     expect(imagesDrawn()).toEqual([['a-wait', image]])
     stream.callbacks.onAttemptStarted?.(null)
     stream.callbacks.onTextDelta?.('Here is the image.')
     stream.flushAndCancel()
-    entries = mergeLatestHistoryPage(entries, [waited])
+    entries = mergeHistoryPage(entries, [waited])
     expect(drawn()).toEqual([['a-wait', 'The image waits for approval.'], ['live-op-wait', 'Here is the image.']])
   })
 

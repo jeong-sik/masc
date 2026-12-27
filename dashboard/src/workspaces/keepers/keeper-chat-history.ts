@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import type { ApiError } from '../../core/transport'
 import type { AssistantStreamHost } from './chat-assistant-stream'
-import { dedupeHistoryToolRows, mergeLatestHistoryPage, type ChatBlockPrefs } from './chat-blocks'
+import { firstShownIndex, mergeHistoryPage, type ChatBlockPrefs } from './chat-blocks'
 import type { ChatOperations } from './chat-operations'
 import { dropRecordedSubmissions } from './chat-pending-submissions'
 import type { ChatReadRun } from './chat-reads'
 import { recoverCutReplyFromJournal } from './chat-reply-journal'
-import { keepWordsSoFar, lostReplies, withWords } from './chat-unanswered'
+import { lostReplies, withWords } from './chat-unanswered'
 import type { ChatMessages } from './keeper-chat-messages'
 import type { ChatScope } from './keeper-chat-scope'
 import type { TranscriptScroll } from './keeper-chat-scroll'
@@ -18,6 +19,12 @@ const NOT_READ: Entries = []
 const PAGE_ROWS = 40
 const INITIAL_RENDER_WINDOW = 120
 const MAX_RENDER_WINDOW = 1000
+/** The rows missed since the last read are asked for in the largest pages that the server sends. */
+const MISSED_PAGE_ROWS = 400
+/** These pages hold more rows than the chat draws. */
+const MAX_MISSED_PAGES = 3
+/** Invalid or oversized rows and file read errors share this status. */
+const INTERNAL_SERVER_ERROR = 500
 
 /** A page that could not be read: the newest one, or the one before the loaded rows. */
 export interface ChatReadProblem {
@@ -61,7 +68,7 @@ export function useChatHistory(keeperName: string, host: {
   readonly currentPrefs: () => ChatBlockPrefs
 }): ChatHistory {
   const { scope, operations, currentPrefs } = host
-  const { write, updateEntry } = host.messages
+  const { drawn, write, updateEntry } = host.messages
   // Changes with the Keeper's owner, whose rights decide what may be read. The roster's own copy changes with every read.
   const { ownership } = host.streamHost
   const { holdPlace, releasePlace } = host.scroll
@@ -121,7 +128,7 @@ export function useChatHistory(keeperName: string, host: {
     write(keeperName, (entries) => {
       const rows = entries.filter((entry) => entry.hasLastWords)
       putAside.current = [...rows, ...before.filter(({ id }) => rows.every((row) => row.id !== id))]
-      return mergeLatestHistoryPage(entries, [])
+      return mergeHistoryPage(entries, [])
     })
     markLoading()
   }, [keeperName, reset, releasePlace, write, markLoading])
@@ -154,14 +161,47 @@ export function useChatHistory(keeperName: string, host: {
   const loadLatest = useCallback(async (run: ChatReadRun) => {
     const readSeq = operations.historyReadStarted()
     const { broadcast } = currentPrefs()
-    const result = await fetchKeeperChatHistoryPageApi(keeperName, undefined, PAGE_ROWS, run.signal, broadcast)
-    if (!run.isCurrent()) return NOT_READ
+    const readPage = (rows: number, before?: string) =>
+      fetchKeeperChatHistoryPageApi(keeperName, before, rows, run.signal, broadcast)
     // A broadcast toggle during this read queued a read in the new mode.
-    if (broadcast !== currentPrefs().broadcast) return NOT_READ
+    const isMoot = () => !run.isCurrent() || broadcast !== currentPrefs().broadcast
+    const notRead = ({ message }: ApiError) => {
+      setIsLoading(false)
+      report('latest', message)
+      return NOT_READ
+    }
+    const newest = await readPage(PAGE_ROWS)
+    if (isMoot()) return NOT_READ
+    if (!newest.ok) return notRead(newest.error)
+    const page = newest.value
+    // A turn stores its tool calls and its answer together, and they can be more than a page. Then rows are missing
+    // between that page and the ones on screen, the question among them, and the pages before it are read too. A page
+    // that hid all its rows, which were broadcasts, brings nothing to join.
+    let missed = NOT_READ
+    let oldest = page
+    let isApart = page.messages.length > 0 && firstShownIndex(page.messages, drawn(keeperName)) < 0
+    for (let pages = 0; isApart && oldest.nextCursor !== null && pages < MAX_MISSED_PAGES; pages += 1) {
+      const older = await readPage(MISSED_PAGE_ROWS, oldest.nextCursor)
+      if (isMoot()) return NOT_READ
+      if (!older.ok) {
+        if (older.error.status === INTERNAL_SERVER_ERROR) break
+        return notRead(older.error)
+      }
+      oldest = older.value
+      const shownFrom = firstShownIndex(oldest.messages, drawn(keeperName))
+      isApart = shownFrom < 0
+      missed = [...oldest.messages.slice(Math.max(0, shownFrom)), ...missed]
+    }
+    if (isApart && oldest.nextCursor !== null) {
+      // The gap is too large or the server could not read it. Keep the newest page as the starting point.
+      startOver()
+      missed = NOT_READ
+    }
+    const messages = [...missed, ...page.messages]
+    const added = missed.length
+    if (added > 0) setRenderWindow((cur) => Math.min(MAX_RENDER_WINDOW, cur + added))
     setIsLoading(false)
-    report('latest', result.ok ? null : result.error.message)
-    if (!result.ok) return NOT_READ
-    const page = result.value
+    report('latest', null)
     // With broadcasts hidden, an empty page that has more rows only
     // means its rows were all broadcasts; the transcript is not empty.
     const isEmptyConversation = page.messages.length === 0 && !page.hasMore
@@ -171,19 +211,17 @@ export function useChatHistory(keeperName: string, host: {
       earlier: previous.keeperName === keeperName && !isEmptyConversation ? previous.earlier : 0,
     }))
     if (isEmptyConversation) forgetEarlier()
-    dropRecordedSubmissions(keeperName, page.messages)
+    dropRecordedSubmissions(keeperName, messages)
     const ended = operations.endedBeforeRead(readSeq)
     let rows = NOT_READ
     // An empty page of a conversation that is not empty holds no rows to
     // merge; merging it would drop the rows already loaded.
-    if (page.messages.length > 0 || isEmptyConversation) {
-      rows = writeRead((entries) => mergeLatestHistoryPage(
-        entries,
-        page.messages,
-        operations.streaming(),
-        ended.size > 0 ? ended : undefined,
-        putAside.current,
-      ))
+    if (messages.length > 0 || isEmptyConversation) {
+      rows = writeRead((entries) => mergeHistoryPage(entries, messages, {
+        streaming: operations.streaming(),
+        reconciledObserverOpIds: ended,
+        putAside: putAside.current,
+      }))
     }
     if (isEmptyConversation) {
       clearCursor()
@@ -192,7 +230,7 @@ export function useChatHistory(keeperName: string, host: {
       setCursor(page.nextCursor)
     }
     return rows
-  }, [keeperName, operations, currentPrefs, report, forgetEarlier, writeRead, clearCursor])
+  }, [keeperName, operations, currentPrefs, drawn, report, startOver, forgetEarlier, writeRead, clearCursor])
 
   const loadEarlier = async () => {
     if (!cursor || isLoading) return
@@ -218,11 +256,10 @@ export function useChatHistory(keeperName: string, host: {
     setOmitted((previous) => previous.keeperName === keeperName
       ? { ...previous, earlier: previous.earlier + page.omittedBroadcasts }
       : { keeperName, head: 0, earlier: page.omittedBroadcasts })
-    writeRead((entries) => {
-      const known = new Set(entries.map((entry) => entry.id))
-      const older = keepWordsSoFar(page.messages.filter((entry) => !known.has(entry.id)), putAside.current)
-      return dedupeHistoryToolRows([...older, ...entries])
-    })
+    dropRecordedSubmissions(keeperName, page.messages)
+    writeRead((entries) => mergeHistoryPage(entries, page.messages, {
+      side: 'earlier', streaming: operations.streaming(), putAside: putAside.current,
+    }))
     setHasMore(page.hasMore)
     setCursor(page.nextCursor)
   }

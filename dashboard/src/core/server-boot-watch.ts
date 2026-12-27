@@ -1,7 +1,7 @@
 /** Track readiness probes for the selected workspace and the mounted shell. */
 import { effect } from '@preact/signals-react'
 import { authSession, currentSessionEpoch, isEpochCurrent, resolveWorkspaceUrl, sessionEpoch } from './auth'
-import { observerConnected } from './observer'
+import { observerConnected, observerStreamLost } from './observer'
 import { decodeReadiness, serverBoot, setServerBoot, type ServerBoot } from './server-boot'
 
 /** Minimum wait before an automatic readiness retry. */
@@ -106,7 +106,7 @@ export function startServerBootWatch(): () => void {
     const connected = observerConnected.value
     const session = authSession.value
     const changedEpoch = currentEpoch !== epoch
-    const streamDropped = wasConnected && !connected
+    const streamDropped = wasConnected && observerStreamLost.value
     epoch = currentEpoch
     wasConnected = connected
     if (changedEpoch) cancel()

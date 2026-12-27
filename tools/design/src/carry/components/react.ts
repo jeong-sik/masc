@@ -164,16 +164,18 @@ export function reactFiles(components: Components, design: string, pictures: Rea
       if (inside.length !== 1 || /^(?:<|\{\/\*)/.test(first)) return only(inside)
       return first.startsWith('{') ? first.slice(1, -1) : quoted(first)
     }
-    const element = (node: Tree.Element): string => {
+    const element = (node: Tree.Element, root = false): string => {
       const tag = node.tagName, slot = slotIn(node), inner = partAt(components, node)
       if (slot !== undefined) {
         const otherwise = children(node)
         return `{${slot}${otherwise.length ? ` ?? ${content(otherwise)}` : ''}}`
       }
       if (inner) return part(node)
-      if (tag === 'textarea') return open(tag, [...attributes(node), ...(textIn(node) ? [written('defaultValue', joined(filled(textIn(node))))] : [])], [])
+      // Mark top-level elements of styled parts with `data-part` so scoped component CSS (`@scope`) matches in React too.
+      const scope = root && name !== PAGE && css && attributeOf(node, 'data-part') === undefined ? [written('data-part', quoted(name))] : []
+      if (tag === 'textarea') return open(tag, [...attributes(node), ...scope, ...(textIn(node) ? [written('defaultValue', joined(filled(textIn(node))))] : [])], [])
       const inside = tag === 'style' ? [`{${joined(textIn(node).split(ASSET).map((text, i) => (i % 2 ? shown(text) : text)))}}`] : children(node)
-      return open(typedTag(tag) ?? other(tag), [...attributes(node), ...choices(node, () => 'defaultValue')], inside)
+      return open(typedTag(tag) ?? other(tag), [...attributes(node), ...scope, ...choices(node, () => 'defaultValue')], inside)
     }
     /** Whether it gives something to a part whatever the props are. Space alone gives nothing, and a slot hands on what was given for it or stands in it. */
     const gives = (node: Tree.ChildNode): boolean => (isElement(node) ? slotIn(node) === undefined || node.childNodes.some(gives) : isText(node) && apart(node.value).some(p => typeof p === 'string' && !isBlank(p)))
@@ -217,7 +219,7 @@ export function reactFiles(components: Components, design: string, pictures: Rea
       const within = isElement(parent) ? parent.tagName : '', edge = parent === tree ? name === PAGE : !partAt(components, parent) && (space.isBlock(parent) || within === 'button')
       const nodes = merged(parent.childNodes)
       return nodes.flatMap((node, i): string[] => {
-        if (isElement(node)) return [element(node)]
+        if (isElement(node)) return [element(node, parent === tree)]
         if (isComment(node)) return [`{/* ${commented(node.data)} */}`]
         if (!isText(node)) return []
         const before = nodes[i - 1], after = nodes[i + 1], opens = before ? space.isBlock(before) : edge, ends = after ? space.isBlock(after) : edge, exact = space.counts(node)

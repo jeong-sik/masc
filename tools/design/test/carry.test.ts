@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { foundationCss } from '../src/carry/styles.ts'
+import { foundationCss, scopeCss } from '../src/carry/styles.ts'
 import { tailwind } from '../src/carry/tailwind.ts'
 import { tokens } from '../src/carry/tokens.ts'
 import { decided } from './decided.ts'
@@ -72,4 +72,22 @@ shape
   // text-center and w-full are there without a theme.
   assert.ok(!named('color').includes('center') && !named('spacing').includes('full'), css)
   assert.deepEqual(lost.map(l => l.what).sort(), ['big.size', 'center', 'full', 'note.shadow', 'note.size', 'note.weight', 'radius.card'])
+})
+
+test('component CSS is wrapped in @layer components and @scope while hoisting global at-rules', () => {
+  const raw = `/* It isn't } */ .card { color: var(--ink); content: "}" } @media (min-width: 600px) { .card { gap: var(--gap) } } @keyframes rise { from { opacity: 0 } to { opacity: 1 } } @property --angle { syntax: "<angle>"; inherits: false; initial-value: 0deg }`
+  const scoped = scopeCss(raw, 'day-card, [data-part="day-card"]')
+  assert.match(scoped, /^@layer ground, components;\n\n@layer components \{\n  @scope \(day-card, \[data-part="day-card"\]\) \{/)
+  assert.match(scoped, /color: var\(--ink\)/)
+  assert.match(scoped, /@media \(min-width: 600px\) \{ \.card \{ gap: var\(--gap\) \} \}/)
+  // Global name-defining at-rules sit outside @scope so browsers parse them cleanly.
+  const scopeEnd = scoped.indexOf('\n}\n\n@keyframes rise')
+  assert.ok(scopeEnd > 0, scoped)
+  assert.ok(scoped.indexOf('@property --angle') > scopeEnd, scoped)
+  assert.equal(scopeCss('@keyframes only { to { opacity: 0 } }', 'day-card'), '@keyframes only { to { opacity: 0 } }\n')
+  assert.equal(scopeCss('', 'day-card'), '')
+  // Unscoped fallback (e.g. a non-element fragment without a root element) still layers under @layer components.
+  const layered = scopeCss('.bare { color: red }', undefined)
+  assert.match(layered, /@layer components \{\n  \.bare \{ color: red \}\n\}/)
+  assert.doesNotMatch(layered, /@scope/)
 })

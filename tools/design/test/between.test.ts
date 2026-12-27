@@ -7,20 +7,24 @@ import { nameOf, readFrame } from '../src/frames.ts'
 import { decided } from './decided.ts'
 import { drawing, start } from './program.ts'
 
-test('a condition of the screen tells after which width the page changes', () => {
+test('a condition of the screen or container tells after which width the page changes', () => {
   assert.deepEqual(turnsIn(['@media (min-width: 900px)', '@media (width >= 900px)', '@media (width < 900px)', '@media (900px > width)']), [899])
   assert.deepEqual(turnsIn(['@media (max-width: 40em)', '@media (width <= 640px)', '@media (width > 640px)']), [640])
   assert.deepEqual(turnsIn(['@media (400px <= width <= 700px) @supports (color: red)']), [399, 700])
-  assert.deepEqual(turnsIn(['@container (min-width: 500px)', '@media (prefers-color-scheme: dark)', '@media (min-height: 700px)', '']), [])
+  assert.deepEqual(turnsIn(['@container (min-width: 500px)', '@container card (width >= 600px)', '@container (600px <= width)', '@container (max-width: 40em)']), [499, 599, 640])
+  assert.deepEqual(turnsIn(['@container card (400px <= width <= 700px)', '@container (inline-size >= 30rem)', '@container (max-inline-size: 520px)']), [399, 479, 520, 700])
+  assert.deepEqual(turnsIn(['@media (min-width: 600px)', '@container (width >= 600px)']), [599])
+  assert.deepEqual(turnsIn(['@container scroll-state(stuck: top)', '@container (min-height: 500px)', '@container style(--min-width: 500px)', '@media (prefers-color-scheme: dark)', '@media (min-height: 700px)', '']), [])
 })
 
 test('a page is measured where it changes and at the narrowest of its screens, and a poster only as it is', () => {
   const { values } = decided('foundation a\nscreen = 360px..1440px')
   const at = (asked: string, ...conditions: string[]) => between(asked.split(',').map(f => readFrame(f)!), conditions, values).map(nameOf)
   assert.deepEqual(at('390,1440', '@media (min-width: 900px)'), ['360', '900', '899'])
+  assert.deepEqual(at('390,1440', '@container card (width >= 600px)'), ['360', '600', '599'])
   assert.deepEqual(at('390 dark', '@media (min-width: 900px)'), ['360 dark'])
   assert.deepEqual(at('360,1440', '@media (min-width: 1440px)', '@media (max-width: 300px)'), ['1439'])
-  assert.deepEqual(at('1080x1350', '@media (min-width: 900px)'), [])
+  assert.deepEqual(at('1080x1350', '@media (min-width: 900px)', '@container (min-width: 600px)'), [])
 })
 
 test('the largest empty place is found beside things and between them, and none that is too narrow or too low', () => {

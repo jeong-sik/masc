@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { promisify } from 'node:util'
 import { carry, type Release } from '../src/carry/carry.ts'
 import { placeOf, put } from '../src/carry/folder.ts'
 import { facesIn } from '../src/carry/fonts.ts'
@@ -105,11 +107,14 @@ test('sheet.html stands on its files in the order of a drawing, and asks nobody 
   // What the page names is there, and what it does not is not.
   for (const [, file] of sheet.matchAll(/(?:href="|src="|url\()([^")]+)/g)) assert.ok(held.has(file!), file)
   assert.equal([...held.keys()].filter(name => name.startsWith('pictures/')).length, 3)
+  assert.match(text('components/day-row.css'), /@layer components/)
+  assert.match(text('components/day-row.css'), /@scope \(day-row, \[data-part="day-row"\]\)/)
   assert.match(text('components/day-row.css'), /url\(\.\.\/pictures\/a-Day\.svg\)/)
   // The attribute of a part is a word for it. A browser takes what follows a part for its content until an end tag comes.
   assert.match(sheet, /<day-row only="one"><\/day-row><loaf-pic file="a-day\.svg"><\/loaf-pic>/)
-  // A row of a table is written out, since no element can be one. What it is stands in its own file.
-  assert.match(sheet, /<tbody><tr><td>two<\/td><\/tr><\/tbody>/)
+  // A row of a table is written out, since no element can be one. Styled non-element parts carry data-part for @scope matching.
+  assert.match(sheet, /<tbody><tr data-part="day-cells"><td>two<\/td><\/tr><\/tbody>/)
+  assert.match(text('components/day-cells.css'), /@scope \(\[data-part="day-cells"\]\)/)
   assert.deepEqual(['components/day-cells.js', 'components/DayCells.tsx'].map(name => held.has(name)), [false, true])
   assert.deepEqual(lost.filter(l => l.in === 'sheet.html').map(l => l.what), ['script', 'onload of body', 'https://there.example/a.png', 'div in p'])
 })
@@ -133,6 +138,7 @@ test('the page is there for React, also beside a part of the same name, and what
   assert.match(text('components/Page.tsx'), /inner/)
   assert.match(text('components/Page_.tsx'), /<Page \/>/)
   assert.match(text('components/Page_.css'), /url\(\.\.\/pictures\/day\.svg\)/)
+  assert.doesNotMatch(text('components/Page_.css'), /@scope/)
   assert.deepEqual(lost.filter(l => l.in === 'components/Page').map(l => l.what), ['title of head', 'class of body', 'lang of html'])
 })
 
@@ -210,11 +216,91 @@ test('whoever does what the guide says loads files that are there, each after wh
   assert.deepEqual(asked.filter(file => !held.has(file) && !held.has(`${file}.tsx`)), [])
 })
 
-test('the guide names what the styles of the parts can share with a site', async () => {
-  const css = `/* It isn't .old */ .card, .a:not(.b) > h3 { content: 'x' } ul li, .day a[href$=".pdf"] { margin: 0.5em } @keyframes rise { 0.5% { top: 0 } }`
-  const { text } = await carried({ sheet: '<day-row></day-row>', parts: [{ name: 'day-row', html: `<style>${css}</style><p class="card"></p>` }] })
+test('the guide documents scoped part styles while still naming global keyframes and unscoped page selectors', async () => {
+  const partCss = `/* It isn't .old */ .card, .a:not(.b) > h3 { content: 'x' } ul li, .day a[href$=".pdf"] { margin: 0.5em } @keyframes rise { 0.5% { top: 0 } }`
+  const pageCss = `.hero { color: red } section p { margin: 0 }`
+  const { text } = await carried({
+    sheet: `<style>${pageCss}</style><day-row></day-row>`,
+    parts: [{ name: 'day-row', html: `<style>${partCss}</style><p class="card"></p>` }],
+  })
+  const guide = text('DESIGN.md')
   // Lines of code stand between fences of the same letter that names stand between.
-  const told = new Set([...text('DESIGN.md').replace(/^(`{3,}).*\n[^]*?\n\1$/gm, '').matchAll(/`([^`]+)`/g)].map(m => m[1]))
-  assert.deepEqual(['card', 'a', 'b', 'day', 'rise', 'ul li'].filter(name => !told.has(name)), [])
-  assert.deepEqual(['pdf', 'old', '5', 'h3'].filter(name => told.has(name)), [])
+  const told = new Set([...guide.replace(/^(`{3,}).*\n[^]*?\n\1$/gm, '').matchAll(/`([^`]+)`/g)].map(m => m[1]))
+  assert.ok(told.has('@layer components') && told.has('@scope'), guide)
+  // Scoped part classes/elements do not leak globally; @keyframes and unscoped Page.css selectors do.
+  assert.deepEqual(['rise', 'hero', 'section p'].filter(name => !told.has(name)), [])
+  assert.deepEqual(['card', 'a', 'b', 'day', 'ul li', 'pdf', 'old', '5', 'h3'].filter(name => told.has(name)), [])
+})
+
+test('verify.mjs ships in every release and detects hash drift, missing files, extra files, and token inconsistencies', async t => {
+  const runNode = promisify(execFile)
+  const check = async (dir: string) => {
+    try {
+      const { stdout, stderr } = await runNode(process.execPath, [join(dir, 'verify.mjs')])
+      return { ok: true as const, stdout, stderr }
+    } catch (error) {
+      const e = error as { stdout?: string; stderr?: string; code?: number }
+      return { ok: false as const, stdout: e.stdout ?? '', stderr: e.stderr ?? '', code: e.code }
+    }
+  }
+
+  const out = await mkdtemp(join(tmpdir(), 'design-verify-'))
+  t.after(() => rm(out, { recursive: true, force: true }))
+  const { files, held, text } = await carried()
+  assert.ok(held.has('verify.mjs'))
+  const manifest = JSON.parse(text('release.json')) as { files: Record<string, { sha256: string; bytes: number }> }
+  assert.ok('verify.mjs' in manifest.files)
+  assert.match(text('DESIGN.md'), /`verify\.mjs`/)
+  await put(out, release, files)
+  const dir = join(placeOf(out, release), release.name)
+
+  // Fresh unpacked release passes verification.
+  const clean = await check(dir)
+  assert.equal(clean.ok, true, clean.stderr)
+  assert.match(clean.stdout, /^OK slow-bread@1\.0\.0: \d+ files verified, \d+ tokens\n$/)
+
+  // Tampering with any shipped file fails with a clear hash mismatch.
+  const originalCss = await readFile(join(dir, 'foundation.css'))
+  await writeFile(join(dir, 'foundation.css'), `${originalCss.toString('utf8')}/* drifted */\n`)
+  const tampered = await check(dir)
+  assert.equal(tampered.ok, false)
+  assert.match(tampered.stderr, /hash mismatch: foundation\.css/)
+  await writeFile(join(dir, 'foundation.css'), originalCss)
+
+  // Unexpected untracked files inside the release directory fail verification.
+  await writeFile(join(dir, 'stale.css'), 'body { color: red }\n')
+  const extra = await check(dir)
+  assert.equal(extra.ok, false)
+  assert.match(extra.stderr, /unexpected file: stale\.css/)
+  await unlink(join(dir, 'stale.css'))
+
+  // Missing a listed file fails verification.
+  const originalGuide = await readFile(join(dir, 'DESIGN.md'))
+  await unlink(join(dir, 'DESIGN.md'))
+  const missing = await check(dir)
+  assert.equal(missing.ok, false)
+  assert.match(missing.stderr, /missing file: DESIGN\.md/)
+  await writeFile(join(dir, 'DESIGN.md'), originalGuide)
+
+  // Broken token completeness (dangling alias, even if release.json hashes are recomputed) fails verification.
+  const originalTokens = await readFile(join(dir, 'tokens.json'), 'utf8')
+  const brokenTokens = originalTokens.replace('"colour": {', '"colour": {\n    "ghost": {"$value":"{colour.nobody}"},')
+  const brokenManifest = JSON.parse(await readFile(join(dir, 'release.json'), 'utf8')) as { files: Record<string, { sha256: string; bytes: number }> }
+  brokenManifest.files['tokens.json'] = { sha256: createHash('sha256').update(brokenTokens).digest('hex'), bytes: Buffer.byteLength(brokenTokens) }
+  await writeFile(join(dir, 'tokens.json'), brokenTokens)
+  await writeFile(join(dir, 'release.json'), `${JSON.stringify(brokenManifest, null, 2)}\n`)
+  const broken = await check(dir)
+  assert.equal(broken.ok, false)
+  assert.match(broken.stderr, /references missing token "\{colour\.nobody\}"/)
+  assert.match(broken.stderr, /missing custom property "--ghost"/)
+  assert.match(broken.stderr, /tokens\.dark\.json: missing token "colour\.ghost"/)
+
+  // A release without a foundation also passes verify.mjs cleanly.
+  const plainOut = await mkdtemp(join(tmpdir(), 'design-verify-plain-'))
+  t.after(() => rm(plainOut, { recursive: true, force: true }))
+  const plain = await carried({ foundation: undefined })
+  await put(plainOut, release, plain.files)
+  const plainCheck = await check(join(placeOf(plainOut, release), release.name))
+  assert.equal(plainCheck.ok, true, plainCheck.stderr)
+  assert.match(plainCheck.stdout, /^OK slow-bread@1\.0\.0: \d+ files verified\n$/)
 })

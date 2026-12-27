@@ -66,3 +66,81 @@ ${lines([{ name: SCREEN_WIDTH, value: '100vw', note: '' }, { name: ALONG, value:
 export const groundCss = ({ read, values }: Decided): string => `${comment(
   'What a page stands on: no leftovers of the look of the browser, and the paper, ink and text of the foundation. Load it before every other style sheet. Around an element that wears the foundation alone it changes nothing.',
 )}\n${ground(values, wearerOf(read))}`
+
+const LEADING_GLOBAL = /^@(?:charset|import|namespace)(?![\w-])/i
+const GLOBAL_AT = /^@(?:(?:-\w+-)?keyframes|font-face|property|counter-style|font-feature-values|font-palette-values|position-try|view-transition)(?![\w-])/i
+const LAYER_STATEMENT = /^@layer(?![\w-])[^{]*;$/i
+
+/** Splits balanced CSS into top-level rules and statements while preserving comments and quoted strings. */
+function topLevelRules(css: string): string[] {
+  const rules: string[] = []
+  let start = 0, brace = 0, paren = 0, bracket = 0
+  for (let i = 0; i < css.length; i++) {
+    const c = css[i]!
+    if (c === '\\') { i++; continue }
+    if (c === '/' && css[i + 1] === '*') {
+      const end = css.indexOf('*/', i + 2)
+      i = end < 0 ? css.length - 1 : end + 1
+      continue
+    }
+    if (c === '"' || c === "'") {
+      for (i++; i < css.length; i++) {
+        if (css[i] === '\\') i++
+        else if (css[i] === c) break
+      }
+      continue
+    }
+    if (c === '{') brace++
+    else if (c === '}') {
+      if (brace > 0) brace--
+      if (brace === 0 && paren === 0 && bracket === 0) {
+        const chunk = css.slice(start, i + 1).trim()
+        if (chunk) rules.push(chunk)
+        start = i + 1
+      }
+    } else if (c === '(') paren++
+    else if (c === ')') { if (paren > 0) paren-- }
+    else if (c === '[') bracket++
+    else if (c === ']') { if (bracket > 0) bracket-- }
+    else if (c === ';' && brace === 0 && paren === 0 && bracket === 0) {
+      const chunk = css.slice(start, i + 1).trim()
+      if (chunk) rules.push(chunk)
+      start = i + 1
+    }
+  }
+  const tail = css.slice(start).trim()
+  if (tail) rules.push(tail)
+  return rules
+}
+
+const indent = (text: string, by: string) => text.split('\n').map(line => (line ? `${by}${line}` : line)).join('\n')
+
+/**
+ * Wraps a part's style sheet in `@layer components` and (when `root` is given) `@scope (<root>)` so its rules
+ * beat `@layer ground`, yield to unlayered page/site styles, and do not leak outside the component. Global
+ * name-defining at-rules such as `@keyframes` and `@font-face` stay outside `@scope` so browsers parse them cleanly.
+ */
+export function scopeCss(css: string, root: string | undefined): string {
+  const leading: string[] = [], statements: string[] = [], scoped: string[] = [], trailing: string[] = []
+  for (const chunk of topLevelRules(css)) {
+    const head = chunk.replace(/^(?:\s|\/\*[^]*?\*\/)+/, '')
+    if (!head) { trailing.push(chunk); continue }
+    if (LEADING_GLOBAL.test(head)) leading.push(chunk)
+    else if (GLOBAL_AT.test(head)) trailing.push(chunk)
+    else if (LAYER_STATEMENT.test(head)) statements.push(chunk)
+    else scoped.push(chunk)
+  }
+  const blocks: string[] = [...leading]
+  if (statements.length || scoped.length) {
+    blocks.push('@layer ground, components;')
+    const inner = [
+      ...statements.map(s => indent(s, '  ')),
+      ...(scoped.length
+        ? [root ? `  @scope (${root}) {\n${scoped.map(s => indent(s, '    ')).join('\n')}\n  }` : scoped.map(s => indent(s, '  ')).join('\n')]
+        : []),
+    ]
+    blocks.push(`@layer components {\n${inner.join('\n')}\n}`)
+  }
+  blocks.push(...trailing)
+  return blocks.length ? `${blocks.join('\n\n')}\n` : ''
+}

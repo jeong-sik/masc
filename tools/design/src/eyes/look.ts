@@ -1,7 +1,7 @@
 // Draws a page at the sizes it is meant for, and tells what came out: the
 // picture, and the facts read from the page and from its pixels.
 import { LOST, MARK, MEANT, OF, OURS } from '../expand.ts'
-import { lengthOf } from '../frames.ts'
+import { isPhone, lengthOf } from '../frames.ts'
 import type { Browser, Page } from './browser.ts'
 import { type Counts, countsOf } from './counts.ts'
 import type { Measured } from './checks.ts'
@@ -132,6 +132,43 @@ export function asWritten(url: string): string {
   try { return decodeURI(own) } catch { return own }
 }
 
+const MAX_TOUCH_POINTS = 5
+
+export type Emulation = {
+  metrics: { width: number; height: number; deviceScaleFactor: number; mobile: boolean }
+  touch: { enabled: true; maxTouchPoints: number } | { enabled: false }
+  media: { features: { name: string; value: string }[] }
+}
+
+/**
+ * CDP emulation settings for a frame. Phone frames enable mobile layout, touch, and coarse-pointer/no-hover media
+ * features; non-phone frames explicitly reset all of them to desktop mouse settings so nothing leaks across frames.
+ */
+export function emulationOf(frame: Frame): Emulation {
+  const phone = isPhone(frame)
+  return {
+    // Keep deviceScaleFactor at 1 so PNG pixel dimensions stay 1:1 with CSS pixels for readPng/measure/find; `fineness` scales output pictures.
+    metrics: { width: frame.width, height: frame.height, deviceScaleFactor: 1, mobile: phone },
+    touch: phone ? { enabled: true, maxTouchPoints: MAX_TOUCH_POINTS } : { enabled: false },
+    media: {
+      features: [
+        { name: 'prefers-color-scheme', value: frame.dark ? 'dark' : 'light' },
+        { name: 'pointer', value: phone ? 'coarse' : 'fine' },
+        { name: 'hover', value: phone ? 'none' : 'hover' },
+        { name: 'any-pointer', value: phone ? 'coarse' : 'fine' },
+        { name: 'any-hover', value: phone ? 'none' : 'hover' },
+      ],
+    },
+  }
+}
+
+export async function emulate(page: Pick<Page, 'call'>, frame: Frame): Promise<void> {
+  const { metrics, touch, media } = emulationOf(frame)
+  await page.call('Emulation.setDeviceMetricsOverride', metrics)
+  await page.call('Emulation.setTouchEmulationEnabled', touch)
+  await page.call('Emulation.setEmulatedMedia', media)
+}
+
 export async function draw(browser: Browser, html: string): Promise<Drawing> {
   const page: Page = await browser.open()
   const refused: string[] = []
@@ -143,9 +180,8 @@ export async function draw(browser: Browser, html: string): Promise<Drawing> {
   }
   const points = async (clip: Region, scale: number) =>
     readPng(await shoot({ ...clip, width: filling(clip.width, scale), height: filling(clip.height, scale) }, scale, { format: 'png', optimizeForSpeed: true }))
-  const lay = async ({ width, height, dark }: Frame) => {
-    await page.call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false })
-    await page.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: dark ? 'dark' : 'light' }] })
+  const lay = async (frame: Frame) => {
+    await emulate(page, frame)
     await page.run(rest)
     // Another width can need letters that no earlier one did.
     await page.run(async () => { await document.fonts.ready })

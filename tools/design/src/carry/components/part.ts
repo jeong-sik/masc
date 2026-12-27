@@ -181,6 +181,19 @@ export function withNeeds(names: Iterable<string>, components: Components): read
   return [...components.values()].filter(c => all.has(c.name))
 }
 
+/** Whether a part has a top-level element of its own that can carry `data-part` for CSS scoping. */
+export const hasRootElement = (component: Component, components: Components): boolean =>
+  component.name !== PAGE && component.tree.childNodes.some(n => isElement(n) && slotOf(n) === undefined && !partAt(components, n))
+
+/** The `@scope` root selector for a part's exported style sheet, or undefined for the page itself or a bare fragment without a custom element. */
+export function scopeRootOf(component: Component, components: Components): string | undefined {
+  if (component.name === PAGE) return undefined
+  const roots: string[] = []
+  if (component.element) roots.push(component.name)
+  if (hasRootElement(component, components)) roots.push(`[data-part="${component.name}"]`)
+  return roots.length ? roots.join(', ') : undefined
+}
+
 /** Its element as a page writes it, with every attribute that it takes and the words of each that is not given. */
 export function elementOf({ name, holes }: Component, address: (picture: string) => string | undefined): string {
   const given = [...holes].map(([hole, otherwise]) => ` ${hole}="${withPictures(otherwise ?? '…', address).replaceAll('&', '&amp;').replaceAll('"', '&quot;')}"`)

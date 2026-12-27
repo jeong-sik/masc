@@ -181,3 +181,21 @@ test('a part that a search in the page would open is told, since React only know
   const { lost } = made({ 'day-more': '<div hidden="{how}">more</div>', 'day-list': '<day-more how="until-found"></day-more><day-more how="yes"></day-more><p hidden></p>' })
   assert.deepEqual(lost.map(l => [l.in, l.outcome]), [['components/DayList.tsx', 'approximated']])
 })
+
+test('custom elements render non-destructively into their host with observed attributes, and styled React roots carry data-part', () => {
+  const { elements, react } = made({
+    'day-card': '<style>.card { color: var(--ink) }</style><article class="card"><h2>{title}</h2><slot></slot></article>',
+    'plain-tag': '<span>{label}</span>',
+  })
+  const cardJs = elements.get('day-card')!
+  assert.match(cardJs, /this\.replaceChildren\(\.\.\.drawn\.childNodes\)/)
+  assert.match(cardJs, /this\.style\.display = 'contents'/)
+  assert.match(cardJs, /static observedAttributes = \["title"\]/)
+  assert.match(cardJs, /attributeChangedCallback\(_name, was, is\)/)
+  assert.doesNotMatch(cardJs, /put\(this,/)
+  assert.doesNotMatch(cardJs, /this\.replaceWith\(/)
+  // A part without slots omits the slot-replacement helper entirely.
+  assert.doesNotMatch(elements.get('plain-tag')!, /\bconst put =/)
+  assert.equal(run(react, 'DayCard', { title: 'Thu' }).props['data-part'], 'day-card')
+  assert.equal(run(react, 'PlainTag', { label: 'rye' }).props['data-part'], undefined)
+})

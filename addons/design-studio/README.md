@@ -113,6 +113,11 @@ text itself or a file, and `from` says what it is:
 | `design.md` | A `DESIGN.md`. |
 | `picture` | A photograph or a poster. It comes as a file, and can have more than 1 MiB. |
 
+A Keeper saves a page that runs with a script of the skill, which it sends to the
+page through the browser tools of masc. The script puts the page as it stands into
+one file, with its styles and pictures. It sends nothing anywhere, and what stands
+in fields for passwords stays out.
+
 Its colours, letters and sizes become lines of a foundation. A page comes along,
 with these names in the place of its values. It is drawn with them and held
 against the original, and a value that came out otherwise is put back. The others

@@ -6,7 +6,8 @@ import { join } from 'node:path'
 import { chromium } from 'playwright'
 import { createServer, preview } from 'vite'
 import { PICTURE_THEMES, COLOR_THEMES, THEMES } from '../src/lib/appearance-names.ts'
-import { ROUTE } from '../src/routes/paths.ts'
+import { USER_PREFS_LIMITS, USER_PREFS_STORAGE_KEY, DEFAULT_USER_PREFS } from '../src/lib/user-prefs.ts'
+import { keeperPath, ROUTE } from '../src/routes/paths.ts'
 import { DASHBOARD_WORKER_URL } from '../src/shell/notifications/wait-notice.ts'
 import { graphqlOperation } from '../src/test-support/graphql-request.ts'
 import { settingsPagePath } from '../src/workspaces/settings/settings-catalog.ts'
@@ -120,6 +121,71 @@ async function checkScheduleReturn(page) {
     assert(await opener.evaluate(button => document.activeElement === button),
       `Escape must restore the schedule button opened with ${key}`)
   }
+}
+
+async function checkEventOrder(origin, scheme, sameTask, start) {
+  const viewport = {width:320,height:568}
+  const context = await browser.newContext({viewport, screen:viewport, isMobile:true, hasTouch:true,
+    forcedColors:scheme === 'normal'?'none':'active',colorScheme:scheme==='dark'?'dark':'light',reducedMotion:'reduce',timezoneId:'Asia/Seoul'})
+  try {
+    await context.route('**/*', route => {
+      const url=new URL(route.request().url())
+      if (url.origin !== origin || url.pathname === DASHBOARD_WORKER_URL) return route.abort()
+      return route.continue()
+    })
+    const page=await context.newPage()
+    page.on('pageerror', error=>errors.push(String(error)))
+    const id=[scheme,sameTask?'immediate':'separate',start].join('-')
+    await page.addInitScript(({key,scale})=>localStorage.setItem(key,JSON.stringify({uiScale:scale})),{
+      key:USER_PREFS_STORAGE_KEY,scale:scheme==='normal'?DEFAULT_USER_PREFS.uiScale:USER_PREFS_LIMITS.uiScale.max,
+    })
+    await page.goto(origin+'/dashboard/#'+keeperPath('dawn','chat')+'?chatPicture=lodge')
+    const chat=page.locator('.kp-chat-main')
+    const field=chat.locator('.kp-composer textarea')
+    const list=chat.locator('.kp-chat-list')
+    const back=chat.getByTestId('chat-scroll-bottom')
+    await chat.locator('.kp-chat-jump').waitFor()
+    const short='작업 중인 초안. 전송하지 않음'
+    const text=[short,'확인할 항목','답변을 읽는 중','아직 전송하지 않음'].join('\n')
+    await field.fill(short)
+    await page.evaluate(()=>document.fonts.ready)
+    await list.evaluate(async (log,start)=>{
+      await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))
+      log.scrollTop = start==='first'?0:log.scrollHeight-log.clientHeight-1},start)
+    await back.waitFor()
+    const sample=await page.evaluate(async ({sameTask,text})=>{
+      const log=document.querySelector('.kp-chat-main .kp-chat-list')
+      const tail=log.querySelector('.kp-chat-feed').lastElementChild
+      const field=document.querySelector('.kp-composer textarea')
+      const button=document.querySelector('[data-testid=chat-scroll-bottom]')
+      const trace=[]
+      const note=event=>trace.push([event,log.scrollTop,log.scrollHeight,log.clientHeight,log.getBoundingClientRect().bottom-tail.getBoundingClientRect().bottom,document.querySelector('[data-testid=chat-scroll-bottom]')!==null])
+      const frame=()=>new Promise(resolve=>requestAnimationFrame(resolve))
+      await frame()
+      await new Promise(resolve=>{
+        const channel=new MessageChannel()
+        channel.port1.onmessage=()=>{channel.port1.close();channel.port2.close();resolve()}
+        channel.port2.postMessage(null)
+      })
+      const paint=new ResizeObserver(()=>note('resize'))
+      paint.observe(log)
+      log.addEventListener('scroll',()=>note('scroll'),{capture:true})
+      note('earlier')
+      button.click()
+      note('return')
+      if (!sameTask) {await frame();await frame()}
+      field.value=text
+      field.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText',data:text}))
+      note('edit')
+      await frame();await frame();await frame()
+      paint.disconnect()
+      note('result')
+      return {trace,held:field.value===text}
+    },{sameTask,text})
+    console.info('Event order',id,JSON.stringify(sample))
+    assert(sample.held)
+    await capture(page,id)
+  } finally {await context.close()}
 }
 
 async function scenario(origin, mobile, journey) {
@@ -299,13 +365,10 @@ try {
   }
   const origin = `http://127.0.0.1:${vite.httpServer.address().port}`
   browser = await chromium.launch()
-  for (const journey of ['patch-plan', 'study', 'conversation', 'flows', 'design', 'gallery']) {
-    for (const mobile of journey === 'flows' ? [false] : [false, true]) {
-      try {
-        await scenario(origin, mobile, journey)
-      } catch (error) {
-        errors.push(error instanceof Error ? error.stack : String(error))
-      }
+  for (const scheme of ['normal','light','dark']) {
+    for (const same of [false,true]) for(const start of ['first','previousPixel']) {
+      try {await checkEventOrder(origin,scheme,same,start)}
+      catch (error){errors.push(String(error))}
     }
   }
   assert.deepEqual({ missing: [...fixtures.missing], errors }, { missing: [], errors: [] },

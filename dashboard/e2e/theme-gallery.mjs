@@ -24,7 +24,7 @@ import { checkWorkshopChoices } from './theme-workshop-choices.mjs'
 import { boardArticleSelector, checkRoutes } from './theme-routes.mjs'
 import { checkStudy } from './theme-study.mjs'
 import { checkPatchPlan } from './theme-patch-plan.mjs'
-import { checkExtension, inspect, checkButton } from './theme-inspection.mjs'
+import { checkExtension, inspect, checkButton, setContrast } from './theme-inspection.mjs'
 import { inspectSchedule } from './schedule-inspection.mjs'
 import { checkMusicScore } from './theme-music-score.mjs'
 
@@ -263,9 +263,9 @@ async function scenario(origin, mobile, journey, route) {
     assert.equal((await inspect(page, mobile)).selected, schedulePicture)
     await capture(page, size + '-schedules')
     await checkScheduleReturn(page)
-    await page.emulateMedia({ contrast: 'more' })
+    await setContrast(page, 'more')
     await page.waitForFunction(() => !document.documentElement.hasAttribute('data-dashboard-look'))
-    await page.emulateMedia({ contrast: 'no-preference' })
+    await setContrast(page, 'no-preference')
     await page.waitForFunction(id => document.documentElement.dataset.dashboardLook === id, schedulePicture)
     await page.emulateMedia({ forcedColors: 'active' })
     await page.waitForFunction(() => !document.documentElement.hasAttribute('data-dashboard-look'))

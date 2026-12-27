@@ -4,7 +4,7 @@ import { askAgain, checkGuidePrompt } from './theme-study-guide.mjs'
 import { checkLandscape, checkStudyPlaces } from './theme-study-places.mjs'
 import assert from 'node:assert/strict'
 import { THEME_PRESETS, isPictureTheme } from '../src/lib/appearance-names.ts'
-import { checkButton, waitForColours } from './theme-inspection.mjs'
+import { checkButton, setContrast, waitForColours } from './theme-inspection.mjs'
 import { useGalleryPalette } from './theme-palette-check.mjs'
 import { withStudyAccount } from './theme-study-setup.mjs'
 
@@ -245,7 +245,7 @@ async function answerAndReview({ page, mobile, size, choose, capture, notify }) 
         await panel.waitFor({ state: 'detached' })
       }
     }
-    await page.emulateMedia({ contrast: 'more' })
+    await setContrast(page, 'more')
     await page.waitForFunction(() => !document.documentElement.hasAttribute('data-dashboard-look'))
     if (mobile) await page.setViewportSize(smallPhone)
     await fits(panel)
@@ -255,7 +255,7 @@ async function answerAndReview({ page, mobile, size, choose, capture, notify }) 
     assert(await selected.evaluate(el => document.activeElement === el), 'Contrast changed the focused answer')
     await capture(page, size + '-study-contrast')
     await reachable(panel.getByRole('button', { name: /다음 문제/ }))
-    await page.emulateMedia({ contrast: 'no-preference' })
+    await setContrast(page, 'no-preference')
     await page.waitForFunction(() => document.documentElement.hasAttribute('data-dashboard-look'))
     await press(/다음 문제/)
     const writingField = panel.getByRole('textbox')

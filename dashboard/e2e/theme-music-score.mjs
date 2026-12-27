@@ -6,6 +6,7 @@ import { ACCENT_IDS } from '../src/lib/user-prefs.ts'
 import { checkStudioCanvases } from './theme-music-canvases.mjs'
 import { checkGpEditor } from './theme-music-gp.mjs'
 import { checkStudioPage } from './theme-music-page.mjs'
+import { setContrast } from './theme-inspection.mjs'
 
 // The gallery has no running Music lane. Give its page the same editor
 // modules and styles without a project, player or model connection.
@@ -148,7 +149,7 @@ export async function checkMusicScore(page, choose, directory, size, journey) {
       assert.equal(result.stroke, null)
       if (id === 'dark' || id === 'light') await checkAccents(result)
     }
-    await page.emulateMedia({ contrast: 'more' })
+    await setContrast(page, 'more')
     await page.waitForFunction(() => !document.documentElement.hasAttribute('data-dashboard-look'))
     const high = await read()
     await capture('high-contrast')

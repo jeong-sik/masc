@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { keeperPath, patchbayPath, ROUTE } from '../src/routes/paths.ts'
-import { waitForColours } from './theme-inspection.mjs'
+import { setContrast, waitForColours } from './theme-inspection.mjs'
 import { checkMadePalette, draftPalette } from './theme-palette-maker.mjs'
 import { checkAccentPreviews } from './theme-accent-previews.mjs'
 
@@ -189,9 +189,9 @@ export async function checkCustomPalettes(page, choose, size, capture, directory
   await page.reload()
   await swatch.waitFor()
   await check()
-  await page.emulateMedia({ contrast: 'more' })
+  await setContrast(page, 'more')
   await page.locator('html[data-local-palette]').waitFor({ state: 'detached' })
-  await page.emulateMedia({ contrast: 'no-preference' })
+  await setContrast(page, 'no-preference')
   await page.locator('html[data-local-palette=tide]').waitFor()
   await check()
 

@@ -1,0 +1,242 @@
+---
+rfc: "design-studio-parallel-bakeoff-and-critics"
+title: "멀티 Keeper 병렬 경연(Parallel Bake-Off), 보드 라이브 진행 레일, usual.json 안티슬롭 계측과 멀티 비평가 패널"
+status: Draft
+created: 2026-12-27
+updated: 2026-12-27
+author: yousleepwhen
+related: ["keepers-draw-designs-and-people-choose-them", "design-studio-codebase-lift-and-parts", "design-studio-interactive-flow-prototypes"]
+---
+
+# 멀티 Keeper 병렬 경연(Parallel Bake-Off), 보드 라이브 진행 레일, `usual.json` 안티슬롭 계측과 멀티 비평가 패널
+
+- **배경**: [RFC-keepers-draw-designs-and-people-choose-them.md](RFC-keepers-draw-designs-and-people-choose-them.md)의 9장(`data/usual.json`), 10장 7단계(심판과 배선 틀), 11장(그리는 동안 다른 Keeper와 화면이 기다리는 문제)을 구체 설계로 풀어낸다.
+- **바뀌는 동작**: 사람이 의뢰 하나를 보드에서 여러 Keeper(서로 다른 모델)에게 동시에 보낸다. 엔진은 격리된 브라우저 슬롯 2~4개로 시안을 병렬 렌더링한다. 보드는 폴링 없이 기존 `lane_addons` SSE 스트림으로 진행 상태를 실시간으로 보여 준다. 시안마다 `usual.json` 기준 구조 유사 계측과 멀티 모델 비평가 메모가 붙되, 점수·순위·고름 차단은 두지 않는다.
+- **앞선 결정과의 관계**: 앞선 RFC D5(고르는 것은 사람뿐이다. 점수·추천·순위를 보여 주지 않는다. 모델의 의견을 코드가 거르지 않는다)를 절대 불변식으로 지킨다.
+- **코드 기준**: `main` `65f3b979d5d` (`65f3b979d5d13f87c3be8f946aff51c527355e0c`).
+
+## 0. 요약
+
+한 의뢰에서 정말 다른 시안을 얻으려면 한 모델에게 세 번 묻는 것보다 여러 Keeper와 모델이 각자 다른 방향 씨앗으로 동시에 그리는 편이 낫다. 지금 구조는 요청 UI, 작업자 세마포어, 엔진 큐가 모두 직렬로 잠겨 있다.
+
+| 층 | 지금 상태 (`65f3b979d5d`) | 이 RFC가 더하는 것 | 하지 않는 것 |
+|---|---|---|---|
+| **보드** (`dashboard/src/workspaces/design-board`) | `DesignStart`가 Keeper 1명만 고르고 채팅 링크로 넘긴다 | 멀티 Keeper 선택·방향 씨앗 입력, 라이브 진행 레일(SSE), 접힌 비평가 메모 패널 | `setInterval` 폴링, 점수·별점·추천 배지 표시, 블라인드 순서 깨기 |
+| **작업자** (`lib/design_studio_worker`) | `design_studio_engine.ml:56`이 `Semaphore.make 1`로 그리기를 1건씩 묶는다. `design/drafts` 등 완료 레인 4개만 관측한다 | `bakeoffs`·`critiques` 기록, 자동 `readers` 등록, `Semaphore.make K` 동시 슬롯, `design/progress` 관측, `design_critique` 도구 | 모델 의견 필터링·재채점, 미완료 시안으로 강제 자동 고름 |
+| **엔진** (`tools/design`) | `answers.ts:45-53`이 `inTurn` 체인으로 직렬화한다. `data/`에 `usual.json`이 없다 | 격리 슬롯 풀(`N=2..4`)과 슬롯별 `within()` 감시, `data/usual.json` 구조 동질성 계측 | `usual.json`을 `Bound` 실패나 점수로 승격, Chromium `--no-sandbox` 허용 |
+
+## 1. 지금 무엇이 문제인가
+
+| 문제 | 확인한 코드 좌표 (`65f3b979d5d`) | 실제 동작 |
+|---|---|---|
+| 요청 UI가 단일 Keeper에 묶여 있다 | `dashboard/src/workspaces/design-board/design-start.ts:35-39,101-109,127` | `Brief.keeper`가 문자열 하나다. 여러 모델에게 동시에 맡기려면 양식을 여러 번 제출하고 `DesignReaders`(`design-readers.ts:35-82`)에서 일일이 Keeper를 들여야 한다 |
+| 요청 뒤 보드 흐름이 끊긴다 | `dashboard/src/workspaces/design-board/design-request.ts:77-100` | 접수 후 정적 문구와 `대화 보기` 링크(`keeperPath(keeper, 'chat')`)만 띄운다. 보드에 머물면서 누가 그리는 중인지 볼 길이 없다 |
+| 병렬 그리기가 세 겹으로 직렬화돼 있다 | `lib/lane_addon/lane_addon_worker_protocol.ml:33,209,348`, `lib/design_studio_worker/design_studio_engine.ml:49,56,175`, `tools/design/src/serve/answers.ts:44-53`, `tools/design/src/serve/limits.ts:20,49-68` | 호스트 `t.mutex`, 작업자 `Semaphore.make 1`, 엔진 `inTurn` 체인이 모두 1건씩 통과시킨다. `limits.ts`는 단일 Chromium의 전체 PID 합산 RSS·CPU를 재서 동시 실행 시 무고한 시안까지 같이 끊는다 |
+| 모드 붕괴(`usual.json`) 기준이 비어 있다 | `tools/design/data/` (`eyes.json`, `fonts.json`만 존재), `tools/design/src/eyes/counts.ts:9-27` | RFC 9장이 정한 `data/usual.json`이 아직 없다. `countsOf`가 이미 크기·굵기·글꼴·색상환·모서리·그림자·상자 수를 재고도 기준 분포와 견주지 않는다 |
+| RFC 7단계 멀티 비평가 패널이 없다 | `config/patch-templates/preset-design-studio/groups/` (`design-builders.toml`, `design-users.toml`만 존재) | `picks`·`releases`용 그룹 틀만 있고, 시안(`drafts`·`to_choose`)에 관점별 메모를 다는 비평가 틀과 저장소·UI가 없다 |
+
+## 2. 결정과 아키텍처
+
+### B1. 멀티 Keeper 병렬 경연 (Parallel Bake-Off)
+
+의뢰 하나에서 참가자 2~5명(`design_studio_exports.ml:189`의 `most_shown = 5`와 일치)이 한 디자인 안에서 경쟁하고, 하나의 블라인드 `Round`로 모인다.
+
+```
+[보드 DesignStart]
+  1개 의뢰 + N명 Keeper(2..5) + 선택 방향 씨앗
+        │
+        ▼ (1) operator action: start_bakeoff (Designs.make + N명 Designs.let_in + bakeoffs 행 기록)
+[design_studio_worker]
+        │
+        ▼ (2) 보드가 참가자별 operationId로 enqueueKeeperChat N건 발송
+[Keeper 1 (Model A)]   [Keeper 2 (Model B)]   [Keeper 3 (Model C)]
+        │                      │                      │
+        ▼ design_draw          ▼ design_draw          ▼ design_draw
+[엔진 슬롯 풀 N=2..4 병렬 렌더링]
+        │
+        ▼ 전원 제출(또는 운영자 조기 마감)
+[단일 블라인드 Round (Rounds.put + by_lot 셔플)] ─▶ 사람이 고른다
+```
+
+1. **사전 권한 부여 (`readers` 자동 등록)**:
+   - 보드가 `enqueueKeeperChat`을 보내기 전에 먼저 작업자 operator 액션 `start_bakeoff`를 부른다.
+   - 작업자는 새 디자인을 만들고(`Designs.make`, 소유자는 첫 번째 참가자 또는 지정 대표 Keeper), 나머지 참가자 전원을 한 트랜잭션 안에서 `Designs.let_in`(`design_studio_designs.ml:38-40`)으로 `readers`에 넣는다.
+   - 그래서 참가 Keeper가 `design_draw`를 부를 때 `Closed`/`not_let_in`(`design_studio_kit.ml:60-62`)으로 거절되지 않는다.
+2. **선택 방향 씨앗(Direction Seeds)**:
+   - `SKILL.md:50-53`의 "한 번에 방향 셋 쓰기"를 경연 단계로 올린다.
+   - 운영자가 참가자별로 짧은 방향 씨앗(예: `1: 시간표 중심`, `2: 사진 카드 중심`, `3: 단색 전단 중심`)을 선택 입력한다. 비워 두면 각 Keeper가 자기 모델과 지시문대로 방향을 잡는다.
+   - 각 Keeper 메시지에 공유 `design` 이름, `bakeoff_id`, 자기 방향 씨앗, 마감 기준("시안 1개 이상 `design_draw` 후 종료. `design_show`는 부르지 말 것")을 넣는다.
+3. **단일 블라인드 `Round` 수렴**:
+   - 각 참가자가 제출한 최신 시안 번호를 `bakeoff_entries` 표에 기록한다.
+   - 모든 참가자가 시안을 1개 이상 그려 마쳤거나, 운영자가 보드에서 「지금까지 온 시안으로 고르기」를 누르면 작업자가 `Rounds.put`(`design_studio_rounds.ml:197-217`)으로 단일 블라인드 `Round`를 연다.
+   - `design_studio_show.ml:69-72`의 `by_lot`이 시안 순서를 무작위로 섞는다. 사람이 「맡기기」를 누르기 전까지는 `DesignChoose` 화면에 Keeper 이름과 모델 이름을 숨긴다.
+
+### B2. 제한된 브라우저 풀(`N = 2..4`)과 감시 경계 보존
+
+병렬 렌더링을 열되 Chromium 샌드박스와 메모리·CPU 감시(`tools/design/src/serve/limits.ts`)를 망가뜨리지 않는 것이 핵심이다.
+
+#### 왜 단일 Chromium 안에 `BrowserContext`만 늘리면 위험한가
+
+`tools/design/src/eyes/browser.ts:187`은 이미 호출마다 `Target.createBrowserContext({ disposeOnDetach: true })`를 만든다. 그러나 `tools/design/src/serve/limits.ts:49-68`은 `browser.programs()`의 **모든 PID**의 `rss`와 `time`을 합산해 `DRAWING = { work: 60, megabytes: 3_000, seconds: 300 }`과 견준다. 넘으면 `limits.ts:44`가 `browser.close()`로 브라우저 프로세스를 통째로 죽인다. 단일 Chromium 프로세스에서 시안 4개를 동시에 그리면 정상 페이지 4개의 메모리가 합산돼 3,000MB를 넘기고, 무거운 시안 1개가 나머지 3개까지 함께 죽인다.
+
+#### 해법: 슬롯당 독립 프로세스 + `BrowserContext` 리스 풀 (`K = 2..4`)
+
+1. **엔진 슬롯 풀 (`tools/design/src/serve/pool.ts`)**:
+   - 엔진은 `--render-slots K`(기본 `2`, 허용 범위 `1..4`)로 슬롯 수를 정한다.
+   - 각 슬롯은 자기 `Eyes` 인스턴스(독립 Chromium 프로세스, 독립 임시 프로필 `design-eyes-<pid>-<slot>-*`, 독립 pipe)와 자기 `within()` 감시 루프를 가진다.
+   - 슬롯 안에서 요청 하나를 처리할 때는 기존처럼 `Target.createBrowserContext({ disposeOnDetach: true })`로 캐시·스토리지를 매번 비운다.
+   - 한 슬롯이 `too_heavy`(CPU 60s, 슬롯 RSS 2,000MB, 시계 300s)로 죽어도 그 슬롯의 Chromium만 종료한다. 다른 `K-1`개 슬롯의 렌더링은 계속 돈다.
+   - 전체 풀 RSS 상한은 `K * 2_000 MB`(최대 8,000MB, `K=1`일 때는 기존 3,000MB 유지)로 제한한다.
+   - 유휴 슬롯(`slot >= 1`)은 180초 동안 일이 없으면 닫아 평소 메모리를 아낀다.
+   - `--no-sandbox` 금지, `env: { HOME: profile, TMPDIR: profile }`, `--host-resolver-rules=MAP * ~NOTFOUND`, `Emulation.setScriptExecutionDisabled(true)`는 모든 슬롯에 그대로 적용한다(`eyes/browser.ts:43-67,116,191`).
+2. **작업자 세마포어 정합 (`lib/design_studio_worker/design_studio_engine.ml`)**:
+   - 엔진 `hello` 응답(`protocol.ts:262-265`)에 `slots: number`를 싣는다.
+   - `design_studio_engine.ml:49,56,175`의 `browser = Semaphore.make 1`을 `Semaphore.make slots`로 바꾼다.
+3. **호스트 RPC 직렬화 회피 (`lib/lane_addon/lane_addon_worker_protocol.ml:348`)**:
+   - 호스트는 `Eio.Mutex.use_ro t.mutex`로 워커 MCP 호출을 한 번에 하나씩 보낸다. 지금 `design_draw`는 `design_studio_kit.ml:37`의 `seconds_for_a_call = 10.`만큼 기다렸다가 답한다.
+   - 경연 참가자 4명이 동시에 `design_draw`를 부르면 첫 호출이 10초 동안 `t.mutex`를 쥐어 뒤 3명이 30초 밀린다.
+   - `design_draw`에 선택 인자 `wait_seconds`(0~10, 경연 모드 기본 `0`)를 두어 시안을 SQLite에 저장하고 백그라운드 `Jobs.begin_`(`design_studio_jobs.ml:9-14`)을 띄운 뒤 수 밀리초 만에 반환한다. `lib/lane_addon/` 코어를 건드리지 않고도 N개 시안이 즉시 `K`개 브라우저 슬롯으로 동시에 들어간다.
+
+### B3. 보드 라이브 진행 레일 (Zero-Polling SSE)
+
+보드는 이미 `lane_addons` SSE 프레임을 구독한다(`dashboard/src/workspaces/design-board/design-board.ts:162-175`). 이 배선을 그대로 써서 `setInterval` 폴링 없이 진행 상태를 띄운다.
+
+- **데이터 경로**:
+  1. `lib/design_studio_worker/design_studio_lanes.ml`에 관측 레인 `design/progress`(또는 `design/bakeoffs`)를 추가한다. 각 행은 `{ bakeoff_id, design, keeper, stage, draft, updated_at, note }`를 담는다. `stage`는 `queued | drawing | drawn | failed | cancelled` 다섯 값으로 닫힌 합타입이다.
+  2. `addons/design-studio/lane.toml`에 `[world.outputs.progress]` (`lanes = ["design/progress"]`)를 선언한다.
+  3. `May_change` 도구(`design_draw`, `design_edit`, `design_critique`)나 operator 액션(`start_bakeoff`, `cancel_bakeoff`, `open_bakeoff_round`)이 끝날 때마다 호스트(`lib/lane_addon/lane_addon_tool_call.ml:137,238-239`)가 `Lane_addon_instance.wake e`를 부른다. 이어서 `lane_observe` → `commit_output` → `notify_commit`(`lib/lane_addon/lane_addon_instance_record.ml:25-26`) → `Workspace_dataset_event.announce_lane_addon`(`lib/workspace_dataset_event.ml:343-344`) → SSE `lane_addons`(`lib/sse_event/sse_event.atd:194`)가 보드로 날아온다.
+  4. **비동기 렌더링 완료 알림의 정확한 틈**: `design_studio_drawings.ml:121-125`의 백그라운드 `Jobs` 파이버가 `design_draw` 반환 뒤에 그림을 끝냈을 때는 호스트가 `wake`를 모른다. 이를 메우기 위해 `lane_addon_worker_protocol`에 워커 발 MCP 알림(`notifications/lane_addon/changed`) 1종을 받아 `Lane_addon_instance.wake e`를 호출하는 작은 본체 훅을 둔다. 이 훅이 들어가기 전에도 Keeper가 `design_look`을 부르거나 다음 `design_draw`가 끝나면 즉시 갱신된다.
+- **보드 UI (`DesignBakeoffRail`)**:
+  - `DesignWaiting`(`design-waiting.ts`) 상단과 `DesignStory`(`design-story.ts`) 상단에 진행 중인 경연 레일을 가로 카드로 띄운다.
+  - 참가자별 상태(`대기 중` / `그리는 중` / `시안 #N 완료` / `실패`), 경과 시간, `대화 보기` 보조 링크, `지금까지 온 시안으로 고르기` 버튼, `경연 취소` 버튼을 한 화면에 둔다.
+  - 진행 레일은 경연이 끝난 뒤 블라인드 `Round`로 전환되면 참가자-시안 대응을 접어 D5 블라인드 원칙을 지킨다.
+
+### B4. `tools/design/data/usual.json` 안티슬롭 구조 계측 (비채점)
+
+앞선 RFC 9장(303줄)의 원칙을 그대로 구현한다.
+
+- **파일 위치와 스키마 (`tools/design/data/usual.json`)**:
+  ```json
+  {
+    "measured_at": "2026-12-27",
+    "models": ["claude-sonnet-4", "gpt-5", "gemini-2.5-pro"],
+    "corpus_size": 48,
+    "human_corpus_size": 32,
+    "features": [
+      {
+        "id": "card-grid-skeleton",
+        "what": "제목-강조상자-3열카드 반복 뼈대",
+        "ai_rate": [31, 40],
+        "human_rate": [4, 32],
+        "say": "제목·강조상자·카드 묶음이 기준 표본의 78%와 같은 뼈대다"
+      }
+    ]
+  }
+  ```
+- **측정 출처**: `tools/design/src/eyes/counts.ts:9-27`의 `Counts`(`sizes`, `weights`, `faces`, `hues`, `radius`, `shadows`, `boxes`, `nest`, `screens`)와 `tools/design/src/eyes/look.ts:50-53`의 `tally`·`palette`·`counts`, 그리고 `facts.blocks` DOM 골격 시그니처만 쓴다. 새 브라우저 패스를 추가하지 않는다.
+- **교정(Calibration) 규칙**:
+  - 모든 항목은 `ai_rate`와 `human_rate`를 분수로 기록한다. 사람이 만든 페이지와 갈라내지 못하는 항목(예: `ai_rate - human_rate < 0.25`)은 `usual.json`에 넣지 않거나 제거한다.
+  - 분기마다 날짜와 모델 이름을 갱신한다.
+- **D5 비채점 불변식**:
+  - 계측 결과는 `Drawn.notes`(`tools/design/src/protocol.ts:242`)의 서술 문장으로만 나간다.
+  - `Drawn.bounds`에 넣지 않는다. `Design_records_laws.held`를 타지 않는다. `Draft.faults`(`design_studio_board.ml:95`)에 더하지 않는다.
+  - 숫자 점수, 백분위 등급, "AI 슬롭 경고" 배지를 만들지 않는다. `DesignChoose` 화면에는 아예 노출하지 않고, Keeper의 `design_read what:"report"`와 `DesignDraft`의 「자세히」(`design-draft.ts:24-39`)에만 사실 문장으로 적는다.
+
+### B5. 멀티 모델 비평가 패널 (RFC Stage 7)
+
+네 가지 직교 관점(lens)을 둔다.
+
+| 관점 (`lens`) | 보는 것 | 참고 근거 |
+|---|---|---|
+| `contrast` | 명암 대비, 어두운 화면 가독성, 시선 산만 요소 | WCAG 1.4.3 / `eyes.json:15-16` |
+| `hierarchy` | 첫 화면 3초 안에 무엇이 먼저 읽히는지, 크기·여백 단계 | `SKILL.md:63-74` |
+| `korean-craft` | 한글 행간, 어절 줄바꿈, 조사 고립, 숫자·단위 크기 차 | `references/hangul.md`, `eyes.json:17,19` |
+| `brand-fit` | 의뢰(`brief`)에 적힌 사실 누락·창작 여부, 업종 고유 단서 | `SKILL.md:138-145` |
+
+- **배선 구조**:
+  - `config/patch-templates/preset-design-studio/groups/`에 `design-critics.toml` 틀을 꺼진 채로 둔다(RFC §7의 `design-builders.toml`·`design-users.toml` 패턴과 동일).
+  - `design/to-choose`(또는 `design/drafts`) 출력에 비평가 Keeper 2~4명을 연결한다. 각 Keeper는 서로 다른 모델과 하나의 `lens`를 맡는다.
+  - 비평가 Keeper는 `design_read`와 `design_look`으로 시안을 본 뒤, 새 도구 `design_critique`를 부른다.
+- **`design_critique` 계약**:
+  - 입력: `{ draft: "slow-bread/4", lens: "contrast" | "hierarchy" | "korean-craft" | "brand-fit", notes: string (최대 1,200바이트), places?: [{ frame, mark?, say }] }`.
+  - **금지 필드**: `score`, `rank`, `winner`, `recommend`, `verdict` 필드는 스키마에 두지 않는다(`Argument_shape.closed`로 거부).
+  - 저장: SQLite `critiques` 표(추가 전용: `seq, design, draft, lens, keeper, model, notes, places, at`, `UNIQUE (design, draft, lens, keeper)`). `picks`·`rounds`·`drafts`를 건드리지 않는다.
+  - 접근 제어: 비평가 Keeper는 `design_read`로 라운드에 올라간 시안 그림을 읽을 수 있게 하거나, 경연 시작 시 읽기 전용 `critic` 역할로 들인다(수정은 불가).
+- **비차단·블라인드 UI (`DesignChoose`)**:
+  - 비평가 메모가 아직 안 왔거나 일부 모델이 실패해도 `Round` 열기와 사람의 「맡기기」를 막지 않는다.
+  - `DesignChoose` 화면에서 비평가 메모는 **기본 접힘 상태**(`비평가 메모 보기 (N건)`)다. 펼쳐도 현재 보고 있는 시안의 블라인드 번호(`1번`, `2번`) 아래에 관점별 짧은 글만 보여 준다.
+  - 작업자 코드는 비평가 글의 내용을 재분류하거나 점수화하지 않는다(RFC D5).
+
+## 3. 실패·취소·쿼터 의미론
+
+| 상황 | 동작 | 불변식 |
+|---|---|---|
+| 참가자 3명 중 1명이 쿼터 초과 또는 무응답 | 진행 레일에 해당 Keeper를 `failed`(사유 포함)로 표시한다. 나머지 2명의 시안만으로 `Round`를 열 수 있다 | 한 참가자의 실패가 전체 경연을 중단하지 않는다 |
+| 운영자가 경연 취소 | `bakeoffs.status`를 `cancelled`로 기록한다. 이미 저장된 시안은 `drafts`에 그대로 남는다(D1 불변). 뒤늦게 온 시안은 일반 시안으로만 저장되고 취소된 경연 라운드에는 묶이지 않는다 | 시안 번호는 재사용·삭제하지 않는다 |
+| `enqueueKeeperChat` 일부 전송 실패 | 참가자별 `operationId`가 분리돼 있으므로 실패한 참가자만 `같은 요청 다시 보내기`로 재시도한다(`design-request.ts:91-96` 재사용) | 성공한 참가자에게 중복 메시지를 보내지 않는다 |
+| 비평가 Keeper 실패·지연 | `critiques`에 행이 비어 있을 뿐 `Round`와 `design_release`는 정상 진행한다 | 비평가 장애가 사람 고르기를 막지 않는다 |
+| 브라우저 슬롯 메모리 초과(`too_heavy`) | 해당 슬롯의 Chromium만 종료하고 해당 시안만 `not_drawn`으로 기록한다. 다른 슬롯의 경연 시안은 그대로 끝난다 | 슬롯 장애가 다른 슬롯에 번지지 않는다 |
+| 예산·횟수 상한 | 경연당 참가자 최대 5명, 비평가 관점 최대 4개, 비평가 1회 호출당 글 1,200바이트. 자동 무한 재시도는 두지 않는다 | 폭주·쿼터 소진 방지 |
+
+## 4. 호출처 조사 (Call-site Census)
+
+기준 커밋: `65f3b979d5d13f87c3be8f946aff51c527355e0c`.
+
+### 컴파일러가 강제하는 OCaml 변경 지점
+
+| 파일 | 변경 내용 |
+|---|---|
+| `lib/design_studio_worker/design_studio_tools.{mli,ml}` | `asked`에 `Critique` 추가, `draw`에 `wait_seconds` 선택 필드 추가 |
+| `lib/design_studio_worker/design_studio_state.ml:21-27` | `for_a_keeper`에 `Critique` 분기 추가 |
+| `lib/design_studio_worker/design_studio_exports.ml:60-243` | `design_critique` 스키마와 `all` 항목 추가 |
+| `lib/design_studio_worker/design_studio_engine.{mli,ml}` | `Semaphore.make 1`(`design_studio_engine.ml:56`)을 엔진 `hello.slots` 기반 세마포어로 교체 |
+| `lib/design_studio_worker/design_studio_protocol.{mli,ml}` | `hello`에 `slots` 필드 추가 |
+| `lib/design_studio_worker/design_studio_operator.ml:22-53` | operator 액션에 `start_bakeoff`, `cancel_bakeoff`, `open_bakeoff_round` 추가 |
+| `lib/design_studio_worker/design_studio_board.ml` | `front`·`design` 응답에 `bakeoffs`·`critiques` 포함 |
+| `lib/design_studio_worker/design_studio_lanes.ml` | `design/progress` 레인 행 생성 |
+| `lib/design_studio_worker/design_studio_store.ml:11-39` | `bakeoffs`, `bakeoff_entries`, `critiques` 표 추가 (RFC §5에 따라 DB 판 전환 시 반영) |
+
+### 호스트 본체 변경 (선택 1건, 비동기 완료 즉시 푸시용)
+
+- `lib/lane_addon/lane_addon_worker_protocol.ml` 및 `lib/lane_addon/lane_addon_instance_run.ml`: 워커의 `notifications/lane_addon/changed` 수신 시 `Lane_addon_instance.wake e` 호출. 이 변경 없이도 도구 완료 시점의 SSE 갱신은 바로 동작한다.
+
+### 컴파일러가 잡지 않는 설정·템플릿·대시보드·엔진 지점
+
+- `addons/design-studio/lane.toml:22-39`: `export`에 `"design_critique"`, `[world.outputs.progress]` 추가.
+- `config/patch-templates/preset-design-studio/groups/design-critics.toml`: 신규 비평가 그룹 틀(꺼진 기본값).
+- `tools/design/src/serve/pool.ts`(신규), `tools/design/src/serve/answers.ts:44-53`, `tools/design/src/serve/limits.ts`, `tools/design/serve.ts`: 슬롯 풀과 슬롯별 감시.
+- `tools/design/data/usual.json`(신규), `tools/design/src/usual.ts`(신규), `tools/design/src/studio.ts:166-196`: `usual.json` 비교 문장을 `Drawn.notes`에 추가.
+- `dashboard/src/workspaces/design-board/`: `design-start.ts`(멀티 Keeper 선택·방향 씨앗), `design-request.ts`(멀티 발송), `design-answers.ts`(스키마), `design-line.ts`(operator 액션), `design-bakeoff-rail.ts`(신규 진행 레일), `design-choose.ts`(접힌 비평가 메모).
+
+## 5. 범위 밖 (Out of Scope)
+
+- **자동 승자 선택 또는 모델 투표 집계**: D5 위반이다. 최종 선택은 사람만 한다.
+- **여러 호스트 머신에 걸친 분산 Chromium 클러스터**: 단일 호스트의 제한된 풀(`N=2..4`)로 끝낸다.
+- **Keeper 모델 자동 라우팅·프로바이더 스케줄러 변경**: 각 Keeper가 자기 설정된 모델을 쓰고, 보드는 기존 `readKeeperRosterSources()` 목록에서 고른다.
+- **실시간 토큰 스트리밍(글자 단위 타이핑 중계)을 디자인 보드에 띄우기**: 진행 레일은 단계(`queued`/`drawing`/`drawn`/`failed`)만 보여 준다.
+
+## 6. 가장 작은 첫 PR (Smallest First PR)
+
+네 축이 서로 독립이므로 가장 위험이 작고 나머지 축의 발판이 되는 것부터 쪼갠다.
+
+### PR 1: 엔진 제한 슬롯 풀(`N=2..4`) + 작업자 `Semaphore.make slots` + `wait_seconds`
+
+- **포함 파일**:
+  - `tools/design/src/serve/pool.ts`, `tools/design/src/serve/answers.ts`, `tools/design/src/serve/limits.ts`, `tools/design/src/protocol.ts`, `tools/design/serve.ts`, `tools/design/test/pool.test.ts`
+  - `lib/design_studio_worker/design_studio_protocol.{mli,ml}`, `design_studio_engine.ml`, `design_studio_tools.{mli,ml}`, `design_studio_exports.ml`, `design_studio_make.ml`, `test/test_design_studio_engine.ml`
+- **완료 기준**:
+  1. `pool.test.ts`에서 동시 2건 렌더링이 직렬 대비 단축되고, 한 슬롯에 의도적 `too_heavy` 페이지를 넣어도 다른 슬롯의 정상 시안이 성공한다.
+  2. 모든 슬롯 프로세스에서 네트워크 차단과 샌드박스 켜짐 시험(`tools/design/test/walls.test.ts`)이 통과한다.
+- **다음 PR 순서**:
+  - **PR 2 (`data/usual.json` + 교정 스크립트 + `Drawn.notes` 계측)**: 엔진과 데이터만 바뀌며 DB·UI 변경이 없다.
+  - **PR 3 (멀티 Keeper 경연 `bakeoffs` + 보드 `DesignStart` 멀티 선택 + 라이브 진행 레일)**: PR 1의 병렬 렌더링 위에서 동작한다.
+  - **PR 4 (`design_critique` + `design-critics.toml` + `DesignChoose` 접힌 비평가 패널)**: RFC Stage 7 마무리.
+
+## 7. 위험과 아직 모르는 것
+
+| 위험 | 지금 아는 것 | 대응 |
+|---|---|---|
+| Chromium 프로세스 4개가 동시에 돌면 저사양 개발 머신에서 RAM이 모자랄 수 있다 | `limits.ts:18` 실측 기준 일반 페이지 1개가 약 600 MB를 쓴다 | 기본값을 `K=2`로 두고, 유휴 슬롯 180초 자동 회수와 슬롯당 2,000 MB 상한을 둔다 |
+| `usual.json` 기준이 몇 달 뒤 모델 세대가 바뀌면 낡는다 | RFC 9장이 "몇 달마다 바뀐다"고 명시했다 | `measured_at`이 180일을 넘으면 `Drawn.notes`에 기준 날짜가 오래됐음을 함께 적고 교정 스크립트를 다시 돌린다 |
+| 비평가 메모가 사람의 판단을 은근히 유도할 수 있다 | ScreenProof 논문(RFC §1)은 모델이 정상 화면 18~62%에서 흠을 지어낸다고 보고했다 | `DesignChoose`에서 기본 접힘 상태를 강제하고, 점수·추천·순위를 스키마 수준에서 금지한다 |
+| 워커 백그라운드 렌더링 완료가 호스트 `wake` 없이 지연될 수 있다 | `lane_addon_tool_call.ml:235-239`는 도구 반환 시점에만 `wake`를 부른다 | PR 3에서 `notifications/lane_addon/changed` 훅 추가 여부를 호스트 리뷰와 함께 확정한다 |

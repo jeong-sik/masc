@@ -115,7 +115,10 @@ export function scoreSurface(host, actions) {
     showHead()
   }
   function locate(tick) {
-    return atTick(page, tick) ?? atTick(score.at(tick), tick)
+    const here = atTick(page, tick)
+    if (here) return here
+    const elsewhere = score.at(tick)
+    return elsewhere && atTick(elsewhere, tick)
   }
   function followTick(tick, note) {
     const place = locate(tick)

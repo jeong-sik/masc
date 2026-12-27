@@ -4,87 +4,52 @@ import { sourceEditsFor } from './score-draft.mjs'
 import { checkedClock, clockForEdit, scoreTick } from '../studio-clock.mjs'
 import { checkedSections, emptySheet, keepStaves } from '../studio-sheet.mjs'
 import { selectionBar } from './proposal-audition.mjs'
+import { scoreBarIndex } from './score-bar-index.mjs'
 
-// Keep the playback occurrences, not just the printed bar numbers. Index
-// empty MIDI stretches by meter so a late attack needs no array of rests.
+// Index rests and repeated occurrences without allocating a row per bar.
 export function scorePages(song, horizon, perPage) {
-  if (!Number.isSafeInteger(horizon) || horizon < 1 || !Number.isSafeInteger(perPage) || perPage < 1) return null
-  const runs = []
-  let count = 0, at = 0
-  function add(until, length, number, size) {
-    runs.push({ at, until, length, number, first: count })
-    count += size
-    at = until
-  }
-  for (const occurrence of song.bars ?? []) {
-    if (at >= horizon) break
-    if (occurrence.tick !== at || !Number.isSafeInteger(occurrence.end) || occurrence.end <= at) return null
-    add(occurrence.end, occurrence.end - at, occurrence.index + 1, 1)
-  }
-  if (at < horizon) {
-    const meters = meterSegments(song.meters)
-    let number = at ? barAt(at, meters, song.ppq).bar : 1
-    for (const [index, meter] of meters.entries()) {
-      const boundary = meters[index + 1]?.tick ?? Infinity
-      if (boundary <= at) continue
-      const length = meter.numerator * song.ppq * 4 / meter.denominator
-      // A held note can outlive the last written pickup or repeated bar.
-      const offset = (at - meter.tick) % length
-      if (offset) {
-        const end = Math.min(boundary, at + length - offset)
-        if (!Number.isSafeInteger(end)) return null
-        add(end, end - at, number++, 1)
-        if (at >= horizon) break
-        if (at === boundary) continue
-      }
-      const size = Math.ceil((Math.min(horizon, boundary) - at) / length)
-      const until = Math.min(boundary, at + size * length)
-      if (!Number.isSafeInteger(until) || (!Number.isInteger(length) && (size > 1 || until !== boundary))) return null
-      add(until, length, number, size)
-      number += size
-      if (at >= horizon) break
-    }
-  }
-  if (!count) return null
-
-  function runAt(value, field) {
-    let low = 0, high = runs.length
-    while (low + 1 < high) {
-      const middle = Math.floor((low + high) / 2)
-      if (value < runs[middle][field]) high = middle
-      else low = middle
-    }
-    return runs[low]
-  }
+  if (!Number.isSafeInteger(perPage) || perPage < 1) return null
+  const timeline = scoreBarIndex(song, horizon)
+  if (!timeline) return null
+  const { count, incomplete, byIndex } = timeline
   function indexAt(tick) {
-    const clamped = Math.max(0, Math.min(tick, horizon - 1))
-    const run = runAt(clamped, 'at')
-    return Math.floor((run.first + Math.floor((clamped - run.at) / run.length)) / perPage)
+    const location = timeline.byTick(tick)
+    return location ? Math.floor(location.index / perPage) : null
   }
   function bars(index) {
     const result = [], start = index * perPage
     for (let i = start; i < Math.min(start + perPage, count); i++) {
-      const run = runAt(i, 'first'), offset = i - run.first
-      const startTick = run.at + run.length * offset
-      result.push({ startTick, endTick: Math.min(startTick + run.length, run.until), bar: run.number + offset })
+      const bar = byIndex(i)
+      if (incomplete) {
+        // Check across page boundaries too. A hidden interval cannot be
+        // part of a tie between two adjacent systems on the screen.
+        if (bar.startTick !== (i ? byIndex(i - 1).endTick : 0)) bar.breakBefore = true
+        if (bar.endTick < (i + 1 < count ? byIndex(i + 1).startTick : horizon)) bar.breakAfter = true
+      }
+      result.push(bar)
     }
     return result
   }
   // Only complete pages strictly inside one run have repeating geometry.
   const length = Math.ceil(count / perPage)
   const cuts = new Set([0, length - 1, length])
-  for (const run of runs) {
-    if (!run.first) continue
-    const page = Math.floor((run.first - 1) / perPage)
+  for (const first of timeline.starts) {
+    // A fresh accidental on the far side of a gap can change the width
+    // of the first system even when the same note is held for many pages.
+    if (incomplete && first % perPage === 0) cuts.add(first / perPage + 1)
+    if (!first) continue
+    const page = Math.floor((first - 1) / perPage)
     cuts.add(page)
     cuts.add(page + 1)
   }
-  return { length, cuts, indexAt, bars }
+  return { length, cuts, incomplete, indexAt, bars }
 }
 
 export function pageOf(song, at, horizon, count) {
   const pages = scorePages(song, horizon, count)
-  return pages && Number.isFinite(at) ? pages.bars(pages.indexAt(at)) : []
+  if (!pages) return []
+  const index = pages.indexAt(at)
+  return index === null ? [] : pages.bars(index)
 }
 
 // A save can be undone too. Use the timing of the current draft even if

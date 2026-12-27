@@ -130,7 +130,10 @@ function content(bar, notes, table, written, tabOnly, compact) {
     do {
       const until = next && tick < end ? next.get(tick) : end
       for (const piece of rhythmOf(table, until - tick)) {
-        add(tick, { note, ...position, ...piece, incoming: tick > note.tick, outgoing: tick + piece.ticks < endOf(note) })
+        const release = tick + piece.ticks
+        const incoming = tick > note.tick && !(bar.breakBefore && tick === bar.startTick)
+        const outgoing = release < endOf(note) && !(bar.breakAfter && release === bar.endTick)
+        add(tick, { note, ...position, ...piece, incoming, outgoing })
         tick += piece.ticks
       }
     } while (tick < end)
@@ -173,7 +176,8 @@ function rhythmicColumn(compact, column) {
   column.before = 0
   column.after = 8
   if (compact.part === 'slash') {
-    const attacks = heads.filter(h => !h.incoming)
+    // A tie interrupted by hidden measures is still not a new attack.
+    const attacks = heads.filter(h => h.note.tick === tick)
     if (heads.length) compact.groups.set(tick, (attacks.length ? attacks : heads).map(h => h.note))
     return
   }
@@ -296,7 +300,7 @@ export function scoreLayout(state, width, style = scoreStyle(state)) {
     const next = bar.lead + bar.width
     const meterSpace = Math.max(String(bar.meter.numerator).length, String(bar.meter.denominator).length) * 18 + 10
     const changed = bar.meter !== bars.at(-1)?.meter
-    if (bars.length && occupied + next + (changed ? meterSpace : 0) > available) finish()
+    if (bars.length && (bar.breakBefore || occupied + next + (changed ? meterSpace : 0) > available)) finish()
     bar.signature = changed || !bars.length ? meterSpace : 0
     bars.push(bar)
     occupied += next + bar.signature
@@ -340,6 +344,7 @@ export function scrollingScore(state, width) {
   const cuts = new Set(pages.cuts)
   function isolate(tick) {
     const index = pages.indexAt(tick)
+    if (index === null) return
     cuts.add(index)
     cuts.add(index + 1)
   }
@@ -395,5 +400,9 @@ export function scrollingScore(state, width) {
     view = { ...style, compact, width: widest, height, rows: blocks.flatMap(block => block.rows) }
     return view
   }
-  return { height, visible, at: tick => place(pages.indexAt(tick)) }
+  function at(tick) {
+    const index = pages.indexAt(tick)
+    return index === null ? null : place(index)
+  }
+  return { height, visible, at }
 }

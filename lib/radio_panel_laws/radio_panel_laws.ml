@@ -695,3 +695,127 @@ let latest_intact e asked answered_here =
 let continues first stopped closed e asked answered_here =
   (&&) ((&&) ((<) stopped first) ((<) closed first))
     (latest_intact e asked answered_here)
+
+type outcome =
+| Closed_turn of state
+| At_cut
+| Unlinked
+| Playing_answer
+| Interrupted_answer
+| Not_aired
+
+(** val shows_name : state -> bool **)
+
+let shows_name = function
+| Open -> true
+| Answered -> true
+| Declined -> true
+| Withdrawn -> false
+| Expired -> true
+
+(** val spoken_reply : status option -> outcome **)
+
+let spoken_reply = function
+| Some s ->
+  (match s with
+   | Queued -> Not_aired
+   | Playing -> Playing_answer
+   | Finished -> Closed_turn Answered
+   | Skipped -> Interrupted_answer
+   | Failed -> Not_aired
+   | Cancelled -> Not_aired)
+| None -> Not_aired
+
+(** val reported : state -> bool -> bool -> status option -> outcome **)
+
+let reported s by_cut related spoken =
+  if shows_name s
+  then if (&&) (negb by_cut)
+            (match spoken with
+             | Some _ -> false
+             | None -> true)
+       then At_cut
+       else if related
+            then if answered s then spoken_reply spoken else Closed_turn s
+            else Unlinked
+  else Closed_turn Withdrawn
+
+(** val missed_turn : outcome -> bool **)
+
+let missed_turn = function
+| Closed_turn how ->
+  (match how with
+   | Open -> false
+   | Answered -> false
+   | Declined -> true
+   | Withdrawn -> false
+   | Expired -> true)
+| At_cut -> false
+| Unlinked -> false
+| Playing_answer -> false
+| Interrupted_answer -> false
+| Not_aired -> false
+
+(** val shows_answer : outcome -> bool **)
+
+let shows_answer = function
+| Closed_turn how ->
+  (match how with
+   | Open -> false
+   | Answered -> true
+   | Declined -> false
+   | Withdrawn -> false
+   | Expired -> false)
+| At_cut -> false
+| Unlinked -> false
+| Playing_answer -> false
+| Interrupted_answer -> false
+| Not_aired -> false
+
+(** val on_record : piece -> bool **)
+
+let on_record p =
+  (&&)
+    ((&&) p.pc_recorded
+      (match p.pc_words with
+       | Some _ -> true
+       | None -> false))
+    (match p.pc_status with
+     | Queued -> false
+     | Playing -> began p
+     | Finished -> began p
+     | Skipped -> began p
+     | Failed -> false
+     | Cancelled -> false)
+
+(** val mention : bool -> bool -> bool -> bool -> bool **)
+
+let mention asked replied returned decision0 =
+  (||) ((||) ((||) asked replied) returned) decision0
+
+(** val follows_question : piece -> piece -> int -> int -> bool **)
+
+let follows_question q r asked heard_at =
+  (||) ((<) q.pc_order r.pc_order)
+    ((&&) ((=) q.pc_order r.pc_order) ((<=) asked heard_at))
+
+(** val in_assignment : (int * int) option -> int -> int -> int -> bool **)
+
+let in_assignment range first at_time seq =
+  match range with
+  | Some p ->
+    let (lower, upper) = p in
+    (&&) ((<=) seq upper) ((||) ((<) at_time first) ((<) lower seq))
+  | None -> true
+
+(** val response_within :
+    string -> int -> int -> (int * int) option -> piece -> piece -> int ->
+    int -> bool **)
+
+let response_within key first past range q r asked at_time =
+  (&&)
+    ((&&)
+      ((&&) ((&&) (on_record r) (named r.pc_programme key))
+        ((<) at_time past))
+      (follows_question q r asked at_time))
+    (in_assignment range first at_time r.pc_order)

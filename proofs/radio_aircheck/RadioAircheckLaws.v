@@ -198,3 +198,99 @@ Proof. intros. reflexivity. Qed.
 Theorem a_missing_line_cannot_be_revised :
   forall same expected current, edit_note false same expected current = No_line.
 Proof. intros. reflexivity. Qed.
+
+(** A closed report covers the slot by a union of actual intervals.
+    All timestamps are in exact station clock units. The caller supplies
+    starts in clock order, carrying at most the last preceding start. *)
+Record coverage := {
+  covered_to : nat;
+  unlogged : nat;
+  gap_start : nat;
+  longest : nat
+}.
+
+Definition blank (first : nat) : coverage :=
+  {| covered_to := first; unlogged := 0; gap_start := first; longest := 0 |}.
+
+Definition advance (c : coverage) (start finish : nat) : coverage :=
+  let gap := start - covered_to c in
+  {| covered_to := Nat.max (covered_to c) (Nat.max start finish);
+     unlogged := unlogged c + gap;
+     gap_start := if longest c <? gap then covered_to c else gap_start c;
+     longest := Nat.max (longest c) gap |}.
+
+Theorem overlap_leaves_no_new_gap :
+  forall c start finish, start <= covered_to c ->
+    unlogged (advance c start finish) = unlogged c /\
+    longest (advance c start finish) = longest c.
+Proof.
+  intros. unfold advance. cbn [unlogged longest].
+  replace (start - covered_to c) with 0 by lia. lia.
+Qed.
+
+Theorem an_equal_gap_keeps_the_earlier_example :
+  forall c start finish, start - covered_to c = longest c ->
+    gap_start (advance c start finish) = gap_start c.
+Proof.
+  intros c start finish H. unfold advance. cbn [gap_start].
+  rewrite H, Nat.ltb_irrefl. reflexivity.
+Qed.
+
+Theorem coverage_is_monotone :
+  forall c start finish,
+    covered_to c <= covered_to (advance c start finish) /\
+    unlogged c <= unlogged (advance c start finish).
+Proof. intros. unfold advance. cbn [covered_to unlogged]. lia. Qed.
+
+Theorem every_gap_is_within_the_elapsed_time :
+  forall c start finish first, unlogged c + first <= covered_to c ->
+    unlogged (advance c start finish) + first <= covered_to (advance c start finish).
+Proof. intros. unfold advance. cbn [covered_to unlogged]. lia. Qed.
+
+Definition finish_at (past recorded : nat) (handover : option nat) :=
+  Nat.min recorded (match handover with Some next => Nat.min past next | None => past end).
+
+Theorem no_credit_beyond_a_handover :
+  forall past recorded next, finish_at past recorded (Some next) <= next.
+Proof. intros. unfold finish_at. lia. Qed.
+
+Definition music_during (first start onset finish : nat) :=
+  (Nat.max first start <=? onset) && (onset <? finish).
+
+Theorem a_station_original_needs_a_musical_onset :
+  forall first start onset finish, music_during first start onset finish = true <->
+    first <= onset /\ start <= onset /\ onset < finish.
+Proof.
+  intros. unfold music_during. rewrite andb_true_iff, Nat.leb_le, Nat.ltb_lt. lia.
+Qed.
+
+(** A previous assignment inside a bounded slot may have a later
+    wall clock. Its starts are excluded by the recorded sequence. *)
+Definition restart_at_cut (bounded other earlier : bool) :=
+  bounded && (other || earlier).
+
+Theorem restarting_at_the_cut_needs_sequence_bounds :
+  forall other earlier, restart_at_cut false other earlier = false.
+Proof. intros. reflexivity. Qed.
+
+Definition continuous (since : bool) (next : option nat) (last : nat) :=
+  since && match next with None => true | Some change => last <? change end.
+
+Theorem no_link_through_a_change :
+  forall since change last, change <= last ->
+    continuous since (Some change) last = false.
+Proof.
+  intros. unfold continuous. destruct since; cbn; [apply Nat.ltb_ge; assumption | reflexivity].
+Qed.
+
+Definition presenter_start (recorded panel named news host_read : bool) :=
+  recorded && negb panel && named && (negb news || host_read).
+
+Theorem a_news_voice_only_counts_when_the_host_reads :
+  forall recorded panel named host_read,
+    presenter_start recorded panel named true host_read = true ->
+    host_read = true.
+Proof.
+  intros recorded panel named host_read H. unfold presenter_start in H.
+  apply andb_true_iff in H as [_ H]. exact H.
+Qed.

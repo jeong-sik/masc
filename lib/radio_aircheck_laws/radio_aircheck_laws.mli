@@ -48,3 +48,20 @@ type edit =
 | Save
 
 val edit_note : bool -> bool -> int -> int -> edit
+
+type coverage = { covered_to : int; unlogged : int; gap_start : int;
+                  longest : int }
+
+val blank : int -> coverage
+
+val advance : coverage -> int -> int -> coverage
+
+val finish_at : int -> int -> int option -> int
+
+val music_during : int -> int -> int -> int -> bool
+
+val restart_at_cut : bool -> bool -> bool -> bool
+
+val continuous : bool -> int option -> int -> bool
+
+val presenter_start : bool -> bool -> bool -> bool -> bool -> bool

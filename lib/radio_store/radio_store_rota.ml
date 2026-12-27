@@ -4,6 +4,7 @@ module Date = Radio_store_date
 module Instant = Radio_store_instant
 module Laws = Radio_shifts_laws
 module Presenters = Radio_store_presenters
+module Report = Radio_store_shift_report
 module Schedule = Radio_station.Schedule
 module Shifts = Radio_store_shifts
 module Signals = Radio_store_signals
@@ -26,8 +27,9 @@ type request =
   | Day of { channel : string option; host : string option; date : Date.t option }
   | Book of { channel : string option; host : string option; index : int; date : Date.t option; note : string option }
   | Change of { change : change; id : string; note : string option }
+  | Review of Report.request
 
-let parsed asked =
+let booking asked =
   let* asked = Table.of_json asked in
   let* asked = Table.table "the request" asked in
   let* () = Table.only [ "action"; "channel"; "host"; "slot_index"; "date"; "shift_id"; "note" ] asked in
@@ -51,9 +53,21 @@ let parsed asked =
   | "release" -> changes Release
   | _ -> Error "the action must be list, book, accept, decline or release"
 
+let parsed asked =
+  let* fields = Radio_store_fields.as_object Result.ok "radio_shifts" asked in
+  let* action = Radio_store_fields.need Radio_store_fields.as_text "action" fields in
+  match action with
+  | "report" | "reflect" ->
+    let+ report = Report.request fields in
+    Review report
+  | _ -> booking asked
+
 let request asked = Result.map_error (fun reason -> Refused { code = "invalid_input"; reason }) (parsed asked)
 
-let reads_only = function Day _ -> true | Book _ | Change _ -> false
+let reads_only = function
+  | Day _ -> true
+  | Review request -> Report.reads_only request
+  | Book _ | Change _ -> false
 
 (* -- What is answered. -- *)
 
@@ -244,7 +258,8 @@ let change db (station : Config.t) ~by ~now change id note =
      | Cannot why -> turned_down why
      | Becomes status -> Result.map one (failed (Shifts.move db id status ~by ~note ~at:now)))
 
-let run db ~station ~by ~mic ~returns ~now = function
+let run db ~station ~by ~mic ~returns ~now ~fits ~mark_effect = function
+  | Review request -> Report.run db ~station ~by ~now ~fits ~mark_effect request
   | Day { channel; host; date } ->
     Radio_store_command.read db (fun reading ->
       let* current = station reading in
@@ -258,7 +273,8 @@ let run db ~station ~by ~mic ~returns ~now = function
       let* current = station (Database.reading writing) in
       change writing current ~by ~now to_do id note)
 
-let answer db station = run db ~station:(fun _ -> Ok station)
+let answer db station =
+  run db ~station:(fun _ -> Ok station) ~fits:(fun _ -> true) ~mark_effect:ignore
 
 let invoke db ~load ~by =
   run db ~station:(fun reading -> Presenters.for_participant reading ~load ~by) ~by

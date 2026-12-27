@@ -19,3 +19,12 @@ Print Assumptions a_prior_booking_is_not_a_recording.
 Print Assumptions a_revision_is_for_an_aired_line.
 Print Assumptions a_retry_keeps_the_original_revision.
 Print Assumptions a_missing_line_cannot_be_revised.
+Print Assumptions overlap_leaves_no_new_gap.
+Print Assumptions an_equal_gap_keeps_the_earlier_example.
+Print Assumptions coverage_is_monotone.
+Print Assumptions every_gap_is_within_the_elapsed_time.
+Print Assumptions no_credit_beyond_a_handover.
+Print Assumptions a_station_original_needs_a_musical_onset.
+Print Assumptions restarting_at_the_cut_needs_sequence_bounds.
+Print Assumptions no_link_through_a_change.
+Print Assumptions a_news_voice_only_counts_when_the_host_reads.

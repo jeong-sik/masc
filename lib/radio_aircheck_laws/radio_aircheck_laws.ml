@@ -110,3 +110,50 @@ let edit_note visible same expected current =
        then Unchanged
        else if (=) expected current then Save else Conflict
   else No_line
+
+type coverage = { covered_to : int; unlogged : int; gap_start : int;
+                  longest : int }
+
+(** val blank : int -> coverage **)
+
+let blank first =
+  { covered_to = first; unlogged = 0; gap_start = first; longest = 0 }
+
+(** val advance : coverage -> int -> int -> coverage **)
+
+let advance c start finish =
+  let gap = (fun a b -> if a <= b then 0 else a - b) start c.covered_to in
+  { covered_to = (Stdlib.Int.max c.covered_to (Stdlib.Int.max start finish));
+  unlogged = ((+) c.unlogged gap); gap_start =
+  (if (<) c.longest gap then c.covered_to else c.gap_start); longest =
+  (Stdlib.Int.max c.longest gap) }
+
+(** val finish_at : int -> int -> int option -> int **)
+
+let finish_at past recorded handover =
+  Stdlib.Int.min recorded
+    (match handover with
+     | Some next -> Stdlib.Int.min past next
+     | None -> past)
+
+(** val music_during : int -> int -> int -> int -> bool **)
+
+let music_during first start onset finish =
+  (&&) ((<=) (Stdlib.Int.max first start) onset) ((<) onset finish)
+
+(** val restart_at_cut : bool -> bool -> bool -> bool **)
+
+let restart_at_cut bounded other earlier =
+  (&&) bounded ((||) other earlier)
+
+(** val continuous : bool -> int option -> int -> bool **)
+
+let continuous since next last =
+  (&&) since (match next with
+              | Some change -> (<) last change
+              | None -> true)
+
+(** val presenter_start : bool -> bool -> bool -> bool -> bool -> bool **)
+
+let presenter_start recorded panel named news host_read =
+  (&&) ((&&) ((&&) recorded (negb panel)) named) ((||) (negb news) host_read)

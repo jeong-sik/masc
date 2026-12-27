@@ -182,3 +182,33 @@ val survives : bool -> piece option -> bool
 val latest_intact : exchange -> bool -> bool -> bool
 
 val continues : int -> int -> int -> exchange -> bool -> bool -> bool
+
+type outcome =
+| Closed_turn of state
+| At_cut
+| Unlinked
+| Playing_answer
+| Interrupted_answer
+| Not_aired
+
+val shows_name : state -> bool
+
+val spoken_reply : status option -> outcome
+
+val reported : state -> bool -> bool -> status option -> outcome
+
+val missed_turn : outcome -> bool
+
+val shows_answer : outcome -> bool
+
+val on_record : piece -> bool
+
+val mention : bool -> bool -> bool -> bool -> bool
+
+val follows_question : piece -> piece -> int -> int -> bool
+
+val in_assignment : (int * int) option -> int -> int -> int -> bool
+
+val response_within :
+  string -> int -> int -> (int * int) option -> piece -> piece -> int -> int
+  -> bool

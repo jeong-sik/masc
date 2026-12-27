@@ -37,11 +37,11 @@ let goals_of_kept_task config ~task_id : Patchbay_producer.task_goals =
 
 (* [happened_at] is when the event happened: an earlier delivery of it is
    looked for from that day on, whenever the row is routed. *)
-let route_kept_row ~config ?now ~happened_at ?goal_links ?outcome
+let route_kept_row ~config ?now ~happened_at ?goal_links ?outcome ?rejection
     ~subject_owner ~on_refusal envelope =
   Patchbay_routing.kept_pass ~on_refusal (fun () ->
-      Patchbay_routing.plan ~config ?now ~happened_at ?goal_links ?outcome ~subject_owner
-        envelope)
+      Patchbay_routing.plan ~config ?now ~happened_at ?goal_links ?outcome
+        ?rejection ~subject_owner envelope)
 
 (* A group check run's end. Its record keeps the run owing this signal until
    the pass answers [Ok]. The reason the end has goes beside the event, to the
@@ -374,6 +374,8 @@ let prepare_patchbay_task_source config
    here. When it still cannot be read the event carries no Goal pointer, and
    a cable that asks for one says so in its passage record. *)
 let route_task_row ~config (row : Patchbay_task_input.committed) =
+  let open Result.Syntax in
+  let* rejection = Patchbay_task_input.rejection row in
   let input = row.input in
   let goals =
     match input.goal_ids with
@@ -387,7 +389,7 @@ let route_task_row ~config (row : Patchbay_task_input.committed) =
       ~task_id:input.task_id ~work:input.work ~goals
       ~revision_digest:input.revision_digest ~actor:input.actor
   in
-  route_kept_row ~config ~happened_at:input.observed_at
+  route_kept_row ~config ~happened_at:input.observed_at ?rejection
     ~goal_links:(Patchbay_producer.goal_links fact)
     ~subject_owner:(Patchbay_routing.Owner_at_event input.owner) ~on_refusal:Patchbay_routing.Keep_retryable
     (Patchbay_producer.envelope fact)

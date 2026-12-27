@@ -197,7 +197,7 @@ export const SETTINGS_FIELD_NAMES: Readonly<Record<string, FieldName>> = {
   'transport.mcp_task_after_sec': ['오래 걸리는 MCP 도구 호출에 번호를 먼저 주는 시간', '호출이 이보다 오래 걸리면 번호를 주고 나중에 결과를 가져가게 합니다. MCP task를 쓰는 클라이언트에만 적용됩니다.'],
   'dashboard.keeper_action_stale_sec': ['무응답 Keeper 알림 기준 시간', '마지막으로 움직인 뒤 이 시간이 지나면 주의로 표시합니다.'],
   'dashboard.agent_stuck_threshold_sec': ['조용한 에이전트를 멈춘 것으로 보는 시간', '일하는 중이라고 알린 에이전트에만 적용됩니다.'],
-  'dashboard.access_change_ring_entries': ['보여 주는 접근 변경 수', '「계정」의 「접근 변경」에 최근 것부터 이만큼 보입니다.'],
+  'dashboard.access_change_ring_entries': ['보여 주는 접근 변경 수', '「내 계정 · 구성원」의 「접근 변경」에 최근 것부터 이만큼 보입니다.'],
   'dashboard.activity_summary_rows': ['활동 요약이 읽는 도구 호출 수', 'Keeper 하나를 요약할 때마다 셉니다.'],
   'operator.keeper_list_cache_ttl_sec': ['Keeper 목록을 다시 쓰는 시간', '0이면 매번 새로 읽습니다.'],
   'operator.workspace_file_max_read_bytes': ['IDE가 한 번에 읽고 쓰는 파일의 최대 크기'],

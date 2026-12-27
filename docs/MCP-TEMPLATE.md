@@ -38,7 +38,7 @@ masc mcp-config --base-path /path/to/project --port 8935 --client env
   있습니다. 이름이 같은 PAT가 살아 있으면 명령이 id와 마지막으로 쓰인 시각을 알려
   줍니다. `--replace`를 붙이면 새 PAT를 저장한 뒤 이전 것을 폐기합니다.
 - `masc auth pat list`는 PAT를 모두 보여 주고, `masc auth pat revoke PAT_ID`는 하나를
-  폐기합니다. 대시보드의 계정 → 액세스 토큰에서도 할 수 있습니다.
+  폐기합니다. 대시보드의 내 계정 · 구성원 → 액세스 토큰에서도 할 수 있습니다.
 
 ## quickstart로 실행한 경우
 

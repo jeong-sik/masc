@@ -34,7 +34,7 @@ export function openScreenLabel(path: string): string {
   return resolveCopy({ ko: `${name} 열기`, en: `Open ${name}` })
 }
 
-/** Where the menu keeps a screen, for a sentence that sends a person there: 「계정 → 내 모델 계정」. */
+/** Where the menu keeps a screen, for a sentence that sends a person there: 「내 계정 · 구성원 → 내 모델 계정」. */
 export function menuPath(path: string): BilingualCopy {
   const route = resolveRoute(path)
   const trunk = WORKSPACE_NAV_BY_ID[route.workspace].labelCopy

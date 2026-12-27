@@ -8,9 +8,9 @@ val sandbox_image_ensure_exit :
     [config_root] is the configuration setup initialized and starts its
     server with; the catalog is read and written there. The other argument names the image
     store: [None] is Docker's, [Some backend] is that microVM runtime's. A
-    runtime that builds no images (microsandbox) is
-    an error before the catalog is read, whatever the catalog names. For the
-    others: when the catalog has no [base] build for the store, a new tag is
+    microsandbox selection is an error before the catalog is read.
+    Firecracker checks that the promoted kernel and root filesystem are
+    present in the local store. For recipe stores with no [base] build a new tag is
     promoted, after building it unless the store already holds that tag. A
     promoted build the store still holds is left alone. One the catalog names
     and the store no longer has is an error and is not rebuilt. *)

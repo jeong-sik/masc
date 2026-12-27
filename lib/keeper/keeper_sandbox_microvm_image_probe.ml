@@ -162,12 +162,14 @@ let phase_label = function
 
    Promote records a tag the store already has, so what differs per runtime
    is how a build gets into its store: [masc sandbox-image] builds into
-   container's and nerdctl's, and msb has no build command, so a build
-   reaches it through [msb load]. Going back is a promote of an earlier tag
-   the store still has. *)
+   container's and nerdctl's, msb loads archives and Firecracker needs a
+   kernel and a disk image. *)
 let missing_image_recovery backend ~name ~image =
   let runtime = Backend.to_string backend in
   match backend, name with
+  | Backend.Firecracker, name ->
+    let name = match name with Some name -> name | None -> "<name>" in
+    Keeper_sandbox_image_resolver.firecracker_import_instructions ~name
   | (Backend.Apple_container | Backend.Nerdctl_kata), Some name ->
     let source =
       if String.equal name Keeper_sandbox_image_version.(base_embedded.name)
@@ -205,11 +207,8 @@ let image_present_result_for backend ~name ~image = function
   | Image_missing ->
     Error
       (Printf.sprintf
-         "microvm_image_missing: %s is the build the host image catalog names \
-          for this Keeper, and it is not in %s's image store. Each microVM \
-          runtime keeps its images apart from Docker's, and none of these runs \
-          has a --pull=never, so running without this check fetches from a \
-          registry instead of failing. %s"
+         "microvm_image_missing: the catalog selects %s for this Keeper. \
+          The image is missing from %s's store. %s"
          image
          (Backend.cli_name backend)
          (missing_image_recovery backend ~name ~image))
@@ -244,6 +243,7 @@ let image_present_result_for backend ~name ~image = function
    measured 0.6.16 and 1.3.1 on 2026-09-04. *)
 let image_listing_argv_for backend =
   match (backend : Backend.t) with
+  | Backend.Firecracker -> command_argv_for backend @ [ "image"; "list" ]
   | Backend.Apple_container | Backend.Microsandbox ->
     command_argv_for backend @ [ "image"; "list"; "--format"; "json" ]
   | Backend.Nerdctl_kata ->
@@ -252,7 +252,7 @@ let image_listing_argv_for backend =
 
 let image_listing_shape_for backend =
   match (backend : Backend.t) with
-  | Backend.Apple_container | Backend.Microsandbox -> Json_array
+  | Backend.Apple_container | Backend.Microsandbox | Backend.Firecracker -> Json_array
   | Backend.Nerdctl_kata -> Json_lines
 ;;
 
@@ -266,7 +266,8 @@ let image_listing_shape_for backend =
    Source: nerdctl v2.3.5 pkg/cmd/image/inspect.go, native/image.go. *)
 let image_inspect_argv_for backend ~image =
   match (backend : Backend.t) with
-  | Backend.Apple_container -> command_argv_for backend @ [ "image"; "inspect"; image ]
+  | Backend.Apple_container | Backend.Firecracker ->
+    command_argv_for backend @ [ "image"; "inspect"; image ]
   | Backend.Microsandbox ->
     command_argv_for backend @ [ "image"; "inspect"; "--format"; "json"; image ]
   | Backend.Nerdctl_kata ->
@@ -277,7 +278,7 @@ let image_inspect_argv_for backend ~image =
 let image_inspect_shape_for backend =
   match (backend : Backend.t) with
   | Backend.Apple_container | Backend.Nerdctl_kata -> Json_array
-  | Backend.Microsandbox -> Json_object
+  | Backend.Microsandbox | Backend.Firecracker -> Json_object
 ;;
 
 type nerdctl_native_image =
@@ -337,6 +338,13 @@ let image_lock_marker_from_inspect raw =
 
 let classify_image_probe_for backend ~image ~inspect ~listing =
   match backend, inspect with
+  | Backend.Firecracker, (Unix.WEXITED 0 as status, stdout, stderr) ->
+    let invalid reason = probe_failure ~phase:Image_inspect ~status ~stdout ~stderr ~reason in
+    (match Yojson.Safe.from_string stdout with
+     | `Assoc ["reference", `String reference] when String.equal reference image -> Image_present
+     | _ -> invalid "Firecracker image inspection did not confirm the requested reference"
+     | exception Yojson.Json_error _ -> invalid "invalid Firecracker image inspection JSON")
+  | Backend.Firecracker, (Unix.WEXITED 1, _, _) -> Image_missing
   | Backend.Nerdctl_kata, (Unix.WEXITED 0 as status, stdout, stderr) ->
     let invalid reason = probe_failure ~phase:Image_inspect ~status ~stdout ~stderr ~reason in
     (match parse_nerdctl_native_images stdout with
@@ -357,7 +365,7 @@ let classify_image_probe_for backend ~image ~inspect ~listing =
                row.image_name row.target_digest digest))
         | _ -> invalid "invalid digest-qualified image reference"))
   | (Backend.Apple_container | Backend.Microsandbox), _
-  | ( Backend.Nerdctl_kata
+  | ( (Backend.Nerdctl_kata | Backend.Firecracker)
     , ((Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _), _, _) ) ->
     classify_image_probe
       ~inspect_shape:(image_inspect_shape_for backend)
@@ -372,13 +380,15 @@ let image_probe_with_inspect_for backend ~image ~timeout_sec =
       (image_inspect_argv_for backend ~image)
   in
   let listing =
-    match inspect with
-    | Unix.WEXITED 1, _, _ ->
+    match backend, inspect with
+    (* The Firecracker store reserves exit 1 for an absent pair. *)
+    | Backend.Firecracker, _ -> None
+    | (Backend.Apple_container | Backend.Microsandbox | Backend.Nerdctl_kata), (Unix.WEXITED 1, _, _) ->
       Some
         (Process_eio.run_argv_with_status_split
            ~timeout_sec
            (image_listing_argv_for backend))
-    | (Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _), _, _ -> None
+    | (Backend.Apple_container | Backend.Microsandbox | Backend.Nerdctl_kata), _ -> None
   in
   classify_image_probe_for backend ~image ~inspect ~listing, inspect
 ;;
@@ -392,17 +402,14 @@ let warn_if_lock_marker ~image (_, stdout, _) =
   |> Option.iter (fun warning -> Log.Keeper.warn "%s" warning)
 ;;
 
-(* The gate refuses a missing image rather than letting the runtime fetch
-   it: none of these runs has --pull=never, so an absent image is a reach for
-   a registry, and on 2026-08-28 that reach came back 401 from
-   registry-1.docker.io -- with credentials present it would have pulled a
-   stranger's image under the keeper's name. Nor does it build one: the image
-   is the build the host catalog has promoted, and only
-   [masc sandbox-image] builds and promotes. *)
+(* Only a promoted local image can start a Keeper. The Firecracker pair has
+   no OCI labels, so it carries no opam lock marker. *)
 let image_present_for backend ~name ~image ~timeout_sec =
   let outcome, inspect = image_probe_with_inspect_for backend ~image ~timeout_sec in
-  (match outcome with
-   | Image_present -> warn_if_lock_marker ~image inspect
-   | Image_missing | Image_cli_unavailable | Image_probe_failed _ -> ());
+  (match backend, outcome with
+   | Backend.Firecracker, _ -> ()
+   | (Backend.Apple_container | Backend.Microsandbox | Backend.Nerdctl_kata), Image_present ->
+     warn_if_lock_marker ~image inspect
+   | _, (Image_missing | Image_cli_unavailable | Image_probe_failed _) -> ());
   image_present_result_for backend ~name ~image outcome
 ;;

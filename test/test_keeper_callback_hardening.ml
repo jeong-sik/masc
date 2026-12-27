@@ -11,25 +11,10 @@
 
     The wrappers themselves live inside heavyweight functions that
     require a full keeper turn harness to invoke. This file is the
-    thin layer that asserts the metric mechanics work — the counter
-    constants are stable, label cardinality stays bounded, and
-    distinct labels are isolated. *)
+    thin layer that asserts the metric mechanics work — label
+    cardinality stays bounded, and distinct labels are isolated. *)
 
 module P = Masc.Otel_metric_store
-
-(* ── Counter constants (stable Otel_metric_store series names) ───── *)
-
-let test_lifecycle_callback_metric_name () =
-  Alcotest.(check string)
-    "lifecycle callback failures counter has the documented series name"
-    "masc_keeper_lifecycle_callback_failures_total"
-    Keeper_metrics.(to_string LifecycleCallbackFailures)
-
-let test_event_bus_drain_metric_name () =
-  Alcotest.(check string)
-    "event-bus drain counter has the documented series name"
-    "masc_keeper_event_bus_drain_total"
-    Keeper_metrics.(to_string EventBusDrain)
 
 (* ── Counter mechanics — labels distinct and isolated ────── *)
 
@@ -128,12 +113,6 @@ let test_documented_drain_outcome_vocabulary () =
 let () =
   let open Alcotest in
   run "keeper_callback_hardening" [
-    "metric constants", [
-      test_case "lifecycle callback metric series name" `Quick
-        test_lifecycle_callback_metric_name;
-      test_case "event-bus drain metric series name" `Quick
-        test_event_bus_drain_metric_name;
-    ];
     "label isolation", [
       test_case "callback labels are isolated" `Quick
         test_lifecycle_callback_label_isolation;

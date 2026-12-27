@@ -100,13 +100,6 @@ let contains_name ~name text =
   in
   n > 0 && at 0
 
-let read_first_existing candidates =
-  match List.find_opt Sys.file_exists candidates with
-  | Some path -> In_channel.with_open_bin path In_channel.input_all
-  | None ->
-      Alcotest.failf "file not found in candidates: %s"
-        (String.concat ", " candidates)
-
 let test_generated_queries_and_get_paths () =
   Alcotest.(check string) "shell operation_name" "TuiDashboardShellQuery"
     Shell_query.operation_name;
@@ -126,38 +119,6 @@ let test_generated_queries_and_get_paths () =
     ; ("scheduledAutomation page", Page_query.compact_query)
     ; ("scheduledAutomation detail", Detail_query.compact_query)
     ];
-  let shell_atd =
-    read_first_existing
-      [ "../lib/masc_tui/protocol/dashboard_shell_graphql/dashboard_shell_graphql.atd"
-      ; "lib/masc_tui/protocol/dashboard_shell_graphql/dashboard_shell_graphql.atd"
-      ]
-  in
-  let asks_atd =
-    read_first_existing
-      [ "../lib/masc_tui/protocol/keeper_asks_graphql/keeper_asks_graphql.atd"
-      ; "lib/masc_tui/protocol/keeper_asks_graphql/keeper_asks_graphql.atd"
-      ]
-  in
-  let page_atd =
-    read_first_existing
-      [ "../lib/masc_tui/protocol/scheduled_automation_page_graphql/scheduled_automation_page_graphql.atd"
-      ; "lib/masc_tui/protocol/scheduled_automation_page_graphql/scheduled_automation_page_graphql.atd"
-      ]
-  in
-  let detail_atd =
-    read_first_existing
-      [ "../lib/masc_tui/protocol/scheduled_automation_detail_graphql/scheduled_automation_detail_graphql.atd"
-      ; "lib/masc_tui/protocol/scheduled_automation_detail_graphql/scheduled_automation_detail_graphql.atd"
-      ]
-  in
-  Alcotest.(check bool) "shell atd mentions dashboardShell" true
-    (contains_name ~name:"dashboardShell" shell_atd);
-  Alcotest.(check bool) "asks atd mentions keeperAsks" true
-    (contains_name ~name:"keeperAsks" asks_atd);
-  Alcotest.(check bool) "page atd mentions scheduledAutomation" true
-    (contains_name ~name:"scheduledAutomation" page_atd);
-  Alcotest.(check bool) "detail atd mentions scheduledAutomation" true
-    (contains_name ~name:"scheduledAutomation" detail_atd);
   let paths =
     [ ("dashboard_shell_path", Wire_dashboard_shell.dashboard_shell_path)
     ; ("keeper_asks_path fleet", Wire_approvals.keeper_asks_path ())

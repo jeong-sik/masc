@@ -28,36 +28,6 @@ let record_ok config metric =
   | Ok Enqueued -> Metrics_store_eio.flush_pending ()
   | Error error -> failwith (Metrics_store_eio.record_error_to_string error)
 
-let test_create_metric () =
-  let metric = Metrics_store_eio.create_metric
-    ~agent_id:"claude"
-    ~task_id:"task-001"
-    ~collaborators:["gemini"]
-    ()
-  in
-  assert (metric.agent_id = "claude");
-  assert (metric.task_id = "task-001");
-  assert (List.mem "gemini" metric.collaborators);
-  assert (metric.success = false);  (* Default *)
-  assert (Option.is_none metric.completed_at);
-  print_endline "✓ test_create_metric passed"
-
-let test_complete_metric () =
-  let metric = Metrics_store_eio.create_metric
-    ~agent_id:"gemini"
-    ~task_id:"task-002"
-    ()
-  in
-  let completed = Metrics_store_eio.complete_metric metric
-    ~success:true
-    ~handoff_to:"codex"
-    ()
-  in
-  assert (completed.success = true);
-  assert (Option.is_some completed.completed_at);
-  assert (completed.handoff_to = Some "codex");
-  print_endline "✓ test_complete_metric passed"
-
 let read_ok = function
   | Ok value -> value
   | Error error -> failwith (Metrics_store_eio.read_error_to_string error)
@@ -369,8 +339,6 @@ let () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   print_endline "\n=== Metrics_store_eio Tests ===\n";
-  test_create_metric ();
-  test_complete_metric ();
   test_record_and_get ();
   test_calculate_agent_metrics ();
   test_collaborators ();

@@ -652,15 +652,18 @@ class PullRequestChecks(unittest.TestCase):
         self.assertEqual(ordinary["dashboard_since"], moved)
 
     def test_review_change_on_top_does_not_hide_a_lower_server_input(self) -> None:
-        base = self.run_git("rev-parse", "HEAD")
-        self.commit("dashboard/src/lib/diagram-fence-tags.json", "[]\n")
+        base = self.commit("docs/base.md", "main\n")
+        lower = self.commit("dashboard/src/lib/diagram-fence-tags.json", "[]\n")
         top = self.commit("scripts/review/test_approval_auto_merge.py", "import unittest\n")
-        stack = {"number": 1, "size": 2, "position": 2, "base": {"sha": base}}
-        plan = self.decision(top, json.dumps(stack))
+        merge = self.stack_merge(base, lower, top)
+        self.shallow_fetch(merge)
+        stack = {"number": 1, "size": 2, "base": {"sha": base, "ref": "main"}}
+        plan = self.decision(merge, json.dumps({**stack, "position": 2}))
         self.assertIs(plan["src"], True)
         self.assertIs(plan["binary_free"], True)
         self.assertEqual(plan["dashboard_since"], base)
         self.assertIs(plan["rocq"], False)
+        self.assertIs(self.decision(lower, json.dumps({**stack, "position": 1}))["src"], False)
 
     def test_ocaml_only_change_selects_suites_from_the_parent(self) -> None:
         base = self.commit("test/dune", "(test (name keeper))\n")

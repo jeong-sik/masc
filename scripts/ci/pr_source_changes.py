@@ -106,6 +106,7 @@ class Top:
     """The top of a stack: everything since the stack's base decides."""
 
     stack: int
+    size: int
     base_sha: str
     base_ref: str | None
 
@@ -244,7 +245,7 @@ def plan(raw_stack: str) -> Plan:
     if not isinstance(sha, str) or _SHA.fullmatch(sha) is None:
         return Alone("the payload stack has no base.sha")
     ref = _field(base, "ref")
-    return Top(number, sha, ref if isinstance(ref, str) else None)
+    return Top(number, size, sha, ref if isinstance(ref, str) else None)
 
 
 def _git(git_dir: str, *args: str) -> str:
@@ -263,8 +264,27 @@ def changed_paths(git_dir: str, old: str, new: str) -> tuple[str, ...]:
     return tuple(path for path in out.split("\0") if path)
 
 
-def fetch_commit(git_dir: str, remote: str, sha: str) -> None:
-    _git(git_dir, "fetch", "-q", "--depth=1", "--filter=blob:none", remote, sha)
+def stack_base(git_dir: str, remote: str, merge: str, top: Top) -> str:
+    """Find the target tree that GitHub actually used to combine the layers."""
+    if top.base_ref != "main":
+        # Only main guarantees a squash-only history below the stack.
+        _git(git_dir, "fetch", "-q", "--depth=1", "--filter=blob:none", remote, top.base_sha)
+        return top.base_sha
+
+    # The event's base.sha can predate the main in this checkout (#63714).
+    # Each layer merges its head into the preceding result. The first-parent
+    # chain therefore contains one two-parent commit per layer, then main.
+    # Fetch one generation beyond main so a shallow boundary cannot hide
+    # another layer and make its changes look like part of main.
+    history = top.size + 1
+    _git(git_dir, "fetch", "-q", "--no-tags", f"--depth={history + 1}",
+         "--filter=blob:none", remote, merge)
+    chain = _git(git_dir, "rev-list", "--first-parent", "--parents",
+                 f"--max-count={history}", merge).splitlines()
+    if (len(chain) != history or any(len(row.split()) != 3 for row in chain[:-1])
+            or len(chain[-1].split()) > 2):
+        raise ValueError(f"stack #{top.stack}: expected {top.size} merges above main at {merge}")
+    return chain[-1].split()[0]
 
 
 @dataclass(frozen=True, slots=True)
@@ -293,8 +313,8 @@ def scope(git_dir: str, remote: str, merge: str, chosen: Plan) -> Scope:
             return Scope(since, paths, f"{reason}; {len(paths)} files in this pull request")
         case Lower(stack):
             return Scope(None, (), f"stack #{stack}: the top pull request checks every layer")
-        case Top(stack, base_sha):
-            fetch_commit(git_dir, remote, base_sha)
+        case Top(stack=stack):
+            base_sha = stack_base(git_dir, remote, merge, chosen)
             paths = changed_paths(git_dir, base_sha, merge)
             return Scope(
                 base_sha, paths, f"top of stack #{stack}; {len(paths)} files since {base_sha[:12]}"

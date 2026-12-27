@@ -61,8 +61,13 @@ The `changes` job passes every changed path to the Dune suite selector,
 including deletions and both names of a move. It reads the diff once, keeps
 paths in a NUL-delimited file and shares one checkout with the radio tests.
 Only the optional `targeted-ocaml` job needs a second runner for these suites.
-At the top of a native stack the diff starts at the stack base. Lower layers
-skip selection and execution. A layer split out for independent delivery
+For a native stack targeting `main`, the diff starts at the main commit
+in GitHub's merge checkout. The event's `stack.base.sha` can be older.
+The selector follows one first-parent merge per layer and checks that
+it reached the squash-only history. A mismatch fails `changes` because
+it could otherwise omit a lower layer. Other targets use the stack base
+in the event. Lower layers skip selection and execution.
+A layer split out for independent delivery
 needs a fresh selection against its own base to obtain a standalone result.
 The Python checks in `pr-python-bin-free.yml` run for installer, script, test
 fixture, configuration, add-on, proof, sandbox compiler, TUI protocol or

@@ -187,9 +187,9 @@ jobs:
       # lower stack layers included), read with a blobless two-commit fetch:
       # about one second and one megabyte. A native stack is checked once, at
       # its top pull request: a lower layer answers false without reading a
-      # diff, and the top reads the difference from the stack's base, one more
-      # commit to fetch (scripts/ci/pr_source_changes.py; RFC
-      # stack-type-check-runs-at-the-top). The REST listing this replaced
+      # diff. At the top, pr_source_changes.py fetches the merge history
+      # down to the main commit that GitHub used to build this checkout.
+      # The REST listing this replaced
       # spent the Actions token's hourly budget on every push, and when that
       # budget ran out this required check went red on pull requests whose
       # code was fine (nine open pull requests on 2026-11-12T01:34Z).

@@ -247,10 +247,20 @@ class PullRequestChecks(unittest.TestCase):
         self.run_git("commit", "-q", "-m", path)
         return self.run_git("rev-parse", "HEAD")
 
-    def decision(self, merge: str, stack: str = "", *, script: Path = SCRIPT) -> dict[str, bool | str | None]:
+    def stack_merge(self, base: str, *layers: str) -> str:
+        """Build the merge checkout one PR at a time, oldest layer first."""
+        merged = base
+        for layer in layers:
+            tree = self.run_git("merge-tree", "--write-tree", merged, layer)
+            merged = self.run_git("commit-tree", tree, "-p", merged, "-p", layer, "-m", "merge")
+        self.run_git("update-ref", "refs/pull/1/merge", merged)
+        return merged
+
+    def decision(self, merge: str, stack: str = "", *, script: Path = SCRIPT,
+                 checkout: str | None = None) -> dict[str, bool | str | None]:
         env = dict(self.env, STACK_JSON=stack)
         done = subprocess.run(
-            [sys.executable, "-I", str(script), "--git-dir", self.git, "--remote", "origin",
+            [sys.executable, "-I", str(script), "--git-dir", checkout or self.git, "--remote", "origin",
              "--merge", merge, "--paths-out", str(self.paths)],
             check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env,
         )
@@ -359,6 +369,55 @@ class PullRequestChecks(unittest.TestCase):
         merge = self.commit("test/test_installer.py", "value = 2\n")
         self.assertIs(self.decision(merge, "invalid")["binary_free"], True)
 
+    def test_a_stack_uses_the_main_in_the_checkout_even_when_the_event_names_an_older_main(self) -> None:
+        recorded = self.run_git("rev-parse", "HEAD")
+        lower = self.commit("dashboard/src/choice.ts", "export const choice = 2\n")
+        top = self.commit("docs/choice.md", "Using the new choice\n")
+        self.run_git("checkout", "-q", "--detach", recorded)
+        self.commit("proofs/example/Laws.v", "Theorem t : True. Proof. exact I. Qed.\n")
+        actual = self.commit("schema.graphql", "type Query { title: String }\n")
+        merge = self.stack_merge(actual, lower, top)
+        self.run_git("config", "uploadpack.allowFilter", "true")
+        stack = json.dumps({"number": 1, "size": 2, "position": 2, "base": {"ref": "main", "sha": recorded}})
+        with tempfile.TemporaryDirectory() as checkout:
+            self.run_git("-C", checkout, "init", "-q")
+            self.run_git("-C", checkout, "remote", "add", "origin", Path(self.git).as_uri())
+            self.run_git("-C", checkout, "fetch", "-q", "--depth=2", "--filter=blob:none", "origin", merge)
+            result = self.decision(merge, stack, checkout=checkout)
+        self.assertEqual(result["suite_since"], actual)
+        self.assertEqual(result["dashboard_since"], actual)
+        self.assertEqual(self.paths.read_bytes(), b"dashboard/src/choice.ts\0docs/choice.md\0")
+        for job in ("src", "rocq", "graphql_schema", "binary_free", "radio_web"):
+            self.assertIs(result[job], False, job)
+
+    def test_lower_proof_and_schema_edits_still_run_when_main_moves(self) -> None:
+        self.run_git("remote", "add", "origin", self.git)
+        recorded = self.run_git("rev-parse", "HEAD")
+        proof = self.commit("proofs/sample/Rules.v", "Theorem t : True. Proof. exact I. Qed.\n")
+        schema = self.commit("schema.graphql", "type Query { title: String }\n")
+        top = self.commit("docs/choice.md", "Using the new choice\n")
+        self.run_git("checkout", "-q", "--detach", recorded)
+        actual = self.commit("addons/radio/web.py", "x = 1\n")
+        merge = self.stack_merge(actual, proof, schema, top)
+        stack = json.dumps({"number": 1, "position": 3, "size": 3, "base": {"ref": "main", "sha": recorded}})
+        result = self.decision(merge, stack)
+        self.assertIs(result["rocq"], True)
+        self.assertIs(result["graphql_schema"], True)
+        self.assertIs(result["radio_web"], False)
+        self.assertEqual(result["suite_since"], actual)
+        self.assertEqual(result["dashboard_since"], actual)
+
+    def test_a_mismatch_between_stack_size_and_merge_history_refuses_selection(self) -> None:
+        self.run_git("remote", "add", "origin", self.git)
+        base = self.run_git("rev-parse", "HEAD")
+        lower = self.commit("schema.graphql", "type Query { title: String }\n")
+        top = self.commit("docs/choice.md", "Using the new choice\n")
+        merge = self.stack_merge(base, lower, top)
+        for size in (1, 3):
+            stack = json.dumps({"number": 1, "position": size, "size": size, "base": {"ref": "main", "sha": base}})
+            with self.subTest(size=size), self.assertRaises(subprocess.CalledProcessError):
+                self.decision(merge, stack)
+
     def test_a_proof_change_answers_true(self) -> None:
         merge = self.commit("proofs/x/XLaws.v", "Theorem t : True. Proof. exact I. Qed.\n")
         self.assertIs(self.decision(merge)["rocq"], True)
@@ -418,8 +477,8 @@ class PullRequestChecks(unittest.TestCase):
     def test_a_doc_edit_at_the_top_uses_the_target_of_the_whole_stack(self) -> None:
         self.run_git("remote", "add", "origin", self.git)
         base = self.commit("proofs/README.md", "original\n")
-        self.commit("docs/summary.md", "lower layer\n")
-        top = self.commit("proofs/README.md", "revised\n")
+        lower = self.commit("docs/summary.md", "lower layer\n")
+        top = self.stack_merge(base, lower, self.commit("proofs/README.md", "revised\n"))
         self.env["GITHUB_BASE_REF"] = "feature/lower"
         for ref, expected in (("main", False), ("release/v1.2.3", True), ("", True), (None, True)):
             with self.subTest(ref=ref):
@@ -493,7 +552,7 @@ class PullRequestChecks(unittest.TestCase):
         self.run_git("remote", "add", "origin", self.git)
         proof = self.commit("lib/demo_laws.ml", "let x = 1\n")
         stack = json.dumps({"number": 1, "position": 2, "size": 2, "base": {"sha": base, "ref": "main"}})
-        combined = self.decision(proof, stack, script=script)
+        combined = self.decision(self.stack_merge(base, registration, proof), stack, script=script)
         self.assertIs(combined["radio_web"], True)
         self.assertIs(combined["rocq"], True)
 

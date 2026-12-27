@@ -181,6 +181,17 @@ const DRUMS = 9
 const CLICK = 33
 const LOUDEST = 127
 
+// Both the SMF port event and a Line carry a single byte. After the last
+// port, use a gap in the file instead of wrapping onto somebody's drums.
+function clickPort(messages: readonly Message[]): number {
+  const ports = new Set(messages.map(message => message.port))
+  const last = 0xff
+  const next = Math.max(0, ...ports) + 1
+  if (next <= last) return next
+  for (let port = 0; port <= last; port++) if (!ports.has(port)) return port
+  throw new Error('메트로놈과 준비 박을 위한 빈 MIDI 포트가 없습니다.')
+}
+
 /** Clicks have a port of their own, so that they do not change what the song has set. */
 function click(port: number, at: number, length: number): Event[] {
   return [
@@ -250,7 +261,7 @@ export function songOf(id: number, smf: Smf, map: TempoMap, wish: Wish, tick: nu
     }
   }
   const events: Event[] = smf.messages.map((message: Message) => ({ ...message, at: map.frameAt(message.tick) }))
-  const port = smf.messages.reduce((most, message) => Math.max(most, message.port), 0) + 1
+  const port = wish.metronome || wish.countIn ? clickPort(smf.messages) : 0
   const clicks = wish.metronome ? metronome(smf, map, port) : []
   const line = lineOf(clicks.length > 0 ? inOrder([...clicks, ...events]) : events, map.frameAt(smf.end))
   const from = wish.repeat && map.frameAt(wish.repeat.startTick)

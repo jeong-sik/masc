@@ -53,11 +53,13 @@ val decode_optional_enum :
 (** {1 RFC3339 & Unix Timestamp Helpers} *)
 
 val parse_rfc3339_unix : string -> (float, string) result
-(** Parse an RFC3339 timestamp ([YYYY-MM-DDTHH:MM:SS(.frac)?(Z|[+-]HH:MM)])
-    into Unix epoch seconds. *)
+(** {!Time_codec.parse_rfc3339} in its lenient reading, without the spaces around
+    the text. The error quotes the text. *)
 
-val format_unix_rfc3339 : float -> string
-(** Format Unix epoch seconds as UTC RFC3339 ([YYYY-MM-DDTHH:MM:SSZ]). *)
+val on_local_clock : tz_offset_sec:int -> string -> (string * string) option
+(** The date and the time of day that an RFC3339 timestamp has on a clock
+    [tz_offset_sec] ahead of UTC, as [("2026-11-21", "18:04:28")]. [None] for a
+    text that is no timestamp, or a year of other than four digits. *)
 
 val decode_timestamp_unix : Yojson.Safe.t -> string -> (float, string) result
 (** Accept a finite Unix timestamp number or a valid RFC3339 string. *)

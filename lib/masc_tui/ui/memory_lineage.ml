@@ -239,47 +239,21 @@ let wrap_full_lines ~max_cells value =
          if String.equal trimmed "" then [ "" ]
          else wrap_single_line ~max_cells trimmed)
 
-(* Pure Howard Hinnant civil-from-days calendar decomposition. *)
-let civil_of_unix ~tz_offset_sec ts =
-  let shifted =
-    Int64.add (Int64.of_float (Float.floor ts)) (Int64.of_int tz_offset_sec)
-  in
-  let secs_per_day = 86_400L in
-  let rem = Int64.rem shifted secs_per_day in
-  let day_s =
-    if Int64.compare rem 0L < 0 then Int64.add rem secs_per_day else rem
-  in
-  let days = Int64.div (Int64.sub shifted day_s) secs_per_day in
-  let z = Int64.add days 719_468L in
-  let era =
-    Int64.div
-      (if Int64.compare z 0L >= 0 then z else Int64.sub z 146_096L)
-      146_097L
-  in
-  let doe = Int64.to_int (Int64.sub z (Int64.mul era 146_097L)) in
-  let yoe = (doe - (doe / 1460) + (doe / 36524) - (doe / 146096)) / 365 in
-  let y_base = yoe + (Int64.to_int era * 400) in
-  let doy = doe - ((365 * yoe) + (yoe / 4) - (yoe / 100)) in
-  let mp = ((5 * doy) + 2) / 153 in
-  let day = doy - (((153 * mp) + 2) / 5) + 1 in
-  let month = if mp < 10 then mp + 3 else mp - 9 in
-  let year = if month <= 2 then y_base + 1 else y_base in
-  let ds = Int64.to_int day_s in
-  let hour = ds / 3600 in
-  let minute = (ds mod 3600) / 60 in
-  (year, month, day, hour, minute)
-
 let format_instant ?(tz_offset_sec = 0) ~now at =
-  if not (Memory_instant.local_date ~tz_offset_sec at) then "?"
-  else
-    let y, m, d, hh, mm = civil_of_unix ~tz_offset_sec at in
-    if not (Memory_instant.local_date ~tz_offset_sec now) then
-      Printf.sprintf "%04d-%02d-%02d %02d:%02d" y m d hh mm
-    else
-      let ny, nm, nd, _, _ = civil_of_unix ~tz_offset_sec now in
-      if y = ny && m = nm && d = nd then Printf.sprintf "%02d:%02d" hh mm
-      else if y = ny then Printf.sprintf "%02d-%02d %02d:%02d" m d hh mm
-      else Printf.sprintf "%04d-%02d-%02d %02d:%02d" y m d hh mm
+  let on_clock at =
+    if Memory_instant.local_date ~tz_offset_sec at then
+      Some (Unix.gmtime (Float.floor at +. Float.of_int tz_offset_sec))
+    else None
+  in
+  match on_clock at with
+  | None -> "?"
+  | Some t -> (
+      let time = Printf.sprintf "%02d:%02d" t.tm_hour t.tm_min in
+      let day = Printf.sprintf "%02d-%02d" (t.tm_mon + 1) t.tm_mday in
+      match on_clock now with
+      | Some today when today.tm_year = t.tm_year && today.tm_yday = t.tm_yday -> time
+      | Some today when today.tm_year = t.tm_year -> day ^ " " ^ time
+      | Some _ | None -> Printf.sprintf "%04d-%s %s" (t.tm_year + 1900) day time)
 
 let escape_mermaid value =
   let clean = sanitize_single_line value in

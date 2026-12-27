@@ -18,6 +18,9 @@ type inside = {
 
 val inside : Rect.t -> inside
 
+val occurred_at : Health.incident -> string
+(** In UTC, to the second. *)
+
 type words =
   | Tree of { lead : string option; lines : Masc_tui_ui.Json_tree.line list }
       (** JSON, and what stood in front of it. *)

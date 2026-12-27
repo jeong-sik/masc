@@ -3,6 +3,7 @@ import { expect, it } from 'vitest'
 import * as engine from '@coderline/alphatab'
 import * as zip from 'fflate'
 import { importMidiSource, midiSourcePattern } from '../../../../tools/alphatex/midi-source.mjs'
+import { writtenBars } from '../../../../tools/alphatex/score-mix.mjs'
 import { openGpArchive } from '../../../../tools/alphatex/studio-web/gp-archive.mjs'
 import { concertSignature } from '../../../../tools/alphatex/studio-web/gp-concert-key.mjs'
 import { setMeasure } from '../../../../tools/alphatex/studio-web/gp-measures.mjs'
@@ -94,8 +95,12 @@ it('counts the sounding pitch as degree one, including default C, changed keys, 
   for (const [number, direction] of [[1, 1], [16, 1], [3, 0], [2, 2]])
     expect(() => degreeSteps(tree, span, { number, direction })).toThrow()
   // The composition assistant still lets inference speak when GP has default C.
-  const read = writtenHarmony(editor.current, tree.masters.map((_, index) => ({ index, tick: index, end: index + 1 })))
-  expect(read({ startTick: 0, endTick: 1 }, 0, at)).toBeNull()
+  const bars = writtenBars(editor.current.score)
+  const read = writtenHarmony(editor.current, at, bars)
+  const keyAt = ({ tick, end }) => read({ startTick: tick, endTick: end }, tick)
+  expect(keyAt(bars[0])).toBeNull()
+  expect(keyAt(bars[1]).key).toMatchObject({ tonic: 'G', scale: 'major' })
+  expect(keyAt(bars[2]).key).toMatchObject({ tonic: 'A', scale: 'minor' })
 })
 
 it('walks every GP major and natural minor scale across the octave in both directions', () => {

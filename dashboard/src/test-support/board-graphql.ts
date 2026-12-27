@@ -106,6 +106,7 @@ export function fakeBoard(posts: readonly FakePost[]) {
     subBoards: (): Fields => ({ __typename: 'BoardSubBoardsReady', subBoards: [] }),
     /** Every write is refused with this. */
     refusal: null as string | null,
+    unresolvedRecipients: [] as readonly string[],
     asked: [] as { readonly operation: string; readonly variables: Fields }[],
     faults: [] as string[],
     /** Answers one operation in the Board's place. `answer` gives what the Board would have said. */
@@ -227,6 +228,14 @@ export function fakeBoard(posts: readonly FakePost[]) {
       })
       board.posts.unshift(post)
       return { __typename: 'BoardPostCreated', post: postNode(post) }
+    }),
+    editBoardPost: ({ input }: Input) => write(postById(input.postId), (post) => {
+      if (input.expectedAuthorRevision !== revision(post)) return { __typename: 'BoardWriteFailed', detail: 'post changed' }
+      const edited = {
+        ...post, title: String(input.title).trim(), body: String(input.body).trim(), authorChanges: post.authorChanges + 1,
+      }
+      board.posts[board.posts.indexOf(post)] = edited
+      return { __typename: 'BoardPostEdited', post: postNode(edited), unresolvedRecipients: board.unresolvedRecipients }
     }),
     addBoardComment: ({ input }: Input) => write(postById(input.postId), (post) => {
       if (post.closed) return { __typename: 'BoardWriteFailed', detail: 'the post is closed' }

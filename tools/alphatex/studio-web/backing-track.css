@@ -1,5 +1,19 @@
 @import './backing-wave.css';
 
+.ms-gp-main [data-gp=recording] { background:var(--bg-1); container-type:inline-size }
+.ms-gp-main .ms-backing { padding:10px; min-width:0 }
+.ms-gp-main .ms-backing > summary { color:var(--brass-1); cursor:pointer }
+.ms-gp-main .ms-backing > div { display:grid; gap:10px; grid-template-columns:minmax(0,1fr); padding-block:10px }
+.ms-gp-main .ms-backing :is(h4,p) { margin:0 }
+.ms-gp-main .ms-backing p { color:var(--fg-3); font-size:12px; line-height:1.55 }
+.ms-gp-main .ms-backing input[type=file] { max-width:100% }
+.ms-gp-main .ms-backing form { margin:0 }
+@container (max-width:350px) {
+  .ms-gp-main .ms-backing form { grid-template-columns:minmax(0,1fr) }
+  .ms-gp-main .ms-backing .ms-backing-row { flex-wrap:wrap }
+  .ms-gp-main .ms-backing-row label { flex-basis:65% }
+}
+
 .ms-transport .ms-backing { position:static }
 .ms-transport .ms-backing > div {
   width:min(36rem,calc(100% - 12px)); max-height:72dvh; overflow:auto; box-sizing:border-box;

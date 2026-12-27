@@ -39,7 +39,10 @@ export async function checkMidiOutput(page, app, gp, directory) {
     await out('find').click()
     await out('port').selectOption('fixture-out')
     const param = name => routes.locator('[data-midi-field="' + name + '"]')
-    await param('channel').selectOption('6')
+    // The visible channel starts at one. A bare string can also match
+    // the preceding option's label before reaching the zero-based value.
+    await param('channel').selectOption({ label: '7' })
+    assert.equal(await param('channel').inputValue(), '6')
     await param('program').fill('17')
     await out('speed').fill('50')
     await out('loop').check()
@@ -54,7 +57,8 @@ export async function checkMidiOutput(page, app, gp, directory) {
     assert.deepEqual(log.calls, [{ sysex: false }])
     assert.equal(log.opened, 1)
     assert.equal(log.cleared, 1)
-    assert(log.messages.every(({ bytes }) => bytes[0] < 0xf0 && (bytes[0] & 15) === 6))
+    const status = log.messages.map(({ bytes }) => bytes[0])
+    assert(status.every(value => value >= 0x80 && value < 0xf0 && (value & 15) === 6), JSON.stringify(status))
     assert(log.messages.some(({ bytes, scheduled }) => scheduled && bytes[0] === 0xc6 && bytes[1] === 17))
     const notes = log.messages.filter(({ bytes, scheduled }) => scheduled && bytes[0] === 0x96 && bytes[2] > 0)
     assert.equal(notes[0].bytes[1], 77)

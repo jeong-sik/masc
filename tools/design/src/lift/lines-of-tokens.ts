@@ -84,7 +84,9 @@ export interface Lines { readonly held: readonly Held[]; /** The two widths that
 /** The lines that the tokens for the light make, with the values that they have in the dark. */
 export async function linesOfTokens(browser: Browser, day: Parts, night: Parts | undefined, nameOf: Naming, ours: Ours | undefined, leave: Leave): Promise<Lines> {
   const texts = new Map([day, ...(night ? [night] : [])].flatMap(parts => textsOf(parts, leave))), all = [...texts.values()]
-  const screen = await endsOf(browser, all.flatMap(text => clampsIn(text, termsOf(text)))) ?? USUAL_SCREEN, widths = [screen.narrow, ...widthsBetween([], screen.narrow, screen.wide), screen.wide], at = await askedAt(browser, all, widths)
+  const screen = await endsOf(browser, all.flatMap(text => clampsIn(text, termsOf(text)))) ?? USUAL_SCREEN
+  // A window is whole px wide. On these two every length has come to its end.
+  const narrow = Math.floor(screen.narrow), wide = Math.ceil(screen.wide), widths = [narrow, ...widthsBetween([], narrow, wide), wide], at = await askedAt(browser, all, widths)
   const comesIn = (parts: Parts) => new Map([...parts.all].flatMap(([key, part]) => {
     const text = texts.get(part), come = text === undefined ? undefined : comeOf(part, text, at, widths, leave)
     // One that does not wait has decided nothing.
@@ -100,14 +102,14 @@ export async function linesOfTokens(browser: Browser, day: Parts, night: Parts |
     taken.add(cssName(name))
     return [key, name] as const
   }))
-  const madeIn = (parts: Parts, { of, json, beside }: Part, sort: Sort) => (of !== undefined ? names.get(of) : madeBeside(beside) ?? (sort === 'shadow' ? castOf(parts, json, names, at(screen.wide)) : undefined))
+  const madeIn = (parts: Parts, { of, json, beside }: Part, sort: Sort) => (of !== undefined ? names.get(of) : madeBeside(beside) ?? (sort === 'shadow' ? castOf(parts, json, names, at(wide)) : undefined))
 
   const described = new Set<Token>()
   return { screen, held: [...light].map(([key, { part, text, sort, light: value, went }]): Held => {
     const other = dark?.get(key), { token } = part, [first = ''] = token.path, made = madeIn(day, part, sort), madeDark = other && night && madeIn(night, other.part, other.sort)
     const inLight = made ?? textOf(value), inDark = other && (madeDark ?? textOf(other.light)), facet: Facet = ours && isFacet(first) ? first : FACET[sort], because = described.has(token) ? undefined : token.note?.replace(/\s+/g, ' ').trim()
     described.add(token)
-    return { part, went, from: [text, ...(other ? [other.text] : [])].map(one => [one, at(screen.wide)] as const), line: {
+    return { part, went, from: [text, ...(other ? [other.text] : [])].map(one => [one, at(wide)] as const), line: {
       name: names.get(key) ?? key, facet, light: value, dark: other && !same(other.light, value) ? other.light : undefined,
       made: made ?? madeDark ? { light: inLight, dark: inDark === inLight ? undefined : inDark } : undefined, because: because || undefined,
     } }

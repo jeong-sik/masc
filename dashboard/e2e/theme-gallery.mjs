@@ -12,7 +12,7 @@ import { graphqlOperation } from '../src/test-support/graphql-request.ts'
 import { settingsPagePath } from '../src/workspaces/settings/settings-catalog.ts'
 import { themeFixtures } from './theme-fixtures.mjs'
 import { checkCustomPalettes } from './theme-palette-check.mjs'
-import { checkRoutes } from './theme-routes.mjs'
+import { boardArticleSelector, checkRoutes } from './theme-routes.mjs'
 import { checkExtension, inspect, checkButton } from './theme-inspection.mjs'
 import { inspectSchedule } from './schedule-inspection.mjs'
 import { checkMusicScore } from './theme-music-score.mjs'
@@ -211,7 +211,7 @@ async function scenario(origin, mobile) {
     if (!mobile) {
       for (const [path, selector, id] of [
         [ROUTE.keepers, '.kp-msg[data-role="assistant"]', 'cult'],
-        [ROUTE.knowledgeBoard, '.kn-detail-pad .dtable-absent', 'glass'],
+        [ROUTE.knowledgeBoard, boardArticleSelector, 'glass'],
         [ROUTE.pulse, '.pulse-kpi-value[data-absent="false"]', 'btop'],
         [ROUTE.models, '[data-testid=models-order][data-order=main]', 'machine'],
         [settingsPagePath('records'), '[data-field-key="server.log_level"] select', 'ink'],

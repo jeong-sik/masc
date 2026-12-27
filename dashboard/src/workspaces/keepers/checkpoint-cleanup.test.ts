@@ -200,6 +200,29 @@ describe('checkpoint cleanup', () => {
     expect(posts).toHaveLength(2)
   })
 
+  it('keeps a pending write and its receipt across a round trip to the trace tab', async () => {
+    let finish: (value: Response) => void = () => undefined
+    const pending = new Promise<Response>((resolve) => { finish = resolve })
+    const { posts, reads } = serve(json(preview), pending)
+    const onMutated = vi.fn()
+    render(html`<${KeeperDebugCompanion} keeperName=${keeper} ownership=${operator}
+      onClose=${vi.fn()} onInspect=${vi.fn()} onMutated=${onMutated} />`)
+    const context = () => screen.getByRole('tab', { name: '컨텍스트' })
+    fireEvent.click(context())
+    await waitFor(() => expect(previewButton()).toHaveProperty('disabled', false))
+    await confirm()
+    await waitFor(() => expect(posts).toHaveLength(2))
+    fireEvent.click(screen.getByRole('tab', { name: '실행 추적' }))
+    fireEvent.click(context())
+    await waitFor(() => expect(reads).toHaveBeenCalledTimes(2))
+    expect(screen.queryByRole('button', { name: '정리 미리보기' })).toBeNull()
+    finish(json(receipt))
+    await waitFor(() => expect(onMutated).toHaveBeenCalledOnce())
+    await waitFor(() => expect(reads).toHaveBeenCalledTimes(3))
+    expect(screen.getByText(receipt.backup_path)).toBeTruthy()
+    expect(screen.getByText('archive entry kept')).toBeTruthy()
+  })
+
   it('ignores a late receipt after switching Keepers', async () => {
     let respond: (value: Response) => void = () => undefined
     const pending = new Promise<Response>((resolve) => { respond = resolve })

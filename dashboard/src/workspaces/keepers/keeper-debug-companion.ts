@@ -1053,31 +1053,34 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
                 `}
           </div>
 
-          <div className="kp-card">
-            <div className="kp-card-head">
-              <h3>체크포인트 · 초기화</h3>
-            </div>
-            ${!canAdminDebug
-              ? html`<div className="kp-empty" data-testid="companion-checkpoints-admin-locked" role="status">체크포인트 조회 및 초기화는 관리자 전용입니다.</div>`
-              : html`
-                  <div className="kp-roster-sub">
-                    Current: ${currentCheckpoint} · History: ${countText(checkpoints?.history.length ?? contextUnread)}
-                    ${checkpoints !== null && checkpoints.unreadable_history > 0 ? ` · 이전 체크포인트 ${checkpoints.unreadable_history}개는 읽지 못했습니다` : ''}
-                  </div>
-                  ${contextStatus && html`<div className="kp-pill" data-tone="info">${contextStatus}</div>`}
-                  <${KeeperCheckpointActions}
-                    key=${JSON.stringify([epoch, activeWorkspaceId.value, keeperName, ownershipKey])}
-                    keeper=${keeperName} ownership=${ownership} inventory=${checkpoints}
-                    workspace=${activeWorkspaceId.value} epoch=${epoch}
-                    clear=${handleClearHistory} reset=${handleResetKeeper}
-                    refresh=${(applied: boolean) => {
-                      void loadContext()
-                      if (applied) props.onMutated?.()
-                    }}
-                  />
-                `}
-          </div>
         `}
+
+        <!-- A submitted write belongs to this Keeper, even when the user
+             checks a different tab while the server creates the backup. -->
+        <div className="kp-card kp-checkpoint-card" hidden=${tab !== 'context'}>
+          <div className="kp-card-head">
+            <h3>체크포인트 · 초기화</h3>
+          </div>
+          ${!canAdminDebug
+            ? html`<div className="kp-empty" data-testid="companion-checkpoints-admin-locked" role="status">체크포인트 조회 및 초기화는 관리자 전용입니다.</div>`
+            : html`
+                <div className="kp-roster-sub">
+                  Current: ${currentCheckpoint} · History: ${countText(checkpoints?.history.length ?? contextUnread)}
+                  ${checkpoints !== null && checkpoints.unreadable_history > 0 ? ` · 이전 체크포인트 ${checkpoints.unreadable_history}개는 읽지 못했습니다` : ''}
+                </div>
+                ${contextStatus && html`<div className="kp-pill" data-tone="info">${contextStatus}</div>`}
+                <${KeeperCheckpointActions}
+                  key=${JSON.stringify([epoch, activeWorkspaceId.value, keeperName, ownershipKey])}
+                  keeper=${keeperName} ownership=${ownership} inventory=${tab === 'context' ? checkpoints : null}
+                  workspace=${activeWorkspaceId.value} epoch=${epoch}
+                  clear=${handleClearHistory} reset=${handleResetKeeper}
+                  refresh=${(applied: boolean) => {
+                    void loadContext()
+                    if (applied) props.onMutated?.()
+                  }}
+                />
+              `}
+        </div>
 
         ${tab === 'memory' && (!canAdminDebug
           ? html`

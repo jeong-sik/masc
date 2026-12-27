@@ -48,8 +48,8 @@ function Summary({ plan }: { readonly plan: CleanupPreview | CleanupReceipt }) {
       <dl>
         <dt>메시지</dt><dd>${count(report.before)} → ${count(report.after)}개</dd>
         <dt>저장 크기</dt><dd>${count(report.bytesBefore)} → ${count(report.bytesAfter)} B</dd>
-        <dt>지울 추론 기록</dt><dd>${count(report.reasoning)}개</dd>
-        <dt>비울 도구 결과</dt><dd>${count(report.tools)}개</dd>
+        <dt>추론 기록 삭제</dt><dd>${count(report.reasoning)}개</dd>
+        <dt>도구 결과 비우기</dt><dd>${count(report.tools)}개</dd>
         <dt>이력 삭제 대상</dt><dd>${count(history)}개</dd>
       </dl>
       ${report.dropped > 0 && html`

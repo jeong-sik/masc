@@ -149,6 +149,14 @@ test('a drum kit survives a matching program on another part', () => {
   assert.deepEqual(notes.filter(note => note.drums).map(note => note.program), [48])
 })
 
+test('two kits on channel ten retain independent programs even on a simultaneous hit', () => {
+  const file = String.raw`\track "One" \instrument percussion :4 38{instrument 40} r r r
+    \track "Two" \instrument percussion :4 38{instrument 48} r r r`
+  const notes = heard(file)
+  assert.deepEqual(notes.map(n => [n.track, n.port, n.drums, n.program]).sort((a, b) => a[0] - b[0]),
+    [[0, 0, true, 40], [1, 1, true, 48]])
+})
+
 test('a brush longer than its beat leaves no note sounding', () => {
   const lengths = heard(':32 (0.1 0.2 0.3 0.4 0.5 0.6){bd 480} r').map(note => note.end - note.start)
   assert.ok(lengths.length === 6 && lengths.every(length => length >= 10), String(lengths))

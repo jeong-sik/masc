@@ -7,6 +7,7 @@
 @import './backing-track.css';
 @import './score-print.css';
 @import './gp-editor.css';
+@import './gp-print.css';
 
 .wk-music > div:last-child { display:flex; flex:1 0 auto; min-height:0; min-width:0 }
 .music-studio {

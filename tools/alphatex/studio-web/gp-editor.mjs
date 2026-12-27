@@ -1,4 +1,5 @@
 import { openGpArchive } from './gp-archive.mjs'
+import { openGpPrint } from './gp-print.mjs'
 import { gpInspector, inspectorTabs } from './gp-inspector.mjs'
 import { previewSurface, writtenPosition } from './gp-preview.mjs'
 import { noteAt } from './gp-pitches.mjs'
@@ -17,6 +18,7 @@ function shell(host) {
       <button data-gp="undo" title="실행 취소" aria-label="실행 취소">↶</button>
       <button data-gp="redo" title="다시 실행" aria-label="다시 실행">↷</button>
       <button data-gp="play">처음부터 재생</button><button data-gp="repeat">마디 반복</button>
+      <button data-gp="print" aria-haspopup="dialog">기보 인쇄</button>
       <select data-gp="format" aria-label="내려받을 파일 형식">
         <option value="gp">Guitar Pro</option><option value="mid">MIDI</option><option value="atex">AlphaTex</option></select>
       <button data-gp="download">내려받기</button>
@@ -84,7 +86,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
   const engine = bridge.notationEngine
   const archive = openGpArchive(bytes, { engine, zip })
   const { ui, dialog } = shell(host)
-  let pos, page = 'effects', player, playing = null, pending = false, disposed = false
+  let pos, page = 'effects', player, printing, playing = null, pending = false, disposed = false
   const active = () => !disposed && !bridge.signal.aborted
   const report = (text, error = false) => {
     if (!active()) return
@@ -131,7 +133,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     ui.dirty.textContent = archive.dirty ? '편집 중' : ''
     ui.undo.disabled = !archive.canUndo || pending
     ui.redo.disabled = !archive.canRedo || pending
-    ui.save.disabled = ui.download.disabled = ui.close.disabled = pending
+    ui.save.disabled = ui.download.disabled = ui.print.disabled = ui.close.disabled = pending
     ui.tools.inert = pending
   }
   function inspect() {
@@ -199,6 +201,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     if (disposed) return
     disposed = true
     dialog.onclose = null
+    printing?.destroy()
     surface.destroy()
     player?.close()
     dialog.remove()
@@ -231,6 +234,16 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
   ui.undo.onclick = () => history('undo')
   ui.redo.onclick = () => history('redo')
   ui.save.onclick = save
+  ui.print.onclick = () => {
+    if (pending || printing) return
+    stop()
+    try {
+      printing = openGpPrint(host, {
+        bridge, score: archive.current.score, track: pos.track, profile: ui.profile.value, title: name(),
+        closed() { printing = null; if (active()) ui.print.focus() },
+      })
+    } catch (error) { fail(error) }
+  }
   ui.download.onclick = download
   ui.close.onclick = leave
   dialog.oncancel = event => { event.preventDefault(); leave() }
@@ -239,6 +252,11 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     event.stopPropagation()
     if (pending || event.isComposing) return
     const key = event.key.toLowerCase()
+    if (key === 'p' && (event.metaKey || event.ctrlKey)) {
+      event.preventDefault()
+      ui.print.click()
+      return
+    }
     if (key === 's' && (event.metaKey || event.ctrlKey)) {
       event.preventDefault()
       void save()

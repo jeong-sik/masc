@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Use a disposable Linux account. Image import deliberately persists.
 set -euo pipefail
-if [[ $# != 2 ]]; then
-    echo "usage: bash $0 <guest-kernel> <rootfs.ext4>" >&2
+if [[ $# != 2 && $# != 5 ]]; then
+    echo "usage: bash $0 <guest-kernel> <rootfs.ext4> [dedicated-tap host-ipv4 guest-ipv4]" >&2
     exit 2
 fi
 cd "$(git rev-parse --show-toplevel)"
@@ -30,6 +30,10 @@ install -m 0700 _build/default/bin/masc_exec_shim.exe "$shim_dir/masc-exec-shim"
 masc sandbox-image promote --base-path "$base" base "$ref" --runtime firecracker
 workspace=$(printf %s "$base" | md5sum | cut -d' ' -f1)
 scope=(--workspace "$workspace" --keeper firecracker-proof)
+store="$(getent passwd "$(id -u)" | cut -d: -f6)/.local/share/masc/firecracker"
+network_dir="$store/networks/$workspace"
+network_file="$network_dir/firecracker-proof.toml"
+created_network_dir=false
 printf 'Disposable Keeper workspace %s\n' "$workspace"
 # Also recover on a signal or an early OCaml failure. Restrict cleanup to
 # our freshly created workspace, unique image and observed generation.
@@ -50,15 +54,28 @@ finish() {
         printf 'Check the disposable workspace before removing it: %s (%s)\n' "$workspace" "$scratch" >&2
         exit "$result"
     fi
+    if [[ "$created_network_dir" == true ]]; then
+        rm -f -- "$network_file"
+        rmdir -- "$network_dir"
+    fi
     rm -rf -- "$scratch"
     exit "$result"
 }
 trap finish EXIT
 trap 'exit 1' HUP INT TERM
 driver="$PWD/_build/default/test/firecracker/test_firecracker_smoke.exe"
-for stage in leave-guest recover; do
+for stage in leave-guest recover network; do
+    args=()
+    # The earlier negative test must run before this workspace has a TAP.
+    if [[ "$stage" == network && $# == 5 ]]; then
+        mkdir -p "$store/networks"
+        mkdir "$network_dir"
+        created_network_dir=true
+        printf 'tap = "%s"\naddress = "%s/30"\ngateway = "%s"\n' "$3" "$5" "$4" > "$network_file"
+        args=("$4" "$5")
+    fi
     printf '%s\n' "$base" > "$base/.firecracker-smoke"
-    (cd "$base" && "$driver" "$base" "$stage")
+    (cd "$base" && "$driver" "$base" "$stage" "${args[@]}")
     if [[ "$stage" == leave-guest ]]; then
         guest=$(masc-firecracker list "${scope[@]}" | jq -er --arg ref "$ref" \
             'select(length == 1) | .[0] | select(.configuration.image.reference == $ref) | .id')
@@ -70,5 +87,5 @@ for stage in leave-guest recover; do
     fi
 done
 masc-firecracker list "${scope[@]}" | jq -e 'length == 0'
-disk="$(getent passwd "$(id -u)" | cut -d: -f6)/.local/share/masc/firecracker/volumes/$workspace/firecracker-proof.ext4"
+disk="$store/volumes/$workspace/firecracker-proof.ext4"
 test ! -e "$disk"

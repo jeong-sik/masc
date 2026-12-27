@@ -1,6 +1,6 @@
 // The story of a design shows what the studio keeps of it, as it was at the time.
 
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests, resourceCache } from '../../core'
 import { html } from '../../lib/html'
@@ -66,9 +66,6 @@ async function openStory(): Promise<HTMLElement> {
 }
 const openQuestion = () => openAt(designQuestionLink(board, { design: 'slow-bread', round: 1 }))
 const press = async (name: string) => { fireEvent.click(await screen.findByRole('button', { name })) }
-/** What is marked on each of the two drafts. */
-const marked = () => ['시안 1', '시안 2'].map(name =>
-  within(screen.getByRole('figure', { name })).queryAllByRole('img', { name: /군데$/ }).map(one => one.getAttribute('aria-label')))
 
 it('says of a release who had chosen its draft when it went out, whatever was chosen later', async () => {
   bread.releases = [{ version: '1.0.0', draft: 2, kind: 'first', at: START + 90, who: 'bakery', chosen: null, tar: 'a'.repeat(64), bytes: 10 }]
@@ -122,66 +119,6 @@ it('has what was said of a draft at the same place of the one that was made from
   const word = await screen.findByRole('button', { name: /^앞 시안에 남긴 말: 더 크게/ })
   expect(word.closest('figure')?.getAttribute('aria-label')).toBe('시안 2')
   expect([word.style.left, word.style.top]).toEqual(['120px', '340px'])
-})
-
-it('marks the places of a fault on the draft and on the one before, in the frame that has them', async () => {
-  vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(808)
-  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(800)
-  const both = (n: number) => shot(n).flatMap(narrow => [narrow, { ...narrow, frame: '1440', width: 1440 }])
-  const spot = { x: 120, y: 340, width: 60, height: 20 }
-  bread.drafts = [
-    aDraft(2, both(2), {
-      from: 1, at: START + 60,
-      flaws: [{ check: 'contrast', at: { 390: [spot] } }, { check: 'cut', at: { 1440: [spot] } }, { check: 'blank', at: {} }],
-    }),
-    aDraft(1, both(1), { at: START, flaws: [{ check: 'contrast', at: { 390: [spot, { ...spot, y: 500 }] } }] }),
-  ]
-  openAt(designDraftLink(board, 'slow-bread', 2))
-  await press('자세히')
-  expect(marked()).toEqual([[], []])
-
-  await press('흐린 글자 1군데')
-  expect(marked()).toEqual([['흐린 글자 2군데'], ['흐린 글자 1군데']])
-
-  await press('끊긴 낱말 넓은 화면')
-  expect(marked()).toEqual([[], ['끊긴 낱말 1군데']])
-  expect(screen.getByRole('button', { name: '넓은 화면' }).getAttribute('aria-pressed')).toBe('true')
-  expect(screen.queryByRole('button', { name: /^빈 화면/ })).toBeNull()
-
-  await press('끊긴 낱말 1군데')
-  expect(marked()).toEqual([[], []])
-})
-
-it('marks what became of a draft on both, what is gone on the one before alone, and asks for it once', async () => {
-  vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(808)
-  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(800)
-  const spot = { x: 120, y: 340, width: 60, height: 20 }
-  bread.since = { 2: { changed: { 390: { was: [spot], is: [spot, { ...spot, y: 500 }] } }, unasked: { 390: { was: [spot], is: [] } } } }
-  let asked = 0
-  between = (_, body) => { if (JSON.stringify(body).includes('"kind":"since"')) asked += 1; return undefined }
-  openAt(designDraftLink(board, 'slow-bread', 2))
-  await press('자세히')
-
-  await press('고쳐서 바뀐 곳 2군데')
-  expect(marked()).toEqual([['고쳐서 바뀐 곳 1군데'], ['고쳐서 바뀐 곳 2군데']])
-  await press('뜻밖에 바뀐 곳 1군데')
-  expect(marked()).toEqual([['뜻밖에 바뀐 곳 1군데'], []])
-
-  await press('접기')
-  await press('자세히')
-  await screen.findByRole('button', { name: '고쳐서 바뀐 곳 2군데' })
-  expect(asked).toBe(1)
-})
-
-it('says why a draft could not be compared, and tries once more when asked', async () => {
-  openAt(designDraftLink(board, 'slow-bread', 2))
-  await press('자세히')
-  await screen.findByText(/앞 시안의 그림이 없습니다/)
-
-  bread.since = { 2: { changed: {}, unasked: {} } }
-  await press('접기')
-  await press('자세히')
-  await screen.findByText('따로 표시할 곳이 없습니다.')
 })
 
 it('takes to the next draft only the words that the studio has', async () => {

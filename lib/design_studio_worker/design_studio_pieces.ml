@@ -1,6 +1,5 @@
 module Foundation = Design_studio_foundation
 module Laws = Design_records_laws
-module Protocol = Design_studio_protocol
 module Words = Design_studio_words
 
 type t = (string, string) Laws.piece list
@@ -12,11 +11,7 @@ let of_a_line ({ key; sort; needs = _; text = { written; wrong = _ } } : Foundat
   | Foundation.Promise (_ : Foundation.facet option) -> piece Laws.A_promise written written
   | Top | Under (_ : Foundation.facet) -> piece Laws.A_name key written
 
-let paper { Protocol.size; bleed } =
-  let or_none = Option.value ~default:"none" in
-  Printf.sprintf "size %s, bleed %s" (or_none size) (or_none bleed)
-
-let of_a_draft ({ lang; foundation; sheet; parts; pictures } : Words.t) ~frames ~round ~print =
+let of_a_draft ({ lang; foundation; sheet; parts; pictures } : Words.t) ~frames ~round =
   let of_the_page = piece Laws.A_page in
   let decided = match foundation with
     | None -> []
@@ -29,7 +24,6 @@ let of_a_draft ({ lang; foundation; sheet; parts; pictures } : Words.t) ~frames 
       of_the_page ("the picture " ^ called) (media ^ " " ^ bytes)) pictures
   @ [ of_the_page "the page" sheet; of_the_page "its language" lang;
       of_the_page "its frames" (String.concat ", " frames);
-      of_the_page "how it is printed" (Option.fold print ~none:"" ~some:paper);
       piece Laws.A_choice "who chose it" (Option.fold round ~none:"nobody" ~some:string_of_int) ]
 
 type difference = {

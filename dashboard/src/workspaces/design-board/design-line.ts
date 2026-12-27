@@ -11,8 +11,6 @@ import { readers, type Piece, type Results, type Word } from './design-answers'
 export interface Readings {
   readonly board: { readonly offset?: number }
   readonly design: { readonly design: string; readonly offset?: number }
-  /** What a draft has otherwise than the one that it was made from. The engine has to compare the two for it. */
-  readonly since: { readonly design: string; readonly draft: number }
   readonly picture: { readonly sha: string; readonly from?: number }
 }
 

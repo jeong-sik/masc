@@ -18,8 +18,6 @@ let tables = [
    parent INTEGER, took TEXT NOT NULL, wears TEXT, words TEXT NOT NULL, frames TEXT NOT NULL, note TEXT NOT NULL, \
    change TEXT, who TEXT NOT NULL, call TEXT NOT NULL, at REAL NOT NULL, \
    UNIQUE (design, n), UNIQUE (design, who, call), CHECK ((parent IS NULL) = (change IS NULL))) STRICT";
-  "CREATE TABLE IF NOT EXISTS imports (design TEXT NOT NULL, draft INTEGER NOT NULL, source TEXT NOT NULL, \
-   bytes TEXT NOT NULL, told TEXT NOT NULL, lost TEXT NOT NULL, PRIMARY KEY (design, draft)) STRICT";
   "CREATE TABLE IF NOT EXISTS drawings (seq INTEGER PRIMARY KEY, what TEXT NOT NULL, made_by TEXT NOT NULL, \
    drawn TEXT NOT NULL, at REAL NOT NULL, UNIQUE (what, made_by)) STRICT";
   "CREATE TABLE IF NOT EXISTS rounds (seq INTEGER PRIMARY KEY, design TEXT NOT NULL, round INTEGER NOT NULL, \
@@ -37,9 +35,7 @@ let tables = [
   "CREATE TABLE IF NOT EXISTS unpinned (pin INTEGER PRIMARY KEY, at REAL NOT NULL) STRICT";
   "CREATE TABLE IF NOT EXISTS releases (seq INTEGER PRIMARY KEY, design TEXT NOT NULL, version TEXT NOT NULL, \
    draft INTEGER NOT NULL, kind TEXT NOT NULL, round INTEGER, note TEXT NOT NULL, tar TEXT NOT NULL, \
-   bytes INTEGER NOT NULL, who TEXT NOT NULL, at REAL NOT NULL, UNIQUE (design, version)) STRICT";
-  "CREATE TABLE IF NOT EXISTS prints (design TEXT NOT NULL, version TEXT NOT NULL, size TEXT, bleed TEXT, \
-   PRIMARY KEY (design, version)) STRICT, WITHOUT ROWID" ]
+   bytes INTEGER NOT NULL, who TEXT NOT NULL, at REAL NOT NULL, UNIQUE (design, version)) STRICT" ]
 
 let caught { path; made = _ } act =
   let result = Addon_database.caught act in

@@ -99,13 +99,13 @@ function pixelsIn({ x, y, w, h }: Writing['ink'], { bare, scale }: Thrice, more 
   const top = Math.max(0, Math.floor(y * scale) - more), high = Math.min(bare.height, Math.ceil((y + h) * scale) + more) - top
   return wide > 0 && high > 0 ? Array.from({ length: wide * high }, (_, i): Spot => [left + (i % wide), top + Math.floor(i / wide)]) : []
 }
-export const colourAt = ({ width, channels, data }: Pixels, [column, row]: Spot): Rgb => {
+const colourAt = ({ width, channels, data }: Pixels, [column, row]: Spot): Rgb => {
   const i = (row * width + column) * channels
   return [data[i]! / 255, data[i + 1]! / 255, data[i + 2]! / 255]
 }
 const minus = (a: Rgb, b: Rgb): Rgb => [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 const blend = (a: Rgb, b: Rgb, share: number): Rgb => [a[0] * share + b[0] * (1 - share), a[1] * share + b[1] * (1 - share), a[2] * share + b[2] * (1 - share)]
-export const apart = (a: Rgb, b: Rgb): number => Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2])
+const apart = (a: Rgb, b: Rgb) => Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2])
 
 /** What a colour comes out in on this ground. */
 export const laidOn = ({ colour, strength }: Tint, ground: string): string => toHex(fromRgb(blend(toRgb(fromHex(colour)!), toRgb(fromHex(ground)!), strength)))

@@ -1,5 +1,5 @@
-(** What went out: a draft under a version, who had chosen the draft by then,
-    and what it is printed for. A release stays as it is. {!Design_records_laws} says what a draft
+(** What went out: a draft under a version, and who had chosen the draft by
+    then. A release stays as it is. {!Design_records_laws} says what a draft
     would be to those who use the last release, and so which number is next. The
     count goes on from the last version that was given out
     ({!Design_studio_names}), also when its release was never kept. *)
@@ -9,7 +9,6 @@ module Drafts = Design_studio_drafts
 module Laws = Design_records_laws
 module Names = Design_studio_names
 module Pieces = Design_studio_pieces
-module Protocol = Design_studio_protocol
 module Rounds = Design_studio_rounds
 module Store = Design_studio_store
 
@@ -19,7 +18,6 @@ type t = {
   draft : int;
   kind : Laws.release_kind;  (** What it was to those who used the one before. *)
   chosen : Rounds.choice option;
-  print : Protocol.print option;  (** What somebody wanted it printed for. *)
   note : string;
   tar : string;  (** The name of its files, as one of the kept bytes. *)
   bytes : int;  (** How many the tar has. *)
@@ -37,17 +35,16 @@ type plan = {
   version : Laws.version;
   kind : Laws.release_kind;
   chosen : Rounds.choice option;
-  print : Protocol.print option;
   since : (t * Pieces.difference) option;  (** The last release, and what is otherwise now. *)
 }
 
 type next =
   | There_already of t
-      (** The draft went out before, for this print or for any if none is asked
-          for, and nobody has chosen it since. Or the last release says the same. *)
+      (** The draft went out before and nobody has chosen it since, or the last
+          release says the same. *)
   | Goes_out of plan
 
-val next : Store.db -> Names.t -> Bytes.t -> Drafts.t -> print:Protocol.print option -> (next, string) result
+val next : Store.db -> Names.t -> Bytes.t -> Drafts.t -> (next, string) result
 (** What this draft would go out as. *)
 
 val keep :

@@ -14,7 +14,6 @@ import { asksIn, componentsOf, lossesOf, PAGE } from './components/part.ts'
 import { reactFiles } from './components/react.ts'
 import { fontsOf } from './fonts.ts'
 import { GUIDE, guide } from './guide.ts'
-import { INKS, type Printed } from './print.ts'
 import { SHEET, sheetFile } from './sheet.ts'
 import { FOUNDATION_CSS, foundationCss, GROUND_CSS, groundCss } from './styles.ts'
 import { TAILWIND, tailwind } from './tailwind.ts'
@@ -37,8 +36,6 @@ export interface Release {
   /** As the engine drew it, with everything inside: the page, or the specimen of the foundation where there is none. */
   readonly page: string
   readonly drawings: readonly { readonly frame: string; readonly picture: Buffer }[]
-  /** What was made for paper, for each frame of a fixed size. */
-  readonly printed: readonly Printed[]
 }
 
 /** What a release can be called, and its version. Both name files. */
@@ -114,17 +111,15 @@ export async function carry(release: Release, fonts: WholeFonts): Promise<{ read
   files.set(drawn, page)
   if (isPage) files.set(SHEET, opens.page)
   for (const { frame, picture } of release.drawings) files.set(`drawings/${inPath(frame)}.webp`, picture)
-  const printed = release.printed.flatMap(p => p.files), sizes = release.printed.flatMap(p => p.say)
-  for (const { name: file, data } of printed) files.set(file, data)
   if (story.length) files.set('story.txt', `${story.join('\n')}\n`)
 
   lost.push(...lossesOf(opens.stilled, SHEET))
   for (const what of new Set(misplaced.map(({ tag, holder }) => (holder ? `${tag} in ${holder.tag}` : tag)))) lost.push({ in: SHEET, what, outcome: 'approximated', say: 'No markup can say this, so a browser that reads page.html moves it out, as in the drawings. A part that builds itself does put it there, and that can look another way.' })
-  lost.push(...worn.lost, ...undone, ...react.lost, ...(printed.some(f => f.name.startsWith(INKS.in)) ? [INKS] : []), ...release.printed.flatMap(p => p.lost))
+  lost.push(...worn.lost, ...undone, ...react.lost)
   const list = 'release.json'
-  files.set(GUIDE, guide({ name, version, decided: foundation, components, called: react.called, files: new Set([...files.keys(), list]), address: from(`${name}/pictures/`), printed: sizes, lost }))
+  files.set(GUIDE, guide({ name, version, decided: foundation, components, called: react.called, files: new Set([...files.keys(), list]), address: from(`${name}/pictures/`), lost }))
   const parcels = [...files].map(([file, data]) => ({ name: file, data: typeof data === 'string' ? Buffer.from(data) : data })).sort((a, b) => (a.name < b.name ? -1 : 1))
   const hashes = Object.fromEntries(parcels.map(({ name: file, data }) => [file, { sha256: createHash('sha256').update(data).digest('hex'), bytes: data.length }]))
-  const whole = [...parcels, { name: list, data: Buffer.from(`${JSON.stringify({ name, version, story, files: hashes, ...(sizes.length ? { print: sizes } : {}), lost }, null, 2)}\n`) }]
+  const whole = [...parcels, { name: list, data: Buffer.from(`${JSON.stringify({ name, version, story, files: hashes, lost }, null, 2)}\n`) }]
   return { files: whole.map(({ name: file, data }) => ({ name: `${name}/${file}`, data })), lost }
 }

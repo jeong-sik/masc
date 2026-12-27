@@ -6,6 +6,8 @@
 #   whole/run.sh play OUT   calls the worker, and leaves in OUT all that it answered
 #   whole/run.sh tests      runs the OCaml tests of the worker
 #
+# Where whole/calls is there, whole/desk.ts makes these calls instead, and the tests are left out.
+#
 # Both are for a machine of GitHub's: whole/whole.yml runs them there. It needs
 # opam with the packages of masc.opam.locked, Node.js 24, pnpm and a Chrome.
 set -euo pipefail
@@ -35,7 +37,8 @@ play() {
   cp addons/design-studio/lane.toml "$room/design-studio/"
   cp -R addons/design-studio/engine "$room/design-studio/"
   failed=0
-  node "$here/host.ts" --worker "$here/built/masc-addon-worker" --package "$room/design-studio" --out "$out" || failed=1
+  play="$here/host.ts"; [ ! -d "$here/calls" ] || play="$here/desk.ts"
+  node "$play" --worker "$here/built/masc-addon-worker" --package "$room/design-studio" --out "$out" || failed=1
   echo "::group::What the Keepers were told, in the order of the calls"
   cat "$out/transcript.txt"
   echo "::endgroup::"
@@ -46,6 +49,7 @@ play() {
 }
 
 tests() {
+  [ ! -d "$here/calls" ] || { echo "only calls that somebody wrote are played"; return 0; }
   suites="$(for file in test/test_design_studio_*.ml; do basename "$file" .ml; done | paste -sd, -)"
   echo "the suites: $suites"
   TARGET_SUITES="$suites" opam exec -- scripts/ci-run-targeted-tests.sh

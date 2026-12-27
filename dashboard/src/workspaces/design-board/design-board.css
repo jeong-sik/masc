@@ -21,8 +21,6 @@
   --db-metal: #191c1b;
   --db-tied: #0b7a5c;
   --db-tied-edge: #075440;
-  --db-wax: #ffd21f;
-  --db-on-wax: #1d1210;
 
   container: db-room / inline-size;
   position: relative;

@@ -879,6 +879,7 @@ class PublicReceiverTests(unittest.IsolatedAsyncioTestCase):
             return web.Application()
 
         with patch.object(public_receiver, "build_receiver", side_effect=fake_build), \
+                patch.object(public_receiver, "_listen") as listen, \
                 patch.object(public_receiver.web, "run_app"), \
                 patch.object(public_receiver.os, "umask"), \
                 patch.object(public_receiver.logging, "basicConfig"):
@@ -890,6 +891,7 @@ class PublicReceiverTests(unittest.IsolatedAsyncioTestCase):
                 "--serve-site",
                 "--ffmpeg", "/opt/homebrew/bin/ffmpeg",
             ])
+        listen.assert_called_once_with(19426)
         self.assertEqual(captured["ffmpeg"], "/opt/homebrew/bin/ffmpeg")
         self.assertTrue(captured["serve_site"])
         self.assertEqual(public_receiver.CONNECTOR_LIMIT, 64)

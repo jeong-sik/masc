@@ -98,6 +98,17 @@ class ReleaseGcTests(unittest.TestCase):
         self.assertTrue(marker.is_file())
         self.assertTrue(fake_hex_link.is_symlink())
 
+    def test_receiver_startup_link_still_points_to_its_entry_after_multiple_publishes(self):
+        startup = self.packages / ".radio.receiver"
+        first = _make_release(self.published, 1, 1, file_name="public_receiver.py")
+        startup.symlink_to(first, target_is_directory=True)
+        for generation in range(2, installer.DEFAULT_KEEP_RELEASES + 4):
+            newest = _make_release(self.published, generation, generation)
+            _, errors = installer._gc_releases(self.published, active_manifest=newest / "lane.toml")
+            self.assertEqual(errors, [])
+        self.assertFalse((self.published / _digest(2)).exists(), "the unreferenced release should be pruned")
+        self.assertTrue((startup / "public_receiver.py").samefile(first / "public_receiver.py"))
+
     def test_gc_skips_foreign_uid_directories_and_symlinked_root(self):
         old_dir = _make_release(self.published, 1, mtime=1_700_000_010)
         _make_release(self.published, 2, mtime=1_700_000_020)

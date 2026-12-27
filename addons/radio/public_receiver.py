@@ -118,48 +118,62 @@ class Successor:
         self.modules: Iterable[str] = tuple(code)
         self.code = code_digest(code)
         self.command = command
-        # The last package that was looked at. Its answer does not change.
+        # A check can outlive a publish or a rollback. Only the next
+        # successful station response can commit a checked script.
         self.settled: str | None = None
-        # The receiver to run once this one has stopped.
+        self.checked: Path | None = None
         self.script: Path | None = None
 
-    async def takes_over(self, package: str) -> bool:
-        if package == self.settled:
+    def confirm(self, package: str | None) -> bool:
+        if package != self.settled:
+            self.settled = None
+            self.checked = None
             return False
+        script = self.checked
+        if script is None:
+            return False
+        self.script = script
+        self.checked = None
+        LOG.info("Handing over to the receiver in package %s", script.parent.name[:12])
+        return True
+
+    async def prepare(self, package: str) -> None:
+        if package == self.settled:
+            return
         self.settled = package
+        self.checked = None
         root = self.packages / package
         script = root / "public_receiver.py"
         try:
             if root.is_symlink() or not script.is_file():
                 LOG.warning("Keeping this receiver; the station's package %s is not in %s",
                             package[:12], self.packages)
-                return False
+                return
             published = await asyncio.to_thread(package_code, root, self.modules)
             if code_digest(published) == self.code:
-                return False
+                return
             child = await asyncio.create_subprocess_exec(
                 *self.command(script), "--check",
                 stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL,
             )
         except OSError as exc:
             LOG.warning("Keeping this receiver; the one in package %s cannot run: %s", package[:12], exc)
-            return False
+            return
         try:
             async with asyncio.timeout(CHECK_SECONDS):
                 status = await child.wait()
         except TimeoutError:
             LOG.warning("Keeping this receiver; the one in package %s did not load within %g s",
                         package[:12], CHECK_SECONDS)
-            return False
+            return
         finally:
             await end_process(child)
         if status != 0:
             LOG.warning("Keeping this receiver; the one in package %s does not load (exit %d)",
                         package[:12], status)
-            return False
-        LOG.info("Handing over to the receiver in package %s", package[:12])
-        self.script = script
-        return True
+            return
+        if self.settled == package:
+            self.checked = script
 
 
 SUCCESSOR = web.AppKey("radio.receiver.successor", Successor)
@@ -312,13 +326,19 @@ def build_receiver(*, origin: str, port: int, data: Path, clock=time.time, ffmpe
                     # An unknown listener-supplied channel cannot revoke others.
                     if ch is None and 400 <= res.status < 500:
                         fallback.withdraw(seq)
+                        station_package = None
+                        if successor:
+                            successor.confirm(None)
                     return None
                 state = await res.json()
+                selected = state["selected_channel"]
                 fallback.observe_station(state, seq, requested_at=requested_at, received_at=clock())
                 if ch is None:
                     offered = offered_page(res.headers)
                     station_package = offered_package(res.headers)
-                return state["selected_channel"]
+                    if successor and successor.confirm(station_package):
+                        asyncio.get_running_loop().call_soon(_stop)
+                return selected
 
         try:
             first = await station()
@@ -336,9 +356,9 @@ def build_receiver(*, origin: str, port: int, data: Path, clock=time.time, ffmpe
         finally:
             app[SCHEDULE_CHECKED].set()
 
-    async def hand_over():
-        if successor and station_package and await successor.takes_over(station_package):
-            asyncio.get_running_loop().call_soon(_stop)
+    async def check_receiver():
+        if successor and station_package:
+            await successor.prepare(station_package)
 
     async def run(update):
         while True:
@@ -360,7 +380,7 @@ def build_receiver(*, origin: str, port: int, data: Path, clock=time.time, ffmpe
             # Serving the producer and noticing a signoff must not wait for
             # a full FFmpeg pass through the station's master recordings.
             # Neither may they wait for another receiver to load.
-            jobs = [asyncio.create_task(run(update)) for update in (refresh, load_library, hand_over)]
+            jobs = [asyncio.create_task(run(update)) for update in (refresh, load_library, check_receiver)]
             try:
                 yield
             finally:

@@ -422,6 +422,10 @@ class HandOverTests(StationCase):
         self.assertEqual(offered_package(published), "a" * 64)
         self.assertIsNone(offered_package({PACKAGE_HEADER: "../" + "a" * 61}))
 
+    def command(self, script: Path) -> list[str]:
+        return [sys.executable, "-B", str(script), "--origin", "https://radio.example", "--public-port", "1",
+                "--listen-port", "2", "--data-dir", str(self.home), "--serve-site"]
+
     async def test_only_a_receiver_that_differs_and_loads_takes_over(self):
         self.package("a")
         self.package("b", public_receiver="\nraise SystemExit(3)\n")
@@ -430,8 +434,7 @@ class HandOverTests(StationCase):
 
         def command(script: Path) -> list[str]:
             asked.append(script.parent.name[0])
-            return [sys.executable, "-B", str(script), "--origin", "https://radio.example", "--public-port", "1",
-                    "--listen-port", "2", "--data-dir", str(self.home), "--serve-site"]
+            return self.command(script)
 
         code = package_code(RADIO, ["public_receiver", "web", "store"])
         for name, takes, tried, warns in (
@@ -444,21 +447,59 @@ class HandOverTests(StationCase):
                 asked.clear()
                 successor = Successor(self.packages, code, command)
                 with patch("public_receiver.LOG.warning") as warning:
-                    self.assertEqual(await successor.takes_over(name * 64), takes)
-                    # Its answer is final, so every later poll costs nothing.
-                    self.assertFalse(await successor.takes_over(name * 64))
+                    await successor.prepare(name * 64)
+                    self.assertIsNone(successor.script, "a check alone cannot stop the receiver")
+                    self.assertEqual(successor.confirm(name * 64), takes)
+                    await successor.prepare(name * 64)
+                    self.assertFalse(successor.confirm(name * 64))
                 self.assertEqual(asked, tried)
                 self.assertEqual(warning.call_count, int(warns))
                 expected = self.packages / (name * 64) / "public_receiver.py" if takes else None
                 self.assertEqual(successor.script, expected)
 
+    async def test_rollback_during_check_discards_the_result_and_allows_a_republish(self):
+        original = self.package("a")
+        offered = self.package("b", web="\n# candidate\n")
+        code = package_code(RADIO, ["public_receiver", "web", "store"])
+        launched = []
+        launch = asyncio.create_subprocess_exec
+
+        async def rollback_during_first_check(*args, **kwargs):
+            child = await launch(*args, **kwargs)
+            if not launched:
+                self.assertFalse(successor.confirm(original.name))
+            launched.append(child)
+            return child
+
+        successor = Successor(self.packages, code, self.command)
+        with patch("public_receiver.asyncio.create_subprocess_exec", new=rollback_during_first_check):
+            await successor.prepare(offered.name)
+            self.assertIsNone(successor.script)
+            self.assertFalse(successor.confirm(offered.name), "a new publish must check again")
+            await successor.prepare(offered.name)
+            self.assertIsNone(successor.script)
+            self.assertTrue(successor.confirm(offered.name))
+        self.assertEqual([child.returncode for child in launched], [0, 0])
+        self.assertEqual(successor.script, offered / "public_receiver.py")
+
+    async def test_station_withdrawal_after_check_keeps_the_current_receiver(self):
+        offered = self.package("c", web="\n# candidate\n")
+        code = package_code(RADIO, ["public_receiver", "web", "store"])
+        successor = Successor(self.packages, code, self.command)
+        await successor.prepare(offered.name)
+        self.assertFalse(successor.confirm(None))
+        self.assertFalse(successor.confirm(offered.name))
+        self.assertIsNone(successor.script)
+
     async def test_a_running_receiver_becomes_the_published_one_and_refuses_nobody(self):
+        startup = self.packages.parent / ".radio.receiver"
+        startup.symlink_to(self.package("a"), target_is_directory=True)
         newer = self.package("c", web="\n# a newer line\n")
         with patch.object(web_module, "package_headers", return_value=package_headers(newer)):
             await self.publish(newer)
         port = unused_port()
         receiver = await asyncio.create_subprocess_exec(
-            sys.executable, "-B", str(RADIO / "public_receiver.py"), "--origin", "https://radio.example",
+            sys.executable, "-B", str(startup / "public_receiver.py"), "--origin", "https://radio.example",
             "--public-port", str(self.station.port), "--listen-port", str(port), "--data-dir", str(self.home),
             "--serve-site", "--packages", str(self.packages),
             stdout=asyncio.subprocess.DEVNULL,

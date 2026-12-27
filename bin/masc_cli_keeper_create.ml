@@ -124,7 +124,8 @@ let network_mode_behaviour = function
   | Keeper_types_profile_sandbox.Network_none ->
     "the guest has no network. A web search, a git push, or any HTTP call \
      inside it fails."
-  | Keeper_types_profile_sandbox.Network_inherit -> "the guest uses the host network."
+  | Keeper_types_profile_sandbox.Network_inherit ->
+    "the guest uses the network supplied by its host. Firecracker needs a dedicated TAP and guest address."
   | Keeper_types_profile_sandbox.Network_policy ->
     "the guest reaches only the destinations its egress_allow list names, \
      through a proxy this server owns; a sandbox profile whose boundary the \

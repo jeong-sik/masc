@@ -64,10 +64,9 @@ let query request =
     then Ok () else Error "unknown Play observation scope" in
   let* presence = match client with
     | None -> Ok None
-    | Some play_client ->
-      let scope : Play_room_presence.scope = { play_client; machine } in
-      Play_room_presence.presence_action Play_room.Join scope
-      |> Result.map (fun _ -> Some scope)
+    | Some client ->
+      Play_room.client_id client
+      |> Result.map (fun play_client -> Some { Play_room_presence.play_client; machine })
       |> Result.map_error Play_room.error_message in
   Ok (machine, presence)
 

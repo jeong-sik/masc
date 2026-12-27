@@ -27,7 +27,7 @@ let with_events fn =
     (fun () -> fn heard)
 
 let scope ?(client = "tab1") ?(machine = Masc.Machine_lane.Dos) () =
-  { Events.play_client = client; machine }
+  { Events.play_client = ok (Room.client_id client); machine }
 
 let connect base_path ?(agent_name = "player") ?(role = Masc_domain.Player) ?(sse_client_id = 1) room_scope =
   match Events.connect ~base_path ~agent_name ~role ~narrowing:Auth.Unnarrowed ~scope:room_scope ~sse_client_id with
@@ -172,7 +172,7 @@ let expect_no_scope target =
 let expect_scope target client machine =
   match Events.room_scope_of_request_target target with
   | Ok (Some room_scope) ->
-    check string "Play client" client room_scope.play_client;
+    check string "Play client" client (room_scope.play_client :> string);
     check string "Play machine" machine (Masc.Machine_lane.to_wire room_scope.machine)
   | Ok None | Error _ -> failf "missing Play scope in %s" target
 

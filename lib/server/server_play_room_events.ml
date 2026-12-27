@@ -1,5 +1,5 @@
 type room_scope = Play_room_presence.scope = {
-  play_client : string;
+  play_client : Play_room.client_id;
   machine : Machine_lane.t;
 }
 
@@ -25,9 +25,8 @@ let room_scope_of_request_target target =
      | Error _ as error -> error
      | Ok None -> Error "play_machine must be msx or dos"
      | Ok (Some machine) ->
-       let scope = { play_client; machine } in
-       (match Play_room_presence.presence_action Play_room.Join scope with
-        | Ok _ -> Ok (Some scope)
+       (match Play_room.client_id play_client with
+        | Ok play_client -> Ok (Some { play_client; machine })
         | Error error -> Error (Play_room.error_message error)))
   | [], _ | _, [] -> Error "play_client_id and play_machine must be provided together"
   | _, _ -> Error "play_client_id and play_machine must each appear exactly once"

@@ -9,6 +9,12 @@ type message = {
 type member = { name : string; speaker : speaker; machine : Machine_lane.t; seen_at : float }
 type snapshot = { messages : message list; members : member list; has_more : bool }
 type error = Invalid_request of string | Conflict of string | Unavailable of string
+type client_id = private string
+(** The name a viewer gives itself, 1..128 ASCII letters, digits, dots,
+    underscores or hyphens. *)
+
+val client_id : string -> (client_id, error) result
+
 type operation = Join | Read of int option | Say of { message_id : string; text : string } | Leave
 type action
 val operation : action -> operation
@@ -28,8 +34,12 @@ val parse_action : Yojson.Safe.t -> (action, error) result
     [read] accepts a positive [before] message id for older history.
     Only join renews presence. Read and say do not upsert membership. *)
 type presence_operation = Join | Leave
-val presence : action -> (presence_operation * string) option
+val presence : action -> (presence_operation * client_id) option
 (** The presence operation and its client identity, or [None] for Read/Say. *)
+
+val presence_action : presence_operation -> client_id -> Machine_lane.t -> action
+(** The join or leave action of a viewer at a machine. *)
+
 val perform : base_path:string -> who:string -> speaker:speaker -> now:float ->
   action -> (snapshot, error) result
 (** Identity comes from the authenticated request/tool principal, never the body.

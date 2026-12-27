@@ -200,7 +200,7 @@ let test_keeper_dispatch () = workspace (fun base ->
 
 let test_tool_presence_respects_observer_lease () = workspace (fun base ->
   let room_scope : Server_play_room_events.room_scope =
-    { play_client = "tab1"; machine = Masc.Machine_lane.Dos } in
+    { play_client = ok (Room.client_id "tab1"); machine = Masc.Machine_lane.Dos } in
   (match Server_play_room_events.connect ~base_path:base ~agent_name:"real-keeper"
     ~role:Masc_domain.Worker ~narrowing:Auth.Unnarrowed ~scope:room_scope ~sse_client_id:70 with
    | Ok Server_play_room_events.Connected -> ()

@@ -1,5 +1,5 @@
 type room_scope = {
-  play_client : string;
+  play_client : Play_room.client_id;
   machine : Machine_lane.t;
 }
 

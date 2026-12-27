@@ -1,7 +1,7 @@
 open Result.Syntax
 
 type scope = {
-  play_client : string;
+  play_client : Play_room.client_id;
   machine : Machine_lane.t;
 }
 
@@ -12,7 +12,7 @@ type lease = {
   machine : Machine_lane.t;
 }
 
-let leases : (string * string * string, lease) Hashtbl.t = Hashtbl.create 31
+let leases : (string * string * Play_room.client_id, lease) Hashtbl.t = Hashtbl.create 31
 let lease_mutex = Eio.Mutex.create ()
 let permission = ref Masc_domain.has_permission
 let perform_action_with = ref Play_room.perform_with_change
@@ -40,14 +40,6 @@ let speaker_of_role = function
   | Masc_domain.Worker | Masc_domain.Admin -> Play_room.Keeper
   | Masc_domain.Player -> Play_room.Participant
 
-let presence_action operation (scope : scope) =
-  let action = match operation with Play_room.Join -> "join" | Play_room.Leave -> "leave" in
-  Play_room.parse_action (`Assoc [
-    "action", `String action;
-    "client_id", `String scope.play_client;
-    "machine", `String (Machine_lane.to_wire scope.machine);
-  ])
-
 let with_lease_lock fn = Eio.Mutex.use_rw ~protect:true lease_mutex fn
 
 let announce_change = function
@@ -69,9 +61,9 @@ let finish result =
     announce_change change;
     snapshot) result
 
-let connect ~base_path ~agent_name ~role ~narrowing ~scope ~sse_client_id =
+let connect ~base_path ~agent_name ~role ~narrowing ~(scope : scope) ~sse_client_id =
   let* () = permitted ~role ~narrowing in
-  let* action = presence_action Play_room.Join scope in
+  let action = Play_room.presence_action Play_room.Join scope.play_client scope.machine in
   let speaker = speaker_of_role role in
   let key = key ~base_path ~agent_name ~play_client:scope.play_client in
   with_lease_lock (fun () ->
@@ -94,12 +86,9 @@ let renew ~base_path ~agent_name ~role ~narrowing ~scope ~sse_client_id =
   with_lease_lock (fun () ->
     match Hashtbl.find_opt leases key with
     | Some current when current.sse_client_id = sse_client_id ->
-      (match presence_action Play_room.Join { scope with machine = current.machine } with
-       | Error _ as error -> error
-       | Ok action ->
-         (match perform_action ~base_path ~agent_name ~speaker action with
-          | Error _ as error -> error
-          | Ok (_, change) -> Ok change))
+      Play_room.presence_action Play_room.Join scope.play_client current.machine
+      |> perform_action ~base_path ~agent_name ~speaker
+      |> Result.map snd
     | Some _ | None -> Ok None)
   |> Result.map (fun change ->
     announce_change change;
@@ -114,12 +103,9 @@ let disconnect ~base_path ~agent_name ~role ~narrowing ~scope ~sse_client_id =
       match Hashtbl.find_opt leases key with
       | Some current when current.sse_client_id = sse_client_id ->
         Hashtbl.remove leases key;
-        (match presence_action Play_room.Leave { scope with machine = current.machine } with
-         | Error _ as error -> error
-         | Ok action ->
-           (match perform_action ~base_path ~agent_name ~speaker action with
-            | Error _ as error -> error
-            | Ok (_, change) -> Ok change))
+        Play_room.presence_action Play_room.Leave scope.play_client current.machine
+        |> perform_action ~base_path ~agent_name ~speaker
+        |> Result.map snd
       | Some _ | None -> Ok None)
     |> Result.map (fun change ->
       announce_change change;

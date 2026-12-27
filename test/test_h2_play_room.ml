@@ -93,7 +93,9 @@ let test_room_routes () = with_gateway (fun ~base_path ~token client ->
   let message = List.hd snapshot.messages in
   check string "authenticated actor owns message" "guest" message.who;
   check string "body preserved" "hello from H2" message.text;
-  let scope = { Server_play_room_events.play_client = "tab-a"; machine = Masc.Machine_lane.Dos } in
+  let play_client = match Masc.Play_room.client_id "tab-a" with
+    | Ok client -> client | Error error -> fail (Masc.Play_room.error_message error) in
+  let scope = { Server_play_room_events.play_client; machine = Masc.Machine_lane.Dos } in
   (match Server_play_room_events.connect ~base_path ~agent_name:"guest" ~role:Masc_domain.Player
     ~narrowing:Auth.Unnarrowed ~scope ~sse_client_id:91 with
    | Ok _ -> ()

@@ -12,8 +12,9 @@ type change = {
   membership_changed : bool;
 }
 type error = Invalid_request of string | Conflict of string | Unavailable of string
+type client_id = string
 type operation = Join | Read of int option | Say of { message_id : string; text : string } | Leave
-type action = { client_id : string; machine : Machine_lane.t; operation : operation }
+type action = { client_id : client_id; machine : Machine_lane.t; operation : operation }
 let operation action = action.operation
 let history_page_size = 100
 let presence_seconds = 60.
@@ -31,6 +32,7 @@ let identifier field value =
      || not (String.for_all (function 'a'..'z' | 'A'..'Z' | '0'..'9' | '-' | '_' | '.' -> true | _ -> false) value)
   then Error (Invalid_request (field ^ " must be 1..128 ASCII letters, digits, dots, underscores or hyphens"))
   else Ok value
+let client_id value = identifier "client_id" value
 
 (* Unicode White_Space property. [String.trim] removes only ASCII spaces, so
    a no-break or ideographic space alone would otherwise count as text. *)
@@ -60,8 +62,8 @@ let parse_action = function
       Json_decode_fields.object_members ~context:"room request"
         ~required:("action" :: "client_id" :: "machine" :: required) ?optional fields
       |> Result.map_error (fun detail -> Invalid_request detail) in
-    let* client_id = get "client_id" in
-    let* client_id = identifier "client_id" client_id in
+    let* sent = get "client_id" in
+    let* client_id = client_id sent in
     let* machine = get "machine" in
     let* machine = machine_of_string machine in
     let* operation = match name with
@@ -91,6 +93,10 @@ let presence action = match action.operation with
   | Join -> Some (Join, action.client_id)
   | Leave -> Some (Leave, action.client_id)
   | Read _ | Say _ -> None
+
+let presence_action presence client_id machine =
+  let operation : operation = match presence with Join -> Join | Leave -> Leave in
+  { client_id; machine; operation }
 
 module Sql = Sqlite_statement.Make (struct
     type t = error

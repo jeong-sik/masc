@@ -139,7 +139,8 @@ def browser_addon_programs(build):
 
 
 def binaries(build):
-    for exe in ("main_eio.exe", "masc_tui.exe", "masc_exec_ssh_bootstrap.exe", "masc_addon_worker.exe"):
+    for exe in ("main_eio.exe", "masc_tui.exe", "masc_exec_ssh_bootstrap.exe", "masc_addon_worker.exe",
+                "masc_radio_decide.exe", "masc_radio_recording.exe"):
         executable(build / exe, exe)
     browser_addon_programs(build)
 
@@ -283,7 +284,8 @@ class LocalBuildInstall(unittest.TestCase):
             self.assertEqual(record.read_text().splitlines(), [
                 "build", "--root", str(checkout), "./bin/main_eio.exe", "./bin/masc_tui.exe",
                 "./bin/deployment_preflight_helper.exe", "./bin/masc_exec_ssh_bootstrap.exe",
-                "./bin/masc_addon_worker.exe"])
+                "./bin/masc_addon_worker.exe", "./bin/masc_radio_decide.exe",
+                "./bin/masc_radio_recording.exe"])
 
     # A machine whose package runs as a host process uses its worker from the
     # build of the server that reads its screens.
@@ -1171,6 +1173,8 @@ class LocalBuildInstall(unittest.TestCase):
                                          "./bin/deployment_preflight_helper.exe",
                                          "./bin/masc_exec_ssh_bootstrap.exe",
                                          "./bin/masc_addon_worker.exe",
+                                         "./bin/masc_radio_decide.exe",
+                                         "./bin/masc_radio_recording.exe",
                                          *[f"./bin/{program}.exe" for program in BROWSER_ADDON_PROGRAMS]])
 
     def test_dune_local_shares_the_host_even_with_an_install_lock(self):

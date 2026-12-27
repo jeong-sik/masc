@@ -2303,6 +2303,28 @@ if the recording would be cut short by the scheduled handover. The station
 checks for enough time again when the song is about to start, including when
 a previous song or a delayed clock tick has used up the remaining time.
 
+A station installed under the name `radio` follows MASC.
+`scripts/install-local-build.sh` builds the two programs below, and after it
+installed MASC it runs:
+
+```bash
+python3 scripts/install-radio.py upgrade --base-path /path/to/masc-workspace \
+  --decide _build/default/bin/masc_radio_decide.exe \
+  --recording _build/default/bin/masc_radio_recording.exe
+```
+
+The upgrade publishes the checkout's radio with the options of the installed
+one. Its webhooks and the patch stay as they are. It leaves the station alone
+and says why when the checkout is not merged into `origin/main`, when the
+installed radio has a commit that the checkout lacks, when an option would
+change, when a webhook would be gone, or when the station runs as a separate
+service. The MASC install then prints a
+warning and goes on. A running MASC starts the published station at once, which
+pauses the programme for about half a minute, so install between presenter turns.
+An upgrade removes no older package. The next publish by hand does.
+Everything below is for a first installation, for changed options and for a
+station with another name.
+
 Use `scripts/install-radio.py` for all Lane deployments. Publish from the local
 `main` branch at the current remote `origin/main` commit. The installer checks
 the shipped files, the manifest template, the shared protocol and its own

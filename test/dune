@@ -4732,6 +4732,24 @@
  (name runtest)
  (deps (alias runtest-test_install_local_build_pele)))
 
+; A local install hands an installed radio station to scripts/install-radio.py
+; upgrade. The suite stands a fake in for it and borrows the fixtures of
+; test_install_local_build.py and test_install_local_build_pele.py.
+(rule
+ (alias runtest-test_install_local_build_radio)
+ (deps
+  test_install_local_build_radio.py
+  test_install_local_build_pele.py
+  test_install_local_build.py
+  ../scripts/install-local-build.sh
+  ../scripts/lib/install-dashboard-beside-binary.sh)
+ (action
+  (run python3 %{dep:test_install_local_build_radio.py})))
+
+(alias
+ (name runtest)
+ (deps (alias runtest-test_install_local_build_radio)))
+
 ; A local install refreshes the Music companion its prefix already holds
 ; (#57537). The suite borrows the build fixtures of
 ; test_install_local_build.py.

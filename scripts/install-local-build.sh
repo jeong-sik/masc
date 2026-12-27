@@ -82,6 +82,13 @@
 # masc just installed does it here. A Skill edited since its installation is
 # kept, and a failure is a warning, not a failed install.
 #
+# A radio station that scripts/install-radio.py published into the workspace
+# goes with masc as well, with the options, webhooks and cables it has. A
+# station that cannot follow, for one because the checkout is not merged, stays
+# as it is with a warning. Stations with another name are not looked for. A
+# running server starts the new station at once, which pauses its programme for
+# about half a minute, so install between presenter turns.
+#
 # Usage: scripts/install-local-build.sh [--prefix DIR]
 #                                       [--from REF]
 #                                       [--skip-build] [--build-dir DIR] [--base-path DIR]
@@ -233,12 +240,15 @@ if [ "$machine_workers" = false ] && [ "$print_build_targets" = false ] && [ "$b
   done
 fi
 
-# CI artifacts use the same target list as a default local install with no
-# machine worker in the prefix. Keep this
-# read-only query before the transaction lock and every workspace operation.
+# CI artifacts carry the programs installed in the prefix. The radio
+# publisher takes its own programs directly from a local source build.
+# Keep this read-only query before the lock and every workspace operation.
 build_targets=(./bin/main_eio.exe ./bin/masc_tui.exe
   ./bin/deployment_preflight_helper.exe ./bin/masc_exec_ssh_bootstrap.exe
   ./bin/masc_addon_worker.exe)
+if [ "$print_build_targets" = false ]; then
+  build_targets+=(./bin/masc_radio_decide.exe ./bin/masc_radio_recording.exe)
+fi
 if [ "$browser_addon" = true ]; then
   for program in "${browser_addon_programs[@]}"; do
     build_targets+=("./bin/$program.exe")
@@ -1104,6 +1114,15 @@ else
   echo "install-local-build: the carried Add-on packages are not installed: workspace $workspace_root does not exist yet; run ${carried_setup[*]} once it does"
 fi
 step_done "carried Add-on packages"
+
+# A running server starts the published station at once, so the station is
+# replaced now and starts again with the server's own restart.
+if [ -f "$repo/scripts/install-radio.py" ] && [ -f "$workspace_root/.masc/config/lane-addons/radio.toml" ]; then
+  python3 "$repo/scripts/install-radio.py" upgrade --base-path "$workspace_root" \
+    --decide "$build_dir/masc_radio_decide.exe" --recording "$build_dir/masc_radio_recording.exe" ||
+    echo "install-local-build: WARN the radio station of $workspace_root was not replaced by the one of this build; the lines above say why" >&2
+fi
+step_done "radio station"
 echo "install-local-build: finished the steps above in ${SECONDS}s"
 
 if [ "$addon_failed" = true ]; then

@@ -112,6 +112,7 @@ type file =
   | Runs
   | Runs_another of Runtime_config_projection.config_source_revision
   | Would_run of Runtime_config_projection.config_source_revision
+  | No_model_yet
   | Refused of string
 
 type t =

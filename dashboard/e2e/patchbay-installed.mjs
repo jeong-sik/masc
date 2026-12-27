@@ -27,9 +27,418 @@ function verify(id, assertion) {
   receipt.checks.push(id)
 }
 async function capture(name, fullPage = false) {
+  await captureFrom(page, name, fullPage)
+}
+async function captureFrom(view, name, fullPage = false) {
   check = `${name}-screenshot`
-  const bytes = await page.screenshot({ path: `${output}/${name}.png`, fullPage })
+  const bytes = await view.screenshot({ path: `${output}/${name}.png`, fullPage })
   receipt.screenshots[name] = createHash('sha256').update(bytes).digest('hex')
+}
+// Run only on the second phase of each isolated installation. The production
+// client writes through its own controls to the installed loopback server.
+async function readAgain() {
+  const begin = step => {
+    stage = 'knowledge-' + step
+    check = stage
+    writeFileSync(output + '/knowledge-progress.json', JSON.stringify({
+      stage, checks: receipt.checks.filter(x => x.startsWith('knowledge-')),
+      results: receipt.continuedWrites ?? [], counts: requests,
+    }))
+  }
+  const requests = { posts: 0, comments: 0, votes: 0, pages: 0, errors: 0, rateLimited: 0 }
+  page.on('response', res => { if (res.status() === 429) requests.rateLimited++ })
+  page.on('pageerror', () => { requests.errors++ })
+  page.on('request', req => {
+    if (req.method() !== 'POST' || req.url() !== origin + '/graphql') return
+    switch (req.postDataJSON().operationName) {
+      case 'BoardPostComposerCreateMutation': requests.posts++; break
+      case 'BoardCommentWriteMutation': requests.comments++; break
+      case 'BoardVotesCastMutation': requests.votes++; break
+      case 'WikiTabSaveMutation': requests.pages++; break
+    }
+  })
+  const button = (scope, name) => scope.getByRole('button', { name, exact: true })
+  const list = page.getByLabel('게시글 목록', { exact: true })
+  const post = page.getByLabel('게시글 상세', { exact: true })
+  const comments = post.getByLabel('댓글 스레드', { exact: true })
+  const first = '동쪽 창고 점검'
+  const second = '서쪽 창고 점검'
+  const note = '입구부터 진열대를 셌습니다.'
+  const body = title => title + '을 시작합니다.'
+  const open = async title => {
+    await list.getByText(title, { exact: true }).click()
+    await post.getByText(body(title), { exact: true }).waitFor()
+  }
+  const write = async title => {
+    await list.getByRole('button', { name: /새 글/ }).click()
+    await list.getByPlaceholder('제목', { exact: true }).fill(title)
+    await list.getByPlaceholder(/Markdown 본문/).fill(body(title))
+    await button(list, '게시').click()
+    await open(title)
+  }
+  begin('board-first')
+  await page.goto(origin + '/dashboard/#/knowledge/board', { waitUntil: 'domcontentloaded' })
+  await write(first)
+  await post.getByRole('textbox').fill(note)
+  await button(post, '댓글 등록').click()
+  await comments.getByText(note, { exact: true }).waitFor()
+  begin('board-second')
+  await write(second)
+  assert.equal(await post.getByText(note, { exact: true }).count(), 0)
+  begin('board-back')
+  await open(first)
+  await comments.getByText(note, { exact: true }).waitFor()
+  assert.equal(await post.getByRole('button', { name: /^(추천 \d+|비추천)$/ }).count(), 0)
+  await capture('board-return')
+  receipt.checks.push('knowledge-board-comment-returned')
+
+  begin('wiki-open')
+  await page.goto(origin + '/dashboard/#/knowledge/wiki', { waitUntil: 'domcontentloaded' })
+  const index = page.getByLabel('Wiki 인덱스', { exact: true })
+  const detail = page.getByLabel('Wiki 본문', { exact: true })
+  const editor = detail.getByLabel('Markdown 본문 편집기', { exact: true })
+  const east = { slug: 'east-log', title: '동쪽 창고 기록', body: '동쪽 창고에는 진열대가 세 개 있습니다.' }
+  const west = { slug: 'west-log', title: '서쪽 창고 기록', body: '서쪽 창고에는 진열대가 두 개 있습니다.' }
+  const edited = '동쪽 창고의 진열대 세 개를 모두 확인했습니다.'
+  const tab = item => page.getByTestId('doc-tab-' + item.slug)
+  const expectBody = async (item, text) => {
+    await detail.locator('article.kn-md-panel').getByText(text, { exact: true }).waitFor()
+    assert.equal(await tab(item).getAttribute('aria-selected'), 'true')
+  }
+  const summary = detail.getByLabel('페이지 요약', { exact: true })
+  const save = button(detail, '저장')
+  const onField = async (control, name) => {
+    const notice = detail.getByRole('alert').filter({ hasText: name })
+    await notice.waitFor()
+    assert.equal(await control.evaluate(el => el === document.activeElement), true)
+    assert.equal(await control.getAttribute('aria-invalid'), 'true')
+    assert.equal(await control.getAttribute('aria-describedby'), await notice.getAttribute('id'))
+  }
+  const create = async item => {
+    begin('wiki-create-' + item.slug)
+    await index.getByRole('button', { name: /새 페이지/ }).click()
+    await detail.locator('#wiki-slug').fill(item.slug)
+    await detail.locator('#wiki-title').fill(item.title)
+    const before = requests.pages
+    if (item === east) {
+      begin('wiki-missing-summary')
+      await editor.fill(item.body)
+      await save.click()
+      await onField(summary, '요약')
+      assert.equal(await editor.inputValue(), item.body)
+      await capture('wiki-summary')
+      assert.equal(requests.pages, before)
+      receipt.checks.push('knowledge-wiki-missing-summary')
+      await summary.fill('동쪽 창고의 진열대 수를 기록합니다.')
+      begin('wiki-commit-east')
+      await save.click()
+    } else {
+      begin('wiki-missing-body')
+      await summary.fill('서쪽 창고의 진열대 수를 기록합니다.')
+      await page.getByTestId('wiki-editor-mode-preview').click()
+      await editor.waitFor({ state: 'detached' })
+      await page.keyboard.press('Control+s')
+      await onField(editor, '본문')
+      assert.equal(requests.pages, before)
+      receipt.checks.push('knowledge-wiki-missing-body')
+      begin('wiki-commit-west')
+      await editor.fill(item.body)
+      await editor.press('Control+Enter')
+    }
+    await expectBody(item, item.body)
+    assert.equal(requests.pages, before + 1)
+  }
+  await create(east)
+  await create(west)
+  begin('wiki-back')
+  await tab(east).click()
+  await expectBody(east, east.body)
+  receipt.checks.push('knowledge-wiki-previous-page')
+  begin('wiki-restore-draft')
+  await button(detail, '편집').click()
+  await editor.fill(edited)
+  await tab(west).click()
+  await expectBody(west, west.body)
+  await tab(east).click()
+  assert.equal(await editor.inputValue(), edited)
+  await capture('wiki-draft')
+  receipt.checks.push('knowledge-wiki-draft-on-return')
+  begin('wiki-save-again')
+  await save.click()
+  await expectBody(east, edited)
+  begin('wiki-reload')
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  await index.getByText(east.title, { exact: true }).click()
+  await expectBody(east, edited)
+  await capture('wiki-saved')
+  receipt.checks.push('knowledge-wiki-edited-page-after-reload')
+  // Give the writer time to edit again before a real save reaches the server.
+  // Only the request timing changes. All responses come from this installation.
+  const third = { slug: 'north-log', title: '북쪽 창고 기록' }
+  const firstLine = '북쪽 창고의 첫 조사입니다.'
+  const missing = 'f'.repeat(64)
+  const submitted = firstLine + '\n\n![[media:' + missing + '|현장 사진]]'
+  const nextLine = '두 번째 조사에서 진열대를 셌습니다.'
+  const finalLine = '세 번째로 수량을 확인했습니다.'
+  const rival = '다른 탭에서 기록한 수량입니다.'
+  const combined = {
+    title: '북쪽 창고 공동 점검', summary: '두 탭에서 센 수량을 대조했습니다.',
+    tags: ['core', 'review'], body: finalLine + '\n\n두 번째 탭의 기록도 반영했습니다.',
+  }
+  const lastLine = '두 기록을 대조한 다음 한 줄을 더 적었습니다.'
+  const extra = combined.body + '\n\n' + lastLine + '\n'
+  const endpoint = origin + '/graphql'
+  const mutation = req => req.method() === 'POST' && req.url() === endpoint
+    && req.postDataJSON().operationName === 'WikiTabSaveMutation'
+  const writes = []
+  receipt.continuedWrites = writes
+  receipt.heldSelections = []
+  const observeLine = async (panel, step) => {
+    const position = await panel.evaluate(async (pane, at) => {
+      const editor = pane.querySelector('textarea[aria-label="Markdown 본문 편집기"]')
+      if (!(editor instanceof HTMLTextAreaElement)) throw new Error('missing editor')
+      if (at === 'before') {
+        const offset = editor.getBoundingClientRect().top - pane.getBoundingClientRect().top
+        pane.scrollTop += offset - pane.clientHeight / 4
+      }
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+      const area = pane.getBoundingClientRect()
+      const style = getComputedStyle(editor)
+      const lineTop = editor.getBoundingClientRect().top + editor.clientTop + parseFloat(style.paddingTop) - editor.scrollTop
+      const lineEnd = lineTop + parseFloat(style.lineHeight)
+      return {
+        width: innerWidth, height: innerHeight, scroll: pane.scrollTop, extent: pane.scrollHeight,
+        top: area.top, bottom: area.bottom, lineTop, lineEnd,
+        visible: lineTop >= Math.max(0, area.top) && lineEnd <= Math.min(innerHeight, area.bottom),
+      }
+    }, step)
+    receipt.readingPosition[step] = position
+    await capture('wiki-scroll-' + step)
+    check = 'wiki-continued-line-' + step
+    assert.ok(position.scroll > 0 && position.visible)
+  }
+  const send = async (view, action, expected, before, continued, outcome) => {
+    const panel = view.getByLabel('Wiki 본문', { exact: true })
+    const input = panel.getByLabel('Markdown 본문 편집기', { exact: true })
+    assert.equal(await input.inputValue(), before)
+    const count = requests.pages
+    let release
+    const gate = new Promise(resolve => { release = resolve })
+    const hold = async route => {
+      if (!mutation(route.request())) return route.fallback()
+      await gate
+      await route.continue()
+    }
+    if (continued) await view.route(endpoint, hold)
+    const submit = async () => {
+      try {
+        const [req] = await Promise.all([view.waitForRequest(mutation), action.click()])
+        check = 'wiki-write-' + (writes.length + 1) + '-input'
+        const sent = req.postDataJSON().variables.input
+        assert.equal(sent.slug, third.slug)
+        assert.equal(sent.body, before)
+        assert.equal(sent.expectedRevision, expected?.revision ?? null)
+        assert.equal(sent.expectedSha256, expected?.sha256 ?? null)
+        if (expected?.revision === 3 || expected?.revision === 4) {
+          assert.equal(sent.title, combined.title)
+          assert.equal(sent.summary, combined.summary)
+          assert.deepEqual(sent.tags, combined.tags)
+        }
+        if (!expected) assert.equal(sent.source, 'RESEARCH')
+        else assert.equal(Object.hasOwn(sent, 'source'), false)
+        if (!continued) return { sent }
+        await input.fill(continued)
+        const original = await input.elementHandle()
+        await original.evaluate(el => {
+          el.focus()
+          el.setSelectionRange(0, 2, 'backward')
+        })
+        if (!expected) await observeLine(panel, 'before')
+        return { sent, original }
+      } finally {
+        release()
+      }
+    }
+    const [response, { sent, original }] = await Promise.all([
+      view.waitForResponse(res => mutation(res.request())), submit(),
+    ])
+    if (continued) await view.unroute(endpoint, hold)
+    check = 'wiki-write-' + (writes.length + 1) + '-reply'
+    assert.equal(response.status(), 200)
+    const result = (await response.json()).data.saveWikiPage
+    assert.equal(result.__typename, outcome)
+    const version = outcome === 'SaveWikiPageConflict' ? result.currentPage : result
+    assert.equal(version.slug, third.slug)
+    assert.match(version.sha256, /^[a-f0-9]{64}$/)
+    if (outcome === 'SaveWikiPageSuccess') {
+      assert.equal(version.revision, (expected?.revision ?? 0) + 1)
+      assert.equal(result.action, expected ? 'UPDATED' : 'CREATED')
+    }
+    writes.push({ sent: sent.expectedRevision, result: result.__typename, revision: version.revision,
+      continued: Boolean(continued), warningCount: result.warnings?.length ?? 0 })
+    if (continued) {
+      check = 'wiki-write-' + writes.length + '-retained'
+      await panel.locator('.kn-sub-id').filter({ hasText: 'rev ' + version.revision + ' · sha256 ' + version.sha256.slice(0, 12) }).waitFor()
+      await button(panel, '저장').waitFor()
+      assert.equal(await input.inputValue(), continued)
+      const observed = await input.evaluate((el, old) => ({
+        same: el === old, focused: document.activeElement === old, start: el.selectionStart,
+        end: el.selectionEnd, direction: el.selectionDirection,
+      }), original)
+      assert.deepEqual(observed, { same: true, focused: true, start: 0, end: 2, direction: 'backward' })
+      if (!expected) await observeLine(panel, 'after')
+      await view.keyboard.insertText('확인')
+      assert.equal(await input.inputValue(), '확인' + continued.slice(2))
+      await view.keyboard.press('Control+z')
+      assert.equal(await input.inputValue(), continued)
+      receipt.heldSelections.push({ revision: version.revision, ...observed, typed: true, undo: true })
+      await original.dispose()
+      assert.equal(await panel.locator('.kn-conflict-box').count(), 0)
+      const source = panel.locator('#wiki-source')
+      assert.equal(await source.inputValue(), 'research')
+      assert.equal(await source.isDisabled(), true)
+    }
+    assert.equal(requests.pages, count + 1)
+    return version
+  }
+
+  begin('wiki-create-and-continue')
+  await index.getByRole('button', { name: /새 페이지/ }).click()
+  await detail.locator('#wiki-slug').fill(third.slug)
+  await detail.locator('#wiki-title').fill(third.title)
+  await detail.locator('#wiki-source').selectOption('research')
+  await summary.fill('두 탭에서 같은 기록을 확인합니다.')
+  await editor.fill(submitted)
+  const originalSize = page.viewportSize()
+  receipt.readingPosition = {}
+  await page.setViewportSize({ width: 1280, height: 480 })
+  const v1 = await send(page, save, null, submitted, nextLine, 'SaveWikiPageSuccess')
+  await page.setViewportSize(originalSize)
+  assert.equal(v1.missingMediaRefs.length, 1)
+  assert.ok(v1.warnings.length > 0)
+  assert.equal(await tab(third).getAttribute('aria-selected'), 'true')
+  receipt.checks.push('knowledge-wiki-created-and-continued')
+  begin('wiki-warning')
+  const notice = page.locator('.ap-toast--warning').filter({ hasText: third.slug })
+  await notice.waitFor()
+  await notice.hover()
+  assert.equal(await notice.getAttribute('role'), 'status')
+  await capture('wiki-continued')
+  const [other] = await Promise.all([
+    context.waitForEvent('page'), button(notice, '문서 새 탭에서 보기').click(),
+  ])
+  try {
+    other.on('request', req => { if (mutation(req)) requests.pages++ })
+    other.on('response', res => { if (res.status() === 429) requests.rateLimited++ })
+    other.on('pageerror', () => { requests.errors++ })
+    begin('wiki-new-tab-opened')
+    // The pointer was over the action, which pauses the toast above Save.
+    if (await notice.isVisible()) await button(notice, '닫기').click()
+    await notice.waitFor({ state: 'hidden' })
+    await other.waitForURL(origin + '/dashboard/#/knowledge/wiki/' + third.slug)
+    const otherPanel = other.getByLabel('Wiki 본문', { exact: true })
+    const otherEditor = otherPanel.getByLabel('Markdown 본문 편집기', { exact: true })
+    await otherPanel.locator('article.kn-md-panel').filter({ hasText: firstLine }).waitFor()
+    assert.equal(await editor.inputValue(), nextLine)
+    await button(otherPanel, '편집').click()
+    await otherEditor.fill(rival)
+    receipt.checks.push('knowledge-wiki-warning-opened')
+    begin('wiki-second-write')
+    const v2 = await send(page, save, v1, nextLine, finalLine, 'SaveWikiPageSuccess')
+    begin('wiki-third-write')
+    const v3 = await send(page, save, v2, finalLine, null, 'SaveWikiPageSuccess')
+    await expectBody(third, finalLine)
+    receipt.checks.push('knowledge-wiki-next-versions')
+    begin('wiki-stale-tab')
+    const otherSave = button(otherPanel, '저장')
+    const conflict = await send(other, otherSave, v1, rival, null, 'SaveWikiPageConflict')
+    assert.equal(conflict.sha256, v3.sha256)
+    assert.equal(conflict.revision, v3.revision)
+    await otherPanel.locator('.kn-conflict-box').waitFor()
+    assert.equal(await otherEditor.inputValue(), rival)
+    await captureFrom(other, 'wiki-conflict')
+    receipt.checks.push('knowledge-wiki-conflict-retained')
+    begin('wiki-combine')
+    const comparison = otherPanel.locator('.kn-conflict-box')
+    const previousCount = requests.pages
+    await otherPanel.locator('#wiki-title').fill('  ' + combined.title + ' ')
+    await otherPanel.getByLabel('페이지 요약', { exact: true }).fill(' ' + combined.summary + '  ')
+    await otherPanel.getByLabel('태그', { exact: true }).fill(' core, , review ')
+    await otherEditor.fill(combined.body)
+    const shown = comparison.locator('.kn-diff-box')
+    await shown.filter({ hasText: '두 번째 탭의 기록도 반영했습니다.' }).waitFor()
+    assert.ok((await shown.textContent()).includes(finalLine))
+    assert.ok(!(await shown.textContent()).includes(rival))
+    assert.deepEqual(await comparison.locator('ins').allTextContents(),
+      [combined.title, combined.summary, combined.tags.join(', ')])
+    assert.equal(requests.pages, previousCount)
+    await otherPanel.locator('.kn-editor-preview-pane').getByText('두 번째 탭의 기록도 반영했습니다.', { exact: true }).waitFor()
+    await captureFrom(other, 'wiki-combined')
+    begin('wiki-retry-and-continue')
+    const retry = otherPanel.getByRole('button', { name: /내 수정본 저장/ })
+    const v4 = await send(other, retry, conflict, combined.body, extra, 'SaveWikiPageSuccess')
+    receipt.reconciliation = {
+      version: conflict.revision, compared: ['title', 'summary', 'tags', 'body'], requestMatched: true,
+    }
+    await otherPanel.locator('.kn-editor-preview-pane').getByText(lastLine, { exact: true }).waitFor()
+    await captureFrom(other, 'wiki-retry')
+    begin('wiki-fifth-write')
+    const v5 = await send(other, otherSave, v4, extra, null, 'SaveWikiPageSuccess')
+    assert.equal(v5.revision, 5)
+    await otherPanel.locator('article.kn-md-panel').getByText(lastLine, { exact: true }).waitFor()
+    receipt.checks.push('knowledge-wiki-retry-continued')
+  } catch (error) {
+    const at = check
+    await captureFrom(other, 'wiki-other-failure').catch(() => console.error('No other tab'))
+    check = at
+    throw error
+  } finally {
+    await other.close()
+  }
+  begin('wiki-reload-fifth')
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  await index.getByText(combined.title, { exact: true }).click()
+  await expectBody(third, lastLine)
+  for (const line of combined.body.split('\n\n')) await expectBody(third, line)
+  await capture('wiki-final')
+  receipt.checks.push('knowledge-wiki-latest-reloaded')
+  begin('wiki-overlapping-drafts')
+  await button(detail, '편집').click()
+  assert.equal(await editor.inputValue(), extra)
+  assert.equal(await detail.locator('#wiki-title').inputValue(), combined.title)
+  assert.equal(await summary.inputValue(), combined.summary)
+  assert.equal(await detail.getByLabel('태그', { exact: true }).inputValue(), combined.tags.join(', '))
+  const waiting = '원래 탭에서 쓰던 메모입니다.'
+  const newDraft = '새 문서 탭에 적은 별도 메모입니다.'
+  await editor.fill(waiting)
+  await index.getByRole('button', { name: /새 페이지/ }).click()
+  await detail.locator('#wiki-slug').fill(third.slug)
+  await detail.locator('#wiki-title').fill('같은 주소로 쓰던 초안')
+  await summary.fill('주소를 바꾸기 전 초안입니다.')
+  await editor.fill(newDraft)
+  const [reply] = await Promise.all([page.waitForResponse(res => mutation(res.request())), save.click()])
+  assert.equal(reply.status(), 200)
+  const collision = (await reply.json()).data.saveWikiPage
+  assert.equal(collision.__typename, 'SaveWikiPageConflict')
+  assert.equal(collision.currentPage.revision, 5)
+  const originalTab = button(detail, '같은 주소의 초안 열기')
+  await originalTab.waitFor()
+  await capture('wiki-overlap')
+  await originalTab.click()
+  assert.equal(await tab(third).getAttribute('aria-selected'), 'true')
+  assert.equal(await editor.inputValue(), waiting)
+  await capture('wiki-original-draft')
+  await page.getByTestId('doc-tab-__new__').click()
+  assert.equal(await editor.inputValue(), newDraft)
+  await originalTab.waitFor()
+  await capture('wiki-return-draft')
+  receipt.reconciliation = {
+    ...receipt.reconciliation, combinedAfterReload: true, duplicateVersion: collision.currentPage.revision,
+    duplicate: collision.__typename, retained: ['existing', 'new'],
+  }
+  begin('request-counts')
+  assert.deepEqual(requests, { posts: 2, comments: 1, votes: 0, pages: 10, errors: 0, rateLimited: 0 })
+  receipt.knowledge = { ...requests, browser: browser.version() }
 }
 const query = `query A12Readback { patchbay {
   templates { templateId card { order } patch {
@@ -351,10 +760,14 @@ try {
     check = 'write-refusal-readback'
     writeFileSync(`${output}/refusal-readback.json`, JSON.stringify(result, null, 2))
     Object.assign(receipt, { refusals: result.refusedPatches })
+    await readAgain()
   }
   receipt.passed = true
 } catch (error) {
   receipt.failure = { stage, check, kind: 'browser_check_failed' }
+  if (stage.startsWith('knowledge-') && !page.isClosed()) {
+    await capture('knowledge-failure').catch(() => console.error('No screenshot'))
+  }
   // The Python owner redirects this stream into private/, never CI/artifacts.
   console.error(error)
   process.exitCode = 1

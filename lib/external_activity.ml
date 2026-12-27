@@ -94,8 +94,8 @@ let fields = function
 (* No body, URL, headers, user handle, secrets or freeform diagnostic text.
    [receipt_id] is restricted to opaque RBAC-guarded webhook event IDs, and
    [detail] is restricted to closed diagnostic codes. *)
-let table_ddl table_name = Printf.sprintf {|
-  CREATE TABLE IF NOT EXISTS %s (
+let activity_table = {|
+  CREATE TABLE activity (
     id TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(32)))),
     event_key TEXT UNIQUE NOT NULL, scope TEXT NOT NULL, at REAL NOT NULL CHECK(at>0),
     service TEXT NOT NULL, kind TEXT NOT NULL, state TEXT NOT NULL,
@@ -119,14 +119,14 @@ let table_ddl table_name = Printf.sprintf {|
       THEN http IS NOT NULL AND http BETWEEN 400 AND 599
       ELSE http IS NULL END),
     CHECK (CASE WHEN kind='webhook_in'
-      THEN receipt_id IS NULL OR receipt_id LIKE 'webhook:%%'
+      THEN receipt_id IS NULL OR receipt_id LIKE 'webhook:%'
       ELSE receipt_id IS NULL END),
     CHECK (detail IS NULL OR detail IN (
       'signature_invalid','missing_credential','payload_invalid','delivery_conflict',
       'dns_failed','connect_failed','timeout','http_error','authority_changed',
       'transport_unavailable'))
   ) STRICT;
-|} table_name
+|}
 
 type webhook_visibility = All | Problems | Hidden
 
@@ -139,41 +139,30 @@ let visibility_clause prefix = function
 
 let webhook_clause = visibility_clause " AND "
 
-(* This is an additional access path on the same v3 rows. Keep the
-   on-disk format readable by the timeline during a rolling update. *)
 let outcome_key = "(service||':'||kind||':'||state)"
 
 let latest_index =
-  "CREATE INDEX IF NOT EXISTS by_scope_outcome ON activity(scope,"
+  "CREATE INDEX by_scope_outcome ON activity(scope,"
   ^ outcome_key ^ ",at DESC,id DESC);"
 
 (* A direct link seeks into the recorded source, even after many newer
-   events have arrived. The index is additive on the same v3 rows. *)
+   events have arrived. *)
 let source_index =
-  "CREATE INDEX IF NOT EXISTS by_activity_source ON activity(\
+  "CREATE INDEX by_activity_source ON activity(\
    scope,service,installation,label,tenant_id,at DESC,id DESC);"
 
-let history_indexes = latest_index ^ source_index
+let format_version = 3L
 
-let indexes_v3 =
+let schema =
   let index name view =
-    Printf.sprintf "CREATE INDEX IF NOT EXISTS %s ON activity(scope, at DESC, id DESC)%s;\n"
+    Printf.sprintf "CREATE INDEX %s ON activity(scope, at DESC, id DESC)%s;\n"
       name (visibility_clause " WHERE " view) in
-  index "by_scope" All
+  activity_table
+  ^ index "by_scope" All
   ^ index "by_scope_problems" Problems
   ^ index "by_scope_hidden" Hidden
-  ^ history_indexes ^ "PRAGMA user_version=3;"
-
-(* Renaming and dropping [activity] with foreign keys on would rewrite and
-   then cascade a reference table. A v0 file never has one: it is made only
-   by a write after the schema reached v3. *)
-let migrate_v0_to_v3 =
-  "ALTER TABLE activity RENAME TO activity_v0;\n"
-  ^ table_ddl "activity"
-  ^ "INSERT INTO activity(id,event_key,scope,at,service,kind,state,label,installation,http) \
-     SELECT id,event_key,scope,at,service,kind,state,label,installation,http FROM activity_v0;\n\
-     DROP TABLE activity_v0;\n"
-  ^ indexes_v3
+  ^ latest_index ^ source_index
+  ^ Printf.sprintf "PRAGMA user_version=%Ld;" format_version
 
 let storage_failure ~operation ~detail =
   Log.Keeper.warn "external activity %s: %s" operation detail;
@@ -203,33 +192,34 @@ let has_table db count_query =
 let table_exists db =
   has_table db "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='activity'"
 
+type stored = Empty | Current
+
+let stored_format db =
+  let* version = Sql.scalar ~error:storage_failure ~on_cleanup:cleanup db "PRAGMA user_version" in
+  let refuse detail = Error (storage_failure ~operation:"read format" ~detail) in
+  match Sqlite3.Data.to_int64 version with
+  | Some version when Int64.equal version format_version -> Ok Current
+  | Some 0L ->
+      let* exists = table_exists db in
+      if exists then refuse "activity rows without a format version" else Ok Empty
+  | Some version -> refuse (Printf.sprintf "format %Ld, this build reads %Ld" version format_version)
+  | None -> refuse "the format version is not a number"
+
 (* auto_vacuum must be set outside a transaction and before the first table is
    created so SQLite persists INCREMENTAL (2) in the header. *)
 let prepare_auto_vacuum db =
-  let* version = Sql.scalar ~error:storage_failure ~on_cleanup:cleanup db "PRAGMA user_version" in
-  match Sqlite3.Data.to_int64 version with
-  | Some 0L ->
-      let* exists = table_exists db in
-      if exists then Ok ()
-      else exec db ~operation:"set auto_vacuum incremental" "PRAGMA auto_vacuum=INCREMENTAL"
-  | Some _ | None -> Ok ()
+  let* stored = stored_format db in
+  match stored with
+  | Current -> Ok ()
+  | Empty -> exec db ~operation:"set auto_vacuum incremental" "PRAGMA auto_vacuum=INCREMENTAL"
 
 let ensure_schema db =
   let* () = exec db ~operation:"begin schema check" "BEGIN IMMEDIATE" in
   let run () =
-    let* version = Sql.scalar ~error:storage_failure ~on_cleanup:cleanup db "PRAGMA user_version" in
-    match Sqlite3.Data.to_int64 version with
-    | Some 3L -> exec db ~operation:"index receipt views" history_indexes
-    | Some 2L -> exec db ~operation:"index activity views" indexes_v3
-    | Some 1L ->
-        exec db ~operation:"add activity tenant"
-          ("ALTER TABLE activity ADD COLUMN tenant_id TEXT \
-           CHECK (tenant_id IS NULL OR service IN ('slack','discord'));" ^ indexes_v3)
-    | Some 0L ->
-        let* exists = table_exists db in
-        if exists then exec db ~operation:"upgrade activity" migrate_v0_to_v3
-        else exec db ~operation:"initialize" (table_ddl "activity" ^ indexes_v3)
-    | Some _ | None -> Error Unavailable
+    let* stored = stored_format db in
+    match stored with
+    | Current -> Ok ()
+    | Empty -> exec db ~operation:"initialize" schema
   in
   match run () with
   | Ok () -> exec db ~operation:"commit schema check" "COMMIT"
@@ -329,7 +319,7 @@ let source_fits source interaction = match source, interaction with
   | Posted_message _, (Message | Ambient) -> false
 
 (* Whether a received Webhook was offered to Patchbay is a separate fact from
-   its receipt, so the v3 row stays as it is and this names the exceptions. *)
+   its receipt, so the row stays as it is and this names the exceptions. *)
 let is_kept = function
   | Webhook { delivery = Kept; _ } -> true
   | Webhook { delivery = Received | Rejected _ | Acknowledged _ | Not_dispatched | Unknown _; _ }
@@ -705,12 +695,9 @@ let newest a b =
   | 0 -> String.compare b.id a.id
   | order -> order
 
-(* Reads never rewrite the database or guess past tenants from today's bindings. *)
-type schema = V0 | V1 | V2
-
 let unbounded = "", []
 
-let selection ~schema ~view db scopes =
+let selection ~view db scopes =
   match view with
   | Decisions | Latest -> Ok (scopes, ("", []), unbounded)
   | Receipts mode -> Ok (scopes, (webhook_clause mode, []), unbounded)
@@ -724,26 +711,18 @@ let selection ~schema ~view db scopes =
        | Installation -> Error Invalid_cursor
        | Keeper _ -> Ok (Scopes.singleton key owner, (" AND id=?", [text id]), unbounded))
   | Linked (History id) ->
-      let tenant = match schema with V2 -> ",tenant_id" | V1 | V0 -> "" in
-      locate db scopes ~table:(table view) ~columns:(",service,installation,label" ^ tenant)
+      locate db scopes ~table:(table view) ~columns:",service,installation,label,tenant_id"
         ~where:"" ~params:[] id (fun st key owner ->
           let col = Sqlite3.column st in
           let installation = col 3 in
           let scopes = if installation = Sqlite3.Data.NULL then Scopes.singleton key owner else scopes in
-          let test, values = match schema with
-            | V2 -> " AND tenant_id IS ?", [col 5]
-            | V0 | V1 -> "", [] in
           scopes,
-          (" AND service=? AND installation IS ? AND label IS ?" ^ test,
-           [col 2; installation; col 4] @ values),
+          (" AND service=? AND installation IS ? AND label IS ? AND tenant_id IS ?",
+           [col 2; installation; col 4; col 5]),
           (" AND (at,id)<=(?,?)", [col 1; text id]))
 
-let details ~view ~schema db scopes page =
+let details ~view db scopes page =
   let operation = "load visible page" in
-  let extra = match schema with
-    | V0 -> "NULL,NULL,NULL"
-    | V1 -> "receipt_id,detail,NULL"
-    | V2 -> "receipt_id,detail,tenant_id" in
   (* The table is made by the first arrival that was not offered. *)
   let* marked = has_table db
     "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='webhook_kept'" in
@@ -755,8 +734,8 @@ let details ~view ~schema db scopes page =
     | (Receipts _ | Linked _ | Latest), _ :: _ -> has_table db Uploads.count_table in
   let sql, decode = match view with
     | Receipts _ | Linked _ | Latest ->
-      ("SELECT id,scope,at,service,kind,state,label,installation,http,"
-       ^ extra ^ kept ^ Uploads.select_suffix ~present), row_json
+      ("SELECT id,scope,at,service,kind,state,label,installation,http,receipt_id,detail,tenant_id"
+       ^ kept ^ Uploads.select_suffix ~present), row_json
     | Decisions ->
       "SELECT id,scope,at,asked_at,approval_id,tool,outcome FROM tool_decisions WHERE id=?",
       settlement_json in
@@ -776,8 +755,8 @@ let details ~view ~schema db scopes page =
                 else Error (Sql.failure ~error:storage_failure db ~operation rc) in
       read [] page)
 
-let window ~schema ~view db scopes before =
-  let* scopes, (where, params), start = selection ~schema ~view db scopes in
+let window ~view db scopes before =
+  let* scopes, (where, params), start = selection ~view db scopes in
   let* more, cursor_params = match before with
     | None -> Ok start
     | Some id ->
@@ -813,7 +792,7 @@ let window ~schema ~view db scopes before =
     let next = match List.rev page with
       | last :: _ when List.length rows > page_size -> Some last.id
       | [] | _ :: _ -> None in
-    let+ entries = details ~view ~schema db scopes page in
+    let+ entries = details ~view db scopes page in
     response view entries next)
 
 module Outcomes = Map.Make (String)
@@ -821,29 +800,17 @@ module Outcomes = Map.Make (String)
 (* All three fields have closed alphabets without ':'. A single expression
    lets SQLite seek strictly past an outcome. A tuple > (?,?,?) can start
    at the first equal tuple and visit every row of a very busy outcome. *)
-let latest_window ~schema db scopes =
+let latest_window db scopes =
   let operation = "latest external activity" in
-  let* index = Sql.scalar ~error:storage_failure ~on_cleanup:cleanup db
-    "SELECT count(*) FROM sqlite_master WHERE type='index' AND tbl_name='activity' AND name='by_scope_outcome'" in
-  let* indexed = match Sqlite3.Data.to_int64 index with
-    | Some 1L -> Ok true
-    | Some 0L -> Ok false
-    | Some _ | None -> Error Unavailable in
-  (* Older installations have no outcome index until the first write.
-     Stream each allowed scope once then, without sorting or migrating it. *)
-  let query = "SELECT " ^ outcome_key ^ ",at,id FROM activity WHERE scope=?"
-    ^ (if indexed then " AND " ^ outcome_key ^ ">? ORDER BY " ^ outcome_key ^ ",at DESC,id DESC LIMIT 1"
-       else "") in
+  let query = "SELECT " ^ outcome_key ^ ",at,id FROM activity WHERE scope=? AND "
+    ^ outcome_key ^ ">? ORDER BY " ^ outcome_key ^ ",at DESC,id DESC LIMIT 1" in
   statement db ~operation query (fun st ->
     let reset () =
       let rc = Sqlite3.reset st in
       if Sqlite3.Rc.is_success rc then Ok ()
       else Error (Sql.failure ~error:storage_failure db ~operation rc) in
     let rec seek key after found =
-      let cursor = if indexed then [text after] else [] in
-      let* () = bind db st (text key :: cursor) in
-      collect key found
-    and collect key found =
+      let* () = bind db st [text key; text after] in
       match Sql.step st with
       | Failed rc -> Error (Sql.failure ~error:storage_failure db ~operation rc)
       | Done -> let+ () = reset () in found
@@ -854,15 +821,15 @@ let latest_window ~schema db scopes =
             | Some prior when newest prior entry <= 0 -> Some prior
             | Some _ | None -> Some entry in
           let found = Outcomes.update outcome keep found in
-          if not indexed then collect key found
-          else let* () = reset () in seek key outcome found
+          let* () = reset () in
+          seek key outcome found
     in
     let add key _ acc =
       let* found = acc in
       seek key "" found in
     let* found = Scopes.fold add scopes (Ok Outcomes.empty) in
     let rows = Outcomes.bindings found |> List.map snd |> List.sort newest in
-    let+ entries = details ~view:Latest ~schema db scopes rows in
+    let+ entries = details ~view:Latest db scopes rows in
     response Latest entries None)
 
 let read_page ~view ~base_path ~readers ~before =
@@ -878,24 +845,15 @@ let read_page ~view ~base_path ~readers ~before =
     with_store ~base_path ~write:false ~missing:empty (fun db ->
       let* () = exec db ~operation:"begin page" "BEGIN" in
       let read_result =
-        let* version = Sql.scalar ~error:storage_failure ~on_cleanup:cleanup db "PRAGMA user_version" in
-        let load schema = match view with
-          | Latest -> latest_window ~schema db scopes
-          | Decisions | Receipts _ | Linked _ -> window ~view ~schema db scopes before in
-        match view, Sqlite3.Data.to_int64 version with
-        | Decisions, Some (0L | 1L | 2L | 3L) ->
-            let* exists = Sql.scalar ~error:storage_failure ~on_cleanup:cleanup db
+        let* stored = stored_format db in
+        match stored, view with
+        | Empty, _ -> empty
+        | Current, Latest -> latest_window db scopes
+        | Current, (Receipts _ | Linked _) -> window ~view db scopes before
+        | Current, Decisions ->
+            let* exists = has_table db
               "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='tool_decisions'" in
-            (match Sqlite3.Data.to_int64 exists with
-             | Some 0L -> empty
-             | Some 1L -> load V2
-             | Some _ | None -> Error Unavailable)
-        | (Receipts _ | Linked _ | Latest), Some (2L | 3L) -> load V2
-        | (Receipts _ | Linked _ | Latest), Some 1L -> load V1
-        | (Receipts _ | Linked _ | Latest), Some 0L ->
-            let* exists = table_exists db in
-            if not exists then empty else load V0
-        | (Decisions | Receipts _ | Linked _ | Latest), (Some _ | None) -> Error Unavailable
+            if exists then window ~view db scopes before else empty
       in
       let* () = exec db ~operation:"end page" "COMMIT" in
       read_result)

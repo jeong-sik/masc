@@ -236,13 +236,6 @@ let workspace =
     ; no_reference Keeper_efficiency.cache_dirname
     ; no_reference Keeper_volume_repair.store_dirname
     ; no_reference Keeper_ask_store.dirname
-    (* The person-notes store was deleted; a workspace that ran it still has the
-       directory, so the name stays a known writes-no-reference entry. *)
-    ; no_reference "keeper_person_notes"
-    (* Nothing reads or writes the old chat media folder; a workspace that ran
-       it still has the directory of media bytes, so the name stays a known
-       writes-no-reference entry. *)
-    ; no_reference "media"
     ; no_reference Keeper_microvm_shim_readiness.recovery_namespace
     ; no_reference Keeper_paused_work_disposition_receipt.store_dirname
     ; no_reference Keeper_secret_projection.secrets_dirname
@@ -250,9 +243,6 @@ let workspace =
     ; no_reference Keeper_secret_redaction.ssh_dirname
     ; no_reference Candle_ledger.file_name
     ; no_reference Common.current_tasks_dirname
-      (* A workspace can contain an unattributed marker from before actor
-         selections. Its Task ID is not a blob reference. *)
-    ; no_reference "current_task"
     ; no_reference Task.Planning_eio.trash_dirname
       (* Nothing writes this cache any more; a workspace from before still
          holds the file. *)

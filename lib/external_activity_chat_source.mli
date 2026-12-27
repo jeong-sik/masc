@@ -18,9 +18,7 @@ val valid : t -> bool
 
 val ddl : string
 (** Creates the reference table on the first write that carries a source. It
-    sits beside the activity table and never changes an existing row. The
-    table's shape is its own: the activity table's [user_version] stays as it
-    is, so an older binary keeps the store. *)
+    sits beside the activity table and never changes an existing row. *)
 
 val count_table : string
 (** Counts the reference table: 0 before the first sourced write, then 1. *)

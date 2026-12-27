@@ -490,54 +490,24 @@ let explain_plan_details ~masc_root sql =
   then Alcotest.failf "explain %s: %s" sql (Sqlite3.Rc.to_string rc);
   List.rev !details
 
-let test_v0_callers_table_migrates_and_avoids_temp_btree () =
+let test_reads_by_caller_follow_the_caller_index () =
   with_tmp_dir (fun base_path ->
     let masc_root = masc_root base_path in
-    Fs_compat.mkdir_p masc_root;
-    let db_path = Tool_metrics_store.database_path ~masc_root in
-    let seed_db = Sqlite3.db_open db_path in
-    Fun.protect
-      ~finally:(fun () -> ignore (Sqlite3.db_close seed_db : bool))
-      (fun () ->
-        let exec sql =
-          let rc = Sqlite3.exec seed_db sql in
-          Alcotest.(check bool) sql true (Sqlite3.Rc.is_success rc)
+    List.iter
+      (fun (record_id, ts, caller) ->
+        let row : Tool_metrics_store.row =
+          { record_id; ts; tool_name = "t"; disposition = "completed"; duration_ms = 1.0 }
         in
-        exec
-          "CREATE TABLE tool_metric_events (\
-           record_id TEXT PRIMARY KEY NOT NULL, \
-           ts REAL NOT NULL CHECK (ts >= 0), \
-           tool_name TEXT NOT NULL CHECK (tool_name <> ''), \
-           disposition TEXT NOT NULL CHECK (disposition IN ('completed', 'deferred', 'failed')), \
-           duration_ms REAL NOT NULL CHECK (duration_ms >= 0))";
-        exec
-          "CREATE TABLE tool_metric_callers (\
-           record_id TEXT PRIMARY KEY NOT NULL, \
-           caller TEXT NOT NULL) WITHOUT ROWID";
-        exec
-          "CREATE INDEX tool_metric_callers_caller ON tool_metric_callers(caller)";
-        exec "PRAGMA user_version = 0";
-        List.iter
-          (fun (record_id, ts, caller) ->
-            exec
-              (Printf.sprintf
-                 "INSERT INTO tool_metric_events (record_id, ts, tool_name, disposition, duration_ms) \
-                  VALUES ('%s', %.1f, 't', 'completed', 1.0)"
-                 record_id ts);
-            exec
-              (Printf.sprintf
-                 "INSERT INTO tool_metric_callers (record_id, caller) \
-                  VALUES ('%s', '%s')"
-                 record_id caller))
-          [ "b-1", 50.0, "keeper-b"
-          ; "a-1", 20.0, "keeper-a"
-          ; "a-3", 40.0, "keeper-a"
-          ; "a-2", 20.0, "keeper-a"
-          ; "a-0", 10.0, "keeper-a"
-          ; "a-4", 60.0, "keeper-a"
-          ; "b-2", 35.0, "keeper-b"
-          ]);
-    Unix.chmod db_path 0o600;
+        Tool_metrics_store.insert ~masc_root ~caller ~result_bytes:0 ~failure_class:None row
+        |> get_ok "insert a call")
+      [ "b-1", 50.0, "keeper-b"
+      ; "a-1", 20.0, "keeper-a"
+      ; "a-3", 40.0, "keeper-a"
+      ; "a-2", 20.0, "keeper-a"
+      ; "a-0", 10.0, "keeper-a"
+      ; "a-4", 60.0, "keeper-a"
+      ; "b-2", 35.0, "keeper-b"
+      ];
     let rows =
       Tool_metrics_store.read_recent_with_caller
         ~masc_root
@@ -546,32 +516,14 @@ let test_v0_callers_table_migrates_and_avoids_temp_btree () =
         ~until_ts:40.0
         ~n:2
         ()
-      |> get_ok "read recent caller after v0 migration"
+      |> get_ok "read the calls of one caller"
     in
-    Alcotest.(check (list string))
-      "descending (ts, record_id) order within bounds"
-      [ "a-3"; "a-2" ]
-      (List.map (fun ((r : Tool_metrics_store.row), _) -> r.record_id) rows);
-    Alcotest.(check (list (option string)))
-      "caller preserved"
-      [ Some "keeper-a"; Some "keeper-a" ]
-      (List.map snd rows);
-    Alcotest.(check (option string))
-      "schema version bumped to 1"
-      (Some "1")
-      (first_text ~masc_root "PRAGMA user_version");
-    Alcotest.(check (option string))
-      "legacy caller index dropped"
-      None
-      (first_text
-         ~masc_root
-         "SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'tool_metric_callers_caller'");
-    Alcotest.(check (option string))
-      "covering caller-ts index present"
-      (Some "tool_metric_callers_caller_ts")
-      (first_text
-         ~masc_root
-         "SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'tool_metric_callers_caller_ts'");
+    Alcotest.(check (list (pair string (option string))))
+      "one caller's calls, newest first, within bounds"
+      [ "a-3", Some "keeper-a"; "a-2", Some "keeper-a" ]
+      (List.map
+         (fun ((r : Tool_metrics_store.row), caller) -> r.record_id, caller)
+         rows);
     List.iter
       (fun (label, where_extra) ->
         let sql =
@@ -783,8 +735,8 @@ let () =
           ; eio_test "an orphan annotation cannot be attributed to a new call"
               test_incomplete_records_are_not_adopted
           ; eio_test
-              "v0 callers table migrates and avoids TEMP B-TREE"
-              test_v0_callers_table_migrates_and_avoids_temp_btree
+              "reads by caller follow the caller index"
+              test_reads_by_caller_follow_the_caller_index
           ; eio_test
               "database uses mode 0600, incremental auto_vacuum, and 24h maintenance"
               test_private_mode_auto_vacuum_and_periodic_maintenance

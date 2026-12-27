@@ -1035,8 +1035,6 @@ let test_sweep_stale_current_tasks_fail_closed_and_terminal_cleanup () =
   let tasks_dir = Filename.concat masc_root Workspace_utils_paths_backend.tasks_dirname in
   Fs_compat.mkdir_p ct_dir;
   Fs_compat.mkdir_p tasks_dir;
-  let legacy_root = Filename.concat masc_root "current_task" in
-  Fs_compat.save_file legacy_root "task-legacy\n";
   let ptr hex = Filename.concat ct_dir (String.make 64 hex) in
   let p_todo = ptr '1' in
   let p_claimed = ptr '2' in
@@ -1060,20 +1058,17 @@ let test_sweep_stale_current_tasks_fail_closed_and_terminal_cleanup () =
   Fs_compat.save_file p_blank "   \n";
   Fs_compat.save_file p_non_hex "task-done\n";
   Unix.symlink outside_target p_symlink;
-  (* Missing primary backlog fails closed while still removing retired legacy root file. *)
+  (* Missing primary backlog fails closed. *)
   let missing_report = SM.sweep_stale_current_tasks ~base_path in
-  Alcotest.(check bool) "legacy root file removed" true missing_report.removed_legacy_root;
   Alcotest.(check bool) "missing backlog skips pointer sweep" true
     missing_report.skipped_backlog_unavailable;
   Alcotest.(check int) "no pointer removed when backlog missing" 0
     missing_report.removed_stale_pointers;
   Alcotest.(check int) "no failures on missing backlog" 0 missing_report.failed;
-  Alcotest.(check bool) "legacy root gone" false (Sys.file_exists legacy_root);
   Alcotest.(check bool) "done pointer preserved when backlog missing" true (Sys.file_exists p_done);
   (* Corrupt primary backlog fails closed. *)
   Fs_compat.save_file (Filename.concat tasks_dir "backlog.json") "{invalid";
   let corrupt_report = SM.sweep_stale_current_tasks ~base_path in
-  Alcotest.(check bool) "legacy root already absent" false corrupt_report.removed_legacy_root;
   Alcotest.(check bool) "corrupt backlog skips pointer sweep" true
     corrupt_report.skipped_backlog_unavailable;
   Alcotest.(check int) "no pointer removed when backlog corrupt" 0
@@ -1772,9 +1767,7 @@ let test_startup_sweep_orphan_hygiene_runs_in_systhread_without_eio_effects () =
        Fs_compat.mkdir_p traces_dir;
        let dead_trace_lock = Filename.concat traces_dir "dead-session.checkpoint.lock" in
        Fs_compat.save_file dead_trace_lock "";
-       (* 2b. Stale current-task legacy root and pointer *)
-       let legacy_current_task = Filename.concat masc_root "current_task" in
-       Fs_compat.save_file legacy_current_task "task-old\n";
+       (* 2b. Stale current-task pointer *)
        let ct_dir = Filename.concat masc_root Common.current_tasks_dirname in
        Fs_compat.mkdir_p ct_dir;
        let active_ptr = Filename.concat ct_dir (String.make 64 '1') in
@@ -1889,7 +1882,6 @@ let test_startup_sweep_orphan_hygiene_runs_in_systhread_without_eio_effects () =
        Alcotest.(check bool) "phase 2: dead .prepare.lock removed" false (Sys.file_exists dead_agy_lock);
        Alcotest.(check bool) "phase 2: live .prepare.lock kept" true (Sys.file_exists live_agy_lock);
        Alcotest.(check bool) "phase 2: dead .checkpoint.lock removed" false (Sys.file_exists dead_trace_lock);
-       Alcotest.(check bool) "phase 2b: legacy current_task removed" false (Sys.file_exists legacy_current_task);
        Alcotest.(check bool) "phase 2b: active current_tasks pointer kept" true (Sys.file_exists active_ptr);
        Alcotest.(check bool) "phase 2b: stale current_tasks pointer removed" false (Sys.file_exists stale_ptr);
        Alcotest.(check bool) "phase 3: aged terminal shutdown op removed" false (Sys.file_exists settled_path);
@@ -1924,8 +1916,6 @@ let test_orphan_hygiene_phases_run_in_raw_os_systhread_outside_eio () =
   Fs_compat.mkdir_p traces_dir;
   let dead_trace_lock = Filename.concat traces_dir "raw-dead.checkpoint.lock" in
   Fs_compat.save_file dead_trace_lock "";
-  let legacy_current_task = Filename.concat masc_root "current_task" in
-  Fs_compat.save_file legacy_current_task "task-old\n";
   let ct_dir = Filename.concat masc_root Common.current_tasks_dirname in
   Fs_compat.mkdir_p ct_dir;
   let stale_ptr = Filename.concat ct_dir (String.make 64 '3') in
@@ -2022,10 +2012,8 @@ let test_orphan_hygiene_phases_run_in_raw_os_systhread_outside_eio () =
     Alcotest.(check int) "0 atomic failures" 0 (List.length atomic.failures);
     Alcotest.(check int) "2 stale locks removed (.prepare.lock + .checkpoint.lock)" 2 locks.removed;
     Alcotest.(check int) "0 lock failures" 0 locks.failed;
-    Alcotest.(check bool) "legacy current_task removed" true current_tasks.removed_legacy_root;
     Alcotest.(check int) "1 stale current_tasks pointer removed" 1 current_tasks.removed_stale_pointers;
     Alcotest.(check int) "0 current_tasks failures" 0 current_tasks.failed;
-    Alcotest.(check bool) "legacy current_task gone" false (Sys.file_exists legacy_current_task);
     Alcotest.(check bool) "stale current_tasks pointer gone" false (Sys.file_exists stale_ptr);
     (match shutdown_res with
      | Error err -> Alcotest.fail (Masc.Keeper_shutdown_store.error_to_string err)

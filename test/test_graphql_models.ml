@@ -690,7 +690,8 @@ judge = "asked"
     not_asked
 ;;
 
-(* A panel whose one seat names an order, and whose last judge names none. *)
+(* A panel whose one seat names an order, and whose last judge names none. No
+   cable leads to the other seat. *)
 let deliberating =
   {|[patch]
 name = "Council"
@@ -708,6 +709,14 @@ kind = "fusion_panel"
 preset = "council"
 seat = "review"
 order = "backup"
+instructions = "Find faults."
+
+[[utilities]]
+id = "left-out"
+kind = "fusion_panel"
+preset = "council"
+seat = "other"
+order = "gone"
 instructions = "Find faults."
 
 [[utilities]]

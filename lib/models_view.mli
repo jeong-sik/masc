@@ -92,9 +92,9 @@ type job =
   ; resumes_at : float option  (** As {!order.resumes_at}. *)
   }
 
-(** A patch that is on and calls the models of orders: it has panel seats, or
-    judges that its cables ask. One that is off or refused calls none and is
-    not told of. *)
+(** A patch that is on and calls the models of orders: its cables lead to panel
+    seats or to judges. One that is off or refused calls none and is not told
+    of. *)
 type patch =
   { patch_id : string
   ; name : string

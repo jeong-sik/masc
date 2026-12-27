@@ -201,7 +201,8 @@ jobs:
           # stack member, and its documentation does not list the fields. The
           # decision script reads number, position, size and base.sha from
           # it; a stack of any other shape is decided as if there were none.
-          # Check the top two layer heads against the same event as the merge.
+          # Verify the top head. Log the direct base, which can already be
+          # stale when GitHub builds the merge after a simultaneous push.
           EVENT_ACTION: ${{ github.event.action }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}

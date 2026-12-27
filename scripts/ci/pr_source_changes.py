@@ -269,8 +269,9 @@ def stack_base(git_dir: str, remote: str, merge: str, top: Top) -> str:
 
     For a native stack on squash-only main, each layer adds a two-parent
     commit (previous result, layer head). The event's stack.base.sha can
-    predate changes already present in that first parent. Reading a moving
-    branch tip instead would include changes after this run was scheduled.
+    predate changes already present in that first parent. A simultaneous
+    push can also leave the event's direct base.sha one revision behind
+    the lower layer in this checkout. Neither SHA identifies the diff.
     """
     if top.base_ref != "main":
         _git(git_dir, "fetch", "-q", "--depth=1", "--filter=blob:none", remote, top.base_sha)
@@ -291,10 +292,6 @@ def stack_base(git_dir: str, remote: str, merge: str, top: Top) -> str:
             break
         if depth == 0 and parents[1] != os.environ["HEAD_SHA"]:
             raise ValueError(f"stack #{top.stack}: top merge does not contain the pull request head")
-        # With one layer left the PR targets main. Its event SHA, like
-        # stack.base.sha, may be older than the checkout's actual parent.
-        if depth == 1 and parents[1] != os.environ["BASE_SHA"]:
-            raise ValueError(f"stack #{top.stack}: lower merge does not contain the pull request base")
     raise ValueError(f"stack #{top.stack}: cannot find squash-only main within {top.size} layer merges")
 
 

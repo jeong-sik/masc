@@ -319,6 +319,20 @@ class PullRequestChecks(unittest.TestCase):
         self.assertEqual(plan["suite_since"], target)
         self.assertEqual(self.paths.read_bytes(), b"docs/guide.md\0schema.graphql\0")
 
+    def test_simultaneous_push_checks_the_lower_revision_in_the_merge(self) -> None:
+        target = self.commit("docs/start.md", "start\n")
+        previous = self.commit("docs/lower.md", "lower\n")
+        lower = self.commit("schema.graphql", "type Query { ping: String }\n")
+        head = self.commit("docs/top.md", "top\n")
+        merge = self.stack_merge(target, lower, head)
+        self.env["BASE_SHA"] = previous
+        self.shallow_fetch(merge)
+        stack = json.dumps({"number": 1, "position": 2, "size": 2, "base": {"sha": target, "ref": "main"}})
+        plan = self.decision(merge, stack)
+        self.assertIs(plan["graphql_schema"], True)
+        self.assertEqual(plan["dashboard_since"], target)
+        self.assertEqual(self.paths.read_bytes(), b"docs/lower.md\0docs/top.md\0schema.graphql\0")
+
     def test_a_parentless_boundary_is_not_proof_of_main(self) -> None:
         boundary = self.run_git("rev-parse", "HEAD")
         head = self.commit("schema.graphql", "type Query { ping: String }\n")
@@ -386,10 +400,9 @@ class PullRequestChecks(unittest.TestCase):
         head = self.commit("docs/guide.md", "guide\n")
         merge = self.stack_merge(target, lower, middle, head)
         self.shallow_fetch(merge)
-        for size, pr_head, pr_base in ((1, head, middle), (2, head, middle),
-                                       (3, lower, middle), (3, head, lower)):
-            with self.subTest(size=size, head=pr_head, base=pr_base):
-                self.env["HEAD_SHA"], self.env["BASE_SHA"] = pr_head, pr_base
+        for size, pr_head in ((1, head), (2, head), (3, lower)):
+            with self.subTest(size=size, head=pr_head):
+                self.env["HEAD_SHA"] = pr_head
                 stack = json.dumps({"number": 1, "position": size, "size": size,
                                     "base": {"sha": target, "ref": "main"}})
                 with self.assertRaises(subprocess.CalledProcessError):

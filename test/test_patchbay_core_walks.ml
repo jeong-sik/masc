@@ -78,7 +78,7 @@ let test_walks_round_trip () =
     (Patchbay_toml.to_toml_string again)
 
 (* The dashboard's patch editor writes these two walks with the same lines:
-   patchbay.test.ts holds its writer to this file too. A key of the file
+   patchbay-model.test.ts holds its writer to this file too. A key of the file
    that one writer drops, and a key one writer always writes that the file
    lacks, fails here or there. A key written only when it is set is held
    only once the file has it: add it there with the key. *)

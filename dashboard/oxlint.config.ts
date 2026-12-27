@@ -1,7 +1,8 @@
 import { defineConfig } from 'oxlint'
 
 const SOURCE_FILES = ['src/**/*.{ts,tsx}']
-const TEST_FILES = ['src/**/*.test.{ts,tsx}']
+// A `.test-fixture` file holds what several test files share.
+const TEST_FILES = ['src/**/*.test.{ts,tsx}', 'src/**/*.test-fixture.{ts,tsx}']
 
 // The files that also take the hook, import and promise rules.
 const TARGET_FILES = [

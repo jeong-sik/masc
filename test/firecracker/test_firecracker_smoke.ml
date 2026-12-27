@@ -17,12 +17,44 @@ let require label = function
 let expect label holds = if not holds then failwith label
 let report label = Printf.printf "Firecracker PASS %s\n%!" label
 
-let meta () =
+let meta ~base_path =
   let initial = require "Keeper declaration"
       (Masc_test_deps.meta_of_json_fixture
          (`Assoc ["name", `String keeper_name; "trace_id", `String "firecracker-proof"])) in
-  { initial with sandbox_profile = Profile.Micro_vm; microvm_backend = Some backend;
-    sandbox_image = Some "base"; network_mode = Profile.Network_none }
+  let declared = Keeper_meta_contract.effective_meta_result ~base_path initial
+    |> require "load the example Keeper TOML" in
+  expect "the example must declare a closed Firecracker guest"
+    (declared.sandbox_profile = Profile.Micro_vm && declared.microvm_backend = Some backend
+     && declared.network_mode = Profile.Network_none && declared.sandbox_image = Some "base");
+  declared
+;;
+
+let check_inventory ~base_path ~running =
+  let open Sandbox_fleet_types in
+  let inventory = Sandbox_fleet.read_firecracker_inventory ~base_path ~timeout_sec
+    |> require "read Firecracker inventory" in
+  let fleet = Sandbox_fleet.build ~base_path
+      ~probe:{ phase = Probe_fresh; measured_at = Unix.gettimeofday () }
+      ~endpoints:(Ok []) ~firecracker_inventory:(fun () -> Ok inventory) () in
+  let row =
+    match List.find_opt (fun guest -> guest.mg_keeper = keeper_name) fleet.fs_microvm_guests with
+    | Some row -> row
+    | None -> failwith "no fleet entry for the declared Keeper" in
+  expect "fleet does not match the example Keeper"
+    (row.mg_backend = Keeper_microvm_backend.to_string backend
+     && row.mg_network_mode = Profile.Network_none
+     && row.mg_guest_size.gs_cpus = Some 2 && row.mg_guest_size.gs_memory_mib = Some 2048);
+  match running with
+  | None ->
+    expect "fleet shows a removed guest" (row.mg_presence = Gp_absent && inventory = [])
+  | Some endpoint ->
+    expect "fleet did not observe the running guest"
+      (row.mg_presence = Gp_running && row.mg_guest_name = Remote.name endpoint
+       && fleet.fs_summary.sum_microvm_running = 1);
+    match row.mg_agent_socket with
+    | Sock_present _ -> ()
+    | Sock_absent _ | Sock_non_socket _ | Sock_unreadable -> failwith "fleet lost vsock"
+;;
 
 let command ?stdin_content ?(exit = 0) endpoint argv =
   let receipt = ref None in
@@ -145,7 +177,7 @@ let sweep ~base_path =
 
 let exercise ~base_path ~fs ~stage =
   let config = Workspace.default_config base_path in
-  let meta = meta () in
+  let meta = meta ~base_path in
   let images = Images.shipped_layouts ()
     |> Result.map_error Keeper_sandbox_image_catalog.load_error_to_string
     |> require "image layouts" in
@@ -178,7 +210,10 @@ let exercise ~base_path ~fs ~stage =
     expect "a new server attached to an unowned guest" (Result.is_error (attach ()));
     sweep ~base_path;
     expect "an attached read booted a guest" (Result.is_error (attach ()));
+    check_inventory ~base_path ~running:None;
     let first = start runtime in
+    check_inventory ~base_path ~running:(Some first);
+    report "example Keeper TOML, fleet presence, size and vsock";
     let preserved, _ = command first ["cat"; "server-restart"] in
     expect "orphan cleanup removed the work disk" (preserved = "preserved");
     report "another process reclaimed the previous guest and preserved work";
@@ -218,6 +253,7 @@ let exercise ~base_path ~fs ~stage =
     ignore (command recovered ["sh"; "-ec"; "printf alive > /tmp/first-boot"]);
     let before_stop = capture () in
     stop ();
+    check_inventory ~base_path ~running:None;
     expect "read restarted a stopped guest" (Result.is_error (attach ()));
     let restarted = start (turn ()) in
     expect "a stopped generation was reused" (not (Remote.same_endpoint recovered restarted));

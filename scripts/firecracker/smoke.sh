@@ -23,6 +23,7 @@ export EIO_BACKEND=posix DUNE_SOURCEROOT="$PWD" MASC_KEEPER_MICROVM_WORK_VOLUME_
 masc sandbox-catalog --backend firecracker |
     jq -e '.candidates | length == 1 and .[0].id == "firecracker" and .[0].state == "service_ready"'
 masc init --base-path "$base" --config-only > "$scratch/init.log"
+install -D -m 0600 scripts/firecracker/keeper.toml "$base/.masc/config/keepers/firecracker-proof.toml"
 mkdir -p "$shim_dir"
 install -m 0700 _build/default/bin/masc_exec_shim.exe "$shim_dir/masc-exec-shim"
 (cd "$shim_dir" && sha256sum masc-exec-shim > masc-exec-shim.sha256)
@@ -58,6 +59,15 @@ driver="$PWD/_build/default/test/firecracker/test_firecracker_smoke.exe"
 for stage in leave-guest recover; do
     printf '%s\n' "$base" > "$base/.firecracker-smoke"
     (cd "$base" && "$driver" "$base" "$stage")
+    if [[ "$stage" == leave-guest ]]; then
+        guest=$(masc-firecracker list "${scope[@]}" | jq -er --arg ref "$ref" \
+            'select(length == 1) | .[0] | select(.configuration.image.reference == $ref) | .id')
+        masc-firecracker inspect "${scope[@]}" "$guest" |
+            jq -e '.[0] | .status.state == "running" and .owner_alive == false'
+        latest=$(masc-firecracker logs "${scope[@]}" --tail 1 "$guest")
+        test -n "$latest"
+        printf '%s\n' 'Firecracker PASS detached guest inspection and lifecycle log'
+    fi
 done
 masc-firecracker list "${scope[@]}" | jq -e 'length == 0'
 disk="$(getent passwd "$(id -u)" | cut -d: -f6)/.local/share/masc/firecracker/volumes/$workspace/firecracker-proof.ext4"

@@ -91,7 +91,8 @@ masc setup --base-path "$base" --sandbox-profile microvm --microvm-backend firec
 
 ## Keeper 선언과 확인
 
-`<base>/.masc/config/keepers/linux-worker.toml`에 다음 내용을 넣는다.
+[실제 부팅 시험에 쓰는 설정](../../scripts/firecracker/keeper.toml)을
+`<base>/.masc/config/keepers/linux-worker.toml`에 저장한다.
 
 ```toml
 [keeper]
@@ -205,9 +206,12 @@ opam exec -- dune build bin/main_eio.exe bin/masc_exec_shim.exe test/firecracker
 bash scripts/firecracker/smoke.sh "$kernel" "$rootfs"
 ```
 
-첫 프로세스가 파일을 쓰고 게스트를 남긴 채 종료한다. 다음 프로세스가
-이전 게스트를 정리하고 같은 작업 파일을 읽는다. 명령과 바이너리 데이터를
-보내고 종료 코드를 확인한다. 두 번째 턴이 같은 게스트를 쓰는지 확인한다.
+위 예시 TOML을 일회용 작업 공간에 설치한다. 첫 프로세스가 파일을 쓰고
+게스트를 남긴 채 종료한다. 호스트에서 게스트 상태와 기동 로그를 읽는다.
+다음 프로세스가 이전 게스트를 정리하고 같은 작업 파일을 읽는다.
+명령과 바이너리 데이터를 보내고 종료 코드를 확인한다.
+두 번째 턴이 같은 게스트를 쓰는지 확인한다.
 소켓이 끊긴 경우 게스트를 교체하고 작업 파일을 다시 읽는다.
 마지막에는 Keeper의 `Write`로 만든 파일을 `Read`와 `Execute`로 확인한다.
+대시보드가 읽는 목록에서 부팅 전후의 상태와 CPU·메모리를 확인한다.
 게스트와 작업 디스크는 정리한다. 가져온 시험 이미지 태그는 계정에 남는다.

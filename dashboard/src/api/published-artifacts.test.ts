@@ -238,6 +238,17 @@ describe('published artifact native wire contract', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2)
   })
 
+  it('reads the anonymous URL independently of the dashboard URL', async () => {
+    const artifact = nativeInventory.artifacts[0]!
+    const address = `https://reports.example.test:9443/shared/artifacts/${artifact.id}`
+    vi.stubGlobal('fetch', vi.fn(async () => gqlJsonResponse(makePublishedArtifactDocumentGqlEnvelope({
+      artifact, content: 'read me', revisions: [artifact], shared: true, share_version: 5, share_url: address,
+    }))))
+    const doc = await fetchPublishedArtifact(artifact.id, undefined)
+    expect(doc.share_url).toBe(address)
+    expect(doc.artifact.url).toBe(artifact.url)
+  })
+
   it('refuses a document whose body digest is not one', async () => {
     const artifact = { ...nativeInventory.artifacts[0]!, body: { _blob: { sha256: 'invalid-digest', bytes: 12 } } }
     vi.stubGlobal('fetch', vi.fn(async () => gqlJsonResponse(makePublishedArtifactDocumentGqlEnvelope({
@@ -334,7 +345,8 @@ describe('published artifact native wire contract', () => {
       expectedArtifactRevision: artifact.revision, expectedArtifactSha256: artifact.body._blob.sha256 }
     const reply = { id: artifact.id, receipt: { operation_id: operation.operationId, expected_version: 0,
       expected_artifact_revision: operation.expectedArtifactRevision, expected_artifact_sha256: operation.expectedArtifactSha256,
-      publication_matches: true, requested: true, outcome: 'applied', snapshot: { version: 1, shared: true } }, current: { version: 2, shared: false } }
+      publication_matches: true, requested: true, outcome: 'applied', snapshot: { version: 1, shared: true } },
+      current_share_url: null, current: { version: 2, shared: false } }
     vi.mocked(post).mockResolvedValueOnce(reply)
     expect(await setPublishedArtifactShared(operation, workspace)).toEqual(reply)
     expect(post).toHaveBeenCalledWith('/api/v1/published-artifact-shares', {
@@ -351,7 +363,8 @@ describe('published artifact native wire contract', () => {
       expectedArtifactRevision: 2, expectedArtifactSha256: 'a'.repeat(64) }
     const reply = { id, receipt: { operation_id: operation.operationId, expected_version: 0,
       expected_artifact_revision: 2, expected_artifact_sha256: 'a'.repeat(64), publication_matches: true,
-      requested: true, outcome: 'conflict', snapshot: { version: 1, shared: false } }, current: { version: 2, shared: true } }
+      requested: true, outcome: 'conflict', snapshot: { version: 1, shared: false } },
+      current_share_url: `https://reports.example.test/shared/artifacts/${operation.id}`, current: { version: 2, shared: true } }
     vi.mocked(post).mockRejectedValueOnce(Object.assign(new Error('conflict'), { status: 409, responseData: reply }))
     expect(await setPublishedArtifactShared(operation, workspace)).toEqual(reply)
   })
@@ -363,7 +376,8 @@ describe('published artifact native wire contract', () => {
       expectedArtifactRevision: 2, expectedArtifactSha256: 'a'.repeat(64) }
     const reply = { id, receipt: { operation_id: operation.operationId, expected_version: 0,
       expected_artifact_revision: 2, expected_artifact_sha256: 'a'.repeat(64), publication_matches: false,
-      requested: true, outcome: 'conflict', snapshot: { version: 0, shared: false } }, current: { version: 0, shared: false } }
+      requested: true, outcome: 'conflict', snapshot: { version: 0, shared: false } },
+      current_share_url: null, current: { version: 0, shared: false } }
     vi.mocked(post).mockRejectedValueOnce(Object.assign(new Error('conflict'), { status: 409, responseData: reply }))
     expect(await setPublishedArtifactShared(operation, workspace)).toEqual(reply)
   })
@@ -375,7 +389,8 @@ describe('published artifact native wire contract', () => {
       expectedArtifactRevision: 2, expectedArtifactSha256: 'a'.repeat(64) }
     vi.mocked(post).mockResolvedValueOnce({ id, receipt: { operation_id: operation.operationId, expected_version: 0,
       expected_artifact_revision: 2, expected_artifact_sha256: 'a'.repeat(64), publication_matches: true,
-      requested: true, outcome: 'applied', snapshot: { version: 1, shared: true } }, current: { version: 1, shared: false } })
+      requested: true, outcome: 'applied', snapshot: { version: 1, shared: true } },
+      current_share_url: null, current: { version: 1, shared: false } })
     await expect(setPublishedArtifactShared(operation, workspace)).rejects.toThrow()
     expect(post).toHaveBeenCalledTimes(1)
   })

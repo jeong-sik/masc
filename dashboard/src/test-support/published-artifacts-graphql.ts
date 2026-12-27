@@ -96,6 +96,7 @@ export function makePublishedArtifactDocumentGqlEnvelope(restPayload: {
   readonly revisions?: readonly unknown[]
   readonly shared?: boolean
   readonly share_version?: number
+  readonly share_url?: string | null
   readonly workspaceMatched?: boolean
 }) {
   return {
@@ -109,6 +110,7 @@ export function makePublishedArtifactDocumentGqlEnvelope(restPayload: {
         revisions: (restPayload.revisions ?? []).map(toGqlPublishedArtifactRevision),
         shared: typeof restPayload.shared === 'boolean' ? restPayload.shared : null,
         shareVersion: typeof restPayload.share_version === 'number' ? restPayload.share_version : null,
+        shareUrl: restPayload.share_url ?? null,
         workspaceMatched: restPayload.workspaceMatched ?? false,
       },
     },

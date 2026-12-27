@@ -296,7 +296,7 @@ test("returning to a paused provider seeks only when the latest clock still has 
   let update;
   const seeks = [];
   const sp = receiver({
-    SpotifyIframeApi: {
+    SpotifyCard: {
       createController(el, opts, done) {
         done({
           addListener(name, listener) {

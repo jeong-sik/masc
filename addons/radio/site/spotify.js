@@ -5,7 +5,8 @@
 
   const TRACK_RE = /^[A-Za-z0-9]{22}$/;
   const TRACK_URI = "spotify:track:";
-  const FRAME_HEIGHT = 152;
+  // A listener who is not signed in to Spotify hears this much of a song.
+  const PREVIEW_SECONDS = 30;
   const replyLost = Symbol("Soloist response lost");
 
   function trackId(raw) {
@@ -15,10 +16,8 @@
     return TRACK_RE.test(id) ? id : null;
   }
 
-  function discard(ctrl) {
-    try { ctrl?.pause(); } catch (_) {}
-    try { ctrl?.destroy?.(); } catch (_) {}
-  }
+  const isPreview = (state, clock) => state.duration > 0 && state.duration <= PREVIEW_SECONDS * 1000
+    && clock.end > PREVIEW_SECONDS;
 
   // `now()` answers the listener's channel, the segment on air, and whether
   // music is silent. `desktopAllowed()` says whether this page may ask the
@@ -151,8 +150,12 @@
       hold.releaseFrom(cleared);
       request = null;
       playing = false;
-      cleared?.cancel?.();
-      discard(cleared?.ctrl);
+      if (cleared) {
+        window.clearTimeout(cleared.silence);
+        cleared.cancel?.();
+        cleared.card?.pause();
+        cleared.card?.remove();
+      }
       const mount = document.getElementById("spotify-player");
       if (mount) mount.textContent = "";
       if (endedSegment !== null || manual) {
@@ -174,35 +177,27 @@
       if (stage) stage.hidden = false;
     }
 
-    // Spotify's own page, which plays only when the listener presses play.
+    // A card that this page does not control. It plays only when the listener
+    // presses play on it.
     function mountPage(id) {
-      if (!stage) return;
-      let mount = document.getElementById("spotify-player");
-      if (!mount) {
-        mount = document.createElement("div");
-        mount.id = "spotify-player";
-        stage.appendChild(mount);
-      }
+      const mount = document.getElementById("spotify-player");
+      if (!mount) return;
       mount.textContent = "";
-      const iframe = document.createElement("iframe");
-      iframe.className = "embed-iframe";
-      iframe.height = String(FRAME_HEIGHT);
-      iframe.title = "Spotify";
-      iframe.allow = "autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture";
-      iframe.src = `https://open.spotify.com/embed/track/${id}?utm_source=generator`;
-      mount.appendChild(iframe);
+      mount.appendChild(window.RadioEmbeds.spotifyPage(id, "generator"));
       setManual(!desktop);
     }
 
     function observeFrame(own, uri, data, started) {
       if (!own.current()) {
         if (own === request) playing = false;
-        if (started || data?.isPaused === false) {
-          try { own.ctrl.pause(); } catch (_) {}
-        }
+        if (started || data?.isPaused === false) own.card.pause();
         return;
       }
       if (data?.playingURI !== uri) return;
+      if (!own.preview && isPreview(data, own.clock)) {
+        own.preview = true;
+        if (own.previewed()) return;
+      }
       const finished = Number.isFinite(data.duration) && data.duration > 0
         && Number.isFinite(data.position) && data.position >= data.duration;
       const sounding = started || (!finished && data.isPaused === false && !data.isBuffering);
@@ -210,27 +205,21 @@
       else if (playing && (data.isPaused || data.isBuffering)) hold.take(own, Boolean(data.isBuffering));
       else hold.observe(own, data);
       playing = sounding;
+      if (!sounding) return;
+      window.clearTimeout(own.silence);
+      setManual(false);
     }
 
-    // READY has no track identifier. Give each selection its own controller,
-    // including when a different song takes over during initialization.
-    function controller(api, own, uri) {
-      const mount = document.getElementById("spotify-player");
-      const target = document.createElement("div");
-      mount.appendChild(target);
-      return providers.ready(new Promise((resolve, reject) => {
-        own.cancel = () => resolve(null);
-        api.createController(target, { uri, width: "100%", height: FRAME_HEIGHT }, ctrl => {
-          if (own !== request) {
-            discard(ctrl);
-            return;
+    // "ready" has no track identifier. Give each selection its own card,
+    // including when a different song takes over while one still loads.
+    function connect(own, id, uri) {
+      return providers.ready(new Promise(resolve => {
+        own.cancel = resolve;
+        own.card = window.RadioEmbeds.spotifyCard(document.getElementById("spotify-player"), id, (type, state) => {
+          if (type === "ready") resolve();
+          else if (type === "playback_started" || type === "playback_update") {
+            observeFrame(own, uri, state, type === "playback_started");
           }
-          own.ctrl = ctrl;
-          try {
-            ctrl.addListener("playback_started", ev => observeFrame(own, uri, ev?.data, true));
-            ctrl.addListener("playback_update", ev => observeFrame(own, uri, ev?.data, false));
-            ctrl.addListener("ready", () => resolve(ctrl));
-          } catch (err) { reject(err); }
         });
       }));
     }
@@ -259,43 +248,44 @@
       if (result === false && !owner.uncertain && desktop === owner && current()) retry();
     }
 
-    async function playInPage(id, uri, { clock, current, retry }) {
+    async function playInPage(id, uri, { clock, current, retry, previewed }) {
       if (desktop) stop();
       else clearFrame();
       show();
-      // A delayed script, READY or policy event can outlive the cut seen
-      // on a newer poll. Updating the clock never replays an active player.
+      // A delayed card can outlive the cut seen on a newer poll. Updating
+      // the clock never replays an active player.
       const own = {
         current: () => request === own && current(),
         observe: clock.observe,
+        clock, previewed,
       };
       request = own;
+      playing = false;
       try {
-        playing = false;
-        const api = await providers.spotify();
-        if (own !== request) return;
-        if (!current()) return stop();
-        const ctrl = await controller(api, own, uri);
-        if (own !== request) return;
-        if (!current()) return stop();
-        const offset = Math.floor(clock.position());
-        if (offset > 0) ctrl.seek?.(offset);
-        ctrl.play();
-      } catch (err) {
+        await connect(own, id, uri);
+      } catch (_) {
         if (own !== request) return;
         if (!current()) return stop();
         clearFrame();
-        // A policy failure concerns the controller. The chosen recording
-        // is still available through Spotify's independent player.
-        if (err !== providers.spotifyPolicyError && retry()) return;
-        mountPage(id);
+        if (!retry()) mountPage(id);
+        return;
       }
+      if (own !== request) return;
+      if (!current()) return stop();
+      const offset = Math.floor(clock.position());
+      if (offset > 0) own.card.seek(offset);
+      own.card.play();
+      // A browser can refuse to start sound that nobody pressed for.
+      own.silence = window.setTimeout(() => {
+        if (own === request) setManual(true);
+      }, providers.readyMs);
     }
 
     // Plays one track until its `clock` ends. `current` says whether it is
     // still the one to play, `key` names it for the station's machine,
-    // `restart` plays a recording again that the machine's app has ended, and
-    // `retry` tries the song's next player and answers whether there was one.
+    // `restart` plays a recording again that the machine's app has ended.
+    // `retry` tries the song's next player and answers whether there was one,
+    // and `previewed` does so because Spotify plays only a preview.
     function play(id, options) {
       if (!options.current()) return stop();
       const uri = TRACK_URI + id;

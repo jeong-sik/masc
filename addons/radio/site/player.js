@@ -930,6 +930,12 @@
       current: () => mySeq === seq && tuned && activeSource === "spotify"
         && !outputSilent() && (onDesktop || musicLevel() > 0) && clock.position() < clock.end,
       retry: () => retryPlayer(mySeq),
+      previewed() {
+        listening?.previewed("spotify");
+        if (retryPlayer(mySeq)) return true;
+        drawSong();
+        return false;
+      },
     });
   }
 
@@ -2233,7 +2239,6 @@
         spotify.forgetExit();
         apple.claim();
         awaitingTuneAt = performance.now();
-        providers.retrySpotify();
         ensureAudioContext();
         meter.start();
         mini.prime();

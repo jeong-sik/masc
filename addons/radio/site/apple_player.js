@@ -3,6 +3,10 @@
   "use strict";
 
   const STATE = { playing: 2, paused: 3, ended: 5, completed: 10 };
+  // What MusicKit plays to a listener without a subscription, signed in or
+  // not: the first 30 seconds.
+  const PREVIEW = 1;
+  const onlyPreview = new Error("Apple Music plays only a preview");
 
   // `page` is the receiver around this player. `isOffered()` says whether the
   // station has Apple Music, `isUnavailable(song)` whether it already refused
@@ -242,6 +246,7 @@
         throw error;
       }
       if (superseded(request)) return;
+      if (instance.nowPlayingItem?.playbackType === PREVIEW) throw onlyPreview;
       const live = request.clock();
       if (!page.openedAt(Number(instance.currentPlaybackTime) || 0, live)) {
         const at = page.songPosition(live);
@@ -280,6 +285,7 @@
       }
       playing = false;
       let failed = false;
+      let preview = false;
       if (isReady() && !isUnavailable(song)) {
         const turn = tab.take();
         if (turn !== true) {
@@ -308,12 +314,14 @@
             settled();
             return showStopped();
           }
+          preview = error === onlyPreview;
+          if (preview) listening?.previewed("apple_music");
         }
         failed = isReady();
         stop();
         const { segment, onAir } = page.now();
         const seg = onAir?.playing;
-        if (!request.retried && seg?.id === segment && isReady()) {
+        if (!preview && !request.retried && seg?.id === segment && isReady()) {
           const other = await songs.find(seg, song);
           if (other && other !== song && isCurrent()) {
             return play(other, { ...request, seconds: songs.secondsOf(seg.id) ?? seconds, retried: true });

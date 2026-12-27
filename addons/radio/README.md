@@ -29,7 +29,7 @@ participating Keepers through Patchbay cables.
   pre-scripted segments, and live `interrupt=true` ad-lib breaks.
 - **Dynamic multi-source track search & playout (`radio_search`, `radio_play`, `radio_speak`)**:
   Hosts discover, verify, and seamlessly mix tracks across **6 playable sources**:
-  - **Spotify**: Live URL/URI verification and keyword search via Spotify Web API (`<data-dir>/spotify.toml` or `--spotify-toml`), browser playback via official Spotify Embed / IFrame API, and automatic host-side loopback sync when `--spotify-soloist` is enabled.
+  - **Spotify**: Live URL/URI verification and keyword search via Spotify Web API (`<data-dir>/spotify.toml` or `--spotify-toml`), browser playback via the official Spotify Embed, and automatic host-side loopback sync when `--spotify-soloist` is enabled.
   - **Apple Music**: Zero-auth live URL verification and keyword search via iTunes Lookup/Search API, full synced MusicKit JS v3 playback when `--apple-music-token-file` is configured (`Connect Apple Music`), and zero-auth official Apple Music Embed fallback.
   - **YouTube**: Live search via `yt-dlp` and oEmbed with synchronized YouTube IFrame playback.
   - **SoundCloud**: Zero-auth live URL verification via SoundCloud oEmbed, its length via `yt-dlp`, and official SoundCloud Widget playback.
@@ -129,6 +129,9 @@ participating Keepers through Patchbay cables.
   When a station-declared video is available, it can play while the receiver checks for
   that grant. If MusicKit cannot start this recording, the receiver returns to
   the video for this segment. Only **Connect Apple Music** asks for authorization.
+  Apple Music and Spotify play only the first 30 seconds to a listener without a
+  subscription or a sign-in. The receiver then takes the song's next player and
+  says why.
   An embed can still require a click or a subscription. If a provider SDK
   is unavailable, the official controls stay available. A loaded iframe
   alone does not light the playback signal. On the host, the Spotify indicator
@@ -339,7 +342,7 @@ participating Keepers through Patchbay cables.
   station-agnostic web player with a top FM frequency channel bar (`?ch=<id>`),
   multimedia stage (`<video>`, `<img>`, chyron, speaker strip), Web Audio
   `AnalyserNode` live VU meter & gain control, synchronized multi-source playback
-  (YouTube IFrame, Spotify Embed/IFrame API, Apple MusicKit JS v3 + zero-auth Apple
+  (YouTube IFrame, Spotify Embed, Apple MusicKit JS v3 + zero-auth Apple
   Music Embed, SoundCloud Widget, and range-streamed local/vault `<audio>`),
   loopback-only Spotify Soloist (`POST /spotify/sync`, `POST /spotify/stop`),
   live discovery, requests, and reactions.

@@ -123,6 +123,41 @@ test("Apple Music opens a witnessed song at its first note and joins a song in p
   }
 });
 
+test("a song that Apple Music only previews goes to its next player, or to Apple's card, and says why", async () => {
+  const PREVIEW = 1;
+  const FULL = 3;
+  for (const [playbackType, backup] of [[PREVIEW, true], [PREVIEW, false], [FULL, true]]) {
+    const calls = [];
+    const status = {};
+    const r = receiver({
+      fetch: async path => {
+        calls.push(path);
+        return { ok: true, json: async () => ({ token: "fixture" }) };
+      },
+      MusicKit: { configure: async () => ({
+        isAuthorized: true,
+        setQueue({ song }) { calls.push(song); },
+        async play() { this.nowPlayingItem = { playbackType }; },
+        authorize() {}, stop() {},
+        async seekToTime(at) { calls.push(at); },
+      }) },
+    }, { display: { "listening-status": status, "np-title": {}, "np-kind": {}, "np-text": {} } });
+    r.radio.setCapabilities({ apple_music: true });
+    await r.radio.connectAppleMusic();
+    const entry = apple("111");
+    r.radio.sync(backup ? withOriginal(entry) : entry);
+    for (let turn = 0; turn < 4; turn += 1) await flush();
+    const songs = calls.filter(call => call === "111" || String(call).includes("apple-song"));
+    assert.deepEqual(songs, ["111"], "a preview is no reason to look for another number of the song");
+    const full = playbackType === FULL;
+    assert.equal(calls.includes(2), full);
+    assert.equal(r.audio.plays.length, !full && backup ? 1 : 0);
+    assert.equal(Boolean(r.embed.children[0]?.src.includes("/song/111")), !full && !backup);
+    assert.equal(/30/.test(status.textContent), !full);
+    r.radio.stop();
+  }
+});
+
 test("an Apple Music song that fails stops showing that it is loading", async () => {
   const classes = new Set();
   let refuse;
@@ -266,7 +301,7 @@ test("a late Apple authorization leaves the live Spotify controller alone", asyn
       isAuthorized: false,
       async authorize() { await new Promise(resolve => { approve = resolve; }); this.isAuthorized = true; },
     }) },
-    SpotifyIframeApi: { createController(el, { uri }, ready) {
+    SpotifyCard: { createController(el, { uri }, ready) {
       ready({
         addListener(event, fn) { if (event === "ready") fn(); },
         play() { events.push(["play", uri]); }, pause() { events.push(["stop"]); },

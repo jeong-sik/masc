@@ -1,9 +1,11 @@
 /* The players of other services that stand in this page as frames: a
- * SoundCloud widget, and Apple's own page when MusicKit cannot play. */
+ * SoundCloud widget, Spotify's card, and Apple's own page when MusicKit
+ * cannot play. */
 (function () {
   "use strict";
 
   const SOUNDCLOUD_HOSTS = ["soundcloud.com", "www.soundcloud.com"];
+  const SPOTIFY = "https://open.spotify.com";
 
   // The address of one track's page, or null.
   function soundCloudPage(raw) {
@@ -74,6 +76,39 @@
     iframe.allow = allow;
     iframe.src = src;
     return iframe;
+  }
+
+  function spotifyPage(id, source) {
+    const iframe = frame("152", "autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture",
+      `${SPOTIFY}/embed/track/${id}?utm_source=${source}`);
+    iframe.title = "Spotify";
+    return iframe;
+  }
+
+  // Spotify's card takes commands as messages and reports what it plays the
+  // same way. Spotify's own script for this evaluates strings as code, which
+  // the station's page refuses, so the page speaks to the card itself.
+  // `heard(type, state)` gets each report. The first one is "ready".
+  function spotifyCard(mount, id, heard) {
+    const iframe = spotifyPage(id, "iframe-api");
+    const tell = message => iframe.contentWindow?.postMessage(message, SPOTIFY);
+    function listen(event) {
+      if (event.source !== iframe.contentWindow || event.origin !== SPOTIFY) return;
+      const type = event.data?.type;
+      if (type === "ready") tell({ command: "load_complete_ack" });
+      heard(type, event.data?.payload);
+    }
+    window.addEventListener("message", listen);
+    mount.appendChild(iframe);
+    return {
+      seek(seconds) { tell({ command: "seek", timestamp: seconds }); },
+      play() { tell({ command: "play" }); },
+      pause() { tell({ command: "pause" }); },
+      remove() {
+        window.removeEventListener("message", listen);
+        iframe.remove();
+      },
+    };
   }
 
   function embeds({ stage, hold, providers }) {
@@ -177,5 +212,5 @@
     };
   }
 
-  window.RadioEmbeds = { soundCloudPage, widgetHold, embeds };
+  window.RadioEmbeds = { soundCloudPage, widgetHold, spotifyPage, spotifyCard, embeds };
 })();

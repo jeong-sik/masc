@@ -11,6 +11,8 @@ const scripts = [
 ].map(name =>
   new vm.Script(fs.readFileSync(require.resolve(`../../radio/site/${name}.js`), "utf8")));
 
+const SPOTIFY = "https://open.spotify.com";
+
 const flush = () => new Promise(resolve => setImmediate(resolve));
 
 function media() {
@@ -27,12 +29,57 @@ function mount() {
   return {
     children: [], hidden: true,
     set textContent(value) { if (!value) this.children = []; },
-    appendChild(child) { this.children.push(child); },
+    appendChild(child) {
+      this.children.push(child);
+      child.appendedTo?.(this);
+    },
   };
 }
 
-function receiver(overrides = {}, options = {}) {
+// Frames and the messages that they exchange with the page. `card` plays
+// inside each Spotify card that the page controls.
+function frames(card) {
+  const heard = new Set();
+  const say = event => [...heard].forEach(listener => listener(event));
+  function create() {
+    let parent, player;
+    const frame = mount();
+    const commands = {
+      seek: ({ timestamp }) => player.seek?.(timestamp),
+      play: () => player.play(),
+      pause: () => player.pause(),
+    };
+    return Object.assign(frame, {
+      contentWindow: {
+        postMessage(message, origin) {
+          assert.equal(origin, SPOTIFY);
+          if (player) commands[message.command]?.(message);
+        },
+      },
+      appendedTo(element) {
+        parent = element;
+        const [, id] = this.src?.match(/\/embed\/track\/(\w+)\?utm_source=iframe-api$/) || [];
+        if (!id || !card) return;
+        card.createController(mount(), { uri: "spotify:track:" + id }, controller => {
+          player = controller;
+          for (const type of ["playback_started", "playback_update", "ready"]) {
+            controller.addListener?.(type, event =>
+              say({ source: frame.contentWindow, origin: SPOTIFY, data: { type, payload: event?.data } }));
+          }
+        });
+      },
+      remove() {
+        parent.children = parent.children.filter(child => child !== frame);
+        player?.destroy?.();
+      },
+    });
+  }
+  return { heard, say, create };
+}
+
+function receiver({ SpotifyCard, ...overrides } = {}, options = {}) {
   const { onDecode = () => {} } = options;
+  const { heard, say, create } = frames(SpotifyCard);
   let now = 0;
   let context;
   const audio = media();
@@ -57,7 +104,7 @@ function receiver(overrides = {}, options = {}) {
   const signals = [];
   const browser = {
     document: {
-      getElementById: id => elements[id] || null, createElement: mount,
+      getElementById: id => elements[id] || null, createElement: tag => tag === "iframe" ? create() : mount(),
       wasDiscarded: options.discarded, visibilityState: options.visibility,
       ...options.document,
     },
@@ -105,6 +152,11 @@ function receiver(overrides = {}, options = {}) {
     },
   };
   Object.assign(browser, overrides);
+  const { addEventListener, removeEventListener } = browser;
+  browser.addEventListener = (name, listener, ...rest) =>
+    name === "message" ? heard.add(listener) : addEventListener(name, listener, ...rest);
+  browser.removeEventListener = (name, listener, ...rest) =>
+    name === "message" ? heard.delete(listener) : removeEventListener?.(name, listener, ...rest);
   browser.window = browser;
   for (const script of scripts) script.runInNewContext(browser);
   const radio = browser.RadioPlayer;
@@ -114,7 +166,7 @@ function receiver(overrides = {}, options = {}) {
     frame();
     return { value: elements["vu-db"].textContent, mode: elements["vu-mode"].textContent, lit };
   }
-  return { browser, radio, context, signals, mixer: browser.RadioMixer, elements, listening: browser.RadioListening, audio, video, embed, decodes, starts, readMeter, spotifyFrame: elements["spotify-player"],
+  return { browser, radio, context, signals, mixer: browser.RadioMixer, elements, listening: browser.RadioListening, audio, video, embed, decodes, starts, readMeter, spotifyFrame: elements["spotify-player"], heard, say,
     signal() { frame(); return elements["vu-mode"].textContent; },
     advance(seconds) {
       now += seconds;

@@ -1,5 +1,5 @@
-/* The player scripts of YouTube, Spotify, Apple Music and SoundCloud. Each one
- * loads when something first asks for it, and later callers share that load. */
+/* The player scripts of YouTube, Apple Music and SoundCloud. Each one loads
+ * when something first asks for it, and later callers share that load. */
 (function () {
   "use strict";
 
@@ -83,68 +83,5 @@
     },
   );
 
-  const spotifyPolicyError = new Error("Spotify controller blocked by policy");
-  const SPOTIFY_ORIGINS = [
-    "https://embed-cdn.spotifycdn.com", "https://open.spotifycdn.com", "https://open.spotify.com",
-  ];
-  let spotifyLoading = null;
-  let spotifyFailure = null;
-
-  function spotify() {
-    if (window.SpotifyIframeApi) return Promise.resolve(window.SpotifyIframeApi);
-    if (spotifyFailure) return Promise.reject(spotifyFailure);
-    if (spotifyLoading) return spotifyLoading;
-    spotifyLoading = new Promise((resolve, reject) => {
-      let settled = false;
-      const previous = window.onSpotifyIframeApiReady;
-      function cleanup() {
-        settled = true;
-        if (window.onSpotifyIframeApiReady === loaded) window.onSpotifyIframeApiReady = previous;
-        window.clearTimeout(timer);
-        document.removeEventListener?.("securitypolicyviolation", blocked);
-      }
-      function loaded(api) {
-        if (settled) return;
-        cleanup();
-        window.SpotifyIframeApi = api;
-        resolve(api);
-        if (typeof previous === "function") {
-          try { previous(api); } catch (_) {}
-        }
-      }
-      function failed(reason) {
-        if (settled) return;
-        cleanup();
-        spotifyFailure = reason === spotifyPolicyError ? reason : new Error("Spotify IFrame API unavailable");
-        reject(spotifyFailure);
-      }
-      function blocked(event) {
-        // The loader can succeed while its controller fails during script
-        // evaluation. Keep the station policy and offer the official card.
-        if (!event.isTrusted || event.disposition !== "enforce" ||
-            event.effectiveDirective !== "script-src" || event.blockedURI !== "eval") return;
-        let origin;
-        try { origin = new URL(event.sourceFile).origin; } catch (_) { return; }
-        if (SPOTIFY_ORIGINS.includes(origin)) failed(spotifyPolicyError);
-      }
-      const timer = window.setTimeout(failed, READY_MS);
-      document.addEventListener?.("securitypolicyviolation", blocked);
-      window.onSpotifyIframeApiReady = loaded;
-      try {
-        addScript("https://open.spotify.com/embed/iframe-api/v1", null, failed);
-      } catch (_) { failed(); }
-    });
-    return spotifyLoading;
-  }
-
-  // A failure lasts until the listener tunes in again.
-  function retrySpotify() {
-    if (!spotifyFailure) return;
-    spotifyFailure = null;
-    spotifyLoading = null;
-  }
-
-  window.RadioProviders = {
-    readyMs: READY_MS, ready, youTube, musicKit, soundCloud, spotify, retrySpotify, spotifyPolicyError,
-  };
+  window.RadioProviders = { readyMs: READY_MS, ready, youTube, musicKit, soundCloud };
 })();

@@ -33,19 +33,30 @@ function target(row, staff, instrument, step, keep) {
   return { ...row, step, base, pitch, written, trill, display: source.displayValueWithoutBend + step }
 }
 
-function choicesFor(members, instrument, keep) {
+function choicesFor(members, instrument, keep, placement) {
   const choices = []
+  const pin = placement?.note
+  const required = pin && (members.some(row => row.source === pin) ? placement.string : members[0].string)
+  const fits = value => value === 0 ? placement.open : value >= placement.low && value <= placement.high
   for (let string = 1; string <= instrument.tuning.length; string++) {
+    if (required && string !== required) continue
     const frets = []
     for (const { source, written, trill } of members) {
       const fret = fretAt(instrument, string, written)
       if (fret === null || trill !== null && fretAt(instrument, string, trill) === null) break
+      if (placement && !pin && (!fits(fret) || trill !== null && !fits(fretAt(instrument, string, trill)))) break
       if (keep === 'frets' && string !== members[0].string) break
       if (source.harmonicType === naturalHarmonic &&
           (fret !== source.fret || source.harmonicValue + instrument.capo > instrument.frets)) break
       frets.push(fret)
     }
     if (frets.length === members.length) choices.push({ string, frets })
+  }
+  if (placement && !pin) {
+    // Slides and hammer-ons need a position that fits the entire chain.
+    const reach = xs => xs.reduce((highest, fret) => Math.max(highest, fret), 0)
+    return choices.sort((a, b) => reach(a.frets) - reach(b.frets)
+      || Number(b.string === members[0].string) - Number(a.string === members[0].string))
   }
   // Retain a playable shape on the same strings. If a chord needs to
   // move, try positions nearest the original hand position next.
@@ -99,7 +110,7 @@ function placeTogether(group, count) {
   problem(conflict, '줄을 바꾸면 스트로크의 연주 순서가 달라집니다.')
 }
 
-function assignments(rows, instrument, keep) {
+export function assignments(rows, instrument, keep, placement) {
   const byNote = new Map(rows.map(row => [row.source, row]))
   for (const row of rows) {
     for (const key of noteLinks) {
@@ -128,7 +139,7 @@ function assignments(rows, instrument, keep) {
         if (other && other.string === item.string) pending.push(other)
       }
     }
-    const choices = choicesFor(members, instrument, keep)
+    const choices = choicesFor(members, instrument, keep, placement)
     if (!choices.length) problem(row, '조율이나 프렛 범위에 맞는 운지를 찾지 못했습니다.')
     spans.push({ note: { id: row, tick: start, duration: end - start }, choices, members })
   }
@@ -154,7 +165,7 @@ function assignments(rows, instrument, keep) {
   place()
 }
 
-export function planPitches(staff, { first, last }, instrument, step, keep) {
+export function planPitches(staff, { first, last }, instrument, step, keep, placement) {
   const rows = []
   let offset = 0
   for (let bar = first; bar <= last; bar++) {
@@ -178,6 +189,6 @@ export function planPitches(staff, { first, last }, instrument, step, keep) {
     offset += right - left
   }
   if (step && !rows.length) throw new Error('선택한 구간에 이조할 음표가 없습니다.')
-  assignments(rows, instrument, keep)
+  assignments(rows, instrument, keep, placement)
   return rows
 }

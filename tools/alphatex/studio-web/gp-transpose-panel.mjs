@@ -2,7 +2,7 @@ import { tunings } from '../studio-sheet.mjs'
 import { pitchOf, stringName } from './ascii-tab-values.mjs'
 import { selectedBars } from './gp-selection.mjs'
 import { integer } from './gp-tree.mjs'
-import { planTransposition, planTuning } from './gp-transpose.mjs'
+import { planFingering, planTransposition, planTuning } from './gp-transpose.mjs'
 import { selectedStaff, writtenInstrument } from './gp-transpose-instrument.mjs'
 
 const name = midi => stringName(midi, true)
@@ -118,6 +118,14 @@ export function transposeTools({ host, tree, score, pos, apply }) {
   if (!instrument) return
 
   const waiting = add(area, 'small', '먼저 조율을 적용하거나 원래대로 돌리세요.')
+  const hand = section(host, span + '마디 자동 운지')
+  const end = instrument.frets - instrument.capo
+  const low = number(hand, 'firstFret', '시작 프렛', 1, 1, end)
+  const high = number(hand, 'lastFret', '마지막 프렛', end, 1, end)
+  const open = field(hand, 'openStrings', '개방현', [['yes', '사용'], ['no', '제외']])
+  add(hand, 'small', '실음을 유지하고 범위 안에서 낮은 프렛부터 찾습니다. 붙임줄이나 슬라이드는 함께 선택하세요.')
+  const fingers = actions(hand, 'finger', '운지 적용', () =>
+    planFingering(tree, score, pos, { low: low.valueAsNumber, high: high.valueAsNumber, open: open.value === 'yes' }), apply)
   const tuning = section(host, '조율과 카포 · 이 보표의 모든 마디')
   const presets = Object.entries(tunings).filter(([, strings]) => strings.length === instrument.tuning.length)
   const preset = field(tuning, 'tuningPreset', '조율', [['', '직접 입력'], ...presets.map(([key]) => [key, key])])
@@ -150,6 +158,8 @@ export function transposeTools({ host, tree, score, pos, apply }) {
     }
     transpose.clear()
     transpose.block(pending)
+    fingers.clear()
+    fingers.block(pending)
     waiting.hidden = !pending
   }
   function reset() {

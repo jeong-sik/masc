@@ -6,6 +6,8 @@ import { compose } from '../src/compose.ts'
 import { startBrowser } from '../src/eyes/browser.ts'
 import { draw, emulate, emulationOf } from '../src/eyes/look.ts'
 import { readFrame } from '../src/frames.ts'
+import { atMoments } from '../src/moments.ts'
+import type { Stage } from '../src/states.ts'
 import { browser, drawing } from './program.ts'
 
 test('phone frames enable mobile touch and coarse-pointer media features, and non-phone frames reset them', async () => {
@@ -56,6 +58,37 @@ test('phone frames enable mobile touch and coarse-pointer media features, and no
   assert.deepEqual(calls[1]!.params, { enabled: true, maxTouchPoints: 5 })
   assert.equal(calls[3]!.params?.['mobile'], false)
   assert.deepEqual(calls[4]!.params, { enabled: false })
+})
+
+test('atMoments preserves phone pointer and hover media features alongside prefers-reduced-motion', async () => {
+  const mediaCalls: Record<string, unknown>[] = []
+  const phone = readFrame('390 dark')!
+  const stage = {
+    seen: { frame: phone, whole: { x: 0, y: 0, width: 390, height: 844 }, facts: { height: 844 } },
+    drawing: {
+      async call(method: string, params?: Record<string, unknown>): Promise<Record<string, unknown>> {
+        if (method === 'Emulation.setEmulatedMedia' && params) mediaCalls.push(params)
+        return {}
+      },
+      async run() {
+        return { moves: [] }
+      },
+    },
+    values: new Map(),
+  } as unknown as Stage
+  const result = await atMoments(stage, { moments: [0], at: undefined, scale: 1 })
+  assert.deepEqual(result, { missing: false })
+  assert.equal(mediaCalls.length, 1)
+  assert.deepEqual(mediaCalls[0], {
+    features: [
+      { name: 'prefers-color-scheme', value: 'dark' },
+      { name: 'pointer', value: 'coarse' },
+      { name: 'hover', value: 'none' },
+      { name: 'any-pointer', value: 'coarse' },
+      { name: 'any-hover', value: 'none' },
+      { name: 'prefers-reduced-motion', value: 'no-preference' },
+    ],
+  })
 })
 
 test('pointer, hover, and touch state switches cleanly between phone and desktop frames on one page', { ...drawing, timeout: 120_000 }, async t => {

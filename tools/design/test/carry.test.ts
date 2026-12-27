@@ -90,4 +90,15 @@ test('component CSS is wrapped in @layer components and @scope while hoisting gl
   const layered = scopeCss('.bare { color: red }', undefined)
   assert.match(layered, /@layer components \{\n  \.bare \{ color: red \}\n\}/)
   assert.doesNotMatch(layered, /@scope/)
+  // Stray closing braces (including `ended()` padding on malformed part CSS) never escape @scope or @layer components.
+  for (const malformed of ['.a { color: red } }', '.a { color: red } } {}', '.a { color: red } } } .b { color: blue }', '.a { color: red']) {
+    const out = scopeCss(malformed, 'day-card')
+    let depth = 0
+    for (const ch of out) {
+      if (ch === '{') depth++
+      else if (ch === '}') { depth--; assert.ok(depth >= 0, `brace underflow in:\n${out}`) }
+    }
+    assert.equal(depth, 0, out)
+    assert.match(out, /^@layer ground, components;\n\n@layer components \{\n  @scope \(day-card\) \{\n    \.a \{ color: red ?\}\n(?:    \.b \{ color: blue \}\n)?  \}\n\}\n$/)
+  }
 })

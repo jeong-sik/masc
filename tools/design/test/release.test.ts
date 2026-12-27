@@ -230,6 +230,17 @@ test('the guide documents scoped part styles while still naming global keyframes
   // Scoped part classes/elements do not leak globally; @keyframes and unscoped Page.css selectors do.
   assert.deepEqual(['rise', 'hero', 'section p'].filter(name => !told.has(name)), [])
   assert.deepEqual(['card', 'a', 'b', 'day', 'ul li', 'pdf', 'old', '5', 'h3'].filter(name => told.has(name)), [])
+  // Wrapper or mixed top-level parts fall back to @layer components without @scope and have their global classes reported.
+  const wrapped = await carried({
+    sheet: '<ui-wrap>hi</ui-wrap>',
+    parts: [
+      { name: 'ui-card', html: '<article><slot></slot></article>' },
+      { name: 'ui-wrap', html: '<style>.wrap-only { color: blue }</style><ui-card><slot></slot></ui-card>' },
+    ],
+  })
+  assert.match(wrapped.text('components/ui-wrap.css'), /@layer components \{\n  \.wrap-only \{ color: blue \}\n\}/)
+  assert.doesNotMatch(wrapped.text('components/ui-wrap.css'), /@scope/)
+  assert.match(wrapped.text('DESIGN.md'), /`wrap-only`/)
 })
 
 test('verify.mjs ships in every release and detects hash drift, missing files, extra files, and token inconsistencies', async t => {

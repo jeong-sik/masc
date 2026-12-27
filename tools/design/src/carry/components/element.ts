@@ -54,20 +54,20 @@ const fills = (anyPicture: boolean, anyAddress: boolean) => `
 
 /** `inner` are the parts that a slot of this one stands in. */
 const slotted = (inner: readonly string[]) => `
-      // Capture initial light DOM slot inputs once so attribute rerenders reuse original nodes instead of re-wrapping rendered output.
+      // Capture initial light DOM slot inputs once (plus an unbuilt clone for repeated slots) so attribute rerenders never clone already-built custom elements or re-wrap rendered output.
       const given = this[GIVEN] ??= [...this.childNodes].flatMap(node => {
         // A slot here is one of a part around this one, and holds what was given there.
-        const to = node.slot ?? ''
-        return node instanceof HTMLSlotElement ? [...node.childNodes].map(one => ({ node: one, to })) : [{ node, to }]
+        const to = node.slot ?? '', keep = one => ({ node: one, copy: one.cloneNode(true), to })
+        return node instanceof HTMLSlotElement ? [...node.childNodes].map(keep) : [keep(node)]
       })
       // Space alone, such as the end of a line between two tags, is nothing that is given.
       const says = ({ node }) => node instanceof Element || (node instanceof Text && /[^ \\t\\n\\r\\f]/.test(node.data))
-      // Elements keep their identity in the first slot of their name and clone for later ones; non-elements clone so text merging never mutates saved inputs.
+      // Elements keep their identity in the first slot of their name; repeated slots and non-elements clone from the unbuilt snapshot so neither built DOM nor text merging corrupts rerenders.
       const names = new Set()
       const places = [...drawn.querySelectorAll('slot')].map(slot => {
         const all = given.filter(({ to }) => to === slot.name), again = names.has(slot.name)
         names.add(slot.name)
-        const inside = all.some(says) ? all.map(({ node }) => (node instanceof Element && !again ? node : node.cloneNode(true))) : []
+        const inside = all.some(says) ? all.map(({ node, copy }) => (node instanceof Element && !again ? node : copy.cloneNode(true))) : []
         for (const node of inside) if (node instanceof Element) node.removeAttribute('slot')
         return { slot, content: inside.length ? inside : [...slot.childNodes] }
       })

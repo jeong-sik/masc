@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { elementFile } from '../src/carry/components/element.ts'
-import { componentsOf, PAGE } from '../src/carry/components/part.ts'
+import { componentsOf, PAGE, scopeRootOf } from '../src/carry/components/part.ts'
 import { reactFiles } from '../src/carry/components/react.ts'
 import { partOf, written } from '../src/tree.ts'
 import { type Drawn, run } from './reacted.ts'
@@ -192,10 +192,32 @@ test('custom elements render non-destructively into their host with observed att
   assert.match(cardJs, /this\.style\.display = 'contents'/)
   assert.match(cardJs, /static observedAttributes = \["title"\]/)
   assert.match(cardJs, /attributeChangedCallback\(_name, was, is\)/)
+  assert.match(cardJs, /copy: one\.cloneNode\(true\)/)
+  assert.match(cardJs, /copy\.cloneNode\(true\)/)
   assert.doesNotMatch(cardJs, /put\(this,/)
   assert.doesNotMatch(cardJs, /this\.replaceWith\(/)
   // A part without slots omits the slot-replacement helper entirely.
   assert.doesNotMatch(elements.get('plain-tag')!, /\bconst put =/)
   assert.equal(run(react, 'DayCard', { title: 'Thu' }).props['data-part'], 'day-card')
   assert.equal(run(react, 'PlainTag', { label: 'rye' }).props['data-part'], undefined)
+})
+
+test('scopeRootOf scopes only when every top-level branch is a plain element without conflicting data-part', () => {
+  const { components } = componentsOf([
+    { name: 'ui-card', html: '<style>.c { color: red }</style><article class="c"><slot></slot></article>' },
+    { name: 'ui-wrap', html: '<style>.w { color: blue }</style><ui-card><span class="w"><slot></slot></span></ui-card>' },
+    { name: 'ui-slot', html: '<style>b { color: green }</style><slot></slot>' },
+    { name: 'ui-mixed', html: '<style>.m { color: purple }</style><h2 class="m">Hi</h2><slot></slot>' },
+    { name: 'ui-author', html: '<style>.a { color: orange }</style><div data-part="custom" class="a">Hi</div>' },
+    { name: 'ui-row', html: '<style>.r { color: brown }</style><tr class="r"><td>1</td></tr>' },
+  ], '')
+  assert.equal(scopeRootOf(components.get('ui-card')!, components), 'ui-card, [data-part="ui-card"]')
+  assert.equal(scopeRootOf(components.get('ui-row')!, components), '[data-part="ui-row"]')
+  for (const name of ['ui-wrap', 'ui-slot', 'ui-mixed', 'ui-author']) {
+    assert.equal(scopeRootOf(components.get(name)!, components), undefined, name)
+  }
+  const react = new Map(reactFiles(components, 'try 1.0.0', new Map()).files.map(f => [f.file, f.text]))
+  assert.equal(run(react, 'UiCard', {}).props['data-part'], 'ui-card')
+  assert.equal(run(react, 'UiAuthor', {}).props['data-part'], 'custom')
+  assert.doesNotMatch(react.get('UiMixed.tsx')!, /data-part=/)
 })

@@ -21,7 +21,7 @@ const PARTS = [
   { name: 'ui-card', html: `<article id="{id}" data-x="\`\${id}\` \\ {{id}} { id }"><h3><slot name="head">No <b>head</b> &amp; {title=Untitled}</slot></h3><slot></slot>
   <ui-button title="{title}" tone="{tone}"><svg slot="icon" viewBox="0 0 8 8"><style>.s{fill:red}</style><path class="s" d="M1 1" stroke-width="{w=2}"/></svg>{action=Go}</ui-button><textarea>
 {title}</textarea></article>` },
-  { name: 'ui-twice', html: '<p><slot></slot> and <slot></slot><slot name="note"><i>none</i></slot></p>' },
+  { name: 'ui-twice', html: '<p data-tag="{tag=first}"><slot></slot> and <slot></slot><slot name="note"><i>none</i></slot></p>' },
   { name: 'ui-outer', html: '<ui-card title="{title}"><slot name="top" slot="head"></slot><slot></slot></ui-card>' },
   { name: 'ui-link', html: '<a href="{to}"><img src="asset:{file}" alt="">{to}</a>' },
   { name: 'ui-row', html: '<tr><td>{label}</td><td><slot></slot></td></tr>' },
@@ -94,8 +94,14 @@ test('an element of a release draws what its part draws and keeps its host node 
     const stayedAfter = place.querySelector('ui-button') === late
     const updatedTitle = place.querySelector('button')?.title
     other.append(late)
-    return [stayedBefore, stayedAfter, display, updatedTitle, pressed, other.querySelectorAll('button').length]
-  }), [true, true, 'contents', 'later', 2, 1])
+    // Re-rendering a multi-slot host whose slot holds another custom element must not double-wrap the cloned slot copy.
+    const twice = document.createElement('ui-twice'), inner = document.createElement('ui-button')
+    inner.textContent = 'Hi'
+    twice.setAttribute('tag', 'v1'); twice.append(inner); other.append(twice)
+    twice.setAttribute('tag', 'v2')
+    const twiceButtons = [...twice.querySelectorAll('button')].map(b => b.textContent)
+    return [stayedBefore, stayedAfter, display, updatedTitle, pressed, late.querySelectorAll('button').length, twice.querySelector('p')?.getAttribute('data-tag'), twiceButtons]
+  }), [true, true, 'contents', 'later', 2, 1, 'v2', ['Hi', 'Hi']])
 })
 
 /** What React makes of its elements. It has names of its own for some attributes, and leaves one out that is undefined or false. */

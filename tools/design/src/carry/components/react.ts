@@ -9,7 +9,7 @@ import { attributeOf, isBlank, isComment, isElement, isText } from '../../tree.t
 import { type Kind, typedTag } from './attributes.ts'
 import { onOneLine } from './element.ts'
 import { choosersIn, goesTo, openLists, valueOf } from './lists.ts'
-import { attributesOf, type Components, hasHole, type Hole, PAGE, partAt, piecesOf, textIn } from './part.ts'
+import { attributesOf, type Components, hasHole, type Hole, PAGE, partAt, piecesOf, scopeRootOf, textIn } from './part.ts'
 import { isNumber, nameIn, openProps, type Prop, takenBy } from './props.ts'
 import { spaceIn } from './space.ts'
 
@@ -47,6 +47,7 @@ export function reactFiles(components: Components, design: string, pictures: Rea
   const lists = openLists(components), propsOf = openProps(components, lists), lost: Loss[] = [], taken = new Set(TAKEN.map(name => name.toLowerCase())), called = new Map([...components.keys()].map(name => [name, nameIn(taken, name, 'capital')])), space = spaceIn(components)
   const files = [...components.values()].map((component): Written => {
     const { name, about, css, needs, tree } = component, { given, slots, chosen } = propsOf(name), inReact = called.get(name)!, file = `${inReact}.tsx`, types = new Set<string>(), others = new Map<string, string>(), names = new Set(taken), typed = nameIn(names, `${inReact}Props`, 'capital')
+    const scoped = Boolean(css && scopeRootOf(component, components))
     const apart = (text: string) => piecesOf(text, component), slotIn = (node: Tree.Node) => { const slot = slotOf(node); return slot === undefined ? undefined : slots.get(slot) }
     const lose = (what: string, outcome: Loss['outcome'], say: string) => { lost.push({ in: `components/${file}`, what: `${name}: ${what}`, outcome, say }) }
     let Pictures: string | undefined
@@ -171,8 +172,8 @@ export function reactFiles(components: Components, design: string, pictures: Rea
         return `{${slot}${otherwise.length ? ` ?? ${content(otherwise)}` : ''}}`
       }
       if (inner) return part(node)
-      // Mark top-level elements of styled parts with `data-part` so scoped component CSS (`@scope`) matches in React too.
-      const scope = root && name !== PAGE && css && attributeOf(node, 'data-part') === undefined ? [written('data-part', quoted(name))] : []
+      // Mark top-level elements of scoped parts with `data-part` so `@scope` matches in React too.
+      const scope = root && scoped && attributeOf(node, 'data-part') === undefined ? [written('data-part', quoted(name))] : []
       if (tag === 'textarea') return open(tag, [...attributes(node), ...scope, ...(textIn(node) ? [written('defaultValue', joined(filled(textIn(node))))] : [])], [])
       const inside = tag === 'style' ? [`{${joined(textIn(node).split(ASSET).map((text, i) => (i % 2 ? shown(text) : text)))}}`] : children(node)
       return open(typedTag(tag) ?? other(tag), [...attributes(node), ...scope, ...choices(node, () => 'defaultValue')], inside)

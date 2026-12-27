@@ -6,6 +6,7 @@ import { cssName, cssValue, schemeOf } from '../css.ts'
 import { type Definition, FACETS, type Foundation } from '../foundation.ts'
 import { ground, pageStyle } from '../ground.ts'
 import type { Loss } from '../loss.ts'
+import { ended } from '../syntax.ts'
 import { screenOf } from '../values.ts'
 import { type Decided, hasDark, madeOf, valueOf, writtenOf } from './decided.ts'
 import { along, ALONG, alongName, alongWith, KNOWN_WIDTH, living, SCREEN_WIDTH } from './live.ts'
@@ -92,10 +93,17 @@ function topLevelRules(css: string): string[] {
     }
     if (c === '{') brace++
     else if (c === '}') {
+      if (brace === 0 && paren === 0 && bracket === 0) {
+        // Discard stray top-level closing braces so malformed part CSS (or `ended()` padding) can never escape `@scope` or `@layer`.
+        const before = css.slice(start, i).trim()
+        if (before) rules.push(before)
+        start = i + 1
+        continue
+      }
       if (brace > 0) brace--
       if (brace === 0 && paren === 0 && bracket === 0) {
         const chunk = css.slice(start, i + 1).trim()
-        if (chunk) rules.push(chunk)
+        if (chunk && chunk !== '{}') rules.push(chunk)
         start = i + 1
       }
     } else if (c === '(') paren++
@@ -122,7 +130,7 @@ const indent = (text: string, by: string) => text.split('\n').map(line => (line 
  */
 export function scopeCss(css: string, root: string | undefined): string {
   const leading: string[] = [], statements: string[] = [], scoped: string[] = [], trailing: string[] = []
-  for (const chunk of topLevelRules(css)) {
+  for (const chunk of topLevelRules(ended(css))) {
     const head = chunk.replace(/^(?:\s|\/\*[^]*?\*\/)+/, '')
     if (!head) { trailing.push(chunk); continue }
     if (LEADING_GLOBAL.test(head)) leading.push(chunk)

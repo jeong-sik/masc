@@ -318,6 +318,25 @@ async function checkHarness(page, main, screenshot) {
   await dialog.locator('details').evaluate(node => { node.open = true })
   const fits = await measure('identifier')
   await screenshot('-identifier')
+  if (!fits) {
+    const data = await dialog.evaluate(panel => {
+      const select = panel.querySelector('#correction-target')
+      const widths = {}
+      for (const name of ['overflow:clip', 'contain:paint', 'contain:size layout paint', 'appearance:auto', 'display:block; overflow:hidden']) {
+        select.style.cssText = name
+        widths[name] = panel.scrollWidth
+      }
+      select.removeAttribute('style')
+      const parent = select.parentElement
+      for (const name of ['display:grid; grid-template-columns:minmax(0,1fr)', 'overflow:clip;overflow-clip-margin:4px', 'contain:paint']) {
+        parent.style.cssText = name
+        widths[name + ' parent'] = panel.scrollWidth
+      }
+      parent.removeAttribute('style')
+      return widths
+    })
+    console.info('Harness diagnostic widths', JSON.stringify(data))
+  }
   await dialog.locator('details').evaluate(node => { node.open = false })
   await dialog.evaluate(node => { node.scrollTop = 0 })
   await screenshot('-harness')
@@ -342,10 +361,18 @@ async function checkHarness(page, main, screenshot) {
     await measure('explicit-tab')
     await share.evaluate(n => n.removeAttribute('tabindex'))
   }
-  assert(fits, 'Submission identity overflows the dialog')
   assert(reached, 'Tab should reach the sharing checkbox from the preview')
+  assert.equal(await share.isChecked(), false)
   await page.keyboard.press('Space')
   assert(await share.isChecked())
+  await measure('shared')
+  await screenshot('-selection')
+  console.info('Harness window', await dialog.evaluate(n => JSON.stringify({
+    width: innerWidth, quoteTop: n.querySelector('blockquote').getBoundingClientRect().top,
+    submitBottom: n.querySelector('button[type=submit]').getBoundingClientRect().bottom,
+    panel: n.getBoundingClientRect(), scroll:n.scrollTop, content:n.scrollHeight,
+  })))
+  assert(fits, 'Submission identity overflows the dialog')
   assert(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth), 'Preview overflows the dialog')
   // The two-line fixture and the full action fit without scrolling. A
   // locator click would silently scroll a clipped button into view.

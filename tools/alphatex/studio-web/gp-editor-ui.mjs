@@ -73,6 +73,7 @@ export function shell(host) {
         <section data-gp="instrument" aria-label="기보 악기 입력" hidden></section>
         <section data-gp="mix" aria-label="믹서와 마스터링" hidden></section>
         <section data-gp="practice" aria-label="선택 구간 연습" hidden></section>
+        <section data-gp="recording" aria-label="악보에 맞춘 반주" hidden></section>
       </aside>
      </div>
      <div data-gp="overviewDivider" hidden></div>

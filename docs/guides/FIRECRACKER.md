@@ -162,8 +162,11 @@ allow = ["github.com", "api.github.com"]
   호스트 프록시가 목적지를 조회한다. 사설 주소로 가는 연결은 거절한다.
   허용 목록을 바꾸면 다음 CONNECT부터 다시 판단한다.
   [허용 목록과 요청 로그](../operations/egress-policy-runbook.md)를 참고한다.
-- 설정 화면은 서버가 프록시를 열 수 있는 런타임에만 `policy`를 표시한다.
+- 대시보드와 터미널은 서버가 프록시를 열 수 있는 런타임에만 `policy`를 제안한다.
+  Linux에서는 먼저 Firecracker를 선택한다. macOS에서 백엔드를 비우면
+  Apple Container 기본값을 쓰고 Keeper 파일에 백엔드를 추가하지 않는다.
   TOML에 Kata나 Microsandbox와 함께 저장해도 부팅 단계에서 거절한다.
+  서버와 설정 화면은 같은 버전을 사용한다.
 - 모드를 바꾸기 전에 Keeper를 일시정지하고 저장한 뒤 다시 시작한다.
   프록시가 열리지 않으면 작업 공간의 `runtime.toml`, Keeper 시작 로그,
   MASC와 같은 소스에서 만든 게스트 shim을 확인한다.
@@ -176,6 +179,10 @@ Keeper마다 겹치지 않는 IPv4 주소와 단일 큐 전용 TAP 하나가 필
 먼저 TAP을 활성화한다. MASC 계정이 `/dev/net/tun`을 읽고 쓸 수 있어야 한다.
 TAP에 사용자나 그룹을 지정했다면 해당 계정이 두 조건을 모두 만족해야 한다.
 MASC가 호스트의 라우팅이나 방화벽을 바꾸지 않는다.
+같은 계정에서 다른 Keeper가 이미 사용하는 TAP을 지정하면 전환을 거절한다.
+두 Keeper는 기존 게스트를 유지한다. TAP을 넘길 때는 먼저 기존 게스트를 중지한다.
+다른 계정이나 MASC 밖에서 실행한 프로그램은 이 잠금을 공유하지 않는다.
+이 경우 장치를 먼저 점유하면 기존 게스트를 내린 뒤 새 부팅이 실패할 수 있다.
 `ip tuntap show`와 `ip link show dev fc-worker`로 권한과 상태를 확인한다.
 `UP`은 관리자가 켠 상태다. 게스트가 붙기 전에는 `NO-CARRIER`도 보일 수 있다.
 
@@ -267,4 +274,6 @@ bash scripts/firecracker/smoke.sh "$kernel" "$rootfs"
 예를 들어 `bash scripts/firecracker/smoke.sh "$kernel" "$rootfs" fc-test 192.0.2.1 192.0.2.2`다.
 이 명령은 해당 TAP을 만들거나 지우지 않는다.
 게스트 주소와 기본 경로, DNS 설정 파일과 재부팅 전후 통신을 확인한다.
+두 번째 Keeper에 같은 TAP을 지정해서 기존 VM이 모두 유지되는지 확인한다.
+첫 VM을 내린 다음 두 번째 VM에서 TAP 통신과 작업 파일을 확인한다.
 외부 DNS 질의나 인터넷 연결은 시험하지 않는다.

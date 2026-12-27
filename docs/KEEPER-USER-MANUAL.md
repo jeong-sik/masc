@@ -934,8 +934,8 @@ allow = ["github.com", "api.github.com", "*.githubusercontent.com"]
 ```
 
 A bare host admits port 443 and a wildcard excludes its apex.
-Apple Container and Firecracker support `policy`. The dashboard offers it
-only for runtimes listed by the server. A microVM declaration written
+Apple Container and Firecracker support `policy`. The dashboard and terminal
+offer it only for runtimes listed by the server. A microVM declaration written
 directly to TOML can still name Kata or Microsandbox with `policy`.
 MASC refuses to boot that guest. It never switches to `inherit`.
 

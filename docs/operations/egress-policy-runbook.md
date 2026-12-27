@@ -19,8 +19,10 @@ Keeper's allowlist.
 | `docker` | Refused — the Docker egress boundary is unmeasured |
 | `remote_ssh` | Refused — an endpoint's network is its own host's policy |
 
-The dashboard reads `policy_backends` from the server's `keeper.network_mode`
-schema. Deploy the dashboard and server from the same revision.
+The dashboard and terminal read `policy_backends` from the server's
+`keeper.network_mode` schema. Use the clients and server from the same revision.
+When the runtime is unset, the editors check the server's default. It is
+Apple Container on macOS. Select Firecracker explicitly on Linux.
 The Docker and SSH profiles reject `policy` when MASC reads the declaration.
 A saved microVM declaration can still name a backend without a policy
 transport. In that case MASC opens no proxy and refuses to boot the guest.

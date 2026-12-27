@@ -1,3 +1,4 @@
 ### Added
 
-- Firecracker Keepers can select `network_mode = "policy"` at creation or in settings. The guest has no network interface beyond loopback. An authenticated CONNECT proxy over vsock checks the Keeper's allowlist on each request. Only `inherit` needs a dedicated TAP.
+- Firecracker Keepers can select `network_mode = "policy"` at creation or in settings. An authenticated CONNECT proxy over vsock checks the Keeper's allowlist on each request. The guest has only loopback. The dashboard and terminal read the available proxy runtimes from the server.
+- In `inherit` mode, another Keeper using the same Firecracker store must release its TAP before a guest can take it over.

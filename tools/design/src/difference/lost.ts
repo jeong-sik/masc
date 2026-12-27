@@ -4,11 +4,16 @@
 // they use has another value. What pushed them is left out: nearly every push
 // begins at an edit, and then its author would read the broken line as a part of
 // what they wanted. So are the rules of the styles and the parts, since one of
-// them reaches many places.
-import { movable } from './axes.ts'
+// them reaches many places. Only one that kept the line itself counts, and one
+// that goes by a class which this element was given. And where one element of
+// the sheet asks for another part now, what is given to that lies as the other
+// part has it, and no longer as in the places that ask for the first one still.
+import { aligned } from './aligned.ts'
+import { end, movable, start, X } from './axes.ts'
 import { beyond } from './beyond.ts'
 import type { Causes } from './causes.ts'
-import { ALIGNED, type Along, type Broken, type Chains, chains, type Kept, kept, SEEN, type Side } from './edges.ts'
+import { dubbed } from './classes.ts'
+import { ALIGNED, type Along, bounded, type Broken, type Chains, chains, edgesOf, type Kept, kept, SEEN, type Side } from './edges.ts'
 import type { Finding } from './finding.ts'
 import type { Laid, Thing } from './laid.ts'
 import { called, px } from './say.ts'
@@ -107,18 +112,36 @@ export function lost(laid: Laid, causes: Causes, wrote: Wrote): Finding[] {
 
   const names = new Set(causes.names.flatMap(({ name }) => (causes.still.has(name) ? [] : [name])))
   /** What was done to an element itself that can have moved its edges. */
-  const itself = (t: Thing, along: Along): string[] => [...causes.of(t, movable[along]), wrote.room(t) ?? ''].filter(key => key === t.mark || names.has(key))
+  const itself = (t: Thing, along: Along): string[] => [
+    ...[...causes.of(t, movable[along]), wrote.room(t) ?? ''].filter(key => key === t.mark || names.has(key)), ...(dubbed(laid, t, movable[along]) ? [t.mark] : []),
+  ]
+  /** An element, and all in its words that stand at that edge of them. Whatever is done to one of these moves the edge. */
+  const edging = (t: Thing, side: Side): readonly Thing[] => {
+    if (side !== 'left' && side !== 'right') return [t]
+    const all = [t]
+    for (const o of all) all.push(...laid.boxes.inside(o).filter(c => (c.is ?? c.was)!.dress.style['display']?.startsWith('inline')))
+    return all.filter(o => o === t || (['was', 'is'] as const).some(when => {
+      const one = t[when], at = one && !bounded(one) ? edgesOf(one, 'x')?.sides[side] : undefined
+      return at !== undefined && Math.abs((side === 'left' ? start : end)(o, when, X) - at) <= ALIGNED
+    }))
+  }
+
+  /** Who asks for another part that lays out one of the two, or what that stands in. One further out holds both, and moves them as one. */
+  const relaid = ({ a, b, both }: Broken): string[] => { const [mine, other] = chain.apart(a, b); return [...mine, ...(both ? other : [])].flatMap(t => wrote.relaid(t) ?? []) }
+
+  const kept = aligned(laid, causes, chain)
 
   // A part that is used several times lost the same in each place.
   const inner = (t: Thing) => t.mark.replace(/^[^/]*/, ''), place = (t: Thing) => t.mark.replace(/\/.*$/, '')
   const alike = Map.groupBy([...out, ...told], one => (inner(one.a) && place(one.a) === place(one.b) ? `${one.side} ${inner(one.a)} ${inner(one.b)} ${Math.round(one.far)}` : one))
   return [...alike.values()].map((all): Finding => {
-    const [one, ...others] = all, two = all.flatMap(({ a, b, both, side }) => (both ? [a, b] : [a]).map(thing => ({ thing, along: axisOf(side) })))
+    const [one, ...others] = all, two = all.flatMap(({ a, b, both, side }) => (both ? [a, b] : [a]).flatMap(t => edging(t, side)).map(thing => ({ thing, along: axisOf(side) })))
     const { side, a, b, far, more, beyond } = one!, [edge, on, back] = SAID[side], pair = [a, b].sort((x, y) => order.get(x)! - order.get(y)!).map(t => t.mark)
     const many = more ? `and ${more} more are` : 'is', also = others.length ? `, and so in ${others.length} more place${others.length > 1 ? 's' : ''}` : ''
+    const went = beyond ? [] : all.map(o => kept(o, axisOf(o.side)))
     return {
       key: `${pair.join(' ')} ${side}`, kind: 'lost', thing: a,
-      hangs: two.flatMap(({ thing, along }) => itself(thing, along)), or: two.flatMap(({ thing }) => (wrote.swapped(thing) ? [thing.mark] : [])),
+      hangs: [...two.flatMap(({ thing, along }) => itself(thing, along)), ...all.flatMap(relaid), ...(went.every(keys => keys.size) ? went.flatMap(keys => [...keys]) : [])], or: two.flatMap(({ thing }) => (wrote.swapped(thing) ? [thing.mark] : [])),
       what: beyond ? { always: `now ends beyond ${called(b)} and all else above and below it`, text: `by ${px(far)}px${also}` }
         : { always: `${many} no longer in line with ${edge} of ${called(b)}`, text: `${px(Math.abs(far))}px ${far > 0 ? on : back}${also}` },
     }

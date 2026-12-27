@@ -17,6 +17,8 @@ export interface Wrote {
   room(thing: Thing): string | undefined
   /** Whether it was moved in the page. */
   moving(thing: Thing): boolean
+  /** The element of the sheet that asks for another part, or for one or none, where it is this one or this one is given to it. */
+  relaid(thing: Thing): string | undefined
   /** Whether one that is told to have moved past it stayed perhaps, and it was moved itself. */
   swapped(thing: Thing): boolean
   /** What was written of an element, or else around it and in it, for rules that count and look around. Or anywhere, for one that looks so far. */
@@ -155,6 +157,8 @@ export function wroteIn(both: Laid, which: Paired): Wrote {
   return {
     findings: findings.map(f => (f.kind === 'words' ? { ...f, or: [...f.or ?? [], ...[...f.hangs].filter(key => !keys.has(key))] } : f)),
     key: t => other.get(t), room: t => (roomy.has(t) || !isBoth(t) ? other.get(t) : undefined), moving: t => movers.has(t), swapped: t => swapped.has(t),
+    // A part that asks for another one does so at many places, and nobody knows what a page typed anew asked for there before.
+    relaid(t) { const by = writer.relaid(t); return by?.startsWith('<') ? undefined : by },
     around(t, anywhere) {
       const own = other.get(t)
       if (own !== undefined) return [own]

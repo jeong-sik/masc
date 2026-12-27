@@ -19,6 +19,8 @@ export interface Writer {
   moved(thing: Thing, passed: readonly Thing[]): Author
   /** Who gave it to another place, or that place to another one. Nobody where one was only put around it, or taken from around it. */
   regave(thing: Thing): string | undefined
+  /** Who asks for another part, or for one or none, with this element or with the place that it is given to. Another text says then how things lie in it. */
+  relaid(thing: Thing): string | undefined
   /** Who asks for another part, or gives something else to a part. */
   gives(thing: Thing): string
   /** Who wrote what stands in one that was there and still is. In one of the sheet parts can write words without an element around them. */
@@ -194,6 +196,7 @@ export function writerOf({ before, after, things, text: { holder } }: Laid, { to
     },
     // The places of a page that was typed anew are only taken for each other by what they show.
     regave(t) { const [old, now] = [placesOf(t, 'was'), placesOf(t, 'is')]; return typed || same(kept(old, 'was'), kept(now, 'is')) ? undefined : turned(t.is!.mark, old, now) },
+    relaid(t) { return first(SIDES, side => { const mark = t[side]?.mark; return mark === undefined ? undefined : reasks(mark, side) ?? reasks(givenTo[side].get(mark), side) }) },
     gives(t) {
       const { mark } = t.is!, [had, has] = [placeAt(t.was!.mark, 'was')?.given, placeAt(mark, 'is')?.given]
       return rewrote(mark, had?.[''] !== has?.['']) ?? inSheet(mark, 'is')

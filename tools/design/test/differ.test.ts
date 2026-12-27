@@ -184,21 +184,59 @@ test('a line that broke was not asked for, unless one of its two elements was ch
     { foundation: SPACES.replace('#2a1c12', '#b3401a').replace('200ms', '300ms'), edits: [{ old: 'margin:0}', new: 'margin:0} p:first-child span{position:relative;left:20px}' }] },
     // The foundation has a name that is called page, which is not the page that was typed anew.
     { html: LIST.html.replace('margin:0}', 'margin:0} p:first-child span{position:relative;left:20px}') },
+    // Its class is new, and does something else.
+    { edits: [{ old: 'margin:0}', new: 'margin:0} .far{color:#b3401a} p:first-child span{position:relative;left:20px}' }, { in: 'e4', old: '<span', new: '<span class="far"' }] },
     // Other words in the price that stayed are no reason for the other one to leave.
     { edits: [{ old: 'margin:0}', new: 'margin:0} p:last-child span{position:relative;left:20px}' }, { in: 'e4', old: '4,000', new: '4,100' }] },
   ]
   for (const change of pushed) {
     const { followed, unasked } = await after(change)
     assert.deepEqual(keys(unasked), [PRICES])
-    assert.ok(keys(followed).some(key => key.endsWith(' place')))
+    assert.ok(followed.some(({ say }) => /\bmoved\b/.test(say)))
   }
-  const itself: readonly Change[] = [{ foundation: SPACES.replace('gap = 8px', 'gap = 20px') }, { edits: [{ in: 'e4', old: 'var(--gap)', new: '30px' }] }]
+  const itself: readonly Change[] = [
+    { foundation: SPACES.replace('gap = 8px', 'gap = 20px') }, { edits: [{ in: 'e4', old: 'var(--gap)', new: '30px' }] },
+    { edits: [{ old: 'margin:0}', new: 'margin:0} .far{position:relative;left:20px}' }, { in: 'e4', old: '<span', new: '<span class="far"' }] },
+  ]
   for (const change of itself) {
     const { followed, unasked } = await after(change)
     assert.deepEqual(unasked, [])
     assert.ok(keys(followed).includes(PRICES))
   }
   assert.deepEqual((await after({ edits: [{ move: 'e4', where: 'before', of: 'e3' }] })).unasked, [])
+
+  // Here a text begins with a word that was given the class, so the edge of the text is where that word stands.
+  const texts = await studio(t, { html: '<style>body{margin:20px} p{margin:0}</style><main><p><cite>Rye</cite> is back</p><p>Open on Thursday</p></main>' }, ['390'])
+  const lost = async (rules: string) => keys((await texts.after({ edits: [{ old: 'p{margin:0}', new: `p{margin:0} ${rules}` }, { in: 'e3', old: '<cite', new: '<cite class="out"' }] })).unasked)
+  assert.deepEqual(await lost('.out{margin-left:-8px}'), [])
+  assert.deepEqual(await lost('.out{color:#b3401a} p:first-child{margin-left:-8px}'), ['e2 e4 left'])
+
+  // Whoever asks for another part asks for all that it does to what it is given, but not for what else pushes the words beside that.
+  const card = (part: string, words: string) => `<${part}><p>${words}</p></${part}>`, rye = card('day-card', 'Rye')
+  const cards = await studio(t, {
+    html: `<style>p{margin:0}</style><main>${rye}${card('day-card', 'Fig')}${card('day-card', 'Oat and honey')}</main>`,
+    parts: { 'day-card': '<section style="padding:16px"><slot></slot></section>', 'day-row': '<div><slot></slot></div>' },
+  }, ['390'])
+  const unasked = async (now: string, css = '') => keys((await cards.after({ edits: [{ old: rye, new: now }, { old: 'p{margin:0}', new: `p{margin:0} ${css}` }] })).unasked)
+  for (const now of [card('day-row', 'Rye'), '<div><p>Rye</p></div>']) {
+    assert.deepEqual(await unasked(now), [], now)
+    assert.deepEqual([...new Set((await unasked(now, 'main>:nth-child(2) p{margin-left:20px}')).map(key => key.includes('e5')))], [true], now)
+  }
+})
+
+test('a line went with the declaration that kept it, unless something else would have broken it all the same', PATIENT, async t => {
+  // The button sits in the middle of its row, the second card beside the first, and the second box at the top of its cell.
+  const html = `<style>body{margin:0} p{margin:0;font-size:40px;line-height:40px} button{padding:0;height:60px} .row{display:grid;grid-template-columns:200px 100px;align-items:center}
+.days{display:grid;grid-template-columns:100px 100px} .day{height:40px;border:1px solid} table{border-spacing:0} td{padding:0;height:90px;vertical-align:top} i{display:block;height:20px;border:1px solid} .tall{height:50px}</style>
+<main><div class="row"><p>14</p><button>Order</button></div><div class="days"><div class="day">Rye</div><div class="day">Fig</div></div><table><tr><td><i></i></td><td><i class="tall"></i></td></tr></table></main>`
+  const { after } = await studio(t, { html }, ['390'])
+  const row = { old: 'align-items:center', new: 'align-items:start' }, days = (columns: string) => ({ old: 'columns:100px 100px', new: `columns:${columns}` }), cells = { old: 'vertical-align:top', new: 'vertical-align:bottom' }
+  const lines = async (edits: readonly SheetEdit[]) => { const { followed, unasked } = await after({ edits }); return [followed, unasked].map(all => keys(all).filter(key => / (left|top|middle)$/.test(key)).map(key => key.split(' ').at(-1))) }
+  for (const [edit, side] of [[row, 'middle'], [days('100px'), 'top'], [cells, 'top']] as const) assert.deepEqual(await lines([edit]), [[side], []], edit.new)
+  // A margin moves the button besides, and a new day takes the place of the first one.
+  assert.deepEqual(await lines([row, { old: 'button{', new: 'button{margin-top:30px;' }]), [[], ['middle']])
+  const [followed, unasked = []] = await lines([days('120px 100px'), { put: '<div class="day">Nut</div>', where: 'before', of: 'e6' }])
+  assert.deepEqual([followed, unasked.includes('top')], [[], true])
 })
 
 test('a move leads back to whoever was moved, also where another one seems to have moved instead', PATIENT, async t => {

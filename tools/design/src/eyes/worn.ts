@@ -40,6 +40,10 @@ export interface Look {
   readonly colour?: string
   /** Where the first line of its own words stands. */
   readonly line?: Line
+  /** How it sets what it holds in rows and columns, such as "grid 3 row none" for three columns, if it does. */
+  readonly lays?: string
+  /** By what it sits in such a row or column itself, such as "center", and what is in a cell of a table in that. */
+  readonly sits?: { readonly x?: string; readonly y?: string }
   /** What `Placed` says of all others, for one that is not drawn or has no box itself, such as by `display: contents`. */
   readonly bare?: Pick<Placed, 'tag' | 'within' | 'words'>
 }
@@ -208,6 +212,24 @@ export function readWorn(MARK: string, OF: string, OURS: string): Worn {
     const s = getComputedStyle(e), lettered = e.localName === 'text' || e.localName === 'tspan'
     return [...PAINTS, ...(lettered ? ['font-size', 'font-family', 'font-weight'] : [])].map(p => s.getPropertyValue(p)).join(' ')
   }
+  interface Rows { readonly lays: string; readonly x?: string; readonly y?: string }
+  const rows = new Map<Element, Rows | undefined>()
+  /** How an element sets what it holds in rows and columns, and by what this sits there unless it says so itself. */
+  const rowsOf = (e: Element): Rows | undefined => {
+    if (rows.has(e)) return rows.get(e)
+    const s = getComputedStyle(e), isColumn = s.flexDirection.startsWith('column')
+    const is = /flex$/.test(s.display) ? { lays: `flex ${s.flexDirection} ${s.flexWrap}`, ...(isColumn ? { x: s.alignItems } : { y: s.alignItems }) }
+      : /grid$/.test(s.display) ? { lays: `grid ${s.gridTemplateColumns.match(/[\d.]+px/g)?.length ?? 0} ${s.gridAutoFlow} ${short(s.gridTemplateAreas)}`, x: s.justifyItems, y: s.alignItems } : undefined
+    rows.set(e, is)
+    return is
+  }
+  const sitsIn = (e: Element, s: CSSStyleDeclaration): Look['sits'] => {
+    if (s.display === 'table-cell') return { y: s.verticalAlign }
+    let above = e.parentElement
+    while (above && getComputedStyle(above).display === 'contents') above = above.parentElement
+    const by = above && !/absolute|fixed/.test(s.position) ? rowsOf(above) : undefined, own = (self: string, all: string) => (self === 'auto' ? all : self)
+    return by && { ...(by.x ? { x: own(by.y ? s.justifySelf : s.alignSelf, by.x) } : {}), ...(by.y ? { y: own(s.alignSelf, by.y) } : {}) }
+  }
   /** A field of a form can be named "attributes", and hides those of the form from whoever asks the form. The name of a slot shows nowhere, and is left only where no part takes the element. */
   const attributesOf = (e: Element) => e.getAttributeNames().filter(name => !name.startsWith(OURS) && name !== 'data-eyes' && name !== 'slot').map(name => [name, e.getAttribute(name) ?? ''] as const)
   /** And how it is written. */
@@ -224,6 +246,7 @@ export function readWorn(MARK: string, OF: string, OURS: string): Worn {
     const style = comes(s, !!own)
     // Every element has it from what holds it, and only these are drawn with it.
     if (/^(input|progress)$/.test(e.localName) && s.accentColor !== 'auto') style['accent-color'] = hex(s.accentColor)
+    const lays = rowsOf(e)?.lays, sits = sitsIn(e, s)
     const box = e.getBoundingClientRect(), bare = !(box.width || box.height) || !e.checkVisibility({ visibilityProperty: true, opacityProperty: true })
     looks[mark] = {
       dress: dressed({ style, ...beside(e, '::before'), ...beside(e, '::after'), rules: [...(applied.get(mark) ?? [])] }),
@@ -233,6 +256,8 @@ export function readWorn(MARK: string, OF: string, OURS: string): Worn {
       ...(uses.length ? { uses } : {}),
       ...(shows.length ? { shows, colour: hex(s.color) } : {}),
       ...(line ? { line } : {}),
+      ...(lays ? { lays } : {}),
+      ...(sits ? { sits } : {}),
       ...(bare ? { bare: { tag: e.localName, within: e.parentElement?.closest(`[${MARK}]`)?.getAttribute(MARK) ?? undefined, words: own.slice(0, MOST_WORDS) } } : {}),
       ...(inner.length ? { inner: hash(inner.map(source).join('\n')) } : {}),
       ...(svg ? { paints: hash(inner.map(paint).join('\n')) } : {}),

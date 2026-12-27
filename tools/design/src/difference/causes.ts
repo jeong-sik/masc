@@ -44,6 +44,9 @@ export interface Causes {
   handed(thing: Thing, such: Such): ReadonlySet<string>
 }
 
+/** The rules that reach an element in this frame. */
+export const applied = (one: One | undefined, all: readonly Rule[]): Rule[] => (one?.dress.rules ?? []).flatMap(i => { const r = all[i]; return r?.on ? [r] : [] })
+
 /** The rules that are in both, as they were and as they are. One that only got another selector is still that rule. */
 function sameRules(before: readonly Rule[], after: readonly Rule[]): Map<Rule, Rule> {
   const now = new Map<Rule, Rule>(), taken = new Set<Rule>()
@@ -81,7 +84,7 @@ function apart(property: string, value: string): readonly (readonly [property: s
   if (property === 'gap') return [['row-gap', a], ['column-gap', b]]
   return [a, b, c, d].map((v, i) => [property === 'inset' ? SIDES[i]! : `${property}-${SIDES[i]!}`, v])
 }
-const whole = (sets: Readonly<Record<string, string>>): Record<string, string> => Object.fromEntries(Object.entries(sets).flatMap(([p, v]) => apart(p, v)))
+export const whole = (sets: Readonly<Record<string, string>>): Record<string, string> => Object.fromEntries(Object.entries(sets).flatMap(([p, v]) => apart(p, v)))
 /** Whether one of two properties sets the other, too, as `font` does with `font-size`. */
 const meet = (one: string, other: string) => one === other || one.startsWith(`${other}-`) || other.startsWith(`${one}-`)
 
@@ -220,7 +223,6 @@ export function causesOf({ before, after, things, page, text: { holder } }: Laid
     return found
   }
 
-  const applied = (one: One | undefined, all: readonly Rule[]) => (one?.dress.rules ?? []).flatMap(i => { const r = all[i]; return r?.on ? [r] : [] })
   const shown = new Set<Rule>()
   const search = (thing: Thing, such: Such): Set<string> => {
     const { was, is } = thing, found = new Set<string>()

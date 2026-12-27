@@ -85,14 +85,16 @@ module Ready_set = Set.Make (Ready_order)
 
 type 'cursor view =
   { cursor : 'cursor
+  ; keeper : string (** Every partition in [by_id] is this Keeper's. *)
   ; by_id : t Id_map.t
   ; ready : Ready_set.t
   ; completed : Id_set.t
   ; live_candidate_owner : string Id_map.t
   }
 
-let empty_view cursor =
+let empty_view ~keeper_name cursor =
   { cursor
+  ; keeper = keeper_name
   ; by_id = Id_map.empty
   ; ready = Ready_set.empty
   ; completed = Id_set.empty
@@ -404,7 +406,20 @@ let validate_root_identity partition =
          partition.partition_id)
 ;;
 
+let validate_keeper_identity ~keeper_name partition =
+  if String.equal partition.keeper_name keeper_name
+  then Ok ()
+  else
+    Error
+      (Printf.sprintf
+         "Board attention partition keeper mismatch expected=%s actual=%s partition=%s"
+         keeper_name
+         partition.keeper_name
+         partition.partition_id)
+;;
+
 let apply_row view partition =
+  let* () = validate_keeper_identity ~keeper_name:view.keeper partition in
   let* () = validate_root_identity partition in
   match Id_map.find_opt partition.partition_id view.by_id with
   | None -> add_partition_indexes view partition
@@ -521,7 +536,7 @@ let publish_cached entry observed view =
   ignore (Atomic.compare_and_set entry.cached observed (Some view) : bool)
 ;;
 
-let read_view_blocking ledger_path =
+let read_view_blocking ~keeper_name ledger_path =
   let entry = cache_entry ledger_path in
   let observed = Atomic.get entry.cached in
   let after = Option.map (fun view -> view.cursor) observed in
@@ -537,7 +552,7 @@ let read_view_blocking ledger_path =
     let base =
       match observed with
       | Some view -> view
-      | None -> empty_view snapshot.cursor
+      | None -> empty_view ~keeper_name snapshot.cursor
     in
     let* view = apply_rows base rows in
     let view = { view with cursor = snapshot.cursor } in
@@ -545,33 +560,17 @@ let read_view_blocking ledger_path =
     Ok view
 ;;
 
-let read_view ledger_path =
+let read_view ~base_path ~keeper_name =
+  let ledger_path = path ~base_path ~keeper_name in
   run_blocking "board-attention-partition-read" (fun () ->
     let entry = cache_entry ledger_path in
-    Stdlib.Mutex.protect entry.mutation_mutex (fun () -> read_view_blocking ledger_path))
-;;
-
-let validate_keeper_identity ~keeper_name view =
-  Id_map.fold
-    (fun _ partition result ->
-       let* () = result in
-       if String.equal partition.keeper_name keeper_name
-       then Ok ()
-       else
-         Error
-           (Printf.sprintf
-              "Board attention partition keeper mismatch expected=%s actual=%s partition=%s"
-              keeper_name
-              partition.keeper_name
-              partition.partition_id))
-    view.by_id
-    (Ok ())
+    Stdlib.Mutex.protect entry.mutation_mutex (fun () ->
+      read_view_blocking ~keeper_name ledger_path))
 ;;
 
 let load ~base_path ~keeper_name =
-  let* view = read_view (path ~base_path ~keeper_name) in
-  let* () = validate_keeper_identity ~keeper_name view in
-  Ok (view_partitions view)
+  let+ view = read_view ~base_path ~keeper_name in
+  view_partitions view
 ;;
 
 let validate_serialized ~base_path ~ledger_path contents =
@@ -579,12 +578,10 @@ let validate_serialized ~base_path ~ledger_path contents =
   then Error "incomplete partition ledger tail; owner recovery required"
   else
     let* rows, _confirmations = parse contents in
-    let* view = apply_rows (empty_view ()) rows in
-    match Id_map.choose_opt view.by_id with
-    | None -> Ok ()
-    | Some (_, partition) ->
-      let keeper_name = partition.keeper_name in
-      let* () = validate_keeper_identity ~keeper_name view in
+    match rows with
+    | [] -> Ok ()
+    | { keeper_name; _ } :: _ ->
+      let* _view = apply_rows (empty_view ~keeper_name ()) rows in
       let expected_path = path ~base_path ~keeper_name in
       if String.equal expected_path ledger_path then Ok ()
       else Error (Printf.sprintf
@@ -610,8 +607,7 @@ let update ~base_path ~keeper_name decide =
   run_blocking "board-attention-partition-update" (fun () ->
     let entry = cache_entry ledger_path in
     Stdlib.Mutex.protect entry.mutation_mutex (fun () ->
-      let* view = read_view_blocking ledger_path in
-      let* () = validate_keeper_identity ~keeper_name view in
+      let* view = read_view_blocking ~keeper_name ledger_path in
       let* rows, result = decide view in
       match rows with
       | [] -> Ok result
@@ -636,8 +632,7 @@ let update_exact ?ready_confirmation ~base_path ~keeper_name decide =
   run_blocking "board-attention-partition-exact-update" (fun () ->
     let entry = cache_entry ledger_path in
     Stdlib.Mutex.protect entry.mutation_mutex (fun () ->
-      let* view = read_view_blocking ledger_path in
-      let* () = validate_keeper_identity ~keeper_name view in
+      let* view = read_view_blocking ~keeper_name ledger_path in
       let* rows, result = decide view in
       match rows with
       | [] -> Error "exact partition update must append a cursor-fenced row"
@@ -988,8 +983,7 @@ let recover_for_process_start ~now ~base_path ~keeper_name =
       | Error error -> Error error
       | Ok snapshot ->
         let* rows, confirmations = parse snapshot.bytes in
-        let* current = apply_rows (empty_view snapshot.cursor) rows in
-        let* () = validate_keeper_identity ~keeper_name current in
+        let* current = apply_rows (empty_view ~keeper_name snapshot.cursor) rows in
         let view = view_partitions current in
         let settled_receipt_gate =
           settled_receipt_gate
@@ -1046,7 +1040,7 @@ let recover_for_process_start ~now ~base_path ~keeper_name =
            | Error error -> Error error
            | Ok cursor ->
              List.iter log_released_blocked_root view;
-             let* compacted = apply_rows (empty_view cursor) latest in
+             let* compacted = apply_rows (empty_view ~keeper_name cursor) latest in
              Atomic.set entry.cached (Some compacted);
              Ok recovered)))
 ;;
@@ -1061,8 +1055,7 @@ let prune_settled_receipts_locked
       ~base_path
       ~keeper_name
   =
-  let* cached = read_view_blocking ledger_path in
-  let* () = validate_keeper_identity ~keeper_name cached in
+  let* cached = read_view_blocking ~keeper_name ledger_path in
   let any_settled =
     Id_map.exists
       (fun _ (partition : t) ->
@@ -1089,8 +1082,7 @@ let prune_settled_receipts_locked
     | Error error -> Error error
     | Ok snapshot ->
       let* rows, confirmations = parse snapshot.bytes in
-      let* current = apply_rows (empty_view snapshot.cursor) rows in
-      let* () = validate_keeper_identity ~keeper_name current in
+      let* current = apply_rows (empty_view ~keeper_name snapshot.cursor) rows in
       let view = view_partitions current in
       let gate =
         settled_receipt_gate
@@ -1140,7 +1132,7 @@ let prune_settled_receipts_locked
           Atomic.set entry.cached None;
           Error error
         | Ok cursor ->
-          let* compacted = apply_rows (empty_view cursor) kept in
+          let* compacted = apply_rows (empty_view ~keeper_name cursor) kept in
           Atomic.set entry.cached (Some compacted);
           List.iter
             (fun (partition_id, candidate_id, settled_at) ->
@@ -1228,8 +1220,7 @@ let claim_ready_exact
   run_blocking "board-attention-partition-exact-claim" (fun () ->
     let entry = cache_entry ledger_path in
     Stdlib.Mutex.protect entry.mutation_mutex (fun () ->
-      let* view = claim_not_written (read_view_blocking ledger_path) in
-      let* () = claim_not_written (validate_keeper_identity ~keeper_name view) in
+      let* view = claim_not_written (read_view_blocking ~keeper_name ledger_path) in
       match Id_map.find_opt partition_id view.by_id with
       | None -> Ok None
       | Some selected when Generation.equal selected.generation generation ->
@@ -1522,8 +1513,7 @@ let confirm_ready ~base_path ~(partition : t) =
 ;;
 
 let completed ~base_path ~keeper_name =
-  let* view = read_view (path ~base_path ~keeper_name) in
-  let* () = validate_keeper_identity ~keeper_name view in
+  let* view = read_view ~base_path ~keeper_name in
   Id_set.fold
     (fun partition_id result ->
        let* completed = result in

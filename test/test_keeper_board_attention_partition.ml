@@ -2030,6 +2030,35 @@ let test_progress_transition_table_names_every_pair () =
     shapes
 ;;
 
+(* A row counts for the Keeper whose ledger holds it. The row of another
+   Keeper refuses the ledger, whoever wrote it there. *)
+let test_a_ledger_with_the_row_of_another_keeper_is_refused () =
+  with_temp_base "board-attention-partition-other-keeper" @@ fun base_path ->
+  let ledger_of keeper_name =
+    let context =
+      `Assoc [ "lane_keeper_name", `String keeper_name; "board_interests", `List [] ]
+    in
+    let candidate =
+      candidate ~keeper_name ~context ~id:("candidate-of-" ^ keeper_name) ~recorded_at:1.0 ()
+    in
+    ignore (ok "ensure roots" (P.ensure_roots ~base_path ~keeper_name [ candidate ]) : int);
+    let ledger_path = P.ledger_path ~base_path ~keeper_name in
+    ledger_path, Fs_compat.load_file ledger_path
+  in
+  let ledger_path, own = ledger_of "alpha" in
+  let _, of_another = ledger_of "beta" in
+  ok "a ledger with its own row" (P.validate_serialized ~base_path ~ledger_path own);
+  expect_error
+    "a ledger with the row of another Keeper"
+    (P.validate_serialized ~base_path ~ledger_path (own ^ of_another));
+  let out = open_out_gen [ Open_append ] 0o600 ledger_path in
+  output_string out of_another;
+  close_out out;
+  expect_error
+    "loading a ledger with the row of another Keeper"
+    (P.load ~base_path ~keeper_name:"alpha")
+;;
+
 (* Every pair of partition states, with the path that writes each legal one.
    [Failed] leaves only for [Settled], once its failure is delivered: a
    failed walk is never walked again. [Blocked] leaves only for [Ready], when
@@ -2496,6 +2525,10 @@ let () =
             "a claim that cannot read the ledger is not written"
             `Quick
             test_a_claim_that_cannot_read_the_ledger_is_not_written
+        ; Alcotest.test_case
+            "a ledger with the row of another Keeper is refused"
+            `Quick
+            test_a_ledger_with_the_row_of_another_keeper_is_refused
         ; Alcotest.test_case
             "the state transition table names every pair"
             `Quick

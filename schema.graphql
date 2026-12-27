@@ -2320,6 +2320,7 @@ type HarnessCorrection {
 type HarnessCorrections {
   recent: [HarnessCorrection!]!
   unreadableRecordCount: Int!
+  submittedNote(notesHash: String!): String
 }
 
 enum HarnessEvaluationGate {

@@ -5,7 +5,7 @@ import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { chromium } from 'playwright'
 import { createServer, preview } from 'vite'
-import { PICTURE_THEMES, COLOR_THEMES } from '../src/lib/appearance-names.ts'
+import { PICTURE_THEMES, COLOR_THEMES, THEMES } from '../src/lib/appearance-names.ts'
 import { ROUTE } from '../src/routes/paths.ts'
 import { DASHBOARD_WORKER_URL } from '../src/shell/notifications/wait-notice.ts'
 import { graphqlOperation } from '../src/test-support/graphql-request.ts'
@@ -173,6 +173,7 @@ async function scenario(origin, mobile) {
       const result = await inspect(page, mobile)
       console.info(size, id, result)
       assert.equal(result.selected, id)
+      assert.equal(result.scheme, THEMES[id].scheme)
       assert.equal(result.scheme, result.lightSurface ? 'light' : 'dark')
       assert(result.bodyContrast >= 4.5 && result.actionContrast >= 4.5 && result.messageContrast >= 4.5)
       assert(!backgrounds.has(result.background), 'The header palette must change')
@@ -196,21 +197,22 @@ async function scenario(origin, mobile) {
     else await checkLanesPicture(page, choose)
     await visit(ROUTE.workSchedules, '.wk-schedule-row')
     assert.equal((await inspect(page, mobile)).selected, PICTURE_THEMES.at(-1))
-    await choose('ink')
-    assert.equal((await inspect(page, mobile)).selected, 'ink')
+    const schedulePicture = 'ink'
+    await choose(schedulePicture)
+    assert.equal((await inspect(page, mobile)).selected, schedulePicture)
     await page.reload()
     await page.locator('.wk-schedule-row').first().waitFor()
-    assert.equal((await inspect(page, mobile)).selected, 'ink')
+    assert.equal((await inspect(page, mobile)).selected, schedulePicture)
     await capture(page, size + '-schedules')
     await checkScheduleReturn(page)
     await page.emulateMedia({ contrast: 'more' })
     await page.waitForFunction(() => !document.documentElement.hasAttribute('data-dashboard-look'))
     await page.emulateMedia({ contrast: 'no-preference' })
-    await page.waitForFunction(() => document.documentElement.dataset.dashboardLook === 'ink')
+    await page.waitForFunction(id => document.documentElement.dataset.dashboardLook === id, schedulePicture)
     await page.emulateMedia({ forcedColors: 'active' })
     await page.waitForFunction(() => !document.documentElement.hasAttribute('data-dashboard-look'))
     await page.emulateMedia({ forcedColors: 'none' })
-    await page.waitForFunction(() => document.documentElement.dataset.dashboardLook === 'ink')
+    await page.waitForFunction(id => document.documentElement.dataset.dashboardLook === id, schedulePicture)
     await inspectSchedule(page, mobile, () => capture(page, size + '-schedule-zone'))
 
     if (!mobile) {

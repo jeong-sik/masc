@@ -4,7 +4,7 @@ import type { DensityPref } from './user-prefs'
 export const COLOR_THEMES = ['system', 'dark', 'midnight', 'ash', 'light', 'paper-sepia'] as const
 export const PICTURE_THEMES = [
   'glass', 'cult', 'btop', 'machine', 'ink',
-  'news', 'metro', 'stitch', 'najeon', 'city', 'samguk',
+  'news', 'metro', 'stitch', 'najeon', 'city', 'samguk', 'lodge',
 ] as const
 export const THEME_PRESETS = [...COLOR_THEMES, ...PICTURE_THEMES] as const
 export type ColorTheme = typeof COLOR_THEMES[number]
@@ -30,6 +30,7 @@ export const THEMES = {
   najeon: { name: { ko: '자개', en: 'Mother-of-pearl' }, scheme: 'dark', keywords: ['나전칠기', '옻칠', 'nacre', 'inlay'] },
   city: { name: { ko: '촛불시티', en: 'Candle City' }, scheme: 'dark', keywords: ['항구', '야경', 'harbor', 'skyline'] },
   samguk: { name: { ko: '촛불지', en: 'Candle Realm' }, scheme: 'dark', keywords: ['성문', '지도', '삼국', 'pixel', 'fortress'] },
+  lodge: { name: { ko: '심야극장', en: 'Midnight Lodge' }, scheme: 'dark', keywords: ['심야', '오컬트', '라디오', '숲', 'occult', 'radio', 'lodge'] },
 } as const satisfies Readonly<Record<ThemePreset, {
   readonly name: BilingualCopy
   readonly scheme: 'dark' | 'light' | 'system'

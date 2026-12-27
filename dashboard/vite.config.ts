@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { lstatSync, realpathSync } from 'node:fs'
+import { lstatSync, readFileSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { defineConfig, type HtmlTagDescriptor, type Plugin } from 'vite'
@@ -229,6 +229,19 @@ export default defineConfig(({ command }) => {
       persistedDocumentsPlugin(),
       serviceWorkerPlugin(),
       soundProgramPlugin(),
+      {
+        name: 'music-encoder-notices',
+        apply: 'build',
+        generateBundle() {
+          const entry = import.meta.resolve('@cp949/wasm-media-encoders')
+          const notices = ['LICENSE', 'THIRD-PARTY-LICENSES'].map(name =>
+            readFileSync(new URL('../../' + name, entry), 'utf8'))
+          this.emitFile({
+            type: 'asset', fileName: 'music-codec-licenses.txt',
+            source: ['https://github.com/cp949/wasm-media-encoders', ...notices].join('\n\n'),
+          })
+        },
+      },
     ],
     base: dashboardBasePath,
     build: {

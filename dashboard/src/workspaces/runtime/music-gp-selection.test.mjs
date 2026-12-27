@@ -2,10 +2,16 @@
 import { expect, it, onTestFinished, vi } from 'vitest'
 import * as engine from '@coderline/alphatab'
 import * as zip from 'fflate'
+import { readSmf } from '../../lib/music-player/smf'
+import { importMidiSource, midiSourcePattern } from '../../../../tools/alphatex/midi-source.mjs'
+import { openGpArchive } from '../../../../tools/alphatex/studio-web/gp-archive.mjs'
 import { showGpEditor } from '../../../../tools/alphatex/studio-web/gp-editor.mjs'
+import { setMeasure } from '../../../../tools/alphatex/studio-web/gp-measures.mjs'
 import { playedSelection, selectedBars } from '../../../../tools/alphatex/studio-web/gp-selection.mjs'
 
-function editor({ command, project } = {}) {
+const threeBars = String.raw`\track "Test" \instrument 25 :4 0.1 r r r | 0.1 r r r | 0.1 r r r`
+
+function editor({ command, project, player, renderWave, bytes = threeBars } = {}) {
   const host = document.createElement('section')
   document.body.append(host)
   const modal = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, 'showModal')
@@ -17,15 +23,14 @@ function editor({ command, project } = {}) {
   const plays = []
   const bridge = {
     notationEngine: engine, signal: new AbortController().signal,
-    command, encode: data => data,
+    command, renderWave, encode: data => data,
     drawScore(paper, score) {
       current = score
       paper.replaceChildren()
       return new Map(score.masterBars.map(bar => [bar.index, { x: 10 + 90 * bar.index, y: 5, w: 90, h: 40 }]))
     },
-    createPlayer() { return { stop() {}, close() {}, play(make, wish, start) { plays.push({ start, repeat: wish.repeat }) } } },
+    createPlayer() { return player ?? { stop() {}, close() {}, play(make, wish, start) { plays.push({ start, repeat: wish.repeat }) } } },
   }
-  const bytes = String.raw`\track "Test" \instrument 25 :4 0.1 r r r | 0.1 r r r | 0.1 r r r`
   const panel = showGpEditor(host, { bridge, zip, bytes, title: 'Three', position: {}, project, saved() {}, closed() {} })
   onTestFinished(() => {
     panel.destroy()
@@ -89,6 +94,91 @@ it('checks and fills only the selected voice on the stored measures in one undo 
   expect(voice().beats).toHaveLength(3)
 })
 
+it('loops two beats, cuts them into rests, pastes them twice, and restores the loop on undo', () => {
+  const { pick, action, field, key, plays, current } = editor()
+  const notes = () => current().tracks[0].staves[0].bars[0].voices[0].beats.map(b => b.notes.length)
+  pick('unit').value = 'beats'
+  pick('unit').dispatchEvent(new Event('change'))
+  key('ArrowRight', { shiftKey: true })
+  pick('repeat').click()
+  expect(plays[0]).toEqual({ start: 0, repeat: { startTick: 0, endTick: 1920 } })
+  pick('repeat').click()
+  key('x', { metaKey: true })
+  expect(notes()).toEqual([0, 0, 0, 0])
+  field('pasteMode').value = 'replace'
+  field('beatCopies').value = '2'
+  action('pasteBeats').click()
+  expect(notes()).toEqual([1, 0, 1, 0])
+  expect(current().masterBars).toHaveLength(3)
+  pick('undo').click()
+  expect(notes()).toEqual([0, 0, 0, 0])
+  pick('undo').click()
+  expect(notes()).toEqual([1, 0, 0, 0])
+  pick('repeat').click()
+  expect(plays[1]).toEqual(plays[0])
+})
+
+it('sends the same single Scottish eighth to the loop and WAV renderer, including isolated parts', async () => {
+  const archive = openGpArchive(String.raw`\track "Lead" \instrument 25 :8 0.1 0.2 :4 r r r
+    \track "Pulse" \instrument 25 :4 0.3 r r r`, { engine, zip })
+  archive.edit(setMeasure({ track: 0, staff: 0, bar: 0, voice: 0, beat: 0, note: 0 }, { feel: 'Scottish8th' }))
+  const player = { play: vi.fn(), stop() {}, close() {} }
+  const renderWave = vi.fn((_bytes, signal) => new Promise(resolve =>
+    signal.addEventListener('abort', () => resolve(null), { once: true })))
+  const { pick, host, panel } = editor({ bytes: archive.current.bytes, player, renderWave })
+  pick('unit').value = 'beats'
+  pick('unit').dispatchEvent(new Event('change'))
+  pick('repeat').click()
+  const [make, { repeat }] = player.play.mock.calls[0]
+  expect(repeat).toEqual({ startTick: 0, endTick: 240 })
+  pick('format').value = 'wav'
+  pick('download').click()
+  const wave = key => host.querySelector('[data-wave=' + key + ']')
+  wave('range').value = '1'
+  for (const [track, pitches] of [['0', [55, 64]], ['1', [64]], ['2', [55]], ['0', [55, 64]]]) {
+    wave('track').value = track
+    wave('run').click()
+    await Promise.resolve()
+    const [bytes, signal, { range }] = renderWave.mock.calls.at(-1)
+    expect(signal.aborted).toBe(false)
+    expect(range).toEqual(repeat)
+    if (track === '0') expect(bytes).toBe(make())
+    const { notes } = midiSourcePattern(importMidiSource(bytes))
+    const within = notes.filter(n => n.start >= range.startTick && n.start < range.endTick)
+    expect(within.map(n => n.pitch).sort((a, b) => a - b)).toEqual(pitches)
+    wave('cancel').click()
+    expect(signal.aborted).toBe(true)
+  }
+  wave('close').click()
+  expect(panel.dirty()).toBe(false)
+})
+
+it('marks only chosen strings, copies into a fourth voice, and checks all staves from the passage panel', () => {
+  const { host, pick, action, field, key, current } = editor()
+  const first = () => current().tracks[0].staves[0].bars[0]
+  host.querySelector('[data-panel=passage]').click()
+  for (const b of host.querySelectorAll('[data-passage=lines] input')) b.checked = b.value === '1'
+  action('markStrings').click()
+  expect(first().voices[0].beats[0].notes[0].isPalmMute).toBe(true)
+  field('otherVoice').value = '3'
+  action('copyVoice').click()
+  expect(pick('voice').value).toBe('3')
+  expect(first().voices[3].beats[0].notes[0].realValue).toBe(64)
+  action('clearStrings').click()
+  expect(first().voices[3].beats[0].notes[0].isPalmMute).toBe(false)
+  expect(first().voices[0].beats[0].notes[0].isPalmMute).toBe(true)
+  key('Delete', { shiftKey: true })
+  action('scanBars').click()
+  const result = host.querySelector('[data-selection=meters] [data-meter=under]')
+  expect(result).toBeTruthy()
+  result.click()
+  expect(pick('voice').value).toBe('3')
+  action('rebar').click()
+  expect(pick('meter').dataset.meter).toBe('full')
+  key('1', { ctrlKey: true })
+  expect(pick('voice').value).toBe('0')
+})
+
 it('confirms pending frets before applying the assigned command and rejects collisions', () => {
   const storageKey = 'masc.music.gp.shortcuts'
   onTestFinished(() => window.localStorage.removeItem(storageKey))
@@ -134,6 +224,37 @@ it('confirms pending frets before applying the assigned command and rejects coll
   key('ArrowUp')
   key('p')
   expect(panel.dirty()).toBe(false)
+})
+
+it('opens note sound on Shift+F, confirms a fret first and releases the binding to a custom command', () => {
+  const storageKey = 'masc.music.gp.shortcuts'
+  onTestFinished(() => window.localStorage.removeItem(storageKey))
+  const { host, key, current, pick, field, action, panel } = editor()
+  const shortcut = () => key('ㄹ', { code: 'KeyF', shiftKey: true })
+  key('5')
+  shortcut()
+  expect(current().tracks[0].staves[0].bars[0].voices[0].beats[0].notes[0].fret).toBe(5)
+  expect(document.activeElement).toBe(field('performanceDuration'))
+  const length = field('performanceDuration')
+  length.value = '125'
+  length.dispatchEvent(new Event('input'))
+  action('applyPerformance').click()
+  expect(field('performanceDuration').valueAsNumber).toBe(125)
+  pick('undo').click()
+  expect(field('performanceDuration').valueAsNumber).toBe(100)
+  pick('undo').click()
+  expect(panel.dirty()).toBe(false)
+  key('?')
+  const search = host.querySelector('[data-command=search]')
+  search.value = 'insert measure'
+  search.dispatchEvent(new Event('input'))
+  const binding = host.querySelector('[data-command=binding]')
+  binding.value = 'shift+f'
+  binding.dispatchEvent(new Event('change'))
+  host.querySelector('[data-command=close]').click()
+  shortcut()
+  expect(current().masterBars).toHaveLength(4)
+  expect(host.querySelector('[data-panel=performance]').hasAttribute('aria-keyshortcuts')).toBe(false)
 })
 
 it('keeps the command dialog usable with unreadable preferences and ignores repeats and IME', () => {
@@ -223,6 +344,128 @@ it('switches from a TAB-only staff to two piano staves without carrying a blank 
   expect(inserted.map(n => [n.isStringed, n.realValue])).toEqual([[false, 60]])
   pick('undo').click()
   expect(current().tracks[1].staves[0].bars[0].voices[0].beats[0].notes).toHaveLength(0)
+})
+
+it('keeps a playing loop while moving a control point and restores the mix after a failed edit', async () => {
+  const player = { play: vi.fn(), change: vi.fn(), stop: vi.fn(), close: vi.fn(), setMastering: vi.fn() }
+  const { host, pick, panel } = editor({ player })
+  const curve = id => host.querySelector('[data-curve=' + id + ']')
+  const change = (name, value) => {
+    curve(name).value = value
+    curve(name).dispatchEvent(new Event('change'))
+  }
+  host.querySelector('[data-panel=mix]').click()
+  pick('repeat').click()
+  player.stop.mockClear()
+  change('kind', 'pan')
+  curve('position').value = '25'
+  curve('value').value = '51'
+  curve('apply').click()
+  expect(curve('point').options).toHaveLength(2)
+  expect(curve('position').valueAsNumber).toBe(25)
+  curve('position').value = '50'
+  curve('apply').click()
+  expect(curve('point').options).toHaveLength(2)
+  expect(curve('position').valueAsNumber).toBe(50)
+  expect(player.play).toHaveBeenCalledTimes(1)
+  expect(player.change).toHaveBeenCalledTimes(2)
+  expect(player.change.mock.calls[1][1].repeat).toEqual({ startTick: 0, endTick: 3840 })
+  expect(player.stop).not.toHaveBeenCalled()
+  expect(await player.change.mock.calls[1][0]()).toBeInstanceOf(Uint8Array)
+  change('point', '')
+  curve('position').value = '50'
+  curve('apply').click()
+  expect(curve('point').options).toHaveLength(2)
+  expect(pick('message').classList.contains('is-error')).toBe(true)
+  expect(player.stop).not.toHaveBeenCalled()
+  expect(player.change).toHaveBeenCalledTimes(2)
+  pick('undo').click()
+  expect(player.stop).not.toHaveBeenCalled()
+  expect(player.change).toHaveBeenCalledTimes(3)
+  expect(player.change.mock.lastCall[1].repeat).toEqual({ startTick: 0, endTick: 3840 })
+  change('point', '0')
+  expect(curve('position').valueAsNumber).toBe(25)
+  curve('delete').click()
+  expect(curve('point').options).toHaveLength(1)
+  pick('undo').click()
+  pick('undo').click()
+  expect(panel.dirty()).toBe(false)
+})
+
+it('changes live tempo and pedal through undo and redo, but stops when the written passage changes', () => {
+  const player = { play: vi.fn(), change: vi.fn(), stop: vi.fn(), close: vi.fn() }
+  const { host, pick, field, action } = editor({ player })
+  host.querySelector('[data-panel=text]').click()
+  pick('repeat').click()
+  player.stop.mockClear()
+  const last = () => readSmf(player.change.mock.lastCall[0]())
+  const pedal = () => last().messages.filter(e => (e.status & 0xf0) === 0xb0 && e.first === 64)
+    .map(e => [e.tick, e.second])
+  const tempo = () => last().tempos.findLast(t => t.tick === 0).quarter
+  const original = readSmf(player.play.mock.lastCall[0]()).tempos.findLast(t => t.tick === 0).quarter
+  field('unit').value = '2'
+  field('tempo').value = '60'
+  action('tempo').click()
+  expect(tempo()).toBe(1000000)
+  field('pedal').value = 'down'
+  action('pedal').click()
+  expect(pedal()).toEqual([[0, 127], [11520, 0]])
+  pick('undo').click()
+  expect(pedal()).toEqual([])
+  expect(tempo()).toBe(1000000)
+  pick('undo').click()
+  expect(tempo()).toBe(original)
+  pick('redo').click()
+  expect(tempo()).toBe(1000000)
+  pick('redo').click()
+  expect(pedal()).toEqual([[0, 127], [11520, 0]])
+  expect(player.play).toHaveBeenCalledTimes(1)
+  expect(player.stop).not.toHaveBeenCalled()
+  expect(player.change).toHaveBeenCalledTimes(6)
+  for (const [, wish] of player.change.mock.calls) expect(wish.repeat).toEqual({ startTick: 0, endTick: 3840 })
+  host.querySelector('[data-panel=measures]').click()
+  action('insertBar').click()
+  expect(player.stop).toHaveBeenCalled()
+  const { length } = player.change.mock.calls
+  pick('play').click()
+  player.stop.mockClear()
+  pick('undo').click()
+  expect(player.stop).toHaveBeenCalledOnce()
+  expect(player.change).toHaveBeenCalledTimes(length)
+})
+
+it('reserves space on a settings disclosure for the native keyboard action', () => {
+  const { host, plays } = editor()
+  host.querySelector('[data-panel=practice]').click()
+  const summary = host.querySelector('[data-practice=settings] summary')
+  const event = new KeyboardEvent('keydown', { key: ' ', code: 'Space', bubbles: true, cancelable: true })
+  expect(summary.dispatchEvent(event)).toBe(true)
+  expect(plays).toEqual([])
+})
+
+it('changes the live master and restores a local preset without changing GP or requesting input access', () => {
+  const storageKey = 'masc.music.gp.masterPresets'
+  onTestFinished(() => window.localStorage.removeItem(storageKey))
+  const player = { play: vi.fn(), stop: vi.fn(), close: vi.fn(), setMastering: vi.fn() }
+  const { host, pick, panel } = editor({ player })
+  const field = id => host.querySelector('[data-master=' + id + ']')
+  const mode = id => host.querySelector('[data-mix-mode=' + id + ']').click()
+  host.querySelector('[data-panel=mix]').click()
+  mode('master')
+  pick('play').click()
+  field('reverb').value = '35'
+  field('reverb').dispatchEvent(new Event('input'))
+  expect(player.setMastering.mock.calls.at(-1)[0]).toMatchObject({ enabled: true, reverb: 35 })
+  field('name').value = 'Verse'
+  field('store').click()
+  const saved = field('preset').selectedIndex
+  field('reset').click()
+  expect(player.setMastering.mock.calls.at(-1)[0]).toMatchObject({ enabled: false, reverb: 0 })
+  field('preset').selectedIndex = saved
+  field('preset').dispatchEvent(new Event('change'))
+  expect(player.setMastering.mock.calls.at(-1)[0]).toMatchObject({ enabled: true, reverb: 35 })
+  expect(player.play).toHaveBeenCalledTimes(1)
+  expect(panel.dirty()).toBe(false)
 })
 
 it('resolves a played window without including a skipped first ending', () => {

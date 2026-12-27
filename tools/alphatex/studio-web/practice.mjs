@@ -4,12 +4,13 @@ const maxSpeed = 300
 const minBpm = 10, maxBpm = 300
 const presets = { from: 60, target: fullSpeed, step: 5, times: 2 }
 
-export function practiceControls(ui, { adjust, start, fail }) {
-  const panel = document.createElement('details')
-  panel.className = 'ms-popover ms-trainer'
-  panel.dataset.el = 'practice'
+export function practiceControls(ui, { adjust, start, fail, embedded = false }) {
+  const panel = document.createElement(embedded ? 'section' : 'details')
+  panel.className = embedded ? 'ms-trainer' : 'ms-popover ms-trainer'
+  const summary = document.createElement(embedded ? 'h3' : 'summary')
+  summary.title = '정밀 속도와 단계별 연습'
+  summary.textContent = '연습'
   panel.innerHTML = `
-    <summary title="정밀 속도와 단계별 연습">연습</summary>
     <div>
       <form class="ms-trainer-rate" novalidate>
         <label>빠르기 (%)<input data-practice="rate" type="number" min="1" max="${maxSpeed}"></label>
@@ -26,16 +27,22 @@ export function practiceControls(ui, { adjust, start, fail }) {
         <label>목표 (%)<input data-practice="target" type="number" min="1" max="${fullSpeed}" value="${presets.target}"></label>
         <label>조절 폭 (%p)<input data-practice="step" type="number" min="1" max="${fullSpeed}" value="${presets.step}"></label>
         <label>속도별 반복 횟수<input data-practice="times" type="number" min="1" value="${presets.times}"></label>
-        <p>A–B가 꺼져 있으면 선택한 마디를 반복합니다. 목표에 도달하면 그 빠르기로 계속 연주합니다.</p>
+        <p>${embedded ? '' : 'A–B가 꺼져 있으면 '}선택한 마디를 반복합니다. 목표에 도달하면 그 빠르기로 계속 연주합니다.</p>
         <button type="submit" data-practice="run" class="ms-primary">연습 시작</button>
         <button type="button" data-practice="cancel" disabled>연습 해제</button>
       </form>
       <output data-practice="status"></output>
       <div role="alert"></div>
     </div>`
-  ui.metronome.before(panel)
-  const summary = panel.querySelector('summary')
+  panel.prepend(summary)
+  if (embedded) ui.document.append(panel)
+  else {
+    panel.dataset.el = 'practice'
+    ui.metronome.before(panel)
+  }
   const error = panel.querySelector('[role=alert]')
+  const busy = () => embedded ? !!ui.document.closest('[aria-busy="true"]')
+    : ui.document.getAttribute('aria-busy') === 'true'
   const field = name => panel.querySelector('[data-practice=' + name + ']')
   const speed = () => Math.round(Number(ui.speed.value) * fullSpeed)
   const options = new Map(Array.from(ui.speed.options, option => [Math.round(Number(option.value) * fullSpeed), option]))
@@ -90,10 +97,12 @@ export function practiceControls(ui, { adjust, start, fail }) {
       event.preventDefault()
       error.textContent = ''
       try {
-        if (ui.document.getAttribute('aria-busy') === 'true') throw new Error('프로젝트 작업을 마치면 다시 눌러 주세요.')
+        if (busy()) throw new Error('프로젝트 작업을 마치면 다시 눌러 주세요.')
         apply()
-        panel.open = false
-        summary.focus()
+        if (!embedded) {
+          panel.open = false
+          summary.focus()
+        }
       } catch (e) {
         error.textContent = e.message
       }
@@ -126,7 +135,7 @@ export function practiceControls(ui, { adjust, start, fail }) {
   field('cancel').onclick = () => {
     try { applyManual(manual) } catch (e) { fail(e) }
   }
-  panel.onkeydown = event => {
+  if (!embedded) panel.onkeydown = event => {
     if (event.key === 'Escape') {
       event.preventDefault()
       panel.open = false
@@ -148,7 +157,7 @@ export function practiceControls(ui, { adjust, start, fail }) {
       return active && range ? { speed: active.from, practice: active.plan } : manual
     },
     report({ speed: percent, pass }) {
-      if (!active || ui.play.dataset.mode !== 'playing') return
+      if (!active || (!embedded && ui.play.dataset.mode !== 'playing')) return
       select({ speed: percent })
       const status = percent === active.plan.target ? '목표 도달'
         : pass === 0 ? '중간부터' : pass + '/' + active.plan.repetitions + '회'

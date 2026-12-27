@@ -1,0 +1,37 @@
+.ms-gp-chord {
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  gap:10px;
+}
+.ms-gp-main .ms-gp-chord fieldset {margin:0;align-content:start}
+.ms-gp-chord p,.ms-gp-chord output {
+  width:100%;
+  margin:0;
+  line-height:1.5;
+  overflow-wrap:anywhere;
+}
+.ms-gp-chord output {font-size:13px;color:var(--fg-1)}
+.ms-gp-chord [data-gp-chord=notice] {color:var(--warn-fg)}
+.ms-gp-chord [data-gp-chord=notice]:empty,.ms-gp-chord [data-gp-chord=tones]:empty {display:none}
+.ms-gp-chord :is([data-gp-chord=choices],[data-gp-chord=saved]) {font-variant-numeric:tabular-nums}
+.ms-gp-chord-checks {display:flex;gap:8px 12px;flex-wrap:wrap;width:100%}
+.ms-gp-main .ms-gp-chord-checks label {display:flex;align-items:center;gap:4px;width:auto}
+.ms-gp-chord-checks input[type=checkbox] {margin:0}
+.ms-gp-chord .ms-chord-scroll {width:100%;min-width:0;box-sizing:border-box}
+.ms-gp-chord .ms-chord-board {
+  grid-template-columns:1.75rem repeat(var(--columns),minmax(2.5rem,1fr));
+  grid-auto-rows:2.15rem;
+}
+.ms-gp-chord .ms-chord-board > span {white-space:normal}
+.ms-gp-chord .ms-chord-board .ms-chord-barre {margin-inline:1.2rem}
+.ms-gp-chord details {width:100%;min-width:0}
+.ms-gp-chord summary {cursor:pointer;color:var(--fg-1);padding-block:5px}
+.ms-gp-chord [data-gp-chord=fingers] {display:grid;gap:5px;margin-block:7px}
+@container (width > 47rem) {
+  .ms-gp-main .ms-gp-chord > fieldset:first-child {
+    position:sticky;
+    top:0;
+    z-index:1;
+    box-shadow:0 3px 0 var(--bg-0);
+  }
+}

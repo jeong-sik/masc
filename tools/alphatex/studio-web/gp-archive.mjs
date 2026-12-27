@@ -1,5 +1,11 @@
+import { readScaleRows, scalePath, scaleRows } from './gp-scale-data.mjs'
+import { refreshTimers } from './gp-notation-timer.mjs'
 import { gpTree } from './gp-tree.mjs'
 import { assignHarmony, bindHarmony, harmonyOf } from './gp-harmony-edit.mjs'
+import { bindMix, mixOf } from './gp-mix-edit.mjs'
+import { mixPath, readMix } from '../score-mix.mjs'
+import { decodeExpression, expressionPath, scoreExpression } from '../score-expression.mjs'
+import { bindExpression, expressionRows } from './gp-expression.mjs'
 import { parseAlphaTex } from './score-formats.mjs'
 import { hasXmlOpening, sourceHeadings } from './musicxml-header.mjs'
 import { scorePerformance } from '../score-performance.mjs'
@@ -7,9 +13,10 @@ import { exportMidiSource } from '../midi-source.mjs'
 
 const encoder = new TextEncoder()
 const decoder = new TextDecoder('utf-8', { fatal: true })
-const xmlOf = bytes => gpTree(new DOMParser().parseFromString(decoder.decode(bytes), 'application/xml'))
+const xmlOf = (bytes, parts) => gpTree(new DOMParser().parseFromString(decoder.decode(bytes), 'application/xml'), parts)
 const bytesOf = doc => encoder.encode(new XMLSerializer().serializeToString(doc))
 const viewFiles = ['Content/PartConfiguration', 'Content/LayoutConfiguration']
+const hasExpression = ({ notes, drums, tracks }) => notes.length || drums.length || tracks.length
 function trackViews(files) {
   const views = {}
   for (const key of viewFiles) if (Object.hasOwn(files, key)) views[key] = files[key].slice()
@@ -50,23 +57,56 @@ export function openGpArchive(source, { engine, zip, harmony = new Map() }) {
   const path = entries[0]
   const before = [], after = []
   let serial = 0, saved = 0
-  const initial = (id, choices) => ({ archiveId, tree: bindHarmony(xmlOf(files[path]), choices), bytes: original, score: read(original), id,
-    views: trackViews(files) })
+  function snapshot(bytes, tree, id, views, entries) {
+    const score = read(bytes)
+    if (score.masterBars.length !== tree.masters.length || score.tracks.length !== tree.order.length)
+      throw new Error('다시 연 악보에서 마디나 트랙 수가 달라졌습니다.')
+    readScaleRows(tree, entries[scalePath])
+    const mix = readMix(entries[mixPath], tree.order.length, tree.masters.length)
+    bindMix(tree, mix)
+    const { rows: expression } = scoreExpression(engine, score, decodeExpression(entries[expressionPath]))
+    bindExpression(tree, score, expression)
+    if (hasExpression(expression)) {
+      // Check performed positions (including graces, jumps and overlaps)
+      // before committing a copy. The generator writes back to its score.
+      scorePerformance(engine, { score: read(bytes), settings: new engine.Settings() },
+        { mix, expression, preserveSilentTracks: true })
+    }
+    return { archiveId, tree, bytes, score, id, views, mix, expression }
+  }
+  function initial(id, choices, parts) {
+    return snapshot(original, bindHarmony(xmlOf(files[path], parts), choices), id, trackViews(files), files)
+  }
   let state = initial(0, harmony)
   if (input && (input.masterBars.length !== state.score.masterBars.length || input.tracks.length !== state.score.tracks.length))
     throw new Error('GP로 옮기는 동안 마디나 트랙 수가 달라졌습니다. 원본을 확인하세요.')
 
-  function candidate(xml, id, views, choices) {
-    const tree = bindHarmony(xmlOf(xml), choices)
-    const bytes = zip.zipSync({ ...files, ...views, [path]: xml })
-    const score = read(bytes)
-    if (score.masterBars.length !== tree.masters.length || score.tracks.length !== tree.order.length)
-      throw new Error('다시 연 악보에서 마디나 트랙 수가 달라졌습니다.')
-    return { archiveId, tree, bytes, score, id, views }
+  function candidate(xml, detail, previous) {
+    const { id, views, choices, mix, diagrams, expression } = detail
+    const tree = bindHarmony(xmlOf(xml, detail.parts ?? previous.tree.parts), choices)
+    const packed = { ...files, ...views, [path]: xml }
+    const extra = {}
+    // alphaTab inflates every entry, even ones it doesn't use. Its decoder
+    // requires both branches of a distance tree. Tiny JSON records can
+    // legitimately have only one distance code, so store them verbatim.
+    const sound = hasExpression(expression) ? expression : null
+    for (const [name, rows] of [[mixPath, mix.length ? mix : null], [scalePath, diagrams.length ? diagrams : null],
+      [expressionPath, sound]]) {
+      if (rows) packed[name] = extra[name] = encoder.encode(JSON.stringify(rows))
+      else delete packed[name]
+    }
+    const total = Object.values(packed).reduce((n, file) => n + file.byteLength, 0)
+    if (total > limit) throw new Error('편집한 악보가 다시 열 수 있는 크기를 넘습니다.')
+    for (const [name, data] of Object.entries(extra)) packed[name] = [data, { level: 0 }]
+    const next = snapshot(zip.zipSync(packed), tree, id, views, extra)
+    if (previous && refreshTimers(tree, next.score, engine, previous))
+      return candidate(bytesOf(tree.doc), { ...detail, parts: tree.parts, diagrams: scaleRows(tree) })
+    return next
   }
   function checkpoint() {
     return { id: state.id, compressed: state.bytes === original ? null : zip.deflateSync(bytesOf(state.tree.doc)),
-      views: state.views, choices: harmonyOf(state.tree) }
+      parts: state.tree.parts, views: state.views, choices: harmonyOf(state.tree), mix: state.mix,
+      diagrams: scaleRows(state.tree), expression: state.expression }
   }
   function commit(next) {
     before.push(checkpoint())
@@ -77,8 +117,8 @@ export function openGpArchive(source, { engine, zip, harmony = new Map() }) {
   function restore(source, destination) {
     const entry = source.at(-1)
     if (!entry) return
-    const next = entry.compressed === null ? initial(entry.id, entry.choices)
-      : candidate(zip.inflateSync(entry.compressed), entry.id, entry.views, entry.choices)
+    const next = entry.compressed === null ? initial(entry.id, entry.choices, entry.parts)
+      : candidate(zip.inflateSync(entry.compressed), entry)
     destination.push(checkpoint())
     source.pop()
     state = next
@@ -103,15 +143,21 @@ export function openGpArchive(source, { engine, zip, harmony = new Map() }) {
     // the redo chain until both the GP reader and the edit agree on the file.
     edit(change) {
       const draft = bindHarmony(gpTree(state.tree.doc.cloneNode(true)), harmonyOf(state.tree))
+      bindMix(draft, state.mix)
+      for (const [id, diagram] of state.tree.diagrams) draft.diagrams.set(id, diagram)
+      for (const [id, sound] of state.tree.noteSound) draft.noteSound.set(id, sound)
+      for (const [id, kit] of state.tree.drumMix) draft.drumMix.set(id, kit)
+      for (const [id, style] of state.tree.interpretation) draft.interpretation.set(id, style)
       const views = trackViews(state.views)
-      const check = change(draft, state.score, views, archiveId)
-      const next = candidate(bytesOf(draft.doc), serial + 1, views, harmonyOf(draft))
+      const check = change(draft, state.score, views, archiveId, engine)
+      const next = candidate(bytesOf(draft.doc), { id: serial + 1, views,
+        choices: harmonyOf(draft), mix: mixOf(draft), diagrams: scaleRows(draft), expression: expressionRows(draft) }, state)
       check?.(next)
       commit(next)
     },
     performance({ listen = false, part } = {}) {
       const score = read(state.bytes)
-      let tracks
+      let tracks, lookup
       if (part !== undefined) tracks = [part]
       else if (listen) {
         const solo = score.tracks.some(t => t.playbackInfo.isSolo)
@@ -119,9 +165,11 @@ export function openGpArchive(source, { engine, zip, harmony = new Map() }) {
           !info.isMute && (!solo || info.isSolo) ? [index] : [])
         if (!tracks.length) throw new Error('들을 트랙의 음소거를 해제하세요.')
       }
-      const { midi, bars } = scorePerformance(engine, { score, settings: new engine.Settings() },
-        { preserveSilentTracks: true, tracks })
-      return { bars, bytes: exportMidiSource(midi) }
+      const { midi, bars } = scorePerformance(engine, { score, settings: new engine.Settings() }, {
+        preserveSilentTracks: true, tracks, mix: state.mix, expression: state.expression,
+        onTickLookup(table, shift) { lookup = { table, shift } },
+      })
+      return { bars, bytes: exportMidiSource(midi), lookup }
     },
   }
 }

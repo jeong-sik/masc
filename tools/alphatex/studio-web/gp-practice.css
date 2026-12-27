@@ -1,0 +1,117 @@
+.ms-gp-practice {
+  container:gp-practice / inline-size;
+  min-width:0;
+  padding:10px 12px 14px;
+  color:var(--fg-2);
+  font-size:12px;
+  line-height:1.45;
+  font-variant-numeric:tabular-nums;
+}
+.ms-gp-practice-bar {
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:7px;
+  padding-bottom:9px;
+  border-bottom:1px solid var(--line-1);
+}
+.music-studio .ms-gp-practice-bar label {color:var(--fg-2)}
+.ms-gp-practice-bar [data-practice=completion] {flex:1 1 15rem;min-width:0}
+.ms-gp-practice-bar progress {flex:1;min-width:0;accent-color:var(--brass-1)}
+.ms-gp-practice-bar [data-practice=percent] {color:var(--fg-1);text-align:end;min-width:3rem}
+.ms-gp-practice [data-practice=settings] {margin-top:7px}
+.ms-gp-practice summary {overflow-wrap:anywhere}
+.ms-gp-practice [data-practice=level] {font-weight:600;margin-inline-start:5px}
+.ms-gp-practice [data-muted] {color:var(--warn-fg)}
+.ms-gp-click-settings {
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:6px 16px;
+  padding:8px 0;
+}
+.ms-gp-practice .ms-gp-click-settings label {min-width:0;color:var(--fg-2)}
+.ms-gp-click-settings label:first-child {flex:1 1 min(13rem,100%);max-width:23rem}
+.ms-gp-click-settings [data-practice=volume] {min-width:4.5ch;text-align:end}
+.ms-gp-click-settings p {flex-basis:100%;color:var(--fg-3);overflow-wrap:anywhere}
+.ms-gp-practice .ms-gp-click-settings input[type=range] {
+  flex:1;
+  margin:0;
+  padding:0;
+  accent-color:var(--brass-1);
+}
+.ms-gp-practice [data-practice=pulse] {
+  --pulse-color:var(--brass-1);
+  position:sticky;
+  top:0;
+  z-index:1;
+  display:grid;
+  align-items:center;
+  grid-template-columns:auto minmax(0,1fr) auto;
+  gap:8px;
+  min-height:32px;
+  background:var(--bg-1);
+  color:var(--fg-1);
+}
+.ms-gp-practice [data-phase=counting] {--pulse-color:var(--focus)}
+.ms-gp-practice [data-phase=paused] {--pulse-color:var(--fg-3)}
+.ms-gp-practice [data-practice=phase] {min-width:min(7em,35cqi);overflow-wrap:anywhere}
+.ms-gp-practice [data-practice=beat] {font-size:15px;min-width:5ch;text-align:end}
+.ms-gp-beat-rail {
+  display:grid;
+  grid-template-columns:repeat(var(--gp-pulse-beats),minmax(0,1fr));
+  height:11px;
+  border-radius:2px;
+  overflow:hidden;
+  background:linear-gradient(to right,var(--line-2) 95%,transparent 95%) left / calc(100% / var(--gp-pulse-beats)) 100%;
+}
+.ms-gp-beat-rail::before {
+  content:"";
+  grid-column:var(--gp-pulse-beat);
+  align-self:start;
+  height:7px;
+  min-width:2px;
+  width:95%;
+  background:var(--pulse-color);
+}
+.ms-gp-practice [data-alternate] .ms-gp-beat-rail::before {align-self:end}
+@media (forced-colors:active) {
+  .ms-gp-beat-rail {outline:1px solid CanvasText}
+  .ms-gp-beat-rail::before {background:Highlight;forced-color-adjust:none}
+}
+.music-studio .ms-gp-practice h3 {
+  color:var(--fg-1);
+  font-size:13px;
+  margin:8px 0;
+}
+.ms-gp-practice .ms-trainer > div {
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  gap:9px 16px;
+  align-items:start;
+}
+.ms-gp-practice .ms-trainer form {min-width:0}
+.ms-gp-practice .ms-trainer-rate {grid-template-columns:minmax(0,1fr) auto}
+.ms-gp-practice .ms-trainer form button {white-space:normal}
+.ms-gp-practice .ms-trainer p {color:var(--fg-3);margin:0}
+.ms-gp-practice .ms-trainer :is(output,[role=alert]) {grid-column:1/-1}
+.ms-gp-practice .ms-trainer output {
+  font-weight:600;
+  background:var(--brass-soft);
+  border-left:3px solid var(--brass-1);
+  padding:5px 9px;
+}
+@container gp-practice (min-width:38rem) {
+  .ms-gp-practice .ms-trainer > div {grid-template-columns:minmax(15rem,1fr) minmax(19rem,1.4fr)}
+  .ms-gp-practice .ms-trainer-bpm {grid-column:1;grid-row:2;border-bottom:none}
+  .ms-gp-practice .ms-trainer-steps {
+    grid-column:2;
+    grid-row:1/3;
+    border-left:1px solid var(--line-2);
+    padding-left:16px;
+  }
+}
+@container gp-practice (min-width:60rem) {
+  .ms-gp-practice .ms-trainer-steps {grid-template-columns:repeat(4,minmax(0,1fr))}
+  .ms-gp-practice .ms-trainer-steps button {grid-column:span 2}
+}

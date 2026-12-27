@@ -1,4 +1,5 @@
 import { ticksPerQuarter } from '../score-performance.mjs'
+import { tempoPoints, tempoSteps, writtenBars } from '../score-mix.mjs'
 import { entrySlot, putPitch } from './gp-entry-edit.mjs'
 import { noteAt } from './gp-pitches.mjs'
 import { selectedBars } from './gp-selection.mjs'
@@ -15,18 +16,9 @@ const highestPitch = 127
 // Use each master exactly once. The same printed measure can occur at
 // several unrelated playback ticks, including in alternate endings.
 function timeline(score) {
-  let tick = 0
-  const changes = new Map([[tick, score.tempo]])
-  const bars = score.masterBars.map((master, index) => {
-    const end = tick + master.calculateDuration()
-    if (!Number.isSafeInteger(end) || end <= tick)
-      throw new Error((index + 1) + '마디의 기보 길이를 확인하세요.')
-    for (const tempo of master.tempoAutomations)
-      changes.set(tick + Math.round(tempo.ratioPosition * (end - tick)), tempo.value)
-    const bar = { index, tick, end }
-    tick = end
-    return bar
-  })
+  const bars = writtenBars(score)
+  const changes = new Map([[0, score.tempo]])
+  for (const { tick, value } of tempoSteps(tempoPoints(score), bars)) changes.set(tick, value)
   const tempos = Array.from(changes, ([tick, bpm]) => ({ tick, bpm })).sort((a, b) => a.tick - b.tick)
   return { bars, tempos }
 }
@@ -127,7 +119,7 @@ function project(current) {
     const { track, attacks, positions } = line
     const board = line.board ??= fretboard(current, pos, staff, positions)
     const voices = staff.bars[pos.bar].voices
-    const beats = voices[integer(pos.voice, 0, Math.max(0, voices.length - 1), '성부')]?.beats ?? []
+    const beats = voices[integer(pos.voice, 0, 3, '성부')]?.beats ?? []
     const beat = beats[integer(pos.beat, 0, Math.max(0, beats.length - 1), '박')]
     const tick = bars[pos.bar].tick + (beat?.displayStart ?? 0)
     if (!Number.isSafeInteger(tick) || tick < bars[pos.bar].tick || tick >= bars[pos.bar].end)

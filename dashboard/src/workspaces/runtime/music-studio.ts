@@ -23,6 +23,7 @@ import {
   renderScoreToSvgChunks,
   resolveAlphaTabThemePalette,
   type ScoreProfileChoice,
+  type ScoreView,
 } from '../../components/common/alphatab-score'
 import { resourceCache, type Observed } from '../../core/resource-cache'
 import { installationAddressOf, readLaneAddons } from './addon-address'
@@ -30,6 +31,7 @@ import { LANE_ADDONS_CACHE_KEY, type LaneAddonsPayload } from './types'
 import { lastMusicProject, recallMusicDraft, rememberMusicDraft } from './music-drafts'
 import { fontWith } from '../../lib/music-player/instruments'
 import { exportWave, type WaveOptions } from '../../lib/music-player/export-wave'
+import { encodeAudio } from '../../lib/music-player/encode-audio'
 import { MusicPlayer, type Listener } from '../../lib/music-player/player'
 
 /** Where the running Music lane's studio lives, as seen from one address. */
@@ -161,6 +163,7 @@ export function MusicStudio({ route, installationId }: MusicStudioProps) {
           follow,
           scoreFontUrl,
           notationEngine: engine,
+          encodeAudio,
           renderWave: (bytes: Uint8Array, signal: AbortSignal, options: WaveOptions) =>
             exportWave(bytes, fontWith, signal, options),
           loadScoreArchive: () => import('fflate'),
@@ -172,6 +175,7 @@ export function MusicStudio({ route, installationId }: MusicStudioProps) {
             profile: ScoreProfileChoice,
             onBeat?: (bounds: rendering.BeatBounds) => void,
             onFragment?: (x: number, y: number) => void,
+            view?: ScoreView,
           ) => {
             const bars = new Map<number, { x: number; y: number; w: number; h: number }>()
             const svg = renderScoreToSvgChunks(
@@ -184,6 +188,7 @@ export function MusicStudio({ route, installationId }: MusicStudioProps) {
               (index, box) => bars.set(index, box),
               onBeat,
               onFragment,
+              view,
             )
             target.innerHTML = sanitizeHtml(svg.join(''))
             return bars

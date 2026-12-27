@@ -1,7 +1,9 @@
 import { importMidiSource, midiSourcePattern, tempoBytes } from '../midi-source.mjs'
 import { ticksPerQuarter } from '../score-performance.mjs'
+import { channelValue, cueOffset, mixLanes } from '../score-mix.mjs'
 import { auditionMidi } from '../studio-audition-midi.mjs'
 import { openGpArchive } from './gp-archive.mjs'
+import { performedBeat } from './gp-beat-selection.mjs'
 import { writtenMusic } from './gp-composition.mjs'
 import { noteAt } from './gp-pitches.mjs'
 import { playedSelection, selectedBars } from './gp-selection.mjs'
@@ -26,8 +28,7 @@ function sameRevision(current, snapshot) {
 // The GP reader places track automations on the first staff, even
 // when the musician is auditioning the second staff of the part.
 const automation = { volume: 1, instrument: 2, balance: 3 }
-const channelValue = value => Math.min(127, integer(value, 0, stripSteps, '채널 설정') * 128 / stripSteps)
-function soundAt(track, bars, tick) {
+function soundAt(track, bars, tick, mix) {
   let { program, volume, balance } = track.playbackInfo
   for (const bar of bars) {
     if (bar.tick > tick) break
@@ -35,13 +36,16 @@ function soundAt(track, bars, tick) {
     for (const beat of voice?.beats ?? []) {
       if (bar.tick + beat.playbackStart > tick) continue
       for (const change of beat.automations) {
-        if (change.type === automation.instrument) program = change.value
+        if (change.type === automation.instrument && bar.tick + cueOffset(beat, change) <= tick) program = change.value
         if (change.type === automation.volume) volume = change.value
         if (change.type === automation.balance) balance = change.value
       }
     }
   }
-  return { program: integer(program, 0, 127, 'MIDI 악기'), level: channelValue(volume), pan: channelValue(balance) }
+  const lanes = mixLanes(mix, bars).get(track.index)
+  const at = (kind, value) => lanes?.[kind].findLast(point => point.tick <= tick)?.value
+    ?? channelValue(integer(value, 0, stripSteps, '채널 설정'))
+  return { program: integer(program, 0, 127, 'MIDI 악기'), level: at('volume', volume), pan: at('pan', balance) }
 }
 
 export async function writtenNote(current, pos, { pitch, tick }, state) {
@@ -60,29 +64,13 @@ export async function writtenNote(current, pos, { pitch, tick }, state) {
   for (const tempo of song.tempos) if (tempo.tick < tick + duration) tempoBytes(tempo.bpm)
   const note = { pitch, tick, duration, velocity: integer(entry.velocity, 1, 127, '셈여림'),
     channel: integer(track.channel, 0, 15, 'MIDI 채널') }
-  return noteMidi(song, note, soundAt(staff.track, song.bars, tick))
+  return noteMidi(song, note, soundAt(staff.track, song.bars, tick, current.mix))
 }
 
 export async function writtenPassage(archive, pos) {
   const span = selection(archive.current, pos)
   const { bytes, bars } = archive.performance({ part: pos.track })
   return auditionMidi(bytes, playedSelection(span, bars))
-}
-
-// Swing changes the duration without modifying beat.playbackDuration.
-// The lookup can split one beat into slices at attacks in other voices.
-function firstBeatEnd(engine, score, occurrence, beat) {
-  if (!beat.voice.bar.masterBar.tripletFeel) return beat.playbackStart + beat.playbackDuration
-  const { MidiFile, AlphaSynthMidiFileHandler, MidiFileGenerator } = engine.midi
-  const generator = new MidiFileGenerator(score, new engine.Settings(), new AlphaSynthMidiFileHandler(new MidiFile()))
-  generator.generate()
-  const bar = generator.tickLookup.masterBars[occurrence]
-  if (bar?.masterBar !== beat.voice.bar.masterBar) throw new Error('이어 들을 연주 순서를 확인할 수 없습니다.')
-  let end = 0
-  for (let slice = bar.firstBeat; slice; slice = slice.nextBeat) {
-    if (slice.highlightedBeats.some(item => item.beat === beat)) end = slice.end
-  }
-  return end
 }
 
 export async function writtenTransition(current, pos, plan, { engine, zip }) {
@@ -99,7 +87,8 @@ export async function writtenTransition(current, pos, plan, { engine, zip }) {
   if (!candidate || candidate.realValue !== pitch || candidate.isTieDestination
       || candidate.beat.graceType || candidate.beat.displayStart !== 0 || candidate.beat.playbackStart < 0)
     throw new Error('다음 마디 첫 박에서 후보 음을 확인할 수 없습니다.')
-  const { bars, bytes } = trial.performance({ part: pos.track })
+  const performance = trial.performance({ part: pos.track })
+  const { bars, bytes } = performance
   // The first visit to a repeat end might jump back. Use the first
   // occurrence that actually goes straight into the proposed bar.
   const index = bars.findIndex((bar, i) => i > 0 && bar.index === move.bar && bars[i - 1].index === last)
@@ -107,11 +96,10 @@ export async function writtenTransition(current, pos, plan, { engine, zip }) {
   if (!previous || previous.end !== next.tick || previous.tick >= previous.end)
     throw new Error('연주 순서에서 두 마디가 이어지지 않습니다. 반복 괄호와 이동 기호를 확인하세요.')
   const startTick = previous.tick
-  const endTick = next.tick + firstBeatEnd(engine, score, index, candidate.beat)
-  if (!Number.isSafeInteger(endTick) || endTick <= next.tick || endTick > next.end)
-    throw new Error('다음 마디 첫 박의 길이를 확인할 수 없습니다.')
+  const { startTick: attack, endTick } = performedBeat(performance, move, index)
+  if (attack < next.tick || endTick > next.end) throw new Error('다음 마디 첫 박의 길이를 확인할 수 없습니다.')
   const clip = await auditionMidi(bytes, { startTick, endTick })
-  const onset = next.tick - startTick + candidate.beat.playbackStart
+  const onset = attack - startTick
   const spread = candidate.beat.brushType || candidate.beat.hasRasgueado
   const played = midiSourcePattern(importMidiSource(clip)).notes
   if (!played.some(n => n.pitch === pitch && (n.start === onset || spread && n.start > onset)))

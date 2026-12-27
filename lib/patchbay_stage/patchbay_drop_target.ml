@@ -133,7 +133,7 @@ let evaluate_target_compatibility ~(ctx : Patchbay_drop_board.patch_context)
                                               BL.to_jack = only_in;
                                             }
                                           in
-                                          Patchbay_port_candidate.cable_exists [ c_in_stub ] only_out
+                                          Patchbay_port_candidate.duplicate_at_jacks [ c_in_stub ] only_out
                                             c.BL.to_jack
                                       | [] | _ :: _ :: _ -> false)
                                   | Patchbay_port_candidate.Card_in_finite ([] | _ :: _ :: _) -> false
@@ -261,7 +261,7 @@ let evaluate_target_compatibility ~(ctx : Patchbay_drop_board.patch_context)
                       Error
                         (Patchbay_drop_board.Refuse_operator_authority_required
                            (FC.in_jack_to_string in_j))
-                    else if Patchbay_port_candidate.cable_exists ctx.Patchbay_drop_board.cables out_j in_j then
+                    else if Patchbay_port_candidate.duplicate_at_jacks ctx.Patchbay_drop_board.cables out_j in_j then
                       Error
                         (Patchbay_drop_board.Refuse_duplicate_cable
                            (Printf.sprintf "%s -> %s"

@@ -489,7 +489,7 @@ let commit_splice ~(ctx : Patchbay_drop_board.patch_context) ~(asked_fields : st
                           (validate_splice_cables ~utilities:util_pairs
                              ~walks:(Patchbay_drop_board.walk_ids_of ctx.Patchbay_drop_board.walks) c_in c_out)
                           (fun () ->
-                            if Patchbay_port_candidate.cable_exists kept c_in.BL.from_jack c_in.BL.to_jack
+                            if Patchbay_port_candidate.duplicate_at_jacks kept c_in.BL.from_jack c_in.BL.to_jack
                             then
                               Error
                                 (Patchbay_drop_intake.Commit_refused
@@ -498,7 +498,7 @@ let commit_splice ~(ctx : Patchbay_drop_board.patch_context) ~(asked_fields : st
                                          (FC.out_jack_to_string c_in.BL.from_jack)
                                          (FC.in_jack_to_string c_in.BL.to_jack))))
                             else if
-                              Patchbay_port_candidate.cable_exists (c_in :: kept) c_out.BL.from_jack
+                              Patchbay_port_candidate.duplicate_at_jacks (c_in :: kept) c_out.BL.from_jack
                                 c_out.BL.to_jack
                             then
                               Error
@@ -564,7 +564,7 @@ let commit_splice ~(ctx : Patchbay_drop_board.patch_context) ~(asked_fields : st
 let commit_direct_cable ~(ctx : Patchbay_drop_board.patch_context) ~(from_j : FC.out_jack)
     ~(to_j : FC.in_jack) ~(answers : (string * Patchbay_drop_intake.intake_answer) list) :
     (Patchbay_drop_intake.dock_commit, Patchbay_drop_intake.intake_error) result =
-  if Patchbay_port_candidate.cable_exists ctx.Patchbay_drop_board.cables from_j to_j then
+  if Patchbay_port_candidate.duplicate_at_jacks ctx.Patchbay_drop_board.cables from_j to_j then
     Error
       (Patchbay_drop_intake.Commit_refused
          (Patchbay_drop_board.Refuse_duplicate_cable

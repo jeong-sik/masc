@@ -186,6 +186,37 @@ it('confirms pending frets before applying the assigned command and rejects coll
   expect(panel.dirty()).toBe(false)
 })
 
+it('opens note sound on Shift+F, confirms a fret first and releases the binding to a custom command', () => {
+  const storageKey = 'masc.music.gp.shortcuts'
+  onTestFinished(() => window.localStorage.removeItem(storageKey))
+  const { host, key, current, pick, field, action, panel } = editor()
+  const shortcut = () => key('ㄹ', { code: 'KeyF', shiftKey: true })
+  key('5')
+  shortcut()
+  expect(current().tracks[0].staves[0].bars[0].voices[0].beats[0].notes[0].fret).toBe(5)
+  expect(document.activeElement).toBe(field('performanceDuration'))
+  const length = field('performanceDuration')
+  length.value = '125'
+  length.dispatchEvent(new Event('input'))
+  action('applyPerformance').click()
+  expect(field('performanceDuration').valueAsNumber).toBe(125)
+  pick('undo').click()
+  expect(field('performanceDuration').valueAsNumber).toBe(100)
+  pick('undo').click()
+  expect(panel.dirty()).toBe(false)
+  key('?')
+  const search = host.querySelector('[data-command=search]')
+  search.value = 'insert measure'
+  search.dispatchEvent(new Event('input'))
+  const binding = host.querySelector('[data-command=binding]')
+  binding.value = 'shift+f'
+  binding.dispatchEvent(new Event('change'))
+  host.querySelector('[data-command=close]').click()
+  shortcut()
+  expect(current().masterBars).toHaveLength(4)
+  expect(host.querySelector('[data-panel=performance]').hasAttribute('aria-keyshortcuts')).toBe(false)
+})
+
 it('keeps the command dialog usable with unreadable preferences and ignores repeats and IME', () => {
   const storageKey = 'masc.music.gp.shortcuts'
   window.localStorage.setItem(storageKey, JSON.stringify([['save', 'r']]))

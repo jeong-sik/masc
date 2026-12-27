@@ -46,6 +46,24 @@ const attack = beat => !beat.isRest && !beat.graceType && !beat.voice.bar.simile
   beat.notes.some(note => !note.isTieDestination)
 const wordAt = (beat, verse) => beat.lyrics?.[verse] ?? ''
 
+// Changing tempo, pedal, a different verse or free text also reopens the
+// GP file. A draft still refers to the same line if its source, printed
+// syllables and eligible positions are unchanged.
+export function sameVerse(previous, tree, score, verse) {
+  const { track } = previous
+  if (previous.score.masterBars.length !== score.masterBars.length) return false
+  const old = trackLines(previous.tree, track)[verse], current = trackLines(tree, track)[verse]
+  if (textOf(old, 'Text') !== textOf(current, 'Text') ||
+      Number(textOf(old, 'Offset')) !== Number(textOf(current, 'Offset'))) return false
+  const before = melody(previous.score, track), after = melody(score, track)
+  return before.length === after.length && before.every((beat, i) => {
+    const next = after[i]
+    return beat.voice.bar.index === next.voice.bar.index && beat.index === next.index &&
+      beat.playbackStart === next.playbackStart && beat.playbackDuration === next.playbackDuration &&
+      attack(beat) === attack(next) && wordAt(beat, verse) === wordAt(next, verse)
+  })
+}
+
 // GP stores the original text and starting measure separately from the
 // syllables visible on each beat. Keep the source spelling and comments
 // when available. A beat-only document can be edited from its sung line.

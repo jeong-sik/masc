@@ -1,4 +1,4 @@
-import { previewLyrics, readVerse, verseCount } from './gp-lyrics-plan.mjs'
+import { previewLyrics, readVerse, sameVerse, verseCount } from './gp-lyrics-plan.mjs'
 import { setLyrics } from './gp-lyrics.mjs'
 import { makeOption } from './gp-option.mjs'
 
@@ -36,10 +36,9 @@ export function lyricTools({ host, tree, score, pos, apply }) {
   const prior = sessions.get(host)
   const sameTrack = prior?.track === pos.track && prior.id === tree.order[pos.track]
   const session = sameTrack && prior.score === score ? prior : {
-    track: pos.track, id: tree.order[pos.track], score, verse: sameTrack ? prior.verse : 0,
-    drafts: sameTrack && prior.saving ? new Map(prior.drafts) : new Map(),
+    track: pos.track, id: tree.order[pos.track], tree, score, verse: sameTrack ? prior.verse : 0,
+    drafts: sameTrack ? new Map([...prior.drafts].filter(([index]) => sameVerse(prior, tree, score, index))) : new Map(),
   }
-  if (sameTrack && prior.saving && prior.score !== score) session.drafts.delete(prior.verse)
   sessions.set(host, session)
   for (let i = 0; i < verseCount; i++) verse.append(makeOption((i + 1) + '절', i))
   verse.value = String(session.verse)
@@ -106,17 +105,10 @@ export function lyricTools({ host, tree, score, pos, apply }) {
   }
   prev.onclick = () => page(offset - pageSize)
   next.onclick = () => page(offset + pageSize)
-  // The inspector redraws synchronously on both success and failure.
-  // Keep drafts for other verses across this edit only, never across an
-  // unrelated undo, track replacement or a different score.
-  function commit(input, move) {
-    session.saving = true
-    try { apply(setLyrics(pos, input), move) } finally { session.saving = false }
-  }
   action('applyLyrics').onclick = () => {
     const first = rows.find(row => row.after)
-    commit(values(), first ? { ...first.pos, note: 0 } : {})
+    apply(setLyrics(pos, values()), first ? { ...first.pos, note: 0 } : {})
   }
-  action('clearLyrics').onclick = () => commit({ verse: session.verse, start: 0, text: null })
+  action('clearLyrics').onclick = () => apply(setLyrics(pos, { verse: session.verse, start: 0, text: null }))
   choose()
 }

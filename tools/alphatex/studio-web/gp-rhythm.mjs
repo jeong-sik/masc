@@ -65,7 +65,9 @@ export function editBeat(pos, op, value) {
     const { measure, line, pulse, rhythm, voices, beats, staffSlot, staff, bar } = gpPlace(tree, score, pos,
       op === 'rhythm' ? 'rhythm' : op === 'rest' ? 'beat' : 'voice')
     if (!measure) throw new Error('보표의 마디가 없습니다.')
-    const voiceBeats = bar.voices[pos.voice]?.beats ?? []
+    // An appended GPIF measure has no counterpart in the original score
+    // until the archive reopens the complete bar-and-note edit.
+    const voiceBeats = bar?.voices[pos.voice]?.beats ?? []
     if (op === 'dropVoice') keepTies(voiceBeats)
     if (['rest', 'duplicate', 'remove'].includes(op) && voiceBeats[pos.beat]) keepTies([voiceBeats[pos.beat]])
     // The reader can resolve a tie across intervening rests. Check the

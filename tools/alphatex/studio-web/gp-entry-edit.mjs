@@ -1,9 +1,10 @@
 import { ordinaryRests, writtenCapacity } from './gp-capacity.mjs'
 import { editPitch, noteAt } from './gp-pitches.mjs'
 import { durations, editBeat, editMeasure, rhythmicValue } from './gp-rhythm.mjs'
-import { gpPlace, integer } from './gp-tree.mjs'
+import { gpPlace, gpTree, integer } from './gp-tree.mjs'
 import { writtenInstrument } from './gp-transpose-instrument.mjs'
 import { quarterLength } from './musicxml-note.mjs'
+import { ticksPerQuarter } from '../score-performance.mjs'
 
 const figures = Object.keys(durations)
 const dots = [0, 1, 2, 3]
@@ -22,6 +23,7 @@ function length(value) {
     tupletDenominator: value.denominator })
   return n / d
 }
+const ticks = value => Math.floor(length(value) * ticksPerQuarter)
 
 function rhythmAt({ tree, score }, pos) {
   const { rhythm, bar } = gpPlace(tree, score, pos)
@@ -60,23 +62,27 @@ function writable(bar) {
   if (bar.simileMark) throw new Error('앞 마디 반복 기호를 먼저 해제하세요.')
 }
 
-// The reader supplies a synthetic beat for an absent voice. Materialize its
-// rhythm and the note on the same XML draft, so neither can survive alone.
-export function putFret(current, pos, string, fret) {
+// The duration used to reserve a string must be that of the note we will
+// write. A synthetic beat, a complete rest and the first beat of a new bar
+// can all have a different span from the quarter shown by the reader.
+export function entrySlot(current, pos) {
   const { tree, score } = current
-  const instrument = writtenInstrument(tree, score, pos)
-  if (!instrument) throw new Error('프렛을 입력하려면 줄이 있는 악기를 고르세요.')
-  integer(fret, 0, instrument.frets - instrument.capo, '카포 기준 프렛')
+  const append = pos.bar === score.masterBars.length
+  if (append) {
+    const previous = score.tracks[pos.track].staves[pos.staff].bars.at(-1).voices[pos.voice]?.beats.at(-1)
+    const from = { ...pos, bar: pos.bar - 1, beat: previous?.index ?? 0 }
+    const value = emptyValue(current, from)
+    return { append, duration: ticks(value), prepare: [editBeat(pos, 'insert', value)] }
+  }
   const { bar, pulse } = gpPlace(tree, score, pos)
-  writable(bar)
   const beat = bar.voices[pos.voice]?.beats[pos.beat]
-  const index = onString(beat, string)
-  const note = beat?.notes[index]
-  if (note?.fret === fret) return null
-  const where = { ...pos, note: note ? index : (beat?.notes.length ?? 0) }
   const prepare = []
-  if (!pulse) prepare.push(editBeat(pos, 'insert', emptyValue(current, pos)))
-  else if (beat.isFullBarRest) {
+  let duration = beat?.displayDuration
+  if (!pulse) {
+    const value = emptyValue(current, pos)
+    duration = ticks(value)
+    prepare.push(editBeat(pos, 'insert', value))
+  } else if (beat.isFullBarRest) {
     const meter = writtenCapacity(score, pos)
     if (meter.status === 'invalid') throw new Error(meter.reason)
     const value = rhythmAt(current, pos)
@@ -86,20 +92,41 @@ export function putFret(current, pos, string, fret) {
       const parts = ordinaryRests([BigInt(meter.numerator * 4), BigInt(meter.denominator)])
       if (!parts?.length) throw new Error('온마디 쉼표를 나눌 음가를 먼저 정하세요.')
       const [first, ...tail] = parts
+      duration = ticks(first)
       prepare.push(editBeat(pos, 'rhythm', first))
       for (const part of tail.reverse()) prepare.push(editBeat(pos, 'insert', part))
     }
   }
-  const write = editPitch(where, note ? 'move' : 'add', { string, fret })
+  return { bar, beat, duration, prepare }
+}
+
+// The reader supplies a synthetic beat for an absent voice. Materialize its
+// rhythm and the note on the same XML draft, so neither can survive alone.
+export function putPitch(current, pos, input, replace = false) {
+  const { bar, beat, prepare, append } = entrySlot(current, pos)
+  if (!append) writable(bar)
+  const { string, fret } = input
+  const index = string === undefined ? -1 : onString(beat, string)
+  const note = beat?.notes[index]
+  if (note && !replace) throw new Error('이 줄에 이미 음표가 있습니다.')
+  if (note && note.fret === fret) return null
+  const where = { ...pos, note: note ? index : (beat?.notes.length ?? 0) }
+  const write = editPitch(where, note ? 'move' : 'add', input)
   return {
     move: { note: where.note },
     change(draft, original) {
+      const verifyMeasure = append ? editMeasure(pos.bar - 1, 'insert')(draft, original) : null
+      // editMeasure keeps the old master list to verify the count. Read
+      // fresh GPIF links to address the new measure in this same draft.
+      if (append) draft = gpTree(draft.doc)
       for (const step of prepare) step(draft, original)
       const verifyPitch = write(draft, original)
       return reopened => {
+        verifyMeasure?.(reopened)
         verifyPitch(reopened)
         const saved = noteAt(reopened.score, where)
-        if (!saved || saved.string !== instrument.tuning.length + 1 - string || saved.fret !== fret)
+        if (string !== undefined &&
+            (saved.string !== saved.beat.voice.bar.staff.tuning.length + 1 - string || saved.fret !== fret))
           throw new Error('다시 연 악보의 줄이나 프렛이 달라 편집을 취소했습니다.')
         if (beat?.isFullBarRest) {
           const meter = writtenCapacity(reopened.score, pos)
@@ -109,6 +136,14 @@ export function putFret(current, pos, string, fret) {
       }
     },
   }
+}
+
+export function putFret(current, pos, string, fret) {
+  const instrument = writtenInstrument(current.tree, current.score, pos)
+  if (!instrument) throw new Error('프렛을 입력하려면 줄이 있는 악기를 고르세요.')
+  integer(fret, 0, instrument.frets - instrument.capo, '카포 기준 프렛')
+  integer(pos.bar, 0, current.score.masterBars.length - 1, '마디')
+  return putPitch(current, pos, { string, fret }, true)
 }
 
 function insert(current, pos, automatic) {

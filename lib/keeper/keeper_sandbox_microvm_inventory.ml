@@ -271,6 +271,7 @@ let observe_kata_name ~env ~cwd ~base_path ~keeper_name ~network_mode ~timeout_s
 let container_listing_for backend =
   match (backend : Backend.t) with
   | Backend.Apple_container -> Labelled_json_array (apple_container_list_argv ())
+  | Backend.Firecracker -> Labelled_json_array (command_argv_for backend @ ["list"])
   | Backend.Microsandbox ->
     Listing_not_established
       "msb list can be scoped server-side with --label, but its --format \

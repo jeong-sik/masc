@@ -809,11 +809,15 @@ let toggle_artifact_share ~now (m : Model.t) =
   | Some art -> (
       match
         ( m.server_identity.workspace
-        , Knowledge_documents_store.artifact_detail_for_entry art m.knowledge )
+        , Knowledge_documents_store.artifact_detail_for_sharing art m.knowledge )
       with
       | Some ws, Some ({ sharing = Some sharing; _ } as detail) ->
           let operation_id = Random_id.uuid_v7 () in
-          let next_shared = not sharing.shared in
+          let next_shared = not (Wire_artifacts.is_shared sharing) in
+          let knowledge =
+            Knowledge_documents_store.note_artifact_share_change ~id:art.id
+              (Knowledge_state.Share_pending m.epoch) m.knowledge
+          in
           ( Model.with_toast ~now ~level:Model.Toast_info
               (Say.make
                  ~ko:
@@ -822,7 +826,7 @@ let toggle_artifact_share ~now (m : Model.t) =
                  ~en:
                    (if next_shared then "Enabling external share..."
                    else "Disabling external share..."))
-              m
+              { m with knowledge }
           , [
               Cmd.Http_post
                 {
@@ -892,12 +896,21 @@ let copy_hash ~now (m : Model.t) =
             else (m, []))
 
 let copy_public_url ~now (m : Model.t) =
+  let warn ~ko ~en = Model.with_toast ~now ~level:Model.Toast_warning (Say.make ~ko ~en) m in
   match active_artifact_target m with
-  | Some art ->
-      let url = "/published-artifacts/" ^ art.id in
-      ( Model.with_toast ~now ~level:Model.Toast_info
-          (Say.make ~ko:("공개 URL 복사됨: " ^ url)
-             ~en:("Copied public URL: " ^ url))
-          m
-      , [ Cmd.Copy_clipboard url ] )
   | None -> (m, [])
+  | Some art ->
+      match Knowledge_documents_store.artifact_detail_for_sharing art m.knowledge with
+      | Some { sharing = Some state; _ } ->
+          (match state.access with
+           | Wire_artifacts.Shared_at url -> (m, [ Cmd.Copy_clipboard (url :> string) ])
+           | Private ->
+               (warn ~ko:"비공개 산출물입니다. 공유 링크를 복사하지 않았습니다."
+                  ~en:"This artifact is private. No link was copied.", [])
+           | Shared_without_address ->
+               (warn ~ko:"서버의 transport.http_base_url에 공개 주소를 설정하세요."
+                  ~en:"Set the server's public address in transport.http_base_url.", []))
+      | Some _ | None ->
+          (warn ~ko:"공유 상태를 다시 읽습니다. 확인 후 [Y]를 누르세요."
+             ~en:"Checking the share again. Press [Y] after it loads.",
+           [ Cmd.Http_get { epoch = m.epoch; req = View_fetches.artifact_detail_req art m } ])

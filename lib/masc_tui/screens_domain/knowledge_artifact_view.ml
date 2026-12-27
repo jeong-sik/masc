@@ -71,7 +71,11 @@ let draw_rich_artifact_pane ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
     | `Document -> Say.resolve lang (Say.make ~ko:"문서" ~en:"Doc")
     | `Raw_source -> Say.resolve lang (Say.make ~ko:"원본" ~en:"Raw")
   in
-  let sharing = Option.bind detail_opt (fun d -> d.sharing) in
+  let sharing =
+    Option.bind art_opt (fun art ->
+        Option.bind (Knowledge_documents_store.artifact_detail_for_sharing art k)
+          (fun d -> d.sharing))
+  in
   let badge =
     match art_opt with
     | None -> None
@@ -93,9 +97,9 @@ let draw_rich_artifact_pane ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
         in
         let share_s =
           match sharing with
-          | Some { shared = true; _ } ->
+          | Some s when Wire_artifacts.is_shared s ->
               " · " ^ Say.resolve lang (Say.make ~ko:"외부 공유 중" ~en:"Shared")
-          | Some { shared = false; _ } | None -> ""
+          | Some _ | None -> ""
         in
         Some
           (H.make_badge ~tone:Theme.Status_active
@@ -163,8 +167,10 @@ let draw_rich_artifact_pane ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
           Option.map
             (fun (s : Wire_artifacts.artifact_sharing) ->
               Say.resolve lang
-                (if s.shared then Say.make ~ko:"외부 공유 중" ~en:"Shared"
-                 else Say.make ~ko:"비공개" ~en:"Private"))
+                (match s.access with
+                 | Shared_at _ -> Say.make ~ko:"외부 공유 중" ~en:"Shared"
+                 | Shared_without_address -> Say.make ~ko:"공유 중 · 공개 주소 없음" ~en:"Shared · no public address"
+                 | Private -> Say.make ~ko:"비공개" ~en:"Private"))
             sharing
         in
         let sub_s =

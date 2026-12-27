@@ -893,7 +893,8 @@ let test_feature_wave1_wire_decoders () =
                     }
                   ],
                   "shared": true,
-                  "shareVersion": 2
+                  "shareVersion": 2,
+                  "shareUrl": null
                 }
               }
             }|}))
@@ -905,8 +906,31 @@ let test_feature_wave1_wire_decoders () =
     (List.hd detail.revisions).sha256;
   Alcotest.(check (option (pair bool int))) "detail sharing includes its version"
     (Some (true, 2))
-    (Option.map (fun (s : Wire_artifacts.artifact_sharing) -> (s.shared, s.version))
+    (Option.map (fun (s : Wire_artifacts.artifact_sharing) -> (Wire_artifacts.is_shared s, s.version))
        detail.sharing);
+  let id = detail.artifact.id in
+  let url = "https://docs.example.test/shared/artifacts/" ^ id in
+  let receipt ~shared ~link =
+    `Assoc [ "id", `String id
+           ; "current", `Assoc [ "shared", `Bool shared; "version", `Int 4 ]
+           ; "current_share_url", link
+           ; "receipt", `Assoc [ "outcome", `String "applied"
+                               ; "snapshot", `Assoc [ "shared", `Bool true; "version", `Int 3 ] ] ]
+  in
+  let decode = Wire_artifacts.decode_artifact_share_response ~expected_id:id in
+  let enabled = receipt ~shared:true ~link:(`String url) in
+  (match (expect_ok "share link" (decode enabled)).current.access with
+   | Wire_artifacts.Shared_at address ->
+       Alcotest.(check string) "rendered reader address" url (address :> string)
+   | Private | Shared_without_address -> Alcotest.fail "missing reader address");
+  let replay = expect_ok "revoked share" (decode (receipt ~shared:false ~link:`Null)) in
+  Alcotest.(check bool) "replay uses the current share" false (Wire_artifacts.is_shared replay.current);
+  Alcotest.(check bool) "different artifact" true
+    (Result.is_error (Wire_artifacts.decode_artifact_share_response ~expected_id:"another" enabled));
+  Alcotest.(check bool) "a private artifact cannot carry a link" true
+    (Result.is_error (decode (receipt ~shared:false ~link:(`String url))));
+  Alcotest.(check bool) "a relative path is not a reader URL" true
+    (Result.is_error (decode (receipt ~shared:true ~link:(`String ("/shared/artifacts/" ^ id)))));
 
   (* 2. Rich Browser Lane clients + inventoryIssues + per-tab read *)
   let bl =

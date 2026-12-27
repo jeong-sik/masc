@@ -63,6 +63,7 @@ type published_artifact_document = {
   revisions : published_artifact_revision list;
   shared : bool;
   share_version <json name="shareVersion"> : int;
+  share_url <json name="shareUrl"> : string nullable;
 }
 
 type published_artifact_not_found = {

@@ -223,6 +223,10 @@ type doc_tabs = {
   active : doc_tab_key option;
 }
 
+type artifact_share_change =
+  | Share_pending of Epoch.t
+  | Share_answered_at of Clock.Mono.t
+
 type t = {
   active_tab : Nav.knowledge_tab;
   board : Wire_board.board_feed Observed.t;
@@ -251,6 +255,7 @@ type t = {
   artifact_list_generation : int;
   active_artifact_detail : Wire_artifacts.published_artifact_detail Observed.t;
   active_artifact_detail_target : string option;
+  artifact_share_changes : artifact_share_change String_map.t;
   pending_artifact_revision : (string * int option) option;
   artifact_view_mode : [ `Document | `Raw_source ];
   artifact_checks : Wire_artifacts.artifact_check_listing Observed.t;
@@ -357,6 +362,7 @@ let empty =
     artifact_list_generation = 0;
     active_artifact_detail = Observed.absent;
     active_artifact_detail_target = None;
+    artifact_share_changes = String_map.empty;
     pending_artifact_revision = None;
     artifact_view_mode = `Document;
     artifact_checks = Observed.unreported;

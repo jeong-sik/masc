@@ -6454,6 +6454,7 @@ type PublishedArtifactDocument {
   revisions: [PublishedArtifactRevision!]!
   shared: Boolean!
   shareVersion: Int!
+  shareUrl: String
   workspaceMatched: Boolean!
   publishedArtifact: PublishedArtifact!
   selectedRevision: PublishedArtifactRevision!

@@ -54,7 +54,7 @@ let test_feature_wave1_store_and_polish_nits () =
       artifact = art_a;
       content = "<h1>STALE ALPHA</h1>";
       revisions = [];
-      sharing = Some { shared = false; version = 0 };
+      sharing = Some { access = Wire_artifacts.Private; version = 0 };
     }
   in
   let m_art_after_stale, _ =
@@ -62,7 +62,7 @@ let test_feature_wave1_store_and_polish_nits () =
       (Msg.Http_reply
          {
            epoch = m_art2.epoch;
-           reply = Msg.Reply_artifact_detail { id = "art-alpha"; result = Ok stale_detail };
+           reply = Msg.Reply_artifact_detail { id = "art-alpha"; requested_at = t0; result = Ok stale_detail };
          })
   in
   Alcotest.(check bool) "stale detail with the same body digest is ignored" true
@@ -634,6 +634,7 @@ let test_feature_wave1_store_and_polish_nits () =
              Msg.Reply_artifact_detail
                {
                  id = "artifact-aabbccdd11223344";
+                 requested_at = t0;
                  result =
                    Error (Msg.Http_error { status = 404; body = "gone"; api_error = None });
                };

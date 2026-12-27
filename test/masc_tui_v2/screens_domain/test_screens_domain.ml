@@ -2637,7 +2637,7 @@ let test_wave2_tools_artifacts_board_renders () =
             goal_id = None;
           };
         ];
-      sharing = Some { shared = true; version = 1 };
+      sharing = Some { access = Wire_artifacts.Shared_without_address; version = 1 };
     }
   in
   let chk : Wire_artifacts.artifact_check =

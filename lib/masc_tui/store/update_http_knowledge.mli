@@ -81,6 +81,7 @@ val artifacts :
 val artifact_detail :
   now:Clock.Mono.t ->
   id:string ->
+  requested_at:Clock.Mono.t ->
   (Wire_artifacts.published_artifact_detail, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list

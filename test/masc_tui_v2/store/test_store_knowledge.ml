@@ -709,7 +709,7 @@ let test_media_viewer_follows_artifact_dive_target () =
       artifact = art_dive;
       content = "<h1>Dive</h1>";
       revisions = [];
-      sharing = Some { shared = false; version = 1 };
+      sharing = Some { access = Wire_artifacts.Private; version = 1 };
     }
   in
   let m_with_ws =
@@ -733,19 +733,21 @@ let test_media_viewer_follows_artifact_dive_target () =
          | Cmd.Copy_clipboard s -> String.equal s art_dive.body.sha256
          | _ -> false)
        cmds_hash);
-  let _, cmds_url =
-    Update_actions.execute_action ~now:t1 m_with_ws Keymap.Copy_public_url
+  let copies m =
+    let _, cmds = step_char "Y" m in
+    List.filter_map
+      (function Cmd.Copy_clipboard text -> Some text | _ -> None)
+      cmds
   in
-  Alcotest.(check bool) "Copy_public_url under Media_viewer copies URL" true
-    (List.exists
-       (function
-         | Cmd.Copy_clipboard s ->
-             String.equal s ("/published-artifacts/" ^ art_dive.id)
-         | _ -> false)
-       cmds_url);
-  let _, cmds_share =
-    Update_actions.execute_action ~now:t1 m_with_ws Keymap.Toggle_artifact_share
+  let check_copies = Alcotest.(check (list string)) in
+  let reader_url id = "https://reports.example.test:9443/shared/artifacts/" ^ id in
+  let shared_at id =
+    match External_url.of_string (reader_url id) with
+    | Some url -> Wire_artifacts.Shared_at url
+    | None -> Alcotest.fail "invalid reader address fixture"
   in
+  check_copies "private document keeps clipboard unchanged" [] (copies m_with_ws);
+  let enabling, cmds_share = step_char "P" m_with_ws in
   Alcotest.(check bool) "Toggle_artifact_share under Media_viewer targets artifact"
     true
     (List.exists
@@ -755,14 +757,99 @@ let test_media_viewer_follows_artifact_dive_target () =
              String.equal id art_dive.id
          | _ -> false)
        cmds_share);
+  let receive (m : Model.t) reply =
+    fst (Update.step ~now:t1 m (Msg.Http_reply { epoch = m.epoch; reply }))
+  in
+  let share_response m result =
+    receive m (Msg.Reply_artifact_share { id = art_dive.id; result })
+  in
+  let applied current =
+    Ok { Wire_artifacts.id = art_dive.id; current; outcome = `Applied }
+  in
+  let enabled : Wire_artifacts.artifact_sharing =
+    { access = shared_at art_dive.id; version = 2 }
+  in
+  let on = share_response enabling (applied enabled) in
+  check_copies "[Y] copies the server's reader link" [ reader_url art_dive.id ]
+    (copies on);
+  let no_address =
+    share_response enabling
+      (applied { enabled with access = Wire_artifacts.Shared_without_address })
+  in
+  check_copies "no address means no guessed link" [] (copies no_address);
+  let disabling, revoke_commands = step_char "P" on in
+  Alcotest.(check bool) "revoke compares the observed share version" true
+    (List.exists
+       (function
+         | Cmd.Http_post
+             { req = Cmd.Post_artifact_share { id; shared = false; expected_version = 2; _ }; _ } ->
+             String.equal id art_dive.id
+         | _ -> false)
+       revoke_commands);
+  check_copies "pending revoke invalidates the link" [] (copies disabling);
+  let uncertain =
+    share_response disabling (Error (Msg.Decode_error "reply truncated"))
+  in
+  check_copies "unknown write outcome requires another read" [] (copies uncertain);
+  let _, recheck = step_char "Y" uncertain in
+  Alcotest.(check bool) "read the same publication again" true
+    (List.exists
+       (function
+         | Cmd.Http_get { req = Cmd.Get_artifact_detail { id; _ }; _ } ->
+             String.equal id art_dive.id
+         | _ -> false)
+       recheck);
+  let off =
+    share_response disabling (applied { access = Wire_artifacts.Private; version = 3 })
+  in
+  check_copies "revocation clears the address" [] (copies off);
+  check_copies "a late enable cannot restore a revoked link" []
+    (copies (share_response off (applied enabled)));
+  let late_detail = { dive_detail with sharing = Some enabled } in
+  let read_at requested_at (m : Model.t) =
+    let reply =
+      Msg.Reply_artifact_detail { id = art_dive.id; requested_at; result = Ok late_detail }
+    in
+    fst (Update.step ~now:t2 m (Msg.Http_reply { epoch = m.epoch; reply }))
+  in
+  check_copies "a read during revocation cannot supply a link" []
+    (copies (read_at t2 disabling));
+  check_copies "a pre-write read cannot settle a lost reply" []
+    (copies (read_at t0 uncertain));
+  check_copies "a fresh read can confirm a failed revoke" [ reader_url art_dive.id ]
+    (copies (read_at t2 uncertain));
+  check_copies "a late read cannot restore a revoked link" [] (copies (read_at t0 off));
+  check_copies "a lower version cannot restore a revoked link" [] (copies (read_at t2 off));
   let same_body_entry = { art_list with body = art_dive.body } in
   let other_publication =
     {
       dive_detail with
       artifact = same_body_entry;
-      sharing = Some { shared = true; version = 7 };
+      sharing = Some { access = shared_at same_body_entry.id; version = 7 };
     }
   in
+  let select id (m : Model.t) =
+    { m with knowledge = Knowledge_documents_store.select_artifact_by_id ~id_or_sha:id m.knowledge }
+  in
+  let load_other (m : Model.t) =
+    receive m
+      (Msg.Reply_artifact_detail
+         { id = art_list.id; requested_at = t0; result = Ok other_publication })
+  in
+  let elsewhere = select art_list.id enabling in
+  let switched = load_other elsewhere in
+  let after_publication = share_response switched (applied enabled) in
+  Alcotest.(check bool) "the original publication still reports the change" true
+    (match after_publication.toast with
+     | Some { level = Model.Toast_success; _ } -> true
+     | Some _ | None -> false);
+  check_copies "the new document keeps its own link" [ reader_url art_list.id ]
+    (copies after_publication);
+  check_copies "the new selection cannot use the previous document's receipt" []
+    (copies (share_response elsewhere (applied enabled)));
+  let back = select art_list.id off |> load_other |> select art_dive.id in
+  check_copies "switching away and back cannot revive an earlier link" []
+    (copies (read_at t0 back));
   let m_wrong_detail =
     {
       m_with_ws with
@@ -773,6 +860,7 @@ let test_media_viewer_follows_artifact_dive_target () =
         |> Knowledge_documents_store.apply_artifact_detail ~observed_at:t1 other_publication;
     }
   in
+  check_copies "a matching digest cannot lend its link" [] (copies m_wrong_detail);
   let _, cmds_wrong_detail =
     Update_actions.execute_action ~now:t1 m_wrong_detail Keymap.Toggle_artifact_share
   in
@@ -798,6 +886,7 @@ let test_media_viewer_follows_artifact_dive_target () =
           m_with_ws.knowledge;
     }
   in
+  check_copies "an unavailable share cannot supply a link" [] (copies m_withheld);
   let _, cmds_withheld =
     Update_actions.execute_action ~now:t1 m_withheld Keymap.Toggle_artifact_share
   in

@@ -100,6 +100,7 @@ let execute t = function
   | Cmd.Cancel_memory_diagram -> Memory_diagram_render.cancel_active_memory_diagram t
   | Cmd.Hang_up_models -> Cmd_streams.hang_up_models t
   | Cmd.Fetch_artifact_and_copy { epoch; id; revision } ->
+      let requested_at = Clock.Mono.now () in
       Executor_state.fork_safe t (fun () ->
           let path = Wire_artifacts.published_artifact_detail_path ~id ?revision () in
           match
@@ -108,11 +109,12 @@ let execute t = function
               |> Cmd_read_answer.artifact
           with
           | Ok detail ->
-              Ui_bus.publish_snapshot t.Executor_state.bus ~key:(Executor_bus.Key_get (epoch, path))
+              Ui_bus.publish_snapshot t.Executor_state.bus
+                ~key:(Executor_bus.Key_read (epoch, path, requested_at))
                 (Msg.Http_reply
                    {
                      epoch;
-                     reply = Msg.Reply_artifact_detail { id; result = Ok detail };
+                     reply = Msg.Reply_artifact_detail { id; requested_at; result = Ok detail };
                    });
               let in_tmux = Option.is_some (Sys.getenv_opt "TMUX") in
               (match
@@ -140,6 +142,7 @@ let execute t = function
                    }))
   | Cmd.Export_artifact
       { epoch; id; revision; filename_stem; ext; content_opt; open_after } ->
+      let requested_at = Clock.Mono.now () in
       Executor_state.fork_safe t (fun () ->
           let content_res =
             match content_opt with
@@ -154,12 +157,13 @@ let execute t = function
                     |> Cmd_read_answer.artifact
                 with
                 | Ok detail ->
-                    Ui_bus.publish_snapshot t.Executor_state.bus ~key:(Executor_bus.Key_get (epoch, path))
+                    Ui_bus.publish_snapshot t.Executor_state.bus
+                      ~key:(Executor_bus.Key_read (epoch, path, requested_at))
                       (Msg.Http_reply
                          {
                            epoch;
                            reply =
-                             Msg.Reply_artifact_detail { id; result = Ok detail };
+                             Msg.Reply_artifact_detail { id; requested_at; result = Ok detail };
                          });
                     Ok detail.content
                 | Error err -> Error err)

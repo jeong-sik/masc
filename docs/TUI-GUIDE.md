@@ -414,10 +414,20 @@ Four 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
    badges), rich Markdown (`Markdown`), and pretty-printed JSON. Press `v` to
    toggle Rendered Document vs Raw Source, `< / >` (`{` / `}` alias) to step revisions, `c` to
    toggle confirmation check (`/api/v1/published-artifact-checks`), `P` to
-   toggle CAS external share (`/api/v1/published-artifact-shares`), `Y` to copy
-   Public URL, `y` to copy raw body, `e` to export locally, `o` to export and
+   toggle external sharing (`/api/v1/published-artifact-shares`), `Y` to copy
+   the reader link, `y` to copy raw body, `e` to export locally, `o` to export and
    open in browser, `H` to copy SHA-256, `z` to zoom, and `Enter` for
    **Artifact Dive** (`/` + `n`/`N` in-document search).
+
+   An administrator can press `P` in the artifact viewer to share the
+   publication. Anyone with the link can read the latest revision while
+   sharing is on. `Y` copies the server's `/shared/artifacts/<id>` link
+   using `http_base_url` in the `[transport]` section of `runtime.toml`.
+   Copying leaves sharing unchanged. Private documents and servers without
+   a configured address leave the clipboard alone. If the viewer needs a
+   fresh reading, try `Y` again after the document loads. Press `P` again
+   to revoke access. This does not erase copies already made.
+
 4. **Memory**: World Memory overview, Claims/Conflicts, Librarian writer status
    (`a` quick `resume`, `A` recovery act modal supporting `resume`, `adopt`,
    `restart_reading`, `skip_item`, `skip_line`), plus `[v]` sub-views:

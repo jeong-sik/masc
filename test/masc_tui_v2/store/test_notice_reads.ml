@@ -1958,7 +1958,7 @@ let test_a_pending_revision_belongs_to_its_publication () =
     (Cmd.reads (Cmd.Get_artifact_detail { id = other.id; revision = None }) reads);
   let delayed, _ =
     receive switched
-      (Msg.Reply_artifact_detail { id = "report"; result = Error (Msg.Decode_error "late") })
+      (Msg.Reply_artifact_detail { id = "report"; requested_at = t0; result = Error (Msg.Decode_error "late") })
   in
   (match Knowledge_documents_store.selected_artifact_detail delayed.knowledge with
    | Observed.Loading _ | Observed.Unreported -> ()
@@ -1968,7 +1968,7 @@ let test_a_pending_revision_belongs_to_its_publication () =
     { artifact = { other with revision = 4 }; content = "New body"; revisions = []; sharing = None }
   in
   let loaded, _ =
-    receive delayed (Msg.Reply_artifact_detail { id = other.id; result = Ok detail })
+    receive delayed (Msg.Reply_artifact_detail { id = other.id; requested_at = t0; result = Ok detail })
   in
   Alcotest.(check (option (pair string int))) "the open revision supersedes the list entry"
     (Some ("other", 4)) (shown loaded);

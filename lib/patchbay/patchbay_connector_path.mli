@@ -10,6 +10,9 @@ type path =
       patch : Patchbay_toml.patch_doc;  (** The enabled patch that holds it. *)
       cable : Patchbay_signal.cable;
     }
+  | Filtered of Patchbay_toml.patch_doc
+      (** No cable took this writer. Name a patch for the operator without
+          assigning the request or a passage record to an unrelated cable. *)
   | Turned_off of Patchbay_toml.patch_doc
       (** No enabled cable serves this writer. A matching disabled patch,
           or an unfinished path that is off, explains the absence. *)
@@ -21,9 +24,8 @@ val message_path :
     [active_patches] of a scan. Each enabled connector path links a request
     and its answer to one Keeper.
 
-    At most one enabled cable selects this writer. If no cable selects the
-    writer, {!choose} still distinguishes a filtered request on existing
-    wiring from a Keeper with no wiring. *)
+    At most one enabled cable selects this writer. [Filtered] distinguishes
+    a filtered request on existing wiring from a Keeper with no wiring. *)
 
 val answer_path :
   keeper_name:string -> writer:Outside_text_laws.standing -> Patchbay_toml.patch_doc list -> path

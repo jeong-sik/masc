@@ -183,7 +183,7 @@ keeper = "host"
     [] (List.map Patchbay_walks.refusal_to_string refusals);
   let active = [ { next with enabled = true } ] in
   let carried expected = function
-    | Path.Turned_off _ | Path.Not_wired -> Alcotest.failf "missing cable %s" expected
+    | Path.Turned_off _ | Path.Filtered _ | Path.Not_wired -> Alcotest.failf "missing cable %s" expected
     | Path.Carried { patch; cable } ->
         Alcotest.(check string) "cable at the new Keeper" expected cable.id;
         patch, cable

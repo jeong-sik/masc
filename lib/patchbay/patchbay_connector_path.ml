@@ -3,6 +3,7 @@ type path =
       patch : Patchbay_toml.patch_doc;
       cable : Patchbay_signal.cable;
     }
+  | Filtered of Patchbay_toml.patch_doc
   | Turned_off of Patchbay_toml.patch_doc
   | Not_wired
 
@@ -19,35 +20,31 @@ let path_of connector_endpoint ~keeper_name ~writer patches =
         String.equal connector_keeper keeper_name
     | None -> false
   in
-  let find ~enabled ~accept (patch : Patchbay_toml.patch_doc) =
-    if patch.enabled <> enabled then None
-    else
-      List.find_opt
-        (fun (cable : Patchbay_signal.cable) ->
-          carries patch cable && accept cable.filter)
-        patch.cables
-      |> Option.map (fun cable -> if enabled then Carried { patch; cable } else Turned_off patch)
+  let selected patch (cable : Patchbay_signal.cable) =
+    carries patch cable && Patchbay_signal.selects_writer cable.filter writer
   in
   let wires patch =
     List.exists (String.equal keeper_name)
       (Patchbay_toml.connector_path_keepers patch)
   in
-  let selected filter = Patchbay_signal.selects_writer filter writer in
-  (* Only a matching enabled cable reaches a gate. The other cases explain
-     a stopped path, including the disabled one while a different writer
-     still has an active cable. *)
-  match List.find_map (find ~enabled:true ~accept:selected) patches with
+  let enabled, disabled =
+    List.partition (fun (patch : Patchbay_toml.patch_doc) -> patch.enabled) patches
+  in
+  let active (patch : Patchbay_toml.patch_doc) =
+    Option.map (fun cable -> Carried { patch; cable })
+      (List.find_opt (selected patch) patch.cables)
+  in
+  let off (patch : Patchbay_toml.patch_doc) = List.exists (selected patch) patch.cables in
+  (* The other cases only explain a stopped path. A disabled matching path
+     remains visible while another writer's cable is active. *)
+  match List.find_map active enabled with
   | Some path -> path
   | None ->
-      (match List.find_map (find ~enabled:false ~accept:selected) patches with
-       | Some path -> path
-       | None ->
-           match List.find_map (find ~enabled:true ~accept:(Fun.const true)) patches with
-           | Some filtered -> filtered
-           | None ->
-               match List.find_opt wires patches with
-               | Some patch -> Turned_off patch
-               | None -> Not_wired)
+      match List.find_opt off disabled, List.find_opt wires enabled, List.find_opt wires disabled with
+      | Some patch, _, _ -> Turned_off patch
+      | None, Some patch, _ -> Filtered patch
+      | None, None, Some patch -> Turned_off patch
+      | None, None, None -> Not_wired
 
 let message_path = path_of Patch_walk_laws.message_keeper
 
@@ -56,7 +53,7 @@ let answer_path = path_of Patch_walk_laws.answer_keeper
 let selection_of path =
   let open Outside_text_laws in
   match path with
-  | Not_wired | Turned_off _ -> No_connector_cable
+  | Not_wired | Filtered _ | Turned_off _ -> No_connector_cable
   | Carried { cable; _ } -> Patchbay_signal.connector_selection cable.filter
 
 let choose ~required ~writer path =
@@ -69,7 +66,7 @@ let answer_route ~required ~writer ~authorized path =
       route (Option.is_some cable.gate)
         (Option.is_some (Patchbay_first_class.connector_review cable.from_jack))
         (authorized patch)
-  | Not_wired | Turned_off (_ : Patchbay_toml.patch_doc) ->
+  | Not_wired | Filtered _ | Turned_off (_ : Patchbay_toml.patch_doc) ->
       (* No cable holds anything. *)
       route false false true
 

@@ -64,6 +64,8 @@ let connector_path ~keeper_name ~required ~writer ~gate path =
   | (Path_required | Test_gate) as decision -> (
       match path with
       | Not_wired -> Error Connector_path_not_wired
+      | Filtered patch ->
+          Error (Connector_path_not_vouched { patch_id = patch.id; reason = Writer_filtered })
       | Turned_off patch -> Error (Connector_path_off { patch_id = patch.id })
       | Carried { patch; cable } ->
           let withheld =

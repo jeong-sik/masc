@@ -1,7 +1,8 @@
 /**
  * The workspace settings: a page for each subject of runtime.toml (`settings-catalog.ts`), next to the pages
  * that connect services, share folders and edit the file itself. Accounts, models and orders are on the Models
- * screen, and the person's own theme is under Account.
+ * screen, and the person's own theme is under Account. A page with an address under another menu
+ * (`SettingsPageSpec.path`) is drawn there without the settings menu and search.
  *
  * An edit waits in the save bar, which saves it (POST /api/v1/config/patch) against the file that was read: a
  * file that changed meanwhile (409 conflict_cas) is read again first, and the edits stay. The bar can also show
@@ -62,7 +63,7 @@ import type { WorkspaceViewProps } from '../types'
 import { ConnectorsPanel } from './connectors-panel'
 import { SharedStoragePanel } from './shared-storage-panel'
 import { isOff, switchOf } from './settings-switches'
-import { settingsPageOf, type SettingsPageId } from './settings-catalog'
+import { SETTINGS_PAGES, settingsPageOf, settingsPagePath, type SettingsPageId } from './settings-catalog'
 import { type FieldDraft, forgetStagedEdits, type StagedEdits, stagedEdits, updateStagedEdits } from './settings-drafts'
 import { revertButtonId, SettingsFieldRow } from './settings-field-row'
 import { isChanged, isDotKeyQuery } from './settings-field-state'
@@ -104,7 +105,10 @@ function addressOfPage(id: string): string {
     case HOME_ID: return ROUTE.settings
     case 'storage': return sharedStoragePath()
     case 'file': return RUNTIME_TOML_PATH
-    default: return memberPage(id)?.path ?? `${ROUTE.settings}?section=${encodeURIComponent(id)}`
+    default: {
+      const page = SETTINGS_PAGES.find((spec) => spec.id === id)
+      return memberPage(id)?.path ?? (page === undefined ? ROUTE.settings : settingsPagePath(page.id))
+    }
   }
 }
 
@@ -133,11 +137,13 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   const schemaObs = resourceCache.observe<ConfigSchemaData>(RUNTIME_SETTINGS_KEY).value
   const routeQuery = props.route.query
   const pageId = settingsPageOf(props.route)?.id ?? null
+  // Under the Models menu a page has neither the menu nor the search of the settings beside it.
+  const isUnderModels = props.route.workspace === 'models'
 
   // What is typed belongs to the page it was typed on, so another page starts with an empty box.
   // An address may carry the words of a search. It speaks until a person types, and its words leave with it: the way
   // back to an address without them clears the box, where typed words stay. Only an admin has the box.
-  const asked = adminLocked ? '' : routeQuery.q ?? ''
+  const asked = adminLocked || isUnderModels ? '' : routeQuery.q ?? ''
   const [search, setSearch] = useState<{ readonly page: SettingsPageId | null; readonly text: string }>({ page: pageId, text: asked })
   const [lastAsked, setLastAsked] = useState(asked)
   if (lastAsked !== asked) {
@@ -747,7 +753,8 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   })
 
   const searching = effectiveSearchQuery !== ''
-  const heading = (text: string, shown: boolean) => html`<h2 ref=${shown ? pageHeading : undefined} tabIndex=${-1}>${text}</h2>`
+  const Heading = isUnderModels ? 'h1' : 'h2'
+  const heading = (text: string, shown: boolean) => html`<${Heading} ref=${shown ? pageHeading : undefined} tabIndex=${-1}>${text}<//>`
   const pageTitle = heading(activePage?.title ?? HOME_TITLE, !searching)
   const keyPathToggle = html`
     <button
@@ -769,6 +776,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   const wholeSettings = pageId === null || pageId === 'file'
   // The front page lists every page itself, with what each one holds.
   const isFront = pageId === null
+  const hasMenu = !isFront && !isUnderModels
   // The reads this page draws. One that fails is offered again beside the heading.
   const reads = [...(readsFields || searching ? [schemaObs] : []), ...(showsHive ? [readGraphqlHiveStatus()] : [])]
   const showsKeys = searching || openFields.length > 0 || (isFront && allFields.some(isChanged))
@@ -794,11 +802,12 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
       className="set-shell"
       data-fill=${!searching && pageId === 'prompts' ? 'true' : undefined}
       data-testid="settings-workspace"
-      data-resizable=${isFront ? undefined : 'true'}
+      data-resizable=${hasMenu ? 'true' : undefined}
+      data-alone=${isUnderModels ? 'true' : undefined}
       data-front=${isFront ? 'true' : undefined}
       style=${{ '--set-nav-w': `${navWidth}px` }}
     >
-      <header className="ov-head set-full">
+      ${!isUnderModels && html`<header className="ov-head set-full">
         <h1>${resolveCopy(NAV_TRUNK_COPY.settings, uiLang)}</h1>
         ${!adminLocked && html`
         <div className="set-head-actions">
@@ -846,7 +855,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
           `}
         </div>
         `}
-      </header>
+      </header>`}
 
       ${invalidFields.length > 0 && html`
         <div className="set-full set-invalid-fields">
@@ -859,7 +868,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
         </div>
       `}
 
-      ${!isFront && html`
+      ${hasMenu && html`
         <${SettingsCategoryNav}
           items=${pageChoices}
           current=${effectiveSearchQuery ? '' : pageId}

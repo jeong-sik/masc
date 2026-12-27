@@ -1,4 +1,4 @@
-import type { BilingualCopy } from '../../lib/copy'
+import { NAV_SUBTAB_COPY, type BilingualCopy } from '../../lib/copy'
 import { ROUTE } from '../../routes/paths'
 import type { ResolvedRoute } from '../../routes/router'
 
@@ -21,6 +21,8 @@ export interface SettingsPageSpec {
   readonly about: BilingualCopy
   /** The part of the menu it stands in. The settings file has none: it holds the settings of every page. */
   readonly group?: keyof typeof SETTINGS_GROUPS
+  /** The address of a page that stands under another menu. The settings list it, and open it there. */
+  readonly path?: string
   readonly sections: readonly SettingsSectionSpec[]
 }
 
@@ -110,7 +112,8 @@ export const SETTINGS_PAGES = [
   {
     id: 'answers',
     group: 'keepers',
-    title: { ko: '모델 답', en: 'Model answers' },
+    path: ROUTE.modelAnswers,
+    title: NAV_SUBTAB_COPY['model-answers'],
     about: { ko: '모델이 답하는 방식과 답을 기다리는 시간을 정합니다. 답이 멈췄을 때 다시 부를 시점도 정합니다.', en: 'Set how models answer Keepers, how long to wait, and when to call again after a stall.' },
     sections: [
       { id: 'answers', title: { ko: '답의 성격', en: 'What answers are like' }, note: {
@@ -261,7 +264,10 @@ export function settingsSectionTitle(page: SettingsPageId, section: string): Bil
 
 /** The address of the page, with one of its sections open and in sight when it is named. */
 export function settingsPagePath(id: SettingsPageId, section?: string): string {
-  return `${ROUTE.settings}?section=${id}${section === undefined ? '' : `&open=${section}`}`
+  const { path }: SettingsPageSpec = SETTINGS_PAGES.find((page) => page.id === id)!
+  const open = section === undefined ? '' : `open=${section}`
+  if (path !== undefined) return open ? `${path}?${open}` : path
+  return `${ROUTE.settings}?section=${id}${open && `&${open}`}`
 }
 
 /** The page a settings address opens; undefined is the home. */

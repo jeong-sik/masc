@@ -197,7 +197,7 @@ export function buildPaletteCommands(session: AuthSession, mobile = false): read
     cmds.push({
       id: `setting:${page.id}`,
       label: resolveCopy(page.title),
-      category: menuName('settings'),
+      category: menuName(resolveRoute(path).workspace),
       keywords: ['setting:', '설정', page.title.ko, page.title.en, page.about.ko, ...page.sections.flatMap(({ title }) => [title.ko, title.en])],
       group: 'Setting',
       destination: path,

@@ -139,6 +139,7 @@ describe('workspaces/settings Pattern Atlas primitives', () => {
     expect(onNavigate.mock.calls.map(([to]) => to)).toEqual([ROUTE.settings, ...SETTINGS_PAGES.map(({ id }) => {
       switch (id) {
         case 'connectors': return ROUTE.settingsConnectors
+        case 'answers': return ROUTE.modelAnswers
         case 'storage': return ROUTE.sharedStorage
         case 'repositories': return ROUTE.settingsRepositories
         case 'prompts': return ROUTE.settingsPrompts

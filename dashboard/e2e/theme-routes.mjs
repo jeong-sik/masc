@@ -288,6 +288,10 @@ async function readDocument(page, main) {
 
 const additionalViews = [
   {
+    id: 'model-answers', workspace: 'models', path: ROUTE.modelAnswers,
+    selector: '[data-testid=settings-workspace][data-alone=true] [data-field-key="turn.temperature"] input',
+  },
+  {
     id: 'addon-browser', workspace: 'lanes', path: ROUTE.lanesAddons,
     selector: '.la-overview[data-testid=addon-overview]', open: readBrowserTabs,
   },

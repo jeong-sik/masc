@@ -10,7 +10,7 @@ import {
 import { makePlayerSession, makeSignedInSession } from '../../test-support/auth-session'
 import { RoutedScreen } from '../../test-support/routed-screen'
 import { currentRoute, navigate, resetRouterForTests } from '../../routes/router'
-import { settingsSearchPath } from '../../routes/paths'
+import { ROUTE, settingsSearchPath } from '../../routes/paths'
 import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { COPY_CONFIG_KEY_FAILURE_MESSAGE } from './use-copy-config-key'
 import type { WorkspaceInspectPayload } from '../types'
@@ -492,13 +492,14 @@ describe('workspaces/settings', () => {
     expect(container.querySelector('[data-testid="settings-dry-run-panel"]')).toBeNull()
   })
 
-  it('keeps the shared answer switch editable on the model answers page', async () => {
+  it('opens a changed value of the model answers under the Models menu, and saves it there', async () => {
     const requests: unknown[] = []
     const envelope = { schema_version: 1, instance_id: 'inst-1', generated_at_unix: 1 }
     const thinking = {
       ...SAMPLE_SCHEMA.categories[0]!.fields[0]!,
       table: 'turn', key: 'enable_thinking', full_key: 'turn.enable_thinking',
       type: 'boolean', current_value: false, default_value: true, shipped_value: true, enum_values: undefined,
+      value_state: 'written_unlike_shipped',
     }
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
@@ -516,11 +517,19 @@ describe('workspaces/settings', () => {
         ] } }
         : {})
     }) as typeof fetch
-    resetRouterForTests('/settings/answers')
-    render(html`<${RoutedScreen} screen=${SettingsWorkspace} subroute="answers" onNavigate=${navigate} onInspect=${vi.fn()} />`, { container })
+    resetRouterForTests(ROUTE.settings)
+    render(html`<${RoutedScreen} screen=${SettingsWorkspace} subroute="" onNavigate=${navigate} onInspect=${vi.fn()} />`, { container })
     const toggle = () => container.querySelector('[data-field-key="turn.enable_thinking"] input[type="checkbox"]')
-    await vi.waitFor(() => expect(toggle()).not.toBeNull())
-    expect(container.querySelector('.set-page-head h2')?.textContent?.trim()).toBe('모델 답')
+    const listed = await vi.waitFor(() => {
+      const card = container.querySelector('[data-change-key="turn.enable_thinking"] button')
+      expect(card).not.toBeNull()
+      return card!
+    })
+    fireEvent.click(listed)
+    await vi.waitFor(() => expect(document.activeElement).toBe(toggle()))
+    expect(currentRoute.value).toMatchObject({ workspace: 'models', path: ROUTE.modelAnswers })
+    expect(container.querySelectorAll('h1')).toHaveLength(1)
+    expect(container.querySelector('.set-nav, input[aria-label="설정 찾기"]')).toBeNull()
     fireEvent.click(toggle()!)
     const bar = container.querySelector('[data-testid="settings-save-bar"]')!
     fireEvent.click([...bar.querySelectorAll('button')].find((button) => button.textContent?.includes('바뀌는 것 보기'))!)

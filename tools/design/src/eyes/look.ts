@@ -158,43 +158,20 @@ export function emulationOf(frame: Frame): Emulation {
   }
 }
 
-export async function emulate(page: Pick<Page, 'call'>, frame: Frame): Promise<void> {
+/** A page that never was a phone is not told to put its finger away: up to Chromium 158 that takes the mouse of `--blink-settings` too. */
+export async function emulate(page: Pick<Page, 'call'>, frame: Frame, wasPhone = false): Promise<void> {
   const { metrics, touch, mouseTouch, media } = emulationOf(frame)
   await page.call('Emulation.setDeviceMetricsOverride', metrics)
-  await page.call('Emulation.setTouchEmulationEnabled', touch)
-  await page.call('Emulation.setEmitTouchEventsForMouse', mouseTouch)
+  if (touch.enabled || wasPhone) {
+    await page.call('Emulation.setTouchEmulationEnabled', touch)
+    await page.call('Emulation.setEmitTouchEventsForMouse', mouseTouch)
+  }
   await page.call('Emulation.setEmulatedMedia', media)
 }
 
-export async function draw(browser: Browser, html: string): Promise<Drawing> {
+/** Opens a page and lays this out in it. What it asks for beside itself goes into `refused`. */
+async function load(browser: Browser, html: string, refused: string[]): Promise<Page> {
   const page: Page = await browser.open()
-  const refused: string[] = []
-  let active: Frame | undefined
-  const shoot = async (clip: Region, scale: number, format: Record<string, unknown>) => {
-    const left = await page.run(holdLeft, FAR)
-    const { data } = await page.call('Page.captureScreenshot', { ...format, captureBeyondViewport: true, clip: { ...clip, x: clip.x + left, scale } })
-    // WORKAROUND: Chromium <= 158 (crbug.com/581922008, fixed in M159) applies --blink-settings directly to Settings
-    // whenever captureBeyondViewport refreshes WebPreferences, clobbering DevToolsEmulator pointer/hover overrides;
-    // re-apply touch emulation so phone frames keep (pointer: coarse) and (hover: none).
-    if (active && isPhone(active)) await page.call('Emulation.setTouchEmulationEnabled', emulationOf(active).touch)
-    if (left) await page.run(letGo)
-    return Buffer.from(String(data), 'base64')
-  }
-  const points = async (clip: Region, scale: number) =>
-    readPng(await shoot({ ...clip, width: filling(clip.width, scale), height: filling(clip.height, scale) }, scale, { format: 'png', optimizeForSpeed: true }))
-  const lay = async (frame: Frame) => {
-    active = frame
-    await emulate(page, frame)
-    if (!isPhone(frame) && !(await page.run(() => matchMedia('(pointer: fine)').matches))) {
-      // WORKAROUND: Chromium <= 158 (crbug.com/581922008) bypasses DevToolsEmulator when applying --blink-settings,
-      // so disabling touch on a mouseless Linux host reverts to pointer: none until WebPreferences are refreshed.
-      await page.call('Page.captureScreenshot', { format: 'png', optimizeForSpeed: true, captureBeyondViewport: true, clip: { x: 0, y: 0, width: 1, height: 1, scale: 1 } })
-    }
-    await page.run(rest)
-    // Another width can need letters that no earlier one did.
-    await page.run(async () => { await document.fonts.ready })
-  }
-  let whole: Region = { x: 0, y: 0, width: 0, height: 0 }
   try {
     await page.call('Page.enable')
     let given = false
@@ -222,18 +199,55 @@ export async function draw(browser: Browser, html: string): Promise<Drawing> {
     if (errorText) throw new Error(`the page was not laid out: ${String(errorText)}`)
     while (!loads.includes(loaderId)) await page.once('Page.lifecycleEvent')
     await page.run(drawAll, false)
+    return page
   } catch (problem) { await page.close().catch(() => undefined); throw problem }
+}
+
+export async function draw(browser: Browser, html: string): Promise<Drawing> {
+  const refused: string[] = []
+  let page = await load(browser, html, refused), phone = false, faces = ''
+  const shoot = async (clip: Region, scale: number, format: Record<string, unknown>) => {
+    const left = await page.run(holdLeft, FAR)
+    // Told to look beyond its window, Chromium hands the page its settings anew before it draws. Up to version 158 the mouse of
+    // `--blink-settings` then takes the place of the finger (crbug.com/581922008), and a phone would be measured with a finger
+    // and drawn with a mouse. With `mainFrameClipsContent` off, as in browser.ts, all of a page is painted without being told.
+    const { data } = await page.call('Page.captureScreenshot', { ...format, captureBeyondViewport: !phone, clip: { ...clip, x: clip.x + left, scale } })
+    if (left) await page.run(letGo)
+    return Buffer.from(String(data), 'base64')
+  }
+  const points = async (clip: Region, scale: number) =>
+    readPng(await shoot({ ...clip, width: filling(clip.width, scale), height: filling(clip.height, scale) }, scale, { format: 'png', optimizeForSpeed: true }))
+  const wear = async () => {
+    await page.run((text: string) => { document.querySelector('style[data-from="fonts"]')!.textContent = text }, faces)
+    // A font is read when words ask for it.
+    await page.run(async () => { document.body.getBoundingClientRect(); await document.fonts.ready })
+  }
+  const lay = async (frame: Frame) => {
+    const wasPhone = phone
+    phone = isPhone(frame)
+    await emulate(page, frame, wasPhone)
+    // WORKAROUND: up to Chromium 158 a page does not get its mouse back on a machine that has none (crbug.com/581922008). A new page has one.
+    if (wasPhone && !phone && !(await page.run(() => matchMedia('(pointer: fine)').matches))) {
+      const old = page
+      page = await load(browser, html, refused)
+      await old.close()
+      if (faces) await wear()
+      await emulate(page, frame)
+    }
+    await page.run(rest)
+    // Another width can need letters that no earlier one did.
+    await page.run(async () => { await document.fonts.ready })
+  }
+  let whole: Region = { x: 0, y: 0, width: 0, height: 0 }
 
   return {
-    refused, run: page.run, call: page.call,
+    refused,
+    run: (work, ...input) => page.run(work, ...input),
+    call: (method, params) => page.call(method, params),
     settle: () => page.run(rest),
     pixels: (region = whole, scale = 1) => points(region, scale),
     async wants(frame) { await lay(frame); return page.run(readCuts) },
-    async carry(rules) {
-      await page.run((text: string) => { document.querySelector('style[data-from="fonts"]')!.textContent = text }, rules)
-      // A font is read when words ask for it.
-      await page.run(async () => { document.body.getBoundingClientRect(); await document.fonts.ready })
-    },
+    carry(rules) { faces = rules; return wear() },
     async see(frame) {
       await lay(frame)
       const read = await page.run(readPage, MARK, LOST, MEANT)

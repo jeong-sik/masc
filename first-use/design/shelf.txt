@@ -1,0 +1,33 @@
+foundation shelf-of-loaves "진열대가 왼쪽부터 비어 간다"
+screen = 360px..1440px
+
+colour
+  paper      = oklch(0.96 0.02 95)
+  ink        = oklch(0.24 0.02 260)
+  ink.soft   = mix(ink, paper, 30%)
+  accent     = oklch(0.72 0.13 70)         because 빵의 노릇한 색
+  accent.ink = oklch(0.24 0.02 260)
+  rule       = mix(paper, ink, 30%)
+
+type
+  title.face   = "Black Han Sans", sans-serif
+  text.face    = "IBM Plex Sans KR", sans-serif
+  title.weight = 400
+  text.weight  = 400
+  title.lead   = 1.1
+  text.lead    = 1.55
+
+scale
+  text.size  = 16px..18px
+  title.size = text.size * (2..3.4)
+
+space
+  edge       = 20px..64px
+  gap        = text.size * 0.7
+  gap.wide   = gap * 3
+
+shape
+  rule.width = 2px
+
+keep contrast(ink, paper) >= 7
+keep hues <= 2

@@ -131,7 +131,7 @@ let test_tool_made_files_go_with_the_reply () =
        let stream = Masc.Keeper_chat_events.create () in
        let attachment role (meta : Attachment_store.meta) =
          Masc.Keeper_chat_events.Attachment_emitted
-           { attachment_id = meta.id; role; tool_call_id = Some "tc-1"; caption = None }
+           { attachment_id = meta.sha256; role; tool_call_id = Some "tc-1"; caption = None }
        in
        List.iter (Masc.Keeper_chat_events.publish stream)
          [ Masc.Keeper_chat_events.Run_started { run_id = "r1"; thread_id = "t1" }
@@ -200,7 +200,7 @@ let test_cancelled_file_notice_keeps_the_answer_receipt () =
       List.iter (E.publish events)
         ([ E.Run_started { run_id = "run-answer"; thread_id = "thread" }
          ; E.Attachment_emitted
-             { attachment_id = meta.id; role = Attachment_assistant
+             { attachment_id = meta.sha256; role = Attachment_assistant
              ; tool_call_id = None; caption = None } ]
          @ prefix @ [reply_details ~terminal_stream_scope:0 text; run_finished]);
       E.close events;
@@ -228,7 +228,7 @@ let test_supplementary_file_before_refused_text () =
     List.iter (E.publish events)
       [ E.Run_started { run_id = "run-answer"; thread_id = "thread" }
       ; E.Attachment_emitted
-          { attachment_id = meta.id; role = Attachment_assistant
+          { attachment_id = meta.sha256; role = Attachment_assistant
           ; tool_call_id = None; caption = None }
       ; reply_details "Here is the chart."
       ; run_finished ];
@@ -318,7 +318,7 @@ let test_local_media_delivery () =
          match Attachment_store.put ~declared_mime:"text/plain" ?filename
              ~origin:Attachment_store.Model_generated ~created_by:"keeper"
              ~retention:Attachment_store.Durable store ~bytes with
-         | Ok meta -> meta.id
+         | Ok meta -> meta.sha256
          | Error failure -> fail (Attachment_store.put_error_to_string failure)
        in
        let named = document ~filename:("chart-" ^ value ^ ".txt") "one" in
@@ -383,7 +383,7 @@ let test_local_media_delivery () =
          let groups = ref [] and replies = ref [] in
          let events = E.create () in
          let prefix, body =
-           if required then [made (String.make 64 'f')], media_only
+           if required then [made (Agent_core_sha256.digest_string "unavailable")], media_only
            else [], reply_details "Here."
          in
          List.iter (E.publish events)
@@ -542,13 +542,13 @@ let test_local_media_delivery () =
                ; response = { response_generation = 0; response_scope = 0 }
                }
            ; Masc.Keeper_chat_events.Attachment_emitted
-               { attachment_id = meta.id
+               { attachment_id = meta.sha256
                ; role = Masc.Keeper_chat_events.Attachment_assistant
                ; tool_call_id = None
                ; caption = Some "dup"
                }
            ; Masc.Keeper_chat_events.Attachment_emitted
-               { attachment_id = meta.id
+               { attachment_id = meta.sha256
                ; role = Masc.Keeper_chat_events.Attachment_user
                ; tool_call_id = None
                ; caption = None
@@ -577,8 +577,11 @@ let test_local_media_delivery () =
          Masc.Keeper_tool_voice_runtime.For_testing.with_clip_attachment
            ~base_dir:base_path ~keeper:feedback_keeper ~audio_file []
        in
-       let clip = Yojson.Safe.Util.(spoken |> member "attachment_id" |> to_string) in
-       (match Attachment_store.get_meta store ~id:clip with
+       let clip =
+         Yojson.Safe.Util.(spoken |> member "attachment_id" |> to_string)
+         |> Attachment_store.parse_id |> Result.get_ok
+       in
+       (match Attachment_store.get_meta_by_sha256 store ~sha256:clip with
         | Ok (Some stored) ->
           check (option string) "attachment metadata omits the playback token"
             (Some "voice.mp3") stored.filename
@@ -656,7 +659,7 @@ let test_local_media_delivery () =
              Error Slack_rest_client.(Sharing_failed (refusal_of_code "missing_scope")))
            [ Masc.Keeper_chat_events.Run_started { run_id = "r2c"; thread_id = "t2c" }
            ; Masc.Keeper_chat_events.Attachment_emitted
-               { attachment_id = meta.id
+               { attachment_id = meta.sha256
                ; role = Masc.Keeper_chat_events.Attachment_assistant
                ; tool_call_id = None
                ; caption = None
@@ -716,7 +719,7 @@ let test_local_media_delivery () =
              Error Slack_rest_client.(Sharing_failed (refusal_of_code "missing_scope")))
            [ Masc.Keeper_chat_events.Run_started { run_id = "r4"; thread_id = "t4" }
            ; Masc.Keeper_chat_events.Attachment_emitted
-               { attachment_id = meta.id
+               { attachment_id = meta.sha256
                ; role = Masc.Keeper_chat_events.Attachment_assistant
                ; tool_call_id = None
                ; caption = None
@@ -753,7 +756,7 @@ let test_local_media_delivery () =
            ~upload_files:(accept_files (fun _ -> incr other_uploads))
            [ Masc.Keeper_chat_events.Run_started { run_id = "r5"; thread_id = "t5" }
            ; Masc.Keeper_chat_events.Attachment_emitted
-               { attachment_id = other_meta.id
+               { attachment_id = other_meta.sha256
                ; role = Masc.Keeper_chat_events.Attachment_assistant
                ; tool_call_id = None
                ; caption = None
@@ -799,19 +802,19 @@ let test_local_media_delivery () =
            ~upload_files:(accept_files (fun _ -> incr blocked_uploads))
            [ Masc.Keeper_chat_events.Run_started { run_id = "r6"; thread_id = "t6" }
            ; Masc.Keeper_chat_events.Attachment_emitted
-               { attachment_id = tool_capture_meta.id
+               { attachment_id = tool_capture_meta.sha256
                ; role = Masc.Keeper_chat_events.Attachment_tool None
                ; tool_call_id = Some "tc-1"
                ; caption = None
                }
            ; Masc.Keeper_chat_events.Attachment_emitted
-               { attachment_id = tool_capture_meta.id
+               { attachment_id = tool_capture_meta.sha256
                ; role = Masc.Keeper_chat_events.Attachment_assistant
                ; tool_call_id = None
                ; caption = None
                }
            ; Masc.Keeper_chat_events.Attachment_emitted
-               { attachment_id = inbound_meta.id
+               { attachment_id = inbound_meta.sha256
                ; role = Masc.Keeper_chat_events.Attachment_assistant
                ; tool_call_id = None
                ; caption = None
@@ -850,7 +853,7 @@ let test_local_media_delivery () =
        let delta = E.Agent_core_media_delta
            { index = 0; media_type = "image/png"; source_type = Agent_core.Types.Base64_kind
            ; media_ref = local_url; response = { response_generation = 0; response_scope = 0 } } in
-       let held = [started; made meta.id; delta; link_block] in
+       let held = [started; made meta.sha256; delta; link_block] in
        let control ?(upload_files = no_upload) tail =
          let blocks, outcomes = run_with ~base_url ~upload_files
              (held @ tail @ [run_finished]) in
@@ -885,7 +888,7 @@ let test_local_media_delivery () =
         | Error detail -> fail detail);
        let blocks, outcomes =
          run_with ~upload_files:no_upload
-           [ started; made tool_capture_meta.id
+           [ started; made tool_capture_meta.sha256
            ; reply_details ~turn_outcome:Outcome.Awaiting_gate_approval ""; run_finished ]
        in
        check bool "a private capture leaves only the approval status" true
@@ -918,15 +921,15 @@ let test_local_media_delivery () =
              ~on_visible_reply ())
            (Error expected)
        in
-       cancel_after_refusal ~upload_files:no_upload (made meta.id) ~required:false
+       cancel_after_refusal ~upload_files:no_upload (made meta.sha256) ~required:false
          Connector_laws.Possibly_visible;
-       cancel_after_refusal ~upload_files:no_upload (made meta.id) ~required:true
+       cancel_after_refusal ~upload_files:no_upload (made meta.sha256) ~required:true
          Connector_laws.Nothing_visible;
        cancel_after_refusal (made named) ~required:true Connector_laws.Nothing_visible;
        (* A later post after file settlement uses the REST client's own
           transitions, including the interval before retry authorization. *)
        let cancel_terminal ?stream_transport ?(preview = []) ?(ready = fun () -> true)
-           ?(attachment = Some meta.id) ?(on_terminal_post = fun () -> ())
+           ?(attachment = Some meta.sha256) ?(on_terminal_post = fun () -> ())
            ?set_activity_status stage expected =
          let reports = ref [] and cancelled = ref false in
          interrupt_reply (fun ~notify ~on_visible_reply ->
@@ -1011,7 +1014,7 @@ let test_local_media_delivery () =
          groups := (report.required, report.count, report.status) :: !groups in
        let image = E.Image_block { url = base_url ^ local_url; caption = None } in
        ignore (run_with ~base_url ~upload_files:no_upload ~on_upload
-         [started; made meta.id; delta; image; missing_voice; missing_voice;
+         [started; made meta.sha256; delta; image; missing_voice; missing_voice;
           reply_details "Here."; run_finished]);
        check bool "two missing supplementary files despite five events" true
          (!groups = [false, 1, Connector_laws.Unshared; false, 1, Unshared]);
@@ -1037,7 +1040,7 @@ let test_local_media_delivery () =
            check bool "no broken local URLs" false
              (List.exists (fun block -> contains (json_string block) "/api/v1/") blocks))
            [media_only, false; reply_details "Here.", true])
-         [made meta.id; delta; missing_voice])
+         [made meta.sha256; delta; missing_voice])
 
 let suites =
   [ ( "thread-routing"

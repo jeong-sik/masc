@@ -3,7 +3,6 @@
 //   node tools/design/cli.ts draw page.html --foundation f.txt --frames 390,1440 --out drawn
 //   node tools/design/cli.ts draw f.txt                a foundation that has no page yet, in use; f.txt stands for a page wherever one is drawn
 //   node tools/design/cli.ts carry page.html slow-bread@1.0.0 --foundation f.txt --out releases
-//   node tools/design/cli.ts lift page.html slow-bread --out lifted   a foundation read off a page, a .css, a .json of tokens or a DESIGN.md, and a page again with its names in it; of a picture, colours to begin one with
 //   node tools/design/cli.ts values f.txt
 //   node tools/design/cli.ts cross f.txt --colour g.txt --type h.txt --name both
 //   node tools/design/cli.ts read page.html e12        the twelfth element, as it is written
@@ -30,13 +29,11 @@ import { differ } from './src/difference/differ.ts'
 import { PAGE } from './src/difference/keys.ts'
 import { told } from './src/difference/told.ts'
 import { findBrowser } from './src/find-browser.ts'
-import { Refusal } from './src/expression.ts'
 import { FACETS, type Foundation, needs, readFoundation } from './src/foundation.ts'
 import { openFetcher } from './src/fetch.ts'
 import { openFonts } from './src/fonts.ts'
 import { nameOf, readFrame } from './src/frames.ts'
 import { orderOf } from './src/order.ts'
-import { type From, lift } from './src/lift/lift.ts'
 import type { Loss } from './src/loss.ts'
 import { edit, read as readElement } from './src/nodes.ts'
 import { outline } from './src/outline.ts'
@@ -156,19 +153,6 @@ async function draw(sheet: string, release?: Pick<Release, 'name' | 'version'>):
 
 const linesOf = (lost: readonly Loss[]): string => lost.map(({ in: where, what, outcome, say: why }) => `${outcome} in ${where}: ${what}. ${why}\n`).join('')
 
-/** What a file is read as, by its ending. */
-const READ_AS: Readonly<Record<string, From>> = { '.html': 'page', '.htm': 'page', '.css': 'css', '.json': 'tokens', '.md': 'design.md', '.png': 'picture', '.jpg': 'picture', '.jpeg': 'picture', '.webp': 'picture', '.gif': 'picture', '.avif': 'picture' }
-
-async function read(path: string, name: string): Promise<void> {
-  const from = READ_AS[extname(path).toLowerCase()] ?? stop(`${path} has none of these endings: ${Object.keys(READ_AS).join(' ')}`), bytes = await readFile(path), browser = await started()
-  const made = await lift(from, bytes, name, values.lang, browser).catch((problem: unknown) => { if (problem instanceof Refusal) return problem; throw problem }).finally(() => browser.close())
-  if (made instanceof Refusal) return stop(`${path}: ${made.message}`)
-  const { foundation, sheet, say: account, lost } = made, files: Readonly<Record<string, string | undefined>> = { txt: foundation, html: sheet, 'lost.txt': linesOf(lost) }
-  await mkdir(values.out, { recursive: true })
-  say(account.join('\n'))
-  for (const [ending, text] of Object.entries(files)) if (text) { const path = join(values.out, `${name}.${ending}`); await writeFile(path, text); say(`written to ${path}`) }
-}
-
 async function pack(release: Release): Promise<void> {
   const { files, lost } = await carry(release, openFonts(values.fonts))
   await put(values.out, release, files)
@@ -240,7 +224,7 @@ async function look(sheet: string): Promise<void> {
 }
 
 const [verb, file, more] = positionals
-if (!file) stop('usage: cli.ts draw page.html | draw foundation.txt | carry page.html name@1.0.0 | lift page.html name | look page.html --state focus | look page.html --stress long | look page.html --moments 0,200,400 | look page.html --cases cases | differ page.html edits | values foundation.txt | cross foundation.txt --colour other.txt | read page.html e12 | edit page.html edits')
+if (!file) stop('usage: cli.ts draw page.html | draw foundation.txt | carry page.html name@1.0.0 | look page.html --state focus | look page.html --stress long | look page.html --moments 0,200,400 | look page.html --cases cases | differ page.html edits | values foundation.txt | cross foundation.txt --colour other.txt | read page.html e12 | edit page.html edits')
 else switch (verb) {
   case 'draw': await draw(file); break
   case 'carry': {
@@ -256,7 +240,6 @@ else switch (verb) {
     await look(file)
     break
   }
-  case 'lift': await (NAME.test(more ?? '') ? read(file, more ?? '') : stop('say what the foundation is called, such as slow-bread')); break
   case 'differ': await compare(file, more ?? '[]'); break
   case 'values':
     for (const [name, { light, dark }] of valued(await foundationAt(file))) say(`${name.padEnd(16)} ${describe(light)}${dark ? ` | dark: ${describe(dark)}` : ''}`)

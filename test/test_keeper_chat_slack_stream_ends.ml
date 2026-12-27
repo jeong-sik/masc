@@ -463,7 +463,7 @@ let test_cleanup_cannot_reclassify_an_incomplete_answer () =
   run [reply_details ("Ready\n\n" ^ table_of_values ["42"]); run_finished];
   (* Posting a notice about a missing file does not deliver the file. *)
   run [ Masc.Keeper_chat_events.Attachment_emitted
-          { attachment_id = "unavailable"; role = Attachment_assistant
+          { attachment_id = Agent_core_sha256.digest_string "unavailable"; role = Attachment_assistant
           ; tool_call_id = None; caption = None }
       ; reply_details "Ready"; run_finished ]
 
@@ -664,7 +664,7 @@ let test_status_cleanup () =
 
 let test_partial_file_cleanup () =
   let missing = Masc.Keeper_chat_events.Attachment_emitted
-      { attachment_id = "unavailable"; role = Attachment_assistant
+      { attachment_id = Agent_core_sha256.digest_string "unavailable"; role = Attachment_assistant
       ; tool_call_id = None; caption = None } in
   cleanup_after_media ~file_count:1 ~successful:false ~stop_refused:false
     ~receipt:[None, Error Connector_laws.Possibly_visible]

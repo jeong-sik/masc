@@ -42,6 +42,15 @@ export interface Foundation {
 
 export interface Piece { readonly name: string; readonly text: Sha }
 export interface Picture { readonly name: string; readonly type: string; readonly bytes: Sha }
+export type CustomFontType = 'font/woff2' | 'font/ttf' | 'font/otf'
+export interface CustomFont {
+  readonly family: string
+  readonly type: CustomFontType
+  readonly bytes: Sha
+  /** Single CSS weight (e.g. "400") or ascending range (e.g. "100 900"). When omitted, inferred from the font file. */
+  readonly weight?: string
+  readonly italic?: boolean
+}
 
 export interface Draft {
   readonly lang: string
@@ -58,6 +67,8 @@ export interface Draft {
   readonly sheet: Sha
   readonly parts: readonly Piece[]
   readonly pictures: readonly Picture[]
+  /** Uploaded custom/brand font assets resolved ahead of Google Fonts. */
+  readonly fonts?: readonly CustomFont[]
 }
 
 // -- Questions. --
@@ -107,7 +118,7 @@ export interface DrawDraft {
   readonly draft: Draft
   /** "390", "1440 dark", "1080x1350", or a medium by its name, such as "slide". */
   readonly frames: readonly string[]
-  /** What was asked for. It is there for telling what the page says and nobody asked for, which this program does not do yet. */
+  /** What was asked for. When non-empty on a non-specimen page, concrete URLs, emails, phone numbers and currency prices on the page are checked against it. */
   readonly brief: string
 }
 
@@ -177,7 +188,7 @@ export interface Carry {
   readonly story: readonly string[]
 }
 
-/** Reads a foundation off something that was made elsewhere, and off a picture the colours that one could begin with. */
+/** Reads a foundation off something that was made elsewhere. */
 export interface Lift {
   readonly ask: 'lift'
   readonly from: 'page' | 'css' | 'tokens' | 'tailwind' | 'design.md' | 'picture'
@@ -314,15 +325,7 @@ export interface Answers {
   readonly beside: { readonly picture: Sha; readonly width: number; readonly height: number }
   readonly carry: { readonly tar: Sha; readonly bytes: number; readonly files: readonly { readonly name: string; readonly bytes: number }[]; readonly lost: readonly Loss[] }
   /** A page gives a sheet too, whose own values have given way to the names of the foundation. */
-  readonly lift: {
-    /** A picture gives none. */
-    readonly foundation?: string
-    readonly sheet?: string
-    /** What was found and what was not, in whole lines of 8,000 bytes together at most. A foundation that is longer is told here by its shared names and how the others begin. */
-    readonly say: readonly string[]
-    /** All that did not come along as it was, with every name. */
-    readonly lost: readonly Loss[]
-  }
+  readonly lift: { readonly foundation: string; readonly sheet?: string; readonly lost: readonly Loss[] }
 }
 
 /** Why a question has no answer. A word outside this list means that the two sides are of different builds. */

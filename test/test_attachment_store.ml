@@ -5,6 +5,10 @@
 
 module A = Attachment_store
 
+let hex (meta : A.meta) = Agent_core_sha256.to_hex meta.sha256
+let mime_type_of (meta : A.meta) = A.mime_type_of_content meta.content
+let kind_of (meta : A.meta) = A.media_kind_to_string (A.media_kind_of_content meta.content)
+
 let with_temp_base_path f =
   let dir = Filename.temp_file "masc_attachment_store_test_" "" in
   Sys.remove dir;
@@ -278,7 +282,7 @@ let test_security_rejections () =
      | Ok _ | Error _ -> Alcotest.fail "expected Unsupported_or_unknown_format");
     (* Nothing was written to blobs/ *)
     match A.list_all_blobs store with
-    | Ok blobs -> Alcotest.(check (list string)) "no blobs stored on rejection" [] blobs
+    | Ok blobs -> Alcotest.(check int) "no blobs stored on rejection" 0 (List.length blobs)
     | Error err -> Alcotest.fail err)
 ;;
 
@@ -300,11 +304,11 @@ let test_text_acceptance () =
     let accepted label ~expected_mime result =
       match result with
       | Ok (meta : A.meta) ->
-        Alcotest.(check string) (label ^ " mime") expected_mime meta.mime_type;
+        Alcotest.(check string) (label ^ " mime") expected_mime (mime_type_of meta);
         Alcotest.(check string)
           (label ^ " kind")
           "document"
-          (A.media_kind_to_string meta.kind);
+          (kind_of meta);
         Alcotest.(check string)
           (label ^ " served as plain text")
           "text/plain; charset=utf-8"
@@ -396,14 +400,14 @@ let test_documents_by_structure () =
       (Option.map A.mime_to_string (A.sniff_mime docx));
     (match put ~declared_mime:"application/octet-stream" docx with
      | Ok meta ->
-       Alcotest.(check string) "docx mime" docx_mime meta.mime_type;
-       Alcotest.(check string) "docx kind" "document" (A.media_kind_to_string meta.kind)
+       Alcotest.(check string) "docx mime" docx_mime (mime_type_of meta);
+       Alcotest.(check string) "docx kind" "document" (kind_of meta)
      | Error err -> Alcotest.fail (A.put_error_to_string err));
     (match put (hwpx "") with
-     | Ok meta -> Alcotest.(check string) "hwpx mime" "application/hwp+zip" meta.mime_type
+     | Ok meta -> Alcotest.(check string) "hwpx mime" "application/hwp+zip" (mime_type_of meta)
      | Error err -> Alcotest.fail (A.put_error_to_string err));
     (match put ~declared_mime:"application/x-hwpx" (hwpx "") with
-     | Ok meta -> Alcotest.(check string) "hwpx declared by its shared-mime-info name" "application/hwp+zip" meta.mime_type
+     | Ok meta -> Alcotest.(check string) "hwpx declared by its shared-mime-info name" "application/hwp+zip" (mime_type_of meta)
      | Error err -> Alcotest.fail (A.put_error_to_string err));
     Alcotest.(check (list (option string)))
       "the shared-mime-info and Tika HWP names read as HWP"
@@ -450,7 +454,7 @@ let test_put_dedup_wire_json_and_integrity () =
       "canonical id prefix"
       true
       (String.starts_with ~prefix:"att_" meta1.id);
-    Alcotest.(check string) "mime" "image/png" meta1.mime_type;
+    Alcotest.(check string) "mime" "image/png" (mime_type_of meta1);
     Alcotest.(check int) "bytes" (String.length png) meta1.bytes;
     Alcotest.(check (option int)) "width" (Some 16) meta1.width;
     Alcotest.(check (option int)) "height" (Some 9) meta1.height;
@@ -463,7 +467,7 @@ let test_put_dedup_wire_json_and_integrity () =
       "wire attachment_id"
       meta1.id
       (wire |> member "attachment_id" |> to_string);
-    Alcotest.(check string) "wire sha256" meta1.sha256 (wire |> member "sha256" |> to_string);
+    Alcotest.(check string) "wire sha256" (hex meta1) (wire |> member "sha256" |> to_string);
     Alcotest.(check string)
       "wire url"
       ("/api/v1/attachments/" ^ meta1.id)
@@ -490,23 +494,19 @@ let test_put_dedup_wire_json_and_integrity () =
       "durable never downgraded to ephemeral"
       "durable"
       (A.retention_to_wire_string meta2.retention);
-    (* Round-trip raw bytes by canonical id and by bare sha256 *)
-    (match A.get_bytes store ~id:meta1.id with
-     | Ok (Some loaded) -> Alcotest.(check string) "raw bytes match" png loaded
-     | Ok None -> Alcotest.fail "missing bytes by id"
-     | Error err -> Alcotest.fail (A.get_error_to_string err));
+    (* Round-trip raw bytes *)
     (match A.get_bytes_by_sha256 store ~sha256:meta1.sha256 with
      | Ok (Some loaded) -> Alcotest.(check string) "raw bytes by sha256" png loaded
      | Ok None -> Alcotest.fail "missing bytes by sha256"
      | Error err -> Alcotest.fail (A.get_error_to_string err));
     (* Tamper detection *)
-    let shard = String.sub meta1.sha256 0 2 in
+    let shard = String.sub (hex meta1) 0 2 in
     let bpath =
       Filename.concat
         (Filename.concat (Filename.concat (A.root_dir store) "blobs") shard)
-        meta1.sha256
+        (hex meta1)
     in
-    let first = A.get_byte_range_chunks store ~id:meta1.id ~start:0 ~length:(String.length png)
+    let first = A.get_byte_range_chunks store ~sha256:meta1.sha256 ~start:0 ~length:(String.length png)
         ~chunk_bytes:1 |> Result.get_ok |> Option.get in
     let replacement = bpath ^ ".replacement" in
     Out_channel.with_open_bin replacement (fun oc ->
@@ -518,7 +518,7 @@ let test_put_dedup_wire_json_and_integrity () =
     let oc = open_out_bin bpath in
     output_string oc (png ^ "corrupt");
     close_out oc;
-    (match A.get_bytes store ~id:meta1.id with
+    (match A.get_bytes_by_sha256 store ~sha256:meta1.sha256 with
      | Error (A.Integrity_mismatch _) -> ()
      | Ok _ | Error _ -> Alcotest.fail "expected Integrity_mismatch after tampering");
     (* Re-putting the valid bytes repairs the tampered owned blob file *)
@@ -533,7 +533,7 @@ let test_put_dedup_wire_json_and_integrity () =
      with
      | Ok repaired ->
        Alcotest.(check string) "repaired id" meta1.id repaired.id;
-       (match A.get_bytes store ~id:meta1.id with
+       (match A.get_bytes_by_sha256 store ~sha256:meta1.sha256 with
         | Ok (Some loaded) -> Alcotest.(check string) "repaired bytes match" png loaded
         | Ok None -> Alcotest.fail "missing bytes after repair"
         | Error err -> Alcotest.fail (A.get_error_to_string err))
@@ -570,7 +570,7 @@ let test_put_dedup_wire_json_and_integrity () =
     let mpath =
       Filename.concat
         (Filename.concat (Filename.concat (A.root_dir store) "meta") shard)
-        (meta1.sha256 ^ ".json")
+        (hex meta1 ^ ".json")
     in
     let moc = open_out_bin mpath in
     output_string moc "{not valid json";
@@ -587,6 +587,35 @@ let test_put_dedup_wire_json_and_integrity () =
     | Error (A.Store_io_failed _) -> ()
     | Ok _ | Error _ ->
       Alcotest.fail "expected Store_io_failed when existing metadata sidecar is corrupt")
+;;
+
+(* The store always writes who made a file, and whose file a temporary one is.
+   A record without them is damaged; it does not become a file of nobody. *)
+let test_a_record_without_its_owner_is_damaged () =
+  with_temp_base_path (fun base_path ->
+    let store = A.create ~base_path in
+    let meta =
+      A.put ~now:1700000000.0 ~origin:A.Tool_capture ~created_by:"alpha"
+        ~retention:(A.Ephemeral { keeper = "alpha" }) store
+        ~bytes:(make_png ~width:4 ~height:4 ~seed:70)
+      |> Result.get_ok
+    in
+    let record =
+      List.fold_left Filename.concat (A.root_dir store)
+        [ "meta"; String.sub (hex meta) 0 2; hex meta ^ ".json" ]
+    in
+    let fields = Yojson.Safe.from_file record |> Yojson.Safe.Util.to_assoc in
+    let read fields =
+      Yojson.Safe.to_file record (`Assoc fields);
+      A.get_meta_by_sha256 store ~sha256:meta.sha256
+    in
+    Alcotest.(check bool) "the whole record reads" true (read fields = Ok (Some meta));
+    List.iter
+      (fun key ->
+         match read (List.remove_assoc key fields) with
+         | Error (A.Corrupt_metadata _) -> ()
+         | Ok _ | Error _ -> Alcotest.failf "a record without %s was read" key)
+      [ "created_by"; "ephemeral_keeper" ])
 ;;
 
 let test_ephemeral_lru_and_promotion () =
@@ -612,21 +641,22 @@ let test_ephemeral_lru_and_promotion () =
     let m1 = put_eph ~now:100.0 p1 in
     let m2 = put_eph ~now:200.0 p2 in
     (* Promote m1 to Durable BEFORE p3 triggers LRU eviction *)
-    (match A.promote_to_durable store ~readers:[ "alpha" ] ~id:Fun.id [ m1.id ] with
+    (match A.promote_to_durable store ~readers:[ "alpha" ] [ m1.sha256 ] with
      | Ok () -> ()
-     | Error (A.Not_readable id) -> Alcotest.fail ("its holder may not promote " ^ id)
-     | Error (A.Promote_failed { error; item = _ }) ->
+     | Error (A.Not_readable sha256) ->
+       Alcotest.fail ("its holder may not promote " ^ A.id_of_sha256 sha256)
+     | Error (A.Promote_failed { error; sha256 = _ }) ->
        Alcotest.fail (A.get_error_to_string error));
     let m3 = put_eph ~now:300.0 p3 in
     (* p1's ephemeral pin was evicted, BUT its blob MUST survive because it is Durable! *)
-    (match A.get_bytes store ~id:m1.id with
+    (match A.get_bytes_by_sha256 store ~sha256:m1.sha256 with
      | Ok (Some b) -> Alcotest.(check string) "promoted durable blob survives LRU" p1 b
      | Ok None -> Alcotest.fail "durable blob was wrongly deleted by ephemeral LRU"
      | Error err -> Alcotest.fail (A.get_error_to_string err));
     (* Now add p4 -> m2 (still ephemeral, oldest remaining) must be evicted AND deleted *)
     let p4 = make_png ~width:4 ~height:4 ~seed:40 in
     let m4 = put_eph ~now:400.0 p4 in
-    (match A.get_bytes store ~id:m2.id with
+    (match A.get_bytes_by_sha256 store ~sha256:m2.sha256 with
      | Ok None -> ()
      | Ok (Some _) -> Alcotest.fail "evicted ephemeral blob should be deleted"
      | Error err -> Alcotest.fail (A.get_error_to_string err));
@@ -646,7 +676,7 @@ let test_ephemeral_lru_and_promotion () =
     Alcotest.(check bool) "the re-store evicted the oldest pin" true
       (A.evicted_marker_exists store ~sha256:m3.sha256);
     Alcotest.(check (option string)) "re-stored blob readable" (Some p2)
-      (Result.to_option (A.get_bytes store ~id:m2_again.id) |> Option.join);
+      (Result.to_option (A.get_bytes_by_sha256 store ~sha256:m2_again.sha256) |> Option.join);
     ignore (A.delete_unreferenced store ~sha256:m2_again.sha256);
     Alcotest.(check bool) "purge removes the marker" false
       (A.evicted_marker_exists store ~sha256:m2_again.sha256));
@@ -681,9 +711,9 @@ let test_ephemeral_lru_and_promotion () =
     Alcotest.(check bool) "alpha has pin" true (holds_pin store ~keeper:"alpha" ~sha256:ma.sha256);
     Alcotest.(check bool) "beta has pin" true (holds_pin store ~keeper:"beta" ~sha256:ma.sha256);
     Alcotest.(check bool) "gamma has no pin" false (holds_pin store ~keeper:"gamma" ~sha256:ma.sha256);
-    Alcotest.(check bool) "alpha can read" true (A.can_keeper_read store ~keeper:"alpha" ~id_or_sha256:ma.id |> Result.get_ok);
-    Alcotest.(check bool) "beta can read" true (A.can_keeper_read store ~keeper:"beta" ~id_or_sha256:ma.id |> Result.get_ok);
-    Alcotest.(check bool) "gamma cannot read" false (A.can_keeper_read store ~keeper:"gamma" ~id_or_sha256:ma.id |> Result.get_ok);
+    Alcotest.(check bool) "alpha can read" true (A.can_keeper_read store ~keeper:"alpha" ~sha256:ma.sha256 |> Result.get_ok);
+    Alcotest.(check bool) "beta can read" true (A.can_keeper_read store ~keeper:"beta" ~sha256:ma.sha256 |> Result.get_ok);
+    Alcotest.(check bool) "gamma cannot read" false (A.can_keeper_read store ~keeper:"gamma" ~sha256:ma.sha256 |> Result.get_ok);
     (* Evict alpha's pin by inserting another frame into alpha (max_entries=1) *)
     let other = make_png ~width:6 ~height:6 ~seed:56 in
     ignore
@@ -697,10 +727,10 @@ let test_ephemeral_lru_and_promotion () =
          ~bytes:other
        |> Result.get_ok);
     Alcotest.(check bool) "alpha pin evicted" false (holds_pin store ~keeper:"alpha" ~sha256:ma.sha256);
-    Alcotest.(check bool) "alpha can no longer read" false (A.can_keeper_read store ~keeper:"alpha" ~id_or_sha256:ma.id |> Result.get_ok);
+    Alcotest.(check bool) "alpha can no longer read" false (A.can_keeper_read store ~keeper:"alpha" ~sha256:ma.sha256 |> Result.get_ok);
     Alcotest.(check bool) "beta pin survives alpha eviction" true (holds_pin store ~keeper:"beta" ~sha256:ma.sha256);
-    Alcotest.(check bool) "beta can still read after alpha eviction" true (A.can_keeper_read store ~keeper:"beta" ~id_or_sha256:ma.id |> Result.get_ok);
-    (match A.get_bytes store ~id:ma.id with
+    Alcotest.(check bool) "beta can still read after alpha eviction" true (A.can_keeper_read store ~keeper:"beta" ~sha256:ma.sha256 |> Result.get_ok);
+    (match A.get_bytes_by_sha256 store ~sha256:ma.sha256 with
      | Ok (Some b) -> Alcotest.(check string) "shared blob survives alpha eviction" shared b
      | Ok None -> Alcotest.fail "shared blob wrongly deleted while beta still pins it"
      | Error err -> Alcotest.fail (A.get_error_to_string err)));
@@ -720,11 +750,11 @@ let test_ephemeral_lru_and_promotion () =
         ~bytes:p1
       |> Result.get_ok
     in
-    let shard = String.sub m1.sha256 0 2 in
+    let shard = String.sub (hex m1) 0 2 in
     let mpath =
       Filename.concat
         (Filename.concat (Filename.concat (A.root_dir store) "meta") shard)
-        (m1.sha256 ^ ".json")
+        (hex m1 ^ ".json")
     in
     let oc = open_out_bin mpath in
     output_string oc "{corrupt meta json";
@@ -740,7 +770,7 @@ let test_ephemeral_lru_and_promotion () =
          ~bytes:p2
        |> Result.get_ok);
     Alcotest.(check bool) "alpha pin evicted on corrupt meta" false (holds_pin store ~keeper:"alpha" ~sha256:m1.sha256);
-    (match A.get_bytes store ~id:m1.id with
+    (match A.get_bytes_by_sha256 store ~sha256:m1.sha256 with
      | Ok (Some b) -> Alcotest.(check string) "blob preserved fail-closed when meta is corrupt" p1 b
      | Ok None -> Alcotest.fail "blob was wrongly deleted despite corrupt metadata"
      | Error err -> Alcotest.fail (A.get_error_to_string err)));
@@ -787,7 +817,7 @@ let test_ephemeral_lru_and_promotion () =
               ~bytes:p2
             |> Result.get_ok));
     Alcotest.(check bool) "alpha pin evicted while sibling dir unreadable" false (holds_pin store ~keeper:"alpha" ~sha256:m1.sha256);
-    (match A.get_bytes store ~id:m1.id with
+    (match A.get_bytes_by_sha256 store ~sha256:m1.sha256 with
      | Ok (Some b) ->
        Alcotest.(check string) "blob preserved fail-closed when sibling keeper dir is unreadable" p1 b
      | Ok None -> Alcotest.fail "blob was wrongly deleted when sibling keeper dir was unreadable"
@@ -808,11 +838,11 @@ let test_promotion_asks_who_reads () =
     in
     let own = held ~keeper:"alpha" ~seed:10 in
     let other = held ~keeper:"beta" ~seed:20 in
-    let promote readers ids =
-      match A.promote_to_durable store ~readers ~id:Fun.id ids with
+    let promote readers files =
+      match A.promote_to_durable store ~readers files with
       | Ok () -> None
-      | Error (A.Not_readable id) -> Some id
-      | Error (A.Promote_failed { error; item = _ }) ->
+      | Error (A.Not_readable sha256) -> Some (A.id_of_sha256 sha256)
+      | Error (A.Promote_failed { error; sha256 = _ }) ->
         Alcotest.fail (A.get_error_to_string error)
     in
     let retentions label expected =
@@ -821,31 +851,31 @@ let test_promotion_asks_who_reads () =
         expected
         (List.map
            (fun (meta : A.meta) ->
-              match A.get_meta store ~id:meta.id with
+              match A.get_meta_by_sha256 store ~sha256:meta.sha256 with
               | Ok (Some meta) -> A.retention_to_wire_string meta.retention
               | Ok None -> Alcotest.fail "the file is gone"
               | Error error -> Alcotest.fail (A.get_error_to_string error))
            [ own; other ])
     in
-    let absent = A.id_prefix ^ String.make 64 '0' in
+    let absent = Agent_core_sha256.digest_string "no such file" in
     Alcotest.(check (option string))
       "another keeper's file is refused"
       (Some other.id)
-      (promote [ "alpha" ] [ own.id; other.id ]);
+      (promote [ "alpha" ] [ own.sha256; other.sha256 ]);
     Alcotest.(check (option string))
       "an absent file is refused"
-      (Some absent)
-      (promote [ "alpha" ] [ own.id; absent ]);
+      (Some (A.id_of_sha256 absent))
+      (promote [ "alpha" ] [ own.sha256; absent ]);
     retentions "a refusal keeps none of the files" [ "ephemeral"; "ephemeral" ];
     Alcotest.(check (option string))
       "a reader of both keeps both"
       None
-      (promote [ "alpha"; "beta" ] [ own.id; other.id ]);
+      (promote [ "alpha"; "beta" ] [ own.sha256; other.sha256 ]);
     retentions "both are durable" [ "durable"; "durable" ];
     Alcotest.(check (option string))
       "a durable file is open to a caller without a name"
       None
-      (promote [] [ own.id ]))
+      (promote [] [ own.sha256 ]))
 ;;
 
 let test_put_opaque_and_fail_closed_pins () =
@@ -866,10 +896,10 @@ let test_put_opaque_and_fail_closed_pins () =
       | Ok m -> m
       | Error err -> Alcotest.fail (A.put_error_to_string err)
     in
-    Alcotest.(check string) "opaque mime is octet-stream" "application/octet-stream" meta.mime_type;
-    Alcotest.(check string) "opaque kind is document" "document" (A.media_kind_to_string meta.kind);
+    Alcotest.(check string) "opaque mime is octet-stream" "application/octet-stream" (mime_type_of meta);
+    Alcotest.(check string) "opaque kind is document" "document" (kind_of meta);
     Alcotest.(check bool) "is_opaque_binary true" true (A.is_opaque_binary meta);
-    (match A.get_bytes store ~id:meta.id with
+    (match A.get_bytes_by_sha256 store ~sha256:meta.sha256 with
      | Ok (Some loaded) -> Alcotest.(check string) "opaque raw bytes round-trip" minimal_flac loaded
      | Ok None -> Alcotest.fail "missing opaque bytes"
      | Error err -> Alcotest.fail (A.get_error_to_string err));
@@ -926,10 +956,11 @@ let test_reference_scan_boundaries () =
       sha_b
       sha_b
   in
-  let shas = A.referenced_sha256_of_json_text text in
-  Alcotest.(check bool) "contains sha_a" true (Set_util.StringSet.mem sha_a shas);
-  Alcotest.(check bool) "contains sha_b" true (Set_util.StringSet.mem sha_b shas);
-  Alcotest.(check int) "exact count" 2 (Set_util.StringSet.cardinal shas)
+  let module Digest_set = Set.Make (Agent_core_sha256) in
+  Alcotest.(check (list string)) "only the whole ids" [ sha_a; sha_b ]
+    (A.referenced_sha256_of_json_text text
+     |> Digest_set.elements
+     |> List.map Agent_core_sha256.to_hex)
 ;;
 
 (* [Attachment_store] transforms rasters by trying sips, then magick, then
@@ -1161,8 +1192,8 @@ let test_derivatives () =
         Filename.concat
           (Filename.concat
              (Filename.concat (A.root_dir store) "thumbs")
-             (String.sub png_meta.sha256 0 2))
-          (png_meta.sha256 ^ "_160.png")
+             (String.sub (hex png_meta) 0 2))
+          (hex png_meta ^ "_160.png")
       in
       Alcotest.(check bool) "derivative was cached under quantized _160.png" true (Sys.file_exists cache_path);
       let oc = open_out_bin cache_path in
@@ -1289,16 +1320,16 @@ let test_video_aliases_limits_and_poster () =
     in
     (* Declared MIME aliases normalize cleanly *)
     let m_midi1 = put ~declared_mime:"audio/x-midi" minimal_midi |> Result.get_ok in
-    Alcotest.(check string) "audio/x-midi -> audio/midi" "audio/midi" m_midi1.mime_type;
+    Alcotest.(check string) "audio/x-midi -> audio/midi" "audio/midi" (mime_type_of m_midi1);
     let m_midi2 = put ~declared_mime:"audio/mid" minimal_midi |> Result.get_ok in
-    Alcotest.(check string) "audio/mid -> audio/midi" "audio/midi" m_midi2.mime_type;
+    Alcotest.(check string) "audio/mid -> audio/midi" "audio/midi" (mime_type_of m_midi2);
     let m_wav1 = put ~declared_mime:"audio/x-wav" minimal_wav |> Result.get_ok in
-    Alcotest.(check string) "audio/x-wav -> audio/wav" "audio/wav" m_wav1.mime_type;
+    Alcotest.(check string) "audio/x-wav -> audio/wav" "audio/wav" (mime_type_of m_wav1);
     let m_wav2 = put ~declared_mime:"audio/wave" minimal_wav |> Result.get_ok in
-    Alcotest.(check string) "audio/wave -> audio/wav" "audio/wav" m_wav2.mime_type;
+    Alcotest.(check string) "audio/wave -> audio/wav" "audio/wav" (mime_type_of m_wav2);
     let m_m4v = put ~declared_mime:"video/x-m4v" minimal_m4v_video |> Result.get_ok in
-    Alcotest.(check string) "video/x-m4v -> video/mp4" "video/mp4" m_m4v.mime_type;
-    Alcotest.(check string) "video kind wire string" "video" (A.media_kind_to_string m_m4v.kind);
+    Alcotest.(check string) "video/x-m4v -> video/mp4" "video/mp4" (mime_type_of m_m4v);
+    Alcotest.(check string) "video kind wire string" "video" (kind_of m_m4v);
     (* Default video limit is 50 MiB vs 20 MiB non-video *)
     Alcotest.(check int) "default_max_bytes 20MiB" (20 * 1024 * 1024) A.default_max_bytes;
     Alcotest.(check int) "default_max_video_bytes 50MiB" (50 * 1024 * 1024) A.default_max_video_bytes;
@@ -1323,7 +1354,7 @@ let test_video_aliases_limits_and_poster () =
           | Ok _ | Error _ -> Alcotest.fail "expected non-video rejected at 64 bytes");
          let vid_128 = minimal_m4v_video ^ String.make 100 '\x00' in
          (match put ~declared_mime:"video/mp4" vid_128 with
-          | Ok m -> Alcotest.(check string) "128B video accepted under 256B video cap" "video/mp4" m.mime_type
+          | Ok m -> Alcotest.(check string) "128B video accepted under 256B video cap" "video/mp4" (mime_type_of m)
           | Error err -> Alcotest.fail ("expected video accepted under video cap: " ^ A.put_error_to_string err));
          let vid_300 = minimal_m4v_video ^ String.make 280 '\x00' in
          (match put ~declared_mime:"video/mp4" vid_300 with
@@ -1338,7 +1369,7 @@ let test_video_aliases_limits_and_poster () =
      | Error (A.Not_an_image "audio/midi") -> ()
      | Ok _ | Error _ -> Alcotest.fail "expected Not_an_image on MIDI");
     (* The single-slice reader and the streamed reader have the same bounds. *)
-    let read = A.get_byte_range_chunks store ~id:m_midi1.id in
+    let read = A.get_byte_range_chunks store ~sha256:m_midi1.sha256 in
     let start = 1 and length = String.length minimal_midi - 2 in
     List.iter (fun chunk_bytes ->
       let rec drain acc (part : A.range_chunk) =
@@ -1356,18 +1387,18 @@ let test_video_aliases_limits_and_poster () =
     Alcotest.(check bool) "a non-advancing window is refused" true
       (Result.is_error (read ~start ~length ~chunk_bytes:0));
     Alcotest.(check (option string)) "the empty existence probe still works" (Some "")
-      (A.get_byte_range store ~id:m_midi1.id ~start:0 ~length:0 |> Result.get_ok);
-    (match A.get_byte_range store ~id:m_midi1.id ~start:0 ~length:4 with
+      (A.get_byte_range store ~sha256:m_midi1.sha256 ~start:0 ~length:0 |> Result.get_ok);
+    (match A.get_byte_range store ~sha256:m_midi1.sha256 ~start:0 ~length:4 with
      | Ok (Some slice) -> Alcotest.(check string) "get_byte_range head" "MThd" slice
      | Ok None | Error _ -> Alcotest.fail "expected MThd head slice");
-    (match A.get_byte_range store ~id:m_midi1.id ~start:4 ~length:4 with
+    (match A.get_byte_range store ~sha256:m_midi1.sha256 ~start:4 ~length:4 with
      | Ok (Some slice) ->
        Alcotest.(check string) "get_byte_range mid" (String.sub minimal_midi 4 4) slice
      | Ok None | Error _ -> Alcotest.fail "expected mid slice");
-    (match A.get_byte_range store ~id:m_midi1.id ~start:0 ~length:(String.length minimal_midi + 1) with
+    (match A.get_byte_range store ~sha256:m_midi1.sha256 ~start:0 ~length:(String.length minimal_midi + 1) with
      | Error (A.Read_failed _) -> ()
      | Ok _ | Error _ -> Alcotest.fail "expected Read_failed for out-of-bounds range");
-    (match A.get_byte_range store ~id:m_midi1.id ~start:(-1) ~length:2 with
+    (match A.get_byte_range store ~sha256:m_midi1.sha256 ~start:(-1) ~length:2 with
      | Error (A.Read_failed _) -> ()
      | Ok _ | Error _ -> Alcotest.fail "expected Read_failed for negative start");
     (* Real ffmpeg MP4 poster extraction when ffmpeg is installed *)
@@ -1375,7 +1406,7 @@ let test_video_aliases_limits_and_poster () =
     | None -> ()
     | Some mp4_bytes ->
       let mp4_meta = put ~declared_mime:"video/mp4" mp4_bytes |> Result.get_ok in
-      Alcotest.(check string) "real mp4 kind" "video" (A.media_kind_to_string mp4_meta.kind);
+      Alcotest.(check string) "real mp4 kind" "video" (kind_of mp4_meta);
       (match A.get_video_poster ~max_px:160 store ~meta:mp4_meta ~raw_bytes:mp4_bytes with
        | Error err -> Alcotest.fail ("get_video_poster failed: " ^ A.derivative_error_to_string err)
        | Ok (mime, poster_png) ->
@@ -1388,8 +1419,8 @@ let test_video_aliases_limits_and_poster () =
            Filename.concat
              (Filename.concat
                 (Filename.concat (A.root_dir store) "thumbs")
-                (String.sub mp4_meta.sha256 0 2))
-             (mp4_meta.sha256 ^ "_poster_160.png")
+                (String.sub (hex mp4_meta) 0 2))
+             (hex mp4_meta ^ "_poster_160.png")
          in
          Alcotest.(check bool) "poster cached at _poster_160.png" true (Sys.file_exists cache_path));
       (* get_image_derivative ~target_format:Force_png on Video delegates to get_video_poster *)
@@ -1490,9 +1521,9 @@ let test_evicted_marker_retention () =
       (A.evicted_marker_exists store ~sha256:m2.sha256);
     (* The marker file is real on disk under meta/<shard>/. *)
     let meta_dir =
-      Filename.concat (Filename.concat (A.root_dir store) "meta") (String.sub m1.sha256 0 2)
+      Filename.concat (Filename.concat (A.root_dir store) "meta") (String.sub (hex m1) 0 2)
     in
-    let marker_name = m1.sha256 ^ ".json.evicted" in
+    let marker_name = hex m1 ^ ".json.evicted" in
     let marker_entries () =
       Sys.readdir meta_dir |> Array.to_list
       |> List.filter (fun n -> String.equal n marker_name)
@@ -1523,7 +1554,7 @@ let test_evicted_marker_retention () =
      | Error err -> Alcotest.fail err);
     (* The surviving attachment and its metadata are untouched by the sweep. *)
     Alcotest.(check (option string)) "survivor still readable" (Some p2)
-      (Result.to_option (A.get_bytes store ~id:m2.id) |> Option.join);
+      (Result.to_option (A.get_bytes_by_sha256 store ~sha256:m2.sha256) |> Option.join);
     Alcotest.(check bool) "the sweep does not evict a live pin" true
       (A.evicted_marker_exists store ~sha256:m2.sha256 = false));
   (* A marker whose retention has passed is only removed when its mtime is old,
@@ -1589,7 +1620,7 @@ let test_eviction_sweeps_stale_marker_on_put () =
       incr probe;
       let bytes = make_png ~width:4 ~height:4 ~seed in
       let m = put_eph ~max_entries:100000 ~now:10.0 bytes in
-      let shard = String.sub m.sha256 0 2 in
+      let shard = String.sub (hex m) 0 2 in
       let prev = match Hashtbl.find_opt shard_table shard with Some l -> l | None -> [] in
       let next = seed :: prev in
       Hashtbl.replace shard_table shard next;
@@ -1602,14 +1633,14 @@ let test_eviction_sweeps_stale_marker_on_put () =
       let pick i = List.nth seeds i in
       let a = put_eph ~now:100.0 (make_png ~width:4 ~height:4 ~seed:(pick 0)) in
       let b = put_eph ~now:200.0 (make_png ~width:4 ~height:4 ~seed:(pick 1)) in
-      Alcotest.(check string) "a and b share the shard" shard (String.sub a.sha256 0 2);
+      Alcotest.(check string) "a and b share the shard" shard (String.sub (hex a) 0 2);
       Alcotest.(check bool) "a evicted with a marker" true
         (A.evicted_marker_exists store ~sha256:a.sha256);
       (* Age a's marker past the retention window. *)
       let meta_dir =
         Filename.concat (Filename.concat (A.root_dir store) "meta") shard
       in
-      let marker = Filename.concat meta_dir (a.sha256 ^ ".json.evicted") in
+      let marker = Filename.concat meta_dir (hex a ^ ".json.evicted") in
       let old = Unix.gettimeofday () -. A.evicted_marker_retention_seconds -. 60.0 in
       Unix.utimes marker old old;
       (* The third put evicts b on the same shard and sweeps it: a's aged
@@ -1648,7 +1679,7 @@ let test_eviction_sweep_unlink_error_is_reported_not_raised () =
       let bytes = make_png ~width:4 ~height:4 ~seed in
       (match put_eph ~max_entries:100000 ~now:10.0 bytes with
        | Ok m ->
-         let shard = String.sub m.sha256 0 2 in
+         let shard = String.sub (hex m) 0 2 in
          let prev = match Hashtbl.find_opt seed_of_shard shard with Some l -> l | None -> [] in
          let next = seed :: prev in
          Hashtbl.replace seed_of_shard shard next;
@@ -1663,7 +1694,7 @@ let test_eviction_sweep_unlink_error_is_reported_not_raised () =
       let a = Result.get_ok (put_eph ~now:100.0 (make_png ~width:4 ~height:4 ~seed:(pick 0))) in
       let _b = Result.get_ok (put_eph ~now:200.0 (make_png ~width:4 ~height:4 ~seed:(pick 1))) in
       let meta_dir = Filename.concat (Filename.concat (A.root_dir store) "meta") shard in
-      let marker = Filename.concat meta_dir (a.sha256 ^ ".json.evicted") in
+      let marker = Filename.concat meta_dir (hex a ^ ".json.evicted") in
       (try Unix.unlink marker with Unix.Unix_error (Unix.ENOENT, _, _) -> ());
       Unix.mkdir marker 0o755;
       let old = Unix.gettimeofday () -. A.evicted_marker_retention_seconds -. 60.0 in
@@ -1681,7 +1712,7 @@ let test_eviction_sweep_unlink_error_is_reported_not_raised () =
         | Error err -> Alcotest.fail (A.put_error_to_string err)
       in
       Alcotest.(check string) "a put after a failing unlink still returns its id"
-        (String.sub third.sha256 0 2) shard)
+        (String.sub (hex third) 0 2) shard)
 ;;
 
 (* Reproduction (task-5042): [store_mu] is a [Stdlib.Mutex] (owned by a thread)
@@ -1711,7 +1742,7 @@ let test_concurrent_store_locks_under_eio_do_not_deadlock () =
            | Error err -> Alcotest.fail (A.put_error_to_string err)
          in
          let read () =
-           match A.can_keeper_read store ~keeper:"u" ~id_or_sha256:meta.sha256 with
+           match A.can_keeper_read store ~keeper:"u" ~sha256:meta.sha256 with
            | Ok _ -> ()
            | Error err -> Alcotest.fail (A.get_error_to_string err)
          in
@@ -1787,6 +1818,7 @@ let () =
         ; Alcotest.test_case "declared names match the dashboard" `Quick test_declared_names_match_the_dashboard
         ; Alcotest.test_case "documents by structure, encrypted refusal" `Quick test_documents_by_structure
         ; Alcotest.test_case "put dedup wire JSON and integrity verification" `Quick test_put_dedup_wire_json_and_integrity
+        ; Alcotest.test_case "a record without its owner is damaged" `Quick test_a_record_without_its_owner_is_damaged
         ; Alcotest.test_case "ephemeral LRU pruning, multi-keeper pins, and promotion" `Quick test_ephemeral_lru_and_promotion
         ; Alcotest.test_case "promotion asks who reads each file first" `Quick test_promotion_asks_who_reads
         ; Alcotest.test_case "put_opaque binary preservation and fail-closed pin scan" `Quick test_put_opaque_and_fail_closed_pins

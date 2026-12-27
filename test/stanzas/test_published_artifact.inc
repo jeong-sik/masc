@@ -1,7 +1,7 @@
 (test
  (name test_published_artifact)
  (modules test_published_artifact)
- (libraries masc masc.sse_event masc_test_deps masc.server masc.auth masc.masc_core masc.masc_tool_blob_store
+ (libraries masc masc.agent_core.digest masc.sse_event masc_test_deps masc.server masc.auth masc.masc_core masc.masc_tool_blob_store
   masc.fs_compat masc.tool_types masc.masc_types
   alcotest bigstringaf eio eio_main eio.unix unix yojson httpun))
 

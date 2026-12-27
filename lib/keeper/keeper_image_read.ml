@@ -6,9 +6,32 @@ type lane_image =
   ; reference : Lane_addon_types.evidence
   }
 
-type source = Path of string | Artifact of Store.handle | Lane_image of lane_image
+type source = Path of string | Artifact of Agent_core_sha256.t | Lane_image of lane_image
 
 open Result.Syntax
+
+let load_error (kind, code) detail =
+  Keeper_blob_lookup_failure.failure_class kind, code, detail
+
+let lane_image_hint =
+  "If this sha256 is a lane row's lane-png:<sha256> evidence, pass that URI as evidence_uri \
+   with the row's instance_id and seq instead of artifact."
+
+let artifact_of_text text =
+  let raw = String.trim text in
+  match Attachment_store.parse_id_or_sha256 raw with
+  | Ok sha256 -> Ok (Artifact sha256)
+  | Error reason ->
+    Error
+      (load_error
+         (Keeper_blob_lookup_failure.Malformed_sha256, "invalid_artifact")
+         (Printf.sprintf
+            "%s (%s)%s"
+            (Keeper_vision_tool.malformed_artifact raw)
+            reason
+            (match Lane_addon_store.png_blob_reference_of_uri raw with
+             | Some _ -> ". " ^ lane_image_hint
+             | None -> "")))
 
 (* All three or none: a hash without its instance and observation would open
    the Lane store past the instance's read visibility. *)
@@ -28,22 +51,20 @@ let lane_image_of_fields fields =
         "A lane image needs exactly instance_id, seq (a positive integer) and evidence_uri, \
          with no path or artifact."
 
-let source_of_args = function
+let source_of_args args =
+  let invalid_args detail = Tool_result.Policy_rejection, "invalid_args", detail in
+  match args with
   | `Assoc fields
     when List.exists (fun (name, _) -> List.mem name Keeper_image_source.lane_fields) fields ->
-      lane_image_of_fields fields
+      Result.map_error invalid_args (lane_image_of_fields fields)
   | `Assoc [ ("path", `String path) ] when String.trim path <> "" -> Ok (Path path)
-  | `Assoc [ ("artifact", `String handle) ] when String.trim handle <> "" ->
-      Ok (Artifact (Store.of_string (String.trim handle)))
-  | `Assoc [ ("attachment_id", `String handle) ] when String.trim handle <> "" ->
-      Ok (Artifact (Store.of_string (String.trim handle)))
+  | `Assoc [ (("artifact" | "attachment_id"), `String text) ] when String.trim text <> "" ->
+      artifact_of_text text
   | _ ->
       Error
-        "Provide exactly one non-empty string, path or artifact (att_<sha256> or 64-hex hash), \
-         or a lane image's instance_id, seq and evidence_uri together."
-
-let load_error (kind, code) detail =
-  Keeper_blob_lookup_failure.failure_class kind, code, detail
+        (invalid_args
+           "Provide exactly one non-empty string, path or artifact (att_<sha256> or 64-hex hash), \
+            or a lane image's instance_id, seq and evidence_uri together.")
 
 (* Why an attachment handle this Keeper cannot read is missing, told apart by
    what the store still holds: an eviction marker with no metadata (the LRU
@@ -110,45 +131,19 @@ let absent_cause_note = function
     "cause: not determined from the attachment store (it holds metadata this \
      Keeper could still read, or reading it failed)."
 
-let lane_image_hint =
-  "If this sha256 is a lane row's lane-png:<sha256> evidence, pass that URI as evidence_uri \
-   with the row's instance_id and seq instead of artifact."
-
 (* An artifact handle names an attachment of this Keeper first. A handle the
    attachment store does not hold for this Keeper is then looked up in the
    Agent Core media store, where the history keeps its images: an image handle
    of an ended turn names one by the SHA-256 of its raw bytes. *)
-let load_artifact ~config ~(meta : Keeper_meta_contract.keeper_meta) handle =
-  let raw = Store.to_string handle in
-  match
-    Result.bind (Attachment_store.parse_id_or_sha256 raw) (fun sha256 ->
-      Agent_core_sha256.of_hex sha256
-      |> Result.map_error Agent_core_sha256.hex_error_to_string)
-  with
-  | Error reason ->
-    Error
-      (load_error
-         (Keeper_blob_lookup_failure.Malformed_sha256, "invalid_artifact")
-         (Printf.sprintf
-            "%s (%s)%s"
-            (Store.load_error_to_string (Store.Malformed_handle raw))
-            reason
-            (match Lane_addon_store.png_blob_reference_of_uri raw with
-             | Some _ -> ". " ^ lane_image_hint
-             | None -> "")))
-  | Ok digest ->
+let load_artifact ~config ~(meta : Keeper_meta_contract.keeper_meta) digest =
     let sha256 = Agent_core_sha256.to_hex digest in
     let base_path = config.Workspace.base_path in
     (match
        Keeper_vision_tool.load_artifact
          ~dir:(Keeper_vision_tool.vision_store_dir ~base_path ~keeper_name:meta.name ())
-         (Store.of_string sha256)
+         digest
      with
      | Ok bytes -> Ok bytes
-     | Error (Store.Malformed_handle _ as error) ->
-       Error
-         (load_error (Keeper_blob_lookup_failure.Malformed_sha256, "invalid_artifact")
-            (Store.load_error_to_string error))
      | Error ((Store.Hash_mismatch _ | Store.Read_failed _) as error) ->
        Error
          (load_error (Keeper_blob_lookup_failure.Unreadable, "artifact_load_failed")
@@ -160,7 +155,7 @@ let load_artifact ~config ~(meta : Keeper_meta_contract.keeper_meta) handle =
         with
         | Ok (Some bytes) -> Ok bytes
         | Ok None ->
-          let cause = absent_cause ~config ~meta sha256 in
+          let cause = absent_cause ~config ~meta digest in
           Error
             (load_error (Keeper_blob_lookup_failure.Absent, "artifact_not_found")
                (Printf.sprintf
@@ -234,7 +229,7 @@ let handle ?turn_sandbox_factory ~config ~(meta : Keeper_meta_contract.keeper_me
       (`Assoc [ "ok", `Bool false; "error", `String code; "detail", `String detail ])
   in
   match source_of_args args with
-  | Error detail -> failed Tool_result.Policy_rejection "invalid_args" detail
+  | Error (class_, code, detail) -> failed class_ code detail
   | Ok source ->
       let bytes = match source with
         | Path path ->
@@ -250,7 +245,7 @@ let handle ?turn_sandbox_factory ~config ~(meta : Keeper_meta_contract.keeper_me
                    Tool_result.Workflow_rejection, "path_read_refused", detail
                  | Keeper_sandbox_read_backend.Read_failed detail ->
                    Tool_result.Runtime_failure, "sandbox_image_read_failed", detail)
-        | Artifact handle -> load_artifact ~config ~meta handle
+        | Artifact sha256 -> load_artifact ~config ~meta sha256
         | Lane_image image -> load_lane_image ~config ~meta image
       in
       let prepared =
@@ -273,16 +268,13 @@ let handle ?turn_sandbox_factory ~config ~(meta : Keeper_meta_contract.keeper_me
       in
       match prepared with
       | Error (class_, code, detail) -> failed class_ code detail
-      | Ok (bytes, media_type, dimensions, stored) ->
-          let artifact = Store.to_string stored.Keeper_vision_tool.handle in
-          let sha256 = Agent_core_sha256.hex bytes in
-          let attachment_id = Attachment_store.id_prefix ^ sha256 in
-          let url = Attachment_store.url_of_id attachment_id in
+      | Ok (bytes, media_type, dimensions, (stored : Attachment_store.meta)) ->
+          let sha256 = Agent_core_sha256.to_hex stored.sha256 in
           let data = `Assoc
             ([ "ok", `Bool true
-             ; "attachment_id", `String attachment_id
-             ; "url", `String url
-             ; "artifact", `String artifact
+             ; "attachment_id", `String stored.id
+             ; "url", `String (Attachment_store.url_of_id stored.id)
+             ; "artifact", `String sha256
              ; "sha256", `String sha256
              ; "media_type", `String media_type
              ; "bytes", `Int (String.length bytes)
@@ -307,7 +299,7 @@ let handle ?turn_sandbox_factory ~config ~(meta : Keeper_meta_contract.keeper_me
              artifact or attachment was already one, so the call only quotes it. *)
           |> Keeper_tool_execution.with_made_attachments
                (match source with
-                | Path _ | Lane_image _ -> [ stored.attachment ]
+                | Path _ | Lane_image _ -> [ stored ]
                 | Artifact _ -> [])
 
 let admission_hook ~accepts_image_input = function

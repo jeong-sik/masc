@@ -242,7 +242,7 @@ let test_a_stopped_post_leaves_its_trace () =
          match Attachment_store.put ~declared_mime:"image/png" ~filename:"minutes.png"
              ~origin:Model_generated ~created_by:meta.name ~retention:Durable
              (Attachment_store.create ~base_path) ~bytes:tiny_png with
-         | Ok attachment -> SP.Files (attachment.id, [])
+         | Ok attachment -> SP.Files (attachment.sha256, [])
          | Error error -> fail (Attachment_store.put_error_to_string error)
        in
        let module Rest = Discord_rest_client in

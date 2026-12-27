@@ -1,0 +1,239 @@
+/* Deterministic mixing desk drawer inside the design draft footer beam. */
+
+.db-room .db-hand.db-mix {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  max-height: min(55vh, 460px);
+  overflow-y: auto;
+  color: var(--db-ink);
+  font-size: var(--fs-14);
+  line-height: 1.5;
+}
+
+.db-mix-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2) var(--sp-4);
+}
+
+.db-mix-base {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  font-size: var(--fs-16);
+  font-weight: 700;
+}
+
+.db-mix-donor {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  font-size: var(--fs-14);
+  font-weight: 600;
+}
+
+.db-mix-donor select {
+  min-height: 44px;
+  max-width: min(60cqi, 22em);
+  padding-inline: var(--sp-3);
+  color: var(--db-ink);
+  background-color: var(--db-soft);
+  border-radius: 4px;
+  font-size: var(--fs-14);
+}
+
+.db-mix-facets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+
+.db-mix-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0 var(--sp-3);
+  border-radius: 999px;
+  color: var(--db-ink);
+  background: var(--db-soft);
+  font-size: var(--fs-14);
+  font-weight: 600;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.db-mix-pill[aria-pressed="true"] {
+  color: #ffffff;
+  background: var(--db-tied);
+}
+
+.db-mix-pill:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+
+.db-mix-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1) var(--sp-3);
+  color: var(--db-quiet);
+  font-size: var(--fs-12);
+}
+
+.db-mix-groups {
+  display: grid;
+  gap: var(--sp-3);
+}
+
+.db-mix-group {
+  display: grid;
+  gap: var(--sp-2);
+}
+
+.db-mix-group h3 {
+  margin: 0;
+  color: var(--db-quiet);
+  font-size: var(--fs-12);
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.db-mix-list {
+  display: grid;
+  gap: var(--sp-2);
+  list-style: none;
+}
+
+.db-mix-row {
+  display: grid;
+  gap: var(--sp-1);
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--db-soft) 55%, transparent);
+}
+
+.db-mix-row-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.db-mix-name {
+  font-family: var(--font-mono);
+  font-size: var(--fs-14);
+  font-weight: 600;
+  color: var(--db-ink);
+  overflow-wrap: anywhere;
+}
+
+.db-mix-origin {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px var(--sp-2);
+  border-radius: 999px;
+  font-size: var(--fs-12);
+  font-weight: 600;
+  color: var(--db-quiet);
+  background: var(--db-beam);
+}
+
+.db-mix-origin[data-origin="taken"] {
+  color: #ffffff;
+  background: var(--db-tied);
+}
+
+.db-mix-origin[data-origin="amended"] {
+  color: var(--db-on-key);
+  background: var(--db-key);
+}
+
+.db-mix-editor {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.db-mix-swatch {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border: 1px solid var(--db-quiet);
+  border-radius: 4px;
+}
+
+.db-mix-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 var(--sp-3);
+  border: 1px solid var(--db-quiet);
+  border-radius: 4px;
+  color: var(--db-ink);
+  background: var(--db-beam);
+  font-family: var(--font-mono);
+  font-size: var(--fs-14);
+}
+
+.db-mix-reset {
+  flex: none;
+  min-height: 44px;
+  padding: 0 var(--sp-3);
+  border-radius: 4px;
+  color: var(--db-ink);
+  background: var(--db-soft);
+  font-size: var(--fs-12);
+  font-weight: 600;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.db-mix-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1) var(--sp-3);
+  color: var(--db-quiet);
+  font-size: var(--fs-12);
+  overflow-wrap: anywhere;
+}
+
+.db-mix-promises {
+  display: grid;
+  gap: var(--sp-1);
+  color: var(--db-quiet);
+  font-size: var(--fs-12);
+}
+
+.db-mix-promises ul {
+  display: grid;
+  gap: var(--sp-1);
+  list-style: none;
+}
+
+.db-mix-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2) var(--sp-3);
+}
+
+@container db-room (width >= 1000px) {
+  .db-mix-groups {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+  }
+}
+
+@container db-room (width < 720px) {
+  .db-mix-editor {
+    flex-wrap: wrap;
+  }
+
+  .db-mix-input {
+    flex: 1 1 180px;
+  }
+}

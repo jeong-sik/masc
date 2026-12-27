@@ -7,7 +7,7 @@ let test_png_1x1 =
 
 let test_pdf_bytes = "%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF\n"
 
-let sha256 s = Agent_core_sha256.hex s
+let sha256 = Agent_core_sha256.digest_string
 
 let with_temp_base fn =
   let dir = Filename.temp_dir "masc-doc-renderer-test-" "" in
@@ -380,12 +380,16 @@ let test_office_cache_pages_and_gc () =
     (match Attachment_store.prune_stale_renditions store ~current_renderer_key:new_key with
      | Ok n -> Alcotest.(check int) "pruned old renderer key" 1 n
      | Error e -> Alcotest.fail e);
-    let rdir = Result.get_ok (Attachment_store.renditions_dir store ~sha256:src_sha) in
-    Alcotest.(check bool) "old key removed" false (Sys.file_exists (Filename.concat rdir old_key));
+    let rdir =
+      Attachment_store.renditions_dir store ~sha256:src_sha
+    in
+    let key_dir key = Filename.concat rdir (Agent_core_sha256.to_hex key) in
+    Alcotest.(check bool) "old key removed" false (Sys.file_exists (key_dir old_key));
     Alcotest.(check bool) "old scaled page reclaimed by prune" false (Sys.file_exists old_scaled_path);
-    Alcotest.(check bool) "new key kept" true (Sys.file_exists (Filename.concat rdir new_key));
+    Alcotest.(check bool) "new key kept" true (Sys.file_exists (key_dir new_key));
     (* delete_unreferenced cleans renditions/<aa>/<sha>/ completely. *)
-    ignore (Attachment_store.delete_unreferenced store ~sha256:src_sha);
+    ignore
+      (Attachment_store.delete_unreferenced store ~sha256:src_sha);
     Alcotest.(check bool) "renditions dir removed on GC" false (Sys.file_exists rdir))
 ;;
 
@@ -625,9 +629,15 @@ let test_corrupt_refusal_persists_and_short_circuits_queue () =
        Alcotest.fail "expected Refused Corrupt on first call");
     Alcotest.(check int) "worker invoked once" 1 !calls;
     let store = Attachment_store.create ~base_path in
-    let rdir = Result.get_ok (Attachment_store.renditions_dir store ~sha256:src_sha) in
+    let rdir =
+      Attachment_store.renditions_dir store ~sha256:src_sha
+    in
     let outcome_file =
-      Filename.concat (Filename.concat rdir (Document_renderer.renderer_key !renderer_ref)) "outcome.json"
+      Filename.concat
+        (Filename.concat
+           rdir
+           (Agent_core_sha256.to_hex (Document_renderer.renderer_key !renderer_ref)))
+        "outcome.json"
     in
     Alcotest.(check bool) "refusal outcome.json persisted" true (Sys.file_exists outcome_file);
     (* Second ensure_rendition + page/pdf/text calls all hit cached refusal without invoking worker. *)
@@ -831,7 +841,10 @@ let test_export_format_tar_and_validation () =
        match Document_renderer.validate_export_tar ~format:fmt tar with
        | Ok (bytes, sha) ->
          Alcotest.(check string) ("bytes " ^ out_name) out_bytes bytes;
-         Alcotest.(check string) ("sha " ^ out_name) (sha256 out_bytes) sha
+         Alcotest.(check bool)
+           ("sha " ^ out_name)
+           true
+           (Agent_core_sha256.equal (sha256 out_bytes) sha)
        | Error _ -> Alcotest.fail ("validate_export_tar failed for " ^ out_name))
     Export_format.all;
   (* Mismatched Media_format.detect bytes (PDF claiming to be DOCX) must fail. *)

@@ -49,7 +49,7 @@ type t =
   ; body : string
   ; outgoing_links : link_view list
   ; embeds : embed_view list
-  ; media_refs : string list
+  ; media_refs : Agent_core_sha256.t list
   ; backlinks : string list  (** Pages that link or embed this one, sorted. *)
   ; sources : Wiki_sources.t
   ; findings : Wiki_lint.finding list  (** The lint findings about this page. *)

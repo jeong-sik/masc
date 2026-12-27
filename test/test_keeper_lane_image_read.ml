@@ -126,7 +126,9 @@ let test_reads_past_and_latest_observations () =
   let sha256 = sha256_of_uri first_uri in
   let attachments = Attachment_store.create ~base_path in
   check bool "no attachment holds the picture" true
-    (Attachment_store.get_bytes_by_sha256 attachments ~sha256 = Ok None);
+    (Attachment_store.get_bytes_by_sha256 attachments
+       ~sha256:(Agent_core_sha256.digest_string first)
+     = Ok None);
   let by_hash = read ~config owner [ "artifact", `String sha256 ] in
   refuses "its hash alone opens nothing" "artifact_not_found" by_hash;
   check bool "the refusal names the arguments that read it" true
@@ -139,7 +141,7 @@ let test_reads_past_and_latest_observations () =
   reads "a past observation" first past;
   check int "the result names its observation" 1 (Yojson.Safe.Util.to_int (field "seq" past));
   check (list string) "the call hands over the attachment it stored"
-    [ Attachment_store.id_prefix ^ sha256 ] past.made_attachments;
+    [ sha256 ] (List.map Agent_core_sha256.to_hex past.made_attachments);
   reads "the latest observation" second (read ~config owner (lane ~instance_id ~seq:2 second_uri))
 ;;
 

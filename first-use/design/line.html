@@ -1,0 +1,20 @@
+<style>
+  .day { min-block-size: 100svh; display: grid; grid-template-rows: auto 1fr auto; gap: var(--gap-wide); padding: var(--edge) }
+  h1 { font: var(--title-weight) var(--title-size)/var(--title-lead) var(--title-face) }
+  .line { display: grid; grid-template-rows: 1fr 1fr auto; padding: 0; list-style: none; border-inline-start: var(--rule-width) solid var(--ink) }
+  .end { padding: var(--gap); background: var(--accent); color: var(--accent-ink); font-size: var(--head-size); font-weight: var(--head-weight) }
+  .note { color: var(--ink-soft); font-size: var(--note-size) }
+  @media (width >= 900px) {
+    .day { grid-template-columns: 2fr 3fr; grid-template-rows: 1fr auto }
+    .line { grid-column: 2; grid-row: 1 / -1 }
+  }
+</style>
+<main class="day">
+  <h1>동네 빵집의 하루</h1>
+  <ol class="line">
+    <bake-row turn="첫 번째 굽기">문을 열 때 나오는 빵입니다</bake-row>
+    <bake-row turn="두 번째 굽기">먼저 구운 빵이 줄어들 때 한 번 더 굽습니다</bake-row>
+    <li class="end">오후 네 시면 다 팔립니다</li>
+  </ol>
+  <p class="note">가게 이름과 여는 시간은 아직 듣지 못했습니다.</p>
+</main>

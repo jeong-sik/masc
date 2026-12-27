@@ -25,14 +25,14 @@ val restart : t -> Keeper_chat_review.restart -> t
     references hidden from the reviewer. *)
 
 val image : t -> url:string -> caption:string option -> unit
-val attachment : t -> attachment_id:string -> caption:string option -> unit
+val attachment : t -> attachment_id:Agent_core_sha256.t -> caption:string option -> unit
 val generated : t -> media_type:string -> media_ref:string -> unit
 val audio : t -> token:string -> message_text:string -> unit
 val embed : t -> Discord_rest_client.embed -> unit
 (** A text-derived image or link can only add a remote embed. It cannot
     authorize an upload of local bytes. *)
 
-val keep_private : t -> string -> unit
+val keep_private : t -> Agent_core_sha256.t -> unit
 (** A stored file that the reply does not carry. A reviewer never sees the
     reference, nor that of any file added above. *)
 

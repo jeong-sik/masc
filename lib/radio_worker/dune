@@ -17,6 +17,7 @@
   masc.lane_worker_reply
   masc.lane_worker_server
   masc.masc_log
+  masc.radio_newsroom
   masc.radio_search
   masc.radio_sounds
   masc.radio_station

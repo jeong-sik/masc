@@ -11,6 +11,15 @@ type item = private
   ; content_type : string
   ; bytes : string }
 
+type reference =
+  | Stored of Agent_core_sha256.t  (** an attachment *)
+  | Clip of string  (** a voice clip, by its playback token *)
+  | Unknown_clip of string  (** an audio token that names neither *)
+
+val audio_reference : string -> reference
+(** What an audio block's token names: a voice clip, or an attachment by its
+    id or its digest. *)
+
 type batch
 val empty : batch
 val count : batch -> int
@@ -36,11 +45,10 @@ type resolution = Ready of pending | Excluded | Unavailable of string
 (** [Excluded] is an intentional policy decision. [Unavailable] is a
     delivery failure even if the text of the reply reaches the channel. *)
 
-val collect : batch -> token:string -> resolution -> batch
-(** Repeated failures for one reference count once per attempt. An
-    attachment ID and its hash share a reference. A voice token and an
-    attachment ID count separately until a successful clip read links
-    them. A later read or policy exclusion clears a provisional failure
+val collect : batch -> reference -> resolution -> batch
+(** Repeated failures for one reference count once per attempt. A voice
+    clip and an attachment count separately until a successful clip read
+    links them. A later read or policy exclusion clears a provisional failure
     for that reference. An excluded reference cannot erase a byte-limit
     refusal for authorized content. The byte limit applies across all
     requests in the reply. *)
@@ -48,8 +56,8 @@ val collect : batch -> token:string -> resolution -> batch
 val refusals : batch -> string list
 (** Outstanding file failures in first-observed order, without identifiers. *)
 
-val extract_local_media_token_from_url : ?base_url:string -> string -> string option
+val extract_local_media_token_from_url : ?base_url:string -> string -> Agent_core_sha256.t option
 val reply_attachment :
-  batch:batch -> base_path:string -> keeper_name:string -> title:string option -> string -> resolution
+  batch:batch -> base_path:string -> keeper_name:string -> title:string option -> Agent_core_sha256.t -> resolution
 val load_local_audio_clip :
-  batch:batch -> base_path:string -> keeper_name:string -> message_text:string -> string -> resolution
+  batch:batch -> base_path:string -> keeper_name:string -> message_text:string -> reference -> resolution

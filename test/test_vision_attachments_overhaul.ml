@@ -577,7 +577,10 @@ while IFS= read -r request; do :; done
       let body = Yojson.Safe.from_string outcome.raw_output in
       let id = json_string "attachment_id" body in
       let store = Attachment_store.create ~base_path:base_dir in
-      (match Attachment_store.get_meta store ~id with
+      (match
+         Attachment_store.get_meta_by_sha256 store
+           ~sha256:(Result.get_ok (Attachment_store.parse_id id))
+       with
        | Ok (Some _) -> ()
        | Ok None -> fail "the fallback attachment was not persisted"
        | Error error -> fail (Attachment_store.get_error_to_string error))
@@ -716,12 +719,15 @@ exit 9
   check bool "wire JSON reports ok=true" true
     (json_member "ok" body = `Bool true);
   let att_id = json_string "attachment_id" body in
-  check bool "attachment_id is canonical att_<64hex>" true
-    (Result.is_ok (Attachment_store.parse_id att_id));
+  let att_sha256 =
+    match Attachment_store.parse_id att_id with
+    | Ok sha256 -> sha256
+    | Error detail -> failf "attachment_id is not canonical att_<64hex>: %s" detail
+  in
   check string "url matches Attachment_store.url_of_id"
     (Attachment_store.url_of_id att_id) (json_string "url" body);
   let store = Attachment_store.create ~base_path:base_dir in
-  (match Attachment_store.get_meta store ~id:att_id with
+  (match Attachment_store.get_meta_by_sha256 store ~sha256:att_sha256 with
    | Ok (Some m) ->
      check string "persisted origin is model_generated" "model_generated"
        (Attachment_store.origin_to_string m.origin);
@@ -1030,7 +1036,7 @@ let test_upload_first_ingress_agui_and_history_attachments () =
   in
   let user_att_ev =
     Keeper_chat_events.Attachment_emitted
-      { attachment_id = uploaded.id
+      { attachment_id = uploaded.sha256
       ; role = Keeper_chat_events.Attachment_user
       ; tool_call_id = None
       ; caption = None
@@ -1041,7 +1047,7 @@ let test_upload_first_ingress_agui_and_history_attachments () =
   in
   let tool_att_ev =
     Keeper_chat_events.Attachment_emitted
-      { attachment_id = generated.id
+      { attachment_id = generated.sha256
       ; role = Keeper_chat_events.Attachment_tool (Some occurrence)
       ; tool_call_id = Some "tc-gen-1"
       ; caption = None
@@ -1122,7 +1128,7 @@ let test_upload_first_ingress_agui_and_history_attachments () =
             ; "source_upload", `String uploaded.id
             ]))
     ~wire_outcome:Tool_result.Ok
-    ~made_attachments:[ generated.id ]
+    ~made_attachments:[ generated.sha256 ]
     ~duration_ms:10.0
     ~model:"fixture"
     ~execution_id:exec_id
@@ -1136,7 +1142,7 @@ let test_upload_first_ingress_agui_and_history_attachments () =
       ~execution_id:exec_id
   in
   check (list string) "the stream shows the file the call stored, not the upload it quoted"
-    [ generated.id ] emitted_tool_ids;
+    [ generated.id ] (List.map Attachment_store.id_of_sha256 emitted_tool_ids);
   (* A call that only quotes an id stored nothing. *)
   let quoting_exec_id = Ids.Execution_id.of_string "exec-quote-1" in
   Keeper_tool_call_log.log_call
@@ -1152,16 +1158,17 @@ let test_upload_first_ingress_agui_and_history_attachments () =
     ~tool_use_id:"tc-quote-1"
     ~on_committed:(fun () -> ())
     ();
-  check (list string) "a quoted id is not a file the call made" []
-    (Server_routes_http_keeper_stream.For_testing.tool_result_attachment_ids
-       ~dated_store_root ~keeper_name:"alpha" ~execution_id:quoting_exec_id);
+  check int "a quoted id is not a file the call made" 0
+    (List.length
+       (Server_routes_http_keeper_stream.For_testing.tool_result_attachment_ids
+          ~dated_store_root ~keeper_name:"alpha" ~execution_id:quoting_exec_id));
 
   (* 5c. Chat store non-mangling of binary PNG containing sk-ant-... pattern + history attachments[] synthesis *)
   let made_execution = Ids.Execution_id.of_string "exec-made-image" in
   let quoting_execution = Ids.Execution_id.of_string "exec-quotes-image" in
   (* Stands in for the tool-call rows: only the first call stored the file. *)
   let tool_made_attachments execution =
-    if Ids.Execution_id.equal execution made_execution then [ uploaded.id ] else []
+    if Ids.Execution_id.equal execution made_execution then [ uploaded.sha256 ] else []
   in
   Keeper_chat_store.append_turn
     ~base_dir
@@ -1697,17 +1704,17 @@ let test_multi_keeper_identical_ephemeral_capture_isolation () =
   let png_other = sample_png ^ "keeper-a-newer-frame" in
   let handle_a =
     match Keeper_vision_tool.store_frame ~base_path:base_dir ~keeper_name:"keeper-a" png_shared with
-    | Ok stored -> stored.Keeper_vision_tool.handle
+    | Ok stored -> stored.Attachment_store.sha256
     | Error err -> fail err
   in
   let handle_b =
     match Keeper_vision_tool.store_frame ~base_path:base_dir ~keeper_name:"keeper-b" png_shared with
-    | Ok stored -> stored.Keeper_vision_tool.handle
+    | Ok stored -> stored.Attachment_store.sha256
     | Error err -> fail err
   in
-  let sha = Multimodal.Vision_artifact_store.to_string handle_a in
-  check string "identical frame bytes share content-addressed handle"
-    sha (Multimodal.Vision_artifact_store.to_string handle_b);
+  check bool "identical frame bytes share content-addressed handle" true
+    (Agent_core_sha256.equal handle_a handle_b);
+  let sha256 = Agent_core_sha256.digest_string png_shared in
   let store = Attachment_store.create ~base_path:base_dir in
   (* Evict keeper-a's ephemeral pin by capping keeper-a at 1 entry with a newer frame *)
   (match
@@ -1722,9 +1729,9 @@ let test_multi_keeper_identical_ephemeral_capture_isolation () =
    | Ok _ -> ()
    | Error err -> fail (Attachment_store.put_error_to_string err));
   check (result bool string) "keeper-a pin evicted" (Ok false)
-    (Attachment_store.check_ephemeral_pin store ~keeper:"keeper-a" ~sha256:sha);
+    (Attachment_store.check_ephemeral_pin store ~keeper:"keeper-a" ~sha256);
   check (result bool string) "keeper-b pin still held" (Ok true)
-    (Attachment_store.check_ephemeral_pin store ~keeper:"keeper-b" ~sha256:sha);
+    (Attachment_store.check_ephemeral_pin store ~keeper:"keeper-b" ~sha256);
   let dir_a = Keeper_vision_tool.vision_store_dir ~base_path:base_dir ~keeper_name:"keeper-a" () in
   let dir_b = Keeper_vision_tool.vision_store_dir ~base_path:base_dir ~keeper_name:"keeper-b" () in
   let dir_c = Keeper_vision_tool.vision_store_dir ~base_path:base_dir ~keeper_name:"keeper-c" () in

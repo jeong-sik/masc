@@ -18,3 +18,10 @@ Print Assumptions an_answer_is_given_in_time.
 Print Assumptions a_page_is_read_once.
 Print Assumptions only_so_many_pages_are_read_at_once.
 Print Assumptions a_page_is_read_again_in_time.
+Print Assumptions only_the_desk_gets_the_editor.
+Print Assumptions a_listener_does_not_get_sources.
+Print Assumptions a_presenter_does_not_inherit_the_desk.
+Print Assumptions stale_membership_does_not_open_a_feed.
+Print Assumptions checking_needs_both_permission_and_an_active_feed_selection.
+Print Assumptions a_changed_or_reserved_edition_has_no_recommendation.
+Print Assumptions a_recommendation_ends_with_the_first_deadline.

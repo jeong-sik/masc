@@ -90,7 +90,7 @@ val read_permission : Masc_domain.permission
 
 val serve_attachment_by_sha256 :
   base_path:string ->
-  sha256:string ->
+  sha256:Agent_core_sha256.t ->
   Httpun.Request.t ->
   Http_reqd.t ->
   bool

@@ -39,8 +39,8 @@ val is_referenced : consumer_paths:string list -> handle:string -> (bool, error)
     references and is not an error. The caller keeps the writers of these
     files out while it asks: a file cut short during the read is judged by
     what was left of it. The scan reads file content, never a
-    file name, so a store file named after its own handle
-    ({!Multimodal.Vision_artifact_store.path_of}) does not match itself.
+    file name, so a store file named after its own handle does not match
+    itself.
 
     Symlinks are never followed and never silently skipped either: if a
     consumer path, or anything under it, is a symlink, the scan

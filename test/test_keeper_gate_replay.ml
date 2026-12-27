@@ -901,7 +901,7 @@ let test_slack_connector_post_retains_thread_ts () =
 
 let test_slack_connector_post_retains_attachment_ids () =
   let open Masc.Keeper_connector_post_replay in
-  let att_id = "att_" ^ String.make 64 'b' in
+  let chart = Agent_core_sha256.digest_string "chart" in
   let input =
     `Assoc
       [ "connector", `String "slack"
@@ -910,7 +910,7 @@ let test_slack_connector_post_retains_attachment_ids () =
       ; "content", `String "chart attached"
       ; "blocks", `List []
       ; "mention_user_ids", `List []
-      ; "attachment_ids", `List [ `String att_id ]
+      ; "attachment_ids", `List [ `String (Attachment_store.id_of_sha256 chart) ]
       ]
   in
   match
@@ -919,7 +919,7 @@ let test_slack_connector_post_retains_attachment_ids () =
   with
   | Ok (Replay_slack_post { files; _ }) ->
     Alcotest.check Alcotest.bool "attachment_ids retained on Slack replay" true
-      (files = Masc.Keeper_surface_post.Slack_files (att_id, []))
+      (files = Masc.Keeper_surface_post.Slack_files (chart, []))
   | Ok (Replay_native_post _ | Replay_discord_post _ | Replay_discord_ask_post _) ->
     Alcotest.fail "Slack request decoded as another connector"
   | Error detail -> Alcotest.fail detail
@@ -927,7 +927,7 @@ let test_slack_connector_post_retains_attachment_ids () =
 
 let test_slack_connector_post_keeps_blocks_with_attachment_ids () =
   let open Masc.Keeper_connector_post_replay in
-  let att_id = "att_" ^ String.make 64 'c' in
+  let chart = Agent_core_sha256.digest_string "chart" in
   let divider = `Assoc [ "type", `String "divider" ] in
   let input blocks =
     `Assoc
@@ -936,7 +936,7 @@ let test_slack_connector_post_keeps_blocks_with_attachment_ids () =
       ; "content", `String "chart attached"
       ; "blocks", `List blocks
       ; "mention_user_ids", `List []
-      ; "attachment_ids", `List [ `String att_id ]
+      ; "attachment_ids", `List [ `String (Attachment_store.id_of_sha256 chart) ]
       ]
   in
   (match connector_post_replay_of_gate_input (input [ divider ]) with
@@ -944,7 +944,7 @@ let test_slack_connector_post_keeps_blocks_with_attachment_ids () =
      Alcotest.check Alcotest.int "blocks kept beside attachment_ids" 1
        (List.length blocks);
      Alcotest.check Alcotest.bool "attachment_ids kept beside blocks" true
-       (files = Masc.Keeper_surface_post.Slack_files (att_id, []));
+       (files = Masc.Keeper_surface_post.Slack_files (chart, []));
      (match connector_post_replay_target connector_post with
       | Masc.Keeper_surface_post.To_slack { blocks = Some [ _ ]; _ } -> ()
       | Masc.Keeper_surface_post.To_slack _

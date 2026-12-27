@@ -246,10 +246,13 @@ enabled = true
       | None -> Alcotest.fail "the clip has no attachment_id"
       | Some id ->
         let store = Attachment_store.create ~base_path:base in
-        (match Attachment_store.get_meta store ~id with
+        (match
+           Attachment_store.get_meta_by_sha256 store
+             ~sha256:(Result.get_ok (Attachment_store.parse_id id))
+         with
          | Ok (Some (stored : Attachment_store.meta)) ->
            Alcotest.(check string) "an MP3, read from the bytes" "audio/mpeg"
-             stored.mime_type;
+             (Attachment_store.mime_type_of_content stored.content);
            Alcotest.(check bool) "the Keeper's ephemeral file" true
              (stored.retention = Attachment_store.Ephemeral { keeper = "speaker" })
          | Ok None -> Alcotest.fail "the clip is not in the attachment store"

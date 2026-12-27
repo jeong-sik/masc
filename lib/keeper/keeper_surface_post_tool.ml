@@ -411,7 +411,7 @@ let with_surface_post
         let* () = match document with
           | Some doc ->
             Keeper_discord_post_files.validate_document ~base_path ~channel_id
-              ?reply_to_message_id doc
+              ?reply_to_message_id ~files:discord_files doc
           | None ->
             Keeper_discord_post_files.validate_uploads ~approved ~base_path ~content:safe_content
               ?reply_to_message_id ~mention_user_ids discord_files

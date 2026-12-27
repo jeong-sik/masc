@@ -385,10 +385,11 @@ let keeper_chat_event_to_json event =
        @ json_opt "description" (Option.map (fun value -> `String value) description)
        @ json_opt "image" (Option.map (fun value -> `String value) image))
   | Attachment_emitted { attachment_id; role; tool_call_id; caption } ->
+    let id = Attachment_store.id_of_sha256 attachment_id in
     type_tag
       "attachment_emitted"
-      ([ "attachment_id", `String attachment_id
-       ; "url", `String (Attachment_store.url_of_id attachment_id)
+      ([ "attachment_id", `String id
+       ; "url", `String (Attachment_store.url_of_id id)
        ; "role", `String (Keeper_chat_events.attachment_role_to_string role)
        ]
        @ json_opt "occurrence"
@@ -723,7 +724,10 @@ let keeper_chat_event_of_json json =
            ; image = json |> member "image" |> to_string_option
            })
     | "attachment_emitted" ->
-      let attachment_id = json |> member "attachment_id" |> to_string in
+      let* attachment_id =
+        Attachment_store.parse_id (json |> member "attachment_id" |> to_string)
+        |> Result.map_error (fun detail -> "attachment_emitted: " ^ detail)
+      in
       let role_raw = json |> member "role" |> to_string in
       let* occurrence = optional_occurrence fields in
       let* role =

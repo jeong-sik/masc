@@ -56,7 +56,7 @@ type embed_kind =
 
 type embed_target =
   | Media_embed of Workspace_media.reference
-      (** Valid 64-char lowercase hexadecimal SHA-256 workspace media token. *)
+      (** Workspace media, named by its attachment id or by its digest. *)
   | Wiki_embed of string
       (** Valid wiki page slug passing {!Wiki_page_name.validate_page_name}. *)
   | Artifact_embed of string
@@ -88,9 +88,6 @@ type embed =
 val embed_kind_to_string : embed_kind -> string
 (** Wire name: ["media"], ["wiki"], or ["artifact"]. *)
 
-val is_valid_media_token : string -> bool
-(** [true] iff the string is a 64-character lowercase hex SHA-256 digest. *)
-
 val classify_obsidian_embed : string -> embed_target
 (** Classify the target part (before any [|label]) of an [![[…]]] embed. *)
 
@@ -98,7 +95,7 @@ val extract_embeds : string -> embed list
 (** All typed embeds of a page body, in reading order. Non-media Markdown
     images ([![alt](https://…)], [![alt](pic.png)]) are ignored. *)
 
-val media_refs_of_embeds : embed list -> string list
+val media_refs_of_embeds : embed list -> Agent_core_sha256.t list
 (** Sorted, deduplicated workspace media SHA-256 digests referenced by
     {!Media_embed} entries. *)
 
@@ -106,6 +103,6 @@ val page_media_references : string -> Workspace_media.reference list
 (** Typed media embed references, plus other digests found by the Markdown
     inventory scanner. Each explicit attachment or bare alias is returned once. *)
 
-val page_media_refs : string -> string list
+val page_media_refs : string -> Agent_core_sha256.t list
 (** Every workspace media digest a page body references, sorted and
     deduplicated. This is the digest projection of {!page_media_references}. *)

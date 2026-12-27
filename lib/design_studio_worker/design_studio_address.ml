@@ -4,19 +4,14 @@ type which =
   | Number of int
   | Version of Laws.version
 
-type element =
-  | On_the_page of string
-  | In_a_part of string * string
-
 type t =
   | Design of string
   | Draft of string * which
-  | Element of string * which * element
+  | Element of string * which * string
 
 let draft design n = Printf.sprintf "%s/%d" design n
 let version { Laws.major; minor; patch } = Printf.sprintf "%d.%d.%d" major minor patch
 let release design number = design ^ "@" ^ version number
-let mark = function On_the_page mark -> mark | In_a_part (part, mark) -> part ^ "/" ^ mark
 let element draft mark = draft ^ "#" ^ mark
 
 let most_quoted = 80
@@ -40,10 +35,6 @@ let words_of_a_name text =
   if List.for_all is_word words && is_small text.[0] then Some words else None
 
 let is_design text = String.length text <= longest_design && Option.is_some (words_of_a_name text)
-
-let is_part text = match words_of_a_name text with
-  | Some (_ :: _ :: _) -> true
-  | Some ([] | [ _ ]) | None -> false
 
 (* "Slow Bread" was meant to be slow-bread. *)
 let nearest_design text =
@@ -76,23 +67,15 @@ let version_of_text text = match List.map whole (String.split_on_char '.' text) 
 
 let first_of_a_mark = 'e'
 
-let is_mark word =
-  String.length word > 1 && word.[0] = first_of_a_mark
-  && Option.is_some (from_one (String.sub word 1 (String.length word - 1)))
+let is_mark text =
+  let is_one word =
+    String.length word > 1 && word.[0] = first_of_a_mark
+    && Option.is_some (from_one (String.sub word 1 (String.length word - 1))) in
+  List.for_all is_one (String.split_on_char '/' text)
 
-let element_of_text text = match String.split_on_char '/' text with
-  | [ part; mark ] when is_part part && is_mark mark -> Some (In_a_part (part, mark))
-  | steps -> if List.for_all is_mark steps then Some (On_the_page text) else None
-
-let on_the_page = function
-  | On_the_page mark -> Ok mark
-  | In_a_part (_, last) as element ->
-    Error (Printf.sprintf "%s is in the text of a part. A picture shows it where the page asks for that part: name the \
-                           place, such as e12/%s" (quoted (mark element)) last)
-
-let mark_of_text text = match element_of_text text with
-  | Some element -> on_the_page element
-  | None -> Error (quoted text ^ " is not the mark of an element. Write it as the outline has it, such as e12")
+let mark_of_text text =
+  if is_mark text then Ok text
+  else Error (quoted text ^ " is not the mark of an element. Write it as the outline has it, such as e12")
 
 let marks = Argument_shape.(checked (function
     | [ before; after ] -> Ok (before, after)
@@ -113,9 +96,9 @@ let draft_of_text text = match split '/' text, split '@' text with
 
 let of_text text =
   let before, mark = split '#' text in
-  match draft_of_text before, Option.map element_of_text mark with
+  match draft_of_text before, mark with
   | Some (design, which), None -> Ok (Draft (design, which))
-  | Some (design, which), Some (Some element) -> Ok (Element (design, which, element))
+  | Some (design, which), Some mark when is_mark mark -> Ok (Element (design, which, mark))
   | None, None when is_design text -> Ok (Design text)
   | (Some _ | None), (Some _ | None) ->
     Error (quoted text ^ " is not an address. Write a design as slow-bread, a draft as slow-bread/4, a release as \

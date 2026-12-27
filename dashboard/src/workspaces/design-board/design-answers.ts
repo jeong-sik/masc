@@ -148,6 +148,68 @@ export interface Piece {
   readonly next?: number
 }
 
+export type MixTokenOrigin = 'base' | 'taken' | 'amended'
+
+export interface MixParentPin {
+  readonly design: string
+  readonly draft: number
+  readonly render: string
+}
+
+export interface MixTokenLine {
+  readonly name: string
+  readonly facet: Facet | null
+  readonly value: string
+  readonly dark: string | null
+  readonly because: string | null
+  readonly deps: readonly string[]
+  readonly written: string
+  readonly origin: MixTokenOrigin
+  readonly post_take_value: string
+  readonly post_take_dark: string | null
+}
+
+export interface MixPromiseLine {
+  readonly key: string
+  readonly facet: Facet | null
+  readonly text: string
+  readonly because: string | null
+  readonly deps: readonly string[]
+}
+
+export interface FoundationView {
+  readonly design: string
+  readonly draft: number
+  readonly render: string
+  readonly name: string
+  readonly about: string | null
+  readonly lines: readonly MixTokenLine[]
+  readonly promises: readonly MixPromiseLine[]
+  readonly order: readonly string[]
+}
+
+export interface MixPreview {
+  readonly design: string
+  readonly base: MixParentPin
+  readonly donor: MixParentPin | null
+  readonly facets: readonly Facet[]
+  readonly lines: readonly MixTokenLine[]
+  readonly promises: readonly MixPromiseLine[]
+  readonly order: readonly string[]
+  readonly pulled_deps: readonly string[]
+  readonly changed_names: readonly string[]
+  readonly stayed_names: readonly string[]
+  readonly took: Readonly<Partial<Record<Facet, string>>>
+  readonly text: string
+}
+
+export interface MixApplied {
+  readonly draft: number
+  readonly from: number
+  readonly took: Readonly<Partial<Record<Facet, string>>>
+  readonly state: 'drawn' | 'drawing' | 'not_drawn' | 'never_drawn'
+}
+
 const Sha = Schema.String.pipe(Schema.pattern(/^[0-9a-f]{64}$/))
 const FromOne = Schema.Int.pipe(Schema.positive())
 const Seconds = Schema.Finite.pipe(Schema.nonNegative())
@@ -264,6 +326,68 @@ const Difference = Schema.Union(
   Schema.Struct({ asked: Lines, followed: Lines, unasked: Lines, same: Lines }),
 )
 
+const MixOriginWord = Schema.Literal('base', 'taken', 'amended')
+
+const MixParentPinShape: WireSchema<MixParentPin> = Schema.Struct({
+  design: Schema.NonEmptyString,
+  draft: FromOne,
+  render: Schema.NonEmptyString,
+})
+
+const MixTokenLineShape: WireSchema<MixTokenLine> = Schema.Struct({
+  name: Schema.NonEmptyString,
+  facet: Schema.NullOr(FacetWord),
+  value: Schema.String,
+  dark: Schema.NullOr(Schema.String),
+  because: Schema.NullOr(Schema.String),
+  deps: Schema.Array(Schema.NonEmptyString),
+  written: Schema.String,
+  origin: MixOriginWord,
+  post_take_value: Schema.String,
+  post_take_dark: Schema.NullOr(Schema.String),
+})
+
+const MixPromiseLineShape: WireSchema<MixPromiseLine> = Schema.Struct({
+  key: Schema.NonEmptyString,
+  facet: Schema.NullOr(FacetWord),
+  text: Schema.String,
+  because: Schema.NullOr(Schema.String),
+  deps: Schema.Array(Schema.NonEmptyString),
+})
+
+const FoundationShape: WireSchema<FoundationView> = Schema.Struct({
+  design: Schema.NonEmptyString,
+  draft: FromOne,
+  render: Schema.NonEmptyString,
+  name: Schema.NonEmptyString,
+  about: Schema.NullOr(Schema.String),
+  lines: Schema.Array(MixTokenLineShape),
+  promises: Schema.Array(MixPromiseLineShape),
+  order: Schema.Array(Schema.NonEmptyString),
+})
+
+const MixPreviewShape: WireSchema<MixPreview> = Schema.Struct({
+  design: Schema.NonEmptyString,
+  base: MixParentPinShape,
+  donor: Schema.NullOr(MixParentPinShape),
+  facets: Schema.Array(FacetWord),
+  lines: Schema.Array(MixTokenLineShape),
+  promises: Schema.Array(MixPromiseLineShape),
+  order: Schema.Array(Schema.NonEmptyString),
+  pulled_deps: Schema.Array(Schema.NonEmptyString),
+  changed_names: Schema.Array(Schema.NonEmptyString),
+  stayed_names: Schema.Array(Schema.NonEmptyString),
+  took: Schema.Record({ key: FacetWord, value: Schema.NonEmptyString }),
+  text: Schema.String,
+})
+
+const MixAppliedShape: WireSchema<MixApplied> = Schema.Struct({
+  draft: FromOne,
+  from: FromOne,
+  took: Schema.Record({ key: FacetWord, value: Schema.NonEmptyString }),
+  state: Schema.Literal('drawn', 'drawing', 'not_drawn', 'never_drawn'),
+})
+
 /** What the worker answers when a reading or an act is confirmed. */
 export interface Results {
   readonly board: FrontPage
@@ -271,6 +395,9 @@ export interface Results {
   readonly picture: Piece
   readonly inspect: typeof Inspection.Type
   readonly compare: typeof Difference.Type
+  readonly foundation: FoundationView
+  readonly mix_preview: MixPreview
+  readonly mix_apply: MixApplied
   readonly pin: Pin
   readonly unpin: null
   readonly reader: Pick<DesignPage, 'readers'>
@@ -282,6 +409,9 @@ export const readers: { readonly [K in keyof Results]: (raw: unknown) => Results
   picture: Schema.decodeUnknownSync(PieceShape),
   inspect: Schema.decodeUnknownSync(Inspection),
   compare: Schema.decodeUnknownSync(Difference),
+  foundation: Schema.decodeUnknownSync(FoundationShape),
+  mix_preview: Schema.decodeUnknownSync(MixPreviewShape),
+  mix_apply: Schema.decodeUnknownSync(MixAppliedShape),
   pin: Schema.decodeUnknownSync(PinShape),
   unpin: () => null,
   reader: Schema.decodeUnknownSync(Schema.Struct({ readers: Schema.Array(Schema.String) })),

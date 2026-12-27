@@ -80,20 +80,13 @@ let persisted_attachment ?redaction ~base_dir (att : attachment) =
      non-base64 payloads are redacted and stored durably in [Tool_blob_store]
      so zero text originals are lost. *)
   let store = Attachment_store.create ~base_path:base_dir in
-  let existing_id =
-    match Attachment_store.id_of_reference att.id with
-    | Some _ as id -> id
-    | None -> Attachment_store.id_of_reference att.data
-  in
-  match existing_id with
-  | Some att_id ->
-    (match Attachment_store.get_meta store ~id:att_id with
+  match Keeper_chat_attachment.stored_sha256 att with
+  | Some sha256 ->
+    (match Attachment_store.get_meta_by_sha256 store ~sha256 with
      | Ok (Some meta) -> Keeper_chat_attachment.of_meta ~name:(Some att.name) meta
      | Ok None | Error _ ->
-       { att with
-         id = att_id
-       ; data = Attachment_store.url_of_id att_id
-       })
+       let id = Attachment_store.id_of_sha256 sha256 in
+       { att with id; data = Attachment_store.url_of_id id })
   | None ->
     let trimmed = String.trim att.data in
     let payload =

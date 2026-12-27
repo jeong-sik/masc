@@ -144,19 +144,21 @@ let json value =
   Result.map_error Json.describe
     (Json.dumps ~ensure_ascii:true ~sort_keys:false ~separators:Json.Spaced ~allow_nan:false value)
 
+let citation (source : Story.source) =
+  [ "source_id", `String source.credit.cr_source; "publisher", `String source.credit.cr_publisher;
+    "url", `String source.url; "published_at", `Float source.published_at;
+    "expires_at", `Float (Instant.instant source.credit.cr_until) ]
+
 let written_source (source : Story.source) =
-  let real value = `Float value in
-  `Assoc
-    [ "source_id", `String source.credit.cr_source; "publisher", `String source.credit.cr_publisher;
-      "url", `String source.url; "published_at", real source.published_at;
-      "expires_at", real (Instant.instant source.credit.cr_until);
-      "verified_at", Option.fold ~none:`Null ~some:real source.verified_at ]
+  `Assoc (citation source @
+    [ "verified_at", Option.fold ~none:`Null ~some:(fun at -> `Float at) source.verified_at ])
+
+let review (pick : Story.pick) ~until =
+  [ "editor", Option.fold ~none:`Null ~some:(fun editor -> `String editor) pick.pick.pk_editor;
+    "checked_at", `Float pick.checked_at; "recommend_from", `Float pick.from; "recommend_until", `Float until ]
 
 let written_pick (pick : Story.pick) =
-  `Assoc
-    [ "item_id", `String pick.story; "edition", `String pick.edition;
-      "editor", Option.fold ~none:`Null ~some:(fun editor -> `String editor) pick.pick.pk_editor;
-      "checked_at", `Float pick.checked_at; "recommend_from", `Float pick.from; "recommend_until", `Float pick.until ]
+  `Assoc (("item_id", `String pick.story) :: ("edition", `String pick.edition) :: review pick ~until:pick.until)
 
 let written_member story (credit : Laws.credit) =
   `Assoc

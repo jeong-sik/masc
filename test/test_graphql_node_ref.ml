@@ -34,7 +34,6 @@ let describe (node_ref : Graphql_node_ref.node_ref) =
     | Goal_verification_review_run id
     | Keeper_tool_approval id
     | Wiki_page id
-    | Attachment id
     | Repository id
     | Published_artifact id -> id
     | Keeper_group (Keeper_group_ref.Named name) -> "named " ^ name
@@ -42,6 +41,7 @@ let describe (node_ref : Graphql_node_ref.node_ref) =
     | Board (Post id) -> Board_types.Post_id.to_string id
     | Board (Comment id) -> Board_types.Comment_id.to_string id
     | Board (Sub_board id) -> Board_types.Sub_board_id.to_string id
+    | Attachment sha256 -> Agent_core_sha256.to_hex sha256
     | Keeper_ask { keeper_name; ask_id } -> keeper_name ^ " | " ^ ask_id
     | Lane_addon (Ask { declaration_id; ask_id }) ->
         declaration_id ^ " | " ^ ask_id
@@ -57,7 +57,7 @@ let node_ref =
     ( = )
 
 let an_artifact_id = "artifact-" ^ String.make 32 'a'
-let an_attachment_id = "att_" ^ String.make 64 'a'
+let an_attachment = Agent_core_sha256.digest_string "a file"
 
 (* One object of every Node type, with the text its global id decodes to. *)
 let written_ids : (Graphql_node_ref.node_ref * string) list =
@@ -76,7 +76,8 @@ let written_ids : (Graphql_node_ref.node_ref * string) list =
     ; ( Board (Comment (comment_id a_comment_id))
       , "BoardComment:" ^ a_comment_id )
     ; (Board (Sub_board (sub_board_id "sb-1")), "BoardSubBoard:sb-1")
-    ; (Attachment an_attachment_id, "Attachment:" ^ an_attachment_id)
+    ; ( Attachment an_attachment
+      , "Attachment:att_" ^ Agent_core_sha256.to_hex an_attachment )
     ; (Repository "masc", "Repository:masc")
     ; (Published_artifact an_artifact_id, "PublishedArtifact:" ^ an_artifact_id)
     ; ( Keeper_ask { keeper_name = "alpha"; ask_id = "ask_01" }

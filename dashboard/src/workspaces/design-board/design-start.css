@@ -17,7 +17,39 @@
   overflow-wrap: anywhere;
 }
 
-.db-start label {
+.db-brief-kinds {
+  display: grid;
+  grid-template-columns: 0.75fr 1.1fr 1.15fr;
+  gap: var(--sp-1);
+  padding: var(--sp-1);
+  background: var(--db-soft);
+  border-radius: 6px;
+}
+
+.db-brief-kinds button {
+  min-height: 44px;
+  padding: var(--sp-1);
+  border-radius: 4px;
+  font-weight: 600;
+  font-size: var(--fs-14);
+  word-break: keep-all;
+}
+
+.db-brief-kinds button[aria-pressed="true"] {
+  background: var(--db-ink);
+  color: var(--db-beam);
+}
+
+.db-start > .db-revision {
+  /* The table already scrolls. The draft footer's inner scroll area would
+     cut off the focus ring of a full-width field here. */
+  overflow: visible;
+  padding: 0;
+  max-height: none;
+}
+
+.db-start > label,
+.db-start-choices label {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--sp-2);

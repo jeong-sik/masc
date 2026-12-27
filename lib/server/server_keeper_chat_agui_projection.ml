@@ -209,13 +209,14 @@ let attachment_event_json
     ?tool_call_id
     ?response
     ?caption
+    ~stored
     ~url
     ()
   =
   let meta_opt =
-    match base_path, Attachment_store.id_of_reference url with
-    | Some bp, Some att_id ->
-      (match Attachment_store.get_meta (Attachment_store.create ~base_path:bp) ~id:att_id with
+    match base_path, stored with
+    | Some bp, Some sha256 ->
+      (match Attachment_store.get_meta_by_sha256 (Attachment_store.create ~base_path:bp) ~sha256 with
        | Ok (Some meta) -> Some meta
        | Ok None | Error _ -> None)
     | _ -> None
@@ -227,11 +228,7 @@ let attachment_event_json
        | `Assoc fields -> fields
        | _ -> [])
     | None ->
-      let att_id =
-        match Attachment_store.id_of_reference url with
-        | Some id -> id
-        | None -> url
-      in
+      let att_id = Option.fold ~none:url ~some:Attachment_store.id_of_sha256 stored in
       let mime = Option.value mime_type ~default:"image/png" in
       [ "attachment_id", `String att_id
       ; "id", `String att_id
@@ -421,8 +418,8 @@ let project_event ?base_path ~seq ~timestamp ~redact_text state event =
                         ; "signature_bytes", `Int signature_bytes
                         ]) ]
   | Agent_core_media_delta media ->
-      (match Attachment_store.id_of_reference media.media_ref with
-       | Some _ ->
+      (match Attachment_store.sha256_of_reference media.media_ref with
+       | Some _ as stored ->
          let value =
            attachment_event_json
              ?base_path
@@ -431,6 +428,7 @@ let project_event ?base_path ~seq ~timestamp ~redact_text state event =
              ~mime_type:media.media_type
              ~block_index:media.index
              ~response:media.response
+             ~stored
              ~url:media.media_ref
              ()
          in
@@ -566,7 +564,8 @@ let project_event ?base_path ~seq ~timestamp ~redact_text state event =
           ?occurrence:(attachment_occurrence role)
           ?tool_call_id
           ?caption
-          ~url:(Attachment_store.url_of_id attachment_id)
+          ~stored:(Some attachment_id)
+          ~url:(Attachment_store.url_of_id (Attachment_store.id_of_sha256 attachment_id))
           ()
       in
       state, [ custom ~timestamp state Keeper_chat_wire_t.Keeper_attachment value ]
@@ -578,6 +577,7 @@ let project_event ?base_path ~seq ~timestamp ~redact_text state event =
           ~role:"assistant"
           ~mime_type:"image/png"
           ?caption
+          ~stored:(Attachment_store.sha256_of_reference url)
           ~url
           ()
       in

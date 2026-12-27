@@ -326,16 +326,16 @@ type keeper_chat_event =
       ; image : string option
       }
   | Attachment_emitted of
-      { attachment_id : string
+      { attachment_id : Agent_core_sha256.t
       ; role : attachment_role
       ; tool_call_id : string option
       ; caption : string option
       }
-      (** A persisted canonical attachment ([att_<64hex>]) emitted onto the live
-          turn stream (user upload at turn start, tool-returned attachment on
-          tool completion, or assistant-emitted attachment). Projected to
+      (** A persisted attachment, by the digest its id names, emitted onto the
+          live turn stream (user upload at turn start, tool-returned attachment
+          on tool completion, or assistant-emitted attachment). Projected to
           AG-UI [CUSTOM:masc.KEEPER_ATTACHMENT] and journaled as
-          ["attachment_emitted"]. *)
+          ["attachment_emitted"] with its canonical [att_<64hex>] id. *)
   | Image_block of { url : string; caption : string option }
   | Status_block of Keeper_chat_blocks.status_block
       (** Typed control status for channel adapters. It is rendered as channel

@@ -11,5 +11,5 @@
  (name radio_newsroom)
  (public_name masc.radio_newsroom)
  (libraries eio yojson masc.addon_records masc.fs_compat masc.radio_calls masc.radio_calls_laws
-  masc.radio_news_laws masc.radio_newsroom_laws masc.radio_recipients_laws masc.radio_reports masc.radio_sounds
+  masc.radio_news_laws masc.radio_newsroom_laws masc.radio_recipients_laws masc.radio_reel_laws masc.radio_reports masc.radio_sounds
   masc.radio_schedule_laws masc.radio_signals_laws masc.radio_station masc.radio_store masc.result_list))

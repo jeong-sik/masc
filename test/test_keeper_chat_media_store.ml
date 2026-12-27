@@ -35,14 +35,13 @@ let persist_ok ~base_dir ~media_type ~data =
 let test_persist_round_trip () =
   with_temp_base (fun base_dir ->
     let data = valid_png "fake-image-bytes \000\255" in
-    let token, url = persist_ok ~base_dir ~media_type:"image/png" ~data in
+    let sha256, url = persist_ok ~base_dir ~media_type:"image/png" ~data in
     Alcotest.(check string)
-      "url is /api/v1/attachments/att_<token>"
-      ("/api/v1/attachments/att_" ^ token)
+      "url is /api/v1/attachments/att_<sha256>"
+      (expected_url data)
       url;
-    Alcotest.(check int) "token is SHA-256 hex" 64 (String.length token);
     let store = Attachment_store.create ~base_path:base_dir in
-    match Attachment_store.get_bytes_by_sha256 store ~sha256:token with
+    match Attachment_store.get_bytes_by_sha256 store ~sha256 with
     | Ok (Some stored) ->
       Alcotest.(check string) "round-trip bytes preserved" data stored
     | Ok None -> Alcotest.fail "persisted media not found in Attachment_store"
@@ -53,7 +52,8 @@ let test_content_addressed_dedup () =
     let data = valid_mp3 "identical-payload-bytes" in
     let t1, _ = persist_ok ~base_dir ~media_type:"audio/mpeg" ~data in
     let t2, _ = persist_ok ~base_dir ~media_type:"audio/mpeg" ~data in
-    Alcotest.(check string) "identical payload dedups to one token" t1 t2)
+    Alcotest.(check bool) "identical payload dedups to one token" true
+      (Agent_core_sha256.equal t1 t2))
 
 let test_same_bytes_different_media_type_get_distinct_tokens () =
   with_temp_base (fun base_dir ->
@@ -64,28 +64,28 @@ let test_same_bytes_different_media_type_get_distinct_tokens () =
     Alcotest.(check bool)
       "distinct binary payloads get distinct attachment tokens"
       true
-      (not (String.equal image_token audio_token));
+      (not (Agent_core_sha256.equal image_token audio_token));
     Alcotest.(check string) "image canonical url" (expected_url png) image_url;
     Alcotest.(check string) "audio canonical url" (expected_url mp3) audio_url;
     (* Mislabeled declared MIME falls back to magic-byte sniffing instead of dropping. *)
     let sniffed_token, _ = persist_ok ~base_dir ~media_type:"audio/mpeg" ~data:png in
-    Alcotest.(check string) "mislabeled png dedups to verified png sha256" image_token sniffed_token)
+    Alcotest.(check bool) "mislabeled png dedups to verified png sha256" true
+      (Agent_core_sha256.equal image_token sniffed_token))
 
 let test_persist_publishes_current_midi_type () =
   with_temp_base (fun base_dir ->
     let data = valid_midi "\000original MIDI bytes" in
     let media_type = "audio/midi" in
-    let token = expected_token data in
-    let regenerated, url = persist_ok ~base_dir ~media_type ~data in
-    Alcotest.(check string) "MIDI token is content SHA-256" token regenerated;
-    Alcotest.(check string) "MIDI url is canonical attachment URL"
-      ("/api/v1/attachments/att_" ^ token) url;
+    let sha256, url = persist_ok ~base_dir ~media_type ~data in
+    Alcotest.(check string) "MIDI token is content SHA-256" (expected_token data)
+      (Agent_core_sha256.to_hex sha256);
+    Alcotest.(check string) "MIDI url is canonical attachment URL" (expected_url data) url;
     let store = Attachment_store.create ~base_path:base_dir in
-    match Attachment_store.get_meta store ~id:("att_" ^ token) with
+    match Attachment_store.get_meta_by_sha256 store ~sha256 with
     | Ok (Some meta) ->
       Alcotest.(check string) "Attachment_store records canonical MIDI mime"
-        "audio/midi" meta.mime_type;
-      (match Attachment_store.get_bytes_by_sha256 store ~sha256:token with
+        "audio/midi" (Attachment_store.mime_type_of_content meta.content);
+      (match Attachment_store.get_bytes_by_sha256 store ~sha256 with
        | Ok (Some stored) ->
          Alcotest.(check string) "canonical publication retains complete original bytes"
            data stored
@@ -104,14 +104,14 @@ let test_base64_source_decoded_before_persist () =
     with
     | Error err ->
         Alcotest.failf "unexpected persist error: %s" (M.persist_error_to_string err)
-    | Ok (token, url) ->
+    | Ok (sha256, url) ->
         Alcotest.(check string)
           "token is derived from decoded raw bytes"
           (expected_token raw)
-          token;
-        Alcotest.(check string) "url" ("/api/v1/attachments/att_" ^ token) url;
+          (Agent_core_sha256.to_hex sha256);
+        Alcotest.(check string) "url" (expected_url raw) url;
         let store = Attachment_store.create ~base_path:base_dir in
-        (match Attachment_store.get_bytes_by_sha256 store ~sha256:token with
+        (match Attachment_store.get_bytes_by_sha256 store ~sha256 with
          | Ok (Some stored) ->
              Alcotest.(check string) "stored raw bytes" raw stored
          | Ok None -> Alcotest.fail "persisted decoded media not found"
@@ -150,7 +150,7 @@ let test_persist_runs_opportunistic_media_cleanup () =
       persist_ok ~base_dir ~media_type:"image/png" ~data:fresh
     in
     let store = Attachment_store.create ~base_path:base_dir in
-    (match Attachment_store.get_meta store ~id:("att_" ^ seed_token) with
+    (match Attachment_store.get_meta_by_sha256 store ~sha256:seed_token with
      | Ok (Some meta) ->
        Alcotest.(check string) "generated media is durable" "durable"
          (Attachment_store.retention_to_wire_string meta.retention)
@@ -176,12 +176,12 @@ let test_persist_preserves_opaque_non_allowlisted_media () =
     let store = Attachment_store.create ~base_path:base_dir in
     List.iter
       (fun (label, token, expected) ->
-         (match Attachment_store.get_meta store ~id:("att_" ^ token) with
+         (match Attachment_store.get_meta_by_sha256 store ~sha256:token with
           | Ok (Some meta) ->
             Alcotest.(check bool) (label ^ " stored as opaque binary") true
               (Attachment_store.is_opaque_binary meta);
             Alcotest.(check string) (label ^ " mime is application/octet-stream")
-              "application/octet-stream" meta.mime_type;
+              "application/octet-stream" (Attachment_store.mime_type_of_content meta.content);
             Alcotest.(check string) (label ^ " origin is model_generated")
               "model_generated" (Attachment_store.origin_to_string meta.origin)
           | Ok None -> Alcotest.fail (label ^ " meta missing")

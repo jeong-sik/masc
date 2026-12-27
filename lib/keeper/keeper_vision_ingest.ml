@@ -1,7 +1,5 @@
 (** See {!Keeper_vision_ingest} (.mli) for the contract and design trail. *)
 
-module Store = Multimodal.Vision_artifact_store
-
 type mode =
   | Eager
   | Store_only
@@ -13,14 +11,14 @@ let image_read_placeholder ~handle ~media_type ~read_text =
   Printf.sprintf
     "[image read: %s | artifact:%s media_type:%s]"
     read_text
-    (Store.to_string handle)
+    (Agent_core_sha256.to_hex handle)
     media_type
 ;;
 
 let image_unread_placeholder ~handle ~media_type ~reason =
   Printf.sprintf
     "[image artifact:%s media_type:%s - %s; call %s to read it]"
-    (Store.to_string handle)
+    (Agent_core_sha256.to_hex handle)
     media_type
     reason
     Keeper_runtime_schemas_toml.keeper_analyze_image.name
@@ -270,7 +268,7 @@ let evict_stored_image ?base_path ~media_store ~read ~mode ~keeper_name ~media_t
           record_error_eviction ?base_path ~keeper_name ~mode ~reason:Store_failed ();
           Agent_core.Types.Text
             (image_store_failed_placeholder ~reason:"artifact store failed")
-        | Ok { Keeper_vision_tool.handle; attachment = _ } ->
+        | Ok { Attachment_store.sha256 = handle; _ } ->
           (match mode with
            | Store_only ->
              record_ok_eviction ?base_path ~keeper_name ~mode ~reason:Stored ();
@@ -334,7 +332,7 @@ let evict_tool_result_images ?base_path ~keeper_name blocks =
                      record_error_eviction ?base_path ~keeper_name ~mode:Store_only
                        ~reason:Store_failed ();
                      refused "artifact store failed"
-                   | Ok { Keeper_vision_tool.handle; attachment = _ } ->
+                   | Ok { Attachment_store.sha256 = handle; _ } ->
                      record_ok_eviction ?base_path ~keeper_name ~mode:Store_only
                        ~reason:Stored ();
                      Llm_provider.Types.Text

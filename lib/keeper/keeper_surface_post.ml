@@ -171,8 +171,9 @@ let reply_to_message_id_of_args ~surface args =
      | _ -> Error "reply_to_message_id must not be repeated")
   | _ -> Error "keeper_surface_post arguments must be an object"
 
-(* The ids a Discord or Slack post attaches, in the order given. Each is a
-   canonical attachment id; a repeat would upload the same file twice. *)
+(* The files a Discord or Slack post attaches, in the order given. Each is
+   named by a canonical attachment id; a repeat would upload the same file
+   twice. *)
 let attachment_ids_of_json ~max_files ~surface_label = function
   | `List [] ->
     Error "attachment_ids must not be empty; omit it to post text only"
@@ -185,25 +186,28 @@ let attachment_ids_of_json ~max_files ~surface_label = function
       | `String id ->
         (match Attachment_store.parse_id id with
          | Error detail -> Error (Printf.sprintf "attachment_ids[%d] %s" index detail)
-         | Ok _ when List.mem id seen ->
+         | Ok sha256 when List.exists (Agent_core_sha256.equal sha256) seen ->
            Error (Printf.sprintf "attachment_ids[%d] repeats %s" index id)
-         | Ok _ -> Ok id)
+         | Ok sha256 -> Ok sha256)
       | _ -> Error (Printf.sprintf "attachment_ids[%d] must be a string" index)
     in
     let rec decode seen acc index = function
       | [] -> Ok (List.rev acc)
       | item :: rest ->
-        Result.bind (decode_id seen index item) (fun id ->
-          decode (id :: seen) (id :: acc) (index + 1) rest)
+        Result.bind (decode_id seen index item) (fun sha256 ->
+          decode (sha256 :: seen) (sha256 :: acc) (index + 1) rest)
     in
     Result.bind (decode_id [] 0 first_item) (fun first ->
       Result.map (fun rest -> (first, rest)) (decode [ first ] [] 1 rest_items))
   | _ -> Error "attachment_ids must be an array of attachment ids"
 
+let attachment_ids_field files =
+  "attachment_ids", Json_encode.string_list (List.map Attachment_store.id_of_sha256 files)
+
 type discord_files =
   | Text_only
-  | Files of string * string list
-  | Voice_message of string
+  | Files of Agent_core_sha256.t * Agent_core_sha256.t list
+  | Voice_message of Agent_core_sha256.t
 
 let discord_file_keys = [ "attachment_ids"; "as_voice_message" ]
 
@@ -237,7 +241,7 @@ let discord_files_of_fields fields =
   | Some value, true ->
     let* ids = decode_discord_ids value in
     (match ids with
-     | id, [] -> Ok (Voice_message id)
+     | sha256, [] -> Ok (Voice_message sha256)
      | _, _ :: _ -> Error "a voice message carries exactly one attachment")
 
 let discord_files_of_args ~surface args =
@@ -256,16 +260,13 @@ let discord_files_of_args ~surface args =
 
 let discord_files_to_fields = function
   | Text_only -> []
-  | Files (first, rest) ->
-    [ "attachment_ids", Json_encode.string_list (first :: rest) ]
-  | Voice_message id ->
-    [ "attachment_ids", Json_encode.string_list [ id ]
-    ; "as_voice_message", `Bool true
-    ]
+  | Files (first, rest) -> [ attachment_ids_field (first :: rest) ]
+  | Voice_message sha256 ->
+    [ attachment_ids_field [ sha256 ]; "as_voice_message", `Bool true ]
 
 type slack_files =
   | Slack_text_only
-  | Slack_files of string * string list
+  | Slack_files of Agent_core_sha256.t * Agent_core_sha256.t list
 
 let slack_files_of_fields fields =
   let open Result.Syntax in
@@ -328,8 +329,7 @@ let validate_slack_blocks ~question blocks =
 
 let slack_files_to_fields = function
   | Slack_text_only -> []
-  | Slack_files (first, rest) ->
-    [ "attachment_ids", Json_encode.string_list (first :: rest) ]
+  | Slack_files (first, rest) -> [ attachment_ids_field (first :: rest) ]
 
 let blocks_of_args ~surface args =
   match args with

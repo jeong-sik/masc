@@ -61,7 +61,7 @@ type document_view =
   { dv_published_artifact : artifact_view
   ; dv_selected_revision : Published_artifact.revision
   ; dv_content : string
-  ; dv_media_refs : string list
+  ; dv_media_refs : Agent_core_sha256.t list
   ; dv_revisions : Published_artifact.revision list
   ; dv_shared : bool
   ; dv_share_version : int
@@ -394,7 +394,8 @@ let make_bundle ~authorize =
         ; Schema.field "mediaRefs"
             ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
             ~args:Arg.[]
-            ~resolve:(fun _ (d : document_view) -> d.dv_media_refs)
+            ~resolve:(fun _ (d : document_view) ->
+              List.map Agent_core_sha256.to_hex d.dv_media_refs)
         ; Schema.field "revisions"
             ~typ:(Schema.non_null (Schema.list (Schema.non_null revision_typ)))
             ~args:Arg.[]

@@ -956,7 +956,8 @@ let slack_inbound_files () =
       ~retention:Attachment_store.Durable store ~bytes:"notes" with
     | Ok meta -> meta
     | Error err -> fail (Attachment_store.put_error_to_string err) in
-  let file = Attention.attachment ~name ~media_type:(Some meta.mime_type) ~bytes:(Some meta.bytes) in
+  let file = Attention.attachment ~name
+      ~media_type:(Some (Attachment_store.mime_type_of_content meta.content)) ~bytes:(Some meta.bytes) in
   let surface ~team ~channel thread_ts =
     Surface_ref.Slack { team_id = Some team; channel_id = channel; channel_name = Some "team"; thread_ts } in
   let record ?(team = "T") ?(channel = "C") ?(author = "U") ?accepted_id
@@ -1013,8 +1014,9 @@ let slack_inbound_files () =
         check (list string) "canonical attachment" [meta.id] (List.map (field "id") (to_list media));
         Some (field "text" message)) in
   check (list string) "only the matching Slack message gets a link" ["reverse"; "reply"; "root"] (linked ());
+  let hex = Agent_core_sha256.to_hex meta.sha256 in
   let blob = List.fold_left Filename.concat (Attachment_store.root_dir store)
-      ["blobs"; String.sub meta.sha256 0 2; meta.sha256] in
+      ["blobs"; String.sub hex 0 2; hex] in
   let unavailable label expected =
     let open Yojson.Safe.Util in
     let rows = entries (External_activity_message.enrich_page ~base_path page) in
@@ -1030,7 +1032,7 @@ let slack_inbound_files () =
           (to_list files |> List.map (fun entry -> field "name" entry, field "status" entry));
         check bool "no reference, hash, path or diagnostic" false
           (List.exists (String_util.contains_substring (Yojson.Safe.to_string files))
-             [meta.id; meta.sha256; base_path; "not-json"]);
+             [meta.id; hex; base_path; "not-json"]);
         Some (field "text" message)) rows in
     check (list string) "unavailable only for the accepted origin"
       ["reverse"; "reply"; "root"] missing
@@ -1042,7 +1044,7 @@ let slack_inbound_files () =
   check (list string) "the sidecar alone gives no link" [] (linked ());
   unavailable "the file is unavailable" "unavailable";
   let sidecar = List.fold_left Filename.concat (Attachment_store.root_dir store)
-      ["meta"; String.sub meta.sha256 0 2; meta.sha256 ^ ".json"] in
+      ["meta"; String.sub hex 0 2; hex ^ ".json"] in
   Out_channel.with_open_bin sidecar (fun channel -> output_string channel "not-json");
   check (list string) "a broken permission read gives no link" [] (linked ());
   unavailable "store failures are visible without detail" "read_failed"
@@ -1141,9 +1143,9 @@ let outgoing_messages () =
       ~retention:Attachment_store.Durable store ~bytes:"details" with
     | Ok meta -> meta
     | Error err -> fail (Attachment_store.put_error_to_string err) in
-  let blocks = Keeper_chat_blocks.with_sent_files ~attachment_ids:[meta.id]
+  let blocks = Keeper_chat_blocks.with_sent_files ~attachment_ids:[meta.sha256]
     "```chart\n{\"title\":\"studio.private!\",\"series\":[{\"label\":\"A\",\"values\":[1,2]}]}\n```\n\n| Name | Count |\n| --- | --- |\n| A | 2 |"
-    [ file "details.txt" meta.mime_type meta.bytes ]
+    [ file "details.txt" (Attachment_store.mime_type_of_content meta.content) meta.bytes ]
     |> Option.get in
   let old_key = Filename.concat secrets "BLOCK_KEY" in
   let raw = {|studio&<>'"key|} in

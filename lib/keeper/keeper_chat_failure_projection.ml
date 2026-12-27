@@ -166,29 +166,12 @@ let unfinished_of ~base_path ~keeper_name failures =
     Fs_compat.Systhread_host.run ~label:"failed-operation-ends" (fun () ->
       List.filter (fun (_, failed) -> not (is_finished ~base_path ~keeper_name failed)) failures)
 
-(* Tells the Keeper that delegated a failed operation. What the transcript and
-   the journal answer does not matter here, so a cancellation, an exception and
-   a failure found at a restart always reach a waiting Keeper. *)
-let wake_asker ~base_path ~keeper_name (failed : failed) =
+(* The Keeper that delegated a failed operation. *)
+let asker (failed : failed) =
   match Lazy.force failed.source with
   | Ok { Keeper_chat_operation_payload.continuation_channel =
            Keeper_continuation_channel.Keeper { keeper_name = asked_by }
-       ; _ } ->
-    (match
-       Keeper_delegate_completion_wake.deliver
-         ~not_before:failed.created_at
-         ~base_path
-         ~asked_by
-         ~operation_id:failed.operation_id
-         ~delegate:keeper_name
-         ~terminal:(Keeper_event_queue.Delegate_failed failed.message)
-         ()
-     with
-     | Ok () -> ()
-     | Error detail ->
-       Log.Keeper.warn ~keeper_name
-         "failed operation %s delegate completion wake pending for %s: %s"
-         failed.operation_id asked_by detail)
+       ; _ } -> Some asked_by
   | Ok
       { Keeper_chat_operation_payload.continuation_channel =
           ( Keeper_continuation_channel.Dashboard _
@@ -199,7 +182,47 @@ let wake_asker ~base_path ~keeper_name (failed : failed) =
           | Keeper_continuation_channel.Gate _
           | Keeper_continuation_channel.Unrouted _ )
       ; _ }
-  | Error _ -> ()
+  | Error _ -> None
+
+let wake_pending ~keeper_name ~asked_by (failed : failed) detail =
+  Log.Keeper.warn ~keeper_name
+    "failed operation %s delegate completion wake pending for %s: %s"
+    failed.operation_id asked_by detail
+
+let wake ~base_path ~keeper_name ~asked_by (failed : failed) =
+  match
+    Keeper_delegate_completion_wake.deliver
+      ~not_before:failed.created_at
+      ~base_path
+      ~asked_by
+      ~operation_id:failed.operation_id
+      ~delegate:keeper_name
+      ~terminal:(Keeper_event_queue.Delegate_failed failed.message)
+      ()
+  with
+  | Ok () -> ()
+  | Error detail -> wake_pending ~keeper_name ~asked_by failed detail
+
+(* What the transcript and the journal answer does not matter here, so a
+   cancellation, an exception and a failure found at a restart always reach a
+   waiting Keeper. *)
+let wake_asker ~base_path ~keeper_name (failed : failed) =
+  Option.iter (fun asked_by -> wake ~base_path ~keeper_name ~asked_by failed) (asker failed)
+
+(* The same for a failure of any age. Only the ledger of the asker says that it
+   was told, and a ledger loses its oldest days. A failure from before the
+   first day it still has can have been told long ago, so it is left alone. *)
+let wake_asker_again ~base_path ~keeper_name (failed : failed) =
+  Option.iter
+    (fun asked_by ->
+       match
+         Keeper_reaction_ledger.reaches_back_to_result ~base_path ~keeper_name:asked_by
+           ~ts:failed.created_at
+       with
+       | Ok true -> wake ~base_path ~keeper_name ~asked_by failed
+       | Ok false -> ()
+       | Error detail -> wake_pending ~keeper_name ~asked_by failed detail)
+    (asker failed)
 
 let transcript_answer ~keeper_name (failed : failed) appended =
   appended
@@ -282,12 +305,12 @@ let retry_all ~base_path ~keeper_name ~still_installed (operations : Operation.t
   | [] -> Retried []
   | (_, (first : failed)) :: _ ->
     (* A wake takes the fence of the Keeper that asked, which can be this one.
-       It holds the queue of that Keeper too, and nothing between two wakes
-       suspends: without the yield the next wake takes the queue back before a
-       waiting fiber runs, and a stop of the server waits for all of them. *)
+       It holds the queue of that Keeper too. Without the yield the next wake
+       can take the queue back before a waiting fiber runs, and a stop of the
+       server waits for all of them. *)
     List.iter (fun (_, failed) ->
       Eio.Fiber.yield ();
-      wake_asker ~base_path ~keeper_name failed) failures;
+      wake_asker_again ~base_path ~keeper_name failed) failures;
     if not (still_installed ()) then Keeper_gone
     else (
       (* The first use of a transcript in a process hashes all of it. One

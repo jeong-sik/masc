@@ -1221,8 +1221,8 @@ let test_shared_images_are_retained_for_one_call () =
     check str "sniffed raster type" "image/png" meta_image.mime;
     check str "no binary preview text" "" meta_image.preview;
     check str "exact stored image bytes" bytes (fetch_reference ~base_path meta_image);
-    check str "same bytes as the other Keeper's capture" other.sha256
-      (Agent_core_sha256.to_hex meta_image.sha256);
+    check Alcotest.bool "same bytes as the other Keeper's capture" true
+      (Agent_core_sha256.equal other.sha256 meta_image.sha256);
     check Alcotest.(result bool string) "no new attachment pin for matching bytes" (Ok false)
       (Attachment_store.check_ephemeral_pin attachments ~keeper:keeper_name ~sha256:other.sha256);
     check Alcotest.int "same tool_use_id in a different invocation cannot see it" 0

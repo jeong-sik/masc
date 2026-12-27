@@ -1,0 +1,109 @@
+// A workspace that nobody has used, and the Add-on registered in it by
+// pressing what docs/guides/design-studio.md says.
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { expect, found, out, say, seconds, step } from './journal.ts'
+import { button, label, me, picture, reads } from './looks.ts'
+import { base, config, masc, port, start, works, write } from './masc.ts'
+import { address, MODEL, SERVICE } from './model.ts'
+import { KEEPER } from './script.ts'
+
+const IMAGE = process.env['SANDBOX_IMAGE'] ?? 'python:3.13-slim-bookworm'
+const LONGEST_START_MS = 60_000
+
+/** Jobs that would follow a Keeper's turn by themselves. They say nothing about this way. */
+const OFF = ['librarian_exact', 'verifier_exact', 'candle_appraiser', 'workspace_memory_curator']
+const RUNTIME = `[runtime]
+default = "main"
+
+[runtime.orders.main]
+steps = [{ service = "${SERVICE}", model = "${MODEL}" }]
+
+${OFF.map(lane => `[runtime.exact_output_lanes.${lane}]\nenabled = false\n`).join('\n')}
+[providers.${SERVICE}]
+display-name = "A stand-in on this machine"
+protocol = "openai-compatible-http"
+endpoint = "${address}"
+max-concurrent = 4
+exact-body-timeout-s = 1200.0
+
+[providers.${SERVICE}.credentials]
+type = "inline"
+value = "stand-in"
+
+[runtime.services.${SERVICE}.models.${MODEL}]
+max-context = 1000000
+tools-support = true
+streaming = false
+
+[runtime.services.${SERVICE}.models.${MODEL}.capabilities]
+supports-tool-choice = true
+`
+
+const lastLine = (text: string) => text.trim().split('\n').at(-1) ?? ''
+
+export async function newWorkspace(): Promise<void> {
+  say(`  ${lastLine((await step('masc init', () => works('init', '--base-path', base))).stdout).replaceAll(base, 'WORKSPACE')}`)
+  const keepers = existsSync(config('keepers')) ? readdirSync(config('keepers')).filter(name => name.endsWith('.toml')) : []
+  say(`  it comes with ${keepers.length} Keepers${keepers.length ? `, which are taken out: ${keepers.join(', ')}` : ''}`)
+  for (const name of keepers) rmSync(config('keepers', name))
+  write(config('runtime.toml'), RUNTIME)
+  write(config('sandbox-image-builds.toml'), `[images.base.docker]\nreference = "${IMAGE}"\n`)
+  await start()
+  await step('masc keeper-create', () => works('keeper-create', '--base-path', base, '--host', '127.0.0.1', '--port', String(port), '--name', KEEPER,
+    '--sandbox-profile', 'docker', '--sandbox-image', 'base', '--network-mode', 'none', '--activation-mode', 'on_demand',
+    '--instructions', '화면을 그려서 사람에게 고르게 합니다.'))
+}
+
+/** The form offers the packages that lie in the workspace. */
+async function offersPackages(): Promise<boolean> {
+  const way = me.getByLabel('패키지 지정 방식', { exact: true })
+  return way.locator('option').evaluateAll(all => all.some(one => one instanceof HTMLOptionElement && one.value === 'package' && !one.disabled))
+}
+
+async function openForm() {
+  await me.getByTestId('addon-new-declaration-btn').click()
+  const panel = me.getByTestId('addon-create-declaration-panel')
+  await panel.waitFor()
+  return panel
+}
+
+export async function register(): Promise<void> {
+  await me.locator('a[data-nav-id="lanes"]').click()
+  await label('Add-on', 'the tabs of Lanes')
+  await me.locator('a[data-subtab="addons"]').click()
+  await label('+ 등록', 'Lanes → Add-on')
+  await picture('addons-empty', { ready: page => page.getByTestId('addon-new-declaration-btn') })
+  let panel = await openForm()
+  if (!(await offersPackages())) {
+    found('after README\'s way (install, masc init, start) the form offers no built-in package: 「서버 내장 패키지」 cannot be chosen')
+    await picture('addons-no-package')
+    await step('masc carried-addon-setup, as the installer said', () => masc('carried-addon-setup', '--base-path', base))
+    await me.reload()
+    panel = await openForm()
+  }
+  await me.getByLabel('패키지 지정 방식', { exact: true }).selectOption({ label: '서버 내장 패키지' })
+  await me.getByLabel('내장 패키지', { exact: true }).selectOption('design-studio')
+  expect('「등록할 설정 (TOML)」 can be read without opening anything', await reads('등록할 설정 (TOML)', panel))
+  await picture('addons-form')
+  const from = performance.now()
+  await button('설정 저장 및 등록').click()
+  const refused = me.getByTestId('addon-create-declaration-error'), soon = { timeout: LONGEST_START_MS }
+  const how = await Promise.race([
+    panel.waitFor({ state: 'detached', ...soon }).then(() => 'saved', () => 'late'),
+    refused.waitFor(soon).then(() => 'refused', () => 'late'),
+  ])
+  if (how !== 'saved') throw new Error(how === 'refused' ? `the form refuses: ${await refused.innerText()}` : 'the form stays, and says nothing')
+  say(`  ${seconds(from).padStart(8)}  the form is gone`)
+  await picture('addons-just-registered')
+  const board = me.getByRole('link', { name: '디자인 보드 열기' }).first()
+  await board.waitFor(soon).catch(async () => {
+    found('after registering, 「디자인 보드 열기」 is not in sight; the Add-on has to be opened in the list first')
+    await me.getByTestId('runtime-addons-tab').getByText('design-studio').filter({ visible: true }).first().click()
+    await board.waitFor(soon)
+  })
+  say(`  ${seconds(from).padStart(8)}  「디자인 보드 열기」 is there`)
+  await picture('addons-registered', { ready: page => page.getByText('design-studio') })
+  const saved = config('lane-addons')
+  for (const name of existsSync(saved) ? readdirSync(saved) : []) writeFileSync(join(out, name), readFileSync(join(saved, name)))
+}

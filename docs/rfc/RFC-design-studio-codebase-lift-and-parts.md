@@ -53,7 +53,7 @@ Design Studio는 내보내기(`design_release`와 `carry.ts`)까지 끝냈다. �
 | `design.md` | `DESIGN.md` 마크다운 (`carry/guide.ts:26-48` 형식 및 일반 토큰 절) | `foundation`, `lost` |
 | `release_tar` | Design Studio ustar tar (`carry/tar.ts:34-41`, `release.json` 포함). 구판 tar와 신판 `source/` 포함 tar 모두 지원 | `foundation`, `sheet`, `parts`, `pictures`, `lang`, `frames`, `parity`, `lost` |
 
-`picture`에서는 시안을 만들지 않는다. `SKILL.md`가 적었듯 그림 한 장으로는 부품 구현과 토큰 관계를 복원할 수 없기 때문이다. `picture`를 보내면 바탕, 글자, 강조로 쓸 만한 색을 보이는 자리와 함께 답하고, 아무것도 저장하지 않는다.
+`protocol.ts:181`에 적혀 있던 `picture`는 이 RFC에서 구현하지 않는다. `SKILL.md:28`이 적었듯 그림 한 장으로는 부품 구현과 토큰 관계를 복원할 수 없기 때문이다. `picture`를 보내면 `unreadable`로 거절하고 `page`·`css`·`tokens`·`tailwind`·`design.md`·`release_tar` 중 하나를 안내한다.
 
 ### A2. 토큰과 수식 추출 규칙
 

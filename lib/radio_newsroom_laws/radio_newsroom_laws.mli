@@ -74,3 +74,14 @@ val kept : int -> 'a1 lookup list -> 'a1 lookup list
 val running : 'a1 lookup list -> int
 
 val looks : ('a1 -> bool) -> int -> 'a1 lookup list -> 'a1 look
+
+type reader =
+| Counts_only
+| Booth
+| Editorial
+
+val readership : bool -> bool -> bool -> bool -> reader
+
+val may_check : reader -> bool -> bool -> bool -> bool
+
+val display_until : bool -> bool -> int -> int -> int option

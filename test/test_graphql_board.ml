@@ -788,13 +788,13 @@ let test_attachment_node_is_the_posts_attachment () =
         Alcotest.fail (Board.Post_publication_failure.to_string failure)
   in
   let judged = ref [] in
-  let read ?(allow = true) id =
+  let read ?(allow = true) sha256 =
     read_node ~config ~caller:worker ~board_reader:(member_reader "bob")
       ~reads_attachment:(fun _ (meta : Attachment_store.meta) ->
         judged := meta.id :: !judged;
         Ok allow)
       ~on:"Attachment" ~fields:attachment_fields
-      (Graphql_node_ref.Attachment id)
+      (Graphql_node_ref.Attachment sha256)
   in
   let on_post =
     read_post_root ~config ~board_reader:(member_reader "bob")
@@ -804,7 +804,7 @@ let test_attachment_node_is_the_posts_attachment () =
       post_id
     |> rows "attachments"
   in
-  let answer = read meta.id in
+  let answer = read meta.sha256 in
   Alcotest.(check (list string)) "no error" [] (error_messages answer);
   Alcotest.(check (list string)) "node gives the post's attachment"
     (List.map Yojson.Safe.to_string on_post)
@@ -834,10 +834,10 @@ let test_attachment_node_is_the_posts_attachment () =
     Alcotest.(check (list string)) label messages (error_messages answer);
     Alcotest.(check bool) (label ^ ": null") true (node_of answer = `Null)
   in
-  refused "no such attachment" [] (read ("att_" ^ String.make 64 '0'));
+  refused "no such attachment" [] (read (Agent_core_sha256.digest_string "no such file"));
   refused "the judge refuses"
     [ "ephemeral attachment belongs to another keeper" ]
-    (read ~allow:false meta.id);
+    (read ~allow:false meta.sha256);
   let sidecar =
     let store = Attachment_store.create ~base_path in
     let rec find dir =
@@ -845,7 +845,7 @@ let test_attachment_node_is_the_posts_attachment () =
       |> List.concat_map (fun name ->
         let path = Filename.concat dir name in
         if Sys.is_directory path then find path
-        else if String.starts_with ~prefix:meta.sha256 name
+        else if String.starts_with ~prefix:(Agent_core_sha256.to_hex meta.sha256) name
                 && Filename.check_suffix name ".json" then [ path ]
         else [])
     in
@@ -865,7 +865,7 @@ let test_attachment_node_is_the_posts_attachment () =
     texts "attachmentId" (rows "attachments" post)
   in
   Fs_compat.save_file sidecar "{broken";
-  refused "a damaged file" [ "attachment unreadable" ] (read meta.id);
+  refused "a damaged file" [ "attachment unreadable" ] (read meta.sha256);
   Alcotest.(check (list string)) "a damaged file on its post" [ meta.id ]
     (not_given ());
   Sys.remove sidecar;
@@ -886,7 +886,7 @@ let test_board_nodes_refuse_whom_their_roots_refuse () =
   let nodes =
     [ ( "Attachment"
       , Printf.sprintf "{ boardPost(id: %S) { __typename } }" post_id
-      , Graphql_node_ref.Attachment attachment.id )
+      , Graphql_node_ref.Attachment attachment.sha256 )
     ; ( "BoardPost"
       , Printf.sprintf "{ boardPost(id: %S) { __typename } }" post_id
       , post_node_ref post_id )
@@ -1558,7 +1558,8 @@ let test_uploads_stay_with_what_names_them () =
   in
   let upload = held_by "user-board-1" in
   let is_kept id =
-    match Attachment_store.get_meta store ~id with
+    let sha256 = Result.get_ok (Attachment_store.parse_id id) in
+    match Attachment_store.get_meta_by_sha256 store ~sha256 with
     | Ok (Some { retention = Attachment_store.Durable; _ }) -> true
     | Ok (Some { retention = Attachment_store.Ephemeral _; _ }) -> false
     | Ok None -> Alcotest.fail "the attachment is gone"

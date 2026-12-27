@@ -24,8 +24,8 @@ type saved = {
   sha256 : Agent_core_sha256.t;
   frontmatter : Wiki_page.frontmatter;
   updated : Wiki_page.Line.t;
-  media_refs : string list;
-  missing_media_refs : string list;
+  media_refs : Agent_core_sha256.t list;
+  missing_media_refs : Agent_core_sha256.t list;
   warnings : string list;
 }
 
@@ -175,7 +175,8 @@ let finish_save ~config ~root ~now ~action ~slug ~revision ~before_sha256
     match missing_media_refs with
     | [] -> None
     | missing ->
-      Some ("referenced workspace media not found in store: " ^ String.concat ", " missing)
+      Some ("referenced workspace media not found in store: "
+            ^ String.concat ", " (List.map Agent_core_sha256.to_hex missing))
   in
   let warnings = List.filter_map Fun.id [ log_warning; index_warning; media_warning ] in
   Saved {

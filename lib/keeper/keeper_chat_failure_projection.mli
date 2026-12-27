@@ -82,9 +82,14 @@ val retry_all :
   base_path:string -> keeper_name:string -> still_installed:(unit -> bool) ->
   Keeper_chat_operation.t list -> retry
 (** Every projection of the operations that ever failed, for a server that is
-    already ready: each wake again, then the transcript rows and the ends that
+    already ready: the wakes again, then the transcript rows and the ends that
     are missing. Between two wakes another fiber can take the queue of the
     Keeper that asked, and a cancellation is raised there. Needs an Eio fiber.
+
+    A wake is made again only while the ledger of the Keeper that asked reaches
+    back to the request ({!Keeper_reaction_ledger.reaches_back_to_result}). The
+    proof of an older one is gone with the days that retention removed, and
+    that Keeper would be told of an old failure as if it were new.
 
     A wake is addressed to the asking Keeper by name before this check.
     The transcript and journal are written inside the handling Keeper's

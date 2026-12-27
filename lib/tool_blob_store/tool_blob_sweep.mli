@@ -161,9 +161,9 @@ val reclaim :
 (** {1 Attachment reachability} *)
 
 type attachment_reachability =
-  { live_sha256s : Set_util.StringSet.t
+  { live_sha256s : Set.Make(Agent_core_sha256).t
   ; total_blobs : int
-  ; unreferenced_sha256s : Set_util.StringSet.t
+  ; unreferenced_sha256s : Set.Make(Agent_core_sha256).t
   ; scanned_files : int
   }
 

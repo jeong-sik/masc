@@ -179,7 +179,10 @@ let test_an_attached_file_is_a_capture_only_its_keeper_holds () =
   in
   let store = Attachment_store.create ~base_path:base in
   let meta =
-    match Attachment_store.get_meta store ~id with
+    match
+      Attachment_store.get_meta_by_sha256 store
+        ~sha256:(Result.get_ok (Attachment_store.parse_id id))
+    with
     | Ok (Some meta) -> meta
     | Ok None -> Alcotest.fail "the attach named an attachment the store does not hold"
     | Error error -> Alcotest.fail (Attachment_store.get_error_to_string error)
@@ -192,7 +195,9 @@ let test_an_attached_file_is_a_capture_only_its_keeper_holds () =
   Alcotest.(check (option string)) "under the name the Keeper gave" (Some "notes.txt")
     meta.filename;
   let readable keeper =
-    match Attachment_store.can_keeper_read store ~keeper ~id_or_sha256:id with
+    match
+      Attachment_store.can_keeper_read store ~keeper ~sha256:meta.Attachment_store.sha256
+    with
     | Ok readable -> readable
     | Error error -> Alcotest.fail (Attachment_store.get_error_to_string error)
   in
@@ -224,7 +229,11 @@ let test_an_attached_text_file_hides_the_keepers_secret () =
     | None -> Alcotest.fail execution.Keeper_tool_execution.raw_output
     | Some data ->
       let id = Yojson.Safe.Util.(member "attachment_id" data |> to_string) in
-      (match Attachment_store.get_bytes (Attachment_store.create ~base_path:base) ~id with
+      (match
+         Attachment_store.get_bytes_by_sha256
+           (Attachment_store.create ~base_path:base)
+           ~sha256:(Result.get_ok (Attachment_store.parse_id id))
+       with
        | Ok (Some bytes) -> bytes
        | Ok None -> Alcotest.fail "the store does not hold the attached file"
        | Error error -> Alcotest.fail (Attachment_store.get_error_to_string error))

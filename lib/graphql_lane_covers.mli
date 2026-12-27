@@ -3,7 +3,8 @@
 type lane_cover_generator = {
   is_available : unit -> bool;
   generate :
-    base_path:string -> prompt:string -> (string * string, string) result;
+    base_path:string -> prompt:string -> (Agent_core_sha256.t * string, string) result;
+      (** The stored image and the id of the runtime that made it. *)
 }
 
 val with_lane_cover_generator_for_test :

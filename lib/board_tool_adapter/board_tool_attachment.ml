@@ -337,32 +337,33 @@ let promote_uploads ~reader ~base_path ids =
     | [] -> Ok (List.rev seen)
     | raw :: rest ->
       let id = String.trim raw in
-      let* _sha =
+      let* sha256 =
         Attachment_store.parse_id id
         |> Result.map_error (fun detail ->
              Printf.sprintf "invalid attachment_id %S: %s" id detail)
       in
-      once_each (if List.exists (String.equal id) seen then seen else id :: seen) rest
+      once_each
+        (if List.exists (Agent_core_sha256.equal sha256) seen then seen else sha256 :: seen)
+        rest
   in
-  let* ids = once_each [] ids in
+  let* digests = once_each [] ids in
   match
     Attachment_store.promote_to_durable
       (Attachment_store.create ~base_path)
       ~readers:(Masc_board_handlers.Board_access.names reader)
-      ~id:Fun.id
-      ids
+      digests
   with
-  | Ok () -> Ok ids
-  | Error (Attachment_store.Not_readable id) ->
+  | Ok () -> Ok (List.map Attachment_store.id_of_sha256 digests)
+  | Error (Attachment_store.Not_readable sha256) ->
     Error
       (Printf.sprintf
          "attachment_id %S is not in this caller's attachments (absent, or a \
           temporary file of a Keeper the caller does not see)"
-         id)
-  | Error (Attachment_store.Promote_failed { item = id; error }) ->
+         (Attachment_store.id_of_sha256 sha256))
+  | Error (Attachment_store.Promote_failed { sha256; error }) ->
     Error
       (Printf.sprintf
          "failed to keep attachment_id %S: %s"
-         id
+         (Attachment_store.id_of_sha256 sha256)
          (Attachment_store.get_error_to_string error))
 ;;

@@ -1190,9 +1190,11 @@ let with_saved_media test =
   test ~base_path ~store ~save
 ;;
 
-let media_event attachment_id =
+let sha256_of id = Result.get_ok (Attachment_store.parse_id id)
+
+let media_event id =
   Masc.Keeper_chat_events.Attachment_emitted
-    { attachment_id; role = Attachment_assistant; tool_call_id = None; caption = None }
+    { attachment_id = sha256_of id; role = Attachment_assistant; tool_call_id = None; caption = None }
 
 let test_failed_attempt_keeps_media_out_of_the_channel () =
   let module E = Masc.Keeper_chat_events in
@@ -1317,11 +1319,7 @@ let test_missing_file_after_review () =
 let test_review_hides_an_image_of_this_server () =
   with_saved_media @@ fun ~base_path ~store:_ ~save ->
   let id = save Model_generated "chart.txt" "text/plain" "chart" in
-  let digest =
-    match Attachment_store.parse_id id with
-    | Ok digest -> digest
-    | Error reason -> fail reason
-  in
+  let digest = Agent_core_sha256.to_hex (sha256_of id) in
   let drafts = ref [] in
   let outcomes =
     run_adapter ~destination:{ base_path; keeper_name = "atlas" }
@@ -1529,23 +1527,23 @@ let test_labels_use_the_policy_at_settlement () =
   let module M = Keeper_chat_reply_media in
   with_saved_media @@ fun ~base_path ~store:_ ~save ->
   let value = "pearl-fixture" and keeper_name = "atlas" in
-  let id = save Model_generated ("late-" ^ value ^ ".txt") "text/plain" "report" in
-  let sha = Attachment_store.parse_id id |> Result.get_ok in
-  let second = save Model_generated "second.txt" "text/plain" "second" in
-  let attach ?title batch token =
-    M.collect batch ~token (M.reply_attachment ~batch ~base_path ~keeper_name ~title token)
+  let late = sha256_of (save Model_generated ("late-" ^ value ^ ".txt") "text/plain" "report") in
+  let second = sha256_of (save Model_generated "second.txt" "text/plain" "second") in
+  let attach ?title batch sha256 =
+    M.collect batch (M.Stored sha256)
+      (M.reply_attachment ~batch ~base_path ~keeper_name ~title sha256)
   in
-  let unavailable t token = M.collect t ~token (Unavailable "missing") in
-  let pending = unavailable (unavailable M.empty id) sha in
+  let unavailable t sha256 = M.collect t (M.Stored sha256) (Unavailable "missing") in
+  let pending = unavailable (unavailable M.empty late) late in
   check (list string) "one unavailable file before recovery" ["missing"] (M.refusals pending);
-  let excluded = M.collect pending ~token:sha Excluded in
+  let excluded = M.collect pending (M.Stored late) Excluded in
   check (list string) "no refusal after policy exclusion" [] (M.refusals excluded);
-  let recovered = attach (attach pending second) sha in
-  let batch = attach ~title:("caption " ^ value) recovered id in
+  let recovered = attach (attach pending second) late in
+  let batch = attach ~title:("caption " ^ value) recovered late in
   check int "the repeated attachment adds no file" 2 (M.count batch);
   check (list string) "a successful lookup supersedes the earlier refusal" [] (M.refusals batch);
   check (list string) "a later missing alias does not duplicate a ready file"
-    [] (M.refusals (unavailable batch sha));
+    [] (M.refusals (unavailable batch late));
   check (result unit string) "masking changed while the stream was open" (Ok ())
     (Keeper_secret_projection.set_env_entry ~base_path ~keeper_name
        ~scope:Keeper_secret ~name:"REPORT_CODE" ~value);
@@ -1562,13 +1560,13 @@ let test_unavailable_file_labels () =
   let module M = Keeper_chat_reply_media in
   with_saved_media @@ fun ~base_path ~store:_ ~save ->
   let keeper_name = "atlas" in
-  let first = save Model_generated "first.txt" "text/plain" "one" in
-  let second = save Model_generated "second.txt" "text/plain" "two" in
-  let attach batch token =
-    M.collect batch ~token
-      (M.reply_attachment ~batch ~base_path ~keeper_name ~title:(Some "private") token)
+  let first = sha256_of (save Model_generated "first.txt" "text/plain" "one") in
+  let second = sha256_of (save Model_generated "second.txt" "text/plain" "two") in
+  let attach batch sha256 =
+    M.collect batch (M.Stored sha256)
+      (M.reply_attachment ~batch ~base_path ~keeper_name ~title:(Some "private") sha256)
   in
-  let failed = M.collect M.empty ~token:"missing" (Unavailable "offline") in
+  let failed = M.collect M.empty (M.audio_reference "missing") (Unavailable "offline") in
   let batch = attach (attach (attach failed first) second) first in
   let calls = Atomic.make 0 in
   let snapshot () = Atomic.incr calls; failwith "private" in
@@ -1592,14 +1590,16 @@ let test_recovered_voice_clip () =
   let module M = Keeper_chat_reply_media in
   with_saved_media @@ fun ~base_path ~store:_ ~save ->
   let keeper_name = "atlas" and token = Voice_bridge_core.fresh_audio_token () in
+  let clip = M.audio_reference token in
   let voice batch =
-    M.collect batch ~token
-      (M.load_local_audio_clip ~batch ~base_path ~keeper_name ~message_text:"voice" token)
+    M.collect batch clip
+      (M.load_local_audio_clip ~batch ~base_path ~keeper_name ~message_text:"voice" clip)
   in
-  let attach batch token =
-    M.collect batch ~token (M.reply_attachment ~batch ~base_path ~keeper_name ~title:None token)
+  let attach batch sha256 =
+    M.collect batch (M.Stored sha256)
+      (M.reply_attachment ~batch ~base_path ~keeper_name ~title:None sha256)
   in
-  let second = save Model_generated "second.txt" "text/plain" "second" in
+  let second = sha256_of (save Model_generated "second.txt" "text/plain" "second") in
   let pending = attach (voice M.empty) second in
   check int "the clip has not been written yet" 1 (List.length (M.refusals pending));
   let bytes = "ID3\x03\x00\x00\x00\x00\x00\x00spoken words" in
@@ -1607,8 +1607,8 @@ let test_recovered_voice_clip () =
       Voice_bridge_core.audio_dirname in
   Fs_compat.mkdir_p dir;
   Fs_compat.save_file (Filename.concat dir (token ^ ".mp3")) bytes;
-  let id = save Tool_capture "capture.mp3" "audio/mpeg" bytes in
-  let recovered = attach (voice pending) id in
+  let capture = sha256_of (save Tool_capture "capture.mp3" "audio/mpeg" bytes) in
+  let recovered = attach (voice pending) capture in
   check int "the clip and its hash count once" 2 (M.count recovered);
   check (list string) "the recovered clip keeps the first position"
     ["voice.mp3"; "second.txt"]
@@ -1619,7 +1619,7 @@ let test_recovered_voice_clip () =
      part of the reply, and the separate tool capture is excluded. *)
   let key = Env_config_runtime.Attachments.max_video_bytes_env in
   Masc_test_deps.with_file_owned_values [key, string_of_int (String.length bytes)] @@ fun () ->
-  let refused = attach (voice pending) id in
+  let refused = attach (voice pending) capture in
   check int "only the second file was admitted" 1 (M.count refused);
   check (list string) "the excluded capture preserves the clip refusal"
     ["reply files exceed the local byte limit"] (M.refusals refused)
@@ -1648,7 +1648,7 @@ let test_generated_labels_and_metadata () =
       Ok ())
     [reply_started; media_event id
     ; E.Attachment_emitted
-        { attachment_id = id; role = Attachment_assistant
+        { attachment_id = sha256_of id; role = Attachment_assistant
         ; tool_call_id = None; caption = Some ("Report " ^ value) }
     ; answer; reply_finished]
   in
@@ -1661,9 +1661,14 @@ let test_generated_labels_and_metadata () =
     check bool "no raw name or caption" false (contains text value);
     check bool "unchanged contents" true (contains text "report contents"))
     [media_only_reply; reply_details "Result"];
-  let file = Attachment_store.get_meta store ~id |> Result.get_ok |> Option.get in
+  let file =
+    Attachment_store.get_meta_by_sha256 store
+      ~sha256:(sha256_of id)
+    |> Result.get_ok |> Option.get
+  in
+  let hex = Agent_core_sha256.to_hex file.sha256 in
   let sidecar = Filename.concat (Attachment_store.root_dir store)
-      (Printf.sprintf "meta/%s/%s.json" (String.sub file.sha256 0 2) file.sha256) in
+      (Printf.sprintf "meta/%s/%s.json" (String.sub hex 0 2) hex) in
   let original = Yojson.Safe.from_file sidecar |> Yojson.Safe.Util.to_assoc in
   List.iter (fun (key, attr) ->
     Yojson.Safe.to_file sidecar (`Assoc ((key, attr) :: List.remove_assoc key original));
@@ -1719,8 +1724,8 @@ let test_uploads_resolve_at_the_keeper_boundary () =
   let incoming = save Connector_inbound "input.txt" "text/plain" "private input" in
   let capture = save Tool_capture "screen.txt" "text/plain" "only on explicit post" in
   let uploaded = ref [] in
-  let attach role attachment_id =
-    E.Attachment_emitted { attachment_id; role; tool_call_id = None; caption = None }
+  let attach role id =
+    E.Attachment_emitted { attachment_id = sha256_of id; role; tool_call_id = None; caption = None }
   in
   let outcomes =
     run_adapter ~destination:{ base_path; keeper_name = "atlas" }
@@ -3275,7 +3280,7 @@ let test_retry_keeps_review_references () =
   let module E = Masc.Keeper_chat_events in
   let digest = String.make 64 'a' in
   let input = E.Attachment_emitted
-    { attachment_id = Attachment_store.id_prefix ^ digest; role = Attachment_user
+    { attachment_id = Result.get_ok (Agent_core_sha256.of_hex digest); role = Attachment_user
     ; tool_call_id = None; caption = None }
   in
   let attempt index =
@@ -3333,7 +3338,7 @@ let test_review_masks_confidential_text () =
   in
   let _, reviews, sent, _ =
     run_reviewed (fun ~draft:_ -> Error "held")
-      [reply_started; E.Attachment_emitted { attachment_id = id; role = Attachment_user
+      [reply_started; E.Attachment_emitted { attachment_id = sha256_of id; role = Attachment_user
        ; tool_call_id = None; caption = None }; reply_details msg; run_finished]
   in
   check (list string) "no confidential material on refusal" [not_sent] sent;
@@ -3371,7 +3376,7 @@ let test_review_freezes_the_selected_files () =
   let filename = "hidden-upload-name.txt" in
   let id = save Model_generated filename "text/plain" bytes in
   let attachment =
-    E.Attachment_emitted { attachment_id = id; role = Attachment_assistant
+    E.Attachment_emitted { attachment_id = sha256_of id; role = Attachment_assistant
                          ; tool_call_id = None; caption = Some "Report attachment" }
   in
   let answer = "Please read this.\n\n```ocaml\nlet x = 7\n```" in

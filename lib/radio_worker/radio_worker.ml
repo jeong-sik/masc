@@ -5,6 +5,7 @@ module Configure = Radio_worker_configure
 module Fields = Json_decode_fields
 module Hours = Radio_store.Listener_hours
 module Laws = Radio_worker_laws
+module Press = Radio_newsroom.Press
 module Programmes = Radio_store.Programmes
 module Reply = Radio_worker_reply
 module Requests = Radio_store.Requests
@@ -39,6 +40,7 @@ let desk : string -> Laws.desk option = function
   | "radio_voices" -> Some Voices
   | "radio_configure" -> Some Configure
   | "radio_listeners" -> Some Listeners
+  | "radio_newsroom" -> Some Newsroom
   | "radio_shifts" -> Some Shifts
   | "radio_request_reply" -> Some Request_reply
   | _ -> None
@@ -73,6 +75,18 @@ let admitted port ~previous_pending args =
   | Receive target -> Ok (target, by, arguments)
 
 let load worker () = Config.load worker.station
+
+let news worker ~by ~fits args =
+  let* fields = invalid (Radio_store.Fields.as_object Result.ok "radio_newsroom" args) in
+  let* request = Press.request fields in
+  let file = Filename.concat (Filename.dirname worker.station) "news-feeds.json" in
+  let feeds = Radio_newsroom.Desk.sources_at file in
+  Command.read worker.db (fun db ->
+    let* base = Command.failed (load worker ()) in
+    let* station = Command.failed (Radio_store.Channels.on_air db base) in
+    let* page = Press.read db station ~actor:by ~current:true ~feeds ~at:(worker.now ()) request in
+    if fits page then Ok page
+    else Command.refused "response_too_large" "Reduce the number of news items in the reply")
 
 let listeners worker ~by ~fits args =
   let* request = Hours.request args in
@@ -157,6 +171,7 @@ let respond worker port ?id ~previous_pending args =
          changing ~on_commit (fun ~mark_effect ->
            Programmes.invoke worker.db ~load:(load worker) ~now:worker.now ~fits ~mark_effect programme)))
   | Listeners -> send No_edit (fun _ ~fits -> listeners worker ~by ~fits fields)
+  | Newsroom -> send No_edit (fun _ ~fits -> news worker ~by ~fits fields)
   | Shifts ->
     let* request = Rota.request fields in
     send No_edit (fun _ ~fits ->

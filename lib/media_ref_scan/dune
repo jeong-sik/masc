@@ -14,5 +14,6 @@
  (modules media_ref_scan)
  (flags :standard)
  (libraries
+  masc.agent_core.digest
   masc.attachment_store
   masc.string_util))

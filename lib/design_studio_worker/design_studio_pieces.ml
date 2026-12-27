@@ -11,7 +11,7 @@ let of_a_line ({ key; sort; needs = _; text = { written; wrong = _ } } : Foundat
   | Foundation.Promise (_ : Foundation.facet option) -> piece Laws.A_promise written written
   | Top | Under (_ : Foundation.facet) -> piece Laws.A_name key written
 
-let of_a_draft ({ lang; foundation; sheet; parts; pictures } : Words.t) ~frames ~round =
+let of_a_draft ({ lang; foundation; sheet; parts; pictures; fonts } : Words.t) ~frames ~round =
   let of_the_page = piece Laws.A_page in
   let decided = match foundation with
     | None -> []
@@ -22,6 +22,9 @@ let of_a_draft ({ lang; foundation; sheet; parts; pictures } : Words.t) ~frames 
   @ List.map (fun ({ part; markup } : Words.part) -> piece Laws.A_part ("the part " ^ part) markup) parts
   @ List.map (fun ({ called; media; bytes } : Words.picture) ->
       of_the_page ("the picture " ^ called) (media ^ " " ^ bytes)) pictures
+  @ List.map (fun ({ family; media; bytes; weight; italic } : Words.font) ->
+      let label = String.concat " " (family :: Option.to_list weight @ if italic then [ "italic" ] else []) in
+      of_the_page ("the font " ^ label) (media ^ " " ^ bytes)) fonts
   @ [ of_the_page "the page" sheet; of_the_page "its language" lang;
       of_the_page "its frames" (String.concat ", " frames);
       piece Laws.A_choice "who chose it" (Option.fold round ~none:"nobody" ~some:string_of_int) ]

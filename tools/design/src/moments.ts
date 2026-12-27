@@ -67,7 +67,7 @@ async function lightsIn(drawing: Drawing, seen: Seen, moves: readonly Move[]): P
       await drawing.run(stopAt, from + (i * 1000) / PICTURES, true)
       pictures.push(await drawing.pixels({ x: 0, y: top, width: frame.width, height }, SHARE))
     }
-    const flash = flashing(pictures, 1 / SHARE)
+    const flash = flashing(pictures, 1 / SHARE, from)
     const by = places.filter(([, { x, y, width, height }]) => flash?.where.some(p => p.x >= x && p.x <= x + width && p.y + top >= y && p.y + top <= y + height)).map(([one]) => one.what)
     if (flash) flashes.push({ ...flash, from, near, by })
     left.delete(first)

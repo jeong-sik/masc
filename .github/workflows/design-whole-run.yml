@@ -1,9 +1,10 @@
-name: Design Studio as a whole, by hand
+name: The first use of Design Studio, by hand
 
-# Builds the worker and the engine of this branch on a machine of GitHub's, and
-# calls the worker as masc does (whole/host.ts). For ci/design-whole-run alone,
-# which is never merged: whole/put.sh pushes it when somebody wants a run. The
-# steps for OCaml are those of test.yml and pr-type-check.yml.
+# Builds and installs masc as its operator does, and then does what a person does
+# who uses Design Studio for the first time (first-use/walk.ts). The model of the
+# Keeper is a small program on the same machine. For ci/design-whole-run alone,
+# which is never merged: first-use/put.sh pushes it when somebody wants a run.
+# The steps for OCaml are those of test.yml and pr-type-check.yml.
 on:
   push:
     branches: ["ci/design-whole-run"]
@@ -15,13 +16,15 @@ concurrency:
   group: design-whole-run-${{ github.sha }}
 
 jobs:
-  whole:
-    name: the worker with its engine
+  first-use:
+    name: from registering to choosing
     runs-on: ubuntu-24.04
-    timeout-minutes: 150
+    timeout-minutes: 170
     env:
       DUNE_JOBS: "4"
       DUNE_CACHE: enabled
+      # The installer builds without the shared cache unless it is told to use it.
+      MASC_DUNE_CACHE: enabled
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -31,23 +34,28 @@ jobs:
         with:
           node-version: "24"
 
-      # The build of the worker takes most of the time, and a change of the play
-      # or of the engine needs no new one.
-      - name: The worker that an earlier run built from the same commit
+      # Korean letters for the screens, and the libraries that an installed masc is linked with.
+      - name: What a computer of a person has
+        run: |
+          echo "BUILT=$RUNNER_TEMP/first-use-built" >> "$GITHUB_ENV"
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends fonts-noto-cjk \
+            libffi8 libgmp10 libpq5 libssl3t64 libzstd1 zlib1g libncurses6 libtinfo6
+
+      # The build takes most of the time, and another walk needs no new one.
+      - name: The masc that an earlier run installed from the same commit
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: whole/built
-          key: design-whole-worker-${{ hashFiles('whole/worker.txt') }}
+          path: ${{ runner.temp }}/first-use-built
+          key: design-first-use-${{ hashFiles('first-use/masc.txt') }}
 
-      # It was linked with libraries that this machine may not have.
       - name: See whether that one runs here
         id: earlier
         run: |
-          worker=whole/built/masc-addon-worker
-          if [ -x "$worker" ] && ! ldd "$worker" | grep 'not found'; then
+          if bash first-use/run.sh fits; then
             echo "fits=yes" >> "$GITHUB_OUTPUT"
           else
-            rm -rf whole/built
+            rm -rf "$BUILT"
             echo "fits=no" >> "$GITHUB_OUTPUT"
           fi
 
@@ -76,32 +84,37 @@ jobs:
           restore-keys: |
             ${{ steps.dune-cache.outputs.prefix }}-
 
-      - name: Build
+      - name: pnpm
         run: |
           corepack enable
           corepack prepare pnpm@12.26.0 --activate
-          bash whole/run.sh build
 
-      # Before the play, since nothing is saved of a job that fails.
-      - name: Keep the worker for the next run
+      - name: Build and install
+        if: steps.earlier.outputs.fits == 'no'
+        run: bash first-use/run.sh build
+
+      # Before the walk, since nothing is saved of a job that fails.
+      - name: Keep the installed masc for the next walk
         if: steps.earlier.outputs.fits == 'no'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: whole/built
-          key: design-whole-worker-${{ hashFiles('whole/worker.txt') }}
+          path: ${{ runner.temp }}/first-use-built
+          key: design-first-use-${{ hashFiles('first-use/masc.txt') }}
 
-      - name: Play
-        run: bash whole/run.sh play "$RUNNER_TEMP/out"
+      # For the person's window. Design Studio itself draws with the Chrome of this machine.
+      - name: A browser for the person
+        run: |
+          pnpm --dir dashboard install --frozen-lockfile
+          pnpm --dir dashboard exec playwright install --with-deps chromium
 
-      # Its own tests, where OCaml is there anyway. They come last, so that the play is seen in any case.
-      - name: The tests of the worker
-        if: always() && steps.earlier.outputs.fits == 'no'
-        run: bash whole/run.sh tests
+      - name: Walk
+        timeout-minutes: 75
+        run: bash first-use/run.sh walk "$RUNNER_TEMP/out"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: design-whole
+          name: design-first-use
           path: ${{ runner.temp }}/out
           if-no-files-found: ignore
           retention-days: 3

@@ -12,7 +12,6 @@ module Settings = Radio_reports.Settings
 module Signal = Radio_store.Signal
 module Signals = Radio_store.Signals
 module Story = Radio_store.Story
-module Text = Radio_station.Text
 module Wire = Radio_store.Wire
 
 open Result.Syntax
@@ -77,10 +76,15 @@ let checked t channel = List.assoc_opt channel t.checks
 
 let feeds_of taken channel = List.assoc_opt channel taken
 
+let checked_for t ~channel ~feeds =
+  let latest = Story.feeds_of t.takes channel and wanted = Story.feeds_of feeds channel in
+  if Option.equal (List.equal String.equal) latest wanted then checked t channel else None
+
 let identifiers chosen =
   List.map (fun (channel, feeds) -> channel, List.map (fun (feed : Feeds.t) -> feed.id) feeds) chosen
 
-let sources t = Option.map identifiers (Result.to_option (Settings.feeds t.file))
+let sources_at path = Option.map identifiers (Result.to_option (Settings.feeds path))
+let sources t = sources_at t.file
 
 let today db ctx ~feeds =
   Radio_store.Today.read db ctx ~feeds
@@ -118,14 +122,8 @@ let mic t presenter =
   Signal.presenter_line ~outputs:(t.station.outputs ()) From_wire (Some presenter)
 
 (* The shared output would tell everybody, so an editor needs one of their own. *)
-let desk t (config : Config.t) =
-  match config.news_editor with
-  | None -> Ok None
-  | Some editor ->
-    let+ own = Text.port "desk" editor in
-    if List.mem own (t.station.outputs ()) then Some (editor, own) else None
+let desk t config = Radio_store.Shows.editor_line config ~outputs:(t.station.outputs ()) config.news_editor
 
-(* An empty text when nobody is there. *)
 let desk_of channel = "news_desk:" ^ channel
 
 let texts values = `List (List.map (fun value -> `String value) values)

@@ -5,14 +5,20 @@
 val of_meta :
   name:string option -> Attachment_store.meta -> Keeper_chat_types.attachment
 
+val stored_sha256 : Keeper_chat_types.attachment -> Agent_core_sha256.t option
+(** The stored file a message's attachment names: its own id, or the
+    attachment route its data points at. [None] for a payload the message
+    carries itself. *)
+
 val read_diagnostic : Attachment_store.get_error -> string
-(** Operator diagnosis without an invalid ID or bytes quoted by a sidecar decoder. *)
+(** Operator diagnosis without bytes quoted by a sidecar decoder. *)
 
 val restore :
   store:Attachment_store.t ->
   keeper:string ->
+  sha256:Agent_core_sha256.t ->
   Keeper_chat_types.attachment ->
   (Keeper_chat_types.attachment, string) result
-(** Restore a previously accepted canonical reference from this store.
+(** Restore a previously accepted reference to the file [sha256] from this store.
     Verify the recorded kind, MIME type and byte count. The normal input
     decoder loads bytes once, keeping videos as references. *)

@@ -47,18 +47,19 @@ let once t key f =
     f ())
 
 let private_refs t = t.private_refs
-let keep_private t reference = t.private_refs <- reference :: t.private_refs
+let hide t reference = t.private_refs <- reference :: t.private_refs
+let keep_private t sha256 = hide t (Attachment_store.id_of_sha256 sha256)
 
-let resolve_file t ~token load =
-  keep_private t token;
+let resolve_file t reference load =
   let resolution = match t.destination with
     | None -> Media.Unavailable "reply attachment store unavailable"
     | Some { base_path; keeper_name } -> load ~base_path ~keeper_name in
-  t.files <- Media.collect t.files ~token resolution;
+  t.files <- Media.collect t.files reference resolution;
   t.prepared <- None
 
 let attachment t ~attachment_id ~caption =
-  resolve_file t ~token:attachment_id (fun ~base_path ~keeper_name ->
+  keep_private t attachment_id;
+  resolve_file t (Media.Stored attachment_id) (fun ~base_path ~keeper_name ->
     Media.reply_attachment ~batch:t.files ~base_path ~keeper_name ~title:caption attachment_id)
 
 let safe_url url =
@@ -78,7 +79,7 @@ let image t ~url ~caption =
   | None -> remote_image t ~url ~caption
 
 let generated t ~media_type ~media_ref =
-  keep_private t media_ref;
+  hide t media_ref;
   match Media.extract_local_media_token_from_url ?base_url:t.base_url media_ref with
   | Some attachment_id -> attachment t ~attachment_id ~caption:None
   | None ->
@@ -92,8 +93,10 @@ let generated t ~media_type ~media_ref =
     | None -> ()
 
 let audio t ~token ~message_text =
-  resolve_file t ~token (fun ~base_path ~keeper_name ->
-    Media.load_local_audio_clip ~batch:t.files ~base_path ~keeper_name ~message_text token)
+  hide t token;
+  let reference = Media.audio_reference token in
+  resolve_file t reference (fun ~base_path ~keeper_name ->
+    Media.load_local_audio_clip ~batch:t.files ~base_path ~keeper_name ~message_text reference)
 
 (* A reference in Markdown can display an external image. Only the typed
    events above can read and upload an attachment from the local store. *)

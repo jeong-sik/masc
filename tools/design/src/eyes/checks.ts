@@ -3,6 +3,7 @@
 // or looked at can be found. Taste is not among them. The bounds stand in
 // data/eyes.json.
 import data from '../../data/eyes.json' with { type: 'json' }
+import type { A11yCheck } from '../a11y.ts'
 import type { Share } from '../share.ts'
 import type { Frame } from './look.ts'
 import type { Lettered, Read } from './ink.ts'
@@ -36,6 +37,8 @@ export interface Measured {
   readonly like?: string
   /** Why the author wants it so. */
   readonly meant?: string
+  /** Separate APCA-W3 perceptual contrast metric recorded alongside WCAG 2.2 contrast. */
+  readonly apca?: A11yCheck
 }
 
 export interface Sight {
@@ -55,7 +58,7 @@ export interface Sight {
 /** Takes down what was measured, with what its author says about the place. */
 export interface Notes {
   /** What is alike at another size of screen is told once. Without a word for it, that is what has the same place. */
-  (check: Check, value: Share, say: string, place: string | undefined, like?: string): void
+  (check: Check, value: Share, say: string, place: string | undefined, like?: string, apca?: A11yCheck): void
   meantAt(check: Check, place: string): string | undefined
 }
 

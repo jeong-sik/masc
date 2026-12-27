@@ -136,16 +136,16 @@ val clear_retained_artifacts : invocation:Agent_core.Tool_contract.Invocation.t 
     data. The Agent Core logging hook clears them only after its durable row
     commits. *)
 
-val set_made_attachments : invocation:Agent_core.Tool_contract.Invocation.t -> string list -> unit
-val peek_made_attachments : invocation:Agent_core.Tool_contract.Invocation.t -> unit -> string list
-(** The attachment ids the exact invocation stored
-    ({!Keeper_tool_execution.made_attachments}). Setting [[]] forgets the ids
+val set_made_attachments : invocation:Agent_core.Tool_contract.Invocation.t -> Agent_core_sha256.t list -> unit
+val peek_made_attachments : invocation:Agent_core.Tool_contract.Invocation.t -> unit -> Agent_core_sha256.t list
+(** The attachments the exact invocation stored
+    ({!Keeper_tool_execution.made_attachments}). Setting [[]] forgets those
     set before for that invocation. They share the lifetime of the retained
     references and are cleared by [clear_retained_artifacts] after the row
     commits. *)
 
-val made_attachments_of_row : Yojson.Safe.t -> (string list, string) result
-(** The attachment ids a committed row says its call stored, in order. A row
+val made_attachments_of_row : Yojson.Safe.t -> (Agent_core_sha256.t list, string) result
+(** The attachments a committed row says its call stored, in order. A row
     without the field made none. A malformed field is an error, never an
     empty list. *)
 
@@ -351,7 +351,7 @@ val log_call :
   ?artifact_refs:Tool_output.artifact_ref list ->
   ?mcp_view:Keeper_mcp_view.t ->
   ?mcp_images:Tool_output.artifact_ref list ->
-  ?made_attachments:string list ->
+  ?made_attachments:Agent_core_sha256.t list ->
   ?trace_id:string ->
   ?session_id:string ->
   ?turn:int ->
@@ -415,7 +415,7 @@ val log_call :
     persisted independently of the truncated opaque [output] preview.
     [file_target] is the producer-resolved file of a filesystem tool call,
     persisted as [file_target]; a row without it names no file.
-    [made_attachments] are the attachment ids the call stored, persisted as
+    [made_attachments] are the attachments the call stored, persisted by id as
     [made_attachments] and read back with {!made_attachments_of_row}; they
     force the synchronous append.
     [execution_evidence] is a completed Execute's audit object from

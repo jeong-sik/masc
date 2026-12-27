@@ -2,10 +2,13 @@ module String_map = Map.Make (String)
 
 (* What the selected rows of one execution say: how many rows there are,
    and the files they name, in order and without repeats. *)
-type found = { rows : int; ids : string list }
+type found = { rows : int; made : Agent_core_sha256.t list }
 
-let without_repeats ids =
-  List.fold_left (fun kept id -> if List.mem id kept then kept else kept @ [ id ]) [] ids
+let without_repeats made =
+  List.fold_left
+    (fun kept sha256 ->
+       if List.exists (Agent_core_sha256.equal sha256) kept then kept else kept @ [ sha256 ])
+    [] made
 
 let execution_of_row = function
   | `Assoc fields ->
@@ -24,18 +27,18 @@ let add_row gathered row =
     { gathered with
       unread = gathered.unread @ [ "a row selected by execution has no execution" ] }
   | Some execution ->
-    let ids, unread =
+    let made, unread =
       match Keeper_tool_call_log.made_attachments_of_row row with
-      | Ok ids -> ids, gathered.unread
+      | Ok made -> made, gathered.unread
       | Error detail ->
         [], gathered.unread @ [ Printf.sprintf "tool call %s names its files wrongly: %s" execution detail ]
     in
     let held =
-      Option.value ~default:{ rows = 0; ids = [] } (String_map.find_opt execution gathered.found)
+      Option.value ~default:{ rows = 0; made = [] } (String_map.find_opt execution gathered.found)
     in
     { found =
         String_map.add execution
-          { rows = held.rows + 1; ids = without_repeats (held.ids @ ids) }
+          { rows = held.rows + 1; made = without_repeats (held.made @ made) }
           gathered.found
     ; unread
     }
@@ -73,8 +76,8 @@ let by_execution ~dated_store_root ~keeper_name executions =
     let execution = Ids.Execution_id.to_string execution in
     match String_map.find_opt execution found with
     | None -> []
-    | Some { rows = 1; ids } -> ids
-    | Some { rows; ids = _ } ->
+    | Some { rows = 1; made } -> made
+    | Some { rows; made = _ } ->
       Log.Server.warn
         "keeper %s tool call %s: %d rows share this execution, so the files it made are not shown"
         keeper_name execution rows;

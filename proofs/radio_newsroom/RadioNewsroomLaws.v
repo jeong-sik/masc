@@ -413,3 +413,69 @@ Theorem a_page_is_read_again_in_time :
 Proof.
   intros expires interval now Hnews Hrest. unfold read_again. lia.
 Qed.
+
+(** The authenticated operator has no Keeper name. A participant may
+    be both the current presenter and a member of the newsroom. Only
+    the latter role sees the editor's line. *)
+Inductive reader := Counts_only | Booth | Editorial.
+
+Definition readership (operator current member presenting : bool) : reader :=
+  if operator || (current && member) then Editorial
+  else if current && presenting then Booth else Counts_only.
+
+Definition may_check (who : reader) (current enabled readable : bool) : bool :=
+  match who with
+  | Counts_only => false
+  | Booth | Editorial => current && enabled && readable
+  end.
+
+(** [recommended] in the news suite already checks the editor and
+    recommendation window. The source is the live credit after resolving
+    cross-posts. A script can reserve that edition before the next read. *)
+Definition display_until (same free : bool) (stop expires : nat) : option nat :=
+  if same && free then Some (Nat.min stop expires) else None.
+
+Theorem only_the_desk_gets_the_editor :
+  forall operator current member presenting,
+    readership operator current member presenting = Editorial <->
+    operator = true \/ (current = true /\ member = true).
+Proof. destruct operator, current, member, presenting; cbn; intuition discriminate. Qed.
+
+Theorem a_listener_does_not_get_sources :
+  forall current, readership false current false false = Counts_only.
+Proof. destruct current; reflexivity. Qed.
+
+Theorem a_presenter_does_not_inherit_the_desk :
+  readership false true false true = Booth.
+Proof. reflexivity. Qed.
+
+Theorem stale_membership_does_not_open_a_feed :
+  forall member presenting,
+    readership false false member presenting = Counts_only.
+Proof. reflexivity. Qed.
+
+Theorem checking_needs_both_permission_and_an_active_feed_selection :
+  forall who current enabled readable,
+    may_check who current enabled readable = true <->
+    who <> Counts_only /\ current = true /\ enabled = true /\ readable = true.
+Proof.
+  destruct who, current, enabled, readable; cbn; intuition discriminate.
+Qed.
+
+Theorem a_changed_or_reserved_edition_has_no_recommendation :
+  forall same free stop expires,
+    display_until same free stop expires = None <->
+    same = false \/ free = false.
+Proof. destruct same, free; cbn; intuition discriminate. Qed.
+
+Theorem a_recommendation_ends_with_the_first_deadline :
+  forall stop expires cutoff,
+    display_until true true stop expires = Some cutoff ->
+    cutoff <= stop /\ cutoff <= expires /\ (cutoff = stop \/ cutoff = expires).
+Proof.
+  intros stop expires cutoff H.
+  change (Some (Nat.min stop expires) = Some cutoff) in H.
+  destruct (stop <=? expires) eqn:E.
+  - apply Nat.leb_le in E. rewrite Nat.min_l in H by exact E. inversion H. lia.
+  - apply Nat.leb_gt in E. rewrite Nat.min_r in H by lia. inversion H. lia.
+Qed.

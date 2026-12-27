@@ -113,7 +113,7 @@ let answer kit ~guide ~keeper { Tools.subject; piece; from } = match subject, pi
   | None, None -> Welcome.answer kit ~guide ~keeper ~from
   | None, Some (Text Answers) -> choices kit ~from
   | None, Some (Text Releases) -> Went_out.everywhere kit ~from
-  | None, Some (Text ((Brief | Pins | Page | Foundation_text | Parts | Report | Outline | Losses) as what)) ->
+  | None, Some (Text ((Brief | Pins | Page | Foundation_text | Parts | Report | Outline) as what)) ->
     wrong (Printf.sprintf "Say of which draft you want the %s, such as slow-bread/4." (Tools.what_text what))
   | Some (Address.Design name), None ->
     let* design, may_enter = Kit.known kit ~keeper name in
@@ -130,7 +130,7 @@ let answer kit ~guide ~keeper { Tools.subject; piece; from } = match subject, pi
   | Some (Design name), Some (Text Releases) ->
     let* design, (_ : bool) = Kit.known kit ~keeper name in
     Went_out.of_design kit design ~from
-  | Some (Design name), Some (Text ((Page | Foundation_text | Parts | Report | Outline | Losses) as what)) ->
+  | Some (Design name), Some (Text ((Page | Foundation_text | Parts | Report | Outline) as what)) ->
     wrong (Printf.sprintf "Say of which draft you want the %s. %s lists them." (Tools.what_text what) (Tools.to_read name))
   | Some (Draft (name, Version version)), None ->
     let* release = release kit ~keeper name version in
@@ -144,9 +144,9 @@ let answer kit ~guide ~keeper { Tools.subject; piece; from } = match subject, pi
   | Some (Draft (design, which)), Some (Text what) ->
     let* seen = Kit.seen kit ~keeper { design; which } in
     Read_draft.text kit seen what ~from
-  | Some (Element (design, which, element)), None ->
+  | Some (Element (design, which, mark)), None ->
     let* seen = Kit.seen kit ~keeper { design; which } in
-    Read_draft.element kit seen element ~from
+    Read_draft.element kit seen mark ~from
   | Some (Element _), Some (Text _) -> wrong "An element has one text. Leave what out."
   | (None | Some (Design _ | Draft (_, Number _) | Element _)), Some (File _) ->
     wrong "A file is one of a release, such as slow-bread@1.0.0."

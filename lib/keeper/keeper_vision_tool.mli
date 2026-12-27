@@ -103,8 +103,12 @@ val vision_store_dir : ?base_path:string -> keeper_name:string -> unit -> string
 (** Per-keeper artifact store directory used by [analyze_image] and eager image
     eviction, under {!vision_keepers_dir}. *)
 
+val malformed_artifact : string -> string
+(** What a tool answers for an artifact argument that is neither an attachment
+    id nor a SHA-256. *)
+
 val load_artifact :
-  dir:string -> Multimodal.Vision_artifact_store.handle ->
+  dir:string -> Agent_core_sha256.t ->
   (string, Multimodal.Vision_artifact_store.load_error) result
 (** Load hash-verified bytes, including a rotated-frame lookup, with filesystem
     I/O offloaded from the Eio domain. Callers choose their Keeper's store. *)
@@ -118,29 +122,23 @@ val load_history_media :
     [Ok None] when the store holds no such blob. The filesystem I/O is
     offloaded from the Eio domain like {!load_artifact}. *)
 
-type stored =
-  { handle : Multimodal.Vision_artifact_store.handle
-  ; attachment : Attachment_store.meta
-      (** The attachment the write kept the bytes as; a tool that stored them
-          names it among the attachments it made. *)
-  }
-
 val store_frame
   :  ?base_path:string
   -> keeper_name:string
   -> string
-  -> (stored, string) result
+  -> (Attachment_store.meta, string) result
 (** Store a transient lane/browser frame in {!Attachment_store}, as an
-    [Ephemeral] attachment of this Keeper. *)
+    [Ephemeral] attachment of this Keeper. A tool that stored the bytes names
+    the attachment among those it made. *)
 
 val store_kept
   :  ?base_path:string
   -> keeper_name:string
   -> string
-  -> (stored, string) result
+  -> (Attachment_store.meta, string) result
 (** Store a conversation or successfully analyzed frame without retention
     pruning. A successful analysis promotes verified frame bytes here before
-    returning, so its handle outlives the [Ephemeral] copy. *)
+    returning, so it outlives the [Ephemeral] copy. *)
 
 (** Candidate identity and requested model come from the call configuration.
     [response_model] is the provider-reported label, not an independently
@@ -309,7 +307,7 @@ val vision_store_suffix : string
 module For_testing : sig
   val official_failure_can_advance : Fusion_official_client.failure -> bool
   val execution_of_vision_outcome :
-    ?handle:Multimodal.Vision_artifact_store.handle ->
+    ?handle:Agent_core_sha256.t ->
     vision_outcome ->
     Keeper_tool_execution.t
 end

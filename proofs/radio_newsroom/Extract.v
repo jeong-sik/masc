@@ -17,4 +17,4 @@ Unset Extraction Optimize.
 Set Extraction Output Directory ".".
 Extraction Language OCaml.
 Extraction "radio_newsroom_laws.ml" asks rest tells standing_of
-  read_again kept looks.
+  read_again kept looks readership may_check display_until.

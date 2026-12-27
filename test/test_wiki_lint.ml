@@ -617,7 +617,9 @@ let test_embed_lint_findings_and_report_fields () =
   let graph = G.of_nodes nodes in
   let findings =
     Lint.run
-      ~media_exists:(fun reference -> Ok (String.equal live_sha (Masc.Workspace_media.sha256 reference)))
+      ~media_exists:(fun reference ->
+        Ok (String.equal live_sha
+              (Agent_core_sha256.to_hex (Masc.Workspace_media.sha256 reference))))
       ~artifact_exists:(fun id -> Ok (String.equal live_art id))
       graph
       ~log:no_log

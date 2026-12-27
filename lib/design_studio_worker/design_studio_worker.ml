@@ -6,10 +6,12 @@ module Drafts = Design_studio_drafts
 module Drawings = Design_studio_drawings
 module Engine = Design_studio_engine
 module Exports = Design_studio_exports
+module Fonts = Design_studio_fonts
 module Foundation = Design_studio_foundation
 module Jobs = Design_studio_jobs
 module Judge = Design_studio_judge
 module Kit = Design_studio_kit
+module Mix = Design_studio_mix
 module Names = Design_studio_names
 module Operator = Design_studio_operator
 module Pieces = Design_studio_pieces
@@ -38,7 +40,7 @@ type options = {
 
 let usage =
   "usage: masc-addon-worker design-studio --state-dir DIR [--browser FILE] [--folder DIR], each with its whole path. \
-   FILE is a Chromium to draw with, and the last DIR holds the files that Keepers hand over."
+   FILE is a Chromium to draw with, and the last DIR holds the pictures that Keepers send."
 
 let carried name =
   Option.to_result (Design_studio_worker_files.read name) ~none:("the worker carries no " ^ name)
@@ -66,8 +68,8 @@ module Server = Lane_worker_server.Make (Mcp_protocol_eio.Stdio_transport)
 
 let engine = "engine/engine.mjs"
 
-(* The engine names bytes and does not send them, except for the text of a page
-   that it has edited, or read a foundation off. *)
+(* The engine names bytes and does not send them, except for the text of an
+   edited page. *)
 let longest_line = 4 * 1024 * 1024
 
 let run { state; browser; folder; manifest; guide } env =

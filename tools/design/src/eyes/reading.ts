@@ -1,4 +1,5 @@
 // What can keep somebody from reading the words of a drawing.
+import { evaluateApca } from '../a11y.ts'
 import { fromHex, luminance, toRgb } from '../colour.ts'
 import { inParts } from '../share.ts'
 import type { Broken } from './breaks.ts'
@@ -8,14 +9,20 @@ import type { Facts, Line, Writing } from './page.ts'
 import { alike, thingOver, thingUnder } from './whose.ts'
 
 const known = new Map<string, number>()
-const lightOf = (hex: string) => {
+const lightOf = (hex: string): number => {
   let l = known.get(hex)
-  if (l === undefined) { l = luminance(toRgb(fromHex(hex)!)); known.set(hex, l) }
+  if (l === undefined) {
+    const parsed = fromHex(hex)
+    if (!parsed) return Number.NaN
+    l = luminance(toRgb(parsed))
+    known.set(hex, l)
+  }
   return l
 }
-/** By WCAG 2.2, from 1 to 21. */
+/** By WCAG 2.2, from 1 to 21. Returns NaN when either colour is unmeasurable. */
 export const ratio = (one: string, other: string): number => {
   const a = lightOf(one), b = lightOf(other)
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return Number.NaN
   return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)
 }
 
@@ -130,13 +137,21 @@ export function measureWords(sight: Sight, note: Notes): void {
   const texts = [...Map.groupBy(read, l => l.by).values()].map(all => ({ all, l: most(all, one => -reads(one)) }))
   for (const same of Map.groupBy(texts, ({ l }) => JSON.stringify([l.shows, l.under, isLarge(l), note.meantAt('contrast', l.by)])).values()) {
     const l = most(same.map(s => s.l), room), have = reads(l), check = isLarge(l) ? 'contrast.large' : 'contrast'
+    const apcaCheck = evaluateApca({ textHex: l.shows, backgroundHex: l.under, sizePx: l.size, weight: l.weight, at: at(l) })
+    // Unmeasurable contrast must never be reported as a passing WCAG reading.
+    // Emit [0, 1] (fits Rocq whole >= 1, impossible for real [1, 21] ratios) so
+    // both TS verdictOf and OCaml/Rocq Design_records_laws.held report Broken.
+    if (!Number.isFinite(have)) {
+      note(check, [0, 1], `contrast unmeasurable: ${l.shows} on ${l.under}, "${l.text}" at ${at(l)}`, l.by, l.plain ? `${l.shows} on ${l.under}` : l.by, apcaCheck)
+      continue
+    }
     const others = same.flatMap(s => s.all).filter(one => reads(one) < boundOf(check)).length - 1, more = others > 0 ? ` and ${others} more lines` : ''
     const ink = l.veiled ? `${l.shows} (written in ${l.colour}; a veil or a filter changes it)` : l.shows
     // Told as letters under something, these would be put on top, where they are.
     const sunk = l.plain || !alike(l.shows, l.under) ? undefined : l.sunk
     const why = sunk ? `${Math.ceil(sunk.part * 100)}% of "${l.text}" at ${at(l)} lies on ${thingUnder(sunk, sight)} in the same colour` : `${ink} on ${l.under}, "${l.text}" at ${at(l)}`
     // Such a ground is another one at another width.
-    note(check, inParts(have, MILLIONTHS), `contrast ${cutTo(have, 2)}, needs ${boundOf(check)}: ${why}${more}`, l.by, l.plain ? `${l.shows} on ${l.under}` : l.by)
+    note(check, inParts(have, MILLIONTHS), `contrast ${cutTo(have, 2)}, needs ${boundOf(check)}: ${why}${more}`, l.by, l.plain ? `${l.shows} on ${l.under}` : l.by, apcaCheck)
   }
 
   // A word that is wider than its line is told where it stands. Those that would fit have one cause, and are told together.

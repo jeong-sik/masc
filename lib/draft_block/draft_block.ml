@@ -37,21 +37,6 @@ module Draft_request_id = struct
   let compare = String.compare
 end
 
-module Attachment_id = struct
-  type t = string
-
-  let of_string s =
-    let* sha = Attachment_store.parse_id s in
-    if String.equal s (Attachment_store.id_prefix ^ sha)
-    then Ok s
-    else Error "attachment id must be canonical att_<64hex>"
-  ;;
-
-  let to_string s = s
-
-  let equal = String.equal
-end
-
 module Youtube_id = struct
   type t = string
 
@@ -281,7 +266,7 @@ type body =
   | Quote of inline
   | Callout of { tone : callout_tone; text : inline }
   | Toggle of { summary : inline }
-  | Media of { attachment : Attachment_id.t; caption : inline }
+  | Media of { attachment : Agent_core_sha256.t; caption : inline }
   | Youtube of youtube_embed
   | Math of string
   | Divider
@@ -543,7 +528,7 @@ let equal_body a b =
   | Media x ->
     (match b with
      | Media y ->
-       Attachment_id.equal x.attachment y.attachment
+       Agent_core_sha256.equal x.attachment y.attachment
        && equal_inline x.caption y.caption
      | Heading _ | Paragraph _ | Bullets _ | Numbered _ | Checklist _
      | Table _ | Code _ | Quote _ | Callout _ | Toggle _ | Youtube _ | Math _
@@ -746,7 +731,7 @@ let body_to_json = function
   | Media { attachment; caption } ->
     `Assoc
       [ "kind", `String "media"
-      ; "attachment", `String (Attachment_id.to_string attachment)
+      ; "attachment", `String (Attachment_store.id_of_sha256 attachment)
       ; "caption", inline_to_json caption
       ]
   | Youtube { id; start_sec } ->
@@ -908,7 +893,7 @@ let decode_body ~decode_inline json =
   | "media" ->
     let* fields = block ~optional:[ "caption" ] [ "attachment" ] in
     let* raw_att = req_string "attachment" fields in
-    let* attachment = Attachment_id.of_string raw_att in
+    let* attachment = Attachment_store.parse_id raw_att in
     let* caption =
       match field_opt "caption" fields with
       | Some j -> decode_inline j

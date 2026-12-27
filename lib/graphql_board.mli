@@ -93,8 +93,10 @@ val load_sub_board :
     [Hidden] when the list has none, [Failed] when the list cannot be read. *)
 
 val load_attachment :
-  attachment_reader -> string -> Attachment_store.meta Graphql_node_ref.loaded
-(** The attachment the store keeps under this id, answered as
+  attachment_reader ->
+  Agent_core_sha256.t ->
+  Attachment_store.meta Graphql_node_ref.loaded
+(** The attachment the store keeps for this digest, answered as
     [GET /api/v1/attachments/<id>] does: [Hidden] when there is none,
     [Forbidden] when it is an ephemeral one of a Keeper the caller cannot see,
     [Failed] when it cannot be read; the log then has the reason. *)

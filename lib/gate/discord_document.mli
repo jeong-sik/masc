@@ -22,12 +22,11 @@ val authored : t -> Yojson.Safe.t list
 val text : t -> string
 (** Visible document text for history, omitting controls and private URLs. *)
 
-val attachment_ids : t -> string list
 val mention_user_ids : t -> string list
 
-val visible_uploads : t -> (string * 'a) list -> (string * 'a) list
-(** Keep uploads appearing at least once outside spoilers, including
-    implicit File displays. Preserve the approved order for history. *)
+val shows : t -> string -> bool
+(** Whether the attachment of this ID appears at least once outside spoilers,
+    including implicit File displays. *)
 
 val fields :
   t -> uploads:(string * string * string) list -> ((string * Yojson.Safe.t) list, string) result

@@ -6,11 +6,9 @@ import { differ } from '../difference/differ.ts'
 import { MARK, TooMuch } from '../expand.ts'
 import type { Eyes } from './browser.ts'
 import type { Bytes } from './bytes.ts'
-import { Refusal } from '../expression.ts'
 import type { Fetcher } from '../fetch.ts'
-import type { FontFolder } from '../fonts.ts'
+import { type FontFolder, withCustomWhole } from '../fonts.ts'
 import { nameOf } from '../frames.ts'
-import { lift } from '../lift/lift.ts'
 import { outline } from '../outline.ts'
 import type { Answers, Ask, Piece, Question, Shown } from '../protocol.ts'
 import { remember, type Remembered } from '../remember.ts'
@@ -36,7 +34,6 @@ export type Answerer = { readonly [A in Asked]: (question: Extract<Question, { r
 
 const MARKED = /^e\d+(\/e\d+)*$/
 const heavy = (problem: unknown): never => { throw problem instanceof TooMuch ? new Refused('too_heavy', [problem.message]) : problem }
-const unread = (problem: unknown): never => { throw problem instanceof Refusal ? new Refused('unreadable', [problem.message]) : problem }
 
 export function openAnswers({ bytes, eyes, fonts, fetcher, ending }: Kit): Answerer {
   const facts = async (name: string): Promise<Remembered> => JSON.parse((await bytes.find(name, 'the facts of a drawing')).toString('utf8')) as Remembered
@@ -69,11 +66,16 @@ export function openAnswers({ bytes, eyes, fonts, fetcher, ending }: Kit): Answe
       return edited(held.sheet, held.parts, edits)
     },
     async fonts({ draft }) {
-      const { html, parts, foundation } = await jobOf(draft, [], bytes)
-      return { missing: await fetcher.bring(wantedBy([html, ...parts.map(p => p.html)], foundation?.values ?? new Map())) }
+      const { html, parts, foundation, fonts: customFonts = [] } = await jobOf(draft, [], bytes)
+      const wanted = wantedBy([html, ...parts.map(p => p.html)], foundation?.values ?? new Map())
+      const customNames = new Set(customFonts.map(f => f.family.toLowerCase()))
+      const filtered = customNames.size
+        ? { ...wanted, stacks: wanted.stacks.map(stack => stack.filter(name => !customNames.has(name.toLowerCase()))).filter(stack => stack.length) }
+        : wanted
+      return { missing: await fetcher.bring(filtered) }
     },
-    draw: ({ draft, frames }) => inTurn(async hand => {
-      const job = await jobOf(draft, frames.map(frameOf), bytes), made = await hand.make(job), values = job.foundation?.values ?? new Map()
+    draw: ({ draft, frames, brief }) => inTurn(async hand => {
+      const job = await jobOf(draft, frames.map(frameOf), bytes, brief), made = await hand.make(job), values = job.foundation?.values ?? new Map()
       const keep = async (shown: (typeof made.shown)[number]): Promise<Shown> => {
         const { seen, picture, glance } = shown
         const [a, b, c, d] = await Promise.all([picture, glance, outline({ ...seen, carried: made.carried }, values), JSON.stringify(remember(shown, values, made.parts.built, made.specimen))].map(bytes.put))
@@ -127,11 +129,11 @@ export function openAnswers({ bytes, eyes, fonts, fetcher, ending }: Kit): Answe
       return { picture: await bytes.put(picture), width, height }
     }),
     async carry({ draft, page, pictures, name, version, story }) {
-      const { html, specimen, lang, foundation, parts, assets } = await jobOf(draft, [], bytes), drawn = (await bytes.find(page, 'the page')).toString('utf8')
+      const { html, specimen, lang, foundation, parts, assets, fonts: customFonts = [] } = await jobOf(draft, [], bytes), drawn = (await bytes.find(page, 'the page')).toString('utf8')
       const drawings = await Promise.all(pictures.map(async p => ({ frame: nameOf(frameOf(p.frame)), picture: await bytes.find(p.picture, `the picture at ${p.frame}`) })))
-      const { files, lost } = await carry({ name, version, story, lang, foundation, sheet: specimen ? undefined : html, parts, assets, page: drawn, drawings }, fonts).catch(heavy), packed = tar(files)
+      const { files, lost } = await carry({ name, version, story, lang, foundation, sheet: specimen ? undefined : html, parts, assets, page: drawn, drawings }, withCustomWhole(fonts, customFonts)).catch(heavy), packed = tar(files)
       return { tar: await bytes.put(packed), bytes: packed.length, files: files.map(f => ({ name: f.name, bytes: f.data.length })), lost }
     },
-    lift: ({ from, bytes: name, name: called, lang }) => inTurn(async () => lift(from, await bytes.find(name, 'what is to be read'), called, lang, eyes).catch(unread)),
+    lift: async () => refuse('bad_question', 'this program does not read other formats yet'),
   }
 }

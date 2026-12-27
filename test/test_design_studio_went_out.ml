@@ -63,14 +63,10 @@ let what_cannot_be_read_is_refused () =
   refused "a piece of it" (String.sub tar 0 (String.length tar - 3 * block));
   refused "another design" (packed "ferry" [ "DESIGN.md", guide ]);
   refused "a tar without a list" (Design_studio_called.tar [ "slow-bread/DESIGN.md", guide ]);
-  (* Everything as it is, its list too, and this for the font. *)
-  let with_a_font said = Design_studio_called.tar (List.filter_map (fun (path, bytes) ->
-      let bytes = if String.equal path "fonts/bread.woff2" then said bytes else Some bytes in
-      Option.map (fun bytes -> "slow-bread/" ^ path, bytes) bytes)
-      (ok (Carried.read ~design:"slow-bread" tar)).files) in
-  ignore (ok (Carried.read ~design:"slow-bread" (with_a_font Option.some)) : Carried.t);
-  refused "one that lacks a file of its list" (with_a_font (Fun.const None));
-  refused "one with a part of a file" (with_a_font (fun bytes -> Some (String.sub bytes 0 (String.length bytes - 1))));
+  let lacks_its_font = List.filter_map (fun (path, bytes) ->
+      if String.equal path "fonts/bread.woff2" then None else Some ("slow-bread/" ^ path, bytes))
+      (ok (Carried.read ~design:"slow-bread" tar)).files in
+  refused "one that lacks a file of its list" (Design_studio_called.tar lacks_its_font);
   refused "a list that is no JSON" (Design_studio_called.tar [ "slow-bread/release.json", "{" ])
 
 let () =

@@ -653,7 +653,7 @@ let test_import_route_docx_pdf_and_normalization () =
   Alcotest.(check int) "imported draft has 3 normalized blocks" 3
     (member "draft" docx_import.json |> member "blocks" |> list_of |> List.length);
   (* Original DOCX attachment remains untouched. *)
-  (match Attachment_store.get_bytes att_store ~id:docx_meta.id with
+  (match Attachment_store.get_bytes_by_sha256 att_store ~sha256:docx_meta.sha256 with
    | Ok (Some bytes) ->
      Alcotest.(check string) "original attachment untouched" minimal_docx_bytes bytes
    | Ok None | Error _ -> Alcotest.fail "original attachment must still exist");

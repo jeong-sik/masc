@@ -1171,7 +1171,10 @@ let a_member_reads_what_the_workspace_shares () =
           .status
       in
       let others_frame_retention () =
-        match Attachment_store.get_meta attachments ~id:others_frame with
+        match
+          Attachment_store.get_meta_by_sha256 attachments
+            ~sha256:(Result.get_ok (Attachment_store.parse_id others_frame))
+        with
         | Ok (Some meta) -> Attachment_store.retention_to_wire_string meta.retention
         | Ok None -> Alcotest.fail "the frame is gone"
         | Error error -> Alcotest.fail (Attachment_store.get_error_to_string error)

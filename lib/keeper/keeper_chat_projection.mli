@@ -43,7 +43,7 @@ val approval_lifecycle_fields : approval_lifecycle option -> (string * Yojson.Sa
     call stored. Without that lookup a tool row lists none. *)
 val message_to_json :
   ?base_dir:string ->
-  ?tool_made_attachments:(Ids.Execution_id.t -> string list) ->
+  ?tool_made_attachments:(Ids.Execution_id.t -> Agent_core_sha256.t list) ->
   ?omit_stream_contract:bool ->
   trace_lookup_available:bool -> trace_block:chat_block option ->
   chat_message -> Yojson.Safe.t

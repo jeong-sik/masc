@@ -1,6 +1,6 @@
 /** One brief, sent to a Keeper the person picks. Goals only help find a recipient. */
 import { signal, type Signal } from '@preact/signals-react'
-import { useState, type ChangeEvent } from 'react'
+import { useEffect, useState, type ChangeEvent } from 'react'
 import { readInlineData } from 'relay-runtime'
 import goalRow, { type PulseGoalRow_goal$key } from '../../__generated__/PulseGoalRow_goal.graphql'
 import goalList, { type PulseGoalsQuery } from '../../__generated__/PulseGoalsQuery.graphql'
@@ -8,11 +8,14 @@ import { INBOX_READ_TTL_MS } from '../../config/constants'
 import { noticeNamesFor } from '../../core/observer-notice'
 import { answerRoot, createStoreRead, useStoreRead } from '../../core/relay-store-read'
 import { html } from '../../lib/html'
-import { entityPath, ROUTE } from '../../routes/paths'
+import { designDraftLink, entityPath, ROUTE } from '../../routes/paths'
 import { loadKeeperRosterSource } from '../keepers/keeper-roster-read'
+import type { Card } from './design-answers'
 import type { Board } from './design-board'
-import { ReferenceEditor, ReferencePicture, type Reference } from './design-reference'
+import { ReferenceEditor, ReferencePicture, referenceOf, type Reference } from './design-reference'
 import { receipt, send, useRecipients, type RequestState, type Writing } from './design-request'
+import { RevisionRequest } from './design-revision'
+import { troubleIn } from './design-store'
 import './design-start.css'
 
 // Reuse the persisted Goal summary. Opening the board alone reads neither this nor the roster.
@@ -42,10 +45,28 @@ interface Brief extends Writing {
 
 type State = RequestState<Brief>
 const blank: Brief = { kind: 'writing', text: '', goalId: '', keeper: '', reference: null }
-const briefs = new WeakMap<Board, Signal<State>>()
+const kinds = [
+  { kind: 'screen', name: '새 화면' },
+  { kind: 'change', name: '기존 시안 변경' },
+  { kind: 'parts', name: '기본 컴포넌트' },
+] as const
+type Kind = typeof kinds[number]['kind']
+type NewKind = Exclude<Kind, 'change'>
+interface Original { readonly design: string; readonly draft: number | null }
+
+// Switching kinds must keep each recipient, text, reference and outstanding operation together.
+function opening() {
+  return {
+    kind: signal<Kind>('screen'),
+    screen: signal<State>(blank),
+    parts: signal<State>(blank),
+    change: signal<Original>({ design: '', draft: null }),
+  }
+}
+const briefs = new WeakMap<Board, ReturnType<typeof opening>>()
 
 function briefOn(board: Board) {
-  const request = briefs.get(board) ?? signal<State>(blank)
+  const request = briefs.get(board) ?? opening()
   briefs.set(board, request)
   return request
 }
@@ -54,26 +75,86 @@ export function messageOf(
   text: string,
   goal: { readonly goalId: string; readonly title: string } | undefined,
   reference: Reference | null = null,
+  kind: NewKind = 'screen',
 ): string {
+  const parts = kind === 'parts'
   return [
-    'Design Studio에서 새 디자인을 시작해 주세요.',
+    parts ? 'Design Studio에서 재사용할 기본 컴포넌트 견본을 새 디자인으로 만들어 주세요.'
+      : 'Design Studio에서 새 디자인을 시작해 주세요.',
     goal && `관련 Goal — ${goal.title} (${goal.goalId})`,
     text.trim(),
     reference?.link ? `참고할 원본 — ${reference.link.href}` : '',
     reference?.image ? '첨부한 화면도 참고해 주세요.' : '',
-    '시안 수를 따로 정하지 않았다면 서로 다른 시안 두 개를 만들어 주세요.',
+    parts ? '색·글꼴·간격은 foundation으로 정리하고, 반복할 요소는 이름을 붙여 parts로 등록해 주세요.' : null,
+    parts ? '한 견본 화면에 사용 예와 요청한 상태를 보여 주세요. 다음 시안에서 재사용할 수 있게 해 주세요.'
+      : '시안 수를 따로 정하지 않았다면 서로 다른 시안 두 개를 만들어 주세요.',
     '보드에 올려 제가 고르게 해 주세요. 기존 디자인과 제품 코드는 그대로 두고 내보내지 마세요.',
   ].filter(Boolean).join('\n')
 }
 
-export function DesignStart({ board, owners }: { board: Board; owners: readonly string[] }) {
-  const request = briefOn(board)
+interface StartProps { readonly board: Board; readonly designs: readonly Card[] }
+
+function ChangeDraft({ board, designs, choice }: StartProps & { choice: Signal<Original> }) {
+  const { design, draft } = choice.value
+  const card = designs.find(row => row.design === design)
+  const name = card?.design
+  useEffect(() => name === undefined ? undefined : board.store.watchDesign(name), [board.store, name])
+  const reading = name === undefined ? undefined : board.store.design(name).value
+  const error = reading && troubleIn(reading)
+  const loaded = reading?.kind === 'known' && !error ? reading.value : undefined
+  const selected = loaded?.drafts.find(row => row.n === draft)
+  return html`
+    <div className="db-start-choices">
+      <label>디자인
+        <select value=${name ?? ''} onChange=${({ currentTarget }: ChangeEvent<HTMLSelectElement>) => {
+          choice.value = { design: currentTarget.value, draft: null }
+        }}>
+          <option value="">디자인 선택</option>
+          ${designs.map(row => html`<option key=${row.design} value=${row.design}>${row.design} · ${row.brief}</option>`)}
+        </select>
+      </label>
+      <label>기준 시안
+        <select value=${selected?.n ?? ''} disabled=${!loaded}
+          onChange=${({ currentTarget }: ChangeEvent<HTMLSelectElement>) => {
+            const chosen = loaded?.drafts.find(row => String(row.n) === currentTarget.value)
+            choice.value = { design, draft: chosen?.n ?? null }
+          }}>
+          <option value="">시안 선택</option>
+          ${loaded?.drafts.map(row => html`<option key=${row.n} value=${row.n}>시안 ${row.n}${row.note && ' · ' + row.note}</option>`)}
+        </select>
+      </label>
+    </div>
+    ${!designs.length && html`<p>먼저 새 화면이나 기본 컴포넌트를 요청해 주세요.</p>`}
+    ${reading?.kind === 'unread' && html`<p role="status">시안을 읽고 있습니다.</p>`}
+    ${error && html`<p role="alert">${error} <button type="button" onClick=${board.refresh}>다시 읽기</button></p>`}
+    ${loaded && selected && html`
+      <a href=${'#' + designDraftLink(board.installationId, design, selected.n)}>시안 ${selected.n} 보기</a>
+      <${RevisionRequest} board=${board} design=${loaded} draft=${selected.n} reference=${referenceOf(board, design).value} />`}
+  `
+}
+
+export function DesignStart({ board, designs }: StartProps) {
+  const opened = briefOn(board)
+  const kind = opened.kind.value
+  return html`
+    <section className="db-start" aria-label="새 디자인 요청">
+      <div className="db-brief-kinds" role="group" aria-label="요청 종류">
+        ${kinds.map(item => html`
+          <button key=${item.kind} type="button" aria-pressed=${item.kind === kind}
+            onClick=${() => { opened.kind.value = item.kind }}>${item.name}</button>`)}
+      </div>
+      ${kind === 'change'
+        ? html`<${ChangeDraft} board=${board} designs=${designs} choice=${opened.change} />`
+        : html`<${NewDesign} key=${kind} kind=${kind} request=${opened[kind]} owners=${designs.map(row => row.owner)} />`}
+    </section>`
+}
+
+function NewDesign({ kind, request, owners }: { kind: NewKind; request: Signal<State>; owners: readonly string[] }) {
   const state = request.value
   const { people, roster } = useRecipients()
   const { choices, loading, unavailable } = useGoalChoices()
   const [editingReference, setEditingReference] = useState(false)
-  if (state.kind !== 'writing') return html`
-    <section className="db-start" aria-label="새 디자인 요청">${receipt(request, state, blank, people)}</section>`
+  if (state.kind !== 'writing') return receipt(request, state, blank, people)
 
   const goal = choices.find(row => row.goalId === state.goalId)
   const missing = state.goalId !== '' && !goal
@@ -100,10 +181,10 @@ export function DesignStart({ board, owners }: { board: Board; owners: readonly 
   }
 
   return html`
-    <section className="db-start" aria-label="새 디자인 요청">
-      <label>어떤 화면이 필요한가요?
+      <label>${kind === 'parts' ? '어떤 컴포넌트가 필요한가요?' : '어떤 화면이 필요한가요?'}
         <textarea className="db-words" rows="3" autoFocus value=${state.text}
-          placeholder="예) 오늘 경기의 장소와 중계 링크를 한눈에 볼 수 있는 모바일 화면"
+          placeholder=${kind === 'parts' ? '예) 경기 카드와 복사 버튼의 기본·눌림·완료 상태'
+            : '예) 오늘 경기의 장소와 중계 링크를 한눈에 볼 수 있는 모바일 화면'}
           onInput=${({ currentTarget }: ChangeEvent<HTMLTextAreaElement>) => write({ text: currentTarget.value })}></textarea>
       </label>
       <div className="db-start-choices">
@@ -163,10 +244,13 @@ export function DesignStart({ board, owners }: { board: Board; owners: readonly 
           : state.keeper && !keeper && html`<p role="alert">받는 Keeper를 다시 선택해 주세요.</p>`}
       ${state.error && html`<p role="alert">${state.error}</p>`}
       <div className="db-start-send">
-        <p>따로 정하지 않으면 시안 두 개를 요청해요.</p>
+        <p>${kind === 'parts' ? '색·글꼴·간격과 사용 예를 한 화면에 요청해요.' : '따로 정하지 않으면 시안 두 개를 요청해요.'}</p>
         <button type="button" className="db-key" disabled=${!ready} onClick=${() => {
-          if (ready) void send(request, state, keeper.name, messageOf(state.text, goal, state.reference), state.reference?.image?.file)
+          if (ready) {
+            setEditingReference(false)
+            void send(request, state, keeper.name, messageOf(state.text, goal, state.reference, kind), state.reference?.image?.file)
+          }
         }}>요청 보내기</button>
       </div>
-    </section>`
+    `
 }

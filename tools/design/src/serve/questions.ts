@@ -4,7 +4,7 @@ import { isAbsolute } from 'node:path'
 import { NAME, VERSION } from '../carry/carry.ts'
 import { FACETS, type Sort } from '../foundation.ts'
 import type {
-  Ask, Beside, Carry, Case, Differ, Draft, DrawDraft, EditSheet, FetchFonts, Foundation, Hello, Lift, Line, Look, Picture, Piece, Place, Question,
+  Ask, Beside, Carry, Case, CustomFont, Differ, Draft, DrawDraft, EditSheet, FetchFonts, Foundation, Hello, Lift, Line, Look, Picture, Piece, Place, Question,
   Inspect, ReadChanges, ReadElement, ReadFoundation, ReadFrames, SheetEdit, State, Stress,
 } from '../protocol.ts'
 import { isSha } from '../store.ts'
@@ -16,6 +16,7 @@ interface Maybe<T> { readonly maybe: Read<T> }
 const wrong = (at: string, why: string): never => refuse('bad_question', `${at} ${why}`)
 
 const text: Read<string> = (value, at) => (typeof value === 'string' ? value : wrong(at, 'has to be a text'))
+const flag: Read<boolean> = (value, at) => (typeof value === 'boolean' ? value : wrong(at, 'has to be true or false'))
 const such = (is: (text: string) => boolean, what: string): Read<string> => (value, at) => (is(text(value, at)) ? text(value, at) : wrong(at, `has to be ${what}`))
 /** A name that a person or a Keeper wrote. */
 const written = (pattern: RegExp, how: string): Read<string> => (value, at) => (pattern.test(text(value, at)) ? text(value, at) : refuse('unreadable', `"${text(value, at)}" ${how}`))
@@ -56,7 +57,40 @@ const picture = record<Picture>({
   name: written(/^[\w-][\w./-]*$/, 'is not the name of a picture; write letters from a to z, digits, dots and hyphens, such as loaf.webp'),
   type: such(t => /^image\/[\w.+-]+$/.test(t), 'the type of a picture, such as image/webp'), bytes: sha,
 })
-const draft = record<Draft>({ lang, foundation: maybe(foundation), order: list(text), sheet: sha, parts: distinct(list(piece)), pictures: distinct(list(picture)) })
+const RESERVED_FAMILIES = new Set([
+  'serif', 'sans-serif', 'monospace', 'cursive', 'fantasy', 'system-ui', 'ui-serif', 'ui-sans-serif',
+  'ui-monospace', 'ui-rounded', 'emoji', 'math', 'fangsong', 'inherit', 'initial', 'unset', 'revert',
+  'revert-layer', 'default',
+])
+const isSafeFontFamily = (value: string): boolean =>
+  value.length >= 1 && value.length <= 80 && /^[A-Za-z0-9](?:[A-Za-z0-9 _-]*[A-Za-z0-9])?$/.test(value)
+  && !RESERVED_FAMILIES.has(value.toLowerCase())
+const isFontWeight = (value: string): boolean => {
+  const parts = value.split(' ')
+  if (parts.length !== 1 && parts.length !== 2) return false
+  const nums = parts.map(p => (/^[1-9]\d{0,3}$/.test(p) ? Number(p) : NaN))
+  if (nums.some(n => !Number.isSafeInteger(n) || n < 1 || n > 1000)) return false
+  return nums.length === 1 || nums[0]! <= nums[1]!
+}
+const MOST_FONTS = 16
+const customFont = record<CustomFont>({
+  family: such(isSafeFontFamily, 'a safe CSS font family name such as Pretendard'),
+  type: one('font/woff2', 'font/ttf', 'font/otf'),
+  bytes: sha,
+  weight: maybe(such(isFontWeight, 'a font weight from 1 to 1000 or an ascending range such as 100 900')),
+  italic: maybe(flag),
+})
+const distinctFonts = (all: Read<readonly CustomFont[]>): Read<readonly CustomFont[]> => (value, at) => {
+  const read = all(value, at)
+  const key = (f: CustomFont) => `${f.family.toLowerCase()}|${f.weight ?? ''}|${Boolean(f.italic)}`
+  const twice = read.find((f, i) => read.findIndex(r => key(r) === key(f)) < i)
+  return twice ? wrong(at, `has font face "${twice.family}" twice`) : read
+}
+const draft = record<Draft>({
+  lang, foundation: maybe(foundation), order: list(text), sheet: sha,
+  parts: distinct(list(piece)), pictures: distinct(list(picture)),
+  fonts: maybe(distinctFonts(list(customFont, 0, MOST_FONTS))),
+})
 
 const where = one('before', 'after', 'first', 'last')
 const swap = record<Extract<SheetEdit, { old: string }>>({ in: maybe(text), old: text, new: text })

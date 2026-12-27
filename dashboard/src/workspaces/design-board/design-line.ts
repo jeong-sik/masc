@@ -5,7 +5,24 @@ import type { ApiError } from '../../core/transport'
 import { err, ok, type Result } from '../../lib/result'
 import { isRecord } from '../../lib/type-guards'
 import { WireParseError } from '../../lib/wire-schema'
-import { readers, type Piece, type Results, type Word } from './design-answers'
+import { readers, type Facet, type Piece, type Results, type Word } from './design-answers'
+
+export interface MixAmendEntry {
+  readonly name: string
+  readonly value: string
+}
+
+export interface MixFields {
+  readonly design: string
+  readonly base_draft: number
+  readonly base_render: string
+  readonly donor_design?: string
+  readonly donor_draft?: number
+  readonly donor_render?: string
+  readonly facets?: readonly Facet[]
+  readonly amend?: readonly MixAmendEntry[]
+  readonly note?: string
+}
 
 interface ComparisonSide {
   readonly draft: number
@@ -19,6 +36,8 @@ export interface Readings {
   readonly picture: { readonly sha: string; readonly from?: number }
   readonly inspect: { readonly design: string; readonly picture: string } & Omit<Word, 'say'>
   readonly compare: { readonly design: string; readonly frame: string; readonly before: ComparisonSide; readonly after: ComparisonSide }
+  readonly foundation: { readonly design: string; readonly draft: number; readonly render: string }
+  readonly mix_preview: MixFields
 }
 
 /** What a person can do there. */
@@ -27,6 +46,7 @@ export interface Acts {
   readonly unpin: { readonly design: string; readonly id: number }
   /** Lets a Keeper read and change a design, or no longer. */
   readonly reader: { readonly design: string; readonly keeper: string; readonly enabled: boolean }
+  readonly mix_apply: MixFields
 }
 
 /** What was read, or what to tell the person about why it was not. */
@@ -84,6 +104,8 @@ export interface Wanted {
 
 export interface Line {
   read<K extends keyof Readings>(kind: K, fields: Readings[K]): Promise<Reply<Results[K]>>
+  /** Leave superseded read calls out of the worker queue. */
+  readIfCurrent<K extends keyof Readings>(kind: K, fields: Readings[K], current: () => boolean): Promise<Reply<Results[K]> | null>
   /** Leave superseded pointer positions out of the worker queue. */
   inspect(fields: Readings['inspect'], current: () => boolean): Promise<Reply<Results['inspect']> | null>
   /** What a person does goes before everything that is only read. */
@@ -131,6 +153,7 @@ export function openLine(post: Post): Line {
   })
   return {
     read: (kind, fields) => queued(readings, async () => replyOf(await send(kind, fields))),
+    readIfCurrent: (kind, fields, current) => queued(readings, async () => current() ? replyOf(await send(kind, fields)) : null),
     inspect: (fields, current) => queued(readings, async () => current() ? replyOf(await send('inspect', fields)) : null),
     act: (kind, fields) => queued(acts, () => send(kind, fields)),
     actIfCurrent: (kind, fields, current) => queued(acts, async () => current() ? send(kind, fields) : null),

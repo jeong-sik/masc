@@ -26,8 +26,8 @@ type saved = {
   sha256 : Agent_core_sha256.t;
   frontmatter : Wiki_page.frontmatter;
   updated : Wiki_page.Line.t;
-  media_refs : string list;
-  missing_media_refs : string list;
+  media_refs : Agent_core_sha256.t list;
+  missing_media_refs : Agent_core_sha256.t list;
   warnings : string list;
 }
 

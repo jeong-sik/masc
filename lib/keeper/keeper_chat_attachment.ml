@@ -5,22 +5,26 @@ let of_meta ~name (meta : Attachment_store.meta) : Keeper_chat_types.attachment 
     | None -> Option.value meta.filename ~default:meta.id
   in
   { id = meta.id
-  ; att_type = meta.kind
+  ; att_type = Attachment_store.media_kind_of_content meta.content
   ; name
   ; size = meta.bytes
-  ; mime_type = meta.mime_type
+  ; mime_type = Attachment_store.mime_type_of_content meta.content
   ; data = Attachment_store.url_of_id meta.id
   ; width = meta.width
   ; height = meta.height }
 
+let stored_sha256 (att : Keeper_chat_types.attachment) =
+  match Attachment_store.sha256_of_reference att.id with
+  | Some _ as sha256 -> sha256
+  | None -> Attachment_store.sha256_of_reference att.data
+
 let read_diagnostic = function
-  | Attachment_store.Invalid_id _ -> "invalid attachment ID"
-  | Corrupt_metadata { id; _ } -> "corrupt metadata for " ^ id
+  | Attachment_store.Corrupt_metadata { id; _ } -> "corrupt metadata for " ^ id
   | Integrity_mismatch { id; _ } -> "integrity mismatch for " ^ id
   | Read_failed detail -> Keeper_request_failure.sanitize_person_text detail
 ;;
 
-let restore ~store ~keeper (saved : Keeper_chat_types.attachment) =
+let restore ~store ~keeper ~sha256 (saved : Keeper_chat_types.attachment) =
   let open Result.Syntax in
   let read_error summary error =
     Log.Keeper.warn ~keeper_name:keeper "attachment replay: %s (%s)" summary
@@ -28,18 +32,20 @@ let restore ~store ~keeper (saved : Keeper_chat_types.attachment) =
     summary
   in
   let* readable =
-    Attachment_store.can_keeper_read store ~keeper ~id_or_sha256:saved.id
+    Attachment_store.can_keeper_read store ~keeper ~sha256
     |> Result.map_error (read_error "The accepted attachment cannot be read")
   in
   if not readable then Error "The accepted attachment is no longer available"
   else
     let* meta =
-      Attachment_store.get_meta store ~id:saved.id
+      Attachment_store.get_meta_by_sha256 store ~sha256
       |> Result.map_error (read_error "The accepted attachment metadata cannot be read")
     in
     match meta with
-    | Some meta when meta.kind = saved.att_type && String.equal meta.mime_type saved.mime_type
-                     && meta.bytes = saved.size && String.equal meta.id saved.id ->
+    | Some meta
+      when Attachment_store.media_kind_of_content meta.content = saved.att_type
+           && String.equal (Attachment_store.mime_type_of_content meta.content) saved.mime_type
+           && meta.bytes = saved.size ->
       Ok (of_meta ~name:(Some saved.name) meta)
     | Some _ -> Error "The accepted attachment no longer matches its stored metadata"
     | None -> Error "The accepted attachment is missing"

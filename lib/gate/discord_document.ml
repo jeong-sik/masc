@@ -270,11 +270,8 @@ type t =
   ; placements : (string * placement) list }
 
 let authored t = t.authored
-let attachment_ids t = t.ids
 let mention_user_ids t = t.users
-let visible_uploads t uploads =
-  List.filter (fun (id, _) -> List.mem id t.visible_ids) uploads
-;;
+let shows t id = List.mem id t.visible_ids
 
 let text t =
   let body, _attachments = Discord_message_body.read (`Assoc (C.fields_of t.nodes)) in

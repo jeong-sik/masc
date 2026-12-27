@@ -9,8 +9,6 @@ import type { Loss } from '../loss.ts'
 import { type Decided, valueOf } from './decided.ts'
 
 export const TAILWIND = 'tailwind.css'
-/** Whoever reads such a file again knows it for one of ours by these words. */
-export const OPENING = 'as classes of Tailwind v4: bg-paper, text-title, p-gap.'
 
 /** The namespaces of the theme, https://tailwindcss.com/docs/theme#theme-variable-namespaces, with what begins their classes. Where two of them share that, one name would stand for two things. */
 const CLASSES = {
@@ -87,7 +85,7 @@ export function tailwind(decided: Decided): { readonly css: string; readonly los
     const size = place.part && sizes.get(`${name.split('.').slice(0, -1).join('.')}.size`)
     return [...place.spaces.map(space => (one ? `${space}-${one}` : space)), ...(size === undefined ? [] : [`--text-${size}--${place.part}`])].map(to => `  ${to}: var(${cssName(name)});`)
   })
-  return { lost, css: `/* The names of ${read.name} ${OPENING} Your style sheet begins with
+  return { lost, css: `/* The names of ${read.name} as classes of Tailwind v4: bg-paper, text-title, p-gap. Your style sheet begins with
 
      @import "./ground.css";
      @import "./foundation.css";

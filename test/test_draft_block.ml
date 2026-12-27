@@ -42,16 +42,18 @@ let test_ids_and_constructors () =
     "non-uuid request id rejected"
     true
     (Result.is_error (B.Draft_request_id.of_string "req-1"));
-  let att = B.Attachment_id.of_string sample_att |> ok_str in
-  Alcotest.(check string) "attachment id" sample_att (B.Attachment_id.to_string att);
+  let read_media attachment =
+    B.body_of_json (`Assoc [ "kind", `String "media"; "attachment", `String attachment ])
+  in
+  Alcotest.(check bool) "attachment id read" true (Result.is_ok (read_media sample_att));
   Alcotest.(check bool)
     "bare sha256 rejected"
     true
-    (Result.is_error (B.Attachment_id.of_string (String.make 64 'a')));
+    (Result.is_error (read_media (String.make 64 'a')));
   Alcotest.(check bool)
     "uppercase attachment id rejected"
     true
-    (Result.is_error (B.Attachment_id.of_string ("att_" ^ String.make 64 'A')));
+    (Result.is_error (read_media ("att_" ^ String.make 64 'A')));
   let yt = B.Youtube_id.of_string "dQw4w9WgXcQ" |> ok_str in
   Alcotest.(check bool)
     "negative start_sec rejected"
@@ -100,7 +102,7 @@ let test_parse_inline_mentions () =
 ;;
 
 let test_markdown_roundtrip () =
-  let att = B.Attachment_id.of_string sample_att |> ok_str in
+  let att = Attachment_store.parse_id sample_att |> ok_str in
   let yt_id = B.Youtube_id.of_string "dQw4w9WgXcQ" |> ok_str in
   let yt = B.youtube_embed ~start_sec:42 yt_id |> ok_str in
   let doc : Md.doc_node list =

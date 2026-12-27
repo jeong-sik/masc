@@ -152,7 +152,12 @@ let a_slow_one_goes_out_once ~sw folder =
   let told = after_ten_seconds ~sw run "design_release" (release []) in
   is "nobody waits for ever" true told.refused;
   has told.text "Send the same call again";
-  goes_on folder run;
+  let asked = last run.played in
+  (match knows ~kept:run.kit.kept ~drawn:(Bytes.create (Filename.concat folder "drawn")) asked with
+   | Answers answer -> answers run.played asked.id answer
+   | Refuses _ | Waits -> Alcotest.fail "it can pack that");
+  (* Nobody waits at that moment. *)
+  settle ();
   ignore (does run "design_release" (release []) : told);
   Alcotest.(check int) "the files were packed once" 1 (List.length (carried run));
   texts "and went out once" [ "slow-bread@1.0.0" ] (out run)

@@ -10,17 +10,20 @@ val validate_uploads :
 
 val validate_document :
   base_path:string -> channel_id:string -> ?reply_to_message_id:string ->
-  Discord_document.t -> (unit, string) result
+  files:Keeper_surface_post.discord_files -> Discord_document.t -> (unit, string) result
 (** Check placement and encoded size from stored metadata before making
-    attachments durable. The caller checks that the Keeper may read them. *)
+    attachments durable. [files] are the ones the layout was made for. The
+    caller checks that the Keeper may read them. *)
 
 val prepare_document :
   base_path:string -> channel_id:string -> ?reply_to_message_id:string ->
-  Discord_document.t ->
-  (Discord_rest_client.document * (string * Discord_rest_client.upload) list, string) result
+  files:Keeper_surface_post.discord_files -> Discord_document.t ->
+  ( Discord_rest_client.document * (Agent_core_sha256.t * Discord_rest_client.upload) list
+  , string )
+  result
 (** Re-read files in approved order after the approval. Return the complete V2
-    request and the ID/upload pair of every file, also of one behind a spoiler.
-    Local history keeps only {!Discord_document.visible_uploads} of them. *)
+    request and every file with its upload, also one behind a spoiler. Local
+    history keeps only those that {!Discord_document.shows}. *)
 
 val prepare :
   approved:Keeper_post_uploads.t -> base_path:string ->

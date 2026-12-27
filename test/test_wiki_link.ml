@@ -98,7 +98,8 @@ let test_title_and_angle_target () =
 ;;
 
 let embed_target_to_string = function
-  | L.Media_embed reference -> "media:" ^ Masc.Workspace_media.sha256 reference
+  | L.Media_embed reference ->
+    "media:" ^ Agent_core_sha256.to_hex (Masc.Workspace_media.sha256 reference)
   | L.Wiki_embed slug -> "wiki:" ^ slug
   | L.Artifact_embed id -> "artifact:" ^ id
   | L.Invalid_embed { kind; raw } ->
@@ -208,7 +209,7 @@ let test_extract_embeds_and_media_refs () =
     (list string)
     "media_refs sorted and deduplicated"
     [ sample_sha_a; sample_sha_b ]
-    (L.media_refs_of_embeds embeds)
+    (List.map Agent_core_sha256.to_hex (L.media_refs_of_embeds embeds))
 ;;
 
 let test_embed_code_and_non_media_images_skipped () =

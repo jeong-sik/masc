@@ -40,8 +40,9 @@ type cause =
       { schedule_id : string
       ; title : string option
             (** The title of the schedule's wake as it is now, redacted.
-                [None] when it was given none, when the schedule is gone, and
-                when the store could not be read, which is logged. *)
+                [None] when it was given none, when the schedule is gone or
+                now wakes another Keeper, and when the store could not be
+                read, which is logged. *)
       }
   | Task of { task_id : string }
   | Board_post of { post_id : string }

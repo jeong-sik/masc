@@ -7,6 +7,7 @@
 이 안내에는 0.92.0 뒤에 바뀐 것만 있습니다. 백업, 검사, 설치, 되돌리기의 명령은
 [0.89.0에서 0.90.0으로 올리기](upgrade-0.89-to-0.90.ko.md)의 것을 이름만 바꿔 씁니다. 그 안내의
 1단계와 3단계는 하지 않습니다.
+서버를 멈추기 전에 [Keeper와 Add-on의 읽기 권한](#keeper와-add-on의-읽기-권한)을 확인합니다.
 
 1. **0.92.0이 도는 동안** [masc 밖의 앱과 감시 도구](#masc-밖의-앱과-감시-도구),
    [공식 클라이언트가 시작하는 폴더](#공식-클라이언트가-시작하는-폴더),
@@ -43,6 +44,8 @@ grep -rnE \
   -e '(board/reactions|boardPosts?([^a-zA-Z]|$))' \
   -e '(goals/confirmation|goalConfirmation)' \
   -e '(keeper-memory-health|[kK]eeperMemoryHealth)' \
+  -e '(inputJson|outputExcerpt|PatchbayCheckRun|VerificationToolObservation)' \
+  -e '(attached-tools|masc_operator_snapshot|masc_operator_digest|withheld_change_count)' \
   -e '/graphql([^a-zA-Z]|$)' \
   "$WATCHERS"
 ```
@@ -124,6 +127,46 @@ diff -U0 -F '^[a-z]' schema-v0.92.0.graphql schema-v0.93.0.graphql | grep -E '^(
 `dashboardLogs`에서는 로그 출처(`source`)와 설치 ID(`query.installation`)를 계속 읽을 수 있습니다.
 읽지 못한 줄 수(`query.unreadableRows`)는 실시간 로그에서 `null`입니다.
 설치별 로그 파일을 모두 읽으면 `0`입니다.
+
+## Keeper와 Add-on의 읽기 권한
+
+### 앱과 토큰
+
+**Keeper 목록을 GraphQL로 읽으려면 토큰에 `read_state`가 필요합니다** (#63520).
+0.92에서 `use_tool`만으로 목록을 읽던 앱도 확인합니다. 목록에는 실패 종류와 횟수가 나옵니다.
+실패한 턴이나 도구, 모델 제공자가 남긴 원문은 해당 Keeper를 읽을 수 있는 사람에게만 보입니다.
+관리자도 토큰으로 운영 Keeper의 원문이나 공유 기억을 읽으려면 `manage_operator_keeper`가 필요합니다.
+
+확인을 기다리는 운영자 작업은 관리자의 브라우저 세션에서 확인합니다.
+토큰으로 `masc_operator_snapshot`이나 `masc_operator_digest`를 부르면 목록과 개수에서 빠집니다.
+`GET /api/v1/keepers/oauth/attached-tools`에 읽을 수 없는 Keeper를 지정하면 403을 받습니다 (#63527).
+
+**검증과 Patchbay의 검사 결과를 읽는 앱은 다음 네 칸에 `null`이 와도 실행 기록을 보여 줘야 합니다** (#63525).
+해당 Keeper를 읽을 수 없으면 도구가 받은 입력과 돌려준 글, 검사에 제출한 경로와 종료 문장이 가려집니다.
+
+| GraphQL 필드 | 값이 없을 때 |
+|---|---|
+| `VerificationToolObservation.inputJson`, `VerificationToolObservation.outputExcerpt` | 입력을 JSON으로 풀지 않고 출력도 생략합니다. 도구 이름과 결과는 남습니다. |
+| `PatchbayCheckRun.artifacts`, `PatchbayCheckRunEnded.sentence` | 경로와 문장을 생략합니다. 검사가 어떻게 끝났는지는 볼 수 있습니다. |
+
+### 공유 기억과 예약
+
+**공유 기억에는 읽을 수 있는 Keeper가 남긴 문장만 보입니다** (#63521).
+`masc://world-memory/log`의 순번과 개수도 읽는 사람에 따라 달라집니다.
+숨긴 변경 수를 나타내던 `withheld_change_count`는 없어집니다.
+계정 기록에 없는 Keeper가 남긴 문장은 관리자도 읽을 수 없습니다.
+계정 도입 전부터 쓰던 운영 Keeper라면 서버를 멈춘 뒤
+`masc auth register-operator-keepers --keeper <이름>`으로 등록합니다.
+
+**선언에 `binding.records`가 있는 Add-on은 운영자만 씁니다** (#63523).
+운영자 퀴즈처럼 이 설정을 쓰는 Add-on의 기존 기록과 질문도 관리자에게만 보입니다.
+이 Add-on의 출력을 `lane_output`으로 받는 선언은 운영자가 `operator_authority = true`를 설정하고
+리비전을 바꿔 다시 적용합니다. 같은 리비전으로 다시 붙이면 기존 공개 범위가 유지됩니다.
+
+예약은 그 Add-on을 읽을 수 있는 사람에게 보입니다. 취소하거나 메모를 남기려면 실행 권한도 필요합니다.
+운영자 전용 Add-on의 예약을 토큰으로 조회하려면 관리자 토큰에 `manage_operator_keeper`가 있어야 합니다.
+Keeper가 만든 운영자 전용 Add-on 예약은 매번 거절됩니다. 만든 Keeper도 그 예약을 보거나 취소할 수 없습니다.
+올린 뒤 관리자가 기존 예약을 취소하고 필요한 예약을 다시 만듭니다.
 
 ## 모델 계정의 `healthcheck`
 

@@ -1963,3 +1963,131 @@ Proof.
   destruct (a_presenter_has_one_microphone p H) as [_ [_ [E _]]].
   unfold eligible in E. rewrite R, S in E. discriminate E.
 Qed.
+
+(** ---- At the change of presenter ---- *)
+
+(** The last [window] seconds, including the first but never the cut.
+    The caller takes the whole second containing the sample. Cuts and
+    windows are themselves whole seconds. *)
+Definition closing (now cut window : nat) : bool :=
+  (now <? cut) && (cut <=? now + window).
+
+Theorem closing_is_before_the_cut :
+  forall now cut window,
+    closing now cut window = true <-> now < cut /\ cut <= now + window.
+Proof.
+  intros. unfold closing. rewrite andb_true_iff, Nat.ltb_lt, Nat.leb_le.
+  reflexivity.
+Qed.
+
+(** [active] is the presenter admitted at this tick, not a name copied
+    from the timetable before trying to take the microphone. *)
+Definition to_cue (live scheduled : bool) (t : slot) (active : option string)
+  (s : shift) : bool :=
+  live && scheduled && hosted t && of_slot t s
+  && same_status (sh_status s) On_air && is_who active (sh_host s).
+
+Theorem a_shift_cue_reaches_its_actual_presenter :
+  forall live scheduled t active s,
+    to_cue live scheduled t active s = true ->
+    active = Some (sh_host s) /\ sh_status s = On_air /\ of_slot t s = true.
+Proof.
+  intros live scheduled t active s H. unfold to_cue in H.
+  repeat rewrite andb_true_iff in H.
+  destruct H as [[[_ S] A] P].
+  destruct active as [who|]; [|discriminate P].
+  unfold is_who in P. apply String.eqb_eq in P. subst who.
+  destruct (sh_status s); try discriminate A. auto.
+Qed.
+
+(** Look ahead across an empty hour too, without taking a microphone. *)
+Definition preparing (live fresh scheduled : bool) (t : slot)
+  (now window : nat) : bool :=
+  live && fresh && scheduled && sl_open t && closing now (sl_end t) window.
+
+Theorem no_preparation_on_a_stale_timetable :
+  forall live fresh scheduled t now window,
+    preparing live fresh scheduled t now window = true ->
+    live = true /\ fresh = true /\ scheduled = true /\ sl_open t = true /\
+    closing now (sl_end t) window = true.
+Proof.
+  intros live fresh scheduled t now window H. unfold preparing in H.
+  repeat rewrite andb_true_iff in H. tauto.
+Qed.
+
+(** A clock correction must not invite a presenter back to prepare. *)
+Definition still_ahead (known : option shift) : bool :=
+  match known with
+  | None => true
+  | Some s =>
+      negb (same_status (sh_status s) On_air || same_status (sh_status s) Completed)
+  end.
+
+Definition incoming (here there : slot) (host : option string)
+  (next : microphone) : option string :=
+  if (sl_end here =? sl_start there) && hosted there && still_ahead (mc_shift next)
+  then match mc_host next with
+       | Some p => if airing here && is_who host p then None else Some p
+       | None => None
+       end
+  else None.
+
+Theorem preparing_only_the_next_presenter :
+  forall here there host next who,
+    incoming here there host next = Some who ->
+    sl_end here = sl_start there /\ hosted there = true /\
+    mc_host next = Some who /\ (airing here = true -> host <> Some who).
+Proof.
+  intros here there host next who H. unfold incoming in H.
+  destruct ((sl_end here =? sl_start there) && hosted there &&
+    still_ahead (mc_shift next)) eqn:E; [|discriminate H].
+  rewrite !andb_true_iff, Nat.eqb_eq in E.
+  destruct (mc_host next) as [p|]; [|discriminate H].
+  destruct (airing here && is_who host p) eqn:D; [discriminate H|].
+  inversion H; subst. split; [tauto|]. split; [tauto|].
+  split; [reflexivity|]. intros A Same.
+  rewrite A, Same in D. unfold is_who in D.
+  rewrite String.eqb_refl in D. discriminate D.
+Qed.
+
+Theorem no_preparation_after_a_clock_rollback :
+  forall here there host next s,
+    mc_shift next = Some s ->
+    (sh_status s = On_air \/ sh_status s = Completed) ->
+    incoming here there host next = None.
+Proof.
+  intros here there host next s S A.
+  assert (D : still_ahead (mc_shift next) = false).
+  { rewrite S. unfold still_ahead. destruct A as [A|A]; rewrite A; reflexivity. }
+  unfold incoming. rewrite D, andb_false_r. reflexivity.
+Qed.
+
+Definition private_line (mic back : bool) (line : option string)
+  (expected : string) : bool :=
+  mic && back && is_who line expected.
+
+Theorem a_preparation_needs_both_lines :
+  forall mic back line expected,
+    private_line mic back line expected = true <->
+    mic = true /\ back = true /\ line = Some expected.
+Proof.
+  intros mic back [name|] expected; unfold private_line, is_who;
+    rewrite !andb_true_iff.
+  - rewrite String.eqb_eq. intuition congruence.
+  - intuition discriminate.
+Qed.
+
+(** A reading hands over its own book and music, even across empty
+    hours. The presenter who signed off before it is not its host. *)
+Definition after_reading (prior : option (bool * nat)) : option nat :=
+  match prior with
+  | Some (true, since) => Some since
+  | _ => None
+  end.
+
+Theorem a_reading_hands_over_its_own_hours :
+  forall prior since,
+    after_reading prior = Some since <-> prior = Some (true, since).
+Proof.
+  intros [[[] first]|] since; cbn; intuition congruence.
+Qed.

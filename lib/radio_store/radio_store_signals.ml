@@ -55,12 +55,13 @@ let take_the_place db id = function
         [ Db.text coalesce; Db.text id ] in
     stop db superseded there
 
-let post db ~binding kind payload ~key ?coalesce ?(again = false) ~returns ~at () =
+let post_with db ~binding kind make ~key ?coalesce ?(again = false) ~returns ~at () =
   let* id = id ~binding kind ~key in
   let* known = find (Database.reading db) id in
   match Laws.requested again (Option.map (fun kept -> kept.signal) known) with
   | Laws.Leaves -> Ok { id; wakes = false }
   | Laws.Adds ->
+    let* payload = make () in
     let* () = take_the_place db id coalesce in
     let* () = add db ~id ~binding kind payload ~coalesce ~returns ~at in
     Ok { id; wakes = true }
@@ -72,6 +73,9 @@ let post db ~binding kind payload ~key ?coalesce ?(again = false) ~returns ~at (
         (Printf.sprintf "UPDATE signals SET terminal_error = NULL, next_attempt_at = %s WHERE id = ?" next)
         [ Db.real at; Db.text id ] in
     Ok { id; wakes = true }
+
+let post db ~binding kind payload ~key ?coalesce ?again ~returns ~at () =
+  post_with db ~binding kind (fun () -> Ok payload) ~key ?coalesce ?again ~returns ~at ()
 
 let needed db id =
   let* known = find db id in
@@ -88,12 +92,16 @@ let prepare_shift db ~channel ~start ~until ~host payload ~returns ~at =
       (post db ~binding Laws.Shift_prepare payload ~key ~coalesce:("shift-prepare:" ^ channel) ~again:true ~returns
          ~at ())
 
-let call_in_voice db ~binding ~channel ~host payload ~key ~returns ~at =
+let once_for_host db ~binding ~host kind make ~key ~coalesce ~returns ~at =
   let* other = if String.equal binding cue then Text.port "mic" host else Ok cue in
-  let* id = id ~binding:other Laws.Break_due ~key in
+  let* id = id ~binding:other kind ~key in
   let* called = find (Database.reading db) id in
   let binding = if Option.is_some called then other else binding in
-  post db ~binding Laws.Break_due payload ~key ~coalesce:(Printf.sprintf "break:%s:%s" channel host) ~returns ~at ()
+  post_with db ~binding kind make ~key ~coalesce ~returns ~at ()
+
+let call_in_voice db ~binding ~channel ~host payload ~key ~returns ~at =
+  once_for_host db ~binding ~host Laws.Break_due (fun () -> Ok payload) ~key
+    ~coalesce:(Printf.sprintf "break:%s:%s" channel host) ~returns ~at
 
 (* -- An invitation whose own line is gone. -- *)
 

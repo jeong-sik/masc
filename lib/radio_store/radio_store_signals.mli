@@ -27,6 +27,12 @@ val prepare_shift :
 (** Tells a presenter of the coming shift, unless that was done or is on its
     way. *)
 
+val once_for_host :
+  Radio_store_database.writing -> binding:string -> host:string -> Laws.kind -> (unit -> (payload, string) result) ->
+  key:string -> coalesce:string -> returns:(string -> string option) -> at:float -> (posted, string) result
+(** Keep the receipt even if the presenter gained or lost their own
+    microphone. Read the programme history only on the first post. *)
+
 val call_in_voice :
   Radio_store_database.writing -> binding:string -> channel:string -> host:string -> payload -> key:string ->
   returns:(string -> string option) -> at:float -> (posted, string) result

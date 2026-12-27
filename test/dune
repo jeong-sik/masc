@@ -3688,7 +3688,7 @@
 
 (test
  (name test_keeper_tool_read_window)
- (modules test_keeper_tool_read_window)
+ (modules test_keeper_tool_read_window test_keeper_tool_docker_limits)
  (libraries masc_test_deps))
 
 ; Manual Test workflow suite=test_keeper_tool_read_window,keeper_docker_read_series

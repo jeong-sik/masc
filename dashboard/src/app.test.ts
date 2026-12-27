@@ -25,7 +25,7 @@ import {
   isKeeperAsksOpenRead,
 } from './test-support/gate-graphql'
 import { musicStudioPath, ROUTE } from './routes/paths'
-import { SETTINGS_PAGES } from './workspaces/settings/settings-catalog'
+import { SCREENS_OF_OTHER_MENUS, SETTINGS_PAGES } from './workspaces/settings/settings-catalog'
 import { addonView } from './workspaces/runtime/addon-route'
 import { currentRoute, navigate, resetRouterForTests, resolveRoute, routeAddress } from './routes/router'
 import {
@@ -269,11 +269,12 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
       act(() => navigate('/settings'))
       await waitFor(() => expect(container.querySelector('[data-testid="settings-home"]')).not.toBeNull())
       const pages = [...container.querySelectorAll('[data-testid="settings-home"] strong')].map((node) => node.textContent)
-      expect(menu.slice(1)).toEqual(pages)
+      // An admin's home also leads to what other menus set.
+      expect(pages).toEqual([...menu.slice(1), ...(role === 'admin' ? SCREENS_OF_OTHER_MENUS.map(({ title }) => title.ko) : [])])
       // The home is the list of pages, so it has no second one beside it.
       expect(container.querySelector('.set-nav-btn')).toBeNull()
       const memberPages: readonly string[] = ['connectors', 'repositories', 'prompts']
-      expect(pages).toEqual(SETTINGS_PAGES.filter(({ id }) => role === 'admin' || memberPages.includes(id)).map(({ title }) => title.ko))
+      expect(menu.slice(1)).toEqual(SETTINGS_PAGES.filter(({ id }) => role === 'admin' || memberPages.includes(id)).map(({ title }) => title.ko))
     },
   )
 

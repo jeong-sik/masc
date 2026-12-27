@@ -18,7 +18,7 @@ import { SettingsWorkspace } from './index'
 import { observerHeaders } from '../../../fixtures/observer/headers'
 import { WORK_READ_COALESCE_MS } from '../../config/constants'
 import { observerConnected, startObserverStream, stopObserverStream, subscribeObserverFrames } from '../../core/observer'
-import { SETTINGS_PAGES, settingsPagePath } from './settings-catalog'
+import { SCREENS_OF_OTHER_MENUS, SETTINGS_PAGES, settingsPagePath } from './settings-catalog'
 import { updateStagedEdits } from './settings-drafts'
 import { runtimeTomlSourceGeneration } from '../../lib/runtime-toml-source-generation'
 
@@ -1317,6 +1317,20 @@ describe('workspaces/settings', () => {
     expect(document.activeElement).toBe(box)
   })
 
+  it.each(SCREENS_OF_OTHER_MENUS)('finds a screen of another menu by its name and opens it there ($id)', async ({ id, title, path }) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => jsonResponse(String(input).startsWith('/api/v1/config/schema')
+      ? { schema_version: 1, instance_id: 'inst-1', generated_at_unix: 1_700_000_000, data: SAMPLE_SCHEMA } : {})) as typeof fetch
+    resetRouterForTests(settingsSearchPath(title.ko))
+    render(html`<${RoutedScreen} screen=${SettingsWorkspace} onNavigate=${navigate} onInspect=${vi.fn()} />`, { container })
+    const row = await vi.waitFor(() => {
+      const link = container.querySelector<HTMLAnchorElement>(`.set-home-page[data-page="${id}"] a`)
+      expect(link).not.toBeNull()
+      return link!
+    })
+    act(() => { fireEvent.click(row) })
+    expect(currentRoute.value.path).toBe(path)
+  })
+
   it('opens on the words an address asks for, until a person types', async () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => jsonResponse(String(input).startsWith('/api/v1/config/schema')
       ? { schema_version: 1, instance_id: 'inst-1', generated_at_unix: 1_700_000_000, data: SAMPLE_SCHEMA } : {})) as typeof fetch
@@ -1413,7 +1427,7 @@ describe('workspaces/settings', () => {
     // The home draws no field editor.
     expect(container.querySelector('[data-field-key]')).toBeNull()
     expect([...container.querySelectorAll('.set-home-open strong')].map((name) => name.textContent))
-      .toEqual(SETTINGS_PAGES.map(({ title }) => title.ko))
+      .toEqual([...SETTINGS_PAGES, ...SCREENS_OF_OTHER_MENUS].map(({ title }) => title.ko))
 
     fireEvent.click(card.querySelector('button')!)
     expect(currentRoute.value.query).toEqual({ section: 'records' })

@@ -595,6 +595,13 @@ let register_with_state_result
        decr_running_count_clamped ()
      | Some _ | None -> ());
     put_entry_key_locked ?lifecycle_token ~base_path:resolved_path name entry
+    |> Result.map_error (function
+      | Lifecycle_transaction_reserved owner -> Registration_lifecycle_reserved owner
+      | ( Healthy
+        | Meta_validation_failed _
+        | Required_field_missing _
+        | Base_path_mismatch _
+        | Name_mismatch _ ) as validation_error -> Registration_invalid validation_error)
   in
   (* Ordinary registration takes the key lock before the non-yielding
      [commit_registration_if_open] state check. A caller-supplied intake token
@@ -611,17 +618,7 @@ let register_with_state_result
                  token
                  ~base_path:input_base_path
                  ~keeper_name:name ->
-          (match commit_key_locked () with
-           | Ok () -> Ok ()
-           | Error (Lifecycle_transaction_reserved owner) ->
-             Error (Registration_lifecycle_reserved owner)
-           | Error
-            (( Healthy
-             | Meta_validation_failed _
-             | Required_field_missing _
-             | Base_path_mismatch _
-             | Name_mismatch _ ) as validation_error) ->
-            Error (Registration_invalid validation_error))
+          commit_key_locked ()
         | Some _ | None -> Error Registration_intake_token_not_live)
       else if respect_shutdown_fence
       then (
@@ -641,41 +638,9 @@ let register_with_state_result
              operation=%s"
             name
             (Keeper_shutdown_types.Operation_id.to_string operation_id);
-          (match commit_key_locked () with
-           | Ok () -> Ok ()
-           | Error (Lifecycle_transaction_reserved owner) ->
-             Error (Registration_lifecycle_reserved owner)
-           | Error
-            (( Healthy
-             | Meta_validation_failed _
-             | Required_field_missing _
-             | Base_path_mismatch _
-             | Name_mismatch _ ) as validation_error) ->
-            Error (Registration_invalid validation_error))
-        | Keeper_shutdown_intake_fence.Registration_committed
-            (Error (Lifecycle_transaction_reserved owner)) ->
-          Error (Registration_lifecycle_reserved owner)
-        | Keeper_shutdown_intake_fence.Registration_committed
-            (Error
-              (( Healthy
-               | Meta_validation_failed _
-               | Required_field_missing _
-               | Base_path_mismatch _
-               | Name_mismatch _ ) as validation_error)) ->
-          Error (Registration_invalid validation_error)
-        | Keeper_shutdown_intake_fence.Registration_committed (Ok ()) -> Ok ())
-      else (
-        match commit_key_locked () with
-        | Ok () -> Ok ()
-        | Error (Lifecycle_transaction_reserved owner) ->
-          Error (Registration_lifecycle_reserved owner)
-        | Error
-            (( Healthy
-             | Meta_validation_failed _
-             | Required_field_missing _
-             | Base_path_mismatch _
-             | Name_mismatch _ ) as validation_error) ->
-            Error (Registration_invalid validation_error)))
+          commit_key_locked ()
+        | Keeper_shutdown_intake_fence.Registration_committed result -> result)
+      else commit_key_locked ())
   in
   match commit_result with
   | Error _ as error -> error

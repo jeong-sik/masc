@@ -99,9 +99,9 @@ permissions:
 # cancelled", task-4888). With the default queue, even a third run of
 # the same head can replace a pending run.
 #
-# A new head does stop the runs of the heads before it: `stop-older-heads`
-# cancels them by run id. Their check runs sit on commits the pull
-# request has left, so none of them is a required check of the new head.
+# Stop older heads immediately on ordinary PRs and stack tops. A lower
+# layer has a short selection job that can rule out work before starting
+# a separate runner. Both paths cancel by run id, never by branch alone.
 
 jobs:
   # A job of its own, because its token can cancel and start workflow runs.
@@ -116,18 +116,21 @@ jobs:
     if: >-
       github.event.action == 'synchronize'
       && github.event.pull_request.head.repo.full_name == github.repository
+      && !(github.event.pull_request.stack.number
+           && github.event.pull_request.stack.position > 0
+           && github.event.pull_request.stack.position < github.event.pull_request.stack.size)
     runs-on: macos-26
     timeout-minutes: 5
     permissions:
       actions: write
-    steps:
+    steps: &stop-older-heads
       # A lower run number keeps a late run from stopping a newer one, and the
       # head comparison leaves the second run of this same head alone. A refused
       # API call shows on this step and does not fail the job: a run that goes on
       # costs a runner and nothing else. A fork's token cannot cancel runs.
       - name: Stop the runs of this pull request's older heads
         continue-on-error: true
-        env:
+        env: &older-head-query
           GH_TOKEN: ${{ github.token }}
           HEAD_REF: ${{ github.event.pull_request.head.ref }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -135,7 +138,7 @@ jobs:
         run: |
           set -euo pipefail
           older="$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/pr-type-check.yml/runs" \
-              -f branch="$HEAD_REF" -f event=pull_request -F per_page=50 \
+              -f branch="$HEAD_REF" -f event=pull_request -F per_page=100 \
             | jq -r --arg repo "$GITHUB_REPOSITORY" --arg head "$HEAD_SHA" --argjson run "$GITHUB_RUN_NUMBER" '
                 .workflow_runs[]
                 | select(.head_repository.full_name == $repo and .head_sha != $head
@@ -148,6 +151,23 @@ jobs:
             gh api --silent --method POST "repos/$GITHUB_REPOSITORY/actions/runs/$id/cancel" || failed=1
           done <<<"$older"
           exit "$failed"
+
+  stop-older-layer-heads:
+    # Re-read the branch with the original write job. Never pass run ids
+    # or a branch name from the read-only job that handles the PR's code.
+    needs: changes
+    if: >-
+      ${{ !cancelled() && github.event.action == 'synchronize'
+      && github.event.pull_request.head.repo.full_name == github.repository
+      && github.event.pull_request.stack.number
+      && github.event.pull_request.stack.position > 0
+      && github.event.pull_request.stack.position < github.event.pull_request.stack.size
+      && (needs.changes.result != 'success' || needs.changes.outputs.layer_idle != 'true') }}
+    runs-on: macos-26
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps: *stop-older-heads
 
   changes:
     # A restack sends two synchronize events. Let one selection finish
@@ -167,9 +187,10 @@ jobs:
     timeout-minutes: 9
     permissions:
       contents: read
-      # Look up other jobs only when this diff selects optional tests.
+      # Look up other jobs for optional tests and lower-layer cleanup.
       actions: read
     outputs:
+      layer_idle: ${{ steps.layer_runs.outcome == 'success' && steps.layer_runs.outputs.idle == 'true' }}
       src: ${{ steps.filter.outputs.src }}
       dashboard_since: ${{ steps.filter.outputs.dashboard_since }}
       dashboard_elsewhere: ${{ steps.share.outcome == 'success' && steps.share.outputs.dashboard_elsewhere == 'true' }}
@@ -192,6 +213,32 @@ jobs:
              (steps.select.outputs.suites != '' &&
               (steps.share.outcome != 'success' || steps.share.outputs.ocaml_elsewhere != 'true'))) }}
     steps:
+      # A restack can queue two jobs per layer even when only the current
+      # head is active. Only a complete page including this run proves that
+      # there is no earlier head left to stop.
+      - name: Check for unfinished runs on a lower layer
+        id: layer_runs
+        if: >-
+          github.event.action == 'synchronize'
+          && github.event.pull_request.head.repo.full_name == github.repository
+          && github.event.pull_request.stack.number
+          && github.event.pull_request.stack.position > 0
+          && github.event.pull_request.stack.position < github.event.pull_request.stack.size
+        continue-on-error: true
+        timeout-minutes: 1
+        env: *older-head-query
+        shell: bash
+        run: |
+          set -euo pipefail
+          idle="$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/pr-type-check.yml/runs" \
+              -f branch="$HEAD_REF" -f event=pull_request -F per_page=100 \
+            | jq -sr --arg head "$HEAD_SHA" --argjson id "$GITHUB_RUN_ID" '
+                length == 1 and (.[0] |
+                  (.workflow_runs | type == "array") and .total_count == (.workflow_runs | length)
+                  and any(.workflow_runs[]; .id == $id and .head_sha == $head)
+                  and all(.workflow_runs[]; .head_sha == $head or .status == "completed"))')"
+          echo "idle=$idle" >> "$GITHUB_OUTPUT"
+
       # The filter needs no checkout or REST call. The file list is the difference between
       # the pull request's merge commit and its first parent (the base branch,
       # lower stack layers included), read with a blobless two-commit fetch:

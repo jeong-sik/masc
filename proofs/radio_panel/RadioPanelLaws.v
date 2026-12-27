@@ -1179,3 +1179,78 @@ Proof.
   intros stopped q r H. unfold resume_from in H.
   rewrite !andb_true_iff, Nat.ltb_lt in H. tauto.
 Qed.
+
+(** An answer can remain the latest answer after a new question has
+    started. Pick the last actual question across threads first, then
+    check its answer. A pending or declined turn blocks an older one. *)
+Definition asked_here (programme : string) (first past closed : nat)
+    (e : exchange) :=
+  match recap_turn (Some programme) first past e with
+  | Some (q, _) =>
+      (closed <? pc_admitted q) &&
+      match pc_started q with
+      | Some at_time => first <=? at_time
+      | None => false
+      end
+  | None => false
+  end.
+
+Definition heard_now (programme : string) (now : nat) (wanted : ask)
+    (e : exchange) :=
+  String.eqb (ak_id (ex_ask e)) (ak_id wanted) &&
+  both_named (ak_reply (ex_ask e)) (ak_reply wanted) &&
+  ended_by now (ak_turn wanted) (ak_host wanted) programme e &&
+  match question e with
+  | Some q => reached now (pc_started q) && reached now (pc_ends q)
+  | None => false
+  end.
+
+Definition latest_answer (programme : string) (first past closed now : nat)
+    (wanted : ask) (newest : list exchange) :=
+  match find (asked_here programme first past closed) newest with
+  | Some e => heard_now programme now wanted e
+  | None => false
+  end.
+
+Theorem a_newer_question_blocks_a_previous_answer :
+  forall p first past closed now wanted e rest,
+    asked_here p first past closed e = true ->
+    ak_id (ex_ask e) <> ak_id wanted ->
+    latest_answer p first past closed now wanted (e :: rest) = false.
+Proof.
+  intros p first past closed now wanted e rest Q Other.
+  unfold latest_answer. cbn [find]. rewrite Q. unfold heard_now.
+  apply String.eqb_neq in Other. rewrite Other. reflexivity.
+Qed.
+
+Theorem an_answer_must_be_the_one_the_presenter_heard :
+  forall p first past closed now wanted newest,
+    latest_answer p first past closed now wanted newest = true ->
+    exists e, find (asked_here p first past closed) newest = Some e /\
+      ak_id (ex_ask e) = ak_id wanted /\
+      both_named (ak_reply (ex_ask e)) (ak_reply wanted) = true /\
+      ended_by now (ak_turn wanted) (ak_host wanted) p e = true.
+Proof.
+  intros p first past closed now wanted newest H. unfold latest_answer in H.
+  destruct (find (asked_here p first past closed) newest) as [e |] eqn:E; [| discriminate].
+  exists e. split; [first [reflexivity | exact E]|]. unfold heard_now in H.
+  rewrite !andb_true_iff, String.eqb_eq in H. tauto.
+Qed.
+
+Theorem a_closed_turn_cannot_be_the_latest_question :
+  forall p first past closed e q a,
+    recap_turn (Some p) first past e = Some (q, a) ->
+    pc_admitted q <= closed -> asked_here p first past closed e = false.
+Proof.
+  intros p first past closed e q a H Old. unfold asked_here. rewrite H.
+  apply Nat.ltb_ge in Old. rewrite Old. reflexivity.
+Qed.
+
+Definition reads_return (current own available : bool) :=
+  current && own && available.
+
+Theorem no_other_participant_reads_the_presenters_return :
+  forall current own available,
+    reads_return current own available = true <->
+    current = true /\ own = true /\ available = true.
+Proof. intros. unfold reads_return. rewrite !andb_true_iff. tauto. Qed.

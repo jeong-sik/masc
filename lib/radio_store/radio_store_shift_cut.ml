@@ -50,6 +50,13 @@ let interruption db params =
       params (fun row -> Column.real_or_null_at row 0) in
   Db.only rows
 
+let live_interruption db ~channel ~programme ~now =
+  (* [interruption] has an exclusive end. Include an observation at
+     the exact time of this live read, including a silent handover. *)
+  let past = Db.real (Float.next_after now Float.infinity) in
+  interruption db [ Db.text channel; past; past; Db.text programme;
+                    Db.number_or_null None; Db.number_or_null None ]
+
 let previous_assignment db params =
   let+ rows = Database.rows db
       (observations ^ "SELECT 1 FROM observed WHERE observed_at>=?2 AND observed_at<?3 AND seq<?7 LIMIT 1")

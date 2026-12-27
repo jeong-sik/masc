@@ -237,3 +237,12 @@ val recap_turn :
   string option -> int -> int -> exchange -> (piece * playback) option
 
 val resume_from : int -> piece -> piece -> bool
+
+val asked_here : string -> int -> int -> int -> exchange -> bool
+
+val heard_now : string -> int -> ask -> exchange -> bool
+
+val latest_answer :
+  string -> int -> int -> int -> int -> ask -> exchange list -> bool
+
+val reads_return : bool -> bool -> bool -> bool

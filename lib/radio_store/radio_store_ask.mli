@@ -34,7 +34,7 @@ val find : Radio_store_database.t -> string -> (kept option, string) result
 val by_question : Radio_store_database.t -> string -> (kept option, string) result
 val by_reply : Radio_store_database.t -> string -> (kept option, string) result
 
-type order = By_question | By_reply
+type order = By_question | By_reply | Latest_question
 
 val in_slot :
   Radio_store_database.t -> channel:string -> first:int -> past:int -> programme:string option ->

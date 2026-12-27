@@ -4,7 +4,8 @@ const path = require('node:path')
 const fs = require('node:fs/promises')
 const dashboard = require('node:module').createRequire(path.resolve(__dirname, '../../dashboard/package.json'))
 const { chromium } = dashboard('playwright')
-const [cases, screens] = process.argv.slice(2)
+const checkPublicReceiver = require('./radio_http_receipts.cjs')
+const [cases, publicOrigin, screens] = process.argv.slice(2)
 
 async function pending(page) {
   return page.evaluate(async () => {
@@ -22,8 +23,12 @@ async function pending(page) {
       const [keys, values] = await Promise.all([read(rows.getAllKeys()), read(rows.getAll())])
       const signer = keys.indexOf('signer')
       const key = values[signer]
-      if (!(key instanceof CryptoKey) || key.extractable || key.algorithm.name !== 'HMAC')
-        throw new Error('Expected a private origin key')
+      if (isSecureContext) {
+        if (!(key instanceof CryptoKey) || key.extractable || key.algorithm.name !== 'HMAC')
+          throw new Error('Expected a private origin key')
+      } else if (!(key instanceof Uint8Array) || key.byteLength !== 32) {
+        throw new Error('Expected one random origin key for HTTP')
+      }
       return keys.flatMap((k, i) => {
         if (i === signer) return []
         if (!(k instanceof ArrayBuffer) || k.byteLength !== 32 || !/^[a-f0-9]{32}$/.test(values[i]))
@@ -354,16 +359,18 @@ async function exercise(browser, { origin, width, height, track }) {
 
 async function run() {
   if (screens) await fs.mkdir(screens, { recursive: true })
-  const browser = await chromium.launch()
+  const hostname = new URL(publicOrigin).hostname
+  const browser = await chromium.launch({ args: ['--host-resolver-rules=MAP ' + hostname + ' 127.0.0.1'] })
   const ids = []
   try {
-    const screens = JSON.parse(cases)
-    const transition = await checkTransitions(browser, screens[0].origin)
-    for (const screen of screens) ids.push(await exercise(browser, screen))
+    const stations = JSON.parse(cases)
+    const transition = await checkTransitions(browser, stations[0].origin)
+    for (const screen of stations) ids.push(await exercise(browser, screen))
     assert.deepEqual(transition, {
       stillPending: true, sameAnonymous: true, submissions: 2, focused: 'req-feedback',
     })
-    console.log(JSON.stringify(ids))
+    const saved = await checkPublicReceiver(browser, publicOrigin, pending)
+    console.log(JSON.stringify({ local: ids, public: saved }))
   } finally { await browser.close() }
 }
 run().catch(error => {

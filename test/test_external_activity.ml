@@ -178,6 +178,32 @@ let kept_webhooks_are_marked () =
   check bool "the count is read" true (Sqlite3.Rc.is_success rc);
   check string "a mark goes with its row" "0" !left
 
+let arrivals_are_counted_on_their_row () =
+  in_workspace @@ fun base_path _ ->
+  let put ?arrival key at =
+    A.observe ~base_path ~owner:Installation ~key ~at ~receipt_id:("webhook:" ^ String.make 64 'a')
+      ?arrival (webhook Received) in
+  let arrival count last_at : External_activity_arrival.t =
+    { count; last_at; occurrence = ["github_event", `String "push"] } in
+  let shown count last_at =
+    `Assoc ["count", `Int count; "first_at", `Float 2.; "last_at", `Float last_at;
+            "github_event", `String "push"] in
+  let deliveries () = entries (read ~base_path ~readers:[A.Installation] None)
+    |> List.map (Yojson.Safe.Util.member "delivery") in
+  put "older" 1.;
+  check bool "a row written without an arrival shows none" true (deliveries () = [`Null]);
+  (* The server drops an observation when too many wait to be written. *)
+  put "push" 2. ~arrival:(arrival 2 2.25);
+  check bool "a repeat counts the first arrival, which was not listed" true
+    (deliveries () = [shown 2 2.25; `Null]);
+  put "push" 2. ~arrival:(arrival 3 2.5);
+  put "push" 2. ~arrival:(arrival 2 2.25);
+  check bool "an earlier arrival does not take the count back" true
+    (deliveries () = [shown 3 2.5; `Null]);
+  check bool "old rows go" true (A.prune ~base_path ~retention_days:1 = Ok 2);
+  put "push" 2. ~arrival:(arrival 1 2.);
+  check bool "and their counts with them" true (deliveries () = [shown 1 2.])
+
 let latest ~base_path readers =
   match A.latest ~base_path ~readers with
   | Error _ -> fail "could not read latest receipts"
@@ -1165,6 +1191,7 @@ let () =
                  test_case "scoped receipts" `Quick reception_and_dispatch;
                  test_case "host receipts require an exact run and owner" `Quick webhook_run_scope;
                  test_case "an arrival that was not offered is marked" `Quick kept_webhooks_are_marked;
+                 test_case "arrivals are counted on their row" `Quick arrivals_are_counted_on_their_row;
                  test_case "link to an older chat" `Quick linked_history;
                  test_case "link to an older Webhook" `Quick linked_port;
                  test_case "Webhook visibility before pagination" `Quick webhook_visibility;

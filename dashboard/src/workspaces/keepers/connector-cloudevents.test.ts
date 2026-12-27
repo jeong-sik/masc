@@ -164,7 +164,7 @@ describe('scoped delivery summaries and details', () => {
       vi.stubGlobal('fetch', vi.fn(async () =>
         new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })))
       return render(html`<${WebhookReceiptRow} remember=${vi.fn()} surface=${surface} expanded=${true}
-        receipt=${{ ...rows(receipt)[0]!.receipt, delivery: undefined }} />`)
+        receipt=${rows(receipt)[0]!.receipt} />`)
     }
     const refused = { error: 'refused' }
     const again = { ...raw, delivery: { ...delivery, first_at: 99_000, last_at: 99_000, count: 1 }, attempts: [{ number: 1, at: 99_000 }] }
@@ -174,9 +174,11 @@ describe('scoped delivery summaries and details', () => {
       const loading = view.getByRole('status').textContent
       await waitFor(() => expect(view.getByRole('status').textContent).not.toBe(loading))
       expect(view.queryByRole('alert')).toBeNull()
-      explained.push(view.container.textContent)
+      expect(view.container.textContent).toContain(type)
+      explained.push(view.getByRole('status').textContent)
       view.unmount()
     }
+    expect(explained[0]).toBeTruthy()
     expect(explained[1]).toBe(explained[0])
     await open(400, refused).findByRole('alert')
   })

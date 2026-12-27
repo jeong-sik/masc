@@ -70,6 +70,11 @@ val panel_claimed :
 (** Read even when no supervisor is installed. Never creates a database.
     A settled source stays claimed across Keeper and server restarts. *)
 
+val open_panels : t option -> directory:string -> (string list, error) result
+(** The webhook event of each panel among {!pending}. The panel reads its
+    invitation from that webhook until it is settled. Read as
+    {!panel_claimed} is. *)
+
 val owners : t -> (string list, error) result
 val pending_for : t -> keeper:string -> (row list, error) result
 (** Read a single scheduling partition. Both active indexes must agree with

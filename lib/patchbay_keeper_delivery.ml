@@ -314,6 +314,54 @@ let give_webhook_body ~config ~keeper_name
       | `Uncertain ->
           Error (Keeper_retryable "who the Keeper is could not be read"))
 
+(* A row of a Keeper's queue has the ID of a webhook and one sentence. The turn
+   that takes the row reads the webhook by that ID, and the row leaves the
+   queue when the turn ends. A radio panel takes its webhook without a row and
+   reads it until the panel is settled. *)
+let unread_webhooks ~base_path () =
+  let open Result.Syntax in
+  let module Queue = Keeper_event_queue_persistence in
+  let unreadable name detail =
+    Log.Keeper.warn ~keeper_name:name
+      "webhooks given to this Keeper stay in the inbox, its queue could not be read: %s" detail;
+    name
+  in
+  let found = Queue.discover_keeper_names_with_durable_state ~base_path in
+  let* unlisted =
+    List.fold_left
+      (fun names (issue : Queue.durable_discovery_issue) ->
+        let* names = names in
+        match issue with
+        | Discovery_unavailable { directory_entry = None; detail } ->
+            Error ("the Keepers' queues could not be listed: " ^ detail)
+        | Discovery_unavailable { directory_entry = Some name; detail }
+        | Invalid_keeper_directory { directory_entry = name; detail } ->
+            Ok (unreadable name detail :: names))
+      (Ok []) found.issues
+  in
+  let* panels =
+    Eio_guard.run_in_systhread ~label:"webhooks-of-open-panels" (fun () ->
+        Keeper_fork_workspace.open_panels ~base_path)
+    |> Result.map_error (fun detail -> "the radio panels could not be read: " ^ detail)
+  in
+  let webhook (row : Keeper_event_queue_state.pending_selection) =
+    match Keeper_event_queue.patchbay_event row.source with
+    | Some { pe_event_id; _ } when Lane_webhook_ingress_store.is_event_id pe_event_id ->
+        Some pe_event_id
+    | Some _ | None -> None
+  in
+  let of_queue (unread : Lane_webhook_ingress_store.unread) name
+      (queue : Queue.selections_with_errors) =
+    match queue.read_errors with
+    | [] -> { unread with events = List.filter_map webhook queue.pending @ unread.events }
+    | { message; _ } :: _ -> { unread with keepers = unreadable name message :: unread.keepers }
+  in
+  Ok
+    (List.fold_left2 of_queue
+       { Lane_webhook_ingress_store.events = panels; keepers = unlisted }
+       found.keeper_names
+       (Queue.load_selections_for_keepers ~base_path found.keeper_names))
+
 let deliver_to_keeper_classified ~(config : Workspace.config) ~now ?happened_at
     ?outcome ~keeper_name ~wake ~cable_id ~operator_authority
     ?(record = fun (_ : Patchbay_passage.outcome) -> ())

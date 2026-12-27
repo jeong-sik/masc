@@ -398,7 +398,12 @@ let check_gate_scope ~base_path ~(fx : Masc_test_rbac_fixture.t) ~send ~target ~
     check (pair (list string) (list string)) "GraphQL: the other admin's visible rows and originals"
       (sorted_other_admin, sorted_other_admin) (graphql worker))
 
-let check_cloud ~config ~send ~url ~key ~admin ~await ~queued =
+(* The daily pass two days after every webhook so far arrived. *)
+let two_days_later config =
+  inbox_sql config "UPDATE observations SET at=at-172800; UPDATE redeliveries SET at=at-172800";
+  Server_bootstrap_maintenance.prune_webhook_inbox config
+
+let check_cloud ~config ~send ~url ~key ~admin ~await ~queued ~end_turn =
   let open Yojson.Safe.Util in
   let body = {|{"tickets":0,"active":false}|} in
   let post ?(token=key) ?(source="/show") ?(kind="door.opened") ?(delivery="first") body =
@@ -437,11 +442,10 @@ let check_cloud ~config ~send ~url ~key ~admin ~await ~queued =
     let _,activity = get "/api/v1/external-activity" in
     Yojson.Safe.from_string activity |> member "entries" |> to_list
     |> List.filter (fun e -> member "receipt_id" e = `String event_id) in
-  await (fun () -> recent () <> []);
-  let rows = recent () in
-  check int "activity keeps one business event" 1 (List.length rows);
-  let info = List.hd rows |> member "delivery" in
-  check int "activity reports the latest attempt" 2 (member "count" info |> to_int);
+  let deliveries () = List.map (member "delivery") (recent ()) in
+  (* One row for the event, with the latest of its two attempts. *)
+  await (fun () -> List.map (fun d -> member "count" d |> to_int) (deliveries ()) = [2]);
+  let info = List.hd (deliveries ()) in
   check string "routing label" "door.opened" (info |> member "cloud_event" |> member "type" |> to_string);
   check bool "no payload fields in the activity summary" false
     (try ignore (Str.search_forward (Str.regexp_string "tickets") (Yojson.Safe.to_string info) 0); true
@@ -458,11 +462,15 @@ let check_cloud ~config ~send ~url ~key ~admin ~await ~queued =
        check string "context belongs to the retained revision"
          "stored webhook receipt does not match its original bytes and origin"
          (Store.body_unread_to_string unread)
-   | Ok _ -> fail "changed context was accepted")
+   | Ok _ -> fail "changed context was accepted");
+  end_turn ();
+  two_days_later config;
+  check int "the daily pass removed the webhook" 404 (fst (get url));
+  check bool "its row still says which event came and how often" true (deliveries () = [info])
 
 (* The sender gives no delivery ID, and the connection declares the two fields
    that tell its events apart. *)
-let check_event_key ~config ~installation ~send ~url ~key ~admin ~await ~queued ~set_condition =
+let check_event_key ~config ~installation ~send ~url ~key ~admin ~await ~queued ~end_turn ~set_condition =
   let open Yojson.Safe.Util in
   let get path =
     let status, body = send ~meth:"GET" ~path ~headers:admin ~body:"" in
@@ -511,21 +519,26 @@ let check_event_key ~config ~installation ~send ~url ~key ~admin ~await ~queued 
   check (list string) "the Keeper gets one row for each event"
     (List.sort String.compare [eligible; paid; refunded; unnamed; unnamed_again])
     (List.map (fun (event, _, _) -> event) (queued ()) |> List.sort String.compare);
-  (* The daily pass removes the paid notice, and the list keeps its row. The
-     same notice is then a new arrival with a row of its own, and a repeat of
-     it has none. *)
-  let listed () =
+  (* The daily pass leaves the paid notice while it waits for the Keeper, and
+     removes it after the turn that read it. The list keeps its row. The same
+     notice is then a new arrival: the Keeper is told again, and a row of its
+     own counts its repeats. *)
+  let counts () =
     get "/api/v1/external-activity" |> member "entries" |> to_list
-    |> List.filter (fun row -> member "receipt_id" row = `String paid) in
-  await (fun () -> List.length (listed ()) = 1);
+    |> List.filter (fun row -> member "receipt_id" row = `String paid)
+    |> List.map (fun row -> member "delivery" row |> member "count" |> to_int) in
+  await (fun () -> counts () = [2]);
   await (fun () -> Store.drain ~config ~accept:(fun _ -> Error "handoff still pending") = Ok ());
-  inbox_sql config "UPDATE observations SET at=at-172800; UPDATE redeliveries SET at=at-172800";
-  Server_bootstrap_maintenance.prune_webhook_inbox config;
+  two_days_later config;
+  ignore (get ("/api/v1/lane-webhook-receipts/" ^ paid));
+  end_turn ();
+  two_days_later config;
   check (pair string string) "a removed notice is received again" (paid, "retained")
     (post (notice ~sent:4 "paid"));
   check (pair string string) "and once more as a repeat" (paid, "already_retained")
     (post (notice ~sent:5 "paid"));
-  await (fun () -> List.length (listed ()) = 2)
+  await (fun () -> counts () = [2; 2]);
+  await (fun () -> List.map (fun (event, _, _) -> event) (queued ()) = [paid])
 
 let record_slack_message ~base_path ~keeper_name =
   let module Attention = Keeper_external_attention in
@@ -611,6 +624,10 @@ sources=[]
         | Masc_v1 | Github_v1 | Stripe_v1 | Slack_v1 | Discord_v1 | Linear_v1 | Vercel_v1 | Cloudevents_v1 | Cloudevents_hmac_v1 | Hmac_sha256_v1 | Bearer_v1 -> key);
       Unix.chmod secret 0o600 in
     let key = "isolated-fixture-key-with-32-bytes" in replace_key key;
+    let end_turn () =
+      let module Queue = Keeper_event_queue_persistence in
+      let selections = Queue.pending_selections_result ~base_path ~keeper_name:target |> ok Fun.id in
+      Queue.ack_all_pending_result ~base_path ~keeper_name:target ~selections () |> ok Fun.id in
     (* One cable hands the connection's output to [target], a person's
        Keeper. A cable delivers only to a declared Keeper, and to a person's
        Keeper only from a patch with operator authority. A second cable names
@@ -641,6 +658,7 @@ sources=[]
     if protocol = Config.Cloudevents_v1 then
       check_cloud ~config ~send ~url ~key ~admin:(Masc_test_rbac_fixture.admin_headers fx)
         ~await:(await clock) ~queued:(fun () -> Masc_test_deps.queued_patchbay_events ~base_path ~keeper_name:target)
+        ~end_turn
     else if protocol = Config.Slack_v1 then
       check_slack ~config ~send ~url ~key ~now ~admin:(Masc_test_rbac_fixture.admin_headers fx)
         ~await:(await clock) ~queued:(fun () -> Masc_test_deps.queued_patchbay_events ~base_path ~keeper_name:target)
@@ -648,7 +666,7 @@ sources=[]
       let set_condition condition =
         write declaration_path (declaration condition);
         ignore (reconcile config directory) in
-      check_event_key ~config ~installation ~send ~url ~key ~set_condition ~admin:(Masc_test_rbac_fixture.admin_headers fx)
+      check_event_key ~config ~installation ~send ~url ~key ~end_turn ~set_condition ~admin:(Masc_test_rbac_fixture.admin_headers fx)
         ~await:(await clock) ~queued:(fun () -> Masc_test_deps.queued_patchbay_events ~base_path ~keeper_name:target)
     else
     let post ?(key=key) ?(timestamp=now) ?(delivery=id) body =

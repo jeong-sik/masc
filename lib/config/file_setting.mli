@@ -102,10 +102,11 @@ val checkpoint_history_retained : int t
 val webhook_retention_days : int t
 (** Days a webhook stays in the inbox after it, or a repeat of it, last
     arrived. Until then its body can be read and a repeat is known as one. The
-    daily pass removes it, so it can stay up to a day longer, and one that is
-    not routed yet stays whatever its age. From 2026-12-16 to 2026-12-27
-    Keepers used a stored webhook in 27,171 tool calls: two came more than
-    seven hours after it arrived, and both were refused. *)
+    daily pass removes it, so it can stay up to a day longer, and one that
+    still waits to be routed, or to be read by a Keeper, stays whatever its
+    age. From 2026-12-16 to 2026-12-27 Keepers used a stored webhook in 27,171
+    tool calls: two came more than seven hours after it arrived, and both were
+    refused. *)
 
 (** {1 Cleaning up what Keepers leave behind} *)
 

@@ -276,10 +276,13 @@ let run_periodic_task_gc config ~days =
   | exn ->
     Log.Server.error "periodic task gc failed: %s" (Printexc.to_string exn)
 
-let prune_webhook_inbox config =
+let prune_webhook_inbox (config : Workspace.config) =
   try
     let retention_days = File_setting.(read webhook_retention_days) in
-    match Lane_webhook_ingress_store.prune_settled ~config ~retention_days with
+    match
+      Lane_webhook_ingress_store.prune_settled ~config ~retention_days
+        ~unread:(Patchbay_keeper_delivery.unread_webhooks ~base_path:config.base_path)
+    with
     | Ok 0 -> ()
     | Ok pruned ->
       Log.Server.info

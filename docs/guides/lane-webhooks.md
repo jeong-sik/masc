@@ -199,10 +199,12 @@ decoded payload. Append `/body` for the original request bytes. Slack
 form receipts withhold their raw bytes, as described below. Access follows
 the installation or personal owner and the concrete wired recipients.
 
-Once a day, masc removes the routed receipts that last arrived more than a day
-ago. To keep receipts longer, set `webhook_retention_days` under `[maintenance]`
-in `runtime.toml`. The list of deliveries in the Dashboard keeps its rows for
-`jsonl_retention_days`, 30 by default, without the payload.
+Once a day, masc removes the receipts that last arrived more than a day ago. A
+receipt that still waits to be routed, or to be read by a Keeper it was delivered
+to, stays until that is done. To keep receipts longer, set
+`webhook_retention_days` under `[maintenance]` in `runtime.toml`. The list of
+deliveries in the Dashboard keeps its rows for `jsonl_retention_days`, 30 by
+default. They still show the event and how often it came, without the payload.
 
 ### Deliver only some events
 
@@ -317,7 +319,8 @@ time, and rings no cable. The same order with another status is a new event.
   identity or output, or the installation's run ID.
 - A repeat is known as long as its first receipt is kept: a day after the last
   arrival, or `webhook_retention_days` if you set it. Sent again after that, it
-  is received as a new event.
+  is received anew and its Keepers are told again. A walk, a Fusion run, an
+  add-on action and a radio panel that it started before do not start again.
 - Other fields make other names: after you change `event_key`, a repeat of an
   earlier delivery is a new event once. The owner of a personal connection has
   to approve its signing key again after such a change.

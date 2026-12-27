@@ -390,7 +390,7 @@ it('repairs a file that names an order it does not have with one save, which ser
   open()
   await press(screen.getByRole('button', { name: '새 순서' }))
   await pickModel('sol')
-  expect(within(editor()).queryByRole('checkbox', { name: /^모든 Keeper/ })).toBeNull()
+  expect(within(editor()).queryByRole('button', { name: /모든 Keeper에 적용$/ })).toBeNull()
   expect(editor().textContent).toContain('모든 Keeper가 이 순서를 씁니다.')
   expect(editor().textContent).toContain('따로 정한 Keeper 1명의 배정이 풀립니다.')
   server.saves(at('r2'))
@@ -684,8 +684,7 @@ it('says how many Keepers lose a choice of their own to an order for everybody, 
     return screen.getByRole('menuitem', { name: /^모든 Keeper에 적용/ })
   }
   await press(screen.getByRole('button', { name: '새 순서' }))
-  expect(editor().textContent).not.toContain('배정이 풀립니다')
-  await press(within(editor()).getByRole('checkbox', { name: /^모든 Keeper/ }))
+  await pickModel('sol')
   expect(editor().textContent).toContain('따로 정한 Keeper 1명의 배정이 풀립니다.')
   const entry = await everybody()
   expect(entry.textContent).toContain('따로 정한 Keeper 1명의 배정이 풀립니다.')

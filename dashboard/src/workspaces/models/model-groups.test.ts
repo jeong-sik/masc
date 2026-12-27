@@ -2,7 +2,7 @@ import { expect, it } from 'vitest'
 import { makeAccount, makeOffer, makeOrder, makeService, makeSettings, makeStep } from '../../test-support/model-settings'
 import type { ListedModel } from './connect/listed-models'
 import type { Listings } from './listings'
-import { groupsFor, indexModels, unfitServices, type Group, type ModelRow } from './model-groups'
+import { groupsFor, indexModels, NOT_TAKEN, readTyped, unfitServices, type Group, type ModelRow } from './model-groups'
 import type { ModelSettings } from './model-types'
 import { placesOfModel } from './parts'
 import { foundApartAt } from './replace-edit'
@@ -14,10 +14,12 @@ const accounts = ['a', 'b'].map((name, place) => makeAccount(name, place, { list
 const settings = makeSettings({ services: [makeService('box', accounts, { kind: 'API', offers: [makeOffer('sol'), makeOffer('unsized', { window: null })] })] })
 const heard = (...models: readonly (readonly ListedModel[])[]): Listings =>
   new Map(models.map((listed, index) => [accounts[index]?.name ?? '', { kind: 'listed', models: listed }]))
-const groups = (of: ModelSettings, listings: Listings, query = '', calls: readonly string[] = []): readonly Group[] =>
-  groupsFor(of, 0, indexModels(of.services, listings), query, ['order'], calls)
-const rows = (listings: Listings): readonly ModelRow[] =>
-  groups(settings, listings).flatMap((group) => group.rows).flatMap((row) => (row.kind === 'model' ? [row] : []))
+function groups(of: ModelSettings, listings: Listings, query = '', calls: readonly string[] = [], takesLimit = false): readonly Group[] {
+  const services = indexModels(of.services, listings)
+  return groupsFor(of, 0, services, { typed: readTyped(services, query), uses: ['order'], takesLimit }, calls)
+}
+const modelsIn = (found: readonly Group[]): readonly ModelRow[] => found.flatMap((group) => group.rows).flatMap((row) => (row.kind === 'model' ? [row] : []))
+const rows = (listings: Listings): readonly ModelRow[] => modelsIn(groups(settings, listings))
 
 it('lists a model once that two accounts have, with both of them and the size either says', () => {
   const found = rows(heard([model('nova', { window: null })], [model('nova', { window: 128_000 }), model('sol')])).filter((row) => row.model === 'nova')
@@ -104,4 +106,45 @@ it('puts a name nobody lists first through a service that is called there, and b
     .toEqual(['?codex', '?codex', '?box', '?box'])
   // What an account said it has counts as much as what the catalog lists.
   expect(first('llama-9', [], new Map([['three', { kind: 'listed', models: [model('llama-8')] }]]))).toBe('?box')
+})
+
+const none: Listings = new Map()
+const wide = makeSettings({ services: [
+  makeService('claude', [makeAccount('one', 0)], { offers: [makeOffer('opus'), makeOffer('claude-max'), makeOffer('opus-1m')] }),
+  makeService('MiniMax', [makeAccount('two', 0)], { offers: [makeOffer('m3', { efforts: ['max'] }), makeOffer('m3-mini', { efforts: ['low'] })] }),
+  makeService('box', [makeAccount('three', 0)], { kind: 'API', offers: [makeOffer('unsized', { window: null })] }),
+] })
+/** The models on the list. The typed name itself, through services that do not list it, only where nothing else is found. */
+function modelsOf(found: readonly Group[]): readonly ModelRow[] {
+  const every = modelsIn(found)
+  const listed = every.filter(({ isTyped }) => !isTyped)
+  return listed.length > 0 ? listed : every
+}
+
+it.each<[string, string, readonly unknown[]]>([
+  ['an effort and a size', 'opus HIGH 128k', [['claude/opus', 'high', null, 128_000], ['claude/opus-1m', 'high', null, 128_000]]],
+  ['them the other way round', 'opus 128k high', [['claude/opus', 'high', null, 128_000], ['claude/opus-1m', 'high', null, 128_000]]],
+  ['an effort that is in the name', 'claude max', [['claude/claude-max', null, null, null]]],
+  ['a size that is in the name', 'opus 1m', [['claude/opus-1m', null, null, null]]],
+  ['an effort that is only in the name of the service', 'm3 max', [['MiniMax/m3', 'max', null, null]]],
+  ['the size of a model nobody knows it of', 'unsized 64k', [['box/unsized', null, 64_000, null]]],
+  ['a name nobody lists', 'nova high 64k', [['?claude', 'high', 64_000, null], ['?MiniMax', 'high', 64_000, null], ['?box', 'high', 64_000, null]]],
+  ['a version, which is no size', 'opus 5', []],
+])('reads what is typed after a name: %s', (_, query, found) => {
+  expect(modelsOf(groups(wide, none, query, [], true)).map((row) => [row.id, row.wanted.effort, row.wanted.window, row.wanted.limit])).toEqual(found)
+})
+
+it('offers nothing in the place of a model that does not take what was typed after its name, and says so', () => {
+  // Enter would choose the longer name, or the same one through a service that never heard of it.
+  const said = (query: string, takesLimit = false) => {
+    const found = groups(wide, none, query, [], takesLimit)
+    return [modelsOf(found).map(({ id }) => id), found.some(({ id, note }) => id === NOT_TAKEN && note !== null)]
+  }
+  expect(said('m3 low')).toEqual([[], true])
+  expect(said('m3-mini low')).toEqual([['MiniMax/m3-mini'], false])
+  // An order that stands has a context of its own.
+  expect(said('opus 128k')).toEqual([[], true])
+  expect(said('opus 128k', true)).toEqual([['claude/opus', 'claude/opus-1m'], false])
+  // Not all of the name was typed, so those that take it are left.
+  expect(said('mini low')).toEqual([['MiniMax/m3-mini'], false])
 })

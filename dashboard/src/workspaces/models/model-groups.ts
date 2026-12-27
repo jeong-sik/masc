@@ -5,8 +5,9 @@ import type { ListedModel } from './connect/listed-models'
 import type { Listing, Listings } from './listings'
 import { canServe, type ModelOffer, type ModelService, type ModelSettings, type StepUse } from './model-types'
 import { serviceTrouble } from './standing-words'
-import type { ModelRef } from './step-draft'
-import { accountName, billingWords, counted, say } from './words'
+import { howItThinks, takesEffort, type ModelRef, type Wanted } from './step-draft'
+import { isEffort, readings, type Typed } from './typed-words'
+import { accountName, billingWords, counted, say, tokenWords } from './words'
 
 export interface ModelRow extends ModelRef {
   readonly kind: 'model'
@@ -14,6 +15,8 @@ export interface ModelRow extends ModelRef {
   readonly label: string
   /** How much it reads at once, `null` when nobody has said. */
   readonly window: number | null
+  /** What was typed after the name. */
+  readonly wanted: Wanted
   /** Nobody lists it: a person typed it. */
   readonly isTyped: boolean
   /** The row whose place it has, for a model that was found by pressing that. */
@@ -56,14 +59,27 @@ function cannotWords({ ko, en }: BilingualCopy, use: StepUse): string {
   }
 }
 
+/** What is looked for. */
+export interface Search {
+  readonly typed: Typed
+  /** Everything the model is wanted for. */
+  readonly uses: readonly StepUse[]
+  /** Whether a size typed after a model whose own is known goes for the order it is put in. */
+  readonly takesLimit: boolean
+}
+
 /** The use that none of them serves, which says the most of why they are left out. */
 const lackOf = (offers: readonly ModelOffer[], uses: readonly StepUse[]): StepUse => uses.find((use) => offers.every((offer) => !canServe(offer, use))) ?? 'job'
 
 export const plain = (text: string): string => text.toLowerCase().replace(/[-._]/g, '')
 
-function finds(query: string, service: ModelService, model: string): boolean {
+/** Whether a word that can be an effort or a size is in the model's own name. An effort is only where it stands by itself, as in `claude-max`: the `max` of MiniMax names no model. */
+const isOfTheName = (word: string, model: string): boolean =>
+  isEffort(word) ? model.toLowerCase().split(/[^a-z0-9]+/).includes(word.toLowerCase()) : plain(model).includes(plain(word))
+
+function finds({ name, doubtful }: Typed, service: ModelService, model: string): boolean {
   const text = plain(`${model} ${service.name} ${service.label}`)
-  return query.split(/\s+/).every((word) => text.includes(plain(word)))
+  return name.split(/\s+/).every((word) => text.includes(plain(word))) && doubtful.every((word) => isOfTheName(word, model))
 }
 
 /** A model of a service that cannot answer now can be put in all the same, and that is said before. */
@@ -173,17 +189,24 @@ function partlyWords(settings: ModelSettings, partly: readonly PartlyFit[]): rea
 
 const rowId = (service: string, model: string): string => `${service}/${model}`
 const moreId = (account: string): string => `+${account}`
+/** The group that says why a model which was named is not on the list. */
+export const NOT_TAKEN = '!'
 
-function offered(index: ServiceIndex, now: number, query: string, uses: readonly StepUse[]): readonly Group[] {
+function wantedOf({ typed: { effort, window } }: Search, size: number | null): Wanted {
+  return size === null ? { effort, window, limit: null } : { effort, window: null, limit: window }
+}
+
+function offered(index: ServiceIndex, now: number, search: Search): readonly Group[] {
   const { service } = index
   const rows = service.offers
-    .filter((offer) => serves(offer, uses) && finds(query, service, offer.model))
+    .filter((offer) => serves(offer, search.uses) && finds(search.typed, service, offer.model))
     .map(({ model, window }): ModelRow => {
       // One the service lists without its size. An account that was asked can have said it.
       const said = typeof window === 'number' ? null : saidOf(index, model).said
       const listed = typeof said?.window === 'number' ? said : null
+      const size = window ?? listed?.window ?? null
       return {
-        kind: 'model', id: rowId(service.name, model), label: model, service: service.name, model, window: window ?? listed?.window ?? null, listed, isTyped: false, after: null,
+        kind: 'model', id: rowId(service.name, model), label: model, service: service.name, model, window: size, wanted: wantedOf(search, size), listed, isTyped: false, after: null,
       }
     })
   return rows.length > 0 ? [{ id: service.name, head: serviceHead(service, now), rows, note: null }] : []
@@ -192,8 +215,9 @@ function offered(index: ServiceIndex, now: number, query: string, uses: readonly
 const namesOf = (models: readonly { readonly model: string }[]): ReadonlySet<string> => new Set(models.map(({ model }) => model))
 
 /** Each account that can say more: the row that asks it, and what it said in the place of that. */
-function more(settings: ModelSettings, index: ServiceIndex, query: string, uses: readonly StepUse[]): readonly Group[] {
+function more(settings: ModelSettings, index: ServiceIndex, search: Search): readonly Group[] {
   const { service, listings, found } = index
+  const { typed, uses } = search
   return service.accounts.filter(({ enabled, listsModels }) => enabled && listsModels).map(({ name }): Group => {
     const id = moreId(name)
     const listing = listings.get(name) ?? null
@@ -213,13 +237,13 @@ function more(settings: ModelSettings, index: ServiceIndex, query: string, uses:
     const toTell = fit.length + ownPartly.length > 0 ? ownPartly : partly
     const count = fit.length + toTell.length
     const rows = fit
-      .filter(({ model }) => finds(query, service, model))
+      .filter(({ model }) => finds(typed, service, model))
       .map((listed): ModelRow => ({
         kind: 'model', id: rowId(service.name, listed.model), label: listed.model, service: service.name, model: listed.model,
-        window: listed.window, listed, foundOn: saidOf(index, listed.model).foundOn, isTyped: false, after: id,
+        window: listed.window, wanted: wantedOf(search, listed.window), listed, foundOn: saidOf(index, listed.model).foundOn, isTyped: false, after: id,
       }))
     const { ko, en } = accountName(settings, name)
-    const said = partlyWords(settings, toTell.filter(({ model }) => finds(query, service, model)))
+    const said = partlyWords(settings, toTell.filter(({ model }) => finds(typed, service, model)))
     return {
       id,
       head: say(`${ko} 계정에서 찾은 모델`, `Found on the ${en}`),
@@ -251,31 +275,74 @@ const family = (model: string): string | undefined => model.split('-', 1)[0]
 const hasKinOf = ({ offers, sayings }: ServiceIndex, model: string): boolean =>
   [...offers.keys(), ...sayings.keys()].some((name) => family(name) === family(model))
 
+/** What was typed, read with the longest name that finds a model. */
+export function readTyped(services: readonly ServiceIndex[], text: string): Typed {
+  const [whole, ...shorter] = readings(text)
+  const isNamed = (typed: Typed) =>
+    services.some(({ service, offers, sayings }) => [...offers.keys(), ...sayings.keys()].some((model) => finds(typed, service, model)))
+  return shorter.length === 0 ? whole : [whole, ...shorter].find(isNamed) ?? shorter.at(-1) ?? whole
+}
+
+/** Whether a model takes what was typed after its name. */
+const takesWanted = (settings: ModelSettings, { typed, takesLimit }: Search, row: ModelRow): boolean =>
+  (typed.effort === null || takesEffort(howItThinks(settings, row), typed.effort)) && (row.wanted.limit === null || takesLimit)
+
+/** Whether the whole name of a model was typed, with or without its maker. */
+function isNamedInFull({ name }: Typed, model: string): boolean {
+  const full = model.toLowerCase()
+  return name.toLowerCase().split(/\s+/).some((word) => word === full || word === full.split('/').at(-1))
+}
+
+/** Why a model that was named is not on the list. */
+function notTakenWords(settings: ModelSettings, { typed }: Search, row: ModelRow): string {
+  const { efforts } = howItThinks(settings, row)
+  if (typed.effort !== null && !takesEffort(howItThinks(settings, row), typed.effort)) {
+    return efforts && efforts.length > 0
+      ? say(`${row.model} 모델이 지원하는 추론 강도는 ${efforts.join(', ')}입니다.`, `${row.model} supports these reasoning efforts: ${efforts.join(', ')}.`)
+      : say(`${row.model} 모델은 추론 강도를 정할 수 없습니다.`, `${row.model} does not support reasoning effort.`)
+  }
+  const size = row.window === null ? '' : tokenWords(row.window)
+  return say(
+    `${row.model} 모델의 컨텍스트는 ${size}입니다. 더 적게 쓰는 것은 순서의 컨텍스트에서 정합니다.`,
+    `The context of ${row.model} is ${size}. How much of it is used is set on the order.`,
+  )
+}
+
 /**
- * The models that match, and at the end the typed text itself through each service that does not list it: it may still
+ * The models that match, and at the end the typed name itself through each service that does not list it: it may still
  * take it. The first of those is what Enter chooses: a service of `calls` that has others of its family, any other of
  * `calls`, and only then the rest.
+ *
+ * In place of a model that does not take what was typed after its name nothing else is offered, as Enter would choose
+ * it. When that model was named in full, this goes for those with a longer name too.
  */
 export function groupsFor(
-  settings: ModelSettings, now: number, services: readonly ServiceIndex[], query: string, uses: readonly StepUse[], calls: readonly string[] = [],
+  settings: ModelSettings, now: number, services: readonly ServiceIndex[], search: Search, calls: readonly string[] = [],
 ): readonly Group[] {
-  const typed = query.trim()
-  const kin = services.filter((index) => hasKinOf(index, typed)).map(({ service }) => service.name)
+  const { typed } = search
+  const listed = [
+    ...services.flatMap((index) => offered(index, now, search)),
+    ...services.flatMap((index) => more(settings, index, search)),
+  ]
+  const passed = listed.flatMap(({ rows }) => rows).filter((row): row is ModelRow => row.kind === 'model' && !takesWanted(settings, search, row))
+  const inFull = passed.find(({ model }) => isNamedInFull(typed, model))
+  const isLeft = (row: Row) => row.kind === 'more' || (!passed.includes(row) && (!inFull || isNamedInFull(typed, row.model)))
+  const left = listed.map((group) => ({ ...group, rows: group.rows.filter(isLeft) })).filter(({ rows, note }) => rows.length > 0 || note !== null)
+  const [first] = inFull ? [inFull] : passed
+  if (first) {
+    const isGone = !left.some(({ rows }) => rows.some(({ kind }) => kind === 'model'))
+    return isGone ? [{ id: NOT_TAKEN, head: null, rows: [], note: notTakenWords(settings, search, first) }, ...left] : left
+  }
+  const kin = services.filter((index) => hasKinOf(index, typed.name)).map(({ service }) => service.name)
   const near = [...calls.filter((name) => kin.includes(name)), ...calls, ...kin, ...services.map(({ service }) => service.name)]
-  const others = typed.length < 2 || /\s/.test(typed) ? [] : services
-    .filter((index) => !known(index, typed))
+  const others = typed.name.length < 2 || /\s/.test(typed.name) ? [] : services
+    .filter((index) => !known(index, typed.name))
     .map(({ service }) => service)
     .sort((one, other) => near.indexOf(one.name) - near.indexOf(other.name))
-  return [
-    ...services.flatMap((index) => offered(index, now, query, uses)),
-    ...services.flatMap((index) => more(settings, index, query, uses)),
-    ...(others.length === 0 ? [] : [{
-      id: '',
-      head: say('목록에 없는 이름으로 호출하기', 'Call it by this name'),
-      rows: others.map(({ name, label }): ModelRow => ({
-        kind: 'model', id: `?${name}`, label: say(`${label} 제공자로`, `Through ${label}`), service: name, model: typed, window: null, isTyped: true, after: null,
-      })),
-      note: null,
-    }]),
-  ]
+    .map(({ name, label }): ModelRow => ({
+      kind: 'model', id: `?${name}`, label: say(`${label} 제공자로`, `Through ${label}`), service: name, model: typed.name, window: null,
+      wanted: wantedOf(search, null), isTyped: true, after: null,
+    }))
+    .filter((row) => takesWanted(settings, search, row))
+  return others.length === 0 ? left : [...left, { id: '', head: say('목록에 없는 이름으로 호출하기', 'Call it by this name'), rows: others, note: null }]
 }

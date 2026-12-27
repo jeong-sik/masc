@@ -50,6 +50,15 @@ export interface StepDraft extends ModelRef {
   readonly described: Described | null
 }
 
+/** What a person typed after the name of a model, as far as it goes for this one. */
+export interface Wanted {
+  readonly effort: string | null
+  /** How much the model reads, where nobody else says it. */
+  readonly window: number | null
+  /** How much of the context the order is to use. It is typed after a model whose own size is known. */
+  readonly limit: number | null
+}
+
 /** How hard a step thinks. */
 export type Manner = Pick<StepDraft, 'effort' | 'thinking'>
 
@@ -107,6 +116,15 @@ export function withModel(settings: ModelSettings, before: StepDraft | null, ref
   }
 }
 
+/** The draft with what was typed after the name of its model. An effort that is named says that it thinks. */
+export function withWanted(draft: StepDraft, { effort, window }: Wanted): StepDraft {
+  return {
+    ...draft,
+    ...(effort !== null && { effort, thinking: null }),
+    ...(window !== null && draft.described !== null && { described: { ...draft.described, window } }),
+  }
+}
+
 /** What was asked of how hard to think and is not in the draft, because its model does not take it. A kept effort says that it thinks. */
 export function mannerLost(asked: Manner, { effort, thinking }: Manner): BilingualCopy | null {
   if (asked.effort !== effort) return modelManner({ effort: asked.effort })
@@ -160,10 +178,10 @@ export const withDraft = (drafts: readonly StepDraft[], at: number, next: StepDr
   drafts.map((draft, index) => (index === at ? next : callsOf(next)(draft) ? { ...draft, described: next.described } : draft))
 
 /** Adds a model at the end. One that is there already has been described there. */
-export function withAdded(settings: ModelSettings, drafts: readonly StepDraft[], ref: ModelRef): readonly StepDraft[] {
-  const added = withModel(settings, null, ref)
+export function withAdded(settings: ModelSettings, drafts: readonly StepDraft[], ref: ModelRef, wanted: Wanted): readonly StepDraft[] {
+  const added = withWanted(withModel(settings, null, ref), wanted)
   const same = drafts.find(callsOf(ref))
-  return [...drafts, same ? { ...added, described: same.described } : added]
+  return same && wanted.window === null ? [...drafts, { ...added, described: same.described }] : withDraft([...drafts, added], drafts.length, added)
 }
 
 /**

@@ -53,7 +53,7 @@ Design Studio는 내보내기(`design_release`와 `carry.ts`)까지 끝냈다. �
 | `design.md` | `DESIGN.md` 마크다운 (`carry/guide.ts:26-48` 형식 및 일반 토큰 절) | `foundation`, `lost` |
 | `release_tar` | Design Studio ustar tar (`carry/tar.ts:34-41`, `release.json` 포함). 구판 tar와 신판 `source/` 포함 tar 모두 지원 | `foundation`, `sheet`, `parts`, `pictures`, `lang`, `frames`, `parity`, `lost` |
 
-`protocol.ts:181`에 적혀 있던 `picture`는 이 RFC에서 구현하지 않는다. `SKILL.md:28`이 적었듯 그림 한 장으로는 부품 구현과 토큰 관계를 복원할 수 없기 때문이다. `picture`를 보내면 `unreadable`로 거절하고 `page`·`css`·`tokens`·`tailwind`·`design.md`·`release_tar` 중 하나를 안내한다.
+`picture`에서는 시안을 만들지 않는다. `SKILL.md`가 적었듯 그림 한 장으로는 부품 구현과 토큰 관계를 복원할 수 없기 때문이다. `picture`를 보내면 바탕, 글자, 강조로 쓸 만한 색을 보이는 자리와 함께 답하고, 아무것도 저장하지 않는다.
 
 ### A2. 토큰과 수식 추출 규칙
 
@@ -114,11 +114,11 @@ Design Studio는 내보내기(`design_release`와 `carry.ts`)까지 끝냈다. �
 | 필드 | 필수 | 타입과 규칙 |
 |---|---|---|
 | `design` | 필수 | `Exports.of_a_design` (`design_studio_address.ml:37-49`) |
-| `from` | 필수 | `"page" \| "css" \| "tokens" \| "tailwind" \| "design.md" \| "release_tar"` |
-| `text` | 둘 중 하나 | UTF-8 원문 (`release_tar`에는 불가) |
+| `from` | 필수 | `"page" \| "css" \| "tokens" \| "tailwind" \| "design.md" \| "picture" \| "release_tar"` |
+| `text` | 둘 중 하나 | UTF-8 원문 (`picture`와 `release_tar`에는 불가) |
 | `file` | 둘 중 하나 | 공유 폴더 상대 경로. `Design_studio_shared.file`(`design_studio_shared.ml:26-38`)로 읽는다 |
 | `companion_text` / `companion_file` | 선택 (`tailwind` 짝 입력) | `from = "tailwind"`에서 `var(--...)` 참조를 풀기 위해 함께 넘기는 `foundation.css` 원문 또는 공유 폴더 경로 |
-| `brief` | 새 디자인일 때 필수 | 의뢰 원문. 기존 디자인이면 `Make.brief_stays` 규칙 적용 |
+| `brief` | 새 디자인일 때 필수. `picture`에는 불필요 | 의뢰 원문. 기존 디자인이면 `Make.brief_stays` 규칙 적용 |
 | `frames` | 선택 | 생략 시 `Make.usual_frames`(`["390", "1440"]`) 또는 디자인 기본 프레임 |
 | `lang` | 선택 | 생략 시 `release_tar`의 `lang` 또는 `Make.usual_lang`(`"ko"`) |
 | `note` | 선택 | 최대 200바이트 (`design_studio_exports.ml:36`) |

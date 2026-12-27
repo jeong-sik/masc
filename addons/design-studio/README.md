@@ -49,7 +49,7 @@ warning, where Node.js 22.18 or pnpm is missing.
 | `design_look` | Shows a draft, an element of it, or up to six drafts beside each other. It also shows what a drawing at rest does not: an element under the pointer, with the focus or in another state, the page with longer texts or empty lists, several of these beside each other, and how it stands at instants after it has opened. |
 | `design_show` | Puts up to five drafts before a person with one question and the one thing that they decide, or takes a question back. |
 | `design_release` | Packs a draft as files under a version, and answers with the files, what is otherwise since the last version, and what did not come along. |
-| `design_import` | Begins with something that was made elsewhere, such as a screen that exists: reads a foundation off it, and keeps it as a draft. It answers with what it found, and with what did not come along. |
+| `design_import` | Begins with something that was made elsewhere, such as a screen that exists: reads a foundation off it, and keeps it as a draft. It answers with what it found, and with what did not come along. Of a picture it tells the colours to choose from, and makes no draft. |
 
 Only the Keeper that made a design can read or change it, and those that the
 operator lets in. What people were asked, what they answered and what was
@@ -94,6 +94,7 @@ text itself, or a file of the shared folder, of 1 MiB at most:
 | `tokens` | Design tokens as JSON. |
 | `tailwind` | A style sheet with a `@theme`, as Tailwind 4 has it. |
 | `design.md` | A `DESIGN.md`. |
+| `picture` | A photograph or a poster. It comes as a file, and can be larger. |
 
 Its colours, letters and sizes become lines of a foundation. A page comes along,
 with these names in the place of its values. It is drawn with them and held
@@ -101,9 +102,13 @@ against the original, and a value that came out otherwise is put back. The other
 have no page, so their draft holds a foundation alone, which pages of any design
 can wear.
 
-No script of it runs, and nothing that it points to is fetched. What did not come
-along is listed with the reason, and stays with the draft (`design_read` with
-`"what":"losses"`). So does the original.
+A picture does not say what its colours are for, so no draft comes of it. The
+answer lists the colours that could be paper, ink and accent, each with a place
+where it is seen, and the Keeper writes those that it chooses into a foundation.
+
+No script of a page runs, and nothing that it points to is fetched. What did not
+come along is listed with the reason, and stays with the draft (`design_read`
+with `"what":"losses"`). So does the original.
 
 ## How a person chooses
 

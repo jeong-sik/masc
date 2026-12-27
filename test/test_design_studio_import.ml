@@ -1,6 +1,6 @@
 (* masc.design_studio_worker, what was made elsewhere: it becomes a draft with a
    foundation, what did not come along is kept with it, and nothing is kept of
-   what cannot be read. *)
+   what cannot be read. A picture only tells its colours. *)
 
 open Design_studio_worker
 open Design_studio_played
@@ -42,18 +42,28 @@ let a_foundation_comes_without_a_page ~sw folder =
   Alcotest.(check (list (option string))) "a page wears it" [ Some "house/1"; None ]
     (List.map (fun (draft : Drafts.t) -> draft.wears) (drafts run))
 
-let a_file_is_what_is_in_it ~sw folder =
+(* The worker, and what hands over a file that holds this. *)
+let with_a_shared_folder ~sw folder =
   let shared = Filename.concat folder "shared" in
   Sys.mkdir shared 0o700;
-  let run = start ~sw folder ~shared in
-  let import text =
-    Out_channel.with_open_bin (Filename.concat shared "house.css") (fun out -> output_string out text);
-    ignore (imports run (house ~from:"css" [ a_file ]) : told) in
+  start ~sw folder ~shared,
+  fun text -> Out_channel.with_open_bin (Filename.concat shared "house.css") (fun out -> output_string out text)
+
+let a_file_is_what_is_in_it ~sw folder =
+  let run, hands_over = with_a_shared_folder ~sw folder in
+  let import text = hands_over text; ignore (imports run (house ~from:"css" [ a_file ]) : told) in
   import ":root { --paper: #fff }";
   import ":root { --paper: #fff }";
   numbers "one text is one draft" [ 1 ] (made run);
   import ":root { --paper: #eee }";
   numbers "another text is another one" [ 2; 1 ] (made run)
+
+let a_picture_makes_no_draft ~sw folder =
+  let run, hands_over = with_a_shared_folder ~sw folder in
+  hands_over "points";
+  has (imports run (house ~from:"picture" [ a_file ])).text "For paper: #f3ead9";
+  is "a text is none" true (call run "design_import" (house ~from:"picture" [ a_page ])).refused;
+  numbers "nothing is kept" [] (made run)
 
 let a_slow_one_is_read_once ~sw folder =
   let run = start ~sw folder in
@@ -91,5 +101,6 @@ let () =
       test "becomes a draft" a_page_becomes_a_draft;
       test "can come without a page" a_foundation_comes_without_a_page;
       test "is known by what is in the file" a_file_is_what_is_in_it;
+      test "gives colours alone when it is a picture" a_picture_makes_no_draft;
       test "is read once" a_slow_one_is_read_once;
       test "is not kept when it is refused" a_refusal_keeps_nothing ] ]

@@ -11,15 +11,18 @@ let source_text = function
   | Tailwind -> "tailwind"
   | Design_md -> "design.md"
 
-let source =
-  Shape.one_of (List.map (fun source -> source_text source, source) [ Page; Css; Tokens; Tailwind; Design_md ])
+let sources = List.map (fun source -> source_text source, source) [ Page; Css; Tokens; Tailwind; Design_md ]
+let source = Shape.one_of sources
 
 type t = { foundation : string; sheet : string option; told : string list; lost : Loss.t list }
 
-let question source ~bytes ~name ~lang =
+let asked what ~bytes ~name ~lang =
   let string text : Yojson.Safe.t = `String text in
   Wire.question Wire.Drawing "lift"
-    [ "from", string (source_text source); "bytes", string bytes; "name", string name; "lang", string lang ]
+    [ "from", string what; "bytes", string bytes; "name", string name; "lang", string lang ]
+
+let question source ~bytes ~name ~lang =
+  asked (source_text source) ~bytes ~name ~lang
     Shape.(closed (
         that (fun lifted -> match source, lifted.sheet with
             | Page, None -> Error "must have a sheet, since a page was read"
@@ -27,3 +30,9 @@ let question source ~bytes ~name ~lang =
           (let+ foundation = need "foundation" text and+ sheet = may "sheet" any_text
            and+ told = need "say" (many any_text) and+ lost = need "lost" (many Loss.shape) in
            { foundation; sheet; told; lost })))
+
+(* The question has a name and a language, whatever it is about. Nothing of a
+   picture gets one of them. *)
+let colours ~bytes =
+  asked "picture" ~bytes ~name:"picture" ~lang:"en"
+    Shape.(closed (let+ told = need "say" (many any_text) and+ () = need "lost" nothing_in_it in told))

@@ -93,6 +93,7 @@ type asked =
   | Show of show
   | Release of release
   | Import of import * (string * Yojson.Safe.t) list
+  | Colours of { design : string; file : string }  (** Of a picture, for whoever begins this design. *)
 
 val what_text : what -> string
 

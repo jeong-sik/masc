@@ -12,6 +12,7 @@ type source =
   | Design_md
 
 val source_text : source -> string
+val sources : (string * source) list
 val source : source Argument_shape.t
 
 type t = {
@@ -26,3 +27,7 @@ type t = {
 
 val question : source -> bytes:string -> name:string -> lang:string -> t Wire.question
 (** Reads a foundation with this name off these bytes. *)
+
+val colours : bytes:string -> string list Wire.question
+(** Those of a picture that could be the paper, the ink or the accent of a
+    foundation, a line each. What they are for, a picture does not say. *)

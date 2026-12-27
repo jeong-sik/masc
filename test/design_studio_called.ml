@@ -86,6 +86,8 @@ let knows ~kept ~drawn { ask; question; _ } =
     let tar = packed (named "name") files ~version:(named "version") ~story in
     Answers (`Assoc [ "tar", string (ok (Bytes.put drawn tar)); "bytes", `Int (String.length tar);
                       "files", `List []; "lost", `List [] ])
+  | "lift" when field "from" = string "picture" ->
+    Answers (`Assoc [ "say", `List [ string "For paper: #f3ead9" ]; "lost", `List [] ])
   | "lift" ->
     let itself = "sheet", string (ok (Bytes.get kept (text_of (field "bytes")))) in
     Answers (`Assoc ([ "foundation", string "paper = #fff\nink = #000"; "say", `List [ string "It has two colours." ];

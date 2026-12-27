@@ -28,6 +28,7 @@ type t = private {
       (** Pictures of a part of a page, or of several beside each other. *)
   tars : (string, Engine.trouble) result Jobs.t;  (** The files of releases. *)
   lifts : (Lift.t, Engine.trouble) result Jobs.t;  (** What was made elsewhere. *)
+  colours : (string list, Engine.trouble) result Jobs.t;  (** Of pictures. *)
   places : Pins.there option Jobs.t;  (** What lies at the place of a pin, by the pin's number. *)
   folder : string option;  (** Where the files of a caller are. *)
   now : unit -> float;

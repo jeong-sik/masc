@@ -65,6 +65,7 @@ type asked =
   | Show of show
   | Release of release
   | Import of import * (string * Yojson.Safe.t) list
+  | Colours of { design : string; file : string }
 
 (* -- Calls that an answer names. -- *)
 

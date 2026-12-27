@@ -225,6 +225,26 @@ class PublishedRecordTests(unittest.TestCase):
                 self.assertEqual(new_stamp, f"{record['source']}@{record['changed_at']}")
                 self.assertEqual(readings(package, {MASC_SOURCE: new_stamp})["radio_version"], "same")
 
+    def test_local_diff_order_cannot_invalidate_the_same_build(self):
+        self.git("fetch", "-q", "origin")
+        stamp = self.stamp()
+        flags = ("--decide", self.program("clock", clock_model.names_line()),
+                 "--recording", self.program("recorder", recording_decider.names_line()))
+        installed = self.install(*flags)
+        before = self.declaration.read_bytes(), self.patch.read_bytes()
+
+        # Only the private publisher checkout prefers the worker before the protocol.
+        order = self.base / "review-order"
+        order.write_text("addons/radio/worker.py\n", encoding="utf-8")
+        self.git("config", "--local", "diff.orderFile", str(order))
+        self.assertEqual(self.stamp(), stamp)
+        preview = self.install(*flags, "--dry-run")
+        self.assertFalse(preview["changed"])
+        self.assertEqual(self.install(*flags, "--publish", preview["publish_id"])["manifest_path"],
+                         installed["manifest_path"])
+        self.upgrade(*flags)
+        self.assertEqual((self.declaration.read_bytes(), self.patch.read_bytes()), before)
+
     def test_non_ascii_excluded_and_tracked_paths_preserve_or_update_source_id(self):
         self.commit("lib/radio_recording/radio_recording.ml", "Seed radio_recording library")
         self.git("fetch", "-q", "origin")

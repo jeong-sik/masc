@@ -74,10 +74,12 @@ radio_record() (
   # Filter via git pathspecs before quoting paths so non-ASCII or special
   # filenames in excluded subtrees (e.g. lib/*/test/자료.ml, addons/radio/안내.md)
   # match the exact same rules as git diff, ls-files, and log -1.
+  # -O/dev/null cancels diff.orderFile. The publisher and build machine
+  # can have different preferences for displaying the same changes.
   empty_tree=$(git --no-replace-objects --no-optional-locks hash-object -t tree /dev/null) || exit 1
   shipped=$(git --no-replace-objects --no-optional-locks -c core.quotePath=true \
     diff-tree -r --raw --no-abbrev --no-renames --ignore-submodules=none \
-    --no-ext-diff --no-textconv --no-color \
+    --no-ext-diff --no-textconv --no-color -O/dev/null \
     "$empty_tree" "$head" -- "$@" "$ex_md" "$ex_test") || exit 1
   [ -n "$shipped" ] || exit 1
   id=$(printf '%s\n' "$shipped" | git --no-replace-objects hash-object --stdin) || exit 1

@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<a9c804247b73f33a8abd81851bace785>>
- * @relayHash 3b266fc56add3ba8d66948f3b0f1cb99
+ * @generated SignedSource<<883c5f5fee6b4a9d1eddcaee4214976a>>
+ * @relayHash e0029e0d39e31b111d9cd18b26b6bad8
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID 7349b6646f9b683b3eaed2fd3fe0d08d7c0a77fdc3cbe94329c4117a6bbf8462
+// @relayRequestID ac7c3bc6bacb41f1c65b4919428cbc8c5793132cc788aaa33b2eeaee73d27925
 
 import { ConcreteRequest } from 'relay-runtime';
 export type PublishedArtifactFormat = "HTML" | "MARKDOWN" | "%future added value";
@@ -55,6 +55,7 @@ export type PublishedArtifactDetailQuery$data = {
       readonly taskId: string | null | undefined;
       readonly title: string;
     };
+    readonly shareUrl: string | null | undefined;
     readonly shareVersion: number;
     readonly shared: boolean;
     readonly workspaceMatched: boolean;
@@ -280,10 +281,17 @@ v15 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "workspaceMatched",
+  "name": "shareUrl",
   "storageKey": null
 },
 v16 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "workspaceMatched",
+  "storageKey": null
+},
+v17 = {
   "kind": "InlineFragment",
   "selections": [
     (v6/*:: as any*/)
@@ -291,7 +299,7 @@ v16 = {
   "type": "PublishedArtifactNotFound",
   "abstractKey": null
 },
-v17 = [
+v18 = [
   {
     "alias": null,
     "args": null,
@@ -300,21 +308,21 @@ v17 = [
     "storageKey": null
   }
 ],
-v18 = {
-  "kind": "InlineFragment",
-  "selections": (v17/*:: as any*/),
-  "type": "PublishedArtifactInvalidRequest",
-  "abstractKey": null
-},
 v19 = {
   "kind": "InlineFragment",
-  "selections": (v17/*:: as any*/),
-  "type": "PublishedArtifactWorkspaceMismatch",
+  "selections": (v18/*:: as any*/),
+  "type": "PublishedArtifactInvalidRequest",
   "abstractKey": null
 },
 v20 = {
   "kind": "InlineFragment",
-  "selections": (v17/*:: as any*/),
+  "selections": (v18/*:: as any*/),
+  "type": "PublishedArtifactWorkspaceMismatch",
+  "abstractKey": null
+},
+v21 = {
+  "kind": "InlineFragment",
+  "selections": (v18/*:: as any*/),
   "type": "PublishedArtifactUnavailable",
   "abstractKey": null
 };
@@ -361,15 +369,16 @@ return {
               (v12/*:: as any*/),
               (v13/*:: as any*/),
               (v14/*:: as any*/),
-              (v15/*:: as any*/)
+              (v15/*:: as any*/),
+              (v16/*:: as any*/)
             ],
             "type": "PublishedArtifactDocument",
             "abstractKey": null
           },
-          (v16/*:: as any*/),
-          (v18/*:: as any*/),
+          (v17/*:: as any*/),
           (v19/*:: as any*/),
-          (v20/*:: as any*/)
+          (v20/*:: as any*/),
+          (v21/*:: as any*/)
         ],
         "storageKey": null
       }
@@ -426,31 +435,32 @@ return {
               (v12/*:: as any*/),
               (v13/*:: as any*/),
               (v14/*:: as any*/),
-              (v15/*:: as any*/)
+              (v15/*:: as any*/),
+              (v16/*:: as any*/)
             ],
             "type": "PublishedArtifactDocument",
             "abstractKey": null
           },
-          (v16/*:: as any*/),
-          (v18/*:: as any*/),
+          (v17/*:: as any*/),
           (v19/*:: as any*/),
-          (v20/*:: as any*/)
+          (v20/*:: as any*/),
+          (v21/*:: as any*/)
         ],
         "storageKey": null
       }
     ]
   },
   "params": {
-    "cacheID": "3b266fc56add3ba8d66948f3b0f1cb99",
-    "id": "7349b6646f9b683b3eaed2fd3fe0d08d7c0a77fdc3cbe94329c4117a6bbf8462",
+    "cacheID": "e0029e0d39e31b111d9cd18b26b6bad8",
+    "id": "ac7c3bc6bacb41f1c65b4919428cbc8c5793132cc788aaa33b2eeaee73d27925",
     "metadata": {},
     "name": "PublishedArtifactDetailQuery",
     "operationKind": "query",
-    "text": "query PublishedArtifactDetailQuery(\n  $artifactId: String!\n  $revision: Int\n  $expectedBasePath: String\n  $expectedMascRoot: String\n) {\n  publishedArtifact(artifactId: $artifactId, revision: $revision, expectedBasePath: $expectedBasePath, expectedMascRoot: $expectedMascRoot) {\n    __typename\n    ... on PublishedArtifactDocument {\n      publishedArtifact {\n        artifactId\n        url\n        id\n      }\n      selectedRevision {\n        revision\n        title\n        summary\n        format\n        author\n        createdAt\n        body {\n          sha256\n          bytes\n        }\n        taskId\n        goalId\n      }\n      content\n      mediaRefs\n      revisions {\n        revision\n        title\n        summary\n        format\n        author\n        createdAt\n        body {\n          sha256\n          bytes\n        }\n        taskId\n        goalId\n      }\n      shared\n      shareVersion\n      workspaceMatched\n    }\n    ... on PublishedArtifactNotFound {\n      artifactId\n    }\n    ... on PublishedArtifactInvalidRequest {\n      message\n    }\n    ... on PublishedArtifactWorkspaceMismatch {\n      message\n    }\n    ... on PublishedArtifactUnavailable {\n      message\n    }\n  }\n}\n"
+    "text": "query PublishedArtifactDetailQuery(\n  $artifactId: String!\n  $revision: Int\n  $expectedBasePath: String\n  $expectedMascRoot: String\n) {\n  publishedArtifact(artifactId: $artifactId, revision: $revision, expectedBasePath: $expectedBasePath, expectedMascRoot: $expectedMascRoot) {\n    __typename\n    ... on PublishedArtifactDocument {\n      publishedArtifact {\n        artifactId\n        url\n        id\n      }\n      selectedRevision {\n        revision\n        title\n        summary\n        format\n        author\n        createdAt\n        body {\n          sha256\n          bytes\n        }\n        taskId\n        goalId\n      }\n      content\n      mediaRefs\n      revisions {\n        revision\n        title\n        summary\n        format\n        author\n        createdAt\n        body {\n          sha256\n          bytes\n        }\n        taskId\n        goalId\n      }\n      shared\n      shareVersion\n      shareUrl\n      workspaceMatched\n    }\n    ... on PublishedArtifactNotFound {\n      artifactId\n    }\n    ... on PublishedArtifactInvalidRequest {\n      message\n    }\n    ... on PublishedArtifactWorkspaceMismatch {\n      message\n    }\n    ... on PublishedArtifactUnavailable {\n      message\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "8c34fe863093b4e9aa2606b0c8b78391";
+(node as any).hash = "0a3818461182b3a2dd4cdb9d17dc4381";
 
 export default node;

@@ -1169,6 +1169,7 @@ describe('ArtifactsTab external sharing', () => {
         publication_matches: true, requested: sent.shared, outcome: 'applied', snapshot,
       },
       current: snapshot,
+      current_share_url: null,
     })
   }
 
@@ -1225,11 +1226,16 @@ describe('ArtifactsTab external sharing', () => {
     expect(view.container.querySelector('.kn-detail-pad .kn-section-head .kn-row-meta')?.textContent).toContain('rev 1')
   })
 
-  it('shows what the server holds when the reader opens another revision while the change is on its way', async () => {
+  it.each([
+    { shared: false, leaveTab: false, changedAgain: false },
+    { shared: true, leaveTab: false, changedAgain: false },
+    { shared: true, leaveTab: true, changedAgain: false },
+    { shared: true, leaveTab: true, changedAgain: true },
+  ])('keeps an unanswered change across navigation ($shared, $leaveTab, $changedAgain)', async ({ shared, leaveTab, changedAgain }) => {
     const artId = `artifact-${'9'.repeat(32)}`
     const older = revisionOf(artId, 1, OLDER_SHA)
     const newest = revisionOf(artId, 2, NEWEST_SHA)
-    const server = { shared: false, version: 0, posts: 0 }
+    const server = { shared, version: 3, posts: 0 }
     let release = () => {}
     const hold = new Promise<void>((resolve) => { release = resolve })
     const document = (selected: typeof older) => ({
@@ -1257,27 +1263,174 @@ describe('ArtifactsTab external sharing', () => {
         const sent = JSON.parse(String(init?.body)) as Record<string, unknown>
         server.posts += 1
         await hold
-        server.shared = sent.shared as boolean
-        server.version += 1
-        return appliedShare(artId, sent, server.version)
+        if (!changedAgain) {
+          server.shared = sent.shared as boolean
+          server.version = 4
+        }
+        return appliedShare(artId, sent, 4)
       }
       return new Response(null, { status: 404 })
     }))
     resetRouterForTests(`/knowledge/artifacts/${artId}?revision=1`)
 
-    const view = render(tab(artId))
+    let view = render(tab(artId))
     fireEvent.click(await waitFor(() => view.getByTestId('artifact-share-toggle')))
     await waitFor(() => expect(server.posts).toBe(1))
 
-    fireEvent.change(view.getByLabelText('리비전 선택'), { target: { value: '2' } })
-    // The other revision is read before the change lands, so the page first says "off".
-    await waitFor(() => expect(view.getByTestId('artifact-share-toggle').textContent).toContain('외부 공유 켜기'))
-    expect(view.container.textContent).toContain('revision 2')
+    if (leaveTab) {
+      view.unmount()
+      if (changedAgain) {
+        // The revoke reached the server, and somebody shared the document again
+        // before this reader received the revoke reply.
+        server.shared = true
+        server.version = 5
+      }
+      resetRouterForTests(`/knowledge/artifacts/${artId}?revision=2`)
+      view = render(tab(artId))
+    } else {
+      fireEvent.change(view.getByLabelText('리비전 선택'), { target: { value: '2' } })
+    }
+    await waitFor(() => expect(view.container.textContent).toContain('revision 2'))
+    const toggle = view.getByTestId('artifact-share-toggle')
+    expect(pressed(toggle)).toBe(String(shared))
+    expect((toggle as HTMLButtonElement).disabled).toBe(true)
+    if (shared) expect((view.getByTestId('artifact-share-copy') as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.click(toggle)
+    expect(server.posts).toBe(1)
     release()
 
-    await waitFor(() => expect(pressed(view.getByTestId('artifact-share-toggle'))).toBe('true'))
-    expect(view.queryByTestId('artifact-share-badge')).not.toBeNull()
-    expect(server.shared).toBe(true)
+    const final = changedAgain || !shared
+    await waitFor(() => {
+      const ready = view.getByTestId('artifact-share-toggle') as HTMLButtonElement
+      expect(ready.disabled).toBe(false)
+      expect(pressed(ready)).toBe(String(final))
+    })
+    expect(view.queryByTestId('artifact-share-copy') !== null).toBe(final)
+    expect(server.shared).toBe(final)
+    expect(server.posts).toBe(1)
+  })
+
+  it.each([200, 503])('keeps revocation when an older read finishes after HTTP %s', async (status) => {
+    if (status === 503) vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const id = `artifact-${'4'.repeat(32)}`
+    const doc = revisionOf(id, 1, NEWEST_SHA)
+    const before = { shared: true, version: 3 }
+    let reads = 0
+    let release = () => {}
+    const hold = new Promise<void>((resolve) => { release = resolve })
+    vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>(async (input, init) => {
+      const url = String(input)
+      if (isPublishedArtifactsListGqlUrl(url)) {
+        return jsonResponse(makePublishedArtifactsListingGqlEnvelope({ artifacts: [doc] }))
+      }
+      if (isPublishedArtifactDetailGqlUrl(url)) {
+        const bound = typeof parseGqlVariables(url).expectedBasePath === 'string'
+        if (!bound) reads += 1
+        const late = !bound && reads === 2
+        const after = !bound && reads > 2
+        if (late) await hold
+        return jsonResponse(makePublishedArtifactDocumentGqlEnvelope({
+          ...documentOf(doc, late ? 'updated content' : 'first content', [doc],
+            after ? { shared: false, version: 4 } : before),
+          share_url: after ? null : `https://reports.example.test/shared/artifacts/${id}`, workspaceMatched: bound,
+        }))
+      }
+      if (isWorkspacePathsRead(input, init)) return workspacePathsReply('/ws')
+      if (url.endsWith('/api/v1/published-artifact-shares')) {
+        const sent = JSON.parse(String(init?.body)) as Record<string, unknown>
+        if (status === 503) return new Response(null, { status })
+        return appliedShare(id, sent, before.version + 1)
+      }
+      return new Response(null, { status: 404 })
+    }))
+    resetRouterForTests(`/knowledge/artifacts/${id}`)
+    const view = render(tab(id))
+    await view.findByTestId('artifact-share-copy')
+    act(() => rereadMountedViews())
+    await waitFor(() => expect(reads).toBe(2))
+    fireEvent.click(view.getByTestId('artifact-share-toggle'))
+    await waitFor(() => expect(pressed(view.getByTestId('artifact-share-toggle'))).toBe('false'))
+    expect(reads).toBe(status === 503 ? 3 : 2)
+    release()
+    await waitFor(() => expect(view.container.textContent).toContain('updated content'))
+    expect(view.queryByTestId('artifact-share-copy')).toBeNull()
+    expect(pressed(view.getByTestId('artifact-share-toggle'))).toBe('false')
+  })
+
+  it.each(['draft', 'document'])('keeps B private when A finishes its %s read after publication', async held => {
+    const idA = `artifact-${'c'.repeat(32)}`
+    const idB = `artifact-${'d'.repeat(32)}`
+    const first = revisionOf(idA, 1, OLDER_SHA)
+    const published = revisionOf(idA, 2, NEWEST_SHA)
+    const other = { ...revisionOf(idB, 1, OLDER_SHA), title: 'Private document' }
+    const target = { artifact_id: idA, generation: '01950000-0000-7000-8000-0000000000f1' }
+    const draft = (base: typeof first) => ({
+      mode: 'full', target, base_publication: base.revision, base_sha256: base.body._blob.sha256,
+      rev: 1, content: 'edit A', threads: [], exports: [],
+      blocks: [{
+        id: '01950000-0000-7000-8000-0000000000a1', parent: null, rev: 1,
+        body: { kind: 'paragraph', text: [{ kind: 'text', text: 'edit A' }] },
+        edited_by: 'operator', edited_at: '2026-12-01T00:00:00Z',
+      }],
+      next_request_id: '01950000-0000-7000-8000-0000000000e1',
+    })
+    let publishing = false
+    let blocked = false
+    let release = () => {}
+    const wait = new Promise<void>(resolve => { release = resolve })
+    const pause = async (step: string) => {
+      if (publishing && held === step) {
+        blocked = true
+        await wait
+      }
+    }
+    const readsOfB: unknown[] = []
+    vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>(async (input, init) => {
+      const url = String(input)
+      if (isPublishedArtifactsListGqlUrl(url)) return jsonResponse(makePublishedArtifactsListingGqlEnvelope({
+        artifacts: [publishing ? published : first, other], diagnostics: [],
+      }))
+      if (isPublishedArtifactDetailGqlUrl(url)) {
+        const vars = parseGqlVariables(url)
+        if (vars.artifactId === idB) {
+          readsOfB.push(vars.revision)
+          return jsonResponse(makePublishedArtifactDocumentGqlEnvelope(documentOf(other, 'body of B', [other])))
+        }
+        if (vars.artifactId === idA) {
+          await pause('document')
+          const item = publishing ? published : first
+          return jsonResponse(makePublishedArtifactDocumentGqlEnvelope({
+            ...documentOf(item, 'body of A', [item], { shared: true, version: 3 }),
+            share_url: `https://example.org/shared/artifacts/${idA}`,
+          }))
+        }
+      }
+      if (init?.method === 'POST' && url.endsWith('/api/v1/artifact-drafts')) return jsonResponse(draft(first))
+      if (url.endsWith(`/api/v1/artifact-drafts/${idA}/publications`)) {
+        publishing = true
+        return jsonResponse({
+          status: 'published', already_current: false, base_publication: 2, base_sha256: NEWEST_SHA,
+          rev: 1, target, next_request_id: '01950000-0000-7000-8000-0000000000e2',
+        }, 201)
+      }
+      if (url.includes(`/api/v1/artifact-drafts/${idA}`)) {
+        await pause('draft')
+        return jsonResponse(draft(published))
+      }
+      return new Response(null, { status: 404 })
+    }))
+    resetRouterForTests(`/knowledge/artifacts/${idA}`)
+    const view = render(tab(idA))
+    fireEvent.click(await view.findByTestId('artifact-open-draft-btn'))
+    fireEvent.click(await view.findByTestId('artifact-draft-publish-btn'))
+    await waitFor(() => expect(blocked).toBe(true))
+    view.rerender(tab(idB))
+    await waitFor(() => expect(view.container.textContent).toContain('body of B'))
+    await act(async () => { release(); await settle() })
+    expect(view.queryByTestId('artifact-share-copy')).toBeNull()
+    expect(view.container.textContent).toContain('body of B')
+    expect(view.container.textContent).not.toContain('body of A')
+    expect(readsOfB).not.toContain(2)
   })
 
   it('keeps the document now open when a re-read of the one the reader left comes back late', async () => {

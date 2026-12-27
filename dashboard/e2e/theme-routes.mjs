@@ -8,7 +8,7 @@ import { ROUTE_MANIFEST } from '../src/routes/router.ts'
 import { graphqlOperation } from '../src/test-support/graphql-request.ts'
 import { boardSearch, missingPortraits, reviewedSubmission, searchTerm } from './theme-fixtures.mjs'
 import { waitForColours } from './theme-inspection.mjs'
-import { documentId } from './theme-route-fixtures.mjs'
+import { documentId, documentReaderUrl } from './theme-route-fixtures.mjs'
 import { checkLegibility } from './theme-legibility.mjs'
 import { checkKeeperLimits } from './theme-keeper-limits.mjs'
 
@@ -190,6 +190,35 @@ async function measure(target) {
       chassis: token('--pb-chassis-bg') === token('--bg-0'),
     }
   }, undefined, wait)
+}
+
+async function copyDocumentLink(page, main, screenshot) {
+  const copy = main.getByTestId('artifact-share-copy')
+  await copy.waitFor(wait)
+  // Keep the host clipboard untouched when the gallery also runs on a laptop.
+  const clipboard = await page.evaluateHandle(() => {
+    const held = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
+    const writes = []
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { async writeText(text) { writes.push(text) } },
+    })
+    return {
+      writes,
+      restore() {
+        if (held) Object.defineProperty(navigator, 'clipboard', held)
+        else Reflect.deleteProperty(navigator, 'clipboard')
+      },
+    }
+  })
+  try {
+    await copy.click(wait)
+    assert.deepEqual(await clipboard.evaluate(probe => probe.writes), [documentReaderUrl])
+    await screenshot('-share')
+  } finally {
+    await clipboard.evaluate(probe => probe.restore())
+    await clipboard.dispose()
+  }
 }
 
 async function readDocument(page, main) {
@@ -379,6 +408,7 @@ async function checkView(page, choose, view, result, captureTheme, screenshot) {
   }
   delete result.current
   assert.equal(colours.size, PICTURE_THEMES.length, 'Content colours must change with each theme')
+  if (view.id === 'document') await copyDocumentLink(page, main, screenshot)
   if (path === ROUTE.workTasks) {
     await checkHarness(page, main, screenshot)
     assert.equal(await target.inputValue(wait), 'todo')

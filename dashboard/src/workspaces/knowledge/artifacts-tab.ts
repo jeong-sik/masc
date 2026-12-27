@@ -90,6 +90,8 @@ import { VirtualList, type VirtualListHandle } from '../../components/primitives
 import { isMobileViewport, isPhoneOnItsSide, pushShellToast } from '../../shell/shell-state'
 import { ReadState } from '../../components/common/read-state'
 import { ArtifactShareControl } from './artifact-share'
+import { documentShare, latestShare } from './artifact-share-state'
+import { followShareRequests, reportShare, rereadShare } from './artifact-share-requests'
 import { DocumentTabs, UnsavedRowMark, reorderDocumentTabs, type DocumentTabItem } from './document-tabs'
 import { forgetArtifactEdits, keepArtifactEdits, unsavedArtifactEdits } from './artifact-unsaved-edits'
 import { ArtifactDraftEditor, type DraftDirtyBlockMap } from './unified-doc-editor'
@@ -209,7 +211,8 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
   const [checksList, setChecksList] = useState<Result<ArtifactCheckList, string> | null>(null)
   const [togglingCheckId, setTogglingCheckId] = useState<string | null>(null)
 
-  const [doc, setDoc] = useState<ArtifactDocumentData | null>(null)
+  const [loadedDoc, setDoc] = useState<ArtifactDocumentData | null>(null)
+  const doc = loadedDoc?.artifact.id === selectedId ? loadedDoc : null
   const [docError, setDocError] = useState<string | null>(null)
   const [htmlHydration, setHtmlHydration] = useState<HtmlHydrationState | null>(null)
   const themeRevision = useThemeRevision('document')
@@ -225,6 +228,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
   const linkedArtifactAbsent = list !== null && listObs.kind === 'value' && !listObs.stale && selectedId !== null
     && selectedId === (props.entityId ?? null) && !artifacts.some((a) => a.id === selectedId)
   const docAbortRef = useRef<AbortController | null>(null)
+  const lastShareAnswer = useRef<{ id: string; share: ArtifactShareState } | null>(null)
   const checksAbortRef = useRef<AbortController | null>(null)
   const mountedRef = useRef(true)
 
@@ -323,11 +327,12 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
     if (first !== null) setOpenTabIds((tabs) => (tabs.includes(first) ? tabs : [...tabs, first]))
   }, [artifacts, listCurrent, props.entityId])
 
-  const loadDocument = useCallback(async (id: string, revision: string | null, signal?: AbortSignal) => {
+  const loadDocument = useCallback(async (id: string, revision: string | null, signal: AbortSignal) => {
     if (!canAccessMemberWorkspace(authSession.peek())) return
+    const before = lastShareAnswer.current
     setDocError(null)
     const res = await fetchPublishedArtifactGql(id, revision ?? undefined, { signal })
-    if (signal?.aborted) return
+    if (signal.aborted) return
     if (!res.ok) {
       setDocError(res.error.message)
       return
@@ -335,7 +340,8 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
     const docRevision = res.value.selectedRevision
     const artifactId = asNonEmptyString(res.value.publishedArtifact?.artifactId)
     const title = asNonEmptyString(docRevision?.title)
-    if (!docRevision || !artifactId || !title) {
+    if (!docRevision || !artifactId || artifactId !== id || !title) {
+      setDoc(null)
       setDocError('산출물 메타데이터를 해석하지 못했습니다.')
       return
     }
@@ -373,12 +379,16 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
         })
       }
     }
-    if (signal?.aborted) return
-    const shareVersion = asSafeInt(res.value.shareVersion)
-    const share: ArtifactShareState = typeof res.value.shared === 'boolean' && shareVersion !== null
-      ? { shared: res.value.shared, version: shareVersion }
-      : 'unknown'
-    setDoc({ artifact, content, revisions, share })
+    const incoming = documentShare(id, res.value)
+    // A read already in flight cannot settle an uncertain change. A later
+    // read or the control's recheck can, even at the previous version.
+    const answer = lastShareAnswer.current
+    const intervening = answer?.id === id && before !== answer ? answer : null
+    setDoc((previous) => {
+      const held = previous?.artifact.id === id ? previous.share : intervening?.share ?? 'unknown'
+      const share = intervening && held === 'unknown' ? held : latestShare(held, incoming)
+      return { artifact, content, revisions, share }
+    })
   }, [])
 
   // The artifact and revision on screen now. A change made through the share control can settle after
@@ -388,7 +398,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
   })
   const rereadShown = useCallback((artifactId: string) => {
     const shown = shownRef.current
-    if (shown.id !== artifactId) return // the reader is elsewhere; that document reads its own state
+    if (!mountedRef.current || shown.id !== artifactId) return
     const ctrl = new AbortController()
     docAbortRef.current?.abort()
     docAbortRef.current = ctrl
@@ -398,22 +408,27 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
   // The share state is the artifact's, not the revision's. The control reports each answer of the server here,
   // so the document keeps it when the draft editor takes the control's place and gives it back later.
   const adoptShare = useCallback((artifactId: string, share: ArtifactShareState) => {
-    setDoc((current) => (current !== null && current.artifact.id === artifactId ? { ...current, share } : current))
+    if (shownRef.current.id !== artifactId) return
+    lastShareAnswer.current = { id: artifactId, share }
+    setDoc((current) => current !== null && current.artifact.id === artifactId
+      ? { ...current, share: latestShare(current.share, share) }
+      : current)
   }, [])
 
-  useEffect(() => {
+  useLayoutEffect(() => followShareRequests({ epoch, receive: adoptShare, reread: rereadShown }),
+    [epoch, adoptShare, rereadShown])
+
+  useLayoutEffect(() => {
     shownRef.current = { id: selectedId, revision: selectedRevision }
-    docAbortRef.current?.abort()
+    lastShareAnswer.current = null
     setDoc(null)
     setHtmlHydration(null)
-    if (!selectedId) return
-    const ctrl = new AbortController()
-    docAbortRef.current = ctrl
-    void loadDocument(selectedId, selectedRevision, ctrl.signal)
-    return () => {
-      ctrl.abort()
-    }
-  }, [selectedId, selectedRevision, epoch, loadDocument])
+    return () => { docAbortRef.current?.abort() }
+  }, [selectedId, selectedRevision, epoch])
+
+  useEffect(() => {
+    if (selectedId) rereadShown(selectedId)
+  }, [selectedId, selectedRevision, epoch, rereadShown])
 
   const activeArtifact = doc?.artifact
     ?? (selectedId ? artifacts.find((a) => a.id === selectedId) ?? importedById[selectedId]?.artifact ?? null : null)
@@ -1012,13 +1027,16 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
   }, [])
 
   const handleEditorPublished = useCallback((newRev: number) => {
-    if (!activeEditorId) return
+    if (!activeEditorId || !mountedRef.current || !isEpochCurrent(epoch)
+      || shownRef.current.id !== activeEditorId) return
     handleInitialDraftConsumed(activeEditorId)
     const published = String(newRev)
-    setSelectedRevision(published)
     void loadList('manual')
-    void loadDocument(activeEditorId, published)
-  }, [activeEditorId, handleInitialDraftConsumed, loadList, loadDocument])
+    // Selecting another revision starts the cancellable document read above.
+    // An already-current publication keeps the selection and needs a reread.
+    if (shownRef.current.revision === published) rereadShown(activeEditorId)
+    else setSelectedRevision(published)
+  }, [activeEditorId, epoch, handleInitialDraftConsumed, loadList, rereadShown])
 
   const handleEditorClose = useCallback(() => {
     if (!activeEditorId) return
@@ -1090,8 +1108,8 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
                   latestShown=${latestShownRevision(doc)}
                   share=${doc.share}
                   canManage=${canManageArtifacts}
-                  onShare=${adoptShare}
-                  onReread=${rereadShown}
+                  onShare=${reportShare}
+                  onReread=${rereadShare}
                 />
                 ${canManageArtifacts && activeCheckState && activeCheckState.kind === 'known' && html`
                   <button

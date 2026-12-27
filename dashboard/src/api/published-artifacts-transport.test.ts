@@ -11,10 +11,11 @@ const operation = { id: `artifact-${'a'.repeat(32)}`, shared: true, expectedVers
 const conflict = { id: operation.id, receipt: { operation_id: operation.operationId, expected_version: 0,
   expected_artifact_revision: 1, expected_artifact_sha256: operation.expectedArtifactSha256,
   publication_matches: false, requested: true, outcome: 'conflict', snapshot: { version: 0, shared: false } },
-  current: { version: 0, shared: false } }
+  current: { version: 0, shared: false }, current_share_url: null }
 const successfulOperation = { ...operation, id: `artifact-${'b'.repeat(32)}`, operationId: '019f0000-0000-7000-8000-000000000002' }
 const applied = { ...conflict, id: successfulOperation.id, receipt: { ...conflict.receipt, operation_id: successfulOperation.operationId, publication_matches: true,
-  outcome: 'applied', snapshot: { version: 1, shared: true } }, current: { version: 1, shared: true } }
+  outcome: 'applied', snapshot: { version: 1, shared: true } }, current: { version: 1, shared: true },
+  current_share_url: `https://reports.example.test/shared/artifacts/${successfulOperation.id}` }
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers() })
 
 it('recovers a 409 receipt and its replay through the real transport parser', async () => {

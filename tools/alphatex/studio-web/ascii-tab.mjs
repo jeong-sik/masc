@@ -74,6 +74,7 @@ function attack(note, { tuning, capo }, where, warn) {
 }
 
 function pulses(bar, staff, number, warn) {
+  if (bar.simileMark) throw new Error(number + '마디에 앞마디 반복 기호가 있습니다. 반복을 유지하려면 GP로 내보내세요.')
   const voices = bar.voices.filter(voice => !voice.isEmpty && voice.beats.length)
   if (!voices.length) return [{ value: fullRest(), heads: [] }]
   if (voices.length > 1) throw new Error(number + '마디에 여러 성부가 있습니다. 성부를 유지하려면 GP나 MusicXML로 내보내세요.')
@@ -112,17 +113,19 @@ function tabOf(score, index) {
       warn('반복·이동 기호')
     if (master.section || master.tripletFeel || master.fermata?.size || staff.bars[i].keySignature ||
         staff.bars[i].keySignatureType) warn('구간·조표·연주 지시')
-    for (const change of master.tempoAutomations) {
-      if (change.ratioPosition === 0) tempo = change.value
+    let startTempo = tempo
+    for (const change of master.tempoAutomations.toSorted((a, b) => a.ratioPosition - b.ratioPosition)) {
+      if (change.ratioPosition === 0) startTempo = change.value
+      tempo = change.value
       if (change.ratioPosition !== 0 || change.isLinear) warn('마디 안의 빠르기 변화와 점진적인 변화')
     }
     const time = meter(master.timeSignatureNumerator, master.timeSignatureDenominator)
     const beats = pulses(staff.bars[i], staff, number, warn)
-    const measure = { ...time, tempo: tempoBpm(tempo), beats }
+    const measure = { ...time, tempo: tempoBpm(startTempo), beats }
     verifyBar(measure, number)
     return measure
   })
-  const warnings = Array.from(losses, ([label, number]) => number + '마디부터 ' + label + '는 ASCII TAB에 옮기지 않습니다.')
+  const warnings = Array.from(losses, ([label, number]) => number + '마디부터 ' + label + ' 표기를 생략합니다.')
   warnings.push('선택한 트랙의 기보를 한 번씩 적습니다. 셈여림·믹서 설정과 모든 주법을 보관하려면 GP도 저장하세요.')
   return { title: score.title, name: track.name, tuning: staff.tuning, capo: staff.capo, program, bars, warnings }
 }
@@ -155,9 +158,14 @@ function verify(before, after) {
 export function importAsciiTab(text, { engine, ...options }) {
   const plan = readTab(text, options)
   const score = makeScore(plan, engine.model)
-  score.finish(new engine.Settings())
-  const bytes = new engine.exporter.Gp7Exporter().export(score)
-  const reopened = engine.importer.ScoreLoader.loadScoreFromBytes(bytes, new engine.Settings())
+  let bytes, reopened
+  try {
+    score.finish(new engine.Settings())
+    bytes = new engine.exporter.Gp7Exporter().export(score)
+    reopened = engine.importer.ScoreLoader.loadScoreFromBytes(bytes, new engine.Settings())
+  } catch (cause) {
+    throw new Error('ASCII TAB의 GP 사본을 쓰고 다시 열지 못했습니다. ' + cause.message, { cause })
+  }
   if (reopened.tracks.length !== 1) throw new Error('다시 연 GP의 트랙 수가 달라졌습니다.')
   verify(plan, tabOf(reopened, 0))
   return { bytes, score: reopened, warnings: plan.warnings }

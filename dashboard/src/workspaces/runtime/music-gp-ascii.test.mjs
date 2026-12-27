@@ -25,6 +25,10 @@ function notation(text) {
   reader.initFromString(text, new engine.Settings())
   return reader.readScore()
 }
+function rejection(run) {
+  try { run() } catch (error) { return error.cause }
+  throw new Error('Expected an invalid TAB to be rejected')
+}
 
 it('treats a right-aligned second fret as a chord at fret 10, retains a blank bar, and plays the GP copy', () => {
   const line = '--10-----0----0--0-|-----'
@@ -45,9 +49,7 @@ it('rejects an incomplete measure without the chosen grid and recovers its rests
   const source = system(['10----0-----', '8-----------'])
   const fields = inspectAsciiTab(source)
   expect(fields.notes).toBe(3)
-  expect(() => open(source)).toThrow(expect.objectContaining({
-    cause: { kind: 'duration', bar: 1, total: 1920, expected: 3840 },
-  }))
+  expect(rejection(() => open(source))).toEqual({ kind: 'duration', bar: 1, total: 1920, expected: 3840 })
   const { score } = open(source, { columns: 3, capo: 2 })
   expect(staff(score).capo).toBe(2)
   expect(beats(score).map(beat => beat.isRest)).toEqual([false, true, false, true])
@@ -118,9 +120,7 @@ it('checks the string name against the chosen open pitch, including octave and e
 
 it('rejects an unreadable technique with the row, measure and column before writing GP', () => {
   const text = system(['0--0--0--0--|---7h9----'])
-  expect(() => inspectAsciiTab(text)).toThrow(expect.objectContaining({
-    cause: { kind: 'symbol', line: 1, bar: 2, column: 5 },
-  }))
+  expect(rejection(() => inspectAsciiTab(text))).toEqual({ kind: 'symbol', line: 1, bar: 2, column: 5 })
 })
 
 it.each([
@@ -134,11 +134,26 @@ it.each([
   [system(['0--0--']), { numerator: 1 }],
   ['# Rhythm: 4 4 4 4\n' + system(['0--']), {}],
   ['# Rhythm: R\n' + system(['0--']), {}],
+  ['# Rhythm 4 4 4 4\n' + system(['0--0--0--0--']), {}],
+  [system(['---']), { columns: 1, numerator: 3, denominator: 8 }],
+  [system(['---------']), { columns: 3 }],
   [system(['0--0--0--0--']), { tempo: 0 }],
   [system(['0--0--0--0--']), { denominator: 3 }],
   [system(['0--0--0--0--']), { duration: undefined }],
 ])('rejects ambiguous positions, impossible frets or inexact lengths for case %#', (text, options) => {
   expect(() => open(text, options)).toThrow()
+})
+
+it('carries the last tempo of a measure forward and never replaces a simile with silence', () => {
+  const score = notation('\\tempo 96 \\track "Lead" \\instrument 25 :4 0.1 r r r | r r r r')
+  score.masterBars[0].tempoAutomations.push(engine.model.Automation.buildTempoAutomation(false, 0.5, 88, 2))
+  const { text, warnings } = exportAsciiTab(score, { track: 0 })
+  const { score: copy } = importAsciiTab(text, { engine })
+  expect(copy.tempo).toBe(96)
+  expect(copy.masterBars[1].tempoAutomations[0].value).toBe(88)
+  expect(warnings.length).toBeGreaterThan(1)
+  staff(score).bars[1].simileMark = engine.model.SimileMark.Simple
+  expect(() => exportAsciiTab(score, { track: 0 })).toThrow()
 })
 
 it('does not flatten independent voices, percussion or a displaced fret returned by the GP reader', () => {

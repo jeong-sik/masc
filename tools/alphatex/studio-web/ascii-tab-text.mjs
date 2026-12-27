@@ -74,7 +74,12 @@ function scan(text) {
       finish()
       if (!row) continue
       const entry = /^\s*#\s*([a-z]+)\s*:\s*(.*)$/iu.exec(row)
-      if (!entry) { ignored++; continue }
+      if (!entry) {
+        if (/^\s*#\s*(?:rhythm|tuning|meter|capo|tempo|program)\b/iu.test(row))
+          throw new Error(line + '행에서 항목 이름 뒤에 콜론을 넣으세요.')
+        ignored++
+        continue
+      }
       const value = entry[2]
       switch (entry[1].toLowerCase()) {
         case 'title': title = value; break
@@ -138,13 +143,20 @@ export function inspectAsciiTab(text) {
   }
 }
 
-function pulseGrid(bar, duration, columns) {
+function pulseGrid(bar, duration, columns, time) {
   const { number, width, rhythm, groups } = bar
   if (!rhythm && columns === 0)
     return groups.length ? groups.map(group => ({ value: duration, heads: group.notes })) : [{ value: fullRest(), heads: [] }]
   const cell = rhythm ? width / rhythm.length : columns
   if (!Number.isSafeInteger(cell) || cell < 1 || width % cell)
     throw new Error(number + '마디의 ' + width + '글자를 같은 너비의 칸으로 나눌 수 없습니다.')
+  if (!rhythm) {
+    // Check the meter before allocating rests for an arbitrarily long row.
+    const expected = time.numerator * duration.duration / time.denominator
+    if (!Number.isInteger(expected)) throw new Error(number + '마디를 선택한 음가로 나눌 수 없습니다. 더 짧은 음가를 선택하세요.')
+    if (width / cell !== expected)
+      throw new Error(number + '마디는 ' + expected + '칸이 필요하지만 현재 ' + width / cell + '칸입니다. 음가 또는 한 칸의 글자 수를 바꾸세요.')
+  }
   const beats = Array.from({ length: width / cell }, (_, i) => ({ value: rhythm ? rhythm[i] : duration, heads: [] }))
   for (const group of groups) {
     const i = Math.floor(group.start / cell)
@@ -160,7 +172,7 @@ export function readTab(text, options) {
   const tuning = options.tuning ?? raw.tuning, capo = options.capo ?? raw.capo ?? 0
   checkTuning(labels, tuning, capo)
   if (raw.tuning && !same(raw.tuning, tuning)) throw new Error('Tuning에 적힌 개방현과 선택한 조율이 다릅니다.')
-  const program = integer(options.program ?? raw.program ?? (labels.length <= 5 ? 33 : 25), 0, 127, '악기 번호')
+  const program = integer(options.program ?? raw.program ?? ([4, 5].includes(labels.length) ? 33 : 25), 0, 127, '악기 번호')
   const initial = raw.bars[0]
   let tempo = tempoBpm(options.tempo ?? initial.tempo)
   let time = meter(options.numerator ?? initial.time?.numerator, options.denominator ?? initial.time?.denominator)
@@ -172,7 +184,7 @@ export function readTab(text, options) {
   const bars = raw.bars.map((bar, index) => {
     if (index && bar.time && bar.time !== raw.bars[index - 1].time) time = bar.time
     if (index && bar.tempo !== raw.bars[index - 1].tempo) tempo = bar.tempo
-    const beats = pulseGrid(bar, duration, columns)
+    const beats = pulseGrid(bar, duration, columns, time)
     for (const { heads } of beats) {
       for (const head of heads) {
         if (head.isTieDestination) {

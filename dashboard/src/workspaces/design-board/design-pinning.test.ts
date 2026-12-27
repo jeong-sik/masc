@@ -2,6 +2,7 @@
 
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import answers from '../../api/fixtures/design-studio-answers.json'
 import { authSession, resetAuthStateForTests, resourceCache } from '../../core'
 import { bumpSessionEpoch } from '../../core/auth'
 import { html } from '../../lib/html'
@@ -70,6 +71,79 @@ const signIn = (accountId: string) => act(async () => { authSession.value = make
 
 const sentPins = () => studio.calls.filter(({ kind }) => kind === 'pin')
 const kindOf = (body: Record<string, unknown>) => (body.arguments as { action?: { kind: string } } | undefined)?.action?.kind
+
+// The sample heading is at y=40. Our scrolled page puts it at y=550.
+const properties = () => Response.json({
+  status: 'confirmed', result: { path: answers.inspect.path.map(box => ({ ...box, y: box.y + 510 })) },
+})
+const box = () => document.querySelector<HTMLElement>('.db-selection-box')
+
+it('reads the picture behind a shuffled choice, highlights its parents and keeps the memo at the original point', async () => {
+  const readings: unknown[] = []
+  between = async (_, body) => {
+    if (kindOf(body) !== 'inspect') return undefined
+    readings.push(body.arguments)
+    return properties()
+  }
+  openQuestion()
+  await press('그림에 말 남기기')
+  const area = await screen.findByRole('region', { name: '요소 속성' })
+  expect(readings).toEqual([{ action: {
+    kind: 'inspect', design: 'slow-bread', draft: 4, frame: '390', x: 195, y: 550, picture: shot(4)[0]!.picture,
+  } }])
+  expect(sentPins()).toHaveLength(0)
+  expect(studio.answers).toHaveLength(0)
+  expect(box()?.closest('figure')?.dataset.draft).toBe('4')
+  for (const measured of ['system-ui', '28px', '700', '기울임', '#26384D', 'shop-title']) expect(area.textContent).toContain(measured)
+  const width = box()?.style.width
+  await press('화면')
+  expect(area.textContent).toContain('#FAFAFA')
+  expect(area.textContent).not.toContain('system-ui')
+  expect(box()?.style.width).not.toBe(width)
+  expect(readings).toHaveLength(1)
+  expect(sentPins()).toHaveLength(0)
+  await press('느린빵')
+  await press('더 크게')
+  await press('남긴 말: 더 크게')
+  await screen.findByRole('region', { name: '요소 속성' })
+  expect(sentPins()).toMatchObject([{ draft: 4, frame: '390', x: 195, y: 550, say: '더 크게' }])
+  expect(studio.answers).toHaveLength(0)
+})
+
+it('does not show a late answer for the previous spot or send superseded moves to the worker', async () => {
+  let finish!: (response: Response) => void
+  const readings: unknown[] = []
+  between = (_, body) => {
+    if (kindOf(body) !== 'inspect') return undefined
+    readings.push(body.arguments)
+    if (readings.length === 1) return new Promise<Response>(resolve => { finish = resolve })
+    return Promise.resolve(Response.json({ status: 'confirmed', result: { path: [] } }))
+  }
+  openQuestion()
+  await press('그림에 말 남기기')
+  await waitFor(() => expect(readings).toHaveLength(1))
+  const pin = screen.getByRole('button', { name: /핀. 화살표/ })
+  fireEvent.keyDown(pin, { key: 'ArrowRight' })
+  fireEvent.keyDown(pin, { key: 'ArrowRight' })
+  await act(async () => finish(properties()))
+  await screen.findByText(/측정한 요소가 없습니다/)
+  expect(screen.queryByRole('region', { name: '요소 속성' })).toBeNull()
+  expect(box()).toBeNull()
+  expect(readings).toMatchObject([{ action: { x: 195 } }, { action: { x: 211 } }])
+  expect(sentPins()).toHaveLength(0)
+})
+
+it('keeps comments usable if the exact drawing is no longer measurable', async () => {
+  between = async (_, body) => kindOf(body) === 'inspect'
+    ? Response.json({ status: 'failed_before_effect', result: { code: 'missing', message: '그림이 바뀌었습니다.' } })
+    : undefined
+  openQuestion()
+  await press('그림에 말 남기기')
+  await screen.findByText(/그림이 바뀌었습니다/)
+  expect(box()).toBeNull()
+  await press('더 작게')
+  await waitFor(() => expect(sentPins()).toMatchObject([{ say: '더 작게', draft: 4 }]))
+})
 
 it('leaves a word at its place of the page, in the pixels of the page and not of the screen', async () => {
   openQuestion()

@@ -4,7 +4,7 @@
 # programs (masc-radio-decide, masc-radio-recording) bundled into the package
 # and their transitive local Dune libraries.
 #
-# A MASC build embeds the name of its own checkout (lib/dune) and the radio
+# A MASC build embeds the name of its own checkout (lib/radio_source/dune) and the radio
 # publisher writes the name of what it publishes (install-radio.py). A running
 # station compares the two, so both must ask this script.
 #
@@ -13,20 +13,23 @@
 # not make a published radio old.
 #
 # Usage: radio-source-id.sh DIRECTORY  the publication record as JSON
-#        radio-source-id.sh --ocaml    the OCaml module, None without a checkout
+#        radio-source-id.sh --ocaml    no stamp for unknown or modified program inputs
 #        radio-source-id.sh --paths    the tracked source paths, one per line
 set -u
 
 radio_record() (
   dir=$1
   mode=$2
-  # Shipped Python radio sources plus the bundled OCaml decider executables
+  if [ "$mode" != paths ]; then
+    root=$(git -C "$dir" rev-parse --show-toplevel) || exit 1
+    cd "$root" || exit 1
+    head=$(git --no-replace-objects rev-parse --verify 'HEAD^{commit}') || exit 1
+  fi
+  # The bundled OCaml decider executables
   # (bin/masc_radio_decide.exe, bin/masc_radio_recording.exe) and their
   # transitive Dune library dependencies. Verified against Dune stanzas by
   # addons/tests/test_radio_build_version.py.
   set -- \
-    addons/radio \
-    addons/protocol.py \
     bin/masc_radio_decide.ml \
     bin/masc_radio_decide.mli \
     bin/masc_radio_recording.ml \
@@ -39,13 +42,19 @@ radio_record() (
     lib/radio_recording_laws \
     lib/radio_recording_wire \
     lib/radio_source
+  tests=':(exclude,glob)lib/*/test/**'
+  if [ "$mode" = ocaml ]; then
+    # The publisher can check the staged Python files against Git, but it
+    # cannot inspect the sources of a binary after its checkout is restored.
+    git --no-replace-objects diff --quiet "$head" -- "$@" "$tests" || exit 1
+    extra=$(git ls-files --others -- "$@" "$tests") || exit 1
+    [ -z "$extra" ] || exit 1
+  fi
+  set -- addons/radio addons/protocol.py "$@"
   if [ "$mode" = paths ]; then
     printf '%s\n' "$@"
     exit 0
   fi
-  root=$(git -C "$dir" rev-parse --show-toplevel) || exit 1
-  cd "$root" || exit 1
-  head=$(git --no-replace-objects rev-parse --verify 'HEAD^{commit}') || exit 1
   files=$(git --no-replace-objects -c core.quotePath=true ls-tree -r --full-tree "$head" -- "$@") || exit 1
   [ -n "$files" ] || exit 1
   tab=$(printf '\t')
@@ -55,7 +64,7 @@ radio_record() (
   # A release version bump can follow a newer radio on main. Date the
   # shipped paths in this checkout, using the same commit as the tree.
   last=$(git --no-replace-objects log -1 --format='%H %ct %P' "$head" -- \
-    "$@" ':(exclude,glob)addons/radio/*.md' ':(exclude,glob)lib/*/test/**') || exit 1
+    "$@" ':(exclude,glob)addons/radio/*.md' "$tests") || exit 1
   # Git reports no parents at a shallow boundary. Its apparent root
   # might not be the change that introduced this radio.
   read -r commit at parents <<EOF

@@ -121,12 +121,14 @@ class PublishedRecordTests(unittest.TestCase):
                                          cwd=self.repo, env=self.env, text=True)
         return json.loads(record)["source"]
 
-    def stamp(self) -> str:
+    def stamp(self) -> str | None:
         # Dune runs the generator below the repository root.
-        build = self.repo / "_build/default/lib"
+        build = self.repo / "_build/default/lib/radio_source"
         build.mkdir(parents=True, exist_ok=True)
         script = self.repo / "scripts/lib/radio-source-id.sh"
         generated = subprocess.check_output(["sh", script, "--ocaml"], cwd=build, env=self.env, text=True)
+        if generated == "let stamp : string option = None\n":
+            return None
         match = re.fullmatch(r'let stamp : string option = Some "([^"]+)"\n', generated)
         if match is None:
             self.fail(generated)
@@ -217,6 +219,51 @@ class PublishedRecordTests(unittest.TestCase):
                 self.assertEqual((record["source"], record["commit"]), (self.name(), changed))
                 self.assertEqual(new_stamp, f"{record['source']}@{record['changed_at']}")
                 self.assertEqual(readings(package, {MASC_SOURCE: new_stamp})["radio_version"], "same")
+
+    def test_restoring_sources_does_not_certify_a_program_built_from_an_edit(self):
+        source = "bin/masc_radio_decide.ml"
+        self.commit(source, "Add the clock program")
+        clean = self.stamp()
+        self.assertEqual(clean, self.current_source_stamp())
+        original = self.program("clock", clock_model.names_line(), source_id=clean)
+        self.install("--decide", original)
+        before = self.declaration.read_bytes(), self.patch.read_bytes()
+
+        # Capture the program's reply while building, then put the checkout
+        # back to its published state before inspecting the staged copy.
+        (self.repo / source).write_text("let choice = 2\n")
+        built = self.stamp()
+        edited = self.program("edited-clock", clock_model.names_line(), source_id=built or "")
+        self.git("restore", "--", source)
+        self.assertEqual(self.stamp(), clean)
+        self.assertIn("source ID", self.refusal("--decide", edited))
+        self.assertIn("source ID", self.upgrade("--decide", edited, refused=True))
+        self.assertEqual((self.declaration.read_bytes(), self.patch.read_bytes()), before)
+        self.assertIn("already", self.upgrade("--decide", original))
+
+    def test_stamp_tracks_staged_and_new_library_inputs_but_not_their_tests(self):
+        source = "lib/radio_recording_wire/radio_recording_wire.ml"
+        self.commit(source, "Add the recording wire")
+        package, _ = self.published()
+        tests = (self.repo / source).parent / "test"
+        tests.mkdir()
+        (tests / "case.ml").write_text("let fixture = 1\n")
+        self.assertEqual(self.stamp(), self.current_source_stamp())
+
+        def version():
+            stamp = self.stamp()
+            return readings(package, {MASC_SOURCE: stamp} if stamp else {})["radio_version"]
+
+        extra = tests.parent / "extra.ml"
+        extra.write_text("let answer = 1\n")
+        self.assertEqual(version(), "unknown")
+        extra.unlink()
+        self.assertEqual(version(), "same")
+        (self.repo / source).write_text("let answer = 2\n")
+        self.git("add", source)
+        self.assertEqual(version(), "unknown")
+        self.git("restore", "--source=HEAD", "--staged", "--worktree", "--", source)
+        self.assertEqual(version(), "same")
 
     def test_publishing_with_an_older_compatible_decider_never_reports_same(self):
         old_decide = self.program("masc-radio-decide-old", clock_model.names_line())

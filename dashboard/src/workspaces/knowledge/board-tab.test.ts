@@ -738,6 +738,22 @@ describe('the comments', () => {
     expect(post().queryByText('Says c-80')).toBeNull()
   })
 
+  it('withdraws the thread when the next page has no post, then reads its replacement from the beginning', async () => {
+    openBoard([fakePost('p-1', { comments: thread(41) })])
+    await screen.findByText('Says c-39')
+    board.posts.pop()
+    press(post().getByRole('button', { name: /댓글 더 불러오기/ }))
+    const retry = await post().findByRole('button', { name: '다시 시도' })
+    expect(post().queryByText('Says c-39')).toBeNull()
+    expect(post().queryByText('Body of p-1')).toBeNull()
+    expect(post().queryByRole('textbox')).toBeNull()
+    board.posts.push(fakePost('p-1', { comments: [fakeComment('restored')] }))
+    press(retry)
+    await post().findByText('Says restored')
+    expect(post().queryByText('Says c-39')).toBeNull()
+    expect(board.variablesOf('BoardPostQuery').at(-1)).toMatchObject({ postId: 'p-1', count: 40 })
+  })
+
   it('keeps a draft on a page outage but withdraws the thread when the next page is refused', async () => {
     const reader = makeSignedInSession({ role: 'admin' })
     authSession.value = reader

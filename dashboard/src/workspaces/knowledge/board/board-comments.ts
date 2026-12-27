@@ -9,7 +9,9 @@ import type { BoardComment_comment$key } from '../../../__generated__/BoardComme
 import type { BoardPostQuery } from '../../../__generated__/BoardPostQuery.graphql'
 import { fetchRelayQuery } from '../../../core/relay-environment'
 import { rowsToRead, useNextPage, type LiveQuery } from '../../../core/relay-live-query'
+import type { ApiError } from '../../../core/transport'
 import { html } from '../../../lib/html'
+import { err } from '../../../lib/result'
 import { BoardComment } from './board-comment'
 import { BoardCommentComposer, type ReplyTarget } from './board-comment-composer'
 import type { WriteComment } from './board-comment-write'
@@ -81,8 +83,12 @@ export function BoardComments(props: {
   const focus = useFragment(focusFragment, props.focus)
   const loaded = edges.map((edge) => edge.node)
   const shown = inOrder(focus ? [...loaded, ...focus.ancestors, focus] : loaded)
-  const page = useNextPage(live, BOARD_COMMENT_PAGE, (count, options) =>
-    fetchRelayQuery<BoardCommentsPageQuery>(pageQuery, { id, count, cursor: pageInfo.endCursor }, options))
+  const page = useNextPage(live, BOARD_COMMENT_PAGE, async (count, options) => {
+    const answer = await fetchRelayQuery<BoardCommentsPageQuery>(pageQuery, { id, count, cursor: pageInfo.endCursor }, options)
+    // A post that is gone and one this reader cannot see both give node: null.
+    if (!answer.ok || answer.value.node !== null) return answer
+    return err<ApiError>({ kind: 'not_found', status: 200, code: null, message: '게시글을 찾지 못했습니다.', retryable: false })
+  })
   const [replyTo, setReplyTo] = useState<ReplyTarget | null>(null)
   useEffect(() => { rows.current = rowsToRead(loaded.length, pageInfo.hasNextPage, BOARD_COMMENT_PAGE) })
 

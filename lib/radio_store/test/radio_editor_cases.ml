@@ -4,6 +4,7 @@ module Editors = Radio_store.Editors
 module Json = Yojson.Safe.Util
 module Research = Radio_store.Research
 module Schedule = Radio_station.Schedule
+module Shifts = Radio_store.Shifts
 module Shows = Radio_store.Shows
 
 open Radio_desk_fixture
@@ -24,6 +25,8 @@ shows = [
 |} editor editor later))
 
 let outputs = List.map (fun who -> ok (Radio_station.Text.port "desk" who)) [ "editor"; "other" ]
+let hour = 60 * 60
+let next_start = 2 * hour
 let tomorrow (config : Config.t) =
   snd (Schedule.broadcast_day config.zone (Radio_store.Instant.second now))
 
@@ -139,7 +142,7 @@ let research db =
   let notice = next db in
   let before = changes db in
   let row = only (work db config editor).research in
-  let start = 2 * 3600 in
+  let start = next_start in
   suggested row "brief" start;
   Alcotest.(check string) "research was assigned" "assigned" (text "state" row);
   no_assignment (work db config other);
@@ -179,3 +182,28 @@ let desk db =
   Alcotest.(check string) "same research status" (text "state" expected) (text "state" item);
   Alcotest.(check bool) "another editor has no assignment" true (List.is_empty (assignments other));
   Alcotest.(check (list int)) "the short report made no writes" before (changes db)
+
+let later_shift db =
+  let config = station () in
+  let channel = Radio_recipient_cases.main config in
+  let first = tomorrow config in
+  let status = require "no committed shift" (Shifts.status_of_string "committed") in
+  let shift = ok (Shifts.shift ~channel:channel.id ~start:first ~until:(first + hour)
+    ~title:"Morning" ~host:"rin" ~status ~roster:false ~note:"") in
+  ignore (write db (fun writer -> Shifts.book writer shift ~continues:false ~at:now));
+  request db config Editors.Music_research;
+  let notice = next db in
+  (* Break only tomorrow's persisted booking. Reading the entire lineup
+     must fail, but today's next desk and its queued notice remain usable. *)
+  let changed = write db (fun writer -> Database.change writer
+    "UPDATE shifts SET status='damaged' WHERE channel=? AND slot_start=?"
+    [ Addon_database.text channel.id; Addon_database.number first ]) in
+  Alcotest.(check int) "only the later booking" 1 changed;
+  let all = Shows.desks db config channel ~outputs ~now in
+  Alcotest.(check bool) "a full schedule encounters the damaged booking" true (Result.is_error all);
+  let short = ok (Database.snapshot db (fun file ->
+    Editors.assignments file config ~actor:editor ~outputs ~current:true ~at:now)) in
+  suggested (only short) "brief" next_start;
+  let ctx = Radio_assignment_cases.context db config now in
+  Radio_assignment_cases.decision "the next programme can still ask" Radio_store.Recipients.Deliver
+    (Editors.check db ctx notice ~outputs ~current:true ~heartbeat:None)

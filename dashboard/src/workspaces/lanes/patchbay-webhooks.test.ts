@@ -773,6 +773,10 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     const choice = WIZARD_TRIGGER_CHOICES.find((c) => c.id === 'wh-apps-script')!
     expect(choice.defaultProtocol).toBe('bearer_v1')
     expect(choice.example).toBe('apps_script')
+    const calendar = filterWizardTriggers('캘린더', 'popular').find(c => c.id === 'wh-google-calendar')
+    expect(calendar).toMatchObject({ defaultProtocol: 'bearer_v1', defaultDirection: 'inbound',
+      defaultPort: 'calendar_event', example: 'google_calendar' })
+    expect(filterWizardTriggers('메일', 'popular').map(c => c.id)).not.toContain('wh-google-calendar')
   })
 
   it('finds the Google Forms sender by what a person wants to receive', () => {
@@ -3485,6 +3489,7 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
   it.each([
     { choice: 'wh-apps-script', bindingId: 'google-apps-script', handler: 'function checkNewMail()' },
     { choice: 'wh-google-forms', bindingId: 'google-forms', handler: 'function onFormAnswered(e)' },
+    { choice: 'wh-google-calendar', bindingId: 'google-calendar', handler: 'installCalendarEvents' },
   ])('ends a quick $choice connection with its own code to paste, holding the new token only when asked', async ({ choice, bindingId, handler }) => {
     const provisionedKeys: string[] = []
     const baseDoc = {
@@ -3540,6 +3545,33 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     expect(view.getByTestId('pb-trigger-wizard-done')).not.toBeNull()
     expect(provisionedKeys).toHaveLength(1)
     const code = () => view.getByTestId('pb-wiz-command').textContent ?? ''
+    if (choice === 'wh-google-calendar') {
+      expect(view.queryByTestId('pb-wiz-fill-secret')).toBeNull()
+      const manifest = view.getByTestId('pb-wiz-calendar-manifest').textContent ?? ''
+      expect(JSON.parse(manifest)).toMatchObject({
+        runtimeVersion: 'V8', dependencies: { enabledAdvancedServices: [{ serviceId: 'calendar', version: 'v3' }] },
+      })
+      const copied: string[] = []
+      const original = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+        writeText: async (text: string) => { copied.push(text) },
+      } })
+      try {
+        await act(async () => { fireEvent.click(view.getByRole('button', { name: '설정 복사' })) })
+        await act(async () => { fireEvent.click(view.getByRole('button', { name: '코드 복사' })) })
+      } finally {
+        if (original) Object.defineProperty(navigator, 'clipboard', original)
+        else Reflect.deleteProperty(navigator, 'clipboard')
+      }
+      expect(copied).toEqual([manifest, code()])
+      for (const file of copied) expect(file).not.toContain(provisionedKeys[0])
+      const exported = new Function(`${copied[1]}\nreturn { endpoint: MASC_URL, install: installCalendarEvents }`)() as {
+        endpoint: string; install: () => void
+      }
+      expect(new URL(exported.endpoint).pathname).toBe(`/api/v1/lane-webhooks/webhook/${bindingId}`)
+      expect(typeof exported.install).toBe('function')
+      return
+    }
     expect(view.getByText('Apps Script에 붙여 넣을 코드')).not.toBeNull()
     expect(code()).toContain(handler)
     expect(code()).toContain(`/api/v1/lane-webhooks/webhook/${bindingId}`)

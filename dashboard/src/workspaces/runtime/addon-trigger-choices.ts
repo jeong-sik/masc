@@ -101,7 +101,7 @@ const HTTP_WEBHOOK_WIZARD_CHOICES: readonly WizardTriggerChoice[] = [
     popular: true,
     label: 'Google Calendar 일정별 변경',
     shortLabel: 'Google Calendar',
-    summary: '기본 캘린더에서 바뀐 일정의 ID, 상태, 시각과 링크를 보냅니다. 제목, 설명, 참석자와 메일은 읽지 않습니다.',
+    summary: '기본 캘린더에서 바뀐 일정의 ID, 상태, 시각과 링크를 보냅니다. 제목, 설명과 참석자는 읽지 않습니다.',
     keywords: ['google calendar', '구글', '캘린더', '일정', '취소', '변경', 'apps script'],
     defaultDirection: 'inbound',
     bidirectional: false,

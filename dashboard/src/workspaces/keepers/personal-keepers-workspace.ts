@@ -62,6 +62,7 @@ import {
   type SignedInAccountSession,
 } from './keeper-access'
 import { PersonalKeeperChatPanel } from './personal-keeper-chat'
+import { chatPictureChoice } from './keeper-chat-picture'
 import { askedName } from '../provider-credentials/account-facts'
 import { INTEGRATIONS_KEY, loadIntegrations } from '../provider-credentials/integrations-read'
 import { useFollowedReads } from '../../core/followed-reads'
@@ -722,7 +723,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
         ${!activeKeeper
           ? renderEmptyDetail()
           : html`
-              <header className="kp-hero" data-testid="ma-keeper-header">
+              <header className="kp-hero" data-compact=${mobile && activeTab === 'chat'} data-testid="ma-keeper-header">
                 <div className="kp-hero-top">
                   <div className="kp-hero-id">
                     <div className="kp-hero-portrait-ring">
@@ -772,6 +773,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
                     assignedRuntime=${assignedRuntime}
                     observerSignal=${observerSignal?.keeperId === activeKeeper.keeper_id ? observerSignal : null}
                     externalRefreshTick=${conversationRefreshTick}
+                    picture=${chatPictureChoice(activeKeeper.keeper_id, { ...props.route.query, ...PERSONAL_QUERY }, props.onNavigate)}
                     onNavigate=${props.onNavigate}
                   />
                 `}

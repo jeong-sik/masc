@@ -3,6 +3,7 @@ import type { PictureId } from '../../lib/picture-names'
 import type { ChatBlockPrefs, ParsedTranscriptEntry, TranscriptDisplayItem } from './chat-blocks'
 import { entryDisplayAttachments } from './chat-message-labels'
 import { canShowEvidence, completedReply, isAwaitingReply, visibleTrace } from './chat-message-visibility'
+import { chatTopics, type ChatTopic } from './chat-topics'
 import type { ChatTranscriptEntry } from './types'
 
 export interface VisibleChat {
@@ -48,53 +49,53 @@ function recent(label: string, matches: (entry: ParsedTranscriptEntry, chat: Vis
   return { label, find: chat => latest(chat, item => item.kind === 'message' && matches(item.entry, chat)) }
 }
 
-const interests: Readonly<Record<PictureId, Interest>> = {
-  glass: recent('운영자 입력', ({ msg }) => msg.role === 'user' && msg.speakerAuthority === 'owner'),
-  cult: {
+const interests: Readonly<Record<ChatTopic, Interest>> = {
+  ownerInput: recent('운영자 입력', ({ msg }) => msg.role === 'user' && msg.speakerAuthority === 'owner'),
+  runningTurn: {
     label: '진행 중인 턴',
     find: chat => chat.activeTurn === 'live-card' ? 'live-card'
       : latest(chat, item => item.kind === 'message'
         && item.entry.msg.role === 'assistant' && item.entry.msg.deliveryState === 'Streaming')
         ?? chat.activeTurn ?? undefined,
   },
-  btop: {
+  tools: {
     label: '도구 실행',
     find: chat => latest(chat, item => item.kind === 'message'
       ? recordedTool(item.entry, chat.prefs)
       : item.entries.some(entry => recordedTool(entry, chat.prefs))),
   },
-  machine: { label: '대화 대기열', find: chat => chat.hasQueue ? 'queue' : undefined },
-  ink: recent('최근 답변', completedReply),
-  news: recent('방송', ({ msg }) => msg.surface?.kind === 'broadcast'),
-  metro: recent('외부 채널', ({ msg }) => {
+  queue: { label: '대화 대기열', find: chat => chat.hasQueue ? 'queue' : undefined },
+  answer: recent('최근 답변', completedReply),
+  broadcast: recent('방송', ({ msg }) => msg.surface?.kind === 'broadcast'),
+  external: recent('외부 채널', ({ msg }) => {
     const source = msg.surface?.kind
     return source === 'discord' || source === 'slack' || source === 'telegram' || source === 'webhook' || source === 'gate'
   }),
-  stitch: recent('첨부 파일', ({ msg }) => entryDisplayAttachments(msg).length > 0),
-  najeon: recent('메모리 회상', (entry, chat) => visibleTrace(entry, chat.prefs).showsMemory
+  attachment: recent('첨부 파일', ({ msg }) => entryDisplayAttachments(msg).length > 0),
+  memory: recent('메모리 회상', (entry, chat) => visibleTrace(entry, chat.prefs).showsMemory
     && (entry.msg.kind === 'memory_recall' || Boolean(entry.msg.memoryItems?.length))),
-  city: recent('자율 턴', (entry, chat) => visibleTrace(entry, chat.prefs).showsAutonomous
+  autonomous: recent('자율 턴', (entry, chat) => visibleTrace(entry, chat.prefs).showsAutonomous
     && (entry.msg.kind === 'autonomous' || entry.msg.autonomousTurn === true)),
-  samguk: recent('답변 근거', (entry, chat) => canShowEvidence(entry, chat.canReadPrivate)),
-  lodge: {
+  evidence: recent('답변 근거', (entry, chat) => canShowEvidence(entry, chat.canReadPrivate)),
+  interruption: {
     label: '오류와 재시도',
     find: chat => chat.failedCard ? 'live-card' : latest(chat, item =>
       item.kind === 'message' && hasInterruption(item.entry.msg, chat.canReadPrivate)),
   },
-  quiet: recent('마지막 발화', ({ msg, blocks }) =>
+  utterance: recent('마지막 발화', ({ msg, blocks }) =>
     (msg.role === 'user' || msg.role === 'assistant') && Boolean(blocks.bodyText)),
-  dusk: recent('응답 대기·수신', ({ msg }) => msg.role === 'assistant' && isAwaitingReply(msg)),
+  pending: recent('응답 대기·수신', ({ msg }) => msg.role === 'assistant' && isAwaitingReply(msg)),
 }
 
 export function chatInterest(picture: PictureId): string {
-  return interests[picture].label
+  return interests[chatTopics[picture]].label
 }
 
 /** Inspect only what the chat is already showing, in the order it is shown.
  * Keep the row itself, since an id from a tool group may also name a message. */
 export function chatLandmark(picture: PictureId | null, chat: VisibleChat) {
   if (picture === null) return null
-  const interest = interests[picture]
+  const interest = interests[chatTopics[picture]]
   const target = interest.find(chat)
   return target === undefined ? null : { label: interest.label, target }
 }

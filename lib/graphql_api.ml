@@ -344,10 +344,12 @@ let model_settings_query_field =
           (* The jobs are the main domain's to read, and these two ask it. *)
           let described = Lane_addon_inventory.described_jobs ~config in
           let asked = Lane_addon_inventory.asked_jobs ~config in
-          (* Reads runtime.toml and the login file of each account, so it
-             runs on the I/O pool. *)
+          (* Reads runtime.toml, the patches and the login file of each account,
+             so it runs on the I/O pool. *)
           Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-            Models_view.load ~now:(Time_compat.now ()) ~config ~described ~asked)
+            let config_root = Patchbay_patch_store.config_root_of config in
+            let patches = (Patchbay_toml.scan_dir ~config_root).active_patches in
+            Models_view.load ~now:(Time_compat.now ()) ~config ~described ~asked ~patches)
           |> Result.map (fun view ->
             Graphql_models.{ generated_at = Masc_domain.now_iso (); view })
           |> Result.map_error Gql_field_error.failed)

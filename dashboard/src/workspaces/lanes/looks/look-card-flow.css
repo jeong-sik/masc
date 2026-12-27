@@ -6,6 +6,23 @@
   gap: var(--sp-3);
 }
 
+.lk-from-end {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  color: var(--lk-soft);
+}
+
+.lk-from-end select {
+  flex: 1;
+  min-width: 0;
+}
+
+.lk-from-end option {
+  color: var(--lk-ink);
+  background: var(--lk-card);
+}
+
 .lk-lines section {
   display: flex;
   flex-direction: column;

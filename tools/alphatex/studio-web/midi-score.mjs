@@ -71,12 +71,16 @@ export function openMidiScore(host, { bridge, current, edit, closed }) {
     invalidate()
     status(error.message, true)
   }
+  function offerRecovery(error) {
+    ui.rebuild.hidden = !controls?.target()
+    ui.reason.hidden = !error
+    ui.cause.textContent = error?.message ?? ''
+    ui.recovery.hidden = ui.rebuild.hidden && ui.reason.hidden
+    ui.paper.hidden = !ui.recovery.hidden
+  }
   function inputFailure(error, message) {
     invalidate()
-    ui.paper.hidden = true
-    ui.recovery.hidden = false
-    ui.rebuild.hidden = !controls?.target()
-    ui.cause.textContent = error.message
+    offerRecovery(error)
     status(message + (source ? ' 기존 트랙과 설정은 그대로입니다.' : ''), true)
   }
   ui.rebuild.onclick = () => {
@@ -86,9 +90,12 @@ export function openMidiScore(host, { bridge, current, edit, closed }) {
   function showFirstMeasure() {
     const { paper } = ui
     const box = preview.first
-    // Keep a user's scroll in a long score. Only follow the opening bar
-    // while a small screen or the timing report moves that bar out of view.
-    if (!box || !paper.clientHeight || Math.abs(paper.scrollTop - preview.opening) > 1) return
+    if (!box || !paper.clientHeight) return
+    // A larger viewport can clamp the previous automatic scroll, even to
+    // zero. Only a move away from that reachable position belongs to the reader.
+    const limit = Math.max(0, paper.scrollHeight - paper.clientHeight)
+    const expected = Math.min(preview.opening, limit)
+    if (Math.abs(paper.scrollTop - expected) > 1) return
     const fits = box.y + box.h <= paper.clientHeight
     paper.scrollTop = fits ? 0 : Math.max(0, box.y - Math.max(0, (paper.clientHeight - box.h) / 2))
     preview.opening = paper.scrollTop
@@ -133,16 +140,9 @@ export function openMidiScore(host, { bridge, current, edit, closed }) {
       } catch (error) { failure(error) }
     })
   }
-  function clear() {
-    invalidate()
-    source = controls = undefined
-    ui.settings.hidden = true
-    ui.title.textContent = ui.info.textContent = ''
-    ui.lines.replaceChildren()
-  }
   function load(song, frameClock) {
-    clear()
     source = song
+    ui.lines.replaceChildren()
     ui.title.textContent = song.title
     const timing = frameClock ? ' · 프레임 시각을 일정한 박으로 변환' : ''
     ui.info.textContent = '4분음표당 ' + song.ppq + '틱' + timing
@@ -159,25 +159,30 @@ export function openMidiScore(host, { bridge, current, edit, closed }) {
     ui.pattern.parentElement.hidden = !choose
     ui.pattern.replaceChildren()
     if (!choose) return
-    choice(ui.pattern, '', '선택')
+    // A format-2 file is only a list of candidates until one is decoded.
+    // The heading and active controls still describe the last usable input.
+    if (!source) ui.title.textContent = file.title
+    choice(ui.pattern, '', source ? file.title + ' · 패턴 선택' : '선택')
     file.patterns.forEach((name, i) => choice(ui.pattern, i, (i + 1) + ' · ' + name))
+    ui.pattern.options[0].disabled = true
+    ui.pattern.value = ''
+    offerRecovery()
+    status(source ? '새 패턴을 고를 때까지 기존 트랙과 설정을 쓸 수 있습니다.' : '채보할 패턴을 하나 선택하세요.')
     let selected = ''
-    function choosePattern() {
+    ui.pattern.onchange = () => {
       const value = ui.pattern.value
+      if (value === '') {
+        ui.pattern.value = selected
+        return
+      }
       try {
-        if (value === '') {
-          clear()
-          ui.title.textContent = file.title
-          status('서로 독립된 패턴입니다. 채보할 패턴을 하나 선택하세요.')
-        } else load(file.read(Number(value)), file.frameClock)
+        load(file.read(Number(value)), file.frameClock)
         selected = value
       } catch (error) {
         ui.pattern.value = selected
         inputFailure(error, '선택한 패턴을 열지 못했습니다.')
       }
     }
-    ui.pattern.onchange = choosePattern
-    choosePattern()
   }
   async function read(input) {
     if (!active() || !input) return

@@ -247,14 +247,6 @@ let runtime_lens_clock_group_gaps scan =
        | Some gap -> gap :: gaps
        | None -> gaps)
   |> (fun gaps ->
-       match
-         clock_group_open_gap ~code:"clock_memory_injection_unflushed"
-           ~severity:"warn" ~lane:Lane_memory_context ~label:"memory_injection"
-           (groups_of_type "memory_injection")
-       with
-       | Some gap -> gap :: gaps
-       | None -> gaps)
-  |> (fun gaps ->
        match missing_parent_ids with
        | [] -> gaps
        | _ ->

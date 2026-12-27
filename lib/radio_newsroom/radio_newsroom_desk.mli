@@ -78,3 +78,18 @@ val decide : t -> Radio_store.Signal.kept -> at:float -> (decision, string) resu
 (** Reads the current signal and station mode under the write lock. A malformed
     signal is deferred and identified in the returned error. The desk warns
     once per signal and defect until recovery, or until it restarts. *)
+
+type check_owner =
+  Radio_store.Database.t -> Radio_store.Clock.context -> Radio_store.Signal.kept ->
+  outputs:string list -> current:bool -> (Radio_store.Recipients.decision, string) result
+
+type desks = { calendar : check_owner; music : check_owner }
+
+val reserve :
+  t -> config:Radio_station.Config.t -> desks:desks -> heartbeat:float option -> Radio_calls.Line.inspect
+(** For the sender's final check of a due newsroom notice. Run inside
+    the station's reservation transaction, after resolving the current
+    channels. [calendar] and [music] inspect only their own requests in
+    that same transaction. The station's settings and output callbacks
+    must return the current nonblocking snapshot. Propagate any error
+    to roll back the transaction. The sender publishes only on commit. *)

@@ -329,7 +329,7 @@ let assignment t db (config : Config.t) alert letter ~at =
     List.find_opt (fun (ch : Config.channel) -> ch.air.ch_enabled && String.equal ch.id id) config.channels in
   match letter with
   | Error _ -> Ok (Laws.Damaged, no_replacement)
-  | Ok Alert.Other -> Ok (Laws.Elsewhere, no_replacement)
+  | Ok (Alert.Other _) -> Ok (Laws.Elsewhere, no_replacement)
   | Ok (Alert.To_presenter (id, mic)) -> for_presenter t db config (channel id) alert mic ~at
   | Ok (Alert.To_editor (id, recipient, notice)) -> for_editor t db config (channel id) alert recipient notice ~at
 
@@ -342,7 +342,7 @@ type assessment = {
   posted : Signals.posted list;
 }
 
-let assess t db ~config (seen : Signal.kept) ~at =
+let assess_using t db ~config ~resolve (seen : Signal.kept) ~at =
   let reading = Database.reading db in
   if reading != t.station.records then Error "the newsroom and sender must share the station database"
   else
@@ -354,7 +354,14 @@ let assess t db ~config (seen : Signal.kept) ~at =
       let letter = Alert.read alert in
       let* facts, instead = assignment t db config alert letter ~at in
       let stop () = Signals.failed db alert.id (Signals.Refused Signal.superseded) ~at in
-      (match Laws.standing_of playing facts with
+      let* standing = match Laws.standing_of playing facts with
+        | Needs_owner ->
+          (match letter with
+           | Ok (Alert.Other role) -> resolve role alert
+           | Ok (Alert.To_presenter _ | Alert.To_editor _) | Error _ ->
+             Error "the newsroom could not identify the owner of a notice")
+        | (Goes | Waits | Over | Passes_on) as standing -> Ok standing in
+      (match standing with
        | Needs_owner -> Ok (done_with (Ok Check_with_owner) [])
        | Goes -> Ok (done_with (Ok Send) [])
        | Waits ->
@@ -375,6 +382,9 @@ let assess t db ~config (seen : Signal.kept) ~at =
          done_with (Ok Handled) posted)
     | Some _ | None -> Ok (done_with (Ok Handled) [])
 
+let assess t db ~config seen ~at =
+  assess_using t db ~config ~resolve:(fun _ _ -> Ok Laws.Needs_owner) seen ~at
+
 let decision checked = Result.value checked.result ~default:Handled
 
 let publish { desk = t; id; result; posted } =
@@ -392,3 +402,41 @@ let decide t seen ~at =
     assess t db ~config:(t.station.config ()) seen ~at) in
   publish checked;
   checked.result
+
+type check_owner =
+  Radio_store.Database.t -> Radio_store.Clock.context -> Radio_store.Signal.kept ->
+  outputs:string list -> current:bool -> (Radio_store.Recipients.decision, string) result
+
+type desks = { calendar : check_owner; music : check_owner }
+
+(* The parser chose one owner. The reservation never attempts a second
+   interpretation, even when the first owner has no current assignment. *)
+let owner t db (config : Config.t) ~desks ~heartbeat ~at role (notice : Signal.kept) =
+  let id = Signal.text_in notice.payload "channel" in
+  let selected (ch : Config.channel) = ch.air.ch_enabled && Some ch.id = id in
+  match List.find_opt selected config.channels with
+  | None -> Ok Laws.Over
+  | Some ch ->
+    let outputs = t.station.outputs () and current = t.station.current () in
+    let* ctx = Radio_store.Clock.inspect db config ch ~at in
+    let+ decision = match role with
+      | Alert.Submission -> Radio_store.News_alerts.check db ctx notice ~outputs
+      | Planning -> Radio_store.Editors.check db ctx notice ~outputs ~current ~heartbeat
+      | Calendar -> desks.calendar db ctx notice ~outputs ~current
+      | Reserve -> desks.music db ctx notice ~outputs ~current
+      | Outside -> Error "this signal does not belong to the newsroom" in
+    match decision with
+    | Radio_store.Recipients.Deliver -> Laws.Goes
+    | Wait -> Laws.Waits
+    | Retire -> Laws.Over
+
+let reserve t ~config ~desks ~heartbeat writer (notice : Signal.kept) ~at =
+  if notice.signal.sg_call.cl_kind <> Radio_signals_laws.Newsroom_brief then
+    Error "only newsroom notices can be reserved by a news desk"
+  else
+    let resolve = owner t (Database.reading writer) config ~desks ~heartbeat ~at in
+    let* checked = assess_using t writer ~config ~resolve notice ~at in
+    let action = match decision checked with
+      | Send -> Radio_calls_laws.Send
+      | Handled | Check_with_owner -> Radio_calls_laws.Keep_waiting in
+    Ok { Radio_calls.Line.action; publish = (fun () -> publish checked) }

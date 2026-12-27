@@ -53,7 +53,7 @@ export interface Font {
   readonly named: boolean
   /** Load status when resolved from uploaded custom/brand font assets. */
   readonly status?: FontLoadStatus
-  /** Diagnostic detail for corrupt or partial_hangul_fallback custom fonts. */
+  /** Diagnostic detail for corrupt, partial_fallback, or partial_hangul_fallback custom fonts. */
   readonly detail?: string
 }
 
@@ -99,7 +99,7 @@ const same = (asked: string, drew: string) => {
 /**
  * Classifies a custom/brand font family by combining static font-load status
  * with the platform font families actually reported by the browser.
- * Cleanly distinguishes `loaded`, `partial_hangul_fallback`, and `corrupt`.
+ * Cleanly distinguishes `loaded`, `partial_fallback`, `partial_hangul_fallback`, and `corrupt`.
  */
 export function classifyCustomFontUsage(
   asked: string,
@@ -117,12 +117,17 @@ export function classifyCustomFontUsage(
     }
   }
   if (own === undefined) {
-    // A valid Latin-only custom font on Hangul-only text covers 0 letters, so
-    // Chromium renders exclusively with the fallback family. Keep this distinct
-    // from corrupt font load failure.
-    if (report.status === 'partial_hangul_fallback' && report.covered === false && drew.length > 0) {
+    // A valid custom font that covered 0 glyphs of the requested text (e.g. a
+    // Latin-only font on Hangul-only text, or a Hangul-only font on Latin-only
+    // text) leaves Chromium rendering exclusively with the fallback family.
+    // Keep this distinct from corrupt font load failure.
+    if (
+      (report.status === 'partial_hangul_fallback' || report.status === 'partial_fallback')
+      && report.covered === false
+      && drew.length > 0
+    ) {
       return {
-        status: 'partial_hangul_fallback',
+        status: report.status,
         drew: drew[0]!,
         used: drew,
         ...(report.detail === undefined ? {} : { detail: report.detail }),
@@ -136,9 +141,9 @@ export function classifyCustomFontUsage(
       detail: fallback ? `browser did not use "${asked}" and fell back to "${fallback}"` : (report.detail ?? `browser did not render with "${asked}"`),
     }
   }
-  if (report.status === 'partial_hangul_fallback') {
+  if (report.status === 'partial_hangul_fallback' || report.status === 'partial_fallback') {
     return {
-      status: 'partial_hangul_fallback',
+      status: report.status,
       drew: own,
       used: drew,
       ...(report.detail === undefined ? {} : { detail: report.detail }),
@@ -146,10 +151,10 @@ export function classifyCustomFontUsage(
   }
   if (others.length > 0) {
     return {
-      status: 'partial_hangul_fallback',
+      status: 'partial_fallback',
       drew: own,
       used: drew,
-      detail: `browser fell back to ${others.join(', ')} for missing glyphs`,
+      detail: `browser fell back to ${others.join(', ')} for uncovered glyphs`,
     }
   }
   return { status: 'loaded', drew: own, used: drew }

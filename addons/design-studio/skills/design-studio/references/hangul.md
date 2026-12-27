@@ -52,9 +52,9 @@ other family there works as well.
   and `"italic": true` when sending static weights). Up to 16 faces per draft, at most 20 MB per file.
 - Custom families resolve before Google Fonts. Valid `.woff2` files are preserved directly; `.ttf` and `.otf` files are
   subsetted to the page's letters and packed to WOFF2. The report records each custom family's load status and the
-  browser-used family so you can tell `loaded`, `partial_hangul_fallback` (e.g. a Latin-only brand font falling back to
-  a Korean font for Hangul), and `corrupt` (unreadable bytes falling back completely) apart. Without `fonts`, Pretendard
-  and SUIT are not loaded and the next family in the CSS stack draws instead.
+  browser-used family so you can tell `loaded`, `partial_fallback` (missing non-Hangul glyphs), `partial_hangul_fallback`
+  (e.g. a Latin-only brand font falling back to a Korean font for Hangul), and `corrupt` (unreadable bytes falling back
+  completely) apart. Without `fonts`, Pretendard and SUIT are not loaded and the next family in the CSS stack draws instead.
 
 How wide letters come out at weight 400, in em of the size that you write. Seven syllables in Noto Sans KR at 48px
 take 7 x 0.91 x 48 = 306px, so they stand on one line of a phone.

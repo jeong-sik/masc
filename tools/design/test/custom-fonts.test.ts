@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { face } from '../src/compose.ts'
 import { toWoff2 } from '../src/cut.ts'
-import { type CustomFontAsset, type FontStore, withCustomFonts, withCustomWhole } from '../src/fonts.ts'
+import { type CustomFontAsset, type FontStore, mergeCustomReport, withCustomFonts, withCustomWhole } from '../src/fonts.ts'
 import { readLine } from '../src/serve/questions.ts'
 import { customFontOf, glyphOf, weightRangeOf, woff2FontOf } from '../src/sfnt.ts'
 import { classifyCustomFontUsage } from '../src/studio.ts'
@@ -217,6 +217,71 @@ test('missing Hangul glyphs report partial_hangul_fallback and delegate remainin
   assert.equal(rejectedMixed.status, 'corrupt')
   assert.equal(rejectedMixed.drew, 'DejaVu Sans')
   assert.deepEqual(rejectedMixed.used, ['DejaVu Sans'])
+})
+
+test('missing non-Hangul glyphs report partial_fallback (distinct from partial_hangul_fallback and loaded)', async () => {
+  const hangulOnlyWoff2 = toWoff2(buildSfnt(codesOf(HANGUL), { weight: 400 }))
+  const latinFallbackTtf = buildSfnt(codesOf(LATIN), { weight: 400 })
+  const delegatedLetters: string[] = []
+  const base: FontStore = {
+    async wear(used) {
+      delegatedLetters.push(used.letters)
+      return {
+        cuts: [{ family: 'Inter', weight: '400', italic: false, stretch: undefined, level: undefined, data: latinFallbackTtf }],
+        unfetched: [],
+        lacking: [],
+      }
+    },
+  }
+  const store = withCustomFonts(base, [{ family: 'HangulBrand', type: 'font/woff2', data: hangulOnlyWoff2 }])
+
+  // Hangul-only sample where every glyph is covered -> loaded.
+  const hangulCovered = await store.wear({ stack: ['HangulBrand', 'Inter'], weight: 400, italic: false, letters: '가나다' }, new Set([...'가나다']), [])
+  assert.deepEqual(hangulCovered.custom, [{ family: 'HangulBrand', status: 'loaded', covered: true }])
+
+  // Mixed sample where all Hangul is covered and only Latin 'A' is missing.
+  const mixed = await store.wear({ stack: ['HangulBrand', 'Inter'], weight: 400, italic: false, letters: 'A가나다' }, new Set([...'A가나다']), [])
+  assert.equal(mixed.cuts.length, 2)
+  assert.deepEqual(delegatedLetters, ['A'])
+  assert.deepEqual(mixed.lacking, [], 'missing Latin must not be reported as lacking Hangul')
+  assert.equal(mixed.custom?.length, 1)
+  assert.equal(mixed.custom![0]!.status, 'partial_fallback')
+  assert.equal(mixed.custom![0]!.covered, true)
+  assert.equal(mixed.custom![0]!.missingHangul, undefined)
+  assert.equal(mixed.custom![0]!.missingOther, 'A')
+  assert.match(mixed.custom![0]!.detail ?? '', /non-Hangul/)
+
+  const mixedUsage = classifyCustomFontUsage('HangulBrand', ['HangulBrand', 'Inter'], mixed.custom![0]!)
+  assert.equal(mixedUsage.status, 'partial_fallback')
+  assert.equal(mixedUsage.drew, 'HangulBrand')
+  assert.deepEqual(mixedUsage.used, ['HangulBrand', 'Inter'])
+
+  // Latin-only text styled with a valid Hangul-only custom font covers 0 letters -> partial_fallback, not corrupt.
+  const latinOnly = await store.wear({ stack: ['HangulBrand', 'Inter'], weight: 400, italic: false, letters: 'ABC' }, new Set([...'ABC']), [])
+  assert.equal(latinOnly.custom?.[0]?.status, 'partial_fallback')
+  assert.equal(latinOnly.custom?.[0]?.covered, false)
+  const latinOnlyUsage = classifyCustomFontUsage('HangulBrand', ['Inter'], latinOnly.custom![0]!)
+  assert.equal(latinOnlyUsage.status, 'partial_fallback')
+  assert.equal(latinOnlyUsage.drew, 'Inter')
+  assert.deepEqual(latinOnlyUsage.used, ['Inter'])
+
+  // Browser runtime fallback for uncovered non-Hangul glyphs (e.g. emoji) on a statically loaded font reports partial_fallback.
+  const runtimeFallback = classifyCustomFontUsage('Pretendard', ['Pretendard', 'Noto Color Emoji'], {
+    family: 'Pretendard', status: 'loaded', covered: true,
+  })
+  assert.equal(runtimeFallback.status, 'partial_fallback')
+  assert.equal(runtimeFallback.drew, 'Pretendard')
+  assert.deepEqual(runtimeFallback.used, ['Pretendard', 'Noto Color Emoji'])
+  assert.doesNotMatch(runtimeFallback.detail ?? '', /Hangul/)
+
+  // Merging non-Hangul fallback and Hangul fallback preserves both missing sets under partial_hangul_fallback.
+  const merged = mergeCustomReport(mixed.custom![0]!, {
+    family: 'HangulBrand', status: 'partial_hangul_fallback', covered: true, missingHangul: '힣',
+  })
+  assert.equal(merged.status, 'partial_hangul_fallback')
+  assert.equal(merged.missingHangul, '힣')
+  assert.equal(merged.missingOther, 'A')
+  assert.match(merged.detail ?? '', /Hangul.*non-Hangul/)
 })
 
 test('corrupt font bytes report corrupt status (distinct from partial_hangul_fallback) and fall back completely', async () => {

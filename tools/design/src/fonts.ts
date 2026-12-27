@@ -34,7 +34,7 @@ export interface Unfetched { readonly family: string; readonly why: string }
 export interface Lacking { readonly family: string; readonly letters: string }
 
 /** Load outcome for an uploaded custom/brand font family. */
-export type FontLoadStatus = 'loaded' | 'corrupt' | 'partial_hangul_fallback'
+export type FontLoadStatus = 'loaded' | 'partial_fallback' | 'partial_hangul_fallback' | 'corrupt'
 
 export interface CustomFontAsset {
   readonly family: string
@@ -51,6 +51,7 @@ export interface CustomFontReport {
   readonly covered?: boolean
   readonly detail?: string
   readonly missingHangul?: string
+  readonly missingOther?: string
 }
 
 /** `unfetched` names the families that Google Fonts serves and the folder does not hold. */
@@ -117,22 +118,38 @@ const NOT_HERE = 'it is not in the font folder'
 const HANGUL = /[가-힣]/
 const digest = (data: Buffer) => createHash('sha256').update(data).digest('hex')
 
-const STATUS_RANK: Readonly<Record<FontLoadStatus, number>> = { loaded: 0, partial_hangul_fallback: 1, corrupt: 2 }
+const STATUS_RANK: Readonly<Record<FontLoadStatus, number>> = {
+  loaded: 0,
+  partial_fallback: 1,
+  partial_hangul_fallback: 2,
+  corrupt: 3,
+}
 
-/** Merges two load reports for the same custom family, keeping the more severe failure status and unioning missing Hangul. */
+function missingDetail(missingHangul: string, missingOther: string): string | undefined {
+  const parts = [
+    ...(missingHangul ? [`missing Hangul glyphs: ${[...missingHangul].join(', ')}`] : []),
+    ...(missingOther ? [`missing non-Hangul glyphs: ${[...missingOther].join(', ')}`] : []),
+  ]
+  return parts.length ? parts.join('; ') : undefined
+}
+
+/** Merges two load reports for the same custom family, keeping the more severe failure status and unioning missing glyphs. */
 export function mergeCustomReport(before: CustomFontReport | undefined, next: CustomFontReport): CustomFontReport {
   if (!before) return next
   const missingHangul = [...new Set([...(before.missingHangul ?? ''), ...(next.missingHangul ?? '')])].join('')
+  const missingOther = [...new Set([...(before.missingOther ?? ''), ...(next.missingOther ?? '')])].join('')
   const winner = STATUS_RANK[next.status] >= STATUS_RANK[before.status] ? next : before
   const covered = before.covered !== undefined || next.covered !== undefined
     ? Boolean(before.covered || next.covered)
     : undefined
+  const detail = winner.status === 'corrupt' ? winner.detail : (missingDetail(missingHangul, missingOther) ?? winner.detail)
   return {
     family: winner.family,
     status: winner.status,
     ...(covered === undefined ? {} : { covered }),
-    ...(winner.detail === undefined ? {} : { detail: winner.detail }),
+    ...(detail === undefined ? {} : { detail }),
     ...(missingHangul ? { missingHangul } : {}),
+    ...(missingOther ? { missingOther } : {}),
   }
 }
 
@@ -168,7 +185,7 @@ function cutCovers(cut: Cut, letter: string): boolean {
 /**
  * Resolves uploaded custom/brand font assets FIRST before consulting Google Fonts (`base`).
  * Valid WOFF2 files are preserved directly; TTF/OTF files are subsetted via HarfBuzz (`cut`).
- * Records per-family load status (`loaded`, `corrupt`, `partial_hangul_fallback`) cleanly.
+ * Records per-family load status (`loaded`, `partial_fallback`, `partial_hangul_fallback`, `corrupt`) cleanly.
  */
 export function withCustomFonts(
   base: FontStore,
@@ -252,16 +269,28 @@ export function withCustomFonts(
           cuts.push(prepared.cut)
           const stillMissing = left.filter(letter => prepared.lacks.has(letter))
           const covered = stillMissing.length < left.length
-          const missingHangul = stillMissing.filter(letter => HANGUL.test(letter)).join('')
+          const missingHangul = [...new Set(stillMissing.filter(letter => HANGUL.test(letter)))].join('')
+          const missingOther = [...new Set(stillMissing.filter(letter => !HANGUL.test(letter)))].join('')
           left = stillMissing
           if (missingHangul) {
             lacking.push({ family: chosen.asset.family, letters: missingHangul })
+            const detail = missingDetail(missingHangul, missingOther)
             recordCustom({
               family: chosen.asset.family,
               status: 'partial_hangul_fallback',
               covered,
               missingHangul,
-              detail: `missing Hangul glyphs: ${[...missingHangul].join(', ')}`,
+              ...(missingOther ? { missingOther } : {}),
+              ...(detail === undefined ? {} : { detail }),
+            })
+          } else if (missingOther) {
+            const detail = missingDetail('', missingOther)
+            recordCustom({
+              family: chosen.asset.family,
+              status: 'partial_fallback',
+              covered,
+              missingOther,
+              ...(detail === undefined ? {} : { detail }),
             })
           } else {
             recordCustom({ family: chosen.asset.family, status: 'loaded', covered })

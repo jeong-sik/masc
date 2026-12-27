@@ -4,7 +4,10 @@
 // A MIDI file bends a whole channel, and a port has sixteen of them. So notes
 // share a channel here only while one bend is right for all of them, and a
 // score that needs more channels goes on to the next port.
-import { meterBytes, midiSourceFromTracks, tempoBytes } from './midi-source.mjs'
+import { meterBytes, midiPortCount, midiSourceFromTracks, tempoBytes } from './midi-source.mjs'
+import { scoreExpression } from './score-expression.mjs'
+import { noteWheel, soundNotes, wheelCenter } from './score-note-sound.mjs'
+import { drumLanes } from './score-drum-mix.mjs'
 import { controllers, cueOffset, mixLanes, performedSteps, stripAt, tempoPoints, tempoSteps, writtenBars } from './score-mix.mjs'
 
 export const ticksPerQuarter = 960
@@ -13,7 +16,6 @@ export const ticksPerQuarter = 960
 const shortestNote = 10
 const drumChannel = 9
 const melodicChannels = [0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15]
-const wheelCenter = 8192
 const wheelMax = 16383
 // alphaTab counts 512 steps to a semitone and sets every channel to a bend range
 // of sixteen of them. A slide can cross a whole neck, so the range here is wider.
@@ -41,7 +43,7 @@ const keyOf = note => note.calculateRealValue(true, true)
 // methods the pinned alphaTab keeps private. What moves a string is kept in
 // parts, in semitones, that add up: its own bends and slides, the whammy bar,
 // beat vibrato.
-function performance(alphaTab, score, settings, captureTab, onTickLookup) {
+function performance(alphaTab, score, settings, captureTab, onTickLookup, captureSources) {
   const legatoSlide = alphaTab.model.SlideOutType.Legato
   const isSlideTarget = note => !note.isTieDestination && note.slideOrigin?.slideOutType === legatoSlide
 
@@ -87,6 +89,7 @@ function performance(alphaTab, score, settings, captureTab, onTickLookup) {
       // alphaTab leaves out a slide from a note with a bend or a whammy bar.
       if (isSlideTarget(note)) moves.push({ tick: start, part: 'own', bend: slid })
       noteNow = { moves, start, slid, isBarFirst: !note.hasBend && beat.hasWhammyBar }
+      if (captureSources) noteNow.source = note
       if (captureTab && note.string > 0) noteNow.position = { string: note.string, fret: note.fret }
       super._generateNote(note, beatStart, beatDuration, tempo, ...args)
       // alphaTab moves the bar along with the first note of a beat, but not where
@@ -124,6 +127,7 @@ function performance(alphaTab, score, settings, captureTab, onTickLookup) {
       const on = at(start)
       // A tremolo or a trill strikes the target of a slide, at the target's key.
       tracks[track].notes.push({ channel, key: clamp(key, 127), velocity: clamp(velocity, 127), on,
+        ...(captureSources && noteNow && { source: noteNow.source, strike: noteNow }),
         ...(noteNow?.position && { position: noteNow.position }),
         off: Math.max(on + shortestNote, at(start + length)), moves: noteNow?.moves ?? [], slid: noteNow?.slid ?? 0 })
     },
@@ -158,7 +162,7 @@ function wheelSteps({ channel, on, off, moves, slid }, runs) {
     if (step[0] === steps.at(-1)[0]) steps[steps.length - 1] = step
     else if (step[1] !== steps.at(-1)[1]) steps.push(step)
   }
-  return steps.every(([, value]) => value === wheelCenter) ? { steps: [], text: '' } : { steps, text: JSON.stringify(steps) }
+  return noteWheel(steps)
 }
 
 // The channels one track's notes need. Unbent notes share one, except two of
@@ -180,18 +184,18 @@ function channelsFor(notes, rest) {
 // A track stays on one port when its channels fit on one.
 function takeChannels(ports, count) {
   let port = ports.find(port => port.free.length >= Math.min(count, melodicChannels.length))
+  if (!port && ports.length >= midiPortCount) throw new Error('악기를 나눌 수 있는 MIDI 포트를 모두 사용했습니다.')
   if (!port) ports.push(port = { number: ports.length, free: [...melodicChannels] })
   const taken = port.free.splice(0, count).map(channel => ({ port: port.number, channel }))
   return taken.length === count ? taken : [...taken, ...takeChannels(ports, count - taken.length)]
 }
 
-function trackEvents({ controls, lanes, routes }) {
+function trackEvents({ controls, lanes, routes, kit }) {
   const events = []
   const put = (tick, type, { port, channel }, data) => events.push({ tick, type, port, bytes: [type | channel, ...data] })
-  // alphaTab sets the two channels of a track alike.
-  const settings = controls.filter(control => control.channel === controls[0].channel)
   for (const [index, notes] of lanes.entries()) {
     const route = routes[index]
+    const settings = kit ? kit[index].controls : controls
     for (const { tick, type, data } of settings) put(tick, type, route, data)
     let written
     for (const { on, off, key, velocity, wheel } of notes) {
@@ -317,23 +321,28 @@ function automate(played, score, mix) {
 
 // The score with its MIDI source document, and its bars in the order they play.
 export function scorePerformance(alphaTab, { score, settings }, {
-  tracks, notation, onTabAttack, onTickLookup, preserveSilentTracks = false, mix = [],
+  tracks, notation, onTabAttack, onTickLookup, preserveSilentTracks = false, mix = [], expression,
 } = {}) {
   const sounds = selected(tracks, score.tracks.length)
+  const { sounds: dynamics, kits } = scoreExpression(alphaTab, score, expression)
   const isDrums = track => track.staves.some(staff => staff.isPercussion)
-  const played = performance(alphaTab, score, settings, !!onTabAttack, onTickLookup)
+  const played = performance(alphaTab, score, settings, !!onTabAttack, onTickLookup, dynamics.size > 0)
   returnToSound(played, score, alphaTab.model.AutomationType)
   automate(played, score, mix)
   const parts = played.tracks.map((track, index) => {
     const drums = isDrums(score.tracks[index])
-    const notes = sounds(index) ? track.notes.toSorted((a, b) => a.on - b.on) : []
-    for (const note of notes) note.wheel = drums ? { steps: [], text: '' } : wheelSteps(note, track.runs)
+    const attacks = sounds(index) ? track.notes.toSorted((a, b) => a.on - b.on) : []
+    for (const note of attacks) note.wheel = drums ? { steps: [], text: '' } : wheelSteps(note, track.runs)
+    const notes = soundNotes(attacks, dynamics)
+    // alphaTab sets the two channels of a track alike.
+    const common = track.controls.filter(control => control.channel === track.controls[0].channel)
     // A bank number takes the drum channel off its kits in some players.
-    const controls = drums ? track.controls.filter(({ type: kind, data: [number] }) =>
-      kind !== type.control || !bankSelect.includes(number)) : track.controls
-    return { drums, notes, controls }
+    const controls = drums ? common.filter(({ type: kind, data: [number] }) =>
+      kind !== type.control || !bankSelect.includes(number)) : common
+    const kit = drums ? drumLanes(notes, controls, kits.get(index)) : null
+    return { drums, notes, controls, kit }
   })
-  const lanesWith = rest => parts.map(part => part.drums ? [part.notes] : channelsFor(part.notes, rest))
+  const lanesWith = rest => parts.map(part => part.kit ? part.kit.map(group => group.notes) : channelsFor(part.notes, rest))
   const melodic = lanes => lanes.reduce((sum, lane, index) => sum + (parts[index].drums ? 0 : lane.length), 0)
   let lanes
   for (const rest of restTicks) {
@@ -347,8 +356,9 @@ export function scorePerformance(alphaTab, { score, settings }, {
   let nextKitPort = 0
   const routes = parts.map((part, index) => {
     if (!part.drums) return takeChannels(ports, lanes[index].length)
-    if (nextKitPort > 0xff) throw new Error('타악기 트랙을 나눌 수 있는 MIDI 포트를 모두 사용했습니다.')
-    return [{ port: nextKitPort++, channel: drumChannel }]
+    if (nextKitPort + lanes[index].length > midiPortCount)
+      throw new Error('타악기 트랙을 나눌 수 있는 MIDI 포트를 모두 사용했습니다.')
+    return lanes[index].map(() => ({ port: nextKitPort++, channel: drumChannel }))
   })
   // Reserve sounding lanes first. Playback can stay on one port, but a
   // Studio import needs a channel event to retain each editable staff.
@@ -357,7 +367,7 @@ export function scorePerformance(alphaTab, { score, settings }, {
     own.push(...takeChannels(ports, 1))
     lanes[index].push([])
   }
-  const lists = parts.map(({ controls }, index) => trackEvents({ controls, lanes: lanes[index], routes: routes[index] }))
+  const lists = parts.map(({ controls, kit }, index) => trackEvents({ controls, kit, lanes: lanes[index], routes: routes[index] }))
   // Distinct repetitions, grace notes and overlapping unisons only get
   // their final times, ports and MIDI channels after playback expansion.
   if (onTabAttack) for (const [track, groups] of lanes.entries()) for (const [index, notes] of groups.entries()) {
@@ -366,7 +376,8 @@ export function scorePerformance(alphaTab, { score, settings }, {
     }
   }
   lists[0] = [...played.conductor, ...concertKeys(score, played.bars, sounds), ...lists[0]].sort((a, b) => a.tick - b.tick)
-  const end = parts.flatMap(part => part.notes).reduce((end, note) => Math.max(end, note.off), played.end)
+  let end = played.end
+  for (const groups of lanes) for (const notes of groups) for (const note of notes) end = Math.max(end, note.off)
   const midi = midiSourceFromTracks(lists.map((events, index) => {
     const name = score.tracks[index].name
     return [...(name ? [meta(0, 0x03, [...new TextEncoder().encode(name)])] : []), ...events, meta(end, 0x2f, [])]

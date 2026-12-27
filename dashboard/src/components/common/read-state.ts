@@ -64,8 +64,7 @@ function useReread(onReread: () => Promise<unknown>) {
 
 /**
  * The button alone, for a screen whose parts say in their own place what could not be read. It stands while a read
- * has failed, or while the first one stays out too long. A value on screen that is being read again needs no press:
- * one would only start that read over.
+ * has failed, while the first one stays out too long, or when the screen reports a delayed re-read.
  */
 export function ReadAgain({ reads, late = false, onReread }: {
   readonly reads: readonly (Observed<unknown> | { readonly kind: 'failed' })[]

@@ -19,7 +19,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { goalPhaseSemanticTone, parseCanonicalGoalPhase } from '../../lib/goal-phase-tone'
 import { formatRelativeTime, formatTimestampKo, unixSecondsToDate } from '../../lib/format-time'
 import { contextSeverityTone, EFFECT_REVIEW, EFFECT_REVIEW_STEP, formatMilliCandleObserved, isKeeperPathResting, keeperOperatorAction } from '../../api/keeper-diagnostics'
-import { formatObserved, observedLoading, resourceCache, type Observed } from '../../core/resource-cache'
+import { formatObserved, observedAbsent, observedLoading, resourceCache, type Observed } from '../../core/resource-cache'
 import { followReads } from '../../core/observer-notice'
 import {
   extractObserverTopics,
@@ -308,17 +308,26 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
   const win: TimeWindow = timeWindow.value
   const epoch = sessionEpoch.value
   const bundle = readPulseBundle()
-  // A re-read marks each source stale for as long as it is out; "지연됨" is
-  // for a source that stays that way.
-  const late = {
-    keepers: useLateRead(bundle.keepers),
-    board: useLateRead(bundle.board),
-    goals: useLateRead(bundle.goals),
-    costs: useLateRead(bundle.costs),
-    accounts: useLateRead(bundle.runtimeAccounts),
-    resolved: useLateRead(bundle.runtimeResolved),
-    metrics: useLateRead(bundle.runtimeMetrics24h),
+  const canRead = canAccessMemberWorkspace(authSession.value)
+  const sources: Readonly<Record<keyof PulseLoadBundle | 'taskLoop', Observed<unknown>>> = {
+    ...bundle,
+    taskLoop: canRead ? resourceCache.observe<unknown>(taskLoopReadOf(win).key).value : observedAbsent(),
   }
+  // Time each source separately. Two short consecutive reads must not
+  // add up to a late read. The header covers the same set as the timers.
+  const late = {
+    shell: useLateRead(sources.shell),
+    keepers: useLateRead(sources.keepers),
+    board: useLateRead(sources.board),
+    goals: useLateRead(sources.goals),
+    costs: useLateRead(sources.costs),
+    runtimeAccounts: useLateRead(sources.runtimeAccounts),
+    runtimeResolved: useLateRead(sources.runtimeResolved),
+    runtimeMetrics24h: useLateRead(sources.runtimeMetrics24h),
+    worldMemory: useLateRead(sources.worldMemory),
+    candle: useLateRead(sources.candle),
+    taskLoop: useLateRead(sources.taskLoop),
+  } satisfies Record<keyof typeof sources, boolean>
   const [observedAtSec, setObservedAtSec] = useState<number>(() => Math.floor(Date.now() / 1000))
   const [openSparklines, setOpenSparklines] = useState<ReadonlySet<string | null | undefined>>(() => new Set())
   const [openFailedTurns, setOpenFailedTurns] = useState<ReadonlySet<string | null | undefined>>(() => new Set())
@@ -704,11 +713,9 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
   const worldMemory = bundle.worldMemory.kind === 'value' ? bundle.worldMemory.data : null
 
   // Each part says in its own place what it could not read. One button in the header reads them all again.
-  const sources: Readonly<Record<keyof PulseLoadBundle, Observed<unknown>>> = bundle
-  const reads = canAccessMemberWorkspace(authSession.value)
+  const reads = canRead
     ? [
         ...Object.values(sources),
-        resourceCache.observe<unknown>(taskLoopReadOf(win).key).value,
         ...Object.values(effectiveHitlSourceStatus.value).filter((source) => source.kind === 'failed'),
         ...(waitingDecisionNotes.loading ? [observedLoading()] : []),
       ]
@@ -722,7 +729,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
           <${OperatorBroadcast} />
           <${ReadAgain}
             reads=${reads}
-            late=${waitingLate || Object.values(late).some(Boolean)}
+            late=${canRead && (waitingLate || Object.values(late).some(Boolean))}
             onReread=${refreshAll}
           />
         </div>

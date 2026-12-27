@@ -18,7 +18,9 @@ import {
   resourceCache,
 } from '../../core/resource-cache'
 import { READ_LATE_AFTER_MS } from '../../core/late-read'
-import { resetTimeWindowForTests } from '../../core/time-window'
+import { resetTimeWindowForTests, timeWindow } from '../../core/time-window'
+import { ok } from '../../lib/result'
+import { taskLoopReadOf } from './pulse-task-loop-reads'
 import * as observer from '../../core/observer'
 import { resetObserverStateForTests } from '../../core/observer'
 import { resetAuthStateForTests, authSession } from '../../core/auth'
@@ -39,6 +41,7 @@ import {
   observeKeeperContextPct,
 } from './pulse-model'
 import {
+  PULSE_CACHE_KEYS,
   PULSE_NOTICE_DELAY_MS,
   loadPulseBundle,
   loadPulseKeepersAfterChange,
@@ -1715,6 +1718,56 @@ describe('PulseWorkspace DOM Integration', () => {
     expect(view.container.querySelectorAll('[data-testid="pulse-attn-expiry"]')).toHaveLength(1)
     await waitFor(() => expect(alerts()).not.toContain('채널 Gate 조회 실패'))
   })
+
+  it.each(['shell', 'worldMemory', 'candle', 'taskLoop'] as const)(
+    'offers a replacement read when only the retained %s value stays stale',
+    async source => {
+      vi.stubGlobal('fetch', queueFetch())
+      const view = render(html`<${PulseWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+      const loopKey = taskLoopReadOf(timeWindow.value).key
+      const key = source === 'taskLoop' ? loopKey : PULSE_CACHE_KEYS[source]
+      await waitFor(() => {
+        expect(Object.values(readPulseBundle()).some(row => row.kind === 'loading')).toBe(false)
+        expect(resourceCache.peek(loopKey)).toMatchObject({ kind: 'value', stale: false })
+        expect(resourceCache.peek(key)).toMatchObject({ kind: 'value', stale: false })
+      })
+      const previous = resourceCache.peek(key)
+      if (previous?.kind !== 'value') throw new Error('expected the initial Pulse read')
+      const button = () => view.queryByTestId('read-again')
+      expect(button()).toBeNull()
+      let release!: () => void
+      const held = new Promise<void>(resolve => { release = resolve })
+      const cancelled = vi.fn()
+      const reread = async (signal: AbortSignal) => {
+        signal.addEventListener('abort', cancelled, { once: true })
+        await held
+        return ok(previous.data)
+      }
+      let pending: Promise<unknown> | undefined
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      try {
+        act(() => {
+          resourceCache.invalidateKey(key)
+          pending = resourceCache.fetch(key, reread, { reason: 'sse' })
+        })
+        expect(resourceCache.peek(key)).toMatchObject({ kind: 'value', stale: true })
+        act(() => { vi.advanceTimersByTime(READ_LATE_AFTER_MS - 1) })
+        expect(button()).toBeNull()
+        act(() => { vi.advanceTimersByTime(1) })
+        const replace = view.getByRole('button', { name: '다시 읽기' })
+        await act(async () => {
+          fireEvent.click(replace)
+          await vi.advanceTimersByTimeAsync(REFRESH_MIN_BUSY_MS)
+        })
+        expect(cancelled).toHaveBeenCalledOnce()
+      } finally {
+        vi.useRealTimers()
+        await act(async () => { release(); await pending })
+      }
+      await waitFor(() => expect(resourceCache.peek(key)).toMatchObject({ kind: 'value', stale: false }))
+      await waitFor(() => expect(button()).toBeNull())
+    },
+  )
 
   it('marks the queue late once a re-read of the shell lists has been out for a while, and not while the first is', async () => {
     vi.stubGlobal('fetch', queueFetch())

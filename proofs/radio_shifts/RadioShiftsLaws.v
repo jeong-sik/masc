@@ -2199,5 +2199,5 @@ Proof.
   inversion H; subst first. split; [reflexivity|]. split.
   - apply (no_offer_to_an_excluded_presenter excluded [] roster who).
     rewrite E. left. reflexivity.
-  - exists rest. exact E.
+  - exists rest. reflexivity.
 Qed.

@@ -278,6 +278,79 @@ function pointer(target: EventTarget, type: string, x: number, y: number) {
   target.dispatchEvent(new PointerEvent(type, { bubbles: true, button: 0, pointerId: 1, clientX: x, clientY: y }))
 }
 
+it('clears one picked note and its range before a blank click can write, including after another render', async () => {
+  const { clickNote, roll, field, key } = await editor()
+  const tool = (name: string) => document.querySelector<HTMLButtonElement>('[data-tool=' + name + ']')!
+  const click = (x: number) => {
+    clickNote(x)
+    pointer(roll, 'pointerup', x, 150)
+  }
+  click(68)
+  expect(field('delete').disabled).toBe(false)
+  click(510)
+  expect(field('delete').disabled).toBe(true)
+  expect(tool('clear').disabled).toBe(true)
+  expect(tool('pick').disabled).toBe(true)
+  expect(document.querySelector<HTMLElement>('.ms-lane-selection')!.hidden).toBe(true)
+  key('Delete')
+  expect(field('undo').disabled).toBe(true)
+  field('tracks').querySelectorAll('button')[1].click()
+  expect(tool('pick').disabled).toBe(true)
+  click(68)
+  expect(field('velocity').value).toBe('85')
+  tool('clear').click()
+  expect(field('delete').disabled).toBe(true)
+  click(510)
+  expect(field('undo').disabled).toBe(false)
+  field('undo').click()
+  expect(field('undo').disabled).toBe(true)
+})
+
+it('cancels the selection with Escape while leaving the transport loop and text fields alone', async () => {
+  const { clickNote, roll, field, key } = await editor()
+  field('loop').click()
+  clickNote(68)
+  pointer(roll, 'pointerup', 68, 150)
+  const escape = () => new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+  field('velocity').dispatchEvent(escape())
+  expect(field('delete').disabled).toBe(false)
+  field('rollView').dispatchEvent(escape())
+  expect(field('delete').disabled).toBe(true)
+  expect(field('loop').getAttribute('aria-pressed')).toBe('true')
+  expect(document.querySelector<HTMLElement>('.ms-lane-selection')!.hidden).toBe(true)
+  key('Delete')
+  expect(field('undo').disabled).toBe(true)
+  clickNote(68)
+  key('Escape')
+  pointer(roll, 'pointerup', 68, 150)
+  expect(field('delete').disabled).toBe(true)
+  expect(field('undo').disabled).toBe(true)
+})
+
+it('lets a cancelled vertical touch scroll past another track without moving the playhead', async () => {
+  const { field } = await editor({ ...source, tracks: [...source.tracks, {
+    ...source.tracks[0], id: 'second', index: 1, name: 'Second', notes: [],
+  }] })
+  const lane = field('tracks').querySelectorAll('canvas')[1]
+  vi.spyOn(lane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 400, 35))
+  Object.defineProperty(lane, 'setPointerCapture', { value() {} })
+  function touch(type: string, y: number) {
+    const event = new PointerEvent(type, { bubbles: true, button: 0, pointerId: 1, clientX: 40, clientY: y })
+    Object.defineProperty(event, 'pointerType', { value: 'touch' })
+    lane.dispatchEvent(event)
+  }
+  const start = field('seek').value
+  touch('pointerdown', 20)
+  touch('pointermove', 2)
+  touch('pointercancel', 2)
+  expect(field('trackName').textContent).toBe('Bass')
+  expect(field('seek').value).toBe(start)
+  touch('pointerdown', 20)
+  touch('pointerup', 20)
+  expect(field('trackName').textContent).toBe('Second')
+  expect(Number(field('seek').value)).toBeGreaterThan(Number(start))
+})
+
 it('reports completed note drags once, preserving keyboard input and refusing overlapping moves', async () => {
   const { clickNote, command, roll, field, key, select } = await editor()
   select('snap', '16')

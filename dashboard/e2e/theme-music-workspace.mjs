@@ -73,9 +73,15 @@ export async function checkWorkspace(page, app, dialog, pick, action, control, d
       topFits: top.bottom <= row.top + 1,
       levelsFit: left.right <= right.left + 1 && right.right <= row.right + 1,
       paletteFits: primary.right <= other.left + 1 || primary.bottom <= other.top + 1,
+      screen: [innerWidth, innerHeight],
+      workspace: box('.ms-gp-workspace').height,
+      inspector: box('[data-gp=inspector]').height,
+      palette: box('[data-gp=palette]').height,
+      overview: box('[data-gp=overview]').height,
       paper: box('[data-gp=paper]').height,
     }
   })
+  console.info(size, 'GP panel measurements', JSON.stringify(bounds))
   assert(bounds.topFits && bounds.levelsFit && bounds.paletteFits && bounds.paper >= 100, JSON.stringify(bounds))
   await palette('durationEighth').click()
   await palette('PalmMuted').click()

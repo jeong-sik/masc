@@ -411,8 +411,7 @@ let artifacts ~now
         ~source:Health.Source_client_http ~ko:"산출물 목록 조회"
         ~en:"Artifacts fetch" err m
 
-let artifact_detail ~now ~requested_at
-    ~(id : string)
+let artifact_detail ~now ~(id : string) ~requested_at
     (result : (Wire_artifacts.published_artifact_detail, Msg.http_error) result)
     (m : Model.t) =
   let can_refresh_share =

@@ -24,10 +24,10 @@ jobs:
       max-parallel: 4
       matrix:
         include:
-          - { os: ubuntu-24.04, what: lift }
-          - { os: macos-26, what: lift }
-          - { os: ubuntu-24.04, what: differs }
-          - { os: ubuntu-24.04, what: given }
+          - { os: ubuntu-24.04, what: pages-pressed }
+          - { os: macos-26, what: pages-pressed }
+          - { os: ubuntu-24.04, what: pages-elsewhere }
+          - { os: macos-26, what: pages-elsewhere }
     defaults:
       run:
         working-directory: variants/${{ matrix.what }}

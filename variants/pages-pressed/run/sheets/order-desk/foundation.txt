@@ -1,0 +1,15 @@
+foundation order-desk
+colour
+  paper      = #fdf7e8
+  ink        = #1d1a10
+  accent     = #ffb000
+  accent.ink = #1d1a10
+  late       = #c2300c
+type
+  text.face  = "Pretendard", "Noto Sans KR", sans-serif
+scale
+  text.size  = 16px
+  head.size  = 28px
+space
+  gap = 16px
+keep contrast(late, paper) >= 4.5

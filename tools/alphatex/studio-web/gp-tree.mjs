@@ -112,8 +112,8 @@ export function gpTree(doc) {
   return { doc, root, order, masters, row, create, at, setLinks }
 }
 
-// XML voice slots can have gaps (-1). The renderer numbers only occupied
-// voices. Translate that index once, including for the active note marker.
+// alphaTab creates an empty voice for each -1 slot. Beat and note lists
+// skip -1 instead. Keep the voice index stable when another voice is removed.
 export function gpPlace(tree, score, pos, depth = 'read') {
   const { track, staff, bar, voice, beat, note } = pos
   const t = score.tracks[track]
@@ -124,7 +124,7 @@ export function gpPlace(tree, score, pos, depth = 'read') {
   const measure = tree.at(master, 'Bars', staffSlot, ['bar','voice','beat','note','rhythm'].includes(depth))
   const occupied = (node, tag) => refs(node, tag).flatMap((id, index) => id === '-1' ? [] : [index])
   const voices = occupied(measure, 'Voices')
-  const line = tree.at(measure, 'Voices', voices[voice], ['voice','beat','note','rhythm'].includes(depth))
+  const line = tree.at(measure, 'Voices', voice, ['voice','beat','note','rhythm'].includes(depth))
   const beats = occupied(line, 'Beats')
   const pulse = tree.at(line, 'Beats', beats[beat], ['beat','note','rhythm'].includes(depth))
   const notes = occupied(pulse, 'Notes')

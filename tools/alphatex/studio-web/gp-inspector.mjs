@@ -1,6 +1,6 @@
 import { children, gpPlace, one, property, textOf } from './gp-tree.mjs'
 import { beatMarks, noteMarks, pitchCurve, readMark, setMark, setPitchCurve } from './gp-marks.mjs'
-import { durations, editBeat, editMeasure, rhythmicValue } from './gp-rhythm.mjs'
+import { durations, editBeat, editMeasure, freeVoice, rhythmicValue } from './gp-rhythm.mjs'
 import { editPitch, noteAt, setHarmonicFret, setTrill, tieForward } from './gp-pitches.mjs'
 import { feels, jumps, measureFields, setAutomation, setBeatText, setCredits, setMeasure, songFields, targets, tempoAt } from './gp-measures.mjs'
 
@@ -137,9 +137,10 @@ function rhythmTools(args) {
   button(area, 'addBeat', '다음에 쉼표 넣기', () =>
     apply(editBeat(pos, 'insert', read()), { beat: place.pulse ? pos.beat + 1 : 0, note: 0 }))
   button(area, 'addVoice', '성부 추가', () =>
-    apply(editBeat(pos, 'voice', read()), { voice: place.voices.length, beat: 0, note: 0 })).disabled = place.voices.length >= 4
+    apply(editBeat(pos, 'voice', read()), { voice: freeVoice(place, pos), beat: 0, note: 0 })).disabled = place.voices.length >= 4
   button(area, 'dropVoice', '성부 삭제', () =>
-    apply(editBeat(pos, 'dropVoice'), { voice: 0, beat: 0, note: 0 })).disabled = place.voices.length < 2
+    apply(editBeat(pos, 'dropVoice'), { voice: place.voices.find(slot => slot !== pos.voice), beat: 0, note: 0 }))
+    .disabled = !place.line || place.voices.length < 2
 }
 
 function measureTools({ host, place, pos, apply }) {

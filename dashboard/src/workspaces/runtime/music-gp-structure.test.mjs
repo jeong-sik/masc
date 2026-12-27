@@ -90,6 +90,20 @@ it('changes rhythm without affecting a shared rhythm or another voice', () => {
   expect(noteAt(editor.current.score, second).realValue).toBe(40)
 })
 
+it('addresses the same voice after deleting and refilling a gap in front of it', () => {
+  const editor = start()
+  const second = { ...at, voice: 1 }, third = { ...at, voice: 2 }
+  editor.edit(editBeat(at, 'voice', { duration: 'Half' }))
+  editor.edit(editBeat(at, 'voice', { duration: 'Half' }))
+  editor.edit(editPitch(third, 'add', { string: 6, fret: 0 }))
+  editor.edit(editBeat(second, 'dropVoice'))
+  expect(noteAt(editor.current.score, second)).toBeUndefined()
+  editor.edit(editPitch(third, 'move', { string: 6, fret: 3 }))
+  editor.edit(editBeat(at, 'voice', { duration: 'Quarter' }))
+  editor.edit(editPitch(second, 'add', { string: 5, fret: 0 }))
+  expect([at, second, third].map(pos => noteAt(editor.current.score, pos).realValue)).toEqual([64, 45, 43])
+})
+
 it('joins a repeated attack, rejects moving one end and restores both attacks on untie', () => {
   const editor = start()
   const count = played(editor).notes.length

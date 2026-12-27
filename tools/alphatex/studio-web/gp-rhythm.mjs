@@ -35,6 +35,11 @@ function rest(tree, value) {
   return attr(beat, 'id')
 }
 
+export function freeVoice({ voices, line }, pos) {
+  if (!line) return pos.voice
+  return [0, 1, 2, 3].find(slot => !voices.includes(slot))
+}
+
 export function editBeat(pos, op, value) {
   return (tree, score) => {
     const { measure, line, pulse, rhythm, voices, beats } = gpPlace(tree, score, pos,
@@ -45,13 +50,16 @@ export function editBeat(pos, op, value) {
       const parts = refs(measure, 'Voices')
       const voice = tree.create('Voices')
       tree.setLinks(voice, 'Beats', [rest(tree, value)])
-      const slot = parts.indexOf('-1')
-      parts[slot < 0 ? parts.length : slot] = attr(voice, 'id')
+      const slot = freeVoice({ voices, line }, pos)
+      integer(slot, 0, 3, '성부 위치')
+      while (parts.length < slot) parts.push('-1')
+      parts[slot] = attr(voice, 'id')
       tree.setLinks(measure, 'Voices', parts)
     } else if (op === 'dropVoice' && line) {
       if (voices.length <= 1) throw new Error('마지막 성부는 남겨 두세요.')
       const parts = refs(measure, 'Voices')
-      parts[voices[pos.voice]] = '-1'
+      parts[pos.voice] = '-1'
+      while (parts.at(-1) === '-1') parts.pop()
       tree.setLinks(measure, 'Voices', parts)
     } else if (op === 'rhythm' && rhythm) writeRhythm(rhythm, value)
     else if (op === 'rest' && pulse) tree.setLinks(pulse, 'Notes', [])

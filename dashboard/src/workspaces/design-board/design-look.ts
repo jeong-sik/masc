@@ -4,6 +4,7 @@ import { useEffect, useRef, type PointerEvent } from 'react'
 import './design-look.css'
 import { html } from '../../lib/html'
 import type { Frame } from './design-frames'
+import { ZOOM_LEVELS, type ZoomMode } from './design-lie'
 import type { Shelf } from './design-pictures'
 import { ReferencePicture } from './design-reference'
 import type { Sheet } from './design-stage'
@@ -74,9 +75,21 @@ export function DesignThumbs({ shelf, sheets, stand, chosen, tied }: {
 const TELEPHONE = 600
 const TABLET = 1000
 
-function frameName({ name, width }: Frame): string {
-  if (!/^\d+$/.test(name)) return name.replace('x', '×')
-  return width < TELEPHONE ? '휴대폰' : width < TABLET ? '태블릿' : '넓은 화면'
+/** Short visible label that tells 390, 768, 1440, 1440 dark, and 1920x1080 apart at a glance. */
+export function frameLabel(name: string): string {
+  const trimmed = name.trim()
+  const dark = /\s+dark$/i.test(trimmed)
+  const base = dark ? trimmed.replace(/\s+dark$/i, '') : trimmed
+  const sized = base.replace(/^(\d+)x(\d+)$/i, '$1×$2')
+  return dark ? `${sized} 다크` : sized
+}
+
+export function frameName({ name, width }: Frame): string {
+  const label = frameLabel(name)
+  const base = name.trim().replace(/\s+dark$/i, '')
+  if (!/^\d+$/.test(base)) return label
+  const device = width < TELEPHONE ? '휴대폰' : width < TABLET ? '태블릿' : '넓은 화면'
+  return `${device} ${label}`
 }
 
 const outline = (frame: Frame) => (frame.width < TABLET ? 'M7 3h10v18H7z' : 'M3 5h18v12H3zM8 21h8')
@@ -86,27 +99,89 @@ export function DesignFrames({ frames, frame, onFrame }: {
 }) {
   if (frames.length < 2) return null
   return html`
-    <div className="db-pair" role="group" aria-label="화면 폭">
-      ${frames.map(one => html`
-        <button
-          key=${one.name} type="button" className="db-sign" aria-pressed=${one.name === frame}
-          aria-label=${frameName(one)} title=${frameName(one)} onClick=${() => onFrame(one.name)}
-        >
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d=${outline(one)} /></svg>
-        </button>`)}
+    <div className="db-pair db-frames" role="group" aria-label="화면 폭">
+      ${frames.map(one => {
+        const label = frameLabel(one.name)
+        const title = frameName(one)
+        return html`
+          <button
+            key=${one.name} type="button" className="db-sign db-sign-labeled" aria-pressed=${one.name === frame}
+            aria-label=${title} title=${title} onClick=${() => onFrame(one.name)}
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d=${outline(one)} /></svg>
+            <span aria-hidden="true">${label}</span>
+          </button>`
+      })}
     </div>`
 }
 
 export function DesignAlone({ stand }: { stand: Stand }) {
-  if (!stand.roomy) return null
-  const alone = stand.seats === 1
+  if (!stand.roomy && !stand.canOverlay) return null
   return html`
     <div className="db-pair" role="group" aria-label="놓는 법">
-      <button type="button" className="db-sign" aria-pressed=${!alone} aria-label="나란히" title="나란히" onClick=${() => stand.alone(false)}>
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h6v14H3zM15 5h6v14h-6z" /></svg>
-      </button>
-      <button type="button" className="db-sign" aria-pressed=${alone} aria-label="한 장씩" title="한 장씩" onClick=${() => stand.alone(true)}>
+      ${stand.roomy && html`
+        <button
+          type="button" className="db-sign" aria-pressed=${stand.view === 'beside'}
+          aria-label="나란히" title="나란히 (V)" onClick=${() => stand.setView('beside')}
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h6v14H3zM15 5h6v14h-6z" /></svg>
+        </button>`}
+      <button
+        type="button" className="db-sign" aria-pressed=${stand.view === 'alone'}
+        aria-label="한 장씩" title="한 장씩 (V)" onClick=${() => stand.setView('alone')}
+      >
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4z" /></svg>
       </button>
+      ${stand.canOverlay && html`
+        <button
+          type="button" className="db-sign" aria-pressed=${stand.view === 'overlay'}
+          aria-label="겹쳐 비교" title="겹쳐 비교 (V)" onClick=${() => stand.setView('overlay')}
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM12 3v18" /></svg>
+        </button>`}
     </div>`
+}
+
+export function zoomLabel(zoom: ZoomMode): string {
+  return zoom === 'fit' ? '맞춤' : `${Math.round(zoom * 100)}%`
+}
+
+export function DesignZoom({ stand }: { stand: Stand }) {
+  return html`
+    <div className="db-pair db-zoom" role="group" aria-label="확대 비율">
+      ${ZOOM_LEVELS.map(level => {
+        const label = zoomLabel(level)
+        return html`
+          <button
+            key=${String(level)} type="button" className="db-sign db-sign-text" aria-pressed=${stand.zoom === level}
+            aria-label=${`확대 ${label}`} title=${level === 'fit' ? '화면 맞춤 (0)' : `${label} 확대`}
+            onClick=${() => stand.setZoom(level)}
+          >${label}</button>`
+      })}
+    </div>`
+}
+
+export function DesignPinToggle({ stand }: { stand: Stand }) {
+  const hidden = stand.pinsHidden
+  const label = hidden ? '핀 보이기' : '핀 숨기기'
+  return html`
+    <button
+      type="button" className="db-sign db-sign-labeled" aria-pressed=${hidden}
+      aria-label=${label} title=${`${label} (H)`} onClick=${stand.togglePins}
+    >
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        ${hidden
+          ? html`<path d="M18.5 5.5a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM13.6 7.8 5 20M4 4l16 16" />`
+          : html`<path d="M18.5 5.5a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM13.6 7.8 5 20" />`}
+      </svg>
+      <span aria-hidden="true">${label}</span>
+    </button>`
+}
+
+export function DesignHelpToggle({ stand }: { stand: Stand }) {
+  return html`
+    <button
+      type="button" className="db-sign db-sign-text db-help-toggle" aria-expanded=${stand.helpOpen}
+      aria-label="단축키 안내" title="단축키 안내 (?)" onClick=${stand.toggleHelp}
+    >?</button>`
 }

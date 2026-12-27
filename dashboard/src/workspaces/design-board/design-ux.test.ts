@@ -1,0 +1,433 @@
+// Unit and interaction tests for Design Board UX quick wins.
+
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import * as images from '../../components/attachments/validation'
+import { authSession, resetAuthStateForTests, resourceCache } from '../../core'
+import { html } from '../../lib/html'
+import { designBoardPath, designDraftLink, designStoryLink } from '../../routes/paths'
+import { resetRouterForTests } from '../../routes/router'
+import { makeSignedInSession } from '../../test-support/auth-session'
+import { aDraft, aRound, designStudio, type KeptDesign } from '../../test-support/design-worker'
+import { graphqlOperation } from '../../test-support/graphql-request'
+import { chatFrame, chatResponse, runStarted } from '../../test-support/keeper-run-frames'
+import { isKeepersRosterGqlUrl, makeKeepersRosterGqlEnvelope } from '../../test-support/keepers-graphql'
+import { isLaneAddonsRelayUrl } from '../../test-support/lane-addons-graphql'
+import { RoutedScreen } from '../../test-support/routed-screen'
+import type { Card, Pin, Shot } from './design-answers'
+import { DesignBoard } from './design-board'
+import { scaleFor, zoomIn, zoomOut } from './design-lie'
+import { frameLabel, frameName, zoomLabel } from './design-look'
+import { messageOf as revisionMessageOf, pinContext, pinLabel, revisionRecipients } from './design-revision'
+import { stageHotkeyOf } from './design-stand'
+import { messageOf as startMessageOf } from './design-start'
+import { lineageOf } from './design-story'
+import { filterWaiting } from './design-waiting'
+
+const START = 1_798_000_000
+
+const makeShot = (frame: string, width: number, height: number, fill: string): Shot => ({
+  frame, width, height, picture: fill.repeat(64), glance: fill.repeat(64),
+})
+
+function keyEvent(init: KeyboardEventInit, target: EventTarget = document.body): KeyboardEvent {
+  const event = new KeyboardEvent('keydown', init)
+  Object.defineProperty(event, 'target', { value: target, configurable: true })
+  return event
+}
+
+afterEach(() => {
+  cleanup()
+  localStorage.clear()
+  resourceCache.clearAll()
+  resetRouterForTests()
+  resetAuthStateForTests()
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
+
+describe('design-board pure UX logic', () => {
+  it('computes explicit zoom scales and stepping without breaking fit scaling', () => {
+    expect(scaleFor(390, 390)).toBe(1)
+    expect(scaleFor(300, 390, 'fit')).toBeCloseTo(300 / 390)
+    expect(scaleFor(300, 390, 0.5)).toBe(0.5)
+    expect(scaleFor(300, 390, 1)).toBe(1)
+    expect(scaleFor(300, 390, 2)).toBe(2)
+
+    expect(zoomIn('fit', 0.4)).toBe(0.5)
+    expect(zoomIn('fit', 0.7)).toBe(1)
+    expect(zoomIn('fit', 1)).toBe(2)
+    expect(zoomIn(0.5, 1)).toBe(1)
+    expect(zoomIn(1, 1)).toBe(2)
+    expect(zoomIn(2, 1)).toBe(2)
+
+    expect(zoomOut('fit', 1)).toBe(0.5)
+    expect(zoomOut('fit', 0.4)).toBe('fit')
+    expect(zoomOut(2, 1)).toBe(1)
+    expect(zoomOut(1, 1)).toBe(0.5)
+    expect(zoomOut(0.5, 1)).toBe(0.5)
+
+    expect(zoomLabel('fit')).toBe('맞춤')
+    expect(zoomLabel(0.5)).toBe('50%')
+    expect(zoomLabel(1)).toBe('100%')
+    expect(zoomLabel(2)).toBe('200%')
+  })
+
+  it('formats distinct visible labels and accessible names for viewport frames', () => {
+    expect(frameLabel('390')).toBe('390')
+    expect(frameLabel('768')).toBe('768')
+    expect(frameLabel('1440')).toBe('1440')
+    expect(frameLabel('1440 dark')).toBe('1440 다크')
+    expect(frameLabel('1920x1080')).toBe('1920×1080')
+    expect(frameLabel('1920x1080 dark')).toBe('1920×1080 다크')
+
+    expect(frameName({ name: '390', width: 390 })).toBe('휴대폰 390')
+    expect(frameName({ name: '768', width: 768 })).toBe('태블릿 768')
+    expect(frameName({ name: '1440', width: 1440 })).toBe('넓은 화면 1440')
+    expect(frameName({ name: '1440 dark', width: 1440 })).toBe('넓은 화면 1440 다크')
+    expect(frameName({ name: '1920x1080', width: 1920 })).toBe('1920×1080')
+  })
+
+  it('includes pin mark and text target in revision labels and prompts, and dedupes recipients', () => {
+    const both: Pin = { id: 1, draft: 2, frame: '390', x: 24, y: 80, mark: 'h1.title', on: '오늘 경기', say: '더 크게', at: START }
+    const markOnly: Pin = { id: 2, draft: 2, frame: '390', x: 10, y: 20, mark: '.cta', on: '   ', say: '색 강조', at: START }
+    const onOnly: Pin = { id: 3, draft: 2, frame: '1440', x: 12, y: 34, on: '중계 보기', say: '위로', at: START }
+    const bare: Pin = { id: 4, draft: 2, frame: '390', x: 5, y: 6, say: '여백 늘리기', at: START }
+
+    expect(pinContext(both)).toBe('h1.title 「오늘 경기」')
+    expect(pinContext(markOnly)).toBe('.cta')
+    expect(pinContext(onOnly)).toBe('「중계 보기」')
+    expect(pinContext(bare)).toBe('')
+
+    expect(pinLabel(both)).toBe('390 · h1.title 「오늘 경기」 · 더 크게')
+    expect(pinLabel(bare)).toBe('390 · 여백 늘리기')
+
+    const message = revisionMessageOf('game-time', 2, [both, bare], '간격 정리', null)
+    expect(message).toContain('• 390 화면 (24, 80)에 남긴 메모 (h1.title 「오늘 경기」) — 더 크게')
+    expect(message).toContain('• 390 화면 (5, 6)에 남긴 메모 — 여백 늘리기')
+    expect(message).toContain('간격 정리')
+
+    expect(revisionRecipients({ owner: 'bakery', readers: ['flour', 'bakery', 'oven', 'flour', ''] }))
+      .toEqual(['bakery', 'flour', 'oven'])
+  })
+
+  it('guards stage hotkeys against editable inputs and classifies V, H, zoom, and help keys', () => {
+    expect(stageHotkeyOf(keyEvent({ key: 'v', code: 'KeyV' }), 2)).toEqual({ kind: 'cycle-view' })
+    expect(stageHotkeyOf(keyEvent({ key: 'V', code: 'KeyV', shiftKey: true }), 2)).toEqual({ kind: 'cycle-view' })
+    expect(stageHotkeyOf(keyEvent({ key: 'ㅍ', code: 'KeyV' }), 2)).toEqual({ kind: 'cycle-view' })
+    expect(stageHotkeyOf(keyEvent({ key: 'h', code: 'KeyH' }), 2)).toEqual({ kind: 'toggle-pins' })
+    expect(stageHotkeyOf(keyEvent({ key: 'ㅗ', code: 'KeyH' }), 2)).toEqual({ kind: 'toggle-pins' })
+    expect(stageHotkeyOf(keyEvent({ key: '0', code: 'Digit0' }), 2)).toEqual({ kind: 'zoom-fit' })
+    expect(stageHotkeyOf(keyEvent({ key: '+', code: 'Equal', shiftKey: true }), 2)).toEqual({ kind: 'zoom-in' })
+    expect(stageHotkeyOf(keyEvent({ key: '=', code: 'Equal' }), 2)).toEqual({ kind: 'zoom-in' })
+    expect(stageHotkeyOf(keyEvent({ key: '-', code: 'Minus' }), 2)).toEqual({ kind: 'zoom-out' })
+    expect(stageHotkeyOf(keyEvent({ key: '?', code: 'Slash', shiftKey: true }), 2)).toEqual({ kind: 'toggle-help' })
+    expect(stageHotkeyOf(keyEvent({ key: 'Escape' }), 2, true)).toEqual({ kind: 'close-help' })
+    expect(stageHotkeyOf(keyEvent({ key: 'Escape' }), 2, false)).toBeNull()
+
+    const editableHost = document.createElement('div')
+    editableHost.setAttribute('contenteditable', 'true')
+    const editableChild = document.createElement('span')
+    editableHost.appendChild(editableChild)
+
+    for (const target of [
+      document.createElement('input'),
+      document.createElement('textarea'),
+      document.createElement('select'),
+      editableHost,
+      editableChild,
+    ]) {
+      expect(stageHotkeyOf(keyEvent({ key: 'v', code: 'KeyV' }, target), 2)).toBeNull()
+      expect(stageHotkeyOf(keyEvent({ key: 'h', code: 'KeyH' }, target), 2)).toBeNull()
+      expect(stageHotkeyOf(keyEvent({ key: '?', shiftKey: true }, target), 2)).toBeNull()
+      expect(stageHotkeyOf(keyEvent({ key: '0' }, target), 2)).toBeNull()
+    }
+
+    expect(stageHotkeyOf(keyEvent({ key: 'v', ctrlKey: true }), 2)).toBeNull()
+    expect(stageHotkeyOf(keyEvent({ key: 'h', metaKey: true }), 2)).toBeNull()
+    expect(stageHotkeyOf(keyEvent({ key: '0', altKey: true }), 2)).toBeNull()
+    expect(stageHotkeyOf(keyEvent({ key: 'v', isComposing: true }), 2)).toBeNull()
+  })
+
+  it('filters waiting rounds and designs by query and status tab', () => {
+    const shot = [makeShot('390', 390, 844, 'a')]
+    const breadCard: Card = {
+      design: 'slow-bread', brief: '동네 빵집 메뉴', owner: 'bakery', drafts: 2,
+      last: aDraft(2, shot), release: null, at: START,
+    }
+    const courtCard: Card = {
+      design: 'game-time', brief: '경기 일정표', owner: 'court', drafts: 1,
+      last: aDraft(1, [], { state: 'drawing' }), release: null, at: START + 10,
+    }
+    const posterCard: Card = {
+      design: 'spring-poster', brief: '봄 축제 안내', owner: 'artist', drafts: 1,
+      last: aDraft(1, shot), release: '1.0.0', at: START + 20,
+    }
+    const round = aRound('slow-bread', 1, { 1: shot, 2: shot }, [1, 2])
+    const designs = [breadCard, courtCard, posterCard]
+    const cards = { 'slow-bread': breadCard, 'game-time': courtCard, 'spring-poster': posterCard }
+
+    expect(filterWaiting([round], designs, cards, '', 'all').designs.map(c => c.design))
+      .toEqual(['slow-bread', 'game-time', 'spring-poster'])
+    expect(filterWaiting([round], designs, cards, '', 'waiting').designs.map(c => c.design))
+      .toEqual(['slow-bread'])
+    expect(filterWaiting([round], designs, cards, '', 'drawing')).toEqual({
+      waiting: [], designs: [courtCard],
+    })
+    expect(filterWaiting([round], designs, cards, 'COURT', 'all').designs.map(c => c.design))
+      .toEqual(['game-time'])
+    expect(filterWaiting([round], designs, cards, '빵집', 'all')).toEqual({
+      waiting: [round], designs: [breadCard],
+    })
+  })
+
+  it('computes branching lineage and draft route links with optional frame and compare query', () => {
+    const drafts = [
+      aDraft(4, [], { from: 2 }),
+      aDraft(3, [], { from: 1 }),
+      aDraft(2, [], { from: 1 }),
+      aDraft(1, []),
+    ]
+    const root = lineageOf(drafts, drafts[3]!)
+    expect(root.parent).toBeUndefined()
+    expect(root.siblings).toEqual([])
+    expect(root.children.map(d => d.n)).toEqual([3, 2])
+
+    const branch = lineageOf(drafts, drafts[1]!)
+    expect(branch.parent?.n).toBe(1)
+    expect(branch.siblings.map(d => d.n)).toEqual([2])
+    expect(branch.children).toEqual([])
+
+    expect(designDraftLink('studio', 'slow-bread', 2)).toBe('/lanes/addons/studio/board?design=slow-bread&draft=2')
+    expect(designDraftLink('studio', 'slow-bread', 2, { frame: '1440 dark' }))
+      .toBe('/lanes/addons/studio/board?design=slow-bread&draft=2&frame=1440+dark')
+    expect(designDraftLink('studio', 'slow-bread', 3, { compare: 2 }))
+      .toBe('/lanes/addons/studio/board?design=slow-bread&draft=3&compare=2')
+  })
+
+  it('includes reference link and attachment notice in start request message', () => {
+    const file = new File(['img'], 'ref.png', { type: 'image/png' })
+    const message = startMessageOf('경기 카드 만들어 주세요', undefined, {
+      image: { file, width: 390, height: 844 },
+      link: new URL('https://example.org/ref'),
+    })
+    expect(message).toContain('참고할 원본 — https://example.org/ref')
+    expect(message).toContain('첨부한 화면도 참고해 주세요.')
+    expect(startMessageOf('단독 요청', undefined, null)).not.toContain('참고할 원본')
+  })
+})
+
+describe('design-board UX interactions', () => {
+  let serial = 0
+
+  function setupBoard(designs: readonly KeptDesign[], options?: {
+    readonly keepers?: readonly { readonly name: string }[]
+    readonly onChat?: (body: Record<string, unknown>) => void
+    readonly onUpload?: (body: unknown) => void
+  }) {
+    const installation = `ux-${serial += 1}`
+    authSession.value = makeSignedInSession()
+    const studio = designStudio({ installation, designs })
+    const keepers = options?.keepers ?? [{ name: 'bakery' }, { name: 'flour' }]
+    const attachment = {
+      attachment_id: `att_${'f'.repeat(64)}`,
+      url: `/api/v1/attachments/att_${'f'.repeat(64)}`,
+      mime_type: 'image/png',
+      filename: 'ref.png',
+      bytes: 6,
+    }
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (isLaneAddonsRelayUrl(url)) return Response.json(studio.addons())
+      if (graphqlOperation(input, init) === 'PulseGoalsQuery') {
+        return Response.json({ data: { goals: { __typename: 'GoalsSnapshot', pendingApprovalsTotal: 0, goals: [] } } })
+      }
+      if (isKeepersRosterGqlUrl(url, init)) {
+        return Response.json(makeKeepersRosterGqlEnvelope({
+          keepers: keepers.map(k => ({ name: k.name, ownership: 'operator' as const })),
+        }))
+      }
+      const path = new URL(url, 'https://dashboard.invalid').pathname
+      if (path === '/api/v1/attachments/limits') return Response.json({ data: { max_bytes: 4096, max_video_bytes: 4096 } })
+      if (path === '/api/v1/attachments') { options?.onUpload?.(init?.body); return Response.json(attachment) }
+      if (path === '/api/v1/keepers/chat/stream') {
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>
+        options?.onChat?.(body)
+        return chatResponse([chatFrame(runStarted({ operationId: String(body.request_id), state: 'Queued', queuedCount: 1 }))])
+      }
+      return await studio.fetch(url, init) ?? Response.json({})
+    }))
+    return { installation, studio }
+  }
+
+  it('renders visible frame labels, overlay sliders, zoom controls, pin toggle, and shortcut legend on DesignDraft', async () => {
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(808)
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(800)
+    const shots = (fill: string) => [
+      makeShot('390', 390, 844, fill),
+      makeShot('768', 768, 900, fill),
+      makeShot('1440', 1440, 900, fill),
+      makeShot('1440 dark', 1440, 900, fill),
+    ]
+    const { installation } = setupBoard([{
+      design: 'slow-bread', brief: '동네 빵집', owner: 'bakery',
+      frames: ['390', '768', '1440', '1440 dark'],
+      drafts: [aDraft(2, shots('2'), { from: 1 }), aDraft(1, shots('1'))],
+      rounds: [],
+      pins: [{ id: 1, draft: 2, frame: '390', x: 50, y: 120, mark: 'h1', on: '메뉴', say: '더 크게', at: START }],
+    }])
+    resetRouterForTests(designDraftLink(installation, 'slow-bread', 2, { frame: '390' }))
+    render(html`<${RoutedScreen} screen=${DesignBoard} installationId=${installation} />`)
+
+    expect((await screen.findByRole('button', { name: '휴대폰 390' })).textContent).toContain('390')
+    expect(screen.getByRole('button', { name: '태블릿 768' }).textContent).toContain('768')
+    expect(screen.getByRole('button', { name: '넓은 화면 1440' }).textContent).toContain('1440')
+    expect(screen.getByRole('button', { name: '넓은 화면 1440 다크' }).textContent).toContain('1440 다크')
+
+    // Toggle pin visibility via button and keyboard shortcut H.
+    fireEvent.click(screen.getByRole('button', { name: '핀 숨기기' }))
+    const view = document.querySelector('.db-view')
+    expect(view?.getAttribute('data-pins-hidden')).toBe('true')
+    fireEvent.keyDown(document.body, { key: 'h', code: 'KeyH' })
+    expect(view?.hasAttribute('data-pins-hidden')).toBe(false)
+
+    // Switch to 200% zoom and confirm explicit scale updates sheet dimensions.
+    fireEvent.click(screen.getByRole('button', { name: '확대 200%' }))
+    expect(screen.getByRole('button', { name: '확대 200%' }).getAttribute('aria-pressed')).toBe('true')
+    const primarySheet = document.querySelector<HTMLElement>('figure[data-draft="2"] .db-sheet')
+    expect(primarySheet?.style.width).toBe('780px')
+
+    // Enter overlay comparison mode and verify curtain-wipe clip-path & onion-skin opacity.
+    fireEvent.click(screen.getByRole('button', { name: '겹쳐 비교' }))
+    const wipeSlider = await screen.findByRole('slider', { name: '커튼 분할' })
+    const opacitySlider = screen.getByRole('slider', { name: '겹침 투명도' })
+    fireEvent.change(wipeSlider, { target: { value: '70' } })
+    fireEvent.change(opacitySlider, { target: { value: '40' } })
+    const layer = document.querySelector<HTMLElement>('.db-overlay-layer')
+    expect(layer?.style.clipPath).toMatch(/inset\(0(?:px)? 30% 0(?:px)? 0(?:px)?\)/)
+    expect(layer?.style.opacity).toBe('0.4')
+
+    // Toggle keyboard shortcut legend with ? and close with Escape.
+    fireEvent.keyDown(document.body, { key: '?', code: 'Slash', shiftKey: true })
+    expect(await screen.findByRole('region', { name: '단축키 안내' })).toBeTruthy()
+    fireEvent.keyDown(document.body, { key: 'Escape' })
+    expect(screen.queryByRole('region', { name: '단축키 안내' })).toBeNull()
+  })
+
+  it('allows selecting a reader Keeper and includes pin mark/on in RevisionRequest', async () => {
+    const messages: Record<string, unknown>[] = []
+    const shot = [makeShot('390', 390, 844, 'a')]
+    const { installation } = setupBoard([{
+      design: 'slow-bread', brief: '동네 빵집', owner: 'bakery', readers: ['flour'],
+      frames: ['390'], drafts: [aDraft(2, shot)], rounds: [],
+      pins: [{ id: 1, draft: 2, frame: '390', x: 32, y: 96, mark: 'header.hero', on: '아침 빵', say: '더 크게', at: START }],
+    }], { onChat: body => messages.push(body) })
+    resetRouterForTests(designDraftLink(installation, 'slow-bread', 2))
+    render(html`<${RoutedScreen} screen=${DesignBoard} installationId=${installation} />`)
+
+    fireEvent.click(await screen.findByRole('button', { name: '수정 요청' }))
+    const recipient = await screen.findByRole<HTMLSelectElement>('combobox', { name: '받는 Keeper' })
+    expect(recipient.value).toBe('bakery')
+    expect(screen.getByRole('checkbox', { name: /header\.hero 「아침 빵」/ })).toBeTruthy()
+    fireEvent.change(recipient, { target: { value: 'flour' } })
+    const sendButton = screen.getByRole<HTMLButtonElement>('button', { name: '수정 요청 보내기' })
+    await waitFor(() => expect(sendButton.disabled).toBe(false))
+    fireEvent.click(sendButton)
+
+    await screen.findByText(/서버가 접수했습니다/)
+    expect(messages).toHaveLength(1)
+    expect(messages[0]?.name).toBe('flour')
+    expect(String(messages[0]?.message)).toContain('header.hero 「아침 빵」')
+  })
+
+  it('filters DesignWaiting by searchbox query and status tabs without exposing a textbox role', async () => {
+    const shot = [makeShot('390', 390, 844, 'a')]
+    const { installation } = setupBoard([
+      {
+        design: 'slow-bread', brief: '동네 빵집', owner: 'bakery', frames: ['390'],
+        drafts: [aDraft(1, shot)], rounds: [aRound('slow-bread', 1, { 1: shot }, [1])],
+      },
+      {
+        design: 'game-time', brief: '경기 중계표', owner: 'court', frames: ['390'],
+        drafts: [aDraft(1, [], { state: 'drawing' })], rounds: [],
+      },
+    ])
+    resetRouterForTests(designBoardPath(installation))
+    render(html`<${RoutedScreen} screen=${DesignBoard} installationId=${installation} />`)
+
+    const search = await screen.findByRole('searchbox', { name: '디자인 검색' })
+    expect(screen.queryByRole('textbox')).toBeNull()
+
+    fireEvent.click(screen.getByRole('tab', { name: '그리는 중' }))
+    expect(screen.getByText('game-time')).toBeTruthy()
+    expect(screen.queryByText('slow-bread')).toBeNull()
+
+    fireEvent.click(screen.getByRole('tab', { name: '선택 대기' }))
+    expect(screen.getByText('slow-bread')).toBeTruthy()
+    expect(screen.queryByText('game-time')).toBeNull()
+
+    fireEvent.click(screen.getByRole('tab', { name: '전체' }))
+    fireEvent.change(search, { target: { value: 'court' } })
+    expect(screen.getByText('game-time')).toBeTruthy()
+    expect(screen.queryByText('slow-bread')).toBeNull()
+  })
+
+  it('renders clickable pin jumps and branching compare links on DesignStory', async () => {
+    const shot = [makeShot('1440 dark', 1440, 900, 'a')]
+    const { installation } = setupBoard([{
+      design: 'slow-bread', brief: '동네 빵집', owner: 'bakery', frames: ['1440 dark'],
+      drafts: [
+        aDraft(3, shot, { from: 1, at: START + 120 }),
+        aDraft(2, shot, { from: 1, at: START + 60 }),
+        aDraft(1, shot, { at: START }),
+      ],
+      rounds: [],
+      pins: [{ id: 1, draft: 3, frame: '1440 dark', x: 20, y: 40, say: '여백 늘려 주세요', at: START + 130 }],
+    }])
+    resetRouterForTests(designStoryLink(installation, 'slow-bread'))
+    render(html`<${RoutedScreen} screen=${DesignBoard} installationId=${installation} />`)
+
+    const pinLink = await screen.findByRole('link', { name: /시안 3 1440 다크 화면 메모 보기: 여백 늘려 주세요/ })
+    expect(pinLink.getAttribute('href')).toBe(`#${designDraftLink(installation, 'slow-bread', 3, { frame: '1440 dark' })}`)
+
+    const siblingCompare = screen.getByRole('link', { name: '형제 시안 2 비교' })
+    expect(siblingCompare.getAttribute('href')).toBe(`#${designDraftLink(installation, 'slow-bread', 3, { compare: 2 })}`)
+
+    const parentCompare = screen.getByRole('link', { name: '시안 3 · 시안 1 비교' })
+    expect(parentCompare.getAttribute('href')).toBe(`#${designDraftLink(installation, 'slow-bread', 3, { compare: 1 })}`)
+  })
+
+  it('attaches a reference link and image in DesignStart and forwards both to send()', async () => {
+    vi.spyOn(images, 'readImageDimensions').mockResolvedValue({ width: 390, height: 844 })
+    vi.spyOn(images, 'createLocalPreviewUrl').mockReturnValue('blob:start-ref')
+    const messages: Record<string, unknown>[] = []
+    const uploads: unknown[] = []
+    const file = new File(['screen'], 'ref.png', { type: 'image/png' })
+    const { installation } = setupBoard([], {
+      onChat: body => messages.push(body),
+      onUpload: body => uploads.push(body),
+    })
+    resetRouterForTests(designBoardPath(installation))
+    render(html`<${RoutedScreen} screen=${DesignBoard} installationId=${installation} />`)
+
+    fireEvent.click(await screen.findByRole('button', { name: '새 디자인 요청' }))
+    await screen.findByRole('option', { name: 'bakery' })
+    fireEvent.input(screen.getByRole('textbox', { name: /어떤 화면/ }), { target: { value: '모바일 시간표 화면' } })
+    fireEvent.change(screen.getByRole('combobox', { name: '받는 Keeper' }), { target: { value: 'bakery' } })
+
+    fireEvent.click(screen.getByRole('button', { name: '참고 화면 붙이기' }))
+    fireEvent.input(screen.getByLabelText('원본 링크'), { target: { value: 'https://example.org/timetable' } })
+    fireEvent.change(screen.getByLabelText('이미지 선택'), { target: { files: [file] } })
+    fireEvent.click(screen.getByRole('button', { name: '가져오기' }))
+
+    await screen.findByRole('button', { name: '참고 화면 변경' })
+    expect(screen.getByText(/ref\.png/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '요청 보내기' }))
+    await screen.findByText(/서버가 접수했습니다/)
+
+    expect(uploads).toEqual([file])
+    expect(messages).toHaveLength(1)
+    expect(String(messages[0]?.message)).toContain('https://example.org/timetable')
+    expect(String(messages[0]?.message)).toContain('첨부한 화면도 참고해 주세요.')
+  })
+})

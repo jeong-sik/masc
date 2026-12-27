@@ -1,0 +1,3 @@
+### Added
+
+- Design Board UX improvements: explicit labels on viewport frame buttons (`390`, `768`, `1440 다크`, `1920×1080`), revision requests with pin element/text context and recipient Keeper selection, stage zoom levels (`맞춤`/`50%`/`100%`/`200%`) with 2D scrolling, overlay comparison mode (`겹쳐 비교`) with curtain-wipe and onion-skin sliders, pin hide/show toggle, guarded keyboard shortcuts (`V`, `H`, `0`, `+`, `-`, `?`) with a shortcut legend popover, search and status filter tabs on the waiting board, clickable pin jumps and branching compare links on the design story screen, and reference attachment support when starting a new design.

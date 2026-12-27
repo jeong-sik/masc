@@ -1,6 +1,6 @@
 /** One brief, sent to a Keeper the person picks. Goals only help find a recipient. */
 import { signal, type Signal } from '@preact/signals-react'
-import type { ChangeEvent } from 'react'
+import { useState, type ChangeEvent } from 'react'
 import { readInlineData } from 'relay-runtime'
 import goalRow, { type PulseGoalRow_goal$key } from '../../__generated__/PulseGoalRow_goal.graphql'
 import goalList, { type PulseGoalsQuery } from '../../__generated__/PulseGoalsQuery.graphql'
@@ -11,6 +11,7 @@ import { html } from '../../lib/html'
 import { entityPath, ROUTE } from '../../routes/paths'
 import { loadKeeperRosterSource } from '../keepers/keeper-roster-read'
 import type { Board } from './design-board'
+import { ReferenceEditor, ReferencePicture, type Reference } from './design-reference'
 import { receipt, send, useRecipients, type RequestState, type Writing } from './design-request'
 import './design-start.css'
 
@@ -36,10 +37,11 @@ interface Brief extends Writing {
   readonly text: string
   readonly goalId: string
   readonly keeper: string
+  readonly reference: Reference | null
 }
 
 type State = RequestState<Brief>
-const blank: Brief = { kind: 'writing', text: '', goalId: '', keeper: '' }
+const blank: Brief = { kind: 'writing', text: '', goalId: '', keeper: '', reference: null }
 const briefs = new WeakMap<Board, Signal<State>>()
 
 function briefOn(board: Board) {
@@ -48,11 +50,17 @@ function briefOn(board: Board) {
   return request
 }
 
-function messageOf(text: string, goal: { goalId: string; title: string } | undefined) {
+export function messageOf(
+  text: string,
+  goal: { readonly goalId: string; readonly title: string } | undefined,
+  reference: Reference | null = null,
+): string {
   return [
     'Design Studio에서 새 디자인을 시작해 주세요.',
     goal && `관련 Goal — ${goal.title} (${goal.goalId})`,
     text.trim(),
+    reference?.link ? `참고할 원본 — ${reference.link.href}` : '',
+    reference?.image ? '첨부한 화면도 참고해 주세요.' : '',
     '시안 수를 따로 정하지 않았다면 서로 다른 시안 두 개를 만들어 주세요.',
     '보드에 올려 제가 고르게 해 주세요. 기존 디자인과 제품 코드는 그대로 두고 내보내지 마세요.',
   ].filter(Boolean).join('\n')
@@ -63,6 +71,7 @@ export function DesignStart({ board, owners }: { board: Board; owners: readonly 
   const state = request.value
   const { people, roster } = useRecipients()
   const { choices, loading, unavailable } = useGoalChoices()
+  const [editingReference, setEditingReference] = useState(false)
   if (state.kind !== 'writing') return html`
     <section className="db-start" aria-label="새 디자인 요청">${receipt(request, state, blank, people)}</section>`
 
@@ -77,8 +86,17 @@ export function DesignStart({ board, owners }: { board: Board; owners: readonly 
       <option key=${name} value=${name}>${group ? `${name} · ${group}` : name}</option>`)}</optgroup>`
   const keeper = people.find(p => p.name === state.keeper)
   const ready = keeper !== undefined && state.text.trim() !== '' && !missing
-  const write = (change: Partial<Pick<Brief, 'keeper' | 'goalId' | 'text'>>) => {
-    if (request.peek() === state) request.value = { ...blank, text: state.text, keeper: state.keeper, goalId: state.goalId, ...change }
+  const write = (change: Partial<Pick<Brief, 'keeper' | 'goalId' | 'text' | 'reference'>>) => {
+    if (request.peek() === state) {
+      request.value = {
+        ...blank,
+        text: state.text,
+        keeper: state.keeper,
+        goalId: state.goalId,
+        reference: state.reference,
+        ...change,
+      }
+    }
   }
 
   return html`
@@ -108,6 +126,29 @@ export function DesignStart({ board, owners }: { board: Board; owners: readonly 
           </select>
         </label>
       </div>
+      <div className="db-start-reference">
+        <div className="db-reference-row">
+          <button type="button" className="db-key db-soft" aria-expanded=${editingReference}
+            onClick=${() => setEditingReference(!editingReference)}>
+            ${editingReference ? '참고 화면 닫기' : state.reference ? '참고 화면 변경' : '참고 화면 붙이기'}
+          </button>
+          ${state.reference && !editingReference && html`
+            <div className="db-start-ref-summary">
+              ${state.reference.image && html`
+                <span className="db-start-ref-thumb"><${ReferencePicture} image=${state.reference.image} thumbnail /></span>`}
+              <span>${[state.reference.image?.file.name, state.reference.link?.host].filter(Boolean).join(' · ')}</span>
+              ${state.reference.link && html`
+                <a href=${state.reference.link.href} target="_blank" rel="noopener noreferrer">원본 열기</a>`}
+              <button type="button" className="db-key db-soft" onClick=${() => write({ reference: null })}>참고 빼기</button>
+            </div>`}
+        </div>
+        ${editingReference && html`
+          <${ReferenceEditor}
+            reference=${state.reference}
+            note="이미지와 링크는 이 탭에서만 유지됩니다. 요청을 보낼 때 Keeper에게 함께 전합니다."
+            onUse=${(value: Reference | null) => { setEditingReference(false); write({ reference: value }) }}
+          />`}
+      </div>
       ${loading && html`<p role="status">Goal을 읽고 있습니다.</p>`}
       ${!loading && (unavailable || missing) && html`
         <p role="alert">Goal을 확인하지 못했습니다. Goal 없이 요청할 수 있습니다.
@@ -124,7 +165,7 @@ export function DesignStart({ board, owners }: { board: Board; owners: readonly 
       <div className="db-start-send">
         <p>따로 정하지 않으면 시안 두 개를 요청해요.</p>
         <button type="button" className="db-key" disabled=${!ready} onClick=${() => {
-          if (ready) void send(request, state, keeper.name, messageOf(state.text, goal))
+          if (ready) void send(request, state, keeper.name, messageOf(state.text, goal, state.reference), state.reference?.image?.file)
         }}>요청 보내기</button>
       </div>
     </section>`

@@ -47,8 +47,8 @@ export function ReferencePicture({ image, thumbnail = false }: { image: Referenc
     ${failed && !thumbnail && html`<p role="alert">참고 이미지를 열지 못했습니다.</p>`}`
 }
 
-export function ReferenceEditor({ reference, onUse }: {
-  reference: Reference | null; onUse: (reference: Reference | null) => void
+export function ReferenceEditor({ reference, onUse, note = '이미지와 링크는 이 탭에서만 유지됩니다. 수정 요청에 포함하면 Keeper에게 전합니다.' }: {
+  reference: Reference | null; onUse: (reference: Reference | null) => void; note?: string
 }) {
   const [text, setText] = useState(reference?.link?.href ?? '')
   const [file, setFile] = useState(reference?.image?.file ?? null)
@@ -123,7 +123,7 @@ export function ReferenceEditor({ reference, onUse }: {
       <input type="url" aria-label="원본 링크" placeholder="웹페이지 또는 디자인 공유 링크" value=${text}
         autoComplete="off" disabled=${reading}
         onInput=${({ currentTarget }: ChangeEvent<HTMLInputElement>) => { setError(null); setText(currentTarget.value) }} />
-      <p>이미지와 링크는 이 탭에서만 유지됩니다. 수정 요청에 포함하면 Keeper에게 전합니다.</p>
+      <p>${note}</p>
       ${error && html`<p role="alert">${error}</p>`}
       <div className="db-reference-row">
         <button type="button" className="db-key" disabled=${reading || (!file && !text.trim())} onClick=${apply}>

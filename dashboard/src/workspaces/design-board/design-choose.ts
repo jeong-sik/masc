@@ -7,7 +7,7 @@ import type { Facet, Round } from './design-answers'
 import type { Board } from './design-board'
 import { nameOf } from './design-frames'
 import { DesignHand, DesignSaid, saidIn, type Said } from './design-hand'
-import { DesignAlone, DesignFrames, DesignThumbs } from './design-look'
+import { DesignAlone, DesignFrames, DesignHelpToggle, DesignPinToggle, DesignThumbs, DesignZoom } from './design-look'
 import { forgetMarks, mark, marksOn, sayingOf, saysSomething, type Which } from './design-marks'
 import { DesignWord } from './design-pinning'
 import { useSheets } from './design-sheets'
@@ -99,6 +99,9 @@ function Question({ board, round }: { board: Board; round: Round }) {
         />`}
         <${DesignFrames} frames=${frames} frame=${frame} onFrame=${setFrame} />
         <${DesignAlone} stand=${stand} />
+        <${DesignZoom} stand=${stand} />
+        <${DesignPinToggle} stand=${stand} />
+        <${DesignHelpToggle} stand=${stand} />
         ${open && html`
           <div className="db-others" role="group" aria-label="다른 답">
             ${!single && all('alike')}

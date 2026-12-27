@@ -8,7 +8,7 @@ import { designStoryLink } from '../../routes/paths'
 import type { Draft, DraftPromise } from './design-answers'
 import type { Board } from './design-board'
 import { whyNoPicture } from './design-frames'
-import { DesignAlone, DesignFrames, DesignThumbs } from './design-look'
+import { DesignAlone, DesignFrames, DesignHelpToggle, DesignPinToggle, DesignThumbs, DesignZoom } from './design-look'
 import { DesignWord } from './design-pinning'
 import { ReferenceEditor, referenceOf, type Reference, type ReferenceImage } from './design-reference'
 import { RevisionRequest } from './design-revision'
@@ -117,6 +117,9 @@ function Beside({ board, design, draft, before, compare, reference, image, onUse
         ${sheets.length > 1 && html`<${DesignThumbs} shelf=${shelf} sheets=${sheets} stand=${stand} chosen=${null} />`}
         <${DesignFrames} frames=${frames} frame=${frame} onFrame=${setFrame} />
         <${DesignAlone} stand=${stand} />
+        <${DesignZoom} stand=${stand} />
+        <${DesignPinToggle} stand=${stand} />
+        <${DesignHelpToggle} stand=${stand} />
         ${pinning.pointed === null && html`
           <div className="db-revision-actions">
             ${missing === null && html`
@@ -136,7 +139,9 @@ function Beside({ board, design, draft, before, compare, reference, image, onUse
     </footer>`
 }
 
-export function DesignDraft({ board, design: name, draft: number }: { board: Board; design: string; draft: number }) {
+export function DesignDraft({ board, design: name, draft: number, initialCompare, initialFrame }: {
+  board: Board; design: string; draft: number; initialCompare?: number; initialFrame?: string
+}) {
   const { store, installationId } = board
   const stored = referenceOf(board, name)
   const reference = stored.value
@@ -151,14 +156,15 @@ export function DesignDraft({ board, design: name, draft: number }: { board: Boa
   const known = store.design(name).value
   const drafts = known.kind === 'known' ? known.value.drafts : []
   const draft = drafts.find(({ n }) => n === number)
-  const other = selection === undefined ? draft?.from : selection.compared
+  const other = selection !== undefined ? selection.compared : initialCompare !== undefined ? initialCompare : draft?.from
+  const frameForBeside = selection !== undefined ? selection.frame : initialFrame
   const image = other === 'reference' ? reference?.image ?? undefined : undefined
   const before = drafts.find(one => one.n === other && one.n !== number)
   const trouble = troubleIn(known)
   if (known.kind === 'known' && draft !== undefined && (other === null || image || before || known.whole || trouble !== undefined)) {
     // Each set of sheets has its own scroll stops, held seam and keyboard positions.
     return html`<${Beside} key=${image ? 'reference' : before?.n ?? 'alone'} board=${board} design=${known.value}
-      reference=${reference} image=${image} onUse=${onUse} initialFrame=${selection?.frame}
+      reference=${reference} image=${image} onUse=${onUse} initialFrame=${frameForBeside}
       draft=${draft} before=${before} compare=${compare} />`
   }
   const say = trouble ?? (known.kind === 'known' && known.whole ? '그런 시안이 없습니다.' : null)

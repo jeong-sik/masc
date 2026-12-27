@@ -116,6 +116,47 @@
   transition: opacity var(--t-slow) var(--ease-inout);
 }
 
+/* ── Labeled frame, zoom, pin-visibility and shortcut buttons ── */
+
+.db-sign-labeled,
+.db-sign-text {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-1);
+  width: auto;
+  min-width: 40px;
+  padding-inline: var(--sp-2);
+  font-size: var(--fs-12);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.db-sign-labeled > svg {
+  width: 18px;
+  height: 18px;
+  flex: none;
+}
+
+.db-sign-labeled[aria-pressed="true"],
+.db-sign-text[aria-pressed="true"],
+.db-help-toggle[aria-expanded="true"] {
+  color: var(--db-ink);
+  background: var(--db-soft);
+}
+
+.db-frames,
+.db-zoom {
+  flex-wrap: wrap;
+  gap: 2px;
+}
+
+.db-help-toggle {
+  font-size: var(--fs-14);
+  font-weight: 700;
+}
+
 /* ── The answers about all of them ── */
 
 .db-others {
@@ -151,10 +192,10 @@
   }
 }
 
-/* Everything in one row. */
+/* Wide room: controls sit in a row and wrap cleanly if many frame/zoom controls are present. */
 @container db-room (width >= 1000px) {
   .db-bar {
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
   }
 
   .db-thumbs {

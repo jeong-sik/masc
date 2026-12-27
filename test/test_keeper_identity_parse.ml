@@ -59,8 +59,8 @@ let test_empty_trace_id () =
 let test_invalid_trace_id () =
   match Masc_test_deps.meta_of_json_fixture (minimal_keeper_json ~trace_id:"..") with
   | Error msg ->
-      (* keeper_meta_json_parse:106 and :369 both say "trace_id is invalid";
-         the previous assertion looked for the reversed "invalid trace_id". *)
+      (* keeper_meta_json_parse says "trace_id is invalid"; the previous
+         assertion looked for the reversed "invalid trace_id". *)
       check bool "error names the invalid trace_id"
         true
         (String.length msg > 0

@@ -174,14 +174,6 @@ let decode_current_meta fields =
   then invalidf "name is invalid: %S" name
   else if last_turn_id < 0
   then invalidf "last_turn_id must be non-negative: %d" last_turn_id
-  (* Generation is the lifecycle fencing counter, so zero is not a valid
-     persisted value: it is what an unstamped or reset row looks like. This
-     decoder replaces [parse_required_positive_generation], which enforced the
-     same bound on every read, so the bound is carried here rather than
-     relaxed. Absence is already rejected because [int_field] goes through
-     [required_field]. *)
-  else if not (Safe_identifier.is_portable_name (Keeper_id.Trace_id.to_string trace_id))
-  then invalidf "trace_id is invalid: %S" trace_id_raw
   else
     let usage : usage_metrics =
       { total_turns

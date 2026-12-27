@@ -23,6 +23,7 @@
   masc.addon_database
   masc.addon_records
   masc.iana_zone
+  masc.radio_aircheck_laws
   masc.radio_audience_laws
   masc.radio_breaks_laws
   masc.radio_briefs_laws

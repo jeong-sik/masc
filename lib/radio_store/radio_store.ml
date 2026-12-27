@@ -10,6 +10,7 @@ module Recordings = Radio_store_recordings
 module Search = Radio_store_search
 module Seed = Radio_store_seed
 module Shifts = Radio_store_shifts
+module Aircheck = Radio_store_aircheck
 module Standby = Radio_store_standby
 module Presenters = Radio_store_presenters
 module Relief = Radio_store_relief

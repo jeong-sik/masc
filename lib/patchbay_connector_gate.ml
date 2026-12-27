@@ -82,7 +82,7 @@ let not_vouched (patch : Patchbay_toml.patch_doc) reason =
 let connector_path_shut ~keeper_name patches =
   let closed path =
     match connector_path ~keeper_name ~required:true ~writer:Guest
-            ~gate:(fun _ -> None) (path ~keeper_name patches) with
+            ~gate:(fun _ -> None) (path ~keeper_name ~writer:Outside_text_laws.Guest patches) with
     | Error shut -> Some shut
     | Ok None -> None
     | Ok (Some (patch, _, withheld)) -> Option.map (not_vouched patch) withheld

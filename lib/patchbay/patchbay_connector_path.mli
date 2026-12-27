@@ -11,26 +11,26 @@ type path =
       cable : Patchbay_signal.cable;
     }
   | Turned_off of Patchbay_toml.patch_doc
-      (** Only patches that are off wire a connector jack of the Keeper
-          ({!Patchbay_toml.connector_path_keepers}). The first of them. *)
+      (** No enabled cable serves this writer. A matching disabled patch,
+          or an unfinished path that is off, explains the absence. *)
   | Not_wired  (** No patch wires one. *)
 
-val message_path : keeper_name:string -> Patchbay_toml.patch_doc list -> path
+val message_path :
+  keeper_name:string -> writer:Outside_text_laws.standing -> Patchbay_toml.patch_doc list -> path
 (** The cable out of [keeper:<keeper_name>.out.connector_message] in the
     [active_patches] of a scan. Each enabled connector path links a request
     and its answer to one Keeper.
 
-    The enabled patches of a scan hold at most one, and it ends in the same
-    Keeper's [in.connector_turn]. {!Patchbay_toml.scan_dir} sets aside a patch
-    whose cables break either law, and
-    [checked_connector_messages_reach_their_turn_once] of [proofs/patch_walk]
-    proves both for the patches it leaves. *)
+    At most one enabled cable selects this writer. If no cable selects the
+    writer, {!choose} still distinguishes a filtered request on existing
+    wiring from a Keeper with no wiring. *)
 
-val answer_path : keeper_name:string -> Patchbay_toml.patch_doc list -> path
+val answer_path :
+  keeper_name:string -> writer:Outside_text_laws.standing -> Patchbay_toml.patch_doc list -> path
 (** The cable out of [keeper:<keeper_name>.out.connector_answer], as
     {!message_path} reads the one before the turn. The enabled patches of a
-    scan hold at most one, and it ends in the same Keeper's [in.connector_reply]
-    ([checked_connector_answers_reach_their_reply_once]). {!answer_route} says
+    scan hold at most one for this writer, and it ends in the same Keeper's
+    [in.connector_reply]. {!answer_route} says
     whether an answer waits for it. *)
 
 val read :

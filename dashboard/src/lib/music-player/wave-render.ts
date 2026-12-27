@@ -1,10 +1,10 @@
 import { arithmeticOf } from './arithmetic'
 import { PlayerCore } from './core'
-import { checkedMastering, type Mastering } from './mastering'
+import { checkedMastering, MasterBus, type Mastering } from './mastering'
 import { OUTPUT_GAIN } from './protocol'
 import { RATE, FRAME_BYTES, HEADER_BYTES, header } from './audio-pcm'
 import { readSmf } from './smf'
-import { includesPerformance, instrumentsOf, songForRange, TempoMap, type Instrument, type Song, type TickRange } from './song'
+import { excerptClocks, includesPerformance, instrumentsOf, songForRange, TempoMap, type Instrument, type Song, type TickRange } from './song'
 import { fadeAt, WaveRms } from './wave-rms'
 
 const RIFF_BYTES = 0xffff_ffff + 8 // the size field excludes the first eight bytes
@@ -100,16 +100,23 @@ function planFor({ bytes, range, maxBytes = RIFF_BYTES, mastering, normalize = t
     normalize: normalize && !tailOnly, rmsDb: tailOnly ? undefined : rmsDb }
 }
 
-function ready(plan: Plan, sound: Sound) {
+function ready(plan: Plan, sound: Sound, song: Song) {
   const core = new PlayerCore(arithmeticOf(sound.program, RATE), RATE)
-  if (plan.mastering) core.tell({ kind: 'mastering', settings: plan.mastering })
-  for (const [id, bytes] of sound.fonts) core.tell({ kind: 'font', id, bytes })
-  for (const [index, instrument] of plan.instruments.entries()) {
+  const instruments = song === plan.song ? plan.instruments : instrumentsOf(song)
+  const loaded = new Set<string>()
+  for (const [slot, instrument] of instruments.entries()) {
+    const index = song === plan.song ? slot
+      : plan.instruments.findIndex(i => i.program === instrument.program && i.bank === instrument.bank)
     const font = sound.ids[index]
-    if (!font || !sound.fonts.has(font)) throw new Error('WAV에 필요한 악기 음원이 없습니다.')
+    const bytes = font && sound.fonts.get(font)
+    if (!font || !bytes) throw new Error('WAV에 필요한 악기 음원이 없습니다.')
+    if (!loaded.has(font)) {
+      core.tell({ kind: 'font', id: font, bytes })
+      loaded.add(font)
+    }
     core.tell({ kind: 'instrument', font, ...instrument })
   }
-  core.tell({ kind: 'play', song: plan.song, from: 0 })
+  core.tell({ kind: 'play', song, from: 0 })
   // Preparing a long score may span many audio callbacks. None of that
   // waiting time belongs at the beginning of the exported recording.
   const empty = new Float32Array(0)
@@ -122,20 +129,36 @@ type Progress = (ratio: number) => void
 type Consume = (offset: number, left: Float32Array, right: Float32Array) => boolean
 
 function pass(plan: Plan, sound: Sound, limit: number, progress: Progress, consume: Consume) {
-  const core = ready(plan, sound)
-  const left = new Float32Array(BLOCK), right = new Float32Array(BLOCK)
-  let frame = 0
-  // Keep the count-in. Discard only the warm-up from tick zero to A so a
-  // held note keeps its phase. Split again at B for the exact release.
   const count = plan.song.countIn.end
+  const clocks = count && plan.from ? excerptClocks(plan.song) : null
+  const core = ready(plan, sound, clocks?.music ?? plan.song)
+  const lead = clocks && ready(plan, sound, clocks.clicks)
+  const master = plan.mastering?.enabled ? new MasterBus(RATE, 1 / OUTPUT_GAIN) : null
+  master?.configure(plan.mastering)
+  const left = new Float32Array(BLOCK), right = new Float32Array(BLOCK)
+  const tailL = new Float32Array(BLOCK), tailR = new Float32Array(BLOCK)
+  let frame = 0
+  // Advance the song alone from zero to A. The click clock stays at
+  // the last count-in frame so its release meets the first printed note.
   for (const end of [count, count + plan.from, plan.from + plan.written, plan.from + limit]) {
     while (frame < end) {
       const size = Math.min(BLOCK, end - frame)
       const l = left.subarray(0, size), r = right.subarray(0, size)
-      core.render(l, r, true)
-      if (frame < count) {
-        if (!consume(frame, l, r)) return
-      } else if (frame >= count + plan.from && !consume(frame - plan.from, l, r)) return
+      const prefix = frame < count
+      const warm = !prefix && frame < count + plan.from
+      const player = prefix && lead ? lead : core
+      player.render(l, r, true)
+      if (lead && !prefix && !warm) {
+        lead.render(tailL.subarray(0, size), tailR.subarray(0, size), true)
+        for (let i = 0; i < size; i++) {
+          l[i] = l[i]! + tailL[i]!
+          r[i] = r[i]! + tailR[i]!
+        }
+      }
+      // With two clocks the bus follows the recording, without the skipped
+      // pre-roll. With one clock keep the original pre-roll for the room.
+      if (!warm || !lead) master?.process(l, r)
+      if (!warm && !consume(prefix ? frame : frame - plan.from, l, r)) return
       frame += size
       progress(frame)
     }

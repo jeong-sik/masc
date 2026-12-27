@@ -5,7 +5,7 @@ import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { html } from '../../lib/html'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { MemoryJobState } from './memory-job-state'
-import type { LibrarianWriterRow, WorldMemoryViewModel } from './types'
+import type { LibrarianWriterRow, LibrarianWriters } from './types'
 
 const keeper = (name: string, over: Partial<LibrarianWriterRow> = {}): LibrarianWriterRow => ({
   keeper: name, state: 'idle', stopReason: null, availableActs: [],
@@ -30,7 +30,7 @@ afterEach(() => {
 
 /** The rows of the table in the order they are drawn, without the head. */
 function show(...keepers: readonly LibrarianWriterRow[]) {
-  const writers: WorldMemoryViewModel['writers'] = { errorCount: 0, warnCount: 0, keepers }
+  const writers: LibrarianWriters = { errorCount: 0, warnCount: 0, keepers }
   render(html`<${MemoryJobState} writers=${writers} onActed=${onActed} />`)
   return screen.getAllByRole('row').slice(1)
 }

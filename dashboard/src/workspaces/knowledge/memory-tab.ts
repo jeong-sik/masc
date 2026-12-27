@@ -97,6 +97,7 @@ import {
 } from './world-memory-scope'
 import {
   type LibrarianWriterRow,
+  type LibrarianWriters,
   type MemoryRecoveryAct,
   type MemoryWriterState,
   type WorldClaimRow,
@@ -144,11 +145,7 @@ interface WorldMemoryViewModel {
   readonly claims: readonly WorldClaimRow[]
   readonly digest: RelayWorldMemory['digest']
   /** `null` when this server runs no Librarian writer. */
-  readonly writers: {
-    readonly errorCount: number
-    readonly warnCount: number
-    readonly keepers: readonly LibrarianWriterRow[]
-  } | null
+  readonly writers: LibrarianWriters | null
 }
 
 interface WorldMemoryBundle {

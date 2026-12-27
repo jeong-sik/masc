@@ -18,10 +18,10 @@ import {
   buildMemoryRecoveryPayload,
   formatBytes,
   type LibrarianWriterRow,
+  type LibrarianWriters,
   type MemoryRecoveryAct,
   type MemoryRecoveryActPayload,
   type MemoryWriterState,
-  type WorldMemoryViewModel,
 } from './types'
 
 const JOB = 'librarian_memory'
@@ -110,7 +110,7 @@ interface Asked {
 /** Remounted for each session, so nothing of one is sent or shown in the next. */
 export function MemoryJobState({ writers, onActed }: {
   /** `null` when this server does not run the job. */
-  readonly writers: WorldMemoryViewModel['writers']
+  readonly writers: LibrarianWriters | null
   readonly onActed: () => Promise<unknown>
 }) {
   const epoch = sessionEpoch.value
@@ -200,7 +200,7 @@ export function MemoryJobState({ writers, onActed }: {
         </div>
       </div>
       <p className="flex flex-wrap gap-3">
-        <span>${resolveCopy(about)}</span>
+        ${about !== null && html`<span>${resolveCopy(about)}</span>`}
         <a href=${`#${modelJobPath(JOB)}`}>${say('이 작업의 모델 바꾸기 →', 'Change the model of this job →')}</a>
         <${SettingsLink} page="memory" section="made" />
       </p>

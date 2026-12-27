@@ -49,9 +49,9 @@ Design Studio는 내보내기(`design_release`와 `carry.ts`)까지 끝냈다. �
 | `page` | 단일 HTML 문서(인라인 `<style>` 포함) | `foundation`, `var(--name)`으로 치환한 `sheet`, 추출된 `parts`(선택), `parity`, `lost` |
 | `css` | CSS 파일(`:root` custom properties, `@media (prefers-color-scheme: dark)`, 규칙) | `foundation`, `lost` |
 | `tokens` | DTCG 2025.10 JSON (`tokens.json`, 선택적으로 `tokens.dark.json` 합본 또는 `$extensions["masc.design-studio"]`) | `foundation`, `lost` |
-| `tailwind` | Tailwind v4 `@theme` CSS (`carry/tailwind.ts:97-101` 형식 및 일반 `@theme`) | `foundation`, `lost` |
+| `tailwind` | Tailwind v4 `@theme` CSS (`carry/tailwind.ts:97-101` 형식 및 일반 `@theme`). 스튜디오 `tailwind.css` 왕복 시 `foundation.css` 짝 입력 지원 | `foundation`, `lost` |
 | `design.md` | `DESIGN.md` 마크다운 (`carry/guide.ts:26-48` 형식 및 일반 토큰 절) | `foundation`, `lost` |
-| `release_tar` | Design Studio ustar tar (`carry/tar.ts:34-41`, `release.json` 포함) | `foundation`, `sheet`, `parts`, `pictures`, `lang`, `frames`, `parity`, `lost` |
+| `release_tar` | Design Studio ustar tar (`carry/tar.ts:34-41`, `release.json` 포함). 구판 tar와 신판 `source/` 포함 tar 모두 지원 | `foundation`, `sheet`, `parts`, `pictures`, `lang`, `frames`, `parity`, `lost` |
 
 `protocol.ts:181`에 적혀 있던 `picture`는 이 RFC에서 구현하지 않는다. `SKILL.md:28`이 적었듯 그림 한 장으로는 부품 구현과 토큰 관계를 복원할 수 없기 때문이다. `picture`를 보내면 `unreadable`로 거절하고 `page`·`css`·`tokens`·`tailwind`·`design.md`·`release_tar` 중 하나를 안내한다.
 
@@ -59,10 +59,18 @@ Design Studio는 내보내기(`design_release`와 `carry.ts`)까지 끝냈다. �
 
 추출기는 `tools/design/src/foundation.ts:94-99`의 `Foundation`과 `tools/design/src/expression.ts:16-21`의 `Expression`을 목표로 삼는다.
 
-1. **스튜디오 원형 무손실 왕복**:
-   - `release_tar`에 `foundation.txt`, `sheet.html`, `parts/*.html`, `pictures/*`, `release.json`이 있으면 이를 그대로 복원한다. `release.json`의 각 파일 SHA-256과 바이트 수를 `design_studio_carried.ml:48-67` 방식으로 먼저 대조한다.
+1. **스튜디오 원형 왕복과 구판 tar 복원**:
+   - **신판 `release_tar` 무손실 왕복**: 신판 `carry()`는 기존 산출물 옆에 `source/draft.json`(`lang`, `frames`, `parts_from`, `pictures` 원본 이름 표)과 정화 전 원문 `source/sheet.html`, `source/parts/<name>.html`을 함께 싣고 `release.json` 해시 목록에 넣는다. `source/`가 있는 tar는 손실 없이 그대로 복원한다.
+   - **구판(Legacy) `release_tar` 복원**: 현재 `tools/design/src/carry/carry.ts:97,107-114,123`은 `sheet.html`과 `parts/*.html`을 이미 `sheetFile()`·`stillText()`로 정화·변환해 담고, `release.json`에는 `name`·`version`·`story`·`files`·`lost`만 적는다(`lang`·`frames` 미포함). 구판 tar를 읽을 때는 다음 규칙을 따른다.
+     - `release.json`의 모든 파일 길이와 SHA-256을 `design_studio_carried.ml:48-67` 방식으로 먼저 대조한다.
+     - `lang`: 호출자가 `design_import`에 `lang`을 넘기면 그 값을 쓴다. 생략하면 `sheet.html`·`page.html`·`specimen.html`의 `<html lang="...">` 속성에서 읽는다. 둘 다 없거나 `Words.is_lang`을 통과하지 못하면 임의 기본값을 넣지 않고 `unreadable`로 거절한다.
+     - `frames`: 호출자가 `frames`를 넘기면 그 값을 쓴다. 생략하면 `drawings/*.webp` 파일명(`carry.ts:113`의 `inPath(frame)`)에서 유효한 프레임 이름으로 역매핑한다. `drawings/`가 비어 있거나 역매핑에 실패하면 `unreadable`로 거절하고 `frames` 인자 명시를 요구한다.
+     - `Loss` 이월: `release.json`의 기존 `lost` 항목을 새 `lift`의 `Loss` 원장에 그대로 옮긴다. `sheet.html`에서 `sheetFile()`이 인라인 확장한 비-커스텀엘리먼트 부품과 `pictures/` 역치환도 `in: "release_tar", outcome: "approximated"`로 남긴다.
    - `tokens`에 `tools/design/src/carry/tokens.ts:17,80-95`가 기록한 `$extensions["masc.design-studio"]`가 있으면 `screens.narrowest`/`widest`, `names`(점 표기 복원), `made`(관계 수식), `dark`, `unit`을 그대로 되살린다.
    - `css`에 `tools/design/src/carry/styles.ts:31`이 남긴 `/* because ... */` 주석이 있으면 까닭을 복원한다.
+   - **`tailwind` 단독 입력과 짝 입력 분리**: `tools/design/src/carry/tailwind.ts:78-101`이 내보내는 `tailwind.css`는 값이 모두 `var(--...)` 참조(`tailwind.ts:86`)이며 Tailwind 클래스가 없는 토큰은 빠진다(`tailwind.ts:80-82`). 따라서 단독 `tailwind.css`로는 전체 토대와 수식을 복원할 수 없다.
+     - **단독 `tailwind.css`**: `@theme` 안에 리터럴 값(`#hex`, `oklch(...)`, `px`, `ms`, 글꼴명)이 직접 적힌 외부 Tailwind v4 테마만 정의로 올린다. 값이 `var(--...)`뿐인 줄은 값을 지어내지 않고 미해결 참조마다 `Loss`에 `in: "tailwind.css", outcome: "dropped"`로 적는다. 누락된 비-Tailwind 토큰·관계 수식·다크 값·`keep` 약속도 복원 불가 항목으로 명시한다.
+     - **짝 입력 `(foundation.css + tailwind.css)`**: `design_import`에 `companion_text` 또는 `companion_file`로 `foundation.css`를 함께 넘기면, `foundation.css`에서 실값·관계 수식·다크 값·`because` 주석을 복원하고 `tailwind.css`의 `@theme` 매핑을 대조한다(`foundation.css`에 없는 `keep` 약속은 `Loss`에 `dropped`로 남긴다).
 2. **외부 코드베이스 추출**:
    - `css`와 `page`의 `<style>` 블록은 기존 `tools/design/src/syntax.ts` 파서로 선언을 읽는다.
    - 색(`#hex`, `rgb()`, `hsl()`, `oklch()`), 글꼴(`font-family`), 크기·여백·모서리(`px`, `em`, `ms`, `%`, `deg`), 그림자(`box-shadow`)를 값 종류별로 `FACETS`(`colour`, `type`, `scale`, `space`, `shape`, `motion`)에 배치한다.
@@ -83,12 +91,16 @@ Design Studio는 내보내기(`design_release`와 `carry.ts`)까지 끝냈다. �
 ```
 
 1. **같은 조건 렌더링**: 원본과 치환본 모두 같은 `Browser` 인스턴스, 같은 `engineId`, 같은 프레임 목록(기본 `390`, `1440`. 입력 CSS에 `prefers-color-scheme: dark`가 있으면 `390 dark`, `1440 dark` 추가)에서 그린다. 원본도 반드시 `tools/design/src/still.ts:63-125`를 거쳐 스크립트와 외부 네트워크 주소를 먼저 제거한다.
-2. **타일 픽셀 해시 대조**: `tools/design/src/eyes/prints.ts:9,20-32`의 `TILE = 32` FNV-1a 32비트 타일 해시 `prints()`를 원본과 치환본 각각에서 구한다. `sameAt()`(`prints.ts:37-43`)과 같은 격자 인덱스로 전체 타일을 비교한다.
-3. **불일치 자동 회귀와 `lost` 원장**:
-   - 타일이 100% 일치하면 `parity = { matched: true, frames: [...], diff_tiles: 0, total_tiles: N }`을 돌려준다.
+2. **프레임 집합·치수·타일 수 선검사 후 해시 대조**:
+   - 타일 해시를 비교하기 전에 먼저 세 가지를 대조한다.
+     - 요청한 프레임 집합(`expected_frames`)이 원본과 치환본 양쪽에 모두 존재하는지 본다. 어느 프레임이라도 빠지면(양쪽 다 빠진 경우도 포함) 일치가 아니라 `status: "incomplete"`(`matched: false`)로 끝낸다.
+     - 프레임마다 `width`와 `height`가 1px도 다르지 않고 정확히 같은지 대조한다. 높이가 1px만 달라도 타일 수가 같을 수 있으므로 치수 차이가 있으면 `status: "mismatched"`(`matched: false`)로 기록한다.
+     - 각 프레임의 `Prints.columns`와 타일 배열 길이가 일치하는지 확인한 뒤 `tools/design/src/eyes/prints.ts:9,20-32`의 `TILE = 32` FNV-1a 32비트 타일 해시 `prints()`를 `sameAt()`(`prints.ts:37-43`)과 같은 격자 인덱스로 전체 비교한다.
+3. **불일치 자동 회귀와 `frozen` 강제 기록**:
+   - 모든 선검사를 통과하고 타일이 100% 일치하면 `parity = { status: "matched", matched: true, expected_frames, checked_frames, missing_frames: [], dimension_diffs: [], diff_tiles: 0, total_tiles: N }`을 돌려준다.
    - 불일치 타일이 생기면 `remember.ts:41`의 `Placed` 좌표로 겹치는 DOM 요소와 치환된 CSS 선언을 찾는다.
-   - 해당 선언을 원본 리터럴로 되돌린 뒤 한 번 더 그려 확인한다(최대 1회 재검증). 되돌린 선언은 `Loss` 원장(`tools/design/src/loss.ts:13-21`)에 `{ in: "sheet", what: "<selector> <prop>", outcome: "frozen", say: "..." }`로 남긴다.
-   - 되돌린 뒤에도 타일이 다르면(예: `ground.css` 기본값 차이, HTML 파서 재배치) 조용히 덮지 않고 `parity.matched = false`, 불일치 타일 수, 프레임별 불일치 영역 좌표를 그대로 보고한다.
+   - 해당 선언을 원본 리터럴로 되돌린 뒤 한 번 더 그려 확인한다(최대 1회 재검증). 되돌린 뒤 화면이 픽셀까지 일치하더라도 치환을 포기한 선언은 **반드시** `Loss` 원장(`tools/design/src/loss.ts:13-21`)에 `{ in: "sheet", what: "<selector> <prop>", outcome: "frozen", say: "..." }`로 남긴다. 시각 일치가 `frozen` 기록을 지우지 않는다.
+   - 되돌린 뒤에도 치수나 타일이 다르면(예: `ground.css` 기본값 차이, HTML 파서 재배치) 조용히 덮지 않고 `status: "mismatched"`, `matched: false`, 치수 차이, 불일치 타일 수, 프레임별 불일치 영역 좌표를 그대로 보고한다.
 4. **손실 원장(`lost`) 의무**:
    - 지원하지 않는 CSS(`@container`, `oklch` 밖 `color-mix`, 동적 `calc(100svh - ...)`), `still.ts`가 지운 `<script>`·`on*`·외부 URL, DTCG 미지원 타입은 모두 `Loss`(`approximated | dropped | frozen`)로 반환한다.
    - 작업자는 기존 `lib/design_studio_worker/design_studio_loss.ml:13-26`의 `Loss.shape`와 `Loss.lines`로 손실 목록을 그대로 읽고 Keeper 응답에 적는다.
@@ -105,6 +117,7 @@ Design Studio는 내보내기(`design_release`와 `carry.ts`)까지 끝냈다. �
 | `from` | 필수 | `"page" \| "css" \| "tokens" \| "tailwind" \| "design.md" \| "release_tar"` |
 | `text` | 둘 중 하나 | UTF-8 원문 (`release_tar`에는 불가) |
 | `file` | 둘 중 하나 | 공유 폴더 상대 경로. `Design_studio_shared.file`(`design_studio_shared.ml:26-38`)로 읽는다 |
+| `companion_text` / `companion_file` | 선택 (`tailwind` 짝 입력) | `from = "tailwind"`에서 `var(--...)` 참조를 풀기 위해 함께 넘기는 `foundation.css` 원문 또는 공유 폴더 경로 |
 | `brief` | 새 디자인일 때 필수 | 의뢰 원문. 기존 디자인이면 `Make.brief_stays` 규칙 적용 |
 | `frames` | 선택 | 생략 시 `Make.usual_frames`(`["390", "1440"]`) 또는 디자인 기본 프레임 |
 | `lang` | 선택 | 생략 시 `release_tar`의 `lang` 또는 `Make.usual_lang`(`"ko"`) |
@@ -143,12 +156,14 @@ Design Studio는 내보내기(`design_release`와 `carry.ts`)까지 끝냈다. �
   2. 원본 디자인의 DB가 새 파일(`design-2.sqlite3`)로 넘어가도 릴리스 tar는 `kept`에 남는다(RFC §5).
 - **스냅샷 고정과 출처 기록**:
   - `design_draw` 시점에 작업자가 각 `<design>@<version>` 릴리스에서 부품 목록(`Words.part list`)과 부품이 참조하는 그림(`assetsIn`으로 추출, `compose.ts:90`)을 읽어 병합한 뒤, 결과 `Words.t`에 고정해 저장한다.
-  - 상속된 그림은 이름 충돌을 막기 위해 `<source-design>/<asset-name>` 네임스페이스로 재작성한다.
+  - **자산 키 충돌 방지**: 상속된 그림은 버전까지 포함한 `<source-design>/<version>/<asset-name>`(예: `slow-bread/1.0.0/loaf.webp`) 네임스페이스로 재작성한다. 이 형식은 `@`를 쓰지 않으므로 기존 `Words.is_picture`(`design_studio_words.ml:35-37`)와 `compose.ts:88`의 `ASSET` 정규식을 그대로 통과한다.
   - `design-2.sqlite3` 전환(RFC §5) 시 `drafts` 표에 `parts_from TEXT NOT NULL DEFAULT '[]'` 열을 둔다. `design-1.sqlite3`를 유지하는 과도기 첫 PR에서는 `Words.t`의 선택 필드 `parts_from : string list`와 보조 인덱스 표 `draft_parts_from(design, n, source)` 중 하나를 택한다. RFC §5 원칙("옛 표를 읽는 코드는 두지 않는다")에 따라 `design-2.sqlite3` 전환은 `release_tar` 임포트가 준비된 PR과 함께 묶는다.
 
 #### 상속 법칙 (Rocq `DesignPartsLaws` 후보)
 
-1. **불변성(Immutability)**: 모든 `parts_from` 대상은 `Address.Version`이며, 참조 시점의 릴리스 tar 내용으로 고정된다.
+1. **불변성과 단일 버전 법칙(Immutability & Single-Version per Design)**:
+   - 모든 `parts_from` 대상은 `Address.Version`이며, 참조 시점의 릴리스 tar 내용으로 고정된다.
+   - 하나의 `parts_from` 목록에 같은 `<design>`의 서로 다른 두 버전(예: `["A@1.0.0", "A@2.0.0"]`)을 함께 넣으면, 부품 이름이 겹치지 않더라도 **저장 전에 거절**한다. 순서가 뒤집혀도(`["A@2.0.0", "A@1.0.0"]`) 같은 사유로 거절한다. 한 디자인의 부품·자산 체계는 한 버전으로만 일관되게 상속한다.
 2. **비순환성(Acyclicity)**:
    - 릴리스 간 의존 그래프: 이미 발행된 릴리스만 참조하므로 릴리스 그래프는 시점상 DAG다. 릴리스 재임포트 시에도 자기 자신의 릴리스 주소를 참조하지 못하게 막는다.
    - 부품 태그 간 확장 순환: 상속된 부품과 로컬 부품을 합친 뒤 커스텀 태그 호출 그래프에 순환이 있으면 저장 시점에 거절한다. 현재 `tools/design/src/expand.ts:164`는 그릴 때만 `circular`를 보고한다. 이를 작업자 단계의 결정적 거부로 끌어올린다.
@@ -225,10 +240,13 @@ Design Studio는 내보내기(`design_release`와 `carry.ts`)까지 끝냈다. �
   - `addons/design-studio/lane.toml` (`design_import` export 추가)
   - `lib/design_studio_worker/design_studio_tools.{mli,ml}`, `design_studio_exports.ml`, `design_studio_protocol.{mli,ml}`, `design_studio_state.ml`, `design_studio_import.{mli,ml}`
   - `test/test_design_studio_import.ml`
-- **완료 기준**: `carry()`가 내보낸 `tokens.json`·`foundation.css`·`tailwind.css`·`DESIGN.md`를 `design_import`로 다시 넣었을 때 `Foundation` 정의와 표현식이 손실 원장과 함께 정확히 복원되고 `dune runtest`와 `pnpm --dir tools/design test`가 통과한다.
+- **완료 기준**:
+  1. `carry()`가 내보낸 `tokens.json`·`foundation.css`·`DESIGN.md`와 짝 입력 `(foundation.css + tailwind.css)`을 `design_import`로 다시 넣었을 때 `Foundation` 정의와 표현식이 손실 원장과 함께 복원된다. 단독 `tailwind.css` 입력 시 미해결 `var(...)` 참조와 누락 토큰이 `Loss(dropped)`로 남는다.
+  2. 복원된 시안에서 토큰 1개(예: `text.size` 또는 `ink`)를 `design_edit`으로 수정해 다시 내보냈을 때, 종속 값(`title.size`, `ink.soft`)은 따라 바뀌고 무관한 토큰은 그대로이며 원본 시안(D1)은 변하지 않음을 회귀 시험으로 확인한다.
+  3. `dune runtest`와 `pnpm --dir tools/design test`가 통과한다.
 - **다음 PR로 미루는 이유**:
-  - **PR 2 (`page` 리프트 + `prints` 픽셀 동치 증명)**: Chromium 렌더링 두 번과 타일 불일치 자동 회귀 로직이 들어가므로 별도 픽셀 회귀 픽스처와 함께 검증한다.
-  - **PR 3 (`release_tar` 복원 + `design-2.sqlite3` 전환 + `parts_from`)**: RFC §5에 따라 DB 파일 버전을 올릴 때 릴리스 재구성 경로를 같이 내야 하므로 `release_tar` 임포트와 `parts_from` 스키마를 한 묶음으로 다룬다.
+  - **PR 2 (`page` 리프트 + `prints` 픽셀 동치 증명)**: Chromium 렌더링 두 번과 타일 불일치 자동 회귀 로직이 들어가므로 별도 픽셀 회귀 픽스처와 함께 검증한다. 누락 프레임(`incomplete`) 거부, 1px 높이 차이 검출, 리터럴 복원 뒤 시각 일치 시에도 `Loss(frozen)`가 유지됨을 시험에 포함한다.
+  - **PR 3 (`release_tar` 복원 + `design-2.sqlite3` 전환 + `parts_from`)**: RFC §5에 따라 DB 파일 버전을 올릴 때 릴리스 재구성 경로를 같이 내야 하므로 `release_tar` 임포트와 `parts_from` 스키마를 한 묶음으로 다룬다. 완료 기준에 (a) 구판 `carry()` tar를 완전히 빈 새 DB에 적재해 `lang`·`frames`·기존 `Loss` 이월을 확인하는 DB 전환 시험과, (b) `parts_from` 순서 반전 시험(`["A@1.0.0", "A@2.0.0"]`·`["A@2.0.0", "A@1.0.0"]` 동일 거절, `["A@1.0.0", "B@2.0.0"]`·`["B@2.0.0", "A@1.0.0"]` 양쪽에서 같은 이름 자산 `logo.png`가 `A/1.0.0/logo.png`·`B/2.0.0/logo.png`로 분리 보존돼 DB 재오픈 뒤에도 손상 없는지 확인)을 포함한다.
 
 ## 7. 위험과 아직 모르는 것
 

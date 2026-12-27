@@ -85,8 +85,10 @@ related: ["keepers-draw-designs-and-people-choose-them", "design-studio-codebase
    - 엔진은 `--render-slots K`(기본 `2`, 허용 범위 `1..4`)로 슬롯 수를 정한다.
    - 각 슬롯은 자기 `Eyes` 인스턴스(독립 Chromium 프로세스, 독립 임시 프로필 `design-eyes-<pid>-<slot>-*`, 독립 pipe)와 자기 `within()` 감시 루프를 가진다.
    - 슬롯 안에서 요청 하나를 처리할 때는 기존처럼 `Target.createBrowserContext({ disposeOnDetach: true })`로 캐시·스토리지를 매번 비운다.
-   - 한 슬롯이 `too_heavy`(CPU 60s, 슬롯 RSS 2,000MB, 시계 300s)로 죽어도 그 슬롯의 Chromium만 종료한다. 다른 `K-1`개 슬롯의 렌더링은 계속 돈다.
-   - 전체 풀 RSS 상한은 `K * 2_000 MB`(최대 8,000MB, `K=1`일 때는 기존 3,000MB 유지)로 제한한다.
+   - 한 슬롯이 단일 상한(CPU 60s, 슬롯 RSS 3,000MB, 시계 300s)을 넘겨 `too_heavy`로 죽어도 그 슬롯의 Chromium만 종료한다. 다른 `K-1`개 슬롯의 렌더링은 계속 돈다.
+   - **단일 슬롯과 풀 전체 메모리 한도 분리**:
+     - 단일 슬롯 한도는 `K`와 무관하게 기존 `limits.ts:20`의 `3,000 MB`를 유지한다. 따라서 `K=1`일 때나 `K >= 2`에서 무거운 시안 1개가 혼자 돌며 `2,500 MB`를 쓸 때도 기존처럼 정상 완료된다.
+     - 풀 전체 합산 상한은 `pool_megabytes = max(3_000, K * 2_000)`(`K=1`: 3,000MB, `K=2`: 4,000MB, `K=4`: 8,000MB)으로 둔다. 동시 실행 중 합산 RSS가 `pool_megabytes`를 넘으면 가장 많은 RSS를 쓰는 슬롯 1개만 `too_heavy`로 종료하고 나머지 슬롯은 유지한다.
    - 유휴 슬롯(`slot >= 1`)은 180초 동안 일이 없으면 닫아 평소 메모리를 아낀다.
    - `--no-sandbox` 금지, `env: { HOME: profile, TMPDIR: profile }`, `--host-resolver-rules=MAP * ~NOTFOUND`, `Emulation.setScriptExecutionDisabled(true)`는 모든 슬롯에 그대로 적용한다(`eyes/browser.ts:43-67,116,191`).
 2. **작업자 세마포어 정합 (`lib/design_studio_worker/design_studio_engine.ml`)**:
@@ -119,6 +121,8 @@ related: ["keepers-draw-designs-and-people-choose-them", "design-studio-codebase
   ```json
   {
     "measured_at": "2026-12-27",
+    "sample_list_version": "2026-12-v1",
+    "extractor_version": "1",
     "models": ["claude-sonnet-4", "gpt-5", "gemini-2.5-pro"],
     "corpus_size": 48,
     "human_corpus_size": 32,
@@ -126,17 +130,19 @@ related: ["keepers-draw-designs-and-people-choose-them", "design-studio-codebase
       {
         "id": "card-grid-skeleton",
         "what": "제목-강조상자-3열카드 반복 뼈대",
-        "ai_rate": [31, 40],
-        "human_rate": [4, 32],
-        "say": "제목·강조상자·카드 묶음이 기준 표본의 78%와 같은 뼈대다"
+        "ai": { "matched": 31, "eligible": 40, "excluded": 8 },
+        "human": { "matched": 4, "eligible": 32, "excluded": 0 },
+        "say": "제목·강조상자·카드 묶음이 적용 가능 AI 표본 40건 중 31건(77.5%, 제외 8건)과 같은 뼈대다"
       }
     ]
   }
   ```
 - **측정 출처**: `tools/design/src/eyes/counts.ts:9-27`의 `Counts`(`sizes`, `weights`, `faces`, `hues`, `radius`, `shadows`, `boxes`, `nest`, `screens`)와 `tools/design/src/eyes/look.ts:50-53`의 `tally`·`palette`·`counts`, 그리고 `facts.blocks` DOM 골격 시그니처만 쓴다. 새 브라우저 패스를 추가하지 않는다.
-- **교정(Calibration) 규칙**:
-  - 모든 항목은 `ai_rate`와 `human_rate`를 분수로 기록한다. 사람이 만든 페이지와 갈라내지 못하는 항목(예: `ai_rate - human_rate < 0.25`)은 `usual.json`에 넣지 않거나 제거한다.
-  - 분기마다 날짜와 모델 이름을 갱신한다.
+- **교정(Calibration)과 분모 규칙**:
+  - 모든 항목은 전체 표본(`corpus_size`, `human_corpus_size`)과 항목별 적용 가능 표본(`eligible`)·제외 표본(`excluded`, 예: 카드가 없거나 단일 포스터인 표본)을 함께 적으며 `eligible + excluded == corpus_size`를 강제한다.
+  - `ai.eligible == 0` 또는 `human.eligible == 0`처럼 분모가 0인 항목은 비율을 `0%`로 누르지 않고 **`측정 불가(unmeasurable)`**로 분리해 보고 문구와 교정 판정에서 뺀다.
+  - 사람이 만든 페이지와 갈라내지 못하는 항목(예: `ai.matched/ai.eligible - human.matched/human.eligible < 0.25`)은 `usual.json`에 넣지 않거나 제거한다.
+  - `sample_list_version`·`extractor_version`·날짜·모델 이름을 함께 기록하고 분기마다 갱신한다.
 - **D5 비채점 불변식**:
   - 계측 결과는 `Drawn.notes`(`tools/design/src/protocol.ts:242`)의 서술 문장으로만 나간다.
   - `Drawn.bounds`에 넣지 않는다. `Design_records_laws.held`를 타지 않는다. `Draft.faults`(`design_studio_board.ml:95`)에 더하지 않는다.
@@ -225,10 +231,12 @@ related: ["keepers-draw-designs-and-people-choose-them", "design-studio-codebase
   - `tools/design/src/serve/pool.ts`, `tools/design/src/serve/answers.ts`, `tools/design/src/serve/limits.ts`, `tools/design/src/protocol.ts`, `tools/design/serve.ts`, `tools/design/test/pool.test.ts`
   - `lib/design_studio_worker/design_studio_protocol.{mli,ml}`, `design_studio_engine.ml`, `design_studio_tools.{mli,ml}`, `design_studio_exports.ml`, `design_studio_make.ml`, `test/test_design_studio_engine.ml`
 - **완료 기준**:
-  1. `pool.test.ts`에서 동시 2건 렌더링이 직렬 대비 단축되고, 한 슬롯에 의도적 `too_heavy` 페이지를 넣어도 다른 슬롯의 정상 시안이 성공한다.
-  2. 모든 슬롯 프로세스에서 네트워크 차단과 샌드박스 켜짐 시험(`tools/design/test/walls.test.ts`)이 통과한다.
+  1. `wait_seconds = 0`은 저장 직후 반환하므로 도구 응답 시간은 렌더링 속도 향상을 증명하지 않는다. 따라서 `pool.test.ts` 벤치마크는 동일한 시안 쌍(2건)·동일 엔진 빌드·동일 글꼴 캐시·동일 프레임(`390`, `1440`)에서 워밍업 1회를 뺀 뒤 `K=1`과 `K=2`를 최소 5쌍 교대 실행(`K=1, K=2, ...`)한다.
+  2. **첫 제출 시각부터 두 시안 모두 렌더링이 끝나 `drawings`에 저장된 시각까지의 벽시계 중앙값(median wall time)**이 `K=2`에서 단축되고, 두 모드의 출력(타일 해시·측정값) 동치, 실패 0건, 피크 풀 RSS `<= pool_megabytes`를 함께 확인한다.
+  3. 한 슬롯에 의도적 `too_heavy` 페이지를 넣어도 다른 슬롯의 정상 시안이 성공하고, 단일 `2,500 MB` 시안이 `K=1`과 단독 `K=2` 모두에서 거절되지 않음을 확인한다.
+  4. 모든 슬롯 프로세스에서 네트워크 차단과 샌드박스 켜짐 시험(`tools/design/test/walls.test.ts`)이 통과한다.
 - **다음 PR 순서**:
-  - **PR 2 (`data/usual.json` + 교정 스크립트 + `Drawn.notes` 계측)**: 엔진과 데이터만 바뀌며 DB·UI 변경이 없다.
+  - **PR 2 (`data/usual.json` + 교정 스크립트 + `Drawn.notes` 계측)**: 엔진과 데이터만 바뀌며 DB·UI 변경이 없다. 고정 표본 묶음에서 두 분수(`ai.matched/ai.eligible`, `human.matched/human.eligible`)와 `eligible + excluded == corpus_size`, 분모 0의 `측정 불가` 분리, 그리고 `Drawn.notes` 표시 문구가 재집계 결과와 정확히 일치함을 시험한다.
   - **PR 3 (멀티 Keeper 경연 `bakeoffs` + 보드 `DesignStart` 멀티 선택 + 라이브 진행 레일)**: PR 1의 병렬 렌더링 위에서 동작한다.
   - **PR 4 (`design_critique` + `design-critics.toml` + `DesignChoose` 접힌 비평가 패널)**: RFC Stage 7 마무리.
 
@@ -236,7 +244,7 @@ related: ["keepers-draw-designs-and-people-choose-them", "design-studio-codebase
 
 | 위험 | 지금 아는 것 | 대응 |
 |---|---|---|
-| Chromium 프로세스 4개가 동시에 돌면 저사양 개발 머신에서 RAM이 모자랄 수 있다 | `limits.ts:18` 실측 기준 일반 페이지 1개가 약 600 MB를 쓴다 | 기본값을 `K=2`로 두고, 유휴 슬롯 180초 자동 회수와 슬롯당 2,000 MB 상한을 둔다 |
+| Chromium 프로세스 4개가 동시에 돌면 저사양 개발 머신에서 RAM이 모자랄 수 있다 | `limits.ts:18` 실측 기준 일반 페이지 1개가 약 600 MB를 쓴다 | 기본값을 `K=2`로 두고, 유휴 슬롯 180초 자동 회수와 풀 합산 상한 `max(3_000, K * 2_000) MB`·슬롯당 `3,000 MB` 상한을 둔다 |
 | `usual.json` 기준이 몇 달 뒤 모델 세대가 바뀌면 낡는다 | RFC 9장이 "몇 달마다 바뀐다"고 명시했다 | `measured_at`이 180일을 넘으면 `Drawn.notes`에 기준 날짜가 오래됐음을 함께 적고 교정 스크립트를 다시 돌린다 |
 | 비평가 메모가 사람의 판단을 은근히 유도할 수 있다 | ScreenProof 논문(RFC §1)은 모델이 정상 화면 18~62%에서 흠을 지어낸다고 보고했다 | `DesignChoose`에서 기본 접힘 상태를 강제하고, 점수·추천·순위를 스키마 수준에서 금지한다 |
 | 워커 백그라운드 렌더링 완료가 호스트 `wake` 없이 지연될 수 있다 | `lane_addon_tool_call.ml:235-239`는 도구 반환 시점에만 `wake`를 부른다 | PR 3에서 `notifications/lane_addon/changed` 훅 추가 여부를 호스트 리뷰와 함께 확정한다 |

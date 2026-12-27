@@ -122,17 +122,19 @@ Figma 프로토타입은 정적 벡터 아트보드를 화살표로 이어 붙�
    .ds-flow:not(:has(.ds-screen:target)) > .ds-screen[data-entry] { display: block; }
    ```
 5. `compose.ts:62`의 `SEALED` CSP(`default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src data:; base-uri 'none'; form-action 'none'`)를 한 글자도 바꾸지 않는다.
-6. **정직한 한계와 `Loss` 기록**:
-   - 순수 HTML·CSS 파일에서는 `<form data-go="next">` 제출을 검증 통과 시에만 `#screen-next`로 이동시키는 조건부 분기를 JS 없이 완전히 흉내 낼 수 없다.
-   - 대신 `form:invalid [data-go-submit]`을 비활성 표시(`pointer-events: none`)하고 `form:valid`일 때 `<a href="#screen-next">`가 열리게 변환한다.
-   - 복잡한 조건 분기나 `data-go-back` 이력 스택은 `Loss` 원장(`tools/design/src/loss.ts:13-21`)에 `in: "prototype.html", outcome: "approximated"`로 기록한다. 실제 검증은 `design_look flow`가 담당한다.
+6. **폼 제약 전환과 키보드·클릭 동치 계약 (`Loss` 기록 포함)**:
+   - `<a>`에 `pointer-events: none`만 걸면 마우스 클릭만 막히고 키보드 `Tab`+`Enter`로 여전히 이동한다. `pointer-events: none` 단독 차단은 쓰지 않는다.
+   - `<form data-go="next">`는 무JS `prototype.html`에서 마우스 클릭과 키보드 `Enter` **양쪽 모두** 유효성 미달 시 이동을 막고 통과 시 이동하도록 두 요소 쌍으로 변환한다.
+     - 유효 통과용 링크 `<a class="ds-go-valid" href="#screen-next">`는 기본 `display: none`(포커스 트리·클릭 대상에서 완전히 제외)이고, `form:valid .ds-go-valid { display: inline-flex; }`일 때만 열린다.
+     - 유효 미달용 `<button class="ds-go-invalid" type="submit">`은 `form:valid .ds-go-invalid { display: none; }`로 숨는다. 미달 상태에서 클릭하거나 `Enter`를 누르면 `form-action 'none'` 아래에서 브라우저가 네이티브 HTML5 제약 검증(`:user-invalid`)을 표시하고 화면은 이동하지 않는다.
+   - 입력 필드 내부에서 바로 `Enter`를 쳐서 검증과 화면 전환을 한 번에 끝내는 동작, 다중 조건 분기, `data-go-back` 이력 스택처럼 무JS `prototype.html`에서 클릭과 키보드 `Enter` 동치를 완전히 보장할 수 없는 전환은 근사로 분류하고 `Loss` 원장(`tools/design/src/loss.ts:13-21`)에 `in: "prototype.html", outcome: "approximated"`로 기록한다. 실제 폼 제출·검증 동치 판정은 PR 1의 엔진 CDP `design_look flow` 재현이 맡는다.
 
 ### C5. 보드 인터랙티브 미리보기 계약
 
 - **기본 화면 유지**: `DesignChoose`(`design-choose.ts`)와 `DesignDraft`(`design-draft.ts`)의 기본 비교 화면은 지금처럼 정적 WebP(`DesignStage`)다. 휴대폰 5분 선택(RFC §6)과 좌표 기반 `DesignPins`가 깨지지 않는다.
 - **화면 전환기**: 멀티스크린 시안은 `DesignFrames` 옆에 `DesignScreens` 선택기를 띄워 각 화면의 WebP를 같은 자리에서 넘겨 본다.
 - **선택적 「프로토타입 체험」 패널**:
-  - 사용자가 「프로토타입 체험」을 열면 보드가 `lane_operator`의 기존 조각 전송 길(`design_studio_operator.ml:122-129`, `Reads_only`, 1MB 청크 + SHA-256 검증)로 `prototype.html` 바이트를 받아온다. MASC 본체에 새 HTTP 경로를 만들지 않는다(RFC §7).
+  - 사용자가 「프로토타입 체험」을 열면 보드가 `lane_operator`의 기존 조각 전송 길(`design_studio_operator.ml:92-93,122-129`, `Reads_only`, 원시 `768 KiB` 청크 · base64 인코딩 후 `1 MiB` + SHA-256 검증)로 `prototype.html` 바이트를 받아온다. MASC 본체에 새 HTTP 경로를 만들지 않는다(RFC §7).
   - 받아온 HTML은 격리된 iframe 안에서만 띄운다.
     ```html
     <iframe sandbox="" srcdoc="..." title="인터랙티브 프로토타입"></iframe>
@@ -161,10 +163,18 @@ RFC D6("판정은 증명된 코드가 한다")에 따라 플로우 그래프의 
      - `Broken_target { from; target }`: `data-go`가 존재하지 않는 화면 ID를 가리킴.
      - `Unreachable screens`: `entry`에서 유향 경로로 닿지 않는 고립 화면 목록(경고).
    - 정리: `check_graph = Valid`이면 모든 `data-go` 간선이 유효한 화면을 가리키고, `entry`가 유일하며, `Unreachable` 집합은 BFS/반복 도달 집합의 여집합과 정확히 같다.
-2. **`proofs/design_records/DesignRecordsLaws.v:493` SemVer 영향**:
+2. **`proofs/design_records/DesignRecordsLaws.v:493` SemVer 호환 계약**:
    - 현재 `Inductive thing := A_name | A_promise | A_part | A_page | A_choice.`다.
-   - `A_screen`을 추가하면 기존 릴리스에서 화면 ID가 사라졌을 때 `Major`, 새 화면이 추가되면 `Minor`, 기존 화면 마크업만 바뀌면 `Patch`로 자동 판정할 수 있다(`A_part`와 같은 호환 법칙 적용).
-   - `DesignRecordsLaws.v`의 `same_thing`, `is_missed`, `is_new`와 `lib/design_studio_worker/design_studio_pieces.ml`이 함께 갱신된다.
+   - 화면 ID만 `A_screen`으로 추적하면, 화면은 남겨 둔 채 공개된 `data-go` 전환을 지우거나 대상 화면을 바꿀 때 `Patch`로 잘못 판정된다. 따라서 `A_screen`과 함께 **`A_transition`**(키: `from_screen -> target_screen` 공개 전환 간선 및 명명 `flow`의 도착 화면 계약)을 추가한다.
+   - SemVer 판정표(`DesignRecordsLaws.v`의 `same_thing`, `is_missed`, `is_new` 및 `design_studio_pieces.ml`에 반영):
+
+   | 변경 내용 | 판정 | 이유 |
+   |---|---|---|
+   | 기존 화면 ID 삭제 | `Major` | 화면 참조가 깨진다 (`A_screen` `is_missed`) |
+   | 기존 화면 ID는 유지하되 공개된 전환 간선 삭제 또는 대상 화면 ID 변경 | `Major` | 기존 플로우 경로 계약이 깨진다 (`A_transition` `is_missed`) |
+   | 기존 명명 `flow` 삭제 또는 `expect.screen` 변경 | `Major` | 공개된 여정 약속이 바뀐다 |
+   | 새 화면 ID 추가, 또는 기존 전환을 유지한 채 새 전환 간선·새 명명 `flow` 추가 | `Minor` | 기존 경로는 호환되고 새 경로만 는다 (`is_new`) |
+   | 화면 ID와 공개 전환 그래프를 유지한 채 문구·스타일·배치만 수정 | `Patch` | 전환 호환성이 유지된다 |
 3. **프로토콜 판**: `tools/design/src/protocol.ts:18` 및 `lib/design_studio_worker/design_studio_protocol.ml:8`의 프로토콜 확장(`Draft.screens`, `Look.flow`, `Carry`의 `prototype.html`)을 반영한다.
 
 ## 5. 호출처 조사 (Call-site Census)
@@ -214,8 +224,8 @@ RFC D6("판정은 증명된 코드가 한다")에 따라 플로우 그래프의 
   2. 두 번째 화면에 심은 명암 대비 흠과 세 번째 화면의 겹침 흠을 각 단계 보고서에서 잡아내고, 필름스트립 WebP 한 장을 반환한다.
   3. 깨진 `data-go` 대상은 `DesignFlowsLaws`가 저장 전에 거절하고, `walls.test.ts`로 외부 네트워크 0건·스크립트 실행 0건을 확인한다.
 - **다음 PR로 미루는 이유**:
-  - **PR 2 (`carry.ts` 무JS `prototype.html` + `DesignRecordsLaws` `A_screen`)**: 릴리스 포맷과 SemVer 판 규칙을 독립 검증한다.
-  - **PR 3 (보드 `DesignScreens` 전환기 + `sandbox=""` 인터랙티브 미리보기)**: PR 2의 `prototype.html` 산출물 위에서 대시보드 E2E 시험과 함께 올린다.
+  - **PR 2 (`carry.ts` 무JS `prototype.html` + `DesignRecordsLaws` `A_screen`/`A_transition`)**: 릴리스 포맷과 SemVer 판 규칙을 독립 검증한다. 완료 기준에 (a) 무JS `prototype.html`에서 유효성 미달 시 마우스 클릭과 키보드 `Enter` 모두 이동이 차단되고, 유효성 통과 시 클릭과 `Enter` 모두 다음 화면으로 이동하며, 클릭·키보드 동치를 보장할 수 없는 전환은 `Loss(approximated)`에 기록됨을 확인하는 시험과, (b) 화면 삭제·화면 유지 중 공개 전환 삭제·전환 대상 변경(`Major`), 새 화면·새 전환 추가(`Minor`), 스타일만 변경(`Patch`) 5가지 SemVer 판정 단위 시험을 포함한다.
+  - **PR 3 (보드 `DesignScreens` 전환기 + `sandbox=""` 인터랙티브 미리보기)**: PR 2의 `prototype.html` 산출물 위에서 대시보드 E2E 시험(클릭·키보드 `Enter` 전환 및 `sandbox=""` 격리 확인 포함)과 함께 올린다.
 
 ## 8. 위험과 아직 모르는 것
 
@@ -223,5 +233,5 @@ RFC D6("판정은 증명된 코드가 한다")에 따라 플로우 그래프의 
 |---|---|---|
 | `@scope (#screen-<id>)` 지원 범위와 스타일 격리 | 최신 Chromium·Safari·Firefox가 `@scope`를 지원하지만, 작성자 CSS에 `:root`나 `body` 규칙이 있으면 스코프 밖으로 샐 수 있다 | `prototype.ts`가 화면별 CSS의 `:root`/`body` 셀렉터를 `#screen-<id>`로 재작성하고, 변환 못한 전역 규칙은 `Loss`에 `approximated`로 적는다 |
 | 16단계 플로우가 `limits.ts` 60초 CPU 한도에 걸릴 수 있다 | 1화면 2폭 그리기가 바쁜 머신에서 ~10초 걸렸다(RFC §11) | `flow`는 단일 프레임(예: `390`) 기준으로 재현하고, 기본 8단계 이하를 권고하며 단계당 `see()`에서 변하지 않은 글꼴 재계산을 건너뛴다 |
-| `form:invalid` CSS 게이트만으로 복잡한 다중 단계 폼을 `prototype.html`에서 완전히 표현하기 어렵다 | 무JS 제약의 본질적 한계다 | 검증이 필요한 여정은 `design_look flow`가 Chromium 네이티브 `checkValidity()`로 증명하고, `prototype.html`의 근사 사항은 `Loss`에 빠짐없이 적는다 |
+| `form:valid`/`:invalid` CSS 전환만으로 입력 필드 내 직통 `Enter` 제출이나 다중 단계 분기를 `prototype.html`에서 완전히 표현하기 어렵다 | 무JS 제약의 본질적 한계다 | 검증이 필요한 여정은 `design_look flow`가 Chromium 네이티브 `checkValidity()`로 증명하고, 클릭·키보드 동치를 보장하지 못하는 전환은 `Loss`에 `approximated`로 빠짐없이 적는다 |
 | `<iframe sandbox="">` 안에서 `popover`나 `<dialog>` 상단 레이어가 일부 브라우저에서 클리핑될 수 있다 | iframe 뷰포트 크기에 갇힌다 | 보드의 미리보기 iframe 높이를 선택 프레임 크기(예: `390×844`)로 명시하고 모바일 스크롤을 내부에 둔다 |

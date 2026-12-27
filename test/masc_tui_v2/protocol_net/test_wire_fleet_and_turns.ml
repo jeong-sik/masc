@@ -129,9 +129,19 @@ let test_wire_fleet () =
       .keepers
   in
   let companies = Keeper_companies.group_by_company keepers in
-  Alcotest.(check (list string)) "company grouping"
-    [ "review"; "wkbl-startup"; "Other" ]
+  Alcotest.(check (list string)) "company grouping uses server group only"
+    [ "wkbl-startup"; "Other" ]
     (List.map (fun (c : Keeper_companies.company_group) -> c.company) companies);
+  let other_group =
+    List.find
+      (fun (c : Keeper_companies.company_group) -> String.equal c.company "Other")
+      companies
+  in
+  Alcotest.(check (list string)) "ungrouped dash-prefix keepers stay in Other"
+    [ "review-alpha"; "review-beta"; "solo-scout" ]
+    (List.map
+       (fun (k : Wire_keepers_roster.keeper_summary) -> k.name)
+       other_group.keepers);
   (* Real Fleet_stream events: snapshot, changed, unavailable_snapshot, degraded *)
   let fleet_snap =
     expect_ok "fleet snapshot"
@@ -1095,6 +1105,58 @@ let test_tool_result_ready_and_trace_tools_dedup () =
   Alcotest.(check bool) "pending + err resolves to Trace_tool_err" true
     ((List.nth settled_tools 1).status = Some Wire_chat_history.Trace_tool_err)
 
+let test_company_grouping_uses_server_group_only () =
+  let mk ~name ~group : Wire_keepers_roster.keeper_summary =
+    {
+      name;
+      group;
+      company = Option.value ~default:"Other" group;
+      health = Wire_keepers_roster.Keeper_healthy;
+      paused = false;
+      keepalive_running = true;
+      activation_mode = Wire_keepers_roster.Activation_autonomous;
+      runtime = Wire_keepers_roster.Runs_on "sonnet";
+      model_id = None;
+      current_task_id = None;
+      context = Observed.unreported;
+      total_turns = Observed.unreported;
+      last_turn_at_unix = None;
+      active_turn = None;
+    }
+  in
+  let keepers =
+    [
+      mk ~name:"foo-a" ~group:None;
+      mk ~name:"foo-b" ~group:None;
+      mk ~name:"foo-c" ~group:(Some "   ");
+      mk ~name:"bar-1" ~group:(Some "  Team Bar  ");
+      mk ~name:"baz-1" ~group:(Some "Alpha");
+    ]
+  in
+  let groups = Keeper_companies.group_by_company keepers in
+  Alcotest.(check (list string)) "named groups alphabetical, Other last, no synthetic prefix group"
+    [ "Alpha"; "Team Bar"; "Other" ]
+    (List.map (fun (g : Keeper_companies.company_group) -> g.company) groups);
+  let members_of label =
+    List.find
+      (fun (g : Keeper_companies.company_group) -> String.equal g.company label)
+      groups
+    |> fun g ->
+    List.map
+      (fun (k : Wire_keepers_roster.keeper_summary) -> (k.name, k.company))
+      g.keepers
+  in
+  Alcotest.(check (list (pair string string))) "Alpha keeps explicit server group"
+    [ ("baz-1", "Alpha") ]
+    (members_of "Alpha");
+  Alcotest.(check (list (pair string string))) "Team Bar trims server group"
+    [ ("bar-1", "Team Bar") ]
+    (members_of "Team Bar");
+  Alcotest.(check (list (pair string string)))
+    "ungrouped and blank-group keepers sharing foo- prefix stay in Other"
+    [ ("foo-a", "Other"); ("foo-b", "Other"); ("foo-c", "Other") ]
+    (members_of "Other")
+
 let suites =
   [ ( "fleet_and_turns"
     , [ Alcotest.test_case "keeper_diagnostics_turn_failure_streak" `Quick
@@ -1102,6 +1164,8 @@ let suites =
       ; Alcotest.test_case "layer2_keeper_diagnostics_and_observer"
             `Quick test_layer2_keeper_diagnostics_and_observer
       ; Alcotest.test_case "dashboard shell, fleet stream, turn and chat wires" `Quick test_wire_fleet
+      ; Alcotest.test_case "company grouping uses server group only" `Quick
+            test_company_grouping_uses_server_group_only
       ; Alcotest.test_case "P1-7 offline vs failing SSOT" `Quick
             test_p1_7_wire_fleet_offline_vs_failing_ssot
       ; Alcotest.test_case "tool_result_ready_and_trace_tools_dedup" `Quick

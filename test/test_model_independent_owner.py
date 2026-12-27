@@ -274,6 +274,22 @@ class OwnerWithoutModel(unittest.TestCase):
                     self.assertIsNone(process.poll())
                     self.assertTrue(ready())
                     keeper_meta.rmdir()
+                    # A shell with another config folder: the replacement would
+                    # look there for the store that confirms the accounts, and
+                    # not start.
+                    elsewhere = root / 'other-xdg'
+                    astray = subprocess.run(
+                        [BINARY, 'restart', '--base-path', str(base), '--port', str(port),
+                         '--log', str(refused_log)],
+                        env={**env, 'XDG_CONFIG_HOME': str(elsewhere)}, capture_output=True, text=True,
+                        timeout=30, stdin=subprocess.DEVNULL)
+                    self.assertEqual(astray.returncode, 1, astray.stdout + astray.stderr)
+                    self.assertIn('Restart left the running server in place', astray.stderr)
+                    self.assertIn(str(elsewhere / 'masc'), astray.stderr)
+                    self.assertNotIn('to stop', astray.stdout)
+                    self.assertFalse(refused_log.exists())
+                    self.assertIsNone(process.poll())
+                    self.assertTrue(ready())
                     with said.open('wb') as out:
                         result = subprocess.run([BINARY, 'restart', '--base-path', str(base), '--port', str(port)],
                                                 env=env, stdout=out, stderr=subprocess.PIPE, text=True,

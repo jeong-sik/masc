@@ -347,7 +347,10 @@ masc start --base-path <base> --port <port>
 - `masc restart` replaces the running server. The new server takes the
   environment of the shell that runs `masc restart`, so export the
   `client_secret_env` variables there too. A `client_secret_file` needs
-  nothing in the shell.
+  nothing in the shell. It also needs the `HOME` and `XDG_CONFIG_HOME` that the
+  running server was started with: when the install record or the external
+  store is not found through them, restart leaves the running server in place
+  and names the folder it looked in.
 
 ## 4. Sign in as the first Admin
 

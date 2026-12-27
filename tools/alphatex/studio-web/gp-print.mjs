@@ -4,7 +4,7 @@ import { pagePreview } from './gp-print-preview.mjs'
 import { printBook, savePage } from './score-print-page.mjs'
 
 export function openGpPrint(host, source) {
-  const { bridge, score, closed } = source
+  const { bridge, score, tree, closed } = source
   const controller = new AbortController()
   const { signal } = controller
   const dialog = document.createElement('dialog')
@@ -41,6 +41,9 @@ export function openGpPrint(host, source) {
     if (options.tracks.some(i => options.profiles[i] === 'numbered' && score.tracks[i].staves.some(s => s.isPercussion)))
       notes.push('타악기는 오선보로 표시합니다.')
     if (book.reduced) notes.push('용지를 넘는 단은 모든 파트를 함께 줄였습니다.')
+    if (options.scales) notes.push(book.diagramCount
+      ? 'Studio 음계도 ' + book.diagramCount + '개를 부록 ' + (book.pages.length - book.scorePages) + '쪽에 배치했습니다.'
+      : '선택한 파트와 마디에 Studio 음계도가 없습니다.')
     return notes.join(' ')
   }
   function invalid(error) {
@@ -50,16 +53,32 @@ export function openGpPrint(host, source) {
     ui.status.textContent = error.message
     enable()
   }
-  function draw(page) {
+  function draw(page, keepAnchor = false) {
     if (!book || busy || page < 0 || page >= book.pages.length) return
     try {
       preview.show(book, options, page)
       index = page
-      anchor = book.pages[page][0].first
+      if (!keepAnchor) {
+        const first = book.pages[page][0]
+        anchor = page < book.scorePages ? { bar: first.first } : { bar: first.pos.bar + 1, diagram: first.key }
+      }
       ui.number.value = (index + 1) + ' / ' + book.pages.length
       ui.status.textContent = hint()
       enable()
     } catch (error) { invalid(error) }
+  }
+  // A diagram and its source bar live on different pages. Retain the
+  // diagram first, then its source if the appendix was removed.
+  function restorePage() {
+    if (!anchor) return draw(0)
+    if (anchor.diagram) {
+      const page = book.pages.findIndex((parts, i) =>
+        i >= book.scorePages && parts.some(p => p.key === anchor.diagram))
+      if (page >= 0) return draw(page, true)
+    }
+    const page = book.pages.findIndex((parts, i) =>
+      i < book.scorePages && parts.some(p => anchor.bar >= p.first && anchor.bar <= p.last))
+    draw(Math.max(page, 0), page >= 0 && !anchor.diagram)
   }
   function arrange() {
     if (busy || signal.aborted) return
@@ -75,9 +94,8 @@ export function openGpPrint(host, source) {
       frame = undefined
       try {
         options = readOptions()
-        book = gpPrintLayout(bridge.notationEngine, score, options)
-        const page = book.pages.findIndex(parts => parts.some(p => anchor >= p.first && anchor <= p.last))
-        draw(page >= 0 ? page : 0)
+        book = gpPrintLayout(bridge.notationEngine, score, options, tree)
+        restorePage()
       } catch (error) { invalid(error) }
     })
   }
@@ -98,7 +116,7 @@ export function openGpPrint(host, source) {
       if (!signal.aborted) enable()
     }
   }
-  ui.view.onchange = () => draw(index)
+  ui.view.onchange = () => draw(index, true)
   ui.prev.onclick = () => draw(index - 1)
   ui.next.onclick = () => draw(index + 1)
   ui.toggle.onclick = () => {

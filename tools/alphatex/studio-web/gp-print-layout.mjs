@@ -1,4 +1,5 @@
 import { renderWithBreaks } from './gp-print-breaks.mjs'
+import { appendScales, drawScales } from './gp-print-scales.mjs'
 import { printEdge as edge, printStyle, printTrackNames } from './gp-print-style.mjs'
 import { paperPage, scorePrintFont } from './score-print-page.mjs'
 
@@ -128,7 +129,7 @@ function systemsOf(rows, first, last) {
   return systems
 }
 
-export function gpPrintLayout(engine, score, options) {
+export function gpPrintLayout(engine, score, options, tree) {
   const { first, last, tracks } = options
   if (!tracks.length) throw new Error('트랙을 하나 이상 고르세요.')
   if (tracks.some(i => !Number.isInteger(i) || !score.tracks[i]) || new Set(tracks).size !== tracks.length)
@@ -153,7 +154,9 @@ export function gpPrintLayout(engine, score, options) {
     pages.at(-1).push({ ...system, x: left + (lineWidth - w * scale) / 2, y: top + text.top + y, scale })
     y += h * scale
   }
-  return { ...style, pages, reduced }
+  const book = { ...style, pages, reduced, scorePages: pages.length, diagramCount: 0 }
+  if (options.scales) appendScales(tree, score, options, book)
+  return book
 }
 
 function add(parent, tag, attributes) {
@@ -222,7 +225,8 @@ export function gpPrintPage(book, { tracks, title }, index) {
   const sheet = paperPage(book, title, index)
   sheet.setAttribute('font-family', book.text.family)
   sheet.dataset.tracks = tracks.join(' ')
-  for (const system of book.pages[index]) {
+  if (index >= book.scorePages) drawScales(sheet, book, book.pages[index], add)
+  else for (const system of book.pages[index]) {
     const block = add(sheet, 'g', {
       transform: 'translate(' + system.x + ' ' + system.y + ') scale(' + system.scale + ')',
       'data-first-bar': system.first, 'data-last-bar': system.last,

@@ -48,6 +48,7 @@ type browser = Version of string | Not_installed | Startup_timed_out
 
 type t = {
   mutable runs : int;
+  mutable engine : string;  (* Its name, which is another one for every change of it. *)
   mutable browser : browser;
   mutable reply : asked -> reply;
   mutable heard : asked list;  (* The last one first. Without the hellos. *)
@@ -56,7 +57,8 @@ type t = {
 }
 
 let create reply =
-  { runs = 0; browser = Version "Chromium/1"; reply; heard = []; says = Eio.Stream.create 0; stopped = [] }
+  { runs = 0; engine = "engine-1"; browser = Version "Chromium/1"; reply; heard = []; says = Eio.Stream.create 0;
+    stopped = [] }
 
 let get key = function
   | `Assoc fields -> Option.value (List.assoc_opt key fields) ~default:`Null
@@ -79,7 +81,7 @@ let last played = match played.heard with
 let hello played =
   let none why say = "none", `Assoc [ "why", string why; "say", `List [ string say ] ] in
   `Assoc [
-    "engine", string "engine-1";
+    "engine", string played.engine;
     (match played.browser with
      | Version version -> "browser", string version
      | Not_installed -> none "no_browser" "there is no Chromium"

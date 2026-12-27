@@ -134,6 +134,9 @@ let brief_stays (design : Designs.t) = function
     [ Printf.sprintf "The brief stays as it was: %s." (Tools.to_read design.name ~what:Tools.Brief) ]
   | Some _ | None -> []
 
+(* As the engine calls the page itself. No name of a foundation looks like it. *)
+let page_itself = "<page>"
+
 let draw_anew kit ~keeper (asked : Tools.draw) call pictures whose =
   let* base = base_of kit ~keeper asked in
   (* What is left out is as in the draft that this one goes on from. *)
@@ -170,8 +173,8 @@ let draw_anew kit ~keeper (asked : Tools.draw) call pictures whose =
     | New brief ->
       { Designs.name = asked.design; brief; lang = words.lang; frames; owner = keeper; at = kit.now () }, true in
   let came_from = Option.map (fun { draft; words = before } ->
-      draft.n, { Drafts.marks = None; edited = "page" :: Foundation.changed before.foundation foundation; stayed = [] })
-      base in
+      let edited = page_itself :: Foundation.changed before.foundation foundation in
+      draft.n, { Drafts.marks = None; edited; stayed = [] }) base in
   keep kit design ~is_new call ~see ~remarks:(brief_stays design asked.brief)
     { Drafts.came_from; took = []; wears; words = name; frames; note = asked.note }
 

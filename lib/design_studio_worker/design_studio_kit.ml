@@ -127,7 +127,7 @@ let remedy = function
      | Browser_ended | Bytes_differ -> Another_try
      (* The worker asks in a way that this engine does not know. *)
      | Bad_question | No_browser | Fault -> The_operator)
-  | Starting | Not_yet | Took_too_long _ | Broke_off _ -> Another_try
+  | Starting | Not_yet | Took_too_long _ | Broke_off _ | Maker_changed -> Another_try
   | Not_here _ | Another_build _ -> The_operator
 
 let ask kit question =

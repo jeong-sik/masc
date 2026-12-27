@@ -100,20 +100,25 @@ let compared (kit : Kit.t) (design : Designs.t) (draft : Drafts.t) n made =
       | Another_text _ -> why
       | Another_try -> later why
       | The_operator -> Printf.sprintf "%s. %s" why Reply.for_the_operator in
-    let has_no_drawing trouble =
-      let address = Kit.address parent in
-      let why = Printf.sprintf "%s has no drawing: %s" address (fst (not_drawn address trouble)) in
+    let of_the_engine answer =
+      Result.map_error (fun trouble -> unanswered (Engine.words_of trouble) trouble) answer in
+    let has_no_drawing ((asked : Drawings.asked), trouble) =
+      let address = Kit.address asked.draft in
+      let because, (_ : string list) = not_drawn address trouble in
+      let why = Printf.sprintf "%s has no drawing by the present engine: %s" address because in
       match trouble with
       | Drawings.Goes_on -> later why
       | Records _ | Flawed _ -> why
       | Unanswered trouble -> unanswered why trouble in
+    let* engine = of_the_engine (Engine.name kit.engine ~until:kit.until) in
     let* before, after = Result.map_error has_no_drawing
-        (Drawings.pair kit.drawings ~before:(asked parent) ~after:(asked draft) made ~until:kit.until) in
+        (Drawings.pair kit.drawings ~engine ~before:(asked parent) ~after:(asked draft) made ~until:kit.until) in
     (match List.split (facts_of_both before.drawn after.drawn) with
      | [], _ -> Error "the two were drawn at other frames"
      | first, second ->
-       let+ difference = Result.map_error (fun trouble -> unanswered (Engine.words_of trouble) trouble)
-           (Engine.ask kit.engine ~until:kit.until (Protocol.differ ~before:first ~after:second ~marks:change.marks)) in
+       let+ difference = of_the_engine
+           (Engine.ask ~drawn_by:after.maker kit.engine ~until:kit.until
+              (Protocol.differ ~before:first ~after:second ~marks:change.marks)) in
        after, Judge.since ~before:before.drawn ~after:after.drawn ~edited:change.edited difference)
 
 let of_draft (kit : Kit.t) design (draft : Drafts.t) ~fetch =

@@ -50,6 +50,7 @@ let of_the_engine = function
   | Not_yet -> "그리는 프로그램이 아직 답하지 않았습니다."
   | Took_too_long _ -> "너무 오래 걸려서 멈췄습니다."
   | Broke_off _ -> "그리는 프로그램이 두 번 꺼졌습니다."
+  | Maker_changed -> "시안을 비교하는 동안 엔진이나 브라우저가 바뀌었습니다. 보고서를 다시 여세요."
   | Another_build _ -> "masc가 새 판으로 바뀌었습니다. 서버를 다시 켜야 합니다."
 
 let why_not = function

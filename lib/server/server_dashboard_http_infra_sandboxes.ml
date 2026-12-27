@@ -117,13 +117,12 @@ let probe_tcp_rtt ~host ~port ~timeout_sec =
 
 let run_background_probe ~base_path =
   let now = Time_compat.now () in
-  let apple_inv =
-    match Keeper_microvm_guest_inventory.read_apple ~timeout_sec:2.0 with
-    | Ok inv -> Some (Ok inv)
-    | Error err -> Some (Error (Keeper_microvm_guest_inventory.error_message err))
-    | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
-    | exception exn -> Some (Error (Printexc.to_string exn))
-  in
+  let inventory_timeout_sec = 2.0 in
+  let apple_inventory () =
+    Keeper_microvm_guest_inventory.read_apple ~timeout_sec:inventory_timeout_sec
+    |> Result.map_error Keeper_microvm_guest_inventory.error_message in
+  let firecracker_inventory () =
+    Sandbox_fleet.read_firecracker_inventory ~base_path ~timeout_sec:inventory_timeout_sec in
   let endpoints =
     Sandbox_fleet.endpoints ~base_path ~observe:(fun ep ->
       probe_tcp_rtt ~host:ep.host ~port:ep.port ~timeout_sec:1.5)
@@ -134,17 +133,18 @@ let run_background_probe ~base_path =
     | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
     | exception exn -> Some (Error (Printexc.to_string exn))
   in
-  let finished_at = Time_compat.now () in
   let snap =
     Sandbox_fleet.build
       ~base_path
-      ~probe:{ phase = Probe_fresh; measured_at = finished_at }
+      ~probe:{ phase = Probe_fresh; measured_at = now }
       ~endpoints
-      ?apple_inventory:apple_inv
+      ~apple_inventory ~firecracker_inventory
       ?tool_series:tool_ser
       ~volume_gc_report:(Server_sandbox_volume_gc_report.envelope_json ~base_path ())
       ()
   in
+  let finished_at = Time_compat.now () in
+  let snap = {snap with fs_probe_state = {phase = Probe_fresh; measured_at = finished_at}} in
   Stdlib.Mutex.protect cache_mu (fun () ->
     match Hashtbl.find_opt cache_tbl base_path with
     | Some entry -> entry.snapshot <- Some (finished_at, Ok snap)

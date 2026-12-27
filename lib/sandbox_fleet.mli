@@ -1,5 +1,5 @@
-(** A local sandbox inventory. The builder joins declarations and cached
-    reports without launching any guests or probes. *)
+(** Sandbox inventory. Only the background builder supplies guest probes.
+    No inventory action launches a guest. *)
 
 open Sandbox_fleet_types
 
@@ -18,17 +18,22 @@ val endpoints :
     declaration it measured, including that declaration's note. The caller
     owns [observe] and any network activity. *)
 
+val read_firecracker_inventory :
+  base_path:string -> timeout_sec:float ->
+  ((string * (guest_presence * agent_socket)) list, string) result
+
 val build :
   base_path:string ->
   probe:probe_state ->
   endpoints:endpoints ->
-  ?apple_inventory:(Keeper_microvm_guest_inventory.t, string) result ->
+  ?apple_inventory:(unit -> (Keeper_microvm_guest_inventory.t, string) result) ->
+  ?firecracker_inventory:(unit -> ((string * (guest_presence * agent_socket)) list, string) result) ->
   ?tool_series:(Tool_metrics_series.t, string) result ->
   ?volume_gc_report:Yojson.Safe.t ->
   unit ->
   fleet_snapshot
 (** Project the provided observations with a single Keeper profile snapshot.
-    An omitted inventory has no observations of guest presence. An
+    Each declared backend uses at most one inventory call. An
     omitted or failed tool read produces an explicit absence at all levels.
     Only the fleet includes calls whose Keeper was not recorded. *)
 

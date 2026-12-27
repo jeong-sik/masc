@@ -455,6 +455,8 @@ microvm_backend = %S
   in
   declare "apple" "apple_container";
   declare "another" "microsandbox";
+  declare "fc-first" "firecracker";
+  declare "fc-second" "firecracker";
   let runtime = Config_dir_resolver.runtime_toml_path_for_base_path ~base_path in
   write_file runtime {|[exec.ssh.endpoints.dev]
 host = "builder.local"
@@ -464,10 +466,10 @@ note = "selected"
 |};
   seed_keeper_toml ~base_path ~name:"remote" ~profile:"remote_ssh" ~remote_endpoint:"dev" ();
   let now = 1234. in
-  let fleet ?apple_inventory ?(phase = Probe_warming) reachability =
+  let fleet ?apple_inventory ?firecracker_inventory ?(phase = Probe_warming) reachability =
     let endpoints = Sandbox_fleet.endpoints ~base_path ~observe:(fun _ -> reachability) in
     Sandbox_fleet.build ~base_path ~probe:{ phase; measured_at = now } ~endpoints
-      ?apple_inventory ()
+      ?apple_inventory ?firecracker_inventory ()
   in
   let warm = fleet Ssh_probe_pending in
   let inventory =
@@ -483,9 +485,22 @@ note = "selected"
     | Error error -> Alcotest.fail (Inventory.error_message error)
   in
   let probed =
-    fleet ~apple_inventory:(Ok inventory) ~phase:(Probe_error "refresh")
+    fleet ~apple_inventory:(fun () -> Ok inventory) ~phase:(Probe_error "refresh")
       (Ssh_reachable { rtt_ms = 7.; measured_at = now })
   in
+  let guest = List.find (fun row -> row.mg_keeper = "fc-first") warm.fs_microvm_guests in
+  let calls = ref 0 in
+  let firecracker_inventory () =
+    incr calls;
+    Ok [guest.mg_guest_name, (Gp_running, Sock_present "vsock")] in
+  let observed = fleet ~firecracker_inventory Ssh_probe_pending in
+  let selected name = List.find (fun row -> row.mg_keeper = name) observed.fs_microvm_guests in
+  Alcotest.(check int) "one provider read for both Keepers" 1 !calls;
+  Alcotest.(check bool) "only Firecracker knows its running generation" true
+    ((selected "fc-first").mg_presence = Gp_running &&
+     (selected "fc-first").mg_agent_socket = Sock_present "vsock" &&
+     (selected "fc-second").mg_presence = Gp_absent &&
+     (selected "apple").mg_presence = Gp_probe_pending);
   Alcotest.(check int) "Apple observations count only Apple guests" 1
     probed.fs_summary.sum_microvm_running;
   let presence name =

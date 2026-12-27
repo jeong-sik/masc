@@ -1552,7 +1552,8 @@ export function AddonsTab(props: WorkspaceViewProps) {
   // A second queue above the editor moves the field whenever a model resumes.
   // Keep unmatched waits and host failures visible, even with an older worker.
   const waits = selectedInstance?.host_requests?.waiting
-  const queueInSettings = inWorkshopSettings && Array.isArray(waits) && waits.length > 0
+  const queueInSettings = inWorkshopSettings && !selectedInstance?.host_requests?.issue
+    && Array.isArray(waits) && waits.length > 0
     && observedRuns.filter(run => run.progress.modelWait).length === waits.length
   const queue = !rackError && selectedInstance && html`
     <${AddonHostStatus} instance=${selectedInstance} refresh=${() => void loadAddons('manual')} />`

@@ -375,6 +375,8 @@ else
       { remove_shard_executables && remove_outside_test_dir "${first}" "${past}"; } 2>&1 \
         | tee -a "${CI_TEST_LOG_FILE}" \
         || log "[targeted] WARN - ${shard_tag}: removing executables failed"
+      trim_targeted_cache 2>&1 | tee -a "${CI_TEST_LOG_FILE}" \
+        || log "[targeted] WARN - ${shard_tag}: trimming the Dune cache failed"
     fi
   done
   rm -f "${kept_executables_file}"

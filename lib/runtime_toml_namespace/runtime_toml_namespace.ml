@@ -7,7 +7,6 @@ type t =
   | Lsp
   | Typesafeai
   | Skills
-  | Fusion
   | Keeper_readers
   | Voice
   | Tui
@@ -73,7 +72,6 @@ let key = function
   | Lsp -> "lsp"
   | Typesafeai -> "typesafeai"
   | Skills -> "skills"
-  | Fusion -> "fusion"
   | Keeper_readers -> "keeper_readers"
   | Voice -> "voice"
   | Tui -> "tui"

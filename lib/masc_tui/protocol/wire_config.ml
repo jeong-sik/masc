@@ -637,13 +637,12 @@ let split_dotted_segments raw =
     acc := strip_quotes (Buffer.contents buf) :: !acc;
     List.rev !acc
 
-(* Settings keeps what the Models screen has no place for: Fusion, the context
-   limit in a Keeper's own file, and the order of a Keeper that is not made
-   yet. *)
+(* Settings keeps the context limit in a Keeper's own file and the order
+   chosen while creating a Keeper. *)
 let decode_field_left_to_settings target json =
   let* table = required_string_field json "table" in
   match split_dotted_segments table, target with
-  | ("fusion" | "keeper") :: _, (Target_runtime | Target_keeper _ | Target_keeper_create)
+  | "keeper" :: _, (Target_runtime | Target_keeper _ | Target_keeper_create)
   | "runtime" :: "assignments" :: _, Target_keeper_create ->
       Result.map Option.some (decode_schema_field_with_meta json)
   | _, (Target_runtime | Target_keeper _ | Target_keeper_create) -> Ok None

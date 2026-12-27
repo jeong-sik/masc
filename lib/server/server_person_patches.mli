@@ -8,12 +8,14 @@
     [savePatch] and [deletePatch] do, with the writer {!Patchbay_caller}
     reads from the caller. *)
 
-(** The stored patches that parse, each with whose it is, whether the caller
+(** The stored patches that parse and pass {!Patchbay_caller.can_read}.
+    Only an operator session sees patches with model seats.
+    Each visible patch names whose it is, whether the caller
     may save it back unchanged, the cables that would deliver nothing to
     their Keeper with the patch enabled and why
     ({!Patchbay_keeper_delivery.undelivered_cables}, over the records in [trusted]),
-    its revision ({!Patchbay_patch_store.revision}) and its document; then
-    the stored files that were refused, by id or file name and reason.
+    its revision ({!Patchbay_patch_store.revision}) and its document.
+    Refused files are reported separately by id or file name and reason.
     [trusted] is the snapshot that judged the caller. *)
 val list :
   base_path:string ->

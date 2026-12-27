@@ -629,8 +629,12 @@ it('keeps the focus by the order that was removed', async () => {
   const menu = within(card('old')).getByRole('button', { name: '「old」 순서 고치기' })
   menu.focus()
   await press(menu)
+  expect(screen.getByRole('menuitem', { name: /^이름 변경.*패치/ })).toBeTruthy()
+  const remove = screen.getByRole('menuitem', { name: /^삭제.*패치/ })
+  expect(server.sent).toHaveLength(0)
   server.saves(at('r2', { orders: [makeOrder('main', [sol, terra]), makeOrder('review', [terra])] }))
-  await press(screen.getByRole('menuitem', { name: '삭제' }))
+  await press(remove)
+  expect(server.sent.map(({ changes }) => changes)).toEqual([[{ change: 'remove_order', order: 'old' }]])
   expect(document.activeElement).toBe(screen.getByRole('button', { name: '새 순서' }))
 })
 

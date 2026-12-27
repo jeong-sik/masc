@@ -1154,7 +1154,6 @@ let validate_stores_cmd =
    - [Runtime_config_commit.validate_config_text], the rest of the save check. Its checks
      that compare the text with the file a save replaces find nothing here,
      because that file is this text;
-   - the [\[fusion\]] table as every Fusion run loads it;
    - boot's runtime initialisation, refused when it would leave an exact-output
      slot out for a missing body deadline, or go past an account, a step of an
      order, a job that is on or a media seat, or a service table nobody reads:
@@ -1230,14 +1229,6 @@ let judge_runtime_config ~base_path path =
         (Printf.printf "runtime.toml warning path=%s: %s\n%!" path)
         (Keeper_runtime_config.validation_warnings report);
       let* () = Runtime_config_commit.validate_config_text ~runtime_config_path:path source_text in
-      let* (_ : Fusion_policy.t) = Masc.Fusion_config_loader.load ~base_path in
-      (* Boot warns of such a seat, and a save finds it on disk already. *)
-      let* seats = Runtime_config_check.fusion_seats_on_no_order source_text in
-      let* () =
-        match seats with
-        | [] -> Ok ()
-        | _ :: _ -> Error (String.concat "; " seats)
-      in
       let* () = Runtime.init_default_degraded_observation observation in
       let* () =
         let degradation = Runtime.exact_slot_degradation () in

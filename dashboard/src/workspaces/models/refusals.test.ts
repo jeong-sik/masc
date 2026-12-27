@@ -1,6 +1,5 @@
 import { expect, it } from 'vitest'
 import { readRefusals } from './refusals'
-import { fusionWords } from './words'
 
 it('reads what a job waits for and which of its models cannot do it, and gives the words of the server for a code it does not know', () => {
   const refusals = [
@@ -16,7 +15,11 @@ it('reads what a job waits for and which of its models cannot do it, and gives t
   expect(readRefusals({ refusals: [{ code: 'something_new', job: 'verifier_exact' }] }, 'all of it')).toEqual([{ code: 'unreadable', message: 'all of it' }])
 })
 
-it('tells a seat of Fusion by its preset, whatever that is called, and leaves one it does not know as the server names it', () => {
-  const { ko } = fusionWords(['my.trio.panel', 'my.trio.judge', 'duo.referee'])
-  expect([ko.split('「my.trio」').length, ko.includes('my.trio.'), ko.includes('duo.referee')]).toEqual([2, false, true])
+it('reads the assignments that prevented an order removal and rejects an incomplete answer', () => {
+  const refusal = { code: 'order_in_use', order: 'review', keepers: ['reader'], default: false, spare: true }
+  const refusals = [refusal, { ...refusal, spare: null }]
+  expect(readRefusals({ refusals }, 'could not remove the order')).toEqual([
+    { code: 'order_in_use', order: 'review', keepers: ['reader'], isDefault: false, isSpare: true },
+    { code: 'unreadable', message: 'could not remove the order' },
+  ])
 })

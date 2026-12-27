@@ -82,12 +82,12 @@ let template_identity_questions (ctx : Patchbay_drop_board.patch_context) (tpl :
       [
         {
           Patchbay_drop_intake.field_id = "fusion_id";
-          prompt_ko = "사용할 패널 심의 프로필 슬러그";
+          prompt_ko = "이 패치에서 사용할 패널 이름";
           required = true;
           kind =
             Patchbay_drop_intake.Q_slug
               {
-                placeholder = "joj-panel";
+                placeholder = "trio";
                 suggestions = List.map FC.slug_to_string ctx.Patchbay_drop_board.known_fusions;
               };
         };

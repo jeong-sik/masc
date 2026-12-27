@@ -16,7 +16,7 @@ type candidates =
   }
 
 val resolve : string -> (candidates, route_failure) result
-(** 앞뒤 공백을 뗀 이름의 순서를 찾는다. 런타임 id 는 이름이 아니다. *)
+(** 입력한 이름과 정확히 일치하는 모델 순서를 찾는다. *)
 
 type ('answer, 'failure) walk =
   | Answered of

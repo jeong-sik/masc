@@ -1,29 +1,11 @@
-(** Fusion — 패널과 심판을 돌려 심의 증거를 만드는 오케스트레이터.
+(** Run only the panel and judges connected to the output of this patch.
+    The caller stores the resulting evidence. *)
 
-    {b 비차단은 호출자 책임}: 본 함수는 동기적이다(패널 N + 심판 1 완성을 기다림,
-    ~7× 지연). *)
-
-(** 오케스트레이션 결과 (닫힌 합). *)
-type compute_outcome =
-  | Compute_denied of Fusion_types.deny_reason
-  | Computed of Fusion_types.deliberation_evidence
-
-(** Run the preset's panel, then its [judge] on the panel answers. The preset's
-    [judges] run only under a saved wiring ({!compute_graph_for_patch}). The
-    caller stores the evidence. *)
 val compute_for_patch :
   base_dir:string -> sw:Eio.Switch.t -> net:[ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t ->
-  policy:Fusion_policy.t -> invocation:Patchbay_fusion_receipt.patchbay_fusion_invocation -> compute_outcome
+  plan:Fusion_seat_graph.plan -> invocation:Patchbay_fusion_receipt.patchbay_fusion_invocation ->
+  (Fusion_types.deliberation_evidence, Fusion_seat_graph.error) result
 
-val compute_graph_for_patch :
-  base_dir:string -> sw:Eio.Switch.t -> net:[ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t ->
-  policy:Fusion_policy.t -> graph:Fusion_seat_graph.t -> invocation:Patchbay_fusion_receipt.patchbay_fusion_invocation ->
-  (compute_outcome, Fusion_seat_graph.error) result
-(** Run this invocation's input through precisely the selected panel and judge
-    cables. Invalid wiring returns before allocating a model call. *)
-
-(** Substitute the direct panel and judge I/O while exercising the same
-    policy, wiring, accounting and evidence assembly as production. *)
 module type Panel_effect = sig
   val run
     :  base_dir:string
@@ -82,10 +64,7 @@ module For_testing : sig
   module Make (Panel : Panel_effect) (Judge : Judge_effect) : sig
     val compute_for_patch :
       base_dir:string -> sw:Eio.Switch.t -> net:[ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t ->
-      policy:Fusion_policy.t -> invocation:Patchbay_fusion_receipt.patchbay_fusion_invocation -> compute_outcome
-    val compute_graph_for_patch :
-      base_dir:string -> sw:Eio.Switch.t -> net:[ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t ->
-      policy:Fusion_policy.t -> graph:Fusion_seat_graph.t -> invocation:Patchbay_fusion_receipt.patchbay_fusion_invocation ->
-      (compute_outcome, Fusion_seat_graph.error) result
+      plan:Fusion_seat_graph.plan -> invocation:Patchbay_fusion_receipt.patchbay_fusion_invocation ->
+      (Fusion_types.deliberation_evidence, Fusion_seat_graph.error) result
   end
 end

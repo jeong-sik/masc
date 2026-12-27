@@ -35,7 +35,6 @@ let namespace_stays = function
   | Table.Lsp
   | Table.Typesafeai
   | Table.Skills
-  | Table.Fusion
   | Table.Keeper_readers
   | Table.Voice
   | Table.Tui

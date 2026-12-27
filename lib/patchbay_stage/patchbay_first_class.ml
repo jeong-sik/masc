@@ -197,7 +197,7 @@ let parse_module_addr raw =
         (goal_component gid)
   | Some ("fusion", fid) ->
       Result.map_error
-        (fun e -> "invalid fusion profile id: " ^ e)
+        (fun e -> "invalid panel id: " ^ e)
         (Result.map (fun s -> Mod_fusion s) (validate_slug fid))
   | Some ("board", sb) ->
       Result.map_error
@@ -2089,25 +2089,22 @@ let validate_cable_payload_refs (from_jack : out_jack) (to_jack : in_jack) =
 (* The path that names a cycle starts at its least node. *)
 type turnless_node =
   | Turnless_addon of { run_id : string; installation_id : string }
-  | Turnless_fusion of slug
+  | Turnless_fusion of { patch_id : string; preset : slug }
   | Turnless_utility of { patch_id : string; utility_id : slug }
   | Turnless_walk of { patch_id : string; walk_id : slug }
 [@@deriving eq, ord]
 
-let turnless_node_label ~multi_patch = function
-  | Turnless_utility { patch_id; utility_id } ->
-      if multi_patch && not (String_util.is_blank patch_id) then
-        Printf.sprintf "utility:%s/%s" patch_id utility_id
-      else
-        "utility:" ^ utility_id
+let turnless_node_label ~multi_patch =
+  let local patch_id id =
+    if multi_patch && not (String_util.is_blank patch_id) then patch_id ^ "/" ^ id
+    else id
+  in
+  function
+  | Turnless_utility { patch_id; utility_id } -> "utility:" ^ local patch_id utility_id
   | Turnless_addon { run_id; installation_id } ->
       module_addr_to_string (Mod_addon { run_id; installation_id })
-  | Turnless_fusion id -> "fusion:" ^ id
-  | Turnless_walk { patch_id; walk_id } ->
-      if multi_patch && not (String_util.is_blank patch_id) then
-        Printf.sprintf "walk:%s/%s" patch_id walk_id
-      else
-        "walk:" ^ walk_id
+  | Turnless_fusion { patch_id; preset } -> "fusion:" ^ local patch_id preset
+  | Turnless_walk { patch_id; walk_id } -> "walk:" ^ local patch_id walk_id
 
 module Turnless_key = struct
   type t = turnless_node
@@ -2122,8 +2119,7 @@ let turnless_node_of_addr ~patch_id = function
   | Mod_utility uid -> Some (Turnless_utility { patch_id; utility_id = uid })
   | Mod_addon { run_id; installation_id } ->
       Some (Turnless_addon { run_id; installation_id })
-  | Mod_fusion id -> Some (Turnless_fusion id)
-  (* A walk address resolves only in the patch that declares it. *)
+  | Mod_fusion preset -> Some (Turnless_fusion { patch_id; preset })
   | Mod_walk wid -> Some (Turnless_walk { patch_id; walk_id = wid })
   | Mod_keeper _
   | Mod_group _

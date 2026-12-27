@@ -21,7 +21,6 @@ export function makeOrder(name: string, steps: readonly ModelStep[], over: Parti
     steps,
     answersNow: { step: 0, account: 'a' },
     resumesAt: null,
-    fusionSeats: [],
     spareUnreached: [],
     goesOnToSpare: false,
     ...over,

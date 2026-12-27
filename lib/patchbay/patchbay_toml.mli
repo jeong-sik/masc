@@ -111,6 +111,8 @@ val parse_toml : id:string -> string -> (patch_doc, parse_error) result
     - no unknown keys inside any table and no embedded [id] in [[patch]];
     - each [[[walks]]] table as {!Patchbay_walks.parse_walk} reads it, and a
       placed [walk:<id>] card only for a walk the patch declares;
+    - each panel address names seats of this patch. Each model seat has its
+      own instructions and an optional order;
     - the [[[judges]]] tables as {!Patchbay_judges.parse} reads them;
     - jack strings as {!Patchbay_first_class.parse_out_jack} and
       {!Patchbay_first_class.parse_in_jack} read them;

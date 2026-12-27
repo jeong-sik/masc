@@ -191,7 +191,7 @@ let save_patch ~(config : Workspace_utils.config)
       Save_patch_ok view
 
 (* Catalog entries populate the dock's selectable suggestions. *)
-let dock_catalog ~(config : Workspace_utils.config) ~access ~visible ~installed :
+let dock_catalog ~(config : Workspace_utils.config) ~visible ~installed :
     Patchbay_dock.catalog =
   let rings = Offered_jacks.rings_outside_patch ~installed in
   let base_path = config.base_path in
@@ -229,7 +229,6 @@ let dock_catalog ~(config : Workspace_utils.config) ~access ~visible ~installed 
       (match Goal_store.list_goals_result config () with
        | Ok goals -> List.map (fun (goal : Goal_store.goal) -> goal.id) goals
        | Error _ -> []);
-    fusions = Offered_jacks.fusion_profiles (Offered_jacks.operator_fusion_policy ~base_path access);
     sub_boards = [];
     schedules = [];
     tools =
@@ -316,7 +315,7 @@ let dock_ground ~(config : Workspace_utils.config)
            | Patchbay_toml.Operator _ -> true
            | Patchbay_toml.Person _ | Patchbay_toml.Service -> false);
         dock_catalog =
-          dock_catalog ~config ~access:reader.access ~visible ~installed:dock_installed;
+          dock_catalog ~config ~visible ~installed:dock_installed;
         dock_installed;
       })
     (draft_among_stored ~config_root:(Patch_store.config_root_of config) ~caller:(Some caller)

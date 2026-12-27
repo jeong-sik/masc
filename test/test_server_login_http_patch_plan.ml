@@ -179,6 +179,11 @@ let codex_handoff ~isolated ~existing () =
         | [params] -> params
         | _ -> Alcotest.fail "expected one isolated thread"
       in
+      let cwd = U.member "cwd" thread |> U.to_string in
+      Alcotest.(check string) "the planner runs inside the protected process folder"
+        (Runtime_process_folder.temp_dir ()) (Filename.dirname cwd);
+      Alcotest.(check bool) "the working directory is gone even after isolation fails"
+        false (Sys.file_exists cwd);
       Alcotest.(check bool) "no saved conversation" true (U.member "ephemeral" thread = `Bool true);
       Alcotest.(check bool) "own tools only" true (U.member "isolatedDynamicTools" thread = `Bool true);
       Alcotest.(check (list string)) "two tools, no writer" ["patchbay_catalog"; "patchbay_propose"]

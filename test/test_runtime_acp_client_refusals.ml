@@ -203,6 +203,7 @@ let test_hook_selected_surface_pins_the_session_and_bridge () =
   let declared = [tool] in
   Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
   let pool = Keeper_acp_pool.create () in
+  let cwd = Keeper_acp_pool.Keeper_folder "fixed" in
   let turn previous ~choice ~names ~reuse =
     let previous_settlement, turn_count, required_tool_surface_sha256 =
       match previous with
@@ -211,7 +212,7 @@ let test_hook_selected_surface_pins_the_session_and_bridge () =
     let claim_plan : Store.claim_plan = { previous_settlement; turn_count; required_tool_surface_sha256 } in
     let prepared = prepare_tool_choice ~tools:declared ~turn_count choice in
     let plan, digest = match Acp.reconcile_prepared_tools ~driver:Runtime_acp_driver.Muse_code
-        ~native_posture:Runtime_native_tools.Native_none ~claim_plan prepared with
+        ~native_posture:Runtime_native_tools.Native_none ~cwd ~claim_plan prepared with
       | Ok surface -> surface
       | Error error -> fail (Agent_core.Error.to_string error) in
     check bool "durable resume eligibility" reuse (Option.is_some plan.previous_settlement);
@@ -222,11 +223,11 @@ let test_hook_selected_surface_pins_the_session_and_bridge () =
          tool_surface_sha256=old_digest; frame=Keeper_repetition_snapshot.empty} in
       check bool "a current Gate accepts exactly the matching prepared catalog" reuse
         (Result.is_ok (Acp.reconcile_prepared_tools ~continuation ~driver:Runtime_acp_driver.Muse_code
-          ~native_posture:Runtime_native_tools.Native_none ~claim_plan prepared))) previous;
+          ~native_posture:Runtime_native_tools.Native_none ~cwd ~claim_plan prepared))) previous;
     let key : Keeper_acp_pool.key =
       { keeper_name = "surface"; runtime_id = "muse.fixture"; tool_surface_sha256 = digest;
-        process_config_sha256 = Agent_core_sha256.digest_string "fixed";
-        cwd = Keeper_acp_pool.Keeper_folder "fixed"; dangerously_skip_permissions = false } in
+        process_config_sha256 = Agent_core_sha256.digest_string "fixed"; cwd;
+        dangerously_skip_permissions = false } in
     let cached = Keeper_acp_pool.find_opt pool key in
     check bool "reuses the child with the same pinned catalog" reuse (Option.is_some cached);
     let bridge = match cached with
@@ -273,8 +274,10 @@ let test_previous_acp_tool_surface () =
     let plan = Store.plan_claim ~expected ~client_kind:Acp ~runtime_id
         |> Result.map_error Store.claim_error_to_string |> require in
     let prepared = prepare_tool_choice ~tools ~turn_count:plan.turn_count None in
+    (* A host with a folder made for it alone: no session names that one. *)
     let reconcile ?continuation () = Keeper_acp_runtime.For_testing.reconcile_prepared_tools
-        ?continuation ~driver:Runtime_acp_driver.Muse_code ~native_posture ~claim_plan:plan prepared in
+        ?continuation ~driver:Runtime_acp_driver.Mistral_vibe ~native_posture
+        ~cwd:Keeper_acp_pool.Isolated_per_spawn ~claim_plan:plan prepared in
     let ordinary, digest = reconcile () |> Result.map_error Agent_core.Error.to_string |> require in
     check bool "the old digest proves this effective catalog" resumable
       (Agent_core_sha256.equal old_digest digest);
@@ -301,6 +304,48 @@ let test_previous_acp_tool_surface () =
   in
   old_settlement "legacy-empty" ~tools:[] ~resumable:true;
   old_settlement "legacy-nonempty" ~tools:[tool] ~resumable:false
+;;
+
+(* A host may go on in the folder a session was made in, whatever folder the
+   load request names, and that folder may be one a sandbox writes. It reads
+   the settings there also when it has no tools of its own. *)
+let test_a_session_made_in_another_folder_is_not_resumed () =
+  let module Acp = Keeper_acp_runtime.For_testing in
+  let module Store = Keeper_official_client_session_store in
+  let settled : Store.settlement = { session_id = "session"; turn_id = "turn" } in
+  let prepared = prepare_tool_choice ~tools:[] ~turn_count:2 None in
+  let reconcile ?continuation ~native_posture ~cwd required_tool_surface_sha256 =
+    let claim_plan : Store.claim_plan =
+      { previous_settlement = Some settled; turn_count = 2; required_tool_surface_sha256 } in
+    Acp.reconcile_prepared_tools ?continuation ~driver:Runtime_acp_driver.Muse_code
+      ~native_posture ~cwd ~claim_plan prepared
+  in
+  let here = Keeper_acp_pool.Keeper_folder "/config/acp-workspaces/keeper" in
+  let sandbox_tree = Keeper_acp_pool.Keeper_folder "/base/.masc/playground/docker/keeper" in
+  let resumed ~native_posture ~made_in =
+    let ok = function Ok value -> value | Error error -> fail (Agent_core.Error.to_string error) in
+    let _, stored = reconcile ~native_posture ~cwd:made_in None |> ok in
+    let plan, _ = reconcile ~native_posture ~cwd:here (Some stored) |> ok in
+    let gate : Keeper_semantic_execution.official_client_checkpoint =
+      { client_kind = Acp; runtime_id = "muse.fixture"; session_id = settled.session_id
+      ; turn_id = settled.turn_id; tool_surface_sha256 = stored
+      ; frame = Keeper_repetition_snapshot.empty } in
+    let resumed = Option.is_some plan.previous_settlement in
+    check bool "a turn that waited at the Gate goes the same way" resumed
+      (Result.is_ok (reconcile ~continuation:gate ~native_posture ~cwd:here (Some stored)));
+    resumed
+  in
+  List.iter
+    (fun native_posture ->
+       check bool "a session made in this folder is resumed" true
+         (resumed ~native_posture ~made_in:here);
+       check bool "one made in a sandbox's tree is not" false
+         (resumed ~native_posture ~made_in:sandbox_tree);
+       check bool "nor is one stored without its folder" false
+         (resumed ~native_posture ~made_in:Keeper_acp_pool.Isolated_per_spawn))
+    [ Runtime_native_tools.Native_none; Runtime_native_tools.Native_read
+    ; Runtime_native_tools.Native_full
+    ]
 ;;
 
 (* [kimi acp] answers a prompt it could not run with [end_turn]; the client
@@ -1257,5 +1302,7 @@ let suites =
       ; test_case "hook-selected tools pin the session and bridge" `Quick
             test_hook_selected_surface_pins_the_session_and_bridge
       ; test_case "previous ACP tool surfaces on a cold resume" `Quick test_previous_acp_tool_surface
+      ; test_case "a session made in another folder is not resumed" `Quick
+            test_a_session_made_in_another_folder_is_not_resumed
       ] )
   ]

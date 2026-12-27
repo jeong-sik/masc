@@ -783,11 +783,10 @@ let captured_environment (captured : captured_tool_identity) ~keeper_name ~conta
 ;;
 
 let local_snapshot_of_capture (captured : captured_tool_identity) =
-  let prefix = match captured.kind with
-    | Captured_unconfigured -> "masc-gh-tool-empty-"
-    | Captured_configured _ -> "masc-gh-tool-" in
-  let snapshot = Filename.temp_dir prefix "" in
-  Unix.chmod snapshot 0o700;
+  let purpose = match captured.kind with
+    | Captured_unconfigured -> "gh-tool-empty"
+    | Captured_configured _ -> "gh-tool" in
+  let snapshot = Runtime_process_folder.create ~purpose in
   let cleanup = snapshot_cleanup snapshot in
   let rec write = function
     | [] -> Unix.chmod snapshot 0o500; Ok (snapshot, cleanup)
@@ -1195,7 +1194,7 @@ let observe ~config ~keeper_name ~hostname =
          let host_env = minimal_host_process_env () in
          let effective_host_env = github_probe_env base_env in
          let probe_with_ephemeral_config env =
-           let probe_dir = Filename.temp_dir "masc-gh-observe-" "" in
+           let probe_dir = Runtime_process_folder.create ~purpose:"gh-observe" in
            let cleanup () =
              let release () =
                try Fs_compat.remove_tree probe_dir with
@@ -1208,7 +1207,6 @@ let observe ~config ~keeper_name ~hostname =
            Fun.protect
              ~finally:cleanup
              (fun () ->
-                Unix.chmod probe_dir 0o700;
                 auth_result_of_command
                   ~redact
                   ~env:(overlay_config_env ~config_dir:probe_dir env)

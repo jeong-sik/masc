@@ -35,6 +35,8 @@ let acquire calls =
       Ok (sha256 ^ " *Docker.dmg\n")
     | ["/usr/bin/curl";"--fail";"--silent";"--show-error";"--location";"--proto";"=https";"--proto-redir";"=https";"--output";path;url] ->
       check string "official image URL" "https://desktop.docker.com/mac/main/arm64/Docker.dmg" url;
+      check bool "curl writes where no Keeper's command enters" true
+        (String.starts_with ~prefix:(Runtime_process_folder.temp_dir () ^ Filename.dir_sep) path);
       Out_channel.with_open_bin path (fun output -> output_string output payload); Ok ""
     | _ -> platform calls argv in
   match D.acquire ~host ~run with Ok artifact -> artifact | Error error -> fail (D.error_message error)

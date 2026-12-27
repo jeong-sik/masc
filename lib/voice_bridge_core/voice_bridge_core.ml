@@ -20,12 +20,14 @@ let default_timeout_seconds = 5.0
 
 let playback_dedup_window_sec = 30.0
 
-(** Distributed playback lock. Uses an OS-level flock on a file in the host
-    runtime directory so multiple MASC processes on the same host serialize
-    audible output, not just fibers inside one process. *)
+(** Distributed playback lock. Uses an OS-level flock on a file in the folder
+    that this user's MASC processes share, so multiple MASC processes on the
+    same host serialize audible output, not just fibers inside one process.
+    Raises [Sys_error] when that folder is not this user's own. *)
 let playback_lock_path () =
-  let host = Host_config.host () in
-  Filename.concat host.run_dir "masc_voice_playback.lock"
+  match Runtime_process_folder.private_dir () with
+  | Ok dir -> Filename.concat dir "voice-playback.lock"
+  | Error detail -> raise (Sys_error detail)
 
 (* [dedup_until] rather than the instant playback finished: the window was
    measured by subtracting the wall clock from the stored instant, so an NTP

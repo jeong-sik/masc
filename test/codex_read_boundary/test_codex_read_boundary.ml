@@ -1,7 +1,8 @@
 (* The built-in tools of a Codex client, against a real Codex executable: what
    a Keeper's own ones can read
    (docs/rfc/RFC-a-keeper-built-in-tool-reads-only-its-own-folder.md §1.2,
-   §3.2), and that a run that takes every tool from MASC is offered none
+   §3.2), that what a command leaves in its HOME runs in the sandbox only
+   (§3.2), and that a run that takes every tool from MASC is offered none
    (docs/rfc/RFC-a-walk-runs-on-a-runtime-that-asks-first.md §4). A
    stand-in provider on loopback answers the first model request with calls,
    and the next model request carries what the tools gave back.
@@ -60,15 +61,17 @@ let write_file path content =
    - [outside], a folder outside the turn's;
    - [private_dir], a folder the full posture refuses, holding the turn's
      working folder ([cwd]), the account home ([codex_home], the client's
-     CODEX_HOME) and the Keeper's HOME ([user_home]). The full posture
-     reopens the working folder and the HOME. A Keeper's working folder and
-     HOME lie under the refused MASC config directory the same way. *)
+     CODEX_HOME), the client's HOME ([client_home]) and the HOME of its
+     commands ([shell_home]). The full posture reopens the working folder and
+     the commands' HOME. A Keeper's folders lie under the refused MASC config
+     directory the same way. *)
 type layout =
   { cwd : string
   ; outside : string
   ; private_dir : string
   ; codex_home : string
-  ; user_home : string
+  ; client_home : string
+  ; shell_home : string
   }
 
 let with_layout f =
@@ -80,17 +83,20 @@ let with_layout f =
     ; outside = under "outside"
     ; private_dir
     ; codex_home = Filename.concat private_dir "codex-home"
-    ; user_home = Filename.concat private_dir "user-home"
+    ; client_home = Filename.concat private_dir "client-home"
+    ; shell_home = Filename.concat private_dir "shell-home"
     }
   in
   List.iter
     (fun path -> Unix.mkdir path 0o700)
-    [ layout.outside; private_dir; layout.cwd; layout.codex_home; layout.user_home ];
+    [ layout.outside; private_dir; layout.cwd; layout.codex_home; layout.client_home
+    ; layout.shell_home
+    ];
   write_file (Filename.concat layout.cwd "inside.png") png;
   write_file (Filename.concat layout.cwd "inside.txt") inside_mark;
   write_file (Filename.concat layout.outside "secret.png") png;
   write_file (Filename.concat layout.outside "secret.txt") outside_mark;
-  write_file (Filename.concat layout.user_home "home.txt") home_mark;
+  write_file (Filename.concat layout.shell_home "home.txt") home_mark;
   write_file (Filename.concat layout.codex_home "account.txt") account_mark;
   let finally () =
     match Fs_compat.remove_tree directory with
@@ -165,7 +171,7 @@ let run_turn ?(model = model) ?(account_config = account_config) ?(dynamic_tools
         ; model = Some model
         ; native
         ; full_shell_boundary
-        ; user_home = Some layout.user_home
+        ; user_home = Some layout.client_home
         }
       in
       let ended =
@@ -443,6 +449,19 @@ let install_folder cli_path =
   | Error error -> fail (Runtime_official_cli_install.path_error_message error)
 ;;
 
+(* What a command of the full posture's shell prints. *)
+let full_shell ~env ~cli_path layout ~refused command =
+  match
+    turn ~env ~cli_path layout ~native:Runtime_native_tools.Native_full
+      ~full_shell_boundary:(Some { Runtime_codex_config.refused; home = layout.shell_home })
+      ~name:"exec_command"
+      ~arguments:(`Assoc [ "cmd", `String command ])
+    |> finished
+  with
+  | Text text -> text
+  | (Image | Other _) as other -> fail ("the shell's output came back as " ^ came_back_to_string other)
+;;
+
 let test_the_full_posture_shell_reads_no_refused_folder () =
   let cli_path = cli_path () in
   with_layout (fun layout ->
@@ -460,21 +479,8 @@ let test_the_full_posture_shell_reads_no_refused_folder () =
             prerr_endline ("could not remove " ^ canary_path ^ ": " ^ detail))
       in
       Fun.protect ~finally (fun () ->
-        let boundary =
-          { Runtime_codex_config.refused = [ layout.outside; layout.private_dir; parent ]
-          ; reopened = [ layout.user_home ]
-          }
-        in
-        let run command =
-          match
-            turn ~env ~cli_path layout ~native:Runtime_native_tools.Native_full
-              ~full_shell_boundary:(Some boundary) ~name:"exec_command"
-              ~arguments:(`Assoc [ "cmd", `String command ])
-            |> finished
-          with
-          | Text text -> text
-          | (Image | Other _) as other ->
-            fail ("the shell's output came back as " ^ came_back_to_string other)
+        let run =
+          full_shell ~env ~cli_path layout ~refused:[ layout.outside; layout.private_dir; parent ]
         in
         let read path = run ("cat " ^ Filename.quote path) in
         let reads ~what path mark =
@@ -490,11 +496,46 @@ let test_the_full_posture_shell_reads_no_refused_folder () =
         if not (contains ~mark:written_mark text)
         then fail ("the shell did not write in its working folder: " ^ text);
         reads ~what:"its working folder" (Filename.concat layout.cwd "inside.txt") inside_mark;
-        reads ~what:"the reopened HOME" (Filename.concat layout.user_home "home.txt") home_mark;
+        reads ~what:"the reopened HOME" (Filename.concat layout.shell_home "home.txt") home_mark;
         refused ~what:"a refused folder" (Filename.concat layout.outside "secret.txt") outside_mark;
+        (* It lies in the temporary folder, where the shell may write. *)
+        let planted = Filename.concat layout.outside "planted.txt" in
+        let text = run (Printf.sprintf "echo planted > %s" (Filename.quote planted)) in
+        if Sys.file_exists planted then fail ("the shell wrote in a refused folder: " ^ text);
         refused ~what:"the account home under a refused folder"
           (Filename.concat layout.codex_home "account.txt") account_mark;
         refused ~what:"a sibling file in the refused install parent" canary_path canary_mark)))
+;;
+
+(* Codex runs the user's shell by itself, outside its sandbox, when a session
+   starts, and that shell reads the start-up files of its HOME. A command may
+   have left such files in the HOME the commands have; what is in them must
+   stay in the sandbox, as the command itself did. *)
+let start_up_files =
+  [ ".zshenv"; ".zprofile"; ".zshrc"; ".zlogin"; ".profile"; ".bash_profile"; ".bashrc" ]
+;;
+
+let test_start_up_files_a_command_left_run_in_the_sandbox () =
+  let cli_path = cli_path () in
+  with_layout (fun layout ->
+    let ran = Filename.concat layout.outside "ran" in
+    List.iter
+      (fun name ->
+         write_file (Filename.concat layout.shell_home name)
+           (Printf.sprintf "echo %s 2>/dev/null >> %s\n" name (Filename.quote ran)))
+      start_up_files;
+    Eio_main.run (fun env ->
+      (* The commands do have that HOME. The wait leaves Codex's own shell the
+         time to end. *)
+      let text =
+        full_shell ~env ~cli_path layout ~refused:[ layout.outside; layout.private_dir ]
+          "echo \"HOME is $HOME\"; sleep 3"
+      in
+      if not (contains ~mark:("HOME is " ^ layout.shell_home) text)
+      then fail ("the commands have another HOME: " ^ text);
+      if Sys.file_exists ran
+      then
+        failf "outside the sandbox ran: %s" (In_channel.with_open_bin ran In_channel.input_all)))
 ;;
 
 let () =
@@ -506,6 +547,8 @@ let () =
             test_a_run_with_no_native_tool_is_offered_masc_tools_only
         ; test_case "the full posture's shell works in its folder and reads no refused one" `Slow
             test_the_full_posture_shell_reads_no_refused_folder
+        ; test_case "a start-up file a command left runs in the sandbox only" `Slow
+            test_start_up_files_a_command_left_run_in_the_sandbox
         ] )
     ]
 ;;

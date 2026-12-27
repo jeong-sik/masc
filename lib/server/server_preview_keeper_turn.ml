@@ -271,7 +271,7 @@ let client_mgr clock =
    gets the real path as its directory, as a verification does. The
    directory is removed after the turn. *)
 let in_private_dir ~env turn =
-  match Filename.temp_dir "masc-keeper-turn-" "" |> Unix.realpath with
+  match Runtime_process_folder.create ~purpose:"keeper-turn" |> Unix.realpath with
   | exception (Unix.Unix_error _ | Sys_error _) ->
     Error (E.Server_unavailable "The private turn directory could not be made.")
   | private_dir ->

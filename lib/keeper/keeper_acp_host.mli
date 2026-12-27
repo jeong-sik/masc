@@ -159,6 +159,6 @@ val serve_tools
 (** Answers the agent's tool calls with this turn's tools until the body ends
     or calls [withdraw]. *)
 
-val native_cwd_of_posture : config_dir:string option -> temp_dir:string -> base_path:string -> keeper_name:string -> sandbox_profile:Keeper_types_profile_sandbox.sandbox_profile option -> driver:Runtime_acp_driver.driver -> posture_source:Runtime_native_tools.posture_source -> Runtime_native_tools.posture -> (Keeper_acp_pool.host_cwd, Agent_core.Error.t) result
+val native_cwd_of_posture : config_dir:string option -> base_path:string -> keeper_name:string -> driver:Runtime_acp_driver.driver -> posture_source:Runtime_native_tools.posture_source -> Runtime_native_tools.posture -> (Keeper_acp_pool.host_cwd, Agent_core.Error.t) result
 
 val kept_home_of_driver : base_path:string -> keeper_name:string -> Runtime_acp_driver.driver -> (string option, Agent_core.Error.t) result

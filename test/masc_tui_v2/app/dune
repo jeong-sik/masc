@@ -26,6 +26,7 @@
   masc_tui_net
   masc_tui_store
   masc_tui_app
+  masc.masc_process
   masc.sse_wire
   masc_core
   fs_compat

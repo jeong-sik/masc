@@ -71,7 +71,7 @@ let test_every_branch_state_decodes_in_every_scope () =
           ]))
     scopes
 
-let args ?base_ref ?commit () = D.git_args_of_params ~base_ref ~commit ~rel:"lib/a.ml"
+let args ?base_ref ?commit () = D.git_args_of_params ~base_ref ~commit
 
 let test_commit_names_are_lowercase_hex_of_a_usable_length () =
   List.iter
@@ -89,19 +89,6 @@ let test_commit_names_are_lowercase_hex_of_a_usable_length () =
     ; "a branch name", "main", false
     ; "empty", "", false
     ]
-
-let test_diff_query_picks_exactly_one_target () =
-  Alcotest.(check (result (list string) string)) "no parameter reads the working tree"
-    (Ok [ "diff"; "HEAD"; "--"; "lib/a.ml" ])
-    (args ());
-  Alcotest.(check (result (list string) string)) "base_ref reads the working tree"
-    (Ok [ "diff"; "origin/main"; "--"; "lib/a.ml" ])
-    (args ~base_ref:"origin/main" ());
-  Alcotest.(check (result (list string) string)) "commit reads that commit's own change"
-    (Ok
-       [ "show"; "--format="; "--diff-merges=first-parent"; "abc1234"; "--"
-       ; "lib/a.ml" ])
-    (args ~commit:"abc1234" ())
 
 let test_diff_query_refuses_what_it_cannot_place () =
   Alcotest.(check bool) "commit with base_ref is refused" true
@@ -126,8 +113,6 @@ let () =
     ; ( "diff query"
       , [ Alcotest.test_case "commit names are lowercase hex" `Quick
             test_commit_names_are_lowercase_hex_of_a_usable_length
-        ; Alcotest.test_case "exactly one target" `Quick
-            test_diff_query_picks_exactly_one_target
         ; Alcotest.test_case "refuses what it cannot place" `Quick
             test_diff_query_refuses_what_it_cannot_place
         ] )

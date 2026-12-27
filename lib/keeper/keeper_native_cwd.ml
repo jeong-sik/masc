@@ -7,10 +7,12 @@
    cwd without asking, and at [Native_full] write there
    (RFC-vibe-holds-the-native-posture-with-its-own-tool-allowlist). base_path
    is the operator's own checkout, with the operator's AGENTS.md and skills in
-   it, so it is never the cwd (#39444). A Keeper whose sandbox mounts its host
-   tree runs in that tree, which lies under the base path. Every other Keeper
-   runs in a private directory of its own outside the base path: the base
-   path holds the server's tokens in [.masc/auth], and from a private
+   it, so it is never the cwd (#39444). Nor is the tree a Keeper's sandbox
+   writes: a client may run git in its cwd by itself, on this host, with options
+   MASC does not choose, and MASC keeps its own git on this host from comparing
+   such a tree ([Repo_git]). MASC's own tools still reach that tree. Every
+   Keeper runs in a private directory of its own outside the base path: the
+   base path holds the server's tokens in [.masc/auth], and from a private
    directory under [.masc] the relative path [../../../auth] reached them
    (#39314). The directory sits in the user's MASC config directory, where
    the install record of the authorization store is also kept outside the
@@ -24,11 +26,17 @@
    roots_from_layer_stack; [home_dir] follows [$HOME]). With the server's
    HOME every Codex Keeper session listed the skills the operator installed
    for their own use (#55195). So a Codex Keeper starts with a HOME of its
-   own under [codex-homes], beside [codex-workspaces], whatever its sandbox
-   profile. It is not the cwd: the cwd can be a checkout (a host tree), and
-   the tools a Keeper runs would leave their dot folders in it.
+   own under [codex-client-homes], beside [codex-workspaces].
    The login stays where it was: Codex keeps it in [$CODEX_HOME/auth.json]
    by default, and [CODEX_HOME] is still the account home.
+
+   The commands it runs at [Native_full] have a second HOME, under
+   [codex-homes], where their tools keep caches and settings. Codex runs the
+   user's shell and git by itself too, outside the sandbox that holds those
+   commands, and files in HOME name programs for both (codex-cli 0.180.0,
+   2026-12-26). So the HOME a command may write is not the one Codex has.
+   Neither is the cwd: the tools a Keeper runs would leave their dot folders
+   among its files.
 
    A Muse Code Keeper starts with a HOME of its own under [muse-homes] for
    the same reason: muse reads the operator's settings, plugins, skills and
@@ -37,14 +45,16 @@
    links back to the operator's sign-in are placed in it on every start
    ([Runtime_muse_home]).
 
-   With no native tools that host also keeps the path of its cwd. muse
-   refuses to resume a session whose first cwd is gone: session/resume and
-   session/load both answer -32603 [session_mcp_base_unavailable], and an
-   empty folder made again at the same path is enough (muse acp 1.5.1, echo
-   provider, 2026-12-23). The folder is in the system's temporary folder, not
-   beside [muse-homes]: muse walks up from its cwd to a folder that has a VCS
-   marker and reads that folder's AGENTS.md and [.mcp.json], and an operator
-   may keep $HOME or the config directory in a repository. *)
+   With no native tools that host also keeps the path of its cwd, under
+   [muse-workspaces]. muse refuses to resume a session whose first cwd is
+   gone: session/resume and session/load both answer -32603
+   [session_mcp_base_unavailable], and an empty folder made again at the same
+   path is enough (muse acp 1.5.1, echo provider, 2026-12-23). muse also reads
+   AGENTS.md and [.mcp.json] in its cwd and in the nearest repository above
+   it, and starts the programs [.mcp.json] names. So the folder is not in the
+   temporary folder, where the commands of a Keeper write. An operator may
+   keep $HOME or the config directory in a repository, so [muse-workspaces]
+   is an empty repository of its own ({!Runtime_empty_repository}). *)
 
 type client =
   | Codex_app_server
@@ -60,8 +70,10 @@ type private_folder_kind =
   | Codex_workspace
   | Claude_workspace
   | Acp_workspace
-  | Codex_home
+  | Codex_client_home
+  | Codex_shell_home
   | Muse_home
+  | Muse_workspace
   | Antigravity_dir
 [@@deriving enumerate]
 
@@ -75,8 +87,10 @@ let folder_name = function
   | Codex_workspace -> "codex-workspaces"
   | Claude_workspace -> "claude-workspaces"
   | Acp_workspace -> "acp-workspaces"
-  | Codex_home -> "codex-homes"
+  | Codex_client_home -> "codex-client-homes"
+  | Codex_shell_home -> "codex-homes"
   | Muse_home -> "muse-homes"
+  | Muse_workspace -> "muse-workspaces"
   | Antigravity_dir -> "antigravity-dirs"
 ;;
 
@@ -85,8 +99,10 @@ let folder_label = function
   | Codex_workspace -> "Codex workspace"
   | Claude_workspace -> "Claude Code workspace"
   | Acp_workspace -> "ACP workspace"
-  | Codex_home -> "Codex home"
+  | Codex_client_home -> "Codex home"
+  | Codex_shell_home -> "Codex shell home"
   | Muse_home -> "Muse home"
+  | Muse_workspace -> "Muse workspace"
   | Antigravity_dir -> "Antigravity folder"
 ;;
 
@@ -181,32 +197,19 @@ let private_folder ~config_dir ~base_path ~keeper_name kind =
         own_private ~what dir)
 ;;
 
-let resolve ~config_dir ~base_path ~keeper_name ~sandbox_profile client =
-  let located =
-    Option.map
-      (fun profile -> profile, Keeper_types_profile_sandbox.tree_location_of_profile profile)
-      sandbox_profile
-  in
+let resolve ~config_dir ~base_path ~keeper_name client =
   catching_file_errors (fun () ->
-    match located with
-    | Some (profile, Keeper_types_profile_sandbox.Shared_mount) ->
-      ignore
-        (Keeper_alerting_path.ensure_sandbox_bundle_for_profile
-           ~config:(Workspace.default_config base_path) ~name:keeper_name
-           ~sandbox_profile:profile
-         : string list);
-      let rel = Keeper_sandbox.host_root_rel_of_profile profile keeper_name in
-      let expected = Filename.concat (Unix.realpath base_path) rel in
-      let canonical = Unix.realpath (Filename.concat base_path rel) in
-      if String.equal canonical (Env_config_core.strip_trailing_slashes expected)
-      then Ok canonical
-      else Error "the Keeper host tree must not traverse symbolic links"
-    | Some (_, Keeper_types_profile_sandbox.Endpoint_owned) | None ->
-      private_folder ~config_dir ~base_path ~keeper_name (workspace_kind client))
+    private_folder ~config_dir ~base_path ~keeper_name (workspace_kind client))
 ;;
 
-let codex_home ~config_dir ~base_path ~keeper_name =
-  catching_file_errors (fun () -> private_folder ~config_dir ~base_path ~keeper_name Codex_home)
+let codex_client_home ~config_dir ~base_path ~keeper_name =
+  catching_file_errors (fun () ->
+    private_folder ~config_dir ~base_path ~keeper_name Codex_client_home)
+;;
+
+let codex_shell_home ~config_dir ~base_path ~keeper_name =
+  catching_file_errors (fun () ->
+    private_folder ~config_dir ~base_path ~keeper_name Codex_shell_home)
 ;;
 
 let muse_home ~config_dir ~base_path ~keeper_name =
@@ -218,17 +221,23 @@ let antigravity_dir ~config_dir ~base_path ~keeper_name =
     private_folder ~config_dir ~base_path ~keeper_name Antigravity_dir)
 ;;
 
-let muse_empty_workspace ~temp_dir ~base_path ~keeper_name =
+(* [git add] in a repository fails on another one inside it that has no
+   commit, unless it is told to pass that one by. *)
+let keep_out_of_a_repository_above ~folder ~name =
+  let ignore_file = Filename.concat folder ".gitignore" in
+  if not (Sys.file_exists ignore_file)
+  then Fs_compat.save_file ignore_file (Printf.sprintf "/.gitignore\n/%s/\n" name)
+;;
+
+let muse_empty_workspace ~config_dir ~base_path ~keeper_name =
   catching_file_errors (fun () ->
-    let name =
-      String.concat "-"
-        [ "masc-muse-workspace"; Agent_core_sha256.hex (Unix.realpath base_path); Agent_core_sha256.hex keeper_name ]
-    in
-    let dir = Filename.concat (Unix.realpath temp_dir) name in
-    (match Unix.mkdir dir 0o700 with
-     | () -> ()
-     | exception Unix.Unix_error (Unix.EEXIST, _, _) -> ());
-    own_private ~what:("Muse workspace " ^ dir) dir)
+    private_folder ~config_dir ~base_path ~keeper_name Muse_workspace
+    |> Result.map (fun dir ->
+      let workspaces = Filename.dirname dir in
+      keep_out_of_a_repository_above ~folder:(Filename.dirname workspaces)
+        ~name:(folder_name Muse_workspace);
+      Runtime_empty_repository.ensure workspaces;
+      dir))
 ;;
 
 let base_folder ~config_dir ~canonical_base =

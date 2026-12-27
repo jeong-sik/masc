@@ -199,7 +199,7 @@ let start ?(on_initialize_error = ignore) ~sw ~proc_mgr ~clock ?fs ~(config : Ru
         ?mcp_server
         native_posture
     in
-    let own_home client =
+    let own_home ~env client =
       if keeps_session
       then Ok (env, None, None, None)
       else
@@ -278,8 +278,18 @@ let start ?(on_initialize_error = ignore) ~sw ~proc_mgr ~clock ?fs ~(config : Ru
          | Error detail ->
            cleanup_gemini_dir ();
            Error (Runtime_acp_error.Invalid_config detail))
-      | Runtime_acp_driver.Kimi_code -> own_home Runtime_acp_home.Kimi_code
-      | Runtime_acp_driver.Mistral_vibe -> own_home Runtime_acp_home.Mistral_vibe
+      | Runtime_acp_driver.Kimi_code ->
+        (* Kimi downloads a search program when the host has none, and unpacks
+           it in the temporary folder before it installs and starts it. The
+           commands of a Codex Keeper write in the one of the server. *)
+        let* env =
+          Runtime_process_folder.environment env
+          |> Result.map_error (fun detail ->
+            cleanup_gemini_dir ();
+            Runtime_acp_error.Invalid_config detail)
+        in
+        own_home ~env Runtime_acp_home.Kimi_code
+      | Runtime_acp_driver.Mistral_vibe -> own_home ~env Runtime_acp_home.Mistral_vibe
       | Runtime_acp_driver.Antigravity -> Ok (env, None, None, None)
     in
     let* host_args =

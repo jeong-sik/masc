@@ -766,6 +766,8 @@ cp "./reference.png" "$exchange/to-keeper/"
 
 Scout calls `keeper_artifact_transfer` with `{"action":"host_list"}` and uses the returned file name in `{"action":"from_host","name":"reference.png","path":"references/reference.png"}`. To return a result, Scout calls `{"action":"to_host","path":"renders/result.png"}`. The host can then copy `"$exchange/from-keeper/result.png"` to its chosen destination. A new output name preserves an earlier result. The existing peer artifact transfer size setting applies in both directions.
 
+A file named `.git` or `HEAD` cannot be sent, neither to this directory nor to a shared folder. The same holds for any file in a folder where git keeps a repository, such as `project/.git`. Git started there would take its settings from that file. For the same reason, do not run `git init --bare` in a folder that a Keeper writes: git would keep the settings of a file named `config` that is already there. Make the repository in an empty folder of your own.
+
 Each Keeper gets its own directories. The files travel through the selected sandbox’s file operations. A host file manager can copy an individual file to a mounted or synced drive using the host’s own account.
 
 #### Hand operator evidence to a Keeper task

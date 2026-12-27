@@ -123,7 +123,9 @@ let write_bundle path sources =
 (* The file is created with owner-only permissions and removed when [k]
    returns or raises. *)
 let with_score_bundle sources k =
-  match Filename.temp_file "masc-score-" ".json" with
+  match
+    Filename.temp_file ~temp_dir:(Runtime_process_folder.temp_dir ()) "score-" ".json"
+  with
   | exception Sys_error detail -> Error detail
   | path ->
       Fun.protect
@@ -244,16 +246,19 @@ let spawn_with_stdio ~theme ~stdin_fd ~stdout_fd ~executable ~args ~stderr_path 
       Fun.protect
         ~finally:(fun () -> close_quietly stderr_fd)
         (fun () ->
-          match
-            let argv = Array.of_list (executable :: args) in
+          let inherited =
             match theme with
-            | None -> Unix.create_process executable argv stdin_fd stdout_fd stderr_fd
-            | Some theme -> Unix.create_process_env executable argv (viewer_environment theme)
-                              stdin_fd stdout_fd stderr_fd
-          with
-          | exception Unix.Unix_error (error, fn, _) ->
-              Error (unix_error_message error fn)
-          | child -> Ok child)
+            | None -> Unix.environment ()
+            | Some theme -> viewer_environment theme
+          in
+          Result.bind (Runtime_process_folder.environment inherited) (fun environment ->
+            match
+              Unix.create_process_env executable (Array.of_list (executable :: args)) environment
+                stdin_fd stdout_fd stderr_fd
+            with
+            | exception Unix.Unix_error (error, fn, _) ->
+                Error (unix_error_message error fn)
+            | child -> Ok child))
 
 let rec wait child =
   match Unix.waitpid [] child with
@@ -263,7 +268,9 @@ let rec wait child =
       Error (unix_error_message error fn)
 
 let run_with_stdio ?theme ~stdin_fd ~stdout_fd ~executable args =
-  match Filename.temp_file "masc-alphatex-" ".err" with
+  match
+    Filename.temp_file ~temp_dir:(Runtime_process_folder.temp_dir ()) "alphatex-" ".err"
+  with
   | exception Sys_error detail -> Error detail
   | stderr_path ->
       Fun.protect

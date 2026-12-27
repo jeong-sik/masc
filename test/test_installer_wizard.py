@@ -228,7 +228,10 @@ print('init complete')
             binary.chmod(0o755)
             helper = ROOT / 'scripts/install-runtime-setup.py'
             before_models = SCRIPT.split('# Check persisted state before init',1)[1].split('# --- 4b. models',1)[0]
+            stage = root / 'stage'
+            stage.mkdir()
             body = ('\nDRY_RUN=0\nSEED_CONFIG=1\nexport TERM=dumb\nBASE_PATH=' + shlex.quote(str(base)) +
+                    '\nRUNTIME_STAGE=' + shlex.quote(str(stage)) +
                     '\nDEST=' + shlex.quote(str(binary)) + '\nGUEST_SHIM=1\ninstall_guest_shim() { printf "shim=%s\\n" "$BASE_PATH"; }' +
                     '\nfetch_bundle_asset() { cp ' +
                     shlex.quote(str(helper)) + ' "$2"; }\n# Check persisted state before init' + before_models +

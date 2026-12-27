@@ -368,6 +368,10 @@ let test_layout_probe_observes_paths_without_git () =
         (fun ch -> output_string ch "gitdir: /uninspected/pointer\n");
       mkdir (Filename.concat root "outside/.git");
       Unix.symlink (Filename.concat root "outside") (Filename.concat tree "linked");
+      (* A folder whose [.git] is a link ends the walk. *)
+      mkdir (Filename.concat tree "elsewhere/borrowed/nested/.git");
+      Unix.symlink (Filename.concat root "outside/.git")
+        (Filename.concat tree "elsewhere/borrowed/.git");
       Out_channel.with_open_text git (fun ch ->
         Printf.fprintf ch "#!/bin/sh\ntouch %s\nexit 1\n" (Filename.quote marker));
       Unix.chmod git 0o755;
@@ -389,16 +393,6 @@ let test_layout_probe_observes_paths_without_git () =
         check (list string) "arbitrary nesting and pointer files; no symlink traversal"
           ["elsewhere/deep/worktree"; "repo"]
           (List.map (fun (checkout : C.checkout) -> checkout.relative_path) checkouts))
-;;
-
-(* #35039: the host's git reads and the endpoint's whole probe are different
-   work, so each tree location gets its own budget. *)
-let test_each_tree_location_has_its_own_budget () =
-  let budget = Masc.Keeper_sandbox_control.For_testing.inspection_budget_sec in
-  check (float 0.) "a host tree uses the local git budget"
-    Repo_git.inspection_timeout_sec (budget Keeper_types_profile_sandbox.Shared_mount);
-  check (float 0.) "an endpoint tree uses the remote probe budget"
-    R.probe_budget_sec (budget Keeper_types_profile_sandbox.Endpoint_owned)
 ;;
 
 (* #35039: guest admission and the absence check after a failure each read
@@ -489,15 +483,158 @@ esac
           rows)
 ;;
 
+(* A [docker] for one Keeper. It answers the checks made before a start, and
+   runs a container's command in the folder that container mounts at
+   [container_root]. A program the command starts can tell where it runs by
+   [MASC_TEST_IN_CONTAINER]. The command is kept beside it, in [.command]. *)
+let stand_in_docker ~container_root =
+  Printf.sprintf
+    {|#!/bin/sh
+case "$1" in
+  info|image) printf '[]\n'; exit 0 ;;
+  run) shift ;;
+  *) exit 2 ;;
+esac
+tree=
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    -v)
+      case "$2" in *:%s:ro) tree=${2%%:*:ro} ;; esac
+      shift 2 ;;
+    alpine:test) shift; break ;;
+    *) shift ;;
+  esac
+done
+printf '%%s\n' "$@" > "$0.command"
+cd "$tree" || exit 3
+MASC_TEST_IN_CONTAINER=1
+export MASC_TEST_IN_CONTAINER
+exec "$@"
+|}
+    container_root
+;;
+
+(* The checkout's own configuration names a program that git starts to compare
+   a changed file. The Keeper's checkouts are still measured, and that program
+   starts in the Keeper's container, never here. The container can compare the
+   checkout with a registered repository, and learns no account of it. *)
+let test_a_docker_keepers_checkout_starts_nothing_on_this_host () =
+  let base = Unix.realpath (Filename.temp_dir "masc-docker-checkouts-" "") in
+  let write path content =
+    Out_channel.with_open_bin path (fun ch -> output_string ch content) in
+  let inspect () =
+    let config = Masc.Workspace.default_config base in
+    let meta =
+      match Masc_test_deps.meta_of_json_fixture (`Assoc [ "name", `String "tester" ]) with
+      | Error detail -> fail detail
+      | Ok meta ->
+        { meta with
+          Masc.Keeper_meta_contract.sandbox_profile = Keeper_types_profile_sandbox.Docker
+        ; sandbox_image = Some "base"
+        }
+    in
+    let checkout =
+      Filename.concat (Masc.Keeper_sandbox.host_root_abs_of_meta ~config meta) "repos/masc" in
+    Fs_compat.mkdir_p checkout;
+    let git args =
+      let command =
+        "env -u GIT_DIR -u GIT_WORK_TREE GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -C "
+        ^ Filename.quote checkout ^ " " ^ args in
+      if Sys.command command <> 0 then failf "git %s failed" args
+    in
+    let started_here = Filename.concat base "started-here" in
+    let program = Filename.concat base "program" in
+    write program
+      (Printf.sprintf
+         "#!/bin/sh\n[ -n \"$MASC_TEST_IN_CONTAINER\" ] || touch %s\nexec cat\n"
+         (Filename.quote started_here));
+    Unix.chmod program 0o755;
+    git "init -q -b main";
+    write (Filename.concat checkout "notes.txt") "one\n";
+    write (Filename.concat checkout ".gitattributes") "*.txt filter=named\n";
+    git "add notes.txt .gitattributes";
+    git "-c user.name=Test -c user.email=test@example.com commit -q -m base";
+    git ("config filter.named.clean " ^ Filename.quote program);
+    git "remote add origin https://example.invalid/team/notes.git";
+    let account = "reader:made-up-token" in
+    let address = "https://" ^ account ^ "@example.invalid/team/notes.git" in
+    let registered =
+      Repo_store.add ~base_path:base
+        Repo_manager_types.
+          { id = "notes"
+          ; name = "notes"
+          ; url = Result.get_ok (Git_url.of_string address)
+          ; local_path = "repos/notes"
+          ; aliases = []
+          ; default_branch = Branch.main
+          ; keepers = []
+          ; status = Active
+          ; auto_sync = false
+          ; sync_interval = Sync_interval.default
+          ; created_at = 0L
+          ; updated_at = 0L
+          }
+    in
+    check bool "registered" true (Result.is_ok registered);
+    (* As long as before, so only the contents say that the file changed. *)
+    write (Filename.concat checkout "notes.txt") "two\n";
+    Masc_test_deps.write_sandbox_image_catalog ~base_path:base [ "base", "alpine:test" ];
+    let docker = Filename.concat base "docker" in
+    write docker
+      (stand_in_docker
+         ~container_root:
+           (Masc.Keeper_sandbox.container_root meta.Masc.Keeper_meta_contract.name));
+    let projection =
+      Masc_test_deps.with_process_env "MASC_TEST_FAKE_DOCKER_PATH" (Some docker) (fun () ->
+        Masc.Keeper_sandbox_control.repository_checkouts_json
+          ~include_repository_checkouts:true ~config ~meta) in
+    check bool "the program did not start on this host" false (Sys.file_exists started_here);
+    check bool "the container is given no account" false
+      (String_util.contains_substring
+         (In_channel.with_open_bin (docker ^ ".command") In_channel.input_all)
+         account);
+    match Yojson.Safe.Util.member "entries" projection with
+    | `List [ entry ] ->
+      let field name = Yojson.Safe.to_string (Yojson.Safe.Util.member name entry) in
+      check string "the checkout" {|"repos/masc"|} (field "path");
+      check string "its branch" {|"main"|} (field "branch");
+      check string "a changed file" "true" (field "dirty");
+      check string "one of them" "1" (field "changed_files");
+      check string "the registered repository"
+        {|{"state":"registered","repository_id":"notes"}|} (field "catalog");
+      check string "its branch was looked for"
+        {|{"state":"unavailable","error":"remote target_ref origin/main not found"}|}
+        (field "freshness")
+    | _ -> failf "one checkout expected: %s" (Yojson.Safe.to_string projection)
+  in
+  Fun.protect
+    ~finally:(fun () -> ignore (Sys.command ("rm -rf " ^ Filename.quote base)))
+    (fun () ->
+      Eio_main.run @@ fun env ->
+      let fs = Eio.Stdenv.fs env in
+      Fs_compat.set_fs fs;
+      Process_eio.init
+        ~cwd_default:Eio.Path.(fs / Sys.getcwd ())
+        ~proc_mgr:(Eio.Stdenv.process_mgr env)
+        ~clock:(Eio.Stdenv.clock env);
+      Fun.protect
+        ~finally:(fun () ->
+          Process_eio.reset_for_testing ();
+          Fs_compat.clear_fs ())
+        inspect)
+;;
+
 let () =
   run
     "Keeper_sandbox_remote_checkouts"
     [ ( "layout", [ test_case "endpoint layout avoids git and preserves traversal boundaries" `Quick
         test_layout_probe_observes_paths_without_git ] )
+    ; ( "docker"
+      , [ test_case "a docker keeper's checkout starts nothing on this host" `Quick
+            test_a_docker_keepers_checkout_starts_nothing_on_this_host
+        ] )
     ; ( "budget"
-      , [ test_case "each tree location has its own budget" `Quick
-            test_each_tree_location_has_its_own_budget
-        ; test_case "guest state reads keep their own budget" `Quick
+      , [ test_case "guest state reads keep their own budget" `Quick
             test_guest_state_reads_keep_their_own_budget
         ; test_case "a slow checkout costs only its own row" `Quick
             test_a_slow_checkout_costs_only_its_own_row

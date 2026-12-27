@@ -19,6 +19,8 @@ class SandboxImageCliTest(unittest.TestCase):
     def exercise(self, runtime, expected_command, failure=False, custom_docker=False, inspect_exit=1):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
+            shared = root / 'shared'
+            shared.mkdir()
             receipt = root / 'receipt.json'
             capture = root / 'capture.py'
             capture.write_text('''import json, os, pathlib, sys
@@ -35,6 +37,7 @@ sys.exit(int(os.environ['TEST_EXIT']))
                                 + shlex.quote(str(capture)) + ' "$0" "$@"\n')
                 fake.chmod(0o755)
             env = dict(os.environ, PATH=str(root) + os.pathsep + os.environ.get('PATH', ''),
+                       TMPDIR=str(shared),
                        TEST_RECEIPT=str(receipt), TEST_EXIT='19' if failure else '0',
                        TEST_INSPECT_EXIT=str(inspect_exit))
             env.pop('MASC_TEST_FAKE_DOCKER_PATH', None)
@@ -61,6 +64,12 @@ sys.exit(int(os.environ['TEST_EXIT']))
             self.assertIn('masc.sandbox.recipe=base', labels)
             if runtime == 'apple_container':
                 self.assertIn('-f', data['args'])
+                # The commands of a Codex Keeper with every built-in tool write in
+                # the shared temporary folder itself, and what they put in the
+                # context would be in the image.
+                context = Path(data['args'][-1])
+                self.assertEqual(context.parent.parent, shared.resolve() / f'masc-{os.geteuid()}')
+                self.assertFalse(context.exists())
             else:
                 self.assertEqual(data['args'][-1], '-')
             recipe = subprocess.run([BINARY, 'sandbox-image', '--print'], env=env,

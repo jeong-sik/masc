@@ -1070,7 +1070,7 @@ for line in sys.stdin:
         let parent_pid = String.trim (read_file_text parent_pid_file) in
         check (option int) "the startup sweep reads whose --gemini-dir it is (#239 interlock)"
           (int_of_string_opt parent_pid)
-          (Runtime_process_folder.owner (Filename.basename gdir));
+          (Runtime_process_folder.owner (Filename.basename (Filename.dirname gdir)));
         check bool "--gemini-dir exists while client is alive" true (Sys.file_exists gdir);
         let session =
           match Runtime_acp_session.new_session client ~cwd:tmp () with

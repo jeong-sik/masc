@@ -596,8 +596,8 @@ let remove_system_prompt_file path =
 ;;
 
 let write_system_prompt_file contents =
-  let path, output = Filename.open_temp_file ~perms:0o600 ~mode:[Open_binary]
-    (Printf.sprintf "masc-claude-system-%d-" (Unix.getpid ())) ".txt" in
+  let path, output = Filename.open_temp_file ~temp_dir:(Runtime_process_folder.temp_dir ())
+    ~perms:0o600 ~mode:[Open_binary] "claude-system-" ".txt" in
   match output_string output contents; close_out output with
   | () -> path
   | exception exn ->

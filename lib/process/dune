@@ -25,6 +25,8 @@
   exec_tap
   with_process
   forked_map
+  runtime_empty_repository
+  runtime_process_folder
   timeout_origin)
  ; Warning 4 (fragile pattern match), 33 (unused open) and 37 (unused constructor) on.
  (flags

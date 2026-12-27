@@ -68,7 +68,7 @@ let test_a_recording_is_a_file_only_while_it_is_read () =
       (* The next server removes the folder of a process that is gone. *)
       Alcotest.(check (option int)) "the folder names the server that made it"
         (Some (Unix.getpid ()))
-        (Runtime_process_folder.owner (Filename.basename (folder_of file)));
+        (Runtime_process_folder.owner (Filename.basename (folder_of (folder_of file))));
       file)
   in
   Alcotest.(check bool) "nothing is left after an answer" false

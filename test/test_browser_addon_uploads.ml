@@ -50,6 +50,8 @@ let live_route_grants_are_its_own () = Eio_main.run (fun _env ->
     let broker=ok (Broker.create ~directory:root) in
     lease_ok (Lease.with_staged_files ~files:["source.bin",(fun () -> Ok "authorized")]
       (fun paths ->
+        check bool "the server's copies lie where no Keeper's command enters" true
+          (List.for_all (String.starts_with ~prefix:(Runtime_process_folder.temp_dir () ^ Filename.dir_sep)) paths);
         let client value = B.Live_route (Some (ok (B.client_id_of_string value))) in
         let live=client (id "11") and other=client (id "12") and verb=command paths and actor="keeper/uploader" in
         List.iter (fun (name, route) ->

@@ -126,15 +126,18 @@ let command state _actor request reqd =
             | Error detail -> fail request reqd `Service_unavailable "unavailable" detail
             | Ok program ->
               let stdin = Eio.Flow.string_source input in
-              let env = Env_keeper_scrub.filter_environment (Unix.environment ()) in
-              match Eio.Process.parse_out mgr Eio.Buf_read.take_all ~stdin ~env
-                      (node :: program :: arguments) with
-              | exception (Eio.Io _ | Unix.Unix_error _) ->
-                  fail request reqd `Service_unavailable "unavailable" "Music Studio could not finish the request"
-              | reply ->
-                  (* The add-on returns its typed command result. JSON-level failures
-                     retain the recovery code used by both TUI and browser editors. *)
-                  Http.Response.bytes ~headers ~content_type:"application/json" reply reqd)
+              match Systhread_host.run ~label:__FUNCTION__ (fun () ->
+                Runtime_process_folder.environment (Env_keeper_scrub.filter_environment (Unix.environment ()))) with
+              | Error detail -> fail request reqd `Service_unavailable "unavailable" detail
+              | Ok env ->
+                match Eio.Process.parse_out mgr Eio.Buf_read.take_all ~stdin ~env
+                        (node :: program :: arguments) with
+                | exception (Eio.Io _ | Unix.Unix_error _) ->
+                    fail request reqd `Service_unavailable "unavailable" "Music Studio could not finish the request"
+                | reply ->
+                    (* The add-on returns its typed command result. JSON-level failures
+                       retain the recovery code used by both TUI and browser editors. *)
+                    Http.Response.bytes ~headers ~content_type:"application/json" reply reqd)
   | (Ok _ | Error _), _ -> fail request reqd `Service_unavailable "unavailable" "Music add-on is unavailable"
 
 let capabilities state _actor request reqd =

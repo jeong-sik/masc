@@ -740,6 +740,37 @@ for line in sys.stdin:
     check (list string) "author and committer" [ "keeper-a"; "keeper-a" ] names)
 ;;
 
+(* Kimi installs and starts what it unpacked in its temporary folder, so that
+   one is not the folder in which the commands of a Codex Keeper write. *)
+let test_start_gives_a_kimi_host_the_private_temporary_folder () =
+  let cwd = Filename.temp_dir "acp-kimi-temporary-" "" in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree cwd) (fun () ->
+    let script = Filename.concat cwd "host.py" and seen = Filename.concat cwd "seen" in
+    Out_channel.with_open_text script (fun oc -> output_string oc
+      {|import json, os, sys
+with open(sys.argv[1], "w") as out:
+    out.write(os.environ["TMPDIR"])
+for line in sys.stdin:
+    request = json.loads(line)
+    if "id" in request:
+        result = {"protocolVersion": 1, "agentCapabilities": {"loadSession": True}}
+        print(json.dumps({"jsonrpc": "2.0", "id": request["id"], "result": result}), flush=True)
+|});
+    Eio_main.run @@ fun env ->
+    let clock = Eio.Stdenv.clock env in
+    let proc_mgr = Runtime_acp_client.foreground_process_mgr ~clock () in
+    Eio.Switch.run @@ fun sw ->
+    let config = { (Runtime_acp_protocol.default_config ~driver:Kimi_code ~cwd) with
+                   cli_path = "python3"; args = [script; seen] } in
+    match Runtime_acp_client.start ~sw ~proc_mgr ~clock ~fs:(Eio.Stdenv.fs env) ~config
+            ~native_posture:Runtime_native_tools.Native_read () with
+    | Error err -> fail (Runtime_acp_error.error_to_string err)
+    | Ok client ->
+      Runtime_acp_connection.close client;
+      check (result string string) "its temporary folder" (Runtime_process_folder.private_dir ())
+        (Ok (In_channel.with_open_text seen In_channel.input_all)))
+;;
+
 (* Every field of the server record a host is started with is read from the
    bridge, so the tool names cannot differ from what the bridge lists. A spec
    a client could not call, one with no string [name], gives no name. *)
@@ -1143,7 +1174,8 @@ let test_kimi_none_session_digest_carries_the_profile () =
     { previous_settlement = None; turn_count = 1; required_tool_surface_sha256 = None } in
   let prepared = prepare_tool_choice ~tools:[ tool ] ~turn_count:1 None in
   let digest driver native_posture =
-    match Acp.reconcile_prepared_tools ~driver ~native_posture ~claim_plan prepared with
+    match Acp.reconcile_prepared_tools ~driver ~native_posture
+            ~cwd:Keeper_acp_pool.Isolated_per_spawn ~claim_plan prepared with
     | Ok (_, digest) -> Agent_core_sha256.to_hex digest
     | Error error -> fail (Agent_core.Error.to_string error)
   in
@@ -1800,6 +1832,8 @@ let suites =
             test_host_environment_names_the_keeper_as_git_author
       ; test_case "start spawns the host with the Keeper as git author" `Quick
             test_start_spawns_the_host_with_the_keeper_as_git_author
+      ; test_case "start gives a Kimi host the private temporary folder" `Quick
+            test_start_gives_a_kimi_host_the_private_temporary_folder
       ; test_case "server record reads every field from the bridge" `Quick
             test_mcp_http_server_of_bridge_reads_every_field_from_the_bridge
       ; test_case "bridge server name per driver" `Quick test_bridge_server_names

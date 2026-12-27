@@ -21,6 +21,9 @@ between existing Linux capacity, managed containers, and managed guests, see
   when provisioning a GitHub identity. Bootstrap uses Python's directory file
   descriptors, as root or under `sudo -n`, to prepare workspaces without
   following symbolic links.
+- `mv -T`, `readlink -f`, `stat -c` and `sha256sum` (GNU coreutils) and `flock`
+  (util-linux) on the remote host. Write and Edit run them there. When one is
+  missing they write nothing, and the error names it.
 - Docker locally when building the static shim or running the live fixture.
 
 Do not put private keys, token files, or generated `artifacts/` in git.
@@ -557,7 +560,12 @@ and works in the Keeper's folder there, `remote_root/<keeper>`. A call without
 - `Edit` and `Write` follow the same rule as on the Keeper's own endpoint: a
   file in the Keeper's folder there is written without approval, and a path
   under that endpoint's `allowed_paths` asks the Gate. The approval names the
-  endpoint, and the approved write runs on that endpoint.
+  endpoint, and the approved write runs on that endpoint. A name whose folder
+  leads out of the Keeper's folder through a symbolic link is refused; in the
+  modes `overwrite` and `append` the refusal names the folder the link leads
+  to. When the name itself is such a link, `overwrite` puts a new file in its
+  place, and `append` and `patch` are refused. A name where a folder, a named
+  pipe or a device stands is refused too.
 
 ### When a keeper is deleted
 

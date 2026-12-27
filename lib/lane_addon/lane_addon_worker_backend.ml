@@ -62,9 +62,11 @@ let backend ~store ~artifact_store () = match !override with
                 (Lane_addon_types.with_max_reply_bytes package package.command) with
               | [] -> Error (Lifecycle.Worker_failed "native command is empty")
               | (_ : string)::arguments -> Ok {Lane_addon_native_worker.executable;arguments} in
-            let env = match package.worker_service with
-              | Mcp_tools | Browser_service _ ->
-                  Some (Browser_addon_environment.project (Unix.environment ())) in
+            let inherited = Browser_addon_environment.project (Unix.environment ()) in
+            let* env = match package.worker_service with
+              | Browser_service _ -> Ok inherited
+              | Mcp_tools -> Lane_addon_instance.offload (fun () -> Runtime_process_folder.environment inherited)
+                  |> Result.map_error (fun detail -> Lifecycle.Worker_failed detail) in
             let* cleanup_context,live_ego=match package.worker_service with
               | Mcp_tools -> Ok (None,None)
               | Browser_service backend -> Lane_addon_instance.offload (fun () ->
@@ -185,7 +187,7 @@ let backend ~store ~artifact_store () = match !override with
                   | Error error -> Lane_addon_native_worker.error_to_string error);
               } in
                match Lane_addon_native_worker.start ~sw ~clock ~installation_id ~admission ~launcher ~contract ~command
-                 ?env
+                 ~env
                  ~grace_seconds:Process_eio.child_exit_grace_seconds ~cwd:Eio.Path.(fs / package.directory)
                  ~artifact_store:store ~on_created:(fun worker ->
                    let* connection = wrap ~ready:false worker in on_created connection;Ok ()) () with

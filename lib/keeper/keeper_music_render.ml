@@ -408,7 +408,7 @@ let run ~executable ~soundfont ~base_path ~keeper_name request =
        when the turn is cancelled during the render too. It is made inside
        the switch because Switch.run raises at entry in a cancelled fiber. *)
     Eio.Switch.run (fun sw ->
-      match Filename.temp_dir "masc-music-render-" "" with
+      match Runtime_process_folder.create ~purpose:"music-render" with
       | exception Sys_error detail -> Error (Render_failed ("scratch directory failed: " ^ detail))
       | dir ->
         Eio.Switch.on_release sw (fun () -> remove_scratch dir);

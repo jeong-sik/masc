@@ -432,10 +432,9 @@ let test_system_prompt_file_is_written_on_the_pool_and_never_stays () =
   @@ fun () ->
   let contents = String.make 100_000 'p' in
   let prompt_files () =
-    let own = Printf.sprintf "masc-claude-system-%d-" (Unix.getpid ()) in
-    Sys.readdir (Filename.get_temp_dir_name ())
+    Sys.readdir (Runtime_process_folder.temp_dir ())
     |> Array.to_list
-    |> List.filter (String.starts_with ~prefix:own)
+    |> List.filter (String.starts_with ~prefix:"claude-system-")
     |> List.sort String.compare
   in
   let with_file use =
@@ -450,6 +449,8 @@ let test_system_prompt_file_is_written_on_the_pool_and_never_stays () =
     with_file (fun path ->
       check bool "absolute path" false (Filename.is_relative path);
       check int "owner only" 0o600 ((Unix.stat path).st_perm land 0o777);
+      check string "in the folder of this process" (Runtime_process_folder.temp_dir ())
+        (Filename.dirname path);
       check string "the whole prompt" contents
         (In_channel.with_open_bin path In_channel.input_all);
       path)

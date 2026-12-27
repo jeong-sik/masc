@@ -1,7 +1,7 @@
 (* Typed host configuration.
 
    - `host ()` is the canonical accessor.
-   - `log_dir`, `run_dir` and `policy_dir` hold host-local runtime paths.
+   - `log_dir` and `policy_dir` hold host-local runtime paths.
    - All record / variant types derive [show] and [eq].
 
    See host_config.mli for the contract. *)
@@ -25,7 +25,6 @@ type t =
   ; sandbox_workspace_root : string
   ; test_mode : test_mode_kind
   ; log_dir : string
-  ; run_dir : string
   ; base_path_lease_root : base_path_lease_root
   ; policy_dir : string
   ; base_path : string option
@@ -72,7 +71,6 @@ let host () =
        then Test
        else Production)
   ; log_dir = tmp
-  ; run_dir = tmp
   ; base_path_lease_root = base_path_lease_root_of_env get_opt
   ; policy_dir = tmp
   ; base_path =

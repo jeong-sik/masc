@@ -70,7 +70,7 @@ find "$M/" -name playground -prune -o -type l -exec ls -ld {} +
 TAG=v0.90.0
 PLATFORM=linux-x64
 URL="https://github.com/jeong-sik/masc/releases/download/$TAG"
-TOOLS="$(mktemp -d)"
+TOOLS="$(mktemp -d "$HOME/masc-upgrade.XXXXXX")"
 for f in SHA256SUMS "masc-deployment-preflight-helper-$PLATFORM" \
          "masc-check-runtime-deployment-preflight-$PLATFORM"; do
   curl -fsSL -o "$TOOLS/$f" "$URL/$f"
@@ -83,7 +83,8 @@ NEW="$TOOLS/masc-deployment-preflight-helper-$PLATFORM"
 GATE="$TOOLS/masc-check-runtime-deployment-preflight-$PLATFORM"
 ```
 
-두 파일 모두 `OK`가 나와야 합니다.
+두 파일 모두 `OK`가 나와야 합니다. 받는 곳은 홈 폴더 아래 `masc-upgrade.`로 시작하는 폴더입니다. 임시
+폴더에는 Keeper의 명령도 쓸 수 있습니다. 다 올린 뒤에 지웁니다.
 
 ## 1. 옛 서버가 도는 동안
 
@@ -2279,7 +2280,7 @@ masc와 함께 설치되는 `masc-addon-worker signal-hub`가 합니다. Python�
 
    ```sh
    # [되돌리기-2]
-   OLD="$(mktemp -d)"
+   OLD="$(mktemp -d "$HOME/masc-upgrade.XXXXXX")"
    curl -fsSL -o "$OLD/install.sh" \
      https://github.com/jeong-sik/masc/releases/download/v0.89.0/install.sh &&
    bash "$OLD/install.sh" --version v0.89.0 --base-path "$BASE" --force --no-wizard

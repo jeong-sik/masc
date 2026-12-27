@@ -33,8 +33,12 @@ def duration(ffmpeg, path):
 
 
 def original_excerpt(ffmpeg, intro, source, seconds):
-    """Keep the station announcement and the first note in one decodable stream."""
-    with tempfile.TemporaryDirectory() as tmp:
+    """Keep the station announcement and the first note in one decodable stream.
+
+    The mix lies beside the announcement. In the system's temporary folder the
+    commands of a Codex Keeper may write.
+    """
+    with tempfile.TemporaryDirectory(dir=intro.parent) as tmp:
         output = Path(tmp) / "mix.mp3"
         subprocess.run([
             ffmpeg, "-nostdin", "-v", "error", "-i", str(intro), "-i", "pipe:0",
@@ -49,8 +53,11 @@ def original_excerpt(ffmpeg, intro, source, seconds):
 
 
 def announced_master(ffmpeg, intro, source):
-    """Render a separate full-length listener recording in the catalog's CBR format."""
-    with tempfile.TemporaryDirectory() as tmp:
+    """Render a separate full-length listener recording in the catalog's CBR format.
+
+    It is mixed beside the announcement, as the excerpt is.
+    """
+    with tempfile.TemporaryDirectory(dir=intro.parent) as tmp:
         music, output = Path(tmp) / "original.mp3", Path(tmp) / "announced.mp3"
         music.write_bytes(source)
         subprocess.run([

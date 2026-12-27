@@ -28,6 +28,8 @@ class UpgradeConfigTest(unittest.TestCase):
             skill = base / '.masc/skills/custom/SKILL.md'
             skill.parent.mkdir(parents=True)
             skill.write_text('operator skill\n')
+            stage = base / 'stage'
+            stage.mkdir()
             binary = base / 'masc'
             binary.write_text('''#!/usr/bin/env bash
 # Stands in for `masc init`, reading its flags the way the binary does:
@@ -132,7 +134,7 @@ curl() {
             commit = 'python3 "$BUNDLE_HELPER" commit --prefix "$PREFIX"'
             script += commit + section(commit, '\nconfigure_shell_path') + '\n'
             self.assertLess(INSTALLER.index('# --- 4. seed minimum config'), INSTALLER.index(commit))
-            env = dict(os.environ, BASE_PATH=str(base), PREFIX=str(base), DEST=str(binary), TEST_RESET=str(int(reset)),
+            env = dict(os.environ, BASE_PATH=str(base), PREFIX=str(base), RUNTIME_STAGE=str(stage), DEST=str(binary), TEST_RESET=str(int(reset)),
                        TEST_INIT_FAILURE=init_failure, TEST_LATER_FAILURE=str(int(later_failure)),
                        TEST_TERMINAL=str(int(bool(terminal))))
             result = subprocess.run(['bash', '-c', script], env=env, text=True, capture_output=True)
@@ -196,9 +198,12 @@ curl() {
     def run_seed_team(self, base, manifest, checksums):
         # seed_team as the installer defines it, with the network and the
         # release checksums replaced by the manifest and hashes given here.
+        stage = base / 'stage'
+        stage.mkdir()
         script = f'''set -euo pipefail
 umask 022
 BASE_PATH={base}
+RUNTIME_STAGE={stage}
 REPO=fixture/repo
 VERSION=v0.0.0
 DRY_RUN=0

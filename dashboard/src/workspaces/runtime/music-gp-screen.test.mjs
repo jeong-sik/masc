@@ -3,6 +3,7 @@ import { expect, it, onTestFinished, vi } from 'vitest'
 import * as engine from '@coderline/alphatab'
 import * as zip from 'fflate'
 import { openGpArchive } from '../../../../tools/alphatex/studio-web/gp-archive.mjs'
+import { studioGp } from '../../../../tools/alphatex/studio-web/gp-staff-input.mjs'
 import { locate, shell } from '../../../../tools/alphatex/studio-web/gp-editor-ui.mjs'
 import { findSymbol } from '../../../../tools/alphatex/studio-web/gp-gesture.mjs'
 import { editPitch } from '../../../../tools/alphatex/studio-web/gp-pitches.mjs'
@@ -142,7 +143,7 @@ it('adds a guide only on a visible staff with no other way to select its notes',
 function tabEnsemble(indices = [0]) {
   const { score } = open().current
   for (const i of indices) Object.assign(score.tracks[i].staves[0], tabOnly)
-  return openGpArchive(new engine.exporter.Gp7Exporter().export(score), { engine, zip })
+  return openGpArchive(studioGp(engine, zip, score), { engine, zip })
 }
 
 it('keeps a TAB-only guitar and piano selectable through profile changes without saving the screen notation', () => {

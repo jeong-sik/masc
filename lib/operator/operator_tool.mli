@@ -48,6 +48,9 @@ val dispatch :
     schema bodies):
     - [masc_operator_snapshot] — read operator state.
     - [masc_operator_digest] — daily digest.
+      Both answer every reader of the workspace. [keeper_caller] decides which
+      Keepers' own words and which staged actions they hold
+      ({!Operator_control.snapshot_json}, {!Operator_control.digest_json}).
     - [masc_operator_action] — schedule an action (requires
       confirm via separate call).
     - [masc_operator_task_recovery_resolve] — exact Task owner/version

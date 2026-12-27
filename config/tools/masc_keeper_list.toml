@@ -26,7 +26,9 @@ healthy, running keeper can still be resting. Status unassigned means the \
 keeper has no runtime of its own, and not_loaded that this server has loaded \
 none for any keeper. With true, keepers carries \
 each keeper's whole row: meta, last failure, runtime blocker and lane, \
-recent turns. Whole rows also list keepers declared in config that have \
+recent turns. For a keeper you may not read, the blocker says the kind of \
+fault and not its cause, and the lane is null. Whole rows also list keepers \
+declared in config that have \
 never started: such a row has declaration_only=true and \
 preparation_requirements instead of runtime fields. A name argument returns \
 that keeper's whole row either way."""

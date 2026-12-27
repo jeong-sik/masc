@@ -2,7 +2,8 @@ name = "masc_keeper_audit"
 domain = "keepers"
 description = """
 Audit keeper config, prompt, live runtime metadata, registry presence, \
-autoboot, and keepalive state."""
+autoboot, and keepalive state. The answer leaves out the paths, settings and \
+file errors you may not read and names those parts in withheld."""
 defer_loading = true
 
 [[params]]

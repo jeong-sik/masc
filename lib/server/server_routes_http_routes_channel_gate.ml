@@ -147,11 +147,13 @@ let registered_phases ~base_path =
   |> List.sort (fun (a, _) (b, _) -> String.compare a b)
 
 (* What a roster answer was made from. A phase that moves without a metadata
-   write shows in no file. *)
+   write shows in no file. [operator_keeper_readers] is who reads an Operator
+   Keeper besides an Admin session. *)
 type roster_basis =
   { files : File_version_cache.Strict.Paths.seen
   ; registered : (string * Keeper_state_machine.phase) list
   ; authz_head : int option
+  ; operator_keeper_readers : Runtime_keeper_readers.operator_keepers option
   }
 
 let roster_basis ~(config : Workspace.config) ~authz_head =
@@ -163,10 +165,18 @@ let roster_basis ~(config : Workspace.config) ~authz_head =
     ; Candle_ledger.path ~base_path
     ; Config_dir_resolver.candle_toml_path_for_base_path ~base_path
     ]
-  |> Option.map (fun files -> { files; registered = registered_phases ~base_path; authz_head })
+  |> Option.map (fun files ->
+    { files
+    ; registered = registered_phases ~base_path
+    ; authz_head
+    ; operator_keeper_readers = Runtime.operator_keeper_readers ()
+    })
 
 let roster_basis_stands ~(config : Workspace.config) ~authz_head basis =
   Option.equal Int.equal basis.authz_head authz_head
+  && Option.equal Runtime_keeper_readers.equal_operator_keepers
+       basis.operator_keeper_readers
+       (Runtime.operator_keeper_readers ())
   && List.equal
        (fun (name_a, (phase_a : Keeper_state_machine.phase)) (name_b, phase_b) ->
           String.equal name_a name_b && phase_a = phase_b)
@@ -180,10 +190,31 @@ type kept_roster =
   ; prepared : Server_cached_read_http.prepared_http
   }
 
+(* Whose answer a kept roster is. A row says the words of a fault to who may
+   read that Keeper and to nobody else, so two Admins get different rosters, and
+   so do two Members. These are the parts of a caller that
+   [Server_auth_context.can_read_keeper_private] and [is_admin_session] read:
+   who asks, the token they ask with and what it may do, the role, and what
+   narrows it. Two sessions of one person share an answer. *)
+type roster_reader =
+  Authz_types.Principal.t
+  * Authz_types.Pat_binding.t
+  * Masc_domain.agent_role
+  * Auth.permission_narrowing
+
+let roster_reader_of (caller : Auth_gate.authenticated) : roster_reader =
+  caller.principal, caller.pat_binding, caller.role, caller.narrowing
+
 let kept_rosters_mu = Stdlib.Mutex.create ()
-let kept_rosters : (string * int * bool * bool, kept_roster) Hashtbl.t = Hashtbl.create 8
-let kept_rosters_max = 16
+let kept_rosters : (string * int * bool * roster_reader option, kept_roster) Hashtbl.t =
+  Hashtbl.create 8
 let kept_roster_ttl_s = 2.0
+
+(* A client reads the short list or the detailed one, so this holds both for 32
+   people and tokens that read within one [kept_roster_ttl_s]. A full table is
+   cleared, and the next reader is answered from the row cache of
+   [Keeper_tool_surface]. *)
+let kept_rosters_max = 64
 
 (* Upper bound on rows in one keeper-list response, and the default. One
    constant so the two cannot drift: before masc#29077 the default was 100
@@ -201,6 +232,8 @@ let keeper_list_max_limit = 200
     it is not listed; that read never uses the list cache and is not cut by
     [limit]. A [name] that is not one Keeper name answers 400, and so does a
     [limit] that is not an integer.
+    Every reader gets every Keeper; the row of one they may not read says the
+    kind of a fault without its words ({!Keeper_roster_row.row_for_reader}).
     Only a detailed roster without [name] accepts [offset]. Follow
     [next_offset] while [roster_revision] and the observer stay the same. *)
 let handle_gate_keepers ~read_candle state request reqd =
@@ -280,12 +313,19 @@ let handle_gate_keepers ~read_candle state request reqd =
          | None -> []
          | Some name -> [ ("name", `String (Keeper_id.Keeper_name.to_string name)) ])
   in
-  let is_admin =
-    match Server_auth_context.current () with
-    | Some { Server_auth_context.caller; _ } -> Server_auth_context.is_admin_session caller
-    | None -> false
+  (* [read] runs on a worker domain, where no caller is bound. *)
+  let caller =
+    Option.map (fun { Server_auth_context.caller; _ } -> caller) (Server_auth_context.current ())
   in
+  let is_admin = Option.exists Server_auth_context.is_admin_session caller in
   let authz_state, authz_head, authz_cacheable = current_authz_snapshot () in
+  (* Judged in the state whose head stamps the cached answer. *)
+  let reads keeper =
+    match caller, authz_state with
+    | Some caller, Some authz_state ->
+      Server_auth_context.can_read_keeper_private ~state:authz_state caller ~keeper
+    | Some _, None | None, (Some _ | None) -> false
+  in
   let read () =
     (* One worker owns this observation. Failures, portraits, accounts and
        the decay basis must all describe the same ledger read. *)
@@ -303,13 +343,13 @@ let handle_gate_keepers ~read_candle state request reqd =
       | (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _) as other -> other
     in
     gate_roster_result ~project
-      (Keeper_tool_surface.observer_list ?candle ?offset ~instance ~config args)
+      (Keeper_tool_surface.observer_list ?candle ?offset ~instance ~reads ~config args)
   in
   let compute () = Pool_work.submit (Pool_work.cpu ~name:__FUNCTION__ read) in
   if fresh || Option.is_some named || Option.is_some offset then
     respond_gate_roster request reqd (compute ())
   else
-    let key = instance, limit, detailed, is_admin in
+    let key = instance, limit, detailed, Option.map roster_reader_of caller in
     let now = Time_compat.now () in
     let hit =
       match

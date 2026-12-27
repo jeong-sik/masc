@@ -69,7 +69,15 @@ val remove_pending_confirms_by_target :
 val remove_pending_confirms_by_typed_target :
   Workspace.config -> target -> (int, string) result
 val pending_confirm_scope_of_entries : ?actor:string -> pending_confirm list -> pending_confirm_scope
-val pending_confirm_scope : ?actor:string -> Workspace.config -> pending_confirm_scope
+val pending_confirm_scope :
+  ?actor:string -> caller:Keeper_access.caller -> Workspace.config -> pending_confirm_scope
+(** The staged actions that [caller] sees
+    ({!Server_keeper_waiting_inventory.confirm_shown_to}). The entries and every
+    count speak of those alone, and [actor] parts them into visible and hidden.
+    Without {!Keeper_access.holds_admin} there are none and the store is not
+    read.
+    @raise Store_error when the store does not read. *)
+
 val delegated_tool_name : Operator_action_catalog.t -> string
 (** The tool name an action is recorded under: what a pending confirm stores
     as [delegated_tool] and what a result reports as [tool_name]. It is a

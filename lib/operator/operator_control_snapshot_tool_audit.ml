@@ -13,14 +13,14 @@ let read config (meta : Keeper_meta_contract.keeper_meta) =
     Read (Option.value latest ~default:Keeper_status_metrics.empty_tool_audit_snapshot)
 ;;
 
-let row_fields read =
+let row_fields ~words read =
   let latest, state, read_error =
     match read with
     | Read latest -> latest, Keeper_status_metrics.Tool_audit_read, `Null
     | Unreadable detail ->
       ( Keeper_status_metrics.empty_tool_audit_snapshot
       , Tool_audit_unreadable
-      , `String detail )
+      , if words then `String detail else `Null )
   in
   [ "latest_tool_call_count", Json_encode.int_opt latest.latest_tool_call_count
   ; "latest_action_source", Json_encode.string_opt latest.latest_action_source

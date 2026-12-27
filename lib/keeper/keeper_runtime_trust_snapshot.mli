@@ -6,15 +6,26 @@ type status_observation = private
   }
 
 (** Read status, approvals and trust together. The detailed status
-    endpoint renders these projections from one uncached observation. *)
+    endpoint renders these projections from one uncached observation. They
+    hold the Keeper's private records: whoever answers them leaves them out for
+    a reader who may not read the Keeper ([Keeper_status_detail]). *)
 val observe_status :
   config:Workspace.config -> meta:Keeper_meta_contract.keeper_meta -> status_observation
 
+(** The summary for one reader. [words] is whether they may read this Keeper
+    ([Keeper_access_scope.Private_read]). When false the same fields hold
+    labels, ids, counts and times alone: the terminal reason and the causal
+    event say the kind of fault
+    ({!Keeper_status_bridge.runtime_blocker_without_words}), the lane
+    observation and the sandbox root are [null], and a store that did not read
+    is named without its error. *)
 val summary_json :
+  words:bool ->
   config:Workspace.config -> meta:Keeper_meta_contract.keeper_meta -> Yojson.Safe.t
 
 type summary_source = private {
-  read_summary : unit -> Dashboard_projection_read.observation;
+  read_summary : words:bool -> Dashboard_projection_read.observation;
+      (** {!summary_json} and whether its sources read, for one reader. *)
   read_runtime : unit -> Keeper_status_bridge.runtime_reading;
 }
 (** One request, one Keeper. The summary and the rest of this row share
@@ -31,6 +42,7 @@ val fleet_sources :
   (keeper_name:string -> Keeper_status_bridge.approval_queue_attention)
 
 val summary_observation :
+  words:bool ->
   config:Workspace.config -> meta:Keeper_meta_contract.keeper_meta ->
   Dashboard_projection_read.observation
 (** One actual uncached summary read. Pending approval, approval audit and tool
@@ -41,7 +53,7 @@ val fleet_readers :
   keeper_names:string list ->
   profile_snapshot:Keeper_types_profile.keeper_profile_snapshot ->
   config:Workspace.config ->
-  (meta:Keeper_meta_contract.keeper_meta -> Dashboard_projection_read.observation) *
+  (words:bool -> meta:Keeper_meta_contract.keeper_meta -> Dashboard_projection_read.observation) *
   (keeper_name:string -> Keeper_status_bridge.approval_queue_attention)
 (** A trust reader and a row attention reader for one fleet projection. They
     share the first pending-store observation and the approval audit index.

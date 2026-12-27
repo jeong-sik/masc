@@ -100,11 +100,13 @@ let with_workspace_clock f =
 
 let with_workspace f = with_workspace_clock (fun ~clock:_ -> f)
 
+(* A roster row is judged for its reader. The one here reads every Keeper,
+   unless a test says which ones. *)
 let exec_ok ~config ?(caller = Masc_test_deps.operator_caller ())
-    ?keeper_costs ?models_metrics ?reads_keeper ?keeper_turn_census ?authz_state
+    ?keeper_costs ?models_metrics ?(reads_keeper = Fun.const true) ?keeper_turn_census ?authz_state
     ?observer_instance_id ?variables_json query =
   let resp =
-    Masc_test_graphql.handle_query ~config ~caller ?keeper_costs ?models_metrics ?reads_keeper
+    Masc_test_graphql.handle_query ~config ~caller ?keeper_costs ?models_metrics ~reads_keeper
       ?keeper_turn_census
       ?authz_state
       ?observer_instance_id ?variables_json ~allow_mutations:false ~query ()
@@ -225,12 +227,12 @@ let test_roster_receipt_and_live_action () =
 let test_field_permissions_and_denied_callers () =
   with_workspace @@ fun ~base_path:_ ~config ->
   Alcotest.(check bool)
-    "field_permissions declares Query.keepers with CanBroadcast"
+    "field_permissions declares Query.keepers with CanReadState"
     true
     (List.exists
        (fun (parent, field, perm) ->
          parent = "Query" && field = "keepers"
-         && perm = Graphql_field_permissions.Holds Masc_domain.CanBroadcast)
+         && perm = Graphql_field_permissions.Holds Masc_domain.CanReadState)
        Graphql_field_permissions.field_permissions);
   Alcotest.(check bool)
     "field_permissions declares Query.keeperTurns with CanReadState"
@@ -291,18 +293,17 @@ let test_field_permissions_and_denied_callers () =
     Alcotest.(check string) label "FORBIDDEN"
       (only_error json |> member "extensions" |> member "code" |> to_string)
   in
-  (* Query.keepers requires CanBroadcast (matching REST /api/v1/gate/keepers):
-     read-only narrowed workers and Players are refused; broadcast-holding
-     callers are admitted. *)
+  (* Query.keepers requires CanReadState: a read-only narrowed worker lists the
+     Keepers; one who may only broadcast and a Player are refused. *)
   List.iter
     (fun (label, caller) ->
       check_forbidden (label ^ " denied Query.keepers")
         (exec_ok ~config ~caller "{ keepers { total } }"))
-    [ ("read-only worker", read_only_worker); ("player", player) ];
+    [ ("broadcast-only worker", broadcast_only_worker); ("player", player) ];
   Alcotest.(check (list string))
-    "broadcast-only worker allowed Query.keepers" []
+    "read-only worker allowed Query.keepers" []
     (error_messages
-       (exec_ok ~config ~caller:broadcast_only_worker "{ keepers { total } }"));
+       (exec_ok ~config ~caller:read_only_worker "{ keepers { total } }"));
   (* Query.keeperTurns requires CanReadState: broadcast-only narrowed workers
      and Players are refused; read-only callers are admitted. *)
   List.iter
@@ -866,8 +867,8 @@ let test_keeper_turns_filtering_and_owner_states () =
 (* An operation whose roots are all Keeper queries is resolved, down to
    [activeTurn], on a pool domain, and the answer is the one the caller's domain
    gives. One more root of another kind keeps the whole operation on the
-   caller. [reads_keeper] is what [activeTurn]'s resolver asks first, so it sees
-   the domain the resolvers run on. *)
+   caller. [activeTurn]'s resolver asks [reads_keeper] on the domain it runs on.
+   The list asks too, for each row, and always reads on a pool domain. *)
 let test_keeper_queries_execute_on_the_pool () =
   with_workspace_env @@ fun ~env ~base_path ~config ->
   seed_persisted_keeper ~base_path ~config "alpha";
@@ -875,16 +876,20 @@ let test_keeper_queries_execute_on_the_pool () =
   with_pending_confirm_read_result (Ok []) @@ fun () ->
   let roster = "keepers { members { name activeTurn { __typename } } }" in
   let run query =
-    let asked_on = Atomic.make [] in
-    let rec note domain =
-      let seen = Atomic.get asked_on in
-      if not (Atomic.compare_and_set asked_on seen (domain :: seen)) then note domain
+    let asked = Atomic.make [] in
+    let rec note question =
+      let seen = Atomic.get asked in
+      if not (Atomic.compare_and_set asked seen (question :: seen)) then note question
     in
     let json =
-      exec_ok ~config ~reads_keeper:(fun _ -> note (Domain.self ()); true) query
+      exec_ok ~config ~reads_keeper:(fun keeper -> note (keeper, Domain.self ()); true)
+        query
     in
     Alcotest.(check (list string)) "no GraphQL errors" [] (error_messages json);
-    Yojson.Safe.to_string json, Atomic.get asked_on
+    let keepers, domains = List.split (Atomic.get asked) in
+    Alcotest.(check (list string)) "it asked who reads each Keeper" [ "alpha"; "beta" ]
+      (List.sort_uniq String.compare keepers);
+    Yojson.Safe.to_string json, domains
   in
   let caller = Domain.self () in
   let expected, _ = run ("{ " ^ roster ^ " }") in
@@ -894,14 +899,13 @@ let test_keeper_queries_execute_on_the_pool () =
   Fun.protect ~finally:Domain_pool_ref.clear_for_tests @@ fun () ->
   let answered, asked_on = run ("{ " ^ roster ^ " }") in
   Alcotest.(check string) "the pool gives the same answer" expected answered;
-  Alcotest.(check int) "each Keeper's turn was asked for" 2 (List.length asked_on);
   Alcotest.(check bool) "no resolver ran on the caller's domain" false
     (List.mem caller asked_on);
   let _, asked_on =
     run ("{ " ^ roster ^ " node(id: \"invalid\") { __typename } }")
   in
   Alcotest.(check bool) "a root of another kind keeps the caller's domain" true
-    (asked_on <> [] && List.for_all (( = ) caller) asked_on)
+    (List.mem caller asked_on)
 
 (* The other roots an operation executes on the pool for. One root of another
    kind keeps a whole operation on the caller, so the domain [reads_keeper]
@@ -1521,9 +1525,10 @@ let error_codes json =
          error |> member "extensions" |> member "code" |> to_string)
     |> List.sort_uniq String.compare)
 
-(* The edges ask what [Query.keepers] asks and fail as it fails. The Task and
-   the holder's name are still answered. *)
-let test_holder_edges_refuse_and_fail_as_the_roster_does () =
+(* The edges ask what [Query.keepers] asks, so a person who may only read state
+   reads the Keeper that a row names. They fail as it fails: the Task and the
+   holder's name are still answered. *)
+let test_holder_edges_answer_a_reader_and_fail_as_the_roster_does () =
   with_workspace @@ fun ~base_path ~config ->
   seed_held_tasks ~base_path ~config;
   let query =
@@ -1565,11 +1570,21 @@ let test_holder_edges_refuse_and_fail_as_the_roster_does () =
     Alcotest.(check string) (label ^ ": independent tasks query stays") "TasksSnapshot"
       (json |> member "data" |> member "tasks" |> member "__typename" |> to_string)
   in
-  let refused = read_state_only_caller () in
-  check_named_without_keeper "a caller the roster refuses" "FORBIDDEN"
-    (exec_ok ~config ~caller:refused query);
-  check_no_linked_keepers "a caller the roster refuses" "FORBIDDEN" [ "alpha"; "beta" ]
-    (exec_ok ~config ~caller:refused linked_query);
+  let read_only_person query =
+    let json = exec_ok ~config ~caller:(read_state_only_caller ()) query in
+    Alcotest.(check (list string)) "a read-only person gets no error" []
+      (error_messages json);
+    json
+  in
+  let name keeper = Yojson.Safe.Util.(keeper |> member "name" |> to_string) in
+  Alcotest.(check string) "a read-only person reads who holds the Task" "alpha"
+    (name (Yojson.Safe.Util.member "assignee" (in_progress (read_only_person query))));
+  Alcotest.(check (list string)) "a read-only person reads the linked Keepers"
+    [ "alpha"; "beta" ]
+    (the_goal (read_only_person linked_query)
+     |> Yojson.Safe.Util.member "linkedKeepers"
+     |> Yojson.Safe.Util.to_list
+     |> List.map name);
   let path = Workspace.keepers_runtime_dir config in
   let saved = path ^ ".fixture-retained" in
   Unix.rename path saved;
@@ -1771,10 +1786,10 @@ let named_edges json =
       , gate |> member "recentResolved" |> member "items" |> to_list )
     ]
 
-(* A row that names a Keeper points at it. A name the roster does not list is
-   null without an error, and a caller the roster refuses still reads the row
-   and the name: here an admin's token that names no roster permission, since
-   the approval rows are an admin's to read whole. *)
+(* A row that names a Keeper points at it, and reading the row is enough to
+   read the Keeper: the caller here may read state, and is an admin because the
+   approval rows are an admin's to read whole. A name the roster does not list
+   is null without an error. *)
 let test_named_keeper_edges () =
   with_workspace_clock @@ fun ~clock ~base_path ~config ->
   with_gate_state @@ fun () ->
@@ -1790,37 +1805,25 @@ let test_named_keeper_edges () =
       seed_gate ~base_path ~resolution_sequence:(index + 1) name)
     edge_names;
   with_open_tool_approvals ~clock ~base_path:config.Workspace.base_path @@ fun () ->
-  let check label expected json =
-    List.iter
-      (fun (place, rows) ->
-        Alcotest.(check (list (pair string string))) (label ^ ": " ^ place) expected
-          (List.map (fun (name, keeper) -> (name, Yojson.Safe.to_string keeper)) rows))
-      (named_edges json)
+  let json =
+    exec_ok ~config ~reads_keeper:(fun _ -> true)
+      ~caller:
+        (narrowed_caller ~role:Masc_domain.Admin
+           [ Masc_domain.CanReadState; Masc_domain.CanAdmin ])
+      named_edges_query
   in
-  let read ?caller () =
-    exec_ok ~config ?caller ~reads_keeper:(fun _ -> true) named_edges_query
-  in
-  let json = read () in
   Alcotest.(check (list string)) "no errors" [] (error_messages json);
   let alpha =
     Yojson.Safe.to_string
       (`Assoc [ ("id", `String (keeper_global_id "alpha")); ("name", `String "alpha") ])
   in
-  check "the roster lists alpha only" [ ("alpha", alpha); ("visitor", "null") ] json;
-  let refused =
-    read
-      ~caller:
-        (narrowed_caller ~role:Masc_domain.Admin
-           [ Masc_domain.CanReadState; Masc_domain.CanAdmin ])
-      ()
-  in
-  Alcotest.(check (list string)) "a refused edge is FORBIDDEN" [ "FORBIDDEN" ]
-    (error_codes refused);
-  Alcotest.(check int) "every edge of every row says so"
-    (List.fold_left (fun count (_, rows) -> count + List.length rows) 0
-       (named_edges refused))
-    (List.length (error_messages refused));
-  check "the rows stay" [ ("alpha", "null"); ("visitor", "null") ] refused
+  List.iter
+    (fun (place, rows) ->
+      Alcotest.(check (list (pair string string)))
+        ("the roster lists alpha only: " ^ place)
+        [ ("alpha", alpha); ("visitor", "null") ]
+        (List.map (fun (name, keeper) -> (name, Yojson.Safe.to_string keeper)) rows))
+    (named_edges json)
 
 let () =
   Alcotest.run "GraphQL keepers (B2d)"
@@ -1853,8 +1856,9 @@ let () =
             `Quick test_holder_edges_answer_keepers
         ; Alcotest.test_case "the screens' queries execute on the pool"
             `Quick test_screens_execute_on_the_pool
-        ; Alcotest.test_case "holder edges refuse and fail as the roster does"
-            `Quick test_holder_edges_refuse_and_fail_as_the_roster_does
+        ; Alcotest.test_case
+            "a read-only person reads the holder edges, which fail as the roster does"
+            `Quick test_holder_edges_answer_a_reader_and_fail_as_the_roster_does
         ; Alcotest.test_case "approvals, questions, clients and the Gate name Keepers"
             `Quick test_named_keeper_edges
         ] )

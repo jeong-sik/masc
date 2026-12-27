@@ -67,8 +67,7 @@ let write_producer ?(visibility = `Assoc ["kind", `String "shared"]) config inst
     store
     ~instance_id
     (`Assoc
-      [ "binding", `Assoc ["sources", `List []]
-      ; "visibility", visibility
+      [ "visibility", visibility
       ; "source_access", Lane_addon_sources.access_to_json Lane_addon_sources.Operator_configuration
       ; "instance_id", `String instance_id
       ; "run_id", `String "study"

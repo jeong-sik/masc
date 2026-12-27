@@ -854,11 +854,10 @@ let test_direct_request_index_reads_durable_history () =
       match previous_fs with Some fs -> Fs_compat.set_fs fs | None -> Fs_compat.clear_fs ())
       (fun () ->
         Eio.Switch.run (fun sw ->
-          let state = Mcp_server.For_testing.create_state ~base_path in
-          let scope = Mcp_server.workspace_scope state in
+          let config = Workspace.default_config base_path in
           let receiver = "receiver" in
           let index = Index.create ~sw in
-          let read ~sender ~before ~limit = Index.read index ~state ~scope ~receiver ~sender ~before ~limit in
+          let read ~sender ~before ~limit = Index.read index ~config ~receiver ~sender ~before ~limit in
           let serve ?(can_read = fun _ -> true) query =
             Api.For_testing.direct_requests_page_of_request ~receiver ~can_read
               ~can_publish:allow_direct_request_response ~read
@@ -867,7 +866,7 @@ let test_direct_request_index_reads_durable_history () =
           let initial = serve "peer=sender" |> direct_requests_body in
           check bool "an absent ledger returns an authoritative empty page" true
             (field "requests" initial = `List [] && field "next_cursor" initial = `Null);
-          let path = store_ok (History.storage_path ~config:scope.config ~receiver) in
+          let path = store_ok (History.storage_path ~config ~receiver) in
           check bool "an empty read did not create a ledger" false (Sys.file_exists path);
           Fs_compat.mkdir_p (Filename.dirname path);
           let store = store_ok (Keeper_chat_operation_store.open_or_create ~path) in

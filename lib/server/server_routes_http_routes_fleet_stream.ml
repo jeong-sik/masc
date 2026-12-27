@@ -91,8 +91,7 @@ let response_headers request =
      @ Server_sse_headers.stream Revalidate)
 ;;
 
-let serve ~sw ~clock ~owner ~request reqd =
-  let config = Server_observer_scope.stream_config owner in
+let serve ~sw ~clock ~(config : Workspace.config) ~request reqd =
   let output =
     Server_sse_response.respond ~sw ~clock
       ~stalled_after_s:Server_mcp_transport_http_headers.sse_stalled_after_s
@@ -100,11 +99,9 @@ let serve ~sw ~clock ~owner ~request reqd =
       (Httpun.Response.create ~headers:(response_headers request) `OK)
   in
   let send frame =
-    if Server_observer_scope.stream_is_current owner
-    then
-      (* A frame that did not reach the client closes the response, and that
-         ends this producer. *)
-      ignore (Server_sse_response.send output frame : Server_sse_response.outcome)
+    (* A frame that did not reach the client closes the response, and that
+       ends this producer. *)
+    ignore (Server_sse_response.send output frame : Server_sse_response.outcome)
   in
   Server_sse_response.serve ~sw output (fun () ->
     Eio.Switch.run (fun stream_sw ->
@@ -113,26 +110,23 @@ let serve ~sw ~clock ~owner ~request reqd =
       (* Subscribed before the first scan: a change that lands while it runs is
          scanned again. *)
       Input.subscribe ~sw:stream_sw ~base_path:config.base_path
-        ~observer_instance_id:(Server_observer_scope.stream_instance owner)
+        ~observer_instance_id:Server_observer_instance.id
         (fun input ->
           if can_change_the_reading input
           then
             Stdlib.Mutex.protect mutex (fun () ->
               if Eio.Stream.is_empty changes then Eio.Stream.add changes ()));
       follow ~sw:stream_sw ~clock ~changes ~scan:(fun () -> shared_scan config) ~send;
-      Server_observer_scope.await_stream_replaced owner))
+      Eio.Fiber.await_cancel ()))
 ;;
 
 let add_routes ~sw ~clock router =
   router
   |> Server_route.get Server_route.Read_auth Fleet_stream.stream_path
        (fun state request reqd ->
-         let owner = Server_observer_scope.capture_stream ~state in
-         match
-           Server_auth.validate_read_workspace_precondition
-             ~config:(Server_observer_scope.stream_config owner) request
-         with
-         | Ok _ -> serve ~sw ~clock ~owner ~request reqd
+         let config = Mcp_server.workspace_config state in
+         match Server_auth.validate_read_workspace_precondition ~config request with
+         | Ok _ -> serve ~sw ~clock ~config ~request reqd
          | Error error ->
            let json, status = Server_auth.read_workspace_precondition_error_response error in
            Http_server_eio.Response.json_value ~status ~request json reqd)

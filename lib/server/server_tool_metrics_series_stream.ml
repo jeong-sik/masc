@@ -12,14 +12,10 @@ let is_invalidation (event : Sse.external_event) =
     | Ok payload -> payload.topic = `Tool_metrics || payload.topic = `Tools
 ;;
 
-let response_headers owner =
-  Server_observer_scope.response_headers ~instance:(Server_observer_scope.stream_instance owner)
-;;
-
-let serve ~sw ~clock ~owner ~request ~may_read reqd =
-  let config = Server_observer_scope.stream_config owner in
-  let current () = Server_observer_scope.stream_is_current owner in
-  let response = Httpun.Response.create ~headers:(response_headers owner) `OK in
+let serve ~sw ~clock ~config ~request ~may_read reqd =
+  let response =
+    Httpun.Response.create ~headers:(Server_observer_instance.response_headers ()) `OK
+  in
   let output = Server_sse_response.respond ~sw ~clock
       ~stalled_after_s:Server_mcp_transport_http_headers.sse_stalled_after_s
       ~flush_headers_immediately:true reqd response in
@@ -30,7 +26,7 @@ let serve ~sw ~clock ~owner ~request ~may_read reqd =
       let active = Atomic.make true in
       let id = "tool-series:" ^ Random_id.uuid_v7 () in
       let callback event =
-        if Atomic.get active && current () && is_invalidation event then
+        if Atomic.get active && is_invalidation event then
           Stdlib.Mutex.protect wake_mu (fun () ->
             if Eio.Stream.is_empty wake then Eio.Stream.add wake ()) in
       Server_bootstrap_http.with_cleanups_on_release ~sw:stream_sw
@@ -38,13 +34,14 @@ let serve ~sw ~clock ~owner ~request ~may_read reqd =
       (* Register before the pool read. A write during that read retains
          one wake, so the first snapshot cannot swallow the newest commit. *)
       Sse.subscribe_external ~id ~may_read ~callback
-        ~observer_instance_id:(Server_observer_scope.stream_instance owner)
-        ~is_alive:(fun () -> Atomic.get active && current ()) ();
-      let send frame = current () && (match Server_sse_response.send output frame with
+        ~observer_instance_id:Server_observer_instance.id
+        ~is_alive:(fun () -> Atomic.get active) ();
+      let send frame =
+        match Server_sse_response.send output frame with
         | Written -> true
-        | Closed | Stalled -> false) in
+        | Closed | Stalled -> false in
       let rec deliver () =
-        if current () && not (Server_sse_response.is_closed output) then
+        if not (Server_sse_response.is_closed output) then
           let result =
             Server_tool_series_read.tool_series_snapshot
               ~config ~request ~clock:Time_compat.now
@@ -59,13 +56,11 @@ let serve ~sw ~clock ~owner ~request ~may_read reqd =
             (fun () -> Eio.Fiber.first
               (fun () -> Eio.Stream.take wake; `Changed)
               (fun () -> Eio.Time.sleep clock remaining; `Deadline)) in
-        if not (current ()) then () else match action with
+        match action with
         | `Closed -> ()
         | `Changed | `Deadline -> deliver ()
       in
-      Eio.Fiber.first
-        (fun () -> Server_observer_scope.await_stream_replaced owner)
-        deliver))
+      deliver ()))
 ;;
 
 let add_routes ~sw ~clock router =
@@ -76,12 +71,12 @@ let add_routes ~sw ~clock router =
     | Error detail -> Http_server_eio.Response.json_value ~status:`Bad_request
         (`Assoc ["error", `String detail]) reqd
     | Ok request ->
-        (match Server_observer_scope.admit_stream ~state req with
-         | Error error -> Server_observer_scope.refuse_stream error reqd
-         | Ok owner ->
+        (match Server_observer_instance.admit req with
+         | Error refusal -> Server_observer_instance.refuse refusal reqd
+         | Ok () ->
              (match Server_keeper_event_readers.current () with
              | None -> Server_auth_gate_wrappers.respond_request_authority_missing reqd
              | Some admission ->
-               serve ~sw ~clock ~owner ~request
+               serve ~sw ~clock ~config:(Mcp_server.workspace_config state) ~request
                  ~may_read:(Server_keeper_event_readers.may_read admission) reqd))))
 ;;

@@ -84,13 +84,7 @@ let multi_account_binding_active ~binding =
     binding
 
 let serve ~state ~name ~reqd ~sw ~clock ~machine ~presence (credential : sse_credential) =
-  let scope = Mcp_server.workspace_scope state in
-  let config = scope.config in
-  let current () =
-    Option.exists (fun active -> active == state) (current_server_state ())
-    && Mcp_server.Workspace_scope_epoch.equal scope.epoch (Mcp_server.workspace_scope state).epoch
-    && multi_account_binding_active ~binding:credential.binding
-  in
+  let config = Mcp_server.workspace_config state in
   let client_id = Sse.fresh_client_id () in
   let id = "play-observation-" ^ string_of_int client_id in
   let response = Server_sse_response.respond ~sw ~clock
@@ -170,7 +164,7 @@ let serve ~state ~name ~reqd ~sw ~clock ~machine ~presence (credential : sse_cre
       let wake_expiry () = Stdlib.Mutex.protect expiry_mu (fun () ->
         if Eio.Stream.is_empty expiry_wake then Eio.Stream.add expiry_wake ()) in
       Sse.subscribe_external
-        ~observer_instance_id:(Server_observer_scope.instance_id scope) ~id ~may_read
+        ~observer_instance_id:Server_observer_instance.id ~id ~may_read
         ~is_alive:(fun () -> not (Server_sse_response.is_closed response))
         ~callback:(fun event -> Option.iter (fun change ->
           Server_sse_pump.Queue.push queue change;
@@ -179,7 +173,6 @@ let serve ~state ~name ~reqd ~sw ~clock ~machine ~presence (credential : sse_cre
       (* The subscription exists before the client is told to read. A commit
          during its initial GET queues another invalidation. *)
       Server_sse_pump.Queue.push queue Snapshot;
-      let guard () = current () && sync_presence () in
       let pump () = Server_sse_pump.run ~source:(Server_sse_pump.Queue.source queue)
           ~step:(fun change ->
             (* A DOS controller changing hands announces only a Machine change
@@ -187,19 +180,19 @@ let serve ~state ~name ~reqd ~sw ~clock ~machine ~presence (credential : sse_cre
             (match change with
              | Seats | Snapshot | Machine -> refresh_seat_holders ()
              | Room | Keeper _ -> ());
-            if guard () then Server_sse_pump.Send (frame change) else Send_last unavailable)
+            if sync_presence () then Server_sse_pump.Send (frame change) else Send_last unavailable)
           ~closed:(fun () -> Server_sse_response.await_closed response)
           ~send:(Server_sse_response.send response) |> ignore in
       let transport () =
-        if guard () then (
+        if sync_presence () then (
         Server_machine_spectator.start ~sw:connection ~clock ~stop_promise:stopped ~machine ~config;
-        (* The credential and the seat are checked again every keepalive
-           interval, also while changes flow, and the check renews the seat.
-           The response writes the keepalive itself. *)
+        (* The seat is checked again every keepalive interval, also while
+           changes flow, and the check renews it. The response writes the
+           keepalive itself and judges the credential. *)
         Eio.Fiber.fork_daemon ~sw:connection (fun () ->
           let rec recheck () =
             Eio.Time.sleep clock Server_mcp_transport_http_headers.sse_ping_interval_s;
-            if guard () then recheck ()
+            if sync_presence () then recheck ()
             else (
               ignore (Server_sse_response.send response unavailable);
               Server_sse_response.close response) in
@@ -222,17 +215,10 @@ let serve ~state ~name ~reqd ~sw ~clock ~machine ~presence (credential : sse_cre
           deadlines (); `Stop_daemon);
         pump ())
         else ignore (Server_sse_response.send response unavailable) in
-      let expiry () =
+      Eio.Fiber.first transport (fun () ->
         match credential.expires_at with
-        | None ->
-          Eio.Promise.await (Mcp_server.workspace_scope_replaced scope)
-        | Some at ->
-          Wall_deadline.sleep_until at
-      in
-      ignore (Eio.Fiber.first
-        (fun () -> transport ())
-        (fun () -> Eio.Fiber.first expiry
-          (fun () -> Eio.Promise.await (Mcp_server.workspace_scope_replaced scope))));
+        | None -> Eio.Fiber.await_cancel ()
+        | Some at -> Wall_deadline.sleep_until at);
       (* The spectator is a child of this switch. Stop it before waiting for
          children; on_release alone runs too late on an ordinary disconnect. *)
       ignore (Eio.Promise.try_resolve stop ())))

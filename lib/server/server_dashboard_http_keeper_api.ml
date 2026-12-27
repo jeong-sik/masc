@@ -172,28 +172,16 @@ let handle_keeper_get_subroutes state req request reqd =
         reqd
     else
       let caller = Server_auth_context.keeper_caller () in
-      let expected_instances = Httpun.Headers.get_multi req.headers Sse_wire.instance_header in
-      let result = Server_observer_scope.read_if_current ~state ~expected_instances
-        ~read:(fun config ->
+      match Server_observer_instance.admit_if_named req with
+      | Error refusal -> Server_observer_instance.refuse refusal reqd
+      | Ok () ->
+        let config = Mcp_server.workspace_config state in
+        let json =
           Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
             Server_keeper_waiting_inventory.dashboard_json_for_keeper
-              ~caller config ~keeper_name:name)) in
-      (match result with
-       | Ok (instance, json) ->
-         Http.Response.json_value ~compress:true ~request:req
-           ~extra_headers:[Sse_wire.instance_header, instance] json reqd
-       | Error error ->
-         let status, code = match error with
-           | Server_observer_scope.Ambiguous_instance ->
-             `Bad_request, Server_refusal.Code.(Observer Observer_instance_ambiguous)
-           | Instance_mismatch | Scope_changed ->
-             `Conflict, Server_refusal.Code.(Observer Observer_instance_changed) in
-         Http.Response.json_value ~status ~request:req
-           (`Assoc
-              [ Server_refusal.code_field code
-              ; "error", `String "observer generation unavailable"
-              ])
-           reqd))
+              ~caller config ~keeper_name:name) in
+        Http.Response.json_value ~compress:true ~request:req
+          ~extra_headers:[Sse_wire.instance_header, Server_observer_instance.id] json reqd)
   | Some Route.(Keeper (Working_context, name)) ->
     Memory_reads.handle_working_context_get state req reqd name
   | Some Route.(Keeper (Memory_facts, name)) ->

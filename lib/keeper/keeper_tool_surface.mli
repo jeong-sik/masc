@@ -77,9 +77,8 @@ val observer_detailed_page :
   instance:string -> reads:(string -> bool) -> config:Workspace.config -> list_request ->
   (Keeper_roster_row.detailed list_answer, string) result
 
-(** Read the Keeper list for an HTTP observer's captured workspace. Its
-    projection cache belongs to that instance, including after a replacement
-    at the same filesystem path. [offset] continues the detailed name census
+(** Read the Keeper list for an HTTP observer of the server run [instance],
+    which the answer names. [offset] continues the detailed name census
     without using or replacing the first-page cache. *)
 val observer_list :
   ?candle:Candle_observe.t Lazy.t ->

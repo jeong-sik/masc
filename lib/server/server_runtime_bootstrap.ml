@@ -740,7 +740,7 @@ let create_server_state ~sw ~base_path ?input_base_path ~clock ~mono_clock ~net
     startup_config_resolution ~base_path |> Config_dir_resolver.to_json
   in
   let config = Mcp_server.workspace_config state in
-  Server_dashboard_observation_broadcast.install ~state ~sw ~mono_clock;
+  Server_dashboard_observation_broadcast.install ~config ~sw ~mono_clock;
   Server_provider_rest_broadcast.install ~sw ~clock ~config
     ~tell_operator:Server_runtime_alerts.tell_operator;
   Option.iter
@@ -1333,7 +1333,8 @@ let initialize_owner_state_blocking
       ~read:budget.Domain_budget.read_pool
   in
   install_domain_pool_references ~read:read_pool domain_pool;
-  Server_pending_confirm_expiry.start ~sw ~clock ~mono_clock ~state;
+  Server_pending_confirm_expiry.start ~sw ~clock ~mono_clock
+    ~config:(Mcp_server.workspace_config state);
   Systhread_host.start ~minor_heap ();
   (* Owners are registered and shutdown fences restored, but no Keeper loop
      has been claimed or started. Direct operations can now be settled

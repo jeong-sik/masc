@@ -14,8 +14,7 @@
     The route takes the same read authorization as the other operator reads
     ({!Server_route.Read_auth}). A client that sends [expected_base_path] and
     [expected_masc_root] is refused before the first frame when the server
-    holds another workspace, and a connection ends when its workspace is
-    replaced. *)
+    holds another workspace. *)
 
 val can_change_the_reading : Server_observation_input.t -> bool
 (** The changes a connection scans again after. A shutdown fence raised or

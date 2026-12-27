@@ -693,8 +693,7 @@ let handle_get_graphql_playground _request reqd =
 let with_graphql_caller state reqd f =
   match Server_auth_context.current () with
   | Some { caller; state = authz_state } ->
-      let scope = Mcp_server.workspace_scope state in
-      let config = scope.Mcp_server.config in
+      let config = Mcp_server.workspace_config state in
       (* The judges hold the admitted caller and the authz snapshot of this
          request by value, so they answer for that caller wherever the query
          runs. *)
@@ -710,7 +709,7 @@ let with_graphql_caller state reqd f =
         ; reads_attachment =
             Server_auth_context.may_read_attachment ~state:authz_state ~caller
         ; authz_state
-        ; observer_instance_id = Server_observer_scope.instance_id scope
+        ; observer_instance_id = Server_observer_instance.id
         }
       in
       f ~config ~caller ~sources

@@ -201,15 +201,12 @@ let offer ~changed ~base_path ~(panel : panel) ~runner ~keeper ~event =
 let start_with ~walk ~sw ~base_path ~instance ~(panel : panel) ~(channel : channel) =
   (* Panel admission holds the queue lock. Never run an observer or any
      external subscriber there. Collapse consecutive hints per Keeper. *)
-  let module Names = Set_util.StringMap in
+  let module Names = Set_util.StringSet in
   let pending = Atomic.make Names.empty and ready = Eio.Semaphore.make 0 in
   let rec changed ~keeper =
     let old = Atomic.get pending in
-    match instance () with
-    | None -> ()
-    | Some epoch when Names.find_opt keeper old = Some epoch -> ()
-    | Some epoch ->
-      if Atomic.compare_and_set pending old (Names.add keeper epoch old)
+    if not (Names.mem keeper old) then
+      if Atomic.compare_and_set pending old (Names.add keeper old)
       then (if Names.is_empty old then Eio.Semaphore.release ready)
       else changed ~keeper in
   let error ~keeper detail =
@@ -250,7 +247,7 @@ let start_with ~walk ~sw ~base_path ~instance ~(panel : panel) ~(channel : chann
   Eio.Fiber.fork_daemon ~sw (fun () ->
     let rec loop () =
       Eio.Semaphore.acquire ready;
-      Names.iter (fun keeper instance -> publish ~instance ~keeper) (Atomic.exchange pending Names.empty);
+      Names.iter (fun keeper -> publish ~instance ~keeper) (Atomic.exchange pending Names.empty);
       loop () in
     loop ());
   Ok runner

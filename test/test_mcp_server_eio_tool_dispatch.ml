@@ -37,7 +37,6 @@ let test_execute_tool_help_tool () =
     Mcp_eio.execute_tool_eio
       ~sw
       ~clock
-      ~workspace_scope:(Mcp_server.workspace_scope state)
       ~bearer:(admin_principal ())
       state
       ~name:"masc_tool_help"
@@ -88,7 +87,6 @@ let test_execute_tool_tag_dispatch_respects_pre_hooks () =
         Mcp_eio.execute_tool_eio
           ~sw
           ~clock
-          ~workspace_scope:(Mcp_server.workspace_scope state)
           ~bearer:(admin_principal ())
           state
           ~name:"masc_tool_help"
@@ -119,7 +117,6 @@ let test_mod_task_commits_only_prepared_input () =
   let args id = `Assoc ["task_id", `String id; "action", `String "claim"] in
   let transition () =
     Mcp_eio.execute_tool_eio ~sw ~clock:(Eio.Stdenv.clock env)
-      ~workspace_scope:(Mcp_server.workspace_scope state)
       ~bearer:(admin_principal ~agent_name ()) state ~name:"masc_transition"
       ~arguments:(args "task-001") in
   let task id = List.find (fun (row : Masc_domain.task) -> String.equal row.id id)
@@ -187,7 +184,6 @@ let test_tool_call_heartbeats () =
         (Mcp_eio.execute_tool_eio
            ~sw
            ~clock
-           ~workspace_scope:(Mcp_server.workspace_scope state)
            ~bearer:(admin_principal ~agent_name ())
            state
            ~name:tool_name
@@ -219,7 +215,6 @@ let test_direct_executor_enforces_profile_before_hooks () =
       let name = "masc_tool_help" in
       let call profile name =
         Masc.Mcp_server_eio_execute.execute_tool_eio ~sw ~clock:env#clock
-          ~workspace_scope:(Mcp_server.workspace_scope state)
           ~profile
           ~bearer:(admin_principal ())
           state ~name

@@ -386,41 +386,10 @@ type publication_recovery_runtime_snapshot =
   | Publication_recovery_initialization_crashed_snapshot
   | Publication_recovery_non_runtime_snapshot
 
-module Workspace_scope_epoch = struct
-  type t = string
-
-  let create () = Random_id.uuid_v7 ()
-  let equal = String.equal
-  let to_string epoch = epoch
-end
-
-type workspace_scope_lifetime =
-  { replaced : unit Eio.Promise.t
-  ; resolve_replaced : unit Eio.Promise.u
-  }
-
-let make_workspace_scope_lifetime () =
-  let replaced, resolve_replaced = Eio.Promise.create () in
-  { replaced; resolve_replaced }
-;;
-
-(** The active workspace and its publication-recovery registry are one atomic
-    fact. The registry snapshot is the sole activation-health source. *)
-type workspace_scope =
-  { config : Workspace.config
-  ; publication_recovery : publication_recovery_runtime
-  ; epoch : Workspace_scope_epoch.t
-  ; lifetime : workspace_scope_lifetime
-  }
-
-type workspace_runtime =
-  { process_masc_root : string
-  ; scope : workspace_scope Atomic.t
-  }
-
 (** MCP Server state *)
 type server_state = {
-  workspace_runtime: workspace_runtime;
+  config: Workspace.config; (* The one workspace this server serves *)
+  publication_recovery: publication_recovery_runtime;
   callers: Caller_activity.t;
   broadcast_limit: Broadcast_limit.t;
   on_sse_broadcast: (about:Sse_about.t -> Yojson.Safe.t -> unit) option Atomic.t;  (* SSE push callback, Atomic for cross-fiber visibility *)
@@ -432,35 +401,10 @@ type server_state = {
   net: Eio_context.eio_net option; (* For network calls - P3a: replaces global ref *)
 }
 
-type workspace_switch_error =
-  | Workspace_masc_root_mismatch of
-      { runtime_root : string
-      ; requested_root : string
-      }
-
-let workspace_switch_error_to_string = function
-  | Workspace_masc_root_mismatch { runtime_root; requested_root } ->
-    Printf.sprintf
-      "workspace MASC root mismatch: runtime=%s requested=%s"
-      runtime_root
-      requested_root
-;;
-
-let workspace_scope state = Atomic.get state.workspace_runtime.scope
-let workspace_config state = (workspace_scope state).config
-let workspace_scope_replaced scope = scope.lifetime.replaced
-
-let workspace_scope_publication_recovery_registry scope =
-  match Atomic.get scope.publication_recovery.state with
-  | Publication_recovery_available available -> Some available.registry
-  | Publication_recovery_initializing
-  | Publication_recovery_unavailable _
-  | Publication_recovery_initialization_crashed _
-  | Publication_recovery_non_runtime -> None
-;;
+let workspace_config state = state.config
 
 let publication_recovery_availability_provider state () =
-  match Atomic.get (workspace_scope state).publication_recovery.state with
+  match Atomic.get state.publication_recovery.state with
   | Publication_recovery_initializing ->
     Keeper_publication_recovery_availability.Initializing
   | Publication_recovery_available available ->
@@ -473,8 +417,8 @@ let publication_recovery_availability_provider state () =
     Keeper_publication_recovery_availability.Non_runtime
 ;;
 
-let workspace_scope_publication_recovery_snapshot scope =
-  match Atomic.get scope.publication_recovery.state with
+let publication_recovery_snapshot state =
+  match Atomic.get state.publication_recovery.state with
   | Publication_recovery_initializing ->
     Publication_recovery_initializing_snapshot
   | Publication_recovery_available available ->
@@ -885,40 +829,6 @@ let run_isolated_publication_recovery_discovery ~registry_root available =
       "publication recovery discovery fiber crashed after isolation"
 ;;
 
-let validate_workspace_config state config =
-  let requested_root = Workspace.masc_dir config in
-  let runtime_root = state.workspace_runtime.process_masc_root in
-  if String.equal requested_root runtime_root
-  then Ok ()
-  else
-    Error (Workspace_masc_root_mismatch { runtime_root; requested_root })
-;;
-
-let set_workspace_config state config =
-  match validate_workspace_config state config with
-  | Error _ as error -> error
-  | Ok () ->
-    let rec replace_config () =
-      let current_scope = workspace_scope state in
-      let replacement =
-        { config
-        ; publication_recovery = current_scope.publication_recovery
-        ; epoch = Workspace_scope_epoch.create ()
-        ; lifetime = make_workspace_scope_lifetime ()
-        }
-      in
-      if
-        Atomic.compare_and_set
-          state.workspace_runtime.scope
-          current_scope
-          replacement
-      then Eio.Promise.resolve current_scope.lifetime.resolve_replaced ()
-      else replace_config ()
-    in
-    replace_config ();
-    Ok ()
-;;
-
 exception Publication_recovery_initialization_settled_twice
 exception Publication_recovery_initialized_more_than_once
 
@@ -988,24 +898,21 @@ module For_testing = struct
   ;;
 
   let publication_recovery_registry state =
-    workspace_scope_publication_recovery_registry (workspace_scope state)
+    match Atomic.get state.publication_recovery.state with
+    | Publication_recovery_available available -> Some available.registry
+    | Publication_recovery_initializing
+    | Publication_recovery_unavailable _
+    | Publication_recovery_initialization_crashed _
+    | Publication_recovery_non_runtime -> None
   ;;
 
   let create_state ~base_path =
     let config = Workspace.default_config base_path in
     let state =
-      { workspace_runtime =
-          { process_masc_root = Workspace.masc_dir config
-          ; scope =
-              Atomic.make
-                { config
-                ; publication_recovery =
-                    { state = Atomic.make Publication_recovery_non_runtime
-                    ; initialized = None
-                    }
-                ; epoch = Workspace_scope_epoch.create ()
-                ; lifetime = make_workspace_scope_lifetime ()
-                }
+      { config
+      ; publication_recovery =
+          { state = Atomic.make Publication_recovery_non_runtime
+          ; initialized = None
           }
       ; callers = Caller_activity.create ()
       ; broadcast_limit = Broadcast_limit.create ()
@@ -1029,7 +936,7 @@ module For_testing = struct
     | Runtime_non_runtime
 
   let publication_recovery_runtime_observation state =
-    match Atomic.get (workspace_scope state).publication_recovery.state with
+    match Atomic.get state.publication_recovery.state with
     | Publication_recovery_initializing -> Runtime_initializing
     | Publication_recovery_available _ -> Runtime_available
     | Publication_recovery_unavailable _ -> Runtime_unavailable
@@ -1041,7 +948,7 @@ module For_testing = struct
   let await_publication_recovery_initialization state =
     Option.iter
       Eio.Promise.await
-      (workspace_scope state).publication_recovery.initialized
+      state.publication_recovery.initialized
   ;;
 end
 
@@ -1097,7 +1004,7 @@ let create_state_eio ~sw ~proc_mgr ~fs ~clock ~mono_clock ~net ~base_path =
         Log.Keeper.warn "microvm shim initialization unavailable: %s"
           (Keeper_microvm_shim_readiness.error_message error)));
   Keeper_supervisor.set_global_switch sw;
-  let process_masc_root = Workspace.masc_dir config in
+  let masc_root = Workspace.masc_dir config in
   let publication_recovery_initialized,
       resolve_publication_recovery_initialized =
     Eio.Promise.create ()
@@ -1108,16 +1015,8 @@ let create_state_eio ~sw ~proc_mgr ~fs ~clock ~mono_clock ~net ~base_path =
     }
   in
   let state = {
-    workspace_runtime =
-      { process_masc_root
-      ; scope =
-          Atomic.make
-            { config
-            ; publication_recovery
-            ; epoch = Workspace_scope_epoch.create ()
-            ; lifetime = make_workspace_scope_lifetime ()
-            }
-      };
+    config;
+    publication_recovery;
     callers = Caller_activity.create ();
     broadcast_limit = Broadcast_limit.create ();
     on_sse_broadcast = Atomic.make None;
@@ -1130,7 +1029,7 @@ let create_state_eio ~sw ~proc_mgr ~fs ~clock ~mono_clock ~net ~base_path =
   } in
   Eio.Fiber.fork ~sw (fun () ->
     Eio.Fiber.yield ();
-    let registry_root = Eio.Path.(fs / process_masc_root) in
+    let registry_root = Eio.Path.(fs / masc_root) in
     let initialization =
       try
         `Returned
@@ -1165,7 +1064,7 @@ let create_state_eio ~sw ~proc_mgr ~fs ~clock ~mono_clock ~net ~base_path =
           resolve_publication_recovery_initialized);
       Eio.Fiber.check ();
       run_isolated_publication_recovery_discovery
-        ~registry_root:process_masc_root
+        ~registry_root:masc_root
         available
     | `Returned (Error error) ->
       Eio.Cancel.protect (fun () ->
@@ -1180,7 +1079,7 @@ let create_state_eio ~sw ~proc_mgr ~fs ~clock ~mono_clock ~net ~base_path =
         ~category:Log.Boundary
         ~details:
           (`Assoc
-             [ "registry_root", `String process_masc_root
+             [ "registry_root", `String masc_root
              ; ( "error"
                , `String
                    (Fs_compat.Publication_recovery.registry_error_to_string
@@ -1201,7 +1100,7 @@ let create_state_eio ~sw ~proc_mgr ~fs ~clock ~mono_clock ~net ~base_path =
         ~category:Log.Boundary
         ~details:
           (`Assoc
-             [ "registry_root", `String process_masc_root
+             [ "registry_root", `String masc_root
              ; "exception", `String (Printexc.to_string exception_)
              ; ( "backtrace"
                , `String (Printexc.raw_backtrace_to_string backtrace) )

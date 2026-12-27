@@ -132,7 +132,7 @@ let handle_schedule_write_request
       validate_tool_args ~tool_name raw_args
       |> Result.map_error (fun message -> Bad_request_detail message)
     in
-    let config = (Mcp_server.workspace_scope state).Mcp_server.config in
+    let config = Mcp_server.workspace_config state in
     let start_time = Tool_timing.start () in
     let keeper_refusal =
       match schedule_tool with
@@ -266,7 +266,7 @@ let board_actor_write ~reader ~state ~agent_name ~tool_name ~actor_field ~succes
    and [agent_name] is its principal's name. The credential decides the
    caller a phase row names, as for an MCP call. *)
 let goal_transition_write ~state ~agent_name args =
-  let config = (Mcp_server.workspace_scope state).Mcp_server.config in
+  let config = Mcp_server.workspace_config state in
   let tool_name = "masc_goal_transition" in
   let checked =
     Result.bind (validate_goal_workspace ~config args) (validate_tool_args ~tool_name)
@@ -564,7 +564,7 @@ let add_routes router =
                validate_tool_args ~tool_name args
                |> Result.map_error (fun message -> Bad_request_detail message)
              in
-             let config = (Mcp_server.workspace_scope state).Mcp_server.config in
+             let config = Mcp_server.workspace_config state in
              let context : Tool_schedule.context =
                { config
                ; caller

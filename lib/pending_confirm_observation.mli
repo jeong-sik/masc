@@ -1,4 +1,4 @@
-(** Runtime-owned confirmation deadline observation for one workspace. *)
+(** Runtime-owned confirmation deadline observation of the server's workspace. *)
 type t =
   | Not_managed
   | Initializing
@@ -13,18 +13,18 @@ type reading
 type provider = Workspace.config -> sample
 
 val unmanaged : sample
-val managed : epoch:string -> generation:int -> t -> sample
+val managed : generation:int -> t -> sample
 val status : reading -> t
 val same_revision : reading -> reading -> bool
-(** A revision binds the runtime owner, workspace epoch, and source generation.
-    A state transition alone does not change the source revision. *)
+(** A revision binds the runtime owner and the source generation. A state
+    transition alone does not change the source revision. *)
 
 val get : Workspace.config -> t
 (** Standalone reads without a runtime observer return [Not_managed]. *)
 
 val read : Workspace.config -> reading
 (** Take a source revision before and after a store read to reject a snapshot
-    that crossed a publication or workspace replacement. *)
+    that crossed a publication. *)
 
 val install : provider -> provider
 (** Install a switch-owned observer and return the previous provider. *)

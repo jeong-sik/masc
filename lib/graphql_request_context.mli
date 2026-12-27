@@ -105,7 +105,7 @@ type sources = {
   (* The authorization state the request was judged against. *)
   authz_state : Authz_state.t;
   (* The captured workspace scope instance
-     ([Server_observer_scope.instance_id]). *)
+     ([Server_observer_instance.id]). *)
   observer_instance_id : string;
 }
 

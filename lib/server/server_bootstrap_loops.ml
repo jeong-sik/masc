@@ -1428,7 +1428,6 @@ type autoboot_stop_reason =
   | Boot_excluded of Keeper_runtime.autoboot_exclusion_reason
   | Boot_meta_permanent of Keeper_runtime.boot_meta_failure_cause
   | Boot_keepalive_permanent of Keeper_keepalive.start_keepalive_outcome
-  | Boot_workspace_superseded
 
 type autoboot_attempt_outcome =
   | Boot_started
@@ -1442,7 +1441,6 @@ let autoboot_stop_reason_to_string = function
     "boot_meta:" ^ Keeper_runtime.boot_meta_failure_cause_label cause
   | Boot_keepalive_permanent outcome ->
     "keepalive:" ^ Keeper_keepalive.start_keepalive_outcome_to_string outcome
-  | Boot_workspace_superseded -> "workspace_superseded"
 ;;
 
 let classify_boot_meta_failure_cause
@@ -1515,22 +1513,17 @@ let run_autoboot_retry_loop
       ~clock
       ~retry_interval_s
       ~is_registered
-      ~is_scope_current
       ~attempt
       ~on_stop
       ~on_registered
       ()
   =
   let rec retry_loop round =
-    if not (is_scope_current ())
-    then on_stop round Boot_workspace_superseded
-    else if is_registered ()
+    if is_registered ()
     then on_registered (round - 1)
     else (
       Eio.Time.sleep clock retry_interval_s;
-      if not (is_scope_current ())
-      then on_stop round Boot_workspace_superseded
-      else if is_registered ()
+      if is_registered ()
       then on_registered (round - 1)
       else
         match attempt round with
@@ -1543,7 +1536,6 @@ let run_autoboot_retry_loop
 
 let start_keeper_loops_owned
       ~claimed_persistence
-      ~workspace_scope
       ~sw
       ~clock
       ~proc_mgr
@@ -1569,7 +1561,7 @@ let start_keeper_loops_owned
         Log.Server.error "subsystem %s crashed: %s" name (Printexc.to_string exn))
       f
   in
-  let config = workspace_scope.Mcp_server.config in
+  let config = Mcp_server.workspace_config state in
   (* The owner inventory is installed by [initialize_owner_state_blocking]
      before persistence preparation. Shutdown admission recovery is itself an
      Owner command after the single-owner hard cut, so installing it here was
@@ -1961,19 +1953,12 @@ let start_keeper_loops_owned
           "autoboot: excluded %d configured keeper(s): [%s]"
           (List.length exclusions)
           rendered);
-      let is_scope_current () =
-        Mcp_server.Workspace_scope_epoch.equal
-          workspace_scope.epoch
-          (Mcp_server.workspace_scope state).epoch
-      in
       (* Attempt to boot a single keeper and classify permanent vs transient
          outcomes via closed variants so permanently failed, deleted, paused,
-         excluded, or superseded keepers do not leak retry fibers. *)
+         or excluded keepers do not leak retry fibers. *)
       let try_boot_one ?(log_prefix = "autoboot") _idx name : autoboot_attempt_outcome =
         try
-          if not (is_scope_current ())
-          then Boot_permanent_stop Boot_workspace_superseded
-          else if Keeper_registry.is_registered ~base_path:config.base_path name
+          if Keeper_registry.is_registered ~base_path:config.base_path name
           then Boot_started
           else (
             match Keeper_runtime.autoboot_exclusion_reason config name with
@@ -2130,7 +2115,6 @@ let start_keeper_loops_owned
                     ~retry_interval_s
                     ~is_registered:(fun () ->
                       Keeper_registry.is_registered ~base_path:config.base_path name)
-                    ~is_scope_current
                     ~attempt:(fun round ->
                       Log.Keeper.info
                         "autoboot: retry round %d for unbooted keeper %s"
@@ -2178,8 +2162,7 @@ let start_keeper_loops
       ~proc_mgr
       (state : Mcp_server.server_state)
   =
-  let workspace_scope = Mcp_server.workspace_scope state in
-  let state_config = workspace_scope.config in
+  let state_config = Mcp_server.workspace_config state in
   (* Claim has already committed admission. Mask cancellation only across the
      second BasePath validation and [Claimed -> Starting] CAS so a cancelled
      startup cannot strand a claimed token. The long-running startup body is
@@ -2194,7 +2177,6 @@ let start_keeper_loops
       match
         start_keeper_loops_owned
           ~claimed_persistence
-          ~workspace_scope
           ~sw
           ~clock
           ~proc_mgr

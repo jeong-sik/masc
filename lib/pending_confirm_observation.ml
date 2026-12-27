@@ -9,7 +9,7 @@ type t =
 
 type stamp =
   | Unmanaged
-  | Managed of { epoch : string; generation : int }
+  | Managed of { generation : int }
 
 type sample = { status : t; stamp : stamp }
 type reading = { sample : sample; registration : unit ref }
@@ -17,8 +17,7 @@ type provider = Workspace.config -> sample
 type registration = { observe : provider; identity : unit ref }
 
 let unmanaged = { status = Not_managed; stamp = Unmanaged }
-let managed ~epoch ~generation status =
-  { status; stamp = Managed { epoch; generation } }
+let managed ~generation status = { status; stamp = Managed { generation } }
 
 let status reading = reading.sample.status
 
@@ -26,9 +25,7 @@ let same_revision first second =
   first.registration == second.registration &&
   match first.sample.stamp, second.sample.stamp with
   | Unmanaged, Unmanaged -> true
-  | Managed first, Managed second ->
-      String.equal first.epoch second.epoch
-      && Int.equal first.generation second.generation
+  | Managed first, Managed second -> Int.equal first.generation second.generation
   | Unmanaged, Managed _ | Managed _, Unmanaged -> false
 
 let provider : registration Atomic.t =

@@ -25,7 +25,7 @@ type channel =
   }
 
 val start :
-  sw:Eio.Switch.t -> base_path:string -> instance:(unit -> string option) -> panel:panel ->
+  sw:Eio.Switch.t -> base_path:string -> instance:string -> panel:panel ->
   channel:channel -> (Keeper_fork_runner.t, string) result
 (** Call on the server's root switch under its exclusive BasePath lease,
     before allowing admissions. The engine periodically pulses this
@@ -35,7 +35,7 @@ module For_testing : sig
   val start :
     walk:(base_path:string -> recheck:(unit -> (unit, Keeper_fork_runner.failure) result) ->
           Keeper_fork.input -> (Keeper_fork.draft, Keeper_fork_runner.failure) result) ->
-    sw:Eio.Switch.t -> base_path:string -> instance:(unit -> string option) -> panel:panel ->
+    sw:Eio.Switch.t -> base_path:string -> instance:string -> panel:panel ->
     channel:channel -> (Keeper_fork_runner.t, string) result
   (** [start] with [walk] in place of the model request. Every check before
       and after the request still runs; [walk] must call [recheck] first. *)

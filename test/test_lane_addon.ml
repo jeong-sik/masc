@@ -1414,7 +1414,7 @@ let test_mcp_attribution_does_not_authorize_private_lane () =
         (* A Worker no Keeper owns: it may name the owner, not act as it. *)
         let mcp ?(bearer = Masc_test_deps.gate_principal "unbound-lane-caller") name fields =
           Mcp_server_eio.execute_tool_eio
-          ~sw ~clock ~workspace_scope:(Mcp_server.workspace_scope state)
+          ~sw ~clock
           ~mcp_session_id:session_id ~bearer
           state ~name ~arguments:(`Assoc fields) in
         let failed = mcp "masc_lane_observe" ["_agent_name",`String owner] in
@@ -1594,7 +1594,6 @@ let test_mcp_attributed_name_is_not_private_lane_authority () =
       let execute ?(bearer = Masc_test_deps.gate_principal "unbound-lane-caller")
           ~session ~name arguments =
         Mcp_server_eio_execute.execute_tool_eio ~sw ~clock
-          ~workspace_scope:(Mcp_server.workspace_scope state)
           ~mcp_session_id:session ~bearer
           state ~name ~arguments in
       let inspect ?bearer session arguments =

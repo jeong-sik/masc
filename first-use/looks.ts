@@ -81,12 +81,12 @@ export async function settled(page: Page): Promise<void> {
 }
 
 let count = 0
-/** A picture of the person's window. With `everywhere` the other windows open the same address, and are pictured too. */
-export async function picture(name: string, everywhere?: { readonly ready: (page: Page) => Locator }): Promise<void> {
-  const number = String(++count).padStart(2, '0')
+/** A picture of the person's window, and where it lies. With `everywhere` the other windows open the same address, and are pictured too. */
+export async function picture(name: string, everywhere?: { readonly ready: (page: Page) => Locator }): Promise<string> {
+  const number = String(++count).padStart(3, '0'), path = join(pictures, `${number}-${name}-wide-dark.png`)
   await settled(me)
-  await me.screenshot({ path: join(pictures, `${number}-${name}-wide-dark.png`) })
-  if (!everywhere) return
+  await me.screenshot({ path })
+  if (!everywhere) return path
   const address = me.url()
   await Promise.all(others.map(async ([look, page]) => {
     try {
@@ -99,6 +99,7 @@ export async function picture(name: string, everywhere?: { readonly ready: (page
     const wider = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)
     if (wider > 0) found(`${name}: the ${look} window is ${wider} px wider than its screen`)
   }))
+  return path
 }
 
 /** Opens a file from the disk, as somebody does who has no masc. It may ask nobody for anything. */
@@ -113,7 +114,7 @@ export async function openFile(file: string, name: string): Promise<void> {
     listen(page, name)
     await page.goto(pathToFileURL(file).href)
     await settled(page)
-    await page.screenshot({ path: join(pictures, `${String(++count).padStart(2, '0')}-${name}-${viewport.width}.png`), fullPage: true })
+    await page.screenshot({ path: join(pictures, `${String(++count).padStart(3, '0')}-${name}-${viewport.width}.png`), fullPage: true })
     await context.close()
   }
 }

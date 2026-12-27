@@ -38,7 +38,7 @@ walk() {
   docker_pull_anonymous "$image"
   failed=0
   SANDBOX_IMAGE="$image" node "$here/walk.ts" --prefix "$built" --out "$out" || failed=1
-  for file in requests/sizes.tsv calls.tsv browser.txt commands.txt; do
+  for file in requests/sizes.tsv calls.tsv carried.txt browser.txt commands.txt; do
     [ -f "$out/$file" ] || continue
     echo "::group::$file"
     cat "$out/$file"

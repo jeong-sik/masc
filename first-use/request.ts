@@ -44,9 +44,19 @@ async function lookAtTheOtherKinds(form: Locator): Promise<void> {
   }
 }
 
+/** Any picture from the disk: here the board itself. */
+async function addAReference(form: Locator, file: string): Promise<void> {
+  await button('참고 화면 붙이기', form).click()
+  const editor = form.getByRole('group', { name: '참고 화면 가져오기' })
+  await editor.getByLabel('이미지 선택').setInputFiles(file)
+  await picture('reference-chosen')
+  await button('가져오기', editor).click()
+  await form.locator('.db-start-ref-thumb img').waitFor()
+}
+
 export async function askForADesign(): Promise<void> {
   await openBoard()
-  await picture('board-empty', { ready: page => page.locator('.db-table') })
+  const empty = await picture('board-empty', { ready: page => page.locator('.db-table') })
   await button('새 디자인 요청').click()
   const form = me.getByRole('region', { name: '새 디자인 요청' })
   await form.waitFor()
@@ -57,6 +67,7 @@ export async function askForADesign(): Promise<void> {
   const ready = form.getByRole('button', { name: '요청 보내기', exact: true })
   expect('it cannot be sent before somebody is chosen', await ready.isDisabled())
   await form.getByLabel('받는 Keeper').selectOption(KEEPER)
+  await addAReference(form, empty)
   await send(form, '요청 보내기', 'new-design')
 }
 

@@ -1,9 +1,11 @@
 // A workspace that nobody has used, and the Add-on registered in it by
-// pressing what docs/guides/design-studio.md says.
+// pressing what docs/guides/design-studio.md says. Later its settings are
+// changed, it is turned off, taken out and registered again.
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import type { Locator } from 'playwright'
 import { expect, found, out, say, seconds, step } from './journal.ts'
-import { button, label, me, picture, reads } from './looks.ts'
+import { button, go, label, me, picture, reads } from './looks.ts'
 import { base, config, masc, port, start, works, write } from './masc.ts'
 import { address, MODEL, SERVICE } from './model.ts'
 import { KEEPER } from './script.ts'
@@ -46,6 +48,10 @@ const THEIRS = /^\[providers\.claude-code\]$[^]*?(?=^\[runtime\.assignments\]$)/
 
 const lastLine = (text: string) => text.trim().split('\n').at(-1) ?? ''
 
+/** A Keeper that answers when it is called. */
+export const makeKeeper = (name: string, instructions: string) => works('keeper-create', '--base-path', base, '--host', '127.0.0.1', '--port', String(port), '--name', name,
+  '--sandbox-profile', 'docker', '--sandbox-image', 'base', '--network-mode', 'none', '--activation-mode', 'on_demand', '--instructions', instructions)
+
 export async function newWorkspace(): Promise<void> {
   say(`  ${lastLine((await step('masc init', () => works('init', '--base-path', base))).stdout).replaceAll(base, 'WORKSPACE')}`)
   const keepers = existsSync(config('keepers')) ? readdirSync(config('keepers')).filter(name => name.endsWith('.toml')) : []
@@ -56,9 +62,7 @@ export async function newWorkspace(): Promise<void> {
   write(config('runtime.toml'), settings.replace(THEIRS, () => MODELS))
   write(config('sandbox-image-builds.toml'), `[images.base.docker]\nreference = "${IMAGE}"\n`)
   await start()
-  await step('masc keeper-create', () => works('keeper-create', '--base-path', base, '--host', '127.0.0.1', '--port', String(port), '--name', KEEPER,
-    '--sandbox-profile', 'docker', '--sandbox-image', 'base', '--network-mode', 'none', '--activation-mode', 'on_demand',
-    '--instructions', '화면을 그려서 사람에게 고르게 합니다.'))
+  await step('masc keeper-create', () => makeKeeper(KEEPER, '화면을 그려서 사람에게 고르게 합니다.'))
 }
 
 /** The form offers the packages that lie in the workspace. */
@@ -67,31 +71,18 @@ async function offersPackages(): Promise<boolean> {
   return way.locator('option').evaluateAll(all => all.some(one => one instanceof HTMLOptionElement && one.value === 'package' && !one.disabled))
 }
 
-async function openForm() {
+async function openForm(): Promise<Locator> {
   await me.getByTestId('addon-new-declaration-btn').click()
   const panel = me.getByTestId('addon-create-declaration-panel')
   await panel.waitFor()
   return panel
 }
 
-export async function register(): Promise<void> {
-  await me.locator('a[data-nav-id="lanes"]').click()
-  await label('Add-on', 'the tabs of Lanes')
-  await me.locator('a[data-subtab="addons"]').click()
-  await label('+ 등록', 'Lanes → Add-on')
-  await picture('addons-empty', { ready: page => page.getByTestId('addon-new-declaration-btn') })
-  let panel = await openForm()
-  if (!(await offersPackages())) {
-    found('after README\'s way (install, masc init, start) the form offers no built-in package: 「서버 내장 패키지」 cannot be chosen')
-    await picture('addons-no-package')
-    await step('masc carried-addon-setup, as the installer said', () => masc('carried-addon-setup', '--base-path', base))
-    await me.reload()
-    panel = await openForm()
-  }
+/** Chooses the package in the form and sends it. Gives the moment of the press. */
+async function fillAndSend(panel: Locator, shown: string): Promise<number> {
   await me.getByLabel('패키지 지정 방식', { exact: true }).selectOption({ label: '서버 내장 패키지' })
   await me.getByLabel('내장 패키지', { exact: true }).selectOption('design-studio')
-  expect('「등록할 설정 (TOML)」 can be read without opening anything', await reads('등록할 설정 (TOML)', panel))
-  await picture('addons-form')
+  await picture(shown)
   const from = performance.now()
   await button('설정 저장 및 등록').click()
   const refused = me.getByTestId('addon-create-declaration-error'), soon = { timeout: LONGEST_START_MS }
@@ -101,8 +92,30 @@ export async function register(): Promise<void> {
   ])
   if (how !== 'saved') throw new Error(how === 'refused' ? `the form refuses: ${await refused.innerText()}` : 'the form stays, and says nothing')
   say(`  ${seconds(from).padStart(8)}  the form is gone`)
+  return from
+}
+
+export async function register(): Promise<void> {
+  await me.locator('a[data-nav-id="lanes"]').click()
+  await label('Add-on', 'the tabs of Lanes')
+  await me.locator('a[data-subtab="addons"]').click()
+  await label('+ 등록', 'Lanes → Add-on')
+  await picture('addons-empty', { ready: page => page.getByTestId('addon-new-declaration-btn') })
+  let panel = await openForm()
+  if (await offersPackages()) say('  ok  the form offers the built-in packages right after masc init')
+  else {
+    found('after README\'s way (install, masc init, start) the form offers no built-in package: 「서버 내장 패키지」 cannot be chosen')
+    expect('the form names the command that writes them', await reads('masc carried-addon-setup --declared', panel))
+    await picture('addons-no-package')
+    await step('masc carried-addon-setup --declared', () => masc('carried-addon-setup', '--declared', '--base-path', base))
+    await me.reload()
+    panel = await openForm()
+  }
+  await panel.locator('details.la-source > summary').filter({ hasText: '고급 설정' }).first().click()
+  await label('등록할 설정 (TOML)', '고급 설정 of the form', panel)
+  const from = await fillAndSend(panel, 'addons-form')
   await picture('addons-just-registered')
-  const board = me.getByRole('link', { name: '디자인 보드 열기' }).first()
+  const board = me.getByRole('link', { name: '디자인 보드 열기' }).first(), soon = { timeout: LONGEST_START_MS }
   await board.waitFor(soon).catch(async () => {
     found('after registering, 「디자인 보드 열기」 is not in sight; the Add-on has to be opened in the list first')
     await me.getByTestId('runtime-addons-tab').getByText('design-studio').filter({ visible: true }).first().click()
@@ -113,4 +126,10 @@ export async function register(): Promise<void> {
   await picture('addons-registered', { ready: page => page.getByText('Design Studio') })
   const saved = config('lane-addons')
   for (const name of existsSync(saved) ? readdirSync(saved) : []) writeFileSync(join(out, name), readFileSync(join(saved, name)))
+}
+
+/** The same once more, after it was taken out. */
+export async function registerAgain(): Promise<void> {
+  await go('/lanes/addons')
+  await fillAndSend(await openForm(), 'addons-form-again')
 }

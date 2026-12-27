@@ -589,6 +589,7 @@ describe('an open post', () => {
     expect(draft()).toBe('Keep this here')
     expect(board.variablesOf(operation)).toHaveLength(1)
     act(() => { bumpSessionEpoch() })
+    expect(shellToasts.value).not.toContain(notice)
     action.run()
     expect(opened).toHaveBeenCalledTimes(1)
   })

@@ -132,7 +132,7 @@ export function gpTree(doc) {
     }
     return copy
   }
-  return { doc, root, order, masters, row, create, at, setLinks }
+  return { doc, root, order, masters, row, create, at, setLinks, harmony: new WeakMap() }
 }
 
 // Resolve all destinations before giving the editor any mutable nodes.

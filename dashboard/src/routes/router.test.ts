@@ -207,9 +207,9 @@ describe('Proposal A+ declarative router & RBAC manifest', () => {
   it('keeps the access of each route inside its group', () => {
     const obsTabs = WORKSPACE_NAV_BY_ID.observability.subtabs
     expect(isSubtabActive(obsTabs[1]!, 'usage')).toBe(true)
-    expect(isSubtabActive(obsTabs[1]!, 'job-runs')).toBe(true)
     expect(isSubtabActive(obsTabs[2]!, 'tools')).toBe(true)
     expect(isSubtabActive(obsTabs[3]!, 'logs')).toBe(true)
+    expect(isSubtabActive(obsTabs[3]!, 'job-runs')).toBe(true)
 
     // Direct URL RBAC stays strict even though the Usage L1 group is member-accessible.
     expect(resolveRoute('/observability/job-runs').access).toBe('admin')

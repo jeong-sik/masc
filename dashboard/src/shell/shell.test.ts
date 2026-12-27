@@ -2100,9 +2100,7 @@ describe('Proposal A+ Shell components', () => {
       }), { container })
     })
 
-    const jobRunsBtn = container.querySelector('[data-testid="obs-l2-job-runs"]') as HTMLButtonElement
     const quotasBtn = container.querySelector('[data-testid="obs-l2-quotas"]') as HTMLButtonElement
-    expect(jobRunsBtn.disabled).toBe(true)
     expect(container.querySelector<HTMLButtonElement>('[data-testid="obs-l2-quotas-limits"]')!.disabled).toBe(true)
     expect(container.querySelector<HTMLButtonElement>('[data-testid="obs-l2-usage"]')!.disabled).toBe(false)
     expect(quotasBtn.disabled).toBe(false)

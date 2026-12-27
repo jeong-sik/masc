@@ -11,6 +11,7 @@ import { act, render, fireEvent, waitFor } from '@testing-library/react'
 import { formatObserved } from '../../core/resource-cache'
 import { bumpSessionEpoch } from '../../core/auth'
 import { gqlCandleLedgerReady, isKeeperCandleLedgerRead } from '../../test-support/candle-graphql'
+import { resolveRoute } from '../../routes/router'
 import { RoutedScreen } from '../../test-support/routed-screen'
 import { buildPortraitPreviewUrl } from './keeper-items-api'
 import { KeeperPortraitCandleTab } from './keeper-portrait-candle-tab'
@@ -149,6 +150,8 @@ describe('the portrait and wardrobe', () => {
     const policyNote = pc.container.querySelector('[role="note"]')
     expect(policyNote?.classList.contains('kp-roster-sub')).toBe(true)
     expect(policyNote?.classList.contains('kp-pill')).toBe(false)
+    const everyone = [...pc.container.querySelectorAll('a')].map(link => resolveRoute(link.hash.slice(1)))
+    expect(everyone).toContainEqual(expect.objectContaining({ workspace: 'work', subroute: 'candle' }))
     // Must NOT spoof /mcp purchase; clicking preview updates portrait img to bare `?preview=crown` via authenticated blob fetch
     fireEvent.click(pc.getByRole('button', { name: '왕관 미리보기' }))
     await waitFor(() => {

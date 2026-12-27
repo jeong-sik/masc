@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { importer } from '@coderline/alphatab'
+import { checkWorkspace } from './theme-music-workspace.mjs'
 import { checkPassages } from './theme-music-passage.mjs'
 import { checkEngraving } from './theme-music-engraving.mjs'
 import { checkPerformance } from './theme-music-performance.mjs'
@@ -30,6 +31,7 @@ async function openGp(base) {
   host.style.cssText = 'position:fixed;inset:0;z-index:var(--z-overlay);overflow:auto'
   document.body.append(host)
   const results = { imports: 0 }
+  const transport = {}
   const close = mountStudio(host, {
     project: song.id, signal: new AbortController().signal, notationEngine: engine,
     loadScoreArchive: async () => zip, scoreFontUrl: base + 'Bravura.woff2',
@@ -37,7 +39,11 @@ async function openGp(base) {
     createPlayer(listener) {
       return {
         setMastering(settings) { results.master = settings },
-        async play(make, wish) {
+        async play(make, wish, tick) {
+          transport.place = listener.place
+          transport.tick = tick
+          transport.loop = wish.repeat
+          transport.countIn = wish.countIn
           const output = midiSourcePattern(importMidiSource(await make()))
           results.attacks = output.notes.length
           if (wish.repeat) results.loop = wish.repeat
@@ -108,7 +114,7 @@ async function openGp(base) {
       return { id: 'copy', title: 'Copy' }
     },
   })
-  return { host, close, results, blackHead: String.fromCodePoint(engine.model.MusicFontSymbol.NoteheadBlack) }
+  return { host, close, results, transport, blackHead: String.fromCodePoint(engine.model.MusicFontSymbol.NoteheadBlack) }
 }
 
 async function download(page, button, extension) {
@@ -461,6 +467,7 @@ export async function checkGpEditor(page, url, directory, size) {
     await checkEngraving(page, app, studio, dialog, pick, action, control, download, directory, size)
     await checkPerformance(page, url, dialog, pick, action, control, download, directory, size)
     await checkMixer(page, app, dialog, pick, directory, size)
+    await checkWorkspace(page, app, dialog, pick, action, control, download, directory, size)
     await page.keyboard.press('Escape')
     await dialog.waitFor({ state: 'detached' })
     await studio.locator('[data-print=open]').click()

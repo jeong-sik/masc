@@ -40,7 +40,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
   if (bridge.renderWave) {
     const item = document.createElement('option')
     item.value = 'wav'
-    item.textContent = 'WAV 오디오'
+    item.textContent = bridge.encodeAudio ? '오디오 파일' : 'WAV 오디오'
     ui.format.append(item)
   }
   const active = () => !disposed && !bridge.signal.aborted

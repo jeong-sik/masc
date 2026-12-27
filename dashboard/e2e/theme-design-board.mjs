@@ -194,7 +194,19 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   await press('기존 시안 변경')
   await board.getByRole('combobox', { name: '디자인' }).selectOption(design)
   await board.getByRole('combobox', { name: '기준 시안' }).selectOption('2')
-  await board.getByLabel('수정할 내용').fill('두 번째 시안에서 날짜만 옮겨 주세요.')
+  const revision = board.getByLabel('수정할 내용')
+  await revision.fill('두 번째 시안에서 날짜만 옮겨 주세요.')
+  assert(await revision.evaluate(field => {
+    const rect = field.getBoundingClientRect()
+    const style = getComputedStyle(field)
+    const extent = parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset)
+    for (let node = field.parentElement; node; node = node.parentElement) {
+      if (getComputedStyle(node).overflowX === 'visible') continue
+      const clip = node.getBoundingClientRect()
+      if (rect.left - extent < clip.left || rect.right + extent > clip.right) return false
+    }
+    return field.matches(':focus-visible') && extent > 0
+  }), 'The revision field needs room for its focus ring on both sides')
   assert.equal(await board.getByRole('link', { name: '시안 2 보기' }).getAttribute('href'),
     '#' + designDraftLink(installation, design, 2))
   await capture(page, size + '-design-change')

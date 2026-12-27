@@ -41,6 +41,9 @@
 }
 
 .db-start > .db-revision {
+  /* The table already scrolls. The draft footer's inner scroll area would
+     cut off the focus ring of a full-width field here. */
+  overflow: visible;
   padding: 0;
   max-height: none;
 }

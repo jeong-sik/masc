@@ -1,5 +1,6 @@
 import { checkedStyle, fields, notationStyle, setStyle } from './gp-stylesheet.mjs'
 import { downloadBlob } from './score-download.mjs'
+import { makeOption } from './gp-option.mjs'
 
 // A complete preset is a short object of booleans and enum indices. Check
 // the local file before allocating a string for a mistaken score or audio.
@@ -11,12 +12,7 @@ function field({ key, label, choices }) {
   const input = document.createElement(choices ? 'select' : 'input')
   input.dataset.gpStyle = key
   if (choices) {
-    for (const [i, name] of choices.entries()) {
-      const choice = document.createElement('option')
-      choice.value = String(i)
-      choice.textContent = name
-      input.append(choice)
-    }
+    for (const [i, name] of choices.entries()) input.append(makeOption(name, i))
   } else input.type = 'checkbox'
   row.append(label, input)
   return { key, row, input, value: () => choices ? Number(input.value) : input.checked,

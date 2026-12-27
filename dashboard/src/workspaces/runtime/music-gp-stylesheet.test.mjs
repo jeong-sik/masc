@@ -11,6 +11,7 @@ import { scalePath } from '../../../../tools/alphatex/studio-web/gp-scale-data.m
 import { inputPath } from '../../../../tools/alphatex/studio-web/gp-staff-input.mjs'
 import { patchStyle } from '../../../../tools/alphatex/studio-web/gp-style-binary.mjs'
 import { checkedStyle, notationStyle, setStyle } from '../../../../tools/alphatex/studio-web/gp-stylesheet.mjs'
+import { stylesheetPanel } from '../../../../tools/alphatex/studio-web/gp-stylesheet-panel.mjs'
 import { gpPlace, property } from '../../../../tools/alphatex/studio-web/gp-tree.mjs'
 import { setTrack } from '../../../../tools/alphatex/studio-web/gp-track.mjs'
 import { notationBits, stylePath } from '../../../../tools/alphatex/studio-web/gp-track-views.mjs'
@@ -49,6 +50,53 @@ function checkStyle(bytes, expected) {
     expect(score.stylesheet[name].barNumber).toBe(barNumber)
   expect(notationStyle(open(bytes).current.score)).toEqual(expected)
 }
+
+it('loads just the style, rejects a malformed or late file and edits the archive only on Apply', async () => {
+  const archive = open(guitar)
+  const initial = archive.current, original = notationStyle(initial.score)
+  const proposed = { ...original, hideDynamics: !original.hideDynamics }
+  const show = stylesheetPanel({ current: () => archive.current, commit: () => true,
+    applyStyle(change) { archive.edit(change); return true } })
+  const panel = show()
+  const ui = key => panel.querySelector('[data-gp-style="' + key + '"]')
+  const load = async (text, size = 256) => {
+    const file = ui('file')
+    Object.defineProperty(file, 'files', { configurable: true, value: [{ text, size }] })
+    await file.onchange()
+  }
+  for (const value of ['[', JSON.stringify({ ...proposed, title: 'No' }),
+    JSON.stringify({ ...proposed, hideDynamics: 1 })]) {
+    await load(async () => value)
+    expect(ui('status').classList.contains('is-error')).toBe(true)
+    expect(ui('apply').disabled).toBe(true)
+    expect(archive.current).toBe(initial)
+  }
+  let read = false
+  await load(() => { read = true }, 65537)
+  expect(read).toBe(false)
+  const late = Promise.withResolvers()
+  const first = load(() => late.promise)
+  await load(async () => JSON.stringify(proposed))
+  late.resolve(JSON.stringify(original))
+  await first
+  expect(ui('hideDynamics').checked).toBe(proposed.hideDynamics)
+  expect(archive.canUndo).toBe(false)
+  ui('apply').click()
+  expect(notationStyle(archive.current.score)).toEqual(proposed)
+  archive.undo()
+  expect(archive.canUndo).toBe(false)
+  show()
+  const moved = Promise.withResolvers()
+  const pending = load(() => moved.promise)
+  archive.redo()
+  show()
+  moved.resolve(JSON.stringify(original))
+  await pending
+  expect(ui('status').classList.contains('is-error')).toBe(true)
+  expect(ui('apply').disabled).toBe(true)
+  expect(ui('hideDynamics').checked).toBe(proposed.hideDynamics)
+  expect(notationStyle(archive.current.score)).toEqual(proposed)
+})
 
 it('creates a missing stylesheet and reopens every setting in alphaTab for both part and score', () => {
   const files = filesOf(open(both))

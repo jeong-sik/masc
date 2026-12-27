@@ -1,3 +1,4 @@
+import { makeOption } from './gp-option.mjs'
 import { drumChannel } from './harmony.mjs'
 import { selectionSpan } from './proposal-audition.mjs'
 
@@ -139,8 +140,8 @@ export function comparisonPanel(host, actions) {
       const { projects } = await actions.list(request.signal)
       if (request.signal.aborted) return
       const other = projects.filter(project => project.id !== id && project.kind !== 'audio')
-      reference.replaceChildren(new Option('비교할 곡 선택', ''),
-        ...other.map(project => new Option(project.title + ' · ' + project.kind, project.id)))
+      reference.replaceChildren(makeOption('비교할 곡 선택', ''),
+        ...other.map(project => makeOption(project.title + ' · ' + project.kind, project.id)))
       reference.hidden = start.hidden = !other.length
       result.textContent = other.length ? '' : '비교할 다른 곡이 없어요.'
     } catch (error) {
@@ -153,10 +154,11 @@ export function comparisonPanel(host, actions) {
     if (start.disabled) return
     invalidate()
     const request = reading = new AbortController()
-    const source = state, id = reference.value
+    const id = reference.value
     controls()
     result.textContent = '가장 비슷한 구간을 찾고 있어요.'
     try {
+      const source = actions.comparisonSource ? actions.comparisonSource(state) : state
       const target = await actions.open(id, request.signal)
       if (request.signal.aborted) return
       if (target.id !== id) throw new Error('고른 곡과 다른 곡이 열렸어요. 목록을 다시 불러오세요.')
@@ -181,7 +183,8 @@ export function comparisonPanel(host, actions) {
       reference.replaceChildren()
     }
     if (!state || state.song.id !== previous?.song.id || state.song.revision !== previous.song.revision ||
-        state.track !== previous.track || state.range.startTick !== previous.range.startTick ||
+        state.track !== previous.track || state.selectionKey !== previous.selectionKey ||
+        state.range.startTick !== previous.range.startTick ||
         state.range.endTick !== previous.range.endTick) invalidate()
     else controls()
   }

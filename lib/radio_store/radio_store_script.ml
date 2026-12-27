@@ -450,7 +450,7 @@ let for_delivery db ~installation (notice : Signal.kept) =
           let+ correct = destination db ~installation signal kept revision in
           if correct then Some kept else None
         | Some _ | None -> Ok None)
-     | Some _ | None -> Ok None)
+     | Some { delivery = (Sending | Arrived | Undeliverable | Called_back); _ } | None -> Ok None)
   | Some _, _ | None, None -> Ok None
 
 let brought_to_the_editor db ~event = first (found db "v.review_event_id = ?" [ Db.text event ])

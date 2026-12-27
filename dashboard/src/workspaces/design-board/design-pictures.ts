@@ -1,23 +1,35 @@
-/** The pictures of the drafts, and the files of the releases: fetched in pieces, checked and kept while the page is open. */
+/** The pictures and the pages of the drafts, and the files of the releases: fetched in pieces, checked, and kept while the board is open. */
 
 import { signal, type ReadonlySignal, type Signal } from '@preact/signals-react'
 import type { Piece } from './design-answers'
 import type { Line, Reply, Wanted } from './design-line'
 
+/** What this browser made of a file. */
+interface Opened {
+  readonly url: string
+  /** How many points a picture has from left to right. */
+  readonly points?: number
+  /** A page as it was written. */
+  readonly text?: string
+}
+
 export type Picture =
   /** `share` is how much of the file is here, from 0 to 1. */
   | { readonly kind: 'coming'; readonly share: number }
-  | { readonly kind: 'here'; readonly url: string }
+  | { readonly kind: 'here' } & Opened
   | { readonly kind: 'failed'; readonly say: string }
 
+/** The page that the pictures of a draft show. The worker gives it by the draft, and not to whoever has only its name. */
+export interface DraftPage { readonly sha: string; readonly design: string; readonly draft: number }
+
 export interface Shelf {
-  /** The picture whose bytes have this SHA-256. Looking at it does not fetch it: `want` does. */
+  /** The file whose bytes have this SHA-256, most often a picture. Looking at it does not fetch it: `want` does. */
   picture(sha: string): ReadonlySignal<Picture>
   /**
    * Fetches these, in this order, until the returned function is called. What was wanted last goes first, so the
    * screen on top is served before the one below it.
    */
-  want(shas: readonly string[]): () => void
+  want(files: readonly (string | DraftPage)[]): () => void
   /** Fetches the wanted pictures that failed once more. */
   retry(): void
   close(): void
@@ -32,6 +44,7 @@ interface Coming {
 }
 
 const broken: Picture = { kind: 'failed', say: '받은 파일이 온전하지 않습니다.' }
+const WORDS = 'text/plain;charset=utf-8'
 
 function bytesOf(base64: string): Uint8Array<ArrayBuffer> | null {
   let text: string
@@ -51,8 +64,9 @@ async function sha256(file: Blob): Promise<string> {
 }
 
 /** A picture is decoded before it is shown, so that it is there in the very next frame. The element keeps it decoded. */
-async function decoded(file: Blob): Promise<{ readonly url: string; readonly element?: HTMLImageElement }> {
+async function decoded(file: Blob): Promise<Opened & { readonly element?: HTMLImageElement }> {
   const url = URL.createObjectURL(file)
+  if (file.type === WORDS) return { url, text: await file.text() }
   if (!file.type.startsWith('image/')) return { url }
   const element = new Image()
   element.src = url
@@ -62,12 +76,14 @@ async function decoded(file: Blob): Promise<{ readonly url: string; readonly ele
     URL.revokeObjectURL(url)
     throw error
   }
-  return { url, element }
+  return { url, element, points: element.naturalWidth }
 }
 
-export function openShelf(line: Line, decode: (file: Blob) => Promise<{ readonly url: string }> = decoded): Shelf {
+export function openShelf(line: Line, decode: (file: Blob) => Promise<Opened> = decoded): Shelf {
   const pictures = new Map<string, Signal<Picture>>()
-  const shown: { readonly url: string }[] = []
+  /** Those that are pages, by their SHA-256. */
+  const pages = new Map<string, DraftPage>()
+  const shown: Opened[] = []
   const coming = new Map<string, Coming>()
   const wants = new Set<readonly string[]>()
   let closed = false
@@ -93,13 +109,14 @@ export function openShelf(line: Line, decode: (file: Blob) => Promise<{ readonly
   }
 
   async function open(sha: string, file: Coming, type: string): Promise<void> {
-    const whole = new Blob(file.parts, { type })
+    // A browser that opened a page by its address would take it for one of the dashboard's own.
+    const whole = new Blob(file.parts, { type: pages.has(sha) ? WORDS : type })
     try {
       if (await sha256(whole) !== sha) { settle(sha, broken); return }
       const one = await decode(whole)
       if (closed) { URL.revokeObjectURL(one.url); return }
       shown.push(one)
-      settle(sha, { kind: 'here', url: one.url })
+      settle(sha, { kind: 'here', url: one.url, points: one.points, text: one.text })
     } catch (error) {
       console.error('[design-board] A picture could not be opened:', error)
       // Without a safe connection the browser has nothing to check the bytes with.
@@ -125,15 +142,24 @@ export function openShelf(line: Line, decode: (file: Blob) => Promise<{ readonly
   line.fetchBetween((): Wanted | undefined => {
     for (const sha of [...wants].reverse().flat()) {
       const file = coming.get(sha)
-      if (file !== undefined && !file.whole) return { sha, from: file.got, take: reply => take(sha, file, reply) }
+      if (file === undefined || file.whole) continue
+      const from = file.got
+      const page = pages.get(sha)
+      const asked = page === undefined ? { kind: 'picture', fields: { sha, from } } as const
+        : { kind: 'page', fields: { design: page.design, draft: page.draft, from } } as const
+      return { ...asked, take: reply => take(sha, file, reply) }
     }
     return undefined
   })
 
   return {
     picture: pictureOf,
-    want(shas) {
-      const list = [...shas]
+    want(files) {
+      const list = files.map(file => {
+        if (typeof file === 'string') return file
+        pages.set(file.sha, file)
+        return file.sha
+      })
       wants.add(list)
       for (const sha of list) if (pictureOf(sha).peek().kind === 'coming') fetch(sha)
       line.wake()

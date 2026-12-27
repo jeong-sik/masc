@@ -34,6 +34,7 @@ export interface Readings {
   readonly board: { readonly offset?: number }
   readonly design: { readonly design: string; readonly offset?: number }
   readonly picture: { readonly sha: string; readonly from?: number }
+  readonly page: { readonly design: string; readonly draft: number; readonly from?: number }
   readonly inspect: { readonly design: string; readonly picture: string } & Omit<Word, 'say'>
   readonly compare: { readonly design: string; readonly frame: string; readonly before: ComparisonSide; readonly after: ComparisonSide }
   readonly foundation: { readonly design: string; readonly draft: number; readonly render: string }
@@ -96,11 +97,9 @@ function inTime<T>(answer: Promise<Became<T>>): Promise<Became<T>> {
 const replyOf = <T>(became: Became<T>): Reply<T> => (became.kind === 'done' ? ok(became.value) : err(became.say))
 
 /** A piece of a kept file that somebody wants, and who takes the answer. */
-export interface Wanted {
-  readonly sha: string
-  readonly from: number
-  readonly take: (reply: Reply<Piece>) => void
-}
+export type Wanted = { readonly take: (reply: Reply<Piece>) => void } & (
+  | { readonly kind: 'picture'; readonly fields: Readings['picture'] }
+  | { readonly kind: 'page'; readonly fields: Readings['page'] })
 
 export interface Line {
   read<K extends keyof Readings>(kind: K, fields: Readings[K]): Promise<Reply<Results[K]>>
@@ -136,7 +135,7 @@ export function openLine(post: Post): Line {
     const first = acts.shift() ?? readings.shift()
     if (first !== undefined) return first
     const piece = wanted()
-    return piece && (async () => piece.take(replyOf(await send('picture', { sha: piece.sha, from: piece.from }))))
+    return piece && (async () => piece.take(replyOf(await send(piece.kind, piece.fields))))
   }
   async function run() {
     if (busy) return

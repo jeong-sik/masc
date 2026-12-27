@@ -91,6 +91,14 @@ function serializeDocument(doc: Document, htmlEl: HTMLElement): string {
   return serializeDoctype(doc.doctype) + htmlEl.outerHTML
 }
 
+/** A document that has all it needs, for an iframe `srcdoc`: nothing is added but the nonce on its sheets. */
+export function withStyleNonce(rawHtml: string, styleNonce: string | undefined): string {
+  if (styleNonce === undefined) return rawHtml
+  const parsed = new DOMParser().parseFromString(rawHtml, 'text/html')
+  applyStyleNonce(parsed, styleNonce)
+  return serializeDocument(parsed, parsed.documentElement)
+}
+
 export interface PreparedArtifactHtmlPreview {
   readonly html: string
   readonly colorPreserving: boolean

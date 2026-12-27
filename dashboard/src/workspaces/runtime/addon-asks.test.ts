@@ -2,13 +2,20 @@
 
 import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { authSession, bumpSessionEpoch, resetAuthStateForTests, resourceCache } from '../../core'
+import { authSession, bumpSessionEpoch, resetAuthStateForTests, resourceCache, sessionEpoch } from '../../core'
 import { html } from '../../lib/html'
-import { resetShellStateForTests } from '../../shell/shell-state'
+import { effectiveHitlSourceStatus, inboxPendingCount, pendingAddonAsks, resetShellStateForTests } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { RoutedScreen } from '../../test-support/routed-screen'
 import { isLaneAddonsRelayUrl, laneAddonsRelayData } from '../../test-support/lane-addons-graphql'
 import { AddonsTab } from './addons-tab'
+import { StudyHost } from '../../shell/study-host'
+import { currentQuestion, sendRound, studyWindow } from './study-session'
+import { addonAsks, readLaneAddonAsks } from './addon-asks-read'
+import { AddonAskCard } from './addon-asks'
+import { DecisionPreview } from './addon-workshop'
+import { workshopOffer, workshopRuns } from './addon-workshop-model'
+import { instance, progress, run, schema } from './addon-workshop.test-fixture'
 
 /** One question as `Keeper_ask_operator_projection.ask_question_json` writes it. */
 const question = (id: string, fields: Record<string, unknown> = {}) => ({
@@ -29,11 +36,13 @@ let record: () => Promise<Response>
 const originalFetch = globalThis.fetch
 
 beforeEach(() => {
+  bumpSessionEpoch()
   asks = []
   answered = []
   record = async () => {
     asks = asks.slice(1)
-    return json({ recorded: true })
+    const reply = answered.at(-1) as { declaration_id: string; ask_id: string; answers: readonly unknown[] }
+    return json({ recorded: true, declaration_id: reply.declaration_id, ask_id: reply.ask_id, answer_count: reply.answers.length })
   }
   globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
@@ -134,7 +143,7 @@ it('says before the answer whether it goes to the Keeper too, and afterwards whe
   asks = [forKeeper('alpha', true), forKeeper('beta', false)]
   record = async () => {
     asks = asks.slice(1)
-    return json({ recorded: true, told: { keeper: 'alpha', delivered: false, detail: 'its queue is closed' } })
+    return json({ recorded: true, declaration_id: 'table-alpha', ask_id: 'round-1', answer_count: 1, told: { keeper: 'alpha', delivered: false, detail: 'its queue is closed' } })
   }
   const view = openTab()
   const cards = await view.findAllByTestId('lane-addon-ask')
@@ -196,6 +205,277 @@ it('takes nothing while an answer is on its way, and keeps it when the server re
   expect([pressed(), words().value, answered.length]).toEqual(['true', 'Run', 1])
 })
 
+it('keeps the last queue count through a retryable failure and retires it when access is refused', async () => {
+  authSession.value = makeSignedInSession({ role: 'admin' })
+  asks = [ask('table', 'The gate', [question('act')])]
+  await readLaneAddonAsks('mount')
+  const first = pendingAddonAsks.value[0]!
+  expect(currentQuestion(first)).toBeDefined()
+  const failing = (status: number) =>
+    readLaneAddonAsks('manual', { fetchImpl: async () => json({ message: 'unavailable' }, status) })
+  await failing(503)
+  expect(effectiveHitlSourceStatus.value.addon_asks.kind).toBe('failed')
+  expect(inboxPendingCount.value).toBe(1)
+  expect(currentQuestion(first)).toBeUndefined()
+  await readLaneAddonAsks('manual')
+  expect(effectiveHitlSourceStatus.value.addon_asks.kind).toBe('ok')
+  expect(currentQuestion(first)).toBeDefined()
+  await failing(403)
+  expect(inboxPendingCount.value).toBe(0)
+  expect(pendingAddonAsks.value).toEqual([])
+})
+
+it('reads a question once across the rack and shell and drops it from the queue after recording', async () => {
+  asks = [ask('table', 'The gate', [question('act')])]
+  const reads = () => vi.mocked(globalThis.fetch).mock.calls.filter(([input]) => String(input) === '/api/v1/lane-addons/asks')
+  const view = openTab()
+  const host = render(html`<${StudyHost} />`)
+  const card = within(await view.findByTestId('lane-addon-ask'))
+  expect(await within(host.container).findByRole('button', { name: '답하기' })).toBeTruthy()
+  expect(reads()).toHaveLength(1)
+  expect(inboxPendingCount.value).toBe(1)
+  expect(pendingAddonAsks.value[0]?.declaration_id).toBe('table')
+  fireEvent.input(card.getByRole('textbox'), { target: { value: 'Leave' } })
+  fireEvent.click(card.getByRole('button', { name: '질문 응답 제출' }))
+  await waitFor(() => expect(inboxPendingCount.value).toBe(0))
+  expect(reads()).toHaveLength(2)
+  expect(pendingAddonAsks.value).toHaveLength(0)
+  expect(view.queryByTestId('lane-addon-ask')).toBeNull()
+  expect(within(host.container).queryByRole('button')).toBeNull()
+})
+
+it('shares a draft and one submission with the dialog even when the account changes mid-request', async () => {
+  asks = [ask('table', '한 설치', [question('act')])]
+  let finish!: (response: Response) => void
+  record = () => new Promise((resolve) => { finish = resolve })
+  const view = openTab()
+  const card = within(await view.findByTestId('lane-addon-ask'))
+  fireEvent.input(card.getByRole('textbox'), { target: { value: '남은 작업' } })
+  const host = render(html`<${StudyHost} />`)
+  fireEvent.click(await host.findByRole('button', { name: '이어 답하기' }))
+  const dialog = within(await host.findByRole('dialog'))
+  expect(dialog.getByRole<HTMLTextAreaElement>('textbox').value).toBe('남은 작업')
+  const send = (scope: typeof card) => scope.getByRole<HTMLButtonElement>('button', { name: '질문 응답 제출' })
+  fireEvent.click(send(dialog))
+  expect(send(card).disabled).toBe(true)
+  fireEvent.click(send(card))
+  expect(answered).toHaveLength(1)
+  act(() => {
+    authSession.value = makeSignedInSession({ accountId: 'another-admin' })
+    bumpSessionEpoch()
+  })
+  await act(async () => {
+    finish(json({ recorded: true, declaration_id: 'table', ask_id: 'round-1', answer_count: 1 }))
+  })
+  expect(studyWindow.peek()).toBeNull()
+  await waitFor(() => expect(within(view.getByTestId('lane-addon-ask')).getByRole<HTMLTextAreaElement>('textbox').value).toBe(''))
+  expect(answered).toHaveLength(1)
+})
+
+const guide = { ...ask('guide', '검토할 글', [question('act')]), addon_id: instance.addon_id }
+
+function workshopPreview(sequence = progress.controls.sequence) {
+  const waiting = { ...run, fields: { ...run.fields, publication: null,
+    workshop: { ...progress, kind: 'waiting', ask_id: 'round-1', delivery: { ...progress.delivery, upload: 'pending' },
+      controls: { ...progress.controls, sequence }, journal: { ...progress.journal, sequence } } } }
+  const [decision] = workshopRuns(instance.instance_id, [waiting])
+  if (!decision) throw new Error('Expected a workshop run')
+  const target = {
+    epoch: sessionEpoch.peek(), enabled: true, offer: workshopOffer(schema), refresh: vi.fn(),
+    instance: { ...instance, configuration: { id: 'guide', revision: 'rev' } },
+  }
+  return html`<${DecisionPreview} target=${target} run=${decision} />`
+}
+
+function openRevision() {
+  const panel = workshopPreview()
+  const preview = render(panel)
+  fireEvent.click(preview.getByRole('button', { name: '수정 요청' }))
+  const revision = within(preview.getByRole('region', { name: '수정 요청' }))
+  fireEvent.input(revision.getByRole('textbox'), { target: { value: '그림을 크게' } })
+  const revise = revision.getByRole<HTMLButtonElement>('button', { name: /비용·제출 동의하고 수정 요청/ })
+  return { preview, revise, panel }
+}
+
+async function prepareWorkshopDecision() {
+  asks = [{ ...guide, answer_instance_id: instance.instance_id }, ask('other', '다른 글', [question('act')])]
+  const view = openTab()
+  const [first, other] = await view.findAllByTestId('lane-addon-ask')
+  if (!first || !other) throw new Error('Expected both installations')
+  const card = within(first)
+  fireEvent.input(card.getByRole('textbox'), { target: { value: '검토한 초안' } })
+  const observed = addonAsks.peek()
+  if (observed.kind !== 'value') throw new Error('Expected open questions')
+  const pending = observed.data.asks.find(row => row.declaration_id === 'guide' && row.ask_id === 'round-1')
+  if (!pending) throw new Error('Missing the publication decision')
+  return { card, other, view, ...openRevision(), pending }
+}
+
+it('does not revise a workshop while an answer for the same decision is in flight', async () => {
+  const { card, revise } = await prepareWorkshopDecision()
+  let refuse!: () => void
+  record = () => new Promise(resolve => { refuse = () => resolve(json({ error: 'store busy' }, 503)) })
+  const revisions = () => vi.mocked(globalThis.fetch).mock.calls.filter(([url, init]) =>
+    String(url) === '/api/v1/lane-addons/actions' && init?.method === 'POST')
+  fireEvent.click(card.getByRole('button', { name: '질문 응답 제출' }))
+  expect(answered).toHaveLength(1)
+  expect(revise.disabled).toBe(true)
+  fireEvent.click(revise)
+  expect(revisions()).toHaveLength(0)
+  await act(async () => { refuse() })
+  await waitFor(() => expect(revise.disabled).toBe(false))
+  await act(async () => { fireEvent.click(revise) })
+  expect(revisions()).toHaveLength(1)
+  expect(answered).toHaveLength(1)
+})
+
+it.each(['queued', 'running', 'outcome_unknown', 'confirmed', 'failed_before_effect'])(
+  'shares a pending revision with the dialog for just that installation (%s)', async state => {
+    const { card, other, preview, revise, pending } = await prepareWorkshopDecision()
+    const fetch = globalThis.fetch
+    let finish!: () => void
+    globalThis.fetch = async (input, init) => {
+      if (String(input) !== '/api/v1/lane-addons/actions' || init?.method !== 'POST') return fetch(input, init)
+      const request = JSON.parse(String(init.body))
+      return new Promise<Response>(resolve => {
+        finish = () => resolve(json({ ...request, incarnation: instance.incarnation, state, result: { run: run.subject_id } }))
+      })
+    }
+    fireEvent.click(revise)
+    const action = { name: '질문 응답 제출' }
+    expect(card.queryByRole('button', action)).toBeNull()
+    expect(within(other).getByRole('button', action)).toBeDefined()
+    preview.unmount()
+    const host = render(html`<${StudyHost} />`)
+    fireEvent.click(await host.findByRole('button', { name: '이어 답하기' }))
+    const dialog = within(await host.findByRole('dialog'))
+    expect(dialog.queryByRole('button', action)).toBeNull()
+    const link = { name: '작업실에서 확인' }
+    expect(dialog.getByRole('link', link).getAttribute('href')).toBe('#/lanes/addons/guide')
+    // A click dispatched from an older render must also stop at the submission boundary.
+    await sendRound(pending)
+    expect(answered).toEqual([])
+    await act(async () => { finish() })
+    expect(dialog.getByRole<HTMLTextAreaElement>('textbox').value).toBe('검토한 초안')
+    if (state === 'failed_before_effect') {
+      expect(dialog.queryByRole('link', link)).toBeNull()
+      fireEvent.click(await dialog.findByRole('button', action))
+      await waitFor(() => expect(answered).toMatchObject([{ declaration_id: 'guide', ask_id: 'round-1' }]))
+    } else {
+      expect(dialog.queryByRole('button', action)).toBeNull()
+      await sendRound(pending)
+      const destination = dialog.getByRole('link', link)
+      destination.addEventListener('click', event => event.preventDefault(), { once: true })
+      fireEvent.click(destination)
+      expect(studyWindow.peek()).toBeNull()
+      expect(answered).toEqual([])
+    }
+  },
+)
+
+it.each(['outcome_unknown', 'failed_before_effect'])(
+  'recovers an earlier request without locking a later decision when %s arrives late', async state => {
+    const { card, preview, revise } = await prepareWorkshopDecision()
+    const fetch = globalThis.fetch
+    const sent: string[] = []
+    let finish!: () => void
+    globalThis.fetch = async (input, init) => {
+      if (String(input) !== '/api/v1/lane-addons/actions' || init?.method !== 'POST') return fetch(input, init)
+      const request = JSON.parse(String(init.body))
+      sent.push(request.request_id)
+      return new Promise<Response>(resolve => {
+        finish = () => resolve(json({ ...request, incarnation: instance.incarnation, state }))
+      })
+    }
+    const action = { name: '질문 응답 제출' }
+    fireEvent.click(revise)
+    expect(card.queryByRole('button', action)).toBeNull()
+    preview.rerender(workshopPreview(progress.controls.sequence + 1))
+    await card.findByRole('button', action)
+    await act(async () => { finish() })
+    const editor = within(preview.container)
+    if (state === 'failed_before_effect') {
+      fireEvent.click(await editor.findByRole('button', { name: '작성한 요청 다시 열기' }))
+      expect(editor.getByRole<HTMLTextAreaElement>('textbox').value).toBe('그림을 크게')
+    } else {
+      expect(await editor.findByRole('button', { name: '결과만 다시 조회' })).toBeDefined()
+      expect(editor.queryByRole('button', { name: '수정 요청' })).toBeNull()
+    }
+    expect(sent).toHaveLength(1)
+    fireEvent.click(card.getByRole('button', action))
+    await waitFor(() => expect(answered).toMatchObject([{ declaration_id: 'guide', ask_id: 'round-1' }]))
+    expect(sent).toHaveLength(1)
+  },
+)
+
+it.each(['queued', 'confirmed'])('waits for the replacement to publish before unlocking a %s decision', async state => {
+  const { card, other, preview, revise, pending, panel, view } = await prepareWorkshopDecision()
+  const fetch = globalThis.fetch
+  globalThis.fetch = async (input, init) => {
+    if (String(input) !== '/api/v1/lane-addons/actions' || init?.method !== 'POST') return fetch(input, init)
+    const request = JSON.parse(String(init.body))
+    return json({ ...request, incarnation: instance.incarnation, state, result: { run: run.subject_id } })
+  }
+  await act(async () => { fireEvent.click(revise) })
+  preview.unmount()
+  const embedded = render(html`<${AddonAskCard} ask=${pending} canAnswer=${true} preview=${panel} />`)
+  const embeddedCard = within(embedded.container)
+  expect(embeddedCard.getByText(/작업실에 보낸 요청이 있어/)).toBeTruthy()
+  expect(embeddedCard.queryByRole('link', { name: '작업실에서 확인' })).toBeNull()
+  embedded.unmount()
+
+  // No workshop is mounted. Keep the dialog open through a failed read and a restart.
+  const host = render(html`<${StudyHost} />`)
+  fireEvent.click(await host.findByRole('button', { name: '이어 답하기' }))
+  const dialog = within(await host.findByRole('dialog'))
+  const action = { name: '질문 응답 제출' }
+  const refresh = async (answerWorker: string | undefined) => {
+    asks = [{ ...guide, answer_instance_id: answerWorker }, asks[1]]
+    await act(async () => { await readLaneAddonAsks('manual') })
+  }
+  await refresh(instance.instance_id)
+  expect(within(other).getByRole('button', action)).toBeDefined()
+  expect(card.queryByRole('button', action)).toBeNull()
+  await act(async () => {
+    await readLaneAddonAsks('manual', { fetchImpl: async () => json({ message: 'offline' }, 503) })
+  })
+  await refresh(undefined)
+  expect(dialog.queryByRole('button', action)).toBeNull()
+  await sendRound(pending)
+  expect(answered).toEqual([])
+  await refresh('replacement')
+  const [restored] = within(view.container).getAllByTestId('lane-addon-ask')
+  if (!restored) throw new Error('Expected the installation card after the restart')
+  for (const scope of [within(restored), dialog]) {
+    expect(scope.getByRole<HTMLTextAreaElement>('textbox').value).toBe('검토한 초안')
+    expect(scope.getByRole<HTMLButtonElement>('button', action).disabled).toBe(false)
+  }
+  await act(async () => { fireEvent.click(dialog.getByRole('button', action)) })
+  expect(answered).toMatchObject([{ declaration_id: 'guide', ask_id: 'round-1' }])
+})
+
+it('locks a revision from its run when the ask list is unavailable and ignores an older read', async () => {
+  authSession.value = makeSignedInSession({ role: 'admin' })
+  const { preview, revise } = openRevision()
+  let finish!: () => void
+  const earlier = readLaneAddonAsks('manual', { fetchImpl: () => new Promise<Response>(resolve => {
+    finish = () => resolve(json({ asks: [{ ...guide, answer_instance_id: 'earlier' }] }))
+  }) })
+  await waitFor(() => expect(finish).toBeDefined())
+  await act(async () => { fireEvent.click(revise) })
+  preview.unmount()
+  finish()
+  await earlier
+  const host = render(html`<${StudyHost} />`)
+  fireEvent.click(await host.findByRole('button', { name: '답하기' }))
+  const dialog = within(await host.findByRole('dialog'))
+  expect(dialog.getByRole('link', { name: '작업실에서 확인' })).toBeTruthy()
+  asks = [{ ...guide, answer_instance_id: instance.instance_id }]
+  await act(async () => { await readLaneAddonAsks('manual') })
+  expect(dialog.queryByRole('button', { name: '질문 응답 제출' })).toBeNull()
+  expect(dialog.getByRole<HTMLTextAreaElement>('textbox').disabled).toBe(true)
+})
+
 it('forgets what one session put down when another takes over', async () => {
   asks = [ask('table', 'The gate', [question('act')])]
   const view = openTab()
@@ -209,13 +489,17 @@ it('forgets what one session put down when another takes over', async () => {
   await waitFor(async () => expect((await words()).value).toBe(''))
 })
 
-it('shows a question to a session that may not answer it', async () => {
+it('lets a member read a shared question in the rack without sending or opening a draft', async () => {
   asks = [ask('table', 'The gate', [question('ability', { choices: [choice('str')] })])]
   const view = openTab('worker')
-  const card = await view.findByTestId('lane-addon-ask')
-  expect(within(card).getByRole('button', { name: 'Label str' }).matches(':disabled')).toBe(true)
-  expect(within(card).queryByRole('button', { name: '질문 응답 제출' })).toBeNull()
-  expect(card.textContent).toContain('관리자 전용')
+  const card = within(await view.findByTestId('lane-addon-ask'))
+  expect(card.getByRole('group', { name: 'Prompt ability' })).toBeTruthy()
+  const button = card.getByRole<HTMLButtonElement>('button', { name: 'Label str' })
+  expect(button.disabled).toBe(true)
+  fireEvent.click(button)
+  expect(card.queryByRole('button', { name: '질문 응답 제출' })).toBeNull()
+  expect(studyWindow.value).toBeNull()
+  expect(answered).toEqual([])
 })
 
 it.each([

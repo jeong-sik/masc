@@ -3,7 +3,8 @@
     then the grade requests of answered questions, then every open ask. An
     ask waits on the operator with no end, so nothing waits behind one. A
     kept request is listed with the body kept under its digest, so a
-    restarted worker lists the same bytes. *)
+    restarted worker lists the same bytes. Each lookup uses the worker's
+    current record grants. An empty list means the worker is unbound. *)
 
 module Event = Operator_quiz_event
 module Session = Operator_quiz_session
@@ -20,14 +21,17 @@ val to_json : t -> Yojson.Safe.t
 (** The request object the host reads. *)
 
 val find :
+  scopes:Operator_quiz_parts.Study.scopes ->
   Operator_quiz_store.t -> Session.t list -> request_id:string ->
   (t option, [> Addon_records.Errors.t ]) result
 (** Resolve only the named request. A broken body on that request is an
     error, never a successful acknowledgement of a missing request. *)
 
-val listed : Operator_quiz_store.t -> Session.t list -> (t list, [> Addon_records.Errors.t ]) result
+val listed : scopes:Operator_quiz_parts.Study.scopes ->
+  Operator_quiz_store.t -> Session.t list -> (t list, [> Addon_records.Errors.t ]) result
 (** The available requests in host priority order. If a body cannot be
     verified and none are available, return the first such error. *)
 
-val listing : Operator_quiz_store.t -> (Yojson.Safe.t list, [> Addon_records.Errors.t ]) result
+val listing : scopes:Operator_quiz_parts.Study.scopes ->
+  Operator_quiz_store.t -> (Yojson.Safe.t list, [> Addon_records.Errors.t ]) result
 (** {!listed} over the log's sessions, as the host reads it. *)

@@ -7,6 +7,7 @@
 
 type inbox_list =
   | Questions
+  | Addon_questions
   | Tool_approvals
   | Channel_gate
   | Goal_confirmations

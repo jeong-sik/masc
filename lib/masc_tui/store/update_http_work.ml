@@ -355,7 +355,8 @@ let work_mutation ~now
       let nav, ask_modal =
         match m.ask_modal, attention_id with
         | Some modal, Some id
-          when String.equal id ("ask:" ^ modal.ask.ask_id) ->
+          when Option.is_none modal.lane_addon_declaration_id
+               && String.equal id ("ask:" ^ modal.ask.ask_id) ->
             let nav =
               match m.nav.overlay with
               | Some Nav.Ask_answer -> { m.nav with overlay = None }
@@ -411,7 +412,8 @@ let work_mutation ~now
         | ( (Msg.Transport _ | Msg.Http_error _ | Msg.Decode_error _)
           , Some modal
           , Some id )
-          when String.equal id ("ask:" ^ modal.ask.ask_id) ->
+          when Option.is_none modal.lane_addon_declaration_id
+               && String.equal id ("ask:" ^ modal.ask.ask_id) ->
             Some
               {
                 modal with

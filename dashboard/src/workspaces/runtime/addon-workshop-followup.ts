@@ -1,18 +1,20 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type SyntheticEvent } from 'react'
-import { signal } from '@preact/signals-react'
-import { apiGet, apiMutate, authSession, isEpochCurrent, sessionEpoch } from '../../core'
-import { canWriteWorkspaceContent, resolveWorkspaceUrl, workspaceTargets } from '../../core/auth'
+import { apiGet, apiMutate, authSession, isEpochCurrent } from '../../core'
+import { canWriteWorkspaceContent, resolveWorkspaceUrl } from '../../core/auth'
 import { DEFAULT_GET_TIMEOUT_MS, DEFAULT_POST_TIMEOUT_MS } from '../../config/constants'
 import { html } from '../../lib/html'
 import { isRecord } from '../../lib/type-guards'
 import { randomUuid } from '../../lib/uuid'
 import { followKind, sameAction, type Controls, type Operation } from './addon-workshop-contract'
-import { costNote, type WorkshopOffer } from './addon-workshop-model'
+import { costNote } from './addon-workshop-model'
+import { answerInFlight } from './study-session'
+import {
+  receipts, workshopActions as actions, type FollowUpRequest as Request, type FollowUpState as State, type Ticket,
+} from './addon-workshop-receipts'
 import { currentAdmin } from './addon-operator'
 import { WorkshopJournal, type RevisionSource } from './addon-workshop-journal'
 import { requestKey, type QuestionTarget } from './addon-workshop-request'
 
-const actions = '/api/v1/lane-addons/actions'
 const labels = { show_plans: '기획안 다시 열기', revise: '수정 요청', resume: '이어서 제작', reopen: '공개 여부 다시 선택', stop: '작업 중단' }
 const impact = {
   show_plans: '이미 작성한 기획안의 선택 창을 다시 엽니다. 아직 제작하지 않습니다.',
@@ -22,35 +24,12 @@ const impact = {
   stop: '진행 중인 작업을 중단합니다. 이미 보낸 기록은 남고 사용한 모델 비용은 취소되지 않습니다.',
 }
 const producing = (op: Operation) => op === 'revise' || op === 'resume'
-interface Request {
-  instance_id: string
-  expected_incarnation: string
-  request_id: string
-  action: {
-    kind: typeof followKind
-    run: string
-    expected_seq: number
-    operation: Operation
-    note?: string
-    confirm: WorkshopOffer['scope'] | 'confirm_action'
-  }
-}
-type State = 'sending' | 'queued' | 'running' | 'unverified' | 'unknown' | 'confirmed' | 'rejected'
-interface Ticket { owner: string; request: Request; state: State; sources: readonly RevisionSource[] }
 interface Draft {
   operation: Operation
   sequence: number
   note: string
   sources: readonly RevisionSource[]
 }
-const receipts = signal<ReadonlyMap<string, Ticket>>(new Map())
-const reset = () => { receipts.value = new Map() }
-sessionEpoch.subscribe(reset)
-let endpoint = resolveWorkspaceUrl(actions)
-workspaceTargets.subscribe(() => {
-  const next = resolveWorkspaceUrl(actions)
-  if (next !== endpoint) { endpoint = next; reset() }
-})
 
 function receipt(raw: unknown, request: Request): State {
   if (!isRecord(raw) || raw.instance_id !== request.instance_id || raw.incarnation !== request.expected_incarnation
@@ -76,6 +55,7 @@ const messages: Record<State, string> = {
 interface Props {
   target: QuestionTarget
   run: string
+  askKey?: string
   subject: string
   controls?: Controls
   sameScope: boolean
@@ -101,11 +81,6 @@ function ticketForRun(tickets: ReadonlyMap<string, Ticket>, target: Address, run
   return undefined
 }
 
-export function followUpPending(target: Address, run: string, seq: number) {
-  // Recovery for an older revision must not lock the question on this one.
-  const ticket = receipts.value.get(ticketId(target, run, seq))
-  return !!ticket && ticket.state !== 'rejected'
-}
 export function WorkshopFollowUp(props: Props) {
   const { run, controls, target } = props
   const identity = requestKey(target)
@@ -115,10 +90,16 @@ export function WorkshopFollowUp(props: Props) {
     if (sequence === undefined) return
     const current = receipts.peek()
     const old = [...current].filter(([, ticket]) => ticket.owner === identity && ticket.request.action.run === run
-      && ticket.request.action.expected_seq < sequence && !keepAcrossObservations(ticket))
+      && ticket.request.action.expected_seq < sequence
+      && (ticket.askKey !== undefined || !keepAcrossObservations(ticket)))
     if (!old.length) return
     const map = new Map(current)
-    for (const [key] of old) map.delete(key)
+    for (const [key, ticket] of old) {
+      // A later decision may use the same Ask. Keep the original request
+      // for lookups and recovery, but release the previous answer lock.
+      if (keepAcrossObservations(ticket)) map.set(key, { ...ticket, askKey: undefined })
+      else map.delete(key)
+    }
     receipts.value = map
   }, [identity, run, sequence, tickets])
   if (!target.offer.controls || !controls) {
@@ -127,7 +108,7 @@ export function WorkshopFollowUp(props: Props) {
   return html`<${Actions} ...${props} controls=${controls} key=${JSON.stringify([identity, run])} />`
 }
 
-function Actions({ target, run, subject, controls, sameScope, journal, suggested }: Props & { controls: Controls }) {
+function Actions({ target, run, subject, askKey, controls, sameScope, journal, suggested }: Props & { controls: Controls }) {
   const ticket = ticketForRun(receipts.value, target, run, controls.sequence)
   const originalSequence = ticket?.request.action.expected_seq
   const previous = originalSequence !== undefined && originalSequence < controls.sequence
@@ -170,7 +151,8 @@ function Actions({ target, run, subject, controls, sameScope, journal, suggested
   const refresh = useRef(target.refresh)
   useEffect(() => { refresh.current = target.refresh })
   const base = resolveWorkspaceUrl(actions)
-  const allowed = () => enabled && isEpochCurrent(epoch) && canWriteWorkspaceContent(authSession.peek())
+  const answering = () => askKey !== undefined && answerInFlight(askKey)
+  const allowed = () => enabled && !answering() && isEpochCurrent(epoch) && canWriteWorkspaceContent(authSession.peek())
     && resolveWorkspaceUrl(actions) === base
   function set(request: Request, state: State) {
     if (!isEpochCurrent(epoch) || resolveWorkspaceUrl(actions) !== base) return
@@ -178,7 +160,10 @@ function Actions({ target, run, subject, controls, sameScope, journal, suggested
     const saved = receipts.peek().get(key)
     if (state !== 'sending' && saved?.request !== request) return
     const map = new Map(receipts.peek())
-    map.set(key, { owner: requestKey(target), request, state, sources: saved?.sources ?? draft?.sources ?? [] })
+    map.set(key, {
+      owner: requestKey(target), request, state, sources: saved?.sources ?? draft?.sources ?? [],
+      askKey: saved ? saved.askKey : askKey,
+    })
     receipts.value = map
   }
   function available(op: Operation) {
@@ -308,6 +293,7 @@ function Actions({ target, run, subject, controls, sameScope, journal, suggested
         ${withNote && html`<small id=${noteId} data-over=${tooLong || undefined}>${note.length} / ${controls.noteLimit}자</small>`}
       </div>
       ${!charged && html`<p>${impact[op]}</p>`}
+      ${answering() && html`<p role="status">이 질문의 답을 저장하고 있습니다. 저장 여부를 확인한 뒤 다시 선택하세요.</p>`}
       ${withNote && html`<textarea rows=${3} value=${note} required=${op === 'revise'}
         aria-label=${prompt} placeholder=${prompt} aria-describedby=${noteId + '-subject ' + noteId} aria-invalid=${tooLong}
         onInput=${(e: SyntheticEvent<HTMLTextAreaElement>) => {
@@ -327,7 +313,7 @@ function Actions({ target, run, subject, controls, sameScope, journal, suggested
       <div className="lw-row">
         <button type="button" className="btn-ghost" onClick=${() => { focus.current = op; edit(op, null) }}>취소</button>
         <button type="button" className="btn-primary" aria-describedby=${charged ? noteId + '-terms' : undefined}
-          disabled=${!enabled || (op === 'revise' && !note.trim()) || tooLong}
+          disabled=${!enabled || answering() || (op === 'revise' && !note.trim()) || tooLong}
           onClick=${() => void invoke(op)}>${charged
             ? (submits ? '비용·제출 동의하고 ' : '비용 동의하고 ') + labels[op]
             : op === 'stop' ? '중단 확인' : op === 'show_plans' ? '기획안 열기' : '공개 질문 열기'}</button>

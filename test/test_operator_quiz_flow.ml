@@ -187,8 +187,7 @@ let a_restarted_worker_lists_the_same_grade_request state =
   let quiz = quiz state in
   ignore (wrote quiz);
   let request = one "grade requests" (grade_requests quiz) in
-  let restarted = Flow.create ~state ~prompts ~fits:all_fit in
-  Alcotest.(check bool) "listed again" true (List.exists (Yojson.Safe.equal request) (ok "listing" (Flow.listing restarted)))
+  Alcotest.(check bool) "listed again" true (List.exists (Yojson.Safe.equal request) (restarted_listing quiz))
 
 let a_grade_request_that_cannot_fit_the_frame_ends_at_once state =
   let quiz = quiz state in
@@ -239,7 +238,7 @@ let text_the_log_cannot_keep_is_refused_at_the_boundary state =
   run quiz.host quiz.flow;
   let events = log_events quiz in
   let broken = answered ~at:21. quiz second [ R.Wrote "facts \xff" ] in
-  ignore (refused_with "an answer the log cannot keep" (Flow.deliver quiz.flow ~request_id:(ask_id quiz second) broken));
+  ignore (refused_with "an answer the log cannot keep" (deliver_answer quiz second broken));
   check_int "nothing written" events (log_events quiz)
 
 let a_choice_or_a_skip_needs_no_grade_request state =
@@ -280,7 +279,7 @@ let a_choice_answer_to_a_text_question_is_refused state =
   let quiz = quiz state in
   let session_id = text_question quiz in
   let chose = answered ~at:1. quiz session_id [ R.Chose [ "a" ] ] in
-  ignore (refused_with "a choice answer" (Flow.deliver quiz.flow ~request_id:(ask_id quiz session_id) chose));
+  ignore (refused_with "a choice answer" (deliver_answer quiz session_id chose));
   check_string "still asked" "asked" (state_of quiz session_id)
 
 let each_mode_keeps_its_own_shape () =
@@ -308,15 +307,6 @@ let chose ?(choice = "a") quiz =
   let session_id = asked quiz [ first_quote ] in
   answer quiz session_id [ R.Chose [ choice ] ];
   (session_id, ask_id quiz session_id)
-
-let dispute quiz ~action ~ask_id ?(question_id = "q1") note =
-  Flow.dispute quiz.flow ~action_request_id:action ~ask_id ~question_id ~note
-
-let disputed quiz ~action ~ask_id ?question_id note =
-  match dispute quiz ~action ~ask_id ?question_id note with
-  | Ok request_id -> request_id
-  | Error (`Dispute_refused reason) -> Alcotest.failf "dispute refused: %s" reason
-  | Error (#Addon_records.Errors.t as error) -> Alcotest.failf "dispute: %s" (message error)
 
 let dispute_refused what quiz ~action ~ask_id ?question_id note =
   match dispute quiz ~action ~ask_id ?question_id note with

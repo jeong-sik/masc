@@ -5,6 +5,8 @@ import { authSession, resetAuthStateForTests, resourceCache } from '../../core'
 import { designAskLink, entityPath, ROUTE } from '../../routes/paths'
 import { resetRouterForTests } from '../../routes/router'
 import { resetShellStateForTests } from '../../shell/shell-state'
+import { StudyHost } from '../../shell/study-host'
+import { html } from '../../lib/html'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { aDraft, aRound, designStudio } from '../../test-support/design-worker'
 import { parseGraphqlRequest } from '../../test-support/graphql-request'
@@ -50,6 +52,14 @@ afterEach(() => {
   resetShellStateForTests()
   resetRouterForTests()
   resetAuthStateForTests()
+})
+
+it('opens the exact design board from the shell without reading observations or offering a blind answer', async () => {
+  renderInShell(html`<${StudyHost} />`)
+  const link = await screen.findByRole('link', { name: '그림 보고 고르기' })
+  expect(link.getAttribute('href')).toBe(`#${designAskLink('studio', 'slow-bread:3')}`)
+  expect(screen.queryByRole('button', { name: '답하기' })).toBeNull()
+  expect(vi.mocked(globalThis.fetch).mock.calls.some(([url]) => isLaneAddonsRelayUrl(String(url)))).toBe(false)
 })
 
 it('leads from the question of a design studio to its board, and from another Add-on\'s to that Add-on', async () => {

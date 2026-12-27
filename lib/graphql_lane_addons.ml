@@ -2074,8 +2074,8 @@ let load_ask auth
   | Ok grouped -> (
       match
         Option.bind
-          (List.assoc_opt declaration_id grouped)
-          (List.assoc_opt ask_id)
+          (List.find_opt (fun (g : Lane_addon_host_cycle.question_group) -> String.equal g.declaration_id declaration_id) grouped)
+          (fun g -> List.assoc_opt ask_id g.Lane_addon_host_cycle.rows)
       with
       | None -> Graphql_node_ref.Hidden
       | Some row ->
@@ -2216,7 +2216,7 @@ let make_bundle ~receipt_readers ~authorize () =
                 | Ok grouped ->
                     let asks =
                       List.concat_map
-                        (fun (declaration_id, rows) ->
+                        (fun {Lane_addon_host_cycle.declaration_id; rows; target = _} ->
                           rows
                           |> List.filter (fun (_, (_, resolution)) ->
                                  include_resolved

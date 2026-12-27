@@ -227,7 +227,6 @@ let run ~sw ~read_browser_document backend m e =
             if Option.is_some c.Lane_addon_instance.host then Lane_addon_instance.wake_host e;
             let observe ~refresh_dependents request =
               let previous_state = e.Lane_addon_instance.state in
-              e.Lane_addon_instance.observation_failed <- false;
               if request=Lane_addon_instance.Observe_now then observing m e;
               let* sources = backend.Lane_addon_instance.acquire ~access:e.Lane_addon_instance.source_access ~store:m.Lane_addon_instance.store ~package:e.Lane_addon_instance.package ~binding:e.Lane_addon_instance.binding
                 ~resolve_machine_output:(Lane_addon_instance_inputs.resolve_machine_output m ~consumer_id:e.Lane_addon_instance.instance_id)
@@ -240,6 +239,7 @@ let run ~sw ~read_browser_document backend m e =
                 | Source_changes -> Lane_addon_sources.refresh_fingerprint e.Lane_addon_instance.refresh_interest sources
                 | Every_hint -> Ok None in
               if request=Lane_addon_instance.Refresh_sources && previous_state=Lifecycle.Attached
+                && not e.Lane_addon_instance.observation_failed
                 && Option.is_some fingerprint && fingerprint=e.Lane_addon_instance.last_committed_sources
               then (
                 e.Lane_addon_instance.unchanged_source_refreshes <- e.Lane_addon_instance.unchanged_source_refreshes + 1;

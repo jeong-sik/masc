@@ -903,7 +903,13 @@ let leave_old_epoch ~now ~(before : Model.t) (after : Model.t) =
   else
     let close_dialog_of_old_process =
       (function
-        | Some (Nav.Inline_action (Nav.Harness_overrule _ | Nav.Goal_confirm _)) -> None
+        (* An installation ID can name a different package after a new
+           handshake. Keep its source grants with the reviewed workspace. *)
+        | Some (Nav.Inline_action
+            (Nav.Harness_overrule _ | Nav.Goal_confirm _ | Nav.Addon_decl_form _)) -> None
+        | Some Nav.Ask_answer
+          when Option.fold ~none:true ~some:(fun (modal : Model.ask_modal) ->
+                 Option.is_some modal.lane_addon_declaration_id) after.ask_modal -> None
         | overlay -> overlay) [@warning "-4"]
     in
     let nav =
@@ -916,16 +922,15 @@ let leave_old_epoch ~now ~(before : Model.t) (after : Model.t) =
     let inline_modal =
       Option.bind after.inline_modal
         (fun (modal : Model.inline_modal_state) ->
-          (match modal.kind with
-          | Nav.Harness_overrule _ | Nav.Goal_confirm _ -> None
-          | _ -> Some { modal with submitting = false; note_prefill_id = None })
-          [@warning "-4"])
+          let overlay = Some (Nav.Inline_action modal.kind) in
+          Option.map
+            (fun _ -> { modal with submitting = false; note_prefill_id = None })
+            (close_dialog_of_old_process overlay))
     in
     let ask_modal =
-      Option.map
-        (fun (modal : Model.ask_modal) ->
-          if modal.submitting then { modal with submitting = false } else modal)
-        after.ask_modal
+      Option.bind after.ask_modal (fun (modal : Model.ask_modal) ->
+        if Option.is_some modal.lane_addon_declaration_id then None
+        else Some { modal with submitting = false })
     in
     let runtime =
       let r0 = after.runtime in
@@ -937,6 +942,8 @@ let leave_old_epoch ~now ~(before : Model.t) (after : Model.t) =
         (Runtime_addons_store.close_machine_view r0) with
         mcp_call_form = None;
         mcp_call_result;
+        study_session = Study_session.empty;
+        lane_addon_asks = Observed.unreported;
         pending_addon_decl_path = None;
         (* The answer comes in the old epoch and is dropped. *)
         preset_restore =
@@ -1271,6 +1278,9 @@ let reserve_first_reads ~now (m : Model.t) cmds =
          match req with
          | Cmd.Get_dashboard_shell ->
              wait m.fleet.shell (fun shell -> { m with fleet = { m.fleet with shell } })
+         | Cmd.Get_lane_addon_asks _ ->
+             wait m.runtime.lane_addon_asks (fun lane_addon_asks ->
+                 { m with runtime = { m.runtime with lane_addon_asks } })
          | Cmd.Get_keepers_roster ->
              wait m.fleet.keepers (fun keepers ->
                  { m with fleet = { m.fleet with keepers } })

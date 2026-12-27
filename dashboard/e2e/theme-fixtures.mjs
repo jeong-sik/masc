@@ -128,7 +128,7 @@ async function query(url, init) {
   }
 }
 
-async function answer(request, response, missing) {
+async function answer(request, response, missing, streams) {
   const url = new URL(request.url, 'http://fixture.invalid')
   const path = url.pathname
   const json = value => {
@@ -181,6 +181,7 @@ async function answer(request, response, missing) {
     case '/api/v1/auth/whoami': return json({
       principal: { kind: 'human', id: 'example' }, role: 'admin', workspace_id: 'example', observer_instance_id: instance,
     })
+    case '/api/v1/lane-addons/asks': return json({ asks: [] })
     case '/api/v1/models/metrics/stream':
     case '/api/v1/tool-metrics/series/stream':
     case '/api/v1/dashboard/logs/stream':
@@ -191,6 +192,10 @@ async function answer(request, response, missing) {
       const heartbeatMs = Number(observerHeaders['x-masc-sse-idle-timeout-ms']) / 2
       const timer = setInterval(() => response.write(': keep-alive\n\n'), heartbeatMs)
       response.once('close', () => clearInterval(timer))
+      if (path === '/api/v1/auth/events') {
+        streams.add(response)
+        response.once('close', () => streams.delete(response))
+      }
       return
     }
   }
@@ -205,8 +210,9 @@ async function answer(request, response, missing) {
 
 export async function themeFixtures() {
   const missing = new Set()
+  const streams = new Set()
   const server = createServer((req, res) => {
-    answer(req, res, missing).catch(error => {
+    answer(req, res, missing, streams).catch(error => {
       res.destroy(error)
       console.error(error)
       process.exitCode = 1
@@ -217,6 +223,11 @@ export async function themeFixtures() {
   return {
     missing,
     origin: `http://127.0.0.1:${server.address().port}`,
+    notify(change) {
+      if (!streams.size) throw new Error('No connected observer in the theme gallery')
+      const data = JSON.stringify({ type: 'workspace_dataset_changed', ...change })
+      for (const stream of streams) stream.write(`data: ${data}\n\n`)
+    },
     close() {
       server.close()
       server.closeAllConnections()

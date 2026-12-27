@@ -11,6 +11,7 @@ import './addon-workshop.css'
 import { WorkshopDeliverySteps, WorkshopLinks, WorkshopPreviews } from './addon-workshop-preview'
 import type { LaneAddonAskRow } from './types'
 import { addonAskKey } from './addon-asks-read'
+import { configurationOf } from './addon-rack'
 import { Connections, type ConnectionTarget } from './addon-setup'
 
 const stepNames = { intake: '접수', plan: '기획', make: '제작', review: '검수', result: '결과' }
@@ -49,7 +50,8 @@ export function workshopDecisions(installation: string, asks: readonly LaneAddon
         || !['recommended', 'alternative'].every(id => q.choices.some(c => c.choiceId === id))) continue
     }
     if (run && ask.declaration_id === installation) {
-      decisions.set(ask.ask_id, { run, anchor: 'lw-ask-' + encodeURIComponent(addonAskKey(ask)) })
+      const askKey = addonAskKey(ask)
+      decisions.set(ask.ask_id, { run, anchor: 'lw-ask-' + encodeURIComponent(askKey) })
     }
   }
   return decisions
@@ -78,6 +80,10 @@ interface WorkshopTarget extends QuestionTarget {
 }
 function MoreForRun({ target, run, subject, progress }: { target: WorkshopTarget; run: string; subject: string; progress: Progress }) {
   const { journal, controls, brief, plans, awaiting } = progress
+  // The run still owns its question when the list of open questions is unavailable.
+  const installation = configurationOf(target.instance)
+  const askKey = progress.askId && installation
+    ? addonAskKey({ declaration_id: installation.id, ask_id: progress.askId }) : undefined
   const outlet = awaiting && target.catalog?.outlets.find(item => item.port === awaiting.port)
   const sameScope = progress.delivery?.service === (target.offer.scope === 'external_review_and_submit' ? 'enabled' : 'disabled')
   return html`
@@ -98,7 +104,7 @@ function MoreForRun({ target, run, subject, progress }: { target: WorkshopTarget
     ${brief && html`<details><summary>맡긴 조건과 이해 목표</summary>
       <${BriefSummary} brief=${brief} catalog=${target.catalog ?? null} library=${target.library ?? null} /></details>`}
     <${WorkshopFollowUp} target=${target} run=${run} subject=${subject} controls=${controls} sameScope=${sameScope}
-      journal=${journal} suggested=${progress.suggested} />
+      askKey=${askKey} journal=${journal} suggested=${progress.suggested} />
   `
 }
 

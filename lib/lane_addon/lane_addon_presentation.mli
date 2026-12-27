@@ -24,7 +24,19 @@ type reading = {
   unit : string option;
   format : format;
 }
-type t = { description : string option; readings : reading list; actions : row_action list }
+type study = {
+  questions_lane : string;
+  measures_lane : string;
+  review_lane : string;
+  scorecard_lane : string;
+  topics_lane : string;
+  sessions_lane : string;
+}
+type t = { description : string option; readings : reading list; actions : row_action list; study : study option }
+val study_fields : study -> (string * Yojson.Safe.t) list
+(** Relative lanes where the installation publishes its graded responses,
+    progress and material for recall. No answer data travels with an ask. *)
+
 val empty : t
 val text : Yojson.Safe.t -> (string, string) result
 (** Words a screen shows on one line: a string that is not blank and holds no

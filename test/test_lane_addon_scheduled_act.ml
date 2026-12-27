@@ -556,7 +556,7 @@ let test_removing_a_keeper_cancels_the_lane_actions_it_scheduled () =
 (* Who may act on [quiz] when it is not everyone's: the callers of the Keeper
    whose webhook connection it is, or the operator, whose shared storage it
    reads. *)
-type private_to = One_keeper of string | The_operator
+type private_to = One_keeper of string | The_operator | Record_grants
 
 let connection keeper = Printf.sprintf {|[[webhooks]]
 id="send"
@@ -573,7 +573,13 @@ identity={ kind="keeper", keeper=%S }
 let private_declaration reader =
   let run_id, manifest_path, webhooks = match reader with
     | One_keeper keeper -> "for-" ^ keeper, "../../package.toml", connection keeper
-    | The_operator -> "for-the-operator", "../../storage.toml", "" in
+    | The_operator -> "for-the-operator", "../../storage.toml", ""
+    | Record_grants ->
+      "with-record-grants", "../../package.toml", {|[[binding.records]]
+source_id="board"
+kind="board"
+visibilities=["public"]
+|} in
   Printf.sprintf "id=\"quiz\"\nrun_id=%S\noperator_authority=true\nmanifest_path=%S\n[binding]\nsources=[]\n%s"
     run_id manifest_path webhooks
 
@@ -605,7 +611,7 @@ let with_accounts f =
       switch_off ();
       write (Filename.concat directory "quiz.toml") (private_declaration reader);
       (match reader with
-       | The_operator -> ()
+       | The_operator | Record_grants -> ()
        | One_keeper keeper -> approve_connection ~config ~directory keeper);
       ignore (Lane_addon_configuration_pass.reconcile_configuration ~config ~directory |> unwrap);
       await clock (fun () -> serving ~config worker) in
@@ -714,6 +720,21 @@ let test_only_the_next_occurrence_uses_a_new_grant () =
     let _, started = start_and_accept ~clock ~config ~worker ~now:261. schedule_id in
     check string "only the next occurrence started" second started;
     check (list string) "the worker ran just once" [ second ] !(worker.calls))
+
+let test_a_keeper_schedule_stops_when_the_quiz_gains_record_grants () =
+  with_accounts (fun ~clock ~config ~worker ~accounts ~own:_ ~serve ->
+    let old_schedule = "keeper-before-record-grants" in
+    ignore (create_schedule ~recurrence:Schedule_domain.One_shot
+      ~scheduled_by:(automated "planner") ~schedule_id:old_schedule config);
+    serve Record_grants;
+    let ran = List.length !(worker.calls) in
+    let failure = failure_of (dispatch_of (tick config ~now:201.) old_schedule) in
+    let prefix = "lane_act scheduler_not_allowed:" in
+    check bool "the existing schedule is refused by scheduler authority" true
+      (String.starts_with ~prefix failure);
+    check int "the old schedule reached no worker" ran (List.length !(worker.calls));
+    let administrator = { operator with id = Masc_test_rbac_fixture.admin_actor accounts } in
+    starts ~clock ~config ~worker ~now:204. ~scheduled_by:administrator "operator-replacement")
 
 (* That nobody can tell who may act refuses nobody. *)
 let test_an_act_waits_while_the_accounts_cannot_be_read () =
@@ -835,6 +856,8 @@ let () =
             test_a_list_of_schedules_does_not_wait_for_a_pass
         ; test_case "removing a Keeper cancels the Lane actions it scheduled" `Quick
             test_removing_a_keeper_cancels_the_lane_actions_it_scheduled
+        ; test_case "a Keeper schedule stops when its quiz gains record grants" `Quick
+            test_a_keeper_schedule_stops_when_the_quiz_gains_record_grants
         ; test_case "an act on a Keeper's installation is judged as its scheduler" `Quick
             test_an_act_on_a_keepers_installation_is_judged_as_its_scheduler
         ; test_case "the output behind an installation page follows its running owner" `Quick

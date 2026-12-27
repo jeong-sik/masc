@@ -28,13 +28,16 @@ val session_row : Session.t -> Operator_quiz_parts.History_scope.t option -> (Op
 type delivery_issue =
   | Exceeds_frame of { required_bytes : int; max_reply_bytes : int }
   | Body_unavailable
+  | Grants_changed
 
 type grade_delivery = Event.Grade_requested.t -> delivery_issue option
 
-val question_rows : ?grade_delivery:grade_delivery -> Session.t -> (Operator_quiz_row.t list, [> error ]) result
+val question_rows : ?grant_scopes:Operator_quiz_parts.Study.scopes -> ?grade_delivery:grade_delivery ->
+  Session.t -> (Operator_quiz_row.t list, [> error ]) result
 (** The [quiz/questions] row of each question of an answered session, with
     its key, verdict, judgments, waiting or failed grading, disputes and
     sources, and a [dispute] field exactly when the flow would take one.
+    [grant_scopes] checks whether the records may still go to a grader.
     [grade_delivery] may describe why a pending request cannot be listed
     by this worker. A delivery issue never changes its verdict or state. A
     question without a header is refused, where Python raised a KeyError. *)

@@ -8,6 +8,7 @@ import { checkTransposition } from './theme-music-transpose.mjs'
 import { scalePath } from '../../tools/alphatex/studio-web/gp-scale-data.mjs'
 import { checkReferences } from './theme-music-comparison.mjs'
 import { checkDesign } from './theme-music-design.mjs'
+import { checkConcert } from './theme-music-concert.mjs'
 
 // Sample the pixels inside the TAB cursor. An opaque focus token used to
 // hide the entire digit. A string line by itself only spans a row or two.
@@ -126,6 +127,7 @@ export async function checkEngraving(page, app, studio, dialog, pick, action, co
   await visibleFret(page, dialog)
   await checkTrackNotation(page, app, studio, dialog, pick, action, control, download, directory, size)
   await checkDesign(page, studio, dialog, pick, download, directory, size)
+  await checkConcert(page, studio, dialog, pick, action, control, download, directory, size)
   await ensemble(page, app, dialog, pick, action, control, directory, size)
   await checkInstrumentEntry(page, dialog, pick, download, directory, size)
   const tab = name => dialog.locator('[data-panel="' + name + '"]')

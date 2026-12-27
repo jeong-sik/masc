@@ -314,6 +314,10 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
     keepers: useLateRead(bundle.keepers),
     board: useLateRead(bundle.board),
     goals: useLateRead(bundle.goals),
+    costs: useLateRead(bundle.costs),
+    accounts: useLateRead(bundle.runtimeAccounts),
+    resolved: useLateRead(bundle.runtimeResolved),
+    metrics: useLateRead(bundle.runtimeMetrics24h),
   }
   const [observedAtSec, setObservedAtSec] = useState<number>(() => Math.floor(Date.now() / 1000))
   const [openSparklines, setOpenSparklines] = useState<ReadonlySet<string | null | undefined>>(() => new Set())
@@ -716,7 +720,11 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
         <h1>${resolveCopy(NAV_SUBTAB_COPY.pulse)}</h1>
         <div className="pulse-header-meta">
           <${OperatorBroadcast} />
-          <${ReadAgain} reads=${reads} onReread=${refreshAll} />
+          <${ReadAgain}
+            reads=${reads}
+            late=${waitingLate || Object.values(late).some(Boolean)}
+            onReread=${refreshAll}
+          />
         </div>
       </header>
 

@@ -1730,10 +1730,13 @@ describe('PulseWorkspace DOM Integration', () => {
       act(() => { hitlLoading.value = true })
       act(() => { vi.advanceTimersByTime(READ_LATE_AFTER_MS - 1) })
       expect(late()).toBe('false')
+      expect(view.queryByTestId('read-again')).toBeNull()
       act(() => { vi.advanceTimersByTime(1) })
       expect(late()).toBe('true')
+      expect(view.queryByTestId('read-again')).not.toBeNull()
       act(() => { hitlLoading.value = false })
       expect(late()).toBe('false')
+      expect(view.queryByTestId('read-again')).toBeNull()
 
       act(() => {
         hitlSourceStatus.value = { ...SHELL_SOURCES_READ, approvals: { kind: 'unread' } }

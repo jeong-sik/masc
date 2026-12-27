@@ -363,15 +363,29 @@ max_output_tokens = 123|} order)
     Str.replace_first (Str.regexp "instructions = [^\n]+") {|instructions = " "|} original in
   Alcotest.(check string) "a blank prompt cannot be saved"
     "PatchValidationFailure" (save admin blank_instructions);
+  let input = seat "FUSION_INPUT" `Null in
+  let unplug (patch : Patchbay_toml.patch_doc) member =
+    let target = seat "FUSION_PANEL" (`String member) in
+    { patch with cables = List.filter (fun c -> not (matches input target c)) patch.cables }
+  in
+  let enough = unplug edited "critique" in
+  let short = unplug enough "proposal" in
+  let save_patch patch = save admin (Patchbay_toml.to_toml_string patch) in
+  Alcotest.(check string) "a draft can wait for its second panel seat" "SavePatchSuccess"
+    (save_patch { short with enabled = false });
+  Alcotest.(check string) "one panel feeding two judges still supplies just one answer"
+    "PatchValidationFailure" (save_patch short);
+  Alcotest.(check string) "two connected seats using the same order can meet quorum"
+    "SavePatchSuccess" (save_patch enough);
   let no_output =
     let connected (c : Patchbay_signal.cable) =
       not (matches terminal (seat "FUSION_OUTPUT" `Null) c) in
     { edited with cables = List.filter connected edited.cables }
   in
   Alcotest.(check string) "an active panel cannot lose its output" "PatchValidationFailure"
-    (save admin (Patchbay_toml.to_toml_string no_output));
+    (save_patch no_output);
   Alcotest.(check string) "the same edit can be saved as a disabled draft" "SavePatchSuccess"
-    (save admin (Patchbay_toml.to_toml_string { no_output with enabled = false }));
+    (save_patch { no_output with enabled = false });
   Alcotest.(check string) "an operator can save a directed edit" "SavePatchSuccess"
     (save admin (named "codex"));
   Alcotest.(check string) "a Keeper cannot edit a protected graph" "PatchAuthorityDenied"

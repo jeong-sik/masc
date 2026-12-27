@@ -38,6 +38,15 @@ val retire :
     Undecided stories of a channel's feeds that may be used now, with the feed
     that gets the credit. The newest first. *)
 
+val citation : Radio_store_story.source -> Radio_store_fields.fields
+(** The publisher, source, address and dates of the lead. *)
+
+val written_source : Radio_store_story.source -> Yojson.Safe.t
+(** The citation with its verification time. *)
+
+val review : Radio_store_story.pick -> until:float -> Radio_store_fields.fields
+(** Editor and dates, without the edition token or private copy. *)
+
 val leads :
   Radio_store_database.t -> channel:string -> at:float -> string list option ->
   (Radio_store_story.kept list, string) result

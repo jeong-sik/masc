@@ -50,6 +50,12 @@ type check = {
 
 val checked : t -> string -> check option
 
+val checked_for : t -> channel:string -> feeds:Radio_store.Story.feeds -> check option
+(** Only show a refresh for the selection being reported. *)
+
+val sources_at : string -> Radio_store.Story.feeds
+(** The current selection in the station's [news-feeds.json]. *)
+
 val sources : t -> Radio_store.Story.feeds
 (** Read the publisher selection once before opening the station snapshot.
     A rejected file cannot supply a credit for today's bulletin. *)

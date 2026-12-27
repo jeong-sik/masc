@@ -1843,7 +1843,7 @@ test("a fallback error after airtime retains the sealed next intro for its sched
 
 test("only analysed samples drive the decibel meter and LEDs", async () => {
   const { radio, decodes, readMeter } = receiver({
-    SpotifyIframeApi: {
+    SpotifyCard: {
       createController(el, options, done) { done({ play() {}, pause() {}, seek() {} }); },
     },
   });

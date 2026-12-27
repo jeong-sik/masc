@@ -1252,7 +1252,22 @@ function makeEl(id, tag = "div") {
     set textContent(v) { this._tc = String(v); if (this._tc === "") this.children = []; },
     volume: 1, muted: false, paused: true, readyState: 1, duration: 180, currentTime: 0,
     children: [], attrs: {}, listeners: {},
-    appendChild(child) { this.children.push(child); return child; },
+    appendChild(child) {
+      this.children.push(child);
+      child.parent = this;
+      if (child.src?.includes("utm_source=iframe-api")) {
+        spCalls.push(["create", child.src.split("/embed/track/")[1].split("?")[0]]);
+        setImmediate(() => fromSpotify(child, { type: "ready" }));
+      }
+      return child;
+    },
+    remove() { this.parent.children = this.parent.children.filter(child => child !== this); },
+    contentWindow: {
+      postMessage(message, origin) {
+        assert.strictEqual(origin, "https://open.spotify.com");
+        spCalls.push([message.command, message.timestamp]);
+      },
+    },
     removeAttribute(k) { delete this.attrs[k]; if (k === "src") this.src = ""; },
     setAttribute(k, v) { this.attrs[k] = v; },
     getAttribute(k) { return this.attrs[k]; },
@@ -1281,6 +1296,9 @@ const elements = {
 };
 const fetches = [];
 const spCalls = [];
+const pageListeners = {};
+const fromSpotify = (frame, data) =>
+  pageListeners.message?.({ source: frame.contentWindow, origin: "https://open.spotify.com", data });
 const mkCalls = [];
 const settle = () => new Promise(resolve => setImmediate(resolve));
 let releaseMusicKit;
@@ -1335,7 +1353,8 @@ const sandbox = {
     setTimeout: (fn, ms) => setTimeout(fn, ms),
     clearTimeout: (id) => clearTimeout(id),
     requestAnimationFrame: () => 1,
-    addEventListener: () => {},
+    addEventListener: (name, listener) => { pageListeners[name] = listener; },
+    removeEventListener: (name) => { delete pageListeners[name]; },
     AudioContext: function () {
       this.state = "running";
       this.currentTime = 0;
@@ -1344,18 +1363,6 @@ const sandbox = {
       this.createGain = () => ({ gain: { value: 1, setValueAtTime() {} }, connect() {} });
       this.createAnalyser = () => ({ fftSize: 256, smoothingTimeConstant: 0.65, connect() {}, getByteTimeDomainData() {} });
       this.createMediaElementSource = () => ({ connect() {} });
-    },
-    SpotifyIframeApi: {
-      createController(mount, opts, cb) {
-        spCalls.push(["create", opts.uri]);
-        cb({
-          loadUri(u) { spCalls.push(["loadUri", u]); },
-          seek(s) { spCalls.push(["seek", s]); },
-          play() { spCalls.push(["play"]); },
-          pause() { spCalls.push(["pause"]); },
-          addListener(event, fn) { if (event === "ready") fn(); },
-        });
-      },
     },
   },
 };
@@ -1387,7 +1394,7 @@ process.exitCode = 1;
   assert.ok(fetches.some((f) => f.url === "/spotify/sync"));
   assert.strictEqual(spCalls.filter((c) => c[0] === "play").length, 0);
 
-  // 1b. Spotify on non-local channel plays via browser Spotify IFrame API without Soloist collision
+  // 1b. Spotify on non-local channel plays via Spotify's own card without Soloist collision
   P.sync({
     state: "live",
     channel: { id: "cinema" },
@@ -1397,8 +1404,9 @@ process.exitCode = 1;
     },
   });
   await settle();
-  assert.ok(spCalls.some((c) => c[0] === "create" && c[1] === "spotify:track:4cOdK2wGLETKBW3PvgPWqT"));
-  assert.ok(spCalls.some((c) => c[0] === "play"));
+  assert.deepStrictEqual(spCalls, [
+    ["create", "4cOdK2wGLETKBW3PvgPWqT"], ["load_complete_ack", undefined], ["seek", 25], ["play", undefined],
+  ]);
 
   // 2. Apple Music track uses zero-auth official Embed before MusicKit authorization
   P.sync({

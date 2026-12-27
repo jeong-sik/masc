@@ -137,8 +137,11 @@ They are loaded on demand. Keep the first reader's answers, handoff details and 
 Only a revision or resume requests new production. A fresh confirmation describes its model and submission scope.
 If the submission setting changes, the dashboard keeps the worker's other actions available, including stop.
 A newer observation invalidates the confirmation. The operator can reopen an unsent revision and review its text again.
-A missing reply is reconciled by looking up the original request ID. A new click must never submit the same uncertain
-operation automatically. Opening a question for a retained result does not select publication.
+The editor combines a suggestion with separate reader notes. Picking a source already used in that draft returns
+focus to the draft. Clearing the field makes those sources available again.
+If the host reports that a request failed before taking effect, the operator can reopen its submitted text,
+edit it and give fresh consent. A missing or uncertain reply only allows looking up the original request ID.
+Opening a question for a retained result does not select publication.
 
 For a corresponding implementation see the [dashboard contract](../../dashboard/src/workspaces/runtime/addon-workshop-contract.ts)
 and [workflow tests](../../dashboard/src/workspaces/runtime/addon-workshop-studio.test.ts).

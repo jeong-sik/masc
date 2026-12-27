@@ -6,7 +6,12 @@ import {
 } from '../src/workspaces/runtime/addon-workshop.test-fixture.ts'
 
 const suggestion = '화살표로 첫 그림에서 바람이 불어오는 방향을 보여 주세요.'
-const workshop = { ...progress, journal: { ...progress.journal, suggested: true } }
+const stuck = '바람이 어느 쪽에서 시작하는지 모르겠어요.'
+const reader = {
+  role: 'reader', session: 'sample-reading', state: 'recorded', keeper: null, model: null,
+  reading: { slot: '처음 보는 사람', frames: [], answers: [{ plate: 1, answer: '공기가 날개를 따라 움직여요.', stuck }] },
+}
+const workshop = { ...progress, detail: '날개를 접기 전과 후의 공기 흐름을 그렸습니다.', journal: { ...progress.journal, suggested: true } }
 
 export function workshopRack() {
   const worker = {
@@ -28,7 +33,7 @@ export function readJournal(body) {
       tool !== 'workshop_journal_v1' || args?.operation !== 'inspect' ||
       args.run !== run.subject_id || args.expected_seq !== controls.sequence) return null
   return Response.json({ status: 'confirmed', result: {
-    ...progress.journal, run: args.run, attempts: [{ attempt: 1, suggestion, rounds: [], sessions: [] }],
+    ...progress.journal, run: args.run, attempts: [{ attempt: 1, suggestion, rounds: [], sessions: [reader] }],
   } })
 }
 
@@ -96,18 +101,37 @@ export async function checkWorkshop({ page, size, capture }) {
     assert.equal(await audience.inputValue(), '처음 관찰하는 사람')
     await panel.getByRole('button', { name: /진행 상황/ }).click()
     await panel.locator('.lw-journal summary').click()
-    await panel.getByRole('button', { name: '제안으로 수정 요청 쓰기' }).click()
-    const editor = panel.getByRole('region', { name: '수정 요청' }).getByRole('textbox')
+    const useSuggestion = panel.getByRole('button', { name: '제안으로 수정 요청 쓰기' })
+    const form = panel.getByRole('region', { name: '수정 요청' })
+    const editor = form.getByRole('textbox')
+    const focused = locator => locator.evaluate(el => document.activeElement === el)
+    await useSuggestion.click()
+    assert(await focused(editor))
     assert.equal(await editor.inputValue(), suggestion)
-    await editor.fill('첫 장면에 바람 방향을 표시해 주세요.')
+    await form.getByRole('button', { name: '취소' }).click()
+    assert(await focused(panel.getByRole('button', { name: '수정 요청', exact: true })))
+    await useSuggestion.click()
+    const note = '첫 장면에 바람 방향을 표시해 주세요.'
+    await editor.fill(note)
+    await panel.getByRole('button', { name: '작성 중인 요청으로 이동' }).click()
+    assert(await focused(editor))
+    assert.equal(await editor.inputValue(), note)
+    await panel.getByRole('button', { name: '이 지점으로 수정 요청 쓰기' }).click()
+    const combined = await editor.inputValue()
+    assert(combined.includes(note) && combined.includes(stuck))
+    assert(await focused(editor))
+    const final = '첫 장면 왼쪽에 화살표를 넣어 바람이 시작되는 곳을 보여 주세요.'
+    await editor.fill(final)
     await checkEditor(editor, size, 'revision')
-    await panel.locator('.lw-action .btn-primary').scrollIntoViewIfNeeded()
+    const revise = form.getByRole('button', { name: '비용·제출 동의하고 수정 요청' })
+    assert(await revise.isEnabled())
+    await revise.scrollIntoViewIfNeeded()
     assert(await panel.evaluate(el => el.scrollWidth <= el.clientWidth + 1), 'Workshop is wider than its pane')
     await capture(page, size + '-workshop-revision')
     await panel.getByRole('button', { name: /연결과 설정/ }).click()
     await impact.waitFor()
     await logs.waitFor()
-    assert.equal(await editor.inputValue(), '첫 장면에 바람 방향을 표시해 주세요.')
+    assert.equal(await editor.inputValue(), final)
     assert.deepEqual(writes, [], 'Editing must not submit a request')
   } finally {
     page.off('request', observe)

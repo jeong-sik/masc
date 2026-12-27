@@ -33,8 +33,11 @@ let from_one = whole ~least:1 ~most:largest
 
 (* -- Drawing and editing. -- *)
 
-let longest_note = 200
-let note = let+ note = may "note" (told "Why this draft, for whoever reads the list" (at_most longest_note)) in
+(* The first drawing names three directions in it, a line each. *)
+let longest_note = 500
+let note =
+  let says = Printf.sprintf "Why this draft, for whoever reads the list, in at most %d characters" longest_note in
+  let+ note = may "note" (told says (at_most longest_note)) in
   Option.value note ~default:""
 
 let in_columns = "A long page is cut into columns, to be read from left to right"

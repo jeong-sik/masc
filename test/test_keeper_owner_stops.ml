@@ -439,7 +439,9 @@ let test_operator_interrupt_settles_as_typed_cancel () =
           ~input:(operation_input "interrupt me")));
   let terminal = await_terminal owner operation_id 1_000 in
   match terminal.state with
-  | Chat_operation.Failed { failure = { kind; detail; _ }; _ } ->
+  | Chat_operation.Failed { failure = { kind; detail; issue; outcome_ref }; _ } ->
+    check bool "no effect evidence was returned before the interrupt" true (issue = None);
+    check (option string) "no returned or observed turn" None outcome_ref;
     check string
       "operator interrupt failure kind"
       "Turn_cancelled"
@@ -481,7 +483,8 @@ let test_a_cancelled_parent_settles_as_a_restart () =
           ~source:operation_source
           ~input:(operation_input "keep working")));
   match (await_terminal owner operation_id 1_000).state with
-  | Chat_operation.Failed { failure = { kind; _ }; _ } ->
+  | Chat_operation.Failed { failure = { kind; issue; _ }; _ } ->
+    check bool "cancellation before return supplies no effect evidence" true (issue = None);
     check string
       "failure kind"
       (Chat_operation.failure_kind_to_string Chat_operation.Interrupted_by_restart)

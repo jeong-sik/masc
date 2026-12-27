@@ -180,12 +180,12 @@ let rows_of data =
 
 let test_list_partial memory () =
   with_workspace ~memory @@ fun config ->
-  let path id = Masc.Run_eio.run_json_path config id in
+  let run_path = Masc.Run_eio.run_json_path config in
   let list_runs limit =
     require_success (call config "masc_run_list" [ "limit", `Int limit ])
   in
   let damage id =
-    match Workspace_utils.write_json_commit_result config (path id) (`Assoc []) with
+    match Workspace_utils.write_json_commit_result config (run_path id) (`Assoc []) with
     | Ok _ -> ()
     | Error detail -> fail detail
   in
@@ -204,7 +204,7 @@ let test_list_partial memory () =
   damage "team:a";
   check int "only damaged records" 0 (List.length (check_listing 1 0 2 [ "team:a" ]));
   write_runs config 2;
-  let runs_dir = Filename.dirname (Filename.dirname (path "team:a")) in
+  let runs_dir = Filename.dirname (Filename.dirname (run_path "team:a")) in
   if memory && Sys.file_exists runs_dir then Unix.rename runs_dir (runs_dir ^ ".mirror");
   let first = check_listing 1 2 2 [ "team:a" ] in
   check (list string) "damage does not displace the most recent task" ["task-002"]

@@ -238,12 +238,50 @@ let calendar_at_clock_change ~date ~first ~last ~past ~folder db =
   let months = status calendar Preview.Operator |> Json.member "months" |> Json.to_list in
   check_two_slots ~first ~last (List.concat_map shortages months)
 
+let chart_at updated =
+  let module Services = Radio_search.Services in
+  let station = { (ok (Config.of_toml original)) with country = "KR" } in
+  let address = "https://rss.marketingtools.apple.com/api/v2/kr/music/most-played/100/songs.json" in
+  let entry = `Assoc [ "kind", `String "songs"; "id", `String "17";
+                       "artistName", `String "Guest"; "name", `String "Intro" ] in
+  let feed = `Assoc [ "country", `String "kr"; "updated", `String updated; "results", `List [entry] ] in
+  let send (request : Services.request) =
+    Alcotest.(check string) "station storefront" address request.url;
+    Alcotest.(check bool) "public GET" true (request.form = None && request.headers = []);
+    Ok { Services.status = 200; body = Yojson.Safe.to_string (`Assoc [ "feed", feed ]) } in
+  let no_login () = Alcotest.fail "public chart asked for a login" in
+  let service = Services.create ~send ~yt_dlp:None ~now ~apple:no_login ~spotify:no_login in
+  let page = ok (Services.apple_chart service station) in
+  Alcotest.(check string) "source survives a refused timestamp" address (field "source_url" page);
+  page
+
+let chart_rejects updated () =
+  let page = chart_at updated in
+  Alcotest.(check bool) "bad time rejects the snapshot" false (Json.member "available" page |> Json.to_bool);
+  Alcotest.(check bool) "no publication or ranking" true
+    (Json.member "updated_at" page = `Null && Json.member "songs" page = `Null)
+
+let chart_local_day () =
+  let page = chart_at "Fri, 25 Dec 2026 00:05:00 +0900" in
+  Alcotest.(check bool) "it is Thursday in UTC" true (Json.member "available" page |> Json.to_bool);
+  Alcotest.(check string) "local timestamp" "2026-12-25T00:05:00+09:00" (field "updated_at" page);
+  Alcotest.(check (list string)) "published entry" ["17"]
+    (Json.member "songs" page |> Json.to_list |> List.map (field "apple_id"))
+
 let () =
   let case name test = Alcotest.test_case name `Quick (with_station test) in
   Alcotest.run "radio configuration"
     [ "status", [ case "a new file conflicts with a live pop-up" test_lineup_conflict;
                   case "unreadable records stay an error" test_unreadable_records ];
       "reload", [ case "a linked folder adds tracks, an unusable root refuses before writing" test_reload_folder ];
+      "chart", [
+        Alcotest.test_case "local Friday is still Thursday in UTC" `Quick chart_local_day;
+        Alcotest.test_case "offset minutes must not carry to the next hour" `Quick
+          (chart_rejects "Fri, 25 Dec 2026 09:44:55 +0960");
+        Alcotest.test_case "weekday must match the local date" `Quick
+          (chart_rejects "Thu, 25 Dec 2026 00:05:00 +0900");
+        Alcotest.test_case "unknown offset is not UTC" `Quick
+          (chart_rejects "Fri, 25 Dec 2026 09:44:55 -0000") ];
       "calendar", [
         case "the newsroom reads the installed calendar across New Year" test_calendar;
         case "two occurrences of the same minute need two recordings"

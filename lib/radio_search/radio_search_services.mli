@@ -33,6 +33,10 @@ val create :
 (** The logins are read again for each search, so another file is used at once.
     [now] counts seconds and is not set back. *)
 
+val apple_chart : t -> Radio_station.Config.t -> (Yojson.Safe.t, string) result
+(** A separate request for public chart metadata. No login is read.
+    Call outside station transactions only when the chart is requested. *)
+
 val searched : t -> Radio_station.Track.source list
 (** Where a person's search can look: on Spotify with a login, on Apple Music or
     iTunes, and on YouTube with yt-dlp. *)

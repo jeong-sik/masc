@@ -328,6 +328,62 @@ let test_rate_limit_retry_after_header () =
   Alcotest.(check int) "new token sent immediately" (before + 2) (List.length hive.sent)
 ;;
 
+let unreadable_after_quota () =
+  let hive, reporter = make () in
+  let original = hive.token in
+  hive.clock <- 0.;
+  add_ids reporter [ 1 ];
+  hive.answer <- (fun _ -> response ~headers:[ "Retry-After", "300" ] 429 "");
+  tick reporter;
+  hive.clock <- 60.;
+  hive.token <- P.No_token "read failed";
+  add_ids reporter [ 2 ];
+  Alcotest.(check (option string)) "report the read failure" (Some "waiting: read failed")
+    (Option.map name_of_mode (R.tick reporter));
+  hive.answer <- all_taken;
+  hive.token <- original;
+  hive.clock <- 120.;
+  hive, reporter
+;;
+
+let test_rate_limit_same_record_after_read_failure () =
+  let hive, reporter = unreadable_after_quota () in
+  Alcotest.(check (option string)) "same record is still limited" (Some "rate limited")
+    (Option.map name_of_mode (R.tick reporter));
+  hive.clock <- 299.;
+  tick reporter;
+  Alcotest.(check int) "no early POST" 1 (List.length hive.sent);
+  Alcotest.(check int) "both records still queued" 2 (R.buffered reporter);
+  hive.clock <- 300.;
+  hive.answer <- (fun _ -> response 429 "");
+  tick reporter;
+  Alcotest.check ints "retry in arrival order" [ 1; 2 ] (last_sent hive);
+  hive.answer <- all_taken;
+  hive.clock <- 419.;
+  tick reporter;
+  Alcotest.(check int) "the second 429 still waits 120s" 2 (List.length hive.sent);
+  hive.clock <- 420.;
+  tick reporter;
+  Alcotest.(check int) "recovered at the deadline" 0 (R.buffered reporter);
+  Alcotest.(check int) "one successful POST" 3 (List.length hive.sent)
+;;
+
+let test_rate_limit_changed_record_after_read_failure () =
+  let hive, reporter = unreadable_after_quota () in
+  hive.token <- P.Token { value = "replacement"; stamp = 2 };
+  tick reporter;
+  Alcotest.(check int) "the new record sends immediately" 2 (List.length hive.sent);
+  Alcotest.check ints "both records arrive once" [ 1; 2 ] (last_sent hive);
+  Alcotest.(check int) "no outstanding records" 0 (R.buffered reporter)
+;;
+
+let test_rate_limit_shutdown_after_read_failure () =
+  let hive, reporter = unreadable_after_quota () in
+  R.shutdown reporter;
+  Alcotest.(check int) "shutdown does not retry a 429" 1 (List.length hive.sent);
+  Alcotest.(check int) "reports both unsent records" 2 (R.buffered reporter)
+;;
+
 let test_refusal_stops_until_the_record_changes () =
   List.iter
     (fun status ->
@@ -1140,6 +1196,12 @@ let () =
             `Quick test_rate_limit_exponential_backoff_and_reset
         ; Alcotest.test_case "429 respects Retry-After and resets on token change" `Quick
             test_rate_limit_retry_after_header
+        ; Alcotest.test_case "429 survives a temporary token read failure" `Quick
+            test_rate_limit_same_record_after_read_failure
+        ; Alcotest.test_case "429 releases a new token record after a failed read" `Quick
+            test_rate_limit_changed_record_after_read_failure
+        ; Alcotest.test_case "shutdown remembers a 429 while the token is unreadable" `Quick
+            test_rate_limit_shutdown_after_read_failure
         ; Alcotest.test_case "a refusal stops until the record changes" `Quick
             test_refusal_stops_until_the_record_changes
         ; Alcotest.test_case "413 halves; a failed half returns the rest in order" `Quick

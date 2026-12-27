@@ -5,6 +5,8 @@ import { scorePerformance } from './score-performance.mjs'
 import { attackDynamic } from './studio-dynamics.mjs'
 import { beatStream, gpDurations, gpTimeline, voicesFor } from './studio-gp-rhythm.mjs'
 import { instrumentFor, staffFor, stringsFor } from './studio-sheet.mjs'
+import { readStudioScore, studioGp } from './studio-web/gp-staff-input.mjs'
+import { notationFlags } from './studio-web/gp-track-views.mjs'
 import { drumChannel } from './studio-web/harmony.mjs'
 import { degreeOf, fingersFor } from './studio-web/score-layout.mjs'
 
@@ -77,7 +79,10 @@ function playableStaff(model, score, sheet, source) {
   if (sound.level !== undefined) playback.volume = Math.round(sound.level * 16 / 127)
   if (sound.pan !== undefined) playback.balance = Math.round(sound.pan * 16 / 127)
   staff.isPercussion = drum
-  if (drum) return { staff, clef: model.Clef.Neutral, noteOf: percussionNotes(model, track) }
+  if (drum) {
+    staff.showTablature = false
+    return { staff, clef: model.Clef.Neutral, noteOf: percussionNotes(model, track) }
+  }
 
   const choice = source.transcription?.staff ?? 'auto'
   const instrument = instrumentFor(sheet, source)
@@ -144,8 +149,11 @@ function sameVoice(voice, read) {
 }
 
 function checkStaff({ staff, fingers, noteOf }, read, source, bars) {
-  if (!read || read.isPercussion !== staff.isPercussion || read.isStringed !== staff.isStringed ||
-      read.showTablature !== staff.showTablature || read.displayTranspositionPitch !== staff.displayTranspositionPitch ||
+  // GP7 also stores strings and frets for piano notes. PartConfiguration
+  // records which notation was selected. Check explicit fingerings below.
+  if (!read || read.isPercussion !== staff.isPercussion || notationFlags(read) !== notationFlags(staff) ||
+      !staff.isPercussion && read.isStringed !== staff.isStringed ||
+      read.displayTranspositionPitch !== staff.displayTranspositionPitch ||
       read.track.playbackInfo.program !== staff.track.playbackInfo.program) fail(source.name + ' 트랙')
   for (const [i, expected] of staff.bars.entries()) {
     const bar = read.bars[i]
@@ -202,16 +210,16 @@ function verify({ score, bars, midi }, timeline, parts) {
   }
 }
 
-function reopen(engine, bytes, maxLength) {
+function reopen(engine, zip, bytes, maxLength) {
   const settings = new engine.Settings()
   settings.importer.maxDecodingBufferSize = Math.min(maxLength, settings.importer.maxDecodingBufferSize)
-  const score = engine.importer.ScoreLoader.loadScoreFromBytes(bytes, settings)
+  const score = readStudioScore(engine, zip, bytes, settings)
   return scorePerformance(engine, { score, settings })
 }
 
-export function writeGpScore(engine, song, {
+export function writeGpScore({ engine, zip, xml }, song, {
   maxLength = new engine.Settings().importer.maxDecodingBufferSize,
-  read = bytes => reopen(engine, bytes, maxLength),
+  read = bytes => reopen(engine, zip, bytes, maxLength),
 } = {}) {
   if (!['phrase', 'midi', 'dawproject'].includes(song.kind)) throw new Error('편집용 MIDI 사본에서 GP 악보를 만드세요.')
   const { model } = engine
@@ -222,7 +230,7 @@ export function writeGpScore(engine, song, {
   let bytes, decoded
   try {
     score.finish(new engine.Settings())
-    bytes = new engine.exporter.Gp7Exporter().export(score)
+    bytes = studioGp(engine, zip, score, xml)
     decoded = read(bytes)
   } catch (cause) {
     throw new Error('GP 악보를 쓰고 다시 읽지 못했습니다. ' + cause.message, { cause })

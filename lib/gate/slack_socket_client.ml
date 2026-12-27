@@ -6,11 +6,8 @@
    correctness lives in the pure state machine; this module only
    translates between bytes and typed inputs/effects.
 
-   Reuses {!Wss_connection}: the ws-direct+TLS transport is
-   protocol-neutral, and Slack Socket Mode WSS URLs are the same
-   [wss://host/path?query] shape as a Discord gateway URL, so we open the
-   connection with the Slack-issued URL. No separate transport module is
-   needed.
+   {!Gateway_socket} holds the connection for both: Slack Socket Mode WSS URLs
+   are the same [wss://host/path?query] shape as a Discord gateway URL.
 
    Differences from the Discord gateway client:
    - No heartbeat opcode / no resume / no presence: Slack Socket Mode has no
@@ -41,52 +38,41 @@
 type slack_event = Slack_gateway_state.slack_event
 type trigger_policy = Slack_gateway_state.trigger_policy
 
-(* now_mono as float seconds. The state machine treats it as opaque; we only
-   need it monotone-increasing. Identical to Discord_gateway_client. *)
-let now_mono env =
-  let m = Eio.Time.Mono.now (Eio.Stdenv.mono_clock env) in
-  Int64.to_float (Mtime.to_uint64_ns m) /. 1e9
-
 let log_effect level message =
   match level with
   | `Info -> Log.Slack.info "%s" message
   | `Warn -> Log.Slack.warn "%s" message
   | `Error -> Log.Slack.error "%s" message
 
-(* Translate a ws-direct [inbound] event into a state-machine [input]. Slack
-   envelopes are JSON text; the peer Close surfaces as [Wss_closed]. The
-   FSM owns parsing ([parse_envelope]); this just routes Ok/Error into
-   [Envelope_received] / [Envelope_parse_error]. *)
-let envelope_to_input ~bot_user_id (inbound : Wss_connection.inbound) =
-  match inbound with
-  | Wss_connection.Message content -> (
-      match Yojson.Safe.from_string content with
-      | exception Yojson.Json_error msg ->
-        Some (Slack_gateway_state.Envelope_parse_error ("json: " ^ msg))
-      | json -> (
-        match Slack_gateway_state.parse_envelope ~bot_user_id json with
-        | Ok env -> Some (Slack_gateway_state.Envelope_received env)
-        | Error msg -> Some (Slack_gateway_state.Envelope_parse_error msg)))
-  | Wss_connection.Closed { code; reason } ->
-    let reason =
-      Printf.sprintf "wss closed: code=%d%s" code
-        (if String.equal reason "" then "" else " " ^ reason)
-    in
-    Some (Slack_gateway_state.Wss_closed { reason })
+let input_of_message ~bot_user_id text : Slack_gateway_state.input =
+  match Yojson.Safe.from_string text with
+  | exception Yojson.Json_error message -> Envelope_parse_error ("json: " ^ message)
+  | json ->
+    (match Slack_gateway_state.parse_envelope ~bot_user_id json with
+     | Ok envelope -> Envelope_received envelope
+     | Error message -> Envelope_parse_error message)
 
-(* The reader stops only on [Wss_closed]: there is no socket to keep alive
-   once the transport reports Close. Every other input is read off the same
-   connection and the loop continues. *)
-let reader_should_continue_after_input = function
-  | Slack_gateway_state.Wss_closed _ -> false
-  | Slack_gateway_state.Connect_requested
-  | Slack_gateway_state.Apps_connections_open_succeeded _
-  | Slack_gateway_state.Apps_connections_open_failed _
-  | Slack_gateway_state.Envelope_received _
-  | Slack_gateway_state.Envelope_parse_error _
-  | Slack_gateway_state.Hello_timeout
-  | Slack_gateway_state.Backoff_elapsed
-  | Slack_gateway_state.Identity_rejected _ -> true
+(* The socket URL carries a ticket, and the message of an exception can quote the
+   URL. Only the exception's name is told. *)
+let reading ~bot_user_id : Slack_gateway_state.input Gateway_socket.reading =
+  let wss_closed reason = Slack_gateway_state.Wss_closed { reason } in
+  { Gateway_socket.message = input_of_message ~bot_user_id
+  ; closed =
+      (fun ~code ~reason ->
+        wss_closed
+          (Printf.sprintf "wss closed: code=%d%s" code
+             (if String.equal reason "" then "" else " " ^ reason)))
+  ; broken =
+      (function
+       | End_of_file -> wss_closed "eof"
+       | error -> wss_closed (Printexc.exn_slot_name error))
+  ; refused =
+      (fun error ->
+        let reason = Printexc.exn_slot_name error in
+        Log.Slack.warn "slack wss connect failed: %s" reason;
+        wss_closed ("wss connect failed: " ^ reason))
+  ; silent = Slack_gateway_state.Hello_timeout
+  }
 
 (* RFC a-keeper-has-its-own-slack-app §3.3: what this returns decides whether
    a Keeper's own app closes for good. *)
@@ -171,7 +157,7 @@ let ack_payload envelope_id =
   Yojson.Safe.to_string (`Assoc [ ("envelope_id", `String envelope_id) ])
 
 (* Named so a test can hold the one thing the step loop must not forget: the
-   policy is re-read here, not at connect. Inlining this back into [step_now]
+   policy is re-read here, not at connect. Inlining this back into [step]
    would leave the injection unguarded — a stale policy decides quietly and
    looks exactly like a correct one. *)
 let step_with_current_policy state ~trigger_policy ~now_mono input =
@@ -196,10 +182,10 @@ let deliver ~admit ~send_ack (delivery : Slack_gateway_state.delivery) =
     Ok receipt
 ;;
 
-(* Bound the mailbox and the concurrent callbacks of one socket separately
-   at the same capacity. Taking the slot before forking keeps a burst of
-   slow Slack reads from creating an unbounded queue of waiting fibers. *)
-let mailbox_capacity = 64
+(* Callbacks of one socket that may run at the same time. Taking the slot before
+   forking keeps a burst of slow Slack reads from creating an unbounded queue of
+   waiting fibers. *)
+let callback_slots = 64
 
 let hand_over ~sw ~slots ~admit ~send_ack ~refused (delivery : Slack_gateway_state.delivery) =
   let take () =
@@ -237,18 +223,88 @@ let next_url initial ~fetch =
   | Some url -> Ok url
   | None -> fetch ()
 
-type 'conn transport =
-  { connect : sw:Eio.Switch.t -> url:string -> 'conn
-  ; read : 'conn -> Wss_connection.inbound
-  ; send_text : 'conn -> string -> unit
-  ; close : 'conn -> unit
-  ; spawn : 'conn -> (unit -> unit) -> unit
+(* {1 One run} *)
+
+type admit =
+  Slack_gateway_state.slack_event ->
+  (Slack_gateway_state.ingress_receipt, Slack_gateway_state.ingress_refusal) result
+
+type 'conn t =
+  { sw : Eio.Switch.t
+  ; socket : ('conn, Slack_gateway_state.input) Gateway_socket.t
+  ; slots : Eio.Semaphore.t
+  ; initial : opening option
+  ; fetch_url : unit -> (string, Slack_app.slack_call_error) result
+  ; claim_hello : app_id:string option -> (unit, Slack_app.identity_rejection) result
+  ; closed_by_other : unit -> Slack_app.identity_rejection option
+  ; on_connection_state : Slack_gateway_state.connection_state -> unit
+  ; trigger_policy : unit -> trigger_policy
+  ; on_event : admit
+  ; on_ambient : admit
+  ; on_thread_message : admit
+  ; mutable machine : Slack_gateway_state.t
   }
 
-type 'conn drive_input =
-  | Local of Slack_gateway_state.input
-  | Attempt of int * Slack_gateway_state.input
-  | Socket of 'conn * Slack_gateway_state.input
+(* Off the drive loop: [apps.connections.open] takes hundreds of milliseconds, and
+   the envelopes that arrive meanwhile still want their ACK. *)
+let ask_for_url t =
+  Eio.Fiber.fork_daemon ~sw:t.sw (fun () ->
+    Gateway_socket.submit t.socket
+      (match next_url t.initial ~fetch:t.fetch_url with
+       | Ok url -> Slack_gateway_state.Apps_connections_open_succeeded { url }
+       | Error error -> Slack_gateway_state.Apps_connections_open_failed { error });
+    `Stop_daemon)
+
+(* A callback may outlive the connection that received the event, and Slack takes
+   an ACK only on that one. *)
+let deliver_to_host t admit delivery =
+  let reply = Gateway_socket.sender t.socket in
+  hand_over ~sw:t.sw ~slots:t.slots ~admit
+    ~send_ack:(fun envelope_id ->
+      if not (reply (ack_payload envelope_id)) then
+        Log.Slack.warn "host accepted Slack event; connection absent before ACK")
+    ~refused:(Log.Slack.warn "Slack event left without its ACK: %s")
+    delivery
+
+let run_effect t (effect_ : Slack_gateway_state.gateway_effect) =
+  match effect_ with
+  | Apps_connections_open -> ask_for_url t
+  | Open_wss { url } -> Gateway_socket.connect t.socket ~url
+  | Close_wss -> Gateway_socket.close t.socket
+  | Send_ack { envelope_id } ->
+    if not (Gateway_socket.send t.socket (ack_payload envelope_id)) then
+      Log.Slack.warn "Slack ACK dropped: no connection"
+  | Emit_event delivery -> deliver_to_host t t.on_event delivery
+  | Emit_ambient delivery -> deliver_to_host t t.on_ambient delivery
+  | Emit_thread_message delivery -> deliver_to_host t t.on_thread_message delivery
+  | Schedule_backoff { delay_sec } ->
+    Gateway_socket.after_backoff t.socket ~seconds:delay_sec (fun () ->
+      Slack_gateway_state.Backoff_elapsed)
+  | Log { level; message } -> log_effect level message
+
+let step t input =
+  let machine, effects =
+    step_with_current_policy t.machine ~trigger_policy:t.trigger_policy
+      ~now_mono:(Gateway_socket.now t.socket) input
+  in
+  t.machine <- machine;
+  let next = Slack_gateway_state.state machine in
+  (match next with
+   | Awaiting_hello -> ()
+   | Disconnected | Connected | Reconnect_pending _ | Failed _ ->
+     Gateway_socket.hello_heard t.socket);
+  t.on_connection_state next;
+  List.iter (run_effect t) effects
+
+let rec drive t =
+  match Slack_gateway_state.state t.machine with
+  | Failed _ -> ()
+  | Disconnected | Awaiting_hello | Connected | Reconnect_pending _ ->
+    let input = Gateway_socket.next t.socket in
+    step t
+      (input_to_step ~closed_by_other:t.closed_by_other ~claim_hello:t.claim_hello
+         t.machine input);
+    drive t
 
 let run_with_transport
       ?initial
@@ -257,228 +313,29 @@ let run_with_transport
       ~sw ~env ~bot_user_id ~reconnect_waits ~trigger_policy ~on_event
       ~on_ambient ~on_thread_message () =
   Eio.Switch.check sw;
-  Eio.Switch.run @@ fun run_sw ->
+  Eio.Switch.run @@ fun sw ->
   let config : Slack_gateway_state.config =
     { trigger_policy = trigger_policy (); bot_user_id; reconnect_waits }
   in
-  let state = ref (Slack_gateway_state.create ~config) in
-  let conn_ref : 'conn option ref = ref None in
-  let connect_gen = Atomic.make 0 in
-  let input_mailbox = Eio.Stream.create mailbox_capacity in
-  let slots = Eio.Semaphore.make mailbox_capacity in
-  let clock = Eio.Stdenv.clock env in
-  let cancel_hello_wait : (unit -> unit) ref = ref ignore in
-  let cancel_hello_timer () =
-    let cancel = !cancel_hello_wait in
-    cancel_hello_wait := ignore;
-    cancel ()
+  let t =
+    { sw
+    ; socket =
+        Gateway_socket.create ~sw ~env ~hello_timeout_s transport (reading ~bot_user_id)
+    ; slots = Eio.Semaphore.make callback_slots
+    ; initial
+    ; fetch_url
+    ; claim_hello
+    ; closed_by_other
+    ; on_connection_state
+    ; trigger_policy
+    ; on_event
+    ; on_ambient
+    ; on_thread_message
+    ; machine = Slack_gateway_state.create ~config
+    }
   in
-
-  let connection_is_current conn =
-    match !conn_ref with Some current -> current == conn | None -> false
-  in
-
-  let enqueue_if_current conn input =
-    if connection_is_current conn then begin
-      Eio.Stream.add input_mailbox (Socket (conn, input));
-      true
-    end else begin
-      Log.Slack.debug
-        "dropping slack gateway input from inactive WSS connection";
-      false
-    end
-  in
-
-  let reader_loop conn =
-    let rec loop () =
-      if not (connection_is_current conn) then
-        Log.Slack.debug "stopping inactive slack gateway reader"
-      else
-        (* Cancellation is how this reader is stopped, not a failure to
-           report. [Wss_connection.close] cancels the per-connection
-           [session_sw] this fiber runs on, which is what makes the blocking
-           [read] raise here. By then the closer has already driven the state
-           machine through [Close_wss] and cleared [conn_ref], so
-           [enqueue_if_current] would drop anything added from here anyway.
-           The other exits enqueue [Wss_closed] because nothing else knows
-           the connection ended; this one has a closer that does. The only
-           other way to reach it is the app switch going down, where the
-           state machine is being torn down as well. *)
-        (match transport.read conn with
-         | exception Eio.Cancel.Cancelled _ -> ()
-         | exception End_of_file ->
-           let (_ : bool) =
-             enqueue_if_current conn
-               (Slack_gateway_state.Wss_closed { reason = "eof" })
-           in
-           ()
-         | exception e ->
-           let (_ : bool) =
-             enqueue_if_current conn
-               (Slack_gateway_state.Wss_closed
-                  { reason = Printexc.exn_slot_name e })
-           in
-           ()
-         | inbound ->
-           (match envelope_to_input ~bot_user_id inbound with
-            | Some inp ->
-              if
-                enqueue_if_current conn inp
-                && reader_should_continue_after_input inp
-              then loop ()
-            | None -> loop ()))
-    in
-    loop ()
-  in
-
-  let deliver_to_host admit delivery =
-    (* A callback may outlive the connection that received the event. *)
-    let received_on = !conn_ref in
-    let send_ack envelope_id =
-      match received_on with
-      | Some conn when connection_is_current conn ->
-        transport.send_text conn (ack_payload envelope_id)
-      | Some _ | None ->
-        log_effect `Warn "host accepted Slack event; connection absent before ACK"
-    in
-    hand_over ~sw:run_sw ~slots ~admit ~send_ack
-      ~refused:(fun detail -> log_effect `Warn ("Slack event left without its ACK: " ^ detail))
-      delivery
-  in
-
-  let run_effect (eff : Slack_gateway_state.gateway_effect) =
-    match eff with
-    | Slack_gateway_state.Apps_connections_open ->
-      (* Fetch off the drive loop: apps.connections.open is a network call
-         (hundreds of ms), so run it in its own fiber and feed the result
-         back as an input. Keeps the drive loop responsive for acks. *)
-      Eio.Fiber.fork_daemon ~sw:run_sw (fun () ->
-          (match next_url initial ~fetch:fetch_url with
-           | Ok url ->
-             Eio.Stream.add input_mailbox
-               (Local (Slack_gateway_state.Apps_connections_open_succeeded { url }))
-           | Error error ->
-             Eio.Stream.add input_mailbox
-               (Local (Slack_gateway_state.Apps_connections_open_failed { error })));
-          `Stop_daemon)
-    | Slack_gateway_state.Open_wss { url } ->
-      let gen = Atomic.fetch_and_add connect_gen 1 + 1 in
-      cancel_hello_timer ();
-      (match !conn_ref with
-       | Some old_conn ->
-         log_effect `Warn
-           "Open_wss while conn_ref still Some; force-closing stale connection";
-         conn_ref := None;
-         transport.close old_conn
-       | None -> ());
-      (* Arm an explicit Awaiting_hello deadline independent of WebSocket
-         Ping/Pong liveness so a peer that answers Pings without sending a
-         valid hello envelope cannot wedge this app forever. *)
-      let hello_done, resolve_hello_done = Eio.Promise.create () in
-      cancel_hello_wait := (fun () -> Eio.Promise.resolve resolve_hello_done ());
-      Eio.Fiber.fork_daemon ~sw:run_sw (fun () ->
-        Eio.Fiber.first
-          (fun () -> Eio.Promise.await hello_done)
-          (fun () ->
-             Eio.Time.sleep clock hello_timeout_s;
-             if Atomic.get connect_gen = gen then
-               Eio.Stream.add input_mailbox
-                 (Attempt (gen, Slack_gateway_state.Hello_timeout)));
-        `Stop_daemon);
-      (* Connect off the drive loop so slow DNS/TLS handshakes never stall
-         drive () and Wss_closed enqueueing cannot self-deadlock on a full
-         bounded input_mailbox. *)
-      Eio.Fiber.fork_daemon ~sw:run_sw (fun () ->
-        (match transport.connect ~sw:run_sw ~url with
-         | conn ->
-           if Atomic.get connect_gen = gen then begin
-             conn_ref := Some conn;
-             transport.spawn conn (fun () -> reader_loop conn)
-           end else
-             transport.close conn
-         | exception (Eio.Cancel.Cancelled _ as e) -> raise e
-         | exception exn ->
-           if Atomic.get connect_gen = gen then begin
-             let reason = Printexc.exn_slot_name exn in
-             log_effect `Warn
-               (Printf.sprintf "slack wss connect failed: %s" reason);
-             Eio.Stream.add input_mailbox
-               (Attempt
-                  ( gen
-                  , Slack_gateway_state.Wss_closed
-                      { reason = "wss connect failed: " ^ reason } ))
-           end);
-        `Stop_daemon)
-    | Slack_gateway_state.Close_wss ->
-      ignore (Atomic.fetch_and_add connect_gen 1);
-      cancel_hello_timer ();
-      let closing = !conn_ref in
-      conn_ref := None;
-      Option.iter transport.close closing
-    | Slack_gateway_state.Send_ack { envelope_id } -> (
-      match !conn_ref with
-      | None ->
-        log_effect `Warn "Send_ack while conn_ref is None; dropping"
-      | Some conn ->
-        transport.send_text conn (ack_payload envelope_id))
-    | Slack_gateway_state.Emit_event delivery -> deliver_to_host on_event delivery
-    | Slack_gateway_state.Emit_ambient delivery -> deliver_to_host on_ambient delivery
-    | Slack_gateway_state.Emit_thread_message delivery ->
-      deliver_to_host on_thread_message delivery
-    | Slack_gateway_state.Schedule_backoff { delay_sec } ->
-      Eio.Fiber.fork_daemon ~sw:run_sw (fun () ->
-          (* ±25% jitter, same shape as Discord_gateway_client. The FSM's
-             delay_sec stays deterministic for testability; jitter belongs
-             in the I/O layer to prevent thundering herd. *)
-          let jitter_factor =
-            let raw = Crypto_rng.generate 1 in
-            let byte = Char.code raw.[0] in
-            0.75 +. (0.5 *. (float_of_int byte /. 255.0))
-          in
-          Eio.Time.sleep clock (delay_sec *. jitter_factor);
-          Eio.Stream.add input_mailbox (Local Slack_gateway_state.Backoff_elapsed);
-          `Stop_daemon)
-    | Slack_gateway_state.Log { level; message } -> log_effect level message
-  in
-
-  let step_now input =
-    let now = now_mono env in
-    let (s', effects) =
-      step_with_current_policy !state ~trigger_policy ~now_mono:now input
-    in
-    state := s';
-    let next = Slack_gateway_state.state s' in
-    (match next with
-     | Slack_gateway_state.Awaiting_hello -> ()
-     | Disconnected | Connected | Reconnect_pending _ | Failed _ ->
-       cancel_hello_timer ());
-    on_connection_state next;
-    List.iter run_effect effects
-  in
-
-  step_now Slack_gateway_state.Connect_requested;
-
-  let is_failed () =
-    match Slack_gateway_state.state !state with
-    | Slack_gateway_state.Failed _ -> true
-    | Disconnected | Awaiting_hello | Connected | Reconnect_pending _ -> false
-  in
-  let to_step input = input_to_step ~closed_by_other ~claim_hello !state input in
-  let rec drive () =
-    if is_failed () then cancel_hello_timer ()
-    else begin
-      (match Eio.Stream.take input_mailbox with
-       | Local input -> step_now (to_step input)
-       | Attempt (gen, input) when Atomic.get connect_gen = gen ->
-         step_now (to_step input)
-       | Attempt _ -> ()
-       | Socket (conn, input) when connection_is_current conn ->
-         step_now (to_step input)
-       | Socket _ -> ());
-      drive ()
-    end
-  in
-  drive ()
+  step t Slack_gateway_state.Connect_requested;
+  drive t
 
 let run ?initial ~sw ~env ~identity ~app_token ~ping_every_s ~reconnect_waits ~trigger_policy ~on_event
     ~on_ambient
@@ -492,18 +349,9 @@ let run ?initial ~sw ~env ~identity ~app_token ~ping_every_s ~reconnect_waits ~t
     Log.Slack.info "slack socket mode disabled (empty app token)"
   else
     let clock = Eio.Stdenv.clock env in
-    let transport =
-      { connect =
-          (fun ~sw ~url ->
-            Wss_connection.connect
-              ~liveness:(Wss_connection.Ping_every ping_every_s) ~sw ~env ~url)
-      ; read = Wss_connection.read
-      ; send_text = Wss_connection.send_text
-      ; close = Wss_connection.close
-      ; spawn = Wss_connection.spawn
-      }
-    in
-    run_with_transport ?initial ~transport
+    run_with_transport ?initial
+      ~transport:
+        (Gateway_socket.wss ~env ~liveness:(Wss_connection.Ping_every ping_every_s))
       ~fetch_url:(fetch_wss_url ~clock ~app_token)
       ~claim_hello ~closed_by_other
       ~on_connection_state:(Slack_apps.set_connection ~keeper_name)
@@ -512,16 +360,7 @@ let run ?initial ~sw ~env ~identity ~app_token ~ping_every_s ~reconnect_waits ~t
 
 
 module For_testing = struct
-  type nonrec 'conn transport = 'conn transport =
-    { connect : sw:Eio.Switch.t -> url:string -> 'conn
-    ; read : 'conn -> Wss_connection.inbound
-    ; send_text : 'conn -> string -> unit
-    ; close : 'conn -> unit
-    ; spawn : 'conn -> (unit -> unit) -> unit
-    }
-
   let run_with_transport = run_with_transport
-  let reader_should_continue_after_input = reader_should_continue_after_input
   let next_url = next_url
   let deliver = deliver
   let hand_over = hand_over

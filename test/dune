@@ -2703,6 +2703,7 @@
 (include stanzas/test_discord_gateway_state.inc)
 
 (include stanzas/test_slack_gateway_state.inc)
+(include stanzas/test_gateway_socket.inc)
 (include stanzas/test_slack_block_structure.inc)
 
 

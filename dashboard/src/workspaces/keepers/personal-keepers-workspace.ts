@@ -62,6 +62,7 @@ import {
   type SignedInAccountSession,
 } from './keeper-access'
 import { PersonalKeeperChatPanel } from './personal-keeper-chat'
+import { chatPictureChoice } from './keeper-chat-picture'
 import { askedName } from '../provider-credentials/account-facts'
 import { INTEGRATIONS_KEY, loadIntegrations } from '../provider-credentials/integrations-read'
 import { useFollowedReads } from '../../core/followed-reads'
@@ -587,6 +588,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
   }
 
   const mobile = isMobileViewport.value
+  const compactChat = mobile && activeTab === 'chat'
   // The count is unknown until a list was read.
   const count = keepers.length === 0 && (keepersLoading || keepersError) ? null : keepers.length
   // The first Keeper is asked for in words, as in the operator's list.
@@ -722,7 +724,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
         ${!activeKeeper
           ? renderEmptyDetail()
           : html`
-              <header className="kp-hero" data-testid="ma-keeper-header">
+              <header className="kp-hero" data-compact=${compactChat} data-testid="ma-keeper-header">
                 <div className="kp-hero-top">
                   <div className="kp-hero-id">
                     <div className="kp-hero-portrait-ring">
@@ -732,7 +734,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
                     </div>
 
                     <div className="kp-hero-text">
-                      <h1 className="kp-hero-name">${activeKeeper.keeper_id}</h1>
+                      <h1 className=${compactChat ? 'kp-hero-name sr-only' : 'kp-hero-name'}>${activeKeeper.keeper_id}</h1>
                       <div className="kp-pill-row">
                         <span className="kp-pill" data-tone="info">개인 Keeper</span>
                         ${activeWords !== null && html`
@@ -772,6 +774,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
                     assignedRuntime=${assignedRuntime}
                     observerSignal=${observerSignal?.keeperId === activeKeeper.keeper_id ? observerSignal : null}
                     externalRefreshTick=${conversationRefreshTick}
+                    picture=${chatPictureChoice(activeKeeper.keeper_id, { ...props.route.query, ...PERSONAL_QUERY }, props.onNavigate)}
                     onNavigate=${props.onNavigate}
                   />
                 `}

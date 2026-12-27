@@ -1,5 +1,5 @@
 import { ticksPerQuarter } from '../score-performance.mjs'
-import { writtenBars } from '../score-mix.mjs'
+import { stepped, tempoPoints, writtenBars } from '../score-mix.mjs'
 import { entrySlot, putPitch } from './gp-entry-edit.mjs'
 import { noteAt } from './gp-pitches.mjs'
 import { selectedBars } from './gp-selection.mjs'
@@ -18,10 +18,7 @@ const highestPitch = 127
 function timeline(score) {
   const bars = writtenBars(score)
   const changes = new Map([[0, score.tempo]])
-  for (const { tick, end, index } of bars) {
-    for (const tempo of score.masterBars[index].tempoAutomations)
-      changes.set(tick + Math.round(tempo.ratioPosition * (end - tick)), tempo.value)
-  }
+  for (const { tick, value } of stepped(tempoPoints(score), bars)) changes.set(tick, value)
   const tempos = Array.from(changes, ([tick, bpm]) => ({ tick, bpm })).sort((a, b) => a.tick - b.tick)
   return { bars, tempos }
 }

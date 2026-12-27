@@ -5,6 +5,7 @@
 // share a channel here only while one bend is right for all of them, and a
 // score that needs more channels goes on to the next port.
 import { meterBytes, midiSourceFromTracks, tempoBytes } from './midi-source.mjs'
+import { controllers, cueOffset, mixLanes, performedSteps, stepped, stripAt, tempoPoints, writtenBars } from './score-mix.mjs'
 
 export const ticksPerQuarter = 960
 // A brush longer than its beat gives notes that end before they start, and
@@ -63,6 +64,12 @@ function performance(alphaTab, score, settings, captureTab) {
   const at = tick => Math.max(0, Math.round(tick + shift))
 
   class Generator extends alphaTab.midi.MidiFileGenerator {
+    _generateNonTempoAutomation(beat, change, barStart) {
+      const kind = alphaTab.model.AutomationType
+      if (change.type === kind.Instrument || change.type === kind.Bank)
+        barStart += cueOffset(beat, change) - beat.playbackStart
+      super._generateNonTempoAutomation(beat, change, barStart)
+    }
     _addProgramChange(track, tick, channel, program) {
       // Source channels can be shared by tracks that get separate output channels.
       this._handler.addProgramChange(track.index, tick, channel, program)
@@ -239,11 +246,37 @@ function concertKeys(score, bars, sounds) {
   return events
 }
 
+function automate(played, score, mix) {
+  const tempos = tempoPoints(score)
+  const ramps = tempos.some(p => p.linear)
+  if (!mix.length && !ramps) return
+  const bars = writtenBars(score)
+  if (ramps) {
+    const changes = performedSteps(stepped(tempos, bars), bars, played.bars, score.tempo)
+    played.conductor = played.conductor.filter(event => event.type !== 0x51)
+    if (!changes.length || changes[0].tick !== 0) changes.unshift({ tick: 0, value: score.tempo })
+    for (const event of changes) played.conductor.push(meta(event.tick, 0x51, tempoBytes(event.value)))
+  }
+  for (const [index, group] of mixLanes(mix, bars)) {
+    const track = score.tracks[index], { controls } = played.tracks[index]
+    const channel = track.playbackInfo.primaryChannel
+    for (const [kind, steps] of Object.entries(group)) {
+      if (!steps.length) continue
+      const start = stripAt(track, kind)
+      for (const { tick, value } of performedSteps(steps, bars, played.bars, start))
+        controls.push({ tick, channel, type: type.control, data: [controllers[kind], value] })
+    }
+  }
+}
+
 // The score with its MIDI source document, and its bars in the order they play.
-export function scorePerformance(alphaTab, { score, settings }, { tracks, notation, onTabAttack, preserveSilentTracks = false } = {}) {
+export function scorePerformance(alphaTab, { score, settings }, {
+  tracks, notation, onTabAttack, preserveSilentTracks = false, mix = [],
+} = {}) {
   const sounds = selected(tracks, score.tracks.length)
   const isDrums = track => track.staves.some(staff => staff.isPercussion)
   const played = performance(alphaTab, score, settings, !!onTabAttack)
+  automate(played, score, mix)
   const parts = played.tracks.map((track, index) => {
     const drums = isDrums(score.tracks[index])
     const notes = sounds(index) ? track.notes.toSorted((a, b) => a.on - b.on) : []

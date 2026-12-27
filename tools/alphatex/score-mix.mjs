@@ -114,6 +114,23 @@ export function stripAt(track, kind) {
   return channelValue(kind === 'volume' ? info.volume : info.balance)
 }
 
+export function tempoPoints(score) {
+  return score.masterBars.flatMap((master, bar) => master.tempoAutomations.map(p => ({
+    bar, position: p.ratioPosition, value: p.value, linear: p.isLinear,
+  }))).sort(byTime)
+}
+
+// GPIF changes are all attached to the first beat by alphaTab 1.8.4.
+// Other importers attach an event to its own beat. Keep the latter's
+// playback start so its swing and grace notes retain their original timing.
+export function cueOffset(beat, automation) {
+  const position = automation.ratioPosition
+  if (beat.index !== 0 || !position) return beat.playbackStart
+  const length = beat.voice.bar.masterBar.calculateDuration()
+  if (position < 0 || position >= 1) throw new Error('악기 변경 위치가 마디 밖에 있습니다.')
+  return Math.min(length - 1, Math.round(position * length))
+}
+
 export function mixLanes(rows, bars) {
   const lanes = new Map()
   for (const p of rows) {

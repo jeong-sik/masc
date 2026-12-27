@@ -1,5 +1,6 @@
 import { importMidiSource, midiSourcePattern, tempoBytes } from '../midi-source.mjs'
 import { ticksPerQuarter } from '../score-performance.mjs'
+import { channelValue, cueOffset, mixLanes } from '../score-mix.mjs'
 import { auditionMidi } from '../studio-audition-midi.mjs'
 import { openGpArchive } from './gp-archive.mjs'
 import { writtenMusic } from './gp-composition.mjs'
@@ -26,8 +27,7 @@ function sameRevision(current, snapshot) {
 // The GP reader places track automations on the first staff, even
 // when the musician is auditioning the second staff of the part.
 const automation = { volume: 1, instrument: 2, balance: 3 }
-const channelValue = value => Math.min(127, integer(value, 0, stripSteps, '채널 설정') * 128 / stripSteps)
-function soundAt(track, bars, tick) {
+function soundAt(track, bars, tick, mix) {
   let { program, volume, balance } = track.playbackInfo
   for (const bar of bars) {
     if (bar.tick > tick) break
@@ -35,13 +35,16 @@ function soundAt(track, bars, tick) {
     for (const beat of voice?.beats ?? []) {
       if (bar.tick + beat.playbackStart > tick) continue
       for (const change of beat.automations) {
-        if (change.type === automation.instrument) program = change.value
+        if (change.type === automation.instrument && bar.tick + cueOffset(beat, change) <= tick) program = change.value
         if (change.type === automation.volume) volume = change.value
         if (change.type === automation.balance) balance = change.value
       }
     }
   }
-  return { program: integer(program, 0, 127, 'MIDI 악기'), level: channelValue(volume), pan: channelValue(balance) }
+  const lanes = mixLanes(mix, bars).get(track.index)
+  const at = (kind, value) => lanes?.[kind].findLast(point => point.tick <= tick)?.value
+    ?? channelValue(integer(value, 0, stripSteps, '채널 설정'))
+  return { program: integer(program, 0, 127, 'MIDI 악기'), level: at('volume', volume), pan: at('pan', balance) }
 }
 
 export async function writtenNote(current, pos, { pitch, tick }, state) {
@@ -60,7 +63,7 @@ export async function writtenNote(current, pos, { pitch, tick }, state) {
   for (const tempo of song.tempos) if (tempo.tick < tick + duration) tempoBytes(tempo.bpm)
   const note = { pitch, tick, duration, velocity: integer(entry.velocity, 1, 127, '셈여림'),
     channel: integer(track.channel, 0, 15, 'MIDI 채널') }
-  return noteMidi(song, note, soundAt(staff.track, song.bars, tick))
+  return noteMidi(song, note, soundAt(staff.track, song.bars, tick, current.mix))
 }
 
 export async function writtenPassage(archive, pos) {

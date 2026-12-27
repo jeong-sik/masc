@@ -59,7 +59,7 @@ import {
   type KeeperEdits,
 } from './keeper-config-edits'
 import { KeeperConfigSections } from './keeper-config-sections'
-import { changedKeeperField, heldToAList, keeperBootProblems, keeperValue, type KeeperFieldDraft } from './keeper-config-value'
+import { changedKeeperField, heldToAList, keeperBootProblems, keeperNumberProblem, keeperValue, type KeeperFieldDraft } from './keeper-config-value'
 import { KeeperSchemaRefresh } from './keeper-schema-refresh'
 import { KeeperMessengerCard } from './keeper-messenger-card'
 import { KeeperAllowedHostsCard } from './keeper-allowed-hosts-card'
@@ -485,11 +485,13 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
         text: '고치는 사이 파일의 값이 바뀌었습니다. 저장하면 여기 적은 값으로 바뀝니다.',
       })
       const change = patchOpForField(field, draft.text, draft.remove, ',')
-      if (change) out.push(change)
-      else problems.push({
-        field,
-        message: field.kind.type === 'integer' ? '정수를 입력하세요.' : '입력한 값을 확인하세요.',
-      })
+      if (!change) {
+        problems.push({ field, message: field.kind.type === 'integer' ? '정수를 입력하세요.' : '입력한 값을 확인하세요.' })
+        continue
+      }
+      const message = typeof change.value === 'number' ? keeperNumberProblem(field.kind, change.value) : null
+      if (message) problems.push({ field, message })
+      else out.push(change)
     }
     return { editedCount, pendingChanges: out, problems, overwritten }
   }, [allFields, drafts])

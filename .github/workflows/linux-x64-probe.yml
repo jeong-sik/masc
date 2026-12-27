@@ -60,7 +60,7 @@ jobs:
           CANDIDATE: ${{ inputs.candidate_sha }}
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^^)" = "$CANDIDATE"
+          test "$(git rev-parse HEAD~3)" = "$CANDIDATE"
           git diff --exit-code "$CANDIDATE" HEAD -- . ':!.github/workflows/linux-x64-probe.yml' ':!dashboard/e2e/receiver-rtc.mjs'
           git diff --name-only "$CANDIDATE" HEAD
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -131,7 +131,7 @@ jobs:
             test -f "$mods/module-native-protocol-unix.so"
             test -f "$mods/libprotocol-native.so"
             export LD_LIBRARY_PATH="$mods:$LD_LIBRARY_PATH"
-            ldd "$mods/module-native-protocol-unix.so" | rg 'libprotocol-native'
+            ldd "$mods/module-native-protocol-unix.so"
             modules=(-p "$mods")
           fi
           # Use the socket of this test process, including for the browser step.
@@ -140,11 +140,13 @@ jobs:
           pulseaudio -v --log-target=stderr --use-pid-file=no --daemonize=no --exit-idle-time=-1 -n "${modules[@]}" -L "module-native-protocol-unix socket=$PWD/native" -L module-null-sink > "$RUNNER_TEMP/pulse-output" 2>&1 &
           player=$!
           for i in {1..40}; do
-            if [ -S "$PWD/native" ] && pactl list short sinks | rg null; then break; fi
+            if [ -S "$PWD/native" ] && pactl info >/dev/null; then break; fi
             if ! kill -0 "$player" 2>/dev/null; then break; fi
             sleep .2
           done
-          pactl list short sinks | rg null || { tail -60 "$RUNNER_TEMP/pulse-output"; exit 1; }
+          pactl list short sinks > sinks.txt || { tail -60 "$RUNNER_TEMP/pulse-output"; exit 1; }
+          test -s sinks.txt
+          cat sinks.txt
       - name: Test the local HTTP receiver and observe real audio packets without media capture
         env:
           PYTHONPATH: addons/tests

@@ -16,6 +16,7 @@ import { useManualTabs } from '../../components/primitives/use-manual-tabs'
 import {
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -47,6 +48,7 @@ import type { WikiTabIndexQuery } from '../../__generated__/WikiTabIndexQuery.gr
 import type { WikiTabSaveMutation, WikiTabSaveMutation$data } from '../../__generated__/WikiTabSaveMutation.graphql'
 import type { WikiPageDetail_inline$key } from '../../__generated__/WikiPageDetail_inline.graphql'
 import { wikiTabSaveMutation } from './wiki-relay'
+import { prepareWikiSave, type MissingWikiField, type WikiRequiredField } from './wiki-save'
 import { MasterDetail } from '../../components/primitives/master-detail'
 import { VirtualList, type VirtualListHandle } from '../../components/primitives/virtual-list'
 import { computeMarkdownLineDiff } from './wiki-diff'
@@ -107,14 +109,9 @@ type WikiEditorViewMode = 'write' | 'split' | 'preview'
 
 const SPLIT_PREVIEW_DEBOUNCE_MS = 150
 
-function wikiSourceInput(source: WikiSource): 'DIRECT_EXPERIENCE' | 'RESEARCH' | 'EXPERIMENT' | 'OBSERVATION' {
-  switch (source) {
-    case 'direct_experience': return 'DIRECT_EXPERIENCE'
-    case 'research': return 'RESEARCH'
-    case 'experiment': return 'EXPERIMENT'
-    case 'observation': return 'OBSERVATION'
-  }
-}
+type WikiSaveFeedback =
+  | { readonly kind: 'err'; readonly message: string }
+  | (MissingWikiField & { readonly draft: WikiDraftState })
 
 function embedPagesOf(indexData: WikiPageListData | null, read: Observed<unknown>): WikiEmbedPages {
   if (indexData) return { kind: 'ready', pages: indexData.pages }
@@ -242,7 +239,9 @@ function WikiTabContentBody(props: WikiTabContentProps) {
   const [slashQuery, setSlashQuery] = useState('')
   const [slashActiveIdx, setSlashActiveIdx] = useState(0)
   const [commitSave, saving] = useMutation<WikiTabSaveMutation>(wikiTabSaveMutation)
-  const [saveFeedback, setSaveFeedback] = useState<{ kind: 'err'; message: string } | null>(null)
+  const [feedback, setSaveFeedback] = useState<WikiSaveFeedback | null>(null)
+  const editor = useRef<HTMLDivElement>(null)
+  const feedbackId = useId()
   const [blockedDropNotice, setBlockedDropNotice] = useState<string | null>(null)
   const [editorViewMode, setEditorViewMode] = useState<WikiEditorViewMode>('split')
   const editorTabs = useManualTabs(editorViewMode)
@@ -272,6 +271,21 @@ function WikiTabContentBody(props: WikiTabContentProps) {
     ? newPageDraft
     : (selectedSlug ? draftsBySlug.get(selectedSlug) ?? null : null)
   const editing = activeDraft !== null
+  const saveFeedback = feedback?.kind === 'missing' && feedback.draft !== activeDraft ? null : feedback
+  const requiredField = (field: WikiRequiredField) => {
+    const invalid = saveFeedback?.kind === 'missing' && saveFeedback.field === field
+    return {
+      required: field !== 'slug' || creatingNew,
+      'aria-invalid': invalid || undefined,
+      'aria-describedby': invalid ? feedbackId : undefined,
+    }
+  }
+  // The body may have to be mounted again after a save from preview.
+  useLayoutEffect(() => {
+    if (saveFeedback?.kind === 'missing') {
+      editor.current?.querySelector<HTMLElement>(`[aria-describedby="${feedbackId}"]`)?.focus()
+    }
+  }, [saveFeedback, feedbackId])
   const editSlug = activeDraft?.slug ?? ''
   const editTitle = activeDraft?.title ?? ''
   const editSummary = activeDraft?.summary ?? ''
@@ -532,35 +546,24 @@ function WikiTabContentBody(props: WikiTabContentProps) {
       setSaveFeedback({ kind: 'err', message: '이미지 업로드가 끝난 뒤 저장할 수 있습니다.' })
       return
     }
-    const targetSlug = draft.slug.trim()
-    if (!targetSlug || !draft.title.trim()) {
-      setSaveFeedback({ kind: 'err', message: 'Slug와 페이지 제목을 모두 입력하세요.' })
+    const prepared = prepareWikiSave(draft, wasCreatingNew, overrideCas)
+    if (prepared.kind === 'missing') {
+      if (prepared.field === 'body' && editorViewMode === 'preview') setEditorViewMode('write')
+      setSaveFeedback({ ...prepared, draft })
       return
     }
+    const { input } = prepared
     const startEpoch = currentSessionEpoch()
     // The save goes on when the screen is left. Its failure is then told by a toast.
     const reportFailure = (message: string) => {
       if (mountedRef.current) setSaveFeedback({ kind: 'err', message })
-      else pushShellToast(`${targetSlug}: ${message}`, 'error')
+      else pushShellToast(`${input.slug}: ${message}`, 'error')
     }
     saveAbortRef.current?.dispose()
     saveAbortRef.current = null
     savingRef.current = true
     setSaveFeedback(null)
     let saveCtrl: Disposable | null = null
-    const useSha = overrideCas?.sha256 ?? draft.expectedSha
-    const useRev = overrideCas?.revision ?? draft.expectedRev
-    const input = {
-      slug: targetSlug,
-      title: draft.title.trim(),
-      summary: draft.summary.trim(),
-      source: wikiSourceInput(draft.source),
-      tags: draft.tags.split(',').map((tag) => tag.trim()).filter(Boolean),
-      body: draft.body,
-      note: draft.note.trim() || 'dashboard edit',
-      expectedSha256: wasCreatingNew && overrideCas === undefined ? null : useSha,
-      expectedRevision: wasCreatingNew && overrideCas === undefined ? null : useRev,
-    }
 
     try {
       const response = await new Promise<WikiTabSaveMutation$data>((resolve, reject) => {
@@ -860,7 +863,7 @@ function WikiTabContentBody(props: WikiTabContentProps) {
 
   const detailPane = editing && !editLocked
     ? html`
-        <div className="kn-detail-pad">
+        <div className="kn-detail-pad" ref=${editor}>
           <div className="kn-section-head">
             <div>
               <h2 className="kn-heading-tight">
@@ -893,7 +896,7 @@ function WikiTabContentBody(props: WikiTabContentProps) {
           </div>
 
           ${saveFeedback && html`
-            <div className="kn-notice kn-notice--err" role="alert">${saveFeedback.message}</div>
+            <div id=${feedbackId} className="kn-notice kn-notice--err" role="alert">${saveFeedback.message}</div>
           `}
 
           ${casConflict && html`
@@ -947,6 +950,7 @@ function WikiTabContentBody(props: WikiTabContentProps) {
               <label htmlFor="wiki-slug" className="kn-field-label">Slug</label>
               <input
                 id="wiki-slug"
+                ...${requiredField('slug')}
                 className="kn-input mono"
                 disabled=${!creatingNew}
                 value=${editSlug}
@@ -958,6 +962,7 @@ function WikiTabContentBody(props: WikiTabContentProps) {
               <label htmlFor="wiki-title" className="kn-field-label">제목</label>
               <input
                 id="wiki-title"
+                ...${requiredField('title')}
                 className="kn-input"
                 value=${editTitle}
                 onInput=${(e: SyntheticEvent) => updateActiveDraft({ title: (e.target as HTMLInputElement).value })}
@@ -979,7 +984,8 @@ function WikiTabContentBody(props: WikiTabContentProps) {
           <input
             type="text"
             className="kn-input"
-            placeholder="요약 (summary)"
+            placeholder="한 줄 요약 (필수)"
+            ...${requiredField('summary')}
             value=${editSummary}
             onInput=${(e: SyntheticEvent) => updateActiveDraft({ summary: (e.target as HTMLInputElement).value })}
             aria-label="페이지 요약"
@@ -1138,6 +1144,7 @@ function WikiTabContentBody(props: WikiTabContentProps) {
               >
                 <textarea
                   ref=${mediaComposer.textareaRef}
+                  ...${requiredField('body')}
                   className="kn-textarea kn-textarea--editor"
                   value=${editBody}
                   onInput=${(e: SyntheticEvent) => {

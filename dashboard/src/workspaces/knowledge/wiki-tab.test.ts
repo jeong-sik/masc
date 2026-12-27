@@ -86,7 +86,7 @@ describe('WikiTab body links', () => {
     slug,
     file: `${slug}.md`,
     title: slug,
-    summary: '',
+    summary: `Summary of ${slug}`,
     source: 'OBSERVATION',
     author: 'librarian',
     created: '2026-11-20T00:00:00Z',
@@ -611,10 +611,12 @@ describe('WikiTab body links', () => {
     leave()
     const saved = pageData('page-b', 'Unsaved body of page B', [])
     saved.revision = 2
+    saved.sha256 = 'sha-page-b-2'
     answerSave(jsonResponse({
       data: {
         saveWikiPage: {
-          __typename: 'SaveWikiPageSuccess', action: 'UPDATED', slug: 'page-b', revision: 2, savedPage: saved,
+          __typename: 'SaveWikiPageSuccess', action: 'UPDATED', slug: 'page-b', revision: 2,
+          sha256: saved.sha256, warnings: [], missingMediaRefs: [], savedPage: saved,
         },
       },
     }))
@@ -730,6 +732,9 @@ describe('WikiTab body links', () => {
             },
           },
         }))
+      }
+      if (gql?.op === 'WikiTabLinkedPageQuery' && gql.variables.slug === 'page-a') {
+        return Promise.resolve(jsonResponse({ data: { wikiPages: [{ id: btoa('WikiPage:page-a') }] } }))
       }
       if (gql?.op === 'WikiPageDetailQuery' && gql.variables.slug === 'page-a') {
         return Promise.resolve(jsonResponse({ data: { wikiPage: pageData('page-a', 'Initial body', []) } }))

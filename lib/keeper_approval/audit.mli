@@ -231,6 +231,18 @@ val list_recent_resolved_for_keepers :
     Counts and scan exhaustion refer only to the selected Keepers. An empty
     selection returns an empty page without opening the workspace store. *)
 
+val list_recent_resolved_where :
+  base_path:string ->
+  now_ts:float ->
+  reads_keeper:(string -> bool) ->
+  limit:int ->
+  window_minutes:int ->
+  (resolved_history, read_error) result
+(** As {!list_recent_resolved_for_keepers}, selecting every Keeper present in
+    the audit store that [reads_keeper] admits (including Keepers whose meta
+    snapshot is no longer persisted). When no Keeper matches, any unreadable
+    listing, malformed JSON line, or unowned row still reports [Error]. *)
+
 module For_testing : sig
   val reset_store : unit -> unit
   val set_store_create_probe : (base_path:string -> unit) -> unit

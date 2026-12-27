@@ -162,8 +162,7 @@ describe('KeeperMessengerCard', () => {
     })
   })
 
-  it('updates summary when keeperName prop changes and allows read-only worker sessions', async () => {
-    authSession.value = makeSignedInSession({ role: 'worker', csrfToken: 'csrf-worker' })
+  it('updates summary when keeperName prop changes', async () => {
     answerConnectors([
       slackConnector('CONNECTED', [{ keeperName: 'sangsu', phase: 'OPEN', connected: true }]),
       connector('discord', 'Discord', 'CONNECTED', [{ kind: 'CHANNEL', keeperName: 'luna' }]),
@@ -181,18 +180,30 @@ describe('KeeperMessengerCard', () => {
     view.rerender(html`<${KeeperMessengerCard} keeperName="luna" />`)
     expect(within(card).getByRole('group', { name: 'Discord' })).toBeTruthy()
     expect(within(card).queryByRole('group', { name: 'Slack' })).toBeNull()
-    expect(within(card).queryByRole('link', { name: '관리 →' })).toBeNull()
-    expect(within(card).queryByRole('link', { name: 'Discord 활동 보기' })).toBeNull()
-    expect(within(card).getByRole('link', { name: '상태 보기 →' }).getAttribute('href'))
+    expect(within(card).getByRole('link', { name: '관리 →' }).getAttribute('href'))
       .toBe('#/settings/connectors?connector=discord&keeper=luna')
 
-    // Switching to a Keeper with no bindings shows read-only worker copy without admin CTA.
+    // Switching to a Keeper with no bindings shows empty guidance.
     view.rerender(html`<${KeeperMessengerCard} keeperName="sol" />`)
     await waitFor(() => {
       expect(within(card).getByTestId('keeper-messenger-empty')).toBeTruthy()
     })
     expect(within(card).getAllByRole('link').map((link) => link.getAttribute('href')))
       .toEqual(['#/settings/connectors?keeper=sol'])
+  })
+
+  it('sends no gateConnectors requests and shows admin-only notice for worker sessions', async () => {
+    authSession.value = makeSignedInSession({ role: 'worker', csrfToken: 'csrf-worker' })
+
+    const view = render(html`<${KeeperMessengerCard} keeperName="sangsu" />`)
+    const card = view.getByTestId('keeper-messenger-card')
+
+    expect(within(card).getByTestId('keeper-messenger-admin-only')).toBeTruthy()
+    expect(within(card).queryByRole('link', { name: '관리 →' })).toBeNull()
+    expect(within(card).getAllByRole('link').map((link) => link.getAttribute('href')))
+      .toEqual(['#/settings/connectors?keeper=sangsu'])
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(vi.mocked(fetchRelayQuery)).not.toHaveBeenCalled()
     expect(vi.mocked(fetchGateConnectorsGql)).not.toHaveBeenCalled()
   })
 

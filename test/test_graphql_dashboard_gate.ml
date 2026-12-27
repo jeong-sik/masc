@@ -62,8 +62,8 @@ let narrowed_no_read_caller () : Auth_gate.authenticated =
 ;;
 
 (* A case that tests who reads names its caller; the rest run as the operator. *)
-let exec_raw ~config ?(caller = Masc_test_deps.operator_caller ()) ?reads_keeper ?authz_state query =
-  let response = Masc_test_graphql.handle_query ~config ~caller ?reads_keeper ?authz_state ~query () in
+let exec_raw ~config ?(caller = Masc_test_deps.operator_caller ()) ?(reads_keeper = Fun.const true) ?authz_state query =
+  let response = Masc_test_graphql.handle_query ~config ~caller ~reads_keeper ?authz_state ~query () in
   Alcotest.(check bool) "HTTP 200" true (response.Masc_test_graphql.status = `OK);
   Yojson.Safe.from_string response.Masc_test_graphql.body
 ;;
@@ -250,23 +250,190 @@ let test_a_reader_sees_its_own_keepers_rows () =
     in
     [ names "approvalQueue" "items"; names "recentResolved" "items"; names "approvalRules" "rules" ]
   in
-  let reads_keeper = String.equal mine in
-  let read_by_operator () = gate (exec_ok ~config ~reads_keeper query) in
-  (* First, so the reader below comes after a full answer. *)
+  let reads_mine = String.equal mine in
+  let read_by_operator ~reads_keeper () = gate (exec_ok ~config ~reads_keeper query) in
+  (* First, so the narrower reads below come after a full answer. *)
   Alcotest.(check (list (list string)))
-    "a caller that resolves requests gets every Keeper's"
+    "a caller whose reads_keeper admits every Keeper gets every Keeper's rows"
     [ [ mine; other ]; [ mine; other ]; [ mine; other ] ]
-    (rows (read_by_operator ()));
+    (rows (read_by_operator ~reads_keeper:(Fun.const true) ()));
+  let read_by_admin_narrow = read_by_operator ~reads_keeper:reads_mine () in
+  Alcotest.(check (list (list string)))
+    "an admin still sees only the Keepers its reads_keeper admits"
+    [ [ mine ]; [ mine ]; [ mine ] ]
+    (rows read_by_admin_narrow);
+  Alcotest.(check int)
+    "the history counts only Keepers admitted for the admin"
+    1
+    (read_by_admin_narrow |> member "recentResolved" |> member "page" |> member "matched" |> to_int);
   let read_by_worker =
-    gate (exec_ok ~config ~caller:(worker_caller ()) ~reads_keeper query)
+    gate (exec_ok ~config ~caller:(worker_caller ()) ~reads_keeper:reads_mine query)
   in
   Alcotest.(check (list (list string)))
     "a reader gets the rows of its Keeper" [ [ mine ]; [ mine ]; [ mine ] ] (rows read_by_worker);
   Alcotest.(check int) "the history counts its Keeper's decisions alone" 1
     (read_by_worker |> member "recentResolved" |> member "page" |> member "matched" |> to_int);
   Alcotest.(check (list (list string)))
-    "and still does after a reader's answer" [ [ mine; other ]; [ mine; other ]; [ mine; other ] ]
-    (rows (read_by_operator ()))
+    "and a full reader still gets every Keeper after narrower answers"
+    [ [ mine; other ]; [ mine; other ]; [ mine; other ] ]
+    (rows (read_by_operator ~reads_keeper:(Fun.const true) ()))
+;;
+
+(* Real Keeper_access Private_read rules: an Admin browser session sees Operator
+   Keepers, its own Person Keeper, and shared-pool Person Keepers (without
+   originalInputJson on the shared-pool Person Keeper), never another person's
+   unshared Person Keeper. An Admin PAT without Manage_operator_keeper does not
+   see Operator Keepers and never receives originalInputJson. *)
+let test_rbac_keeper_visibility_and_pat_scoping () =
+  with_workspace @@ fun ~base_path ~config ->
+  Masc_test_rbac_fixture.with_fixture ~base_path @@ fun fx ->
+  (match Keeper_approval_queue.install_persistence ~base_path with
+   | Ok _ -> ()
+   | Error error -> Alcotest.fail (Keeper_approval_queue_result.install_error_to_string error));
+  let id_ok = function
+    | Ok v -> v
+    | Error err -> Alcotest.fail (Authz_id.error_to_string err)
+  in
+  let op_keeper = "op-keeper"
+  and admin_person = "admin-person"
+  and worker_person = "worker-person"
+  and shared_person = "shared-person" in
+  Masc_test_rbac_fixture.register_operator_keeper fx op_keeper;
+  Masc_test_rbac_fixture.create_person_keeper fx ~owner:fx.admin_user_id
+    ~keeper_id:"admin-p" ~engine_name:admin_person;
+  Masc_test_rbac_fixture.create_person_keeper fx ~owner:fx.worker_user_id
+    ~keeper_id:"worker-p" ~engine_name:worker_person;
+  Masc_test_rbac_fixture.create_person_keeper fx ~owner:fx.worker_user_id
+    ~keeper_id:"shared-p" ~engine_name:shared_person;
+  (match
+     Authz_keeper.set_readers fx.zone ~user_id:fx.worker_user_id
+       ~keeper_id:(id_ok (Authz_types.Keeper_id.of_string "shared-p"))
+       Authz_keeper_event.Shared_pool
+   with
+   | Ok () -> ()
+   | Error err -> Alcotest.fail (Authz_keeper.error_detail err));
+  let authz_state = (Authz_zone.snapshot fx.zone).state in
+  let seed index keeper_name =
+    let input =
+      `Assoc [ "command", `String ("deploy --password Hunter2 --keeper " ^ keeper_name) ]
+    in
+    (match
+       Keeper_approval_queue.submit_pending ~origin:Keeper_approval_origin.unavailable
+         ~keeper_name ~tool_name:"masc_git_push" ~call_summary:None ~input ~base_path ()
+     with
+     | Ok _ -> ()
+     | Error error -> Alcotest.fail (Keeper_approval_queue_result.storage_error_to_string error));
+    (match
+       Rules.upsert_rule ~base_path ~keeper_name ~tool_name:"masc_deploy" ~input
+         ~source_approval_id:("rule-" ^ keeper_name) ~resolution_sequence:(index + 1) ~expires_at:None ()
+     with
+     | Ok _ -> ()
+     | Error error -> Alcotest.fail (Rules_types.rule_store_error_to_string error));
+    ignore
+      (Audit.record_resolved ~base_path ~attempt:Audit.First_resolved_append
+         ~resolved_at:(Unix.gettimeofday () -. 10.0) ~id:("resolved-" ^ keeper_name)
+         ~keeper_name ~tool_name:"masc_deploy" ~turn_id:1
+         ~decision_source:Rules_types.Human_operator ~decision:Rules_types.Decision.Approve
+         ~summary_status:Rules_types.Summary_not_requested
+         ~exact_attempt:Rules_types.Exact_unbound ~extra_fields:[] ()
+       : Audit.resolved_receipt)
+  in
+  List.iteri seed [ op_keeper; admin_person; worker_person; shared_person ];
+  let admin_session : Auth_gate.authenticated =
+    { principal = Authz_types.Principal.Human fx.admin_user_id
+    ; binding = Auth_gate.Session (id_ok (Authz_types.Session_id.of_string "sess-dg-admin"))
+    ; pat_binding = Authz_types.Pat_binding.Not_pat
+    ; role = Masc_domain.Admin
+    ; narrowing = Auth.Unnarrowed
+    }
+  in
+  let worker_session : Auth_gate.authenticated =
+    { principal = Authz_types.Principal.Human fx.worker_user_id
+    ; binding = Auth_gate.Session (id_ok (Authz_types.Session_id.of_string "sess-dg-worker"))
+    ; pat_binding = Authz_types.Pat_binding.Not_pat
+    ; role = Masc_domain.Worker
+    ; narrowing = Auth.Unnarrowed
+    }
+  in
+  let admin_pat_without_operator_effect : Auth_gate.authenticated =
+    { principal = Authz_types.Principal.Human fx.admin_user_id
+    ; binding = Auth_gate.Pat (id_ok (Authz_types.Pat_id.of_string "pat-dg-admin"))
+    ; pat_binding =
+        Authz_types.Pat_binding.Pat
+          { Authz_types.Pat_scope.scope =
+              { Authz_types.Authorization_scope.runtimes = Authz_types.Runtime_scope.all
+              ; channels = Authz_types.Channel_scope.all
+              ; allowed_effects =
+                  Authz_types.Effect_scope.only
+                    (Authz_types.Effect.Set.singleton Authz_types.Effect.Read_state)
+              }
+          ; expires_at = None
+          }
+    ; role = Masc_domain.Admin
+    ; narrowing = Auth.Unnarrowed
+    }
+  in
+  let query =
+    {|{ dashboardGate {
+          approvalQueue { ... on DashboardGateApprovalQueueReady {
+            items { keeperName inputJson originalInputJson } } }
+          recentResolved { ... on DashboardGateRecentResolvedReady {
+            items { keeperName } page { matched } } }
+          approvalRules { ... on DashboardGateApprovalRulesReady { rules { keeperName } } }
+        } }|}
+  in
+  let check_caller label caller ~expected_visible ~expected_originals =
+    let open Yojson.Safe.Util in
+    let reads_keeper keeper =
+      Keeper_access.check ~state:authz_state ~caller:(Keeper_access.Caller caller)
+        ~scope:Keeper_access_scope.Private_read ~keeper
+    in
+    let gate =
+      exec_ok ~config ~caller ~authz_state ~reads_keeper query
+      |> member "data" |> member "dashboardGate"
+    in
+    let queue_items = gate |> member "approvalQueue" |> member "items" |> to_list in
+    let sorted_names rows =
+      rows
+      |> List.map (fun row -> row |> member "keeperName" |> to_string)
+      |> List.sort String.compare
+    in
+    let expected_sorted = List.sort String.compare expected_visible in
+    Alcotest.(check (list string)) (label ^ ": approvalQueue keepers") expected_sorted
+      (sorted_names queue_items);
+    Alcotest.(check (list string)) (label ^ ": recentResolved keepers") expected_sorted
+      (sorted_names (gate |> member "recentResolved" |> member "items" |> to_list));
+    Alcotest.(check int) (label ^ ": recentResolved matched")
+      (List.length expected_sorted)
+      (gate |> member "recentResolved" |> member "page" |> member "matched" |> to_int);
+    Alcotest.(check (list string)) (label ^ ": approvalRules keepers") expected_sorted
+      (sorted_names (gate |> member "approvalRules" |> member "rules" |> to_list));
+    let originals =
+      queue_items
+      |> List.filter_map (fun row ->
+        Alcotest.(check bool) (label ^ ": inputJson stays masked") false
+          (contains_substring ~needle:"Hunter2" (row |> member "inputJson" |> to_string));
+        Option.map
+          (fun orig ->
+            Alcotest.(check bool) (label ^ ": originalInputJson carries secret") true
+              (contains_substring ~needle:"Hunter2" orig);
+            row |> member "keeperName" |> to_string)
+          (row |> member "originalInputJson" |> to_string_option))
+      |> List.sort String.compare
+    in
+    Alcotest.(check (list string)) (label ^ ": originalInputJson keepers")
+      (List.sort String.compare expected_originals)
+      originals
+  in
+  check_caller "admin session" admin_session
+    ~expected_visible:[ op_keeper; admin_person; shared_person ]
+    ~expected_originals:[ op_keeper; admin_person ];
+  check_caller "worker session" worker_session
+    ~expected_visible:[ worker_person; shared_person ]
+    ~expected_originals:[];
+  check_caller "admin PAT without Manage_operator_keeper" admin_pat_without_operator_effect
+    ~expected_visible:[ admin_person; shared_person ]
+    ~expected_originals:[]
 ;;
 
 (* The whole input reaches every reader of the Keeper with its secret values masked,
@@ -945,6 +1112,21 @@ let test_recent_resolved_paging_and_clamping () =
   in
   Alcotest.(check int) "max limit clamped to 200" 200 (high_page |> member "limit" |> to_int);
   Alcotest.(check int) "max window clamped to 10080" 10080 (high_page |> member "windowMinutes" |> to_int);
+  let recent ~reads_keeper =
+    exec_ok ~config ~reads_keeper (query_for ~limit:5 ~window:60)
+    |> member "data"
+    |> member "dashboardGate"
+    |> member "recentResolved"
+  in
+  let hidden = recent ~reads_keeper:(Fun.const false) in
+  Alcotest.(check int)
+    "no decisions returned when every Keeper is hidden"
+    0
+    (hidden |> member "items" |> to_list |> List.length);
+  Alcotest.(check int)
+    "a healthy audit with no visible Keepers has no matches"
+    0
+    (hidden |> member "page" |> member "matched" |> to_int);
   (* Malformed audit line -> DashboardGateRecentResolvedUnavailable without host path leak. *)
   let location =
     Dated_jsonl.Store.(at (root_of_base_path ~base_path) Root.Audit_approvals)
@@ -957,24 +1139,23 @@ let test_recent_resolved_paging_and_clamping () =
   Fun.protect
     ~finally:(fun () -> close_out_noerr oc)
     (fun () -> output_string oc "{malformed-jsonl\n");
-  let corrupt =
-    exec_ok ~config (query_for ~limit:5 ~window:60)
-    |> member "data"
-    |> member "dashboardGate"
-    |> member "recentResolved"
+  let check_corrupt ~reads_keeper =
+    let corrupt = recent ~reads_keeper in
+    Alcotest.(check string)
+      "corrupt audit typename"
+      "DashboardGateRecentResolvedUnavailable"
+      (corrupt |> member "__typename" |> to_string);
+    Alcotest.(check string)
+      "corrupt audit stage"
+      "LIST_RECENT_RESOLVED"
+      (corrupt |> member "stage" |> to_string);
+    assert_no_host_path
+      ~base_path
+      "corrupt audit error"
+      (corrupt |> member "error" |> to_string)
   in
-  Alcotest.(check string)
-    "corrupt audit typename"
-    "DashboardGateRecentResolvedUnavailable"
-    (corrupt |> member "__typename" |> to_string);
-  Alcotest.(check string)
-    "corrupt audit stage"
-    "LIST_RECENT_RESOLVED"
-    (corrupt |> member "stage" |> to_string);
-  assert_no_host_path
-    ~base_path
-    "corrupt audit error"
-    (corrupt |> member "error" |> to_string)
+  check_corrupt ~reads_keeper:(Fun.const true);
+  check_corrupt ~reads_keeper:(Fun.const false)
 ;;
 
 (* 6. A decision is in the very next answer. *)
@@ -1078,6 +1259,10 @@ let () =
             test_authz_allows_worker_denies_player_and_narrowed
         ; Alcotest.test_case "a reader sees the rows of the Keepers it may read" `Quick
             test_a_reader_sees_its_own_keepers_rows
+        ; Alcotest.test_case
+            "RBAC Keeper visibility and Admin PAT scoping across approvalQueue, recentResolved, and approvalRules"
+            `Quick
+            test_rbac_keeper_visibility_and_pat_scoping
         ; Alcotest.test_case "only one that may decide gets the original input" `Quick
             test_only_a_decider_gets_the_original_input
         ; Alcotest.test_case "the queue is answered on a worker" `Quick

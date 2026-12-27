@@ -86,10 +86,13 @@ let filled_days rows_of days =
     days
 ;;
 
-let read_month ~masc_root ~month =
+let read_month_for_reader ~reads_keeper ~masc_root ~month =
   let open Result.Syntax in
   let+ days = Ledgers.read ~masc_root ~month in
-  let by_day = filled_days Day.keepers days in
+  let visible_keepers day =
+    List.filter (fun (k : keeper_month) -> reads_keeper k.keeper) (Day.keepers day)
+  in
+  let by_day = filled_days visible_keepers days in
   let keepers = Day.sum_keepers (List.concat by_day) in
   { month
   ; generated_at = Unix.time ()
@@ -97,6 +100,10 @@ let read_month ~masc_root ~month =
   ; keepers
   ; fleet = fleet_of keepers
   }
+;;
+
+let read_month ~masc_root ~month =
+  read_month_for_reader ~reads_keeper:(Fun.const true) ~masc_root ~month
 ;;
 
 (* ------------------------------------------------------------------ *)
@@ -126,7 +133,7 @@ let utc_date time =
   Printf.sprintf "%s-%02d" (month_of_unix_time time) tm.Unix.tm_mday
 ;;
 
-let read_gateway_spend_window ~masc_root ~now ~days =
+let read_gateway_spend_window_for_reader ~reads_keeper ~masc_root ~now ~days =
   if days < 1 then Error (Printf.sprintf "invalid days: %d" days)
   else if not (Float.is_finite now) then Error "invalid now: not a finite time"
   else begin
@@ -151,11 +158,22 @@ let read_gateway_spend_window ~masc_root ~now ~days =
           (fun month -> Ledgers.read ~masc_root ~month)
           (List.sort_uniq String.compare months)
       in
-      let by_day = filled_days Day.gateway (List.filter in_window (List.concat months)) in
+      let visible_gateway day =
+        List.filter
+          (fun (row : Gateway_spend.row) -> reads_keeper row.keeper)
+          (Day.gateway day)
+      in
+      let by_day =
+        filled_days visible_gateway (List.filter in_window (List.concat months))
+      in
       { Gateway_spend.first_day
       ; last_day
       ; days_with_rows = List.length by_day
       ; rows = Day.sum_gateway (List.concat by_day)
       }
   end
+;;
+
+let read_gateway_spend_window ~masc_root ~now ~days =
+  read_gateway_spend_window_for_reader ~reads_keeper:(Fun.const true) ~masc_root ~now ~days
 ;;

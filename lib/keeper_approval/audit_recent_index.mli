@@ -51,3 +51,11 @@ val select_with_omission :
   (Yojson.Safe.t list * float option, string) result
 (** As {!select}, with the newest timestamp displaced by the index capacity,
     independent of the requested row count. *)
+
+val keeper_names : t -> string list
+(** Every Keeper name present in the indexed store (including any trailing
+    line), sorted. *)
+
+val refusal_detail : t -> refused:refusal option -> string option
+(** The newest unreadable listing, malformed JSON row, or unowned row in the
+    indexed store (including any trailing line), if any. *)

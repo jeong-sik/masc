@@ -4,8 +4,7 @@
     Two data sources:
     1. In-memory ring of recent tool-skip events recorded via
        [record_tool_skipped], registered at module initialisation as the
-       [Keeper_keepalive_signal.record_tool_skipped] callback so the ring
-       carries the same (tool_name, reason_code) the SSE stream emits. The
+       [Keeper_keepalive_signal.record_tool_skipped] callback. The
        ring gives operators a "last N minutes" view without tailing JSONL.
     2. Live approval queue state returned by
        [Keeper_approval_queue.list_pending_entries_for_workspace]. Approval queue metrics
@@ -22,6 +21,8 @@
 (** Single recorded rejection event. *)
 type rejection_event = {
   ts : float;
+  base_path : string;
+  keeper_name : string option;
   tool_name : string;
   reason_code : string;
 }
@@ -61,21 +62,24 @@ let append_rejection_event event =
     ring.head <- (ring.head + 1) mod max_ring_size;
     if ring.count < max_ring_size then ring.count <- ring.count + 1)
 
-let record_tool_skipped_with_append ~append ~tool_name ~reason_code =
+let record_tool_skipped_with_append ~append ~base_path ~keeper_name ~tool_name ~reason_code =
   (* NDT-OK: observation boundary. The ring stamps when the skip was seen; no
      branch reads [ts] back, only the window filter in the projection does. *)
-  let event = { ts = Unix.gettimeofday (); tool_name; reason_code } in
+  let event = { ts = Unix.gettimeofday (); base_path; keeper_name; tool_name; reason_code } in
   try
     append event
   with
   | Eio.Cancel.Cancelled _ as e -> raise e
   | exn -> record_tool_skipped_failure exn
 
-(** Record a tool-skip event. Installed as the
-    [Keeper_keepalive_signal.record_tool_skipped] callback so the in-memory
-    ring stays in sync with the SSE event stream. *)
-let record_tool_skipped ~tool_name ~reason_code =
-  record_tool_skipped_with_append ~append:append_rejection_event ~tool_name ~reason_code
+(** Keep attribution on the same path for known and unknown Keepers. *)
+let record_tool_skipped ~base_path ~keeper_name ~tool_name ~reason_code =
+  record_tool_skipped_with_append
+    ~append:append_rejection_event
+    ~base_path
+    ~keeper_name
+    ~tool_name
+    ~reason_code
 
 (** Reset the ring. Test-only helper — exposed because the alcotest cases
     need to start from a clean state regardless of test order. *)
@@ -97,8 +101,8 @@ let snapshot_ring () =
     in
     collect 0 [])
 
-let inject_for_testing ~tool_name ~reason_code ~ts =
-  let event = { ts; tool_name; reason_code } in
+let inject_for_testing ~base_path ~tool_name ~reason_code ~ts =
+  let event = { ts; base_path; keeper_name = None; tool_name; reason_code } in
   append_rejection_event event
 
 let max_ring_size_for_testing = max_ring_size
@@ -106,18 +110,31 @@ let max_ring_size_for_testing = max_ring_size
 let ring_size_for_testing () =
   Stdlib.Mutex.protect ring_mu (fun () -> ring.count)
 
-let record_tool_skipped_with_append_for_testing ~append ~tool_name ~reason_code =
+let record_tool_skipped_with_append_for_testing ~base_path ~append ~tool_name ~reason_code =
   record_tool_skipped_with_append
     ~append:(fun _event -> append ())
+    ~base_path
+    ~keeper_name:None
     ~tool_name
     ~reason_code
 
 (** Aggregate [(tool_name, reason_code) -> count] over the supplied window.
     [now_ts] is injectable for testing.  Returns a deterministic ordering:
     count desc, then tool_name asc, then reason_code asc. *)
-let tool_rejection_counts ~now_ts ~window_minutes () :
+let tool_rejection_counts
+    ?(reads_keeper = Fun.const true)
+    ?(include_unattributed = true)
+    ~base_path
+    ~now_ts
+    ~window_minutes
+    () :
     (string * string * int) list =
   let since = now_ts -. (float_of_int window_minutes *. 60.0) in
+  let visible_event ev =
+    match ev.keeper_name with
+    | Some keeper -> reads_keeper keeper
+    | None -> include_unattributed
+  in
   let module SMap = Map.Make (struct
     type t = string * string
     let compare = compare
@@ -125,7 +142,7 @@ let tool_rejection_counts ~now_ts ~window_minutes () :
   let counts =
     List.fold_left
       (fun acc ev ->
-        if ev.ts >= since
+        if ev.ts >= since && String.equal base_path ev.base_path && visible_event ev
         then
           let key = (ev.tool_name, ev.reason_code) in
           let prior = Option.value (SMap.find_opt key acc) ~default:0 in
@@ -184,21 +201,43 @@ type t = {
     (approval_summary, Keeper_approval_queue_result.storage_error) result;
 }
 
-let of_pending_result ~now_ts ~window_minutes pending_result =
+let of_pending_result
+    ?(reads_keeper = Fun.const true)
+    ?(include_unattributed = true)
+    ~base_path
+    ~now_ts
+    ~window_minutes
+    pending_result =
   { generated_at = now_ts
   ; window_minutes
   ; tool_rejections =
-      tool_rejection_counts ~now_ts ~window_minutes ()
+      tool_rejection_counts ~base_path ~reads_keeper ~include_unattributed
+        ~now_ts ~window_minutes ()
       |> List.filteri (fun i _ -> i < tool_rejections_top_n)
   ; approval_queue =
-      Result.map (approval_queue_summary_of_entries ~now_ts) pending_result
+      Result.map
+        (fun entries ->
+          entries
+          |> List.filter
+               (fun (entry : Keeper_approval_queue_rules_types.pending_approval) ->
+                 reads_keeper entry.keeper_name)
+          |> approval_queue_summary_of_entries ~now_ts)
+        pending_result
   }
 
 (** Top-level read. *)
-let read ~base_path ~window_minutes () : t =
+let read
+    ?(reads_keeper = Fun.const true)
+    ?(include_unattributed = true)
+    ~base_path
+    ~window_minutes
+    () : t =
   (* NDT-OK: GraphQL observation boundary; captured once for the pure projection. *)
   let now_ts = Unix.gettimeofday () in
   of_pending_result
+    ~base_path
+    ~reads_keeper
+    ~include_unattributed
     ~now_ts
     ~window_minutes
     (Keeper_approval_queue.list_pending_entries_for_workspace ~base_path)

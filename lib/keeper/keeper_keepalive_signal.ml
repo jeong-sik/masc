@@ -13,12 +13,12 @@ open Keeper_memory_recall
 module Board_wake = Keeper_world_observation_board_signal
 
 let record_tool_skipped_callback
-    : (tool_name:string -> reason_code:string -> unit) Atomic.t
+    : (base_path:string -> keeper_name:string option -> tool_name:string -> reason_code:string -> unit) Atomic.t
   =
-  Atomic.make (fun ~tool_name:_ ~reason_code:_ -> ())
+  Atomic.make (fun ~base_path:_ ~keeper_name:_ ~tool_name:_ ~reason_code:_ -> ())
 
-let record_tool_skipped ~tool_name ~reason_code =
-  (Atomic.get record_tool_skipped_callback) ~tool_name ~reason_code
+let record_tool_skipped ~base_path ~keeper_name ~tool_name ~reason_code =
+  (Atomic.get record_tool_skipped_callback) ~base_path ~keeper_name ~tool_name ~reason_code
 ;;
 
 let register_record_tool_skipped f = Atomic.set record_tool_skipped_callback f

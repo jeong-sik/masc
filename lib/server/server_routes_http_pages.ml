@@ -638,8 +638,9 @@ let favicon_svg = {|
 let serve_favicon _request reqd =
   Http.Response.bytes ~content_type:"image/svg+xml" favicon_svg reqd
 
-(* The cost window [Query.keeperCosts] reads, over a window refused outside
-   its range. *)
+(* The shared workspace cost window [Query.keeperCosts] reads, over a window
+   refused outside its range. [Graphql_request_context] filters per-Keeper rows
+   through the request's [reads_keeper] judge before answering. *)
 let read_keeper_costs ~config ~window_minutes =
   Result.bind
     (Dashboard_http_keeper_feeds.keeper_costs_window_of_minutes window_minutes)

@@ -536,16 +536,18 @@ let rebuild store =
     Error "approval audit day file shrank while it was read from its first byte"
 ;;
 
+let fold_trailing index =
+  SMap.fold
+    (fun _ (file : file) index ->
+       match file.trailing with
+       | Some (at, entry) -> add_entry index at entry
+       | None -> index)
+    index.files
+    index
+;;
+
 let select_page index ~refused ~keeper_name ~n =
-  let index =
-    SMap.fold
-      (fun _ (file : file) index ->
-         match file.trailing with
-         | Some (at, entry) -> add_entry index at entry
-         | None -> index)
-      index.files
-      index
-  in
+  let index = fold_trailing index in
   let window, unowned =
     match keeper_name with
     | Some keeper ->
@@ -581,4 +583,16 @@ let select_with_omission index ~refused ~keeper_name ~n =
         None
     in
     rows, newest)
+;;
+
+let keeper_names index =
+  let index = fold_trailing index in
+  List.map fst (SMap.bindings index.by_keeper)
+;;
+
+let refusal_detail index ~refused =
+  let index = fold_trailing index in
+  Option.map
+    (fun (r : refusal) -> r.detail)
+    (newer_refusal refused (newer_refusal index.malformed index.unowned))
 ;;

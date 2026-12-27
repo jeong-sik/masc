@@ -12,16 +12,15 @@ module Channel = Keeper_continuation_channel
 module Registry = Runtime_exact_output_registry
 open Result.Syntax
 
-(* Whose rows a caller gets. An administrator sees that any Keeper waits, also a
-   person's own Keeper, whose requests only that person decides. Such a row holds
-   the masked input alone. Anyone else sees the rows of the Keepers it may read. *)
-type reader =
-  | Decides_requests of { decides : string -> bool }
-  | Reads_keepers of (string -> bool)
-
+(* Per-Keeper access for one request. [reads_keeper] always gates row
+   visibility across [approvalQueue], [recentResolved], and [approvalRules],
+   matching {!Keeper_access} and [Query.keeperToolApprovals]. [decides] solely
+   gates whether an already-visible pending item reveals its unmasked
+   [originalInputJson]. *)
 type authorized =
   { config : Workspace.config
-  ; reader : reader
+  ; reads_keeper : string -> bool
+  ; decides : string -> bool
   }
 
 let gate_note =
@@ -541,23 +540,18 @@ let read_hitl_status ~force ~base_path : hitl_status =
   }
 ;;
 
-let read_approval_queue ~base_path ~now_ts ~reader : queue_result =
+let read_approval_queue ~base_path ~now_ts ~reads_keeper ~decides : queue_result =
   match Keeper_approval_queue.list_pending_entries_for_workspace ~base_path with
   | Ok entries ->
     let waits_for_person = Keeper_gate_person.waits_for_person ~base_path in
     let shown =
-      match reader with
-      | Decides_requests _ -> entries
-      | Reads_keepers reads_keeper ->
-        List.filter
-          (fun (entry : Rules_types.pending_approval) -> reads_keeper entry.keeper_name)
-          entries
+      List.filter
+        (fun (entry : Rules_types.pending_approval) -> reads_keeper entry.keeper_name)
+        entries
     in
     let shown_input (entry : Rules_types.pending_approval) =
       let shown = Keeper_approval_queue_projection.shown_input entry in
-      match reader with
-      | Decides_requests { decides } when decides entry.keeper_name -> shown
-      | Decides_requests _ | Reads_keepers _ -> { shown with original = None }
+      if decides entry.keeper_name then shown else { shown with original = None }
     in
     let items =
       List.map
@@ -664,55 +658,32 @@ let resolved_unavailable ~base_path (error : Audit.read_error) =
 
 (* The decisions of the Keepers this reader may read. The bounds count their
    rows alone, so neither the counts nor the cut-off tell of anyone else's. *)
-let read_recent_resolved_of ~(config : Workspace.config) ~now_ts ~limit ~window_minutes
-      ~reads_keeper : resolved_result =
-  let base_path = config.base_path in
-  let names =
-    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-      Keeper_meta_store.persisted_keeper_names_read_only_result config)
-  in
+let read_recent_resolved_of ~base_path ~now_ts ~limit ~window_minutes ~reads_keeper :
+    resolved_result =
   let history =
-    match names with
-    | Error detail -> Error (unread_history detail)
-    | Ok names ->
-      let keepers = List.filter reads_keeper names in
-      Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-        Audit.list_recent_resolved_for_keepers
-          ~base_path ~now_ts ~keepers ~limit ~window_minutes
-        |> decode_history)
+    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+      Audit.list_recent_resolved_where
+        ~base_path ~now_ts ~reads_keeper ~limit ~window_minutes
+      |> decode_history)
   in
   match history with
   | Ok value -> Resolved_ready value
   | Error error -> resolved_unavailable ~base_path error
 ;;
 
-let read_recent_resolved ~base_path ~now_ts ~limit ~window_minutes : resolved_result =
-  match
-    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-      Audit.list_recent_resolved ~base_path ~now_ts ~limit ~window_minutes ()
-      |> decode_history)
-  with
-  | Ok value -> Resolved_ready value
-  | Error error -> resolved_unavailable ~base_path error
-;;
-
-let read_snapshot { config; reader } ~limit ~window_minutes ~force : gate_snapshot =
+let read_snapshot { config; reads_keeper; decides } ~limit ~window_minutes ~force :
+    gate_snapshot =
   Eio_guard.check_if_ready ();
   let base_path = config.Workspace.base_path in
   let now_ts = Unix.gettimeofday () in
-  let approval_queue = read_approval_queue ~base_path ~now_ts ~reader in
+  let approval_queue = read_approval_queue ~base_path ~now_ts ~reads_keeper ~decides in
   let recent_resolved =
-    match reader with
-    | Decides_requests _ ->
-      read_recent_resolved ~base_path ~now_ts ~limit ~window_minutes
-    | Reads_keepers reads_keeper ->
-      read_recent_resolved_of ~config ~now_ts ~limit ~window_minutes ~reads_keeper
+    read_recent_resolved_of ~base_path ~now_ts ~limit ~window_minutes ~reads_keeper
   in
   let approval_rules =
-    match reader, read_approval_rules ~force ~base_path with
-    | Decides_requests _, rules -> rules
-    | Reads_keepers _, (Rules_unavailable _ as unavailable) -> unavailable
-    | Reads_keepers reads_keeper, Rules_ready rules ->
+    match read_approval_rules ~force ~base_path with
+    | Rules_unavailable _ as unavailable -> unavailable
+    | Rules_ready rules ->
       Rules_ready
         (List.filter
            (fun (rule : Rules_types.approval_rule) -> reads_keeper rule.keeper_name)

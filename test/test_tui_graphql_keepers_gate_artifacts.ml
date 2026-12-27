@@ -279,7 +279,7 @@ let test_dashboard_gate_roundtrip () =
   ignore
     (ok_or_fail "set gate mode"
        (Keeper_gate_mode.set config ~actor:"op" Keeper_gate_mode.Auto_judge));
-  let json = exec_get_path ~config Wire_gate.gate_path in
+  let json = exec_get_path ~config ~reads_keeper:(Fun.const true) Wire_gate.gate_path in
   let snap = ok_or_fail "decode_gate_snapshot" (Wire_gate.decode_gate_snapshot json) in
   Alcotest.(check (option string)) "no pending_error" None snap.pending_error;
   Alcotest.(check int) "1 pending item" 1 (List.length snap.pending);
@@ -303,7 +303,7 @@ let test_dashboard_gate_roundtrip () =
           rm.summary_attempt_disposition));
   (* An operator waits for the judge only while it is at work. *)
   let summary () =
-    let json = exec_get_path ~config Wire_gate.gate_path in
+    let json = exec_get_path ~config ~reads_keeper:(Fun.const true) Wire_gate.gate_path in
     let snap = ok_or_fail "decode_gate_snapshot" (Wire_gate.decode_gate_snapshot json) in
     match snap.retry_meta with
     | [ meta ] -> meta.summary
@@ -336,7 +336,8 @@ let test_dashboard_gate_roundtrip () =
    | None -> Alcotest.fail "expected hitl status in GraphQL dashboardGate");
   (* Player caller without CanReadState fails closed. *)
   let denied_json =
-    exec_get_path ~config ~caller:(player_caller ()) Wire_gate.gate_path
+    exec_get_path ~config ~caller:(player_caller ()) ~reads_keeper:(Fun.const true)
+      Wire_gate.gate_path
   in
   ignore (expect_err "player denied dashboardGate" (Wire_gate.decode_gate_snapshot denied_json))
 
@@ -371,7 +372,8 @@ let test_dashboard_gate_names_held_tools () =
   let waiting = hold "WebSearch" in
   let snap =
     ok_or_fail "decode_gate_snapshot"
-      (Wire_gate.decode_gate_snapshot (exec_get_path ~config Wire_gate.gate_path))
+      (Wire_gate.decode_gate_snapshot
+         (exec_get_path ~config ~reads_keeper:(Fun.const true) Wire_gate.gate_path))
   in
   let rows = Alcotest.(list (pair string string)) in
   Alcotest.check rows "the call that waits" [ (waiting, "WebSearch") ]

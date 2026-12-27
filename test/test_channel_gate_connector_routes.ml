@@ -244,6 +244,44 @@ let test_connector_bind_unbind_requires_admin_session () =
              (admin_json |> U.member "error" |> U.to_string))
         [ "/api/v1/gate/connector/bind"; "/api/v1/gate/connector/unbind" ]))
 
+let test_connector_status_requires_admin_session () =
+  with_temp_base_path (fun env dir state fx ->
+    with_connector_workspace Common.Connector_telegram dir (fun () ->
+      let clock = Eio.Stdenv.clock env in
+      Eio.Switch.run (fun sw ->
+        Channel_gate_connector.register_rows (module Channel_gate_telegram_state);
+        let admin_get = Masc_test_rbac_fixture.admin_headers fx in
+        let worker_get = Masc_test_rbac_fixture.worker_headers fx in
+        let admin_pat = Masc_test_rbac_fixture.pat_headers fx.admin_pat in
+        let worker_pat = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
+        let path = "/api/v1/gate/connector/status?name=telegram" in
+        let anon_status, _ =
+          parse_http_response (dispatch_gate_route ~meth:"GET" ~sw ~clock state ~headers:[] path)
+        in
+        check int "status anonymous 401" 401 anon_status;
+        let worker_session_status, _ =
+          parse_http_response
+            (dispatch_gate_route ~meth:"GET" ~sw ~clock state ~headers:worker_get path)
+        in
+        check int "status worker session 403" 403 worker_session_status;
+        let worker_pat_status, _ =
+          parse_http_response
+            (dispatch_gate_route ~meth:"GET" ~sw ~clock state ~headers:worker_pat path)
+        in
+        check int "status worker PAT 403" 403 worker_pat_status;
+        let admin_pat_status, _ =
+          parse_http_response
+            (dispatch_gate_route ~meth:"GET" ~sw ~clock state ~headers:admin_pat path)
+        in
+        check int "status admin PAT 403" 403 admin_pat_status;
+        let admin_status, admin_json =
+          parse_http_response
+            (dispatch_gate_route ~meth:"GET" ~sw ~clock state ~headers:admin_get path)
+        in
+        check int "status admin session reaches handler 200" 200 admin_status;
+        check string "status connector channel" "telegram"
+          (admin_json |> U.member "channel" |> U.to_string))))
+
 (* The connector routes commit runtime.toml through the strict check, which
    refuses a file none of whose provider/model pairs the AGENT_CORE capability
    catalog knows. The fixture therefore names a catalogued pair. The provider
@@ -1223,6 +1261,8 @@ let () =
             test_error_json_wire_shape;
           test_case "POST /api/v1/gate/connector/bind and unbind require admin session" `Quick
             test_connector_bind_unbind_requires_admin_session;
+          test_case "GET /api/v1/gate/connector/status requires admin session" `Quick
+            test_connector_status_requires_admin_session;
           test_case "Slack bind and unbind are refused: Slack keeps no rows" `Quick
             test_slack_bind_refused_slack_keeps_no_rows;
           test_case "Telegram bind and unbind refusals say whose fault it is" `Quick

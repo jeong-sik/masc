@@ -58,7 +58,7 @@ let test_keeper_costs_query () =
   let variables_json = `Assoc [ ("w", `Int 60) ] in
   let errors json = json |> member "errors" |> to_list in
   let answered =
-    exec_ok ~config ~keeper_costs:reader ~variables_json query
+    exec_ok ~config ~reads_keeper:(Fun.const true) ~keeper_costs:reader ~variables_json query
   in
   Alcotest.(check int) "an answered read has no errors" 0
     (match answered |> member "errors" with `Null -> 0 | e -> List.length (to_list e));
@@ -118,7 +118,7 @@ let test_keeper_costs_query () =
     (counts_of beta "costSamples");
   let refusal = "window must be a whole number of minutes from 1 to 1440, got 0" in
   let refused =
-    exec_ok ~config
+    exec_ok ~config ~reads_keeper:(Fun.const true)
       ~keeper_costs:(fun ~window_minutes:_ -> Error refusal)
       ~variables_json:(`Assoc [ ("w", `Int 0) ]) query
   in
@@ -126,6 +126,122 @@ let test_keeper_costs_query () =
     (List.exists
        (fun e -> to_string_option (member "message" e) = Some refusal)
        (errors refused))
+
+(* Query.keeperCosts filters per-Keeper rows through reads_keeper for both
+   Workers and Admins (e.g. an Admin who cannot read another user's unshared
+   Person Keeper). *)
+let test_keeper_costs_filters_by_reads_keeper () =
+  with_workspace @@ fun ~base_path:_ ~config ->
+  let open Yojson.Safe.Util in
+  let counts : Keeper_cost_view.sample_counts = { reported = 1; unreported = 0; unread = 0 } in
+  let row keeper_name cost : Keeper_cost_view.keeper_row =
+    { keeper_name
+    ; total_cost_usd = Some cost
+    ; cost_samples = counts
+    ; total_input_tokens = Some 100
+    ; total_output_tokens = Some 50
+    ; total_tokens = Some 150
+    ; cache_hit_pct = None
+    ; tokens_samples = counts
+    ; p50_latency_ms = None
+    ; p95_latency_ms = None
+    ; sample_count = 1
+    ; metrics_read = Keeper_cost_view.Read { malformed_rows = 0; unread_turn_rows = 0 }
+    }
+  in
+  let reader ~window_minutes : (Keeper_cost_view.t, string) result =
+    Ok
+      { Keeper_cost_view.keepers = [ row "alpha" 1.0; row "beta" 2.5 ]
+      ; window_minutes
+      ; generated_at = 1790000000.5
+      }
+  in
+  let query = "{ keeperCosts(windowMinutes: 60) { keepers { keeperName } } }" in
+  let names_for ~caller ~reads_keeper =
+    let answered = exec_ok ~config ~caller ~reads_keeper ~keeper_costs:reader query in
+    Alcotest.(check bool) "no errors" true (answered |> member "errors" = `Null);
+    answered |> member "data" |> member "keeperCosts" |> member "keepers" |> to_list
+    |> List.map (fun r -> r |> member "keeperName" |> to_string)
+  in
+  let admin = make_admin_caller ~narrowing:Auth.Unnarrowed () in
+  let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
+  Alcotest.(check (list string)) "worker sees only admitted keeper" [ "alpha" ]
+    (names_for ~caller:worker ~reads_keeper:(String.equal "alpha"));
+  Alcotest.(check (list string)) "admin also respects reads_keeper" [ "alpha" ]
+    (names_for ~caller:admin ~reads_keeper:(String.equal "alpha"));
+  Alcotest.(check (list string)) "reads_keeper denying all returns empty list" []
+    (names_for ~caller:worker ~reads_keeper:(Fun.const false))
+
+(* Query.keeperEfficiency filters keepers, fleet totals, and daysCovered through
+   reads_keeper so hidden Keepers do not leak into fleet averages. *)
+let test_keeper_efficiency_filters_by_reads_keeper () =
+  with_workspace @@ fun ~base_path ~config ->
+  let open Yojson.Safe.Util in
+  let ts = Unix.gettimeofday () -. 30.0 in
+  let tm = Unix.gmtime ts in
+  let timestamp =
+    Printf.sprintf "%04d-%02d-%02dT%02d:%02d:%02dZ"
+      (tm.Unix.tm_year + 1900) (tm.Unix.tm_mon + 1) tm.Unix.tm_mday
+      tm.Unix.tm_hour tm.Unix.tm_min tm.Unix.tm_sec
+  in
+  let resolved_row ~agent ~turn ~cost_usd =
+    Cost_ledger.to_json
+      { Cost_ledger.agent
+      ; task_id = None
+      ; model = "eff_fixture"
+      ; usage = Cost_ledger.Usage_reported { input_tokens = 100; output_tokens = 50; cost_usd }
+      ; usage_projection = Cost_ledger.Resolved_delta
+      ; timestamp
+      ; ts_unix = ts
+      ; source =
+          Cost_ledger.Auto_trajectory
+            { trace_id = "trace-eff-" ^ agent
+            ; keeper_turn_id = turn
+            ; agent_core_turn_ordinal = 0
+            }
+      }
+  in
+  let store = Cost_ledger.store_of_base_path ~base_path in
+  Fun.protect
+    ~finally:(fun () -> Dated_jsonl.close store)
+    (fun () ->
+      Dated_jsonl.append_at store ~ts (resolved_row ~agent:"alpha" ~turn:1 ~cost_usd:0.5);
+      Dated_jsonl.append_at store ~ts (resolved_row ~agent:"beta" ~turn:1 ~cost_usd:4.5);
+      Dated_jsonl.append_at store ~ts (resolved_row ~agent:"beta" ~turn:2 ~cost_usd:5.5));
+  let query =
+    "{ keeperEfficiency { daysCovered fleet { turnsTotal costUsdPerTurn } \
+     keepers { keeper turns costUsd } } }"
+  in
+  let run ~caller ~reads_keeper =
+    let answered = exec_ok ~config ~caller ~reads_keeper query in
+    Alcotest.(check bool) "no errors" true (answered |> member "errors" = `Null);
+    answered |> member "data" |> member "keeperEfficiency"
+  in
+  let admin = make_admin_caller ~narrowing:Auth.Unnarrowed () in
+  let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
+  let full = run ~caller:admin ~reads_keeper:(Fun.const true) in
+  Alcotest.(check int) "full fleet turnsTotal" 3
+    (full |> member "fleet" |> member "turnsTotal" |> to_int);
+  List.iter
+    (fun (label, caller) ->
+      let scoped = run ~caller ~reads_keeper:(String.equal "alpha") in
+      Alcotest.(check int) (label ^ ": daysCovered") 1
+        (scoped |> member "daysCovered" |> to_int);
+      Alcotest.(check (list string)) (label ^ ": only alpha") [ "alpha" ]
+        (scoped |> member "keepers" |> to_list
+         |> List.map (fun r -> r |> member "keeper" |> to_string));
+      Alcotest.(check int) (label ^ ": fleet turnsTotal") 1
+        (scoped |> member "fleet" |> member "turnsTotal" |> to_int);
+      Alcotest.(check (float 1e-9)) (label ^ ": fleet costUsdPerTurn") 0.5
+        (scoped |> member "fleet" |> member "costUsdPerTurn" |> to_float))
+    [ ("worker", worker); ("admin with narrow reads_keeper", admin) ];
+  let none = run ~caller:worker ~reads_keeper:(Fun.const false) in
+  Alcotest.(check int) "denied all: daysCovered is 0" 0
+    (none |> member "daysCovered" |> to_int);
+  Alcotest.(check int) "denied all: fleet turnsTotal is 0" 0
+    (none |> member "fleet" |> member "turnsTotal" |> to_int);
+  Alcotest.(check int) "denied all: keepers empty" 0
+    (none |> member "keepers" |> to_list |> List.length)
 
 (* Query.keeperGatewaySpend answers a ledger with no rows as an empty window,
    and refuses a window that is not from one day up to the days the ledger
@@ -142,7 +258,8 @@ let test_keeper_gateway_spend_query () =
     match json |> member "errors" with `Null -> [] | e -> to_list e
   in
   let run days =
-    exec_ok ~config ~variables_json:(`Assoc [ ("d", `Int days) ]) query
+    exec_ok ~config ~reads_keeper:(Fun.const true)
+      ~variables_json:(`Assoc [ ("d", `Int days) ]) query
   in
   let answered = run 1 in
   Alcotest.(check int) "an empty ledger is not an error" 0
@@ -215,7 +332,7 @@ let test_keeper_gateway_spend_rows_reach_their_fields () =
            ; allowance_usd = None
            }));
   let answered =
-    exec_ok ~config
+    exec_ok ~config ~reads_keeper:(Fun.const true)
       "{ keeperGatewaySpend(days: 2) { daysWithRows rows { keeperName \
        billingSource requests requestsWithAllowance allowanceUsd } } }"
   in
@@ -237,6 +354,78 @@ let test_keeper_gateway_spend_rows_reach_their_fields () =
         (row |> member "allowanceUsd" |> to_float)
   | rows ->
       Alcotest.failf "expected one row, got %d" (List.length rows)
+
+(* Query.keeperGatewaySpend filters rows and daysWithRows by reads_keeper so
+   hidden Keepers never appear or inflate daysWithRows. *)
+let test_keeper_gateway_spend_filters_by_reads_keeper () =
+  with_workspace @@ fun ~base_path ~config ->
+  let open Yojson.Safe.Util in
+  let now = Unix.gettimeofday () -. 30.0 in
+  let yesterday = now -. 86_400.0 in
+  let row_at ~ts ~agent ~turn ~billing_source ~allowance_usd =
+    let tm = Unix.gmtime ts in
+    let timestamp =
+      Printf.sprintf "%04d-%02d-%02dT%02d:%02d:%02dZ"
+        (tm.Unix.tm_year + 1900) (tm.Unix.tm_mon + 1) tm.Unix.tm_mday
+        tm.Unix.tm_hour tm.Unix.tm_min tm.Unix.tm_sec
+    in
+    Cost_ledger.to_json
+      ~extra_fields:
+        (Gateway_spend_fields.to_fields
+           (Some
+              { Gateway_spend_fields.billing_source = Some billing_source
+              ; list_cost_usd = Some 0.1
+              ; allowance_usd = Some allowance_usd
+              }))
+      { Cost_ledger.agent
+      ; task_id = None
+      ; model = "gateway_fixture"
+      ; usage = Cost_ledger.Usage_reported { input_tokens = 10; output_tokens = 5; cost_usd = 0.0 }
+      ; usage_projection = Cost_ledger.Raw_observation Runtime_usage_scope.Per_request
+      ; timestamp
+      ; ts_unix = ts
+      ; source =
+          Cost_ledger.Auto_trajectory
+            { trace_id = "trace-gs-" ^ agent
+            ; keeper_turn_id = turn
+            ; agent_core_turn_ordinal = 0
+            }
+      }
+  in
+  let store = Cost_ledger.store_of_base_path ~base_path in
+  Fun.protect
+    ~finally:(fun () -> Dated_jsonl.close store)
+    (fun () ->
+      Dated_jsonl.append_at store ~ts:now
+        (row_at ~ts:now ~agent:"alpha" ~turn:1 ~billing_source:"go-plus" ~allowance_usd:0.25);
+      Dated_jsonl.append_at store ~ts:yesterday
+        (row_at ~ts:yesterday ~agent:"beta" ~turn:1 ~billing_source:"go" ~allowance_usd:0.5));
+  (* Use 3 days so both [now] (30s ago) and [yesterday] stay inside the UTC
+     window even right after UTC midnight. *)
+  let query = "{ keeperGatewaySpend(days: 3) { daysWithRows rows { keeperName } } }" in
+  let run ~caller ~reads_keeper =
+    let answered = exec_ok ~config ~caller ~reads_keeper query in
+    Alcotest.(check bool) "no errors" true (answered |> member "errors" = `Null);
+    answered |> member "data" |> member "keeperGatewaySpend"
+  in
+  let admin = make_admin_caller ~narrowing:Auth.Unnarrowed () in
+  let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
+  let full = run ~caller:admin ~reads_keeper:(Fun.const true) in
+  Alcotest.(check int) "full daysWithRows" 2 (full |> member "daysWithRows" |> to_int);
+  List.iter
+    (fun (label, caller) ->
+      let scoped = run ~caller ~reads_keeper:(String.equal "alpha") in
+      Alcotest.(check int) (label ^ ": daysWithRows excludes hidden-only day") 1
+        (scoped |> member "daysWithRows" |> to_int);
+      Alcotest.(check (list string)) (label ^ ": rows only contain alpha") [ "alpha" ]
+        (scoped |> member "rows" |> to_list
+         |> List.map (fun r -> r |> member "keeperName" |> to_string)))
+    [ ("worker", worker); ("admin with narrow reads_keeper", admin) ];
+  let none = run ~caller:worker ~reads_keeper:(Fun.const false) in
+  Alcotest.(check int) "denied all: daysWithRows is 0" 0
+    (none |> member "daysWithRows" |> to_int);
+  Alcotest.(check int) "denied all: rows empty" 0
+    (none |> member "rows" |> to_list |> List.length)
 
 (* Query.toolSeries hands the chart the buckets, totals and failure classes of
    Tool_metrics_series. The width is an enum, [sinceHours] left out is 24,
@@ -454,7 +643,7 @@ let test_gate_tool_events_query () =
          && perm = Graphql_field_permissions.Holds Masc_domain.CanReadState)
        Graphql_field_permissions.field_permissions);
   let window_minutes ?variables_json () =
-    exec_ok ~config ?variables_json
+    exec_ok ~config ~reads_keeper:(Fun.const true) ?variables_json
       "query Window($w: Int) { gateToolEvents(windowMinutes: $w) { \
        windowMinutes } }"
     |> member "data" |> member "gateToolEvents" |> member "windowMinutes"
@@ -472,7 +661,7 @@ let test_gate_tool_events_query () =
     "a window in range is kept" 180
     (window_minutes ~variables_json:(with_window 180) ());
   let queue =
-    exec_ok ~config
+    exec_ok ~config ~reads_keeper:(Fun.const true)
       "{ gateToolEvents { approvalQueue { __typename ... on GateApprovalQueue \
        { depth } } } }"
     |> member "data" |> member "gateToolEvents" |> member "approvalQueue"
@@ -483,6 +672,119 @@ let test_gate_tool_events_query () =
   Alcotest.(check int)
     "a fresh workspace has no pending approval" 0
     (queue |> member "depth" |> to_int)
+
+(* Query.gateToolEvents filters pending approvals and attributed rejections by
+   reads_keeper, hides unattributed rejections from non-admin callers, and
+   redacts GateApprovalQueueUnavailable.operatorDetail for non-admin callers. *)
+let test_gate_tool_events_filters_and_redacts_operator_detail () =
+  let open Yojson.Safe.Util in
+  with_workspace @@ fun ~base_path ~config ->
+  Masc.Keeper_approval_queue.For_testing.reset_runtime_state ();
+  Masc.Keeper_gate_tool_events.reset_for_testing ();
+  Fun.protect
+    ~finally:(fun () ->
+      Masc.Keeper_approval_queue.For_testing.reset_runtime_state ();
+      Masc.Keeper_gate_tool_events.reset_for_testing ())
+    (fun () ->
+      (match Masc.Keeper_approval_queue.install_persistence ~base_path with
+       | Ok _ -> ()
+       | Error err ->
+           Alcotest.fail
+             (Masc.Keeper_approval_queue_result.install_error_to_string err));
+      List.iter
+        (fun keeper_name ->
+          match
+            Masc.Keeper_approval_queue.submit_pending
+              ~origin:Keeper_approval_origin.unavailable
+              ~keeper_name ~tool_name:"masc_deploy" ~call_summary:None
+              ~input:(`Assoc [ ("k", `String keeper_name) ]) ~base_path ()
+          with
+          | Ok _ -> ()
+          | Error err ->
+              Alcotest.fail
+                (Masc.Keeper_approval_queue_result.storage_error_to_string err))
+        [ "alpha"; "beta" ];
+      let record = Masc.Keeper_keepalive_signal.record_tool_skipped in
+      record ~base_path ~keeper_name:(Some "alpha") ~tool_name:"tool_a" ~reason_code:"denied";
+      record ~base_path ~keeper_name:(Some "beta") ~tool_name:"tool_b" ~reason_code:"denied";
+      record ~base_path ~keeper_name:None ~tool_name:"tool_unattr" ~reason_code:"policy";
+      let elsewhere = Filename.concat base_path "elsewhere" in
+      record ~base_path:elsewhere ~keeper_name:(Some "alpha") ~tool_name:"other_alpha" ~reason_code:"denied";
+      record ~base_path:elsewhere ~keeper_name:None ~tool_name:"other_operator" ~reason_code:"policy";
+      let query =
+        "{ gateToolEvents { toolRejections { tool reason count } \
+         approvalQueue { __typename \
+           ... on GateApprovalQueue { depth } \
+           ... on GateApprovalQueueUnavailable { title operatorDetail } } } }"
+      in
+      let admin = make_admin_caller ~narrowing:Auth.Unnarrowed () in
+      let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
+      let admin_pat =
+        let pat_binding =
+          Authz_types.Pat_binding.Pat
+            { Authz_types.Pat_scope.scope = Authz_local_operator.mcp_pat_scope
+            ; expires_at = None
+            }
+        in
+        Masc_test_deps.gate_caller ~role:Masc_domain.Admin ~pat_binding "test-admin-pat"
+      in
+      let read ~caller ~reads_keeper =
+        let answered = exec_ok ~config ~caller ~reads_keeper query in
+        Alcotest.(check bool) "no GraphQL errors" true (answered |> member "errors" = `Null);
+        answered |> member "data" |> member "gateToolEvents"
+      in
+      let tools_of ev =
+        ev |> member "toolRejections" |> to_list
+        |> List.map (fun r -> r |> member "tool" |> to_string)
+        |> List.sort String.compare
+      in
+      let admin_ev = read ~caller:admin ~reads_keeper:(String.equal "alpha") in
+      Alcotest.(check int) "admin scoped depth counts only alpha" 1
+        (admin_ev |> member "approvalQueue" |> member "depth" |> to_int);
+      Alcotest.(check (list string))
+        "admin sees admitted keeper and unattributed rejections, not hidden beta"
+        [ "tool_a"; "tool_unattr" ]
+        (tools_of admin_ev);
+      let worker_ev = read ~caller:worker ~reads_keeper:(String.equal "alpha") in
+      Alcotest.(check int) "worker scoped depth counts only alpha" 1
+        (worker_ev |> member "approvalQueue" |> member "depth" |> to_int);
+      Alcotest.(check (list string))
+        "worker sees only admitted keeper rejections (no beta, no unattributed)"
+        [ "tool_a" ]
+        (tools_of worker_ev);
+      let pat_ev = read ~caller:admin_pat ~reads_keeper:(String.equal "alpha") in
+      Alcotest.(check int) "admin PAT scoped depth counts only alpha" 1
+        (pat_ev |> member "approvalQueue" |> member "depth" |> to_int);
+      Alcotest.(check (list string))
+        "admin PAT sees only admitted keeper rejections (no unattributed)"
+        [ "tool_a" ]
+        (tools_of pat_ev);
+      let redacted =
+        "approval queue store is unavailable; the server's log says why"
+      in
+      Masc.Keeper_approval_queue.For_testing.with_unavailable_workspace ~base_path
+        (fun () ->
+          let admin_unavail =
+            read ~caller:admin ~reads_keeper:(Fun.const true) |> member "approvalQueue"
+          in
+          Alcotest.(check string) "admin typename" "GateApprovalQueueUnavailable"
+            (admin_unavail |> member "__typename" |> to_string);
+          let admin_detail = admin_unavail |> member "operatorDetail" |> to_string in
+          Alcotest.(check bool) "admin gets raw operatorDetail" true
+            (String.trim admin_detail <> "" && not (String.equal admin_detail redacted));
+          List.iter
+            (fun (label, caller) ->
+              let unavail =
+                read ~caller ~reads_keeper:(Fun.const true) |> member "approvalQueue"
+              in
+              Alcotest.(check string) (label ^ ": typename")
+                "GateApprovalQueueUnavailable"
+                (unavail |> member "__typename" |> to_string);
+              let detail = unavail |> member "operatorDetail" |> to_string in
+              Alcotest.(check string) (label ^ ": redacted operatorDetail") redacted detail;
+              Alcotest.(check bool) (label ^ ": detail hides base_path") false
+                (String_util.contains_substring detail base_path))
+            [ ("worker", worker); ("admin PAT", admin_pat) ]))
 
 (* Query.keeperCheckpoints, keeperPromptCaptures, keeperToolCalls and
    keeperToolCallsByExecutionIds answer one Keeper's private records, as the GET
@@ -789,12 +1091,20 @@ let suites =
   [ ( "keeperCosts"
     , [ test_case "hands the reader's window over typed and carries its refusal"
             `Quick test_keeper_costs_query
+      ; test_case "filters per-Keeper rows through reads_keeper for Workers and Admins"
+            `Quick test_keeper_costs_filters_by_reads_keeper
+      ] )
+  ; ( "keeperEfficiency"
+    , [ test_case "filters keepers, fleet totals, and daysCovered through reads_keeper"
+            `Quick test_keeper_efficiency_filters_by_reads_keeper
       ] )
   ; ( "keeperGatewaySpend"
     , [ test_case "answers an empty ledger as an empty window and refuses a window outside the kept days"
             `Quick test_keeper_gateway_spend_query
       ; test_case "puts a request's label, counts and allowance on the fields of its row"
             `Quick test_keeper_gateway_spend_rows_reach_their_fields
+      ; test_case "filters rows and daysWithRows through reads_keeper"
+            `Quick test_keeper_gateway_spend_filters_by_reads_keeper
       ] )
   ; ( "toolSeries"
     , [ test_case "hands the chart's buckets, totals and top tools over typed, and passes width, span, offset and tool through"
@@ -815,5 +1125,7 @@ let suites =
   ; ( "gateToolEvents"
     , [ test_case "window default and clamp, readable queue member" `Quick
             test_gate_tool_events_query
+      ; test_case "filters queue and rejections by reads_keeper and redacts operatorDetail for non-admins"
+            `Quick test_gate_tool_events_filters_and_redacts_operator_detail
       ] )
   ]

@@ -103,6 +103,14 @@ val read_month : masc_root:string -> month:string -> (month_view, string) result
     so the other fibers of its domain keep running; a call from outside Eio
     blocks its thread. *)
 
+val read_month_for_reader :
+  reads_keeper:(string -> bool) ->
+  masc_root:string ->
+  month:string ->
+  (month_view, string) result
+(** As {!read_month}, keeping only Keepers admitted by [reads_keeper]. Both
+    [days_covered] and [fleet] are computed over visible Keepers alone. *)
+
 module Gateway_spend : sig
   type row = Keeper_efficiency_day.gateway_row =
     { keeper : string
@@ -136,6 +144,15 @@ val read_gateway_spend_window :
     It reads the months the window touches as {!read_month} does. The caller
     chooses [days]; nothing here fixes a window length or bounds it, so a
     caller that takes [days] from outside bounds it first. *)
+
+val read_gateway_spend_window_for_reader :
+  reads_keeper:(string -> bool) ->
+  masc_root:string ->
+  now:float ->
+  days:int ->
+  (Gateway_spend.window, string) result
+(** As {!read_gateway_spend_window}, keeping only rows for Keepers admitted by
+    [reads_keeper]. [days_with_rows] counts only days carrying visible rows. *)
 
 val cache_dirname : string
 (** The directory below [<base>/.masc] that holds the counted months. *)

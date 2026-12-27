@@ -48,9 +48,9 @@ function describeChannelBinding(ch: KeeperChannel): string {
 
 export function KeeperMessengerCard({ keeperName, slackBot = null }: KeeperMessengerCardProps): ReactElement {
   const session = authSession.value
-  const canRead = canAccessMemberWorkspace(session)
+  const canReadMember = canAccessMemberWorkspace(session)
   const canAdmin = canAccessAdmin(session)
-  useKeeperChannelBindings(canRead)
+  useKeeperChannelBindings(canAdmin)
 
   const read = readKeeperChannelBindings()
   const channels = channelsOf(read, keeperName)
@@ -70,7 +70,7 @@ export function KeeperMessengerCard({ keeperName, slackBot = null }: KeeperMesse
   const allConnectorsHref = `#${settingsConnectorsPath({ keeper: keeperName })}`
 
   const headerPill = (() => {
-    if (!canRead) return null
+    if (!canAdmin) return null
     switch (read.kind) {
       case 'loading':
       case 'absent':
@@ -106,14 +106,20 @@ export function KeeperMessengerCard({ keeperName, slackBot = null }: KeeperMesse
         <h3>메신저</h3>
         <div className="kp-pill-row">
           ${headerPill}
-          ${canRead && html`<a className="btn-ghost btn-sm" href=${allConnectorsHref}>${canAdmin ? `${slackBot !== null ? 'Discord · Telegram · iMessage' : '메신저'} 잇기` : openScreenLabel(ROUTE.settingsConnectors)} →</a>`}
+          ${canReadMember && html`<a className="btn-ghost btn-sm" href=${allConnectorsHref}>${canAdmin ? `${slackBot !== null ? 'Discord · Telegram · iMessage' : '메신저'} 잇기` : openScreenLabel(ROUTE.settingsConnectors)} →</a>`}
         </div>
       </div>
 
-      ${!canRead
+      ${!canReadMember
         ? html`
             <div className="kp-empty" role="status" data-testid="keeper-messenger-signed-out">
               로그인한 구성원만 메신저 연결을 볼 수 있습니다.
+            </div>
+          `
+        : !canAdmin
+        ? html`
+            <div className="kp-empty" role="status" data-testid="keeper-messenger-admin-only">
+              메신저 연결 상태와 채널 바인딩은 관리자만 볼 수 있습니다.
             </div>
           `
         : html`

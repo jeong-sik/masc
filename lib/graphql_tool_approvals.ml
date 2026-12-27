@@ -309,6 +309,9 @@ let gate_approval_queue_typ =
             q.oldest_pending_sec)
       ]
 
+let approval_queue_unavailable_redacted_detail =
+  "approval queue store is unavailable; the server's log says why"
+
 let gate_approval_queue_unavailable_typ =
   Schema.obj "GateApprovalQueueUnavailable"
     ~fields:
@@ -320,8 +323,17 @@ let gate_approval_queue_unavailable_typ =
       ; Schema.field "operatorDetail"
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
-          ~resolve:(fun _ (e : Keeper_approval_queue_result.storage_error) ->
-            Keeper_approval_queue_result.storage_error_to_string e)
+          ~resolve:(fun info (e : Keeper_approval_queue_result.storage_error) ->
+            match info.Schema.ctx with
+            | Graphql_request_context.Introspection_only ->
+                approval_queue_unavailable_redacted_detail
+            | Graphql_request_context.Live { live; _ } ->
+                if
+                  Result.is_ok
+                    (Auth_gate.holds live.Graphql_request_context.caller
+                       Masc_domain.CanAdmin)
+                then Keeper_approval_queue_result.storage_error_to_string e
+                else approval_queue_unavailable_redacted_detail)
       ]
 
 let gate_approval_queue_result_typ :

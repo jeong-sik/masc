@@ -50,6 +50,9 @@ it('prints the chosen tracks and edited measure, keeps song data out of markup a
   const { host, field, source, before, press, change } = editor()
   const preview = field('preview')
   const shown = () => Array.from(preview.querySelectorAll('[data-bar]'), el => el.getAttribute('data-bar'))
+  // Twenty sparse bars can fit on a single A4 page at the default spacing.
+  // Make a multi-page part by choosing two measures per system.
+  change('perLine', '2')
   expect(shown()).toContain('1')
   expect(field('next').disabled).toBe(false)
   press('next')
@@ -101,7 +104,8 @@ function printer(print) {
 }
 
 it('stages every page once and removes the print document on return, browser failure or editor teardown', async () => {
-  const { host, press, field, panel } = editor()
+  const { host, press, field, panel, change } = editor()
+  change('perLine', '2')
   const batch = () => document.querySelector('body > .ms-print-batch')
   const print = vi.fn()
   printer(print)

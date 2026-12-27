@@ -17,14 +17,22 @@ val read_rate_limits :
     thread/start or turn/start. The windows are for the operator projection;
     the app-server's schema says clients must not infer recovery from them. *)
 
+val delete_threads_timeout_s : float
+(** Dedicated timeout ceiling in seconds for {!delete_threads}. Background
+    thread deletion does not inherit the full turn [admission_timeout_s]. *)
+
 val delete_threads :
+  ?timeout_s:float ->
   mgr:_ Eio.Process.mgr -> clock:_ Eio.Time.clock -> cwd:Eio.Fs.dir_ty Eio.Path.t ->
   account:Runtime_codex_config.authorized_account -> Runtime_codex_config.config -> string list ->
   ((string * (unit, Runtime_codex_error.error) result) list, Runtime_codex_error.error) result
 (** [initialize] followed by one [thread/delete] per id, in order, without
     account/read. The app-server removes the thread's rollout and state rows.
-    [Error] means the client did not start or the handshake failed; otherwise
-    each id carries its own answer, the app-server's refusal kept whole. *)
+    Bounded by [timeout_s] when supplied, or
+    [Float.min delete_threads_timeout_s config.admission_timeout_s] otherwise.
+    [Error] means the client did not start, the handshake failed, or the
+    connection failed mid-batch (stopping before later ids); otherwise each id
+    carries its own answer, the app-server's [Rpc_error] refusal kept whole. *)
 
 val parse_subscription : Yojson.Safe.t -> (Runtime_codex_config.subscription, Runtime_codex_error.error) result
 

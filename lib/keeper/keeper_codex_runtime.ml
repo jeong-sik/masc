@@ -254,72 +254,254 @@ let forgotten_threads ~keeper_name ~visited ~final =
     [] visited
 ;;
 
-let delete_forgotten_threads ~keeper_name ~mgr ~clock ~cwd ~account config = function
+type forgotten_thread_delete_item =
+  { thread_id : string
+  ; keeper_name : string
+  }
+
+let delete_forgotten_threads ?timeout_s ~mgr ~clock ~cwd ~account config = function
   | [] -> ()
-  | thread_ids ->
-    (match Runtime_codex_account_probe.delete_threads ~mgr ~clock ~cwd ~account config thread_ids with
+  | first_item :: _ as items ->
+    let thread_ids = List.map (fun item -> item.thread_id) items in
+    let keeper_of_thread thread_id =
+      match List.find_opt (fun item -> String.equal item.thread_id thread_id) items with
+      | Some item -> item.keeper_name
+      | None -> first_item.keeper_name
+    in
+    (match
+       Runtime_codex_account_probe.delete_threads
+         ?timeout_s
+         ~mgr
+         ~clock
+         ~cwd
+         ~account
+         config
+         thread_ids
+     with
      | Error error ->
-       Log.Keeper.warn ~keeper_name "Codex thread delete for %d thread(s) failed: %s"
-         (List.length thread_ids) (Runtime_codex_error.error_to_string error)
+       let detail = Runtime_codex_error.error_to_string error in
+       let counts_by_keeper =
+         List.fold_left
+           (fun acc item ->
+              let prev = Option.value ~default:0 (List.assoc_opt item.keeper_name acc) in
+              (item.keeper_name, prev + 1) :: List.remove_assoc item.keeper_name acc)
+           []
+           items
+         |> List.rev
+       in
+       List.iter
+         (fun (keeper_name, count) ->
+            Log.Keeper.warn ~keeper_name
+              "Codex thread delete for %d thread(s) failed: %s"
+              count
+              detail)
+         counts_by_keeper
      | Ok results ->
        List.iter
          (function
            | thread_id, Ok () ->
-             Log.Keeper.info ~keeper_name "Codex thread %s deleted" thread_id
+             Log.Keeper.info ~keeper_name:(keeper_of_thread thread_id)
+               "Codex thread %s deleted" thread_id
            | thread_id, Error error ->
-             Log.Keeper.warn ~keeper_name "Codex thread %s delete failed: %s" thread_id
+             Log.Keeper.warn ~keeper_name:(keeper_of_thread thread_id)
+               "Codex thread %s delete failed: %s" thread_id
                (Runtime_codex_error.error_to_string error))
          results)
 ;;
 
-type forgotten_thread_delete =
-  | Forked_on_root_switch
-  | No_owner_root_switch
+(* Per-account serialization and coalescing queue for background Codex thread
+   deletes. Concurrent turn endings on the same Codex account (CODEX_HOME)
+   append their forgotten thread IDs to a single queue drained sequentially by
+   one root-switch fiber, coalescing queued IDs into a single batched
+   [thread/delete] app-server pass instead of spawning contending processes. *)
+module Forgotten_thread_queue = struct
+  type account_queue =
+    { mutable pending : forgotten_thread_delete_item list
+    ; mutable run_batch : forgotten_thread_delete_item list -> unit
+    }
+
+  type t =
+    { mutex : Stdlib.Mutex.t
+    ; queues : (string, account_queue) Hashtbl.t
+    }
+
+  type fork_outcome =
+    | Forked_on_root_switch
+    | No_owner_root_switch
+    | Fork_scheduling_failed
+
+  type enqueue_outcome =
+    | Started
+    | Coalesced
+    | No_root_switch
+    | Scheduling_failed
+    | Fork_raised of string
+
+  let create () =
+    { mutex = Stdlib.Mutex.create ()
+    ; queues = Hashtbl.create 4
+    }
+  ;;
+
+  let append_unique pending items =
+    List.fold_left
+      (fun acc item ->
+         if List.exists (fun existing -> String.equal existing.thread_id item.thread_id) acc
+         then acc
+         else acc @ [ item ])
+      pending
+      items
+  ;;
+
+  let remove_if_same t ~account_key queue =
+    Stdlib.Mutex.protect t.mutex (fun () ->
+      match Hashtbl.find_opt t.queues account_key with
+      | Some current when current == queue -> Hashtbl.remove t.queues account_key
+      | Some _ | None -> ())
+  ;;
+
+  let rec drain_loop t ~account_key queue =
+    let next_batch =
+      Stdlib.Mutex.protect t.mutex (fun () ->
+        match queue.pending with
+        | [] ->
+          (match Hashtbl.find_opt t.queues account_key with
+           | Some current when current == queue -> Hashtbl.remove t.queues account_key
+           | Some _ | None -> ());
+          None
+        | _ :: _ as items ->
+          queue.pending <- [];
+          Some (items, queue.run_batch))
+    in
+    match next_batch with
+    | None -> ()
+    | Some (items, run_batch) ->
+      run_batch items;
+      drain_loop t ~account_key queue
+  ;;
+
+  let enqueue t ~account_key ~run_batch items =
+    let deduped = append_unique [] items in
+    match deduped with
+    | [] -> Coalesced
+    | _ :: _ ->
+      let action =
+        Stdlib.Mutex.protect t.mutex (fun () ->
+          match Hashtbl.find_opt t.queues account_key with
+          | Some existing ->
+            existing.pending <- append_unique existing.pending deduped;
+            existing.run_batch <- run_batch;
+            `Coalesced
+          | None ->
+            let queue = { pending = deduped; run_batch } in
+            Hashtbl.replace t.queues account_key queue;
+            `Start queue)
+      in
+      (match action with
+       | `Coalesced -> Coalesced
+       | `Start queue ->
+         let entered = Atomic.make false in
+         let cleanup_if_unstarted () =
+           if not (Atomic.get entered) then remove_if_same t ~account_key queue
+         in
+         let fork_on_root_switch () =
+           match Eio_context.get_owner_root_switch_opt () with
+           | Some sw ->
+             Eio.Fiber.fork ~sw (fun () ->
+               Atomic.set entered true;
+               Fun.protect
+                 ~finally:(fun () -> remove_if_same t ~account_key queue)
+                 (fun () ->
+                    Pool_lane.with_background (fun () ->
+                      Eio.Fiber.yield ();
+                      drain_loop t ~account_key queue)));
+             if Atomic.get entered then Forked_on_root_switch else Fork_scheduling_failed
+           | None -> No_owner_root_switch
+         in
+         (match Eio_context.run_on_owner_domain fork_on_root_switch with
+          | Forked_on_root_switch -> Started
+          | No_owner_root_switch ->
+            cleanup_if_unstarted ();
+            No_root_switch
+          | Fork_scheduling_failed ->
+            cleanup_if_unstarted ();
+            Scheduling_failed
+          | exception (Eio.Cancel.Cancelled _ as cancelled) ->
+            cleanup_if_unstarted ();
+            raise cancelled
+          | exception exn ->
+            cleanup_if_unstarted ();
+            Fork_raised (Printexc.to_string exn)))
+  ;;
+end
+
+let forgotten_thread_delete_queue = Forgotten_thread_queue.create ()
+
+let account_key_for_delete ~account (config : Runtime_codex_config.config) =
+  Option.value
+    config.Runtime_codex_config.isolated_home
+    ~default:(Runtime_official_account.home (Runtime_account_access.account account))
+;;
 
 (* The turn does not wait for the delete. The store has already settled, so
-   the delete cannot change the turn, but a fresh app-server can take more
-   than a minute to answer thread/delete, and the Keeper takes no message
-   until its turn ends. The delete runs in a fiber of the server root switch,
-   as the usage read after a quota refusal does
-   ([read_usage_after_quota_refusal]), and like that read it is skipped when
-   the owner domain has no live root switch. *)
-let delete_forgotten_threads_after_turn ~keeper_name ~clock ~cwd ~account config = function
+   the delete cannot change the turn, and the Keeper takes no message until
+   its turn ends. Deletes for the same Codex account serialize and coalesce
+   through {!forgotten_thread_delete_queue} on the server root switch, as the
+   usage read after a quota refusal does ([read_usage_after_quota_refusal]),
+   and like that read they are skipped when the owner domain has no live root
+   switch. *)
+let delete_forgotten_threads_after_turn ?timeout_s ~keeper_name ~clock ~cwd ~account config = function
   | [] -> ()
   | thread_ids ->
     let named = String.concat ", " thread_ids in
+    let account_key = account_key_for_delete ~account config in
+    let items = List.map (fun thread_id -> { thread_id; keeper_name }) thread_ids in
     (* A delete that raises only leaves its threads on disk; it must not fail
        the server's root switch. Its app-server gets no TERM grace: nothing
        waits on it, and server shutdown cancels the root switch with a reason
        that is not [Posix_spawn_process_mgr.Stop_without_grace], so a grace
        would hold shutdown the way #49684 stopped turn processes from doing. *)
-    let delete () =
+    let run_batch batch_items =
+      let batch_named =
+        String.concat ", " (List.map (fun item -> item.thread_id) batch_items)
+      in
+      let first_keeper =
+        match batch_items with
+        | item :: _ -> item.keeper_name
+        | [] -> keeper_name
+      in
       match
-        delete_forgotten_threads ~keeper_name
+        delete_forgotten_threads
+          ?timeout_s
           ~mgr:(Posix_spawn_process_mgr.foreground_mgr ~clock ~grace_seconds:0.)
-          ~clock ~cwd ~account config thread_ids
+          ~clock
+          ~cwd
+          ~account
+          config
+          batch_items
       with
       | () -> ()
       | exception (Eio.Cancel.Cancelled _ as cancelled) -> raise cancelled
       | exception exn ->
-        Log.Keeper.warn ~keeper_name "Codex thread delete for %s raised: %s" named
-          (Printexc.to_string exn)
+        Log.Keeper.warn ~keeper_name:first_keeper "Codex thread delete for %s raised: %s"
+          batch_named (Printexc.to_string exn)
     in
-    let fork_on_root_switch () =
-      match Eio_context.get_owner_root_switch_opt () with
-      | Some sw ->
-        Eio.Fiber.fork ~sw (fun () -> Pool_lane.with_background delete);
-        Forked_on_root_switch
-      | None -> No_owner_root_switch
-    in
-    (match Eio_context.run_on_owner_domain fork_on_root_switch with
-     | Forked_on_root_switch -> ()
-     | No_owner_root_switch ->
+    (match
+       Forgotten_thread_queue.enqueue
+         forgotten_thread_delete_queue
+         ~account_key
+         ~run_batch
+         items
+     with
+     | Forgotten_thread_queue.Started | Forgotten_thread_queue.Coalesced -> ()
+     | Forgotten_thread_queue.No_root_switch ->
        Log.Keeper.warn ~keeper_name
          "Codex thread delete for %s not started: no server root switch" named
-     | exception (Eio.Cancel.Cancelled _ as cancelled) -> raise cancelled
-     | exception exn ->
-       Log.Keeper.warn ~keeper_name "Codex thread delete for %s not started: %s" named
-         (Printexc.to_string exn))
+     | Forgotten_thread_queue.Scheduling_failed ->
+       Log.Keeper.warn ~keeper_name
+         "Codex thread delete for %s not started: background scheduling failed" named
+     | Forgotten_thread_queue.Fork_raised detail ->
+       Log.Keeper.warn ~keeper_name "Codex thread delete for %s not started: %s" named detail)
 ;;
 
 let reported_cache_usage_of_token_usage (usage : Runtime_codex_turn.token_usage)
@@ -2075,4 +2257,21 @@ module For_testing = struct
   ;;
 
   let unbounded_capacity_bytes = unbounded_model_input_capacity_bytes
+
+  type forgotten_thread_delete_queue = Forgotten_thread_queue.t
+
+  let create_forgotten_thread_delete_queue () = Forgotten_thread_queue.create ()
+
+  let enqueue_forgotten_thread_delete queue ~account_key ~keeper_name ~run_batch thread_ids =
+    let items = List.map (fun thread_id -> { thread_id; keeper_name }) thread_ids in
+    let run_batch batch_items =
+      run_batch
+        (List.map (fun item -> item.thread_id, item.keeper_name) batch_items)
+    in
+    ignore
+      (Forgotten_thread_queue.enqueue queue ~account_key ~run_batch items
+       : Forgotten_thread_queue.enqueue_outcome)
+  ;;
+
+  let delete_forgotten_threads_after_turn = delete_forgotten_threads_after_turn
 end

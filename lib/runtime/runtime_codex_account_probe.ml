@@ -24,19 +24,43 @@ let parse_subscription result =
 ;;
 
 (* thread/delete removes a persisted thread's rollout and its state rows; it
-   needs no account, so no account/read is sent. Each id gets its own answer:
-   one refusal does not stop the rest. *)
+   needs no account, so no account/read is sent. An [Rpc_error] stays with its
+   own id so one refusal does not stop the rest; transport or timeout failures
+   stop the batch immediately instead of waiting out the remaining ids on a
+   wedged child. *)
 let thread_delete_protocol thread_ids io =
   let* _user_agent = Runtime_codex_wire.initialize_protocol io in
-  Ok
-    (List.mapi
-       (fun index thread_id ->
-          let id = 2 + index in
-          let stage = "thread/delete" in
-          Runtime_codex_wire.send_control_request io ~id ~method_:stage
-            ~params:(`Assoc [ "threadId", `String thread_id ]);
-          thread_id, Result.map ignore (Runtime_codex_wire.await_response io ~id ~method_:stage))
-       thread_ids)
+  let rec loop index acc = function
+    | [] -> Ok (List.rev acc)
+    | thread_id :: rest ->
+      let id = 2 + index in
+      let stage = "thread/delete" in
+      Runtime_codex_wire.send_control_request io ~id ~method_:stage
+        ~params:(`Assoc [ "threadId", `String thread_id ]);
+      (match Runtime_codex_wire.await_response io ~id ~method_:stage with
+       | Ok _ -> loop (index + 1) ((thread_id, Ok ()) :: acc) rest
+       | Error (Runtime_codex_error.Rpc_error _ as error) ->
+         loop (index + 1) ((thread_id, Error error) :: acc) rest
+       | Error
+           (( Runtime_codex_error.Invalid_config _
+            | Runtime_codex_error.Spawn_refused _
+            | Runtime_codex_error.Reasoning_effort_admission_failed _
+            | Runtime_codex_error.Thread_not_isolated
+            | Runtime_codex_error.Turn_input_write_failed _
+            | Runtime_codex_error.Protocol_error _
+            | Runtime_codex_error.Account_read_failed _
+            | Runtime_codex_error.Subscription_required _
+            | Runtime_codex_error.Unsupported_server_request _
+            | Runtime_codex_error.Context_window_exceeded _
+            | Runtime_codex_error.Turn_failed _
+            | Runtime_codex_error.Stopped_by_host _
+            | Runtime_codex_error.Turn_interrupted
+            | Runtime_codex_error.Runtime_shutting_down
+            | Runtime_codex_error.Process_exited _
+            | Runtime_codex_error.Timeout _ ) as error) ->
+         Error error)
+  in
+  loop 0 [] thread_ids
 ;;
 
 let probe_protocol io =
@@ -222,9 +246,36 @@ let probe_metadata ~label ~mgr ~clock ~cwd ~account config protocol =
   result
 ;;
 
-let delete_threads ~mgr ~clock ~cwd ~account config thread_ids =
-  probe_metadata ~label:"thread delete" ~mgr ~clock ~cwd ~account config
-    (thread_delete_protocol thread_ids)
+let delete_threads_timeout_s = 30.0
+
+let effective_delete_timeout_s ?timeout_s (config : Runtime_codex_config.config) =
+  match timeout_s with
+  | Some seconds ->
+    if Float.is_finite seconds && seconds > 0.0
+    then Ok seconds
+    else
+      Error
+        (Runtime_codex_error.Invalid_config
+           "delete_threads timeout_s must be positive and finite")
+  | None ->
+    if
+      Float.is_finite config.Runtime_codex_config.admission_timeout_s
+      && config.Runtime_codex_config.admission_timeout_s > 0.0
+    then Ok (Float.min delete_threads_timeout_s config.Runtime_codex_config.admission_timeout_s)
+    else
+      Error
+        (Runtime_codex_error.Invalid_config
+           "admission_timeout_s must be positive and finite")
+;;
+
+let delete_threads ?timeout_s ~mgr ~clock ~cwd ~account config thread_ids =
+  let* admission_timeout_s = effective_delete_timeout_s ?timeout_s config in
+  match thread_ids with
+  | [] -> Ok []
+  | _ :: _ ->
+    let delete_config = { config with Runtime_codex_config.admission_timeout_s } in
+    probe_metadata ~label:"thread delete" ~mgr ~clock ~cwd ~account delete_config
+      (thread_delete_protocol thread_ids)
 ;;
 
 let probe_subscription ~mgr ~clock ~cwd ~account config =

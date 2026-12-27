@@ -333,6 +333,217 @@ let test_thread_delete_answers_each_id () =
              | _ -> None) requests)))
 ;;
 
+(* [delete_threads] uses its own dedicated short timeout rather than inheriting
+   a 300s turn [admission_timeout_s], and aborts a batch immediately on timeout
+   instead of waiting out remaining thread ids on the wedged child. *)
+let test_thread_delete_uses_dedicated_short_timeout () =
+  check (float 0.0) "default thread delete timeout ceiling is 30s"
+    30.0 Runtime_codex_account_probe.delete_threads_timeout_s;
+  let capture = Filename.temp_file "masc-thread-delete-timeout-capture-" ".jsonl" in
+  let stalled = Filename.temp_file "masc-thread-delete-stalled-" ".sh" in
+  Fun.protect
+    ~finally:(fun () ->
+      if Sys.file_exists capture then Sys.remove capture;
+      if Sys.file_exists stalled then Sys.remove stalled)
+    (fun () ->
+       Out_channel.with_open_bin stalled (fun output ->
+         output_string output "#!/bin/sh\n";
+         output_string output "case \"$1\" in --masc-warmup) exit 0 ;; esac\n";
+         output_string output "IFS= read -r req || exit 98\n";
+         output_string output ("printf '%s\\n' \"$req\" >> " ^ shell_quote capture ^ "\n");
+         output_string output ("printf '%s\\n' " ^ shell_quote init_result ^ "\n");
+         output_string output "IFS= read -r req || exit 98\n";
+         output_string output ("printf '%s\\n' \"$req\" >> " ^ shell_quote capture ^ "\n");
+         output_string output "IFS= read -r req || exit 98\n";
+         output_string output ("printf '%s\\n' \"$req\" >> " ^ shell_quote capture ^ "\n");
+         output_string output "exec sleep 30\n");
+       Unix.chmod stalled 0o700;
+       warm_fresh_executable stalled;
+       Eio_main.run (fun env ->
+         let mgr = Eio.Stdenv.process_mgr env in
+         let clock = Eio.Stdenv.clock env in
+         let cwd = Eio.Path.(Eio.Stdenv.fs env / "/tmp") in
+         let account = fixture_account () in
+         let config =
+           { (Runtime_codex_config.default_config ()) with
+             cli_path = stalled
+           ; admission_timeout_s = 300.0
+           }
+         in
+         (match
+            Runtime_codex_account_probe.delete_threads ~timeout_s:0.0 ~mgr ~clock ~cwd ~account
+              config [ "thread-a" ]
+          with
+          | Error (Runtime_codex_error.Invalid_config _) -> ()
+          | Error error -> fail (Runtime_codex_error.error_to_string error)
+          | Ok _ -> fail "non-positive delete_threads timeout_s was accepted");
+         let started_at = Unix.gettimeofday () in
+         let outcome =
+           Runtime_codex_account_probe.delete_threads ~timeout_s:0.5 ~mgr ~clock ~cwd ~account
+             config [ "thread-stalled"; "thread-never-sent" ]
+         in
+         let elapsed = Unix.gettimeofday () -. started_at in
+         (match outcome with
+          | Error
+              (Runtime_codex_error.Timeout
+                { Runtime_timeout_payload.seconds; turn_accepted = Some false; _ }) ->
+            check (float 0.001) "timeout reports dedicated delete_threads bound" 0.5 seconds
+          | Error error -> fail (Runtime_codex_error.error_to_string error)
+          | Ok _ -> fail "stalled thread/delete unexpectedly succeeded");
+         check bool "stalled delete aborts promptly instead of inheriting 300s" true
+           (elapsed < 10.0));
+       let open Yojson.Safe.Util in
+       let requests = captured_requests capture in
+       check (list string) "timed-out batch stops before sending later thread ids"
+         [ "initialize"; "initialized"; "thread/delete" ]
+         (List.map (fun json -> json |> member "method" |> to_string) requests);
+       check (list string) "only the first thread id was sent before abort"
+         [ "thread-stalled" ]
+         (List.filter_map
+            (fun json ->
+               match json |> member "method" |> to_string with
+               | "thread/delete" ->
+                 Some (json |> member "params" |> member "threadId" |> to_string)
+               | _ -> None)
+            requests))
+;;
+
+(* Concurrent turn endings for the same Codex account serialize into one worker
+   and coalesce pending thread ids into batched passes, while independent
+   accounts drain without blocking each other. *)
+let test_forgotten_thread_delete_serializes_and_coalesces_per_account () =
+  let queue = Keeper_codex_runtime.For_testing.create_forgotten_thread_delete_queue () in
+  let saved = Eio_context.snapshot_state () in
+  Fun.protect ~finally:(fun () -> Eio_context.restore_state saved) (fun () ->
+    Eio_main.run (fun _env ->
+      let burst_batches = ref [] in
+      Eio.Switch.run (fun root_sw ->
+        Eio_context.set_switch root_sw;
+        let run_batch items = burst_batches := !burst_batches @ [ items ] in
+        Keeper_codex_runtime.For_testing.enqueue_forgotten_thread_delete queue
+          ~account_key:"acct-burst" ~keeper_name:"keeper-a" ~run_batch [ "t1" ];
+        Keeper_codex_runtime.For_testing.enqueue_forgotten_thread_delete queue
+          ~account_key:"acct-burst" ~keeper_name:"keeper-b" ~run_batch [ "t2"; "t1" ];
+        Keeper_codex_runtime.For_testing.enqueue_forgotten_thread_delete queue
+          ~account_key:"acct-burst" ~keeper_name:"keeper-c" ~run_batch [ "t3" ]);
+      check (list (list (pair string string)))
+        "concurrent turn endings coalesce and deduplicate into one batch"
+        [ [ "t1", "keeper-a"; "t2", "keeper-b"; "t3", "keeper-c" ] ]
+        !burst_batches;
+      let acct_a_batches = ref [] in
+      let acct_b_batches = ref [] in
+      let in_flight = ref 0 in
+      let max_in_flight = ref 0 in
+      let batch1_started, signal_batch1_started = Eio.Promise.create () in
+      let release_batch1, signal_release_batch1 = Eio.Promise.create () in
+      let acct_b_done, signal_acct_b_done = Eio.Promise.create () in
+      Eio.Switch.run (fun root_sw ->
+        Eio_context.set_switch root_sw;
+        let run_a items =
+          incr in_flight;
+          if !in_flight > !max_in_flight then max_in_flight := !in_flight;
+          Fun.protect
+            ~finally:(fun () -> decr in_flight)
+            (fun () ->
+               if !acct_a_batches = [] then (
+                 Eio.Promise.resolve signal_batch1_started ();
+                 Eio.Promise.await release_batch1);
+               acct_a_batches := !acct_a_batches @ [ items ])
+        in
+        let run_b items =
+          acct_b_batches := !acct_b_batches @ [ items ];
+          Eio.Promise.resolve signal_acct_b_done ()
+        in
+        Keeper_codex_runtime.For_testing.enqueue_forgotten_thread_delete queue
+          ~account_key:"acct-a" ~keeper_name:"keeper-1" ~run_batch:run_a [ "a1" ];
+        Eio.Promise.await batch1_started;
+        Keeper_codex_runtime.For_testing.enqueue_forgotten_thread_delete queue
+          ~account_key:"acct-a" ~keeper_name:"keeper-2" ~run_batch:run_a [ "a2" ];
+        Keeper_codex_runtime.For_testing.enqueue_forgotten_thread_delete queue
+          ~account_key:"acct-a" ~keeper_name:"keeper-3" ~run_batch:run_a [ "a3"; "a2" ];
+        Keeper_codex_runtime.For_testing.enqueue_forgotten_thread_delete queue
+          ~account_key:"acct-a" ~keeper_name:"keeper-4" ~run_batch:run_a [ "a4" ];
+        Keeper_codex_runtime.For_testing.enqueue_forgotten_thread_delete queue
+          ~account_key:"acct-b" ~keeper_name:"keeper-b" ~run_batch:run_b [ "b1" ];
+        Eio.Promise.await acct_b_done;
+        check int "acct-a stays serialized at max 1 concurrent batch" 1 !max_in_flight;
+        Eio.Promise.resolve signal_release_batch1 ());
+      check int "max in-flight batches for acct-a never exceeds 1" 1 !max_in_flight;
+      check (list (list (pair string string)))
+        "in-flight arrivals coalesce into one follow-up batch"
+        [ [ "a1", "keeper-1" ]
+        ; [ "a2", "keeper-2"; "a3", "keeper-3"; "a4", "keeper-4" ]
+        ]
+        !acct_a_batches;
+      check (list (list (pair string string)))
+        "other accounts drain independently without blocking on acct-a"
+        [ [ "b1", "keeper-b" ] ]
+        !acct_b_batches;
+      let restart_batches = ref [] in
+      Eio.Switch.run (fun root_sw ->
+        Eio_context.set_switch root_sw;
+        Keeper_codex_runtime.For_testing.enqueue_forgotten_thread_delete queue
+          ~account_key:"acct-a" ~keeper_name:"keeper-5"
+          ~run_batch:(fun items -> restart_batches := !restart_batches @ [ items ])
+          [ "a5" ]);
+      check (list (list (pair string string)))
+        "a drained account queue restarts cleanly on later turns"
+        [ [ "a5", "keeper-5" ] ]
+        !restart_batches))
+;;
+
+(* End-to-end wire check: two turn endings on the same Codex account spawn one
+   app-server and send both thread/delete RPCs in a single pass. *)
+let test_forgotten_thread_delete_after_turn_coalesces_over_wire () =
+  let capture = Filename.temp_file "masc-thread-delete-coalesce-" ".jsonl" in
+  let account_home = Filename.temp_dir "masc-codex-coalesce-home-" "" in
+  let saved = Eio_context.snapshot_state () in
+  Fun.protect
+    ~finally:(fun () ->
+      Eio_context.restore_state saved;
+      if Sys.file_exists capture then Sys.remove capture;
+      if Sys.file_exists account_home then Unix.rmdir account_home)
+    (fun () ->
+       with_fixture ~close_before_turn:true ~capture_path:capture
+         [ init_result
+         ; {|{"id":2,"result":{}}|}
+         ; {|{"id":3,"result":{}}|}
+         ]
+         (fun path ->
+            Eio_main.run (fun env ->
+              let clock = Eio.Stdenv.clock env in
+              let cwd = Eio.Path.(Eio.Stdenv.fs env / "/tmp") in
+              let account = fixture_account ~account_home () in
+              let config =
+                { (Runtime_codex_config.default_config ()) with
+                  cli_path = path
+                ; admission_timeout_s = 300.0
+                }
+              in
+              Eio.Switch.run (fun root_sw ->
+                Eio_context.set_switch root_sw;
+                Keeper_codex_runtime.For_testing.delete_forgotten_threads_after_turn
+                  ~timeout_s:2.0 ~keeper_name:"keeper-a" ~clock ~cwd ~account config
+                  [ "thread-one" ];
+                Keeper_codex_runtime.For_testing.delete_forgotten_threads_after_turn
+                  ~timeout_s:2.0 ~keeper_name:"keeper-b" ~clock ~cwd ~account config
+                  [ "thread-two"; "thread-one" ])));
+       let open Yojson.Safe.Util in
+       let requests = captured_requests capture in
+       check (list string) "two turn endings spawn one app-server for both deletes"
+         [ "initialize"; "initialized"; "thread/delete"; "thread/delete" ]
+         (List.map (fun json -> json |> member "method" |> to_string) requests);
+       check (list string) "both forgotten thread ids are batched without duplicates"
+         [ "thread-one"; "thread-two" ]
+         (List.filter_map
+            (fun json ->
+               match json |> member "method" |> to_string with
+               | "thread/delete" ->
+                 Some (json |> member "params" |> member "threadId" |> to_string)
+               | _ -> None)
+            requests))
+;;
+
 (* A Keeper turn refused for spent usage names no reset, so the turn driver
    records an observation with no end, and a lane with no other candidate
    asked the spent account again at every rest cap: on 2026-09-29 three
@@ -1288,6 +1499,12 @@ let suites =
       ; test_case "reasoning metadata refuses before input" `Quick test_reasoning_metadata_refusal_precedes_input
       ; test_case "rate limits read without turn" `Quick test_rate_limits_read_without_turn
       ; test_case "thread delete answers each id" `Quick test_thread_delete_answers_each_id
+      ; test_case "thread delete uses dedicated short timeout" `Quick
+            test_thread_delete_uses_dedicated_short_timeout
+      ; test_case "forgotten thread delete serializes and coalesces per account" `Quick
+            test_forgotten_thread_delete_serializes_and_coalesces_per_account
+      ; test_case "forgotten thread delete after turn coalesces over wire" `Quick
+            test_forgotten_thread_delete_after_turn_coalesces_over_wire
       ; test_case "a spent-usage read rests until the spent limit resets" `Quick
             test_spent_usage_read_rests_until_the_spent_limit_resets
       ; test_case "two spent limits rest until the earliest has room" `Quick

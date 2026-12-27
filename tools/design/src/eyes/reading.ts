@@ -8,7 +8,7 @@ import { boundOf, type Check, HIDDEN, HUNDREDTHS, MILLIONTHS, type Notes, type S
 import type { Lettered, Read } from './ink.ts'
 import type { Facts, Line, Writing } from './page.ts'
 import type { Struck } from './struck.ts'
-import { alike, holdersOf, thingOver, thingUnder } from './whose.ts'
+import { alike, boxOf, holdersOf, thingOver, thingUnder } from './whose.ts'
 
 const known = new Map<string, number>()
 const lightOf = (hex: string): number => {
@@ -119,7 +119,7 @@ export function measureWords(sight: Sight, note: Notes): void {
   const seen = lines.filter(l => l.shown && !l.drawn && !l.behind && isInked(l))
   each('covered', seen, l => l.covered, MILLIONTHS, (l, by) => `${thingOver(l, sight)} lies over ${at(l)} "${l.text}" and hides ${Math.ceil(by * 100)}% of it`)
   each('covered.word', seen.filter(l => !isCovered(l)), l => l.hidden, MILLIONTHS, l => `${thingOver(l, sight)} lies over a word in ${at(l)} "${l.text}"`)
-  each('outside', seen, l => (l.out?.by ?? 0) / l.size, MILLIONTHS, l => `"${l.text}" at ${at(l)} sticks out of ${l.out!.box} by ${l.out!.by}px`)
+  each('outside', seen, l => (l.out?.by ?? 0) / l.size, MILLIONTHS, l => `"${l.text}" at ${at(l)} sticks out of ${boxOf(l.out!.box, at(l))} by ${l.out!.by}px`)
 
   // Letters of two elements that lie on each other, and lines of one element that are set too tight.
   const on = new Map<string, { say: string; part: number; asked: Line; at: string }>(), tight = new Map<number, { say: string; needs: number; part: number; places: number }>()
@@ -201,7 +201,7 @@ export function measureWords(sight: Sight, note: Notes): void {
     const found = all.filter(l => l.chars > 1 && l.within === 1 && !l.rolls).flatMap(l => { const is = of(l); return is ? [{ l, ...is }] : [] })
     for (const here of Map.groupBy(found, ({ l, box }) => JSON.stringify([box.at, note.meantAt(check, l.by)])).values()) {
       const { l, box, how } = here[0]!, others = here.length > 1 ? `, and ${here.length - 1} more there` : ''
-      note(check, [here.length, words.length], `${at(l)} "${l.text}" ${how} of ${box.at}${others}`, l.by, at(l))
+      note(check, [here.length, words.length], `${at(l)} "${l.text}" ${how} of ${boxOf(box.at, at(l))}${others}`, l.by, at(l))
     }
     if (words.length) note(check, [0, 1], '', undefined)
   }

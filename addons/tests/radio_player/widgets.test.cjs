@@ -1041,6 +1041,70 @@ test("a song that Spotify only previews goes to its next player, or stays and sa
   }
 });
 
+// Spotify's card answers, and `report` tells the page what it plays of song A.
+function previewedSpotify() {
+  let update;
+  const r = silentSpotify({
+    createController(_mount, _card, done) {
+      done({
+        addListener(event, fn) {
+          if (event === "ready") fn();
+          if (event === "playback_update") update = fn;
+        },
+        play() {}, pause() {}, seek() {},
+      });
+    },
+  });
+  const playingURI = "spotify:track:" + "A".repeat(22);
+  return { ...r, report: state => update({ data: { playingURI, isPaused: false, duration: 29713, ...state } }) };
+}
+
+test("a previewed song moves on when a later poll offers another player, unless the listener paused it", async () => {
+  for (const [heard, moves] of [
+    [{ position: 5000 }, true], [{ position: 29713 }, true], [{ position: 5000, isPaused: true }, false],
+  ]) {
+    const r = previewedSpotify();
+    const poll = alternatives => {
+      const entry = spotify("A");
+      entry.playing.track.alternatives = alternatives;
+      return entry;
+    };
+    r.listening.select("spotify");
+    r.radio.sync(poll([]));
+    await flush();
+    r.report({ position: 2000 });
+    r.report(heard);
+    r.radio.sync(poll([]));
+    await flush();
+    assert.equal(r.spotifyFrame.children.length, 1);
+    r.radio.sync(poll([{ source: "apple_music", apple_song: "111222" }]));
+    await flush();
+    assert.equal(r.spotifyFrame.children.length, moves ? 0 : 1);
+    assert.equal(Boolean(r.embed.children[0]?.src.includes("111222")), moves);
+    r.radio.stop();
+  }
+});
+
+test("a preview that is already over keeps its notice, and a new choice of player clears it", async () => {
+  const r = previewedSpotify();
+  const notice = () => r.elements["listening-status"].textContent;
+  r.listening.select("spotify");
+  r.radio.sync(spotify("A"));
+  await flush();
+  // The listener joined after the preview's last second, so nothing sounds.
+  r.report({ position: 29713 });
+  const preview = notice();
+  assert.match(preview, /30/);
+  r.expire();
+  await flush();
+  assert.equal(notice(), preview);
+  assert.ok(!r.radio.manualSpotify("A"));
+  r.listening.select("spotify");
+  await flush();
+  assert.doesNotMatch(notice(), /30/);
+  r.radio.stop();
+});
+
 function spotifyCut(kind, elapsed, remaining, song = "A", channel = "main") {
   const timing = { id: "slot", elapsed, remaining, duration: elapsed + remaining };
   const poll = { state: "live", channel: { id: channel }, now: 1200 + elapsed };

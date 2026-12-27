@@ -651,28 +651,23 @@ let tick t =
         else (
           t.mode <- Sending;
           Some (value, stamp), true)
-      | Waiting_for_token _, Graphql_hive_publisher.Token { value; stamp } ->
-        t.mode <- Sending;
-        Some (value, stamp), false
       | (Sending | Retrying _), Graphql_hive_publisher.Token { value; stamp } ->
         Some (value, stamp), false
-      | Rate_limited, Graphql_hive_publisher.Token { value; stamp } ->
+      | (Rate_limited | Waiting_for_token _), Graphql_hive_publisher.Token { value; stamp } ->
         (match t.rate_limit with
-         | Some { next_retry_at; stamp = limited_stamp; attempts = _ } ->
-           if not (t.same_stamp limited_stamp stamp)
-           then (
-             t.rate_limit <- None;
-             Some (value, stamp), false)
-           else if now < next_retry_at
-           then None, false
-           else Some (value, stamp), false
-         | None -> Some (value, stamp), false)
+         | Some { next_retry_at; stamp = limited_stamp; attempts = _ }
+           when t.same_stamp limited_stamp stamp ->
+           t.mode <- Rate_limited;
+           (if now < next_retry_at then None else Some (value, stamp)), false
+         | Some _ | None ->
+           t.rate_limit <- None;
+           t.mode <- Sending;
+           Some (value, stamp), false)
       | ( (Sending | Retrying _ | Rate_limited | Waiting_for_token _ | Stopped_until_new_record _)
         , Graphql_hive_publisher.No_token reason ) ->
-        (* As in layer 1: a record that no longer reads ends a stop, and the
-           next readable one sends. *)
+        (* A failed read tells us nothing about whether the record changed.
+           Keep the 429 deadline until we can compare the stamps. *)
         t.mode <- Waiting_for_token reason;
-        t.rate_limit <- None;
         None, false)
   in
   Option.iter (fun (token, stamp) -> send_one t ~token ~stamp) send;
@@ -682,12 +677,16 @@ let tick t =
 
 let shutdown t =
   prepare_added t;
-  match mode t, t.read_token () with
-  | (Sending | Retrying _ | Waiting_for_token _), Graphql_hive_publisher.Token { value; stamp } ->
-    send_one t ~token:value ~stamp
-  | (Sending | Retrying _ | Waiting_for_token _), Graphql_hive_publisher.No_token _
-  | ( (Rate_limited | Stopped_until_new_record _ | Stopped_until_restart _)
-    , (Graphql_hive_publisher.Token _ | Graphql_hive_publisher.No_token _) ) -> ()
+  let can_send =
+    locked t (fun () ->
+      match t.mode with
+      | Sending | Retrying _ | Waiting_for_token _ -> Option.is_none t.rate_limit
+      | Rate_limited | Stopped_until_new_record _ | Stopped_until_restart _ -> false)
+  in
+  if can_send then
+    match t.read_token () with
+    | Graphql_hive_publisher.Token { value; stamp } -> send_one t ~token:value ~stamp
+    | Graphql_hive_publisher.No_token _ -> ()
 ;;
 
 let counts t = locked t (fun () -> t.counts)

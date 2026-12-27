@@ -18,10 +18,10 @@
       judged by its status: a 200 is "result unknown", other statuses as
       below.
     - {b 429}: the batch returns to the front of the buffer and sending waits
-      out a cooldown before the next attempt — at least the response's
-      [Retry-After] header (delta-seconds or IMF-fixdate) when present, and
-      capped exponential backoff ([60s], [120s], ..., capped at [3600s]) on
-      consecutive 429s, resetting on a non-429 outcome or a new token record.
+      for the longer of [Retry-After] (delta-seconds or IMF-fixdate, capped
+      at 24 hours) and exponential backoff ([60s], [120s], ..., capped at
+      [3600s]). A failed token read preserves the deadline and attempt count.
+      A non-429 outcome or a new token record resets them.
       Ticks during cooldown still prepare queued items but skip batch
       serialization and HTTP POST. After 429 the shutdown does not send.
     - {b 413}: the batch is halved, front half first; when a half fails, every

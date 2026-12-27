@@ -152,10 +152,7 @@ export function decisionPage(rows: readonly (TimelineDecision | null)[]): Decisi
 function gateOutcome(item: KeeperApprovalQueueItem): TimelineDecision['outcome'] {
   switch (item.phase) {
     case 'judging': return 'judging'
-    case 'queued':
-      // Manual requests stay queued because they never start an automatic judgment.
-      return item.summary_attempt_disposition.code === 'ready' && item.summary_status.status === 'not_requested'
-        ? 'waiting' : 'queued'
+    case 'queued': return item.waits_for_person === true ? 'waiting' : 'queued'
     case 'blocked':
     case 'human_required': return 'waiting'
   }

@@ -1,6 +1,7 @@
 // --- Gate / HITL ---
 
 import type { KeeperResolvedApprovalDecision } from '../lib/keeper-approval-decision'
+import type { GateDecisionRoute } from '../lib/gate-decision-route'
 export type { KeeperResolvedApprovalDecision } from '../lib/keeper-approval-decision'
 
 export type GateDecisionSource = 'always_allowed' | 'auto_judge' | 'human_operator'
@@ -137,6 +138,9 @@ export type KeeperApprovalCableHandover =
   | { kind: 'judge_asks'; patch_id: string; judge_id: string; note: string }
 
 export interface KeeperApprovalQueueItem {
+  /** Present on the connector timeline, absent from shared event payloads. */
+  decision_route?: GateDecisionRoute
+  waits_for_person?: boolean
   origin: KeeperApprovalOrigin
   id: string
   keeper_name: string

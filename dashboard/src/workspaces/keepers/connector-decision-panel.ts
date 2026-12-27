@@ -145,7 +145,7 @@ function Approval({ row, controls }: Props) {
   const preview = { label: '요청 인자', testId: 'ct-tool-args' }
   return html`<div className="ct-decision-form">
     ${gate && html`<strong>${gate.phase === 'queued' && row.outcome === 'waiting'
-      ? '관리자 승인 필요' : approvalPhaseView(gate.phase).detail}</strong>`}
+      ? '사람의 답을 기다립니다' : approvalPhaseView(gate.phase).detail}</strong>`}
     ${tool && html`<small>${tool.timeoutSec === null ? '응답 대기 중 (만료 없음)' : `응답 기한 · ${when(tool.askedAt + tool.timeoutSec)}`}</small>`}
     ${[tool?.question, tool?.because, brief?.context_summary, ...brief?.key_questions ?? [], brief?.rationale]
       .map((text, i) => text && html`<${MarkdownContent} key=${i} text=${text} class="ct-prose" />`)}

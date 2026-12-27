@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import type { PreloadedQuery } from 'react-relay'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { BoardPostQuery } from '../../__generated__/BoardPostQuery.graphql'
 import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import { READ_LATE_AFTER_MS } from '../../core/late-read'
@@ -15,6 +17,7 @@ import { fakeBoard, fakeComment, fakePost, type FakePost } from '../../test-supp
 import { renderInShell } from '../../test-support/relay-shell'
 import { RoutedScreen } from '../../test-support/routed-screen'
 import { BoardTab } from './board-tab'
+import * as postPane from './board/board-post'
 
 let board: ReturnType<typeof fakeBoard>
 const frames = new Set<observer.ObserverListener>()
@@ -664,7 +667,18 @@ describe('the comments', () => {
   })
 
   it('stay loaded while another post is open', async () => {
-    openBoard([fakePost('p-1', { comments: thread(90) }), fakePost('p-2')])
+    const shown = new Set<PreloadedQuery<BoardPostQuery>>()
+    const readAfterRelease: string[] = []
+    const draw = postPane.BoardPostPane
+    vi.spyOn(postPane, 'BoardPostPane').mockImplementation((props) => {
+      const { queryRef, waiting } = props.live
+      if (queryRef && !waiting) {
+        shown.add(queryRef)
+        if (queryRef.isDisposed) readAfterRelease.push(queryRef.variables.postId)
+      }
+      return draw(props)
+    })
+    const view = openBoard([fakePost('p-1', { comments: thread(90) }), fakePost('p-2')])
     await screen.findByText('Says c-39')
     press(post().getByRole('button', { name: /댓글 더 불러오기/ }))
     await screen.findByText('Says c-79')
@@ -676,6 +690,12 @@ describe('the comments', () => {
     })
     expect(post().getByText('Says c-79')).toBeTruthy()
     await waitFor(() => expect(board.variablesOf('BoardPostQuery').at(-1)).toMatchObject({ postId: 'p-1', count: 80 }))
+    expect(readAfterRelease).toEqual([])
+    const retained = () => [...shown].filter(ref => !ref.isDisposed).map(ref => ref.variables.postId)
+    expect([...shown].some(ref => ref.variables.postId === 'p-2')).toBe(true)
+    await waitFor(() => expect(retained()).toEqual(['p-1']))
+    view.unmount()
+    expect(retained()).toEqual([])
   })
 
   it('all stay when two are written in a row and a page was on its way', async () => {

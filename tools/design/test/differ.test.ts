@@ -283,9 +283,9 @@ test('a change says where it is seen in both drawings, and what it only pushed o
 <main><h1>Slow bread</h1><p>Rye and <b>oats</b></p><p>Fig</p></main>`
   const { after } = await studio(t, { html, foundation: SPACES }, ['390'])
   const seen = async (change: Change) => (await after(change)).changes.flatMap(({ key, was, is }) => (was || is ? [[key, ...[was, is].map(all => all?.map(({ frame, x, y, width, height }) => [frame, x, y, width, height].join(' ')))]] : []))
-  // The page grows with its title, and both lines under it lie lower.
+  // The page grows with its title, in the same line, and both lines under it lie lower.
   const title = ['390 0 0 390 60', '390 0 0 390 90'].map(spot => [spot])
-  assert.deepEqual(await seen({ foundation: SPACES.replace('60px', '90px') }), [['day', ...title], ['e2 size', ...title]])
+  assert.deepEqual(await seen({ foundation: SPACES.replace('60px', '90px') }), [['day', ...title], ['e1 size', ...title]])
   // The bold word stands in a line that is marked as a whole.
   const lines = ['390 0 60 390 30', '390 0 90 390 30']
   assert.deepEqual(await seen({ foundation: SPACES.replace('#2a1c12', '#b3401a') }), [['line', lines, lines]])

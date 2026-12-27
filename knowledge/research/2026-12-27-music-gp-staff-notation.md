@@ -19,3 +19,12 @@ alphaTab의 PartConfiguration은 첫 보표의 표기 선택을
 [1.9.0 변경 내역](https://alphatab.net/docs/releases/release1_9)에 이 오류 수정이 있다.
 같은 판에서 음표의 미지정 속성, 마디 번호, 박자 클릭과
 GP3~5 문자열 처리도 달라져 대시보드와 배포용 패키지를 함께 확인한다.
+
+## 건반과 GP의 줄 정보
+
+[GP 내보내기 문서](https://alphatab.net/docs/features/export/export-to-guitar-pro-7)는
+1.9부터 피아노 등 조율이 없는 파트의 음에도 GP에 필요한 줄과 프렛을 적는다고 한다.
+[기록 코드](https://github.com/CoderLine/alphaTab/blob/v1.9.0/packages/alphatab/src/exporter/GpifWriter.ts)는
+보표별 조율과 임시 운지를 만든다. 소리가 피아노이거나 TAB이 숨겨진 기타도 있다.
+따라서 채널 프로그램과 표시 설정으로 원래 입력 방식을 복구할 수 없다.
+마디의 다섯 번째 성부부터는 내보낼 자리가 없을 때 사라질 수 있다.

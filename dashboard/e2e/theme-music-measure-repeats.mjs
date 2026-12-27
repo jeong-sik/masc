@@ -25,9 +25,8 @@ export async function checkMeasureRepeats(page, app, el, gp, directory) {
   measures[4].simileMark = SecondOfDouble
   const original = Buffer.from(new engine.exporter.Gp7Exporter().export(score))
 
-  await gp('close').click()
   const editor = app.locator('.ms-gp-editor[open]')
-  await editor.waitFor({ state: 'detached' })
+  assert.equal(await editor.count(), 0)
   await el('file').setInputFiles({ name: 'Repeats.gp', mimeType: 'application/octet-stream', buffer: original })
   await el('name').filter({ hasText: score.title }).waitFor({ state: 'attached' })
   await el('gpEditor').click()

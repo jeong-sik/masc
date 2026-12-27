@@ -1,6 +1,6 @@
 /** An open post: what it says, what can be done with it, and its comments. */
 
-import { useRef, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { graphql, useFragment, usePreloadedQuery, type PreloadedQuery } from 'react-relay'
 import type { BoardPostHead_post$key } from '../../../__generated__/BoardPostHead_post.graphql'
 import type { BoardPostQuery, BoardPostQuery$data, BoardPostQuery$variables } from '../../../__generated__/BoardPostQuery.graphql'
@@ -16,7 +16,7 @@ import type { LiveQuery } from '../../../core/relay-live-query'
 import { html } from '../../../lib/html'
 import { useWriteComment, type WriteComment } from './board-comment-write'
 import { BoardComments } from './board-comments'
-import { BoardPostId } from './board-entry-write'
+import { BoardPostWrite } from './board-entry-write'
 import { BOARD_COMMENT_PAGE } from './board-filters'
 import { BoardPostChain, type BoardPostInChain } from './board-post-chain'
 import { BoardPostHead } from './board-post-head'
@@ -90,6 +90,7 @@ interface BoardPostProps {
   /** The lists a deleted post leaves. */
   readonly connections: readonly string[]
   readonly onOpen: (post: BoardPostInChain) => void
+  readonly onVote: () => void
   readonly onWritten: (commentId: string) => void
   readonly onGone: () => void
 }
@@ -111,7 +112,8 @@ function BoardPost(props: BoardPostProps & {
   } : null
   const [asking, setAsking] = useState(false)
   const askButton = useRef<HTMLButtonElement>(null)
-  return html`<${BoardPostId.Provider} value=${post.postId}>
+  const scope = useMemo(() => ({ postId: post.postId, onVote: props.onVote }), [post.postId, props.onVote])
+  return html`<${BoardPostWrite.Provider} value=${scope}>
     <${BoardPostHead} post=${post} actions=${(author: string) => html`
       <div className="kn-actions">
         <${BoardVotes} entry=${post} author=${author} canWrite=${canWrite} />

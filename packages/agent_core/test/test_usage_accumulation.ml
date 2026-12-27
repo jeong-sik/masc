@@ -3,9 +3,7 @@
     Uses a mock HTTP server to verify [Agent.run] accumulates response
     usage into [Agent.state.usage] across the multi-turn tool loop.
     These cases are the only end-to-end guard
-    on the run-loop usage wiring.
-
-    Pattern: test_integration.ml (Anthropic Messages API mock) *)
+    on the run-loop usage wiring. *)
 
 open Agent_core
 open Types

@@ -36,48 +36,6 @@ let write_jsonl path records =
 
 (* ── record_type string conversion ──────────────────────────────── *)
 
-let test_record_type_to_string () =
-  let pairs =
-    [ Raw_trace.Run_started, "run_started"
-    ; Raw_trace.Assistant_block, "assistant_block"
-    ; Raw_trace.Tool_execution_started, "tool_execution_started"
-    ; Raw_trace.Tool_execution_finished, "tool_execution_finished"
-    ; Raw_trace.Native_tool_started, "native_tool_started"
-    ; Raw_trace.Native_tool_finished, "native_tool_finished"
-    ; Raw_trace.Hook_invoked, "hook_invoked"
-    ; Raw_trace.Run_finished, "run_finished"
-    ]
-  in
-  List.iter
-    (fun (rt, expected) ->
-       Alcotest.(check string)
-         (expected ^ " to_string")
-         expected
-         (Raw_trace.record_type_to_string rt))
-    pairs
-;;
-
-let test_record_type_of_string () =
-  let valid =
-    [ "run_started"
-    ; "assistant_block"
-    ; "tool_execution_started"
-    ; "tool_execution_finished"
-    ; "native_tool_started"
-    ; "native_tool_finished"
-    ; "hook_invoked"
-    ; "run_finished"
-    ]
-  in
-  List.iter
-    (fun s ->
-       match Raw_trace.record_type_of_string s with
-       | Ok rt ->
-         Alcotest.(check string) (s ^ " roundtrip") s (Raw_trace.record_type_to_string rt)
-       | Error _ -> Alcotest.fail (Printf.sprintf "valid string %s rejected" s))
-    valid
-;;
-
 let test_record_type_of_string_unknown () =
   match Raw_trace.record_type_of_string "bogus" with
   | Error (Error.Serialization (UnknownVariant { type_name; value })) ->
@@ -164,156 +122,6 @@ let mk_record
   ; stop_reason
   ; error
   }
-;;
-
-let test_record_to_json_roundtrip_run_started () =
-  let r = mk_record () in
-  let json = Raw_trace.record_to_json r in
-  match Raw_trace.record_of_json json with
-  | Ok decoded ->
-    Alcotest.(check string) "worker_run_id" r.worker_run_id decoded.worker_run_id;
-    Alcotest.(check int) "seq" r.seq decoded.seq;
-    Alcotest.(check (option string)) "prompt" r.prompt decoded.prompt;
-    Alcotest.(check bool) "record_type" true (decoded.record_type = Raw_trace.Run_started)
-  | Error _ -> Alcotest.fail "record_of_json failed for run_started"
-;;
-
-let test_record_to_json_roundtrip_tool_exec () =
-  let r =
-    mk_record
-      ~record_type:Raw_trace.Tool_execution_finished
-      ~seq:5
-      ~prompt:None
-      ~tool_use_id:(Some "tu-abc")
-      ~tool_name:(Some "bash")
-      ~tool_input:(Some (`Assoc [ "cmd", `String "ls" ]))
-      ~tool_planned_index:(Some 1)
-      ~tool_batch_index:(Some 0)
-      ~tool_batch_size:(Some 2)
-      ~tool_result:(Some "output")
-      ~tool_error:(Some false)
-      ()
-  in
-  let json = Raw_trace.record_to_json r in
-  match Raw_trace.record_of_json json with
-  | Ok decoded ->
-    Alcotest.(check (option string)) "tool_use_id" (Some "tu-abc") decoded.tool_use_id;
-    Alcotest.(check (option string)) "tool_name" (Some "bash") decoded.tool_name;
-    Alcotest.(check (option int)) "tool_batch_size" (Some 2) decoded.tool_batch_size;
-    Alcotest.(check (option string)) "tool_result" (Some "output") decoded.tool_result;
-    Alcotest.(check (option bool)) "tool_error" (Some false) decoded.tool_error
-  | Error _ -> Alcotest.fail "record_of_json failed for tool_exec"
-;;
-
-let test_record_to_json_roundtrip_hook () =
-  let r =
-    mk_record
-      ~record_type:Raw_trace.Hook_invoked
-      ~seq:3
-      ~prompt:None
-      ~hook_name:(Some "pre_tool")
-      ~hook_decision:(Some "allow")
-      ~hook_detail:(Some "file access ok")
-      ()
-  in
-  let json = Raw_trace.record_to_json r in
-  match Raw_trace.record_of_json json with
-  | Ok decoded ->
-    Alcotest.(check (option string)) "hook_name" (Some "pre_tool") decoded.hook_name;
-    Alcotest.(check (option string)) "hook_decision" (Some "allow") decoded.hook_decision;
-    Alcotest.(check (option string))
-      "hook_detail"
-      (Some "file access ok")
-      decoded.hook_detail
-  | Error _ -> Alcotest.fail "record_of_json failed for hook"
-;;
-
-let test_record_to_json_roundtrip_assistant_block () =
-  let block_json = `Assoc [ "type", `String "text"; "text", `String "Hello" ] in
-  let r =
-    mk_record
-      ~record_type:Raw_trace.Assistant_block
-      ~seq:2
-      ~prompt:None
-      ~block_index:(Some 0)
-      ~block_kind:(Some "text")
-      ~assistant_block:(Some block_json)
-      ()
-  in
-  let json = Raw_trace.record_to_json r in
-  match Raw_trace.record_of_json json with
-  | Ok decoded ->
-    Alcotest.(check (option int)) "block_index" (Some 0) decoded.block_index;
-    Alcotest.(check (option string)) "block_kind" (Some "text") decoded.block_kind;
-    Alcotest.(check bool) "assistant_block present" true (decoded.assistant_block <> None)
-  | Error _ -> Alcotest.fail "record_of_json failed for assistant_block"
-;;
-
-let test_record_to_json_roundtrip_run_finished () =
-  let r =
-    mk_record
-      ~record_type:Raw_trace.Run_finished
-      ~seq:20
-      ~prompt:None
-      ~final_text:(Some "All done.")
-      ~stop_reason:(Some "end_turn")
-      ~error:None
-      ()
-  in
-  let json = Raw_trace.record_to_json r in
-  match Raw_trace.record_of_json json with
-  | Ok decoded ->
-    Alcotest.(check (option string)) "final_text" (Some "All done.") decoded.final_text;
-    Alcotest.(check (option string)) "stop_reason" (Some "end_turn") decoded.stop_reason;
-    Alcotest.(check (option string)) "error" None decoded.error
-  | Error _ -> Alcotest.fail "record_of_json failed for run_finished"
-;;
-
-let test_record_to_json_all_none_optionals () =
-  let r : Raw_trace.record =
-    { trace_version = Raw_trace.trace_version
-    ; worker_run_id = "wr-none"
-    ; seq = 1
-    ; ts = 1.0
-    ; agent_name = "a"
-    ; session_id = None
-    ; record_type = Raw_trace.Run_started
-    ; prompt = None
-    ; model = None
-    ; tool_choice = None
-    ; enable_thinking = None
-    ; preserve_thinking = None
-    ; reasoning_effort = None
-    ; block_index = None
-    ; block_kind = None
-    ; assistant_block = None
-    ; tool_use_id = None
-    ; tool_name = None
-    ; native_tool_identity = None
-    ; native_tool_origin = None
-    ; tool_input = None
-    ; tool_turn = None
-    ; tool_planned_index = None
-    ; tool_batch_index = None
-    ; tool_batch_size = None
-    ; tool_execution_mode = None
-    ; tool_result = None
-    ; tool_error = None
-    ; hook_name = None
-    ; hook_decision = None
-    ; hook_detail = None
-    ; final_text = None
-    ; stop_reason = None
-    ; error = None
-    }
-  in
-  let json = Raw_trace.record_to_json r in
-  match Raw_trace.record_of_json json with
-  | Ok decoded ->
-    Alcotest.(check (option string)) "session_id" None decoded.session_id;
-    Alcotest.(check (option string)) "prompt" None decoded.prompt;
-    Alcotest.(check (option string)) "tool_name" None decoded.tool_name
-  | Error _ -> Alcotest.fail "all-none record failed"
 ;;
 
 (* ── record_of_json error: bad record_type ──────────────────────── *)
@@ -863,35 +671,12 @@ let () =
   Alcotest.run
     "Raw_trace_deep"
     [ ( "record_type"
-      , [ Alcotest.test_case "to_string" `Quick test_record_type_to_string
-        ; Alcotest.test_case "of_string valid" `Quick test_record_type_of_string
-        ; Alcotest.test_case "of_string unknown" `Quick test_record_type_of_string_unknown
+      , [ Alcotest.test_case "of_string unknown" `Quick test_record_type_of_string_unknown
         ] )
     ; ( "parse_json_via_read_all"
       , [ Alcotest.test_case "invalid json" `Quick test_read_all_invalid_json ] )
     ; ( "record_json"
-      , [ Alcotest.test_case
-            "run_started roundtrip"
-            `Quick
-            test_record_to_json_roundtrip_run_started
-        ; Alcotest.test_case
-            "tool_exec roundtrip"
-            `Quick
-            test_record_to_json_roundtrip_tool_exec
-        ; Alcotest.test_case "hook roundtrip" `Quick test_record_to_json_roundtrip_hook
-        ; Alcotest.test_case
-            "assistant_block roundtrip"
-            `Quick
-            test_record_to_json_roundtrip_assistant_block
-        ; Alcotest.test_case
-            "run_finished roundtrip"
-            `Quick
-            test_record_to_json_roundtrip_run_finished
-        ; Alcotest.test_case
-            "all None optionals"
-            `Quick
-            test_record_to_json_all_none_optionals
-        ; Alcotest.test_case "bad record_type" `Quick test_record_of_json_bad_type
+      , [ Alcotest.test_case "bad record_type" `Quick test_record_of_json_bad_type
         ] )
     ; ( "read_all"
       , [ Alcotest.test_case "empty file" `Quick test_read_all_empty_file

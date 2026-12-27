@@ -291,11 +291,6 @@ let docker_network_args = function
        for a policy lane, or \"none\"/\"inherit\" here."
 ;;
 
-let docker_nofile_args () =
-  let limit = Env_config_sandbox.Hardening.nofile_limit () in
-  [ "--ulimit"; Printf.sprintf "nofile=%d:%d" limit limit ]
-;;
-
 (* Outside the container's own root, which is a bind-mounted playground. *)
 let container_masc_dir = Filename.concat "/tmp/masc-runtime" Common.masc_dirname
 let container_masc_config_dir = Filename.concat container_masc_dir "config"

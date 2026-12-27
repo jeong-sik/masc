@@ -180,6 +180,7 @@ let start_managed_container
             | Error error -> Error (Keeper_sandbox_image_resolver.error_to_string error)
             | Ok pinned ->
               let image = pinned.Keeper_sandbox_image_catalog.reference in
+              let launch = Keeper_sandbox_docker_launch.resolve ~image in
               match
                 Keeper_sandbox_runtime.ensure_keeper_sandbox_image_present_with_class
                   ~image
@@ -234,28 +235,22 @@ let start_managed_container
                       "--env";
                       "HOME=/tmp";
                     ]
+                    @ launch.resource_args
                     @ Env_config_sandbox.Hardening.read_only_rootfs_args
                     @ [
-                      "--tmpfs";
-                      Env_config_sandbox.Hardening.tmpfs_mount ();
                       "--cap-drop=ALL";
                       "--security-opt";
                       "no-new-privileges";
                     ]
                     @ seccomp_args
                     @ [
-                      "--pids-limit";
-                      string_of_int
-                        (Env_config_sandbox.Hardening.pids_limit ());
-                      "--memory";
-                      Env_config_sandbox.Hardening.memory ();
                       "-v";
                       host_root ^ ":" ^ container_root ^ ":rw";
                       "--workdir";
                       container_root;
                     ]
                     @ network_args
-                    @ [ image; "tail"; "-f"; "/dev/null" ]
+                    @ [ launch.image; "tail"; "-f"; "/dev/null" ]
                   in
                   (* Record the exact Docker spawn dynamic extent without
                      delaying or rejecting the keeper lane. *)

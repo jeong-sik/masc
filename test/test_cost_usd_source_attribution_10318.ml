@@ -77,9 +77,9 @@ let test_hook_usage_missing_uses_token_evidence () =
     { Agent_core.Types.zero_api_usage with cache_creation_input_tokens = 1 }
   in
   check bool "cost-only Some usage remains missing" true
-    (H.For_testing.usage_missing_of_usage (Some cost_only));
+    (Masc.Keeper_hooks_agent_core_response.usage_missing_of_usage (Some cost_only));
   check bool "cache creation is genuine usage" false
-    (H.For_testing.usage_missing_of_usage (Some cache_creation_only))
+    (Masc.Keeper_hooks_agent_core_response.usage_missing_of_usage (Some cache_creation_only))
 
 let test_cost_only_usage_trust_matches_missing () =
   (* Pricing-observation firewall: a cost-only turn must not serialize the

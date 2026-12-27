@@ -9,9 +9,6 @@
     projections use neutral runtime lanes.  The [make_hooks] entry point
     wires every callback used by the keeper runtime turn loop. *)
 
-(** usage_has_tokens / current_keeper_model
-    moved to Keeper_hooks_agent_core_types (intra-library file split, 2026-05-16). *)
-
 (** {1 Runtime-lane normalisation} *)
 
 val resolve_after_turn_model :
@@ -32,20 +29,17 @@ val classify_usage_trust :
   unit -> Keeper_usage_trust.t
 (** Validate objective non-negative usage-counter invariants.  A usage
     record without any token evidence (e.g. cost-only) is [Usage_missing],
-    matching [usage_missing_of_usage], never [Usage_trusted]. *)
+    as {!Keeper_hooks_agent_core_response.usage_missing_of_usage} says, and
+    never [Usage_trusted]. *)
 
 (** {1 Cost ledger}
 
-    The cost_status ADT and its pure converters live in
-    Keeper_hooks_agent_core_types (intra-library file split, 2026-05-16).
-    Re-exported here so existing callers continue to use
-    [Keeper_hooks_agent_core.cost_status] etc. unchanged. *)
+    [cost_status] and its converters, the log lines and the label names. *)
 include module type of Keeper_hooks_agent_core_types
 
 (** {1 Tool execution summary}
 
-    tool_execution_summary type + builder live in Keeper_hooks_agent_core_types
-    (intra-library file split, 2026-05-16). Re-exported via include. *)
+    {!type:tool_execution_summary} and its builder come with the include above. *)
 
 val record_keeper_tool_duration_metric :
   keeper_name:string -> tool_execution_summary -> unit
@@ -100,34 +94,6 @@ val emit_cost_event :
 (** Append a structured cost-ledger event to [costs/YYYY-MM/DD.jsonl]. [Ok]
     means the row is in the file; a failure is logged and counted already. *)
 
-type attempt_usage =
-  | Agent_core_attempt
-      (** AGENT_CORE hands [AfterTurn] every provider response. *)
-  | Client_stream_attempt of { reported : bool }
-      (** An official client reports usage on its own stream; [reported] is
-          whether a report of this attempt reached
-          [emit_client_usage_report]. *)
-(** How the dispatched attempt's usage becomes visible, read by [AfterTurn]
-    to decide whether its response still needs a raw row. *)
-
-val task_for_usage : meta:Keeper_meta_contract.keeper_meta -> string option
-(** Capture the active turn's current Task for both the in-memory reading and
-    its durable row. [None] means the turn has no current Task. *)
-
-val emit_client_usage_report :
-  ?operation_id:Keeper_operation_id.t ->
-  masc_root:string ->
-  task_id:string option ->
-  agent_name:string ->
-  trace_id:string ->
-  keeper_turn_id:int ->
-  ?runtime_attempt:(string * string * int) ->
-  Keeper_client_usage_report.t ->
-  unit
-(** Append one raw cost-ledger row for a usage report an official client
-    sent on its own stream, under the scope the client reports in, keyed by
-    the client turn and conversation it names. *)
-
 val broadcast_resolved_turn_complete :
   keeper_name:string ->
   turn:int ->
@@ -141,9 +107,6 @@ val broadcast_resolved_turn_complete :
     the event's [cache_n] / [prompt_n], so the turn line is whole even for a
     reader that joined mid-turn. *)
 
-
-(** PR-review / PR-work metric event types live in Keeper_hooks_agent_core_types
-    (intra-library file split, 2026-05-16). Re-exported via include below. *)
 
 (** {1 Hook factory} *)
 
@@ -199,22 +162,14 @@ val make_hooks :
   keeper_turn_id:int ->
   ?on_tool_stream_observation:(tool_stream_observation -> unit) ->
   ?current_runtime_attempt:(unit -> (string * string * int) option) ->
-  ?current_attempt_usage:(unit -> attempt_usage option) ->
+  ?current_attempt_usage:(unit -> Keeper_hooks_agent_core_response.attempt_usage option) ->
   ?on_after_turn_response:(response:Agent_core.Types.api_response -> unit) ->
   ?on_agent_core_response_usage:(task_id:string option -> response_id:string -> ordinal:int -> model:string ->
                                  Keeper_usage_resolution.sample option -> unit) ->
   ?attribute_tool_input:(tool_name:string -> Yojson.Safe.t -> Agent_observation.attribution) ->
-  ?on_tool_executed:(tool_name:string ->
-                     input:Yojson.Safe.t ->
-                     output_text:string ->
-                     progress_io_fingerprints:Keeper_tool_progress_identity.io_fingerprints option ->
-                     execution_evidence:Yojson.Safe.t option ->
-                     observation:Tool_observation.t option ->
-                     success:bool ->
-                     duration_ms:float -> provider:string ->
-                     typed_outcome:Keeper_tool_outcome.t option -> unit) ->
+  ?on_tool_executed:Keeper_hooks_agent_core_tool_call.on_executed ->
   ?tool_result_commit_required:(unit -> bool) ->
-  ?on_tool_result_ready:(tool_call_id:string -> turn:int -> planned_index:int -> execution_id:Ids.Execution_id.t -> is_error:bool option -> unit) ->
+  ?on_tool_result_ready:Keeper_hooks_agent_core_tool_call.on_result_ready ->
   ?trajectory_acc:Trajectory.accumulator ->
   unit -> Agent_core.Hooks.hooks
 (** Build the [Agent_core.Hooks.hooks] record used by the keeper turn loop:
@@ -237,10 +192,3 @@ val make_hooks :
     row. [tool_result_commit_required] makes log-commit failure strict only for
     the active producer contract; official-client delivery-only attempts remain
     best effort. Cost remains part of post-turn observation. *)
-
-module For_testing : sig
-  val tool_input_shape_for_log : Yojson.Safe.t -> string
-  val tool_input_keys_for_log : Yojson.Safe.t -> string
-  val usage_missing_of_usage : Agent_core.Types.api_usage option -> bool
-  (** Hook usage-evidence decision delegated to {!usage_has_tokens}. *)
-end

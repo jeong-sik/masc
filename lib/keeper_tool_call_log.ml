@@ -494,6 +494,55 @@ let to_the_end write =
   | Eio_guard.Non_eio -> write ()
 ;;
 
+let log_row ?on_committed (call : Keeper_tool_call_row.call) =
+  let must_commit =
+    Option.is_some on_committed || Keeper_tool_call_row.names_what_must_last call
+  in
+  match (Atomic.get store_state).store with
+  | None ->
+    record_unavailable_coverage_gap ~keeper_name:call.keeper_name
+      ~tool_name:call.tool_name
+      ?trace_id:call.trace_id
+      ();
+    if must_commit then raise Commit_required_but_store_unavailable
+  | Some (store, canonical_masc_root, base_path) ->
+    let ts = Time_compat.now () in
+    let committed =
+      to_the_end (fun () ->
+        (* The row is written out on the pool as well, so the append has only
+           the file left to touch. Output can hold bytes that are not UTF-8,
+           from a cut or from a program, and a reader would skip the whole row
+           for them, so they are repaired here. *)
+        let row =
+          Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+            Keeper_tool_call_row.to_json ~ts call
+            |> Inference_utils.sanitize_json_utf8
+            |> Dated_jsonl.row)
+        in
+        let entry =
+          { store
+          ; base_path
+          ; canonical_masc_root
+          ; keeper_name = call.keeper_name
+          ; tool_name = call.tool_name
+          ; trace_id = call.trace_id
+          ; row
+          }
+        in
+        if must_commit
+        then Some (append_to_store_result ~committed:(ref false) entry)
+        else (
+          append_or_enqueue entry;
+          None))
+    in
+    (* Whoever is told of the commit may wait for a reader, and a stopped turn
+       does not wait with it. *)
+    (match committed with
+     | None -> ()
+     | Some (Ok ()) -> Option.iter (fun notify -> notify ()) on_committed
+     | Some (Error exn) -> raise exn)
+;;
+
 let log_call
       ~keeper_name
       ~tool_name
@@ -545,7 +594,8 @@ let log_call
       ?on_committed
       ()
   =
-  let call : Keeper_tool_call_row.call =
+  log_row
+    ?on_committed
     { keeper_name
     ; tool_name
     ; input
@@ -594,43 +644,6 @@ let log_call
     ; input_fingerprint
     ; output_fingerprint
     }
-  in
-  let must_commit =
-    Option.is_some on_committed || Keeper_tool_call_row.names_what_must_last call
-  in
-  match (Atomic.get store_state).store with
-  | None ->
-    record_unavailable_coverage_gap ~keeper_name ~tool_name ?trace_id ();
-    if must_commit then raise Commit_required_but_store_unavailable
-  | Some (store, canonical_masc_root, base_path) ->
-    let ts = Time_compat.now () in
-    let committed =
-      to_the_end (fun () ->
-        (* The row is written out on the pool as well, so the append has only
-           the file left to touch. Output can hold bytes that are not UTF-8,
-           from a cut or from a program, and a reader would skip the whole row
-           for them, so they are repaired here. *)
-        let row =
-          Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
-            Keeper_tool_call_row.to_json ~ts call
-            |> Inference_utils.sanitize_json_utf8
-            |> Dated_jsonl.row)
-        in
-        let entry =
-          { store; base_path; canonical_masc_root; keeper_name; tool_name; trace_id; row }
-        in
-        if must_commit
-        then Some (append_to_store_result ~committed:(ref false) entry)
-        else (
-          append_or_enqueue entry;
-          None))
-    in
-    (* Whoever is told of the commit may wait for a reader, and a stopped turn
-       does not wait with it. *)
-    (match committed with
-     | None -> ()
-     | Some (Ok ()) -> Option.iter (fun notify -> notify ()) on_committed
-     | Some (Error exn) -> raise exn)
 ;;
 
 let keeper_matches name json =

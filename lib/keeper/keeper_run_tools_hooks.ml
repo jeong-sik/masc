@@ -413,9 +413,9 @@ let assemble_hooks
     in
     let observe_official_client_usage_report report =
       client_reported_in_attempt := true;
-      let task_id = Keeper_hooks_agent_core.task_for_usage ~meta:!meta_ref in
+      let task_id = Keeper_hooks_agent_core_response.task_for_usage ~meta:!meta_ref in
       record_spend "an official client report" (Keeper_turn_spend.observe_client_report ?task_id !spend report);
-      Keeper_hooks_agent_core.emit_client_usage_report
+      Keeper_hooks_agent_core_response.emit_client_usage_report
         ?operation_id
         ~masc_root:trajectory.masc_root
         ~task_id
@@ -442,9 +442,9 @@ let assemble_hooks
           Option.map
             (function
               | Runtime_execution.Each_agent_core_response ->
-                Keeper_hooks_agent_core.Agent_core_attempt
+                Keeper_hooks_agent_core_response.Agent_core_attempt
               | Runtime_execution.Client_usage_stream ->
-                Keeper_hooks_agent_core.Client_stream_attempt
+                Keeper_hooks_agent_core_response.Client_stream_attempt
                   { reported = !client_reported_in_attempt })
             !usage_report_of_attempt)
         ~on_agent_core_response_usage:(fun ~task_id ~response_id ~ordinal ~model usage ->

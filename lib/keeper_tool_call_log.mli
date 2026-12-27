@@ -130,6 +130,19 @@ val configured_masc_root : unit -> string option
     the store failed to open. Runtime sidecars use this to keep their durable
     projections under the same root. *)
 
+val log_row : ?on_committed:(unit -> unit) -> Keeper_tool_call_row.call -> unit
+(** Append the row of one call.
+
+    An ordinary row goes through the queue once {!start_flush_fiber} runs. A
+    full queue drops it, and that and a failed append are logged and counted.
+    The append is synchronous, and its failure is raised, when
+    [on_committed] is given or when the row alone keeps something the call said
+    ({!Keeper_tool_call_row.names_what_must_last}). Without a store such a call
+    raises too.
+
+    [on_committed] runs after the row is in the file. It is for an exact
+    completion notice, whose readers must not race the queue. *)
+
 val log_call :
   keeper_name:string ->
   tool_name:string ->
@@ -182,19 +195,10 @@ val log_call :
   ?on_committed:(unit -> unit) ->
   unit ->
   unit
-(** [log_call ...] appends the row of one call. {!Keeper_tool_call_row.call}
-    says what each argument means, and an argument left out is a field left out
-    of the row. [record_kind] defaults to [Tool_call].
-
-    An ordinary row goes through the queue once {!start_flush_fiber} runs. A
-    full queue drops it, and that and a failed append are logged and counted.
-    The append is synchronous, and its failure is raised, when
-    [on_committed] is given or when the row alone keeps something the call said
-    ({!Keeper_tool_call_row.names_what_must_last}). Without a store such a call
-    raises too.
-
-    [on_committed] runs after the row is in the file. It is for an exact
-    completion notice, whose readers must not race the queue. *)
+(** {!log_row} of a call whose fields are given one by one.
+    {!Keeper_tool_call_row.call} says what each argument means, and an argument
+    left out is a field left out of the row. [record_kind] defaults to
+    [Tool_call]. *)
 
 type index_error = Index_unavailable of string
 (** The derived read index could not be opened, advanced, or read

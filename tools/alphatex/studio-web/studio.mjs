@@ -12,7 +12,7 @@ import { fields, sourceEditsFor, scoreBody, checkedDraft, fingering, retuned, ke
 import { emptySheet, instrumentFor, playable, staffFor, stringsFor, withSection, withStaff } from '../studio-sheet.mjs'
 import { editBars, scoreSong, writtenEnd } from './score-bars.mjs'
 import { scoreWorkspace } from './score-workspace.mjs'
-import { scoreExtensions } from './score-formats.mjs'
+import { scoreExtensions, scoreSource } from './score-formats.mjs'
 import { practiceControls } from './practice.mjs'
 import { backingTrack } from './backing-track.mjs'
 import { instrumentInput } from './instrument-input.mjs'
@@ -1401,7 +1401,8 @@ export function mountStudio(host, bridge) {
     ui.score.replaceChildren()
     if (song.kind === 'gp' && song.source) {
       try {
-        score = bridge.score(decode(song.source.data))
+        const input = scoreSource(song.source.name, decode(song.source.data))
+        score = typeof input === 'string' ? bridge.notationEngine.importer.ScoreLoader.loadAlphaTex(input) : bridge.score(input)
       } catch (e) {
         fail(e)
       }
@@ -1955,7 +1956,7 @@ export function mountStudio(host, bridge) {
     ])
     if (!active()) return
     gpEditor = showGpEditor(host.firstElementChild, {
-      bridge, zip, bytes: decode(file.data), title: song.title, profile: ui.profile.value,
+      bridge, zip, bytes: scoreSource(file.name, decode(file.data)), title: song.title, profile: ui.profile.value,
       position: { track: trackIndex, bar, quarters, pitch: choice?.pitch }, sourceOnly: source,
       saved() { void library() },
       closed() { gpEditor = null; if (active()) ui.gpEditor.focus() },

@@ -8,7 +8,10 @@ const spectrumSize = 32768, quietBinDb = -70
 const frameMilliseconds = 80
 const halfStep = cents / 2, inTune = 5
 const frequency = (pitch, reference) => reference * 2 ** ((pitch - concertA) / semitones)
-const detune = (hz, target) => Math.round(cents * semitones * Math.log2(hz / target))
+function detune(hz, target) {
+  const value = Math.round(cents * semitones * Math.log2(hz / target))
+  return value === 0 ? 0 : value
+}
 const offset = (left, center, right) => {
   const curvature = left + right - 2 * center
   return Number.isFinite(curvature) && curvature ? (left - right) / (2 * curvature) : 0

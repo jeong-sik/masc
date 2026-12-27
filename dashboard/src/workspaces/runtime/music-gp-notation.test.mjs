@@ -3,6 +3,7 @@ import { expect, it } from 'vitest'
 import * as engine from '@coderline/alphatab'
 import * as zip from 'fflate'
 import { openGpArchive } from '../../../../tools/alphatex/studio-web/gp-archive.mjs'
+import { scoreSource } from '../../../../tools/alphatex/studio-web/score-formats.mjs'
 import { setMark, setPitchCurve } from '../../../../tools/alphatex/studio-web/gp-marks.mjs'
 import { attr, gpPlace, refs, one } from '../../../../tools/alphatex/studio-web/gp-tree.mjs'
 import { importMidiSource, midiSourcePattern } from '../../../../tools/alphatex/midi-source.mjs'
@@ -15,6 +16,17 @@ const fixture = () => {
 }
 const beats = score => score.tracks[0].staves[0].bars[0].voices[0].beats
 const read = data => engine.importer.ScoreLoader.loadScoreFromBytes(data, new engine.Settings())
+
+it('selects the AlphaTex reader for a score shorter than a binary GP header', () => {
+  const source = zip.strToU8(':1 0.1')
+  for (const name of ['Study.atex', 'Study.ALPHATEX']) {
+    const session = openGpArchive(scoreSource(name, source), { engine, zip })
+    expect(beats(session.current.score)[0].notes[0].realValue).toBe(64)
+    expect(session.converted).toBe(true)
+  }
+  expect(() => scoreSource('invalid.atex', new Uint8Array([0xff]))).toThrow()
+  expect(scoreSource('Study.gp', source)).toBe(source)
+})
 
 it('opens a compressed MusicXML container as a GP copy without altering the original', () => {
   const xml = zip.strToU8(`<?xml version="1.0" encoding="UTF-8"?>

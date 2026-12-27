@@ -30,7 +30,8 @@ export function openGpArchive(source, { engine, zip }) {
   const read = bytes => engine.importer.ScoreLoader.loadScoreFromBytes(bytes, new engine.Settings())
   const packed = source[0] === 0x50 && source[1] === 0x4b ? unpack(source, zip, limit) : null
   const converted = !packed || (!packed.entries.length && Object.hasOwn(packed.files, 'META-INF/container.xml'))
-  const input = converted ? read(source) : null
+  const input = typeof source === 'string'
+    ? engine.importer.ScoreLoader.loadAlphaTex(source, new engine.Settings()) : converted ? read(source) : null
   const original = converted ? new engine.exporter.Gp7Exporter().export(input) : source
   const { files, entries } = converted ? unpack(original, zip, limit) : packed
   if (entries.length !== 1) throw new Error('GP 파일에는 편집할 악보가 하나 있어야 합니다.')

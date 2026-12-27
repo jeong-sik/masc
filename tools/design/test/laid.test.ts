@@ -8,7 +8,7 @@ import type { Remembered } from '../src/remember.ts'
 const drawing = (within: Readonly<Record<string, string>>): Remembered => ({
   frame: '390', width: 390, height: 844, long: 844, names: {}, nodes: [], lined: {}, prints: { columns: 13, tiles: '' }, built: { places: {}, parts: {} },
   worn: {
-    rules: [], dresses: [{ style: {}, rules: [] }], text: '',
+    rules: [], dresses: [{ style: {}, rules: [] }], text: '', shared: [],
     looks: Object.fromEntries(Object.entries(within).map(([mark, holder]) => [mark, { dress: 0, attributes: {}, bare: { tag: 'div', within: holder, words: '' } }])),
   },
 })

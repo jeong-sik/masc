@@ -138,7 +138,9 @@ export function wroteIn(both: Laid, which: Paired): Wrote {
     const all = by === undefined || by === its ? [{ by: its!, or, text: [...given, ...stands] }] : [{ by, or: [], text: given }, { by: its!, or, text: stands }]
     other.set(t, its === PAGE ? t.mark : its!)
     const named = (one: typeof was) => Object.entries(one.look.attributes).filter(([name]) => !UNFELT.test(name))
-    if (worded || was.look.inner !== is.look.inner || was.tag !== is.tag || !same(named(was), named(is))) roomy.add(t)
+    // Symbols that stand somewhere unseen need no room there.
+    const isSeen = is.tag !== 'svg' || !!(was.node ?? is.node)
+    if (isSeen && (worded || was.look.inner !== is.look.inner || was.tag !== is.tag || !same(named(was), named(is)))) roomy.add(t)
     for (const one of all) findings.push({ ...told(t, one.by), or: one.or, what: { text: one.text.join('; ') } })
   }
   for (const t of page) {

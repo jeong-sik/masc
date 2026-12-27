@@ -5,6 +5,7 @@ import type { Named } from '../remember.ts'
 import type { Causes, NameChange, RuleChange } from './causes.ts'
 import type { Finding, Kind } from './finding.ts'
 import { PAGE, partKey, STYLES } from './keys.ts'
+import type { Thing } from './laid.ts'
 import { between, compared, listed, piece, plain, px } from './say.ts'
 
 const MOST = 60
@@ -77,13 +78,13 @@ export function worn(findings: readonly Finding[]): readonly Finding[] {
   })
 }
 
-const IDLE = 'nothing told here hangs on it'
+const IDLE = 'that changes nothing in the picture'
 /** Why nobody sees anything of a rule. */
-function unseen({ on, idle }: Rule, shown: boolean): string {
+function unseen({ on, idle }: Rule, isIdle: boolean): string {
   if (!on) return 'it does not hold'
   if (idle === 'now') return 'it waits for another state, such as hover'
   if (idle === 'ever') return 'it matches nothing'
-  return shown ? '' : IDLE
+  return isIdle ? IDLE : ''
 }
 
 function declared({ kind, sets, selected }: RuleChange): string {
@@ -99,8 +100,14 @@ function declared({ kind, sets, selected }: RuleChange): string {
 
 const BEGINS: Readonly<Record<RuleChange['kind'], string>> = { changed: 'the rule', moved: 'the rule', new: 'a new rule', gone: 'gone is the rule' }
 
-/** `typed` when the sheet was typed anew, and its parts may have come with it. Then no rule is told on its own. */
-export function rules({ rules: all, shown }: Causes, typed: boolean): Finding[] {
+/**
+ * `typed` when the sheet was typed anew, and its parts may have come with it.
+ * Then no rule is told on its own. `isAsBefore` says of an element that the
+ * pictures show it as it was. Where they do not, and nothing that is told hangs
+ * on a rule either, nobody knows what came of it, and nothing is said of that.
+ */
+export function rules({ rules: all, shown, wearers }: Causes, typed: boolean, isAsBefore: (thing: Thing) => boolean): Finding[] {
+  const isIdle = (change: RuleChange) => !typed && !shown.has(change.rule) && wearers(change).every(isAsBefore)
   const named = ({ when, selector }: Rule) => `${when ? `${when} ` : ''}${selector}`
   const told = (of: string, who: string, always: string, text: string): Finding => {
     const sheet = of === 'sheet'
@@ -111,11 +118,11 @@ export function rules({ rules: all, shown }: Causes, typed: boolean): Finding[] 
   }
   const written = all.filter(c => c.kind !== 'moved'), moved = Map.groupBy(all.filter(c => c.kind === 'moved'), c => c.rule.of)
   return [
-    ...written.map(c => told(c.rule.of, `${BEGINS[c.kind]} ${named(c.rule)}`, declared(c), unseen(c.rule, shown.has(c.rule)))),
+    ...written.map(c => told(c.rule.of, `${BEGINS[c.kind]} ${named(c.rule)}`, declared(c), unseen(c.rule, isIdle(c)))),
     // Whoever writes the styles anew can put many of them elsewhere.
     ...[...moved].map(([of, some]) => {
       const one = some.length === 1, names = few(some.map(c => named(c.rule)), '')
-      return told(of, `the rule${one ? '' : 's'} ${names}`, `stand${one ? 's' : ''} before or after others now`, some.some(c => shown.has(c.rule)) ? '' : IDLE)
+      return told(of, `the rule${one ? '' : 's'} ${names}`, `stand${one ? 's' : ''} before or after others now`, some.every(isIdle) ? IDLE : '')
     }),
   ]
 }

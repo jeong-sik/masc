@@ -236,6 +236,34 @@ test('two drawings of a page are the same, and what looks otherwise without a re
   }
 })
 
+test('what is written once and shown elsewhere by its id leads back to whoever changed it', PATIENT, async t => {
+  // The fourth drawing shows a gradient that is made of another one, and the last one draws beside its own box.
+  const html = `<style>.off{display:none} svg{width:60px;height:60px} h1{color:#2a1c12} .crust{stroke:#b3401a} .soft{filter:url(#soft)} .far{margin-top:200px} .wide{overflow:visible}</style>
+<svg class="off"><defs>
+  <symbol id="one" viewBox="0 0 60 60"><path class="crust" stroke-width="6" d="M10 30h40"/></symbol>
+  <symbol id="ten"><use href="#one"/><circle cx="30" cy="30" r="8" fill="currentColor"/></symbol>
+  <symbol id="other" viewBox="0 0 60 60"><path stroke="#2a1c12" stroke-width="6" d="M30 10v40"/></symbol>
+  <linearGradient id="low"><stop stop-color="#b3401a"/><stop offset="1" stop-color="#2a1c12"/></linearGradient><linearGradient id="high" href="#low" gradientTransform="rotate(90)"/>
+  <filter id="soft"><feGaussianBlur stdDeviation="2"/></filter>
+</defs></svg>
+<main><h1><svg><use href="#ten"/></svg></h1><svg><use href="#one"/></svg><svg><use href="#other"/></svg><svg><rect width="60" height="60" fill="url(#high)"/></svg>
+<p class="soft">Rye</p><p class="far"><svg class="wide"><use href="#one" x="60"/></svg></p><p class="far">Fig</p></main>`
+  const { after } = await studio(t, { html }, ['390']), ones = ['e10', 'e4', 'e5', 'e9']
+  const marks = (all: readonly Changed[]) => [...new Set(all.flatMap(({ say }) => say.match(/\be\d+\b/g) ?? []))].sort()
+  for (const [old, now, by, shown] of [
+    ['h40', 'h20', 'e1', ones], ['.crust{stroke:#b3401a', '.crust{stroke:#2050c0', '<style>', ones], ['h1{color:#2a1c12', 'h1{color:#2050c0', '<style>', ['e4']],
+    ['stop stop-color="#b3401a"', 'stop stop-color="#f1e4d0"', 'e1', ['e7']], ['Deviation="2"', 'Deviation="4"', 'e1', ['e8']],
+  ] as const) {
+    const { asked, followed, unasked } = await after({ edits: [{ old, new: now }] })
+    assert.deepEqual([keys(asked), marks(followed), keys(unasked)], [[by], shown, []], `${old} → ${now}`)
+  }
+  const typed = await after({ html: html.replace('h40', 'h20') })
+  assert.deepEqual([marks(typed.followed), keys(typed.unasked)], [ones, []])
+  // What looks otherwise beside them for no reason that is read is not told as theirs.
+  const both = await after({ edits: [{ old: 'h40', new: 'h20' }, { old: '.soft{', new: '.far::first-letter{color:#f00} .soft{' }] })
+  assert.deepEqual([marks(both.followed), keys(both.unasked)], [ones, ['e11 pixels']])
+})
+
 test('only what is drawn counts as gone or new in a page typed anew', PATIENT, async t => {
   // Nobody sees the second element, or the page that holds them all.
   const SHOP = '<main><p hidden>Sold out</p><h1>Slow bread</h1><p>Open on Thursday</p><aside>Since 1987</aside></main>'
@@ -281,6 +309,15 @@ test('of several that are gone with more in them, the line says how much went wi
   const html = '<main><section><h2>Rye</h2><p>Dark</p></section><section><h2>Fig</h2><p>Sweet</p></section><footer>Since 1987</footer></main>'
   const { asked } = await (await studio(t, { html }, ['390'])).after({ edits: [{ remove: 'e2' }, { remove: 'e5' }] })
   assert.deepEqual(asked.map(({ say }) => say.split(', ').at(-1)), ['with 2 elements in each'])
+})
+
+test('of a rule it is said that it changes nothing only where the pictures show that', PATIENT, async t => {
+  const { after } = await studio(t, { html: '<style>.rye{cursor:help}</style><main><p class="rye">Rye</p><p>Fig</p></main>' }, ['390'])
+  const isIdle = async (...edits: readonly SheetEdit[]) => (await after({ edits })).asked.filter(({ key }) => key === '<style>').map(({ say }) => say.includes('nothing'))
+  assert.deepEqual(await isIdle({ old: 'help', new: 'pointer' }), [true])
+  // One hides what is new. What the other does to first letters is not read, and is seen all the same.
+  assert.deepEqual(await isIdle({ old: '</style>', new: '.off{display:none}</style>' }, { put: '<p class="off">Nut</p>', where: 'after', of: 'e3' }), [false])
+  assert.deepEqual(await isIdle({ old: '</style>', new: '.rye::first-letter{color:#f00}</style>' }), [false])
 })
 
 test('grouping equal edits leaves the words inside the quotation alone', PATIENT, async t => {

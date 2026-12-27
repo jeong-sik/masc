@@ -11,8 +11,9 @@ import { PAGE } from './keys.ts'
 import { laid, type Marks, type Paired, paired } from './laid.ts'
 import { type Framed, lines } from './lines.ts'
 import { lost } from './lost.ts'
-import { asMany, still, unexplained } from './pixels.ts'
+import { asBefore, asMany, still, unexplained } from './pixels.ts'
 import { listed } from './say.ts'
+import { shared } from './shared.ts'
 import { shifted } from './shifted.ts'
 import { wroteIn } from './wrote.ts'
 
@@ -37,10 +38,11 @@ function anew({ specimen: wasNone }: Remembered, { specimen: isNone }: Remembere
 
 export function inFrame(before: Remembered, after: Remembered, which: Paired, told: ReadonlySet<string>): Framed {
   const typed = which.typed !== undefined, both = laid(before, after, which), wrote = wroteIn(both, which), causes = causesOf(both, typed, wrote), { another, text } = anew(before, after, which)
-  const seen: Finding[] = another ? [] : [...wrote.findings, ...dressed(both, causes, wrote.room), ...shifted(both, causes, wrote), ...lost(both, causes, wrote)]
-  // The rules know what hangs on them when all else has asked for its causes.
-  const findings = [...names(causes, told), ...rules(causes, typed), ...seen]
-  if (!another) findings.push(...unexplained(both, findings))
+  const elsewhere = shared(both, causes, wrote)
+  const seen: Finding[] = another ? [] : [...wrote.findings, ...dressed(both, causes, wrote.room, elsewhere), ...shifted(both, causes, wrote), ...lost(both, causes, wrote)]
+  // The rules know what hangs on them when all else has asked for its causes. What nothing explains can have come of any of them.
+  const odd = another ? [] : unexplained(both, seen, elsewhere)
+  const findings = [...names(causes, told), ...rules(causes, typed, odd.length ? () => false : asBefore(both)), ...seen, ...odd]
   if (text !== undefined) findings.unshift({ key: PAGE, kind: 'page', root: true, hangs: [], what: { text } })
   const all = worn(typed ? ofPage(findings) : findings)
   return { frame: after.frame, laid: both, findings: all, trace: traced(all) }

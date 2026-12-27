@@ -6,6 +6,7 @@ import type { Finding, Kind } from './finding.ts'
 import type { Laid, One, Thing } from './laid.ts'
 import { sayers } from './said.ts'
 import { compared, further, piece, plain, sized, step } from './say.ts'
+import type { Other } from './shared.ts'
 
 const LETTERS = /^(font|line-height|letter-spacing|word-spacing|text-indent|text-align|text-transform|text-wrap|writing-mode|white-space|word-break|-webkit-text-stroke)/
 const HUES = /^(color|background-color|text-decoration-color|-webkit-text-fill-color)$/
@@ -32,7 +33,7 @@ function deciding(property: string): Such {
 }
 
 const asked = new Map<string, Such>()
-function decides(property: string): Such {
+export function decides(property: string): Such {
   const such = asked.get(property) ?? deciding(property)
   asked.set(property, such)
   return such
@@ -122,6 +123,7 @@ function told({ property, was, is }: Change, before: Named, after: Named, hangs:
   const [name, begins] = LABELS[property] ?? [property.replace('radius-', 'corner ').replaceAll('-', ' '), 'none']
   switch (property) {
     case 'paints': return 'strokes painted otherwise'
+    case 'shows': return is ?? ''
     case 'font-family': return `set in ${faceOf(is)}, was ${faceOf(was)}`
     case 'font-size': return `${name} ${step(parseFloat(was ?? begins), parseFloat(is ?? begins))}`
     case 'background-image':
@@ -156,8 +158,8 @@ function boxed(was: One, is: One, side: Side, changed: readonly Change[]): strin
   ]
 }
 
-/** `key` tells what an element hangs on where its markup is another. */
-export function dressed(laid: Laid, causes: Causes, key: (thing: Thing) => string | undefined): Finding[] {
+/** `key` tells what an element hangs on where its markup is another, and `shared` what it shows from elsewhere. */
+export function dressed(laid: Laid, causes: Causes, key: (thing: Thing) => string | undefined, shared: (thing: Thing) => Other | undefined): Finding[] {
   const { before, after, things, page, text: { holder } } = laid, old = namesIn(before), now = namesIn(after), sayer = sayers(laid)
   /** How words look otherwise since another element says them. A line on them is drawn by whatever holds them, so it is still there. */
   const handed = (t: Thing): Change[] => {
@@ -181,7 +183,12 @@ export function dressed(laid: Laid, causes: Causes, key: (thing: Thing) => strin
   }
   return [...page, ...things].flatMap((t): Finding[] => {
     const { was, is } = t, own = was && is && (page.includes(t) || (was.node && is.node)) ? changesOf(was, is) : []
-    const all = [...own, ...handed(t)].map(c => ({ ...c, hangs: hangsOn(t, c) }))
+    const { drawn, painted } = shared(t) ?? {}, from = { side: '', was: '' } as const
+    const all = [
+      ...[...own, ...handed(t)].map(c => ({ ...c, hangs: hangsOn(t, c) })),
+      ...(drawn ? [{ ...from, property: 'shows', is: drawn.text, kind: 'look' as const, hangs: drawn.hangs }] : []),
+      ...(painted ? [{ ...from, property: 'paints', is: '', kind: 'colour' as const, hangs: painted }] : []),
+    ]
     // What is drawn beside its words grows with them. It is told when something says so.
     const seen = all.filter(c => !isBox(c) || causes.of(t, decides(c.property)).size > 0)
     return [...Map.groupBy(seen, c => c.kind)].map(([kind, changes]) => {

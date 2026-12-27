@@ -36,6 +36,8 @@ export interface Causes {
   readonly rules: readonly RuleChange[]
   /** Those of them that something in the drawing hangs on. It fills while causes are asked for. */
   readonly shown: ReadonlySet<Rule>
+  /** All that a changed rule applies to, or applied to. */
+  wearers(change: RuleChange): readonly Thing[]
   /** What was changed of the declarations on an element that are such ones: names, `<style>`, parts, elements by their marks, and what their values are measured by. */
   of(thing: Thing, such: Such): ReadonlySet<string>
   /** The same for what an element has from what holds it: of the nearest where something was changed. */
@@ -218,6 +220,7 @@ export function causesOf({ before, after, things, page, text: { holder } }: Laid
     return found
   }
 
+  const applied = (one: One | undefined, all: readonly Rule[]) => (one?.dress.rules ?? []).flatMap(i => { const r = all[i]; return r?.on ? [r] : [] })
   const shown = new Set<Rule>()
   const search = (thing: Thing, such: Such): Set<string> => {
     const { was, is } = thing, found = new Set<string>()
@@ -239,7 +242,6 @@ export function causesOf({ before, after, things, page, text: { holder } }: Laid
       turned ||= /\battr\(/.test(text)
     }
 
-    const applied = (one: One | undefined, all: readonly Rule[]) => (one?.dress.rules ?? []).flatMap(i => { const r = all[i]; return r?.on ? [r] : [] })
     const had = applied(was, old), has = applied(is, now)
     for (const r of [...had, ...has]) {
       const change = changes.get(r), other = change && sides(change), pair = both.get(r) ?? then.get(r)
@@ -279,6 +281,7 @@ export function causesOf({ before, after, things, page, text: { holder } }: Laid
   return {
     names: known.map(name => ({ name, was: before.names[name], is: after.names[name], needs: (after.names[name]?.needs ?? []).filter(n => names.includes(n)) })),
     still: only(painted), rules, shown, of,
+    wearers: change => written.filter(({ was, is }) => [...applied(was, old), ...applied(is, now)].some(r => changes.get(r) === change)),
     handed(thing, such) {
       for (const t of [thing, ...above(thing)]) {
         const found = of(t, such)

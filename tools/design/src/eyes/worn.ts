@@ -35,10 +35,27 @@ export interface Look {
   readonly paints?: string
   /** The custom properties that are named in the markup inside it, where no element has a mark. */
   readonly uses?: readonly string[]
+  /** The ids of all that it shows from elsewhere, in its styles or in the strokes of a drawing, and the colour that these can take from it. */
+  readonly shows?: readonly string[]
+  readonly colour?: string
   /** Where the first line of its own words stands. */
   readonly line?: Line
   /** What `Placed` says of all others, for one that is not drawn or has no box itself, such as by `display: contents`. */
   readonly bare?: Pick<Placed, 'tag' | 'within' | 'words'>
+}
+
+/** Something that is written once and shown elsewhere by its id, such as a symbol, a gradient, a pattern or a mask. */
+export interface Shared {
+  readonly id: string
+  /** The mark of the element that it is written in. */
+  readonly home: string
+  /** How it is written, as a hash, and how it is painted, as another. */
+  readonly is: string
+  readonly paints: string
+  /** Something in it has the colour of the place where it is shown. */
+  readonly borrows: boolean
+  /** The ids of all that it shows itself. */
+  readonly shows: readonly string[]
 }
 
 export interface Worn {
@@ -48,6 +65,8 @@ export interface Worn {
   readonly looks: Readonly<Record<string, Look>>
   /** All that can be read on the page, as in `said.ts`. */
   readonly text: string
+  /** All that something on the page shows by its id. */
+  readonly shared: readonly Shared[]
 }
 
 /** The first two attributes hold the mark of an element and the parts that draw it. The names of all that the engine writes begin with the third, and are not told. */
@@ -178,13 +197,19 @@ export function readWorn(MARK: string, OF: string, OURS: string): Worn {
     }
     return text.trim()
   }
+  /** The ids that an element names to show what stands there: with a link, as `use` and gradients do, or in its styles. */
+  const showing = (e: Element, s = getComputedStyle(e)): string[] => {
+    const link = e instanceof SVGElement && e.localName !== 'a' ? e.getAttribute('href') ?? e.getAttribute('xlink:href') ?? '' : ''
+    const styled = ['fill', 'stroke', 'clip-path', 'mask-image', 'filter', 'backdrop-filter', 'marker-start', 'marker-mid', 'marker-end'].map(p => s.getPropertyValue(p)).join(' ')
+    return [...(link.startsWith('#') ? [link.slice(1)] : []), ...[...styled.matchAll(/url\("#([^"]+)"\)/g)].map(m => m[1]!)]
+  }
   /** How something without a mark is painted. */
   const paint = (e: Element) => {
     const s = getComputedStyle(e), lettered = e.localName === 'text' || e.localName === 'tspan'
     return [...PAINTS, ...(lettered ? ['font-size', 'font-family', 'font-weight'] : [])].map(p => s.getPropertyValue(p)).join(' ')
   }
-  /** A field of a form can be named "attributes", and hides those of the form from whoever asks the form. */
-  const attributesOf = (e: Element) => e.getAttributeNames().map(name => [name, e.getAttribute(name) ?? ''] as const)
+  /** A field of a form can be named "attributes", and hides those of the form from whoever asks the form. The name of a slot shows nowhere, and is left only where no part takes the element. */
+  const attributesOf = (e: Element) => e.getAttributeNames().filter(name => !name.startsWith(OURS) && name !== 'data-eyes' && name !== 'slot').map(name => [name, e.getAttribute(name) ?? ''] as const)
   /** And how it is written. */
   const source = (e: Element) => [e.localName, ...attributesOf(e).map(a => a.join('=')), e.childElementCount ? '' : e.textContent].join(' ')
   const kept = (all: readonly (readonly [string, string])[]): Record<string, string> => Object.fromEntries(all.map(([name, value]) => [name, whole(value)]))
@@ -195,24 +220,34 @@ export function readWorn(MARK: string, OF: string, OURS: string): Worn {
     // A part whose markup begins with several elements is one thing; the first one speaks for it, and has the words of all.
     if (first) { if (first.bare) looks[mark] = { ...first, bare: { ...first.bare, words: `${first.bare.words} ${own.slice(0, MOST_WORDS)}`.trim() } }; continue }
     const uses = [...new Set(inner.flatMap(c => attributesOf(c).flatMap(([, value]) => value.match(/--[\w\u0080-\uffff-]+(?=\s*[,)])/g) ?? [])))]
-    const line = own ? lineOf(e, s) : undefined, holds = spans.get(mark)
+    const line = own ? lineOf(e, s) : undefined, holds = spans.get(mark), shows = [...new Set([...showing(e, s), ...(svg ? inner.flatMap(c => showing(c)) : [])])]
     const style = comes(s, !!own)
     // Every element has it from what holds it, and only these are drawn with it.
     if (/^(input|progress)$/.test(e.localName) && s.accentColor !== 'auto') style['accent-color'] = hex(s.accentColor)
     const box = e.getBoundingClientRect(), bare = !(box.width || box.height) || !e.checkVisibility({ visibilityProperty: true, opacityProperty: true })
     looks[mark] = {
       dress: dressed({ style, ...beside(e, '::before'), ...beside(e, '::after'), rules: [...(applied.get(mark) ?? [])] }),
-      // The name of a slot shows nowhere, and is left only where no part takes the element.
-      attributes: kept(attributesOf(e).filter(([name]) => !name.startsWith(OURS) && name !== 'data-eyes' && name !== 'slot')),
+      attributes: kept(attributesOf(e)),
       ...(own.length > MOST_WORDS ? { words: own } : {}),
       ...(holds ? { holds } : {}),
       ...(uses.length ? { uses } : {}),
+      ...(shows.length ? { shows, colour: hex(s.color) } : {}),
       ...(line ? { line } : {}),
       ...(bare ? { bare: { tag: e.localName, within: e.parentElement?.closest(`[${MARK}]`)?.getAttribute(MARK) ?? undefined, words: own.slice(0, MOST_WORDS) } } : {}),
       ...(inner.length ? { inner: hash(inner.map(source).join('\n')) } : {}),
       ...(svg ? { paints: hash(inner.map(paint).join('\n')) } : {}),
     }
   }
-  return { rules, dresses, looks, text }
+  const shared: Shared[] = [], named = new Set(Object.values(looks).flatMap(l => l.shows ?? []))
+  const CURRENT = /currentcolor/i, ruled = (mark: string) => [...applied.get(mark) ?? []].some(i => Object.values(rules[i]!.sets).some(value => CURRENT.test(value)))
+  // What is found is walked, too, since it can show something itself.
+  for (const id of named) {
+    const e = document.getElementById(id)
+    if (!e) continue
+    const all = [e, ...e.querySelectorAll('*')], written = all.map(source).join('\n'), home = e.closest(`[${MARK}]`)?.getAttribute(MARK) ?? '', shows = [...new Set(all.flatMap(c => showing(c)))]
+    for (const more of shows) named.add(more)
+    shared.push({ id, home, is: hash(written), paints: hash(all.map(paint).join('\n')), borrows: CURRENT.test(written) || ruled(home), shows })
+  }
+  return { rules, dresses, looks, text, shared }
 }
 readWorn.uses = [readRules, readSaid]

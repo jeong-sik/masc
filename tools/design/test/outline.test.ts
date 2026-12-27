@@ -26,7 +26,7 @@ const PLAIN: Placed = {
   mark: 'e1', tag: 'p', within: undefined, x: 0, y: 0, w: 300, h: 20, words: WORDS, reads: WORDS, rows: 1, size: 16, weight: 400, family: 'Inter',
   ink: '#2a1a10', outlined: undefined, fill: undefined, behind: undefined, shows: undefined,
 }
-const PAPER = { page: '#f3ead7', behind: undefined, height: PHONE.height } as const, SEEN = { frame: PHONE, facts: PAPER, worn: { rules: [], dresses: [], looks: {}, text: '' }, carried: [] }
+const PAPER = { page: '#f3ead7', behind: undefined, height: PHONE.height } as const, SEEN = { frame: PHONE, facts: PAPER, worn: { rules: [], dresses: [], looks: {}, text: '', shared: [] }, carried: [] }
 /** How an element is told, up to its words. */
 const told = (text: string, starts: RegExp) => text.split('\n').find(line => starts.test(line))!.split('"')[0]!
 /** An element among others that are set in plain ink. */

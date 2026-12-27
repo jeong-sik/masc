@@ -23,13 +23,19 @@ stops the unfinished runs of its older heads; two runs of one head both finish.
 `changes` classifies the changed paths,
 checks the changelog fragments the pull request changes, rejects merge commits
 and unpinned committed secrets, and when `radio_web` is true runs the radio
-add-on's receiver, installer and CLI web tests (`test_radio_web.py`,
-`test_radio_receiver_version.py`). `type-check` runs `dune build @check` when a
+add-on's receiver, installer and CLI web tests.
+Register radio tests in [radio-pr.json](../scripts/ci/radio-pr.json).
+Use `web` for the tests run in `changes`, `programs` for tests that need
+the built executables and `inputs` for files those tests read.
+The selector and both jobs use the manifest from the merge commit.
+A change to the manifest runs both radio groups. It does not by itself
+select Rocq. The `test_radio_*_in_ocaml.py` files run automatically.
+
+`type-check` runs `dune build @check` when a
 file outside `docs/`, `changelog.d/`, `dashboard/`, `proofs/` (and
 `CHANGELOG.md`) changed, and when `radio_web` is true also builds
-`masc-radio-recording`, `masc-addon-worker` and `radio-store-driver` and runs the tests that ask them
-(`test_radio_recording_decider.py`, `test_radio_canonical_recordings.py` and
-every `test_radio_*_in_ocaml.py`); a native stack is type-checked once, at its
+`masc-radio-recording`, `masc-addon-worker` and `radio-store-driver` and runs the tests that ask them.
+A native stack is type-checked once, at its
 top pull request. On a pull request, `type-check` compiles GitHub's merge commit
 for the PR's target branch and logs its SHA. Restoring Dune artifacts from main
 does not change the source checkout. `rocq-proofs` checks proofs and extracted OCaml parity

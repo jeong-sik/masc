@@ -14,6 +14,12 @@ import { useSheets } from './design-sheets'
 import { DesignStage } from './design-stage'
 import { roundOf, troubleIn } from './design-store'
 
+/**
+ * With more letters than this a question is drawn smaller. At its full size it would take a third line of a window that is
+ * 1440px wide, and push the drafts out of its foot.
+ */
+const FULL_SIZE_LETTERS = 60
+
 const same = (one: Which | null, other: Which) =>
   one?.kind === other.kind && (other.kind !== 'this' || (one.kind === 'this' && one.draft === other.draft))
 
@@ -71,7 +77,7 @@ function Question({ board, round }: { board: Board; round: Round }) {
   return html`
     <${DesignStage} shelf=${shelf} sheets=${sheets} tall=${tall} stand=${stand} pinning=${pinning} foot=${foot}>
       ${round.decides !== null && html`<p className="db-decides">${round.decides.say}</p>`}
-      <h1>${round.question}</h1>
+      <h1 data-long=${round.question.length > FULL_SIZE_LETTERS || undefined}>${round.question}</h1>
       <p>${card?.brief} <a href=${`#${designStoryLink(installationId, round.design)}`}>${round.design} 내력</a></p>
     <//>
     <footer className="db-beam">

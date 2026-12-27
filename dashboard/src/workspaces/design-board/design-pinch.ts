@@ -66,8 +66,8 @@ export function usePinch({ stage, zoomBy }: Pick<Stand, 'stage' | 'zoomBy'>): vo
       // While they fit, across is which draft it is.
       if (node.dataset.zoomed !== undefined) node.scrollLeft += way.x
     }
-    // A stage that stopped at each draft (`scroll-snap-type`) goes on doing so until the browser has laid out the page at
-    // its new size, and takes back what is scrolled before. This is told right after that, and before anything is drawn.
+    // The stage is scrolled when the browser has laid out the page at its new size, and before anything is drawn. Scrolled
+    // right after the change, it lost a step across in Chrome, and the reason was not found.
     const grown = new ResizeObserver(follow)
 
     const hold = (): Held | null => {

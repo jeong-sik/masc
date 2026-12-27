@@ -88,7 +88,7 @@ it('brings back what was under the pointer at the first turn, whatever became of
   room = 485
   laidOut()
   expect(under()).toEqual([40, 30])
-  // The browser stopped at the draft once more.
+  // Something took the stage back across.
   stage.scrollLeft = 0
   await step()
   expect(under()).toEqual([40, 30])

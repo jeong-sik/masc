@@ -62,6 +62,12 @@
   line-height: 1.25;
 }
 
+/* As many words as a question can have, and the drafts are still in the window with them. */
+.db-asked > h1[data-long] {
+  font-size: clamp(var(--fs-16), 2cqi, var(--fs-20) * 1.2);
+  line-height: 1.35;
+}
+
 .db-asked > p {
   margin-top: var(--sp-1);
   color: var(--db-on-mat-quiet);

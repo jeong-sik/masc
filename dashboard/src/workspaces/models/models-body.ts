@@ -1,6 +1,7 @@
 /** What the Models screen shows once it has the settings, and what it says when a part of them is not to be had. */
 
 import { useState, type ReactNode } from 'react'
+import { authSession, canAccessAdmin } from '../../core/auth'
 import { NAV_TRUNK_COPY, resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
 import { preventRepeatedEnter } from '../../lib/keyboard'
@@ -63,7 +64,6 @@ export function Body({ linkedJob, linkedAccount }: {
         <div className="mdl-leads">
           ${mayChange && html`<p className="mdl-hint">${say('바꾼 것은 다음 턴부터 씁니다.', 'A change is used from the next turn.')}</p>`}
           <${Jumps} />
-          ${mayChange && html`<${SettingsLink} page="answers" className="mdl-link" />`}
         </div>
       </div>
       <div className="mdl-head-acts" onKeyDown=${preventRepeatedEnter}>
@@ -79,6 +79,9 @@ export function Body({ linkedJob, linkedAccount }: {
     ${!mayChange && html`<p className="mdl-hint">${say('보기만 할 수 있습니다. 바꾸려면 관리자에게 부탁하세요.', 'You can look but not change anything. Ask an administrator to change it.')}</p>`}
     <${Found} />
     <div className="mdl-columns" ...${focusKept}><${Orders} /><${Accounts} linked=${linkedAccount} /><${Jobs} linked=${linkedJob} /></div>
+    ${canAccessAdmin(authSession.value) && html`
+      <p className="mdl-hint">${say('모델이 답하는 방식과 답을 기다리는 시간은 따로 정합니다.', 'How models answer, and how long to wait for them, is set elsewhere.')} <${SettingsLink} page="answers" className="mdl-link" /></p>
+    `}
     ${replaces && html`<${ReplaceModel} onClose=${() => setReplaces(false)} />`}
     <${ConnectWindow} />
     <${Foot} />

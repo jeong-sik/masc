@@ -27,9 +27,10 @@ let choose settings (choice : Models_choice.t) ~save ~make ~then_ : act =
   | No_window -> tell no_context
   | No_tools -> tell no_tools
 
-let choose_and_save settings choice ~for_everybody =
+let choose_and_save settings choice =
   let make ~first ~next =
-    ask_for choice (Models_decision.new_order settings ~first ~next ~for_everybody)
+    ask_for choice
+      (Models_decision.new_order settings ~first ~next ~for_everybody:(Models_choice.for_everybody choice))
   in
   choose settings choice ~save:(ask_for choice) ~make ~then_:Fun.id
 
@@ -38,10 +39,11 @@ let saves settings (choice : Models_choice.t) =
     match choice.purpose with
     | Change _ | Describe _ -> ("저장", "Save")
     | Add _ -> ("추가", "Add")
-    | New_order _ -> ("만들기", "Create")
+    | New_order { for_everybody = true; _ } -> ("모든 Keeper에 적용", "Apply to all Keepers")
+    | New_order { for_everybody = false; _ } -> ("만들기", "Create")
     | Everywhere _ -> ("모두 바꾸기", "Replace all")
   in
-  on ~key:Enter "Enter" ~ko ~en (choose_and_save settings choice ~for_everybody:false)
+  on ~key:Enter "Enter" ~ko ~en (choose_and_save settings choice)
 
 (* The next model goes to the same list. A new order is saved with its last one. *)
 let one_more settings (choice : Models_choice.t) =
@@ -51,7 +53,9 @@ let one_more settings (choice : Models_choice.t) =
       let t, requests = ask_for choice edit t in
       (then_ t, requests)
     in
-    let make ~first ~next:others = show (next (New_order (first :: others))) in
+    let make ~first ~next:others =
+      show (next (New_order { for_everybody = Models_choice.for_everybody choice; chosen = first :: others }))
+    in
     [ on "+" ~ko ~en (choose settings choice ~save ~make ~then_) ]
   in
   match choice.purpose, Models_choice.current settings choice with
@@ -64,19 +68,9 @@ let one_more settings (choice : Models_choice.t) =
   | (Change _ | Everywhere _ | Describe _), _ ->
       []
 
-(* The first order there is becomes everybody's by itself. *)
-let for_everybody (settings : Wire_models.t) (choice : Models_choice.t) =
-  match choice.purpose, settings.orders, settings.keepers with
-  | New_order _, _ :: _, _ :: _ ->
-      [
-        on "*" ~ko:"만들고 모든 Keeper에 적용" ~en:"Create and apply to all Keepers"
-          (choose_and_save settings choice ~for_everybody:true);
-      ]
-  | New_order _, _, _ | (Change _ | Add _ | Everywhere _ | Describe _), _, _ -> []
-
 let take_back (choice : Models_choice.t) =
   match choice.purpose, choice.query with
-  | New_order (_ :: _), "" ->
+  | New_order { chosen = _ :: _; _ }, "" ->
       [ pair "Backspace" ~ko:"마지막 모델 제거" ~en:"Remove last model" [] ]
   | New_order _, _ | (Change _ | Add _ | Everywhere _ | Describe _), _ -> []
 
@@ -139,7 +133,6 @@ let model settings (choice : Models_choice.t) =
       List.concat
         [
           [ saves settings choice ];
-          for_everybody settings choice;
           Option.fold ~none:[] ~some:(turns settings choice) line;
           one_more settings choice;
           take_back choice;
@@ -170,7 +163,6 @@ let model settings (choice : Models_choice.t) =
       List.concat
         [
           [ saves settings choice ];
-          for_everybody settings choice;
           when_not_known (known Models_decision.tools) tools;
           when_not_known (known Models_decision.images) images;
           one_more settings choice;
@@ -240,9 +232,12 @@ let orders settings (finder : Models_panel.orders_for Models_panel.finder) =
 let find settings (finder : Models_find.t) =
   match Models_find.current settings finder with
   | None -> [ give_up ]
-  | Some { row; _ } ->
+  | Some { leads = Goes_to row; _ } ->
       let go t = Models_store.go_to (Line row) (Models_store.close t) in
       [ on ~key:Enter "Enter" ~ko:"여기로 이동" ~en:"Go here" (quiet go); give_up ]
+  | Some { leads = Replaces { service; model }; _ } ->
+      let replace = Models_choice.start settings (Everywhere { service; model }) in
+      [ on ~key:Enter "Enter" ~ko:"이 모델 바꾸기" ~en:"Replace this one" (show (Model replace)); give_up ]
 
 (* {1 A menu and a value} *)
 

@@ -16,6 +16,15 @@ let order_of (row : Models_rows.t option) =
   | None ->
       None
 
+let is_on_a_model (row : Models_rows.t option) =
+  match row with
+  | Some (Step _) -> true
+  | Some
+      ( Without_order | Order _ | Empty_seat _ | Unused_orders | Context_cap | Service _
+      | Account _ | Described _ | Off_services | Job _ | Follows_default _ | Quiet_jobs )
+  | None ->
+      false
+
 (* While a person is asked whether the last save still goes back, only the answer
    does it. Once it went back, another press does nothing until the settings are
    read. A press waits for a change that is on its way, and takes that one back.
@@ -105,9 +114,22 @@ let anywhere (store : Models_store.t) (settings : Wire_models.t) =
             (show (Models_panel.find_keepers settings (order_of store.place.row)));
         ]
   in
-  let new_order =
-    on "n" ~ko:"새 순서" ~en:"New order"
-      (show (Model (Models_choice.start settings (New_order []))))
+  let make for_everybody =
+    show (Model (Models_choice.start settings (New_order { for_everybody; chosen = [] })))
+  in
+  let new_order = on "n" ~ko:"새 순서" ~en:"New order" (make false) in
+  (* The first order there is becomes everybody's by itself. *)
+  let for_everybody =
+    match settings.orders, settings.keepers with
+    | _ :: _, _ :: _ ->
+        [ on "*" ~ko:"모든 Keeper의 모델 정하기" ~en:"Set models for all Keepers" (make true) ]
+    | [], _ | _ :: _, [] -> []
+  in
+  (* On a model the same key replaces that one. *)
+  let replace =
+    let finder = Models_find.start settings Replace in
+    if is_on_a_model store.place.row || Option.is_none finder.chosen then []
+    else [ on "e" ~ko:"모델 모두 바꾸기" ~en:"Replace a model everywhere" (show (Find finder)) ]
   in
   let part =
     pair "Tab" ~ko:"다음 섹션" ~en:"Next section"
@@ -138,11 +160,16 @@ let anywhere (store : Models_store.t) (settings : Wire_models.t) =
         ]
   in
   let by_name =
-    on "/" ~ko:"검색" ~en:"Find" (show (Find (Models_find.start settings)))
+    on "/" ~ko:"검색" ~en:"Find" (show (Find (Models_find.start settings Go)))
   in
   (* A narrow screen has no room for the last ones, so first comes how to get
      about. *)
-  lines @ (part :: by_name :: asked_for) @ ways store @ (connect :: new_order :: keepers)
+  lines
+  @ (part :: by_name :: asked_for)
+  @ ways store
+  @ (connect :: for_everybody)
+  @ (new_order :: keepers)
+  @ replace
 
 type all = { on_line : Models_binding.t list; on_screen : Models_binding.t list }
 

@@ -123,7 +123,7 @@ export async function carry(release: Release, fonts: WholeFonts): Promise<{ read
   lost.push(...worn.lost, ...undone, ...react.lost)
   const list = 'release.json'
   files.set(VERIFY, verifyFile())
-  files.set(GUIDE, guide({ name, version, decided: foundation, components, called: react.called, files: new Set([...files.keys(), list]), address: from(`${name}/pictures/`), lost }))
+  files.set(GUIDE, guide({ name, version, decided: foundation, components, called: react.called, files: new Set([...files.keys(), list]), fonts: worn.levelled, address: from(`${name}/pictures/`), lost }))
   const parcels = [...files].map(([file, data]) => ({ name: file, data: typeof data === 'string' ? Buffer.from(data) : data })).sort((a, b) => (a.name < b.name ? -1 : 1))
   const hashes = Object.fromEntries(parcels.map(({ name: file, data }) => [file, { sha256: createHash('sha256').update(data).digest('hex'), bytes: data.length }]))
   const whole = [...parcels, { name: list, data: Buffer.from(`${JSON.stringify({ name, version, story, files: hashes, lost }, null, 2)}\n`) }]

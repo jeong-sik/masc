@@ -10,7 +10,7 @@ import { toCss } from './css.ts'
 import { toWoff2 } from './cut.ts'
 import { find, type Found } from './eyes/found.ts'
 import { MARK, type Part } from './expand.ts'
-import { families } from './faces.ts'
+import { families, type Family } from './faces.ts'
 import {
   type CustomFontAsset, type CustomFontReport, type FontLoadStatus, type FontStore, type Lacking,
   mergeCustomReport, type Unfetched, type Unheld, withCustomFonts,
@@ -206,6 +206,9 @@ const settledAt = ({ foundation, frames, specimen }: Job): readonly Frame[] => {
   const { narrow, wide } = madeFor(foundation.values)
   return [...new Map([...[narrow, wide].flatMap(width => readFrame(`${Math.round(width)}`) ?? []), ...frames].map(frame => [nameOf(frame), frame])).values()]
 }
+/** The families that its foundation leaves as large as they are by themselves. One line that says so counts for the whole page. */
+const ownIn = ({ foundation }: Job): ReadonlySet<Family> => new Set([...foundation?.values.values() ?? []].flatMap(({ light, dark }) => [light, dark])
+  .flatMap(value => (value?.kind === 'face' && value.own ? value.families : [])).flatMap(name => families.get(name.toLowerCase()) ?? []))
 /** The axes that a sheet moves by their own names. */
 const axesIn = (text: string) => [...new Set([...text.matchAll(/["']([A-Za-z]{4})["']\s+-?[\d.]/g)].map(m => m[1]!))]
 
@@ -227,7 +230,7 @@ export function openHand(browser: Browser, fonts: FontStore): Hand {
     const activeFonts = job.fonts?.length ? withCustomFonts(fonts, job.fonts) : fonts
     const composed = compose({ html: job.html, lang: job.lang, css: css(job), parts: job.parts, assets: job.assets }), drawing = await draw(browser, composed.drawn)
     try {
-      const all: T[] = [], source = written(job), letters = lettersOf([job.html, ...job.parts.map(p => p.html)]), axes = axesIn(source)
+      const all: T[] = [], source = written(job), letters = lettersOf([job.html, ...job.parts.map(p => p.html)]), axes = axesIn(source), own = ownIn(job)
       const cuts = new Map<string, Cut>(), unfetched = new Map<string, Unfetched>(), lacking = new Map<string, Lacking>(), unheld = new Map<string, Unheld>(), custom = new Map<string, CustomFontReport>(), asked = new Set<string>()
       let leads: Leads = new Map()
       const dress = async (frame: Frame): Promise<void> => {
@@ -239,7 +242,10 @@ export function openHand(browser: Browser, fonts: FontStore): Hand {
           for (const used of wanted) {
             asked.add(JSON.stringify(used))
             const worn = await activeFonts.wear(used, letters, axes)
-            for (const c of worn.cuts) cuts.set(`${c.family}|${c.weight}|${c.italic}`, c)
+            for (const c of worn.cuts) {
+              const family = families.get(c.family.toLowerCase())
+              cuts.set(`${c.family}|${c.weight}|${c.italic}`, family && own.has(family) ? { ...c, level: undefined } : c)
+            }
             for (const u of worn.unfetched) unfetched.set(u.family, u)
             for (const l of worn.lacking) lacking.set(l.family, l)
             for (const u of worn.unheld) {

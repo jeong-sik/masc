@@ -55,6 +55,8 @@ export function byNight(tokens: Tokens): Tokens | undefined {
 
 /** The relation that made a value, as its foundation wrote it. */
 export const madeBeside = (extensions: Branch): string | undefined => wordsUnder(oursIn(extensions) ?? {}, 'made')
+/** A list of fonts with whether they keep their own measures. All others that went out from here are levelled. */
+export const measured = (value: Value, extensions: Branch): Value => (value.kind === 'face' ? { ...value, own: under(oursIn(extensions) ?? {}, 'own') === true } : value)
 const isRange = (value: Value): boolean => value.kind === 'number' && value.narrow !== value.wide
 /** A value with its own unit, and with how it grows. Where another tool has changed the value since, it is the value that holds. */
 export function widened(value: Value, extensions: Branch): Value {

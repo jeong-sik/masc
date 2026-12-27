@@ -2,7 +2,7 @@
 // foundation, for whoever wants to look one up or take it over. A reason that
 // stands nowhere else on the sheet stands here, and so does what is still open.
 import { type Colour, toHex } from '../colour.ts'
-import { plain } from '../css.ts'
+import { plain, sayFace } from '../css.ts'
 import type { Span, Value } from '../expression.ts'
 import { type Definition, type Facet, FACETS, type Keep } from '../foundation.ts'
 import { movesOf } from './drawings.ts'
@@ -32,7 +32,7 @@ export function say(value: Value): string {
   switch (value.kind) {
     case 'number': return saySpan(value)
     case 'colour': return sayColour(value.colour)
-    case 'face': return value.families.join(', ')
+    case 'face': return sayFace(value)
     case 'curve': return `curve(${value.points.map(short).join(', ')})`
     case 'shadow': return `shadow(${[value.x, value.y, value.blur].map(saySpan).join(', ')}, ${sayColour(value.colour)})`
   }

@@ -1,4 +1,5 @@
 // Lays a page out on each screen, and reads what its style sheets came to there.
+import { facesIn } from '../carry/fonts.ts'
 import { compose } from '../compose.ts'
 import { MARK } from '../expand.ts'
 import type { Browser } from '../eyes/browser.ts'
@@ -25,6 +26,8 @@ export interface Sheets {
   readonly own: ReadonlySet<string>
   /** Of these, the ones that a rule styles something with, by themselves or through others, and all that a foundation of ours holds. */
   readonly used: ReadonlySet<string>
+  /** The fonts that the page has from here with other measures than their own, in lower case. */
+  readonly levelled: ReadonlySet<string>
   /** Every property that decides how an element looks. */
   readonly watched: readonly string[]
   /** The two widths that its lengths grow between. */
@@ -48,6 +51,7 @@ export async function sheetsOf(browser: Browser, source: string): Promise<Sheets
     source, regions, said,
     used: new Set([...reached(regions.flatMap(r => r.declarations)), ...said.filter(isOurs).map(s => s.declaration.property)]),
     own: new Set(regions.flatMap(r => r.declarations.flatMap(d => [...(isOwn(d.property) ? [d.property] : []), ...namesIn(d.terms)]))),
+    levelled: new Set(facesIn(source).flatMap(({ family, isLevelled }) => (isLevelled ? [family.toLowerCase()] : []))),
     watched: [...new Set([...WATCHED, ...said.flatMap(s => s.covers)])].filter(p => !isOwn(p)),
     screen: await screenOf(browser, said),
   }

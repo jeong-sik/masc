@@ -73,7 +73,7 @@ export function carried(name: string, sheets: Sheets, themes: Themes, readings: 
   const mine = new Map(made.flatMap(c => (c.own === undefined ? [] : [[c.own, c] as const])))
   const apart = new Map([...mine].flatMap(([property, c]) => { const why = without(c, mine); return why ? [[property, why] as const] : [] }))
   const { decisions } = decisionsOf([...mine].flatMap(([property, c]) => (apart.has(property) ? [] : [c])), new Map<Choice, never>(), [], screen, nameOf)
-  const lines = linesOf(decisions, readings, said, property => apart.get(property)?.of ?? property), { read, values, plainly, refused } = draft({ name, about: undefined, screen: screenText(screen) }, lines), held = decisions.filter(d => values.has(d.name))
+  const lines = linesOf(decisions, readings, sheets, property => apart.get(property)?.of ?? property), { read, values, plainly, refused } = draft({ name, about: undefined, screen: screenText(screen) }, lines), held = decisions.filter(d => values.has(d.name))
 
   // One with a comma has a value of its own for this case.
   const properties = propertiesOf(sheets), here = new Set(properties.map(s => s.declaration.property)), missing = [...new Set(properties.flatMap(s => [...deep(s.declaration.terms)].flatMap(t => { const of = refersTo(t); return of !== undefined && t.kind === 'call' && t.inside.length === 1 && !here.has(of) ? [of] : [] })))]

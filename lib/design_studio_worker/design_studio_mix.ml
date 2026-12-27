@@ -410,6 +410,13 @@ let parse_face first r =
   if List.for_all valid_family_name families then Ok []
   else Error "글꼴 이름에는 따옴표, 역슬래시, '<', 제어 문자를 넣을 수 없습니다."
 
+(* own(Pretendard, sans-serif): fonts that are drawn as large as they are by themselves. *)
+let parse_own r =
+  let* first = parse_family r in
+  let* deps = parse_face first r in
+  let+ () = wants_mark ")" r in
+  deps
+
 let parse_oklch r =
   let* l = parse_plain [ "", 1.; "%", 0.01 ] r in
   let* c = parse_plain [ "", 1.; "%", 0.004 ] r in
@@ -492,10 +499,11 @@ and parse_call name r =
   let* () = wants_mark "(" r in
   if String.equal name "oklch" then parse_oklch r
   else if String.equal name "curve" then parse_curve r
+  else if String.equal name "own" then parse_own r
   else
     match call_arity name with
     | None ->
-      Error (Printf.sprintf "%s() 함수는 지원하지 않습니다. oklch, curve, mix, alpha, over, clear, shadow만 쓸 수 있습니다." name)
+      Error (Printf.sprintf "%s() 함수는 지원하지 않습니다. oklch, curve, own, mix, alpha, over, clear, shadow만 쓸 수 있습니다." name)
     | Some arity ->
       let rec read_args acc =
         let* arg = parse_sum r in

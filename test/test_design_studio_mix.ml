@@ -582,6 +582,7 @@ let dependency_closure_and_flaw_rejection ~sw folder =
       "font under colour without quotes", "White";
       "font list under colour without quotes", "Gowun Batang, serif";
       "token name in a font list", "\"Gowun Batang\", title.face";
+      "token name in own", "own(title.face)";
     ];
   (* Font stacks are read as in CSS and have zero token deps. *)
   List.iter
@@ -594,6 +595,8 @@ let dependency_closure_and_flaw_rejection ~sw folder =
       "Gowun Batang, 'Noto Serif KR', Source Serif 4, serif";
       "iA Writer Quattro";
       "-apple-system, 돋움, sans-serif";
+      "own(\"Gowun Batang\", serif)";
+      "own(Pretendard, sans-serif)";
     ];
   (* No-op apply_mix fails closed without creating a duplicate draft (both with and without a foundation). *)
   (match Mix.apply_mix run.kit { Mix.base; donor = None; facets = []; amend = []; note = "" } with

@@ -123,7 +123,7 @@ test('without YAML the lists and tables are read, and nothing else is taken for 
 - **Alarm** (\`#ff00ff\`): the button that stops the crane
 `)
   // This site has 10px to a rem.
-  assert.deepEqual(['deep-water', 'paper', 'body.face', 'title.size', 'title.lead', 'space.1'].map(is), ['#12324a', '#ffffff | dark: #101418', '"Pretendard"', '48px', '1.1', '8px'])
+  assert.deepEqual(['deep-water', 'paper', 'body.face', 'title.size', 'title.lead', 'space.1'].map(is), ['#12324a', '#ffffff | dark: #101418', 'own("Pretendard")', '48px', '1.1', '8px'])
   assert.equal(because('deep-water'), 'the ground of every page')
   // A name in letters that a name here cannot have is kept in the words.
   assert.match(foundation, /^ +red += #c10007 +because 등대: the lamp$/m)
@@ -196,7 +196,7 @@ test('a value is found beside its custom property, and what is no single value i
 
 The fonts come by \`@font-face\`, and the buttons are in \`@parts/button.html\`.
 `)
-  assert.deepEqual(['hull', 'rope', 'deck', 'buoy', 'lamp', 'night', 'title.face', 'title.lead', 'type.64.size'].map(is), ['#1c2940', '#c3a856', '#f6f4f1', '#cf2e2e', '#ffd11a', '#10131c', '"Gowun Batang"', '1.2', '64px'])
+  assert.deepEqual(['hull', 'rope', 'deck', 'buoy', 'lamp', 'night', 'title.face', 'title.lead', 'type.64.size'].map(is), ['#1c2940', '#c3a856', '#f6f4f1', '#cf2e2e', '#ffd11a', '#10131c', 'own("Gowun Batang")', '1.2', '64px'])
   // What it is called in a style sheet stays with it, and no word of another script is lost.
   assert.deepEqual(['hull', 'deck', 'lamp', 'night'].map(because), ['--c-hull: the band at the top', '--c-deck', '필요하면 더 어두운 #b86700, 곧 밤의 색', 'the pages after the last ferry'])
   // 140 is a percentage that nobody wrote, and 140 times the letters to a browser.
@@ -250,6 +250,7 @@ colour
   glaze    = clear(oklch(0.46 0.13 262), paper, 4.5)  because 1~2 *thin* glazes; they run, because it is hot
 type
   title.face = "Gowun Batang", serif
+  seal.face  = own("Pretendard", sans-serif)
   seal.lead  = 1.35
 scale
   text.size = 16px..18px
@@ -264,7 +265,7 @@ shape
 keep contrast(ink, paper) >= 7  because it is read by candlelight
 keep area(glaze) <= 4%
 `
-const ours = (source: string) => guide({ name: 'bowls', version: '1.0.0', decided: decided(source), components: new Map(), called: new Map(), files: new Set(['foundation.css']), address: () => undefined, lost: [] })
+const ours = (source: string) => guide({ name: 'bowls', version: '1.0.0', decided: decided(source), components: new Map(), called: new Map(), files: new Set(['foundation.css']), fonts: new Map(), address: () => undefined, lost: [] })
 
 test('a DESIGN.md that went out from here comes back as the foundation that it tells of', async () => {
   // In CSS, and so in the file, a full stop is a hyphen.

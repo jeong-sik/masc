@@ -14,7 +14,7 @@ import type { Sort } from './decides.ts'
 import type { Line } from './draft.ts'
 import { isBranch, isList, type Json, type Token } from './dtcg.ts'
 import { FACET } from './lines.ts'
-import { madeBeside, type Ours, widened } from './ours.ts'
+import { madeBeside, measured, type Ours, widened } from './ours.ts'
 import { type Leave, OTHER, type Part, type Parts, pathOf } from './parts.ts'
 import type { Itself } from './told.ts'
 import { same, textOf, tried, valueOf } from './value.ts'
@@ -89,7 +89,8 @@ export async function linesOfTokens(browser: Browser, day: Parts, night: Parts |
   const comesIn = (parts: Parts) => new Map([...parts.all].flatMap(([key, part]) => {
     const text = texts.get(part), come = text === undefined ? undefined : comeOf(part, text, at, widths, leave)
     // One that does not wait has decided nothing.
-    return text === undefined || !come || (part.end === 'delay' && come.light.kind === 'number' && come.light.wide === 0) ? [] : [[key, { part, text, ...come }] as const]
+    if (text === undefined || !come || (part.end === 'delay' && come.light.kind === 'number' && come.light.wide === 0)) return []
+    return [[key, { part, text, ...come, light: ours ? measured(come.light, part.beside) : come.light }] as const]
   }))
   const light = comesIn(day), dark = night && comesIn(night)
 

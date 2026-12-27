@@ -39,6 +39,7 @@ colour
 type
   title.face   = "Gowun Batang", serif
   text.face    = title.face
+  sign.face    = own("Pretendard", sans-serif) | dark: own("Dongle", sans-serif)  because the sign over the door is painted already
   title.weight = 700
   title.track  = -0.02em
 scale
@@ -132,7 +133,7 @@ const HOUSE = {
 test('tokens stay made of each other, and what no line can hold is told', PATIENT, async () => {
   const { foundation, lost } = await read('tokens', HOUSE), { values, read: { definitions } } = decided(foundation), light = (name: string, from = values) => said(from.get(name))
   assert.deepEqual([light('brand'), light('button.ground'), light('alarm.ground')], ['#b5713a | dark: #d9a46b', '#b5713a | dark: #d9a46b', '#c0392b'])
-  assert.deepEqual(['title.face', 'title.size', 'title.weight', 'title.lead', 'button.corner', 'alarm.corner'].map(name => light(name)), ['"Georgia", serif', '24px', '700', '1.1', '24px', '24px'])
+  assert.deepEqual(['title.face', 'title.size', 'title.weight', 'title.lead', 'button.corner', 'alarm.corner'].map(name => light(name)), ['own("Georgia", serif)', '24px', '700', '1.1', '24px', '24px'])
   assert.equal(definitions.find(d => d.name === 'brand')?.because, 'the crust')
   const other = decided(foundation.replace('#b5713a', '#336699').replace(/(size\.step += ).*/, '$130px').replace(/(brand\.deep += ).*/, '$1#000000')).values
   assert.deepEqual([light('button.ground', other), light('title.size', other), light('button.corner', other), light('alarm.shade', other)], ['#336699 | dark: #d9a46b', '30px', '30px', 'shadow(0px, 2px, 8px, #000000)'])
@@ -182,7 +183,7 @@ test('a theme of Tailwind is read by what its names say', PATIENT, async () => {
   const { foundation, lost } = await read('css', THEME), { values, read: { definitions } } = decided(foundation)
   assert.deepEqual(Object.fromEntries([...values].map(([name, is]) => [name, said(is)])), {
     background: '#fdfaf3 | dark: #171411', brand: '#b5713a', ink: '#1c1a17 | dark: #f4efe6',
-    'display.face': '"Satoshi", sans-serif', 'title.lead': '1.1', 'leading.9': '36px', 'title.size': '48px', space: '4px', 'space.gutter': '24px', radius: '10px', 'radius.lg': '14px',
+    'display.face': 'own("Satoshi", sans-serif)', 'title.lead': '1.1', 'leading.9': '36px', 'title.size': '48px', space: '4px', 'space.gutter': '24px', radius: '10px', 'radius.lg': '14px',
     // It is no colour, so the theme did not take it away with them.
     'text-shadow.sm': 'shadow(0px, 1px, 2px, alpha(#000000, 20%))',
   })

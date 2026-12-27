@@ -3,7 +3,7 @@
 // long as its draft is.
 import type { Built } from './built.ts'
 import { toHex } from './colour.ts'
-import { plain } from './css.ts'
+import { plain, sayFace } from './css.ts'
 import type { Placed } from './eyes/nodes.ts'
 import type { Facts } from './eyes/page.ts'
 import type { Prints } from './eyes/prints.ts'
@@ -66,7 +66,7 @@ function told(value: Value, values: Values, width: number): string {
   switch (value.kind) {
     case 'number': return `${plain(at(value, screenOf(values), width))}${value.unit}`
     case 'colour': return toHex(value.colour)
-    case 'face': return value.families.join(', ')
+    case 'face': return sayFace(value)
     case 'curve': return `curve(${value.points.map(plain).join(', ')})`
     case 'shadow': return `${[value.x, value.y, value.blur].map(v => told(v, values, width)).join(' ')} ${toHex(value.colour)}`
   }

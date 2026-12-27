@@ -3,14 +3,15 @@
 // one that lets its ground through.
 import { toHex } from '../colour.ts'
 import { cssName } from '../css.ts'
-import { namesIn, readValue, refuse, type Value } from '../expression.ts'
+import { namesIn, readValue, refuse, saysOwn, type Value } from '../expression.ts'
 import { type Facet, FACETS } from '../foundation.ts'
 import { beside } from './beside.ts'
 import type { Decision } from './decisions.ts'
 import type { Sort } from './decides.ts'
 import type { Line, Said } from './draft.ts'
+import type { Sheets } from './drawn.ts'
 import { heldBy } from './kept.ts'
-import type { Statement } from './places.ts'
+import { isOurs, type Statement } from './places.ts'
 import { everyOne, type Reading, type Readings } from './readings.ts'
 import { isMade, type Named, relation } from './relation.ts'
 import { sharedAs } from './shared.ts'
@@ -31,7 +32,7 @@ export function solids(decisions: readonly Decision[]): ReadonlyMap<string, stri
 /** A name in a value as a foundation writes it, and neither a unit nor a part of a colour. */
 const WORD = /(?<![\w#."-])[a-z][a-z0-9-]*(?:\.[a-z0-9][a-z0-9-]*)*/g
 /** `through` leads from a custom property without a line to the one that it says. */
-export function linesOf(decisions: readonly Decision[], readings: Readings, all: readonly Statement[], through: (property: string) => string = property => property): Line[] {
+export function linesOf(decisions: readonly Decision[], readings: Readings, { said: all, levelled }: Pick<Sheets, 'said' | 'levelled'>, through: (property: string) => string = property => property): Line[] {
   const called = new Map<string, Named>(decisions.flatMap(({ name, sort, choices: [{ own }] }) => (own === undefined ? [] : [[own, { name, sort }] as const]))), whole = solids(decisions), { wide, night } = readings
   const named = (property: string) => called.get(through(property)), nameOf = (name: string) => named(cssName(name))?.name
   /** How a value is made of others by the comment beside it. Whether that is so shows when it is worked out. */
@@ -59,7 +60,14 @@ export function linesOf(decisions: readonly Decision[], readings: Readings, all:
   /** The reason that stands beside a custom property, first of all where it has its value on the wide screen. */
   const because = ({ choices: [{ own }] }: Decision): string | undefined =>
     (own === undefined ? [] : [wide, ...everyOne(readings)].flatMap(r => { const by = heldBy(all, r, own); return (by && beside(by.region.text, by.declaration)?.because) ?? [] }))[0]
-  return decisions.map((d): Line => ({ name: d.name, facet: FACET[d.sort], light: d.light, dark: d.dark, made: made(d), because: because(d) })).sort(inOrder)
+  /** A browser draws every font by its own measures. What went out from here levels them, and says beside a list where it does not. */
+  const meant = (value: Value, by: Statement | undefined): Value => (value.kind !== 'face' ? value : {
+    ...value, own: by && isOurs(by) ? saysOwn(tried(() => readValue(beside(by.region.text, by.declaration)?.made ?? '')).is) : !value.families.some(family => levelled.has(family.toLowerCase())),
+  })
+  return decisions.map((d): Line => {
+    const [day, night = day] = d.choices[0].by, one = { ...d, light: meant(d.light, day), dark: d.dark && meant(d.dark, night) }
+    return { name: d.name, facet: FACET[d.sort], light: one.light, dark: one.dark, made: made(one), because: because(d) }
+  }).sort(inOrder)
 }
 /** Whether its author made it of other names. */
 export const wasMade = ({ choices: [{ by }] }: Decision): boolean => by.some(one => isMade(one.declaration.terms))

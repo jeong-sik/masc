@@ -2,7 +2,8 @@
 // foundation with their relations still in them, and why each was decided.
 // ground.css is what the sheet stands on besides. A site can wear them as a
 // whole, or let one element wear them and stay as it was.
-import { cssName, cssValue, schemeOf } from '../css.ts'
+import { comment, cssName, cssValue, schemeOf } from '../css.ts'
+import { saysOwn } from '../expression.ts'
 import { type Definition, FACETS, type Foundation } from '../foundation.ts'
 import { ground, pageStyle } from '../ground.ts'
 import type { Loss } from '../loss.ts'
@@ -18,9 +19,6 @@ export const OPENING = 'Made from foundation.txt, and says the same.'
 const cornerOf = ({ name }: Pick<Foundation, 'name'>) => `[data-wear="${name}"]`
 export const wearerOf = (read: Pick<Foundation, 'name'>): string => `:root:where(:not(:has(${cornerOf(read)}))), ${cornerOf(read)}`
 
-/** Words that nobody can end a comment with, nor the page that the styles are written into. */
-const comment = (text: string) => `/* ${text.replaceAll('*/', '* /').replaceAll('</', '< /')} */`
-
 interface Row { readonly name: string; readonly value: string; readonly note: string }
 const lines = (rows: readonly Row[], indent: string) => rows.map(({ name, value, note }) => `${indent}${name}: ${value};${note && ` ${comment(note)}`}`).join('\n')
 
@@ -28,9 +26,9 @@ export function foundationCss(decided: Decided, faces: readonly string[]): { rea
   const { read, values } = decided, screen = screenOf(values), lost: Loss[] = []
 
   const row = (d: Definition, dark: boolean): Row & { readonly alive: boolean } => {
-    const said = living(madeOf(d, dark), { look: name => valueOf(decided, name, dark), screen }), value = said ?? cssValue(valueOf(decided, d.name, dark), screen)
-    // The numbers of a line that grows, and those that stand for a relation, do not tell what was meant.
-    const unclear = said === undefined || /clamp\(|--_/.test(value)
+    const made = madeOf(d, dark), said = living(made, { look: name => valueOf(decided, name, dark), screen }), value = said ?? cssValue(valueOf(decided, d.name, dark), screen)
+    // The numbers of a line that grows, and those that stand for a relation, do not tell what was meant. Nor does a list of fonts that keep their own measures.
+    const unclear = said === undefined || /clamp\(|--_/.test(value) || saysOwn(made)
     return { name: cssName(d.name), value, alive: said !== undefined, note: [...(unclear ? [writtenOf(d, dark)] : []), ...(d.because && !dark ? [`because ${d.because}`] : [])].join(' ') }
   }
   const rows = read.definitions.map(d => {

@@ -138,9 +138,11 @@ async function query(url, init) {
   }
 }
 
-async function answer(request, response, missing, observers) {
+async function answer(request, response, missing, observers, held) {
   const url = new URL(request.url, 'http://fixture.invalid')
   const path = url.pathname
+  const pending = held.get(request.url)
+  if (pending) await pending
   const json = value => {
     response.writeHead(200, { 'Content-Type': 'application/json' })
     response.end(JSON.stringify(value))
@@ -249,8 +251,9 @@ async function answer(request, response, missing, observers) {
 export async function themeFixtures() {
   const missing = new Set()
   const observers = new Set()
+  const held = new Map()
   const server = createServer((req, res) => {
-    answer(req, res, missing, observers).catch(error => {
+    answer(req, res, missing, observers, held).catch(error => {
       res.destroy(error)
       console.error(error)
       process.exitCode = 1
@@ -260,6 +263,14 @@ export async function themeFixtures() {
   await once(server, 'listening')
   return {
     missing,
+    hold(path) {
+      const { promise, resolve } = Promise.withResolvers()
+      held.set(path, promise)
+      return () => {
+        held.delete(path)
+        resolve()
+      }
+    },
     notify(data) {
       if (!observers.size) throw new Error('No dashboard observer connected')
       for (const stream of observers) stream.write(`data: ${JSON.stringify(data)}\n\n`)

@@ -201,7 +201,7 @@ async function scenario(origin, mobile, journey) {
 
     await checkExtension(page, choose, PICTURE_THEMES)
     // On the phone, finish editing before the schedule success toast appears.
-    if (mobile) await checkWorkshop({ page, size, capture, notify: fixtures.notify })
+    if (mobile) await checkWorkshop({ page, size, capture, fixtures })
     else await checkLanesPicture(page, choose)
     const previousPicture = (await inspect(page, mobile)).selected
     assert.equal(previousPicture, PICTURE_THEMES.at(-1))
@@ -251,7 +251,7 @@ async function scenario(origin, mobile, journey) {
       }
       await page.getByTestId('account-appearance').locator('[data-theme-option="btop"]').click()
       assert.equal((await inspect(page, false)).selected, 'btop')
-      await checkWorkshop({ page, size, capture, notify: fixtures.notify })
+      await checkWorkshop({ page, size, capture, fixtures })
     }
     await checkRoutes({ page, choose, size, directory, capture, errors })
     await checkCustomPalettes(page, choose, size, capture)

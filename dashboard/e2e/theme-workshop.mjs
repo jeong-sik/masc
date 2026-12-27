@@ -80,7 +80,7 @@ async function checkEditor(control, size, field) {
   assert(geometry.focused && geometry.contained && geometry.reachable, 'The active editor must be reachable inside its pane')
 }
 
-async function checkConnections(page, size, impact, notify) {
+async function checkConnections(page, size, impact, fixtures) {
   const link = impact.getByRole('link', { name: patch })
   await link.waitFor()
   await link.evaluate(async el => {
@@ -99,33 +99,32 @@ async function checkConnections(page, size, impact, notify) {
     return { x: box.x, y: box.y, height: panel.getBoundingClientRect().height, scroll }
   })
   const before = await layout()
-  const match = url => url.pathname === '/api/v1/lane-addons/impact'
-    && url.searchParams.get('installation_id') === instance.instance_id
+  const path = '/api/v1/lane-addons/impact?installation_id=' + encodeURIComponent(instance.instance_id)
+  const url = new URL(path, page.url()).href
   for (const change of [{ dataset: 'patchbay' }, { dataset: 'dashboard_observation', topic: 'scheduled_automation' }]) {
     // Hold the HTTP reply across a paint so a list removed only while busy
     // cannot pass by returning to its original position before measurement.
-    const hold = Promise.withResolvers()
-    await page.route(match, async route => {
-      await hold.promise
-      await route.fallback()
-    }, { times: 1 })
+    const release = fixtures.hold(path)
+    let pending
     try {
-      notify({ type: 'workspace_dataset_changed', ...change })
+      const reading = page.waitForRequest(request => request.url() === url)
+      fixtures.notify({ type: 'workspace_dataset_changed', ...change })
+      await reading
       await impact.locator('button[aria-busy="true"]').waitFor()
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
-      const pending = await layout()
-      console.info('workshop connections', size, change.topic ?? change.dataset, JSON.stringify({ before, pending }))
+      pending = await layout()
       assert.deepEqual(pending, before, 'The patch must stay in place during an automatic refresh')
     } finally {
-      hold.resolve()
-      await page.unroute(match)
+      release()
     }
     await impact.locator('button[aria-busy="false"]').waitFor()
-    assert.deepEqual(await layout(), before, 'An unchanged reply must preserve scroll and patch focus')
+    const settled = await layout()
+    console.info('workshop connections', size, change.topic ?? change.dataset, JSON.stringify({ before, pending, settled }))
+    assert.deepEqual(settled, before, 'An unchanged reply must preserve scroll and patch focus')
   }
 }
 
-export async function checkWorkshop({ page, size, capture, notify }) {
+export async function checkWorkshop({ page, size, capture, fixtures }) {
   const writes = []
   const observe = request => {
     if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/v1/lane-addons/actions') {
@@ -189,7 +188,7 @@ export async function checkWorkshop({ page, size, capture, notify }) {
     await panel.getByRole('button', { name: /연결과 설정/ }).click()
     await impact.waitFor()
     await logs.waitFor()
-    await checkConnections(page, size, impact, notify)
+    await checkConnections(page, size, impact, fixtures)
     await capture(page, size + '-workshop-connections')
     assert.equal(await editor.inputValue(), final)
     assert.deepEqual(writes, [], 'Editing must not submit a request')

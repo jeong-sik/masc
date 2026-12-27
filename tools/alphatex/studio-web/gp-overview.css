@@ -1,0 +1,205 @@
+.ms-gp-overview {
+  container: gp-overview / inline-size;
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
+  border-block-start: 1px solid var(--line-2);
+  color: var(--fg-1);
+  background: var(--bg-1);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.ms-gp-overview [data-overview=scroll] {
+  --mix-width: clamp(16.75rem, 78cqi, 25.5rem);
+  --mix-columns: minmax(0, 1fr) 1.85rem 1.85rem;
+  --level-width: min(6rem, 19cqi);
+  height: 100%;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scroll-padding-inline-start: var(--mix-width);
+  scroll-padding-block-start: var(--step);
+}
+.ms-gp-overview [data-overview=sheet] {
+  width: calc(var(--mix-width) + var(--bars) * var(--step));
+  min-width: 100%;
+  isolation: isolate;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.ms-gp-overview :is([data-overview=head], [data-overview=row]) {
+  position: relative;
+  height: var(--step);
+}
+.ms-gp-overview [data-overview=head] {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  background: var(--bg-0);
+}
+.ms-gp-overview :is([data-overview=corner], [data-overview=strip]) {
+  display: grid;
+  grid-template-columns: var(--mix-columns) repeat(2, var(--level-width));
+  align-items: center;
+  position: sticky;
+  inset-inline-start: 0;
+  z-index: 2;
+  width: var(--mix-width);
+  height: 100%;
+  box-sizing: border-box;
+  background: var(--bg-1);
+  border-inline-end: 1px solid var(--line-3);
+  border-block-end: 1px solid var(--line-2);
+}
+.ms-gp-overview [data-overview=corner] {
+  background: var(--bg-0);
+  text-align: center;
+  color: var(--fg-2);
+}
+.ms-gp-overview [data-overview=tools] {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.music-studio .ms-gp-overview button {
+  min-width: 0;
+  min-height: 0;
+  height: calc(var(--step) - 3px);
+  padding: 0 3px;
+  border: 1px solid transparent;
+  border-radius: 2px;
+  background: transparent;
+  font-weight: 550;
+  white-space: nowrap;
+}
+.music-studio .ms-gp-overview [data-overview=tools] button { flex: 1 0 auto }
+.music-studio .ms-gp-overview [data-overview=tools] :is([data-overview=add], [data-overview=compact]) {
+  font-size: 18px;
+  min-width: 24px;
+}
+.music-studio .ms-gp-overview [data-overview=name] {
+  text-align: start;
+  overflow: hidden;
+  padding-inline-start: 7px;
+  border-inline-start: 5px solid var(--track-tint);
+  border-radius: 0;
+  text-overflow: ellipsis;
+}
+.ms-gp-overview [data-current=true] [data-overview=strip] {
+  background: var(--bg-3);
+  box-shadow: inset 0 -2px var(--focus);
+}
+.music-studio .ms-gp-overview button[aria-pressed=true] {
+  color: var(--brass-1);
+  border-color: var(--brass-border);
+  background: var(--brass-soft);
+}
+.music-studio .ms-gp-overview [data-overview=name][aria-pressed=true] {
+  background: transparent;
+  color: var(--fg-1);
+  border-color: transparent;
+  border-inline-start-color: var(--track-tint);
+}
+.music-studio .ms-gp-overview [data-overview=mute][aria-pressed=true] { color: var(--err-fg) }
+.music-studio .ms-gp-overview label[data-overview=level] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 2em;
+  gap: 3px;
+  padding-inline: 5px;
+  color: var(--fg-2);
+  font-size: 11px;
+}
+.music-studio .ms-gp-overview input[type=range] {
+  padding: 0;
+  width: 100%;
+  min-width: 0;
+  min-height: 24px;
+  margin: 0;
+  accent-color: var(--brass-1);
+  background: transparent;
+}
+.ms-gp-overview [data-overview=level] output { text-align: end }
+.ms-gp-overview [data-compact=true] { --mix-width: clamp(9.5rem, 53cqi, 11.5rem) }
+.ms-gp-overview [data-compact=true] :is([data-overview=corner], [data-overview=strip]) {
+  grid-template-columns: var(--mix-columns);
+}
+.music-studio .ms-gp-overview [data-compact=true] [data-overview=level] { display: none }
+
+.music-studio .ms-gp-overview button:is([data-overview=cell], [data-overview=bar]) {
+  position: absolute;
+  inset-inline-start: calc(var(--mix-width) + var(--column) * var(--step));
+  top: 0;
+  width: var(--step);
+  height: var(--step);
+  padding: 0;
+  border-radius: 0;
+  border: 0;
+  border-inline-end: 1px solid var(--bg-0);
+  border-block-end: 1px solid var(--bg-0);
+  background: var(--bg-2);
+  touch-action: pan-y pinch-zoom;
+}
+.music-studio .ms-gp-overview button[data-overview=bar] {
+  font-size: 11px;
+  color: var(--fg-2);
+  background: var(--bg-0);
+  touch-action: pan-x pan-y pinch-zoom;
+}
+.music-studio .ms-gp-overview button[data-section=true] { border-inline-start: 2px solid var(--brass-1) }
+.music-studio .ms-gp-overview button[data-filled=true] {
+  background: color-mix(in oklab, var(--track-tint) 76%, var(--fg-1));
+  border-block-start: 2px solid color-mix(in oklab, var(--track-tint), var(--fg-1));
+}
+.music-studio .ms-gp-overview button[data-overview=bar][aria-selected=true] {
+  background: var(--selection-bg);
+  color: var(--fg-1);
+}
+.ms-gp-overview [data-overview=cell][aria-selected=true] {
+  box-shadow: inset 0 0 0 2px var(--focus);
+}
+.music-studio .ms-gp-overview button[data-bar]:hover {
+  outline: 1px solid var(--fg-1);
+  outline-offset: -2px;
+}
+.ms-gp-overview [data-overview=cell][aria-current=true]::before {
+  content: '';
+  position: absolute;
+  inset: 23%;
+  border: 1px solid var(--fg-1);
+  border-radius: 3px;
+  background: var(--bg-0);
+}
+.ms-gp-overview [data-overview=bar][aria-current=true]::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: calc(50% - 4px);
+  border-top: 4px solid var(--focus);
+  border-inline: 4px solid transparent;
+}
+.ms-gp-overview [data-playing=true]::after {
+  content: '';
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  border-inline-start: 3px solid var(--brass-1);
+  box-shadow: 1px 0 var(--bg-0);
+}
+.music-studio .ms-gp-overview [data-overview=sheet] :focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -3px;
+}
+@container gp-overview (max-width: 35rem) {
+  .ms-gp-overview [data-overview=scroll] { --mix-columns: minmax(0,1fr) 1.75rem 1.75rem }
+  .music-studio .ms-gp-overview label[data-overview=level] { display: flex; padding-inline: 4px }
+  .ms-gp-overview [data-overview=level] output { display: none }
+}
+@media (forced-colors: active) {
+  .music-studio .ms-gp-overview button[data-filled=true] { border-block-start: 6px solid CanvasText }
+  .ms-gp-overview [data-playing=true]::after { border-color: LinkText }
+  .ms-gp-overview [aria-selected=true], .ms-gp-overview [aria-pressed=true] {
+    outline: 2px solid Highlight;
+    outline-offset: -3px;
+  }
+}

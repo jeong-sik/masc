@@ -363,6 +363,43 @@
   opacity: 0.72;
 }
 
+/* The way to the settings of the menu, after its tabs. A phone has room for the icon alone. */
+.ap-menu-settings {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: var(--sp-1);
+  height: 30px;
+  margin-inline-start: var(--sp-2);
+  padding-inline: var(--sp-2);
+  border-radius: var(--radius-md);
+  color: var(--fg-3);
+  font-size: var(--fs-12);
+  white-space: nowrap;
+  transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+}
+
+.ap-menu-settings:hover {
+  background: var(--bg-3);
+  color: var(--fg-1);
+}
+
+.ap-menu-settings:focus-visible {
+  outline-offset: -2px;
+}
+
+.ap-mobile-subtabs .ap-menu-settings {
+  justify-content: center;
+  min-width: var(--mobile-touch-target-min);
+  height: auto;
+  min-height: var(--mobile-touch-target-min);
+  margin-inline-start: auto;
+}
+
+.ap-mobile-subtabs .ap-menu-settings > span {
+  display: none;
+}
+
 /* The installation picker opens in flow. It never covers a control in the detail pane. */
 .ap-addon-menu {
   flex: none;

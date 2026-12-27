@@ -163,7 +163,7 @@ export const SETTINGS_PAGES = [
   {
     id: 'media',
     group: 'keepers',
-    title: { ko: '파일 · 이미지 · 음성', en: 'Files, Images & Voice' },
+    title: { ko: '파일 · 이미지 · 음성의 한도', en: 'Limits of files, images & voice' },
     about: { ko: '채팅에 올리는 파일과 Keeper가 만드는 파일, 이미지 읽기, 음성의 한도를 정합니다.', en: 'Set the limits of files put in a chat or made by a Keeper, of reading images, and of voice.' },
     sections: [
       { id: 'attachments', title: { ko: '받는 첨부 파일', en: 'Received attachments' }, holds: ['attachments'] },
@@ -218,7 +218,7 @@ export const SETTINGS_PAGES = [
   {
     id: 'records',
     group: 'server',
-    title: { ko: '기록 보관 · 로그 · 지표', en: 'Records, logs & metrics' },
+    title: { ko: '기록 남기기 · 지표 보내기', en: 'Keeping records & sending metrics' },
     about: { ko: '기록을 며칠 동안 두고 무엇을 로그에 남길지, 지표를 어디로 보낼지 정합니다.', en: 'Choose how long records are kept, what is logged, and where metrics are sent.' },
     sections: [
       { id: 'days', title: { ko: '보관하는 기간과 수', en: 'How long and how many' }, holds: ['maintenance.jsonl_retention_days', 'maintenance.runtime_manifest_retention_days', 'maintenance.terminal_schedule_retention_days', 'maintenance.task_archive_retention_days', 'maintenance.checkpoint_history_retained', 'maintenance.webhook_retention_days', 'patch_walks.answer_retention_days'] },

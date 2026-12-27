@@ -5,7 +5,8 @@ import * as zip from 'fflate'
 import { openGpArchive } from '../../../../tools/alphatex/studio-web/gp-archive.mjs'
 import { beatPositions } from '../../../../tools/alphatex/studio-web/gp-playhead.mjs'
 import { findSymbol, scoreGesture, stringCursor } from '../../../../tools/alphatex/studio-web/gp-gesture.mjs'
-import { adjacentBeat, beatSpan, fromPlayedBeats, withBeatAnchor } from '../../../../tools/alphatex/studio-web/gp-beat-selection.mjs'
+import { adjacentBeat, beatSpan, fromPlayedBeats, performedBeat, withBeatAnchor } from '../../../../tools/alphatex/studio-web/gp-beat-selection.mjs'
+import { setMeasure } from '../../../../tools/alphatex/studio-web/gp-measures.mjs'
 import { playedSelection } from '../../../../tools/alphatex/studio-web/gp-selection.mjs'
 
 const at = { track: 0, staff: 0, bar: 0, anchor: 0, voice: 0, beat: 0, note: 0 }
@@ -71,8 +72,7 @@ it('selects all written bars of the clicked track on a third click without movin
 
 it('maps repeated visits and backwards seeks to the same printed beat with and without movement', () => {
   const a = openGpArchive('\\ro :4 0.1 0.1 r r | \\rc 2 :1 0.1', { engine, zip })
-  let lookup
-  const { bars } = a.performance({ onTickLookup(table, shift) { lookup = { table, shift } } })
+  const { bars, lookup } = a.performance()
   const [bar, next, again] = bars
   expect(bars.map(item => item.index)).toEqual([0, 1, 0, 1])
   const box = { x: 0, y: 22, w: 360, h: 72 }
@@ -89,6 +89,21 @@ it('maps repeated visits and backwards seeks to the same printed beat with and w
     expect(place(visit, 960, 'bar')).toBeUndefined()
   }
   expect(place(next, 1920).x).toBeCloseTo(189)
+})
+
+it('uses the whole performed beat on each visit even when a different track subdivides it', () => {
+  const archive = openGpArchive(String.raw`\track "Lead" \instrument 25 :8 0.1 0.2 r r r r r r | :1 r
+    \track "Pulse" \instrument 25 :16 r 0.1 r r :4 r r r | :1 r`, { engine, zip })
+  archive.edit(setMeasure(at, { feel: 'Triplet8th', start: true }))
+  archive.edit(setMeasure({ ...at, bar: 1 }, { times: 2 }))
+  const played = archive.performance({ part: 0 })
+  expect(played.bars.map(row => row.index)).toEqual([0, 1, 0, 1])
+  for (const [visit, tick] of [[0, 0], [2, 7680]]) {
+    expect(performedBeat(played, at, visit)).toEqual({ startTick: tick, endTick: tick + 640 })
+    expect(performedBeat(played, { ...at, beat: 1 }, visit)).toEqual({ startTick: tick + 640, endTick: tick + 960 })
+  }
+  expect(() => performedBeat(played, at, 1)).toThrow()
+  expect(() => performedBeat(played, { ...at, beat: 9 }, 0)).toThrow()
 })
 
 it('orders reverse drags and loops only the inclusive beat range across unlike rhythms', () => {

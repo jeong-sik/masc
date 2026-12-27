@@ -8,14 +8,7 @@ export function scorePlayback(ui, { bridge, archive, active, commit, stopPreview
   let player, playing, paused, prepared
   function prepare() {
     const revision = archive.current.id
-    if (prepared?.revision !== revision) {
-      let lookup
-      const performance = archive.performance({
-        listen: true,
-        onTickLookup(table, shift) { lookup = { table, shift } },
-      })
-      prepared = { revision, ...performance, lookup }
-    }
+    if (prepared?.revision !== revision) prepared = { revision, ...archive.performance({ listen: true }) }
     return prepared
   }
   const practice = writtenPractice(ui.practice, {

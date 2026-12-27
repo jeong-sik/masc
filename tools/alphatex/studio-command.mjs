@@ -450,7 +450,7 @@ async function dispatch(projectRoot, request, markSaveEffect) {
   if (request.op === 'save-as') {
     if (request.format === 'midi' && info.kind === 'gp') {
       const { editableGuitarPro } = await import('./studio-gp-copy.mjs')
-      const copy = editableGuitarPro({ info, original, midi, sheet, parts }, projection)
+      const copy = await editableGuitarPro({ info, original, midi, sheet, parts }, projection)
       return createProject(root, request, copy, markSaveEffect)
     }
     const cubase = state.cubaseSource ? { cprFolder: await cprFolderRead(state.folder) } : {}

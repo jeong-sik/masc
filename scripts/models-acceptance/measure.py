@@ -266,6 +266,14 @@ def picture(tools: Tools) -> None:
             say(f"  {language}: {hand.said}")
             for line in hand.seen.splitlines():
                 say(f"         | {line}")
+        three = ["sol high 200k", "opus-5-5 max", "glm-5.4"]
+        for name, want in (("new", {"picks": [], "typed": ""}), ("new-typed", {"picks": [], "typed": "sol high 200k"}), ("new-refused", {"picks": [], "typed": "glm-5.4 xhigh"}),
+                           ("new-three", {"picks": three, "typed": ""}), ("new-phone", {"picks": [], "typed": "sol high 200k", "phone": True}),
+                           ("new-three-phone", {"picks": three, "typed": "", "phone": True})):
+            hand = browser.perform(running.server, "picture-new", want, running.world.root / f"models-{name}.png", language="ko", scale=2, fonts=tools.fonts)
+            say(f"  {name}: {hand.error or hand.said or 'drawn'}")
+            for line in hand.seen.splitlines():
+                say(f"         | {line}")
         for task, want in (("edit", {"order": "main"}), ("why", {"order": "main", "keeper": "planner"}), ("replace", {"from": "claude-opus-5-5", "to": "glm-5.3"}), ("phone", {}), ("phone-en", {})):
             hand = browser.perform(running.server, f"picture-{task.removesuffix('-en')}", want, running.world.root / f"models-{task}.png",
                                    language="en" if task.endswith("-en") else "ko", scale=2, fonts=tools.fonts)

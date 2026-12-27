@@ -448,6 +448,24 @@ const tasks = {
     await page.waitForTimeout(SETTLE_MS)
     frame = await order(name).boundingBox()
   },
+  /** The form of a new order: `picks` are taken one after the other, and `typed` is left in the search. Nothing is saved. */
+  'picture-new': async ({ picks, typed, phone }) => {
+    await menu()
+    await click(button('새 순서'))
+    const form = page.getByTestId('models-new-order')
+    await form.getByRole('option').first().waitFor()
+    for (const words of picks) {
+      await type(words)
+      await enter()
+    }
+    if (typed) await type(typed)
+    await page.setViewportSize({ width: phone ? 390 : 1440, height: 1400 })
+    await page.mouse.move(0, 0)
+    await form.evaluate((element) => element.scrollIntoView({ block: 'start' }))
+    await page.waitForTimeout(SETTLE_MS)
+    frame = await form.boundingBox()
+    return { overflows: await form.evaluate((element) => element.scrollWidth - element.clientWidth) }
+  },
   /** The window that replaces a model everywhere, with what the new one does not take. Nothing is saved. */
   'picture-replace': async ({ from, to }) => {
     await menu()

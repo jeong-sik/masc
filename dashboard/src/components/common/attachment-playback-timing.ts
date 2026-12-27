@@ -4,23 +4,25 @@ type Stop = 'pause' | 'ended' | 'error' | 'abort' | 'emptied'
 type Frames = { total: number; dropped: number }
 type Attempt = { at: number; delay: Delay | null; frames?: Frames }
 
+function framesOf(total: number, dropped: number): Frames | undefined {
+  return Number.isSafeInteger(total) && Number.isSafeInteger(dropped) && total >= dropped && dropped >= 0
+    ? { total, dropped }
+    : undefined
+}
+
 function readFrames(player: HTMLMediaElement): Frames | undefined {
-  if (!(player instanceof HTMLVideoElement)) return
+  if (!(player instanceof HTMLVideoElement)) return undefined
   try {
     const sample = player.getVideoPlaybackQuality?.()
-    if (!sample) return
-    const { totalVideoFrames: total, droppedVideoFrames: dropped } = sample
-    if (Number.isSafeInteger(total) && Number.isSafeInteger(dropped) && total >= dropped && dropped >= 0) {
-      return { total, dropped }
-    }
-  } catch { /* Some players do not expose decoder counters. */ }
+    return sample && framesOf(sample.totalVideoFrames, sample.droppedVideoFrames)
+  } catch {
+    // Some players do not expose decoder counters.
+    return undefined
+  }
 }
 
 function frameDelta(before?: Frames, after?: Frames): Frames | undefined {
-  if (!before || !after) return
-  const total = after.total - before.total
-  const dropped = after.dropped - before.dropped
-  if (total >= dropped && dropped >= 0) return { total, dropped }
+  return before && after && framesOf(after.total - before.total, after.dropped - before.dropped)
 }
 
 /** One native element and one source. No media URL, persistent history,

@@ -785,15 +785,15 @@ let resolve defaults =
 let test_lane_and_guest_choose_the_same_transport () =
   let module Profile = Masc.Keeper_types_profile in
   let backend sandbox_profile declared =
-    Masc.Keeper_meta_contract.microvm_backend_for_profile ~sandbox_profile
-      (profile_defaults ?backend:declared ~profile:sandbox_profile ()) in
+    Masc.Keeper_meta_contract.microvm_backend_for_profile ~sandbox_profile declared in
   check Alcotest.bool "an implicit microVM uses the host's backend" true
     (backend Profile.Micro_vm None = Backend.default_for_host ());
   check Alcotest.bool "Firecracker wins even on hosts with another default" true
     (backend Profile.Micro_vm (Some Backend.Firecracker) = Some Backend.Firecracker);
   List.iter (fun profile ->
     check Alcotest.bool "only a microVM takes a guest backend" true
-      (backend profile None = None)) [Profile.Docker; Profile.Remote_ssh]
+      (backend profile None = None && backend profile (Some Backend.Firecracker) = None))
+    [Profile.Docker; Profile.Remote_ssh]
 ;;
 
 let test_a_declared_backend_wins () =

@@ -242,10 +242,10 @@ test("an explicit refusal lets the listener retry and receive a valid receipt", 
 });
 
 test("a retry after a lost receipt uses the submitted ID through a refusal and an edit", async () => {
-  let opened = 0, confirmed = 0;
+  let opened = 0, confirmed = 0, refuse;
   const { get, requests, env } = receiver("ready", body => {
     if (requests.length === 1) throw new Error("no reply");
-    if (requests.length === 2) return { status: 429, json: async () => ({ error: "later" }) };
+    if (requests.length === 2) return new Promise(resolve => { refuse = resolve; });
     return { status: 201, json: async () => ({ accepted: true, request_id: "original", channel: body.channel, repeated: true }) };
   });
   env.RadioRequestReceipts.reserve = async () => {
@@ -266,11 +266,19 @@ test("a retry after a lost receipt uses the submitted ID through a refusal and a
   assert.equal(requests.length, 1);
   get("req-note").value = " one  two ";
   get("req-note").emit("input");
-  await retry.click();
+  retry.focus();
+  const sending = retry.click();
+  assert.equal(retry.getAttribute("aria-disabled"), "true");
+  assert.equal(retry.hidden, false);
+  await retry.emit("click");
+  assert.equal(requests.length, 2);
+  refuse({ status: 429, json: async () => ({ error: "later" }) });
+  await sending;
+  assert.equal(env.document.activeElement, retry);
   assert.equal(confirmed, 0);
   assert.equal(retry.hidden, false);
+  assert.equal(retry.getAttribute("aria-disabled"), "false");
   assert.equal(get("request-submit").disabled, true);
-  retry.focus();
   await retry.click();
   assert.deepEqual(requests.map(r => r.submission_id), Array(3).fill("a".repeat(32)));
   assert.equal(opened, 1);
@@ -279,7 +287,7 @@ test("a retry after a lost receipt uses the submitted ID through a refusal and a
   assert.equal(get("req-query").value, "A request");
   assert.equal(get("req-note").value, " one  two ");
   assert.equal(get("request-submit").disabled, false);
-  assert.equal(env.document.activeElement, get("req-query"));
+  assert.equal(env.document.activeElement, get("request-submit"));
 });
 
 test("a mismatched receipt releases that ID but needs a separate action to send again", async () => {

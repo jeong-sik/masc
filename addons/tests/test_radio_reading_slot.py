@@ -572,11 +572,27 @@ async function main() {
   assert.strictEqual(notice.textContent, closed, "typing keeps the notice");
   const checkButton = els.get("request-retry");
   const check = () => checkButton.listeners.click[0]();
-  assert(button.disabled && button.hidden && !checkButton.hidden);
+  await settle();
+  assert(button.disabled && !button.hidden && checkButton.hidden);
   await submit();
   await check();
   assert.strictEqual(posts.length, 0, "nothing to look up in this browser");
+  const lookup = ctx.RadioRequestReceipts.lookup;
+  let finishLookup;
+  ctx.RadioRequestReceipts.lookup = () => new Promise(resolve => { finishLookup = resolve; });
+  query.value = "Old draft";
+  query.listeners.input[0]({});
+  ctx.RadioRequestReceipts.lookup = lookup;
+  query.value = "Next draft";
+  query.listeners.input[0]({});
+  finishLookup({ id: "b".repeat(32) });
+  await settle();
+  assert(checkButton.hidden, "a late lookup cannot enable a different draft");
   previous = { id: "a".repeat(32), release() { previous = null; } };
+  query.value = "Sakamoto";
+  query.listeners.input[0]({});
+  await settle();
+  assert(button.disabled && button.hidden && !checkButton.hidden);
   answer = async () => ({ status: 404, json: async () => ({ reason: "receipt_not_found" }) });
   await check();
   assert(previous, "a lookup miss must retain the number");
@@ -586,7 +602,7 @@ async function main() {
   assert.strictEqual(query.value, "Sakamoto");
   assert.strictEqual(posts.length, 2);
   assert(posts.every(p => p.receipt_only === true && p.submission_id === "a".repeat(32)));
-  assert(button.disabled);
+  assert(button.disabled && !button.hidden && checkButton.hidden);
 
   reading = false; await poll();
   assert(checkButton.hidden && !button.hidden);

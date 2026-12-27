@@ -21,7 +21,7 @@ async def exercise(screens):
             await station.asyncSetUp()
             stack.push_async_callback(station.asyncTearDown)
             stations.append(station)
-            cases.append(dict(origin=station.origin, width=width, height=height))
+            cases.append(dict(origin=station.origin, width=width, height=height, track=station.track["id"]))
         browser = await asyncio.create_subprocess_exec(
             "node", Path(__file__).with_suffix(".cjs"), json.dumps(cases),
             *([screens] if screens else []), stdout=asyncio.subprocess.PIPE,
@@ -31,14 +31,16 @@ async def exercise(screens):
             raise SystemExit(browser.returncode)
         for station, case, ids in zip(stations, cases, json.loads(output), strict=True):
             rows = station.store.db.execute(
-                "SELECT id, channel, listener_name, query_text, note FROM listener_requests ORDER BY rowid"
+                "SELECT id, channel, listener_name, query_text, note, track_id FROM listener_requests ORDER BY rowid"
             )
-            station.assertEqual(len(set(ids)), 2)
+            station.assertEqual(len(set(ids)), 3)
+            title = f"{station.track['artist']} - {station.track['title']}"
             station.assertEqual(
                 list(map(tuple, rows)),
-                [(rid, "cinema", "손님", "신청곡", "첫 줄 둘째 줄") for rid in ids],
+                [(rid, "cinema", "손님", "신청곡", "첫 줄 둘째 줄", None) for rid in ids[:2]]
+                + [(ids[2], "cinema", "손님", title, "", case["track"])],
             )
-            print(case["width"], "two explicit submissions, two matching stored requests")
+            print(case["width"], "two explicit requests and one renamed catalogue selection matched SQLite")
 
 
 if __name__ == "__main__":

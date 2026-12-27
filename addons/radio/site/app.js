@@ -1726,6 +1726,7 @@
   // replay this tab's original ID even if another tab has since confirmed it.
   const unconfirmedRequests = new Map();
   const retryRequest = $("request-retry");
+  let readingLookup = null;
 
   function requestDraft() {
     const entered = requestQuery.value.trim();
@@ -1739,14 +1740,47 @@
     };
     if (chosen && $("req-track-id").value) payload.track_id = $("req-track-id").value;
     if (chosen && $("req-video").value) payload.video = $("req-video").value;
-    const key = JSON.stringify({ ...payload, note: payload.note.replace(/[\r\n\t ]+/g, " ") });
+    // A catalogue choice keeps its identity when the station retitles it.
+    // Keep sending the display fields for the server's missing-track path.
+    const { channel, track_id, query, video, note } = payload;
+    const key = JSON.stringify({ channel, listener: payload.listener, note: note.replace(/[\r\n\t ]+/g, " "),
+      ...(track_id ? { track_id } : { query, video }) });
     return { entered, chosen, listener, payload, key };
+  }
+
+  function pendingTicket(key) {
+    return unconfirmedRequests.get(key) ?? (readingLookup?.key === key ? readingLookup.ticket : null);
+  }
+
+  // During a reading there is no submission action. Offer a receipt check
+  // only for a matching ID and discard reads superseded by typing or tuning.
+  function readPendingTicket() {
+    if (!readingNow || !activeChannel || composing || !requestQuery.value.trim()) {
+      readingLookup = null;
+      return;
+    }
+    const { key } = requestDraft();
+    if (readingLookup?.key === key) return;
+    const lookup = { key, ticket: null, busy: false };
+    readingLookup = lookup;
+    if (unconfirmedRequests.has(key) || !window.RadioRequestReceipts) return;
+    lookup.busy = true;
+    window.RadioRequestReceipts.lookup(key).then(ticket => {
+      if (readingLookup !== lookup) return;
+      lookup.busy = false;
+      lookup.ticket = ticket;
+      renderRequestState();
+    }, () => {
+      if (readingLookup !== lookup) return;
+      lookup.busy = false;
+      renderRequestState(requestText("Could not read site storage.", "저장된 신청 번호를 읽지 못했습니다."));
+    });
   }
 
   function requestAction() {
     if (sendingRequest) return sendingRequest;
     if (!activeChannel) return "channel";
-    if (readingNow) return requestQuery.value.trim() ? "lookup" : "reading";
+    if (readingNow) return pendingTicket(requestDraft().key) ? "lookup" : "reading";
     if (unconfirmedRequests.size && unconfirmedRequests.has(requestDraft().key)) {
       return "retry";
     }
@@ -1754,32 +1788,54 @@
   }
 
   function updateRequestState(outcome = "") {
+    readPendingTicket();
+    renderRequestState(outcome);
+  }
+
+  function renderRequestState(outcome = "") {
     const action = requestAction();
-    const recover = action === "retry" || action === "lookup";
-    $("request-submit").disabled = action !== "submit";
-    $("request-submit").hidden = recover;
+    const looking = action === "lookup" || action === "checking";
+    const recover = looking || action === "retry" || action === "retrying";
+    const busy = action === "checking" || action === "retrying";
+    const submit = $("request-submit");
+    const feedback = $("req-feedback");
+    submit.disabled = action !== "submit";
+    submit.hidden = recover;
     if (retryRequest) {
       const focused = document.activeElement === retryRequest;
       retryRequest.hidden = !recover;
       retryRequest.disabled = !recover;
-      retryRequest.textContent = action === "lookup"
+      // Keep the triggering button focused while its reply is outstanding.
+      // submitRequest also rejects a repeated activation while busy.
+      retryRequest.setAttribute("aria-disabled", String(busy));
+      retryRequest.setAttribute("aria-busy", String(busy));
+      retryRequest.textContent = looking
         ? requestText("Check receipt only", "접수증만 확인")
         : requestText("Retry same request", "같은 신청 다시 시도");
-      if (focused && !recover) requestQuery.focus();
+      if (focused && !recover) (submit.disabled ? feedback : submit).focus();
     }
     const notice = {
       reading: readingText(),
       lookup: readingText(),
       channel: requestText("Waiting for a channel…", "채널을 확인하고 있어요."),
       sending: requestText("Sending…", "보내는 중…"),
+      retrying: requestText("Retrying…", "다시 시도하는 중…"),
       checking: requestText("Checking receipt…", "접수증 확인 중…"),
       retry: requestText(
         "No receipt yet. Retry to send only if the station did not receive it.",
         "접수증을 받지 못했어요. 다시 시도하면 미접수일 때만 새로 등록합니다.",
       ),
     }[action];
-    $("req-feedback").textContent = [outcome, notice].filter(Boolean).join(" ");
+    feedback.setAttribute("aria-busy", String(Boolean(readingLookup?.busy)));
+    feedback.textContent = [outcome, notice].filter(Boolean).join(" ");
   }
+
+  window.addEventListener?.("focus", () => {
+    if (readingNow && !sendingRequest && !readingLookup?.ticket) {
+      readingLookup = null;
+      updateRequestState();
+    }
+  });
 
   // A waiting request would hold back the reading, so the server refuses it too.
   function closeRequestsForReading(reading) {
@@ -2009,7 +2065,7 @@
     const changed = () => composing || chosen !== selection || entered !== requestQuery.value.trim()
       || listener !== $("req-listener").value.trim() || payload.note !== $("req-note").value.trim()
       || payload.channel !== activeChannel;
-    let ticket = unconfirmedRequests.get(key);
+    let ticket = pendingTicket(key);
     const unconfirmed = () => {
       unconfirmedRequests.set(key, ticket);
       return requestDraft().key !== key
@@ -2017,25 +2073,20 @@
     };
     const submittedChannel = channelSeq;
     const submittedEpoch = readingEpoch;
-    sendingRequest = checking ? "checking" : "sending";
+    sendingRequest = checking ? "checking" : action === "retry" ? "retrying" : "sending";
     updateRequestState();
     let outcome = "";
     try {
-      if (!ticket) {
+      if (!ticket && action === "submit") {
         try {
-          const receipts = window.RadioRequestReceipts;
-          ticket = checking ? await receipts.lookup(key) : await receipts.reserve(key);
+          ticket = await window.RadioRequestReceipts.reserve(key);
         } catch {
           outcome = requestText("Not sent. Allow site storage and use HTTPS or localhost.",
             "신청 번호에 접근하지 못해 보내지 않았어요. 사이트 저장을 허용하고 HTTPS나 로컬 주소에서 다시 시도해 주세요.");
           return;
         }
-        if (!ticket) {
-          outcome = requestText("No pending request for these details in this browser.",
-            "이 브라우저에 같은 내용으로 확인할 신청 번호가 없습니다.");
-          return;
-        }
       }
+      if (!ticket) return;
       if ((!checking && readingNow) || submittedChannel !== channelSeq) {
         outcome = requestText("The programme changed before sending.", "전송 전에 방송이 바뀌어 보내지 않았어요.");
         return;
@@ -2057,6 +2108,7 @@
       let retained = false;
       if (receipt || mismatch) {
         unconfirmedRequests.delete(key);
+        if (readingLookup?.key === key) readingLookup.ticket = null;
         try { await ticket.release(); } catch { retained = true; }
       }
       // Editing the next song does not change which programme refused this one.

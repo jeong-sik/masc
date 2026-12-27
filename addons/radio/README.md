@@ -849,7 +849,8 @@ disable new calls. End existing calls in the browser.
 Before sending, the receiver reserves a random submission ID in IndexedDB.
 The same browser profile and station origin share pending IDs across tabs.
 After reloading, enter the same name, channel, song or selection, and message
-to reuse a pending ID. The page does not save the draft text. It keeps a
+to reuse a pending ID. A selection from the station catalogue keeps its
+track ID through a title change. The page does not save the draft text. It keeps a
 non-exportable Web Crypto key and keyed digests paired with pending IDs.
 If the page cannot save an ID it stops before sending. Allow site storage
 and use HTTPS or a loopback address.
@@ -859,8 +860,8 @@ that it found an earlier request and leaves your entries in place. To request
 the same song again, choose **Send request** once more. A fresh acceptance
 clears the submitted song and message. Edits made during a send stay in place.
 
-While the station is reading, **Check receipt only** looks up the pending ID
-for the details in the form. This cannot add a request, even if the reading
+While the station is reading, **Check receipt only** appears when the browser
+finds a pending ID for the form. This cannot add a request, even if the reading
 ends before the station answers. A missing receipt or a temporary refusal
 keeps the ID available. A confirmed receipt releases only its own ID. If
 the station reports that the details no longer match, the browser releases

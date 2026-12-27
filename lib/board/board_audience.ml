@@ -13,10 +13,6 @@ type explicit_address =
   | Broadcast_all
   | Unsupported_broadcast of string list
 
-let compare_agent_id left right =
-  String.compare (Agent_id.to_string left) (Agent_id.to_string right)
-;;
-
 (* What the text asks for, and the candidates the lookup did not declare.
 
    A token an [Agent_id] could never be is prose, not a mention that went
@@ -48,7 +44,7 @@ let address_of_text ~lookup content =
      | Ok { Recipient_lookup.recipients; unresolved } ->
        (* The targets are stored in name order, not in the order they were
           written, so the same names always make the same record. *)
-       (match List.sort_uniq compare_agent_id recipients with
+       (match List.sort_uniq Agent_id.compare recipients with
         | [] -> Ok (No_explicit_address, unresolved)
         | _ :: _ as recipients -> Ok (Explicit_targets recipients, unresolved)))
 ;;
@@ -118,6 +114,21 @@ let audience_for_post ~lookup ~post_kind ~visibility ~title ~content =
       | Unlisted -> Ok Thread_participants
       | Public | Internal -> Ok Discoverable)
     |> Result.map (fun audience -> audience, unresolved))
+;;
+
+(* When someone confirms the readers of a Direct post, do not silently
+   deliver to just the subset whose names resolved. Ordinary mentions
+   continue to treat undeclared names as prose. *)
+let direct_recipients ~visibility (audience, unresolved) =
+  match visibility, audience, unresolved with
+  | Direct, Targets (_ :: _ as targets), [] -> Ok targets
+  | Direct, Targets _, (_ :: _ as names) ->
+    Error (Validation_error
+             ("Unknown recipients: " ^ String.concat ", " (List.map (fun n -> "@" ^ n) names)))
+  | Direct, Targets [], []
+  | Direct, (Broadcast | Thread_participants | Discoverable), _
+  | (Internal | Public | Unlisted), _, _ ->
+    Error (Validation_error "A confirmed recipient list requires a Direct post with targets")
 ;;
 
 let audience_for_comment ~lookup ~content =

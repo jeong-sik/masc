@@ -690,49 +690,39 @@ let suites =
               Alcotest.(check bool) "logical sidebar_focused preserved on blur"
                 true m_side_blur.nav.sidebar_focused)
       ; Alcotest.test_case
-            "Keeper_banner.keeper_hero_height SSOT & Infra_repos_changes split PR scroll parity"
+            "Keeper_banner.panes hero & Infra_repos_changes split PR scroll parity"
             `Quick (fun () ->
-              (* 1. Keeper_banner.keeper_hero_height thresholds & tab matrix *)
+              (* 1. What of the Keeper stands at the top of its card *)
+              let m_top = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 () in
+              let hero ~embedded ~has_keeper ~h tab =
+                (Keeper_banner.panes ~embedded ~tab ~has_keeper m_top
+                   (Rect.make ~x:0 ~y:0 ~w:80 ~h))
+                  .hero
+              in
+              let check label expected got =
+                Alcotest.(check bool) label true (expected = got)
+              in
               List.iter
                 (fun tab ->
-                  Alcotest.(check int) "no keeper -> 0 (embedded)" 0
-                    (Keeper_banner.keeper_hero_height ~embedded:true ~tab
-                       ~has_keeper:false ~inner_h:30);
-                  Alcotest.(check int) "no keeper -> 0 (zoomed)" 0
-                    (Keeper_banner.keeper_hero_height ~embedded:false ~tab
-                       ~has_keeper:false ~inner_h:30);
-                  Alcotest.(check int) "embedded inner_h=9 -> 0" 0
-                    (Keeper_banner.keeper_hero_height ~embedded:true ~tab
-                       ~has_keeper:true ~inner_h:9);
-                  let expected_embedded_10 =
+                  let when_it_fits shown =
                     match tab with
-                    | Nav.Keeper_chat | Nav.Keeper_memory -> 0
-                    | Nav.Keeper_trace
-                    | Nav.Keeper_work_sandbox
-                    | Nav.Keeper_config
+                    | Nav.Keeper_chat | Nav.Keeper_memory -> Keeper_banner.No_hero
+                    | Nav.Keeper_trace | Nav.Keeper_work_sandbox | Nav.Keeper_config
                     | Nav.Keeper_identity ->
-                        1
+                        shown
                   in
-                  Alcotest.(check int) "embedded inner_h=10 matches tab"
-                    expected_embedded_10
-                    (Keeper_banner.keeper_hero_height ~embedded:true ~tab
-                       ~has_keeper:true ~inner_h:10);
-                  let expected_zoomed_22 =
-                    match tab with
-                    | Nav.Keeper_chat | Nav.Keeper_memory -> 0
-                    | Nav.Keeper_trace
-                    | Nav.Keeper_work_sandbox
-                    | Nav.Keeper_config
-                    | Nav.Keeper_identity ->
-                        5
-                  in
-                  Alcotest.(check int) "zoomed inner_h=21 -> 0" 0
-                    (Keeper_banner.keeper_hero_height ~embedded:false ~tab
-                       ~has_keeper:true ~inner_h:21);
-                  Alcotest.(check int) "zoomed inner_h=22 matches tab"
-                    expected_zoomed_22
-                    (Keeper_banner.keeper_hero_height ~embedded:false ~tab
-                       ~has_keeper:true ~inner_h:22))
+                  check "no keeper (embedded)" Keeper_banner.No_hero
+                    (hero ~embedded:true ~has_keeper:false ~h:30 tab);
+                  check "no keeper (zoomed)" Keeper_banner.No_hero
+                    (hero ~embedded:false ~has_keeper:false ~h:30 tab);
+                  check "embedded in 9 rows" Keeper_banner.No_hero
+                    (hero ~embedded:true ~has_keeper:true ~h:9 tab);
+                  check "embedded in 10 rows" (when_it_fits Keeper_banner.One_line)
+                    (hero ~embedded:true ~has_keeper:true ~h:10 tab);
+                  check "zoomed in 21 rows" Keeper_banner.No_hero
+                    (hero ~embedded:false ~has_keeper:true ~h:21 tab);
+                  check "zoomed in 22 rows" (when_it_fits Keeper_banner.Full)
+                    (hero ~embedded:false ~has_keeper:true ~h:22 tab))
                 Nav.all_keeper_tabs;
               (* 2. Chat_transcript.keeper_content_rect_size consumes hero SSOT *)
               let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 () in

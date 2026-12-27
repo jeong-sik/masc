@@ -102,7 +102,7 @@ THEN
   as that person's message. Then read the design: they may have left words at places of the pictures, too.
   After a no without a reason, ask them for one before you draw again.
 - design_release packs a draft as files for whoever builds with it: the page, its styles, tokens,
-  components, pictures and fonts. They say who chose it, or that nobody did.
+  components, pictures and fonts. They say when somebody chose it, or that nobody did.
 - Leave out what you were not told: prices, hours, numbers, addresses, quotations. Ask for them. What you
   were told is not decided yet, the page may say so.
 

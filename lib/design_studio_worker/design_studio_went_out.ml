@@ -13,9 +13,7 @@ open Result.Syntax
 (* -- Lists. -- *)
 
 let line (release : Releases.t) =
-  let chosen = match release.chosen with
-    | Some { who; _ } -> Option.value who ~default:"somebody"
-    | None -> "nobody" in
+  let chosen = if Option.is_some release.chosen then "somebody" else "nobody" in
   let note = if String.equal release.note "" then "" else ": " ^ Address.quoted release.note in
   Printf.sprintf "%s, made of %s by %s, chosen by %s%s" (Releases.address release)
     (Address.draft release.design release.draft) release.who chosen note

@@ -6,7 +6,7 @@ import { samePatchAuthority } from './patchbay-edit-rights'
 import {
   cableSignature, createEmptyPatch, renderPatchToml,
   type PatchbayPatch,
-} from './patchbay-model'
+} from '../../patchbay/patchbay-model'
 import { currentPatchEdit } from './patchbay-rack-writes'
 
 interface Previous {

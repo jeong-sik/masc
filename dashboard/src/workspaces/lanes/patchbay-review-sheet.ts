@@ -3,7 +3,7 @@ import { isEpochCurrent } from '../../core/auth'
 import { html } from '../../lib/html'
 import { useFocusScope } from '../../lib/use-focus-scope'
 import { useDialogWhileMounted } from './patchbay-dialog'
-import { renderPatchToml, type PatchbayPatch } from './patchbay-model'
+import { renderPatchToml, type PatchbayPatch } from '../../patchbay/patchbay-model'
 import { ConnectionChanges } from './patchbay-plan-diff'
 import { asCurrentDraft, connectionEdits, versionsFor, type Version } from './patchbay-revisions'
 

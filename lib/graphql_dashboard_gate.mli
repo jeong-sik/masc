@@ -7,12 +7,13 @@
 
 (** Per-Keeper access for one [Query.dashboardGate] request. Every row of
     [approvalQueue], [recentResolved], and [approvalRules] is filtered through
-    [reads_keeper]; [decides] solely determines whether an already-visible
-    pending request exposes its unmasked [originalInputJson]. *)
+    [reads_keeper]. The [decision_route] of a visible request determines who
+    can act on it and whether to expose its unmasked [originalInputJson]. *)
 type authorized =
   { config : Workspace.config
   ; reads_keeper : string -> bool
-  ; decides : string -> bool
+  ; decision_route :
+      Keeper_approval_queue_rules_types.pending_approval -> Keeper_approval_reviewer.route option
   }
 
 val make_fields :
@@ -22,7 +23,8 @@ val make_fields :
 (** [make_fields ~authorize ~keeper] returns [[ dashboardGate ]].
     [authorize] must enforce [CanReadState] before accessing workspace Gate
     state, pass the caller's per-Keeper read judge as [reads_keeper], and pass
-    {!Keeper_access.gate_decider} (gated on [CanAdmin]) as [decides].
+    {!Keeper_approval_reviewer.route} as [decision_route]. Only the dashboard
+    Gate route can include an unmasked original.
 
     Executes on a pool domain ([Graphql_execution.create]'s [pool_fields]): the
     queue, the caches and the lanes are behind locks or in atomics, and each row

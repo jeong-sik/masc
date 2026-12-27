@@ -396,31 +396,21 @@ let published_artifact_node =
     Graphql_nodes.load = Graphql_published_artifacts.load_published_artifact;
   }
 
-(* Every caller — including an administrator — sees only the Keepers their
-   per-Keeper read right admits, matching {!Keeper_access} and
-   [visible_keeper_tool_approvals]. [decides] solely controls whether an
-   already-visible pending request exposes its unmasked [originalInputJson]:
-   only an active [CanAdmin] session that {!Keeper_access.gate_decider} admits
-   for that Keeper gets it. *)
+(* The same per-Keeper read right applies to every caller, including
+   administrators. The decision route on each visible request also
+   controls access to the original input. The write checks it again. *)
 let dashboard_gate_fields =
   Graphql_dashboard_gate.make_fields ~keeper:Graphql_entity_graph.keeper_edge
     ~authorize:(fun ctx ~parent ~field ->
       let open Result.Syntax in
       let* live = Graphql_field_permissions.authorize_entry ctx ~parent ~field in
-      let decides =
-        match Auth_gate.holds live.Graphql_request_context.caller Masc_domain.CanAdmin with
-        | Ok _ ->
-            fun keeper ->
-              Option.is_some
-                (Keeper_access.gate_decider
-                   ~state:live.Graphql_request_context.sources.authz_state
-                   ~caller:live.Graphql_request_context.caller ~keeper)
-        | Error _ -> Fun.const false
-      in
       Ok
         { Graphql_dashboard_gate.config = live.Graphql_request_context.workspace_config
         ; reads_keeper = live.Graphql_request_context.sources.reads_keeper
-        ; decides
+        ; decision_route =
+            Keeper_approval_reviewer.route
+              ~state:live.Graphql_request_context.sources.authz_state
+              ~caller:live.Graphql_request_context.caller
         })
 
 let keepers_query_fields =

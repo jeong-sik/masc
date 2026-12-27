@@ -170,6 +170,13 @@ let waiting = "delivered_at IS NULL AND terminal_error IS NULL"
 let found db where values =
   Database.rows db (Printf.sprintf "SELECT %s FROM signals WHERE %s" columns where) values read
 
+let last_receipt db ~coalesce ~binding =
+  let+ rows = found db
+      "coalesce_key=? AND binding=? AND delivered_at IS NOT NULL AND receipt_id IS NOT NULL \
+       AND receipt_id<>'' AND receipt_id<>? ORDER BY delivered_at DESC, rowid DESC LIMIT 1"
+      [ Db.text coalesce; Db.text binding; Db.text superseded ] in
+  List.nth_opt rows 0
+
 let rows_with db extra where values =
   Database.rows db (Printf.sprintf "SELECT %s, %s FROM signals WHERE %s" columns extra where) values (fun row ->
       let* kept = read row in

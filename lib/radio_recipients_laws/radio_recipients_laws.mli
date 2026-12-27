@@ -54,3 +54,12 @@ type reader =
 val story_for : reader -> bool -> bool -> bool -> bool -> decision
 
 val audience : 'a1 option -> 'a1 list -> ('a1 * bool) list
+
+type mailing =
+| No_letter
+| First_edition
+| After_receipt
+
+val announce : bool -> bool -> bool option -> mailing
+
+val calendar : bool -> bool -> bool -> bool option -> decision

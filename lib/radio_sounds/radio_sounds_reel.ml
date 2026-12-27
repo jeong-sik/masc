@@ -270,6 +270,10 @@ let suspended view =
 
 let clips view = if suspended view then [] else view.book.recordings
 
+let in_use t =
+  let book = Atomic.get t.library in
+  book.suspended || Option.is_some book.revision
+
 let installed view =
   Option.is_some view.book.revision && not (suspended view)
 

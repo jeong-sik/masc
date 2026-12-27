@@ -73,6 +73,11 @@ val waiting : string
 val found : Radio_store_database.t -> string -> Addon_database.value list -> (kept list, string) result
 (** Those for which the condition holds. *)
 
+val last_receipt :
+  Radio_store_database.t -> coalesce:string -> binding:string -> (kept option, string) result
+(** The last actual acknowledgement on this line. An unsent request
+    closed by [call_back] is not a delivery. Resolve ties by row id. *)
+
 val rows_with :
   Radio_store_database.t -> string -> string -> Addon_database.value list -> ((kept * bool) list, string) result
 (** [rows_with db extra condition values]: each with what the SQL expression

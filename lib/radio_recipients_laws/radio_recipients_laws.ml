@@ -148,3 +148,28 @@ let audience host desks =
   (match host with
    | Some who -> (who, true) :: rest
    | None -> rest)
+
+type mailing =
+| No_letter
+| First_edition
+| After_receipt
+
+(** val announce : bool -> bool -> bool option -> mailing **)
+
+let announce live assigned unchanged =
+  if (&&) live assigned
+  then (match unchanged with
+        | Some same -> if same then No_letter else After_receipt
+        | None -> First_edition)
+  else No_letter
+
+(** val calendar : bool -> bool -> bool -> bool option -> decision **)
+
+let calendar fresh intended enabled known =
+  if fresh
+  then if (&&) intended enabled
+       then (match known with
+             | Some same -> route same true
+             | None -> Wait)
+       else Retire
+  else Wait

@@ -240,7 +240,7 @@ let test_harness_health_query () =
     Masc.Eval_calibration.notes_hash ~task_title:req1.task_title
       ~notes:req1.completion_notes
   in
-  Masc.Eval_calibration.record_human_label ~base_path ~notes_hash:hash1
+  Masc.Eval_calibration.record_human_label ~shared_note:None ~base_path ~notes_hash:hash1
     ~human_verdict:Masc.Eval_calibration.Reject_label ~labeler:"op-1"
     ~reason:"actually incomplete";
   Graphql_harness_health.invalidate_harness_health_cache ~base_path ();
@@ -332,7 +332,7 @@ let test_harness_corrections () =
   in
   let notes_hash = Cal.notes_hash ~task_title:"same title" ~notes:"first submission" in
   let label human_verdict =
-    Cal.record_human_label ~base_path ~notes_hash ~human_verdict
+    Cal.record_human_label ~shared_note:None ~base_path ~notes_hash ~human_verdict
       ~labeler:"operator" ~reason:"reviewed privately"
   in
   Alcotest.(check int) "empty correction list" 0 (List.length (recent (read ())));
@@ -611,7 +611,7 @@ let test_harness_health_validation_and_cache () =
         Masc.Eval_calibration.notes_hash ~task_title:req1.task_title
           ~notes:req1.completion_notes
       in
-      Masc.Eval_calibration.record_human_label ~base_path ~notes_hash:hash1
+      Masc.Eval_calibration.record_human_label ~shared_note:None ~base_path ~notes_hash:hash1
         ~human_verdict:Masc.Eval_calibration.Approve_label ~labeler:"op-1"
         ~reason:"confirmed";
       Alcotest.(check (pair int int)) "written observer invalidates on record_human_label"

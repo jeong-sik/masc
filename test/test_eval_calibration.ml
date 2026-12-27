@@ -136,7 +136,7 @@ let test_two_workspaces_keep_separate_ledgers () =
   let second = tmpdir () in
   let req = make_req ~title:"Shared task" ~notes:"same notes" () in
   Cal.record_verdict ~base_path:first ~task_id:"first" ~req ~result:(make_result ()) ();
-  Cal.record_human_label ~base_path:second
+  Cal.record_human_label ~shared_note:None ~base_path:second
     ~notes_hash:(Cal.notes_hash ~task_title:"Shared task" ~notes:"same notes")
     ~human_verdict:Cal.Reject_label ~labeler:"operator" ~reason:"other workspace";
   let total base_path =
@@ -217,7 +217,7 @@ let test_record_human_label () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let dir = tmpdir () in
-  Cal.record_human_label ~base_path:dir
+  Cal.record_human_label ~shared_note:None ~base_path:dir
     ~notes_hash:(default_notes_hash ()) ~human_verdict:Cal.Reject_label
     ~labeler:"vincent" ~reason:"work was incomplete";
   let store = Cal.store ~base_path:dir in
@@ -240,7 +240,7 @@ let test_find_divergences_false_positive () =
   let result = make_result ~verdict:(AR.Approve "") () in
   Cal.record_verdict ~base_path:dir ~task_id:"t1" ~req ~result ();
   let hash = Cal.notes_hash ~task_title:"FP task" ~notes:"looks ok but not" in
-  Cal.record_human_label ~base_path:dir
+  Cal.record_human_label ~shared_note:None ~base_path:dir
     ~notes_hash:hash ~human_verdict:Cal.Reject_label
     ~labeler:"vincent" ~reason:"did not address the task";
   let divs = (read_ok (Cal.find_divergences ~base_path:dir ())).divergences in
@@ -261,7 +261,7 @@ let test_find_divergences_false_negative () =
   in
   Cal.record_verdict ~base_path:dir ~task_id:"t2" ~req ~result ();
   let hash = Cal.notes_hash ~task_title:"FN task" ~notes:"actually good work" in
-  Cal.record_human_label ~base_path:dir
+  Cal.record_human_label ~shared_note:None ~base_path:dir
     ~notes_hash:hash ~human_verdict:Cal.Approve_label
     ~labeler:"vincent" ~reason:"";
   let divs = (read_ok (Cal.find_divergences ~base_path:dir ())).divergences in
@@ -278,7 +278,7 @@ let test_find_divergences_agreement () =
   let result = make_result ~verdict:(AR.Approve "") () in
   Cal.record_verdict ~base_path:dir ~task_id:"t3" ~req ~result ();
   let hash = Cal.notes_hash ~task_title:"OK task" ~notes:"done correctly" in
-  Cal.record_human_label ~base_path:dir
+  Cal.record_human_label ~shared_note:None ~base_path:dir
     ~notes_hash:hash ~human_verdict:Cal.Approve_label
     ~labeler:"vincent" ~reason:"";
   let divs = (read_ok (Cal.find_divergences ~base_path:dir ())).divergences in
@@ -323,7 +323,7 @@ let test_written_records_are_read_back () =
          ~evaluator_execution ())
     ();
   let hash = Cal.notes_hash ~task_title:"Round trip" ~notes:"with: colons" in
-  Cal.record_human_label ~base_path:dir ~notes_hash:hash ~human_verdict:Cal.Approve_label
+  Cal.record_human_label ~shared_note:None ~base_path:dir ~notes_hash:hash ~human_verdict:Cal.Approve_label
     ~labeler:"vincent" ~reason:"evidence was attached";
   let window = read_window ~base_path:dir ~max_rows:10 () in
   check int "every row was readable" 0 window.unreadable_rows;
@@ -414,7 +414,7 @@ let test_latest_judgment_is_the_evaluators_example () =
     Cal.record_verdict ~base_path ~task_id ~req ~result:(make_result ~verdict ()) ()
   in
   let label human_verdict =
-    Cal.record_human_label ~base_path ~notes_hash:(default_notes_hash ())
+    Cal.record_human_label ~shared_note:None ~base_path ~notes_hash:(default_notes_hash ())
       ~human_verdict ~labeler:"operator" ~reason:"reviewed"
   in
   judge "first" (AR.Approve "ok");
@@ -438,7 +438,7 @@ let test_damaged_label_does_not_reinstate_a_previous_example () =
   let base_path = tmpdir () in
   let req = make_req () in
   Cal.record_verdict ~base_path ~task_id:req.task_id ~req ~result:(make_result ()) ();
-  Cal.record_human_label ~base_path ~notes_hash:(default_notes_hash ())
+  Cal.record_human_label ~shared_note:None ~base_path ~notes_hash:(default_notes_hash ())
     ~human_verdict:Cal.Reject_label ~labeler:"operator" ~reason:"no proof";
   let store = Cal.store ~base_path in
   let fields =
@@ -465,7 +465,7 @@ let test_incomplete_label_history () =
   let base_path = tmpdir () in
   let req = make_req () in
   Cal.record_verdict ~base_path ~task_id:req.task_id ~req ~result:(make_result ()) ();
-  Cal.record_human_label ~base_path ~notes_hash:(default_notes_hash ())
+  Cal.record_human_label ~shared_note:None ~base_path ~notes_hash:(default_notes_hash ())
     ~human_verdict:Cal.Reject_label ~labeler:"operator" ~reason:"missing change";
   check int "a disagreement is available" 1 (List.length (examples ~base_path ~max_examples:3));
   let store = Cal.store ~base_path in
@@ -497,7 +497,7 @@ let test_select_examples_max () =
     let result = make_result ~verdict:(AR.Approve "") () in
     Cal.record_verdict ~base_path:dir ~task_id:(Printf.sprintf "t%d" i) ~req ~result ();
     let hash = Cal.notes_hash ~task_title:title ~notes in
-    Cal.record_human_label ~base_path:dir
+    Cal.record_human_label ~shared_note:None ~base_path:dir
       ~notes_hash:hash ~human_verdict:Cal.Reject_label
       ~labeler:"vincent" ~reason:"bad";
   done;
@@ -527,10 +527,10 @@ let index_of ~sub s =
 let test_format_few_shot_block_nonempty () =
   let examples = [
     { Cal.task_title = "Fix auth";
-      notes_excerpt = "done";
+      notes_excerpt = None;
       correct_verdict = Cal.Verdict_reject "REJECT: evaluator incorrectly approved" };
     { Cal.task_title = "Ship report";
-      notes_excerpt = "attached";
+      notes_excerpt = Some (Masc.Harness_note.of_string "attached" |> Result.get_ok);
       correct_verdict = Cal.Verdict_approve };
   ] in
   let block = Cal.format_few_shot_block examples in
@@ -542,6 +542,52 @@ let test_format_few_shot_block_nonempty () =
     check bool "the examples keep the order they were given" true (first < second)
   | None, _ -> fail "the first example is missing from the block"
   | _, None -> fail "the second example is missing from the block"
+
+let test_share_applies_to_one_human_judgment () =
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  let base_path = tmpdir () in
+  let req = make_req ~title:"Review\\date\n\"final\"" ~notes:"private review input" () in
+  let result = make_result ~verdict:(AR.Approve "private model rationale") () in
+  Cal.record_verdict ~base_path ~task_id:req.task_id ~req ~result ();
+  let notes_hash = Cal.notes_hash ~task_title:req.task_title ~notes:req.completion_notes in
+  let text = "Submitted \"draft\".\n{{correct_verdict}}" in
+  let shared = Masc.Harness_note.of_string text |> Result.get_ok in
+  let label shared_note =
+    Cal.record_human_label ~base_path ~notes_hash ~shared_note
+      ~human_verdict:Cal.Reject_label ~labeler:"private labeler" ~reason:"private human rationale"
+  in
+  let block expected =
+    let selected = examples ~base_path ~max_examples:3 in
+    (match selected with
+     | [ { notes_excerpt; correct_verdict = Cal.Verdict_reject _; _ } ] ->
+         check (option string) "only this label's quote" expected (notes_excerpt :> string option)
+     | _ -> fail "one corrected approval expected");
+    let prompt = Cal.format_few_shot_block selected in
+    List.iter (fun sub ->
+      check bool "private review data stays out" true (Option.is_none (index_of ~sub prompt)))
+      [ req.completion_notes; "private model rationale"; "private labeler"; "private human rationale" ];
+    let quoted value = Yojson.Safe.to_string (`String value) in
+    check bool "the title is quoted" true (Option.is_some (index_of ~sub:(quoted req.task_title) prompt));
+    check bool "the exact note is quoted only while selected" (Option.is_some expected)
+      (Option.is_some (index_of ~sub:(quoted text) prompt))
+  in
+  label None;
+  block None;
+  label (Some shared);
+  block (Some text);
+  label None;
+  block None;
+  let store = Cal.store ~base_path in
+  let fields =
+    match Dated_jsonl.read_recent store 1 with
+    | [ `Assoc fields ] -> fields
+    | _ -> fail "expected a recorded correction"
+  in
+  Dated_jsonl.append store (`Assoc (("shared_note", `String (String.make 201 'a')) :: fields));
+  match Cal.select_examples ~base_path ~max_examples:3 with
+  | Error (Cal.Incomplete_history 1) -> ()
+  | Error _ | Ok _ -> fail "an invalid quotation cannot revive an older one"
 
 (* ================================================================ *)
 (* Test Suite                                                        *)
@@ -593,5 +639,6 @@ let () =
       test_case "empty" `Quick test_select_examples_empty;
       test_case "format empty" `Quick test_format_few_shot_block_empty;
       test_case "format nonempty" `Quick test_format_few_shot_block_nonempty;
+      test_case "one human judgment shares one note" `Quick test_share_applies_to_one_human_judgment;
     ];
               ]

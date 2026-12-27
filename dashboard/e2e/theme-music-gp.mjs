@@ -89,6 +89,7 @@ async function openGp(base) {
       if (request.op === 'list') return { projects: [song] }
       if (request.op === 'open') return song
       if (request.op !== 'import') throw new Error('Unexpected command ' + request.op)
+      if (request.gpCopy !== true) throw new Error('Missing project copy title')
       const saved = load(Uint8Array.from(atob(request.data), ch => ch.charCodeAt(0)))
       results.imports++
       const first = score => score.tracks[0].staves[0].bars[0].voices[0].beats
@@ -157,6 +158,13 @@ export async function checkGpEditor(page, url, directory, size) {
     assert.deepEqual(await app.evaluate(({ results }) => results),
       { imports: 1, attacks: 6, palmMute: [true, false, false, false], repeat: 2, sourceUnchanged: true })
     await pick('close').click()
+    await dialog.waitFor({ state: 'detached' })
+    await studio.locator('[data-el=gpEditor]').click()
+    await dialog.evaluate(openEditor => openEditor.close())
+    await studio.locator('.ms-gp-editor').waitFor({ state: 'detached' })
+    await studio.locator('[data-el=gpEditor]').click()
+    await dialog.locator('[data-gp=paper] svg').first().waitFor()
+    await page.keyboard.press('Escape')
     await dialog.waitFor({ state: 'detached' })
     await studio.locator('[data-print=open]').click()
     await studio.locator('[data-print=preview] svg').first().waitFor()

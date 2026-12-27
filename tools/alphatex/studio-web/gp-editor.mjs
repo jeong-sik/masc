@@ -175,7 +175,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     report('새 프로젝트에 저장하고 있습니다.')
     try {
       const current = archive.current
-      const result = await bridge.command({ op: 'import', name: name() + '.gp', data: bridge.encode(current.bytes) })
+      const result = await bridge.command({ op: 'import', gpCopy: true, name: name() + '.gp', data: bridge.encode(current.bytes) })
       if (!active()) return
       archive.saved(current.id)
       report('프로젝트 목록에 “' + result.title + '” 사본을 저장했습니다.')
@@ -198,6 +198,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
   function dispose() {
     if (disposed) return
     disposed = true
+    dialog.onclose = null
     surface.destroy()
     player?.close()
     dialog.remove()
@@ -233,6 +234,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
   ui.download.onclick = download
   ui.close.onclick = leave
   dialog.oncancel = event => { event.preventDefault(); leave() }
+  dialog.onclose = dispose
   dialog.onkeydown = event => {
     event.stopPropagation()
     if (pending || event.isComposing) return

@@ -82,7 +82,9 @@ const PAGES: readonly (readonly [what: string, told: readonly string[], html: st
     11:17 21:11 1,111 loaves of bread a day<i style="position:absolute;left:9em;top:0;bottom:0;width:2em;background:${DARK}"></i></p>`],
   ['the lower side of a box through a text that has grown past it', ['struck', 'outside'],
     `<p style="box-sizing:border-box;width:240px;height:64px;margin:0 0 80px;padding:0 12px;border:1px solid ${DARK}">${TEXT}</p>`],
-  // The picture of half the size shows such a line with a contrast below 2.
+  // A picture of half the size shows such a line with a contrast below 2. One of the full size does so too with this line of a drawing, which lies between two rows of points.
+  ['a grey line of a chart through its number', ['struck'],
+    `<svg style="display:block" width="300" height="60"><path d="M0 30H300" stroke="#6b7280"/><text x="60" y="35" fill="${DARK}">5.9</text></svg>`],
   ['a dashed grey line that ends with the words, and is crossed by an upright one before they begin', ['struck'], `<p style="position:relative;width:max-content">Twelve loaves of bread
     ${across('left:-12px;right:0;top:50%;border-top:1px dashed #6b7280')}${across('left:-6px;top:0;height:100%;border:0;border-left:1px solid')}</p>`],
   ['words that are crossed out: by a style, by what they stand in, by a line as long as they are, and together with their unit', [],
@@ -236,9 +238,10 @@ test('what hides a text or runs through it is named, and a text in the colour of
     const { measured } = await see(browser, `<p style="position:relative;width:max-content">Sixty loaves<b style="position:absolute;left:1em;top:0;width:3em;height:100%;background:#b5532a"></b></p>
       <div style="position:relative;padding:20px;height:120px;background:#b5532a;font:700 24px/1 sans-serif">Bread for sale<b style="position:absolute;left:40px;top:4px;writing-mode:vertical-rl;color:#fff;font:60px/1 sans-serif">██</b></div>
       <div style="position:relative;height:30px"><i style="position:absolute;width:2em;height:30px;background:${DARK}"></i><p style="position:absolute;left:10px;margin:0">01:10 oven on</p></div>
-      <p style="position:relative;width:max-content">Twelve loaves${across('left:-12px;right:-12px;top:50%')}</p>`)
+      <p style="position:relative;width:max-content">Twelve loaves${across('left:-12px;right:-12px;top:50%')}</p>
+      <p style="position:relative;width:max-content;margin-top:1500px">Thirteen loaves${across('left:-12px;right:-12px;top:50%')}</p>`)
     const broken = measured.filter(m => CHECKS.some(limit => limit.check === m.check && verdictOf(limit, [m]).kind === 'broken'))
-    assert.deepEqual(broken.map(m => [m.check, ...m.say.match(/\be\d+\b/g) ?? []]), [['covered', 'e2', 'e1'], ['covered', 'e4', 'e3'], ['contrast', 'e7', 'e6'], ['struck', 'e8', 'e9']])
+    assert.deepEqual(broken.map(m => [m.check, ...m.say.match(/\be\d+\b/g) ?? []]), [['covered', 'e2', 'e1'], ['covered', 'e4', 'e3'], ['contrast', 'e7', 'e6'], ['struck', 'e8', 'e9'], ['struck', 'e10', 'e11']])
   } finally { await browser.close() }
 })
 

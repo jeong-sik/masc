@@ -18,7 +18,7 @@ import { type Prints, prints } from './prints.ts'
 import { drawAll, rest, settleAll } from './rest.ts'
 import { largestRoom, type Room } from './room.ts'
 import { FAR, goesLeft, holdLeft, letGo } from './side.ts'
-import { around, strengths, strikesIn } from './struck.ts'
+import { placesOf, strengths, strikesIn, type Struck } from './struck.ts'
 import { readStyles, type Written } from './styles.ts'
 import { type Unread, unreadOf } from './unread.ts'
 import { readWorn, type Worn } from './worn.ts'
@@ -214,7 +214,8 @@ export async function draw(browser: Browser, html: string): Promise<Drawing> {
         const near = await pixels({ x, y, width, height }, scale)
         figures.push(figured({ ...f, x: f.x - x, y: f.y - y }, near, scale) ?? far)
       }
-      const strikes = strikesIn(facts.lines, bare, HALF), part = around(strikes), struck = part ? strengths(strikes, await pixels(part, 1), part) : []
+      const struck: Struck[] = []
+      for (const { here, place } of placesOf(strikesIn(facts.lines, bare, HALF))) struck.push(...strengths(here, await pixels(place, CLOSE), place, CLOSE))
       // Over a picture or a gradient no style tells what is around a field.
       const controls = facts.controls.map(c => (c.bounds && !c.bounds.on ? { ...c, bounds: { ...c.bounds, on: groundAround(c.bounds, bare, HALF) ?? null } } : c))
       const loud = loudOn(palette), shade = [...facts.lines, ...facts.typed].some(l => l.cast && l.within) ? await painted('transparent', true) : undefined

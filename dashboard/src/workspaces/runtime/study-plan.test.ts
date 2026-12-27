@@ -1,8 +1,19 @@
 import { describe, expect, it } from 'vitest'
 import { readStudyReceipt } from './study-control'
-import { starterPlan, storedPlan, studyAction } from './study-plan'
+import { editRuns, whenEditArguments } from '../work/schedule-when'
+import { starterPlan, storedPlan, studyAction, studyTime } from './study-plan'
 
 describe('study modes', () => {
+  it('keeps the installation clock in the request when the browser cannot preview that region', () => {
+    const now = Date.UTC(2026, 11, 27)
+    const zone = 'Example/Server_City'
+    const edit = studyTime(now, zone)
+    expect(editRuns(edit, now, 1).preview).toBeNull()
+    expect(whenEditArguments(edit, now)).toMatchObject({
+      ok: true, value: { recurrence_kind: 'cron', recurrence_timezone: zone },
+    })
+  })
+
   it('leaves actions with other semantics in the general editor', () => {
     expect(storedPlan({ kind: 'export' })).toBeNull()
     expect(storedPlan({ kind: 'compose', questions: 2, custom: 1 })).toBeNull()

@@ -3,7 +3,6 @@ import { html } from '../../lib/html'
 import { err, ok, type Result } from '../../lib/result'
 import { isRecord } from '../../lib/type-guards'
 import { newWhenEdit, type WhenEdit } from '../work/schedule-when'
-import { calendarZone } from '../work/schedule-zone'
 
 const formats = [
   { mode: 'mixed', name: '섞어 풀기', hint: '새 자료와 아직 헷갈리는 내용을 선택형과 서술형으로 풉니다.' },
@@ -23,9 +22,9 @@ export const starterPlan: StudyPlan = { mode: 'mixed', questions: '3', windowHou
 
 export function studyTime(now: number, zone: string): WhenEdit {
   const initial = newWhenEdit(now)
-  const weekly = initial.draft.weekly
-  return { ...initial, draft: { ...initial.draft, kind: 'weekly',
-    weekly: calendarZone(zone) === null ? weekly : { ...weekly, zone } } }
+  // The server checks the region. Missing browser rules only prevent a preview.
+  const weekly = { ...initial.draft.weekly, zone }
+  return { ...initial, draft: { ...initial.draft, kind: 'weekly', weekly } }
 }
 
 const positive = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n > 0

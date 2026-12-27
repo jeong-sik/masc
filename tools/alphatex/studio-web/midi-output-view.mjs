@@ -81,7 +81,7 @@ export function midiOutputView(tracks, selection) {
     </footer>`
   const ui = Object.fromEntries([...dialog.querySelectorAll('[data-output]')].map(el => [el.dataset.output, el]))
   ui.port.append(option('', '기기를 연결하세요'))
-  ui.scope.append(option('selection', selection + ' · 첫 연주'))
+  if (selection) ui.scope.append(option('selection', selection + ' · 첫 연주'))
   for (const [i, track] of tracks.entries()) ui.part.append(option(i, (i + 1) + '. ' + (track.name || '트랙')))
 
   // Two interfaces of the same model can have the same browser label.

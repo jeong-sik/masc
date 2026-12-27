@@ -196,11 +196,11 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
   }
   function inspect() {
     for (const node of ui.tabs.children) node.setAttribute('aria-pressed', String(node.dataset.panel === page))
-    ui.span.setAttribute('aria-pressed', String(pos.bar !== pos.anchor || isBeatRange(pos)))
+    ui.span.setAttribute('aria-pressed', String(selected() && (pos.bar !== pos.anchor || isBeatRange(pos))))
     ui.span.textContent = !selected() ? '선택 없음' : pos.bar === pos.anchor && !isBeatRange(pos) ? '구간 선택' : passageName(pos)
     ui.span.setAttribute('aria-label', selected() ? '마디 구간 편집' : '마지막 위치 다시 선택')
     ui.span.title = selected() ? '' : '마지막 위치 다시 선택 · Enter'
-    ui.meter.disabled = ui.repeat.disabled = !selected()
+    ui.clearSelection.disabled = ui.meter.disabled = ui.repeat.disabled = !selected()
     updatePalette()
     overview.update(archive.current, pos)
     rehearsal.update(archive.current, pos)
@@ -389,12 +389,15 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     if (external || pending || !entry.commit()) return
     stop()
     const opened = archive.current
-    const { first, last } = selectedBars(pos)
+    const chosen = selected() ? { ...pos } : null
     try {
       external = openMidiOutput(host, {
         tracks: opened.score.tracks,
-        selection: '선택 구간 (' + (first + 1) + (last === first ? '' : '–' + (last + 1)) + '마디)',
-        perform: part => archive.performance({ listen: true, part }), ticks: writtenRange,
+        selection: chosen && {
+          label: '선택 구간 (' + passageName(chosen) + ')',
+          ticks: take => fromPlayedBeats(take, chosen),
+        },
+        perform: part => archive.performance({ listen: true, part }),
         signal: bridge.signal, current: () => active() && archive.current === opened,
         closed() { external = null; if (active()) ui.midiOut.focus() },
       })
@@ -526,6 +529,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
   ui.after.onclick = e => select({ bar: pos.bar + 1, beat: 0, note: 0, anchor: e.shiftKey ? pos.anchor : undefined })
   ui.unit.onchange = () => mode(ui.unit.value)
   ui.span.onclick = () => selected() ? openPanel(isBeatRange(pos) ? 'passage' : 'range') : resumeSelection()
+  ui.clearSelection.onclick = clear
   ui.meter.onclick = () => openPanel('range')
   ui.play.onclick = () => rehearsal.toggle(false)
   ui.repeat.onclick = () => rehearsal.toggle(true)

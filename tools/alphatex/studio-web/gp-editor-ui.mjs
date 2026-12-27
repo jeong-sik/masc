@@ -49,6 +49,7 @@ export function shell(host) {
       <button data-gp="after" aria-label="다음 마디">›</button>
       <button data-gp="entry" title="악보에서 ↑↓로 줄을 고르고 숫자로 프렛을 입력합니다. Enter로 확정합니다." hidden></button>
       <button data-gp="span" aria-label="마디 구간 편집"></button>
+      <button data-gp="clearSelection" aria-keyshortcuts="Escape" title="음표와 구간 선택 해제 (Esc)">선택 해제</button>
       <select data-gp="unit" aria-label="악보에서 드래그할 때">
         <option value="bars">마디 선택</option><option value="beats">박 선택</option>
         <option value="string">운지 이동</option>

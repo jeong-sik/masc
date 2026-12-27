@@ -164,7 +164,7 @@ class PublishedRecordTests(unittest.TestCase):
         self.assertEqual(self.published(), (package, record))
 
         for path in ("addons/radio/worker.py", "addons/protocol.py", "addons/radio/lane.toml",
-                     "addons/radio/skills/radio/SKILL.md"):
+                     "addons/radio/skills/radio/SKILL.md", "addons/radio/skills/radio/안내.md"):
             with self.subTest(path):
                 before = record
                 changed = self.commit(path, f"Change {path}")
@@ -181,7 +181,9 @@ class PublishedRecordTests(unittest.TestCase):
         # leave the radio source ID and timestamp untouched.
         for ignored in (
             "addons/radio/README.md",
+            "addons/radio/안내.md",
             "lib/radio_recording/test/test_radio_recording.ml",
+            "lib/radio_recording/test/자료.ml",
             "lib/radio_recording_wire/test/test_radio_recording_wire.ml",
             "bin/masc_radio_heard.ml",
             "lib/radio_web/radio_web.ml",
@@ -203,6 +205,7 @@ class PublishedRecordTests(unittest.TestCase):
             "lib/radio_clock_report/radio_clock_report.ml",
             "lib/radio_clock_wire/radio_clock_wire.ml",
             "lib/radio_recording/radio_recording.ml",
+            "lib/radio_recording/자료.ml",
             "lib/radio_recording_laws/radio_recording_laws.ml",
             "lib/radio_recording_wire/radio_recording_wire.ml",
             "lib/radio_source/dune",
@@ -638,31 +641,20 @@ class SourceIdDuneClosureTests(unittest.TestCase):
         script = ROOT / "scripts/lib/radio-source-id.sh"
         record = json.loads(subprocess.check_output(["sh", str(script), str(ROOT)], text=True))
         self.assertRegex(record["source"], rf"\A(?:{OBJECT_ID.pattern})\Z")
-        stamp = subprocess.check_output(["sh", str(script), "--ocaml"], cwd=ROOT, text=True)
+        # Materialize the committed inputs in a private index and work tree.
+        # The developer may be editing those files. The fixture above exercises
+        # dirty inputs without reimplementing the generator's checks here.
         watched = subprocess.check_output(["sh", str(script), "--paths"], cwd=ROOT, text=True).splitlines()
-        pathspecs = [
-            *watched,
-            ":(exclude,glob)addons/radio/*.md",
-            ":(exclude,glob)lib/*/test/**",
-        ]
-        dirty_worktree = subprocess.run(
-            ["git", "--no-replace-objects", "--no-optional-locks", "-C", str(ROOT),
-             "diff", "--quiet", "--no-ext-diff", "--no-textconv", "HEAD", "--", *pathspecs],
-        ).returncode != 0
-        dirty_index = subprocess.run(
-            ["git", "--no-replace-objects", "--no-optional-locks", "-C", str(ROOT),
-             "diff", "--cached", "--quiet", "--no-ext-diff", "--no-textconv", "HEAD", "--", *pathspecs],
-        ).returncode != 0
-        untracked = subprocess.check_output(
-            ["git", "--no-replace-objects", "--no-optional-locks", "-C", str(ROOT),
-             "ls-files", "--others", "--exclude-standard", "--", *pathspecs],
-            text=True,
-        ).strip()
-        if dirty_worktree or dirty_index or untracked:
-            self.assertEqual(stamp, "let stamp : string option = None\n")
-        else:
-            expected_at = "unknown" if record["changed_at"] is None else str(record["changed_at"])
-            self.assertEqual(stamp, f'let stamp : string option = Some "{record["source"]}@{expected_at}"\n')
+        git_dir = subprocess.check_output(["git", "rev-parse", "--absolute-git-dir"], cwd=ROOT, text=True).strip()
+        with tempfile.TemporaryDirectory() as checkout:
+            env = dict(os.environ, GIT_DIR=git_dir, GIT_WORK_TREE=checkout,
+                       GIT_INDEX_FILE=str(Path(checkout) / "index"))
+            subprocess.run(["git", "read-tree", "HEAD"], cwd=checkout, env=env, check=True)
+            paths = subprocess.check_output(["git", "ls-files", "-z", "--", *watched], cwd=checkout, env=env)
+            subprocess.run(["git", "checkout-index", "-z", "--stdin"], cwd=checkout, env=env, input=paths, check=True)
+            stamp = subprocess.check_output(["sh", str(script), "--ocaml"], cwd=checkout, env=env, text=True)
+        expected_at = "unknown" if record["changed_at"] is None else str(record["changed_at"])
+        self.assertEqual(stamp, f'let stamp : string option = Some "{record["source"]}@{expected_at}"\n')
 
 
 if __name__ == "__main__":

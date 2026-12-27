@@ -6,6 +6,7 @@ import { relocateEvents } from './gp-continuity.mjs'
 import { arrangeEvents, copyEvents } from './gp-range-events.mjs'
 import { arrangeMix, copyMixSpan } from './gp-range-mix.mjs'
 import { bindMix } from './gp-mix-edit.mjs'
+import { pasteCopies } from './gp-paste-options.mjs'
 import { checkInstruments, checkWritten, insertion, instruments, rememberBars, selection } from './gp-range-structure.mjs'
 
 const clips = new WeakMap()
@@ -42,7 +43,7 @@ function arrange(tree, score, pieces, deleting) {
     if (deleting.first === 0) one(one(tree.root, 'MasterTrack'), 'Anacrusis')?.remove()
   } else arrangeEvents(tree, spans, score.tempo)
   const plan = [], masters = []
-  for (const { start, end, clip } of spans) {
+  for (const [piece, { start, end, clip }] of spans.entries()) {
     const rows = clip ? clip.tree.masters.map(master => tree.doc.importNode(master, true))
       : tree.masters.slice(start, end)
     if (clip) {
@@ -54,7 +55,7 @@ function arrange(tree, score, pieces, deleting) {
       throw new Error('원본과 읽어 들인 악보의 마디 수가 달라 편집을 취소했습니다.')
     for (const [i, entry] of entries.entries()) {
       masters.push(rows[i])
-      plan.push({ ...entry, copy: !!clip })
+      plan.push({ ...entry, copy: clip ? piece + 1 : 0, omit: clip?.omit })
     }
   }
   const slots = score.tracks.reduce((n, track) => n + track.staves.length, 0)
@@ -78,14 +79,15 @@ function arrange(tree, score, pieces, deleting) {
   return checkWritten(masters, plan)
 }
 
-export function pasteWritten(block, before) {
-  return (tree, score, _views, archiveId) => {
+export function pasteWritten(block, before, options = {}) {
+  return (tree, score, _views, archiveId, engine) => {
     const clip = clips.get(block)
     if (!clip || clip.archiveId !== archiveId)
       throw new Error('이 악보 창에서 복사한 마디만 붙여넣을 수 있습니다.')
     checkInstruments(tree, score, clip.instruments)
     insertion(tree, score, before)
-    return arrange(tree, score, [span(0, before), span(block.first, block.last + 1, clip),
+    const copies = pasteCopies(clip, options, new engine.Settings().importer.maxDecodingBufferSize)
+    return arrange(tree, score, [span(0, before), ...copies.map(c => span(block.first, block.last + 1, c)),
       span(before, tree.masters.length)])
   }
 }

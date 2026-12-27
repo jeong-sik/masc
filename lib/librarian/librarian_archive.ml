@@ -591,352 +591,596 @@ let checkpoint_joins versions live =
   | Some _, _ | None, _ -> false
 ;;
 
+(* {1 The live log} *)
+
+module Generation = Laws.Generation
+
+(* What the first row of the live log says of the changes before it. *)
+type opening =
+  | Unread  (** There is no row, or the first one does not decode. *)
+  | Started_here
+  | Checkpointed  (** They are in the archive. *)
+  | Headless  (** They are gone: a journal begins with a start or a checkpoint. *)
+
+type live_log =
+  { opening : opening
+  ; restarted : bool  (** A start stands below the first row too. *)
+  ; origin_known : bool
+        (** Memory began empty, and each fact that left it since left a row. *)
+  ; commits : Change.t list  (** The newest first. *)
+  ; damaged : Opaque_rows.t
+  ; lines : int
+  ; span : Generation.span  (** The rows after the last start. *)
+  ; last : (int * Log.line) option
+        (** Where the last row ends. An undecodable row leaves [None], but
+            [span] still has the last known sequence of this start. *)
+  }
+
+let no_live_rows =
+  { opening = Unread; restarted = false; origin_known = true; commits = []
+  ; damaged = Opaque_rows.empty; lines = 0; span = { first = 0; tip = 0 }; last = None }
+;;
+
+let after_cause live (cause : Log.cause) =
+  let first = live.lines = 0 in
+  match cause with
+  | Checkpoint _ -> if first then { live with opening = Checkpointed } else live
+  | Adopt _ ->
+    (* The snapshot adopted here does not follow from the rows before
+       it: a fact it lacks left them no exit. *)
+    { live with origin_known = false; opening = (if first then Headless else live.opening) }
+  | Direct _ | Read _ | Make_room _ | Skip _ | Molt_and_synthesize _ ->
+    if first then { live with origin_known = false; opening = Headless } else live
+;;
+
+let read_live_row live (row : Log_store.scanned) raw =
+  let past = row.at + String.length raw + 1 in
+  let count entry live =
+    { live with lines = live.lines + 1; span = Generation.next live.span entry }
+  in
+  match row.line with
+  | Error _ ->
+    let damaged =
+      remember_raw ~origin:Live_log ~at:row.at ~after_seq:live.span.tip raw live.damaged
+    in
+    count Generation.Damage { live with damaged; last = None }
+  | Ok (Log.Started { at; turn_log; revision; snapshot; _ } as line) ->
+    let first = live.lines = 0 in
+    let empty = Librarian_envelope.empty ~at ~turn_log in
+    let fresh = revision = empty.revision && snapshot = Librarian_envelope.digest empty in
+    count (Generation.Started past)
+      { live with
+        opening = (if first then Started_here else live.opening)
+      ; restarted = live.restarted || not first
+      ; origin_known = Laws.inherit_origin live.origin_known first fresh
+      ; last = Some (past, line)
+      }
+  | Ok (Committed commit as line) ->
+    let live = after_cause live commit.cause in
+    count (Generation.Commit commit.seq)
+      { live with
+        commits = Change.of_commit ~line_at:row.at commit :: live.commits
+      ; last = Some (past, line)
+      }
+;;
+
+(* {1 The archive} *)
+
+type cold_archive =
+  { removals : left list  (** The last one written first. *)
+  ; versions : Change.t list By_seq.t
+  ; damaged : Opaque_rows.t
+  ; complete_end : int  (** Where its complete rows end. *)
+  ; after_seq : int
+  ; folded : folded option
+  ; counters : Memory_id_clset.scan option
+        (** [None] after a counter that does not decode. *)
+  ; footer : (coverage * int) option  (** The last one, and where it ends. *)
+  ; repeated_footer : bool
+  }
+
+let no_cold_rows =
+  { removals = []; versions = By_seq.empty; damaged = Opaque_rows.empty; complete_end = 0
+  ; after_seq = 0; folded = None; counters = Some Memory_id_clset.start; footer = None
+  ; repeated_footer = false }
+;;
+
+let read_cold_row (cold : cold_archive) (at, raw, row) =
+  let cold = { cold with complete_end = at + String.length raw + 1 } in
+  let keep_raw () =
+    remember_raw ~origin:Cold_archive ~at ~after_seq:cold.after_seq raw cold.damaged
+  in
+  match row with
+  | Error `Malformed_counter -> { cold with counters = None; damaged = keep_raw () }
+  | Ok Invalid -> { cold with damaged = keep_raw () }
+  | Ok (Opaque marker) -> { cold with damaged = Opaque_rows.add marker cold.damaged }
+  | Ok (Detail change) ->
+    { cold with
+      versions = add_change cold.versions change
+    ; after_seq = max cold.after_seq change.seq
+    }
+  | Ok (Left removal) -> { cold with removals = removal :: cold.removals }
+  | Ok (Folded boundary) -> { cold with folded = add_folded cold.folded boundary }
+  | Ok (Id_counts row) ->
+    { cold with
+      counters = Option.map (fun scan -> Memory_id_clset.accept scan row) cold.counters
+    }
+  | Ok (Coverage summary) ->
+    { cold with
+      repeated_footer = cold.repeated_footer || Option.is_some cold.footer
+    ; footer = Some (summary, cold.complete_end)
+    ; folded =
+        Option.fold ~none:cold.folded ~some:(add_folded cold.folded) summary.folded_detail
+    }
+;;
+
+(* A fragment in the atomically published archive is evidence of damage.
+   Keep its exact bytes opaque even when those bytes alone parse as JSON. *)
+let read_fragment path (cold : cold_archive) ~end_offset =
+  let at = cold.complete_end in
+  let length = end_offset - at in
+  match
+    Fs_compat.load_owned_regular_file_range ~ownership_root:(Filename.dirname path) ~offset:at
+      ~max_bytes:length path
+  with
+  | Ok (Some row)
+    when row.snapshot.file_size = end_offset
+         && String.length row.content = length
+         && not (String.contains row.content '\n') ->
+    let damaged =
+      remember_raw ~origin:Cold_fragment ~at ~after_seq:cold.after_seq row.content cold.damaged
+    in
+    Ok { cold with damaged }
+  | Ok _ -> Error Private_jsonl_scan.Moved
+  | Error error ->
+    let detail = Fs_compat.owned_regular_file_read_error_to_string error in
+    Error (Private_jsonl_scan.Read_failed { path; detail })
+;;
+
+let read_cold path =
+  let open Result.Syntax in
+  let* cold =
+    Private_jsonl_scan.fold_decoded path ~rows_per_read:128
+      ~decode:(fun ~at raw -> at, raw, decode_cold raw)
+      ~init:no_cold_rows ~f:read_cold_row
+  in
+  match Fs_compat.read_private_jsonl_tail_locked_result path ~max_bytes:1 with
+  | Fs_compat.Private_file_failed error
+  | Private_file_failed_with_cleanup_failure { error; _ } ->
+    let detail = Fs_compat.Private_jsonl_tail.error_to_string error in
+    Error (Private_jsonl_scan.Read_failed { path; detail })
+  | Private_file_succeeded tail
+  | Private_file_succeeded_with_cleanup_failure { value = tail; _ } ->
+    (match tail with
+     | Fs_compat.Private_jsonl_tail.Tail_present { incomplete_tail = true; end_offset; _ }
+       when end_offset > cold.complete_end -> read_fragment path cold ~end_offset
+     | Tail_present { incomplete_tail = false; end_offset; _ }
+       when end_offset = cold.complete_end -> Ok cold
+     | Tail_missing when cold.complete_end = 0 -> Ok cold
+     | Tail_missing | Tail_present _ -> Error Private_jsonl_scan.Moved)
+;;
+
+let last_archived (cold : cold_archive) =
+  let folded_end = through_seq cold.folded in
+  match By_seq.max_binding_opt cold.versions with
+  | None -> folded_end
+  | Some (seq, _) -> max seq folded_end
+;;
+
+(* Folding discards the original sequence numbers of old removals.
+   The footer still declares how many such rows should be present. *)
+let footer_matches (cold : cold_archive) =
+  match cold.footer with
+  | None -> true
+  | Some (coverage, footer_end) ->
+    let conflicts =
+      By_seq.fold
+        (fun _ copies n -> match copies with _ :: _ :: _ -> n + 1 | [] | [ _ ] -> n)
+        cold.versions 0
+    in
+    footer_end = cold.complete_end
+    && coverage.last_seq = last_archived cold
+    && coverage.unsequenced_rows = List.length cold.removals
+    && coverage.unreadable_rows = Opaque_rows.cardinal cold.damaged
+    && coverage.conflicting_sequences = conflicts
+    && coverage.detail_rows = By_seq.cardinal cold.versions - conflicts
+;;
+
+let cut_of (cold : cold_archive) = Option.bind cold.footer (fun (coverage, _) -> coverage.cut)
+
+(* {1 Both files as one journal} *)
+
+(* After a start, cold sequences can only be copies published before the live
+   rename. Never fill a hole or mask a new commit using the sequence numbers of
+   a different incarnation. *)
+let archive_only_copies (live : live_log) (cold : cold_archive) =
+  match live.opening with
+  | Unread | Checkpointed | Headless -> true
+  | Started_here ->
+    let unmatched =
+      List.fold_left
+        (fun left_over (row : Change.t) ->
+           match By_seq.find_opt row.seq left_over with
+           | Some [ copy ] when Change.same_event row copy -> By_seq.remove row.seq left_over
+           | Some _ | None -> left_over)
+        cold.versions live.commits
+    in
+    By_seq.is_empty unmatched
+    && (Option.is_none cold.folded || not (By_seq.is_empty cold.versions))
+;;
+
+type joined =
+  { live : live_log
+  ; cold : cold_archive
+  ; only_copies : bool  (** See [archive_only_copies]. *)
+  ; versions : Change.t list By_seq.t
+  ; opaque : Opaque_rows.t
+  ; changes : Change.t list  (** After the fold, one for each sequence, in order. *)
+  ; conflicts : Change.t list
+  ; unreadable : int
+  }
+
+let join (live : live_log) (cold : cold_archive) =
+  let opaque = Opaque_rows.union live.damaged cold.damaged in
+  let versions = List.fold_left add_change cold.versions live.commits in
+  let is_folded (c : Change.t) =
+    Option.fold ~none:false ~some:(fun f -> c.seq <= f.through_seq) cold.folded
+  in
+  let changes, conflicts, unreadable =
+    By_seq.fold
+      (fun _ copies (changes, conflicts, n) ->
+         match copies with
+         | [ one ] when is_folded one -> changes, conflicts, n
+         | [ one ] -> one :: changes, conflicts, n
+         | many -> changes, List.rev_append many conflicts, n + 1)
+      versions
+      ([], [], Opaque_rows.cardinal opaque)
+  in
+  { live; cold; only_copies = archive_only_copies live cold; versions; opaque
+  ; changes = List.rev changes; conflicts; unreadable }
+;;
+
+(* A start below the first row, or a first row that is neither a start nor a
+   checkpoint. *)
+let origin_is_broken (live : live_log) =
+  live.restarted
+  ||
+  match live.opening with
+  | Headless -> true
+  | Unread | Started_here | Checkpointed -> false
+;;
+
+(* A pre-change writer could have published the old removal sidecar while
+   the corresponding live log was still visible. Only suppress an exact
+   removal occurrence. Repeated changes to a fact at other times survive. *)
+let not_copied journal =
+  let known = Hashtbl.create 16 in
+  List.iter
+    (fun (c : Change.t) ->
+       List.iter
+         (fun (fact, removal) -> Hashtbl.replace known (fact, removal, c.at) ())
+         c.removed)
+    journal.changes;
+  let folded = Option.is_some journal.cold.folded in
+  let sealed = Option.is_some journal.cold.footer in
+  fun (e : left) -> Laws.Replay.keep folded sealed (Hashtbl.mem known (e.fact, e.removal, e.at))
+;;
+
+(* {1 What the archive vouches for} *)
+
+type counted =
+  { counts : Memory_id_clset.t option
+  ; legacy : int option  (** The prefix that a header of the first version declares. *)
+  ; invalid : bool
+  }
+
+let read_counters (cold : cold_archive) ~unsequenced =
+  let unusable = { counts = None; legacy = None; invalid = true } in
+  match cold.counters with
+  | None -> unusable
+  | Some scan ->
+    (match Memory_id_clset.finish scan ~seed:(fun () -> seed_counts unsequenced) with
+     | Error () -> unusable
+     | Ok counts ->
+       { counts; legacy = Memory_id_clset.legacy_frontier scan; invalid = cold.repeated_footer })
+;;
+
+(* The last sequence before which exits can be missing. *)
+let unknown_through journal counted ~unsequenced =
+  let { live; cold; changes; _ } = journal in
+  let exact_prefix =
+    (not counted.invalid)
+    &&
+    match counted.counts with
+    | Some counts ->
+      Memory_id_clset.has_exact_coverage counts ~through_seq:(through_seq cold.folded)
+    | None -> Option.is_none cold.folded && List.is_empty unsequenced
+  in
+  let complete = live.origin_known && exact_prefix in
+  match live.opening, cut_of cold, changes with
+  | Started_here, cut, _ ->
+    if complete && Option.is_none cut && journal.only_copies then None else Some 0
+  | (Unread | Checkpointed | Headless), Some cut, _ -> Some cut.since
+  | Checkpointed, None, first :: _
+    when first.seq = 1 && Option.is_none cold.footer && Option.is_none cold.folded ->
+    (* The first checkpoint can follow an import directly. A missing
+       archive can no longer tell that origin from an empty start. *)
+    Some 0
+  | Checkpointed, None, first :: _ when first.seq > 1 && Option.is_none cold.folded ->
+    (* Older checkpoints may have only the unsequenced removal
+       sidecar. Its missing prefix must not hide later withdrawals. *)
+    Some (first.seq - 1)
+  | (Unread | Checkpointed | Headless), None, _ -> if complete then None else Some 0
+;;
+
+(* A header of the first version declares a complete prefix. The footer, the
+   removals or the checkpoint after it can show that it is not of this fold. *)
+let legacy_contradicted journal counted ~unsequenced =
+  let { live; cold; _ } = journal in
+  match live.opening, cut_of cold, counted, cold.folded, cold.footer with
+  | ( Checkpointed
+    , None
+    , { legacy = Some declared; counts = Some counts; _ }
+    , Some boundary
+    , Some (coverage, _) )
+    when declared = boundary.through_seq && declared > 0 ->
+    coverage.folded_detail <> cold.folded
+    || coverage.unsequenced_time <> removal_times unsequenced
+    || not
+         (exits_match boundary counts unsequenced && checkpoint_joins cold.versions live.commits)
+  | (Unread | Started_here | Checkpointed | Headless), _, _, _, _ -> false
+;;
+
+(* The folded removals that are known to come after the cut. [Error] when the
+   footer binds other rows than the archive holds. *)
+let witnessed_removals journal counted ~unsequenced ~not_copied =
+  let { live; cold; _ } = journal in
+  match cut_of cold with
+  | Some { since; witness_count; digest } ->
+    let stated = Laws.witnessed false (Some witness_count) cold.removals in
+    if List.length stated = witness_count && String.equal digest (witness_digest since stated)
+    then Ok (List.filter not_copied stated)
+    else Error ()
+  | None ->
+    (* A completed v1 fold no longer has a live prefix to replay. Its
+       unsealed ID counts remain partial. Carry its explicit exits into
+       the next witness footer without claiming an unbroken history. *)
+    let boundary = through_seq cold.folded in
+    let completed =
+      match live.opening with
+      | Checkpointed -> live.origin_known && not (origin_is_broken live)
+      | Unread | Started_here | Headless -> false
+    in
+    let footer_folds_the_same =
+      match cold.footer with
+      | Some (coverage, _) -> Option.is_some cold.folded && coverage.folded_detail = cold.folded
+      | None -> false
+    in
+    let intact =
+      Option.is_some counted.legacy
+      && (not counted.invalid)
+      && footer_matches cold
+      && journal.unreadable = 0
+      && footer_folds_the_same
+      && Laws.covers sequence boundary live.span.tip journal.changes
+    in
+    Ok (Laws.LegacyFold.exits completed intact counted.legacy boundary unsequenced)
+;;
+
+let history_of journal counted ~contradicted ~unsequenced ~not_copied =
+  let { live; cold; _ } = journal in
+  let since = unknown_through journal counted ~unsequenced in
+  let counted = { counted with invalid = counted.invalid || contradicted } in
+  let witnessed, invalid_metadata =
+    match witnessed_removals journal counted ~unsequenced ~not_copied with
+    | Ok witnessed -> witnessed, counted.invalid
+    | Error () -> [], true
+  in
+  (* Damage alone supplies no competing generation. Keep it available
+     for lossless re-archiving, without treating it as an empty start. *)
+  let live_tip =
+    if live.span.first = 0 && live.span.tip = 0 then None else Some live.span.tip
+  in
+  let retained : retained =
+    { opaque = journal.opaque; conflicts = journal.conflicts
+    ; counts_match = footer_matches cold && not invalid_metadata
+    ; invalid_metadata; since; witnessed; detached = false
+    ; live_only = []; live_tip; live_unreadable = journal.unreadable }
+  in
+  let history : history =
+    { unsequenced; changes = journal.changes; unreadable = journal.unreadable
+    ; live_lines = live.lines; folded = cold.folded; id_counts = counted.counts; retained }
+  in
+  (* A new Started row may name an imported snapshot or the last file
+     that survived log loss. A subsequent checkpoint replaces this row.
+     Carry the cut independently of the lower-bound counter header. *)
+  match since with
+  | None -> history
+  | Some _ ->
+    let counts = Memory_id_clset.mark_lower_bound (id_counts_through history []) in
+    { history with id_counts = Some counts }
+;;
+
+(* {1 A live log that holds its own start} *)
+
+(* A process may have stopped between publishing a fold and replacing live.
+   Replay the original rows to verify every folded removal, even past the
+   2,000-row detail limit. [Error] is an archive that does not come from these
+   rows. It remains intact, and the live journal still speaks for new exits but
+   cannot certify the missing prefix. *)
+let replay_live journal (history : history) =
+  let { live; cold; _ } = journal in
+  let boundary = through_seq cold.folded in
+  let prefix =
+    List.take_while (fun (c : Change.t) -> c.seq <= boundary) (List.rev live.commits)
+  in
+  let implied =
+    (left_of_history { history with unsequenced = []; changes = prefix } ~current:[]).left
+  in
+  let cut = cut_of cold in
+  (* Recover a missing legacy cut only from a matching replay.
+     Imported withdrawals precede every removal from this file. *)
+  let candidate = Laws.Replay.previous live.origin_known cold.removals implied in
+  let retained = history.retained in
+  let witnessed =
+    Laws.Recovery.candidate true (Option.is_some cut) boundary retained.witnessed candidate
+  in
+  let prior = if Option.is_some retained.since then witnessed else history.unsequenced in
+  if journal.only_copies && Laws.covers sequence 0 boundary prefix && prior = implied
+  then
+    replay_counts ~fresh:live.origin_known ~cut prefix history.id_counts
+    |> Result.map (fun id_counts ->
+      { history with id_counts; retained = { retained with witnessed } })
+  else Error ()
+;;
+
+(* Search can show historical exits, but they precede every change of the
+   new journal, regardless of seq. *)
+let exits_before_start journal (history : history) =
+  let cold = journal.cold in
+  let boundary = through_seq cold.folded in
+  let older =
+    By_seq.bindings cold.versions
+    |> List.filter_map (function
+      | seq, [ change ] when seq > boundary -> Some change
+      | _, _ -> None)
+  in
+  (left_of_history
+     { history with unsequenced = List.rev cold.removals; changes = older }
+     ~current:[])
+    .left
+;;
+
+(* Adoption can start numbering at one again after a broken line.
+   Group only rows after that last start and retain the raw prelude. *)
+let last_generation journal =
+  let { live; opaque; _ } = journal in
+  let changes, conflicts =
+    List.filter (fun (c : Change.t) -> Generation.contains live.span c.line_at) live.commits
+    |> List.fold_left add_change By_seq.empty
+    |> By_seq.bindings
+    |> List.partition_map (function
+      | _, [ change ] -> Either.Left change
+      | _, _ -> Either.Right ())
+  in
+  changes, Opaque_rows.cardinal opaque + List.length conflicts
+;;
+
+(* A clean sequence can be used once in each generation. The raw scan
+   retains both versions for recovery. Search counts a conflict only
+   when at least one generation disagrees with itself. [live_only]
+   contains only unambiguous sequences from the active generation. *)
+let unreadable_in_search journal ~live_only =
+  List.fold_left
+    (fun n (c : Change.t) ->
+       match By_seq.find_opt c.seq journal.cold.versions, By_seq.find_opt c.seq journal.versions with
+       | Some [ _ ], Some (_ :: _ :: _) -> n - 1
+       | _, _ -> n)
+    journal.unreadable live_only
+;;
+
+(* {1 The scan} *)
+
+(* The live log alone, when it holds a journal from its start. *)
+type own_journal =
+  { rows : Change.t list
+  ; undecodable : int
+  ; inherited : t  (** What search shows of the journal before it. *)
+  }
+
+type scan =
+  { history : history
+  ; last : (int * Log.line) option
+  ; own : own_journal option
+  }
+
 let scan_unlocked path =
   let open Result.Syntax in
   (* A checkpoint publishes the archive first. Capturing live before cold
      therefore sees either copy of every committed sequence, including when
      another process is between the two atomic renames. *)
-  let origin_known = ref true in
-  let started = ref false in
-  let broken_origin = ref false in
-  let checkpoint_first = ref false in
-  let module Generation = Laws.Generation in
-  let initial : Generation.span = { first = 0; tip = 0 } in
-  let* live, live_opaque, live_lines, generation, last =
-    Log_store.fold_with_raw path ~init:([], Opaque_rows.empty, 0, initial, None)
-      ~f:(fun (changes, opaque, count, span, _) row raw ->
-        let past = row.Log_store.at + String.length raw + 1 in
-        match row.Log_store.line with
-        | Ok (Log.Started { at; turn_log; revision; snapshot; _ } as line) ->
-          if count = 0 then started := true else broken_origin := true;
-          let empty = Librarian_envelope.empty ~at ~turn_log in
-          let fresh = revision = empty.revision && snapshot = Librarian_envelope.digest empty in
-          origin_known :=
-            Librarian_observation_laws.inherit_origin !origin_known (count = 0) fresh;
-          changes, opaque, count + 1, Generation.next span (Started past), Some (past, line)
-        | Ok (Committed commit as line) ->
-          (match commit.cause with
-           | Checkpoint _ -> if count = 0 then checkpoint_first := true
-           | Adopt _ ->
-             (* The snapshot adopted here does not follow from the rows before
-                it: a fact it lacks left them no exit. *)
-             origin_known := false;
-             if count = 0 then broken_origin := true
-           | Direct _ | Read _ | Make_room _ | Skip _ | Molt_and_synthesize _ ->
-             if count = 0 then (origin_known := false; broken_origin := true));
-          Change.of_commit ~line_at:row.at commit :: changes, opaque, count + 1,
-          Generation.next span (Commit commit.seq), Some (past, line)
-        | Error _ ->
-          changes, remember_raw ~origin:Live_log ~at:row.at ~after_seq:span.tip raw opaque,
-          count + 1, Generation.next span Damage, None)
-  in
-  let cold = Log_store.archive_path_of_log_path path in
-  let counters = ref (Some Memory_id_clset.start) in
-  let footer = ref None and repeated_footer = ref false in
-  let* old, versions, opaque, complete_end, after_seq, folded =
-    Private_jsonl_scan.fold_decoded cold ~rows_per_read:128
-      ~decode:(fun ~at raw -> at, raw, decode_cold raw)
-      ~init:([], By_seq.empty, Opaque_rows.empty, 0, 0, None)
-      ~f:(fun (old, versions, opaque, _, after_seq, folded) (at, raw, row) ->
-        let next = at + String.length raw + 1 in
-        let row = match row with
-          | Error `Malformed_counter -> counters := None; Invalid
-          | Ok value -> value
-        in
-        match row with
-        | Invalid -> old, versions, remember_raw ~origin:Cold_archive ~at ~after_seq raw opaque, next, after_seq, folded
-        | Opaque marker -> old, versions, Opaque_rows.add marker opaque, next, after_seq, folded
-        | Detail c -> old, add_change versions c, opaque, next, max after_seq c.seq, folded
-        | Left left -> left :: old, versions, opaque, next, after_seq, folded
-        | Folded boundary -> old, versions, opaque, next, after_seq, add_folded folded boundary
-        | Id_counts row ->
-          counters := Option.map (fun c -> Memory_id_clset.accept c row) !counters;
-          old, versions, opaque, next, after_seq, folded
-        | Coverage ({ folded_detail; _ } as summary) ->
-          if Option.is_some !footer then repeated_footer := true;
-          footer := Some (summary, next);
-          let folded = Option.fold ~none:folded ~some:(add_folded folded) folded_detail in
-          old, versions, opaque, next, after_seq, folded)
-  in
-  (* A fragment in the atomically published archive is evidence of damage.
-     Keep its exact bytes opaque even when those bytes alone parse as JSON. *)
-  let* opaque =
-    match Fs_compat.read_private_jsonl_tail_locked_result cold ~max_bytes:1 with
-    | Fs_compat.Private_file_failed err
-    | Private_file_failed_with_cleanup_failure { error = err; _ } ->
-      Error (Private_jsonl_scan.Read_failed { path = cold; detail = Fs_compat.Private_jsonl_tail.error_to_string err })
-    | Private_file_succeeded tail | Private_file_succeeded_with_cleanup_failure { value = tail; _ } ->
-      (match tail with
-       | Fs_compat.Private_jsonl_tail.Tail_present { incomplete_tail = true; end_offset; _ }
-         when end_offset > complete_end ->
-         let length = end_offset - complete_end in
-         (match Fs_compat.load_owned_regular_file_range ~ownership_root:(Filename.dirname cold)
-                  ~offset:complete_end ~max_bytes:length cold with
-          | Ok (Some row) when row.snapshot.file_size = end_offset && String.length row.content = length
-                               && not (String.contains row.content '\n') ->
-            Ok (remember_raw ~origin:Cold_fragment ~at:complete_end ~after_seq row.content opaque)
-          | Ok _ -> Error Private_jsonl_scan.Moved
-          | Error e -> Error (Private_jsonl_scan.Read_failed
-              { path = cold; detail = Fs_compat.owned_regular_file_read_error_to_string e }))
-       | Tail_missing when complete_end = 0 -> Ok opaque
-       | Tail_present { incomplete_tail = false; end_offset; _ } when end_offset = complete_end -> Ok opaque
-       | Tail_missing | Tail_present _ -> Error Private_jsonl_scan.Moved)
-  in
-  (* Folding discards the original sequence numbers of old removals.
-     The footer still declares how many such rows should be present. *)
-  let counts_match =
-    match !footer with
-    | None -> true
-    | Some (coverage, at_end) ->
-      let conflicts =
-        By_seq.fold (fun _ copies n ->
-          match copies with _ :: _ :: _ -> n + 1 | [] | [_] -> n) versions 0
-      in
-      let highest =
-        match By_seq.max_binding_opt versions with
-        | None -> through_seq folded
-        | Some (seq, _) -> max seq (through_seq folded)
-      in
-      at_end = complete_end
-      && coverage.last_seq = highest
-      && coverage.unsequenced_rows = List.length old
-      && coverage.unreadable_rows = Opaque_rows.cardinal opaque
-      && coverage.conflicting_sequences = conflicts
-      && coverage.detail_rows = By_seq.cardinal versions - conflicts
-  in
-  let cut = Option.bind !footer (fun (coverage, _) -> coverage.cut) in
-  (* After a Started, cold sequences can only be copies published
-     before the live rename. Never fill a hole or mask a new commit
-     using the sequence numbers of a different incarnation. *)
-  let copies =
-    if not !started then true
-    else
-      let unmatched =
-        List.fold_left (fun cold (row : Change.t) ->
-          match By_seq.find_opt row.seq cold with
-          | Some [copy] when Change.same_event row copy -> By_seq.remove row.seq cold
-          | Some _ | None -> cold) versions live
-      in
-      By_seq.is_empty unmatched
-      && (Option.is_none folded || not (By_seq.is_empty versions))
-  in
-  let opaque = Opaque_rows.union live_opaque opaque in
-  let cold_versions = versions in
-  let versions = List.fold_left add_change versions live in
-  let changes, conflicts, unreadable = By_seq.fold (fun _ copies (changes, conflicts, n) ->
-    match copies with
-    | [one] when Option.fold ~none:false ~some:(fun f -> one.Change.seq <= f.through_seq) folded ->
-      changes, conflicts, n
-    | [one] -> one :: changes, conflicts, n
-    | many -> changes, List.rev_append many conflicts, n + 1)
-    versions ([], [], Opaque_rows.cardinal opaque) in
-  let changes = List.rev changes in
-  (* A pre-change writer could have published the old removal sidecar while
-     the corresponding live log was still visible. Only suppress an exact
-     removal occurrence. Repeated changes to a fact at other times survive. *)
-  let known = Hashtbl.create 16 in
-  List.iter (fun (c : Change.t) ->
-    List.iter (fun (fact, removal) -> Hashtbl.replace known (fact, removal, c.at) ())
-      c.removed) changes;
-  let not_copied (e : left) =
-    Laws.Replay.keep (Option.is_some folded) (Option.is_some !footer)
-      (Hashtbl.mem known (e.fact, e.removal, e.at))
-  in
-  let unsequenced = List.rev old |> List.filter not_copied in
-  let id_counts, legacy, invalid_metadata =
-    match !counters with
-    | None -> None, None, true
-    | Some scan ->
-      (match Memory_id_clset.finish scan ~seed:(fun () -> seed_counts unsequenced) with
-       | Ok counts -> counts, Memory_id_clset.legacy_frontier scan, !repeated_footer
-       | Error () -> None, None, true)
-  in
-  let exact_prefix =
-    not invalid_metadata &&
-    match id_counts with
-    | Some counts -> Memory_id_clset.has_exact_coverage counts ~through_seq:(through_seq folded)
-    | None -> Option.is_none folded && List.is_empty unsequenced
-  in
-  let since =
-    match cut, changes with
-    | _, _ when !started ->
-      if !origin_known && exact_prefix && Option.is_none cut && copies then None else Some 0
-    | Some cut, _ -> Some cut.since
-    | None, _ when !checkpoint_first && Option.is_none !footer && Option.is_none folded
-                   && (match changes with first :: _ -> first.seq = 1 | [] -> false) ->
-      (* The first checkpoint can follow an import directly. A missing
-         archive can no longer tell that origin from an empty start. *)
-      Some 0
-    | None, first :: _ when !checkpoint_first && Option.is_none folded && first.seq > 1 ->
-      (* Older checkpoints may have only the unsequenced removal
-         sidecar. Its missing prefix must not hide later withdrawals. *)
-      Some (first.seq - 1)
-    | None, _ -> if !origin_known && exact_prefix then None else Some 0
-  in
-  let contradictory =
-    match cut, legacy, folded, id_counts, !footer with
-    | None, Some n, Some boundary, Some counts, Some (coverage, _)
-      when !checkpoint_first && n = boundary.through_seq && n > 0 ->
-      coverage.folded_detail <> folded
-      || coverage.unsequenced_time <> removal_times unsequenced
-      || not (exits_match boundary counts unsequenced && checkpoint_joins cold_versions live)
-    | _ -> false
-  in
-  let invalid_metadata = invalid_metadata || contradictory in
-  let witnessed, invalid_metadata =
-    match cut with
-    | None ->
-      (* A completed v1 fold no longer has a live prefix to replay. Its
-         unsealed ID counts remain partial. Carry its explicit exits into
-         the next witness footer without claiming an unbroken history. *)
-      let boundary = through_seq folded in
-      let completed = !checkpoint_first && !origin_known && not !broken_origin in
-      let intact = Option.is_some legacy && not invalid_metadata && counts_match
-        && unreadable = 0
-        && Option.fold ~none:false ~some:(fun (coverage, _) ->
-             Option.is_some folded && coverage.folded_detail = folded) !footer
-        && Laws.covers sequence boundary generation.tip changes in
-      Laws.LegacyFold.exits completed intact legacy boundary unsequenced, invalid_metadata
-    | Some { since; witness_count = rows; digest } ->
-      let stated = Laws.witnessed false (Some rows) old in
-      let valid = List.length stated = rows && String.equal digest (witness_digest since stated) in
-      (if valid then List.filter not_copied stated else []), invalid_metadata || not valid
-  in
-  (* An undecodable final line invalidates [last] for ledger matching.
-     Its presence does not erase the last known sequence of this start. *)
-  (* Damage alone supplies no competing generation. Keep it available
-     for lossless re-archiving, without treating it as an empty start. *)
-  let live_tip =
-    if generation.first = 0 && generation.tip = 0 then None else Some generation.tip
-  in
-  let retained =
-    { opaque; conflicts; counts_match = counts_match && not invalid_metadata
-    ; invalid_metadata; since; witnessed; detached = false
-    ; live_only = []; live_tip; live_unreadable = unreadable }
-  in
-  let history = { unsequenced; changes; unreadable; live_lines; folded; id_counts; retained } in
-  (* A new Started row may name an imported snapshot or the last file
-     that survived log loss. A subsequent checkpoint replaces this row.
-     Carry the cut independently of the lower-bound counter header. *)
-  let history =
-    match since with
-    | None -> history
-    | Some _ -> { history with id_counts = Some (Memory_id_clset.mark_lower_bound
-                                                 (id_counts_through history [])) }
-  in
-  (* A process may have stopped between publishing a fold and
-     replacing live. Replay the original rows to verify every folded
-     removal, even past the 2,000-row detail limit. Incompatible
-     archives remain intact. The live journal still speaks for new
-     exits but cannot certify the missing prefix. *)
-  let current, detached, witnessed, recovered =
-    if not !started || !broken_origin then None, !broken_origin, witnessed, history.id_counts
-    else
-      let rows = List.rev live in
-      let boundary = through_seq folded in
-      let prefix = List.take_while (fun (c : Change.t) -> c.seq <= boundary) rows in
-      let implied = (left_of_history { history with unsequenced = []; changes = prefix } ~current:[]).left in
-      (* Recover a missing legacy cut only from a matching replay.
-         Imported withdrawals precede every removal from this file. *)
-      let candidate = Laws.Replay.previous !origin_known old implied in
-      let witnessed = Laws.Recovery.candidate true (Option.is_some cut) boundary witnessed candidate in
-      let prior = if Option.is_some since then witnessed else unsequenced in
-      let recovery =
-        if copies && Laws.covers sequence 0 boundary prefix && prior = implied
-        then replay_counts ~fresh:!origin_known ~cut prefix history.id_counts
-        else Error ()
-      in
-      let detached = Result.is_error recovery in
-      let inherited =
-        if not detached then []
-        else
-          (* Search can show historical exits, but they precede
-             every change of the new journal, regardless of seq. *)
-          let older = By_seq.bindings cold_versions
-            |> List.filter_map (function
-                 | seq, [c] when seq > boundary -> Some c
-                 | _, _ -> None)
-          in
-          (left_of_history { history with unsequenced = List.rev old; changes = older }
-             ~current:[]).left
-      in
-      Some (rows, Opaque_rows.cardinal live_opaque, inherited), detached,
-      (if detached then [] else witnessed), Result.value ~default:history.id_counts recovery
+  let* live = Log_store.fold_with_raw path ~init:no_live_rows ~f:read_live_row in
+  let+ cold = read_cold (Log_store.archive_path_of_log_path path) in
+  let journal = join live cold in
+  let not_copied = not_copied journal in
+  let unsequenced = List.rev cold.removals |> List.filter not_copied in
+  let counted = read_counters cold ~unsequenced in
+  let contradicted = legacy_contradicted journal counted ~unsequenced in
+  let history = history_of journal counted ~contradicted ~unsequenced ~not_copied in
+  let history, detached, own_exits =
+    match live.opening with
+    | Started_here when not live.restarted ->
+      (match replay_live journal history with
+       | Ok history -> history, false, Some []
+       | Error () ->
+         ( { history with retained = { history.retained with witnessed = [] } }
+         , true
+         , Some (exits_before_start journal history) ))
+    | Unread | Started_here | Checkpointed | Headless -> history, origin_is_broken live, None
   in
   (* A checkpoint can coexist with a newer archive during the two
      renames. Its future rows and counters must never be attributed to
      this snapshot. Preserve the files for a fresh read or recovery. *)
-  let folded_end = through_seq folded in
-  let archived_end = match By_seq.max_binding_opt cold_versions with
-    | None -> folded_end
-    | Some (seq, _) -> max folded_end seq
+  let detached =
+    detached || contradicted
+    || Laws.Counts.foreign history.retained.live_tip (last_archived cold)
+         (through_seq cold.folded)
+         (Option.fold ~none:0
+            ~some:(fun (c : Memory_id_clset.t) -> c.through_seq)
+            counted.counts)
   in
-  let counted = Option.fold ~none:0 ~some:(fun (c : Memory_id_clset.t) -> c.through_seq) id_counts in
-  let detached = detached || contradictory || Laws.Counts.foreign live_tip archived_end folded_end counted in
   let live_only, live_unreadable =
-    if not detached then [], unreadable
-    else
-      (* Adoption can start numbering at one again after a broken line.
-         Group only rows after that last start and retain the raw prelude. *)
-      List.fold_left
-        (fun rows (c : Change.t) ->
-          if Generation.contains generation c.line_at then add_change rows c else rows)
-        By_seq.empty live
-      |> By_seq.bindings
-      |> List.fold_left
-        (fun (rows, damage) -> function
-          | _, [c] -> c :: rows, damage
-          | _, _ -> rows, damage + 1)
-        ([], Opaque_rows.cardinal opaque)
-      |> fun (rows, damage) -> List.rev rows, damage
+    if detached then last_generation journal else [], journal.unreadable
   in
-  let current = Option.map (fun (rows, damage, inherited) ->
-    (* A clean sequence can be used once in each generation. The raw scan
-       retains both versions for recovery. Search counts a conflict only
-       when at least one generation disagrees with itself. [live_only]
-       contains only unambiguous sequences from the active generation. *)
-    let unreadable = List.fold_left (fun n (c : Change.t) ->
-      match By_seq.find_opt c.seq cold_versions, By_seq.find_opt c.seq versions with
-      | Some [_], Some (_ :: _ :: _) -> n - 1
-      | _ -> n) unreadable live_only in
-    rows, damage, { left = inherited; unreadable }) current in
-  let retained = { retained with detached; live_only; live_unreadable; witnessed } in
-  Ok ({ history with retained; id_counts = recovered }, last, current)
+  let own =
+    Option.map
+      (fun left ->
+         { rows = List.rev live.commits
+         ; undecodable = Opaque_rows.cardinal live.damaged
+         ; inherited = { left; unreadable = unreadable_in_search journal ~live_only }
+         })
+      own_exits
+  in
+  let retained = { history.retained with detached; live_only; live_unreadable } in
+  { history = { history with retained }; last = live.last; own }
 ;;
 
-let history_unlocked path = Result.map (fun (history, _, _) -> history) (scan_unlocked path)
+let history_unlocked path = Result.map (fun scan -> scan.history) (scan_unlocked path)
 
 let history path = with_path_lock ~log_path:path (fun () -> history_unlocked path)
 
 let read_projection ~ledger path ~current =
   let open Result.Syntax in
-  let* history, live, current_rows = with_path_lock ~log_path:path (fun () -> scan_unlocked path) in
+  let+ { history; last; own } =
+    with_path_lock ~log_path:path (fun () -> scan_unlocked path)
+  in
+  let retained = history.retained in
   let last_seq =
-    match live with
+    match last with
     | None | Some (_, Log.Started _) -> 0
     | Some (_, Committed c) -> c.seq
   in
   let suffix_covered =
-    history.retained.counts_match
+    retained.counts_match
     && Laws.covers sequence (frontier history history.folded) last_seq history.changes
   in
-  let continuous = not history.retained.detached
-                   && Option.is_none history.retained.since && suffix_covered in
-  let projection, suffix_covered =
-    match ledger, current_rows with
-    | false, Some (_, _, { left; unreadable }) when history.retained.detached ->
-      { history with unsequenced = left; changes = history.retained.live_only; unreadable }, false
-    | false, None when history.retained.detached ->
-      live_projection history, false
-    | true, Some (rows, unreadable, _) ->
-      { history with unsequenced = []; changes = rows; unreadable },
-      Laws.covers sequence 0 last_seq rows
-    | true, None when not continuous ->
-      { history with unsequenced = history.retained.witnessed },
-      suffix_covered && not history.retained.detached
-    | true, None | false, _ -> history, suffix_covered
+  let continuous =
+    (not retained.detached) && Option.is_none retained.since && suffix_covered
   in
-  Ok (left_of_history projection ~current, { live; suffix_covered; continuous })
+  let projection, suffix_covered =
+    match ledger, own with
+    | false, Some { inherited = { left; unreadable }; _ } when retained.detached ->
+      { history with unsequenced = left; changes = retained.live_only; unreadable }, false
+    | false, None when retained.detached -> live_projection history, false
+    | true, Some { rows; undecodable; _ } ->
+      ( { history with unsequenced = []; changes = rows; unreadable = undecodable }
+      , Laws.covers sequence 0 last_seq rows )
+    | true, None when not continuous ->
+      ( { history with unsequenced = retained.witnessed }
+      , suffix_covered && not retained.detached )
+    | true, None | false, (Some _ | None) -> history, suffix_covered
+  in
+  left_of_history projection ~current, { live = last; suffix_covered; continuous }
 ;;
 
 let read_with_journal = read_projection ~ledger:false

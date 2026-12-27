@@ -948,31 +948,113 @@ let test_media_viewer_follows_artifact_dive_target () =
   Alcotest.(check int) "filtered-empty Copy_public_url emits 0 cmds" 0
     (List.length cmds_url_empty)
 
+let board_post id : Wire_board.board_post =
+  {
+    id;
+    title = "Title " ^ id;
+    body = "body " ^ id ^ " https://example.com/" ^ id;
+    author = "alpha-1";
+    hearth = Some "ops";
+    post_kind = Some Wire_board.Human_post;
+    visibility = Some Wire_board.Vis_public;
+    created_at_unix = 100.0;
+    updated_at_unix = None;
+    score = 1;
+    comment_count = 0;
+    author_karma = Observed.known ~observed_at:t0 10;
+    line = None;
+    extras = None;
+    pinned = false;
+    typed_media = [];
+    attachments = [];
+  }
+
+let test_board_closes_during_reply () =
+  let open_post = { (board_post "topic") with updated_at_unix = Some 101. } in
+  let closed =
+    { open_post with
+      updated_at_unix = Some 102.;
+      extras = Some {
+        Wire_board.closed_by = Some open_post.author; closed_successor = None;
+        audience_label = None; flair_label = None; reactions = None;
+      } }
+  in
+  let parent : Wire_board.board_comment =
+    { id = "parent"; parent_id = None; audience_label = None; author = "beta";
+      body = "Ready?"; score = 0; created_at_unix = 101.; attachments = [] }
+  in
+  let initial = Model.initial ~auth_session:Rbac.admin_session ~cols:120 ~rows:40 () in
+  let on_board =
+    { initial with
+      nav = { initial.nav with workspace = Nav.Knowledge; sidebar_focused = false; pane_index = 1 };
+      knowledge = Knowledge_store.set_tab Nav.Knowledge_board initial.knowledge }
+  in
+  let feed at rows (m : Model.t) =
+    let board = Observed.known ~observed_at:at
+        { Wire_board.posts = rows; has_more = false; unreadable_sources = [] } in
+    { m with knowledge = { m.knowledge with board } }
+  in
+  let thread at post (m : Model.t) =
+    let knowledge = Knowledge_board_store.apply_thread ~observed_at:at (post, [parent]) m.knowledge in
+    { m with knowledge }
+  in
+  let press m input = Update.step ~now:t2 m (Msg.Key_event input) in
+  let type_key m value = fst (press m (char_key value)) in
+  let send m = press m (key Keymap.Input.Enter) in
+  let refused m input =
+    let next, cmds = press m input in
+    Alcotest.(check bool) "no form for a closed post" true (Option.is_none next.inline_modal);
+    Alcotest.(check bool) "no write when opening" false
+      (List.exists (function Cmd.Http_post _ -> true | _ -> false) cmds)
+  in
+  let read = on_board |> feed t0 [open_post] |> thread t1 open_post in
+  let closed_feed = read |> feed t1 [closed] |> thread t2 open_post in
+  List.iter (refused closed_feed) [char_key "c"; char_key "a"; char_key ~shift:true "R"];
+  let same_time = { open_post with updated_at_unix = closed.updated_at_unix } in
+  refused (read |> thread t1 same_time |> feed t2 [closed]) (char_key "c");
+  refused (on_board |> thread t1 closed) (char_key "c");
+  let armed = type_key closed_feed "+" in
+  let _, votes = press armed (char_key "+") in
+  Alcotest.(check bool) "a closed post can still be voted on" true
+    (List.exists (function
+       | Cmd.Http_post { req = Cmd.Post_board_vote { post_id = "topic"; _ }; _ } -> true
+       | _ -> false) votes);
+  let replies = type_key read "v" in
+  let closed_detail = read |> thread t1 closed |> feed t2 [open_post] in
+  refused (type_key closed_detail "v") (char_key "c");
+  let writing = List.fold_left type_key replies ["c"; "o"; "k"] in
+  let moved = feed t2 [board_post "selected"; closed] writing in
+  let _, moved_cmds = send moved in
+  Alcotest.(check bool) "a change of selection does not retarget a draft" false
+    (List.exists (function Cmd.Http_post _ -> true | _ -> false) moved_cmds);
+  let stopped, cmds = send (thread t1 closed writing) in
+  Alcotest.(check bool) "no write after closure" false
+    (List.exists (function Cmd.Http_post _ -> true | _ -> false) cmds);
+  (match stopped.inline_modal with
+   | None -> Alcotest.fail "lost the draft"
+   | Some form ->
+       Alcotest.(check string) "draft" "ok" (Modal_form.modal_field_value ~key:"content" form);
+       Alcotest.(check bool) "editable after refusal" true
+         (Option.is_some form.error && not form.submitting));
+  let reopened = { open_post with updated_at_unix = Some 103. } in
+  let _, sent = send (feed t2 [reopened] stopped) in
+  let comments = List.filter_map (function
+      | Cmd.Http_post { req = Cmd.Post_board_comment { post_id; parent_id; content; _ }; _ } ->
+          Some (post_id, parent_id, content)
+      | _ -> None) sent in
+  Alcotest.(check (list (triple string (option string) string)))
+    "reopen sends the saved reply to the same comment"
+    [("topic", Some "parent", "ok")] comments;
+  let other = { closed with id = "unrelated" } in
+  let moved = thread t2 other (feed t1 [open_post; other] on_board) in
+  Alcotest.(check bool) "another closed thread does not block this post" true
+    (Option.is_some (type_key moved "c").inline_modal)
+
 (* #54820 review: a jump to a Board post the feed does not list must show and
    act on that post, and a wiki jump made before the index lands must still
    select its page once the index arrives. *)
 let test_uncached_knowledge_jumps () =
-  let post id : Wire_board.board_post =
-    {
-      id;
-      title = "Title " ^ id;
-      body = "body " ^ id ^ " https://example.com/" ^ id;
-      author = "alpha-1";
-      hearth = Some "ops";
-      post_kind = Some Wire_board.Human_post;
-      visibility = Some Wire_board.Vis_public;
-      created_at_unix = 100.0;
-      updated_at_unix = None;
-      score = 1;
-      comment_count = 0;
-      author_karma = Observed.known ~observed_at:t0 10;
-      line = None;
-      extras = None;
-      pinned = false;
-      typed_media = [];
-      attachments = [];
-    }
-  in
+  let post = board_post in
   let listed = post "post-listed" in
   let far = post "post-far" in
   let m0 = Model.initial ~auth_session:Rbac.admin_session () in
@@ -1688,7 +1770,9 @@ let suites =
             `Quick test_wiki_body_link_follow_and_back
       ] )
   ; ( "knowledge"
-    , [ Alcotest.test_case "Fix 4: Knowledge Board succession chains & language-neutral Wiki clusters"
+    , [ Alcotest.test_case "Board closes while writing a reply" `Quick
+            test_board_closes_during_reply
+      ; Alcotest.test_case "Fix 4: Knowledge Board succession chains & language-neutral Wiki clusters"
             `Quick test_nav_fix4_knowledge_board_chains_and_wiki_clusters
       ; Alcotest.test_case "The wiki index reply asks for the page it selects"
             `Quick test_wiki_index_reply_requests_selected_page

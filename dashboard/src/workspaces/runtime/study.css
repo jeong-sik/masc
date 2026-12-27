@@ -150,7 +150,7 @@
 .study-panel :is(p, small), .study-setup small { color: var(--fg-2); }
 .study-panel :is(small, figcaption, dt), .study-setup small { font-size: var(--fs-12); }
 .study-setup :is(select, input, a, button):focus-visible,
-.study-panel :is(button, input, textarea, select, summary):focus-visible,
+.study-panel :is(button, input, textarea, select, summary, .study-scroll):focus-visible,
 .study-bar button:focus-visible { outline: 2px solid var(--focus); outline-offset: var(--sp-0); }
 .study-panel p.study-error, .study-error { color: var(--err-fg); }
 .study-line, .study-switch, .study-steps {
@@ -181,9 +181,9 @@
   border-color: var(--cta-bg);
 }
 
-/* Keep Previous and Submit outside the scrolling text, even when the
-   last option or a written answer is taller than the phone. */
-.study-panel > .study-question-body {
+/* Only the contents scroll. Close stays within reach while reading a long
+   explanation or searching the archive, as do Previous and Submit in a quiz. */
+.study-panel > .study-scroll {
   display: flex;
   flex-direction: column;
   gap: var(--sp-3);
@@ -194,7 +194,7 @@
   padding: var(--sp-1);
   margin: calc(-1 * var(--sp-1));
 }
-.study-question-body > * { flex: none; min-width: 0; }
+.study-scroll > * { flex: none; min-width: 0; }
 
 .study-panel .wk-section { display: grid; gap: var(--sp-3); grid-template-columns: minmax(0, 1fr); }
 .study-panel .wk-prose { white-space: normal; overflow-wrap: anywhere; }

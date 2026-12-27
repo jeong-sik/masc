@@ -61,7 +61,7 @@ function Round({ ask }: { ask: LaneAddonAskRow }) {
     </div>`}
     ${!ask.study ? html`<${AddonAskCard} ask=${ask}
       canAnswer=${!editingLocked || sending} />` : html`
-      <div className="study-question-body">
+      <div className="study-scroll study-question-body">
         <h3 className="study-line" tabIndex=${-1} ref=${heading} aria-live="polite">
           <span>${index + 1} / ${ask.questions.length} 문제</span><small>${filled}개 응답</small>
         </h3>
@@ -188,7 +188,10 @@ export function StudyDialog() {
       </header>
       ${panel.kind === 'question'
         ? html`<${Round} key=${addonAskKey(panel.ask)} ask=${panel.ask} />`
-        : html`<${Results} key=${JSON.stringify([panel.target.declarationId, panel.target.askId])} target=${panel.target} />`}
+        : html`<div className="study-scroll" role="region" aria-label="풀이와 복습" tabIndex=${0}
+            key=${JSON.stringify([panel.target.declarationId, panel.target.askId])}>
+            <${Results} target=${panel.target} />
+          </div>`}
     <//>
   `
 }

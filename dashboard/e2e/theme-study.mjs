@@ -135,7 +135,7 @@ async function reachable(button) {
     const r = el.getBoundingClientRect()
     return r.top >= 0 && r.bottom <= innerHeight
       && el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))
-  }), 'Moving on must be possible without scrolling past the question')
+  }), 'The intended action must be reachable without scrolling the panel')
 }
 
 async function checkSystemChange(page, step, picked) {
@@ -325,6 +325,10 @@ export async function checkStudy({ page, mobile, choose, capture, notify }) {
     await miss.waitFor()
     assert.equal(await panel.locator('details').count(), 1)
     await search.evaluate(el => el.scrollIntoView({ block: 'center' }))
+    const close = panel.getByRole('button', { name: '닫기', exact: true })
+    const results = panel.getByRole('region', { name: '풀이와 복습' })
+    await reachable(close)
+    await fits(results)
     await fits(panel)
     await capture(page, size + '-study-history')
     await press('모두')
@@ -339,6 +343,9 @@ export async function checkStudy({ page, mobile, choose, capture, notify }) {
     await press('답과 근거 보기')
     await practice.locator('.study-guide[data-pose=review]').waitFor()
     await panel.getByText(wikiQuote, { exact: true }).waitFor()
+    await panel.getByRole('button', { name: '기억났어요' }).scrollIntoViewIfNeeded()
+    await reachable(close)
+    await fits(results)
     await fits(panel)
     await capture(page, size + '-study-source')
     await press('기억났어요')

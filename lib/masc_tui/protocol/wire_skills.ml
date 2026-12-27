@@ -312,14 +312,25 @@ let decode_skill_editor_tools json =
       Ok { name; description; execution })
     raw
 
+let reference_of_json json =
+  let* identity = required_object_field json "identity" in
+  let* source_id = required_nonblank_string identity "source_id" in
+  let* package_id = required_nonblank_string identity "package_id" in
+  let* name = required_nonblank_string identity "name" in
+  let* content_revision = required_nonblank_string json "content_revision" in
+  Ok ({ identity = { source_id; package_id; name }; content_revision }
+      : Skills_graphql_t.skill_reference)
+
 let decode_skill_editor_loaded json =
   let* _, body = unwrap_v2_or_raw json in
-  if not (has_field body "reference") then
-    Error "skill editor loaded missing reference"
+  let* status = required_string_field body "status" in
+  if not (String.equal status "ready") then
+    Error (Printf.sprintf "unexpected Skill read status %S" status)
   else
-    let reference_json = member "reference" body in
-    let reference = string_of_ref_or_obj reference_json in
-    let* snapshot_revision = required_string_field body "snapshot_revision" in
+    let* reference_json = required_object_field body "reference" in
+    let* document = reference_of_json reference_json in
+    let reference = skill_identity_display document.identity in
+    let* snapshot_revision = required_nonblank_string body "snapshot_revision" in
     let* source_text = required_string_field body "source_text" in
     let* access_raw = required_nonblank_string body "access" in
     let* access =
@@ -382,15 +393,6 @@ let decode_skill_editor_preview json =
     | Error _ as err -> err
   in
   decode_skill_preview_obj prev_obj
-
-let reference_of_json json =
-  let* identity = required_object_field json "identity" in
-  let* source_id = required_nonblank_string identity "source_id" in
-  let* package_id = required_nonblank_string identity "package_id" in
-  let* name = required_nonblank_string identity "name" in
-  let* content_revision = required_nonblank_string json "content_revision" in
-  Ok ({ identity = { source_id; package_id; name }; content_revision }
-      : Skills_graphql_t.skill_reference)
 
 let history_for_reference history json =
   match reference_of_json json with

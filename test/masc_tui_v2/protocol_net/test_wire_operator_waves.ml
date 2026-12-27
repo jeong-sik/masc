@@ -639,6 +639,16 @@ let test_wave4_layer3_wire_codecs () =
   in
   Alcotest.(check string) "loaded access" "read_write"
     (Wire_skills.skill_access_to_string loaded.access);
+  let read status reference =
+    Wire_skills.decode_skill_editor_loaded
+      (`Assoc [ "status", `String status; "reference", reference;
+                "snapshot_revision", `String "snap-1"; "source_text", `String "draft";
+                "access", `String "read_write" ])
+  in
+  Alcotest.(check bool) "an error cannot supply writable text" true
+    (Result.is_error (read "failed" loaded.reference_json));
+  Alcotest.(check bool) "an unversioned read cannot supply writable text" true
+    (Result.is_error (read "ready" (`Assoc [ "identity", `Assoc [] ])));
   let prev =
     expect_ok "decode_skill_editor_preview"
       (Wire_skills.decode_skill_editor_preview

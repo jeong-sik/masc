@@ -210,20 +210,21 @@ let toggle_expand ~now (m : Model.t) =
           | Nav.Knowledge -> (
               match m.knowledge.active_tab with
               | Nav.Knowledge_board -> (
-                  (* Space strictly controls Succession Chain expand/collapse
-                     for chains with >1 member! Signal-only toggle is on [s]. *)
+                  (* Folding can move the reader to the next post. *)
                   match
                     Knowledge_board_store.selected_post_expandable_chain_root
                       m.knowledge
                   with
                   | Some root_id ->
-                      ( {
-                          m with
-                          knowledge =
-                            Knowledge_board_store.toggle_succession_chain ~root_id
-                              m.knowledge;
-                        }
-                      , [] )
+                      let before = Knowledge_board_store.board_detail_post_id m.knowledge in
+                      let knowledge =
+                        Knowledge_board_store.toggle_succession_chain ~root_id m.knowledge
+                      in
+                      let next = ({ m with knowledge }, []) in
+                      (match Knowledge_board_store.board_detail_post_id knowledge with
+                       | Some post_id when not (Option.equal String.equal before (Some post_id)) ->
+                           Update_board_mutation.recheck_post ~now ~post_id next
+                       | Some _ | None -> next)
                   | None -> (m, []))
               | Nav.Knowledge_wiki
               | Nav.Knowledge_artifacts

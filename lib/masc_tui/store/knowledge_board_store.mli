@@ -110,6 +110,17 @@ val selected_pulse_thread : Knowledge_state.t -> Wire_board.board_post option
 val move_pulse_thread : delta:int -> Knowledge_state.t -> Knowledge_state.t
 val selected_post : Knowledge_state.t -> Wire_board.board_post option
 
+type board_selection = {
+  filtered : Wire_board.board_post list;
+  groups : succession_group list;
+  highlighted : Wire_board.board_post option;
+  detail : Wire_board.board_post option;
+}
+
+val board_selection : Knowledge_state.t -> board_selection
+(** Compute the list, highlight and preview together. A jump outside the feed
+    can open a different post. A collapsed row always opens the lead. *)
+
 val board_detail_post_id : Knowledge_state.t -> string option
 (** The post the Board detail shows: an [active_thread_target] the feed does
     not list (set by a jump to an uncached post) until the list selection moves

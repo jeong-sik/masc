@@ -62,6 +62,10 @@ let group_succession_chains (posts : Wire_board.board_post list) :
 let is_succession_chain_expanded ~root_id t =
   Knowledge_state.String_set.mem root_id t.Knowledge_state.expanded_succession_chains
 
+let expand_chain ~root_id (t : Knowledge_state.t) =
+  { t with expanded_succession_chains =
+      Knowledge_state.String_set.add root_id t.expanded_succession_chains }
+
 let filtered_posts t =
   let posts =
     match Observed.to_option t.Knowledge_state.board with Some f -> f.posts | None -> []
@@ -119,32 +123,33 @@ let board_row t ~selected_index =
   in
   walk 0 0 (group_succession_chains (filtered_posts t))
 
-let board_display_posts t =
-  let groups = group_succession_chains (filtered_posts t) in
+let displayed groups t =
   List.concat_map
     (fun (grp : succession_group) ->
       if is_group_expanded t grp then grp.members else [ grp.lead ])
     groups
 
-let selected_post t =
-  let ps = board_display_posts t in
+let board_display_posts t = displayed (group_succession_chains (filtered_posts t)) t
+
+let selected_in ps t =
   List.nth_opt ps (Text_util.clamp_index (List.length ps) t.Knowledge_state.selected_index)
+
+let selected_post t = selected_in (board_display_posts t) t
 
 (* A jump to a post the feed does not list leaves the list selection where it
    was and records the post as [active_thread_target]. That target, not the
    list selection, is what the Board detail shows until the list selection
    moves to another row (which clears the target) or a feed that lists the
    post arrives ([apply_board] then selects its row). *)
-let uncached_thread_target t =
+let target_outside posts t =
   match t.Knowledge_state.active_thread_target with
   | Some post_id ->
-      if
-        List.exists
-          (fun (p : Wire_board.board_post) -> String.equal p.id post_id)
-          (board_display_posts t)
-      then None
+      if List.exists (fun (p : Wire_board.board_post) -> String.equal p.id post_id) posts then None
       else Some post_id
   | None -> None
+
+(* A folded member is still in the feed. Folding it selects its successor. *)
+let uncached_thread_target t = target_outside (filtered_posts t) t
 
 let board_detail_post_id t =
   match uncached_thread_target t with
@@ -189,10 +194,25 @@ let current_post (post : Wire_board.board_post) t =
 
 let post_extras post t = (current_post post t).extras
 
-let board_detail_post t =
-  match uncached_thread_target t with
-  | Some post_id -> thread_post ~post_id t
-  | None -> Option.map (fun post -> current_post post t) (selected_post t)
+type board_selection = {
+  filtered : Wire_board.board_post list;
+  groups : succession_group list;
+  highlighted : Wire_board.board_post option;
+  detail : Wire_board.board_post option;
+}
+
+let board_selection t =
+  let filtered = filtered_posts t in
+  let groups = group_succession_chains filtered in
+  let highlighted = selected_in (displayed groups t) t in
+  let detail =
+    match target_outside filtered t with
+    | Some post_id -> thread_post ~post_id t
+    | None -> Option.map (fun post -> current_post post t) highlighted
+  in
+  { filtered; groups; highlighted; detail }
+
+let board_detail_post t = (board_selection t).detail
 
 let post_lines ~theme ~lang ~width (post : Wire_board.board_post) t =
   let open Masc_tui_ui in
@@ -537,7 +557,15 @@ let toggle_succession_chain ~root_id t =
   let scroll_offset =
     Store_scroll.adjust_grouped_scroll ~scroll:next.Knowledge_state.scroll_offset ~header_row vis_row
   in
-  { next with Knowledge_state.selected_index; scroll_offset }
+  let next = { next with Knowledge_state.selected_index; scroll_offset } in
+  match prev_post with
+  | Some p when Option.is_none (index_of_post_id p.id display) ->
+      (* Space moved the reader to the lead. A late reply for the folded
+         member must not replace the thread the reader has just selected. *)
+      reset_thread_view
+        { next with active_thread_target = None; active_thread = Observed.unreported;
+                    detail_scroll_offset = 0; armed_vote = None }
+  | None | Some _ -> next
 
 let board_filter (t : Knowledge_state.t) =
   {
@@ -564,7 +592,23 @@ let apply_board ~observed_at feed t =
   in
   if not (Nav.equal_knowledge_tab next.Knowledge_state.active_tab Nav.Knowledge_board) then next
   else
-    let display = board_display_posts next in
+    let posts = filtered_posts next in
+    let groups = group_succession_chains posts in
+    (* Keep an open thread visible if the new feed folds it behind a later
+       post. A mere list selection still follows the lead of its chain. *)
+    let next =
+      match prev_ids, t.active_thread_target with
+      | id :: _, Some active when String.equal id active ->
+          let hidden_in (group : succession_group) =
+            if String.equal group.lead.id id then None
+            else Option.bind (index_of_post_id id group.members) (fun _ -> group.chain_root_id)
+          in
+          (match List.find_map hidden_in groups with
+           | Some root_id -> expand_chain ~root_id next
+           | None -> next)
+      | ([], _) | (_ :: _, _) -> next
+    in
+    let display = displayed groups next in
     let len = List.length display in
     (* A post closed for a later one is folded into their line. Its row is then
        the one of the line. *)
@@ -572,7 +616,7 @@ let apply_board ~observed_at feed t =
       let listed =
         List.find_opt
           (fun (p : Wire_board.board_post) -> String.equal p.id id)
-          (filtered_posts next)
+          posts
       in
       Option.bind (Option.bind listed chain_root) (fun root ->
           index_of_chain_root root display)
@@ -689,12 +733,11 @@ let select_post_by_id ~read ~post_id t =
             feed.posts
         with
         | Some p -> (
-            let expanded_succession_chains =
+            let with_chain =
               match chain_root p with
-              | Some root -> Knowledge_state.String_set.add root base0.Knowledge_state.expanded_succession_chains
-              | None -> base0.Knowledge_state.expanded_succession_chains
+              | Some root_id -> expand_chain ~root_id base0
+              | None -> base0
             in
-            let with_chain = { base0 with Knowledge_state.expanded_succession_chains } in
             match index_of_post_id post_id (board_display_posts with_chain) with
             | Some _ -> with_chain
             | None ->

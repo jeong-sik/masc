@@ -781,7 +781,8 @@ let render_board ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
   let all_posts =
     match Observed.to_option k.board with Some f -> f.posts | None -> []
   in
-  let filtered = Knowledge_board_store.filtered_posts k in
+  let { Knowledge_board_store.filtered; groups; highlighted = selected_list_post;
+        detail = selected_post } = Knowledge_board_store.board_selection k in
   let filtered_len = List.length filtered in
   let all_posts_len, verify_count, direct_count =
     let total = ref 0
@@ -879,37 +880,6 @@ let render_board ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
       ]
   in
   ignore (H.draw_pills ~grid ~rect:panes.bar ~theme pills);
-  let groups = Knowledge_board_store.group_succession_chains filtered in
-  let display_posts =
-    List.concat_map
-      (fun (grp : Knowledge_board_store.succession_group) ->
-        let is_expanded =
-          match grp.chain_root_id with
-          | Some root_id ->
-              Knowledge_board_store.is_succession_chain_expanded ~root_id k
-              && List.length grp.members > 1
-          | None -> false
-        in
-        if is_expanded then grp.members else [ grp.lead ])
-      groups
-  in
-  let selected_list_post =
-    List.nth_opt display_posts
-      (Text_util.clamp_index (List.length display_posts) k.selected_index)
-  in
-  let selected_post =
-    match k.active_thread_target with
-    | Some post_id
-      when not
-             (List.exists
-                (fun (p : Wire_board.board_post) -> String.equal p.id post_id)
-                display_posts) -> (
-        match Observed.to_option k.active_thread with
-        | Some (tp, _) when String.equal tp.Wire_board.id post_id -> Some tp
-        | Some _ | None -> None)
-    | Some _ | None ->
-        Option.map (fun p -> Knowledge_board_store.current_post p k) selected_list_post
-  in
   if Model.is_zoomed_active model then
     draw_board_preview ~grid ~cache ~rect:panes.detail ~theme ~bp ~lang ~now_unix
       ~model ~k selected_post ~focused:(Pane_focus.body_has_focus model)

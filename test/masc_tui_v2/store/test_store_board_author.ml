@@ -39,19 +39,21 @@ let neither_write_nor_close message (m : Model.t) =
   Alcotest.(check bool) "draft stays open" true (Option.is_some next.inline_modal);
   next
 
-let send m =
+let send_to id node_id m =
   match submit m with
   | next, [ Cmd.Http_post { req = (Cmd.Post_board_author
       { post_id; modal_submission_id; version; change } as req); _ } ] ->
       Alcotest.(check string) "endpoint" "/graphql" (Cmd.post_request_path req);
-      Alcotest.(check string) "refresh the public post number" listed.id post_id;
+      Alcotest.(check string) "refresh the public post number" id post_id;
       let open Yojson.Safe.Util in
       let input = Cmd.post_request_body req |> member "variables" |> member "input" in
-      Alcotest.(check string) "write by node id" "node-stock" (input |> member "postId" |> to_string);
+      Alcotest.(check string) "write by node id" node_id (input |> member "postId" |> to_string);
       Alcotest.(check string) "version in GraphQL" version.revision
         (input |> member "expectedAuthorRevision" |> to_string);
       next, modal_submission_id, version.revision, change
   | _ -> Alcotest.fail "expected one author mutation"
+
+let send = send_to listed.id "node-stock"
 
 let answer modal_submission_id result (m : Model.t) =
   let reply = Msg.Reply_board_author { post_id = listed.id; modal_submission_id; result } in
@@ -157,9 +159,79 @@ let test_closure () =
   Alcotest.(check bool) "a committed change needs no second write" true
     (Option.is_none confirmed.inline_modal)
 
+let test_folded_post () =
+  let line position = Some { Wire_board.root_id = listed.id; position; length = 2 } in
+  let lead = { (board_post "later") with line = line 2 } in
+  let closed =
+    let p = edition ~closed:true "closed" in
+    { p with line = line 1; updated_at_unix = Some 102.;
+             extras = Option.map (fun (e : Wire_board.board_post_extras) ->
+                 { e with closed_successor = Some lead.id }) p.extras }
+  in
+  let folded =
+    { closed with extras = Option.map (fun (e : Wire_board.board_post_extras) ->
+          { e with author_version = None; closed_successor = None }) closed.extras }
+  in
+  let reply (m : Model.t) reply = fst (event (Msg.Http_reply { epoch = m.epoch; reply }) m) in
+  let feed (m : Model.t) =
+    reply m (Msg.Reply_board_feed {
+      filter = Knowledge_board_store.board_filter m.knowledge;
+      result = Ok { Wire_board.posts = [lead; folded]; has_more = false; unreadable_sources = [] } })
+  in
+  let thread (p : Wire_board.board_post) m =
+    reply m (Msg.Reply_board_thread { post_id = p.id; result = Ok (p, []) })
+  in
+  let check id (m : Model.t) =
+    let selection = Knowledge_board_store.board_selection m.knowledge in
+    let post_id (p : Wire_board.board_post) = p.id in
+    List.iter (Alcotest.(check (option string)) "highlight, preview and write target agree" (Some id))
+      [ Option.map post_id selection.highlighted; Option.map post_id selection.detail;
+        Knowledge_board_store.board_detail_post_id m.knowledge ]
+  in
+  let before = board () |> read (edition "open") in
+  let pending, ticket, _, _ =
+    before |> letter "x" |> paste "Counted" |> press (key Keymap.Input.Tab)
+    |> paste lead.id |> send
+  in
+  let acknowledged = fst (answer ticket saved pending) in
+  let feed_first = feed acknowledged in
+  check listed.id feed_first;
+  Alcotest.(check bool) "cannot act on the old revision" true
+    (Option.is_none (letter "x" feed_first).inline_modal);
+  let loaded = thread closed feed_first in
+  List.iter (fun m ->
+    check listed.id m;
+    let _, _, revision, change = m |> letter "x" |> send in
+    Alcotest.(check string) "reopen only the post just closed" "closed" revision;
+    Alcotest.(check bool) "reopen instead of closing its successor" true
+      (change = Wire_board.Reopen_post))
+    [ loaded; acknowledged |> thread closed |> feed ];
+  let collapsed, cmds = event (Msg.Key_event (char_key " ")) loaded in
+  check lead.id collapsed;
+  Alcotest.(check (list string)) "ask for the successor on explicit collapse" [lead.id]
+    (List.filter_map (function
+      | Cmd.Http_get { req = Cmd.Get_board_thread { post_id }; _ } -> Some post_id
+      | _ -> None) cmds);
+  let late = thread closed collapsed in
+  check lead.id late;
+  Alcotest.(check bool) "no hidden author action after a delayed reply" true
+    (Option.is_none (letter "e" late).inline_modal);
+  let version = { Wire_board.node_id = "node-later"; revision = "lead" } in
+  let detail =
+    { lead with extras = Option.map (fun (e : Wire_board.board_post_extras) ->
+         { e with author_version = Some version }) (edition "lead").extras }
+  in
+  let _, _, revision, _ =
+    late |> thread detail |> letter "e" |> paste " edit" |> send_to lead.id version.node_id
+  in
+  Alcotest.(check string) "edit uses the successor revision" version.revision revision;
+  let absent = { before with knowledge = { before.knowledge with board = Observed.absent } } in
+  check listed.id (feed absent)
+
 let suites =
   [ "board_author",
     [ Alcotest.test_case "only a fresh author thread can open the form" `Quick test_who_can_open
     ; Alcotest.test_case "show and edit the same edition" `Quick test_one_edition
+    ; Alcotest.test_case "keep the open post until its reader folds the chain" `Quick test_folded_post
     ; Alcotest.test_case "keep a stale draft and preserve the untouched body" `Quick test_edit
     ; Alcotest.test_case "close, reopen and ignore earlier replies" `Quick test_closure ] ]

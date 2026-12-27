@@ -100,6 +100,7 @@ let draft (kit : Kit.t) (design : Designs.t) (draft : Drafts.t) : Yojson.Safe.t 
       "faults", `Int (Option.fold drawn ~none:0 ~some:Judge.faults);
       "report", texts (all_of (Report.of_drawing Report.Short));
       "promises", `List (List.map promise (all_of own_promises)) ]
+      @ Option.to_list (Option.map (fun (drawn : Protocol.drawn) -> "page", `String drawn.page) drawn)
       @ Option.to_list (Option.map (fun why -> "why", `String why) why))
 
 (* -- What people were asked. -- *)

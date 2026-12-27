@@ -137,12 +137,13 @@ let a_long_story_comes_in_pages ~sw folder =
     (List.map (fun (draft : Board.draft) -> draft.n) (one.drafts @ other.drafts));
   is "and that is all" true (other.next = None)
 
-let in_pieces run sha ~says =
+(* The bytes of a file, whose name is told with each of its pieces. *)
+let in_pieces run kind asked sha ~says =
   let rec from at =
-    let { Board.media; bytes; from = begins; base64; next } =
-      reads run Board.piece "picture" [ "sha", string sha; "from", `Int at ] in
-    check "each says what it is of" (Printf.sprintf "%s, from %d" says at)
-      (Printf.sprintf "%s, %d bytes, from %d" media bytes begins);
+    let { Board.sha = named; media; bytes; from = begins; base64; next } =
+      reads run Board.piece kind (("from", `Int at) :: asked) in
+    check "each says what it is of" (Printf.sprintf "%s of %s, from %d" says sha at)
+      (Printf.sprintf "%s, %d bytes of %s, from %d" media bytes named begins);
     is "one answer has room for it" true (String.length base64 <= 1024 * 1024);
     Base64.decode_exn base64 ^ Option.fold next ~none:"" ~some:from in
   from 0
@@ -153,7 +154,29 @@ let a_picture_comes_in_pieces ~sw folder =
   let run = start ~sw ~max_reply_bytes:room_for_a_piece folder in
   let picture = "RIFF\x00\x00\x00\x00WEBPVP8 " ^ String.init 1_700_000 (fun at -> Char.chr (at * at mod 251)) in
   let sha = ok (Bytes.put run.kit.kept picture) and says = Printf.sprintf "image/webp, %d bytes" (String.length picture) in
-  is "together they are the picture" true (String.equal picture (in_pieces run sha ~says))
+  is "together they are the picture" true
+    (String.equal picture (in_pieces run "picture" [ "sha", string sha ] sha ~says))
+
+(* The board lays it over the pictures that it belongs to. *)
+let a_page_comes_by_its_draft ~sw folder =
+  ignore (two_drafts ~sw folder : run);
+  let run = start ~sw ~max_reply_bytes:room_for_a_piece folder in
+  let told n = (List.find (fun (draft : Board.draft) -> draft.n = n) (story run).drafts).page in
+  let comes n text =
+    let sha = Bytes.name text and says = Printf.sprintf "text/html, %d bytes" (String.length text) in
+    Alcotest.(check (option string)) "the draft names it" (Some sha) (told n);
+    is "and this is the page" true (String.equal text (in_pieces run "page" (show [ "draft", `Int n ]) sha ~says)) in
+  comes 1 page;
+  comes 2 "<h1>바쁜빵</h1>";
+  let long = String.concat "" (page :: List.init 100_000 (Printf.sprintf "<p>%d</p>")) in
+  let drawn = Filename.concat folder "drawn" in
+  let anew = drawing (Bytes.create drawn) long [ "390" ] in
+  ok (Store.write run.kit.store (fun db -> Store.add db "UPDATE drawings SET drawn = ?" [ Store.json anew ]));
+  comes 1 long;
+  Fs_compat.remove_tree drawn;
+  is "a draft without a drawing has none" true (told 1 = None);
+  let ending, _, _ = operates run (action "page" (show [ "draft", `Int 1 ])) in
+  check "and says so" "failed_before_effect" ending
 
 let what_went_out_comes_with_its_files ~sw folder =
   ignore (two_drafts ~sw folder : run);
@@ -179,7 +202,8 @@ let what_went_out_comes_with_its_files ~sw folder =
   texts "the design has the newest" [ "slow-bread: 2 drafts, the last one is 2. Out: 1.0.1" ] designs;
   Fs_compat.remove_tree (Filename.concat folder "drawn");
   List.iter (fun (_, (tar, bytes)) ->
-      let files = in_pieces run tar ~says:(Printf.sprintf "application/x-tar, %d bytes" bytes) in
+      let files = in_pieces run "picture" [ "sha", string tar ] tar
+          ~says:(Printf.sprintf "application/x-tar, %d bytes" bytes) in
       is "these are its files" true (String.equal files (ok (Bytes.get run.kit.kept tar)))) releases
 
 let looks_without_leaving_words ~sw folder =
@@ -339,7 +363,9 @@ let a_refusal_is_an_answer ~sw folder =
     "something else", run, action "dance" [];
     "a design that is not there", run, action "design" [ "design", string "ferry-ticket" ];
     "a picture that is not there", run, action "picture" [ "sha", string (String.make 64 'a') ];
-    "a text", run, action "picture" [ "sha", string text ];
+    "a page that is asked for as a picture", run, action "picture" [ "sha", string text ];
+    "the page of a draft that is not there", run, action "page" (show [ "draft", `Int 9 ]);
+    "what comes after the end of a page", run, action "page" (show [ "draft", `Int 1; "from", `Int 1_000 ]);
     "a long answer", narrow, slow_bread;
     "no words", run, pin "say" (string " ");
     "words without an end", run, pin "say" (string (String.make 10_001 'a'));
@@ -363,6 +389,7 @@ let () =
       test "a draft and its drawing" a_draft_and_its_drawing;
       test "a long story in pages" a_long_story_comes_in_pages;
       test "a picture in pieces" a_picture_comes_in_pieces;
+      test "a page by its draft" a_page_comes_by_its_draft;
       test "what went out, with its files" what_went_out_comes_with_its_files;
       test "a refusal" a_refusal_is_an_answer ];
     "the operator", [

@@ -30,6 +30,7 @@ type reading =
   | Front of { from : int }
   | Design of { design : string; from : int }
   | Picture of { sha : string; from : int }
+  | Page of { design : string; draft : int; from : int }
   | Inspect of { design : string; place : Pins.place; picture : string }
   | Compare of { design : string; frame : string; before : comparison_side; after : comparison_side }
   | Foundation of Mix.parent_pin
@@ -90,6 +91,8 @@ let kinds = Argument_shape.(
       "board", reads (let+ from = from "offset" in Front { from });
       "design", reads (let+ design = design and+ from = from "offset" in Design { design; from });
       "picture", reads (let+ sha = need "sha" Words.sha and+ from = from "from" in Picture { sha; from });
+      "page", reads (let+ design = design and+ draft = need "draft" from_one and+ from = from "from" in
+                     Page { design; draft; from });
       "inspect", reads (let+ design = design and+ place = place and+ picture = need "picture" Words.sha in
                         Inspect { design; place; picture });
       "compare", reads (let+ design = design and+ frame = need "frame" text
@@ -139,7 +142,7 @@ let found (kit : Kit.t) find ~none =
 
 let design_called kit name = found kit (fun db -> Designs.find db name) ~none:"그런 디자인이 없습니다."
 
-(* -- Pictures, and the files of a release. -- *)
+(* -- Pictures, the page that they show, and the files of a release. -- *)
 
 (* Four letters of base64 are three bytes. *)
 let longest_piece = 1024 * 1024
@@ -150,7 +153,18 @@ let shown sha ~none kept =
       prerr_endline (Printf.sprintf "Design Studio cannot show %s: it %s" sha why);
       { code = Missing; message = none }) kept
 
-(* Both give the bytes of a piece, and how many the file has. *)
+let piece sha media bytes ~from ~whole : (Yojson.Safe.t, refusal) result =
+  if from >= whole then refused Invalid "파일은 그 앞에서 끝납니다."
+  else
+    let next = from + String.length bytes in
+    Ok (`Assoc ([ "sha", `String sha; "type", `String media; "bytes", `Int whole; "from", `Int from;
+                  "base64", `String (Base64.encode_string bytes) ]
+                @ if next < whole then [ "next", `Int next ] else []))
+
+let piece_of sha media bytes ~from =
+  let whole = String.length bytes in
+  let from = Int.min from whole in
+  piece sha media (String.sub bytes from (Int.min bytes_of_a_piece (whole - from))) ~from ~whole
 
 let picture (kit : Kit.t) sha ~from =
   let* bytes = match Drawings.file kit.drawings sha with
@@ -160,27 +174,28 @@ let picture (kit : Kit.t) sha ~from =
       shown sha ~none:"그 그림을 읽지 못했습니다. Keeper가 시안을 다시 보면 다시 그립니다." (Bytes.get kit.kept sha) in
   match Image_format.of_bytes bytes with
   | None -> refused Invalid "그림이 아닙니다."
-  | Some format ->
-    let whole = String.length bytes in
-    let from = Int.min from whole in
-    Ok (Image_format.wire_mime format, String.sub bytes from (Int.min bytes_of_a_piece (whole - from)), whole)
+  | Some format -> piece_of sha (Image_format.wire_mime format) bytes ~from
 
 (* It can have tens of MiB, so that nothing but the piece is read. The board
    compares the whole with its name. *)
 let tar (kit : Kit.t) sha ~from =
-  let+ bytes, whole =
+  let* bytes, whole =
     shown sha ~none:"내보낸 파일을 읽지 못했습니다." (Bytes.part kit.kept sha ~from ~most:bytes_of_a_piece) in
-  Carried.media, bytes, whole
+  piece sha Carried.media bytes ~from ~whole
 
-let piece (kit : Kit.t) sha ~from : (Yojson.Safe.t, refusal) result =
+let file (kit : Kit.t) sha ~from =
   let* went_out = was_read (Store.read kit.store (fun db -> Releases.has_tar db sha)) in
-  let* media, bytes, whole = if went_out then tar kit sha ~from else picture kit sha ~from in
-  if from >= whole then refused Invalid "파일은 그 앞에서 끝납니다."
-  else
-    let next = from + String.length bytes in
-    Ok (`Assoc ([ "sha", `String sha; "type", `String media; "bytes", `Int whole; "from", `Int from;
-                  "base64", `String (Base64.encode_string bytes) ]
-                @ if next < whole then [ "next", `Int next ] else []))
+  if went_out then tar kit sha ~from else picture kit sha ~from
+
+(* Asked for by the draft: whoever has only the name of some bytes gets a picture. *)
+let page (kit : Kit.t) name n ~from =
+  let* design = design_called kit name in
+  let* draft = found kit (fun db -> Drafts.find db ~design:name n) ~none:"그런 시안이 없습니다." in
+  match Drawings.latest kit.drawings { draft; brief = design.brief } with
+  | None -> refused Missing "지금은 이 시안의 페이지가 없습니다."
+  | Some { drawn = { page; _ }; maker = _ } ->
+    let* bytes = shown page ~none:"그 페이지를 읽지 못했습니다." (Drawings.file kit.drawings page) in
+    piece_of page "text/html" bytes ~from
 
 (* A vote can keep a picture long after its measurements are gone. Never
    project the measurements of a newer drawing onto that picture. *)
@@ -300,7 +315,8 @@ let read kit = function
   | Design { design; from } ->
     let* design = design_called kit design in
     was_read (Board.design kit design ~from)
-  | Picture { sha; from } -> piece kit sha ~from
+  | Picture { sha; from } -> file kit sha ~from
+  | Page { design; draft; from } -> page kit design draft ~from
   | Inspect { design; place; picture } -> inspect kit design place picture
   | Compare { design; frame; before; after } -> compare_drawings kit design frame before after
   | Foundation pin -> mix_result Mix.foundation_view_to_json (Mix.read_foundation kit pin)

@@ -181,6 +181,16 @@ let publish_calendar ~folder db station ~at ~first ~past =
 let field key row = Json.member key row |> Json.to_string
 let shortages row = Json.member "timed_shortages" row |> Json.to_list
 
+let check_two_slots ~first ~last = function
+  | [gap] ->
+    Alcotest.(check string) "first local occurrence" first (field "first_slot" gap);
+    Alcotest.(check string) "last local occurrence" last (field "last_slot" gap);
+    let count key = Json.member key gap |> Json.to_int in
+    Alcotest.(check int) "actual occurrences" 2 (count "slots");
+    Alcotest.(check int) "distinct eligible recordings" 1 (count "recordings");
+    Alcotest.(check int) "cannot repeat inside the rest period" 1 (count "missing")
+  | _ -> Alcotest.fail "expected one shortage for the campaign"
+
 let test_calendar ~folder db =
   let station = calendar_station "Asia/Seoul" in
   let day = Date.day (ok (Date.of_string "2026-12-31")) in
@@ -200,11 +210,7 @@ let test_calendar ~folder db =
   let december, january = match rows with
     | dec :: jan :: _ -> dec, jan | _ -> Alcotest.fail "missing months" in
   Alcotest.(check int) "one recording for the first slot" 0 (List.length (shortages december));
-  (match shortages january with
-   | [gap] ->
-     Alcotest.(check int) "cannot repeat across midnight" 1 (Json.member "missing" gap |> Json.to_int);
-     Alcotest.(check string) "the first slot is in December" first_slot (field "first_slot" gap)
-   | _ -> Alcotest.fail "expected one January shortage");
+  check_two_slots ~first:first_slot ~last:"2027-01-01T00:15:00+09:00" (shortages january);
   let first = answer (page "2026-12") in
   let offset = Json.member "next_offset" first |> Json.to_int in
   let edition = field "edition" first in
@@ -224,19 +230,16 @@ let test_calendar ~folder db =
     ["2026-12-31"; "2027-01-01"; "2027-02-01"]
     (List.map (fun row -> Json.member "first_day_without_material" row |> field "campaign") interrupted)
 
-let calendar_at_clock_change ~date ~first ~past ~expected ~folder db =
+let calendar_at_clock_change ~date ~first ~last ~past ~folder db =
   let station = calendar_station "America/New_York" in
   let day = Date.day (ok (Date.of_string date)) in
   let at = float_of_int (Radio_station.Schedule.boundary station.zone ~day ~hour:0) in
   let calendar, status, _ = publish_calendar ~folder db station ~at ~first ~past in
   let months = status calendar Preview.Operator |> Json.member "months" |> Json.to_list in
-  let slots gap = field "first_slot" gap, field "last_slot" gap in
-  Alcotest.(check (list (pair string string))) "shortages use actual occurrences"
-    expected (List.concat_map shortages months |> List.map slots)
+  check_two_slots ~first ~last (List.concat_map shortages months)
 
 let () =
   let case name test = Alcotest.test_case name `Quick (with_station test) in
-  let autumn = "2026-11-01T01:15:00-04:00" in
   Alcotest.run "radio configuration"
     [ "status", [ case "a new file conflicts with a live pop-up" test_lineup_conflict;
                   case "unreadable records stay an error" test_unreadable_records ];
@@ -244,8 +247,8 @@ let () =
       "calendar", [
         case "the newsroom reads the installed calendar across New Year" test_calendar;
         case "two occurrences of the same minute need two recordings"
-          (calendar_at_clock_change ~date:"2026-11-01" ~first:autumn ~past:"2026-11-01T01:16:00-05:00"
-             ~expected:[autumn, "2026-11-01T01:15:00-05:00"]);
+          (calendar_at_clock_change ~date:"2026-11-01" ~first:"2026-11-01T01:15:00-04:00"
+             ~last:"2026-11-01T01:15:00-05:00" ~past:"2026-11-01T01:16:00-05:00");
         case "a skipped hour does not consume a recording"
           (calendar_at_clock_change ~date:"2026-03-08" ~first:"2026-03-08T01:15:00-05:00"
-             ~past:"2026-03-08T03:00:00-04:00" ~expected:[]) ] ]
+             ~last:"2026-03-08T03:15:00-04:00" ~past:"2026-03-08T03:16:00-04:00") ] ]

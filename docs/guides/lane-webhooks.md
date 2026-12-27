@@ -218,8 +218,8 @@ deliver_when = { "/action" = "submitted", "/review/state" = "changes_requested" 
 ```
 
 - Each key is a [JSON Pointer](https://www.rfc-editor.org/rfc/rfc6901) into the
-  payload that `masc_lane_evidence` shows. Each value is the exact string
-  expected there. All of them must hold. Numbers and booleans cannot be compared.
+  payload that `masc_lane_evidence` shows. Each condition must match. A string
+  requires an exact string match. A missing field or a different type fails the match.
 - A delivery that does not meet the condition still gets HTTP 202 and keeps its
   receipt. It rings no cable. The server log names its event ID, and the cable
   has no passage record for it.
@@ -228,6 +228,22 @@ deliver_when = { "/action" = "submitted", "/review/state" = "changes_requested" 
   signal was not offered. The Dashboard shows the condition and keeps it when
   you edit another field. Change the condition itself in the TOML.
 - Without `deliver_when`, every delivery is offered.
+
+To offer only paid orders of at least 50,000 won, use this condition on an
+inbound connection whose sender reports the amount in whole won.
+
+```toml
+deliver_when = { "/status" = "paid", "/amount" = { gte = 50000 } }
+```
+
+Use one comparison per field. The choices are `gt` (greater than), `gte`
+(at least), `lt` (less than), and `lte` (at most). Thresholds must be integers
+from −9,007,199,254,740,991 through 9,007,199,254,740,991 so the Dashboard can
+save them without rounding. The payload field must be a JSON integer.
+For example, `50000` passes the amount check. The string `"50000"`, `50000.0`
+and `5e4` do not. For fractional currencies, use an integer count of the
+smallest unit the sender reports. If you set `event_key`, include both
+`/status` and `/amount` along with the fields that identify the order.
 
 ### Tell repeats apart when the sender gives no ID
 

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render } from '@testing-library/react'
+import { findNodeAtLocation, parseTree } from 'jsonc-parser'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { html } from '../../lib/html'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
@@ -24,6 +25,7 @@ import {
   signalTransportForBinding,
   signalTransportLabelForPort,
   validateWebhookDraft,
+  webhookConditionLabel,
   webhookEndpointPath,
   WEBHOOK_PROTOCOL_INFO,
   WEBHOOK_PROTOCOLS,
@@ -128,6 +130,36 @@ describe('전달 조건', () => {
       .toMatchObject({ fields: { output_id: 'renamed', deliver_when: condition } })
   })
 
+  function readCondition(value: unknown) {
+    const data = decodeKeeperWebhooksPayload({
+      keeper: 'maker', complete: true,
+      connections: [{ ...keeperConnection('maker', 'gh', 'github_v1'), deliver_when: value }],
+    })
+    const [read] = data.connections
+    if (!read) throw new Error('연결이 사라졌습니다.')
+    return read.deliverWhen
+  }
+
+  it('문자열과 정수 조건을 함께 읽고 다른 칸을 바꿔도 그대로 저장한다', () => {
+    const fields = { '/status': 'paid', '/amount': { gte: 50_000 }, '/retry': { lt: 3 } }
+    const deliverWhen = readCondition(fields)
+    const checked = validateWebhookDraft(draft, [{ ...held, deliverWhen }], 'gh')
+    if (!checked.ok) throw new Error(checked.error)
+    const body = changeBody({ kind: 'replace_webhook', webhookId: 'gh', webhook: checked.value.spec })
+    expect(body.fields).toMatchObject({ output_id: 'renamed', deliver_when: fields })
+    expect(webhookConditionLabel(deliverWhen)).toBe('/status = "paid" · /amount ≥ 50000 · /retry < 3')
+    expect(readCondition({ '/debit': { gt: -5 }, '/credit': { lte: Number.MAX_SAFE_INTEGER } })).toEqual({
+      '/debit': { operator: 'gt', threshold: -5 }, '/credit': { operator: 'lte', threshold: Number.MAX_SAFE_INTEGER },
+    })
+  })
+
+  it('다시 저장하면 뜻이 달라지는 숫자와 모르는 비교를 거절한다', () => {
+    for (const invalid of [1, {}, { gte: '50000' }, { gt: 1.1 }, { lt: Number.MAX_SAFE_INTEGER + 1 },
+      { lt: 1, gte: 0 }, { min: 5 }, { constructor: 1 }]) {
+      expect(() => readCondition({ '/amount': invalid })).toThrow()
+    }
+  })
+
   it('조건이 없는 연결과 발신으로 바꾼 연결에는 칸을 쓰지 않는다', () => {
     const plain = validateWebhookDraft(draft, [sampleBinding({ id: 'gh' })], 'gh')
     const outbound = validateWebhookDraft({ ...draft, direction: 'outbound', destination: 'https://receiver.example/x' }, [held], 'gh')
@@ -223,7 +255,7 @@ describe('addon-webhooks wire decoding and validation', () => {
           protocol: 'standard_v1',
           secret_name: 'incoming_key',
           timestamp_tolerance_seconds: 300,
-          deliver_when: {},
+          deliver_when: { '/amount': { gte: 50_000 } },
           event_key: [],
           credential_status: 'needs_reapproval',
           can_provision: true,
@@ -231,6 +263,7 @@ describe('addon-webhooks wire decoding and validation', () => {
       }],
     })
     expect(decoded.complete).toBe(true)
+    expect(decoded.declarations[0]?.bindings[0]?.deliverWhen).toEqual({ '/amount': { operator: 'gte', threshold: 50_000 } })
     expect(decoded.declarations[0]?.bindings[0]?.identity).toEqual({ kind: 'keeper', keeper: 'maker' })
     expect(decoded.declarations[0]?.bindings[0]?.credentialStatus).toBe('needs_reapproval')
 
@@ -1172,6 +1205,53 @@ describe('AddonWebhooksPanel and KeeperWebhooksCard UI flows', () => {
     const mqtt = buildSignalBridgeCommand('mqtt', url, 'masc_v1', 'localhost:1883 room/a room/b')
     expect(signalRouteIn(mqtt).arg).toBe('localhost:1883 room/a room/b')
     expect(mqtt).toContain("signal-send mqtt 'localhost:1883' 'room/a'")
+  })
+
+  it('테스트 신호에서 정수, 소수, 지수 표기를 유지하고 잘못된 입력은 보내지 않는다', async () => {
+    const requests: string[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) !== '/api/v1/lane-addons/webhook-poke' || init?.method !== 'POST') return jsonResponse({}, 404)
+      if (typeof init.body !== 'string') throw new Error('Expected a JSON request')
+      requests.push(init.body)
+      return jsonResponse({ event_id: 'test-order', state: 'retained', offered: false }, 202)
+    }) as typeof fetch
+    const inventory = sampleInventory({
+      bindings: [sampleBinding({ credentialStatus: 'ready', deliverWhen: { '/amount': { operator: 'gte', threshold: 50000 } } })],
+    })
+    const view = render(html`
+      <${AddonWebhooksPanel}
+        fileName=${inventory.fileName} installationId=${inventory.installationId} runId=${inventory.runId}
+        inventory=${inventory} inventoryState="ready" inventoryError=${null} lockedReason=${null}
+        onEditDeclaration=${vi.fn(async () => true)} onRefreshInventory=${vi.fn()} onCredentialProvisioned=${vi.fn()}
+      />
+    `)
+    await act(async () => { fireEvent.click(view.getByTestId('webhook-poke-btn-incoming')) })
+    const submit = async (value: string) => {
+      await act(async () => { fireEvent.input(view.getByLabelText('incoming 찌르기 JSON 페이로드'), { target: { value } }) })
+      await act(async () => { fireEvent.submit(view.getByTestId('webhook-poke-form-incoming')) })
+    }
+    await submit('{"amount":50000},"binding_id":"other"')
+    expect(requests).toHaveLength(0)
+    expect(view.getByText('전송할 페이로드가 올바른 JSON 형식이 아닙니다.')).not.toBeNull()
+
+    const payload = '{"amount":50000.0,"samples":[5e4,49999.9999999999999,50000,123456789012345678901]}'
+    await submit(payload)
+    const target = { installation_id: inventory.installationId, binding_id: 'incoming', expected_source_revision: inventory.sourceRevision }
+    const [body] = requests
+    if (body === undefined) throw new Error('Expected the submitted order')
+    expect(JSON.parse(body)).toEqual({ ...target, payload: JSON.parse(payload) })
+    // JSON.parse alone would make 5e4 and 50000 indistinguishable here too.
+    const root = parseTree(body)
+    const node = root && findNodeAtLocation(root, ['payload'])
+    if (!node) throw new Error('Missing payload')
+    expect(body.slice(node.offset, node.offset + node.length)).toBe(payload)
+    expect(view.getByTestId('webhook-poke-receipt-incoming').textContent).toContain('전달 조건에 안 맞아')
+
+    await submit('   ')
+    expect(requests).toHaveLength(2)
+    const blank = requests[1]
+    if (blank === undefined) throw new Error('Expected the default test signal')
+    expect(JSON.parse(blank)).toEqual(target)
   })
 
   it('decodes poke receipts, builds commands for the signal catalog, and pokes ready inbound bindings', async () => {

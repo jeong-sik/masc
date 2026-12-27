@@ -21,6 +21,7 @@ import {
   fullEndpointUrl,
   generateWebhookKey,
   isLocalhostUrl,
+  parsePokePayload,
   parseWebhookKey,
   pokeInboundWebhook,
   pokeReceiptLabel,
@@ -246,15 +247,10 @@ function WebhookEditor(props: AddonWebhooksPanelProps) {
     event.preventDefault()
     if (pokeBusy || keyBusy || formBusy || inventory === null || !inventory.enabled || !inventory.operatorAuthority) return
     setPokeReceipt(null)
-    let parsedPayload: unknown
-    const trimmed = pokePayloadText.trim()
-    if (trimmed !== '') {
-      try {
-        parsedPayload = JSON.parse(trimmed)
-      } catch {
-        setPokeError('전송할 페이로드가 올바른 JSON 형식이 아닙니다.')
-        return
-      }
+    const payload = parsePokePayload(pokePayloadText)
+    if (!payload.ok) {
+      setPokeError(payload.error)
+      return
     }
     const startEpoch = currentSessionEpoch()
     const gen = ++pokeGenRef.current
@@ -265,7 +261,7 @@ function WebhookEditor(props: AddonWebhooksPanelProps) {
         expectedSourceRevision: inventory.sourceRevision,
         installationId: inventory.installationId,
         bindingId: binding.id,
-        payload: parsedPayload,
+        payload: payload.value,
       })
       if (!mountedRef.current || pokeGenRef.current !== gen || !isEpochCurrent(startEpoch)) return
       if (!res.ok) {

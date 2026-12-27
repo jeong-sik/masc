@@ -37,7 +37,8 @@ val deliver :
     does this contact MASC. Cancellation can leave the receipt unknown.
     Resolve [stop] only after committing a preparation's interruption.
     It cancels the network request only. If both finish, keep the
-    response, including at the shift boundary. Errors in storing it
+    response, including at the shift boundary. The same race also
+    enforces the 5 or 20 second request window. Errors in storing it
     reach the caller even if a live call also needs this line.
     A preempted or expired preparation will not retry. A receipt already
     obtained is recorded even if cancellation wins the database lock.

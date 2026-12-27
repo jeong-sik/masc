@@ -8,6 +8,7 @@ import { meterBytes, midiPortCount, midiSourceFromTracks, tempoBytes } from './m
 import { scoreExpression } from './score-expression.mjs'
 import { noteWheel, soundNotes, wheelCenter } from './score-note-sound.mjs'
 import { drumLanes } from './score-drum-mix.mjs'
+import { interpretTrack } from './score-interpretation.mjs'
 import { controllers, cueOffset, mixLanes, performedSteps, stripAt, tempoPoints, tempoSteps, writtenBars } from './score-mix.mjs'
 
 export const ticksPerQuarter = 960
@@ -60,7 +61,7 @@ function performance(alphaTab, score, settings, captureTab, onTickLookup, captur
     }
   }
 
-  const tracks = score.tracks.map(() => ({ controls: [], notes: [], runs: [] }))
+  const tracks = score.tracks.map(() => ({ controls: [], notes: [], runs: [], rests: [] }))
   const conductor = [], strings = new Map()
   let shift = 0, end = 0, beatNow, noteNow
   const at = tick => Math.max(0, Math.round(tick + shift))
@@ -77,7 +78,7 @@ function performance(alphaTab, score, settings, captureTab, onTickLookup, captur
       this._handler.addProgramChange(track.index, tick, channel, program)
     }
     _generateBeat(beat, ...args) {
-      beatNow = { hasBar: beat.hasWhammyBar, run: { moves: [] }, strings: [] }
+      beatNow = { beat, hasBar: beat.hasWhammyBar, run: { moves: [] }, strings: [] }
       super._generateBeat(beat, ...args)
       for (const moves of beatNow.strings) moves.push(...beatNow.run.moves)
     }
@@ -104,7 +105,9 @@ function performance(alphaTab, score, settings, captureTab, onTickLookup, captur
     addTickShift(ticks) { shift = ticks },
     addTimeSignature(tick, numerator, denominator) { conductor.push(meta(at(tick), 0x58, meterBytes({ numerator, denominator }))) },
     addTempo(tick, bpm) { conductor.push(meta(at(tick), 0x51, tempoBytes(bpm))) },
-    addRest() {},
+    addRest(track, tick) {
+      if (captureSources) tracks[track].rests.push({ tick: at(tick), beat: beatNow.beat })
+    },
     // alphaTab raises a bend or the bar one tick before its beat, where the last
     // note still sounds. Here it starts with the beat.
     addNoteBend(track, tick, channel, key, value) {
@@ -324,16 +327,17 @@ export function scorePerformance(alphaTab, { score, settings }, {
   tracks, notation, onTabAttack, onTickLookup, preserveSilentTracks = false, mix = [], expression,
 } = {}) {
   const sounds = selected(tracks, score.tracks.length)
-  const { sounds: dynamics, kits } = scoreExpression(alphaTab, score, expression)
+  const { sounds: dynamics, kits, styles } = scoreExpression(alphaTab, score, expression)
   const isDrums = track => track.staves.some(staff => staff.isPercussion)
-  const played = performance(alphaTab, score, settings, !!onTabAttack, onTickLookup, dynamics.size > 0)
+  const played = performance(alphaTab, score, settings, !!onTabAttack, onTickLookup, dynamics.size > 0 || styles.size > 0)
   returnToSound(played, score, alphaTab.model.AutomationType)
   automate(played, score, mix)
   const parts = played.tracks.map((track, index) => {
     const drums = isDrums(score.tracks[index])
     const attacks = sounds(index) ? track.notes.toSorted((a, b) => a.on - b.on) : []
     for (const note of attacks) note.wheel = drums ? { steps: [], text: '' } : wheelSteps(note, track.runs)
-    const notes = soundNotes(attacks, dynamics)
+    const shifted = soundNotes(attacks, dynamics)
+    const notes = styles.has(index) ? interpretTrack(shifted, track.rests, played.end, styles.get(index), dynamics) : shifted
     // alphaTab sets the two channels of a track alike.
     const common = track.controls.filter(control => control.channel === track.controls[0].channel)
     // A bank number takes the drum channel off its kits in some players.

@@ -1,4 +1,5 @@
 import { drumSetting, noteSound } from '../score-expression.mjs'
+import { interpretation } from '../score-interpretation.mjs'
 import { attr, children, gpPlace, one, refs } from './gp-tree.mjs'
 
 const occupied = (node, key) => refs(node, key).filter(id => id !== '-1')
@@ -29,12 +30,17 @@ export function expressionRows(tree) {
     const setting = tree.drumMix.get(id)
     return setting ? [{ track, ...drumSetting(setting) }] : []
   })
-  return { notes: noteRows(tree), drums }
+  const tracks = order.flatMap((id, track) => {
+    const setting = tree.interpretation.get(id)
+    return setting ? [{ track, ...interpretation(setting) }] : []
+  })
+  return { notes: noteRows(tree), drums, tracks }
 }
 
 // One GPIF note ID can occur in several bar positions. All of its visits
 // must agree until an edit gives the selected occurrence a private row.
-export function bindExpression(tree, score, { notes, drums }) {
+export function bindExpression(tree, score, { notes, drums, tracks }) {
+  for (const row of tracks) tree.interpretation.set(tree.order[row.track], Object.freeze(interpretation(row)))
   if (notes.length) {
     const slots = score.tracks.flatMap((part, track) => part.staves.map((_, staff) => ({ track, staff })))
     for (const row of notes) {

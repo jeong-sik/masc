@@ -16,6 +16,7 @@ const decoder = new TextDecoder('utf-8', { fatal: true })
 const xmlOf = (bytes, parts) => gpTree(new DOMParser().parseFromString(decoder.decode(bytes), 'application/xml'), parts)
 const bytesOf = doc => encoder.encode(new XMLSerializer().serializeToString(doc))
 const viewFiles = ['Content/PartConfiguration', 'Content/LayoutConfiguration']
+const hasExpression = ({ notes, drums, tracks }) => notes.length || drums.length || tracks.length
 function trackViews(files) {
   const views = {}
   for (const key of viewFiles) if (Object.hasOwn(files, key)) views[key] = files[key].slice()
@@ -65,7 +66,7 @@ export function openGpArchive(source, { engine, zip, harmony = new Map() }) {
     bindMix(tree, mix)
     const { rows: expression } = scoreExpression(engine, score, decodeExpression(entries[expressionPath]))
     bindExpression(tree, score, expression)
-    if (expression.notes.length || expression.drums.length) {
+    if (hasExpression(expression)) {
       // Check performed positions (including graces, jumps and overlaps)
       // before committing a copy. The generator writes back to its score.
       scorePerformance(engine, { score: read(bytes), settings: new engine.Settings() },
@@ -88,7 +89,7 @@ export function openGpArchive(source, { engine, zip, harmony = new Map() }) {
     // alphaTab inflates every entry, even ones it doesn't use. Its decoder
     // requires both branches of a distance tree. Tiny JSON records can
     // legitimately have only one distance code, so store them verbatim.
-    const sound = expression.notes.length || expression.drums.length ? expression : null
+    const sound = hasExpression(expression) ? expression : null
     for (const [name, rows] of [[mixPath, mix.length ? mix : null], [scalePath, diagrams.length ? diagrams : null],
       [expressionPath, sound]]) {
       if (rows) packed[name] = extra[name] = encoder.encode(JSON.stringify(rows))
@@ -146,6 +147,7 @@ export function openGpArchive(source, { engine, zip, harmony = new Map() }) {
       for (const [id, diagram] of state.tree.diagrams) draft.diagrams.set(id, diagram)
       for (const [id, sound] of state.tree.noteSound) draft.noteSound.set(id, sound)
       for (const [id, kit] of state.tree.drumMix) draft.drumMix.set(id, kit)
+      for (const [id, style] of state.tree.interpretation) draft.interpretation.set(id, style)
       const views = trackViews(state.views)
       const check = change(draft, state.score, views, archiveId, engine)
       const next = candidate(bytesOf(draft.doc), { id: serial + 1, views,

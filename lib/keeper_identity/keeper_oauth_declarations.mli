@@ -41,18 +41,13 @@ val clear_runtime_dirs : unit -> unit
 
 val runtime_dirs : unit -> runtime_dirs option
 
-type edit_promotion =
-  | Promoted of { key : string }
-  | Override_exists of { key : string }
-  | Not_promotable of { reason : string }
-
 val promote_file_edit :
   overrides_dir:string ->
   client_setup_dir:string option ->
   file:string ->
   embedded:string ->
   edited:string ->
-  edit_promotion
+  Edit_promotion.t
 (** Validate an operator's edit to a managed [<identity_dir>/<id>.toml] file
     and promote it atomically into [<overrides_dir>/<id>.toml] so the managed
     copy can be reset to the distribution bytes while the override stays active

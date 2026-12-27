@@ -285,21 +285,12 @@ val restore_overrides : string -> unit
     longer declares are refused with an observable error and fall back to
     file content. *)
 
-type file_edit_promotion =
-  | Promoted of { key : string }
-      (** The edited body is saved as [key]'s override. *)
-  | Override_exists of { key : string }
-      (** [key] already has a saved override; nothing was written. *)
-  | Not_promotable of { reason : string }
-      (** The edit maps to no single override, or the override file could not
-          be read or written; nothing was written. *)
-
 val promote_file_edit :
   base_path:string ->
   file:string ->
   embedded:string ->
   edited:string ->
-  file_edit_promotion
+  Edit_promotion.t
 (** Save an operator's edit of the runtime prompt file [file] (relative to
     the prompt directory) as a prompt override in
     [<base_path>/.masc/prompt_overrides.json], so the file can be reset to

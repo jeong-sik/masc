@@ -58,6 +58,7 @@
   heap_roots
   alloc_profile
   file_version_cache
+  edit_promotion
   half_hour_slots
   single_flight)
  (libraries

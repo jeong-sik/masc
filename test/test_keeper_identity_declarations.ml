@@ -331,21 +331,14 @@ let test_a_list_with_an_unreadable_file_is_read_again () =
 let test_promote_file_edit_and_managed_sync_end_to_end () =
   with_runtime_dirs @@ fun ~root ~identity_dir ~overrides_dir ~client_setup_dir ->
   let module Sync = Masc.Managed_asset_sync in
-  let promote ~file ~embedded ~edited =
-    match
-      Declarations.promote_file_edit
-        ~overrides_dir
-        ~client_setup_dir:(Some client_setup_dir)
-        ~file ~embedded ~edited
-    with
-    | Declarations.Promoted { key } -> Sync.Override_promoted { key }
-    | Declarations.Override_exists { key } -> Sync.Override_already_exists { key }
-    | Declarations.Not_promotable { reason } -> Sync.Override_not_promotable { reason }
-  in
   let run_sync () =
     Sync.sync
       ~domain:Sync.Identity
-      ~edit_layer:(Sync.File_overrides promote)
+      ~edit_layer:
+        (Sync.Overrides
+           (Declarations.promote_file_edit
+              ~overrides_dir
+              ~client_setup_dir:(Some client_setup_dir)))
       ~read:Embedded_config.read
       ~files:Embedded_config.file_list
       ~dest_dir:identity_dir
@@ -385,10 +378,10 @@ let test_promote_file_edit_and_managed_sync_end_to_end () =
        ~client_setup_dir:(Some client_setup_dir)
        ~file:"figma.toml" ~embedded:embedded_figma ~edited
    with
-   | Declarations.Promoted { key = "figma" } -> ()
-   | Declarations.Promoted { key } -> Alcotest.failf "wrong key %s" key
-   | Declarations.Override_exists _ -> Alcotest.fail "identical override rejected"
-   | Declarations.Not_promotable { reason } -> Alcotest.fail reason);
+   | Edit_promotion.Promoted { key = "figma" } -> ()
+   | Edit_promotion.Promoted { key } -> Alcotest.failf "wrong key %s" key
+   | Edit_promotion.Override_exists _ -> Alcotest.fail "identical override rejected"
+   | Edit_promotion.Not_promotable { reason } -> Alcotest.fail reason);
   (* 4. Symlinked overrides_dir is refused by promote_file_edit (no escape write). *)
   let outside_dir = Filename.concat root "outside-dir" in
   Unix.mkdir outside_dir 0o755;
@@ -400,10 +393,10 @@ let test_promote_file_edit_and_managed_sync_end_to_end () =
        ~client_setup_dir:(Some client_setup_dir)
        ~file:"figma.toml" ~embedded:embedded_figma ~edited
    with
-   | Declarations.Not_promotable _ ->
+   | Edit_promotion.Not_promotable _ ->
      Alcotest.(check bool) "nothing written outside symlinked overrides dir" false
        (Sys.file_exists (Filename.concat outside_dir "figma.toml"))
-   | Declarations.Promoted _ | Declarations.Override_exists _ ->
+   | Edit_promotion.Promoted _ | Edit_promotion.Override_exists _ ->
      Alcotest.fail "promote_file_edit followed symlinked overrides_dir");
   (* 4b. A symlinked parent config root (e.g. a linked .masc/config) still works cleanly. *)
   let parent_link = Filename.concat (Filename.dirname root) (Filename.basename root ^ "-link") in

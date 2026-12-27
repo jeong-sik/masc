@@ -15,31 +15,24 @@
 val discord_credentials_file : base_path:string -> string
 val telegram_credentials_file : base_path:string -> string
 
-(** Outcome stage when an atomic credential write fails.
-    - [Write_before_rename]: the target file was NOT replaced on disk and the
-      in-memory token cache was NOT modified.
-    - [Write_after_rename]: the target file WAS atomically replaced on disk and
-      the in-memory token cache was updated to match; only post-rename
-      parent-directory sync failed. Callers should converge live gateways
-      before reporting the error. *)
-type write_error =
-  | Write_before_rename of string
-  | Write_after_rename of string
-
-val write_error_to_string : write_error -> string
-
 val read_discord_bot_token : base_path:string -> (string option, string) result
 (** Read the Discord bot token from {!discord_credentials_file}. Returns
     [Ok None] when absent, [Ok (Some token)] when valid, or [Error detail]
     without echoing any token content when unreadable or malformed. *)
 
 val write_discord_bot_token :
-  base_path:string -> bot_token:string -> (unit, write_error) result
-(** Atomically write [bot_token] to {!discord_credentials_file} with [0o600]
-    permissions and update {!Env_config_discord.configure_file_token}. *)
+  base_path:string ->
+  bot_token:string ->
+  (unit, Server_connector_secret_file.write_error) result
+(** Write [bot_token] to {!discord_credentials_file} with
+    {!Server_connector_secret_file.write}, and give it to
+    {!Env_config_discord.configure_file_token} once the new file is in place,
+    which it also is after [Write_after_rename]. *)
 
 val write_discord_bot_token_for_next_start :
-  base_path:string -> bot_token:string -> (unit, write_error) result
+  base_path:string ->
+  bot_token:string ->
+  (unit, Server_connector_secret_file.write_error) result
 (** Write the same file and tell nobody: this process goes on with the token it
     has, or with none. *)
 
@@ -50,10 +43,14 @@ val delete_discord_bot_token : base_path:string -> (bool, string) result
 
 val read_telegram_bot_token : base_path:string -> (string option, string) result
 val write_telegram_bot_token :
-  base_path:string -> bot_token:string -> (unit, write_error) result
+  base_path:string ->
+  bot_token:string ->
+  (unit, Server_connector_secret_file.write_error) result
 
 val write_telegram_bot_token_for_next_start :
-  base_path:string -> bot_token:string -> (unit, write_error) result
+  base_path:string ->
+  bot_token:string ->
+  (unit, Server_connector_secret_file.write_error) result
 (** As {!write_discord_bot_token_for_next_start}. *)
 
 val delete_telegram_bot_token : base_path:string -> (bool, string) result

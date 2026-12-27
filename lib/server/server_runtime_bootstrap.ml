@@ -1452,7 +1452,7 @@ let bootstrap_prompt_assets ~base_path =
     ~label:"prompt"
     ~domain:Managed_asset_sync.Prompts
     ~edit_layer:
-      (Managed_asset_sync.Prompt_overrides (Prompt_registry.promote_file_edit ~base_path))
+      (Managed_asset_sync.Overrides (Prompt_registry.promote_file_edit ~base_path))
     ~dest_dir:(Config_dir_resolver.prompts_dir ())
     ()
 
@@ -1476,27 +1476,13 @@ let bootstrap_identity_assets () =
   let client_setup_dir =
     if setup_sync.Managed_asset_sync.failed = [] then Some client_setup_dir_path else None
   in
-  let promote ~file ~embedded ~edited =
-    match
-      Keeper_oauth_declarations.promote_file_edit
-        ~overrides_dir
-        ~client_setup_dir
-        ~file
-        ~embedded
-        ~edited
-    with
-    | Keeper_oauth_declarations.Promoted { key } ->
-      Managed_asset_sync.Override_promoted { key }
-    | Keeper_oauth_declarations.Override_exists { key } ->
-      Managed_asset_sync.Override_already_exists { key }
-    | Keeper_oauth_declarations.Not_promotable { reason } ->
-      Managed_asset_sync.Override_not_promotable { reason }
-  in
   let identity_sync =
     sync_managed_assets_from_binary_result
       ~label:"identity"
       ~domain:Managed_asset_sync.Identity
-      ~edit_layer:(Managed_asset_sync.File_overrides promote)
+      ~edit_layer:
+        (Managed_asset_sync.Overrides
+           (Keeper_oauth_declarations.promote_file_edit ~overrides_dir ~client_setup_dir))
       ~dest_dir:identity_dir_path
       ()
   in
@@ -1511,13 +1497,13 @@ let bootstrap_identity_assets () =
    are preserved beside the file instead of discarded. *)
 let bootstrap_theme_assets () =
   let preserve ~file:_ ~embedded:_ ~edited:_ =
-    Managed_asset_sync.Override_not_promotable
+    Edit_promotion.Not_promotable
       { reason = "themes have no separate override store; pass --themes-dir to customize" }
   in
   sync_managed_assets_from_binary
     ~label:"theme"
     ~domain:Managed_asset_sync.Themes
-    ~edit_layer:(Managed_asset_sync.File_overrides preserve)
+    ~edit_layer:(Managed_asset_sync.Overrides preserve)
     ~dest_dir:(Config_dir_resolver.themes_dir ())
     ()
 

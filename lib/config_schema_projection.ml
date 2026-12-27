@@ -62,20 +62,12 @@ let category_of_registry_category : Registry.category -> config_category = funct
     Cat_observability_ops
 ;;
 
-type provenance =
+type provenance = Shared_types.Config_provenance.t =
   | Prov_default
   | Prov_global
   | Prov_project
   | Prov_keeper
   | Prov_env_override
-
-let provenance_to_string = function
-  | Prov_default -> "default"
-  | Prov_global -> "global"
-  | Prov_project -> "project"
-  | Prov_keeper -> "keeper"
-  | Prov_env_override -> "env_override"
-;;
 
 type reload_scope = Shared_types.Config_reload_scope.t =
   | Hot_reload
@@ -84,21 +76,12 @@ type reload_scope = Shared_types.Config_reload_scope.t =
 
 let reload_scope_to_string = Shared_types.Config_reload_scope.to_string
 
-type value_state =
+type value_state = Shared_types.Config_value_state.t =
   | Optional_unset
   | Inherited
   | Written_as_shipped
   | Written_unlike_shipped
   | Written_unshipped
-[@@deriving enumerate]
-
-let value_state_to_string = function
-  | Optional_unset -> "optional_unset"
-  | Inherited -> "inherited"
-  | Written_as_shipped -> "written_as_shipped"
-  | Written_unlike_shipped -> "written_unlike_shipped"
-  | Written_unshipped -> "written_unshipped"
-;;
 
 type env_precedence =
   | Env_over_file
@@ -1880,8 +1863,8 @@ let field_spec_to_json (f : field_spec) =
      @ env_members
      @ [ "current_value", field_value_to_json f.current_value
        ; "default_value", field_value_to_json f.default_value
-       ; "provenance", `String (provenance_to_string f.provenance)
-       ; "value_state", `String (value_state_to_string f.value_state)
+       ; "provenance", `String (Shared_types.Config_provenance.to_string f.provenance)
+       ; "value_state", `String (Shared_types.Config_value_state.to_string f.value_state)
        ; ( "shipped_value"
          , match f.shipped_value with
            | Some value -> field_value_to_json value

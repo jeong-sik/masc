@@ -21,17 +21,14 @@ type config_category =
   | Cat_observability_ops
 
 val all_config_categories : config_category list
-val config_category_to_string : config_category -> string
 val config_category_title : config_category -> string
 
-type provenance =
+type provenance = Shared_types.Config_provenance.t =
   | Prov_default
   | Prov_global
   | Prov_project
   | Prov_keeper
   | Prov_env_override
-
-val provenance_to_string : provenance -> string
 
 type reload_scope = Shared_types.Config_reload_scope.t =
   | Hot_reload
@@ -40,28 +37,12 @@ type reload_scope = Shared_types.Config_reload_scope.t =
 
 val reload_scope_to_string : reload_scope -> string
 
-(** How a field's value stands in the target's own file. A runtime field
-    written in the workspace runtime.toml compares with the value this build's
-    config/runtime.toml holds at the same key. A Keeper or group file has no
-    shipped counterpart, so every value written there is unshipped. *)
-type value_state =
+type value_state = Shared_types.Config_value_state.t =
   | Optional_unset
-      (** An optional key the entity accepts. It holds no value and no default. *)
   | Inherited
-      (** Not written in the target's file. A default, an environment value or
-          the runtime file decides the value. *)
   | Written_as_shipped
-      (** Written with the value this build's config/runtime.toml holds. *)
   | Written_unlike_shipped
-      (** Written with another value than this build's config/runtime.toml
-          holds at the same key. *)
   | Written_unshipped
-      (** Written at a key this build ships no value for: a provider, model,
-          lane or endpoint the workspace declares, or a Keeper or group file's
-          own setting. *)
-
-val all_of_value_state : value_state list
-val value_state_to_string : value_state -> string
 
 (** Which side decides a field that both the process environment and the
     target's file can set. *)

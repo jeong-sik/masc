@@ -336,27 +336,7 @@ let test_r2_pr7_closed_sum_decoders () =
     (Result.is_error
        (Wire_config.decode_config_schema_with_meta
           (schema_with [ ("entity_title", `String "Keeper Turns") ])));
-  (* Strict value_state parsing and shipped_value decoding *)
-  List.iter
-    (fun (raw, expected) ->
-      Alcotest.(check bool) ("value_state_of_string " ^ raw) true
-        (Option.equal Wire_config.equal_value_state
-           (Wire_config.value_state_of_string raw)
-           (Some expected));
-      Alcotest.(check string) ("value_state_to_string " ^ raw) raw
-        (Wire_config.value_state_to_string expected))
-    [
-      ("optional_unset", Wire_config.Optional_unset);
-      ("inherited", Wire_config.Inherited);
-      ("written_as_shipped", Wire_config.Written_as_shipped);
-      ("written_unlike_shipped", Wire_config.Written_unlike_shipped);
-      ("written_unshipped", Wire_config.Written_unshipped);
-    ];
-  List.iter
-    (fun bad ->
-      Alcotest.(check bool) ("value_state_of_string rejects " ^ bad) true
-        (Option.is_none (Wire_config.value_state_of_string bad)))
-    [ ""; "unknown"; "WRITTEN_UNSHIPPED"; "modified"; "default" ];
+  (* Strict value_state and shipped_value decoding *)
   let schema_with_vs vs_json shipped_extra =
     `Assoc
       [ ("target", `String "runtime"); ("file_exists", `Bool true);
@@ -391,8 +371,7 @@ let test_r2_pr7_closed_sum_decoders () =
   in
   let decoded_f = List.hd (List.hd decoded_vs.sections).fields in
   Alcotest.(check bool) "decoded value_state matches written_unlike_shipped" true
-    (Wire_config.equal_value_state decoded_f.value_state
-       Wire_config.Written_unlike_shipped);
+    (decoded_f.value_state = Wire_config.Written_unlike_shipped);
   Alcotest.(check bool) "decoded shipped_value matches Val_int 1" true
     (decoded_f.shipped_value = Some (Wire_config.Val_int 1));
   (* Secret field must reject raw unredacted string in shipped_value *)

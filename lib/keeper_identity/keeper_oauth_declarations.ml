@@ -12,11 +12,6 @@ type runtime_dirs =
   ; client_setup_dir : string option
   }
 
-type edit_promotion =
-  | Promoted of { key : string }
-  | Override_exists of { key : string }
-  | Not_promotable of { reason : string }
-
 let id_of = function
   | Declared provider -> provider.Provider.id
   | Unreadable { id; _ } -> id
@@ -239,24 +234,25 @@ let ensure_owned_overrides_dir overrides_dir =
 ;;
 
 let promote_file_edit ~overrides_dir ~client_setup_dir ~file ~embedded:_ ~edited =
+  let not_promotable reason = Edit_promotion.Not_promotable { reason } in
   if not (Filename.check_suffix file ".toml") then
-    Not_promotable { reason = "edited identity file does not end in .toml" }
+    not_promotable "edited identity file does not end in .toml"
   else
     let id = Filename.remove_extension file in
     if not (is_valid_id id) then
-      Not_promotable { reason = "edited identity file is not a top-level provider declaration" }
+      not_promotable "edited identity file is not a top-level provider declaration"
     else
       let read_client_setup = read_client_setup_from_dir ~client_setup_dir in
       match Provider.load_with_setup_reader ~read_client_setup ~file_name:id ~contents:edited with
-      | Error err -> Not_promotable { reason = Provider.error_to_string err }
+      | Error err -> not_promotable (Provider.error_to_string err)
       | Ok _ ->
         (match ensure_owned_overrides_dir overrides_dir with
-         | Error reason -> Not_promotable { reason }
+         | Error reason -> not_promotable reason
          | Ok () ->
            let filename = id ^ ".toml" in
            let override_path = Filename.concat overrides_dir filename in
            (match Fs_compat.create_file_atomic_staged override_path edited with
-            | Ok () -> Promoted { key = id }
+            | Ok () -> Edit_promotion.Promoted { key = id }
             | Error failure ->
               (match failure.Fs_compat.stage with
                | Fs_compat.After_rename ->
@@ -264,22 +260,20 @@ let promote_file_edit ~overrides_dir ~client_setup_dir ~file ~embedded:_ ~edited
                     directory fsync failed afterwards. Treat as promoted so the
                     managed copy resets cleanly instead of creating a duplicate
                     sidecar. *)
-                 Promoted { key = id }
+                 Edit_promotion.Promoted { key = id }
                | Fs_compat.Before_rename ->
                  (match failure.Fs_compat.exception_ with
                   | Unix.Unix_error (err, _, _) when err = Unix.EEXIST ->
                     (match load_owned_toml ~dir:overrides_dir ~filename with
                      | Ok (Some existing) when String.equal existing edited ->
-                       Promoted { key = id }
-                     | Ok (Some _) -> Override_exists { key = id }
+                       Edit_promotion.Promoted { key = id }
+                     | Ok (Some _) -> Edit_promotion.Override_exists { key = id }
                      | Ok None ->
-                       Not_promotable
-                         { reason = "existing override disappeared during concurrent promotion" }
+                       not_promotable "existing override disappeared during concurrent promotion"
                      | Error reason ->
-                       Not_promotable
-                         { reason = "existing override could not be read: " ^ reason })
+                       not_promotable ("existing override could not be read: " ^ reason))
                   | _ ->
-                    Not_promotable { reason = Fs_compat.atomic_replace_failure_to_string failure }))))
+                    not_promotable (Fs_compat.atomic_replace_failure_to_string failure)))))
 ;;
 
 let embedded_ids = List.map fst embedded_keys

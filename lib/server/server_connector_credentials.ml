@@ -10,14 +10,6 @@ let telegram_credentials_file ~base_path =
     "credentials.toml"
 ;;
 
-type write_error =
-  | Write_before_rename of string
-  | Write_after_rename of string
-
-let write_error_to_string = function
-  | Write_before_rename detail | Write_after_rename detail -> detail
-;;
-
 (* Otoml's parse error messages quote the offending input line, which may be a
    raw bot token. Keep only line/column positions so secrets never leak. *)
 let parse_secret_toml content =
@@ -67,65 +59,14 @@ let read_optional_secret_toml ~path ~decode =
     Ok (Some decoded)
 ;;
 
-let ensure_connector_dir ~base_path connector =
-  let dir = Common.connector_state_dir_of_base ~base_path connector in
-  let parent = Filename.dirname dir in
-  try
-    Fs_compat.mkdir_p parent;
-    Eio_guard.run_in_systhread ~label:"connector-credentials-mkdir" (fun () ->
-      (try Unix.mkdir dir 0o700 with Unix.Unix_error (Unix.EEXIST, _, _) -> ());
-      let st = Unix.lstat dir in
-      if st.Unix.st_kind <> Unix.S_DIR
-      then Error ("connector directory path is not a directory: " ^ dir)
-      else (
-        Unix.chmod dir 0o700;
-        Ok dir))
-  with
-  | Eio.Cancel.Cancelled _ as exn -> raise exn
-  | Unix.Unix_error (err, fn, _) ->
-    Error
-      (Printf.sprintf
-         "cannot prepare connector credentials directory (%s): %s"
-         fn
-         (Unix.error_message err))
-  | Sys_error detail ->
-    Error ("cannot prepare connector credentials directory: " ^ detail)
-;;
-
-let write_secret_toml ~base_path ~connector ~path ~content ~on_published =
-  match ensure_connector_dir ~base_path connector with
-  | Error detail -> Error (Write_before_rename detail)
-  | Ok _dir ->
-    (match
-       Fs_compat.write_file_atomic_strict_staged path ~write:(fun oc ->
-         Unix.fchmod (Unix.descr_of_out_channel oc) 0o600;
-         output_string oc content;
-         flush oc)
-     with
-     | Ok () ->
-       on_published ();
-       Ok ()
-     | Error failure ->
-       (match failure.exception_ with
-        | Eio.Cancel.Cancelled _ ->
-          Printexc.raise_with_backtrace failure.exception_ failure.backtrace
-        | _ ->
-          let detail = Fs_compat.atomic_replace_failure_to_string failure in
-          (match failure.stage with
-           | Fs_compat.Before_rename -> Error (Write_before_rename detail)
-           | Fs_compat.After_rename ->
-             on_published ();
-             Error (Write_after_rename detail))))
-;;
-
-let fsync_dir_best_effort dir =
-  try
-    let fd = Unix.openfile dir [ Unix.O_RDONLY; Unix.O_CLOEXEC ] 0 in
-    Fun.protect
-      ~finally:(fun () -> try Unix.close fd with Unix.Unix_error _ -> ())
-      (fun () -> try Unix.fsync fd with Unix.Unix_error _ -> ())
-  with
-  | Unix.Unix_error _ -> ()
+(* A file that is in place is the one the next start reads, so the process
+   takes it too, even when the sync of its folder failed. *)
+let write_secret_toml ~path ~content ~on_published =
+  let written = Server_connector_secret_file.write ~path content in
+  (match written with
+   | Ok () | Error (Server_connector_secret_file.Write_after_rename _) -> on_published ()
+   | Error (Server_connector_secret_file.Write_before_rename _) -> ());
+  written
 ;;
 
 let delete_secret_file ~path ~on_deleted =
@@ -134,7 +75,7 @@ let delete_secret_file ~path ~on_deleted =
       Eio_guard.run_in_systhread ~label:"connector-credentials-delete" (fun () ->
         match Unix.unlink path with
         | () ->
-          fsync_dir_best_effort (Filename.dirname path);
+          Server_connector_secret_file.sync_folder (Filename.dirname path);
           Ok true
         | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok false)
     in
@@ -167,11 +108,10 @@ let read_discord_bot_token ~base_path =
 let save_discord_bot_token ~on_published ~base_path ~bot_token =
   let trimmed = String.trim bot_token in
   if String.equal trimmed ""
-  then Error (Write_before_rename "bot_token must not be empty")
+  then
+    Error (Server_connector_secret_file.Write_before_rename "bot_token must not be empty")
   else
     write_secret_toml
-      ~base_path
-      ~connector:Common.Connector_discord
       ~path:(discord_credentials_file ~base_path)
       ~content:(format_bot_token_toml ~bot_token:trimmed)
       ~on_published:(fun () -> on_published trimmed)
@@ -203,11 +143,10 @@ let read_telegram_bot_token ~base_path =
 let save_telegram_bot_token ~on_published ~base_path ~bot_token =
   let trimmed = String.trim bot_token in
   if String.equal trimmed ""
-  then Error (Write_before_rename "bot_token must not be empty")
+  then
+    Error (Server_connector_secret_file.Write_before_rename "bot_token must not be empty")
   else
     write_secret_toml
-      ~base_path
-      ~connector:Common.Connector_telegram
       ~path:(telegram_credentials_file ~base_path)
       ~content:(format_bot_token_toml ~bot_token:trimmed)
       ~on_published:(fun () -> on_published trimmed)

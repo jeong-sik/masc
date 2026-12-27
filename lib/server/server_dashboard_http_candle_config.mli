@@ -17,27 +17,6 @@ type config_target =
 (** [Target_group id] is the group file [groups/<id>.toml], edited through the
     same schema and PATCH path as a Keeper file (RFC keeper-group D6). *)
 
-type config_category =
-  | Cat_runtime_providers
-  | Cat_routing_failover
-  | Cat_keepers_autonomy
-  | Cat_sandbox_infra
-  | Cat_memory_knowledge
-  | Cat_economy_connectors
-  | Cat_observability_ops
-
-val all_config_categories : config_category list
-val config_category_to_string : config_category -> string
-
-type provenance =
-  | Prov_default
-  | Prov_global
-  | Prov_project
-  | Prov_keeper
-  | Prov_env_override
-
-val provenance_to_string : provenance -> string
-
 type reload_scope = Shared_types.Config_reload_scope.t =
   | Hot_reload
   | Next_turn

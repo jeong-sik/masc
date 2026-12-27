@@ -236,29 +236,12 @@ let config_field_type_of_kind = function
   | Cfk.Secret -> Cft_secret
 ;;
 
-let all_config_provenances =
-  [ Csp.Prov_default
-  ; Csp.Prov_global
-  ; Csp.Prov_project
-  ; Csp.Prov_keeper
-  ; Csp.Prov_env_override
-  ]
+let config_provenance_name provenance =
+  String.uppercase_ascii (Shared_types.Config_provenance.to_string provenance)
 ;;
 
-let config_provenance_name = function
-  | Csp.Prov_default -> "DEFAULT"
-  | Csp.Prov_global -> "GLOBAL"
-  | Csp.Prov_project -> "PROJECT"
-  | Csp.Prov_keeper -> "KEEPER"
-  | Csp.Prov_env_override -> "ENV_OVERRIDE"
-;;
-
-let config_value_state_name = function
-  | Csp.Optional_unset -> "OPTIONAL_UNSET"
-  | Csp.Inherited -> "INHERITED"
-  | Csp.Written_as_shipped -> "WRITTEN_AS_SHIPPED"
-  | Csp.Written_unlike_shipped -> "WRITTEN_UNLIKE_SHIPPED"
-  | Csp.Written_unshipped -> "WRITTEN_UNSHIPPED"
+let config_value_state_name state =
+  String.uppercase_ascii (Shared_types.Config_value_state.to_string state)
 ;;
 
 let config_env_precedence_name = function
@@ -1129,14 +1112,14 @@ let make_fields (type ctx)
       ~values:
         (List.map
            (fun v -> Schema.enum_value (config_provenance_name v) ~value:v)
-           all_config_provenances)
+           Shared_types.Config_provenance.all)
   in
   let config_value_state_typ =
     Schema.enum "ConfigValueState"
       ~values:
         (List.map
            (fun v -> Schema.enum_value (config_value_state_name v) ~value:v)
-           Csp.all_of_value_state)
+           Shared_types.Config_value_state.all)
   in
   let config_env_precedence_typ =
     Schema.enum "ConfigEnvPrecedence"

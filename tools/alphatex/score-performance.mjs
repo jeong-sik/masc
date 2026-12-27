@@ -4,7 +4,8 @@
 // A MIDI file bends a whole channel, and a port has sixteen of them. So notes
 // share a channel here only while one bend is right for all of them, and a
 // score that needs more channels goes on to the next port.
-import { meterBytes, midiPortCount, midiSourceFromTracks, tempoBytes } from './midi-source.mjs'
+import { midiPortCount, midiSourceFromTracks, tempoBytes } from './midi-source.mjs'
+import { performedMeters, performedPedals, ringingUntil, sustainController } from './score-performance-map.mjs'
 import { scoreExpression } from './score-expression.mjs'
 import { noteWheel, soundNotes, wheelCenter } from './score-note-sound.mjs'
 import { drumLanes } from './score-drum-mix.mjs'
@@ -100,7 +101,8 @@ function performance(alphaTab, score, settings, captureTab, onTickLookup, captur
   }
   const generator = new Generator(score, settings, {
     addTickShift(ticks) { shift = ticks },
-    addTimeSignature(tick, numerator, denominator) { conductor.push(meta(at(tick), 0x58, meterBytes({ numerator, denominator }))) },
+    // Emit signatures after the generator has resolved the actual visits.
+    addTimeSignature() {},
     addTempo(tick, bpm) { conductor.push(meta(at(tick), 0x51, tempoBytes(bpm))) },
     addRest(track, tick) {
       if (captureSources) tracks[track].rests.push({ tick: at(tick), beat: beatNow.beat })
@@ -149,7 +151,8 @@ function performance(alphaTab, score, settings, captureTab, onTickLookup, captur
   // Grace notes before the first beat sound in the first bar.
   const bars = generator.tickLookup.masterBars.map((bar, index) =>
     ({ tick: index ? at(bar.start) : 0, end: at(bar.end), index: bar.masterBar.index }))
-  return { tracks, conductor, end, bars }
+  for (const meter of performedMeters(score.masterBars, bars, ticksPerQuarter)) conductor.push(meter)
+  return { tracks, conductor, end: Math.max(end, bars.at(-1)?.end ?? 0), bars }
 }
 
 // The pitch wheel a note hears while it sounds, as [tick, value] steps; none
@@ -175,11 +178,11 @@ function channelsFor(notes, rest) {
   const lanes = []
   for (const note of notes) {
     const bent = note.wheel.text !== '', pause = bent ? rest : 0
-    const shares = other => other.off + pause <= note.on
+    const shares = other => (other.ringingUntil ?? other.off) + pause <= note.on
       || other.key !== note.key && other.wheel.text === note.wheel.text
     let lane = lanes.find(lane => lane.bent === bent && lane.sounding.every(shares))
     if (!lane) lanes.push(lane = { bent, notes: [], sounding: [] })
-    lane.sounding = [...lane.sounding.filter(other => other.off + pause > note.on), note]
+    lane.sounding = [...lane.sounding.filter(other => (other.ringingUntil ?? other.off) + pause > note.on), note]
     lane.notes.push(note)
   }
   return lanes.sort((a, b) => a.bent - b.bent).map(lane => lane.notes)
@@ -333,6 +336,7 @@ export function scorePerformance(alphaTab, { score, settings }, {
   const played = performance(alphaTab, score, settings, !!onTabAttack, onTickLookup, dynamics.size > 0 || styles.size > 0)
   returnToSound(played, score, alphaTab.model.AutomationType)
   automate(played, score, mix)
+  const pedals = performedPedals(score, alphaTab.model.SustainPedalMarkerType, played.bars, played.end)
   const parts = played.tracks.map((track, index) => {
     const drums = isDrums(score.tracks[index])
     const attacks = sounds(index) ? track.notes.toSorted((a, b) => a.on - b.on) : []
@@ -344,6 +348,13 @@ export function scorePerformance(alphaTab, { score, settings }, {
     // A bank number takes the drum channel off its kits in some players.
     const controls = drums ? common.filter(({ type: kind, data: [number] }) =>
       kind !== type.control || !bankSelect.includes(number)) : common
+    const pedal = pedals.get(index)
+    if (pedal && sounds(index)) {
+      for (const { tick, value } of pedal) controls.push({ tick, type: type.control, data: [sustainController, value] })
+      for (const note of notes) {
+        if (note.wheel.text) note.ringingUntil = ringingUntil(note.off, pedal)
+      }
+    }
     const kit = drums ? drumLanes(notes, controls, kits.get(index)) : null
     return { drums, notes, controls, kit }
   })

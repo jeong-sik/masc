@@ -2173,150 +2173,131 @@ type save_error =
 
 let checked_for_save ~config_root ~caller ~existing ~group_members
     ~is_operator_keeper ~receiver (doc : patch_doc) =
-  match validate_patch_id doc.id with
-  | Error msg -> Error (Save_rejected msg)
-  | Ok valid_id -> (
-      let trimmed_name = String.trim doc.name in
-      if String.equal trimmed_name "" then
-        Error (Save_rejected "[patch].name must not be blank")
-      else
-        match authorize_write ~receiver ~caller ~existing ~candidate:doc with
-        | Error err -> Error (Save_rejected (auth_error_to_string err))
-        | Ok doc -> (
-            match owner_mention_of_a_person ~is_operator_keeper doc with
-            | Some name ->
-                Error
-                  (Save_rejected
-                     (Printf.sprintf
-                        "keeper:%s is not an operator's Keeper, and \
-                         out.owner_mention wakes no other"
-                        name))
-            | None ->
-            match
-              Patchbay_signal.validate_graph ~patch_id:valid_id
-                ~utilities:doc.utilities ~walks:(walk_ids doc.walks)
-                ~cables:doc.cables
-            with
-            | Error errs ->
-                Error
-                  (Save_rejected (parse_error_to_string (Invalid_graph errs)))
-            | Ok () -> (
-                match validate_produced_cables doc with
-                | Error errs -> Error (Save_unproduced_cables errs)
-                | Ok () -> (
-                    let normalized =
-                      { doc with id = valid_id; name = trimmed_name }
-                    in
-                    let rendered = to_toml_string normalized in
-                    match parse_toml ~id:valid_id rendered with
-                    | Error err -> Error (Save_rejected (parse_error_to_string err))
-                    | Ok _ -> (
-                        let union_check =
-                          if not normalized.enabled then
-                            Ok ()
-                          else
-                            (* Every enabled peer on disk, quarantined ones
-                               too: a cycle with a quarantined peer would
-                               quarantine this patch at the next scan. Only a
-                               cycle through this patch refuses the save; a
-                               cycle among peers alone is the scan's to
-                               quarantine. *)
-                            match read_patch_dir ~config_root with
-                            | Error dir_err ->
+  match authorize_write ~receiver ~caller ~existing ~candidate:doc with
+  | Error err -> Error (Save_rejected (auth_error_to_string err))
+  | Ok doc -> (
+      match owner_mention_of_a_person ~is_operator_keeper doc with
+      | Some name ->
+          Error
+            (Save_rejected
+               (Printf.sprintf
+                  "keeper:%s is not an operator's Keeper, and \
+                   out.owner_mention wakes no other"
+                  name))
+      | None -> (
+          match validate_produced_cables doc with
+          | Error errs -> Error (Save_unproduced_cables errs)
+          | Ok () -> (
+              let rendered = to_toml_string doc in
+              match parse_toml ~id:doc.id rendered with
+              | Error err -> Error (Save_rejected (parse_error_to_string err))
+              | Ok doc -> (
+                  let union_check =
+                    if not doc.enabled then
+                      Ok ()
+                    else
+                      (* Every enabled peer on disk, quarantined ones
+                         too: a cycle with a quarantined peer would
+                         quarantine this patch at the next scan. Only a
+                         cycle through this patch refuses the save; a
+                         cycle among peers alone is the scan's to
+                         quarantine. *)
+                      match read_patch_dir ~config_root with
+                      | Error dir_err ->
+                          Error
+                            (Save_storage_failed
+                               { step = Read_patches_dir; detail = dir_err.detail })
+                      | Ok { parsed; invalid_files = _; unreadable_ids = _ }
+                        -> (
+                          let peer_enabled =
+                            List.filter
+                              (fun (p : patch_doc) ->
+                                p.enabled
+                                && not (String.equal p.id doc.id))
+                              parsed
+                          in
+                          let union_edges =
+                            Patchbay_signal.patch_edges
+                              ~patch_id:doc.id doc.cables
+                            :: List.map
+                                 (fun (p : patch_doc) ->
+                                   Patchbay_signal.patch_edges
+                                     ~patch_id:p.id p.cables)
+                                 peer_enabled
+                          in
+                          (* A loop that turns with no Keeper choosing
+                             a step, under the rosters as they are now.
+                             Only a loop a cable of this patch is on
+                             refuses the save. *)
+                          let no_loop () =
+                            match
+                              Patchbay_loop.loop_through
+                                (Patchbay_loop.read ~members:group_members
+                                   (List.map
+                                      (fun (p : patch_doc) ->
+                                        {
+                                          Patchbay_loop.patch_id = p.id;
+                                          utilities = p.utilities;
+                                          cables = p.cables;
+                                        })
+                                      (doc :: peer_enabled)))
+                                ~patch_id:doc.id
+                            with
+                            | None -> Ok ()
+                            | Some steps ->
                                 Error
-                                  (Save_storage_failed
-                                     { step = Read_patches_dir; detail = dir_err.detail })
-                            | Ok { parsed; invalid_files = _; unreadable_ids = _ }
-                              -> (
-                                let peer_enabled =
-                                  List.filter
-                                    (fun (p : patch_doc) ->
-                                      p.enabled
-                                      && not (String.equal p.id valid_id))
-                                    parsed
-                                in
-                                let union_edges =
-                                  Patchbay_signal.patch_edges
-                                    ~patch_id:valid_id normalized.cables
-                                  :: List.map
-                                       (fun (p : patch_doc) ->
-                                         Patchbay_signal.patch_edges
-                                           ~patch_id:p.id p.cables)
-                                       peer_enabled
-                                in
-                                (* A loop that turns with no Keeper choosing
-                                   a step, under the rosters as they are now.
-                                   Only a loop a cable of this patch is on
-                                   refuses the save. *)
-                                let no_loop () =
-                                  match
-                                    Patchbay_loop.loop_through
-                                      (Patchbay_loop.read ~members:group_members
-                                         (List.map
-                                            (fun (p : patch_doc) ->
-                                              {
-                                                Patchbay_loop.patch_id = p.id;
-                                                utilities = p.utilities;
-                                                cables = p.cables;
-                                              })
-                                            (normalized :: peer_enabled)))
-                                      ~patch_id:valid_id
-                                  with
-                                  | None -> Ok ()
-                                  | Some steps ->
-                                      Error
-                                        (Save_rejected
-                                           (Patchbay_loop.loop_to_string steps))
-                                in
-                                (* The wiring laws, as [scan_dir] reads them:
-                                   over this patch alone, so that no peer's
-                                   cable completes its connector path, and then
-                                   beside the peers that break none on their
-                                   own. Only a refusal about this patch refuses
-                                   the save. This patch goes last so that an
-                                   overlap by Keeper and writer or effect
-                                   refuses this save, never an earlier one. *)
-                                let walk_laws () =
-                                  let sound_peers =
-                                    List.filter
-                                      (fun peer ->
-                                        List.is_empty
-                                          (Patchbay_wiring.check_written [ wiring peer ]))
-                                      peer_enabled
-                                  in
-                                  let hold patches =
-                                    match
-                                      List.filter
-                                        (fun refusal ->
-                                          String.equal
-                                            (Patchbay_wiring.refused_patch refusal)
-                                            valid_id)
-                                        (Patchbay_wiring.check ~is_operator_keeper
-                                           (List.map wiring patches))
-                                    with
-                                    | [] -> Ok ()
-                                    | _ :: _ as refusals ->
-                                        Error (Save_walk_refused refusals)
-                                  in
-                                  Result.bind
-                                    (hold [ normalized ])
-                                    (fun () -> hold (sound_peers @ [ normalized ]))
-                                in
-                                let after_cycles () =
-                                  Result.bind (no_loop ()) walk_laws
-                                in
-                                match
-                                  Patchbay_first_class.validate_turnless_cycles
-                                    union_edges
-                                with
-                                | Ok () -> after_cycles ()
-                                | Error cycles -> (
-                                    match cycles_naming ~patch_id:valid_id cycles with
-                                    | [] -> after_cycles ()
-                                    | _ :: _ as own ->
-                                        Error (Save_rejected (cycles_to_string own))))
-                        in
-                        Result.map (fun () -> (valid_id, rendered)) union_check)))))
+                                  (Save_rejected
+                                     (Patchbay_loop.loop_to_string steps))
+                          in
+                          (* The wiring laws, as [scan_dir] reads them:
+                             over this patch alone, so that no peer's
+                             cable completes its connector path, and then
+                             beside the peers that break none on their
+                             own. Only a refusal about this patch refuses
+                             the save. This patch goes last so that an
+                             overlap by Keeper and writer or effect
+                             refuses this save, never an earlier one. *)
+                          let walk_laws () =
+                            let sound_peers =
+                              List.filter
+                                (fun peer ->
+                                  List.is_empty
+                                    (Patchbay_wiring.check_written [ wiring peer ]))
+                                peer_enabled
+                            in
+                            let hold patches =
+                              match
+                                List.filter
+                                  (fun refusal ->
+                                    String.equal
+                                      (Patchbay_wiring.refused_patch refusal)
+                                      doc.id)
+                                  (Patchbay_wiring.check ~is_operator_keeper
+                                     (List.map wiring patches))
+                              with
+                              | [] -> Ok ()
+                              | _ :: _ as refusals ->
+                                  Error (Save_walk_refused refusals)
+                            in
+                            Result.bind
+                              (hold [ doc ])
+                              (fun () -> hold (sound_peers @ [ doc ]))
+                          in
+                          let after_cycles () =
+                            Result.bind (no_loop ()) walk_laws
+                          in
+                          match
+                            Patchbay_first_class.validate_turnless_cycles
+                              union_edges
+                          with
+                          | Ok () -> after_cycles ()
+                          | Error cycles -> (
+                              match cycles_naming ~patch_id:doc.id cycles with
+                              | [] -> after_cycles ()
+                              | _ :: _ as own ->
+                                  Error (Save_rejected (cycles_to_string own))))
+                  in
+                  Result.map (fun () -> (doc.id, rendered)) union_check))))
 
 let check_save ~config_root ~caller ~existing ~group_members ~is_operator_keeper
     ~receiver doc =

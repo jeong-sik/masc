@@ -575,13 +575,7 @@ let submit ~publish ~(config : Workspace_utils.config)
           | Error lock_err ->
               Save_storage_failure (storage Take_patches_lock lock_err)
           | Ok (Error outcome) -> outcome
-          | Ok (Ok candidate) ->
-              Saved
-                {
-                  candidate with
-                  Patchbay_toml.id = valid_id;
-                  name = String.trim candidate.name;
-                }))
+          | Ok (Ok candidate) -> Saved candidate))
 
 let save ~config ~caller ~replaces ~id ~toml =
   submit ~publish:Patchbay_toml.save_atomic ~config ~caller ~replaces ~id ~toml

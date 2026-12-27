@@ -383,10 +383,10 @@ val save_atomic :
   receiver:(string -> string Patchbay_loop_laws.Recipients.receiver) ->
   patch_doc ->
   (unit, save_error) result
-(** Validate patch id, authority ({!authorize_write}, which takes
-    [receiver]), static graph, source-jack runtime
-    producers via {!validate_produced_cables}, canonical TOML round-trip
-    via {!parse_toml}, and — when [doc.enabled = true] — that no cross-patch
+(** Check authority ({!authorize_write}, which takes [receiver]),
+    source-jack runtime producers via {!validate_produced_cables}, that the
+    patch as printed reads back with {!parse_toml}, which judges its id, name
+    and static graph, and — when [doc.enabled = true] — that no cross-patch
     turnless cycle runs through [doc], checked with
     {!Patchbay_first_class.validate_turnless_cycles} against every enabled peer
     patch on disk, peers {!scan_dir} quarantines included (excluding any
@@ -394,7 +394,7 @@ val save_atomic :
     [patch_id]), before creating directories or writing atomically via
     [Fs_compat.save_file_atomic]. A cycle among peers alone does not refuse
     the save. A patch with a cable that starts from an out jack no producer
-    rings is refused with [Save_unproduced_cables], after the graph check.
+    rings is refused with [Save_unproduced_cables], after the authority check.
     When [doc.enabled = false], union-graph cycle validation is skipped so
     callers can disable a patch to break an offline cycle.
 

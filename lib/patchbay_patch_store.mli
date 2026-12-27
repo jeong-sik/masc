@@ -85,8 +85,7 @@ val replacement :
 
 type save_outcome =
   | Saved of Patchbay_toml.patch_doc
-      (** The stored patch, with the id the save validated and the name
-          trimmed. *)
+      (** The patch as it is stored. *)
   | Save_validation_failure of string
       (** The id or the TOML the caller sent is refused. *)
   | Save_jack_refused of string

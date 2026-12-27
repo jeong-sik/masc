@@ -786,14 +786,14 @@ def reports_a_completed_merge(result):
     return isinstance(inner, dict) and inner.get('status') == 'merged'
 
 
-def existing_main_build(repo: str, merge_sha: str) -> int | None:
-    """Check the landed commit, never the PR head or a branch proof run."""
+def existing_main_build(repo: str, commit: str) -> int | None:
+    """Check an exact main commit, never the PR head or a branch proof run."""
     data = read(f'repos/{repo}/actions/workflows/{MAIN_BUILD_WORKFLOW}/runs'
-                f'?branch=main&head_sha={merge_sha}')
+                f'?branch=main&head_sha={commit}')
     if not isinstance(data, dict) or not isinstance(data.get('workflow_runs'), list):
         raise ValueError('expected a main build run list')
     for run in data['workflow_runs']:
-        if (not isinstance(run, dict) or run.get('head_sha') != merge_sha
+        if (not isinstance(run, dict) or run.get('head_sha') != commit
                 or run.get('head_branch') != 'main'
                 or run.get('path') != f'.github/workflows/{MAIN_BUILD_WORKFLOW}'
                 or run.get('event') not in ('push', 'schedule', 'workflow_dispatch')
@@ -805,6 +805,30 @@ def existing_main_build(repo: str, merge_sha: str) -> int | None:
         if active or passed:
             return run['id']
     return None
+
+
+def newer_main(repo: str, merge_sha: str) -> str | None:
+    """Resolve the dispatch target only if it includes this earlier merge."""
+    # main is the base here. A merge behind it has no commits to paginate,
+    # and the response gives us both the resolved main SHA and the ancestor.
+    comparison = read(f'repos/{repo}/compare/main...{merge_sha}?per_page=1')
+    if not isinstance(comparison, dict):
+        raise ValueError('expected the comparison of main and the merge')
+    if comparison.get('status') in ('identical', 'ahead', 'diverged'):
+        return None
+    if comparison.get('status') != 'behind':
+        raise ValueError('unknown comparison status for main and the merge')
+    base = comparison.get('base_commit')
+    ancestor = comparison.get('merge_base_commit')
+    behind = comparison.get('behind_by')
+    if (not isinstance(base, dict) or not isinstance(ancestor, dict)
+            or ancestor.get('sha') != merge_sha or type(behind) is not int or behind <= 0
+            or type(comparison.get('ahead_by')) is not int or comparison['ahead_by'] != 0):
+        raise ValueError('cannot confirm the earlier merge is an ancestor of main')
+    tip = base.get('sha')
+    if not isinstance(tip, str) or not SHA.fullmatch(tip) or tip == merge_sha:
+        raise ValueError('invalid successor of the merge on main')
+    return tip
 
 
 def wake_if_already_merged(repo, number):
@@ -832,12 +856,20 @@ def wake_if_already_merged(repo, number):
     merge_sha = current.get('merge_commit_sha')
     if isinstance(merge_sha, str) and SHA.fullmatch(merge_sha):
         try:
-            run = existing_main_build(repo, merge_sha)
+            target = merge_sha
+            run = existing_main_build(repo, target)
+            if run is None:
+                # A newer push can replace the pending build of this merge.
+                # Dispatching ref=main would replace the newer build in turn.
+                tip = newer_main(repo, merge_sha)
+                if tip is not None:
+                    target = tip
+                    run = existing_main_build(repo, target)
         except (ValueError, TypeError, KeyError, OSError, subprocess.SubprocessError) as error:
             # A failed lookup says nothing about whether a bot merge has a build.
             return dict(wake_main_build(repo), lookup_error=f'{type(error).__name__}: {error}'[:300])
         if run is not None:
-            return {'dispatched': False, 'existing_run': run}
+            return {'dispatched': False, 'existing_run': run, 'existing_sha': target}
     return wake_main_build(repo)
 
 

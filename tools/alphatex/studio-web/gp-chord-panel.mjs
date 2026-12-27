@@ -2,6 +2,7 @@ import { chordBoard } from './chord-board.mjs'
 import { chordRequest, chordShapes, fretSequence, inspectShape } from './chord-shapes.mjs'
 import { chordSuffixes, readChord, tonics } from './harmony.mjs'
 import { pitchName } from './piano-roll.mjs'
+import { makeOption } from './gp-option.mjs'
 import { chordFingers, linkChord, setChord } from './gp-chord.mjs'
 import { beatPositions, checkWindow, diagramInstrument, fingerGroups, fingerNames, fretRows,
   notesFor, positionsOf, startFret, suggestedFingers } from './gp-chord-shape.mjs'
@@ -79,9 +80,9 @@ function setupBass(control, request) {
   const options = new Map()
   for (const [i, n] of request.chord.notes.entries()) {
     const spelling = tonics.includes(n.name) ? n.name : names.find(tone => tone.pc === n.pc).name
-    options.set(n.pc, new Option(n.name + ' · ' + inversion(i), spelling))
+    options.set(n.pc, makeOption(n.name + ' · ' + inversion(i), spelling))
   }
-  for (const n of names) if (!options.has(n.pc)) options.set(n.pc, new Option(n.name, n.name))
+  for (const n of names) if (!options.has(n.pc)) options.set(n.pc, makeOption(n.name, n.name))
   control.replaceChildren(...options.values())
   control.value = options.get(request.bass.pc).value
 }
@@ -126,9 +127,9 @@ function diagramEditor(ui, instrument, beat, initial) {
 
   function showChoices(values) {
     candidates = values
-    ui.choices.replaceChildren(new Option(values.length ? '직접 운지' : '이름으로 찾기', ''))
+    ui.choices.replaceChildren(makeOption(values.length ? '직접 운지' : '이름으로 찾기', ''))
     for (const [i, option] of values.entries())
-      ui.choices.add(new Option((i + 1) + ' · ' + fretSequence(instrument, option.notes), i))
+      ui.choices.append(makeOption((i + 1) + ' · ' + fretSequence(instrument, option.notes), i))
     ui.choices.disabled = !values.length
   }
 
@@ -176,7 +177,7 @@ function diagramEditor(ui, instrument, beat, initial) {
       if (!fret) continue
       const label = document.createElement('label'), select = document.createElement('select')
       select.dataset.gpFinger = String(string)
-      for (const [finger, name] of fingerNames) select.add(new Option(name, finger))
+      for (const [finger, name] of fingerNames) select.append(makeOption(name, finger))
       select.value = fingers[string - 1]
       select.onchange = () => run(() => {
         fingers[string - 1] = select.value
@@ -231,8 +232,8 @@ function diagramEditor(ui, instrument, beat, initial) {
       tones: request?.tones ?? [], scale: false, root: request?.chord.notes[0].pc })
   }
 
-  ui.root.append(new Option('선택', ''), ...tonics.map(n => new Option(n, n)))
-  ui.quality.append(...chordSuffixes.map(q => new Option(q || '장3화음', q)))
+  ui.root.append(makeOption('선택', ''), ...tonics.map(n => makeOption(n, n)))
+  ui.quality.append(...chordSuffixes.map(q => makeOption(q || '장3화음', q)))
   ui.first.max = String(Math.max(1, instrument.frets - instrument.capo))
   ui.tuning.textContent = '카포 ' + instrument.capo + ' · 1번 줄부터 ' +
     instrument.tuning.map(open => pitchName(open + instrument.capo)).join(' ')
@@ -292,7 +293,7 @@ export function chordTools({ host, tree, score, pos, place, apply }) {
   ui.library.hidden = !library.size
   for (const [id, chord] of library) {
     const frets = chord.strings.toReversed().map(fret => fret < 0 ? '×' : fret).join(' ')
-    ui.saved.add(new Option(chord.name + (frets ? ' · ' + frets : ''), id))
+    ui.saved.append(makeOption(chord.name + (frets ? ' · ' + frets : ''), id))
   }
   if (beat.chordId) ui.saved.value = beat.chordId
   ui.saved.onchange = () => { ui.link.disabled = !ui.saved.value || ui.saved.value === beat.chordId }

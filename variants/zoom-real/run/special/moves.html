@@ -1,0 +1,11 @@
+<!doctype html><html lang="ko"><head><title>움직이는 쪽</title><style>body { font: 16px/1.5 sans-serif; margin: 24px; background: #fff } @keyframes in { from { opacity: 0; translate: 0 40px } } @keyframes pulse { 0% { opacity: .1; scale: .8 } 50% { opacity: 1; scale: 1 } 100% { opacity: .1; scale: .8 } } @keyframes turn { to { rotate: 360deg } }
+section { animation: in 900ms calc(sibling-index() * 80ms) both } .dot { width: 60px; height: 60px; background: #c22; animation: pulse 3s infinite } .sq { width: 60px; height: 60px; background: #26c; animation: turn 4s linear infinite } .stop { width: 60px; height: 60px; background: #282; animation: in 2s linear -1s paused both }</style></head>
+<body><h1>들어오는 글</h1><div class="dot"></div><div class="sq"></div><div class="stop"></div>
+<svg width="200" height="60" viewBox="0 0 200 60"><rect width="20" height="40" y="10" fill="#083"><animate attributeName="width" from="20" to="180" dur="2s" fill="freeze"/></rect></svg><section class="s0"><h2>1. 오늘의 오븐</h2><p>새벽에 구운 빵을 아침 일곱 시부터 팝니다. 통밀과 물, 소금만으로 반죽을 서른 시간 둡니다.</p><p>남은 빵은 저녁 여섯 시에 이웃 식당으로 갑니다.</p></section>
+<section class="s1"><h2>2. 오늘의 오븐</h2><p>통밀과 물, 소금만으로 반죽을 서른 시간 둡니다. 남은 빵은 저녁 여섯 시에 이웃 식당으로 갑니다.</p><p>The oven is lit at four, and the first loaves come out at six.</p></section>
+<section class="s2"><h2>3. 오늘의 오븐</h2><p>남은 빵은 저녁 여섯 시에 이웃 식당으로 갑니다. The oven is lit at four, and the first loaves come out at six.</p><p>새벽에 구운 빵을 아침 일곱 시부터 팝니다.</p></section>
+<section class="s0"><h2>4. 오늘의 오븐</h2><p>The oven is lit at four, and the first loaves come out at six. 새벽에 구운 빵을 아침 일곱 시부터 팝니다.</p><p>통밀과 물, 소금만으로 반죽을 서른 시간 둡니다.</p></section>
+<section class="s1"><h2>5. 오늘의 오븐</h2><p>새벽에 구운 빵을 아침 일곱 시부터 팝니다. 통밀과 물, 소금만으로 반죽을 서른 시간 둡니다.</p><p>남은 빵은 저녁 여섯 시에 이웃 식당으로 갑니다.</p></section>
+<section class="s2"><h2>6. 오늘의 오븐</h2><p>통밀과 물, 소금만으로 반죽을 서른 시간 둡니다. 남은 빵은 저녁 여섯 시에 이웃 식당으로 갑니다.</p><p>The oven is lit at four, and the first loaves come out at six.</p></section>
+<section class="s0"><h2>7. 오늘의 오븐</h2><p>남은 빵은 저녁 여섯 시에 이웃 식당으로 갑니다. The oven is lit at four, and the first loaves come out at six.</p><p>새벽에 구운 빵을 아침 일곱 시부터 팝니다.</p></section>
+<section class="s1"><h2>8. 오늘의 오븐</h2><p>The oven is lit at four, and the first loaves come out at six. 새벽에 구운 빵을 아침 일곱 시부터 팝니다.</p><p>통밀과 물, 소금만으로 반죽을 서른 시간 둡니다.</p></section></body></html>

@@ -36,8 +36,9 @@
 
     function showSongs() {
       put("programme", facts?.programme || target.name);
-      put("current", song(facts?.song) || facts?.playing || t("No song on air", "방송 중인 곡 없음"));
-      put("previous", song(facts?.previous_song) || t("No earlier song", "이전 곡 없음"));
+      const unknown = read ? t("Loading…", "조회 중…") : t("Unavailable", "조회 실패");
+      put("current", !facts ? unknown : song(facts.song) || facts.playing || t("No song on air", "방송 중인 곡 없음"));
+      put("previous", !facts ? unknown : song(facts.previous_song) || t("No earlier song", "이전 곡 없음"));
       el("now").disabled = !song(facts?.song);
       el("last").disabled = !song(facts?.previous_song);
       handoff();
@@ -48,10 +49,10 @@
       const query = read = new AbortController();
       facts = null;
       showSongs();
-      const response = await window.RadioLiveTools.context(target.id, query.signal);
+      const response = await window.RadioLiveTools?.context?.(target.id, query.signal);
       if (read !== query || !current()) return;
       read = null;
-      facts = response.facts;
+      facts = response?.facts;
       showSongs();
     }
 
@@ -148,9 +149,13 @@
       nextLine = 0;
       script();
     };
-    window.speechSynthesis?.addEventListener?.("voiceschanged", () => {
-      if (dialog.open && mode === "studio") script();
-    });
+    try {
+      window.speechSynthesis?.addEventListener?.("voiceschanged", () => {
+        if (dialog.open && mode === "studio") script();
+      });
+    } catch {
+      // Browsers that block speech still allow stepping through the script.
+    }
 
     function device(outcome) {
       const available = supported();
@@ -159,7 +164,7 @@
       const statuses = {
         idle: t("Ready to check", "점검 전"),
         busy: t("Connecting in this tab…", "이 탭에서 연결 중…"),
-        passed: t("Two tracks and data round trip verified", "무음 트랙 2개와 데이터 왕복 확인"),
+        passed: t("Audio packets received both ways and data echoed", "양방향 무음 패킷과 데이터 왕복 확인"),
         cancelled: t("Stopped", "점검 중지됨"),
         timeout: t("Timed out. Check browser network permissions.", "시간 초과 · 브라우저의 네트워크 권한을 확인하세요."),
         failed: t("Could not connect in this tab.", "이 탭에서 연결하지 못했어요."),

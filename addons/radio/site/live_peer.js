@@ -3,6 +3,7 @@
   "use strict";
   const ICE_WAIT_MS = 10_000;
   const CHECK_WAIT_MS = 25_000;
+  const STATS_INTERVAL_MS = 200;
 
   function gathered(pc, signal) {
     if (pc.iceGatheringState === "complete") return Promise.resolve();
@@ -56,7 +57,7 @@
     if (signal.aborted) return "cancelled";
     const lifetime = new AbortController();
     const streams = [];
-    let audio, local, other, timer, settle;
+    let audio, silence, local, other, timer, statsTimer, settle;
     const result = new Promise(resolve => { settle = resolve; });
     const finish = outcome => {
       if (lifetime.signal.aborted) return;
@@ -65,30 +66,35 @@
     };
     const cancel = () => finish("cancelled");
     const failed = () => finish("failed");
-    const received = new Set();
-    let echoed = false;
-    function complete() {
-      if (echoed && received.size === 2) finish("passed");
+    async function receivedAudio(pc) {
+      const stats = await pc.getStats();
+      for (const report of stats.values()) {
+        if (report.type === "inbound-rtp" && report.kind === "audio" && report.packetsReceived > 0) return true;
+      }
+      return false;
+    }
+    // A negotiated track alone doesn't tell us if media crossed the link.
+    async function verifyAudio() {
+      if (lifetime.signal.aborted) return;
+      try {
+        const received = await Promise.all([receivedAudio(local.pc), receivedAudio(other)]);
+        if (lifetime.signal.aborted) return;
+        if (received.every(Boolean)) finish("passed");
+        else statsTimer = setTimeout(verifyAudio, STATS_INTERVAL_MS);
+      } catch { failed(); }
     }
     function monitor(pc) {
       pc.onconnectionstatechange = () => {
         if (["failed", "closed", "disconnected"].includes(pc.connectionState)) failed();
       };
       pc.ontrack = ({ track }) => {
-        if (track.kind !== "audio") return;
         track.onended = failed;
-        function active() {
-          if (track.readyState === "live") received.add(pc);
-          complete();
-        }
-        track.onmute = () => received.delete(pc);
-        track.onunmute = active;
-        if (!track.muted) active();
       };
     }
     function silentTrack() {
       const output = audio.createMediaStreamDestination();
       streams.push(output);
+      silence.connect(output);
       return output.stream;
     }
     async function connect() {
@@ -96,6 +102,9 @@
       audio = new AudioContext();
       await audio.resume();
       if (stop.aborted) return;
+      silence = audio.createConstantSource();
+      silence.offset.value = 0;
+      silence.start();
       local = sender(silentTrack());
       other = new RTCPeerConnection({ iceServers: [] });
       monitor(local.pc);
@@ -107,8 +116,7 @@
         }
       };
       local.events.onmessage = ({ data }) => {
-        echoed = data === "received";
-        complete();
+        if (data === "received") void verifyAudio();
       };
       other.ondatachannel = ({ channel }) => {
         channel.onerror = failed;
@@ -133,10 +141,12 @@
       return await result;
     } finally {
       clearTimeout(timer);
+      clearTimeout(statsTimer);
       signal.removeEventListener("abort", cancel);
       local?.events.close();
       local?.pc.close();
       other?.close();
+      silence?.disconnect();
       for (const output of streams) for (const track of output.stream.getTracks()) track.stop();
       if (audio && audio.state !== "closed") await audio.close();
     }

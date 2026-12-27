@@ -64,7 +64,7 @@ function silent(tree, rhythm, beat, model) {
 // converted heads their own rows, retaining any vacant GPIF note slots.
 function converted(tree, clip, take, plan, index, beat, bar) {
   const original = clip.tree.row('Beats', clip.ids[index])
-  const pulse = tree.create('Beats', original), heads = []
+  const pulse = tree.create('Beats', original, clip.tree), heads = []
   tree.setLinks(pulse, 'Rhythms', [take('Rhythms', attr(one(original, 'Rhythm'), 'ref'))])
   const ids = refs(original, 'Notes').map(id => {
     if (id === '-1') return id
@@ -208,6 +208,8 @@ export function pasteBeats(block, pos, { mode = 'insert', times = 1 } = {}) {
     for (const item of range.selected) writtenRow(tree, item)
     const rests = mode === 'rhythm' || clip.part.drums !== range.staff.isPercussion
     const plan = rests ? null : pitchPlan(clip, partOf(tree, score, pos, range.staff), pos, range.selected)
+    if (clip.tree.diagrams.size && plan && !plan.same)
+      throw new Error('음계도는 같은 조율과 카포의 보표로 옮기거나 리듬만 붙여 넣으세요.')
     const items = repeatBeats(tree, clip, plan, rests, times, range.rows, engine.model)
     return apply(tree, score, range, items, engine.model)
   }

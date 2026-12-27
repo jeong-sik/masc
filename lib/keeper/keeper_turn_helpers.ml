@@ -243,10 +243,12 @@ let record_pre_dispatch_terminal_observation
     Keeper_runtime_manifest.Pre_dispatch_blocked;
   let receipt_append_ok =
     try
-      Keeper_execution_receipt.append_notifying_commit config receipt
-        ~on_committed:(fun path ->
-          receipt_path := Some path;
-          Keeper_turn_finish.published finish ~runtime_id ~receipt_path:path);
+      ignore
+        (Keeper_execution_receipt.append_notifying_commit config receipt
+           ~on_committed:(fun path ->
+             receipt_path := Some path;
+             Keeper_turn_finish.published finish ~runtime_id ~receipt_path:path)
+         : Keeper_execution_receipt.operator_disposition);
       true
     with
     | Eio.Cancel.Cancelled _ as e -> raise e

@@ -173,6 +173,14 @@ let checkpoint_persistence_error ~keeper_name ~detail =
        detail)
 ;;
 
+let rec last_attempt :
+    Runtime_observation.runtime_attempt list ->
+    Runtime_observation.runtime_attempt option = function
+  | [] -> None
+  | [ last ] -> Some last
+  | _ :: (_ :: _ as rest) -> last_attempt rest
+;;
+
 let runtime_outcome_of_observation
     ~(lane_failover_applied : bool)
     : Runtime_observation.runtime_observation option ->
@@ -183,12 +191,17 @@ let runtime_outcome_of_observation
     (match obs.execution_evidence with
      | Runtime_observation.Uncaptured_failure _ -> Keeper_execution_receipt.Runtime_failed
      | Runtime_observation.Captured_execution ->
-       match obs.host_acceptance with
-       | Some (Runtime_observation.Rejected _) -> Keeper_execution_receipt.Runtime_failed
-       | None | Some Runtime_observation.Accepted ->
-         if List.exists (fun (attempt : Runtime_observation.runtime_attempt) ->
-           Option.is_some attempt.error) obs.attempts
-         then Keeper_execution_receipt.Runtime_failed
-         else Keeper_execution_receipt.Runtime_completed)
+       (match obs.host_acceptance with
+        | Some (Runtime_observation.Rejected _) -> Keeper_execution_receipt.Runtime_failed
+        | None | Some Runtime_observation.Accepted ->
+          (* [obs.attempts] is chronological (see [Runtime_observation.runtime_observation]),
+             so an earlier failed attempt recovered by a later attempt is still a completed
+             runtime execution; only the terminal attempt determines completion vs failure. *)
+          (match last_attempt obs.attempts with
+           | None -> Keeper_execution_receipt.Runtime_completed
+           | Some attempt ->
+             (match attempt.error with
+              | Some _ -> Keeper_execution_receipt.Runtime_failed
+              | None -> Keeper_execution_receipt.Runtime_completed))))
   | None -> Keeper_execution_receipt.Runtime_not_observed
 ;;

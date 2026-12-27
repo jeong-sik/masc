@@ -879,6 +879,7 @@ class PublicReceiverTests(unittest.IsolatedAsyncioTestCase):
             return web.Application()
 
         with patch.object(public_receiver, "build_receiver", side_effect=fake_build), \
+                patch.object(public_receiver, "_listen"), \
                 patch.object(public_receiver.web, "run_app"), \
                 patch.object(public_receiver.os, "umask"), \
                 patch.object(public_receiver.logging, "basicConfig"):

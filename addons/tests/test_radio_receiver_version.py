@@ -26,7 +26,7 @@ try:
     from aiohttp.test_utils import TestClient, TestServer, unused_port
     from air import AirEngine
     from models import LiveConfig
-    from public_receiver import SCHEDULE_CHECKED, Successor, build_receiver
+    from public_receiver import CHECK_AGAIN_SECONDS, SCHEDULE_CHECKED, SUCCESSOR, Successor, build_receiver
     from search import TrackSearcher
     from store import RadioStore
     from voice import VoiceSynthesizer
@@ -442,15 +442,63 @@ class HandOverTests(StationCase):
         ):
             with self.subTest(package=name):
                 asked.clear()
-                successor = Successor(self.packages, code, command)
+                now = [0.0]
+                successor = Successor(self.packages, code, command, clock=lambda: now[0])
                 with patch("public_receiver.LOG.warning") as warning:
-                    self.assertEqual(await successor.takes_over(name * 64), takes)
                     # Its answer is final, so every later poll costs nothing.
-                    self.assertFalse(await successor.takes_over(name * 64))
+                    for now[0] in (0.0, 5.0, CHECK_AGAIN_SECONDS):
+                        self.assertEqual(await successor.may_take_over(name * 64), takes)
                 self.assertEqual(asked, tried)
                 self.assertEqual(warning.call_count, int(warns))
-                expected = self.packages / (name * 64) / "public_receiver.py" if takes else None
-                self.assertEqual(successor.script, expected)
+
+    async def test_a_receiver_that_could_not_start_is_tried_again_later(self):
+        self.package("c", web="\n# a newer line\n")
+        now = [0.0]
+        ready = [sys.executable, "-B", "-c", "pass"]
+        commands = [[str(self.root / "no-such-program")], ready]
+        successor = Successor(self.packages, package_code(RADIO, ["web"]), lambda _script: commands.pop(0),
+                              clock=lambda: now[0])
+        with patch("public_receiver.LOG.warning") as warning:
+            self.assertFalse(await successor.may_take_over("c" * 64))
+            now[0] = CHECK_AGAIN_SECONDS - 1
+            self.assertFalse(await successor.may_take_over("c" * 64))
+            self.assertEqual(commands, [ready])
+            now[0] = CHECK_AGAIN_SECONDS
+            self.assertTrue(await successor.may_take_over("c" * 64))
+        warning.assert_called_once()
+
+    async def test_a_receiver_waits_for_the_station_before_it_hands_over(self):
+        newer = self.package("c", web="\n# a newer line\n")
+        checking, checked, stopped = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+        async def loads(_successor, _package):
+            checking.set()
+            await checked.wait()
+            return True
+
+        with patch.object(web_module, "package_headers", return_value=package_headers(newer)), \
+                patch.object(Successor, "_loads", loads), patch("public_receiver._stop", stopped.set), \
+                patch("public_receiver.POLL_SECONDS", 0.05):
+            await self.publish(newer)
+            app = build_receiver(origin="https://radio.example", port=self.station.port, data=self.home,
+                                 serve_site=True, packages=self.packages)
+            listener = await self.start(app)
+            await asyncio.wait_for(checking.wait(), 5)
+            port = self.station.port
+            await self.station.close()
+            async with asyncio.timeout(20):
+                while (await listener.get("/station", headers={"Host": "radio.example"})).headers.get(
+                        "X-Radio-Receiver") == "origin":
+                    await asyncio.sleep(0.05)
+            # Several polls find no station.
+            await asyncio.sleep(0.5)
+            checked.set()
+            await asyncio.sleep(0.5)
+            self.assertFalse(stopped.is_set())
+            self.assertIsNone(app[SUCCESSOR].script)
+            await self.publish(newer, port=port)
+            await asyncio.wait_for(stopped.wait(), 20)
+            self.assertEqual(app[SUCCESSOR].script, newer / "public_receiver.py")
 
     async def test_a_running_receiver_becomes_the_published_one_and_refuses_nobody(self):
         newer = self.package("c", web="\n# a newer line\n")

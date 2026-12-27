@@ -3295,9 +3295,22 @@ on each schedule answer. When that package holds other receiver code, the
 receiver starts it once with `--check` and, if it loads, becomes it: the
 process and its port stay, new connections wait for a moment, and event
 streams reconnect. It keeps running as it is when the package is not in that
-directory or does not load, and the receiver log says so. Your service
-supervisor still starts the release its own command names, and that one
-moves on to the published package within a minute.
+directory or does not load, and the receiver log says so. Without the
+station it waits, because the next receiver learns the schedule from it.
+
+Your service supervisor still starts the release its own command names, and
+that one moves on to the published package within a minute. Publishing removes
+older packages, so with `--packages` do not start the receiver from the package
+directory. Copy one package to a directory that no publish touches, and set
+`PACKAGE` in the command to the copy:
+
+```sh
+mkdir -p "$RADIO_HOME/public-receiver"
+cp -R "$PACKAGE" "$RADIO_HOME/public-receiver/start"
+```
+
+If the log shows the same handover again and again, the published receiver
+loads but stops after it starts. Publish the previous radio to end it.
 
 Test on a separate loopback port first. Check for `X-Radio-Receiver: site`
 on `/` and `/player.js` and `X-Radio-Receiver: origin` on `/on-air` during

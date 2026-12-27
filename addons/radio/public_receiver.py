@@ -55,6 +55,8 @@ SNAPSHOT_SECONDS = 8.0
 # Every release holds its own copy of the page, so the page need not wait.
 SITE_SECONDS = 2.0
 STREAM_WRITE_TIMEOUT = 15.0
+# How often the receiver asks the station for its schedule and package.
+POLL_SECONDS = 5.0
 # Taking a published page must not hold up the next schedule poll.
 FOLLOW_SECONDS = 5.0
 # A receiver that replaces itself leaves its listening socket open for the next
@@ -65,6 +67,8 @@ LISTEN_FD = "MASC_RADIO_RECEIVER_LISTEN_FD"
 STOP_SECONDS = 3.0
 # Loading a receiver takes a few seconds, and many more on a busy machine.
 CHECK_SECONDS = 60.0
+# A receiver that could not be started in time says nothing about its code.
+CHECK_AGAIN_SECONDS = 300.0
 # Bounds only the short schedule and snapshot requests. Streams and listener
 # requests use their own pool, so held SSE or audio cannot queue them.
 CONNECTOR_LIMIT = 64
@@ -113,20 +117,27 @@ class Successor:
     with --check, and only a receiver that loads there takes over.
     """
 
-    def __init__(self, packages: Path, code: Mapping[str, bytes], command=_command):
+    def __init__(self, packages: Path, code: Mapping[str, bytes], command=_command, clock=time.monotonic):
         self.packages = packages
         self.modules: Iterable[str] = tuple(code)
         self.code = code_digest(code)
         self.command = command
-        # The last package that was looked at. Its answer does not change.
-        self.settled: str | None = None
+        self.clock = clock
+        # The last package that was looked at, and whether its receiver may
+        # take over. None: this machine could not tell, so it is asked again.
+        self.package: str | None = None
+        self.answer: bool | None = None
+        self.asked_at = 0.0
         # The receiver to run once this one has stopped.
         self.script: Path | None = None
 
-    async def takes_over(self, package: str) -> bool:
-        if package == self.settled:
-            return False
-        self.settled = package
+    async def may_take_over(self, package: str) -> bool:
+        if package != self.package or (self.answer is None and self.clock() - self.asked_at >= CHECK_AGAIN_SECONDS):
+            answer = await self._loads(package)
+            self.package, self.answer, self.asked_at = package, answer, self.clock()
+        return self.answer is True
+
+    async def _loads(self, package: str) -> bool | None:
         root = self.packages / package
         script = root / "public_receiver.py"
         try:
@@ -142,24 +153,26 @@ class Successor:
                 stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL,
             )
         except OSError as exc:
-            LOG.warning("Keeping this receiver; the one in package %s cannot run: %s", package[:12], exc)
-            return False
+            LOG.warning("Keeping this receiver for now; the one in package %s could not start: %s", package[:12], exc)
+            return None
         try:
             async with asyncio.timeout(CHECK_SECONDS):
                 status = await child.wait()
         except TimeoutError:
-            LOG.warning("Keeping this receiver; the one in package %s did not load within %g s",
+            LOG.warning("Keeping this receiver for now; the one in package %s did not load within %g s",
                         package[:12], CHECK_SECONDS)
-            return False
+            return None
         finally:
             await end_process(child)
         if status != 0:
             LOG.warning("Keeping this receiver; the one in package %s does not load (exit %d)",
                         package[:12], status)
             return False
-        LOG.info("Handing over to the receiver in package %s", package[:12])
-        self.script = script
         return True
+
+    def hand_over(self, package: str) -> None:
+        LOG.info("Handing over to the receiver in package %s", package[:12])
+        self.script = self.packages / package / "public_receiver.py"
 
 
 SUCCESSOR = web.AppKey("radio.receiver.successor", Successor)
@@ -187,7 +200,7 @@ def build_receiver(*, origin: str, port: int, data: Path, clock=time.time, ffmpe
     code = loaded_code(HERE, list(sys.modules.values()))
     versions = report_headers(site_digest(site) if serve_site else FORWARDS, code)
     successor = Successor(packages, code) if packages is not None else None
-    # The package the station last said it runs from.
+    # The package the station runs from, while it answers.
     station_package: str | None = None
 
     # Each page file, at one route the station serves it from.
@@ -297,6 +310,7 @@ def build_receiver(*, origin: str, port: int, data: Path, clock=time.time, ffmpe
     async def refresh():
         # The public schedule also warms channels with no listeners. Disabled
         # channels disappear, and a station in rehearsal must stay off air.
+        nonlocal station_package
         offered = None
 
         async def station(ch=None):
@@ -310,8 +324,10 @@ def build_receiver(*, origin: str, port: int, data: Path, clock=time.time, ffmpe
                 if res.status != 200:
                     # A default lookup with no enabled channels returns 400.
                     # An unknown listener-supplied channel cannot revoke others.
-                    if ch is None and 400 <= res.status < 500:
-                        fallback.withdraw(seq)
+                    if ch is None:
+                        station_package = None
+                        if 400 <= res.status < 500:
+                            fallback.withdraw(seq)
                     return None
                 state = await res.json()
                 fallback.observe_station(state, seq, requested_at=requested_at, received_at=clock())
@@ -330,20 +346,26 @@ def build_receiver(*, origin: str, port: int, data: Path, clock=time.time, ffmpe
             if site and offered is not None and offered not in (versions[SITE_HEADER], settled):
                 await follow(offered)
         except DISCONNECT:
-            pass
+            station_package = None
         except (ValueError, KeyError, TypeError, RecursionError, AttributeError):
             LOG.warning("No usable station schedule")
         finally:
             app[SCHEDULE_CHECKED].set()
 
     async def hand_over():
-        if successor and station_package and await successor.takes_over(station_package):
+        package = station_package
+        if not successor or package is None or not await successor.may_take_over(package):
+            return
+        # The next receiver starts without a schedule to play breaks from, so
+        # it waits until the station is there to give it one.
+        if station_package == package:
+            successor.hand_over(package)
             asyncio.get_running_loop().call_soon(_stop)
 
     async def run(update):
         while True:
             await update()
-            await asyncio.sleep(5)
+            await asyncio.sleep(POLL_SECONDS)
 
     def client(limit: int) -> ClientSession:
         return ClientSession(

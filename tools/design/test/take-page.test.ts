@@ -61,7 +61,6 @@ test('a page that runs is saved as it looks, without its secrets, and nothing is
   assert.deepEqual(asked, [])
   for (const secret of SECRETS) assert.ok(!`${saved}${about}`.includes(secret), `it gives away "${secret}"`)
   assert.equal(bytes, Buffer.byteLength(saved))
-  console.log('SAVED_PAGE_BEGIN\n' + saved + '\nSAVED_PAGE_END')
   for (const lost of [/what the shadow root of shelf-tag draws/, /what iframe draws/, /a name in a style sheet, with its value of now in its place/]) assert.match(about, lost)
   assert.ok(saved.includes(about), 'the file does not say what was left out')
 
@@ -70,5 +69,19 @@ test('a page that runs is saved as it looks, without its secrets, and nothing is
   const drawn = await again.pixels()
   assert.deepEqual([drawn.width, drawn.height], [live.width, live.height])
   const isApart = (point: number) => [0, 1, 2].some(part => Math.abs(live.data[point * live.channels + part]! - drawn.data[point * drawn.channels + part]!) > 3)
-  assert.equal(Array.from({ length: live.width * live.height }, (_, point) => point).filter(isApart).length, 0, 'it looks another way')
+  const apart = Array.from({ length: live.width * live.height }, (_, point) => point).filter(isApart)
+  const places = apart.map(point => ({ x: point % live.width, y: Math.floor(point / live.width), point }))
+  console.log('PIXEL_DIFF', JSON.stringify({
+    count: apart.length,
+    bounds: places.length ? {
+      left: Math.min(...places.map(place => place.x)), right: Math.max(...places.map(place => place.x)),
+      top: Math.min(...places.map(place => place.y)), bottom: Math.max(...places.map(place => place.y)),
+    } : null,
+    samples: places.filter((_, i) => i % Math.max(1, Math.floor(places.length / 20)) === 0).slice(0, 20).map(place => ({
+      ...place,
+      live: Array.from(live.data.slice(place.point * live.channels, place.point * live.channels + 4)),
+      drawn: Array.from(drawn.data.slice(place.point * drawn.channels, place.point * drawn.channels + 4)),
+    })),
+  }))
+  assert.equal(apart.length, 0, 'it looks another way')
 })

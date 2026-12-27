@@ -243,6 +243,29 @@ let test_binary_stdio_recovery () =
        | _ -> Alcotest.failf "unexpected select line: %s" s_reply)
   | _ -> Alcotest.failf "expected 4 output lines, got %d" (List.length lines)
 
+let test_binary_source_id () =
+  let out =
+    Unix.open_process_args_in
+      "../../../bin/masc_radio_recording.exe"
+      [| "masc-radio-recording"; "--source-id" |]
+  in
+  let lines = In_channel.input_lines out in
+  let status = Unix.close_process_in out in
+  match Radio_source_generated.stamp with
+  | Some expected ->
+      (match status with
+       | Unix.WEXITED 0 -> ()
+       | Unix.WEXITED code -> Alcotest.failf "binary --source-id exited %d" code
+       | Unix.WSIGNALED sig_num -> Alcotest.failf "binary --source-id signaled %d" sig_num
+       | Unix.WSTOPPED sig_num -> Alcotest.failf "binary --source-id stopped %d" sig_num);
+      Alcotest.(check (list string)) "source id" [ expected ] lines
+  | None ->
+      (match status with
+       | Unix.WEXITED 1 -> ()
+       | Unix.WEXITED code -> Alcotest.failf "binary --source-id exited %d" code
+       | Unix.WSIGNALED sig_num -> Alcotest.failf "binary --source-id signaled %d" sig_num
+       | Unix.WSTOPPED sig_num -> Alcotest.failf "binary --source-id stopped %d" sig_num)
+
 let () =
   Alcotest.run "radio_recording_wire"
     [
@@ -256,5 +279,6 @@ let () =
           Alcotest.test_case "split roundtrip" `Quick test_split_roundtrip;
           Alcotest.test_case "strict refusals" `Quick test_strict_refusals;
           Alcotest.test_case "binary stdio and recovery" `Quick test_binary_stdio_recovery;
+          Alcotest.test_case "binary source id" `Quick test_binary_source_id;
         ] );
     ]

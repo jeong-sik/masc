@@ -1,6 +1,7 @@
 """The station's card says whether its radio is the one this MASC was built with."""
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -8,12 +9,28 @@ import re
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "addons/radio"), str(ROOT / "addons/tests")]
-from build_version import MASC_SOURCE, RECORD, readings  # noqa: E402
+from build_version import MASC_SOURCE, OBJECT_ID, RECORD, readings  # noqa: E402
+import clock_model  # noqa: E402
+import recording_decider  # noqa: E402
 import test_radio_publication as publication  # noqa: E402
+
+DECIDER_TARGETS = ("bin/masc_radio_decide.exe", "bin/masc_radio_recording.exe")
+
+
+def _load_dune_deps():
+    helper = ROOT / "scripts/ci/dune_deps.py"
+    module_name = "_test_radio_build_version_dune_deps"
+    spec = importlib.util.spec_from_file_location(module_name, helper)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[module_name] = module
+    spec.loader.exec_module(module)
+    return module
 
 SOURCE, OTHER = "a" * 40, "b" * 40
 COMMIT = "0123456789abcdef0123456789abcdef01234567"
@@ -89,7 +106,12 @@ class ReadingTests(unittest.TestCase):
 
 class PublishedRecordTests(unittest.TestCase):
     """Use the publisher's own fixture: a private repository, its remote and a workspace."""
-    git, install = publication.PublishTests.git, publication.PublishTests.install
+    git = publication.PublishTests.git
+    install = publication.PublishTests.install
+    refusal = publication.PublishTests.refusal
+    upgrade = publication.PublishTests.upgrade
+    current_source_stamp = publication.PublishTests.current_source_stamp
+    program = publication.PublishTests.program
 
     def setUp(self):
         publication.PublishTests.setUp(self)
@@ -112,6 +134,7 @@ class PublishedRecordTests(unittest.TestCase):
 
     def commit(self, path: str, message: str) -> str:
         file = self.repo / path
+        file.parent.mkdir(parents=True, exist_ok=True)
         file.write_text((file.read_text() if file.exists() else "") + "\n# changed\n")
         self.git("add", path)
         self.git("commit", "-qm", message)
@@ -143,6 +166,104 @@ class PublishedRecordTests(unittest.TestCase):
                 _, record = self.published()
                 self.assertNotEqual(record["source"], before["source"])
                 self.assertEqual((record["source"], record["commit"]), (self.name(), changed))
+
+    def test_ocaml_decider_changes_update_the_source_id_and_non_shipped_files_do_not(self):
+        package, record = self.published()
+        initial_ts = record["changed_at"]
+        self.assertIsNotNone(initial_ts)
+
+        # Top-level Markdown docs, library unit tests and unrelated OCaml files
+        # leave the radio source ID and timestamp untouched.
+        for ignored in (
+            "addons/radio/README.md",
+            "lib/radio_recording/test/test_radio_recording.ml",
+            "lib/radio_recording_wire/test/test_radio_recording_wire.ml",
+            "bin/masc_radio_heard.ml",
+            "lib/radio_web/radio_web.ml",
+            "elsewhere.txt",
+        ):
+            with self.subTest(ignored=ignored):
+                self.commit(ignored, f"Change non-shipped {ignored}")
+                self.assertEqual(self.published(), (package, record))
+                self.assertEqual(self.stamp(), f"{record['source']}@{record['changed_at']}")
+
+        # Any bundled OCaml decider source or transitive library edit changes
+        # the source ID so a previously published package reads as "older".
+        decider_paths = (
+            "bin/masc_radio_decide.ml",
+            "bin/masc_radio_decide.mli",
+            "bin/masc_radio_recording.ml",
+            "bin/masc_radio_recording.mli",
+            "lib/radio_clock_laws/radio_clock_laws.ml",
+            "lib/radio_clock_report/radio_clock_report.ml",
+            "lib/radio_clock_wire/radio_clock_wire.ml",
+            "lib/radio_recording/radio_recording.ml",
+            "lib/radio_recording_laws/radio_recording_laws.ml",
+            "lib/radio_recording_wire/radio_recording_wire.ml",
+            "lib/radio_source/dune",
+            "lib/json_encode/json_encode.ml",
+        )
+        step_ts = initial_ts
+        for path in decider_paths:
+            with self.subTest(path=path):
+                prior_package, before = package, record
+                step_ts += 1
+                self.env = {**self.env, "GIT_COMMITTER_DATE": f"@{step_ts} +0000"}
+                changed = self.commit(path, f"Change {path}")
+                new_stamp = self.stamp()
+                self.assertEqual(readings(prior_package, {MASC_SOURCE: new_stamp})["radio_version"], "older")
+                package, record = self.published()
+                self.assertNotEqual(record["source"], before["source"])
+                self.assertEqual((record["source"], record["commit"]), (self.name(), changed))
+                self.assertEqual(new_stamp, f"{record['source']}@{record['changed_at']}")
+                self.assertEqual(readings(package, {MASC_SOURCE: new_stamp})["radio_version"], "same")
+
+    def test_publishing_with_an_older_compatible_decider_never_reports_same(self):
+        old_decide = self.program("masc-radio-decide-old", clock_model.names_line())
+        old_recording = self.program("masc-radio-recording-old", recording_decider.names_line())
+        initial_flags = ("--decide", old_decide, "--recording", old_recording)
+        initial = self.install(*initial_flags)
+        initial_package = Path(initial["manifest_path"]).parent
+        initial_record = json.loads((initial_package / RECORD).read_text())
+        self.assertEqual(readings(initial_package, {MASC_SOURCE: self.stamp()})["radio_version"], "same")
+
+        # Advance the OCaml decider source without changing wire keys.
+        step_ts = initial_record["changed_at"] + 1
+        self.env = {**self.env, "GIT_COMMITTER_DATE": f"@{step_ts} +0000"}
+        self.commit("bin/masc_radio_decide.ml", "Update clock decider logic")
+        new_stamp = self.stamp()
+        self.assertEqual(readings(initial_package, {MASC_SOURCE: new_stamp})["radio_version"], "older")
+
+        # Staging the older compatible decide binary (or a legacy binary without --source-id)
+        # from the newer checkout must be refused rather than stamping HEAD's source ID.
+        fresh_recording = self.program("masc-radio-recording-new", recording_decider.names_line())
+        legacy_decide = self.program("masc-radio-decide-legacy", clock_model.names_line(), source_id="")
+        for label, bad_decide in (("older binary", old_decide), ("legacy binary", legacy_decide)):
+            with self.subTest(case=label):
+                for mode in (["--dry-run"], []):
+                    self.refusal("--decide", bad_decide, "--recording", fresh_recording, *mode)
+                self.upgrade("--decide", bad_decide, "--recording", fresh_recording, refused=True)
+                live_package = Path(tomllib.loads(self.declaration.read_text())["manifest_path"]).parent
+                self.assertEqual(live_package, initial_package)
+                self.assertEqual(readings(live_package, {MASC_SOURCE: new_stamp})["radio_version"], "older")
+
+        # Same check when passing the older compatible recording binary alongside a fresh decide binary.
+        fresh_decide = self.program("masc-radio-decide-new", clock_model.names_line())
+        legacy_recording = self.program("masc-radio-recording-legacy", recording_decider.names_line(), source_id="")
+        for label, bad_recording in (("older recording", old_recording), ("legacy recording", legacy_recording)):
+            with self.subTest(case=label):
+                for mode in (["--dry-run"], []):
+                    self.refusal("--decide", fresh_decide, "--recording", bad_recording, *mode)
+                self.upgrade("--decide", fresh_decide, "--recording", bad_recording, refused=True)
+                live_package = Path(tomllib.loads(self.declaration.read_text())["manifest_path"]).parent
+                self.assertEqual(live_package, initial_package)
+                self.assertEqual(readings(live_package, {MASC_SOURCE: new_stamp})["radio_version"], "older")
+
+        # Rebuilding both deciders from HEAD succeeds and reports "same".
+        self.assertIn("Published", self.upgrade("--decide", fresh_decide, "--recording", fresh_recording))
+        upgraded_package = Path(tomllib.loads(self.declaration.read_text())["manifest_path"]).parent
+        self.assertNotEqual(upgraded_package, initial_package)
+        self.assertEqual(readings(upgraded_package, {MASC_SOURCE: new_stamp})["radio_version"], "same")
 
     def test_an_unrelated_release_commit_cannot_reverse_the_order(self) -> None:
         split = self.git("rev-parse", "HEAD")
@@ -187,6 +308,41 @@ class PublishedRecordTests(unittest.TestCase):
         asked = subprocess.run(["sh", script, "."], cwd=self.workspace, env=env, capture_output=True, text=True)
         self.assertNotEqual(asked.returncode, 0)
         self.assertEqual(asked.stdout, "")
+
+
+class SourceIdDuneClosureTests(unittest.TestCase):
+    """Keep scripts/lib/radio-source-id.sh aligned with Dune's decider dependency closure."""
+
+    def test_tracked_paths_match_bundled_ocaml_decider_dune_dependencies(self):
+        dune_deps = _load_dune_deps()
+        script = ROOT / "scripts/lib/radio-source-id.sh"
+        watched = subprocess.check_output(["sh", str(script), "--paths"], cwd=ROOT, text=True).splitlines()
+        self.assertEqual(len(watched), len(set(watched)), f"duplicate paths in {script}: {watched}")
+
+        inputs = dune_deps.program_inputs_from_repo(ROOT, DECIDER_TARGETS)
+        expected_libs = {directory.rstrip("/") for directory in inputs.directories}
+        expected_bins = {
+            f"{prefix}{ext}"
+            for prefix in inputs.module_prefixes
+            for ext in ("ml", "mli")
+        }
+        expected = {"addons/radio", "addons/protocol.py", *expected_libs, *expected_bins}
+        self.assertEqual(set(watched), expected)
+
+        # radio-source-id.sh excludes lib/*/test/**; verify every watched library
+        # declares `(include_subdirs no)` so test subtrees are never compiled in.
+        for lib_dir in sorted(expected_libs):
+            with self.subTest(lib_dir=lib_dir):
+                forms = list(dune_deps.included_forms(str(ROOT / lib_dir / "dune")))
+                self.assertIn(["include_subdirs", "no"], forms, f"{lib_dir}/dune must keep (include_subdirs no)")
+
+    def test_real_checkout_emits_valid_json_and_ocaml_stamp(self):
+        script = ROOT / "scripts/lib/radio-source-id.sh"
+        record = json.loads(subprocess.check_output(["sh", str(script), str(ROOT)], text=True))
+        self.assertRegex(record["source"], rf"\A(?:{OBJECT_ID.pattern})\Z")
+        stamp = subprocess.check_output(["sh", str(script), "--ocaml"], cwd=ROOT, text=True)
+        expected_at = "unknown" if record["changed_at"] is None else str(record["changed_at"])
+        self.assertEqual(stamp, f'let stamp : string option = Some "{record["source"]}@{expected_at}"\n')
 
 
 if __name__ == "__main__":

@@ -1241,8 +1241,8 @@ def _resolve_config_dir(workspace: Path, explicit: Path | None) -> Path:
     return raw.resolve()
 
 
-def _carry_program(name: str, source: str, package: Path):
-    """Put a copy into the package and ask it for its keys. The worker would refuse one that names others."""
+def _carry_program(name: str, source: str, package: Path, *, expected_source: str):
+    """Put a copy into the package, check its keys, and check that it was built from expected_source."""
     copy = package / name
     shutil.copyfile(source, copy)
     os.chmod(copy, 0o700)
@@ -1253,6 +1253,25 @@ def _carry_program(name: str, source: str, package: Path):
         raise ValueError(f"{name} does not name its keys ({type(exc).__name__}): {source}") from exc
     if not PROGRAMS[name](greeting.decode("utf-8", "replace")):
         raise ValueError(f"{name} names other keys than this package. Pass the one built from this commit: {source}")
+    try:
+        provenance = subprocess.run(
+            [copy, "--source-id"], cwd=package, stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=PROGRAM_GREETING_SECONDS,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise ValueError(f"{name} does not report its radio source ID ({type(exc).__name__}): {source}") from exc
+    reported_stamp = provenance.stdout.decode("utf-8", "replace").strip()
+    named = build_version.NAMED.fullmatch(reported_stamp) if provenance.returncode == 0 else None
+    if named is None:
+        raise ValueError(
+            f"{name} does not report a valid radio source ID (exit {provenance.returncode}). "
+            f"Pass the one built from this commit: {source}"
+        )
+    if named[1] != expected_source:
+        raise ValueError(
+            f"{name} was built from radio source {named[1]}, not {expected_source}. "
+            f"Pass the one built from this commit: {source}"
+        )
 
 
 def install_radio(args, *, upgrade_from: str | None = None) -> dict:
@@ -1403,11 +1422,20 @@ def install_radio(args, *, upgrade_from: str | None = None) -> dict:
             dst.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             shutil.copyfile(src, dst)
             os.chmod(dst, 0o600)
-        # A package runs its own copies. Another build elsewhere cannot leave it with a program it refuses.
-        for name, source in programs.items():
-            _carry_program(name, source, staging)
+        source_record_text = _source_record()
+        try:
+            expected_source = json.loads(source_record_text)["source"]
+        except (ValueError, KeyError, TypeError) as exc:
+            raise ValueError(f"Cannot parse the radio source record for {REPO_ROOT}") from exc
+        if not isinstance(expected_source, str) or build_version.OBJECT_ID.fullmatch(expected_source) is None:
+            raise ValueError(f"Invalid radio source ID for {REPO_ROOT}: {expected_source!r}")
 
-        for name, text in (("lane.toml", manifest_text), (build_version.RECORD, _source_record())):
+        # A package runs its own copies. Another build elsewhere cannot leave it with a program it refuses
+        # or stamp HEAD's source.json onto a binary built from another radio source.
+        for name, source in programs.items():
+            _carry_program(name, source, staging, expected_source=expected_source)
+
+        for name, text in (("lane.toml", manifest_text), (build_version.RECORD, source_record_text)):
             (staging / name).write_text(text, encoding="utf-8")
             os.chmod(staging / name, 0o600)
 

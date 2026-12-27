@@ -124,7 +124,7 @@ type full_view =
 type delta_view =
   { target : Draft.target
   ; base_publication : int
-  ; base_sha256 : string
+  ; base_sha256 : Agent_core_sha256.t
   ; delta : Draft.delta
   ; threads : thread_view list
   ; exports : Draft.export_record list
@@ -565,7 +565,7 @@ let open_draft ?is_keeper ~base_path ~actor ~artifact_id ~revision () =
             let target = { Draft.artifact_id; generation = Random_id.uuid_v7 () } in
             let* entry, history =
               Draft.open_entry ~target ~base_publication:base.revision
-                ~base_sha256:(Agent_core_sha256.to_hex base.body.sha256) ~blocks ~actor ~at
+                ~base_sha256:base.body.sha256 ~blocks ~actor ~at
               |> Result.map_error (fun m -> Open_invalid m)
             in
             let* view =
@@ -662,13 +662,12 @@ let ensure_attachments_durable ~base_path ~actor ~actor_is_keeper attachments =
     Attachment_store.promote_to_durable
       (Attachment_store.create ~base_path)
       ~readers
-      ~id:Draft_block.Attachment_id.to_string
       attachments
   with
   | Ok () -> Ok ()
   | Error (Attachment_store.Not_readable att) ->
     Error (`Invalid (Draft.Attachment_unreadable att))
-  | Error (Attachment_store.Promote_failed { item = _; error }) ->
+  | Error (Attachment_store.Promote_failed { sha256 = _; error }) ->
     Error (`Unavailable (Attachment_read error))
 
 let save_impl ~max_bytes ?(actor_is_keeper = false) ~base_path ~actor (save : Draft.save) =
@@ -970,7 +969,7 @@ let publish_impl
                      match
                        Draft.apply_published history
                          ~publication:pub_rev.revision
-                         ~base_sha256:(Agent_core_sha256.to_hex pub_rev.body.sha256)
+                         ~base_sha256:pub_rev.body.sha256
                          ~draft_revision
                          ~actor
                          ~at:(Types_core.now_iso ())
@@ -1023,8 +1022,7 @@ let publish_impl
                          given here would be dropped. *)
                       record_published_line initial_snapshot initial_history latest
                     else if latest.revision = initial_draft.base_publication
-                            && String.equal
-                                 (Agent_core_sha256.to_hex latest.body.sha256)
+                            && Agent_core_sha256.equal latest.body.sha256
                                  initial_draft.base_sha256
                             && Agent_core_sha256.equal latest.body.sha256 rendered_sha256
                             && metadata_unchanged
@@ -1036,8 +1034,7 @@ let publish_impl
                         }
                     else if latest.revision <> initial_draft.base_publication
                             || not
-                                 (String.equal
-                                    (Agent_core_sha256.to_hex latest.body.sha256)
+                                 (Agent_core_sha256.equal latest.body.sha256
                                     initial_draft.base_sha256)
                     then Publication_moved { latest = latest.revision }
                     else
@@ -1185,9 +1182,9 @@ let escape_export_alt s =
   done;
   Buffer.contents buf
 
-let load_durable_media ~store att_id =
-  let id = Draft_block.Attachment_id.to_string att_id in
-  match Attachment_store.get_meta store ~id with
+let load_durable_media ~store sha256 =
+  let id = Attachment_store.id_of_sha256 sha256 in
+  match Attachment_store.get_meta_by_sha256 store ~sha256 with
   | Error err ->
     Error (`Store_unavailable (Attachment_read err))
   | Ok None ->
@@ -1197,9 +1194,9 @@ let load_durable_media ~store att_id =
      | Attachment_store.Ephemeral _ ->
        Error (`Invalid (Printf.sprintf "referenced attachment %s is ephemeral" id))
      | Attachment_store.Durable ->
-       (match meta.Attachment_store.kind with
+       (match Attachment_store.media_kind_of_content meta.Attachment_store.content with
         | Attachment_store.Image ->
-          (match Attachment_store.get_bytes store ~id with
+          (match Attachment_store.get_bytes_by_sha256 store ~sha256 with
            | Error err ->
              Error (`Store_unavailable (Attachment_read err))
            | Ok None ->
@@ -1513,7 +1510,8 @@ let build_hwpx_export_tar ~store ~title (blocks : Draft.block list) =
                       (Printf.sprintf
                          "HWPX export only supports PNG and JPEG images; %s is %s"
                          id
-                         meta.Attachment_store.mime_type)))
+                         (Attachment_store.mime_type_of_content
+                            meta.Attachment_store.content))))
             | `Non_image (id, meta) ->
               let label =
                 non_image_media_label ~id ~caption ~filename:meta.Attachment_store.filename
@@ -1679,68 +1677,65 @@ let export_draft
                             Export_store_unavailable
                               (Store_io (Attachment_store.put_error_to_string err))
                           | Ok meta ->
-                            (match Draft_block.Attachment_id.of_string meta.id with
-                             | Error msg -> Export_store_unavailable (Store_io msg)
-                             | Ok attachment_id ->
-                               let rec record_exported_line
-                                   attempts
-                                   (snapshot : Fs_compat.private_jsonl_snapshot)
-                                   history =
-                                 let cur = Draft.current history in
-                                 if not (Draft.equal_target initial_draft.target cur.target) then
-                                   Export_generation_changed cur.target
-                                 else
-                                   let at = Types_core.now_iso () in
-                                   match
-                                     Draft.apply_exported
-                                       history
-                                       ~format
-                                       ~attachment:attachment_id
-                                       ~draft_revision:effective_rev
-                                       ~actor
-                                       ~at
+                            let rec record_exported_line
+                                attempts
+                                (snapshot : Fs_compat.private_jsonl_snapshot)
+                                history =
+                              let cur = Draft.current history in
+                              if not (Draft.equal_target initial_draft.target cur.target) then
+                                Export_generation_changed cur.target
+                              else
+                                let at = Types_core.now_iso () in
+                                match
+                                  Draft.apply_exported
+                                    history
+                                    ~format
+                                    ~attachment:meta.sha256
+                                    ~draft_revision:effective_rev
+                                    ~actor
+                                    ~at
+                                with
+                                | Error msg -> Export_store_unavailable (Store_io msg)
+                                | Ok (entry, next_history) ->
+                                  (match
+                                     append_entry
+                                       ~base_path
+                                       ~artifact_id
+                                       ~snapshot
+                                       entry
                                    with
-                                   | Error msg -> Export_store_unavailable (Store_io msg)
-                                   | Ok (entry, next_history) ->
-                                     (match
-                                        append_entry
-                                          ~base_path
-                                          ~artifact_id
-                                          ~snapshot
-                                          entry
-                                      with
-                                      | Appended ->
-                                        let record =
-                                          { Draft.format
-                                          ; attachment = attachment_id
-                                          ; draft_revision = effective_rev
-                                          ; actor
-                                          ; at
-                                          }
-                                        in
-                                        Exported
-                                          { format
-                                          ; draft_revision = effective_rev
-                                          ; attachment = meta
-                                          ; record
-                                          ; exports = (Draft.current next_history).exports
-                                          }
-                                      | Retry when attempts < max_export_append_retries ->
-                                        (match load_history ~base_path artifact_id with
-                                         | Ok (next_snap, Some next_h) ->
-                                           record_exported_line (attempts + 1) next_snap next_h
-                                         | Ok (_, None) -> Export_missing
-                                         | Error err -> Export_store_unavailable err)
-                                      | Retry ->
-                                        Export_store_unavailable
-                                          (Store_io "export ledger append contended after retries")
-                                      | Uncertain ->
-                                        Export_store_unavailable
-                                          (Store_io "export ledger append outcome uncertain")
-                                      | Failed err ->
-                                        Export_store_unavailable (Journal_tx err))
-                               in
-                               record_exported_line 0 initial_snapshot initial_history)))))
+                                   | Appended ->
+                                     let record =
+                                       { Draft.format
+                                       ; attachment = meta.sha256
+                                       ; draft_revision = effective_rev
+                                       ; actor
+                                       ; at
+                                       }
+                                     in
+                                     Exported
+                                       { format
+                                       ; draft_revision = effective_rev
+                                       ; attachment = meta
+                                       ; record
+                                       ; exports = (Draft.current next_history).exports
+                                       }
+                                   | Retry when attempts < max_export_append_retries ->
+                                     (match load_history ~base_path artifact_id with
+                                      | Ok (next_snap, Some next_h) ->
+                                        record_exported_line (attempts + 1) next_snap next_h
+                                      | Ok (_, None) -> Export_missing
+                                      | Error err -> Export_store_unavailable err)
+                                   | Retry ->
+                                     Export_store_unavailable
+                                       (Store_io "export ledger append contended after retries")
+                                   | Uncertain ->
+                                     Export_store_unavailable
+                                       (Store_io "export ledger append outcome uncertain")
+                                   | Failed err ->
+                                     Export_store_unavailable (Journal_tx err))
+                            in
+                            record_exported_line 0 initial_snapshot initial_history))))
   in
   try run () with
   | Eio.Cancel.Cancelled _ as exn -> raise exn

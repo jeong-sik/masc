@@ -81,7 +81,9 @@ type node_ref =
   | Board of board
   | Keeper_ask of keeper_ask
   | Lane_addon of lane_addon
-  | Attachment of string  (** The attachment store's id, ["att_<sha256>"]. *)
+  | Attachment of Agent_core_sha256.t
+      (** The bytes the attachment store keeps. The field of the global id is
+          the store's id, ["att_<sha256>"]. *)
   | Repository of string  (** The key of a [repositories.toml] entry. *)
   | Published_artifact of string
       (** An id {!Published_artifact.valid_id} accepts. *)

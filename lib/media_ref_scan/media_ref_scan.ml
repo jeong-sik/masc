@@ -1,18 +1,17 @@
 let obsidian_media_scheme = "media"
 let media_path_prefix = "/api/v1/media/"
-let media_path token = media_path_prefix ^ token
-let is_valid_media_token token = Attachment_store.is_valid_sha256 token
+let media_path sha256 = media_path_prefix ^ Agent_core_sha256.to_hex sha256
 
 type reference =
-  | Attachment of string
-  | Media_alias of string
+  | Attachment of Agent_core_sha256.t
+  | Media_alias of Agent_core_sha256.t
 
 let reference_sha256 = function
   | Attachment sha256 | Media_alias sha256 -> sha256
 ;;
 
 let reference_digests references =
-  List.map reference_sha256 references |> List.sort_uniq String.compare
+  List.map reference_sha256 references |> List.sort_uniq Agent_core_sha256.compare
 ;;
 
 let parse_attachment_reference raw =
@@ -24,8 +23,10 @@ let parse_attachment_reference raw =
 let parse_media_reference raw =
   match parse_attachment_reference raw with
   | Some _ as reference -> reference
-  | None when is_valid_media_token raw -> Some (Media_alias raw)
-  | None -> None
+  | None ->
+    (match Agent_core_sha256.of_hex raw with
+     | Ok sha256 -> Some (Media_alias sha256)
+     | Error _ -> None)
 ;;
 
 let is_url_suffix_delimiter = function
@@ -382,9 +383,7 @@ let digest_at text pos =
   let stop = pos + 64 in
   let length = String.length text in
   if stop <= length && (stop = length || not (is_hex_digit text.[stop]))
-  then (
-    let candidate = String.sub text pos 64 in
-    if is_valid_media_token candidate then Some candidate else None)
+  then Result.to_option (Agent_core_sha256.of_hex (String.sub text pos 64))
   else None
 ;;
 
@@ -450,5 +449,5 @@ let extract_bare_media_digests text =
        then add (digest_at text (skip_embed_space text (colon + 1))) acc
        else acc)
     url_digests
-  |> List.sort_uniq String.compare
+  |> List.sort_uniq Agent_core_sha256.compare
 ;;

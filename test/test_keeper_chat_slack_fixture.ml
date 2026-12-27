@@ -362,7 +362,7 @@ let with_made_picture f =
        | Ok (meta : Attachment_store.meta) ->
          f ~base_path
            (Masc.Keeper_chat_events.Attachment_emitted
-              { attachment_id = meta.id
+              { attachment_id = meta.sha256
               ; role = Masc.Keeper_chat_events.Attachment_tool None
               ; tool_call_id = Some "tc-1"
               ; caption = None

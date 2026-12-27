@@ -1930,7 +1930,8 @@ let test_wiki_page_embeds_roundtrip () =
         | Error error -> Alcotest.fail (Attachment_store.put_error_to_string error)
       in
       let canonical_url = Attachment_store.url_of_id canonical.id in
-      let legacy_url = Media_ref_scan.media_path sha in
+      let canonical_sha = Agent_core_sha256.to_hex canonical.sha256 in
+      let legacy_url = Media_ref_scan.media_path_prefix ^ sha in
       let artifact = "artifact-" ^ String.make 32 'b' in
       let page_body =
         String.concat "\n"
@@ -1942,7 +1943,7 @@ let test_wiki_page_embeds_roundtrip () =
             "![Att](/api/v1/attachments/att_" ^ sha ^ ")";
             "[Raw attachment](/api/v1/attachments/att_" ^ link_sha ^ ")";
             "![[media:" ^ canonical.id ^ "|Canonical]]";
-            "![By digest](/api/v1/media/" ^ canonical.sha256 ^ ")";
+            "![By digest](/api/v1/media/" ^ canonical_sha ^ ")";
             "![[artifact:" ^ artifact ^ "]]";
             "![[nope:x]]";
             "![[media:not-a-token]]";
@@ -2019,10 +2020,10 @@ let test_wiki_page_embeds_roundtrip () =
                  ("/api/v1/attachments/att_" ^ sha,
                   ("markdown", "media " ^ sha ^ " missing", Some "Att"));
                  ("![[media:" ^ canonical.id ^ "|Canonical]]",
-                  ("obsidian", "media " ^ canonical.sha256 ^ " " ^ canonical_url,
+                  ("obsidian", "media " ^ canonical_sha ^ " " ^ canonical_url,
                    Some "Canonical"));
-                 ("/api/v1/media/" ^ canonical.sha256,
-                  ("markdown", "media " ^ canonical.sha256 ^ " " ^ canonical_url,
+                 ("/api/v1/media/" ^ canonical_sha,
+                  ("markdown", "media " ^ canonical_sha ^ " " ^ canonical_url,
                    Some "By digest"));
                  ("![[artifact:" ^ artifact ^ "]]",
                   ("obsidian", "artifact " ^ artifact, None));

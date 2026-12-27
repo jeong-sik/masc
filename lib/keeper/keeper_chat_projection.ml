@@ -296,14 +296,11 @@ let chat_stream_contract_json ~trace_lookup_available ~trace_block
                 @ stream_delivery_receipt_field "no_delivery_receipt"
                 @ base_fields)))
 
-let att_id_of_attachment (att : attachment) =
-  match Attachment_store.id_of_reference att.id with
-  | Some _ as id -> id
-  | None -> Attachment_store.id_of_reference att.data
-
 let attachment_json_of_meta (meta : Attachment_store.meta) : Yojson.Safe.t =
   let url = Attachment_store.url_of_id meta.id in
-  let kind = Attachment_store.media_kind_to_string meta.kind in
+  let kind =
+    Attachment_store.media_kind_to_string (Attachment_store.media_kind_of_content meta.content)
+  in
   let name = Option.value meta.filename ~default:meta.id in
   let base_fields =
     match Attachment_store.meta_to_wire_json meta with
@@ -319,11 +316,12 @@ let attachment_json_of_meta (meta : Attachment_store.meta) : Yojson.Safe.t =
        ])
 
 let attachment_json ?base_dir (att : attachment) : Yojson.Safe.t =
-  match base_dir, att_id_of_attachment att with
-  | Some bp, Some att_id ->
-    (match Attachment_store.get_meta (Attachment_store.create ~base_path:bp) ~id:att_id with
+  match base_dir, Keeper_chat_attachment.stored_sha256 att with
+  | Some bp, Some sha256 ->
+    (match Attachment_store.get_meta_by_sha256 (Attachment_store.create ~base_path:bp) ~sha256 with
      | Ok (Some meta) -> attachment_json_of_meta meta
      | Ok None | Error _ ->
+       let att_id = Attachment_store.id_of_sha256 sha256 in
        let url = Attachment_store.url_of_id att_id in
        let kind = Attachment_store.media_kind_to_string att.att_type in
        `Assoc
@@ -343,7 +341,8 @@ let attachment_json ?base_dir (att : attachment) : Yojson.Safe.t =
              | Some width, Some height ->
                [ "width", `Int width; "height", `Int height ]
              | _ -> [])))
-  | None, Some att_id ->
+  | None, Some sha256 ->
+    let att_id = Attachment_store.id_of_sha256 sha256 in
     let url = Attachment_store.url_of_id att_id in
     `Assoc
       ([ "id", `String att_id
@@ -384,10 +383,10 @@ let carried_attachment_ids ~tool_made_attachments ~(blocks : chat_block list)
   let from_blocks =
     List.filter_map
       (function
-        | Keeper_chat_blocks.Image { src; _ } -> Attachment_store.id_of_reference src
+        | Keeper_chat_blocks.Image { src; _ } -> Attachment_store.sha256_of_reference src
         | Keeper_chat_blocks.Voice { src = Some src; _ }
         | Keeper_chat_blocks.Attach { src = Some src; _ } ->
-          Attachment_store.id_of_reference src
+          Attachment_store.sha256_of_reference src
         | Keeper_chat_blocks.Voice { src = None; _ }
         | Keeper_chat_blocks.Attach { src = None; _ }
         | Keeper_chat_blocks.Text _ | Keeper_chat_blocks.Heading _
@@ -406,7 +405,9 @@ let carried_attachment_ids ~tool_made_attachments ~(blocks : chat_block list)
     | (Role.User | Role.Assistant | Role.System | Role.Request_failure), _ -> []
   in
   List.fold_left
-    (fun ids id -> if List.mem id ids then ids else ids @ [ id ])
+    (fun carried sha256 ->
+       if List.exists (Agent_core_sha256.equal sha256) carried then carried
+       else carried @ [ sha256 ])
     [] (from_blocks @ from_tool_call)
 
 let message_to_json ?base_dir ?(tool_made_attachments = fun _ -> [])
@@ -415,7 +416,7 @@ let message_to_json ?base_dir ?(tool_made_attachments = fun _ -> [])
   let effective_blocks = blocks_with_trace_block ~trace_block m in
   let explicit_atts = Option.value m.attachments ~default:[] in
   let explicit_att_ids =
-    List.filter_map att_id_of_attachment explicit_atts
+    List.filter_map Keeper_chat_attachment.stored_sha256 explicit_atts
   in
   let derived_atts =
     match base_dir with
@@ -423,9 +424,10 @@ let message_to_json ?base_dir ?(tool_made_attachments = fun _ -> [])
     | Some bp ->
       let store = Attachment_store.create ~base_path:bp in
       carried_attachment_ids ~tool_made_attachments ~blocks:effective_blocks m
-      |> List.filter (fun id -> not (List.exists (String.equal id) explicit_att_ids))
-      |> List.filter_map (fun id ->
-           match Attachment_store.get_meta store ~id with
+      |> List.filter (fun sha256 ->
+           not (List.exists (Agent_core_sha256.equal sha256) explicit_att_ids))
+      |> List.filter_map (fun sha256 ->
+           match Attachment_store.get_meta_by_sha256 store ~sha256 with
            | Ok (Some meta) -> Some (attachment_json_of_meta meta)
            | Ok None | Error _ -> None)
   in

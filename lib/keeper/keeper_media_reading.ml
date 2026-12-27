@@ -224,7 +224,7 @@ let extract_pdf ~base_path ~bytes =
 ;;
 
 let extract_document ~document_runner ~base_path ~format ~bytes =
-  let source_sha256 = Agent_core_sha256.hex bytes in
+  let source_sha256 = Agent_core_sha256.digest_string bytes in
   match
     Document_renderer.get_extracted_text
       ~runner:document_runner

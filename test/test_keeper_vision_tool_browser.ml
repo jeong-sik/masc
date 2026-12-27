@@ -2,7 +2,6 @@ open Test_keeper_vision_tool_fixture
 
 module Vt = Masc.Keeper_vision_tool
 
-module Store = Multimodal.Vision_artifact_store
 
 let test_browser_screenshot_reaches_vision_reader () =
   with_temp_base (fun ambient_base ->
@@ -75,8 +74,8 @@ let test_browser_screenshot_reaches_vision_reader () =
           assert (not (String_util.contains_substring result.raw_output encoded));
           (* The call names the one attachment it stored, from the store's
              record of the write. *)
-          assert (result.made_attachments
-                  = [ Attachment_store.id_prefix ^ assoc_string "artifact" data ]);
+          assert (List.map Agent_core_sha256.to_hex result.made_attachments
+                  = [ assoc_string "artifact" data ]);
           verify_pointer_receipt "live" data;
           (* A caller with no Keeper workspace gets the observation as text and
              the checked PNG as an image block, and the observation without
@@ -103,11 +102,12 @@ let test_browser_screenshot_reaches_vision_reader () =
           assert (root_dir <> ambient_dir);
           let att_store = Attachment_store.create ~base_path in
           let ambient_att_store = Attachment_store.create ~base_path:ambient_base in
-          (match Attachment_store.get_meta_by_sha256 att_store ~sha256:handle with
+          let sha256 = Result.get_ok (Agent_core_sha256.of_hex handle) in
+          (match Attachment_store.get_meta_by_sha256 att_store ~sha256 with
            | Ok (Some m) ->
              assert (String.equal (Attachment_store.retention_to_wire_string m.retention) "ephemeral")
            | _ -> failwith "browser screenshot must be stored as ephemeral in workspace Attachment_store");
-          assert (Attachment_store.get_meta_by_sha256 ambient_att_store ~sha256:handle = Ok None);
+          assert (Attachment_store.get_meta_by_sha256 ambient_att_store ~sha256 = Ok None);
           let wrong_config = Masc.Workspace.default_config ambient_base in
           let wrong = Masc.Keeper_image_read.handle ~config:wrong_config ~meta
             ~args:(`Assoc ["artifact",`String handle]) () in
@@ -127,11 +127,11 @@ let test_browser_screenshot_reaches_vision_reader () =
             ~meta ~args:(artifact_args handle) () |> json_of_output in
           assert (!seen_image);
           assert (assoc_string "text" reader = "stored browser pixels reached vision");
-          (match Attachment_store.get_meta_by_sha256 att_store ~sha256:handle with
+          (match Attachment_store.get_meta_by_sha256 att_store ~sha256 with
            | Ok (Some m) ->
              assert (String.equal (Attachment_store.retention_to_wire_string m.retention) "durable")
            | _ -> failwith "vision reader must promote browser screenshot to durable");
-          assert (Attachment_store.get_meta_by_sha256 ambient_att_store ~sha256:handle = Ok None);
+          assert (Attachment_store.get_meta_by_sha256 ambient_att_store ~sha256 = Ok None);
           let native = Masc.Keeper_image_read.handle ~config ~meta
             ~args:(`Assoc ["artifact",`String handle]) () in
           assert (native.disposition = Tool_result.Completed ());
@@ -161,7 +161,7 @@ let test_browser_screenshot_reaches_vision_reader () =
           (match Context.messages_of_context checkpoint with
            | [{content=[Agent_core.Types.Image _];_}] -> ()
            | _ -> failwith "checkpoint must preserve canonical Image block without destructive eviction");
-          assert (Vt.load_artifact ~dir:root_dir (Store.of_string handle) = Ok image_bytes);
+          assert (Vt.load_artifact ~dir:root_dir (Result.get_ok (Agent_core_sha256.of_hex handle)) = Ok image_bytes);
           (* Each read below goes to the named client once. *)
           live_calls := [];
           List.iter (fun mode ->
@@ -227,7 +227,7 @@ let test_native_browser_screenshot_artifact_scope () =
           assert (not (String_util.contains_substring result.raw_output encoded));
           let handle = assoc_string "artifact" data in
           let root_dir = Vt.vision_store_dir ~base_path ~keeper_name:meta.name () in
-          assert (Vt.load_artifact ~dir:root_dir (Store.of_string handle) = Ok (Base64.decode_exn encoded));
+          assert (Vt.load_artifact ~dir:root_dir (Result.get_ok (Agent_core_sha256.of_hex handle)) = Ok (Base64.decode_exn encoded));
           let native = Masc.Keeper_image_read.handle ~config ~meta
             ~args:(`Assoc ["artifact",`String handle]) () in
           assert (native.disposition = Tool_result.Completed ());

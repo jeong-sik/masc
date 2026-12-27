@@ -134,7 +134,7 @@ let list_summary_to_json ~id r =
 
 let publication_to_json ?(media_refs = []) ?(missing_media_refs = []) ~public_base ~id r =
   let missing_fields =
-    match missing_media_refs with
+    match List.map Agent_core_sha256.to_hex missing_media_refs with
     | [] -> []
     | missing ->
       [ "missing_media_refs", `List (List.map (fun s -> `String s) missing)
@@ -151,7 +151,7 @@ let publication_to_json ?(media_refs = []) ?(missing_media_refs = []) ~public_ba
     ([ "schema", `String "masc.published_artifact.v1"
      ; "artifact", summary_to_json ~id r
      ; "revision_url", `String (url ~revision:r.revision id)
-     ; "media_refs", `List (List.map (fun s -> `String s) media_refs)
+     ; "media_refs", Json_encode.string_list (List.map Agent_core_sha256.to_hex media_refs)
      ]
      @ public_link_fields ~public_base ~revision:r.revision id
      @ missing_fields)

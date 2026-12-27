@@ -1415,7 +1415,7 @@ let test_node_answers_like_its_root () =
           (Graphql_node_ref.Ask
              { declaration_id = "no-such-declaration"; ask_id = "no-such-ask" })
     | Graphql_node_ref.Attachment_node ->
-        Graphql_node_ref.Attachment ("att_" ^ String.make 64 '0')
+        Graphql_node_ref.Attachment (Agent_core_sha256.digest_string "no such file")
     | Graphql_node_ref.Repository_node ->
         Graphql_node_ref.Repository "no-such-repository"
     | Graphql_node_ref.Published_artifact_node ->

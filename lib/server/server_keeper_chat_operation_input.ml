@@ -244,17 +244,17 @@ let connector_input ~base_path ~clock ~keeper_name ~operation_id
          in
          let att_store = Attachment_store.create ~base_path in
          let attachments = Option.value row.attachments ~default:[] in
-         let* () = Server_connector_file.validate_replay
+         let* accepted = Server_connector_file.accepted_files
              ~admitted:source.connector_attachments attachments in
          let rec rehydrate acc = function
            | [] -> Ok (List.rev acc)
-           | (file : Keeper_chat_store.attachment) :: rest ->
+           | (sha256, file) :: rest ->
              let* restored =
-               Keeper_chat_attachment.restore ~store:att_store ~keeper:keeper_name file
+               Keeper_chat_attachment.restore ~store:att_store ~keeper:keeper_name ~sha256 file
              in
              rehydrate (restored :: acc) rest
          in
-         let* files = rehydrate [] attachments in
+         let* files = rehydrate [] accepted in
          Ok (with_files ~message:row.content files, true)))
 ;;
 

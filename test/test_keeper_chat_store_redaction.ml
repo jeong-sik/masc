@@ -166,7 +166,10 @@ let test_text_attachments_are_redacted_wherever_they_are_stored () =
       let stored_text att =
         Alcotest.(check string) ("attachment " ^ att.K.name ^ " points at the store")
           (Attachment_store.url_of_id att.K.id) att.K.data;
-        match Attachment_store.get_bytes attachment_store ~id:att.K.id with
+        match
+          Attachment_store.get_bytes_by_sha256 attachment_store
+            ~sha256:(Result.get_ok (Attachment_store.parse_id att.K.id))
+        with
         | Ok (Some bytes) -> bytes
         | Ok None -> Alcotest.failf "missing attachment bytes for %s" att.K.name
         | Error _ -> Alcotest.failf "attachment read failed for %s" att.K.name

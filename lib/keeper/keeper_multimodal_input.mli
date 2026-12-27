@@ -42,7 +42,8 @@ val parse_attachments :
     kind before the sender's [type]; a video type leaves the sender's word, as
     its container may hold sound alone. Accepts both upload-first
     canonical [att_<64hex>] references (where [data] may be omitted) and legacy
-    inline base64 attachments. *)
+    inline base64 attachments. An attachment address in [data] is refused unless
+    it is the address of the attachment's own id. *)
 
 val user_blocks_to_yojson : user_input_block list -> Yojson.Safe.t
 

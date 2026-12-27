@@ -927,14 +927,14 @@ let handle_analyze_image_with_outcome ?complete ?config ?turn_sandbox_factory
                   (Yojson.Safe.to_string (`Assoc ["ok", `Bool false;
                     "error", `String code; "failure_class", `String (Tool_result.tool_failure_class_to_string class_); "detail", `String detail]))
             | Ok stored ->
-                let handle = Multimodal.Vision_artifact_store.to_string stored.Keeper_vision_tool.handle in
+                let handle = Agent_core_sha256.to_hex stored.Attachment_store.sha256 in
                 let args = `Assoc (("artifact", `String handle) :: List.remove_assoc "path" fields) in
                 let result = Keeper_vision_tool.handle_with_outcome ~base_path:config.base_path ?complete ?tool_use_id ?trace_id ?sw ?clock ?net ~meta ~args () in
                 (match result.disposition, result.data with
                  | Tool_result.Completed (), Some (`Assoc output) ->
                      Keeper_tool_execution.success_data
                        (`Assoc (("artifact", `String handle) :: ("source_path", `String path) :: List.remove_assoc "artifact" output))
-                     |> Keeper_tool_execution.with_made_attachments [ stored.attachment ]
+                     |> Keeper_tool_execution.with_made_attachments [ stored ]
                  | Tool_result.Completed (), (None | Some _) ->
                      Keeper_tool_execution.failure ~class_:Tool_result.Runtime_failure
                        "Vision result omitted its structured success data."

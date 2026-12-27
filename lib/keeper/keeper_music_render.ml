@@ -329,7 +329,7 @@ let store_output store ~keeper_name ~dir output =
    ephemeral budget, but the Keeper's other calls store into the same budget
    while this one runs, so every id is read back before it is returned. *)
 let still_stored store (output, (meta : Attachment_store.meta)) =
-  match Attachment_store.get_meta store ~id:meta.id with
+  match Attachment_store.get_meta_by_sha256 store ~sha256:meta.sha256 with
   | Ok (Some _) -> Ok ()
   | Ok None ->
     Error
@@ -386,7 +386,7 @@ let result_json summary stored =
                   [ ("output", `String (output_name output))
                   ; ("attachment_id", `String meta.id)
                   ; ("url", `String (Attachment_store.url_of_id meta.id))
-                  ; ("mime_type", `String meta.mime_type)
+                  ; ("mime_type", `String (Attachment_store.mime_type_of_content meta.content))
                   ; ("bytes", `Int meta.bytes)
                   ])
              stored) )

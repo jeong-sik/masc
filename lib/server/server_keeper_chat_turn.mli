@@ -84,10 +84,10 @@ val queued_turn_failure_kind_to_string : queued_turn_failure_kind -> string
 
 val chat_operation_failure_kind_of_queued : queued_turn_failure_kind -> Keeper_chat_operation.failure_kind
 
-val canonical_user_attachment_ids : Server_keeper_chat_request.keeper_chat_stream_request -> string list
+val canonical_user_attachment_ids : Server_keeper_chat_request.keeper_chat_stream_request -> Agent_core_sha256.t list
 (** The stored attachments the message came with, each once. *)
 
-val tool_result_attachment_ids : dated_store_root:Dated_jsonl.Store.root -> keeper_name:string -> execution_id:Ids.Execution_id.t -> string list
+val tool_result_attachment_ids : dated_store_root:Dated_jsonl.Store.root -> keeper_name:string -> execution_id:Ids.Execution_id.t -> Agent_core_sha256.t list
 (** The attachments a tool call stored, as its committed row names them. *)
 
 val publish_turn_failure :

@@ -959,7 +959,8 @@ let test_extract_media_refs_markdown_and_html () =
       ]
   in
   Alcotest.(check (list string)) "markdown media refs sorted and deduped"
-    [ sha1; sha2 ] (A.extract_media_refs A.Markdown md);
+    [ sha1; sha2 ]
+    (List.map Agent_core_sha256.to_hex (A.extract_media_refs A.Markdown md));
   let html =
     Printf.sprintf
       "<!doctype html><html><head><style>.bg{background:url('/api/v1/attachments/att_%s?max_px=640')}</style>\
@@ -971,14 +972,15 @@ let test_extract_media_refs_markdown_and_html () =
       sha4 sha3 sha3 sha2 sha1 sha2 sha3 sha3
   in
   Alcotest.(check (list string)) "html media refs preserve style url(), skip comments/script, and survive commented script tags"
-    [ sha1; sha2; sha4 ] (A.extract_media_refs A.Html html)
+    [ sha1; sha2; sha4 ]
+    (List.map Agent_core_sha256.to_hex (A.extract_media_refs A.Html html))
 
 let test_exists_and_http_projection () = with_base (fun base_path ->
   let module Routes = Server_routes_http_routes_published_artifacts in
   let live_token, live_url =
     match Masc.Keeper_chat_media_store.persist_result
             ~base_dir:base_path ~media_type:"image/png" ~data:sample_png_bytes with
-    | Ok pair -> pair
+    | Ok (sha256, url) -> Agent_core_sha256.to_hex sha256, url
     | Error msg -> Alcotest.fail msg in
   let missing_token = String.make 64 'e' in
   let md = Printf.sprintf "# Report\n\n![live](%s)\n![[media:%s|missing]]\n" live_url missing_token in
@@ -1032,7 +1034,7 @@ let test_wiki_page_embeds_media_refs_and_lint () = with_base (fun base_path ->
   let live_token, live_url =
     match Masc.Keeper_chat_media_store.persist_result
             ~base_dir:base_path ~media_type:"image/png" ~data:sample_png_bytes with
-    | Ok pair -> pair
+    | Ok (sha256, url) -> Agent_core_sha256.to_hex sha256, url
     | Error msg -> Alcotest.fail msg in
   let missing_token = String.make 64 'd' in
   let raw_html_token = String.make 64 '7' in
@@ -1077,7 +1079,7 @@ let test_wiki_page_embeds_media_refs_and_lint () = with_base (fun base_path ->
     | Error error -> Alcotest.fail (Masc.Wiki_detail_page.error_message error) in
   let host = read "host-note" in
   Alcotest.(check (list string)) "the page read gives sorted media_refs including raw HTML img"
-    expected_media host.media_refs;
+    expected_media (List.map Agent_core_sha256.to_hex host.media_refs);
   Alcotest.(check (list string)) "each embed is read as what it names"
     [ "media"; "media"; "wiki"; "artifact"; "artifact"; "invalid media"; "unsupported custom" ]
     (List.map

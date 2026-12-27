@@ -302,7 +302,7 @@ type keeper_chat_event =
       ; image : string option
       }
   | Attachment_emitted of
-      { attachment_id : string
+      { attachment_id : Agent_core_sha256.t
       ; role : attachment_role
       ; tool_call_id : string option
       ; caption : string option

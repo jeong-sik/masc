@@ -84,7 +84,9 @@ let saved_json ~now (saved : Wiki_page_save.saved) =
   let missing_media_field =
     match saved.missing_media_refs with
     | [] -> []
-    | missing -> [ "missing_media_refs", `List (List.map (fun value -> `String value) missing) ]
+    | missing ->
+      [ "missing_media_refs"
+      , Json_encode.string_list (List.map Agent_core_sha256.to_hex missing) ]
   in
   Env.ok ~now
     (`Assoc
@@ -95,7 +97,8 @@ let saved_json ~now (saved : Wiki_page_save.saved) =
        ; ( "frontmatter"
          , Wiki_detail_page.frontmatter_to_json
              ~updated:(saved.updated :> string) saved.frontmatter )
-       ; "media_refs", `List (List.map (fun value -> `String value) saved.media_refs)
+       ; ( "media_refs"
+         , Json_encode.string_list (List.map Agent_core_sha256.to_hex saved.media_refs) )
        ; "warnings", `List (List.map (fun value -> `String value) saved.warnings)
        ]
        @ missing_media_field))

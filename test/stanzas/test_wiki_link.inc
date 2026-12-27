@@ -3,4 +3,4 @@
 (test
  (name test_wiki_link)
  (modules test_wiki_link)
- (libraries masc alcotest))
+ (libraries masc masc.agent_core.digest alcotest))

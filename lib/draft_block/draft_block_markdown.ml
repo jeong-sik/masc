@@ -483,7 +483,7 @@ let render_body (body : Draft_block.body) =
     Printf.sprintf
       "![%s](%s)"
       (escape_md_alt (render_inline_text caption))
-      (Attachment_store.url_of_id (Draft_block.Attachment_id.to_string attachment))
+      Attachment_store.(url_of_id (id_of_sha256 attachment))
   | Draft_block.Youtube { id; start_sec } ->
     let base_url =
       "https://www.youtube.com/watch?v=" ^ Draft_block.Youtube_id.to_string id
@@ -1036,7 +1036,7 @@ let try_standalone_media_or_youtube ~source ~defs ~line_offset ~is_keeper inline
                  (String.length att_prefix)
                  (String.length dest - String.length att_prefix)
              in
-             match Draft_block.Attachment_id.of_string raw_att with
+             match Attachment_store.parse_id raw_att with
              | Ok attachment ->
                let* caption_str =
                  render_cmarkit_inline

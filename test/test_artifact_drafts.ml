@@ -338,9 +338,8 @@ let test_structure_delta_attachments_and_discussion () =
     | Ok m -> m
     | Error err -> Alcotest.fail (Attachment_store.put_error_to_string err)
   in
-  let att_id = Draft_block.Attachment_id.of_string meta.id |> require in
   let media_body =
-    Draft_block.media ~attachment:att_id ~caption:[ Draft_block.Text "Chart" ]
+    Draft_block.media ~attachment:meta.sha256 ~caption:[ Draft_block.Text "Chart" ]
     |> Result.map_error Draft_block.body_error_to_string
     |> require
   in
@@ -377,7 +376,7 @@ let test_structure_delta_attachments_and_discussion () =
            } with
    | Draft.Saved { rev = 2; _ } -> ()
    | _ -> Alcotest.fail "keeper-a media insert must succeed");
-  (match Attachment_store.get_meta att_store ~id:meta.id with
+  (match Attachment_store.get_meta_by_sha256 att_store ~sha256:meta.sha256 with
    | Ok (Some m) ->
      (match m.retention with
       | Attachment_store.Durable -> ()
@@ -470,7 +469,7 @@ let test_structure_delta_attachments_and_discussion () =
    | Ok { view = after_media; _ } ->
      Alcotest.(check int) "media accept bumps rev to 5" 5 after_media.draft.rev
    | Error err -> Alcotest.fail (Store.discuss_error_message err));
-  match Attachment_store.get_meta att_store ~id:meta2.id with
+  match Attachment_store.get_meta_by_sha256 att_store ~sha256:meta2.sha256 with
   | Ok (Some m) ->
     (match m.retention with
      | Attachment_store.Durable -> ()
@@ -953,7 +952,7 @@ let test_export_prechecks_media_and_ledger () =
       Alcotest.(check string) "durable retention" "durable"
         (Attachment_store.retention_to_wire_string attachment.retention);
       Alcotest.(check string) "record attachment matches meta"
-        attachment.id (Draft_block.Attachment_id.to_string record.attachment);
+        attachment.id (Attachment_store.id_of_sha256 record.attachment);
       Alcotest.(check int) "exports list length 1" 1 (List.length exports);
       Alcotest.(check int) "runner invoked once" 1 !runner_calls;
       Alcotest.(check bool) "stdin tar contains relative image path" true
@@ -979,16 +978,15 @@ let test_export_prechecks_media_and_ledger () =
      Alcotest.(check int) "full read has 1 export" 1 (List.length fv.draft.exports);
      let first = List.hd fv.draft.exports in
      Alcotest.(check string) "persisted export attachment"
-       exported_att_id (Draft_block.Attachment_id.to_string first.attachment)
+       exported_att_id (Attachment_store.id_of_sha256 first.attachment)
    | Ok (Store.Delta _) | Error _ -> Alcotest.fail "expected Full read");
   (match Store.read ~base_path ~artifact_id:art.id ~since:0 () with
    | Ok (Store.Delta dv) ->
      Alcotest.(check int) "delta read has 1 export" 1 (List.length dv.exports)
    | Ok (Store.Full _) | Error _ -> Alcotest.fail "expected Delta read");
   (* 4. HWPX export refuses GIF image cleanly BEFORE invoking container. *)
-  let gif_att_id = Draft_block.Attachment_id.of_string gif_meta.id |> require in
   let gif_block =
-    Draft_block.media ~attachment:gif_att_id ~caption:[ Draft_block.Text "Animated" ]
+    Draft_block.media ~attachment:gif_meta.sha256 ~caption:[ Draft_block.Text "Animated" ]
     |> Result.map_error Draft_block.body_error_to_string
     |> require
   in

@@ -130,11 +130,11 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
              ~origin:Attachment_store.Model_generated ~created_by:"replay-keeper"
              ~retention:Attachment_store.Durable store ~bytes
          with
-         | Ok (meta : Attachment_store.meta) -> meta.id
+         | Ok (meta : Attachment_store.meta) -> meta.sha256
          | Error error -> fail (Attachment_store.put_error_to_string error)
        in
-       let png_id = stored ~filename:"cat.png" ~declared_mime:"image/png" tiny_png in
-       let midi_id =
+       let png = stored ~filename:"cat.png" ~declared_mime:"image/png" tiny_png in
+       let midi =
          stored ~filename:"riff.mid" ~declared_mime:"audio/midi" tiny_midi
        in
        let file_content =
@@ -152,7 +152,7 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
          | Ok replay -> replay
          | Error detail -> fail detail
        in
-       let approved = Uploads.capture ~base_path ~redact:Fun.id [png_id; midi_id]
+       let approved = Uploads.capture ~base_path ~redact:Fun.id [png; midi]
          |> Result.get_ok in
        let sent_names = ref None and chart_bytes = ref None in
        let file_result =
@@ -173,7 +173,7 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
                 fail "a file post was sent as a voice message"
               | None -> fail "a file post was sent without its files");
              discord_file_sent ~on_file_post "2177")
-           (file_replay ~approved ~content:file_content (SP.Files (png_id, [ midi_id ])))
+           (file_replay ~approved ~content:file_content (SP.Files (png, [ midi ])))
        in
        assert_post_group ~base_path ~keeper:meta.name ~service:"discord"
          ~expected:"confirmed" ~count:3 ["2177"];
@@ -209,8 +209,8 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
        in
        check (list (pair (pair string (option string)) (pair (option int) (option string))))
          "the post row lists the sent files"
-         [ (("cat.png", Some "image/png"), (Some (String.length tiny_png), Some (Attachment_store.url_of_id png_id)))
-         ; (("riff.mid", Some "audio/midi"), (Some (String.length tiny_midi), Some (Attachment_store.url_of_id midi_id)))
+         [ (("cat.png", Some "image/png"), (Some (String.length tiny_png), Some Attachment_store.(url_of_id (id_of_sha256 png))))
+         ; (("riff.mid", Some "audio/midi"), (Some (String.length tiny_midi), Some Attachment_store.(url_of_id (id_of_sha256 midi))))
          ; (("chart-1.png", Some "image/png"), (!chart_bytes, None))
          ]
          (List.map (fun (name, mime, size, src) -> ((name, mime), (size, src))) recorded);
@@ -234,7 +234,7 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
                   { text_message_id = "discord-text-7"
                   ; error = Channel_gate_discord_state.Rest_error error
                   }))
-           (file_replay (SP.Files (png_id, [])))
+           (file_replay (SP.Files (png, [])))
        in
        (match half_sent.disposition, half_sent.failure_effect_disposition with
         | Tool_result.Failed _, Tool_result.Effect_outcome_unknown -> ()
@@ -256,7 +256,7 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
                      { posted = "discord-chunk-1", []
                      ; error = Discord_rest_client.Network "timed out"
                      })))
-           (file_replay (SP.Files (png_id, [])))
+           (file_replay (SP.Files (png, [])))
        in
        (match first_chunk_only.disposition, first_chunk_only.failure_effect_disposition with
         | Tool_result.Failed _, Tool_result.Effect_outcome_unknown -> ()
@@ -266,14 +266,13 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
          (Astring.String.is_infix ~affix:"discord-chunk-1" first_chunk_only.raw_output);
        assert_post_group ~base_path ~keeper:meta.name ~service:"discord"
          ~post_state:"unconfirmed" ~expected:"not_sent" ~count:1 [];
-       let missing_id = "att_" ^ String.make 64 'a' in
        let missing_result =
          Masc.Keeper_surface_post_send.For_testing.replay_connector_post_with_senders
            ~config ~meta ~continuation_channel:discord_cont
            ~discord_send:(fun ~channel_id:_ ~content:_ ~reply_to_message_id:_ ~mention_user_ids:_
                ~attachments:_ ~on_posted:_ ~on_file_post:_ ->
              fail "a post naming a missing file reached Discord")
-           (file_replay (SP.Files (png_id, [ missing_id ])))
+           (file_replay (SP.Files (png, [ digest 'a' ])))
        in
        let failed_before_effect (result : Masc.Keeper_tool_execution.t) =
          match result.disposition with
@@ -291,7 +290,7 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
            ~discord_send:(fun ~channel_id:_ ~content:_ ~reply_to_message_id:_ ~mention_user_ids:_
                ~attachments:_ ~on_posted:_ ~on_file_post:_ ->
              fail "a MIDI voice message reached Discord")
-           (file_replay (SP.Voice_message midi_id))
+           (file_replay (SP.Voice_message midi))
        in
        check bool "MIDI voice message fails before any effect" true
          (failed_before_effect midi_voice_result);

@@ -1148,11 +1148,7 @@ let read_attachment ~sender ~base_path raw_id =
         let* bytes =
           Attachment_store.get_bytes_by_sha256 store ~sha256 |> Result.map_error unreadable
         in
-        let mime_type =
-          if Attachment_store.is_opaque_binary meta
-          then "application/octet-stream"
-          else meta.mime_type
-        in
+        let mime_type = Attachment_store.mime_type_of_content meta.content in
         Ok (Option.map (fun bytes -> `Blob (mime_type, Base64.encode_string bytes)) bytes))
 ;;
 

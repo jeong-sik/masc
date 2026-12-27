@@ -121,7 +121,7 @@ let test_turn_names_a_refused_file () =
     ; "text_output_too_large"
     ];
   check int "only the naming block and the refusal" 2 (List.length (block_texts projected));
-  match Attachment_store.get_bytes attachments ~id:meta.id with
+  match Attachment_store.get_bytes_by_sha256 attachments ~sha256:meta.sha256 with
   | Ok (Some kept) -> check bool "the file stays in the store" true (String.equal raw kept)
   | Ok None -> fail "the refused file left the store"
   | Error error -> fail (Attachment_store.get_error_to_string error)

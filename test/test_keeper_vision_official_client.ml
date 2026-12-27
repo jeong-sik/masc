@@ -140,7 +140,7 @@ let with_fixture mode test =
       | Ok meta -> meta | Error detail -> fail detail in
     let artifact = match V.store_kept ~keeper_name:meta.name
         (Base64.decode_exn png) with
-      | Ok stored -> Multimodal.Vision_artifact_store.to_string stored.V.handle
+      | Ok stored -> Agent_core_sha256.to_hex stored.Attachment_store.sha256
       | Error detail -> fail detail in
     V.handle_with_outcome ~base_path:root ~sw ~clock:env#clock ~net:env#net
       ~meta ~args:(`Assoc ["artifact", `String artifact; "query", `String query]) () in
@@ -335,7 +335,7 @@ let test_claude_without_the_key_of_its_file () =
   check bool "the client is not started" false (Sys.file_exists started)
 
 let stored_frame ~root bytes =
-  let sha256 = Agent_core_sha256.hex bytes in
+  let sha256 = Agent_core_sha256.digest_string bytes in
   match Attachment_store.get_bytes_by_sha256 (Attachment_store.create ~base_path:root) ~sha256 with
   | Ok stored -> stored
   | Error err -> fail (Attachment_store.get_error_to_string err)
@@ -344,14 +344,14 @@ let test_frame_store_in_pool () =
   with_fixture "valid" @@
   fun ~root ~load:_ ~run:_ ~execute:_ ~capture:_ ~fallback_capture:_ ->
   let bytes = Base64.decode_exn png in
-  let handle =
+  let sha256 =
     match V.store_frame ~keeper_name:"vision-fixture" bytes with
-    | Ok stored -> stored.V.handle
+    | Ok stored -> stored.Attachment_store.sha256
     | Error detail -> fail detail
   in
   check string "the handle is the content hash"
     (Agent_core_sha256.hex bytes)
-    (Multimodal.Vision_artifact_store.to_string handle);
+    (Agent_core_sha256.to_hex sha256);
   check (option string)
     "frame stored in Attachment_store from Eio fiber through installed pool"
     (Some bytes) (stored_frame ~root bytes)

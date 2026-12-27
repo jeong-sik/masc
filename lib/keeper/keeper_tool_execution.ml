@@ -21,7 +21,7 @@ type t =
   ; terminal_effect_receipt : terminal_effect_receipt option
   ; file_change_evidence : Keeper_file_change_evidence.t option
   ; file_target : Keeper_file_target.t option
-  ; made_attachments : string list
+  ; made_attachments : Agent_core_sha256.t list
   ; already_observed_by : Tool_dispatch.observer_id option
   ; read_writers : Outside_text_writer.identity list option
   }
@@ -264,7 +264,7 @@ let with_retained_artifacts retained_artifacts result =
 let with_made_attachments stored result =
   { result with
     made_attachments =
-      result.made_attachments @ List.map (fun (meta : Attachment_store.meta) -> meta.id) stored
+      result.made_attachments @ List.map (fun (meta : Attachment_store.meta) -> meta.sha256) stored
   }
 ;;
 

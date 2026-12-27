@@ -1,4 +1,3 @@
-module String_set = Set_util.StringSet
 module Digest_set = Set.Make (Agent_core_sha256)
 
 type previous_now_live =
@@ -747,9 +746,9 @@ let scan_internal ~reclaim_mode ~min_age_seconds ~base_path ~scope =
 (* {1 Attachment reachability} *)
 
 type attachment_reachability =
-  { live_sha256s : String_set.t
+  { live_sha256s : Digest_set.t
   ; total_blobs : int
-  ; unreferenced_sha256s : String_set.t
+  ; unreferenced_sha256s : Digest_set.t
   ; scanned_files : int
   }
 
@@ -761,21 +760,21 @@ let is_skippable_scan_name = Tool_blob_maintenance.is_skippable_scan_name
    media route serves them from this store first. *)
 let referenced_attachment_sha256s text =
   List.fold_left
-    (fun live sha256 -> String_set.add sha256 live)
+    (fun live sha256 -> Digest_set.add sha256 live)
     (Attachment_store.referenced_sha256_of_json_text text)
     (Media_ref_scan.extract_bare_media_digests text)
 ;;
 
 let names_stored_bytes ~base_path ~path json =
   Tool_blob_maintenance.names_a_blob ~base_path ~path json
-  || not (String_set.is_empty (referenced_attachment_sha256s (Yojson.Safe.to_string json)))
+  || not (Digest_set.is_empty (referenced_attachment_sha256s (Yojson.Safe.to_string json)))
 ;;
 
 let scan_file_for_attachments ~base_path path (live, scanned) =
   match Fs_compat.load_owned_regular_file ~ownership_root:base_path path with
   | Ok (Some payload) ->
     let found = referenced_attachment_sha256s payload in
-    Ok (String_set.union live found, scanned + 1)
+    Ok (Digest_set.union live found, scanned + 1)
   | Ok None -> Ok (live, scanned)
   | Error err ->
     Error
@@ -840,7 +839,7 @@ let scan_blob_bodies_for_attachments ~base_path ~roots (live, scanned) =
        with
        | Ok (Some body) ->
          let found = referenced_attachment_sha256s body in
-         Ok (String_set.union live found, scanned + 1)
+         Ok (Digest_set.union live found, scanned + 1)
        | Ok None ->
          Error
            (Printf.sprintf
@@ -868,7 +867,7 @@ let scan_attachment_reachability ~base_path ~scope =
       (fun acc_res root ->
          let* acc = acc_res in
          walk_for_attachments ~base_path root acc)
-      (Ok (String_set.empty, 0))
+      (Ok (Digest_set.empty, 0))
       all_roots
   in
   let blob_body_roots = Tool_blob_maintenance.blob_body_consumer_paths scope ~base_path in
@@ -879,12 +878,12 @@ let scan_attachment_reachability ~base_path ~scope =
       (live_from_files, scanned_files)
   in
   let* ephemeral_pins = Attachment_store.list_all_ephemeral_pins store in
-  let live_sha256s = String_set.union live_from_files ephemeral_pins in
+  let live_sha256s = Digest_set.union live_from_files ephemeral_pins in
   let unreferenced_sha256s =
     List.fold_left
       (fun acc sha ->
-         if String_set.mem sha live_sha256s then acc else String_set.add sha acc)
-      String_set.empty
+         if Digest_set.mem sha live_sha256s then acc else Digest_set.add sha acc)
+      Digest_set.empty
       blobs
   in
   Ok
@@ -922,7 +921,7 @@ let sweep_attachments
       |> Result.map_error Tool_blob_maintenance.error_to_string
     in
     let* reach = scan_attachment_reachability ~base_path ~scope in
-    let unreferenced_count = String_set.cardinal reach.unreferenced_sha256s in
+    let unreferenced_count = Digest_set.cardinal reach.unreferenced_sha256s in
     let live_count = reach.total_blobs - unreferenced_count in
     if unclassified <> []
     then
@@ -940,9 +939,9 @@ let sweep_attachments
       let age_cutoff = now -. min_age in
       let* fresh_ephemeral_pins = Attachment_store.list_all_ephemeral_pins store in
       let deleted, retained_within_grace, delete_failures =
-        String_set.fold
+        Digest_set.fold
           (fun sha256 (del, ret, fail) ->
-             if String_set.mem sha256 fresh_ephemeral_pins
+             if Digest_set.mem sha256 fresh_ephemeral_pins
              then del, ret + 1, fail
              else (
                match Attachment_store.blob_last_modified_at store ~sha256 with

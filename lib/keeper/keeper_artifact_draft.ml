@@ -174,7 +174,7 @@ let full_view_json ?(mention_statuses = []) (view : Store.full_view) =
     [ "mode", `String "full"
     ; "target", Draft.target_to_json view.draft.target
     ; "base_publication", `Int view.draft.base_publication
-    ; "base_sha256", `String view.draft.base_sha256
+    ; "base_sha256", `String (Agent_core_sha256.to_hex view.draft.base_sha256)
     ; "rev", `Int view.draft.rev
     ; "blocks", `List (List.map Draft.block_to_json view.blocks)
     ; "content", `String view.content
@@ -187,7 +187,7 @@ let delta_view_json ?(mention_statuses = []) (view : Store.delta_view) =
     [ "mode", `String "delta"
     ; "target", Draft.target_to_json view.target
     ; "base_publication", `Int view.base_publication
-    ; "base_sha256", `String view.base_sha256
+    ; "base_sha256", `String (Agent_core_sha256.to_hex view.base_sha256)
     ; "from_rev", `Int view.delta.from_rev
     ; "rev", `Int view.delta.rev
     ; "changed_blocks", `List (List.map Draft.block_to_json view.delta.changed_blocks)
@@ -464,7 +464,7 @@ let handle ?is_keeper ~base_path ~public_base ~keeper ~args () =
                       ~id:draft.target.artifact_id publication
                   ; "target", Draft.target_to_json draft.target
                   ; "base_publication", `Int draft.base_publication
-                  ; "base_sha256", `String draft.base_sha256
+                  ; "base_sha256", `String (Agent_core_sha256.to_hex draft.base_sha256)
                   ; "rev", `Int draft.rev
                   ; "next_request_id", `String (Random_id.uuid_v7 ())
                   ]

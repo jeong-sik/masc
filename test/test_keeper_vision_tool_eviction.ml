@@ -31,7 +31,7 @@ let artifact_handle_of_placeholder text =
       then i
       else stop (i + 1)
     in
-    String.sub text start (stop start - start)
+    Result.get_ok (Agent_core_sha256.of_hex (String.sub text start (stop start - start)))
 
 let test_eager_eviction_reason_preserves_typed_outcome () =
   let reason = Vi.eager_read_eviction_reason_of_outcome in
@@ -90,7 +90,7 @@ let test_delegate_eager_eviction_stores_image_and_removes_inline_block () =
       (match
          Vt.load_artifact
            ~dir:(Vt.vision_store_dir ~keeper_name ())
-           (Store.of_string handle)
+           handle
        with
        | Ok stored -> assert (String.equal stored bytes)
        | Error msg -> failwith (Store.load_error_to_string msg));
@@ -129,7 +129,7 @@ let test_fallback_projection_preserves_artifacts_and_caches_each_mode () =
       (metric_value Keeper_metrics.VisionIngestEvictions ~labels);
     let assert_stored = function
       | Agent_core.Types.Text placeholder ->
-        let handle = artifact_handle_of_placeholder placeholder |> Store.of_string in
+        let handle = artifact_handle_of_placeholder placeholder in
         (match Vt.load_artifact ~dir:(Vt.vision_store_dir ~keeper_name ()) handle with
          | Ok stored -> assert (stored = bytes)
          | Error error -> failwith (Store.load_error_to_string error))
@@ -207,7 +207,7 @@ let test_fallback_semantic_read_is_cached_after_completion () =
      | [ Agent_core.Types.Text reading; repeated ] ->
        assert (repeated = Agent_core.Types.Text reading);
        assert (String_util.contains_substring reading "deployment failed, code 413");
-       let handle = artifact_handle_of_placeholder reading |> Store.of_string in
+       let handle = artifact_handle_of_placeholder reading in
        (match Vt.load_artifact ~dir:(Vt.vision_store_dir ~keeper_name ()) handle with
         | Ok original -> assert (original = bytes)
         | Error detail -> failwith (Store.load_error_to_string detail))
@@ -244,7 +244,7 @@ let test_failed_read_keeps_its_artifact_and_the_next_image_is_read () =
     assert (project ~mode:Vi.Eager subject = result);
     assert (List.rev !reads = [before; after]);
     let original text =
-      let handle = artifact_handle_of_placeholder text |> Store.of_string in
+      let handle = artifact_handle_of_placeholder text in
       match Vt.load_artifact ~dir:(Vt.vision_store_dir ~keeper_name ()) handle with
       | Ok bytes -> bytes
       | Error error -> failwith (Store.load_error_to_string error)

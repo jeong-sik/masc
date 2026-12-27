@@ -1057,7 +1057,8 @@ let make_bundle (type ctx)
         ; Schema.field "missingMediaRefs"
             ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
             ~args:Arg.[]
-            ~resolve:(fun _ (saved, _) -> saved.Wiki_page_save.missing_media_refs)
+            ~resolve:(fun _ (saved, _) ->
+              List.map Agent_core_sha256.to_hex saved.Wiki_page_save.missing_media_refs)
         ; Schema.field "page"
             ~typ:wiki_page_typ
             ~args:Arg.[]

@@ -15,7 +15,7 @@ val create :
   source:Keeper_native_task_journal.source ->
   redaction:Keeper_secret_redaction.t ->
   generation:int ->
-  stored_attachments:(Ids.Execution_id.t -> string list) ->
+  stored_attachments:(Ids.Execution_id.t -> Agent_core_sha256.t list) ->
   publish:(Keeper_chat_events.keeper_chat_event -> unit) ->
   t
 (** [generation] is the sequence number of the turn's [Run_started] event.

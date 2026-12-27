@@ -8,6 +8,10 @@ module Surface = Masc.Keeper_surface_post
 module Outcome = Masc.Keeper_turn_outcome
 module Projection = Server_keeper_chat_agui_projection
 
+(* The attachment whose digest repeats one hex digit. *)
+let attachment digit =
+  Result.get_ok (Attachment_store.parse_id (Attachment_store.id_prefix ^ String.make 64 digit))
+
 let occurrence : E.tool_stream_occurrence =
   { stream_scope = 7; provider_message_id = Some "pm-1"; block_index = 2 }
 
@@ -169,19 +173,19 @@ let all_events : E.keeper_chat_event list =
       ; image = None
       }
   ; E.Attachment_emitted
-      { attachment_id = "att_" ^ String.make 64 'a'
+      { attachment_id = attachment 'a'
       ; role = E.Attachment_user
       ; tool_call_id = None
       ; caption = None
       }
   ; E.Attachment_emitted
-      { attachment_id = "att_" ^ String.make 64 'b'
+      { attachment_id = attachment 'b'
       ; role = E.Attachment_tool (Some occurrence)
       ; tool_call_id = Some "tc-img-1"
       ; caption = Some "generated"
       }
   ; E.Attachment_emitted
-      { attachment_id = "att_" ^ String.make 64 'c'
+      { attachment_id = attachment 'c'
       ; role = E.Attachment_assistant
       ; tool_call_id = None
       ; caption = None
@@ -355,6 +359,20 @@ let test_codec_rejects_stream_rows_without_response_identity () =
         {content_generation=4; stream_scope=1; stop_reason=None; usage=None}
     ; "message stop", "response", E.Agent_core_stream_message_stop owner
     ; "thinking delta", "response", E.Agent_core_thinking_delta {index=0; delta="hmm"; response=owner} ]
+
+(* An attachment row names a stored file by its id. *)
+let test_codec_rejects_an_attachment_row_that_names_no_file () =
+  let fields =
+    E.Attachment_emitted
+      { attachment_id = attachment 'a'; role = E.Attachment_user; tool_call_id = None; caption = None }
+    |> L.keeper_chat_event_to_json |> Yojson.Safe.Util.to_assoc
+  in
+  List.iter
+    (fun id ->
+       let row = `Assoc (("attachment_id", `String id) :: List.remove_assoc "attachment_id" fields) in
+       Alcotest.(check bool) (Printf.sprintf "%S is refused" id) true
+         (Result.is_error (L.keeper_chat_event_of_json row)))
+    [ ""; "att-img"; String.make 64 'a' ]
 
 let append_event journal ~seq ~ts event = L.append_batch journal [ { L.seq; ts; event } ]
 
@@ -1409,19 +1427,19 @@ let golden_events : E.keeper_chat_event list =
       ; image = Some "https://example.com/i.png"
       }
   ; E.Attachment_emitted
-      { attachment_id = "att_" ^ String.make 64 'a'
+      { attachment_id = attachment 'a'
       ; role = E.Attachment_user
       ; tool_call_id = None
       ; caption = None
       }
   ; E.Attachment_emitted
-      { attachment_id = "att_" ^ String.make 64 'b'
+      { attachment_id = attachment 'b'
       ; role = E.Attachment_tool None
       ; tool_call_id = Some "tc-img-1"
       ; caption = Some "generated"
       }
   ; E.Attachment_emitted
-      { attachment_id = "att_" ^ String.make 64 'c'
+      { attachment_id = attachment 'c'
       ; role = E.Attachment_assistant
       ; tool_call_id = None
       ; caption = None
@@ -1959,6 +1977,8 @@ let () =
             test_codec_rejects_unknown_tag
         ; Alcotest.test_case "codec rejects stream rows without response identity" `Quick
             test_codec_rejects_stream_rows_without_response_identity
+        ; Alcotest.test_case "codec rejects an attachment row that names no file" `Quick
+            test_codec_rejects_an_attachment_row_that_names_no_file
         ; Alcotest.test_case "approval codec requires one nonblank identity" `Quick
             test_approval_codec_requires_one_nonblank_identity
         ] )

@@ -170,7 +170,7 @@ let replay_connector_post_with_senders
        source ID counts here but cannot link the outgoing clip in chat. *)
     let pending =
       match files with
-      | Keeper_surface_post.Voice_message id -> [id]
+      | Keeper_surface_post.Voice_message sha256 -> [sha256]
       | Text_only | Files _ -> planned
     in
     let uploads = ref (Connector_upload.before_post Discord ~files:pending) in
@@ -358,7 +358,10 @@ let replay_connector_post_with_senders
      | Ok message_id ->
        let attachment_ids, uploads = match delivery with
          | Keeper_surface_discord_delivery.Presentation (document, _, uploads) ->
-           List.split (Discord_document.visible_uploads document uploads)
+           uploads
+           |> List.filter (fun (sha256, _) ->
+             Discord_document.shows document (Attachment_store.id_of_sha256 sha256))
+           |> List.split
          | Keeper_surface_discord_delivery.Ordinary (_, attachments) ->
            planned,
            Option.fold ~none:[] ~some:Keeper_discord_post_files.sent_files attachments

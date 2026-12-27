@@ -39,7 +39,7 @@ type block =
 
 type export_record =
   { format : Export_format.t
-  ; attachment : Draft_block.Attachment_id.t
+  ; attachment : Agent_core_sha256.t
   ; draft_revision : int
   ; actor : string
   ; at : string
@@ -48,7 +48,7 @@ type export_record =
 type t =
   { target : target
   ; base_publication : int
-  ; base_sha256 : string
+  ; base_sha256 : Agent_core_sha256.t
   ; rev : int
   ; blocks : block list
   ; discussion : Artifact_discussion.event list
@@ -107,7 +107,7 @@ type invalid =
   | Unknown_block of Draft_block.Block_id.t
   | Expected_ahead
   | Id_taken of Draft_block.Block_id.t
-  | Attachment_unreadable of Draft_block.Attachment_id.t
+  | Attachment_unreadable of Agent_core_sha256.t
   | Unknown_thread of string
   | Request_reused
 
@@ -147,7 +147,7 @@ type journal_entry =
   | Opened of
       { target : target
       ; base_publication : int
-      ; base_sha256 : string
+      ; base_sha256 : Agent_core_sha256.t
       ; blocks : block list
       ; actor : string
       ; at : string
@@ -155,7 +155,7 @@ type journal_entry =
   | Saved_entry of
       { rev : int
       ; request : Draft_block.Draft_request_id.t
-      ; fingerprint : string
+      ; fingerprint : Agent_core_sha256.t
       ; actor : string
       ; at : string
       ; changed_blocks : block list
@@ -171,21 +171,21 @@ type journal_entry =
       }
   | Published of
       { publication : int
-      ; base_sha256 : string
+      ; base_sha256 : Agent_core_sha256.t
       ; draft_revision : int
       ; actor : string
       ; at : string
       }
   | Exported of
       { format : Export_format.t
-      ; attachment : Draft_block.Attachment_id.t
+      ; attachment : Agent_core_sha256.t
       ; draft_revision : int
       ; actor : string
       ; at : string
       }
 
 type recorded_request =
-  { fingerprint : string
+  { fingerprint : Agent_core_sha256.t
   ; rev : int
   ; saved_blocks : block list
   ; merged_ids : Draft_block.Block_id.t list
@@ -390,7 +390,7 @@ let delta history ~since =
 
 let attachments_of_save (save : save) =
   let add_unique acc att =
-    if List.exists (Draft_block.Attachment_id.equal att) acc then acc
+    if List.exists (Agent_core_sha256.equal att) acc then acc
     else att :: acc
   in
   let rec loop acc = function
@@ -478,6 +478,13 @@ let replace_block_in blocks updated =
 
 let exact_object allowed json =
   Json_decode_fields.object_fields ~context:"artifact draft object" ~required:[] ~optional:allowed json
+
+(* [name] is what the refusal calls the digest. *)
+let digest_field ~name key fields =
+  let* raw = Artifact_record_fields.string key fields in
+  Agent_core_sha256.of_hex raw
+  |> Result.map_error (fun (_ : Agent_core_sha256.hex_error) ->
+    name ^ " must be 64 lowercase hex")
 
 let target_to_json (target : target) =
   `Assoc
@@ -665,7 +672,7 @@ let save_fingerprint ~actor (save : save) =
         (match save.answering with None -> `Null | Some s -> `String s)
       ]
   in
-  Agent_core_sha256.hex (Yojson.Safe.to_string payload)
+  Agent_core_sha256.digest_string (Yojson.Safe.to_string payload)
 
 let structure_problem_to_string = function
   | Parent_not_toggle -> "parent_not_toggle"
@@ -681,7 +688,7 @@ let invalid_to_string = function
     "block id is already used in this draft: " ^ Draft_block.Block_id.to_string id
   | Attachment_unreadable att ->
     "attachment is unreadable or absent: "
-    ^ Draft_block.Attachment_id.to_string att
+    ^ Attachment_store.id_of_sha256 att
   | Unknown_thread id -> "unknown discussion thread: " ^ id
   | Request_reused -> "request id was already used for a different save batch"
 
@@ -701,7 +708,7 @@ let invalid_to_json = function
   | Attachment_unreadable att ->
     `Assoc
       [ "reason", `String "attachment_unreadable"
-      ; "attachment", `String (Draft_block.Attachment_id.to_string att)
+      ; "attachment", `String (Attachment_store.id_of_sha256 att)
       ]
   | Unknown_thread tid ->
     `Assoc [ "reason", `String "unknown_thread"; "thread_id", `String tid ]
@@ -781,7 +788,7 @@ let save_result_to_json = function
 let export_record_to_json (r : export_record) =
   `Assoc
     [ "format", `String (Export_format.to_string r.format)
-    ; "attachment", `String (Draft_block.Attachment_id.to_string r.attachment)
+    ; "attachment", `String (Attachment_store.id_of_sha256 r.attachment)
     ; "draft_revision", `Int r.draft_revision
     ; "actor", `String r.actor
     ; "at", `String r.at
@@ -809,7 +816,7 @@ let entry_to_json = function
       ; "kind", `String "opened"
       ; "target", target_to_json target
       ; "base_publication", `Int base_publication
-      ; "base_sha256", `String base_sha256
+      ; "base_sha256", `String (Agent_core_sha256.to_hex base_sha256)
       ; "blocks", `List (List.map block_to_json blocks)
       ; "actor", `String actor
       ; "at", `String at
@@ -831,7 +838,7 @@ let entry_to_json = function
       ; "kind", `String "saved"
       ; "rev", `Int rev
       ; "request", `String (Draft_block.Draft_request_id.to_string request)
-      ; "fingerprint", `String fingerprint
+      ; "fingerprint", `String (Agent_core_sha256.to_hex fingerprint)
       ; "actor", `String actor
       ; "at", `String at
       ; "changed_blocks", `List (List.map block_to_json changed_blocks)
@@ -855,7 +862,7 @@ let entry_to_json = function
       [ "schema", `String schema
       ; "kind", `String "published"
       ; "publication", `Int publication
-      ; "base_sha256", `String base_sha256
+      ; "base_sha256", `String (Agent_core_sha256.to_hex base_sha256)
       ; "draft_revision", `Int draft_revision
       ; "actor", `String actor
       ; "at", `String at
@@ -865,7 +872,7 @@ let entry_to_json = function
       [ "schema", `String schema
       ; "kind", `String "exported"
       ; "format", `String (Export_format.to_string format)
-      ; "attachment", `String (Draft_block.Attachment_id.to_string attachment)
+      ; "attachment", `String (Attachment_store.id_of_sha256 attachment)
       ; "draft_revision", `Int draft_revision
       ; "actor", `String actor
       ; "at", `String at
@@ -908,11 +915,7 @@ let entry_of_json json =
            if base_publication >= 1 then Ok ()
            else Error "base_publication must be positive"
          in
-         let* base_sha256 = Artifact_record_fields.string "base_sha256" fields in
-         let* () =
-           if Attachment_store.is_valid_sha256 base_sha256 then Ok ()
-           else Error "base_sha256 must be 64 lowercase hex"
-         in
+         let* base_sha256 = digest_field ~name:"base_sha256" "base_sha256" fields in
          let* blocks_json =
            match List.assoc_opt "blocks" fields with
            | Some (`List items) -> Ok items
@@ -945,11 +948,7 @@ let entry_of_json json =
          let* rev = Artifact_record_fields.int "rev" fields in
          let* req_raw = Artifact_record_fields.string "request" fields in
          let* request = Draft_block.Draft_request_id.of_field "request" req_raw in
-         let* fingerprint = Artifact_record_fields.string "fingerprint" fields in
-         let* () =
-           if Attachment_store.is_valid_sha256 fingerprint then Ok ()
-           else Error "saved fingerprint must be 64 lowercase hex"
-         in
+         let* fingerprint = digest_field ~name:"saved fingerprint" "fingerprint" fields in
          let* actor = Artifact_record_fields.string "actor" fields in
          let* at = Artifact_record_fields.string "at" fields in
          let* () = valid_nonblank "actor" actor in
@@ -1017,10 +1016,8 @@ let entry_of_json json =
              json
          in
          let* publication = Artifact_record_fields.int "publication" fields in
-         let* base_sha256 = Artifact_record_fields.string "base_sha256" fields in
-         let* () =
-           if Attachment_store.is_valid_sha256 base_sha256 then Ok ()
-           else Error "published base_sha256 must be 64 lowercase hex"
+         let* base_sha256 =
+           digest_field ~name:"published base_sha256" "base_sha256" fields
          in
          let* draft_revision = Artifact_record_fields.int "draft_revision" fields in
          let* actor = Artifact_record_fields.string "actor" fields in
@@ -1048,7 +1045,7 @@ let entry_of_json json =
            | None -> Error ("unsupported export format: " ^ format_raw)
          in
          let* attachment_raw = Artifact_record_fields.string "attachment" fields in
-         let* attachment = Draft_block.Attachment_id.of_string attachment_raw in
+         let* attachment = Attachment_store.parse_id attachment_raw in
          let* draft_revision = Artifact_record_fields.int "draft_revision" fields in
          let* actor = Artifact_record_fields.string "actor" fields in
          let* at = Artifact_record_fields.string "at" fields in
@@ -1063,10 +1060,6 @@ let history_of_opened ~target ~base_publication ~base_sha256 ~blocks ~actor ~at 
   let* () =
     if base_publication >= 1 then Ok ()
     else Error "base_publication must be positive"
-  in
-  let* () =
-    if Attachment_store.is_valid_sha256 base_sha256 then Ok ()
-    else Error "base_sha256 must be 64 lowercase hex"
   in
   let* () = valid_nonblank "actor" actor in
   let* () = valid_nonblank "at" at in
@@ -1288,7 +1281,7 @@ let apply_save history ~actor ~at (save : save) =
     let fingerprint = save_fingerprint ~actor save in
     match Request_id_map.find_opt save.request history.committed_requests with
     | Some recorded ->
-      if String.equal recorded.fingerprint fingerprint then
+      if Agent_core_sha256.equal recorded.fingerprint fingerprint then
         `Return
           (Saved
              { rev = recorded.rev

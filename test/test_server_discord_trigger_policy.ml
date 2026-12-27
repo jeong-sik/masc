@@ -2713,7 +2713,9 @@ let test_discord_image_admission_and_read () =
    | [ image ] ->
      check string "durable reference" (Attachment_store.url_of_id image.id) image.data;
      check bool "verified image bytes" true
-       (Attachment_store.get_bytes (Attachment_store.create ~base_path) ~id:image.id = Ok (Some png));
+       (Attachment_store.get_bytes_by_sha256 (Attachment_store.create ~base_path)
+          ~sha256:(Result.get_ok (Attachment_store.parse_id image.id))
+        = Ok (Some png));
      check string "image media type" "image/png" image.mime_type
    | _ -> fail "expected one materialized image");
   check bool "an unapproved origin cannot produce image bytes" true

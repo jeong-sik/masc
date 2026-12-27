@@ -545,14 +545,14 @@ let test_failed_request_reloads_completed_media_across_attempts () =
       let att_store = Attachment_store.create ~base_path:base_dir in
       List.iter
         (fun (label, raw) ->
-          match Attachment_store.get_bytes_by_sha256 att_store ~sha256:(expected_token raw) with
+          match Attachment_store.get_bytes_by_sha256 att_store ~sha256:(Agent_core_sha256.digest_string raw) with
           | Ok (Some stored) ->
               check string (label ^ " attachment contains the decoded bytes") raw stored
           | Ok None -> failf "%s attachment is absent" label
           | Error err -> fail (Attachment_store.get_error_to_string err))
         [ "A", raw_a; "C", raw_c ];
       check (option string) "unfinished B never becomes an attachment" None
-        (match Attachment_store.get_bytes_by_sha256 att_store ~sha256:(expected_token raw_b) with
+        (match Attachment_store.get_bytes_by_sha256 att_store ~sha256:(Agent_core_sha256.digest_string raw_b) with
          | Ok opt -> opt
          | Error err -> fail (Attachment_store.get_error_to_string err));
       let keeper_name = "media-failure-reload" in

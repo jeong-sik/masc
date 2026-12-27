@@ -760,7 +760,7 @@ let test_embed_tool_feedback_and_lint () =
        let live_sha, live_url =
          match Lib.Keeper_chat_media_store.persist_result
                  ~base_dir:dir ~media_type:"image/png" ~data:png with
-         | Ok pair -> pair
+         | Ok (sha256, url) -> Agent_core_sha256.to_hex sha256, url
          | Error msg -> fail msg
        in
        let missing_sha = String.make 64 'f' in

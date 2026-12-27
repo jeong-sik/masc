@@ -165,7 +165,7 @@ let parse_attachment ~index json =
   in
   let* mime_type = optional_string_or_null ~field "mime_type" fields in
   let* data_raw = optional_string_or_null ~field "data" fields in
-  let* url_raw = optional_string_or_null ~field "url" fields in
+  let* (_ : string) = optional_string_or_null ~field "url" fields in
   let* size_opt = optional_nonneg_int ~field "size" fields in
   let* bytes_opt = optional_nonneg_int ~field "bytes" fields in
   let* width = optional_nonneg_int ~field "width" fields in
@@ -199,20 +199,27 @@ let parse_attachment ~index json =
     | None, Some n -> n
     | None, None -> 0
   in
-  let is_canonical_att_id = Result.is_ok (Attachment_store.parse_id id) in
-  let data =
-    if not (String.equal data_raw "")
-    then data_raw
-    else if is_canonical_att_id
-    then
-      if not (String.equal (String.trim url_raw) "")
-      then String.trim url_raw
-      else Attachment_store.url_of_id id
-    else ""
-  in
   if String.equal id "" then Error (field ^ ".id must be non-empty")
-  else if String.equal data "" then Error (field ^ ".data must be non-empty")
   else
+    (* [data] is the file itself, or the address of the stored file that [id]
+       names. Left blank, it stands for that address. Any other address would
+       give one attachment two files. *)
+    let* data =
+      let given = String.trim data_raw in
+      match Attachment_store.parse_id id with
+      | Ok sha256
+        when String.equal given ""
+             || Option.equal Agent_core_sha256.equal (Some sha256)
+                  (Attachment_store.sha256_of_reference given) ->
+        Ok (Attachment_store.url_of_id id)
+      | Ok _ | Error _ ->
+        if String.equal given "" then Error (field ^ ".data must be non-empty")
+        else if String.starts_with ~prefix:Attachment_store.url_prefix given
+        then
+          Error
+            (Printf.sprintf "%s.data is an attachment address, but not the one of %S" field id)
+        else Ok data_raw
+    in
     Ok
       { Keeper_chat_store.id
       ; att_type
@@ -684,49 +691,47 @@ let load_from_attachment_store ?base_path ~kind (media : user_media_block)
       (Invalid_input (Printf.sprintf
          "missing attachment payload for %s user block %S"
          kind media.attachment_id))
-  | Ok _ ->
+  | Ok sha256 ->
     (match base_path with
      | None -> unavailable "No attachment store configured"
      | Some bp ->
        let store = Attachment_store.create ~base_path:bp in
        let* meta =
-         match Attachment_store.get_meta store ~id:media.attachment_id with
+         match Attachment_store.get_meta_by_sha256 store ~sha256 with
          | Ok (Some meta) -> Ok meta
          | Ok None -> unavailable "Attachment metadata missing"
          | Error err -> read_error err
        in
        let att = Keeper_chat_attachment.of_meta ~name:(reference_name media.name) meta in
        let payload =
-         match meta.kind with
+         match att.att_type with
          | Attachment_store.Video ->
            (* The range reader checks that the regular file exists and its
               length matches the sidecar. No video bytes enter the prompt. *)
-           Attachment_store.get_byte_range store ~id:meta.id ~start:0 ~length:0
+           Attachment_store.get_byte_range store ~sha256 ~start:0 ~length:0
          | Attachment_store.Image | Attachment_store.Audio | Attachment_store.Document ->
            Attachment_store.get_bytes_by_sha256 store ~sha256:meta.sha256
        in
        match payload with
-       | Ok (Some raw) -> Ok (att, meta.kind, meta.mime_type, Base64.encode_string raw)
+       | Ok (Some raw) -> Ok (att, att.att_type, att.mime_type, Base64.encode_string raw)
        | Ok None ->
-         let stored =
-           Option.bind
-             (Result.to_option (Agent_core_sha256.of_hex meta.sha256))
-             (fun sha256 ->
-                Result.to_option (Agent_core.History.stored ~sha256 ~bytes:meta.bytes))
-         in
-         (match stored with
-          | Some stored ->
+         (match Agent_core.History.stored ~sha256:meta.sha256 ~bytes:meta.bytes with
+          | Ok stored ->
             Log.Keeper.warn "attachment input missing stored bytes (%s, id=%s)" kind meta.id;
             Error (Media_store_unavailable (Agent_core.History.Missing_bytes stored))
-          | None -> unavailable "Invalid attachment metadata")
+          | Error _ -> unavailable "Invalid attachment metadata")
        | Error err -> read_error err)
 
-let is_attachment_url_ref data =
-  String.starts_with ~prefix:Attachment_store.url_prefix (String.trim data)
+(* The attachment store holds the file: [data] is the address of the
+   attachment's own id, as [parse_attachment] and
+   [Keeper_chat_attachment.of_meta] write it. Any other [data] is the file
+   itself. *)
+let is_stored (att : Keeper_chat_store.attachment) =
+  String.equal att.data (Attachment_store.url_of_id att.id)
 
 let resolve_media_payload ?base_path ~attachments kind media =
   match find_attachment ~attachments media.attachment_id with
-  | Some att when not (String.equal (String.trim att.data) "") && not (is_attachment_url_ref att.data) ->
+  | Some att when not (is_stored att) ->
       let declared = declared_media_type media att in
       Result.map
         (fun (media_type, data) -> att, media_type, data)
@@ -753,7 +758,12 @@ let media_block_to_agent_core ?base_path ~attachments kind make_block media =
 
 let hydrate_attachments ~base_path ~readers ~attachments blocks =
   let store = Attachment_store.create ~base_path in
-  let is_stored_id id = Result.is_ok (Attachment_store.parse_id id) in
+  let stored_file id = Result.to_option (Attachment_store.parse_id id) in
+  let listed =
+    List.filter_map
+      (fun (att : Keeper_chat_store.attachment) -> stored_file att.id)
+      attachments
+  in
   (* The stored files that only a block names, with the name it gives them. *)
   let unlisted =
     List.fold_left
@@ -764,35 +774,31 @@ let hydrate_attachments ~base_path ~readers ~attachments blocks =
          | User_document media
          | User_audio media
          | User_attachment media ->
-           let id = media.attachment_id in
-           if is_stored_id id
-              && Option.is_none (find_attachment ~attachments id)
-              && not (List.mem_assoc id found)
-           then found @ [ id, media.name ]
-           else found)
+           (match stored_file media.attachment_id with
+            | Some sha256
+              when not
+                     (List.exists
+                        (Agent_core_sha256.equal sha256)
+                        (listed @ List.map fst found)) ->
+              found @ [ sha256, media.name ]
+            | Some _ | None -> found))
       []
       blocks
   in
   let* () =
-    Attachment_store.promote_to_durable
-      store
-      ~readers
-      ~id:Fun.id
-      (List.filter_map
-         (fun (att : Keeper_chat_store.attachment) ->
-            if is_stored_id att.id then Some att.id else None)
-         attachments
-       @ List.map fst unlisted)
+    Attachment_store.promote_to_durable store ~readers (listed @ List.map fst unlisted)
     |> Result.map_error (function
-      | Attachment_store.Not_readable id ->
-        Printf.sprintf "attachment %S not found in attachment store" id
-      | Attachment_store.Promote_failed { item = (_ : string); error } ->
+      | Attachment_store.Not_readable sha256 ->
+        Printf.sprintf
+          "attachment %S not found in attachment store"
+          (Attachment_store.id_of_sha256 sha256)
+      | Attachment_store.Promote_failed { sha256 = _; error } ->
         Log.Keeper.warn "attachment not kept for a chat message: %s"
           (Keeper_chat_attachment.read_diagnostic error);
         "Attachment storage is unavailable")
   in
-  let stored id ~name =
-    match Attachment_store.get_meta store ~id with
+  let stored sha256 ~name =
+    match Attachment_store.get_meta_by_sha256 store ~sha256 with
     | Ok (Some meta) -> Ok (Keeper_chat_attachment.of_meta ~name:(reference_name name) meta)
     | Ok None | Error (_ : Attachment_store.get_error) ->
       Error "Attachment metadata cannot be read"
@@ -800,10 +806,14 @@ let hydrate_attachments ~base_path ~readers ~attachments blocks =
   let* from_list =
     Masc_result_list.map
       (fun (att : Keeper_chat_store.attachment) ->
-         if is_stored_id att.id then stored att.id ~name:att.name else Ok att)
+         match stored_file att.id with
+         | Some sha256 -> stored sha256 ~name:att.name
+         | None -> Ok att)
       attachments
   in
-  let* from_blocks = Masc_result_list.map (fun (id, name) -> stored id ~name) unlisted in
+  let* from_blocks =
+    Masc_result_list.map (fun (sha256, name) -> stored sha256 ~name) unlisted
+  in
   Ok (from_list @ from_blocks)
 
 type document_projection =
@@ -911,7 +921,7 @@ let document_block_to_agent_core ?base_path ~attachments media =
 
 let attachment_block_to_agent_core ?base_path ~attachments (media : user_media_block) =
   match find_attachment ~attachments media.attachment_id with
-  | Some att when not (String.equal (String.trim att.data) "") && not (is_attachment_url_ref att.data) ->
+  | Some att when not (is_stored att) ->
     (match user_block_of_attachment att with
      | User_image (Attached m) ->
        Result.map (fun block -> [ block ])

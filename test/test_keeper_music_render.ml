@@ -162,9 +162,12 @@ let test_rendered_files_are_stored () =
   List.iter2
     (fun file (mime, bytes) ->
        let id = file |> member "attachment_id" |> to_string in
-       match Attachment_store.get_meta store ~id with
+       match
+         Attachment_store.get_meta_by_sha256 store
+           ~sha256:(Result.get_ok (Attachment_store.parse_id id))
+       with
        | Ok (Some (meta : Attachment_store.meta)) ->
-         check string "media type" mime meta.mime_type;
+         check string "media type" mime (Attachment_store.mime_type_of_content meta.content);
          check int "bytes" (String.length bytes) meta.bytes;
          check bool "alice's ephemeral file" true
            (meta.retention = Attachment_store.Ephemeral { keeper = "alice" })

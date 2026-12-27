@@ -1,10 +1,10 @@
 (** Workspace media lookup for references in persisted content. *)
 
 type reference = Media_ref_scan.reference =
-  | Attachment of string
-  | Media_alias of string
+  | Attachment of Agent_core_sha256.t
+  | Media_alias of Agent_core_sha256.t
 
-val sha256 : reference -> string
+val sha256 : reference -> Agent_core_sha256.t
 
 val resolve_path : base_path:string -> reference -> (string option, string) result
 (** Select the content path from the attachment metadata. Both reference forms
@@ -14,13 +14,17 @@ val resolve_path : base_path:string -> reference -> (string option, string) resu
 val exists : base_path:string -> reference -> (bool, string) result
 (** Whether {!resolve_path} selected a path. *)
 
-val digests : reference list -> string list
+val digests : reference list -> Agent_core_sha256.t list
 (** The sorted, deduplicated digests of these references. *)
 
-val check_references : base_path:string -> reference list -> string list * string list
+val check_references :
+  base_path:string ->
+  reference list ->
+  Agent_core_sha256.t list * Agent_core_sha256.t list
 (** Sorted digest inventories for all references and for confirmed misses.
     When two distinct references share a digest, either one missing is reported. *)
 
-val known_missing : base_path:string -> string list -> string list
+val known_missing :
+  base_path:string -> Agent_core_sha256.t list -> Agent_core_sha256.t list
 (** Known missing digests from a normalized inventory. Unreadable metadata
     leaves its presence unknown. *)

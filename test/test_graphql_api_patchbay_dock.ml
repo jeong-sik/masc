@@ -558,9 +558,7 @@ let test_patchbay_ai_cover_generation () =
     |> gql_member "data" |> gql_member "patchbay"
     |> gql_member "aiCoverAvailable" |> gql_bool
   in
-  let sample_url =
-    "/api/v1/attachments/att_" ^ String.make 64 'a'
-  in
+  let image = Agent_core_sha256.digest_string "a cover" in
   let captured_prompt = ref "" in
   (* 1. With available stub generator: worker still sees false and is denied mutation;
         admin sees true, validates the title, sanitizes prompt, and succeeds. *)
@@ -568,7 +566,7 @@ let test_patchbay_ai_cover_generation () =
     ~is_available:(fun () -> true)
     ~generate:(fun ~base_path:_ ~prompt ->
       captured_prompt := prompt;
-      Ok (sample_url, "gemini-image"))
+      Ok (image, "gemini-image"))
     (fun () ->
       Alcotest.(check bool)
         "worker sees aiCoverAvailable=false even when generator is ready" false
@@ -616,7 +614,8 @@ let test_patchbay_ai_cover_generation () =
         "admin generateLaneCover succeeds" "GenerateLaneCoverSuccess"
         (gql_string (gql_member "__typename" ok_res));
       Alcotest.(check string)
-        "coverUrl preserved" sample_url
+        "coverUrl preserved"
+        ("/api/v1/attachments/att_" ^ Agent_core_sha256.to_hex image)
         (gql_string (gql_member "coverUrl" ok_res));
       Alcotest.(check string)
         "runtimeId preserved" "gemini-image"

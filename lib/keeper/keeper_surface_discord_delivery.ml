@@ -60,7 +60,7 @@ type discord_delivery =
   | Presentation of
       Discord_document.t
       * Discord_rest_client.document
-      * (string * Discord_rest_client.upload) list
+      * (Agent_core_sha256.t * Discord_rest_client.upload) list
 
 let prepare_discord_delivery ~base_path ~channel_id ~reply_to_message_id
     ~content ~files replay =
@@ -68,7 +68,7 @@ let prepare_discord_delivery ~base_path ~channel_id ~reply_to_message_id
   match replay with
   | Replay_discord_post { document = Some document; _ } ->
     let* request, uploads = Keeper_discord_post_files.prepare_document
-      ~base_path ~channel_id ?reply_to_message_id document in
+      ~base_path ~channel_id ?reply_to_message_id ~files document in
     Ok (Presentation (document, request, uploads))
   | Replay_discord_post { document = None; mention_user_ids; approved; _ } ->
     let* attachments = Keeper_discord_post_files.prepare ~approved ~base_path files in

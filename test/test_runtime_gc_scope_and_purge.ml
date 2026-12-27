@@ -8,6 +8,7 @@ module M = Tool_blob_maintenance
 module S = Tool_blob_sweep
 module Att = Attachment_store
 module Board = Masc_board_handlers.Board_paths
+module Digest_set = Set.Make (Agent_core_sha256)
 
 let scope = Server_tool_blob_scope.scope
 
@@ -262,11 +263,11 @@ let test_chat_and_turn_events_protect_attachments_without_blob_parse () =
   | Ok reach ->
     check int "total attachment blobs" 3 reach.S.total_blobs;
     check bool "chat event attachment stays live" true
-      (Set_util.StringSet.mem m_chat.Att.sha256 reach.S.live_sha256s);
+      (Digest_set.mem m_chat.Att.sha256 reach.S.live_sha256s);
     check bool "turn event attachment stays live" true
-      (Set_util.StringSet.mem m_turn.Att.sha256 reach.S.live_sha256s);
+      (Digest_set.mem m_turn.Att.sha256 reach.S.live_sha256s);
     check bool "orphan attachment is unreferenced" true
-      (Set_util.StringSet.mem m_orphan.Att.sha256 reach.S.unreferenced_sha256s)
+      (Digest_set.mem m_orphan.Att.sha256 reach.S.unreferenced_sha256s)
 ;;
 
 let test_purge_cleans_config_keeper_sidecars_and_preserves_dotted_sibling () =

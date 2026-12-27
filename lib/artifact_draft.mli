@@ -22,7 +22,7 @@ type block =
 
 type export_record =
   { format : Export_format.t
-  ; attachment : Draft_block.Attachment_id.t
+  ; attachment : Agent_core_sha256.t
   ; draft_revision : int
   ; actor : string
   ; at : string
@@ -31,7 +31,7 @@ type export_record =
 type t = private
   { target : target
   ; base_publication : int
-  ; base_sha256 : string
+  ; base_sha256 : Agent_core_sha256.t
   ; rev : int
   ; blocks : block list
   ; discussion : Artifact_discussion.event list
@@ -90,7 +90,7 @@ type invalid =
   | Unknown_block of Draft_block.Block_id.t
   | Expected_ahead
   | Id_taken of Draft_block.Block_id.t
-  | Attachment_unreadable of Draft_block.Attachment_id.t
+  | Attachment_unreadable of Agent_core_sha256.t
   | Unknown_thread of string
   | Request_reused
 
@@ -132,7 +132,7 @@ type journal_entry =
   | Opened of
       { target : target
       ; base_publication : int
-      ; base_sha256 : string
+      ; base_sha256 : Agent_core_sha256.t
       ; blocks : block list
       ; actor : string
       ; at : string
@@ -140,7 +140,7 @@ type journal_entry =
   | Saved_entry of
       { rev : int
       ; request : Draft_block.Draft_request_id.t
-      ; fingerprint : string
+      ; fingerprint : Agent_core_sha256.t
       ; actor : string
       ; at : string
       ; changed_blocks : block list
@@ -156,14 +156,14 @@ type journal_entry =
       }
   | Published of
       { publication : int
-      ; base_sha256 : string
+      ; base_sha256 : Agent_core_sha256.t
       ; draft_revision : int
       ; actor : string
       ; at : string
       }
   | Exported of
       { format : Export_format.t
-      ; attachment : Draft_block.Attachment_id.t
+      ; attachment : Agent_core_sha256.t
       ; draft_revision : int
       ; actor : string
       ; at : string
@@ -181,12 +181,12 @@ val blocks_of_doc_nodes :
 val doc_nodes_of_blocks :
   block list -> (Draft_block_markdown.doc_node list, string) result
 val render_markdown : t -> (string, string) result
-val attachments_of_save : save -> Draft_block.Attachment_id.t list
+val attachments_of_save : save -> Agent_core_sha256.t list
 
 val open_entry :
   target:target ->
   base_publication:int ->
-  base_sha256:string ->
+  base_sha256:Agent_core_sha256.t ->
   blocks:block list ->
   actor:string ->
   at:string ->
@@ -215,7 +215,7 @@ val apply_discussion :
 val apply_published :
   history ->
   publication:int ->
-  base_sha256:string ->
+  base_sha256:Agent_core_sha256.t ->
   draft_revision:int ->
   actor:string ->
   at:string ->
@@ -224,7 +224,7 @@ val apply_published :
 val apply_exported :
   history ->
   format:Export_format.t ->
-  attachment:Draft_block.Attachment_id.t ->
+  attachment:Agent_core_sha256.t ->
   draft_revision:int ->
   actor:string ->
   at:string ->

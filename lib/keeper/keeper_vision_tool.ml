@@ -185,41 +185,27 @@ let attachment_store_of ?base_path () =
   in
   Attachment_store.create ~base_path:bp
 
-type stored =
-  { handle : Store.handle
-  ; attachment : Attachment_store.meta
-  }
-
-let stored_of_meta (meta : Attachment_store.meta) =
-  { handle = Store.of_string meta.sha256; attachment = meta }
-
 let store_frame ?base_path ~keeper_name bytes =
   let store = attachment_store_of ?base_path () in
   run_artifact_job ~label:"vision-attachment-store" (fun () ->
-    match
-      Attachment_store.put
-        ~origin:Attachment_store.Tool_capture
-        ~created_by:keeper_name
-        ~retention:(Attachment_store.Ephemeral { keeper = keeper_name })
-        store
-        ~bytes
-    with
-    | Ok meta -> Ok (stored_of_meta meta)
-    | Error err -> Error (Attachment_store.put_error_to_string err))
+    Attachment_store.put
+      ~origin:Attachment_store.Tool_capture
+      ~created_by:keeper_name
+      ~retention:(Attachment_store.Ephemeral { keeper = keeper_name })
+      store
+      ~bytes
+    |> Result.map_error Attachment_store.put_error_to_string)
 
 let store_kept ?base_path ~keeper_name bytes =
   let store = attachment_store_of ?base_path () in
   run_artifact_job ~label:"vision-attachment-store" (fun () ->
-    match
-      Attachment_store.put
-        ~origin:Attachment_store.Tool_capture
-        ~created_by:keeper_name
-        ~retention:Attachment_store.Durable
-        store
-        ~bytes
-    with
-    | Ok meta -> Ok (stored_of_meta meta)
-    | Error err -> Error (Attachment_store.put_error_to_string err))
+    Attachment_store.put
+      ~origin:Attachment_store.Tool_capture
+      ~created_by:keeper_name
+      ~retention:Attachment_store.Durable
+      store
+      ~bytes
+    |> Result.map_error Attachment_store.put_error_to_string)
 
 let keeper_name_of_vision_store_dir dir =
   let base = Filename.basename dir in
@@ -230,12 +216,12 @@ let keeper_name_of_vision_store_dir dir =
       (String.sub base 0 (String.length base - String.length vision_store_suffix))
   else None
 
-let load_artifact ~dir handle =
-  let raw = String.trim (Store.to_string handle) in
+let malformed_artifact raw =
+  Printf.sprintf
+    "Vision_artifact_store.load: malformed handle (expected 64-char lowercase hex): %S" raw
+
+let load_artifact ~dir sha256 =
   run_artifact_job ~label:"vision-artifact-load" (fun () ->
-    match Attachment_store.parse_id_or_sha256 raw with
-    | Error _ -> Error (Store.Malformed_handle raw)
-    | Ok sha256 ->
       let from_attachment_store =
         match Common.base_path_of_masc_subdir dir with
         | None -> Ok None
@@ -243,21 +229,25 @@ let load_artifact ~dir handle =
           let store = Attachment_store.create ~base_path in
           let read_non_video () =
             match Attachment_store.get_meta_by_sha256 store ~sha256 with
-            | Ok (Some { kind = Attachment_store.Video; id; _ }) ->
-              Error
-                (Attachment_store.Read_failed
-                   (Printf.sprintf
-                      "video attachment %s cannot be analyzed directly as a still image; inspect its poster frame (?poster=1) instead"
-                      id))
-            | Ok (Some { kind = Attachment_store.Image | Attachment_store.Audio | Attachment_store.Document; _ }) ->
-              Attachment_store.get_bytes_by_sha256 store ~sha256
+            | Ok (Some meta) ->
+              (match Attachment_store.media_kind_of_content meta.content with
+               | Attachment_store.Video ->
+                 Error
+                   (Attachment_store.Read_failed
+                      (Printf.sprintf
+                         "video attachment %s cannot be analyzed directly as a still image; inspect its poster frame (?poster=1) instead"
+                         meta.id))
+               | Attachment_store.Image | Attachment_store.Audio | Attachment_store.Document ->
+                 Attachment_store.get_bytes_by_sha256 store ~sha256)
             | Ok None -> Ok None
             | Error err -> Error err
           in
           (match keeper_name_of_vision_store_dir dir with
            | None -> read_non_video ()
            | Some caller ->
-             (match Attachment_store.can_keeper_read store ~keeper:caller ~id_or_sha256:sha256 with
+             (match
+                Attachment_store.can_keeper_read store ~keeper:caller ~sha256
+              with
               | Ok true -> read_non_video ()
               | Ok false -> Ok None
               | Error err -> Error err))
@@ -266,14 +256,12 @@ let load_artifact ~dir handle =
        | Ok (Some bytes) -> Ok bytes
        | Error (Attachment_store.Integrity_mismatch { id; _ }) ->
          Error (Store.Hash_mismatch id)
-       | Error (Attachment_store.Invalid_id id) ->
-         Error (Store.Malformed_handle id)
        | Error (Attachment_store.Corrupt_metadata { detail; _ })
        | Error (Attachment_store.Read_failed detail) ->
          Error (Store.Read_failed detail)
        | Ok None ->
          (* Read-only fallback for legacy pre-cutover [<keeper>.vision/] files. *)
-         Store.load ~dir (Store.of_string sha256)))
+         Store.load ~dir sha256))
 
 (* The Agent Core media store of a BasePath is this blob store
    ([Tool_blob_media_store.of_base_path]); every image a Keeper history holds
@@ -516,12 +504,11 @@ let ok_data ?handle (reading : vision_reading) =
   let attachment_fields =
     match handle with
     | None -> []
-    | Some h ->
-      let sha256 = Store.to_string h in
-      let attachment_id = Attachment_store.id_prefix ^ sha256 in
+    | Some sha256 ->
+      let attachment_id = Attachment_store.id_of_sha256 sha256 in
       [ "attachment_id", `String attachment_id
       ; "url", `String (Attachment_store.url_of_id attachment_id)
-      ; "artifact", `String sha256
+      ; "artifact", `String (Agent_core_sha256.to_hex sha256)
       ]
   in
   `Assoc
@@ -1207,18 +1194,30 @@ let handle_with_outcome
          "eio_context_unavailable"
      | Some sw, Some net, Some clock ->
        let dir = vision_store_dir ?base_path ~keeper_name:meta.name () in
-         (match load_artifact ~dir (Store.of_string handle_str) with
-        | Error error ->
-          let failure_kind, code, recovery = match error with
-            | Store.Malformed_handle _ -> Keeper_blob_lookup_failure.Malformed_sha256,
-                "invalid_artifact", "Copy the exact artifact returned by the image-producing tool."
-            | Store.Missing_artifact _ -> Keeper_blob_lookup_failure.Absent,
-                "artifact_not_found", "Observe again and use the artifact returned for this Keeper."
-            | Store.Hash_mismatch _ | Store.Read_failed _ -> Keeper_blob_lookup_failure.Unreadable,
-                "artifact_load_failed", "The stored image could not be read with verified integrity." in
+       let loaded =
+         let raw = String.trim handle_str in
+         match Attachment_store.parse_id_or_sha256 raw with
+         | Error _ ->
+           Error
+             ( Keeper_blob_lookup_failure.Malformed_sha256
+             , "invalid_artifact"
+             , malformed_artifact raw
+               ^ " Copy the exact artifact returned by the image-producing tool." )
+         | Ok sha256 ->
+           load_artifact ~dir sha256
+           |> Result.map_error (fun error ->
+             let failure_kind, code, recovery = match error with
+               | Store.Missing_artifact _ -> Keeper_blob_lookup_failure.Absent,
+                   "artifact_not_found", "Observe again and use the artifact returned for this Keeper."
+               | Store.Hash_mismatch _ | Store.Read_failed _ -> Keeper_blob_lookup_failure.Unreadable,
+                   "artifact_load_failed", "The stored image could not be read with verified integrity." in
+             failure_kind, code, Store.load_error_to_string error ^ " " ^ recovery)
+       in
+         (match loaded with
+        | Error (failure_kind, code, detail) ->
           failed
             ~failure_class:(Keeper_blob_lookup_failure.failure_class failure_kind)
-            ~detail:(Store.load_error_to_string error ^ " " ^ recovery)
+            ~detail
             code
         | Ok bytes ->
           (match readable_image bytes with
@@ -1250,7 +1249,7 @@ let handle_with_outcome
                    Keep the verified bytes before reporting a successful
                    analysis, even if rotation removed the frame meanwhile. *)
                 (match store_kept ?base_path ~keeper_name:meta.name image.bytes with
-                 | Ok stored -> execution_of_vision_outcome ~handle:stored.handle outcome
+                 | Ok stored -> execution_of_vision_outcome ~handle:stored.sha256 outcome
                  | Error detail ->
                    failed
                      ~failure_class:Tool_result.Runtime_failure

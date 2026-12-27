@@ -89,7 +89,7 @@ type node_ref =
   | Board of board
   | Keeper_ask of keeper_ask
   | Lane_addon of lane_addon
-  | Attachment of string
+  | Attachment of Agent_core_sha256.t
   | Repository of string
   | Published_artifact of string
   | Keeper of Keeper_id.Keeper_name.t
@@ -137,13 +137,13 @@ let field_of_ref = function
   | Goal_verification_review_run id
   | Keeper_tool_approval id
   | Wiki_page id
-  | Attachment id
   | Repository id
   | Published_artifact id -> id
   | Keeper_group group -> Keeper_group_ref.to_field group
   | Board (Post id) -> Board_types.Post_id.to_string id
   | Board (Comment id) -> Board_types.Comment_id.to_string id
   | Board (Sub_board id) -> Board_types.Sub_board_id.to_string id
+  | Attachment sha256 -> Attachment_store.id_of_sha256 sha256
   | Keeper_ask { keeper_name; ask_id } -> field_of_columns keeper_name ask_id
   | Lane_addon (Ask { declaration_id; ask_id }) ->
       field_of_columns declaration_id ask_id
@@ -191,7 +191,7 @@ let ref_of_field node_type field =
           Lane_addon (Ask { declaration_id; ask_id }))
         (columns_of_field field)
   | Attachment_node ->
-      Option.map (fun (_sha256 : string) -> Attachment field)
+      Option.map (fun sha256 -> Attachment sha256)
         (Result.to_option (Attachment_store.parse_id field))
   | Repository_node -> Some (Repository field)
   | Published_artifact_node ->

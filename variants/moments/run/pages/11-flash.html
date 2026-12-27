@@ -1,0 +1,14 @@
+<style>
+main { padding: var(--edge); display: grid; gap: 24px }
+.alarm { padding: 60px 20px; background: #fff; color: #111; font: 400 44px/1 var(--title-face); animation: strobe 200ms steps(1) infinite }
+@keyframes strobe { 50% { background: #111; color: #fff } }
+.small { width: 40px; height: 40px; background: #111; animation: blink 160ms steps(1) infinite }
+@keyframes blink { 50% { opacity: 0 } }
+.calm { padding: 60px 20px; background: #111; color: #fff; animation: breathe 1s steps(1) infinite }
+@keyframes breathe { 50% { background: #666 } }
+.pale { padding: 60px 20px; background: #fff; border: 1px solid; animation: pale 150ms steps(1) infinite }
+@keyframes pale { 50% { background: #f4f4f4 } }
+.once { padding: 60px 20px; background: #111; color: #fff; animation: hit 120ms steps(1) 5 }
+@keyframes hit { 50% { background: #fff } }
+</style>
+<main><p class="alarm">태풍 경보</p><p class="small"></p><p class="calm">배를 묶으세요</p><p class="pale">흰 바탕</p><p class="once">다섯 번</p></main>

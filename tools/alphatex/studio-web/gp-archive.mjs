@@ -157,7 +157,7 @@ export function openGpArchive(source, { engine, zip, harmony = new Map() }) {
       check?.(next)
       commit(next)
     },
-    performance({ listen = false, part } = {}) {
+    performance({ listen = false, part, onTickLookup } = {}) {
       const score = read(state.bytes)
       let tracks
       if (part !== undefined) tracks = [part]
@@ -168,7 +168,7 @@ export function openGpArchive(source, { engine, zip, harmony = new Map() }) {
         if (!tracks.length) throw new Error('들을 트랙의 음소거를 해제하세요.')
       }
       const { midi, bars } = scorePerformance(engine, { score, settings: new engine.Settings() },
-        { preserveSilentTracks: true, tracks, mix: state.mix, expression: state.expression })
+        { preserveSilentTracks: true, tracks, mix: state.mix, expression: state.expression, onTickLookup })
       return { bars, bytes: exportMidiSource(midi) }
     },
   }

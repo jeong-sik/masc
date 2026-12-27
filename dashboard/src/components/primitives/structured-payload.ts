@@ -12,7 +12,7 @@
 
 import { formatDisplayJson, parseDisplayJson } from '../../lib/display-json'
 import { html } from '../../lib/html'
-import { isSecretJsonKey } from '../../lib/secret-key-name'
+import { hasSensitiveHeaderValue, isSecretJsonKey } from '../../lib/secret-key-name'
 import { useCallback, useEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
 import type { CodeToken } from '../common/code-highlighter'
 import { copyToClipboard } from '../common/copyable-code'
@@ -100,11 +100,14 @@ export function isCommandJsonKey(key: string): boolean {
   return /^arg[sv]$|(?:^|[_-])(?:command|cmd)$/.test(key.trim().toLowerCase())
 }
 
-/** Mirrors OCaml `Json_tree.is_secret_value` + `Secret_patterns.has_secret_token_shape`. */
+function hasSecretTokenShape(value: string): boolean {
+  return value.length >= 8 && SECRET_VALUE_TOKEN_RES.some((re) => re.test(value))
+}
+
+/** JSON fields can contain a complete HTTP header under an unrelated key. */
 export function isSecretJsonValue(raw: string): boolean {
-  const s = raw.trim()
-  if (s.length < 8) return false
-  return SECRET_VALUE_TOKEN_RES.some((re) => re.test(s))
+  const value = raw.trim()
+  return hasSecretTokenShape(value) || hasSensitiveHeaderValue(value)
 }
 
 // A name and what is given to it: `NAME=value`, `Name: value`, `--name=value`, `--name value`, and a JSON field
@@ -116,7 +119,7 @@ const FLAG_VALUE_RE = /(?<![\w-])--(\w[\w-]*)\s+(?!\[REDACTED\]|\s|$)/g
 /** Whether prose holds a secret, by its shape or by the name it is given to. It says nothing of where the secret
  *  ends: a pattern that stops one character early would leave the rest of a key in the open. */
 export function proseHoldsSecret(text: string): boolean {
-  return isSecretJsonValue(text) || [NAMED_VALUE_RE, FLAG_VALUE_RE].some((re) => (
+  return hasSecretTokenShape(text.trim()) || [NAMED_VALUE_RE, FLAG_VALUE_RE].some((re) => (
     [...text.matchAll(re)].some(([, name]) => isSecretJsonKey(name!))
   ))
 }

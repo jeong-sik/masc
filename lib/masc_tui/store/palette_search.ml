@@ -67,6 +67,7 @@ type keeper_lifecycle_op =
 
 type palette_action =
   | Pal_keymap_action of Keymap.action
+  | Pal_create_keeper_group
   | Pal_keeper_lifecycle of {
       keeper : string;
       op : keeper_lifecycle_op;
@@ -223,6 +224,24 @@ let palette_entries_with_overflow (m : Model.t) :
             else None)
           specs
   in
+  let keeper_group_entries =
+    let title = Keeper_group_form.title in
+    let keywords =
+      String.concat " "
+        [ Say.resolve Say.Lang_ko title; Say.resolve Say.Lang_en title;
+          "그룹 만들기 그룹 생성" ]
+    in
+    if Rbac_policy.can_access_inline_action m.auth_session Nav.Keeper_group_create_form
+       && (String.equal q "" || Option.is_some (fuzzy_opt keywords))
+    then
+      [ { section = Pal_sec_commands;
+          badge = "";
+          title = Say.resolve lang title;
+          meta = "";
+          tone = Some Theme.Status_active;
+          action = Pal_create_keeper_group } ]
+    else []
+  in
   let cmd_entries =
     (palette_filtered_commands m
     |> List.map (fun (c : Keymap.palette_command) ->
@@ -237,7 +256,7 @@ let palette_entries_with_overflow (m : Model.t) :
              tone = Some Theme.Status_active;
              action = Pal_keymap_action c.action;
            }))
-    @ keeper_lifecycle_entries
+    @ keeper_lifecycle_entries @ keeper_group_entries
   in
   let ws_entries =
     Nav.all_menu_items

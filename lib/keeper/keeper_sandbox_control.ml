@@ -873,7 +873,8 @@ let work_volume_discard_default_json ~base_path ~(timeout_sec : float) (meta : k
            "unreadable", `String (Microvm.discard_read_failure_message failure))
     in
     `Assoc ["state", `String state; "error", error]
-  | Micro_vm, (Some (Keeper_microvm_backend.Microsandbox | Keeper_microvm_backend.Nerdctl_kata) | None)
+  | Micro_vm, (Some (Keeper_microvm_backend.Microsandbox | Keeper_microvm_backend.Nerdctl_kata
+                       | Keeper_microvm_backend.Firecracker) | None)
   | (Docker | Remote_ssh), (Some _ | None) -> `Null
 ;;
 
@@ -1093,7 +1094,7 @@ let kata_execution_context (meta : keeper_meta) =
       with Sys_error _ | Unix.Unix_error _ | Env_config_core.Config_error _ -> Error ())
   | (Docker | Remote_ssh), _
   | Micro_vm, (None | Some (Keeper_microvm_backend.Apple_container
-                            | Keeper_microvm_backend.Microsandbox)) -> None
+                            | Keeper_microvm_backend.Microsandbox | Keeper_microvm_backend.Firecracker)) -> None
 ;;
 
 let read_microvm_inventory_with ~observe ~context ~config ~meta ~timeout_sec =
@@ -1127,7 +1128,7 @@ let read_kata_name_with ~observe ~config ~(meta : keeper_meta) ~context ~timeout
     Some (guest_name (), Keeper_sandbox_microvm.Kata_name_unavailable)
   | (Docker | Remote_ssh), _
   | Micro_vm, Some (Keeper_microvm_backend.Apple_container
-                     | Keeper_microvm_backend.Microsandbox) -> None
+                     | Keeper_microvm_backend.Microsandbox | Keeper_microvm_backend.Firecracker) -> None
 ;;
 
 let read_kata_name = read_kata_name_with ~observe:Keeper_sandbox_microvm.observe_kata_name
@@ -1445,13 +1446,16 @@ let resolve_sandbox_log_target ~config ~keeper_name =
     (resolve_sandbox_log_target_with_reason_code ~config ~keeper_name)
 ;;
 
-let sandbox_log_argv backend ~tail ~container_id =
+let sandbox_log_argv backend ~base_path ~tail ~container_id =
   match backend with
   | Docker_logs ->
     Keeper_sandbox_runtime.docker_command_argv ()
     @ [ "logs"; "--tail"; string_of_int tail; container_id ]
   | Micro_vm_logs microvm_backend ->
-    Keeper_sandbox_microvm.logs_tail_argv_for microvm_backend ~tail ~container_id
+    let argv = Keeper_sandbox_microvm.logs_tail_argv_for microvm_backend ~tail ~container_id in
+    match microvm_backend with
+    | Keeper_microvm_backend.Firecracker -> argv @ Keeper_firecracker_guest.workspace_args base_path
+    | Apple_container | Microsandbox | Nerdctl_kata -> argv
 ;;
 
 let sandbox_log_commands_with ~list_containers ~read_logs ~(config : Workspace.config)
@@ -1464,7 +1468,7 @@ let sandbox_log_commands_with ~list_containers ~read_logs ~(config : Workspace.c
     | Micro_vm_logs Keeper_microvm_backend.Nerdctl_kata, (Some (Error ()) | Some (Ok _) | None) ->
       Error (Sandbox_logs_backend_failed "Kata execution context unavailable; logs were not queried")
     | (Docker_logs | Micro_vm_logs (Keeper_microvm_backend.Apple_container
-                                   | Keeper_microvm_backend.Microsandbox)), _ ->
+                                   | Keeper_microvm_backend.Microsandbox | Keeper_microvm_backend.Firecracker)), _ ->
       Ok (None, None)
   in
   let open Result.Syntax in
@@ -1476,7 +1480,7 @@ let sandbox_log_commands_with ~list_containers ~read_logs ~(config : Workspace.c
   let read_instance (container : Keeper_sandbox_runtime.live_container) =
     let status, stdout, stderr =
       read_logs ~env ~cwd ~timeout_sec
-        ~argv:(sandbox_log_argv backend ~tail ~container_id:container.id)
+        ~argv:(sandbox_log_argv backend ~base_path:config.base_path ~tail ~container_id:container.id)
     in
     { instance_id = container.id
     ; instance_name = container.name
@@ -1526,7 +1530,7 @@ module Sandbox_logs_for_testing = struct
       | Micro_vm_logs Keeper_microvm_backend.Nerdctl_kata ->
         Some (Ok (kata_context_from_environment ~ambient ~cwd))
       | Docker_logs | Micro_vm_logs (Keeper_microvm_backend.Apple_container
-                                   | Keeper_microvm_backend.Microsandbox) -> None in
+                                   | Keeper_microvm_backend.Microsandbox | Keeper_microvm_backend.Firecracker) -> None in
     sandbox_log_commands_with ~list_containers ~read_logs ~config ~meta ~backend ~context
       ~timeout_sec ~tail
 end

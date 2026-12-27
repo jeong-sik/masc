@@ -23,7 +23,7 @@ let admission = function
 
 (* The backend is spelled out where the step depends on it, so a new microVM
    backend has to say whether its guests hold Dune output this step can
-   reach. Only the Apple guest has the attach path the payload runs through. *)
+   reach. Only the Apple guest has the dedicated build volume. *)
 let applies_to step ~sandbox_profile ~microvm_backend =
   match
     ( step
@@ -34,7 +34,7 @@ let applies_to step ~sandbox_profile ~microvm_backend =
     -> true
   | ( Guest_builds
     , Keeper_types_profile.Micro_vm
-    , (Some Keeper_microvm_backend.(Microsandbox | Nerdctl_kata) | None) ) -> false
+    , (Some Keeper_microvm_backend.(Microsandbox | Nerdctl_kata | Firecracker) | None) ) -> false
   | Guest_builds, Keeper_types_profile.(Docker | Remote_ssh), (Some _ | None) -> false
   | Remote_workspace, Keeper_types_profile.Remote_ssh, (Some _ | None) -> true
   | Remote_workspace, Keeper_types_profile.(Docker | Micro_vm), (Some _ | None) -> false

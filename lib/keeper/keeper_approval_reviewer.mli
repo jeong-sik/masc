@@ -4,6 +4,12 @@
 
 type route = Dashboard_gate | Keeper_review
 
+val route_name : route -> string
+(** Shared GraphQL and HTTP vocabulary for the route on a pending item. *)
+
+val may_read_original : route option -> bool
+(** A Keeper review retains the same masked input as its chat question. *)
+
 type t
 
 val from_session :

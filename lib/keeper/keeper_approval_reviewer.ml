@@ -3,6 +3,16 @@ module Writer = Outside_text_writer
 
 type route = Dashboard_gate | Keeper_review
 
+let route_name = function
+  | Dashboard_gate -> "DASHBOARD_GATE"
+  | Keeper_review -> "KEEPER_REVIEW"
+;;
+
+let may_read_original = function
+  | Some Dashboard_gate -> true
+  | Some Keeper_review | None -> false
+;;
+
 let subject route ~state ~(caller : Auth_gate.authenticated) ~keeper =
   match route with
   | Dashboard_gate -> Keeper_access.gate_decider ~state ~caller ~keeper
@@ -50,11 +60,18 @@ let decide reviewer (entry : Entry.pending_approval) =
   | Some _ | None -> None
 ;;
 
-let route ~state ~caller entry =
-  let allowed via =
-    Option.is_some (decide (from_session via (fun () -> Some (state, caller))) entry)
+let route ~state ~caller (entry : Entry.pending_approval) =
+  (* A dashboard decider already has every Keeper review permission.
+     A failed owner check is final, including while an app is verifying. *)
+  let keeper = entry.keeper_name in
+  let via, user =
+    match subject Dashboard_gate ~state ~caller ~keeper with
+    | Some _ as user -> Dashboard_gate, user
+    | None -> Keeper_review, subject Keeper_review ~state ~caller ~keeper
   in
-  List.find_opt allowed [Dashboard_gate; Keeper_review]
+  match user with
+  | Some user when accepts via entry user -> Some via
+  | Some _ | None -> None
 ;;
 
 module For_testing = struct

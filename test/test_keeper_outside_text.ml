@@ -1688,7 +1688,19 @@ let test_slack_queued_review scenario () =
          |> Result.map_error Store.storage_error_to_string |> ok with
    | [entry] ->
      check bool "the approval belongs to the original Slack request" true
-       (Keeper_continuation_channel.same_route channel entry.continuation_channel)
+       (Keeper_continuation_channel.same_route channel entry.continuation_channel);
+     let route user =
+       let state = (Authz_zone.snapshot installation.zone).state in
+       let caller = { (Masc_test_deps.operator_caller ()) with
+         Auth_gate.principal = Authz_types.Principal.Human user } in
+       Keeper_approval_reviewer.route ~state ~caller entry
+     in
+     check bool "the Slack owner can decide" true
+       (route installation.admin_user_id = Some Keeper_approval_reviewer.Dashboard_gate);
+     let other = route installation.worker_user_id in
+     check bool "another administrator has no decision route" true (Option.is_none other);
+     check bool "another administrator cannot open the original input" false
+       (Keeper_approval_reviewer.may_read_original other)
    | _ -> fail "one request must yield one pending question");
   let decision = if scenario = `Reject then Decision.Reject "no" else Decision.Approve in
   let resolve user decision =

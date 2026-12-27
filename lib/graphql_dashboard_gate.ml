@@ -551,9 +551,9 @@ let read_approval_queue ~base_path ~now_ts ~reads_keeper ~decision_route : queue
     in
     let shown_input access (entry : Rules_types.pending_approval) =
       let shown = Keeper_approval_queue_projection.shown_input entry in
-      match Lazy.force access with
-      | Some Keeper_approval_reviewer.Dashboard_gate -> shown
-      | None | Some Keeper_review -> { shown with original = None }
+      if Keeper_approval_reviewer.may_read_original (Lazy.force access)
+      then shown
+      else { shown with original = None }
     in
     let items =
       List.map
@@ -719,11 +719,9 @@ let make_fields (type ctx)
         ]
   in
   let decision_route_enum =
+    let value route = Schema.enum_value (Keeper_approval_reviewer.route_name route) ~value:route in
     Schema.enum "DashboardGateDecisionRoute"
-      ~values:
-        [ Schema.enum_value "DASHBOARD_GATE" ~value:Keeper_approval_reviewer.Dashboard_gate
-        ; Schema.enum_value "KEEPER_REVIEW" ~value:Keeper_approval_reviewer.Keeper_review
-        ]
+      ~values:[value Dashboard_gate; value Keeper_review]
   in
   let queue_phase_enum =
     Schema.enum "DashboardGateApprovalQueuePhase"

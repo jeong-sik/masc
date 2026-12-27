@@ -310,14 +310,7 @@ async function watchTurns(page, engine, id) {
   }
 }
 
-async function chooseDirectly(page, engine) {
-  await page.setViewportSize({width:1100,height:780})
-  const list = page.getByTestId('lanes-view-flows')
-  const root = page.getByTestId('lanes-workflows-root')
-  const toggle = page.getByRole('button',{ name: '그림 선택' })
-  await toggle.waitFor()
-  const area = await toggle.boundingBox()
-  assert.ok(area.width >= 24 && area.height >= 24)
+async function instrumentChoice(root) {
   await root.evaluate(node => {
     window.observedTexts = new WeakMap()
     const clear = CanvasRenderingContext2D.prototype.clearRect
@@ -345,6 +338,100 @@ async function chooseDirectly(page, engine) {
       for (const record of records) if (node.dataset.look) window.seenPictures.push(node.dataset.look)
     }).observe(node, {attributes:true, attributeFilter:['data-look']})
   })
+}
+
+async function checkObservedTime(page, engine) {
+  await page.setViewportSize({width:1100,height:780})
+  const root = page.getByTestId('lanes-workflows-root')
+  await instrumentChoice(root)
+  await page.getByRole('button',{name:'그림 선택'}).click()
+  await page.getByTestId('lanes-look-dusk').click()
+  const canvas = page.locator('[data-look="dusk"] .lk-stage .scroll canvas')
+  await canvas.waitFor()
+  await canvas.evaluate(el => { window.mountedDrawing=el })
+  const paints = count => page.waitForFunction(count => {
+    const labels = window.observedTexts.get(window.mountedDrawing)
+    return labels && labels.some(l => l.word === '실행 '+count+' / 3명')
+      && labels.some(l => l.word === 'morning-editor')
+  },count,{timeout:7000})
+  await paints('1')
+  const spot = await canvas.evaluate(el => {
+    const {x,y} = window.observedTexts.get(el).findLast(t=>t.word === 'morning-editor')
+    return { x, y }
+  })
+  await canvas.click({position:spot})
+  const card = page.getByRole('dialog',{ name:'morning-editor', exact:true })
+  const timer = card.getByRole('timer')
+  await timer.waitFor()
+  await settled(card)
+  const before = await page.evaluate(() => window.tabProbe.interrupt())
+  await page.getByTestId('lanes-look-line').waitFor()
+  await page.waitForFunction(n=>window.tabProbe.turnsSeen()>n && window.tabProbe.hasNewTurns(),before,{timeout:5000})
+  const afterGap = await page.evaluate(()=>window.tabProbe.turnsSeen())
+  const clear = () => canvas.evaluate(el=>window.observedTexts.delete(el))
+  const measure = async phase => {
+    const data = await card.evaluate(el=>{
+      const bounds = el.getBoundingClientRect()
+      return {timer:el.querySelector('[role=timer]')?.textContent ?? null,
+        overflow:el.scrollWidth-el.clientWidth, width:bounds.width, height:bounds.height,
+        visible:bounds.left>=0 && bounds.top>=0 && bounds.right<=innerWidth && bounds.bottom<=innerHeight,
+        reads:window.tabProbe.turnsSeen(),lost:window.tabProbe.interrupted(),
+        drawing:window.mountedDrawing.isConnected}
+    })
+    record({label:engine+'-gap-'+phase,...data})
+    if (engine==='chromium') await page.screenshot({path:join(out,'gap-'+phase+'.png')})
+    assert.ok(data.visible && data.drawing && data.lost)
+    assert.equal(data.overflow,0)
+    return data
+  }
+  await paints('1')
+  // A fresh listing advances the scene's clock while the original turn stays put.
+  await clear()
+  await page.evaluate(()=>{window.tabProbe.moveTime(1);return window.tabProbe.refreshListing()})
+  await paints('1')
+  const held = await measure('held')
+  assert.ok(held.timer)
+  await clear()
+  await page.evaluate(()=>window.tabProbe.moveTime(1860))
+  await paints('1')
+  const later = await measure('later')
+  await clear()
+  await page.evaluate(()=>window.tabProbe.refreshListing())
+  await paints('1')
+  const listing = await measure('listing')
+  assert.equal(later.reads,afterGap)
+  assert.equal(listing.reads,afterGap)
+  assert.equal(later.timer,held.timer)
+  assert.equal(listing.timer,held.timer)
+  await clear()
+  const refreshed = await page.evaluate(()=>window.tabProbe.refreshTurns('morning-editor',null))
+  await paints('1')
+  await page.waitForFunction(value => {
+    const timer = document.querySelector('[role=dialog] [role=timer]')
+    return timer && timer.textContent !== value
+  }, held.timer, {timeout:5000})
+  const newer = await measure('read')
+  assert.ok(refreshed>0 && newer.reads>listing.reads && newer.timer && newer.timer!==listing.timer)
+  await clear()
+  await page.evaluate(()=>window.tabProbe.refreshTurns(null,'morning-editor'))
+  await paints('—')
+  await timer.waitFor({ state:'hidden' })
+  assert.equal((await measure('unread')).timer,null)
+  await clear()
+  await page.evaluate(()=>window.tabProbe.refreshTurns(null,null))
+  await paints('0')
+  assert.equal((await measure('idle')).timer,null)
+}
+
+async function chooseDirectly(page, engine) {
+  await page.setViewportSize({width:1100,height:780})
+  const list = page.getByTestId('lanes-view-flows')
+  const root = page.getByTestId('lanes-workflows-root')
+  const toggle = page.getByRole('button',{ name: '그림 선택' })
+  await toggle.waitFor()
+  const area = await toggle.boundingBox()
+  assert.ok(area.width >= 24 && area.height >= 24)
+  await instrumentChoice(root)
   await toggle.click()
   await page.locator('.lk-looks').waitFor()
   await page.keyboard.press('End')
@@ -1024,6 +1111,8 @@ async function run(engine, url, tab) {
   const browser = engine === chromium ? chrome : await engine.launch()
   try {
     const ids = await isolated(browser, url, page => page.evaluate(() => window.probe.ids))
+    try { await isolated(browser, new URL('?transfer&ambient&gap', tab), page => checkObservedTime(page,engine.name())) }
+    catch (error) { report.failures.push(engine.name() + ' held turn: ' + error.message); console.error(error) }
     try { await isolated(browser, new URL('?transfer&ambient', tab), page => chooseDirectly(page,engine.name())) }
     catch (error) { report.failures.push(engine.name() + ' direct: ' + error.message); console.error(error) }
     for (const id of ['quiet', 'dusk']) {

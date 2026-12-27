@@ -21,7 +21,9 @@ import { graphqlOperation } from '../src/test-support/graphql-request'
 import {
   isKeepersRosterGqlUrl, isKeepersTurnsGqlUrl, makeKeepersRosterGqlEnvelope, makeKeepersTurnsGqlEnvelope,
 } from '../src/test-support/keepers-graphql'
-import { loadKeeperRosterSource } from '../src/workspaces/keepers/keeper-roster-read'
+import { loadKeeperRosterSource, readKeeperRosterSources } from '../src/workspaces/keepers/keeper-roster-read'
+import { markStreamGap, observerStreamLost } from '../src/core/observer'
+import { nowMs1sSignal } from '../src/lib/now-signal'
 import { WorkflowsTab } from '../src/workspaces/lanes/workflows-tab'
 import { makePatches } from './lanes-patches'
 
@@ -81,7 +83,26 @@ function Page() {
 }
 const root = createRoot(document.getElementById('root')!)
 root.render(html`<${Page} />`)
+let frozen = 0
+let prior: unknown = null
 Object.assign(window, { tabProbe: {
+  interrupt: () => {
+    frozen = Math.ceil(Date.now()/1000)*1000
+    Date.now = () => frozen
+    nowMs1sSignal.value = frozen
+    prior = readKeeperRosterSources().turns
+    const before = turnRequests
+    markStreamGap('observer_disconnected')
+    return before
+  },
+  hasNewTurns: () => {
+    const seen = readKeeperRosterSources().turns
+    return seen !== prior && seen.kind === 'value' && !seen.stale
+  },
+  turnsSeen: () => turnRequests,
+  interrupted: () => observerStreamLost.peek(),
+  moveTime: (seconds: number) => { frozen += seconds*1000; nowMs1sSignal.value = frozen },
+  refreshListing: () => loadKeeperRosterSource('listing','manual'),
   refreshTurns: async (active: string | null, missing: string | null) => {
     const before = turnRequests
     activeKeeper = active

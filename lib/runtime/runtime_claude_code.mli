@@ -73,6 +73,10 @@ val run_turn :
   (* Called after the complete turn-input message is written to the CLI.
       This is transport evidence, not provider acceptance. Never called for
       preparation, spawn, handshake, or incomplete input-write failures. *)
+  ?on_prompt_delivery_unknown:(unit -> unit) ->
+  (* Called when the write of that message began and did not finish, before the
+     turn ends. The client may have read the message. [on_prompt_sent] is not
+     called for it. *)
   mgr:_ Eio.Process.mgr ->
   clock:_ Eio.Time.clock ->
   cwd:Eio.Fs.dir_ty Eio.Path.t ->
@@ -88,9 +92,6 @@ val run_turn :
   ?on_stream_event:(Runtime_claude_stream_event.stream_event -> unit) ->
   (* An exception it raises, other than a cancellation or an operator
      interrupt, is logged and the turn goes on. *)
-  ?on_input_observation:(Runtime_claude_input_attribution.observation -> unit) ->
-  (* Optional invocation-local ticket/write/response metadata, separate from
-     authored content and native tasks. It does not extend receiver lifetime. *)
   account:Runtime_claude_account.authorized_account ->
   Runtime_claude_command.config ->
   prompt:string ->

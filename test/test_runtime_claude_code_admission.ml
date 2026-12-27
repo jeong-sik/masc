@@ -298,43 +298,38 @@ let test_prompt_transmission_boundary () =
   check int "spawn failure emits no input" 0 !sent;
   with_fixture [ Expect_user_message_contains "must-stay-local"; Emit assistant; Emit result ]
     (fun path ->
-       let spawned = ref false and checks = ref [] and writes = ref [] in
+       let spawned = ref false and checks = ref [] and unknown = ref 0 in
        let authorize_input () =
          checks := !spawned :: !checks;
          if !spawned then Error "retired" else Ok () in
-       let on_input_observation (o : Runtime_claude_input_attribution.observation) =
-         writes := o.phase :: !writes in
        (match run_fixture path ~prompt:"must-stay-local" ~authorize_input
-                ~on_spawned:(fun () -> spawned := true) ~on_input_observation ~on_prompt_sent:report with
+                ~on_spawned:(fun () -> spawned := true) ~on_prompt_sent:report
+                ~on_prompt_delivery_unknown:(fun () -> incr unknown) with
         | Error (Runtime_claude_error.Protocol_error {stage="client input admission"; _}) -> ()
         | Error error -> fail (Runtime_claude_error.error_to_string error)
         | Ok _ -> fail "a retired request reached the client");
        check (list bool) "check at spawn and at the user line" [false; true] (List.rev !checks);
-       check bool "prepared without a write" true (!writes = [Runtime_claude_input_attribution.Prepared]);
+       check int "a refused message was never written" 0 !unknown;
        check int "refusal emits no input" 0 !sent);
   with_fixture [ Emit assistant; Emit result ] (fun path ->
-    let started = ref false and writes = ref [] in
+    let started = ref false and unknown = ref 0 in
     let authorize_input () = if !started then raise Eio.Time.Timeout else Ok () in
-    let on_input_observation (o : Runtime_claude_input_attribution.observation) =
-      writes := o.phase :: !writes in
     check_raises "interrupted authorization" Eio.Time.Timeout (fun () ->
       ignore (run_fixture ~authorize_input ~on_prompt_sent:report
-        ~on_spawned:(fun () -> started := true) ~on_input_observation path));
-    check bool "interrupted authorization still predates the write" true
-      (!writes = [Runtime_claude_input_attribution.Prepared]);
+        ~on_spawned:(fun () -> started := true)
+        ~on_prompt_delivery_unknown:(fun () -> incr unknown) path));
+    check int "interrupted authorization still predates the write" 0 !unknown;
     check int "timeout emits no input" 0 !sent);
-  let input_writes = ref [] in
+  let unknown = ref 0 in
   with_fixture ~close_before_user:true [] (fun path ->
     (match run_fixture ~prompt:(String.make 1_100_000 'x') ~on_prompt_sent:report
-        ~on_input_observation:(fun (o : Runtime_claude_input_attribution.observation) ->
-          input_writes := o.phase :: !input_writes) path with
+        ~on_prompt_delivery_unknown:(fun () -> incr unknown) path with
      | Error (Runtime_claude_error.Turn_transport_interrupted
          { stage = "user message write"; _ }) -> ()
      | Error error -> fail (Runtime_claude_error.error_to_string error)
      | Ok _ -> fail "incomplete user message completed");
     check int "incomplete write emits no input" 0 !sent;
-    check bool "incomplete write keeps unknown-delivery evidence" true
-      (List.rev !input_writes = [Runtime_claude_input_attribution.Prepared; Write_unknown]));
+    check int "an incomplete write reports its unknown delivery once" 1 !unknown);
   with_fixture [ Expect_user_message_contains "transmission-marker";
                  Emit assistant; Emit result ] (fun path ->
     check bool "complete turn succeeds" true

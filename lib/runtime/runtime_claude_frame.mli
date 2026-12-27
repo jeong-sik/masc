@@ -32,6 +32,11 @@ val parse_control_response :
 
 val image_block : Runtime_claude_turn.image_input -> Yojson.Safe.t
 
+val user_message : content:Yojson.Safe.t list -> Yojson.Safe.t
+(** The turn input as one line for the client, with an id of its own.
+    [session_id] is the constant the SDK sends: the session is the one the
+    client was started with. *)
+
 val parse_rate_limit :
   expected_session_id:string -> (string * Yojson.Safe.t) list ->
   (Runtime_claude_turn.rate_limit, Runtime_claude_error.error) result

@@ -3351,7 +3351,6 @@
 (include stanzas/test_keeper_result_producer_liveness.inc)
 (include stanzas/test_runtime_tool_overlap.inc)
 (include stanzas/test_runtime_claude_code.inc)
-(include stanzas/test_runtime_claude_input_attribution.inc)
 (include stanzas/test_runtime_antigravity_home.inc)
 (include stanzas/test_runtime_official_client_mcp_http.inc)
 (include stanzas/test_runtime_claude_code_config.inc)

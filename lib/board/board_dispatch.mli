@@ -285,13 +285,17 @@ val update_post_with_unresolved :
   post_id:string ->
   editor:string ->
   content:string ->
+  ?check_current:(Board.post -> (unit, Board.board_error) Result.t) ->
   ?title:string ->
   ?body:string ->
   ?new_author:string ->
   unit ->
   (Board.post * string list, Board.board_error) Result.t
 (** {!update_post} that also returns the undeclared names, as
-    {!create_post_with_unresolved} does. *)
+    {!create_post_with_unresolved} does. A caller editing a particular
+    revision may supply [check_current]. It must be pure and nonblocking.
+    It runs after ownership is checked, under the persistence lock, before
+    reusing a plan or deciding to plan again. *)
 
 val read_post : reader:Board_access.reader -> post_id:string -> (Board.post, Board.board_read_error) Result.t
 (** A visible post from the in-memory store. A missing post and a Direct

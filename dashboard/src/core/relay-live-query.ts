@@ -30,8 +30,8 @@ interface ListQuery extends OperationType {
   readonly variables: { readonly count: number }
 }
 
-/** Why an answer is read again: the server said something changed, or a person pressed a button. */
-export type RereadCause = 'notice' | 'press'
+/** An uncertain write needs an answer from a read started after that write. */
+export type RereadCause = 'notice' | 'press' | 'uncertain-write'
 
 type ReadPage = (count: number, options: FetchRelayQueryOptions) => Promise<Result<unknown, ApiError>>
 
@@ -183,7 +183,12 @@ export function useLiveQuery<Q extends ListQuery>(query: GraphQLTaggedNode, { mo
       reading.current.again = true
       return
     }
-    // A press starts over: the read that is out may never answer. If that was a page, its rows come with this one.
+    if (cause === 'uncertain-write') {
+      // Keep the drawn rows and drafts. A failed read cannot restore the
+      // previous confirmation. Only a successful full read can replace it.
+      setStanding(now => ({ ...now, confirmed: null }))
+    }
+    // An explicit read starts over. If the superseded read was a page, its rows come with this one.
     await read(reading.current?.rows ?? 0)
   }, [read])
 

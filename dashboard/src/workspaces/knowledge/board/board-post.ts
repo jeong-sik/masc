@@ -21,6 +21,7 @@ import { BoardPostWrite } from './board-entry-write'
 import { BOARD_COMMENT_PAGE } from './board-filters'
 import { BoardPostChain, type BoardPostInChain } from './board-post-chain'
 import { BoardPostClosure } from './board-post-closure'
+import { BoardPostEdit } from './board-post-edit'
 import { BoardPostHead } from './board-post-head'
 import { BoardPostDeletion, BoardPostModeration } from './board-post-moderation'
 import { BoardReactions } from './board-reactions'
@@ -53,6 +54,7 @@ const postFragment = graphql`
     postId
     author
     authorRevision
+    title
     ...BoardAuthorKarma_entry
     body
     closed {
@@ -97,8 +99,35 @@ interface BoardPostProps {
   readonly connections: readonly string[]
   readonly onOpen: (post: BoardPostInChain) => void
   readonly onChange: () => void
+  readonly onUncertain: (postId: string) => void
   readonly onWritten: (commentId: string) => void
   readonly onGone: () => void
+}
+
+function AuthorActions(props: {
+  readonly id: string
+  readonly revision: string
+  readonly title: string
+  readonly body: string
+  readonly closed: boolean
+}) {
+  const [action, setAction] = useState<'edit' | 'closure' | null>(null)
+  const done = () => setAction(null)
+  switch (action) {
+    case 'edit':
+      return html`<${BoardPostEdit} id=${props.id} current=${props} onDone=${done} />`
+    case 'closure':
+      return html`<${BoardPostClosure} id=${props.id} revision=${props.revision} closed=${props.closed} onDone=${done} />`
+    case null:
+      return html`
+        <div className="kn-actions">
+          <button type="button" className="btn-ghost" onClick=${() => setAction('edit')}>글 수정</button>
+          <button type="button" className="btn-ghost" onClick=${() => setAction('closure')}>
+            ${props.closed ? '글 다시 열기' : '글 닫기'}
+          </button>
+        </div>
+      `
+  }
 }
 
 function BoardPost(props: BoardPostProps & {
@@ -130,7 +159,10 @@ function BoardPost(props: BoardPostProps & {
   } : null
   const [asking, setAsking] = useState(false)
   const askButton = useRef<HTMLButtonElement>(null)
-  const scope = useMemo(() => ({ postId: post.postId, onChange: props.onChange }), [post.postId, props.onChange])
+  const confirmedThread = confirmed !== null
+  const scope = useMemo(() => ({
+    postId: post.postId, confirmedThread, onChange: props.onChange, onUncertain: props.onUncertain,
+  }), [post.postId, confirmedThread, props.onChange, props.onUncertain])
   return html`<${BoardPostWrite.Provider} value=${scope}>
     <${BoardPostHead} post=${post} karma=${karma} actions=${(author: string) => html`
       <div className="kn-actions">
@@ -166,7 +198,8 @@ function BoardPost(props: BoardPostProps & {
     `}
     ${canWrite && session.kind === 'signed_in' && session.accountId === post.author
       && post.authorRevision && post.closed !== undefined && html`
-        <${BoardPostClosure} id=${post.id} revision=${post.authorRevision} closed=${post.closed !== null} />
+        <${AuthorActions} id=${post.id} revision=${post.authorRevision} title=${post.title}
+          body=${post.body} closed=${post.closed !== null} />
       `}
     <${BoardPostChain} post=${post} onOpen=${props.onOpen} />
     <article>

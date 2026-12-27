@@ -70,7 +70,7 @@
   display:grid; min-height:0; min-width:0; grid-template-columns:minmax(0,1fr);
   grid-template-rows:minmax(0,1fr) auto var(--gp-tools-height,50%);
 }
-.ms-gp-main .ms-score { min-width:0; overflow:auto; scrollbar-gutter:stable; overscroll-behavior:contain }
+.ms-gp-main .ms-score { min-width:0; overflow:auto; scrollbar-gutter:stable; overscroll-behavior:contain; overflow-anchor:none }
 .ms-gp-main .ms-score:focus-visible { outline-offset:-3px }
 .ms-gp-main svg { cursor:crosshair; max-width:none }
 .ms-gp-main > [data-gp=divider] {
@@ -151,7 +151,10 @@
 .ms-gp-main [data-gp=tools] p { color:var(--fg-2); font-size:12px; line-height:1.55 }
 .ms-gp-selected-bar { background:var(--brass-soft); border-bottom:2px solid var(--brass-1) }
 .ms-gp-selected-note { outline:2px solid var(--focus); outline-offset:3px; border-radius:3px; background:var(--brass-soft) }
-.ms-gp-main .ms-score[data-unit=beats],.ms-gp-main .ms-score[data-unit=string] { touch-action:pinch-zoom }
+/* Keep margins and spaces between staves available for native panning.
+   Beat drags start horizontally and string changes start vertically. */
+.ms-gp-main .ms-score[data-unit=beats] svg text { touch-action:pan-y pinch-zoom }
+.ms-gp-main .ms-score[data-unit=string] svg text { touch-action:pan-x pinch-zoom }
 .ms-gp-main [data-unit=string] svg { cursor:ns-resize }
 .ms-gp-string {
   position:absolute; box-sizing:border-box; pointer-events:none; outline:1px solid var(--focus);

@@ -32,6 +32,7 @@ function preview() {
   const score = { masterBars: [{}] }
   const surface = previewSurface(host, draw, vi.fn(), {
     plan: () => ({ score, tracks: [0] }), string: () => null, mode: () => 'bars', moveString: vi.fn(),
+    clear: vi.fn(), begin: () => true,
   })
   surface.paint(score, { track: 0, bar: 0, beat: 0, note: 0 }, 'score')
   return {

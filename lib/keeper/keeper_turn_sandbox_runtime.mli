@@ -344,7 +344,7 @@ module For_testing_microvm : sig
   val ensure_work_volume_mounted
     :  ?timeout_sec:float
     -> t
-    -> backend:Keeper_microvm_backend.t
+    -> backend:Keeper_microvm_backend.container
     -> container_name:string
     -> (unit, string) result
   (** Exercise the same guest mount admission used during boot and adoption. *)
@@ -352,7 +352,7 @@ module For_testing_microvm : sig
   val ensure_keeper_work_root
     :  ?timeout_sec:float
     -> t
-    -> backend:Keeper_microvm_backend.t
+    -> backend:Keeper_microvm_backend.container
     -> container_name:string
     -> (unit, string) result
   (** Exercise mount, directory creation, and the keeper-identity write probe. *)

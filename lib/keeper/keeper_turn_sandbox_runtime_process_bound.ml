@@ -15,6 +15,9 @@ let start_process_bound_microvm_container ?timeout_sec (t : t) =
   match microvm_backend_of t with
   | Error detail -> Error (Backend_unresolved detail)
   | Ok backend ->
+  match Keeper_microvm_backend.container backend with
+  | None -> Error (Backend_unresolved "Firecracker uses its own boot plan")
+  | Some cli ->
   match t.image with
   | Error error -> Error (Image_unresolved error)
   | Ok image -> (
@@ -138,7 +141,7 @@ let start_process_bound_microvm_container ?timeout_sec (t : t) =
          operator to inspect; a later start probes again. A failed probe may
          recover without the guest being removed. *)
       (match
-         ensure_microvm_work_volume_mounted ?timeout_sec t ~backend ~container_name
+         ensure_microvm_work_volume_mounted ?timeout_sec t ~backend:cli ~container_name
        with
        | Ok () -> adopt snapshot
        | Error detail -> Error (Adopted_guest_volume_unverified detail))
@@ -242,7 +245,7 @@ let start_process_bound_microvm_container ?timeout_sec (t : t) =
          in
          (match
             Keeper_sandbox_microvm.network_args_for
-              backend
+              cli
               ~dns:(Option.map Ipaddr.to_string nameserver)
               ~keeper_name:t.meta.name
               ~policy_proxy
@@ -254,7 +257,7 @@ let start_process_bound_microvm_container ?timeout_sec (t : t) =
           | Ok network_args ->
          let argv_result =
            Keeper_sandbox_microvm.turn_start_argv_for
-             backend
+             cli
              ~container_name
              ~label_args:
                (Keeper_sandbox_runtime.docker_label_args
@@ -374,7 +377,7 @@ let start_process_bound_microvm_container ?timeout_sec (t : t) =
                   ensure_microvm_keeper_work_root
                     ?timeout_sec
                     t
-                    ~backend
+                    ~backend:cli
                     ~container_name
                 with
                 | Ok () ->
@@ -425,7 +428,7 @@ let start_process_bound_microvm_container ?timeout_sec (t : t) =
                   ensure_microvm_work_volume_mounted
                     ?timeout_sec
                     t
-                    ~backend
+                    ~backend:cli
                     ~container_name
                 with
                 | Ok () -> adopt github_identity

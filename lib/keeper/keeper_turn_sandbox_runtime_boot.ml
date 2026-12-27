@@ -34,7 +34,7 @@ let rec forget_microvm_boot container_name =
 let forget_microvm_guest_state ~backend ~container_name =
   forget_microvm_work_root ~backend ~container_name;
   (match backend with
-   | Keeper_microvm_backend.Apple_container -> ()
+   | Keeper_microvm_backend.Apple_container | Keeper_microvm_backend.Firecracker -> ()
    | Keeper_microvm_backend.Nerdctl_kata | Keeper_microvm_backend.Microsandbox ->
      forget_microvm_boot container_name);
   Keeper_microvm_shim_readiness.forget ~backend ~guest_name:container_name
@@ -172,6 +172,7 @@ let microvm_boot_nameserver ~backend ~network_mode =
   | Keeper_types_profile_sandbox.Network_inherit ->
     (match (backend : Keeper_microvm_backend.t) with
      | Keeper_microvm_backend.Microsandbox -> Ok None
-     | Keeper_microvm_backend.Apple_container | Keeper_microvm_backend.Nerdctl_kata ->
+     | Keeper_microvm_backend.Apple_container | Keeper_microvm_backend.Nerdctl_kata
+     | Keeper_microvm_backend.Firecracker ->
        Result.map Option.some (Env_config_sandbox.Runtime.microvm_dns ()))
 ;;

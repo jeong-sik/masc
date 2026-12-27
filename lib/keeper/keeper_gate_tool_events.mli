@@ -59,15 +59,6 @@ val inject_for_testing :
     the production [record_tool_skipped] path so tests can backdate
     [ts] for window-boundary assertions. *)
 
-val inject_with_keeper_for_testing :
-  keeper_name:string ->
-  tool_name:string ->
-  reason_code:string ->
-  ts:float ->
-  unit
-(** Push a synthetic Keeper-attributed skip event into the ring for per-Keeper
-    visibility assertions. *)
-
 val max_ring_size_for_testing : int
 (** Production ring cap, exposed only so tests do not duplicate the
     bounded-buffer constant. *)

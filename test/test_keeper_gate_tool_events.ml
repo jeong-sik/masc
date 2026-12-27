@@ -77,14 +77,14 @@ let test_projection_shape () =
   check int "window propagated" 60 events.window_minutes
 
 let test_rejection_counts_filter_by_keeper_and_unattributed () =
-  GM.inject_with_keeper_for_testing ~keeper_name:"keeper-a" ~tool_name:"bash"
-    ~reason_code:"denied" ~ts:now;
-  GM.inject_with_keeper_for_testing ~keeper_name:"keeper-b" ~tool_name:"bash"
-    ~reason_code:"denied" ~ts:now;
-  GM.inject_for_testing ~tool_name:"curl" ~reason_code:"policy" ~ts:now;
+  let record = Masc.Keeper_keepalive_signal.record_tool_skipped in
+  record ~keeper_name:(Some "keeper-a") ~tool_name:"bash" ~reason_code:"denied";
+  record ~keeper_name:(Some "keeper-b") ~tool_name:"bash" ~reason_code:"denied";
+  record ~keeper_name:None ~tool_name:"curl" ~reason_code:"policy";
+  let now_ts = Unix.gettimeofday () in
   let non_admin =
     GM.tool_rejection_counts ~reads_keeper:(String.equal "keeper-a")
-      ~include_unattributed:false ~now_ts:(now +. 1.0) ~window_minutes:60 ()
+      ~include_unattributed:false ~now_ts ~window_minutes:60 ()
   in
   check (list (triple string string int))
     "non-admin sees only admitted keeper rejections"
@@ -92,7 +92,7 @@ let test_rejection_counts_filter_by_keeper_and_unattributed () =
     non_admin;
   let admin_scoped =
     GM.tool_rejection_counts ~reads_keeper:(String.equal "keeper-a")
-      ~include_unattributed:true ~now_ts:(now +. 1.0) ~window_minutes:60 ()
+      ~include_unattributed:true ~now_ts ~window_minutes:60 ()
   in
   check (list (triple string string int))
     "admin sees admitted keeper and unattributed rejections, not hidden keepers"
@@ -100,7 +100,7 @@ let test_rejection_counts_filter_by_keeper_and_unattributed () =
     admin_scoped;
   let full =
     GM.tool_rejection_counts ~reads_keeper:(Fun.const true)
-      ~include_unattributed:true ~now_ts:(now +. 1.0) ~window_minutes:60 ()
+      ~include_unattributed:true ~now_ts ~window_minutes:60 ()
   in
   check (list (triple string string int))
     "full admin sees every rejection"

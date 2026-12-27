@@ -704,13 +704,10 @@ let test_gate_tool_events_filters_and_redacts_operator_detail () =
               Alcotest.fail
                 (Masc.Keeper_approval_queue_result.storage_error_to_string err))
         [ "alpha"; "beta" ];
-      let now = Unix.gettimeofday () in
-      Masc.Keeper_gate_tool_events.inject_with_keeper_for_testing
-        ~keeper_name:"alpha" ~tool_name:"tool_a" ~reason_code:"denied" ~ts:now;
-      Masc.Keeper_gate_tool_events.inject_with_keeper_for_testing
-        ~keeper_name:"beta" ~tool_name:"tool_b" ~reason_code:"denied" ~ts:now;
-      Masc.Keeper_gate_tool_events.inject_for_testing
-        ~tool_name:"tool_unattr" ~reason_code:"policy" ~ts:now;
+      let record = Masc.Keeper_keepalive_signal.record_tool_skipped in
+      record ~keeper_name:(Some "alpha") ~tool_name:"tool_a" ~reason_code:"denied";
+      record ~keeper_name:(Some "beta") ~tool_name:"tool_b" ~reason_code:"denied";
+      record ~keeper_name:None ~tool_name:"tool_unattr" ~reason_code:"policy";
       let query =
         "{ gateToolEvents { toolRejections { tool reason count } \
          approvalQueue { __typename \

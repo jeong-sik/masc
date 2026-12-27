@@ -103,10 +103,6 @@ let inject_for_testing ~tool_name ~reason_code ~ts =
   let event = { ts; keeper_name = None; tool_name; reason_code } in
   append_rejection_event event
 
-let inject_with_keeper_for_testing ~keeper_name ~tool_name ~reason_code ~ts =
-  let event = { ts; keeper_name = Some keeper_name; tool_name; reason_code } in
-  append_rejection_event event
-
 let max_ring_size_for_testing = max_ring_size
 
 let ring_size_for_testing () =

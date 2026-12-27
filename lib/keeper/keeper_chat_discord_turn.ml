@@ -318,6 +318,7 @@ let on_event t ~fresh_nonce run (event : Events.keeper_chat_event) =
     run_failed t run issue;
     Settled
   | Run_started { run_id = _; thread_id = _ } ->
+    Draft.First_preview.run_started t.writer.first_preview;
     Calls.restart_preview t.calls;
     replace_payload t New_run;
     refresh_activity t;
@@ -449,7 +450,7 @@ let run ?(authorize = fun () -> Ok ()) ?reply_to_message_id ~events ~post_messag
   let t =
     { calls
     ; receipt
-    ; writer = { Message.calls; receipt }
+    ; writer = { Message.calls; receipt; first_preview = Draft.First_preview.create `Discord }
     ; files = Files.create ~calls ~receipt ~on_upload
     ; reply_to_message_id
     ; review = release_reply

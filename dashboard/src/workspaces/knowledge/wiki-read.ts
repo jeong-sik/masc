@@ -6,13 +6,14 @@
  * opened again draws the last answer at once, and asks anew when a page was saved while it was closed.
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, type ReactNode } from 'react'
-import { useQueryLoader, type PreloadedQuery } from 'react-relay'
+import type { PreloadedQuery } from 'react-relay'
 import { createOperationDescriptor, getRequest, type GraphQLTaggedNode, type OperationType } from 'relay-runtime'
 import { ErrorBoundary } from '../../components/common/error-boundary'
 import { ReadState, type ListRead } from '../../components/common/read-state'
 import { sessionEpoch } from '../../core/auth'
 import { useLateRead } from '../../core/late-read'
 import { apiErrorOf, fetchRelayQuery, getRelayEnvironment } from '../../core/relay-environment'
+import { useStoreOnlyQuery } from '../../core/relay-store-only-query'
 import { observedFailed, resourceCache, type FetchReason, type Observed } from '../../core/resource-cache'
 import { html } from '../../lib/html'
 import { ok } from '../../lib/result'
@@ -70,7 +71,7 @@ export function useWikiRead<Q extends OperationType>(
   const epoch = sessionEpoch.value
   const key = keyOf(query, variables)
   const observation = resourceCache.observeKeepingLastValue<true>(key).value
-  const [queryRef, loadQuery, disposeQuery] = useQueryLoader<Q>(query)
+  const [queryRef, show] = useStoreOnlyQuery<Q>(query)
   const latest = useRef({ variables, again })
   latest.current = { variables, again }
 
@@ -95,16 +96,16 @@ export function useWikiRead<Q extends OperationType>(
   const unanswered = observation.kind !== 'value' && observation.kind !== 'loading'
   // Before the screen is painted: an answer that is in the store already must not look like one that is awaited.
   useLayoutEffect(() => {
-    if (unanswered) disposeQuery()
+    if (unanswered) show(null)
     else if (answeredAt !== null && isInStore(query, latest.current.variables)) {
-      loadQuery(latest.current.variables, { fetchPolicy: 'store-only' })
+      show(latest.current.variables)
     }
-  }, [answeredAt, disposeQuery, epoch, key, loadQuery, query, unanswered])
+  }, [answeredAt, epoch, key, query, show, unanswered])
 
   const late = useLateRead(observation)
   return {
-    queryRef: unanswered ? null : queryRef ?? null,
-    state: { observation, late, retained: observation.kind === 'loading' && queryRef != null },
+    queryRef: unanswered ? null : queryRef,
+    state: { observation, late, retained: observation.kind === 'loading' && queryRef !== null },
     reread: useCallback(() => read('manual'), [read]),
   }
 }

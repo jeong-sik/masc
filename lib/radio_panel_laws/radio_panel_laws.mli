@@ -176,3 +176,9 @@ type duty =
 val duty_of : bool -> bool -> duty
 
 val standalone : piece -> duty -> bool -> bool -> bool -> bool
+
+val survives : bool -> piece option -> bool
+
+val latest_intact : exchange -> bool -> bool -> bool
+
+val continues : int -> int -> int -> exchange -> bool -> bool -> bool

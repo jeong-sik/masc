@@ -5,7 +5,7 @@
 import { graphqlOperation } from '../../test-support/graphql-request'
 import { html } from '../../lib/html'
 import { viewportWidth } from '../../shell/shell-state'
-import { render, act, fireEvent } from '@testing-library/react'
+import { render, act, fireEvent, within } from '@testing-library/react'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import { resetObserverStateForTests } from '../../core/observer'
@@ -16,6 +16,7 @@ import { isWorldMemoryGraphql, worldMemoryGraphqlBody } from '../../test-support
 import { normalizeWikiGraphqlFixture } from '../../test-support/wiki-graphql'
 import { RoutedScreen } from '../../test-support/routed-screen'
 import { KnowledgeWorkspace, preloadKnowledgeSubroute } from './index'
+import * as wikiRead from './wiki-read'
 
 function jsonResponse(body: unknown): Response {
   return new Response(JSON.stringify(normalizeWikiGraphqlFixture(body)), { status: 200, headers: { 'content-type': 'application/json' } })
@@ -192,6 +193,40 @@ describe('WikiTab body links', () => {
     window.history.back()
     await back
     expect(window.location.hash).toBe('#/knowledge/wiki/page-a')
+  })
+
+  it('retains the cached Wiki page when its tab is reopened and releases it on close', async () => {
+    const answers = vi.spyOn(wikiRead, 'WikiAnswer')
+    const current = () => {
+      const ref = answers.mock.calls.map(([props]) => props.read.queryRef)
+        .filter(ref => ref?.name === 'WikiPageDetailQuery').at(-1)
+      if (!ref) throw new Error('The Wiki did not draw a page')
+      return ref
+    }
+    await openWikiWithPageA(pageALinks)
+    const first = current()
+    expect(first.variables.slug).toBe('page-a')
+    expect(first.isDisposed).toBe(false)
+
+    const linkToB = byText('B')
+    if (!linkToB) throw new Error('Page A has no link to page B')
+    fireEvent.click(linkToB)
+    await settle()
+    const second = current()
+    expect(container.textContent).toContain('Body of page B')
+    expect(second.variables.slug).toBe('page-b')
+    expect(second.isDisposed).toBe(false)
+    expect(first.isDisposed).toBe(true)
+
+    fireEvent.click(within(container).getByTestId('doc-tab-page-a'))
+    await settle()
+    const returned = current()
+    expect(byText('B')).toBeDefined()
+    expect(returned.variables.slug).toBe('page-a')
+    expect(second.isDisposed).toBe(true)
+    expect(returned.isDisposed).toBe(false)
+    render(null, { container })
+    expect(returned.isDisposed).toBe(true)
   })
 
   it('A page whose link kind the tab does not know is reported, not shown', async () => {

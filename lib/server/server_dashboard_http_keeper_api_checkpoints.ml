@@ -148,11 +148,16 @@ type purge_report =
   ; messages_dropped_at_structural_break : int
   }
 
+type purge_target = Current | Reviewed of Agent_core_sha256.t
+type purge_request = Preview | Apply of purge_target
+
 type purge_result =
   { keeper : string
   ; trace_id : string
   ; apply_allowed : bool
   ; applied : bool
+  ; preview_id : Agent_core_sha256.t option
+  ; history_count : int
   ; backup_path : string option
   ; report : purge_report
   ; warnings : string list
@@ -191,7 +196,7 @@ let purge_error_to_string = function
   | Purge_backup_failed detail ->
     "checkpoint backup failed: " ^ detail
   | Purge_source_changed ->
-    "checkpoint changed after preview; preview the current checkpoint again"
+    "checkpoint or cleanup plan changed; preview the current checkpoint again"
   | Purge_install_failed detail ->
     "checkpoint purge install failed: " ^ detail
   | Purge_turn_log_not_written detail ->
@@ -216,15 +221,25 @@ let purge_report_json report =
     ]
 ;;
 
-let purge_result_json ~action result =
+let purge_schema = "masc.keeper_checkpoint_purge.v1"
+
+let purge_result_json ~request result =
+  let action =
+    match request with
+    | Preview -> "preview_purge"
+    | Apply Current -> "apply_purge"
+    | Apply (Reviewed _) -> "apply_previewed_purge"
+  in
   `Assoc
-    [ "schema", `String "masc.keeper_checkpoint_purge.v1"
+    [ "schema", `String purge_schema
     ; "ok", `Bool true
     ; "action", `String action
     ; "keeper", `String result.keeper
     ; "trace_id", `String result.trace_id
     ; "apply_allowed", `Bool result.apply_allowed
     ; "applied", `Bool result.applied
+    ; "preview_id", Json_encode.string_opt (Option.map Agent_core_sha256.to_hex result.preview_id)
+    ; "history_count", `Int result.history_count
     ; "backup_path", Json_encode.string_opt result.backup_path
     ; "report", purge_report_json result.report
     ; "warnings", Json_encode.string_list result.warnings
@@ -254,11 +269,36 @@ let backup_dir_for_source ~config ~trace_id (source_ref : Keeper_checkpoint_ref.
 type purge_computed =
   { source_ref : Keeper_checkpoint_ref.t
   ; purged : Agent_core.Checkpoint.t
-  ; source_bytes : string
-  ; purged_bytes : string
+  ; history : Keeper_checkpoint_store.purge_history
+  ; preview_id : Agent_core_sha256.t
   ; raw_report : Keeper_checkpoint_purge.report
   ; report : purge_report
   }
+
+type purge_plan =
+  | Purge_unchanged of purge_report
+  | Purge_install of purge_computed
+
+(* Closing an open turn changes the physical head but keeps its content
+   reference. The turn log can also change the result without moving that
+   reference. Bind both sides and the archive not covered by the backup. *)
+let purge_preview_id config ~keeper_name (source : Keeper_checkpoint_ref.t)
+    ~after ~report (history : Keeper_checkpoint_store.purge_history) =
+  let module Hash = Agent_core_sha256 in
+  Yojson.Safe.to_string
+    (`List
+       [ `String purge_schema
+       ; `String (Workspace.masc_dir config)
+       ; `String keeper_name
+       ; `String (Keeper_id.Trace_id.to_string source.trace_id)
+       ; `Int source.turn_count
+       ; `String (Hash.to_hex source.sha256)
+       ; `String (Hash.to_hex after)
+       ; purge_report_json report
+       ; `String (Hash.to_hex history.archive_digest)
+       ])
+  |> Hash.digest_string
+;;
 
 let turn_log_place config ~keeper_name ~trace_id ~session_dir : Keeper_turn_log_recorder.place =
   { keepers_dir = Workspace.keepers_runtime_dir config
@@ -316,27 +356,38 @@ let purge_compute config ~keeper_name ~trace_id ~session_dir =
                    (Keeper_checkpoint_purge.purge_error_to_string error))
             | Ok (purged, purge_report) ->
               let purged_bytes = Agent_core.Checkpoint.to_string purged in
-              Ok (purged, source_bytes, purged_bytes, purge_report)))
+              let after =
+                if String.equal source_bytes purged_bytes then None
+                else Some (Agent_core_sha256.digest_string purged_bytes)
+              in
+              Ok (purged, String.length source_bytes, String.length purged_bytes, purge_report, after)))
      in
      (match purge_result with
       | Error _ as error -> error
-      | Ok (purged, source_bytes, purged_bytes, raw_report) ->
+      | Ok (purged, bytes_before, bytes_after, raw_report, after) ->
         let report =
           { messages_before = raw_report.messages_before
           ; messages_after = raw_report.messages_after
-          ; bytes_before = String.length source_bytes
-          ; bytes_after = String.length purged_bytes
+          ; bytes_before
+          ; bytes_after
           ; reasoning_blocks_stripped = raw_report.reasoning_blocks_stripped
           ; tool_results_cleared = raw_report.tool_results_cleared
           ; messages_dropped_at_structural_break =
               raw_report.messages_dropped_at_structural_break
           }
         in
-        Ok { source_ref; purged; source_bytes; purged_bytes; raw_report; report }))
+        match after with
+        | None -> Ok (Purge_unchanged report)
+        | Some after ->
+          (match Keeper_checkpoint_store.read_purge_history ~session_dir with
+           | Error detail -> Error (Purge_checkpoint_unavailable detail)
+           | Ok history ->
+             let preview_id = purge_preview_id config ~keeper_name source_ref ~after ~report history in
+             Ok (Purge_install { source_ref; purged; history; preview_id; raw_report; report }))))
 ;;
 
 let purge_install config ~keeper_name ~trace_id ~session_dir
-      { source_ref; purged; report; raw_report; _ }
+      { source_ref; purged; history; report; raw_report; _ }
   =
   let backup_dir = backup_dir_for_source ~config ~trace_id source_ref in
   (match
@@ -392,8 +443,8 @@ let purge_install config ~keeper_name ~trace_id ~session_dir
            before the purge; while one is there, the object
            sweep keeps what the purge removed. *)
         let history_warnings =
-          match Keeper_checkpoint_store.delete_all_agent_core_history_files ~session_dir with
-          | Error detail -> [ "the history archive was not removed: " ^ detail ]
+          match Keeper_checkpoint_store.delete_purge_history ~session_dir history with
+          | Error detail -> [ "could not confirm history cleanup: " ^ detail ]
           | Ok { removed = _; left } ->
             List.map (fun entry -> "history archive entry kept: " ^ entry) left
         in
@@ -417,6 +468,8 @@ let purge_install config ~keeper_name ~trace_id ~session_dir
           ; trace_id
           ; apply_allowed = true
           ; applied = true
+          ; preview_id = None
+          ; history_count = List.length history.snapshot_ids
           ; backup_path = Some backup_path
           ; report
           ; warnings =
@@ -428,48 +481,55 @@ let purge_install config ~keeper_name ~trace_id ~session_dir
           }))
 ;;
 
-type purge_plan =
-  | Purge_unchanged of purge_computed
-  | Purge_install of purge_computed
+let check_purge_target target plan =
+  match target, plan with
+  | Current, (Purge_unchanged _ | Purge_install _) -> Ok plan
+  | Reviewed expected, Purge_install { preview_id; _ }
+    when Agent_core_sha256.equal expected preview_id -> Ok plan
+  | Reviewed _, (Purge_unchanged _ | Purge_install _) -> Error Purge_source_changed
+;;
 
-let purge_current_unlocked config ~keeper_name ~apply =
+let purge_current_unlocked config ~keeper_name ~request =
   match Keeper_meta_store.read_meta_resolved config keeper_name with
   | Error detail -> Error (Purge_checkpoint_unavailable detail)
   | Ok None -> Error (Purge_keeper_not_found keeper_name)
   | Ok (Some (_, meta)) ->
-    if apply
-       && Keeper_registry.is_registered
-            ~base_path:config.Workspace.base_path
-            keeper_name
-    then Error (Purge_keeper_active keeper_name)
-    else (
-      let trace_id = Keeper_id.Trace_id.to_string meta.runtime.trace_id in
-      let session_dir = Keeper_types_support.keeper_session_dir config trace_id in
-      if not apply
-      then
-        Result.map
-          (fun (computed : purge_computed) ->
-             { keeper = keeper_name
-             ; trace_id
-             ; apply_allowed =
-                 not
-                   (Keeper_registry.is_registered
-                      ~base_path:config.Workspace.base_path
-                      keeper_name)
-             ; applied = false
-             ; backup_path = None
-             ; report = computed.report
-             ; warnings = []
-             })
-          (purge_compute config ~keeper_name ~trace_id ~session_dir)
-      else (
+    let trace_id = Keeper_id.Trace_id.to_string meta.runtime.trace_id in
+    let session_dir = Keeper_types_support.keeper_session_dir config trace_id in
+    let registered () =
+      Keeper_registry.is_registered ~base_path:config.Workspace.base_path keeper_name
+    in
+    let compute () = purge_compute config ~keeper_name ~trace_id ~session_dir in
+    let not_applied ~apply_allowed ~preview_id ~history_count report =
+      { keeper = keeper_name
+      ; trace_id
+      ; apply_allowed
+      ; applied = false
+      ; preview_id
+      ; history_count
+      ; backup_path = None
+      ; report
+      ; warnings = []
+      }
+    in
+    (match request with
+     | Preview ->
+       let stopped = not (registered ()) in
+       Result.map
+         (fun plan ->
+            let apply_allowed = stopped && not (registered ()) in
+            match plan with
+            | Purge_unchanged report ->
+              not_applied ~apply_allowed ~preview_id:None ~history_count:0 report
+            | Purge_install { report; preview_id; history; _ } ->
+              not_applied ~apply_allowed
+                ~preview_id:(if apply_allowed then Some preview_id else None)
+                ~history_count:(List.length history.snapshot_ids) report)
+         (compute ())
+     | Apply _ when registered () -> Error (Purge_keeper_active keeper_name)
+     | Apply target ->
         let prepare () =
-          match purge_compute config ~keeper_name ~trace_id ~session_dir with
-          | Error _ as error -> error
-          | Ok computed ->
-            if String.equal computed.source_bytes computed.purged_bytes
-            then Ok (Purge_unchanged computed)
-            else Ok (Purge_install computed)
+          Result.bind (compute ()) (check_purge_target target)
         in
         (* RFC librarian-call-only-proposes §5.2, §5.6: a purge that drops what
            follows a break shrinks the head, so the turn log line goes first
@@ -478,21 +538,13 @@ let purge_current_unlocked config ~keeper_name ~apply =
            log has named and writes no line, and one that changes nothing
            installs nothing. *)
         let line : purge_plan -> Keeper_turn_log_reset.line = function
-          | Purge_unchanged (_ : purge_computed) -> No_line
+          | Purge_unchanged _ -> No_line
           | Purge_install { raw_report; _ } ->
             Keeper_checkpoint_purge.turn_log_line raw_report
         in
         let change = function
-          | Purge_unchanged computed ->
-            Ok
-              { keeper = keeper_name
-              ; trace_id
-              ; apply_allowed = true
-              ; applied = false
-              ; backup_path = None
-              ; report = computed.report
-              ; warnings = []
-              }
+          | Purge_unchanged report ->
+            Ok (not_applied ~apply_allowed:true ~preview_id:None ~history_count:0 report)
           | Purge_install computed ->
             purge_install config ~keeper_name ~trace_id ~session_dir computed
         in
@@ -507,15 +559,16 @@ let purge_current_unlocked config ~keeper_name ~apply =
         | Error ((Open_not_closed _ | Line_not_written _ | Line_not_planned) as refusal) ->
           Error
             (Purge_turn_log_not_written
-               (Keeper_turn_log_reset.refusal_to_string purge_error_to_string refusal))))
+               (Keeper_turn_log_reset.refusal_to_string purge_error_to_string refusal)))
 ;;
 
-let purge_current config ~keeper_name ~apply =
+let purge_current config ~keeper_name ~request =
   let keeper_name = String.trim keeper_name in
   if not (Keeper_config.validate_name keeper_name)
   then Error (Purge_invalid_keeper_name keeper_name)
-  else if apply
-  then
+  else match request with
+  | Preview -> purge_current_unlocked config ~keeper_name ~request
+  | Apply _ ->
     Keeper_lifecycle_reservation.with_key_lock
       ~base_path:config.Workspace.base_path
       ~keeper_name
@@ -544,14 +597,13 @@ let purge_current config ~keeper_name ~apply =
                Keeper_memory_lane.with_librarian_purge
                  ~base_path:config.Workspace.base_path
                  ~keeper_name
-                 (fun () -> purge_current_unlocked config ~keeper_name ~apply:true))
+                 (fun () -> purge_current_unlocked config ~keeper_name ~request))
            with
            | Error error ->
              Error
                (Purge_librarian_cancel_failed
                   (Keeper_memory_lane.purge_cancel_error_to_string error))
            | Ok result -> result)
-  else purge_current_unlocked config ~keeper_name ~apply:false
 ;;
 
 let linked_artifact_json ~kind path =

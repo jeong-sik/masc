@@ -652,6 +652,15 @@ let test_the_judge_is_shown_results_only_where_the_operator_says_so () =
     Masc_test_deps.with_judges_told_more (fun () ->
       check_shown "while enabled" ~turn ~tells:true
         ~expected:(Masc_test_deps.Judge_turn.expected ~reads_results:true);
+      let incomplete label calls ordinary_omitted =
+        let expected =
+          [ Gate.completed_calls_key, `List calls; Gate.omitted_calls_key, `Int 0 ]
+        in
+        let snapshot () = `Assoc ((Gate.ordinary_omitted_key, ordinary_omitted) :: expected) in
+        check_shown label ~turn:{ turn with snapshot } ~expected:(`Assoc expected) ~tells:false
+      in
+      incomplete "a missing result is not text" [ `Assoc [ Gate.returned_key, `Null ] ] (`Int 0);
+      incomplete "contradictory counts do not prove a first call" [] (`Int 1);
       let turn, expected = Masc_test_deps.Judge_turn.media () in
       check_shown "attachment without results" ~turn ~expected ~tells:false;
       check_shown "the first call of a turn" ~tells:true
@@ -664,7 +673,30 @@ let test_the_judge_is_shown_results_only_where_the_operator_says_so () =
         ~turn:(Masc_test_deps.Judge_turn.behind_a_long_call ~base_path ~keeper_name)
         ~expected:(Masc_test_deps.Judge_turn.without_calls ~omitted:1));
     check_shown "after the operator turns it off" ~turn ~tells:false
-      ~expected:(Masc_test_deps.Judge_turn.expected ~reads_results:false))
+      ~expected:(Masc_test_deps.Judge_turn.expected ~reads_results:false);
+    (* The ordinary window itself can have omissions. Two ordinary inputs
+       displaced by a later service result must return in their old order. *)
+    let module E = Masc.Keeper_gate_causal_context in
+    let module History = Masc_test_deps.Judge_turn in
+    let history = History.start () in
+    let ordinary input =
+      E.record history
+        (E.completed_call ~operation:"read" ~input:(`String input)
+           ~returned:"only when enabled" (Tool_result.Completed ()))
+    in
+    let large = String.make E.evidence_budget_bytes 'x' in
+    ordinary large;
+    ordinary "one";
+    ordinary "two";
+    History.record_additional history large;
+    ordinary "three";
+    let expected = (E.snapshot history).snapshot () in
+    let saved = (E.for_judge ~base_path ~keeper_name history).snapshot () in
+    let omitted view = Yojson.Safe.Util.(member Gate.omitted_calls_key view |> to_int) in
+    check int "ordinary calls outside the window" 1 (omitted expected);
+    check int "all calls outside the window" 4 (omitted saved);
+    check_shown "restore every displaced input with ordinary omissions"
+      ~turn:{ turn with snapshot = (fun () -> saved) } ~expected ~tells:false)
 ;;
 
 (* Finding out where a call goes can cost a request to a service, so the judge that

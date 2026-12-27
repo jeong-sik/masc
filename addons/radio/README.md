@@ -2303,6 +2303,28 @@ if the recording would be cut short by the scheduled handover. The station
 checks for enough time again when the song is about to start, including when
 a previous song or a delayed clock tick has used up the remaining time.
 
+A station installed under the name `radio` follows MASC.
+`scripts/install-local-build.sh` builds the two programs below, and after it
+installed MASC it runs:
+
+```bash
+python3 scripts/install-radio.py upgrade --base-path /path/to/masc-workspace \
+  --decide _build/default/bin/masc_radio_decide.exe \
+  --recording _build/default/bin/masc_radio_recording.exe
+```
+
+The upgrade publishes the checkout's radio with the options of the installed
+one. Its webhooks and the patch stay as they are. It leaves the station alone
+and says why when the checkout is not merged into `origin/main`, when the
+installed radio has a commit that the checkout lacks, when an option would
+change, when a webhook would be gone, or when the station runs as a separate
+service. The MASC install then prints a
+warning and goes on. A running MASC starts the published station at once, which
+pauses the programme for about half a minute, so install between presenter turns.
+An upgrade removes no older package. The next publish by hand does.
+Everything below is for a first installation, for changed options and for a
+station with another name.
+
 Use `scripts/install-radio.py` for all Lane deployments. Publish from the local
 `main` branch at the current remote `origin/main` commit. The installer checks
 the shipped files, the manifest template, the shared protocol and its own
@@ -3288,7 +3310,34 @@ requests follow their usual routes.
 
 The receiver's own release still answers schedule and on-air requests
 during a disconnect. A publish that changes those answers, or adds or
-removes a page file, needs the receiver started from that release.
+removes a page file, needs the receiver's code replaced as well. Add
+`--packages <base>/.masc/packages/.<installation>.published` to the receiver
+command and it does that itself. The station names the package it runs from
+on each schedule answer. When that package holds other receiver code, the
+receiver starts it with `--check`. After the check finishes, a new schedule
+request must confirm the same package before the receiver switches. The
+process and its port stay, new connections wait for a moment, and event
+streams reconnect. It keeps running as it is when the package is not in that
+directory or does not load, and the receiver log says so. Without the
+station it waits, because the next receiver learns the schedule from it.
+
+Your supervisor starts the release named in its command. Publishing removes
+older packages. Before enabling `--packages`, copy the startup release once
+to a new directory outside the publish tree. Keep that copy as `PACKAGE` in
+the supervisor command on every restart.
+
+```sh
+"$PYTHON" -B - "$PACKAGE" "$RADIO_HOME/public-receiver/start" <<'PY'
+import shutil
+import sys
+
+shutil.copytree(sys.argv[1], sys.argv[2])
+PY
+PACKAGE="$RADIO_HOME/public-receiver/start"
+```
+
+If the log shows the same handover again and again, the published receiver
+loads but stops after it starts. Publish the previous radio to end it.
 
 Test on a separate loopback port first. Check for `X-Radio-Receiver: site`
 on `/` and `/player.js` and `X-Radio-Receiver: origin` on `/on-air` during
@@ -3297,7 +3346,7 @@ station's page, remove the option and restart only the receiver. Keep the
 previous release available for rollback.
 
 A worker publish changes a `--serve-site` receiver's page within one schedule
-poll, about five seconds, but not its code. The receiver reports its page
+poll, about five seconds. Its code changes only with `--packages`. The receiver reports its page
 and the radio modules it loaded with each schedule poll, and the worker
 compares them with its own package. The add-on's readings show
 **Public receiver page** and **Public receiver code** as `same`,
@@ -3330,8 +3379,10 @@ get the radio this MASC came with.
   station's page, and listeners get an older one. The receiver log names
   the file that did not arrive whole.
 - Code `different`: the receiver runs older bytes of a radio module it
-  loaded. It loads most of the package through its imports, so this shows
-  after most publishes even when listeners notice no change.
+  loaded. It loads most of the package through its imports, so without
+  `--packages` this shows after most publishes even when listeners notice no
+  change. With it, `different` for more than a minute means the published
+  receiver did not load. The receiver log says why.
 - The worker keeps one report. While a second receiver runs on a staging
   port, the readings show whichever receiver polled last.
 

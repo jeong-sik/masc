@@ -589,6 +589,27 @@ Theorem unresolved_never_reports_failure current :
   may_report_unanswered (settlement_issue current true) = false.
 Proof. destruct current as [[]|]; reflexivity. Qed.
 
+(** The runner returned a failure and its switch then raised. The exception
+    determines how this operation stopped. It cannot retract evidence of
+    an effect, or establish that no answer went out. *)
+Definition teardown_issue (current : option issue) : option issue :=
+  match current with
+  | Some (Explain _) | None => None
+  | Some Check_effect => Some Check_effect
+  | Some Already_done => Some Already_done
+  end.
+
+Theorem teardown_preserves_effects current unresolved :
+  let final := settlement_issue (teardown_issue current) unresolved in
+  (final = Some Already_done <-> current = Some Already_done) /\
+  (final = Some Check_effect <->
+     current = Some Check_effect \/ (current <> Some Already_done /\ unresolved = true)).
+Proof. destruct current as [[why| |]|], unresolved; simpl; intuition discriminate. Qed.
+
+Theorem teardown_cannot_report_unanswered current unresolved :
+  may_report_unanswered (settlement_issue (teardown_issue current) unresolved) = false.
+Proof. destruct current as [[why| |]|], unresolved; reflexivity. Qed.
+
 (** A wake retains its admission and rank. While the connector verifies,
     withhold all rows at a location with a bound request. An older row
     without a binding cannot overtake that request. The host supplies an

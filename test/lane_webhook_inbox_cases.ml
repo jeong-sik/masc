@@ -344,6 +344,70 @@ let arrivals_wait_for_one_another_outside_sqlite () = with_inbox (fun ~base_path
     [Some "before"; Some "first"; Some "after"]
     (query_column path "SELECT delivery FROM observations ORDER BY sequence"))
 
+(* The preflight reads the inbox beside a live server. SQLite refuses an
+   arrival that has waited five seconds for a reader, so nothing may hold the
+   file from one row to the next. *)
+let arrivals_are_stored_while_the_inbox_is_read () = with_inbox (fun ~base_path config ->
+  let arrive name = fst (stored (admit config (S.Sender (Named name)))) in
+  ignore (arrive "first" : S.row);
+  let last = arrive "last" in
+  let readable = S.inspect ~base_path ~init:[] ~f:(fun seen verdict ->
+    if List.is_empty seen then begin
+      ignore (arrive "meanwhile" : S.row);
+      sql (S.database_path config)
+        (Printf.sprintf "UPDATE observations SET delivery=NULL WHERE event='%s'" last.event_id)
+    end;
+    Result.is_ok verdict :: seen) |> ok in
+  check (list bool) "the rows behind the first are read as they are by then"
+    [true; false; true] (List.rev readable))
+
+(* Settled rows as an inbox in use holds them. A prune looks only at their age
+   and state. *)
+let fill config ~count ~at =
+  sql (S.database_path config) (Printf.sprintf
+    {|WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<%d)
+      INSERT INTO observations(event,run,installation,binding,output,authority,configuration,
+        principal,protocol,body,body_digest,revision,receipt,at,test_signal,accepted)
+      SELECT hex(randomblob(16)),'run','installation','receive','received','authority','configuration',
+        'principal','masc_v1',x'7b7d','digest',hex(randomblob(16)),hex(randomblob(16)),%.1f,0,1 FROM n|}
+    count at)
+
+let arrivals_are_stored_while_old_rows_are_pruned () = with_inbox (fun ~base_path:_ config ->
+  let path = S.database_path config in
+  let day = Masc_time_constants.days_to_seconds 1 in
+  let now = Time_compat.now () in
+  let arrive name = ignore (stored (admit ~observed_at:now config (S.Sender (Named name)))) in
+  let rows condition =
+    match query_column path ("SELECT count(*) FROM observations WHERE " ^ condition) with
+    | [Some count] -> int_of_string count
+    | _ -> fail "the inbox gave no count" in
+  let old = Printf.sprintf "at<%.1f" (now -. day) in
+  arrive "recent";
+  fill config ~count:200 ~at:(now -. (2. *. day));
+  (* More recent rows than one step looks at, and old ones behind them. *)
+  fill config ~count:600 ~at:(now -. (day /. 2.));
+  fill config ~count:1_000 ~at:(now -. (2. *. day));
+  let reader = Sqlite3.db_open ~mode:`NO_CREATE path in
+  let read_step statement =
+    if not (Sqlite3.Rc.is_success (Sqlite3.exec reader statement)) then fail (Sqlite3.errmsg reader) in
+  Fun.protect ~finally:(fun () -> ignore (Sqlite3.db_close reader : bool)) (fun () ->
+    read_step "BEGIN; SELECT count(*) FROM observations";
+    Eio_main.run (fun env -> Eio.Switch.run (fun sw ->
+      let prune = Eio.Fiber.fork_promise ~sw (fun () ->
+        stored (S.prune_settled ~config ~retention_days:1)) in
+      (* Once this file is there, the first step is writing. It cannot commit
+         before the reader is done, so the arrival comes in the middle of it. *)
+      while not (Sys.file_exists (path ^ "-journal") || Eio.Promise.is_resolved prune) do
+        Eio.Time.sleep env#clock 0.001
+      done;
+      let old_when_stored = Eio.Fiber.fork_promise ~sw (fun () -> arrive "meanwhile"; rows old) in
+      read_step "COMMIT";
+      check int "the arrival waited for the first step only" 1_000
+        (Eio.Promise.await_exn old_when_stored);
+      let removed = Eio.Promise.await_exn prune in
+      check (pair int int) "every old row is removed" (1_200, 0) (removed, rows old))));
+  check int "and no other row is" 602 (rows "1"))
+
 let cases = [
   test_case "an unnamed arrival is a new event with no delivery ID" `Quick unnamed_arrivals_are_new_events;
   test_case "a sender's delivery ID is retained once" `Quick named_deliveries_are_retried_once;
@@ -360,6 +424,10 @@ let cases = [
   test_case "the preflight reads every arrival" `Quick preflight_reads_every_arrival;
   test_case "arrivals wait for one another outside SQLite" `Quick
     arrivals_wait_for_one_another_outside_sqlite;
+  test_case "an arrival is stored while the inbox is read" `Quick
+    arrivals_are_stored_while_the_inbox_is_read;
+  test_case "an arrival is stored while old rows are pruned" `Quick
+    arrivals_are_stored_while_old_rows_are_pruned;
   test_case "pruning settled rows preserves pending work and enables incremental auto_vacuum" `Quick
     prune_settled_preserves_pending_and_vacuums;
 ]

@@ -12,6 +12,7 @@ type t
 type writer =
   { calls : Keeper_chat_discord_calls.t
   ; receipt : Keeper_chat_discord_receipt.t
+  ; first_preview : Keeper_chat_reply_draft.First_preview.t
   }
 
 val not_requested : Discord_rest_client.nonce -> t

@@ -62,6 +62,17 @@ val opening :
 
 val latest_turn : Radio_store_database.t -> string -> (kept option, string) result
 
+val continuing :
+  Radio_store_database.t -> channel:string -> thread:string -> now:float ->
+  matches:(Radio_store_piece.kept -> (bool, string) result) -> (kept option, string) result
+(** The latest invitation still in this programme. The first question
+    must have been admitted after all channel closures effective now.
+    Read the current programme and run this whole call inside the
+    same [Database.snapshot] or [Database.transaction]. For both
+    the latest question and any named reply, [matches] checks the
+    current assignment, queue expiry, script clearance and preceding
+    panel context, including source review when required. *)
+
 val participants : Radio_store_database.t -> thread:string -> invitation:string -> (string list, string) result
 (** The presenters and guests that were heard, and those of the invitation. *)
 

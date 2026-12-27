@@ -31,25 +31,34 @@ const createMutation = graphql`
 
 interface Draft {
   readonly title: string
-  readonly hearth: string
+  readonly destination: { readonly source: 'filter' | 'author', readonly hearth: string }
   readonly body: string
 }
 
-const EMPTY: Draft = { title: '', hearth: '', body: '' }
-
 export function BoardPostComposer(props: {
-  readonly open: boolean
+  readonly openedAt: string | null
+  readonly picked: string
+  readonly destinations: string
   readonly onClose: () => void
   /** The Board has the post, or may have it. */
   readonly onPosted: () => void
 }) {
   const [commit, sending] = useMutation<BoardPostComposerCreateMutation>(createMutation)
-  const { draft, setDraft, files, revision } = useBoardDraft(EMPTY, { open: props.open })
+  const { draft, setDraft, files, revision } = useBoardDraft<Draft | null>(null, { open: props.openedAt !== null })
   const [failure, setFailure] = useState<string | null>(null)
   const form = useRef<HTMLFormElement>(null)
-  if (!props.open) return null
-  const { title, hearth, body } = draft
-  const change = (part: Partial<Draft>) => setDraft((now) => ({ ...now, ...part }))
+  if (props.openedAt === null) return null
+  const initial: Draft = { title: '', destination: { source: 'filter', hearth: props.openedAt }, body: '' }
+  // Erasing everything releases only an inherited destination. Choosing a
+  // destination (even an empty one) is an edit in its own right.
+  const resume = (now: Draft | null): Draft => {
+    if (now === null) return initial
+    if (now.destination.source === 'author' || now.title || now.body || files.items.length) return now
+    return initial
+  }
+  const { title, destination: { hearth }, body } = resume(draft)
+  const change = (part: Partial<Draft>) => setDraft((now) => ({ ...resume(now), ...part }))
+  const choose = (value: string) => change({ destination: { source: 'author', hearth: value } })
   const empty = title.trim() === '' || body.trim() === ''
 
   const send = (event: FormEvent | KeyboardEvent) => {
@@ -77,7 +86,7 @@ export function BoardPostComposer(props: {
           case 'BoardPostCreated':
             pushShellToast('게시글을 작성했습니다.', 'success')
             if (revision.current === submitted) {
-              setDraft(EMPTY)
+              setDraft(null)
               files.clear()
               props.onClose()
             }
@@ -103,7 +112,7 @@ export function BoardPostComposer(props: {
   }
 
   return html`
-    <form ref=${form} className="kn-section kn-inset" onSubmit=${send}>
+    <form ref=${form} aria-label="새 게시글 작성" className="kn-section kn-inset" onSubmit=${send}>
       <h2 className="kn-section-title">새 게시글 작성</h2>
       <input
         type="text"
@@ -113,15 +122,29 @@ export function BoardPostComposer(props: {
         value=${title}
         onInput=${(event: ChangeEvent<HTMLInputElement>) => change({ title: event.currentTarget.value })}
       />
-      <input
-        type="text"
-        className="kn-input"
-        placeholder="Hearth / Sub-board (선택, 예: engineering)"
-        value=${hearth}
-        onInput=${(event: ChangeEvent<HTMLInputElement>) => change({ hearth: event.currentTarget.value })}
-      />
+      <label className="kn-field">
+        <span className="kn-field-label">게시 위치</span>
+        <input
+          type="text"
+          className="kn-input"
+          list=${props.destinations}
+          placeholder="Hearth / Sub-board (선택, 예: engineering)"
+          value=${hearth}
+          onInput=${(event: ChangeEvent<HTMLInputElement>) => choose(event.currentTarget.value)}
+        />
+      </label>
+      ${props.picked !== '' && props.picked !== hearth.trim() && html`
+        <div className="kn-actions">
+          <span className="kn-body-sm">지금 보고 있는 게시판은 ${props.picked}입니다.</span>
+          <button type="button" className="btn-ghost" onClick=${() => choose(props.picked)}>
+            ${props.picked}에 게시하도록 변경
+          </button>
+        </div>
+      `}
+      <p className="kn-body-sm">이 작업공간의 구성원 모두가 읽을 수 있습니다. @로 지목해도 읽는 사람은 제한되지 않습니다.</p>
       <${AttachmentComposer}
         items=${files.items}
+        onFilesAdded=${() => setDraft(resume)}
         onChange=${files.setItems}
         disabled=${sending}
         triggerLabel="이미지 · 파일 첨부"
@@ -143,6 +166,7 @@ export function BoardPostComposer(props: {
         <button type="submit" className="btn-primary" disabled=${sending || empty || files.blocked}>게시</button>
         <button type="button" className="btn-ghost" onClick=${() => {
           files.clear()
+          if (title === '' && body === '') setDraft(null)
           setFailure(null)
           props.onClose()
         }}>취소</button>

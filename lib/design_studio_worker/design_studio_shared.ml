@@ -7,7 +7,7 @@ open Result.Syntax
 (* The host opens plain files only. It says [EINVAL] of a link that lies there,
    and [ELOOP] of one that came just then. *)
 let is_not_plain = function
-  | Unix.Unix_error ((Unix.EINVAL | Unix.ELOOP), _, _) -> true
+  | Unix.Unix_error (error, _, _) -> error = Unix.EINVAL || error = Unix.ELOOP
   | _ -> false
 
 (* What the host says of it names folders of this machine. That is for the log. *)

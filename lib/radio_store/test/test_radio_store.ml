@@ -437,6 +437,10 @@ let () =
                  case "reopen after ending the cues" (test_stop_recovery Cues_ended);
                  case "reopen after acknowledgement" (test_stop_recovery Stop_acknowledged) ];
       "channels", [ case "added on the air" test_added_on_the_air ];
+      "scripts", [ station "a second invitation for the same revision" Radio_script_cases.reinvitation;
+                   station "lost, refused and recalled invitations" Radio_script_cases.retry;
+                   station "feedback expires when the author revises" Radio_script_cases.revision;
+                   station "a guest receives feedback on the original panel line" Radio_script_cases.guest ];
       "handover", [ case "open and close once after a late first tick" test_late_handover;
                     case "preempt before reservation" (test_preemption `Before_claim);
                     case "preempt a retry without losing an earlier receipt" (test_preemption `After_loss);

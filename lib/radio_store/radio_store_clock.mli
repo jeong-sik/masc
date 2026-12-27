@@ -49,6 +49,14 @@ type 'a decision = private {
   start : 'a option;
 }
 
+val inspect :
+  Radio_store_database.t -> Radio_station.Config.t -> Radio_station.Config.channel -> at:float ->
+  (context, string) result
+(** Read the presenter, programme key and playing row without entering
+    a shift. Supply a channel from the given station, including its
+    temporary channels, in the same transaction. The caller decides
+    whether a disabled channel belongs in this operation. *)
+
 val read :
   Radio_store_database.writing -> Radio_station.Config.t -> channel:string -> at:float ->
   observe:(context -> ('a available, string) result) ->

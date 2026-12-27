@@ -738,7 +738,7 @@ let test_owner_schedule () =
   check_delivery ()
 ;;
 
-let with_invitation run =
+let with_registered_invitation run =
   with_slack @@ fun () ->
   let user = "U0GUEST1" in
   let grant (installation : F.t) id =
@@ -780,8 +780,44 @@ let with_invitation run =
     |> Result.map_error Authz_write.error_to_string |> ok
   in
   let reinvite () = route installation (grant installation "slack-grant-next") in
+  run ~clock ~installation ~turn ~restart ~write ~place ~user ~original ~channel ~revoke ~reinvite
+;;
+
+let with_invitation run =
+  with_registered_invitation @@ fun ~clock ~installation ~turn ~restart ~write ~place
+    ~user ~original ~channel ~revoke ~reinvite ->
   ok (Record.enter place [L.Slack_account (Some team, owner); L.Slack_account (Some team, user)]);
   run ~clock ~installation ~turn ~restart ~write ~user ~original ~channel ~revoke ~reinvite
+;;
+
+(* Both Keepers have granted the same invitation. Only one conversation
+   has taken text from it. The owner sends the same follow-up in both. *)
+let test_same_last_request_different_approvals () =
+  let exercise earlier =
+    with_registered_invitation @@ fun ~clock:_ ~(installation : F.t) ~turn:_ ~restart
+      ~write:_ ~place ~user:_ ~original:_ ~channel ~revoke:_ ~reinvite:_ ->
+    let owner = owner_dm installation in
+    let first = match earlier with `Guest -> channel | `Owner -> owner in
+    let projected =
+      Keeper_approval_window.project ~place ~trace_id:running_trace ~keeper_name ~first ~owner
+    in
+    let turn = restart ~continuation:(Some owner)
+        ~principal:(L.Person installation.admin_user_id) () in
+    match earlier, Outside.check turn ~identity_tool_index ~tool_name ~input with
+    | `Owner, Run -> projected
+    | `Guest, Ask review ->
+      check bool "the owner's review is still required" true
+        (Outside.answerer review = L.Asks_person);
+      check bool "the owner may approve this call" true
+        (Outside.accepts review (L.Masc_person installation.admin_user_id));
+      projected
+    | _, Reject detail -> fail detail
+    | `Guest, Run -> fail "narrowing the request lost a writer"
+    | `Owner, Ask _ -> fail "issuing an invitation alone added a writer"
+  in
+  let mixed = exercise `Guest in
+  let alone = exercise `Owner in
+  check bool "both provider requests carry the same history" true (mixed = alone)
 ;;
 
 (* The owner's answer has already won the live wait. Change only the
@@ -1756,6 +1792,8 @@ let () =
                 ; test_case "the app rechecks between admission and tool setup" `Quick
                     (test_auto_owner ~rechecking:true)
                 ; test_case "Slack grant ended or replaced" `Quick test_slack_sender
+                ; test_case "same last request after the window shrinks, different approvals"
+                    `Quick test_same_last_request_different_approvals
                 ; test_case "an invitation changes while publishing the owner's approval"
                     `Quick test_reinvited_during_settlement
                 ; test_case "an owner schedule needs its original registration"

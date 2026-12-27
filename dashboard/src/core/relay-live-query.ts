@@ -16,12 +16,13 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
-import { useQueryLoader, useRelayEnvironment, type PreloadedQuery } from 'react-relay'
+import { useRelayEnvironment, type PreloadedQuery } from 'react-relay'
 import { createOperationDescriptor, getRequest, type GraphQLTaggedNode, type OperationType } from 'relay-runtime'
 import { DEFAULT_GET_TIMEOUT_MS } from '../config/constants'
 import type { Result } from '../lib/result'
 import { markViewSynced } from './observer'
 import { fetchRelayQuery, type FetchRelayQueryOptions } from './relay-environment'
+import { useStoreOnlyQuery } from './relay-store-only-query'
 import { observedFailed, observedLoading, type Observed } from './resource-cache'
 import { accessLost, type ApiError } from './transport'
 
@@ -91,7 +92,7 @@ export function useLiveQuery<Q extends ListQuery>(query: GraphQLTaggedNode, { mo
   readonly refusal?: FetchRelayQueryOptions<Q['response']>['refusal']
 }): LiveQuery<Q> {
   const environment = useRelayEnvironment()
-  const [queryRef, loadQuery, disposeQuery] = useQueryLoader<Q>(query)
+  const [queryRef, show] = useStoreOnlyQuery<Q>(query)
   const [standing, setStanding] = useState<Standing>({ out: null, failure: null, drawnSince: null })
   const rows = useRef(0)
   const asked = useRef<Asked<Q> | null>(null)
@@ -136,18 +137,18 @@ export function useLiveQuery<Q extends ListQuery>(query: GraphQLTaggedNode, { mo
       if (answer.ok) {
         markViewSynced()
         question.answered = true
-        loadQuery(question.variables, { fetchPolicy: 'store-only' })
+        show(question.variables)
       } else if (accessLost(answer.error)) {
         // This session may read none of it any more.
         question.answered = false
-        disposeQuery()
+        show(null)
       }
       setStanding((now) => answer.ok
         ? { out: null, failure: null, drawnSince: Date.now() }
         : { out: null, failure: answer.error, drawnSince: question.answered ? now.drawnSince : null })
     } while (mine.again)
     reading.current = null
-  }, [disposeQuery, environment, loadQuery, mostRows, query, refusal, stopReading])
+  }, [environment, mostRows, query, refusal, show, stopReading])
 
   const reread = useCallback(async (cause: RereadCause): Promise<void> => {
     if (cause === 'notice' && reading.current !== null) {
@@ -159,6 +160,7 @@ export function useLiveQuery<Q extends ListQuery>(query: GraphQLTaggedNode, { mo
   }, [read])
 
   const ask = useCallback((variables: Q['variables']) => {
+    if (gone.current) return
     stopReading()
     const held = environment.check(createOperationDescriptor(getRequest(query), variables))
     const answered = held.status === 'available'
@@ -168,9 +170,9 @@ export function useLiveQuery<Q extends ListQuery>(query: GraphQLTaggedNode, { mo
       ? { out: null, failure: null, drawnSince: held.fetchTime ?? Date.now() }
       : { out: 'first', failure: null, drawnSince: now.drawnSince })
     readBehind.current = answered ? variables : null
-    if (answered) loadQuery(variables, { fetchPolicy: 'store-only' })
+    if (answered) show(variables)
     else void read(0)
-  }, [environment, loadQuery, query, read, stopReading])
+  }, [environment, query, read, show, stopReading])
 
   // What the store held is read again after it is drawn, when `rows` says how much of it there is. The effects of
   // the draw before can still be on their way when a question is asked, and their `rows` are of another list.
@@ -201,11 +203,10 @@ export function useLiveQuery<Q extends ListQuery>(query: GraphQLTaggedNode, { mo
     return answer.ok ? null : answer.error
   }, [environment, read, stopReading])
 
-  const lastRef = queryRef ?? null
   const observation = useMemo(() => observedStanding(standing), [standing])
   return {
-    queryRef: standing.drawnSince === null ? null : lastRef,
-    lastRef,
+    queryRef: standing.drawnSince === null ? null : queryRef,
+    lastRef: queryRef,
     waiting: standing.out === 'first',
     failure: standing.failure,
     observation,

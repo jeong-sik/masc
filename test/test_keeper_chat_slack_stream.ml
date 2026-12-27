@@ -6,6 +6,7 @@ open Test_keeper_chat_slack_fixture
    starts, carrying completed cards onto the replacement plan stream so zero
    narration survives in the final message. *)
 let test_three_tool_calls_end_as_three_cards_above_the_answer () =
+  let samples = Masc_test_deps.first_text_previews Gate_connector_announce.slack in
   check (list string) "narration discarded on each tool start; final plan holds all cards and answer"
     [ "start: text Let me read the file first."
     ; "stop s1 processing: "
@@ -36,7 +37,8 @@ let test_three_tool_calls_end_as_three_cards_above_the_answer () =
           ; reply_details "The answer is 42."
           ; Masc.Keeper_chat_events.Text_message_end
           ; run_finished
-          ]))
+          ]));
+  check int "replacing a draft does not restart the first preview" 1 (samples ())
 
 (* R2: the fence streams only once it is whole, then as a chart at the end:
    the text after it goes on from what streamed, and nothing is deleted. *)
@@ -907,6 +909,7 @@ let refuse_what_is_not_cards ~ts:_ ~chunks ~blocks =
     Error (Slack_chat_stream.Rejected { error = "invalid_blocks"; messages = [] })
 
 let test_a_refused_stream_sends_the_answer_as_a_message () =
+  let samples = Masc_test_deps.first_text_previews Gate_connector_announce.slack in
   check (list string) "a refused stop"
     [ "start: plan Working on tools | card tool-0-1 Read in_progress"
     ; "append s1: card tool-0-1 Read complete"
@@ -931,7 +934,8 @@ let test_a_refused_stream_sends_the_answer_as_a_message () =
   check (list string) "a refused start of the cards"
     [ "start: plan Working on tools | card tool-0-1 Read in_progress"; "send blocks: Done." ]
     (stream_calls_of_run ~start:refuse
-       (tool_call 0 "Read" @ [ reply_details "Done."; run_finished ]))
+       (tool_call 0 "Read" @ [ reply_details "Done."; run_finished ]));
+  check int "cards, refused previews and final answers are not text previews" 0 (samples ())
 
 let test_a_refused_table_keeps_its_accessible_text () =
   let table = table_of_values (List.init 60 (fun _ -> String.make 100 'x')) in
@@ -1051,6 +1055,7 @@ let test_native_tool_start_discards_streamed_narration () =
    Unavailable), a subsequent Event_error delivers via send_plain directly
    without retrying start_stream. *)
 let test_unavailable_stream_error_notice_goes_plain_without_restarting () =
+  let samples = Masc_test_deps.first_text_previews Gate_connector_announce.slack in
   let starts = ref 0 in
   let start ~chunks:_ =
     incr starts;
@@ -1066,13 +1071,16 @@ let test_unavailable_stream_error_notice_goes_plain_without_restarting () =
     ; "start: plan Working on tools | card tool-0-1 Read complete | card tool-1-1 Grep in_progress"
     ; "send: Keeper error: The Keeper turn failed."
     ]
-    (stream_calls_of_run ~start
+    (stream_calls_of_run ~start ~append:(fun ~ts:_ ->
+       check int "no text has been acknowledged yet" 0 (samples ());
+       Ok ())
        (tool_call 0 "Read"
         @ [ said 1 "Narration "
           ; tool_started 1 "Grep"
           ; Masc.Keeper_chat_events.event_error "boom"
           ]));
-  check int "start_stream not retried after becoming Unavailable" 2 !starts
+  check int "start_stream not retried after becoming Unavailable" 2 !starts;
+  check int "the text appended after a card was acknowledged" 1 (samples ())
 
 let suites =
   [ ( "stream"

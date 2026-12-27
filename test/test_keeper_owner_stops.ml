@@ -345,6 +345,62 @@ let test_operation_executor_exception_is_terminal_and_next_runs () =
   check int "child exception does not stop the actor" 2 !execution_count
 ;;
 
+(* A release callback runs after the executor returned. Exercise both the
+   row read back from the store and the settlement the connector receives. *)
+let test_returned_effect_survives_teardown () =
+  let module Runner = Keeper_operation_runner in
+  let module C = Connector_laws in
+  Eio_main.run @@ fun _env ->
+  let exercise name signal kind reported expected =
+    Eio.Switch.run @@ fun sw ->
+    let settled, notify = Eio.Promise.create () in
+    let on_execution_settled ~keeper_name:_ ~claimed_operation_id:_ ~operations ~execution =
+      Eio.Promise.resolve notify (operations, execution)
+    in
+    let outcome_ref = Some (Ids.Turn_ref.to_string (Ids.Turn_ref.make ~trace_id:name ~absolute_turn:1)) in
+    let operation_executor ~sw:child ~keeper_name:_ ~claim =
+      (match owner_ok (claim ()) with
+       | None -> fail "the executor needs its own row"
+       | Some _ -> ());
+      Eio.Switch.on_release child (fun () -> raise signal);
+      Runner.Operation_failed
+        { kind = Chat_operation.Turn_exception; issue = reported; outcome_ref
+        ; detail = "runner failed before its switch closed" }
+    in
+    let owner =
+      owner_ok
+        (start_owner_with_executor ~sw ~on_execution_settled
+           ~store:{ replace = (fun _ -> Ok ()); remove = (fun _ -> Ok ()) }
+           ~operation_executor:(Some operation_executor) ~keeper_name:name
+           ~initial_meta:(Some (make_meta name)) ())
+    in
+    let id = operation_id ("kmsg-" ^ name) in
+    ignore (owner_ok (Keeper_owner.submit_operation owner ~operation_id:id
+      ~source:operation_source ~input:(operation_input "run")));
+    let projected = Eio.Promise.await settled in
+    match projected, owner_ok (Keeper_owner.exact_operation owner id) with
+    | ([{ Chat_operation.state = Chat_operation.Failed { failure = batch; _ }; _ }],
+       Runner.Operation_failed accepted),
+      Some { state = Chat_operation.Failed { failure; _ }; _ } ->
+      check bool "the connector receives the accepted failure" true
+        (failure = accepted && batch = accepted);
+      check bool "the stop determines the failure kind" true (failure.kind = kind);
+      check (option string) "the runner's turn survives" outcome_ref failure.outcome_ref;
+      check bool "keep only effect evidence" true (failure.issue = expected);
+      check bool "no notice claiming there was no answer" false
+        (C.may_report_unanswered failure.issue)
+    | _ -> fail "expected a single failed operation and its accepted result"
+  in
+  exercise "effect-owner-stop" Keeper_owner_signals.Stop_active_child
+    Chat_operation.Interrupted_by_restart (Some C.Already_done) (Some C.Already_done);
+  exercise "effect-operator-stop" Keeper_registry_types.Operator_interrupt
+    Chat_operation.Turn_cancelled (Some C.Check_effect) (Some C.Check_effect);
+  exercise "effect-release" (Failure "release failed")
+    Chat_operation.Turn_exception (Some C.Already_done) (Some C.Already_done);
+  exercise "effect-no-delivery-proof" (Failure "release failed")
+    Chat_operation.Turn_exception (Some (C.Explain C.Timeout)) None
+;;
+
 let test_operator_interrupt_settles_as_typed_cancel () =
   Eio_main.run @@ fun _env ->
   Eio.Switch.run @@ fun sw ->
@@ -383,7 +439,9 @@ let test_operator_interrupt_settles_as_typed_cancel () =
           ~input:(operation_input "interrupt me")));
   let terminal = await_terminal owner operation_id 1_000 in
   match terminal.state with
-  | Chat_operation.Failed { failure = { kind; detail; _ }; _ } ->
+  | Chat_operation.Failed { failure = { kind; detail; issue; outcome_ref }; _ } ->
+    check bool "no effect evidence was returned before the interrupt" true (issue = None);
+    check (option string) "no returned or observed turn" None outcome_ref;
     check string
       "operator interrupt failure kind"
       "Turn_cancelled"
@@ -425,7 +483,8 @@ let test_a_cancelled_parent_settles_as_a_restart () =
           ~source:operation_source
           ~input:(operation_input "keep working")));
   match (await_terminal owner operation_id 1_000).state with
-  | Chat_operation.Failed { failure = { kind; _ }; _ } ->
+  | Chat_operation.Failed { failure = { kind; issue; _ }; _ } ->
+    check bool "cancellation before return supplies no effect evidence" true (issue = None);
     check string
       "failure kind"
       (Chat_operation.failure_kind_to_string Chat_operation.Interrupted_by_restart)
@@ -1233,6 +1292,8 @@ let suites =
             "operation executor exception is terminal and next runs"
             `Quick
             test_operation_executor_exception_is_terminal_and_next_runs
+      ; test_case "an exception during teardown keeps the returned effect and turn"
+          `Quick test_returned_effect_survives_teardown
       ; test_case
             "operator interrupt settles as typed cancel"
             `Quick

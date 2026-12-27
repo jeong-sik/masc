@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import type { PreloadedQuery } from 'react-relay'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { BoardPostQuery } from '../../__generated__/BoardPostQuery.graphql'
 import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import { READ_LATE_AFTER_MS } from '../../core/late-read'
@@ -15,6 +17,7 @@ import { fakeBoard, fakeComment, fakePost, type FakePost } from '../../test-supp
 import { renderInShell } from '../../test-support/relay-shell'
 import { RoutedScreen } from '../../test-support/routed-screen'
 import { BoardTab } from './board-tab'
+import * as postPane from './board/board-post'
 
 let board: ReturnType<typeof fakeBoard>
 const frames = new Set<observer.ObserverListener>()
@@ -261,6 +264,30 @@ describe('the list', () => {
     readAgain()
     await waitFor(() => expect(list().queryByRole('alert')).toBeNull())
     expect(list().getByText('Title of p-1')).toBeTruthy()
+  })
+
+  it('drops both posts and Hearths when the same account can no longer read the list', async () => {
+    const reader = makeSignedInSession({ role: 'admin' })
+    authSession.value = reader
+    openBoard([fakePost('p-1', { hearth: 'lab' })])
+    await screen.findByText('Body of p-1')
+    expect(within(hearths()).getByRole('option', { name: /#lab/ })).toBeTruthy()
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(input instanceof Request ? input.url : input, 'http://dashboard.test')
+      if (url.pathname === '/api/v1/auth/whoami') {
+        return Response.json({ principal: { kind: 'human', id: reader.accountId }, role: reader.role })
+      }
+      return board.fetch(input, init)
+    })
+    board.instead.set('BoardListQuery', () => Response.json({ error: 'no list access' }, { status: 403 }))
+    announce('p-2')
+    await waitFor(() => expect(list().queryByText('Title of p-1')).toBeNull())
+    expect(list().queryByLabelText('Hearth')).toBeNull()
+
+    board.instead.delete('BoardListQuery')
+    readAgain()
+    await list().findByText('Title of p-1')
+    expect(within(hearths()).getByRole('option', { name: /#lab/ })).toBeTruthy()
   })
 
   it('shows no post of the last filter under one that cannot be read, and still leads to the other Hearths', async () => {
@@ -524,6 +551,39 @@ describe('an open post', () => {
     expect(document.querySelector('[data-testid="board-typed-media"] img')).toBeNull()
   })
 
+  it('only lets the reader vote on the other author’s entry in each thread', async () => {
+    // The peer's id matches the reader's display name, not their account id.
+    const me = 'acct-writer'
+    const peer = 'sangsu'
+    authSession.value = makeSignedInSession({ role: 'admin', accountId: me, displayName: peer })
+    const theirReply = fakeComment('their-reply', { author: peer })
+    const myPost = fakePost('mine', { author: me, votes: 4, comments: [theirReply] })
+    const myReply = fakeComment('my-reply', { author: me, votes: 3 })
+    const theirPost = fakePost('theirs', { author: peer, comments: [myReply] })
+    openBoard([myPost, theirPost])
+    await screen.findByText(theirReply.content)
+    const thread = () => within(post().getByLabelText('댓글 스레드'))
+    const ballots = () => post().queryAllByRole('button', { name: /^(추천 \d+|비추천)$/ })
+    expect(post().getByText('▲ 4')).toBeTruthy()
+    expect(ballots()).toHaveLength(2)
+    press(thread().getByRole('button', { name: '추천 0' }))
+    await waitFor(() => expect(theirReply.currentVote).toBe('UP'))
+    expect(myPost.currentVote).toBe('NONE')
+
+    press(list().getByText(theirPost.title))
+    await screen.findByText(myReply.content)
+    expect(thread().getByText('▲ 3')).toBeTruthy()
+    expect(thread().queryByRole('button', { name: /추천/ })).toBeNull()
+    expect(ballots()).toHaveLength(2)
+    press(post().getByRole('button', { name: '비추천' }))
+    await waitFor(() => expect(theirPost.currentVote).toBe('DOWN'))
+    expect(myReply.currentVote).toBe('NONE')
+    press(thread().getByRole('button', { name: '반응 추가' }))
+    press(thread().getByRole('button', { name: '👍' }))
+    await waitFor(() => expect(myReply.reactions).toEqual([{ emoji: '👍', count: 1, reacted: true }]))
+    expect(board.variablesOf('BoardVotesCastMutation')).toHaveLength(2)
+  })
+
   it('gives its votes without the buttons when they cannot be read', async () => {
     openBoard([fakePost('p-1', { votes: 4, currentVote: null })])
     await post().findByText('내 투표를 읽지 못했습니다.')
@@ -664,7 +724,18 @@ describe('the comments', () => {
   })
 
   it('stay loaded while another post is open', async () => {
-    openBoard([fakePost('p-1', { comments: thread(90) }), fakePost('p-2')])
+    const shown = new Set<PreloadedQuery<BoardPostQuery>>()
+    const readAfterRelease: string[] = []
+    const draw = postPane.BoardPostPane
+    vi.spyOn(postPane, 'BoardPostPane').mockImplementation((props) => {
+      const { queryRef, waiting } = props.live
+      if (queryRef && !waiting) {
+        shown.add(queryRef)
+        if (queryRef.isDisposed) readAfterRelease.push(queryRef.variables.postId)
+      }
+      return draw(props)
+    })
+    const view = openBoard([fakePost('p-1', { comments: thread(90) }), fakePost('p-2')])
     await screen.findByText('Says c-39')
     press(post().getByRole('button', { name: /댓글 더 불러오기/ }))
     await screen.findByText('Says c-79')
@@ -676,6 +747,12 @@ describe('the comments', () => {
     })
     expect(post().getByText('Says c-79')).toBeTruthy()
     await waitFor(() => expect(board.variablesOf('BoardPostQuery').at(-1)).toMatchObject({ postId: 'p-1', count: 80 }))
+    expect(readAfterRelease).toEqual([])
+    const retained = () => [...shown].filter(ref => !ref.isDisposed).map(ref => ref.variables.postId)
+    expect([...shown].some(ref => ref.variables.postId === 'p-2')).toBe(true)
+    await waitFor(() => expect(retained()).toEqual(['p-1']))
+    view.unmount()
+    expect(retained()).toEqual([])
   })
 
   it('all stay when two are written in a row and a page was on its way', async () => {
@@ -881,6 +958,73 @@ describe('files', () => {
   }
   const send = () => list().getByRole('button', { name: '게시' })
 
+  async function startWithOneFile() {
+    openBoard([fakePost('p-1', { hearth: 'ops' }), fakePost('p-2', { hearth: 'lab' })])
+    await screen.findByText('Body of p-1')
+    uploads(uploaded)
+    pick('ops')
+    press(list().getByRole('button', { name: /새 글/ }))
+    fireEvent.change(list().getByTestId('attachment-file-input'), { target: { files: [image] } })
+    await waitFor(() => expect(list().getByTestId('attachment-chip').getAttribute('data-status')).toBe('ready'))
+  }
+
+  it('starts fresh when the only attachment has been removed', async () => {
+    await startWithOneFile()
+    press(list().getByRole('button', { name: 'shot.png 첨부 제거' }))
+    press(list().getByRole('button', { name: /닫기$/ }))
+    pick('lab')
+    press(list().getByRole('button', { name: /새 글/ }))
+    write(list().getByPlaceholderText('제목'), 'For lab')
+    write(list().getByPlaceholderText(/Markdown/), 'No file')
+    press(send())
+    await list().findByText('For lab')
+    expect(board.variablesOf(creation)).toMatchObject([{ input: { hearth: 'lab', attachmentIds: [] } }])
+  })
+
+  it('keeps a file-only draft in its original Hearth after closing the form and moving to another list', async () => {
+    await startWithOneFile()
+    press(list().getByRole('button', { name: /닫기$/ }))
+    pick('lab')
+    await list().findByText('Title of p-2')
+    press(list().getByRole('button', { name: /새 글/ }))
+    expect(list().getByLabelText<HTMLInputElement>('게시 위치').value).toBe('ops')
+    write(list().getByPlaceholderText('제목'), 'Screenshot')
+    write(list().getByPlaceholderText(/Markdown/), 'For ops')
+    press(send())
+    await waitFor(() => expect(board.variablesOf(creation)).toEqual([
+      { input: { title: 'Screenshot', body: 'For ops', hearth: 'ops', attachmentIds: [attachmentId] } },
+    ]))
+  })
+
+  it('keeps the original destination when the last text is erased while an upload is pending', async () => {
+    openBoard([fakePost('p-1', { hearth: 'ops' }), fakePost('p-2', { hearth: 'lab' })])
+    await screen.findByText('Body of p-1')
+    pick('ops')
+    press(list().getByRole('button', { name: /새 글/ }))
+    write(list().getByPlaceholderText('제목'), 'First title')
+    press(list().getByRole('button', { name: /닫기$/ }))
+    pick('lab')
+    press(list().getByRole('button', { name: /새 글/ }))
+
+    let finish = () => {}
+    const pending = new Promise<Response>((resolve) => { finish = () => resolve(uploaded()) })
+    uploads(() => pending)
+    fireEvent.change(list().getByTestId('attachment-file-input'), { target: { files: [image] } })
+    await waitFor(() => expect(list().getByTestId('attachment-chip').getAttribute('data-status')).toBe('uploading'))
+    write(list().getByPlaceholderText('제목'), '')
+    await act(async () => { finish() })
+    await waitFor(() => expect(list().getByTestId('attachment-chip').getAttribute('data-status')).toBe('ready'))
+    expect(list().getByLabelText<HTMLInputElement>('게시 위치').value).toBe('ops')
+
+    write(list().getByPlaceholderText('제목'), 'Second title')
+    write(list().getByPlaceholderText(/Markdown/), 'With the file')
+    press(send())
+    await waitFor(() => expect(board.variablesOf(creation)).toMatchObject([
+      { input: { hearth: 'ops', attachmentIds: [attachmentId] } },
+    ]))
+    await waitFor(() => expect(list().queryByPlaceholderText('제목')).toBeNull())
+  })
+
   it('keeps the draft visible after removing a failed upload and sends it without the file', async () => {
     await composeWithImage(() => Response.json({ ok: false, error: 'no room' }, { status: 507 }))
     await list().findByRole('button', { name: 'shot.png 재시도' })
@@ -1033,6 +1177,7 @@ describe('files', () => {
 describe('a new post', () => {
   const title = () => list().getByPlaceholderText<HTMLInputElement>('제목')
   const body = () => list().getByPlaceholderText<HTMLTextAreaElement>(/Markdown/)
+  const destination = () => list().getByLabelText<HTMLInputElement>('게시 위치')
   const openForm = () => press(list().getByRole('button', { name: /새 글/ }))
   const send = () => press(list().getByRole('button', { name: '게시' }))
 
@@ -1054,6 +1199,93 @@ describe('a new post', () => {
     await waitFor(() => expect(board.variablesOf(creation)).toHaveLength(1))
     return { release, unmount }
   }
+
+  it('posts into the selected empty sub-board, then starts a new post with the next selection', async () => {
+    openBoard([fakePost('p-1', { hearth: 'ops' })], undefined, () => {
+      board.subBoards = () => ({ __typename: 'BoardSubBoardsReady', subBoards: [
+        { id: btoa('BoardSubBoard:lab'), slug: 'lab', name: 'Lab team', description: 'Testing', postCount: 0 },
+      ] })
+    })
+    await list().findByText('Title of p-1')
+    pick('lab')
+    await waitFor(() => expect(list().queryByText('Title of p-1')).toBeNull())
+    openForm()
+    expect(destination().value).toBe('lab')
+    write(title(), 'In the lab')
+    write(body(), 'A test result')
+    send()
+    await list().findByText('In the lab')
+    expect(board.posts[0]?.hearth).toBe('lab')
+    pick('ops')
+    await list().findByText('Title of p-1')
+    openForm()
+    expect(destination().value).toBe('ops')
+    expect(Array.from(destination().list?.options ?? [], option => option.value).sort()).toEqual(['lab', 'ops'])
+  })
+
+  it('keeps the original destination across a refusal and changes it only on request', async () => {
+    openBoard([fakePost('p-1', { hearth: 'ops' }), fakePost('p-2', { hearth: 'lab' })])
+    await list().findByText('Title of p-1')
+    pick('ops')
+    openForm()
+    pick('lab')
+    await list().findByText('Title of p-2')
+    write(title(), 'Test this')
+    write(body(), 'Two teams')
+    board.refusal = 'posting denied'
+    send()
+    await list().findByText(/posting denied/)
+    expect(destination().value).toBe('ops')
+    press(list().getByRole('button', { name: /닫기$/ }))
+    openForm()
+    expect(destination().value).toBe('ops')
+    press(list().getByRole('button', { name: 'lab에 게시하도록 변경' }))
+    expect(board.variablesOf(creation)).toHaveLength(1)
+    board.refusal = null
+    send()
+    await list().findByText('Test this')
+    expect(board.variablesOf(creation)).toMatchObject([
+      { input: { hearth: 'ops' } }, { input: { hearth: 'lab', body: 'Two teams' } },
+    ])
+  })
+
+  it('releases an inherited destination when all text is erased but keeps an explicit choice', async () => {
+    openBoard([fakePost('p-1', { hearth: 'ops' }), fakePost('p-2', { hearth: 'lab' })])
+    await list().findByText('Title of p-1')
+    pick('ops')
+    openForm()
+    write(body(), 'Will remove')
+    write(body(), '')
+    press(list().getByRole('button', { name: /닫기$/ }))
+    pick('lab')
+    openForm()
+    expect(destination().value).toBe('lab')
+    write(destination(), 'research')
+    press(list().getByRole('button', { name: /닫기$/ }))
+    pick('ops')
+    openForm()
+    write(title(), 'For research')
+    write(body(), 'A note')
+    send()
+    await waitFor(() => expect(board.variablesOf(creation)).toMatchObject([{ input: { hearth: 'research' } }]))
+    await waitFor(() => expect(list().queryByPlaceholderText('제목')).toBeNull())
+  })
+
+  it('preserves an explicitly blank destination even while the current filter is selected', async () => {
+    openBoard([fakePost('p-1', { hearth: 'ops' })])
+    await list().findByText('Title of p-1')
+    pick('ops')
+    openForm()
+    write(destination(), '')
+    write(title(), 'General')
+    write(body(), 'For the workspace')
+    fireEvent.keyDown(body(), { key: 'Enter', ctrlKey: true })
+    await waitFor(() => expect(board.variablesOf(creation)).toMatchObject([{ input: { hearth: null } }]))
+    await waitFor(() => expect(list().queryByPlaceholderText('제목')).toBeNull())
+    expect(list().queryByText('General')).toBeNull()
+    pick('')
+    await list().findByText('General')
+  })
 
   it('comes into the list, and the form closes', async () => {
     await compose()

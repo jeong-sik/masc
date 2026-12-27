@@ -116,17 +116,23 @@ val is_event_id : string -> bool
 val database_filename : string
 (** ["lane-webhook-inbound.sqlite3"], directly under [.masc]. *)
 val database_path : Workspace.config -> string
-val inspect : base_path:string -> ((string * (unit, string) result) list, string) result
-(** Every stored observation under [base_path], labelled, with the verdict of
-    the reader admission and evidence use. A file in another stored format is
-    one refused entry naming it, and no file is no entries. Opens read-only. *)
+val inspect :
+  base_path:string -> init:'a -> f:('a -> (unit, string) result -> 'a) -> ('a, string) result
+(** Folds [f] over every stored observation under [base_path], in the order they
+    arrived, with the verdict of the reader admission and evidence use. A refusal
+    names its row. A file in another stored format is one refusal naming the
+    file, and no file is none. Opens read-only and lets go of the file after
+    every row: a live server keeps storing arrivals, and [f] sees those that
+    came meanwhile. *)
 
 val prune_settled : config:Workspace.config -> retention_days:int -> (int, error) result
 (** Removes accepted observations (and their [keeper_receivers] and
     [redeliveries] rows) older than [retention_days] days that have no
-    redelivery within the retention window, commits, then runs
-    [PRAGMA optimize] and, when [auto_vacuum] is [INCREMENTAL],
-    [PRAGMA incremental_vacuum(64)]. Pending observations ([accepted = 0])
-    and their child rows are never removed. Returns [Ok 0] without creating
+    redelivery within the retention window, then runs [PRAGMA optimize] and,
+    when [auto_vacuum] is [INCREMENTAL], [PRAGMA incremental_vacuum(64)].
+    Pending observations ([accepted = 0]) and their child rows are never
+    removed. It looks at every row there is when it starts, in steps that each
+    commit, so arrivals are stored between them and an error keeps what earlier
+    steps removed. Returns [Ok 0] without creating
     or modifying the database when [retention_days <= 0], the file is absent,
     or the file has version 0. *)

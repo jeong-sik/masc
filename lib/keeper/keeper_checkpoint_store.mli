@@ -46,7 +46,7 @@ type history_cleared =
   ; left : string list
   }
 
-(** Delete every AGENT_CORE history archive entry of [session_dir]. A purge
+(** Delete every AGENT_CORE history archive entry of [session_dir]. The CLI
     calls it once the purged checkpoint is installed: the entries are heads
     of the checkpoint before it, so while one is there the object sweep keeps
     the content the purge removed. The next save archives
@@ -54,6 +54,20 @@ type history_cleared =
     propagates as in {!delete_agent_core_history_files}. *)
 val delete_all_agent_core_history_files :
   session_dir:string -> (history_cleared, string) result
+
+type purge_history = private
+  { snapshot_ids : string list
+  ; archive_digest : Agent_core_sha256.t
+  }
+
+(** Sorted snapshot names and the digest of those names and their head bytes.
+    An unreadable archive cannot be presented as an empty one. *)
+val read_purge_history : session_dir:string -> (purge_history, string) result
+
+(** Recheck under the same session lock used by saves. If any head was added,
+    removed or replaced, keep the whole archive. *)
+val delete_purge_history :
+  session_dir:string -> purge_history -> (history_cleared, string) result
 
 (** Relation between an incoming checkpoint and the current known high
     watermark for the same canonical AGENT_CORE checkpoint path. *)

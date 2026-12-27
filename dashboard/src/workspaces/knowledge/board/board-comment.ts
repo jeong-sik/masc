@@ -64,7 +64,7 @@ export function BoardComment(props: {
           <span>${formatRelativeTime(comment.createdAtIso)}</span>
         </div>
         <div className="kn-actions">
-          <${BoardVotes} entry=${comment} canVote=${canWrite} compact />
+          <${BoardVotes} entry=${comment} author=${comment.author} canWrite=${canWrite} compact />
           ${write && html`
             <button type="button" className="btn-ghost kn-btn-compact" onClick=${() => props.onReply({ id, commentId })}>답글</button>
           `}

@@ -1970,6 +1970,14 @@ button.row {
   background: #141016;
 }
 
+#request-submit:disabled {
+  color: var(--muted);
+  background: var(--panel);
+  border-color: currentColor;
+  border-style: dashed;
+  cursor: not-allowed;
+}
+
 .req-form input[type="text"],
 .req-form textarea {
   width: 100%;

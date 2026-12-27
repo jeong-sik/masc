@@ -25,6 +25,10 @@ val metric_workspace_broadcast_duration : string
 val metric_file_lock_retries : string
 val metric_file_lock_acquire_seconds : string
 
+(** Seconds from the adapter handling Run_started to its first acknowledged
+    text preview. One sample at most per run, labelled only by connector. *)
+val metric_connector_first_text_preview : string
+
 (** Discord gateway events emitted from the in-process WSS client.
     Labels: [event], [route]. *)
 val metric_discord_gateway_events : string

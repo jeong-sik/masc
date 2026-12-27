@@ -79,6 +79,31 @@ async function searchBoard(main, input, result) {
       assert.equal(await match.getAttribute('data-selected', wait), 'true')
       assert.equal(await article.count(), 1, 'Keep the selected article while changing the theme')
     },
+    async checkDestination(capture) {
+      const picker = main.getByLabel('Hearth', { exact: true })
+      await picker.selectOption(boardSearch.match.hearth, wait)
+      await match.waitFor(wait)
+      await main.getByRole('button', { name: /새 글/ }).click(wait)
+      const form = main.getByRole('form', { name: '새 게시글 작성' })
+      const destination = form.getByLabel('게시 위치')
+      const title = form.getByPlaceholder('제목', { exact: true })
+      assert.equal(await destination.inputValue(wait), boardSearch.match.hearth)
+      await title.fill('오늘 산책길에 본 별자리', wait)
+      await form.locator('textarea.kn-textarea').fill('동쪽 언덕에서 별 세 개가 나란히 보였습니다.', wait)
+      await picker.selectOption(boardSearch.other.hearth, wait)
+      await match.waitFor({ ...wait, state: 'detached' })
+      assert.equal(await destination.inputValue(wait), boardSearch.match.hearth)
+      const move = form.getByRole('button', { name: 'walks에 게시하도록 변경' })
+      await move.scrollIntoViewIfNeeded(wait)
+      await capture()
+      assert.ok(await form.evaluate(node => node.scrollWidth <= node.clientWidth))
+      await move.click(wait)
+      assert.equal(await destination.inputValue(wait), boardSearch.other.hearth)
+      assert.equal(await title.inputValue(wait), '오늘 산책길에 본 별자리')
+      await form.getByRole('button', { name: '취소', exact: true }).click(wait)
+      await picker.selectOption('', wait)
+      await match.waitFor(wait)
+    },
     async openDetail() {
       await match.click(wait)
       await article.waitFor(wait)
@@ -285,6 +310,7 @@ async function checkView(page, choose, view, result, captureTheme, screenshot) {
   delete result.current
   assert.equal(colours.size, PICTURE_THEMES.length, 'Content colours must change with each theme')
   if (board) {
+    await board.checkDestination(() => screenshot('-draft'))
     await board.openDetail()
     await screenshot('-detail')
   }

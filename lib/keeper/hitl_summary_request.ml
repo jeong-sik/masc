@@ -161,10 +161,11 @@ let permitted_evidence ~reads_results context =
   | other -> other
 ;;
 
-let shown_to_judge ~reads_results ~keep_newest context =
-  permitted_evidence ~reads_results context
-  |> drop_thinking_blocks ~keep_newest
-;;
+type judge_view =
+  { shown : Yojson.Safe.t
+  ; thinking_dropped : int
+  ; tells_results : bool
+  }
 
 let instructions_key = "keeper_instructions"
 let request_context_key = "request_context"
@@ -176,22 +177,29 @@ let request_context_told = Json_util.assoc_member_opt request_context_key
    that waits since before the operator allowed them holds none either. That one also lists
    no call to an attached service, so its empty list does not say that none ended. Before the
    first call of a turn nothing is missing. *)
-let results_told ~reads_results saved =
+let results_in_view ~saved shown =
   let open Keeper_gate_types in
-  let holds key json = Option.is_some (Json_util.assoc_member_opt key json) in
-  let left_none_out =
-    holds ordinary_omitted_key saved
-    &&
-    match Json_util.assoc_member_opt omitted_calls_key saved with
-    | Some (`Int omitted) -> omitted = 0
-    | None | Some _ -> false
+  let has_text call =
+    match Json_util.assoc_member_opt returned_key call with
+    | Some (`String _) -> true
+    | Some _ | None -> false
   in
-  reads_results
-  &&
-  match Json_util.assoc_member_opt completed_calls_key (permitted_evidence ~reads_results saved) with
-  | Some (`List []) -> left_none_out
-  | Some (`List calls) -> List.for_all (holds returned_key) calls
+  match Json_util.assoc_member_opt completed_calls_key shown with
+  | Some (`List []) ->
+    (match Json_util.assoc_member_opt ordinary_omitted_key saved,
+           Json_util.assoc_member_opt omitted_calls_key shown with
+     | Some (`Int 0), Some (`Int 0) -> true
+     | _ -> false)
+  | Some (`List calls) -> List.for_all has_text calls
   | None | Some _ -> false
+;;
+
+let shown_to_judge ~reads_results ~keep_newest saved =
+  let shown, thinking_dropped =
+    permitted_evidence ~reads_results saved |> drop_thinking_blocks ~keep_newest
+  in
+  let tells_results = reads_results && results_in_view ~saved shown in
+  { shown; thinking_dropped; tells_results }
 ;;
 
 (* The judge weighs whether a call belongs to the work this Keeper was given.
@@ -241,22 +249,18 @@ let project_context_bundle ~host_context ~instructions ~reads_results ~keep_newe
   in
   match entry.request_context with
   | Some request_context ->
-    let request_context, thinking_dropped =
+    let { shown; thinking_dropped; tells_results } =
       shown_to_judge ~reads_results ~keep_newest request_context
     in
-    `Assoc
-      (request_identity
-       @ [ "partial_context", `Bool false
-         ; "thinking_blocks_omitted", `Int thinking_dropped
-         ; "host_context", host_context
-         ; request_context_key, request_context
-         ])
+    ( request_identity
+      @ [ "partial_context", `Bool false
+        ; "thinking_blocks_omitted", `Int thinking_dropped
+        ; "host_context", host_context
+        ; request_context_key, shown
+        ]
+    , tells_results )
   | None ->
-    `Assoc
-      (request_identity
-       @ [ "partial_context", `Bool true
-         ; "host_context", host_context
-         ])
+    request_identity @ [ "partial_context", `Bool true; "host_context", host_context ], false
 ;;
 
 let rec redact_json_atoms ~redact_text = function
@@ -314,20 +318,10 @@ let capture_context_bundle ~reads_results ~(entry : pending_approval) =
     let masked = redact_text printed in
     name, (if String.equal printed masked then value else `String masked)
   in
-  let projected =
+  let fields, tells_results =
     project_context_bundle ~host_context ~instructions ~reads_results ~keep_newest ~entry
   in
-  let tells_results =
-    match entry.request_context with
-    | Some saved -> results_told ~reads_results saved
-    | None -> false
-  in
-  let bundle =
-    match projected with
-    | `Assoc fields -> `Assoc (List.map redact_field fields)
-    | value -> value
-  in
-  bundle, tells_results
+  `Assoc (List.map redact_field fields), tells_results
 ;;
 
 let named_first names fields =

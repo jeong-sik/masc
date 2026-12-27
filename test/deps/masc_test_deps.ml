@@ -325,6 +325,16 @@ let with_saved_value name value f =
     | None -> Config_boot_overrides.clear name)
 ;;
 
+(** Count only observations made by this scenario. The clock and the
+    configured pacing interval are independent of this counter. *)
+let first_text_previews connector =
+  let open Masc.Otel_metric_store in
+  let name = histogram_count_name metric_connector_first_text_preview in
+  let read () = metric_value_or_zero name ~labels:[ "connector", connector ] () in
+  let before = read () in
+  fun () -> int_of_float (read () -. before)
+;;
+
 (** Runs [f] where the operator lets the judges read the Keeper's instructions and what the
     tools gave back. *)
 let with_judges_told_more f =

@@ -232,6 +232,49 @@ let with_session_lock ~session_dir f =
   with_session_lock_typed ~session_dir (fun session_dir -> Ok (f session_dir))
   |> Result.map_error save_agent_core_error_to_string
 
+type purge_history =
+  { snapshot_ids : string list
+  ; archive_digest : Agent_core_sha256.t
+  }
+
+(* A save can replace a snapshot under the same millisecond name. Bind the
+   bytes of each head as well as its name, without loading its message objects. *)
+let read_purge_history_locked session_dir =
+  let module Hash = Agent_core_sha256 in
+  let rec digest state = function
+    | [] -> Ok (Hash.get state)
+    | snapshot_id :: rest ->
+      let path = agent_core_history_path ~session_dir ~snapshot_id in
+      (match read_checkpoint_bytes ~session_dir path with
+       | Error error -> Error (snapshot_id ^ ": " ^ checkpoint_load_error_to_string error)
+       | Ok bytes ->
+         let entry =
+           Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+             Yojson.Safe.to_string (`List [ `String snapshot_id; `String (Hash.hex bytes) ]))
+         in
+         digest (Hash.feed_string state entry) rest)
+  in
+  match list_agent_core_history_files ~session_dir with
+  | exception Sys_error detail -> Error detail
+  | snapshot_ids ->
+    Result.map (fun archive_digest -> { snapshot_ids; archive_digest })
+      (digest Hash.empty snapshot_ids)
+;;
+
+let read_purge_history ~session_dir =
+  Result.join (with_session_lock ~session_dir read_purge_history_locked)
+;;
+
+let delete_purge_history ~session_dir expected =
+  with_session_lock ~session_dir (fun session_dir ->
+    match read_purge_history_locked session_dir with
+    | Error _ as error -> error
+    | Ok current when Agent_core_sha256.equal current.archive_digest expected.archive_digest ->
+      Ok (clear_history_files ~session_dir ~snapshot_ids:expected.snapshot_ids)
+    | Ok _ -> Error "checkpoint history changed during purge")
+  |> Result.join
+;;
+
 let archive_agent_core_history_best_effort ~payload_writer ~session_dir ~retained ~head_bytes ckpt =
   try save_agent_core_history ~payload_writer ~session_dir ~retained ~head_bytes ckpt with
   | exn ->

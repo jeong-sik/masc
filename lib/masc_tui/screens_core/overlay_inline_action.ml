@@ -8,7 +8,7 @@ let caps = Presenter.default_capabilities
 
 (* ---------- Inline Action & /btw Side-Query Modal ---------- *)
 
-let inline_action_title ~lang (kind : Nav.inline_action_kind) =
+let inline_action_title ~lang ~knowledge (kind : Nav.inline_action_kind) =
   match kind with
   | Nav.Board_goal_proposal ->
       Say.resolve lang
@@ -100,17 +100,20 @@ let inline_action_title ~lang (kind : Nav.inline_action_kind) =
   | Nav.Board_new_post ->
       Say.resolve lang (Say.make ~ko:"Board 새 글 작성" ~en:"New Board Post")
   | Nav.Board_comment { post_id; parent_id } -> (
-      match parent_id with
-      | Some pid ->
+      match Knowledge_board_store.comment_refusal ~post_id knowledge, parent_id with
+      | Some _, _ ->
+          Say.resolve lang
+            (Say.make ~ko:("글 닫힘 · " ^ post_id) ~en:("Closed post · " ^ post_id))
+      | None, Some pid ->
           Say.resolve lang
             (Say.make
-               ~ko:(Printf.sprintf "대댓글 작성 (%s)" pid)
-               ~en:(Printf.sprintf "Reply to Comment (%s)" pid))
-      | None ->
+               ~ko:(Printf.sprintf "답글 작성 · Enter 전송 (%s)" pid)
+               ~en:(Printf.sprintf "Reply · Enter to send (%s)" pid))
+      | None, None ->
           Say.resolve lang
             (Say.make
-               ~ko:(Printf.sprintf "타래 댓글 작성 (%s)" post_id)
-               ~en:(Printf.sprintf "Add Comment (%s)" post_id)))
+               ~ko:(Printf.sprintf "댓글 작성 · Enter 전송 (%s)" post_id)
+               ~en:(Printf.sprintf "Comment · Enter to send (%s)" post_id)))
   | Nav.Github_token_form keeper ->
       Say.resolve lang
         (Say.make
@@ -507,7 +510,7 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
   let modal_r = Rect.make ~x ~y ~w ~h in
   if Rect.is_empty modal_r then ()
   else
-    let title = inline_action_title ~lang kind in
+    let title = inline_action_title ~lang ~knowledge:model.knowledge kind in
     let loading_note = Option.is_some modal.note_prefill_id in
     let hotkey =
       match kind with

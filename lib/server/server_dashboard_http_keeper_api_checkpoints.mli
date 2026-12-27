@@ -39,11 +39,16 @@ type purge_report =
             ({!Keeper_checkpoint_purge.report}). *)
   }
 
+type purge_target = Current | Reviewed of Agent_core_sha256.t
+type purge_request = Preview | Apply of purge_target
+
 type purge_result =
   { keeper : string
   ; trace_id : string
   ; apply_allowed : bool
   ; applied : bool
+  ; preview_id : Agent_core_sha256.t option
+  ; history_count : int
   ; backup_path : string option
   ; report : purge_report
   ; warnings : string list
@@ -74,7 +79,10 @@ type purge_error =
 val purge_error_to_string : purge_error -> string
 
 (** Deterministically preview or apply the fixed checkpoint purge policy.
-    Preview is read-only and reports whether apply is currently allowed.
+    Preview issues an id only for a change to a stopped Keeper. [Apply
+    (Reviewed id)] requires the same source, result and archive on every
+    preparation, including after closing an open turn. [Apply Current] is the
+    terminal's explicit command on the current checkpoint.
     Apply requires the Keeper to be fully absent from the runtime registry and
     serializes that check with same-Keeper boot registration. Apply keeps the
     server-owned Librarian lane closed to new units and cancels and awaits
@@ -87,9 +95,9 @@ val purge_error_to_string : purge_error -> string
 val purge_current :
   Workspace.config ->
   keeper_name:string ->
-  apply:bool ->
+  request:purge_request ->
   (purge_result, purge_error) result
 
-val purge_result_json : action:string -> purge_result -> Yojson.Safe.t
+val purge_result_json : request:purge_request -> purge_result -> Yojson.Safe.t
 
 val linked_artifact_json : kind:string -> string -> Yojson.Safe.t

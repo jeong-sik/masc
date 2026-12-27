@@ -1,6 +1,10 @@
 
 val negb : bool -> bool
 
+
+
+val map : ('a1 -> 'a2) -> 'a1 list -> 'a2 list
+
 type decision =
 | Deliver
 | Wait
@@ -39,3 +43,14 @@ type backlog =
 val heard_during : interval -> bool -> bool -> bool -> bool -> decision
 
 val in_break : bool -> bool -> backlog -> decision -> decision -> decision
+
+val first_copy : bool -> bool -> bool
+
+type reader =
+| At_mic
+| At_desk
+| Unnamed
+
+val story_for : reader -> bool -> bool -> bool -> bool -> decision
+
+val audience : 'a1 option -> 'a1 list -> ('a1 * bool) list

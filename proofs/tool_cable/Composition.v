@@ -3,7 +3,8 @@
     ([Keeper_outside_text.check]) and the cable at the Gate, inside the tool
     ([Keeper_gate_cable.decide]). Both go by the kind of effect that the host
     gives the call. *)
-From Stdlib Require Import List Bool.
+From Stdlib Require Import List Bool PeanoNat Lia.
+From MascJudgeEvidence Require JudgeEvidenceLaws.
 From MascOutsideText Require OutsideTextLaws.
 From MascScopedReview Require ScopedReviewLaws Composition.
 From MascToolCable Require ToolCableLaws.
@@ -12,6 +13,84 @@ Module T := OutsideTextLaws.
 Module L := ToolCableLaws.
 Module Rule := MascScopedReview.Composition.
 Module Review := ScopedReviewLaws.
+
+(** [Keeper_gate_causal_context.extended] saves the ordinary calls displaced
+    by additional calls. When permission to see results is withdrawn,
+    [Hitl_summary_request.shown_to_judge] reassembles just the ordinary
+    inputs. An item here is a call before its result is attached. The
+    host supplies its encoded size. The histories arrive newest first. *)
+Module Evidence.
+  Module E := JudgeEvidenceLaws.
+  Section History.
+    Context {item : Type}.
+    Variable bytes : item -> nat.
+    Variable ordinary : item -> bool.
+
+    Definition spend (room : nat) (x : item) :=
+      if Nat.leb (bytes x) room then Some (room - bytes x) else None.
+
+    Definition shown room xs := rev (fst (E.newest_that_fit spend room xs)).
+    Definition omitted room xs := length (snd (E.newest_that_fit spend room xs)).
+
+    Lemma newest room x xs :
+      shown room (x :: xs) =
+        match spend room x with
+        | Some remaining => shown remaining xs ++ [x]
+        | None => []
+        end.
+    Proof.
+      unfold shown. cbn [E.newest_that_fit].
+      destruct (spend room x) as [remaining|]; [|reflexivity].
+      destruct (E.newest_that_fit spend remaining xs). reflexivity.
+    Qed.
+
+    (** The ordinary calls that fit beside the additions form a suffix
+        in display order. No comparison of call names or inputs is needed. *)
+    Lemma shared_suffix : forall xs small large, small <= large ->
+      exists displaced,
+        shown large (filter ordinary xs) = displaced ++ filter ordinary (shown small xs).
+    Proof.
+      induction xs as [|x xs IH]; intros small large More.
+      - exists []. reflexivity.
+      - rewrite newest. destruct (spend small x) as [remaining|] eqn:Spent.
+        + unfold spend in Spent.
+          destruct (Nat.leb (bytes x) small) eqn:Fits; [|discriminate].
+          injection Spent as Left. subst remaining. apply Nat.leb_le in Fits.
+          rewrite filter_app. cbn [filter]. destruct (ordinary x).
+          * assert (Also : Nat.leb (bytes x) large = true) by (apply Nat.leb_le; lia).
+            assert (Paid : spend large x = Some (large - bytes x)).
+            { unfold spend. now rewrite Also. }
+            rewrite newest, Paid.
+            destruct (IH (small - bytes x) (large - bytes x) ltac:(lia)) as [prefix Same].
+            exists prefix. now rewrite Same, app_assoc.
+          * rewrite app_nil_r. apply IH. lia.
+        + exists (shown large (filter ordinary (x :: xs))).
+          symmetry. apply app_nil_r.
+    Qed.
+
+    Definition restored room xs :=
+      let basic := shown room (filter ordinary xs) in
+      let shared := filter ordinary (shown room xs) in
+      firstn (length basic - length shared) basic ++ shared.
+
+    Theorem restored_window room xs :
+      restored room xs = shown room (filter ordinary xs) /\
+      length (restored room xs) + omitted room (filter ordinary xs) =
+        length (filter ordinary xs).
+    Proof.
+      assert (Same : restored room xs = shown room (filter ordinary xs)).
+      { destruct (shared_suffix xs room room (Nat.le_refl room)) as [older Suffix].
+        unfold restored. rewrite Suffix, length_app.
+        replace (length older + length (filter ordinary (shown room xs))
+                   - length (filter ordinary (shown room xs))) with (length older) by lia.
+        rewrite firstn_app, Nat.sub_diag, firstn_all.
+        cbn [firstn]. now rewrite app_nil_r. }
+      rewrite Same. split; [reflexivity|].
+      unfold shown, omitted.
+      now rewrite length_rev, <- length_app, E.what_is_not_shown_is_counted.
+    Qed.
+  End History.
+End Evidence.
 
 (** The review lets this caller reach the tool only after spending the
     approval and checking it again. Another caller may hold it instead. *)
@@ -70,6 +149,27 @@ Section Call.
         rewrite Listed in Untaken. discriminate Untaken.
       + rewrite Own in Nothing. discriminate Nothing.
       + rewrite Wired in Wired'. injection Wired' as <-. split; assumption.
+  Qed.
+
+  (** A cable taking an unpermitted call needs a yes on the ordinary
+      evidence after withdrawal. The full window's omissions and any
+      displaced calls cannot take the place of that evidence. As above,
+      the judge supplies an arbitrary outcome for the question it sees. *)
+  Theorem runs_after_result_access_is_withdrawn
+      {item : Type} (bytes : item -> nat) (ordinary : item -> bool) room xs
+      (judge : list item -> nat -> L.tool_cable C J T.effect_kind B -> L.judgment R N F)
+      answer approved gate first permitted waiting e second asked_since :
+    let count := Evidence.omitted bytes room (filter ordinary xs) in
+    runs answer approved gate
+      (L.decide same_cable same_judge T.effect_eqb first permitted waiting e
+         (judge (Evidence.restored bytes ordinary room xs) count) second asked_since) = true ->
+    (answer = T.No_question \/ approved = true) /\
+    (permitted tt = None -> forall c, first tt = L.Wired c -> In e (L.tc_takes c) ->
+      judge (Evidence.shown bytes room (filter ordinary xs)) count c = L.Said L.Run_it /\
+      L.same_path T.effect_eqb c e (second tt)).
+  Proof.
+    intro count. rewrite (proj1 (Evidence.restored_window bytes ordinary room xs)).
+    apply neither_question_answers_the_other.
   Qed.
 
   Definition after_review {P S K : Type} (p_eqb : P -> P -> bool) (k_eqb : K -> K -> bool)

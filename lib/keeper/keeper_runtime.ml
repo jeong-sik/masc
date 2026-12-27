@@ -514,6 +514,7 @@ let write_declared_meta
          ; microvm_backend = persisted_updated.microvm_backend
          ; microvm_memory = persisted_updated.microvm_memory
          ; microvm_cpus = persisted_updated.microvm_cpus
+         ; docker_limits = persisted_updated.docker_limits
          ; network_mode = persisted_updated.network_mode
          ; mention_targets = persisted_updated.mention_targets
          ; board_interests = persisted_updated.board_interests

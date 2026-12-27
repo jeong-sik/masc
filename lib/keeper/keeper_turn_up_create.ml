@@ -154,6 +154,7 @@ let create_keeper ~expected_config_revision (ctx : _ context)
         microvm_backend = p.profile_defaults.microvm_backend;
         microvm_memory = p.profile_defaults.microvm_memory;
         microvm_cpus = p.profile_defaults.microvm_cpus;
+        docker_limits = Keeper_meta_contract.docker_limits_for ~sandbox_profile p.profile_defaults;
         mention_targets;
         board_interests;
         created_at = now_iso ();

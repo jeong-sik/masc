@@ -4,9 +4,10 @@
 type t
 
 val build : Radio_sounds_reel.t -> Radio_station.Config.t -> at:float -> (t option, string) result
-(** Read one resolved roster, one library and the measurements of its
-    approved recordings. No cache repairs and no database writes.
-    [None] means there is no station library. *)
+(** After the first [Reel.refresh] attempt, read one resolved roster,
+    one library and the measurements of its approved recordings. A failed
+    load reports interrupted supply. [None] means a successful refresh
+    found no station library. No cache repairs or database writes. *)
 
 val current : t -> Radio_station.Config.t -> at:float -> (bool, string) result
 (** Same local day, roster revision and library publication. The caller

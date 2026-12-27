@@ -1,3 +1,3 @@
 ### Added
 
-- The OCaml station can show the newsroom three months of approved recordings, the first day without each kind, and shortages at real booking times. Reading a forecast does not repair playback files or reserve an on-air slot.
+- The OCaml calendar now calculates three months of recording availability and shortages at actual booking times. Connecting the forecast to the newsroom and the live worker is separate work.

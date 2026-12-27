@@ -67,7 +67,9 @@ type forecast = private {
 
 val forecast : view -> (forecast option, string) result
 (** Read-only. May check the master files. Call outside the station
-    transaction. [None] means the station has never used a library. *)
+    transaction after the first {!refresh} attempt. Before that attempt
+    the initial empty library is suspended. [None] means a successful
+    refresh found no library and the station has never required one. *)
 
 val ready : view -> clip -> channel:string -> at:float -> (bool, string) result
 (** The original list, file and calendar must still cover this start. *)

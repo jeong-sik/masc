@@ -109,7 +109,6 @@ export function StudyControl({ study, instance, unavailable, send, refresh }: {
   refresh: () => void
 }) {
   const [plan, setPlan] = useState(starterPlan)
-  const [connecting, showConnections] = useState(false)
   const [sending, setSending] = useState<'read' | 'review' | null>(null)
   const busy = sending !== null
   const lock = useRef(false)
@@ -180,17 +179,11 @@ export function StudyControl({ study, instance, unavailable, send, refresh }: {
       </div>
       ${jobs === null ? html`<p role="alert">이 설치가 요청한 모델 작업을 읽지 못했습니다.</p>`
         : jobs.length > 0 && html`
-          <div className="study-line">
-            <button type="button" className="btn-ghost" aria-expanded=${connecting}
-              onClick=${() => showConnections(open => !open)}>출제·채점 모델</button>
-            <small>처음에는 모델을 연결해야 문제가 옵니다.</small>
-          </div>
-          ${connecting && html`
-            <${ShellPart} name="출제·채점 모델" onFail=${() => showConnections(false)}>
-              <${Suspense} fallback=${html`<p role="status">모델 설정을 여는 중…</p>`}>
-                <${ModelSetup} jobs=${jobs} />
-              <//>
-            <//>`}
+          <${ShellPart} name="출제·채점 모델" resetKey=${target.declarationId}>
+            <${Suspense} fallback=${html`<p role="status">모델 설정을 여는 중…</p>`}>
+              <${ModelSetup} jobs=${jobs} />
+            <//>
+          <//>
         `}
       <${StudyTotals} data=${results} />
       ${latest && html`<p role="status">${sessionNote(latest)}</p>`}

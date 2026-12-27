@@ -1,13 +1,14 @@
 /** `3 Knowledge > Board`: the list of posts beside the one that is open. */
 
 import { useCallback, useEffect, useRef, useState } from 'react'
+import type { RecordSourceProxy } from 'relay-runtime'
 import type { BoardListQuery } from '../../__generated__/BoardListQuery.graphql'
 import type { BoardPostQuery } from '../../__generated__/BoardPostQuery.graphql'
 import { MasterDetail } from '../../components/primitives/master-detail'
 import { authSession, canAccessMemberWorkspace, sessionEpoch } from '../../core/auth'
 import { useLiveQuery } from '../../core/relay-live-query'
 import { html } from '../../lib/html'
-import type { BoardFeedPost } from './board/board-feed'
+import { boardFeedConnection, type BoardFeedPost } from './board/board-feed'
 import { BOARD_MOST_ROWS, OPENING_FILTERS, boardQuestion, type BoardFilters } from './board/board-filters'
 import { BoardList, boardListQuery, drawnFeeds } from './board/board-list'
 import { useBoardNotices } from './board/board-notices'
@@ -15,9 +16,19 @@ import { BoardPostPane, boardPostQuery, boardPostQuestion, boardPostRefusal, typ
 import type { BoardPostInChain } from './board/board-post-chain'
 import type { WorkspaceViewProps } from './types'
 
+function invalidateFeed(store: RecordSourceProxy, question: BoardListQuery['variables']) {
+  store.get(boardFeedConnection(question))?.invalidateRecord()
+}
+
+function invalidateThread(store: RecordSourceProxy, { postId }: BoardPostQuery['variables']) {
+  store.getRoot().getLinkedRecord('boardPost', { id: postId })?.invalidateRecord()
+}
+
 function BoardScreen({ entityId, route }: WorkspaceViewProps) {
-  const list = useLiveQuery<BoardListQuery>(boardListQuery, { mostRows: BOARD_MOST_ROWS })
-  const post = useLiveQuery<BoardPostQuery>(boardPostQuery, { mostRows: BOARD_MOST_ROWS, refusal: boardPostRefusal })
+  const list = useLiveQuery<BoardListQuery>(boardListQuery, { mostRows: BOARD_MOST_ROWS, invalidate: invalidateFeed })
+  const post = useLiveQuery<BoardPostQuery>(boardPostQuery, {
+    mostRows: BOARD_MOST_ROWS, refusal: boardPostRefusal, invalidate: invalidateThread,
+  })
   const [filters, setFilters] = useState(OPENING_FILTERS)
   const asked = useRef(filters)
   const [open, setOpen] = useState<OpenPost | null>(null)

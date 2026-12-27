@@ -56,6 +56,8 @@ export interface MasterDetailProps {
    * item. Left out, the panes are two views with no pick between them.
    */
   readonly selectionKey?: string | number | null
+  /** Keep this identity while the same detail acquires a different selection key. */
+  readonly scrollIdentity?: object
   /**
    * The detail has a view of its own while no row is picked, as the whole
    * Add-on rack has. No row leads to it, so a phone keeps the switch beside
@@ -202,12 +204,13 @@ export function MasterDetail(props: MasterDetailProps) {
     if (pane === 'master') props.onReturnToList?.()
   }
 
+  const scrollKey = props.scrollIdentity ?? props.selectionKey
   useEffect(() => {
-    if (props.selectionKey === undefined) return
+    if (scrollKey === undefined) return
     if (detailRef.current) {
       detailRef.current.scrollTop = 0
     }
-  }, [props.selectionKey])
+  }, [scrollKey])
 
   // The path is the one the click took, whatever its handlers did to the tree
   // on the way: it is read up to the pane and no further. A click that picks

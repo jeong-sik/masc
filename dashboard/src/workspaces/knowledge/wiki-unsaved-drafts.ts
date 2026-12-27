@@ -30,6 +30,8 @@ export interface WikiDraftState {
   readonly tags: string
   readonly body: string
   readonly note: string
+  /** A new page keeps its original editor while its slug and revision change. */
+  readonly creationIdentity?: object
   /** Edits share this object until a save commits. Reopening starts a new
    * base even if the page still has exactly the same revision and hash. */
   readonly base:

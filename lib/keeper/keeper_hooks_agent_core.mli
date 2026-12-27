@@ -179,7 +179,7 @@ type tool_stream_observation =
           journaled admitted response and admission; no streamed block backs
           them. *)
   | Client_reported of
-      { attempt : Runtime_native_tasks.attempt
+      { attempt : Runtime_attempt.t
       ; event : Keeper_client_event.t
       }
       (** An official client's report, with the exact dispatch that made it.

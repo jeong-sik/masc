@@ -178,9 +178,7 @@ let reported_cache_usage_of_turn_usage (usage : Runtime_claude_turn.turn_usage)
   }
 ;;
 
-(* [client_events] pairs the listener with the binding that ties a child or a
-   task to the input behind it. *)
-let claude_stream_callback ?client_events ?receipts ~keeper_name ~raw_trace_run ~turn_count
+let claude_stream_callback ?on_client_event ?receipts ~keeper_name ~raw_trace_run ~turn_count
     ~on_usage_report ~position ~on_compacted on_event =
   (* The result frame's uuid is the response identity the completion hook
      also writes for a Claude Code turn; the session is the conversation. *)
@@ -204,7 +202,7 @@ let claude_stream_callback ?client_events ?receipts ~keeper_name ~raw_trace_run 
       on_usage_report
   in
   let emit event = Option.iter (fun callback -> callback event) on_event in
-  let tell event = Option.iter (fun (_, report) -> report event) client_events in
+  let tell event = Option.iter (fun report -> report event) on_client_event in
   let next_tool_index = ref 1 in
   let content_indexes = Hashtbl.create 8 in
   let closed_content = Hashtbl.create 8 in
@@ -252,14 +250,6 @@ let claude_stream_callback ?client_events ?receipts ~keeper_name ~raw_trace_run 
       let index = content_index block Runtime_claude_stream_event.Thinking_content in
       emit (Agent_core.Types.ContentBlockDelta
         { index; delta = Agent_core.Types.ThinkingDelta text })
-    | Runtime_claude_stream_event.Child_content_observed content ->
-      (* Child content never enters root SSE, content indexes or usage. *)
-      Option.iter
-        (fun (binding, report) ->
-           report
-             (Keeper_client_event.Child_content
-                (Keeper_claude_task_binding.observe_child binding content)))
-        client_events
     | Runtime_claude_stream_event.Content_block_stopped {block; channel} ->
       Option.iter stop_content (Hashtbl.find_opt content_indexes (block, channel))
     | Runtime_claude_stream_event.Dynamic_tool_started
@@ -324,16 +314,6 @@ let claude_stream_callback ?client_events ?receipts ~keeper_name ~raw_trace_run 
              ; tool_name = observation.tool_name
              })
       end
-    | Runtime_claude_stream_event.Native_task_observed observation ->
-      Option.iter
-        (fun (binding, report) ->
-           match Keeper_claude_task_binding.bind_task binding observation with
-           | Ok bound -> report (Keeper_client_event.Native_task bound)
-           | Error reason ->
-             Log.Runtime_agent.debug
-               "Claude native task input binding unavailable: %s"
-               (Keeper_claude_task_binding.rejection_to_string reason))
-        client_events
     | Runtime_claude_stream_event.Native_tool_progress {identity; progress} ->
       Option.iter
         (fun block_index ->
@@ -887,13 +867,11 @@ let observe_stream_effect ~built_ins ~effect_cell (event : Runtime_claude_stream
   | Runtime_claude_stream_event.Turn_started _
   | Runtime_claude_stream_event.Text_delta _
   | Runtime_claude_stream_event.Thinking_delta _
-  | Runtime_claude_stream_event.Child_content_observed _
   | Runtime_claude_stream_event.Content_block_stopped _
   | Runtime_claude_stream_event.Dynamic_tool_started _
   | Runtime_claude_stream_event.Dynamic_tool_finished _
   | Runtime_claude_stream_event.Native_tool_finished _
   | Runtime_claude_stream_event.Native_tool_progress _
-  | Runtime_claude_stream_event.Native_task_observed _
   | Runtime_claude_stream_event.Usage_windows_reported _
   | Runtime_claude_stream_event.Provider_retry_observed _
   | Runtime_claude_stream_event.Conversation_compacted
@@ -1529,11 +1507,6 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
     in
     let turn_result =
       Claim.run claim (fun () ->
-        (* This scope owns one actual CLI invocation, not the routed candidate or
-           its capacity retries. Input observations precede native registration. *)
-        let client_events =
-          Option.map (fun report -> Keeper_claude_task_binding.create (), report) on_client_event
-        in
         let on_input_observation
             (observation : Runtime_claude_input_attribution.observation) =
           (* An interrupted user-message write has unknown delivery even when
@@ -1541,21 +1514,18 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
              effects can bypass MASC ([Client_default]) that delivery is safety
              evidence; under [Granted _] no mutating built-in can run without
              MASC interception. *)
-          (match observation.phase with
-           | Runtime_claude_input_attribution.Write_unknown ->
-             input_write_started := true;
-             note_uncertain_delivery ()
-           | Runtime_claude_input_attribution.Written
-           | Runtime_claude_input_attribution.Consumed
-           | Runtime_claude_input_attribution.Settled _ ->
-             input_write_started := true
-           | Runtime_claude_input_attribution.Prepared -> ());
-          Option.iter
-            (fun (binding, _) -> Keeper_claude_task_binding.observe_input binding observation)
-            client_events
+          match observation.phase with
+          | Runtime_claude_input_attribution.Write_unknown ->
+            input_write_started := true;
+            note_uncertain_delivery ()
+          | Runtime_claude_input_attribution.Written
+          | Runtime_claude_input_attribution.Consumed
+          | Runtime_claude_input_attribution.Settled _ ->
+            input_write_started := true
+          | Runtime_claude_input_attribution.Prepared -> ()
         in
         let observe_stream =
-          claude_stream_callback ?client_events ?receipts
+          claude_stream_callback ?on_client_event ?receipts
             ~keeper_name ~raw_trace_run ~turn_count
             ~on_usage_report
             ~position:

@@ -173,7 +173,7 @@ val run_named :
     (unit -> Keeper_official_client_host.composed_context option) ->
   ?on_official_client_tool_boundary:
     (tool_name:string -> (Keeper_official_client_host.host_stop option, Agent_core.Error.t) result) ->
-  ?on_client_event:(attempt:Runtime_native_tasks.attempt -> Keeper_client_event.t -> unit) ->
+  ?on_client_event:(attempt:Runtime_attempt.t -> Keeper_client_event.t -> unit) ->
   (* What an official client reports beside its content, with the dispatch it
      came from. Agent Core candidates report none. *)
   ?on_official_client_usage_report:

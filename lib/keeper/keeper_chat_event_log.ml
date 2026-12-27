@@ -246,7 +246,7 @@ let keeper_chat_event_to_json event =
   | Agent_core_stream_connected -> type_tag "agent_core_stream_connected" []
   | Provider_retry_observed {attempt; retry} ->
     type_tag "provider_retry_observed"
-      ["attempt", Runtime_native_tasks.attempt_to_json attempt;
+      ["attempt", Runtime_attempt.to_json attempt;
        "retry", Runtime_claude_api_retry.to_json retry]
   | Agent_core_runtime_attempt_started { runtime_id; attempt_index } ->
     type_tag
@@ -512,7 +512,7 @@ let keeper_chat_event_of_json json =
     | "provider_retry_observed" ->
       let* fields = Json_decode_fields.object_fields
           ~context:"provider retry event" ~required:["type";"attempt";"retry"] json in
-      let* attempt = Runtime_native_tasks.attempt_of_json (List.assoc "attempt" fields) in
+      let* attempt = Runtime_attempt.of_json (List.assoc "attempt" fields) in
       let* retry = Runtime_claude_api_retry.of_json (List.assoc "retry" fields)
         |> Result.map_error Runtime_claude_api_retry.error_to_string in
       Ok (Provider_retry_observed {attempt; retry})

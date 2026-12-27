@@ -23,7 +23,7 @@ let can_move_a_lamp : Input.t -> bool = function
       {
         keeper = _;
         change =
-          ( Turn_preview | Chat | Native_tasks | Child_content
+          ( Turn_preview | Chat
           | Async_requests | Asks | Tool_approval_waits
           | Tool_approval_mode
           | Waiting_inventory

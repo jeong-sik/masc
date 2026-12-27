@@ -11,8 +11,6 @@ type t
 
 val create :
   base_path:string ->
-  keeper_name:string ->
-  source:Keeper_native_task_journal.source ->
   redaction:Keeper_secret_redaction.t ->
   generation:int ->
   stored_attachments:(Ids.Execution_id.t -> Agent_core_sha256.t list) ->
@@ -31,10 +29,7 @@ val on_observation :
 (** What the turn driver or an official client reports beside the stream.
     [Error] is a report that contradicts the calls the stream showed. It has
     been published as a protocol error; whether the turn goes on is the
-    caller's to say.
-
-    A child's content and a native task have journals of their own. They are
-    kept there even after {!close}. *)
+    caller's to say. *)
 
 val tool_occurrence :
   t -> Agent_core.Tool_contract.Invocation.t -> Keeper_chat_events.tool_stream_occurrence option

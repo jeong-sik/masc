@@ -226,7 +226,7 @@ let test_projection_closes_open_items () =
   let retry =
     E.Provider_retry_observed
       { attempt =
-          { Runtime_native_tasks.routing_run_id = "routing-6"; runtime_id = "claude"
+          { Runtime_attempt.routing_run_id = "routing-6"; runtime_id = "claude"
           ; lane_attempt_index = 0 }
       ; retry =
           { Runtime_claude_api_retry.observation_id = "retry-6"; attempt = 1

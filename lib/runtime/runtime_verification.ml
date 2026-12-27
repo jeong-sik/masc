@@ -912,14 +912,12 @@ let verify ~secure_random ~sw ~net ~mgr ~clock ?fs ~cwd ~cwd_path ~timeout_s ~ac
                | Runtime_claude_stream_event.Conversation_compacted
                | Runtime_claude_stream_event.Turn_started _ | Runtime_claude_stream_event.Text_delta _
                | Runtime_claude_stream_event.Thinking_delta _
-               | Runtime_claude_stream_event.Child_content_observed _
                | Runtime_claude_stream_event.Content_block_stopped _
                | Runtime_claude_stream_event.Dynamic_tool_started _
                | Runtime_claude_stream_event.Dynamic_tool_finished _
                | Runtime_claude_stream_event.Native_tool_started _
                | Runtime_claude_stream_event.Native_tool_finished _
                | Runtime_claude_stream_event.Native_tool_progress _
-               | Runtime_claude_stream_event.Native_task_observed _
                | Runtime_claude_stream_event.Usage_windows_reported _
                | Runtime_claude_stream_event.Usage_reported _ | Runtime_claude_stream_event.Turn_finished _
                  -> refusal_before_deadline := None)

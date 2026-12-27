@@ -73,7 +73,7 @@ let source ~base_path (name : W.custom_name) : (source, string) result =
       (Journal
          [ E.Provider_retry_observed
              { attempt =
-                 { Runtime_native_tasks.routing_run_id = "routing-1"
+                 { Runtime_attempt.routing_run_id = "routing-1"
                  ; runtime_id = "claude-fixture"
                  ; lane_attempt_index = 1
                  }

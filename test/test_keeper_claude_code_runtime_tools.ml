@@ -784,7 +784,7 @@ let test_root_heartbeat_reaches_scoped_journal_and_tui ?(retry = false) () =
               List.iter (fun events -> check (list string)
                 "actual heartbeat never flushes a retained model secret prefix" [] (fragments events))
                 [F.events direct; List.map (fun (line:J.journaled_event) -> line.event) (read_journal ())])
-        | Provider_retry _ | Child_content _ | Native_task _ | Native_tool_completion _ | Tool_result _ -> () in
+        | Provider_retry _ | Native_tool_completion _ | Tool_result _ -> () in
       let frame event = Yojson.Safe.to_string (`Assoc ["type",`String "stream_event";
         "session_id",`String "__SESSION__";"parent_tool_use_id",`Null;"event",event]) in
       let kind = if thinking then "thinking" else "text" in

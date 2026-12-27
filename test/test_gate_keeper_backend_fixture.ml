@@ -133,15 +133,8 @@ let stream_text_deltas events =
     (function Keeper_chat_events.Text_delta {text=text; _} -> Some text | _ -> None)
     events
 
-let turn_stream ?(stored_attachments = fun _ -> []) ~base_dir ~keeper_name ~redaction ~publish () =
-  let operation_id =
-    match Keeper_owner.Chat_operation.Operation_id.of_string "kmsg-turn-stream" with
-    | Ok operation_id -> operation_id
-    | Error detail -> fail detail
-  in
-  Keeper_turn_stream.create ~base_path:base_dir ~keeper_name
-    ~source:(Keeper_native_task_journal.Operation operation_id) ~redaction ~generation:0
-    ~stored_attachments ~publish
+let turn_stream ?(stored_attachments = fun _ -> []) ~base_dir ~redaction ~publish () =
+  Keeper_turn_stream.create ~base_path:base_dir ~redaction ~generation:0 ~stored_attachments ~publish
 
 let feed stream = List.iter (fun event ->
   let (_ : int) = Keeper_turn_stream.on_event stream event in ())

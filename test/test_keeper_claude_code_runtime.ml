@@ -19,5 +19,4 @@ let () =
        ; Test_keeper_claude_code_runtime_refusals.suites
        ; Test_keeper_claude_code_runtime_login.suites
        ; Test_keeper_claude_code_runtime_writers.suites
-       ; Test_keeper_claude_code_runtime_journals.suites
        ])

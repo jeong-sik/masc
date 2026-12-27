@@ -46,14 +46,12 @@ let observe t (event : Runtime_claude_stream_event.stream_event) =
        <- String_util.utf8_suffix ~max_bytes:Keeper_turn_preview.tail_bytes (t.text_tail ^ text);
        t.unsent <- true)
    | Thinking_delta _
-   | Child_content_observed _
    | Content_block_stopped _
    | Dynamic_tool_started _
    | Dynamic_tool_finished _
    | Native_tool_started _
    | Native_tool_finished _
    | Native_tool_progress _
-   | Native_task_observed _
    | Usage_windows_reported _
    | Provider_retry_observed _
    | Conversation_compacted

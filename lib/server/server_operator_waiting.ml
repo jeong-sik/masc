@@ -272,7 +272,7 @@ let source_of_input : Server_observation_input.t -> source option = function
   | Gate (Installation_asks _) -> Some Installation_questions
   | Keeper
       { change =
-          ( Phase _ | Composite | Row | Turn | Turn_preview | Chat | Native_tasks | Child_content
+          ( Phase _ | Composite | Row | Turn | Turn_preview | Chat
           | Async_requests | Tool_approval_mode | Event_queue
           | Waiting_inventory _ )
       ; keeper = (_ : string)

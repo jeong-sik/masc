@@ -1281,7 +1281,7 @@ let test_turn_stream_publishes_nothing_after_it_closed () =
     let keeper_name = "closed-stream-keeper" in
     let published = ref [] in
     let stream =
-      turn_stream ~base_dir ~keeper_name
+      turn_stream ~base_dir
         ~redaction:(Keeper_secret_redaction.snapshot ~base_path:base_dir ~keeper_name)
         ~publish:(fun event -> published := event :: !published)
         ()
@@ -1310,7 +1310,7 @@ let test_turn_stream_shows_what_a_call_made_behind_its_result () =
       Agent_core_sha256.digest_string (Ids.Execution_id.to_string execution_id)
     in
     let stream =
-      turn_stream ~base_dir ~keeper_name
+      turn_stream ~base_dir
         ~redaction:(Keeper_secret_redaction.snapshot ~base_path:base_dir ~keeper_name)
         ~stored_attachments:(fun execution_id ->
           reads := execution_id :: !reads;
@@ -1370,7 +1370,7 @@ let test_turn_stream_keeps_a_result_that_waited_while_the_turn_stopped () =
     let written, finish_writing = Eio.Promise.create () in
     let disk_is_slow = ref false in
     let stream =
-      turn_stream ~base_dir ~keeper_name
+      turn_stream ~base_dir
         ~redaction:(Keeper_secret_redaction.snapshot ~base_path:base_dir ~keeper_name)
         ~publish:(fun _ -> if !disk_is_slow then Eio.Promise.await written)
         ()
@@ -1403,7 +1403,7 @@ let test_turn_stream_names_a_result_of_a_call_it_never_saw () =
     let keeper_name = "unknown-result-keeper" in
     let published = ref [] in
     let stream =
-      turn_stream ~base_dir ~keeper_name
+      turn_stream ~base_dir
         ~redaction:(Keeper_secret_redaction.snapshot ~base_path:base_dir ~keeper_name)
         ~stored_attachments:(fun _ -> fail "unmapped results have no files to read")
         ~publish:(fun event -> published := event :: !published)

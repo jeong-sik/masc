@@ -244,7 +244,7 @@ let test_keeper_stream_journal_and_bus_redact_a_secret_split_across_deltas () =
         ()
     in
     let stream =
-      turn_stream ~base_dir ~keeper_name ~redaction ~publish:(Keeper_chat_events.publish bus) ()
+      turn_stream ~base_dir ~redaction ~publish:(Keeper_chat_events.publish bus) ()
     in
     feed stream
       [ MessageStart { id = "turn-1"; model = "codex"; usage = None }

@@ -255,8 +255,8 @@ let test_usage_windows_are_reported_without_changing_the_turn () =
   let reports = ref [] in
   let on_stream_event = function
     | Runtime_claude_stream_event.Usage_windows_reported report -> reports := report :: !reports
-    | Turn_started _ | Text_delta _ | Thinking_delta _ | Child_content_observed _ | Content_block_stopped _ | Dynamic_tool_started _ | Dynamic_tool_finished _
-    | Native_tool_started _ | Native_tool_finished _ | Native_tool_progress _ | Native_task_observed _ | Provider_retry_observed _ | Conversation_compacted
+    | Turn_started _ | Text_delta _ | Thinking_delta _ | Content_block_stopped _ | Dynamic_tool_started _ | Dynamic_tool_finished _
+    | Native_tool_started _ | Native_tool_finished _ | Native_tool_progress _ | Provider_retry_observed _ | Conversation_compacted
     | Usage_reported _ | Turn_finished _ -> ()
   in
   with_fixture
@@ -682,8 +682,8 @@ let test_quota_refusal_still_reports_the_turns_spend () =
       reported :=
         (turn_id, model, usage.input_tokens, usage.output_tokens, usage.cache_read_input_tokens)
         :: !reported
-    | Turn_started _ | Text_delta _ | Thinking_delta _ | Child_content_observed _ | Content_block_stopped _ | Dynamic_tool_started _ | Dynamic_tool_finished _
-    | Native_tool_started _ | Native_tool_finished _ | Native_tool_progress _ | Native_task_observed _ | Usage_windows_reported _
+    | Turn_started _ | Text_delta _ | Thinking_delta _ | Content_block_stopped _ | Dynamic_tool_started _ | Dynamic_tool_finished _
+    | Native_tool_started _ | Native_tool_finished _ | Native_tool_progress _ | Usage_windows_reported _
     | Provider_retry_observed _ | Conversation_compacted | Turn_finished _ -> ()
   in
   with_fixture
@@ -727,8 +727,8 @@ let test_quota_refusal_before_any_response_reports_no_spend () =
   let reported = ref 0 in
   let on_stream_event = function
     | Runtime_claude_stream_event.Usage_reported _ -> incr reported
-    | Turn_started _ | Text_delta _ | Thinking_delta _ | Child_content_observed _ | Content_block_stopped _ | Dynamic_tool_started _ | Dynamic_tool_finished _
-    | Native_tool_started _ | Native_tool_finished _ | Native_tool_progress _ | Native_task_observed _ | Usage_windows_reported _
+    | Turn_started _ | Text_delta _ | Thinking_delta _ | Content_block_stopped _ | Dynamic_tool_started _ | Dynamic_tool_finished _
+    | Native_tool_started _ | Native_tool_finished _ | Native_tool_progress _ | Usage_windows_reported _
     | Provider_retry_observed _ | Conversation_compacted | Turn_finished _ -> ()
   in
   let before_nonzero = latest_seq () in
@@ -757,8 +757,8 @@ let test_result_of_another_session_reports_no_spend () =
   let reported = ref 0 in
   let on_stream_event = function
     | Runtime_claude_stream_event.Usage_reported _ -> incr reported
-    | Turn_started _ | Text_delta _ | Thinking_delta _ | Child_content_observed _ | Content_block_stopped _ | Dynamic_tool_started _ | Dynamic_tool_finished _
-    | Native_tool_started _ | Native_tool_finished _ | Native_tool_progress _ | Native_task_observed _ | Usage_windows_reported _
+    | Turn_started _ | Text_delta _ | Thinking_delta _ | Content_block_stopped _ | Dynamic_tool_started _ | Dynamic_tool_finished _
+    | Native_tool_started _ | Native_tool_finished _ | Native_tool_progress _ | Usage_windows_reported _
     | Provider_retry_observed _ | Conversation_compacted | Turn_finished _ -> ()
   in
   with_fixture
@@ -1066,10 +1066,6 @@ let test_child_body_is_not_root_response_evidence () =
     (fun path ->
       run_fixture ~on_stream_event:(fun event -> events := event :: !events) path
       |> check_quota_observation ~tool_effect_attempted:false ~response_emitted:false;
-      check int "child bodies retain absent message id" 2
-        (List.length (List.filter (function
-          | Runtime_claude_stream_event.Child_content_observed {message_id=None; _} -> true
-          | _ -> false) !events));
       check bool "child reasoning/text cannot become root evidence" true
         (List.for_all (function
           | Runtime_claude_stream_event.Text_delta _ | Thinking_delta _ -> false
@@ -1135,12 +1131,6 @@ let test_child_partial_frames_leave_root_stream_intact () =
     check (list string) "root stream carries only root text" ["MASC_CLAUDE_OK"]
       (List.filter_map (function
         | Runtime_claude_stream_event.Text_delta {text; _} | Thinking_delta {text; _} -> Some text
-        | _ -> None) events);
-    check (list (pair string string)) "child body is published once, from its complete envelope"
-      ["parent-agent", "CHILD_ONLY"]
-      (List.filter_map (function
-        | Runtime_claude_stream_event.Child_content_observed {parent_tool_use_id; text; _} ->
-            Some (parent_tool_use_id, text)
         | _ -> None) events))
 ;;
 
@@ -1167,9 +1157,9 @@ let test_child_diagnostic_body_is_excluded_but_tools_survive () =
       (match run_fixture ~on_stream_event:(fun event -> events := event :: !events) path with
        | Ok turn -> check string "diagnostic cannot supply root reply" "" turn.text
        | Error error -> fail (Runtime_claude_error.error_to_string error));
-      check bool "diagnostic body cannot publish child or root content" true
+      check bool "diagnostic body cannot publish root content" true
         (List.for_all (function
-          | Runtime_claude_stream_event.Child_content_observed _ | Text_delta _ | Thinking_delta _ -> false
+          | Runtime_claude_stream_event.Text_delta _ | Thinking_delta _ -> false
           | _ -> true) !events);
       check bool "child diagnostic native start still observed" true
         (List.exists (function Runtime_claude_stream_event.Native_tool_started
@@ -1229,8 +1219,8 @@ let test_api_diagnostic_preserves_native_effects () =
                   | Runtime_claude_stream_event.Native_tool_started _ | Native_tool_finished _ ->
                     true
                   | Turn_started _ | Usage_windows_reported _ | Provider_retry_observed _ | Conversation_compacted
-                  | Native_tool_progress _ | Native_task_observed _ | Usage_reported _ -> false
-                  | Text_delta _ | Thinking_delta _ | Child_content_observed _ | Content_block_stopped _
+                  | Native_tool_progress _ | Usage_reported _ -> false
+                  | Text_delta _ | Thinking_delta _ | Content_block_stopped _
                   | Dynamic_tool_started _
                   | Dynamic_tool_finished _
                   | Turn_finished _ -> fail "native-only turn emitted response content")

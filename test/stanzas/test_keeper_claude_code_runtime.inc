@@ -4,7 +4,6 @@
    test_keeper_claude_code_runtime
    test_keeper_claude_code_runtime_fixture
    test_keeper_claude_code_runtime_inference
-   test_keeper_claude_code_runtime_journals
    test_keeper_claude_code_runtime_login
    test_keeper_claude_code_runtime_refusals
    test_keeper_claude_code_runtime_sessions

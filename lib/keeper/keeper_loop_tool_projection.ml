@@ -60,9 +60,7 @@ let on_tool_stream_observation t
      | Error detail -> record_rejection t detail)
   | Keeper_hooks_agent_core.Client_reported
       { event =
-          ( Child_content _
-          | Provider_retry _
-          | Native_task _
+          ( Provider_retry _
           | Native_tool_progress _
           | Native_tool_completion _ )
       ; attempt = _

@@ -51,7 +51,7 @@ export function masterPanel(host, initial, { change, fail }) {
     </div>
     <div class="ms-master-knobs"></div>
     <p>전체 믹스에 순서대로 적용합니다. MIDI와 GP 파일에는 넣지 않습니다.
-    WAV를 만들 때 효과와 출력 음량을 고를 수 있습니다.</p>
+    오디오를 내보낼 때 효과와 출력 음량을 고를 수 있습니다.</p>
     <output data-master="status" role="status"></output>`
   const pick = key => host.querySelector('[data-master=' + key + ']')
   const control = pick('enable'), preset = pick('preset'), name = pick('name'), status = pick('status')

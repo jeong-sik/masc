@@ -1,0 +1,163 @@
+// Same keyboard increments as the dashboard's SplitHandle. The add-on
+// measures the space left by the toolbars after the dialog opens.
+const step = 16
+const largeStep = 48
+const scoreRoom = 128
+const toolRoom = 96
+const size = '--gp-tools-height'
+let nextId = 0
+
+export function panelDivider(node) {
+  const main = node.parentElement, panel = node.nextElementSibling
+  const tabs = panel.querySelector(':scope > nav')
+  const doc = node.ownerDocument, view = doc.defaultView
+  const events = new view.AbortController()
+  const { signal } = events
+  const generatedId = !panel.id
+  if (generatedId) {
+    let id
+    do { id = 'ms-gp-tools-' + ++nextId } while (doc.getElementById(id))
+    panel.id = id
+  }
+  const named = panel.hasAttribute('aria-label')
+  if (!named) panel.setAttribute('aria-label', tabs.getAttribute('aria-label'))
+  node.setAttribute('role', 'separator')
+  node.setAttribute('aria-label', panel.getAttribute('aria-label'))
+  node.setAttribute('aria-controls', panel.id)
+  node.setAttribute('aria-orientation', 'horizontal')
+  node.title = '도구 높이 조절 · ↑ ↓로 이동, Shift로 크게 이동, Enter 또는 두 번 클릭으로 초기화'
+  node.setAttribute('aria-description', node.title)
+  let limits, height, preferred, drag
+
+  function paint(value) {
+    if (!limits) return
+    const next = Math.max(limits.min, Math.min(limits.max, Math.round(value ?? limits.initial)))
+    if (next === height) return
+    height = next
+    main.style.setProperty(size, height + 'px')
+    node.setAttribute('aria-valuenow', String(height))
+    node.setAttribute('aria-valuetext', '도구 높이 ' + height + '픽셀')
+  }
+
+  function finish(commit) {
+    if (!drag) return
+    const { id, start } = drag
+    drag = null
+    if (commit && height !== start) preferred = height
+    delete node.dataset.dragging
+    if (node.hasPointerCapture?.(id)) node.releasePointerCapture(id)
+    paint(preferred)
+  }
+
+  function deactivate() {
+    limits = null
+    finish(false)
+    height = undefined
+    node.tabIndex = -1
+    node.removeAttribute('aria-valuenow')
+    node.removeAttribute('aria-valuetext')
+    node.removeAttribute('aria-valuemin')
+    node.removeAttribute('aria-valuemax')
+    main.style.removeProperty(size)
+  }
+
+  function measure() {
+    if (signal.aborted) return
+    const rail = node.offsetHeight, navigation = tabs.offsetHeight
+    const room = main.clientHeight - rail - navigation
+    // CSS removes the handle for the desktop side inspector. Its two
+    // columns never consume the stored height of the last bottom panel.
+    if (!rail || room < 2) return deactivate()
+    // Split the space left after the tab strip. On short screens reserve
+    // one third for each scroll area, keeping the middle third adjustable.
+    const reserve = Math.max(1, Math.floor(room / 3))
+    limits = {
+      min: navigation + Math.min(toolRoom, reserve),
+      max: navigation + room - Math.min(scoreRoom, reserve),
+      initial: navigation + Math.round(room / 2),
+    }
+    node.tabIndex = 0
+    node.setAttribute('aria-valuemin', String(limits.min))
+    node.setAttribute('aria-valuemax', String(limits.max))
+    paint(drag ? drag.proposed : preferred)
+  }
+
+  function reset() {
+    if (!limits) return
+    finish(false)
+    preferred = undefined
+    paint(preferred)
+  }
+  // A tab switch can focus the divider before the resize observer runs.
+  node.addEventListener('focus', measure, { signal })
+  node.addEventListener('dblclick', reset, { signal })
+  node.addEventListener('keydown', event => {
+    if (!limits || event.defaultPrevented || event.isComposing || event.altKey || event.metaKey || event.ctrlKey) return
+    if (drag) {
+      if (event.key !== 'Escape') return
+      finish(false)
+    } else {
+      const delta = event.shiftKey ? largeStep : step
+      switch (event.key) {
+        case 'ArrowUp': paint(height + delta); break
+        case 'ArrowDown': paint(height - delta); break
+        case 'Home': paint(limits.min); break
+        case 'End': paint(limits.max); break
+        case 'Enter': reset(); break
+        default: return
+      }
+      if (event.key !== 'Enter') preferred = height
+    }
+    event.preventDefault()
+    event.stopPropagation()
+  }, { signal })
+
+  node.addEventListener('pointerdown', event => {
+    if (drag || event.button !== 0 || !event.isPrimary) return
+    measure()
+    if (!limits) return
+    event.preventDefault()
+    node.focus({ preventScroll: true })
+    // The view listeners below cover a pointer outside the grip even
+    // when capture is unavailable or focus changed the active pointer.
+    try { node.setPointerCapture?.(event.pointerId) } catch (error) {
+      if (error.name !== 'NotFoundError') throw error
+    }
+    drag = { id: event.pointerId, y: event.clientY, start: height, proposed: height }
+    node.dataset.dragging = 'true'
+  }, { signal })
+  const tracking = { signal, capture: true }
+  view.addEventListener('pointermove', event => {
+    if (!drag || event.pointerId !== drag.id) return
+    if (event.target !== node) event.stopPropagation()
+    drag.proposed = drag.start + drag.y - event.clientY
+    paint(drag.proposed)
+  }, tracking)
+  view.addEventListener('pointerup', event => {
+    if (!drag || event.pointerId !== drag.id) return
+    // Without capture, a touch ending over the score would select a note.
+    if (event.target !== node) event.stopPropagation()
+    finish(true)
+  }, tracking)
+  function cancel(event) {
+    if (drag && event.pointerId === drag.id) finish(false)
+  }
+  node.addEventListener('lostpointercapture', cancel, { signal })
+  view.addEventListener('pointercancel', cancel, tracking)
+  view.addEventListener('blur', () => finish(false), { signal })
+
+  const observer = new ResizeObserver(measure)
+  observer.observe(main)
+  observer.observe(node)
+  observer.observe(tabs)
+  measure()
+  return () => {
+    if (signal.aborted) return
+    events.abort()
+    observer.disconnect()
+    deactivate()
+    node.removeAttribute('aria-controls')
+    if (generatedId) panel.removeAttribute('id')
+    if (!named) panel.removeAttribute('aria-label')
+  }
+}

@@ -4,7 +4,7 @@
   border-radius:9px; padding:0; margin:auto; overflow:hidden; box-shadow:var(--shadow-2);
   font-size:13px; color-scheme:inherit; container-type:inline-size;
 }
-.ms-gp-editor[open] { display:grid; grid-template-rows:auto auto minmax(0,1fr) auto }
+.ms-gp-editor[open] { display:grid; grid-template-rows:auto auto minmax(10rem,1fr) auto; overflow-y:auto }
 .ms-gp-editor::backdrop { background:color-mix(in srgb, var(--bg-0) 64%, transparent) }
 .ms-gp-editor > :is(header,footer,.ms-gp-location),.ms-gp-main :is(nav,.ms-gp-flags) {
   display:flex; align-items:center; flex-wrap:wrap; gap:6px;
@@ -41,19 +41,43 @@
 .ms-gp-location [data-gp=profile] { margin-left:auto }
 .ms-gp-editor button[data-gp=entry] { font-variant-numeric:tabular-nums; color:var(--brass-1) }
 .ms-gp-editor button[data-gp=entry].is-entering { background:var(--brass-soft); border-color:var(--brass-border) }
-.ms-gp-main { display:grid; grid-template-columns:minmax(0,1fr) min(23rem,36%); min-height:0 }
+.ms-gp-main {
+  display:grid; min-height:0; min-width:0; grid-template-columns:minmax(0,1fr);
+  grid-template-rows:minmax(0,1fr) auto var(--gp-tools-height,50%);
+}
 .ms-gp-main .ms-score { min-width:0; overflow:auto; scrollbar-gutter:stable; overscroll-behavior:contain }
 .ms-gp-main .ms-score:focus-visible { outline-offset:-3px }
 .ms-gp-main svg { cursor:crosshair; max-width:none }
-.ms-gp-main aside { min-height:0; min-width:0; display:grid; grid-template-rows:auto minmax(0,1fr); border-left:1px solid var(--line-1) }
-.ms-gp-main nav { background:var(--bg-2); padding:8px; gap:4px; border-bottom:1px solid var(--line-1) }
+.ms-gp-main > [data-gp=divider] {
+  display:grid; place-items:center; cursor:row-resize; block-size:24px; box-sizing:border-box;
+  border-block:1px solid var(--line-1); background:var(--bg-1); color:var(--fg-3);
+  user-select:none; -webkit-user-select:none; touch-action:none;
+}
+.ms-gp-main > [data-gp=divider]::before {
+  content:""; width:min(4rem,32%); height:4px; border-radius:4px; background:currentColor;
+}
+.ms-gp-main > [data-gp=divider]:is(:hover,:focus-visible,[data-dragging]) {
+  color:var(--brass-1); background:var(--brass-soft); border-color:var(--brass-border); outline-offset:-3px;
+}
+.ms-gp-main > aside { min-height:0; min-width:0; display:grid; grid-template-columns:minmax(0,1fr); grid-template-rows:auto minmax(0,1fr) }
+.ms-gp-main > aside > nav[data-gp=tabs] {
+  background:var(--bg-2); padding:4px 8px; gap:4px; border-bottom:1px solid var(--line-1);
+  min-width:0; flex-wrap:nowrap; overflow:auto;
+}
 .ms-gp-editor :is(nav,.ms-gp-flags) button { border-color:transparent; flex:auto; white-space:nowrap }
 .ms-gp-editor button[aria-pressed=true] { color:var(--brass-1); background:var(--brass-soft); border-color:var(--brass-border) }
-.ms-gp-main :is([data-gp=tools],[data-gp=compose]) { min-width:0; overflow:auto; padding:10px; overscroll-behavior:contain; scrollbar-gutter:stable }
-.ms-gp-main:has([data-gp=compose]:not([hidden])) { grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(0,1fr) minmax(0,.9fr) }
-.ms-gp-main:has([data-gp=compose]:not([hidden])) aside { border-left:none; border-top:1px solid var(--line-2) }
-.ms-gp-main:has([data-gp=compose]:not([hidden])) nav { padding-block:4px; flex-wrap:nowrap; overflow:auto }
-.ms-gp-main [data-gp=compose] { padding:0; background:var(--bg-1) }
+.ms-gp-main > aside > section { min-width:0; min-height:0; overflow:auto; overscroll-behavior:contain; scrollbar-gutter:stable }
+.ms-gp-main [data-gp=tools] { padding:10px }
+.ms-gp-main > aside > :is([data-gp=compose],[data-gp=mix],[data-gp=practice]) { background:var(--bg-1) }
+/* The inspector docks at the side on wide screens. */
+@container (width > 47rem) {
+  .ms-gp-main:has(> aside > [data-gp=tools]:not([hidden])) {
+    grid-template-columns:minmax(0,1fr) min(23rem,36%); grid-template-rows:minmax(0,1fr);
+  }
+  .ms-gp-main:has(> aside > [data-gp=tools]:not([hidden])) > [data-gp=divider] { display:none }
+  .ms-gp-main > aside:has(> [data-gp=tools]:not([hidden])) { border-left:1px solid var(--line-1) }
+  .ms-gp-main > aside:has(> [data-gp=tools]:not([hidden])) > nav { padding-block:8px; flex-wrap:wrap }
+}
 .ms-gp-main [data-gp=compose] :is([data-gp=harmonyInfo],[data-gp=coachInfo],.ms-keeper) {
   font-size:12px; line-height:1.5; margin:0; padding:5px 12px; overflow-wrap:anywhere;
 }
@@ -92,16 +116,23 @@
 .ms-gp-selected-note { outline:2px solid var(--focus); outline-offset:3px; border-radius:3px; background:var(--brass-soft) }
 .ms-gp-playing { background:var(--selection-bg-inactive); border-inline:2px solid var(--focus) }
 @container (max-width: 47rem) {
-  .ms-gp-main { grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(0,1.1fr) minmax(0,1fr) }
-  .ms-gp-main aside { border-left:none; border-top:1px solid var(--line-2) }
-  .ms-gp-editor > :is(header,footer,.ms-gp-location),.ms-gp-main nav { padding:5px; gap:4px }
+  .ms-gp-editor > :is(header,footer,.ms-gp-location) { padding:5px; gap:4px }
   .ms-gp-editor > header { display:grid; grid-template-columns:auto minmax(0,1fr) auto auto auto }
   .ms-gp-actions { display:flex; grid-column:1/-1; grid-row:2; order:1; gap:4px; min-width:0; overflow:auto }
   .ms-gp-editor > header > :not(.ms-gp-actions) { grid-row:1 }
   .ms-gp-editor .ms-gp-location { flex-wrap:nowrap; overflow:auto }
   .ms-gp-editor :is(.ms-gp-actions,.ms-gp-location) > * { flex-shrink:0; white-space:nowrap }
-  .ms-gp-main nav { flex-wrap:nowrap; overflow:auto }
+}
+@media (max-height:30rem) {
+  .ms-gp-editor > :is(header,.ms-gp-location,footer) { padding:4px 6px; gap:4px }
+  .ms-gp-editor[open] > header,.ms-gp-editor .ms-gp-location { display:flex; flex-wrap:nowrap; overflow:auto }
+  .ms-gp-editor > header h3 { flex:0 1 8rem }
+  .ms-gp-editor .ms-gp-actions { display:flex; gap:4px; flex:1; min-width:5rem; overflow:auto; order:0 }
+  .ms-gp-editor :is(.ms-gp-actions,.ms-gp-location) > * { flex-shrink:0; white-space:nowrap }
+  .ms-gp-editor > footer { max-height:2rem }
 }
 @media (forced-colors:active) {
+  .ms-gp-main > [data-gp=divider]::before { background:ButtonText }
+  .ms-gp-main > [data-gp=divider]:is([data-dragging],:focus-visible) { outline:2px solid Highlight }
   .ms-gp-editor button[aria-pressed=true],.ms-gp-selected-bar,.ms-gp-range-bar,.ms-gp-selected-note { outline:2px solid Highlight }
 }

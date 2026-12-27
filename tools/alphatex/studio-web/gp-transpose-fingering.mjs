@@ -193,18 +193,14 @@ export function assignments(rows, instrument, keep, placement) {
 
 export function planPitches(staff, { first, last }, instrument, step, keep, placement) {
   const rows = []
-  let offset = 0
+  let earliest = 0
   for (let bar = first; bar <= last; bar++) {
     const voices = staff.bars[bar].voices
-    // Playback starts can be negative for grace notes. Keep all voices
-    // aligned inside this written bar without expanding any repeats.
-    let left = 0, right = 0
+    // Use the same written timeline as let-ring. The next bar can start
+    // after a gap when this voice leaves the end of a measure unwritten.
     for (const voice of voices) for (const beat of voice.beats) {
-      left = Math.min(left, beat.playbackStart)
-      right = Math.max(right, beat.playbackStart + beat.playbackDuration)
-    }
-    for (const voice of voices) for (const beat of voice.beats) {
-      const start = offset + beat.playbackStart - left, end = start + beat.playbackDuration
+      const start = beat.absolutePlaybackStart, end = start + beat.playbackDuration
+      earliest = Math.min(earliest, start)
       for (const source of beat.notes) {
         const pos = { track: staff.track.index, staff: staff.index, bar, voice: voice.index,
           beat: beat.index, note: source.index }
@@ -212,7 +208,12 @@ export function planPitches(staff, { first, last }, instrument, step, keep, plac
         rows.push(target({ pos, source, start, end }, staff, instrument, step, keep))
       }
     }
-    offset += right - left
+  }
+  // The fingering solver starts with all strings free at zero. A grace
+  // before the first bar shifts all voices by the same amount.
+  if (earliest < 0) for (const row of rows) {
+    row.start -= earliest
+    row.end -= earliest
   }
   if (step && !rows.length) throw new Error('선택한 구간에 이조할 음표가 없습니다.')
   assignments(rows, instrument, keep, placement)

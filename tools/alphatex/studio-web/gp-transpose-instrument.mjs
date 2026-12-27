@@ -21,7 +21,15 @@ export function tuningLabel(tree, score, pos) {
   const staff = selectedStaff(score, pos)
   if (staff.isPercussion || !staff.isStringed) return ''
   const { part, stave } = instrumentNodes(tree, pos)
-  return textOf(property(stave, 'Tuning') ?? property(part, 'Tuning'), 'Label')
+  const label = one(property(stave, 'Tuning') ?? property(part, 'Tuning'), 'Label')
+  if (!label) return ''
+  // Keep spaces inside CDATA but ignore indentation around it.
+  let name = ''
+  for (const node of label.childNodes) {
+    if (node.nodeType === node.CDATA_SECTION_NODE) name += node.data
+    if (node.nodeType === node.TEXT_NODE) name += node.data.trim()
+  }
+  return name
 }
 
 function checkPartialCapo(owner) {
@@ -56,7 +64,7 @@ export function writtenInstrument(tree, score, pos) {
 
 export const sameTuning = (a, b) => a.length === b.length && a.every((value, i) => value === b[i])
 
-export function changedInstrument(current, { tuning, capo, keep, frets = current?.frets, label = current?.label }) {
+export function changedInstrument(current, { tuning, capo, keep, frets = current?.frets, label = current?.label ?? '' }) {
   if (!current) throw new Error('줄과 프렛이 있는 보표를 선택하세요.')
   if (keep !== 'pitch' && keep !== 'frets') throw new Error('실음과 운지 중 무엇을 유지할지 고르세요.')
   integer(frets, 1, 127, '마지막 프렛')
@@ -64,9 +72,10 @@ export function changedInstrument(current, { tuning, capo, keep, frets = current
   if (!Array.isArray(tuning) || tuning.length < 3 || tuning.length > 10)
     throw new Error('1번 줄부터 개방현을 3~10개 지정하세요.')
   checkTuning(tuning.map(() => ''), tuning, capo)
-  if (typeof label !== 'string' || /[\p{Cc}\p{Cs}\u2028\u2029\ufffe\uffff]/u.test(label) || label && !label.trim())
+  const renamed = label !== (current.label ?? '')
+  if (renamed && (typeof label !== 'string' || /[\p{Cc}\p{Cs}\u2028\u2029\ufffe\uffff]/u.test(label) || label && !label.trim()))
     throw new Error('조율 이름을 한 줄로 입력하거나 이름을 지우세요.')
-  if (capo === current.capo && sameTuning(tuning, current.tuning) && frets === current.frets && label === current.label)
+  if (capo === current.capo && sameTuning(tuning, current.tuning) && frets === current.frets && !renamed)
     throw new Error('조율, 카포, 마지막 프렛이나 조율 이름을 바꾸세요.')
   return { tuning: [...tuning], capo, frets, label }
 }
@@ -106,7 +115,11 @@ export function writeInstrument(tree, staff, pos, current, { tuning, capo, frets
       if (retuned || !property(owner, 'Tuning')) setProperty(owner, 'Tuning', 'Pitches', pitches)
       if (renamed) {
         const prop = property(owner, 'Tuning')
-        field(prop, 'Label', label)
+        // The GP reader trims ordinary text. CDATA keeps a player's
+        // spacing, split only if the name itself contains the terminator.
+        const target = child(prop, 'Label')
+        target.replaceChildren()
+        for (const text of label.split(/(?<=\]\])(?=>)/u)) target.appendChild(tree.doc.createCDATASection(text))
         field(prop, 'LabelVisible', label ? 'true' : 'false')
       }
     }

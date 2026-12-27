@@ -1,6 +1,6 @@
 import { atDiagram } from './gp-scale-data.mjs'
 import { attr, children, one, property, textOf } from './gp-tree.mjs'
-import { instrumentNodes, tuningLabel, writtenInstrument } from './gp-transpose-instrument.mjs'
+import { instrumentNodes, writtenInstrument } from './gp-transpose-instrument.mjs'
 import { problem } from './gp-transpose-fingering.mjs'
 import { checkLinks, checkVoice, pitch, rhythm, sameNote } from './gp-voice-assist-check.mjs'
 
@@ -34,7 +34,7 @@ export function checkShapes(tree, score, pos, staff, current, instrument) {
   const playable = (string, fret) => Number.isInteger(fret) && fret >= 0 && fret <= last &&
     current.tuning[string - 1] + current.capo === tuning[string - 1] + capo
   const changed = resized || tuning.some((_, i) => !playable(i + 1, 0))
-  if (!changed && last >= current.frets - current.capo) return
+  if (!changed && last === current.frets - current.capo) return
   const { part, stave } = instrumentNodes(tree, pos)
   for (const owner of [part, stave]) checkLibrary(owner, count, last, playable)
   for (const bar of staff.bars) for (const voice of bar.voices) for (const beat of voice.beats) {
@@ -53,25 +53,56 @@ export function checkShapes(tree, score, pos, staff, current, instrument) {
 
 const techniques = pitch.filter(key => !['realValue', 'string', 'fret'].includes(key))
 
+// The playback model supplies neither the last fret nor the stored name
+// when the label is empty. Compare those properties in the archive.
+function details(tree, pos) {
+  const { part, stave } = instrumentNodes(tree, pos)
+  const setting = key => property(stave, key) ?? property(part, key)
+  const tuning = setting('Tuning'), flags = setting('PartialCapoStringFlags')
+  return {
+    frets: textOf(setting('FretCount'), 'Fret'), label: textOf(tuning, 'Label'),
+    visible: textOf(tuning, 'LabelVisible'), mask: flags ? textOf(flags, 'Bitset') : null,
+  }
+}
+
+// Direct edits can build and apply a plan to the very same draft.
+// Capture the metadata before writing to that tree.
+export function captureSettings(tree, score) {
+  const before = new Map()
+  for (const track of score.tracks) for (const staff of track.staves)
+    before.set(staff, details(tree, { track: track.index, staff: staff.index }))
+  return before
+}
+
+function checkSettings(before, next, staff, after, current, instrument) {
+  const pos = { track: staff.track.index, staff: staff.index }
+  const expected = { ...before.get(staff) }, read = details(next.tree, pos)
+  const fail = () => { throw new Error('다시 연 악기의 조율 이름, 프렛 또는 카포 설정이 달라 편집을 취소했습니다.') }
+  if (instrument) {
+    if (writtenInstrument(next.tree, next.score, pos)?.frets !== instrument.frets) fail()
+    if (current.frets !== instrument.frets) expected.frets = String(instrument.frets)
+    if (current.tuning.length !== instrument.tuning.length && expected.mask !== null)
+      expected.mask = '0'.repeat(instrument.tuning.length)
+    if (current.label !== instrument.label) {
+      expected.label = instrument.label
+      expected.visible = String(Boolean(instrument.label))
+      if (expected.label && instrumentNodes(next.tree, pos).stave && after.tuningName !== expected.label) fail()
+    }
+  }
+  if (Object.keys(expected).some(key => read[key] !== expected[key])) fail()
+}
+
 // A shared GPIF row may also belong to a different instrument. Compare
 // the untouched notes and their links after copy-on-write and reopening.
-export function checkInstrument(score, staff, current, instrument, next, notes) {
-  const pos = { track: staff.track.index, staff: staff.index }
-  const settings = writtenInstrument(next.tree, next.score, pos)
-  const { part, stave } = instrumentNodes(next.tree, pos)
-  const setting = key => property(stave, key) ?? property(part, key)
-  const flags = setting('PartialCapoStringFlags')
-  const resized = current.tuning.length !== instrument.tuning.length
-  const renamed = current.label !== instrument.label
-  const read = next.score.tracks[pos.track].staves[pos.staff]
-  if (settings?.frets !== instrument.frets || tuningLabel(next.tree, next.score, pos) !== instrument.label ||
-      renamed && textOf(setting('Tuning'), 'LabelVisible') !== String(Boolean(instrument.label)) ||
-      renamed && instrument.label && stave && read.tuningName !== instrument.label ||
-      resized && flags && textOf(flags, 'Bitset') !== '0'.repeat(instrument.tuning.length))
-    throw new Error('다시 연 악기의 조율 이름, 프렛 또는 카포 설정이 달라 편집을 취소했습니다.')
+export function checkInstrument(settings, score, staff, current, instrument, next, notes) {
   const changedNotes = notes.size > 0
   for (const track of score.tracks) for (const original of track.staves) {
     const actual = next.score.tracks[track.index].staves[original.index]
+    checkSettings(settings, next, original, actual, current, original === staff ? instrument : null)
+    for (const [key, chord] of original.chords ?? []) {
+      if (actual.getChord(key)?.uniqueId !== chord.uniqueId)
+        throw new Error('다시 연 코드 도표 ‘' + chord.name + '’가 달라 편집을 취소했습니다.')
+    }
     for (const bar of original.bars) {
       const voices = actual.bars[bar.index].voices
       for (let i = 0; i < Math.max(voices.length, bar.voices.length); i++) {

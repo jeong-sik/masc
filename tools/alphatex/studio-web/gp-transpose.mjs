@@ -3,7 +3,7 @@ import { selectedBars } from './gp-selection.mjs'
 import { editableHeads, field, integer, setProperty } from './gp-tree.mjs'
 import { changedInstrument, sameTuning, selectedStaff, tuningLabel, writeInstrument, writtenInstrument } from './gp-transpose-instrument.mjs'
 import { noteLinks, planPitches, problem, ringingDuration } from './gp-transpose-fingering.mjs'
-import { checkInstrument, checkShapes } from './gp-transpose-guards.mjs'
+import { captureSettings, checkInstrument, checkShapes } from './gp-transpose-guards.mjs'
 
 // AlphaTab SimileMark. A one-bar mark depends on the preceding bar.
 // Both halves of a two-bar repeat also have to stay on the same side.
@@ -79,7 +79,7 @@ function plan(tree, score, pos, step, settings, placement) {
   const selected = { track: staff.track.index, staff: staff.index }
   if (settings) checkShapes(tree, score, selected, staff, current, instrument)
   const span = settings ? { first: 0, last: staff.bars.length - 1 } : transpositionRange(staff, pos)
-  const samePositions = settings && instrument.capo === current.capo && instrument.frets >= current.frets &&
+  const samePositions = settings && instrument.capo === current.capo && instrument.frets === current.frets &&
     sameTuning(instrument.tuning, current.tuning)
   const rows = samePositions ? [] : planPitches(staff, span, instrument, step, settings?.keep, placement)
   const moved = ({ source, string, fret }) => source.isStringed
@@ -98,12 +98,13 @@ function plan(tree, score, pos, step, settings, placement) {
     change(draft, original) {
       // A preview names particular attacks on one revision of the score.
       if (original !== score) throw new Error('악보가 바뀌었습니다. 이조나 조율을 다시 확인하세요.')
+      const before = settings && captureSettings(draft, score)
       const heads = editableHeads(draft, score, writes.map(row => row.pos))
       for (const [i, row] of writes.entries()) writeHead(heads[i], row, count)
       if (settings) writeInstrument(draft, staff, selected, current, instrument)
       return next => {
         const notes = checkScore(score, next.score, staff, instrument, rows, count)
-        if (settings) checkInstrument(score, staff, current, instrument, next, notes)
+        if (before) checkInstrument(before, score, staff, current, instrument, next, notes)
       }
     },
   }

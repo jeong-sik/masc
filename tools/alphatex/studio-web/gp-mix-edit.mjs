@@ -25,6 +25,8 @@ export function mixOf(tree) {
 }
 
 export function copyStrip(tree, from, to) {
+  const kit = tree.drumMix.get(from)
+  if (kit) tree.drumMix.set(to, kit)
   for (const master of tree.masters) {
     const rows = tree.mix.get(master)
     if (rows) rows.push(...rows.filter(r => r.id === from).map(row => ({ ...row, id: to })))

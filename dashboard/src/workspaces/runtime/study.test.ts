@@ -113,8 +113,8 @@ describe('an operator in another workspace tab', () => {
       let finish!: (response: Response) => void
       nextList = new Promise<Response>(resolve => { finish = resolve })
       notice(changedAsks)
-      const checking = await view.findByRole<HTMLButtonElement>('button', { name: '질문 확인 중…' })
-      expect(checking.disabled).toBe(true)
+      const checking = await view.findByRole('button', { name: '질문 확인 중…' })
+      expect(checking instanceof HTMLButtonElement && checking.disabled).toBe(true)
       fireEvent.click(checking)
       expect(studyWindow.peek()).toBeNull()
       open = [quiz]

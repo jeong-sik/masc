@@ -55,12 +55,13 @@ function row(label, index) {
   return { node, cells: new Map(), index, name: label.querySelector('[data-overview=name]') }
 }
 
-function paint(node, current, selected, playing) {
+function paint(node, cursor, current, selected, playing) {
+  const tabIndex = cursor && node.dataset.overview === 'cell' ? 0 : -1
+  if (node.tabIndex !== tabIndex) node.tabIndex = tabIndex
   if (node.getAttribute('aria-selected') !== String(selected)) node.setAttribute('aria-selected', selected)
   if (node.hasAttribute('aria-current') !== current) {
     if (current) node.setAttribute('aria-current', 'true')
     else node.removeAttribute('aria-current')
-    node.tabIndex = current && node.dataset.overview === 'cell' ? 0 : -1
   }
   if (node.hasAttribute('data-playing') !== playing) {
     if (playing) node.dataset.playing = 'true'
@@ -76,7 +77,7 @@ function reveal(offset, index, space, step) {
 
 // Keep each mixer available to Tab. Render only the visible rectangle of
 // bars plus the keyboard focus and edit point, in order for screen readers.
-export function overviewGrid(scroll, corner, strip, signal) {
+export function overviewGrid(scroll, corner, strip, signal, follow) {
   const doc = scroll.ownerDocument, view = doc.defaultView
   const sheet = doc.createElement('div'), head = row(corner, -1)
   sheet.dataset.overview = 'sheet'
@@ -89,6 +90,21 @@ export function overviewGrid(scroll, corner, strip, signal) {
   sheet.append(head.node)
   scroll.append(sheet)
   let current, pos, rows = [], preview, playing, rebuild = false
+  let browsing = false, following = follow(), horizontal = 0, vertical = 0, painted
+  function remember() {
+    horizontal = scroll.scrollLeft
+    vertical = scroll.scrollTop
+  }
+  function automatic() {
+    if (scroll.scrollLeft !== horizontal || scroll.scrollTop !== vertical) browsing = true
+    const enabled = follow()
+    if (following !== enabled) {
+      following = enabled
+      browsing = false
+      remember()
+    }
+    return enabled && !browsing
+  }
   const width = () => (scroll.clientWidth || view.innerWidth) - corner.offsetWidth
   const height = () => (scroll.clientHeight || view.innerHeight) - step
   const visible = () => !signal.aborted && current && !scroll.parentElement.hidden
@@ -96,12 +112,14 @@ export function overviewGrid(scroll, corner, strip, signal) {
     if (!visible()) return
     if (bar !== undefined) scroll.scrollLeft = reveal(scroll.scrollLeft, bar, width(), step)
     if (track !== undefined) scroll.scrollTop = reveal(scroll.scrollTop, track, height(), step)
+    remember()
   }
   function draw() {
     if (!visible()) return
     if (rebuild) return update(current, pos)
     const { score } = current
     const cursor = preview ?? pos
+    const selected = cursor.selected !== false
     const { first, last } = selectedBars(cursor)
     const shared = first !== last && !isBeatRange(cursor)
     const left = Math.max(0, Math.floor(scroll.scrollLeft / step) - 1)
@@ -109,8 +127,13 @@ export function overviewGrid(scroll, corner, strip, signal) {
     const top = Math.floor(scroll.scrollTop / step) - 1
     const bottom = Math.ceil((scroll.scrollTop + height()) / step) + 1
     const focused = doc.activeElement
+    // Scroll events also arrive after our own reveals. Reuse the cells
+    // while the viewport, focus and selection still describe the same grid.
+    const frame = [score, cursor, pos, playing, left, right, top, bottom, focused]
+    if (painted && frame.every((value, i) => value === painted[i])) return
+    painted = frame
     for (const { node, cells, index, name } of [head, ...rows]) {
-      const header = index < 0, active = index === cursor.track
+      const header = index < 0, active = selected && index === cursor.track
       const shown = header || index >= top && index < bottom
       if (!header && node.dataset.current !== String(active)) {
         node.dataset.current = active
@@ -133,8 +156,9 @@ export function overviewGrid(scroll, corner, strip, signal) {
           cells.set(col, item)
         }
         const item = cells.get(col)
-        const selected = (header || active || shared) && first <= col && col <= last
-        paint(item, (header || index === pos.track) && col === pos.bar, selected, playing === col)
+        const inside = selected && (header || active || shared) && first <= col && col <= last
+        const at = (header || index === pos.track) && col === pos.bar
+        paint(item, at, pos.selected !== false && at, inside, playing === col)
         next = item
       }
     }
@@ -148,6 +172,7 @@ export function overviewGrid(scroll, corner, strip, signal) {
     let refocus
     if (rebuild) {
       rebuild = false
+      painted = undefined
       const { score } = snapshot
       const old = doc.activeElement
       if (sheet.contains(old) && old.dataset.overview) {
@@ -173,15 +198,23 @@ export function overviewGrid(scroll, corner, strip, signal) {
       sheet.append(...rows.map(entry => entry.node))
       scroll.scrollLeft = x
       scroll.scrollTop = y
+      remember()
     }
-    if (before?.track !== pos.track || before?.bar !== pos.bar) show(pos.track, pos.bar)
+    if (pos.selected !== false && (before?.selected === false || before?.track !== pos.track || before?.bar !== pos.bar)) {
+      browsing = false
+      show(pos.track, pos.bar)
+    }
     draw()
     refocus?.()
   }
   function play(bar) {
     if (!current || signal.aborted || playing === bar) return
+    if (playing === undefined) {
+      browsing = false
+      remember()
+    }
     playing = bar
-    if (!preview) show(undefined, playing ?? pos.bar)
+    if (!preview && automatic()) show(undefined, playing ?? (pos.selected !== false ? pos.bar : undefined))
     draw()
   }
   function focusCell() {
@@ -203,12 +236,17 @@ export function overviewGrid(scroll, corner, strip, signal) {
       scroll.style.setProperty('--step', step + 'px')
     }
     if (rebuild) update(current, pos)
-    show(pos.track, playing ?? pos.bar)
+    if (automatic() && pos.selected !== false) show(pos.track, playing ?? pos.bar)
     draw()
   }
-  scroll.addEventListener('scroll', draw, { signal })
+  scroll.addEventListener('scroll', () => {
+    if (!visible()) return
+    automatic()
+    remember()
+    draw()
+  }, { signal })
   signal.addEventListener('abort', () => {
-    current = pos = preview = undefined
+    current = pos = preview = painted = undefined
     head.cells.clear()
     rows = []
     sheet.replaceChildren()

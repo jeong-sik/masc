@@ -21,7 +21,7 @@ const open = score => openGpArchive(score, { engine, zip })
 const heard = editor => midiSourcePattern(importMidiSource(editor.performance({ listen: true }).bytes)).notes
 const selected = cell => cell.getAttribute('aria-selected') === 'true'
 
-function mount(data = source) {
+function mount(data = source, follow = () => true) {
   const editor = open(data)
   const { dialog, ui } = shell(document.body)
   dialog.open = true
@@ -47,7 +47,7 @@ function mount(data = source) {
     locateBar(move)
     return true
   }
-  const actions = { select: vi.fn(locateBar), apply: vi.fn(write), mix: vi.fn(write), openPanel: vi.fn(),
+  const actions = { follow, clear: vi.fn(), select: vi.fn(locateBar), apply: vi.fn(write), mix: vi.fn(write), openPanel: vi.fn(),
     commit: vi.fn(() => true), fail: vi.fn(), focus: vi.fn(() => ui.paper.focus()) }
   const overview = trackOverview(host, actions)
   onTestFinished(() => {
@@ -269,6 +269,46 @@ it('supports touch capture, compact controls, cancellation and destruction durin
   expect(capture()).toBeUndefined()
   expect(disconnect).toHaveBeenCalledOnce()
   expect(actions.select).toHaveBeenCalledOnce()
+})
+
+it('keeps a keyboard target with no highlighted cell and starts the next selection at the click', () => {
+  const { overview, editor, get, cell, scroll, actions, position } = mount()
+  overview.update(editor.current, { ...position(), selected: false })
+  expect(scroll.querySelector('[aria-selected=true],[aria-current=true]')).toBeNull()
+  expect(get('name', 0).getAttribute('aria-pressed')).toBe('false')
+  expect(get('down').disabled).toBe(true)
+  expect(cell(0, 0).tabIndex).toBe(0)
+  click(cell(0, 2), { shiftKey: true })
+  expect(actions.select).toHaveBeenCalledWith(expect.objectContaining({ anchor: 2, bar: 2 }))
+  expect(selected(cell(0, 2))).toBe(true)
+  overview.update(editor.current, { ...position(), selected: false })
+  key(cell(0, 2), 'Enter')
+  expect(selected(cell(0, 2))).toBe(true)
+})
+
+it('respects manual scroll during playback, resize and stop until the next follow or play request', () => {
+  let follow = true
+  const part = Array(80).fill('0.1').join(' | ')
+  const { layout, scroll, overview, cell } = mount('\\instrument 25 :1 ' + part, () => follow)
+  layout({ width: 500, corner: 200 })
+  overview.play(51)
+  expect(scroll.scrollLeft).toBeGreaterThan(0)
+  scroll.scrollLeft = 41
+  scroll.dispatchEvent(new Event('scroll'))
+  overview.play(53)
+  layout({ width: 520 })
+  expect(scroll.scrollLeft).toBe(41)
+  overview.play(undefined)
+  expect(scroll.scrollLeft).toBe(41)
+  overview.play(62)
+  expect(cell(0, 62).dataset.playing).toBe('true')
+  const x = scroll.scrollLeft
+  follow = false
+  overview.play(12)
+  expect(scroll.scrollLeft).toBe(x)
+  follow = true
+  overview.play(13)
+  expect(scroll.scrollLeft).toBeLessThan(x)
 })
 
 it('pages through a large score and follows playback without losing the editing point', () => {

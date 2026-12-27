@@ -70,7 +70,7 @@ function voiceAt(score, pos, track, bar) {
   return { staff, voice }
 }
 
-export function trackOverview(host, { select, apply, mix, openPanel, commit, focus, fail }) {
+export function trackOverview(host, { select, clear, apply, mix, openPanel, commit, focus, fail, follow = () => true }) {
   const doc = host.ownerDocument, view = doc.defaultView
   const events = new view.AbortController(), { signal } = events
   const scroll = element(host, 'div', 'scroll')
@@ -85,7 +85,7 @@ export function trackOverview(host, { select, apply, mix, openPanel, commit, foc
   const down = button(corner, 'down', '↓', '선택한 트랙을 아래로')
   for (const title of Object.values(levels)) element(corner, 'span', 'level', title)
   let current, pos, preferred
-  const grid = overviewGrid(scroll, corner, (snapshot, track) => strip(doc, snapshot, track), signal)
+  const grid = overviewGrid(scroll, corner, (snapshot, track) => strip(doc, snapshot, track), signal, follow)
   const ready = () => !!current && !signal.aborted && !host.hidden && !host.inert
 
   function resize() {
@@ -115,7 +115,7 @@ export function trackOverview(host, { select, apply, mix, openPanel, commit, foc
   }
 
   const cancel = overviewGesture(scroll, grid, {
-    state: () => ({ current, pos }), ready, fail,
+    state: () => ({ current, pos }), ready, fail, clear,
     returnToScore: () => command(pos.track, focus),
     choose({ track, bar, anchor }, keyboard) {
       return command(track, () => {
@@ -156,7 +156,7 @@ export function trackOverview(host, { select, apply, mix, openPanel, commit, foc
           return changeMix(track, { state })
         }
         case 'name':
-          if (track !== pos.track) {
+          if (track !== pos.track || pos.selected === false) {
             const reset = isBeatRange(pos) ? { unit: 'bars', anchor: pos.bar } : {}
             select({ track, ...voiceAt(current.score, pos, track, pos.bar), ...reset, beat: 0, note: 0 })
           }
@@ -191,8 +191,8 @@ export function trackOverview(host, { select, apply, mix, openPanel, commit, foc
       if (snapshot !== current || pos !== position) cancel()
       current = snapshot
       pos = position
-      up.disabled = pos.track === 0
-      down.disabled = pos.track + 1 === current.score.tracks.length
+      up.disabled = pos.selected === false || pos.track === 0
+      down.disabled = pos.selected === false || pos.track + 1 === current.score.tracks.length
       grid.update(current, pos)
     },
     play: grid.play,

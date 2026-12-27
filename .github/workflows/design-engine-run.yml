@@ -24,10 +24,11 @@ jobs:
       max-parallel: 4
       matrix:
         include:
-          - { os: ubuntu-24.04, what: print }
-          - { os: macos-26, what: print }
-          - { os: ubuntu-24.04, what: plain }
-          - { os: macos-26, what: plain }
+          - { os: ubuntu-24.04, what: struck }
+          - { os: macos-26, what: struck }
+          - { os: ubuntu-24.04, what: planted-count }
+          - { os: ubuntu-24.04, what: how-long }
+          - { os: ubuntu-24.04, what: again }
     defaults:
       run:
         working-directory: variants/${{ matrix.what }}

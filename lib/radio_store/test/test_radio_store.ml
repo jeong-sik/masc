@@ -552,6 +552,10 @@ let () =
                  case "reopen after recording a stop" (test_stop_recovery Stop_recorded);
                  case "reopen after ending the cues" (test_stop_recovery Cues_ended);
                  case "reopen after acknowledgement" (test_stop_recovery Stop_acknowledged) ];
+      "panel recap", [
+        station "a queued answer stays private until its own programme airs it" Radio_recap_cases.airtime;
+        station "the decision time places a carried question in one slot" Radio_recap_cases.decisions;
+        station "a later turn cannot reopen its thread after a stop" Radio_recap_cases.restart ];
       "aircheck", [
         station "a closed microphone clears recent citations" Radio_aircheck_cases.interruption;
         station "no private report without both start numbers" Radio_aircheck_cases.incomplete;

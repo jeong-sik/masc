@@ -106,6 +106,7 @@
    test_store_fixture
    test_store_infra
    test_store_keeper_controls
+   test_store_keeper_group
    test_store_keepers
    test_store_keepers_workspace
    test_store_knowledge

@@ -65,32 +65,45 @@ function checkScore(score, next, staff, instrument, rows) {
   }
 }
 
-function movePitches(tree, score, pos, step, settings) {
+function plan(tree, score, pos, step, settings) {
   const staff = selectedStaff(score, pos)
   if (staff.isPercussion) throw new Error('타악기 보표에서는 이조나 조율을 바꿀 수 없습니다.')
   const current = writtenInstrument(tree, score, pos)
   const instrument = settings ? changedInstrument(current, settings) : current
   const span = settings ? { first: 0, last: staff.bars.length - 1 } : checkRange(staff, pos)
   const rows = planPitches(staff, span, instrument, step, settings?.keep)
-  const edits = rows.filter(({ source, step, string, fret }) => step !== 0 || source.isStringed
-    && (source.string !== staff.tuning.length + 1 - string || source.fret !== fret))
-  const heads = editableHeads(tree, score, edits.map(row => row.pos))
-  for (const [i, row] of edits.entries()) writeHead(heads[i], row, staff)
-  if (settings) writeInstrument(tree, staff, pos, instrument)
-  return next => checkScore(score, next.score, staff, instrument, rows)
-}
-
-export function transposeWritten(pos, semitones) {
-  return (tree, score) => {
-    integer(semitones, -127, 127, '반음 수')
-    if (!semitones) throw new Error('0이 아닌 반음 수를 입력하세요.')
-    return movePitches(tree, score, pos, semitones)
+  const moved = ({ source, string, fret }) => source.isStringed
+    && (source.string !== staff.tuning.length + 1 - string || source.fret !== fret)
+  const edits = rows.filter(row => row.step !== 0 || moved(row))
+  const first = edits[0]
+  return {
+    pitches: edits.filter(row => row.step !== 0).length, positions: edits.filter(moved).length,
+    sample: first && { bar: first.pos.bar, before: first.source.realValue, after: first.pitch,
+      string: first.string, fret: first.fret },
+    change(draft, original) {
+      // A preview names particular attacks on one revision of the score.
+      if (original !== score) throw new Error('악보가 바뀌었습니다. 이조나 조율을 다시 확인하세요.')
+      const heads = editableHeads(draft, score, edits.map(row => row.pos))
+      for (const [i, row] of edits.entries()) writeHead(heads[i], row, staff)
+      if (settings) writeInstrument(draft, staff, pos, instrument)
+      return next => checkScore(score, next.score, staff, instrument, rows)
+    },
   }
 }
 
-export function retuneStaff(pos, settings) {
-  return (tree, score) => {
-    if (!settings) throw new Error('바꿀 조율과 카포를 선택하세요.')
-    return movePitches(tree, score, pos, 0, settings)
-  }
+export function planTransposition(tree, score, pos, semitones) {
+  integer(semitones, -127, 127, '반음 수')
+  if (!semitones) throw new Error('0이 아닌 반음 수를 입력하세요.')
+  return plan(tree, score, pos, semitones)
 }
+
+export function planTuning(tree, score, pos, settings) {
+  if (!settings) throw new Error('바꿀 조율과 카포를 선택하세요.')
+  return plan(tree, score, pos, 0, settings)
+}
+
+export const transposeWritten = (pos, semitones) =>
+  (tree, score) => planTransposition(tree, score, pos, semitones).change(tree, score)
+
+export const retuneStaff = (pos, settings) =>
+  (tree, score) => planTuning(tree, score, pos, settings).change(tree, score)

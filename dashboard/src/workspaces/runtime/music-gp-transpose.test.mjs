@@ -4,12 +4,12 @@ import * as engine from '@coderline/alphatab'
 import * as zip from 'fflate'
 import { importMidiSource, midiSourcePattern } from '../../../../tools/alphatex/midi-source.mjs'
 import { ticksPerQuarter } from '../../../../tools/alphatex/score-performance.mjs'
-import { tunings } from '../../../../tools/alphatex/studio-sheet.mjs'
+import { standardFrets, tunings } from '../../../../tools/alphatex/studio-sheet.mjs'
 import { openGpArchive } from '../../../../tools/alphatex/studio-web/gp-archive.mjs'
 import { setMark } from '../../../../tools/alphatex/studio-web/gp-marks.mjs'
 import { editPitch, noteAt, setTrill, tieForward } from '../../../../tools/alphatex/studio-web/gp-pitches.mjs'
 import { editBeat, editMeasure } from '../../../../tools/alphatex/studio-web/gp-rhythm.mjs'
-import { children, field, gpPlace, one, property, setProperty, textOf } from '../../../../tools/alphatex/studio-web/gp-tree.mjs'
+import { child, children, field, gpPlace, one, property, setProperty, textOf } from '../../../../tools/alphatex/studio-web/gp-tree.mjs'
 import { retuneStaff, transposeWritten } from '../../../../tools/alphatex/studio-web/gp-transpose.mjs'
 import { writtenInstrument } from '../../../../tools/alphatex/studio-web/gp-transpose-instrument.mjs'
 
@@ -65,6 +65,19 @@ it('moves a tie to another string when the next chord needs its old one and refu
   expect(heard(copy).map(([, tick, , pitch]) => [tick, pitch])).toEqual([[0, 45], [4 * ticksPerQuarter, 43]])
 })
 
+it.each([['SlideOut', '1', 'slideTarget'], ['HopoOrigin', true, 'hammerPullDestination']])(
+  'moves the two ends of %s together when the first fret falls below the open string', (key, value, link) => {
+    const editor = guitar(':1 2.1 | :1 4.1')
+    editor.edit(setMark(at, key, value))
+    expect(() => editor.edit(transposeWritten(at, -3))).toThrow()
+    editor.edit(transposeWritten({ ...at, anchor: 1 }, -3))
+    const copy = reopen(editor)
+    const first = note(copy), last = note(copy, { bar: 1 })
+    expect(first[link]).toBe(last)
+    expect(first.string).toBe(last.string)
+    expect([first.realValue, last.realValue]).toEqual([63, 65])
+  })
+
 it('changes a whole staff from a single selected bar, either retaining frets or retaining every sounding key', () => {
   const editor = guitar(':4 3.1 r r r | :4 2.6 r r r')
   const original = heard(editor)
@@ -97,6 +110,21 @@ it('does not change the other staff when a track has two independent tunings', (
   expect(note(copy, second)).toMatchObject({ fret: 2, realValue: 40 })
 })
 
+it('respects track-level GPIF tuning and capo when the file omits a fret count', () => {
+  const editor = guitar(':1 0.6')
+  editor.edit(tree => {
+    const stave = staffXml(tree)
+    const target = child(tree.row('Tracks', tree.order[0]), 'Properties')
+    for (const key of ['CapoFret', 'Tuning']) target.appendChild(property(stave, key))
+    property(stave, 'FretCount').remove()
+  })
+  expect(tab(editor).frets).toBe(standardFrets)
+  editor.edit(retuneStaff(at, { tuning: tunings['Drop D'], capo: 1, keep: 'pitch' }))
+  const copy = reopen(editor)
+  expect(tab(copy)).toMatchObject({ tuning: tunings['Drop D'], capo: 1 })
+  expect(note(copy)).toMatchObject({ fret: 1, realValue: 40 })
+})
+
 it('rejects an unreachable chord even if its individual notes fit and leaves redo available', () => {
   const editor = guitar(':4 3.1 r r r | :4 (3.6 0.5) r r r')
   editor.edit(transposeWritten(at, 1))
@@ -109,6 +137,17 @@ it('rejects an unreachable chord even if its individual notes fit and leaves red
   expect(editor.canRedo).toBe(true)
   editor.redo()
   expect(note(editor).fret).toBe(4)
+})
+
+it('reserves a string until a sustained note in another voice has ended', () => {
+  const editor = guitar(':1 3.6')
+  const second = { ...at, voice: 1 }
+  editor.edit(editBeat(at, 'voice', { duration: 'Quarter' }))
+  editor.edit(editBeat(second, 'insert', { duration: 'Quarter' }))
+  editor.edit(editPitch({ ...second, beat: 1 }, 'add', { string: 5, fret: 0 }))
+  const before = editor.current
+  expect(() => editor.edit(retuneStaff(at, { tuning: tunings.Guitar, capo: 1, keep: 'pitch' }))).toThrow()
+  expect(editor.current).toBe(before)
 })
 
 it('uses the declared last fret from the nut and protects a partial capo', () => {

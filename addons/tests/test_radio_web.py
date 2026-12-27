@@ -20,6 +20,7 @@ import subprocess
 import sys
 import tempfile
 import tomllib
+from typing import TYPE_CHECKING
 import unittest
 from unittest.mock import Mock, patch
 from zoneinfo import ZoneInfo
@@ -41,12 +42,10 @@ from store import RadioStore
 from voice import VoiceSynthesizer
 import voice_buffer
 
-try:
+if TYPE_CHECKING or importlib.util.find_spec("aiohttp") is not None:
     from aiohttp.test_utils import TestClient, TestServer, unused_port
     import web as radio_web
-except ModuleNotFoundError as exc:
-    if exc.name != "aiohttp":
-        raise
+else:
     TestClient = None
     TestServer = None
     unused_port = None
@@ -1972,8 +1971,13 @@ class MultiChannelWebReceiverTests(unittest.IsolatedAsyncioTestCase):
     async def test_live_context_distinguishes_separate_plays_and_omits_the_queue(self):
         self._enable_voice_calls()
 
-        async def context(channel):
-            return await (await self.client.get(f"/live/context?ch={channel}")).json()
+        async def context(channel: str) -> dict[str, object]:
+            reply = await self.client.get(f"/live/context?ch={channel}")
+            self.assertEqual(reply.status, 200)
+            data: object = await reply.json()
+            if not isinstance(data, dict):
+                self.fail("Expected the channel's live context")
+            return data
 
         def start():
             play = self.store.enqueue_segment(channel="main", kind=SegmentKind.TRACK,

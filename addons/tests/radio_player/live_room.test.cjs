@@ -26,7 +26,7 @@ function receiver(availability = "ready", receipt) {
       getAttribute(name) { return attributes.get(name) ?? null; },
       removeAttribute(name) { attributes.delete(name); },
       addEventListener(name, listener) { handlers[name] = listener; },
-      emit(name) { return handlers[name]({ preventDefault() {} }); },
+      emit(name, event = { preventDefault() {} }) { return handlers[name](event); },
       click() { if (!this.disabled && !this.hidden) return this.emit("click"); },
       showModal() { this.open = true; }, close() { this.open = false; },
       focus() { env.document.activeElement = this; }, scrollIntoView() {},
@@ -287,7 +287,7 @@ test("a retry after a lost receipt uses the submitted ID through a refusal and a
   assert.equal(get("req-query").value, "A request");
   assert.equal(get("req-note").value, " one  two ");
   assert.equal(get("request-submit").disabled, false);
-  assert.equal(env.document.activeElement, get("request-submit"));
+  assert.equal(env.document.activeElement, get("req-feedback"));
 });
 
 test("a mismatched receipt releases that ID but needs a separate action to send again", async () => {
@@ -437,6 +437,34 @@ test("only a disappearing call control moves focus and editing cannot erase a re
   calls[1].onStatus("closing");
   calls[1].onEnd({ problem: null, incomplete: false });
   assert.equal(env.document.activeElement, get("live-dismiss"));
+});
+
+test("holding Enter across the focus change cannot end or reopen a paid call", async () => {
+  const { get, env, calls } = receiver();
+  await settle();
+  get("live-open").click();
+  get("live-start").focus();
+  function enter(repeat) {
+    const target = env.document.activeElement;
+    let prevented = false;
+    get("live-room").emit("keydown", {
+      key: "Enter", repeat, target, preventDefault() { prevented = true; },
+    });
+    if (!prevented) target.click();
+  }
+  enter(false);
+  enter(true);
+  assert.equal(env.document.activeElement, get("live-stop"));
+  assert.equal(calls.length, 1);
+  enter(false);
+  enter(true);
+  assert.equal(env.document.activeElement, get("live-start"));
+  assert.equal(calls.length, 1);
+  enter(false);
+  assert.equal(calls.length, 2);
+  calls[1].onEnd({ problem: "remote", incomplete: false });
+  enter(true);
+  assert.equal(calls.length, 2);
 });
 
 test("a page without a local offer cannot start a call", async () => {

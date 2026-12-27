@@ -514,12 +514,17 @@ async function main() {
     accepted: true, request_id: "test-request", channel: "main", repeated,
   }) });
   let answer = () => Promise.resolve(received());
-  let previous = null;
+  let previous = null, reservations = 0;
   const posts = [];
+  const windowEvents = {};
   const ctx = {
     window: null,
+    addEventListener(name, listener) { windowEvents[name] = listener; },
     RadioRequestReceipts: {
-      async reserve() { return { id: require("node:crypto").randomBytes(16).toString("hex"), release() {} }; },
+      async reserve() {
+        reservations++;
+        return { id: require("node:crypto").randomBytes(16).toString("hex"), release() {} };
+      },
       async lookup() { return previous; },
     },
     document: {
@@ -588,21 +593,54 @@ async function main() {
   finishLookup({ id: "b".repeat(32) });
   await settle();
   assert(checkButton.hidden, "a late lookup cannot enable a different draft");
-  previous = { id: "a".repeat(32), release() { previous = null; } };
+  const pending = id => ({
+    id: id.repeat(32),
+    release() { if (previous === this) previous = null; },
+  });
+  previous = pending("a");
   query.value = "Sakamoto";
   query.listeners.input[0]({});
   await settle();
   assert(button.disabled && button.hidden && !checkButton.hidden);
+  // This tab only previewed the number. Another tab confirmed it and
+  // reserved a second request before the check, without a focus change.
+  previous = pending("c");
   answer = async () => ({ status: 404, json: async () => ({ reason: "receipt_not_found" }) });
   await check();
+  assert.strictEqual(posts[0].submission_id, previous.id, "check the current reservation");
   assert(previous, "a lookup miss must retain the number");
   answer = async () => received(true);
   await check();
   assert.strictEqual(previous, null);
   assert.strictEqual(query.value, "Sakamoto");
   assert.strictEqual(posts.length, 2);
-  assert(posts.every(p => p.receipt_only === true && p.submission_id === "a".repeat(32)));
+  assert(posts.every(p => p.receipt_only === true && p.submission_id === "c".repeat(32)));
   assert(button.disabled && !button.hidden && checkButton.hidden);
+  const receipt = notice.textContent;
+  assert.notStrictEqual(receipt, closed);
+  windowEvents.focus();
+  await settle();
+  assert.strictEqual(notice.textContent, receipt, "a fresh local lookup cannot erase the previous receipt");
+  assert.strictEqual(posts.length, 2, "tab return sends nothing");
+
+  previous = pending("d");
+  windowEvents.focus();
+  await settle();
+  assert(!checkButton.hidden);
+  previous = null;
+  await check();
+  assert.strictEqual(posts.length, 2, "a released reservation must not send the old ID or reserve another");
+  assert(checkButton.hidden && button.disabled);
+  previous = pending("e");
+  windowEvents.focus();
+  await settle();
+  assert(!checkButton.hidden);
+  previous = null;
+  windowEvents.focus();
+  await settle();
+  assert(checkButton.hidden && button.disabled, "returning rechecks even a visible receipt button");
+  assert.strictEqual(posts.length, 2);
+  assert.strictEqual(reservations, 0, "receipt checks never allocate submission IDs");
 
   reading = false; await poll();
   assert(checkButton.hidden && !button.hidden);

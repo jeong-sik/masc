@@ -1,0 +1,5 @@
+.lk-words,
+.lk-card {
+  border: 2px dashed currentColor;
+  border-radius: 8px;
+}

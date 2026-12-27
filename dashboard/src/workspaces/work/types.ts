@@ -13,7 +13,7 @@ import { isRecord, isStringArray } from '../../lib/type-guards'
  */
 
 import type { OpenKeeperAsk, OpenKeeperAskChoice, OpenKeeperAskQuestion } from '../../api/keeper-asks-read'
-import type { GateDecisionRoute } from '../../api/dashboard-gate'
+import type { GateDecisionRoute } from '../../lib/gate-decision-route'
 import type { StoredHandoff } from '../../store-normalizers'
 import type {
   ApprovalQueuePhase,

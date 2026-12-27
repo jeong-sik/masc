@@ -81,7 +81,6 @@ import {
 import {
   decodeResolveGateApprovalResponse,
   deleteGateApprovalRule,
-  gateDecisionPath,
   GATE_MODES,
   normalizeGateModeValue,
   retryGateAutoJudge,
@@ -89,6 +88,7 @@ import {
   setGateMode,
   type ResolveGateApprovalResponse,
 } from '../../api/dashboard-gate'
+import { gateDecisionPath } from '../../lib/gate-decision-route'
 import {
   ADMIN_DECISION_LOCKED,
   GATE_DECISION_LOCKED,
@@ -650,7 +650,7 @@ function canDecideInboxEntry(entry: InboxEntry, session: AuthSession): boolean {
     case 'addon_ask':
       return canManageWorkspaceContent(session)
     case 'channel_gate':
-      return gateDecisionPath(entry.item.decisionRoute, canAccessAdmin(session)) !== null
+      return gateDecisionPath(entry.item.decisionRoute, session) !== null
     case 'schedule_failure':
       return canAccessAdmin(session)
   }
@@ -1131,7 +1131,7 @@ export function InboxTab(props: WorkspaceViewProps) {
 
   const handleGateResolve = async (item: GatePendingItem, decision: 'approve' | 'reject') => {
     const key = `gate:${item.id}`
-    const path = gateDecisionPath(item.decisionRoute, isAdminNow())
+    const path = gateDecisionPath(item.decisionRoute, authSession.peek())
     if (path === null || !canSend(key)) return
     const reason = (rejectReasons[key] ?? '').trim()
     if (decision === 'reject' && reason === '') {

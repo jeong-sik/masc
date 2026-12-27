@@ -20,10 +20,11 @@ import {
 import { batch } from '@preact/signals-react'
 import { decisionFailureText } from '../../api/keeper-tool-approvals'
 import { mapRelayApprovalQueuePhase, readDashboardGateRaw, readRelaySummaryStatusData } from '../../api/dashboard-gate-read'
-import { decodeResolveGateApprovalResponse, gateDecisionPath, type GateDecisionRoute, type ResolveGateApprovalResponse } from '../../api/dashboard-gate'
+import { decodeResolveGateApprovalResponse, type ResolveGateApprovalResponse } from '../../api/dashboard-gate'
+import { gateDecisionPath, type GateDecisionRoute } from '../../lib/gate-decision-route'
 import { proseHoldsSecret } from '../../components/primitives/structured-payload'
 import { TargetLockedAction, type TargetLockState } from '../../components/primitives/target-locked-action'
-import { authSession, canAccessAdmin, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
+import { authSession, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import { noticeNamesFor } from '../../core/observer-notice'
 import { resourceCache } from '../../core/resource-cache'
 import { type ApiError, apiMutate, decodeFailed } from '../../core/transport'
@@ -176,7 +177,7 @@ type Decision =
 
 async function decideGate(item: PendingGateItem, request: GateRequest | undefined, decision: Decision): Promise<boolean> {
   if (!request) return false
-  const path = gateDecisionPath(request.decisionRoute, canAccessAdmin(authSession.peek()))
+  const path = gateDecisionPath(request.decisionRoute, authSession.peek())
   if (path === null) return false
   const epoch = currentSessionEpoch()
   const wire = decision.kind === 'approve' ? 'approve' : 'reject'
@@ -251,12 +252,12 @@ export function KeeperChatApprovals(props: {
 }) {
   const rows = chatApprovalsOf(props.keeperName, pendingApprovals.value, pendingGateApprovals.value)
   const mobile = isMobileViewport.value
-  const isAdmin = canAccessAdmin(authSession.value)
+  const session = authSession.value
   const observed = resourceCache.observeKeepingLastValue<ReadonlyMap<string, GateRequest>>(GATE_REQUESTS_KEY).value
   const requests = observed.kind === 'value' ? observed.data : null
   const canDecide = (row: ChatApproval) => row.kind === 'tool'
     ? row.item.viewerCanAnswer
-    : gateDecisionPath(requests?.get(row.id)?.decisionRoute ?? null, isAdmin) !== null
+    : gateDecisionPath(requests?.get(row.id)?.decisionRoute ?? null, session) !== null
   const lockedReason = (row: ChatApproval) => {
     if (row.kind === 'tool') return KEEPER_ANSWER_LOCKED
     const request = requests?.get(row.id)

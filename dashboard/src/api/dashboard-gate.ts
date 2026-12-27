@@ -1,7 +1,7 @@
 // MASC Dashboard — Gate / HITL transport and normalization boundary.
 
 import { ApiRequestError, post } from './core'
-import type { DashboardGateDecisionRoute } from '../__generated__/DashboardGateQuery.graphql'
+import { gateResolvePath, type GateDecisionPath } from '../lib/gate-decision-route'
 import { asInt, asString } from '../lib/json-coerce'
 import { isCount, isNonBlank, isRecord } from '../lib/type-guards'
 import {
@@ -24,24 +24,6 @@ import type {
 /** Every Gate mode the server names (`Keeper_gate_mode.t`), in the order a
  *  screen lists them. */
 export const GATE_MODES: readonly GateMode[] = ['manual', 'auto_judge', 'always_allow']
-
-const gateResolvePath = '/api/v1/dashboard/gate/resolve'
-export type GateDecisionRoute = DashboardGateDecisionRoute | null
-
-/** A decision belongs to the request the server showed this viewer. A
- *  missing or unknown route never falls through to the admin endpoint. */
-export function gateDecisionPath(route: GateDecisionRoute, isAdmin: boolean): string | null {
-  switch (route) {
-    case 'KEEPER_REVIEW': return '/api/v1/keepers/patchbay-review'
-    case 'DASHBOARD_GATE': return isAdmin ? gateResolvePath : null
-    case null: return null
-    default: {
-      const unknownRoute: '%future added value' = route
-      void unknownRoute
-      return null
-    }
-  }
-}
 
 export function normalizeGateModeValue(raw: unknown): GateMode | null {
   return GATE_MODES.find((mode) => mode === raw) ?? null
@@ -195,7 +177,7 @@ export function decodeResolveGateApprovalResponse(
   raw: unknown,
   requestedId: string,
   requestedDecision: 'approve' | 'reject',
-  path = gateResolvePath,
+  path: GateDecisionPath = gateResolvePath,
 ): ResolveGateApprovalResponse {
   if (!isRecord(raw) || !hasExactKeys(raw, [
     'ok',
@@ -275,15 +257,16 @@ function decodeDeleteGateApprovalRuleResponse(
 export async function resolveGateApproval(
   id: string,
   resolution: GateApprovalResolution,
+  path: GateDecisionPath = gateResolvePath,
 ): Promise<ResolveGateApprovalResponse> {
-  const raw = await post<unknown>(gateResolvePath, {
+  const raw = await post<unknown>(path, {
     id,
     decision: resolution.decision,
     remember_rule: resolution.decision === 'approve' ? resolution.rememberRule : false,
     reason: resolution.decision === 'reject' ? resolution.reason : undefined,
     rule_expires_at: resolution.decision === 'approve' ? resolution.ruleExpiresAt : undefined,
   })
-  return decodeResolveGateApprovalResponse(raw, id, resolution.decision)
+  return decodeResolveGateApprovalResponse(raw, id, resolution.decision, path)
 }
 
 export function retryGateAutoJudge(

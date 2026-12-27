@@ -389,7 +389,7 @@ describe('<HwpEditorModal>', () => {
     expect(onClose).toHaveBeenCalledTimes(2)
   })
 
-  it('blocks Escape, backdrop click, and Close button while saving is in flight', async () => {
+  it('blocks closing the editor during a save and skips publishing if the post closes', async () => {
     let resolveExport!: (bytes: Uint8Array) => void
     const mockEditor = makeMockEditor({
       exportHwpx: vi.fn(
@@ -433,14 +433,18 @@ describe('<HwpEditorModal>', () => {
     })
 
     const onClose = vi.fn()
-    const view = render(html`
+    const publishEdited = vi.fn(async () => undefined)
+    const attachment = makeHwpAttachment()
+    const editor = (open: boolean) => html`
       <${HwpEditorModal}
-        attachment=${makeHwpAttachment()}
+        attachment=${attachment}
+        publishEdited=${open ? publishEdited : undefined}
         studioUrl=${MASC_HWP_STUDIO_ASSET_PATH}
         onClose=${onClose}
         fetchImpl=${fetchMock}
       />
-    `)
+    `
+    const view = render(editor(true))
 
     await waitFor(() => {
       expect(view.getByTestId('hwp-editor-save-btn').hasAttribute('disabled')).toBe(false)
@@ -466,12 +470,16 @@ describe('<HwpEditorModal>', () => {
     fireEvent.click(closeBtn)
     expect(onClose).not.toHaveBeenCalled()
 
-    // Complete save -> close controls re-enable and work again
+    // The Board closes while export is pending. Saving can still finish.
+    view.rerender(editor(false))
     resolveExport(new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x01, 0x02]))
     await waitFor(() => {
       expect(closeBtn.disabled).toBe(false)
       expect(closeBtn.title).toBe('')
     })
+    expect(view.getByTestId('hwp-editor-copy-saved-id-btn')).toBeTruthy()
+    expect(publishEdited).not.toHaveBeenCalled()
+    expect(view.queryByTestId('hwp-editor-retry-post-btn')).toBeNull()
 
     fireEvent.keyDown(window, { key: 'Escape' })
     expect(onClose).toHaveBeenCalledTimes(1)

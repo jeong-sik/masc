@@ -34,8 +34,11 @@ export interface FakePost extends Entry {
   readonly postKind: 'HUMAN' | 'AUTOMATION' | 'SYSTEM'
   readonly turnRef: string | null
   readonly media: readonly Fields[]
-  /** The post that continues this one. */
-  readonly successorId: string | null
+  closed: {
+    readonly closedBy: string
+    readonly summary: string | null
+    readonly successorId: string | null
+  } | null
   readonly comments: FakeComment[]
   pinned: boolean
 }
@@ -62,7 +65,7 @@ export const fakePost = (postId: string, over: Partial<FakePost> = {}): FakePost
   postKind: 'HUMAN',
   turnRef: null,
   media: [],
-  successorId: null,
+  closed: null,
   comments: [],
   pinned: false,
   ...over,
@@ -143,7 +146,7 @@ export function fakeBoard(posts: readonly FakePost[]) {
     }
   }
   const predecessorsOf = (post: FakePost): readonly FakePost[] =>
-    board.posts.filter((one) => one.successorId === post.postId).flatMap((one) => [one, ...predecessorsOf(one)])
+    board.posts.filter((one) => one.closed?.successorId === post.postId).flatMap((one) => [one, ...predecessorsOf(one)])
   const postNode = (post: FakePost): Fields => ({
     ...common(post),
     __typename: 'BoardPost',
@@ -153,11 +156,10 @@ export function fakeBoard(posts: readonly FakePost[]) {
     origin: post.turnRef === null ? null : { turnRef: post.turnRef },
     updatedAt: seconds(post.createdAtIso),
     updatedAtIso: post.createdAtIso,
-    closed: post.successorId === null ? null : { closedBy: post.author, summary: `Why ${post.postId} ended` },
     predecessors: () => predecessorsOf(post).map(postNode),
     predecessorCount: () => predecessorsOf(post).length,
     attachmentCount: post.attachments.length,
-    successor: () => board.posts.filter((one) => one.postId === post.successorId).map(postNode)[0] ?? null,
+    successor: () => board.posts.filter((one) => one.postId === post.closed?.successorId).map(postNode)[0] ?? null,
     replyCount: post.comments.length,
     comments: (asked: Fields) =>
       connection(post.comments, (one) => one.commentId, (one) => commentNode(post, one), asked),
@@ -189,7 +191,7 @@ export function fakeBoard(posts: readonly FakePost[]) {
           (asked.hearth == null || post.hearth === asked.hearth)
           && (asked.query == null || `${post.title} ${post.body}`.includes(String(asked.query)))
           && (asked.excludeSystem !== true || post.postKind !== 'SYSTEM')
-          && (asked.excludeSuperseded !== true || post.successorId === null)),
+          && (asked.excludeSuperseded !== true || post.closed?.successorId == null)),
         (post) => post.postId, postNode, asked,
       ),
       unreadableSources: board.unreadableSources,
@@ -214,6 +216,7 @@ export function fakeBoard(posts: readonly FakePost[]) {
       return { __typename: 'BoardPostCreated', post: postNode(post) }
     }),
     addBoardComment: ({ input }: Input) => write(postById(input.postId), (post) => {
+      if (post.closed) return { __typename: 'BoardWriteFailed', detail: 'the post is closed' }
       const parent = post.comments.find((one) => nodeId('BoardComment', one.commentId) === input.parentId)
       const comment = fakeComment(`c-new-${post.comments.length}`, {
         author: 'operator', content: String(input.content), parentId: parent?.commentId ?? null,

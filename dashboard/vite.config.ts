@@ -14,6 +14,10 @@ import { visualizer } from 'rollup-plugin-visualizer'
 
 const dashboardBasePath = '/dashboard/'
 const dashboardVendorChunkName = 'vendor'
+// Each shared file costs an HTTP request on a cold navigation. Coalesce
+// small imports before minification so a Keeper reload can fetch its code
+// alongside its data. Rollup keeps chunks with different side effects apart.
+const sharedChunkTargetBytes = 4 * 1024
 
 function normalizeModuleId(id: string): string {
   return id.replace(/\\/g, '/')
@@ -240,6 +244,7 @@ export default defineConfig(({ command }) => {
       },
       rollupOptions: {
         output: {
+          experimentalMinChunkSize: sharedChunkTargetBytes,
           onlyExplicitManualChunks: true,
           manualChunks(id) {
             const normalizedId = normalizeModuleId(id)

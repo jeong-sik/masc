@@ -25,14 +25,23 @@ export type { ThemePreset }
 type ConcreteThemePreset = Exclude<ThemePreset, 'system'>
 type ThemeId = 'dark' | 'light'
 type ContrastId = 'normal' | 'high'
-export type AccentId = 'brass' | 'steel' | 'jade' | 'rose' | 'iris'
-export type ContrastPref = 'auto' | 'normal' | 'high'
-export type DensityPref = 'compact' | 'normal' | 'comfortable'
-export type ChatLayoutPref = 'cozy' | 'compact'
-export type ChatMeasurePref = 'standard' | 'wide'
-export type ReduceMotionPref = 'system' | 'on' | 'off'
-export type UiFontPref = 'system' | 'mono' | 'serif'
-export type CodeFontPref = 'mono' | 'sans'
+export const ACCENT_IDS = ['brass', 'steel', 'jade', 'rose', 'iris'] as const
+export const CONTRAST_PREFS = ['auto', 'normal', 'high'] as const
+export const DENSITY_PREFS = ['compact', 'normal', 'comfortable'] as const
+export const CHAT_LAYOUT_PREFS = ['cozy', 'compact'] as const
+export const CHAT_MEASURE_PREFS = ['standard', 'wide'] as const
+export const REDUCE_MOTION_PREFS = ['system', 'on', 'off'] as const
+export const UI_FONT_PREFS = ['system', 'mono', 'serif'] as const
+export const CODE_FONT_PREFS = ['mono', 'sans'] as const
+
+export type AccentId = typeof ACCENT_IDS[number]
+export type ContrastPref = typeof CONTRAST_PREFS[number]
+export type DensityPref = typeof DENSITY_PREFS[number]
+export type ChatLayoutPref = typeof CHAT_LAYOUT_PREFS[number]
+export type ChatMeasurePref = typeof CHAT_MEASURE_PREFS[number]
+export type ReduceMotionPref = typeof REDUCE_MOTION_PREFS[number]
+export type UiFontPref = typeof UI_FONT_PREFS[number]
+export type CodeFontPref = typeof CODE_FONT_PREFS[number]
 export type LanguagePref = UiLang
 /** Each scene has its own renderer. Adding a dashboard theme does not register a scene. */
 export const LANES_LOOK_PREFS = ['list', ...FLOW_VIEW_IDS] as const
@@ -63,22 +72,6 @@ export interface UserPrefs {
   readonly echoCancellation: boolean
   readonly autoGainControl: boolean
 }
-
-export const ACCENT_IDS: readonly AccentId[] = [
-  'brass',
-  'steel',
-  'jade',
-  'rose',
-  'iris',
-] as const
-
-export const CONTRAST_PREFS: readonly ContrastPref[] = ['auto', 'normal', 'high'] as const
-export const DENSITY_PREFS: readonly DensityPref[] = ['compact', 'normal', 'comfortable'] as const
-export const CHAT_LAYOUT_PREFS: readonly ChatLayoutPref[] = ['cozy', 'compact'] as const
-export const CHAT_MEASURE_PREFS: readonly ChatMeasurePref[] = ['standard', 'wide'] as const
-export const REDUCE_MOTION_PREFS: readonly ReduceMotionPref[] = ['system', 'on', 'off'] as const
-export const UI_FONT_PREFS: readonly UiFontPref[] = ['system', 'mono', 'serif'] as const
-export const CODE_FONT_PREFS: readonly CodeFontPref[] = ['mono', 'sans'] as const
 
 export const DENSITY_SCALE_MAP: Readonly<Record<DensityPref, number>> = {
   compact: 0.82,
@@ -267,10 +260,11 @@ const systemReducedMotion = signal(false)
 /** The OS can request less motion independently of the saved dashboard choice. */
 export const reducedMotion = computed(() => systemReducedMotion.value || userPrefs.value.reduceMotion === 'on')
 
-export const concreteTheme = computed<ConcreteThemePreset>(() => {
-  const preset = selectedChoice(userPrefs.value).base
+export function resolveThemePreset(preset: ThemePreset): ConcreteThemePreset {
   return preset === 'system' ? (systemLight.value ? 'light' : 'dark') : preset
-})
+}
+
+export const concreteTheme = computed(() => resolveThemePreset(selectedChoice(userPrefs.value).base))
 
 export const activeTheme = computed<ThemeId>(() => THEMES[concreteTheme.value].scheme)
 
@@ -421,7 +415,7 @@ export function resetUserPrefs(): UserPrefs {
 export function cycleDensityPref(): DensityPref {
   const cur = userPrefs.peek().density
   const idx = DENSITY_PREFS.indexOf(cur)
-  const next = DENSITY_PREFS[(idx + 1) % DENSITY_PREFS.length] ?? 'normal'
+  const next = DENSITY_PREFS[(idx + 1) % DENSITY_PREFS.length] ?? DEFAULT_USER_PREFS.density
   updateUserPrefs({ density: next })
   return next
 }

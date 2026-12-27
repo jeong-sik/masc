@@ -1,5 +1,6 @@
 /* Cool, dark pine walls. Cream lettering and the warm light of a radio dial. */
 :root[data-dashboard-look="lodge"] {
+  --theme-accent: oklch(0.879 0.104 77);
   --bg-0: oklch(0.158 0.020 202);
   --bg-1: oklch(0.196 0.025 197);
   --bg-2: oklch(0.233 0.032 192);
@@ -50,7 +51,6 @@
 }
 
 :root[data-dashboard-look="lodge"][data-accent="brass"] {
-  --brass-1: oklch(0.879 0.104 77);
   --brass-2: oklch(0.817 0.124 65);
   --brass-3: oklch(0.747 0.129 55);
   --focus: oklch(0.918 0.122 82);

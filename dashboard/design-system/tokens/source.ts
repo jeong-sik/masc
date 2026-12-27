@@ -51,6 +51,15 @@ const t = (
 const mix = (token: string, pct: number): string =>
   `color-mix(in oklch, var(--${token}) ${pct}%, transparent)`
 
+// Keep the original brass token for consumers of the exported palette. A
+// separate token retains the theme's own colour while the user overrides it.
+function themeAccent(value: string, description?: string): readonly TokenBase[] {
+  return [
+    t('theme-accent', value, 'raw', 'color', 'Theme accent before a user override'),
+    t('brass-1', value, 'raw', 'color', description),
+  ]
+}
+
 const KEEPER_HUE_NAMES = [
   'rose', 'clay', 'amber', 'olive', 'moss', 'jade',
   'teal', 'cyan', 'sky', 'iris', 'violet', 'mauve',
@@ -91,7 +100,7 @@ export const raw: ReadonlyArray<TokenBase> = (() => {
   out.push(t('focus', 'oklch(0.720 0.110 245)', 'raw', 'color', 'steel-ice :focus-visible ring'))
 
   // Candle Brass — domain-only accent (Candle economy / live Hearth / active run)
-  out.push(t('brass-1', 'oklch(0.770 0.135 74)', 'raw', 'color', 'Candle Brass domain accent'))
+  out.push(...themeAccent('oklch(0.770 0.135 74)', 'Candle Brass domain accent'))
   out.push(t('brass-2', 'oklch(0.680 0.125 72)', 'raw', 'color', 'Candle Brass medium'))
   out.push(t('brass-3', 'oklch(0.560 0.105 70)', 'raw', 'color', 'Candle Brass deep'))
 
@@ -431,7 +440,7 @@ const lightTokens: ReadonlyArray<TokenBase> = (() => {
     t('cta-fg', 'oklch(0.987 0.003 248)', 'raw', 'color'),
     t('cta-bg-hover', 'oklch(0.395 0.064 248)', 'raw', 'color'),
     t('focus', 'oklch(0.470 0.140 245)', 'raw', 'color'),
-    t('brass-1', 'oklch(0.435 0.125 74)', 'raw', 'color', 'AA-safe burnished brass on archival paper'),
+    ...themeAccent('oklch(0.435 0.125 74)', 'AA-safe burnished brass on archival paper'),
     t('brass-2', 'oklch(0.400 0.115 72)', 'raw', 'color'),
     t('brass-3', 'oklch(0.360 0.100 70)', 'raw', 'color'),
     t('ok', 'oklch(0.425 0.130 152)', 'raw', 'color'),
@@ -479,7 +488,7 @@ const highContrastDarkTokens: ReadonlyArray<TokenBase> = Object.freeze([
   t('cta-fg', 'oklch(0.080 0.000 0)', 'raw', 'color'),
   t('cta-bg-hover', 'oklch(0.935 0.000 0)', 'raw', 'color'),
   t('focus', 'oklch(0.840 0.140 245)', 'raw', 'color'),
-  t('brass-1', 'oklch(0.860 0.150 74)', 'raw', 'color'),
+  ...themeAccent('oklch(0.860 0.150 74)'),
   t('ok', 'oklch(0.830 0.150 152)', 'raw', 'color'),
   t('ok-fg', 'oklch(0.890 0.140 152)', 'raw', 'color'),
   t('warn', 'oklch(0.900 0.160 95)', 'raw', 'color'),
@@ -517,7 +526,7 @@ const highContrastLightTokens: ReadonlyArray<TokenBase> = Object.freeze([
   t('cta-fg', 'oklch(0.995 0.000 0)', 'raw', 'color'),
   t('cta-bg-hover', 'oklch(0.200 0.000 0)', 'raw', 'color'),
   t('focus', 'oklch(0.400 0.165 245)', 'raw', 'color'),
-  t('brass-1', 'oklch(0.430 0.145 74)', 'raw', 'color'),
+  ...themeAccent('oklch(0.430 0.145 74)'),
   t('ok', 'oklch(0.380 0.145 152)', 'raw', 'color'),
   t('ok-fg', 'oklch(0.320 0.145 152)', 'raw', 'color'),
   t('warn', 'oklch(0.450 0.155 88)', 'raw', 'color'),

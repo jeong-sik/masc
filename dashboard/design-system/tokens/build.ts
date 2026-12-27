@@ -46,6 +46,22 @@ function renderThemeBlocks(): string {
   return parts.join('\n')
 }
 
+// A light sample can be viewed on a dark page and vice versa. Emit only
+// the paint the miniature needs, without inheriting the current artwork.
+function renderSamples(): string {
+  const light = source.themes.find(theme => theme.id === 'light')
+  if (!light) throw new Error('Missing light palette')
+  const sample = (mode: Theme['mode'], tokens: readonly TokenBase[]) => {
+    const paint = ['bg-0', 'bg-2', 'fg-1', 'fg-2', 'line-3', 'theme-accent'].map(name => {
+      const token = tokens.find(entry => entry.name === name)
+      if (!token) throw new Error(`Missing ${mode} sample colour ${name}`)
+      return renderLine(token)
+    })
+    return `:where([data-sample-preset][data-sample-scheme="${mode}"]) {\n${paint.join('\n')}\n}\n`
+  }
+  return [sample('dark', source.raw), sample('light', light.tokens)].join('\n')
+}
+
 function buildRuntimeCss(): string {
   const all = [...source.raw, ...source.semantic]
   const rootBody = all.map(renderLine).join('\n')
@@ -71,6 +87,7 @@ function buildRuntimeCss(): string {
     HEADER,
     `:root {\n  color-scheme: dark;\n${rootBody}\n}\n\n`,
     renderThemeBlocks(),
+    '\n' + renderSamples(),
     `\n@theme inline {\n${twLines.join('\n')}\n}\n`,
   ].join('')
 }

@@ -2,10 +2,8 @@ name: Alphatex native harnesses
 
 # tools/alphatex/native holds the macOS audio/MIDI Swift sources. They are
 # compiled by their own Node harnesses, which invoke `xcrun swiftc`; nothing
-# else in CI compiles them, so this macOS job is the only place those sources
-# are built and exercised. It is not a required check for unrelated pull
-# requests: only changes under tools/alphatex/** (or to this workflow itself)
-# trigger it.
+# else in CI runs this set of probes. The JavaScript suite exercises Studio
+# imports and the installed bundle, including on browser-only pull requests.
 on:
   workflow_dispatch: {}
   pull_request:
@@ -29,6 +27,16 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Read the actual PR merge and both parents without a file-list API.
+          fetch-depth: 2
+      - name: Check the inputs to the Swift probes
+        id: scope
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          STACK_JSON: ${{ toJSON(github.event.pull_request.stack) }}
+        run: python3 scripts/ci/alphatex_native_scope.py >> "$GITHUB_OUTPUT"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
@@ -55,6 +63,7 @@ jobs:
           corepack prepare pnpm@12.26.0 --activate
           pnpm install --frozen-lockfile
       - name: Native Swift harnesses
+        if: steps.scope.outputs.web_only != 'true'
         run: |
           set -euo pipefail
           shopt -s nullglob

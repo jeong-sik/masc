@@ -1,9 +1,11 @@
 #live-open { color: var(--accent); border-color: currentColor; }
 #live-room {
+  --room-padding: clamp(15px, 4vw, 26px);
   width: min(32rem, 94vw);
   max-height: 92dvh;
   box-sizing: border-box;
-  padding: clamp(15px, 4vw, 26px);
+  padding: var(--room-padding);
+  scroll-padding-block: var(--room-padding);
   font: inherit;
   color: var(--text);
   background: var(--panel);
@@ -67,7 +69,7 @@
   background: var(--muted);
 }
 #live-room[data-call="connected"] #live-call-state::before { background: var(--ok); }
-#live-room[data-call="problem"] #live-call-state { color: var(--live-ink); }
+#live-room:is([data-call="problem"], [data-call="missing-opening"]) #live-call-state { color: var(--live-ink); }
 #live-channel, #live-draft-title { color: var(--accent); }
 #live-usage { color: var(--muted); font-variant-numeric: tabular-nums; }
 #live-room :is(section, #live-lines, #live-topic) {

@@ -15,17 +15,21 @@ function receiver(availability = "ready", receipt) {
   let tuned = true;
   function element(id) {
     const handlers = {};
+    const attributes = new Map();
     return {
       id, dataset: {}, children: [], hidden: false, disabled: false, value: "", style: {},
       classList: { add() {}, remove() {}, toggle() {} },
       set textContent(text) { this.children = []; this.text = text; },
       get textContent() { return this.text || ""; },
       appendChild(child) { this.children.push(child); }, append(...children) { this.children.push(...children); },
-      setAttribute() {}, getAttribute() { return null; }, removeAttribute() {},
+      setAttribute(name, value) { attributes.set(name, String(value)); },
+      getAttribute(name) { return attributes.get(name) ?? null; },
+      removeAttribute(name) { attributes.delete(name); },
       addEventListener(name, listener) { handlers[name] = listener; },
       emit(name) { return handlers[name]({ preventDefault() {} }); },
       click() { if (!this.disabled && !this.hidden) return this.emit("click"); },
-      showModal() { this.open = true; }, close() { this.open = false; }, focus() { this.focused = true; },
+      showModal() { this.open = true; }, close() { this.open = false; },
+      focus() { env.document.activeElement = this; }, scrollIntoView() {},
     };
   }
   const get = id => {
@@ -107,7 +111,7 @@ test("only the human submit sends the reviewed draft, without the former track i
   get("live-apply").click();
   assert.equal(isTuned(), true);
   assert.equal(get("req-query").value, "First choice");
-  assert.equal(get("req-query").focused, true);
+  assert.equal(env.document.activeElement, get("req-query"));
   assert.deepEqual(requests, []);
   get("req-query").value = "Second choice";
   await get("request-form").emit("submit");
@@ -247,9 +251,19 @@ test("a private rehearsal needs an opening and ends when hidden, with no request
   await settle();
   get("live-open").click();
   get("live-studio").click();
+  const opening = get("live-opening");
   get("live-start").click();
+  assert.equal(env.document.activeElement, opening);
+  assert.equal(opening.getAttribute("aria-invalid"), "true");
+  opening.value = "   ";
+  opening.emit("input");
+  assert.equal(opening.getAttribute("aria-invalid"), "true");
+  opening.value = "  How did that feel?  ";
+  opening.emit("input");
+  assert.equal(opening.getAttribute("aria-invalid"), "false");
+  assert.equal(get("live-room").dataset.call, "idle");
+  assert.equal(env.document.activeElement, opening);
   assert.equal(calls.length, 0);
-  get("live-opening").value = "How did that feel?";
   get("live-start").click();
   assert.equal(calls[0].mode, "studio");
   assert.equal(calls[0].opening, "How did that feel?");
@@ -259,6 +273,32 @@ test("a private rehearsal needs an opening and ends when hidden, with no request
   events.visibilitychange.forEach(f => f());
   assert.equal(get("live-stop").hidden, true);
   assert.deepEqual(requests, []);
+});
+
+test("only a disappearing call control moves focus and editing cannot erase a remote failure", async () => {
+  const { get, env, calls } = receiver();
+  await settle();
+  get("live-open").click();
+  get("live-studio").click();
+  const opening = get("live-opening");
+  const start = get("live-start");
+  opening.value = "Start the rehearsal.";
+  start.focus();
+  start.click();
+  assert.equal(env.document.activeElement, get("live-stop"));
+  calls[0].onStatus("closing");
+  assert.equal(env.document.activeElement, get("live-call-state"));
+  calls[0].onEnd({ problem: "remote", incomplete: false });
+  assert.equal(env.document.activeElement, start);
+  opening.value = "Another rehearsal.";
+  opening.emit("input");
+  assert.equal(get("live-room").dataset.call, "problem");
+  assert.equal(calls.length, 1);
+  start.click();
+  get("live-dismiss").focus();
+  calls[1].onStatus("closing");
+  calls[1].onEnd({ problem: null, incomplete: false });
+  assert.equal(env.document.activeElement, get("live-dismiss"));
 });
 
 test("a page without a local offer cannot start a call", async () => {

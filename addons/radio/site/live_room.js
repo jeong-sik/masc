@@ -13,10 +13,16 @@
     let muted = false;
     let reading = false;
     let leavingCall = false;
+    const openingLine = () => part("opening").value.trim();
 
     function status(code, message) {
       dialog.dataset.call = code;
+      part("opening").setAttribute("aria-invalid", String(code === "missing-opening"));
       put("call-state", message);
+    }
+
+    function idle() {
+      status("idle", studio ? t("Off air", "방송에 나가지 않음") : t("Microphone off", "마이크 꺼짐"));
     }
 
     function review() {
@@ -38,6 +44,7 @@
     }
 
     function controls(busy) {
+      const focused = document.activeElement;
       part("listener").disabled = busy;
       part("studio").disabled = busy;
       part("start").hidden = busy;
@@ -45,6 +52,9 @@
       part("stop").hidden = !busy;
       part("stop").disabled = false;
       part("mute").hidden = true;
+      if (!dialog.open || document.hidden) return;
+      if (busy && focused === part("start")) part("stop").focus();
+      if (!busy && [part("stop"), part("mute"), part("call-state")].includes(focused)) part("start").focus();
     }
 
     function select(duet) {
@@ -74,7 +84,7 @@
       } else if (!supported) {
         status("problem", t("Open this page in a browser with WebRTC on localhost.", "WebRTC를 지원하는 로컬 브라우저에서 열어 주세요."));
       } else {
-        status("idle", studio ? t("Off air", "방송에 나가지 않음") : t("Microphone off", "마이크 꺼짐"));
+        idle();
       }
     }
 
@@ -87,9 +97,17 @@
         closing: t("Checking final usage…", "마지막 사용량 확인 중"),
       };
       status(state, label[state]);
+      if (state === "closing" && dialog.open && !document.hidden &&
+          [part("stop"), part("mute")].includes(document.activeElement)) {
+        part("call-state").focus();
+      }
       part("stop").disabled = state === "closing";
       part("mute").hidden = studio || state !== "connected";
-      if (state === "connected") part("lines").hidden = false;
+      if (state === "connected") {
+        part("lines").hidden = false;
+        // Opening the transcript can move the focused control below the dialog.
+        if (document.activeElement === part("stop")) part("stop").scrollIntoView({ block: "nearest" });
+      }
     }
 
     function renderFacts(data) {
@@ -113,9 +131,9 @@
 
     function start() {
       if (call || part("start").disabled || channel() !== target?.id || !dialog.open) return;
-      const opening = part("opening").value.trim();
+      const opening = openingLine();
       if (studio && !opening) {
-        status("problem", t("Write an opening line first.", "진행자의 첫 멘트를 입력해 주세요."));
+        status("missing-opening", t("Write an opening line first.", "진행자의 첫 멘트를 입력해 주세요."));
         part("opening").focus();
         return;
       }
@@ -149,10 +167,10 @@
         },
         onEnd({ problem, incomplete }) {
           call = null;
-          controls(false);
           const result = problem ? problemText(problem) : t("Ended", "종료됨");
           status(problem || incomplete ? "problem" : "idle",
             result + (incomplete ? t(" · Final usage unknown", " · 최종 사용량 미확인") : ""));
+          controls(false);
           if (!leavingCall && !document.hidden && channel() === id) resume();
         },
       });
@@ -185,6 +203,9 @@
     });
     part("listener").addEventListener("click", () => select(false));
     part("studio").addEventListener("click", () => select(true));
+    part("opening").addEventListener("input", () => {
+      if (dialog.dataset.call === "missing-opening" && openingLine()) idle();
+    });
     part("start").addEventListener("click", start);
     part("stop").addEventListener("click", () => call?.stop());
     part("mute").addEventListener("click", () => {

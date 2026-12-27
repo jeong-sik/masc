@@ -127,6 +127,7 @@ export function cueOffset(beat, automation) {
   const position = automation.ratioPosition
   if (beat.index !== 0 || !position) return beat.playbackStart
   const length = beat.voice.bar.masterBar.calculateDuration()
+  if (position < 0 && beat.graceType && beat.playbackStart < 0) return beat.playbackStart
   if (position < 0 || position >= 1) throw new Error('악기 변경 위치가 마디 밖에 있습니다.')
   return Math.min(length - 1, Math.round(position * length))
 }

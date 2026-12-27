@@ -192,7 +192,18 @@ def check_scheduled_notes(url, credential, keeper, model, server):
     second = write('masc_schedule_create', dict(keeper_name=keeper, due_in_sec=3600,
                    message='Isolated cancellation control', recurrence_kind='one_shot'))
     append(second, other)
-    write('masc_schedule_cancel', identity(second))
+    try:
+        write('masc_schedule_cancel', identity(second))
+    except urllib.error.HTTPError as rejected:
+        print('NOTE_PROOF missing_reason_status=' + str(rejected.code), flush=True)
+        if rejected.code != 400 or json.loads(rejected.read()).get('ok') is not False:
+            raise SmokeError('unexpected rejection for missing cancellation reason')
+    else:
+        raise SmokeError('cancelled the control without a reason')
+    cancelled = write('masc_schedule_cancel', {**identity(second), 'reason': 'Finish the control case'})
+    if cancelled['schedule']['schedule_id'] != second['schedule_id'] or cancelled['status'] != 'ok':
+        raise SmokeError('wrong cancellation target')
+    print('NOTE_PROOF with_reason=cancelled', flush=True)
     instruction = ('Read the note on this schedule by calling masc_schedule_notes_list with the '
                    'schedule_id and expected_schedule_instance_id from this wake. Report the note.')
     row = write('masc_schedule_create', dict(keeper_name=keeper, due_in_sec=15, urgency='immediate',

@@ -41,9 +41,6 @@ val microvm_container_name :
   keeper_name:string ->
   network_mode:Keeper_types_profile_sandbox.network_mode -> string
 
-val bound_egress_proxy :
-  base_path:string -> keeper_name:string -> Keeper_egress_lane.endpoint option
-
 val bound_tcp_proxy : t -> (int * string) option
 
 val gateway_proxy : t -> string option -> Keeper_sandbox_microvm.policy_proxy option

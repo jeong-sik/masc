@@ -121,17 +121,8 @@ let microvm_container_name ~(config : Workspace.config) ~keeper_name ~network_mo
   |> Keeper_sandbox_container_name.to_string
 ;;
 
-(* A listener belongs to the keepalive lane, not to a single turn. Take
-   one snapshot so replacement cannot pair an address with a different
-   listener's credential. *)
-let bound_egress_proxy ~base_path ~keeper_name =
-  match Keeper_registry.get ~base_path keeper_name with
-  | Some entry -> Atomic.get entry.egress_proxy
-  | None -> None
-;;
-
 let bound_tcp_proxy (t : t) =
-  match bound_egress_proxy ~base_path:t.config.base_path ~keeper_name:t.meta.name with
+  match Keeper_registry.bound_egress_proxy ~base_path:t.config.base_path ~keeper_name:t.meta.name with
   | Some { address = Tcp port; auth } -> Some (port, auth)
   | Some { address = Vsock _; _ } | None -> None
 ;;

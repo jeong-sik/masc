@@ -8,10 +8,6 @@ type t =
   | Tap of Ipaddr.t
   | Policy of { socket : Keeper_egress_lane.vsock; auth : string }
 
-let listener ~base_path ~keeper_name =
-  Keeper_turn_sandbox_runtime_container.bound_egress_proxy ~base_path ~keeper_name
-;;
-
 let resolve ~base_path ~keeper_name (mode : Keeper_types_profile_sandbox.network_mode) =
   match mode with
   | Network_none -> Ok Closed
@@ -22,7 +18,7 @@ let resolve ~base_path ~keeper_name (mode : Keeper_types_profile_sandbox.network
      | Ok None -> Error (Network_unexpressible "Firecracker TAP needs a nameserver")
      | Error detail -> Error (Network_unexpressible detail))
   | Network_policy ->
-    (match listener ~base_path ~keeper_name with
+    (match Keeper_registry.bound_egress_proxy ~base_path ~keeper_name with
      | Some { address = Vsock socket; auth } -> Ok (Policy { socket; auth })
      | None | Some { address = Tcp _; _ } ->
        Error (Policy_network_unavailable
@@ -54,7 +50,7 @@ let policy_socket = function
 let check ?host_socket ~base_path ~keeper_name = function
   | None -> Ok ()
   | Some expected ->
-    match listener ~base_path ~keeper_name with
+    match Keeper_registry.bound_egress_proxy ~base_path ~keeper_name with
     | Some { address = Vsock socket; _ } when socket == expected ->
       (try
          let info = Unix.lstat socket.path in

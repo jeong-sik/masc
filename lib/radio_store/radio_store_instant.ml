@@ -1,6 +1,12 @@
 (* A float from 2^30 on has steps of 2^-22. *)
 let parts_in_a_second = 4194304.
 
+let rounded seconds =
+  let below = Float.floor seconds in
+  let rest = seconds -. below in
+  let up = rest > 0.5 || (rest = 0.5 && Float.rem below 2. <> 0.) in
+  int_of_float (if up then below +. 1. else below)
+
 let parts at = int_of_float (at *. parts_in_a_second)
 let instant parts = float_of_int parts /. parts_in_a_second
 let second at = int_of_float (Float.floor at)

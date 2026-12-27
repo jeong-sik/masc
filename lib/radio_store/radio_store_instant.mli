@@ -1,5 +1,8 @@
 (** The laws compare whole numbers, and the records hold seconds as floats. *)
 
+val rounded : float -> int
+(** Nearest whole number, with ties going to the even one. *)
+
 val parts : float -> int
 (** From 2004 on every instant that a float can hold is a whole number of these
     parts of a second, so nothing is rounded. Seconds of 2{^40} and more, from

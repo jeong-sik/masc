@@ -18,9 +18,27 @@ function fixture() {
 }
 const read = data => engine.importer.ScoreLoader.loadScoreFromBytes(data, new engine.Settings())
 
+function parseXml(bytes) {
+  const document = new DOMParser().parseFromString(zip.strFromU8(bytes), 'application/xml')
+  expect(document.querySelector('parsererror')).toBeNull()
+  return document
+}
+
+function unpackScore(bytes) {
+  const entries = zip.unzipSync(bytes)
+  expect(Object.keys(entries)[0]).toBe('mimetype')
+  expect(new DataView(bytes.buffer, bytes.byteOffset).getUint16(8, true)).toBe(0)
+  const container = parseXml(entries['META-INF/container.xml'])
+  const path = container.querySelector('rootfiles > rootfile')?.getAttribute('full-path')
+  expect(path).toBeTruthy()
+  expect(Object.hasOwn(entries, path)).toBe(true)
+  return entries[path]
+}
+
 it.each([false, true])('retains the written parts, both voices and a tied chord in MusicXML (compressed %s)', compressed => {
   const editor = fixture()
-  editor.edit(setCredits({ Title: 'A & B <연습>' }))
+  const title = 'A & B <연습>'
+  editor.edit(setCredits({ Title: title }))
   editor.edit(setMeasure(start, { start: true }))
   editor.edit(setMeasure({ ...start, bar: 1 }, { times: 2 }))
   editor.edit(editPitch(start, 'add', { string: 2, fret: 5 }))
@@ -31,6 +49,10 @@ it.each([false, true])('retains the written parts, both voices and a tied chord 
   editor.edit(editPitch({ ...start, voice: 1 }, 'add', { string: 6, fret: 0 }))
   const source = editor.current
   const bytes = exportMusicXml(source.score, { engine, zip, compressed })
+  const scoreBytes = compressed ? unpackScore(bytes) : bytes
+  const xml = parseXml(scoreBytes)
+  // Preserve the author's spaces and escaped text in the document itself.
+  expect(xml.querySelector('score-partwise > work > work-title')?.textContent).toBe(title)
   const target = read(bytes)
   expect(target.tracks).toHaveLength(2)
   expect(target.masterBars).toHaveLength(2)
@@ -40,14 +62,10 @@ it.each([false, true])('retains the written parts, both voices and a tied chord 
   expect(first.voices[0].beats[0].notes[0]).toMatchObject({ isPalmMute: true, isTieOrigin: true })
   expect(first.voices[0].beats[0].notes[1].fret).toBe(5)
   expect(first.voices[0].beats[0].lyrics).toEqual(['음'])
-  expect(target.title).toBe('A & B <연습>')
+  // alphaTab displays work titles with non-breaking spaces.
+  expect(target.title).toBe(title.replaceAll(' ', '\u00a0'))
   expect(editor.current).toBe(source)
-  if (compressed) {
-    const entries = zip.unzipSync(bytes)
-    expect(Object.keys(entries)[0]).toBe('mimetype')
-    expect(new DataView(bytes.buffer, bytes.byteOffset).getUint16(8, true)).toBe(0)
-    expect(read(entries['score.musicxml']).tracks[1].name).toBe('Low')
-  }
+  if (compressed) expect(read(scoreBytes).tracks[1].name).toBe('Low')
 })
 
 it('preserves tuplets without converting grace time to note lengths and reports a changed note', () => {

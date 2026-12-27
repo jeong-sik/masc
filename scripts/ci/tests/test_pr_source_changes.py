@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 # pyright: strict
-"""The `rocq-proofs`, `radio-web` and `graphql-schema` answers of
-scripts/ci/pr_source_changes.py.
+"""The `rocq-proofs`, `radio-web`, `graphql-schema` and `design-engine` answers
+of scripts/ci/pr_source_changes.py.
 
 The `rocq-proofs` job of .github/workflows/pr-type-check.yml runs only when
 this answer is `true`, so a path the verifier reads that answers `false`
 skips the proofs, and the skipped check still satisfies the ruleset. The
 radio web tests in the `changes` job and the radio recording tests in
-`type-check` are gated the same way by `radio-web`, and the
-`graphql-schema-check` job by `graphql-schema`.
+`type-check` are gated the same way by `radio-web`, the
+`graphql-schema-check` job by `graphql-schema`, and the `design-engine` job by
+`design-engine`.
 """
 
 from __future__ import annotations
@@ -318,6 +319,46 @@ class GraphqlSchemaInputs(unittest.TestCase):
         self.assertFalse(SOURCES.needs_graphql_schema_check([]))
 
 
+class DesignEngineInputs(unittest.TestCase):
+    def test_paths_the_design_engine_job_checks(self) -> None:
+        for path in (
+            "tools/design/package.json",
+            "tools/design/pnpm-lock.yaml",
+            "tools/design/src/compose.ts",
+            "tools/design/test/walls.test.ts",
+            "tools/design/scripts/bundle.ts",
+            "addons/design-studio/lane.toml",
+            "addons/design-studio/skills/design-studio/SKILL.md",
+            "scripts/build-design-studio.sh",
+            ".github/actions/check-design-engine/action.yml",
+        ):
+            with self.subTest(path=path):
+                self.assertTrue(SOURCES.needs_design_engine_check([path]))
+        self.assertTrue(SOURCES.needs_design_engine_check(["docs/guide.md", "tools/design/cli.ts"]))
+
+    def test_paths_the_design_engine_job_does_not_check(self) -> None:
+        for path in (
+            "tools/design-other/file.ts",
+            "addons/design-studio-other/lane.toml",
+            "scripts/build-design-studio.sh.bak",
+            "lib/design_studio_worker/design_studio_worker.ml",
+            "dashboard/src/workspaces/design-board/design-stage.ts",
+            "docs/guides/design-studio.md",
+            "changelog.d/design-engine-pr-ci-gate.md",
+            ".github/workflows/pr-type-check.yml",
+            "scripts/ci/pr_source_changes.py",
+        ):
+            with self.subTest(path=path):
+                self.assertFalse(SOURCES.needs_design_engine_check([path]))
+        self.assertFalse(SOURCES.needs_design_engine_check([]))
+
+    def test_workflow_wires_design_engine_flag_to_action_job(self) -> None:
+        text = WORKFLOW.read_text(encoding="utf-8")
+        self.assertIn('"design_engine=\\(.design_engine|flag)"', text)
+        self.assertIn("design_engine: ${{ steps.filter.outputs.design_engine }}", text)
+        self.assertIn("uses: ./.github/actions/check-design-engine", text)
+
+
 class PullRequestChecks(unittest.TestCase):
     """Select work from real commits, including changes below a stack top."""
 
@@ -526,7 +567,7 @@ class PullRequestChecks(unittest.TestCase):
         self.assertEqual(plan["dashboard_since"], target)
         self.assertEqual(plan["suite_since"], target)
         self.assertEqual(self.paths.read_bytes(), b"dashboard/lower.ts\0dashboard/top.ts\0")
-        for check in ("graphql_schema", "rocq", "src", "binary_free"):
+        for check in ("graphql_schema", "rocq", "src", "binary_free", "design_engine"):
             self.assertIs(plan[check], False)
 
     def test_lower_proof_and_schema_revert_stay_in_scope_when_main_changes_radio(self) -> None:
@@ -689,6 +730,40 @@ class PullRequestChecks(unittest.TestCase):
         for path in (".github/workflows/alphatex-native.yml", "scripts/ci/alphatex_native_scope.py"):
             self.assertIs(self.decision(self.commit(path, "updated\n"))["alphatex"], True)
         self.assertIs(self.decision(self.commit("tools/alphatex-other/file", "text\n"))["alphatex"], False)
+
+    def test_only_the_stack_top_tests_design_engine_even_when_it_only_edits_docs(self) -> None:
+        base = self.commit("docs/base.md", "main\n")
+        lower = self.commit("tools/design/src/compose.ts", "export const compose = 1\n")
+        top = self.commit("docs/guide.md", "guide\n")
+        merge = self.stack_merge(base, lower, top)
+        self.shallow_fetch(merge)
+        stack = {"number": 1, "size": 2, "base": {"sha": base, "ref": "main"}}
+        self.assertIs(self.decision(lower, json.dumps({**stack, "position": 1}))["design_engine"], False)
+        self.assertIs(self.decision(merge)["design_engine"], False)
+        plan = self.decision(merge, json.dumps({**stack, "position": 2}))
+        self.assertIs(plan["design_engine"], True)
+        self.assertEqual(plan["suite_since"], base)
+
+    def test_design_engine_checks_follow_moves_addon_script_and_action_edits(self) -> None:
+        source = "tools/design/src/compose.ts"
+        head = self.commit(source, "export const compose = 1\n")
+        self.assertIs(self.decision(head)["design_engine"], True)
+        self.run_git("mv", source, "compose.ts")
+        self.run_git("commit", "-qm", "move out of design package")
+        self.assertIs(self.decision(self.run_git("rev-parse", "HEAD"))["design_engine"], True)
+        for path in (
+            "addons/design-studio/lane.toml",
+            "scripts/build-design-studio.sh",
+            ".github/actions/check-design-engine/action.yml",
+        ):
+            with self.subTest(path=path):
+                plan = self.decision(self.commit(path, "updated\n"))
+                self.assertIs(plan["design_engine"], True)
+                self.assertIs(plan["rocq"], False)
+                self.assertIs(plan["graphql_schema"], False)
+        for path in ("tools/design-other/file.ts", "docs/guides/design-studio.md", "lib/x.ml"):
+            with self.subTest(path=path):
+                self.assertIs(self.decision(self.commit(path, "text\n"))["design_engine"], False)
 
     def test_ocaml_only_change_selects_suites_from_the_parent(self) -> None:
         base = self.commit("test/dune", "(test (name keeper))\n")

@@ -2660,7 +2660,8 @@ async function main() {
   const box = els.get("discover-results");
   Object.defineProperty(box, "textContent", { set() { this.children = []; } });
   const submitted = [];
-  let post = () => Promise.resolve({ ok: true, status: 201, json: async () => ({ accepted: true }) });
+  const received = () => ({ ok: true, status: 201, json: async () => ({ accepted: true, request_id: "test-request", channel: "main" }) });
+  let post = () => Promise.resolve(received());
   let lookup = async () => ({ ok: true, json: async () => ({ items: discoverItems }) });
   let scheduledDiscover = null;
   const ctx = {
@@ -2801,7 +2802,7 @@ async function main() {
   assert.strictEqual(submitted.at(-1).query, "밤");
   input("새 곡");
   els.get("req-note").value = "다음 신청";
-  release({ ok: true, status: 201, json: async () => ({ accepted: true }) });
+  release(received());
   await pending;
   assert.strictEqual(field("req-query"), "새 곡");
   assert.strictEqual(field("req-note"), "다음 신청");
@@ -2810,7 +2811,7 @@ async function main() {
   let delayed;
   lookup = () => new Promise(r => { delayed = r; });
   enter();
-  release({ ok: true, status: 201, json: async () => ({ accepted: true }) });
+  release(received());
   await same;
   assert.strictEqual(field("req-query"), "");
   assert.strictEqual(field("req-note"), "");

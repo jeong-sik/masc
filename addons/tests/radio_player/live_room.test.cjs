@@ -9,7 +9,7 @@ const vm = require("node:vm");
 const settle = () => new Promise(resolve => setImmediate(resolve));
 const source = file => readFileSync(join(__dirname, "../../radio/site", file), "utf8");
 
-function receiver(availability = "ready") {
+function receiver(availability = "ready", receipt) {
   const elements = new Map();
   const requests = [], calls = [], events = {}, pageEvents = {};
   let tuned = true;
@@ -72,8 +72,10 @@ function receiver(availability = "ready") {
         playing: { id: "sound", kind: "voice", duration: 30, elapsed: 1 }, up_next: [],
       };
       if (url.pathname === "/request") {
-        requests.push(JSON.parse(request.body));
-        result = { accepted: true, request_id: "id", channel: ch };
+        const body = JSON.parse(request.body);
+        requests.push(body);
+        result = receipt ?? { accepted: true, request_id: "id", channel: body.channel };
+        return { ok: true, status: 201, json: async () => result };
       }
       return { ok: true, status: 200, json: async () => result };
     },
@@ -109,6 +111,26 @@ test("only the human submit sends the reviewed draft, without the former track i
   get("req-query").value = "Second choice";
   await get("request-form").emit("submit");
   assert.deepEqual(requests, [{ channel: "main", listener: "청취자", query: "Second choice", note: "Story" }]);
+  assert.equal(get("req-query").value, "");
+  assert.equal(get("req-note").value, "");
+});
+
+test("missing or unrelated receipts keep the request in the form and never repeat it", async () => {
+  for (const receipt of [{ accepted: true, channel: "main" },
+    { accepted: true, channel: "cinema", request_id: "other" },
+    { accepted: false, channel: "main", request_id: "refused" }]) {
+    const { get, calls, requests } = receiver("ready", receipt);
+    await settle();
+    get("live-open").click();
+    get("live-start").click();
+    calls[0].onDraft({ channel: "main", query: "One song", note: "Good luck" });
+    get("live-apply").click();
+    await get("request-form").emit("submit");
+    await settle();
+    assert.equal(get("req-query").value, "One song");
+    assert.equal(get("req-note").value, "Good luck");
+    assert.equal(requests.length, 1);
+  }
 });
 
 test("a channel change drops a voice draft even when already in the request form", async () => {

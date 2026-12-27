@@ -4329,7 +4329,7 @@ describe('PatchbayRack DOM integration', () => {
   // reads outputs, never a package's tools or names. `studio-broken` is never rung.
   type BindingSetup = { readonly target?: PatchbayPatch; readonly presetId: string; readonly templates: readonly PatchbayTemplate[]; readonly outputs: readonly string[] }
   const STUDIO = { panel: 'addon:radio/radio.out.studio-discuss', editors: 'addon:radio/radio.out.studio-check' }
-  // No shipped template binds its outputs to an installation the operator picks, so the tests bring one.
+  // The tests bring their own template, so that a shipped one can change without them.
   const shipped = findPatchbayPreset('preset-it-studio')!
   const studio: PatchbayTemplate = {
     templateId: 'preset-bound-studio',

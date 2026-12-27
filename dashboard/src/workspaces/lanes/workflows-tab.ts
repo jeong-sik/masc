@@ -69,7 +69,8 @@ import type { GoalItem, TaskItem } from '../work/types'
 import type { WorkspaceViewProps } from '../types'
 import { buildFlowList, type FlowList, type FlowRow } from './lanes-flows'
 import { FlowSection, type FlowRead } from './lanes-flows-view'
-import { lanesListNavAction, matchesSearchQuery, nextNavIndex, useLanesSlashSearchFocus } from './lanes-keyboard'
+import { listStepOrOpen, nextNavIndex } from '../../lib/list-keyboard-shortcuts'
+import { matchesSearchQuery, useShortcutSearchTarget } from '../../lib/shortcut-search'
 import { KEEPER_CARDS_COLLAPSED_LIMIT, KeeperSection, type CountRead } from './lanes-keeper-section'
 import { buildLanesList, turnViewOf, type SpotlightActor } from './lanes-model'
 import { LOOKS, type LookId } from '../../flow-views/catalogue'
@@ -681,7 +682,7 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
   const [filterQuery, setFilterQuery] = useState('')
   const [activeNavKey, setActiveNavKey] = useState<string | null>(null)
   const toggleShowAllKeepers = useCallback(() => setShowAllKeepers((shown) => !shown), [])
-  useLanesSlashSearchFocus(rootRef, viewMode === 'flows')
+  useShortcutSearchTarget(rootRef, viewMode === 'flows')
   // The session in which the first read of the sources behind the Keeper cards ended, held here for the same
   // reason. Only that read says the Keepers are being read: a source that failed shows `loading` again while a
   // later read retries it, and a read that replaces another ends the one it replaced before either answered.
@@ -1158,7 +1159,7 @@ function WorkflowsTabBoard(props: {
   useEffect(() => {
     if (props.viewMode !== 'flows') return undefined
     const onKeyDown = (event: KeyboardEvent) => {
-      const action = lanesListNavAction(event)
+      const action = listStepOrOpen(event)
       if (action === null || navItems.length === 0) return
       const currentIdx = effectiveNavKey === null ? -1 : navItems.findIndex((item) => item.key === effectiveNavKey)
       if (action === 'enter') {

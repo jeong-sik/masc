@@ -8,7 +8,12 @@ import { makeSignedInSession } from '../../test-support/auth-session'
 import { isLogsReadGqlUrl, logsReadData, logsReadVariables } from '../../test-support/logs-read-graphql'
 import { RoutedScreen } from '../../test-support/routed-screen'
 import { isLaneAddonsRelayUrl, laneAddonsRelayData } from '../../test-support/lane-addons-graphql'
-import { LanesWorkspace } from '../lanes'
+import { AddonRoute } from './addon-route'
+
+function installation(id: string) {
+  return html`<${RoutedScreen} screen=${AddonRoute} subroute="addons" entityId=${id}
+    onInspect=${vi.fn()} onNavigate=${vi.fn()} />`
+}
 
 afterEach(() => {
   cleanup()
@@ -20,8 +25,8 @@ afterEach(() => {
 
 it('opens the patch and the running worker journal of the same installation', async () => {
   authSession.value = makeSignedInSession()
-  const installation = 'a & b'
-  const installs = [{ id: 'second', instance_id: 'another' }, { id: installation, instance_id: 'current' }]
+  const installationId = 'a & b'
+  const installs = [{ id: 'second', instance_id: 'another' }, { id: installationId, instance_id: 'current' }]
   const reads: unknown[] = []
   const impacts: string[] = []
   vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
@@ -55,20 +60,19 @@ it('opens the patch and the running worker journal of the same installation', as
       reads.push(logsReadVariables(url.href))
       return Response.json({ data: logsReadData(['older', 'current'].map(instance_id => ({
         module: 'LaneAddon', message: 'output ' + instance_id,
-        detailsJson: JSON.stringify({ installation_id: installation, instance_id }),
-      })), { installation, unreadableRows: 0 }) })
+        detailsJson: JSON.stringify({ installation_id: installationId, instance_id }),
+      })), { installation: installationId, unreadableRows: 0 }) })
     }
     return Response.json({})
   })
-  render(html`<${RoutedScreen} screen=${LanesWorkspace} subroute="addons" entityId=${installation}
-    onInspect=${vi.fn()} onNavigate=${vi.fn()} />`)
+  render(installation(installationId))
   await screen.findByRole('link', { name: 'cable' })
-  expect(impacts).toEqual([installation])
+  expect(impacts).toEqual([installationId])
   const card = await screen.findByTestId('addon-installation-logs') as HTMLDetailsElement
   expect(reads).toEqual([])
   card.open = true
   const recent = await within(card).findByText('output current')
-  expect(reads).toEqual([{ limit: 200, installation }])
+  expect(reads).toEqual([{ limit: 200, installation: installationId }])
   expect(recent.closest('details')?.dataset.instanceId).toBe('current')
   expect(recent.closest('details')?.open).toBe(true)
   expect(within(card).getByText('output older').closest('details')?.open).toBe(false)
@@ -99,8 +103,7 @@ it('reads an explicitly selected manual worker by instance ID without looking up
     }
     return Response.json({})
   })
-  render(html`<${RoutedScreen} screen=${LanesWorkspace} subroute="addons" entityId="direct-two"
-    onInspect=${vi.fn()} onNavigate=${vi.fn()} />`)
+  render(installation('direct-two'))
   const logs = await screen.findByTestId('addon-installation-logs') as HTMLDetailsElement
   expect(reads).toEqual([])
   logs.open = true
@@ -137,8 +140,7 @@ it.each([
     }
     return Response.json({})
   })
-  render(html`<${RoutedScreen} screen=${LanesWorkspace} subroute="addons" entityId="last-worker"
-    onInspect=${vi.fn()} onNavigate=${vi.fn()} />`)
+  render(installation('last-worker'))
   const card = await screen.findByTestId('addon-installation-logs') as HTMLDetailsElement
   card.open = true
   await waitFor(() => expect(reads).toEqual([{ limit: 200, installation: logId }]))
@@ -172,15 +174,14 @@ it('retires an open log card when a missing link falls back to the previous inst
     }
     return Response.json({})
   })
-  const view = (id: string) => html`<${RoutedScreen} screen=${LanesWorkspace} subroute="addons" entityId=${id} onInspect=${vi.fn()} onNavigate=${vi.fn()} />`
-  const { container, rerender } = render(view('mix'))
+  const { container, rerender } = render(installation('mix'))
   const card = await screen.findByTestId('addon-installation-logs') as HTMLDetailsElement
   await act(async () => {
     card.open = true
     await new Promise(resolve => setTimeout(resolve, 0))
   })
   expect(reads).toEqual([{ limit: 200, installation: 'mix' }])
-  rerender(view('gone'))
+  rerender(installation('gone'))
   await screen.findByTestId('addon-address-missing')
   await act(async () => finish(Response.json({ data: logsReadData(
     [{ message: 'late mix', detailsJson: '{"installation_id":"mix"}' }],

@@ -136,3 +136,13 @@ export function useShortcutSearchInput(
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [inputRef, enabled, ignoreTargetSelector, allowShift, dialogSelector])
 }
+
+/** Case-insensitive substring matcher; an empty/whitespace query matches everything. */
+export function matchesSearchQuery(
+  query: string,
+  fields: ReadonlyArray<string | null | undefined>,
+): boolean {
+  const needle = query.trim().toLowerCase()
+  if (needle === '') return true
+  return fields.some((field) => typeof field === 'string' && field.toLowerCase().includes(needle))
+}

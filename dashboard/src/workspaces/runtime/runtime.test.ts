@@ -50,7 +50,7 @@ import {
   gqlGateConnectorsEnvelope,
   isGateConnectorsRead,
 } from '../../test-support/gate-connectors-graphql'
-import { addonView } from '../lanes/addon-route'
+import { addonView } from './addon-route'
 import { RuntimeWorkspace } from './index'
 import { blue, browserRack } from './addon-browser.test-fixture'
 import { ProviderAccountsTab } from '../account/provider-accounts-tab'

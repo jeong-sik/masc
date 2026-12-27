@@ -266,11 +266,10 @@ def reservation_reads(repo, number, seen, expected_stack=None):
     # the file for the human merge path.
     if workflow_files(repo, selected):
         return None, [seen[number]]
-    # A reservation lets GitHub merge on the required checks alone, and a
-    # skipped type-check satisfies them. Do not make one, and drop one made
-    # earlier, unless the type-check lets this scope merge now; `prepare`
-    # then reports why.
-    if type_check_hold(repo, head, current['base']['ref']) is not None:
+    # GitHub honors a reservation as soon as the required checks allow it.
+    # The PR workflow can still be testing the dashboard or OCaml suites.
+    # Drop an earlier reservation too. `prepare` reports the hold reason.
+    if checks_hold(repo, current, current['base']['ref']) is not None:
         return None, [seen[number]]
     # GitHub's branch ruleset enforces the approval count, not open change
     # requests. Do not arm, and drop any earlier reservation, while any
@@ -374,17 +373,24 @@ def review_evidence(repo, current):
     return history
 
 
-def type_check_hold(repo, head, destination):
-    """Why the type-check of `head` does not let this scope merge, or None.
-
-    The scope is `destination...head`; it is read only for a skipped run.
-    """
+def checks_hold(repo, top, destination):
+    """Both a reservation and a direct submission need the same evidence."""
+    number, _, head = REVIEWS.pr_identity(top)
     listing = read(f'repos/{repo}/commits/{head}/check-runs?check_name={CHECKS.TYPE_CHECK}'
                    f'&filter=all&per_page={CHECKS.CHECK_RUN_PAGE}')
-    return CHECKS.hold_reason(
-        CHECKS.classify(listing, head), head,
+    check = CHECKS.classify(listing, head)
+    reason = CHECKS.hold_reason(
+        check, head,
         lambda: read(f'repos/{repo}/compare/{destination}...{head}'),
         SOURCES.is_source, PATHS.from_rest)
+    if reason is not None:
+        return reason
+    actions = f'repos/{repo}/actions'
+    runs = read(f'{actions}/workflows/{CHECKS.WORKFLOW}/runs?head_sha={head}'
+                f'&per_page={CHECKS.CHECK_RUN_PAGE}')
+    return CHECKS.workflow_hold(
+        runs, head, number, top['head']['ref'], check.suite,
+        lambda run: read(f'{actions}/runs/{run}/jobs?filter=latest&per_page={CHECKS.CHECK_RUN_PAGE}'))
 
 
 def layers_outside(repo, top, lower):
@@ -458,7 +464,7 @@ def prepare_reads(repo, number, expected_stack=None):
         files = workflow_files(repo, member['number'])
         if files:
             raise WorkflowFiles(selected, head, member['number'], files)
-    hold = type_check_hold(repo, head, destination)
+    hold = checks_hold(repo, top, destination)
     if hold is not None:
         raise Hold(f'#{selected}: {hold}')
     # That type-check ran on the head of the selected pull request. It covers

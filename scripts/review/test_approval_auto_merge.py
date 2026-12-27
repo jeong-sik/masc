@@ -52,7 +52,17 @@ def review(rid, account=2, state='APPROVED', *, head=sha(101), when=T1):
 
 def type_check(rid, head, conclusion='skipped', *, status='completed', app='github-actions'):
     return {'id': rid, 'name': 'type-check', 'head_sha': head, 'status': status,
+            'check_suite': {'id': rid + 1000},
             'conclusion': conclusion if status == 'completed' else None, 'app': {'slug': app}}
+
+
+def workflow_run(pr, number=1, **fields):
+    return dict({'id': number + 100, 'run_number': number, 'check_suite_id': number + 1000,
+                 'event': 'pull_request', 'status': 'completed', 'conclusion': 'success',
+                 'head_sha': sha(pr), 'head_branch': f'layer-{pr}', 'path': '.github/workflows/pr-type-check.yml',
+                 'pull_requests': [{'number': pr}],
+                 'referenced_workflows': [{'sha': sha(pr + 100), 'ref': f'refs/pull/{pr}/merge'}]},
+                **fields)
 
 
 class FakeGitHub:
@@ -64,6 +74,7 @@ class FakeGitHub:
         # A head no test prepared has one run that compiled it. A comparison
         # with main no test prepared is a read the worker should not make.
         self.type_checks, self.compared = {}, {}
+        self.workflows, self.workflow_jobs = {}, {}
         # Lower head -> how many of its commits the heads above do not hold.
         self.behind = {}
         # Pull request -> the files its listing returns, `file_page_size` a page.
@@ -109,6 +120,25 @@ class FakeGitHub:
             value = self.rules
         elif path == PREFIX + '/stacks/900':
             value = self.stack
+        elif path.startswith(PREFIX + '/actions/workflows/pr-type-check.yml/runs?'):
+            query = parse_qs(urlsplit(path).query)
+            head, = query['head_sha']
+            if head in self.workflows:
+                runs = self.workflows[head]
+            else:
+                checks = self.type_checks.get(head, [type_check(1, head, 'success')])
+                selected = next((p for p in self.pulls.values() if p['head']['sha'] == head), None)
+                runs = [workflow_run(selected['number'], check['id'], head_sha=head,
+                                     head_branch=selected['head']['ref'])
+                        for check in checks if selected and check['head_sha'] == head
+                        and check['app']['slug'] == 'github-actions']
+            value = ({'total_count': len(runs), 'workflow_runs': runs}
+                     if isinstance(runs, list) else runs)
+        elif path.startswith(PREFIX + '/actions/runs/'):
+            run, rest = path.removeprefix(PREFIX + '/actions/runs/').split('/', 1)
+            assert rest == 'jobs?filter=latest&per_page=100', path
+            jobs = self.workflow_jobs[int(run)]
+            value = {'total_count': len(jobs), 'jobs': jobs}
         elif path.startswith(PREFIX + '/commits/'):
             head, rest = path.removeprefix(PREFIX + '/commits/').split('/', 1)
             assert rest == 'check-runs?check_name=type-check&filter=all&per_page=100', path
@@ -718,6 +748,8 @@ class UnsettledTypeCheck(unittest.TestCase):
                 type_check(1, sha(101), 'success'), type_check(2, sha(101), status='queued')],
             'a status GitHub does not document': [run(1, status='paused')],
             'completed without a conclusion': [run(1, conclusion=None)],
+            'no suite owns the result': [run(1, check_suite=None)],
+            'a flag where the suite id belongs': [run(1, check_suite={'id': True})],
             'a conclusion GitHub does not document': [run(1, conclusion='startup_failure')],
             # A run that cannot be read could be the newest, so the success
             # listed beside it decides nothing.
@@ -813,6 +845,105 @@ class UnsettledTypeCheck(unittest.TestCase):
             with patch.object(MERGE, 'CLIENT', broken), self.assertRaises(MERGE.GET.ApiFailure):
                 MERGE.auto_merge_default(REPO, 101)
         self.assertEqual(github.mutations, [self.DISARM])
+
+
+class SelectedPullRequestJobs(unittest.TestCase):
+    def test_do_not_reserve_a_dashboard_only_change_before_its_suite_finishes(self):
+        head = sha(101)
+        with FakeGitHub() as github, redirect_stdout(io.StringIO()):
+            github.type_checks[head] = [type_check(1, head, 'skipped')]
+            github.compared[head] = ['dashboard/src/timeline.ts']
+            github.pulls[101]['auto_merge'] = {'merge_method': 'squash'}
+            github.workflows[head] = [workflow_run(101, status='in_progress', conclusion=None)]
+            self.assertIsNone(MERGE.auto_merge_default(REPO, 101))
+            self.assertEqual(github.mutations, [UnsettledTypeCheck.DISARM])
+            with self.assertRaises(MERGE.Hold):
+                MERGE.prepare(REPO, 101)
+            github.workflows[head] = [workflow_run(101)]
+            MERGE.auto_merge_default(REPO, 101)
+            self.assertEqual(github.mutations, [UnsettledTypeCheck.DISARM, SkippedTypeCheck.ARM])
+
+    def test_green_compilation_cannot_carry_failed_pending_or_unrelated_workflows(self):
+        for label, runs in {
+            'no run': [],
+            'earlier run only': [workflow_run(101, check_suite_id=911)],
+            'another commit': [workflow_run(101, head_sha=sha(102))],
+            'another branch': [workflow_run(101, head_branch='other')],
+            'another PR': [workflow_run(102, head_sha=sha(101), head_branch='layer-101')],
+            'another workflow': [workflow_run(101, path='.github/workflows/other.yml')],
+            'cancelled': [workflow_run(101, conclusion='cancelled')],
+            'duplicate': [workflow_run(101), workflow_run(101)],
+            'failure': [workflow_run(101, conclusion='failure')],
+            'a new selection': [workflow_run(101), workflow_run(101, 2, status='queued', conclusion=None)],
+            'dispatch alone': [workflow_run(101, event='workflow_dispatch')],
+            'short listing': {'total_count': 2, 'workflow_runs': [workflow_run(101)]},
+        }.items():
+            with self.subTest(label), FakeGitHub() as github:
+                github.workflows[sha(101)] = runs
+                code, output = run_worker(101)
+                self.assertEqual((code, json.loads(output)['status']), (0, 'held'))
+                self.assertEqual(github.mutations, [])
+
+    def test_a_dispatched_compile_does_not_override_the_selected_tests_of_the_top(self):
+        with FakeGitHub(['open', 'open']) as github:
+            top = sha(102)
+            github.type_checks[top] = [type_check(2, top, 'success')]
+            manual = workflow_run(102, 2, event='workflow_dispatch')
+            github.workflows[top] = [manual, workflow_run(102, conclusion='failure')]
+            with self.assertRaises(MERGE.Hold):
+                MERGE.prepare(REPO, 101)
+            github.workflows[top] = [workflow_run(102), manual]
+            self.assertEqual(MERGE.prepare(REPO, 101)[:2], (102, top))
+            self.assertFalse(any(sha(101) in path for path in github.counts if '/actions/' in path))
+
+    def test_a_duplicate_takes_the_first_runs_result_for_a_shared_job(self):
+        first = workflow_run(101, status='in_progress', conclusion=None)
+        latest = workflow_run(101, 2, pull_requests=[])
+        done = {'name': 'dashboard', 'status': 'completed', 'conclusion': 'success'}
+        with FakeGitHub() as github:
+            github.type_checks[sha(101)] = [type_check(2, sha(101), 'success')]
+            github.workflows[sha(101)] = [latest, first]
+            github.workflow_jobs[latest['id']] = [
+                dict(done, name='dashboard (duplicate)', conclusion='skipped')]
+            for conclusion in (None, 'failure', 'cancelled'):
+                status = 'completed' if conclusion else 'in_progress'
+                github.workflow_jobs[first['id']] = [dict(done, status=status, conclusion=conclusion)]
+                with self.assertRaisesRegex(MERGE.Hold, 'dashboard'):
+                    MERGE.prepare(REPO, 101)
+            github.workflow_jobs[latest['id']] = [done]
+            self.assertEqual(MERGE.prepare(REPO, 101)[:2], (101, sha(101)))
+
+    def test_a_failed_run_of_an_older_merge_does_not_own_any_current_jobs(self):
+        with FakeGitHub() as github:
+            github.type_checks[sha(101)] = [type_check(2, sha(101), 'success')]
+            github.workflows[sha(101)] = [
+                workflow_run(101, conclusion='failure', referenced_workflows=[
+                    {'sha': sha(42), 'ref': 'refs/pull/101/merge'}]),
+                workflow_run(101, 2)]
+            self.assertEqual(MERGE.prepare(REPO, 101)[:2], (101, sha(101)))
+
+    def test_the_earlier_dispatch_can_finish_its_selection_last(self):
+        with FakeGitHub() as github:
+            # The higher check id can come from the earlier workflow run.
+            first = workflow_run(101)
+            second = workflow_run(101, 2, status='in_progress', conclusion=None)
+            github.workflows[sha(101)] = [second, first]
+            with self.assertRaises(MERGE.Hold):
+                MERGE.prepare(REPO, 101)
+            github.workflows[sha(101)] = [workflow_run(101, 2), first]
+            self.assertEqual(MERGE.prepare(REPO, 101)[:2], (101, sha(101)))
+
+    def test_unknown_shared_job_results_cannot_arm_a_reservation(self):
+        first = workflow_run(101, conclusion='failure')
+        latest = workflow_run(101, 2)
+        with FakeGitHub() as github:
+            github.type_checks[sha(101)] = [type_check(2, sha(101), 'success')]
+            github.workflows[sha(101)] = [latest, first]
+            github.workflow_jobs[latest['id']] = [
+                {'name': 'type-check', 'status': 'completed', 'conclusion': 'success'}]
+            github.workflow_jobs[first['id']] = []
+            self.assertIsNone(MERGE.auto_merge_default(REPO, 101))
+            self.assertEqual(github.mutations, [])
 
 
 class LayersUnderTheTopCheck(unittest.TestCase):

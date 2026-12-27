@@ -102,11 +102,23 @@ affected changes again. GitHub evaluates repository rules during the operation.
 
 ### Operator-requested automatic merge
 
-Non-native Ready PRs targeting `main` have GitHub **Auto-merge enabled by
-default** on creation/Ready transitions and subsequent review/lifecycle events.
+The worker checks non-native Ready PRs targeting `main` on creation, Ready
+transitions, subsequent review and lifecycle events, and the existing sweep.
+Before enabling GitHub **Auto-merge** or submitting a stack, it checks the
+top commit's compilation or verified source-free skip. It also waits for
+the PR's [selected checks](../../.github/workflows/pr-type-check.yml) to
+finish successfully. A separate manual build cannot replace a PR's test
+selection. When two runs share a merge checkout, a skipped duplicate does
+not stand in for an unfinished or failed job. The worker withdraws an
+existing reservation if it cannot verify these results.
+
+An event that arrives before the tests finish can leave the PR waiting
+for the next sweep. An intentional failure of an advisory check still
+allows the human merge path under the repository rules. This worker
+does not change those rules or intercept manual submissions.
 The UI reservation waits for GitHub's `main` ruleset approval rule (currently
 one non-author approval, `dismiss_stale_reviews_on_push`, required `changes`,
-`type-check` and `rocq-proofs`, squash-only); no one needs to click the button. Drafts arm
+`type-check` and `rocq-proofs`, squash-only). Drafts become eligible
 when marked Ready. Release branches stay manual.
 Before extending an auto-merge-enabled standalone PR into a native stack or
 retargeting its base, disable that reservation first. Native stack members use the whole-scope

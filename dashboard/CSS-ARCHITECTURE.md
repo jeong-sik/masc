@@ -98,9 +98,10 @@ Run `gh workflow run linux-x64-probe.yml --ref <branch> -f target=dashboard-look
 on a ref containing the probe. Each manual run builds that ref and launches
 one browser with local fixtures. Chromium is the default. Add
 `-f dashboard_browser=firefox` or `-f dashboard_browser=webkit` for the other
-engines. On Ubuntu the probe gives Firefox and WebKit a virtual display
-with software rendering so that the ink scene can request WebGL 2.
-Firefox uses a touch viewport for the phone layout. Playwright's
+engines. Chromium and WebKit run headless. The manual WebKit job has
+60 minutes for the full route sweep. The others have 30 minutes.
+On Ubuntu the probe gives Firefox a virtual display with software rendering
+for WebGL 2. Firefox uses a touch viewport for the phone layout. Playwright's
 [WebKit build](https://playwright.dev/docs/browsers#webkit) runs on Linux.
 Check Safari and physical devices separately. All three engines check print
 layout. Only Chromium also writes a PDF.

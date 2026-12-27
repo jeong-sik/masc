@@ -2,6 +2,7 @@ module FC = Patchbay_first_class
 module Signal = Patchbay_signal
 module Toml = Patchbay_toml
 module Changes = Patchbay_cable_changes
+module Sources = Server_patch_plan_sources
 module Offered = Patchbay_offered_jacks
 module Inputs = Patchbay_offered_in_jacks
 module Tool = Runtime_official_client_tool
@@ -13,6 +14,7 @@ type proposal = {
   changes : Changes.t;
   since_previous : Changes.t option;
   explanation : string;
+  evidence : Sources.t;
 }
 
 type answer = Proposed of { proposal : proposal; note : string option } | Replied of string
@@ -62,17 +64,22 @@ let route_json (c : Signal.cable) =
   ]
 
 let prompt plan edit =
-  (* Only exchanges shown in this sheet are carried into a new private turn.
-     Never include the document, Keeper chat or instructions in the input. *)
-  let exchange {request; answer} = `Assoc ["request", `String request; "answer", `String answer] in
+  (* Number the user's actual lines. Model replies, document metadata
+     and instructions are never citable. *)
+  let lines = List.mapi (fun index {request; _} ->
+      Sources.lines ~turn:(index + 1) request) edit.history in
+  let current = Sources.lines ~turn:(List.length lines + 1) plan in
+  let exchange rows {answer; _} =
+    `Assoc ["request", Sources.lines_json rows; "answer", `String answer] in
   let history = match edit.history with
     | [] -> []
-    | turns -> ["previous_turns", `List (List.map exchange turns)]
+    | turns -> ["previous_turns", `List (List.map2 exchange lines turns)]
   in
-  Yojson.Safe.to_string (`Assoc ([
-    "plan", `String plan;
+  let input = `Assoc ([
+    "plan", Sources.lines_json current;
     "current_cables", `List (List.map route_json (working edit).cables)
-  ] @ history))
+  ] @ history) in
+  Yojson.Safe.to_string input, List.concat (lines @ [current])
 
 let require_module catalog address =
   match catalog.at address with
@@ -164,36 +171,50 @@ let revise (draft : Toml.patch_doc) ~add ~remove =
      inherit the identity of one removed in this same change. *)
   let taken = List.map (fun (c : Signal.cable) -> c.id) draft.cables in
   let rec append taken added = function
-    | [] -> Ok {draft with cables = kept @ List.rev added}
-    | make :: rest ->
+    | [] ->
+        let additions = List.rev added in
+        Ok ({draft with cables = kept @ List.map fst additions}, additions)
+    | (make, evidence) :: rest ->
         let id = Patchbay_drop_commit.alloc_cable_id taken ("cable-" ^ string_of_int (List.length taken + 1)) in
-        let* cable = make ~id in
-        let existing = kept @ added in
-        let redundant = Changes.between ~before:[cable] ~after:existing in
-        if List.is_empty redundant.removed then Error "This connection already exists."
-        else append (id :: taken) (cable :: added) rest
+        let* (cable : Signal.cable) = make ~id in
+        if List.mem cable.id taken then Error "This cable id already belongs to the draft."
+        else if List.exists (Changes.same_route cable) kept
+                || List.exists (fun (other, _) -> Changes.same_route cable other) added then
+          Error "This connection already exists."
+        else append (cable.id :: taken) ((cable, evidence) :: added) rest
   in
-  let* revised = append taken [] add in
+  let* revised, additions = append taken [] add in
   let changes = Changes.between ~before:draft.cables ~after:revised.cables in
   if Changes.is_empty changes then Error "The proposed connections are unchanged."
   else if List.length changes.added <> List.length add then
     Error "Leave unchanged connections in place. Do not remove and recreate them."
-  else Ok revised
+  else Ok (revised, additions)
 
-let tool_edit draft ~add ~remove =
-  let rec ids acc = function
+let tool_edit ~lines draft ~add ~remove =
+  let rec read_rows decode acc = function
     | [] -> Ok (List.rev acc)
-    | `String id :: rest -> ids (id :: acc) rest
-    | _ -> Error "remove takes existing cable ids."
+    | `Assoc row :: rest ->
+        let refs, content = List.partition (fun (k, _) -> String.equal k "sources") row in
+        let* sources = match refs with
+          | [_, value] -> Sources.read lines value
+          | _ -> Error "Each change requires sources."
+        in
+        let* value = decode content in
+        read_rows decode ((value, sources) :: acc) rest
+    | _ -> Error "Each change must be an object."
   in
-  let* remove = ids [] remove in
-  revise draft ~remove ~add:(List.map (fun item ~id -> addition ~id item) add)
+  let* removed = read_rows (function
+    | ["id", `String id] -> Ok id
+    | _ -> Error "Remove by existing cable id.") [] remove in
+  let* additions = read_rows (fun row -> Ok (fun ~id -> addition ~id (`Assoc row))) [] add in
+  let* revised, added = revise draft ~remove:(List.map fst removed) ~add:additions in
+  Ok (revised, added, removed)
 
 (* A proposed route is not yet a published identity. Rebuild the net edit
    against the actual editor document, preserving its metadata and ids even
    when a later turn restores a route removed by an earlier suggestion.
    Previous proposals from the browser go through exactly the same checks. *)
-let validate ~read ~check (base : Toml.patch_doc) cables =
+let validate ?(keep_ids=false) ~read ~check (base : Toml.patch_doc) cables =
   let* catalog = read () in
   let changes = Changes.between ~before:base.cables ~after:cables in
   let rec verify = function
@@ -202,10 +223,14 @@ let validate ~read ~check (base : Toml.patch_doc) cables =
   in
   let* () = verify changes.added in
   let remove = List.map (fun (c : Signal.cable) -> c.id) changes.removed in
-  let add = List.map (fun (c : Signal.cable) ~id -> Ok {c with id}) changes.added in
-  let* draft = revise base ~add ~remove in
+  let add = List.map (fun (c : Signal.cable) ->
+    (fun ~id -> Ok (if keep_ids then c else {c with id})), ()) changes.added in
+  let* draft, _ = revise base ~add ~remove in
   let* (checked : Toml.patch_doc) = check draft in
   Ok (checked, Changes.between ~before:base.cables ~after:checked.cables)
+
+let review_selection ~read ~check base cables =
+  validate ~keep_ids:true ~read ~check base cables
 
 let resume ~read ~check ~history ~preview (original : Toml.patch_doc) =
   let* preview = match preview with
@@ -225,7 +250,8 @@ let array_schema items = `Assoc ["type", `String "array"; "items", items]
 
 let all_fields properties = object_schema (List.map fst properties) properties
 
-let cable_schema = all_fields [
+let cable_schema sources = all_fields [
+  "sources", sources;
   "from", string_schema; "to", string_schema;
   "when", `Assoc ["type", `String "string"; "description", `String "Patchbay filter such as any, has_ref:task or has_ref:goal"];
   "wake", `Assoc ["type", `String "string"; "enum", `List (List.map
@@ -249,6 +275,9 @@ let tool name description input_schema respond : Tool.dynamic_tool =
 
 let ask ~read ~check ~turn ~plan edit =
   let active = working edit in
+  let prompt, lines = prompt plan edit in
+  let sources = Sources.citation_schema in
+  let previous = Option.map (fun preview -> preview.shown) edit.preview in
   let review (draft : Toml.patch_doc) =
     validate ~read ~check edit.original draft.cables
   in
@@ -270,14 +299,16 @@ let ask ~read ~check ~turn ~plan edit =
   let propose =
     tool "patchbay_propose"
       "Propose changes relative to current_cables. Remove by cable id. Validation only. Retry after a rejection."
-      (all_fields ["add", array_schema cable_schema; "remove", array_schema string_schema; "explanation", string_schema])
+      (all_fields ["add", array_schema (cable_schema sources);
+                   "remove", array_schema (all_fields ["id", string_schema; "sources", sources]);
+                   "explanation", string_schema])
       (fun input ->
         (* A rejected revision must not silently offer an earlier proposal. *)
         accepted := None;
         match fields input with
         | Some ["add", `List add; "explanation", `String explanation; "remove", `List remove]
           when not (String.equal (String.trim explanation) "") ->
-            let* draft = tool_edit active ~add ~remove in
+            let* draft, added, removed = tool_edit ~lines active ~add ~remove in
             let* checked, cumulative = review draft in
             (* A tool removing a provisional route must see that removal,
                under the same id that appeared in current_cables. *)
@@ -285,15 +316,16 @@ let ask ~read ~check ~turn ~plan edit =
               | None -> cumulative
               | Some _ -> Changes.between ~before:active.cables ~after:checked.cables
             in
-            accepted := Some (checked, explanation);
+            accepted := Some (checked, explanation, added, removed);
             Ok (`Assoc ["added", `List (List.map route_json step.added);
                         "removed", `List (List.map route_json step.removed)])
         | _ -> Error "Supply add, remove and a nonempty explanation.")
   in
-  let* reply = turn ~prompt:(prompt plan edit) ~tools:[catalog; propose] in
+  let* reply = turn ~prompt ~tools:[catalog; propose] in
   match !accepted with
-  | Some (candidate, explanation) ->
+  | Some (candidate, explanation, added, removed) ->
       let* draft, changes = review candidate in
+      let* evidence = Sources.resolve ~lines ~previous ~added ~removed changes in
       let since_previous = Option.map (fun previous ->
         Changes.between ~before:previous.shown ~after:draft.cables) edit.preview
       in
@@ -302,6 +334,6 @@ let ask ~read ~check ~turn ~plan edit =
         if String.equal text "" || String.equal text (String.trim explanation) then None
         else Some text
       in
-      Ok (Proposed {proposal = {draft; changes; since_previous; explanation}; note})
+      Ok (Proposed {proposal = {draft; changes; since_previous; explanation; evidence}; note})
   | None when not (String.equal (String.trim reply) "") -> Ok (Replied reply)
   | None -> Error "No proposal or answer was returned."

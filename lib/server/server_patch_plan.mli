@@ -8,6 +8,7 @@ type proposal = {
       (** Relative to the last proposal shown to the person. Its removed
           ids belong to that proposal, added ids to this one. *)
   explanation : string;
+  evidence : Server_patch_plan_sources.t;
 }
 
 type answer =
@@ -37,6 +38,14 @@ val resume :
   check:(Patchbay_toml.patch_doc -> (Patchbay_toml.patch_doc, string) result) ->
   history:exchange list -> preview:Patchbay_signal.cable list option ->
   Patchbay_toml.patch_doc -> (edit, string) result
+
+(** Recheck just the cables a person kept. Preserve their temporary ids
+    so the browser can compare the checked result with its selection. *)
+val review_selection :
+  read:(unit -> (catalog, string) result) ->
+  check:(Patchbay_toml.patch_doc -> (Patchbay_toml.patch_doc, string) result) ->
+  Patchbay_toml.patch_doc -> Patchbay_signal.cable list ->
+  (Patchbay_toml.patch_doc * Patchbay_cable_changes.t, string) result
 
 (** Both tools and the final handoff go through [read] again. [check] is
     the non-publishing check against the selected revision.

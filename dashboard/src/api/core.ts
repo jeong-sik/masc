@@ -27,10 +27,6 @@ export function isLoopbackHostname(hostname: string): boolean {
     && Number.isInteger(second) && second >= 0 && second <= 0xffff
 }
 
-/** [runtime_sync] on a refused config POST: the lane restart failed, or the
- *  write never reached the point of trying one. */
-export type ConfigRuntimeSyncRefusal = 'failed' | 'not_attempted'
-
 export class ApiRequestError extends Error {
   method: string
   path: string
@@ -41,10 +37,6 @@ export class ApiRequestError extends Error {
   errorCode?: string
   authErrorCode?: string
   responseData?: unknown
-  configApplied?: boolean
-  configApplicationState?: 'indeterminate'
-  runtimeSync?: ConfigRuntimeSyncRefusal
-  authoritativeReloadRequired: boolean
 
   constructor(opts: {
     method: string
@@ -57,10 +49,6 @@ export class ApiRequestError extends Error {
     errorCode?: string
     authErrorCode?: string
     responseData?: unknown
-    configApplied?: boolean
-    configApplicationState?: 'indeterminate'
-    runtimeSync?: ConfigRuntimeSyncRefusal
-    authoritativeReloadRequired?: boolean
   }) {
     const method = opts.method.toUpperCase()
     const timeout = opts.timeout === true
@@ -81,10 +69,6 @@ export class ApiRequestError extends Error {
     this.errorCode = opts.errorCode?.trim() || undefined
     this.authErrorCode = opts.authErrorCode?.trim() || undefined
     this.responseData = opts.responseData
-    this.configApplied = opts.configApplied
-    this.configApplicationState = opts.configApplicationState
-    this.runtimeSync = opts.runtimeSync
-    this.authoritativeReloadRequired = opts.authoritativeReloadRequired === true
   }
 }
 

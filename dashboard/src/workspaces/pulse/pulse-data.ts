@@ -46,7 +46,13 @@ import type {
   PulseDataWorldMemoryQuery$data,
 } from '../../__generated__/PulseDataWorldMemoryQuery.graphql'
 import { fetchPulseCandleDigest } from '../../api/candle-relay'
-import { decodeKeeperAttention, decodeKeeperLaneFailures, decodeKeeperPathRest, type KeeperPathRestStatus } from '../../api/keeper-diagnostics'
+import {
+  decodeKeeperLaneFailures,
+  decodeKeeperPathRest,
+  keeperContextProvenance,
+  keeperPathRestStatus,
+  keeperRosterAttention,
+} from '../../api/keeper-diagnostics'
 import { decodeValidatedTurnSlots } from '../keepers/turn-context'
 import type { RuntimeMetrics24hSnapshot } from '../../api/runtime-metrics'
 import {
@@ -265,59 +271,6 @@ const pulseDataKeepersQuery = graphql`
   }
 `
 
-function mapPulseContextProvenance(
-  provenance: 'MEASURED' | 'ESTIMATED' | 'UNAVAILABLE' | '%future added value',
-): Result<'measured' | 'estimated' | 'unavailable', ApiError> {
-  switch (provenance) {
-    case 'MEASURED':
-      return ok('measured')
-    case 'ESTIMATED':
-      return ok('estimated')
-    case 'UNAVAILABLE':
-      return ok('unavailable')
-    default: {
-      const unknownProv: '%future added value' = provenance
-      return err(decodeFailed(`Query.keepers: 알 수 없는 KeeperContextProvenance 값: ${String(unknownProv)}`, 'invalid_keeper_roster'))
-    }
-  }
-}
-
-function mapPulseAttention(
-  attention: { readonly state: 'CLEAR' | 'RETRYING' | 'BLOCKED' | '%future added value'; readonly summary: string | null | undefined },
-): Result<PulseKeeperRow['attention'], ApiError> {
-  switch (attention.state) {
-    case 'CLEAR':
-      return ok(decodeKeeperAttention({ state: 'clear', summary: attention.summary }))
-    case 'RETRYING':
-      return ok(decodeKeeperAttention({ state: 'retrying', summary: attention.summary }))
-    case 'BLOCKED':
-      return ok(decodeKeeperAttention({ state: 'blocked', summary: attention.summary }))
-    default: {
-      const unknownState: '%future added value' = attention.state
-      return err(decodeFailed(`Query.keepers: 알 수 없는 KeeperAttentionState 값: ${String(unknownState)}`, 'invalid_keeper_roster'))
-    }
-  }
-}
-
-function mapPulsePathRestStatus(
-  status: 'SERVING' | 'RESTING' | 'UNASSIGNED' | 'NOT_LOADED' | '%future added value',
-): Result<KeeperPathRestStatus, ApiError> {
-  switch (status) {
-    case 'SERVING':
-      return ok('serving')
-    case 'RESTING':
-      return ok('resting')
-    case 'UNASSIGNED':
-      return ok('unassigned')
-    case 'NOT_LOADED':
-      return ok('not_loaded')
-    default: {
-      const unknownStatus: '%future added value' = status
-      return err(decodeFailed(`Query.keepers: 알 수 없는 KeeperPathRestStatus 값: ${String(unknownStatus)}`, 'invalid_keeper_roster'))
-    }
-  }
-}
-
 export function mapRelayPulseKeepers(
   page: PulseDataKeepersQuery$data['keepers'] | null | undefined,
 ): Result<readonly PulseKeeperRow[], ApiError> {
@@ -332,11 +285,11 @@ export function mapRelayPulseKeepers(
     const { name, observation: item } = keeper
     switch (item.__typename) {
       case 'KeeperRosterReady': {
-        const provRes = mapPulseContextProvenance(item.context.provenance)
+        const provRes = keeperContextProvenance(item.context.provenance)
         if (!provRes.ok) return provRes
-        const attRes = mapPulseAttention(item.attention)
+        const attRes = keeperRosterAttention(item.attention)
         if (!attRes.ok) return attRes
-        const restStatusRes = mapPulsePathRestStatus(item.runtimePathRest.status)
+        const restStatusRes = keeperPathRestStatus(item.runtimePathRest.status)
         if (!restStatusRes.ok) return restStatusRes
         const lastFailure = item.lastFailure && asNonEmptyString(item.lastFailure.cause)
           ? { cause: asNonEmptyString(item.lastFailure.cause)!, at_unix: asFiniteNumber(item.lastFailure.atUnix) }
@@ -400,7 +353,7 @@ export function mapRelayPulseKeepers(
         break
       }
       case 'KeeperRosterDeclared': {
-        const attRes = mapPulseAttention(item.attention)
+        const attRes = keeperRosterAttention(item.attention)
         if (!attRes.ok) return attRes
         rows.push({
           name,

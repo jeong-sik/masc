@@ -19,7 +19,7 @@ import { endedOperationId, operationReceiptId, waitingWordsTurn } from './chat-r
 import { keepWordsSoFar } from './chat-unanswered'
 import { ROUTE_LIMIT_LABEL } from './turn-context'
 import { TURN_ACTIVITY_COPY } from '../../lib/copy'
-import type { ChatToolBlock, ChatTranscriptEntry, TurnActivity } from './types'
+import type { ChatToolBlock, ChatTranscriptEntry, KeeperTurnLane, TurnActivity } from './types'
 import { asNonEmptyString } from '../../lib/json-coerce'
 
 export type ThinkingViewMode = 'hidden' | 'collapsed' | 'expanded'
@@ -1096,37 +1096,10 @@ export function mergeHistoryPage(
   return joinHistoryRows([...earlier, ...stored, ...trailing])
 }
 
-export function formatTurnLaneLabel(lane: string): string {
-  switch (lane) {
-    case 'autonomous':
-    case 'proactive':
-      return '자율 턴'
-    case 'delegated':
-    case 'delegate':
-      return '위임 턴'
-    case 'schedule':
-    case 'scheduled':
-      return '예약 턴'
-    case 'board':
-    case 'board_attention':
-      return 'Board 턴'
-    case 'chat':
-    case 'chat_operation':
-    case 'direct':
-      return '대화 턴'
-    case 'maintenance':
-      return '유지보수 턴'
-    case 'keepalive':
-      return '유지 턴'
-    case 'task':
-      return '작업 턴'
-    case 'verification':
-      return '검증 턴'
-    case 'internal':
-      return '내부 턴'
-    default:
-      return lane ? `${lane} 턴` : '활성 턴'
-  }
+export const TURN_LANE_LABELS: Record<KeeperTurnLane, string> = {
+  autonomous: '자율 턴',
+  chat_operation: '대화 턴',
+  maintenance: '유지보수 턴',
 }
 
 export function formatTurnActivityLabel(activity: TurnActivity | undefined): {
@@ -1152,17 +1125,12 @@ export function formatTurnActivityLabel(activity: TurnActivity | undefined): {
 export function formatWaitingSourceLabel(source: string): string {
   switch (source) {
     case 'event_queue_pending':
-    case 'event_queue':
       return '이벤트 대기열'
     case 'chat_operation_queued':
       return '대화 대기'
     case 'chat_operation_running':
-    case 'chat_operation':
       return '대화 실행'
     case 'hitl_pending':
-    case 'approval':
-    case 'approval_count':
-    case 'approval_detail':
       return '승인 대기'
     case 'schedule_waiting':
       return '예약 대기'
@@ -1176,9 +1144,6 @@ export function formatWaitingSourceLabel(source: string): string {
       return '조회 오류'
     case 'observation_unavailable':
       return '관측 불가'
-    case 'delegate':
-    case 'keeper_delegate':
-      return '위임'
     default:
       return source
   }

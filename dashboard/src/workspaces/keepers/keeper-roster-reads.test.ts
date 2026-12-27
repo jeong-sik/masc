@@ -577,7 +577,7 @@ describe('reading the Keeper roster', () => {
   it('shows a running turn\'s elapsed time on its roster row', () => {
     const observedAt = 1_795_743_000_000
     const keeper = makeRosterKeeper({
-      active_turn: { lane: 'proactive', started_at_unix: (observedAt - 35_602_000) / 1000 },
+      active_turn: { lane: 'autonomous', started_at_unix: (observedAt - 35_602_000) / 1000 },
     })
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(observedAt)

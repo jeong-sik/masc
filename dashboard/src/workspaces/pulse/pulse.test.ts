@@ -514,7 +514,10 @@ describe('Pulse Workspace — Model & Formatters', () => {
       operator_disposition: 'retry_later',
       failing_since: now - 180,
       runtime_lane_failures: [
-        { runtime_id: 'ollama_cloud', summary: 'session limit', fault_kind: 'rate_limit' },
+        {
+          runtime_id: 'ollama_cloud', summary: 'session limit', fault_kind: 'rate_limit', attempt: null, dispatch: null,
+          failure_kind: null, failure_detail: null, provider: null, network_kind: null,
+        },
       ],
     })
     const queue = buildAttentionQueue({

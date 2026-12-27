@@ -245,8 +245,8 @@ describe('who wrote a chat message, and where', () => {
         speaker_authority: 'external', external_message_id: '301',
         surface: { kind: 'discord', guild_id: '100', channel_id: '200', parent_channel_id: '199', thread_id: '200' },
       },
-      { id: 'legacy-row', role: 'user', content: 'Legacy Discord source', ts: 2,
-        speaker_authority: 'external', surface: 'discord' },
+      { id: 'place-unknown-row', role: 'user', content: 'Discord source without its channel', ts: 2,
+        speaker_authority: 'external', surface: { kind: 'discord' } },
     ]
     const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(String(input), 'http://localhost')

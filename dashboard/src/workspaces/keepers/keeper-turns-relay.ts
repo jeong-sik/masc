@@ -16,6 +16,7 @@ import type {
   KeeperActiveTurnPreview,
   KeeperPreparationRequirement,
   KeeperRosterItem,
+  KeeperTurnLane,
   KeeperWaitingSummary,
   KeeperWaitingUnavailable,
   TurnActivity,
@@ -163,7 +164,7 @@ export function mapRelayPreparationRequirement(
 
 function mapRelayTurnLane(
   raw: 'AUTONOMOUS' | 'CHAT_OPERATION' | 'MAINTENANCE' | '%future added value',
-): Result<'autonomous' | 'chat_operation' | 'maintenance', ApiError> {
+): Result<KeeperTurnLane, ApiError> {
   switch (raw) {
     case 'AUTONOMOUS':
       return ok('autonomous')

@@ -1,6 +1,6 @@
-import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
+import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
 import { html } from '../../lib/html'
@@ -282,30 +282,8 @@ describe('S3 / Cloudflare R2 shared storage UI', () => {
     expect(server.writes).toHaveLength(1)
   })
 
-  it('clears all form fields and receipts on session epoch change and hides S3 controls for non-admin views', async () => {
+  it('hides the S3 controls from a read-only account and sends none of its writes', async () => {
     const server = setupHost([r2Folder])
-    const view = render(html`<${SharedStoragePanel} />`)
-    const card = within(await view.findByRole('article', { name: 'r2-studio' }))
-    fireEvent.click(card.getByRole('button', { name: 'r2-studio 연결 확인' }))
-    await view.findByText(/r2-studio 버킷 연결을 확인했습니다/)
-
-    fireEvent.click(view.getByRole('button', { name: '버킷 추가' }))
-    const form = within(view.getByRole('form', { name: '버킷 정보' }))
-    fireEvent.input(form.getByRole('textbox', { name: 'Cloudflare Account ID' }), { target: { value: 'acct-stale' } })
-    fireEvent.input(form.getByLabelText('Secret Access Key'), { target: { value: 'ephemeral-secret' } })
-
-    act(() => { bumpSessionEpoch() })
-    await waitFor(() => expect(view.queryByRole('form', { name: '버킷 정보' })).toBeNull())
-    expect(view.queryByText(/r2-studio 버킷 연결을 확인했습니다/)).toBeNull()
-
-    // Reopening after epoch bump must show a clean empty form.
-    fireEvent.click(view.getByRole('button', { name: '버킷 추가' }))
-    const reopened = within(view.getByRole('form', { name: '버킷 정보' }))
-    expect((reopened.getByRole('textbox', { name: 'Cloudflare Account ID' }) as HTMLInputElement).value).toBe('')
-    expect((reopened.getByLabelText('Secret Access Key') as HTMLInputElement).value).toBe('')
-    view.unmount()
-
-    const writesBeforeBlocked = server.writes.length
     authSession.value = makeSignedInSession({ contentAccess: 'shared_read_only' })
     const roView = render(html`<${SharedStoragePanel} />`)
     await roView.findByText('s3://studio-assets/team')
@@ -323,6 +301,6 @@ describe('S3 / Cloudflare R2 shared storage UI', () => {
       secretAccessKey: 'blocked-secret',
     })).toBeNull()
     expect(await testS3Bucket('r2-studio')).toBeNull()
-    expect(server.writes).toHaveLength(writesBeforeBlocked)
+    expect(server.writes).toHaveLength(0)
   })
 })

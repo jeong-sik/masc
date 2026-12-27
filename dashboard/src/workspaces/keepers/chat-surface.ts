@@ -24,19 +24,6 @@ function decodeConnectorLocationFields(raw: Record<string, unknown>): ConnectorL
 
 export function decodeChatSurface(raw: unknown): ChatSurface | null {
   if (raw === undefined || raw === null) return null
-  if (typeof raw === 'string') {
-    const label = sanitizeConnectorLabel(raw)
-    switch (label) {
-      case 'dashboard': return { kind: 'dashboard' }
-      case 'agent': return { kind: 'agent' }
-      case 'broadcast': return { kind: 'broadcast' }
-      case 'discord': return { kind: 'discord', location: { serverName: null, channelName: null } }
-      case 'slack': return { kind: 'slack', location: { serverName: null, channelName: null } }
-      case 'telegram': return { kind: 'telegram', location: { serverName: null, channelName: null } }
-      case 'webhook': return { kind: 'webhook', source: null }
-      default: return null
-    }
-  }
   if (!isRecord(raw) || typeof raw.kind !== 'string') return null
   switch (raw.kind) {
     case 'dashboard': return { kind: 'dashboard' }

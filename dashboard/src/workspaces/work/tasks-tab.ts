@@ -465,15 +465,6 @@ export function TasksTab(props: TasksTabProps) {
     disabled: busyAction !== null || !canWriteTasks,
   })
 
-  useEffect(() => {
-    setBusyAction(null)
-    setDraft(blankTask)
-    setCreateError(null)
-    setDeletingTask(null)
-    setFeedback(null)
-    setLeftBehind(null)
-  }, [epoch])
-
   // Per-task verification history (surfaces verdicts even for unlinked/goalless tasks)
   const [taskVerificationRead, setTaskVerificationRead] = useState<TaskVerificationRead | null>(null)
   const [verifRefreshTick, setVerifRefreshTick] = useState(0)

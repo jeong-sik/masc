@@ -1,7 +1,7 @@
 /** The Keeper's running turn as the chat words it, from the turns read and the observer's previews. */
 
 import { COMMON_COPY, TURN_ACTIVITY_COPY } from '../../lib/copy'
-import { formatTurnActivityLabel, formatTurnLaneLabel } from './chat-blocks'
+import { formatTurnActivityLabel, TURN_LANE_LABELS } from './chat-blocks'
 import { previewForObservedTurn, type ReceivedTurnPreview } from './chat-turn-progress'
 import type { readKeeperRosterSources } from './keeper-roster-read'
 import { turnDoing, turnDoingBesideRows, type TurnDoing } from './turn-doing'
@@ -123,7 +123,7 @@ export function describeLiveTurn(
     openWork,
     doing,
     tone,
-    laneLabel: activeTurn ? formatTurnLaneLabel(activeTurn.lane) : 'Keeper 턴',
+    laneLabel: activeTurn ? TURN_LANE_LABELS[activeTurn.lane] : 'Keeper 턴',
     isLive,
     isWorking,
     progressLabel: isLive

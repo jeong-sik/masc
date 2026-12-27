@@ -531,6 +531,33 @@ let test_two_processes_same_revision_have_one_winner () =
     (List.length (List.filter (( = ) (Unix.WEXITED 2)) statuses))
 ;;
 
+let lock_timeout_s = 5.
+
+let lock_participants path =
+  File_lock_eio.For_testing.holders_and_waiters
+    ~lock_path:(File_lock_eio.lock_file_path path)
+;;
+
+(* Resolving the path can suspend before a contender joins the lock. The
+   lock owner defers cancellation until it releases the file, so the wait
+   inside that owner also has to check the deadline itself. *)
+let await_contender ~deadline path operation =
+  let owner_and_waiter = 2 in
+  let rec wait () =
+    let count = lock_participants path in
+    if count >= owner_and_waiter || Eio.Promise.is_resolved operation then
+      check int (Filename.basename path ^ " has an owner and a waiter")
+        owner_and_waiter count
+    else if Monotonic_deadline.passed deadline then
+      failf "timed out waiting for contention on %s (%d participants)"
+        (Filename.basename path) count
+    else (
+      Eio.Fiber.yield ();
+      wait ())
+  in
+  wait ()
+;;
+
 let test_revision_projection_holds_manifest_lock () =
   with_persisting_context @@ fun ctx ->
   let name = "manifest-projection-lock-fixture" in
@@ -570,19 +597,7 @@ let test_revision_projection_holds_manifest_lock () =
   in
   let parsed = parse "writer" in
   let initial_text = Fs_compat.load_file manifest_path in
-  (* Resolving the path can suspend before a contender joins the lock.
-     A started fiber alone does not establish that the two operations met. *)
-  let await_contender path operation =
-    let lock_path = File_lock_eio.lock_file_path path in
-    let participants () = File_lock_eio.For_testing.holders_and_waiters ~lock_path in
-    let owner_and_waiter = 2 in
-    while not (Eio.Promise.is_resolved operation) && participants () < owner_and_waiter do
-      Eio.Fiber.yield ()
-    done;
-    check int (Filename.basename path ^ " has an owner and a waiter")
-      owner_and_waiter (participants ())
-  in
-  let lock_timeout_s = 5. in
+  let deadline = Monotonic_deadline.after ~seconds:lock_timeout_s in
   Eio.Time.with_timeout_exn ctx.clock lock_timeout_s @@ fun () ->
   Eio.Switch.run @@ fun sw ->
   (* The revision reader takes the runtime lock for the assignment read.
@@ -592,7 +607,7 @@ let test_revision_projection_holds_manifest_lock () =
       Config.persist ~expected_revision:revision ~config:ctx.config ~parsed
         ~meta:{ meta with instructions = "writer" } ())
     in
-    await_contender manifest_path writer;
+    await_contender ~deadline manifest_path writer;
     check string "the pending writer has not replaced the manifest" initial_text
       (Fs_compat.load_file manifest_path);
     revision, writer
@@ -602,7 +617,7 @@ let test_revision_projection_holds_manifest_lock () =
       let reader = Eio.Fiber.fork_promise ~sw (fun () ->
         Config.with_current_config_revision ~config:ctx.config ~keeper_name:name project)
       in
-      await_contender runtime_config_path reader;
+      await_contender ~deadline runtime_config_path reader;
       check bool "the paired read waits for the runtime assignment" false
         (Eio.Promise.is_resolved reader);
       Ok reader)
@@ -1371,16 +1386,14 @@ let test_initial_configuration_rechecks_journal_after_early_recovery () =
 
 let test_initial_configuration_excludes_concurrent_writers () =
   with_persisting_context @@ fun ctx ->
-  let lock_timeout_s = 5. in
+  let deadline = Monotonic_deadline.after ~seconds:lock_timeout_s in
   Eio.Time.with_timeout_exn ctx.clock lock_timeout_s @@ fun () ->
   let base_path = ctx.config.Workspace.base_path in
   let writer_entered = ref false in
   let initialized = Server_bootstrap_maintenance.with_initial_configuration ~base_path ~fresh_root:Server_bootstrap_maintenance.Seeded
     (fun ~runtime_config_path ->
       Fs_compat.save_file runtime_config_path "before";
-      let lock_path = runtime_config_path ^ ".lock" in
-      let participants () = File_lock_eio.For_testing.holders_and_waiters ~lock_path in
-      check int "initial publication holds the config lock" 1 (participants ());
+      check int "initial publication holds the config lock" 1 (lock_participants runtime_config_path);
       let writer =
         Eio.Fiber.fork_promise ~sw:ctx.sw (fun () ->
           Runtime_config_file.with_config_lock ~runtime_config_path (fun () ->
@@ -1388,12 +1401,7 @@ let test_initial_configuration_excludes_concurrent_writers () =
             Fs_compat.save_file runtime_config_path "after";
             Ok ()))
       in
-      (* Resolving the lock path can suspend before the writer registers. *)
-      let owner_and_waiter = 2 in
-      while not (Eio.Promise.is_resolved writer) && participants () < owner_and_waiter do
-        Eio.Fiber.yield ()
-      done;
-      check int "the writer is waiting on the same lock" owner_and_waiter (participants ());
+      await_contender ~deadline runtime_config_path writer;
       check bool "writer cannot enter during initial publication" false !writer_entered;
       check string "initial readers see original bytes" "before"
         (Fs_compat.load_file runtime_config_path);

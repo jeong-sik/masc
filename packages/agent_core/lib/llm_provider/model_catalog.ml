@@ -25,13 +25,13 @@ type model_entry =
   ; supports_named_tool_choice : bool option
   ; supports_parallel_tool_calls : bool option
   ; supports_function_response_parts : bool option
-  ; assistant_tool_content_format : string option
-  ; chat_output_budget_field : string option
-  ; responses_system_prompt_carrier : string option
-  ; tool_schema_conformance : string option
+  ; assistant_tool_content_format : Capability_vocab.assistant_tool_content_format option
+  ; chat_output_budget_field : Capability_vocab.chat_output_budget_field option
+  ; responses_system_prompt_carrier : Capability_vocab.responses_system_prompt_carrier option
+  ; tool_schema_conformance : Capability_vocab.tool_schema_conformance option
   ; supports_reasoning : bool option
   ; emits_usage_tokens : bool option
-  ; accepted_reasoning_efforts : string list option
+  ; accepted_reasoning_efforts : Reasoning_effort.t list option
   ; supports_response_format_json : bool option
   ; supports_structured_output : bool option
   ; json_schema_dialect : Capability_vocab.json_schema_dialect option
@@ -40,7 +40,7 @@ type model_entry =
   ; supports_audio_input : bool option
   ; supports_video_input : bool option
   ; supports_document_input : bool option
-  ; modality_priority : string option
+  ; modality_priority : Modality.priority option
   ; image_output : Capability_vocab.image_output_contract option
   ; task : Capability_vocab.task option
   ; supported_models : string list option
@@ -48,7 +48,7 @@ type model_entry =
   ; supports_system_prompt : bool option
   ; supports_assistant_prefill : bool option
   ; supports_prompt_caching : bool option
-  ; prompt_cache_wire : string option
+  ; prompt_cache_wire : Capability_vocab.prompt_cache_wire option
   ; supports_explicit_cache_opt_out : bool option
   ; supports_deferred_tool_loading : bool option
   ; supports_top_k : bool option
@@ -57,18 +57,17 @@ type model_entry =
   ; ignored_sampling_parameters : Capability_vocab.sampling_parameter list option
   ; recommended_temperature : float option
   ; thinking_control_format : Capability_vocab.thinking_control_format option
-    (* Typed at the parse boundary (unlike the sibling string-valued format
-       fields) because it carries the chat-template thinking token in its
+    (* It carries the chat-template thinking token in its
        [Chat_template_token] constructor. The TOML still declares the
        [thinking_control_format] and [thinking_control_token] keys separately;
        [parse_entry] joins them so a [chat_template_token] row without a token —
        or a token without that format — fails closed here. *)
   ; anthropic_thinking_control : Capability_vocab.anthropic_thinking_control option
-  ; preserve_thinking_control_format : string option
-  ; content_inline_reasoning : string option
-  ; reasoning_output_format : string option
-  ; reasoning_streaming_format : string option
-  ; reasoning_replay : string option
+  ; preserve_thinking_control_format : Capability_vocab.preserve_thinking_control_format option
+  ; content_inline_reasoning : Capability_vocab.content_inline_reasoning option
+  ; reasoning_output_format : Capability_vocab.reasoning_output_format option
+  ; reasoning_streaming_format : Capability_vocab.reasoning_streaming_format option
+  ; reasoning_replay : Capability_vocab.reasoning_replay_override option
   ; input_per_million : float option
   ; output_per_million : float option
   ; long_context : long_context_pricing option
@@ -177,22 +176,24 @@ let non_empty_string_field ~entry_id key toml =
     else Ok (Some (String.lowercase_ascii raw))
 ;;
 
-let canonical_string_opt ~entry_id key ~allowed toml =
-  match find_string_field ~entry_id key toml with
-  | Error _ as e -> e
-  | Ok None -> Ok None
-  | Ok (Some raw) ->
-    let normalized = String.lowercase_ascii (String.trim raw) in
-    if List.mem normalized allowed
-    then Ok (Some raw)
-    else
-      Error
-        (Printf.sprintf
-           "model entry %S field %S has unknown value %S (canonical: %s)"
-           entry_id
-           key
-           normalized
-           (String.concat ", " allowed))
+(* The value a word of the closed vocabulary [parse] stands for. A row holds
+   such a value or the whole catalog fails to load: nothing after this reads
+   the word again. [canonical] is what the refusal lists. *)
+let word_opt ~entry_id key ~parse ~canonical toml =
+  let* raw = find_string_field ~entry_id key toml in
+  match raw with
+  | None -> Ok None
+  | Some raw ->
+    (match parse raw with
+     | Some _ as value -> Ok value
+     | None ->
+       Error
+         (Printf.sprintf
+            "model entry %S field %S has unknown value %S (canonical: %s)"
+            entry_id
+            key
+            raw
+            (String.concat ", " canonical)))
 ;;
 
 let optional_field ~entry_id ~expected getter key toml =
@@ -252,118 +253,29 @@ let exact_non_empty_string_list_opt ~entry_id key toml =
     validate [] values
 ;;
 
-let canonical_string_list_opt ~entry_id key ~allowed toml =
-  match string_list_field ~entry_id key toml with
-  | Error _ as error -> error
-  | Ok None -> Ok None
-  | Ok (Some values) ->
-    let unknown =
-      List.filter_map
-        (fun raw ->
-           let normalized = String.lowercase_ascii (String.trim raw) in
-           if List.mem normalized allowed then None else Some normalized)
-        values
+let word_list_opt ~entry_id key ~parse ~canonical toml =
+  let* raw = string_list_field ~entry_id key toml in
+  match raw with
+  | None -> Ok None
+  | Some raw ->
+    let values, unknown =
+      List.partition_map
+        (fun word ->
+           match parse word with
+           | Some value -> Either.Left value
+           | None -> Either.Right word)
+        raw
     in
     (match unknown with
      | [] -> Ok (Some values)
-     | values ->
+     | _ :: _ ->
        Error
          (Printf.sprintf
             "model entry %S field %S has unknown value(s) %s (canonical: %s)"
             entry_id
             key
-            (String.concat ", " values)
-            (String.concat ", " allowed)))
-;;
-
-let reasoning_streaming_format_opt ~entry_id key toml =
-  match find_string_field ~entry_id key toml with
-  | Error _ as e -> e
-  | Ok None -> Ok None
-  | Ok (Some raw) ->
-    (match Capability_vocab.reasoning_streaming_format_of_string raw with
-     | Some _ -> Ok (Some raw)
-     | None ->
-       let normalized = String.lowercase_ascii (String.trim raw) in
-       Error
-         (Printf.sprintf
-            "model entry %S field %S has unknown value %S (canonical: %s)"
-            entry_id
-            key
-            normalized
-            Capability_vocab.reasoning_streaming_format_syntax))
-;;
-
-let sampling_parameters_opt ~entry_id key toml =
-  match string_list_field ~entry_id key toml with
-  | Error _ as error -> error
-  | Ok None -> Ok None
-  | Ok (Some values) ->
-    let parsed_rev, unknown_rev =
-      List.fold_left
-        (fun (parsed, unknown) raw ->
-           match Capability_vocab.sampling_parameter_of_string raw with
-           | Some parameter -> parameter :: parsed, unknown
-           | None -> parsed, String.lowercase_ascii (String.trim raw) :: unknown)
-        ([], [])
-        values
-    in
-    let parsed = List.rev parsed_rev
-    and unknown = List.rev unknown_rev in
-    (match unknown with
-     | [] -> Ok (Some parsed)
-     | values ->
-       Error
-         (Printf.sprintf
-            "model entry %S field %S has unknown value(s) %s (canonical: %s)"
-            entry_id
-            key
-            (String.concat ", " values)
-            (String.concat ", " Capability_vocab.sampling_parameter_values)))
-;;
-
-(* Typed at the parse boundary: an entry either declares a canonical task or
-   fails the whole catalog load. Storing the raw string here would defer the
-   unknown-value decision to a warn-and-keep-base fallback at capability
-   application time. *)
-let task_opt ~entry_id key toml =
-  match find_string_field ~entry_id key toml with
-  | Error e -> Error e
-  | Ok None -> Ok None
-  | Ok (Some raw) ->
-    (match Capability_vocab.task_of_string raw with
-     | Some _ as task -> Ok task
-     | None ->
-       Error
-         (Printf.sprintf
-            "model entry %S field %S has unknown value %S (canonical: %s)"
-            entry_id
-            key
-            (String.lowercase_ascii (String.trim raw))
-            (String.concat ", " Capability_vocab.task_values)))
-;;
-
-let anthropic_thinking_control_opt ~entry_id key toml =
-  match
-    canonical_string_opt
-      ~entry_id
-      key
-      ~allowed:Capability_vocab.anthropic_thinking_control_values
-      toml
-  with
-  | Error _ as error -> error
-  | Ok None -> Ok None
-  | Ok (Some raw) ->
-    (match Capability_vocab.anthropic_thinking_control_of_string raw with
-     | Some control -> Ok (Some control)
-     | None ->
-       Error
-         (Printf.sprintf
-            "model entry %S field %S has unknown value %S (canonical: %s)"
-            entry_id
-            key
-            (String.lowercase_ascii (String.trim raw))
-            (String.concat ", " Capability_vocab.anthropic_thinking_control_values)))
+            (String.concat ", " unknown)
+            (String.concat ", " canonical)))
 ;;
 
 (* Every field [parse_entry] reads below. A misspelled or stale key (e.g.
@@ -509,19 +421,14 @@ let parse_entry entry_toml =
           else parse (effort :: seen) rest in
       parse [] names
   in
-  let* base_label_raw =
-    canonical_string_opt
+  let* base_label =
+    word_opt
       ~entry_id
       "base"
-      ~allowed:Capability_vocab.base_label_values
+      ~parse:Capability_preset.of_string
+      ~canonical:Capability_vocab.base_label_values
       entry_toml
   in
-  let* base_label = match base_label_raw with
-    | None -> Ok None
-    | Some raw ->
-      (match Capability_preset.of_string raw with
-       | Some preset -> Ok (Some preset)
-       | None -> Error (Printf.sprintf "model entry %S has unknown base preset %S" entry_id raw)) in
   let* provider_name =
     non_empty_string_field ~entry_id "provider_name" entry_toml
   in
@@ -550,51 +457,54 @@ let parse_entry entry_toml =
     bool_field ~entry_id "supports_function_response_parts" entry_toml
   in
   let* assistant_tool_content_format =
-    canonical_string_opt
+    word_opt
       ~entry_id
       "assistant_tool_content_format"
-      ~allowed:Capability_vocab.assistant_tool_content_format_values
+      ~parse:Capability_vocab.assistant_tool_content_format_of_string
+      ~canonical:Capability_vocab.assistant_tool_content_format_values
       entry_toml
   in
   let* chat_output_budget_field =
-    canonical_string_opt
+    word_opt
       ~entry_id
       "chat_output_budget_field"
-      ~allowed:Capability_vocab.chat_output_budget_field_values
+      ~parse:Capability_vocab.chat_output_budget_field_of_string
+      ~canonical:Capability_vocab.chat_output_budget_field_values
       entry_toml
   in
   let* responses_system_prompt_carrier =
-    canonical_string_opt
+    word_opt
       ~entry_id
       "responses_system_prompt_carrier"
-      ~allowed:Capability_vocab.responses_system_prompt_carrier_values
+      ~parse:Capability_vocab.responses_system_prompt_carrier_of_string
+      ~canonical:Capability_vocab.responses_system_prompt_carrier_values
       entry_toml
   in
   let* tool_schema_conformance =
-    canonical_string_opt
+    word_opt
       ~entry_id
       "tool_schema_conformance"
-      ~allowed:Capability_vocab.tool_schema_conformance_values
+      ~parse:Capability_vocab.tool_schema_conformance_of_string
+      ~canonical:Capability_vocab.tool_schema_conformance_values
       entry_toml
   in
   let* json_schema_dialect =
-    let* raw = canonical_string_opt ~entry_id "json_schema_dialect"
-      ~allowed:Capability_vocab.json_schema_dialect_values entry_toml in
-    match raw with
-    | None -> Ok None
-    | Some value ->
-      (match Capability_vocab.json_schema_dialect_of_string value with
-       | Some dialect -> Ok (Some dialect)
-       | None -> Error ("invalid json_schema_dialect: " ^ value))
+    word_opt
+      ~entry_id
+      "json_schema_dialect"
+      ~parse:Capability_vocab.json_schema_dialect_of_string
+      ~canonical:Capability_vocab.json_schema_dialect_values
+      entry_toml
   in
   let* supports_reasoning =
     bool_field ~entry_id "supports_reasoning" entry_toml
   in
   let* accepted_reasoning_efforts =
-    canonical_string_list_opt
+    word_list_opt
       ~entry_id
       "accepted_reasoning_efforts"
-      ~allowed:Reasoning_effort.all_wire_values
+      ~parse:Reasoning_effort.of_string
+      ~canonical:Reasoning_effort.all_wire_values
       entry_toml
   in
   let* supports_response_format_json =
@@ -619,28 +529,29 @@ let parse_entry entry_toml =
     bool_field ~entry_id "supports_document_input" entry_toml
   in
   let* modality_priority =
-    canonical_string_opt
+    word_opt
       ~entry_id
       "modality_priority"
-      ~allowed:Capability_vocab.modality_priority_values
+      ~parse:Capability_vocab.modality_priority_of_string
+      ~canonical:Capability_vocab.modality_priority_values
       entry_toml
   in
   let* image_output =
-    let* raw =
-      canonical_string_opt
-        ~entry_id
-        "image_output"
-        ~allowed:Capability_vocab.image_output_contract_values
-        entry_toml
-    in
-    match raw with
-    | None -> Ok None
-    | Some value ->
-      (match Capability_vocab.image_output_contract_of_string value with
-       | Some contract -> Ok (Some contract)
-       | None -> Error (Printf.sprintf "model entry %S has invalid image_output %S" entry_id value))
+    word_opt
+      ~entry_id
+      "image_output"
+      ~parse:Capability_vocab.image_output_contract_of_string
+      ~canonical:Capability_vocab.image_output_contract_values
+      entry_toml
   in
-  let* task = task_opt ~entry_id "task" entry_toml in
+  let* task =
+    word_opt
+      ~entry_id
+      "task"
+      ~parse:Capability_vocab.task_of_string
+      ~canonical:Capability_vocab.task_values
+      entry_toml
+  in
   let* supported_models =
     exact_non_empty_string_list_opt ~entry_id "supported_models" entry_toml
   in
@@ -657,10 +568,11 @@ let parse_entry entry_toml =
     bool_field ~entry_id "supports_prompt_caching" entry_toml
   in
   let* prompt_cache_wire =
-    canonical_string_opt
+    word_opt
       ~entry_id
       "prompt_cache_wire"
-      ~allowed:Capability_vocab.prompt_cache_wire_values
+      ~parse:Capability_vocab.prompt_cache_wire_of_string
+      ~canonical:Capability_vocab.prompt_cache_wire_values
       entry_toml
   in
   let* supports_explicit_cache_opt_out =
@@ -673,7 +585,12 @@ let parse_entry entry_toml =
   let* supports_min_p = bool_field ~entry_id "supports_min_p" entry_toml in
   let* supports_seed = bool_field ~entry_id "supports_seed" entry_toml in
   let* ignored_sampling_parameters =
-    sampling_parameters_opt ~entry_id "ignored_sampling_parameters" entry_toml
+    word_list_opt
+      ~entry_id
+      "ignored_sampling_parameters"
+      ~parse:Capability_vocab.sampling_parameter_of_string
+      ~canonical:Capability_vocab.sampling_parameter_values
+      entry_toml
   in
   let* recommended_temperature =
     float_field ~entry_id "recommended_temperature" entry_toml
@@ -695,43 +612,51 @@ let parse_entry entry_toml =
         (Capability_vocab.thinking_control_format_codec_error_to_string error))
   in
   let* anthropic_thinking_control =
-    anthropic_thinking_control_opt
+    word_opt
       ~entry_id
       "anthropic_thinking_control"
+      ~parse:Capability_vocab.anthropic_thinking_control_of_string
+      ~canonical:Capability_vocab.anthropic_thinking_control_values
       entry_toml
   in
   let* preserve_thinking_control_format =
-    canonical_string_opt
+    word_opt
       ~entry_id
       "preserve_thinking_control_format"
-      ~allowed:Capability_vocab.preserve_thinking_control_format_values
+      ~parse:Capability_vocab.preserve_thinking_control_format_of_string
+      ~canonical:Capability_vocab.preserve_thinking_control_format_values
       entry_toml
   in
   let* content_inline_reasoning =
-    canonical_string_opt
+    word_opt
       ~entry_id
       "content_inline_reasoning"
-      ~allowed:Capability_vocab.content_inline_reasoning_values
+      ~parse:Capability_vocab.content_inline_reasoning_of_string
+      ~canonical:Capability_vocab.content_inline_reasoning_values
       entry_toml
   in
   let* reasoning_output_format =
-    canonical_string_opt
+    word_opt
       ~entry_id
       "reasoning_output_format"
-      ~allowed:Capability_vocab.reasoning_output_format_values
+      ~parse:Capability_vocab.reasoning_output_format_of_string
+      ~canonical:Capability_vocab.reasoning_output_format_values
       entry_toml
   in
   let* reasoning_streaming_format =
-    reasoning_streaming_format_opt
+    word_opt
       ~entry_id
       "reasoning_streaming_format"
+      ~parse:Capability_vocab.reasoning_streaming_format_of_string
+      ~canonical:[ Capability_vocab.reasoning_streaming_format_syntax ]
       entry_toml
   in
   let* reasoning_replay =
-    canonical_string_opt
+    word_opt
       ~entry_id
       "reasoning_replay"
-      ~allowed:Capability_vocab.reasoning_replay_values
+      ~parse:Capability_vocab.reasoning_replay_override_of_string
+      ~canonical:Capability_vocab.reasoning_replay_values
       entry_toml
   in
   let* input_per_million =

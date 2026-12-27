@@ -228,8 +228,7 @@ let test_deployment_agent_core_model_catalog_preserve_axes_resolve () =
         provider_name
         model_id
     | Some entry ->
-      check (option string) (provider_name ^ " " ^ field_name) (Some expected)
-        (get entry)
+      check bool (provider_name ^ " " ^ field_name) true (get entry = Some expected)
   in
   let expect_request_side_preserve ~provider_name ~model_id =
     expect_provider_catalog_field
@@ -237,7 +236,7 @@ let test_deployment_agent_core_model_catalog_preserve_axes_resolve () =
       ~get:(fun entry -> entry.preserve_thinking_control_format)
       ~provider_name
       ~model_id
-      "chat_template_kwargs_preserve_thinking";
+      Llm_provider.Capabilities.Chat_template_kwargs_preserve_thinking;
     match
       Agent_core_test_deps.capabilities_at
         ~provider:(Llm_provider.Model_catalog.Declared_provider provider_name)
@@ -257,7 +256,7 @@ let test_deployment_agent_core_model_catalog_preserve_axes_resolve () =
       ~get:(fun entry -> entry.reasoning_replay)
       ~provider_name
       ~model_id
-      "preserve_always";
+      Llm_provider.Capabilities.Force_preserve_always;
     match
       Agent_core_test_deps.capabilities_at
         ~provider:(Llm_provider.Model_catalog.Declared_provider provider_name)
@@ -276,8 +275,8 @@ let test_deployment_agent_core_model_catalog_preserve_axes_resolve () =
      | Some entry ->
        check (option string) (model_id ^ " native base") (Some "kimi")
          (Option.map Llm_provider.Capability_preset.to_string entry.base_label);
-       check (option string) (model_id ^ " no catalog replay override") None
-         entry.reasoning_replay);
+       check bool (model_id ^ " no catalog replay override") true
+         (Option.is_none entry.reasoning_replay));
     match Llm_provider.Capabilities.for_model_id model_id with
     | None -> failf "expected AGENT_CORE capabilities for %s" model_id
     | Some caps ->
@@ -312,22 +311,7 @@ let test_deployment_agent_core_model_catalog_modality_priorities_resolve () =
     (fun (entry : Llm_provider.Model_catalog.model_entry) ->
        match entry.modality_priority with
        | None -> ()
-       | Some raw ->
-         let expected =
-           let model_id =
-             Llm_provider.Model_identifiers.Model_id.to_string entry.model_id
-           in
-           match String.lowercase_ascii (String.trim raw) with
-           | "visual_first" | "visual-first" -> Llm_provider.Modality.Visual_first
-           | "preserve_input_order" | "preserve-input-order" | "preserve" ->
-             Llm_provider.Modality.Preserve_input_order
-           | normalized ->
-             failf
-               "unsupported modality_priority %S (normalized %S) in %s"
-               raw
-               normalized
-               model_id
-         in
+       | Some expected ->
          let capabilities =
            match entry.provider_name with
            | None ->

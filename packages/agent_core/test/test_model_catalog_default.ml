@@ -24,6 +24,12 @@ let first_model_id ~suite catalog =
     Llm_provider.Model_identifiers.Model_id.to_string entry.model_id
 ;;
 
+let effort_words (entry : Model_catalog.model_entry) =
+  Option.map
+    (List.map Llm_provider.Reasoning_effort.to_string)
+    entry.accepted_reasoning_efforts
+;;
+
 let with_clean_model_catalog_override f =
   (Llm_provider.Catalog_snapshot.reset ());
   Fun.protect ~finally:Llm_provider.Catalog_snapshot.reset f
@@ -452,7 +458,7 @@ let test_subscription_models_admit_their_reasoning_efforts () =
            (option (list string))
            (Printf.sprintf "%s admits its declared reasoning efforts" model_id)
            (Some expected)
-           entry.accepted_reasoning_efforts)
+           (effort_words entry))
     subscription_model_efforts
 ;;
 
@@ -1203,21 +1209,14 @@ let test_openrouter_rows_preserve_probe_truth () =
           of these models, and gpt-5.5 puts its only reasoning artifact there
           with delta.reasoning = null. A row declaring plain "delta:reasoning"
           would read that null and drop the item. *)
-       check
-         (option string)
-         (model_id ^ " reasoning stream")
-         (Some "delta_details:reasoning")
-         entry.reasoning_streaming_format;
-       check
-         (option string)
-         (model_id ^ " reasoning output")
-         (Some "split_reasoning_fields")
-         entry.reasoning_output_format;
-       check
-         (option string)
-         (model_id ^ " reasoning replay")
-         (Some "drop_without_tool")
-         entry.reasoning_replay;
+       check bool (model_id ^ " reasoning stream") true
+         (entry.reasoning_streaming_format
+          = Some (Capability_vocab.Delta_reasoning_field_and_details "reasoning"));
+       check bool (model_id ^ " reasoning output") true
+         (entry.reasoning_output_format = Some Capability_vocab.Split_reasoning_fields);
+       check bool (model_id ^ " reasoning replay") true
+         (entry.reasoning_replay
+          = Some Capability_vocab.Force_drop_without_tool_preserve_with_tool);
        check
          (option bool)
          (model_id ^ " image input")
@@ -1353,14 +1352,14 @@ let test_openrouter_rows_retain_effort_evidence () =
          (option (list string))
          (model_id ^ " effort ladder")
          (Some expected)
-         entry.accepted_reasoning_efforts)
+         (effort_words entry))
     openrouter_effort_ladders;
   List.iter
     (fun model_id ->
        let entry = openrouter_entry entries model_id in
        check bool (model_id ^ " retains its disable control") true
          (entry.thinking_control_format = Some Capabilities.Reasoning_enabled
-          || Option.fold ~none:false ~some:(List.mem "none")
+          || Option.exists (List.mem Llm_provider.Reasoning_effort.None_)
                entry.accepted_reasoning_efforts))
     openrouter_disable_probe_rows
 ;;
@@ -1886,7 +1885,7 @@ let test_vendor_docs_ssot_catalog_alignment () =
          | Some entry ->
            check (option (list string)) (model_id ^ " Ollama think efforts")
              (Some [ "low"; "medium"; "high" ])
-             entry.accepted_reasoning_efforts)
+             (effort_words entry))
       [ "gpt-oss:20b"; "gpt-oss-120b"; "gpt-oss:120b" ];
     (* Provider supports_prompt_cache_retention capability flag. *)
     check bool "openai-responses supports prompt_cache_retention" true
@@ -1997,7 +1996,7 @@ let test_deepseek_v4_1_flash_1214_catalog_rows () =
        check (option bool) (label ^ " image input") (Some true) entry.supports_image_input;
        check (option bool) (label ^ " multimodal") (Some true) entry.supports_multimodal_inputs;
        check (option (list string)) (label ^ " efforts") (Some expected_efforts)
-         entry.accepted_reasoning_efforts)
+         (effort_words entry))
     [ "deepseek", [ "low"; "high"; "max" ]
     ; "deepseek-anthropic", [ "low"; "high"; "max" ]
     ; "deepseek-responses", [ "none"; "low"; "high"; "max" ]
@@ -2008,20 +2007,24 @@ let test_deepseek_v4_1_flash_1214_catalog_rows () =
   check (option int) "opencode_go deepseek-v4.1-flash output" (Some 384_000)
     go_entry.max_output_tokens;
   check (option (list string)) "opencode_go deepseek-v4.1-flash efforts"
-    (Some [ "low"; "high"; "max" ]) go_entry.accepted_reasoning_efforts;
+    (Some [ "low"; "high"; "max" ]) (effort_words go_entry);
   check (option (float 0.0001)) "opencode_go deepseek-v4.1-flash cache_read" (Some 0.02)
     go_entry.cache_read_multiplier;
-  check (option string) "opencode_go deepseek-v4.1-flash reads either member"
-    (Some "delta:reasoning_content|reasoning") go_entry.reasoning_streaming_format;
-  check (option string) "opencode_go deepseek-v4.1-flash replays on tools requests"
-    (Some "preserve_with_request_tools") go_entry.reasoning_replay;
+  check bool "opencode_go deepseek-v4.1-flash reads either member" true
+    (go_entry.reasoning_streaming_format
+     = Some
+         (Capability_vocab.Delta_reasoning_field_either
+            { replayed = "reasoning_content"; also_read = "reasoning" }));
+  check bool "opencode_go deepseek-v4.1-flash replays on tools requests" true
+    (go_entry.reasoning_replay = Some Capability_vocab.Force_preserve_with_request_tools);
   let ollama_entry = lookup "ollama_cloud" "deepseek-v4.1-flash:1214" in
   check (option int) "ollama_cloud deepseek-v4.1-flash:1214 context" (Some 1_048_576)
     ollama_entry.max_context_tokens;
   check (option bool) "ollama_cloud deepseek-v4.1-flash:1214 image input" (Some true)
     ollama_entry.supports_image_input;
-  check (option string) "ollama_cloud deepseek-v4.1-flash:1214 replay"
-    (Some "latest_user_turn_tool_calls") ollama_entry.reasoning_replay
+  check bool "ollama_cloud deepseek-v4.1-flash:1214 replay" true
+    (ollama_entry.reasoning_replay
+     = Some Capability_vocab.Force_latest_user_turn_tool_calls)
 ;;
 
 let () =

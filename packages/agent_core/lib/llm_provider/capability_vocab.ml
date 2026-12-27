@@ -391,14 +391,17 @@ let preserve_thinking_control_format_of_string raw =
   | normalized -> List.assoc_opt normalized preserve_thinking_control_format_table
 ;;
 
-let modality_priority_values =
-  [ "preserve_input_order"
-  ; "preserve-input-order"
-  ; "preserve"
-  ; "visual_first"
-  ; "visual-first"
+let modality_priority_table =
+  [ "preserve_input_order", Modality.Preserve_input_order
+  ; "preserve-input-order", Modality.Preserve_input_order
+  ; "preserve", Modality.Preserve_input_order
+  ; "visual_first", Modality.Visual_first
+  ; "visual-first", Modality.Visual_first
   ]
 ;;
+
+let modality_priority_values = List.map fst modality_priority_table
+let modality_priority_of_string raw = List.assoc_opt (normalize raw) modality_priority_table
 
 let capability_fields =
   [ "max_context_tokens"

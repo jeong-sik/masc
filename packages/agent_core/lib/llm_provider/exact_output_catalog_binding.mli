@@ -74,6 +74,7 @@ val resolve_exact
 val compare_model_entries : Model_catalog.model_entry -> Model_catalog.model_entry -> int
 val bool_string : bool -> string
 val option_int : int option -> string
+val modality_priority_string : Modality.priority -> string
 val task_string : Capabilities.task option -> string
 
 val anthropic_thinking_control_string

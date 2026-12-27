@@ -246,6 +246,7 @@ val preserve_thinking_control_format_of_string
   -> preserve_thinking_control_format option
 
 val modality_priority_values : string list
+val modality_priority_of_string : string -> Modality.priority option
 val task_values : string list
 val task_of_string : string -> task option
 val task_to_string : task -> string

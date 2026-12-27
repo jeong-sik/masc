@@ -41,13 +41,13 @@ type model_entry =
   ; supports_function_response_parts : bool option
     (** Explicit Gemini function-response media support. [None] inherits the
         selected capability base, whose generic Gemini value is false. *)
-  ; assistant_tool_content_format : string option
-  ; chat_output_budget_field : string option
-  ; responses_system_prompt_carrier : string option
-  ; tool_schema_conformance : string option
+  ; assistant_tool_content_format : Capability_vocab.assistant_tool_content_format option
+  ; chat_output_budget_field : Capability_vocab.chat_output_budget_field option
+  ; responses_system_prompt_carrier : Capability_vocab.responses_system_prompt_carrier option
+  ; tool_schema_conformance : Capability_vocab.tool_schema_conformance option
   ; supports_reasoning : bool option
   ; emits_usage_tokens : bool option
-  ; accepted_reasoning_efforts : string list option
+  ; accepted_reasoning_efforts : Reasoning_effort.t list option
   ; supports_response_format_json : bool option
   ; supports_structured_output : bool option
   ; json_schema_dialect : Capability_vocab.json_schema_dialect option
@@ -56,7 +56,7 @@ type model_entry =
   ; supports_audio_input : bool option
   ; supports_video_input : bool option
   ; supports_document_input : bool option
-  ; modality_priority : string option
+  ; modality_priority : Modality.priority option
   ; image_output : Capability_vocab.image_output_contract option
     (** Closed image generation output contract declared by this catalog entry.
         Parsed fail-closed against {!Capability_vocab.image_output_contract_values}. *)
@@ -75,7 +75,7 @@ type model_entry =
     (** Whether Anthropic Messages accepts a final assistant continuation.
         Model-catalog declarations override the provider default. *)
   ; supports_prompt_caching : bool option
-  ; prompt_cache_wire : string option
+  ; prompt_cache_wire : Capability_vocab.prompt_cache_wire option
   ; supports_explicit_cache_opt_out : bool option
   ; supports_deferred_tool_loading : bool option
   ; supports_top_k : bool option
@@ -96,11 +96,11 @@ type model_entry =
   ; anthropic_thinking_control : Capability_vocab.anthropic_thinking_control option
     (** Anthropic Messages API thinking-control policy. This is explicit
         catalog data; request builders must not infer it from model-id text. *)
-  ; preserve_thinking_control_format : string option
-  ; content_inline_reasoning : string option
-  ; reasoning_output_format : string option
-  ; reasoning_streaming_format : string option
-  ; reasoning_replay : string option
+  ; preserve_thinking_control_format : Capability_vocab.preserve_thinking_control_format option
+  ; content_inline_reasoning : Capability_vocab.content_inline_reasoning option
+  ; reasoning_output_format : Capability_vocab.reasoning_output_format option
+  ; reasoning_streaming_format : Capability_vocab.reasoning_streaming_format option
+  ; reasoning_replay : Capability_vocab.reasoning_replay_override option
   ; input_per_million : float option
   ; output_per_million : float option
   ; long_context : long_context_pricing option

@@ -552,7 +552,7 @@ let canonical_catalog_evidence catalog model_entries target_declarations =
       ; option_bool model.supports_video_input
       ; option_bool model.supports_document_input
       ; option_bool model.supports_function_response_parts
-      ; option_string model.modality_priority
+      ; option_string (Option.map Binding.modality_priority_string model.modality_priority)
       ; (match model.task with
          | None -> "none"
          | Some task -> Binding.task_string (Some task))

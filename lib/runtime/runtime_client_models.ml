@@ -112,12 +112,7 @@ let models_for_snapshot client declarations =
 ;;
 
 let accepted_efforts entries =
-  List.map
-    (fun (entry : Catalog.model_entry) ->
-       Option.map
-         (List.filter_map Llm_provider.Reasoning_effort.of_string)
-         entry.accepted_reasoning_efforts)
-    entries
+  List.map (fun (entry : Catalog.model_entry) -> entry.accepted_reasoning_efforts) entries
   |> agreed (Option.equal (List.equal Llm_provider.Reasoning_effort.equal))
   |> Option.join
 ;;

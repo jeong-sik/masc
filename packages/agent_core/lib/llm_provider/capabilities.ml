@@ -26,85 +26,6 @@ let anthropic_thinking_control_for_provider_from_catalog ~catalog ~provider mode
     field in [entry] overrides the corresponding field of the base; [None]
     fields are left unchanged. *)
 
-let preserve_thinking_control_format_of_catalog_string raw =
-  Capability_vocab.preserve_thinking_control_format_of_string raw
-;;
-
-let warn_unknown_capability_value ~field raw =
-  Diag.warn
-    "capabilities"
-    "unknown %s value %S; keeping provider base capability"
-    field
-    raw
-;;
-
-let reasoning_replay_override_of_catalog_string raw =
-  Capability_vocab.reasoning_replay_override_of_string raw
-;;
-
-let assistant_tool_content_format_of_catalog_string raw =
-  Capability_vocab.assistant_tool_content_format_of_string raw
-
-let chat_output_budget_field_of_catalog_string raw =
-  Capability_vocab.chat_output_budget_field_of_string raw
-
-let responses_system_prompt_carrier_of_catalog_string raw =
-  Capability_vocab.responses_system_prompt_carrier_of_string raw
-
-let prompt_cache_wire_of_catalog_string raw =
-  Capability_vocab.prompt_cache_wire_of_string raw
-
-let tool_schema_conformance_of_catalog_string raw =
-  Capability_vocab.tool_schema_conformance_of_string raw
-;;
-
-let content_inline_reasoning_of_catalog_string raw =
-  Capability_vocab.content_inline_reasoning_of_string raw
-;;
-
-let reasoning_output_format_of_catalog_string raw =
-  Capability_vocab.reasoning_output_format_of_string raw
-;;
-
-let reasoning_streaming_format_of_catalog_string raw =
-  Capability_vocab.reasoning_streaming_format_of_string raw
-;;
-
-let modality_priority_of_catalog_string raw =
-  match String.lowercase_ascii (String.trim raw) with
-  | "preserve_input_order" | "preserve-input-order" | "preserve" ->
-    Some Modality.Preserve_input_order
-  | "visual_first" | "visual-first" -> Some Modality.Visual_first
-  | _ -> None
-;;
-
-let reasoning_efforts_of_catalog_strings ~field values =
-  let parsed =
-    List.map
-      (fun raw ->
-         match Reasoning_effort.of_string raw with
-         | Some effort -> Ok effort
-         | None -> Error raw)
-      values
-  in
-  let efforts, invalid =
-    List.partition_map
-      (function
-        | Ok effort -> Either.Left effort
-        | Error raw -> Either.Right raw)
-      parsed
-  in
-  match invalid with
-  | [] -> Some efforts
-  | values ->
-    Diag.warn
-      "capabilities"
-      "unknown %s value(s) %s; keeping provider base capability"
-      field
-      (String.concat ", " values);
-    None
-;;
-
 type declarative_capability_overrides =
   { base_label : Capability_preset.t option
   ; max_context_tokens : int option
@@ -116,12 +37,12 @@ type declarative_capability_overrides =
   ; supports_named_tool_choice : bool option
   ; supports_parallel_tool_calls : bool option
   ; supports_function_response_parts : bool option
-  ; assistant_tool_content_format : string option
-  ; chat_output_budget_field : string option
-  ; responses_system_prompt_carrier : string option
-  ; tool_schema_conformance : string option
+  ; assistant_tool_content_format : Capability_vocab.assistant_tool_content_format option
+  ; chat_output_budget_field : Capability_vocab.chat_output_budget_field option
+  ; responses_system_prompt_carrier : Capability_vocab.responses_system_prompt_carrier option
+  ; tool_schema_conformance : Capability_vocab.tool_schema_conformance option
   ; supports_reasoning : bool option
-  ; accepted_reasoning_efforts : string list option
+  ; accepted_reasoning_efforts : Reasoning_effort.t list option
   ; supports_response_format_json : bool option
   ; supports_structured_output : bool option
   ; json_schema_dialect : json_schema_dialect option
@@ -130,14 +51,14 @@ type declarative_capability_overrides =
   ; supports_audio_input : bool option
   ; supports_video_input : bool option
   ; supports_document_input : bool option
-  ; modality_priority : string option
+  ; modality_priority : Modality.priority option
   ; image_output : Capability_vocab.image_output_contract option
   ; task : Capability_vocab.task option
   ; supports_native_streaming : bool option
   ; supports_system_prompt : bool option
   ; supports_assistant_prefill : bool option
   ; supports_prompt_caching : bool option
-  ; prompt_cache_wire : string option
+  ; prompt_cache_wire : Capability_vocab.prompt_cache_wire option
   ; supports_explicit_cache_opt_out : bool option
   ; supports_deferred_tool_loading : bool option
   ; supports_top_k : bool option
@@ -147,11 +68,11 @@ type declarative_capability_overrides =
   ; thinking_control_format : Capability_vocab.thinking_control_format option
     (* Already joined with its token by the catalog parser; the token
        lives in the [Chat_template_token] constructor, not a sibling field. *)
-  ; preserve_thinking_control_format : string option
-  ; content_inline_reasoning : string option
-  ; reasoning_output_format : string option
-  ; reasoning_streaming_format : string option
-  ; reasoning_replay : string option
+  ; preserve_thinking_control_format : Capability_vocab.preserve_thinking_control_format option
+  ; content_inline_reasoning : Capability_vocab.content_inline_reasoning option
+  ; reasoning_output_format : Capability_vocab.reasoning_output_format option
+  ; reasoning_streaming_format : Capability_vocab.reasoning_streaming_format option
+  ; reasoning_replay : Capability_vocab.reasoning_replay_override option
   }
 
 let apply_declarative_capability_overrides ?(base=default_capabilities) overrides =
@@ -216,53 +137,24 @@ let apply_declarative_capability_overrides ?(base=default_capabilities) override
         base.supports_function_response_parts
         overrides.supports_function_response_parts
   ; assistant_tool_content_format =
-      (match overrides.assistant_tool_content_format with
-       | Some s ->
-         (match assistant_tool_content_format_of_catalog_string s with
-          | Some format -> format
-          | None ->
-            warn_unknown_capability_value ~field:"assistant_tool_content_format" s;
-            base.assistant_tool_content_format)
-       | None -> base.assistant_tool_content_format)
+      Option.value
+        overrides.assistant_tool_content_format
+        ~default:base.assistant_tool_content_format
   ; chat_output_budget_field =
-      (match overrides.chat_output_budget_field with
-       | Some s ->
-         (match chat_output_budget_field_of_catalog_string s with
-          | Some field -> field
-          | None ->
-            warn_unknown_capability_value ~field:"chat_output_budget_field" s;
-            base.chat_output_budget_field)
-       | None -> base.chat_output_budget_field)
+      Option.value
+        overrides.chat_output_budget_field
+        ~default:base.chat_output_budget_field
   ; responses_system_prompt_carrier =
-      (match overrides.responses_system_prompt_carrier with
-       | Some s ->
-         (match responses_system_prompt_carrier_of_catalog_string s with
-          | Some carrier -> carrier
-          | None ->
-            warn_unknown_capability_value ~field:"responses_system_prompt_carrier" s;
-            base.responses_system_prompt_carrier)
-       | None -> base.responses_system_prompt_carrier)
+      Option.value
+        overrides.responses_system_prompt_carrier
+        ~default:base.responses_system_prompt_carrier
   ; tool_schema_conformance =
-      (match overrides.tool_schema_conformance with
-       | Some s ->
-         (match tool_schema_conformance_of_catalog_string s with
-          | Some c -> c
-          | None ->
-            warn_unknown_capability_value ~field:"tool_schema_conformance" s;
-            base.tool_schema_conformance)
-       | None -> base.tool_schema_conformance)
+      Option.value overrides.tool_schema_conformance ~default:base.tool_schema_conformance
   ; supports_reasoning =
       override_bool base.supports_reasoning overrides.supports_reasoning
   ; accepted_reasoning_efforts =
       (match overrides.accepted_reasoning_efforts with
-       | Some values ->
-         (match
-            reasoning_efforts_of_catalog_strings
-              ~field:"accepted_reasoning_efforts"
-              values
-          with
-          | Some efforts -> Some efforts
-          | None -> base.accepted_reasoning_efforts)
+       | Some _ as efforts -> efforts
        | None -> base.accepted_reasoning_efforts)
   ; supports_response_format_json =
       override_bool
@@ -280,18 +172,10 @@ let apply_declarative_capability_overrides ?(base=default_capabilities) override
   ; supports_document_input =
       override_bool base.supports_document_input overrides.supports_document_input
   ; modality_priority =
-      (match overrides.modality_priority with
-       | Some s ->
-         (match modality_priority_of_catalog_string s with
-          | Some priority -> priority
-          | None ->
-            warn_unknown_capability_value ~field:"modality_priority" s;
-            base.modality_priority)
-       | None -> base.modality_priority)
+      Option.value overrides.modality_priority ~default:base.modality_priority
   ; image_output =
       Option.value overrides.image_output ~default:base.image_output
   ; task =
-      (* Already typed at the catalog parse boundary; no string re-parse. *)
       (match overrides.task with
        | Some _ as task -> task
        | None -> base.task)
@@ -304,14 +188,7 @@ let apply_declarative_capability_overrides ?(base=default_capabilities) override
   ; supports_prompt_caching =
       override_bool base.supports_prompt_caching overrides.supports_prompt_caching
   ; prompt_cache_wire =
-      (match overrides.prompt_cache_wire with
-       | Some s ->
-         (match prompt_cache_wire_of_catalog_string s with
-          | Some wire -> wire
-          | None ->
-            warn_unknown_capability_value ~field:"prompt_cache_wire" s;
-            base.prompt_cache_wire)
-       | None -> base.prompt_cache_wire)
+      Option.value overrides.prompt_cache_wire ~default:base.prompt_cache_wire
   ; supports_explicit_cache_opt_out =
       override_bool
         base.supports_explicit_cache_opt_out
@@ -328,56 +205,23 @@ let apply_declarative_capability_overrides ?(base=default_capabilities) override
        | Some parameters -> parameters
        | None -> base.ignored_sampling_parameters)
   ; thinking_control_format =
-      (* Typed and token-joined at catalog parse time (unknown labels
-         already failed closed there), so this is a plain override. *)
-      (match overrides.thinking_control_format with
-       | Some fmt -> fmt
-       | None -> base.thinking_control_format)
+      Option.value overrides.thinking_control_format ~default:base.thinking_control_format
   ; preserve_thinking_control_format =
-      (match overrides.preserve_thinking_control_format with
-       | Some s ->
-         (match preserve_thinking_control_format_of_catalog_string s with
-          | Some t -> t
-          | None ->
-            warn_unknown_capability_value ~field:"preserve_thinking_control_format" s;
-            base.preserve_thinking_control_format)
-       | None -> base.preserve_thinking_control_format)
+      Option.value
+        overrides.preserve_thinking_control_format
+        ~default:base.preserve_thinking_control_format
   ; content_inline_reasoning =
-      (match overrides.content_inline_reasoning with
-       | Some s ->
-         (match content_inline_reasoning_of_catalog_string s with
-          | Some format -> format
-          | None ->
-            warn_unknown_capability_value ~field:"content_inline_reasoning" s;
-            base.content_inline_reasoning)
-       | None -> base.content_inline_reasoning)
+      Option.value
+        overrides.content_inline_reasoning
+        ~default:base.content_inline_reasoning
   ; reasoning_output_format =
-      (match overrides.reasoning_output_format with
-       | Some s ->
-         (match reasoning_output_format_of_catalog_string s with
-          | Some format -> format
-          | None ->
-            warn_unknown_capability_value ~field:"reasoning_output_format" s;
-            base.reasoning_output_format)
-       | None -> base.reasoning_output_format)
+      Option.value overrides.reasoning_output_format ~default:base.reasoning_output_format
   ; reasoning_streaming_format =
-      (match overrides.reasoning_streaming_format with
-       | Some s ->
-         (match reasoning_streaming_format_of_catalog_string s with
-          | Some format -> format
-          | None ->
-            warn_unknown_capability_value ~field:"reasoning_streaming_format" s;
-            base.reasoning_streaming_format)
-       | None -> base.reasoning_streaming_format)
+      Option.value
+        overrides.reasoning_streaming_format
+        ~default:base.reasoning_streaming_format
   ; reasoning_replay_override =
-      (match overrides.reasoning_replay with
-       | Some s ->
-         (match reasoning_replay_override_of_catalog_string s with
-          | Some replay -> replay
-          | None ->
-            warn_unknown_capability_value ~field:"reasoning_replay" s;
-            base.reasoning_replay_override)
-       | None -> base.reasoning_replay_override)
+      Option.value overrides.reasoning_replay ~default:base.reasoning_replay_override
     }
   in
   (* Native adapters own their wire format, so [No_thinking_control] does not

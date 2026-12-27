@@ -30,7 +30,7 @@ let test_none_accepting_rows_declare_a_control_format () =
            let efforts =
              entry.Llm_provider.Model_catalog.accepted_reasoning_efforts
            in
-           Option.exists (List.exists (String.equal "none")) efforts
+           Option.exists (List.mem Llm_provider.Reasoning_effort.None_) efforts
            && entry.Llm_provider.Model_catalog.thinking_control_format = None)
     |> List.map (fun entry ->
            Llm_provider.Model_identifiers.Model_id.to_string

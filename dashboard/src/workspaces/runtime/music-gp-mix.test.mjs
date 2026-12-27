@@ -1,0 +1,116 @@
+// @vitest-environment jsdom
+import { expect, it } from 'vitest'
+import * as engine from '@coderline/alphatab'
+import * as zip from 'fflate'
+import { importMidiSource, midiSourcePattern, tempoEvent } from '../../../../tools/alphatex/midi-source.mjs'
+import { mixPath, performedSteps, stepped } from '../../../../tools/alphatex/score-mix.mjs'
+import { openGpArchive } from '../../../../tools/alphatex/studio-web/gp-archive.mjs'
+import { writtenMusic } from '../../../../tools/alphatex/studio-web/gp-composition.mjs'
+import { writtenNote } from '../../../../tools/alphatex/studio-web/gp-composition-audition.mjs'
+import { setAutomation, setMeasure } from '../../../../tools/alphatex/studio-web/gp-measures.mjs'
+import { editMix } from '../../../../tools/alphatex/studio-web/gp-mix-edit.mjs'
+import { editSound } from '../../../../tools/alphatex/studio-web/gp-sound-change.mjs'
+import { copyTrack } from '../../../../tools/alphatex/studio-web/gp-track-copy.mjs'
+import { moveTrack, removeTrack } from '../../../../tools/alphatex/studio-web/gp-track-order.mjs'
+import { copyWritten, moveWritten, pasteWritten } from '../../../../tools/alphatex/studio-web/gp-range.mjs'
+import { editMeasure } from '../../../../tools/alphatex/studio-web/gp-rhythm.mjs'
+
+const deps = { engine, zip }
+const at = { bar: 0, beat: 0, staff: 0, voice: 0, note: 0, track: 0 }
+const editor = () => openGpArchive('\\track "Guitar" \\instrument 25 :4 0.1 r 0.1 r | 0.1 r r r | 0.1 r r r', deps)
+const volume = { track: 0, bar: 0, position: 0, value: 32, linear: true, kind: 'volume' }
+const pan = { track: 0, bar: 1, position: 0.25, value: 96, linear: false, kind: 'pan' }
+const reopen = archive => openGpArchive(archive.current.bytes, deps)
+const events = bytes => midiSourcePattern(importMidiSource(bytes)).events
+const channel = (ev, code) => ev.filter(e => e.kind === 'channel' && (e.bytes[0] & 0xf0) === code)
+const cc = (ev, id) => channel(ev, 0xb0).filter(e => e.bytes[1] === id).map(e => [e.tick, e.bytes[2]])
+const programs = ev => channel(ev, 0xc0).map(e => [e.tick, e.bytes[1]])
+
+it('reopens changes at their written positions and applies them on each visit, including audition', async () => {
+  const a = editor()
+  a.edit(setMeasure(at, { start: true }))
+  a.edit(setMeasure({ ...at, bar: 1 }, { times: 2 }))
+  a.edit(editMix(null, volume))
+  a.edit(editMix(null, { ...volume, position: 0.5, value: 64, linear: false }))
+  a.edit(editMix(null, pan))
+  a.edit(editSound(0, null, { bar: 0, position: 0.5, value: 42 }))
+  const saved = reopen(a)
+  const performance = saved.performance()
+  expect(performance.bars.map(b => b.index)).toEqual([0, 1, 0, 1, 2])
+  const ev = events(performance.bytes)
+  for (const start of [0, 7680]) {
+    const level = cc(ev, 7)
+    expect(level).toContainEqual([start, 32])
+    expect(level).toContainEqual([start + 960, 48])
+    expect(level).toContainEqual([start + 1920, 64])
+    expect(cc(ev, 10)).toContainEqual([start + 4800, 96])
+    const changes = programs(ev)
+    expect(changes.findLast(([tick]) => tick <= start)?.[1]).toBe(25)
+    expect(changes).toContainEqual([start + 1920, 42])
+  }
+  const { current } = saved
+  const music = writtenMusic(current)
+  for (const [beat, level, program] of [[0, 32, 25], [1, 48, 25], [2, 64, 42]]) {
+    const pos = { ...at, beat }, state = music.state(pos)
+    const heard = events(await writtenNote(current, pos, { pitch: 60, tick: state.tick }, state))
+    expect(cc(heard, 7)).toContainEqual([0, level])
+    expect(programs(heard)).toContainEqual([0, program])
+  }
+})
+
+it('honors progressive tempo without changing the time signature or copying stale values into the next pass', () => {
+  const a = editor()
+  a.edit(setAutomation(at, 'Tempo', 0, 80, true, '2'))
+  a.edit(setAutomation({ ...at, bar: 1 }, 'Tempo', 0, 120, false, '2'))
+  const values = events(reopen(a).performance().bytes).map(tempoEvent).filter(Boolean)
+  expect(values.find(change => change.tick === 1920)?.value).toBeCloseTo(100)
+  expect(values.find(change => change.tick === 3840)?.value).toBeCloseTo(120)
+  const bars = [{ tick: 0, end: 3 }, { tick: 3, end: 6 }]
+  const down = stepped([{ ...volume, value: 120 }, { ...volume, bar: 1, value: 0, linear: false }], bars)
+  expect(down.map(e => e.value)).toEqual([120, 80, 40, 0])
+  const played = [0, 1, 0].map((index, i) => ({ index, tick: 3 * i, end: 3 * i + 3 }))
+  expect(performedSteps(down, bars, played, 64).map(p => p.value)).toEqual([120, 80, 40, 0, 120, 80, 40])
+})
+
+it('copies, moves and removes mixer points with their tracks and measures', () => {
+  const a = editor()
+  a.edit(editMix(null, pan))
+  a.edit(copyTrack(at, { name: 'Second', empty: false }))
+  expect(a.current.mix.map(p => p.track)).toEqual([0, 1])
+  a.edit(editMix({ ...pan, track: 1 }, { ...pan, track: 1, value: 7 }))
+  a.edit(moveTrack(at, 1))
+  expect(a.current.mix.map(p => p.value)).toEqual([7, 96])
+  a.edit(removeTrack(at))
+  expect(a.current.mix).toEqual([pan])
+  a.edit(editMeasure(0, 'insert'))
+  expect(a.current.mix[0].bar).toBe(2)
+  a.edit(editMeasure(0, 'remove'))
+  const block = copyWritten(a.current, 1, 1)
+  a.edit(moveWritten(1, 1, 0))
+  a.edit(pasteWritten(block, 2))
+  expect(reopen(a).current.mix.map(p => [p.bar, p.value])).toEqual([[0, 96], [2, 96]])
+  a.undo()
+  a.undo()
+  expect(a.current.mix).toEqual([pan])
+  a.edit(editMix(pan, null))
+  expect(zip.unzipSync(a.current.bytes)[mixPath]).toBeUndefined()
+  expect(reopen(a).current.mix).toEqual([])
+})
+
+it('leaves the revision and redo intact on invalid or coincident points', () => {
+  const a = editor()
+  a.edit(editMix(null, volume))
+  a.edit(editMix(null, pan))
+  a.undo()
+  const before = a.current
+  for (const p of [volume, { ...volume, position: 0.00001 }, { ...pan, position: 1 },
+    { ...pan, value: 128 }, { ...pan, track: 9 }, { ...pan, linear: 'true' }]) {
+    expect(() => a.edit(editMix(null, p))).toThrow()
+    expect(a.current).toBe(before)
+    expect(a.canRedo).toBe(true)
+  }
+  a.redo()
+  expect(a.current.mix).toContainEqual(pan)
+  const broken = zip.zipSync({ ...zip.unzipSync(a.current.bytes), [mixPath]: zip.strToU8('[{}]') })
+  expect(() => openGpArchive(broken, deps)).toThrow()
+})

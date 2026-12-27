@@ -406,15 +406,19 @@ describe('Keeper workspace connector timeline', () => {
     ]) expect(() => decodeSelections(closed, { ...body, ...invalid })).toThrow()
   })
 
-  it('shows a withheld retry without offering the spent decision again', async () => {
+  it.each([
+    ['remembered_withheld', '권한 재확인 중 실행 중단 · 이전 결정은 재사용 불가'],
+    ['approve_stopped_denied', '승인 후 실행 중단 · 권한 또는 요청 조건 변경'],
+    ['remembered_approve_stopped_timed_out', '이전 승인 사용 후 실행 중단 · 확인 시간 초과'],
+  ] as const)('shows %s without offering the spent decision again', async (outcome, label) => {
     const stopped = { id: 'f'.repeat(64), keeper: 'studio', tool: 'deploy', approval_id: 'retry',
-      asked_at: 600, ts: 700, outcome: 'remembered_withheld' }
+      asked_at: 600, ts: 700, outcome }
     network({ extra: url => url.pathname === '/api/v1/external-activity/decisions'
       ? Response.json({ schema: 'masc.tool_decisions.v1', next: null, entries: [stopped] })
       : undefined })
     resetRouterForTests(records)
     const view = render(html`<${route} />`)
-    await view.findByText('권한 재확인 중 실행 중단 · 이전 결정은 재사용 불가')
+    await view.findByText(label)
     expect(view.queryByRole('button', { name: '이번만 승인' })).toBeNull()
     expect(view.queryByRole('button', { name: '거절' })).toBeNull()
   })

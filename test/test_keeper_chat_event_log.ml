@@ -146,7 +146,7 @@ let all_events : E.keeper_chat_event list =
   ; E.Native_tool_start { occurrence = occurrence_anon; tool_call_id = None; tool_call_name = None }
   ; E.Native_tool_end ({ occurrence = occurrence_anon; tool_call_id = None; tool_call_name = None }, Runtime_native_tools.end_observed)
   ; E.Tool_approval_requested
-      { tool_call_id = "tc-2"
+      { occurrence = Some occurrence; tool_call_id = "tc-2"
       ; approval_id
       ; tool_call_name = "bash"
       ; args = "{\"cmd\":\"ls\"}"
@@ -246,7 +246,7 @@ let test_codec_round_trip_all_constructors () =
       approval_id Yojson.Safe.Util.(encoded |> member "approval_id" |> to_string);
     Alcotest.(check bool) "the typed approval identity survives journal decoding" true
       (L.keeper_chat_event_of_json encoded = Ok event))
-    [E.Tool_approval_requested {tool_call_id = "identity-call"; approval_id;
+    [E.Tool_approval_requested {occurrence = None; tool_call_id = "identity-call"; approval_id;
         tool_call_name = "Edit"; args = "{}"; question = "edit?"; because = "policy"};
      E.Tool_approval_settled {tool_call_id = "identity-call"; approval_id; outcome = E.Answered_approve}]
 
@@ -269,7 +269,7 @@ let test_approval_codec_requires_one_nonblank_identity () =
         (Result.is_error (L.keeper_chat_event_of_json
           (`Assoc (identity_fields @ other_fields))))) invalid_identities)
     ["requested", E.Tool_approval_requested
-       {tool_call_id = "identity-call"; approval_id; tool_call_name = "Edit";
+       {occurrence = None; tool_call_id = "identity-call"; approval_id; tool_call_name = "Edit";
         args = "{}"; question = "edit?"; because = "policy"};
      "settled", E.Tool_approval_settled
        {tool_call_id = "identity-call"; approval_id; outcome = E.Answered_approve}]
@@ -1373,7 +1373,7 @@ let golden_events : E.keeper_chat_event list =
   ; E.Tool_call_end { occurrence; tool_call_id = Some "tc-1" }
   ; E.Agent_core_content_block_stop { index = 1 }
   ; E.Tool_approval_requested
-      { tool_call_id = "tc-1"
+      { occurrence = None; tool_call_id = "tc-1"
       ; approval_id
       ; tool_call_name = "read_file"
       ; args = "{\"path\":\"/tmp/x\"}"

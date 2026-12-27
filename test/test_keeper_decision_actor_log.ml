@@ -599,7 +599,7 @@ let test_published_tool_approval_is_already_registered
   let responses = ref [] in
   let config = Mcp_server.workspace_config state in
   let gate =
-    Keeper_tool_approval_gate.create ~origin:Keeper_tool_approval_gate.Non_slack ~registry
+    Keeper_tool_approval_gate.create ~occurrence_for:(Fun.const None) ~origin:Keeper_tool_approval_gate.Non_slack ~registry
       ~late_approvals:(Keeper_late_approval.create ())
       ~publish:(fun event ->
         events := event :: !events;
@@ -664,7 +664,7 @@ let test_tool_approval_cannot_answer_a_replacement
   let registry = Registry.shared () in
   let requests = ref [] in
   let gate =
-    Keeper_tool_approval_gate.create ~origin:Keeper_tool_approval_gate.Non_slack ~registry
+    Keeper_tool_approval_gate.create ~occurrence_for:(Fun.const None) ~origin:Keeper_tool_approval_gate.Non_slack ~registry
       ~late_approvals:(Keeper_late_approval.create ())
       ~publish:(fun event ->
         match event with

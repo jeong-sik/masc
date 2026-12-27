@@ -218,6 +218,8 @@ function decodeCustomEvent(name: string, value: Fields): KeeperChatStreamEvent |
       return {
         type: name,
         approvalId: text(value, 'approval_id', name),
+        ...('toolStreamScope' in value || 'toolCallBlockIndex' in value
+          ? { streamKey: streamKeyOf(value, name) } : {}),
         toolCallId: optionalText(value, 'tool_call_id', name),
         toolName: text(value, 'tool_call_name', name),
         args: optionalText(value, 'args', name),

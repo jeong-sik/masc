@@ -135,8 +135,10 @@ val latest : base_path:string -> readers:owner list -> (Yojson.Safe.t, error) re
 val observe_settlement :
   base_path:string -> owner:owner -> approval_id:string -> tool:string ->
   asked_at:float -> at:float -> Keeper_chat_events.approval_settlement -> unit
-(** Best effort after a tool approval has settled. The observer never
-    retains arguments, user text, execution authority or effect results. *)
+(** Best effort after a tool approval has settled. A stop may refine the
+    corresponding approval in place, preserving the cursor. A replay cannot
+    turn a stop back into an approval. The observer never retains arguments,
+    user text, execution authority or effect results. *)
 
 val settlements :
   base_path:string -> readers:owner list -> before:string option ->

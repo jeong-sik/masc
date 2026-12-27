@@ -43,7 +43,7 @@ let test_awaiting_gate_approval_suspends_agent_session () =
         Ok ())
       [ Masc.Keeper_chat_events.Run_started { run_id = "run-live-approval"; thread_id = "t" }
       ; Masc.Keeper_chat_events.Tool_approval_requested
-          { tool_call_id = "tc-1"
+          { occurrence = None; tool_call_id = "tc-1"
           ; approval_id = "ap-1"
           ; tool_call_name = "keeper_shell"
           ; args = "{}"
@@ -72,7 +72,7 @@ let test_awaiting_gate_approval_suspends_agent_session () =
         Ok ())
       [ Masc.Keeper_chat_events.Run_started { run_id = "run-err-approval"; thread_id = "t" }
       ; Masc.Keeper_chat_events.Tool_approval_requested
-          { tool_call_id = "tc-2"
+          { occurrence = None; tool_call_id = "tc-2"
           ; approval_id = "ap-2"
           ; tool_call_name = "keeper_shell"
           ; args = "{}"
@@ -95,7 +95,7 @@ let test_awaiting_gate_approval_suspends_agent_session () =
         Ok ())
       [ Masc.Keeper_chat_events.Run_started { run_id = "run-retry-approval"; thread_id = "t" }
       ; Masc.Keeper_chat_events.Tool_approval_requested
-          { tool_call_id = "tc-3"
+          { occurrence = None; tool_call_id = "tc-3"
           ; approval_id = "ap-3"
           ; tool_call_name = "keeper_shell"
           ; args = "{}"
@@ -220,7 +220,7 @@ let test_plan_update_emitted_across_tool_and_approval_lifecycle () =
       (stream_calls_of_run ?post_approval
          [ tool_started 0 "Bash"
          ; Masc.Keeper_chat_events.Tool_approval_requested
-             { tool_call_id = "Bash-call"
+             { occurrence = None; tool_call_id = "Bash-call"
              ; approval_id = "ap-plan-1"
              ; tool_call_name = "Bash"
              ; args = "{}"
@@ -248,7 +248,7 @@ let test_plan_update_emitted_across_tool_and_approval_lifecycle () =
 let test_plan_title_tracks_remaining_questions () =
   let module E = Masc.Keeper_chat_events in
   let ask id = E.Tool_approval_requested
-    { tool_call_id = id; approval_id = "ap-" ^ id; tool_call_name = "Edit"
+    { occurrence = None; tool_call_id = id; approval_id = "ap-" ^ id; tool_call_name = "Edit"
     ; args = "{}"; question = "private prompt"; because = "private rule" }
   and finish id = E.Tool_approval_settled
     { tool_call_id = id; approval_id = "ap-" ^ id; outcome = E.Answered_deny }
@@ -466,7 +466,7 @@ let test_fifty_card_rollover_preserves_suspended_status_and_syncs_activity () =
   in
   let approval_requested ~call_id ~approval_id =
     Masc.Keeper_chat_events.Tool_approval_requested
-      { tool_call_id = call_id
+      { occurrence = None; tool_call_id = call_id
       ; approval_id
       ; tool_call_name = "keeper_shell"
       ; args = "{}"
@@ -606,7 +606,7 @@ let test_production_wiring_task_display_mode_initial_title_and_dm_derivation () 
       ~set_activity_status
       [ Masc.Keeper_chat_events.Run_started { run_id = "run-title"; thread_id = "t" }
       ; Masc.Keeper_chat_events.Tool_approval_requested
-          { tool_call_id = "tc-t1"
+          { occurrence = None; tool_call_id = "tc-t1"
           ; approval_id = "ap-t1"
           ; tool_call_name = "keeper_shell"
           ; args = "{}"
@@ -795,7 +795,7 @@ let test_approval_buttons_only_for_a_live_question () =
       | E.Tool_approval_settled { outcome; _ } -> outcomes := outcome :: !outcomes
       | _ -> ()
     in
-    let gate = Gate.create ~registry ~late_approvals ~clock ~keeper_name ~base_path
+    let gate = Gate.create ~occurrence_for:(Fun.const None) ~registry ~late_approvals ~clock ~keeper_name ~base_path
         ~origin ~publish ~redact_text:Fun.id ~timeout_sec:(fun () -> timeout_sec) in
     gate.tool_approval { invocation; tool_name = "Edit"; input = `Assoc []
                        ; prompt = { question = "Allow?"; because = "operator" } }
@@ -1016,7 +1016,7 @@ let test_an_approval_shows_what_runs_behind_a_header () =
     run_adapter
       [ Masc.Keeper_chat_events.Run_started { run_id = "run-header"; thread_id = "t" }
       ; Masc.Keeper_chat_events.Tool_approval_requested
-          { tool_call_id = "tc-header"
+          { occurrence = None; tool_call_id = "tc-header"
           ; approval_id = "ap-header"
           ; tool_call_name = "Execute"
           ; args = json_string (`Assoc [ "command", `String (command "arguments") ])
@@ -1051,7 +1051,7 @@ let test_tool_approval_prompt_post_and_settle_updates_message () =
   let statuses = ref [] in
   let approval_req =
     Masc.Keeper_chat_events.Tool_approval_requested
-      { tool_call_id = "tc-10"
+      { occurrence = None; tool_call_id = "tc-10"
       ; approval_id = "ap-10"
       ; tool_call_name = "keeper_shell"
       ; args =
@@ -1122,7 +1122,7 @@ let test_tool_approval_prompt_post_and_settle_updates_message () =
   let claimed_id = "ap-10-slack-claimed" in
   let claimed_req =
     Masc.Keeper_chat_events.Tool_approval_requested
-      { tool_call_id = "tc-10-c"
+      { occurrence = None; tool_call_id = "tc-10-c"
       ; approval_id = claimed_id
       ; tool_call_name = "keeper_shell"
       ; args = "{}"
@@ -1179,7 +1179,7 @@ let test_tool_approval_prompt_post_and_settle_updates_message () =
   List.iter (Masc.Keeper_chat_events.publish timeout_stream)
     [ Masc.Keeper_chat_events.Run_started { run_id = "run-ap-t"; thread_id = "t" }
     ; Masc.Keeper_chat_events.Tool_approval_requested
-        { tool_call_id = "tc-10-t"
+        { occurrence = None; tool_call_id = "tc-10-t"
         ; approval_id = timeout_id
         ; tool_call_name = "keeper_shell"
         ; args = "{}"
@@ -1260,7 +1260,7 @@ let test_approval_rate_limit_releases_prompt_without_retry () =
   List.iter (E.publish stream)
     [ E.Run_started { run_id = "approval-rate-limit"; thread_id = "t" }
     ; E.Tool_approval_requested
-        { tool_call_id = "tc-rate-limit"; approval_id; tool_call_name = "keeper_shell"
+        { occurrence = None; tool_call_id = "tc-rate-limit"; approval_id; tool_call_name = "keeper_shell"
         ; args = "{}"; question = "Allow?"; because = "policy" }
     ; E.Run_finished { run_id = "approval-rate-limit" } ];
   E.close stream;
@@ -1278,7 +1278,7 @@ let test_approval_rate_limit_releases_prompt_without_retry () =
 let test_tool_approval_stale_buttons_cleared_on_error_close_restart_and_interrupt () =
   let make_req id =
     Masc.Keeper_chat_events.Tool_approval_requested
-      { tool_call_id = "tc-" ^ id
+      { occurrence = None; tool_call_id = "tc-" ^ id
       ; approval_id = "ap-" ^ id
       ; tool_call_name = "keeper_shell"
       ; args = "{}"

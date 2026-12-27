@@ -77,7 +77,7 @@ let turns case : (turn_context -> E.keeper_chat_event list) list =
         connected
         @ message ctx ~scope:1 (tool_call ~scope:1 ~id:"toolu_rm" ~args:"{\"cmd\":\"rm a.txt\"}")
         @ [ E.Tool_approval_requested
-              { tool_call_id = "toolu_rm"
+              { occurrence = None; tool_call_id = "toolu_rm"
               ; approval_id = "approval-1"
               ; tool_call_name = "shell"
               ; args = "{\"cmd\":\"rm a.txt\"}"

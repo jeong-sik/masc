@@ -7,6 +7,7 @@ import type { InputRequest } from './connector-input'
 import type { TimelineAsk } from './connector-questions'
 import { calendarDay, normalizeActivity } from './connector-timeline-model'
 import { workScopes, type ActivityScope } from './connector-timeline-scope'
+import { isSettlement, settlementLabels, type Settlement } from './tool-approval-outcome'
 
 export type DecisionSource = 'asks' | 'approvals' | 'gate' | 'inputs'
 interface IdentityOperation { readonly provider: string; readonly name: string }
@@ -106,19 +107,6 @@ export function approvalRow(item: KeeperToolApprovalRow): TimelineDecision | nul
     item.tool, 'waiting', null, [item.question, item.because])
 }
 
-export const settlementLabels = {
-  approve: ['approved', '이번 호출 승인'],
-  deny: ['rejected', '이번 호출 거절'],
-  remembered_approve: ['approved', '이전 승인 결정을 동일한 호출에 적용'],
-  remembered_deny: ['rejected', '이전 거절 결정을 동일한 호출에 적용'],
-  remembered_withheld: ['interrupted', '권한 재확인 중 실행 중단 · 이전 결정은 재사용 불가'],
-  timed_out: ['expired', '응답 기한 만료'],
-  displaced: ['interrupted', '호출 ID 중복으로 요청 중단'],
-  cancelled: ['interrupted', '요청 취소'],
-  failed: ['interrupted', '승인 요청 처리 실패'],
-} as const
-type Settlement = keyof typeof settlementLabels
-
 export function settlementPage(raw: unknown, readers: ReadonlySet<string>, before?: string): DecisionPage {
   if (!isRecord(raw) || raw.schema !== 'masc.tool_decisions.v1' || !Array.isArray(raw.entries)
     || !(raw.next === null || typeof raw.next === 'string' && /^[a-f0-9]{64}$/.test(raw.next)
@@ -131,10 +119,10 @@ export function settlementPage(raw: unknown, readers: ReadonlySet<string>, befor
     if (!isRecord(entry) || !isNonBlank(entry.id) || !/^[a-f0-9]{64}$/.test(entry.id)
       || entry.id === before || seen.has(entry.id) || !isNonBlank(entry.keeper)
       || !isNonBlank(entry.approval_id) || !isNonBlank(entry.tool) || !isNonBlank(entry.outcome)
-      || !Object.hasOwn(settlementLabels, entry.outcome)
+      || !isSettlement(entry.outcome)
       || ![entry.asked_at, entry.ts].every(ts => typeof ts === 'number' && ts > 0 && Number.isFinite(new Date(ts * 1000).getTime()))) return null
     seen.add(entry.id)
-    const result = entry.outcome as Settlement
+    const result = entry.outcome
     const [state, label] = settlementLabels[result]
     return row('approvals', { kind: 'settled', askedAt: entry.asked_at as number, result },
       entry.keeper, entry.approval_id, entry.ts as number, entry.tool, state, null, [label])

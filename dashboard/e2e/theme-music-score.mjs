@@ -100,7 +100,7 @@ function sample({ paper, selected }) {
     stroke: bar.stroke === 'none' ? null : rgba(bar.stroke), widths: [bar, head, cursor].map(item => item.strokeWidth) }
 }
 
-export async function checkMusicScore(page, choose, directory, size) {
+export async function checkMusicScore(page, choose, directory, size, journey) {
   const prefix = new URL(base, page.url()).href
   const url = prefix + 'tools/alphatex/'
   await page.route(prefix + '**', serveScore)
@@ -136,6 +136,7 @@ export async function checkMusicScore(page, choose, directory, size) {
     console.info(size, initial.preset, 'Music Studio bar number, notehead and playhead follow account accents', accents)
   }
   try {
+    if (journey === 'editor') return await checkGpEditor(page, url, directory, size)
     for (const id of THEME_PRESETS) {
       await choose(id)
       const result = await read()
@@ -169,7 +170,6 @@ export async function checkMusicScore(page, choose, directory, size) {
     console.info(size, 'Music Studio staff, TAB, selected bar and entry cursor', THEME_PRESETS)
     await choose('dark')
     await checkStudioCanvases(page, url, size)
-    await checkGpEditor(page, url, directory, size)
     if (size === 'desktop') await checkStudioPage(page, { prefix, url, serveScore, directory })
   } finally {
     await score.evaluate(({ host, surface, face }) => {

@@ -29,7 +29,7 @@ import { inspectSchedule } from './schedule-inspection.mjs'
 import { checkMusicScore } from './theme-music-score.mjs'
 
 const { values } = parseArgs({ options: {
-  built: { type: 'boolean' }, browser: { type: 'string', default: 'chromium' },
+  built: { type: 'boolean' }, browser: { type: 'string', default: 'chromium' }, headed: { type: 'boolean' },
 } })
 const engine = [chromium, firefox, webkit].find(type => type.name() === values.browser)
 assert(engine, 'Unknown Playwright browser: ' + values.browser)
@@ -131,13 +131,14 @@ async function checkScheduleReturn(page) {
   }
 }
 
-async function scenario(origin, mobile, journey) {
+async function scenario(origin, mobile, journey, route) {
   const size = mobile ? 'phone' : 'desktop'
   const viewport = mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 }
   // Firefox takes the touch viewport directly, without mobile meta-viewport emulation.
   const context = await browser.newContext({ viewport, screen: viewport, hasTouch: mobile, isMobile: mobile && engine !== firefox,
     deviceScaleFactor: journey === 'design-near-twice' ? 2 : 1,
     reducedMotion: mobile ? 'reduce' : 'no-preference', timezoneId: 'Asia/Seoul' })
+  let crashed = false
   try {
     // Playwright's serviceWorkers:block injects a navigator.serviceWorker
     // read even into sandboxed srcdoc frames. Keep those opaque and stop
@@ -153,6 +154,7 @@ async function scenario(origin, mobile, journey) {
     })
     const page = await context.newPage()
     const label = [engine.name(), size, journey].join(' ')
+    page.once('crash', () => { crashed = true })
     page.on('pageerror', error => errors.push(label + ': ' + error))
     if (journey === 'design') return await checkDesignBoard({ page, origin, size, capture })
     if (journey === 'design-question') return await checkDesignQuestion({ page, origin, size, capture })
@@ -198,10 +200,10 @@ async function scenario(origin, mobile, journey) {
       console.info(label, saved.length, 'choices survived reload without a URL override')
       return
     }
-    if (journey === 'routes') return await checkRoutes({ page, choose, size, directory, capture, errors })
-    if (journey === 'studio') {
+    if (route) return await route(page, choose)
+    if (journey === 'studio' || journey === 'editor') {
       await visit(ROUTE.accountProfile, '[data-testid=account-appearance]')
-      return await checkMusicScore(page, choose, directory, size)
+      return await checkMusicScore(page, choose, directory, size, journey)
     }
     if (journey === 'palettes') return await checkCustomPalettes(page, choose, size, capture)
     const original = await inspect(page, mobile)
@@ -306,7 +308,13 @@ async function scenario(origin, mobile, journey) {
     console.info(size, 'selected, navigated, reloaded, restored')
   } catch (error) {
     const [page] = context.pages()
-    if (page) await capture(page, size + '-' + journey + '-failure')
+    if (page && !crashed && !page.isClosed()) {
+      try {
+        await capture(page, size + '-' + journey + '-failure')
+      } catch (captureError) {
+        console.error('Could not capture the failed scenario', captureError)
+      }
+    }
     throw error
   } finally {
     await context.close()
@@ -322,14 +330,20 @@ try {
     await vite.listen()
   }
   const origin = `http://127.0.0.1:${vite.httpServer.address().port}`
-  browser = await engine.launch()
-  const runtime = { browser: engine.name(), version: browser.version(), built: Boolean(values.built) }
+  browser = await engine.launch({ headless: !values.headed })
+  const runtime = { browser: engine.name(), version: browser.version(), built: Boolean(values.built), headed: Boolean(values.headed) }
   console.info('Theme browser', runtime)
   await writeFile(join(directory, 'browser.json'), JSON.stringify(runtime, null, 2))
-  for (const journey of ['patch-plan', 'study', 'conversation', 'flows', 'design', 'design-question', 'design-near', 'design-near-twice', 'choices', 'gallery', 'saved', 'palettes', 'studio', 'routes']) {
+  for (const journey of ['patch-plan', 'study', 'conversation', 'flows', 'design', 'design-question', 'design-near', 'design-near-twice', 'choices', 'gallery', 'saved', 'palettes', 'studio', 'editor', 'routes']) {
     for (const mobile of journey === 'flows' ? [false] : [false, true]) {
       try {
-        await scenario(origin, mobile, journey)
+        if (journey === 'routes') {
+          const size = mobile ? 'phone' : 'desktop'
+          const withView = (id, check) => scenario(origin, mobile, id, check)
+          await checkRoutes({ withView, size, directory, capture, errors })
+        } else {
+          await scenario(origin, mobile, journey)
+        }
       } catch (error) {
         const failure = [engine.name(), mobile ? 'phone' : 'desktop', journey,
           error instanceof Error ? error.stack : String(error)].join(' ')

@@ -554,9 +554,9 @@ let test_identical_keeper_invocations_join_across_production_boundaries () =
                  | _ -> fail "durable Keeper tool row is not an object")
               log_rows;
             check int
-              "post hooks consume both handler observations"
+              "post hooks release what both handlers carried"
               0
-              (Masc.Keeper_tool_call_log.pending_truncation_count_for_testing ());
+              (Masc.Keeper_tool_invocation.For_testing.carrying ());
             check int
               "bridge consumes both exact joins"
               0

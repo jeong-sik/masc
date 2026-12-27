@@ -3791,7 +3791,7 @@ let test_native_board_evidence_survives_lost_output ~cancelled () =
   let result = handler ~agent_core_invocation:invocation input in
   Alcotest.(check bool) "the actual handler completed the Board write" true
     (Tool_result.is_success result);
-  let expected = match Log.peek_board_action_evidence ~invocation () with
+  let expected = match (Keeper_tool_invocation.carried invocation).board_action with
     | Some (Ok fact) -> Board_tool_evidence.to_yojson fact |> Yojson.Safe.to_string
     | Some (Error detail) -> Alcotest.fail detail
     | None -> Alcotest.fail "the native dispatch never retained the Board producer fact" in
@@ -3831,7 +3831,7 @@ let test_native_board_evidence_survives_lost_output ~cancelled () =
     (if cancelled then "unknown" else "error") (row |> member "wire_outcome" |> to_string);
   Alcotest.(check int) "exact Keeper turn survives" 17 (row |> member "keeper_turn_id" |> to_int);
   Alcotest.(check bool) "commit acknowledgement releases the exact carrier" true
-    (Option.is_none (Log.peek_board_action_evidence ~invocation ()))
+    (Option.is_none (Keeper_tool_invocation.carried invocation).board_action)
 
 let test_reaction_evidence_preserves_parent_and_removal () =
   with_eio @@ fun env ->

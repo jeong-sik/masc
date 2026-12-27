@@ -396,19 +396,21 @@ let agent_tool
       ()
   in
   let read_answer ~invocation answer =
-    let previous = Keeper_tool_call_log.peek_retained_artifacts ~invocation () in
+    let previous = (Keeper_tool_invocation.carried invocation).artifacts in
     let base_path = config.Workspace.base_path in
     let retained = ref [] in
     let projection =
       Keeper_identity_tools.tool_result_of_call ~accepts_image_input
         ~retain_artifacts:(fun roots ->
           retained := roots;
-          Keeper_tool_call_log.set_retained_artifacts ~invocation (previous @ roots))
+          Keeper_tool_invocation.carry invocation (fun carried ->
+            { carried with artifacts = previous @ roots }))
         ~base_path ~inline_ceiling_bytes:(inline_ceiling_bytes ()) answer in
-    Keeper_tool_call_log.set_mcp_view ~invocation projection.shared_view;
-    Keeper_tool_call_log.set_mcp_images ~invocation
-      (Keeper_mcp_image_preview.retain ~base_path ~keeper_name:meta.name
-        ~retained:!retained projection.shared_images);
+    let mcp_images =
+      Keeper_mcp_image_preview.retain ~base_path ~keeper_name:meta.name
+        ~retained:!retained projection.shared_images in
+    Keeper_tool_invocation.carry invocation (fun carried ->
+      { carried with mcp_view = projection.shared_view; mcp_images });
     projection.tool_result, projection.whole_text
   in
   let tool_name = offered.Keeper_identity_tools.schema.Agent_core.Types.name in
@@ -531,7 +533,8 @@ let agent_tool
       | Tool_result.Deferred _ -> Tool_result.Deferred ()
       | Tool_result.Failed { class_; _ } -> Tool_result.Failed class_
     in
-    Keeper_tool_call_log.set_disposition ~invocation ~disposition;
+    Keeper_tool_invocation.carry invocation (fun carried ->
+      { carried with disposition = Some disposition });
     dispatch result;
     Option.iter
       (fun record ->

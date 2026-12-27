@@ -48,6 +48,31 @@ let project ~name ~start_time (result : Keeper_tool_execution.t) =
   }
 ;;
 
+(* The hook that writes the row sees only Agent Core's result, so the rest of
+   what the producer said goes to it with the invocation. *)
+let carry_to_row ~tool_name (result : Keeper_tool_execution.t) invocation =
+  let board_action =
+    Option.map
+      (Board_tool_evidence.for_tool ~tool_name)
+      (Board_tool_evidence.of_metadata result.metadata)
+  in
+  let file_snapshots =
+    match result.file_change_evidence, result.data with
+    | Some _, Some data -> Tool_output.normalized_artifact_refs_in_json data
+    | Some _, None | None, _ -> []
+  in
+  Keeper_tool_invocation.carry invocation (fun carried ->
+    { carried with
+      disposition = Some result.disposition
+    ; board_action
+    ; file_change = result.file_change_evidence
+    ; file_snapshots
+    ; file_target = result.file_target
+    ; artifacts = carried.artifacts @ result.retained_artifacts
+    ; made_attachments = result.made_attachments
+    })
+;;
+
 let execute_with_observers
       ~capability_surface
       ~(name : string)
@@ -166,35 +191,7 @@ let execute_with_observers
   (* Finalize before the first observer. A later reporting problem must
      never become a second failure result for an effect that succeeded. *)
   let execution = project ~name ~start_time result in
-  (* Carried to the row writer beside the truncation info, which crosses the
-     same boundary for the same reason. Two other stores already receive
-     this value below; the per-call row is the one that had to infer it. *)
-  Option.iter
-    (fun invocation ->
-       Keeper_tool_call_log.set_disposition
-         ~invocation
-         ~disposition:result.Keeper_tool_execution.disposition;
-       Option.iter
-         (fun evidence -> Keeper_tool_call_log.set_board_action_evidence
-             ~invocation
-             ~evidence:(Board_tool_evidence.for_tool ~tool_name:name evidence))
-         (Board_tool_evidence.of_metadata result.metadata);
-       if result.retained_artifacts <> [] then
-         Keeper_tool_call_log.set_retained_artifacts ~invocation result.retained_artifacts;
-       Keeper_tool_call_log.set_made_attachments ~invocation result.made_attachments;
-       Option.iter
-         (fun evidence ->
-            Keeper_tool_call_log.set_file_change_evidence
-              ~invocation
-              ~evidence
-              ~artifact_refs:(match result.data with
-                | Some data -> Tool_output.normalized_artifact_refs_in_json data
-                | None -> []))
-         result.file_change_evidence;
-       Option.iter
-         (fun target -> Keeper_tool_call_log.set_file_target ~invocation ~target)
-         result.file_target)
-    agent_core_invocation;
+  Option.iter (carry_to_row ~tool_name:name result) agent_core_invocation;
   publish ~origin ~config ~keeper_name:meta.name ~keeper_turn_id ~input
     ~output:result.raw_output ~agent_core_invocation
     ?already_observed_by:result.already_observed_by execution.tool_result;

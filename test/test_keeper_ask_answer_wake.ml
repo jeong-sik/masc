@@ -1888,7 +1888,7 @@ let test_tool_results_belong_to_the_answer_in_the_input () =
     Keeper_tool_call_log.log_call ~keeper_name ~tool_name
       ~input:(`Assoc []) ~output_text:"private result" ~duration_ms:1. ~wire_outcome ?disposition
       ~execution_id:(Ids.Execution_id.of_string execution_id)
-      ~physical_execution_id:(Keeper_tool_call_log.invocation_execution_id ~invocation)
+      ~physical_execution_id:(Keeper_tool_invocation.execution_id invocation)
       ?trace_id:context.trace_id ?keeper_turn_id:context.keeper_turn_id
       ~answer_source_ids:context.answer_source_ids ~on_committed:(fun () -> ()) () in
   emit ~invocation:(invocation ()) ~cell:original ~keeper_name ~execution_id:"original-tool" ~wire_outcome:Tool_result.Ok ();
@@ -1916,7 +1916,7 @@ let test_tool_results_belong_to_the_answer_in_the_input () =
   let template = Fs_compat.load_file path |> String.split_on_char '\n'
     |> List.filter_map (fun line -> if String.trim line="" then None else Some (Yojson.Safe.from_string line))
     |> List.find (fun row -> Yojson.Safe.Util.member "execution_id" row = `String "original-tool") in
-  let malformed_id = Keeper_tool_call_log.invocation_execution_id ~invocation:(invocation ()) |> Ids.Execution_id.to_string in
+  let malformed_id = Keeper_tool_invocation.execution_id (invocation ()) |> Ids.Execution_id.to_string in
   let malformed = match template with
     | `Assoc fields -> `Assoc (("physical_execution_id",`String malformed_id)
         :: ("execution_id",`String "malformed-result") :: ("disposition",`Bool true)

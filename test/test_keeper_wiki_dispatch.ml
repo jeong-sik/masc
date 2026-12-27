@@ -92,10 +92,8 @@ let test_wiki () =
     reject_input ~name:tool rejected ~agent_core_invocation:invocation (`Assoc [])
   in
   check bool "validation failure class reaches this invocation" true
-    (Keeper_tool_call_log.consume_disposition ~invocation () =
+    ((Keeper_tool_invocation.carried invocation).disposition =
        Some (Tool_result.Failed Tool_result.Policy_rejection));
-  check bool "consumed once" true
-    (Option.is_none (Keeper_tool_call_log.consume_disposition ~invocation ()));
   check (float 0.) "producer sample" 12.75 (Tool_result.duration_ms failure);
   check int "no tool invocation" 0 !calls;
   check bool "validation observer" true (!decisions = [Dispatch_outcome.Handled, Some failure]);

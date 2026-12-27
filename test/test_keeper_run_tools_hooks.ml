@@ -1292,8 +1292,14 @@ let test_retained_observation_commits_through_production_hook () =
           ~schedule:{ planned_index; batch_index=0; batch_size=2;
                       execution_mode=Agent_core.Tool_contract.Concurrent } in
       let first = invocation 0 and second = invocation 1 in
-      Log.set_retained_artifacts ~invocation:first [reference];
-      Log.set_retained_artifacts ~invocation:second [reference];
+      let retain invocation =
+        Masc.Keeper_tool_invocation.carry invocation (fun carried ->
+          { carried with
+            artifacts = [reference]; disposition = Some (Tool_result.Deferred ()) }) in
+      let retained invocation =
+        List.length (Masc.Keeper_tool_invocation.carried invocation).artifacts in
+      retain first;
+      retain second;
       let hooks = Masc.Keeper_hooks_agent_core.make_hooks
           ~config:(Masc.Workspace.default_config base_path)
           ~meta_ref:(ref (make_meta "observation-reader"))
@@ -1310,19 +1316,18 @@ let test_retained_observation_commits_through_production_hook () =
         | Eio.Cancel.Cancelled _ as error -> raise error
         | _ -> true in
       check bool "missing log store rejects required commit" true rejected;
-      check int "failed log keeps the observation for its invocation" 1
-        (List.length (Log.peek_retained_artifacts ~invocation:first ()));
+      check int "failed log keeps the observation for its invocation" 1 (retained first);
       Log.init ~base_path ();
       ignore (post (event first));
-      check int "committed invocation releases only its carrier" 0
-        (List.length (Log.peek_retained_artifacts ~invocation:first ()));
-      check int "blank provider id does not consume sibling observation" 1
-        (List.length (Log.peek_retained_artifacts ~invocation:second ()));
+      check int "committed invocation releases only its carrier" 0 (retained first);
+      check int "blank provider id does not consume sibling observation" 1 (retained second);
       let rows = match Log.read_recent ~keeper_name:"observation-reader" () with
         | Ok rows -> rows
         | Error (Log.Index_unavailable detail) -> fail detail in
       let row = match rows with [row] -> row | _ -> fail "exactly one durable receipt required" in
       let open Yojson.Safe.Util in
+      check string "the row written on the second try still says how the call ended" "deferred"
+        (row |> member "disposition" |> to_string);
       let root = match Tool_output.normalized_artifact_refs_in_json
           (row |> member "artifact_refs") with
         | [root] -> root | _ -> fail "production hook lost retained artifact" in
@@ -1965,9 +1970,8 @@ let test_projection_failure_keeps_execution_and_wire_outcomes_separate () =
              ; execution_mode = Agent_core.Tool_contract.Serial
              }
        in
-       Log.set_disposition
-         ~invocation
-         ~disposition:(Tool_result.Completed ());
+       Masc.Keeper_tool_invocation.carry invocation (fun carried ->
+         { carried with disposition = Some (Tool_result.Completed ()) });
        let post_tool_use = Option.get hooks.Agent_core.Hooks.post_tool_use in
        ignore
          (post_tool_use

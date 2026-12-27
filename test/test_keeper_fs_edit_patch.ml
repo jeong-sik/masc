@@ -538,10 +538,6 @@ let test_file_change_evidence_crosses_handler_and_hook_on_exact_invocation () =
          Alcotest.(check string) "durable references belong to this exact producer result"
            (Yojson.Safe.to_string (`List producer_refs))
            (Json.member "artifact_refs" row |> Yojson.Safe.to_string);
-         Alcotest.(check int) "committed invocation releases its snapshot references"
-           0
-           (Masc.Keeper_tool_call_log.peek_file_change_artifact_refs ~invocation ()
-            |> List.length);
          let expected =
            Keeper_file_change_evidence.edited
              [ Keeper_file_change_evidence.edit_occurrence
@@ -564,11 +560,11 @@ let test_file_change_evidence_crosses_handler_and_hook_on_exact_invocation () =
            "same row has a canonical execution id"
            true
            (Option.is_some (Safe_ops.json_string_opt "execution_id" row));
-         Alcotest.(check int)
-           "commit acknowledgement consumes exact-invocation evidence"
-           0
-           (Masc.Keeper_tool_call_log.pending_file_change_evidence_count_for_testing
-              ())
+         let carried = Masc.Keeper_tool_invocation.carried invocation in
+         Alcotest.(check (pair bool int))
+           "the committed row releases the evidence and its snapshots"
+           (false, 0)
+           (Option.is_some carried.file_change, List.length carried.file_snapshots)
        | Ok rows ->
          Alcotest.failf "expected one exact file-change row, got %d" (List.length rows)
        | Error (Masc.Keeper_tool_call_log.Index_unavailable detail) ->

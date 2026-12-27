@@ -101,10 +101,10 @@ type call =
   ; network_mode : Keeper_types_profile_sandbox.network_mode option
   ; runtime_profile : string option  (** The runtime an operator picked. *)
   ; answer_source_ids : string list
-  ; result_bytes : int option  (** The size of the output before any cut. *)
-  ; truncated_to : int option
-      (** The size a stricter cut left before the text came here. It never says
-          that the result the Keeper got was changed. *)
+  ; result_bytes : int option
+      (** The size of the output before any cut. The row says [truncated_to]
+          when it kept less, which is about the row and not about what the
+          Keeper got. *)
   ; input_fingerprint : string option
   ; output_fingerprint : string option
       (** The identity of the raw input and output, which the loop guard's

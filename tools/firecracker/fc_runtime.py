@@ -99,7 +99,7 @@ def ensure(store: Path, plan: BootPlan, command: tuple[str, ...]) -> dict[str, o
     vm.check_socket_path(run / "v")
     private(run.parent)
     slot = slot_for(store, new.volume)
-    with _writer(slot) as staging:
+    with _writer(slot) as pending:
         old = load_guest(slot)
         exists = check_work_drive(plan, store)
         if old is not None:
@@ -115,6 +115,10 @@ def ensure(store: Path, plan: BootPlan, command: tuple[str, ...]) -> dict[str, o
                         return old.row(store, running=True, fresh=False)
         if slot.stat().st_dev != run.parent.stat().st_dev or os.path.lexists(run):
             raise Refusal("cannot publish a new Firecracker run directory atomically")
+        # If the launcher dies while mke2fs is still alive, that child must
+        # never resolve an old argument to the next generation's files.
+        pending.mkdir(mode=0o700)
+        staging = pending / new.generation
         staging.mkdir(mode=0o700)
         _event(staging, "preparing guest disks")
         machine = prepare(plan, store, run, image.kernel, image.rootfs, run / "v", staging=staging)
@@ -132,7 +136,7 @@ def ensure(store: Path, plan: BootPlan, command: tuple[str, ...]) -> dict[str, o
         new.save(slot)
         staging.rename(run)
         sync_directory(run.parent)
-        sync_directory(slot)
+        sync_directory(pending)
         sync_directory(slot.parent)
         sync_directory(slot.parent.parent)
         sync_directory(store)

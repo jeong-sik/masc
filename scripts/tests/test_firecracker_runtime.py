@@ -7,6 +7,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import select
 import socket
 import subprocess
 import sys
@@ -69,7 +70,7 @@ def _fake_vmm(argv: list[str]) -> int:
         listener.bind(str(api))
         listener.listen()
         listener.settimeout(0.2)
-        while (store / "active").exists():
+        while (store / "active").exists() and not (run / "exit-vmm").exists():
             try:
                 connection, _ = listener.accept()
             except TimeoutError:
@@ -192,6 +193,24 @@ class FirecrackerGuests(_Fixture):
             self.assertEqual(current["generation"], observed["generation"])
         finally:
             os.close(fd)
+
+    def test_crashed_guest_loses_its_socket_but_keeps_the_disk(self) -> None:
+        old = self.ensure(self.request())
+        record, = self.store.glob("guests/*/*/guest.json")
+        before = self.disk.stat().st_ino
+        child = os.pidfd_open(json.loads(record.read_text())["child"]["pid"])
+        try:
+            poller = select.poll()
+            poller.register(child, select.POLLIN)
+            (Path(str(old["vsock"])).parent / "exit-vmm").touch()
+            self.assertTrue(poller.poll(5000))
+        finally:
+            os.close(child)
+        stopped = json.loads(self.run_cli("inspect", _GUEST))[0]
+        self.assertEqual("stopped", stopped["status"]["state"])
+        replacement = self.ensure(self.request())
+        self.assertNotEqual(old["vsock"], replacement["vsock"])
+        self.assertEqual(before, self.disk.stat().st_ino)
 
     def test_unreadable_identity_or_missing_volume_cannot_replace_a_guest(self) -> None:
         a = self.ensure(self.request())

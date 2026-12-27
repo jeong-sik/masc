@@ -310,7 +310,7 @@ let compare_harness_verdict_key
 
 let recent_first get_verdict rows =
   let key (item : Eval_calibration.verdict_record) =
-    item.timestamp, item.task_id, item.notes_hash, item.agent_name, item.evaluator_runtime
+    item.timestamp, item.task_id, (item.notes_hash :> string), item.agent_name, item.evaluator_runtime
   in
   List.sort
     (fun left right -> compare_harness_verdict_key (key (get_verdict left)) (key (get_verdict right)))
@@ -327,7 +327,7 @@ let verdict_row (item : Eval_calibration.verdict_record) =
     hvr_decision;
     hvr_reason;
     hvr_evaluator_runtime = item.evaluator_runtime;
-    hvr_notes_hash = item.notes_hash;
+    hvr_notes_hash = (item.notes_hash :> string);
   }
 
 let load_harness_health_snapshot ?since ?until ~base_path () =

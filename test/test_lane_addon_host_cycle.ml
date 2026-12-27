@@ -71,6 +71,7 @@ type worker = {
   consume : bool ref;  (** Whether a delivery removes the request and answers accepted. *)
   observations : int ref;
   observe_rows : (unit -> Lane_addon_types.row list) ref;
+  observe_error : string option ref;
   on_deliver : (Yojson.Safe.t -> unit) ref;  (** What the package does with a delivered result. *)
 }
 
@@ -132,7 +133,9 @@ let backend ?action ?deliver_reply ?during_delivery ?before_listing ?page ?expor
           | Ok image -> Some image | Error detail -> Alcotest.fail detail);
       observe = (fun ~binding:_ ~sources:_ ->
         incr worker.observations;
-        Ok { rows = !(worker.observe_rows) (); coverage = [] });
+        match !(worker.observe_error) with
+        | Some detail -> Error detail
+        | None -> Ok { rows = !(worker.observe_rows) (); coverage = [] });
       exported_tools = (fun () -> match exported_tool with
         | None -> [] | Some (tool, _) -> [tool]);
       call_exported_tool = (fun ~on_result ~on_dispatch ~authorize:_ ~principal:_ ~name:_ ~arguments ->
@@ -220,7 +223,7 @@ let with_installation ?action ?deliver_reply ?during_delivery ?owner_setup ?befo
               ~mono_clock:(Eio.Stdenv.mono_clock env) (fun () ->
                 Lane_addon_runtime.For_testing.reset ();
                 let worker = { listing = ref listing; delivered = ref []; consume = ref consume; observations = ref 0
-                             ; observe_rows = ref (fun () -> []); on_deliver = ref ignore } in
+                             ; observe_rows = ref (fun () -> []); observe_error = ref None; on_deliver = ref ignore } in
                 Board.reset_global_for_test ();
                 Board_dispatch.reset_for_test ();
                 Result.get_ok (Board_dispatch.init_jsonl
@@ -2324,7 +2327,7 @@ presentation='''{"study":{"questions_lane":"answers","measures_lane":"all","revi
         | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> ()) ();
     fun () -> Sse.unsubscribe_external id in
   with_installation ~owner_setup ~manifest ~declaration:wiki_granted ~listing:[ask "first"]
-    (fun clock config _worker _ _ ->
+    (fun clock config worker _ _ ->
       await clock (fun () -> cycles config >= 1);
       let groups access = Lane_addon_host_cycle.installation_questions ~config ~reader:(question_reader access) |> unwrap in
       let lookup ?(access = Lane_addon_sources.Operator_configuration) ask_id =
@@ -2354,6 +2357,26 @@ presentation='''{"study":{"questions_lane":"answers","measures_lane":"all","revi
           check string "the active configured worker" instance_id actual;
           check string "the configured score lane" "all" study.measures_lane
         | _ -> fail "expected a study worker" in
+      check_address live.instance_id;
+      let entry = match Lane_addon_instance.entries (Lane_addon_instance.manager config) with
+        | [entry] -> entry
+        | [] | _ :: _ :: _ -> fail "expected one quiz worker" in
+      let read_again error =
+        let before = !(worker.observations) and notices = !refreshes in
+        worker.observe_error := error;
+        Lane_addon_instance.wake entry;
+        await clock (fun () ->
+          !(worker.observations) > before && entry.observation_failed = Option.is_some error
+          && match entry.state with
+             | Lane_addon_lifecycle.Attached | Failed _ -> true
+             | Observing | Detaching _ | Detached _ -> false);
+        !refreshes - notices in
+      check int "a failed observation withdraws the old address" 1 (read_again (Some "offline"));
+      (match groups Lane_addon_sources.Operator_configuration with
+       | [{rows = ["first", (_, Keeper_ask.Open)]; target = Some Lane_addon_host_cycle.Study_waiting; _}] -> ()
+       | _ -> fail "the question must still open as a quiz without a grade address");
+      check int "another failed read leaves the same question waiting" 0 (read_again (Some "offline"));
+      check int "one refresh when results become available again" 1 (read_again None);
       check_address live.instance_id;
       check bool "an open question cannot resolve to answers" true
         (lookup (Some "first") = Lane_addon_host_cycle.Open_question);

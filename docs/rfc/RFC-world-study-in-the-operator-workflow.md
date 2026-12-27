@@ -3,7 +3,7 @@ rfc: "world-study-in-the-operator-workflow"
 title: "하던 일을 놓지 않고 World에서 달라진 것을 공부한다"
 status: Draft
 created: 2026-12-26
-updated: 2026-12-26
+updated: 2026-12-27
 author: codex
 related: ["operator-quiz-lane", "the-operator-quiz-runs-on-patchbay-cables-and-only-the-operator-reads-its-answers"]
 ---
@@ -54,7 +54,11 @@ related: ["operator-quiz-lane", "the-operator-quiz-runs-on-patchbay-cables-and-o
 퀴즈는 운영자에게만 `study`를, 일반 질문은 `addon_id`를 보낸다.
 디자인 스튜디오가 보낸 질문은 해당 그림이 있는 보드로 연다.
 어느 화면에서 답할지 정하려고 다른 설치의 관측 기록을 읽지 않는다.
-워커가 멈추면 질문만 남고 화면으로 가는 정보는 빠진다.
+워커가 멈춰도 설치 설정에 퀴즈가 있으면 운영자는 같은 문제를 열고 답할 수 있다.
+이때 목록의 `study`에는 `state = waiting_for_worker`만 있다.
+개별 답변을 확인할 때는 `study`가 `null`이므로 결과를 기다린다.
+읽기를 재시도할 때는 새 결과를 저장한 뒤에만 워커 주소를 다시 알린다.
+실패가 이어지는 동안 같은 질문 목록을 매번 두 번씩 다시 읽지 않는다.
 
 | 사건 | 화면과 기록 |
 |---|---|

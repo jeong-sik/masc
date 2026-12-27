@@ -113,6 +113,8 @@ val desk_story : t -> string option
 
 (** {1 In the records} *)
 
+val recording_json : recording -> Yojson.Safe.t
+val recording_of : Radio_store_fields.fields -> (recording, string) result
 val offer_of_json : Yojson.Safe.t -> (offer, string) result
 val report_to_json : report -> Yojson.Safe.t
 val to_json : t -> Yojson.Safe.t

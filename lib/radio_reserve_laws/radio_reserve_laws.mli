@@ -34,3 +34,41 @@ val oldest : int -> hearing list -> hearing option
 val still_free : supply -> int option -> int option -> bool
 
 val promised : bool -> bool -> int -> int option -> bool
+
+val consult : bool -> bool -> bool -> bool -> bool -> bool -> bool
+
+val opening : bool -> bool -> bool -> bool -> bool -> bool
+
+type page =
+| No_page
+| Ask_curator
+| Tell_presenter
+
+val page_for : bool -> bool -> bool -> bool -> bool -> page
+
+type hand_in =
+| Save_offer
+| Already_saved
+| Conflicting_offer
+
+val submit : bool -> bool -> hand_in
+
+type link =
+| Unrelated
+| Recording_changed
+| Credit_curator
+
+val attribute : bool -> bool -> bool -> bool -> bool -> link
+
+type reader =
+| Director
+| Curator
+| Presenter
+| Other
+
+type access =
+| Hidden
+| Assignment
+| With_receipt
+
+val visibility : reader -> bool -> bool -> bool -> bool -> access

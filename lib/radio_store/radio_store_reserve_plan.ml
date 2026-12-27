@@ -154,14 +154,16 @@ type 'a choice = { chosen : 'a; last_heard : float option }
 
 let supply t entry = Laws.supply_of t.minimum entry.song.seconds entry.reserved entry.playable entry.recent
 
-let time_left ~room ~step (song : Copy.recording) =
+let room_for ~room ~step ~seconds =
   if room <= 0. then Ok false
   else
     let* remaining = Instant.duration "time left for the reserve" room in
-    let* length = Instant.duration "reserve song" (float_of_int song.seconds) in
+    let* length = Instant.duration "reserve song" (float_of_int seconds) in
     let* crossing = Instant.duration "handover to the reserve song" step in
     if crossing > max_int - length then Error "the reserve song overflows the station clock"
     else Ok (Laws.room_for_words remaining length crossing)
+
+let time_left ~room ~step (song : Copy.recording) = room_for ~room ~step ~seconds:song.seconds
 
 let rec candidates t ~room ~step fresh resting = function
   | [] -> Ok (fresh, resting)

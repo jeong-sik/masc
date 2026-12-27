@@ -437,8 +437,6 @@ let append t event =
   Ok { events = t.events @ [ event ]; seen; threads }
 
 let check t ~actor (request : request) =
-  let* () = validate_request request in
-  let* () = valid_nonblank "actor" actor in
   let existing =
     List.find_opt
       (function

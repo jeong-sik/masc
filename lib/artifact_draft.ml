@@ -1615,8 +1615,6 @@ let apply_published history ~publication ~base_sha256 ~draft_revision ~actor ~at
   Ok (entry, next_history)
 
 let apply_exported history ~format ~attachment ~draft_revision ~actor ~at =
-  let* () = valid_nonblank "actor" actor in
-  let* () = valid_nonblank "at" at in
   let entry = Exported { format; attachment; draft_revision; actor; at } in
   let* next_history = replay_entry history entry in
   Ok (entry, next_history)

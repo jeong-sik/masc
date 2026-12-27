@@ -349,18 +349,22 @@ let keeper_diagnostic_banner ~name (m : Model.t) : keeper_banner_row list =
   in
   List.filter_map Fun.id [ line1_opt; line2_opt ]
 
-let keeper_hero_height ~embedded ~tab ~has_keeper ~inner_h =
-  if not has_keeper then 0
+type hero = No_hero | One_line | Full
+
+let hero_of ~embedded ~tab ~has_keeper ~inner_h =
+  if not has_keeper then No_hero
   else
     match tab with
-    | Nav.Keeper_chat | Nav.Keeper_memory -> 0
+    | Nav.Keeper_chat | Nav.Keeper_memory -> No_hero
     | Nav.Keeper_trace
     | Nav.Keeper_work_sandbox
     | Nav.Keeper_config
     | Nav.Keeper_identity ->
-        if embedded then if inner_h >= 10 then 1 else 0
-        else if inner_h >= 22 then 5
-        else 0
+        if embedded && inner_h >= 10 then One_line
+        else if (not embedded) && inner_h >= 22 then Full
+        else No_hero
+
+let hero_rows = function No_hero -> 0 | One_line -> 1 | Full -> 5
 
 let keeper_diagnostic_banner_height ~name ~avail_h (m : Model.t) =
   if avail_h < 6 then 0
@@ -368,3 +372,21 @@ let keeper_diagnostic_banner_height ~name ~avail_h (m : Model.t) =
     match keeper_diagnostic_banner ~name m with
     | [] -> 0
     | rows -> Int.min (List.length rows) (Int.max 1 (avail_h - 4))
+
+type panes = {
+  hero : hero;
+  hero_rect : Rect.t;
+  banner : Rect.t;
+  content : Rect.t;
+}
+
+let panes ?name ~embedded ~tab ~has_keeper (m : Model.t) (inner : Rect.t) =
+  let hero = hero_of ~embedded ~tab ~has_keeper ~inner_h:inner.h in
+  let hero_rect, below = Rect.split_v inner ~top_h:(hero_rows hero) in
+  let banner_rows =
+    match name with
+    | None -> 0
+    | Some name -> keeper_diagnostic_banner_height ~name ~avail_h:below.h m
+  in
+  let banner, content = Rect.split_v below ~top_h:banner_rows in
+  { hero; hero_rect; banner; content }

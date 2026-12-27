@@ -323,30 +323,13 @@ let keeper_content_rect_size ~embedded ~(model : Model.t) =
       | _ -> body_outer
     else body_outer
   in
-  (* Card.draw removes 1 cell border on each side when w >= 2 && h >= 2 *)
-  let card_inner_w =
-    if target_rect.w >= 2 && target_rect.h >= 2 then target_rect.w - 2 else 0
+  let { Keeper_banner.content; _ } =
+    Keeper_banner.panes ?name:(Model.selected_keeper_name model) ~embedded
+      ~tab:model.fleet.keeper_dive_tab
+      ~has_keeper:(Option.is_some (Fleet_roster.selected_keeper_summary model.fleet))
+      model (Card.inner_rect target_rect)
   in
-  let card_inner_h =
-    if target_rect.w >= 2 && target_rect.h >= 2 then target_rect.h - 2 else 0
-  in
-  let has_keeper =
-    Option.is_some (Fleet_roster.selected_keeper_summary model.fleet)
-  in
-  let hero_h =
-    Keeper_banner.keeper_hero_height ~embedded ~tab:model.fleet.keeper_dive_tab
-      ~has_keeper ~inner_h:card_inner_h
-  in
-  let after_hero_h = card_inner_h - hero_h in
-  let raw_content_h = after_hero_h in
-  let active_name_opt = Model.selected_keeper_name model in
-  let banner_h =
-    match active_name_opt with
-    | Some name ->
-        Keeper_banner.keeper_diagnostic_banner_height ~name ~avail_h:raw_content_h model
-    | None -> 0
-  in
-  (card_inner_w, Int.max 0 (raw_content_h - banner_h))
+  (content.w, content.h)
 
 (* The prose column fills the card; text wraps at the card's inner edge. *)
 let prose_width ~content_w = Int.max 16 content_w

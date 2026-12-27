@@ -542,40 +542,21 @@ let chrome_body_rect (m : Model.t) =
 
 let keeper_memory_content_of_tabs_body ~(model : Model.t) ~name ~bp ~embedded
     ~has_keeper (target_rect : Rect.t) =
-  let inner = Card.inner_rect target_rect in
-  if Rect.is_empty inner then Rect.empty
+  let { Keeper_banner.content; _ } =
+    Keeper_banner.panes ~name ~embedded ~tab:Nav.Keeper_memory ~has_keeper model
+      (Card.inner_rect target_rect)
+  in
+  if Rect.is_empty content then Rect.empty
   else
-    let after_hero =
-      let hero_h =
-        Keeper_banner.keeper_hero_height ~embedded ~tab:Nav.Keeper_memory ~has_keeper
-          ~inner_h:inner.h
-      in
-      if hero_h > 0 then snd (Rect.split_v inner ~top_h:hero_h) else inner
+    let pad_x =
+      if content.w < 20 then 0
+      else if content.w < 44 then 1
+      else Layout.card_pad_x bp
     in
-    let content_rect = after_hero in
-    let content_rect =
-      if Rect.is_empty content_rect then content_rect
-      else
-        let banner_h =
-          Keeper_banner.keeper_diagnostic_banner_height ~name ~avail_h:content_rect.h
-            model
-        in
-        if banner_h <= 0 then content_rect
-        else snd (Rect.split_v content_rect ~top_h:banner_h)
+    let below_bar =
+      if content.h >= 4 then snd (Rect.split_v content ~top_h:1) else content
     in
-    if Rect.is_empty content_rect then Rect.empty
-    else
-      let pad_x =
-        if content_rect.w < 20 then 0
-        else if content_rect.w < 44 then 1
-        else Layout.card_pad_x bp
-      in
-      let subbar_h = if content_rect.h >= 4 then 1 else 0 in
-      let after_subbar =
-        if subbar_h = 1 then snd (Rect.split_v content_rect ~top_h:1)
-        else content_rect
-      in
-      Card.pad_inner ~pad_x after_subbar
+    Card.pad_inner ~pad_x below_bar
 
 let active_memory_scope_rect (m : Model.t) =
   if Option.is_some m.nav.overlay then None

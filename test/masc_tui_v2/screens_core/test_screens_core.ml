@@ -999,7 +999,7 @@ let test_short_account_overlay_keeps_a_login_in_view () =
   in
   let waiting : Wire_setup_login.setup_login_receipt =
     { login_id = "login-1"; integration_id = "service-00"; status = Setup_login_running;
-      account = None }
+      account = None; message = None }
   in
   let initial = Model.initial ~auth_session:Rbac.admin_session ~cols ~rows ~lang:Say.Lang_en () in
   let account =
@@ -1021,6 +1021,29 @@ let test_short_account_overlay_keeps_a_login_in_view () =
   assert_contains ~label:"the code of the login" ~needle:"WXYZ-2468" text;
   assert_contains ~label:"the person's account" ~needle:"own-login" text;
   assert_contains ~label:"the first provider" ~needle:"service-00 (Service)" text
+
+let test_account_overlay_says_why_a_login_failed () =
+  (* The frame that ends a failed login, as Server_setup_account_login sends it. *)
+  let failed =
+    {|{"message":"The client did not confirm the account.","login_id":"login-1","integration_id":"service-00","status":"failed"}|}
+    |> Yojson.Safe.from_string |> Wire_setup_login.decode_setup_login_receipt
+    |> Result.get_ok
+  in
+  let cols, rows = 100, 30 in
+  let initial = Model.initial ~auth_session:Rbac.admin_session ~cols ~rows ~lang:Say.Lang_en () in
+  let model, _ =
+    Update.step ~now:Clock.Mono.zero
+      { initial with nav = { initial.nav with overlay = Some Nav.Account } }
+      (Msg.Http_reply
+         { epoch = initial.epoch;
+           reply =
+             Msg.Reply_setup_login_receipt
+               { origin = Msg.Login_stream { attempt = initial.runtime.setup_login_attempt };
+                 result = Ok failed } })
+  in
+  assert_contains ~label:"the server's reason"
+    ~needle:"The client did not confirm the account."
+    (render_full ~cols ~rows ~model |> fst |> grid_all_text)
 
 (* The line about a checkpoint used to be drawn but not counted, so End stopped
    one row above the last one. *)
@@ -2832,6 +2855,8 @@ let () =
             test_short_account_overlay_draws_the_selected_account;
           Alcotest.test_case "short account overlay keeps a login in view" `Quick
             test_short_account_overlay_keeps_a_login_in_view;
+          Alcotest.test_case "account overlay says why a login failed" `Quick
+            test_account_overlay_says_why_a_login_failed;
           Alcotest.test_case "the Keeper drawer scrolls to its last row" `Quick
             test_queue_drawer_scrolls_to_its_last_row;
           Alcotest.test_case "micro 60x18 cockpit guard and <40x12 blocker" `Quick

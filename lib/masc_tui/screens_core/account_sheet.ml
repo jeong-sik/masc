@@ -127,7 +127,7 @@ let token_change lang (store : Account_store.t) =
    stays in view until the login ends. *)
 let login lang session (runtime : Runtime_state.t) =
   (if Rbac.is_allowed session Rbac.Manage_own_provider then runtime.setup_login else None)
-  |> Option.map (fun (receipt : Wire_setup_login.setup_login_receipt) ->
+  |> Option.fold ~none:[] ~some:(fun (receipt : Wire_setup_login.setup_login_receipt) ->
          let name =
            match Runtime_accounts_store.active_setup_login_id runtime with
            | Some _ -> say lang ~ko:"진행 중인 CLI 로그인" ~en:"Active CLI login"
@@ -143,7 +143,9 @@ let login lang session (runtime : Runtime_state.t) =
            ( Accent
            , Printf.sprintf "%s: %s [%s] (%s)%s" name receipt.integration_id
                (Wire_setup_login.setup_login_status_label receipt.status)
-               receipt.login_id where ))
+               receipt.login_id where )
+         :: Option.fold receipt.message ~none:[] ~some:(fun words ->
+                [ Text (Status Theme.Status_critical, one_line words) ]))
 
 (* {1 The accounts of this person} *)
 
@@ -393,7 +395,7 @@ let of_model (model : Model.t) =
     identity lang session store
     @ Option.to_list (auth_error lang session)
     @ token_change lang store
-    @ Option.to_list (login lang session model.runtime)
+    @ login lang session model.runtime
     @ [ Section (say lang ~ko:"내 모델 계정" ~en:"My model accounts") ]
   in
   let list, cursor = own_accounts lang session store in

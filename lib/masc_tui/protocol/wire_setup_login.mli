@@ -28,6 +28,9 @@ type setup_login_receipt = {
   integration_id : string;
   status : setup_login_status;
   account : string option;
+  message : string option;
+      (** Why the login did not complete. The stream's last frame says it, the
+          status route does not. *)
 }
 
 val decode_setup_login_receipt :

@@ -1535,6 +1535,7 @@ let own_login ~login_id status : Wire_setup_login.setup_login_receipt =
     integration_id = "claude";
     status;
     account = None;
+    message = None;
   }
 
 let test_own_login_in_account_overlay () =

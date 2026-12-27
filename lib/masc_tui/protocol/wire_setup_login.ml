@@ -23,6 +23,7 @@ type setup_login_receipt = {
   integration_id : string;
   status : setup_login_status;
   account : string option;
+  message : string option;
 }
 
 let setup_login_status_of_string = function
@@ -51,8 +52,9 @@ let decode_setup_login_receipt json =
   let* login_id = required_nonblank_string body "login_id" in
   let* integration_id = required_nonblank_string body "integration_id" in
   let* account = optional_nonblank_string body "account" in
+  let* message = optional_nonblank_string body "message" in
   let+ status = required_nonblank_string body "status" in
-  { login_id; integration_id; status = setup_login_status_of_string status; account }
+  { login_id; integration_id; status = setup_login_status_of_string status; account; message }
 
 let clamp_setup_login_terminal_size ~rows ~columns =
   let max_dimension = 65535 in

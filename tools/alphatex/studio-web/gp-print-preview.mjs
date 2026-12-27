@@ -48,7 +48,7 @@ export function pagePreview(ui, choose, fail) {
       button.type = 'button'
       button.tabIndex = -1
       button.dataset.sheet = String(page)
-      button.setAttribute('aria-label', page + 1 + '쪽 선택')
+      button.setAttribute('aria-label', page + 1 + '쪽 선택' + (page >= book.scorePages ? ' · Studio 음계도' : ''))
       button.onclick = () => choose(page)
       button.ondblclick = () => {
         if (ui.view.disabled) return

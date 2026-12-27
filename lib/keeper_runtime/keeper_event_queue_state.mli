@@ -402,11 +402,6 @@ val project_accepted_transfer :
     survives target consumption, so receipt replay cannot enqueue the same
     transferred event again. *)
 
-val accepted_pending_source_terminal_ack_replay :
-  accepted_source_terminal ->
-  t ->
-  (transition_receipt option, string) result
-
 val source_terminal_receipt_of_stimulus :
   Keeper_event_queue.stimulus -> (source_terminal_receipt, string) result
 (** Accept only [Hitl_resolved] and retain its exact typed terminal payload. *)

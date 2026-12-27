@@ -191,11 +191,30 @@ let fresh action () =
   let source = load from_keeper in
   match action with
   | `Ready ->
+    let target_meta = match ok (Masc.Keeper_meta_store.read_meta config to_keeper) with
+      | Some meta -> meta | None -> fail "missing target metadata" in
+    let target = Masc.Keeper_registry.For_testing.register ~base_path to_keeper target_meta in
+    Masc.Keeper_wake_flag.set target.fiber_wakeup false;
     let result = post state from_keeper request in
     check string "HTTP applied" "applied" (member "status" result |> Yojson.Safe.Util.to_string);
+    check bool "the running target is woken" true
+      (Masc.Keeper_wake_flag.get target.fiber_wakeup);
     check bool "moved and projected" true
       (S.pending_selections (load from_keeper) = [] && S.transition_outbox (load from_keeper) = []
        && S.accepted_transfer_projections (load to_keeper) = [transfer])
+  | `Stopping ->
+    let module Fence = Masc.Keeper_shutdown_intake_fence in
+    let operation_id = Masc.Keeper_shutdown_types.Operation_id.generate () in
+    let target = load to_keeper in
+    (match Fence.begin_shutdown ~base_path ~keeper_name:to_keeper ~operation_id with
+     | Fence.Reserved _ -> ()
+     | Fence.Already_reserved _ -> fail "shutdown fixture already reserved");
+    Fun.protect ~finally:(fun () ->
+      ignore (Fence.rollback_shutdown ~base_path ~keeper_name:to_keeper ~operation_id
+              : Fence.rollback_result))
+      (fun () -> ignore (post ~committed:false state from_keeper request));
+    check bool "a stopping target receives nothing and the source keeps its event" true
+      (source = load from_keeper && target = load to_keeper)
   | `Retained | `Reused ->
     ignore (post state from_keeper request);
     let selection = List.hd (S.pending_selections (load to_keeper)) in
@@ -305,7 +324,7 @@ let test_replay ?(collision = false) failure () =
   check bool "consumed target never resurrects" true (target () = [])
 
 let operation_namespace scenario () =
-  with_transfer @@ fun ~base_path ~state ~sw:_ ~config ~set_target:_ ~request:_
+  with_transfer @@ fun ~base_path ~state ~sw:_ ~config:_ ~set_target:_ ~request:_
        (transfer : P.accepted_transfer) ->
   let keeper_name = transfer.from_keeper in
   let source, source_incarnation = transfer.source, transfer.source_incarnation in
@@ -348,14 +367,7 @@ let operation_namespace scenario () =
     let echo = cancel_json ~operator_operation_id:id ~reason:"retired"
         ~source_ref:(S.source_snapshot_ref wake) ~source_incarnation:entry.admitted_revision in
     ignore (post ~committed:false state keeper_name echo);
-    let module Cancel = Masc.Keeper_paused_work_cancellation_transaction in
-    (match Cancel.cancel_pending config ~keeper_name
-             {source = wake; source_incarnation = entry.admitted_revision
-             ; operator_operation_id = id; reason = "retired"} with
-     | Error (Failed {cause = Operation_conflict; _}) -> ()
-     | Error err -> fail (Cancel.error_to_string err)
-     | Ok _ -> fail "paused cancel replayed an automatic withdrawal");
-    check bool "other callers leave the exact receipt alone" true (withdrawn = load ());
+    check bool "another caller leaves the exact receipt alone" true (withdrawn = load ());
     displace ~base_path ~keeper_name {source with post_id = "next"; arrived_at = 3.};
     ignore (post ~committed:false state keeper_name echo);
     check bool "automatic withdrawal leaves the full slot" true
@@ -730,6 +742,7 @@ let () =
       ; test_case "changed transition reference" `Quick (compact_cancellation `Transition) ]
     ; "transfer",
       [ test_case "new move commits both owners" `Quick (fresh `Ready)
+      ; test_case "a stopping target takes no transfer" `Quick (fresh `Stopping)
       ; test_case "ordinary transfer survives real ledger projection" `Quick (fresh `Retained)
       ; test_case "a compact transfer id cannot cancel a new row" `Quick (fresh `Reused)
       ; test_case "conflicting target id keeps the source" `Quick (fresh `Conflicting_id)

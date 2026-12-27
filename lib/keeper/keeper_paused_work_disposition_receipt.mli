@@ -46,12 +46,6 @@ val continuation_binding_of_source :
 (** Extract the exact routed channel carried by channel-bearing source kinds;
     all other typed stimuli use [No_channel]. *)
 
-val continuation_binding_to_yojson : continuation_binding -> Yojson.Safe.t
-val continuation_binding_of_yojson : Yojson.Safe.t -> (continuation_binding, string) result
-
-val source_terminal_receipt_kind :
-  Keeper_event_queue_state.source_terminal_receipt -> string
-
 val store_version : string
 (** The one place the receipt store's generation is written. The schema string
     and the directory name are both derived from it, so a shape change moves
@@ -60,9 +54,6 @@ val store_version : string
 val to_yojson : t -> Yojson.Safe.t
 val of_yojson : Yojson.Safe.t -> (t, string) result
 (** Strict, lossless codec for durable records. *)
-
-val public_yojson : t -> Yojson.Safe.t
-(** Display the outcome without private continuation metadata. *)
 
 val load :
   Workspace.config ->
@@ -90,6 +81,21 @@ val confirm_if_present :
 (** Confirm an observed receipt under the writer lock. For use by recovery
     outside that lock. An absent receipt does not create a directory. A busy
     writer defers confirmation without pinning a recovery worker. *)
+
+val confirmed_transfer :
+  Workspace.config -> from_keeper:string -> operator_operation_id:string ->
+  ((Keeper_event_queue_state.accepted_transfer * float) option, string) result
+(** The transfer a stored [Transfer_owner] receipt asked for, with its request
+    time, confirmed as {!confirm_if_present} does. 0.92 and earlier wrote these
+    receipts. [None] when no receipt has the id or the receipt is for another
+    action. *)
+
+val check_committed_transfer :
+  Workspace.config -> applied_at:float ->
+  Keeper_event_queue_state.accepted_transfer -> (unit, string) result
+(** Before a committed transfer is delivered: [Ok ()] when no
+    {!confirmed_transfer} has its id, or the stored one agrees with it in every
+    field and in its time. *)
 
 val with_queue_operation :
   Workspace.config -> keeper_name:string -> operator_operation_id:string ->

@@ -17,7 +17,7 @@
 | 복구용 사본 | `tasks/backlog.json.last-good`. 원본을 읽지 못할 때 사본만으로 발송, 반환, ACK를 진행할 수 없다. |
 | 큐와 쓰기 전 로그(WAL) | `keepers/<이름>/event-queue-v19.json` 내부의 `keeper.event_queue.state.v24`와 같은 디렉터리의 `event-queue-transitions-v13.jsonl`. 파일명과 내부 스키마의 숫자는 서로 다를 수 있다. |
 | 처리 기록 | 같은 디렉터리의 `reaction-ledger/v10/`과 `task-verdict-<해시>.sha256`, 이관 복귀 시 `task-verdict-return-<해시>.sha256`. 해시만으로 원문이나 도착 시각을 복원할 수 없다. |
-| 이관 | `paused-work-dispositions-v9/` 아래 발신자별 요청 기록, 발신 큐의 전이·발송 대기 목록, 수신 큐의 수신 기록. 두 Keeper의 자료가 모두 필요하다. |
+| 이관 | 발신 큐의 전이·발송 대기 목록, 수신 큐의 수신 기록. 두 Keeper의 자료가 모두 필요하다. 0.92까지의 서버에 `/paused-work`로 부탁한 이관이면 `paused-work-dispositions-v9/` 아래 발신자별 요청 기록도 본다. |
 | 예약과 함께 처리한 경우 | Keeper 디렉터리의 `consumed-schedule-occurrences-v1/occurrence-<해시>.json`과 큐의 접수 리비전. 먼저 도착한 기록이 나중에 저장될 수도 있다. |
 
 비교 키는 작업 ID, 검증 ID, 원래 담당자, 판정 주체의 종류와 ID, 원본의
@@ -52,8 +52,11 @@
    압축할 수 없으면 원본과 뒤따른 발송 대기 목록이 남는다. 원래 시각을
    임의로 채우지 않는다.
 5. **이관이 중간에 멈췄다.** 발신자, 수신자, 요청 ID, 원본 지문,
-   접수 리비전, 대상 trace를 대조한다. 이관 의도만 저장된 경우
-   발신 큐의 원본이 아직 남아 있을 수 있다. `committed_followup_failed`는
+   접수 리비전, 대상 trace를 대조한다. 0.92까지의 서버가 `/paused-work`
+   이관의 요청 기록만 저장하고 멈췄으면 발신 큐에 전이가 없고 원본이
+   남아 있다. 0.93부터는 그 요청을 이어서 하지 않는다. 전이가 없는 것을
+   확인한 뒤 새 요청 ID로 `POST /api/v1/keepers/<이름>/events/operator`에
+   이관을 부탁한다. 전이가 있으면 `committed_followup_failed`는
    `transition_id`와 `stage`를 함께 기록한다. `checkpoint`와
    `wal_compaction`은 저장 확인, `projection`은 원장 반영,
    `target_projection`은 수신 큐 반영을 점검한다. 상태를 복구한 후

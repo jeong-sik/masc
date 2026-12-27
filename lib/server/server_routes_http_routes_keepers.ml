@@ -588,17 +588,6 @@ let add_routes ~sw ~clock router =
                    ~sw ~clock state agent_name req reqd body_str
                )
              ) request reqd
-       | Keeper_api.Keeper_post_paused_work ->
-           with_subpath_keeper_or_admin
-             ~scope:Server_auth_context.Operator_admin
-             ~path
-             ~permission:Masc_domain.CanAdmin
-             (fun state _agent_name req reqd ->
-               Http.Request.read_body_async reqd (fun body_str ->
-                 Keeper_api.handle_keeper_paused_work_post
-                   ~sw ~clock state req reqd body_str
-               )
-             ) request reqd
        | Keeper_api.Keeper_post_operator_note ->
            with_subpath_keeper_or_admin
              ~scope:Server_auth_context.Operator_admin

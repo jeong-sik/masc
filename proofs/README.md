@@ -110,7 +110,7 @@ the product.
 | [`librarian_bottom`](librarian_bottom/) | `lib/librarian/librarian_bottom.ml` and `librarian_machine.ml` |
 | [`patchbay_loop`](patchbay_loop/) | `lib/patchbay/patchbay_loop.ml`; `lib/patchbay_runtime.ml` asks when a group's idle signal goes out, and `lib/patchbay_kept_sources.ml` who queues the row of a due schedule; `lib/keeper/keeper_person_wake.ml` asks which rows open a turn on a person's Runtime; `lib/keeper/keeper_schedule_row.ml` asks which rows a schedule left |
 | [`board_attention`](board_attention/) | `lib/keeper/keeper_board_attention_candidate.ml`, `keeper_board_attention_partition.ml` |
-| [`event_queue_transition`](event_queue_transition/) | `lib/keeper_runtime/keeper_event_queue_state_core.ml`, `lib/keeper_runtime/keeper_event_queue_state_wire.ml`, `lib/keeper_runtime/keeper_schedule_generation.ml`, `lib/keeper_runtime/keeper_verdict_receipt.ml`, `lib/keeper_runtime/keeper_event_queue_persistence.ml`, `lib/keeper/keeper_verdict_history.ml`, `lib/keeper/keeper_schedule_input.ml`, `lib/keeper/keeper_reaction_ledger.ml`, `lib/keeper/keeper_event_queue_recovery.ml`, `lib/keeper/keeper_paused_work_transfer_transaction.ml`, `lib/keeper/keeper_paused_work_disposition_receipt.ml`, `lib/server/server_dashboard_http_keeper_event_queue_operator_execute.ml`, `lib/server/server_schedule_consumers.ml`, `lib/keeper/keeper_producer_route.ml` and `lib/keeper_runtime/keeper_verdict_input.ml` |
+| [`event_queue_transition`](event_queue_transition/) | `lib/keeper_runtime/keeper_event_queue_state_core.ml`, `lib/keeper_runtime/keeper_event_queue_state_wire.ml`, `lib/keeper_runtime/keeper_schedule_generation.ml`, `lib/keeper_runtime/keeper_verdict_receipt.ml`, `lib/keeper_runtime/keeper_event_queue_persistence.ml`, `lib/keeper/keeper_verdict_history.ml`, `lib/keeper/keeper_schedule_input.ml`, `lib/keeper/keeper_reaction_ledger.ml`, `lib/keeper/keeper_event_queue_recovery.ml`, `lib/keeper/keeper_paused_work_disposition_receipt.ml`, `lib/server/server_dashboard_http_keeper_event_queue_operator_execute.ml`, `lib/server/server_schedule_consumers.ml`, `lib/keeper/keeper_producer_route.ml` and `lib/keeper_runtime/keeper_verdict_input.ml` |
 | [`writer_observation`](writer_observation/) | `keeper_memory_observation.ml`, `librarian_archive.ml`, `keeper_memory_id_history.ml`, `memory_id_clset.ml`, `server_dashboard_http_keeper_memory_reads.ml`, `workspace_memory_inventory.ml`, `keeper_covered_point.ml`, `keeper_request_start.ml`, `keeper_turn_driver_try_provider.ml` |
 | [`row_facts`](row_facts/) | `lib/core/fact_cell.ml`, `lib/dated_jsonl/dated_jsonl.ml`, `lib/keeper/keeper_row_facts.ml` |
 | [`curator_narrowing`](curator_narrowing/) | `lib/workspace_memory/workspace_memory_narrowing.ml` |
@@ -128,7 +128,7 @@ the product.
 | [`verification_report`](verification_report/) | `lib/dashboard_rocq/dashboard_rocq.ml`, `lib/dashboard_rocq/rocq_registry.ml`, `lib/server/server_rocq_source_events.ml`, `lib/masc_tui/protocol/wire_rocq.ml` and `lib/masc_tui/store/update_http_work.ml` |
 | [`keeper_working_context`](keeper_working_context/) | `lib/keeper/keeper_librarian_context_readership.ml` and `lib/keeper/keeper_working_context_pass.ml` |
 | [`compact_cancellation`](compact_cancellation/) | `lib/keeper_runtime/keeper_event_queue_state_core.ml`, `lib/keeper_runtime/keeper_event_queue_cancellation_replay.ml` via `lib/server/server_dashboard_http_keeper_event_queue_operator_execute.ml` |
-| [`queue_operation`](queue_operation/) | `lib/keeper_runtime/keeper_event_queue.ml`, `lib/keeper_runtime/keeper_event_queue_time.ml`, `lib/keeper_runtime/keeper_event_queue_operation_id.ml`, `lib/keeper_runtime/keeper_event_queue_operation_owner.ml`, `lib/keeper_runtime/keeper_queue_receipt_store.ml`, `lib/keeper_runtime/keeper_event_queue_persistence.ml`, `lib/keeper/keeper_paused_work_source_terminal_transaction.ml`, `lib/keeper/keeper_paused_work_disposition_receipt.ml` and `lib/keeper/keeper_reaction_ledger.ml` |
+| [`queue_operation`](queue_operation/) | `lib/keeper_runtime/keeper_event_queue.ml`, `lib/keeper_runtime/keeper_event_queue_time.ml`, `lib/keeper_runtime/keeper_event_queue_operation_id.ml`, `lib/keeper_runtime/keeper_event_queue_operation_owner.ml`, `lib/keeper_runtime/keeper_queue_receipt_store.ml`, `lib/keeper_runtime/keeper_event_queue_persistence.ml`, `lib/keeper/keeper_paused_work_disposition_receipt.ml` and `lib/keeper/keeper_reaction_ledger.ml` |
 | [`patch_walk`](patch_walk/) | `lib/patchbay/patchbay_walks.ml` checks the walks that a patch declares; `lib/patchbay/patchbay_loop.ml` and `lib/patchbay/patchbay_engine.ml` scope walk outputs by patch; `lib/keeper/keeper_patch_walk_run.ml` gives the outcome of a run; `lib/patch_walk_store/patch_walk_receipt_io.ml` and `lib/patch_walk_store/patch_walk_restart.ml` move a receipt; `lib/patch_walk_store/patch_walk_receipt.ml` decides which cables of a receipt get the result; `lib/patchbay_runtime.ml` asks `release` whether an answer that waited for its connector cable goes to the writer |
 | [`failure_progress`](failure_progress/) | `lib/keeper/keeper_check_chain.ml` for a group check's failures, `lib/types/flaw_rejection_chain.ml` for a Task's flaw rejections ([Failure progress](#failure-progress)) |
 | [`radio_clock`](radio_clock/) | [`Radio_store.Clock`](../lib/radio_store/radio_store_clock.ml) reads a channel in one transaction. The extracted `world_of` projects deadlines and fractional lengths, the queue, conversation, requests and programme into the input of `clock`. The `stage_audio` rule tells [`Radio_store.Stage`](../lib/radio_store/radio_store_stage.ml) whether the newest active cue occupies the microphone. The worker still uses the Python clock for audio. With a decider configured, `addons/radio/worker.py` installs `ClockShadow` to compare its choices with `masc-radio-decide` through `lib/radio_clock_wire/radio_clock_wire.ml`. |
@@ -2113,12 +2113,12 @@ reenters the queue's replay decision before publication. Neither
 publication nor a successful HTTP response follows from classification
 alone.
 
-The HTTP and paused-work handlers check the issuer before replay. An
-external id can replay the same committed operation. For a new claim,
-`available` and `retired` also check the bounded retirement list across
-all action prefixes. `retired_iff` relies on exact id equality. A surviving
-retirement cannot by itself prove success. The paused-work writer
-serializes first claims and the queue checks the source under its lock.
+The HTTP handler checks the issuer before replay. An external id can
+replay the same committed operation. For a new claim, `available` and
+`retired` also check the bounded retirement list across all action
+prefixes. `retired_iff` relies on exact id equality. A surviving
+retirement cannot by itself prove success. The paused-work lock
+serializes first claims and the queue checks the source under its own.
 
 `keep` decides what leaves the full receipt slot as a compact witness.
 `new_claim_visible` and `transfer_visible` cover any subsequent sequence
@@ -2132,20 +2132,15 @@ checks the available paused and scheduled receipts against the current
 file layout. Directory enumeration, path ownership, decoding and digest
 calculation remain OCaml responsibilities.
 
-`PausedAck.reconcile` handles a paused owner's acknowledgement after
-the queue matches source, generation and terminal evidence. A different
-application time leaves the committed request incomplete. A matching
-outbox entry requires a successful ledger projection. A published entry
-needs no further write. `still_pending_iff` covers a sequence of attempts
-on the same pending entry. The obligation remains until a publication
-succeeds. Before `Handoff.deliver` can append a HITL ACK,
+0.92 and earlier also let an operator settle a terminal event for a
+paused Keeper. Before `Handoff.deliver` can append such a row,
 [automatic recovery](../lib/keeper/keeper_event_queue_recovery.ml) must
 confirm the paused request, source, admission, terminal evidence and
 application time. A busy writer keeps the pending entry for another pass.
 A normal completed turn has its own address and needs no paused request.
-Storage checks, the initial commit, clock equality and the publication
-result are supplied by the OCaml callbacks. No progress
-claim assumes that a failing filesystem will recover.
+Storage checks, clock equality and the publication result are supplied
+by the OCaml callbacks. No progress claim assumes that a failing
+filesystem will recover.
 
 ### From an attempted turn ACK to schedule service
 
@@ -2372,8 +2367,7 @@ There is no automatic recovery of a lost payload from a digest.
 `Claim.claim` binds the operator id to the first visible action at the
 sender. The queue and paused-work receipt writers check the other store
 and commit under the same cross-process lock. A busy writer, an unreadable
-record or a prior action blocks a new claim. A confirmed intent projects
-its own ACK under its original lock. `interleavings` concerns serial
+record or a prior action blocks a new claim. `interleavings` concerns serial
 observations while the first record is retained. A write that returned an
 error may already be visible. The next writer must re-read both stores.
 Other senders may use the same id. This does not reserve retired ids forever
@@ -2383,8 +2377,8 @@ A legacy general transfer may share an id with an independent resume or
 source-terminal receipt. Only a complete committed transfer can authorize
 the first delivery in that case. A damaged receipt, a conflicting transfer
 intent or a changed request time still blocks installation. Typed terminal
-ACKs are validated against the supplied stimulus even on replay. WAL,
-turn and direct paused retries check every reconstructed witness field.
+ACKs are validated against the supplied stimulus even on replay. WAL
+and turn retries check every reconstructed witness field.
 
 `Destination.decide` checks the sender and operation together. A fresh
 operation can attach to one identical **pending** post or insert a new

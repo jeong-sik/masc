@@ -1,0 +1,6 @@
+foundation slow-bread
+screen = 390px..1440px
+colour
+  paper = #fffaf0
+  ink = #2a1a10
+keep touch >= 44px

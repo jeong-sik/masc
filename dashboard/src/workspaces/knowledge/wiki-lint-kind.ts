@@ -13,7 +13,7 @@ const WIKI_LINT_KIND_LABELS = {
   unsupported_embed: '지원하지 않는 임베드',
   orphan: '고아 문서',
   orphan_unconfirmed: '고아 후보',
-  missing_sources: '출처 없음',
+  missing_sources: '본문에 참고 자료 없음',
   hearsay_only: '들은 말(said:)만 출처로 있음',
   unreadable_page: '읽을 수 없는 문서',
   revision_log_gap: '로그 리비전이 문서보다 앞섬',

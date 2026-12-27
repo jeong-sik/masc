@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -179,6 +180,18 @@ class FirecrackerGuests(_Fixture):
         self.run_cli("delete", "--force", _GUEST, "--generation", str(new["generation"]))
         self.assertEqual(marker, self.disk.stat().st_ino)
         self.assertEqual([], json.loads(self.run_cli("list")))
+
+    def test_inspect_does_not_wait_for_another_keepers_disk(self) -> None:
+        current = self.ensure(self.request())
+        pending = self.store / "guests" / _WORKSPACE / ("0" * 64)
+        pending.mkdir(mode=0o700)
+        fd = os.open(pending, os.O_DIRECTORY | os.O_RDONLY)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            observed = json.loads(self.run_cli("inspect", _GUEST))[0]
+            self.assertEqual(current["generation"], observed["generation"])
+        finally:
+            os.close(fd)
 
     def test_unreadable_identity_or_missing_volume_cannot_replace_a_guest(self) -> None:
         a = self.ensure(self.request())

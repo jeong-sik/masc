@@ -1,0 +1,126 @@
+# pyright: strict
+"""Persist only the Firecracker generation and the facts a later controller can verify."""
+from __future__ import annotations
+
+from collections.abc import Iterator, Mapping
+from dataclasses import asdict, dataclass, fields
+from pathlib import Path
+import re
+import secrets
+
+from boot_plan import BootPlan, Refusal, Volume, label_map, mapping, positive, text
+import fc_process as vm
+from fc_store import decode, directory, key, owned_file, private, reference, write_json
+
+CURRENT = "guest.json"
+_OWNER = "masc.mcp.owner_pid"
+_WORKSPACE = "masc.mcp.base_path_hash"
+_KEEPER = "masc.mcp.keeper"
+_MIB = 1024 * 1024
+_GENERATION_BYTES = 16
+
+
+def _process(raw: object) -> vm.Process:
+    values = mapping(raw, "process")
+    if set(values) != {field.name for field in fields(vm.Process)}:
+        raise Refusal("unknown or missing process identity field")
+    return vm.Process(positive(values, "pid"), positive(values, "ticks"), text(values, "boot"))
+
+
+@dataclass(frozen=True, slots=True)
+class Guest:
+    name: str
+    generation: str
+    labels: Mapping[str, str]
+    image: str
+    cpus: int
+    memory_mib: int
+    identity_revision: str
+    fingerprint: str
+    owner: vm.Process
+    child: vm.Process | None
+
+    @property
+    def volume(self) -> Volume:
+        return Volume(self.labels[_WORKSPACE], self.labels[_KEEPER])
+
+    def run_dir(self, store: Path) -> Path:
+        # Include the volume identity. A misplaced generation cannot name a
+        # different Keeper's run directory. Leave room for Unix socket names.
+        coordinate = self.volume.volume_owner + "\0" + self.generation
+        return store / "r" / key(coordinate)[:2 * _GENERATION_BYTES]
+
+    def save(self, slot: Path) -> None:
+        write_json(slot / CURRENT, {
+            "name": self.name, "generation": self.generation, "labels": dict(self.labels),
+            "image": self.image, "cpus": self.cpus, "memory_mib": self.memory_mib,
+            "identity_revision": self.identity_revision, "fingerprint": self.fingerprint,
+            "owner": asdict(self.owner), "child": asdict(self.child) if self.child else None,
+        })
+
+    def row(self, store: Path, *, running: bool, fresh: bool | None = None) -> dict[str, object]:
+        row: dict[str, object] = {
+            "id": self.name, "generation": self.generation, "vsock": str(self.run_dir(store) / "v"),
+            "configuration": {
+                "labels": dict(self.labels), "image": {"reference": self.image},
+                "resources": {"cpus": self.cpus, "memoryInBytes": self.memory_mib * _MIB},
+                "identity_revision": self.identity_revision,
+            },
+            "status": {"state": "running" if running else "stopped"},
+        }
+        return row if fresh is None else {**row, "fresh": fresh}
+
+
+def slot_for(store: Path, volume: Volume) -> Path:
+    workspace = private(private(store / "guests") / volume.workspace)
+    return private(workspace / key(volume.volume_owner))
+
+
+def load_guest(slot: Path) -> Guest | None:
+    try:
+        source = owned_file(slot / CURRENT)
+    except FileNotFoundError:
+        return None
+    data = decode(source.read_text())
+    if set(data) != {field.name for field in fields(Guest)}:
+        raise Refusal("unknown or missing guest record field")
+    guest = Guest(
+        text(data, "name"), text(data, "generation"), label_map(data.get("labels")),
+        reference(text(data, "image")), positive(data, "cpus"), positive(data, "memory_mib"),
+        text(data, "identity_revision"), text(data, "fingerprint"),
+        _process(data.get("owner")), _process(data["child"]) if data["child"] is not None else None,
+    )
+    if (key(guest.volume.volume_owner) != slot.name or guest.labels[_WORKSPACE] != slot.parent.name
+            or len(guest.generation) != 2 * _GENERATION_BYTES
+            or not re.fullmatch("[0-9a-f]+", guest.generation)
+            or int(guest.labels[_OWNER]) != guest.owner.pid):
+        raise Refusal("guest record does not match its work volume or server")
+    return guest
+
+
+def next_guest(plan: BootPlan) -> Guest:
+    owner = vm.identity(int(plan.labels[_OWNER]))
+    return Guest(plan.name, secrets.token_hex(_GENERATION_BYTES), plan.labels, plan.image,
+                 plan.vcpu_count, plan.memory_mib, plan.identity_revision, plan.fingerprint,
+                 owner, None)
+
+
+def records(store: Path, workspace: str | None, name: str | None) -> Iterator[tuple[Path, Guest]]:
+    private(store / "r")
+    for root in sorted(private(store / "guests").iterdir()):
+        if workspace is not None and root.name != workspace:
+            continue
+        for slot in sorted(directory(root).iterdir()):
+            # Records are published atomically. Only the selected guest is
+            # locked and reread by the caller. An unrelated Keeper may still
+            # be formatting its disk and cannot delay this name lookup.
+            guest = load_guest(directory(slot))
+            if guest is not None and (name is None or guest.name == name):
+                yield slot, guest
+
+
+def select_guest(store: Path, workspace: str | None, name: str) -> tuple[Path, Guest] | None:
+    matches = tuple(records(store, workspace, name))
+    if len(matches) > 1:
+        raise Refusal("ambiguous guest name, specify --workspace")
+    return matches[0] if matches else None

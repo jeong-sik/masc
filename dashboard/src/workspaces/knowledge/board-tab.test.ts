@@ -881,6 +881,28 @@ describe('files', () => {
   }
   const send = () => list().getByRole('button', { name: '게시' })
 
+  it('keeps a file-only draft in its original Hearth after closing the form and moving to another list', async () => {
+    openBoard([fakePost('p-1', { hearth: 'ops' }), fakePost('p-2', { hearth: 'lab' })])
+    await screen.findByText('Body of p-1')
+    uploads(uploaded)
+    pick('ops')
+    press(list().getByRole('button', { name: /새 글/ }))
+    fireEvent.change(list().getByTestId('attachment-file-input'), { target: { files: [image] } })
+    await list().findByRole('button', { name: 'shot.png 첨부 제거' })
+    await waitFor(() => expect(list().getByTestId('attachment-chip').getAttribute('data-status')).toBe('ready'))
+    press(list().getByRole('button', { name: /닫기$/ }))
+    pick('lab')
+    await list().findByText('Title of p-2')
+    press(list().getByRole('button', { name: /새 글/ }))
+    expect(list().getByLabelText<HTMLInputElement>('게시 위치').value).toBe('ops')
+    write(list().getByPlaceholderText('제목'), 'Screenshot')
+    write(list().getByPlaceholderText(/Markdown/), 'For ops')
+    press(send())
+    await waitFor(() => expect(board.variablesOf(creation)).toEqual([
+      { input: { title: 'Screenshot', body: 'For ops', hearth: 'ops', attachmentIds: [attachmentId] } },
+    ]))
+  })
+
   it('keeps the draft visible after removing a failed upload and sends it without the file', async () => {
     await composeWithImage(() => Response.json({ ok: false, error: 'no room' }, { status: 507 }))
     await list().findByRole('button', { name: 'shot.png 재시도' })
@@ -1033,6 +1055,7 @@ describe('files', () => {
 describe('a new post', () => {
   const title = () => list().getByPlaceholderText<HTMLInputElement>('제목')
   const body = () => list().getByPlaceholderText<HTMLTextAreaElement>(/Markdown/)
+  const destination = () => list().getByLabelText<HTMLInputElement>('게시 위치')
   const openForm = () => press(list().getByRole('button', { name: /새 글/ }))
   const send = () => press(list().getByRole('button', { name: '게시' }))
 
@@ -1054,6 +1077,71 @@ describe('a new post', () => {
     await waitFor(() => expect(board.variablesOf(creation)).toHaveLength(1))
     return { release, unmount }
   }
+
+  it('posts into the selected empty sub-board, then starts a new post with the next selection', async () => {
+    openBoard([fakePost('p-1', { hearth: 'ops' })], undefined, () => {
+      board.subBoards = () => ({ __typename: 'BoardSubBoardsReady', subBoards: [
+        { id: btoa('BoardSubBoard:lab'), slug: 'lab', name: 'Lab team', description: 'Testing', postCount: 0 },
+      ] })
+    })
+    await list().findByText('Title of p-1')
+    pick('lab')
+    await waitFor(() => expect(list().queryByText('Title of p-1')).toBeNull())
+    openForm()
+    expect(destination().value).toBe('lab')
+    write(title(), 'In the lab')
+    write(body(), 'A test result')
+    send()
+    await list().findByText('In the lab')
+    expect(board.posts[0]?.hearth).toBe('lab')
+    pick('ops')
+    await list().findByText('Title of p-1')
+    openForm()
+    expect(destination().value).toBe('ops')
+    expect(Array.from(destination().list?.options ?? [], option => option.value).sort()).toEqual(['lab', 'ops'])
+  })
+
+  it('keeps the original destination across a refusal and changes it only on request', async () => {
+    openBoard([fakePost('p-1', { hearth: 'ops' }), fakePost('p-2', { hearth: 'lab' })])
+    await list().findByText('Title of p-1')
+    pick('ops')
+    openForm()
+    pick('lab')
+    await list().findByText('Title of p-2')
+    write(title(), 'Test this')
+    write(body(), 'Two teams')
+    board.refusal = 'posting denied'
+    send()
+    await list().findByText(/posting denied/)
+    expect(destination().value).toBe('ops')
+    press(list().getByRole('button', { name: /닫기$/ }))
+    openForm()
+    expect(destination().value).toBe('ops')
+    press(list().getByRole('button', { name: 'lab에 게시하도록 변경' }))
+    expect(board.variablesOf(creation)).toHaveLength(1)
+    board.refusal = null
+    send()
+    await list().findByText('Test this')
+    expect(board.variablesOf(creation)).toMatchObject([
+      { input: { hearth: 'ops' } }, { input: { hearth: 'lab', body: 'Two teams' } },
+    ])
+  })
+
+  it('preserves an explicitly blank destination even while the current filter is selected', async () => {
+    openBoard([fakePost('p-1', { hearth: 'ops' })])
+    await list().findByText('Title of p-1')
+    pick('ops')
+    openForm()
+    write(destination(), '')
+    write(title(), 'General')
+    write(body(), 'For the workspace')
+    fireEvent.keyDown(body(), { key: 'Enter', ctrlKey: true })
+    await waitFor(() => expect(board.variablesOf(creation)).toMatchObject([{ input: { hearth: null } }]))
+    await waitFor(() => expect(list().queryByPlaceholderText('제목')).toBeNull())
+    expect(list().queryByText('General')).toBeNull()
+    pick('')
+    await list().findByText('General')
+  })
 
   it('comes into the list, and the form closes', async () => {
     await compose()

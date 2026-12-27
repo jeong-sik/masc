@@ -3,7 +3,7 @@
 import { useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent } from 'react'
 import { graphql, useMutation } from 'react-relay'
 import type { BoardPostComposerCreateMutation } from '../../../__generated__/BoardPostComposerCreateMutation.graphql'
-import { AttachmentComposer } from '../../../components/attachments'
+import { AttachmentComposer, type AttachmentComposerProps } from '../../../components/attachments'
 import { currentSessionEpoch, isEpochCurrent } from '../../../core/auth'
 import { html } from '../../../lib/html'
 import { isImeComposing } from '../../../lib/keyboard'
@@ -35,21 +35,27 @@ interface Draft {
   readonly body: string
 }
 
-const EMPTY: Draft = { title: '', hearth: '', body: '' }
-
 export function BoardPostComposer(props: {
-  readonly open: boolean
+  readonly openedAt: string | null
+  readonly picked: string
+  readonly destinations: string
   readonly onClose: () => void
   /** The Board has the post, or may have it. */
   readonly onPosted: () => void
 }) {
   const [commit, sending] = useMutation<BoardPostComposerCreateMutation>(createMutation)
-  const { draft, setDraft, files, revision } = useBoardDraft(EMPTY, { open: props.open })
+  const { draft, setDraft, files, revision } = useBoardDraft<Draft | null>(null, { open: props.openedAt !== null })
   const [failure, setFailure] = useState<string | null>(null)
   const form = useRef<HTMLFormElement>(null)
-  if (!props.open) return null
-  const { title, hearth, body } = draft
-  const change = (part: Partial<Draft>) => setDraft((now) => ({ ...now, ...part }))
+  if (props.openedAt === null) return null
+  const initial = { title: '', hearth: props.openedAt, body: '' }
+  const { title, hearth, body } = draft ?? initial
+  const change = (part: Partial<Draft>) => setDraft((now) => ({ ...(now ?? initial), ...part }))
+  // Dropping a file can start a draft before either text field is touched.
+  const changeFiles: AttachmentComposerProps['onChange'] = (update) => {
+    if (form.current) setDraft(now => now ?? initial)
+    files.setItems(update)
+  }
   const empty = title.trim() === '' || body.trim() === ''
 
   const send = (event: FormEvent | KeyboardEvent) => {
@@ -77,7 +83,7 @@ export function BoardPostComposer(props: {
           case 'BoardPostCreated':
             pushShellToast('게시글을 작성했습니다.', 'success')
             if (revision.current === submitted) {
-              setDraft(EMPTY)
+              setDraft(null)
               files.clear()
               props.onClose()
             }
@@ -113,16 +119,29 @@ export function BoardPostComposer(props: {
         value=${title}
         onInput=${(event: ChangeEvent<HTMLInputElement>) => change({ title: event.currentTarget.value })}
       />
-      <input
-        type="text"
-        className="kn-input"
-        placeholder="Hearth / Sub-board (선택, 예: engineering)"
-        value=${hearth}
-        onInput=${(event: ChangeEvent<HTMLInputElement>) => change({ hearth: event.currentTarget.value })}
-      />
+      <label className="kn-field">
+        <span className="kn-field-label">게시 위치</span>
+        <input
+          type="text"
+          className="kn-input"
+          list=${props.destinations}
+          placeholder="Hearth / Sub-board (선택, 예: engineering)"
+          value=${hearth}
+          onInput=${(event: ChangeEvent<HTMLInputElement>) => change({ hearth: event.currentTarget.value })}
+        />
+      </label>
+      ${props.picked !== '' && props.picked !== hearth.trim() && html`
+        <div className="kn-actions">
+          <span className="kn-body-sm">지금 보고 있는 게시판은 ${props.picked}입니다.</span>
+          <button type="button" className="btn-ghost" onClick=${() => change({ hearth: props.picked })}>
+            ${props.picked}에 게시하도록 변경
+          </button>
+        </div>
+      `}
+      <p className="kn-body-sm">이 작업공간의 구성원 모두가 읽을 수 있습니다. @로 지목해도 읽는 사람은 제한되지 않습니다.</p>
       <${AttachmentComposer}
         items=${files.items}
-        onChange=${files.setItems}
+        onChange=${changeFiles}
         disabled=${sending}
         triggerLabel="이미지 · 파일 첨부"
         onError=${setFailure}
@@ -143,6 +162,7 @@ export function BoardPostComposer(props: {
         <button type="submit" className="btn-primary" disabled=${sending || empty || files.blocked}>게시</button>
         <button type="button" className="btn-ghost" onClick=${() => {
           files.clear()
+          if (title === '' && body === '') setDraft(null)
           setFailure(null)
           props.onClose()
         }}>취소</button>

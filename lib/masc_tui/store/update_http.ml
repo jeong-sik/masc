@@ -114,8 +114,8 @@ let apply_http_reply ~now (m : Model.t) reply =
       Update_http_knowledge.wiki_put ~now ~page result m
   | Msg.Reply_artifacts { generation; result } ->
       Update_http_knowledge.artifacts ~now ~generation result m
-  | Msg.Reply_artifact_detail { id; result } ->
-      Update_http_knowledge.artifact_detail ~now ~id result m
+  | Msg.Reply_artifact_detail { id; requested_at; result } ->
+      Update_http_knowledge.artifact_detail ~now ~id ~requested_at result m
   | Msg.Reply_artifact_checks result ->
       Update_http_knowledge.artifact_checks ~now result m
   | Msg.Reply_artifact_check { id = _; result } ->

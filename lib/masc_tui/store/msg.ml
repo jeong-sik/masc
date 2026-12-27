@@ -523,6 +523,7 @@ type http_reply =
     }
   | Reply_artifact_detail of {
       id : string;
+      requested_at : Clock.Mono.t;
       result : (Wire_artifacts.published_artifact_detail, http_error) result;
     }
   | Reply_artifact_checks of

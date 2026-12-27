@@ -314,7 +314,7 @@ let answer t ~epoch ~path ~requested_at ~show (req : Cmd.get_request) : Msg.t =
       reply (Reply_artifacts { generation; result })
   | Get_artifact_detail { id; _ } ->
       let result = artifact (read Wire_artifacts.decode_published_artifact_detail_read) in
-      reply (Reply_artifact_detail { id; result })
+      reply (Reply_artifact_detail { id; requested_at; result })
   | Get_artifact_checks ->
       reply (Reply_artifact_checks (read Wire_artifacts.decode_artifact_checks))
   | Get_world_memory -> reply (Reply_world_memory (read Wire_world_memory.decode_world_memory))

@@ -3,6 +3,7 @@ domain = "work"
 description = """
 Start a blank plan for a claimed task. Its first record is revision 0. \
 Calling init again starts a new blank revision and keeps earlier versions. \
+An unreadable current record or history without a current record blocks initialization. \
 Use masc_run_get instead to resume the current plan, or masc_run_plan to write it."""
 
 

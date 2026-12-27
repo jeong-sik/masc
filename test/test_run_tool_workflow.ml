@@ -178,6 +178,81 @@ let rows_of data =
   let open Yojson.Safe.Util in
   data |> member "runs" |> to_list
 
+let test_list_partial memory () =
+  with_workspace ~memory @@ fun config ->
+  let run_path = Masc.Run_eio.run_json_path config in
+  let list_runs limit =
+    require_success (call config "masc_run_list" [ "limit", `Int limit ])
+  in
+  let damage id =
+    match Workspace_utils.write_json_commit_result config (run_path id) (`Assoc []) with
+    | Ok _ -> ()
+    | Error detail -> fail detail
+  in
+  let open Yojson.Safe.Util in
+  let check_listing limit readable expected_bad shown_bad =
+    let result = list_runs limit in
+    check int "readable count" readable (result |> member "count" |> to_int);
+    check int "failed reads counted separately" expected_bad
+      (result |> member "unreadable_count" |> to_int);
+    check (list string) "ordered failed task ids" shown_bad
+      (result |> member "unreadable_task_ids" |> to_list |> List.map to_string);
+    rows_of result
+  in
+  check int "empty workspace" 0 (List.length (check_listing 1 0 0 []));
+  damage "team:b";
+  damage "team:a";
+  check int "only damaged records" 0 (List.length (check_listing 1 0 2 [ "team:a" ]));
+  write_runs config 2;
+  let runs_dir = Filename.dirname (Filename.dirname (run_path "team:a")) in
+  if memory && Sys.file_exists runs_dir then Unix.rename runs_dir (runs_dir ^ ".mirror");
+  let first = check_listing 1 2 2 [ "team:a" ] in
+  check (list string) "damage does not displace the most recent task" ["task-002"]
+    (List.map (fun row -> row |> member "task_id" |> to_string) first);
+  check int "a larger query reports both missing records" 2
+    (List.length (check_listing 2 2 2 [ "team:a"; "team:b" ]))
+
+let test_list_unavailable () =
+  with_workspace @@ fun config ->
+  let root = Filename.dirname (Filename.dirname (Masc.Run_eio.run_json_path config "sample")) in
+  if Sys.file_exists root then Unix.rename root (root ^ ".old");
+  Fs_compat.save_file root "not a directory";
+  require_failure Tool_result.Runtime_failure Tool_result.Proven_pre_effect
+    (call config "masc_run_list" [])
+
+let test_missing_current_with_history memory () =
+  with_workspace ~memory @@ fun config ->
+  let id = "team:plan" in
+  let invoke name fields = call config name (("task_id", `String id) :: fields) in
+  ignore (require_success (invoke "masc_run_init" []));
+  ignore (require_success (invoke "masc_run_plan" [ "plan", `String "first" ]));
+  ignore (require_success (invoke "masc_run_plan" [ "plan", `String "second" ]));
+  let head = Masc.Run_eio.run_json_path config id in
+  let archive = Filename.concat (Filename.dirname head) "revisions/1.json" in
+  let read_archive () =
+    match Workspace_utils.read_json_doc config archive with
+    | Ok (Some saved) -> saved
+    | Ok None | Error _ -> fail "missing first plan"
+  in
+  let before = read_archive () in
+  let key = match Workspace_utils.key_of_path config head with
+    | Some key -> key
+    | None -> fail "no backend key for the task"
+  in
+  (match Workspace_utils.backend_delete config ~key with
+   | Ok true -> ()
+   | Ok false | Error _ -> fail "could not remove just the current record");
+  let refused = require_failure Tool_result.Runtime_failure Tool_result.Proven_pre_effect in
+  refused (invoke "masc_run_get" []);
+  refused (invoke "masc_run_init" []);
+  refused (invoke "masc_run_plan" [ "plan", `String "replacement" ]);
+  check bool "the read and writes left the history intact" true
+    (Yojson.Safe.equal before (read_archive ()));
+  check bool "no implicit new current record" false (Workspace_utils.backend_exists config ~key);
+  let listing = require_success (call config "masc_run_list" []) in
+  check (list string) "missing current record is disclosed" [id]
+    Yojson.Safe.Util.(listing |> member "unreadable_task_ids" |> to_list |> List.map to_string)
+
 let require_failed (result : Tool_result.result) =
   match result with
   | Tool_result.Failed _ -> ()
@@ -398,6 +473,11 @@ let test_task_names_and_text memory () =
     (rows_of listing |> List.map (fun row -> member "task_id" row |> to_string) |> List.sort String.compare)
 
 let () = run "Run tool workflow" [ "plan", [
+  test_case "partial file listing" `Quick (test_list_partial false);
+  test_case "partial memory listing without a mirror" `Quick (test_list_partial true);
+  test_case "unavailable runs directory" `Quick test_list_unavailable;
+  test_case "missing file head preserves history" `Quick (test_missing_current_with_history false);
+  test_case "missing memory head preserves history" `Quick (test_missing_current_with_history true);
   test_case "file revisions survive handoff and concurrent saves" `Quick (test_revisions false);
   test_case "memory revisions survive handoff and concurrent saves" `Quick (test_revisions true);
   test_case "archive failure, wrong snapshot and wrong task" `Quick test_archive_failure;

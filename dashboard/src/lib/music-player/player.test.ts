@@ -124,6 +124,30 @@ describe('the player of a page', () => {
     expect(heard.failures).toEqual([])
   })
 
+  it('plays a solo backing against the original clock and restores notes when solo is turned off', async () => {
+    const { heard, player: one } = player()
+    const clip = { sampleRate: 16, channels: [new Float32Array(64).fill(0.25)] }
+    const points = [{ tick: 0, seconds: 0 }]
+    const original = scale.slice()
+    let peak = 0
+    speakers.hear = (output, level) => { peak = Math.max(peak, output[0]![0]! * level) }
+    one.setBacking({ clip, points, solo: true })
+    one.play(as(scale), plain, 0)
+    await begun(heard)
+    await speakers.pass(SECOND / 4)
+    expect(peak).toBeCloseTo(0.25)
+    expect(one.backingTime).toBeGreaterThan(0.15)
+    expect(thread.ears[0]!.struck).toHaveLength(0)
+    one.setBacking({ clip, points, solo: false })
+    one.move(as(scale), plain, TICKS)
+    await begun(heard, 2)
+    await speakers.pass(SECOND / 4)
+    expect(thread.ears[0]!.struck.some(hit => hit.key === 62)).toBe(true)
+    expect(one.backingTime).toBeGreaterThan(0.6)
+    expect(scale).toEqual(original)
+    expect(heard.failures).toHaveLength(0)
+  })
+
   it('ignores reports sent before stop and restarts the recording at its revised offset', async () => {
     const { heard, player: one } = player()
     const clip = { sampleRate: 16, channels: [new Float32Array(64)] }

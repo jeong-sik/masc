@@ -6,6 +6,7 @@
   <title>Live Radio Receiver</title>
   <link rel="icon" href="/mark.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/dial.css">
+  <link rel="stylesheet" href="/live.css">
 </head>
 <body>
   <main class="shell">
@@ -60,6 +61,7 @@
             </div>
             <button type="button" id="hear" class="btn-primary full" hidden>Unmute Audio</button>
             <div class="listen-bar">
+              <button type="button" id="live-open" class="btn-secondary" aria-haspopup="dialog" hidden>Talk to the station</button>
               <button type="button" id="preferred-player" class="btn-secondary" aria-expanded="false" aria-controls="player-panel">
                 <span id="player-caption">Player</span> <span id="player-current">Automatic</span>
               </button>
@@ -310,6 +312,50 @@
     </div>
   </main>
 
+  <dialog id="live-room" aria-labelledby="live-title" aria-describedby="live-about">
+    <div class="call-head">
+      <div><small id="live-channel"></small><h2 id="live-title"></h2></div>
+      <button type="button" id="live-dismiss" class="btn-secondary"></button>
+    </div>
+    <div class="call-modes">
+      <button type="button" id="live-listener" aria-pressed="true"></button>
+      <button type="button" id="live-studio" aria-pressed="false"></button>
+    </div>
+    <p id="live-about"></p>
+    <label id="live-topic" hidden>
+      <span id="live-topic-label"></span>
+      <textarea id="live-opening" rows="2" maxlength="160"></textarea>
+    </label>
+    <div class="call-state">
+      <strong id="live-call-state" role="status"></strong><span id="live-usage"></span>
+    </div>
+    <div id="live-lines" hidden>
+      <div><b id="live-left-name"></b><p id="live-left"></p></div>
+      <div><b id="live-right-name"></b><p id="live-right"></p></div>
+    </div>
+    <section id="live-facts" hidden>
+      <h3 id="live-programme"></h3>
+      <dl>
+        <dt id="live-current-label"></dt><dd id="live-current"></dd>
+        <dt id="live-previous-label"></dt><dd id="live-previous"></dd>
+      </dl>
+    </section>
+    <section id="live-draft" hidden>
+      <h3 id="live-draft-title"></h3>
+      <p id="live-song"></p><p id="live-message"></p>
+      <button class="btn-secondary" type="button" id="live-apply"></button>
+      <small id="live-review" role="status"></small>
+    </section>
+    <footer>
+      <p id="live-fee"></p>
+      <div class="call-controls">
+        <button type="button" id="live-start" class="btn-primary"></button>
+        <button type="button" id="live-mute" class="btn-secondary" aria-pressed="false" hidden></button>
+        <button type="button" id="live-stop" class="btn-primary" hidden></button>
+      </div>
+    </footer>
+  </dialog>
+
   <script src="/listening.js" defer></script>
   <script src="/mixer.js" defer></script>
   <script src="/weather.js" defer></script>
@@ -329,6 +375,9 @@
   <script src="/nacre.js" defer></script>
   <script src="/replay.js" defer></script>
   <script src="/notes.js" defer></script>
+  <script src="/live_tools.js" defer></script>
+  <script src="/live_audio.js" defer></script>
+  <script src="/live_room.js" defer></script>
   <script src="/app.js" defer></script>
 </body>
 </html>

@@ -49,7 +49,11 @@ function writePart(tree, { source, value, index }) {
   if (source.heads.length) {
     const notes = source.heads.map((original, i) => {
       const head = tree.create('Notes', original), old = source.beat.notes[i]
-      if (index) for (const key of fingers) one(head, key)?.remove()
+      if (index) {
+        // The tied continuation has no new attack.
+        tree.noteSound.delete(attr(head, 'id'))
+        for (const key of fingers) one(head, key)?.remove()
+      }
       const tie = child(head, 'Tie')
       tie.setAttribute('origin', String(index + 1 < source.parts.length || old.isTieOrigin))
       tie.setAttribute('destination', String(index > 0 || old.isTieDestination))

@@ -88,7 +88,14 @@ let test_recommendation () =
     (S.recommend ~host:mac [probe mac [] S.Docker] = None);
   let msb = probe linux [] S.Microsandbox in
   check bool "msb is unsupported even before executable discovery" true
-    (match msb.state with S.Unsupported_capability _ -> true | _ -> false)
+    (match msb.state with S.Unsupported_capability _ -> true | _ -> false);
+  let open Yojson.Safe.Util in
+  let catalog = S.catalog_json ~host:linux [msb] in
+  match member "candidates" catalog |> to_list with
+  | [row] ->
+    check (list string) "the unsupported runtime advertises no network mode" []
+      (row |> member "capabilities" |> member "network_modes" |> to_list |> List.map to_string)
+  | _ -> fail "missing or ambiguous Microsandbox catalog entry"
 let kata_info = ["nerdctl";"info";"--format";"{{json .}}"], Ok {|{"OSType":"linux"}|}
 let kata_ready = [kata_info; ["kata-runtime";"check";"--no-network-checks"], Ok ""]
 let test_kata_prerequisites () =

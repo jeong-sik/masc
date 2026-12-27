@@ -463,6 +463,19 @@ let sandbox_image_kind ~config target =
   (keeper_field ~config target "keeper.sandbox_image").kind
 ;;
 
+let policy_backends ~config target =
+  let open Yojson.Safe.Util in
+  match Config_schema_projection.read ~base_path:config.Workspace.base_path ~target () with
+  | Error _ -> Alcotest.fail "cannot load the Keeper schema"
+  | Ok schema ->
+    let fields = Config_schema_projection.schema_data_to_json schema
+      |> member "categories" |> to_list
+      |> List.concat_map (fun category -> member "fields" category |> to_list) in
+    match List.find_opt (fun row -> member "full_key" row = `String "keeper.network_mode") fields with
+    | None -> Alcotest.fail "the network editor is missing"
+    | Some row -> member "policy_backends" row |> to_list |> List.map to_string
+;;
+
 let test_create_firecracker_keeper () =
   with_fixture (fun ~config fx ->
     let name = "firecracker-made" in
@@ -474,11 +487,21 @@ let test_create_firecracker_keeper () =
          | Some value -> value
          | None -> Alcotest.fail "Firecracker is missing from the runtime picker")
       | _ -> Alcotest.fail "the VM backend cannot be selected" in
+    let supported = policy_backends ~config Config_schema_projection.Target_keeper_create in
+    Alcotest.(check bool) "the creation editor offers policy for this runtime" true
+      (List.mem selected supported);
     let changes =
       [ instructions; set_keeper "sandbox_profile" "microvm"; set_keeper "sandbox_image" "base"
       ; set_keeper "microvm_backend" selected; set_keeper "network_mode" "policy" ] in
     Alcotest.(check int) "Keeper created" 200
       (status_of (create ~changes ~config ~caller:(Some (admin_caller fx)) ~dry_run:false name));
+    let settings = policy_backends ~config (Config_schema_projection.Target_keeper name) in
+    List.iter (fun backend ->
+        let id = Keeper_microvm_backend.to_string backend in
+        let proxy = Option.is_some (Keeper_microvm_backend.policy_transport backend) in
+        Alcotest.(check bool) ("creation offers a working proxy for " ^ id) proxy (List.mem id supported);
+        Alcotest.(check bool) ("settings offer a working proxy for " ^ id) proxy (List.mem id settings))
+      Keeper_microvm_backend.all;
     match Keeper_types_profile.load_keeper_profile_defaults_result_for_base_path
             ~base_path:config.Workspace.base_path name with
     | Error error -> Alcotest.fail error.detail

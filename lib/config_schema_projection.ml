@@ -1840,6 +1840,20 @@ let entity_to_json = function
 ;;
 
 let field_spec_to_json (f : field_spec) =
+  (* Both Keeper editors offer the same policy routes as the host catalog.
+     Reading a schema must not probe the host or start a guest. *)
+  let network_members =
+    if String.equal f.full_key (Keeper_toml_key.full_name Keeper_toml_key.Network_mode)
+    then
+      let module Backend = Keeper_microvm_backend in
+      let supported =
+        Backend.all |> List.filter_map (fun backend ->
+          Option.map (fun _ -> `String (Backend.to_string backend))
+            (Backend.policy_transport backend))
+      in
+      [ "policy_backends", `List supported ]
+    else []
+  in
   let env_members =
     match f.env with
     | Some { name; precedence } ->
@@ -1877,6 +1891,7 @@ let field_spec_to_json (f : field_spec) =
        ; "problem", Json_encode.string_opt f.problem
        ]
      @ Config_field_kind.wire_members f.kind
+     @ network_members
      @ entity_members)
 ;;
 

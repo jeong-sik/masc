@@ -147,8 +147,22 @@ With `exec_shim_notices` set, the probe also writes the shim's license notice
 archive (`masc-exec-shim-licenses-linux-<arch>.tar.gz`) the way the release build
 does; the candidate's `build-shim.sh` must accept `--notices`.
 
-`pr-check.yml` offers optional explicit `workflow_dispatch` source/config syntax
-and committed-credential checks. With `native-tui-source-sha`, it also offers an
+To check dashboard work on a branch without starting Rocq, the server build
+or the radio tests, use the manual workflow on a ref that includes the action.
+Pass the full lowercase SHA of the commit to compare against.
+
+```sh
+gh workflow run pr-check.yml --ref "$branch" -f dashboard_since="$base_sha"
+```
+
+This runs the credential scan and the same [dashboard action](../.github/actions/check-dashboard/action.yml)
+as a PR. It checks Relay, types, module reachability, layout and lint, then
+runs tests related to added or modified files. An invalid or unavailable base
+fails the dashboard job. Omitting the input skips it. The manual result does
+not count as the PR's `dashboard` job. Dispatching `pr-type-check.yml` still
+requests the server, radio and proof checks even with `dashboard_since` set.
+
+With `native-tui-source-sha`, `pr-check.yml` also offers an
 exact-source macOS TUI artifact and focused behavior checks. The default native
 scenario is `detail-ownership`; `workspace-files` packages its matching server
 and checks Git file discovery, workspace ownership and file confidentiality.

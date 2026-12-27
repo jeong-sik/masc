@@ -3,6 +3,11 @@ name: Minimal manual checks
 on:
   workflow_dispatch:
     inputs:
+      dashboard_since:
+        description: Check the dashboard on this ref against a full commit SHA. Leave empty to skip.
+        required: false
+        default: ''
+        type: string
       dashboard-relay-source-sha:
         description: Optional dashboard commit for a Relay patch (full lowercase commit SHA)
         required: false
@@ -54,6 +59,19 @@ jobs:
     with:
       source-sha: ${{ inputs.native-tui-source-sha }}
       scenario: ${{ inputs.native-tui-scenario }}
+
+  dashboard-manual:
+    name: Manual dashboard checks
+    if: inputs.dashboard_since != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/check-dashboard
+        with:
+          since: ${{ inputs.dashboard_since }}
 
   dashboard-relay:
     if: inputs.dashboard-relay-source-sha != ''

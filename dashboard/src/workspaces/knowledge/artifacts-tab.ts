@@ -211,7 +211,8 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
   const [checksList, setChecksList] = useState<Result<ArtifactCheckList, string> | null>(null)
   const [togglingCheckId, setTogglingCheckId] = useState<string | null>(null)
 
-  const [doc, setDoc] = useState<ArtifactDocumentData | null>(null)
+  const [loadedDoc, setDoc] = useState<ArtifactDocumentData | null>(null)
+  const doc = loadedDoc?.artifact.id === selectedId ? loadedDoc : null
   const [docError, setDocError] = useState<string | null>(null)
   const [htmlHydration, setHtmlHydration] = useState<HtmlHydrationState | null>(null)
   const themeRevision = useThemeRevision('document')
@@ -326,12 +327,12 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
     if (first !== null) setOpenTabIds((tabs) => (tabs.includes(first) ? tabs : [...tabs, first]))
   }, [artifacts, listCurrent, props.entityId])
 
-  const loadDocument = useCallback(async (id: string, revision: string | null, signal?: AbortSignal) => {
+  const loadDocument = useCallback(async (id: string, revision: string | null, signal: AbortSignal) => {
     if (!canAccessMemberWorkspace(authSession.peek())) return
     const before = lastShareAnswer.current
     setDocError(null)
     const res = await fetchPublishedArtifactGql(id, revision ?? undefined, { signal })
-    if (signal?.aborted) return
+    if (signal.aborted) return
     if (!res.ok) {
       setDocError(res.error.message)
       return
@@ -378,7 +379,6 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
         })
       }
     }
-    if (signal?.aborted) return
     const incoming = documentShare(id, res.value)
     // A read already in flight cannot settle an uncertain change. A later
     // read or the control's recheck can, even at the previous version.
@@ -398,7 +398,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
   })
   const rereadShown = useCallback((artifactId: string) => {
     const shown = shownRef.current
-    if (shown.id !== artifactId) return // the reader is elsewhere; that document reads its own state
+    if (!mountedRef.current || shown.id !== artifactId) return
     const ctrl = new AbortController()
     docAbortRef.current?.abort()
     docAbortRef.current = ctrl
@@ -418,19 +418,17 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
   useLayoutEffect(() => followShareRequests({ epoch, receive: adoptShare, reread: rereadShown }),
     [epoch, adoptShare, rereadShown])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     shownRef.current = { id: selectedId, revision: selectedRevision }
-    docAbortRef.current?.abort()
+    lastShareAnswer.current = null
     setDoc(null)
     setHtmlHydration(null)
-    if (!selectedId) return
-    const ctrl = new AbortController()
-    docAbortRef.current = ctrl
-    void loadDocument(selectedId, selectedRevision, ctrl.signal)
-    return () => {
-      ctrl.abort()
-    }
-  }, [selectedId, selectedRevision, epoch, loadDocument])
+    return () => { docAbortRef.current?.abort() }
+  }, [selectedId, selectedRevision, epoch])
+
+  useEffect(() => {
+    if (selectedId) rereadShown(selectedId)
+  }, [selectedId, selectedRevision, epoch, rereadShown])
 
   const activeArtifact = doc?.artifact
     ?? (selectedId ? artifacts.find((a) => a.id === selectedId) ?? importedById[selectedId]?.artifact ?? null : null)
@@ -1029,13 +1027,16 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
   }, [])
 
   const handleEditorPublished = useCallback((newRev: number) => {
-    if (!activeEditorId) return
+    if (!activeEditorId || !mountedRef.current || !isEpochCurrent(epoch)
+      || shownRef.current.id !== activeEditorId) return
     handleInitialDraftConsumed(activeEditorId)
     const published = String(newRev)
-    setSelectedRevision(published)
     void loadList('manual')
-    void loadDocument(activeEditorId, published)
-  }, [activeEditorId, handleInitialDraftConsumed, loadList, loadDocument])
+    // Selecting another revision starts the cancellable document read above.
+    // An already-current publication keeps the selection and needs a reread.
+    if (shownRef.current.revision === published) rereadShown(activeEditorId)
+    else setSelectedRevision(published)
+  }, [activeEditorId, epoch, handleInitialDraftConsumed, loadList, rereadShown])
 
   const handleEditorClose = useCallback(() => {
     if (!activeEditorId) return

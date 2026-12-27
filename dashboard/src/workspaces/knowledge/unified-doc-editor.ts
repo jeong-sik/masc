@@ -1258,7 +1258,7 @@ export function ArtifactDraftEditor({
             'success',
           )
           await syncFromServer()
-          onPublished?.(outcome.base_publication)
+          if (mountedRef.current) onPublished?.(outcome.base_publication)
           break
         case 'publication_moved':
           setPublishNotice({ kind: 'moved', latest: outcome.latest, message: outcome.message })

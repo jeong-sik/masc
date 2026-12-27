@@ -179,6 +179,23 @@ it('keeps the other tab’s unsent word when saving and removing a word', async 
   }
 })
 
+it('retries the original picture even if another picture has the same note at the same place', async () => {
+  const left = { ...remark, picture: 'a'.repeat(64) }
+  const other = { ...kept, picture: 'b'.repeat(64) }
+  await offlineTab(left)
+  const sent: unknown[] = []
+  const next = tab(async action => {
+    if (action.kind === 'design') return page([other])
+    sent.push(action)
+    return ok({ status: 'confirmed', result: { ...left, id: 4, at: 2 } })
+  })
+  await next.send(bakery)
+  await vi.waitFor(() => expect(next.of(bakery).map(note => note.way.kind)).toEqual(['kept', 'kept']))
+  expect(sent).toEqual([{ kind: 'pin', design: bakery, ...left }])
+  expect(next.of(bakery).map(note => note.picture).sort()).toEqual([left.picture, other.picture])
+  expect(localStorage.length).toBe(0)
+})
+
 it('neither shows nor sends to one account what another left in two tabs', async () => {
   const sent: unknown[] = []
   const openTab = (scope: string) => {

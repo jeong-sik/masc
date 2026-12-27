@@ -75,6 +75,8 @@ export interface Round {
 export interface Word {
   readonly draft: number
   readonly frame: string
+  /** A position by itself does not identify a drawing. */
+  readonly picture?: string
   readonly x: number
   readonly y: number
   readonly say: string
@@ -194,9 +196,14 @@ const RoundShape: WireSchema<Round> = Schema.Struct({
 }).pipe(Schema.filter<Round>(({ order, answer }) => answer?.answer !== 'this' || order.includes(answer.draft)
   || 'The answer names a draft that was not shown'))
 
+const wordFields = {
+  draft: FromOne, frame: Schema.NonEmptyString, picture: Schema.optional(Sha),
+  x: Schema.NonNegativeInt, y: Schema.NonNegativeInt, say: Schema.String,
+}
+export const readWord = Schema.decodeUnknownSync(Schema.Struct(wordFields))
+
 const PinShape: WireSchema<Pin> = Schema.Struct({
-  id: FromOne, draft: FromOne, frame: Schema.NonEmptyString, x: Schema.NonNegativeInt, y: Schema.NonNegativeInt,
-  mark: Schema.optional(Schema.String), on: Schema.optional(Schema.String), say: Schema.String, at: Seconds,
+  ...wordFields, id: FromOne, mark: Schema.optional(Schema.String), on: Schema.optional(Schema.String), at: Seconds,
 })
 
 const CardShape: WireSchema<Card> = Schema.Struct({

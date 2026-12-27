@@ -4,8 +4,7 @@
 
 import { signal, type Signal } from '@preact/signals-react'
 import { readPersistedValue } from '../../lib/persisted-ui-signal'
-import { Schema, type WireSchema } from '../../lib/wire-schema'
-import type { Pin, Word } from './design-answers'
+import { readWord, type Pin, type Word } from './design-answers'
 import type { Line } from './design-line'
 import { troubleIn, type DesignStore } from './design-store'
 
@@ -28,14 +27,10 @@ interface Going {
   readonly way: Exclude<Way, { readonly kind: 'kept' }>
 }
 
-/** The same words at the same place are one. */
-const keyOf = ({ draft, frame, x, y, say }: Word) => JSON.stringify([draft, frame, x, y, say])
-const wordOf = ({ draft, frame, x, y, say }: Word): Word => ({ draft, frame, x, y, say })
-
-const WordShape: WireSchema<Word> = Schema.Struct({
-  draft: Schema.Int, frame: Schema.String, x: Schema.Int, y: Schema.Int, say: Schema.String,
-})
-const readWord = Schema.decodeUnknownSync(WordShape)
+/** Only another note on the very same picture can confirm a lost write. */
+const keyOf = ({ draft, frame, x, y, say, picture }: Word) =>
+  JSON.stringify([draft, frame, x, y, say, ...(picture === undefined ? [] : [picture])])
+const wordOf = ({ draft, frame, x, y, say, picture }: Word): Word => ({ draft, frame, x, y, say, picture })
 
 export interface Pins {
   /** Every word of a design. */

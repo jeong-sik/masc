@@ -5,8 +5,10 @@ open Result.Syntax
 module Blocks = Block_events
 module State = Openai_stream_state
 
-let member = Yojson.Safe.Util.member
-let malformed reason = raise (Backend_gemini.Gemini_api_error reason)
+(* A chunk that contradicts the ones before it. *)
+exception Contradicts of string
+
+let contradicts reason = raise (Contradicts reason)
 
 let message_start (chunk : Gemini_wire.gemini_chunk) (t : State.t) =
   match chunk.gem_model with
@@ -14,7 +16,7 @@ let message_start (chunk : Gemini_wire.gemini_chunk) (t : State.t) =
   | Some raw_model ->
     (match Model_id.of_string raw_model, t.gemini_model with
      | Error reason, _ ->
-       malformed (Printf.sprintf "gemini.modelVersion invalid: %s" reason)
+       contradicts (Printf.sprintf "gemini.modelVersion invalid: %s" reason)
      | Ok model, None ->
        let start =
          MessageStart { id = ""; model = Model_id.to_string model; usage = None }
@@ -22,15 +24,15 @@ let message_start (chunk : Gemini_wire.gemini_chunk) (t : State.t) =
        State.emit start { t with gemini_model = Some model }
      | Ok model, Some first when Model_id.equal first model -> t
      | Ok _, Some _ ->
-       malformed "gemini.modelVersion changed within one streamed response")
+       contradicts "gemini.modelVersion changed within one streamed response")
 ;;
 
 (* {1 Parts} *)
 
-let is_thought = Cli_common_json.member_bool "thought"
-
-let is_spoken_thought part =
-  is_thought part && not (String.equal (Cli_common_json.member_str "text" part) "")
+let is_spoken_thought (part : Gemini_part.t) =
+  match part.payload with
+  | Text { thought; text } -> thought && not (String.equal text "")
+  | Function_call _ | Inline_data _ -> false
 ;;
 
 let clock (chunk : Gemini_wire.gemini_chunk) t =
@@ -78,62 +80,48 @@ let text_part ~thought text signature blocks =
   | false, None -> Blocks.text text blocks
 ;;
 
-let media_part inline_data signature blocks =
-  let target, block = Backend_gemini.media_content_block_of_inline_data inline_data in
-  let content_type, delta =
-    match block with
-    | Image { media_type; source } -> "image", MediaDelta { media_type; source }
-    | Audio { media_type; source } -> "audio", MediaDelta { media_type; source }
-    | Document { media_type; source } -> "document", MediaDelta { media_type; source }
-    | Text _
-    | Thinking _
-    | ReasoningDetails _
-    | RedactedThinking _
-    | ToolUse _
-    | ToolReference _
-    | ToolResult _ ->
-      malformed "Gemini inlineData decoder produced a non-media content block"
+let media_part (media : Gemini_part.media) delta signature blocks =
+  let target, content_type =
+    match media with
+    | Image -> Backend_gemini.Gemini_image_part, "image"
+    | Audio -> Backend_gemini.Gemini_audio_part, "audio"
+    | Document -> Backend_gemini.Gemini_document_part, "document"
   in
   match signature with
   | Some signature -> signed_part ~target ~content_type delta signature blocks
   | None -> fst (Blocks.add_block ~content_type delta blocks)
 ;;
 
-let function_call part_index call signature blocks =
-  let args =
-    match member "args" call with
-    | `Null -> `Assoc []
-    | args -> args
-  in
+let function_call ~part_index ~id ~name ~args signature blocks =
   let carrier =
     Option.map
       (fun thought_signature tool_use_id ->
          Backend_gemini.gemini_thought_signature_payload ~tool_use_id ~thought_signature)
       signature
   in
-  let+ blocks, tool_call =
+  let+ blocks, call =
     Blocks.tool_call
       ?carrier
       ~protocol:"gemini"
       ~wire_index:part_index
-      ~id:(Yojson.Safe.Util.to_string_option (member "id" call))
-      ~name:(Some (Cli_common_json.member_str "name" call))
+      ~id
+      ~name:(Some name)
       ~unnamed:Is_a_new_call
       blocks
   in
   let arguments = Openai_wire.Args_complete (Yojson.Safe.to_string args) in
-  Blocks.tool_arguments tool_call (Some arguments) blocks
+  Blocks.tool_arguments call (Some arguments) blocks
 ;;
 
-(* [validate_gemini_part] lets a part through that holds exactly one thing:
-   text, a call or media. *)
-let read_part (part_index, part) (t : State.t) =
-  let signature = Backend_gemini.thought_signature_of_part part in
+let read_part (part_index, ({ payload; signature } : Gemini_part.t)) (t : State.t) =
   let+ blocks =
-    match member "text" part, member "functionCall" part with
-    | `String text, _ -> Ok (text_part ~thought:(is_thought part) text signature t.blocks)
-    | _, (`Assoc _ as call) -> function_call part_index call signature t.blocks
-    | _, _ -> Ok (media_part (member "inlineData" part) signature t.blocks)
+    match payload with
+    | Text { thought; text } -> Ok (text_part ~thought text signature t.blocks)
+    | Function_call { id; name; args } ->
+      function_call ~part_index ~id ~name ~args signature t.blocks
+    | Inline_data { media; media_type; data } ->
+      let delta = MediaDelta { media_type; source = Base64 data } in
+      Ok (media_part media delta signature t.blocks)
   in
   { t with blocks }
 ;;
@@ -168,26 +156,11 @@ let read_chunk (chunk : Gemini_wire.gemini_chunk) t =
   finish chunk t
 ;;
 
-let rec validate_gemini_parts position = function
-  | [] -> Ok ()
-  | part :: rest ->
-    let* () = Gemini_wire.validate_gemini_part ~position part in
-    validate_gemini_parts (position + 1) rest
-;;
-
 type gemini_chunk_to_events_error = { reason : string }
 
-let gemini_chunk_to_events stream (chunk : Gemini_wire.gemini_chunk) =
-  match validate_gemini_parts 0 chunk.gem_parts with
-  | Error reason -> Error { reason = "gemini_sse_chunk_shape_failure: " ^ reason }
-  | Ok () ->
-    (try Ok (State.advance stream (read_chunk chunk)) with
-     | Backend_gemini.Gemini_api_error reason ->
-       Error { reason = "gemini_sse_chunk_decode_failure: " ^ reason }
-     | Yojson.Safe.Util.Type_error (reason, _) ->
-       Error { reason = "gemini_sse_chunk_decode_type_error: " ^ reason }
-     | Yojson.Safe.Util.Undefined (reason, _) ->
-       Error { reason = "gemini_sse_chunk_decode_undefined: " ^ reason }
-     | Invalid_argument reason ->
-       Error { reason = "gemini_sse_chunk_decode_invalid_argument: " ^ reason })
+let gemini_chunk_to_events stream chunk =
+  match State.advance stream (read_chunk chunk) with
+  | events -> Ok events
+  | exception Contradicts reason ->
+    Error { reason = "gemini_sse_chunk_decode_failure: " ^ reason }
 ;;

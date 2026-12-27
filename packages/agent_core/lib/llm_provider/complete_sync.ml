@@ -191,6 +191,18 @@ let parse_sync_response_projected ~project ?generation_dispatch ?(http_status = 
     without_observation (provider_parse_failure
       ~parser:(Provider_config.string_of_provider_kind provider_kind)
       message)
+  | Backend_gemini.Unread_part (Malformed_part reason) ->
+    without_observation (provider_parse_failure
+      ~parser:(Provider_config.string_of_provider_kind provider_kind)
+      reason)
+  | Backend_gemini.Unread_part (Unsupported_part kind) ->
+    (* The same failure a stream makes of this part. *)
+    let unsupported =
+      Types.Stream_unsupported_part
+        { provider_kind; part = Gemini_part.unsupported_wire_name kind; raw = body }
+    in
+    without_observation
+      (Error (Complete_stream_error.project_stream_error unsupported).error)
   | Backend_gemini.Gemini_api_error message ->
     without_observation (Error
       (Http_error.HttpError

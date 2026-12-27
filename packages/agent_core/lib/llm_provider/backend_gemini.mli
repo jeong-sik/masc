@@ -32,6 +32,13 @@ val project_history
 
 exception Gemini_api_error of string
 
+(** A part of an answer that did not become content. *)
+type unread_part =
+  | Malformed_part of string  (** Which member is wrong, and how. *)
+  | Unsupported_part of Gemini_part.unsupported
+
+exception Unread_part of unread_part
+
 type request_artifact
 
 val request_json : request_artifact -> Yojson.Safe.t
@@ -104,7 +111,10 @@ val build_request_artifact_result
   -> unit
   -> (request_artifact, string) result
 
-(** Parse a Gemini [generateContent] response JSON into {!Types.api_response}. *)
+(** Parse a Gemini [generateContent] response JSON into {!Types.api_response}.
+    @raise Gemini_api_error for an error Gemini reports.
+    @raise Unread_part
+      for the first part that {!Gemini_part.read} does not turn into content. *)
 val parse_response : Yojson.Safe.t -> Types.api_response
 
 (** Map the Gemini [finishReason] vocabulary to the canonical stop reason.
@@ -144,20 +154,6 @@ val gemini_part_thought_signature_payload
   :  target:gemini_part_signature_target
   -> thought_signature:string
   -> string
-
-(** Decode an optional Gemini wire [thoughtSignature]. Missing/null returns
-    [None]; blank or non-string values fail closed with {!Gemini_api_error}.
-    Shared by synchronous and streaming response paths.
-    @since 0.211.4 *)
-val thought_signature_of_part : Yojson.Safe.t -> string option
-
-(** Decode a Gemini [inlineData] object to its closed replay target and AGENT_CORE
-    media block. Missing/blank fields and malformed MIME types fail closed.
-    Shared by synchronous and streaming response paths.
-    @since 0.211.4 *)
-val media_content_block_of_inline_data
-  :  Yojson.Safe.t
-  -> gemini_part_signature_target * Types.content_block
 
 (** Extract [contents] and optional [systemInstruction] from already admitted
     messages. Native media inside function responses requires the exact

@@ -22,6 +22,8 @@
   synthetic_stream
   ollama_stream
   gemini_stream
+  gemini_json
+  gemini_usage
   responses_stream
   responses_output
   responses_item

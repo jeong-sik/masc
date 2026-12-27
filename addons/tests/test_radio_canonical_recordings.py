@@ -2181,6 +2181,151 @@ esac
         mock_seed_checked.assert_called_once()
         self.assertEqual(self.store.get_resolution(sp_seed["id"])["status"], "error")
 
+    async def test_unexpected_sibling_lookup_exceptions_warn_and_propagate_cancellation(self):
+        ap_hit = {
+            "id": "apple:801", "apple_song": "801", "source": "apple_music",
+            "artist": "WarnArt", "title": "WarnSong", "seconds": 195, "isrc": "USWRN2400801",
+            "url": "https://music.apple.com/kr/song/801",
+        }
+        sp_hit = {
+            "id": "spotify:track:8888888888888888888888", "source": "spotify",
+            "artist": "WarnArt", "title": "WarnSong", "seconds": 195, "isrc": "USWRN2400802",
+            "url": "https://open.spotify.com/track/8888888888888888888888",
+        }
+
+        def make_searcher(same: dict[str, str], *, queries=("initial query",), us_bridge_query=None):
+            decider = ScriptedProgram(same, queries=queries, us_bridge_query=us_bridge_query)
+            return TrackSearcher(
+                self.store, allow_youtube=False, allow_live_network=True,
+                apple_token_file=self.apple_file, spotify_toml=self.spotify_file,
+                apple_origin="https://radio.example.org", recording_decider=decider,
+            )
+
+        # 1. Unexpected exception in ISRC sibling gather logs WARNING with exc_info and records error.
+        sp_seed = self.store.upsert_track(
+            track_id="spotify:track:8111111111111111111111", source=TrackSource.SPOTIFY,
+            artist="WarnArt", title="WarnSong", seconds=195, isrc="USWRN2400811",
+        )
+        s_isrc = make_searcher({})
+        with (
+            patch.object(s_isrc, "_lookup_apple_by_isrc_checked_sync", side_effect=KeyError("apple_isrc_bug")),
+            self.assertLogs("radio.search", level="WARNING") as logs,
+        ):
+            await s_isrc.resolve_track_bundle_async(sp_seed["id"], country="KR")
+        self.assertTrue(any("KeyError" in msg and "apple_isrc_bug" in msg for msg in logs.output), logs.output)
+        self.assertTrue(any(rec.exc_info is not None for rec in logs.records))
+        self.assertEqual(self.store.get_resolution(sp_seed["id"])["status"], "error")
+
+        # 2. CancelledError in ISRC sibling gather is propagated, not swallowed or recorded as error.
+        sp_cancel = self.store.upsert_track(
+            track_id="spotify:track:8222222222222222222222", source=TrackSource.SPOTIFY,
+            artist="WarnArt", title="CancelSong", seconds=195, isrc="USWRN2400822",
+        )
+        s_cancel_isrc = make_searcher({})
+        with patch.object(s_cancel_isrc, "_lookup_apple_by_isrc_checked_sync", side_effect=asyncio.CancelledError):
+            with self.assertRaises(asyncio.CancelledError):
+                await s_cancel_isrc.resolve_track_bundle_async(sp_cancel["id"], country="KR")
+        self.assertIsNone(self.store.get_resolution(sp_cancel["id"]))
+
+        # 3. Unexpected exceptions in catalog gather emit WARNINGs; CancelledError propagates.
+        yt_gather = self.store.upsert_track(
+            track_id="WRNGATH0001", source=TrackSource.YOUTUBE,
+            artist="WarnArt", title="GatherSong", seconds=195, channel="WarnArt - Topic",
+        )
+        s_gather = make_searcher({})
+        with (
+            patch.object(s_gather, "_search_apple_catalog_sync", side_effect=TypeError("apple_gather_bug")),
+            patch.object(s_gather, "_search_spotify_api_sync", side_effect=AttributeError("spotify_gather_bug")),
+            self.assertLogs("radio.search", level="WARNING") as logs,
+        ):
+            await s_gather.resolve_track_bundle_async(yt_gather["id"], country="KR")
+        self.assertTrue(any("TypeError" in msg and "apple_gather_bug" in msg for msg in logs.output), logs.output)
+        self.assertTrue(any("AttributeError" in msg and "spotify_gather_bug" in msg for msg in logs.output), logs.output)
+        self.assertEqual(self.store.get_resolution(yt_gather["id"])["status"], "error")
+
+        yt_cancel = self.store.upsert_track(
+            track_id="WRNCANC0001", source=TrackSource.YOUTUBE,
+            artist="WarnArt", title="CancelGather", seconds=195, channel="WarnArt - Topic",
+        )
+        s_cancel_cat = make_searcher({})
+        with (
+            patch.object(s_cancel_cat, "_search_apple_catalog_sync", side_effect=asyncio.CancelledError),
+            patch.object(s_cancel_cat, "_search_spotify_api_sync", return_value=[]),
+        ):
+            with self.assertRaises(asyncio.CancelledError):
+                await s_cancel_cat.resolve_track_bundle_async(yt_cancel["id"], country="KR")
+        self.assertIsNone(self.store.get_resolution(yt_cancel["id"]))
+
+        # 4. Apple-matched fallback blocks (Spotify ISRC + Spotify clean search) both log WARNING.
+        yt_ap_fb = self.store.upsert_track(
+            track_id="WRNAPFB0001", source=TrackSource.YOUTUBE,
+            artist="WarnArt", title="AppleFallback", seconds=195, channel="WarnArt - Topic",
+        )
+        s_ap_fb = make_searcher({"apple:801": "tier_1"})
+        with (
+            patch.object(s_ap_fb, "_search_apple_catalog_sync", return_value=[ap_hit]),
+            patch.object(s_ap_fb, "_search_spotify_api_sync", side_effect=[[], TypeError("sp_clean_bug")]),
+            patch.object(s_ap_fb, "_lookup_spotify_by_isrc_sync", side_effect=KeyError("sp_isrc_bug")),
+            self.assertLogs("radio.search", level="WARNING") as logs,
+        ):
+            await s_ap_fb.resolve_track_bundle_async(yt_ap_fb["id"], country="KR")
+        self.assertTrue(any("KeyError" in msg and "sp_isrc_bug" in msg for msg in logs.output), logs.output)
+        self.assertTrue(any("TypeError" in msg and "sp_clean_bug" in msg for msg in logs.output), logs.output)
+        self.assertEqual(self.store.get_resolution(yt_ap_fb["id"])["status"], "error")
+
+        # 5. Spotify-matched fallback blocks (Apple ISRC + Apple clean search) both log WARNING.
+        yt_sp_fb = self.store.upsert_track(
+            track_id="WRNSPFB0001", source=TrackSource.YOUTUBE,
+            artist="WarnArt", title="SpotifyFallback", seconds=195, channel="WarnArt - Topic",
+        )
+        s_sp_fb = make_searcher({"spotify:track:8888888888888888888888": "tier_1"})
+        with (
+            patch.object(s_sp_fb, "_search_apple_catalog_sync", side_effect=[[], AttributeError("ap_clean_bug")]),
+            patch.object(s_sp_fb, "_search_spotify_api_sync", return_value=[sp_hit]),
+            patch.object(s_sp_fb, "_lookup_apple_by_isrc_checked_sync", side_effect=KeyError("ap_isrc_bug")),
+            self.assertLogs("radio.search", level="WARNING") as logs,
+        ):
+            await s_sp_fb.resolve_track_bundle_async(yt_sp_fb["id"], country="KR")
+        self.assertTrue(any("KeyError" in msg and "ap_isrc_bug" in msg for msg in logs.output), logs.output)
+        self.assertTrue(any("AttributeError" in msg and "ap_clean_bug" in msg for msg in logs.output), logs.output)
+        self.assertEqual(self.store.get_resolution(yt_sp_fb["id"])["status"], "error")
+
+        # 6. US bridge search and US bridge ISRC lookup blocks both log WARNING.
+        yt_us_search = self.store.upsert_track(
+            track_id="WRNUSS00001", source=TrackSource.YOUTUBE,
+            artist="WarnArt", title="UsBridgeSearch", seconds=195, channel="WarnArt - Topic",
+        )
+        s_us_search = make_searcher({}, us_bridge_query="WarnArt UsBridgeSearch")
+        with (
+            patch.object(
+                s_us_search, "_search_apple_catalog_sync",
+                side_effect=lambda _q, _lim, cc, **_kw: (_ for _ in ()).throw(RuntimeError("us_search_bug")) if cc == "US" else [],
+            ),
+            patch.object(s_us_search, "_search_spotify_api_sync", return_value=[]),
+            self.assertLogs("radio.search", level="WARNING") as logs,
+        ):
+            await s_us_search.resolve_track_bundle_async(yt_us_search["id"], country="KR")
+        self.assertTrue(any("RuntimeError" in msg and "us_search_bug" in msg for msg in logs.output), logs.output)
+        self.assertEqual(self.store.get_resolution(yt_us_search["id"])["status"], "error")
+
+        yt_us_isrc = self.store.upsert_track(
+            track_id="WRNUSI00001", source=TrackSource.YOUTUBE,
+            artist="WarnArt", title="UsBridgeIsrc", seconds=195, channel="WarnArt - Topic",
+        )
+        s_us_isrc = make_searcher({"apple:801": "tier_1"}, us_bridge_query="WarnArt UsBridgeIsrc")
+        with (
+            patch.object(
+                s_us_isrc, "_search_apple_catalog_sync",
+                side_effect=lambda _q, _lim, cc, **_kw: [ap_hit] if cc == "US" else [],
+            ),
+            patch.object(s_us_isrc, "_search_spotify_api_sync", return_value=[]),
+            patch.object(s_us_isrc, "_lookup_apple_by_isrc_checked_sync", side_effect=ValueError("us_isrc_bug")),
+            self.assertLogs("radio.search", level="WARNING") as logs,
+        ):
+            await s_us_isrc.resolve_track_bundle_async(yt_us_isrc["id"], country="KR")
+        self.assertTrue(any("ValueError" in msg and "us_isrc_bug" in msg for msg in logs.output), logs.output)
+        self.assertEqual(self.store.get_resolution(yt_us_isrc["id"])["status"], "error")
+
     @needs_the_program
     async def test_a_later_query_can_find_a_better_match(self):
         t_tier = self.store.upsert_track(

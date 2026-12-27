@@ -1670,10 +1670,20 @@ class TrackSearcher:
                     apple_res, spotify_res = await asyncio.gather(
                         _find_other_apple(), _find_other_spotify(), return_exceptions=True
                     )
+                    for res in (apple_res, spotify_res):
+                        if isinstance(res, BaseException) and not isinstance(res, Exception):
+                            raise res
                     for source, rows, commit in (
                         (TrackSource.APPLE_MUSIC, apple_res, self._commit_apple_candidates),
                         (TrackSource.SPOTIFY, spotify_res, self._commit_spotify_candidates),
                     ):
+                        if isinstance(rows, Exception):
+                            LOG.warning(
+                                "Unexpected %s ISRC sibling lookup error for %s (%s): %s",
+                                source.value, track_id, type(rows).__name__, rows, exc_info=rows,
+                            )
+                            had_error = True
+                            continue
                         same = await _judge(decider, reference, rows) if isinstance(rows, list) else None
                         if same is None:
                             had_error = True
@@ -1785,8 +1795,17 @@ class TrackSearcher:
                 if want_spotify_q else asyncio.sleep(0, result=None),
                 return_exceptions=True,
             )
+            for res in (apple_res, spotify_res):
+                if isinstance(res, BaseException) and not isinstance(res, Exception):
+                    raise res
             # None is a service that could not be reached, not one without the song.
-            if isinstance(apple_res, Exception) or (want_apple_q and apple_res is None):
+            if isinstance(apple_res, Exception):
+                LOG.warning(
+                    "Unexpected Apple Music catalog sibling search error for %r (%s): %s",
+                    q_term, type(apple_res).__name__, apple_res, exc_info=apple_res,
+                )
+                had_error = True
+            elif want_apple_q and apple_res is None:
                 had_error = True
             elif isinstance(apple_res, list):
                 apple_pool += apple_res
@@ -1795,7 +1814,13 @@ class TrackSearcher:
                     return unanswered
                 if same.tier in _FIRST_TIERS:
                     apple_match = same.row
-            if isinstance(spotify_res, Exception) or (want_spotify_q and spotify_res is None):
+            if isinstance(spotify_res, Exception):
+                LOG.warning(
+                    "Unexpected Spotify catalog sibling search error for %r (%s): %s",
+                    q_term, type(spotify_res).__name__, spotify_res, exc_info=spotify_res,
+                )
+                had_error = True
+            elif want_spotify_q and spotify_res is None:
                 had_error = True
             elif isinstance(spotify_res, list):
                 spotify_pool += spotify_res
@@ -1824,7 +1849,11 @@ class TrackSearcher:
             if apple_match.get("isrc"):
                 try:
                     by_isrc = await asyncio.to_thread(self._lookup_spotify_by_isrc_sync, apple_match["isrc"], country)
-                except Exception:
+                except Exception as exc:
+                    LOG.warning(
+                        "Unexpected Spotify ISRC sibling lookup error for %s (%s): %s",
+                        apple_match["isrc"], type(exc).__name__, exc, exc_info=True,
+                    )
                     by_isrc = None
                 had_error = had_error or by_isrc is None
                 same = await _judge(decider, {**reference, "isrc": apple_match["isrc"]}, by_isrc or [])
@@ -1838,7 +1867,11 @@ class TrackSearcher:
                     seen_queries.add(clean_sp_key)
                     try:
                         by_clean = await asyncio.to_thread(self._search_spotify_api_sync, clean_sp_q, 5, country)
-                    except Exception:
+                    except Exception as exc:
+                        LOG.warning(
+                            "Unexpected Spotify catalog sibling search error for %r (%s): %s",
+                            clean_sp_q, type(exc).__name__, exc, exc_info=True,
+                        )
                         by_clean = None
                     had_error = had_error or by_clean is None
                     same = await _judge(
@@ -1853,7 +1886,11 @@ class TrackSearcher:
                     by_isrc = await asyncio.to_thread(
                         self._lookup_apple_by_isrc_checked_sync, spotify_match["isrc"], country, exact_storefront=True
                     )
-                except Exception:
+                except Exception as exc:
+                    LOG.warning(
+                        "Unexpected Apple Music ISRC sibling lookup error for %s (%s): %s",
+                        spotify_match["isrc"], type(exc).__name__, exc, exc_info=True,
+                    )
                     by_isrc = None
                 had_error = had_error or by_isrc is None
                 same = await _judge(decider, {**reference, "isrc": spotify_match["isrc"]}, by_isrc or [])
@@ -1869,7 +1906,11 @@ class TrackSearcher:
                         by_clean = await asyncio.to_thread(
                             self._search_apple_catalog_sync, clean_ap_q, 5, country, exact_storefront=True
                         )
-                    except Exception:
+                    except Exception as exc:
+                        LOG.warning(
+                            "Unexpected Apple Music catalog sibling search error for %r (%s): %s",
+                            clean_ap_q, type(exc).__name__, exc, exc_info=True,
+                        )
                         by_clean = None
                     had_error = had_error or by_clean is None
                     same = await _judge(
@@ -1883,7 +1924,11 @@ class TrackSearcher:
         if apple_match is None and want_apple and _safe_country(country) != "US" and us_q:
             try:
                 us_rows = await asyncio.to_thread(self._search_apple_catalog_sync, us_q, 5, "US", exact_storefront=True)
-            except Exception:
+            except Exception as exc:
+                LOG.warning(
+                    "Unexpected Apple Music US bridge search error for %r (%s): %s",
+                    us_q, type(exc).__name__, exc, exc_info=True,
+                )
                 us_rows = None
             had_error = had_error or us_rows is None
             us_hit = await _judge(decider, reference, us_rows or [], preferred_isrc=isrc)
@@ -1894,7 +1939,11 @@ class TrackSearcher:
                     by_isrc = await asyncio.to_thread(
                         self._lookup_apple_by_isrc_checked_sync, us_hit.row["isrc"], country, exact_storefront=True
                     )
-                except Exception:
+                except Exception as exc:
+                    LOG.warning(
+                        "Unexpected Apple Music US bridge ISRC lookup error for %s (%s): %s",
+                        us_hit.row["isrc"], type(exc).__name__, exc, exc_info=True,
+                    )
                     by_isrc = None
                 had_error = had_error or by_isrc is None
                 same = await _judge(decider, {**reference, "isrc": us_hit.row["isrc"]}, by_isrc or [])

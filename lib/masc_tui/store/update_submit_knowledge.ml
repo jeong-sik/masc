@@ -48,7 +48,9 @@ let propose_goal form =
 
 let comment (form : Form.t) ~post_id ~parent_id =
   match Knowledge_board_store.comment_refusal ~post_id form.m.knowledge with
-  | Some reason -> Form.warn form reason
+  | Some reason ->
+      Form.warn form reason
+      |> Result.map (Update_board_mutation.recheck_closed_post ~now:form.now ~post_id)
   | None ->
       Form.post_numbered form (fun modal_submission_id ->
           Cmd.Post_board_comment

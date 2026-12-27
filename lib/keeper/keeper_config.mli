@@ -25,10 +25,10 @@ val utf8_repair_string : string -> string
 (** {1 Settings of runtime.toml} *)
 
 val keeper_tool_approval_timeout_sec_opt : unit -> float option
-(** [[approval] wait_sec]: how long a held tool call waits for an operator
-    before the gate times it out; [None] waits without an end. An answer that
-    comes later still lands through the durable late-approval journal
-    (task-1665 D2). *)
+(** [[approval] wait_sec] supplies the live deadline. With [None], an
+    ordinary chat question waits for an answer and a Patchbay question
+    for a person goes to the Gate. Only a live timeout can create an
+    entry in the late-approval journal. *)
 
 val keeper_batch_limit : unit -> int
 

@@ -49,8 +49,8 @@ val redact_account_names : bool t
 (** {1 Approvals} *)
 
 val approval_wait_sec : float t
-(** Seconds a held tool call waits for an operator; [0.0] waits until someone
-    answers. *)
+(** Seconds to wait in chat. With [0.0], Patchbay questions for people go
+    to the Gate and ordinary chat questions wait for the operator. *)
 
 val approval_late_window_sec : float t
 (** Seconds to answer after timeout and, separately, to use that answer.

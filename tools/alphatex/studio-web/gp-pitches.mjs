@@ -101,6 +101,9 @@ function editHeads(pos, action, inputs) {
   }
 }
 
+// An unfretted instrument has no assigned string on either attack.
+export const tieMatches = (a, b) => a.realValue === b.realValue && Object.is(a.string, b.string)
+
 // A tie is one operation on two attacks. Ties elsewhere in a longer
 // chain live on the other end of each note and must survive this edit.
 export function tieForward(pos) {
@@ -110,7 +113,7 @@ export function tieForward(pos) {
     const on = !current.isTieOrigin
     const next = on ? current.beat.nextBeat : current.tieDestination?.beat
     const other = next?.notes.findIndex(note => on
-      ? note.realValue === current.realValue && note.string === current.string
+      ? tieMatches(note, current)
       : note === current.tieDestination)
     if (other === undefined || other < 0) throw new Error('바로 다음 박에 같은 높이와 줄의 음표가 필요합니다.')
     const nextPos = { ...pos, bar: next.voice.bar.index, voice: next.voice.index, beat: next.index, note: other }

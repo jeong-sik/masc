@@ -189,6 +189,19 @@ describe('Connected service results in tool details', () => {
     expect(cards.textContent).toContain('[REDACTED]')
   })
 
+  it('masks embedded credentials in Slack results while keeping instructions readable', () => {
+    const prose = 'Send a Bearer authentication header'
+    const view = inspect('slack_search_messages', { messages: [
+      { text: 'Request headers: Authorization: Bearer sample-value', user: 'Notes' },
+      { text: 'Request used Bearer sample-value before retrying', user: 'Requests' },
+      { text: prose, user: 'Guide' },
+    ] })
+    const cards = view.container.querySelector<HTMLElement>('.connector-results')!
+    expect(cards.textContent).not.toContain('sample-value')
+    expect(cards.textContent).toContain('[REDACTED]')
+    expect(cards.textContent).toContain(prose)
+  })
+
   it('keeps the received page and masked values through chart and table drilldown', () => {
     const view = inspect('slack_search_messages', { has_more: true, messages: [
       { text: 'Bearer sample-value', channel: 'tasks', user: 'A' },

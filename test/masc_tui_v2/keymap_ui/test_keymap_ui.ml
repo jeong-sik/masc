@@ -1128,6 +1128,78 @@ let test_json_tree_telemetry_vs_secrets () =
       "$.note_dsn";
     ]
 
+let test_json_tree_non_string_secrets_and_bearer () =
+  let json : Yojson.Safe.t =
+    `Assoc
+      [
+        ("secret_pin", `Int 123456);
+        ("api_key", `Intlit "9223372036854775807");
+        ("signing_key", `Float 3.14);
+        ("token", `Bool true);
+        ("password", `Null);
+        ( "credentials",
+          `Assoc
+            [
+              ("pin", `Int 654321);
+              ("big", `Intlit "18446744073709551615");
+              ("ratio", `Float 0.5);
+              ("enabled", `Bool false);
+              ("empty", `Null);
+              ("codes", `List [ `Int 1111; `Bool true ]);
+            ] );
+        ("count", `Int 42);
+      ]
+  in
+  let lines = Json_tree.flatten ~redact_secrets:true json in
+  let value_of rows path =
+    (List.find (fun (l : Json_tree.line) -> String.equal l.path path) rows).value
+  in
+  List.iter
+    (fun path ->
+      Alcotest.(check bool) (path ^ " redacted") true
+        (Json_tree.equal_value_display Json_tree.Redacted_secret
+           (value_of lines path)))
+    [
+      "$.secret_pin";
+      "$.api_key";
+      "$.signing_key";
+      "$.token";
+      "$.password";
+      "$.credentials.pin";
+      "$.credentials.big";
+      "$.credentials.ratio";
+      "$.credentials.enabled";
+      "$.credentials.empty";
+      "$.credentials.codes[0]";
+      "$.credentials.codes[1]";
+    ];
+  Alcotest.(check bool) "non-secret int preserved" true
+    (Json_tree.equal_value_display (Json_tree.Int_val 42)
+       (value_of lines "$.count"));
+  let raw_lines = Json_tree.flatten ~redact_secrets:false json in
+  Alcotest.(check bool) "secret_pin unredacted when redact_secrets=false" true
+    (Json_tree.equal_value_display (Json_tree.Int_val 123456)
+       (value_of raw_lines "$.secret_pin"));
+  Alcotest.(check bool) "credentials.pin unredacted when redact_secrets=false" true
+    (Json_tree.equal_value_display (Json_tree.Int_val 654321)
+       (value_of raw_lines "$.credentials.pin"));
+  Alcotest.(check bool) "Bearer prose sentence not redacted" false
+    (Json_tree.is_secret_value "Send a Bearer authentication header");
+  Alcotest.(check bool) "Bearer multi-word prose phrase not redacted" false
+    (Json_tree.is_secret_value "Bearer authentication header");
+  Alcotest.(check bool) "Bearer sentence starting with Bearer not redacted" false
+    (Json_tree.is_secret_value "Bearer tokens open the door; ./next.sh");
+  Alcotest.(check bool) "standalone opaque Bearer token redacted" true
+    (Json_tree.is_secret_value "Bearer abcdefghijkl");
+  Alcotest.(check bool) "standalone hyphenated Bearer token redacted" true
+    (Json_tree.is_secret_value "Bearer sample-value");
+  Alcotest.(check bool) "Bearer token with digit redacted" true
+    (Json_tree.is_secret_value "Bearer abcdef123");
+  Alcotest.(check bool) "sk- underscore body redacted" true
+    (Json_tree.is_secret_value "sk-_proj_abc123");
+  Alcotest.(check bool) "xoxb- underscore body redacted" true
+    (Json_tree.is_secret_value "xoxb-_123_abc")
+
 let test_form_secret_diff_and_scroll () =
   (* 1. Secret-only edit produces non-zero (-1/+1) diff without leaking raw bytes *)
   let f_sec =
@@ -2149,6 +2221,8 @@ let () =
             `Quick test_json_tree_viewport_and_scroll_bound;
           Alcotest.test_case "Json_tree preserves LLM token telemetry & masks value secrets"
             `Quick test_json_tree_telemetry_vs_secrets;
+          Alcotest.test_case "Json_tree redacts non-string secret leaves & aligns Bearer rule"
+            `Quick test_json_tree_non_string_secrets_and_bearer;
           Alcotest.test_case "Markdown OSC 8 links & fenced code" `Quick
             test_markdown_osc8_and_fence;
           Alcotest.test_case "Markdown draws server-found embeds outside code" `Quick

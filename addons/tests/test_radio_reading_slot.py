@@ -505,7 +505,7 @@ async function main() {
     if (id) els.set(id, el);
     return el;
   };
-  ["request-form", "request-submit", "request-retry", "req-feedback", "req-query", "req-listener", "req-note",
+  ["request-form", "request-submit", "request-retry", "request-lookup", "req-feedback", "req-query", "req-listener", "req-note",
    "req-track-id", "req-video", "discover-results", "discover-status"].forEach(makeEl);
   const polls = [];
   let reading = false, deferred = false;
@@ -575,7 +575,7 @@ async function main() {
   query.value = "Sakamoto";
   query.listeners.input[0]({});
   assert.strictEqual(notice.textContent, closed, "typing keeps the notice");
-  const checkButton = els.get("request-retry");
+  const checkButton = els.get("request-lookup");
   const check = () => checkButton.listeners.click[0]();
   await settle();
   assert(button.disabled && !button.hidden && checkButton.hidden);

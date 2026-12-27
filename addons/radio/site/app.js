@@ -1725,6 +1725,7 @@
   // replay this tab's original ID even if another tab has since confirmed it.
   const unconfirmedRequests = new Map();
   const retryRequest = $("request-retry");
+  const lookupRequest = $("request-lookup");
   let readingLookup = null;
   let requestOutcome = "";
 
@@ -1812,19 +1813,21 @@
     const busy = action === "checking" || action === "retrying";
     const submit = $("request-submit");
     const feedback = $("req-feedback");
-    const leavingRetry = retryRequest && document.activeElement === retryRequest && !recover;
+    // Space activates the focused button on keyup. A reading can end while
+    // it is down, so a receipt check and a resubmission need distinct nodes.
+    const active = looking ? lookupRequest : recover ? retryRequest : null;
+    const leaving = document.activeElement !== active
+      && (document.activeElement === retryRequest || document.activeElement === lookupRequest);
     submit.disabled = action !== "submit";
     submit.hidden = recover;
-    if (retryRequest) {
-      retryRequest.hidden = !recover;
-      retryRequest.disabled = !recover;
+    for (const button of [retryRequest, lookupRequest]) {
+      if (!button) continue;
+      button.hidden = button !== active;
+      button.disabled = button !== active;
       // Keep the triggering button focused while its reply is outstanding.
       // submitRequest also rejects a repeated activation while busy.
-      retryRequest.setAttribute("aria-disabled", String(busy));
-      retryRequest.setAttribute("aria-busy", String(busy));
-      retryRequest.textContent = looking
-        ? requestText("Check receipt only", "접수증만 확인")
-        : requestText("Retry same request", "같은 신청 다시 시도");
+      button.setAttribute("aria-disabled", String(button !== active || busy));
+      button.setAttribute("aria-busy", String(button === active && busy));
     }
     const notice = {
       reading: readingText(),
@@ -1843,7 +1846,7 @@
     if (feedback.textContent !== message) feedback.textContent = message;
     // Enter can still be down when a retry finishes. Never transfer that
     // key to the control that would submit a new request.
-    if (leavingRetry) feedback.focus();
+    if (leaving) feedback.focus();
   }
 
   window.addEventListener?.("focus", () => {
@@ -1876,6 +1879,8 @@
       "req-search": requestText("Search", "검색"),
       "req-note-label": requestText("Message for the host (optional)", "DJ에게 남길 사연 (선택)"),
       "request-submit": requestText("Send request", "신청하기"),
+      "request-lookup": requestText("Check receipt only", "접수증만 확인"),
+      "request-retry": requestText("Retry same request", "같은 신청 다시 시도"),
       "react-enjoy": requestText("Nice", "좋아요"),
       "react-music": requestText("Track", "노래 좋다"),
       "react-talk": requestText("Talk", "이야기 좋다"),
@@ -2185,7 +2190,8 @@
     ev.preventDefault();
     return submitRequest("submit");
   });
-  retryRequest?.addEventListener("click", () => submitRequest(readingNow ? "lookup" : "retry"));
+  lookupRequest?.addEventListener("click", () => submitRequest("lookup"));
+  retryRequest?.addEventListener("click", () => submitRequest("retry"));
   const appleBtn = $("apple-connect-btn");
   if (appleBtn) {
     appleBtn.addEventListener("click", async () => {

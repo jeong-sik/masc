@@ -107,6 +107,14 @@ for WebGL 2. Firefox uses a touch viewport for the phone layout. Playwright's
 Check Safari and physical devices separately. All three engines check print
 layout. Only Chromium also writes a PDF.
 
+The score toolbar test checks which control receives a hit after the music
+font loads. On the phone it changes the note value at 320px, restores it
+and selects a bar's notes after returning to 390px. The separate Studio
+playback check requires a running browser audio clock. A working virtual
+display alone does not establish that the clock advances. If playback
+stays in the loading state, check the audio context and worklet separately
+from the saved themes and route results. The job still fails in that case.
+
 All three engines reload the saved picture with increased system contrast
 and again without it. For live changes, Chromium and WebKit switch contrast
 alone. In Playwright Firefox 151 the contrast override updated a new media

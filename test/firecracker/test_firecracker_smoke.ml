@@ -75,7 +75,23 @@ let disconnect_agent endpoint =
   | Remote.Openssh _ | Remote.Docker_exec _ -> failwith "the Keeper did not use Firecracker vsock"
 ;;
 
-let exercise ~base_path ~fs =
+type stage = Leave_guest | Recover
+
+let sweep ~base_path =
+  let command_available = String.equal (Keeper_microvm_backend.cli_name backend) in
+  let results =
+    Turn.sweep_abandoned_microvm_guests ~base_path ~command_available ~timeout_sec
+      ~is_pid_alive:Keeper_sandbox_runtime.pid_alive
+      ~run_argv:(fun ~timeout_sec argv -> Process_eio.run_argv_with_status ~timeout_sec argv)
+  in
+  match List.assoc_opt backend results with
+  | Some { removed=[_]; failed=[] } -> ()
+  | Some {failed=(_, detail) :: _; _} -> failwith ("guest cleanup: " ^ detail)
+  | Some {failed=[]; removed=([] | _ :: _ :: _)} | None ->
+    failwith "expected one orphaned Firecracker guest to be reclaimed"
+;;
+
+let exercise ~base_path ~fs ~stage =
   let config = Workspace.default_config base_path in
   let meta = meta () in
   let images = Images.shipped_layouts ()
@@ -107,8 +123,13 @@ let exercise ~base_path ~fs =
     Keeper_sandbox_read_backend.read_complete_file ~read_authority ~config ~meta
       ~host_path ~timeout_sec () in
   let exercise_guest () =
+    expect "a new server attached to an unowned guest" (Result.is_error (attach ()));
+    sweep ~base_path;
     expect "an attached read booted a guest" (Result.is_error (attach ()));
     let first = start runtime in
+    let preserved, _ = command first ["cat"; "server-restart"] in
+    expect "orphan cleanup removed the work disk" (preserved = "preserved");
+    report "another process reclaimed the previous guest and preserved work";
     Remote.check_preflight first |> Result.map_error Remote.preflight_failure_text
     |> require "guest preflight";
     let out, err = command ~exit:17 first
@@ -153,17 +174,23 @@ let exercise ~base_path ~fs =
     expect "work data was lost at restart" (require "read after reboot" (read (capture ())) = body);
     report "new boot, stale route refusal, empty scratch and retained work bytes"
   in
-  (match exercise_guest () with
-   | () -> cleanup ()
+  let run () = match stage with
+    | Leave_guest ->
+      let guest = start runtime in
+      ignore (command guest ["sh"; "-ec"; "printf preserved > server-restart"]);
+      report "first process booted a guest and wrote the work disk"
+    | Recover -> exercise_guest (); cleanup (); report "guest and work disk teardown" in
+  match run () with
+   | () -> ()
    | exception cause ->
      let backtrace = Printexc.get_raw_backtrace () in
      (try cleanup () with Failure reason -> prerr_endline ("cleanup: " ^ reason));
-     Printexc.raise_with_backtrace cause backtrace);
-  report "guest and work disk teardown"
+     Printexc.raise_with_backtrace cause backtrace
 
 let () =
   match Array.to_list Sys.argv with
-  | [_; base_path] ->
+  | [_; base_path; (("leave-guest" | "recover") as command)] ->
+    let stage = if command = "leave-guest" then Leave_guest else Recover in
     let base_path = Unix.realpath base_path in
     let disposable = Filename.concat base_path ".firecracker-smoke" in
     expect "this test requires a fresh, disposable workspace"
@@ -178,5 +205,5 @@ let () =
       ~proc_mgr:(Eio.Stdenv.process_mgr env) ~clock:(Eio.Stdenv.clock env);
     Eio_context.with_test_env ~net:(Eio.Stdenv.net env) ~clock:(Eio.Stdenv.clock env)
       ~mono_clock:(Eio.Stdenv.mono_clock env) ~sw (fun () ->
-        Masc_test_deps.with_server_eio_ready (fun () -> exercise ~base_path ~fs))
+        Masc_test_deps.with_server_eio_ready (fun () -> exercise ~base_path ~fs ~stage))
   | _ -> failwith "expected a disposable Firecracker test workspace"

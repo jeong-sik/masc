@@ -1239,10 +1239,11 @@ let test_keeper_stream_bridge_isolates_tool_blocks_across_messages () =
     [ "{\"b\":2}" ] second_args
 
 (* One response with one tool call, admitted under the name it was given. *)
-let report_a_call stream =
+let report_a_call ?(turn = 0) stream =
   let open Agent_core.Types in
+  let id = Printf.sprintf "turn-%d" (turn + 1) in
   feed stream
-    [ MessageStart { id = "turn-1"; model = "test-model"; usage = None }
+    [ MessageStart { id; model = "test-model"; usage = None }
     ; ContentBlockStart
         { index = 0; content_type = "tool_use"; tool_id = Some "call-1"; tool_name = Some "WebSearch" }
     ; ContentBlockDelta { index = 0; delta = InputJsonDelta "{}" }
@@ -1261,7 +1262,7 @@ let report_a_call stream =
   in
   match
     Keeper_turn_stream.on_observation stream
-      (Keeper_hooks_agent_core.Turn_collected { turn = 0; tool_source_map })
+      (Keeper_hooks_agent_core.Turn_collected { turn; tool_source_map })
   with
   | Ok () -> ()
   | Error detail -> fail detail
@@ -1303,15 +1304,22 @@ let test_turn_stream_shows_what_a_call_made_behind_its_result () =
     Eio_main.run @@ fun _env ->
     let keeper_name = "made-attachments-keeper" in
     let published = ref [] in
+    let reads = ref [] in
+    let during_read = ref (fun () -> ()) in
     let stream =
       turn_stream ~base_dir ~keeper_name
         ~redaction:(Keeper_secret_redaction.snapshot ~base_path:base_dir ~keeper_name)
         ~stored_attachments:(fun execution_id ->
+          reads := execution_id :: !reads;
+          !during_read ();
           [ "made-by-" ^ Ids.Execution_id.to_string execution_id ])
         ~publish:(fun event -> published := event :: !published)
         ()
     in
     report_a_call stream;
+    (* Reading the attachment can yield. Reuse the provider id and block
+       in another scope after the first result but before its file. *)
+    during_read := (fun () -> report_a_call ~turn:1 stream);
     check bool "the result is taken" true (Result.is_ok (report_its_result stream));
     check
       (list (pair string (option string)))
@@ -1322,7 +1330,28 @@ let test_turn_stream_shows_what_a_call_made_behind_its_result () =
          | Keeper_chat_events.Tool_result_ready { tool_call_id; _ } -> Some ("result", tool_call_id)
          | Keeper_chat_events.Attachment_emitted { attachment_id; tool_call_id; _ } ->
            Some (attachment_id, tool_call_id)
-         | _ -> None)))
+         | _ -> None));
+    let starts = List.filter_map (function
+      | Keeper_chat_events.Tool_call_start { occurrence; _ } -> Some occurrence
+      | _ -> None) !published
+    and results = List.filter_map (function
+      | Keeper_chat_events.Tool_result_ready { occurrence; _ } -> Some occurrence
+      | _ -> None) !published
+    and files = List.filter_map (function
+      | Keeper_chat_events.Attachment_emitted
+          { role = Attachment_tool (Some occurrence); _ } -> Some occurrence
+      | _ -> None) !published in
+    (match starts with
+     | [second; first] ->
+       check bool "the provider id was reused in a different scope" true
+         (first.stream_scope <> second.stream_scope);
+       check bool "only the first call owns the result and file" true
+         (results = [first] && files = [first])
+     | _ -> fail "expected the original and the interleaved call");
+    let (_ : Keeper_chat_agent_core_stream_bridge.state) = Keeper_turn_stream.close stream in
+    let before = !reads in
+    check bool "a late result is ignored" true (Result.is_ok (report_its_result stream));
+    check bool "a closed stream does not reload any attachments" true (!reads = before))
 
 exception Turn_stopped
 
@@ -1371,6 +1400,7 @@ let test_turn_stream_names_a_result_of_a_call_it_never_saw () =
     let stream =
       turn_stream ~base_dir ~keeper_name
         ~redaction:(Keeper_secret_redaction.snapshot ~base_path:base_dir ~keeper_name)
+        ~stored_attachments:(fun _ -> fail "unmapped results have no files to read")
         ~publish:(fun event -> published := event :: !published)
         ()
     in

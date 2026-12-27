@@ -23,21 +23,31 @@ let same_text_response a b =
 
 type role = User | Assistant
 
+type tool_stream_occurrence = Ag_ui.tool_stream_occurrence =
+  { stream_scope : int
+  ; provider_message_id : string option
+  ; block_index : int
+  }
+
 type attachment_role =
   | Attachment_user
-  | Attachment_tool
+  | Attachment_tool of tool_stream_occurrence option
   | Attachment_assistant
 
 let attachment_role_to_string = function
   | Attachment_user -> "user"
-  | Attachment_tool -> "tool"
+  | Attachment_tool _ -> "tool"
   | Attachment_assistant -> "assistant"
 
-let attachment_role_of_string = function
-  | "user" -> Some Attachment_user
-  | "tool" -> Some Attachment_tool
-  | "assistant" -> Some Attachment_assistant
+let attachment_role_of_string ?occurrence = function
+  | "user" when Option.is_none occurrence -> Some Attachment_user
+  | "tool" -> Some (Attachment_tool occurrence)
+  | "assistant" when Option.is_none occurrence -> Some Attachment_assistant
   | _ -> None
+
+let attachment_occurrence = function
+  | Attachment_tool occurrence -> occurrence
+  | Attachment_user | Attachment_assistant -> None
 
 type stream_protocol_error_kind =
   | Tool_start_duplicate_index
@@ -71,12 +81,6 @@ type stream_protocol_error_kind =
 type runtime_attempt_scope_disposition =
   | Preserve_previous_scope
   | Abandon_previous_scope
-
-type tool_stream_occurrence = Ag_ui.tool_stream_occurrence =
-  { stream_scope : int
-  ; provider_message_id : string option
-  ; block_index : int
-  }
 
 type model_content_channel = Model_text | Model_thinking
 

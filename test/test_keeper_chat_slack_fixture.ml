@@ -363,7 +363,7 @@ let with_made_picture f =
          f ~base_path
            (Masc.Keeper_chat_events.Attachment_emitted
               { attachment_id = meta.id
-              ; role = Masc.Keeper_chat_events.Attachment_tool
+              ; role = Masc.Keeper_chat_events.Attachment_tool None
               ; tool_call_id = Some "tc-1"
               ; caption = None
               }))

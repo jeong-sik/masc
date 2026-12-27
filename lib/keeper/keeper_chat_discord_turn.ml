@@ -360,7 +360,7 @@ let on_event t ~fresh_nonce run (event : Events.keeper_chat_event) =
   | Attachment_emitted { role; attachment_id; caption; _ } ->
     (match role with
      | Events.Attachment_user -> Rich.keep_private t.payload attachment_id
-     | Events.Attachment_tool | Events.Attachment_assistant ->
+     | Events.Attachment_tool _ | Events.Attachment_assistant ->
        Rich.attachment t.payload ~attachment_id ~caption);
     Reading run
   | Image_block { url; caption } ->

@@ -95,6 +95,12 @@ let occurrence_of_json =
   occurrence_of_fields ~scope:"stream_scope" ~index:"block_index" ~provider:"provider_message_id"
 ;;
 
+let optional_occurrence fields =
+  match List.assoc_opt "occurrence" fields with
+  | None -> Ok None
+  | Some value -> Result.map Option.some (occurrence_of_json value)
+;;
+
 (* Protocol errors use the wire occurrence encoder. Decode its exact names. *)
 let occurrence_of_wire_json =
   occurrence_of_fields ~scope:"toolStreamScope" ~index:"toolCallBlockIndex" ~provider:"providerMessageId"
@@ -385,6 +391,8 @@ let keeper_chat_event_to_json event =
        ; "url", `String (Attachment_store.url_of_id attachment_id)
        ; "role", `String (Keeper_chat_events.attachment_role_to_string role)
        ]
+       @ json_opt "occurrence"
+           (Option.map occurrence_to_json (Keeper_chat_events.attachment_occurrence role))
        @ json_opt "tool_call_id" (Option.map (fun value -> `String value) tool_call_id)
        @ json_opt "caption" (Option.map (fun value -> `String value) caption))
   | Image_block { url; caption } ->
@@ -656,11 +664,7 @@ let keeper_chat_event_of_json json =
         | Some value -> Runtime_native_tools.completion_of_json value in
       Ok (Native_tool_end (tool, completion))
     | "tool_approval_requested" ->
-      let* occurrence =
-        match List.assoc_opt "occurrence" fields with
-        | None -> Ok None
-        | Some value -> Result.map Option.some (occurrence_of_json value)
-      in
+      let* occurrence = optional_occurrence fields in
       let* approval_id = optional_identity ~label:tag "approval_id" fields in
       let* approval_id =
         Option.to_result ~none:(tag ^ ": missing approval_id") approval_id
@@ -721,11 +725,12 @@ let keeper_chat_event_of_json json =
     | "attachment_emitted" ->
       let attachment_id = json |> member "attachment_id" |> to_string in
       let role_raw = json |> member "role" |> to_string in
+      let* occurrence = optional_occurrence fields in
       let* role =
-        match Keeper_chat_events.attachment_role_of_string role_raw with
+        match Keeper_chat_events.attachment_role_of_string ?occurrence role_raw with
         | Some role -> Ok role
         | None ->
-          Error (Printf.sprintf "attachment_emitted: unknown role %S" role_raw)
+          Error (Printf.sprintf "attachment_emitted: invalid role or tool occurrence for %S" role_raw)
       in
       Ok
         (Attachment_emitted

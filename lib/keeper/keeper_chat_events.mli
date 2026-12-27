@@ -30,13 +30,26 @@ val same_text_response : text_response -> text_response -> bool
 
 type role = User | Assistant
 
+type tool_stream_occurrence = Ag_ui.tool_stream_occurrence =
+  { stream_scope : int
+  ; provider_message_id : string option
+  ; block_index : int
+  }
+(** Server-owned streamed tool occurrence. [stream_scope]/[block_index] is the
+    live row authority. Provider message/call ids are optional correlation
+    data and may be blank or reused. *)
+
 type attachment_role =
   | Attachment_user
-  | Attachment_tool
+  | Attachment_tool of tool_stream_occurrence option
+      (** Only the result's own occurrence can place the attachment on a
+          tool card. Files without a binding stay visible in the message. *)
   | Attachment_assistant
 
 val attachment_role_to_string : attachment_role -> string
-val attachment_role_of_string : string -> attachment_role option
+val attachment_role_of_string :
+  ?occurrence:tool_stream_occurrence -> string -> attachment_role option
+val attachment_occurrence : attachment_role -> tool_stream_occurrence option
 
 type stream_protocol_error_kind =
   | Tool_start_duplicate_index
@@ -82,15 +95,6 @@ type runtime_attempt_scope_disposition =
 (** Pre-advance authority for a runtime fallback boundary. The durable stream
     accumulator decides whether the prior scope was sealed; worker transport
     and live projection carry this closed value without recomputing it. *)
-
-type tool_stream_occurrence = Ag_ui.tool_stream_occurrence =
-  { stream_scope : int
-  ; provider_message_id : string option
-  ; block_index : int
-  }
-(** Server-owned streamed tool occurrence. [stream_scope]/[block_index] is the
-    live row authority. Provider message/call ids are optional correlation
-    data and may be blank or reused. *)
 
 type model_content_channel = Model_text | Model_thinking
 

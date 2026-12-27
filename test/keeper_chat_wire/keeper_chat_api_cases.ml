@@ -264,7 +264,7 @@ let responses () =
       custom_value ~base_path Keeper_attachment
         (Events.Attachment_emitted
            { attachment_id = image.id
-           ; role = Attachment_tool
+           ; role = Attachment_tool None
            ; tool_call_id = Some "tool-call-1"
            ; caption = Some "Chart"
            })

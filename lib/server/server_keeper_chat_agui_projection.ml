@@ -203,6 +203,7 @@ let attachment_event_json
     ?base_path
     ?(origin = "model_generated")
     ?(role = "assistant")
+    ?occurrence
     ?mime_type
     ?block_index
     ?tool_call_id
@@ -249,6 +250,7 @@ let attachment_event_json
     [ "role", `String role
     ; "tool_call_id", (match tool_call_id with Some id -> `String id | None -> `Null)
     ]
+    @ Option.fold ~none:[] ~some:occurrence_fields occurrence
     @ json_opt "block_index" (Option.map (fun i -> `Int i) block_index)
     @ json_opt "response" (Option.map Keeper_chat_events.response_identity_to_json response)
     @ json_opt "caption" (Option.map (fun c -> `String c) caption)
@@ -553,7 +555,7 @@ let project_event ?base_path ~seq ~timestamp ~redact_text state event =
       let origin =
         match role with
         | Attachment_user -> "user_upload"
-        | Attachment_tool -> "tool_capture"
+        | Attachment_tool _ -> "tool_capture"
         | Attachment_assistant -> "model_generated"
       in
       let value =
@@ -561,6 +563,7 @@ let project_event ?base_path ~seq ~timestamp ~redact_text state event =
           ?base_path
           ~origin
           ~role:(attachment_role_to_string role)
+          ?occurrence:(attachment_occurrence role)
           ?tool_call_id
           ?caption
           ~url:(Attachment_store.url_of_id attachment_id)

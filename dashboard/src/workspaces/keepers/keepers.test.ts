@@ -1966,9 +1966,10 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(results.map(toolResultMarkdownPreview)).toEqual([null, '**report**', null])
   })
 
-  it('keeps stored and completed images while rejecting late response frames', async () => {
+  it('keeps stored images and completed images of this attempt while rejecting late frames', async () => {
     const before = `/api/v1/media/${'a'.repeat(64)}`
     const after = `/api/v1/media/${'b'.repeat(64)}`
+    const next = `/api/v1/media/${'c'.repeat(64)}`
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
       messages: [{
         id: 'saved', role: 'assistant', content: '',
@@ -1997,6 +1998,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       media(1, before),
       { type: 'CUSTOM', name: 'masc.KEEPER_STREAM_MESSAGE_START', value: { content_generation: 3, stream_scope: 2 } },
       media(2, before),
+      media(4, next),
       runFinished(),
     ]
     const onRetainedImages = vi.fn()
@@ -2010,7 +2012,8 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     })
     expect(onRetainedImages.mock.calls).toEqual([
       [[{ path: before, workspaceEpoch }]],
-      [[{ path: before, workspaceEpoch }, { path: after, workspaceEpoch }]],
+      [[{ path: after, workspaceEpoch }]],
+      [[{ path: after, workspaceEpoch }, { path: next, workspaceEpoch }]],
     ])
   })
 

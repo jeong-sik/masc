@@ -257,37 +257,37 @@ describe('Chat Blocks & History Decoding — Empty Tool Toggle & Blocks Wire Par
   it('matches parallel tool calls cleanly by (toolStreamScope, toolCallBlockIndex) without cross-contamination', () => {
     let list = upsertStreamToolCall(
       undefined,
-      { streamKey: 'occ:0:0' },
+      'occ:0:0',
       (c) => c,
       () => ({ streamKey: 'occ:0:0', name: 'Read', status: 'running' }),
     )
     list = upsertStreamToolCall(
       list,
-      { streamKey: 'occ:0:1' },
+      'occ:0:1',
       (c) => c,
       () => ({ streamKey: 'occ:0:1', name: 'Grep', status: 'running' }),
     )
     // Args arriving out of order for block 0 without toolCallId must NOT mutate block 1
     list = upsertStreamToolCall(
       list,
-      { streamKey: 'occ:0:0' },
+      'occ:0:0',
       (c) => ({ ...c, args: '{"path":"a.ml"}' }),
     )
-    expect(findToolCallIndex(list, { streamKey: 'occ:0:0' })).toBe(0)
-    expect(findToolCallIndex(list, { streamKey: 'occ:0:1' })).toBe(1)
+    expect(findToolCallIndex(list, 'occ:0:0')).toBe(0)
+    expect(findToolCallIndex(list, 'occ:0:1')).toBe(1)
     expect(list[0]!.args).toBe('{"path":"a.ml"}')
     expect(list[1]!.args).toBeUndefined()
 
     // Cross-scope collision guard: sequential provider toolCallId `call_0` in stream_scope 1 must NOT overwrite scope 0
     let scoped = upsertStreamToolCall(
       undefined,
-      { toolCallId: 'call_0', streamKey: 'occ:0:0' },
+      'occ:0:0',
       (c) => c,
       () => ({ id: 'call_0', streamKey: 'occ:0:0', name: 'Read', status: 'completed' }),
     )
     scoped = upsertStreamToolCall(
       scoped,
-      { toolCallId: 'call_0', streamKey: 'occ:1:0' },
+      'occ:1:0',
       (c) => ({ ...c, name: 'Grep', status: 'running' }),
       () => ({ id: 'call_0', streamKey: 'occ:1:0', name: 'Grep', status: 'running' }),
     )
@@ -295,8 +295,7 @@ describe('Chat Blocks & History Decoding — Empty Tool Toggle & Blocks Wire Par
     expect(scoped[0]!.name).toBe('Read')
     expect(scoped[1]!.name).toBe('Grep')
 
-    // Without streamKey (attachment events), reverse-scan prefers in-flight Round 2 over completed Round 1
-    expect(findToolCallIndex(scoped, { toolCallId: 'call_0' })).toBe(1)
+    expect(findToolCallIndex(scoped, 'occ:2:0')).toBe(-1)
   })
 
   it('formats native tool progress and completion payloads cleanly', () => {
@@ -919,11 +918,14 @@ describe('approval and tool execution', () => {
     })
   })
 
-  it('does not guess between two unscoped rows', () => {
+  it('leaves history alone even when a single provider id looks like a match', () => {
     const row = { id: 'call_0', name: 'Read', status: 'running' } as const
-    const key = { toolCallId: row.id, streamKey: 'occ:1:0' }
-    expect(findToolCallIndex([row], key)).toBe(0)
-    expect(findToolCallIndex([row, { ...row }], key)).toBe(-1)
+    const result = { toolCallId: row.id, streamKey: 'occ:1:0', executionId: 'later', isError: false }
+    for (const unscoped of [[row], [row, { ...row }]]) {
+      const finished = toolResultReady(unscoped, result)
+      expect(finished.slice(0, -1)).toEqual(unscoped)
+      expect(finished.at(-1)).toMatchObject({ streamKey: result.streamKey, executionId: 'later' })
+    }
   })
 
   it.each(['approve', 'remembered_approve'])('waits for an actual result after %s and retains a stop', outcome => {

@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { html } from '../../lib/html'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { runFinished, runStarted } from '../../test-support/keeper-run-frames'
+import { decodeKeeperChatEvent } from '../../schemas/sse'
 import type { AttachmentRef } from '../../api/attachments'
 import { authSession, bumpSessionEpoch, currentSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import { makePlayerSession, makeSignedInSession } from '../../test-support/auth-session'
@@ -11,7 +12,9 @@ import { dedupeHistoryToolRows, groupTranscriptEntries, parseChatMessageBlocks, 
 import { KEEPER_CHAT_INPUT_LABEL } from './keeper-chat-composer'
 import { KeeperChatTab } from './keeper-chat-tab'
 import { decodeHistoryRow } from './chat-history-api'
+import { toolAttachmentReceived, toolResultReady, toolStarted } from './chat-live-tools'
 import { streamKeeperChat } from './chat-stream'
+import { createChatStreamFrameDispatcher } from './chat-stream-frames'
 import { buildChatStreamRequestBody } from './chat-submit'
 import type { KeeperRosterItem, KeeperWaitingInventoryData } from './types'
 
@@ -286,6 +289,88 @@ describe('Keeper Chat upload-first request body, history decoding, and live KEEP
     expect(onRetainedImages).toHaveBeenCalledWith([
       { path: legacyMedia, workspaceEpoch: currentSessionEpoch() },
     ])
+  })
+
+  it('keeps a delayed attachment on its own result when a provider reuses a call id and a file', async () => {
+    let tools = toolStarted([], 'first', 'reused', 'occ:0:0')
+    tools = toolResultReady(tools, {
+      executionId: 'done', toolCallId: 'reused', streamKey: 'occ:0:0', isError: false,
+    })
+    tools = toolStarted(tools, 'second', 'reused', 'occ:1:0')
+    tools = toolStarted(tools, 'anonymous', undefined, 'occ:1:1')
+    const file = { ...ATT_TOOL, role: 'tool', tool_call_id: 'reused' }
+    const first = { ...file, toolStreamScope: 0, toolCallBlockIndex: 0 }
+    const values = [
+      file,
+      first,
+      first,
+      { ...file, toolStreamScope: 1, toolCallBlockIndex: 0 },
+      { ...ATT_TOOL, role: 'tool', toolStreamScope: 1, toolCallBlockIndex: 1 },
+    ]
+    const frames = values.map(value => ({ type: 'CUSTOM', name: 'masc.KEEPER_ATTACHMENT', value }))
+    const seen: (string | undefined)[] = []
+    const cards: string[][] = []
+    await streamKeeperChat({
+      keeper: 'vision-keeper',
+      message: 'files',
+      operationId: 'op-tool-files',
+      mode: { kind: 'queue' },
+      fetchImpl: vi.fn(async () => new Response(
+        [...frames, runFinished()].map(frame => `data: ${JSON.stringify(frame)}\n\n`).join(''),
+        { headers: { 'Content-Type': 'text/event-stream' } },
+      )),
+      callbacks: {
+        onAttachment: event => {
+          seen.push(event.streamKey)
+          tools = toolAttachmentReceived(tools, event)
+          cards.push(tools.filter(tool => tool.attachments?.length).map(tool => tool.name))
+        },
+      },
+    })
+    expect(seen).toEqual([undefined, 'occ:0:0', 'occ:1:0', 'occ:1:1'])
+    expect(cards).toEqual([[], ['first'], ['first', 'second'], ['first', 'second', 'anonymous']])
+    expect(tools.map(tool => tool.attachments?.map(a => a.attachment_id))).toEqual(
+      tools.map(() => [ATT_TOOL.attachment_id]),
+    )
+    expect(tools.map(tool => tool.status)).toEqual(['completed', 'running', 'running'])
+  })
+
+  it('lets the new attempt return the same file without replaying a retired response or the upload', () => {
+    const shown: string[] = []
+    const { dispatch } = createChatStreamFrameDispatcher({
+      operationId: 'op-retry', startEpoch: currentSessionEpoch(),
+      callbacks: {
+        onAttemptStarted: () => shown.push('restart'),
+        onAttachment: event => shown.push(event.role),
+      },
+    })
+    const file = (value: object) => dispatch({ type: 'CUSTOM', name: 'masc.KEEPER_ATTACHMENT', value })
+    const generated = (generation: number) => file({
+      ...ATT_GEN, role: 'assistant', response: { content_generation: generation, stream_scope: 0 },
+    })
+    file({ ...ATT_USER, role: 'user' })
+    generated(1)
+    dispatch({ type: 'CUSTOM', name: 'masc.KEEPER_RUNTIME_ATTEMPT_STARTED', value: { attempt_index: 2 } })
+    file({ ...ATT_USER, role: 'user' })
+    generated(1)
+    expect(shown).toEqual(['user', 'assistant', 'restart'])
+    generated(2)
+    generated(2)
+    expect(shown).toEqual(['user', 'assistant', 'restart', 'assistant'])
+  })
+
+  it('rejects an incomplete tool position or a position on a non-tool attachment', () => {
+    for (const fields of [
+      { role: 'tool', toolStreamScope: 0 },
+      { role: 'tool', toolCallBlockIndex: 0 },
+      { role: 'tool', toolStreamScope: 0, toolCallBlockIndex: -1 },
+      { role: 'assistant', toolStreamScope: 0, toolCallBlockIndex: 0 },
+      { role: 'user', toolStreamScope: 0, toolCallBlockIndex: 0 },
+    ]) {
+      expect(() => decodeKeeperChatEvent({
+        type: 'CUSTOM', name: 'masc.KEEPER_ATTACHMENT', value: { ...ATT_TOOL, ...fields },
+      })).toThrow()
+    }
   })
 
   it('uploads pasted image, sends user_blocks + attachments, renders optimistic user image and live KEEPER_ATTACHMENT in KeeperChatTab', async () => {

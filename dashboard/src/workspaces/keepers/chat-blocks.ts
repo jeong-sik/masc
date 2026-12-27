@@ -631,77 +631,28 @@ export function dedupeHistoryToolRows(
 
 // ── Live Stream Tool Matching, Status Labels & Native Tool Formatters ─────
 
-export interface ToolCallMatchRef {
-  readonly toolCallId?: string
-  readonly streamKey?: string
-}
-
-/**
- * Matches a streaming tool call in a turn's `toolCalls` list without cross-
- * contaminating parallel tool calls. Prefers `(toolStreamScope, toolCallBlockIndex)`
- * (`streamKey`), then `toolCallId`.
- */
+/** Provider ids can repeat even when only one matching card is visible. */
 export function findToolCallIndex(
   list: readonly ChatToolBlock[],
-  ref: ToolCallMatchRef,
+  streamKey: string,
 ): number {
-  const { streamKey: sk, toolCallId: id } = ref
-  if (sk) {
-    const byKey = list.findIndex((t) => t.streamKey === sk)
-    if (byKey >= 0) return byKey
-  }
-  if (id) {
-    if (sk) {
-      // Only one unscoped, non-approval row can adopt a stream key.
-      // Reused provider ids cannot order parallel results.
-      let candidate = -1
-      for (let i = 0; i < list.length; i += 1) {
-        const cur = list[i]!
-        if (cur.id !== id || cur.streamKey || cur.approval) continue
-        if (candidate >= 0) return -1
-        candidate = i
-      }
-      return candidate
-    } else {
-      // Without a streamKey (e.g. attachment events), scan backwards preferring
-      // an in-flight card over an earlier already-settled round with the same
-      // sequential provider ID (`call_0`).
-      let latestMatch = -1
-      for (let i = list.length - 1; i >= 0; i -= 1) {
-        const cur = list[i]!
-        if (cur.id !== id) continue
-        if (
-          cur.status === 'running'
-          || cur.status === 'awaiting_result'
-          || cur.status === 'awaiting_approval'
-          || cur.status === 'result_ready'
-        ) {
-          return i
-        }
-        if (latestMatch < 0) latestMatch = i
-      }
-      return latestMatch
-    }
-  }
-  return -1
+  return list.findIndex(tool => tool.streamKey === streamKey)
 }
 
 export function upsertStreamToolCall(
   existing: readonly ChatToolBlock[] | undefined,
-  ref: ToolCallMatchRef,
+  streamKey: string,
   updater: (cur: ChatToolBlock) => ChatToolBlock,
   createIfMissing?: () => ChatToolBlock,
 ): readonly ChatToolBlock[] {
-  const list = [...(existing ?? [])]
-  const idx = findToolCallIndex(list, ref)
+  const list = existing ?? []
+  const idx = findToolCallIndex(list, streamKey)
   if (idx >= 0) {
-    list[idx] = updater(list[idx]!)
-    return list
+    const next = [...list]
+    next[idx] = updater(list[idx]!)
+    return next
   }
-  if (createIfMissing) {
-    list.push(createIfMissing())
-  }
-  return list
+  return createIfMissing ? [...list, createIfMissing()] : list
 }
 
 export function toolStatusMeta(

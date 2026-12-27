@@ -857,7 +857,7 @@ let test_file_masking_failure_never_uploads () =
   let module E = Masc.Keeper_chat_events in
   let missing =
     E.Attachment_emitted
-      { attachment_id = String.make 64 'f'; role = E.Attachment_tool
+      { attachment_id = String.make 64 'f'; role = E.Attachment_tool None
       ; tool_call_id = None; caption = None }
   in
   let attempt ~with_body ~unread =

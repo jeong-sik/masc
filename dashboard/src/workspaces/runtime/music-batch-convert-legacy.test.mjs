@@ -57,11 +57,13 @@ function binaryGp(version) {
   return Uint8Array.from(data)
 }
 
+const sector = 4096
+
 // Put just a synthetic GPIF score in an uncompressed GPX filesystem.
 function gpx() {
   const editor = openGpArchive('\\title "Test 6" . :1 3.1', { engine, zip })
   const xml = zip.unzipSync(editor.current.bytes)['Content/score.gpif']
-  const sector = 4096, blocks = Math.ceil(xml.length / sector)
+  const blocks = Math.ceil(xml.length / sector)
   const bytes = new Uint8Array(4 + sector * (2 + blocks))
   bytes.set(zip.strToU8('BCFS'))
   const disk = bytes.subarray(4)
@@ -73,6 +75,43 @@ function gpx() {
   disk.set(xml, sector * 2)
   return bytes
 }
+
+// Encode the blank first sector by doubling a run of zeros. Use literal
+// bytes for the directory and the GPIF so the fixture needs no GPX writer.
+function packedGpx() {
+  const source = gpx()
+  const bytes = new Uint8Array(8 + Math.ceil(source.length * 11 / 8))
+  bytes.set(zip.strToU8('BCFZ'))
+  new DataView(bytes.buffer).setUint32(4, source.length, true)
+  let bit = 8 * 8
+  function write(value, width) {
+    for (let i = width - 1; i >= 0; i--, bit++) bytes[bit >>> 3] |= ((value >>> i) & 1) << (7 - bit % 8)
+  }
+  function literal(value) {
+    write(0b010, 3) // Literal marker followed by a little-endian count of one.
+    write(value, 8)
+  }
+  for (const byte of source.subarray(0, 5)) literal(byte) // BCFS and the first zero.
+  for (let size = 1; size < sector; size *= 2) {
+    const width = Math.log2(size) + 1
+    write(1, 1)
+    write(width, 4)
+    // Offset and length are both powers of two, least significant bit first.
+    write(1, width)
+    write(1, width)
+  }
+  for (const byte of source.subarray(4 + sector)) literal(byte)
+  return bytes.subarray(0, Math.ceil(bit / 8))
+}
+
+it('opens the compressed GPX block stream and preserves its title and note in GP', () => {
+  const input = packedGpx()
+  const { files } = convertScore({ name: 'compressed.gpx', bytes: input, target: 'gp', engine, zip })
+  const saved = openGpArchive(files[0].bytes, { engine, zip })
+  expect(saved.converted).toBe(false)
+  expect(saved.current.score.title).toBe('Test 6')
+  expect(saved.current.score.tracks[0].staves[0].bars[0].voices[0].beats[0].notes[0].realValue).toBe(67)
+})
 
 it.each([3, 4, 5, 6])('opens the new GP from a one-note version %i input without touching the original', version => {
   const name = version === 6 ? 'short.GPX' : 'short.gp' + version

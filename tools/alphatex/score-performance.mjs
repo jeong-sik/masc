@@ -330,7 +330,10 @@ function automate(played, score, mix) {
 export function scorePerformance(alphaTab, { score, settings }, {
   tracks, notation, onTabAttack, onTickLookup, preserveSilentTracks = false, mix = [], expression,
 } = {}) {
-  const sounds = selected(tracks, score.tracks.length)
+  // An explicitly silent ensemble can still provide the conductor and
+  // repeat timeline for a local recording. Ordinary audio needs a part.
+  const silent = preserveSilentTracks && Array.isArray(tracks) && tracks.length === 0
+  const sounds = silent ? () => false : selected(tracks, score.tracks.length)
   const { sounds: dynamics, kits, styles } = scoreExpression(alphaTab, score, expression)
   const isDrums = track => track.staves.some(staff => staff.isPercussion)
   const played = performance(alphaTab, score, settings, !!onTabAttack, onTickLookup, dynamics.size > 0 || styles.size > 0)

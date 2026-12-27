@@ -177,6 +177,9 @@ jobs:
         ${{ steps.filter.outputs.rocq == 'true' &&
             (steps.manual_proofs.outcome != 'success' || steps.manual_proofs.outputs.unchanged != 'true') }}
       radio_web: ${{ steps.filter.outputs.radio_web }}
+      run_alphatex: >-
+        ${{ steps.filter.outputs.alphatex == 'true' &&
+            (steps.share.outcome != 'success' || steps.share.outputs.alphatex_elsewhere != 'true') }}
       graphql_schema: ${{ steps.filter.outputs.graphql_schema }}
       binary_free: ${{ steps.filter.outputs.binary_free }}
       suite_since: ${{ steps.filter.outputs.suite_since }}
@@ -226,6 +229,8 @@ jobs:
             echo "src=true" >> "$GITHUB_OUTPUT"
             echo "rocq=true" >> "$GITHUB_OUTPUT"
             echo "radio_web=true" >> "$GITHUB_OUTPUT"
+            # Alphatex has its own full manual dispatch.
+            echo "alphatex=false" >> "$GITHUB_OUTPUT"
             # The Hive check groups its result under the pull request number
             # (--contextId), which a dispatch does not have.
             echo "graphql_schema=false" >> "$GITHUB_OUTPUT"
@@ -277,6 +282,7 @@ jobs:
               "src=\(.src|flag)",
               "rocq=\(.rocq|flag)",
               "radio_web=\(.radio_web|flag)",
+              "alphatex=\(.alphatex|flag)",
               "graphql_schema=\(.graphql_schema|flag)",
               "binary_free=\(.binary_free|flag)",
               "dashboard_since=\(.dashboard_since|base)",
@@ -447,7 +453,8 @@ jobs:
         id: share
         if: >-
           steps.select.outcome == 'success' && github.run_attempt == '1'
-          && (steps.select.outputs.suites != '' || steps.filter.outputs.dashboard_since != '')
+          && (steps.select.outputs.suites != '' || steps.filter.outputs.dashboard_since != ''
+              || (steps.filter.outputs.alphatex == 'true' && github.event.pull_request.stack.number))
         continue-on-error: true
         timeout-minutes: 2
         env:
@@ -455,6 +462,7 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           SINCE: ${{ steps.filter.outputs.suite_since }}
           HAS_SUITES: ${{ steps.select.outputs.suites != '' }}
+          ALPHATEX_STACK: ${{ steps.filter.outputs.alphatex == 'true' && github.event.pull_request.stack.number != null }}
           DASHBOARD_SINCE: ${{ steps.filter.outputs.dashboard_since }}
         shell: bash
         run: |
@@ -465,6 +473,11 @@ jobs:
               --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF" --since "$SINCE" < "$runs")"; then
             ocaml="$(jq -r '.ocaml // ""' <<< "$coverage")"
             dashboard="$(jq -r '.dashboard // ""' <<< "$coverage")"
+            alphatex="$(jq -r '.alphatex // ""' <<< "$coverage")"
+            if [ -n "$alphatex" ] && [ "$ALPHATEX_STACK" = true ]; then
+              printf 'The Alphatex stack tests from `%s` to `%s` run in %s.\n' "$SINCE" "$GITHUB_SHA" "$alphatex" >> "$GITHUB_STEP_SUMMARY"
+              echo "alphatex_elsewhere=true" >> "$GITHUB_OUTPUT"
+            fi
             if [ -n "$ocaml" ] && [ "$HAS_SUITES" = true ]; then
               printf 'The OCaml suites from `%s` to `%s` run in %s.\n' "$SINCE" "$GITHUB_SHA" "$ocaml" >> "$GITHUB_STEP_SUMMARY"
               echo "ocaml_elsewhere=true" >> "$GITHUB_OUTPUT"
@@ -476,6 +489,14 @@ jobs:
           else
             echo "::warning::could not tell whether another run tests this merge commit; testing it here"
           fi
+
+  alphatex-native:
+    # Only stack events always include Swift. Match the full job name in
+    # pr_first_run.py so an ordinary web-only run cannot cover a stack.
+    name: ${{ github.event.pull_request.stack.number && 'alphatex-stack' || 'alphatex-native' }}
+    needs: changes
+    if: needs.changes.outputs.run_alphatex == 'true'
+    uses: ./.github/workflows/alphatex-native.yml
 
   binary-free:
     needs: changes

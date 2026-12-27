@@ -83,9 +83,16 @@ The Python checks in `pr-python-bin-free.yml` run for installer, script, test
 fixture, configuration, add-on, proof, sandbox compiler, TUI protocol or
 workflow inputs selected by `pr_source_changes.py`. They also support manual
 dispatch. A skipped job provides no test result.
-`alphatex-native.yml`, `changelog-fragments.yml`, `pele-install.yml` and
+`changelog-fragments.yml`, `pele-install.yml` and
 `review-script-tests.yml` run only when their own paths change. No workflow runs on a push to a branch
 other than main, or on a tag push.
+
+PR type-check calls `alphatex-native.yml` for changes under `tools/alphatex/`,
+to that workflow or to `scripts/ci/alphatex_native_scope.py`. On a registered
+stack, only the top PR runs it. The diff includes the lower layers even when
+the top layer only edits documentation. The selected macOS job now belongs
+to the PR workflow that automatic merge waits for. For a full manual run,
+dispatch `alphatex-native.yml` directly.
 
 The Alphatex job keeps its JavaScript suite and installation checks on web
 changes. It omits the standalone Swift probes only for ordinary PRs to main
@@ -218,11 +225,12 @@ At the top of the stack, the first attempts of these `synchronize` runs queue
 only their `changes` jobs together. Either run can select its tests first.
 Each run keeps its own required checks.
 
-Once one `changes` job succeeds, the other can use an OCaml suite or dashboard
-job queued, running or successful for the same comparison base. A job reporting
+Once one `changes` job succeeds, the other can use an OCaml suite, dashboard
+job or full Alphatex stack job queued, running or successful for the same
+comparison base. A browser-only Alphatex run cannot cover a stack. A job reporting
 a failed suite selection cannot stand in for a test. The `changes` summary
 links the run doing the work. A skipped copy has a separate name so the merge
-sweep still sees the real `dashboard` result if it fails later.
+sweep still sees the selected job's result if it fails later.
 
 The lookup uses `actions: read`. Missing, skipped, failed or ambiguous jobs
 are checked again. If GitHub has yet to list a test, both runs can start it.

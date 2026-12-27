@@ -665,6 +665,31 @@ class PullRequestChecks(unittest.TestCase):
         self.assertIs(plan["rocq"], False)
         self.assertIs(self.decision(lower, json.dumps({**stack, "position": 1}))["src"], False)
 
+    def test_only_the_stack_top_tests_alphatex_even_when_it_only_edits_docs(self) -> None:
+        base = self.commit("docs/base.md", "main\n")
+        lower = self.commit("tools/alphatex/native/Source.swift", "let sample = 1\n")
+        top = self.commit("docs/guide.md", "guide\n")
+        merge = self.stack_merge(base, lower, top)
+        self.shallow_fetch(merge)
+        stack = {"number": 1, "size": 2, "base": {"sha": base, "ref": "main"}}
+        self.assertIs(self.decision(lower, json.dumps({**stack, "position": 1}))["alphatex"], False)
+        self.assertIs(self.decision(merge)["alphatex"], False)
+        plan = self.decision(merge, json.dumps({**stack, "position": 2}))
+        self.assertIs(plan["alphatex"], True)
+        self.assertEqual(plan["suite_since"], base)
+
+    def test_alphatex_checks_follow_both_names_of_a_move_and_workflow_edits(self) -> None:
+        source = "tools/alphatex/studio-web/editor.mjs"
+        head = self.commit(source, "export const count = 0\n")
+        for payload in ("", "null", "invalid"):
+            self.assertIs(self.decision(head, payload)["alphatex"], True)
+        self.run_git("mv", source, "editor.mjs")
+        self.run_git("commit", "-qm", "move out of package")
+        self.assertIs(self.decision(self.run_git("rev-parse", "HEAD"))["alphatex"], True)
+        for path in (".github/workflows/alphatex-native.yml", "scripts/ci/alphatex_native_scope.py"):
+            self.assertIs(self.decision(self.commit(path, "updated\n"))["alphatex"], True)
+        self.assertIs(self.decision(self.commit("tools/alphatex-other/file", "text\n"))["alphatex"], False)
+
     def test_ocaml_only_change_selects_suites_from_the_parent(self) -> None:
         base = self.commit("test/dune", "(test (name keeper))\n")
         merge = self.commit("test/keeper.ml", "let x = 1\n")

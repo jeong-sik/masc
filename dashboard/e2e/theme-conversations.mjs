@@ -7,6 +7,7 @@ import { keeperPath, ROUTE } from '../src/routes/paths.ts'
 import { waitForColours } from './theme-inspection.mjs'
 import { checkPictureGallery, checkToolBookmark, choosePicture, linkedPicture } from './theme-chat-pictures.mjs'
 import { checkScaledPictures } from './theme-scaled-pictures.mjs'
+import { checkNarrowComposer } from './keeper-chat-reading.mjs'
 import { inspectCheckpointCleanup } from './checkpoint-inspection.mjs'
 
 async function readChat(chat) {
@@ -250,6 +251,7 @@ export async function checkConversations({ page, mobile, size, visit, choose, ca
     console.info('Small phone chat', JSON.stringify(small))
     assert(!small.overflow && !small.outside && !small.overlap)
     await capture(page, 'small-conversation-lodge')
+    await checkNarrowComposer(page, capture, 'small')
     await page.setViewportSize(viewport)
   }
   await choosePicture(page, field, 'lodge', mobile)

@@ -136,8 +136,10 @@ it('updates open picture choices when records arrive or access changes, without 
 })
 
 it('keeps keyboard focus and scroll when a new destination arrives before the scroll event', () => {
+  const hint = vi.fn()
   function Feed({ newest }: { newest: number }) {
     const scroll = useTranscriptScroll()
+    hint(scroll.latest?.hasUnseen)
     const { mark, shortcuts: { jump } } = useChatLandmark('lodge',
       () => ({ label: { ko: '오류', en: 'Error' }, target: newest }), scroll.onScroll)
     useFollowTail(scroll, { signature: String(newest), rowCount: newest + 1, isLoading: false })
@@ -151,20 +153,27 @@ it('keeps keyboard focus and scroll when a new destination arrives before the sc
   const view = render(html`<${Feed} newest=${0} />`)
   const list = screen.getByRole('log')
   Object.defineProperties(list, { scrollHeight: { value: 1800 }, clientHeight: { value: 500 } })
-  list.scrollTop = 1300
+  const end = list.scrollHeight - list.clientHeight
+  list.scrollTop = end
   const first = screen.getByRole('article')
-  first.scrollIntoView = () => { list.scrollTop = 80 }
+  // Even the final whole pixel can contain content the reader has not reached.
+  first.scrollIntoView = () => { list.scrollTop = end - 1 }
   const jump = screen.getByRole('button')
   fireEvent.click(jump)
   expect(document.activeElement).toBe(first)
+  expect(hint).toHaveBeenLastCalledWith(false)
   view.rerender(html`<${Feed} newest=${1} />`)
   expect(document.activeElement).toBe(first)
-  expect(list.scrollTop).toBe(80)
+  expect(list.scrollTop).toBe(end - 1)
+  expect(hint).toHaveBeenLastCalledWith(true)
   const second = screen.getAllByRole('article')[1]!
-  second.scrollIntoView = () => { list.scrollTop = 1300 }
+  // scrollTop keeps subpixels that the two integer heights cannot express.
+  second.scrollIntoView = () => { list.scrollTop = end - 0.5 }
   fireEvent.click(jump)
   expect(document.activeElement).toBe(second)
-  expect(list.scrollTop).toBe(1300)
+  expect(hint).toHaveBeenLastCalledWith(undefined)
+  view.rerender(html`<${Feed} newest=${2} />`)
+  expect(list.scrollTop).toBe(list.scrollHeight)
 })
 
 it('takes what is typed once it opens, and Escape gives the keys back to the page', () => {

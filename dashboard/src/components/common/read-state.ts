@@ -9,7 +9,7 @@ import { useRef, useState, type ReactElement } from 'react'
 import { READ_LATE_AFTER_MS, useStayedTrue } from '../../core/late-read'
 import type { Observed } from '../../core/resource-cache'
 import { html } from '../../lib/html'
-import { RefreshButton } from '../primitives/refresh-button'
+import { RefreshButton, useRefreshButton } from '../primitives/refresh-button'
 import { InlineSpinner } from './inline-spinner'
 
 export interface ListRead {
@@ -73,12 +73,13 @@ export function ReadAgain({ reads, late = false, onReread }: {
   readonly onReread: () => Promise<unknown>
 }): ReactElement | null {
   const { strip, pressed, reread, onBlur } = useReread(onReread)
+  const { button, busy } = useRefreshButton({ label: '다시 읽기', onRefresh: reread })
   const failed = reads.some((read) => read.kind === 'failed' || (read.kind === 'value' && read.refreshError !== undefined))
   const slow = useStayedTrue(reads.some((read) => read.kind === 'loading'), READ_LATE_AFTER_MS)
-  if (!failed && !slow && !late && pressed === 'no') return null
+  if (!failed && !slow && !late && !busy && pressed === 'no') return null
   return html`
     <div ref=${strip} style=${{ display: 'flex' }} data-testid="read-again" onBlur=${onBlur}>
-      <${RefreshButton} label="다시 읽기" onRefresh=${reread} />
+      ${button}
     </div>
   `
 }

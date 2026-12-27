@@ -12,21 +12,19 @@ import type { Observed } from './resource-cache'
 /** How long a value may stay stale before a screen says so. */
 export const READ_LATE_AFTER_MS = 3_000
 
-/** True once `on` has stayed true for `afterMs` without a break. */
-export function useStayedTrue(on: boolean, afterMs: number): boolean {
-  const [stayed, setStayed] = useState(false)
+/** Only time spent on this source counts, even when the next source is also pending. */
+export function useStayedTrue(on: boolean, afterMs: number, source = ''): boolean {
+  const [stayed, setStayed] = useState<string | null>(null)
   useEffect(() => {
-    if (!on) {
-      setStayed(false)
-      return
-    }
-    const timer = window.setTimeout(() => setStayed(true), afterMs)
+    setStayed(null)
+    if (!on) return
+    const timer = window.setTimeout(() => setStayed(source), afterMs)
     return () => window.clearTimeout(timer)
-  }, [on, afterMs])
-  return on && stayed
+  }, [on, afterMs, source])
+  return on && stayed === source
 }
 
 /** True once `observation` has been a stale value for `READ_LATE_AFTER_MS`. */
-export function useLateRead(observation: Observed<unknown>): boolean {
-  return useStayedTrue(observation.kind === 'value' && observation.stale, READ_LATE_AFTER_MS)
+export function useLateRead(observation: Observed<unknown>, source?: string): boolean {
+  return useStayedTrue(observation.kind === 'value' && observation.stale, READ_LATE_AFTER_MS, source)
 }

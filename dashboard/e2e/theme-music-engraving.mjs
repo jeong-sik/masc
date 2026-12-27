@@ -4,6 +4,7 @@ import { importer } from '@coderline/alphatab'
 import { strFromU8, unzipSync } from 'fflate'
 import { checkInstrumentEntry } from './theme-music-instruments.mjs'
 import { checkTrackNotation } from './theme-music-notation.mjs'
+import { checkTransposition } from './theme-music-transpose.mjs'
 import { scalePath } from '../../tools/alphatex/studio-web/gp-scale-data.mjs'
 import { checkReferences } from './theme-music-comparison.mjs'
 
@@ -161,6 +162,7 @@ export async function checkEngraving(page, app, studio, dialog, pick, action, co
   assert.equal(await dialog.locator('[data-continuation]').count(), 0)
   assert(await dialog.locator('[data-compare=there]').isHidden())
   await pick('unit').selectOption('bars')
+  await checkTransposition(page, dialog, pick, action, control, download, directory, size)
   await pick('undo').click()
   await tab('chord').click()
   assert.equal(await chord('name').inputValue(), 'C/E')

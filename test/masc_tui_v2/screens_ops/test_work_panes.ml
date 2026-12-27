@@ -28,6 +28,7 @@ let goal phase : Wire_goals.goal =
     measure = "measure";
     procedure = long_text;
     criterion_revision = None;
+    measurement = Masc_tui_protocol.Wire_goals.Measurement_criterion_mismatch;
     criterion_verdict = Wire_goals.Criterion_valid;
     last_review_note = None;
     last_review_at = None;

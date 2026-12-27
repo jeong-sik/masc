@@ -31,6 +31,7 @@ let goal ?(verdict = Wire_goals.Criterion_pending) ?(phase = Wire_goals.Executin
   ; measure = "6 stacked PRs"
   ; procedure = "verify the six TUI layers"
   ; criterion_revision = Some "d29e0181"
+  ; measurement = Masc_tui_protocol.Wire_goals.Measurement_not_recorded
   ; criterion_verdict = verdict
   ; last_review_note = None
   ; last_review_at = None

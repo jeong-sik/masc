@@ -68,10 +68,6 @@ type publication_error =
       ; lane_id : string
       }
   | Empty_lane of { lane_id : string }
-  | Blank_lane_slot of
-      { lane_id : string
-      ; position : int
-      }
   | Duplicate_lane_slot of
       { lane_id : string
       ; position : int
@@ -272,9 +268,7 @@ let admit_lane_slots resolver_snapshot admitted_by_id ~cli_runtime_ids
     | [] ->
       Ok (List.rev admitted_slots, admitted_by_id, List.rev rejected_slots)
     | slot_id :: rest ->
-      if String.equal (String.trim slot_id) ""
-      then Error (Blank_lane_slot { lane_id; position })
-      else if String_set.mem slot_id seen
+      if String_set.mem slot_id seen
       then Error (Duplicate_lane_slot { lane_id; position; slot_id })
       else if String_set.mem slot_id cli_runtime_ids then
         loop
@@ -514,7 +508,7 @@ let await_current () =
     | ( Ok _
       | Error
           ( Registry_not_published | Replacement_base_changed | Duplicate_lane_id _ | Empty_lane _
-          | Blank_lane_slot _ | Duplicate_lane_slot _ | Invalid_lane_slot _
+          | Duplicate_lane_slot _ | Invalid_lane_slot _
           | Required_lane_unavailable _ | Required_lane_disabled _
           | Resolver_snapshot_rejected _ | Targets_refused _ ) ) as settled -> Some settled)
 ;;
@@ -780,8 +774,6 @@ let publication_error_to_string = function
     Printf.sprintf "exact-output lane %d duplicates lane id %S" position lane_id
   | Empty_lane { lane_id } ->
     Printf.sprintf "exact-output lane %S has no slots" lane_id
-  | Blank_lane_slot { lane_id; position } ->
-    Printf.sprintf "exact-output lane %S slot %d is blank" lane_id position
   | Duplicate_lane_slot { lane_id; position; slot_id } ->
     Printf.sprintf
       "exact-output lane %S slot %d duplicates target ref %S"

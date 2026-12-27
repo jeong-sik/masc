@@ -10,10 +10,6 @@ type publication_error =
       ; lane_id : string
       }
   | Empty_lane of { lane_id : string }
-  | Blank_lane_slot of
-      { lane_id : string
-      ; position : int
-      }
   | Duplicate_lane_slot of
       { lane_id : string
       ; position : int

@@ -35,6 +35,9 @@ const close = () => fireEvent.click(within(screen.getByRole('dialog')).getByRole
 const openFrame = () => screen.findByTitle('전체 페이지 미리보기')
 
 beforeEach(() => {
+  // The same session keeps receipts across unmounts. Start each scenario with a new one.
+  resetAuthStateForTests()
+  bumpSessionEpoch()
   authSession.value = makeSignedInSession()
   vi.stubGlobal('fetch', request)
 })

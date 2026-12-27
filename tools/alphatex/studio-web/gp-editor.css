@@ -52,7 +52,8 @@
   .ms-gp-main aside { border-left:none; border-top:1px solid var(--line-2) }
   .ms-gp-editor :is(header,nav,footer,.ms-gp-location) { padding:5px; gap:4px }
   .ms-gp-editor header { display:grid; grid-template-columns:auto minmax(0,1fr) auto auto auto }
-  .ms-gp-actions { display:flex; grid-column:1/-1; grid-row:2; gap:4px; min-width:0; overflow:auto }
+  .ms-gp-actions { display:flex; grid-column:1/-1; grid-row:2; order:1; gap:4px; min-width:0; overflow:auto }
+  .ms-gp-editor header > :not(.ms-gp-actions) { grid-row:1 }
   .ms-gp-editor .ms-gp-location { flex-wrap:nowrap; overflow:auto }
   .ms-gp-editor :is(.ms-gp-actions,.ms-gp-location) > * { flex-shrink:0; white-space:nowrap }
   .ms-gp-main nav { flex-wrap:nowrap; overflow:auto }

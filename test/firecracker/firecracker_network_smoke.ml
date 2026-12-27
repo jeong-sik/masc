@@ -13,7 +13,7 @@ let payload = "from guest\000" ^ String.init 8192 (fun i -> Char.chr (i mod 256)
 let answer = "from host\000" ^ payload
 
 (* Stop the server and all its handlers even if the client fails. *)
-let with_echo ~net ~host run =
+let with_echo ?(before_reply = Fun.id) ~net ~host run =
   Eio.Switch.run @@ fun sw ->
   let addr = Ipaddr.of_string_exn host |> Ipaddr.to_octets |> Eio.Net.Ipaddr.of_raw in
   let listener = Eio.Net.listen ~sw ~backlog:4 net (`Tcp (addr, 0)) in
@@ -34,6 +34,7 @@ let with_echo ~net ~host run =
     in
     headers ();
     expect "upstream received different bytes" (Eio.Buf_read.take (String.length payload) reader = payload);
+    before_reply ();
     Eio.Flow.copy_string
       (Printf.sprintf "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: %d\r\n\r\n%s"
          (String.length answer) answer) flow
@@ -205,7 +206,15 @@ let policy ~net ~clock ~(config : Workspace.config) ~(meta : Keeper_meta_contrac
       failwith "lost the test Keeper registration"
   in
   Eio_guard.protect ~finally:unregister @@ fun () ->
-  with_echo ~net ~host:loopback @@ fun port ->
+  (* Hold the first admitted reply until a second command has finished.
+     A PID 1 that pumps TCP in the command accept loop deadlocks here. *)
+  let received, signal_request = Eio.Promise.create () in
+  let release, send_reply = Eio.Promise.create () in
+  let before_reply () =
+    ignore (Eio.Promise.try_resolve signal_request () : bool);
+    Eio.Promise.await release
+  in
+  with_echo ~net ~host:loopback ~before_reply @@ fun port ->
   let update = set_policy ~base_path ~port in
   update ~allow:true;
   let proxy upstream use = with_proxy ~base_path ~net ~clock ~slot upstream use in
@@ -239,7 +248,14 @@ let policy ~net ~clock ~(config : Workspace.config) ~(meta : Keeper_meta_contrac
     (not (Remote.same_endpoint previous current));
   expect "warm policy route was replaced" (Remote.same_endpoint current (boot ()));
   expect "old turn crossed a listener change" (Result.is_error (resume ()));
-  check current;
+  Eio.Fiber.both
+    (fun () -> check current)
+    (fun () ->
+       Eio.Promise.await received;
+       expect "command delivery stalled while a policy request was in flight"
+         (fst (command current ["cat"; "network-proof"]) = "policy");
+       Eio.Promise.resolve send_reply ());
+  report "command completed while the guest was waiting for a tunneled response";
   update ~allow:false;
   denied current events ~host:loopback ~port Tunnel 403;
   update ~allow:true;

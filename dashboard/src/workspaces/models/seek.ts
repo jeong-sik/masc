@@ -11,7 +11,7 @@ import { counted, say } from './words'
 /** A Keeper or a step that has the words itself comes first, then what stands in the first card that has them. */
 const FIRST = ['[data-found]', '.mdl-step', '.mdl-account button', '.mdl-job button']
 
-/** Moves to the first thing that was found. It is a button, so that another Enter opens it. */
+/** Moves to the first thing that was found, and opens it when it is what the words name: why a Keeper is answered as it is, or a step to change. */
 function goToFirst(): void {
   const columns = document.querySelector('.mdl-columns')
   for (const what of FIRST) {
@@ -19,6 +19,7 @@ function goToFirst(): void {
     if (!first) continue
     first.scrollIntoView({ block: 'center' })
     first.focus({ preventScroll: true })
+    if (first.dataset.found && first.getAttribute('aria-expanded') === 'false') first.click()
     return
   }
 }

@@ -807,15 +807,16 @@ it('shows what has the words that are looked for, also of what is folded away, a
   scrolled.mockRestore()
 })
 
-it('goes from the words to the Keeper that has them, past those a card names first', async () => {
+it('opens the Keeper that has the words with Enter, though the card names others first', async () => {
   const scrolled = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(() => {})
   const names = Array.from({ length: 12 }, (_, index) => `keeper-${index}`)
   server.begin(at('r1', { keepers: [...names, 'last'].map((name) => makeKeeper(name, 'main')) }))
   open()
   expect(within(card('main')).queryByRole('button', { name: /^last/ })).toBeNull()
   await typeSought('last')
-  fireEvent.keyDown(screen.getByRole('searchbox'), { key: 'Enter' })
-  expect(document.activeElement).toBe(within(card('main')).getByRole('button', { name: /^last/ }))
+  await act(async () => { fireEvent.keyDown(screen.getByRole('searchbox'), { key: 'Enter' }) })
+  const last = within(card('main')).getByRole('button', { name: /^last/ })
+  expect([document.activeElement, screen.getByTestId('models-keeper-reason').getAttribute('aria-label')]).toEqual([last, 'last'])
   scrolled.mockRestore()
 })
 

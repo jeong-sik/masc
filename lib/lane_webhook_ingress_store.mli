@@ -131,8 +131,9 @@ val prune_settled : config:Workspace.config -> retention_days:int -> (int, error
     redelivery within the retention window, then runs [PRAGMA optimize] and,
     when [auto_vacuum] is [INCREMENTAL], reclaims freed pages in bounded
     [PRAGMA incremental_vacuum(1024)] chunks that yield to waiting arrivals
-    between chunks. Existing format-4 databases lacking the partial
-    [settled_observations_at] index create it idempotently before scanning.
+    between chunks. New databases use the [settled_observations_at] index.
+    Without it the same format is scanned in bounded primary-key ranges
+    without building an index during ingestion.
     Pending observations ([accepted = 0]) and their child rows are never
     removed. It removes every qualifying row present when it starts, in steps
     that each commit. An arrival stored between steps waits for the next

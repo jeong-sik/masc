@@ -393,7 +393,7 @@ let fill ?(body_expr = "x'7b7d'") config ~count ~at =
         'principal','masc_v1',%s,'digest',hex(randomblob(16)),hex(randomblob(16)),%.1f,0,1 FROM n|}
     count body_expr at)
 
-let arrivals_are_stored_while_old_rows_are_pruned () = with_inbox (fun ~base_path:_ config ->
+let arrivals_are_stored_while_old_rows_are_pruned ~indexed () = with_inbox (fun ~base_path:_ config ->
   let path = S.database_path config in
   let day = Masc_time_constants.days_to_seconds 1 in
   let now = Time_compat.now () in
@@ -404,6 +404,7 @@ let arrivals_are_stored_while_old_rows_are_pruned () = with_inbox (fun ~base_pat
     | _ -> fail "the inbox gave no count" in
   let old = Printf.sprintf "at<%.1f" (now -. day) in
   arrive "recent";
+  if not indexed then sql path "DROP INDEX settled_observations_at";
   fill config ~count:200 ~at:(now -. (2. *. day));
   (* More recent rows than one step looks at, and old ones behind them. *)
   fill config ~count:600 ~at:(now -. (day /. 2.));
@@ -429,8 +430,9 @@ let arrivals_are_stored_while_old_rows_are_pruned () = with_inbox (fun ~base_pat
           config (S.Sender (Named "meanwhile"))));
         rows old) in
       read_step "COMMIT";
-      (* Of 1,200 old rows, 700 remain when the delayed arrival commits. *)
-      check int "the arrival waited for the first step only" 701
+      (* The first step removes 500 old rows by time, or the 200 old
+         rows among the first 500 by sequence. The arrival adds one. *)
+      check int "the arrival waited for the first step only" (if indexed then 701 else 1_001)
         (Eio.Promise.await_exn old_when_stored);
       let removed = Eio.Promise.await_exn prune in
       check (pair int int) "only the rows present when pruning started expire" (1_200, 1)
@@ -441,7 +443,7 @@ let arrivals_are_stored_while_old_rows_are_pruned () = with_inbox (fun ~base_pat
     (stored (S.prune_settled ~config ~retention_days:1));
   check int "only recent rows remain" 601 (rows "1"))
 
-let settled_index_created_on_fresh_and_existing_dbs () = with_inbox (fun ~base_path:_ config ->
+let pruning_respects_the_available_index () = with_inbox (fun ~base_path:_ config ->
   let path = S.database_path config in
   let day = Masc_time_constants.days_to_seconds 1 in
   let now = Time_compat.now () in
@@ -461,16 +463,22 @@ let settled_index_created_on_fresh_and_existing_dbs () = with_inbox (fun ~base_p
        (now -. day) (now -. day)) in
   check bool "prune query uses settled_observations_at index" true
     (List.exists (fun line -> String_util.contains_substring line "settled_observations_at") plan);
-  (* Simulate a pre-upgrade format-4 inbox without settled_observations_at. *)
-  sql path "DROP INDEX settled_observations_at";
-  check (list (option string)) "index removed for upgrade simulation" [] (has_settled_index ());
+  (* A quiet inbox without the index needs no writer, even with several
+     pages to inspect. Leave the writer lock with a second connection. *)
+  sql path "DROP INDEX settled_observations_at; VACUUM";
+  fill config ~count:1_100 ~at:now;
+  let writer = Sqlite3.db_open ~mode:`NO_CREATE path in
+  Fun.protect ~finally:(fun () -> ignore (Sqlite3.db_close writer : bool)) (fun () ->
+    if not (Sqlite3.Rc.is_success (Sqlite3.exec writer "BEGIN IMMEDIATE"))
+    then fail (Sqlite3.errmsg writer);
+    check int "an idle prune leaves the other writer alone" 0
+      (stored (S.prune_settled ~config ~retention_days:1)));
   let version_before = query_int path "PRAGMA user_version" in
   fill config ~count:5 ~at:(now -. (2. *. day));
-  check int "upgrade prune removes expired rows" 5
+  check int "a range with no expired rows does not end the scan" 5
     (stored (S.prune_settled ~config ~retention_days:1));
-  check (list (option string)) "existing format-4 inbox gains settled_observations_at"
-    [Some "settled_observations_at"] (has_settled_index ());
-  check int "user_version stays unchanged across index upgrade" version_before
+  check (list (option string)) "the live inbox stays unindexed" [] (has_settled_index ());
+  check int "user_version stays unchanged" version_before
     (query_int path "PRAGMA user_version");
   check int "second prune is idempotent" 0
     (stored (S.prune_settled ~config ~retention_days:1)))
@@ -522,12 +530,14 @@ let cases = [
     arrivals_wait_for_one_another_outside_sqlite;
   test_case "an arrival is stored while the inbox is read" `Quick
     arrivals_are_stored_while_the_inbox_is_read;
-  test_case "an arrival is stored while old rows are pruned" `Quick
-    arrivals_are_stored_while_old_rows_are_pruned;
+  test_case "an arrival is stored during indexed pruning" `Quick
+    (arrivals_are_stored_while_old_rows_are_pruned ~indexed:true);
+  test_case "an arrival is stored during pruning by sequence" `Quick
+    (arrivals_are_stored_while_old_rows_are_pruned ~indexed:false);
   test_case "pruning settled rows preserves pending work and enables incremental auto_vacuum" `Quick
     prune_settled_preserves_pending_and_vacuums;
-  test_case "settled_observations_at index is created on fresh and existing format-4 inboxes" `Quick
-    settled_index_created_on_fresh_and_existing_dbs;
+  test_case "a quiet inbox without a time index does not take the writer" `Quick
+    pruning_respects_the_available_index;
   test_case "pruning reclaims more than 64 freed pages and drains leftover freelist" `Quick
     prune_settled_reclaims_more_than_64_freed_pages;
 ]

@@ -101,3 +101,56 @@ Proof. intros [] [] programme; reflexivity. Qed.
 Theorem continuous_calls_belong_to_one_programme :
   forall same shift fresh, presenter same false shift fresh false = false.
 Proof. intros [] shift fresh; reflexivity. Qed.
+
+(** A booking is an invitation for one future shift. A standby offer,
+    by contrast, is for one break during a programme already on air. *)
+Definition booking (invited future assigned allowed original : bool) : decision :=
+  route (invited && future && assigned && allowed && original) true.
+
+Theorem no_booking_after_the_start :
+  forall invited assigned allowed original,
+    booking invited false assigned allowed original = Retire.
+Proof. intros [] assigned allowed original; reflexivity. Qed.
+
+Theorem no_transfer_of_a_booking :
+  forall invited future allowed original,
+    booking invited future false allowed original = Retire.
+Proof. intros [] [] allowed original; reflexivity. Qed.
+
+Definition cover (awaited same eligible busy closing room : bool) : decision :=
+  route (awaited && same && eligible && negb busy && negb closing && room) true.
+
+Theorem a_substitute_needs_the_same_break_and_time_to_speak :
+  forall awaited same eligible busy closing room,
+    cover awaited same eligible busy closing room = Deliver <->
+    awaited = true /\ same = true /\ eligible = true /\
+    busy = false /\ closing = false /\ room = true.
+Proof.
+  intros. unfold cover, route.
+  destruct (awaited && same && eligible && negb busy && negb closing && room) eqn:E.
+  - apply andb_true_iff in E as [E R]. apply andb_true_iff in E as [E C].
+    apply andb_true_iff in E as [E B]. apply andb_true_iff in E as [E A].
+    apply andb_true_iff in E. apply negb_true_iff in B. apply negb_true_iff in C.
+    intuition.
+  - split; [discriminate|]. intros [O [S [A [B [C R]]]]].
+    rewrite O, S, A, B, C, R in E. discriminate.
+Qed.
+
+(** A private decline may cancel the unheard question it answers.
+    The decision is still owed to the presenter. A cancellation cannot
+    be announced as an acceptance. *)
+Definition reply (early declined decision_recorded current answer : bool) : decision :=
+  if early && declined then route decision_recorded true
+  else route (current && (declined || answer)) true.
+
+Theorem a_recorded_early_decline_reaches_its_presenter :
+  forall current answer, reply true true true current answer = Deliver.
+Proof. reflexivity. Qed.
+
+Theorem an_acceptance_needs_its_answer :
+  forall early decision_recorded current, reply early false decision_recorded current false = Retire.
+Proof. intros [] decision_recorded []; reflexivity. Qed.
+
+Theorem a_decline_cannot_outlive_its_record :
+  forall current answer, reply true true false current answer = Retire.
+Proof. reflexivity. Qed.

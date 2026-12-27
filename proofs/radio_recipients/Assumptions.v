@@ -9,3 +9,9 @@ Print Assumptions a_private_question_requires_its_own_line.
 Print Assumptions delivery_requires_both_assignment_and_line.
 Print Assumptions a_past_shift_cannot_reach_a_new_presenter.
 Print Assumptions continuous_calls_belong_to_one_programme.
+Print Assumptions no_booking_after_the_start.
+Print Assumptions no_transfer_of_a_booking.
+Print Assumptions a_substitute_needs_the_same_break_and_time_to_speak.
+Print Assumptions a_recorded_early_decline_reaches_its_presenter.
+Print Assumptions an_acceptance_needs_its_answer.
+Print Assumptions a_decline_cannot_outlive_its_record.

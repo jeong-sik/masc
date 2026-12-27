@@ -18,16 +18,16 @@ const script = await readFile(new URL('../../../addons/design-studio/skills/desi
 /** As long as what takes its place, so that the field shows as many dots. */
 const TYPED = 'crust-44'
 /** What the page knows and nobody else may: what it was given and shows nobody, and a password in sight and out of it. */
-const SECRETS = ['token-of-the-page', 'token-of-a-field', 'token-of-a-link', 'token-of-a-note', 'token-of-an-attribute', 'token-of-a-handler', TYPED, 'shown-crust-45']
+const SECRETS = ['token-of-the-page', 'token-of-a-field', 'token-of-a-link', 'token-of-a-note', 'token-of-an-attribute', 'token-of-a-header', 'token-of-a-handler', TYPED, 'shown-crust-45']
 const PAGE = `<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="csrf-token" content="token-of-the-page"><title>주문</title><style>
 @layer base, parts;
 :root { --paper: #f4ecdc; --ink: #2a2018; --line: #b89f78 }
 @layer parts { .card { border: 2px solid var(--line); border-bottom: 9px solid var(--ink); padding: 24px; & h1 { color: var(--ink); font-size: 30px } } }
 @layer base { body { margin: 0; background: var(--paper) } .card h1 { color: red } }
 dialog::backdrop { background: rgb(40 20 0 / .5) } dialog:modal { border: 6px solid var(--line); border-radius: 20px }
-[data-tone=warm] { color: #713f12 }
-</style></head><body><!-- token-of-a-note --><main class="card" data-tone="warm" data-page='{"key":"token-of-an-attribute"}' onclick="pay('token-of-a-handler')"><h1>느린 빵집</h1><input id="who"><input id="pass" type="password"><canvas width="90" height="60"></canvas>
-<img alt="오븐" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='30'%3E%3Cpath d='M4 28V9h32v19z' fill='%23a34f1b'/%3E%3C/svg%3E"><p class="note">껍질을 얇게</p><a href="/bill?key=token-of-a-link">계산서</a><input type="hidden" value="token-of-a-field"><input id="again" name="password-again" style="visibility: hidden"><shelf-tag hidden></shelf-tag></main>
+[data-tone=warm] { color: #713f12 } [wire\\:loading] { display: none } .note::before { content: attr(data-kind) }
+</style></head><body><!-- token-of-a-note --><main class="card" data-tone="warm" data-page='{"key":"token-of-an-attribute"}' hx-headers='{"key":"token-of-a-header"}' onclick="pay('token-of-a-handler')"><h1>느린 빵집</h1><input id="who"><input id="pass" type="password"><canvas width="90" height="60"></canvas>
+<img alt="오븐" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='30'%3E%3Cpath d='M4 28V9h32v19z' fill='%23a34f1b'/%3E%3C/svg%3E"><p class="note" data-kind="메모: ">껍질을 얇게</p><p wire:loading>보내는 중</p><a href="/bill?key=token-of-a-link">계산서</a><input type="hidden" value="token-of-a-field"><input id="again" name="password-again" style="visibility: hidden"><shelf-tag hidden></shelf-tag></main>
 <dialog>이대로 주문할까요?</dialog><script>
 const at = id => document.getElementById(id), pen = document.querySelector('canvas').getContext('2d'), sheet = new CSSStyleSheet()
 at('who').value = '윤서'; at('pass').value = '${TYPED}'; at('again').value = 'shown-crust-45'

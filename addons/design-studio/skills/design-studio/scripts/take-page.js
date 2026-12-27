@@ -104,8 +104,10 @@
   for (const sheet of [...document.styleSheets, ...document.adoptedStyleSheets]) if (!sheet.disabled) css += within(sheet.media.mediaText && `@media ${sheet.media.mediaText}`, await read(sheet))
   css += moves.filter(([name]) => css.includes(name)).map(([, text]) => text).join('\n')
   if (page.querySelector('[data-top]')) css = `@layer{[data-top]{display:block;z-index:2147483647!important}dialog[data-top]{position:fixed;inset-block:0;overflow:auto;max-width:calc(100% - 6px - 2em);max-height:calc(100% - 6px - 2em)}}\n${css}`
-  // What nobody sees can be a key, or tell of somebody. The rules ask for some of it.
-  for (const one of [page, ...page.querySelectorAll('*')]) for (const { name } of [...one.attributes]) if (/^on/.test(name) || /^data-/.test(name) && !css.includes(name)) one.removeAttribute(name)
+  // What nobody sees can be a key, or tell of somebody: attributes that a framework made up, unless a rule asks for them, and comments.
+  const asked = new Set([...css.toLowerCase().matchAll(/(?:(?<!\\)\[|attr\()\s*((?:\\.|[^\s=~|^$*[\]),\\])+)/g)].map(([, name]) => name.replace(/\\/g, '')))
+  const isMadeUp = (one, name) => /^data-/.test(name) || one instanceof HTMLElement && /[-:@.]/.test(name) && !/^aria-/.test(name)
+  for (const one of [page, ...page.querySelectorAll('*')]) for (const { name } of [...one.attributes]) if (/^on/.test(name) || isMadeUp(one, name) && !asked.has(name)) one.removeAttribute(name)
   const walk = document.createTreeWalker(page, NodeFilter.SHOW_COMMENT), notes = []
   while (walk.nextNode()) notes.push(walk.currentNode)
   for (const note of notes) note.remove()

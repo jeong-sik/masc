@@ -18,11 +18,16 @@ export function screenTracks(order, current, { parts, chosen }) {
 
 const identities = tree => tree.order.map(id => tree.parts.get(id))
 
+export function showsTab(staff, profile) {
+  return (profile === 'score-tab' || profile === 'tab') &&
+    !!staff?.isStringed && !staff.isPercussion && !!staff.showTablature
+}
+
 // alphaTab filters the staff's own notation flags by the chosen profile.
 // A profile can be offered for the ensemble even when it skips one staff.
 export function showsStaff(staff, profile) {
   if (profile === 'score') return staff.showStandardNotation
-  const tab = staff.isStringed && !staff.isPercussion && staff.showTablature
+  const tab = showsTab(staff, profile)
   if (profile === 'tab') return tab
   if (profile === 'score-tab') return tab || staff.showStandardNotation || staff.showNumbered || staff.showSlash
   throw new Error('악보에 표시할 표기를 선택하세요.')

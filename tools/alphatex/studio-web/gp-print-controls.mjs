@@ -19,12 +19,12 @@ export function controls(dialog, { tree, score, track, tracks, profile = 'source
         <div class="ms-print-track-head">
           <strong>트랙</strong>
           <button data-gp-print="current">현재 파트</button>
-          <button data-gp-print="visible">화면대로</button>
+          <button data-gp-print="visible">화면의 트랙</button>
           <button data-gp-print="all">총보</button>
         </div>
         <div class="ms-print-tracks" data-gp-print="tracks"></div>
-        <label>공통 보표<select data-gp-print="profile">
-          <option value="source">악보에 저장된 표기</option>
+        <label>공통 보표<select data-gp-print="profile" title="선택한 표기는 이 인쇄본에만 적용합니다.">
+          <option value="source">파일 표기</option>
           <option value="score-tab">오선보 + TAB</option>
           <option value="score">오선보</option>
           <option value="tab">TAB</option>

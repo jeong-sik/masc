@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
 
-test('the installed revision follows a change to a stylesheet imported by the Studio page', async t => {
+test('the installed revision follows changes to the Studio stylesheet and the GP reader', async t => {
   const repo = fileURLToPath(new URL('../../../', import.meta.url))
   const root = await mkdtemp(join(tmpdir(), 'masc-music-revision-'))
   t.after(() => rm(root, { recursive: true, force: true }))
@@ -18,7 +18,7 @@ test('the installed revision follows a change to a stylesheet imported by the St
   const script = 'scripts/install-alphatex.sh'
   for (const path of [script, 'tools/vst/host.py', 'tools/vst/requirements.lock', 'dashboard/src/lib/sse-wire.mjs',
     'tools/alphatex/package.json', 'tools/alphatex/pnpm-lock.yaml', 'tools/alphatex/pnpm-workspace.yaml',
-    'tools/alphatex/native/Info.plist']) await copy(path)
+    'tools/alphatex/alphatab-fifths.patch', 'tools/alphatex/native/Info.plist']) await copy(path)
   for (const folder of ['tools/alphatex', 'tools/alphatex/native', 'tools/alphatex/studio-web']) {
     for (const file of await readdir(join(repo, folder), { withFileTypes: true })) {
       if (file.isFile() && /\.(mjs|py|swift|css)$/.test(file.name)) await copy(join(folder, file.name))
@@ -32,7 +32,10 @@ test('the installed revision follows a change to a stylesheet imported by the St
   const installed = revision(repo)
   assert.equal(revision(root), installed)
   await appendFile(join(root, 'tools/alphatex/studio-web/score-surface.css'), '\n.ms-sheet { color: navy }\n')
-  assert.notEqual(revision(root), installed)
+  const restyled = revision(root)
+  assert.notEqual(restyled, installed)
+  await appendFile(join(root, 'tools/alphatex/alphatab-fifths.patch'), '\n')
+  assert.notEqual(revision(root), restyled)
 })
 
 // Exercise copied runtime modules, rather than a checkout import or a text

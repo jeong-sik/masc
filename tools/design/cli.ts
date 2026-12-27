@@ -185,7 +185,7 @@ async function versionOf(draft: Draft, change: string): Promise<Version> {
   const foundation = values.after ? await decidedAt(values.after) : draft.foundation, [was, is] = [draft.foundation?.values, foundation?.values]
   const names = [...new Set([...was?.keys() ?? [], ...is?.keys() ?? []])].filter(name => was?.get(name)?.text !== is?.get(name)?.text)
   if (!change.startsWith('[')) return { draft: { ...draft, html: await readFile(change, 'utf8'), foundation }, marks: undefined, edited: [...names, PAGE] }
-  const done = edit(draft.html, draft.parts.map(({ name, html }) => ({ name, text: html })), editsIn(change))
+  const done = edit(draft.html, draft.parts.map(({ name, html }) => ({ name, text: html })), editsIn(change), draft.foundation?.values)
   if (!done.ok) return stop(`change ${done.edit + 1}: ${done.why}`)
   const { sheet, parts, marks, edited } = done.value
   return { draft: { html: sheet, parts: parts.map(({ name, text }) => ({ name, html: text })), foundation }, marks, edited: [...names, ...edited] }

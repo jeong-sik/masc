@@ -55,6 +55,18 @@ test('what a refused edit is told of can be sent in its place', async t => {
   assert.equal((await told({ ask: 'edit', sheet, parts: [], edits: [{ old: near, new: '' }] })).sheet, '<style>\n  \n</style>\n<h1>느린빵</h1>')
 })
 
+test('an edit is told by what a value goes in the page, and made where the foundation has a flaw', async t => {
+  const { ask, told, hello, kept } = await start(t)
+  await hello()
+  const sheet = await kept.put('<style>h1{color:var(--ink)}</style><h1>느린빵</h1>')
+  const decided = async (ink: string) => ({ foundation: await told({ ask: 'read', text: `foundation a\ncolour\n  ink = ${ink}` }), order: ['ink'] })
+  const sound = await decided('#264'), flawed = await decided('mix(#264, #fff, 4px)')
+  const near = async (known: typeof sound) => { const answer = await ask({ ask: 'edit', sheet, parts: [], edits: [{ old: 'color: #264', new: '' }], decided: known }); assert.ok('no' in answer && answer.no.why === 'not_applied'); return answer.no.say.join() }
+  assert.ok((await near(sound)).includes('color:var(--ink)'))
+  assert.ok(!(await near(flawed)).includes('var(--ink)'))
+  assert.equal((await told({ ask: 'edit', sheet, parts: [], edits: [{ old: '느린빵', new: '빵' }], decided: flawed })).sheet, '<style>h1{color:var(--ink)}</style><h1>빵</h1>')
+})
+
 test('without an edit the texts come back as they are, and every mark stands for itself', async t => {
   const { told, hello, kept } = await start(t)
   await hello()

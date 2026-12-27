@@ -100,7 +100,8 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     tab.click()
   }
   const mix = (change, move) => commit(() => archive.edit(change), move, true)
-  const actions = { engine, select, apply, mix, openPanel, commit: commitInput, focus: focusPaper, fail }
+  const actions = { engine, select, apply, mix, openPanel, commit: commitInput,
+    string: () => entry.state().string, focus: focusPaper, fail }
   const tools = editingPalette(ui.palette, actions)
   const overview = trackOverview(ui.overview, actions)
   const rehearsal = scorePlayback(ui, {

@@ -50,7 +50,7 @@
         peer.events.close();
         peer.pc.close();
       }
-      onEnd({ problem, incomplete: [...peers.values()].some(p => p.posted && !p.closed) });
+      onEnd({ problem, incomplete: [...peers.values()].some(p => p.posted && !p.finalUsage) });
     }
 
     function stop(reason = null, immediate = false) {
@@ -62,7 +62,7 @@
         microphone?.getTracks().forEach(track => track.stop());
         for (const peer of peers.values()) {
           peer.source?.disconnect();
-          peer.outgoing.getTracks().forEach(track => track.stop());
+          if (peer.bridge) peer.outgoing.getTracks().forEach(track => track.stop());
           if (peer.started && !peer.closed && peer.events.readyState === "open") {
             try {
               peer.events.send(JSON.stringify({ type: "session.close" }));
@@ -101,7 +101,7 @@
       }
       const peer = {
         pc, events, bridge, outgoing, send, source: null, seconds: 0,
-        posted: false, started: false, closed: false, waiting: false,
+        posted: false, started: false, closed: false, waiting: false, finalUsage: false,
       };
       peers.set(role, peer);
       pc.addTrack(outgoing.getAudioTracks()[0], outgoing);
@@ -139,8 +139,9 @@
         try {
           const event = JSON.parse(data);
           if (event.type === "session.closed" || event.type === "session.usage.updated") {
-            if (Number.isFinite(event.usage?.seconds)) {
+            if (Number.isFinite(event.usage?.seconds) && event.usage.seconds >= 0) {
               peer.seconds = event.usage.seconds;
+              peer.finalUsage = event.type === "session.closed";
               report();
             }
             if (event.type === "session.closed") {

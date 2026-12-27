@@ -413,6 +413,36 @@ let test_listener_receipt ~state ~file:_ =
     | Requests.Full | Requests.Repeated _ | Requests.Submission_mismatch | Requests.Closed ->
       Alcotest.fail "the listener should be able to ask twice")
 
+let test_latest_song db =
+  let module Field = Radio_store.Fields in
+  (* The first row admitted is the last cut on the first page. Both
+     complete tracks have larger row ids, in reverse playout order. *)
+  let cuts = 32 in
+  ok (Database.transaction db (fun writing ->
+    let open Result.Syntax in
+    let* _ = Database.change writing
+      {|WITH RECURSIVE queue(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM queue WHERE n < ?)
+        INSERT INTO segments(id,kind,status,duration,created_at,started_at,ends_at,start_seq)
+        SELECT printf('%064x',n),'track','finished',10,n,110,
+               CASE WHEN n IN (2,3) THEN 120 ELSE 119 END,
+               CASE n WHEN 1 THEN 3 WHEN 3 THEN 1 ELSE n END
+        FROM queue ORDER BY n|}
+      [Db.number (cuts + 2)] in
+    let+ _ = Database.change writing
+      {|INSERT INTO track_air_credits(segment_id,artist,title)
+        SELECT id,'host',CASE start_seq WHEN 1 THEN 'First' WHEN 2 THEN 'Second' ELSE 'Cut' END
+        FROM segments WHERE kind='track'|} [] in
+    ()));
+  let station = Radio_assignment_cases.settings "Next" in
+  let latest at =
+    let today = ok (Database.snapshot db (fun reading ->
+      let context = Radio_assignment_cases.context reading station at in
+      Radio_newsroom.Desk.today reading context ~feeds:None)) in
+    let title = Field.as_object (Field.need Field.as_text "title") in
+    ok (Field.as_object (Field.may title "last_song") "today" today) in
+  Alcotest.(check (option string)) "no full track has ended yet" None (latest 119.);
+  Alcotest.(check (option string)) "at the exact end, the later start wins" (Some "Second") (latest 120.)
+
 let with_stage state act =
   let stage = ok (Stage.open_ ~state) in
   Fun.protect ~finally:(fun () -> Stage.close stage) (fun () -> act stage)
@@ -529,6 +559,7 @@ let () =
                    station "feedback expires when the author revises" Radio_script_cases.revision;
                    station "a guest receives feedback on the original panel line" Radio_script_cases.guest ];
       "newsroom", [ case "a calendar receipt arrives after its replacement" test_calendar_receipt;
+                    station "the last full song after a page of cuts" test_latest_song;
                     station "the calendar alone decides" Radio_newsroom_cases.calendar;
                     station "the reserve desk alone decides" Radio_newsroom_cases.music;
                     station "a dismissed submission stays off the line" Radio_newsroom_cases.submission;

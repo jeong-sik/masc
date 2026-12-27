@@ -51,45 +51,9 @@ let equal_value_display a b =
     _ ->
       false
 
-let is_ascii_alnum = function
-  | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' -> true
-  | _ -> false
-
-let is_bearer_token_char = function
-  | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9'
-  | '-' | '.' | '_' | '~' | '+' | '/' | '=' -> true
-  | _ -> false
-
-(* A standalone JSON string holding only [Bearer <token>] (such as a stored
-   Authorization header value ["Bearer abcdefghijkl"] or ["Bearer sample-value"])
-   is redacted even without a digit, while multi-word prose phrases (such as
-   ["Bearer authentication header"]) stay visible. Mirrors Dashboard
-   [structured-payload.ts]. *)
-let is_standalone_bearer_value s =
-  let len = String.length s in
-  len >= 13
-  && String.equal "bearer" (String.lowercase_ascii (String.sub s 0 6))
-  && (Char.equal s.[6] ' ' || Char.equal s.[6] '\t')
-  &&
-  let rec skip_hspace i =
-    if i < len && (Char.equal s.[i] ' ' || Char.equal s.[i] '\t')
-    then skip_hspace (i + 1)
-    else i
-  in
-  let tok_start = skip_hspace 6 in
-  let tok_len = len - tok_start in
-  tok_len >= 6
-  && is_ascii_alnum s.[tok_start]
-  &&
-  let rec all_token_chars i =
-    i >= len || (is_bearer_token_char s.[i] && all_token_chars (i + 1))
-  in
-  all_token_chars (tok_start + 1)
-
 let is_secret_value raw =
   let s = String.trim raw in
-  String.length s >= 8
-  && (Secret_patterns.has_secret_token_shape s || is_standalone_bearer_value s)
+  String.length s >= 8 && Secret_patterns.has_secret_token_shape s
 
 let toggle_path path ~collapsed =
   if List.exists (String.equal path) collapsed then

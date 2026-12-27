@@ -2,16 +2,15 @@
 
 (* HTTP headers whose value is a credential. A name that ends in another comes
    before it. *)
+let authorization_headers = [ "proxy-authorization"; "authorization" ]
+
 let sensitive_header_names =
   [ "x-goog-api-key"
   ; "x-auth-token"
   ; "x-api-key"
   ; "api-key"
-  ; "proxy-authorization"
-  ; "authorization"
-  ; "set-cookie"
-  ; "cookie"
   ]
+  @ authorization_headers @ [ "set-cookie"; "cookie" ]
 
 (* Headers of an authentication exchange. A digest or a mutual one puts nonces
    and proofs in them; a [WWW-Authenticate] in a text also says why a request
@@ -393,18 +392,46 @@ let masc_credential_token =
 
 let masc_credential_token_re = Re.compile masc_credential_token
 
-(* [Bearer <token>] anywhere in a text, in the characters RFC 6750 section 2.1
-   gives a token. A token holds a digit: [Bearer token] and [Bearer
-   authentication] are words of a sentence and stay. The scheme is group 1 and
-   stays in view, the token is masked. *)
 let bearer_scheme = "bearer"
 
-let bearer_body = Re.alt [ ascii_alnum; Re.set "-._~+/" ]
+let bearer_symbols = Re.set "-._~+/"
+let bearer_body = Re.alt [ ascii_alnum; bearer_symbols ]
 
+let bearer_prefix =
+  Re.seq [ Re.no_case (Re.str bearer_scheme); Re.rep1 (Re.set " \t") ]
+
+(* RFC 6750 section 2.1 allows credentials without a digit. Headers give
+   an explicit context. In other JSON text, only leave a plain word
+   followed by more prose visible, as in "Bearer authentication header". *)
+let bearer_value_re =
+  let credential = Re.seq [ bearer_prefix; Re.rep1 bearer_body; Re.rep (Re.char '=') ] in
+  let header =
+    Re.seq
+      [ Re.bow
+      ; Re.no_case (Re.alt (List.map Re.str authorization_headers))
+      ; Re.char ':'
+      ; Re.rep (Re.set " \t")
+      ; credential
+      ]
+  in
+  let delimited =
+    Re.seq [ Re.bow; credential; Re.alt [ Re.eos; Re.compl [ bearer_body; Re.set " \t=" ] ] ]
+  in
+  let mixed =
+    Re.seq
+      [ Re.bow
+      ; bearer_prefix
+      ; Re.alt [ Re.seq [ Re.rep ascii_alnum; bearer_symbols ]
+               ; Re.seq [ Re.rep1 ascii_alnum; Re.char '=' ] ]
+      ]
+  in
+  Re.compile (Re.alt [ header; delimited; mixed ])
+
+(* In running prose the digit distinguishes a likely token from words
+   such as "Send a Bearer authentication header". Group 1 stays visible. *)
 let bearer_token =
   Re.seq
-    [ Re.group
-        (Re.seq [ Re.bow; Re.no_case (Re.str bearer_scheme); Re.rep1 (Re.set " \t") ])
+    [ Re.group (Re.seq [ Re.bow; bearer_prefix ])
     ; Re.rep bearer_body
     ; Re.rg '0' '9'
     ; Re.rep (Re.alt [ bearer_body; Re.char '=' ])
@@ -1251,6 +1278,7 @@ let redact_structural_values ?(replacement = "[REDACTED]") text =
 
 let has_secret_token_shape text =
   Re.execp pem_private_key_re text || has_any_secret text
+  || Re.execp bearer_value_re (String.trim text)
 ;;
 
 (* A key is text too: a map keyed by URL (registry [auths], remote lists)

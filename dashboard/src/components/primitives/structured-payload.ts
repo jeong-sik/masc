@@ -73,7 +73,11 @@ const SECRET_VALUE_TOKEN_RES: readonly RegExp[] = [
   /\b(?:github_pat_|gh[pousr]_)[A-Za-z0-9_.-]+/,
   /\b(?:mpat_|msvc_|mplay_)[A-Za-z0-9_.-]+/,
   /\bBearer[ \t]+[A-Za-z0-9._~+/-]*[0-9][A-Za-z0-9._~+/=-]*/i,
-  /^Bearer[ \t]+[A-Za-z0-9][A-Za-z0-9._~+/=-]{5,}$/i,
+  // An opaque credential can be in a header, a quoted field, or mixed text.
+  // Keep ordinary multi-word phrases like "Bearer authentication header" visible.
+  /\b(?:proxy-)?authorization:[ \t]*Bearer[ \t]+[A-Za-z0-9._~+/-]+=*/i,
+  /\bBearer[ \t]+[A-Za-z0-9._~+/-]+=*(?:$|[^A-Za-z0-9._~+/= \t-])/i,
+  /\bBearer[ \t]+(?:[A-Za-z0-9]*[._~+/-]|[A-Za-z0-9]+=)/i,
 ]
 
 function formatPayloadBytes(bytes: number): string {

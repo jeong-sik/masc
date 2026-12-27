@@ -36,8 +36,9 @@ val deliver :
     [check] is an immediate attempt. Only after committing the reservation
     does this contact MASC. Cancellation can leave the receipt unknown.
     Resolve [stop] only after committing a preparation's interruption.
-    It cancels the network request only. Errors in storing a response
-    reach the caller even if a live call also requested this line.
+    It cancels the network request only. If both finish, keep the
+    response, including at the shift boundary. Errors in storing it
+    reach the caller even if a live call also needs this line.
     A preempted or expired preparation will not retry. A receipt already
     obtained is recorded even if cancellation wins the database lock.
     Runs in {!Masc_http_client.with_scoped_pool}. *)

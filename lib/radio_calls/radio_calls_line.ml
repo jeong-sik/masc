@@ -143,31 +143,36 @@ let record db (kept : Signal.kept) ~event ~reconnected ~at outcome =
       let never_left = if free then Some kept.signal.sg_attempts else None in
       failed (Signals.Lost { reconnected; never_left }))
 
-let within clock ~until ~now act =
-  match until with
-  | None -> Some (act ())
-  | Some instant when instant <= now -> None
-  | Some instant ->
-    match Eio.Time.with_timeout clock (instant -. now) (fun () -> Ok (act ())) with
-    | Ok answer -> Some answer
-    | Error `Timeout -> None
-
 type transmission = Preempted | Deadline | Answer of Laws.answer * string
+
+(* Both fibers may return before cancellation takes effect. If the
+   transport produced a response, preserve it whichever fiber won. *)
+let combine first last =
+  match first, last with
+  | (Preempted | Deadline), Answer _ -> last
+  | Answer _, (Preempted | Deadline | Answer _)
+  | (Preempted | Deadline), (Preempted | Deadline) -> first
 
 (* Only network I/O races the signal that a live call needs this
    line. Once the response is known, neither a receipt nor an error
    from its transaction can be replaced by a preemption result. *)
 let transmit clock t (kept : Signal.kept) letter ~until ~now ~stop =
   let send () =
-    match within clock ~until ~now:(now ()) (fun () -> post clock t kept letter) with
-    | None -> Deadline
-    | Some (answer, trouble) -> Answer (answer, trouble) in
+    let answer, trouble = post clock t kept letter in
+    Answer (answer, trouble) in
+  let within_slot () =
+    match until with
+    | None -> send ()
+    | Some instant ->
+      let left = instant -. now () in
+      if left <= 0. then Deadline
+      else Eio.Fiber.first ~combine send (fun () -> Eio.Time.sleep clock left; Deadline) in
   match stop with
-  | None -> send ()
+  | None -> within_slot ()
   | Some stop ->
     let stopped () = Eio.Promise.await stop; Preempted in
     if Eio.Promise.is_resolved stop then Preempted
-    else Eio.Fiber.first send stopped
+    else Eio.Fiber.first ~combine within_slot stopped
 
 let deliver clock db t ~now ~connections ?check ?stop (kept : Signal.kept) =
   let* start = start db t kept ~check ~now in

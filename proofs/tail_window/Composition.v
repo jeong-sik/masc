@@ -124,7 +124,7 @@ Definition ask_about_execution :=
   answer (fun i : item => [snd i]) [C.Started] Nat.eqb Nat.eqb T.no_manager
     (fun _ _ => T.Admitted_guest) 0 [T.mk_rule 0 [T.Guest] [T.Runs_code]] T.me T.Runs_code.
 
-Example same_last_request_different_approvals :
+Theorem same_last_request_different_approvals :
   let mixed := [guest; own 1; own 2] in
   let alone := [own 0; own 1; own 2] in
   retained fst 1 1 mixed = [own 2] /\ retained fst 1 1 alone = [own 2] /\

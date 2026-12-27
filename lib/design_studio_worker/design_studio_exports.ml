@@ -299,7 +299,8 @@ let import = closed (
                                             one with a @theme. tokens: design tokens as JSON. picture: a photograph \
                                             or a poster, for its colours" made_as)
            and+ given = given and+ brief = brief and+ frames = frames and+ lang = may "lang" Words.lang
-           and+ note = note and+ see = see_the_first in
+           and+ note = note
+           and+ see = see "Frames to see. Unless you say, the widest of a page and else the first; none with []" in
            let made source given sent = Import ({ design; source; given; brief; frames; lang; note; see }, sent) in
            (design, source, made), given)) in
     asked sent)

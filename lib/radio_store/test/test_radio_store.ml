@@ -196,6 +196,48 @@ let test_preemption phase ~state ~file:_ =
     Alcotest.(check bool) "only a possible delivery can settle" possible
       (write db (fun w -> Signals.delivered w id ~receipt:"arrived" ~at:(at +. 6.))))
 
+let test_calendar_receipt ~state ~file:_ =
+  let module Signal = Radio_store.Signal in
+  let module Signals = Radio_store.Signals in
+  let binding = ok (Radio_station.Text.port "desk" "rin") in
+  let reason = "calendar_review" in
+  let coalesce = reason ^ ":main" in
+  let write db act = ok (Database.transaction db act) in
+  let post db edition key at =
+    let payload = [
+      "source", `String "editorial"; "channel", `String "main"; "recipient", `String "rin";
+      "reason", `String reason; "edition", `String edition; "items", `Null;
+      "tools", `List [`String "radio_status"; `String "radio_newsroom"];
+    ] in
+    let sent = write db (fun w -> Signals.post w ~binding Signal.Laws.Newsroom_brief payload
+        ~key:(coalesce ^ ":" ^ key) ~coalesce ~again:true ~returns:(fun _ -> None) ~at ()) in
+    Radio_newsroom_cases.read db sent.id in
+  let claim db notice =
+    Alcotest.(check bool) "claimed for delivery" true (write db (fun w -> Signals.claim w notice)) in
+  let receipt db id at =
+    write db (fun w -> Signals.delivered w id ~receipt:("received-" ^ id) ~at) in
+  let latest db =
+    match ok (Signal.last_receipt db ~binding ~coalesce) with
+    | None -> None
+    | Some notice -> Signal.text_in notice.payload "edition" in
+  let b, c = using state (fun db ->
+    let a = post db "A" "A" 10. in
+    claim db a;
+    Alcotest.(check bool) "first delivery" true (receipt db a.id 11.);
+    let b = post db "B" ("B:" ^ a.id) 12. in
+    claim db b;
+    let c = post db "C" ("C:" ^ a.id) 13. in
+    Alcotest.(check (option string)) "a queued replacement is not a receipt" (Some "A") (latest db);
+    Alcotest.(check (option string)) "B has been replaced" (Some Signal.superseded)
+      (Radio_newsroom_cases.read db b.id).stopped;
+    Alcotest.(check bool) "the editor received B while C was waiting" true (receipt db b.id 14.);
+    b.id, c.id) in
+  using state (fun db ->
+    Alcotest.(check (option string)) "the editor last received B" (Some "B") (latest db);
+    Alcotest.(check bool) "the same receipt cannot settle twice" false (receipt db b 15.);
+    Alcotest.(check bool) "C still awaits its own check" true
+      (Signal.Laws.waits (Radio_newsroom_cases.read db c).signal))
+
 let test_late_handover ~state ~file:_ =
   let module Signal = Radio_store.Signal in
   let module Signals = Radio_store.Signals in
@@ -453,7 +495,8 @@ let () =
                    station "lost, refused and recalled invitations" Radio_script_cases.retry;
                    station "feedback expires when the author revises" Radio_script_cases.revision;
                    station "a guest receives feedback on the original panel line" Radio_script_cases.guest ];
-      "newsroom", [ station "the calendar alone decides" Radio_newsroom_cases.calendar;
+      "newsroom", [ case "a calendar receipt arrives after its replacement" test_calendar_receipt;
+                    station "the calendar alone decides" Radio_newsroom_cases.calendar;
                     station "the reserve desk alone decides" Radio_newsroom_cases.music;
                     station "a dismissed submission stays off the line" Radio_newsroom_cases.submission;
                     station "a plan expires when its broadcast day begins" Radio_newsroom_cases.planning;

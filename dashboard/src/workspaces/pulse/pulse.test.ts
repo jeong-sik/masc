@@ -18,7 +18,7 @@ import {
   resourceCache,
 } from '../../core/resource-cache'
 import { READ_LATE_AFTER_MS } from '../../core/late-read'
-import { resetTimeWindowForTests, timeWindow } from '../../core/time-window'
+import { resetTimeWindowForTests, setTimeWindow, timeWindow } from '../../core/time-window'
 import { ok } from '../../lib/result'
 import { taskLoopReadOf } from './pulse-task-loop-reads'
 import * as observer from '../../core/observer'
@@ -1768,6 +1768,47 @@ describe('PulseWorkspace DOM Integration', () => {
       await waitFor(() => expect(button()).toBeNull())
     },
   )
+
+  it('starts the delay again when switching between two retained task loop windows', async () => {
+    vi.stubGlobal('fetch', queueFetch())
+    const view = render(html`<${PulseWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    const day = taskLoopReadOf('24h')
+    const week = taskLoopReadOf('7d')
+    await act(async () => { await week.refresh('manual') })
+    await waitFor(() => {
+      expect(Object.values(readPulseBundle()).some(row => row.kind === 'loading')).toBe(false)
+      for (const { key } of [day, week]) expect(resourceCache.peek(key)).toMatchObject({ kind: 'value', stale: false })
+    })
+    const button = () => view.queryByTestId('read-again')
+    let release!: () => void
+    const held = new Promise<void>(resolve => { release = resolve })
+    const requests: Promise<unknown>[] = []
+    const hold = (key: string) => {
+      const previous = resourceCache.peek(key)
+      if (previous?.kind !== 'value') throw new Error('expected a retained window')
+      resourceCache.invalidateKey(key)
+      requests.push(resourceCache.fetch(key, async () => {
+        await held
+        return ok(previous.data)
+      }, { reason: 'sse' }))
+    }
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      act(() => { hold(day.key) })
+      act(() => { vi.advanceTimersByTime(READ_LATE_AFTER_MS - 1) })
+      expect(button()).toBeNull()
+      act(() => { hold(week.key); setTimeWindow('7d') })
+      for (const { key } of [day, week]) expect(resourceCache.peek(key)).toMatchObject({ kind: 'value', stale: true })
+      act(() => { vi.advanceTimersByTime(READ_LATE_AFTER_MS - 1) })
+      expect(button()).toBeNull()
+      act(() => { vi.advanceTimersByTime(1) })
+      expect(button()).not.toBeNull()
+    } finally {
+      vi.useRealTimers()
+      await act(async () => { release(); await Promise.all(requests); setTimeWindow('24h') })
+    }
+    await waitFor(() => expect(button()).toBeNull())
+  })
 
   it('marks the queue late once a re-read of the shell lists has been out for a while, and not while the first is', async () => {
     vi.stubGlobal('fetch', queueFetch())

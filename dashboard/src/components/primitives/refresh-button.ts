@@ -56,6 +56,12 @@ export const REFRESH_AGAIN_HINT = '다시 누르면 처음부터 다시 읽습�
 export const REFRESH_MIN_BUSY_MS = 400
 
 export function RefreshButton(props: RefreshButtonProps) {
+  return useRefreshButton(props).button
+}
+
+/** A toolbar that hides a successful retry can keep the button mounted
+ * until its own busy indication ends. Only this hook owns the timer. */
+export function useRefreshButton(props: RefreshButtonProps) {
   // The label is up: a read is out, or the label's minimum time is not over.
   const [busy, setBusy] = useState(false)
   // The label comes down for the press that put it up last. An earlier press,
@@ -90,7 +96,7 @@ export function RefreshButton(props: RefreshButtonProps) {
   }
 
   // Never disabled: the next press is the way out of a read that does not end.
-  return html`
+  const button = html`
     <button
       type="button"
       className=${iconOnly ? 'btn-ghost refresh-btn refresh-btn--icon' : 'btn-ghost refresh-btn'}
@@ -112,4 +118,5 @@ export function RefreshButton(props: RefreshButtonProps) {
         : (shownBusy ? REFRESH_BUSY_LABEL : label)}
     </button>
   `
+  return { button, busy: shownBusy }
 }

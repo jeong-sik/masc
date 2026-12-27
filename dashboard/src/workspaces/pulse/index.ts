@@ -309,9 +309,10 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
   const epoch = sessionEpoch.value
   const bundle = readPulseBundle()
   const canRead = canAccessMemberWorkspace(authSession.value)
+  const loopKey = taskLoopReadOf(win).key
   const sources: Readonly<Record<keyof PulseLoadBundle | 'taskLoop', Observed<unknown>>> = {
     ...bundle,
-    taskLoop: canRead ? resourceCache.observe<unknown>(taskLoopReadOf(win).key).value : observedAbsent(),
+    taskLoop: canRead ? resourceCache.observe<unknown>(loopKey).value : observedAbsent(),
   }
   // Time each source separately. Two short consecutive reads must not
   // add up to a late read. The header covers the same set as the timers.
@@ -326,7 +327,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
     runtimeMetrics24h: useLateRead(sources.runtimeMetrics24h),
     worldMemory: useLateRead(sources.worldMemory),
     candle: useLateRead(sources.candle),
-    taskLoop: useLateRead(sources.taskLoop),
+    taskLoop: useLateRead(sources.taskLoop, loopKey),
   } satisfies Record<keyof typeof sources, boolean>
   const [observedAtSec, setObservedAtSec] = useState<number>(() => Math.floor(Date.now() / 1000))
   const [openSparklines, setOpenSparklines] = useState<ReadonlySet<string | null | undefined>>(() => new Set())

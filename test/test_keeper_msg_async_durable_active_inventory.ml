@@ -372,7 +372,7 @@ let test_missing_partition_is_empty () =
      | Ok _ -> fail "missing active partition was not empty"
      | Error _ -> fail "missing active partition was rejected");
     let recovery =
-      Server_bootstrap_maintenance.recover_keeper_msg_requests_on_startup ~base_path
+      Server_bootstrap_maintenance.recover_keeper_msg_requests ~base_path
     in
     check int "startup recovery finds no run that was cut off" 0 recovery.Async.cut_off)
 ;;

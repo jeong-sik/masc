@@ -1,8 +1,3 @@
-(** Server_bootstrap_loops — Keeper loops and background maintenance.
-
-    Extracted from Server_runtime_bootstrap to isolate the large
-    subsystem-spawning functions into a focused module. *)
-
 let keeper_agent_status_of_phase = function
   | Keeper_state_machine.Running -> Masc_domain.Active
   | Keeper_state_machine.Paused -> Masc_domain.Listening
@@ -2234,7 +2229,3 @@ module For_testing = struct
   let classify_start_keepalive_outcome = classify_start_keepalive_outcome
   let run_autoboot_retry_loop = run_autoboot_retry_loop
 end
-
-(* Background maintenance loops
-   extracted to [Server_bootstrap_maintenance] (godfile decomp). *)
-include Server_bootstrap_maintenance

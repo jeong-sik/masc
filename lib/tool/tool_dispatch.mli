@@ -138,7 +138,7 @@ val set_span_wrapper : span_wrapper -> unit
     [Tool_telemetry.with_span] so this library (lib/tool/, [masc_tool_dispatch])
     does not code-depend on the Otel/Otel_metric_store telemetry stack — the compiler
     enforces "Tool is just Tool". See
-    [Server_bootstrap_maintenance.start_background_maintenance]. *)
+    [Server_bootstrap_maintenance.start]. *)
 
 val clear_hooks : unit -> unit
 (** Atomically reset pre-hooks, dispatch observers, and the span wrapper

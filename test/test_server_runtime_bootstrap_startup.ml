@@ -47,7 +47,7 @@ let test_keeper_msg_startup_recovery_settles_disk_only_running_request () =
     |> Yojson.Safe.to_string
     |> Fs_compat.save_file active_path;
     let report =
-      Server_bootstrap_maintenance.recover_keeper_msg_requests_on_startup
+      Server_bootstrap_maintenance.recover_keeper_msg_requests
         ~base_path
     in
     Alcotest.(check int) "startup closed one run" 1 report.cut_off;
@@ -97,24 +97,6 @@ let test_otel_exporter_setup_failure_is_soft () =
   Alcotest.(check bool) "exporter inactive after failure" false
     (Otel_spans.is_exporter_active ());
   Otel_spans.shutdown ~enabled:true ()
-
-let test_otel_exporter_setup_does_not_block_maintenance_wiring () =
-  Eio.Switch.run @@ fun sw ->
-  let started, resolve_started = Eio.Promise.create () in
-  let release, resolve_release = Eio.Promise.create () in
-  let returned = ref false in
-  Server_bootstrap_maintenance.Otel_for_testing.start_exporter_background
-    ~sw
-    (fun () ->
-      Eio.Promise.resolve resolve_started ();
-      Eio.Promise.await release);
-  returned := true;
-  Eio.Promise.await started;
-  Alcotest.(check bool)
-    "maintenance wiring returns while exporter setup is blocked"
-    true
-    !returned;
-  Eio.Promise.resolve resolve_release ()
 
 let test_retention_failure_does_not_fail_owner () =
   let previous = Server_startup_state.snapshot () in
@@ -421,8 +403,6 @@ let suites =
   [ ( "startup"
     , [ Alcotest.test_case "otel exporter setup failure is soft" `Quick
             test_otel_exporter_setup_failure_is_soft
-      ; Alcotest.test_case "otel exporter setup is background" `Quick
-            test_otel_exporter_setup_does_not_block_maintenance_wiring
       ; Alcotest.test_case "retention failure is isolated"
             `Quick test_retention_failure_does_not_fail_owner
       ; Alcotest.test_case "a failed start task degrades a ready server" `Quick

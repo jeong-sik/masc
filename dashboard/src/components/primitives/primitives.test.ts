@@ -1,5 +1,5 @@
 import { html } from '../../lib/html'
-import { render, act, fireEvent } from '@testing-library/react'
+import { render, act, fireEvent, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   bumpSessionEpoch,
@@ -254,6 +254,19 @@ describe('components/primitives', () => {
     } finally {
       triggerBtn.remove()
     }
+  })
+
+  it.each([['overlay', 1], ['push', 0]] as const)('QuickPeekDrawer in %s mode closes %i times when a link in it leads elsewhere', async (mode, closes) => {
+    const onClose = vi.fn()
+    render(html`
+      <${QuickPeekDrawer} open=${true} title="Run" mode=${mode} onClose=${onClose}>
+        <p>body</p><a href="#/models"><span>model</span></a>
+      <//>
+    `, { container })
+    fireEvent.click(within(container).getByText('body'))
+    expect(onClose).not.toHaveBeenCalled()
+    fireEvent.click(within(container).getByText('model'))
+    expect(onClose).toHaveBeenCalledTimes(closes)
   })
 
   it('QuickPeekDrawer on a phone keeps the close button and drops the width controls', async () => {

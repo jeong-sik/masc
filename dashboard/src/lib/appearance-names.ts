@@ -3,7 +3,10 @@ import { PICTURE_NAMES, type PictureId } from './picture-names'
 import type { DensityPref } from './user-prefs'
 
 export const COLOR_THEMES = ['system', 'dark', 'midnight', 'ash', 'light', 'paper-sepia'] as const
-export const PICTURE_THEMES = ['glass', 'cult', 'btop', 'machine', 'ink', 'lodge'] as const satisfies readonly PictureId[]
+export const PICTURE_THEMES = [
+  'glass', 'cult', 'btop', 'machine', 'ink',
+  'news', 'metro', 'stitch', 'najeon', 'city', 'samguk', 'lodge',
+] as const satisfies readonly PictureId[]
 export const THEME_PRESETS = [...COLOR_THEMES, ...PICTURE_THEMES] as const
 export type ColorTheme = typeof COLOR_THEMES[number]
 export type PictureTheme = typeof PICTURE_THEMES[number]
@@ -22,6 +25,12 @@ export const THEMES = {
   btop: { name: PICTURE_NAMES.btop, scheme: 'dark', keywords: ['모니터', 'crt'] },
   machine: { name: PICTURE_NAMES.machine, scheme: 'light', keywords: ['랙', 'rack', 'cable'] },
   ink: { name: PICTURE_NAMES.ink, scheme: 'light', keywords: ['수묵화', '한지', 'brush'] },
+  news: { name: PICTURE_NAMES.news, scheme: 'light', keywords: ['신문', '활판', 'newspaper', 'print'] },
+  metro: { name: PICTURE_NAMES.metro, scheme: 'light', keywords: ['지하철', '환승', 'subway', 'transit'] },
+  stitch: { name: PICTURE_NAMES.stitch, scheme: 'dark', keywords: ['비단', '바느질', 'patchwork', 'silk'] },
+  najeon: { name: PICTURE_NAMES.najeon, scheme: 'dark', keywords: ['나전칠기', '옻칠', 'nacre', 'inlay'] },
+  city: { name: PICTURE_NAMES.city, scheme: 'dark', keywords: ['항구', '야경', 'harbor', 'skyline'] },
+  samguk: { name: PICTURE_NAMES.samguk, scheme: 'dark', keywords: ['성문', '지도', '삼국', 'pixel', 'fortress'] },
   lodge: { name: PICTURE_NAMES.lodge, scheme: 'dark', keywords: ['심야', '오컬트', '라디오', '숲', 'occult', 'radio', 'lodge'] },
 } as const satisfies Readonly<Record<ThemePreset, {
   readonly name: BilingualCopy

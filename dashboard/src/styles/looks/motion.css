@@ -95,3 +95,8 @@
   from { clip-path: polygon(-20% 0, 0 0, -10% 100%, -20% 100%); }
   to { clip-path: polygon(-20% 0, 110% 0, 100% 100%, -20% 100%); }
 }
+
+@keyframes dl-curtain {
+  from { clip-path: inset(0 50%); }
+  to { clip-path: inset(0); }
+}

@@ -1,0 +1,70 @@
+/* Cool, dark pine walls. Cream lettering and the warm light of a radio dial. */
+:root[data-dashboard-look="lodge"] {
+  --bg-0: oklch(0.158 0.020 202);
+  --bg-1: oklch(0.196 0.025 197);
+  --bg-2: oklch(0.233 0.032 192);
+  --bg-3: oklch(0.268 0.038 190);
+  --bg-4: oklch(0.301 0.041 192);
+  --line-1: oklch(0.395 0.035 174);
+  --line-2: oklch(0.483 0.042 166);
+  --line-3: oklch(0.592 0.048 149);
+  --fg-1: oklch(0.962 0.029 86);
+  --fg-2: oklch(0.888 0.034 93);
+  --fg-3: oklch(0.795 0.038 158);
+  --fg-4: oklch(0.730 0.036 172);
+  --cta-bg: oklch(0.875 0.105 75);
+  --cta-bg-hover: oklch(0.935 0.082 83);
+  --cta-fg: oklch(0.231 0.052 19);
+  --ok: oklch(0.831 0.134 161);
+  --ok-fg: oklch(0.885 0.124 162);
+  --warn: oklch(0.872 0.137 85);
+  --warn-fg: oklch(0.925 0.123 93);
+  --err: oklch(0.764 0.155 24);
+  --err-fg: oklch(0.859 0.117 27);
+  --info: oklch(0.817 0.091 220);
+  --info-fg: oklch(0.884 0.088 216);
+  --stalled: oklch(0.796 0.107 323);
+  --stalled-fg: oklch(0.867 0.089 330);
+  --idle: oklch(0.735 0.020 141);
+  --idle-fg: oklch(0.862 0.021 156);
+  --input-edge-border: color-mix(in oklch, var(--fg-1) 48%, transparent);
+  --field-border: var(--line-2);
+  --card-border: var(--line-1);
+  --button-ghost-border: var(--line-1);
+  --card-radius: var(--r-1);
+  --button-radius: var(--r-2);
+  --look-heading: Georgia, 'AppleMyungjo', 'Nanum Myeongjo', Batang, serif;
+  --look-paper:
+    radial-gradient(ellipse at 68% 0%, oklch(0.53 0.109 161 / 0.17), transparent 53%),
+    linear-gradient(90deg, oklch(0.32 0.104 17 / 0.31), transparent 22%);
+  --look-panel:
+    radial-gradient(ellipse at 23% 0%, oklch(0.795 0.082 87 / 0.052), transparent 50%),
+    repeating-linear-gradient(90deg, transparent 0 5px, oklch(0.105 0.012 183 / 0.1) 5px 7px);
+  --look-rule: linear-gradient(90deg,
+    oklch(0.44 0.153 16), oklch(0.702 0.17 26) 21%, oklch(0.939 0.124 83) 50%,
+    oklch(0.63 0.108 166) 78%, oklch(0.322 0.045 186));
+  --look-active:
+    repeating-linear-gradient(110deg, transparent 0 14px, oklch(0.154 0.047 346 / 0.14) 15px 22px),
+    linear-gradient(98deg, oklch(0.444 0.143 18), oklch(0.267 0.071 14));
+  --look-shadow: inset 0 1px 0 oklch(0.895 0.118 77 / 0.1), 0 5px 12px oklch(0.09 0.01 205 / 0.42);
+}
+
+:root[data-dashboard-look="lodge"][data-accent="brass"] {
+  --brass-1: oklch(0.879 0.104 77);
+  --brass-2: oklch(0.817 0.124 65);
+  --brass-3: oklch(0.747 0.129 55);
+  --focus: oklch(0.918 0.122 82);
+}
+
+:root[data-dashboard-look="lodge"] .ap-brand-mark {
+  color: var(--cta-bg);
+  border: 1px solid currentColor;
+  border-radius: 50% 6% 50% 6%;
+  background: radial-gradient(ellipse, oklch(0.41 0.127 19), oklch(0.218 0.07 8));
+  font-family: var(--look-heading);
+  box-shadow: inset 0 0 0 2px var(--bg-0), 0 0 10px var(--brass-soft);
+}
+
+:root[data-dashboard-look="lodge"] .ap-rail-item.is-active {
+  box-shadow: inset 3px 0 var(--cta-bg);
+}

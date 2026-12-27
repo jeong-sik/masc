@@ -57,7 +57,7 @@ type read = { subject : Address.t option; piece : piece option; from : int }
 type look = {
   subjects : Address.t list;
   frame : string option;
-  at : string option;  (** The mark of an element. *)
+  at : Address.place option;
   scale : int;
   how : Protocol.how;  (** At rest when there are several to look at. *)
 }

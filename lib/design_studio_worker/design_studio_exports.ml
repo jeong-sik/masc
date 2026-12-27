@@ -156,6 +156,7 @@ let most_moments = 12
 let most_cases = 6
 
 let mark = checked Address.mark_of_text text
+let place = checked Address.place_of_text text
 let state = one_of (List.map (fun state -> Protocol.state_text state, state)
                       [ Protocol.Hover; Focus; Pressed; Open; Checked; Disabled; Wrong ])
 let stress = one_of (List.map (fun stress -> Protocol.stress_text stress, stress)
@@ -197,7 +198,8 @@ let look = closed (
       (let+ subjects = need "of" (told "One draft or element, or up to six to see beside each other"
                                    (no_more_than most_beside (many ~least:1 address)))
        and+ frame = may "frame" (told "The first one of the draft unless you say" text)
-       and+ at = may "at" (told "An element, such as e12" mark)
+       and+ at = may "at" (told "An element: its mark, such as e12, or a selector of the page, such as .price, for \
+                                  the first that it finds" place)
        and+ scale = may "scale" (told "2 shows it twice as large" (whole ~least:1 ~most:2))
        and+ how = how in
        (subjects, frame), (at, scale), how))

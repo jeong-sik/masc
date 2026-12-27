@@ -18,7 +18,7 @@ import type { Settled, Values } from './values.ts'
 const FINE: Partial<Record<Measure, number>> = { contrast: 1e6, smallest: 100, lead: 100, radius: 100, screens: 1e6 }
 
 /** What a promise reads of a drawing. */
-interface Drawn extends Pick<Seen, 'frame' | 'tally' | 'counts'> { readonly facts: { readonly lines: readonly Pick<Line, 'by' | 'text' | 'chars' | 'size'>[] } }
+interface Drawn extends Pick<Seen, 'frame' | 'tally' | 'counts'> { readonly facts: { readonly lines: readonly Pick<Line, 'by' | 'block' | 'text' | 'chars' | 'size'>[] } }
 
 const colourOf = (settled: Settled | undefined, dark: boolean) => {
   const value = (dark ? settled?.dark : undefined) ?? settled?.light
@@ -37,14 +37,20 @@ const past = (value: number, low: number, high: number) => Math.max(low - value,
 const told = (value: number, low: number, high: number) => String((value < low ? Math.floor(value * 100) : value > high ? Math.ceil(value * 100) : Math.round(value * 100)) / 100)
 
 const MOST_SAID = 24
-/** What is written in the smallest letters. It can be what the page is about. */
-const written = ({ facts }: Drawn) => few([...Map.groupBy(smallestIn(facts.lines), l => l.by)].map(([by, [line]]) => `${quoted(line!.text, MOST_SAID)} at ${by}`))
+/** What is written in letters smaller than was promised, or else in the smallest. It can be what the page is about. The texts of an svg share one address. */
+function written({ facts }: Drawn, low: number): string {
+  const tooSmall = facts.lines.filter(l => l.chars > 1 && l.size < low).sort((a, b) => a.size - b.size), lines = tooSmall.length ? tooSmall : smallestIn(facts.lines)
+  return few([...Map.groupBy(lines, l => l.by)].map(([by, here]) => {
+    const { text, size } = here[0]!, texts = new Set(here.map(l => l.block)).size
+    return `${quoted(text, MOST_SAID)} at ${by}${texts > 1 ? ` (one of ${texts})` : ''}${size > lines[0]!.size ? ` in ${told(size, low, Infinity)}px` : ''}`
+  }))
+}
 
 export const hold = (promises: readonly Keep[], values: Values, seen: readonly Drawn[]): Bound[] => promises.map(promise => {
   const { measure, low, high, unit, text } = promise, scale = measure === 'area' ? 100 : 1
   const readings = seen.flatMap(one => {
     const value = read(promise, values, one), number = value && toNumber([value[0] * scale, value[1]])
-    return value && number !== undefined ? [{ number, reading: { value, say: `${told(number, low, high)}${unit} at ${nameOf(one.frame)}${measure === 'smallest' ? `: ${written(one)}` : ''}` } satisfies Reading }] : []
+    return value && number !== undefined ? [{ number, reading: { value, say: `${told(number, low, high)}${unit} at ${nameOf(one.frame)}${measure === 'smallest' ? `: ${written(one, low)}` : ''}` } satisfies Reading }] : []
   })
   return {
     text, sort: sortOf(promise), ...(Number.isFinite(low) ? { low: boundOf(measure, low) } : {}), ...(Number.isFinite(high) ? { high: boundOf(measure, high) } : {}),

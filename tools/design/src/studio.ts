@@ -8,7 +8,8 @@ import { type Cased, type Cases, inCases } from './cases.ts'
 import { type Asset, compose, type Composed, type Cut, face } from './compose.ts'
 import { toCss } from './css.ts'
 import { toWoff2 } from './cut.ts'
-import type { Part } from './expand.ts'
+import { find, type Found } from './eyes/found.ts'
+import { MARK, type Part } from './expand.ts'
 import { families } from './faces.ts'
 import {
   type CustomFontAsset, type CustomFontReport, type FontLoadStatus, type FontStore, type Lacking,
@@ -30,7 +31,7 @@ import { type Asked, inState, type Nothing, type Stage, type States } from './st
 import { type Stray, strays } from './stray.ts'
 import { type Other, type Stressed, type Unchanged, under } from './stress.ts'
 import { type Shared, usualIn } from './usual.ts'
-import { screenOf, type Values } from './values.ts'
+import { madeFor, type Values } from './values.ts'
 
 export interface Job extends Page {
   readonly lang: string
@@ -172,6 +173,8 @@ export interface Scaled extends Sized {
 
 export interface Hand {
   make(job: Job): Promise<Made>
+  /** What a selector finds on a sheet as it is drawn at a frame. Null for a text that is no selector. */
+  find(job: Job, frame: Frame, selector: string): Promise<Found | null>
   /** An element of a sheet, by a selector, or the whole of it, at the scale that is asked for or at the largest that a picture has room for. None when it is not drawn there. */
   look(job: Job, frame: Frame, where: string | undefined, scale: number): Promise<Scaled | undefined>
   /** What comes of elements of a sheet in a state, such as under a pointer. */
@@ -198,7 +201,7 @@ const heldIn = ({ foundation, specimen }: Job): readonly Keep[] => (foundation?.
 /** Where it is found what the lines of a specimen need. At the ends of its screens they need the same whichever frame is drawn, so one that is looked at alone shows them as all others do. */
 const settledAt = ({ foundation, frames, specimen }: Job): readonly Frame[] => {
   if (!specimen || !foundation) return []
-  const { narrow, wide } = screenOf(foundation.values)
+  const { narrow, wide } = madeFor(foundation.values)
   return [...new Map([...[narrow, wide].flatMap(width => readFrame(`${Math.round(width)}`) ?? []), ...frames].map(frame => [nameOf(frame), frame])).values()]
 }
 /** The axes that a sheet moves by their own names. */
@@ -365,6 +368,7 @@ export function openHand(browser: Browser, fonts: FontStore): Hand {
         return { picture: await drawing.picture(region, scale), width: Math.round(region.width * scale), height: Math.round(region.height * scale), scale, region }
       },
       async (_drawing, _composed, [seen]) => seen),
+    find: (job, frame, selector) => once(job, frame, ({ drawing }) => drawing.run(find, selector, MARK)),
     during: (job, frame, asked) => once(job, frame, stage => inState(stage, asked)),
     under: (job, frame, asked) => once(job, frame, stage => under(stage, asked)),
     after: (job, frame, asked) => once(job, frame, stage => atMoments(stage, asked)),

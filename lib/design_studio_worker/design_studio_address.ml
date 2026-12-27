@@ -90,6 +90,15 @@ let on_the_page = function
     Error (Printf.sprintf "%s is in the text of a part. A picture shows it where the page asks for that part: name the \
                            place, such as e12/%s" (quoted (mark element)) last)
 
+type place = Marked of string | Found of string
+
+(* Whether a selector is one, and what it finds, is known to the browser alone. *)
+let place_of_text text = match element_of_text text with
+  | Some element -> Result.map (fun mark -> Marked mark) (on_the_page element)
+  | None -> Ok (Found text)
+
+let place_text = function Marked text | Found text -> text
+
 let mark_of_text text = match element_of_text text with
   | Some element -> on_the_page element
   | None -> Error (quoted text ^ " is not the mark of an element. Write it as the outline has it, such as e12")

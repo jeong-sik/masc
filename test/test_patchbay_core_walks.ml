@@ -660,6 +660,23 @@ let test_saving_holds_the_guest_path_to_its_laws () =
         (List.sort String.compare
            [ answer_twice ~patch:"second" (); message_twice ~patch:"second" () ])
         (save ~config_root ~id:"second" (asks ^ replies)));
+  with_temp_dir (fun config_root ->
+      let path id messages answers =
+        let for_writers names = Printf.sprintf "when = %S\n" ("writer:" ^ names) in
+        save ~config_root ~id
+          (asks ^ for_writers messages ^ replies ^ for_writers answers)
+      in
+      let open Alcotest in
+      check (list string) "first independent pair" []
+        (path "a" "guest,bot" "guest,linked_person");
+      check (list string) "the two directions need not have identical filters" []
+        (path "b" "stranger,linked_person" "stranger,bot");
+      check (list string) "only the request overlaps" [ message_twice ~patch:"c" () ]
+        (path "c" "unknown,guest" "unknown");
+      check (list string) "only the answer overlaps" [ answer_twice ~patch:"d" () ]
+        (path "d" "unknown" "bot,unknown");
+      check (list string) "an overlapping save replaced neither path" []
+        (path "last" "unknown" "unknown"));
   let head = "[patch]\nname = \"guard\"\noperator_authority = true\n" in
   let guarded = asks ^ "when = \"writer:guest,linked_person\"\ngate = \"false\"\n" in
   let doc = must_parse_patch ~id:"guard" (head ^ guarded ^ replies) in
@@ -981,7 +998,16 @@ let test_a_tool_cable_is_read_for_its_own_keeper () =
         (read Posts_elsewhere);
       calls (call_judge ^ call_cable (chosen ^ judged_by_check));
       found "a call it takes" kinds (read Posts_elsewhere);
-      found "a call it does not take" kinds (read Runs_code);
+      absent "a call it does not take" (read Runs_code);
+      let code = call_cable ~id:"code" ("when = \"effect:runs_code\"\n" ^ judged_by_check) in
+      let publish = call_cable (chosen ^ judged_by_check) in
+      List.iter (fun text ->
+          calls (call_judge ^ text);
+          found "the matching cable in the same patch" [ Runs_code ] (read Runs_code);
+          found "another selection on the same jack" kinds (read Posts_elsewhere);
+          absent "an unmatched effect" (read Hands_off))
+        [ code ^ publish; publish ^ code ];
+      calls (call_judge ^ publish);
       absent "a call no rule may name" (read Within);
       absent "another Keeper" (read ~keeper_name:"pat" Posts_elsewhere);
       may_judge "a wired Keeper" true "imp";

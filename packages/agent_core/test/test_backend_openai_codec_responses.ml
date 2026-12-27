@@ -896,6 +896,47 @@ let test_responses_build_request_preserves_multiturn_reasoning_tool_order () =
     (List.nth input 7 |> member "encrypted_content" |> to_string)
 ;;
 
+let test_responses_refuses_unreadable_opaque_reasoning () =
+  let config =
+    Provider_config.make
+      ~kind:OpenAI_compat
+      ~model_id:"gpt-5.5"
+      ~base_url:"https://api.openai.com"
+      ~request_path:"/v1/responses"
+      ()
+  in
+  let answer = Text "answer" in
+  let answer_then_reasoning : Response_replay.t =
+    [ { kind = Message Absent; content_count = 1 }
+    ; { kind = Reasoning; content_count = 1 }
+    ]
+  in
+  List.iter
+    (fun (label, content, metadata) ->
+       let messages =
+         [ msg User [ Text "ask" ]; msg Assistant content; msg User [ Text "again" ] ]
+         |> stamp_reasoning_history (reasoning_source_for_config config)
+         |> List.map (fun (message : message) ->
+           match message.role with
+           | Assistant -> { message with metadata = metadata @ message.metadata }
+           | User | System | Tool -> message)
+       in
+       match Responses.build_request ~config ~messages () with
+       | _ -> Alcotest.failf "%s: the request was built" label
+       | exception Invalid_argument reason ->
+         check_string
+           label
+           "Backend_openai_responses.build_request: malformed opaque reasoning at history \
+            index 1"
+           reason)
+    [ "not JSON", [ RedactedThinking "opaque"; answer ], []
+    ; "another kind of item", [ RedactedThinking {|{"type":"message"}|}; answer ], []
+    ; ( "a last item the request would leave out"
+      , [ answer; RedactedThinking "opaque" ]
+      , [ Response_replay.metadata answer_then_reasoning ] )
+    ]
+;;
+
 let test_responses_build_request_includes_previous_response_id () =
   let config =
     Provider_config.make
@@ -1477,6 +1518,10 @@ let suites =
             "build request text.format json_object"
             `Quick
             test_responses_build_request_uses_text_format_json_object
+      ; Alcotest.test_case
+            "build request refuses unreadable opaque reasoning"
+            `Quick
+            test_responses_refuses_unreadable_opaque_reasoning
       ; Alcotest.test_case
             "build request warns on max_tokens clamp"
             `Quick

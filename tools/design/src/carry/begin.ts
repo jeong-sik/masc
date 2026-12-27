@@ -54,6 +54,7 @@ export function beginning({ name, foundation, components, called, files }: Begin
     '### In React 19',
     `The page is a component${hasParts ? `, and so is each part. \`components/${page}.tsx\` shows them in use` : ''}. The style sheets are loaded once, where the site begins, in this order:`,
     fenced('tsx', [...styles(withNeeds([PAGE], components)).map(file => `import './${name}/${file}'`), `import { ${page} } from './${name}/components/${page}'`]),
+    'In the drawings it stands right in the body. An element between the two, such as the one that React draws in, lays it out the same with `display: contents`.',
     ...(hasParts ? ['### In another framework', 'Carry over the markup and styles in `parts/`. There `{name}` stands for the attribute of that name, `{name=words}` has the words for when there is none, and `asset:` is for a picture in `pictures/`.'] : []),
   ]
 }

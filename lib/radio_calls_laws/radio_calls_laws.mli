@@ -1,4 +1,6 @@
 
+val existsb : ('a1 -> bool) -> 'a1 list -> bool
+
 val filter : ('a1 -> bool) -> 'a1 list -> 'a1 list
 
 type call =
@@ -71,3 +73,17 @@ type outcome =
 val learned : answer -> outcome
 
 val unsent_yet : bool -> outcome -> bool
+
+type instruction =
+| Keep_waiting
+| Send
+| Omit_story
+
+type release =
+| Leave
+| Original
+| Without_story
+
+val release_call : instruction -> bool -> bool -> bool -> release
+
+val batch : ('a1 -> string) -> 'a1 list -> string list -> int -> 'a1 list

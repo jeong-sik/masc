@@ -55,11 +55,16 @@ let reasons =
 let superseded = "superseded"
 let primary_returned = "primary_returned"
 let out_of_attempts = "max_attempts"
+let preparation_unconfirmed = "preparation_unconfirmed"
 
-let stop_of_string text =
+let preparation_expired = "preparation_expired"
+
+let stop_of_string ~unsent text =
   if String.equal text superseded then Laws.Superseded
   else if String.equal text primary_returned then Laws.Primary_returned
   else if String.equal text out_of_attempts then Laws.Out_of_attempts
+  else if String.equal text preparation_unconfirmed ||
+          (String.equal text preparation_expired && not unsent) then Laws.In_flight
   else Laws.Closed
 
 let cue = "cue"
@@ -93,6 +98,18 @@ let call ~binding kind payload =
     cl_early =
       (kind = Laws.Panel_ask && says payload "prepare") || (kind = Laws.Panel_reply && says payload "prepared");
     cl_shared = String.equal binding cue }
+
+let song_tools ~requests ~story =
+  let inbox = if requests then [ `String "radio_requests" ] else [] in
+  let search = if story then [] else [ `String "radio_search" ] in
+  "tools", `List ([ `String "radio_status" ] @ inbox @ search @ [ `String "radio_speak" ])
+
+let without_story (kept : kept) =
+  let requests = says kept.payload "check_requests" in
+  let keep (field, _) = not (String.equal field "prepare_story" || String.equal field "tools") in
+  let payload = List.filter keep kept.payload @ [ song_tools ~requests ~story:false ] in
+  let sg_call = call ~binding:kept.binding kept.signal.sg_call.cl_kind payload in
+  { kept with payload; signal = { kept.signal with sg_call } }
 
 let written payload =
   Result.map_error Json.describe
@@ -143,7 +160,7 @@ let read row =
   let* sg_unsent = Column.flag_at row 12 in
   let sg_state = match delivered_at, stopped with
     | Some _, _ -> Laws.Delivered
-    | None, Some reason -> Laws.Stopped (stop_of_string reason)
+    | None, Some reason -> Laws.Stopped (stop_of_string ~unsent:sg_unsent reason)
     | None, None -> Laws.Waiting in
   Ok { id; binding; back; payload; created_at; next_attempt_at; delivered_at; receipt; stopped;
        signal = { sg_call = call ~binding kind payload; sg_state; sg_attempts; sg_live_from; sg_unsent } }

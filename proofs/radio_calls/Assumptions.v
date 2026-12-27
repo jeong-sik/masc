@@ -9,3 +9,9 @@ Print Assumptions nothing_is_said_twice.
 Print Assumptions arrived_only_with_its_own_receipt.
 Print Assumptions refused_only_when_told_so.
 Print Assumptions only_a_call_that_nobody_has_is_free.
+Print Assumptions a_changed_request_cannot_be_sent.
+Print Assumptions only_an_unsent_story_hint_can_be_removed.
+Print Assumptions a_batch_leaves_busy_lines_alone.
+Print Assumptions one_call_per_destination.
+Print Assumptions the_first_waiting_call_has_priority.
+Print Assumptions the_batch_fits_the_available_lines.

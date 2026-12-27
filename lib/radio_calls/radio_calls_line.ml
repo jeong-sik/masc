@@ -64,7 +64,6 @@ let post clock t (kept : Signal.kept) letter =
 (* -- What becomes of the signal. -- *)
 
 let refused = "rejected_or_unconfigured"
-let expired = "preparation_expired"
 
 (* When it is of no use any more. *)
 let useless_from (kept : Signal.kept) =
@@ -74,25 +73,65 @@ let useless_from (kept : Signal.kept) =
     | Some (`Int start) -> Some (Float.of_int start)
     | Some (`Assoc _ | `Bool _ | `Float _ | `Intlit _ | `List _ | `Null | `String _) | None -> None
 
-let give_up db (kept : Signal.kept) ~at =
-  let* () = Signals.failed db kept.id (Signals.Refused expired) ~at in
-  Ok Too_late
+let give_up db (kept : Signal.kept) =
+  let+ interrupted = Signals.interrupt db kept Expired in
+  if interrupted then Too_late else Not_now
 
-type start = Goes | Ends of ended
+type check =
+  Database.writing -> Signal.kept -> at:float -> (Laws.instruction, string) result
 
-let start db (kept : Signal.kept) ~until ~now =
+type start =
+  | Goes of Signal.kept * Letter.t * float option
+  | Ends of ended
+
+let unchanged (seen : Signal.kept) (known : Signal.kept) =
+  String.equal seen.binding known.binding && Option.equal String.equal seen.back known.back &&
+  Float.equal seen.created_at known.created_at &&
+  seen.signal.sg_call.cl_kind = known.signal.sg_call.cl_kind &&
+  seen.signal.sg_attempts = known.signal.sg_attempts && Kinds.may_send seen.signal known.signal
+
+let reserve db t (known : Signal.kept) =
+  let* letter = Letter.write ~installation:t.installation known in
+  let+ claimed = Signals.claim db known in
+  if claimed then Goes (known, letter, useless_from known) else Ends Not_now
+
+let recheck db t (known : Signal.kept) ~action ~at =
+  (* The assignment check may have expired an invitation or postponed the
+     call. Read it back before claiming the immutable wire and payload. *)
+  let read = Database.reading db in
+  let* fresh = Signal.find read known.id in
+  match fresh with
+  | None -> Ok (Ends Not_now)
+  | Some latest ->
+    let* on_air = Radio_store.Mode.on_air read in
+    let call = latest.signal.sg_call in
+    let live = not (Kinds.live_only call.cl_kind) || on_air in
+    let current = unchanged known latest && known.payload = latest.payload &&
+      live && latest.next_attempt_at <= at in
+    let story = call.cl_kind = Kinds.Break_due && call.cl_story in
+    match Laws.release_call action current story latest.signal.sg_unsent with
+    | Leave -> Ok (Ends Not_now)
+    | Original -> reserve db t latest
+    | Without_story -> reserve db t (Signal.without_story latest)
+
+let start db t (seen : Signal.kept) ~check ~now =
   Database.transaction db (fun db ->
-    let* on_air = Radio_store.Mode.on_air (Database.reading db) in
-    let* known = Signal.find (Database.reading db) kept.id in
-    let waits = Option.fold known ~none:false ~some:(fun (known : Signal.kept) -> Kinds.waits known.signal) in
-    if (not waits) || (Kinds.live_only kept.signal.sg_call.cl_kind && not on_air) then Ok (Ends Not_now)
-    else
-      match until with
-      | Some instant when instant <= now -> Result.map (fun ended -> Ends ended) (give_up db kept ~at:now)
-      | Some _ | None ->
-        let* claimed = Signals.claim db kept in
-        Ok (if claimed then Goes else Ends Not_now))
-
+    let read = Database.reading db in
+    let* known = Signal.find read seen.id in
+    let* on_air = Radio_store.Mode.on_air read in
+    let at = now () in
+    match known with
+    | Some kept when unchanged seen kept && (on_air || not (Kinds.live_only kept.signal.sg_call.cl_kind)) ->
+      (match useless_from kept with
+       | Some instant when instant <= at -> Result.map (fun ended -> Ends ended) (give_up db kept)
+       | Some _ | None ->
+         match check with
+         | None -> reserve db t kept
+         | Some _ when kept.next_attempt_at > at -> Ok (Ends Not_now)
+         | Some check ->
+           let* action = check db kept ~at in
+           recheck db t kept ~action ~at)
+    | Some _ | None -> Ok (Ends Not_now))
 let record db (kept : Signal.kept) ~event ~reconnected ~at outcome =
   Database.transaction db (fun db ->
     let failed failure = Result.map (fun () -> false) (Signals.failed db kept.id failure ~at) in
@@ -104,27 +143,54 @@ let record db (kept : Signal.kept) ~event ~reconnected ~at outcome =
       let never_left = if free then Some kept.signal.sg_attempts else None in
       failed (Signals.Lost { reconnected; never_left }))
 
-let within clock ~until ~now act =
-  match until with
-  | None -> Some (act ())
-  | Some instant ->
-    match Eio.Time.with_timeout clock (instant -. now) (fun () -> Ok (act ())) with
-    | Ok answer -> Some answer
-    | Error `Timeout -> None
+type transmission = Preempted | Deadline | Answer of Laws.answer * string
 
-let deliver clock db t ~now ~connections (kept : Signal.kept) =
-  let* letter = Letter.write ~installation:t.installation kept in
-  let until = useless_from kept in
-  let began = now () in
-  let* start = start db kept ~until ~now:began in
+(* Both fibers may return before cancellation takes effect. If the
+   transport produced a response, preserve it whichever fiber won. *)
+let combine first last =
+  match first, last with
+  | (Preempted | Deadline), Answer _ -> last
+  | Answer _, (Preempted | Deadline | Answer _)
+  | (Preempted | Deadline), (Preempted | Deadline) -> first
+
+(* Only network I/O races the signal that a live call needs this
+   line. Once the response is known, neither a receipt nor an error
+   from its transaction can be replaced by a preemption result. *)
+let transmit clock t (kept : Signal.kept) letter ~until ~now ~stop =
+  let send () =
+    let answer, trouble = post clock t kept letter in
+    Answer (answer, trouble) in
+  let within_slot () =
+    match until with
+    | None -> send ()
+    | Some instant ->
+      let left = instant -. now () in
+      if left <= 0. then Deadline
+      else Eio.Fiber.first ~combine send (fun () -> Eio.Time.sleep clock left; Deadline) in
+  match stop with
+  | None -> within_slot ()
+  | Some stop ->
+    let stopped () = Eio.Promise.await stop; Preempted in
+    if Eio.Promise.is_resolved stop then Preempted
+    else Eio.Fiber.first ~combine within_slot stopped
+
+let deliver clock db t ~now ~connections ?check ?stop (kept : Signal.kept) =
+  let* start = start db t kept ~check ~now in
   match start with
   | Ends ended -> Ok ended
-  | Goes ->
+  | Goes (kept, letter, until) ->
     let before = connections () in
-    match within clock ~until ~now:began (fun () -> post clock t kept letter) with
-    | None -> Database.transaction db (fun db -> give_up db kept ~at:(now ()))
-    | Some (answer, trouble) ->
+    let stop = if Kinds.preparation kept.signal.sg_call then stop else None in
+    match transmit clock t kept letter ~until ~now ~stop with
+    | Preempted -> Ok Not_now
+    | Deadline -> Database.transaction db (fun db -> give_up db kept)
+    | Answer (answer, trouble) ->
       let outcome = Laws.learned answer in
       let reconnected = connections () <> before in
-      let* counts = record db kept ~event:letter.event ~reconnected ~at:(now ()) outcome in
+      (* Preemption can win the lock after the HTTP response arrives.
+         Cancellation may interrupt the request, but must not discard
+         the outcome while its transaction waits behind the sender. *)
+      let* counts = Eio.Cancel.protect (fun () ->
+        record db kept ~event:letter.event ~reconnected ~at:(now ()) outcome)
+        |> Result.map_error (fun why -> "could not record the radio call outcome: " ^ why) in
       Ok (Called { outcome; counts; trouble = (if outcome = Laws.O_arrived then None else Some trouble) })

@@ -247,9 +247,6 @@ let open_draft ?is_keeper ~config ~actor ~body () =
          ok (full_view_json ~mention_statuses view))
 
 let read ~config ~artifact_id ~generation ~since =
-  if not (Published_artifact.valid_id artifact_id) then
-    refusal Server_refusal.Code.(Draft Invalid_draft_read) Published_artifact.invalid_id_message
-  else
     match
       Systhread_host.run ~label:__FUNCTION__ (fun () ->
         Store.read ?since_generation:generation ?since
@@ -270,9 +267,6 @@ let read ~config ~artifact_id ~generation ~since =
       ok (delta_view_json ~mention_statuses view)
 
 let save ?is_keeper ~config ~actor ~artifact_id ~body () =
-  if not (Published_artifact.valid_id artifact_id) then
-    refusal Server_refusal.Code.(Draft Invalid_draft_save) Published_artifact.invalid_id_message
-  else
     match parse_json_with_workspace ~config ~body with
     | Error resp -> resp
     | Ok json ->
@@ -308,10 +302,6 @@ let save ?is_keeper ~config ~actor ~artifact_id ~body () =
              { status = `Service_unavailable; json })
 
 let discuss ?is_keeper ~config ~actor ~artifact_id ~body () =
-  if not (Published_artifact.valid_id artifact_id) then
-    refusal Server_refusal.Code.(Draft Invalid_draft_discussion)
-      Published_artifact.invalid_id_message
-  else
     match parse_json_with_workspace ~config ~body with
     | Error resp -> resp
     | Ok json ->
@@ -407,10 +397,6 @@ let discuss ?is_keeper ~config ~actor ~artifact_id ~body () =
            ok payload)
 
 let publish ~config ~actor ~artifact_id ~body =
-  if not (Published_artifact.valid_id artifact_id) then
-    refusal Server_refusal.Code.(Draft Invalid_draft_publish)
-      Published_artifact.invalid_id_message
-  else
     match parse_json_with_workspace ~config ~body with
     | Error resp -> resp
     | Ok json ->
@@ -571,10 +557,6 @@ let renderer_unavailable_response unavailable =
     (Server_refusal.Code.Draft code) message
 
 let export_draft ?runner ~config ~actor ~artifact_id ~body () =
-  if not (Published_artifact.valid_id artifact_id) then
-    refusal Server_refusal.Code.(Draft Invalid_draft_export)
-      Published_artifact.invalid_id_message
-  else
     match parse_json_with_workspace ~config ~body with
     | Error resp -> resp
     | Ok json ->

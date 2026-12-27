@@ -60,9 +60,34 @@ let moved ~delta (m : Model.t) =
 let settle (m : Model.t) =
   { m with knowledge = moved ~delta:0 m }
 
+let read_board_selection ~(before : Model.t) (m : Model.t) =
+  let knowledge = m.knowledge in
+  match Knowledge_board_store.board_detail_post_id knowledge with
+  | None -> (m, [])
+  | Some post_id ->
+      let thread_matches =
+        match knowledge.active_thread with
+        | Observed.Value { data = tp, _; freshness = Observed.Fresh; _ } ->
+            String.equal tp.id post_id
+        | Observed.Failed { retryable = false; _ }
+        | Observed.Loading _ ->
+            Option.equal String.equal knowledge.active_thread_target (Some post_id)
+        | Observed.Value { freshness = Observed.Stale; _ }
+        | Observed.Absent
+        | Observed.Unreported
+        | Observed.Failed { retryable = true; _ } -> false
+      in
+      let previous = Knowledge_board_store.board_detail_post_id before.knowledge in
+      if thread_matches && Option.equal String.equal previous (Some post_id) then (m, [])
+      else
+        let req = Cmd.Get_board_thread { post_id } in
+        let read = Cmd.read_of_get ~epoch:m.epoch ~now:m.freshness.last_mono req in
+        let knowledge = Knowledge_board_store.mark_thread_loading ~post_id ~read knowledge in
+        ({ m with knowledge }, [ Cmd.Http_get { epoch = m.epoch; req } ])
+
 (* Asks for what the list now names, when that is not what the detail holds. *)
 let reads_for_selection ~eff_pane ~(knowledge : Knowledge_state.t) ~(next0 : Model.t)
-    ~prev_art_id ~prev_mem_keeper ~prev_post_id (m : Model.t) =
+    ~prev_art_id ~prev_mem_keeper (m : Model.t) =
   match knowledge.active_tab, eff_pane with
   | Nav.Knowledge_wiki, 0 ->
       (next0, View_fetches.selected_wiki_page_fetch next0)
@@ -92,37 +117,7 @@ let reads_for_selection ~eff_pane ~(knowledge : Knowledge_state.t) ~(next0 : Mod
           in
           (next0, cmds)
       | None -> (next0, []))
-  | Nav.Knowledge_board, 0 -> (
-      match Knowledge_board_store.board_detail_post_id knowledge with
-      | Some post_id ->
-          let thread_matches =
-            match knowledge.active_thread with
-            | Observed.Value { data = tp, _; freshness = Observed.Fresh; _ } ->
-                String.equal tp.id post_id
-            | Observed.Failed { retryable = false; _ }
-            | Observed.Loading _ ->
-                Option.equal String.equal knowledge.active_thread_target (Some post_id)
-            | Observed.Value { freshness = Observed.Stale; _ }
-            | Observed.Absent
-            | Observed.Unreported
-            | Observed.Failed { retryable = true; _ } ->
-                false
-          in
-          if
-            (not (Option.equal String.equal prev_post_id (Some post_id)))
-            || not thread_matches
-          then
-            let req = Cmd.Get_board_thread { post_id } in
-            let knowledge' =
-              Knowledge_board_store.mark_thread_loading
-                ~post_id
-                ~read: (Cmd.read_of_get ~epoch:m.epoch ~now:m.freshness.last_mono req)
-                knowledge
-            in
-            ( { next0 with knowledge = knowledge' }
-            , [ Cmd.Http_get { epoch = m.epoch; req } ] )
-          else (next0, [])
-      | None -> (next0, []))
+  | Nav.Knowledge_board, 0 -> read_board_selection ~before:m next0
   | Nav.Knowledge_wiki, _
   | Nav.Knowledge_artifacts, _
   | Nav.Knowledge_board, _
@@ -132,9 +127,6 @@ let reads_for_selection ~eff_pane ~(knowledge : Knowledge_state.t) ~(next0 : Mod
 
 let apply_move ~delta (m : Model.t) =
   let prev_mem_keeper = m.knowledge.memory_diff_keeper in
-  (* The Board post the detail shows: an uncached jump target until the list
-     selection moves off its row. *)
-  let prev_post_id = Knowledge_board_store.board_detail_post_id m.knowledge in
   let prev_art_id =
     match Knowledge_documents_store.selected_artifact m.knowledge with
     | Some a -> Some a.id
@@ -146,4 +138,4 @@ let apply_move ~delta (m : Model.t) =
      list, which then shows one row less than it did for the move. *)
   let next0 = if eff_pane = 0 then settle next0 else next0 in
   reads_for_selection ~eff_pane ~knowledge:next0.knowledge ~next0 ~prev_art_id
-    ~prev_mem_keeper ~prev_post_id m
+    ~prev_mem_keeper m

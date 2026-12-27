@@ -80,18 +80,18 @@ let test_who_can_open () =
 let test_one_edition () =
   let latest = { (edition "new") with title = "Changed"; body = "New text" } in
   let first = board () |> read latest in
-  let check expected (m : Model.t) =
+  let check_content expected (m : Model.t) =
     match Knowledge_board_store.board_detail_post m.knowledge with
     | None -> Alcotest.fail "lost the selected post"
     | Some p -> Alcotest.(check (pair string string)) "title and body agree"
                   expected (p.title, p.body)
   in
-  check (latest.title, latest.body) first;
+  check_content (latest.title, latest.body) first;
   let feed = { Wire_board.posts = [listed]; has_more = false; unreadable_sources = [] } in
   let changed =
     { first with knowledge = { first.knowledge with board = Observed.known ~observed_at:t2 feed } }
   in
-  check (listed.title, listed.body) changed;
+  check_content (listed.title, listed.body) changed;
   Alcotest.(check bool) "the previous thread cannot supply a revision for different text"
     true (Option.is_none (letter "e" changed).inline_modal)
 
@@ -159,6 +159,32 @@ let test_closure () =
   Alcotest.(check bool) "a committed change needs no second write" true
     (Option.is_none confirmed.inline_modal)
 
+let reply (m : Model.t) reply = fst (event (Msg.Http_reply { epoch = m.epoch; reply }) m)
+
+let feed_reply posts (m : Model.t) =
+  reply m (Msg.Reply_board_feed {
+    filter = Knowledge_board_store.board_filter m.knowledge;
+    result = Ok { Wire_board.posts; has_more = false; unreadable_sources = [] } })
+
+let thread (p : Wire_board.board_post) m =
+  reply m (Msg.Reply_board_thread { post_id = p.id; result = Ok (p, []) })
+
+let check_selection id (m : Model.t) =
+  let selection = Knowledge_board_store.board_selection m.knowledge in
+  let post_id (p : Wire_board.board_post) = p.id in
+  List.iter (Alcotest.(check (option string)) "highlight, preview and write target agree" (Some id))
+    [ Option.map post_id selection.highlighted; Option.map post_id selection.detail;
+      Knowledge_board_store.board_detail_post_id m.knowledge ]
+
+let thread_reads = List.filter_map (function
+  | Cmd.Http_get { req = Cmd.Get_board_thread { post_id }; _ } -> Some post_id
+  | _ -> None)
+
+let next_edition (p : Wire_board.board_post) =
+  let version = { Wire_board.node_id = "node-later"; revision = "lead" } in
+  { p with extras = Option.map (fun (e : Wire_board.board_post_extras) ->
+       { e with author_version = Some version }) (edition "lead").extras }
+
 let test_folded_post () =
   let line position = Some { Wire_board.root_id = listed.id; position; length = 2 } in
   let lead = { (board_post "later") with line = line 2 } in
@@ -172,22 +198,7 @@ let test_folded_post () =
     { closed with extras = Option.map (fun (e : Wire_board.board_post_extras) ->
           { e with author_version = None; closed_successor = None }) closed.extras }
   in
-  let reply (m : Model.t) reply = fst (event (Msg.Http_reply { epoch = m.epoch; reply }) m) in
-  let feed (m : Model.t) =
-    reply m (Msg.Reply_board_feed {
-      filter = Knowledge_board_store.board_filter m.knowledge;
-      result = Ok { Wire_board.posts = [lead; folded]; has_more = false; unreadable_sources = [] } })
-  in
-  let thread (p : Wire_board.board_post) m =
-    reply m (Msg.Reply_board_thread { post_id = p.id; result = Ok (p, []) })
-  in
-  let check id (m : Model.t) =
-    let selection = Knowledge_board_store.board_selection m.knowledge in
-    let post_id (p : Wire_board.board_post) = p.id in
-    List.iter (Alcotest.(check (option string)) "highlight, preview and write target agree" (Some id))
-      [ Option.map post_id selection.highlighted; Option.map post_id selection.detail;
-        Knowledge_board_store.board_detail_post_id m.knowledge ]
-  in
+  let feed = feed_reply [lead; folded] in
   let before = board () |> read (edition "open") in
   let pending, ticket, _, _ =
     before |> letter "x" |> paste "Counted" |> press (key Keymap.Input.Tab)
@@ -195,43 +206,71 @@ let test_folded_post () =
   in
   let acknowledged = fst (answer ticket saved pending) in
   let feed_first = feed acknowledged in
-  check listed.id feed_first;
+  check_selection listed.id feed_first;
   Alcotest.(check bool) "cannot act on the old revision" true
     (Option.is_none (letter "x" feed_first).inline_modal);
   let loaded = thread closed feed_first in
   List.iter (fun m ->
-    check listed.id m;
+    check_selection listed.id m;
     let _, _, revision, change = m |> letter "x" |> send in
     Alcotest.(check string) "reopen only the post just closed" "closed" revision;
     Alcotest.(check bool) "reopen instead of closing its successor" true
       (change = Wire_board.Reopen_post))
     [ loaded; acknowledged |> thread closed |> feed ];
   let collapsed, cmds = event (Msg.Key_event (char_key " ")) loaded in
-  check lead.id collapsed;
+  check_selection lead.id collapsed;
   Alcotest.(check (list string)) "ask for the successor on explicit collapse" [lead.id]
-    (List.filter_map (function
-      | Cmd.Http_get { req = Cmd.Get_board_thread { post_id }; _ } -> Some post_id
-      | _ -> None) cmds);
+    (thread_reads cmds);
   let late = thread closed collapsed in
-  check lead.id late;
+  check_selection lead.id late;
   Alcotest.(check bool) "no hidden author action after a delayed reply" true
     (Option.is_none (letter "e" late).inline_modal);
-  let version = { Wire_board.node_id = "node-later"; revision = "lead" } in
-  let detail =
-    { lead with extras = Option.map (fun (e : Wire_board.board_post_extras) ->
-         { e with author_version = Some version }) (edition "lead").extras }
-  in
   let _, _, revision, _ =
-    late |> thread detail |> letter "e" |> paste " edit" |> send_to lead.id version.node_id
+    late |> thread (next_edition lead) |> letter "e" |> paste " edit"
+    |> send_to lead.id "node-later"
   in
-  Alcotest.(check string) "edit uses the successor revision" version.revision revision;
+  Alcotest.(check string) "edit uses the successor revision" "lead" revision;
   let absent = { before with knowledge = { before.knowledge with board = Observed.absent } } in
-  check listed.id (feed absent)
+  check_selection listed.id (feed absent)
+
+let test_filtered_post () =
+  let first = { listed with title = "pending" } in
+  let second = { (board_post "later") with title = "pending second" } in
+  let original = { (edition "first") with title = first.title } in
+  let before = board () |> feed_reply [first; second] |> thread original in
+  let search text m =
+    let typing = List.fold_left (fun m s -> letter s m) (letter "/" m) text in
+    submit typing
+  in
+  let searched, reads = search ["s"; "e"; "c"; "o"; "n"; "d"] before in
+  Alcotest.(check (list string)) "finishing a filter asks for the new post"
+    [second.id] (thread_reads reads);
+  let pending, _ = search ["p"; "e"; "n"; "d"] before in
+  let edited = { original with title = "done"; updated_at_unix = Some 110. } in
+  let after_feed = feed_reply [{ edited with extras = None }; second] in
+  List.iter (fun m ->
+    check_selection second.id m;
+    List.iter (fun action ->
+      Alcotest.(check bool) "the filtered-out post cannot be changed" true
+        (Option.is_none (letter action m).inline_modal)) ["x"; "e"];
+    let ready = thread (next_edition second) m |> thread edited in
+    check_selection second.id ready;
+    let _, _, revision, _ =
+      ready |> letter "x" |> paste "finished" |> send_to second.id "node-later"
+    in
+    Alcotest.(check string) "the visible result owns the request" "lead" revision)
+    [ thread original searched; pending |> after_feed |> thread edited;
+      pending |> thread edited |> after_feed ];
+  let empty, _ = search ["z"; "z"] before in
+  let late = thread original empty in
+  Alcotest.(check (option string)) "an empty result stays empty after a late reply" None
+    (Knowledge_board_store.board_detail_post_id late.knowledge)
 
 let suites =
   [ "board_author",
     [ Alcotest.test_case "only a fresh author thread can open the form" `Quick test_who_can_open
     ; Alcotest.test_case "show and edit the same edition" `Quick test_one_edition
     ; Alcotest.test_case "keep the open post until its reader folds the chain" `Quick test_folded_post
+    ; Alcotest.test_case "a filtered-out title never becomes a direct jump" `Quick test_filtered_post
     ; Alcotest.test_case "keep a stale draft and preserve the untouched body" `Quick test_edit
     ; Alcotest.test_case "close, reopen and ignore earlier replies" `Quick test_closure ] ]

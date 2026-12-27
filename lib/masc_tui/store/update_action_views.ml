@@ -216,15 +216,10 @@ let toggle_expand ~now (m : Model.t) =
                       m.knowledge
                   with
                   | Some root_id ->
-                      let before = Knowledge_board_store.board_detail_post_id m.knowledge in
                       let knowledge =
                         Knowledge_board_store.toggle_succession_chain ~root_id m.knowledge
                       in
-                      let next = ({ m with knowledge }, []) in
-                      (match Knowledge_board_store.board_detail_post_id knowledge with
-                       | Some post_id when not (Option.equal String.equal before (Some post_id)) ->
-                           Update_board_mutation.recheck_post ~now ~post_id next
-                       | Some _ | None -> next)
+                      Update_nav_move_knowledge.read_board_selection ~before:m { m with knowledge }
                   | None -> (m, []))
               | Nav.Knowledge_wiki
               | Nav.Knowledge_artifacts

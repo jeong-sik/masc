@@ -199,6 +199,7 @@ let open_ask_modal ?preselect_choice_1based (m : Model.t)
   ({ m with nav; drafts; config; inline_modal = None; ask_modal = Some modal }, [])
 
 let open_harness_overrule_for_context ~verdict ~now (m : Model.t) =
+  let warn msg = (Model.with_toast ~now ~level:Model.Toast_warning msg m, []) in
   if
     Option.is_none (Model.active_inspector m)
     && Nav.equal_workspace m.nav.workspace Nav.Work
@@ -207,108 +208,10 @@ let open_harness_overrule_for_context ~verdict ~now (m : Model.t) =
     && Pane_layout.work_pipeline_has_linked_card m
     && not (Pane_layout.work_pipeline_verifs_visible m)
   then
-    ( Model.with_toast ~now ~level:Model.Toast_warning
-        (Work_scroll_limits.hidden_verif_toast_msg m)
-        m
-    , [] )
+    warn (Work_scroll_limits.hidden_verif_toast_msg m)
   else
-  let valid_hash_of (v : Wire_verification.harness_verdict_row) =
-    if Wire_verification.is_valid_notes_hash v.notes_hash then Some v.notes_hash
-    else None
-  in
-  let find_hash_for_task_ids task_ids =
-    if task_ids = [] then None
-    else
-      List.find_map
-        (fun (hv : Wire_verification.harness_verdict_row) ->
-          if List.exists (String.equal hv.task_id) task_ids then
-            valid_hash_of hv
-          else None)
-        (Work_store.harness_verdicts_list m.work)
-  in
-  let resolved_hash =
-    match Model.active_inspector m with
-    | Some (Nav.Verification_inspector req_id) -> (
-        match
-          List.find_opt
-            (fun (v : Wire_verification.verification_request) ->
-              String.equal v.request_id req_id)
-            (Work_store.verifications_list m.work)
-        with
-        | Some v -> find_hash_for_task_ids [ v.task_id ]
-        | None -> None)
-    | Some
-        ( Nav.Tool_inspector _
-        | Nav.Skill_inspector _
-        | Nav.Exact_run_inspector _ | Nav.File_inspector _ ) ->
-        None
-    | None -> (
-        match m.nav.workspace, m.work.active_tab with
-        | Nav.Work, Nav.Work_harness -> (
-            match Work_store.selected_harness_verdict m.work with
-            | Some hv -> valid_hash_of hv
-            | None -> None)
-        | Nav.Work, Nav.Work_pipeline ->
-            if Pane_layout.is_work_goal_zoomed m then (
-              match Work_store.selected_goal m.work with
-              | None -> None
-              | Some g -> (
-                  let goal_id = g.id in
-                  let preferred_ids =
-                    if m.nav.pane_index = 1 then
-                      match
-                        Work_store.selected_goal_dive_verification ~goal_id
-                          m.work
-                      with
-                      | Some v -> [ v.task_id ]
-                      | None -> []
-                    else
-                      match
-                        Work_store.selected_goal_dive_task ~goal_id m.work
-                      with
-                      | Some tk -> [ tk.id ]
-                      | None -> []
-                  in
-                  match find_hash_for_task_ids preferred_ids with
-                  | Some _ as hit -> hit
-                  | None ->
-                      let tids =
-                        Work_store.goal_linked_tasks ~goal_id m.work
-                        |> List.map (fun (tk : Wire_tasks.task) -> tk.id)
-                      in
-                      find_hash_for_task_ids tids))
-            else if m.nav.pane_index = 1 && Pane_layout.work_pipeline_verifs_visible m
-            then
-              match Work_store.selected_verification m.work with
-              | Some v -> find_hash_for_task_ids [ v.task_id ]
-              | None -> None
-            else (
-              match Work_store.selected_goal m.work with
-              | Some g ->
-                  let tids =
-                    Work_store.goal_linked_tasks ~goal_id:g.id m.work
-                    |> List.map (fun (tk : Wire_tasks.task) -> tk.id)
-                  in
-                  find_hash_for_task_ids tids
-              | None -> None)
-        | Nav.Work, Nav.Work_tasks -> (
-            match Work_store.selected_task m.work with
-            | Some tk -> find_hash_for_task_ids [ tk.id ]
-            | None -> None)
-        | ( Nav.Work
-          , ( Nav.Work_schedules
-            | Nav.Work_inbox
-            | Nav.Work_candle_scorecard ) )
-        | ( ( Nav.Pulse
-            | Nav.Knowledge
-            | Nav.Keepers
-            | Nav.Runtime
-            | Nav.Infra )
-          , _ ) ->
-            None)
-  in
-  match resolved_hash with
-  | Some seed_hash ->
+  match Harness_target.resolve m with
+  | Harness_target.Selected seed_hash ->
       let modal0 = Modal_form.inline_modal_for (Nav.Harness_overrule seed_hash) in
       let fields =
         List.map
@@ -342,26 +245,18 @@ let open_harness_overrule_for_context ~verdict ~now (m : Model.t) =
         if Pane_layout.has_preserved_ask_return nav then m.ask_modal else None
       in
       ({ m with nav; drafts; config; inline_modal = Some modal; ask_modal }, [])
-  | None ->
-      let msg =
-        match m.work.harness_health with
-        | Observed.Value _ ->
-            Say.make
-              ~ko:
-                "이 항목에 연결된 유효한 64-hex 하네스 판정(notes_hash)이 없습니다"
-              ~en:
-                "No valid 64-hex harness verdict (notes_hash) is linked to this item"
-        | Observed.Loading _
-        | Observed.Absent
-        | Observed.Unreported
-        | Observed.Failed _ ->
-            Say.make
-              ~ko:
-                "하네스 판정 데이터가 없어 재정의할 수 없습니다 (Work > 하네스 탭 확인)"
-              ~en:
-                "No harness verdict loaded to overrule (open Work > Harness first)"
-      in
-      (Model.with_toast ~now ~level:Model.Toast_warning msg m, [])
+  | Harness_target.No_match ->
+      warn (Say.make
+              ~ko:"선택한 제출의 판정을 찾지 못했습니다. 작업 > 하네스에서 판정을 확인하세요."
+              ~en:"No matching verdict for this selection. Check Work > Harness.")
+  | Harness_target.Choose_submission ->
+      warn (Say.make
+              ~ko:"고칠 제출을 하나로 정할 수 없습니다. 작업 > 하네스에서 판정을 직접 고르세요."
+              ~en:"The selection does not identify one submission. Choose a verdict in Work > Harness.")
+  | Harness_target.Refresh ->
+      warn (Say.make
+              ~ko:"작업 > 하네스에서 판정을 다시 불러오세요."
+              ~en:"Reload the verdicts in Work > Harness.")
 
 let open_schedule_form_populated (m : Model.t) =
   match Rbac_policy.decide_inline_action m.auth_session Nav.Schedule_form with

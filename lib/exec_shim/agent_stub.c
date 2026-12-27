@@ -136,6 +136,7 @@ CAMLprim value ocaml_shim_agent_policy_provisioned(value vpath, value vuid)
 #ifdef __linux__
   struct stat file;
   struct statvfs mount;
+  caml_unix_check_path(vpath, "open(policy)");
   int fd = open(String_val(vpath), O_PATH | O_CLOEXEC | O_NOFOLLOW);
   if (fd < 0) {
     if (errno == ENOENT) CAMLreturn(Val_false);

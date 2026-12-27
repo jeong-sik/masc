@@ -37,6 +37,7 @@ type start_error =
   | Remount_failed of string
   | Root_writable
   | Root_check_failed of string
+  | Policy_unavailable of string
   | Drop_failed of string
 
 val start_error_to_string : start_error -> string
@@ -116,4 +117,7 @@ val main_vsock :
 (** [masc-exec-shim --serve-vsock UID:GID]. The guest root must be
     read-only from boot. Binds {!Exec_ssh_protocol.Relay.vsock_port}
     before dropping privileges. Only connections from the host CID
-    reach the relay. *)
+    reach the command relay. A provisioned [/run/masc/policy.env] also
+    binds the IPv4 loopback listener before the drop. After the drop,
+    each TCP worker forwards to host CID 2 on the same policy port.
+    Invalid provision files and failed binds abort startup. *)

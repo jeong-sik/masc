@@ -1611,6 +1611,65 @@ let test_votes_and_reactions_come_back () =
              (Graphql_node_ref.Board (Graphql_node_ref.Sub_board sub_board))))
       : string)
 
+let test_an_author_edits_the_post_they_read () =
+  with_board_workspace @@ fun ~base_path ~config ->
+  let open Yojson.Safe.Util in
+  let author = "user-board-1" in
+  let reader = member_reader author in
+  let file = put_attachment ~base_path ~retention:Attachment_store.Durable "the notes" in
+  let post_id =
+    match Board_dispatch.create_post ~author ~title:"Steps" ~content:"original"
+            ~post_kind:Board.Human_post ~attachment_ids:[file.id] () with
+    | Ok post -> Board.Post_id.to_string post.id
+    | Error failure -> Alcotest.fail (Board.Post_publication_failure.to_string failure)
+  in
+  let fields =
+    "postId author title body authorRevision replyCount pinned closed { summary } \
+     attachments { ... on Attachment { attachmentId } }"
+  in
+  let read = read_post_root ~config ~board_reader:reader ~fields in
+  let revision = text "authorRevision" in
+  let edit ?caller id expected title body =
+    write ~config ?caller "editBoardPost"
+      (Printf.sprintf "postId: %S, expectedAuthorRevision: %S, title: %S, body: %S"
+         (post_ref id) expected title body)
+      ("... on BoardPostEdited { unresolvedRecipients post { " ^ fields ^ " } }")
+  in
+  let before = revision (read post_id) in
+  fails "the author cannot erase the title" (edit post_id before " " "body");
+  fails "the author cannot erase the body" (edit post_id before "title" "  ");
+  fails "an Admin cannot edit someone else's post even with its revision"
+    (edit ~caller:(Masc_test_deps.operator_caller ()) post_id before "override" "body");
+  fails "a hidden post cannot be edited" (edit (a_direct_post ()) before "hidden" "body");
+  ignore (add_comment ~reader ~post_id ~author "keep this");
+  ok (Board_dispatch.set_pinned ~post_id ~pinned:true);
+  let saved = edit post_id before " Revised " " first change " in
+  Alcotest.(check int) "no addressee is missing" 0 (List.length (rows "unresolvedRecipients" saved));
+  let post = member "post" saved in
+  Alcotest.(check (list string)) "same post and author with the normalized title and body"
+    [post_id; author; "Revised"; "first change"]
+    (List.map (fun field -> text field post) ["postId"; "author"; "title"; "body"]);
+  Alcotest.(check bool) "the pin survived" true (flag "pinned" post);
+  Alcotest.(check int) "the comment survived" 1 (number "replyCount" post);
+  Alcotest.(check (list string)) "the attachment survived" [file.id]
+    (texts "attachmentId" (rows "attachments" post));
+  fails "cannot overwrite a newer edit" (edit post_id before "stale" "older tab");
+  ok (Board_dispatch.set_closed ~post_id ~closed_by:author
+        ~successor:Board.No_successor ~summary:"resolved" ());
+  fails "a close also invalidates an editor" (edit post_id (revision post) "late" "decision lost");
+  let closed = read post_id in
+  ignore (edit post_id (revision closed) "Final" "typo fixed");
+  open_board ~base_path;
+  let final = read post_id in
+  Alcotest.(check (pair string string)) "editing a closed post does not reopen it"
+    ("typo fixed", "resolved") (text "body" final, text "summary" (member "closed" final));
+  let direct = create_post ~author ~visibility:Board.Direct ~title:"Private" "for @bob only" in
+  let original = read direct in
+  fails "cannot redirect a private post"
+    (edit direct (revision original) "Private" "for @alice instead");
+  Alcotest.(check string) "the direct post did not change"
+    (revision original) (revision (read direct))
+
 let test_an_author_closes_and_reopens () =
   with_board_workspace @@ fun ~base_path:_ ~config ->
   let open Yojson.Safe.Util in
@@ -1746,6 +1805,7 @@ let test_who_may_ask () =
     ; "{ boardPostMemories { unreadableKeepers } }"
     ; {|mutation { createBoardPost(input: { title: "t", body: "b" }) { __typename } }|}
     ; on_post "addBoardComment" "postId" {|, content: "c"|}
+    ; on_post "editBoardPost" "postId" {|, expectedAuthorRevision: "r", title: "t", body: "b"|}
     ; on_post "castBoardVote" "targetId" ", direction: UP"
     ; on_post "toggleBoardReaction" "targetId" {|, emoji: "👍"|}
     ; on_post "closeBoardPost" "postId" {|, expectedAuthorRevision: "r", summary: "done"|}
@@ -1959,6 +2019,8 @@ let () =
         ; quick "votes and reactions come back" test_votes_and_reactions_come_back
         ; quick "the author closes the version they saw and can reopen it"
             test_an_author_closes_and_reopens
+        ; quick "only the author can edit the revision they read"
+            test_an_author_edits_the_post_they_read
         ; quick "an Admin pins and deletes" test_an_admin_pins_and_deletes
         ] )
     ]

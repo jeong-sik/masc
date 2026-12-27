@@ -86,7 +86,7 @@ afterEach(() => {
 })
 
 it('keeps Keeper commands out of the form while preserving unrelated user operations', () => {
-  const commands = ['plans', 'open', 'again', 'stop', 'card', 'poll'].map(kind => closed({ kind: fixed(kind) }, ['kind']))
+  const commands = ['plans', 'open', 'again', 'suggest_revision', 'stop', 'card', 'poll'].map(kind => closed({ kind: fixed(kind) }, ['kind']))
   const extra = closed({ kind: fixed('translate') }, ['kind'])
   const variants = [...schema.oneOf, ...commands, extra]
   expect(workshopOffer({ ...schema, oneOf: variants })?.otherActions).toEqual({ ...schema, oneOf: [extra] })
@@ -190,10 +190,48 @@ it('ties the plan to its own pending card and drops the link after the decision'
   }] }
   const decisions = (item: unknown) => workshopDecisions('install-1', [ask], workshopRuns('studio', [{ ...record, fields: { ...record.fields, workshop: item } }]))
   expect(decisions(pending).get(ask.ask_id)?.run.id).toBe('r1')
+  const local = { ...pending, delivery: { ...pending.delivery, service: 'disabled', upload: 'disabled' } }
+  const offline = { ...record, fields: { ...record.fields, dry: true, workshop: local } }
+  expect(workshopDecisions('install-1', [ask], workshopRuns('studio', [offline])).get(ask.ask_id)?.run.id).toBe('r1')
+  expect(decisions(local).size).toBe(0)
   expect(decisions({ ...pending, plans: { ...pending.plans, choice: 'recommended' } }).size).toBe(0)
   expect(decisions({ ...pending, brief: { ...pending.brief, mode: 'delegate' } }).size).toBe(0)
   ask.questions[0]!.questionId = 'visibility'
   expect(decisions(pending).size).toBe(0)
+})
+
+it('keeps stop available but requires matching submission settings to start new work', async () => {
+  const working = { ...progress, kind: 'waiting', step: 'make',
+    delivery: { ...delivery, service: 'disabled', page: false, upload: 'disabled', gate: 'pending', review: 'pending' },
+    controls: { ...controls, operations: ['revise', 'resume', 'stop'] } }
+  render(mount([{ ...run, fields: { ...run.fields, dry: true, publication: null, workshop: working } }]))
+  expect(screen.getByText(/제출 설정이 달라/)).toBeDefined()
+  expect(screen.queryByRole('button', { name: /^(수정 요청|이어서 제작)$/ })).toBeNull()
+  click(/^작업 중단$/)
+  expect(post).not.toHaveBeenCalled()
+  click(/^중단 확인$/)
+  await screen.findByText(/요청이 반영됐습니다/)
+  expect(post).toHaveBeenCalledTimes(1)
+  expect(JSON.parse(String(post.mock.calls[0]![1].body)).action).toEqual(
+    { kind: followKind, run: 'r1', operation: 'stop', expected_seq: 17, confirm: 'confirm_action' })
+})
+
+it('keeps draft text but asks again before revising a newer observation', async () => {
+  const view = render(mount([run]))
+  click(/^수정 요청$/)
+  const editor = within(screen.getByRole('region', { name: '수정 요청' })).getByRole('textbox')
+  fireEvent.input(editor, { target: { value: '두 번째 그림을 확대해 주세요' } })
+  const newer = { ...progress, journal: { ...progress.journal, sequence: 18 }, controls: { ...controls, sequence: 18 } }
+  view.rerender(mount([{ ...run, fields: { ...run.fields, workshop: newer } }]))
+  expect(screen.getByText(/작업 기록이 바뀌었습니다/)).toBeDefined()
+  expect(screen.queryByRole('button', { name: /비용·제출 범위/ })).toBeNull()
+  click(/^수정 요청$/)
+  expect(screen.getByDisplayValue('두 번째 그림을 확대해 주세요')).toBeDefined()
+  expect(post).not.toHaveBeenCalled()
+  click(/비용·제출 범위/)
+  await screen.findByText(/요청이 반영됐습니다/)
+  expect(JSON.parse(String(post.mock.calls[0]![1].body)).action).toEqual(
+    { kind: followKind, run: 'r1', operation: 'revise', expected_seq: 18, note: '두 번째 그림을 확대해 주세요', confirm: scope })
 })
 
 it('requires a change and fresh consent, posts once, then only reads after an uncertain response', async () => {
@@ -240,6 +278,28 @@ it('does not let a stale observation or a read-only user run a control', () => {
   view.rerender(mount([run], false))
   click(/^수정 요청$/)
   expect(post).not.toHaveBeenCalled()
+})
+
+it('offers a journal suggestion again after the refusal has been dismissed', async () => {
+  const change = '설명을 그림 아래에 두세요'
+  post.mockImplementationOnce(async () => Response.json({ status: 'confirmed', result: {
+    schema: journalSchema, run: 'r1', sequence: 17, attempts: [{ attempt: 1, suggestion: change, rounds: [], sessions: [] }],
+  } })).mockImplementationOnce(async (_url, init) => {
+    const req = JSON.parse(String(init.body))
+    return Response.json({ ...req, incarnation: req.expected_incarnation, state: 'failed_before_effect' })
+  })
+  render(mount([{ ...run, fields: { ...run.fields, workshop: { ...progress,
+    journal: { ...progress.journal, suggested: true } } } }]))
+  open(screen.getByText(/수정 제안 · 담당자별 작업/))
+  await screen.findByText(change)
+  click(/^제안으로 수정 요청 쓰기$/)
+  click(/비용·제출 범위/)
+  await screen.findByText(/요청을 실행하지 않았습니다/)
+  expect(screen.queryByRole('button', { name: '제안으로 수정 요청 쓰기' })).toBeNull()
+  click(/^닫기$/)
+  click(/^제안으로 수정 요청 쓰기$/)
+  expect(screen.getByDisplayValue(change)).toBeDefined()
+  expect(post).toHaveBeenCalledTimes(2)
 })
 
 it.each([['revise', '수정 요청'], ['resume', '이어서 제작']])('opens the latest suggestion for %s without starting work', async (op, title) => {

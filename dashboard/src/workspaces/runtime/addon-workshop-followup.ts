@@ -69,11 +69,15 @@ interface Props {
   target: QuestionTarget
   run: string
   controls: Controls
+  sameScope: boolean
   proposal?: { text: string } | null
   consume?: () => void
 }
 type Address = Pick<QuestionTarget, 'instance' | 'epoch' | 'offer'>
 const ticketId = (target: Address, run: string, seq: number) => JSON.stringify([requestKey(target), run, seq])
+export function hasFollowUpReceipt(target: Address, run: string, seq: number) {
+  return receipts.value.has(ticketId(target, run, seq))
+}
 export function followUpPending(target: Address, run: string, seq: number) {
   const ticket = receipts.value.get(ticketId(target, run, seq))
   return !!ticket && ticket.state !== 'rejected'
@@ -93,12 +97,17 @@ export function WorkshopFollowUp(props: Props) {
   }, [identity, run, controls.sequence])
   if (!props.target.offer.controls || !props.controls.operations.length) return null
   const id = ticketId(props.target, props.run, props.controls.sequence)
-  return html`<${Actions} ...${props} id=${id} key=${id} />`
+  return html`<${Actions} ...${props} id=${id} key=${JSON.stringify([identity, run])} />`
 }
 
-function Actions({ target, run, controls, id, proposal, consume }: Props & { id: string }) {
-  const [choice, choose] = useState<Operation | null>(null)
+function Actions({ target, run, controls, sameScope, id, proposal, consume }: Props & { id: string }) {
+  const operations = controls.operations.filter(op => sameScope || !producing(op))
+  const [editing, edit] = useState<{ operation: Operation; sequence: number } | null>(null)
+  const choice = editing && editing.sequence === controls.sequence && operations.includes(editing.operation)
+    ? editing.operation : null
+  const choose = (op: Operation | null) => edit(op && { operation: op, sequence: controls.sequence })
   const [note, write] = useState('')
+  const keepDraft = editing && producing(editing.operation) && note.trim().length > 0
   const editor = useRef<HTMLTextAreaElement>(null)
   const [focus, focusNext] = useState(false)
   const [read, again] = useState(0)
@@ -107,10 +116,10 @@ function Actions({ target, run, controls, id, proposal, consume }: Props & { id:
   const seq = instance.observation_seq
   useEffect(() => {
     if (!proposal) return
-    const change = controls.operations.find(op => op === 'revise' || op === 'resume')
+    const change = operations.find(producing)
     if (!ticket && enabled && change) {
       choose(change)
-      write(value => value.trim() ? value + '\n' + proposal.text : proposal.text)
+      write(value => keepDraft ? value + '\n' + proposal.text : proposal.text)
       focusNext(true)
     }
     consume?.()
@@ -131,7 +140,7 @@ function Actions({ target, run, controls, id, proposal, consume }: Props & { id:
     receipts.value = map
   }
   async function invoke(op: Operation) {
-    if (!allowed() || !controls.operations.includes(op) || receipts.peek().has(id)
+    if (!allowed() || op !== choice || !operations.includes(op) || receipts.peek().has(id)
       || (op === 'revise' && !note.trim()) || note.length > controls.noteLimit) return
     const request: Request = {
       instance_id: instance.instance_id, expected_incarnation: instance.incarnation, request_id: 'follow-' + randomUuid(),
@@ -140,6 +149,8 @@ function Actions({ target, run, controls, id, proposal, consume }: Props & { id:
         confirm: producing(op) ? offer.scope : 'confirm_action' },
     }
     set(request, 'sending')
+    choose(null)
+    write('')
     const outcome = await apiMutate<unknown>('POST', actions, request, { timeoutMs: DEFAULT_POST_TIMEOUT_MS })
     const state = outcome.ok ? receipt(outcome.value, request)
       : ['unauthorized', 'forbidden', 'csrf_rejected', 'validation'].includes(outcome.error.kind) ? 'rejected' : 'unverified'
@@ -176,10 +187,20 @@ function Actions({ target, run, controls, id, proposal, consume }: Props & { id:
       choose(null)
     }}>닫기</button>`}
   </div>`
-  if (!choice) return html`<div className="lw-row lw-ops">
-    ${controls.operations.map(op => html`<button type="button" key=${op} className=${op === 'stop' ? 'lw-link' : 'btn-ghost'}
-      disabled=${!enabled} onClick=${() => { choose(op); write('') }}>${labels[op]}</button>`)}
-  </div>`
+  if (!choice) return html`
+    ${!sameScope && controls.operations.some(producing) && html`<p className="lw-warning">
+      의뢰할 때와 제출 설정이 달라 수정하거나 이어서 제작할 수 없습니다.
+    </p>`}
+    ${keepDraft && operations.some(producing) && html`<p role="status">
+      작업 기록이 바뀌었습니다. 쓰던 내용을 남겨 뒀어요. 다시 열어 확인해 주세요.
+    </p>`}
+    <div className="lw-row lw-ops">
+      ${operations.map(op => html`<button type="button" key=${op} className=${op === 'stop' ? 'lw-link' : 'btn-ghost'}
+        disabled=${!enabled} onClick=${() => {
+          if (!keepDraft || !producing(op)) write('')
+          choose(op)
+        }}>${labels[op]}</button>`)}
+    </div>`
   return html`<section className="lw-action" aria-label=${labels[choice]}>
     <b>${labels[choice]}</b>
     <p>${impact[choice]}</p>

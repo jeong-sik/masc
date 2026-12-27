@@ -3,7 +3,7 @@ import { html } from '../../lib/html'
 import { formatTimestampKo } from '../../lib/format-time'
 import { costNote, matchesQuestion, sameTopic, steps, submissionNote, workshopRuns, type Progress, type WorkshopRun } from './addon-workshop-model'
 import { BriefEditor, BriefSummary, PlanReader, briefProblem, freshBrief, preparedBrief } from './addon-workshop-brief'
-import { WorkshopFollowUp, followUpPending } from './addon-workshop-followup'
+import { WorkshopFollowUp, hasFollowUpReceipt } from './addon-workshop-followup'
 import { WorkshopJournal } from './addon-workshop-journal'
 import { catalogOf, sameBrief, type Brief, type Catalog } from './addon-workshop-contract'
 import { requestKey, useQuestionRequest, useWriting, type Draft, type QuestionTarget } from './addon-workshop-request'
@@ -83,7 +83,7 @@ function MoreForRun({ target, run, progress }: { target: WorkshopTarget; run: st
   const [proposal, propose] = useState<{ run: string; seq: number; text: string } | null>(null)
   const sameScope = progress.delivery?.service === (target.offer.scope === 'external_review_and_submit' ? 'enabled' : 'disabled')
   const canDraft = target.enabled && target.offer.controls && controls && sameScope && journal === controls.sequence
-    && (controls.operations.includes('revise') || controls.operations.includes('resume')) && !followUpPending(target, run, controls.sequence)
+    && (controls.operations.includes('revise') || controls.operations.includes('resume')) && !hasFollowUpReceipt(target, run, controls.sequence)
   const suggest = canDraft && controls ? (text: string) => propose({ run, seq: controls.sequence, text }) : undefined
   return html`
     ${awaiting && outlet && target.wiring && html`<${Connections} key=${JSON.stringify([run, outlet.port, awaiting.since, target.wiring])}
@@ -103,8 +103,8 @@ function MoreForRun({ target, run, progress }: { target: WorkshopTarget; run: st
     ${brief && html`<details><summary>맡긴 조건과 이해 목표</summary>
       <${BriefSummary} brief=${brief} catalog=${target.catalog ?? null} library=${target.library ?? null} /></details>`}
     ${journal && html`<${WorkshopJournal} target=${target} run=${run} sequence=${journal} suggested=${progress.suggested} suggest=${suggest} />`}
-    ${controls && sameScope && html`
-      <${WorkshopFollowUp} target=${target} run=${run} controls=${controls}
+    ${controls && html`
+      <${WorkshopFollowUp} target=${target} run=${run} controls=${controls} sameScope=${sameScope}
         proposal=${proposal?.run === run && controls.sequence === proposal.seq ? proposal : null}
         consume=${() => propose(null)} />
     `}
@@ -161,7 +161,7 @@ function ProgressCard({ progress, target, run, receiptId = run }: {
         <details><summary>서버 기록과 대조할 작업 번호</summary><code>${receiptId}</code></details>`}
       ${delivery?.service === 'disabled' && progress.kind !== 'closed' && html`
         <p className="lw-warning">이 작업은 서버 제출이 꺼져 있습니다. 진행 기록과 결과를 서버에 전송하지 않습니다.</p>`}
-      <${WorkshopLinks} progress=${progress} run=${run} />
+      <${WorkshopLinks} progress=${progress} run=${receiptId} />
       <${RunHistory} rounds=${progress.rounds} />
       ${run && html`<${MoreForRun} progress=${progress} run=${run} target=${target} />`}
       ${discord && html`<p className="lw-delivery">Discord · ${milestones[discord.milestone]} ${deliveries[discord.delivery]}</p>`}

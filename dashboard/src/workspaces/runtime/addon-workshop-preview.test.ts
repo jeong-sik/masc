@@ -157,6 +157,32 @@ it('keeps a conflicting submission record visible without claiming nothing left 
   expect(request).not.toHaveBeenCalled()
 })
 
+it('opens a matched receipt page without requiring controls or a recent row', async () => {
+  request.mockImplementationOnce(async (_url, init) => {
+    const ask = JSON.parse(String(init.body))
+    return Response.json({ ...ask, incarnation: ask.expected_incarnation, state: 'confirmed',
+      result: { ...row.fields, stage: 'filed', reused: true } })
+  })
+  const view = render(mount([]))
+  fireEvent.input(screen.getByRole('textbox'), { target: { value: row.fields.topic } })
+  fireEvent.click(screen.getByRole('button', { name: /의뢰 내용 확인/ }))
+  fireEvent.click(screen.getByRole('button', { name: /동의하고 의뢰/ }))
+  fireEvent.click(await screen.findByRole('button', { name: '전체 페이지 미리보기' }))
+  await openFrame()
+  expect(JSON.parse(String(request.mock.calls[1]![1].body)).arguments.arguments).toEqual(
+    { operation: 'read', run: 'one', expected_revision: preview.revision })
+  close()
+  const local = { ...row.fields, workshop: { ...progress, delivery: { upload: 'unreadable' } } }
+  view.rerender(mount([{ ...row, fields: local }]))
+  expect(screen.getByText(/업로드·게시 상태를 읽지 못했습니다/)).toBeDefined()
+  expect(screen.queryByRole('link')).toBeNull()
+  show()
+  await openFrame()
+  close()
+  view.rerender(mount([{ ...row, fields: { ...local, topic: '다른 질문' } }]))
+  expect(screen.queryByRole('button', { name: '전체 페이지 미리보기' })).toBeNull()
+})
+
 it('keeps the original submission choice separate from the choice for new requests', () => {
   const view = render(mount([activeRow, row]))
   expect(screen.getByText('새 의뢰 · 서버 제출 켜짐')).toBeTruthy()

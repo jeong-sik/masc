@@ -296,8 +296,9 @@ function progressOf(fields: Json): (Progress & Pick<WorkshopRun, 'scope'>) | nul
     detail: '제출 설정과 전송 기록이 다릅니다. 서버 작업 기록에서 전송 여부를 확인해 주세요.' }
   const url = published && (!('delivery' in raw) || delivery?.publication === 'published') ? publicLink(raw.public_url) : null
   const plans = readPlans(raw.plans)
+  const matchingDelivery = delivery && fields.dry === (delivery.service === 'disabled')
   const planId = kind === 'waiting' && step === 'intake' && plans?.choice === null && brief?.mode === 'propose'
-    && delivery && !delivery.page && delivery.publication === 'none' && !raw.ask_id && fields.dry === false ? line(raw.plan_id) : null
+    && matchingDelivery && !delivery.page && delivery.publication === 'none' && !raw.ask_id ? line(raw.plan_id) : null
   const askId = kind === 'waiting' && delivery?.page && delivery.gate === 'passed' && delivery.review === 'passed'
     && delivery.publication !== 'published' && !raw.plan_id ? line(raw.ask_id) : null
   const pending = raw.awaiting
@@ -306,7 +307,7 @@ function progressOf(fields: Json): (Progress & Pick<WorkshopRun, 'scope'>) | nul
     ? { port: pending.port, since: pending.since } : undefined
   const journal = journalAt(raw.journal)
   const suggested = isRecord(raw.journal) && raw.journal.suggested === true
-  const offered = delivery && fields.dry === (delivery.service === 'disabled') && (raw.brief === undefined || brief)
+  const offered = matchingDelivery && (raw.brief === undefined || brief)
     ? readControls(raw.controls) : undefined
   const controls = offered && (journal === undefined || journal === offered.sequence) ? offered : undefined
   return { ...local, headline: failure ?? headline, delivery, ...(askId || planId ? { askId: askId ?? planId! } : {}), controls, journal, suggested, plans, awaiting,

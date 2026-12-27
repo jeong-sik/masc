@@ -3,7 +3,6 @@ type path = Eio.Fs.dir_ty Eio.Path.t
 
 type lookup =
   | Visible
-  | Legacy_sidecar
   | Reserved
   | Absent  (** Nothing has this name, or its link leads nowhere. *)
   | Not_a_file
@@ -11,8 +10,7 @@ type lookup =
           took it for {!Absent} would start over from an empty record. *)
 
 val lookup : root:path -> key:string -> path -> lookup
-(** A link must have a readable key and a public target. Only a direct
-    legacy sidecar can be read through the additional ownership check. *)
+(** A link must have a readable key and a public target. *)
 
 val may_write : root:path -> key:string -> path -> bool
 (** Replacement and deletion operate on the named entry without following

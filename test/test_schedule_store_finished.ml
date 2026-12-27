@@ -92,7 +92,7 @@ let test_finished_schedules_of_one_ledger_move_at_the_next_write () =
 let test_a_ledger_that_does_not_follow_undoes_the_finish () =
   with_one_finished
   @@ fun config ->
-  let staging = schedules_path config ^ ".tmp-atomic" in
+  let staging = Masc_test_deps.write_stage (schedules_path config) in
   Unix.mkdir staging 0o755;
   (match cancel_request config ~schedule_id:live with
    | Error (Persistence_failed _) -> ()

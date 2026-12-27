@@ -16,8 +16,8 @@ val component_error : string -> string option
 (** A physical name must represent exactly one supported key component. *)
 
 val staging_leaf : string -> slot:int -> string
-(** Stages lie outside the accepted payload grammar even when a volume
-    makes [TMP-ATOMIC] and [tmp-atomic] aliases. *)
+(** No key component can begin like a stage, so a stage never has the name
+    of a value, also on a volume that folds case. *)
 
 val relative_path : string -> string
 (** Convert a validated logical key into its relative storage path. *)

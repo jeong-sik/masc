@@ -50,19 +50,6 @@ let test_staging_is_owned () =
   Alcotest.(check bool) "abandoned sibling recovered" false (Sys.file_exists stage);
   Alcotest.(check string) "complete replacement" "replacement" (Store.get db "entry" |> require)
 
-let test_legacy_stage_ambiguity () =
-  let module Store = Backend.FileSystem in
-  with_store @@ fun ~fs:_ ~config db ->
-  let root = config.backend_config.base_path in
-  let old = Filename.concat root "entry.tmp-atomic" in
-  Out_channel.with_open_bin old (fun c -> output_string c "legacy");
-  let folds_names = Sys.file_exists (Filename.concat root "entry.TMP-ATOMIC") in
-  Store.set db "entry" "current" |> require;
-  Alcotest.(check bool) "retire only an unambiguous legacy name" folds_names
-    (Sys.file_exists old);
-  Alcotest.(check string) "legacy name cannot block publication" "current"
-    (Store.get db "entry" |> require)
-
 let test_versioned_stage_recovery () =
   let module Store = Backend.FileSystem in
   with_store @@ fun ~fs ~config _ ->
@@ -77,32 +64,12 @@ let test_versioned_stage_recovery () =
   Alcotest.(check bool) "reclaim compact stage" false (Sys.file_exists abandoned);
   Alcotest.(check string) "no abandoned tail" "second" (Store.get db "entry" |> require)
 
-let test_payload_spelling_is_not_a_stage () =
-  let module Store = Backend.FileSystem in
-  with_store @@ fun ~fs:_ ~config:_ db ->
-  Store.set db "entry.TMP-ATOMIC" "retained" |> require;
-  Store.set db "entry" "new value" |> require;
-  Alcotest.(check string) "a filesystem alias cannot turn a payload into a stage"
-    "retained" (Store.get db "entry.TMP-ATOMIC" |> require);
-  Alcotest.(check string) "write published" "new value" (Store.get db "entry" |> require)
-
-let test_payload_cannot_replace_another_publication () =
-  let module Store = Backend.FileSystem in
-  with_store @@ fun ~fs ~config other ->
-  let publishing _ = Store.set other "entry.TMP-ATOMIC" "second" |> require in
-  let first = Store.create ~fs:(observe_fs ~publishing fs) config.backend_config in
-  Store.set first "entry" "first" |> require;
-  Alcotest.(check string) "the first writer publishes its own bytes" "first"
-    (Store.get first "entry" |> require);
-  Alcotest.(check string) "the second writer keeps its entry" "second"
-    (Store.get other "entry.TMP-ATOMIC" |> require)
-
 let test_shared_inode_is_not_an_orphan () =
   let module Store = Backend.FileSystem in
   with_store @@ fun ~fs:_ ~config db ->
   let root = config.backend_config.base_path in
   let shared = Filename.concat root "shared" in
-  let stage = Filename.concat root "entry.tmp-atomic" in
+  let stage = Filename.concat root (Backend_file_key.staging_leaf "entry" ~slot:0) in
   Out_channel.with_open_bin shared (fun c -> output_string c "untouched");
   Unix.link shared stage;
   Store.set db "entry" "replacement" |> require;
@@ -375,10 +342,7 @@ let cases =
     Alcotest.test_case "empty is not absent" `Quick test_empty_transform_input;
     Alcotest.test_case "open readers keep the previous value" `Quick test_update_preserves_open_reader;
     Alcotest.test_case "recover only released stages" `Quick test_staging_is_owned;
-    Alcotest.test_case "another payload cannot replace the stage" `Quick test_payload_cannot_replace_another_publication;
-    Alcotest.test_case "an aliased payload is not an orphan" `Quick test_payload_spelling_is_not_a_stage;
     Alcotest.test_case "hard links are not abandoned stages" `Quick test_shared_inode_is_not_an_orphan;
-    Alcotest.test_case "legacy spelling ambiguity" `Quick test_legacy_stage_ambiguity;
     Alcotest.test_case "recover versioned stage" `Quick test_versioned_stage_recovery;
     Alcotest.test_case "writer owns stage until rename" `Quick test_publication_holds_lock;
     Alcotest.test_case "first update loses to a concurrent creator" `Quick test_first_update_respects_creator;

@@ -137,7 +137,8 @@ let test_partial_view_then_all () =
 let test_full_read_after_update () =
   let module Store = Backend.FileSystem in
   with_store @@ fun ~fs:_ ~config db ->
-  let staging = Filename.concat config.backend_config.base_path "writing.tmp-atomic" in
+  let staging = Filename.concat config.backend_config.base_path
+      (Backend_file_key.staging_leaf "writing" ~slot:0) in
   Out_channel.with_open_bin staging (fun _ -> ());
   Store.set db "seed" "one" |> require;
   ignore (Store.atomic_update db "updates:row" ~f:(fun _ -> "value") |> require);
@@ -302,13 +303,6 @@ let test_nonfinite_lease_recovery () =
       (require (Store.acquire_lock db ~key ~owner:"a" ~ttl_seconds:60)))
     [ {|{"owner":"a","acquired_at":1,"expires_at":"Infinity"}|};
       {|{"owner":"a","acquired_at":1,"expires_at":1e999}|} ]
-
-let test_legacy_lease_metadata () =
-  let module Store = Backend.FileSystem in
-  let json = {|{"owner":"a","acquired_at":"1.5","expires_at":2,"extension":true}|} in
-  match Store.lock_info_of_json json with
-  | Some { owner = "a"; acquired_at = 1.5; expires_at = 2.; writer_tenure = None } -> ()
-  | _ -> Alcotest.fail "lost a finite legacy record"
 
 (* A process has one tenure at a time. These cases play one server after the
    other in this process, by beginning one tenure after the other. *)
@@ -556,19 +550,21 @@ let invalid = function
 let test_sidecars_are_not_data () =
   let module Store = Backend.FileSystem in
   with_store @@ fun ~fs:_ ~config db ->
-  let legacy = Filename.concat config.backend_config.base_path "old.lock" in
-  Out_channel.with_open_bin legacy (fun channel -> output_string channel "previous");
-  Alcotest.(check string) "explicit lookup of legacy data" "previous" (require (Store.get db "old.lock"));
+  let lock = Filename.concat config.backend_config.base_path "row.lock" in
+  Out_channel.with_open_bin lock (fun channel -> output_string channel "marker");
+  invalid (Store.get db "row.lock");
+  Alcotest.(check bool) "a lock file is not a value" false (Store.exists db "row.lock");
   List.iter (fun key ->
     invalid (Store.set db key "payload");
     invalid (Store.set_with_file_version db key "payload");
     invalid (Store.set_if_not_exists db key "payload");
     invalid (Store.atomic_update db key ~f:(fun _ -> failwith "unexpected update"));
     invalid (Store.delete db key))
-    [ "old.lock"; "notes:entry.lock"; "locks:sub:job.fence"; "writing.tmp-atomic" ];
+    [ "row.lock"; "notes:entry.lock"; "locks:sub:job.fence"; "writing.tmp-atomic" ];
   invalid (Store.atomic_update db "locks:job" ~f:(fun _ -> failwith "lease collision"));
   invalid (Store.acquire_lock db ~key:"job.fence" ~owner:"reader" ~ttl_seconds:60);
-  Alcotest.(check string) "legacy bytes retained" "previous" (require (Store.get db "old.lock"))
+  Alcotest.(check string) "the lock file is left alone" "marker"
+    (In_channel.with_open_bin lock In_channel.input_all)
 
 let test_private_fences () =
   let module Store = Backend.FileSystem in
@@ -585,55 +581,6 @@ let test_private_fences () =
     [ "locks:"; "locks:job.fence" ];
   Alcotest.(check string) "config lock remains intact"
     "marker" (In_channel.with_open_bin path In_channel.input_all)
-
-let expect_busy = function
-  | Error (Backend.IOError _) -> ()
-  | Error error -> Alcotest.fail (Backend.show_error error)
-  | Ok _ -> Alcotest.fail "opened an active lock"
-
-let test_legacy_read_ownership () =
-  let module Store = Backend.FileSystem in
-  with_store @@ fun ~fs:_ ~config db ->
-  let root = config.backend_config.base_path in
-  let data = Filename.concat root "old" in
-  let path = data ^ ".lock" in
-  Out_channel.with_open_bin path (fun channel -> output_string channel "previous");
-  let read () = Store.get db "old.lock" in
-  List.iter (fun owner ->
-    File_lock_eio.with_mutex owner (fun () -> expect_busy (read ()))) [ data; path ];
-  Unix.link path data;
-  invalid (read ());
-  Unix.unlink data;
-  Unix.symlink path data;
-  Unix.symlink data (Filename.concat root "link.lock");
-  invalid (Store.get db "link.lock");
-  Alcotest.(check bool) "link is not a legacy record" false (Store.exists db "link.lock");
-  Alcotest.(check string) "after both owners released" "previous" (require (read ()))
-
-let test_legacy_read_during_append () =
-  with_store @@ fun ~fs:_ ~config db ->
-  let path = Filename.concat config.backend_config.base_path "old.lock" in
-  let writing, started = Eio.Promise.create () in
-  let finish = Semaphore.Binary.make false in
-  let prepare ~path:_ fd bytes pos len =
-    if not (Eio.Promise.is_resolved writing) then begin
-      Eio.Promise.resolve_ok started ();
-      Semaphore.Binary.acquire finish
-    end;
-    Unix.single_write_substring fd bytes pos len
-  in
-  let read () = Backend.FileSystem.get db "old.lock" in
-  Fs_compat.with_locked_jsonl_write_for_testing ~prepare @@ fun () ->
-  Eio.Fiber.both
-    (fun () ->
-      try Fs_compat.append_jsonl_rows_locked path "1\n" with exn ->
-        if not (Eio.Promise.is_resolved writing) then Eio.Promise.resolve_error started exn;
-        raise exn)
-    (fun () ->
-      Fun.protect ~finally:(fun () -> Semaphore.Binary.release finish) (fun () ->
-        Eio.Promise.await_exn writing;
-        expect_busy (read ())));
-  Alcotest.(check string) "can read after writer closed" "1\n" (require (read ()))
 
 let test_cancelled_writer_has_no_hold () =
   let module Store = Backend.FileSystem in
@@ -669,26 +616,6 @@ let test_cancelled_writer_has_no_hold () =
   Alcotest.(check (list string)) "both callers waited" [ "set"; "set" ] !waits;
   Alcotest.(check (list string)) "only the owner held the lock" [ "set" ] !holds;
   Alcotest.(check string) "only the owner published" "committed" (require (Store.get db "entry"))
-
-let test_cancelled_legacy_read () =
-  let module Store = Backend.FileSystem in
-  with_store @@ fun ~fs ~config db ->
-  let path = Filename.concat config.backend_config.base_path "old.lock" in
-  Out_channel.with_open_bin path (fun channel -> output_string channel "previous");
-  let interrupted = ref false in
-  let read () =
-    Eio.Cancel.sub @@ fun context ->
-    let opened name =
-      if String.equal name path then Eio.Cancel.cancel context Exit
-    in
-    let other = Store.create ~fs:(observe_fs ~opened fs) config.backend_config in
-    match Store.get other "old.lock" with
-    | exception Eio.Cancel.Cancelled _ -> interrupted := true
-    | _ -> ()
-  in
-  (try read () with Eio.Cancel.Cancelled _ -> ());
-  Alcotest.(check bool) "cancellation reached the caller" true !interrupted;
-  Alcotest.(check string) "both locks released" "previous" (require (Store.get db "old.lock"))
 
 let with_linked_entries f =
   let module Store = Backend.FileSystem in
@@ -940,7 +867,6 @@ let () =
       Alcotest.test_case "directory alias replacement" `Quick test_redirected_store;
       Alcotest.test_case "invalid leases cannot publish" `Quick test_invalid_lease_cannot_publish;
       Alcotest.test_case "nonfinite deadline recovery" `Quick test_nonfinite_lease_recovery;
-      Alcotest.test_case "finite legacy lease" `Quick test_legacy_lease_metadata;
       Alcotest.test_case "lease left behind by a server" `Quick test_lease_left_behind_by_a_server;
       Alcotest.test_case "lease of a writer that may live" `Quick test_lease_of_a_writer_that_may_live;
       Alcotest.test_case "lease with an unreadable tenure" `Quick test_lease_with_an_unreadable_tenure;
@@ -968,10 +894,7 @@ let () =
       Alcotest.test_case "update locks the current file" `Quick test_update_rechecks_named_lock;
       Alcotest.test_case "internal keys are not payloads" `Quick test_sidecars_are_not_data;
       Alcotest.test_case "config and lease coordination" `Quick test_private_fences;
-      Alcotest.test_case "legacy reads respect both process locks" `Quick test_legacy_read_ownership;
-      Alcotest.test_case "legacy reads exclude locked appends" `Quick test_legacy_read_during_append;
       Alcotest.test_case "cancelled writer has no hold observation" `Quick test_cancelled_writer_has_no_hold;
-      Alcotest.test_case "cancelled legacy lookup" `Quick test_cancelled_legacy_read;
     ];
     "publication", Backend_publication_cases.cases;
     "memory", [

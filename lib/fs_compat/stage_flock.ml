@@ -23,10 +23,6 @@ let reclaim_sibling ~directory ~leaf =
   try
     with_file (fun fd held ->
       candidate held && try_lock_exclusive_fd fd &&
-      (* A case-insensitive lookup of [name.tmp-atomic] can have opened a
-         valid payload ending in [.TMP-ATOMIC]. Pay for an exact directory
-         lookup only when a conflicting regular file is unlocked. *)
-      List.exists (String.equal (Capability_leaf.to_string leaf)) (Descriptor.names directory) &&
       with_file (fun _ current ->
         candidate current && current.st_dev = held.st_dev && current.st_ino = held.st_ino
         && unlink_at directory leaf))

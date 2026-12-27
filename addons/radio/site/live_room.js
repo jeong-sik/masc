@@ -208,6 +208,14 @@
     part("opening").addEventListener("input", () => {
       if (dialog.dataset.call === "missing-opening" && openingLine()) idle();
     });
+    // Start and End exchange focus. A held Enter belongs to the first
+    // button only, including when the other side ends a paid session.
+    dialog.addEventListener("keydown", event => {
+      if (event.key === "Enter" && event.repeat &&
+          [part("start"), part("stop"), part("mute")].includes(event.target)) {
+        event.preventDefault();
+      }
+    });
     part("start").addEventListener("click", start);
     part("stop").addEventListener("click", () => call?.stop());
     part("mute").addEventListener("click", () => {

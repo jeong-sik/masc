@@ -12,6 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -342,6 +343,47 @@ class Commands(unittest.TestCase):
         third, _, _ = self.issue("--replace")
         self.assertEqual({pat_id: row[1] for pat_id, row in self.listed().items()},
                          {first: "revoked", second: "revoked", third: "open"})
+
+    def run_line(self, line, status=0):
+        """Runs `masc ...` as a shell reads it, and returns what it printed."""
+        _, *words = shlex.split(line)
+        result = subprocess.run(
+            [str(MASC), *words], env=self.environment, stdin=subprocess.DEVNULL,
+            capture_output=True, text=True, timeout=120)
+        self.assertEqual(result.returncode, status, result.stdout + result.stderr)
+        return result.stdout
+
+    def follow_status(self, base):
+        """Runs what `masc auth status` prints last, the next command."""
+        ask = "masc auth status --base-path " + shlex.quote(str(base))
+        told = self.run_line(ask, status=1)
+        self.run_line(told.splitlines()[-1])
+        self.run_line(ask)
+
+    def test_status_prints_the_command_that_starts_a_moved_workspace(self):
+        first, _, _ = self.issue()
+        self.base = self.base.rename(self.base.with_name("it's moved"))
+        self.follow_status(self.base)
+        self.assertIn(first, self.listed())
+
+    def test_a_token_ended_after_a_backup_does_not_work_once_it_is_back(self):
+        ended, _, _ = self.issue()
+        backup = self.log.read_bytes()
+        self.masc("auth", "pat", "revoke", ended)
+        self.log.write_bytes(backup)
+        self.follow_status(self.base)
+        self.assertEqual(self.listed()[ended][1], "revocation_pending")
+        # The same revocation closes the block.
+        self.masc("auth", "pat", "revoke", ended)
+        self.assertEqual(self.listed()[ended][1], "revoked")
+
+    def test_status_prints_the_command_that_forgets_a_deleted_workspace(self):
+        first, _, _ = self.issue()
+        self.log.parent.parent.rename(self.base / "away")
+        self.follow_status(self.base)
+        second, _, _ = self.issue()
+        self.assertEqual(list(self.listed()), [second])
+        self.assertNotEqual(first, second)
 
 
 if __name__ == "__main__":

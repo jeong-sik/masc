@@ -215,6 +215,20 @@ type error =
 
 val error_to_string : error -> string
 
+(** The check of {!prepare} on the place of a store: it is not the install
+    record [record_file], and it is not inside the base path or the directory
+    of the log. For a store that is made again for a log that is there
+    ({!Authz_recovery_files}). *)
+val outside_installation
+  :  base_path:string
+  -> store:Authz_install_record.Store_path.t
+  -> record_file:string
+  -> (unit, error) result
+
+(** Makes the empty file of a store, as {!write} does: the directory, then the
+    file with [O_EXCL] and mode 0600, synced with its directory. *)
+val create_store : Authz_install_record.Store_path.t -> (unit, error) result
+
 (** A request that passed every check of {!prepare}. It holds the log and the
     store open. Give it to {!write} once. *)
 type prepared

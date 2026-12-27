@@ -25,8 +25,9 @@
     while a function runs ([with_writer]). Between processes, this module relies
     on two things it does not check. Only one server runs on a path, and a
     tool that reads the file takes the lock of [Fs_compat] for the length of one
-    read. While a tool holds that lock an append returns [Write_locked]. A
-    second writer on the same file shows up as [Diverged].
+    read, or reads it with [look], which takes none. While a tool holds that
+    lock an append returns [Write_locked]. A second writer on the same file
+    shows up as [Diverged].
 
     {b After a failure.} The file is stopped when an append fails and the module
     cannot say whether the file changed, when the end of the file is not where
@@ -175,6 +176,22 @@ module Make (F : Line_format) : sig
     -> init:'state
     -> step:('state -> F.record -> ('state, 'reason) result)
     -> (t * 'state * recovered, 'reason open_error) result
+
+  (** What the file holds now, for a person who asks: every complete line,
+      checked and folded as {!open_at_start} does, and the state after the last
+      one. The file is not locked, and nothing on disk changes: a last line that
+      never ended stays, and {!Cut} says what the next open cuts. While a writer
+      appends, that line may be the one it is writing.
+
+      A path that holds nothing is {!Missing}. A file whose size moved while it
+      was read, as an append moves it, is read again. One that changed in another
+      way is [Unreadable], and so is one that is a symbolic link, is no regular
+      file, or has a second name. *)
+  val look
+    :  path:string
+    -> init:'state
+    -> step:('state -> F.record -> ('state, 'reason) result)
+    -> ('state * F.state * recovered, 'reason open_error) result
 
   (** Runs [f] inside the zone of [t], with the state of the file at that
       moment, and returns what [f] returns. A stopped file is not entered: the

@@ -4,7 +4,8 @@
 (executable
  (name main_eio)
  (modules main_eio
-   masc_cli_account_login masc_cli_auth masc_cli_browser_lane_setup masc_cli_build_commit
+   masc_cli_account_login masc_cli_auth masc_cli_auth_recovery
+   masc_cli_browser_lane_setup masc_cli_build_commit
    masc_cli_carried_addon_setup masc_cli_checkpoint_inspect masc_cli_client_path
    masc_cli_config_set masc_cli_dashboard masc_cli_docker_session masc_cli_doctor
    masc_cli_document_renderer_setup masc_cli_fork_inspect masc_cli_identity masc_cli_init

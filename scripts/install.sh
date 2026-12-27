@@ -604,8 +604,10 @@ uninstall_masc() {
     # one. Left behind, they would make a new workspace in this folder look like
     # such a copy, and it would never start. They are named after the SHA-256 of
     # the folder's real path: 16 digits in lib/auth/authz_install_record.ml, all
-    # 64 in lib/keeper/keeper_native_cwd.ml. A workspace that was set up under the
-    # longer macOS name has them under that one.
+    # 64 in lib/keeper/keeper_native_cwd.ml. A store has random digits after them,
+    # and `masc auth recover` leaves the earlier store beside the one it makes. A
+    # workspace that was set up under the longer macOS name has them under that
+    # one.
     if [ -n "$real" ]; then
       local kept=()
       for name in "$real" "$DATA_VOLUME$real"; do
@@ -613,8 +615,8 @@ uninstall_masc() {
         digest=$(sha256_hex "$name") ||
           die "nothing was removed: it takes sha256sum or shasum to find what masc keeps for $uninstall_base in $config_dir"
         for target in "$config_dir/authz-install-${digest:0:16}.json" \
-          "$config_dir/authz-stores/authz-hw-${digest:0:16}.jsonl" \
-          "$config_dir/authz-stores/authz-hw-${digest:0:16}.jsonl.lock" \
+          "$config_dir/authz-stores/authz-hw-${digest:0:16}"*.jsonl \
+          "$config_dir/authz-stores/authz-hw-${digest:0:16}"*.jsonl.lock \
           "$config_dir/official-clients/$digest"; do
           if [ -e "$target" ] || [ -L "$target" ]; then kept+=("$target"); fi
         done

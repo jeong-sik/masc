@@ -151,7 +151,8 @@ type revocation_refusal =
       (** Only an Admin that acts revokes one: a human principal with an
           Admin assignment in force, active, and not held. *)
   | Not_an_admin of Authz_types.User_id.t
-      (** The principal has no Admin assignment in force. *)
+      (** The principal has no Admin assignment in force, and no given-up
+          revocation of one holds it. *)
   | Last_admin of Authz_types.User_id.t
       (** No other assignment in force belongs to an Admin that acts (design
           5.1-5). *)
@@ -162,12 +163,16 @@ val revocation_refusal_to_string : revocation_refusal -> string
     order: the author, the principal, the last Admin that acts. An Admin may
     revoke their own assignment while another Admin acts. An Admin acts when it
     is not disabled and [held] is false for it: [held] says whether the store
-    gave up a revocation of that principal (design 8.3). The cause changes
-    nothing here in the first stage (see {!Authz_admin_event}). *)
+    gave up a revocation of that principal (design 8.3). [given_up] says that it
+    gave up one of this assignment. That one is made again also when the
+    assignment is not in force, as in a log from before the principal was an
+    Admin: nothing else closes its block. The cause changes nothing here in the
+    first stage (see {!Authz_admin_event}). *)
 val revoke_admin
   :  t
   -> author:Authz_records.Author.t
   -> held:(Authz_types.User_id.t -> bool)
+  -> given_up:bool
   -> user_id:Authz_types.User_id.t
   -> (t, revocation_refusal) result
 

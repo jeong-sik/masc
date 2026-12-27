@@ -132,6 +132,7 @@ type append_error = File.append_error =
 let stopped = File.stopped
 let open_error_to_string = File.open_error_to_string
 let open_at_start = File.open_at_start
+let look = File.look
 let with_writer = File.with_writer
 let append_error_to_string = File.append_error_to_string
 let append = File.append

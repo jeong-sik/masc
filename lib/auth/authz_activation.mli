@@ -75,8 +75,8 @@ type error =
       (** The log made [Multi_account] and the external store matches it: a
           boot reads this installation as activated. No record was written. *)
   | Turned_off
-      (** The log made [Off]: historical accounts were turned off and cannot be
-          re-activated without recovery. No record was written. *)
+      (** The log made [Off]: an earlier version turned the accounts off, and no
+          command turns them on again. No record was written. *)
   | Boot_stops of string * string list
       (** A boot stops on this installation for another reason, with the lines
           it prints. No record was written. *)
@@ -195,10 +195,10 @@ val auto_bootstrap_error_to_string : auto_bootstrap_error -> string
 (** Automatically bootstraps a fresh workspace whose log has [No_mode_event]
     and whose external store is [Authz_high_water.Absent].
 
-    When [external_store] is [None], uses
-    {!Authz_install_record.default_external_store_path}, which fails closed via
-    {!Authz_bootstrap.prepare} if [base_path] contains [config_dir] (for
-    example, [base_path = $HOME]).
+    When [external_store] is [None], uses the store that the install record of
+    [base_path] names, or {!Authz_install_record.new_external_store_path} when
+    there is no record. {!Authz_bootstrap.prepare} refuses the second if
+    [base_path] contains [config_dir] (for example, [base_path = $HOME]).
 
     Enrolls each pre-validated engine name in [operator_keepers] as an
     [Operator] Keeper (keeping [masc.auth] independent of [masc.keeper]),

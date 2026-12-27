@@ -142,6 +142,28 @@ belongs in Git or in a message.
 | `local-operator-link.html` | The page that `masc dashboard` opened last. Its link is dead once used or two minutes old. |
 | `credential-use.json` | When each session and token last worked, and the name the program gave itself. It holds no secret and lets nobody in. |
 
+## When the accounts keep the server from starting
+
+The accounts of a workspace are in two files: the authorization log inside
+`.masc`, and a store outside it, in `~/.config/masc/authz-stores/`. A server
+starts only when the two agree, so nobody brings an ended sign-in back by
+putting an old `.masc` in place. They stop agreeing after a move, a copy or a
+restore. This says what the two hold and prints the next command:
+
+```bash
+masc auth status --base-path /path/to/workspace
+```
+
+It changes nothing, and it also answers while a server runs. The commands below
+take the same `--base-path`, and need the server stopped.
+
+| What happened | Do this |
+|---|---|
+| The workspace moved on this computer | `masc auth recover`. To begin a new workspace at the old path, make that folder again and run `masc auth forget --base-path OLD_PATH` first. |
+| It was copied to another computer | Copy `~/.config/masc/authz-stores/` there too, then `masc auth recover`. Do not go on with both copies: a token that ends in one still works in the other. |
+| `.masc` was restored from a backup | `masc auth recover --accept-head HASH`, with the hash that `masc auth status` shows. What was done after the backup is gone. Whoever you stopped after it stays blocked, when the store knows of it. Once you are signed in, look through the people, the invitations and the tokens. |
+| `.masc` was deleted, and you want a new workspace there | `masc auth forget` |
+
 ## When it does not work
 
 | You see | Why | Do this |
@@ -152,6 +174,7 @@ belongs in Git or in a message.
 | `401` for `?token=` or `403` for a PAT on `/api/v1/auth/events` | Observer events require a session cookie | Sign in to the dashboard on the same origin and let the browser send the session cookie. |
 | The home page `/` has no 「이 컴퓨터에서 로그인」 (sign in on this computer) card | The request did not come from this computer, the workspace has no `local-operator.key`, or the local operator is disabled or not an Admin | Open `http://127.0.0.1:8935/` on the computer that runs the server. Elsewhere, use an invitation. |
 | `masc dashboard`: `no local operator key is installed`, or `the server has no local operator sign-in` | The key file is gone. Only the first start writes it. | Sign in with an invitation from another Admin. |
+| The server stops as it starts, and names `masc auth status` | The two files of the accounts do not agree | See [When the accounts keep the server from starting](#when-the-accounts-keep-the-server-from-starting). |
 | `masc dashboard`: `refused the local operator: it is disabled or no longer an Admin` | The local operator is disabled or lost its Admin role | Another Admin enables it or grants Admin again under Account, Members. |
 | `masc dashboard` ends with `Nothing was sent.` | The kernel names no server of this workspace on that port | Start the server, or pass the `--base-path` and `--port` it runs with. |
 | The link page: the link expired or was already used | A link works once, for two minutes | Run `masc dashboard` again. |

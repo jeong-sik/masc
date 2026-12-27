@@ -676,8 +676,15 @@ let admin_assignment state (record : R.t) =
                   })
          })
   | Ok (Authz_admin_event.Revoked { user_id; cause }) ->
+    let event = Authz_external_store.Change.Revoke in
+    let subject = Authz_records.Subject.Principal (Authz_types.Principal.Human user_id) in
     (match
-       Authz_principal_state.revoke_admin state.principals ~author:record.R.author ~held:(person_held state) ~user_id
+       Authz_principal_state.revoke_admin
+         state.principals
+         ~author:record.R.author
+         ~held:(person_held state)
+         ~given_up:(is_change_held state event subject)
+         ~user_id
      with
      | Error refusal -> Error (Admin_assignment refusal)
      | Ok principals ->
@@ -688,12 +695,7 @@ let admin_assignment state (record : R.t) =
               | Authz_admin_event.Security_incident -> cut_off state user_id
               | Authz_admin_event.Operational ->
                 { state with invites = Authz_invite_state.cut_off state.invites user_id })
-         ; high_water =
-             Some
-               (Authz_external_store.Change.Authz
-                  { event = Authz_external_store.Change.Revoke
-                  ; subject = Authz_records.Subject.Principal (Authz_types.Principal.Human user_id)
-                  })
+         ; high_water = Some (Authz_external_store.Change.Authz { event; subject })
          })
 ;;
 

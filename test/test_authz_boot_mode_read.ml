@@ -367,7 +367,7 @@ let test_unreadable_config_dir () =
     let i = input dirs in
     match Read.decide i with
     | Read.Stop (Read.Refuse (B.External_store_unreadable _, []) as stop) ->
-      Alcotest.(check int) "one message" 0 (List.length (snd (messages dirs i stop)))
+      Alcotest.(check int) "one reason" 0 (List.length (snd (Read.reasons i stop)))
     | other -> Alcotest.failf "expected the store to be unreadable, got %s" (decision_label other))
 ;;
 
@@ -469,9 +469,29 @@ let test_log_of_another_bootstrap () =
              "the external store does not match the authorization log: "
              ^ Authz_high_water.reason_to_string reason)
            (first :: rest))
-        (snd (messages dirs i stop))
+        (snd (Read.reasons i stop))
     | B.Judged (Authz_high_water.Absent | Authz_high_water.Matches) | B.Store_unreadable _ ->
       Alcotest.fail "expected a mismatch")
+;;
+
+(* [masc auth status] runs beside a server, so a look leaves every file as it
+   was: no lock file, and a last line that never ended is not cut. *)
+let test_look_changes_nothing () =
+  with_dirs (fun dirs ->
+    bootstrap dirs;
+    let log = L.path_of_base_path ~base_path:dirs.base in
+    Out_channel.with_open_gen [ Open_append; Open_binary ] 0o600 log (fun channel ->
+      Out_channel.output_string channel {|{"seq":2|});
+    let locks = List.map Fs_compat.private_jsonl_lock_path [ log; dirs.store ] in
+    List.iter (fun lock -> if Sys.file_exists lock then Sys.remove lock) locks;
+    let bytes path = In_channel.with_open_bin path In_channel.input_all in
+    let before = bytes log, bytes dirs.store in
+    (match Read.look ~base_path:dirs.base ~config_dir:(Some dirs.config) with
+     | Ok looked ->
+       Alcotest.check decision "what a start decides" Read.Boot_multi_account (Read.decide looked)
+     | Error Read.Changed_while_read -> Alcotest.fail "nothing writes here");
+    Alcotest.(check (pair string string)) "the same bytes" before (bytes log, bytes dirs.store);
+    Alcotest.(check (list bool)) "no lock file" [ false; false ] (List.map Sys.file_exists locks))
 ;;
 
 let test_boot_entry () =
@@ -836,6 +856,7 @@ let () =
         ; Alcotest.test_case "corrupt store" `Quick test_corrupt_store
         ; Alcotest.test_case "store gone" `Quick test_store_gone
         ; Alcotest.test_case "log of another bootstrap" `Quick test_log_of_another_bootstrap
+        ; Alcotest.test_case "a look changes nothing" `Quick test_look_changes_nothing
         ; Alcotest.test_case "boot entry" `Quick test_boot_entry
         ; Alcotest.test_case "boot entry, multi-account" `Quick test_boot_multi_account
         ; Alcotest.test_case "host tool" `Quick test_tool

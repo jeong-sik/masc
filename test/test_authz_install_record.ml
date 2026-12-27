@@ -477,24 +477,27 @@ let record_of_the_longer_macos_name_is_not_absent () =
     let longer = volume ^ base in
     if not (Sys.file_exists longer) then Alcotest.skip ();
     let located = locate_in dirs ~base_path:longer in
-    let record = I.file_path (record_of located) in
     Alcotest.(check string)
       "one record for both names"
       (I.file_path (record_of (locate_in dirs ~base_path:base)))
-      record;
+      (I.file_path (record_of located));
     mkdir_config dirs;
     let old_name = "authz-install-" ^ String.sub (Agent_core_sha256.hex longer) 0 16 ^ ".json" in
     write_file (Filename.concat dirs.config old_name) "";
     (match I.read located with
-     | Error (I.Under_longer_name { path; base_path; new_path; new_base_path }) ->
+     | Error (I.Under_longer_name { path; base_path; new_base_path }) ->
        Alcotest.(check (list string))
-         "the record that is there, and what makes it right"
-         [ old_name; longer; Filename.basename record; base ]
-         [ Filename.basename path; base_path; Filename.basename new_path; new_base_path ]
+         "the record that is there, its name for the folder, and the name masc goes by"
+         [ old_name; longer; base ]
+         [ Filename.basename path; base_path; new_base_path ]
      | Error error -> Alcotest.failf "refused as %s" (describe_read_error error)
      | Ok _ -> Alcotest.fail "the record was taken for none");
     write_ok located ~external_store:"/stores/one";
-    Alcotest.(check (option string)) "its own record decides" (Some "/stores/one") (read_ok located))
+    Alcotest.(check (option string)) "its own record decides" (Some "/stores/one") (read_ok located);
+    (match I.forget (record_of located) with
+     | Ok () -> ()
+     | Error error -> Alcotest.fail (I.forget_error_to_string error));
+    Alcotest.(check (option string)) "neither name keeps the folder set up" None (read_ok located))
 ;;
 
 let leftover_temporary_file_is_not_a_record () =
@@ -551,29 +554,93 @@ let failed_write_leaves_the_old_record () =
         Alcotest.(check (option string)) "the old record" (Some "/stores/one") (read_ok located)))
 ;;
 
-let default_external_store_path_stays_under_config_dir () =
+(* ---- the stores of a computer ---- *)
+
+let new_store_path record =
+  match I.new_external_store_path record with
+  | Ok store -> (store : I.Store_path.t :> string)
+  | Error problem -> Alcotest.failf "new store path rejected: %s" (describe_problem problem)
+;;
+
+(* A store that an earlier installation of the same base path left behind must
+   not be in the way of the next one. *)
+let new_store_paths_differ () =
   with_dirs (fun dirs ->
-    let other_base = Filename.concat dirs.root "other-base" in
-    Unix.mkdir other_base 0o700;
-    let first_rec = record_of (locate_in dirs ~base_path:dirs.base) in
-    let second_rec = record_of (locate_in dirs ~base_path:other_base) in
-    let path_of record =
-      match I.default_external_store_path record with
-      | Ok store -> (store : I.Store_path.t :> string)
-      | Error problem -> Alcotest.failf "default store path rejected: %s" (describe_problem problem)
+    let record = record_of (locate_in dirs ~base_path:dirs.base) in
+    let first = new_store_path record in
+    Alcotest.(check bool)
+      "in the config directory"
+      true
+      (String.starts_with
+         ~prefix:(Fs_compat.realpath_lenient dirs.config ^ Filename.dir_sep)
+         first);
+    Alcotest.(check bool) "another one each time" false (String.equal first (new_store_path record)))
+;;
+
+(* A workspace that was moved has no record at its new path. Its store is found
+   through the record of the old path, or in the directory of the stores. *)
+let known_stores_are_those_of_every_base_path () =
+  with_dirs (fun dirs ->
+    let other = Filename.concat dirs.root "other" in
+    Unix.mkdir other 0o700;
+    let here = locate_in dirs ~base_path:dirs.base
+    and there = locate_in dirs ~base_path:other in
+    let check label ~stores ~unread =
+      match I.known_stores (record_of here) with
+      | Error error -> Alcotest.failf "%s: %s" label (I.read_error_to_string error)
+      | Ok known ->
+        let found = List.map (fun store -> (store : I.Store_path.t :> string)) known.I.stores in
+        Alcotest.(check (list string))
+          (label ^ ": the stores")
+          (List.sort String.compare stores)
+          (List.sort String.compare found);
+        Alcotest.(check (list string))
+          (label ^ ": not read")
+          unread
+          (List.map describe_read_error known.I.unread)
     in
-    let first = path_of first_rec in
-    let second = path_of second_rec in
-    Alcotest.(check string) "deterministic for the same base_path" first (path_of first_rec);
-    Alcotest.(check bool) "distinct per base_path" false (String.equal first second);
-    let base_name = Filename.basename first in
-    Alcotest.(check bool) "starts with authz-hw-" true (String.starts_with ~prefix:"authz-hw-" base_name);
-    Alcotest.(check bool) "ends with .jsonl" true (String.ends_with ~suffix:".jsonl" base_name);
-    Alcotest.(check int)
-      "16-hex hash in filename"
-      (String.length "authz-hw-" + 16 + String.length ".jsonl")
-      (String.length base_name);
-    Alcotest.(check string) "lives under authz-stores" "authz-stores" (Filename.basename (Filename.dirname first)))
+    check "no config directory" ~stores:[] ~unread:[];
+    write_ok here ~external_store:"/stores/one";
+    write_ok there ~external_store:"/stores/two";
+    let unnamed = new_store_path (record_of here) in
+    Unix.mkdir (Filename.dirname unnamed) 0o700;
+    write_file unnamed "";
+    check
+      "two records and a file that none names"
+      ~stores:[ "/stores/one"; "/stores/two"; unnamed ]
+      ~unread:[];
+    write_file (I.file_path (record_of there)) "{";
+    check
+      "a record that does not read hides no other"
+      ~stores:[ "/stores/one"; unnamed ]
+      ~unread:[ "corrupt:not_json" ])
+;;
+
+let forget_removes_any_record () =
+  with_dirs (fun dirs ->
+    let located = locate_in dirs ~base_path:dirs.base in
+    let forget label =
+      match I.forget (record_of located) with
+      | Ok () -> Alcotest.(check (option string)) label None (read_ok located)
+      | Error error -> Alcotest.failf "%s: %s" label (I.forget_error_to_string error)
+    in
+    forget "nothing to forget";
+    write_ok located ~external_store:"/stores/one";
+    forget "a record";
+    write_file (I.file_path (record_of located)) "not JSON";
+    forget "a record that does not read")
+;;
+
+(* The next start refuses such a directory with or without the record, so
+   [Ok] would send the owner back to the refusal they came from. *)
+let forget_refuses_the_directory_a_start_refuses () =
+  with_dirs (fun dirs ->
+    let located = locate_in dirs ~base_path:dirs.base in
+    write_ok located ~external_store:"/stores/one";
+    Unix.chmod dirs.config 0o777;
+    Alcotest.(check bool) "refused" true (Result.is_error (I.forget (record_of located)));
+    Unix.chmod dirs.config 0o700;
+    Alcotest.(check (option string)) "the record stays" (Some "/stores/one") (read_ok located))
 ;;
 
 let () =
@@ -586,7 +653,6 @@ let () =
         ; Alcotest.test_case "two base paths" `Quick two_base_paths_have_two_records
         ; Alcotest.test_case "same directory name" `Quick same_directory_name_under_two_parents
         ; Alcotest.test_case "relative config directory" `Quick relative_config_dir_is_refused
-        ; Alcotest.test_case "default external store path" `Quick default_external_store_path_stays_under_config_dir
         ] )
     ; ( "read and write"
       , [ Alcotest.test_case "missing record" `Quick missing_record
@@ -623,6 +689,18 @@ let () =
             dangling_ancestor_link_is_unreadable
         ] )
     ; "store path", [ Alcotest.test_case "first problem" `Quick store_path_names_its_first_problem ]
+    ; ( "the stores of a computer"
+      , [ Alcotest.test_case "a new path each time" `Quick new_store_paths_differ
+        ; Alcotest.test_case
+            "of every base path"
+            `Quick
+            known_stores_are_those_of_every_base_path
+        ; Alcotest.test_case "forget" `Quick forget_removes_any_record
+        ; Alcotest.test_case
+            "forget in a directory others can write"
+            `Quick
+            forget_refuses_the_directory_a_start_refuses
+        ] )
     ; ( "writes that fail"
       , [ Alcotest.test_case "old record stays" `Quick failed_write_leaves_the_old_record
         ] )

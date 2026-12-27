@@ -239,6 +239,15 @@ val open_at_start
   -> step:('state -> entry -> ('state, 'reason) result)
   -> (t * 'state * recovered, 'reason open_error) result
 
+(** The entries the file holds now, folded as {!open_at_start} folds them, and
+    what they add up to. The file is not locked and not changed: see
+    {!Authz_jsonl_file.Make.look}. *)
+val look
+  :  path:string
+  -> init:'state
+  -> step:('state -> entry -> ('state, 'reason) result)
+  -> ('state * State.t * recovered, 'reason open_error) result
+
 (** Runs [f] inside the zone of [t], with what the lines add up to at that
     moment. See {!Authz_jsonl_file.Make.with_writer}. *)
 val with_writer : t -> (writer -> State.t -> 'a) -> ('a, stop) result

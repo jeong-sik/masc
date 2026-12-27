@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { keeperPath, ROUTE } from '../src/routes/paths.ts'
 import { checkButton } from './theme-inspection.mjs'
 import { checkPictureGallery, openPictureGallery } from './theme-chat-pictures.mjs'
+import { checkNarrowComposer } from './keeper-chat-reading.mjs'
 
 // The button can fit while the last letter of a name wraps on its own.
 // Measure words in the actual typeface, including the user's text scale.
@@ -57,8 +58,7 @@ export async function checkScaledPictures(page, visit, capture) {
         && css.color !== css.backgroundColor && css.outlineColor !== css.backgroundColor
     }), 'Keep the system focus ring after the dialog closes')
     await capture(page, 'large-return-' + scheme)
-    await page.locator('.kp-chat-jump').press('Enter')
-    await page.locator('[data-role=request_failure][data-chat-landmark]:focus').waitFor()
+    await checkNarrowComposer(page, capture, 'large-' + scheme)
   }
   await page.emulateMedia({ forcedColors: 'none', colorScheme: 'light' })
   await settings()

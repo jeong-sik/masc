@@ -27,6 +27,7 @@ _SCRIPTS = (
     "live_tools.js",
     "live_peer.js",
     "live_audio.js",
+    "live_preview.js",
     "live_room.js",
     "request_receipts.js",
     "sha256.mjs",

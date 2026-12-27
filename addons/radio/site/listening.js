@@ -60,19 +60,19 @@
   let openButton = null;
   let narration = null;
 
-  function localVoice() {
+  function localVoices() {
     const lang = language ? "ko" : "en";
     try {
-      if (!stationReady || !window.SpeechSynthesisUtterance) return null;
-      return window.speechSynthesis?.getVoices().find(v =>
-        v.localService && v.lang.toLowerCase().split(/[-_]/)[0] === lang);
-    } catch (_) { return null; }
+      if (!stationReady || !window.SpeechSynthesisUtterance) return [];
+      return window.speechSynthesis?.getVoices().filter(v =>
+        v.localService === true && v.lang.toLowerCase().split(/[-_]/)[0] === lang) ?? [];
+    } catch (_) { return []; }
   }
 
   function refreshReadButton() {
     if (!readButton || guide.hidden) return;
     readButton.hidden = window.RadioPlayer.isTuned()
-      || !window.RadioPlayer.outputLevel() || (!narration && !localVoice());
+      || !window.RadioPlayer.outputLevel() || (!narration && !localVoices().length);
     readButton.textContent = narration
       ? (language ? "안내 중지" : "Stop reading")
       : (language ? "안내 듣기" : "Read aloud");
@@ -87,7 +87,7 @@
 
   function readGuide() {
     if (narration) return stopReading();
-    const voice = localVoice();
+    const [voice] = localVoices();
     if (guide.hidden || !voice || window.RadioPlayer.isTuned()) return;
     const synth = window.speechSynthesis;
     if (synth.speaking || synth.pending) return;
@@ -727,7 +727,7 @@
 
   configure(window.navigator?.language || document.documentElement?.lang, false);
   window.RadioListening = {
-    slot, choose, failed, reset, render, configure, select, tuneLabel, bindControls, closePanel,
+    slot, choose, failed, reset, render, configure, select, tuneLabel, bindControls, closePanel, localVoices,
     canSwitchAutomatically(remaining) {
       return preferred === "auto" && !pendingSelection && hasBackup(remaining);
     },

@@ -569,8 +569,26 @@ field), or in TUI **4 Keepers → Dive → Config** (the same schema field); the
 Dive summary row only mirrors it read-only. For a new Keeper, you can set
 `keeper.group` during creation via `n` on **4 Keepers** (or the **2 Keepers &
 Companies** tab in Settings `,`). The id has to name an existing group file
-in every one of these places. The TUI has no group editor, so a group that
-does not exist yet is created from the dashboard or by writing the file.
+in every one of these places.
+
+### Create a group in the terminal
+
+1. Sign in as a workspace administrator. Press **Ctrl+K**, search for
+   **Create Keeper group** (**새 Keeper 그룹**), and press **Enter**.
+   You can start with an empty fleet.
+2. Enter an ID such as `news-desk`. Use up to 64 lowercase ASCII letters
+   and digits with single hyphens between them. Press **Tab** to move
+   between fields. The display name defaults to the ID.
+3. Optionally add a description, instructions, and existing goal IDs.
+   Put each goal ID on its own line. Use **Ctrl+J** or **Shift+Enter**
+   for a line break. Press **Enter** to create the group.
+4. Choose the new ID in **4 Keepers → Dive → Config → keeper.group**
+   for each member and save. The fleet lists a group once it has a member.
+
+An existing ID cannot be overwritten here. A refusal keeps your draft
+open for corrections. If the connection drops, check the group choices in
+Keeper settings before retrying. The server may have saved the group.
+Use the dashboard group settings to edit an existing group.
 
 `keeper.group` never routes Board mentions, never admits targetless Board
 discovery, and never grants permissions — keep `mention_targets` for exact

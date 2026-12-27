@@ -17,7 +17,7 @@ vi.mock('./auth', async () => {
 
 vi.mock('./observer', async () => {
   const { signal } = await import('@preact/signals-react')
-  return { observerConnected: signal(false) }
+  return { observerConnected: signal(false), observerStreamLost: signal(false) }
 })
 
 let stop: (() => void) | undefined

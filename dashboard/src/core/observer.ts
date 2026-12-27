@@ -480,7 +480,28 @@ export async function startObserverStream(
     headers[OBSERVER_LAST_EVENT_ID_HEADER] = cursor.id
   }
 
+  // WebKit can cancel the response between beforeunload and pagehide. A
+  // document on its way out cannot service gap readers. An unsaved draft
+  // can still cancel navigation, so keep the stream and its normal retry.
+  let leaving = false
+  const departing = () => { leaving = true }
+  const continuing = () => { leaving = false }
+  if (typeof window !== 'undefined') {
+    window.addEventListener('beforeunload', departing)
+    window.addEventListener('pagehide', departing)
+    window.addEventListener('pageshow', continuing)
+  }
+
   let shouldReconnect = false
+  const disconnected = (reason: 'observer_eof' | 'observer_disconnected') => {
+    batch(() => {
+      connectedSignal.value = false
+      setObserverSseInstanceId(null)
+      if (leaving) provenanceSignal.value = 'SNAPSHOT'
+      else markStreamGap(reason)
+    })
+    shouldReconnect = true
+  }
   try {
     const response = await fetchImpl(endpoint.url, {
       method: 'GET',
@@ -630,6 +651,7 @@ export async function startObserverStream(
           }, {
             signal: controller.signal,
             idleTimeoutMs,
+            onActivity: continuing,
             onChunkEnd: scheduleFlush,
             onCursor: id => {
               pendingCursorId = id || null
@@ -641,12 +663,7 @@ export async function startObserverStream(
           if (isEpochCurrent(startEpoch) && !controller.signal.aborted) {
             flushNow()
             if (isEpochCurrent(startEpoch) && !controller.signal.aborted) {
-              batch(() => {
-                connectedSignal.value = false
-                setObserverSseInstanceId(null)
-                markStreamGap('observer_eof')
-              })
-              shouldReconnect = true
+              disconnected('observer_eof')
             }
           }
         } finally {
@@ -660,14 +677,14 @@ export async function startObserverStream(
     }
   } catch {
     if (isEpochCurrent(startEpoch) && !controller.signal.aborted) {
-      batch(() => {
-        connectedSignal.value = false
-        setObserverSseInstanceId(null)
-        markStreamGap('observer_disconnected')
-      })
-      shouldReconnect = true
+      disconnected('observer_disconnected')
     }
   } finally {
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('beforeunload', departing)
+      window.removeEventListener('pagehide', departing)
+      window.removeEventListener('pageshow', continuing)
+    }
     unsubEpoch()
     if (activeController === controller && activeEpoch === startEpoch) {
       activeController = null

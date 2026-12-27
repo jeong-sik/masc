@@ -877,9 +877,9 @@ let test_layer2_keeper_diagnostics_and_observer () =
     (diag.turn_failure_streak
     = Some { Wire_keeper_diagnostics.count = 4; since_unix = Some 1795253000.0 });
   Alcotest.(check int) "lane_failures decoded" 1 (List.length diag.lane_failures);
-  Alcotest.(check bool) "runtime_path_rest status = resting" true
+  Alcotest.(check bool) "a resting path is decoded with its release time" true
     (match diag.runtime_path_rest with
-     | Some r -> String.equal r.status "resting" && Option.is_some r.release_at_unix
+     | Some r -> Option.is_some r.release_at_unix
      | None -> false);
   let pulse = List.assoc "alpha" extras.turn_pulses in
   let ok_n, rested_n, failed_n =

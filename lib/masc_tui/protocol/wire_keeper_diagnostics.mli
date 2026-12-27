@@ -1,11 +1,5 @@
 (** Keeper diagnostics wire codecs: why a Keeper fails, rests, or waits for a person. *)
 
-type path_rest_status =
-  | Path_rest_resting
-  | Path_rest_other of string
-
-val classify_path_rest_status : string -> path_rest_status
-
 type keeper_phase_kind =
   | Phase_paused
   | Phase_stopped
@@ -15,11 +9,11 @@ type keeper_phase_kind =
 val classify_keeper_phase : string -> keeper_phase_kind
 
 type runtime_path_rest = {
-  status : string;
   runtime_id : string;
   release_at_unix : float option;
   release_basis : string option;
 }
+(** A runtime path that rests. *)
 
 type lane_walk_failure = {
   attempt : int;

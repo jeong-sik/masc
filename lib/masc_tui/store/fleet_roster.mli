@@ -118,7 +118,7 @@ val standing : Wire_keepers_roster.keeper_summary -> standing
 val path_rest_for :
   keeper:Wire_keepers_roster.keeper_summary -> Fleet_state.t -> Wire_keeper_diagnostics.runtime_path_rest option
 (** Return [Some rest] only when [keeper] is not {!Stopped} and its walk is
-    actively resting ([rest.status = "resting"]). *)
+    actively resting. *)
 
 val roster_priority_rank :
   has_attention:bool ->

@@ -2,15 +2,6 @@ open Masc_tui_core
 open Json_decode_fields
 open Wire_common
 
-type path_rest_status =
-  | Path_rest_resting
-  | Path_rest_other of string
-
-let classify_path_rest_status s =
-  match String.lowercase_ascii (String.trim s) with
-  | "resting" -> Path_rest_resting
-  | other -> Path_rest_other other
-
 type keeper_phase_kind =
   | Phase_paused
   | Phase_stopped
@@ -25,7 +16,6 @@ let classify_keeper_phase s =
   | other -> Phase_other other
 
 type runtime_path_rest = {
-  status : string;
   runtime_id : string;
   release_at_unix : float option;
   release_basis : string option;
@@ -213,25 +203,23 @@ let extract_gql_keeper_diagnostics
         Some { count = streak_count; since_unix = finite_float_opt streak_since }
     | Some _ | None -> None
   in
-  let runtime_path_rest =
-    match Option.bind row.runtime_path_rest.path_rest_runtime_id gql_nonblank_opt with
-    | None -> None
-    | Some runtime_id ->
-        let shown status =
-          Some
-            {
-              status;
-              runtime_id;
-              release_at_unix = finite_float_opt row.runtime_path_rest.release_at;
-              release_basis =
-                Option.bind row.runtime_path_rest.release_basis gql_nonblank_opt;
-            }
-        in
-        (match row.runtime_path_rest.path_rest_status with
-         | Keepers_roster_graphql_t.Path_rest_serving -> shown "serving"
-         | Keepers_roster_graphql_t.Path_rest_resting -> shown "resting"
-         | Keepers_roster_graphql_t.Path_rest_unassigned
-         | Keepers_roster_graphql_t.Path_rest_not_loaded -> None)
+  let runtime_path_rest : runtime_path_rest option =
+    match
+      ( row.runtime_path_rest.path_rest_status,
+        Option.bind row.runtime_path_rest.path_rest_runtime_id gql_nonblank_opt )
+    with
+    | Keepers_roster_graphql_t.Path_rest_resting, Some runtime_id ->
+        Some
+          {
+            runtime_id;
+            release_at_unix = finite_float_opt row.runtime_path_rest.release_at;
+            release_basis =
+              Option.bind row.runtime_path_rest.release_basis gql_nonblank_opt;
+          }
+    | Keepers_roster_graphql_t.Path_rest_resting, None
+    | Keepers_roster_graphql_t.Path_rest_serving, _
+    | Keepers_roster_graphql_t.Path_rest_unassigned, _
+    | Keepers_roster_graphql_t.Path_rest_not_loaded, _ -> None
   in
   let obs_opt = parse_lane_observation_opt row.runtime_lane_observation_json in
   let d =

@@ -2723,7 +2723,6 @@ let test_layer2_ops_cadence_outcomes_and_diagnostics () =
               runtime_path_rest =
                 Some
                   {
-                    status = "resting";
                     runtime_id = "claude-sonnet-4";
                     release_at_unix = Some (now_unix +. 600.0);
                     release_basis = Some "quota_reset";
@@ -3802,7 +3801,6 @@ let test_roster_priority_sort_and_columns () =
   in
   let rest : Wire_keeper_diagnostics.runtime_path_rest =
     {
-      status = "resting";
       runtime_id = "lane-1";
       release_at_unix = Some (now_unix +. 60.0);
       release_basis = Some "quota_reset";

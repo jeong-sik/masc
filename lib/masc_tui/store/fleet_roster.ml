@@ -151,12 +151,9 @@ let path_rest_for ~(keeper : Wire_keepers_roster.keeper_summary) t =
   else
     match Fleet_state.String_map.find_opt keeper.name t.Fleet_state.keeper_diagnostics with
     | Some { runtime_path_rest = Some r; phase; _ }
-      when (match Wire_keeper_diagnostics.classify_path_rest_status r.status with
-            | Wire_keeper_diagnostics.Path_rest_resting -> true
-            | Wire_keeper_diagnostics.Path_rest_other _ -> false)
-           && (match r.release_at_unix with
-               | Some ts when t.Fleet_state.wall_unix > 0.0 && ts <= t.Fleet_state.wall_unix -> false
-               | Some _ | None -> true)
+      when (match r.release_at_unix with
+            | Some ts when t.Fleet_state.wall_unix > 0.0 && ts <= t.Fleet_state.wall_unix -> false
+            | Some _ | None -> true)
            && not
                 (match Option.map Wire_keeper_diagnostics.classify_keeper_phase phase with
                 | Some

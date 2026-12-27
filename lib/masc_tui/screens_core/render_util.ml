@@ -170,128 +170,85 @@ let snapshot_age_str ~(model : Model.t) (obs_opt : Clock.Mono.t option) =
       else None
 
 let freshness_pill ~(model : Model.t) ~compact =
-  let lang = model.lang in
-  let mismatch =
-    match model.server_identity.mismatch_state with
-    | Model.Mismatch_none -> false
-    | Model.Mismatch_recovering | Model.Mismatch_halted -> true
+  let say ~short ~full = Say.resolve model.lang (if compact then short else full) in
+  let offline =
+    ( Glyph.Live_idle
+    , Say.resolve model.lang (Say.make ~ko:"오프라인" ~en:"OFFLINE")
+    , Theme.Status_critical )
   in
-  if mismatch then
-    let lbl =
-      Say.resolve lang
-        (if compact then Say.make ~ko:"불일치" ~en:"MISMATCH"
-         else Say.make ~ko:"작업 공간 불일치" ~en:"MISMATCH")
-    in
-    (Glyph.Transport_stale, lbl, Theme.Status_critical)
-  else if model.freshness.server_offline then
-    let lbl = Say.resolve lang (Say.make ~ko:"오프라인" ~en:"OFFLINE") in
-    (Glyph.Live_idle, lbl, Theme.Status_critical)
-  else
-    let fleet_degraded_pill () =
-      let lbl =
-        Say.resolve lang
-          (if compact then Say.make ~ko:"저하" ~en:"DEGR"
-           else Say.make ~ko:"플릿 저하" ~en:"DEGRADED")
-      in
-      (Glyph.Transport_stale, lbl, Theme.Status_attention)
-    in
-    let is_degraded = Option.is_some model.fleet.fleet_degradation in
-    match View_freshness.active_view_ssot_mode model with
-    | Model.Live_sse { freshness; live_count; planned_count; _ } -> (
-        match freshness with
-        | Health.Disconnected _ ->
-            let lbl = Say.resolve lang (Say.make ~ko:"오프라인" ~en:"OFFLINE") in
-            (Glyph.Live_idle, lbl, Theme.Status_critical)
-        | Health.Workspace_mismatch _ ->
-            let lbl = Say.resolve lang (Say.make ~ko:"불일치" ~en:"MISMATCH") in
-            (Glyph.Transport_stale, lbl, Theme.Status_critical)
-        | Health.Live _ when is_degraded -> fleet_degraded_pill ()
-        | Health.Live _ ->
-            let lbl =
-              if compact then Say.resolve lang (Say.make ~ko:"LIVE" ~en:"LIVE")
-              else Printf.sprintf "LIVE SSE %d/%d" live_count planned_count
-            in
-            (Glyph.Live_healthy, lbl, Theme.Status_ok)
-        | Health.Connecting ->
-            let lbl =
-              Say.resolve lang
-                (if compact then Say.make ~ko:"연결" ~en:"SYNC"
-                 else Say.make ~ko:"연결 중" ~en:"CONNECTING")
-            in
-            (Glyph.Transport_reconnecting, lbl, Theme.Status_active)
-        | Health.Reconnecting { attempt; _ } ->
-            let lbl =
-              Say.resolve lang
-                (if compact then Say.make ~ko:"재연결" ~en:"RECON"
-                 else
-                   Say.make
-                     ~ko:(Printf.sprintf "재연결 #%d" attempt)
-                     ~en:(Printf.sprintf "RECON #%d" attempt))
-            in
-            (Glyph.Transport_reconnecting, lbl, Theme.Status_attention)
-        | Health.Stale { age_sec; _ } ->
-            let lbl =
-              if compact then Say.resolve lang (Say.make ~ko:"지연" ~en:"STALE")
-              else
-                Printf.sprintf "%s %s"
-                  (Say.resolve lang (Say.make ~ko:"응답 지연" ~en:"STALE"))
-                  (Format_val.format_duration_s age_sec)
-            in
-            (Glyph.Transport_stale, lbl, Theme.Status_attention))
-    | Model.Synced_snapshot { observer; observed_at } -> (
-        let age_suffix =
-          match snapshot_age_str ~model observed_at with
-          | Some a -> " " ^ Glyph.to_utf8 Glyph.Separator_dot ^ " " ^ a
-          | None -> ""
-        in
-        match observer with
-        | Health.Disconnected _ ->
-            let lbl = Say.resolve lang (Say.make ~ko:"오프라인" ~en:"OFFLINE") in
-            (Glyph.Live_idle, lbl, Theme.Status_critical)
-        | Health.Workspace_mismatch _ ->
-            let lbl = Say.resolve lang (Say.make ~ko:"불일치" ~en:"MISMATCH") in
-            (Glyph.Transport_stale, lbl, Theme.Status_critical)
-        | Health.Live _ when is_degraded -> fleet_degraded_pill ()
-        | Health.Live _ ->
-            let lbl =
-              if compact then Say.resolve lang (Say.make ~ko:"동기화" ~en:"SYNCED")
-              else
-                Say.resolve lang (Say.make ~ko:"동기화" ~en:"SYNCED") ^ age_suffix
-            in
-            (Glyph.Live_working, lbl, Theme.Status_active)
-        | Health.Connecting ->
-            let lbl =
-              Say.resolve lang
-                (if compact then Say.make ~ko:"연결" ~en:"SYNC"
-                 else Say.make ~ko:"동기화 중" ~en:"SYNCING")
-            in
-            (Glyph.Transport_reconnecting, lbl, Theme.Status_active)
-        | Health.Reconnecting { attempt; _ } ->
-            let lbl =
-              if compact then Say.resolve lang (Say.make ~ko:"재연결" ~en:"RECON")
-              else
-                Printf.sprintf "%s #%d"
-                  (Say.resolve lang (Say.make ~ko:"재연결" ~en:"RECON"))
-                  attempt
-            in
-            (Glyph.Transport_reconnecting, lbl, Theme.Status_attention)
-        | Health.Stale { age_sec; _ } ->
-            let lbl =
-              if compact then Say.resolve lang (Say.make ~ko:"지연" ~en:"STALE")
-              else
-                Printf.sprintf "%s %s"
-                  (Say.resolve lang (Say.make ~ko:"응답 지연" ~en:"SYNCED STALE"))
-                  (Format_val.format_duration_s age_sec)
-            in
-            (Glyph.Transport_stale, lbl, Theme.Status_attention))
-    | Model.Snapshot_only { observed_at } ->
-        let label =
-          if compact then Say.resolve lang (Say.make ~ko:"스냅샷" ~en:"SNAP")
-          else Say.resolve lang (Say.make ~ko:"스냅샷" ~en:"SNAPSHOT")
-        in
-        let age = Option.to_list (snapshot_age_str ~model observed_at) in
-        let lbl = String.concat " " ([label] @ age @ [Glyph.to_utf8 Glyph.Separator_dot; "r"]) in
-        (Glyph.Live_idle, lbl, Theme.Status_historical)
+  let mismatched =
+    ( Glyph.Transport_stale
+    , say
+        ~short:(Say.make ~ko:"불일치" ~en:"MISMATCH")
+        ~full:(Say.make ~ko:"작업 공간 불일치" ~en:"MISMATCH")
+    , Theme.Status_critical )
+  in
+  (* [live], [connecting] and [late] are what the connection means to the
+     view it feeds. *)
+  let connection ~live ~connecting ~late = function
+    | Health.Disconnected _ -> offline
+    | Health.Workspace_mismatch _ -> mismatched
+    | Health.Live _ when Option.is_some model.fleet.fleet_degradation ->
+        ( Glyph.Transport_stale
+        , say
+            ~short:(Say.make ~ko:"저하" ~en:"DEGR")
+            ~full:(Say.make ~ko:"플릿 저하" ~en:"DEGRADED")
+        , Theme.Status_attention )
+    | Health.Live _ -> live
+    | Health.Connecting ->
+        ( Glyph.Transport_reconnecting
+        , say ~short:(Say.make ~ko:"연결" ~en:"SYNC") ~full:connecting
+        , Theme.Status_active )
+    | Health.Reconnecting { attempt; _ } ->
+        ( Glyph.Transport_reconnecting
+        , say
+            ~short:(Say.make ~ko:"재연결" ~en:"RECON")
+            ~full:
+              (Say.make
+                 ~ko:(Printf.sprintf "재연결 #%d" attempt)
+                 ~en:(Printf.sprintf "RECON #%d" attempt))
+        , Theme.Status_attention )
+    | Health.Stale { age_sec; _ } ->
+        let label = say ~short:(Say.make ~ko:"지연" ~en:"STALE") ~full:late in
+        ( Glyph.Transport_stale
+        , (if compact then label else label ^ " " ^ Format_val.format_duration_s age_sec)
+        , Theme.Status_attention )
+  in
+  match model.server_identity.mismatch_state with
+  | Model.Mismatch_recovering | Model.Mismatch_halted -> mismatched
+  | Model.Mismatch_none when model.freshness.server_offline -> offline
+  | Model.Mismatch_none -> (
+      match View_freshness.mode model with
+      | View_freshness.Live_sse { freshness; live_count; planned_count } ->
+          let label =
+            if compact then "LIVE" else Printf.sprintf "LIVE SSE %d/%d" live_count planned_count
+          in
+          connection freshness
+            ~live:(Glyph.Live_healthy, label, Theme.Status_ok)
+            ~connecting:(Say.make ~ko:"연결 중" ~en:"CONNECTING")
+            ~late:(Say.make ~ko:"응답 지연" ~en:"STALE")
+      | View_freshness.Synced_snapshot { observer; observed_at } ->
+          let synced = Say.resolve model.lang (Say.make ~ko:"동기화" ~en:"SYNCED") in
+          let label =
+            match snapshot_age_str ~model observed_at with
+            | Some age when not compact ->
+                String.concat " " [ synced; Glyph.to_utf8 Glyph.Separator_dot; age ]
+            | Some _ | None -> synced
+          in
+          connection observer
+            ~live:(Glyph.Live_working, label, Theme.Status_active)
+            ~connecting:(Say.make ~ko:"동기화 중" ~en:"SYNCING")
+            ~late:(Say.make ~ko:"응답 지연" ~en:"SYNCED STALE")
+      | View_freshness.Snapshot_only { observed_at } ->
+          let label =
+            say
+              ~short:(Say.make ~ko:"스냅샷" ~en:"SNAP")
+              ~full:(Say.make ~ko:"스냅샷" ~en:"SNAPSHOT")
+          in
+          let age = Option.to_list (snapshot_age_str ~model observed_at) in
+          ( Glyph.Live_idle
+          , String.concat " " ((label :: age) @ [ Glyph.to_utf8 Glyph.Separator_dot; "r" ])
+          , Theme.Status_historical ))
 
 let attention_kind_tag = function
   | Health.Pending_ask _ -> Say.make ~ko:"질문" ~en:"ASK"

@@ -287,14 +287,14 @@ let test_feature_wave1_store_and_polish_nits () =
       server_identity = { m0.server_identity with health = Some health };
     }
   in
-  (match View_freshness.active_view_ssot_mode m_live with
-  | Model.Live_sse _ -> ()
-  | Model.Synced_snapshot _ | Model.Snapshot_only _ ->
+  (match View_freshness.mode m_live with
+  | View_freshness.Live_sse _ -> ()
+  | View_freshness.Synced_snapshot _ | View_freshness.Snapshot_only _ ->
       Alcotest.fail "Pulse should be Live_sse");
   let m_work = { m_live with nav = { m_live.nav with workspace = Nav.Work } } in
-  (match View_freshness.active_view_ssot_mode m_work with
-  | Model.Synced_snapshot _ -> ()
-  | Model.Live_sse _ | Model.Snapshot_only _ ->
+  (match View_freshness.mode m_work with
+  | View_freshness.Synced_snapshot _ -> ()
+  | View_freshness.Live_sse _ | View_freshness.Snapshot_only _ ->
       Alcotest.fail "Work should be Synced_snapshot");
   let m_repos =
     {
@@ -303,9 +303,9 @@ let test_feature_wave1_store_and_polish_nits () =
       infra = Infra_store.set_tab Nav.Infra_repos_changes m_live.infra;
     }
   in
-  (match View_freshness.active_view_ssot_mode m_repos with
-  | Model.Snapshot_only _ -> ()
-  | Model.Live_sse _ | Model.Synced_snapshot _ ->
+  (match View_freshness.mode m_repos with
+  | View_freshness.Snapshot_only _ -> ()
+  | View_freshness.Live_sse _ | View_freshness.Synced_snapshot _ ->
       Alcotest.fail "Infra > Repos & Changes should be Snapshot_only");
   let log_row : Wire_infra.system_log_entry =
     {
@@ -467,8 +467,8 @@ let test_feature_wave1_store_and_polish_nits () =
         };
     }
   in
-  (match View_freshness.active_view_ssot_mode m_eff_live with
-  | Model.Live_sse { live_count = 3; planned_count = 3; _ } -> ()
+  (match View_freshness.mode m_eff_live with
+  | View_freshness.Live_sse { live_count = 3; planned_count = 3; _ } -> ()
   | _ -> Alcotest.fail "expected Live_sse 3/3 on Runtime_efficiency_spend");
   let m_failover, _ =
     Update.step ~now:t1 m_eff_live (Msg.Key_event (char_key "]"))
@@ -504,8 +504,8 @@ let test_feature_wave1_store_and_polish_nits () =
   in
   Alcotest.(check int) "Item 9: Keepers Focus Mode drops view-scoped stream from Subscriptions.plan"
     2 (List.length (Subscriptions.plan m_dive_mem));
-  (match View_freshness.active_view_ssot_mode m_dive_mem with
-  | Model.Synced_snapshot _ -> ()
+  (match View_freshness.mode m_dive_mem with
+  | View_freshness.Synced_snapshot _ -> ()
   | _ -> Alcotest.fail "Item 9: Keepers Keeper_memory must report Synced_snapshot");
   let m_dive_chat =
     {
@@ -522,9 +522,20 @@ let test_feature_wave1_store_and_polish_nits () =
         };
     }
   in
-  (match View_freshness.active_view_ssot_mode m_dive_chat with
-  | Model.Live_sse { stream_name = "fleet/stream"; live_count = 2; planned_count = 2; _ } -> ()
+  (match View_freshness.mode m_dive_chat with
+  | View_freshness.Live_sse { live_count = 2; planned_count = 2; _ } -> ()
   | _ -> Alcotest.fail "Item 9: Keepers Keeper_chat must report Live_sse 2/2 (not inherited 3/3)");
+  let m_personal =
+    {
+      m_dive_mem with
+      fleet = Fleet_roster.set_fleet_mode Nav.Fleet_personal m_dive_mem.fleet;
+      nav = { m_dive_mem.nav with zoomed = false; pane_index = 1 };
+    }
+  in
+  (match View_freshness.mode m_personal with
+  | View_freshness.Live_sse _ -> ()
+  | View_freshness.Synced_snapshot _ | View_freshness.Snapshot_only _ ->
+      Alcotest.fail "a personal conversation has the freshness of its own view, not of a Keeper's tab");
 
   (* Item 13: Runtime_addons_browser pane 1 [y] respects browser_right_focus *)
   let bl_snap : Wire_browser_lane.browser_lane_status =

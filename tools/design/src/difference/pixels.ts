@@ -147,22 +147,16 @@ export function still({ before, after, things }: Laid): string | undefined {
   return `the first ${y}px are the same to the pixel${next ? `, down to ${called(next.t)}` : ''}`
 }
 
-type Style = Readonly<Record<string, string>>
-/** What words can come in many of. */
-const MANY: Readonly<Record<string, (style: Style) => string>> = {
-  size: s => px(parseFloat(s['font-size'] ?? '0')),
-  weight: s => s['font-weight'] ?? '400',
-  face: s => s['font-family']?.split(',')[0] ?? '',
-  colour: s => s['color'] ?? '',
-}
+/** In how many colours the words of a drawing come. No promise counts them. */
+const inksIn = ({ worn: { looks, dresses }, nodes }: Remembered): number =>
+  new Set(nodes.flatMap(({ mark, words }) => { const look = looks[mark]; return words && look ? [dresses[look.dress]!.style['color'] ?? ''] : [] })).size
+const MANY: Readonly<Record<string, (drawing: Remembered) => number>> = { size: d => d.many.sizes, weight: d => d.many.weights, face: d => d.many.faces, colour: inksIn }
 
 /** In how many sizes, weights, faces and colours the words come, where that is as it was. */
 export function asMany(frames: readonly Laid[]): string | undefined {
-  const styles = ({ worn: { looks, dresses }, nodes }: Remembered) => nodes.flatMap(({ mark, words }): Style[] => { const look = looks[mark]; return words && look ? [dresses[look.dress]!.style] : [] })
-  const all = frames.map(f => [styles(f.before), styles(f.after)] as const)
-  const many = Object.entries(MANY).flatMap(([name, kind]) => {
-    const count = (of: readonly Style[]) => new Set(of.map(kind)).size, now = all.map(([, is]) => count(is))
-    return all.every(([was], i) => count(was) === now[i]) ? [`${between(now, '')} ${name}${Math.max(...now) > 1 ? 's' : ''}`] : []
+  const many = Object.entries(MANY).flatMap(([name, count]) => {
+    const now = frames.map(f => count(f.after)), most = Math.max(...now)
+    return most && frames.every((f, i) => count(f.before) === now[i]) ? [`${between(now, '')} ${name}${most > 1 ? 's' : ''}`] : []
   })
   return many.length ? `words still come in ${listed(many)}` : undefined
 }

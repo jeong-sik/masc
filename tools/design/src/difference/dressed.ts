@@ -1,5 +1,6 @@
 // How elements look otherwise: their letters, their colours and the rest of
 // their dress, each with what was changed of the styles that decide it.
+import { BEGINS } from '../eyes/worn.ts'
 import type { Remembered } from '../remember.ts'
 import type { Causes, Such } from './causes.ts'
 import type { Finding, Kind } from './finding.ts'
@@ -39,7 +40,7 @@ export function decides(property: string): Such {
   return such
 }
 
-/** What a property is called, and what it is where nothing sets it. The others are called by their own names. */
+/** What a property is called, and what is said of it where nothing sets it. The others are called by their own names. */
 const LABELS: Readonly<Record<string, readonly [name: string, begins: string]>> = {
   'font-size': ['letters', '0'],
   'font-weight': ['weight', '400'],
@@ -57,6 +58,7 @@ const LABELS: Readonly<Record<string, readonly [name: string, begins: string]>> 
   'rotate': ['turned', '0deg'],
   'z-index': ['z-index', 'auto'],
 }
+const UNSET = { ...BEGINS.letters, ...BEGINS.paint }
 const COLOUR = /#[\da-f]{6,8}\b/g
 /** Of longer values only the place where they differ is told, and never more letters than the most. */
 const LONG = 40, MOST = 60
@@ -120,7 +122,7 @@ function namesIn({ names }: Remembered): Named {
 const faceOf = (value = '') => (value.split(',')[0] ?? '').replace(/["']/g, '')
 
 function told({ property, was, is }: Change, before: Named, after: Named, hangs: ReadonlySet<string>): string {
-  const [name, begins] = LABELS[property] ?? [property.replace('radius-', 'corner ').replaceAll('-', ' '), 'none']
+  const [name, begins] = LABELS[property] ?? [property.replace('radius-', 'corner ').replaceAll('-', ' '), UNSET[property] || (property.startsWith('radius') ? '0px' : 'none')]
   switch (property) {
     case 'paints': return 'strokes painted otherwise'
     case 'shows': return is ?? ''
@@ -183,9 +185,11 @@ export function dressed(laid: Laid, causes: Causes, key: (thing: Thing) => strin
   }
   return [...page, ...things].flatMap((t): Finding[] => {
     const { was, is } = t, own = was && is && (page.includes(t) || (was.node && is.node)) ? changesOf(was, is) : []
-    const { drawn, painted } = shared(t) ?? {}, from = { side: '', was: '' } as const
+    const { drawn, painted } = shared(t) ?? {}, from = { side: '', was: '' } as const, itself = key(t)
+    // That a drawing has other strokes is told with what was written. How they are painted is told beside that where something else had a hand in it.
+    const isTold = (property: string, hangs: ReadonlySet<string>) => property === 'paints' && was?.look.inner !== is?.look.inner && itself !== undefined && [...hangs].every(k => k === itself)
     const all = [
-      ...[...own, ...handed(t)].map(c => ({ ...c, hangs: hangsOn(t, c) })),
+      ...[...own, ...handed(t)].map(c => ({ ...c, hangs: hangsOn(t, c) })).filter(c => !isTold(c.property, c.hangs)),
       ...(drawn ? [{ ...from, property: 'shows', is: drawn.text, kind: 'look' as const, hangs: drawn.hangs }] : []),
       ...(painted ? [{ ...from, property: 'paints', is: '', kind: 'colour' as const, hangs: painted }] : []),
     ]

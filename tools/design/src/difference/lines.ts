@@ -67,27 +67,60 @@ const stepsOf = (what: What): readonly number[] => ('text' in what ? [] : 'right
 const farOf = ({ what }: Finding) => ('text' in what ? [what.enclosed ?? 0, what.always ?? '', what.text].flat().join(' ') : stepsOf(what).map(Math.round).join(' '))
 
 /** A finding with its place among all, and all that was written that it leads back to. */
-type Led = Told & { readonly i: number; readonly because: readonly string[]; readonly roots: string }
+type Led = Told & { readonly i: number; readonly because: readonly string[]; readonly roots: readonly string[] }
 
-/** Findings of which this is the same are told in one line. */
-function alikeBy(f: Led): string | number {
+/** Whether it says of something new where that lies, and not only what its words look like now. */
+const isNew = ({ kind, thing }: Finding): boolean => !!thing && !thing.was && (kind === 'wrote' || kind === 'words')
+/** Of all that is new, where it lies in each frame or that it is not drawn there. */
+function spread(frames: readonly Framed[]): ReadonlyMap<string, string> {
+  const all = new Map<string, string>()
+  for (const { findings } of frames) for (const f of findings) if (f.thing && isNew(f)) all.set(f.thing.mark, `${all.get(f.thing.mark) ?? ''} ${farOf(f)}`)
+  return all
+}
+
+/** Findings of which this is the same are told in one line. What is new shares one in every frame or in none, or it would be told in several. */
+function alikeBy(f: Led, lies: ReadonlyMap<string, string>): string | number {
   if (!f.thing || f.kind === 'lost') return f.i
+  // What came of a class for each of several that were given it is one line, so there each is only called itself. A box and what holds it grew for the same reason only by their names.
+  const { mark } = f.thing, unnamed = ITS_OWN.has(f.kind) || f.roots.length === 1
   // What was written of several elements in the sheet is told in one line, and what was written of them in parts in another.
-  const by = f.kind === 'wrote' && f.root ? !f.key.startsWith('<') : f.roots
-  return `${f.kind} ${by} ${farOf(f)}`
+  const by = f.kind === 'wrote' && f.root ? !f.key.startsWith('<') : f.roots.map(key => (unnamed && key === mark ? 'itself' : key)).sort().join(' ')
+  return `${f.kind} ${by} ${farOf(f)}${isNew(f) ? lies.get(mark) ?? '' : ''}`
 }
 
 /** Findings that are told together in one frame, in the order of the page. */
 type Way = readonly Led[]
-function waysOf({ findings, trace }: Framed): readonly Way[] {
+function waysOf({ findings, trace }: Framed, lies: ReadonlyMap<string, string>): ReadonlyMap<string | number, Way> {
   const all = joined(findings).map((f, i): Led => {
     const traces = f.keys.map(trace)
-    return { ...f, i, because: traces.flatMap(t => [...t.because]), roots: [...new Set(traces.flatMap(t => [...t.roots]))].sort().join(' ') }
+    return { ...f, i, because: traces.flatMap(t => [...t.because]), roots: [...new Set(traces.flatMap(t => [...t.roots]))].sort() }
   })
-  return [...Map.groupBy(all, alikeBy).values()]
+  return Map.groupBy(all, f => alikeBy(f, lies))
 }
 
-const grouped = (way: Way): Pick<Group, 'keys' | 'because' | 'rooted'> => ({ keys: way.flatMap(f => f.keys), because: new Set(way.flatMap(f => f.because)), rooted: way.some(f => f.roots !== '') })
+/** What an element says and wears is no matter of the frame, as its place and its lines are. */
+const ITS_OWN: ReadonlySet<Kind> = new Set(['wrote', 'words', 'letters', 'colour', 'look'])
+/**
+ * A frame that does not draw an element finds nothing of it. The element is told
+ * there all the same, with those that came out otherwise in the same way. Or
+ * these would have another line in each frame, with other elements in it.
+ */
+function together(frames: readonly Framed[], found: readonly ReadonlyMap<string | number, Way>[]): readonly (readonly Way[])[] {
+  const [one] = frames, { before, after } = one?.laid ?? {}, looks = (side: typeof before) => Object.keys(side?.worn.looks ?? {})
+  /** The order of the text, and then those that are gone. */
+  const order = new Map([...looks(after), ...looks(before).map(mark => `was ${mark}`)].map((mark, i) => [mark, i]))
+  return found.map((here, i) => {
+    const { things, page } = frames[i]!.laid, known = new Set([...page, ...things].map(t => t.mark))
+    return [...here].map(([id, way]): Way => {
+      if (typeof id === 'number' || !ITS_OWN.has(way[0]!.kind)) return way
+      const more = new Map(found.flatMap(there => there.get(id) ?? []).flatMap(f => (f.thing && !known.has(f.thing.mark) ? [[f.thing.mark, f]] : [])))
+      for (const { thing } of way) more.delete(thing!.mark)
+      return more.size ? [...way, ...more.values()].sort((a, b) => placeIn(order, a.thing!.mark) - placeIn(order, b.thing!.mark)) : way
+    })
+  })
+}
+
+const grouped = (way: Way): Pick<Group, 'keys' | 'because' | 'rooted'> => ({ keys: way.flatMap(f => f.keys), because: new Set(way.flatMap(f => f.because)), rooted: way.some(f => f.roots.length > 0) })
 function groupOf(way: Way): Group {
   const first = way[0]!
   const group = {
@@ -107,10 +140,10 @@ const placeIn = (order: Order, mark: string) => order.get(mark) ?? order.size
 /** More ways than these to have moved or grown in one frame are told by how many elements did, and by how far the furthest went. */
 const FEW = 3
 function groupsOf(frames: readonly Framed[], order: Order): readonly (readonly Group[])[] {
-  const ways = frames.map(waysOf), groups = ways.map(all => all.filter(([f]) => !moves(f!)).map(groupOf))
+  const lies = spread(frames), ways = together(frames, frames.map(one => waysOf(one, lies))), groups = ways.map(all => all.filter(([f]) => !moves(f!)).map(groupOf))
   // What leads back to what was written is never told together with what nothing explains.
   for (const rooted of [true, false]) {
-    const each = ways.map(all => all.filter(([f]) => moves(f!) && (f!.roots !== '') === rooted))
+    const each = ways.map(all => all.filter(([f]) => moves(f!) && (f!.roots.length > 0) === rooted))
     if (each.every(all => all.length <= FEW)) { each.forEach((all, i) => groups[i]!.push(...all.map(groupOf))); continue }
     const flow = each.map(all => all.flat()), kinds = new Set(flow.flat().map(f => f.kind)), did = [...(kinds.has('place') ? ['moved'] : []), ...(kinds.has('size') ? ['changed size'] : [])].join(' or ')
     const things = [...new Map(flow.flat().map(f => [f.thing!.mark, f.thing!])).values()].sort((a, b) => placeIn(order, a.mark) - placeIn(order, b.mark))

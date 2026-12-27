@@ -73,25 +73,30 @@ export interface Worn {
   readonly shared: readonly Shared[]
 }
 
-/** The first two attributes hold the mark of an element and the parts that draw it. The names of all that the engine writes begin with the third, and are not told. */
-export function readWorn(MARK: string, OF: string, OURS: string): Worn {
-  const LONG = 100, MOST_WORDS = 200   // As in nodes.ts.
-  // What an element begins with. What it comes to is kept where it is something else.
-  const LETTERS: Record<string, string> = {
+/** What each property is where nothing sets it. What an element comes to is kept only where that is something else. */
+export interface Begins { readonly letters: Readonly<Record<string, string>>; readonly paint: Readonly<Record<string, string>> }
+export const BEGINS: Begins = {
+  /** These are read only where there are words. */
+  letters: {
     'color': '', 'font-family': '', 'font-size': '', 'font-weight': '400', 'font-style': 'normal', 'font-stretch': '100%',
     'font-variation-settings': 'normal', 'font-feature-settings': 'normal', 'font-variant-numeric': 'normal', 'font-variant-caps': 'normal',
     'line-height': 'normal', 'letter-spacing': 'normal', 'word-spacing': '0px', 'text-indent': '0px', 'text-align': 'start', 'text-transform': 'none',
     'text-decoration-line': 'none', 'text-decoration-style': 'solid', 'text-decoration-thickness': 'auto', 'text-underline-offset': 'auto', 'text-shadow': 'none',
     'writing-mode': 'horizontal-tb', 'white-space-collapse': 'collapse', 'text-wrap-mode': 'wrap', 'text-wrap-style': 'auto', 'word-break': 'normal',
     '-webkit-text-stroke-width': '0px',
-  }
-  const PAINT: Record<string, string> = {
+  },
+  paint: {
     'background-color': '', 'background-image': 'none', 'background-size': 'auto', 'background-position': '0% 0%', 'background-repeat': 'repeat', 'background-clip': 'border-box',
     'border-image-source': 'none', 'box-shadow': 'none', 'display': 'block', 'position': 'static', 'float': 'none', 'opacity': '1', 'visibility': 'visible', 'z-index': 'auto',
     'rotate': 'none', 'scale': 'none', 'zoom': '1', 'filter': 'none', 'backdrop-filter': 'none', 'mix-blend-mode': 'normal',
     'clip-path': 'none', 'mask-image': 'none', 'object-fit': 'fill', 'object-position': '50% 50%', 'overflow-x': 'visible', 'overflow-y': 'visible', 'text-overflow': 'clip',
-  }
-  const IN_EM = new Set(['line-height', 'letter-spacing', 'word-spacing', 'text-indent']), HUES = new Set(['color', 'background-color'])
+  },
+}
+
+/** The first two attributes hold the mark of an element and the parts that draw it. The names of all that the engine writes begin with the third, and are not told. */
+export function readWorn(MARK: string, OF: string, OURS: string, { letters: LETTERS, paint: PAINT }: Begins): Worn {
+  const LONG = 100, MOST_WORDS = 200   // As in nodes.ts.
+  const IN_EM = new Set(['line-height', 'letter-spacing', 'word-spacing', 'text-indent']), HUES = new Set(['color', 'background-color']), TINTED = /^(.*-shadow|(backdrop-)?filter)$/
   const PAINTS = [
     'fill', 'fill-opacity', 'stroke', 'stroke-width', 'stroke-opacity', 'stroke-dasharray', 'stroke-dashoffset', 'stroke-linecap', 'stop-color',
     'opacity', 'transform', 'rotate', 'display',
@@ -125,6 +130,8 @@ export function readWorn(MARK: string, OF: string, OURS: string): Worn {
     for (const [property, begins] of Object.entries(worded ? { ...LETTERS, ...PAINT } : PAINT)) {
       let is = s.getPropertyValue(property)
       if (HUES.has(property)) is = hex(is)
+      // Colours in a longer value are kept as those that stand alone, so that they are told by their names, too.
+      else if (TINTED.test(property)) is = is.replace(/\b(?:rgba?|(?:ok)?lab|(?:ok)?lch|color)\([^()]*\)/g, colour => hex(colour) || 'transparent')
       else if (IN_EM.has(property) && is.endsWith('px') && is !== begins) is = `${Math.round((parseFloat(is) / size) * 1000) / 1000}em`
       if (is !== begins) style[property] = short(is)
     }

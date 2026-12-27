@@ -302,6 +302,14 @@ test('what is written once and shown elsewhere by its id leads back to whoever c
   assert.deepEqual([marks(both.followed), keys(both.unasked)], [ones, ['e11 pixels']])
 })
 
+test('other strokes of a drawing are told once, unless something else paints them otherwise, too', PATIENT, async t => {
+  const html = '<style>svg{width:80px;color:#b3401a}</style><main><svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="12" fill="none" stroke="currentColor" stroke-width="2"/><text y="8" font-size="8">Rye</text></svg></main>'
+  const { after } = await studio(t, { html }, ['390']), wider = { in: 'e2', old: 'stroke-width="2"', new: 'stroke-width="6"' }
+  // A second label is no second line.
+  for (const edit of [wider, { in: 'e2', old: '</svg>', new: '<text y="38" font-size="8">Fig</text></svg>' }]) assert.deepEqual(keys((await after({ edits: [edit] })).changes), ['e2'])
+  assert.deepEqual(keys((await after({ edits: [wider, { old: '#b3401a', new: '#2050c0' }] })).changes), ['e2', '<style>', 'e2 colour'])
+})
+
 test('only what is drawn counts as gone or new in a page typed anew', PATIENT, async t => {
   // Nobody sees the second element, or the page that holds them all.
   const SHOP = '<main><p hidden>Sold out</p><h1>Slow bread</h1><p>Open on Thursday</p><aside>Since 1987</aside></main>'
@@ -368,6 +376,30 @@ test('grouping equal edits leaves the words inside the quotation alone', PATIENT
   assert.deepEqual(together[0]!.say.match(/\be\d+\b/g), ['e2', 'e3'])
 })
 
+test('what came of a class for each of several elements that were given it is one line', PATIENT, async t => {
+  const html = '<style>.paid{color:#b3401a}</style><main><p>Rye</p><p>Fig</p><p>Oat</p><p>Nut or plum</p></main>'
+  const { after } = await studio(t, { html }, ['390'])
+  assert.deepEqual(keys((await after({ edits: ['e2', 'e4'].map(mark => ({ in: mark, old: '<p', new: '<p class="paid"' })) })).followed), ['e2 colour'])
+  // These two are new, and what they stand in was written otherwise as well.
+  assert.deepEqual(keys((await after({ edits: ['Nut', 'plum'].map(word => ({ old: word, new: `<span class="paid">${word}</span>` })) })).followed), ['e6 colour'])
+})
+
+test('what several elements say or wear otherwise is one line, also where one of the frames does not draw them all', PATIENT, async t => {
+  const html = '<style>@media (min-width:1000px){.small{display:none}}</style><main><p>Sold out</p><p>Rye</p><p>Sold out</p><p class="small">Sold out</p></main>'
+  const { after } = await studio(t, { html }, ['1440', '390']), all = ['e2', 'e4', 'e5']
+  const marks = (told: readonly Changed[]) => told.map(({ say }) => say.match(/\be\d+\b/g))
+  assert.deepEqual(marks((await after({ edits: all.map(mark => ({ in: mark, old: 'Sold out', new: 'Back on Monday' })) })).asked), [all])
+  assert.deepEqual(marks((await after({ edits: all.map(mark => ({ remove: mark })) })).asked), [all])
+  assert.deepEqual(marks((await after({ edits: [{ old: '</style>', new: 'p:not(:nth-child(2)){color:#b3401a}</style>' }] })).followed), [all])
+})
+
+test('what is new is told once, also where one of the frames does not draw it', PATIENT, async t => {
+  const html = '<style>@media (prefers-color-scheme:dark){.day{display:none}} @media (prefers-color-scheme:light){.night{display:none}}</style><main><p>Rye</p></main>'
+  const { after } = await studio(t, { html }, ['390', '390 dark']), day = '<p class="day">Nut</p>', night = '<p class="night">Nut</p>'
+  // Two of them stand below each other in one frame, and in the other case the one stands where the other one does in its own.
+  for (const put of [day + day, day + night]) assert.deepEqual(keys((await after({ edits: [{ put, where: 'first', of: 'e1' }] })).asked), ['e2', 'e3'])
+})
+
 test('a removal with a different number of descendants gets its own line', PATIENT, async t => {
   const html = '<main><section><p>Rye</p></section><section><h2>Fig</h2><p>Sweet</p></section><footer>Since 1987</footer></main>'
   const { asked } = await (await studio(t, { html }, ['390'])).after({ edits: [{ remove: 'e2' }, { remove: 'e4' }] })
@@ -422,6 +454,18 @@ test('words that only went into another element are not gone, and what was lost 
   assert.match((await said('e3', '1987', '<b>1987</b>'))[1].join(), /^e4 (letters|colour)$/)
 })
 
+test('what nothing in the styles set is told by the value that it has by itself', PATIENT, async t => {
+  const { after } = await studio(t, { html: '<style>p{margin:0}</style><main><p>Open on Thursday</p></main>' }, ['390'])
+  const { followed } = await after({ edits: [{ old: 'margin:0', new: 'margin:0;white-space:nowrap' }] })
+  assert.match(followed.map(({ say }) => say).join(), /\bwrap → nowrap\b/)
+})
+
+test('a colour that a shadow has from the foundation is told by its name', PATIENT, async t => {
+  const foundation = 'foundation list\ncolour\n  crust = oklch(0.5 0.13 40)', html = '<style>p{margin:0}</style><main><p>Open on Thursday</p></main>'
+  const { followed } = await (await studio(t, { html, foundation }, ['390'])).after({ edits: [{ old: 'margin:0', new: 'margin:0;box-shadow:0 2px 4px var(--crust)' }] })
+  assert.match(followed.map(({ say }) => say).join(), /\(crust\)/)
+})
+
 test('what a name does to letters and colours is told with the name, and the elements that show it', PATIENT, async t => {
   const html = '<style>h1{color:var(--line);font-size:var(--day)} p{color:#333}</style><main><h1>Slow bread</h1><p>Open on Thursday</p></main>'
   const { after } = await studio(t, { html, foundation: SPACES }, ['390']), foundation = SPACES.replace('#2a1c12', '#b3401a').replace('60px', '90px')
@@ -454,6 +498,13 @@ test('the picture is said to be the same only where most of it is', PATIENT, asy
   const { after } = await studio(t, { html }, ['390']), same = async (edit: SheetEdit) => (await after({ edits: [edit] })).same.length
   // The words are the same in number and kind both times.
   assert.ok(await same({ old: 'background:#b3401a', new: 'background:#2050c0' }) < await same({ old: 'Rye', new: 'Fig' }))
+})
+
+test('words come in as many sizes as a promise counts', PATIENT, async t => {
+  // Nobody reads an arrow as words, so it is in none of these.
+  const { after } = await studio(t, { html: '<main><p>Rye</p><p>Fig <b style="font:700 40px monospace">→</b></p></main>' }, ['390'])
+  const { same } = await after({ edits: [{ old: 'Rye', new: 'Oat' }] })
+  assert.deepEqual(same.flatMap(say => say.match(/\d+(?= (size|weight|face))/g) ?? []), ['1', '1', '1'])
 })
 
 test('the facts of a drawing, which are kept for good, hold no picture and no style sheet', PATIENT, async t => {

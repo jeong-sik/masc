@@ -20,7 +20,7 @@ import { largestRoom, type Room } from './room.ts'
 import { FAR, goesLeft, holdLeft, letGo } from './side.ts'
 import { readStyles, type Written } from './styles.ts'
 import { type Unread, unreadOf } from './unread.ts'
-import { readWorn, type Worn } from './worn.ts'
+import { BEGINS, readWorn, type Worn } from './worn.ts'
 
 export interface Frame {
   readonly width: number
@@ -253,7 +253,7 @@ export async function draw(browser: Browser, html: string): Promise<Drawing> {
       const read = await page.run(readPage, MARK, LOST, MEANT)
       // What was gone for a moment, to find out what is too wide, moves from its beginning again.
       if (read.spill) await page.run(rest)
-      const nodes = await page.run(readNodes, MARK), worn = await page.run(readWorn, MARK, OF, OURS)
+      const nodes = await page.run(readNodes, MARK), worn = await page.run(readWorn, MARK, OF, OURS, BEGINS)
       // In the words of `refused`, so that the two can be held against each other.
       const facts: Facts = { ...read, pictures: read.pictures.map(p => ({ ...p, lost: p.lost && asWritten(p.lost) })) }
       whole = { x: 0, y: 0, width: frame.width, height: Math.min(TALLEST, lengthOf(frame, facts.height)) }

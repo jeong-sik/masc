@@ -29,6 +29,9 @@ val copy :
     Keeper's volume. [source] is the volume the record names as last used, or
     any when it names none. It is only read. [expected] is the record the
     operator answered about. A retry cannot clear a different destination.
+    After creating the destination, both volumes must appear in the same
+    inventory before the helper runs. A missing original leaves the copy
+    unfinished for the next decision.
 
     [run_helper] runs the copy itself and has no time limit: how long it takes
     depends on the files. [available_bytes] is the room left on the disk that

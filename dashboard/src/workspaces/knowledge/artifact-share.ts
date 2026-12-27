@@ -20,6 +20,7 @@ import { currentSessionEpoch, isEpochCurrent, resolveWorkspaceUrl } from '../../
 import { uuidV7 } from '../../lib/uuid'
 import { pushShellToast } from '../../shell/shell-state'
 import { readWorkspacePrecondition } from '../work/types'
+import { artifactReaderPath, shareSnapshot } from './artifact-share-state'
 import type { ArtifactRevisionRef, ArtifactShareSnapshot, ArtifactShareState } from './types'
 
 export type ArtifactShareOutcome =
@@ -50,7 +51,7 @@ export function opensOnlyOnThisComputer(hostname: string): boolean {
 
 /** The link a reader without an account uses. It opens the rendered document. */
 export function artifactShareUrl(id: string, origin: string = window.location.origin): string {
-  return new URL(resolveWorkspaceUrl(`/shared/artifacts/${encodeURIComponent(id)}`), origin).href
+  return new URL(resolveWorkspaceUrl(artifactReaderPath(id)), origin).href
 }
 
 export async function changeArtifactShare(
@@ -67,7 +68,7 @@ export async function changeArtifactShare(
     throw new ShareNotSent('서버가 이 문서의 공유 상태를 알려 주지 않았습니다.')
   }
   if (latest.shared === shared) {
-    return { kind: 'unchanged', current: { shared: latest.shared, version: latest.share_version } }
+    return { kind: 'unchanged', current: shareSnapshot(id, latest.shared, latest.share_version, latest.share_url) }
   }
   const sha256 = latest.artifact.body._blob.sha256
   if (shared) {
@@ -87,9 +88,10 @@ export async function changeArtifactShare(
     expectedArtifactRevision: latest.artifact.revision,
     expectedArtifactSha256: sha256,
   }, workspace)
+  const current = shareSnapshot(id, result.current.shared, result.current.version, result.current_share_url)
   return result.receipt.outcome === 'conflict'
-    ? { kind: 'conflict', current: result.current, publicationMoved: !result.receipt.publication_matches }
-    : { kind: 'applied', current: result.current }
+    ? { kind: 'conflict', current, publicationMoved: !result.receipt.publication_matches }
+    : { kind: 'applied', current }
 }
 
 async function readArtifactShare(id: string): Promise<ArtifactShareState> {
@@ -97,7 +99,7 @@ async function readArtifactShare(id: string): Promise<ArtifactShareState> {
     const doc = await fetchPublishedArtifact(id, undefined)
     return doc.shared === undefined || doc.share_version === undefined
       ? 'unknown'
-      : { shared: doc.shared, version: doc.share_version }
+      : shareSnapshot(id, doc.shared, doc.share_version, doc.share_url)
   } catch {
     return 'unknown'
   }
@@ -208,11 +210,14 @@ export function ArtifactShareControl(props: {
   }
 
   const copyLink = async () => {
-    const copied = await copyToClipboard(artifactShareUrl(props.artifactId))
-    if (!mounted.current) return
+    if (inFlight.current || share === 'unknown' || !share.shared || share.reader === 'invalid') return
+    const epoch = currentSessionEpoch()
+    const href = share.reader === 'workspace' ? artifactShareUrl(props.artifactId) : share.reader.href
+    const copied = await copyToClipboard(href)
+    if (!mounted.current || !isEpochCurrent(epoch)) return
     if (!copied) {
       pushShellToast(tCommon('clipboardUnsupported'), 'warning')
-    } else if (opensOnlyOnThisComputer(window.location.hostname)) {
+    } else if (opensOnlyOnThisComputer(new URL(href).hostname)) {
       pushShellToast('공유 링크를 복사했습니다. 이 주소는 이 컴퓨터에서만 열립니다. 바깥 사람에게는 바깥에서 열리는 주소로 바꿔 보내세요.', 'warning')
     } else {
       pushShellToast('공유 링크를 복사했습니다.', 'success')
@@ -250,10 +255,13 @@ export function ArtifactShareControl(props: {
         ${busy ? '공유 변경 중…' : shared ? '외부 공유 끄기' : '외부 공유 켜기'}
       </button>
     `}
-    ${shared && html`
-      <button type="button" className="btn-ghost" data-testid="artifact-share-copy" onClick=${() => void copyLink()}>
-        공유 링크 복사
-      </button>
-    `}
+    ${shared && (share.reader === 'invalid'
+      ? html`<span className="kn-badge kn-badge--warn" role="status">이 문서의 공유 주소를 확인할 수 없습니다.</span>`
+      : html`
+        <button type="button" className="btn-ghost" data-testid="artifact-share-copy"
+          disabled=${busy} onClick=${() => void copyLink()}>
+          공유 링크 복사
+        </button>
+      `)}
   `
 }

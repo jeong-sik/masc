@@ -485,6 +485,28 @@ let an_admin_reads_what_acts () =
     Alcotest.check json "a service does not expire" (`List [ service ]) (list_of later "service_credentials"))
 ;;
 
+(* A Slack guest whom a code of [owner], the registered owner of the Keeper, let
+   in. *)
+let let_in (t : Rbac.t) ~keeper ~owner ~user ~app_id =
+  let team = "T0TEAM1" in
+  let (_ : T.Slack_link_id.t) = Rbac.register_slack_owner t ~keeper ~owner ~team ~user ~app_id in
+  let subject =
+    Authz_slack_guest_event.By_code
+      { owner_link = Rbac.slack_owner_link t ~keeper
+      ; team_id = Result.get_ok (T.Slack_team_id.of_string team)
+      ; slack_user_id = Result.get_ok (T.Slack_user_id.of_string "U0GUEST1")
+      }
+  in
+  written
+    ("a guest of " ^ keeper)
+    (Authz_slack_guest.grant
+       t.zone
+       ~author:owner
+       ~engine_name:(Result.get_ok (T.Engine_name.of_string keeper))
+       ~subject
+       ~draw:t.login_routes.R.draw)
+;;
+
 (* An end that did not reach the log holds back the one credential, and it stays
    in the list to be ended again. A stop that did not holds back all of the
    person, and the list has nothing of theirs. *)
@@ -495,6 +517,16 @@ let what_did_not_reach_the_log () =
       Alcotest.(check bool) (label ^ " did not reach the log") true (Result.is_error result);
       t
     in
+    Rbac.register_operator_keeper t "luna";
+    let guest = let_in t ~keeper:"luna" ~owner:t.admin_user_id ~user:"UADMIN" ~app_id:"A1" in
+    Rbac.create_person_keeper
+      t
+      ~owner:t.worker_user_id
+      ~keeper_id:"keeper-w"
+      ~engine_name:"worker-keeper";
+    let (_ : T.Slack_guest_grant_id.t) =
+      let_in t ~keeper:"worker-keeper" ~owner:t.worker_user_id ~user:"UWORKER" ~app_id:"A2"
+    in
     let t =
       when_the_log_stops_after t ~records:0 (fun () ->
         Authz_service_credential.revoke t.zone (Token.Service_credential.id t.service_credential))
@@ -504,6 +536,11 @@ let what_did_not_reach_the_log () =
       when_the_log_stops_after t ~records:0 (fun () ->
         Authz_pat.revoke t.zone ~user_id:t.admin_user_id (Token.Pat.id t.admin_pat))
       |> refused "the end of the Admin's token"
+    in
+    let t =
+      when_the_log_stops_after t ~records:0 (fun () ->
+        Authz_slack_guest.revoke t.zone ~author:t.admin_user_id guest)
+      |> refused "the end of the Slack guest"
     in
     let t =
       when_the_log_stops_after t ~records:0 (fun () ->
@@ -533,6 +570,11 @@ let what_did_not_reach_the_log () =
          ~list:"pats"
          ~key:"pat_id"
          ~whose:"status");
+    Alcotest.check
+      pairs
+      "the Slack guest, and none of the Member's Keeper"
+      [ T.Slack_guest_grant_id.to_string guest, "revocation_pending" ]
+      (rows all ~list:"slack_guests" ~key:"grant_id" ~whose:"status");
     Alcotest.check
       pairs
       "no session of the Member"

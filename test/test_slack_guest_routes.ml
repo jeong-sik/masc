@@ -14,8 +14,8 @@ let app id team =
   Some { Oidc_login_transaction.Slack_link.app_id = id; team_id }
 ;;
 
-let with_routes f =
-  F.with_fixture_eio ~operator_keepers:[ operator_keeper ] (fun t ->
+let with_routes ?now_ms f =
+  F.with_fixture_eio ?now_ms ~operator_keepers:[ operator_keeper ] (fun t ->
     Masc_test_deps.with_workspace t.F.base_path (fun () ->
       F.create_person_keeper t ~owner:t.F.worker_user_id ~keeper_id:"keeper-w" ~engine_name:person_keeper;
       let routes =
@@ -47,6 +47,26 @@ let person_body ?(keeper = person_keeper) ?(user = "U0GUEST1") () =
 let operator_body = Printf.sprintf {|{"keeper":%S}|} operator_keeper
 let registered (t : F.t) =
   F.register_slack_owner ~app_id:"A1" t ~keeper:operator_keeper ~owner:t.admin_user_id ~team:"T0TEAM1" ~user:"UADMIN"
+;;
+
+let json = Alcotest.testable Yojson.Safe.pp Yojson.Safe.equal
+
+(* A guest whom a code of [owner], the registered owner of the Keeper, let in. *)
+let let_in (t : F.t) ~keeper ~owner ~team_id ~slack_user_id id =
+  let subject =
+    Authz_slack_guest_event.By_code
+      { owner_link = F.slack_owner_link t ~keeper; team_id; slack_user_id }
+  in
+  let engine_name = Result.get_ok (Authz_types.Engine_name.of_string keeper) in
+  Authz_slack_guest.grant t.zone ~author:owner ~engine_name ~subject ~draw:(fun () -> id)
+  |> Result.get_ok
+  |> Authz_types.Slack_guest_grant_id.to_string
+;;
+
+let credentials (t : F.t) session = Login_credential_routes.list t.login_routes (read (Some session))
+
+let slack_guests (answer : R.answer) =
+  Yojson.Safe.Util.member "slack_guests" (Yojson.Safe.from_string answer.R.body)
 ;;
 
 let only_the_registered_owner_issues_codes () =
@@ -194,6 +214,102 @@ let list_and_revoke () =
     Alcotest.(check (list string)) "revoked" [] (grants ());
     former_check "a removed guest does not come back as someone to invite" (0, []) (former routes);
     Alcotest.(check int) "already revoked" 404 (revoke t.admin_session))
+;;
+
+(* The Admin who registered the app may be away. Another Admin reads that a
+   guest is let in, by whom and since when, and ends it. Who the guest is in
+   Slack stays with the registered owner. *)
+let another_admin_sees_and_ends_a_guest () =
+  let clock = ref F.default_now_ms in
+  with_routes ~now_ms:(fun () -> !clock) (fun t routes ->
+    let open Authz_types in
+    let (_ : Slack_link_id.t) = registered t in
+    let team_id = Result.get_ok (Slack_team_id.of_string "TOUTSIDE") in
+    let slack_user_id = Result.get_ok (Slack_user_id.of_string "UOUTSIDER") in
+    let a_second_ms = 1_000 in
+    let let_in_at_ms = F.default_now_ms + a_second_ms in
+    clock := let_in_at_ms;
+    let grant_id =
+      let_in t ~keeper:operator_keeper ~owner:t.admin_user_id ~team_id ~slack_user_id "let-in"
+    in
+    clock := let_in_at_ms + a_second_ms;
+    let the_next_message_is_taken () =
+      let engine_name = Result.get_ok (Engine_name.of_string operator_keeper) in
+      let trusted = Result.get_ok (Authz_zone.read t.zone) in
+      Result.is_ok (Authz_slack_guest.admits trusted ~engine_name ~team_id ~slack_user_id)
+    in
+    let query = [ "keeper", operator_keeper ] in
+    let ends asked = code (G.revoke routes asked ~grant_id ~query) in
+    let other = t.worker_session in
+    Alcotest.(check int) "a Member" 403 (ends (request (Some other)));
+    Alcotest.(check int) "a token alone" 401 (ends { (request None) with Q.bearer = true });
+    Alcotest.(check bool) "the guest is let in" true (the_next_message_is_taken ());
+    let (_ : Authz_zone.committed) = Result.get_ok (F.grant_worker_admin t) in
+    let everybodys = credentials t other in
+    Alcotest.check
+      json
+      "by whom, and since when"
+      (`List
+        [ `Assoc
+            [ "grant_id", `String grant_id
+            ; "keeper", `String operator_keeper
+            ; "let_in_by", `String (User_id.to_string t.admin_user_id)
+            ; "let_in_at_ms", `Int let_in_at_ms
+            ; "status", `String "open"
+            ]
+        ])
+      (slack_guests everybodys);
+    let of_the_keeper session = G.list routes (read (Some session)) ~query in
+    let answers = [ of_the_keeper t.admin_session; of_the_keeper other; everybodys ] in
+    List.iter
+      (fun slack_id ->
+        Alcotest.(check (list bool))
+          ("only the registered owner reads " ^ slack_id)
+          [ true; false; false ]
+          (List.map
+             (fun (answer : R.answer) -> Astring.String.is_infix ~affix:slack_id answer.R.body)
+             answers))
+      [ "TOUTSIDE"; "UOUTSIDER" ];
+    Alcotest.(check int) "another Admin" 204 (ends (request (Some other)));
+    Alcotest.(check bool) "the guest is let in no more" false (the_next_message_is_taken ());
+    Alcotest.check json "nobody is left" (`List []) (slack_guests (credentials t other)))
+;;
+
+(* The guests of a person's Keeper are its owner's: an Admin reads how many
+   there are, and ends none of them. *)
+let the_guests_of_a_persons_keeper_stay_with_its_owner () =
+  with_routes (fun t routes ->
+    let open Authz_types in
+    let owner = t.worker_user_id in
+    let (_ : Slack_link_id.t) =
+      F.register_slack_owner t ~app_id:"A2" ~keeper:person_keeper ~owner ~team:"T0TEAM1"
+        ~user:"UWORKER"
+    in
+    let team_id = Result.get_ok (Slack_team_id.of_string "T0TEAM1") in
+    let slack_user_id = Result.get_ok (Slack_user_id.of_string "U0GUEST") in
+    let grant_id = let_in t ~keeper:person_keeper ~owner ~team_id ~slack_user_id "theirs" in
+    let an_admin_reads () = slack_guests (credentials t t.admin_session) in
+    Alcotest.check
+      json
+      "how many"
+      (`List
+        [ `Assoc
+            [ "keeper", `String person_keeper
+            ; "owner", `String (User_id.to_string owner)
+            ; "guests", `Int 1
+            ]
+        ])
+      (an_admin_reads ());
+    let ends session ~keeper =
+      code (G.revoke routes (request (Some session)) ~grant_id ~query:[ "keeper", keeper ])
+    in
+    Alcotest.(check int) "an Admin" 403 (ends t.admin_session ~keeper:person_keeper);
+    Alcotest.(check int)
+      "as if it were of the Admins' Keeper"
+      404
+      (ends t.admin_session ~keeper:operator_keeper);
+    Alcotest.(check int) "the owner" 204 (ends t.worker_session ~keeper:person_keeper);
+    Alcotest.check json "nobody is left" (`List []) (an_admin_reads ()))
 ;;
 
 (* The log turns read-only once the named grant is off, so only the write of
@@ -502,6 +618,8 @@ let () =
       ; Alcotest.test_case "owner and session" `Quick only_the_registered_owner_issues_codes
       ; Alcotest.test_case "the path and the registration must both stand" `Quick patch_failures_do_not_issue_codes
       ; Alcotest.test_case "list and revoke" `Quick list_and_revoke
+      ; Alcotest.test_case "another Admin sees and ends a guest" `Quick another_admin_sees_and_ends_a_guest
+      ; Alcotest.test_case "a person's Keeper" `Quick the_guests_of_a_persons_keeper_stay_with_its_owner
       ; Alcotest.test_case "a half-done removal says so" `Quick a_half_done_removal_says_so
       ; Alcotest.test_case "only the number before registration" `Quick before_registration_only_the_number_is_told
       ; Alcotest.test_case "name belongs to a single invitation" `Quick names_follow_only_the_current_invitation

@@ -80,11 +80,14 @@ function checkReferences(staff, rows, repeats, action, model) {
     if (!to || from === to) return
     const error = () => problem(from, '반복 범위를 가로지르는 붙임줄이나 연결 주법을 확인하세요.')
     if (side(from.index) !== side(to.index)) error()
-    // Two source bars can be tied together, but only if both endpoints
-    // occur at the same distance in the resolved pattern.
-    for (const row of rows) if (row.source === from &&
-        !rows.some(other => other.source === to && other.bar.index - row.bar.index === to.index - from.index))
-      error()
+    // A beat can expose only one end, e.g. the origin of a legato.
+    // Whichever end is copied, its partner must keep the same distance.
+    for (const { source, bar } of rows) {
+      if (source !== from && source !== to) continue
+      const partner = source === from ? to : from
+      if (!rows.some(other => other.source === partner &&
+          other.bar.index - bar.index === partner.index - source.index)) error()
+    }
   }
   for (const bar of staff.bars) for (const voice of bar.voices) for (const beat of voice.beats) {
     if (beat.isLegatoOrigin || beat.graceType) link(bar, beat.nextBeat?.voice.bar)

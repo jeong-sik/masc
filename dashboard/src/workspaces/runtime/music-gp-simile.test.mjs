@@ -33,10 +33,12 @@ function markInFile(editor, index, mark) {
   editor.edit((tree, score) => { field(gpPlace(tree, score, at(index), 'bar').measure, 'SimileMark', mark) })
 }
 
-function refuses(editor, index, action) {
+function refuses(editor, index, action, reason = Error) {
   const before = editor.current, undo = editor.canUndo, redo = editor.canRedo
-  expect(() => edit(editor, index, action)).toThrow()
+  const bytes = before.bytes.slice()
+  expect(() => edit(editor, index, action)).toThrow(reason)
   expect(editor.current).toBe(before)
+  expect(editor.current.bytes).toEqual(bytes)
   expect(editor.canUndo).toBe(undo)
   expect(editor.canRedo).toBe(redo)
 }
@@ -242,17 +244,58 @@ it('rejects missing or broken references, mismatched lengths and an overflowing 
     refuses(guitar(body), 1, 'single')
 })
 
-it('guards links out of the source and links that pass right across the empty destination', () => {
-  for (const [fret, change] of [[0, tieForward(at(0))], [2, setMark(at(0), 'HopoOrigin', true)],
-    [2, setMark(at(0), 'SlideOut', '1')]]) {
-    const editor = guitar(':1 0.1 | ' + fret + '.1 | r')
-    editor.edit(change)
-    refuses(editor, 2, 'single')
+it.each([
+  ['tieDestination', 'tieOrigin', 0, tieForward(at(0))],
+  ['hammerPullDestination', 'hammerPullOrigin', 2, setMark(at(0), 'HopoOrigin', true)],
+  ['slideTarget', 'slideOrigin', 2, setMark(at(0), 'SlideOut', '1')],
+])('copies both ends of %s together and refuses to repeat just the arrival', (to, from, fret, change) => {
+  const editor = guitar(':1 0.1 | ' + fret + '.1 | r | r')
+  function checkPair(song, bar) {
+    const origin = line(song, bar)[0].notes[0], target = line(song, bar + 1)[0].notes[0]
+    expect(origin[to] === target).toBe(true)
+    expect(target[from] === origin).toBe(true)
   }
-  const editor = guitar(':1 0.1 | 0.3 | r | 2.1')
-  editor.edit(setMark(at(0), 'SlideOut', '1'))
-  expect(line(editor, 0)[0].notes[0].slideTarget).toBe(line(editor, 3)[0].notes[0])
-  refuses(editor, 2, 'single')
+  editor.edit(change)
+  checkPair(editor, 0)
+  refuses(editor, 2, 'single', /반복 범위/)
+  editor.undo()
+  expect(line(editor, 0)[0].notes[0][to]).toBeNull()
+  editor.redo()
+  checkPair(editor, 0)
+  edit(editor, 2, 'double')
+  const marked = saved(editor)
+  edit(editor, 3, 'expand')
+  const copy = saved(editor)
+  checkPair(copy, 0)
+  checkPair(copy, 2)
+  expect(notes(copy)).toEqual(notes(marked))
+  if (to === 'slideTarget') {
+    const bends = wheel(marked)
+    expect(bends.some(([tick, , , high]) => tick >= 8 * q && high !== 64)).toBe(true)
+    expect(wheel(copy)).toEqual(bends)
+  }
+})
+
+it('keeps the first beat of a repeated pattern attached to an incoming legato', () => {
+  const editor = guitar('0.1.1{legatoorigin} | :1 2.1 | r | r')
+  expect(line(editor, 1)[0].isLegatoDestination).toBe(true)
+  refuses(editor, 2, 'single', /반복 범위/)
+  edit(editor, 2, 'double')
+  edit(editor, 2, 'expand')
+  const copy = saved(editor)
+  expect(line(copy, 2)[0].isLegatoOrigin).toBe(true)
+  expect(line(copy, 3)[0].isLegatoDestination).toBe(true)
+})
+
+it('protects a tie across a different string and the empty destination on input and expansion', () => {
+  const editor = guitar(':1 0.1 | 0.3 | r | 0.1{t}')
+  const connected = song => line(song, 3)[0].notes[0].tieOrigin === line(song, 0)[0].notes[0]
+  expect(connected(editor)).toBe(true)
+  refuses(editor, 2, 'single', /반복 범위/)
+  markInFile(editor, 2, 'Simple')
+  expect(connected(editor)).toBe(true)
+  refuses(editor, 2, 'expand', /반복 범위/)
+  expect(connected(saved(editor))).toBe(true)
 })
 
 it('does not lengthen a ringing note or straighten swung eighths while expanding', () => {

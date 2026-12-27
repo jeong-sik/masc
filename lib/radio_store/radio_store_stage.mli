@@ -20,6 +20,7 @@ type view = private { cue : Yojson.Safe.t; audible : bool; media : Yojson.Safe.t
 val observe : t -> channel:string -> at:float -> (view, string) result
 (** Inside the caller's station snapshot. [cue] and [audible] use the
     same active row. [media] is the inventory in that vault snapshot.
+    The cue excludes the script, the operator and the interrupt command.
     A pending stop must settle before this view is available. *)
 
 val clear : t -> Radio_store_database.writing -> channel:string -> at:float -> (int, string) result

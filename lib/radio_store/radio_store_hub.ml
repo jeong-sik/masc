@@ -87,25 +87,22 @@ let cue ~channel ~at assets row =
   let* mode = Db.text_at row 9 in
   let* title = Db.text_at row 10 in
   let* subtitle = Db.text_or_null_at row 11 in
-  let* actor = Db.text_at row 12 in
-  let* interrupt = Column.flag_at row 13 in
-  let* script = Db.text_or_null_at row 14 in
-  let* names = Result.bind (Db.text_at row 15) Json.of_string in
+  let* names = Result.bind (Db.text_at row 12) Json.of_string in
   let* speakers = Fields.as_list (Fields.as_object speaker) "speakers" names in
-  let* lines = Result.bind (Db.text_at row 16) Json.of_string in
+  let* lines = Result.bind (Db.text_at row 13) Json.of_string in
   let* chyron = Fields.as_object captions "chyron" lines in
-  let* started = Db.real_at row 17 in
-  let* until = Db.real_at row 18 in
+  let* started = Db.real_at row 14 in
+  let* until = Db.real_at row 15 in
   let* _ = Instant.exact "stage start" started in
   let+ _ = Instant.exact "stage end" until in
   let text = Option.fold ~none:`Null ~some:(fun value -> `String value) in
   let seconds n = `Float (float_of_int (Instant.rounded (100. *. n)) /. 100.) in
   let page = `Assoc [
     "id", `String id; "channel", `String channel; "mode", `String mode; "title", `String title;
-    "subtitle", text subtitle; "actor", `String actor; "audio_asset", text assets.audio;
+    "subtitle", text subtitle; "audio_asset", text assets.audio;
     "visual_asset", text assets.visual; "video_url", text assets.video; "apple_music", text assets.apple;
-    "spotify_uri", text assets.spotify; "show_video", `Bool assets.shown; "interrupt", `Bool interrupt;
-    "script", text script; "speakers", `List speakers; "chyron", chyron; "started", `Float started;
+    "spotify_uri", text assets.spotify; "show_video", `Bool assets.shown;
+    "speakers", `List speakers; "chyron", chyron; "started", `Float started;
     "until", `Float until; "elapsed", seconds (at -. started); "remaining", seconds (until -. at) ] in
   page, assets.sounding
 
@@ -126,7 +123,7 @@ let observe t ~channel ~at =
   using t (fun db ->
     Db.within db "BEGIN" (fun db ->
       let extra =
-        ", c.cue_id, c.mode, c.title, c.subtitle, c.actor, c.interrupt, c.script, c.speakers, \
+        ", c.cue_id, c.mode, c.title, c.subtitle, c.speakers, \
          c.chyron, c.started, c.until" in
       let* selected = active db ~channel ~at ~extra (cue ~channel ~at) in
       let+ media = inventory db in

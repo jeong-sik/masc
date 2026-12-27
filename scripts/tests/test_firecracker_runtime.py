@@ -31,6 +31,8 @@ sys.path.insert(0, archive)
 sys.argv = [archive, *sys.argv[4:]]
 
 def format_drive(target, *, size, source, fs_id=None):
+    if (Path(store) / "reject-format").exists():
+        raise OSError("failed input in " + store)
     with target.open("xb") as drive:
         drive.write((source / ".masc-volume-owner").read_bytes())
         if fs_id is not None:
@@ -254,6 +256,19 @@ class FirecrackerGuests(_Fixture):
         self.assertTrue(self.disk.is_file())
         (self.store / "reject-boot").unlink()
         self.assertTrue(self.ensure(self.request())["fresh"])
+
+    def test_failed_replacement_preparation_preserves_the_running_guest(self) -> None:
+        initial = self.ensure(self.request())
+        changed = {**self.request(), "memory_mib": 1024}
+        failure = self.store / "reject-format"
+        failure.touch()
+        self.run_cli("ensure", request=changed, status=2)
+        current = json.loads(self.run_cli("inspect", _GUEST))[0]
+        self.assertEqual(initial["generation"], current["generation"])
+        self.assertEqual("running", current["status"]["state"])
+        self.assertFalse(list(self.store.rglob("preparing")))
+        failure.unlink()
+        self.assertNotEqual(initial["generation"], self.ensure(changed)["generation"])
 
 
 if __name__ == "__main__":

@@ -147,16 +147,32 @@ def _stop(run: Path, fd: int, *, force: bool) -> None:
     _event(run, "stopped")
 
 
-def _remove(slot: Path, run: Path) -> None:
-    # Only a caller holding the slot after proving absence may unlink boot
-    # material. Persistent work disks live outside this directory.
+def _discard(run: Path) -> None:
     try:
         directory(run)
     except FileNotFoundError:
-        pass
-    else:
-        shutil.rmtree(run)
-        sync_directory(run.parent)
+        return
+    shutil.rmtree(run)
+    sync_directory(run.parent)
+
+
+@contextmanager
+def _writer(slot: Path) -> Iterator[Path]:
+    with locked(slot):
+        # No VMM ever opens this address. The next owner can discard an
+        # interrupted preparation without making an assumption about a VM.
+        staging = slot / "preparing"
+        _discard(staging)
+        try:
+            yield staging
+        finally:
+            _discard(staging)
+
+
+def _remove(slot: Path, run: Path) -> None:
+    # Only a caller holding the slot after proving absence may unlink boot
+    # material. Persistent work disks live outside this directory.
+    _discard(run)
     (slot / _CURRENT).unlink()
     sync_directory(slot)
 
@@ -172,7 +188,7 @@ def ensure(store: Path, plan: BootPlan, command: tuple[str, ...]) -> dict[str, o
     vm.check_socket_path(run / "v")
     private(run.parent)
     slot = _slot(store, new.volume)
-    with locked(slot):
+    with _writer(slot) as staging:
         old = _load(slot)
         exists = check_work_drive(plan, store)
         if old is not None:
@@ -186,21 +202,31 @@ def ensure(store: Path, plan: BootPlan, command: tuple[str, ...]) -> dict[str, o
                     if old.owner == owner and old.fingerprint == new.fingerprint:
                         (previous / "provision.ext4").unlink(missing_ok=True)
                         return old.row(store, running=True, fresh=False)
-                    _stop(previous, fd, force=True)
-            _remove(slot, previous)
-        run.mkdir(mode=0o700)
-        sync_directory(run.parent)
-        # Record the directory before writing any credential. Recovery of
-        # an interrupted preparation sees child=None, never a runnable guest.
+        if slot.stat().st_dev != run.parent.stat().st_dev or os.path.lexists(run):
+            raise Refusal("cannot publish a new Firecracker run directory atomically")
+        staging.mkdir(mode=0o700)
+        _event(staging, "preparing guest disks")
+        machine = prepare(plan, store, run, image.kernel, image.rootfs, run / "v", staging=staging)
+        write_json(staging / "machine.json", machine)
+        with vm.pinned(owner) as caller:
+            if caller is None:
+                raise Refusal("the requesting MASC server exited during guest preparation")
+        if old is not None:
+            with _observe(store, old) as fd:
+                if fd is not None:
+                    _stop(old.run_dir(store), fd, force=True)
+            _remove(slot, old.run_dir(store))
+        # Publish the recovery coordinate before the rename. No child
+        # can open a work disk until launch publishes its PID and boot ID.
         new.save(slot)
+        staging.rename(run)
+        sync_directory(run.parent)
+        sync_directory(slot)
         sync_directory(slot.parent)
         sync_directory(slot.parent.parent)
         sync_directory(store)
-        _event(run, "preparing guest disks")
         launched = False
         try:
-            machine = prepare(plan, store, run, image.kernel, image.rootfs, run / "v")
-            write_json(run / "machine.json", machine)
             vm.launch(command, run, new.generation, work_path(plan, store),
                       lambda child: replace(new, child=child).save(slot))
             launched = True
@@ -257,7 +283,7 @@ def stop(store: Path, workspace: str | None, name: str, generation: str | None,
     if match is None:
         return
     slot, guest = match
-    with locked(slot):
+    with _writer(slot):
         if guest != _load(slot) or (generation is not None and generation != guest.generation):
             raise Refusal("guest generation changed, preserving the new guest")
         _require_owner(guest, owner_pid)
@@ -271,7 +297,7 @@ def stop(store: Path, workspace: str | None, name: str, generation: str | None,
 
 def delete_volume(store: Path, volume: Volume) -> None:
     slot = _slot(store, volume)
-    with locked(slot):
+    with _writer(slot):
         if _load(slot) is not None:
             raise Refusal("remove the Keeper guest before deleting its work disk")
         if not check_work_drive(volume, store):

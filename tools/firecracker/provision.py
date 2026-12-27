@@ -152,9 +152,12 @@ def _drive(name: str, path: Path, *, root: bool, readonly: bool) -> dict[str, ob
 
 
 def prepare(plan: BootPlan, store: Path, run_dir: Path, kernel: Path,
-            rootfs: Path, vsock: Path) -> dict[str, object]:
+            rootfs: Path, vsock: Path, *, staging: Path | None = None) -> dict[str, object]:
     work = _work_drive(plan, store)
-    provision = _provision_drive(plan, run_dir)
+    # The launcher's private staging directory moves to run_dir after
+    # preparation, so a failed mkfs can leave the live guest untouched.
+    created = _provision_drive(plan, run_dir if staging is None else staging)
+    provision = run_dir / created.name
     # The guest checks the work volume owner before accepting a connection.
     # The two non-root drives are attached in the order used by /sbin/masc-init.
     config: dict[str, object] = {

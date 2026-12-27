@@ -410,7 +410,7 @@ let test_restored_slack_answers_must_close_their_question () =
     in
     (* One consume lost its delivery. A second answer still stands for the
        same retry key. A different tool has its own pending approval. *)
-    write (pair "spent" @ [consume; `Assoc ["schema", `String "masc.late_approval.v2"]]
+    write (pair "spent" @ [consume; `Assoc ["schema", `String "unrecognized"]]
            @ pair "superseded" @ List.map (set "tool" "Read") (pair "unrelated")
            @ [shifted; answer]);
     let before = read () in
@@ -1361,25 +1361,48 @@ let test_one_foreign_row_among_valid_rows_does_not_fence_restore () =
 
 let test_unreadable_row_shapes_are_all_counted () =
   with_journal (fun ~clock:_ ~journal ~make ~remove:_ ~base_path:_ ->
-    let approval_id = Random_id.uuid_v7 () in
+    let restore () =
+      (* [total] names the next entry. [since_seq] excludes the cursor itself. *)
+      let since_seq = (Log.Ring.bounds ()).total - 1 in
+      let restored = make () in
+      let summaries =
+        Log.Ring.recent ~since_seq ()
+        |> List.filter_map (fun (entry : Log.Ring.entry) ->
+             if String.equal entry.module_name "Keeper"
+                && String.starts_with ~prefix:"late_approval_journal: skipped " entry.message
+             then Some (Log.level_to_string entry.level, entry.message)
+             else None)
+      in
+      restored, summaries
+    in
     let first = make () in
+    let approval_id = Random_id.uuid_v7 () in
     let args = edit_input "lib/a.ml" in
     Late.note_timed_out first ~approval_id ~base_path:workspace ~keeper_name:keeper
       ~tool_call_id:"call-1" ~tool_name:"Edit" ~args ();
     ignore
       (Late.remember_late first ~approval_id ~base_path:workspace ~keeper_name:keeper
         ~tool_call_id:"call-1" ~actor:"operator" Registry.Approve ());
-    let oc = open_out_gen [Open_append] 0o644 journal in
-    output_string oc "this is not json at all\n";
-    output_string oc "[1,2,3]\n";
-    output_string oc "{\"schema\":\"masc.late_approval.v1\"}\n";
-    output_string oc "{\"schema\":\"masc.late_approval.v2\",\"op\":\"remember_late\"}\n";
-    close_out oc;
-    let second = make () in
-    check int "every unreadable shape is counted" 4
-      (Late.journal_skipped second);
-    check bool "the restore itself stays clean" true
-      (Late.journal_error second = None);
+    let clean, clean_logs = restore () in
+    check int "valid rows all replay" 0 (Late.journal_skipped clean);
+    check (list (pair string string)) "valid rows need no warning" [] clean_logs;
+    Out_channel.with_open_gen [ Open_append ] 0o600 journal (fun oc ->
+      output_string oc "not json\n[1,2,3]\n\n";
+      output_string oc "{\"schema\":\"unrecognized\"}\n";
+      output_string oc "{\"op\":\"remember_late\"}\n");
+    let read () = In_channel.with_open_bin journal In_channel.input_all in
+    let before = read () in
+    let replay () =
+      let restored, logs = restore () in
+      check int "every unreadable row counts once" 4 (Late.journal_skipped restored);
+      check (list (pair string string)) "one warning gives only the count"
+        [ "WARN", "late_approval_journal: skipped 4 unreadable rows" ] logs;
+      check string "restore preserves the journal" before (read ());
+      check bool "the restore itself stays clean" true (Late.journal_error restored = None);
+      restored
+    in
+    ignore (replay () : Late.t);
+    let second = replay () in
     check bool "the valid history still settles the retry" true
       (Late.take second ~base_path:workspace ~keeper_name:keeper
         ~tool_name:"Edit" ~args () = Some Registry.Approve))

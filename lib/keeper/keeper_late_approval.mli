@@ -94,17 +94,14 @@ type journal_error = Corrupt_journal of string | Journal_unavailable of string
 val journal_error : t -> journal_error option
 (** A restore error fences all journal mutations; no uncertain count establishes health. *)
 val journal_skipped : t -> int
-(** Complete journal rows the last [bind_to_journal] restore could not read
-    for their operation — an unrecognized schema, text that is not
-    JSON, or JSON that is not an object. They replay as nothing and are
-    counted here so the skip stays observable; the journal file itself is
-    never cleaned, so the skipped rows keep their durable evidence, and
-    each skip is logged without the row contents. The count is per restore
-    and resets to 0 on every [bind_to_journal]. Rows that carry the
-    operation's current tag but violate its contract fail the restore
-    ({!journal_error}) instead. A late answer must close the exact open
-    timeout for the same retry identity. Slack answers also carry the
-    reviewer's identity for the live authority check at the retry. *)
+(** Count of complete rows skipped during the latest [bind_to_journal].
+    When the count is positive, restore emits one warning with that count.
+    The rows remain in the journal and their contents stay out of the log.
+    Each restore resets the count. A row with the operation's current tag
+    that violates its contract fails the restore ({!journal_error}).
+    A late answer must close the exact open timeout for the same retry
+    identity. Slack answers also carry the reviewer's identity for the
+    live authority check at the retry. *)
 type uncertain_attempt =
   { consume_id : string; base_path : string; keeper_name : string
   ; tool_name : string; args_fingerprint : string; consumed_at : float }

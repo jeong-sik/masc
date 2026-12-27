@@ -49,11 +49,11 @@ protocol = "codex-app-server"
 command = "codex"
 max-concurrent = 2
 
+# k3.2-flash is on the HTTP API only; kimi CLI ACP does not advertise it.
 [services.kimi_code]
 install = { script = "https://code.kimi.com/install.sh", shell = "sh", guide = "https://www.kimi.com/coding/docs/en/kimi-cli.html" }
-first-step = { model = "kimi-code/k3.2-flash" }
+first-step = { model = "kimi-code/k3.1-pro" }
 models = [
-  { id = "kimi-code/k3.2-flash" },
   { id = "kimi-code/k3.1-pro" },
   { id = "kimi-code/k3.1-pro-highspeed" },
   { id = "kimi-code/k3" },

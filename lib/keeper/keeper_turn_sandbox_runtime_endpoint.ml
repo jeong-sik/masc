@@ -94,7 +94,7 @@ let apple_endpoint_of_snapshot_owned ~fs ~scope
 
 (* Endpoint admission reads the host-side identity snapshot and verifies the shared shim.
    It never starts a guest or prepares build output on behalf of attached reads. *)
-let microvm_remote_endpoint_of_running_fields
+let microvm_remote_endpoint_of_running_fields ~turn
       ~(config : Workspace.config) ~(meta : keeper_meta) ~network_mode
       ~uid ~gid ~container_name ~timeout_sec ~admission =
   let open Result.Syntax in
@@ -119,7 +119,7 @@ let microvm_remote_endpoint_of_running_fields
   | Keeper_microvm_backend.Firecracker ->
     (* The launcher binding supplies the environment from the captured identity. *)
     build_microvm_endpoint ~config ~meta ~uid ~gid ~container_name
-      ~identity_environment:[] ~timeout_sec ()
+      ~identity_environment:[] ~timeout_sec ?turn ()
   | Keeper_microvm_backend.Nerdctl_kata | Keeper_microvm_backend.Microsandbox ->
     build (Keeper_github_identity.microvm_git_credential_env
       ~config ~keeper_name:meta.name ~container_config_dir)
@@ -129,7 +129,7 @@ let microvm_remote_endpoint_of_running_with_timeout ?timeout_sec ?(admission = E
   let timeout_sec = match timeout_sec with
     | Some timeout_sec -> timeout_sec
     | None -> Env_config_sandbox.Shell_timeout.timeout_sec ~bucket:Io () in
-  microvm_remote_endpoint_of_running_fields
+  microvm_remote_endpoint_of_running_fields ~turn:(Some t)
     ~config:t.config
     ~meta:t.meta
     ~network_mode:t.network_mode
@@ -197,7 +197,7 @@ let microvm_attached_endpoint ?timeout_sec ~(config : Workspace.config) ~(meta :
       ~keeper_name:meta.name
       ~network_mode:meta.network_mode
   in
-  microvm_remote_endpoint_of_running_fields
+  microvm_remote_endpoint_of_running_fields ~turn:None
     ~config
     ~meta
     ~network_mode:meta.network_mode

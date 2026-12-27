@@ -214,7 +214,7 @@ let resume ~timeout_sec (t : t) ~container_name =
 
 (* Readers never boot. A stale route cannot use its old credential redaction
    authority against a replacement which happens to have the same name. *)
-let attached ~config:(config : Workspace.config) ~keeper_name ~container_name
+let attached ~turn ~config:(config : Workspace.config) ~keeper_name ~container_name
     ~timeout_sec ~uid ~gid =
   let base_path = config.base_path in
   with_microvm_lifecycle_lock ~keeper_name ~operation:"firecracker_attach" (fun () ->
@@ -223,7 +223,9 @@ let attached ~config:(config : Workspace.config) ~keeper_name ~container_name
     | None, _ | Some {state=Guest.Stopped; _}, _ ->
       forget ~base_path ~container_name;
       Error "Firecracker guest is not running"
-    | Some ({state=Guest.Running; _} as current), Some bound when current = bound.guest ->
+    | Some ({state=Guest.Running; _} as current), Some bound
+      when current = bound.guest && Option.fold ~none:true
+        ~some:(fun t -> bound_to_turn t bound) turn ->
       let* revision = Identity.current_tool_identity_revision ~config ~keeper_name in
       if revision <> bound.identity.revision then Error "Firecracker guest identity changed"
       else

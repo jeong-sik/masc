@@ -15,6 +15,7 @@ let build_microvm_endpoint
       ~container_name
       ~identity_environment
       ?timeout_sec
+      ?turn
       ()
   =
   let open Result.Syntax in
@@ -35,7 +36,7 @@ let build_microvm_endpoint
         let timeout_sec = Option.value timeout_sec
             ~default:(Env_config_sandbox.Shell_timeout.timeout_sec ~bucket:Io ()) in
         Keeper_turn_sandbox_runtime_firecracker.attached ~config ~keeper_name:meta.name
-          ~container_name ~timeout_sec ~uid ~gid
+          ~container_name ~timeout_sec ~uid ~gid ~turn
       | Keeper_microvm_backend.Guest_agent ->
         Ok
           (Keeper_sandbox_remote.of_agent_socket

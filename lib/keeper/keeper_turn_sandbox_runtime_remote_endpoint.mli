@@ -18,5 +18,5 @@ val build_microvm_endpoint :
   gid:int ->
   container_name:string ->
   identity_environment:(string * string) list ->
-  ?timeout_sec:float -> unit ->
+  ?timeout_sec:float -> ?turn:Keeper_turn_sandbox_runtime_record.t -> unit ->
   (Keeper_sandbox_remote.t, string) result

@@ -344,13 +344,9 @@ let ensure_started_with_cause ?(validate_running = false) ?timeout_sec (t : t) =
     when is_microvm t && t.meta.microvm_backend = Some Keeper_microvm_backend.Firecracker ->
     let timeout_sec = Option.value timeout_sec
         ~default:(Env_config_sandbox.Shell_timeout.timeout_sec ~bucket:Io ()) in
-    (match Keeper_firecracker_guest.inspect ~base_path:t.config.base_path ~timeout_sec
-             ~name:container_name with
-     | Error detail -> Error (Sandbox_unavailable detail)
-     | Ok (Some {state=Keeper_firecracker_guest.Running; _}) -> Ok container_name
-     | Ok (Some {state=Keeper_firecracker_guest.Stopped; _} | None) ->
-       set_state t Not_started;
-       start_container ~timeout_sec t)
+    with_microvm_lifecycle_lock ~keeper_name:t.meta.name ~operation:"firecracker_resume"
+      (fun () -> Keeper_turn_sandbox_runtime_firecracker.resume ~timeout_sec t ~container_name)
+    |> Result.map_error microvm_start_failure_cause
   | Running { container_name } ->
     if not validate_running
     then Ok container_name

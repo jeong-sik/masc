@@ -1,4 +1,5 @@
 module Reply = Operator_quiz_worker_reply
+module Pages = Operator_quiz_worker_pages
 module Flow = Operator_quiz.Flow
 module Projection = Operator_quiz.Projection
 module Json = Addon_records.Json
@@ -18,7 +19,8 @@ type t = {
   fsync : Unix.file_descr -> unit;
   mutable grade_sizes : int Sizes.t;
   mutable binding : binding option;
-  mutable context : (string * Yojson.Safe.t) list option;
+  mutable context : (string * string) option;
+  mutable pages : Pages.t option;
 }
 
 open Result.Syntax
@@ -30,7 +32,7 @@ let active_scopes worker = match worker.binding with None -> [] | Some binding -
 let create ?(fsync = Unix.fsync) ~state (manifest : Operator_quiz_worker_manifest.t) ~now =
   let max_reply_bytes = manifest.max_reply_bytes in
   { flow = Flow.create ~state ~prompts:manifest.prompts ~fits:(fun request -> Reply.listing_bytes request <= max_reply_bytes);
-    max_reply_bytes; now; fsync; grade_sizes = Sizes.empty; binding = None; context = None }
+    max_reply_bytes; now; fsync; grade_sizes = Sizes.empty; binding = None; context = None; pages = None }
 
 (* An object as a Python dict holds it: one value per key, the last one
    given, at the place the key first appeared. *)
@@ -49,10 +51,13 @@ let object_value value label = match value with
 let field fields key = Option.value (List.assoc_opt key fields) ~default:`Null
 
 let bind worker raw =
-  let* context = Json_decode_fields.object_fields ~context:"context" ~required:[ "instance_id"; "incarnation" ] raw in
+  let open Json_decode_fields in
+  let* _ = object_fields ~context:"context" ~required:["instance_id"; "incarnation"] raw in
+  let* instance_id = required_nonempty_string_field raw "instance_id" in
+  let* incarnation = required_nonempty_string_field raw "incarnation" in
+  let context = instance_id, incarnation in
   match worker.context with
-  | Some pinned when not (Yojson.Safe.equal (`Assoc pinned) (`Assoc context)) ->
-    Error "request targets a different worker incarnation"
+  | Some pinned when pinned <> context -> Error "request targets a different worker incarnation"
   | Some _ | None -> worker.context <- Some context; Ok ()
 
 let unbound = "no observation has given this worker its binding yet"
@@ -83,30 +88,26 @@ let grade_delivery worker next requested =
     if required_bytes <= max_reply_bytes then None
     else Some (Operator_quiz.Rows.Exceeds_frame { required_bytes; max_reply_bytes })
 
-let observation ?export ?fits worker =
+let observation ?grade_delivery worker =
   match worker.binding with
   | None -> Error unbound
   | Some { zone; scopes = grant_scopes; _ } ->
     let read =
       let* sessions = Flow.sessions worker.flow in
-      let now = worker.now () in
-      let project ?grade_delivery () =
-        let* output = Projection.observation ~grant_scopes ?grade_delivery ~zone ~now ?export sessions in
-        Ok (Projection.output_to_json output) in
-      match fits with
-      | None -> project ()
-      | Some fits ->
-        (* Only a direct observation includes live listing diagnostics.
-           Keep receipts and exports independent of request body reads. *)
-        let next = ref Sizes.empty and annotated = ref false in
-        let assess requested =
-          let issue = grade_delivery worker next requested in
-          if Option.is_some issue then annotated := true;
-          issue in
-        let* output = project ~grade_delivery:assess () in
-        worker.grade_sizes <- !next;
-        if !annotated && not (fits output) then project () else Ok output in
+      Projection.observation ~grant_scopes ?grade_delivery ~zone ~now:(worker.now ()) sessions in
     Result.map_error reason read
+
+let publish ?id ?backup worker reply output =
+  let fits packet = Lane_worker_reply.bytes ?id (reply packet) <= worker.max_reply_bytes in
+  match worker.context with
+  | None -> Error unbound
+  | Some (instance_id, _) ->
+      match Pages.publish ?backup ~instance_id ~max_reply_bytes:worker.max_reply_bytes ~fits output with
+      | None -> Error "the quiz summary exceeds max_reply_bytes"
+      | Some (packet, pages) -> worker.pages <- pages; Ok packet
+
+let study_page ?id worker args =
+  Pages.read ?id ~max_reply_bytes:worker.max_reply_bytes worker.pages args
 
 let timezone binding =
   let refused = Error "binding.timezone must name an IANA time zone, such as Asia/Seoul" in
@@ -121,6 +122,7 @@ let observe ?id worker args =
   (* Once this instance sends a new binding, an invalid replacement
      cannot leave the old grants active for pending model requests. *)
   worker.binding <- None;
+  worker.pages <- None;
   let* binding = object_value (field args "binding") "binding" in
   let binding_error result = Result.map_error Addon_records.Errors.message result in
   let* scopes = binding_error (Addon_records.Grant.scopes_of_binding binding) in
@@ -131,21 +133,32 @@ let observe ?id worker args =
     | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `Null | `String _ -> Error "sources must be an array" in
   let* () = binding_error (Flow.no_sources binding) in
   worker.binding <- Some { fields = binding; zone; scopes };
-  let fits output =
-    Lane_worker_reply.bytes ?id (Reply.observation output) <= worker.max_reply_bytes in
-  observation ~fits worker
+  (* Only direct observations read pending bodies for delivery diagnostics. *)
+  let next = ref Sizes.empty in
+  let* output = observation ~grade_delivery:(grade_delivery worker next) worker in
+  worker.grade_sizes <- !next;
+  publish ?id worker Reply.observation output
+
+type publication =
+  | Unchanged
+  | Snapshot of Projection.output
+  | Backup of { request_id : string; output : Projection.output; backup : Pages.backup }
+
+let refusal request_id reason =
+  let id = match request_id with Some id -> `String id | None -> `Null in
+  Error (`Assoc [ "reason", `String reason; "request_id", id ])
 
 (* The host keeps the rows it has when a refusal brings no observation. *)
 let refuse worker request_id reason =
-  let id = match request_id with Some id -> `String id | None -> `Null in
-  Error (`Assoc [ "reason", `String reason; "request_id", id ]),
-  Result.value (observation worker) ~default:`Null
+  let publication = match observation worker with
+    | Error _ -> Unchanged
+    | Ok output -> Snapshot output in
+  refusal request_id reason, publication
 
 (* The host takes no confirmed action without an observation. *)
-let empty_output = `Assoc [ "rows", `List []; "coverage", `List [] ]
-
 let answered worker fields =
-  Ok (`Assoc fields), Result.value (observation worker) ~default:empty_output
+  let empty_output = { Projection.rows = []; export = None } in
+  Ok (`Assoc fields), Snapshot (Result.value (observation worker) ~default:empty_output)
 
 let read_log path =
   if Sys.file_exists path then
@@ -200,17 +213,18 @@ let export worker request_id action =
   | [ "kind" ] ->
     (match read_log (Flow.log_path worker.flow) with
      | Error error -> refuse worker (Some request_id) (reason error)
+     | Ok data when String.length data > worker.max_reply_bytes / 4 * 3 ->
+         refusal (Some request_id) "the quiz log exceeds max_reply_bytes", Unchanged
      | Ok data ->
-       let export = { Projection.id = "log"; mime_type = "application/x-ndjson"; data_base64 = Base64.encode_string data } in
-       (* An export writes nothing and its artifact rides on the
-          observation, which folds the whole log. A log that cannot be
-          read or shown refuses the export, so it is never exported as if
-          it were the record. *)
-       match observation ~export worker with
-       | Error refusal -> refuse worker (Some request_id) refusal
+       match observation worker with
+       | Error detail -> refusal (Some request_id) detail, Unchanged
        | Ok output ->
-         Ok (`Assoc [ "sha256", `String Digestif.SHA256.(to_hex (digest_string data));
-                      "bytes", `Int (String.length data) ]), output)
+         let sha256 = Digestif.SHA256.(to_hex (digest_string data)) in
+         let artifact = { Projection.id = "log"; mime_type = "application/x-ndjson";
+                          data_base64 = Base64.encode_string data } in
+         let backup = { Pages.at = worker.now (); artifact; sha256 } in
+         Ok (`Assoc [ "sha256", `String sha256; "bytes", `Int (String.length data) ]),
+         Backup { request_id; output; backup })
   | _ -> refuse worker (Some request_id) "export takes no other field"
 
 let dispatch writes worker args =
@@ -238,10 +252,26 @@ let dispatch writes worker args =
       | (`String _ | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null) as other ->
         refuse worker (Some request_id) (Json.repr other ^ " is not an action of this package")
 
-let act worker args =
-  let transfer, (result, output) =
+let act ?id worker args =
+  let transfer, (result, publication) =
     Addon_records.Writes.observe ~fsync:worker.fsync (fun writes -> dispatch writes worker args) in
-  Lane_action_wire.worker_answer transfer ~result ~output
+  (* Dispatch works on a copy with instrumented writes. Only the worker
+     that serves the next operator read can install the new revision. *)
+  let answer output = Lane_action_wire.worker_answer transfer ~result ~output in
+  let reply packet = Reply.action (answer packet) in
+  match publication with
+  | Unchanged -> Ok (answer `Null)
+  | Snapshot output ->
+      (match publish ?id worker reply output, result with
+       | Ok packet, _ -> Ok (answer packet)
+       | Error _, Error _ -> Ok (answer `Null)
+       | Error detail, Ok _ -> Error detail)
+  | Backup { request_id; output; backup } ->
+      match publish ?id ~backup worker reply output with
+      | Ok packet -> Ok (answer packet)
+      | Error _ ->
+          let result = refusal (Some request_id) "the quiz log and summary exceed max_reply_bytes" in
+          Ok (Lane_action_wire.worker_answer transfer ~result ~output:`Null)
 
 let host_requests ?id worker args =
   let* _ = Json_decode_fields.object_fields ~context:"lane_host_requests arguments" ~required:[] (as_loaded args) in

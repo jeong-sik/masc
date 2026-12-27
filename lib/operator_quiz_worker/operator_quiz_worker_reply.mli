@@ -7,6 +7,9 @@
 val observation : Yojson.Safe.t -> Mcp_protocol.Mcp_types.tool_result
 (** The answer of [lane_observe], including the human-readable row count. *)
 
+val action : Yojson.Safe.t -> Mcp_protocol.Mcp_types.tool_result
+(** The action status and its packet, measured together before publication. *)
+
 val listing : Yojson.Safe.t list -> Mcp_protocol.Mcp_types.tool_result
 (** The answer of [lane_host_requests] for these requests:
     [{"requests": [...]}] with the text ["Pending (<n>)"]. *)

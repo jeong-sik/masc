@@ -1,4 +1,4 @@
-(** The worker behind the four tools. The binding comes with each
+(** The worker behind the quiz tools. The binding comes with each
     observation and is held in
     memory. A compose before the first observation fails before effect.
     A restarted worker waits for the binding. An existing operator
@@ -25,9 +25,10 @@ val observe : ?id:Mcp_protocol.Jsonrpc.id -> t -> Yojson.Safe.t -> (Yojson.Safe.
     binding names its grants, a language and an IANA time zone, and an
     empty [sources]; [sources] is an array. The output is the observation
     of the log. A waiting grade may include a delivery issue when the
-    observation still fits the caller's frame. [Error] is the refusal's text. *)
+    worker checks the pending grade. Larger observations keep the delivery
+    diagnostics on the private study pages. [Error] is the refusal's text. *)
 
-val act : t -> Yojson.Safe.t -> Yojson.Safe.t
+val act : ?id:Mcp_protocol.Jsonrpc.id -> t -> Yojson.Safe.t -> (Yojson.Safe.t, string) result
 (** [lane_act] returns a receipt, including on refusal. The result names
     the reason and request id on failure. A failed action that started
     writing a body or the log has an unknown outcome, even if that write
@@ -41,7 +42,13 @@ val act : t -> Yojson.Safe.t -> Yojson.Safe.t
     export writes nothing and its artifact rides on the observation, so
     an export whose observation cannot be read is [failed_before_effect],
     as it was in the Python worker. A refusal whose observation cannot be
-    read has a null output. *)
+    read has a null output. A transport too small for the confirmed
+    summary itself returns [Error]. *)
+
+val study_page :
+  ?id:Mcp_protocol.Jsonrpc.id -> t -> Yojson.Safe.t -> Mcp_protocol.Mcp_types.tool_result
+(** A private operator read of the last paged observation, or a typed
+    read-only refusal if its binding or revision is no longer current. *)
 
 val host_requests :
   ?id:Mcp_protocol.Jsonrpc.id -> t -> Yojson.Safe.t -> (Yojson.Safe.t list, string) result

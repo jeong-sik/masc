@@ -3,10 +3,6 @@ module Tools = Operator_quiz_worker_tools
 module State = Operator_quiz_worker_state
 module Reply = Operator_quiz_worker_reply
 
-let status output = match output with
-  | `Assoc fields -> (match List.assoc_opt "status" fields with Some (`String status) -> status | Some _ | None -> "")
-  | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ -> ""
-
 (* json.dumps of the output, which is how the 0.6.x Python worker summed up
    a delivery. *)
 let python_text output =
@@ -24,7 +20,12 @@ let answer ?id worker name arguments =
     (match State.observe ?id worker arguments with
      | Ok output -> Reply.observation output
      | Error refusal -> Lane_worker_reply.text ~is_error:true refusal)
-  | "lane_act" -> answered status (Ok (State.act worker arguments))
+  | "lane_act" ->
+    (match State.act ?id worker arguments with
+     | Ok output -> Reply.action output
+     | Error detail -> Lane_worker_reply.text ~is_error:true detail)
+  | name when String.equal name Lane_addon_call_context.operator_tool ->
+    State.study_page ?id worker arguments
   | "lane_host_requests" ->
     (match State.host_requests ?id worker arguments with
      | Ok requests -> Reply.listing requests

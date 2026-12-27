@@ -1,8 +1,8 @@
-(* TUI read model for GraphQL [Query.boardPosts] and [Query.boardPost].
+(* Board reads and author writes in the TUI.
 
    Source of truth for the fields TUI selects from [schema.graphql].
    Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
-   regenerate the query modules beside it.
+   regenerate the operation modules beside it.
 
    Both reads select a post through the fragment [board_post].
 
@@ -71,6 +71,7 @@ type board_audience = [
 
 type board_post_close_state = {
   closed_by <json name="closedBy"> : string;
+  summary : string nullable;
 }
 
 type board_flair = {
@@ -233,6 +234,8 @@ type board_later_post = {
 
 type board_thread = {
   post <json name="..."> : board_post;
+  id : string;
+  author_revision <json name="authorRevision"> : string nullable;
   predecessors : board_post_reference list;
   successor : board_later_post nullable;
   comments <graphql args="last: 100"> : board_comment_connection;
@@ -258,4 +261,63 @@ type board_post_query_variables = {
 
 type board_post_query_root = {
   board_post <json name="boardPost"> : board_post_result;
+}
+
+(* The mutation takes the GraphQL node id, not the public post number. *)
+type board_node = {
+  id : string;
+}
+
+type board_entry_written = {
+  entry : board_node nullable;
+}
+
+type board_write_failure = {
+  detail : string;
+}
+
+type board_closure_result = [
+  | BoardEntryWritten <json name="BoardEntryWritten"> of board_entry_written
+  | BoardWriteFailed <json name="BoardWriteFailed"> of board_write_failure
+] <ocaml repr="classic">
+
+type close_board_post_mutation_input = {
+  expected_author_revision <json name="expectedAuthorRevision"> : string;
+  post_id <json name="postId"> <graphql scalar="ID"> : string;
+  successor_post_id <json name="successorPostId"> : string nullable;
+  summary : string;
+}
+
+type close_board_post_mutation_root = {
+  close_board_post <json name="closeBoardPost"> : board_closure_result;
+}
+
+type reopen_board_post_mutation_input = {
+  expected_author_revision <json name="expectedAuthorRevision"> : string;
+  post_id <json name="postId"> <graphql scalar="ID"> : string;
+}
+
+type reopen_board_post_mutation_root = {
+  reopen_board_post <json name="reopenBoardPost"> : board_closure_result;
+}
+
+type board_post_edited = {
+  post : board_node;
+  unresolved_recipients <json name="unresolvedRecipients"> : string list;
+}
+
+type board_edit_result = [
+  | BoardPostEdited <json name="BoardPostEdited"> of board_post_edited
+  | EditFailed <json name="BoardWriteFailed"> of board_write_failure
+] <ocaml repr="classic">
+
+type edit_board_post_mutation_input = {
+  body : string;
+  expected_author_revision <json name="expectedAuthorRevision"> : string;
+  post_id <json name="postId"> <graphql scalar="ID"> : string;
+  title : string;
+}
+
+type edit_board_post_mutation_root = {
+  edit_board_post <json name="editBoardPost"> : board_edit_result;
 }

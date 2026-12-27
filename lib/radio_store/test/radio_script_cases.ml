@@ -8,7 +8,7 @@ module Signals = Radio_store.Signals
 let ok = function Ok value -> value | Error reason -> Alcotest.fail reason
 let write db act = ok (Database.transaction db act)
 let installation = "station"
-let draft = "draft"
+let draft = String.make 64 'd'
 let presenter () = ok (Copy.of_string {|{"text":"Back to the studio"}|})
 
 let latest db =
@@ -89,6 +89,39 @@ let send_back db invitation =
   write db (fun writing -> Script.tell_the_author writing returned ~queued:false ~at:103.);
   latest db
 
+let check_history db invitation =
+  let module Pages = Radio_store.Script_pages in
+  let module Field = Radio_store.Fields in
+  let module Desk = Radio_desk_fixture in
+  let station = Radio_assignment_cases.settings "Second" in
+  let context : Pages.context =
+    { inputs = { current = (fun _ -> Alcotest.fail "unexpected collection read");
+                 usable = (fun _ -> Ok true); refusal = Fun.const None };
+      previous = (fun _ _ _ -> Alcotest.fail "no quoted exchange");
+      more = (fun _ -> Ok []) } in
+  let read actor grant fields =
+    let request = Desk.accepted (Pages.request ~grant (`Assoc fields)) in
+    Pages.read db ~load:(fun _ -> Ok (station, context)) ~installation ~actor
+      ~fits:(Fun.const true) request in
+  let check label expected result =
+    let page = ok (Field.as_object Result.ok "script" (Desk.accepted result)) in
+    let version = Field.as_object (fun fields ->
+      let open Result.Syntax in
+      let* number = Field.need Field.as_whole "revision" fields in
+      let+ feedback = Field.may Field.as_text "feedback" fields in
+      number, feedback) in
+    Alcotest.(check (list (pair int (option string)))) label expected
+      (ok (Field.need (Field.as_list version) "history" page));
+    Alcotest.(check bool) "no older page" false (List.mem_assoc "next_before_revision" page) in
+  let grant = event invitation in
+  let invited fields = read (Some "editor") (Some grant) (("webhook_event_id", `String grant) :: fields) in
+  check "only the offered draft" [ 2, None ] (invited []);
+  Desk.refused "invalid_input" (invited [ "before_revision", `Int 2 ]);
+  let own = [ "script_id", `String draft ] in
+  check "the author keeps the feedback" [ 2, None; 1, Some "Shorter" ] (read (Some "rin") None own);
+  check "the operator can read the first draft" [ 1, Some "Shorter" ]
+    (read None None (("before_revision", `Int 2) :: own))
+
 let revision db =
   let changes = send_back db (submit db ~author:"rin" (presenter ())) in
   Alcotest.(check string) "the presenter's script line" (ok (Radio_station.Text.port "script" "rin"))
@@ -100,6 +133,7 @@ let revision db =
   let _id = write db (fun writing -> Script.invite_the_editor writing ~installation revised ~at:105. ()) in
   let review = latest db in
   check_delivery db "the second revision" review (Some (draft, 2));
+  check_history db review;
   let _approved = write db (fun writing ->
     Script.decide writing draft ~revision:2 (Script.Accepts { feedback = None })
       ~by:"editor" ~event:(event review) ~at:106.) in

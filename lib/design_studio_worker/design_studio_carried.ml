@@ -3,7 +3,7 @@ module Shape = Argument_shape
 
 open Result.Syntax
 
-type t = { story : string list; print : string list; lost : Loss.t list; files : (string * string) list }
+type t = { story : string list; lost : Loss.t list; files : (string * string) list }
 
 (* -- The tar: https://pubs.opengroup.org/onlinepubs/9799919799/utilities/pax.html#tag_20_94_13_06. -- *)
 
@@ -48,8 +48,8 @@ let size = Shape.(closed (let+ (_ : string) = need "sha256" text and+ bytes = ne
 let about = Shape.(closed (
     let+ (_ : string) = need "name" text and+ (_ : string) = need "version" text
     and+ story = need "story" (many any_text) and+ sizes = need "files" (by_name size)
-    and+ print = may "print" (many any_text) and+ lost = need "lost" (many Loss.shape) in
-    story, sizes, Option.value print ~default:[], lost))
+    and+ lost = need "lost" (many Loss.shape) in
+    story, sizes, lost))
 
 (* A release stays as it is. One that lacks a file would lack it for ever. *)
 let is_there files (path, size) = match List.assoc_opt path files with
@@ -60,8 +60,8 @@ let read ~design tar =
   let* files = entries tar ~at:0 [] in
   let* files = Masc_result_list.map (within design) files in
   let* text = Option.to_result (List.assoc_opt list files) ~none:("it has no " ^ list) in
-  let* story, sizes, print, lost = match Yojson.Safe.from_string text with
+  let* story, sizes, lost = match Yojson.Safe.from_string text with
     | json -> Shape.read about list json
     | exception Yojson.Json_error why -> Error (Printf.sprintf "%s is not JSON: %s" list why) in
   let+ () = Masc_result_list.iter (is_there files) sizes in
-  { story; print; lost; files }
+  { story; lost; files }

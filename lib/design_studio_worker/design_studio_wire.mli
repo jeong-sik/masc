@@ -1,6 +1,5 @@
 (** One question to the engine and its answer, a line of JSON each. Which
-    questions there are is for {!Design_studio_protocol} and
-    {!Design_studio_lift} to say. *)
+    questions there are is for {!Design_studio_protocol} to say. *)
 
 type 'a question
 

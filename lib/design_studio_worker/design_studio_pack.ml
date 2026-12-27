@@ -17,15 +17,9 @@ open Result.Syntax
 
 let nothing = "Nothing went out"
 
-let refused trouble =
-  let said why = Printf.sprintf "%s. %s" nothing why in
-  match Kit.refusal trouble with
-  | Reply.Wrong why -> Reply.Wrong (said why)
-  | Down why -> Down (said why)
-
 (* -- What the engine gets. -- *)
 
-(* The same draft, choice and print give the same bytes, so nothing here is
+(* The same draft and the same choice give the same bytes, so nothing here is
    about this call. *)
 let story (draft : Drafts.t) chosen = [
   Printf.sprintf "Made of %s." (String.concat ", " (Kit.address draft :: Account.origin draft));
@@ -51,24 +45,19 @@ let drawing (kit : Kit.t) (design : Designs.t) draft =
                                        design reads what it is with %s."
                          nothing address (Tools.to_read address ~what:Tools.Report)))
 
-(* The tar is read before anything is kept. Whoever asks again has it packed and
-   written again, with the same bytes. That helps when the file is gone, and not
-   when this program cannot read what is in it. *)
+(* The tar is read before anything is kept. *)
 let packed (kit : Kit.t) (design : Designs.t) draft (plan : Releases.plan) =
   let* to_draw, drawn = drawing kit design draft in
   let question = Protocol.carry to_draw drawn ~name:design.name ~version:(Address.version plan.version)
-      ~story:(story draft plan.chosen) ~print:plan.print in
+      ~story:(story draft plan.chosen) in
   let* tar = match Kit.ask_for_long kit kit.tars question with
     | None -> Error (Reply.Down (nothing ^ " yet: its files are still being packed. Send the same call again."))
-    | Some answer -> Result.map_error refused answer in
-  let unread why = Printf.sprintf "%s: what the engine packed cannot be read: %s." nothing why in
-  let* tar = Result.map_error (fun why ->
-      Reply.Down (Printf.sprintf "%s Send the same call again. If that says the same, tell the operator."
-                    (unread ("the tar " ^ why))))
-      (Drawings.file kit.drawings tar) in
-  let+ carried = Result.map_error (fun why -> Reply.only_the_operator (unread why))
-      (Carried.read ~design:design.name tar) in
-  tar, carried
+    | Some answer -> Result.map_error Kit.refusal answer in
+  Result.map_error (fun why ->
+      Reply.Down (Printf.sprintf "%s: what the engine packed cannot be read: %s." nothing why)) (
+    let* tar = Result.map_error (fun why -> "the tar " ^ why) (Drawings.file kit.drawings tar) in
+    let+ carried = Carried.read ~design:design.name tar in
+    tar, carried)
 
 (* -- What the Keeper hears. -- *)
 
@@ -94,9 +83,9 @@ let give (kit : Kit.t) ~keeper design draft note (plan : Releases.plan) =
   | None ->
     Error (Reply.Down (nothing ^ ": somebody released or chose something at the same moment. Send the same call again."))
 
-let answer (kit : Kit.t) ~keeper ({ draft; print; note } : Tools.release) =
+let answer (kit : Kit.t) ~keeper ({ draft; note } : Tools.release) =
   let* design, draft = Kit.to_give_out kit ~keeper draft in
-  let* next = Kit.records kit (fun db -> Releases.next db kit.names kit.kept draft ~print) in
+  let* next = Kit.records kit (fun db -> Releases.next db kit.names kit.kept draft) in
   match next with
   | Releases.Goes_out plan -> give kit ~keeper design draft note plan
   | There_already release ->

@@ -20,19 +20,14 @@ let tar files =
       filled bytes ((size + block - 1) / block * block) ] in
   String.concat "" (List.map file files) ^ String.make (2 * block) '\000'
 
-let lost place what outcome say =
-  `Assoc [ "in", string place; "what", string what; "outcome", string outcome; "say", string say ]
-
-let packed ?(story = []) ?(print = []) ?(version = "1.0.0") design files =
+let packed ?(story = []) ?(version = "1.0.0") design files =
+  let lost = `Assoc [
+      "in", string "tokens.json"; "what", string "ink"; "outcome", string "frozen"; "say", string "it stands alone" ] in
   let size (path, bytes) =
     path, `Assoc [ "sha256", string (Bytes.name bytes); "bytes", `Int (String.length bytes) ] in
-  let print = match print with
-    | [] -> []
-    | _ :: _ -> [ "print", `List (List.map string print) ] in
-  let about = `Assoc ([
+  let about = `Assoc [
       "name", string design; "version", string version; "story", `List (List.map string story);
-      "files", `Assoc (List.map size files);
-      "lost", `List [ lost "tokens.json" "ink" "frozen" "it stands alone" ] ] @ print) in
+      "files", `Assoc (List.map size files); "lost", `List [ lost ] ] in
   tar (List.map (fun (path, bytes) -> design ^ "/" ^ path, bytes)
          (files @ [ "release.json", Yojson.Safe.to_string about ]))
 
@@ -86,19 +81,9 @@ let knows ~kept ~drawn { ask; question; _ } =
     let named key = text_of (field key) in
     let files = [ "page.html", ok (Bytes.get drawn (named "page")) ] in
     let story = List.map text_of (list_of (field "story")) in
-    let print = match field "print" with
-      | `Null -> []
-      | paper -> [ "made for " ^ Yojson.Safe.to_string paper ] in
-    let tar = packed (named "name") files ~version:(named "version") ~story ~print in
+    let tar = packed (named "name") files ~version:(named "version") ~story in
     Answers (`Assoc [ "tar", string (ok (Bytes.put drawn tar)); "bytes", `Int (String.length tar);
                       "files", `List []; "lost", `List [] ])
-  | "lift" when field "from" = string "picture" ->
-    Answers (`Assoc [ "say", `List [ string "For paper: #f3ead9" ]; "lost", `List [] ])
-  | "lift" ->
-    let itself = "sheet", string (ok (Bytes.get kept (text_of (field "bytes")))) in
-    Answers (`Assoc ([ "foundation", string "paper = #fff\nink = #000"; "say", `List [ string "It has two colours." ];
-                       "lost", `List [ lost "the styles" "--gone" "dropped" "nothing has it" ] ]
-                     @ if field "from" = string "page" then [ itself ] else []))
   | _ -> Refuses "bad_question"
 
 (* -- One run of the worker. -- *)
@@ -151,14 +136,6 @@ let after_ten_seconds ~sw run ?keeper tool arguments =
 let holding ask run =
   let knows = run.played.reply in
   run.played.reply <- (fun asked -> if String.equal asked.ask ask then Waits else knows asked)
-
-(* The engine answers what it was asked last, and nobody waits at that moment. *)
-let goes_on folder run =
-  let asked = last run.played in
-  (match knows ~kept:run.kit.kept ~drawn:(Bytes.create (Filename.concat folder "drawn")) asked with
-   | Answers answer -> answers run.played asked.id answer
-   | Refuses _ | Waits -> Alcotest.fail "it knows no answer");
-  settle ()
 
 let page = "<h1>느린빵</h1>"
 let foundation = "paper = #fff\nink = #000\nkeep sizes <= 4"

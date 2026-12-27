@@ -44,12 +44,6 @@ val pair :
     write it in another way. [made] is the one of the second that is there
     already. An [Error] names the draft that has no drawing. *)
 
-val both :
-  t -> before:asked -> after:asked -> until:unit Eio.Promise.t Lazy.t -> (made * made, asked * trouble) result
-(** The same by the engine that answers now, for somebody who does not wait for
-    a browser. What is not there by [until] is made all the same, and is there
-    for whoever asks next. *)
-
 type state =
   | Drawn of Protocol.drawn
   | Being_drawn

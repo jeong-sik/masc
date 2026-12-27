@@ -1,5 +1,4 @@
 module Foundation = Design_studio_foundation
-module Imports = Design_studio_imports
 module Laws = Design_records_laws
 module Names = Design_studio_names
 module Store = Design_studio_store
@@ -34,7 +33,6 @@ type fresh = {
   words : string;
   frames : string list;
   note : string;
-  read_off : Imports.t option;
 }
 
 (* -- What stands in a row. -- *)
@@ -88,7 +86,7 @@ let made_before db names ~design call =
   Ok (match numbered with Laws.Already n -> Some n | Next _ -> None)
 
 (* The number is given out last, so that a row that cannot be written uses none. *)
-let keep db names ~design ~now call { came_from; took; wears; words; frames; note; read_off } =
+let keep db names ~design ~now call { came_from; took; wears; words; frames; note } =
   let* last, numbered = number db names ~design call in
   match numbered with
   | Laws.Already _ -> Ok numbered
@@ -100,9 +98,6 @@ let keep db names ~design ~now call { came_from; took; wears; words; frames; not
           Store.json (took_json took); Store.text_or_null wears; Store.text words; Store.texts frames; Store.text note;
           Store.text_or_null (Option.map (fun (_, change) -> Yojson.Safe.to_string (change_json change)) came_from);
           Store.text call.who; Store.text call.hash; Store.real now ] in
-    let* () = match read_off with
-      | None -> Ok ()
-      | Some import -> Imports.keep db ~design n import in
     let+ () = Names.give_out names design { last with draft = n } in
     numbered
 

@@ -13,7 +13,6 @@ module Releases = Design_studio_releases
 module Reply = Design_studio_reply
 module Report = Design_studio_report
 module Rounds = Design_studio_rounds
-module Since = Design_studio_since
 module Store = Design_studio_store
 
 open Result.Syntax
@@ -79,36 +78,7 @@ let promise ({ bound; verdict; meant = _ } : Judge.judged) : Yojson.Safe.t =
   `Assoc [ "text", `String bound.promise; "verdict", `String verdict; "say", `String say ]
 
 (* Those that every design keeps are counted among the faults. *)
-let own_promises drawn =
-  List.filter (fun (judged : Judge.judged) -> Option.is_none judged.bound.house) (Judge.promises drawn)
-
-(* In one frame. Nobody counts further, and the answer has to fit. *)
-let most_places = 200
-
-(* In whole px that hold all of it, from the top of the page down. Several
-   readings can be of one element. *)
-let places spots ~on =
-  let from start = Float.to_int (Float.floor start) in
-  let size start length = Int.max 1 (Float.to_int (Float.ceil (start +. length)) - from start) in
-  List.filter_map (fun ({ frame; x; y; width; height } : Protocol.spot) ->
-      if String.equal frame on then Some (from y, from x, size x width, size y height) else None) spots
-  |> List.sort_uniq compare
-  |> List.take most_places
-  |> List.map (fun (y, x, width, height) : Yojson.Safe.t ->
-      `Assoc [ "x", `Int x; "y", `Int y; "width", `Int width; "height", `Int height ])
-
-(* What every design promises and this one breaks, with its places in the
-   pictures that are there. The page as a whole has none. *)
-let flaws (drawn : Protocol.drawn) =
-  let flaw check readings : Yojson.Safe.t =
-    let spots = List.concat_map (fun (reading : Protocol.reading) -> reading.spots) readings in
-    let at ({ frame; _ } : Protocol.shown) = match places spots ~on:frame with
-      | [] -> None
-      | _ :: _ as here -> Some (frame, `List here) in
-    `Assoc [ "check", `String check; "at", `Assoc (List.filter_map at drawn.shown) ] in
-  List.filter_map (fun ({ bound; verdict; _ } : Judge.judged) -> match bound.house, verdict with
-      | Some check, Judge.Broken readings -> Some (flaw check readings)
-      | None, Broken _ | (Some _ | None), (Kept | Not_measured | Not_comparable) -> None) (Judge.promises drawn)
+let own_promises drawn = List.filter (fun (judged : Judge.judged) -> not judged.bound.house) (Judge.promises drawn)
 
 let draft (kit : Kit.t) (design : Designs.t) (draft : Drafts.t) : Yojson.Safe.t =
   let state, why, drawn = match Drawings.state kit.drawings { draft; brief = design.brief } with
@@ -122,43 +92,10 @@ let draft (kit : Kit.t) (design : Designs.t) (draft : Drafts.t) : Yojson.Safe.t 
       "n", `Int draft.n; "from", or_null (fun n -> `Int n) draft.parent; "took", Drafts.took_json draft.took;
       "wears", or_null (fun address -> `String address) draft.wears; "note", `String draft.note;
       "who", `String draft.who; "at", `Float draft.at; "state", `String state; "shots", `List (all_of shots);
-      "faults", `Int (Option.fold drawn ~none:0 ~some:Judge.faults); "flaws", `List (all_of flaws);
+      "faults", `Int (Option.fold drawn ~none:0 ~some:Judge.faults);
       "report", texts (all_of (Report.of_drawing Report.Short));
       "promises", `List (List.map promise (all_of own_promises)) ]
       @ Option.to_list (Option.map (fun why -> "why", `String why) why))
-
-(* -- What an edit did. -- *)
-
-(* What another engine drew is there to see, and is drawn again to be compared. *)
-let not_both (draft : Drafts.t) ((asked : Drawings.asked), trouble) = match trouble with
-  | Drawings.Goes_on -> "견줄 그림을 준비하고 있습니다. 잠시 뒤에 다시 열어 주세요."
-  | Records _ | Flawed _ | Unanswered _ ->
-    Printf.sprintf "%s 시안을 그리지 못했습니다. %s" (if asked.draft.n = draft.n then "이" else "앞") (why_not trouble)
-
-let nobody_can_tell = function
-  | Since.Unread -> "저장된 기록을 읽지 못했습니다."
-  | Gone -> "앞 시안의 기록이 없습니다."
-  | Other_frames -> "두 시안을 같은 폭으로 그린 그림이 없습니다."
-  | Unanswered trouble -> of_the_engine trouble
-
-(* Where these are seen in both drawings, frame by frame. *)
-let seen_in (after : Protocol.drawn) (changes : Protocol.changed list) : Yojson.Safe.t =
-  let was = List.concat_map (fun (changed : Protocol.changed) -> changed.was) changes in
-  let is = List.concat_map (fun (changed : Protocol.changed) -> changed.is) changes in
-  let at ({ frame; _ } : Protocol.shown) = match places was ~on:frame, places is ~on:frame with
-    | [], [] -> None
-    | was, is -> Some (frame, `Assoc [ "was", `List was; "is", `List is ]) in
-  `Assoc (List.filter_map at after.shown)
-
-let since (kit : Kit.t) (design : Designs.t) (draft : Drafts.t) =
-  let* parent = Option.to_result draft.parent ~none:"이 시안은 앞 시안이 없습니다." in
-  let* before, change = Result.map_error nobody_can_tell (Since.edit kit draft ~parent) in
-  let to_ask draft = { Drawings.draft; brief = design.brief } in
-  let* before, after = Result.map_error (not_both draft)
-      (Drawings.both kit.drawings ~before:(to_ask before) ~after:(to_ask draft) ~until:(Kit.soon kit)) in
-  let+ ({ asked; followed; unasked; _ } : Judge.since) =
-    Result.map_error nobody_can_tell (Since.told kit change ~before ~after) in
-  `Assoc [ "changed", seen_in after.drawn (asked @ followed); "unasked", seen_in after.drawn unasked ]
 
 (* -- What people were asked. -- *)
 

@@ -70,19 +70,13 @@ export function DesignThumbs({ shelf, sheets, stand, chosen, tied }: {
 /** Widths as people call them. A sheet of paper keeps its size. */
 const TELEPHONE = 600
 const TABLET = 1000
-/** What the engine writes after the size of a frame that is drawn as on a device set to dark. */
-const DARK = ' dark'
-const isDark = ({ name }: Frame) => name.endsWith(DARK)
 
-export function frameName(frame: Frame): string {
-  const { name, width } = frame, size = isDark(frame) ? name.slice(0, -DARK.length) : name
-  const called = !/^\d+$/.test(size) ? size.replace('x', '×') : width < TELEPHONE ? '휴대폰' : width < TABLET ? '태블릿' : '넓은 화면'
-  return isDark(frame) ? `${called} 다크 모드` : called
+function frameName({ name, width }: Frame): string {
+  if (!/^\d+$/.test(name)) return name.replace('x', '×')
+  return width < TELEPHONE ? '휴대폰' : width < TABLET ? '태블릿' : '넓은 화면'
 }
 
-/** A telephone or a screen, with a moon in it for the dark. */
 const outline = (frame: Frame) => (frame.width < TABLET ? 'M7 3h10v18H7z' : 'M3 5h18v12H3zM8 21h8')
-  + (isDark(frame) ? `M13.6 ${frame.width < TABLET ? 9.2 : 8.2}a3.4 3.4 0 1 0 0 5.6 3 3 0 0 1 0-5.6z` : '')
 
 export function DesignFrames({ frames, frame, onFrame }: {
   frames: readonly Frame[]; frame: string; onFrame: (name: string) => void
@@ -95,7 +89,7 @@ export function DesignFrames({ frames, frame, onFrame }: {
           key=${one.name} type="button" className="db-sign" aria-pressed=${one.name === frame}
           aria-label=${frameName(one)} title=${frameName(one)} onClick=${() => onFrame(one.name)}
         >
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path fillRule="evenodd" d=${outline(one)} /></svg>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d=${outline(one)} /></svg>
         </button>`)}
     </div>`
 }

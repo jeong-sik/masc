@@ -3,9 +3,6 @@
 
 type t = {
   story : string list;  (** Where the design came from, and who chose it. *)
-  print : string list;
-      (** How large each file for print is and how fine, a line each. Empty when no
-          sheet has a fixed size. *)
   lost : Design_studio_loss.t list;  (** What did not come along into a file. *)
   files : (string * string) list;  (** Each path, and the bytes there. *)
 }

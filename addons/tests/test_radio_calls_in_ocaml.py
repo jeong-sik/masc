@@ -74,9 +74,10 @@ class Masc(ThreadingHTTPServer):
 
     daemon_threads = True
 
-    def __init__(self, manners: list[str]):
+    def __init__(self, manners: list[str], *, replying: Path | None = None):
         super().__init__(("127.0.0.1", 0), Answer)
         self.manners = manners
+        self.replying = replying
         self.calls: list[tuple[str, str | None, str | None, bytes]] = []
         self.received = threading.Event()
         self.over = threading.Event()
@@ -103,6 +104,8 @@ class Answer(BaseHTTPRequestHandler):
         if manner.startswith("after "):
             self.server.over.wait(float(manner.split()[1]))
         if status:
+            if self.server.replying is not None:
+                self.server.replying.touch(exist_ok=False)
             self.send_response_only(status)
             self.send_header("Content-Length", str(len(said) * (2 if manner == "half" else 1)))
             self.end_headers()
@@ -499,6 +502,40 @@ class CallsInOcaml(unittest.TestCase):
         assert isinstance(saved, dict)
         event = patchbay_signal.event_id(STATION, "cue", signal_id)
         self.assertEqual((saved["receipt"], saved["stopped"], watched), (event, None, {}))
+
+    def test_recover_a_complete_reply_on_preemption_but_propagate_caller_cancellation(self) -> None:
+        for caller, manner in ((False, "kept"), (False, "another"), (True, "kept")):
+            with self.subTest(caller=caller, manner=manner):
+                name = "caller" if caller else manner
+                [posted] = self.done([self.signals(name, SignalKind.SHIFT_PREPARE)])
+                assert isinstance(posted, dict)
+                signal_id = posted["id"]
+                assert isinstance(signal_id, str)
+                # The driver stops in the pool's return path. It must see
+                # cancellation there, before a normal HTTP return is possible.
+                replying = self.folder / name
+                with answering(Masc([manner], replying=replying)) as server:
+                    [result] = records.ask(self.state, [
+                        ["cancel on return", str(self.workspace), server.server_port,
+                         signal_id, DAWN - 40.0, str(replying), caller],
+                    ])
+                    self.assertEqual([json.loads(body)["delivery_id"] for _, _, _, body in server.calls], [signal_id])
+                # Reopen the database in another process, without a waiting peer.
+                [saved] = self.done([["signal", signal_id]])
+                assert isinstance(saved, dict)
+                if caller:
+                    self.assertEqual(result, {"ok": "caller cancelled"})
+                    self.assertEqual((saved["receipt"], saved["stopped"], saved["attempts"], saved["unsent"]),
+                                     (None, None, 0, False))
+                elif manner == "another":
+                    answer = result["ok"]
+                    assert isinstance(answer, list)
+                    self.assertEqual(answer[:2], ["taken for another", False])
+                    self.assertEqual((saved["receipt"], saved["stopped"]), (None, "preparation_unconfirmed"))
+                else:
+                    self.assertEqual(result, {"ok": ["arrived", True, None]})
+                    event = patchbay_signal.event_id(STATION, "cue", signal_id)
+                    self.assertEqual((saved["receipt"], saved["stopped"]), (event, None))
 
     def test_a_second_attempt_waits_longer(self) -> None:
         slow = f"after {PATIENCE + 1}"

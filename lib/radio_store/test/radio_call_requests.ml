@@ -50,12 +50,82 @@ let preempt_on_answer db kept clock ~at ~deadline send =
   let* committed = !interrupted in
   if committed then result else Error "the preparation was not interrupted before settlement"
 
-let with_call db id send =
+let with_signal db id run =
   let* known = Signal.find db id in
   let* kept = Option.to_result known ~none:"no such signal" in
-  Eio_main.run (fun env ->
-    Eio.Switch.run (fun sw ->
-      Masc_http_client.with_scoped_pool ~sw ~env (fun () -> send (Eio.Stdenv.clock env) kept)))
+  Eio_main.run (fun env -> Eio.Switch.run (fun sw -> run env sw kept))
+
+let with_call db id send =
+  with_signal db id (fun env sw kept ->
+    Masc_http_client.with_scoped_pool ~sw ~env (fun () -> send (Eio.Stdenv.clock env) kept))
+
+(* For a buffered POST, the pool consults its clock to acquire the
+   connection, then to return it after publishing the decoded response.
+   The peer marks the request between those two operations. Only the
+   delivery runs with [on_return] bound, not the pool's idle timer. *)
+let pool_for_return (env : Eio_unix.Stdenv.base) ~replying ~on_return : Eio_unix.Stdenv.base =
+  let module Clock = struct
+    type time = float
+    type t = unit
+    let sleep_until () at = Eio.Time.sleep_until env#clock at
+    let now () =
+      (match Eio.Fiber.get on_return with
+       | Some interrupt when Sys.file_exists replying -> interrupt ()
+       | Some _ | None -> ());
+      Eio.Time.now env#clock
+  end in
+  let clock : float Eio.Time.clock_ty Eio.Resource.t =
+    Eio.Resource.T ((), Eio.Time.Pi.clock (module Clock)) in
+  object
+    method clock = clock
+    method mono_clock = env#mono_clock
+    method net = env#net
+    method stdin = env#stdin
+    method stdout = env#stdout
+    method stderr = env#stderr
+    method domain_mgr = env#domain_mgr
+    method process_mgr = env#process_mgr
+    method fs = env#fs
+    method cwd = env#cwd
+    method secure_random = env#secure_random
+    method debug = env#debug
+    method backend_id = env#backend_id
+  end
+
+let cancel_on_return db line id ~now ~replying ~caller =
+  let exception Caller_stopped in
+  with_signal db id (fun env sw kept ->
+    let on_return = Eio.Fiber.create_key () in
+    let pool_env = pool_for_return env ~replying ~on_return in
+    let stop, preempt = Eio.Promise.create () in
+    let committed = ref (Ok false) and cancelled = ref false and returned = ref false in
+    Masc_http_client.with_scoped_pool ~sw ~env:pool_env (fun () ->
+      let result =
+        try Eio.Cancel.sub (fun parent ->
+          let interrupt () =
+            try
+              if caller then Eio.Cancel.cancel parent Caller_stopped
+              else begin
+                committed := Database.transaction db (fun writer -> Signals.interrupt writer kept Preempted);
+                Eio.Promise.resolve preempt ()
+              end;
+              (* The HTTP call cannot return an Answer. The stop arm must
+                 cancel it, or the caller must cancel the whole race. *)
+              Eio.Fiber.await_cancel ()
+            with Eio.Cancel.Cancelled _ as exn -> cancelled := true; raise exn in
+          (* Keep the outer timeout asleep. Only the selected interruption
+             can win, even if the real peer takes time to answer. *)
+          Eio.Fiber.with_binding on_return interrupt (fun () ->
+            let response = Line.deliver (Eio_mock.Clock.make ()) db line ~now:(fun () -> now)
+                ~connections:(fun () -> 0) ~stop kept in
+            returned := true;
+            Result.map ended response))
+        with Eio.Cancel.Cancelled Caller_stopped -> Ok (`String "caller cancelled") in
+      let* interrupted = !committed in
+      if not !cancelled then Error "the HTTP request was not cancelled while returning its client"
+      else if caller && !returned then Error "delivery swallowed its caller's cancellation"
+      else if not caller && not interrupted then Error "the stop did not interrupt a claimed preparation"
+      else result))
 
 (* [back]: MASC connects again during the call. *)
 let deliver ?preempt_at db line id ~now ~back =
@@ -204,6 +274,9 @@ let act db = function
   | `List [ `String "preempt on answer"; `String workspace; `Int port; `String id; `Float now; `Int start ] ->
     Result.map ended
       (deliver ~preempt_at:(float_of_int start) db { Line.workspace; port; installation = "radio" } id ~now ~back:false)
+  | `List [ `String "cancel on return"; `String workspace; `Int port; `String id; `Float now;
+            `String replying; `Bool caller ] ->
+    cancel_on_return db { Line.workspace; port; installation = "radio" } id ~now ~replying ~caller
   | `List [ `String "dispatch"; `String workspace; `Int port ] ->
     Result.map (fun () -> `Null) (dispatch db { Line.workspace; port; installation = "radio" } (fun _ -> Ok normally))
   | `List [ `String "refuse interrupted receipt"; `String workspace; `Int port ] ->

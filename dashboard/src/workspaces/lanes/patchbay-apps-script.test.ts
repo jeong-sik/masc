@@ -3,7 +3,7 @@ import { buildAppsScriptExample } from './patchbay-apps-script'
 
 // Runs the generated script against stand-ins for the Apps Script services
 // it calls, the way one Google account would run it.
-interface Sent { readonly url: string; readonly authorization: string; readonly payload: string }
+interface Sent { readonly url: string; readonly authorization: string; readonly payload: string; readonly delivery: string }
 interface FakeMessage { readonly id: string; readonly at: number; readonly inbox: boolean }
 interface FakeTrigger { readonly handler: string; readonly getHandlerFunction: () => string }
 
@@ -22,8 +22,9 @@ function account(code: string) {
   const created = (handler: string) => ({ create: () => { triggers.push(trigger(handler)) } })
   const services = {
     UrlFetchApp: {
-      fetch: (url: string, options: { headers: { Authorization: string }; payload: string }) => {
-        sent.push({ url, authorization: options.headers.Authorization, payload: options.payload })
+      fetch: (url: string, options: { headers: { Authorization: string; 'Idempotency-Key': string }; payload: string }) => {
+        sent.push({ url, authorization: options.headers.Authorization, payload: options.payload,
+          delivery: options.headers['Idempotency-Key'] })
       },
     },
     Session: { getEffectiveUser: () => ({ getEmail: () => ACCOUNT }) },
@@ -111,6 +112,7 @@ describe('the Apps Script a Google account pastes', () => {
       },
     }])
     expect(sent[0]).toMatchObject({ url: URL_, authorization: 'Bearer secret' })
+    expect(sent.map(s => s.delivery)).toEqual(bodies().map(body => body.id))
 
     // Five minutes later the overlap reads the same mail again. The receiver
     // drops a repeat only when id and body are both the same.

@@ -191,7 +191,13 @@ let forget_unrecorded ~run ~timeout_sec ~base_path ~keeper_name ~source ~copy =
 let copy ~run ~run_helper ~available_bytes ~timeout_sec ~base_path ~keeper_name ~created_at ~now
       ~source ~image ~expected ~while_working =
   let open Result.Syntax in
-  let list () = Probe.list_apple_volumes ~run ~timeout_sec in
+  let volumes_with_source () =
+    let* listed = Probe.list_apple_volumes ~run ~timeout_sec in
+    let+ () =
+      check (List.mem source listed) (fun () -> Printf.sprintf "volume %s is not there" source)
+    in
+    listed
+  in
   let done_ =
     let record = expected in
     let local_record = Record.of_this_folder ~base_path record in
@@ -212,12 +218,9 @@ let copy ~run ~run_helper ~available_bytes ~timeout_sec ~base_path ~keeper_name 
     in
     let is_unfinished volume = Option.equal String.equal unfinished (Some volume) in
     let* legacy_work = Names.work_volume_name ~keeper_name in
-    let* listed = list () in
+    let* listed = volumes_with_source () in
     let* () = Record.require_current ~base_path ~keeper_name ~expected in
     let* () = Record.require_listed_work_volumes ~base_path ~keeper_name ~listed local_record in
-    let* () =
-      check (List.mem source listed) (fun () -> Printf.sprintf "volume %s is not there" source)
-    in
     let* copy =
       free_copy_name ~base_path ~keeper_name
         ~listed:(List.filter (fun volume -> not (is_unfinished volume)) listed)
@@ -241,10 +244,7 @@ let copy ~run ~run_helper ~available_bytes ~timeout_sec ~base_path ~keeper_name 
       then (
         (* The helper stop and the guest inventory can both yield. The
            volume may have become the one in use while they ran. *)
-        let* listed = list () in
-        let* () =
-          check (List.mem source listed) (fun () -> Printf.sprintf "volume %s is not there" source)
-        in
+        let* listed = volumes_with_source () in
         let* () = Record.require_current ~base_path ~keeper_name ~expected in
         if List.exists is_unfinished listed
         then
@@ -273,7 +273,8 @@ let copy ~run ~run_helper ~available_bytes ~timeout_sec ~base_path ~keeper_name 
         run ~timeout_sec
           (Names.apple_volume_create_argv ~volume_name:copy ~size:(string_of_int original.capacity))
       in
-      let* listed = list () in
+      (* The create can yield. Confirm both mount names in this same inventory. *)
+      let* listed = volumes_with_source () in
       let* () =
         check (List.mem copy listed) (fun () -> failure "container volume create" created)
       in

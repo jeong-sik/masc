@@ -1,6 +1,8 @@
 // From dashboard/: agent-check -- pnpm exec tsx e2e/theme-gallery.mjs
 // One browser process. Each journey and viewport has its own storage and media.
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -331,8 +333,11 @@ try {
   }
   console.info('Theme browser', runtime)
   await writeFile(join(directory, 'browser.json'), JSON.stringify(runtime, null, 2))
-  for (const journey of ['study', 'conversation', 'flows', 'gallery', 'saved', 'palettes', 'studio', 'editor', 'routes']) {
-    for (const mobile of journey === 'flows' ? [false] : [false, true]) {
+  const outputs = spawnSync('pactl', ['list', 'short', 'sinks'], { encoding: 'utf8' })
+  console.info('Audio output on hosted runner', { status: outputs.status, missing: outputs.error?.code,
+    sinks: outputs.stdout, soundDevices: existsSync('/dev/snd') })
+  for (const journey of ['studio']) {
+    for (const mobile of [false]) {
       try {
         if (journey === 'routes') {
           const size = mobile ? 'phone' : 'desktop'

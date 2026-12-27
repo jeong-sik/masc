@@ -44,6 +44,35 @@ export async function checkStudioPage(parent, { prefix, url, serveScore, directo
   })
   const origin = new URL(parent.url()).origin, errors = [], imports = [], fonts = []
   const page = await context.newPage()
+  // Diagnostic branch only. Observe the real resume promise without
+  // resolving it, making a second context or triggering any extra playback.
+  page.on('console', item => {
+    if (item.text().startsWith('Audio output ')) console.info(item.text())
+  })
+  await page.addInitScript(() => {
+    const log = (step, data) => console.info('Audio output ' + step + ' ' + JSON.stringify(data))
+    const resume = AudioContext.prototype.resume
+    AudioContext.prototype.resume = function (...args) {
+      const inspect = () => ({
+        state: this.state, time: this.currentTime, sampleRate: this.sampleRate,
+        user: navigator.userActivation.isActive, foreground: document.visibilityState, focused: document.hasFocus(),
+      })
+      window.readOutput = inspect
+      this.addEventListener('statechange', () => log('transition', inspect()))
+      log('requested', inspect())
+      const promise = resume.apply(this, args)
+      promise.then(() => log('running', inspect()), error => log('failed', String(error)))
+      return promise
+    }
+    const target = globalThis.AudioWorklet?.prototype ?? globalThis.Worklet?.prototype
+    if (!target) return log('no worklet prototype', true)
+    const add = target.addModule
+    target.addModule = function (...args) {
+      const load = add.apply(this, args)
+      load.then(() => log('loaded module', true), error => log('rejected module', String(error)))
+      return load
+    }
+  })
   page.on('pageerror', error => errors.push(error.message))
   let song
   try {
@@ -155,6 +184,10 @@ export async function checkStudioPage(parent, { prefix, url, serveScore, directo
     assert.deepEqual(errors, [])
     console.info('Music page, confirmed text TAB, shipped SoundFont, WASM worker and WAV', { bytes: audio.length, peak })
   } catch (error) {
+    console.error('Audio output at failure', await page.evaluate(() => ({
+      output: window.readOutput?.(), mode: document.querySelector('[data-el=play]')?.dataset.mode,
+      cursor: document.querySelector('[data-backing=cursor]')?.getAttribute('x1'),
+    })))
     console.error('Music page errors', errors, (await page.locator('.rt-music-studio').innerText({ timeout: 2000 }).catch(() => '')).slice(-400))
     await page.screenshot({ path: join(directory, 'desktop-music-failure.png') })
     throw error

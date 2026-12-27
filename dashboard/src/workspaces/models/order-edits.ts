@@ -198,3 +198,17 @@ export function setContextCap(tokens: number | null): Edit {
     changes: () => [{ change: 'set_context_cap', tokens }],
   }
 }
+
+/** Removes orders that nobody uses, all in one save. `null` when there are none. */
+export function removeUnused(before: ModelSettings, names: readonly string[]): Edit | null {
+  // The last one goes first: taken back, each is written after those that stood before it.
+  const [last, ...earlier] = [...names].reverse().map((name) => removeOrder(before, name, null))
+  if (!last || earlier.length === 0) return last ?? null
+  const those: BilingualCopy = { ko: `쓰는 Keeper가 없는 순서 ${names.length}개`, en: `${names.length} orders nobody uses` }
+  return {
+    ...earlier.reduce((edit, more) => joined(edit, more), last),
+    title: { ko: `${those.ko} 삭제`, en: `Remove ${those.en}` },
+    says: { ko: `${those.ko}를 삭제했습니다.`, en: `Removed ${those.en}.` },
+    deed: { ko: `${those.ko}를 삭제한 것`, en: `removing ${those.en}` },
+  }
+}

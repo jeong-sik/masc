@@ -401,6 +401,10 @@ let test_an_order_somebody_uses_is_not_just_removed () =
   let _, requests = press (letters "d") (on_order "spare" settings) in
   Alcotest.check sent "the spare assignment is cleared before the order goes"
     (writes [ Setting (Set_spare { order = None }); Remove_order { order = "spare" } ])
+    requests;
+  let _, requests = press (letters "d") (on (Line Unused_orders) settings) in
+  Alcotest.check sent "one key removes all that nobody uses, folded away or not"
+    (writes [ Remove_order { order = "old-main" }; Remove_order { order = "trial" } ])
     requests
 
 let test_the_last_model_stays () =

@@ -129,6 +129,8 @@ span.mdl-quiet { padding-inline: 0; cursor: default; }
 .mdl-more { padding: var(--sp-1) var(--sp-2); border-radius: var(--radius-md); }
 .mdl-fold { padding: var(--sp-3); border: 1px dashed var(--line-2); border-radius: var(--radius-lg); }
 /* The names of the jobs that are folded away, each a button, over the one that shows them all. */
+.mdl-unused { display: flex; align-items: center; gap: var(--sp-2); }
+.mdl-unused > .mdl-fold { flex: 1; }
 .mdl-folded { display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-3); border: 1px dashed var(--line-2); border-radius: var(--radius-lg); }
 .mdl-folded > .mdl-fold { padding: var(--sp-1); border: 0; }
 .mdl-folded .mdl-toggle { text-align: start; }

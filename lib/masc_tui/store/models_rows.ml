@@ -363,6 +363,7 @@ let of_edit settings : Models_edit.t -> spot option = function
       | Forget_model _ | Enable_account _ | Label_account _ | Limit_account _
       | Disconnect_account _ | Enable_job _ | Limit_job _ )
   | Change_step _ | Drop_values _ | Move_step _ | Remove_step _ | Limit_order _
-  | Remove_order _ | Put_keepers _ | For_everybody _ | Replace_model _ | Move_account _
+  | Remove_order _ | Remove_orders _
+  | Put_keepers _ | For_everybody _ | Replace_model _ | Move_account _
   | Keep_aside _ | Put_in_order _ | Start_from _ | Follow_default _ ->
       None

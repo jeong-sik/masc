@@ -210,7 +210,11 @@ let bindings (store : Models_store.t) (settings : Wire_models.t) (row : Models_r
       ]
   | Unused_orders ->
       let is_open = store.place.folds.unused in
-      [ folds store (fun f -> { f with unused = not f.unused }) ~is_open ]
+      let unused = List.map (fun (o : order) -> o.name) (Models_rows.orders settings).unused in
+      [
+        folds store (fun f -> { f with unused = not f.unused }) ~is_open;
+        on "d" ~ko:"모두 삭제" ~en:"Delete all" (save (Remove_orders unused));
+      ]
   | Context_cap ->
       [ on ~key:Enter "Enter" ~ko:"바꾸기" ~en:"Change" (write settings Context_of_every_order) ]
   | Service name -> service settings name

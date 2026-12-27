@@ -8,6 +8,7 @@ import { inShownOrder, isInUse, orderNamed, walksAnOrder, type ModelOrder } from
 import { useModels } from './models-view'
 import { NewOrder } from './new-order'
 import { OrderCard } from './order-card'
+import { removeUnused } from './order-edits'
 import { OrderKeepers } from './order-keepers'
 import { useNoteSpot } from './save-note'
 import { isOrderFound, isUnassignedFound, sought } from './sought'
@@ -36,7 +37,7 @@ interface Adding {
 }
 
 export function Orders() {
-  const { stored, shown, mayChange } = useModels()
+  const { stored, shown, mayChange, canChange, change } = useModels()
   const noteSpot = useNoteSpot()
   const [adds, setAdds] = useState<Adding | null>(null)
   /** The order that was just made. Its card can be below the window, or under the line that says it is saved. */
@@ -76,11 +77,20 @@ export function Orders() {
     return html`<${OrderCard} key=${`order ${first}`} order=${order} isHidden=${!isFound(order)} onHold=${hold} onNewOrder=${addFor} onRenamed=${(to: string) =>
       setFirstNames(new Map([...firstNames].filter(([, other]) => other !== first)).set(to, first))} />`
   }
+  const removeAll = () => {
+    const edit = removeUnused(stored, unused.map(({ name }) => name))
+    if (edit) change(edit)
+  }
   // One list, so that a card which goes from one part of it to the other is still the same card.
   const cards = [
     ...orders.filter(isShown).map(card),
     html`<${KeepersOnNone} key="none" onNewOrder=${addFor} />`,
-    unused.length > 0 && !isOnlyUnused && html`<${UnusedOrders} key="fold" count=${unused.length} isOpen=${all} onToggle=${() => setAll(!all)} />`,
+    unused.length > 0 && !isOnlyUnused && html`<div key="fold" className="mdl-unused">
+      <${UnusedOrders} count=${unused.length} isOpen=${all} onToggle=${() => setAll(!all)} />
+      ${mayChange && html`<button type="button" className="mdl-quiet" disabled=${!canChange} onClick=${removeAll}>${say(
+        `${unused.length}개 모두 삭제`, `Remove ${unused.length === 1 ? 'it' : `all ${unused.length}`}`,
+      )}</button>`}
+    </div>`,
     ...folded.filter((order) => all || isOnlyUnused || held.includes(firstName(order.name))).map(card),
   ]
   const isNoneFound = looks !== null && !isMaking && !orders.some(isFound) && !isUnassignedFound(looks, shown)

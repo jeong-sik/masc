@@ -134,7 +134,7 @@ let revoke (t : R.t) request ~invite_id =
      | Ok invite_id ->
        (match Authz_invite.revoke t.R.zone ~admin invite_id with
         | Error error -> failed error
-        | Ok () -> { R.status = R.No_content_204; headers = [ "cache-control", "no-store" ]; body = "" }))
+        | Ok () -> R.no_content))
 ;;
 
 (* A held revocation comes first: the invitation lets no one join whatever

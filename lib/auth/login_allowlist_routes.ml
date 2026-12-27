@@ -131,7 +131,7 @@ let remove (t : R.t) request ~registration_id =
      | Ok registration_id ->
        (match Authz_allowlist.remove t.R.zone ~admin registration_id with
         | Error error -> failed error
-        | Ok () -> { R.status = R.No_content_204; headers = [ "cache-control", "no-store" ]; body = "" }))
+        | Ok () -> R.no_content))
 ;;
 
 (* An open entry whose removal the external store gave up lets no one join

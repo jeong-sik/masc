@@ -115,6 +115,12 @@ val is_unauthenticated : reason -> bool
 
 val reason_to_string : reason -> string
 
+(** The 401 or 403 that answers a refused request, with {!reason_to_string} as
+    its [error]. [Credential_required] is {!Login_routes.unsigned}: whoever
+    opens the server without a credential gets it, so the log says nothing of
+    it. *)
+val answer : reason -> Login_routes.answer
+
 (** [who] holds [permission]: the role's table grants it, and for a PAT the
     scope also allows the permission's effect. It does not authenticate: [who]
     is a caller {!decide} already admitted. {!decide} asks it of a request; a

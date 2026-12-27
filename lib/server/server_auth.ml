@@ -12,8 +12,8 @@ let bearer_token_from_header value =
   then Some (String.sub value prefix_len (String.length value - prefix_len))
   else None
 
-let authorization_header_name = "authorization"
-let internal_token_header_name = "x-masc-internal-token"
+let authorization_header_name = Server_auth_context.authorization_header_name
+let internal_token_header_name = Server_auth_context.internal_token_header_name
 
 type request_auth_credential =
   | Absent_credential
@@ -388,21 +388,20 @@ let respond_no_store_json_value ?cors ?(status = `OK) request reqd value =
    errors. Only the refusal log receives those details. Credential refusals
    use the same typed code as the dashboard shell summary. *)
 let project_auth_error err =
-  let message, code, diagnostic =
+  let message, code =
     match err with
     | Masc_domain.System
         (Masc_domain.System_error.IoError _
         | Masc_domain.System_error.LockContention _
         | Masc_domain.System_error.StorageUnavailable _) ->
         ( "Credential store is temporarily unavailable."
-        , Some "credential_store_unavailable"
-        , Some (Masc_domain.masc_error_to_string err) )
+        , Some "credential_store_unavailable" )
     | Masc_domain.Auth _ | Masc_domain.Task _ | Masc_domain.Agent _
     | Masc_domain.System
         (Masc_domain.System_error.NotInitialized
         | Masc_domain.System_error.ValidationError _
         | Masc_domain.System_error.StructuredValidation _) ->
-        (Masc_domain.masc_error_to_string err, Masc_domain.dashboard_auth_error_code err, None)
+        (Masc_domain.masc_error_to_string err, Masc_domain.dashboard_auth_error_code err)
   in
   let base = [ "error", `String message ] in
   let fields =
@@ -410,7 +409,7 @@ let project_auth_error err =
     | Some code -> base @ [ ("auth_error_code", `String code) ]
     | None -> base
   in
-  Yojson.Safe.to_string (`Assoc fields), diagnostic
+  Yojson.Safe.to_string (`Assoc fields)
 
 let auth_error_headers ~(status : Httpun.Status.t) ~cors =
   match status with
@@ -430,50 +429,20 @@ let auth_error_cors_headers request = admitted_cors_headers request
 ;;
 
 (* A 401/403 is about the credential the client presented, and the client is
-   not where it is decided: the TUI's refresh path reaches this responder on
-   either transport, so a refusal must name the endpoint and the transport
-   that produced it. /mcp already names its endpoint through
-   [record_mcp_auth_reject]. [auth_refusal_response] logs the path and status
-   and hands back the response parts, so every responder that answers a
-   refusal goes through one logging call and none can answer without a line.
-   The raw bearer is never logged — only the endpoint and the status. *)
-let auth_refusal_fields ~protocol ~path ~status =
-  [ "protocol", `String protocol; "path", `String path; "status", `Int status ]
-;;
-
-let auth_refusal_details ~protocol ~path ~status =
-  `Assoc (auth_refusal_fields ~protocol ~path ~status)
-;;
-
-let auth_refusal_message ~protocol ~path ~status =
-  Printf.sprintf "HTTP auth rejected: %s %s -> %d" protocol path status
-;;
-
-let emit_auth_refusal ~protocol ~path ~status diagnostic =
-  let fields = auth_refusal_fields ~protocol ~path ~status in
-  let fields =
-    match diagnostic with
-    | Some detail -> ("diagnostic", `String detail) :: fields
-    | None -> fields
-  in
-  Log.Auth.emit
-    Log.Warn
-    ~details:(`Assoc fields)
-    ~category:Log.Routine
-    (auth_refusal_message ~protocol ~path ~status)
-;;
-
-let log_auth_refusal ~protocol ~path ~status = emit_auth_refusal ~protocol ~path ~status None
-
-(* Log the refusal and hand back the status and body. Every responder that
-   answers a refusal builds its response from here, so a refusal cannot be
-   answered without a line. [protocol] is the transport's label, read from the
+   not where it is decided, so a refusal must name the endpoint and the
+   transport that produced it. [respond_auth_error] builds its response from
+   here, so it cannot answer without a line. What the gate refuses leaves its
+   line in [Server_auth_context.respond], and /mcp also names its endpoint
+   through [record_mcp_auth_reject]. The raw bearer is never logged — only the
+   endpoint and the status. [protocol] is the transport's label, read from the
    response handle. *)
 let auth_refusal_response ~protocol ~path err =
   let status = http_status_of_auth_error err in
-  let body, diagnostic = project_auth_error err in
-  emit_auth_refusal ~protocol ~path
-    ~status:(Httpun.Status.to_code (status :> Httpun.Status.t)) diagnostic;
+  let body = project_auth_error err in
+  Server_auth_context.log_refusal
+    ~protocol
+    ~path
+    ~status:(Httpun.Status.to_code (status :> Httpun.Status.t));
   status, body
 ;;
 

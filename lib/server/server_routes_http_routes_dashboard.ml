@@ -25,7 +25,7 @@ let with_admitted_caller reqd f =
   | Some { Server_auth_context.caller; state = (_ : Authz_state.t) } -> f caller
   | None ->
     Server_auth_context.respond reqd
-      (Server_auth_context.gate_error_answer Auth_gate.Credential_required)
+      (Auth_gate.answer Auth_gate.Credential_required)
 ;;
 
 let handle_execute_output_stream ~sw ~clock _state req inner_reqd =

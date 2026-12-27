@@ -9,10 +9,6 @@ open Result.Syntax
 let path = "/api/v1/auth/permission-sets"
 let refused status text = R.json status [ "error", `String text ]
 
-let no_content () =
-  { R.status = R.No_content_204; headers = [ "cache-control", "no-store" ]; body = "" }
-;;
-
 let with_admin_mutation (t : R.t) request f =
   match R.acting_reading t request with
   | Error answer -> answer
@@ -352,7 +348,7 @@ let revise (t : R.t) request ~permission_set_id ~body =
       | Ok definition ->
         (match Authz_permission_set.revise t.R.zone ~admin permission_set_id definition with
          | Error error -> failed error
-         | Ok () -> no_content ())))
+         | Ok () -> R.no_content)))
 ;;
 
 let delete (t : R.t) request ~permission_set_id =
@@ -360,7 +356,7 @@ let delete (t : R.t) request ~permission_set_id =
     with_permission_set_id permission_set_id (fun permission_set_id ->
       match Authz_permission_set.delete t.R.zone ~admin permission_set_id with
       | Error error -> failed error
-      | Ok () -> no_content ()))
+      | Ok () -> R.no_content))
 ;;
 
 let attach_member (t : R.t) request ~user_id ~body =
@@ -371,7 +367,7 @@ let attach_member (t : R.t) request ~user_id ~body =
       | Ok permission_set_id ->
         (match Authz_permission_set.attach t.R.zone ~admin ~user_id permission_set_id with
          | Error error -> failed error
-         | Ok () -> no_content ())))
+         | Ok () -> R.no_content)))
 ;;
 
 let detach_member (t : R.t) request ~user_id =
@@ -379,5 +375,5 @@ let detach_member (t : R.t) request ~user_id =
     with_user_id user_id (fun user_id ->
       match Authz_permission_set.detach t.R.zone ~admin ~user_id with
       | Error error -> failed error
-      | Ok () -> no_content ()))
+      | Ok () -> R.no_content))
 ;;

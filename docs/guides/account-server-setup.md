@@ -437,6 +437,14 @@ requests below.
   were before. When the reason was that someone else had a cookie of theirs,
   the person goes through these first: whoever had it could have linked a
   Slack account of their own or let a guest in.
+- **Authentication refusals.** The account gates log 401 and 403 responses
+  for requests that present credentials. These entries contain a fixed route
+  label, status, and error category. Resource-specific denials after the
+  gate, such as attachment or queued-message ownership checks, are outside
+  this log. An unsuccessful GitHub or Google callback is also logged, unless
+  the browser no longer had the cookie of its start, which lasts ten minutes. An
+  Admin reads them under Observability, Logs, and in `<base>/.masc/logs/`, where
+  they stay for seven days.
 
 ## 6. Declare what people connect
 

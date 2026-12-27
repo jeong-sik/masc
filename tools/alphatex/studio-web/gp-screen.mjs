@@ -1,0 +1,175 @@
+// These settings are local to an editing window. A visible part can be
+// muted, a hidden one can still sound, and neither choice edits a GP file.
+const barsPerLine = ['auto', 'source', '1', '2', '3', '4', '6', '8', '12', '16']
+const zooms = [40, 50, 67, 75, 90, 100, 110, 125, 150, 175, 200, 250, 300]
+const defaults = () => ({ zoom: 100, flow: 'page', parts: 'active', layout: 'auto', tabRhythm: 'Automatic',
+  chosen: new Set(), numbers: true, follow: true })
+const option = (value, label) => {
+  const item = document.createElement('option')
+  item.value = String(value)
+  item.textContent = label
+  return item
+}
+
+export function screenTracks(order, current, { parts, chosen }) {
+  if (parts === 'active') return [current]
+  return order.flatMap((id, i) => i === current || parts === 'all' || chosen.has(id) ? [i] : [])
+}
+
+// Do not let a global TAB profile remove the piano or percussion part.
+// Only the display copy changes. The editor still writes to the original
+// part index even when there are hidden parts in front of it.
+export function screenView(engine, current, index, profile, options) {
+  const tracks = screenTracks(current.tree.order, index, options)
+  const horizontal = options.flow === 'row'
+  let score = current.score
+  const mixed = profile === 'tab' && tracks.some(i => score.tracks[i].staves.some(s =>
+    s.isPercussion || !s.isStringed || !s.showTablature))
+  if (mixed) {
+    const converter = engine.model.JsonConverter
+    score = converter.jsObjectToScore(converter.scoreToJsObject(score), new engine.Settings())
+    for (const i of tracks) for (const staff of score.tracks[i].staves) {
+      staff.showTablature = staff.isStringed && !staff.isPercussion && staff.showTablature
+      staff.showStandardNotation = !staff.showTablature
+      staff.showNumbered = staff.showSlash = false
+    }
+  }
+  return {
+    tracks, score, follow: options.follow,
+    configure(settings) {
+      const display = settings.display
+      if (mixed) display.staveProfile = engine.StaveProfile.Default
+      display.scale *= options.zoom / 100
+      display.layoutMode = horizontal ? engine.LayoutMode.Horizontal : engine.LayoutMode.Page
+      if (options.layout === 'source') display.systemsLayoutMode = engine.SystemsLayoutMode.UseModelLayout
+      else if (!horizontal && options.layout !== 'auto') display.barsPerRow = Number(options.layout)
+      settings.notation.elements.set(engine.NotationElement.BarNumber, options.numbers)
+      settings.notation.rhythmMode = engine.TabRhythmMode[options.tabRhythm]
+    },
+  }
+}
+
+export function scoreScreen(ui, dialog, { engine, current, position, redraw, fail, commit }) {
+  let state = defaults()
+  const zoom = ui.zoom
+  zoom.replaceChildren(...zooms.map(value => option(value, value + '%')))
+  function update(patch, move) {
+    const before = state
+    try {
+      if (!commit()) return
+      state = { ...state, ...patch }
+      redraw(move)
+    } catch (error) {
+      state = before
+      fail(error)
+      redraw()
+    } finally { zoom.value = String(state.zoom) }
+  }
+  const zoomBy = delta => {
+    const next = zooms[zooms.indexOf(state.zoom) + delta]
+    if (next) update({ zoom: next })
+  }
+  zoom.onchange = () => update({ zoom: Number(zoom.value) })
+  zoom.value = String(state.zoom)
+  function focus(on) {
+    dialog.classList.toggle('is-reading', on)
+    ui.focus.setAttribute('aria-pressed', String(on))
+    ui.focus.textContent = on ? '도구 표시' : '악보만'
+    ui.paper.focus({ preventScroll: true })
+  }
+  ui.focus.onclick = () => focus(!dialog.classList.contains('is-reading'))
+  function exitFocus() {
+    if (!dialog.classList.contains('is-reading')) return false
+    focus(false)
+    return true
+  }
+  function handle(event) {
+    if (!event.ctrlKey && !event.metaKey || event.altKey || !['+', '=', '-', '0'].includes(event.key)) return false
+    event.preventDefault()
+    if (event.key === '0') update({ zoom: 100 })
+    else zoomBy(event.key === '-' ? -1 : 1)
+    return true
+  }
+  function tracks() {
+    return screenTracks(current().tree.order, position().track, state)
+  }
+  function plan(pos, profile) {
+    const snapshot = current()
+    if (state.parts === 'picked') {
+      const ids = snapshot.tree.order
+      state.chosen = new Set(screenTracks(ids, pos.track, state).map(i => ids[i]))
+    }
+    return screenView(engine, snapshot, pos.track, profile, state)
+  }
+
+  function draw(host) {
+    const { score, tree } = current()
+    const pos = position(), shown = new Set(tracks())
+    const scroll = host.scrollTop
+    const prior = host.contains(document.activeElement) && document.activeElement.dataset.view
+    host.innerHTML = `
+      <fieldset>
+        <legend>악보 보기</legend>
+        <label>배치<select data-view="flow"><option value="page">여러 단으로 보기</option><option value="row">가로 한 줄</option></select></label>
+        <label>한 단의 마디 수<select data-view="layout"></select></label>
+        <label>TAB 리듬<select data-view="tabRhythm">
+          <option value="Automatic">악보에 맞춤</option><option value="Hidden">숨김</option>
+          <option value="ShowWithBars">빔으로 묶기</option><option value="ShowWithBeams">하나씩 표시</option>
+        </select></label>
+        <label>마디 번호<input data-view="numbers" type="checkbox"></label>
+        <label>재생 위치 따라가기<input data-view="follow" type="checkbox"></label>
+        <button data-view="out" aria-label="악보 축소">−</button>
+        <button data-view="actual">100%</button>
+        <button data-view="in" aria-label="악보 확대">＋</button>
+        <button data-view="reset">보기 초기화</button>
+      </fieldset>
+      <fieldset>
+        <legend>화면에 보일 트랙</legend>
+        <button data-view="active">현재 트랙</button><button data-view="all">총보</button>
+        <div class="ms-gp-visible-tracks"></div>
+        <p>표시할 트랙을 고릅니다. 소리는 믹서에서 바꿉니다.</p>
+      </fieldset>`
+    const el = key => host.querySelector('[data-view="' + key + '"]')
+    el('layout').replaceChildren(...barsPerLine.map(n =>
+      option(n, n === 'auto' ? '폭에 맞춤' : n === 'source' ? '파일에 지정한 배치' : n + '마디')))
+    el('layout').disabled = state.flow === 'row'
+    for (const key of ['flow', 'layout', 'tabRhythm']) {
+      el(key).value = state[key]
+      el(key).onchange = event => update({ [key]: event.target.value })
+    }
+    for (const key of ['numbers', 'follow']) {
+      el(key).checked = state[key]
+      el(key).onchange = event => update({ [key]: event.target.checked })
+    }
+    el('in').onclick = () => zoomBy(1)
+    el('out').onclick = () => zoomBy(-1)
+    el('in').disabled = state.zoom === zooms.at(-1)
+    el('out').disabled = state.zoom === zooms[0]
+    el('actual').onclick = () => update({ zoom: 100 })
+    el('reset').onclick = () => update(defaults())
+    for (const parts of ['active', 'all']) {
+      el(parts).setAttribute('aria-pressed', String(parts === state.parts))
+      el(parts).onclick = () => update({ parts })
+    }
+    const rows = host.querySelector('.ms-gp-visible-tracks')
+    for (const [i, track] of score.tracks.entries()) {
+      const box = document.createElement('input'), label = document.createElement('label')
+      box.type = 'checkbox'
+      box.dataset.view = 'track-' + i
+      box.checked = shown.has(i)
+      box.disabled = box.checked && shown.size === 1
+      label.append((i + 1) + ' · ' + track.name, box)
+      rows.append(label)
+      box.onchange = () => {
+        const keep = tree.order.filter((_, index) => i === index ? box.checked : shown.has(index))
+        const move = keep.includes(tree.order[pos.track]) ? {} : {
+          track: tree.order.indexOf(keep[0]), staff: 0, voice: 0, beat: 0, note: 0,
+        }
+        update({ parts: 'picked', chosen: new Set(keep) }, move)
+      }
+    }
+    if (prior) el(prior)?.focus({ preventScroll: true })
+    host.scrollTop = scroll
+  }
+  return { draw, handle, exitFocus, tracks, plan }
+}

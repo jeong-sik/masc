@@ -23,6 +23,7 @@ import {
   renderScoreToSvgChunks,
   resolveAlphaTabThemePalette,
   type ScoreProfileChoice,
+  type ScoreView,
 } from '../../components/common/alphatab-score'
 import { resourceCache, type Observed } from '../../core/resource-cache'
 import { installationAddressOf, readLaneAddons } from './addon-address'
@@ -172,6 +173,7 @@ export function MusicStudio({ route, installationId }: MusicStudioProps) {
             profile: ScoreProfileChoice,
             onBeat?: (bounds: rendering.BeatBounds) => void,
             onFragment?: (x: number, y: number) => void,
+            view?: ScoreView,
           ) => {
             const bars = new Map<number, { x: number; y: number; w: number; h: number }>()
             const svg = renderScoreToSvgChunks(
@@ -184,6 +186,7 @@ export function MusicStudio({ route, installationId }: MusicStudioProps) {
               (index, box) => bars.set(index, box),
               onBeat,
               onFragment,
+              view,
             )
             target.innerHTML = sanitizeHtml(svg.join(''))
             return bars

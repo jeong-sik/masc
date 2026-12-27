@@ -36,43 +36,19 @@ type error =
   | Store_unavailable of string
 
 let unavailable detail = Error (Store_unavailable detail)
-let sql_error db rc =
-  unavailable (Sqlite3.Rc.to_string rc ^ ": " ^ Sqlite3.errmsg db)
 
-let exec db sql =
-  let rc = Sqlite3.exec db sql in
-  if Sqlite3.Rc.is_success rc then Ok () else sql_error db rc
+module Sql = Sqlite_statement.Make (struct
+    type t = error
 
-let statement db sql values read =
-  let stmt = Sqlite3.prepare db sql in
-  Fun.protect ~finally:(fun () -> ignore (Sqlite3.finalize stmt : Sqlite3.Rc.t)) @@ fun () ->
-  let rec bind n = function
-    | [] -> read stmt
-    | value :: rest ->
-        let rc = Sqlite3.bind stmt n value in
-        if Sqlite3.Rc.is_success rc then bind (n + 1) rest else sql_error db rc
-  in
-  bind 1 values
+    let sqlite ~operation ~detail = Store_unavailable (operation ^ ": " ^ detail)
+  end)
 
 let text s = Sqlite3.Data.TEXT s
 
-let write db sql values =
-  statement db sql values (fun stmt ->
-    let rc = Sqlite3.step stmt in
-    if rc = Sqlite3.Rc.DONE then Ok () else sql_error db rc)
-
-let one db sql values row =
-  statement db sql values (fun stmt ->
-    let rc = Sqlite3.step stmt in
-    if rc = Sqlite3.Rc.ROW then row stmt else sql_error db rc)
-
-let transaction db ~write f =
-  let* () = exec db (if write then "BEGIN IMMEDIATE" else "BEGIN") in
-  (* Closing the connection rolls back a failed or interrupted transaction.
-     Nothing, including a [Send_once], reaches the caller before COMMIT. *)
-  let* value = f db in
-  let* () = exec db "COMMIT" in
-  Ok value
+(* A query that always gives a row. *)
+let one db ~operation sql values row =
+  let* found = Sql.first db ~operation sql values row in
+  Option.to_result found ~none:(Store_unavailable (operation ^ ": the query gave no row"))
 
 let prepare_file ~create path =
   if create then begin
@@ -98,19 +74,20 @@ let with_db ~root ~create ~write:writer f =
     Fun.protect ~finally:(fun () -> ignore (Sqlite3.db_close db : bool)) @@ fun () ->
     (* Lock acquisition can start while attaching the second database. *)
     if writer then Sqlite3.busy_timeout db 5000;
-    let* () = write db "ATTACH DATABASE ? AS witness" [text witness] in
+    let* () = Sql.run db ~operation:"attach the witness" "ATTACH DATABASE ? AS witness" [text witness] in
     let* () =
       if not writer then Ok () else begin
         let* () = Sqlite_file.set_journal db Delete
           |> Result.map_error (fun e -> Store_unavailable (Sqlite_file.journal_error_to_string e)) in
-        let* () = one db "PRAGMA witness.journal_mode=DELETE" [] (fun stmt ->
+        let* () = one db ~operation:"set the witness journal" "PRAGMA witness.journal_mode=DELETE" [] (fun stmt ->
           if String.equal (Sqlite3.column_text stmt 0) "delete" then Ok ()
           else unavailable "Dispatch witness must use the rollback journal") in
-        let* () = exec db "PRAGMA main.synchronous=EXTRA" in
-        exec db "PRAGMA witness.synchronous=EXTRA"
+        Sql.exec db ~operation:"set durability"
+          "PRAGMA main.synchronous=EXTRA; PRAGMA witness.synchronous=EXTRA"
       end
     in
-    transaction db ~write:writer f
+    (* Nothing, including a [Send_once], reaches the caller before COMMIT. *)
+    Sql.transaction db (if writer then Write else Read) (fun () -> f db)
   with
   | Sqlite3.Error e | Sqlite3.SqliteError e | Sqlite3.DataTypeError e
   | Sqlite3.InternalError e | Sys_error e -> unavailable e
@@ -144,34 +121,34 @@ let schema = {|
 |}
 
 let read_identity db =
-  one db {|SELECT a.authority_id, a.authority_id = w.authority_id AND a.revision = w.revision
+  one db ~operation:"read the authority" {|SELECT a.authority_id, a.authority_id = w.authority_id AND a.revision = w.revision
            FROM main.authority a JOIN witness.head w USING (singleton) WHERE singleton=1|} [] (fun stmt ->
     if Sqlite3.column_int stmt 1 <> 1 then unavailable "Dispatch ledger and commit witness disagree"
     else id_of_string (Sqlite3.column_text stmt 0) |> Result.map_error (fun e -> Store_unavailable e))
 
 let provision ~root =
   with_db ~root ~create:true ~write:true (fun db ->
-    let* empty = one db {|SELECT NOT EXISTS(SELECT 1 FROM main.sqlite_schema)
+    let* empty = one db ~operation:"look for earlier tables" {|SELECT NOT EXISTS(SELECT 1 FROM main.sqlite_schema)
                              AND NOT EXISTS(SELECT 1 FROM witness.sqlite_schema)|} []
       (fun stmt -> Ok (Sqlite3.column_int stmt 0 = 1)) in
     if not empty then read_identity db else
       let id = Random_id.uuid_v7 () in
-      let* () = exec db schema in
+      let* () = Sql.exec db ~operation:"create the ledger" schema in
       let values = [text id; text (Random_id.uuid_v7 ())] in
-      let* () = write db "INSERT INTO main.authority(singleton,authority_id,revision) VALUES(1,?,?)" values in
-      let* () = write db "INSERT INTO witness.head(singleton,authority_id,revision) VALUES(1,?,?)" values in
+      let* () = Sql.run db ~operation:"name the authority" "INSERT INTO main.authority(singleton,authority_id,revision) VALUES(1,?,?)" values in
+      let* () = Sql.run db ~operation:"name the authority" "INSERT INTO witness.head(singleton,authority_id,revision) VALUES(1,?,?)" values in
       Ok id)
 
 let record_change db =
   (* Each request owns a fresh connection. A replay, rejected claim or no-op
      delegation leaves total_changes() at zero. Mutations advance a unique
      revision under the same multi-database rollback-journal transaction. *)
-  let* changed = one db "SELECT total_changes() <> 0" [] (fun stmt -> Ok (Sqlite3.column_int stmt 0 = 1)) in
+  let* changed = one db ~operation:"count changes" "SELECT total_changes() <> 0" [] (fun stmt -> Ok (Sqlite3.column_int stmt 0 = 1)) in
   if not changed then Ok () else
     let revision = [text (Random_id.uuid_v7 ())] in
-    let* () = write db "UPDATE main.authority SET revision=? WHERE singleton=1" revision in
+    let* () = Sql.run db ~operation:"advance the revision" "UPDATE main.authority SET revision=? WHERE singleton=1" revision in
     if Sqlite3.changes db <> 1 then unavailable "Dispatch ledger revision missing" else
-      let* () = write db "UPDATE witness.head SET revision=? WHERE singleton=1" revision in
+      let* () = Sql.run db ~operation:"advance the revision" "UPDATE witness.head SET revision=? WHERE singleton=1" revision in
       if Sqlite3.changes db = 1 then Ok () else unavailable "Dispatch commit witness missing"
 
 let pinned ~root ~authority ~write:writer f =
@@ -189,17 +166,17 @@ let owner_of = function
 let set_delegation ~root ~authority ~capacity ~account ~service ~permitted =
   let pair = [text (Account.to_string account); text (Authz_types.Service_id.to_string service)] in
   pinned ~root ~authority ~write:true (fun db ->
-    if not permitted then write db "DELETE FROM delegations WHERE account=? AND service_id=?" pair
+    if not permitted then Sql.run db ~operation:"withdraw a delegation" "DELETE FROM delegations WHERE account=? AND service_id=?" pair
     else match capacity account with
       | Some limit when limit > 0 ->
-          write db "INSERT INTO delegations(account,service_id) VALUES(?,?) ON CONFLICT DO NOTHING" pair
+          Sql.run db ~operation:"delegate an account" "INSERT INTO delegations(account,service_id) VALUES(?,?) ON CONFLICT DO NOTHING" pair
       | None | Some _ -> Error Unknown_account)
 
 let authorize_new db sender account =
   match sender with
   | Operator _ -> Ok ()
   | Service id ->
-      one db "SELECT EXISTS(SELECT 1 FROM delegations WHERE account=? AND service_id=?)"
+      one db ~operation:"look for a delegation" "SELECT EXISTS(SELECT 1 FROM delegations WHERE account=? AND service_id=?)"
         [text (Account.to_string account); text (Authz_types.Service_id.to_string id)]
         (fun stmt -> if Sqlite3.column_int stmt 0 = 1 then Ok () else Error Not_delegated)
 
@@ -210,13 +187,9 @@ let persisted_digest s =
   |> Result.map_error (fun (_ : Digest.hex_error) -> Store_unavailable "Invalid stored SHA-256")
 
 let find db call_id =
-  statement db
+  Sql.first db ~operation:"read a call"
     "SELECT owner,account,request_sha256,key_sha256,terminal_sha256 FROM calls WHERE call_id=?"
     [text call_id] (fun stmt ->
-      let rc = Sqlite3.step stmt in
-      if rc = Sqlite3.Rc.DONE then Ok None
-      else if rc <> Sqlite3.Rc.ROW then sql_error db rc
-      else
           let owner = Sqlite3.column_text stmt 0 in
           let* account = Account.of_string (Sqlite3.column_text stmt 1)
             |> Result.map_error (fun e -> Store_unavailable e) in
@@ -226,7 +199,7 @@ let find db call_id =
             | Sqlite3.Data.NULL -> Ok Outstanding
             | Sqlite3.Data.TEXT s -> Result.map (fun digest -> Confirmed digest) (persisted_digest s)
             | Sqlite3.Data.NONE | INT _ | FLOAT _ | BLOB _ -> unavailable "Invalid stored dispatch outcome" in
-          Ok (Some { owner; key_sha256; receipt = { call_id; account; request_sha256; state } }))
+          Ok { owner; key_sha256; receipt = { call_id; account; request_sha256; state } })
 
 let claim ~root ~authority ~sender ~capacity (binding : binding) =
   let owner = owner_of sender in
@@ -247,11 +220,11 @@ let claim ~root ~authority ~sender ~capacity (binding : binding) =
         | Some limit when limit <= 0 -> unavailable "Invalid published concurrency allowance"
         | Some limit ->
             let account = text (Account.to_string binding.account) in
-            let* active = one db
+            let* active = one db ~operation:"count outstanding calls"
               "SELECT count(*) FROM calls WHERE account=? AND terminal_sha256 IS NULL"
               [account] (fun stmt -> Ok (Sqlite3.column_int64 stmt 0)) in
             if active >= Int64.of_int limit then Ok At_capacity else
-              let* () = write db
+              let* () = Sql.run db ~operation:"record a call"
                 "INSERT INTO calls(call_id,owner,account,request_sha256,key_sha256) VALUES(?,?,?,?,?)"
                 [text binding.call_id; text owner; account; text (Digest.to_hex binding.request_sha256);
                  text (Digest.to_hex binding.key_sha256)] in
@@ -272,19 +245,12 @@ type held = { id : id; owner : string; input : Digest.t }
 
 let outstanding ~root ~authority ~account =
   pinned ~root ~authority ~write:false (fun db ->
-    statement db
+    Sql.rows db ~operation:"read outstanding calls"
       "SELECT call_id,owner,request_sha256 FROM calls WHERE account=? AND terminal_sha256 IS NULL ORDER BY call_id"
       [text (Account.to_string account)] (fun stmt ->
-        let rec read rows =
-          let rc = Sqlite3.step stmt in
-          if rc = Sqlite3.Rc.DONE then Ok (List.rev rows)
-          else if rc <> Sqlite3.Rc.ROW then sql_error db rc
-          else
-            let* id = id_of_string (Sqlite3.column_text stmt 0) |> Result.map_error (fun s -> Store_unavailable s) in
-            let* input = persisted_digest (Sqlite3.column_text stmt 2) in
-            read ({ id; owner = Sqlite3.column_text stmt 1; input } :: rows)
-        in
-        read []))
+        let* id = id_of_string (Sqlite3.column_text stmt 0) |> Result.map_error (fun s -> Store_unavailable s) in
+        let* input = persisted_digest (Sqlite3.column_text stmt 2) in
+        Ok { id; owner = Sqlite3.column_text stmt 1; input }))
 
 let settle ~root ~authority ~sender ~call_id ~key ~terminal =
   pinned ~root ~authority ~write:true (fun db ->
@@ -294,7 +260,7 @@ let settle ~root ~authority ~sender ~call_id ~key ~terminal =
     | Confirmed previous ->
         if Digest.equal previous terminal then Ok row.receipt else Error Conflicting_terminal
     | Outstanding ->
-        let* () = write db "UPDATE calls SET terminal_sha256=? WHERE call_id=? AND terminal_sha256 IS NULL"
+        let* () = Sql.run db ~operation:"settle a call" "UPDATE calls SET terminal_sha256=? WHERE call_id=? AND terminal_sha256 IS NULL"
           [text (Digest.to_hex terminal); text call_id] in
         if Sqlite3.changes db = 1 then Ok { row.receipt with state = Confirmed terminal }
         else unavailable "Dispatch settlement was not stored")

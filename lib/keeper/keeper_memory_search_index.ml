@@ -8,36 +8,15 @@ type batch_stats = { index_builds : int; indexed_rows : int; queries_executed : 
 let error_to_string (Index_unavailable detail) = detail
 open Result.Syntax
 
-let sqlite_error db operation =
-  Index_unavailable
-    (Printf.sprintf
-       "%s: %s (%s)"
-       operation
-       (Sqlite3.errmsg db)
-       (Sqlite3.Rc.to_string (Sqlite3.errcode db)))
-;;
+module Sql = Sqlite_statement.Make (struct
+    type t = error
 
-let check db operation rc = if Sqlite3.Rc.is_success rc then Ok () else Error (sqlite_error db operation)
+    let sqlite ~operation ~detail = Index_unavailable (operation ^ ": " ^ detail)
+  end)
 
-(* Statements are finalized and the database closed whatever the body did,
-   and an exception from the body goes on unchanged. A step error is already
-   the body's result, and SQLite destroys the statement even when finalize
-   repeats that error, so a cleanup failure does not replace the result; it
-   is written to the log instead. *)
+(* The database is closed whatever the body did. Its result is already made,
+   so a failed close is written to the log. *)
 let log_cleanup what outcome = Log.Keeper.warn "memory search index: %s failed: %s" what outcome
-
-let with_statement db sql f =
-  match Sqlite3.prepare db sql with
-  | exception Sqlite3.Error detail -> Error (Index_unavailable detail)
-  | statement ->
-    Fun.protect
-      ~finally:(fun () ->
-        match Sqlite3.finalize statement with
-        | rc when Sqlite3.Rc.is_success rc -> ()
-        | rc -> log_cleanup "finalize" (Sqlite3.Rc.to_string rc)
-        | exception Sqlite3.Error detail -> log_cleanup "finalize" detail)
-      (fun () -> f statement)
-;;
 
 let with_database db f =
   Fun.protect
@@ -87,30 +66,14 @@ let compile_query query =
 ;;
 
 let populate db texts =
-  with_statement db "INSERT INTO memory_search(ordinal, owner, claim) VALUES (?, ?, ?)" (fun statement ->
-    let rec loop ordinal = function
-      | [] -> Ok ()
-      | (owner, text) :: rest ->
-        let* () =
-          check db "bind memory ordinal"
-            (Sqlite3.bind statement 1 (Sqlite3.Data.INT (Int64.of_int ordinal)))
-        in
-        let* () = check db "bind memory owner" (Sqlite3.bind statement 2 (Sqlite3.Data.TEXT owner)) in
-        let* () = check db "bind memory text" (Sqlite3.bind statement 3 (Sqlite3.Data.TEXT text)) in
-        (match Sqlite3.step statement with
-         | Sqlite3.Rc.DONE ->
-           let* () = check db "reset memory insert" (Sqlite3.reset statement) in
-           loop (ordinal + 1) rest
-         | Sqlite3.Rc.OK | Sqlite3.Rc.ERROR | Sqlite3.Rc.INTERNAL | Sqlite3.Rc.PERM
-         | Sqlite3.Rc.ABORT | Sqlite3.Rc.BUSY | Sqlite3.Rc.LOCKED | Sqlite3.Rc.NOMEM
-         | Sqlite3.Rc.READONLY | Sqlite3.Rc.INTERRUPT | Sqlite3.Rc.IOERR | Sqlite3.Rc.CORRUPT
-         | Sqlite3.Rc.NOTFOUND | Sqlite3.Rc.FULL | Sqlite3.Rc.CANTOPEN | Sqlite3.Rc.PROTOCOL
-         | Sqlite3.Rc.EMPTY | Sqlite3.Rc.SCHEMA | Sqlite3.Rc.TOOBIG | Sqlite3.Rc.CONSTRAINT
-         | Sqlite3.Rc.MISMATCH | Sqlite3.Rc.MISUSE | Sqlite3.Rc.NOFLS | Sqlite3.Rc.AUTH
-         | Sqlite3.Rc.FORMAT | Sqlite3.Rc.RANGE | Sqlite3.Rc.NOTADB | Sqlite3.Rc.ROW
-         | Sqlite3.Rc.UNKNOWN _ -> Error (sqlite_error db "insert memory text"))
-    in
-    loop 0 texts)
+  Sql.run_each db ~operation:"insert memory text"
+    "INSERT INTO memory_search(ordinal, owner, claim) VALUES (?1, ?2, ?3)"
+    (List.to_seq texts
+     |> Seq.mapi (fun ordinal (owner, text) ->
+       [ Sqlite3.Data.INT (Int64.of_int ordinal)
+       ; Sqlite3.Data.TEXT owner
+       ; Sqlite3.Data.TEXT text
+       ]))
 ;;
 
 (* The rows one query may return. [Excluding] leaves out one owner's rows and
@@ -130,8 +93,6 @@ let compare_hit (oa, sa) (ob, sb) =
   match Float.compare sa sb with
   | 0 -> Int.compare oa ob
   | c -> c
-;;
-
 ;;
 
 let column_opt_double statement col =
@@ -307,59 +268,33 @@ let rows_holding memo term =
 ;;
 
 (* Every row one statement returns, as (ordinal, BM25 score). *)
-let select_scored db ~count ~sql ~bind =
-  with_statement db sql (fun statement ->
-    let* () = bind statement in
-    let rec rows acc =
-      match Sqlite3.step statement with
-      | exception Sqlite3.Error detail -> Error (Index_unavailable ("search memory: " ^ detail))
-      | Sqlite3.Rc.ROW ->
-        let ordinal = Sqlite3.column_int statement 0 in
-        if ordinal < 0 || ordinal >= count
-        then Error (Index_unavailable "memory index returned an ordinal outside its input")
-        else rows ((ordinal, Sqlite3.column_double statement 1) :: acc)
-      | Sqlite3.Rc.DONE -> Ok (List.rev acc)
-      | Sqlite3.Rc.OK | Sqlite3.Rc.ERROR | Sqlite3.Rc.INTERNAL | Sqlite3.Rc.PERM
-      | Sqlite3.Rc.ABORT | Sqlite3.Rc.BUSY | Sqlite3.Rc.LOCKED | Sqlite3.Rc.NOMEM
-      | Sqlite3.Rc.READONLY | Sqlite3.Rc.INTERRUPT | Sqlite3.Rc.IOERR | Sqlite3.Rc.CORRUPT
-      | Sqlite3.Rc.NOTFOUND | Sqlite3.Rc.FULL | Sqlite3.Rc.CANTOPEN | Sqlite3.Rc.PROTOCOL
-      | Sqlite3.Rc.EMPTY | Sqlite3.Rc.SCHEMA | Sqlite3.Rc.TOOBIG | Sqlite3.Rc.CONSTRAINT
-      | Sqlite3.Rc.MISMATCH | Sqlite3.Rc.MISUSE | Sqlite3.Rc.NOFLS | Sqlite3.Rc.AUTH
-      | Sqlite3.Rc.FORMAT | Sqlite3.Rc.RANGE | Sqlite3.Rc.NOTADB | Sqlite3.Rc.UNKNOWN _ ->
-        Error (sqlite_error db "search memory")
-    in
-    rows [])
+let select_scored db ~count sql values =
+  Sql.rows db ~operation:"search memory" sql values (fun row ->
+    let ordinal = Sqlite3.column_int row 0 in
+    if ordinal < 0 || ordinal >= count
+    then Error (Index_unavailable "memory index returned an ordinal outside its input")
+    else Ok (ordinal, Sqlite3.column_double row 1))
 ;;
 
 let search db ~(memo : short_term_rows) ~filter compiled =
   let count = Array.length memo.claims in
-  let bind_query statement expression =
-    check db "bind memory query" (Sqlite3.bind statement 1 (Sqlite3.Data.TEXT expression))
-  in
   match compiled.trigram_expr, compiled.short_terms with
   | None, [] -> Error (Index_unavailable "empty search query")
   | Some expression, [] ->
     (match filter with
      | All_rows ->
        select_scored db ~count
-         ~sql:
-           "SELECT ordinal, bm25(memory_search) FROM memory_search WHERE memory_search MATCH ?1 \
-            ORDER BY bm25(memory_search), ordinal"
-         ~bind:(fun statement -> bind_query statement expression)
+         "SELECT ordinal, bm25(memory_search) FROM memory_search WHERE memory_search MATCH ?1 \
+          ORDER BY bm25(memory_search), ordinal"
+         [ Sqlite3.Data.TEXT expression ]
      | Excluding { owner; limit } ->
        select_scored db ~count
-         ~sql:
-           "SELECT ordinal, bm25(memory_search) FROM memory_search WHERE memory_search MATCH ?1 \
-            AND owner != ?2 ORDER BY bm25(memory_search), ordinal LIMIT ?3"
-         ~bind:(fun statement ->
-           let* () = bind_query statement expression in
-           let* () =
-             check db "bind excluded memory owner" (Sqlite3.bind statement 2 (Sqlite3.Data.TEXT owner))
-           in
-           check
-             db
-             "bind memory result limit"
-             (Sqlite3.bind statement 3 (Sqlite3.Data.INT (Int64.of_int limit)))))
+         "SELECT ordinal, bm25(memory_search) FROM memory_search WHERE memory_search MATCH ?1 \
+          AND owner != ?2 ORDER BY bm25(memory_search), ordinal LIMIT ?3"
+         [ Sqlite3.Data.TEXT expression
+         ; Sqlite3.Data.TEXT owner
+         ; Sqlite3.Data.INT (Int64.of_int limit)
+         ])
   | trigram_expr, (_ :: _ as short_terms) ->
     (* A row stays when the trigram terms match it or a short term hits it.
        Its score is the BM25 score (0 without a match) minus the short hits;
@@ -369,8 +304,8 @@ let search db ~(memo : short_term_rows) ~filter compiled =
       | None -> Ok []
       | Some expression ->
         select_scored db ~count
-          ~sql:"SELECT ordinal, bm25(memory_search) FROM memory_search WHERE memory_search MATCH ?1"
-          ~bind:(fun statement -> bind_query statement expression)
+          "SELECT ordinal, bm25(memory_search) FROM memory_search WHERE memory_search MATCH ?1"
+          [ Sqlite3.Data.TEXT expression ]
     in
     let short_hits = Array.make count 0 in
     List.iter
@@ -402,14 +337,9 @@ let search db ~(memo : short_term_rows) ~filter compiled =
 
 let create_table db texts =
   let* () =
-    match
-      Sqlite3.exec
-        db
-        "CREATE VIRTUAL TABLE memory_search USING \
-         fts5(ordinal UNINDEXED, owner UNINDEXED, claim, tokenize='trigram')"
-    with
-    | rc when Sqlite3.Rc.is_success rc -> Ok ()
-    | _ -> Error (sqlite_error db "create memory search index")
+    Sql.exec db ~operation:"create memory search index"
+      "CREATE VIRTUAL TABLE memory_search USING \
+       fts5(ordinal UNINDEXED, owner UNINDEXED, claim, tokenize='trigram')"
   in
   populate db texts
 ;;
@@ -592,56 +522,34 @@ let db_path ~keepers_dir ~keeper_id =
   Filename.concat keepers_dir (keeper_id ^ db_suffix)
 ;;
 
-let exec_ok db op sql =
-  let rc = Sqlite3.exec db sql in
-  if Sqlite3.Rc.is_success rc then Ok () else Error (sqlite_error db op)
-;;
-
-let step_done db op stmt =
-  let rc = Sqlite3.step stmt in
-  if rc = Sqlite3.Rc.DONE then Ok () else Error (sqlite_error db op)
-;;
-
-let persistent_schema_initialized db =
-  with_statement db
-    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'keeper_memory_fts' LIMIT 1"
-    (fun stmt ->
-       let rc = Sqlite3.step stmt in
-       if rc = Sqlite3.Rc.ROW
-       then Ok true
-       else if rc = Sqlite3.Rc.DONE
-       then Ok false
-       else Error (sqlite_error db "check persistent fts schema"))
-;;
-
 (* The writer creates this file with this journal and readers open it with it. *)
 let sqlite_journal = Sqlite_file.Wal
 
 let init_persistent_schema db =
-  let* () = exec_ok db "pragma busy_timeout" "PRAGMA busy_timeout=5000;" in
-  let* () = exec_ok db "pragma synchronous" "PRAGMA synchronous=NORMAL;" in
-  let* ready = persistent_schema_initialized db in
+  let* () = Sql.exec db ~operation:"pragma busy_timeout" "PRAGMA busy_timeout=5000;" in
+  let* () = Sql.exec db ~operation:"pragma synchronous" "PRAGMA synchronous=NORMAL;" in
+  let* ready = Sql.table_exists db "keeper_memory_fts" in
   if ready
   then Ok ()
   else (
     (* auto_vacuum must be set before the first table is created so SQLite
        persists INCREMENTAL (2) in the header; on an already populated database
        this pragma is a silent no-op. *)
-    let* () = exec_ok db "pragma auto_vacuum" "PRAGMA auto_vacuum=INCREMENTAL;" in
+    let* () = Sql.exec db ~operation:"pragma auto_vacuum" "PRAGMA auto_vacuum=INCREMENTAL;" in
     let* () =
       Sqlite_file.set_journal db sqlite_journal
       |> Result.map_error (fun error ->
         Index_unavailable ("pragma journal_mode: " ^ Sqlite_file.journal_error_to_string error))
     in
     let* () =
-      exec_ok db "create fts_meta"
+      Sql.exec db ~operation:"create fts_meta"
         "CREATE TABLE IF NOT EXISTS fts_meta (\
            id INTEGER PRIMARY KEY CHECK (id = 1),\
            revision INTEGER NOT NULL,\
            content_sha256 TEXT NOT NULL\
          );"
     in
-    exec_ok db "create persistent fts5"
+    Sql.exec db ~operation:"create persistent fts5"
       "CREATE VIRTUAL TABLE IF NOT EXISTS keeper_memory_fts USING \
        fts5(ordinal UNINDEXED, memory_id UNINDEXED, category UNINDEXED, claim, tokenize='trigram');")
 ;;
@@ -665,45 +573,23 @@ let facts_content_sha256 (facts : Keeper_memory_os_types.fact list) =
 ;;
 
 let read_stored_meta db =
-  with_statement db "SELECT revision, content_sha256 FROM fts_meta WHERE id = 1" (fun stmt ->
-    let rc = Sqlite3.step stmt in
-    if rc = Sqlite3.Rc.ROW
-    then Ok (Some (Sqlite3.column_int stmt 0, Sqlite3.column_text stmt 1))
-    else if rc = Sqlite3.Rc.DONE
-    then Ok None
-    else Error (sqlite_error db "read fts_meta"))
-;;
-
-let with_transaction db ~begin_op ~begin_sql f =
-  let* () = exec_ok db begin_op begin_sql in
-  match f () with
-  | Ok value ->
-    (match exec_ok db "commit" "COMMIT;" with
-     | Ok () -> Ok value
-     | Error err ->
-       ignore (Sqlite3.exec db "ROLLBACK;" : Sqlite3.Rc.t);
-       Error err)
-  | Error err ->
-    ignore (Sqlite3.exec db "ROLLBACK;" : Sqlite3.Rc.t);
-    Error err
-  | exception exn ->
-    let bt = Printexc.get_raw_backtrace () in
-    ignore (Sqlite3.exec db "ROLLBACK;" : Sqlite3.Rc.t);
-    Printexc.raise_with_backtrace exn bt
+  Sql.first db ~operation:"read fts_meta"
+    "SELECT revision, content_sha256 FROM fts_meta WHERE id = 1" []
+    (fun stmt -> Ok (Sqlite3.column_int stmt 0, Sqlite3.column_text stmt 1))
 ;;
 
 let incremental_vacuum_pages = 256
 let incremental_vacuum_sql = Printf.sprintf "PRAGMA incremental_vacuum(%d);" incremental_vacuum_pages
 
 let run_post_rebuild_maintenance db ~keeper_id =
-  (match exec_ok db "incremental_vacuum" incremental_vacuum_sql with
+  (match Sql.exec db ~operation:"incremental_vacuum" incremental_vacuum_sql with
    | Ok () -> ()
    | Error err ->
      Log.Keeper.debug
        ~keeper_name:keeper_id
        "memory search index incremental_vacuum skipped: %s"
        (error_to_string err));
-  match exec_ok db "wal_checkpoint" "PRAGMA wal_checkpoint(PASSIVE);" with
+  match Sql.exec db ~operation:"wal_checkpoint" "PRAGMA wal_checkpoint(PASSIVE);" with
   | Ok () -> ()
   | Error err ->
     Log.Keeper.debug
@@ -723,52 +609,31 @@ let sync_facts_in_transaction db ?revision ~expected_sha (facts : Keeper_memory_
       | None, Some (existing_rev, _) -> existing_rev
       | None, None -> 0
     in
-    let* () = exec_ok db "clear fts" "DELETE FROM keeper_memory_fts;" in
-    let* count =
-      with_statement db
-        "INSERT INTO keeper_memory_fts(ordinal, memory_id, category, claim) VALUES (?1, ?2, ?3, ?4)"
-        (fun stmt ->
-           let rec loop idx = function
-             | [] -> Ok idx
-             | (fact : Keeper_memory_os_types.fact) :: rest ->
-               let* () =
-                 check db "bind ordinal"
-                   (Sqlite3.bind stmt 1 (Sqlite3.Data.INT (Int64.of_int idx)))
-               in
-               let* () =
-                 check db "bind memory_id"
-                   (Sqlite3.bind stmt 2 (Sqlite3.Data.TEXT (Keeper_memory_os_types.memory_id fact)))
-               in
-               let* () =
-                 check db "bind category"
-                   (Sqlite3.bind stmt 3
-                      (Sqlite3.Data.TEXT (Keeper_memory_os_types.category_to_string fact.category)))
-               in
-               let* () = check db "bind claim" (Sqlite3.bind stmt 4 (Sqlite3.Data.TEXT fact.claim)) in
-               let* () = step_done db "insert fts row" stmt in
-               let* () = check db "reset fts insert" (Sqlite3.reset stmt) in
-               loop (idx + 1) rest
-           in
-           loop 0 facts)
-    in
+    let* () = Sql.exec db ~operation:"clear fts" "DELETE FROM keeper_memory_fts;" in
     let* () =
-      with_statement db
+      Sql.run_each db ~operation:"insert fts row"
+        "INSERT INTO keeper_memory_fts(ordinal, memory_id, category, claim) VALUES (?1, ?2, ?3, ?4)"
+        (List.to_seq facts
+         |> Seq.mapi (fun ordinal (fact : Keeper_memory_os_types.fact) ->
+           [ Sqlite3.Data.INT (Int64.of_int ordinal)
+           ; Sqlite3.Data.TEXT (Keeper_memory_os_types.memory_id fact)
+           ; Sqlite3.Data.TEXT (Keeper_memory_os_types.category_to_string fact.category)
+           ; Sqlite3.Data.TEXT fact.claim
+           ]))
+    in
+    let+ () =
+      Sql.run db ~operation:"upsert fts_meta"
         "INSERT INTO fts_meta(id, revision, content_sha256) VALUES (1, ?1, ?2) \
          ON CONFLICT(id) DO UPDATE SET revision = excluded.revision, content_sha256 = excluded.content_sha256"
-        (fun stmt ->
-           let* () =
-             check db "bind rev" (Sqlite3.bind stmt 1 (Sqlite3.Data.INT (Int64.of_int stored_revision)))
-           in
-           let* () = check db "bind sha" (Sqlite3.bind stmt 2 (Sqlite3.Data.TEXT expected_sha)) in
-           step_done db "upsert fts_meta" stmt)
+        [ Sqlite3.Data.INT (Int64.of_int stored_revision); Sqlite3.Data.TEXT expected_sha ]
     in
-    Ok (count, true)
+    List.length facts, true
 ;;
 
 let sync_facts_on_db db ~keeper_id ?revision (facts : Keeper_memory_os_types.fact list) =
   let expected_sha = facts_content_sha256 facts in
   let* count, rebuilt =
-    with_transaction db ~begin_op:"begin immediate" ~begin_sql:"BEGIN IMMEDIATE;" (fun () ->
+    Sql.transaction db Write (fun () ->
       sync_facts_in_transaction db ?revision ~expected_sha facts)
   in
   if rebuilt then run_post_rebuild_maintenance db ~keeper_id;
@@ -829,77 +694,50 @@ let query_persistent_db db ~query ~limit =
        curator-ranks-each-short-term-once), so the two indexes answer alike
        for any claim bytes and no query depends on a SQL LIKE expression
        whose depth grows with its terms. *)
-    let* sql =
+    let* sql, values =
       match compiled.trigram_expr, compiled.short_terms with
       | None, [] -> Error (Index_unavailable "empty search query")
-      | Some _, [] ->
+      | Some expr, [] ->
         Ok
-          "SELECT ordinal, memory_id, category, claim, bm25(keeper_memory_fts) \
-           FROM keeper_memory_fts WHERE keeper_memory_fts MATCH ?1 \
-           ORDER BY bm25(keeper_memory_fts), ordinal LIMIT ?2"
+          ( "SELECT ordinal, memory_id, category, claim, bm25(keeper_memory_fts) \
+             FROM keeper_memory_fts WHERE keeper_memory_fts MATCH ?1 \
+             ORDER BY bm25(keeper_memory_fts), ordinal LIMIT ?2"
+          , [ Sqlite3.Data.TEXT expr; Sqlite3.Data.INT (Int64.of_int limit) ] )
       | None, _ :: _ ->
-        Ok "SELECT ordinal, memory_id, category, claim, NULL FROM keeper_memory_fts ORDER BY ordinal"
-      | Some _, _ :: _ ->
         Ok
-          (Printf.sprintf
-             "%sSELECT m.ordinal, m.memory_id, m.category, m.claim, f.score \
-              FROM keeper_memory_fts AS m \
-              LEFT JOIN f ON m.rowid = f.rowid"
-             (matched_once ~table:"keeper_memory_fts" ~match_param:1))
+          ( "SELECT ordinal, memory_id, category, claim, NULL FROM keeper_memory_fts ORDER BY ordinal"
+          , [] )
+      | Some expr, _ :: _ ->
+        Ok
+          ( Printf.sprintf
+              "%sSELECT m.ordinal, m.memory_id, m.category, m.claim, f.score \
+               FROM keeper_memory_fts AS m \
+               LEFT JOIN f ON m.rowid = f.rowid"
+              (matched_once ~table:"keeper_memory_fts" ~match_param:1)
+          , [ Sqlite3.Data.TEXT expr ] )
     in
-    with_statement db sql (fun stmt ->
-      let* () =
-        match compiled.trigram_expr, compiled.short_terms with
-        | Some expr, [] ->
-          let* () = check db "bind match" (Sqlite3.bind stmt 1 (Sqlite3.Data.TEXT expr)) in
-          check db "bind limit" (Sqlite3.bind stmt 2 (Sqlite3.Data.INT (Int64.of_int limit)))
-        | None, (_ : string list) -> Ok ()
-        | Some expr, _ :: _ -> check db "bind match" (Sqlite3.bind stmt 1 (Sqlite3.Data.TEXT expr))
-      in
-      let rec collect acc =
-        let rc = Sqlite3.step stmt in
-        if rc = Sqlite3.Rc.ROW
-        then (
-          let ordinal = Sqlite3.column_int stmt 0 in
-          let memory_id = Sqlite3.column_text stmt 1 in
-          let category = Sqlite3.column_text stmt 2 in
-          let claim = Sqlite3.column_text stmt 3 in
-          match compiled.trigram_expr, compiled.short_terms with
-          | _, [] ->
-            let score = Sqlite3.column_double stmt 4 in
-            collect ((ordinal, { memory_id; claim; category; score }) :: acc)
-          | None, short_terms ->
-            let short_hits = count_short_term_hits claim short_terms in
-            if short_hits > 0
-            then
-              collect
-                ((ordinal, { memory_id; claim; category; score = -.float_of_int short_hits }) :: acc)
-            else collect acc
-          | Some _, short_terms ->
-            let* trigram_score = column_opt_double stmt 4 in
-            let short_hits = count_short_term_hits claim short_terms in
-            if Option.is_some trigram_score || short_hits > 0
-            then (
-              let score = Option.value trigram_score ~default:0.0 -. float_of_int short_hits in
-              collect ((ordinal, { memory_id; claim; category; score }) :: acc))
-            else collect acc)
-        else if rc = Sqlite3.Rc.DONE
-        then (
-          match compiled.short_terms with
-          | [] -> Ok (List.rev acc)
-          | _ :: _ ->
-            let sorted =
-              List.sort
-                (fun (oa, ha) (ob, hb) ->
-                   match Float.compare ha.score hb.score with
-                   | 0 -> Int.compare oa ob
-                   | c -> c)
-                acc
-            in
-            Ok (List.take limit sorted))
-        else Error (sqlite_error db "search persistent memory")
-      in
-      collect [])
+    (* A row counts when the trigram terms match it or a short term hits it. *)
+    let+ hits =
+      Sql.fold db ~operation:"search persistent memory" sql values ~init:[] (fun hits stmt ->
+        let claim = Sqlite3.column_text stmt 3 in
+        let+ trigram_score = column_opt_double stmt 4 in
+        let short_hits = count_short_term_hits claim compiled.short_terms in
+        if Option.is_none trigram_score && short_hits = 0
+        then hits
+        else
+          ( Sqlite3.column_int stmt 0
+          , { memory_id = Sqlite3.column_text stmt 1
+            ; claim
+            ; category = Sqlite3.column_text stmt 2
+            ; score = Option.value trigram_score ~default:0.0 -. float_of_int short_hits
+            } )
+          :: hits)
+    in
+    (match compiled.short_terms with
+     | [] -> List.rev hits
+     | _ :: _ ->
+       List.sort (fun (a, hit_a) (b, hit_b) -> compare_hit (a, hit_a.score) (b, hit_b.score)) hits
+       |> List.take limit)
 ;;
 
 (* Opens through Sqlite_file.open_reader with the journal
@@ -935,7 +773,7 @@ let rank_cached_facts ~keepers_dir ~keeper_id ~query (facts : Keeper_memory_os_t
      snapshot (zero write locks, zero rebuilds). *)
   let ro_attempt =
     open_persistent_db_ro ~keepers_dir ~keeper_id (fun db ->
-      with_transaction db ~begin_op:"begin deferred" ~begin_sql:"BEGIN DEFERRED;" (fun () ->
+      Sql.transaction db Read (fun () ->
         let* stored = read_stored_meta db in
         match stored with
         | Some (_, sha) when String.equal sha expected_sha ->
@@ -948,7 +786,7 @@ let rank_cached_facts ~keepers_dir ~keeper_id ~query (facts : Keeper_memory_os_t
   | Ok (Some None) | Ok None | Error _ ->
     open_persistent_db ~keepers_dir ~keeper_id (fun db ->
       let* hits, rebuilt =
-        with_transaction db ~begin_op:"begin immediate" ~begin_sql:"BEGIN IMMEDIATE;" (fun () ->
+        Sql.transaction db Write (fun () ->
           let* (_ : int), rebuilt = sync_facts_in_transaction db ~expected_sha facts in
           let* rows = query_persistent_db db ~query ~limit:(List.length facts) in
           Ok (List.map (fun (ordinal, hit) -> ordinal, hit.score) rows, rebuilt))

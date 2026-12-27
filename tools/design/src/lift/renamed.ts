@@ -87,7 +87,7 @@ export function renamed({ name, about, sheets, readings, seen, scheme, made }: O
     const mine = made.filter(c => !kept.has(c)), carried = new Set(mine.flatMap(c => c.own ?? []))
     const { decisions, stay } = decisionsOf(mine, rolesOf(mine, readings.wide, seen), [...own].filter(p => !carried.has(p)), sheets.screen)
     if (!decisions.length) return undefined
-    const lines = linesOf(decisions, readings, said), { read, values, plainly, refused } = draft({ name, about, screen: screenText(sheets.screen) }, lines)
+    const lines = linesOf(decisions, readings, sheets), { read, values, plainly, refused } = draft({ name, about, screen: screenText(sheets.screen) }, lines)
     for (const [line, why] of refused) for (const c of decisions.find(d => d.name === line.name)?.choices ?? []) kept.set(c, why)
     if (refused.size) continue
 

@@ -5,7 +5,7 @@
 // place stands beside its token under $extensions.
 import { type Colour, fitted, toHex } from '../colour.ts'
 import { cssName, plain } from '../css.ts'
-import { type Expression, namesIn, type Span, type Value } from '../expression.ts'
+import { type Expression, namesIn, saysOwn, type Span, type Value } from '../expression.ts'
 import { type Definition, FACETS } from '../foundation.ts'
 import type { Loss, Outcome } from '../loss.ts'
 import { madeFor } from '../values.ts'
@@ -16,7 +16,7 @@ const SCHEMA = 'https://www.designtokens.org/schemas/2025.10/format.json'
 /** The key of what we write beside a token. */
 export const OURS = 'masc.design-studio'
 
-type Json = string | number | readonly Json[] | { readonly [name: string]: Json }
+type Json = string | number | boolean | readonly Json[] | { readonly [name: string]: Json }
 interface Token { readonly $type?: string; readonly $value: Json }
 
 const TURN = 360
@@ -81,6 +81,7 @@ export function tokens(decided: Decided): { readonly light: string; readonly dar
     const made = madeOf(d, dark), value = valueOf(decided, d.name, dark), lost = lossOf(made, value)
     const beside = {
       ...(lost && namesIn(made).length ? { made: writtenOf(d, dark) } : {}),
+      ...(saysOwn(made) ? { own: true } : {}),
       ...(lost && isNumber(value) && grows(value) ? { narrowest: short(value.narrow), widest: short(value.wide) } : {}),
       ...(lost && isNumber(value) && NO_PLACE.has(value.unit) ? { unit: value.unit } : {}),
       // The file for a light screen can be read back alone.

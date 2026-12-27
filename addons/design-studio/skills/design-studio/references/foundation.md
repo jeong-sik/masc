@@ -61,9 +61,14 @@ keep area(glaze) <= 4%                                             because cobal
 | `"Gowun Batang", serif` | Families in the order of choice, the generic one without quotes. Any family of Google Fonts, and Pretendard (also JP and Std), SUIT, SUITE, Wanted Sans, D2Coding and Spoqa Han Sans Neo |
 | `curve(0.2, 0, 0, 1)` | An easing |
 | `shadow(0, 2px, 12px, alpha(ink, 12%))` | Across, down, blur, colour |
+| `own("Noto Sans KR", sans-serif)` | Families that are drawn as large as they are by themselves. Only for the fonts of a product that is there already |
 
 Faces are levelled: at one size the letters of every family come out equally high, so a face that
 is drawn small needs no larger number. `font-weight` picks the nearest weight that the family has.
+
+A product draws its fonts as they are, so what is read from one has them in `own( )`: 16px are as
+large in the drawing as they are there. Leave it so, and write a new design without it. A font has
+one size in a page, so one line with `own( )` counts for its fonts wherever they stand.
 
 ## Promises
 

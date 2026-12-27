@@ -53,7 +53,8 @@ choose between two or three of them.
 - A..B runs from the narrowest screen to the widest. It has to come to px: 16px..18px, or
   text.size * (1.3..1.1). Units are px em ms % deg, or none.
 - alpha(A, 20%)  over(ground, A, B) the one that reads better  clear(A, ground, 4.5) A until it reads
-  shadow(x, y, blur, A)  curve(4 numbers). A ground lets nothing through, nor does A in area(A).
+  shadow(x, y, blur, A)  curve(4 numbers)  own("Noto Sans KR", sans-serif) only for fonts that a product
+  has already: as large as they are there. A ground lets nothing through, nor does A in area(A).
   The headings are colour type scale space shape motion.
 - A typeface comes by its name, without a link or @font-face: any family of Google Fonts, and Pretendard,
   SUIT, Wanted Sans and D2Coding, which are not there.

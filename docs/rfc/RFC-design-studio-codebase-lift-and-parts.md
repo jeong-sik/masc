@@ -66,7 +66,7 @@ Design Studio는 내보내기(`design_release`와 `carry.ts`)까지 끝냈다. �
      - `lang`: 호출자가 `design_import`에 `lang`을 넘기면 그 값을 쓴다. 생략하면 `sheet.html`·`page.html`·`specimen.html`의 `<html lang="...">` 속성에서 읽는다. 둘 다 없거나 `Words.is_lang`을 통과하지 못하면 임의 기본값을 넣지 않고 `unreadable`로 거절한다.
      - `frames`: 호출자가 `frames`를 넘기면 그 값을 쓴다. 생략하면 `drawings/*.webp` 파일명(`carry.ts:113`의 `inPath(frame)`)에서 유효한 프레임 이름으로 역매핑한다. `drawings/`가 비어 있거나 역매핑에 실패하면 `unreadable`로 거절하고 `frames` 인자 명시를 요구한다.
      - `Loss` 이월: `release.json`의 기존 `lost` 항목을 새 `lift`의 `Loss` 원장에 그대로 옮긴다. `sheet.html`에서 `sheetFile()`이 인라인 확장한 비-커스텀엘리먼트 부품과 `pictures/` 역치환도 `in: "release_tar", outcome: "approximated"`로 남긴다.
-   - `tokens`에 `tools/design/src/carry/tokens.ts:17,80-95`가 기록한 `$extensions["masc.design-studio"]`가 있으면 `screens.narrowest`/`widest`, `names`(점 표기 복원), `made`(관계 수식), `dark`, `unit`을 그대로 되살린다.
+   - `tokens`에 `tools/design/src/carry/tokens.ts:17,80-95`가 기록한 `$extensions["masc.design-studio"]`가 있으면 `screens.narrowest`/`widest`, `names`(점 표기 복원), `made`(관계 수식), `dark`, `unit`, `own`(제 크기로 그리는 글꼴)을 그대로 되살린다.
    - `css`에 `tools/design/src/carry/styles.ts:31`이 남긴 `/* because ... */` 주석이 있으면 까닭을 복원한다.
    - **`tailwind` 단독 입력과 짝 입력 분리**: `tools/design/src/carry/tailwind.ts:78-101`이 내보내는 `tailwind.css`는 값이 모두 `var(--...)` 참조(`tailwind.ts:86`)이며 Tailwind 클래스가 없는 토큰은 빠진다(`tailwind.ts:80-82`). 따라서 단독 `tailwind.css`로는 전체 토대와 수식을 복원할 수 없다.
      - **단독 `tailwind.css`**: `@theme` 안에 리터럴 값(`#hex`, `oklch(...)`, `px`, `ms`, 글꼴명)이 직접 적힌 외부 Tailwind v4 테마만 정의로 올린다. 값이 `var(--...)`뿐인 줄은 값을 지어내지 않고 미해결 참조마다 `Loss`에 `in: "tailwind.css", outcome: "dropped"`로 적는다. 누락된 비-Tailwind 토큰·관계 수식·다크 값·`keep` 약속도 복원 불가 항목으로 명시한다.
@@ -74,6 +74,7 @@ Design Studio는 내보내기(`design_release`와 `carry.ts`)까지 끝냈다. �
 2. **외부 코드베이스 추출**:
    - `css`와 `page`의 `<style>` 블록은 기존 `tools/design/src/syntax.ts` 파서로 선언을 읽는다.
    - 색(`#hex`, `rgb()`, `hsl()`, `oklch()`), 글꼴(`font-family`), 크기·여백·모서리(`px`, `em`, `ms`, `%`, `deg`), 그림자(`box-shadow`)를 값 종류별로 `FACETS`(`colour`, `type`, `scale`, `space`, `shape`, `motion`)에 배치한다.
+   - 글꼴 목록은 `own("Pretendard", sans-serif)`처럼 `own( )`으로 감싼다. 엔진은 이름으로 가져온 글꼴의 글자 높이를 같게 맞춰 그리지만, 제품은 글꼴을 만든 그대로 쓴다. 감싼 글꼴은 맞추지 않으므로 제품의 16px 글이 시안에서도 같은 크기로 나온다. 스튜디오에서 나갔던 목록은 적힌 그대로 둔다.
    - `clamp(a, b, c)`가 `foundation.ts`의 선형 유동 범위(`a..c`)와 일치하면 범위식으로 복원한다. 일치하지 않으면 넓은 화면 값으로 근사하고 `Loss`에 `approximated`로 적는다.
    - `calc(var(--a) * k)`나 `color-mix(in oklch, var(--a) p%, var(--b))`가 `expression.ts:24`의 `CALLS`(`mix`, `alpha`, `over`, `clear`, `shadow`)와 사칙연산으로 표현되면 수식으로 올린다.
 3. **까닭을 지어내지 않는다**:

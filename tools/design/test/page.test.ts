@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { fold } from '../src/board.ts'
+import { facesIn } from '../src/carry/fonts.ts'
 import { compose } from '../src/compose.ts'
 import { startBrowser } from '../src/eyes/browser.ts'
 import { allOf, draw, TALLEST } from '../src/eyes/look.ts'
@@ -10,6 +11,9 @@ import type { Pixels } from '../src/eyes/png.ts'
 import { LOST, MARK, MEANT } from '../src/expand.ts'
 import { ground } from '../src/ground.ts'
 import { toNumber } from '../src/share.ts'
+import { openHand } from '../src/studio.ts'
+import { decided } from './decided.ts'
+import { letterless } from './letterless.ts'
 import { browser, drawing, start } from './program.ts'
 
 test('a page whose names hide those of its document is read like any other', { ...drawing, timeout: 300_000 }, async t => {
@@ -78,6 +82,15 @@ test('what nobody changed is painted the same to the last point', { ...drawing, 
   const painted = async () => { const page = await draw(eyes, html); try { await page.see(DESK); return Buffer.from((await page.pixels()).data) } finally { await page.close() } }
   const first = await painted()
   assert.ok(first.equals(await painted()))
+})
+
+test('a font that the foundation leaves as large as it is by itself is not levelled, and every other one is', { ...drawing, timeout: 120_000 }, async t => {
+  const eyes = await startBrowser(browser!), level = { hangul: 0.9, capital: 0.7, middle: 0.38 }
+  t.after(() => eyes.close())
+  const hand = openHand(eyes, { wear: async ({ stack: [family = ''] }) => ({ cuts: [{ family, weight: '400', italic: false, stretch: undefined, level, data: letterless() }], unfetched: [], lacking: [] }) })
+  const foundation = decided('foundation sign\ntype\n  title.face = own("Inter", sans-serif)\n  text.face = "Gowun Batang", serif')
+  const { page } = await hand.make({ html: '<style>h1 { font-family: var(--title-face) }</style><h1>느린빵</h1><p>목요일</p>', lang: 'ko', foundation, parts: [], assets: new Map(), frames: [PHONE] })
+  assert.deepEqual(new Map(facesIn(page).map(f => [f.family, f.isLevelled])), new Map([['Inter', false], ['Gowun Batang', true]]))
 })
 
 test('letters keep the shape that their font gives them, and are not moved to the rows of a screen', { ...drawing, timeout: 120_000 }, async t => {

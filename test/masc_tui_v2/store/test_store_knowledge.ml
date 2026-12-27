@@ -855,9 +855,8 @@ let test_media_viewer_follows_artifact_dive_target () =
          | _ -> false)
        cmds_hist_export);
   (* So do the keys of the media view, which shows that revision. *)
-  let has = List.exists in
   Alcotest.(check bool) "Media_viewer [H] copies the hash of the revision it shows" true
-    (has
+    (List.exists
        (function
          | Cmd.Copy_clipboard s -> String.equal s "rev1-sha256-historical"
          | _ -> false)
@@ -867,13 +866,47 @@ let test_media_viewer_follows_artifact_dive_target () =
       Alcotest.(check bool)
         (Printf.sprintf "Media_viewer [%s] exports the revision it shows" ch)
         true
-        (has
+        (List.exists
            (function
              | Cmd.Export_artifact { revision = Some 1; filename_stem; _ } ->
                  String.equal filename_stem "Historical Title"
              | _ -> false)
            (snd (step_char ch m_hist))))
     [ "e"; "o" ];
+  let confirm m = Update_actions.execute_action ~now:t1 m Keymap.Context_primary_action in
+  let _, first = confirm m_hist in
+  (match first with
+   | [ Cmd.Http_get { req = Cmd.Get_artifact_checks; _ } ] -> ()
+   | _ -> Alcotest.fail "before any listing, request only the check records");
+  let mark (a : Wire_artifacts.artifact_entry) change_id : Wire_artifacts.artifact_check =
+    { id = a.id; revision = a.revision; body_sha256 = a.body.sha256; change_id;
+      checked = true; changed_by = "alpha"; changed_at = "2026-12-26T00:00:00Z" }
+  in
+  let listed = mark art_dive "listed" and opened = mark art_hist "opened" in
+  let with_checks checks =
+    let knowledge =
+      Knowledge_documents_store.apply_artifact_checks ~observed_at:t1
+        { checks; unreadable = [ "missing.json", "unreadable" ] } m_hist.knowledge
+    in
+    { m_hist with knowledge }
+  in
+  let missing, blocked = confirm (with_checks [ listed ]) in
+  Alcotest.(check bool) "the listed revision cannot stand in for an unreadable open revision"
+    true (List.is_empty blocked && Incidents.count missing.incidents > Incidents.count m_hist.incidents);
+  let _, changed = confirm (with_checks [ listed; opened ]) in
+  (match changed with
+   | [ Cmd.Http_post
+         { req = Cmd.Post_artifact_check
+             { id; revision; body_sha256; checked; expected_change_id; expected_workspace }; _ } ] ->
+       Alcotest.(check (option (pair string string))) "the workspace the viewer opened"
+         (Some (ws_id.base_path, ws_id.masc_root)) expected_workspace;
+       Alcotest.(check string) "open publication" art_hist.id id;
+       Alcotest.(check int) "open revision" art_hist.revision revision;
+       Alcotest.(check string) "open body" art_hist.body.sha256 body_sha256;
+       Alcotest.(check bool) "the open revision's mark is cleared" false checked;
+       Alcotest.(check (option string)) "only the open mark may change"
+         (Some opened.change_id) expected_change_id
+   | _ -> Alcotest.fail "a readable open revision must send exactly one check");
   (* Filtered-empty list leaves focused_artifact = None and emits 0 cmds. *)
   let m_filtered_empty =
     {

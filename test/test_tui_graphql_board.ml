@@ -89,8 +89,13 @@ let with_board_workspace f =
       open_board ~base_path;
       f ~base_path ~config)
 
+let max_get_path_bytes = 7_500
+
 let ask_path ~config ?(board_reader = Board_access.Operator) path =
   let uri = Uri.of_string path in
+  Alcotest.(check string) "Board read endpoint" "/graphql" (Uri.path uri);
+  Alcotest.(check bool) "Board request fits the GET budget" true
+    (String.length path <= max_get_path_bytes);
   let query =
     match Uri.get_query_param uri "query" with
     | Some q -> q
@@ -148,9 +153,10 @@ let expect_err label = function
   | Error msg -> msg
   | Ok _ -> Alcotest.failf "%s: expected Error, got Ok" label
 
-let feed ~config ?board_reader ?hearth ?(signal_only = false) ?(limit = 10) () =
+let feed ~config ?board_reader ?(sort_by = Wire_board.Sort_recent) ?hearth
+    ?(signal_only = false) ?(limit = 10) () =
   Wire_board.board_list_path ~limit
-    { Wire_board.Feed_filter.sort_by = Wire_board.Sort_recent; hearth; signal_only }
+    { Wire_board.Feed_filter.sort_by; hearth; signal_only }
   |> ask_path ~config ?board_reader
   |> Wire_board.decode_board_feed ~observed_at
   |> expect_ok "board feed"
@@ -224,6 +230,23 @@ let test_the_feed_is_the_readers_page () =
   Alcotest.(check (list string)) "as many as asked" [ elsewhere ] (ids short);
   Alcotest.(check bool) "and there are more" true short.has_more;
   Alcotest.(check bool) "nothing after the last" false (page ()).has_more
+
+let test_the_sort_order_selects_the_first_post () =
+  with_board_workspace @@ fun ~base_path:_ ~config ->
+  let discussed = create_post ~hearth:"ops" ~title:"Question" "How?" in
+  ignore
+    (add_comment ~reader:Board_access.Operator ~post_id:discussed ~author:"bob"
+       "Here is how" : string);
+  let recent = create_post ~hearth:"ops" ~title:"Update" "Done" in
+  let first (sort_by : Wire_board.board_sort) =
+    let page = feed ~config ~sort_by ~hearth:"ops" ~signal_only:true ~limit:1 () in
+    Alcotest.(check bool) "the second post is on the next page" true page.has_more;
+    ids page
+  in
+  Alcotest.(check (list string)) "newest first" [ recent ]
+    (first Wire_board.Sort_recent);
+  Alcotest.(check (list string)) "most replies first" [ discussed ]
+    (first Wire_board.Sort_discussed)
 
 (* The rows that were read are listed, and the page names what was not. *)
 let test_a_feed_names_what_was_not_read () =
@@ -434,6 +457,8 @@ let () =
   Alcotest.run "TUI Board reads"
     [ ( "feed"
       , [ quick "the page a reader asked for" test_the_feed_is_the_readers_page
+        ; quick "the sort order selects the first post"
+            test_the_sort_order_selects_the_first_post
         ; quick "a post brings the ones it continues"
             test_a_post_brings_the_ones_it_continues
         ; quick "a feed names what was not read"

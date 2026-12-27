@@ -202,8 +202,9 @@ let test_goal_confirmation_names_the_proof () =
 
 let test_wire_work () =
   (* Hand JSON kept: atdgen writes unions as ["Tag", {...}], not the GraphQL [__typename] wire shape this decode normalizes. *)
-  let valid_goal_graphql =
-    parse_json
+  let read_goal kind resume =
+    let resume_phase = match resume with None -> `Null | Some name -> `String name in
+    let json = Printf.sprintf
       {|{
         "data": {
           "planning": {
@@ -218,7 +219,7 @@ let test_wire_work () =
                 "procedure": "Run capture_tui.py",
                 "dueDate": null,
                 "priority": 1,
-                "phase": { "kind": "PAUSED", "resumePhase": "VERIFYING" },
+                "phase": { "kind": %S, "resumePhase": %s },
                 "lastReviewNote": null,
                 "lastReviewAt": null,
                 "createdAt": "2026-11-20T00:00:00Z",
@@ -230,51 +231,25 @@ let test_wire_work () =
             "taskBacklog": { "todo": 0, "claimed": 0, "inProgress": 0, "awaitingVerification": 0, "done": 0, "cancelled": 0 }
           }
         }
-      }|}
+      }|} kind (Yojson.Safe.to_string resume_phase)
+    in
+    Wire_planning.decode_planning_graphql ~observed_at:t0 (parse_json json)
   in
-  let valid_snap, _ =
-    expect_ok "valid goal via GraphQL"
-      (Wire_planning.decode_planning_graphql ~observed_at:t0 valid_goal_graphql)
+  let check_resume kind expected =
+    let snapshot, _ = expect_ok kind (read_goal kind (Some "VERIFYING")) in
+    match snapshot.goals with
+    | [ goal ] ->
+        Alcotest.(check string) "id for transitions" "goal-1" goal.id;
+        Alcotest.(check string) "node for confirmation" "node-goal-1" goal.node_id;
+        Alcotest.(check bool) "resume verification" true (goal.phase = expected)
+    | _ -> Alcotest.fail "expected the queried Goal"
   in
-  let g = List.hd valid_snap.goals in
-  Alcotest.(check bool) "paused resume verifying" true
-    (g.phase = Wire_goals.Paused Wire_goals.Resume_verifying);
-  (* Suspended PAUSED goal without resumePhase MUST be rejected *)
-  (* Hand JSON kept: resumePhase is deliberately null, and the payload is in [__typename] wire shape. *)
-  let bad_paused_graphql =
-    parse_json
-      {|{
-        "data": {
-          "planning": {
-            "__typename": "PlanningSnapshot",
-            "goals": [
-              {
-                "id": "node-g-bad",
-                "goalId": "g-bad",
-                "criterionRevision": "rev-1",
-                "title": "Bad",
-                "measure": { "__typename": "GoalDoneWhenMeasure", "condition": "m" },
-                "procedure": "p",
-                "dueDate": null,
-                "priority": 1,
-                "phase": { "kind": "PAUSED", "resumePhase": null },
-                "lastReviewNote": null,
-                "lastReviewAt": null,
-                "createdAt": "2026-11-20T00:00:00Z",
-                "updatedAt": "2026-11-22T05:00:00Z",
-                "criterionReview": { "__typename": "GoalCriterionReviewUnchecked", "unchecked": true },
-                "verification": { "__typename": "GoalVerificationRecord", "completion": { "__typename": "GoalCompletionIdle", "idle": true } }
-              }
-            ],
-            "taskBacklog": { "todo": 0, "claimed": 0, "inProgress": 0, "awaitingVerification": 0, "done": 0, "cancelled": 0 }
-          }
-        }
-      }|}
-  in
-  ignore
-    (expect_err "reject paused goal missing resumePhase"
-       (Wire_planning.decode_planning_graphql ~observed_at:t0 bad_paused_graphql)
-      : string);
+  check_resume "PAUSED" (Wire_goals.Paused Wire_goals.Resume_verifying);
+  check_resume "BLOCKED" (Wire_goals.Blocked Wire_goals.Resume_verifying);
+  List.iter
+    (fun (kind, resume) ->
+       ignore (expect_err ("invalid resumePhase for " ^ kind) (read_goal kind resume) : string))
+    [ "PAUSED", None; "BLOCKED", None; "EXECUTING", Some "VERIFYING" ];
   (* Task missing priority MUST fail (zero silent default) *)
   ignore
     (expect_err "reject task missing priority"

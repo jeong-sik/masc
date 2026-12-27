@@ -210,7 +210,7 @@ let run_named
     ?temperature
     ?(accept = fun (_ : Agent_core.Types.api_response) -> true)
     ?hooks
-    ?approval_gate
+    ?(approvals : Keeper_tool_approval_gate.protection option)
     ~raw_trace
     ?live_stream_consumer
     ?on_event
@@ -522,7 +522,7 @@ let run_named
         ; outbox_viewer
         ; read_retained_media
         ; accept
-        ; approval_gate
+        ; approval_gate = Option.bind approvals (fun guards -> guards.chat)
         ; raw_trace
         ; checkpoint_sidecar
         ; cache_system_prompt
@@ -622,6 +622,18 @@ let run_named
         { Agent_core.Hooks.empty with pre_tool_use = Some
             (Keeper_image_read.admission_hook
                ~accepts_image_input:surface.accepts_image_input) }
+      in
+      (* The chat hook runs in Keeper_attempt_config for native clients.
+         Official clients have no chat callback, including on failover.
+         Running both hooks would consume an approval and immediately ask
+         again for the same tool call. *)
+      let hooks =
+        match approvals, runtime.Runtime_instance.execution with
+        | None, _ | Some { chat = Some _; _ }, Runtime_execution.Agent_core _ -> hooks
+        | Some { unattended; _ }, _ ->
+          let outer = { Agent_core.Hooks.empty with pre_tool_use = Some unattended } in
+          Some (Agent_core.Hooks.compose ~outer
+                  ~inner:(Option.value hooks ~default:Agent_core.Hooks.empty))
       in
       let hooks = Some (match hooks with
         | None -> image_hooks

@@ -544,7 +544,6 @@ let run_turn
       ~writer:preview ~turn_ref:(Some turn_ref)
       ~phase:Keeper_turn_preview.Tool_preparation (fun () ->
       Keeper_run_tools_setup.prepare_agent_setup
-      ~outside_text
       ~workspace_root:ctx.workspace_root
       ~approval_admission
       ~principal
@@ -610,12 +609,16 @@ let run_turn
      compiler blame the block's last expression a thousand lines down. *)
   | Error e ->
     Keeper_agent_result.not_dispatched e
-  | Ok s ->
-    let approval_gate = Option.map
+  | Ok (s, on_review) ->
+    let identity_tool_index = s.Keeper_run_tools_hooks.identity_tool_index in
+    let unattended =
+      Keeper_outside_text.before_call ?clock:(Eio_context.get_clock_opt ()) outside_text
+        ~identity_tool_index ~on_review
+    in
+    let chat = Option.map
       (fun (gate : Keeper_tool_approval_gate.t) ->
         let gate =
-          Keeper_tool_approval_gate.attach gate outside_text
-            ~identity_tool_index:s.Keeper_run_tools_hooks.identity_tool_index
+          Keeper_tool_approval_gate.attach gate outside_text ~identity_tool_index ~on_review
         in
         { gate with
           pre_tool_use =
@@ -870,7 +873,7 @@ let run_turn
                         (Requests.project requests
                            s.Keeper_run_tools_hooks.model_input_projection)
                       ~hooks
-                      ?approval_gate
+                      ~approvals:{ Keeper_tool_approval_gate.chat; unattended }
                       ~runtime_manifest_context
                       ~runtime_manifest_append:
                         (fun manifest ->

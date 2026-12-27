@@ -25,10 +25,6 @@ type projection_error =
       { target_keeper : string
       ; detail : string
       }
-  | Paused_transfer_target_projection_failed of
-      { target_keeper : string
-      ; cause : Keeper_paused_work_transfer_transaction.failure
-      }
   | Ledger_projection_failed of string
   | Unexpected_projection_failure of Eio.Exn.with_bt
 
@@ -95,12 +91,6 @@ let projection_error_to_string = function
       "event queue transfer target projection failed target_keeper=%s: %s"
       target_keeper
       detail
-  | Paused_transfer_target_projection_failed { target_keeper; cause } ->
-    Printf.sprintf
-      "paused-work transfer target projection failed target_keeper=%s: %s"
-      target_keeper
-      (Keeper_paused_work_transfer_transaction.error_to_string
-         { cause; reservation_release = None })
   | Ledger_projection_failed detail ->
     "event queue transition ledger projection failed: " ^ detail
   | Unexpected_projection_failure (exn, backtrace) ->
@@ -201,72 +191,45 @@ let wake_transfer_target ~base_path target_keeper =
        Keeper_registry.wakeup_outcome)
 ;;
 
-let project_generic_transfer_target_result
-      ~target_intake_token
-      ~base_path
-      (transfer : Keeper_registry_event_queue.accepted_transfer)
-  =
-  match
-    Keeper_registry_event_queue.project_accepted_transfer_durable_result
-      ~intake_token:target_intake_token
-      ~base_path
-      transfer.to_keeper
-      ~transfer
-  with
-  | Keeper_registry_event_queue.Transfer_projection_committed
-  | Keeper_registry_event_queue.Transfer_projection_already_committed ->
-    wake_transfer_target ~base_path transfer.to_keeper;
-    Ok ()
-  | Keeper_registry_event_queue.Transfer_projection_storage_error detail ->
-    Error
-      (Target_transfer_projection_failed
-         { target_keeper = transfer.to_keeper; detail })
-  | Keeper_registry_event_queue.Transfer_projection_target_unavailable error ->
-    Error
-      (Target_transfer_projection_failed
-         { target_keeper = transfer.to_keeper
-         ; detail = Keeper_registry_event_queue.transfer_target_error_to_string error
-         })
-  | Keeper_registry_event_queue.Transfer_projection_shutdown_reserved operation_id ->
-    Error
-      (Target_transfer_projection_failed
-         { target_keeper = transfer.to_keeper
-         ; detail =
-             Printf.sprintf
-               "target Keeper shutdown owns durable intake operation=%s"
-               (Keeper_shutdown_types.Operation_id.to_string operation_id)
-         })
-;;
-
 let project_transfer_target_result
       ~target_intake_token
       ~base_path
-      (entry : Persistence.outbox_entry)
+      ~applied_at
+      (transfer : Keeper_registry_event_queue.accepted_transfer)
   =
-  match entry.receipt.transition with
-  | Persistence.Cancel_accepted _
-  | Persistence.Ack_source_terminal _ ->
-    Ok ()
-  | Persistence.Transfer_accepted transfer ->
+  let refused detail =
+    Error
+      (Target_transfer_projection_failed
+         { target_keeper = transfer.to_keeper; detail })
+  in
+  match
+    Keeper_paused_work_disposition_receipt.check_committed_transfer
+      (Workspace.default_config base_path)
+      ~applied_at
+      transfer
+  with
+  | Error detail -> refused detail
+  | Ok () ->
     (match
-       Keeper_paused_work_transfer_transaction.project_committed_target_if_receipted
+       Keeper_registry_event_queue.project_accepted_transfer_durable_result
          ~intake_token:target_intake_token
-         (Workspace.default_config base_path)
-         ~applied_at:entry.receipt.applied_at
+         ~base_path
+         transfer.to_keeper
          ~transfer
      with
-     | Ok None ->
-       project_generic_transfer_target_result
-         ~target_intake_token
-         ~base_path
-         transfer
-     | Ok (Some _) ->
+     | Keeper_registry_event_queue.Transfer_projection_committed
+     | Keeper_registry_event_queue.Transfer_projection_already_committed ->
        wake_transfer_target ~base_path transfer.to_keeper;
        Ok ()
-     | Error cause ->
-       Error
-         (Paused_transfer_target_projection_failed
-            { target_keeper = transfer.to_keeper; cause }))
+     | Keeper_registry_event_queue.Transfer_projection_storage_error detail ->
+       refused detail
+     | Keeper_registry_event_queue.Transfer_projection_target_unavailable error ->
+       refused (Keeper_registry_event_queue.transfer_target_error_to_string error)
+     | Keeper_registry_event_queue.Transfer_projection_shutdown_reserved operation_id ->
+       refused
+         (Printf.sprintf
+            "target Keeper shutdown owns durable intake operation=%s"
+            (Keeper_shutdown_types.Operation_id.to_string operation_id)))
 ;;
 
 (* Bound one recovery drain pass so a deep transition outbox cannot keep its
@@ -277,9 +240,9 @@ let outbox_entry_id (entry : Persistence.outbox_entry) =
   entry.receipt.transition_id
 ;;
 
-(* The direct ACK path owns the disposition lock. A maintenance pass
-   instead confirms the immutable intent without waiting for that lock
-   while holding intake. Only the exact confirmed request can retire. *)
+(* 0.92 and earlier let an operator settle a terminal event for a paused
+   Keeper. A row of that kind that still waits here retires only if the
+   request stored for it agrees in every field. *)
 let confirm_paused_ack ~base_path ~keeper_name (row : Persistence.transition_receipt)
       (ack : Persistence.accepted_source_terminal) =
   let module Intent = Keeper_paused_work_disposition_receipt in
@@ -318,11 +281,12 @@ let project_claimed_owner owner ~unvisited =
        | Some entry ->
          let project_target () =
            match entry.receipt.transition, target_intake_token with
-           | Persistence.Transfer_accepted _, Some target_intake_token ->
+           | Persistence.Transfer_accepted transfer, Some target_intake_token ->
              project_transfer_target_result
                ~target_intake_token
                ~base_path
-               entry
+               ~applied_at:entry.receipt.applied_at
+               transfer
            | Persistence.Transfer_accepted _, None ->
              Error
                (Outbox_unavailable
@@ -576,7 +540,6 @@ let project_discovery
                 | Executor_unavailable _
                 | Outbox_unavailable _
                 | Target_transfer_projection_failed _
-                | Paused_transfer_target_projection_failed _
                 | Ledger_projection_failed _
                 | Unexpected_projection_failure _ ) as error) ->
              { report with

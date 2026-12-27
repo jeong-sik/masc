@@ -7,10 +7,6 @@ include Server_dashboard_http_keeper_api_post
 
 module Limits = Server_dashboard_http_keeper_read_limits
 
-let handle_keeper_paused_work_post =
-  Server_dashboard_http_keeper_paused_work.handle_post
-;;
-
 let keeper_config_json config name =
   (* The answer carries the declaration's content revision, which the next
      change of the configuration is checked against, so every read takes the
@@ -132,8 +128,6 @@ let handle_keeper_get_subroutes state req request reqd =
       match st with `OK -> `OK | `Not_found -> `Not_found
     in
     Http.Response.json_value ~status ~compress:true ~request:req json reqd)
-  | Some Route.(Keeper (Paused_work, _)) ->
-    Server_dashboard_http_keeper_paused_work.handle_get state req reqd
   | Some Route.(Keeper (Runtime_trace, name)) -> (
     let trace_id = Server_utils.query_param req "trace_id" in
     let turn_id =

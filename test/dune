@@ -1398,23 +1398,8 @@
  (libraries alcotest astring masc_test_deps eio_main))
 
 (test
- (name test_keeper_paused_work_cancellation_transaction)
- (modules test_keeper_paused_work_cancellation_transaction)
- (libraries alcotest masc_test_deps eio_main))
-
-(test
- (name test_keeper_paused_work_transfer_transaction)
- (modules test_keeper_paused_work_transfer_transaction)
- (libraries alcotest masc_test_deps eio_main))
-
-(test
- (name test_keeper_paused_work_source_terminal_transaction)
- (modules test_keeper_paused_work_source_terminal_transaction)
- (libraries alcotest masc_test_deps eio_main))
-
-(test
- (name test_keeper_paused_work_operator)
- (modules test_keeper_paused_work_operator)
+ (name test_keeper_paused_work_resume_transaction)
+ (modules test_keeper_paused_work_resume_transaction)
  (libraries alcotest masc_test_deps eio_main))
 
 (test

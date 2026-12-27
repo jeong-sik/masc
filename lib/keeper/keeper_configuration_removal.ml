@@ -254,7 +254,7 @@ let with_authority config keeper_name f = protect (fun () ->
 
            The outcome is not discarded, though: [settle_reservation_release]
            folds it into the result, the way
-           [keeper_paused_work_source_terminal_transaction] carries the same
+           [keeper_paused_work_resume_transaction] carries the same
            outcome into its error. *)
         let manifest = manifest_path config keeper_name in
         let lock_path = manifest ^ File_lock_eio.lock_suffix in

@@ -14,6 +14,6 @@ Extract Inlined Constant Init.Nat.pred =>
 Unset Extraction Optimize.
 Set Extraction Output Directory ".".
 Extraction Language OCaml.
-Extraction "keeper_queue_operation_laws.ml" available keep accepts retired PausedAck.reconcile
+Extraction "keeper_queue_operation_laws.ml" available keep accepts retired
   Snapshot.retained Snapshot.exact
   Fifo.of_list Fifo.view Fifo.enqueue Fifo.peek Fifo.find_first Fifo.dequeue.

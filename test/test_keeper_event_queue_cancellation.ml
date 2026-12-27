@@ -187,14 +187,17 @@ let test_terminal_ack_preserves_wal_outbox_and_projects_once_after_restart () =
   in
   let result, published =
     cancelled_commit (fun ~before_write ~after_commit ->
-      Persistence.For_testing.ack_source_terminal_with_before_write
-        ~before_write ~after_commit ~base_path ~keeper_name ~acked_at:4.0 ~source_terminal ())
+      Persistence.For_testing.terminalize_pending_turn_completed_with_before_write
+        ~before_write ~after_commit ~base_path ~keeper_name ~applied_at:4.0 ~selection:selected ())
   in
   let receipt =
-    match require_ok "committed source-terminal ACK" result with
-    | Persistence.Transition_applied receipt -> receipt
-    | Persistence.Transition_already_applied _ -> fail "new ACK was reported as a replay"
-    | Persistence.Transition_committed_followup_failed { detail; _ } -> fail detail
+    match require_ok "committed turn completion" result with
+    | Persistence.Turn_terminal_committed (Persistence.Transition_applied receipt) -> receipt
+    | Persistence.Turn_terminal_committed (Persistence.Transition_already_applied _) ->
+      fail "new ACK was reported as a replay"
+    | Persistence.Turn_terminal_committed
+        (Persistence.Transition_committed_followup_failed { detail; _ }) -> fail detail
+    | Persistence.Turn_selection_withdrawn -> fail "the selected source was withdrawn"
   in
   check (list string) "WAL commit publishes only the sibling" [ "sibling" ] published;
   let before_projection = fresh_process ~base_path ~keeper_name () |> restored_state in

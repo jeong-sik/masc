@@ -90,6 +90,7 @@ grep -rnE \
   -e '(inputJson|outputExcerpt|PatchbayCheckRun|VerificationToolObservation)' \
   -e '(attached-tools|masc_operator_snapshot|masc_operator_digest|withheld_change_count)' \
   -e 'transition[_-]audit|decision_audit|schedule_runner' \
+  -e 'paused-work([^-]|$)' \
   -e '/graphql([^a-zA-Z]|$)' \
   "$WATCHERS"
 ```
@@ -149,6 +150,17 @@ grep -rnE \
 **여러 Keeper의 대기열을 한 요청으로 취소하던 `POST /api/v1/keepers_bulk/event-queue`가 없어집니다.**
 한 건씩은 `POST /api/v1/keepers/<이름>/events/operator`로 취소합니다.
 작업 공간에 `.masc/event-queue-bulk-backups/` 폴더가 있으면 지워도 됩니다.
+
+**멈춘 Keeper의 대기 목록을 보고 한 건을 정하던 `GET`·`POST /api/v1/keepers/<이름>/paused-work`가 없어집니다.**
+이렇게 바꿉니다.
+
+| 0.92의 `operation` | 0.93 |
+|---|---|
+| `resume_owner` | `POST /api/v1/keepers/<이름>/directive`에 `action`을 `resume`으로, `operator_operation_id`와 함께 보냅니다 |
+| `cancel_accepted`, `transfer_owner` | `POST /api/v1/keepers/<이름>/events/operator`에 `action`을 `cancel`이나 `transfer`로 보냅니다. 어느 건인지는 `GET /api/v1/keepers/<이름>/waiting-inventory`의 `source_ref`와 `source_incarnation`으로 적습니다 |
+| `ack_source_terminal` | 없습니다. 승인 결과를 알리는 이벤트는 Keeper를 다시 켜서 턴에 넘기거나 취소합니다 |
+
+`.masc/paused-work-dispositions-v9/`는 지우지 않습니다. Keeper를 다시 켠 기록을 거기에 계속 씁니다.
 
 **`GET /api/v1/dashboard/keeper-memory-health`가 없어집니다** (#62932). GraphQL에서 Keeper 하나는
 `keeperMemoryHealth(keeper:)`로, 전체는 `keeperMemoryHealthFleet`으로 읽습니다. `keeperMemoryHealth`도 모양이

@@ -418,22 +418,13 @@ let execute_transfer ~config ~base_path ~keeper_name prepared =
       (* Until the destination confirms this exact operation, the source
          outbox is the maintenance worker's only way to retry delivery. *)
       let place () =
-        let* intent =
+        let* () =
           match prior with
-          | None -> Ok None
-          | Some _ ->
-            Keeper_paused_work_transfer_transaction.confirmed_transfer_result
-              config ~from_keeper:keeper_name ~operator_operation_id:transfer.operator_operation_id
-        in
-        let* () = match intent with
           | None -> Ok ()
-          | Some (accepted, applied_at)
-            when accepted = transfer
-                 && Keeper_event_queue_time.exact accepted.source transfer.source
-                 && Keeper_event_queue_time.same_clock applied_at
-                      (transition_receipt source_result).applied_at ->
-            Ok ()
-          | Some _ -> Error "paused-work receipt conflicts with the source transfer" in
+          | Some _ ->
+            Keeper_paused_work_disposition_receipt.check_committed_transfer config
+              ~applied_at:(transition_receipt source_result).applied_at transfer
+        in
         place_transfer ~base_path ~target_intake_token transfer
       in
       let project () =
@@ -473,7 +464,7 @@ let replay_projected_transfer ~config ~base_path ~keeper_name ~target_keeper
         Error "source transfer evidence changed before confirmation"
     in
     let* intent =
-      Keeper_paused_work_transfer_transaction.confirmed_transfer_result
+      Keeper_paused_work_disposition_receipt.confirmed_transfer
         config ~from_keeper:keeper_name ~operator_operation_id
     in
     let* bindings =

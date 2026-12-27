@@ -184,16 +184,6 @@ val transfer_pending_accepted_result :
     its acceptance commit. A live [intake_token] lets a transaction preserve
     a wider source-and-target intake fence without reacquiring this mutex. *)
 
-val ack_pending_source_terminal_result :
-  base_path:string ->
-  string ->
-  acked_at:float ->
-  source_terminal:accepted_source_terminal ->
-  (source_ack_result, string) result
-(** Commit one exact terminal source ACK, publish the post-commit pending
-    projection when the owner is registered, and project its durable reaction
-    evidence before another source can settle. *)
-
 val terminalize_pending_turn_completed_result :
   base_path:string ->
   string ->

@@ -6,5 +6,3 @@ let project_at path json =
   |> project (path @ [ "payload"; "channel" ])
   |> project (path @ [ "payload"; "result_delivery" ])
 ;;
-
-let stimulus source = project_at [] (Keeper_event_queue.stimulus_to_yojson source)

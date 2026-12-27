@@ -10,7 +10,6 @@ type keeper_route =
   | Chat_history_page
   | Chat_history
   | Checkpoints
-  | Paused_work
   | Runtime_trace
   | Config
   | Tool_stats

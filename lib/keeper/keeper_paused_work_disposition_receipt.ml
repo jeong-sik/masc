@@ -209,18 +209,6 @@ let to_yojson receipt =
       [ "source_terminal", source_terminal_operation_to_yojson operation ]
 ;;
 
-let public_yojson receipt =
-  let json = to_yojson receipt in
-  match receipt.operation with
-  | Resume_owner -> json
-  | Transfer_owner _ ->
-    json
-    |> Keeper_event_queue_public.project_at [ "transfer"; "source" ]
-    |> Keeper_continuation_channel.public_yojson_at [ "transfer"; "continuation_binding"; "channel" ]
-  | Ack_source_terminal _ ->
-    Keeper_event_queue_public.project_at [ "source_terminal"; "source" ] json
-;;
-
 let sorted fields =
   List.sort (fun (left, _) (right, _) -> String.compare left right) fields
 ;;
@@ -479,6 +467,41 @@ let confirm_if_present config ~keeper_name ~operator_operation_id =
     | Lock_attempted (Body_completed {release_error = Some error; _}) ->
       Error (File_lock_eio.durable_lock_error_to_string error)
     | Lock_attempted (Body_completed {value; release_error = None}) -> value
+;;
+
+(* A resume or a terminal acknowledgement can hold the id of an ordinary
+   transfer that an older version committed. Such a receipt started no
+   transfer, so it says nothing about that one. *)
+let confirmed_transfer config ~from_keeper ~operator_operation_id =
+  let* stored = confirm_if_present config ~keeper_name:from_keeper ~operator_operation_id in
+  match stored with
+  | None | Some { operation = Resume_owner | Ack_source_terminal _; _ } -> Ok None
+  | Some { operation = Transfer_owner asked; requested_at; _ } ->
+    let transfer : Keeper_event_queue_state.accepted_transfer =
+      { source = asked.source
+      ; source_incarnation = asked.source_incarnation
+      ; operator_operation_id
+      ; from_keeper = asked.from_keeper
+      ; to_keeper = asked.to_keeper
+      ; target_trace_id = asked.target_trace_id
+      }
+    in
+    Ok (Some (transfer, requested_at))
+;;
+
+let check_committed_transfer config ~applied_at
+      (transfer : Keeper_event_queue_state.accepted_transfer) =
+  let* stored =
+    confirmed_transfer config ~from_keeper:transfer.from_keeper
+      ~operator_operation_id:transfer.operator_operation_id
+  in
+  match stored with
+  | None -> Ok ()
+  | Some (asked, requested_at)
+    when asked = transfer
+         && Keeper_event_queue_time.exact asked.source transfer.source
+         && Keeper_event_queue_time.same_clock requested_at applied_at -> Ok ()
+  | Some _ -> Error "paused-work receipt conflicts with the source transfer"
 ;;
 
 let available ~keeper_name ~operator_operation_id state =

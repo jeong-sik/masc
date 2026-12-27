@@ -139,8 +139,8 @@ related: ["keepers-draw-designs-and-people-choose-them", "design-studio-codebase
       {
         "id": "card-grid-skeleton",
         "what": "제목-강조상자-3열카드 반복 뼈대",
-        "ai": { "matched": 31, "eligible": 40, "excluded": 8 },
-        "human": { "matched": 4, "eligible": 32, "excluded": 0 },
+        "ai": { "matched": 31, "eligible": 40, "excluded": 8, "excluded_by_reason": { "single_poster": 3, "too_few_cards": 5 } },
+        "human": { "matched": 4, "eligible": 32, "excluded": 0, "excluded_by_reason": {} },
         "say": "제목·강조상자·카드 묶음이 적용 가능 AI 표본 40건 중 31건(77.5%, 제외 8건)과 같은 뼈대다"
       }
     ]
@@ -148,7 +148,8 @@ related: ["keepers-draw-designs-and-people-choose-them", "design-studio-codebase
   ```
 - **측정 출처**: `tools/design/src/eyes/counts.ts:9-27`의 `Counts`(`sizes`, `weights`, `faces`, `hues`, `radius`, `shadows`, `boxes`, `nest`, `screens`)와 `tools/design/src/eyes/look.ts:50-53`의 `tally`·`palette`·`counts`, 그리고 `facts.blocks` DOM 골격 시그니처만 쓴다. 새 브라우저 패스를 추가하지 않는다.
 - **교정(Calibration)과 분모 규칙**:
-  - 모든 항목은 전체 표본(`corpus_size`, `human_corpus_size`)과 항목별 적용 가능 표본(`eligible`)·제외 표본(`excluded`, 예: 카드가 없거나 단일 포스터인 표본)을 함께 적으며 `eligible + excluded == corpus_size`를 강제한다.
+  - 특징마다 적용 조건과 제외 사유의 우선순위를 추출기에 명시한다. `card-grid-skeleton` 예시에서는 단일 포스터를 `single_poster`로 먼저 제외하고, 나머지에서 카드가 3개 미만이면 `too_few_cards`로 제외한다. 두 조건에 걸려도 첫 사유에 한 번만 센다. 카드를 3개 이상 가진 나머지 표본에서만 제목·강조상자·3열 카드 반복의 일치 여부를 잰다. 위 사유별 건수는 이 규칙을 확인하기 위한 예시다.
+  - 특징마다 AI는 `ai.eligible + ai.excluded == corpus_size`, 사람은 `human.eligible + human.excluded == human_corpus_size`를 강제한다. 각 집단에서 `matched`는 `eligible` 이하여야 하고, `excluded_by_reason`의 합은 해당 집단의 `excluded`와 같아야 한다.
   - `ai.eligible == 0` 또는 `human.eligible == 0`처럼 분모가 0인 항목은 비율을 `0%`로 누르지 않고 **`측정 불가(unmeasurable)`**로 분리해 보고 문구와 교정 판정에서 뺀다.
   - 사람이 만든 페이지와 갈라내지 못하는 항목(예: `ai.matched/ai.eligible - human.matched/human.eligible < 0.25`)은 `usual.json`에 넣지 않거나 제거한다.
   - `sample_list_version`·`extractor_version`·날짜·모델 이름을 함께 기록하고 분기마다 갱신한다.
@@ -248,7 +249,7 @@ related: ["keepers-draw-designs-and-people-choose-them", "design-studio-codebase
   3. 한 슬롯에 의도적 `too_heavy` 페이지를 넣어도 다른 슬롯의 정상 시안이 성공하고, 단일 `2,500 MB` 시안이 `K=1`과 단독 `K=2` 모두에서 거절되지 않음을 확인한다.
   4. 모든 슬롯 프로세스에서 네트워크 차단과 샌드박스 켜짐 시험(`tools/design/test/walls.test.ts`)이 통과한다.
 - **다음 PR 순서**:
-  - **PR 2 (`data/usual.json` + 교정 스크립트 + `Drawn.notes` 계측)**: 엔진과 데이터만 바뀌며 DB·UI 변경이 없다. 고정 표본 묶음에서 두 분수(`ai.matched/ai.eligible`, `human.matched/human.eligible`)와 `eligible + excluded == corpus_size`, 분모 0의 `측정 불가` 분리, 그리고 `Drawn.notes` 표시 문구가 재집계 결과와 정확히 일치함을 시험한다.
+  - **PR 2 (`data/usual.json` + 교정 스크립트 + `Drawn.notes` 계측)**: 엔진과 데이터만 바뀌며 DB·UI 변경이 없다. 고정 표본 묶음에서 두 분수(`ai.matched/ai.eligible`, `human.matched/human.eligible`), 집단별 전체 수, 우선순위를 적용한 사유별 제외 건수, 분모 0의 `측정 불가`, `Drawn.notes` 표시 문구를 재집계 결과와 대조한다. 위 예시의 집단별 합계를 통과시키고, 사람 표본의 `excluded`만 1로 바꾸면 실패해야 한다. 총 제외 수는 같지만 사유가 하나 다른 기록도 재집계에서 불일치로 잡아야 한다.
   - **PR 3 (멀티 Keeper 경연 `bakeoffs` + 호스트 비동기 `wake` 훅 + 보드 `DesignStart` 멀티 선택 + 라이브 진행 레일)**: PR 1의 병렬 렌더링 위에서 동작한다. 완료 기준에 (a) 전원 `wait_seconds = 0`으로 반환해 마지막 도구 깨우기가 `drawing`만 본 뒤 추가 도구 호출·수동 새로고침 없이 백그라운드 렌더링 성공(`drawn`)과 실패(`failed`)가 모두 보드 진행 레일에 실시간 표시되는 시험과, (b) `A` 시안 1 `drawn`·시안 2 `drawing` 중 `B` 완료로 마감될 때 `A` 시안 1+`B`와 `lot` 순서가 한 번만 고정되고 시안 2의 늦은 완료·실패가 `Round`를 바꾸지 않으며 취소가 먼저 커밋되면 `Round`가 0개 열리는 경합 시험을 포함한다.
   - **PR 4 (`design_critique` + `design-critics.toml` + `DesignChoose` 접힌 비평가 패널)**: RFC Stage 7 마무리. 완료 기준에 이전 렌더 `R1`에 대한 늦은 `design_critique`가 새 렌더 `R2` 화면에 노출되지 않고 `R2`에 대한 새 비평가 메모 저장도 막지 않음을 확인하는 시험을 포함한다.
 

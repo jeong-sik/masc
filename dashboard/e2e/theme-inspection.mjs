@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 // A fresh media query can match even when the already mounted document
 // received no change event. Check both before measuring the themed UI.
 export async function setContrast(page, contrast) {
+  const high = contrast === 'more'
   const probe = await page.evaluateHandle(() => {
     const query = matchMedia('(prefers-contrast: more)')
     const values = [query.matches]
@@ -11,14 +12,24 @@ export async function setContrast(page, contrast) {
     return { query, values, observe }
   })
   try {
-    await page.emulateMedia({ contrast })
+    // Playwright Firefox 151 changes new queries without notifying existing
+    // ones for a contrast-only override. Exercise a system scheme change
+    // with contrast there. The reload check covers contrast alone as well.
+    const light = await page.evaluate(() => matchMedia('(prefers-color-scheme: light)').matches)
+    const paired = page.context().browser().browserType().name() === 'firefox'
+    const targetLight = paired ? !light : light
+    const options = paired ? { contrast, colorScheme: targetLight ? 'light' : 'dark' } : { contrast }
+    await page.emulateMedia(options)
     const result = await probe.evaluate(async ({ query, values }) => {
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
-      return { fresh: matchMedia(query.media).matches, mounted: query.matches, events: values }
+      return {
+        light: matchMedia('(prefers-color-scheme: light)').matches,
+        fresh: matchMedia(query.media).matches, mounted: query.matches, events: values,
+      }
     })
-    const high = contrast === 'more'
-    assert.deepEqual(result, { fresh: high, mounted: high, events: [!high, high] },
+    assert.deepEqual(result, { light: targetLight, fresh: high, mounted: high, events: [!high, high] },
       'Changing native contrast to ' + contrast + ': ' + JSON.stringify(result))
+    console.info('System display', options, result)
   } finally {
     await probe.evaluate(({ query, observe }) => query.removeEventListener('change', observe))
     await probe.dispose()

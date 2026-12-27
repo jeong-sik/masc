@@ -1,0 +1,62 @@
+import { gpPlace, property } from './gp-tree.mjs'
+import { durations, editBeat, editMeasure, rhythmicValue } from './gp-rhythm.mjs'
+import { tieForward } from './gp-pitches.mjs'
+import { beatMarks, noteMarks, readMark, setMark, stringMark } from './gp-marks.mjs'
+
+const actions = [
+  ['undo', '실행 취소', 'undo'], ['redo', '다시 실행', 'redo'],
+  ['play', '처음부터 재생 · 정지', 'play stop'], ['repeat', '선택 마디 반복 · 정지', 'repeat loop'],
+  ['save', 'GP 사본 저장', 'save copy'], ['download', '선택한 형식으로 내려받기', 'export download'],
+  ['print', '기보 인쇄 · PDF', 'print'], ['before', '앞 마디', 'previous bar'], ['after', '다음 마디', 'next bar'],
+]
+const rangeActions = [
+  ['copyBars', '구간 복사'], ['cutBars', '구간 잘라내기'], ['pasteBars', '선택한 마디 뒤에 붙여넣기'],
+  ['doubleBars', '구간 복제'], ['fillBars', '선택한 성부의 빈 박을 쉼표로 채우기'],
+]
+const shortcuts = { PalmMuted: 'pm palm mute', Muted: 'dead note', AntiAccent: 'ghost note',
+  HopoOrigin: 'hammer on pull off', Staccato: 'staccato', LetRing: 'let ring' }
+
+export function writtenCommands({ current, pos, ui, select, apply, selection }) {
+  const { score, tree } = current
+  const here = gpPlace(tree, score, pos)
+  const commands = []
+  const add = (id, label, keys, action, reason = '') => commands.push({ id, label, keys, action, reason })
+  for (const [id, label, keys] of actions)
+    add(id, label, keys, () => ui[id].click(), ui[id].disabled ? '현재 사용할 수 없음' : '')
+  for (const tab of ui.tabs.children)
+    add('panel.' + tab.dataset.panel, tab.textContent + ' 도구 열기', tab.dataset.panel, () => tab.click())
+  for (const [id, label] of rangeActions) add(id, label, id, () => selection.command(id),
+    id === 'pasteBars' && !selection.hasCopy() ? '마디 복사 필요' : '')
+  add('first', '첫 마디로 이동', 'start home', () => select({ bar: 0, beat: 0, note: 0 }))
+  add('last', '끝 마디로 이동', 'end', () => select({ bar: score.masterBars.length - 1, beat: 0, note: 0 }))
+  add('insertBar', '다음에 빈 마디 추가', 'insert measure',
+    () => apply(editMeasure(pos.bar, 'insert'), { bar: pos.bar + 1, beat: 0, note: 0 }))
+  add('tie', '붙임줄 연결 · 해제', 'tie', () => apply(tieForward(pos)), here.head ? '' : '음표 선택 필요')
+  for (const option of ui.profile.options) {
+    add('view.' + option.value, option.textContent + ' 보기', 'view ' + option.value, () => {
+      ui.profile.value = option.value
+      ui.profile.onchange()
+    }, option.disabled ? '보표에 줄 정보 없음' : '')
+  }
+  const rhythm = rhythmicValue(here.rhythm)
+  for (const [duration, label] of Object.entries(durations))
+    add('duration.' + duration, '음가 · ' + label, 'duration ' + duration,
+      () => apply(editBeat(pos, 'rhythm', { ...rhythm, duration })), here.rhythm ? '' : '박 선택 필요')
+  for (const item of [...noteMarks, ...beatMarks]) {
+    const note = noteMarks.includes(item), value = readMark(here, item)
+    const reason = note && !here.head ? '음표 선택 필요' : !here.pulse ? '박 선택 필요'
+      : stringMark(item.key) && !property(here.head, 'String') && !value ? '줄이 있는 음표 필요' : ''
+    const keys = item.key + ' ' + (shortcuts[item.key] ?? '')
+    if (!item.options) add('mark.' + item.key, item.label + (value ? ' 해제' : ''), keys,
+      () => apply(setMark(pos, item.key, !value)), reason)
+    else {
+      for (const [option, label] of Object.entries(item.options)) {
+        add('mark.' + item.key + '.' + option, item.label + ' · ' + label, keys + ' ' + option,
+          () => apply(setMark(pos, item.key, option)), reason)
+      }
+      add('clear.' + item.key, item.label + ' 해제', keys + ' clear',
+        () => apply(setMark(pos, item.key, '')), value ? '' : '적용된 기호 없음')
+    }
+  }
+  return commands
+}

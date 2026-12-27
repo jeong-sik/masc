@@ -1344,7 +1344,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
       artifact = art1;
       content = "<!doctype html><h1>Full Report</h1>";
       revisions = [];
-      sharing = Some { shared = false; version = 0 };
+      sharing = Some { access = Wire_artifacts.Private; version = 0 };
     }
   in
   let m_mv_loaded =

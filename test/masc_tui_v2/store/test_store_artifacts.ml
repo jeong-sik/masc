@@ -54,7 +54,7 @@ let test_feature_wave1_store_and_polish_nits () =
       artifact = art_a;
       content = "<h1>STALE ALPHA</h1>";
       revisions = [];
-      sharing = Some { shared = false; version = 0 };
+      sharing = Some { access = Wire_artifacts.Private; version = 0 };
     }
   in
   let m_art_after_stale, _ =

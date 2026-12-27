@@ -1,0 +1,10 @@
+{
+  "id": "ripple",
+  "name": "파문",
+  "base": "quiet",
+  "background": "#dcf2ec",
+  "panel": "#f3fbf5",
+  "text": "#143f49",
+  "accent": "#116464",
+  "action": "#903e50"
+}

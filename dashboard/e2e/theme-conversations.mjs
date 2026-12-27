@@ -9,7 +9,7 @@ import { checkPictureGallery, checkToolBookmark, choosePicture, linkedPicture } 
 import { checkScaledPictures } from './theme-scaled-pictures.mjs'
 import { inspectCheckpointCleanup } from './checkpoint-inspection.mjs'
 
-async function readChat(chat) {
+export async function readChat(chat) {
   await waitForColours(chat)
   return chat.evaluate(root => {
     const item = selector => {

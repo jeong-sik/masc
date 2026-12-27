@@ -159,16 +159,11 @@ let refused_blocks error =
   | Refused { code } -> block_refusal_code code
   | Not_sent | Maybe_sent -> false
 
-(* Retry-After holds whole seconds. *)
+(* Slack writes whole seconds, never a date. *)
 let retry_after_sec headers =
-  List.find_map
-    (fun (key, value) ->
-       if String.equal (String.lowercase_ascii key) "retry-after" then
-         match int_of_string_opt (String.trim value) with
-         | Some seconds when seconds >= 0 -> Some (float_of_int seconds)
-         | Some _ | None -> None
-       else None)
-    headers
+  match Http_retry_after.of_headers headers with
+  | Some (After seconds) -> Some (float_of_int seconds)
+  | Some (At _) | None -> None
 
 type rate_limit_wait =
   | Wait_once

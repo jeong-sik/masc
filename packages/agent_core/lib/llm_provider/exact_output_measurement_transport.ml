@@ -172,9 +172,8 @@ let read_response_body response_body =
 ;;
 
 let retry_after_header response =
-  match Http.Header.get_multi (Cohttp.Response.headers response) "retry-after" with
-  | [ raw ] -> Http_retry_after.parse_seconds ~now:(Unix.gettimeofday ()) raw
-  | [] | _ :: _ :: _ -> None
+  Http_response_headers.retry_after_header_of_response_headers
+    (Cohttp.Response.headers response)
 ;;
 
 let content_type_header response =

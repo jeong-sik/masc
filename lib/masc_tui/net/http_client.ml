@@ -346,38 +346,6 @@ let parse_api_error_opt body =
 
 let is_success_status status = status >= 200 && status <= 299
 
-let retry_after_of_headers ~now headers =
-  let is_digit = function '0' .. '9' -> true | _ -> false in
-  let month_numbers =
-    [ "Jan", 1; "Feb", 2; "Mar", 3; "Apr", 4; "May", 5; "Jun", 6
-    ; "Jul", 7; "Aug", 8; "Sep", 9; "Oct", 10; "Nov", 11; "Dec", 12
-    ]
-  in
-  let header_values =
-    List.filter_map
-      (fun (name, value) ->
-        if String.equal (String.lowercase_ascii name) "retry-after"
-        then Some (String.trim value) else None)
-      headers
-  in
-  match header_values with
-  | [ value ] when String.length value > 0 && String.for_all is_digit value ->
-      Option.map float_of_int (int_of_string_opt value)
-  | [ value ] -> (
-      match String.split_on_char ' ' value with
-      | [ weekday; day; month; year; time; "GMT" ]
-        when List.mem weekday [ "Mon,"; "Tue,"; "Wed,"; "Thu,"; "Fri,"; "Sat,"; "Sun," ]
-             && String.length day = 2 && String.length year = 4 && String.length time = 8 -> (
-          match List.assoc_opt month month_numbers with
-          | Some month ->
-              let timestamp = Printf.sprintf "%s-%02d-%sT%sZ" year month day time in
-              (match Ptime.of_rfc3339 ~strict:true timestamp with
-               | Ok (at, _, _) -> Some (Float.max 0.0 (Ptime.to_float_s at -. now))
-               | Error _ -> None)
-          | None -> None)
-      | _ -> None)
-  | _ -> None
-
 let classify_response ?retry_after_s ep ~status ~body =
   if is_success_status status then Ok body
   else
@@ -848,7 +816,8 @@ let response_of_sent ~accept_not_modified ep ~path = function
   | Ok (resp : Masc_http_client.response) ->
       let retry_after_s =
         if resp.status = 503 || resp.status = 429 then
-          retry_after_of_headers ~now:(Unix.gettimeofday ()) resp.headers
+          Http_retry_after.of_headers resp.headers
+          |> Option.map (Http_retry_after.seconds ~now:(Unix.gettimeofday ()))
         else None
       in
       classify_response ?retry_after_s ep ~status:resp.status ~body:resp.body

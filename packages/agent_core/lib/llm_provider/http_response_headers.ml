@@ -1,11 +1,8 @@
 (* ── Retry-After response header ────────── *)
 
-(* [Http.Header.get] is case-insensitive per cohttp's contract (mirrors the
-   "server"/"cf-ray" lookups in [Http_client_diagnostics.profile_opaque_client_error]). *)
-let retry_after_header_of_response_headers resp_headers =
-  match Http.Header.get resp_headers "retry-after" with
-  | None -> None
-  | Some raw -> Http_retry_after.parse_seconds ~now:(Unix.gettimeofday ()) raw
+let retry_after_header_of_response_headers headers =
+  Http_retry_after.of_headers (Http.Header.to_list headers)
+  |> Option.map (Http_retry_after.seconds ~now:(Unix.gettimeofday ()))
 ;;
 
 let content_type_of_response_headers resp_headers =
@@ -142,21 +139,8 @@ let normalize_response_headers headers =
 ;;
 
 let capture_response_header_evidence headers =
-  let raw_headers = Http.Header.to_list headers in
-  let retry_after_header =
-    match
-      List.filter
-        (fun (name, _) ->
-           String.equal (String.lowercase_ascii (String.trim name)) "retry-after")
-        raw_headers
-    with
-    | [ (_, value) ] ->
-      Http.Header.of_list [ "retry-after", value ]
-      |> retry_after_header_of_response_headers
-    | [] | _ :: _ :: _ -> None
-  in
   let redacted_headers =
-    raw_headers
+    Http.Header.to_list headers
     |> normalize_response_headers
     |> List.map (fun (name, value) ->
       if Secret_patterns.is_sensitive_header_name name then name, "[REDACTED]" else name, value)
@@ -174,5 +158,5 @@ let capture_response_header_evidence headers =
     |> Agent_core_sha256.digest_string
     |> Agent_core_sha256.to_hex
   in
-  Response_header_evidence fingerprint, retry_after_header
+  Response_header_evidence fingerprint, retry_after_header_of_response_headers headers
 ;;

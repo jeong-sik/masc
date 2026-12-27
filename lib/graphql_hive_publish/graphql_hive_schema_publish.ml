@@ -211,19 +211,12 @@ type 'rejected unanswered =
       }
   | Stopped_by of 'rejected stop_reason
 
-(* Positive whole seconds only. [0] would resend at once, and an HTTP-date
-   is not read; both fall back to the publish period, which RFC §3.2 names
-   for a 429 that gives no time. *)
+(* Zero would resend at once, and a date is not followed; both fall back to
+   the publish period, which RFC §3.2 names for a 429 that gives no time. *)
 let retry_after_seconds headers =
-  List.find_map
-    (fun (name, value) ->
-       if String.equal (String.lowercase_ascii name) "retry-after"
-       then (
-         match int_of_string_opt (String.trim value) with
-         | Some seconds when seconds > 0 -> Some (float_of_int seconds)
-         | Some _ | None -> None)
-       else None)
-    headers
+  match Http_retry_after.of_headers headers with
+  | Some (After seconds) when seconds > 0 -> Some (float_of_int seconds)
+  | Some (After _ | At _) | None -> None
 ;;
 
 let messages_of_body text =

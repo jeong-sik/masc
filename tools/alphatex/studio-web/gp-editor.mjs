@@ -2,6 +2,7 @@ import { openGpArchive } from './gp-archive.mjs'
 import { openGpPrint } from './gp-print.mjs'
 import { downloadBlob } from './score-download.mjs'
 import { openWaveExport } from './wave-export.mjs'
+import { exportAsciiTab } from './ascii-tab.mjs'
 import { exportMusicXml } from './musicxml-export.mjs'
 import { gpInspector, inspectorTabs } from './gp-inspector.mjs'
 import { previewSurface, writtenPosition } from './gp-preview.mjs'
@@ -24,7 +25,8 @@ function shell(host) {
       <button data-gp="print" aria-haspopup="dialog">기보 인쇄</button>
       <select data-gp="format" aria-label="내려받을 파일 형식">
         <option value="gp">Guitar Pro</option><option value="mid">MIDI</option><option value="atex">AlphaTex</option>
-        <option value="musicxml">MusicXML</option><option value="mxl">압축 MusicXML</option></select>
+        <option value="musicxml">MusicXML</option><option value="mxl">압축 MusicXML</option>
+        <option value="txt">텍스트 TAB</option></select>
       <button data-gp="download">내려받기</button>
       </div>
       <button data-gp="save" class="ms-primary">사본 저장</button>
@@ -215,6 +217,13 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
           })
           return
         case 'gp': file = current.bytes; break
+        case 'txt': {
+          const { text, warnings } = exportAsciiTab(current.score, { track: pos.track })
+          if (!window.confirm([...warnings, '텍스트 TAB을 내려받을까요?'].join('\n'))) return
+          downloadBlob(new Blob([text], { type: 'text/plain;charset=utf-8' }), name() + '-' + (pos.track + 1) + '.txt')
+          report('선택한 트랙을 텍스트 TAB으로 내보냈습니다.')
+          return
+        }
         case 'mid': file = archive.performance().bytes; break
         case 'atex': file = new engine.exporter.AlphaTexExporter().export(current.score, new engine.Settings()); break
         case 'musicxml':
@@ -273,8 +282,12 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     } catch (error) { fail(error) }
   }
   ui.download.onclick = download
-  ui.format.onchange = () => report(['musicxml', 'mxl'].includes(ui.format.value)
-    ? 'MusicXML에는 일부 주법, 음색과 조판 설정이 빠집니다. 원래 기보는 GP 사본에 보관하세요.' : '')
+  ui.format.onchange = () => {
+    if (ui.format.value === 'txt') report('선택한 트랙 한 개를 줄과 프렛, 음가가 있는 텍스트로 저장합니다.')
+    else if (['musicxml', 'mxl'].includes(ui.format.value))
+      report('MusicXML에는 일부 주법, 음색과 조판 설정이 빠집니다. 원래 기보는 GP 사본에 보관하세요.')
+    else report('')
+  }
   ui.close.onclick = leave
   dialog.oncancel = event => { event.preventDefault(); leave() }
   dialog.onclose = dispose

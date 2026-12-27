@@ -19,6 +19,7 @@ import { instrumentInput } from './instrument-input.mjs'
 import { mountScorePrint } from './score-print.mjs'
 import { downloadBlob } from './score-download.mjs'
 import { openWaveExport } from './wave-export.mjs'
+import { openAsciiImport } from './ascii-import.mjs'
 import { showGpEditor } from './gp-editor.mjs'
 import { drawWrittenScore } from './gp-preview.mjs'
 import { compositionAudition, transitionMidi, passageMidi } from './composition-audition.mjs'
@@ -77,6 +78,7 @@ export function mountStudio(host, bridge) {
       <details class="ms-popover ms-library" data-el="libraryMenu"><summary>프로젝트</summary>
         <div><label>저장한 프로젝트<select data-el="library" aria-label="프로젝트"></select></label>
           <span data-el="libraryStatus" role="status" hidden></span><button data-el="refreshLibrary">목록 새로고침</button>
+          <button data-el="textTab" aria-haspopup="dialog" hidden>텍스트 TAB 붙여넣기</button>
           <form data-el="newForm"><input data-el="title" aria-label="새 프로젝트 제목" placeholder="새 프로젝트 제목"><button data-el="create" type="submit">새 MIDI 곡</button>
             <button data-el="createGuitar" type="submit">새 기타 악보</button></form></div></details>
       <button data-el="import">파일 열기</button><input data-el="file" type="file" accept=".wav,.wave,.mid,.midi,.rmi,.rmid,${scoreExtensions.join(',')},.cpr,.dawproject" hidden>
@@ -200,7 +202,7 @@ export function mountStudio(host, bridge) {
     future = [],
     score,
     view = 'roll'
-  let inspecting = false, waveEditor, cubaseView, gpEditor, waveExport
+  let inspecting = false, waveEditor, cubaseView, gpEditor, waveExport, tabImport
   const span = () => Number(ui.zoom.value)
   let first = 0,
     high = 78,
@@ -1776,6 +1778,24 @@ export function mountStudio(host, bridge) {
   }
   listen(ui.import, pickFile)
   listen(ui.startImport, pickFile)
+  function readTab(source, name) {
+    if (!active() || tabImport) return
+    stop(false)
+    notePlayer.stop()
+    ui.libraryMenu.open = false
+    tabImport = openAsciiImport(host.firstElementChild, {
+      bridge, source, name,
+      accept: file => operation(() => open({
+        op: 'import', gpCopy: true, name: file.name, data: bridge.encode(file.bytes),
+      }), true),
+      closed() { tabImport = null; if (active()) ui.import.focus() },
+    })
+  }
+  if (bridge.notationEngine) {
+    ui.file.accept += ',.txt,.tab'
+    ui.textTab.hidden = false
+    listen(ui.textTab, () => { if (!busy) readTab('') })
+  }
   listen(ui.refreshLibrary, library)
   listen(ui.retryLibrary, library)
   // A CPR shown from a file can go into the library: as a new revision of the
@@ -1862,7 +1882,11 @@ export function mountStudio(host, bridge) {
     ui.file.value = ''
     if (!file) return
     void operation(async () => {
-      if (file.name.toLowerCase().endsWith('.cpr')) {
+      if (/\.(?:txt|tab)$/iu.test(file.name)) {
+        if (!bridge.notationEngine) throw new Error('텍스트 TAB은 악보를 표시할 수 있는 Dashboard에서 여세요.')
+        const text = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer())
+        readTab(text, file.name.replace(/\.[^.]+$/u, ''))
+      } else if (file.name.toLowerCase().endsWith('.cpr')) {
         let parser, doc, view, bytes
         try {
           ;[parser, view] = await Promise.all([import('./cubase-project.mjs'), import('./cubase-arrange.mjs')])
@@ -2191,6 +2215,7 @@ export function mountStudio(host, bridge) {
     proposals?.close()
     inputs.destroy()
     waveExport?.destroy()
+    tabImport?.destroy()
     gpEditor?.destroy()
     printing.destroy()
     notation.destroy()

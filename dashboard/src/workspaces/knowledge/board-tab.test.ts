@@ -32,10 +32,12 @@ function openBoard(posts: readonly FakePost[], address = '/knowledge/board', pre
 }
 
 /** The server says a post changed. */
-function announce(postId: string) {
+function announce(postId: string, eventType = 'post.changed') {
   act(() => {
     for (const tell of frames) {
-      tell({ event: 'message', id: null, raw: '', data: { method: 'notifications/board', params: { post_id: postId } } })
+      tell({ event: 'message', id: null, raw: '', data: {
+        method: 'notifications/board', params: { post_id: postId, event_type: eventType },
+      } })
     }
   })
 }
@@ -598,6 +600,55 @@ describe('an open post', () => {
     press(thread().getByRole('button', { name: '👍' }))
     await waitFor(() => expect(myReply.reactions).toEqual([{ emoji: '👍', count: 1, reacted: true }]))
     expect(board.variablesOf('BoardVotesCastMutation')).toHaveLength(2)
+  })
+
+  it('reads the same author again on a confirmed vote even when the stream is silent', async () => {
+    const reply = fakeComment('c-1', { author: 'moon' })
+    const original = fakePost('p-1', { author: reply.author, votes: 4, comments: [reply] })
+    openBoard([original], undefined, () => { board.credits.set(reply.author, 9) })
+    await screen.findByText(reply.content)
+    const comments = () => within(post().getByLabelText('댓글 스레드'))
+    expect(post().getAllByText('받은 추천 9')).toHaveLength(2)
+    expect(post().getByRole('button', { name: '추천 4' })).toBeTruthy()
+    write(post().getByRole('textbox'), 'Still writing')
+    // Other people voted elsewhere while this page was open. Only the server has the sum.
+    board.credits.set(reply.author, 12)
+    press(comments().getByRole('button', { name: '추천 0' }))
+    await comments().findByRole('button', { name: '추천 1' })
+    await waitFor(() => expect(post().getAllByText('받은 추천 12')).toHaveLength(2))
+    expect(board.variablesOf('BoardPostQuery')).toHaveLength(2)
+
+    board.credits.set(reply.author, 11)
+    press(comments().getByRole('button', { name: '비추천' }))
+    announce(original.postId, 'vote.changed')
+    await comments().findByRole('button', { name: '추천 -1' })
+    await waitFor(() => expect(post().getAllByText('받은 추천 11')).toHaveLength(2))
+    expect(board.variablesOf('BoardPostQuery')).toHaveLength(3)
+    expect(draft()).toBe('Still writing')
+
+    board.refusal = 'entry not writable'
+    press(comments().getByRole('button', { name: '추천 -1' }))
+    await waitFor(() => expect(shellToasts.value.at(-1)?.message).toContain(board.refusal))
+    expect(post().getAllByText('받은 추천 11')).toHaveLength(2)
+    expect(reply.currentVote).toBe('DOWN')
+  })
+
+  it('keeps partial sums out of the thread and reads a commenter’s credits after a vote on another post', async () => {
+    const reply = fakeComment('c-1', { author: 'moon', votes: 2 })
+    openBoard([fakePost('p-1', { comments: [reply] })], undefined, () => {
+      board.credits.set(reply.author, 8)
+      board.unreadableSources = ['VOTES']
+    })
+    await screen.findByText(reply.content)
+    expect(post().queryByText('받은 추천 8')).toBeNull()
+    expect(post().getAllByText('추천 합계 확인 불가')).toHaveLength(2)
+    board.unreadableSources = ['REACTIONS']
+    announce('p-2', 'vote.changed')
+    const comments = within(post().getByLabelText('댓글 스레드'))
+    await comments.findByText('받은 추천 8')
+    expect(post().getByText('받은 추천 0')).toBeTruthy()
+    expect(comments.getByRole('button', { name: '추천 2' })).toBeTruthy()
+    expect(board.variablesOf('BoardVotesCastMutation')).toEqual([])
   })
 
   it('gives its votes without the buttons when they cannot be read', async () => {

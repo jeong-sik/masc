@@ -107,6 +107,14 @@ async function searchBoard(main, input, result) {
     async openDetail() {
       await match.click(wait)
       await article.waitFor(wait)
+      const detail = main.locator('.kn-detail-pad').filter({ hasText: boardSearch.match.body })
+      const readCredits = async selector => {
+        const total = detail.locator(selector)
+        await total.waitFor(wait)
+        return total.evaluate(el => ({ value: el.value, clipped: el.scrollWidth > el.clientWidth }))
+      }
+      assert.deepEqual(await readCredits('.kn-section-head data'), { value: String(boardSearch.credits.post), clipped: false })
+      assert.deepEqual(await readCredits('.kn-comment data'), { value: String(boardSearch.credits.comment), clipped: false })
       result.board.detail = await article.evaluate(el => ({
         width: el.getBoundingClientRect().width,
         overflow: el.scrollWidth - el.clientWidth,

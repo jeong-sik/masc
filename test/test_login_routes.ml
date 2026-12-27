@@ -134,32 +134,35 @@ let get p ~url ~headers =
   else Alcotest.failf "a GET of %s" url
 ;;
 
-(* A code is spent by its first request, and the verifier must be the one
-   whose S256 the authorization request carried. GitHub answers a refused
-   code with status 200 and an [error] member. *)
+(* The client is checked before the code. A code is spent by its first
+   request, and the verifier must be the one whose S256 the authorization
+   request carried. GitHub answers a refusal with status 200 and an [error]
+   member. *)
 let post p ~url ~headers:_ ~body =
   let field = form_field body in
   let code = Option.value (field "code") ~default:"" in
   if String.equal url token_endpoint
-  then (
-    match Hashtbl.find_opt p.grants code with
-    | Some grant
-      when field "client_secret" = Some client_secret
-           && Option.map s256 (field "code_verifier") = Some grant.challenge ->
-      Hashtbl.remove p.grants code;
-      answer (Yojson.Safe.to_string (`Assoc [ "id_token", `String (id_token p grant) ]))
-    | Some _ | None -> answer ~status:400 {|{"error":"invalid_grant"}|})
+  then
+    if field "client_secret" <> Some client_secret
+    then answer ~status:401 {|{"error":"invalid_client"}|}
+    else (
+      match Hashtbl.find_opt p.grants code with
+      | Some grant when Option.map s256 (field "code_verifier") = Some grant.challenge ->
+        Hashtbl.remove p.grants code;
+        answer (Yojson.Safe.to_string (`Assoc [ "id_token", `String (id_token p grant) ]))
+      | Some _ | None -> answer ~status:400 {|{"error":"invalid_grant"}|})
   else if String.equal url Github_oauth.token_url
-  then (
-    match Hashtbl.find_opt p.github_grants code with
-    | Some grant
-      when field "client_secret" = Some github_client_secret
-           && Option.map s256 (field "code_verifier") = Some grant.github_challenge ->
-      Hashtbl.remove p.github_grants code;
-      let token = Printf.sprintf "gho_%d" (Hashtbl.length p.tokens + 1) in
-      Hashtbl.replace p.tokens token grant.user_id;
-      answer (Yojson.Safe.to_string (`Assoc [ "access_token", `String token; "token_type", `String "bearer" ]))
-    | Some _ | None -> answer {|{"error":"bad_verification_code"}|})
+  then
+    if field "client_secret" <> Some github_client_secret
+    then answer {|{"error":"incorrect_client_credentials"}|}
+    else (
+      match Hashtbl.find_opt p.github_grants code with
+      | Some grant when Option.map s256 (field "code_verifier") = Some grant.github_challenge ->
+        Hashtbl.remove p.github_grants code;
+        let token = Printf.sprintf "gho_%d" (Hashtbl.length p.tokens + 1) in
+        Hashtbl.replace p.tokens token grant.user_id;
+        answer (Yojson.Safe.to_string (`Assoc [ "access_token", `String token; "token_type", `String "bearer" ]))
+      | Some _ | None -> answer {|{"error":"bad_verification_code"}|})
   else Alcotest.failf "a POST to %s" url
 ;;
 
@@ -207,6 +210,27 @@ let client_of ~client_id ~redirect_uri ~secret =
   | Error error -> Alcotest.fail (Login_client.error_to_string error)
 ;;
 
+let invite zone ~author ~id ~token role =
+  match
+    Z.commit
+      zone
+      { Z.author
+      ; kind = Authz_record.Kind.Invite
+      ; body =
+          get_ok
+            (E.to_body
+               (E.Issued
+                  { invite_id = get_ok (Invite_id.of_string id)
+                  ; token_digest = E.Token_digest.of_token token
+                  ; expires_at_ms = start_ms + invitation_lifetime_ms
+                  ; role
+                  }))
+      }
+  with
+  | Ok (_ : Z.committed) -> ()
+  | Error error -> Alcotest.failf "invitation refused: %s" (Z.error_detail error)
+;;
+
 let with_installation f =
   Eio_main.run (fun _env ->
     let root = Filename.temp_dir "login-routes-" "" in
@@ -233,24 +257,7 @@ let with_installation f =
         match Z.open_at_start ~changes:None ~now_ms ~log_path ~store_path:store with
         | Error error -> Alcotest.failf "zone not opened: %s" (Z.open_error_to_string error)
         | Ok zone ->
-          (match
-             Z.commit
-               zone
-               { Z.author = Author.Local_operator
-               ; kind = Authz_record.Kind.Invite
-               ; body =
-                   get_ok
-                     (E.to_body
-                        (E.Issued
-                           { invite_id = get_ok (Invite_id.of_string "invite-admin")
-                           ; token_digest = E.Token_digest.of_token admin_token
-                           ; expires_at_ms = start_ms + invitation_lifetime_ms
-                           ; role = E.Admin
-                           }))
-               }
-           with
-           | Ok (_ : Z.committed) -> ()
-           | Error error -> Alcotest.failf "invitation refused: %s" (Z.error_detail error));
+          invite zone ~author:Author.Local_operator ~id:"invite-admin" ~token:admin_token E.Admin;
           let providers =
             { clock
             ; discovery_up = ref true
@@ -495,6 +502,12 @@ let page_nonce label page (answer : R.answer) =
 
 let applies_only_its_sheet label answer = page_nonce label Refused answer
 
+(* What a refused page tells the person. The nonce is all that two answers
+   with the same page differ in. *)
+let told label (answer : R.answer) =
+  String_util.replace_substring ~needle:(applies_only_its_sheet label answer) ~by:"" answer.body
+;;
+
 (* The draw of the routes gives ids, and a page draws its own nonce, so a
    draw whose value would end the source and add a directive leaves the
    policy of a page as it is. *)
@@ -700,6 +713,39 @@ let a_callback_that_is_refused () =
     each_drawn_once "a callback that is refused" !nonces)
 ;;
 
+(* A person who has an account here opens an invitation. Nothing else tells
+   them that the link is the reason, and the invitation is for somebody who
+   still has to join. *)
+let an_invitation_is_not_spent_on_a_person_who_joined_before () =
+  with_installation (fun t ->
+    let admin = browser () in
+    Alcotest.(check int) "joins" 200 (code (sign_in ~fields:invited t admin R.Google ~who:1));
+    let admin_id = get_ok (User_id.of_string (string_member "user_id" (read_session t admin))) in
+    let token = String.make 64 'b' in
+    invite
+      t.zone
+      ~author:(Author.Authenticated (Principal.Human admin_id))
+      ~id:"invite-member"
+      ~token
+      E.Member;
+    let with_it = [ "invite", token ] in
+    let b = browser () in
+    let joined_before = sign_in ~fields:with_it t b R.Google ~who:1 in
+    Alcotest.(check int) "a conflict" 409 (code joined_before);
+    Alcotest.(check (option string)) "no session" None b.session;
+    Alcotest.(check int)
+      "the invitation still lets a new person in"
+      200
+      (code (sign_in ~fields:with_it t (browser ()) R.Google ~who:2));
+    let spent = sign_in ~fields:with_it t (browser ()) R.Google ~who:3 in
+    Alcotest.(check int) "and only one" 409 (code spent);
+    Alcotest.(check bool)
+      "a person who joined before is not told that somebody else came first"
+      false
+      (String.equal (told "joined before" joined_before) (told "a spent invitation" spent));
+    Alcotest.(check int) "without the link they sign in" 200 (code (sign_in t b R.Google ~who:1)))
+;;
+
 let latest_ring_seq () =
   match Log.Ring.recent ~limit:1 () with
   | entry :: _ -> entry.Log.Ring.seq
@@ -775,6 +821,62 @@ let a_refused_login_is_logged_by_name () =
       ~refusal:"" (* the only line, whatever it says *)
       ~private_values:[ state ]
       (fun () -> callback t b R.Github [ "state", state; "error", "access_denied" ]))
+;;
+
+(* The secret of a login client was replaced at the provider. Whoever signs
+   in fails, whatever they do, so the page must not send them back to try
+   again as the page of a code that does not work does, and the operator has
+   to find in the log that it is the client and at which provider. *)
+let a_login_client_the_provider_refuses_is_the_servers_fault () =
+  with_installation (fun t ->
+    let old_secret = "old-secret-1" in
+    let routes =
+      { t.routes with
+        R.google =
+          Some { R.client = client_of ~client_id ~redirect_uri ~secret:old_secret; cache = X.cache () }
+      ; github =
+          Some
+            (client_of ~client_id:github_client_id ~redirect_uri:github_redirect_uri ~secret:old_secret)
+      }
+    in
+    let with_old_secret = { t with routes } in
+    let refused_code provider =
+      let b = browser () in
+      let started = start ~fields:invited t b provider in
+      callback t b provider [ "state", param (Uri.of_string (location started)) "state"; "code", "not-given" ]
+    in
+    let exchange_line label run =
+      let before = latest_ring_seq () in
+      let answer = run () in
+      match auth_lines_since before with
+      | [ line ] -> answer, line
+      | lines -> Alcotest.failf "%s: one line should say why, found %d" label (List.length lines)
+    in
+    List.iter
+      (fun (provider, name) ->
+        let b = browser () in
+        let refused_client, client_line =
+          exchange_line name (fun () -> sign_in ~fields:invited with_old_secret b provider ~who:1)
+        in
+        let refused_code, code_line = exchange_line name (fun () -> refused_code provider) in
+        Alcotest.(check int) (name ^ ": the server's error") 500 (code refused_client);
+        Alcotest.(check int) (name ^ ": the visitor's error") 401 (code refused_code);
+        clears_the_transaction refused_client;
+        Alcotest.(check (option string)) (name ^ ": no session") None b.session;
+        Alcotest.(check bool)
+          (name ^ ": the page is not the one of a code that does not work")
+          false
+          (String.equal (told name refused_client) (told name refused_code));
+        Alcotest.(check bool) (name ^ ": the log names the provider") true (contains ~sub:name client_line);
+        Alcotest.(check bool) (name ^ ": the log tells the two apart") false (String.equal client_line code_line);
+        List.iter
+          (fun text -> Alcotest.(check bool) (name ^ ": the secret is nowhere") false (contains ~sub:old_secret text))
+          [ refused_client.R.body; client_line ])
+      [ R.Google, "Google"; R.Github, "GitHub" ];
+    Alcotest.(check int)
+      "the invitation waits for the corrected client"
+      200
+      (code (sign_in ~fields:invited t (browser ()) R.Github ~who:1)))
 ;;
 
 let a_sign_out_or_a_read_that_is_refused () =
@@ -1119,6 +1221,14 @@ let () =
     ; ( "refused"
       , [ Alcotest.test_case "start" `Quick a_start_that_is_refused
         ; Alcotest.test_case "callback" `Quick a_callback_that_is_refused
+        ; Alcotest.test_case
+            "an invitation is not spent on a person who joined before"
+            `Quick
+            an_invitation_is_not_spent_on_a_person_who_joined_before
+        ; Alcotest.test_case
+            "a login client the provider refuses is the server's fault"
+            `Quick
+            a_login_client_the_provider_refuses_is_the_servers_fault
         ; Alcotest.test_case "a refused login is logged by name" `Quick a_refused_login_is_logged_by_name
         ; Alcotest.test_case "sign-out and read" `Quick a_sign_out_or_a_read_that_is_refused
         ] )

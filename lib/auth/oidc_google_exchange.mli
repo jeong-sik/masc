@@ -38,6 +38,15 @@ val cache : unit -> cache
     number of seconds written as digits (RFC 9111 section 5.2). *)
 val cache_lifetime_ms : (string * string) list -> int option
 
+(** The [error] member of a refused token request (RFC 6749 section 5.2), read
+    here so that nobody after this module compares its text. *)
+type token_error =
+  | Invalid_client
+      (** Google does not take the client ID or the client secret of this
+          server, whatever the code is. *)
+  | Invalid_grant  (** The code of this visit is not valid. *)
+  | Other_token_error of string  (** Another value, as Google wrote it, for the log. *)
+
 type error =
   | Discovery_unavailable of string  (** The transport failed, or the status was not 200. *)
   | Discovery_malformed of string
@@ -46,8 +55,9 @@ type error =
   | Token_unavailable of string  (** The transport failed. *)
   | Token_refused of
       { status : int
-      ; error : string option  (** The [error] member of the answer (RFC 6749 section 5.2). *)
+      ; error : token_error option  (** [None] when the answer has no [error] string. *)
       }
+      (** The status of the answer to the token request was not 200. *)
   | Token_answer_malformed
       (** Status 200, and no [id_token] string of at most
           {!Login_transport.max_answer_bytes}. *)
@@ -55,6 +65,8 @@ type error =
   | Signature_refused of Oidc_id_token_signature.error
   | Claims_refused of Oidc_google.error
 
+(** For the server log. The text of {!Invalid_client} names the login client,
+    because the code of the visit has nothing to do with it. *)
 val error_to_string : error -> string
 
 (** The endpoints, from the cache while it is fresh at [now_ms] and from

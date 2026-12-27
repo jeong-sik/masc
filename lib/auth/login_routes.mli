@@ -12,9 +12,9 @@
     call it with a zone on real files and providers that the tests play.
 
     No answer carries a token, a secret, a code or a provider error: a refused
-    login gets a page with a sentence for its status. That page and the page
-    of a completed login are written in the frame of {!Account_page}, under a
-    policy that lets a browser apply the one sheet of that frame. *)
+    login gets a page with a fixed text for its refusal. That page and the
+    page of a completed login are written in the frame of {!Account_page},
+    under a policy that lets a browser apply the one sheet of that frame. *)
 
 type status =
   | Ok_200
@@ -110,7 +110,16 @@ val start
     the code does not sign the person in, a 403 when the person may not sign
     in, a 502 when the provider does not answer, and a 503 when the log cannot
     be written. An admission written before the session fails to be issued
-    stays: the person signs in again. *)
+    stays: the person signs in again.
+
+    Two refusals share their status with another one and say more than it. A
+    person who has an account here and comes with an invitation
+    ({!Authz_login.Already_joined}) gets a 409 that says so and that this
+    sign-in did not use the invitation, which may be the one they joined by:
+    the way in is to sign in without the link. When the provider refuses the
+    client ID or the client secret of this server, the answer is a 500 that
+    says that the server has this login method set up wrongly: a visitor who
+    tries again meets the same refusal. *)
 val callback
   :  t
   -> provider

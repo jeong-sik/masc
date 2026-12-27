@@ -37,7 +37,14 @@ async function captureFrom(view, name, fullPage = false) {
 // Run only on the second phase of each isolated installation. The production
 // client writes through its own controls to the installed loopback server.
 async function readAgain() {
-  const begin = step => { stage = 'knowledge-' + step; check = stage }
+  const begin = step => {
+    stage = 'knowledge-' + step
+    check = stage
+    writeFileSync(output + '/knowledge-progress.json', JSON.stringify({
+      stage, checks: receipt.checks.filter(x => x.startsWith('knowledge-')),
+      results: receipt.continuedWrites ?? [], counts: requests,
+    }))
+  }
   const requests = { posts: 0, comments: 0, votes: 0, pages: 0, errors: 0, rateLimited: 0 }
   page.on('response', res => { if (res.status() === 429) requests.rateLimited++ })
   page.on('pageerror', () => { requests.errors++ })
@@ -180,6 +187,7 @@ async function readAgain() {
     && req.postDataJSON().operationName === 'WikiTabSaveMutation'
   const writes = []
   receipt.continuedWrites = writes
+  receipt.heldSelections = []
   const send = async (view, action, expected, before, continued, outcome) => {
     const panel = view.getByLabel('Wiki 본문', { exact: true })
     const input = panel.getByLabel('Markdown 본문 편집기', { exact: true })
@@ -193,23 +201,32 @@ async function readAgain() {
       await route.continue()
     }
     if (continued) await view.route(endpoint, hold)
-    const answer = view.waitForResponse(res => mutation(res.request()))
-    let sent
-    try {
-      const [req] = await Promise.all([view.waitForRequest(mutation), action.click()])
-      check = 'wiki-write-' + (writes.length + 1) + '-input'
-      sent = req.postDataJSON().variables.input
-      assert.equal(sent.slug, third.slug)
-      assert.equal(sent.body, before)
-      assert.equal(sent.expectedRevision, expected?.revision ?? null)
-      assert.equal(sent.expectedSha256, expected?.sha256 ?? null)
-      if (!expected) assert.equal(sent.source, 'RESEARCH')
-      else assert.equal(Object.hasOwn(sent, 'source'), false)
-      if (continued) await input.fill(continued)
-    } finally {
-      release()
+    const submit = async () => {
+      try {
+        const [req] = await Promise.all([view.waitForRequest(mutation), action.click()])
+        check = 'wiki-write-' + (writes.length + 1) + '-input'
+        const sent = req.postDataJSON().variables.input
+        assert.equal(sent.slug, third.slug)
+        assert.equal(sent.body, before)
+        assert.equal(sent.expectedRevision, expected?.revision ?? null)
+        assert.equal(sent.expectedSha256, expected?.sha256 ?? null)
+        if (!expected) assert.equal(sent.source, 'RESEARCH')
+        else assert.equal(Object.hasOwn(sent, 'source'), false)
+        if (!continued) return { sent }
+        await input.fill(continued)
+        const original = await input.elementHandle()
+        await original.evaluate(el => {
+          el.focus()
+          el.setSelectionRange(0, 2, 'backward')
+        })
+        return { sent, original }
+      } finally {
+        release()
+      }
     }
-    const response = await answer
+    const [response, { sent, original }] = await Promise.all([
+      view.waitForResponse(res => mutation(res.request())), submit(),
+    ])
     if (continued) await view.unroute(endpoint, hold)
     check = 'wiki-write-' + (writes.length + 1) + '-reply'
     assert.equal(response.status(), 200)
@@ -226,8 +243,20 @@ async function readAgain() {
       continued: Boolean(continued), warningCount: result.warnings?.length ?? 0 })
     if (continued) {
       check = 'wiki-write-' + writes.length + '-retained'
+      await panel.locator('.kn-sub-id').filter({ hasText: 'rev ' + version.revision + ' · sha256 ' + version.sha256.slice(0, 12) }).waitFor()
       await button(panel, '저장').waitFor()
       assert.equal(await input.inputValue(), continued)
+      const observed = await input.evaluate((el, old) => ({
+        same: el === old, focused: document.activeElement === old, start: el.selectionStart,
+        end: el.selectionEnd, direction: el.selectionDirection,
+      }), original)
+      assert.deepEqual(observed, { same: true, focused: true, start: 0, end: 2, direction: 'backward' })
+      await view.keyboard.insertText('확인')
+      assert.equal(await input.inputValue(), '확인' + continued.slice(2))
+      await view.keyboard.press('Control+z')
+      assert.equal(await input.inputValue(), continued)
+      receipt.heldSelections.push({ revision: version.revision, ...observed, typed: true, undo: true })
+      await original.dispose()
       assert.equal(await panel.locator('.kn-conflict-box').count(), 0)
       const source = panel.locator('#wiki-source')
       assert.equal(await source.inputValue(), 'research')
@@ -262,16 +291,21 @@ async function readAgain() {
     other.on('request', req => { if (mutation(req)) requests.pages++ })
     other.on('response', res => { if (res.status() === 429) requests.rateLimited++ })
     other.on('pageerror', () => { requests.errors++ })
+    begin('wiki-new-tab-opened')
+    // The pointer was over the action, which pauses the toast above Save.
+    if (await notice.isVisible()) await button(notice, '닫기').click()
+    await notice.waitFor({ state: 'hidden' })
     await other.waitForURL(origin + '/dashboard/#/knowledge/wiki/' + third.slug)
     const otherPanel = other.getByLabel('Wiki 본문', { exact: true })
     const otherEditor = otherPanel.getByLabel('Markdown 본문 편집기', { exact: true })
-    await otherPanel.locator('article.kn-md-panel').getByText(firstLine, { exact: true }).waitFor()
+    await otherPanel.locator('article.kn-md-panel').filter({ hasText: firstLine }).waitFor()
     assert.equal(await editor.inputValue(), nextLine)
     await button(otherPanel, '편집').click()
     await otherEditor.fill(rival)
     receipt.checks.push('knowledge-wiki-warning-opened')
-    begin('wiki-second-and-third')
+    begin('wiki-second-write')
     const v2 = await send(page, save, v1, nextLine, finalLine, 'SaveWikiPageSuccess')
+    begin('wiki-third-write')
     const v3 = await send(page, save, v2, finalLine, null, 'SaveWikiPageSuccess')
     await expectBody(third, finalLine)
     receipt.checks.push('knowledge-wiki-next-versions')
@@ -288,6 +322,7 @@ async function readAgain() {
     const retry = otherPanel.getByRole('button', { name: /Rebase & Retry/ })
     const v4 = await send(other, retry, conflict, rival, extra, 'SaveWikiPageSuccess')
     await captureFrom(other, 'wiki-retry')
+    begin('wiki-fifth-write')
     const v5 = await send(other, otherSave, v4, extra, null, 'SaveWikiPageSuccess')
     assert.equal(v5.revision, 5)
     await otherPanel.locator('article.kn-md-panel').getByText(extra, { exact: true }).waitFor()

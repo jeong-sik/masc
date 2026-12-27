@@ -97,7 +97,7 @@ describe('dashboard production bundle preloads', () => {
       logLevel: 'silent',
       build: {
         outDir,
-        rollupOptions: { output: { experimentalMinChunkSize: target } },
+        rollupOptions: { output: { experimentalMinChunkSize: target, onlyExplicitManualChunks: false } },
         emptyOutDir: true,
         manifest: true,
         sourcemap: false,
@@ -230,6 +230,9 @@ describe('dashboard production bundle preloads', () => {
         }
       }
       const shell = staticChunkClosure(chunks, entryChunk)
+      const runtime = shell.find(c => c.name === 'vendor')
+      if (!runtime) throw new Error('missing runtime')
+      expect(staticChunkClosure(chunks, runtime).flatMap(c => c.imports)).not.toContain(runtime.fileName)
       process.stdout.write('CASEBOOK_BOOT ' + JSON.stringify({
         target, errors: errors.slice(0, 5),
         imports: shell.map(c => [c.name, c.imports.map(f => chunks.find(s => s.fileName === f)?.name)]),

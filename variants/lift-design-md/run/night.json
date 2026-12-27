@@ -1,7 +1,0 @@
-{
-  "resolutionOrder": [
-    { "type": "set", "sources": [{ "color": { "$type": "color", "paper": { "$value": "#f7f0e6" } } }] },
-    { "type": "modifier", "name": "theme", "default": "light", "contexts": {
-      "light": [], "dark": [{ "color": { "paper": { "$value": "#171614" } } }], "contrast": [] } }
-  ]
-}

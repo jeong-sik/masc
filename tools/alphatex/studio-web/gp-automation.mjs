@@ -1,4 +1,4 @@
-import { byTime, stepped, stripAt, writtenBars } from '../score-mix.mjs'
+import { byTime, fromGpifPoints, gpifPosition, stepped, stripAt, writtenBars } from '../score-mix.mjs'
 import { editMix } from './gp-mix-edit.mjs'
 import { editSound, initialSound, soundPoints } from './gp-sound-change.mjs'
 import { setAutomation, tempoAt } from './gp-measures.mjs'
@@ -51,7 +51,7 @@ function editTempo(prior, next) {
     })
     sorted.forEach((node, i) => placeholders[i].replaceWith(node))
     const points = tempos(tree, engine)
-    stepped(points, writtenBars(score))
+    stepped(fromGpifPoints(score, points), writtenBars(score))
     return reopened => {
       if (points.some(point => !reopened.score.masterBars[point.bar]?.tempoAutomations.some(event =>
         event.ratioPosition === point.position && Math.abs(event.value - point.value) < 1e-7 && event.isLinear === point.linear)))
@@ -60,15 +60,28 @@ function editTempo(prior, next) {
   }
 }
 
+// The graph and its percentages span the actual pickup. Retain the exact
+// GPIF coordinate on a value-only edit, including non-binary fractions.
+function gpifLane(score, source, edit) {
+  const points = fromGpifPoints(score, source)
+  function stored(point) {
+    if (!point || !score.masterBars[point.bar]) return point
+    const index = points.findIndex(p => same(p, point))
+    const position = index < 0 ? gpifPosition(score.masterBars[point.bar], point.position) : source[index].position
+    return { ...point, position }
+  }
+  return { points, edit: (before, after) => edit(stored(before), stored(after)) }
+}
+
 export function automationLane(current, engine, track, kind) {
   const { score, tree } = current
   const bars = writtenBars(score)
   const based = { bars, track, kind, min: 0, max: 127, describe: String }
   switch (kind) {
     case 'sound':
-      return { ...based, base: initialSound(tree, score, track).value, points: soundPoints(tree, score, track),
+      return { ...based, base: initialSound(tree, score, track).value,
         describe: value => value + ' · ' + instrumentName(value, false),
-        edit: (before, after) => editSound(track, before, after) }
+        ...gpifLane(score, soundPoints(tree, score, track), (before, after) => editSound(track, before, after)) }
     case 'volume':
     case 'pan':
       return { ...based, base: stripAt(score.tracks[track], kind),
@@ -78,7 +91,7 @@ export function automationLane(current, engine, track, kind) {
       const points = tempos(tree, engine)
       const limits = points.reduce((n, p) => Math.max(n, p.value), score.tempo)
       return { ...based, base: score.tempo, min: 10, max: Math.max(240, Math.ceil(limits)),
-        points, describe: value => value + ' BPM', edit: editTempo }
+        describe: value => value + ' BPM', ...gpifLane(score, points, editTempo) }
     }
     default: throw new Error('바꿀 믹스 항목을 선택하세요.')
   }

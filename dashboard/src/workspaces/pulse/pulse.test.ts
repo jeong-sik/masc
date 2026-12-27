@@ -18,7 +18,9 @@ import {
   resourceCache,
 } from '../../core/resource-cache'
 import { READ_LATE_AFTER_MS } from '../../core/late-read'
-import { resetTimeWindowForTests } from '../../core/time-window'
+import { resetTimeWindowForTests, timeWindow } from '../../core/time-window'
+import { ok } from '../../lib/result'
+import { taskLoopReadOf } from './pulse-task-loop-reads'
 import * as observer from '../../core/observer'
 import { resetObserverStateForTests } from '../../core/observer'
 import { resetAuthStateForTests, authSession } from '../../core/auth'
@@ -39,6 +41,7 @@ import {
   observeKeeperContextPct,
 } from './pulse-model'
 import {
+  PULSE_CACHE_KEYS,
   PULSE_NOTICE_DELAY_MS,
   loadPulseBundle,
   loadPulseKeepersAfterChange,
@@ -999,9 +1002,10 @@ describe('PulseWorkspace DOM Integration', () => {
       return quietPulseResponse(input, init)
     }))
 
-    const { container, getAllByText, getByRole, findByRole } = render(
+    const { container, getAllByText, getByRole, findByRole, queryByTestId } = render(
       html`<${PulseWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
     )
+    const readAgain = { name: '다시 읽기' }
     const expectLists = (value: string) => {
       expect(container.textContent).toContain(`keeper-${value}`)
       expect(container.textContent).toContain(`Handoff ${value}`)
@@ -1013,8 +1017,11 @@ describe('PulseWorkspace DOM Integration', () => {
     const activeKeepers = container.querySelector('[data-kpi-id="active_keepers"]')
     await waitFor(() => expect(attention.textContent).toContain('처리가 필요한 대기 항목이 없습니다.'))
 
+    // Everything on screen was read and follows the server, so there is nothing to press.
+    expect(queryByTestId('read-again')).toBeNull()
+
     unavailable = 'keepers'
-    fireEvent.click(await findByRole('button', { name: '새로고침' }))
+    act(() => { observer.rereadMountedViews() })
     await waitFor(() => {
       expect(attention.textContent).toContain('Keeper 상태 갱신 실패')
       expect(attention.textContent).toContain('대기열을 확정할 수 없습니다')
@@ -1024,15 +1031,16 @@ describe('PulseWorkspace DOM Integration', () => {
     expectLists('first')
 
     unavailable = 'all'
-    fireEvent.click(await findByRole('button', { name: '새로고침' }))
+    fireEvent.click(await findByRole('button', readAgain))
     await waitFor(() => expect(getAllByText('갱신 실패')).toHaveLength(3))
     expectLists('first')
 
     unavailable = 'none'
     revision = 'second'
-    fireEvent.click(await findByRole('button', { name: '새로고침' }))
+    fireEvent.click(await findByRole('button', readAgain))
     await waitFor(() => expectLists('second'))
     expect(container.textContent).not.toContain('갱신 실패')
+    await waitFor(() => expect(queryByTestId('read-again')).toBeNull())
     expect(attention.textContent).toContain('처리가 필요한 대기 항목이 없습니다.')
   })
 
@@ -1460,14 +1468,15 @@ describe('PulseWorkspace DOM Integration', () => {
 
     // The chip goes and comes back: closed, and nothing is read for it.
     failed = 0
-    fireEvent.click(await view.findByRole('button', { name: '새로고침' }))
+    act(() => { observer.rereadMountedViews() })
     await waitFor(() => expect(chip()).toBeNull())
+    const readsBefore = failedTurnsReads.length
     failed = 3
-    fireEvent.click(await view.findByRole('button', { name: '새로고침' }))
+    act(() => { observer.rereadMountedViews() })
     await waitFor(() => expect(chip()).not.toBeNull())
     expect(chip()!.getAttribute('aria-expanded')).toBe('false')
     expect(panel()).toBeNull()
-    expect(failedTurnsReads).toHaveLength(1)
+    expect(failedTurnsReads).toHaveLength(readsBefore)
   })
 
   it('lists the rejections nobody has answered as one row that opens their filter in Work', async () => {
@@ -1701,13 +1710,64 @@ describe('PulseWorkspace DOM Integration', () => {
     expect(asked()).toEqual([0, 0, 0, 0, 0, 0])
     expect(titles()).toEqual([])
 
-    fireEvent.click(await view.findByRole('button', { name: '새로고침' }))
+    // Every Pulse source answered. The list that failed is one the shell reads.
+    fireEvent.click(await view.findByRole('button', { name: '다시 읽기' }))
     await waitFor(() => expect(titles()).toEqual(['⚠ 도구 승인 요청 · bash', 'Keeper 질문 (2)']))
     expect(asked()).toEqual([1, 1, 1, 1, 1, 1])
     // The held call says when it lapses.
     expect(view.container.querySelectorAll('[data-testid="pulse-attn-expiry"]')).toHaveLength(1)
     await waitFor(() => expect(alerts()).not.toContain('채널 Gate 조회 실패'))
   })
+
+  it.each(['shell', 'worldMemory', 'candle', 'taskLoop'] as const)(
+    'offers a replacement read when only the retained %s value stays stale',
+    async source => {
+      vi.stubGlobal('fetch', queueFetch())
+      const view = render(html`<${PulseWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+      const loopKey = taskLoopReadOf(timeWindow.value).key
+      const key = source === 'taskLoop' ? loopKey : PULSE_CACHE_KEYS[source]
+      await waitFor(() => {
+        expect(Object.values(readPulseBundle()).some(row => row.kind === 'loading')).toBe(false)
+        expect(resourceCache.peek(loopKey)).toMatchObject({ kind: 'value', stale: false })
+        expect(resourceCache.peek(key)).toMatchObject({ kind: 'value', stale: false })
+      })
+      const previous = resourceCache.peek(key)
+      if (previous?.kind !== 'value') throw new Error('expected the initial Pulse read')
+      const button = () => view.queryByTestId('read-again')
+      expect(button()).toBeNull()
+      let release!: () => void
+      const held = new Promise<void>(resolve => { release = resolve })
+      const cancelled = vi.fn()
+      const reread = async (signal: AbortSignal) => {
+        signal.addEventListener('abort', cancelled, { once: true })
+        await held
+        return ok(previous.data)
+      }
+      let pending: Promise<unknown> | undefined
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      try {
+        act(() => {
+          resourceCache.invalidateKey(key)
+          pending = resourceCache.fetch(key, reread, { reason: 'sse' })
+        })
+        expect(resourceCache.peek(key)).toMatchObject({ kind: 'value', stale: true })
+        act(() => { vi.advanceTimersByTime(READ_LATE_AFTER_MS - 1) })
+        expect(button()).toBeNull()
+        act(() => { vi.advanceTimersByTime(1) })
+        const replace = view.getByRole('button', { name: '다시 읽기' })
+        await act(async () => {
+          fireEvent.click(replace)
+          await vi.advanceTimersByTimeAsync(REFRESH_MIN_BUSY_MS)
+        })
+        expect(cancelled).toHaveBeenCalledOnce()
+      } finally {
+        vi.useRealTimers()
+        await act(async () => { release(); await pending })
+      }
+      await waitFor(() => expect(resourceCache.peek(key)).toMatchObject({ kind: 'value', stale: false }))
+      await waitFor(() => expect(button()).toBeNull())
+    },
+  )
 
   it('marks the queue late once a re-read of the shell lists has been out for a while, and not while the first is', async () => {
     vi.stubGlobal('fetch', queueFetch())
@@ -1723,10 +1783,13 @@ describe('PulseWorkspace DOM Integration', () => {
       act(() => { hitlLoading.value = true })
       act(() => { vi.advanceTimersByTime(READ_LATE_AFTER_MS - 1) })
       expect(late()).toBe('false')
+      expect(view.queryByTestId('read-again')).toBeNull()
       act(() => { vi.advanceTimersByTime(1) })
       expect(late()).toBe('true')
+      expect(view.queryByTestId('read-again')).not.toBeNull()
       act(() => { hitlLoading.value = false })
       expect(late()).toBe('false')
+      expect(view.queryByTestId('read-again')).toBeNull()
 
       act(() => {
         hitlSourceStatus.value = { ...SHELL_SOURCES_READ, approvals: { kind: 'unread' } }
@@ -2025,7 +2088,7 @@ describe('PulseWorkspace DOM Integration', () => {
     }
   })
 
-  it('reads taskLoop again when the stream comes back, not when it drops, and the refresh button ends only when that read does', async () => {
+  it('reads taskLoop again when the stream comes back, not when it drops, and the button that reads again ends only when that read does', async () => {
     const reconnectListeners = new Set<() => void>()
     const resyncListeners = new Set<(reason: string) => void>()
     vi.spyOn(observer, 'subscribeObserverReconnect').mockImplementation((listener) => {
@@ -2064,8 +2127,9 @@ describe('PulseWorkspace DOM Integration', () => {
       const url = String(input)
       if (graphqlOperation(url, init) === 'pulseTaskLoopQuery') {
         taskLoopCalls += 1
-        // The third read is the refresh button's: it stays out until released.
-        if (taskLoopCalls === 3) return new Promise<Response>((resolve) => { resolveManualRead = resolve })
+        if (taskLoopCalls === 3) return Response.json({ error: 'source temporarily unavailable' }, { status: 503 })
+        // The fourth read is the button's: it stays out until released.
+        if (taskLoopCalls === 4) return new Promise<Response>((resolve) => { resolveManualRead = resolve })
         return json({ data: { taskLoop: taskLoopOf(taskLoopCalls + 1) } })
       }
       return quietPulseResponse(input, init)
@@ -2076,30 +2140,33 @@ describe('PulseWorkspace DOM Integration', () => {
     await waitFor(() => expect(verdicts()).toBe('승인 2 · 반려 0 (반려 0%)'))
     expect(taskLoopCalls).toBe(1)
 
-    act(() => {
+    const streamComesBack = () => act(() => {
       for (const listener of resyncListeners) listener('observer_eof')
       for (const listener of reconnectListeners) listener()
     })
+    streamComesBack()
     await waitFor(() => expect(verdicts()).toBe('승인 3 · 반려 0 (반려 0%)'))
     expect(taskLoopCalls).toBe(2)
 
-    // The button reads the card too, and says so until that read ends: the
-    // rest of the screen answers well within the time the label stays up.
-    const refreshButton = view.container.querySelector('button.refresh-btn') as HTMLButtonElement
+    // The card alone could not be read, and the button in the header reads it
+    // too. It says so until that read ends: the rest of the screen answers well
+    // within the time the label stays up.
+    streamComesBack()
+    const refreshButton = await view.findByRole('button', { name: '다시 읽기' })
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     try {
       await act(async () => {
         fireEvent.click(refreshButton)
         await vi.advanceTimersByTimeAsync(REFRESH_MIN_BUSY_MS)
       })
-      expect(taskLoopCalls).toBe(3)
+      expect(taskLoopCalls).toBe(4)
       expect(refreshButton.textContent?.trim()).toBe(REFRESH_BUSY_LABEL)
     } finally {
       vi.useRealTimers()
     }
     await act(async () => { resolveManualRead(json({ data: { taskLoop: taskLoopOf(9) } })) })
     await waitFor(() => expect(verdicts()).toBe('승인 9 · 반려 0 (반려 0%)'))
-    await waitFor(() => expect(refreshButton.textContent?.trim()).toBe('새로고침'))
+    await waitFor(() => expect(refreshButton.isConnected).toBe(false))
   })
 
   it('loads the shell and the Board posts via GraphQL without calling legacy REST routes', async () => {

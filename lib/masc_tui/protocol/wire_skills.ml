@@ -224,8 +224,31 @@ type skill_editor_preview = {
   diagnostics : string list;
 }
 
+type skill_write_request =
+  | Create_skill of { source_id : string; package_id : string }
+  | Save_skill of Yojson.Safe.t
+  | Delete_skill of Yojson.Safe.t
+
+type history_root = Workspace_root | Source_root
+
+type skill_history = {
+  previous : Skills_graphql_t.skill_reference;
+  root : history_root;
+  path : string;
+}
+
+type skill_write_status =
+  | Skill_unchanged
+  | Skill_saved_published of skill_history
+  | Skill_saved_unpublished of skill_history
+  | Skill_created_published
+  | Skill_created_shadowed
+  | Skill_created_unpublished
+  | Skill_deleted_published
+  | Skill_deleted_unpublished
+
 type skill_editor_outcome = {
-  status : string;
+  status : skill_write_status;
   snapshot_revision : string option;
   reason : string option;
   recovery_id : string option;
@@ -360,59 +383,99 @@ let decode_skill_editor_preview json =
   in
   decode_skill_preview_obj prev_obj
 
-type skill_write_status =
-  | Skill_saved_published
-  | Skill_saved_unpublished
-  | Skill_created_published
-  | Skill_created_shadowed
-  | Skill_created_unpublished
-  | Skill_deleted_published
-  | Skill_deleted_unpublished
-  | Skill_write_other of string
+let reference_of_json json =
+  let* identity = required_object_field json "identity" in
+  let* source_id = required_nonblank_string identity "source_id" in
+  let* package_id = required_nonblank_string identity "package_id" in
+  let* name = required_nonblank_string identity "name" in
+  let* content_revision = required_nonblank_string json "content_revision" in
+  Ok ({ identity = { source_id; package_id; name }; content_revision }
+      : Skills_graphql_t.skill_reference)
 
-let classify_skill_write_status status =
-  match String.lowercase_ascii (String.trim status) with
-  | "saved_and_published" -> Skill_saved_published
-  | "saved_but_unpublished" -> Skill_saved_unpublished
-  | "created_and_published" -> Skill_created_published
-  | "created_but_shadowed" -> Skill_created_shadowed
-  | "created_but_unpublished" -> Skill_created_unpublished
-  | "deleted_and_published" -> Skill_deleted_published
-  | "deleted_but_unpublished" -> Skill_deleted_unpublished
-  | other -> Skill_write_other other
+let history_for_reference history json =
+  match reference_of_json json with
+  | Ok reference -> reference.identity = history.previous.identity
+  | Error _ -> false
 
-let decode_skill_editor_outcome json =
+let decode_history body (previous : Skills_graphql_t.skill_reference) =
+  let* revision = required_string_field body "previous_content_revision" in
+  let* location = required_string_field body "previous_body_root" in
+  let* root =
+    match location with
+    | "workspace" -> Ok Workspace_root
+    | "source" -> Ok Source_root
+    | other -> Error (Printf.sprintf "unknown Skill history root %S" other)
+  in
+  let* path = required_nonblank_string body "previous_body_path" in
+  if not (String.equal revision previous.content_revision)
+     || not (Filename.is_relative path)
+     || List.mem ".." (String.split_on_char '/' path)
+     || not (String.equal (Filename.basename path) (revision ^ ".md"))
+  then Error "Skill history did not identify the previous revision"
+  else Ok { previous; root; path }
+
+let written_document body =
+  let* obj = required_object_field body "preview" in
+  let* profile = required_object_field obj "profile" in
+  let* raw = required_object_field profile "reference" in
+  let* reference = reference_of_json raw in
+  let* preview = decode_skill_preview_obj obj in
+  Ok (reference, Some preview)
+
+let decode_skill_editor_outcome ~request json =
   let* _, body = unwrap_v2_or_raw json in
-  let* status = required_nonblank_string body "status" in
-  let snapshot_revision =
-    match optional_nonblank_string body "snapshot_revision" with
-    | Ok v -> v
-    | Error _ -> None
+  let* status = required_string_field body "status" in
+  let* audit_status = optional_nonblank_string body "audit_status" in
+  let published ?recovery_id preview status =
+    let* revision = required_nonblank_string body "snapshot_revision" in
+    Ok { status; snapshot_revision = Some revision; reason = None;
+         recovery_id; audit_status; preview }
   in
-  let reason =
-    match optional_nonblank_string body "reason" with
-    | Ok v -> v
-    | Error _ -> None
+  let unpublished ?recovery_id preview status =
+    let* reason = required_nonblank_string body "reason" in
+    Ok { status; snapshot_revision = None; reason = Some reason;
+         recovery_id; audit_status; preview }
   in
-  let recovery_id =
-    match optional_nonblank_string body "recovery_id" with
-    | Ok v -> v
-    | Error _ -> None
-  in
-  let audit_status =
-    match optional_nonblank_string body "audit_status" with
-    | Ok v -> v
-    | Error _ -> None
-  in
-  let preview =
-    match optional_object_field body "preview" with
-    | Ok (Some p) -> (
-        match decode_skill_preview_obj p with
-        | Ok v -> Some v
-        | Error _ -> None)
-    | Ok None | Error _ -> None
-  in
-  Ok { status; snapshot_revision; reason; recovery_id; audit_status; preview }
+  let mismatch () = Error "Skill receipt belongs to a different document or revision" in
+  let unexpected value = Error (Printf.sprintf "unexpected Skill editor status %S" value) in
+  match request with
+  | Create_skill { source_id; package_id } ->
+      let* accepted, preview = written_document body in
+      if not (String.equal source_id accepted.identity.source_id
+              && String.equal package_id accepted.identity.package_id)
+      then mismatch ()
+      else (
+        match status with
+        | "created_and_published" -> published preview Skill_created_published
+        | "created_but_shadowed" -> published preview Skill_created_shadowed
+        | "created_but_unpublished" -> unpublished preview Skill_created_unpublished
+        | other -> unexpected other)
+  | Save_skill requested ->
+      let* previous = reference_of_json requested in
+      let* accepted, preview = written_document body in
+      if previous.identity <> accepted.identity then mismatch ()
+      else (
+        match status with
+        | "unchanged" ->
+            if previous = accepted then published preview Skill_unchanged else mismatch ()
+        | "saved_and_published" ->
+            let* history = decode_history body previous in
+            published preview (Skill_saved_published history)
+        | "saved_but_unpublished" ->
+            let* history = decode_history body previous in
+            unpublished preview (Skill_saved_unpublished history)
+        | other -> unexpected other)
+  | Delete_skill requested ->
+      let* expected = reference_of_json requested in
+      let* raw = required_object_field body "reference" in
+      let* removed = reference_of_json raw in
+      if expected <> removed then mismatch ()
+      else (
+        let* recovery_id = required_nonblank_string body "recovery_id" in
+        match status with
+        | "deleted_and_published" -> published ~recovery_id None Skill_deleted_published
+        | "deleted_but_unpublished" -> unpublished ~recovery_id None Skill_deleted_unpublished
+        | other -> unexpected other)
 
 let decode_skill_refresh_receipt json =
   let* _, body = unwrap_v2_or_raw json in

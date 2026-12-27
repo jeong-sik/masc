@@ -73,20 +73,31 @@ type skill_editor_preview = {
   diagnostics : string list;
 }
 
+type skill_write_request =
+  | Create_skill of { source_id : string; package_id : string }
+  | Save_skill of Yojson.Safe.t
+  | Delete_skill of Yojson.Safe.t
+
+type history_root = Workspace_root | Source_root
+
+type skill_history = {
+  previous : Skills_graphql_t.skill_reference;
+  root : history_root;
+  path : string;
+}
+
 type skill_write_status =
-  | Skill_saved_published
-  | Skill_saved_unpublished
+  | Skill_unchanged
+  | Skill_saved_published of skill_history
+  | Skill_saved_unpublished of skill_history
   | Skill_created_published
   | Skill_created_shadowed
   | Skill_created_unpublished
   | Skill_deleted_published
   | Skill_deleted_unpublished
-  | Skill_write_other of string
-
-val classify_skill_write_status : string -> skill_write_status
 
 type skill_editor_outcome = {
-  status : string;
+  status : skill_write_status;
   snapshot_revision : string option;
   reason : string option;
   recovery_id : string option;
@@ -126,8 +137,10 @@ val decode_skill_editor_loaded :
 val decode_skill_editor_preview :
   Yojson.Safe.t -> (skill_editor_preview, string) result
 
+val history_for_reference : skill_history -> Yojson.Safe.t -> bool
+
 val decode_skill_editor_outcome :
-  Yojson.Safe.t -> (skill_editor_outcome, string) result
+  request:skill_write_request -> Yojson.Safe.t -> (skill_editor_outcome, string) result
 
 val decode_skill_refresh_receipt :
   Yojson.Safe.t -> (skill_refresh_receipt, string) result

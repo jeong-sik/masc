@@ -18,7 +18,7 @@ export interface KeptFile { readonly type: string; readonly bytes: Uint8Array }
 
 /** Words of a question that the host shows, by facet. */
 const FACET_LABELS: Readonly<Record<Facet, string>> = {
-  colour: '색', type: '글자', scale: '크기', space: '여백', shape: '모양', motion: '움직임',
+  colour: '색', type: '글자체', scale: '글자 크기', space: '여백', shape: '모양', motion: '움직임',
 }
 
 export const aDraft = (n: number, shots: readonly Shot[], more: Partial<Draft> = {}): Draft => ({
@@ -27,7 +27,8 @@ export const aDraft = (n: number, shots: readonly Shot[], more: Partial<Draft> =
 })
 
 export const aRound = (design: string, round: number, shown: Round['shown'], order: readonly number[], more: Partial<Round> = {}): Round => ({
-  design, round, ask: `${design}:${round}`, question: '어느 쪽이 가게 앞 같으세요?', order, differ: ['colour', 'type'], shown,
+  design, round, ask: `${design}:${round}`, question: '어느 쪽이 가게 앞 같으세요?',
+  decides: { what: 'look', say: '모습을 골라 주세요. 색과 글자, 모양을 보면 됩니다.' }, order, differ: ['colour', 'type'], shown,
   who: 'bakery', at: 1_798_000_000, answer: null, withdrawn: null, ...more,
 })
 

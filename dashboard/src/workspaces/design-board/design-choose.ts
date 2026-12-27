@@ -70,6 +70,7 @@ function Question({ board, round }: { board: Board; round: Round }) {
   const next = front.kind === 'known' ? front.value.waiting.find(one => one.ask !== round.ask && counter.waits(one)) : undefined
   return html`
     <${DesignStage} shelf=${shelf} sheets=${sheets} tall=${tall} stand=${stand} pinning=${pinning} foot=${foot}>
+      ${round.decides !== null && html`<p className="db-decides">${round.decides.say}</p>`}
       <h1>${round.question}</h1>
       <p>${card?.brief} <a href=${`#${designStoryLink(installationId, round.design)}`}>${round.design} 내력</a></p>
     <//>

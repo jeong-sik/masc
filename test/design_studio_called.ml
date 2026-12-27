@@ -158,8 +158,9 @@ let two_drafts ~sw folder =
 
 let show more = ("design", string "slow-bread") :: more
 
-let ask drafts =
-  show [ "drafts", `List (List.map (fun n -> `Int n) drafts); "question", string "어느 쪽이 가게 앞 같으세요?" ]
+let ask ?(decides = "look") drafts =
+  show [ "drafts", `List (List.map (fun n -> `Int n) drafts); "question", string "어느 쪽이 가게 앞 같으세요?";
+         "decides", string decides ]
 
 let with_folder run () = in_a_folder (fun folder ->
     Eio_mock.Backend.run (fun () -> Eio.Switch.run (fun sw -> run ~sw folder)))

@@ -83,7 +83,7 @@ let asked_in_vain (kit : Kit.t) (design : Designs.t) =
     [ Printf.sprintf "Round %d %s" round (Said.reached_nobody why) ]
   | { state = Open | Taken_back _ | Ended (Answered _ | Withdrawn _); _ } :: _ | [] -> []
 
-let put (kit : Kit.t) ~keeper (design : Designs.t) numbers question =
+let put (kit : Kit.t) ~keeper (design : Designs.t) numbers question ~decides =
   let* drafts = Masc_result_list.map (fun n ->
       Result.map snd (Kit.draft kit ~keeper { design = design.name; which = Address.Number n })) numbers in
   (* All of them are begun before anybody is turned away. *)
@@ -94,8 +94,8 @@ let put (kit : Kit.t) ~keeper (design : Designs.t) numbers question =
       Result.map (fun shots -> draft.n, shots) (keep_pictures kit drawn)) drawings in
   let* in_vain = asked_in_vain kit design in
   let+ put = Kit.down (Rounds.put kit.store ~now:(kit.now ()) ~request:(Question.request design)
-      { design = design.name; question; lot = by_lot kit.chance numbers; differ = Foundation.differ foundations; shown;
-        who = keeper }) in
+      { design = design.name; question; decides; lot = by_lot kit.chance numbers;
+        differ = Foundation.differ foundations; shown; who = keeper }) in
   let is_put, round, instead = match put with
     | Rounds.Already round -> "is before a person already", round, []
     | Asked { round; instead_of = None } -> "is put before a person", round, []
@@ -105,13 +105,13 @@ let put (kit : Kit.t) ~keeper (design : Designs.t) numbers question =
           before.who may_have_an_answer ] in
   told kit ~keeper round ~is_put ~remarks:(in_vain @ instead @ List.concat_map lacks drawings)
 
-let ask (kit : Kit.t) ~keeper name numbers question =
+let ask (kit : Kit.t) ~keeper name numbers question ~decides =
   let* design = Kit.entered kit ~keeper name in
   let* open_ = Kit.records kit (fun db -> Rounds.open_of db design.name) in
   match open_ with
-  | Some round when Rounds.asks_the_same round ~question ~drafts:numbers ->
+  | Some round when Rounds.asks_the_same round ~question ~decides ~drafts:numbers ->
     Ok (told kit ~keeper round ~is_put:"is before a person already" ~remarks:[])
-  | Some _ | None -> put kit ~keeper design numbers question
+  | Some _ | None -> put kit ~keeper design numbers question ~decides
 
 (* -- Taking a question back. -- *)
 
@@ -127,7 +127,7 @@ let take_back (kit : Kit.t) ~keeper name round because =
   | Some { state = Ended (Reached_nobody why); _ } ->
     Ok (Reply.lines [ Printf.sprintf "%s %s" called (Said.reached_nobody why) ])
   | Some ({ state = Ended (Answered _); _ } as answered) ->
-    wrong (Printf.sprintf "%s has its answer already.\n%s" called (Said.rounds [ answered ]))
+    wrong (Printf.sprintf "%s has its answer already.\n%s" called (Said.round answered))
   | None ->
     let* newest = Kit.records kit (fun db -> Rounds.newest_of db design.name) in
     wrong (match newest with
@@ -135,5 +135,5 @@ let take_back (kit : Kit.t) ~keeper name round because =
         | None -> Printf.sprintf "Nobody was asked about %s yet." design.name)
 
 let answer kit ~keeper = function
-  | Tools.Ask { design; drafts; question } -> ask kit ~keeper design drafts question
+  | Tools.Ask { design; drafts; question; decides } -> ask kit ~keeper design drafts question ~decides
   | Take_back { design; round; because } -> take_back kit ~keeper design round because

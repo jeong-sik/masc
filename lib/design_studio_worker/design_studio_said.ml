@@ -1,4 +1,5 @@
 module Address = Design_studio_address
+module Decides = Design_studio_decides
 module Foundation = Design_studio_foundation
 module Pins = Design_studio_pins
 module Question = Design_studio_question
@@ -11,8 +12,13 @@ let as_they_lie (round : Rounds.t) = match round.lot with
     String.concat ", " (List.mapi (fun place n ->
         Printf.sprintf "%s %s" (Question.label place) (Address.draft round.design n)) lot)
 
+let for_what (round : Rounds.t) = match round.decides with
+  | None -> ""
+  | Some Decides.Ready -> " to go out as it is"
+  | Some (Look | Build | Parts | Words as decides) -> " for its " ^ Decides.text decides
+
 let chose (round : Rounds.t) = function
-  | Rounds.This n -> "chose " ^ Address.draft round.design n
+  | Rounds.This n -> Printf.sprintf "chose %s%s" (Address.draft round.design n) (for_what round)
   | Alike -> "found them alike"
   | None_of_them ->
     (match round.lot with
@@ -41,18 +47,31 @@ let came_of (round : Rounds.t) = match round.state with
     with_words
       (Printf.sprintf "%s %s%s" (Option.value who ~default:"Somebody") (chose round said) (reasons because)) words
 
-let round (asked : Rounds.t) =
-  Printf.sprintf "Round %d, asked by %s: %s" asked.round asked.who (Address.one_line asked.question)
+let lines (asked : Rounds.t) =
+  let decides = Option.fold asked.decides ~none:"" ~some:(fun decides -> ", decides " ^ Decides.text decides) in
+  Printf.sprintf "Round %d, asked by %s%s: %s" asked.round asked.who decides (Address.one_line asked.question)
   :: inside (as_they_lie asked :: came_of asked)
 
-let rounds asked = String.concat "\n" (List.concat_map round asked)
+let round asked = String.concat "\n" (lines asked)
+
+let without_a_reason (round : Rounds.t) = match round.state with
+  | Rounds.Ended (Answered { said = None_of_them; because = []; words = ""; _ }) ->
+    [ "They gave no reason. One question to them costs less than two more drafts." ]
+  | Ended (Answered { said = This _ | Alike | None_of_them | In_words; _ } | Withdrawn _ | Reached_nobody _)
+  | Taken_back _ | Open -> []
+
+(* Whoever asked has gone on from the older ones already. *)
+let rounds = function
+  | [] -> ""
+  | newest :: older ->
+    String.concat "\n" (lines newest @ inside (without_a_reason newest) @ List.concat_map lines older)
 
 (* The address stands first: whoever goes on from a choice looks for that. *)
 let choice (asked : Rounds.t) =
   let told (n, { Rounds.because; words; who; at; said = _ }) =
     with_words
-      (Printf.sprintf "%s, chosen by %s at %s%s, when asked \"%s\"" (Address.draft asked.design n)
-         (Option.value who ~default:"somebody") (Time_codec.rfc3339_of_unix at) (reasons because)
+      (Printf.sprintf "%s, chosen by %s at %s%s%s, when asked \"%s\"" (Address.draft asked.design n)
+         (Option.value who ~default:"somebody") (Time_codec.rfc3339_of_unix at) (for_what asked) (reasons because)
          (Address.one_line asked.question)) words in
   Option.fold (Rounds.taken asked) ~none:[] ~some:told
 

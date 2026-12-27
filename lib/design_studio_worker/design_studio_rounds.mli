@@ -2,6 +2,7 @@
     and gives each question one answer. Here are the drafts, the order in which
     they lay there, the very pictures, and that answer. *)
 
+module Decides = Design_studio_decides
 module Foundation = Design_studio_foundation
 module Protocol = Design_studio_protocol
 module Store = Design_studio_store
@@ -46,6 +47,7 @@ type t = {
   round : int;
   ask : string;  (** The name of the question for the host, which never comes again. *)
   question : string;
+  decides : Decides.t option;  (** [None]: it was asked before a round had such a word. *)
   lot : int list;  (** Its drafts, in the order that was drawn by lot. *)
   differ : Foundation.facet list;  (** The facets in which they are not the same. *)
   shown : (int * shot list) list;
@@ -57,6 +59,7 @@ type t = {
 type fresh = {
   design : string;
   question : string;
+  decides : Decides.t;
   lot : int list;
   differ : Foundation.facet list;
   shown : (int * shot list) list;
@@ -81,7 +84,7 @@ val finish : Store.t -> t -> ending -> now:float -> (unit, string) result
 (** {1 Reading them} *)
 
 val open_of : Store.db -> string -> (t option, string) result
-val asks_the_same : t -> question:string -> drafts:int list -> bool
+val asks_the_same : t -> question:string -> decides:Decides.t -> drafts:int list -> bool
 
 val waiting : Store.db -> ((t * Yojson.Safe.t) list, string) result
 (** All that have no ending, the oldest first, with what the host was asked. *)

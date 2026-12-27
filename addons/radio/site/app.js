@@ -372,7 +372,6 @@
       closeSearch();
       requestQuery.value = "";
       $("req-note").value = "";
-      $("req-feedback").textContent = "";
       voiceDraftChannel = null;
     }
     window.RadioListening?.closePanel();
@@ -1727,6 +1726,7 @@
   const unconfirmedRequests = new Map();
   const retryRequest = $("request-retry");
   let readingLookup = null;
+  let requestOutcome = "";
 
   function requestDraft() {
     const entered = requestQuery.value.trim();
@@ -1788,21 +1788,22 @@
   }
 
   function updateRequestState(outcome = "") {
+    requestOutcome = outcome;
     readPendingTicket();
-    renderRequestState(outcome);
+    renderRequestState();
   }
 
-  function renderRequestState(outcome = "") {
+  function renderRequestState(storageProblem = "") {
     const action = requestAction();
     const looking = action === "lookup" || action === "checking";
     const recover = looking || action === "retry" || action === "retrying";
     const busy = action === "checking" || action === "retrying";
     const submit = $("request-submit");
     const feedback = $("req-feedback");
+    const leavingRetry = retryRequest && document.activeElement === retryRequest && !recover;
     submit.disabled = action !== "submit";
     submit.hidden = recover;
     if (retryRequest) {
-      const focused = document.activeElement === retryRequest;
       retryRequest.hidden = !recover;
       retryRequest.disabled = !recover;
       // Keep the triggering button focused while its reply is outstanding.
@@ -1812,7 +1813,6 @@
       retryRequest.textContent = looking
         ? requestText("Check receipt only", "접수증만 확인")
         : requestText("Retry same request", "같은 신청 다시 시도");
-      if (focused && !recover) (submit.disabled ? feedback : submit).focus();
     }
     const notice = {
       reading: readingText(),
@@ -1827,13 +1827,18 @@
       ),
     }[action];
     feedback.setAttribute("aria-busy", String(Boolean(readingLookup?.busy)));
-    feedback.textContent = [outcome, notice].filter(Boolean).join(" ");
+    const message = [requestOutcome, storageProblem, notice].filter(Boolean).join(" ");
+    if (feedback.textContent !== message) feedback.textContent = message;
+    // Enter can still be down when a retry finishes. Never transfer that
+    // key to the control that would submit a new request.
+    if (leavingRetry) feedback.focus();
   }
 
   window.addEventListener?.("focus", () => {
     if (readingNow && !sendingRequest && !readingLookup?.ticket) {
       readingLookup = null;
-      updateRequestState();
+      readPendingTicket();
+      renderRequestState();
     }
   });
 
@@ -1935,10 +1940,9 @@
       voiceDraftChannel = channel;
       requestQuery.value = query;
       $("req-note").value = note;
-      updateRequestState();
-      if (!$("request-submit").disabled) $("req-feedback").textContent = requestText(
+      updateRequestState(requestAction() === "submit" ? requestText(
         "Draft only. Review before sending.", "아직 보내지 않았어요. 내용을 확인하고 신청해 주세요.",
-      );
+      ) : "");
       return () => requestQuery.focus();
     },
   });

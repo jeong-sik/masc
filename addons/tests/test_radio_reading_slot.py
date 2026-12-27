@@ -516,8 +516,10 @@ async function main() {
   let answer = () => Promise.resolve(received());
   let previous = null;
   const posts = [];
+  const windowEvents = {};
   const ctx = {
     window: null,
+    addEventListener(name, listener) { windowEvents[name] = listener; },
     RadioRequestReceipts: {
       async reserve() { return { id: require("node:crypto").randomBytes(16).toString("hex"), release() {} }; },
       async lookup() { return previous; },
@@ -603,6 +605,12 @@ async function main() {
   assert.strictEqual(posts.length, 2);
   assert(posts.every(p => p.receipt_only === true && p.submission_id === "a".repeat(32)));
   assert(button.disabled && !button.hidden && checkButton.hidden);
+  const receipt = notice.textContent;
+  assert.notStrictEqual(receipt, closed);
+  windowEvents.focus();
+  await settle();
+  assert.strictEqual(notice.textContent, receipt, "a fresh local lookup cannot erase the previous receipt");
+  assert.strictEqual(posts.length, 2, "tab return sends nothing");
 
   reading = false; await poll();
   assert(checkButton.hidden && !button.hidden);

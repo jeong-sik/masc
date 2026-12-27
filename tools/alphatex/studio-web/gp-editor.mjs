@@ -1,5 +1,6 @@
 import { openGpArchive } from './gp-archive.mjs'
 import { openGpPrint } from './gp-print.mjs'
+import { exportMusicXml } from './musicxml-export.mjs'
 import { gpInspector, inspectorTabs } from './gp-inspector.mjs'
 import { previewSurface, writtenPosition } from './gp-preview.mjs'
 import { noteAt } from './gp-pitches.mjs'
@@ -20,7 +21,8 @@ function shell(host) {
       <button data-gp="play">처음부터 재생</button><button data-gp="repeat">마디 반복</button>
       <button data-gp="print" aria-haspopup="dialog">기보 인쇄</button>
       <select data-gp="format" aria-label="내려받을 파일 형식">
-        <option value="gp">Guitar Pro</option><option value="mid">MIDI</option><option value="atex">AlphaTex</option></select>
+        <option value="gp">Guitar Pro</option><option value="mid">MIDI</option><option value="atex">AlphaTex</option>
+        <option value="musicxml">MusicXML</option><option value="mxl">압축 MusicXML</option></select>
       <button data-gp="download">내려받기</button>
       </div>
       <button data-gp="save" class="ms-primary">사본 저장</button>
@@ -188,8 +190,15 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
   function download() {
     try {
       const extension = ui.format.value, current = archive.current
-      const file = extension === 'gp' ? current.bytes : extension === 'mid' ? archive.performance().bytes :
-        new engine.exporter.AlphaTexExporter().export(current.score, new engine.Settings())
+      let file
+      switch (extension) {
+        case 'gp': file = current.bytes; break
+        case 'mid': file = archive.performance().bytes; break
+        case 'atex': file = new engine.exporter.AlphaTexExporter().export(current.score, new engine.Settings()); break
+        case 'musicxml':
+        case 'mxl': file = exportMusicXml(current.score, { engine, zip, compressed: extension === 'mxl' }); break
+        default: throw new Error('저장할 파일 형식을 고르세요.')
+      }
       const url = URL.createObjectURL(new Blob([file], { type: 'application/octet-stream' }))
       const anchor = document.createElement('a')
       anchor.href = url
@@ -245,6 +254,8 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     } catch (error) { fail(error) }
   }
   ui.download.onclick = download
+  ui.format.onchange = () => report(['musicxml', 'mxl'].includes(ui.format.value)
+    ? 'MusicXML에는 일부 주법, 음색과 조판 설정이 빠집니다. 원래 기보는 GP 사본에 보관하세요.' : '')
   ui.close.onclick = leave
   dialog.oncancel = event => { event.preventDefault(); leave() }
   dialog.onclose = dispose

@@ -43,6 +43,8 @@ interface Props {
   run: string
   sequence: number
   suggested?: boolean
+  opinionSaved?: boolean
+  opinionForAttempt?: number
   applied?: readonly RevisionSource[]
   suggest?: (id: RevisionSource, text: string) => void
 }
@@ -249,6 +251,12 @@ function JournalContent({ source }: { source: Props }) {
   if (!result) return html`<p role="status">기록을 읽고 있습니다…</p>`
   if (typeof result === 'string') return html`<p role="alert">${reasons[result]}
     <button type="button" className="lw-link" onClick=${source.target.refresh}>진행 상황 다시 읽기</button></p>`
+  if (source.opinionForAttempt !== undefined) {
+    const latest = result.at(-1)
+    return latest && latest.attempt === source.opinionForAttempt && latest.opinion
+      ? html`<p className="lw-opinion">${latest.opinion}</p>`
+      : html`<p role="alert">이 원안에 남긴 의견을 확인할 수 없습니다.</p>`
+  }
   return html`<${Reports} source=${source} attempts=${result} />`
 }
 
@@ -260,7 +268,8 @@ export function WorkshopJournal(props: Props) {
   return html`<details className="lw-journal" onToggle=${(e: SyntheticEvent<HTMLDetailsElement>) => {
     if (e.target === e.currentTarget) setOpen(e.currentTarget.open)
   }}>
-    <summary>${props.suggested && '수정 제안 · '}담당자별 작업과 첫 독자 판독</summary>
-    ${open && html`<${JournalContent} key=${JSON.stringify([instance.instance_id, instance.incarnation, instance.run_id, props.run, props.sequence])} source=${props} />`}
+    <summary>${props.opinionForAttempt !== undefined ? '원안에 남긴 의견'
+      : [props.opinionSaved && '남긴 의견', props.suggested && '수정 제안', '담당자별 작업과 첫 독자 판독'].filter(Boolean).join(' · ')}</summary>
+    ${open && html`<${JournalContent} key=${JSON.stringify([instance.instance_id, instance.incarnation, instance.run_id, props.run, props.sequence, props.opinionForAttempt])} source=${props} />`}
   </details>`
 }

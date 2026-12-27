@@ -50,6 +50,7 @@
 .lw-answer .wk-ask-choice-card .wk-prose p { margin: 0; }
 .lw-answer .btn-primary { height: auto; min-height: var(--btn-h); white-space: normal; max-width: 100%; }
 .lw-baseline { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--sp-2); color: var(--fg-2); }
+.lw-opinion { white-space: pre-wrap; overflow-wrap: anywhere; margin: var(--sp-2) 0; color: var(--fg-2); }
 .lw-original-move, .lw-move { font-size: var(--fs-13); }
 .lw-move { color: var(--info-fg); font-weight: 600; }
 @container (min-width: 32rem) {

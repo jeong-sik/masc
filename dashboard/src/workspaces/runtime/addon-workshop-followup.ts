@@ -62,6 +62,7 @@ interface Props {
   sameScope: boolean
   journal?: number
   suggested?: boolean
+  opinionSaved?: boolean
 }
 type Address = Pick<QuestionTarget, 'instance' | 'epoch' | 'offer'>
 const ticketId = (target: Address, run: string, seq: number) => JSON.stringify([requestKey(target), run, seq])
@@ -110,12 +111,12 @@ export function WorkshopFollowUp(props: Props) {
     if (updated) receipts.value = updated
   }, [identity, run, sequence, tickets])
   if (!target.offer.controls || !controls) {
-    return props.journal ? html`<${WorkshopJournal} target=${target} run=${run} sequence=${props.journal} suggested=${props.suggested} />` : null
+    return props.journal ? html`<${WorkshopJournal} target=${target} run=${run} sequence=${props.journal} suggested=${props.suggested} opinionSaved=${props.opinionSaved} />` : null
   }
   return html`<${Actions} ...${props} controls=${controls} key=${JSON.stringify([identity, run])} />`
 }
 
-function Actions({ target, run, askKey, subject, controls, sameScope, journal, suggested }: Props & { controls: Controls }) {
+function Actions({ target, run, askKey, subject, controls, sameScope, journal, suggested, opinionSaved }: Props & { controls: Controls }) {
   const labels = controls.canCompare ? { ...actionLabels, reopen: '다른 방향·공개 여부 선택' } : actionLabels
   const ticket = ticketForRun(receipts.value, target, run, controls.sequence)
   const originalSequence = ticket?.request.action.expected_seq
@@ -339,7 +340,7 @@ function Actions({ target, run, askKey, subject, controls, sameScope, journal, s
   return html`
     ${ticket && !choice && receiptView(ticket)}
     ${choice && draft ? form(choice, draft) : (!ticket || previous) && buttons()}
-    ${journal && html`<${WorkshopJournal} target=${target} run=${run} sequence=${journal} suggested=${suggested}
+    ${journal && html`<${WorkshopJournal} target=${target} run=${run} sequence=${journal} suggested=${suggested} opinionSaved=${opinionSaved}
       applied=${kept?.sources} suggest=${suggest} />`}
   `
 }

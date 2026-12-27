@@ -5,6 +5,7 @@ import { ModelWaitNotice } from './addon-host-status'
 import { costNote, matchesQuestion, sameTopic, steps, submissionNote, workshopRuns, type Progress, type WorkshopRun } from './addon-workshop-model'
 import { BriefEditor, BriefSummary, PlanReader, briefProblem, freshBrief, preparedBrief } from './addon-workshop-brief'
 import { WorkshopFollowUp } from './addon-workshop-followup'
+import { WorkshopJournal } from './addon-workshop-journal'
 import { catalogOf, sameBrief, type Brief, type Catalog } from './addon-workshop-contract'
 import { requestKey, useQuestionRequest, useWriting, type Draft, type QuestionTarget } from './addon-workshop-request'
 import { LibraryPanel, libraryOf, matches, type Library } from './addon-library'
@@ -137,7 +138,7 @@ function MoreForRun({ target, run, subject, progress }: { target: WorkshopTarget
     ${brief && html`<details><summary>맡긴 조건과 이해 목표</summary>
       <${BriefSummary} brief=${brief} catalog=${target.catalog ?? null} library=${target.library ?? null} /></details>`}
     <${WorkshopFollowUp} target=${target} run=${run} subject=${subject} controls=${controls} sameScope=${sameScope}
-      askKey=${askKey} journal=${journal} suggested=${progress.suggested} />
+      askKey=${askKey} journal=${journal} suggested=${progress.suggested} opinionSaved=${progress.opinionSaved} />
   `
 }
 
@@ -154,6 +155,10 @@ export function DecisionPreview({ target, run, original }: { target: WorkshopTar
           <span>원안 · ${run.progress.original?.title}</span>
           <${OriginalPreview} run=${original.id} progress=${original.progress} />
         </div>`}
+        ${original?.progress.opinionSaved && original.progress.journal && run.progress.original && html`
+          <${WorkshopJournal} key=${JSON.stringify([original.id, original.progress.journal, run.progress.original.attempt])}
+            target=${target} run=${original.id} sequence=${original.progress.journal}
+            opinionForAttempt=${run.progress.original.attempt} />`}
         <${WorkshopLinks} progress=${run.progress} run=${run.id} />
         <${RunHistory} rounds=${run.progress.rounds} />
         <${MoreForRun} target=${target} run=${run.id} subject=${questionTitle(run.topic)} progress=${run.progress} />

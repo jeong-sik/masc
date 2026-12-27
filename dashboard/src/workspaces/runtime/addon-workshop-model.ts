@@ -147,6 +147,7 @@ export interface Progress {
   readonly original?: Original
   readonly comparisonRun?: string
   readonly saveAndPause?: boolean
+  readonly opinionSaved?: boolean
   readonly askId?: string
   readonly views?: number
   readonly rounds?: readonly Round[]
@@ -296,6 +297,7 @@ function progressOf(fields: Json): (Progress & Pick<WorkshopRun, 'scope'>) | nul
   const local = { step, kind, failed: failure !== null, brief,
     original: readOriginal(raw.original), comparisonRun: line(raw.comparison_run) ?? undefined,
     saveAndPause: raw.written_reply === 'save_and_pause',
+    opinionSaved: raw.written_reply === 'save_and_pause' && raw.opinion_saved === true,
     preview: count === undefined || views ? preview : undefined, views, scope, rounds: readRounds(raw.rounds),
     deliveryUnreadable: 'delivery' in raw && !delivery,
     discord: milestone && discord ? { milestone, delivery: discord } : null }

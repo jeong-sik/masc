@@ -112,14 +112,14 @@ function BoardPost(props: BoardPostProps & {
   const [asking, setAsking] = useState(false)
   const askButton = useRef<HTMLButtonElement>(null)
   return html`<${BoardPostId.Provider} value=${post.postId}>
-    <${BoardPostHead} post=${post}>
+    <${BoardPostHead} post=${post} actions=${(author: string) => html`
       <div className="kn-actions">
-        <${BoardVotes} entry=${post} canVote=${canWrite} />
+        <${BoardVotes} entry=${post} author=${author} canWrite=${canWrite} />
         ${canManage && html`
           <${BoardPostModeration} post=${post} asking=${asking} askButton=${askButton} onAsk=${() => setAsking(true)} />
         `}
       </div>
-    <//>
+    `} />
     <div className="kn-row-meta kn-board-reference">
       <span>글 번호</span>
       <${ShortId} key=${post.postId} value=${post.postId} what="글 번호" />

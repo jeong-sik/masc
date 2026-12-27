@@ -27,8 +27,8 @@ const headFragment = graphql`
 
 export function BoardPostHead(props: {
   readonly post: BoardPostHead_post$key
-  /** What the reader can do with the post. */
-  readonly children?: ReactNode
+  /** The temporary heading shown while opening a post has no actions. */
+  readonly actions?: (author: string) => ReactNode
 }) {
   const post = useFragment(headFragment, props.post)
   // Only the open post says it came from a Keeper. Nearly every post does, so on a row it would only push
@@ -52,7 +52,7 @@ export function BoardPostHead(props: {
         </div>
         <h2 className="kn-heading">${post.title}</h2>
       </div>
-      ${props.children}
+      ${props.actions?.(post.author)}
     </div>
   `
 }

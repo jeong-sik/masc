@@ -524,6 +524,39 @@ describe('an open post', () => {
     expect(document.querySelector('[data-testid="board-typed-media"] img')).toBeNull()
   })
 
+  it('only lets the reader vote on the other author’s entry in each thread', async () => {
+    // The peer's id matches the reader's display name, not their account id.
+    const me = 'acct-writer'
+    const peer = 'sangsu'
+    authSession.value = makeSignedInSession({ role: 'admin', accountId: me, displayName: peer })
+    const theirReply = fakeComment('their-reply', { author: peer })
+    const myPost = fakePost('mine', { author: me, votes: 4, comments: [theirReply] })
+    const myReply = fakeComment('my-reply', { author: me, votes: 3 })
+    const theirPost = fakePost('theirs', { author: peer, comments: [myReply] })
+    openBoard([myPost, theirPost])
+    await screen.findByText(theirReply.content)
+    const thread = () => within(post().getByLabelText('댓글 스레드'))
+    const ballots = () => post().queryAllByRole('button', { name: /^(추천 \d+|비추천)$/ })
+    expect(post().getByText('▲ 4')).toBeTruthy()
+    expect(ballots()).toHaveLength(2)
+    press(thread().getByRole('button', { name: '추천 0' }))
+    await waitFor(() => expect(theirReply.currentVote).toBe('UP'))
+    expect(myPost.currentVote).toBe('NONE')
+
+    press(list().getByText(theirPost.title))
+    await screen.findByText(myReply.content)
+    expect(thread().getByText('▲ 3')).toBeTruthy()
+    expect(thread().queryByRole('button', { name: /추천/ })).toBeNull()
+    expect(ballots()).toHaveLength(2)
+    press(post().getByRole('button', { name: '비추천' }))
+    await waitFor(() => expect(theirPost.currentVote).toBe('DOWN'))
+    expect(myReply.currentVote).toBe('NONE')
+    press(thread().getByRole('button', { name: '반응 추가' }))
+    press(thread().getByRole('button', { name: '👍' }))
+    await waitFor(() => expect(myReply.reactions).toEqual([{ emoji: '👍', count: 1, reacted: true }]))
+    expect(board.variablesOf('BoardVotesCastMutation')).toHaveLength(2)
+  })
+
   it('gives its votes without the buttons when they cannot be read', async () => {
     openBoard([fakePost('p-1', { votes: 4, currentVote: null })])
     await post().findByText('내 투표를 읽지 못했습니다.')

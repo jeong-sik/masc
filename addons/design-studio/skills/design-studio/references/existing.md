@@ -37,7 +37,7 @@ none of the drafts. So the first draft shows the thing as it is, and the others 
 |---|---|
 | The file has more than 1,048,576 `bytes` | Write `room = 0` for `room = 400000` in the script. Grey fields then stand for the pictures |
 | `This installation has no shared folder` | The operator names one with `--folder` and gives you the same folder as a storage. Tell them. A page of a few hundred lines goes as `text`; for a larger one draw after the screenshot, and say so |
-| A part is missing or grey, and it matters | `about` says why: another origin, a frame, a shadow root, too large. A list that was scrolled begins at its top again. Draw that part after the screenshot |
+| A part is missing or grey, and it matters | `about` says why: another origin, a frame, a shadow root, too large. What stood beside a shadow root may have moved, since what it drew is gone. A list that was scrolled begins at its top again. Draw such parts after the screenshot |
 | `about` counts names with their value of now in place | Those lines keep the colours of the theme that you took. Look at the import in the other theme too, and mend what stands out |
 | Letters look different | Font files stay behind. Name the family in the foundation, or the nearest one that you have |
 | At the other width it looks wrong | A script lays it out for one width. Take it at each width, as a design of its own |

@@ -1193,19 +1193,19 @@ let parse_imessage_config_json json =
               | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _ ->
                 Error "reply_mode must be a string")
            | "poll_interval_sec" ->
+             let in_seconds seconds =
+               match Env_config_imessage.Poll_interval.of_seconds seconds with
+               | Ok interval ->
+                 parse
+                   (("poll_interval_sec", Some (Toml_line_editor.Float (interval :> float)))
+                    :: acc)
+                   rest
+               | Error detail -> Error ("poll_interval_sec " ^ detail)
+             in
              (match value with
               | `Null -> parse (("poll_interval_sec", None) :: acc) rest
-              | `Float seconds ->
-                if Float.is_finite seconds && seconds >= 0.5 && seconds <= 300.0 then
-                  parse (("poll_interval_sec", Some (Toml_line_editor.Float seconds)) :: acc) rest
-                else
-                  Error "poll_interval_sec must be between 0.5 and 300 seconds"
-              | `Int n ->
-                let seconds = float_of_int n in
-                if seconds >= 0.5 && seconds <= 300.0 then
-                  parse (("poll_interval_sec", Some (Toml_line_editor.Float seconds)) :: acc) rest
-                else
-                  Error "poll_interval_sec must be between 0.5 and 300 seconds"
+              | `Float seconds -> in_seconds seconds
+              | `Int seconds -> in_seconds (float_of_int seconds)
               | `Bool _ | `Intlit _ | `String _ | `Assoc _ | `List _ ->
                 Error "poll_interval_sec must be a number")
            | "chat_db_path" | "self_chat_guid" | "cursor_path" ->

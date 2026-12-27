@@ -464,14 +464,52 @@ describe('an open post', () => {
   })
 
   it('opens the post it continues, and leads back to the later one', async () => {
-    openBoard([fakePost('p-2'), fakePost('p-1', { successorId: 'p-2' })])
+    const closed = { closedBy: 'sangsu', summary: null, successorId: 'p-2' }
+    openBoard([fakePost('p-2'), fakePost('p-1', { closed })])
     await screen.findByText('Body of p-2')
     expect(list().queryByText('Title of p-1')).toBeNull()
     press(post().getByRole('button', { name: '이전 체인 펼치기' }))
     press(post().getByText('Title of p-1'))
     await screen.findByText('Body of p-1')
+    expect(post().queryByRole('textbox')).toBeNull()
     press(post().getByRole('button', { name: 'Title of p-2' }))
     await screen.findByText('Body of p-2')
+    expect(draft()).toBe('')
+  })
+
+  it('keeps votes and reactions but offers no replies on a closed post without a successor', async () => {
+    const comment = fakeComment('c-1')
+    const closed = { closedBy: 'sangsu', summary: 'See [minutes](https://example.com/meeting).', successorId: null }
+    openBoard([fakePost('p-1', { closed, comments: [comment] })])
+    await screen.findByText('Says c-1')
+    const minutes = await post().findByRole<HTMLAnchorElement>('link', { name: 'minutes' })
+    expect(minutes.href).toBe('https://example.com/meeting')
+    expect(post().queryByRole('textbox')).toBeNull()
+    expect(post().queryByTestId('attachment-file-input')).toBeNull()
+    expect(post().queryByRole('button', { name: '답글' })).toBeNull()
+
+    const thread = within(post().getByLabelText('댓글 스레드'))
+    press(thread.getByRole('button', { name: '추천 0' }))
+    await waitFor(() => expect(comment.currentVote).toBe('UP'))
+    press(thread.getByRole('button', { name: '반응 추가' }))
+    press(thread.getByRole('button', { name: '🔥' }))
+    await waitFor(() => expect(comment.reactions).toEqual([{ emoji: '🔥', count: 1, reacted: true }]))
+    expect(board.variablesOf('BoardCommentWriteMutation')).toEqual([])
+  })
+
+  it('keeps the draft if the post closes before the Board answers a comment', async () => {
+    const open = fakePost('p-1')
+    openBoard([open])
+    await screen.findByText('Body of p-1')
+    const release = await holdComment('Late comment')
+    open.closed = { closedBy: open.author, summary: null, successorId: null }
+    announce(open.postId)
+    await post().findByRole('textbox', { name: '댓글 초안' })
+    await release()
+    await waitFor(() => expect(shellToasts.value.at(-1)?.message).toContain('the post is closed'))
+    expect(draft()).toBe('Late comment')
+    expect(open.comments).toEqual([])
+    expect(board.variablesOf('BoardCommentWriteMutation')).toHaveLength(1)
   })
 
   it('plays its media, and leaves out what it cannot play', async () => {
@@ -709,6 +747,59 @@ describe('files', () => {
     } }, { status: 201 })
   }
   const uploaded = () => uploadedFile('shot.png', sha256)
+
+  it('distinguishes a failed upload from a saved attachment when a post closes', async () => {
+    const open = fakePost('p-1')
+    openBoard([open])
+    await screen.findByText('Body of p-1')
+    uploads(() => Response.json({ ok: false, error: 'no room' }, { status: 507 }))
+    attach()
+    await chip('error')
+    open.closed = { closedBy: open.author, summary: null, successorId: null }
+    announce(open.postId)
+    await waitFor(() => expect(post().queryByTestId('attachment-file-input')).toBeNull())
+    expect(post().getByRole('alert').textContent).toContain(image.name)
+    expect(board.variablesOf('BoardCommentWriteMutation')).toEqual([])
+  })
+
+  it('leaves a reply readable and aborts its pending upload when the post closes', async () => {
+    const open = fakePost('p-1', { comments: [fakeComment('c-1')] })
+    openBoard([open, fakePost('p-2')])
+    await screen.findByText('Says c-1')
+    press(post().getByRole('button', { name: '답글' }))
+    const text = '  Keep this reply.\nWith its spacing.  '
+    write(post().getByRole('textbox'), text)
+    uploads(uploaded)
+    attach()
+    await chip('ready')
+    const requests: AbortSignal[] = []
+    uploads(({ signal }) => {
+      if (!signal) throw new Error('missing upload signal')
+      requests.push(signal)
+      return never()
+    })
+    const slow = new File([new Uint8Array(8)], 'slow.png', { type: 'image/png' })
+    fireEvent.change(post().getByTestId('attachment-file-input'), { target: { files: [slow] } })
+    await waitFor(() => expect(requests).toHaveLength(1))
+
+    open.closed = { closedBy: open.author, summary: 'Done', successorId: 'p-2' }
+    announce(open.postId)
+    const copy = await post().findByRole<HTMLTextAreaElement>('textbox', { name: '댓글 초안' })
+    expect(copy.readOnly).toBe(true)
+    expect(copy.value).toBe(text)
+    expect(requests[0]?.aborted).toBe(true)
+    expect(post().getByText(image.name)).toBeTruthy()
+    expect(post().queryByText(slow.name)).toBeNull()
+    expect(post().queryByTestId('attachment-file-input')).toBeNull()
+    expect(post().queryByRole('button', { name: '댓글 등록' })).toBeNull()
+    expect(post().queryByRole('button', { name: '답글' })).toBeNull()
+    fireEvent.keyDown(copy, { key: 'Enter', ctrlKey: true })
+    press(post().getByRole('button', { name: 'Title of p-2' }))
+    await screen.findByText('Body of p-2')
+    expect(draft()).toBe('')
+    expect(post().queryByTestId('attachment-chip')).toBeNull()
+    expect(board.variablesOf('BoardCommentWriteMutation')).toEqual([])
+  })
 
   async function composeWithImage(answer: UploadAnswer) {
     openBoard([fakePost('p-1')])

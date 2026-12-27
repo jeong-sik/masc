@@ -24,9 +24,10 @@ jobs:
       max-parallel: 4
       matrix:
         include:
-          - { os: ubuntu-24.04, what: live }
-          - { os: ubuntu-24.04, what: pptx }
-          - { os: ubuntu-24.04, what: slides }
+          - { os: ubuntu-24.04, what: lift }
+          - { os: macos-26, what: lift }
+          - { os: ubuntu-24.04, what: differs }
+          - { os: ubuntu-24.04, what: given }
     defaults:
       run:
         working-directory: variants/${{ matrix.what }}

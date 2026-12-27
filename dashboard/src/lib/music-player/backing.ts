@@ -1,3 +1,4 @@
+import { CENTS_PER_OCTAVE, Elastic, interpolate, pitchPlan, type PitchPlan } from './backing-elastic'
 import type { Smf } from './smf'
 import { FULL_SPEED, TempoMap } from './song'
 
@@ -7,10 +8,20 @@ export interface Recording {
   readonly channels: readonly Float32Array[]
 }
 
+export interface BackingSettings {
+  readonly mode: 'tape' | 'elastic'
+  readonly cents: number
+  readonly pan: number
+  readonly inSeconds: number
+  readonly outSeconds: number
+}
+
 export interface Backing {
   readonly id: number
   readonly clip: Recording
   readonly points: readonly { readonly tick: number; readonly seconds: number }[]
+  readonly settings?: BackingSettings
+  readonly solo?: boolean
 }
 
 export interface BackingAudio {
@@ -30,9 +41,25 @@ interface Span {
 export interface BackingPath {
   readonly id: number
   readonly spans: readonly Span[]
+  readonly mix?: Mix
 }
 
-export function checkBacking({ clip, points }: Backing): void {
+interface Mix {
+  readonly begin: number
+  readonly end: number
+  readonly left: number
+  readonly right: number
+  readonly pitch: PitchPlan | null
+}
+
+// A file-frame boundary can lose a few bits on a round trip through seconds.
+function boundary(position: number): number {
+  const nearest = Math.round(position)
+  const tolerance = 4 * Number.EPSILON * Math.max(1, Math.abs(position))
+  return Math.abs(position - nearest) <= tolerance ? nearest : position
+}
+
+export function checkBacking({ clip, points, settings, solo }: Backing): void {
   const { channels, sampleRate } = clip
   const length = channels[0]?.length
   if (!length || channels.length > 2 || channels.some(ch => ch.length !== length)
@@ -45,10 +72,26 @@ export function checkBacking({ clip, points }: Backing): void {
   }
   for (const [index, { tick, seconds }] of points.entries()) {
     const previous = points[index - 1]
-    if (!Number.isSafeInteger(tick) || !Number.isFinite(seconds * sampleRate) || seconds > length / sampleRate
+    if (!Number.isSafeInteger(tick) || !Number.isFinite(seconds)
+      || !Number.isFinite(seconds * sampleRate) || seconds > length / sampleRate
       || (previous && (seconds < 0 || previous.tick >= tick || previous.seconds >= seconds))) {
       throw new Error('반주 동기화점은 마디와 파일 시각이 함께 증가해야 합니다.')
     }
+  }
+  if (solo !== undefined && typeof solo !== 'boolean') throw new Error('반주만 듣기 설정을 확인하세요.')
+  if (settings === undefined) return
+  if (!settings || (settings.mode !== 'tape' && settings.mode !== 'elastic')) {
+    throw new Error('반주 재생 방식을 확인하세요.')
+  }
+  const { cents, pan, inSeconds, outSeconds } = settings
+  if (!Number.isFinite(cents) || Math.abs(cents) > CENTS_PER_OCTAVE || (settings.mode === 'tape' && cents !== 0)) {
+    throw new Error('반주 조율은 음높이 유지 모드에서 −1200~1200센트로 정하세요.')
+  }
+  if (!Number.isFinite(pan) || Math.abs(pan) > 1) throw new Error('반주 좌우 값은 −1~1로 정하세요.')
+  if (!Number.isFinite(inSeconds) || !Number.isFinite(outSeconds) || inSeconds < 0
+    || outSeconds > length / sampleRate || inSeconds >= outSeconds
+    || Math.ceil(boundary(inSeconds * sampleRate)) >= Math.ceil(boundary(outSeconds * sampleRate))) {
+    throw new Error('반주 파일 안에서 소리를 낼 구간을 고르세요.')
   }
 }
 
@@ -56,6 +99,8 @@ export function checkBacking({ clip, points }: Backing): void {
  * resumes its natural rate at the score's original tempo. A fixed BPM can
  * remove tempo changes from the performance, so keep them as mapping breaks. */
 export function backingPath(track: Backing, smf: Smf, playback: TempoMap, rate: number): BackingPath {
+  checkBacking(track)
+  if (!Number.isFinite(rate) || rate <= 0) throw new Error('출력 장치의 표본 주파수를 확인하세요.')
   const score = new TempoMap(smf.clock, smf.tempos, rate)
   const sampleRate = track.clip.sampleRate
   const anchors = track.points.map(({ tick, seconds }) =>
@@ -86,7 +131,15 @@ export function backingPath(track: Backing, smf: Smf, playback: TempoMap, rate: 
       : score.lengthOfTick(tick) * sampleRate / (rate * playback.lengthOfTick(tick))
     return { frame, position, step }
   })
-  return { id: track.id, spans }
+  if (!track.settings) return { id: track.id, spans }
+  const { mode, cents, pan, inSeconds, outSeconds } = track.settings
+  return { id: track.id, spans, mix: {
+    begin: boundary(inSeconds * sampleRate),
+    end: boundary(outSeconds * sampleRate),
+    left: 1 - Math.max(0, pan),
+    right: 1 + Math.min(0, pan),
+    pitch: mode === 'elastic' ? pitchPlan(sampleRate, rate, cents, spans) : null,
+  } }
 }
 
 function spanAt(spans: readonly Span[], frame: number): number {
@@ -99,26 +152,84 @@ function spanAt(spans: readonly Span[], frame: number): number {
   return low
 }
 
-export function backingTime(path: BackingPath, clip: Recording, frame: number): number {
+function positionAt(path: BackingPath, frame: number): number {
   const span = path.spans[spanAt(path.spans, frame)]!
-  return (span.position + (frame - span.frame) * span.step) / clip.sampleRate
+  return span.position + (frame - span.frame) * span.step
+}
+
+export function backingTime(path: BackingPath, clip: Recording, frame: number): number {
+  return positionAt(path, frame) / clip.sampleRate
+}
+
+// Worklet-local state belongs to a single playback path. No PCM samples or
+// previous play positions travel with a change of settings.
+class Pass {
+  expected = -1
+  speed = 0
+  until = 0
+  first = 0
+  last = 0
+  readonly elastic: Elastic | null
+
+  constructor(pitch: PitchPlan | null) {
+    this.elastic = pitch ? new Elastic(pitch) : null
+  }
+}
+const passes = new WeakMap<BackingPath, Pass>()
+
+function beginBlock(path: BackingPath, mix: Mix, from: number, speed: number, length: number, until: number): Pass {
+  let pass = passes.get(path)
+  if (!pass) {
+    pass = new Pass(mix.pitch)
+    passes.set(path, pass)
+  }
+  // The timeline reports hundredths of a frame. Keep the start of the
+  // current pass across blocks and discard both grains on a jump or wrap.
+  const clock = Math.round(from * FULL_SPEED)
+  if (pass.expected !== clock || speed !== pass.speed || until !== pass.until) {
+    const begin = boundary(positionAt(path, from))
+    const end = Number.isFinite(until) ? boundary(positionAt(path, until)) : mix.end
+    pass.first = Math.ceil(Math.max(mix.begin, begin))
+    pass.last = Math.ceil(Math.min(mix.end, end)) - 1
+    pass.speed = speed
+    pass.until = until
+    pass.elastic?.reset(pass.first, pass.last, speed === FULL_SPEED)
+  }
+  pass.expected = clock + speed * length
+  return pass
 }
 
 /** The caller splits at count-in and loop boundaries. This block advances
  * along a single pass, including any number of sync points and tempo changes. */
 export function mixBacking(audio: BackingAudio, path: BackingPath, left: Float32Array, right: Float32Array,
-  start: number, length: number, from: number, speed: number): void {
-  const { spans } = path
+  start: number, length: number, from: number, speed: number, until = Infinity): void {
+  if (length <= 0 || audio.id !== path.id || from >= until) return
+  const { spans, mix } = path
   const l = audio.clip.channels[0]!, r = audio.clip.channels[1] ?? l
+  const pass = mix ? beginBlock(path, mix, from, speed, length, until) : null
+  const first = pass?.first ?? 0, last = pass?.last ?? l.length - 1
+  if (first > last) return
+  const begin = mix?.begin ?? 0, end = mix?.end ?? l.length
+  const gainL = audio.gain * (mix?.left ?? 1), gainR = audio.gain * (mix?.right ?? 1)
+  const stretch = pass?.elastic?.active ? pass.elastic : null
+  const clock = Math.round(from * FULL_SPEED)
   let index = spanAt(spans, from)
   for (let i = 0; i < length; i++) {
-    const frame = from + i * speed / FULL_SPEED
+    const frame = mix ? (clock + i * speed) / FULL_SPEED : from + i * speed / FULL_SPEED
+    if (frame >= until) break
     while (index + 1 < spans.length && spans[index + 1]!.frame <= frame) index++
     const span = spans[index]!
-    const position = span.position + (frame - span.frame) * span.step
-    if (position < 0 || position >= l.length) continue
-    const a = Math.floor(position), b = Math.min(a + 1, l.length - 1), fraction = position - a
-    left[start + i] = left[start + i]! + audio.gain * (l[a]! + (l[b]! - l[a]!) * fraction)
-    right[start + i] = right[start + i]! + audio.gain * (r[a]! + (r[b]! - r[a]!) * fraction)
+    const mapped = span.position + (frame - span.frame) * span.step
+    const position = mix ? boundary(mapped) : mapped
+    if (position < begin || position >= end) continue
+    if (stretch) {
+      const ahead = stretch.lookahead
+      const anchor = ahead ? positionAt(path, Math.min(until, frame + ahead * speed / FULL_SPEED)) : position
+      stretch.advance(l, r, anchor)
+    }
+    const a = stretch ? stretch.read(l) : interpolate(l, position, first, last)
+    const b = l === r ? a : stretch ? stretch.read(r) : interpolate(r, position, first, last)
+    left[start + i] = left[start + i]! + gainL * a
+    right[start + i] = right[start + i]! + gainR * b
   }
 }

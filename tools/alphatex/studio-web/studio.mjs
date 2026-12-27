@@ -487,6 +487,11 @@ export function mountStudio(host, bridge) {
   })
   const backing = backingTrack(ui, {
     player, adjust, fail, state: () => ({ song, timing, tick, maxTick }),
+    archive: async () => {
+      const source = song.source
+      const zip = await bridge.loadScoreArchive()
+      return { engine: bridge.notationEngine, zip, source: decode(source.data) }
+    },
   })
   function resetLoop() {
     loop = null
@@ -1366,7 +1371,7 @@ export function mountStudio(host, bridge) {
   function install(s) {
     notePlayer.stop()
     stop(false)
-    backing.project(s.id)
+    backing.project(s.id, s.source?.data)
     waveEditor?.deactivate()
     if (song?.id !== s.id || song.revision !== s.revision) range = rangeAnchor = rangeFocus = undefined
     song = s
@@ -1408,6 +1413,7 @@ export function mountStudio(host, bridge) {
       try {
         const input = scoreSource(song.source.name, decode(song.source.data))
         score = typeof input === 'string' ? parseAlphaTex(bridge.notationEngine, input) : bridge.score(input)
+        if (bridge.loadScoreArchive && song.source.name.toLowerCase().endsWith('.gp')) backing.source(score)
         for (const part of draft.tracks) {
           const mix = score.tracks[part.index]?.playbackInfo
           if (mix?.isMute) mute.add(part.id)

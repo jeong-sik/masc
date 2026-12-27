@@ -1,0 +1,49 @@
+.ms-backing .ms-backing-wave {
+  height:88px;
+  overflow:hidden;
+  touch-action:pan-y;
+  user-select:none;
+  -webkit-user-select:none;
+}
+.ms-backing-wave [data-backing-wave=detail] path {fill:none;stroke:var(--fg-3);stroke-width:1.5}
+.ms-backing-wave [data-backing-wave=envelope] {pointer-events:none}
+.ms-backing-wave [data-backing-wave=envelope] > rect {fill:var(--bg-0);opacity:.76}
+.ms-backing-wave [data-backing-wave=edge] {stroke:var(--fg-1);stroke-width:1}
+.ms-backing-wave [data-backing=marks] {stroke-width:1.5;vector-effect:non-scaling-stroke}
+.ms-backing-wave :is([data-backing=marks],[data-backing=cursor],[data-backing-wave=caret]) {
+  pointer-events:none;
+}
+.ms-backing-wave [data-backing-wave=caret] {
+  stroke:var(--focus);
+  stroke-dasharray:4 2;
+  stroke-width:2;
+  vector-effect:non-scaling-stroke;
+}
+.ms-backing-wave [role=slider] {cursor:ew-resize}
+.ms-backing-wave [role=slider] rect {fill:transparent;pointer-events:all}
+.ms-backing-wave [role=slider] path {
+  fill:var(--fg-1);
+  stroke:var(--bg-0);
+  stroke-width:1.5;
+  pointer-events:none;
+}
+.ms-backing-wave [data-backing-wave=marker] path {fill:var(--brass-1)}
+.ms-backing-wave [role=slider]:is(:hover,:focus-visible,.is-selected) path {
+  fill:var(--focus);
+  stroke:var(--fg-1);
+}
+.ms-backing-wave-tools {
+  display:grid;
+  grid-template-columns:repeat(3,auto) minmax(0,1fr);
+  align-items:center;
+  gap:5px;
+}
+.ms-backing-wave-tools :is(input,span,[data-backing-wave=readout]) {grid-column:1/-1}
+.ms-backing-wave-tools input[type=range] {margin:0;cursor:ew-resize}
+.ms-backing-wave-tools span {color:var(--fg-3)}
+.ms-backing-wave-tools [data-backing-wave=extent] {text-align:end}
+.ms-backing-wave-tools [data-backing-wave=readout] {color:var(--fg-1);font-weight:600}
+@media (forced-colors:active) {
+  .ms-backing-wave [role=slider] path {fill:ButtonText;stroke:Canvas}
+  .ms-backing-wave [role=slider]:is(:hover,:focus-visible,.is-selected) path {fill:Highlight}
+}

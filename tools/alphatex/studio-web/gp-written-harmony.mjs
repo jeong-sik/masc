@@ -1,6 +1,7 @@
-import { chordNamed, scaleOf, tonics } from './harmony.mjs'
+import { chordNamed } from './harmony.mjs'
+import { concertSignature } from './gp-concert-key.mjs'
 import { simileReference } from './gp-range-structure.mjs'
-import { one, textOf } from './gp-tree.mjs'
+import { one } from './gp-tree.mjs'
 
 // alphaTab's SimileMark enum in GPIF order. Resolve a chain only once,
 // separately for each staff, without following score playback repeats.
@@ -25,25 +26,9 @@ export function soundingBars(staff) {
   return played
 }
 
-// The master stores the concert key. The per-staff key in alphaTab has
-// already been transposed for the player's part. Derive the signatures
-// from the same note spellings used on the Studio fretboard.
-const signatures = new Map(['major', 'minor'].map(scale => {
-  const keys = new Map()
-  for (const tonic of tonics) {
-    const key = Object.freeze({ tonic, scale })
-    const fifths = scaleOf(key).notes.reduce((sum, note) => sum + note.delta, 0)
-    if (Math.abs(fifths) <= 7) keys.set(fifths, key)
-  }
-  return [scale, keys]
-}))
-
 function concertKey(master, notices) {
-  const mark = one(master, 'Key')
-  if (!mark) return null
-  const mode = textOf(mark, 'Mode').trim().toLowerCase()
-  const count = textOf(mark, 'AccidentalCount').trim()
-  const key = /^[+-]?\d+$/u.test(count) && signatures.get(mode)?.get(Number(count))
+  if (!one(master, 'Key')) return null
+  const key = concertSignature(master)?.key
   if (!key) {
     notices.push('GP 조표의 장단조와 올림표·내림표 수를 확인하세요.')
     return null

@@ -1108,6 +1108,11 @@ let test_a_shared_note_reaches_only_the_next_eligible_reviews () =
           | _ -> fail "one initial verdict expected"
         in
         let key = (first.notes_hash :> string) in
+        let preview =
+          match Masc.Harness_submission.read ~config first with
+          | Ok (Some text) -> (text :> string)
+          | Ok None | Error _ -> fail "the initial submission must have a preview"
+        in
         let correction extra =
           let fields =
             [ "notes_hash", `String key; "verdict", `String "reject"
@@ -1118,17 +1123,19 @@ let test_a_shared_note_reaches_only_the_next_eligible_reviews () =
           | Error detail -> fail detail
           | Ok request -> Labels.record_operator_label ~config ~labeler:"private operator" request
         in
-        (match correction [ "shared_note", `String "a different report" ] with
+        (match correction [ "shared_note", `String claim_text ] with
          | Error Labels.Note_changed -> ()
-         | Error _ | Ok () -> fail "the wrong quotation must be refused");
+         | Error _ | Ok () -> fail "sharing only part of the preview must be refused");
         check int "no label on mismatch" 0 (List.length (window ()).labels);
         check bool "explicit share" true
-          (Result.is_ok (correction [ "shared_note", `String claim_text ]));
+          (Result.is_ok (correction [ "shared_note", `String preview ]));
         let contains = String_util.contains_substring in
         let check_review shared prompt =
           check bool "the corrected verdict reaches the reviewer" true
             (contains prompt "REJECT: evaluator incorrectly approved");
           check bool "the current choice governs the note" shared (contains prompt claim_text);
+          check bool "the excerpt is a single JSON string" shared
+            (contains prompt (Yojson.Safe.to_string (`String preview)));
           List.iter (fun text ->
             check bool "private material kept out of the review" false (contains prompt text))
             [ "private evaluator rationale"; "private operator"; key ]

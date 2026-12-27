@@ -6,8 +6,9 @@ module Protocol = Design_studio_protocol
 
 type at_draft = { design : string; which : Address.which }
 type given_foundation = Written of string | Worn of at_draft
-type picture_file = { called : string; file : string }
-type font_file = { family : string; file : string; weight : string option; italic : bool }
+type a_file = Stored of string | In_folder of string
+type picture_file = { called : string; file : a_file }
+type font_file = { family : string; file : a_file; weight : string option; italic : bool }
 
 type draw = {
   design : string;
@@ -44,7 +45,7 @@ type show =
 
 type release = { draft : at_draft; note : string }
 
-type given = Written_here of string | In_file of string
+type given = Written_here of string | A_file of a_file
 
 type import = {
   design : string;
@@ -65,7 +66,7 @@ type asked =
   | Show of show
   | Release of release
   | Import of import * (string * Yojson.Safe.t) list
-  | Colours of { design : string; file : string }
+  | Colours of { design : string; picture : a_file }
 
 (* -- Calls that an answer names. -- *)
 

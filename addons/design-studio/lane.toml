@@ -4,8 +4,8 @@ title = "Design Studio"
 ui_category = "voice_media"
 runtime = "host_process"
 contributions = ["observe"]
-# A declaration can add `arguments = ["--folder", "<the folder that Keepers share>"]` for the pictures and
-# fonts of a page and for files to import, and "--browser" with the Chromium to draw with.
+# A declaration can add `arguments = ["--folder", "<the folder that Keepers share>"]` for files that masc
+# does not keep, and "--browser" with the Chromium to draw with.
 command = ["masc-addon-worker", "design-studio", "--state-dir", "{state_dir}"]
 
 [world]

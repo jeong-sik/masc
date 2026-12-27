@@ -108,9 +108,14 @@ let start ~sw ?(max_reply_bytes = 1_000_000) ?(begins = Design_studio_played.sta
 
 type told = { text : string; pictures : string list; files : (string * string) list; refused : bool }
 
-let call ?(keeper = "bakery") run tool arguments =
-  let asked = Lane_addon_call_context.to_json ~tool ~arguments:(`Assoc arguments) ~principal:(Keeper keeper) in
-  let result = State.answer run.worker Lane_addon_call_context.tool_name (Some asked) in
+(* [files]: what masc sends along, each under what the arguments call it. *)
+let call ?(keeper = "bakery") ?(files = []) run tool arguments =
+  let module Call = Lane_addon_call_context in
+  let files = Call.files_to_send (List.map (fun (name, bytes) ->
+      name, { Call.mime_type = "application/octet-stream"; bytes }) files) in
+  let asked = Call.to_json_with_admission ~admission:None ~files ~tool ~arguments:(`Assoc arguments)
+      ~principal:(Keeper keeper) in
+  let result = State.answer run.worker Call.tool_name (Some asked) in
   let texts, beside = List.partition_map (function
       | Mcp_protocol.Mcp_types.TextContent { text; _ } -> Either.Left text
       | ImageContent { data; _ } -> Right (Either.Left (Base64.decode_exn data))
@@ -163,8 +168,8 @@ let first = [ "design", string "slow-bread"; "brief", string "동네 빵집 첫 
 let edit ?(draft = "slow-bread/1") more = ("draft", string draft) :: more
 let swap old new_ = "page", `List [ `Assoc [ "old", string old; "new", string new_ ] ]
 
-let does ?keeper run tool arguments =
-  let told = call ?keeper run tool arguments in
+let does ?keeper ?files run tool arguments =
+  let told = call ?keeper ?files run tool arguments in
   if told.refused then Alcotest.fail told.text;
   told
 

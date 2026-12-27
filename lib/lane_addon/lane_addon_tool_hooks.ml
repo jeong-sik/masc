@@ -20,8 +20,15 @@ let selection_of_json = function
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `Assoc _ ->
       Error "tool hooks require an array"
 let prepare ~hooks (tool : Mcp_protocol.Mcp_types.tool) =
+  let of_this_tool detail = tool.name ^ ": " ^ detail in
   let* stored_files, input_schema = Lane_addon_stored_file.of_input_schema tool.input_schema
-    |> Result.map_error (fun detail -> tool.name ^ ": " ^ detail) in
+    |> Result.map_error of_this_tool in
+  (* A turn makes its tools in this way, and one that it cannot make stops all of
+     the turn. A package with such a tool is not started. *)
+  let* (_ : Agent_core.Types.tool_schema) =
+    Agent_core.Types.tool_schema_of_input_schema ~name:tool.name
+      ~description:(Option.value tool.description ~default:"") ~input_schema ()
+    |> Result.map_error of_this_tool in
   let rec loop checks = function
     | [] -> Ok { name = tool.name; checks = List.rev checks; stored_files }
     | hook :: rest ->

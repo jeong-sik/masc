@@ -31,7 +31,7 @@ Keepers can call. `arguments` can hold two options, each with a whole path:
 
 | Option | What it names |
 | --- | --- |
-| `--folder` | A folder of this machine for the files that Keepers hand over: pictures and fonts of a page, and what is to be imported. Register the same folder as a shared folder and give it to the Keepers that draw. They put files there with `keeper_artifact_transfer`. |
+| `--folder` | A folder of this machine out of which Keepers can hand over files, beside those that masc keeps. Register the same folder as a shared folder and give it to the Keepers that draw. |
 | `--browser` | The Chromium to draw with, when it should not be the one that is found. |
 
 A masc that you build yourself has the program that draws when
@@ -64,6 +64,19 @@ further: how to find a direction in the subject, what gives a page its form, the
 language of a foundation line by line, Korean type, and what is different about a
 card, a poster, a slide or a screen to work with.
 
+## Files that a Keeper hands over
+
+`design_draw` takes the pictures and fonts of a page, and `design_import` what it
+begins with. masc keeps finished downloads, long tool results, what a Keeper
+exported from its workspace, and attachments. The Keeper names such a file by its
+SHA-256 or its id, and masc hands it over with the call. A file of the shared
+folder is named by its path in there.
+
+With one call masc hands over 32 MiB at most for all pictures together, as much for
+all fonts, and as much for what is imported. It refuses more before anybody is
+asked for an approval. Design Studio reads 20 MiB of one font at most, and 1 MiB of
+a page, a style sheet or tokens. It refuses more afterwards.
+
 ## What it takes and what it sends
 
 A page is drawn without scripts and without a network, in a Chromium that keeps
@@ -94,7 +107,7 @@ meanwhile waits for one of them at most.
 
 A change to a screen that exists begins with its page. It becomes the first
 draft, and what is to be otherwise is an edit of it. `design_import` takes the
-text itself, or a file of the shared folder, of 1 MiB at most:
+text itself or a file, and `from` says what it is:
 
 | `from` | What it is |
 | --- | --- |
@@ -103,7 +116,12 @@ text itself, or a file of the shared folder, of 1 MiB at most:
 | `tokens` | Design tokens as JSON. |
 | `tailwind` | A style sheet with a `@theme`, as Tailwind 4 has it. |
 | `design.md` | A `DESIGN.md`. |
-| `picture` | A photograph or a poster. It comes as a file, and can be larger. |
+| `picture` | A photograph or a poster. It comes as a file, and can have more than 1 MiB. |
+
+A Keeper saves a page that runs with a script of the skill, which it sends to the
+page through the browser tools of masc. The script puts the page as it stands into
+one file, with its styles and pictures. It sends nothing anywhere, and what stands
+in fields for passwords stays out.
 
 Its colours, letters and sizes become lines of a foundation. A page comes along,
 with these names in the place of its values. It is drawn with them and held

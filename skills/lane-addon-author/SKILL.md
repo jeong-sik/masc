@@ -52,6 +52,13 @@ labels and units. Preview the package, connect explicit sources, review the
 installation declaration, then inspect desired/applied revision and actual worker
 observations. A saved declaration is not a running worker.
 
+When a tool of the package needs a whole file, such as a saved page or a picture, do
+not have the Keeper write it into the call. Mark the argument in the tool's
+`inputSchema`: the Keeper then sends the sha256 of a tool result or a download, or the
+id of an attachment, and the worker gets the bytes. In the items of a list the mark takes
+several files with one call. [The installation
+guide](../../docs/guides/lane-addon-toml.md#인자로-저장된-파일-받기) describes the mark.
+
 If the host supports Lane subscriptions, subscribe only the intended Keeper to
 specific run, installation and output IDs. Read retained results by receipt and
 acknowledge only the record actually read. Acknowledgement is delivery state, not

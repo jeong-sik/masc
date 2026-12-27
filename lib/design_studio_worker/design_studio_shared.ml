@@ -1,6 +1,7 @@
 module Address = Design_studio_address
 module Kit = Design_studio_kit
 module Reply = Design_studio_reply
+module Tools = Design_studio_tools
 
 open Result.Syntax
 
@@ -23,11 +24,9 @@ let unread named (error : Fs_compat.owned_regular_file_read_error) =
     Down (Printf.sprintf "%s cannot be read now. Send the same call again, or a copy of the file under another name. If \
                           neither helps, tell the operator: the log says why." named)
 
-let file (kit : Kit.t) path =
+let in_the_folder root path =
   let named = Address.quoted path in
   let wrong why = Reply.Wrong why in
-  let* root = Option.to_result kit.folder
-      ~none:(wrong "This installation has no shared folder. The operator names one with --folder.") in
   let* path = Result.map_error (fun (_ : string) ->
       wrong (named ^ " is not the path of a file in the shared folder. Write it from that folder on, such as \
                       stamp.png or deep/stamp.png."))
@@ -36,3 +35,18 @@ let file (kit : Kit.t) path =
   | Error error -> Error (unread named error)
   | Ok None -> Error (wrong (Printf.sprintf "There is no %s in the shared folder." named))
   | Ok (Some { content; snapshot = _ }) -> Ok content
+
+let named (Tools.Stored file | In_folder file) = Address.quoted file
+
+let handed_over (kit : Kit.t) ~files given = match given, kit.folder with
+  (* masc read it for the Keeper that calls. There is no other way to it. *)
+  | Tools.Stored reference, _ ->
+    (match List.assoc_opt reference files with
+     | Some { Lane_addon_call_context.bytes; mime_type = (_ : string) } -> Ok bytes
+     | None ->
+       Error (Reply.Wrong "No file came with this artifact, since this masc is older than the package. Send a \
+                           page as text, or the file through the shared folder."))
+  | In_folder (_ : string), None ->
+    Error (Reply.Wrong "This installation has no shared folder. keeper_artifact_transfer with export gives you the \
+                        artifact of a file in your workspace: send that instead.")
+  | In_folder path, Some root -> in_the_folder root path

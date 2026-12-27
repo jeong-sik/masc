@@ -46,12 +46,31 @@ let known_by fields =
   let+ asked, sent = as_sent fields in
   asked, List.filter (fun (key, _) -> not (String.equal key "see")) sent
 
+(* The most that masc hands over at once. *)
+let most_handed_over = 32 * 1024 * 1024
+
+(* masc reads the mark, and sends the files along with the call. The bound counts
+   all that one argument names. What may have less is measured when it is here: a
+   page, and each font. *)
+let stored = marked (Lane_addon_call_context.stored_file_mark ~max_bytes:most_handed_over) text
+
+let a_file what =
+  that (function
+      | Some reference, None -> Ok (Stored reference)
+      | None, Some path -> Ok (In_folder path)
+      | None, None | Some _, Some _ -> Error (Printf.sprintf "Give each %s as artifact or as file, one of them" what))
+    (let+ reference = may "artifact" (told "One that masc keeps: the sha256 of a finished download, of a long tool \
+                                            result or of what keeper_artifact_transfer exported, or the id of an \
+                                            attachment" stored)
+     and+ path = may "file" (told "Or its path in the shared folder" text) in
+     reference, path)
+
 let picture_files = checked (fun pictures ->
     let names = List.map (fun { called; _ } -> called) pictures in
     if List.compare_lengths (List.sort_uniq String.compare names) names < 0 then Error "has a name twice"
     else Ok pictures)
     (many (closed (
-         let+ called = need "name" Words.picture_name and+ file = need "file" text in
+         let+ called = need "name" Words.picture_name and+ file = a_file "picture" in
          { called; file })))
 
 let most_fonts = 16
@@ -62,7 +81,7 @@ let font_files = checked (fun fonts ->
     if List.compare_lengths (List.sort_uniq String.compare keys) keys < 0 then Error "has a font face twice"
     else Ok fonts)
     (no_more_than most_fonts (many (closed (
-         let+ family = need "family" Words.font_family and+ file = need "file" text
+         let+ family = need "family" Words.font_family and+ file = a_file "font"
          and+ weight = may "weight" Words.font_weight and+ italic = may "italic" flag in
          { family; file; weight; italic = Option.value italic ~default:false }))))
 
@@ -87,10 +106,9 @@ let draw = closed (
           and+ foundation = may "foundation" (told "Its text, or the draft or release whose foundation this one wears"
                                                 given_foundation)
           and+ parts = may "parts" (told "Markup by the name of its tag, such as bread-day" parts)
-          and+ pictures = may "pictures" (told "Files of the shared folder; the page has them as asset:NAME"
-                                            picture_files)
-          and+ fonts = may "fonts" (told "Custom font files (.woff2, .ttf, .otf) of the shared folder, each under its \
-                                          CSS family name" font_files)
+          and+ pictures = may "pictures" (told "Files that the page has as asset:NAME" picture_files)
+          and+ fonts = may "fonts" (told "Custom font files (.woff2, .ttf, .otf), each under its CSS family name"
+                                      font_files)
           and+ frames = frames
           and+ lang = may "lang" Words.lang
           and+ from = may "from" (told "The draft that this one goes on from. Page, foundation, parts, pictures, fonts \
@@ -262,25 +280,38 @@ let release = closed (
 (* A picture does not say what its colours are for, so it becomes no foundation. *)
 let made_as = one_of (("picture", None) :: List.map (fun (word, source) -> word, Some source) Lift.sources)
 
+let given =
+  that (function
+      | Some text, None, None -> Ok (Written_here text)
+      | None, Some reference, None -> Ok (A_file (Stored reference))
+      | None, None, Some path -> Ok (A_file (In_folder path))
+      | None, None, None | Some _, Some _, (Some _ | None) | Some _, None, Some _ | None, Some _, Some _ ->
+        Error "Give text, artifact or file, one of them")
+    (let+ text = may "text" (told "All of it, as it is written" text)
+     and+ reference = may "artifact" (told "Or a file that masc keeps, so that nobody writes it out again: the sha256 \
+                                            of a finished download, of a long tool result or of what \
+                                            keeper_artifact_transfer exported, or the id of an attachment. 1 MiB at \
+                                            most, and 32 MiB for a picture. Look at the size of a page first: a \
+                                            larger one is refused only after somebody has approved the call" stored)
+     and+ path = may "file" (told "Or its path in the shared folder" text) in
+     text, reference, path)
+
 let import = closed (
     let+ asked, sent = known_by (
         that (function
-            | (design, None, _), (None, Some file) -> Ok (fun _ -> Colours { design; file })
-            | (_, None, _), (Some _, _ | None, None) -> Error "Give a picture as a file"
-            | (_, Some source, made), (Some text, None) -> Ok (made source (Written_here text))
-            | (_, Some source, made), (None, Some file) -> Ok (made source (In_file file))
-            | (_, Some _, _), (Some _, Some _ | None, None) -> Error "Give text or file, one of them")
+            | (design, None, _), A_file picture -> Ok (fun _ -> Colours { design; picture })
+            | (_, None, _), Written_here (_ : string) -> Error "Give a picture as an artifact or as a file"
+            | (_, Some source, made), given -> Ok (made source given))
           (let+ design = need "design" of_a_design
            and+ source = need "from" (told "What it is. page: HTML with its styles in it, since no script runs and \
                                             nothing is fetched. css: a style sheet with custom properties. tailwind: \
                                             one with a @theme. tokens: design tokens as JSON. picture: a photograph \
                                             or a poster, for its colours" made_as)
-           and+ text = may "text" (told "All of it, as it is written" text)
-           and+ file = may "file" (told "Or its path in the shared folder" text)
-           and+ brief = brief and+ frames = frames and+ lang = may "lang" Words.lang and+ note = note
-           and+ see = see_the_first in
+           and+ given = given and+ brief = brief and+ frames = frames and+ lang = may "lang" Words.lang
+           and+ note = note
+           and+ see = see "Frames to see. Unless you say, the widest of a page and else the first; none with []" in
            let made source given sent = Import ({ design; source; given; brief; frames; lang; note; see }, sent) in
-           (design, source, made), (text, file))) in
+           (design, source, made), given)) in
     asked sent)
 
 (* -- The list of tools. -- *)

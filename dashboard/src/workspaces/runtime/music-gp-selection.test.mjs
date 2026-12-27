@@ -2,10 +2,15 @@
 import { expect, it, onTestFinished, vi } from 'vitest'
 import * as engine from '@coderline/alphatab'
 import * as zip from 'fflate'
+import { importMidiSource, midiSourcePattern } from '../../../../tools/alphatex/midi-source.mjs'
+import { openGpArchive } from '../../../../tools/alphatex/studio-web/gp-archive.mjs'
 import { showGpEditor } from '../../../../tools/alphatex/studio-web/gp-editor.mjs'
+import { setMeasure } from '../../../../tools/alphatex/studio-web/gp-measures.mjs'
 import { playedSelection, selectedBars } from '../../../../tools/alphatex/studio-web/gp-selection.mjs'
 
-function editor({ command, project, player } = {}) {
+const threeBars = String.raw`\track "Test" \instrument 25 :4 0.1 r r r | 0.1 r r r | 0.1 r r r`
+
+function editor({ command, project, player, renderWave, bytes = threeBars } = {}) {
   const host = document.createElement('section')
   document.body.append(host)
   const modal = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, 'showModal')
@@ -17,7 +22,7 @@ function editor({ command, project, player } = {}) {
   const plays = []
   const bridge = {
     notationEngine: engine, signal: new AbortController().signal,
-    command, encode: data => data,
+    command, renderWave, encode: data => data,
     drawScore(paper, score) {
       current = score
       paper.replaceChildren()
@@ -25,7 +30,6 @@ function editor({ command, project, player } = {}) {
     },
     createPlayer() { return player ?? { stop() {}, close() {}, play(make, wish, start) { plays.push({ start, repeat: wish.repeat }) } } },
   }
-  const bytes = String.raw`\track "Test" \instrument 25 :4 0.1 r r r | 0.1 r r r | 0.1 r r r`
   const panel = showGpEditor(host, { bridge, zip, bytes, title: 'Three', position: {}, project, saved() {}, closed() {} })
   onTestFinished(() => {
     panel.destroy()
@@ -111,6 +115,41 @@ it('loops two beats, cuts them into rests, pastes them twice, and restores the l
   expect(notes()).toEqual([1, 0, 0, 0])
   pick('repeat').click()
   expect(plays[1]).toEqual(plays[0])
+})
+
+it('sends the same single Scottish eighth to the loop and WAV renderer, including isolated parts', async () => {
+  const archive = openGpArchive(String.raw`\track "Lead" \instrument 25 :8 0.1 0.2 :4 r r r
+    \track "Pulse" \instrument 25 :4 0.3 r r r`, { engine, zip })
+  archive.edit(setMeasure({ track: 0, staff: 0, bar: 0, voice: 0, beat: 0, note: 0 }, { feel: 'Scottish8th' }))
+  const player = { play: vi.fn(), stop() {}, close() {} }
+  const renderWave = vi.fn((_bytes, signal) => new Promise(resolve =>
+    signal.addEventListener('abort', () => resolve(null), { once: true })))
+  const { pick, host, panel } = editor({ bytes: archive.current.bytes, player, renderWave })
+  pick('unit').value = 'beats'
+  pick('unit').dispatchEvent(new Event('change'))
+  pick('repeat').click()
+  const [make, { repeat }] = player.play.mock.calls[0]
+  expect(repeat).toEqual({ startTick: 0, endTick: 240 })
+  pick('format').value = 'wav'
+  pick('download').click()
+  const wave = key => host.querySelector('[data-wave=' + key + ']')
+  wave('range').value = '1'
+  for (const [track, pitches] of [['0', [55, 64]], ['1', [64]], ['2', [55]], ['0', [55, 64]]]) {
+    wave('track').value = track
+    wave('run').click()
+    await Promise.resolve()
+    const [bytes, signal, { range }] = renderWave.mock.calls.at(-1)
+    expect(signal.aborted).toBe(false)
+    expect(range).toEqual(repeat)
+    if (track === '0') expect(bytes).toBe(make())
+    const { notes } = midiSourcePattern(importMidiSource(bytes))
+    const within = notes.filter(n => n.start >= range.startTick && n.start < range.endTick)
+    expect(within.map(n => n.pitch).sort((a, b) => a - b)).toEqual(pitches)
+    wave('cancel').click()
+    expect(signal.aborted).toBe(true)
+  }
+  wave('close').click()
+  expect(panel.dirty()).toBe(false)
 })
 
 it('marks only chosen strings, copies into a fourth voice, and checks all staves from the passage panel', () => {

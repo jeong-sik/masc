@@ -6,7 +6,9 @@ import { scoreTransport } from './gp-transport.mjs'
 export function scorePlayback(ui, { bridge, archive, active, commit, stopPreview, mastering, highlight,
   rangeOf, repeatLabel, fail }) {
   let player, playing, paused, prepared
-  function prepare() {
+  function prepare(part) {
+    // A stem ignores mute and solo. Keep it out of the live mix cache.
+    if (part !== undefined) return archive.performance({ part })
     const revision = archive.current.id
     if (prepared?.revision !== revision) prepared = { revision, ...archive.performance({ listen: true }) }
     return prepared
@@ -93,7 +95,7 @@ export function scorePlayback(ui, { bridge, archive, active, commit, stopPreview
     catch (error) { fail(error) }
   }
   return {
-    toggle, space, stop,
+    toggle, space, stop, prepare,
     setMastering(next) { player?.setMastering(next) },
     moved() {
       if (playing?.range || paused?.range) stop()

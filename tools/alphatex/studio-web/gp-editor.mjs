@@ -303,7 +303,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
             bridge, title: name(), mastering,
             tracks: current.score.tracks.map(({ name }, id) => ({ name, id })),
             ranges: [{ label: passageName(pos) + ' · 첫 연주', ticks: writtenRange }],
-            performance: part => archive.performance({ listen: true, part }),
+            performance: rehearsal.prepare,
             closed() { waveExport = null; if (active()) ui.download.focus() },
           })
           return

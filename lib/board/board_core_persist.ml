@@ -785,6 +785,7 @@ type post_publication_phase =
 let create_post_with_audience
       store
       ~lookup
+      ?confirmed_direct_targets
       ~author
       ~content
       ?title
@@ -853,6 +854,17 @@ let create_post_with_audience
       with
       | Error _ as error -> error
       | Ok (audience, unresolved) ->
+      (* Compare the exact resolution that goes into the row. Looking names
+         up a second time would let a changed alias redirect the post. *)
+      let* () =
+        match confirmed_direct_targets with
+        | None -> Ok ()
+        | Some expected ->
+          let* actual = Board_audience.direct_recipients ~visibility (audience, unresolved) in
+          let expected = List.sort_uniq Agent_id.compare expected in
+          if List.equal (fun a b -> Agent_id.compare a b = 0) expected actual then Ok ()
+          else Error (Validation_error "The recipients changed. Check them again before posting.")
+      in
       (* Stage under the state lock without mutation. The final policy check,
          append and memory commit share the persistence lock with runtime
          sub-board mutations and snapshot writers. *)

@@ -32,14 +32,6 @@ type t = {
     (approval_summary, Keeper_approval_queue_result.storage_error) result;
 }
 
-val record_tool_skipped_for_keeper :
-  keeper_name:string ->
-  tool_name:string ->
-  reason_code:string ->
-  unit
-(** Record a Keeper-attributed tool-skip event so per-Keeper read filters can
-    scope rejection counts to Keepers the caller may read. *)
-
 val read :
   ?reads_keeper:(string -> bool) ->
   ?include_unattributed:bool ->

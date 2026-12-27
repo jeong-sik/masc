@@ -2,10 +2,12 @@ open Keeper_types
 open Keeper_meta_contract
 open Keeper_types_profile
 
-val record_tool_skipped : tool_name:string -> reason_code:string -> unit
+val record_tool_skipped :
+  keeper_name:string option -> tool_name:string -> reason_code:string -> unit
+(** Only the operator can read a rejection with no known Keeper. *)
 
 val register_record_tool_skipped :
-  (tool_name:string -> reason_code:string -> unit) ->
+  (keeper_name:string option -> tool_name:string -> reason_code:string -> unit) ->
   unit
 
 val record_execute_output :

@@ -4,8 +4,7 @@
     Two data sources:
     1. In-memory ring of recent tool-skip events recorded via
        [record_tool_skipped], registered at module initialisation as the
-       [Keeper_keepalive_signal.record_tool_skipped] callback so the ring
-       carries the same (tool_name, reason_code) the SSE stream emits. The
+       [Keeper_keepalive_signal.record_tool_skipped] callback. The
        ring gives operators a "last N minutes" view without tailing JSONL.
     2. Live approval queue state returned by
        [Keeper_approval_queue.list_pending_entries_for_workspace]. Approval queue metrics
@@ -72,20 +71,11 @@ let record_tool_skipped_with_append ~append ~keeper_name ~tool_name ~reason_code
   | Eio.Cancel.Cancelled _ as e -> raise e
   | exn -> record_tool_skipped_failure exn
 
-(** Record a tool-skip event. Installed as the
-    [Keeper_keepalive_signal.record_tool_skipped] callback so the in-memory
-    ring stays in sync with the SSE event stream. *)
-let record_tool_skipped ~tool_name ~reason_code =
+(** Keep attribution on the same path for known and unknown Keepers. *)
+let record_tool_skipped ~keeper_name ~tool_name ~reason_code =
   record_tool_skipped_with_append
     ~append:append_rejection_event
-    ~keeper_name:None
-    ~tool_name
-    ~reason_code
-
-let record_tool_skipped_for_keeper ~keeper_name ~tool_name ~reason_code =
-  record_tool_skipped_with_append
-    ~append:append_rejection_event
-    ~keeper_name:(Some keeper_name)
+    ~keeper_name
     ~tool_name
     ~reason_code
 

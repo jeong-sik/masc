@@ -62,5 +62,8 @@ val follow :
 (** Resolve the single absence at this cut, from a committed call or
     from the station's records after a restart. [after_song] records
     an advance wait that still needs its first call after the song.
+    The gap's own request takes precedence over older recordings.
+    A delivered song cue can settle an earlier call without suppressing
+    a different gap's first call.
     Send any request in the same transaction. Wake the sender only
     after commit if this operation resumed a suspended call. *)

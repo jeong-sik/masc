@@ -777,3 +777,17 @@ Qed.
 Theorem the_first_gap_after_a_song_needs_a_call :
   forall waiting same, pursue waiting true same None = Call_once.
 Proof. intros [] same; reflexivity. Qed.
+
+(** An intervening delivered song cue has settled an earlier absence.
+    A new break needs its own call, never another request for the
+    already settled anchor. *)
+Definition fresh_break (after_song same_anchor : bool) : bool :=
+  after_song && negb same_anchor.
+
+Theorem a_song_reopens_only_a_new_break :
+  forall after_song same_anchor,
+    fresh_break after_song same_anchor = true <->
+    after_song = true /\ same_anchor = false.
+Proof.
+  intros. unfold fresh_break. rewrite andb_true_iff, negb_true_iff. reflexivity.
+Qed.

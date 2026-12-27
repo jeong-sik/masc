@@ -27,6 +27,11 @@ val task_create :
   (Masc_tui_protocol.Wire_goals.mcp_tool_ack, Msg.http_error) result ->
   Model.t -> Model.t * Cmd.t list
 
+val goal_measure :
+  now:Clock.Mono.t -> modal_submission_id:int -> target:Nav.goal_measure_target ->
+  (Masc_tui_protocol.Wire_goals.mcp_tool_ack, Msg.http_error) result ->
+  Model.t -> Model.t * Cmd.t list
+
 val keeper_group_create :
   now:Clock.Mono.t ->
   modal_submission_id:int ->

@@ -46,7 +46,9 @@ const percent = (share: number): string => `${Number((share * 100).toPrecision(2
 /** What is seen on a picture, a line each. */
 export async function coloursOf(bytes: Uint8Array, browser: Browser): Promise<readonly string[]> {
   const { width, height, shot } = await decoded(bytes, browser), { papers, inks, accents } = candidates(shot)
-  if (!papers.length) return refuse('this picture is clear all over, so there is no colour on it')
+  // Of some files a browser knows the size and draws nothing, such as an AVIF
+  // laid in tiles whose height is odd, which the tools of macOS write.
+  if (!papers.length) return refuse('a browser draws nothing of this picture: it is clear all over, or its file breaks a rule of its format. If another program shows it, save it there as a PNG and import that')
   const inFull = (at: number, whole: number, shown: number) => Math.floor(((at + 0.5) * whole) / shown)
   const seenAt = (spot: Spot) => { const x = inFull(spot.x, width, shot.width), y = inFull(spot.y, height, shot.height); return `Seen at ${x},${y}, ${PLACES[third(y, height)][third(x, width)]}.` }
   return [

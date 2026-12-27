@@ -60,12 +60,17 @@ const slotted = (inner: readonly string[]) => `
       })
       // Space alone, such as the end of a line between two tags, is nothing that is given.
       const says = ({ node }) => node instanceof Element || (node instanceof Text && /[^ \\t\\n\\r\\f]/.test(node.data))
-      for (const slot of drawn.querySelectorAll('slot')) {
-        const all = given.filter(({ to }) => to === slot.name)
-        // The content itself moves in. A second slot of the same name gets a copy.
-        const inside = all.some(says) ? all.map(({ node }) => (this.contains(node) ? node : node.cloneNode(true))) : []
+      // The content itself goes to the first slot of its name, and a copy to each after that. All of it is
+      // shared out before any is put in, where its words become one with those of the part beside them.
+      const names = new Set()
+      const places = [...drawn.querySelectorAll('slot')].map(slot => {
+        const all = given.filter(({ to }) => to === slot.name), again = names.has(slot.name)
+        names.add(slot.name)
+        const inside = all.some(says) ? all.map(({ node }) => (again ? node.cloneNode(true) : node)) : []
         for (const node of inside) if (node instanceof Element) node.removeAttribute('slot')
-        const content = inside.length ? inside : [...slot.childNodes]${inner.length ? `
+        return { slot, content: inside.length ? inside : [...slot.childNodes] }
+      })
+      for (const { slot, content } of places) {${inner.length ? `
         // One that stands in another part hands on what it was given, and says there where that goes.
         if (slot.parentElement?.matches('${inner.join(',')}')) slot.replaceChildren(...content)
         else put(slot, content)` : `

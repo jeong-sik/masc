@@ -30,7 +30,7 @@ const PARTS = [
 const SHEET = `<p>Press <ui-button>K</ui-button> or <ui-button tone="loud" title="&quot;q&quot; &amp; {b}" disabled="yes"></ui-button>.</p>
 <ui-card id="one" title="&lt;First&gt;" tone=""><p>Body <ui-button type="reset">in it</ui-button></p></ui-card>
 <ui-card id="two" action=""><b slot="head">A head</b> loose <i slot="head">and more</i> <span slot="nowhere">gone</span></ui-card>
-<ui-twice>again <b>bold</b></ui-twice><ui-twice><em slot="note">a note</em></ui-twice><ui-twice><ui-button>both times</ui-button></ui-twice>
+<ui-twice>again <b>bold</b></ui-twice><ui-twice>x<em slot="note">a note</em></ui-twice><ui-twice><em slot="note">a note</em></ui-twice><ui-twice><ui-button>both times</ui-button></ui-twice>
 <ui-outer title="out"><u slot="top">handed on</u> and the rest</ui-outer><ui-outer/>
 <ui-link to="#a" file="loaf.svg"></ui-link><ui-link to="&#1; java&#10;script:stop()" file="none.svg"/>
 <ui-table/><ui-card><ui-table slot="head" first="in a head"></ui-table></ui-card>`

@@ -104,6 +104,7 @@ type action =
   | Delete_selected
   | Link_task_goal
   | Block_goal
+  | Record_goal_measurement
   | Keeper_wake_or_online
   | Keeper_stop_armed
   | Quit_app
@@ -281,6 +282,7 @@ let action_tag = function
   | Block_goal -> 82
   | Open_addon_question -> 83
   | Open_study_review -> 84
+  | Record_goal_measurement -> 85
 
 let equal_action a b =
   if not (Int.equal (action_tag a) (action_tag b)) then false
@@ -374,6 +376,7 @@ let equal_action a b =
     | Delete_selected, Delete_selected
     | Link_task_goal, Link_task_goal
     | Block_goal, Block_goal
+    | Record_goal_measurement, Record_goal_measurement
     | Keeper_wake_or_online, Keeper_wake_or_online
     | Keeper_stop_armed, Keeper_stop_armed
     | Quit_app, Quit_app ->
@@ -459,6 +462,7 @@ let equal_action a b =
       | Delete_selected
       | Link_task_goal
       | Block_goal
+      | Record_goal_measurement
       | Keeper_wake_or_online
       | Keeper_stop_armed
       | Quit_app ),
@@ -590,6 +594,8 @@ let question_function = 7
 let review_function = 9
 let question_key = Printf.sprintf "F%d" question_function
 let review_key = Printf.sprintf "F%d" review_function
+let goal_measurement_char = 'T'
+let goal_measurement_key = String.make 1 goal_measurement_char
 
 let bind ~scope ~tier ~category ~action ~key_display ~hint_label ~help_desc
     ?slash_twin ?(footer_priority = 0) chord =
@@ -1090,6 +1096,12 @@ let bindings : binding list =
         ~help_desc:(Say.make ~ko:"[목표] 선택한 목표를 차단하고 a로 차단 해제"
                       ~en:"[Goals] Mark the selected goal as blocked. Press a to unblock it.")
         ~footer_priority:0 (bare_char 'B');
+      bind ~scope:Screen_context ~tier:Bare_unfocused ~category:Cat_actions
+        ~action:Record_goal_measurement ~key_display:goal_measurement_key
+        ~hint_label:(Say.make ~ko:"측정 기록" ~en:"Record value")
+        ~help_desc:(Say.make ~ko:"[목표] 선택한 목표에 측정값과 근거 남기기"
+                      ~en:"[Goals] Record a value and its evidence for the selected goal.")
+        ~footer_priority:0 (bare_char goal_measurement_char);
       bind ~scope:Screen_context ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Refresh_browser_tabs ~key_display:"t"
         ~hint_label:(Say.make ~ko:"탭 새로고침" ~en:"Tabs")
@@ -1911,6 +1923,7 @@ let compact_help_group ~lang (grp : help_group) : help_group =
         | Delete_selected
         | Link_task_goal
         | Block_goal
+        | Record_goal_measurement
         | Keeper_wake_or_online
         | Keeper_stop_armed
         | Open_account
@@ -1967,6 +1980,7 @@ let palette_commands ~lang =
           | Pop_back_or_close
           | Ask_code_question _
           | Block_goal
+          | Record_goal_measurement
           | Keeper_wake_or_online
           | Keeper_stop_armed ->
               false

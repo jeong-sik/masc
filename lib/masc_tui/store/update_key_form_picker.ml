@@ -137,6 +137,7 @@ let step_field ~delta (m : Model.t) (modal : Model.inline_modal_state)
       | Nav.Harness_overrule _
       | Nav.Task_cancel _
       | Nav.Goal_drop _
+      | Nav.Goal_measure_form _
       | Nav.Schedule_form
       | Nav.Repo_add_form
       | Nav.Board_new_post

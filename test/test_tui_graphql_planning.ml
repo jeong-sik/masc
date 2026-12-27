@@ -364,6 +364,77 @@ let test_live_graphql_unavailable_roundtrip () =
         "error names RESET_GOAL_STORE" true
         (contains_substring ~needle:"RESET_GOAL_STORE" msg)
 
+let test_measure_from_the_terminal () =
+  let module Record = Masc_tui_protocol.Wire_goal_record in
+  let module U = Yojson.Safe.Util in
+  with_workspace @@ fun ~base_path ~config ->
+  let goal_id = "stock" in
+  let measure =
+    Goal_measure.count
+      ~noun:(ok_or_fail "noun" (Goal_measure.make_label "boxes"))
+      ~total:(ok_or_fail "total" (Goal_measure.make_count 3))
+  in
+  let goal =
+    match Goal_store.upsert_goal_with_events config ~actor:(Goal_event_row.Person "tester")
+            ~id:goal_id ~title:"Count stock" ~measure ~procedure:"Count the boxes"
+            ~priority:1 () with
+    | Ok (goal, _, _) -> goal
+    | Error e -> Alcotest.fail (Goal_store.write_error_to_string e)
+  in
+  let workspace : Masc_tui_protocol.Wire_common.expected_workspace =
+    { base_path = Unix.realpath base_path; masc_root = Unix.realpath (Workspace_utils.masc_dir config) }
+  in
+  let request ?(expected_workspace = workspace) ?(criterion_revision = goal.criterion_revision)
+      ?(evidence = " note:west shelf ") ?(observed_value = " 3 ") () =
+    ok_or_fail "measurement" (Record.make ~goal_id ~criterion_revision
+      ~observed_value ~evidence ~expected_workspace)
+  in
+  let dispatch input =
+    let params = Record.body input |> U.member "params" in
+    let name = U.member "name" params |> U.to_string in
+    let args = U.member "arguments" params in
+    match Masc_test_deps.dispatch_workspace_as_person
+            { Masc.Tool_workspace.config; agent_name = "tester" } ~name ~args with
+    | None -> Alcotest.fail "measurement was not dispatched"
+    | Some reply ->
+        `Assoc [ "result", `Assoc
+          [ "isError", `Bool (not (Tool_result.is_success reply))
+          ; "structuredContent", Tool_result.data reply ] ]
+  in
+  let refused input =
+    match Record.decode input (dispatch input) with
+    | Ok (Wire_goals.Refused _) -> ()
+    | Ok Wire_goals.Accepted | Error _ -> Alcotest.fail "expected a server refusal"
+  in
+  refused (request ~expected_workspace:{ workspace with masc_root = workspace.base_path } ());
+  refused (request ~criterion_revision:"different" ());
+  refused (request ~evidence:"not a reference" ());
+  let input = request () in
+  let reply = dispatch input in
+  (match Record.decode input reply with
+   | Ok Wire_goals.Accepted -> ()
+   | Ok (Wire_goals.Refused reason) | Error reason -> Alcotest.fail reason);
+  let unconfirmed input reply =
+    Alcotest.(check bool) "unrelated or incomplete receipt" true
+      (Result.is_error (Record.decode input reply))
+  in
+  unconfirmed (request ~observed_value:"4" ()) reply;
+  unconfirmed (request ~evidence:"note:east shelf" ()) reply;
+  unconfirmed (request ~criterion_revision:"previous" ()) reply;
+  unconfirmed input (`Assoc [ "result", `Assoc [ "isError", `Bool false ] ]);
+  (match Goal_measurement.load config with
+   | Ok [row] ->
+       Alcotest.(check string) "recorded value" "3" row.observed_value;
+       Alcotest.(check string) "recorded evidence" "note:west shelf" row.evidence
+   | Ok _ -> Alcotest.fail "expected one observation"
+   | Error _ -> Alcotest.fail "could not read observations");
+  match Goal_store.find_goal config ~goal_id with
+  | Goal_store.Goal_found current ->
+      Alcotest.(check string) "hitting the target does not complete the goal"
+        (Goal_phase.to_string goal.phase) (Goal_phase.to_string current.phase)
+  | Goal_store.Goal_absent | Goal_store.Store_unavailable _ ->
+      Alcotest.fail "cannot read goal after measuring"
+
 (* 4. Normalizer leaves non-union objects and plain enums intact and fails
       closed on GraphQL errors envelopes. *)
 let test_normalizer_and_errors () =
@@ -576,6 +647,8 @@ let () =
         ; Alcotest.test_case
             "live Graphql_api GoalStoreUnavailable decodes to explicit error"
             `Quick test_live_graphql_unavailable_roundtrip
+        ; Alcotest.test_case "measure the selected criterion through the workspace tool"
+            `Quick test_measure_from_the_terminal
         ; Alcotest.test_case
             "union normalizer and GraphQL errors envelope" `Quick
             test_normalizer_and_errors

@@ -68,6 +68,14 @@ let inline_modal_for kind =
             secret = false;
           };
         ]
+    | Nav.Goal_measure_form _ ->
+        [ { Model.key = "goal_observed_value";
+            label = Say.make ~ko:"측정값" ~en:"Observed value";
+            value = ""; required = true; secret = false }
+        ; { Model.key = "goal_evidence";
+            label = Say.make ~ko:"근거" ~en:"Evidence reference";
+            value = ""; required = true; secret = false }
+        ]
     | Nav.Goal_drop _ ->
         [
           {
@@ -906,6 +914,7 @@ let inline_modal_for kind =
     | Nav.Gate_reject _
     | Nav.Verification_reject _
     | Nav.Task_cancel _
+    | Nav.Goal_measure_form _
     | Nav.Goal_drop _
     | Nav.Schedule_form
     | Nav.Connector_form
@@ -1049,6 +1058,12 @@ let modal_field_help ~key =
         (Say.make
            ~ko:"목표 미연결 작업에 1회만 연결 가능 (이미 연결된 작업은 변경 불가)"
            ~en:"One-time link for goalless tasks (already-linked tasks cannot be re-linked)")
+  | "goal_observed_value" ->
+      Some (Say.make ~ko:"측정값만 기록합니다. 목표 단계는 그대로입니다."
+              ~en:"The observation leaves the goal phase unchanged.")
+  | "goal_evidence" ->
+      Some (Say.make ~ko:"note:확인 내용 · artifact:상대경로 · board:글번호 · task:작업번호"
+              ~en:"note:text · artifact:relative-path · board:post-id · task:task-id")
   | "goal_measure_kind" ->
       Some
         (Say.make

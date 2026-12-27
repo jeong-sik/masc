@@ -118,6 +118,7 @@ type action =
   | Delete_selected
   | Link_task_goal
   | Block_goal
+  | Record_goal_measurement
   | Keeper_wake_or_online
   | Keeper_stop_armed
   | Quit_app
@@ -203,6 +204,7 @@ val all_scopes : scope list
 
 val question_key : string
 val review_key : string
+val goal_measurement_key : string
 
 val normalize_key_event : Input.key_event -> Input.key_event
 val replay_ime_event : Input.key_event -> Input.key_event

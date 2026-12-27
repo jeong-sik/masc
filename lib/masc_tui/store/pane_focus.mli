@@ -4,6 +4,8 @@ open Masc_tui_core
 open Masc_tui_keymap
 open Masc_tui_protocol
 
+val goal_action_focused : Model.t -> bool
+
 val can_block_goal : Model.t -> Wire_goals.goal_phase -> bool
 (** [B] applies to the Goal in focus, never to the Goal behind a verification. *)
 

@@ -94,6 +94,13 @@ type addon_removal = Detach_worker of string | Remove_inactive of addon_file
 
 val addon_removal_id : addon_removal -> string
 
+type goal_measure_target = {
+  goal_id : string;
+  criterion_revision : string;
+  workspace_base_path : string;
+  workspace_masc_root : string;
+}
+
 type inline_action_kind =
   | Btw_query
   | Gate_reject of string
@@ -101,6 +108,7 @@ type inline_action_kind =
   | Harness_overrule of string
   | Task_cancel of string
   | Goal_drop of string
+  | Goal_measure_form of goal_measure_target
   | Schedule_form
   | Connector_form
   | Repo_add_form

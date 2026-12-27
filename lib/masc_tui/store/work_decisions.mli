@@ -18,6 +18,8 @@ val reject_verification_request :
   Wire_verification.verification_request ->
   Model.t * Cmd.t list
 
+val goal_measure_target : Model.t -> (Nav.goal_measure_target, Say.t) result
+
 val request_goal_complete_guarded :
   now:Clock.Mono.t -> Model.t -> Wire_goals.goal -> Model.t * Cmd.t list
 

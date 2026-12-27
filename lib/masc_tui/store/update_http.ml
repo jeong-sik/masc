@@ -261,6 +261,8 @@ let apply_http_reply ~now (m : Model.t) reply =
       Update_http_settings.config_patch ~now ~submission result m
   | Msg.Reply_board_create { modal_submission_id; result } ->
       Update_action_ack.board_create ~now ~modal_submission_id result m
+  | Msg.Reply_goal_measure { modal_submission_id; target; result } ->
+      Update_action_ack.goal_measure ~now ~modal_submission_id ~target result m
   | Msg.Reply_task_create { modal_submission_id; result } ->
       Update_action_ack.task_create ~now ~modal_submission_id result m
   | Msg.Reply_keeper_group_create { modal_submission_id; group_id; result } ->

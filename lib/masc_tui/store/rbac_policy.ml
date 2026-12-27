@@ -181,6 +181,7 @@ let route_access_of_post_request : Cmd.post_request -> Rbac.route_access =
   | Cmd.Post_memory_scene _
   | Cmd.Post_goal_transition _
   | Cmd.Post_goal_upsert _
+  | Cmd.Post_goal_measure _
   | Cmd.Post_task_create _
   | Cmd.Post_task_transition _
   | Cmd.Post_board_create _
@@ -353,6 +354,7 @@ let route_access_of_inline_action : Nav.inline_action_kind -> Rbac.route_access
   | Nav.Task_transition_form _
   | Nav.Goal_upsert_form _
   | Nav.Goal_drop _
+  | Nav.Goal_measure_form _
   | Nav.Addon_invoke_action _
   | Nav.Addon_act_form _ ->
       Rbac.Workspace_write
@@ -606,6 +608,7 @@ let route_access_of_keymap_action : Keymap.action -> Rbac.route_access =
       Rbac.Workspace_read
   | Keymap.Draft_wardrobe_request
   | Keymap.Block_goal
+  | Keymap.Record_goal_measurement
   | Keymap.Focus_composer
   | Keymap.Submit_steer
   | Keymap.Submit_followup
@@ -1067,6 +1070,7 @@ let route_access_of_keymap_action_in_model (m : Model.t) (act : Keymap.action) :
   | Keymap.Interrupt_turn
   | Keymap.Link_task_goal
   | Keymap.Block_goal
+  | Keymap.Record_goal_measurement
   | Keymap.Keeper_wake_or_online
   | Keymap.Keeper_stop_armed
   | Keymap.Ask_code_name

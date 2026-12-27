@@ -426,6 +426,10 @@ type post_request =
       goal_id : string;
       expected_workspace : Wire_common.expected_workspace;
     }
+  | Post_goal_measure of {
+      modal_submission_id : int;
+      request : Wire_goal_record.request;
+    }
   | Post_goal_upsert of {
       id : string option;
       title : string;
@@ -1026,6 +1030,7 @@ let post_request_path = function
       Wire_keeper_oauth.github_token_path ~keeper
   | Post_task_create _
   | Post_task_transition _
+  | Post_goal_measure _
   | Post_goal_upsert _ ->
       Wire_mcp_tools.mcp_rpc_path
   | Post_task_link_goal { task_id; _ } ->
@@ -1093,6 +1098,7 @@ let post_request_path = function
 let mcp_tool_name_of_post_request = function
   | Post_task_create _ -> Some "masc_add_task"
   | Post_task_transition _ -> Some "masc_transition"
+  | Post_goal_measure _ -> Some Wire_goal_record.tool_name
   | Post_goal_upsert _ -> Some "masc_goal_upsert"
   | Post_mcp_tools_call { tool_name; _ } -> Some tool_name
   | Post_skills_refresh
@@ -1337,6 +1343,7 @@ let post_request_body = function
         ~tool_name:"masc_transition" ~arguments
   | Post_task_link_goal { task_id = _; goal_id; expected_workspace } ->
       Wire_tasks.encode_task_link_goal ~goal_id ~expected_workspace
+  | Post_goal_measure { request; _ } -> Wire_goal_record.body request
   | Post_goal_upsert
       { id; title; measure; procedure; priority; due_date; expected_workspace }
     ->
@@ -1665,6 +1672,7 @@ let wait_for_post : post_request -> post_wait = function
   | Post_task_create _
   | Post_task_transition _
   | Post_task_link_goal _
+  | Post_goal_measure _
   | Post_goal_upsert _
   | Post_board_pin _
   | Post_board_delete _
@@ -1819,6 +1827,7 @@ let request_answered_by : post_request -> Answer_guard.request option = function
   | Post_task_create _
   | Post_task_transition _
   | Post_task_link_goal _
+  | Post_goal_measure _
   | Post_goal_upsert _
   | Post_board_pin _
   | Post_board_delete _

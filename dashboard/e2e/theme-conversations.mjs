@@ -208,4 +208,60 @@ export async function checkConversations({ page, mobile, size, visit, choose, ca
   await field.selectOption('')
   await waitForPicture(null)
   await kept()
+
+  // A personal Keeper with the same name uses a separate set of records.
+  await visit(address + '?scope=personal', '[data-testid=ma-turn-failed]')
+  const personal = page.getByTestId('ma-keeper-chat')
+  const input = personal.locator('textarea.kp-textarea')
+  await input.fill('나만의 초안')
+  const wrote = await input.elementHandle()
+  const picker = personal.locator('.kp-chat-picture')
+  for (const [id, destination] of [
+    ['lodge', '[data-testid=ma-turn-failed]'],
+    ['ink', 'article[data-role=assistant]'],
+    ['btop', null],
+  ]) {
+    await picker.selectOption(id)
+    await waitForPicture(id)
+    const jump = personal.locator('.kp-chat-jump')
+    if (destination) {
+      await jump.press('Enter')
+      await personal.locator(destination + '[data-chat-landmark]:focus').waitFor()
+    } else assert.equal(await jump.count(), 0)
+    assert.equal(await input.inputValue(), '나만의 초안')
+    assert.ok(await input.evaluate((node, original) => node === original, wrote))
+    const available = await personal.locator('.kp-chat-list').evaluate(node => ({
+      height: node.clientHeight, overflow: node.scrollWidth - node.clientWidth,
+    }))
+    console.info('Personal chat', size, id, available)
+    assert.equal(available.overflow, 0)
+    assert(available.height > 0)
+    await capture(page, size + '-personal-' + id)
+  }
+  if (mobile) {
+    await page.setViewportSize({ width: 320, height: 568 })
+    await picker.selectOption('lodge')
+    await waitForPicture('lodge')
+    await personal.locator('.kp-chat-jump').press('Enter')
+    const failed = personal.locator('[data-testid=ma-turn-failed]:focus')
+    await failed.waitFor()
+    const small = await personal.evaluate(root => {
+      const list = root.querySelector('.kp-chat-list')
+      const input = root.querySelector('textarea')
+      const row = root.querySelector('[data-chat-landmark]')
+      function reachesCentre(node) {
+        const box = node.getBoundingClientRect()
+        return node.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2))
+      }
+      return {
+        height: list.clientHeight,
+        overflow: Math.max(root.scrollWidth - root.clientWidth, list.scrollWidth - list.clientWidth),
+        row: reachesCentre(row), input: reachesCentre(input),
+      }
+    })
+    console.info('Small personal chat', JSON.stringify(small))
+    assert.equal(small.overflow, 0)
+    assert(small.row && small.input)
+    await capture(page, 'small-personal-lodge')
+  }
 }

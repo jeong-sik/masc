@@ -61,7 +61,7 @@
   opacity: 0.38;
 }
 
-.kp-chat-main[data-illustration] :is(.kp-chat-toolbar, .kp-composer) {
+.kp-chat-main[data-illustration] :is(.kp-chat-toolbar, .kp-composer, .kp-ma-composer) {
   background-image: var(--chat-rule);
   background-size: 100% 2px;
   background-repeat: no-repeat;
@@ -98,7 +98,7 @@
   font-weight: 600;
 }
 
-.kp-chat-main[data-illustration] .kp-composer .kp-textarea:not(:focus) {
+.kp-chat-main[data-illustration] :is(.kp-composer, .kp-ma-composer) .kp-textarea:not(:focus) {
   border-color: var(--chat-stitch);
   border-radius: var(--chat-corner);
 }

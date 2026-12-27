@@ -21,6 +21,15 @@
   flex: 1 1 220px;
 }
 
+.ap-shell[data-mobile="true"] .kp-hero[data-compact="true"] .kp-ma-runtime-bar {
+  width: 100%;
+}
+
+/* Give the model name the space next to the action, even on a small phone. */
+.ap-shell[data-mobile="true"] .kp-hero[data-compact="true"] .kp-ma-runtime-select {
+  flex: 1 1 0;
+}
+
 .kp-ma-observer-strip {
   display: flex;
   flex-wrap: wrap;

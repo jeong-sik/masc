@@ -115,7 +115,7 @@ import {
 } from './addon-subscriptions'
 import { actionSchemaOf, actionTitle, actionVariants, currentPages, LaneAddonActionForm, LaneAddonReadings } from './addon-instance-detail'
 import { AddonPage } from './addon-page'
-import { AddonRowActions } from './addon-row-actions'
+import { InstallationRowActions } from './study-row-actions'
 import { catalogOf } from './addon-workshop-contract'
 import { libraryOf } from './addon-library'
 import { AddonWorkshop, DecisionPreview, matchesAnswerWorker, observedWorkshop, workshopDecisions } from './addon-workshop'
@@ -2162,7 +2162,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
         외부 검토와 제출에 필요한 동의 형식을 읽을 수 없어 직접 실행을 막았습니다. 워커 버전을 확인하세요.
       </p>`}
       ${!offer && workshopTarget && selectedInstance && advancedSchema && html`
-        <${AddonRowActions} key=${`rows:${JSON.stringify([epoch, selectedInstance.instance_id, selectedInstance.incarnation])}`}
+        <${InstallationRowActions} study=${study} key=${`rows:${JSON.stringify([epoch, selectedInstance.instance_id, selectedInstance.incarnation])}`}
           instance=${selectedInstance} schema=${advancedSchema} rows=${rows}
           unavailable=${rackError ? '연결 상태를 새로 읽지 못했습니다. 목록을 새로고침하세요.' : commandUnavailable}
           send=${(action: Record<string, unknown>) => handleRowAction(selectedInstance, action)} />

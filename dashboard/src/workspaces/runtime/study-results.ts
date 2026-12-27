@@ -244,6 +244,29 @@ function sameTotals(a: StudyResults['measures'], b: StudyResults['measures']) {
     && matches(a.recovery, b.recovery) && matches(a.participation, b.participation)
 }
 
+interface Material {
+  readonly results: StudyResults
+  readonly rows: readonly Record<string, unknown>[]
+}
+
+export async function readStudyMaterial(
+  address: StudyAddress, pages: StudyPages, summary: StudyResults, askId: string | null, epoch: number, signal: AbortSignal,
+): Promise<Result<Material, ApiError>> {
+  const material = await readStudyPages(address, pages, askId, epoch, signal)
+  if (!material.ok) return material
+  try {
+    const results = readStudyRows(material.value, address)
+    if (!sameTotals(results.measures, summary.measures)
+      || results.answers.some(item => !results.rounds.has(item.sessionId))
+      || (askId !== null && results.rounds.size !== (results.answers.length ? 1 : 0))) {
+      return err(decodeFailed('회차의 풀이와 학습 점수가 일치하지 않습니다.'))
+    }
+    return ok({ results, rows: material.value })
+  } catch {
+    return err(decodeFailed('이 버전의 학습 기록을 읽을 수 없습니다.'))
+  }
+}
+
 async function snapshot(
   declarationId: string, address: StudyAddress, signal: AbortSignal, askId: string | null, epoch: number,
 ): Promise<Result<StudySnapshot, ApiError>> {
@@ -258,26 +281,15 @@ async function snapshot(
       throw new WorkerChanged('설치가 바뀌었습니다. 새 워커가 연결되면 기록을 다시 읽습니다.')
     }
     const rows = array(body, 'rows')
-    return { summary: readStudyRows(rows, address), pages: studyPages(instance, rows, address) }
+    return { summary: readStudyRows(rows, address), pages: studyPages(instance.package, rows, address) }
   } })
   const first = await inspect()
   if (!first.ok) return first
 
   const read = async ({ summary, pages }: StudyRead): Promise<Result<StudySnapshot, ApiError>> => {
     if (!pages) return ok({ address, results: summary, extent: 'all' })
-    const material = await readStudyPages(address, pages, askId, epoch, signal)
-    if (!material.ok) return material
-    try {
-      const results = readStudyRows(material.value, address)
-      if (!sameTotals(results.measures, summary.measures)
-        || results.answers.some(item => !results.rounds.has(item.sessionId))
-        || (askId !== null && results.rounds.size !== (results.answers.length ? 1 : 0))) {
-        return err(decodeFailed('회차의 풀이와 학습 점수가 일치하지 않습니다.'))
-      }
-      return ok({ address, results, extent: askId === null ? 'all' : 'round' })
-    } catch {
-      return err(decodeFailed('이 버전의 학습 기록을 읽을 수 없습니다.'))
-    }
+    const material = await readStudyMaterial(address, pages, summary, askId, epoch, signal)
+    return material.ok ? ok({ address, results: material.value.results, extent: askId === null ? 'all' : 'round' }) : material
   }
   const result = await read(first.value)
   if (result.ok || signal.aborted ||

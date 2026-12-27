@@ -14,14 +14,16 @@ import { studyJobs } from './study-model-orders'
 import { starterPlan, studyAction, StudyPlanFields, type StudyPlan } from './study-plan'
 import { openFeedback } from './study-session'
 import { readStudyRows, type StudyResults, type StudyTarget } from './study-results'
-import type { LaneAddonInstanceRow } from './types'
+import { studyPages, type StudyPages } from './study-pages'
+import type { LaneAddonInstanceRow, StudyAddress } from './types'
 import type { ActionResult } from './addons-tab'
 
 const ModelSetup = createPreloadableLazy(async () => (await import('./study-models')).StudyModels).Component
 
 export type StudyInstallation =
   | { readonly kind: 'unreadable'; readonly message: string }
-  | { readonly kind: 'study'; readonly target: StudyTarget; readonly results: StudyResults
+  | { readonly kind: 'study'; readonly target: StudyTarget & { readonly address: StudyAddress }
+      readonly results: StudyResults; readonly pages: StudyPages | null
       readonly schedule: { readonly zone: string; readonly operatorOnly: boolean } }
 
 export function studyInstallation(
@@ -35,7 +37,7 @@ export function studyInstallation(
     const binding = instance.binding
     if (!isRecord(binding) || typeof binding.timezone !== 'string') throw new Error('학습 시간대를 확인할 수 없습니다.')
     return {
-      kind: 'study', results: readStudyRows(rows, address),
+      kind: 'study', results: readStudyRows(rows, address), pages: studyPages(instance.package, rows, address),
       schedule: {
         zone: binding.timezone,
         operatorOnly: Object.hasOwn(binding, 'records') || (isRecord(instance.visibility) && instance.visibility.kind === 'operator'),

@@ -10,12 +10,11 @@ export interface StudyPages {
   readonly limit: number
 }
 
-export function studyPages(instance: Record<string, unknown>, rows: readonly unknown[], address: StudyAddress): StudyPages | null {
+export function studyPages(pkg: unknown, rows: readonly unknown[], address: StudyAddress): StudyPages | null {
   const lane = `${address.instance_id}/${address.measures_lane}`
   const row = rows.find(value => isRecord(value) && value.lane_id === lane)
   if (!isRecord(row) || !isRecord(row.fields) || !Object.hasOwn(row.fields, 'study_pages')) return null
   const marker = row.fields.study_pages
-  const pkg = instance.package
   const resources = isRecord(pkg) ? pkg.resources : null
   const limit = isRecord(resources) ? resources.max_reply_bytes : null
   if (!isRecord(marker) || Object.keys(marker).length !== 1 || typeof marker.revision !== 'string'

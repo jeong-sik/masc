@@ -172,3 +172,107 @@ let publication db =
   Alcotest.(check bool) "committed without sending" true (ok (attempt ~rollback:false) = Line.Not_now);
   Alcotest.(check bool) "deferral persisted" true ((read db alert.id).next_attempt_at > at);
   Alcotest.(check int) "warned only on commit" 1 !warned
+
+module Wire = Radio_store.Wire
+module Press = Radio_newsroom.Press
+module Json = Yojson.Safe.Util
+module Fixture = Radio_desk_fixture
+
+let press_station = ok (Config.of_toml {|
+station = { timezone = "UTC" }
+participants = { newsroom = ["desk"], news_editor = "desk" }
+[[channels]]
+id = "main"
+name = "Main"
+default_host = "rin"
+[[channels]]
+id = "night"
+name = "Night"
+default_host = "bo"
+|})
+
+let feeds = Some ["main", ["seoul"; "seoul-culture"]]
+
+let report db ~feed ~published_at ~expires_at title =
+  let untouched _ _ = Alcotest.fail "a new report cannot remove an earlier one" in
+  let copy : Wire.copy = { feed; publisher = "City"; title; published_at; expires_at } in
+  let outcome = Fixture.write db (fun writer ->
+    Wire.take writer ~channel:"main" ~url:("https://example.invalid/" ^ title) [copy]
+      ~at ~on_air:true ~complete:true ~cancel:untouched ~withdraw:untouched) in
+  Fixture.require "no report on the wire" outcome.fresh
+
+let ids name json =
+  Json.member name json |> Json.to_list |> List.map (fun row -> Json.member "id" row |> Json.to_string)
+
+let wire_pages db =
+  let first = report db ~feed:"seoul" ~published_at:100. ~expires_at:130. "morning" in
+  let latest = report db ~feed:"seoul" ~published_at:115. ~expires_at:180. "evening" in
+  let play = report db ~feed:"seoul-culture" ~published_at:110. ~expires_at:160. "theatre" in
+  let read ?(current = true) ?(sources = feeds) actor action extra =
+    let* request = Press.request (("channel", `String "main") :: ("action", `String action) :: extra) in
+    Radio_store.Command.read db (fun db ->
+      Press.read db press_station ~actor ~current ~feeds:sources ~at request) in
+  let host = Some "rin" and newsroom = Some "desk" in
+  let headlines = Fixture.accepted (read host "headlines" []) |> Json.member "sections" in
+  Alcotest.(check (list string)) "latest from the same feed" [latest] (ids "local" headlines);
+  Alcotest.(check (list string)) "other feed" [play] (ids "culture" headlines);
+  Fixture.refused "unauthorized_host" (read (Some "bo") "leads" []);
+  Fixture.refused "unauthorized_participant" (read (Some "visitor") "headlines" []);
+  Fixture.refused "unauthorized_host" (read ~current:false newsroom "headlines" []);
+  Fixture.refused "source_unavailable" (read ~sources:None host "leads" []);
+  let one = ["limit", `Int 1] in
+  let page = Fixture.accepted (read newsroom "leads" one) in
+  Alcotest.(check (list string)) "earliest deadline first" [first] (ids "leads" page);
+  let offset = Json.member "next_offset" page in
+  Alcotest.(check int) "continuation starts with the second item" 1 (Json.to_int offset);
+  let offset = ["offset", offset] in
+  Fixture.refused "leads_changed" (read newsroom "leads" offset);
+  let next = ("edition", Json.member "edition" page) :: offset in
+  Alcotest.(check (list string)) "remaining deadlines" [play; latest]
+    (ids "leads" (Fixture.accepted (read newsroom "leads" next)));
+  (* The first page is unchanged. Only the feed of a later item disappears. *)
+  let sources = Some ["main", ["seoul"]] in
+  Fixture.refused "leads_changed" (read ~sources newsroom "leads" next);
+  let again = Fixture.accepted (read ~sources newsroom "leads" []) in
+  Alcotest.(check (list string)) "the retired feed is absent" [first; latest] (ids "leads" again)
+
+let wire_pick db =
+  let report title published_at expires_at = report db ~feed:"seoul" ~published_at ~expires_at title in
+  let pick = report "morning" 80. 150. in
+  let a = report "early" 90. 190. in
+  let b = report "noon" 100. 200. in
+  let c = report "evening" 110. 210. in
+  let approve writer =
+    Story.decide writer pick Story.Laws.Approved ~by:"desk" ~at () in
+  Alcotest.(check bool) "the editor approved the item" true (Fixture.write db approve);
+  let story = Fixture.require "approved item missing" (ok (Story.find db pick)) in
+  let recommend until = Fixture.write db (fun writer ->
+    Story.recommend writer story ~editor:(Some "desk") ~at ~from:at ~until) in
+  let newsroom = desk ~current:true db ~warn:unexpected_warning in
+  let channel = List.find_opt (fun (ch : Config.channel) -> ch.id = "main") press_station.channels
+    |> Fixture.require "no main channel" in
+  let overview ?(sources = feeds) ?(when_read = at) actor =
+    let item = ok (Database.snapshot db (fun db ->
+      let* ctx = Radio_store.Clock.inspect db press_station channel ~at:when_read in
+      Press.overview newsroom db ctx ~actor ~current:true ~feeds:sources ~outputs:["desk-desk"])) in
+    item.news in
+  recommend 180.;
+  let host = overview (Some "rin") in
+  Alcotest.(check (list string)) "the three newest items" [c; b; a] (ids "leads" host);
+  let chosen = Json.member "editor_pick" host in
+  Alcotest.(check string) "the editor picked the fourth" pick (Json.member "item_id" chosen |> Json.to_string);
+  Alcotest.(check (float 0.)) "the source expires first" 150. (Json.member "recommend_until" chosen |> Json.to_float);
+  Alcotest.(check bool) "the booth has no editor line" false (List.mem_assoc "editor" (Json.to_assoc host));
+  let quiet row = Alcotest.(check bool) "no pick" true (Json.member "editor_pick" row = `Null) in
+  quiet (overview ~sources:None (Some "desk"));
+  let other = overview (Some "bo") in
+  quiet other;
+  Alcotest.(check (list string)) "no leads across channels" [] (ids "leads" other);
+  recommend 140.;
+  let editor = overview (Some "desk") in
+  Alcotest.(check bool) "the newsroom sees the editor line" true (Json.member "editor_wired" editor |> Json.to_bool);
+  Alcotest.(check (float 0.)) "the pick ends first" 140.
+    (editor |> Json.member "editor_pick" |> Json.member "recommend_until" |> Json.to_float);
+  quiet (overview ~when_read:140. (Some "rin"));
+  recommend 180.;
+  quiet (overview ~when_read:150. None)

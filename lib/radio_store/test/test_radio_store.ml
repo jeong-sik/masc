@@ -610,7 +610,9 @@ let () =
                    station "lost, refused and recalled invitations" Radio_script_cases.retry;
                    station "feedback expires when the author revises" Radio_script_cases.revision;
                    station "a guest receives feedback on the original panel line" Radio_script_cases.guest ];
-      "newsroom", [ case "a calendar receipt arrives after its replacement" test_calendar_receipt;
+      "newsroom", [ station "a feed change beyond the first page ends the old edition" Radio_newsroom_cases.wire_pages;
+                    station "the fourth item can be picked only while both deadlines hold" Radio_newsroom_cases.wire_pick;
+                    case "a calendar receipt arrives after its replacement" test_calendar_receipt;
                     station "the last full song after a page of cuts" test_latest_song;
                     station "the calendar alone decides" Radio_newsroom_cases.calendar;
                     station "the reserve desk alone decides" Radio_newsroom_cases.music;

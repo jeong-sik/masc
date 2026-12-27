@@ -2,6 +2,7 @@ import { gpPlace, one, property, textOf } from './gp-tree.mjs'
 import { makeOption } from './gp-option.mjs'
 import { notationTools } from './gp-notation-panel.mjs'
 import { lyricTools } from './gp-lyrics-panel.mjs'
+import { diagramSession } from './gp-diagram-drafts.mjs'
 import { chordTools } from './gp-chord-panel.mjs'
 import { scaleTools } from './gp-scale-panel.mjs'
 import { trackTools } from './gp-track-panel.mjs'
@@ -272,7 +273,7 @@ function credits({ host, tree, apply }) {
 
 export const inspectorTabs = { effects: '주법', notes: '음표', measures: '마디', notation: '기보', chord: '코드',
   scale: '음계도', text: '가사 · 템포', track: '트랙', transpose: '이조 · 조율', song: '곡' }
-export function gpInspector(host, page, { tree, score }, pos, apply, { engine, zip, stringCursor } = {}) {
+export function gpInspector(host, page, { tree, score, archiveId, id }, pos, apply, { engine, zip, stringCursor } = {}) {
   const place = gpPlace(tree, score, pos)
   const render = { effects, notes: rhythmTools, measures: measureTools, text: annotations,
     notation: notationTools, chord: chordTools, scale: scaleTools, track: trackTools, transpose: transposeTools, song: credits }
@@ -280,7 +281,8 @@ export function gpInspector(host, page, { tree, score }, pos, apply, { engine, z
   const focused = host.ownerDocument.activeElement
   const id = host.contains(focused) && (focused.dataset.gpAction ?? focused.dataset.gpField)
   host.replaceChildren()
-  render[page]({ host, tree, score, place, pos, apply, engine, zip, stringCursor })
+  render[page]({ host, tree, score, revision: id, diagramSession: diagramSession(host, tree, archiveId),
+    place, pos, apply, engine, zip, stringCursor })
   if (id) host.querySelector('[data-gp-action="' + id + '"], [data-gp-field="' + id + '"]')?.focus({ preventScroll: true })
   host.scrollTop = previous
 }

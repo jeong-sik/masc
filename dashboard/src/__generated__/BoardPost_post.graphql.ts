@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<cc821fe2d320aef8b5b3aa1e7b02804e>>
+ * @generated SignedSource<<d099cef2e8dcba4b6fca4fa6caba4641>>
  * @lightSyntaxTransform
  */
 
@@ -13,6 +13,7 @@ export type BoardPost_post$data = {
   readonly attachments: ReadonlyArray<{
     readonly " $fragmentSpreads": FragmentRefs<"AttachmentNodes_attachments">;
   }>;
+  readonly author: string;
   readonly body: string;
   readonly closed: {
     readonly closedBy: string;
@@ -23,7 +24,7 @@ export type BoardPost_post$data = {
     readonly " $fragmentSpreads": FragmentRefs<"BoardTypedMedia_media">;
   }>;
   readonly postId: string;
-  readonly " $fragmentSpreads": FragmentRefs<"BoardComments_post" | "BoardPostChain_post" | "BoardPostHead_post" | "BoardPostModeration_post" | "BoardReactions_entry" | "BoardVotes_entry">;
+  readonly " $fragmentSpreads": FragmentRefs<"BoardAuthorKarma_entry" | "BoardComments_post" | "BoardPostChain_post" | "BoardPostHead_post" | "BoardPostModeration_post" | "BoardReactions_entry" | "BoardVotes_entry">;
   readonly " $fragmentType": "BoardPost_post";
 };
 export type BoardPost_post$key = {
@@ -56,6 +57,42 @@ const node: ReaderFragment = {
       "kind": "ScalarField",
       "name": "postId",
       "storageKey": null
+    },
+    {
+      "alias": null,
+      "args": null,
+      "kind": "ScalarField",
+      "name": "author",
+      "storageKey": null
+    },
+    {
+      "kind": "InlineDataFragmentSpread",
+      "name": "BoardAuthorKarma_entry",
+      "selections": [
+        {
+          "kind": "InlineFragment",
+          "selections": [
+            {
+              "alias": null,
+              "args": null,
+              "kind": "ScalarField",
+              "name": "authorKarma",
+              "storageKey": null
+            },
+            {
+              "alias": null,
+              "args": null,
+              "kind": "ScalarField",
+              "name": "unreadableKarmaSources",
+              "storageKey": null
+            }
+          ],
+          "type": "BoardEntry",
+          "abstractKey": "__isBoardEntry"
+        }
+      ],
+      "args": null,
+      "argumentDefinitions": []
     },
     {
       "alias": null,
@@ -162,6 +199,6 @@ const node: ReaderFragment = {
   "abstractKey": null
 };
 
-(node as any).hash = "5fc5b2ae60e373eba5f706d996a23b6f";
+(node as any).hash = "ffef8ab0b447fa451e6b42dd3f4aa96e";
 
 export default node;

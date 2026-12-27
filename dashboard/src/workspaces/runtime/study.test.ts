@@ -8,6 +8,8 @@ import { observerConnected, resetObserverStateForTests, stopObserverStream } fro
 import { resourceCache } from '../../core/resource-cache'
 import { resetAppearancePrefs, updateUserPrefs } from '../../lib/user-prefs'
 import { html } from '../../lib/html'
+import type { PictureId } from '../../lib/picture-names'
+import { useDisplayedPicture, WorkspacePictureScope } from '../../lib/workspace-picture'
 import { StudyHost } from '../../shell/study-host'
 import { inboxPendingCount, resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
@@ -216,6 +218,16 @@ describe('an operator in another workspace tab', () => {
     expect(sent).toHaveLength(0)
   })
 
+  it('keeps the landscape and guide out of other add-on questions', async () => {
+    updateUserPrefs({ theme: 'ink' })
+    open = [{ ...quiz, study: undefined }]
+    const view = render(html`<${StudyHost} />`)
+    fireEvent.click(await view.findByRole('button', { name: '답하기' }))
+    const panel = await view.findByRole('dialog')
+    expect(within(panel).getByRole('button', { name: '사실' })).toBeTruthy()
+    expect(panel.querySelector('.study-landscape, .study-guide')).toBeNull()
+  })
+
   it('sends only the typed alternative after switching from a choice, closing and editing again', async () => {
     updateUserPrefs({ theme: 'cult' })
     open = [{ ...quiz, questions: [quiz.questions[0]] }]
@@ -223,7 +235,16 @@ describe('an operator in another workspace tab', () => {
       open = []
       return json({ recorded: true, declaration_id: quiz.declaration_id, ask_id: quiz.ask_id, answer_count: 1 })
     }
-    const view = render(html`<${StudyHost} />`)
+    function Workspace({ id }: { id: PictureId }) {
+      useDisplayedPicture(id)
+      return null
+    }
+    const shell = (id?: PictureId) => html`
+      <${WorkspacePictureScope}>
+        <${StudyHost} />
+        ${id && html`<${Workspace} id=${id} />`}
+      <//>`
+    const view = render(shell())
     fireEvent.click(await view.findByRole('button', { name: '바로 풀기' }))
     const round = within(await view.findByRole('dialog'))
     const group = round.getByRole('group', { name: '무엇을 기록할까요?' })
@@ -244,12 +265,28 @@ describe('an operator in another workspace tab', () => {
       expect(document.activeElement).toBe(field)
       expect([field.selectionStart, field.selectionEnd]).toEqual([1, 3])
     }
-    act(() => { updateUserPrefs({ contrast: 'high' }) })
+    const landscape = () => view.container.querySelector('.study-landscape')?.getAttribute('data-illustration')
+    view.rerender(shell('metro'))
+    expect(guide()?.getAttribute('data-picture')).toBe('metro')
+    expect(landscape()).toBe('metro')
+    act(() => { updateUserPrefs({ theme: 'dark', contrast: 'high' }) })
+    expect(guide()).toBeNull()
+    expect(landscape()).toBeUndefined()
+    view.rerender(shell('btop'))
     expect(guide()).toBeNull()
     expect(round.getByRole('group', { name: '무엇을 기록할까요?' })).toBe(group)
     expect(document.activeElement).toBe(field)
     act(() => { updateUserPrefs({ contrast: 'normal', reduceMotion: 'on' }) })
     expect(guide()?.getAttribute('data-pose')).toBe('answer')
+    expect(guide()?.getAttribute('data-picture')).toBe('btop')
+    expect(landscape()).toBe('btop')
+    act(() => { updateUserPrefs({ theme: 'dusk' }) })
+    expect(landscape()).toBe('btop')
+    view.rerender(shell())
+    expect(landscape()).toBe('dusk')
+    expect(guide()?.getAttribute('data-picture')).toBe('dusk')
+    expect(document.activeElement).toBe(field)
+    expect([field.value, field.selectionStart, field.selectionEnd]).toEqual(['직접 쓴 초안', 1, 3])
     expect(reads).toBe(0)
     expect(sent).toEqual([])
     expect(progressOf(decoded).draft.get('q1')?.choiceIds).toEqual([])

@@ -2,7 +2,9 @@
 import { signal } from '@preact/signals-react'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { h } from '../../../lib/html'
+import type { ReactElement } from 'react'
+import { h, html } from '../../../lib/html'
+import { useShellArtwork, WorkspacePictureScope } from '../../../lib/workspace-picture'
 import { chatPictureOf, resolveRoute } from '../../../routes/router'
 import { asksOnStage, hitlSourceStatus, pendingAsks, type PendingAskItem } from '../../../shell/shell-state'
 import { lineOrders } from '../../../flow-views/line-order'
@@ -71,7 +73,7 @@ function fakeLook(name: string, over: Partial<Drawing> = {}, cards?: string) {
   return { entry, stages, stage: () => { const last = stages.at(-1); if (last === undefined) throw new Error('not mounted'); return last } }
 }
 
-function setUp(first: LaneLook) {
+function setUp(first: LaneLook, beside?: ReactElement) {
   const scene = signal(sceneOf())
   const clock = signal(NOW)
   const candles = signal<ReadonlyMap<string, Candle>>(new Map())
@@ -85,7 +87,10 @@ function setUp(first: LaneLook) {
     connect: vi.fn(), move: vi.fn(), unplug: vi.fn(), switchFlow: vi.fn(),
   }
   const onFail = vi.fn<(why: LookFailure) => void>()
-  const element = (look: LaneLook, canWrite = true) => h(LookFrame, { look, scene, clock, candles, moves, canWrite, until: { keepers: null, flows: null }, onFail })
+  const element = (look: LaneLook, canWrite = true) => {
+    const frame = h(LookFrame, { look, scene, clock, candles, moves, canWrite, until: { keepers: null, flows: null }, onFail })
+    return beside ? html`<${WorkspacePictureScope}>${beside}${frame}<//>` : frame
+  }
   const view = render(element(first))
   return { scene, clock, question, words, moves, onFail, unmount: view.unmount, wear: (look: LaneLook, canWrite = true) => view.rerender(element(look, canWrite)) }
 }
@@ -477,8 +482,14 @@ describe('LookFrame', () => {
     const one = fakeLook('하나', {}, '.lk-card { color: teal }')
     const two = fakeLook('둘', {}, '.lk-card { color: coral }')
     const next: LaneLook = { ...two.entry, id: 'lodge' }
-    const { wear, onFail } = setUp(one.entry)
+    const seen = vi.fn()
+    function InShell() {
+      seen(useShellArtwork())
+      return null
+    }
+    const { wear, onFail } = setUp(one.entry, html`<${InShell} />`)
     await waitFor(() => expect(one.stages).toHaveLength(1))
+    await waitFor(() => expect(seen).toHaveBeenLastCalledWith(one.entry.id))
     act(() => { one.stage().hand.open(ADA) })
     const card = screen.getByRole('dialog')
     const destination = () => resolveRoute(within(card).getByRole<HTMLAnchorElement>('link').hash)
@@ -492,12 +503,14 @@ describe('LookFrame', () => {
     expect(two.stages).toHaveLength(0)
     expect(onFail).not.toHaveBeenCalled()
     expect(chatPictureOf(destination().query)).toBe(one.entry.id)
+    expect(seen).not.toHaveBeenCalledWith(next.id)
     const path = destination().path
     wear(next)
     await waitFor(() => expect(two.stages).toHaveLength(1))
     expect(screen.getByRole('dialog')).toBe(card)
     expect(destination().path).toBe(path)
     expect(chatPictureOf(destination().query)).toBe(next.id)
+    expect(seen).toHaveBeenLastCalledWith(next.id)
     expect(screen.getByTestId('lanes-look').getAttribute('aria-label')).toBe(two.entry.name)
     expect(one.stage().signal.aborted).toBe(true)
     expect(document.adoptedStyleSheets).not.toContain(firstSheet)

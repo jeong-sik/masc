@@ -1,6 +1,7 @@
 // All requests in this round stay in the gallery's isolated browser context.
 // Observation events travel through the same stream as the dashboard.
 import { askAgain, checkGuidePrompt } from './theme-study-guide.mjs'
+import { checkLandscape, checkStudyPlaces } from './theme-study-places.mjs'
 import assert from 'node:assert/strict'
 import { THEME_PRESETS, isPictureTheme } from '../src/lib/appearance-names.ts'
 import { checkButton, waitForColours } from './theme-inspection.mjs'
@@ -113,12 +114,14 @@ export async function checkStudy({ page, mobile, choose, capture, notify }) {
   let study = address
   const announce = () => notify({ dataset: 'dashboard_observation', topic: 'installation_asks' })
   const posts = []
+  const images = new Map()
+  const upcoming = []
   let reads = 0
   let graded = false
   const onAsk = url => url.pathname === '/api/v1/lane-addons/asks'
   const onAnswer = url => url.pathname === '/api/v1/lane-addons/ask-answer'
   const onResults = url => url.pathname === '/api/v1/lane-addons' && url.searchParams.get('instance_id') === address.instance_id
-  await page.route(onAsk, route => route.fulfill({ json: { asks: posts.length ? [] : [{ ...ask, study }] } }))
+  await page.route(onAsk, route => route.fulfill({ json: { asks: posts.length ? upcoming : [{ ...ask, study }] } }))
   await page.route(onAnswer, route => {
     posts.push(route.request().postDataJSON())
     return route.fulfill({ json: { ...target, recorded: true, answer_count: answers.length, told: null } })
@@ -218,6 +221,7 @@ export async function checkStudy({ page, mobile, choose, capture, notify }) {
         assert.equal(await root.getAttribute('data-dashboard-look'), isPictureTheme(theme) ? theme : null)
       }
       await checkGuidePrompt({ panel, picture: palette?.base ?? theme, prompt: reading.prompt, pose: 'answer' })
+      await checkLandscape(panel, palette?.base ?? theme, images)
       if (theme === 'cult') await askAgain({ page, panel, picked, reading, capture, size })
       await capture(page, size + '-study-' + theme)
       if (palette) await picked.focus()
@@ -231,6 +235,7 @@ export async function checkStudy({ page, mobile, choose, capture, notify }) {
     if (mobile) await page.setViewportSize(smallPhone)
     await fits(panel)
     await panel.locator('.study-guide').waitFor({ state: 'detached' })
+    await checkLandscape(panel, null, images)
     const selected = panel.getByRole('button', { name: reading.choices[0].label, pressed: true })
     assert(await selected.evaluate(el => document.activeElement === el), 'Contrast changed the focused answer')
     await capture(page, size + '-study-contrast')
@@ -287,6 +292,15 @@ export async function checkStudy({ page, mobile, choose, capture, notify }) {
     assert.equal(await filter.inputValue(), 'dawn')
     assert.deepEqual(posts, [{ ...target, answers }], 'Rehearsal must stay local')
     console.info(size, 'study', { reads, submissions: posts.length, graded, reviewed: reading.question_id, presets: presets.length })
+    assert.equal(new Set(images.values()).size, presets.filter(isPictureTheme).length)
+    await checkStudyPlaces({
+      page, mobile, capture, size, bar, panel, reading, images, openRound, press, base: picture,
+      publish() {
+        upcoming.push({ ...ask, ask_id: 'afternoon-ask', title: '오후 퀴즈', study })
+        announce()
+      },
+    })
+    assert.deepEqual(posts, [{ ...target, answers }], 'Changing rooms must not send another answer')
   } finally {
     await page.unroute(onAsk)
     await page.unroute(onAnswer)

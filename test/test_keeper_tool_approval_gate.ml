@@ -1,6 +1,7 @@
 open Alcotest
 
 module Gate = Masc.Keeper_tool_approval_gate
+module Observed = Masc.Keeper_gate_tool_events
 module Registry = Masc.Keeper_tool_approval_registry
 module Events = Masc.Keeper_chat_events
 module Keeper_chat_events_publish = Masc.Keeper_chat_events
@@ -42,8 +43,20 @@ let approval_to_string : Agent_core.Hooks.tool_approval -> string = function
 
 let approval = testable (Fmt.of_to_string approval_to_string) ( = )
 
+let check_rejections expected =
+  let counts reads_keeper =
+    Observed.tool_rejection_counts ~base_path:workspace ~reads_keeper
+      ~include_unattributed:false ~now_ts:(Unix.gettimeofday ()) ~window_minutes:60 ()
+  in
+  let rows = list (triple string string int) in
+  check rows "the final decision is counted once for this Keeper" expected
+    (counts (String.equal keeper));
+  check rows "the decision is hidden from another Keeper" []
+    (counts (String.equal "keeper.other"))
+
 let with_gate ?(redact_text = Fun.id) ?(occurrence_for = Fun.const None) ~timeout_sec f =
   Eio_main.run (fun env ->
+      Observed.reset_for_testing ();
       let clock = Eio.Stdenv.clock env in
       let registry = Registry.create () in
       let events = Events.create () in
@@ -163,6 +176,7 @@ let test_an_approval_lets_the_call_through () =
         |> fst
       in
       check approval "the call is admitted" Agent_core.Hooks.Approved answer;
+      check_rejections [];
       check (list string) "the stream carried the question, its reason and its answer"
         [ "requested(call-1,Run it?,policy: needs an operator's eye)"
         ; "settled(call-1,approve)" ]
@@ -179,6 +193,7 @@ let test_a_denial_stops_the_call () =
         |> fst
       in
       check approval "the call is refused" Agent_core.Hooks.Denied answer;
+      check_rejections [ "Edit", "denied", 1 ];
       check (list string) "and the refusal is on the stream"
         [ "requested(call-1,Run it?,policy: needs an operator's eye)"
         ; "settled(call-1,deny)" ]
@@ -192,6 +207,7 @@ let test_nobody_answering_does_not_admit_the_call () =
         gate.Gate.tool_approval (request ~tool_name:"Edit" ~input:(`Assoc []))
       in
       check approval "silence is not consent" Agent_core.Hooks.Timed_out answer;
+      check_rejections [ "Edit", "timed_out", 1 ];
       check (list string) "the pane is told the prompt is over"
         [ "requested(call-1,Run it?,policy: needs an operator's eye)"
         ; "settled(call-1,timed_out)" ]
@@ -308,6 +324,7 @@ let test_cancellation_publishes_settled_cancelled_event () =
             (gate.Gate.tool_approval
                (request ~tool_name:"Edit" ~input:(`Assoc []))))
         (fun () -> wait_until_pending registry ~clock);
+      check_rejections [];
       check int "wait is removed after cancellation" 0
         (List.length (Registry.pending registry));
       check (list string) "cancellation emits settled(cancelled) so UI prompt clears"

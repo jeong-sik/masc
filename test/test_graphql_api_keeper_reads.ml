@@ -705,9 +705,12 @@ let test_gate_tool_events_filters_and_redacts_operator_detail () =
                 (Masc.Keeper_approval_queue_result.storage_error_to_string err))
         [ "alpha"; "beta" ];
       let record = Masc.Keeper_keepalive_signal.record_tool_skipped in
-      record ~keeper_name:(Some "alpha") ~tool_name:"tool_a" ~reason_code:"denied";
-      record ~keeper_name:(Some "beta") ~tool_name:"tool_b" ~reason_code:"denied";
-      record ~keeper_name:None ~tool_name:"tool_unattr" ~reason_code:"policy";
+      record ~base_path ~keeper_name:(Some "alpha") ~tool_name:"tool_a" ~reason_code:"denied";
+      record ~base_path ~keeper_name:(Some "beta") ~tool_name:"tool_b" ~reason_code:"denied";
+      record ~base_path ~keeper_name:None ~tool_name:"tool_unattr" ~reason_code:"policy";
+      let elsewhere = Filename.concat base_path "elsewhere" in
+      record ~base_path:elsewhere ~keeper_name:(Some "alpha") ~tool_name:"other_alpha" ~reason_code:"denied";
+      record ~base_path:elsewhere ~keeper_name:None ~tool_name:"other_operator" ~reason_code:"policy";
       let query =
         "{ gateToolEvents { toolRejections { tool reason count } \
          approvalQueue { __typename \

@@ -9,12 +9,14 @@ let test_keepalive_signal_callbacks () =
   let open Masc in
   let skipped = ref None in
   Keeper_keepalive_signal.register_record_tool_skipped
-    (fun ~keeper_name ~tool_name ~reason_code -> skipped := Some (keeper_name, tool_name, reason_code));
-  Keeper_keepalive_signal.record_tool_skipped ~keeper_name:(Some "alpha") ~tool_name:"t" ~reason_code:"r";
-  check (option (triple (option string) string string)) "tool skip keeps the Keeper"
-    (Some (Some "alpha", "t", "r")) !skipped;
+    (fun ~base_path ~keeper_name ~tool_name ~reason_code ->
+      skipped := Some (base_path, (keeper_name, tool_name, reason_code)));
+  Keeper_keepalive_signal.record_tool_skipped ~base_path:"/workspace"
+    ~keeper_name:(Some "alpha") ~tool_name:"t" ~reason_code:"r";
+  check (option (pair string (triple (option string) string string))) "tool skip keeps the workspace and Keeper"
+    (Some ("/workspace", (Some "alpha", "t", "r"))) !skipped;
   Keeper_keepalive_signal.register_record_tool_skipped
-    (fun ~keeper_name:_ ~tool_name:_ ~reason_code:_ -> ());
+    (fun ~base_path:_ ~keeper_name:_ ~tool_name:_ ~reason_code:_ -> ());
   let output = ref false in
   Keeper_keepalive_signal.register_record_execute_output
     (fun

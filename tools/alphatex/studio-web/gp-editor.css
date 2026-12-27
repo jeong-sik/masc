@@ -8,6 +8,15 @@
 }
 .ms-gp-editor[open] { display:grid; grid-template-rows:auto auto minmax(10rem,1fr) auto; overflow-y:auto }
 .ms-gp-editor::backdrop { background:color-mix(in srgb, var(--bg-0) 64%, transparent) }
+.music-studio .ms-gp-editor.is-reading { width:100vw; height:100dvh; border-radius:0; border:0 }
+.music-studio .ms-gp-editor.is-reading .ms-gp-main { grid-template: minmax(0,1fr) / minmax(0,1fr) }
+.ms-gp-editor.is-reading .ms-gp-main > :is(aside,[data-gp=divider]) { display:none }
+.ms-gp-visible-tracks { display:grid; gap:6px; width:100%; overflow-wrap:anywhere }
+.ms-gp-main .ms-gp-visible-tracks label { grid-template-columns:minmax(0,1fr) auto; padding-block:4px }
+.ms-gp-active-staff {
+  position:absolute; pointer-events:none; box-sizing:border-box;
+  border-inline-start:3px solid var(--focus); background:var(--selection-bg-inactive);
+}
 .ms-gp-editor > :is(header,footer,.ms-gp-location),.ms-gp-main :is(nav,.ms-gp-flags) {
   display:flex; align-items:center; flex-wrap:wrap; gap:6px;
 }

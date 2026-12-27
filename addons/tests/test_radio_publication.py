@@ -317,11 +317,17 @@ class PublishTests(unittest.TestCase):
         self.git("commit", "-qam", "Not pushed")
         self.git("switch", "-q", "main")
         self.git("rebase", "-q", "unpublished")
-        self.install("--publish", dirty["publish_id"], refused=True)
+        # The package now records the committed worker in source.json.
+        # Its own preview must still be refused until main is published.
+        committed = self.install("--dry-run")
+        self.assertNotEqual(committed["digest"], dirty["digest"])
+        self.install("--publish", committed["publish_id"], refused=True)
         self.assertEqual(previous, [(p.read_bytes(), p.stat().st_ino) for p in (self.declaration, self.patch)])
         self.git("push", "-q", "origin", "main")
-        result = self.install("--publish", dirty["publish_id"])
-        self.assertEqual(result["digest"], dirty["digest"])
+        self.install("--publish", dirty["publish_id"], refused=True)
+        self.assertEqual(previous, [(p.read_bytes(), p.stat().st_ino) for p in (self.declaration, self.patch)])
+        result = self.install("--publish", committed["publish_id"])
+        self.assertEqual(result["digest"], committed["digest"])
         self.assertNotEqual(result["digest"], original["digest"])
         self.assertTrue(Path(original["manifest_path"]).is_file())
 

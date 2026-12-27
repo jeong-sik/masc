@@ -54,8 +54,23 @@ export async function checkMidiScore(page, app, directory) {
     await page.setViewportSize({ width: 390, height: 844 })
     await ui('paper').locator('svg').first().waitFor()
     assert(await stage.evaluate(el => el.scrollWidth <= el.clientWidth + 1))
-    assert(await ui('paper').evaluate(el => el.clientHeight > 60))
+    await page.waitForFunction(glyph => {
+      const paper = document.querySelector('.ms-midi-score[open] [data-midi=paper]')
+      const frame = paper.getBoundingClientRect()
+      const notes = [...paper.querySelectorAll('g.at > text')].filter(el => el.textContent === glyph)
+      return notes.length >= 2 && notes.every(el => {
+        const { f, e } = el.getScreenCTM()
+        return f >= frame.top && f < frame.bottom && e >= frame.left && e < frame.right
+      })
+    }, String.fromCodePoint(engine.model.MusicFontSymbol.NoteheadBlack))
     await stage.screenshot({ path: join(directory, 'phone-midi-score.png') })
+    const before = await ui('paper').boundingBox()
+    await ui('focus').click()
+    assert(await ui('settings').isHidden())
+    assert((await ui('paper').boundingBox()).height > before.height)
+    await ui('focus').click()
+    assert(await ui('settings').isVisible())
+    assert.equal(await ui('tuning').inputValue(), 'Drop D')
   } finally { await page.setViewportSize(prior) }
   await ui('edit').click()
   await gp('paper').locator('svg').first().waitFor()

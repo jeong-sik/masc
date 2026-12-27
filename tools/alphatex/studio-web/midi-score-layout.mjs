@@ -65,6 +65,7 @@ export function midiScoreLayout(host) {
       <section class="ms-midi-preview" aria-label="악보 미리보기">
         <div class="ms-midi-scope">
           <strong data-midi="target"></strong>
+          <button type="button" data-midi="focus" aria-pressed="false" disabled>악보만</button>
           <select data-midi="profile" aria-label="미리보기 형식">
             <option value="score-tab">오선보 + TAB</option><option value="score">오선보</option><option value="tab">TAB</option>
           </select>

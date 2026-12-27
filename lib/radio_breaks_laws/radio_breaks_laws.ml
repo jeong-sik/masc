@@ -64,15 +64,17 @@ let decide active stage question reviewing stopped covered missed =
                       then After_stop
                       else if covered
                            then Signed_off
-                           else if missed then Guest_missed else Call_presenter
+                           else if missed
+                                then Guest_missed
+                                else Call_presenter
 
 (** val solo : bool -> bool -> bool -> bool -> bool -> bool -> bool **)
 
 let solo own standalone audible queued pending listener =
   (&&)
-    ((&&)
-      ((&&) ((&&) ((&&) own standalone) audible) (negb queued))
-      (negb pending)) (negb listener)
+    ((&&) ((&&) ((&&) ((&&) own standalone) audible) (negb queued))
+      (negb pending))
+    (negb listener)
 
 type song_cue =
 | Quiet

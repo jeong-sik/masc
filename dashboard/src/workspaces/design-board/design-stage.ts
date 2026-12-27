@@ -230,9 +230,11 @@ function Cushion({ stand, sheet, pinning }: { stand: Stand; sheet: DraftSheet; p
     if (at !== null) pinning.point({ kind: 'place', place: { draft, ...at } })
   }
   return html`
-    <button type="button" className="db-cushion" aria-label="그림에 말 남기기" title="그림에 말 남기기" onClick=${put}>
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18.5 5.5a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM13.6 7.8 5 20" /></svg>
-    </button>`
+    <div className="db-corner" style=${{ width: stand.width }}>
+      <button type="button" className="db-cushion" aria-label="그림에 말 남기기" title="그림에 말 남기기" onClick=${put}>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18.5 5.5a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM13.6 7.8 5 20" /></svg>
+      </button>
+    </div>`
 }
 
 export function DesignStage({ shelf, sheets, tall, stand, pinning, foot, children }: {
@@ -336,6 +338,7 @@ export function DesignStage({ shelf, sheets, tall, stand, pinning, foot, childre
                     stand=${stand} pinning=${pinning}
                   >${foot(index)}<//>`
               })}
+            ${front !== undefined && html`<${Cushion} stand=${stand} sheet=${front} pinning=${pinning} />`}
           </div>
         </div>
       </div>
@@ -344,7 +347,6 @@ export function DesignStage({ shelf, sheets, tall, stand, pinning, foot, childre
           key=${place} stand=${stand} place=${place}
           names=${stand.standing.slice(place, place + 2).map(index => sheets[index]?.name).join(', ')}
         />`)}
-      ${front !== undefined && html`<${Cushion} stand=${stand} sheet=${front} pinning=${pinning} />`}
       ${stand.helpOpen && html`<${ShortcutHelp} onClose=${stand.closeHelp} />`}
     </div>`
 }

@@ -90,7 +90,7 @@
 
 .db-asked:has(.db-versions[data-writing]) > p,
 .db-versions[data-writing] > :is(button, a),
-.db-view:has(.db-versions[data-writing]) > :is(.db-cushion, .db-seam) {
+.db-view:has(.db-versions[data-writing]) :is(.db-cushion, .db-seam) {
   display: none;
 }
 

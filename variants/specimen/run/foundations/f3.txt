@@ -1,0 +1,59 @@
+foundation errand-note "식구가 볼펜으로 적어 준 빵 심부름 쪽지 한 장. 빵을 모르는 사람이 무엇을 언제까지 하면 되는지 찾는다"
+screen = 390px..1440px
+
+colour
+  paper          = oklch(0.985 0.005 262)            because 전화기 옆에 두는 새 메모지다. 편지지가 아니라서 누렇지 않고 희다
+  ink            = oklch(0.42 0.155 262)             because 서랍마다 하나씩 굴러다니는 파란 볼펜이다
+  ink.soft       = mix(ink, paper, 22%)              because 같은 볼펜을 힘 빼고 그은 줄이다. 그림의 그늘에만 쓴다
+  paper.alt      = mix(paper, ink, 7%)               because 쪽지를 뒤집으면 앞면 글씨가 이만큼 비친다
+  rule           = ink                               because 줄도 글씨를 쓰던 그 볼펜으로 긋는다
+  accent         = oklch(0.56 0.215 25)              because 빨간 볼펜은 6시에 동그라미 칠 때만 집는다
+  accent.ink     = paper                             because 빨간 볼펜으로 칠한 자리에 글씨를 남기려면 종이를 비워 두는 수밖에 없다
+
+type
+  title.face     = "Nanum Pen Script", cursive       because 어른이 볼펜으로 빨리 쓴 글씨다. 나란히 놓고 본 다른 손글씨 다섯 벌은 아이 글씨나 사인펜 글씨로 보였다
+  text.face      = title.face                        because 한 사람이 처음부터 끝까지 썼다
+  title.weight   = 400                               because 볼펜 한 자루라 굵기가 하나다
+  head.weight    = title.weight                      because 볼펜 한 자루라 굵기가 하나다
+  text.weight    = title.weight                      because 볼펜 한 자루라 굵기가 하나다
+  title.lead     = 1.2                               because 빨간 동그라미를 쳐도 윗줄과 아랫줄 글씨에 닿지 않는다
+  text.lead      = 1.4                               because 줄 없는 메모지에서는 글씨 키(0.7em)만큼 띄우고 다음 줄을 쓴다
+  title.track    = 0em                               because 급히 쓴 글씨라 글자 사이가 이미 좁다
+  rise           = 0.09em                            because 이 손글씨는 줄 한가운데보다 0.09em 위에 앉는다. 동그라미를 글씨 한가운데에 치려고 그린 화면에서 쟀다
+
+scale
+  text.size      = 26px..30px                        because 글씨 크기는 종이가 아니라 손이 정해서 화면이 넓어져도 조금만 커진다. 30px이면 쪽지 한 장이 900px 높이에 다 들어온다
+  title.size     = text.size * 2                     because 꼭 지켜야 할 한마디만 두 배로 크게 쓴다. 나머지는 모두 같은 크기다
+  head.size      = text.size                         because 쪽지에는 소제목이 없다
+  lead.size      = text.size                         because 첫마디도 그냥 쓴다
+  note.size      = text.size                         because 그림 옆에 적은 말도 같은 손으로 쓴다
+
+space
+  edge           = 20px..64px                        because 쪽지를 쥔 엄지가 글씨를 가리지 않는 폭이다
+  gap.tight      = text.size * 0.45                  because 말을 잇다가 볼펜을 잠깐 떼는 만큼이다
+  gap            = text.size                         because 한마디를 끝내고 글씨 한 자만큼 띈다
+  gap.wide       = text.size * text.lead             because 다른 이야기로 넘어갈 때는 한 줄을 비운다
+  gap.section    = title.size                        because 종이 위와 아래는 큰 글씨 한 자만큼 비운다
+  measure        = 12.5em                            because 손바닥만 한 메모지라 한 줄에 한마디가 들어간다. 가장 긴 말이 12.1em이다
+
+shape
+  radius         = 0px                               because 메모지는 칼로 자른 네모다
+  rule.width     = text.size * 0.065                 because 이 글씨의 획을 재면 0.065em이다. 글씨와 줄이 같은 볼펜에서 나온다
+  circle.width   = rule.width * 1.5                  because 동그라미는 꾹 눌러 친다. 큰 글씨의 획보다 가늘어서 글씨를 덮지 않는다
+  radius.control = rule.width                        because 네모를 그리다 꺾을 때 볼펜 심만큼만 둥글어진다
+
+motion
+  quick          = 120ms                             because 볼펜 꼭지를 한 번 누르는 시간이다
+  slow           = 700ms                             because 볼펜으로 네모나 밑줄을 한 번 더 따라 긋는 시간이다
+  ease           = curve(.3, 0, .2, 1)               because 손은 빨리 돌다가 끝에서 느려진다
+
+keep contrast(ink, paper) >= 7                       because 볼펜 글씨는 가늘어서 진해야 읽힌다
+keep contrast(ink.soft, paper) >= 4.5
+keep contrast(accent, paper) >= 4.5                  because 동그라미를 놓치면 심부름을 망친다
+keep area(accent) <= 30%                             because 빨강은 6시에 친 동그라미 하나뿐이다
+keep hues <= 2                                       because 볼펜이 두 자루다
+keep faces <= 1                                      because 쓴 사람이 하나다
+keep weights <= 1                                    because 볼펜 굵기가 하나다
+keep sizes <= 2                                      because 큰 말 하나와 나머지뿐이다
+keep smallest >= 26px                                because 이 글씨는 같은 크기의 고딕보다 3할쯤 작아 보인다
+keep shadows <= 0                                    because 글씨와 줄만 있다

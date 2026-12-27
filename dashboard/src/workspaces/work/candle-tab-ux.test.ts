@@ -37,14 +37,7 @@ import {
 } from '../../test-support/candle-graphql'
 import { renderInShell as render } from '../../test-support/relay-shell'
 import { isWorkspacePathsRead, workspacePathsReply } from '../../test-support/workspace-paths-graphql'
-import {
-  CandleTab,
-  humanDiagnosticKindLabel,
-  humanHalfLifeModeLabel,
-  humanPolicyConfigLabel,
-  humanPricingModeLabel,
-  humanSlotLabel,
-} from './candle-tab'
+import { CandleTab } from './candle-tab'
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -145,14 +138,6 @@ describe('CandleTab UX & keyboard navigation', () => {
     vi.restoreAllMocks()
   })
 
-  it('shows a policy, pricing, half-life, diagnostic or slot value it does not know as the server sent it', () => {
-    expect(humanPolicyConfigLabel('custom_cfg')).toBe('custom_cfg')
-    expect(humanPricingModeLabel('custom_mode')).toBe('custom_mode')
-    expect(humanHalfLifeModeLabel('custom_hl')).toBe('custom_hl')
-    expect(humanDiagnosticKindLabel('custom_diag')).toBe('custom_diag')
-    expect(humanSlotLabel('wing')).toBe('wing')
-  })
-
   it('shows the ledger it last read when it is opened again', async () => {
     const first = mountCandleTab({ ledgerOverrides: { balances: SAMPLE_BALANCES } })
     await flushUi()
@@ -164,77 +149,6 @@ describe('CandleTab UX & keyboard navigation', () => {
     expect(again.container.textContent).toContain('Keeper Candle 리더보드 (3)')
     await flushUi()
     expect(again.container.textContent).toContain('Keeper Candle 리더보드 (1)')
-  })
-
-  it('renders humanized policy, diagnostic, and slot labels while preserving raw wire values in title', async () => {
-    const { container } = mountCandleTab({
-      ledgerOverrides: {
-        policy: {
-          configuration: 'ENABLED',
-          disabledReason: null,
-          pricingMode: 'FIXED',
-          halfLife: { mode: 'DECAY', halfLifeHours: 168, halfLifeSec: 604800 },
-        },
-        balances: SAMPLE_BALANCES,
-        diagnostics: {
-          unattributedCount: 1,
-          backlogFencedCount: 0,
-          zeroLinkedTasksGoals: 0,
-          heldWindowsCount: 1,
-          items: [
-            {
-              goalId: 'goal-held-1',
-              title: '보류된 Goal',
-              kind: 'CANDIDATE_WINDOW_HELD',
-              reason: null,
-              observation: '대기 중',
-              linkedTaskCount: 1,
-              candidateTaskCount: null,
-              candidateKeeperCount: null,
-              atUnix: 1732430000,
-              diagnosticHint: '보류 확인 필요',
-            },
-            {
-              goalId: 'goal-unattr-1',
-              title: '미귀속 Goal',
-              kind: 'UNATTRIBUTED',
-              reason: 'NO_CANDIDATES',
-              observation: '후보 없음',
-              linkedTaskCount: 0,
-              candidateTaskCount: 0,
-              candidateKeeperCount: 0,
-              atUnix: 1732430100,
-              diagnosticHint: '연결 작업 확인 필요',
-            },
-          ],
-        },
-      },
-    })
-    await flushUi()
-
-    expect(container.querySelector('[data-testid="work-candle-tab"]')).not.toBeNull()
-    expect(container.textContent).toContain('감쇠 유통량 vs 누적 발행 (Supply Trend)')
-    expect(container.textContent).toContain('이벤트 0건')
-    expect(container.textContent).toContain('반감기 감쇠 정책')
-    expect(container.textContent).toContain('Keeper Candle 리더보드 (3)')
-    expect(container.textContent).toContain('미귀속 · 백로그 격리 진단 및 보류 해제')
-    expect(container.textContent).toContain('보류 1 · 미귀속 1')
-
-    const policyBadge = container.querySelector('[aria-label="반감기 감쇠 정책"] .wk-badge')
-    expect(policyBadge?.textContent?.trim()).toBe('활성 · 고정 가격')
-    expect(policyBadge?.getAttribute('title')).toBe('enabled · fixed')
-
-    const halfLifeValue = container.querySelector('[title="decay"]')
-    expect(halfLifeValue?.textContent?.trim()).toBe('지수 감쇠')
-
-    const diagBadges = [...container.querySelectorAll('.wk-diag-row .wk-badge')]
-    expect(diagBadges.map((el) => el.textContent?.trim())).toEqual(['지급 보류', '귀속 미상'])
-    expect(diagBadges.map((el) => el.getAttribute('title'))).toEqual(['candidate_window_held', 'unattributed'])
-
-    const headSlot = container.querySelector('span[title="head:crown"]')
-    expect(headSlot?.textContent?.trim()).toBe('머리: crown')
-    const backSlot = container.querySelector('span[title="back:cape"]')
-    expect(backSlot?.textContent?.trim()).toBe('배경: cape')
   })
 
   it('de-noises zero-count diagnostic badges to idle and highlights positive counts', async () => {

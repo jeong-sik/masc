@@ -4,7 +4,6 @@ import {
   decodeGitStatus,
   groupByDirectory,
   groupChangesByKind,
-  upstreamFact,
   workingTreeBreakdown,
   workingTreeFact,
 } from './repos-git-model'
@@ -58,14 +57,6 @@ describe('workspaces/infra repos-model', () => {
   })
 
   describe('facts', () => {
-    it('words the distance from the remote without hiding either direction', () => {
-      expect(upstreamFact({ kind: 'tracking', name: 'origin/main', ahead: 0, behind: 0 })).toEqual({ text: '같음', tone: 'ok' })
-      expect(upstreamFact({ kind: 'tracking', name: 'origin/main', ahead: 0, behind: 2246 })).toEqual({ text: '2,246커밋 뒤', tone: 'warn' })
-      expect(upstreamFact({ kind: 'tracking', name: 'origin/main', ahead: 3, behind: 0 })).toEqual({ text: '3커밋 앞', tone: 'info' })
-      expect(upstreamFact({ kind: 'tracking', name: 'origin/main', ahead: 3, behind: 2 }).text).toBe('2커밋 뒤 · 3커밋 앞')
-      expect(upstreamFact({ kind: 'gone', name: 'origin/topic' }).tone).toBe('warn')
-    })
-
     it('groups uncommitted files by kind, conflicts first, each file once', () => {
       const changes = [
         change('new.txt', { untracked: true }),

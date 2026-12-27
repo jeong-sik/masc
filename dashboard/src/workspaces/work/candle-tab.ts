@@ -69,7 +69,7 @@ function listNavDelta(event: KeyboardEvent): -1 | 1 | 'enter' | null {
   return action === 'home' || action === 'end' ? null : action
 }
 
-export function humanPolicyConfigLabel(cfg: string): string {
+function humanPolicyConfigLabel(cfg: string): string {
   switch (cfg) {
     case 'enabled': return '활성'
     case 'disabled': return '비활성'
@@ -78,7 +78,7 @@ export function humanPolicyConfigLabel(cfg: string): string {
   }
 }
 
-export function humanPricingModeLabel(mode: string): string {
+function humanPricingModeLabel(mode: string): string {
   switch (mode) {
     case 'dynamic': return '동적 가격'
     case 'supply_scaled': return '공급 연동'
@@ -90,7 +90,7 @@ export function humanPricingModeLabel(mode: string): string {
   }
 }
 
-export function humanHalfLifeModeLabel(mode: string): string {
+function humanHalfLifeModeLabel(mode: string): string {
   switch (mode) {
     case 'exponential':
     case 'decay': return '지수 감쇠'
@@ -102,7 +102,7 @@ export function humanHalfLifeModeLabel(mode: string): string {
   }
 }
 
-export function humanDiagnosticKindLabel(kind: string): string {
+function humanDiagnosticKindLabel(kind: string): string {
   switch (kind) {
     case 'candidate_window_held': return '지급 보류'
     case 'unattributed':
@@ -112,7 +112,7 @@ export function humanDiagnosticKindLabel(kind: string): string {
   }
 }
 
-export function humanSlotLabel(slot: string): string {
+function humanSlotLabel(slot: string): string {
   switch (slot) {
     case 'face': return '얼굴'
     case 'neck': return '목'

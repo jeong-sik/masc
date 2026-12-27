@@ -6,7 +6,13 @@
  * be read.
  */
 
-import { isPresent, type SceneKeeper } from '../scene'
+import { isPresent, MUCH_BACKLOG, type SceneKeeper } from '../scene'
+
+/** Visual sizing only. A large queue keeps its space across small changes in the reported count. */
+const KEEP_LARGE = 15
+export function needsQueueSpace(keeper: SceneKeeper | null, alreadyLarge = false): boolean {
+  return keeper?.backlog != null && keeper.backlog >= (alreadyLarge ? KEEP_LARGE : MUCH_BACKLOG)
+}
 
 /** How long a place stays with a Keeper after its last work. */
 const LINGER_SEC = 120

@@ -1,5 +1,6 @@
 /** Paints cables: a dark rim, the jacket, light inside it, a line of gloss, and a shadow that falls on the desk. */
 
+import { branchKey } from '../scene'
 import type { Lighting } from '../kit/lighting'
 import { trackOf, pointAt, type Lead, type Point, type Track, type Trunk } from './cables'
 import type { Plan } from './plan'
@@ -141,7 +142,7 @@ function trackFor(plan: Plan, trunk: Trunk, k: number, path: readonly Point[]): 
   if (lead === undefined) return null
   const known = tracks.get(plan) ?? new Map<string, Track>()
   tracks.set(plan, known)
-  const key = `${trunk.flow}|${lead.end}|${lead.keeper}`, track = known.get(key) ?? trackOf(lead, path)
+  const key = branchKey(trunk.flow, lead.end, lead.keeper), track = known.get(key) ?? trackOf(lead, path)
   known.set(key, track)
   return track
 }

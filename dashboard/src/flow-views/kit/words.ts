@@ -19,7 +19,9 @@ export function measuring(): Measure {
   }
 }
 
-export const amount = (n: number): string => n.toLocaleString('ko-KR')
+const counts = new Intl.NumberFormat('ko-KR')
+export const amount = (n: number): string => counts.format(n)
+export const amountParts = (n: number) => counts.formatToParts(n)
 
 export interface KnownSum { readonly n: number; readonly least: boolean }
 
@@ -32,16 +34,7 @@ export function sumOf(parts: readonly (number | null)[]): KnownSum | null {
 export const sumText = (sum: KnownSum | null): string =>
   sum === null ? '모름' : `${amount(sum.n)}${sum.least ? '+' : ''}`
 
-export interface Span { readonly n: number; readonly unit: string }
-
-/** A length of time in its largest whole unit, rounded down. */
-export function spanOf(seconds: number): Span {
-  const s = Math.max(0, Math.floor(seconds))
-  if (s < 60) return { n: s, unit: '초' }
-  if (s < 3600) return { n: Math.floor(s / 60), unit: '분' }
-  if (s < 86400) return { n: Math.floor(s / 3600), unit: '시간' }
-  return { n: Math.floor(s / 86400), unit: '일' }
-}
+export { spanOf, type Span } from '../duration'
 
 /** Where the last part of a Keeper name begins: what tells it from the others of its family. */
 export function tailStart(name: string): number {

@@ -55,9 +55,6 @@ export interface SceneInput {
   readonly flowAgesHold: boolean
 }
 
-/** A flow moves ahead of its neighbour once it has this many times the neighbour's deliveries. */
-const PASSES_AT = 1.2
-
 function dayStart(nowSec: number): number {
   return (Math.floor(nowSec / HALF_HOUR_SEC) - (DAY_SLOTS - 1)) * HALF_HOUR_SEC
 }
@@ -181,29 +178,19 @@ function readFlow(
 }
 
 /**
- * Busiest first, starting from the order the flows had. A flow whose deliveries are not known stays where it is,
- * and one that is new goes in front of the first that delivered less.
+ * Order observed counts exactly. Keep ties stable and leave existing unread flows
+ * in their slots. An unread flow has no rank and must not block two observed
+ * flows on either side from changing places. New unread flows follow the rest.
  */
 function orderFlows(before: readonly SceneFlow[], now: readonly SceneFlow[]): readonly SceneFlow[] {
   const place = new Map(before.map((flow, i) => [flow.id, i]))
-  const placeOf = (flow: SceneFlow) => place.get(flow.id) ?? before.length
-  const order = now.filter((flow) => place.has(flow.id)).sort((a, b) => placeOf(a) - placeOf(b))
-  for (let end = 1; end < order.length; end += 1) {
-    for (let at = end; at > 0; at -= 1) {
-      const ahead = order[at - 1]
-      const flow = order[at]
-      if (ahead?.delivered == null || flow?.delivered == null) break
-      if (flow.delivered <= ahead.delivered || flow.delivered < ahead.delivered * PASSES_AT) break
-      order[at - 1] = flow
-      order[at] = ahead
-    }
-  }
-  const added = now.filter((flow) => !place.has(flow.id)).sort((a, b) => (b.delivered ?? 0) - (a.delivered ?? 0))
-  for (const flow of added) {
-    const at = order.findIndex((other) => (other.delivered ?? 0) < (flow.delivered ?? 0))
-    order.splice(at === -1 ? order.length : at, 0, flow)
-  }
-  return order
+  const placeOf = (flow: SceneFlow) => place.get(flow.id) ?? (flow.delivered === null ? before.length + 1 : before.length)
+  const slots = [...now].sort((a, b) => placeOf(a) - placeOf(b))
+  const observed = slots
+    .filter((flow): flow is SceneFlow & { delivered: number } => flow.delivered !== null)
+    .sort((a, b) => b.delivered - a.delivered)
+  let index = 0
+  return slots.map(flow => flow.delivered === null ? flow : observed[index++] ?? flow)
 }
 
 function readFlows(

@@ -7,7 +7,6 @@ import { beatPositions } from '../../../../tools/alphatex/studio-web/gp-playhead
 import { findSymbol, scoreGesture, stringCursor } from '../../../../tools/alphatex/studio-web/gp-gesture.mjs'
 import { adjacentBeat, beatSpan, fromPlayedBeats, performedBeat, withBeatAnchor } from '../../../../tools/alphatex/studio-web/gp-beat-selection.mjs'
 import { setMeasure } from '../../../../tools/alphatex/studio-web/gp-measures.mjs'
-import { playedSelection } from '../../../../tools/alphatex/studio-web/gp-selection.mjs'
 
 const at = { track: 0, staff: 0, bar: 0, anchor: 0, voice: 0, beat: 0, note: 0 }
 const open = () => openGpArchive(':4 0.1 r 0.1 r | :8 0.2 r r r r r r r', { engine, zip })
@@ -109,12 +108,10 @@ it('uses the whole performed beat on each visit even when a different track subd
 it('orders reverse drags and loops only the inclusive beat range across unlike rhythms', () => {
   const a = open()
   const { score } = a.current
-  const { bars } = a.performance()
   const pos = { ...at, anchor: 1, anchorBeat: 2, beat: 2 }
   const { start, end } = beatSpan(pos)
   expect([start.bar, start.beat, end.bar, end.beat]).toEqual([0, 2, 1, 2])
-  const span = playedSelection({ first: 0, last: 1 }, bars)
-  expect(fromPlayedBeats(score, pos, bars, span)).toEqual({ startTick: 1920, endTick: 5280 })
+  expect(fromPlayedBeats(a.performance(), pos)).toEqual({ startTick: 1920, endTick: 5280 })
   expect(adjacentBeat(score, { ...pos, beat: 3 }, 1)).toMatchObject({ bar: 1, beat: 0, anchorBeat: 2 })
   expect(adjacentBeat(score, at, -1)).toBeUndefined()
   expect(withBeatAnchor(score, at, pos, { bar: 0 }, 'beats')).toMatchObject({ anchor: 0, anchorBeat: 0 })

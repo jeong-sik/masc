@@ -3,7 +3,7 @@ import { openGpPrint } from './gp-print.mjs'
 import { downloadBlob } from './score-download.mjs'
 import { openWaveExport } from './wave-export.mjs'
 import { exportAsciiTab } from './ascii-tab.mjs'
-import { beatCount, playedSelection, selectedBars, writtenTools } from './gp-selection.mjs'
+import { beatCount, selectedBars, writtenTools } from './gp-selection.mjs'
 import { exportMusicXml } from './musicxml-export.mjs'
 import { gpInspector, inspectorTabs } from './gp-inspector.mjs'
 import { showDiagrams } from './gp-scale-panel.mjs'
@@ -117,8 +117,8 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     stop()
     report(error.message, true)
   }
-  function writtenRange({ bars }) {
-    return fromPlayedBeats(archive.current.score, pos, bars, playedSelection(selectedBars(pos), bars))
+  function writtenRange(performance) {
+    return fromPlayedBeats(performance, pos)
   }
   function refresh() {
     ui.title.textContent = archive.current.score.title || title

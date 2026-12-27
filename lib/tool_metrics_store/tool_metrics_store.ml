@@ -31,7 +31,8 @@ let current_store : store option ref = ref None
 let database_filename = "tool-metrics.sqlite3"
 
 open Result.Syntax
-open Tool_metrics_sql
+
+module Sql = Sqlite_statement.Text
 
 let database_path ~masc_root = Filename.concat masc_root database_filename
 
@@ -106,7 +107,7 @@ let post_prune_maintenance_sql =
 let run_post_prune_maintenance db =
   List.iter
     (fun (operation, sql) ->
-       match exec db ~operation sql with
+       match Sql.exec db ~operation sql with
        | Ok () -> ()
        | Error err ->
          Log.Metrics.debug
@@ -124,7 +125,7 @@ let tuning_pragmas_sql =
 let apply_tuning_pragmas db =
   List.iter
     (fun (operation, sql) ->
-       match exec db ~operation sql with
+       match Sql.exec db ~operation sql with
        | Ok () -> ()
        | Error err ->
          Log.Metrics.warn
@@ -136,34 +137,15 @@ let apply_tuning_pragmas db =
 (* The writer sets this journal and the series readers open with it. *)
 let sqlite_journal = Sqlite_file.Wal
 
-(* Runs [f] between BEGIN and COMMIT on the connection [with_store] holds, so
-   a call's event and its size are written together or not at all. *)
-let in_transaction db ~operation f =
-  let* () = exec db ~operation:(operation ^ ": begin") "BEGIN IMMEDIATE" in
-  let rollback () = ignore (Sqlite3.exec db "ROLLBACK" : Sqlite3.Rc.t) in
-  match f () with
-  | Ok value ->
-    (match exec db ~operation:(operation ^ ": commit") "COMMIT" with
-     | Ok () -> Ok value
-     | Error _ as error ->
-       rollback ();
-       error)
-  | Error _ as error ->
-    rollback ();
-    error
-  | exception exn ->
-    rollback ();
-    raise exn
-
 (* The journal mode decides how the series readers open
    this file (#36195). *)
 let configure db =
-  let* () = exec db ~operation:"set busy timeout" busy_timeout_sql in
+  let* () = Sql.exec db ~operation:"set busy timeout" busy_timeout_sql in
   (* auto_vacuum must be set before the first table is created so SQLite
      persists INCREMENTAL (2) in the header; on an already populated database
      this pragma is a silent no-op. *)
   let* () =
-    exec
+    Sql.exec
       db
       ~operation:"set auto_vacuum incremental"
       "PRAGMA auto_vacuum=INCREMENTAL"
@@ -172,106 +154,100 @@ let configure db =
   | Error error -> Error (Sqlite_file.journal_error_to_string error)
   | Ok () ->
     let* () =
-      exec db ~operation:"set NORMAL synchronous" "PRAGMA synchronous=NORMAL"
+      Sql.exec db ~operation:"set NORMAL synchronous" "PRAGMA synchronous=NORMAL"
     in
     let* synchronous =
-      single_int db ~operation:"read synchronous mode" "PRAGMA synchronous"
+      Sql.int64 db ~operation:"read synchronous mode" "PRAGMA synchronous"
     in
-    if synchronous <> 1
+    if not (Int64.equal synchronous 1L)
     then Error "SQLite synchronous mode is not NORMAL"
     else
       let () = apply_tuning_pragmas db in
-      let* () = exec db ~operation:"create tool metric table" schema_sql in
+      let* () = Sql.exec db ~operation:"create tool metric table" schema_sql in
       let* () =
-        exec
+        Sql.exec
           db
           ~operation:"create tool metric result size table"
           result_sizes_schema_sql
       in
       let* () =
-        exec
+        Sql.exec
           db
           ~operation:"create tool metric failure class table"
           failure_classes_schema_sql
       in
       let* () =
-        exec
+        Sql.exec
           db
           ~operation:"create tool metric caller table"
           callers_schema_sql
       in
       let* () =
-        exec
+        Sql.exec
           db
           ~operation:"create tool metric caller-timestamp index"
           "CREATE INDEX IF NOT EXISTS tool_metric_callers_caller_ts \
            ON tool_metric_callers(caller, ts DESC, record_id DESC)"
       in
       let* () =
-        exec
+        Sql.exec
           db
           ~operation:"create tool metric timestamp index"
           "CREATE INDEX IF NOT EXISTS tool_metric_events_ts \
            ON tool_metric_events(ts)"
       in
       let* () =
-        exec
+        Sql.exec
           db
           ~operation:"create tool metric tool-timestamp index"
           "CREATE INDEX IF NOT EXISTS tool_metric_events_tool_ts \
            ON tool_metric_events(tool_name, ts)"
       in
-      exec
+      Sql.exec
         db
         ~operation:"create tool metric disposition-timestamp index"
         "CREATE INDEX IF NOT EXISTS tool_metric_events_disp_ts \
          ON tool_metric_events(disposition, ts)"
 
+(* Prepares a statement for the store that [next] makes, and ends it when
+   there is no store. *)
+let keep db ~operation sql next =
+  let* statement = Sql.prepare db ~operation sql in
+  match next statement with
+  | Ok _ as kept -> kept
+  | Error _ as failed ->
+    Sqlite_statement.finalize statement;
+    failed
+
 let prepare_store_statements db =
-  let* insert_event_stmt =
-    prepare db ~operation:"prepare insert tool metric"
+  let ( let@ ) = ( @@ ) in
+  let@ insert_event_stmt =
+    keep db ~operation:"prepare insert tool metric"
       "INSERT INTO tool_metric_events \
        (record_id, ts, tool_name, disposition, duration_ms) \
        VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT(record_id) DO NOTHING"
   in
-  let* insert_size_stmt =
-    match
-      prepare db ~operation:"prepare insert tool metric result size"
-        (* A fresh event cannot inherit orphan annotations. Check both
-           optional tables while claiming the mandatory size row. A size
-           already present fails the primary key constraint. *)
-        "INSERT INTO tool_metric_result_sizes (record_id, result_bytes) \
-         SELECT ?1, ?2 \
-         WHERE NOT EXISTS (SELECT 1 FROM tool_metric_callers WHERE record_id = ?1) \
-           AND NOT EXISTS (SELECT 1 FROM tool_metric_failure_classes WHERE record_id = ?1)"
-    with
-    | Ok s -> Ok s
-    | Error _ as err -> finalize_quietly insert_event_stmt; err
+  let@ insert_size_stmt =
+    keep db ~operation:"prepare insert tool metric result size"
+      (* A fresh event cannot inherit orphan annotations. Check both
+         optional tables while claiming the mandatory size row. A size
+         already present fails the primary key constraint. *)
+      "INSERT INTO tool_metric_result_sizes (record_id, result_bytes) \
+       SELECT ?1, ?2 \
+       WHERE NOT EXISTS (SELECT 1 FROM tool_metric_callers WHERE record_id = ?1) \
+         AND NOT EXISTS (SELECT 1 FROM tool_metric_failure_classes WHERE record_id = ?1)"
   in
-  let* insert_class_stmt =
-    match
-      prepare db ~operation:"prepare insert tool metric failure class"
-        "INSERT INTO tool_metric_failure_classes \
-         (record_id, failure_class) VALUES (?1, ?2)"
-    with
-    | Ok s -> Ok s
-    | Error _ as err ->
-      finalize_quietly insert_size_stmt;
-      finalize_quietly insert_event_stmt;
-      err
+  let@ insert_class_stmt =
+    keep db ~operation:"prepare insert tool metric failure class"
+      "INSERT INTO tool_metric_failure_classes \
+       (record_id, failure_class) VALUES (?1, ?2)"
   in
-  match
-    prepare db ~operation:"prepare insert tool metric caller"
+  let@ insert_caller_stmt =
+    keep db ~operation:"prepare insert tool metric caller"
       "INSERT INTO tool_metric_callers (record_id, caller, ts) \
        VALUES (?1, ?2, ?3)"
-  with
-  | Ok insert_caller_stmt ->
-    Ok (insert_event_stmt, insert_size_stmt, insert_class_stmt, insert_caller_stmt)
-  | Error _ as err ->
-    finalize_quietly insert_class_stmt;
-    finalize_quietly insert_size_stmt;
-    finalize_quietly insert_event_stmt;
-    err
+  in
+  Ok (insert_event_stmt, insert_size_stmt, insert_class_stmt, insert_caller_stmt)
 
 let ensure_private_file path =
   match
@@ -361,10 +337,10 @@ let close_current_store_locked () =
   | None -> ()
   | Some store ->
     current_store := None;
-    finalize_quietly store.insert_caller_stmt;
-    finalize_quietly store.insert_class_stmt;
-    finalize_quietly store.insert_size_stmt;
-    finalize_quietly store.insert_event_stmt;
+    Sqlite_statement.finalize store.insert_caller_stmt;
+    Sqlite_statement.finalize store.insert_class_stmt;
+    Sqlite_statement.finalize store.insert_size_stmt;
+    Sqlite_statement.finalize store.insert_event_stmt;
     ignore (close_db store.db : bool)
 
 let get_or_open_locked ~masc_root ~selected =
@@ -401,16 +377,6 @@ let reset_for_testing () =
   Tool_metrics_calls.forget ();
   Cross_context_mutex.with_lock store_lock close_current_store_locked
 
-let run_cached_insert db statement ~operation ~bind_operation values =
-  let reset () =
-    ignore (Sqlite3.reset statement : Sqlite3.Rc.t);
-    ignore (Sqlite3.clear_bindings statement : Sqlite3.Rc.t)
-  in
-  reset ();
-  Fun.protect ~finally:reset (fun () ->
-    let* () = bind_all db statement ~operation:bind_operation values in
-    expect_done db statement ~operation)
-
 let insert ~masc_root ~result_bytes ~failure_class ?caller row =
   let* disposition = Tool_metrics_series.disposition_of_string row.disposition in
   let* () =
@@ -425,13 +391,12 @@ let insert ~masc_root ~result_bytes ~failure_class ?caller row =
       }
   in
   with_store ~masc_root (fun store ->
-    in_transaction store.db ~operation:"insert tool metric" (fun () ->
+    Sql.transaction store.db Write (fun () ->
       let* () =
-        run_cached_insert
+        Sql.run_prepared
           store.db
-          store.insert_event_stmt
           ~operation:"insert tool metric"
-          ~bind_operation:"bind tool metric row"
+          store.insert_event_stmt
           [ Sqlite3.Data.TEXT row.record_id
           ; Sqlite3.Data.FLOAT row.ts
           ; Sqlite3.Data.TEXT row.tool_name
@@ -444,11 +409,10 @@ let insert ~masc_root ~result_bytes ~failure_class ?caller row =
       if Sqlite3.changes store.db = 0 then Ok ()
       else (
         let* () =
-          run_cached_insert
+          Sql.run_prepared
             store.db
-            store.insert_size_stmt
             ~operation:"insert tool metric result size"
-            ~bind_operation:"bind tool metric result size"
+            store.insert_size_stmt
             [ Sqlite3.Data.TEXT row.record_id
             ; Sqlite3.Data.INT (Int64.of_int result_bytes)
             ]
@@ -461,11 +425,10 @@ let insert ~masc_root ~result_bytes ~failure_class ?caller row =
           match failure_class with
           | None -> Ok ()
           | Some failure_class ->
-            run_cached_insert
+            Sql.run_prepared
               store.db
-              store.insert_class_stmt
               ~operation:"insert tool metric failure class"
-              ~bind_operation:"bind tool metric failure class"
+              store.insert_class_stmt
               [ Sqlite3.Data.TEXT row.record_id
               ; Sqlite3.Data.TEXT
                   (Tool_result.tool_failure_class_to_string failure_class)
@@ -474,11 +437,10 @@ let insert ~masc_root ~result_bytes ~failure_class ?caller row =
         match caller with
         | None -> Ok ()
         | Some caller ->
-          run_cached_insert
+          Sql.run_prepared
             store.db
-            store.insert_caller_stmt
             ~operation:"insert tool metric caller"
-            ~bind_operation:"bind tool metric caller"
+            store.insert_caller_stmt
             [ Sqlite3.Data.TEXT row.record_id
             ; Sqlite3.Data.TEXT caller
             ; Sqlite3.Data.FLOAT row.ts
@@ -494,19 +456,11 @@ let prune ~masc_root ~retention_days =
         -. (Float.of_int retention_days *. Masc_time_constants.day)
       in
       let delete ~operation sql =
-        with_statement store.db ~operation sql (fun statement ->
-          let* () =
-            bind_all
-              store.db
-              statement
-              ~operation:"bind tool metric retention cutoff"
-              [ Sqlite3.Data.FLOAT cutoff ]
-          in
-          let* () = expect_done store.db statement ~operation in
-          Ok (Sqlite3.changes store.db))
+        let+ () = Sql.run store.db ~operation sql [ Sqlite3.Data.FLOAT cutoff ] in
+        Sqlite3.changes store.db
       in
       let* pruned =
-        in_transaction store.db ~operation:"prune tool metrics" (fun () ->
+        Sql.transaction store.db Write (fun () ->
           let* _sizes =
             delete
               ~operation:"prune tool metric result sizes"
@@ -542,27 +496,20 @@ let row_of_statement statement =
 
 let iter_all ~masc_root ~f =
   with_store ~masc_root (fun store ->
-    with_statement
+    Sql.fold
       store.db
       ~operation:"read retained tool metrics"
       "SELECT tool_name, disposition, duration_ms FROM tool_metric_events"
-      (fun statement ->
-        let count = ref 0 in
-        let rec loop () =
-          match Sqlite3.step statement with
-          | Sqlite3.Rc.ROW ->
-            let* () =
-              f
-                ~tool_name:(Sqlite3.column_text statement 0)
-                ~disposition:(Sqlite3.column_text statement 1)
-                ~duration_ms:(Sqlite3.column_double statement 2)
-            in
-            Stdlib.incr count;
-            loop ()
-          | Sqlite3.Rc.DONE -> Ok !count
-          | (Sqlite3.Rc.OK | Sqlite3.Rc.ERROR | Sqlite3.Rc.INTERNAL | Sqlite3.Rc.PERM | Sqlite3.Rc.ABORT | Sqlite3.Rc.BUSY | Sqlite3.Rc.LOCKED | Sqlite3.Rc.NOMEM | Sqlite3.Rc.READONLY | Sqlite3.Rc.INTERRUPT | Sqlite3.Rc.IOERR | Sqlite3.Rc.CORRUPT | Sqlite3.Rc.NOTFOUND | Sqlite3.Rc.FULL | Sqlite3.Rc.CANTOPEN | Sqlite3.Rc.PROTOCOL | Sqlite3.Rc.EMPTY | Sqlite3.Rc.SCHEMA | Sqlite3.Rc.TOOBIG | Sqlite3.Rc.CONSTRAINT | Sqlite3.Rc.MISMATCH | Sqlite3.Rc.MISUSE | Sqlite3.Rc.NOFLS | Sqlite3.Rc.AUTH | Sqlite3.Rc.FORMAT | Sqlite3.Rc.RANGE | Sqlite3.Rc.NOTADB | Sqlite3.Rc.UNKNOWN _) as rc -> Error (sqlite_error store.db "read retained tool metrics" rc)
+      []
+      ~init:0
+      (fun count statement ->
+        let+ () =
+          f
+            ~tool_name:(Sqlite3.column_text statement 0)
+            ~disposition:(Sqlite3.column_text statement 1)
+            ~duration_ms:(Sqlite3.column_double statement 2)
         in
-        loop ()))
+        count + 1))
 
 let read_recent_with_caller ~masc_root ?caller ?since_ts ?until_ts ~n () =
   if n <= 0
@@ -599,31 +546,17 @@ let read_recent_with_caller ~masc_root ?caller ?since_ts ?until_ts ~n () =
           | [] -> ""
           | predicates -> " WHERE " ^ String.concat " AND " predicates
         in
-        with_statement
+        Sql.rows
           store.db
           ~operation:"read recent tool metrics"
           ("SELECT e.record_id, e.ts, e.tool_name, e.disposition, e.duration_ms, c.caller \
             FROM " ^ from_clause ^ where
            ^ " ORDER BY " ^ ts_col ^ " DESC, " ^ order_col ^ " DESC LIMIT ?")
+          (caller_values @ lower_values @ upper_values
+           @ [Sqlite3.Data.INT (Int64.of_int n)])
           (fun statement ->
-            let* () =
-              bind_all
-                store.db
-                statement
-                ~operation:"bind tool metric read filters"
-                (caller_values @ lower_values @ upper_values
-                 @ [Sqlite3.Data.INT (Int64.of_int n)])
-            in
-            let rec loop rows =
-              match Sqlite3.step statement with
-              | Sqlite3.Rc.ROW ->
-                let row = row_of_statement statement in
-                let* row_caller = Tool_metrics_calls.caller_of_statement statement 5 in
-                loop ((row, row_caller) :: rows)
-              | Sqlite3.Rc.DONE -> Ok (List.rev rows)
-              | (Sqlite3.Rc.OK | Sqlite3.Rc.ERROR | Sqlite3.Rc.INTERNAL | Sqlite3.Rc.PERM | Sqlite3.Rc.ABORT | Sqlite3.Rc.BUSY | Sqlite3.Rc.LOCKED | Sqlite3.Rc.NOMEM | Sqlite3.Rc.READONLY | Sqlite3.Rc.INTERRUPT | Sqlite3.Rc.IOERR | Sqlite3.Rc.CORRUPT | Sqlite3.Rc.NOTFOUND | Sqlite3.Rc.FULL | Sqlite3.Rc.CANTOPEN | Sqlite3.Rc.PROTOCOL | Sqlite3.Rc.EMPTY | Sqlite3.Rc.SCHEMA | Sqlite3.Rc.TOOBIG | Sqlite3.Rc.CONSTRAINT | Sqlite3.Rc.MISMATCH | Sqlite3.Rc.MISUSE | Sqlite3.Rc.NOFLS | Sqlite3.Rc.AUTH | Sqlite3.Rc.FORMAT | Sqlite3.Rc.RANGE | Sqlite3.Rc.NOTADB | Sqlite3.Rc.UNKNOWN _) as rc -> Error (sqlite_error store.db "read recent tool metrics" rc)
-            in
-            loop []))
+            let+ caller = Tool_metrics_calls.caller_of_statement statement 5 in
+            row_of_statement statement, caller))
 
 let read_recent ~masc_root ?since_ts ?until_ts ~n () =
   read_recent_with_caller ~masc_root ?since_ts ?until_ts ~n ()

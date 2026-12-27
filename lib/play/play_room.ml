@@ -92,28 +92,13 @@ let presence action = match action.operation with
   | Leave -> Some (Leave, action.client_id)
   | Read _ | Say _ -> None
 
-let storage_error ~operation:_ ~detail = Unavailable ("game room storage: " ^ detail)
-let sql_error db rc = Unavailable ("game room storage: " ^ Sqlite3.Rc.to_string rc ^ ": " ^ Sqlite3.errmsg db)
-let exec db sql =
-  let rc = Sqlite3.exec db sql in
-  if Sqlite3.Rc.is_success rc then Ok () else Error (sql_error db rc)
-let with_stmt db sql values fn =
-  let stmt = Sqlite3.prepare db sql in
-  Fun.protect ~finally:(fun () -> ignore (Sqlite3.finalize stmt : Sqlite3.Rc.t)) (fun () ->
-    let rec bind index = function
-      | [] -> fn stmt
-      | value :: rest ->
-        let rc = Sqlite3.bind stmt index value in
-        if Sqlite3.Rc.is_success rc then bind (index + 1) rest else Error (sql_error db rc) in
-    bind 1 values)
-let update db sql values = with_stmt db sql values (fun stmt ->
-  Keeper_sqlite_observation_io.done_ ~error:storage_error db stmt ~operation:"update")
-let rows db sql values decode = with_stmt db sql values (fun stmt ->
-  let rec loop acc = match Keeper_sqlite_observation_io.step stmt with
-    | Done -> Ok (List.rev acc)
-    | Row -> let* row = decode stmt in loop (row :: acc)
-    | Failed rc -> Error (sql_error db rc) in
-  loop [])
+module Sql = Sqlite_statement.Make (struct
+    type t = error
+
+    let sqlite ~operation ~detail =
+      Unavailable (Printf.sprintf "game room storage: %s: %s" operation detail)
+  end)
+
 let schema = {|
 CREATE TABLE IF NOT EXISTS messages (
  id INTEGER PRIMARY KEY AUTOINCREMENT, at REAL NOT NULL, who TEXT NOT NULL,
@@ -136,10 +121,14 @@ let with_db ~base_path fn =
       let db = Sqlite3.db_open (Filename.concat directory "room.sqlite3") in
       Fun.protect ~finally:(fun () ->
         ignore (Sqlite3.db_close db : bool); ignore (Sys.opaque_identity db)) (fun () ->
-        let* () = exec db "PRAGMA busy_timeout=5000" in
-        let* () = exec db "PRAGMA journal_mode=WAL" in
-        let* () = exec db "PRAGMA synchronous=FULL" in
-        let* () = exec db schema in
+        let* () =
+          Sqlite_file.configure_lock_wait db
+          |> Result.map_error (fun detail -> Unavailable detail) in
+        let* () =
+          Sqlite_file.set_journal db Wal
+          |> Result.map_error (fun error ->
+            Unavailable (Sqlite_file.journal_error_to_string error)) in
+        let* () = Sql.exec db ~operation:"create the room tables" ("PRAGMA synchronous=FULL;" ^ schema) in
         fn db)
     with
     | Sqlite3.Error message | Sys_error message -> Error (Unavailable message)
@@ -154,7 +143,7 @@ let stored_machine stmt index =
   machine_of_string (Sqlite3.column_text stmt index)
   |> Result.map_error (fun error -> Unavailable (error_message error))
 let snapshot db ~now ~before =
-  let* messages = rows db
+  let* messages = Sql.rows db ~operation:"read messages"
       "SELECT id,at,who,speaker,machine,text FROM messages WHERE (? IS NULL OR id < ?) ORDER BY id DESC LIMIT ?"
       [ (match before with None -> Sqlite3.Data.NULL | Some n -> INT (Int64.of_int n));
         (match before with None -> Sqlite3.Data.NULL | Some n -> INT (Int64.of_int n));
@@ -164,7 +153,7 @@ let snapshot db ~now ~before =
         let* machine = stored_machine stmt 4 in
         Ok { id = Sqlite3.column_int stmt 0; at = Sqlite3.column_double stmt 1;
              who = Sqlite3.column_text stmt 2; speaker; machine; text = Sqlite3.column_text stmt 5 }) in
-  let* members = rows db
+  let* members = Sql.rows db ~operation:"read members"
       "SELECT who,speaker,machine,MAX(seen_at) FROM members WHERE seen_at > ? GROUP BY who ORDER BY who"
       [FLOAT (now -. presence_seconds)] (fun stmt ->
         let* speaker = speaker_of_string (Sqlite3.column_text stmt 1) in
@@ -173,39 +162,30 @@ let snapshot db ~now ~before =
   Ok { messages = List.rev (List.take history_page_size messages); members;
        has_more = List.length messages > history_page_size }
 
-let transaction db fn =
-  let* () = exec db "BEGIN IMMEDIATE" in
-  match fn () with
-  | Ok value -> let* () = exec db "COMMIT" in Ok value
-  | Error error -> ignore (exec db "ROLLBACK"); Error error
-  | exception ex -> ignore (exec db "ROLLBACK"); raise ex
-
 let public_membership snapshot =
   snapshot.members
   |> List.map (fun (member : member) -> member.name, member.speaker, member.machine)
   |> List.sort_uniq compare
 
 let previous_observation db ~now =
-  let* rows = rows db "SELECT observed_at FROM presence_observation WHERE id=1" []
+  let+ previous = Sql.first db ~operation:"read the last look at the room"
+      "SELECT observed_at FROM presence_observation WHERE id=1" []
       (fun stmt -> Ok (Sqlite3.column_double stmt 0)) in
-  match rows with
-  | [] -> Ok now
-  | [previous] -> Ok previous
-  | _ -> Error (Unavailable "game room storage: invalid presence observation")
+  Option.value previous ~default:now
 
 let perform_with_change ~base_path ~who ~speaker ~now action = with_db ~base_path (fun db ->
-  transaction db (fun () ->
+  Sql.transaction db Write (fun () ->
     let* previous = previous_observation db ~now in
     let* before = snapshot db ~now:previous ~before:None in
     let* message_committed = match action.operation with
       | Say {message_id; text = body} ->
-        let* existing = rows db
+        let* existing = Sql.rows db ~operation:"look for the message"
             "SELECT machine,text FROM messages WHERE who=? AND client_id=? AND message_id=?"
             [text who; text action.client_id; text message_id]
             (fun stmt -> Ok (Sqlite3.column_text stmt 0, Sqlite3.column_text stmt 1)) in
         (match existing with
          | [] ->
-             let* () = update db
+             let* () = Sql.run db ~operation:"keep the message"
                  "INSERT INTO messages(at,who,speaker,machine,text,client_id,message_id) VALUES (?,?,?,?,?,?,?)"
                  [FLOAT now; text who; text (speaker_name speaker); text (Machine_lane.to_wire action.machine);
                   text body; text action.client_id; text message_id] in
@@ -214,14 +194,14 @@ let perform_with_change ~base_path ~who ~speaker ~now action = with_db ~base_pat
          | _ -> Error (Conflict "message_id already names a different message; keep the original id only for an identical retry"))
       | Join | Read _ | Leave -> Ok false in
     let* () = match action.operation with
-      | Leave -> update db "DELETE FROM members WHERE who=? AND client_id=?" [text who; text action.client_id]
-      | Join -> update db
+      | Leave -> Sql.run db ~operation:"leave" "DELETE FROM members WHERE who=? AND client_id=?" [text who; text action.client_id]
+      | Join -> Sql.run db ~operation:"join"
           "INSERT INTO members(who,client_id,speaker,machine,seen_at) VALUES (?,?,?,?,?) ON CONFLICT(who,client_id) DO UPDATE SET speaker=excluded.speaker,machine=excluded.machine,seen_at=excluded.seen_at"
           [text who; text action.client_id; text (speaker_name speaker); text (Machine_lane.to_wire action.machine); FLOAT now]
       | Read _ | Say _ -> Ok () in
-    let* () = update db "DELETE FROM members WHERE seen_at <= ?" [FLOAT (now -. presence_seconds)] in
+    let* () = Sql.run db ~operation:"drop who left" "DELETE FROM members WHERE seen_at <= ?" [FLOAT (now -. presence_seconds)] in
     let* after = snapshot db ~now ~before:(match action.operation with Read before -> before | Join | Say _ | Leave -> None) in
-    let* () = update db
+    let* () = Sql.run db ~operation:"keep this look"
         "INSERT INTO presence_observation(id,observed_at) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET observed_at=excluded.observed_at"
         [FLOAT now] in
     let change =

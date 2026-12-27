@@ -48,15 +48,14 @@ let statement ~error ~on_cleanup db ~operation sql f =
           | exception (Sqlite3.Error detail | Sqlite3.SqliteError detail) ->
               prior_rc := prior_sqlite_error db;
               Error (error ~operation ~detail))
-let bind_as ~error ~operation db stmt values =
+let bind ~error db stmt values =
   let rec loop index = function
     | [] -> Ok ()
     | value::rest ->
         let rc=Sqlite3.bind stmt index value in
         if Sqlite3.Rc.is_success rc then loop (index+1) rest
-        else Error (sqlite_error error db operation rc) in
+        else Error (sqlite_error error db "bind" rc) in
   loop 1 values
-let bind ~error db stmt values = bind_as ~error ~operation:"bind" db stmt values
 (* A read opens through Sqlite_file.open_reader with the
    journal the store's writer sets (#36195). *)
 let with_database ?(open_writer = fun path -> Sqlite3.db_open path) ~label ~before_open ~error ~on_cleanup ~close ~journal ~create ~path f =
@@ -111,45 +110,3 @@ let companions_absent path =
     ; Common.sqlite_shm_suffix
     ]
 ;;
-
-module type Store_error = sig
-  type t
-
-  val sqlite : operation:string -> detail:string -> t
-end
-
-module Statements (E : Store_error) = struct
-  open Result.Syntax
-
-  let error = E.sqlite
-  let failure db operation rc = sqlite_error error db operation rc
-  let exec db operation sql = exec ~error db ~operation sql
-
-  let with_statement db operation sql f =
-    statement ~error ~on_cleanup:(fun ~operation:_ ~detail:_ -> ()) db ~operation sql f
-  ;;
-
-  let bind db operation stmt values = bind_as ~error ~operation db stmt values
-
-  let table_exists db table_name =
-    with_statement
-      db
-      "check_table"
-      "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1 LIMIT 1"
-      (fun stmt ->
-         let* () = bind db "bind_table_name" stmt [ Sqlite3.Data.TEXT table_name ] in
-         match step stmt with
-         | Row -> Ok true
-         | Done -> Ok false
-         | Failed rc -> Error (failure db "check_table" rc))
-  ;;
-
-  let int64_pragma db name =
-    let operation = "read_" ^ name in
-    with_statement db operation ("PRAGMA " ^ name) (fun stmt ->
-      match step stmt with
-      | Row -> Ok (Sqlite3.column_int64 stmt 0)
-      | Done -> Error (failure db operation Sqlite3.Rc.DONE)
-      | Failed rc -> Error (failure db operation rc))
-  ;;
-end

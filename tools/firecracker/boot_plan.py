@@ -11,11 +11,14 @@ import re
 import stat
 import tomllib
 from types import MappingProxyType
-from typing import cast
+from typing import TypeAlias, cast
+
+import fc_policy
 
 _LABEL = "masc.mcp."
 _OWNER = _LABEL + "owner_pid"
 _STARTED = _LABEL + "started_at"
+_NETWORK = _LABEL + "network"
 _SEGMENT = re.compile(r"[A-Za-z0-9_.-]+")
 _VOLUME_SIZE = re.compile(r"([1-9][0-9]*)([mMgG])")
 _MIB = 1024 * 1024
@@ -94,7 +97,7 @@ def label_map(value: object) -> Mapping[str, str]:
     Volume(text(labels, _LABEL + "base_path_hash"), text(labels, _LABEL + "keeper"))
     if not re.fullmatch("[1-9][0-9]*", text(labels, _OWNER)):
         raise Refusal("invalid owner PID")
-    if text(labels, _LABEL + "network") not in ("none", "inherit"):
+    if text(labels, _NETWORK) not in ("none", "inherit", "policy"):
         raise Refusal("unsupported guest network")
     return MappingProxyType(labels)
 
@@ -118,16 +121,29 @@ class Tap:
     gateway: IPv4Address
 
 
+Network: TypeAlias = Tap | fc_policy.Policy | None
+
+
 def _usable_unicast(ip: IPv4Address) -> bool:
     return not (ip.is_loopback or ip.is_link_local or ip.is_unspecified or ip.is_multicast or ip.is_reserved)
 
 
-def _network(store: Path, labels: Mapping[str, str], dns: object) -> Tap | None:
-    mode = text(labels, _LABEL + "network")
+def _network(store: Path, labels: Mapping[str, str], request: Mapping[str, object]) -> Network:
+    mode = labels[_NETWORK]
+    dns = request["dns"]
+    if mode == "policy":
+        policy = mapping(request["policy"], "policy")
+        if (dns is not None or set(policy) != {"socket", "port", "env"}
+                or positive(policy, "port") != fc_policy.PORT):
+            raise Refusal("Firecracker policy requires a private proxy without guest DNS")
+        route = fc_policy.Policy.parse(text(policy, "socket"), mapping(policy["env"], "policy env"))
+        if route is None:
+            raise Refusal("invalid or unavailable Firecracker policy listener or proxy environment")
+        return route
     if mode == "none" and dns is None:
         return None
     if mode != "inherit" or not isinstance(dns, str):
-        raise Refusal("Firecracker requires none without DNS or inherit with DNS")
+        raise Refusal("only Firecracker inherit mode requires guest DNS")
     resolver = IPv4Address(dns)
     if not _usable_unicast(resolver):
         raise Refusal("Firecracker needs a reachable DNS server")
@@ -181,9 +197,12 @@ class BootPlan:
     identity_dir: str
     identity_revision: str
     work_root: str
-    dns: str | None
-    tap: Tap | None
+    network: Network
     payload: Mapping[str, bytes] = field(repr=False)
+
+    @property
+    def tap(self) -> Tap | None:
+        return self.network if isinstance(self.network, Tap) else None
 
     @property
     def workspace(self) -> str:
@@ -201,9 +220,12 @@ class BootPlan:
     def fingerprint(self) -> str:
         stable = {k: v for k, v in self.labels.items() if k != _STARTED}
         files = {k: sha256(v).hexdigest() for k, v in self.payload.items()}
-        facts = (self.name, self.image, stable, self.uid, self.gid, self.vcpu_count,
-                 self.memory_mib, volume_bytes(self.work_size), self.work_root,
-                 self.identity_revision, files)
+        facts: tuple[object, ...] = (
+            self.name, self.image, stable, self.uid, self.gid, self.vcpu_count, self.memory_mib,
+            volume_bytes(self.work_size), self.work_root, self.identity_revision, files,
+        )
+        if isinstance(self.network, fc_policy.Policy):
+            facts = (*facts, str(self.network.socket), self.network.listener)
         return sha256(json.dumps(facts, sort_keys=True).encode()).hexdigest()
 
 
@@ -220,11 +242,14 @@ def _identity(path: Path) -> Mapping[str, bytes]:
 
 def validate_plan(value: object, store: Path) -> BootPlan:
     data = mapping(value, "boot request")
-    if set(data) != {"name", "image", "labels", "uid", "gid", "vcpu_count", "memory_mib",
-                     "work_size", "shim_path", "config_path", "identity_dir",
-                     "identity_revision", "work_root", "dns"}:
+    labels = label_map(data.get("labels"))
+    fields = {"name", "image", "labels", "uid", "gid", "vcpu_count", "memory_mib",
+              "work_size", "shim_path", "config_path", "identity_dir",
+              "identity_revision", "work_root", "dns"}
+    if labels[_NETWORK] == "policy":
+        fields.add("policy")
+    if set(data) != fields:
         raise Refusal("unknown or missing Firecracker boot field")
-    labels = label_map(data["labels"])
     name = text(data, "name")
     if not _SEGMENT.fullmatch(name) or name in (".", ".."):
         raise Refusal("invalid guest name")
@@ -239,8 +264,7 @@ def validate_plan(value: object, store: Path) -> BootPlan:
     shim = text(data, "shim_path")
     config = text(data, "config_path")
     identity = text(data, "identity_dir")
-    dns = data["dns"]
-    tap = _network(store, labels, dns)
+    network = _network(store, labels, data)
     payload = {
         "masc-exec-shim": _owned_bytes(Path(shim)),
         "masc-exec-shim.conf": _owned_bytes(Path(config)),
@@ -248,17 +272,23 @@ def validate_plan(value: object, store: Path) -> BootPlan:
         "work-root": (work_root + "\n").encode(),
         **_identity(Path(identity)),
     }
-    if tap is not None:
+    if isinstance(network, Tap):
         payload.update({
-            "tap": (tap.name + "\n").encode(),
-            "address": (str(tap.address) + "\n").encode(),
-            "gateway": (str(tap.gateway) + "\n").encode(),
-            "resolv.conf": f"nameserver {dns}\n".encode(),
+            "tap": (network.name + "\n").encode(),
+            "address": (str(network.address) + "\n").encode(),
+            "gateway": (str(network.gateway) + "\n").encode(),
+            "resolv.conf": f"nameserver {data['dns']}\n".encode(),
         })
+    elif isinstance(network, fc_policy.Policy):
+        shim_config = payload["masc-exec-shim.conf"]
+        if any(line.partition(b"=")[0].strip() == b"env_file" for line in shim_config.splitlines()):
+            raise Refusal("a Firecracker policy guest requires an unassigned shim env_file")
+        payload["masc-exec-shim.conf"] = shim_config.rstrip(b"\n") + b"\nenv_file=/run/masc/policy.env\n"
+        payload["policy.env"] = network.environment()
     return BootPlan(
         name=name, image=text(data, "image"), labels=labels, uid=uid, gid=gid,
         vcpu_count=positive(data, "vcpu_count"), memory_mib=positive(data, "memory_mib"),
         work_size=size, shim_path=shim, config_path=config, identity_dir=identity,
         identity_revision=text(data, "identity_revision"), work_root=work_root,
-        dns=dns if isinstance(dns, str) else None, tap=tap, payload=MappingProxyType(payload),
+        network=network, payload=MappingProxyType(payload),
     )

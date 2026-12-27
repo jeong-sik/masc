@@ -7,6 +7,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import secrets
 import select
 import socket
 import subprocess
@@ -35,6 +36,8 @@ sys.argv = [archive, *sys.argv[4:]]
 def format_drive(target, *, size, source, fs_id=None):
     if (Path(store) / "reject-format").exists():
         raise OSError("failed input in " + store)
+    if fs_id is None and (Path(store) / "drop-route").exists():
+        (target.parent / "v_1022").unlink()
     with target.open("xb") as drive:
         drive.write((source / ".masc-volume-owner").read_bytes())
         if fs_id is not None:
@@ -111,6 +114,7 @@ class _Fixture(unittest.TestCase):
         )
         self.assertEqual(status, result.returncode, (args, result.stdout, result.stderr))
         self.assertNotIn(str(self.store), result.stderr)
+        self.assertNotIn("http://masc:", result.stdout + result.stderr)
         return result.stdout
 
 
@@ -141,11 +145,11 @@ class FirecrackerGuests(_Fixture):
         self.disk = self.store / "volumes" / _WORKSPACE / "alice.ext4"
 
     def request(self, *, workspace: str = _WORKSPACE, owner: int | None = None,
-                keeper: str = "alice") -> dict[str, object]:
+                keeper: str = "alice", network: str = "none") -> dict[str, object]:
         return {
-            "name": f"masc-keeper-vm-{keeper}-none-aaaaaaaa", "image": _TAG,
+            "name": f"masc-keeper-vm-{keeper}-{network}-aaaaaaaa", "image": _TAG,
             "labels": {
-                "masc.mcp.keeper": keeper, "masc.mcp.network": "none",
+                "masc.mcp.keeper": keeper, "masc.mcp.network": network,
                 "masc.mcp.base_path_hash": workspace, "masc.mcp.component": "keeper-sandbox",
                 "masc.mcp.kind": "keeper-vm", "masc.mcp.microvm_backend": "firecracker",
                 "masc.mcp.owner_pid": str(os.getpid() if owner is None else owner),
@@ -159,6 +163,101 @@ class FirecrackerGuests(_Fixture):
 
     def ensure(self, request: dict[str, object]) -> dict[str, object]:
         return cast(dict[str, object], json.loads(self.run_cli("ensure", request=request))[0])
+
+    def policy_request(self, path: Path, token: str) -> dict[str, object]:
+        url = f"http://masc:{token}@127.0.0.1:1022"
+        env = dict.fromkeys(("http_proxy", "HTTP_PROXY", "https_proxy", "HTTPS_PROXY"), url)
+        return {**self.request(network="policy"),
+                "policy": {"socket": str(path), "port": 1022, "env": env}}
+
+    def test_policy_routes_only_the_current_generation_and_keeps_the_listener_owned_by_masc(self) -> None:
+        first = self.store / ("fc-" + secrets.token_hex(16))
+        second = self.store / ("fc-" + secrets.token_hex(16))
+        token = secrets.token_hex(24)
+        request = self.policy_request(first, token)
+        with socket.socket(socket.AF_UNIX) as proxy, socket.socket(socket.AF_UNIX) as other:
+            proxy.bind(str(first))
+            proxy.listen()
+            other.bind(str(second))
+            other.listen()
+            guest = self.ensure(request)
+            self.assertFalse(self.ensure(request)["fresh"])
+            # Validation must not produce empty requests in the proxy audit log.
+            proxy.setblocking(False)
+            with self.assertRaises(BlockingIOError):
+                proxy.accept()
+            proxy.settimeout(2)
+            link = Path(str(guest["vsock"]) + "_1022")
+            with socket.socket(socket.AF_UNIX) as client:
+                client.settimeout(2)
+                client.connect(str(link))
+                peer, _ = proxy.accept()
+                with peer:
+                    peer.settimeout(2)
+                    client.sendall(b"x")
+                    self.assertEqual(peer.recv(1), b"x")
+            record, = self.store.glob("guests/*/*/guest.json")
+            child = json.loads(record.read_text())["child"]["pid"]
+            for path in (record, link.parent / "machine.json", link.parent / "lifecycle.log",
+                         Path("/proc") / str(child) / "cmdline"):
+                self.assertNotIn(token.encode(), path.read_bytes())
+            self.assertNotIn(token, self.run_cli("list"))
+            self.assertFalse((link.parent / "provision.ext4").exists())
+            link.unlink()
+            link.symlink_to(second)
+            self.run_cli("ensure", request=request, status=2)
+            link.unlink()
+            link.symlink_to(first)
+            disk = self.disk.stat().st_ino
+            rotated = self.ensure(self.policy_request(second, token))
+            self.assertNotEqual(guest["generation"], rotated["generation"])
+            self.assertFalse(os.path.lexists(link))
+            renewed = self.ensure(self.policy_request(second, secrets.token_hex(24)))
+            self.assertNotEqual(rotated["generation"], renewed["generation"])
+            self.assertEqual(self.disk.stat().st_ino, disk)
+            self.run_cli("stop", str(renewed["id"]), "--generation", str(renewed["generation"]))
+            self.assertFalse(os.path.lexists(str(renewed["vsock"]) + "_1022"))
+            self.run_cli("delete", "--force", str(renewed["id"]))
+            self.assertTrue(first.is_socket() and second.is_socket())
+
+    def test_invalid_or_lost_policy_route_preserves_the_live_guest(self) -> None:
+        initial = self.ensure(self.request())
+        live = self.store / ("fc-" + secrets.token_hex(16))
+        alias = self.store / ("fc-" + secrets.token_hex(16))
+        token = secrets.token_hex(24)
+        alias.symlink_to(live)
+        request = self.policy_request(live, token)
+        shared = self.store / "shared"
+        shared.mkdir()
+        shared.chmod(0o755)
+        with socket.socket(socket.AF_UNIX) as exposed:
+            exposed.bind(str(shared / live.name))
+            exposed.listen()
+            self.run_cli("ensure", request=self.policy_request(shared / live.name, token), status=2)
+        with socket.socket(socket.AF_UNIX) as listener:
+            listener.bind(str(live))
+            self.run_cli("ensure", request=request, status=2)
+            listener.listen()
+            self.run_cli("ensure", request=self.policy_request(alias, token), status=2)
+            lost = self.store / "drop-route"
+            lost.touch()
+            self.run_cli("ensure", request=request, status=2)
+            lost.unlink()
+            self.assertFalse(list(self.store.rglob("preparing")))
+        # The path is still a socket after the listener closes.
+        self.assertTrue(live.is_socket())
+        self.run_cli("ensure", request=request, status=2)
+        self.assertEqual(initial["generation"], self.ensure(self.request())["generation"])
+        with socket.socket(socket.AF_UNIX) as replacement:
+            live.unlink()
+            replacement.bind(str(live))
+            replacement.listen()
+            online = self.ensure(request)
+            self.assertNotEqual(initial["generation"], online["generation"])
+            closed = self.ensure(self.request())
+            self.assertFalse(os.path.lexists(str(online["vsock"]) + "_1022"))
+            self.assertFalse(os.path.lexists(str(closed["vsock"]) + "_1022"))
+            self.assertTrue(live.is_socket())
 
     def test_concurrent_start_and_scoped_replacement(self) -> None:
         with ThreadPoolExecutor(max_workers=2) as pool:

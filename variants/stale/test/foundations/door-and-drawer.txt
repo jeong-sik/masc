@@ -1,0 +1,7 @@
+foundation door-and-drawer
+motion
+  tap     = 90ms
+  open    = 260ms                    because a drawer that opens faster looks thrown
+  arrive  = 640ms
+  glide   = curve(0.2, 0, 0, 1)      because it slows down as it reaches its place
+  spring  = curve(0.3, 1.6, 0.5, 1)

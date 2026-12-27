@@ -62,8 +62,10 @@ let is_one_segment name =
   name<>"" && name<>"." && name<>".."
   && not (String.exists (function '/' | '\\' | '\x00' -> true | _ -> false) name)
 
+let endpoint_prefix = "/api/v1/lane-webhooks/"
+
 let endpoint_path ~installation_id ~binding_id =
-  Printf.sprintf "/api/v1/lane-webhooks/%s/%s" (Uri.pct_encode installation_id) (Uri.pct_encode binding_id)
+  endpoint_prefix ^ Uri.pct_encode installation_id ^ "/" ^ Uri.pct_encode binding_id
 
 (* A retry names one event in this format. Activity links and queued
    Keeper events outlive the discarded inbox, so the new arrivals must

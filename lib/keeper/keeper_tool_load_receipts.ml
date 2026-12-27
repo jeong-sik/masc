@@ -353,17 +353,10 @@ let with_lock t f =
     Mutex.lock lock;
     Fun.protect f ~finally:(fun () -> Mutex.unlock lock)
   | Async lock ->
-    (* A failed tool-set extension leaves the receipt snapshot unchanged.
-       Propagate that failure after unlocking: letting it escape [use_rw]
-       would poison the receipt lock and prevent every later load or use. *)
-    let result =
-      Eio.Mutex.use_rw ~protect:true lock (fun () ->
-        try Ok (f ()) with exn -> (* re-raised below with its backtrace *)
-          Error (exn, Printexc.get_raw_backtrace ()))
-    in
-    (match result with
-     | Ok value -> value
-     | Error (exn, backtrace) -> Printexc.raise_with_backtrace exn backtrace)
+    (* A failed tool-set extension leaves the receipt snapshot unchanged, so
+       the lock is only released. [use_rw] would poison it and prevent every
+       later load or use. *)
+    Eio.Mutex.use_ro lock (fun () -> Eio.Cancel.protect f)
 ;;
 
 let pending_names t =

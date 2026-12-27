@@ -1,6 +1,6 @@
 module H = Http_server_eio
 module Ingress = Lane_webhook_ingress
-let prefix = "/api/v1/lane-webhooks/"
+let prefix = Lane_webhook_config.endpoint_prefix
 let evidence_path = "/api/v1/lane-webhook-receipts/"
 
 let reply request reqd status value = Server_no_store.json request reqd ~status value

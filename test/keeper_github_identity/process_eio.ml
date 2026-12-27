@@ -1,3 +1,5 @@
+let timed_out_status = Unix.WEXITED 124
+
 let read_all channel =
   let buffer = Buffer.create 256 in
   (try

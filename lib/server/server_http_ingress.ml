@@ -205,8 +205,6 @@ let respond_request_authority_bad_request ~error_code ~message reqd =
     reqd
 ;;
 
-let webhook_tunnel_prefix = "/api/v1/lane-webhooks/"
-
 let is_webhook_tunnel_allowed_request (request : Httpun.Request.t) =
   match request.Httpun.Request.meth with
   | `POST ->
@@ -214,7 +212,7 @@ let is_webhook_tunnel_allowed_request (request : Httpun.Request.t) =
     if String.contains target '?'
        || String.contains target '#'
        || String.contains target '\\'
-       || not (String.starts_with ~prefix:webhook_tunnel_prefix target)
+       || not (String.starts_with ~prefix:Lane_webhook_config.endpoint_prefix target)
     then false
     else (
       let uri = Uri.of_string target in
@@ -224,7 +222,7 @@ let is_webhook_tunnel_allowed_request (request : Httpun.Request.t) =
          || not (String.equal path target)
       then false
       else (
-        let prefix_len = String.length webhook_tunnel_prefix in
+        let prefix_len = String.length Lane_webhook_config.endpoint_prefix in
         let rest = String.sub target prefix_len (String.length target - prefix_len) in
         match String.split_on_char '/' rest with
         | [ installation_id; binding_id ] ->

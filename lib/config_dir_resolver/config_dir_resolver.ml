@@ -134,7 +134,7 @@ let to_json (resolution : resolution) =
 let config_signature_exists config_dir =
   let runtime_toml = Filename.concat config_dir runtime_toml_filename in
   let prompts = Filename.concat config_dir "prompts" in
-  let keepers = Filename.concat config_dir Common.keepers_runtime_dirname in
+  let keepers = Filename.concat config_dir Common.config_keepers_dirname in
   existing_dir config_dir
   && (existing_file runtime_toml
      || existing_dir prompts || existing_dir keepers)
@@ -203,7 +203,7 @@ let inputs_from_env () =
 let resolve_with inputs =
   let config_root, root_warnings = config_root_resolution inputs in
   let prompts = child_item config_root "prompts" in
-  let keepers = child_item config_root "keepers" in
+  let keepers = child_item config_root Common.config_keepers_dirname in
   let missing_child_warnings =
     [ ("prompts", prompts.exists)
     ; ("keepers", keepers.exists)
@@ -315,7 +315,7 @@ let config_root_path_for_base_path ~base_path =
   base_path_config_root ~cwd:base_path base_path
 
 let keepers_dir_in_config_root ~config_root =
-  Filename.concat config_root "keepers"
+  Filename.concat config_root Common.config_keepers_dirname
 
 let keepers_dir_for_base_path ~base_path =
   keepers_dir_in_config_root

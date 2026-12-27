@@ -288,8 +288,8 @@ val local_lane
 
 val run_inherited : timeout_sec:float -> env:string array -> string list -> Unix.process_status
 (** Run a subprocess with inherited stdio, bounded by [timeout_sec]. On
-    timeout the child is SIGKILLed and reaped, and [Unix.WEXITED 124] is
-    returned (matching the [with_unix_capture] convention). *)
+    timeout the child is SIGKILLed and reaped, and
+    {!Process_eio.timed_out_status} is returned. *)
 
 val observe :
   config:Workspace.config -> keeper_name:string -> hostname:string -> (observation, string) result

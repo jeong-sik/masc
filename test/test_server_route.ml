@@ -1009,7 +1009,7 @@ let test_settings_transfer_routes () =
   let admin_post = Masc_test_rbac_fixture.admin_headers ~unsafe:true fx in
   let bad = [ "authorization", "Bearer invalid-settings-token" ] in
   let config_root = Config_dir_resolver.base_path_config_root ~cwd:base_path base_path in
-  let keepers = Filename.concat config_root Common.keepers_runtime_dirname in
+  let keepers = Filename.concat config_root Common.config_keepers_dirname in
   Fs_compat.mkdir_p keepers;
   let declaration = "[keeper]\ninstructions = \"Private authored text\"\nalways_allow = false\n" in
   let write name content =

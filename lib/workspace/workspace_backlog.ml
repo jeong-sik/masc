@@ -119,6 +119,10 @@ type backlog_recovery = {
   recovery_path : string;
 }
 
+let backlog_authority = function
+  | None -> "primary"
+  | Some (_ : backlog_recovery) -> "recovery_non_authoritative"
+
 type backlog_observation = {
   observed_backlog : backlog;
   recovered_from : backlog_recovery option;

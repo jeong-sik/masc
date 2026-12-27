@@ -46,23 +46,18 @@ let send_argv ~chat_guid ~text = [ "osascript"; "-e"; script; "--"; chat_guid; t
    waiting dialog from stalling the poll fiber behind it. *)
 let default_timeout_sec = 15.
 
-(* Process_eio synthesizes [WEXITED 124] on timeout, following timeout(1). *)
-let timeout_exit_code = 124
-
 let send ?(timeout_sec = default_timeout_sec) ~chat_guid ~text () =
   let chat_guid = String.trim chat_guid in
   if String.equal chat_guid "" then Error Missing_chat_guid
   else if not (is_valid_chat_guid chat_guid) then Error Invalid_chat_guid
   else (
     let argv = send_argv ~chat_guid ~text in
-    match Process_eio.run_argv_with_status_split ~timeout_sec argv with
-    | Unix.WEXITED 0, _stdout, _stderr -> Ok ()
-    | Unix.WEXITED code, _stdout, _stderr when code = timeout_exit_code ->
-      Error (Osascript_timed_out timeout_sec)
-    | Unix.WEXITED code, _stdout, stderr ->
-      Error (Osascript_failed { exit_code = code; stderr })
-    | Unix.WSIGNALED signal, _stdout, stderr
-    | Unix.WSTOPPED signal, _stdout, stderr ->
+    let status, _stdout, stderr = Process_eio.run_argv_with_status_split ~timeout_sec argv in
+    match Process_eio.exit_reason_of_status status with
+    | Process_eio.Completed 0 -> Ok ()
+    | Process_eio.Timed_out -> Error (Osascript_timed_out timeout_sec)
+    | Process_eio.Completed exit_code -> Error (Osascript_failed { exit_code; stderr })
+    | Process_eio.Signaled signal | Process_eio.Stopped signal ->
       Error
         (Osascript_failed
            { exit_code = signal

@@ -43,6 +43,9 @@ val is_one_segment : string -> bool
 (** Whether a name can stand in a connection's address, and name the directory
     of an installation's keys. *)
 
+val endpoint_prefix : string
+(** What every {!endpoint_path} starts with, its last slash included. *)
+
 val endpoint_path : installation_id:string -> binding_id:string -> string
 (** The path a sender posts an inbound connection's events to. *)
 

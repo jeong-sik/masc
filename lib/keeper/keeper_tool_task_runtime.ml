@@ -538,11 +538,7 @@ let handle_keeper_task_tool_with_outcome
          Snapshot_protocol.revision_of_json
            ~namespace:"tasks"
            (`Assoc
-             [ ( "backlog_authority"
-               , `String
-                   (if Option.is_none recovered_from
-                    then "primary"
-                    else "recovery_non_authoritative") )
+             [ "backlog_authority", `String (Workspace_backlog.backlog_authority recovered_from)
              ; "lifecycle", Keeper_tasks_list_query.lifecycle_filter_to_yojson lifecycle
              ; "limit", `Int limit
              ; "projection", `String (task_projection_to_string projection)
@@ -579,11 +575,7 @@ let handle_keeper_task_tool_with_outcome
          match Snapshot_protocol.to_yojson response with
          | `Assoc fields ->
            let provenance =
-             [ ( "backlog_authority"
-               , `String
-                   (if Option.is_none recovered_from
-                    then "primary"
-                    else "recovery_non_authoritative") )
+             [ "backlog_authority", `String (Workspace_backlog.backlog_authority recovered_from)
              ; "degraded", `Bool (Option.is_some recovered_from)
              ; "projection", `String (task_projection_to_string projection)
              ]

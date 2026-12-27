@@ -10,10 +10,7 @@ type request =
       ; emoji : Slack_rest_client.reaction_name
       }
 
-let message_id_of_string value =
-  Discord_rest_client.snowflake_of_string value
-  |> Result.map_error (fun detail -> "message_id: " ^ detail)
-;;
+let message_id_of_string = Keeper_surface_call.discord_snowflake ~field:"message_id"
 
 let request_of_args args =
   let open Result.Syntax in
@@ -22,21 +19,8 @@ let request_of_args args =
     | `Assoc fields -> Ok fields
     | _ -> Error "keeper_surface_react arguments must be an object"
   in
-  let text name =
-    match List.assoc_opt name fields with
-    | None | Some `Null -> Ok None
-    | Some (`String value) ->
-      (match String.trim value with
-       | "" -> Ok None
-       | value -> Ok (Some value))
-    | Some _ -> Error (name ^ " must be a string")
-  in
-  let required name =
-    let* value = text name in
-    match value with
-    | Some value -> Ok value
-    | None -> Error (name ^ " is required")
-  in
+  let text = Keeper_surface_call.optional_text fields in
+  let required = Keeper_surface_call.required_text fields in
   let* surface = required "surface" in
   let* channel_id = text "channel_id" in
   let* message_id = required "message_id" in

@@ -26,7 +26,6 @@ val managed_container_kind : container_kind
 val persistent_container_kind : container_kind
 val keeper_vm_container_kind : container_kind
 val turn_container_kind : container_kind
-val process_status_is_timeout : Unix.process_status -> bool
 
 val classify_docker_info_failure :
   status:Unix.process_status -> docker_failure_class

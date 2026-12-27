@@ -2,7 +2,7 @@ module Exact_output = Agent_core.Exact_output
 module Partition = Keeper_board_attention_partition
 
 open Result.Syntax
-let lane_id = "board_attention_exact"
+let lane_id = Standalone_lane.to_id Standalone_lane.Board_attention
 
 type setup_error =
   | Network_unavailable

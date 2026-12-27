@@ -45,6 +45,8 @@ let msx_dirname = "msx"
    string (e.g. to "runtime/keepers"). *)
 let keepers_runtime_dirname = "keepers"
 
+let config_keepers_dirname = "keepers"
+
 (* A workspace's desired HTTP port, and the shipped copy masc reads when a
    workspace has none. The shipped copy is read in place, never seeded: a
    workspace's own file records a port that was chosen for it. *)
@@ -98,7 +100,7 @@ let seeds_into_fresh_config_root rel =
   && (not (String.equal first_segment slack_templates_dirname))
   && (not (String.equal first_segment identity_dirname))
   && (not (String.equal first_segment identity_client_setup_dirname))
-  && not (String.equal first_segment keepers_runtime_dirname)
+  && not (String.equal first_segment config_keepers_dirname)
 
 let masc_dir_from_base_path ~base_path =
   Filename.concat base_path masc_dirname

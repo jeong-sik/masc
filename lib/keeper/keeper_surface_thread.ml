@@ -4,10 +4,7 @@ type request =
   ; name : Discord_rest_client.thread_name
   }
 
-let message_id_of_string value =
-  Discord_rest_client.snowflake_of_string value
-  |> Result.map_error (fun detail -> "message_id: " ^ detail)
-;;
+let message_id_of_string = Keeper_surface_call.discord_snowflake ~field:"message_id"
 
 let request_of_args args =
   let open Result.Syntax in
@@ -16,21 +13,8 @@ let request_of_args args =
     | `Assoc fields -> Ok fields
     | _ -> Error "keeper_surface_start_thread arguments must be an object"
   in
-  let text field =
-    match List.assoc_opt field fields with
-    | None | Some `Null -> Ok None
-    | Some (`String value) ->
-      (match String.trim value with
-       | "" -> Ok None
-       | value -> Ok (Some value))
-    | Some _ -> Error (field ^ " must be a string")
-  in
-  let required field =
-    let* value = text field in
-    match value with
-    | Some value -> Ok value
-    | None -> Error (field ^ " is required")
-  in
+  let text = Keeper_surface_call.optional_text fields in
+  let required = Keeper_surface_call.required_text fields in
   let* channel_id = text "channel_id" in
   let* message_id = required "message_id" in
   let* message_id = message_id_of_string message_id in

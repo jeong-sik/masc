@@ -44,6 +44,10 @@ type backlog_recovery = {
   primary_error : string;
   recovery_path : string;
 }
+
+val backlog_authority : backlog_recovery option -> string
+(** The word a tool answers in [backlog_authority]: which copy it read. *)
+
 type backlog_observation = {
   observed_backlog : Masc_domain.backlog;
   recovered_from : backlog_recovery option;

@@ -203,16 +203,8 @@ let target_origin ~host ~port =
       Host_address.(url_host_to_string (url_host_of_string dialed))
       port
   in
-  let uri = Uri.of_string origin in
-  let is_loopback_origin =
-    Option.equal String.equal (Uri.scheme uri) (Some "http")
-    && Option.is_none (Uri.userinfo uri)
-    && Host_address.is_loopback_host_opt (Uri.host uri)
-    && (let path = Uri.path uri in String.equal path "" || String.equal path "/")
-    && Uri.query uri = []
-    && Option.is_none (Uri.fragment uri)
-  in
-  if port > 0 && port <= 65535 && Host_address.is_loopback_host dialed && is_loopback_origin
+  if port > 0 && port <= 65535 && Host_address.is_loopback_host dialed
+     && Host_address.is_loopback_origin origin
   then Ok origin
   else
     Error

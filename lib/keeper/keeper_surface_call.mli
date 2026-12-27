@@ -6,6 +6,13 @@ val strict_string_opt : string -> Yojson.Safe.t -> (string option, string) resul
 
 val strict_int_opt : string -> Yojson.Safe.t -> (int option, string) result
 
+val optional_text :
+  (string * Yojson.Safe.t) list -> string -> (string option, string) result
+(** A text argument, trimmed. [Ok None] when it is left out, null or blank. *)
+
+val required_text : (string * Yojson.Safe.t) list -> string -> (string, string) result
+(** {!optional_text} for an argument the call may not leave out. *)
+
 val discord_validate_unique_fields :
   context:string -> (string * Yojson.Safe.t) list -> (unit, string) result
 

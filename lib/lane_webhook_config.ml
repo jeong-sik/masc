@@ -40,6 +40,7 @@ let component value =
       | 'a'..'z' | 'A'..'Z' | '0'..'9' | '-' | '_' | '.' -> true | _ -> false) value)
   then Error "webhook identifier is not a safe path component" else Ok value
 let is_one_segment = Webhook_protocol.is_one_segment
+let endpoint_prefix = Webhook_protocol.endpoint_prefix
 let endpoint_path = Webhook_protocol.endpoint_path
 let identity_of_json json =
   let* f = Json_decode_fields.object_fields ~context:"webhook identity" ~required:["kind"] ~optional:["keeper"] json in

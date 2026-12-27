@@ -29,6 +29,11 @@ val is_loopback_host : string -> bool
 (** Convenience for [Uri.host]-style inputs. [None] → [false]. *)
 val is_loopback_host_opt : string option -> bool
 
+val is_loopback_origin : string -> bool
+(** Whether text is an [http://] origin of a loopback host, with no userinfo,
+    path, query or fragment. The local operator's key and session are read
+    and sent for no other origin. *)
+
 val is_unspecified_host : string -> bool
 (** [true] for the wildcard bind addresses 0.0.0.0 and ::. A wildcard means
     "every interface", so it is not a peer any caller can reach back on. *)

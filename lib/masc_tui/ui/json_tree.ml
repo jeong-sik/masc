@@ -53,7 +53,8 @@ let equal_value_display a b =
 
 let is_secret_value raw =
   let s = String.trim raw in
-  String.length s >= 8 && Secret_patterns.has_secret_token_shape s
+  String.length s >= 8
+  && (Secret_patterns.has_secret_token_shape s || Secret_patterns.has_sensitive_header_value s)
 
 let toggle_path path ~collapsed =
   if List.exists (String.equal path) collapsed then

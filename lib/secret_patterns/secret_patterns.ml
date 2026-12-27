@@ -696,6 +696,27 @@ let find_header_name text =
 
 let sensitive_header_re = Re.compile sensitive_header
 
+(* A named header can carry an ordinary-looking word. A bare Bearer
+   scheme has no credential yet. Only the display check leaves it visible. *)
+let has_sensitive_header_value text =
+  let carries_value matched =
+    let first, start = Re.Group.offset matched 1 in
+    let value = String.sub text start (Re.Group.stop matched 0 - start) |> String.trim in
+    match value with
+    | "" | "[REDACTED]" -> false
+    | _ when String.equal (String.lowercase_ascii value) bearer_scheme ->
+      let prefix = String.sub text first (start - first) in
+      (match String.index_opt prefix ':' with
+       | None -> true
+       | Some colon ->
+         let name = String.sub prefix 0 colon |> String.trim |> String.lowercase_ascii in
+         not (List.mem name authorization_headers))
+    | _ -> true
+  in
+  String.contains text ':'
+  && List.exists carries_value (Re.all sensitive_header_re (with_ascii_words text))
+;;
+
 (* The words behind the first [covered] bytes of [words], each with the space in front
    of it. None behind a word that is covered in part: what its other part opens is not
    read. *)

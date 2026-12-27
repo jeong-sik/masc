@@ -44,6 +44,11 @@ const shoot = async (shown: Page, clip: Clip): Promise<Buffer> => {
   const { data } = await shown.call('Page.captureScreenshot', { format: 'webp', quality: QUALITY, captureBeyondViewport: true, clip })
   return Buffer.from(String(data), 'base64')
 }
+/** The addresses of a page that no picture came from, and how many it asks for. */
+const emptyIn = (shown: Page) => shown.run(async () => {
+  const all = [...document.images], came = await Promise.all(all.map(i => i.decode().then(() => true, () => false)))
+  return { all: all.length, none: all.flatMap((i, at) => (came[at] ? [] : [i.getAttribute('src') ?? ''])) }
+})
 try {
   const said = new Set<string>()
   for (const drawing of (await readdir(join(release, 'drawings'))).sort()) {
@@ -84,8 +89,21 @@ try {
     }, [...inPage.matchAll(/components\/([\w-]+)\.js/g)].map(m => m[1]!))
     await writeFile(join(out, 'part.390.webp'), await shoot(shown, await allOf(shown, '390')))
     console.log(JSON.stringify(found, null, 1))
+    const empty = await emptyIn(shown)
+    console.log(`the part of DESIGN.md has ${empty.all} pictures`)
+    for (const src of empty.none) wrong(`the part of DESIGN.md has no picture at ${src}`)
     if (found.left.length) wrong(`${found.left.join(', ')} was not built`)
     if (found.before !== found.after || !found.before.startsWith('rgb(0, 0, 100) | serif | 16px')) wrong('the site around the part did not stay as it was')
     if (found.wearer && (found.wearer === found.body || found.wearer.startsWith('rgb(0, 0, 100)'))) wrong('the part does not wear the design')
+  }
+
+  // Every part that is an element, by itself and with nothing given to it, as a site that does not know the page would use it.
+  const elements = (await readdir(join(release, 'components'))).filter(f => f.endsWith('.js')).map(f => f.slice(0, -3)), has = await readdir(join(release, 'pictures')).catch(() => [])
+  if (elements.length && has.length) {
+    await writeFile(join(site, `${name}-bare.html`), `<!doctype html>\n<html lang="${lang}"><head>${head}${elements.map(e => `<script src="${name}/components/${e}.js" defer></script>`).join('')}</head><body>${elements.map(e => `<${e}></${e}>`).join('\n')}</body></html>\n`)
+    const shown = await visit(eyes, join(site, `${name}-bare.html`), '390'), { all, none } = await emptyIn(shown)
+    console.log(`${elements.join(', ')} with nothing given: ${all} pictures; pictures/ has ${has.join(', ')}`)
+    for (const src of none) wrong(`a part with nothing given has no picture at ${src}`)
+    await writeFile(join(out, 'bare.390.webp'), await shoot(shown, await allOf(shown, '390')))
   }
 } finally { await eyes.close() }

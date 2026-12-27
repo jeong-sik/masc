@@ -25,8 +25,10 @@ jobs:
       matrix:
         include:
           - { os: ubuntu-24.04, what: carry }
-          - { os: ubuntu-24.04, what: print }
-          - { os: macos-26, what: print }
+          - { os: macos-26, what: carry }
+          - { os: ubuntu-24.04, what: lift }
+          - { os: macos-26, what: lift }
+          - { os: ubuntu-24.04, what: differs }
     defaults:
       run:
         working-directory: variants/${{ matrix.what }}

@@ -1,0 +1,30 @@
+foundation night-bus-map
+colour
+  map-land                = #f3eddf | dark: #16211d
+  map-land-high           = #e9e1cc | dark: #1f2c26
+  map-building            = #e9e1cc | dark: #1f2c26
+  map-park                = #d3e3b9 | dark: #1d3a28
+  map-water               = #b9dde6 | dark: #0e3543
+  map-water-deep          = #9accda | dark: #0a2935
+  map-street              = #fffdf6 | dark: #37453d
+  map-street-wide         = #f8e3a1 | dark: #5a5330
+  map-border              = alpha(map-street-wide, 50%) | dark: #4b5a50
+  map-label               = #2d3b33 | dark: #dde7d8
+  map-label-soft          = #56645a | dark: #a9b8ab
+  map-label-on-deep-water = #17414f | dark: #a5d6e4
+  map-interchange         = #1d2823 | dark: #f7f2e6
+  map-closed              = alpha(#000000, 20%)
+  bus-n1                  = oklch(0.6 0.2 30)
+  bus-n2                  = oklch(0.72 0.17 58)
+  bus-n3                  = oklch(0.83 0.16 96)
+  bus-n4                  = oklch(0.7 0.19 144)
+  bus-n5                  = oklch(0.65 0.12 195)
+  bus-n6                  = oklch(0.58 0.18 255)
+  bus-n7                  = oklch(0.54 0.21 296)
+  bus-last                = #5b2a86 | dark: #d9b8ff
+  bus-late                = alpha(#c64a12, 12%)
+  bus-late-sign           = #c64a12
+  bus-early               = alpha(#1b7f54, 10%)
+  bus-early-sign          = #1b7f54
+space
+  legend-offset = 100%

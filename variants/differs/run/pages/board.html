@@ -1,0 +1,49 @@
+<style>
+body{margin:0;font:14px/1.5 sans-serif;color:#1c2330;background:#eef1f5}
+.page{display:grid;grid-template-columns:200px 1fr;min-height:700px}
+aside{background:#1c2330;color:#d5dbe6;padding:20px 16px}
+aside ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+aside li{padding:6px 10px;border-radius:6px}
+aside li.on{background:#33405a;color:#fff}
+main{padding:24px;display:flex;flex-direction:column;gap:20px}
+h1{font-size:24px;margin:0}
+.tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+.tile{position:relative;background:#fff;border:1px solid #d6dde8;border-radius:10px;padding:16px}
+.tile b{display:block;font-size:28px;line-height:1.2}
+.tile span{color:#5b6679}
+.badge{position:absolute;top:12px;right:12px;background:#e0f2e6;color:#17633a;border-radius:999px;padding:2px 8px;font-size:12px}
+.bars{background:#fff;border:1px solid #d6dde8;border-radius:10px;padding:16px;display:grid;grid-template-columns:auto 1fr auto;gap:8px 12px;align-items:center}
+.row{display:contents}
+.bar{height:10px;border-radius:5px;background:#3a6ff0;width:calc(var(--part)*1%)}
+.log{margin:0;padding:0;list-style:none}
+.log li{display:flex;gap:12px;padding:8px 0;border-top:1px solid #d6dde8}
+.log time{flex:0 0 60px;color:#5b6679}
+.quiet{opacity:.6;font-size:.9em}
+.wide{grid-column:1/-1;padding:24px}
+.tile:has(.badge) b{color:#17633a}
+@media (max-width:700px){
+.page{grid-template-columns:1fr}
+.tiles{grid-template-columns:1fr}
+}
+</style>
+<div class="page">
+  <aside><ul><li class="on">Overview</li><li>Boats</li><li>Weather</li><li>People on duty</li></ul></aside>
+  <main>
+    <h1>Harbour, this morning</h1>
+    <section class="tiles">
+      <div class="tile"><span>Boats out</span><b>14</b><i class="badge">+3</i></div>
+      <div class="tile"><span>Wind from the west</span><b>22 kn</b></div>
+      <div class="tile"><span>High water</span><b>11:42</b><i class="badge">soon</i></div>
+    </section>
+    <section class="bars">
+      <div class="row"><span>Berths</span><div class="bar" style="--part:72"></div><span>72%</span></div>
+      <div class="row"><span>Fuel left</span><div class="bar" style="--part:41"></div><span>41%</span></div>
+      <div class="row"><span>Ice</span><div class="bar" style="--part:88"></div><span>88%</span></div>
+    </section>
+    <ul class="log">
+      <li><time>08:10</time><p class="what">The ferry left four minutes late, with a school class on board.</p></li>
+      <li><time>08:34</time><p class="what">Fog in the outer basin has lifted.</p></li>
+      <li><time>09:02</time><p class="what">A yacht asks for a berth for two nights.</p></li>
+    </ul>
+  </main>
+</div>

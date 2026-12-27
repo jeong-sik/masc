@@ -108,7 +108,7 @@ export function editBeat(pos, op, value) {
 
 // A bar reference has a single staff. A voice also belongs to one bar.
 // Clone both when duplicating a measure, while beats still use copy-on-write.
-function anotherBar(tree, id, blank) {
+export function anotherBar(tree, id, blank) {
   if (id === '-1') return id
   const bar = tree.create('Bars', tree.row('Bars', id))
   if (blank) {

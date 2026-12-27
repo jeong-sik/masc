@@ -9,11 +9,18 @@ import json
 import os
 from pathlib import Path
 import sys
+from typing import NoReturn
 
-from boot_plan import Volume, validate_plan
+from boot_plan import Refusal, Volume, validate_plan, workspace_hash
 from fc_process import check_host
 from fc_runtime import delete_volume, ensure, inspect_guests, logs, stop
 from fc_store import decode, image_at, images, import_image, open_store
+
+
+class Parser(argparse.ArgumentParser):
+    def error(self, message: str) -> NoReturn:
+        # argparse includes the rejected argv word, which may be a host path.
+        raise Refusal("invalid arguments, see masc-firecracker --help")
 
 
 class Options(argparse.Namespace):
@@ -31,7 +38,7 @@ class Options(argparse.Namespace):
 
 
 def arguments(argv: Sequence[str]) -> Options:
-    parser = argparse.ArgumentParser(prog="masc-firecracker", allow_abbrev=False)
+    parser = Parser(prog="masc-firecracker", allow_abbrev=False)
     commands = parser.add_subparsers(dest="action", required=True)
     image = commands.add_parser("image").add_subparsers(dest="image_action", required=True)
     put = image.add_parser("import", allow_abbrev=False)
@@ -42,13 +49,13 @@ def arguments(argv: Sequence[str]) -> Options:
     image.add_parser("list")
     volume = commands.add_parser("volume").add_subparsers(dest="volume_action", required=True)
     remove = volume.add_parser("delete", allow_abbrev=False)
-    remove.add_argument("--workspace", required=True)
+    remove.add_argument("--workspace", required=True, type=workspace_hash)
     remove.add_argument("--keeper", required=True)
     commands.add_parser("check")
     commands.add_parser("ensure", help="consume one Keeper boot request on stdin")
     for action in ("list", "inspect", "logs", "stop", "delete"):
         command = commands.add_parser(action, allow_abbrev=False)
-        command.add_argument("--workspace", help="full MASC workspace hash")
+        command.add_argument("--workspace", type=workspace_hash, help="full MASC workspace hash")
         if action != "list":
             command.add_argument("name")
         if action == "logs":
@@ -66,6 +73,12 @@ def dispatch(args: Options) -> int:
         check_host()
         print(json.dumps({"ready": True}))
         return 0
+    if args.action == "ensure":
+        command = check_host()
+        store = open_store()
+        plan = validate_plan(decode(sys.stdin.read()), store)
+        print(json.dumps([ensure(store, plan, command)]))
+        return 0
     store = open_store()
     match args.action:
         case "image":
@@ -77,10 +90,6 @@ def dispatch(args: Options) -> int:
             if image is None:
                 return 1
             print(json.dumps({"reference": image.reference}))
-        case "ensure":
-            command = check_host()
-            plan = validate_plan(decode(sys.stdin.read()), store)
-            print(json.dumps([ensure(store, plan, command)]))
         case "list" | "inspect":
             name = args.name if args.action == "inspect" else None
             rows = inspect_guests(store, args.workspace, name)
@@ -89,17 +98,17 @@ def dispatch(args: Options) -> int:
             print(json.dumps(rows))
         case "stop" | "delete":
             if args.owner_pid is not None and args.owner_pid <= 0:
-                raise ValueError("owner PID must be positive")
+                raise Refusal("owner PID must be positive")
             stop(store, args.workspace, args.name, args.generation, owner_pid=args.owner_pid,
                  delete=args.action == "delete")
         case "volume":
             if args.workspace is None:
-                raise ValueError("volume deletion requires a workspace")
+                raise Refusal("volume deletion requires a workspace")
             delete_volume(store, Volume(args.workspace, args.keeper))
         case "logs":
             sys.stdout.write(logs(store, args.workspace, args.name, args.tail))
         case _:
-            raise ValueError("unsupported operation")
+            raise Refusal("unsupported operation")
     return 0
 
 
@@ -107,9 +116,16 @@ def main() -> int:
     os.umask(0o077)
     try:
         return dispatch(arguments(sys.argv[1:]))
-    except (ValueError, OSError, http.client.HTTPException, OverflowError) as error:
-        print(f"masc-firecracker: {error}", file=sys.stderr)
-        return 2
+    except Refusal as error:
+        detail = str(error)
+    except OSError as error:
+        detail = os.strerror(error.errno) if error.errno is not None else type(error).__name__
+    except http.client.HTTPException:
+        detail = "invalid Firecracker HTTP response"
+    except (ValueError, OverflowError, RecursionError):
+        detail = "invalid host configuration, request or guest response"
+    print(f"masc-firecracker: {detail}", file=sys.stderr)
+    return 2
 
 
 if __name__ == "__main__":

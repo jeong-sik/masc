@@ -106,11 +106,13 @@ class _Fixture(unittest.TestCase):
             input=json.dumps(request), capture_output=True, text=True, timeout=20, check=False,
         )
         self.assertEqual(status, result.returncode, (args, result.stdout, result.stderr))
+        self.assertNotIn(str(self.store), result.stderr)
         return result.stdout
 
 
 class FirecrackerImages(_Fixture):
     def test_image_store(self) -> None:
+        self.run_cli("inspect", "--workspace", str(self.store), "guest", status=2)
         self.run_cli("image", "inspect", "unregistered:tag", status=1)
         self.assertEqual({"reference": _TAG}, json.loads(self.run_cli("image", "inspect", _TAG)))
         self.kernel.write_bytes(b"second")
@@ -244,6 +246,7 @@ class FirecrackerGuests(_Fixture):
         self.run_cli(*command, _WORKSPACE)
 
     def test_rejected_configuration_does_not_leave_boot_media(self) -> None:
+        self.run_cli("ensure", request={**self.request(), "identity_dir": str(self.store / "private")}, status=2)
         (self.store / "reject-boot").touch()
         self.run_cli("ensure", request=self.request(), status=2)
         self.assertEqual([], json.loads(self.run_cli("list")))

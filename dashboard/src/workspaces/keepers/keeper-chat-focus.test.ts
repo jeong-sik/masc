@@ -11,6 +11,8 @@ import { makeSignedInSession } from '../../test-support/auth-session'
 import { keeperRosterRows } from '../../test-support/keeper-rows'
 import { KEEPER_CHAT_INPUT_LABEL } from './keeper-chat-composer'
 import { chatPictureChoice } from './keeper-chat-picture'
+import { useFollowTail, useTranscriptScroll } from './keeper-chat-scroll'
+import { useChatLandmark } from './use-chat-landmark'
 import { KeeperChatTab } from './keeper-chat-tab'
 
 const [keeper] = keeperRosterRows([{ name: 'scout', ownership: { kind: 'operator' } }])
@@ -47,7 +49,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-it('changes only this conversation and respects contrast, the current draft and the dashboard choice', () => {
+it('changes only this conversation and respects contrast, the current draft and the dashboard choice', async () => {
   updateUserPrefs({ theme: 'cult', lanesLook: 'dusk' })
   let route = resolveRoute('#/keepers/scout/chat?scope=personal&chatPicture=unknown')
   const navigate = (address: string) => {
@@ -56,7 +58,7 @@ it('changes only this conversation and respects contrast, the current draft and 
   }
   const chat = () => html`<${KeeperChatTab} keeper=${keeper} picture=${chatPictureChoice(keeper.name, route.query, navigate)}
     onInspect=${vi.fn()} onMutated=${vi.fn()} />`
-  const view = render(chat())
+  const view = await act(async () => render(chat()))
   const draft = box() as HTMLTextAreaElement
   const theme = () => draft.closest<HTMLElement>('.kp-chat-main')?.dataset.illustration
   const select = screen.getByRole('combobox', { name: '대화 그림' })
@@ -80,6 +82,37 @@ it('changes only this conversation and respects contrast, the current draft and 
   expect(theme()).toBe('lodge')
   act(() => { updateUserPrefs({ theme: 'dark' }) })
   expect(theme()).toBeUndefined()
+})
+
+it('keeps keyboard focus and scroll when a new destination arrives before the scroll event', () => {
+  function Feed({ newest }: { newest: number }) {
+    const scroll = useTranscriptScroll()
+    const { mark, jump } = useChatLandmark({ label: '오류', target: newest }, scroll.onScroll)
+    useFollowTail(scroll, { signature: String(newest), rowCount: newest + 1, isLoading: false })
+    return html`
+      <button onClick=${jump!.go}>${jump!.label}</button>
+      <div role="log" ref=${scroll.listRef}>
+        ${Array.from({ length: newest + 1 }, (_, id) => html`<article key=${id} ...${mark(id)}>${id}</article>`)}
+      </div>
+    `
+  }
+  const view = render(html`<${Feed} newest=${0} />`)
+  const list = screen.getByRole('log')
+  Object.defineProperties(list, { scrollHeight: { value: 1800 }, clientHeight: { value: 500 } })
+  list.scrollTop = 1300
+  const first = screen.getByRole('article')
+  first.scrollIntoView = () => { list.scrollTop = 80 }
+  const jump = screen.getByRole('button')
+  fireEvent.click(jump)
+  expect(document.activeElement).toBe(first)
+  view.rerender(html`<${Feed} newest=${1} />`)
+  expect(document.activeElement).toBe(first)
+  expect(list.scrollTop).toBe(80)
+  const second = screen.getAllByRole('article')[1]!
+  second.scrollIntoView = () => { list.scrollTop = 1300 }
+  fireEvent.click(jump)
+  expect(document.activeElement).toBe(second)
+  expect(list.scrollTop).toBe(1300)
 })
 
 it('takes what is typed once it opens, and Escape gives the keys back to the page', () => {

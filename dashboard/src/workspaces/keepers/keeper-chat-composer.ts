@@ -13,6 +13,7 @@ import { ContextGauge } from './context-gauge'
 import { KeeperChatApprovals, type KeeperChatApprovalsHandle } from './keeper-chat-approvals'
 import { discardUnsent, typeMessage, writeAgain, type KeeperChatDraft } from './keeper-chat-draft'
 import { TurnProgressLine } from './keeper-chat-live-turn'
+import type { ChatMark } from './use-chat-landmark'
 import type { SendIntent } from './keeper-chat-send'
 import { formatContextDetail, observeRosterContextPct } from './keeper-roster-view'
 import type { KeeperRosterItem } from './types'
@@ -43,6 +44,7 @@ function isTypingFree(): boolean {
 
 /** The input with its files, the approvals waiting above it, and the running turn in one line. */
 export function KeeperChatComposer(props: {
+  readonly progressMark?: ChatMark
   readonly keeper: KeeperRosterItem
   readonly draft: KeeperChatDraft
   readonly draftScope: string | null
@@ -103,7 +105,7 @@ export function KeeperChatComposer(props: {
         draft=${text}
         handleRef=${props.approvalsRef}
       />
-      ${turn.isObserved && html`<${TurnProgressLine} turn=${turn} />`}
+      ${turn.isObserved && html`<${TurnProgressLine} turn=${turn} mark=${props.progressMark} />`}
       ${unsent.length > 0 && html`
         <div className="kp-unsent-list">
           ${unsent.map((message) => {

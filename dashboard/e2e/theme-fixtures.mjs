@@ -143,20 +143,35 @@ async function answer(request, response, missing) {
   }
   switch (path) {
     case '/api/v1/runtime/alerts': return json({ instance_id: instance, alerts: [] })
+    case '/api/v1/keepers/mist/waiting-inventory':
     case '/api/v1/keepers/dawn/waiting-inventory':
       return json({ total_row_count: 0, oldest_age_seconds: null, rows: [] })
     case '/api/v1/dashboard/keepers/deletions':
       return json({ operations: [], errors: [], configuration_removals: [], configuration_errors: [] })
+    case '/api/v1/keepers/mist/chat/history/page': {
+      const start = Math.floor(Date.now() / 1000) - 1200
+      return json({
+        has_more: false, next_cursor: null,
+        messages: Array.from({ length: 12 }, (_, i) => [
+          { id: 'question-' + i, role: 'user', speaker_authority: 'owner', ts: start + i * 60,
+            content: '지난 메모 ' + (i + 1) + '번을 펼쳐 줘.' },
+          { id: 'answer-' + i, role: 'assistant', ts: start + i * 60 + 10, content: '메모를 펼쳤습니다.' },
+        ]).flat(),
+      })
+    }
     case '/api/v1/keepers/dawn/chat/history/page': {
       const now = Math.floor(Date.now() / 1000)
       return json({
         has_more: false, next_cursor: null,
         messages: [
+          { id: 'lost', role: 'request_failure', ts: now - 235, content: '연결이 끊겨 응답을 받지 못했습니다.' },
           { id: 'question', role: 'user', ts: now - 180, speaker_authority: 'owner', content: '오늘 첫 일정이 뭐야?' },
+          { id: 'read', role: 'tool', ts: now - 150, tool_call_name: 'calendar', content: '{"day":"today"}' },
           { id: 'answer', role: 'assistant', ts: now - 120, content: '아침에 어제 남긴 메모를 모아요. 이어서 오늘 할 일을 정리해요.' },
         ],
       })
     }
+    case '/api/v1/keepers/mist/chat/operations':
     case '/api/v1/keepers/dawn/chat/operations':
       return json({ schema: 'masc.keeper_chat_operations.list.v1', state: 'Queued', operations: [] })
     case '/api/v1/config/schema':

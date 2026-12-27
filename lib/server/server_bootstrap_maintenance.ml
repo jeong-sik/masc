@@ -422,10 +422,7 @@ let start_background_maintenance ~sw ~clock ~net ~env (state : Mcp_server.server
      store that cannot be read leaves the table empty and does not stop the
      start. *)
   (let snapshot = Runtime.dashboard_runtime_resolved_snapshot () in
-   let scopes =
-     Runtime_instance.distinct_quota_scopes
-       (Option.to_list snapshot.Runtime.rs_default_runtime @ snapshot.Runtime.rs_runtimes)
-   in
+   let scopes = Runtime_instance.distinct_quota_scopes snapshot.Runtime.rs_runtimes in
    match Server_provider_usage_history.restore config ~now:(Time_compat.now ()) ~scopes with
    | Ok () -> ()
    | Error detail ->

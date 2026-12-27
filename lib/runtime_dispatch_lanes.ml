@@ -17,9 +17,9 @@ let assignment_target (snapshot : Runtime.dashboard_runtime_resolved_snapshot) =
   target
     ~assignments:snapshot.rs_assignments
     (* The route the default names, which is what [resolve_assignment] is given
-       for a keeper with no assignment; [default] is only the runtime it enters
-       on. *)
-    ~default:(Option.bind snapshot.rs_default_runtime (fun _ -> snapshot.rs_default_route))
+       for a keeper with no assignment; [rs_default_runtime] is only the runtime
+       it enters on. *)
+    ~default:snapshot.rs_default_route
 ;;
 
 (* Union of explicit [\[runtime.assignments\]] keys, the keeper registry and the

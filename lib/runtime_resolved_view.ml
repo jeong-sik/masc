@@ -173,12 +173,5 @@ let next_standing_change_at ~now =
     | None -> earliest
     | Some at -> Some (Option.fold earliest ~none:at ~some:(Float.min at))
   in
-  let earliest = List.fold_left visit None snapshot.rs_runtimes in
-  match snapshot.rs_default_runtime with
-  | Some entry
-    when not
-           (List.exists
-              (fun (rt : Runtime_instance.t) -> String.equal rt.id entry.id)
-              snapshot.rs_runtimes) -> visit earliest entry
-  | Some _ | None -> earliest
+  List.fold_left visit None snapshot.rs_runtimes
 ;;

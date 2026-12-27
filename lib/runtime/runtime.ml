@@ -604,12 +604,7 @@ let host_admission_capacity account =
 
 let get_default_route_and_runtimes () =
   let state = runtime_state () in
-  let route =
-    match state.default_route with
-    | Some _ as route -> route
-    | None -> Option.map (fun (runtime : t) -> runtime.id) state.default_runtime
-  in
-  route, state.default_runtime, Index.rows state.runtimes
+  state.default_route, state.default_runtime, Index.rows state.runtimes
 ;;
 
 let get_runtime_ids () = runtime_ids (get_runtimes ())

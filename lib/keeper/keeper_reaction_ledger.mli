@@ -413,6 +413,15 @@ val event_queue_delivery_seen_for_source_strict_result :
     read never queues behind a shared executor worker that may itself
     be waiting for the owner. Outside Eio the read runs inline. *)
 
+val reaches_back_to_result :
+  base_path:string -> keeper_name:string -> ts:float -> (bool, string) result
+(** Whether the ledger still has a day file from the UTC day of [ts] or from an
+    earlier one. Retention ([maintenance.jsonl_retention_days]) removes the
+    oldest days, and a new storage generation starts without any. When the
+    answer is [false], the proof of a delivery made around [ts] can be gone, so
+    [Ok false] from {!event_queue_delivery_seen_for_source_strict_result} does
+    not say that the delivery never happened. No day file is opened. *)
+
 val summary_for_keeper :
   base_path:string -> keeper_name:string -> limit:int -> Yojson.Safe.t
 (** Summarize the recent ledger rows for a keeper.  The summary is intentionally

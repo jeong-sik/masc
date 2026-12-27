@@ -434,8 +434,8 @@ let only_a_keepers_own_turn_is_the_sender () =
 
 (* Three calls tell the asker about a failure: the turn that failed, a start
    that finds a failure whose journal has no end, and the pass after ready,
-   which asks again for every failure. Each of the three failures here is told
-   by a different one. *)
+   which asks again for every failure that the asker's ledger reaches back to.
+   Each of the three failures here is told by a different one. *)
 let cancelled_or_restarted_delegation_wakes_the_asker () =
   let module Projection = Masc.Keeper_chat_failure_projection in
   let module Fence = Masc.Keeper_shutdown_intake_fence in
@@ -443,6 +443,13 @@ let cancelled_or_restarted_delegation_wakes_the_asker () =
     ensure_keeper config ~keeper_name:asker;
     ensure_keeper config ~keeper_name:delegate;
     let base_path = config.Workspace.base_path in
+    (* The turn that delegated. It is the first day of the asker's ledger. *)
+    Masc.Keeper_reaction_ledger.record_event_queue_turn_started ~base_path ~keeper_name:asker
+      { Event_queue.post_id = "asker-turn"
+      ; urgency = Event_queue.Normal
+      ; arrived_at = Unix.gettimeofday ()
+      ; payload = Event_queue.Bootstrap
+      };
     let store =
       match Keeper_chat_operation_store.open_or_create
               ~path:(Filename.concat base_path "delegate-cancel.sqlite3")
@@ -472,13 +479,13 @@ let cancelled_or_restarted_delegation_wakes_the_asker () =
         ~user_row_origin:Masc.Keeper_chat_store.Needs_append
       |> Result.get_ok
     in
-    let failed_delegation operation_id =
+    let failed_delegation ?(days_ago = 0.) operation_id =
       let operation_id =
         Keeper_chat_operation.Operation_id.of_string operation_id |> Result.get_ok
       in
       (* Not a fixed time: a failure from before the retention window that has
          no journal counts as finished. *)
-      let now = Unix.gettimeofday () in
+      let now = Unix.gettimeofday () -. (days_ago *. 86_400.) in
       ignore
         (Keeper_chat_operation_queue.submit store ~now ~operation_id
            ~source ~input:(`Assoc [ "message", `String "delegated task" ])
@@ -525,14 +532,17 @@ let cancelled_or_restarted_delegation_wakes_the_asker () =
     ignore (Projection.persist_all ~base_path ~keeper_name:delegate failures);
     check_told "a start tells the asker about the failure without an end"
       [ operation_id; cut_short_id ];
+    (* The asker's ledger has no day this old any more, so nothing says whether
+       it was told. *)
+    let from_before_the_ledger = failed_delegation ~days_ago:40. "kmsg-0004" in
     (match
        Projection.retry_all ~base_path ~keeper_name:delegate ~still_installed:(fun () -> true)
-         failures
+         (from_before_the_ledger :: failures)
      with
      | Projection.Retried [] -> ()
      | Projection.Retried (_ :: _) | Projection.Keeper_gone | Projection.Shutdown_reserved _ ->
        fail "the pass after ready left something out");
-    check_told "the pass after ready tells the asker about the one its queue refused"
+    check_told "the pass after ready tells the asker only about the one its queue refused"
       [ operation_id; refused_id; cut_short_id ])
 ;;
 

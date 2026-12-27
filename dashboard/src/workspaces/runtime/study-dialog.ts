@@ -68,6 +68,8 @@ function Round({ ask }: { ask: LaneAddonAskRow }) {
           <${SegmentedControl} className="study-steps" ariaLabel="문제 이동" value=${question.questionId} options=${options}
             onChange=${(id: string) => goToQuestion(ask, options.findIndex(option => option.value === id))} />
         </div>
+        ${current?.study && 'state' in current.study && html`
+          <p role="status">답은 지금 보낼 수 있습니다. 워커가 연결되면 풀이가 도착합니다.</p>`}
         ${ask.context && html`<${MarkdownContent} class="wk-notice" text=${ask.context} />`}
         ${ask.keeper && html`<p>${ask.keeper.called
           ? `답하면 Keeper ${ask.keeper.name}에게도 전합니다.`

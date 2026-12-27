@@ -476,6 +476,11 @@ describe('an operator in another workspace tab', () => {
     expect(progressOf(decoded).draft.size).toBe(0)
   })
 
+  it('refuses an invitation that advertises both a stopped and a live worker', () => {
+    const study = { state: 'waiting_for_worker', ...address }
+    expect(() => decodeLaneAddonAsksResponse({ asks: [{ ...quiz, study }] })).toThrow()
+  })
+
   it.each(['confirmed', 'lost'])('keeps the quiz open when its worker stops before submission and the reply is %s', async (reply) => {
     open = [{ ...quiz, questions: [quiz.questions[1]] }]
     const receipt = { declaration_id: quiz.declaration_id, ask_id: quiz.ask_id, resolution: { state: 'answered' } }
@@ -493,10 +498,16 @@ describe('an operator in another workspace tab', () => {
     const dialog = within(await view.findByRole('dialog'))
     const input = dialog.getByRole<HTMLTextAreaElement>('textbox')
     fireEvent.input(input, { target: { value: '내 답' } })
-    open = [{ ...quiz, study: undefined, questions: [quiz.questions[1]] }]
+    open = [{ ...quiz, study: { state: 'waiting_for_worker' }, questions: [quiz.questions[1]] }]
     await act(async () => { await readLaneAddonAsks('manual') })
     expect(input.value).toBe('내 답')
-    fireEvent.click(dialog.getByRole('button', { name: '제출하고 풀이 보기' }))
+    if (reply === 'confirmed') {
+      fireEvent.click(dialog.getByRole('button', { name: '나중에 계속' }))
+      fireEvent.click(await view.findByRole('button', { name: '이어 풀기' }))
+    }
+    const resumed = within(await view.findByRole('dialog'))
+    expect(resumed.getByRole<HTMLTextAreaElement>('textbox').value).toBe('내 답')
+    fireEvent.click(resumed.getByRole('button', { name: '제출하고 풀이 보기' }))
     await view.findByText(/답을 기록했습니다. 워커가 연결되면/)
     expect(reads).toBe(0)
     expect(progressOf(decoded).draft.size).toBe(0)

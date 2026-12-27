@@ -191,7 +191,7 @@ export async function sendRound(ask: LaneAddonAskRow, onRecorded?: (note: string
     if (notice !== null) pushShellToast(notice, 'error')
     if (study) {
       if (notice === null && !viewing(study)) pushShellToast('답을 기록했습니다.', 'success')
-      showRecorded(study, current.study ?? null)
+      showRecorded(study, current.study && 'instance_id' in current.study ? current.study : null)
     } else {
       if (viewing(ask)) closeStudy()
       if (notice === null) pushShellToast('답을 기록했습니다.', 'success')

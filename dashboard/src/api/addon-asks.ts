@@ -102,6 +102,12 @@ function decodeTarget(ask: Record<string, unknown>, context: string): LaneAddonA
   }
   if (ask.addon_id !== undefined) throw new Error(`${context}에서 답변 화면을 두 곳으로 지정했습니다.`)
   const study = expectWireRecord(ask.study, `${context}.study`)
+  if ('state' in study) {
+    if (study.state !== 'waiting_for_worker' || Object.keys(study).length !== 1) {
+      throw new Error(`${context}에서 퀴즈 워커 상태를 확인할 수 없습니다.`)
+    }
+    return { study: { state: study.state } }
+  }
   return { study: {
     ...decodeStudyLanes(study), instance_id: expectRequiredStringField(study, 'instance_id', context),
   } }

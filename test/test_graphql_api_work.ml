@@ -375,7 +375,20 @@ let test_harness_corrections () =
   let partial = read () in
   Alcotest.(check int) "unreadable record in the evaluator window" 1
     (partial |> member "unreadableRecordCount" |> to_int);
-  Alcotest.(check int) "readable judgments remain" 2 (List.length (recent partial))
+  Alcotest.(check int) "readable judgments remain" 2 (List.length (recent partial));
+  let directory = Dated_jsonl.base_dir store in
+  let original = directory ^ "-held" in
+  Sys.rename directory original;
+  write_raw directory "not a directory";
+  let blocked = exec_ok ~config ~allow_mutations:false query in
+  Alcotest.(check bool) "a failed read is neither cached history nor an empty list"
+    true (member "data" blocked = `Null && to_list (member "errors" blocked) <> []);
+  Alcotest.(check bool) "the response omits the workspace path"
+    false (String_util.contains_substring (Yojson.Safe.to_string blocked) base_path);
+  Sys.rename directory (directory ^ "-obstruction");
+  Sys.rename original directory;
+  Alcotest.(check int) "the same query sees the restored directory" 2
+    (List.length (recent (read ())))
 
 let test_harness_health_validation_and_cache () =
   with_workspace @@ fun ~base_path ~config ->

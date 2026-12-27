@@ -88,6 +88,7 @@ frame, and again after every edit. There is one promise about a thing.
 | `edges` | Left edges from which nine lines in ten start |
 | `boxes` | Things that look like a box: a shadow, three borders, or a fill with round corners |
 | `nest` | How many such boxes lie inside each other |
+| `touch` | The shorter side of the smallest thing to press or to type into, in px, on a phone, which is a frame less than 700 wide. A link in a sentence does not count, and a box to tick counts together with its label |
 | `screens` | The height of the page, in screens |
 | `radius` | The roundest corner in px; circles do not count |
 | `shadows` | Things with a shadow |
@@ -95,6 +96,9 @@ frame, and again after every edit. There is one promise about a thing.
 
 `contrast` compares two decisions. Where the ground is a gradient or a pattern, give the place that reads worst a
 name of its own and promise against that one.
+
+`touch` asks how large each thing is, however much room there is around it. The kind `touch` in `data-meant` is
+about something else, words at the side of their box.
 
 `keep line in 24..36`, `keep motion <= 300ms`, `keep sizes <= 5`. When the drawing has nothing to measure,
 such as `line` on a page without running text, the report says so and the promise is neither kept nor broken.

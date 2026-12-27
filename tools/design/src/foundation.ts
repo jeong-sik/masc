@@ -49,12 +49,12 @@ type Comparison = (typeof COMPARISONS)[number]
 /** What a promise counts or measures, in the drawing or among the values. */
 const MEASURES = {
   contrast: 2, area: 1, sizes: 0, weights: 0, faces: 0, hues: 0, radius: 0, shadows: 0,
-  smallest: 0, line: 0, lead: 0, edges: 0, boxes: 0, nest: 0, motion: 0, screens: 0,
+  smallest: 0, line: 0, lead: 0, edges: 0, boxes: 0, nest: 0, touch: 0, motion: 0, screens: 0,
 } as const satisfies Record<string, number>
 export type Measure = keyof typeof MEASURES
 
 /** What a measure is told in. The others are plain numbers. */
-const TOLD_IN: Partial<Record<Measure, Unit>> = { area: '%', smallest: 'px', radius: 'px', motion: 'ms' }
+const TOLD_IN: Partial<Record<Measure, Unit>> = { area: '%', smallest: 'px', touch: 'px', radius: 'px', motion: 'ms' }
 
 /** What a line that begins with "keep" promises. */
 export interface Keep {
@@ -74,7 +74,7 @@ const WATCHES = {
   contrast: 'colour', area: 'colour', hues: 'colour',
   weights: 'type', faces: 'type', lead: 'type',
   sizes: 'scale', smallest: 'scale', line: 'scale',
-  edges: 'space', boxes: 'space', nest: 'space', screens: 'space',
+  edges: 'space', boxes: 'space', nest: 'space', touch: 'space', screens: 'space',
   radius: 'shape', shadows: 'shape', motion: 'motion',
 } as const satisfies Record<Measure, Facet>
 

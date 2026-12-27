@@ -64,7 +64,8 @@ choose between two or three of them.
   tokens, a Tailwind theme or a DESIGN.md, and says what did not come along. Of a picture it tells the
   colours to choose from.
 - `keep` is a promise, measured on every drawing: contrast(A, B) area(A) hues faces weights sizes smallest
-  line lead edges boxes nest screens radius shadows motion. Three to five are enough.
+  line lead edges boxes nest screens radius shadows motion, and touch: the smallest thing to press on a
+  phone, in px. Three to five are enough.
 - The words below are shared: designs that use them can wear each other's colours and letters. What went
   out of a design, such as ferry-ticket@1.0.0, is open to you: give it as `foundation`, or in `take`.
   colour  paper paper.alt ink ink.soft rule accent accent.ink

@@ -2241,6 +2241,8 @@ class WakingTheMainBuild(unittest.TestCase):
                 self.main_run(head_branch='topic'), self.main_run(head_sha=sha(101)),
                 self.main_run(path='.github/workflows/test.yml'),
                 self.main_run(event='pull_request'), self.main_run(status='unknown'),
+                self.main_run(id=True), self.main_run(status='in_progress', conclusion='cancelled'),
+                {k: v for k, v in self.main_run().items() if k != 'conclusion'},
                 self.main_run(status='completed', conclusion='failure'),
                 self.main_run(status='completed', conclusion='cancelled')]
             code, output = run_worker(101)

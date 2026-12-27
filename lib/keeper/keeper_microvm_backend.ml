@@ -54,10 +54,10 @@ let cli_name : type a. a runtime -> string = function
    the one its TOML declared. Returning [None] makes that a refusal the
    operator sees at boot. *)
 type recipe_delivery =
+  | Imports_kernel_rootfs
   | On_stdin
   | In_a_context_directory
   | Builds_no_images
-  | Imports_kernel_rootfs
 
 (* nerdctl accepts a Dockerfile recipe on stdin. *)
 let recipe_delivery = function
@@ -71,8 +71,8 @@ type exec_runtime =
   | Nerdctl_kata_exec
 
 type request_delivery =
-  | Guest_agent
   | Firecracker_agent
+  | Guest_agent
   | Exec_per_request of exec_runtime
 
 let request_delivery = function

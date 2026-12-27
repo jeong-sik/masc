@@ -39,7 +39,7 @@ val ensure_apple_volume :
   timeout_sec:float -> ([> `Already_present | `Created ], string) result
 
 val ensure_work_volume_for :
-  Keeper_microvm_backend.t ->
+  Keeper_microvm_backend.container ->
   volume_name:string ->
   size:string ->
   timeout_sec:float ->

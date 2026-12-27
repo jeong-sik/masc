@@ -28,6 +28,21 @@ export interface Lined {
   readonly x: number; readonly right: number
 }
 
+/** A cell of a sheet of parts: a kind of a part, at rest or in a state. */
+export interface Spot {
+  readonly x: number; readonly y: number
+  /** So much room it has from side to side. */
+  readonly width: number
+  /** So high is all that is seen in it, also what stands by the window and holds no room of its own. */
+  readonly height: number
+  /** Its picture, as a hash. None where the picture of the sheet ends above it. */
+  readonly print?: string
+  /** What tells this kind of the part from its others, as a hash. */
+  readonly like: string
+  /** The mark of the use on the page that stands for it. None where the page does not use the part. */
+  readonly at?: string
+}
+
 export interface Remembered {
   /** "390", "1440 dark" */
   readonly frame: string
@@ -47,6 +62,8 @@ export interface Remembered {
   /** By the mark of the element that holds them. */
   readonly lined: Readonly<Record<string, Lined>>
   readonly prints: Prints
+  /** By their marks, those of a sheet of parts. A page has none. */
+  readonly spots?: Readonly<Record<string, Spot>>
 }
 
 function linedOf({ blocks }: Facts): Record<string, Lined> {
@@ -72,11 +89,11 @@ function told(value: Value, values: Values, width: number): string {
   }
 }
 
-export function remember({ seen: { frame, whole, facts, nodes, worn, prints, counts } }: Pick<Shown, 'seen'>, values: Values, built: Built, specimen = false): Remembered {
+export function remember({ seen: { frame, whole, facts, nodes, worn, prints, counts }, parts }: Pick<Shown, 'seen' | 'parts'>, values: Values, built: Built, specimen = false): Remembered {
   const named = ({ light, dark, needs, text }: Settled): Named => {
     const value = (frame.dark ? dark : undefined) ?? light, fluid = value.kind === 'number' && value.narrow !== value.wide && values.has(SCREEN)
     return { kind: value.kind, is: told(value, values, screenIn(frame)), needs: fluid ? [...needs, SCREEN] : needs, text }
   }
   const names = Object.fromEntries([...values].map(([name, settled]) => [name, named(settled)]))
-  return { frame: nameOf(frame), ...(specimen ? { specimen } : {}), width: whole.width, height: whole.height, long: lengthOf(frame, facts.height), names, nodes, worn, many: { sizes: counts.sizes.length, weights: counts.weights.length, faces: counts.faces.length }, built, lined: linedOf(facts), prints }
+  return { frame: nameOf(frame), ...(specimen ? { specimen } : {}), width: whole.width, height: whole.height, long: lengthOf(frame, facts.height), names, nodes, worn, many: { sizes: counts.sizes.length, weights: counts.weights.length, faces: counts.faces.length }, built, lined: linedOf(facts), prints, ...(parts ? { spots: parts.came.spots } : {}) }
 }

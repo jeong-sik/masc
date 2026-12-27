@@ -7,7 +7,14 @@ import { type Finding, type Kind, KINDS, type Step, type Traced, type What } fro
 import { type Laid, ROOTS, type Thing } from './laid.ts'
 import { between, called, listed, marks, px, step } from './say.ts'
 
-export interface Framed { readonly frame: string; readonly laid: Laid; readonly findings: readonly Finding[]; readonly trace: (key: string) => Traced }
+export interface Framed {
+  readonly frame: string
+  /** The sheet of parts that it was taken out of, where it is one of the states there. */
+  readonly sheet?: string
+  readonly laid: Laid
+  readonly findings: readonly Finding[]
+  readonly trace: (key: string) => Traced
+}
 
 /** What some elements did in one frame, for the same reason. */
 interface Group {
@@ -110,9 +117,10 @@ function together(frames: readonly Framed[], found: readonly ReadonlyMap<string 
   /** The order of the text, and then those that are gone. */
   const order = new Map([...looks(after), ...looks(before).map(mark => `was ${mark}`)].map((mark, i) => [mark, i]))
   return found.map((here, i) => {
-    const { things, page } = frames[i]!.laid, known = new Set([...page, ...things].map(t => t.mark))
+    const { sheet, laid: { things, page } } = frames[i]!, known = new Set([...page, ...things].map(t => t.mark))
     return [...here].map(([id, way]): Way => {
-      if (typeof id === 'number' || !ITS_OWN.has(way[0]!.kind)) return way
+      // A part that is not in a state has no place there either.
+      if (typeof id === 'number' || (sheet === undefined && !ITS_OWN.has(way[0]!.kind))) return way
       const more = new Map(found.flatMap(there => there.get(id) ?? []).flatMap(f => (f.thing && !known.has(f.thing.mark) ? [[f.thing.mark, f]] : [])))
       for (const { thing } of way) more.delete(thing!.mark)
       return more.size ? [...way, ...more.values()].sort((a, b) => placeIn(order, a.thing!.mark) - placeIn(order, b.thing!.mark)) : way
@@ -162,7 +170,7 @@ function groupsOf(frames: readonly Framed[], order: Order): readonly (readonly G
 /** What the same elements did is told in one line. */
 const TOGETHER: readonly Kind[] = ['words', 'lines', 'letters', 'colour', 'look', 'size', 'place']
 
-interface Line extends Pick<Group, 'key' | 'kind' | 'things' | 'who' | 'always'> {
+interface Gathered extends Pick<Group, 'key' | 'kind' | 'things' | 'who' | 'always'> {
   /** The place of its first element on the page. */
   readonly at: number
   /** What is said of each kind in each frame. */
@@ -181,7 +189,7 @@ function idOf({ kind, key, things, who, always, said, rooted }: Group): string {
 }
 
 /** What is the same in all frames first, and then each frame with what only it has. */
-function phrased(said: Line['said'], frames: number): string {
+function phrased(said: Gathered['said'], frames: number): string {
   const kinds = [...said].sort((a, b) => KINDS.indexOf(a[0]) - KINDS.indexOf(b[0])), everywhere: string[] = [], own = new Map<string, string[]>()
   for (const [, byFrame] of kinds) {
     const same = byFrame.size === frames ? [...byFrame.values()].reduce((some, texts) => some.filter(text => texts.includes(text))) : []
@@ -195,16 +203,25 @@ function phrased(said: Line['said'], frames: number): string {
 
 const plural = (text: string) => text.replace(/^(is|was|says|has)\b/, verb => ({ is: 'are', was: 'were', says: 'say', has: 'have' })[verb] ?? verb)
 
+export interface Line extends Changed {
+  /** What it is about where that is no element: a name, a rule or the page. */
+  readonly about?: string
+  /** Something of that can be seen in one of the frames. */
+  readonly isSeen: boolean
+}
 /** What is said of the element `of` alone does not name it: that is for whoever tells of nothing but it. */
-export function lines(frames: readonly Framed[], of?: string): Changed[] {
-  const found = new Map<string, Line>(), speaks = new Map<string, Line>(), [one] = frames, order = new Map(one?.laid.things.map((t, i) => [t.mark, i]))
+export function lines(frames: readonly Framed[], of?: string): Line[] {
+  const found = new Map<string, Gathered>(), speaks = new Map<string, Gathered>(), [one] = frames, order = new Map(one?.laid.things.map((t, i) => [t.mark, i]))
   /** The order of the text before. In it stand those that are gone. */
   const then = new Map(Object.keys(one?.laid.before.worn.looks ?? {}).map((mark, i) => [mark, i])), groups = groupsOf(frames, order)
-  const parted = frames.flatMap(({ frame }, i) => groups[i]!.map(group => {
-    const id = idOf(group), at = order.get(group.things[0]?.mark ?? '') ?? found.size
+  const parted = frames.flatMap(({ frame, sheet = frame }, i) => groups[i]!.map(group => {
+    const id = idOf(group), at = order.get(group.things[0]?.mark ?? '') ?? found.size, where = group.things.length ? frame : sheet
     const line = found.get(id) ?? { ...group, at, said: new Map<Kind, Map<string, readonly string[]>>(), because: new Set<string>(), shown: new Set<string>() }
     found.set(id, line)
-    line.said.set(group.kind, (line.said.get(group.kind) ?? new Map<string, readonly string[]>()).set(frame, group.said))
+    const byFrame = line.said.get(group.kind) ?? new Map<string, readonly string[]>()
+    // A rule for one state changes nothing in the others.
+    if (byFrame.get(where)?.length !== 0) byFrame.set(where, group.said)
+    line.said.set(group.kind, byFrame)
     for (const key of group.keys) speaks.set(`${frame} ${key}`, line)
     return { frame, group, line }
   }))
@@ -225,9 +242,15 @@ export function lines(frames: readonly Framed[], of?: string): Changed[] {
     const inIt = [...all].filter(mark => !ROOTS.includes(mark)).sort((a, b) => placeIn(order, a) - placeIn(order, b))
     return all.size ? `; on ${listed([...(inIt.length < all.size ? ['the page'] : []), ...(inIt.length ? [marks(inIt, order)] : [])])}` : ''
   }
-  const first = (a: Line, b: Line) => KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind) || a.at - b.at
-  return [...found.values()].sort(first).map(({ key, kind, who, things, always, said, because, shown }) => {
-    const subject = who || (things.length ? named(things) : ''), whole = [always, phrased(said, frames.length)].filter(Boolean).join(kind === 'rule' ? '; ' : ': ')
-    return { key, because: [...because], say: `${[subject, things.length > 1 ? plural(whole) : whole].filter(Boolean).join(' ')}${shownOn(shown)}` }
+  /** In how many frames that can be told. Not every part comes in every state. */
+  const inMany = (things: readonly Thing[]): number => (things.length
+    ? frames.filter(({ laid: { before, after } }) => things.some(({ was, is }) => (is && after.worn.looks[is.mark]) ?? (was && before.worn.looks[was.mark]))).length
+    : new Set(frames.map(({ frame, sheet = frame }) => sheet)).size)
+  const first = (a: Gathered, b: Gathered) => KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind) || a.at - b.at, causes = new Set([...found.values()].flatMap(line => [...line.because]))
+  return [...found.values()].sort(first).map(({ key, kind, who, things, always, said, because, shown }): Line => {
+    const subject = who || (things.length ? named(things) : ''), whole = [always, phrased(said, inMany(things))].filter(Boolean).join(kind === 'rule' ? '; ' : ': ')
+    const say = `${[subject, things.length > 1 ? plural(whole) : whole].filter(Boolean).join(' ')}${shownOn(shown)}`
+    const isSeen = kind === 'rule' ? [...said.get(kind)!.values()].some(texts => !texts.length) : (kind !== 'name' && kind !== 'made') || shown.size > 0 || causes.has(key)
+    return { key, because: [...because], say, isSeen, ...(things.length ? {} : { about: [who, always].filter(Boolean).join(' ') || say }) }
   })
 }

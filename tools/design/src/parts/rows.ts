@@ -11,6 +11,8 @@ export interface Row {
   readonly part: string
   /** Its kind among those of the part, from 1. */
   readonly kind: number
+  /** What tells that kind from the others, as a hash. The numbers go by the order of the page. */
+  readonly like: string
   readonly node: Tree.Element
   /** Its mark on the page. None for a part that the page does not use, which stands here with nothing given to it. */
   readonly at: string | undefined
@@ -62,10 +64,10 @@ export function rowsOf(page: Tree.Document, parts: readonly Part[]): Rows {
   const over: { readonly part: string; readonly at: readonly string[] }[] = []
   const rows = parts.toSorted((a, b) => (a.name < b.name ? -1 : 1)).flatMap(({ name: part }): Row[] => {
     const kinds = [...Map.groupBy(drawn.filter(({ node }) => node.tagName === part), use => use.kind).values()]
-    if (!kinds.length) return partOf(`<${part}></${part}>`).childNodes.flatMap(node => (isElement(node) ? [{ part, kind: 1, node, at: undefined }] : []))
+    if (!kinds.length) return partOf(`<${part}></${part}>`).childNodes.flatMap(node => (isElement(node) ? [{ part, kind: 1, like: '', node, at: undefined }] : []))
     if (kinds.length > MOST) over.push({ part, at: kinds.slice(MOST).map(([first]) => first!.at) })
     // At rest it is to be seen as nothing has happened to it yet.
-    return kinds.slice(0, MOST).map((same, i) => { const { node, at } = same.toSorted((a, b) => a.states - b.states)[0]!; return { part, kind: i + 1, node, at } })
+    return kinds.slice(0, MOST).map((same, i) => { const { node, at, kind: like } = same.toSorted((a, b) => a.states - b.states)[0]!; return { part, kind: i + 1, like, node, at } })
   })
   return { rows, over }
 }

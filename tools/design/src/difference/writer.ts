@@ -5,7 +5,7 @@
 // outside in, so the first text that is another one on that way says who it was.
 import type { Built } from '../built.ts'
 import type { Remembered } from '../remember.ts'
-import { PAGE, partKey } from './keys.ts'
+import { elementKey, PAGE, partKey } from './keys.ts'
 import type { Laid, Paired, Thing } from './laid.ts'
 
 /** Whose work it is, and who else it can have been. */
@@ -70,8 +70,12 @@ export function writerOf({ before, after, things, text: { holder } }: Laid, { to
     // Where only one of them is a place, the other drawing has the element itself, for want of its part, or has it hidden.
     return { was, is, part, changed: here && there ? !same(built.was.parts[part], built.is.parts[part]) : !isHidden(here ? mark : other, here ? side : ACROSS[side]) }
   }
-  /** The key of an element of the sheet, or of the one in the sheet that has it drawn. */
-  const inSheet = (mark: string, side: Side): string => { const [outermost = ''] = mark.split('/'); return typed ? PAGE : side === 'is' ? outermost : to.get(outermost) ?? `was ${outermost}` }
+  /** The key of an element of the sheet, or of the one in the sheet that has it drawn. Where parts stand by themselves, that is what the page writes there, or the use that stands for its kind. */
+  const inSheet = (mark: string, side: Side): string => {
+    const [outermost = ''] = mark.split('/'), now = side === 'is' ? outermost : to.get(outermost)
+    if (typed) return PAGE
+    return (side === 'is' ? after : before).spots?.[outermost]?.at ?? elementKey(now ?? `was ${outermost}`)
+  }
   /** The key of the text that it is written in. */
   const textOf = (mark: string, side: Side): string => { const site = siteAt(above(mark), side); return site && (site.changed || !typed) ? partKey(site.part) : inSheet(mark, side) }
   /** Who asks for another part with it than the other text does. */

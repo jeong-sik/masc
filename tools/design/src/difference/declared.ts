@@ -103,11 +103,12 @@ const BEGINS: Readonly<Record<RuleChange['kind'], string>> = { changed: 'the rul
 /**
  * `typed` when the sheet was typed anew, and its parts may have come with it.
  * Then no rule is told on its own. `isAsBefore` says of an element that the
- * pictures show it as it was. Where they do not, and nothing that is told hangs
- * on a rule either, nobody knows what came of it, and nothing is said of that.
+ * pictures show it as it was. Where they do not, or it is not given, and nothing
+ * that is told hangs on a rule either, nobody knows what came of it, and nothing
+ * is said of that.
  */
-export function rules({ rules: all, shown, wearers }: Causes, typed: boolean, isAsBefore: (thing: Thing) => boolean): Finding[] {
-  const isIdle = (change: RuleChange) => !typed && !shown.has(change.rule) && wearers(change).every(isAsBefore)
+export function rules({ rules: all, shown, wearers }: Causes, typed: boolean, isAsBefore: ((thing: Thing) => boolean) | undefined): Finding[] {
+  const isIdle = (change: RuleChange) => !typed && !!isAsBefore && !shown.has(change.rule) && wearers(change).every(isAsBefore)
   const named = ({ when, selector }: Rule) => `${when ? `${when} ` : ''}${selector}`
   const told = (of: string, who: string, always: string, text: string): Finding => {
     const sheet = of === 'sheet'

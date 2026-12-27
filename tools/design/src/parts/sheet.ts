@@ -3,7 +3,7 @@
 // known only in the browser, where those are taken out again.
 import type { DefaultTreeAdapterTypes as Tree } from 'parse5'
 import { type Asset, bodyOf, type Composed, furnish, markupOf, misplacedIn, picture, type Sheet } from '../compose.ts'
-import { expand, marksIn, type Part } from '../expand.ts'
+import { expand, MARK, marksIn, type Part } from '../expand.ts'
 import { DESK } from '../frames.ts'
 import { attributeOf, element, isElement, isText, nodesOf, pageOf } from '../tree.ts'
 import { vainIn } from '../vain.ts'
@@ -68,9 +68,11 @@ const BY_ID: ReadonlySet<string> = new Set([
   ...['controls', 'labelledby', 'describedby', 'owns', 'activedescendant', 'details', 'errormessage'].map(name => `aria-${name}`),
 ])
 
+/** What the ids in a cell end with. */
+export const endOf = (cell: string): string => `-${cell.replaceAll(':', '-')}`
 /** One use stands in many cells. Its ids and its groups are its own in each, or a press in one would open or choose something in another. */
 function setApart(cell: Tree.Element, name: string): void {
-  const all = [...nodesOf(cell)].filter(isElement), ids = new Set(all.flatMap(e => attributeOf(e, 'id') ?? [])), end = `-${name.replaceAll(':', '-')}`
+  const all = [...nodesOf(cell)].filter(isElement), ids = new Set(all.flatMap(e => attributeOf(e, 'id') ?? [])), end = endOf(name)
   const own = (id: string) => (ids.has(id) ? id + end : id)
   for (const e of all) {
     const isInGroup = e.tagName === 'details' || attributeOf(e, 'type') === 'radio'
@@ -86,26 +88,26 @@ function setApart(cell: Tree.Element, name: string): void {
 }
 
 const PICTURES = 'design-pictures/'
-/** The shapes that a page keeps for all its drawings, such as those of its icons. */
-const shapesIn = (page: Tree.Document): Tree.Element[] => [...nodesOf(page)].filter(isElement).flatMap(node => {
-  const kept = node.tagName === 'svg' ? node.childNodes.filter(n => n.nodeName === 'symbol' || n.nodeName === 'defs') : []
-  return kept.length ? [{ ...node, attrs: [{ name: 'style', value: 'position: absolute; width: 0; height: 0' }], childNodes: kept }] : []
+/** The shapes that a page keeps for all its drawings, such as those of its icons. By their marks a difference finds where they were written. */
+const shapesIn = (page: Tree.Document, marks: ReadonlyMap<number, string>): Tree.Element[] => [...nodesOf(page)].filter(isElement).flatMap(node => {
+  const kept = node.tagName === 'svg' ? node.childNodes.filter(n => n.nodeName === 'symbol' || n.nodeName === 'defs') : [], mark = marks.get(node.sourceCodeLocation?.startOffset ?? -1)
+  return kept.length ? [{ ...node, attrs: [...(mark ? [{ name: MARK, value: mark }] : []), { name: 'style', value: 'position: absolute; width: 0; height: 0' }], childNodes: kept }] : []
 })
 
 /** `html` is the page of the draft, and only what it writes in its parts comes from there: its own styles do not go out with a part. */
 export function sheetOf({ html, lang, css, parts: texts, assets }: Sheet): Kit {
-  const written = pageOf(html), { rows, over } = rowsOf(written, texts), marks = [...marksIn(written)], page = pageOf(''), body = bodyOf(page)
+  const written = pageOf(html), { rows, over } = rowsOf(written, texts), marks = marksIn(written), page = pageOf(''), body = bodyOf(page)
   const cells = rows.flatMap((_, row) => SEATS.map((seat): Cell => ({ row, seat }))), names = cells.map(({ row, seat }) => markOf(rows[row]!, seat))
   const marksOf = new Map<Tree.ChildNode, ReadonlyMap<number, string>>()
   for (const [i, { row }] of cells.entries()) {
     const { node, at } = rows[row]!, name = names[i]!, { startOffset: from = 0, endOffset: to = 0 } = node.sourceCodeLocation ?? {}, cell = inCell(node)
-    const given = at === undefined ? [] : marks.filter(([where]) => where > from && where < to)
+    const given = at === undefined ? [] : [...marks].filter(([where]) => where > from && where < to)
     marksOf.set(cell, new Map<number, string>([[from, name], ...given.map(([where, mark]): [number, string] => [where, `${mark}@${name}`])]))
     body.childNodes.push(cell)
   }
   const { told: parts, styles } = expand(body, cell => marksOf.get(cell) ?? new Map(), texts)
   for (const [i, cell] of body.childNodes.entries()) if (isElement(cell)) setApart(cell, names[i]!)
-  body.childNodes.unshift(...shapesIn(written))
+  body.childNodes.unshift(...shapesIn(written, marks))
   for (const { style } of styles) for (const node of style.childNodes) if (isText(node)) node.value = byBeginning(atDesk(node.value))
   const { stilled } = furnish(page, { lang, css: atDesk(css) + CELLS }, styles), misplaced = misplacedIn(page), vain = vainIn(page, parts.used)
   const missing = picture(page, name => (assets.has(name) ? PICTURES + name : undefined)), brings = new Map([...assets].map(([name, asset]) => [PICTURES + name, asset]))

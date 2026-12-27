@@ -1,15 +1,18 @@
 // Brings the cells of a sheet of parts into their states and to their places,
 // and looks at it. Every state there is a true one, brought about as a hand would.
+import { hash } from '../built.ts'
 import { type Able, HELD, readAble, waitedOn } from '../eyes/able.ts'
 import type { Check, Measured } from '../eyes/checks.ts'
 import { holding } from '../eyes/hold.ts'
-import type { Drawing, Frame, Seen } from '../eyes/look.ts'
+import type { Drawing, Frame, Region, Seen } from '../eyes/look.ts'
 import { type Noticed, noticed } from '../eyes/noticed.ts'
 import type { Pixels } from '../eyes/png.ts'
+import { prints } from '../eyes/prints.ts'
 import { MARK, OURS } from '../expand.ts'
 import type { State } from '../protocol.ts'
+import type { Spot } from '../remember.ts'
 import { ONE_BY_ONE } from '../states.ts'
-import { count, findHung, isListOpen, label, leave, listsIn, movingIn, opensElsewhere, place, reachesAt, selectorsIn } from './cells.ts'
+import { count, findHung, isListOpen, label, leave, listsIn, movingIn, opensElsewhere, paintApart, place, reachesAt, selectorsIn } from './cells.ts'
 import { COLUMN, layOut, type Place, type Seat, WIDTHS } from './layout.ts'
 import { CELL } from './rows.ts'
 import { atRest, type Kit, markOf, stateAt } from './sheet.ts'
@@ -32,9 +35,11 @@ export interface Came {
   readonly shut: readonly { readonly row: number; readonly isDrawn: boolean }[]
   /** Those in which something opens that stands by the window. */
   readonly hung: readonly number[]
+  /** Its cells, by their marks. */
+  readonly spots: Readonly<Record<string, Spot>>
 }
 
-const NTH = `${OURS}nth`, HUNG = `${OURS}hung`
+const NTH = `${OURS}nth`, HUNG = `${OURS}hung`, APART = `${OURS}apart`
 /** What opens can hold the only field of a part, so it is asked after that what can be disabled. */
 const IN_TURN: readonly State[] = ['hover', 'focus', 'pressed', 'open', 'checked', 'disabled', 'wrong']
 /** Of these one element in a cell is so at a time. */
@@ -56,6 +61,11 @@ function cut({ width, channels, data }: Pixels, x: number, y: number, w: number,
   const some = new Uint8Array(w * h * channels)
   for (let row = 0; row < h; row++) some.set(data.subarray(((y + row) * width + x) * channels, ((y + row) * width + x + w) * channels), row * w * channels)
   return { width: w, height: h, channels, data: some }
+}
+/** The same for the same picture, wherever on the sheet it is. */
+function printOf(points: Pixels, { x, y, width, height }: Region): string | undefined {
+  const left = Math.max(0, Math.floor(x)), top = Math.max(0, Math.floor(y)), w = Math.min(points.width, Math.ceil(x + width)) - left, h = Math.min(points.height, Math.ceil(y + height)) - top
+  return w > 0 && h > 0 ? hash(`${w}x${h} ${prints(cut(points, left, top, w, h)).tiles}`) : undefined
 }
 function noticedAt(points: Pixels, before: Place, after: Place, line: number): Noticed | undefined {
   const both = [before, after], left = Math.floor(Math.min(...both.map(p => p.reach.left))) - EDGE, top = Math.floor(Math.min(...both.map(p => p.reach.top))) - EDGE
@@ -102,7 +112,10 @@ export async function setOut(drawing: Drawing, dress: (frame: Frame) => Promise<
   await run(place, places, WIDTHS.at(-1)!, CELL, HUNG)
   await dress(last)
   await openList()
-  const seen = await drawing.see(last), whole = { ...seen.whole, width: laid.width }, points = await drawing.pixels(whole, 1)
+  const seen = await drawing.see(last), whole = { ...seen.whole, width: laid.width }
+  await run(paintApart, true, CELL, APART)
+  const points = await drawing.pixels(whole, 1)
+  await run(paintApart, false, CELL, APART)
   const isOpen = list !== undefined && await run(isListOpen, kept.indexOf(list), CELL)
   const placeOf = new Map(cells.map(({ row, seat }, i) => [`${row} ${seat}`, places[i]!]))
   const tried = cells.flatMap(({ row, seat }, i): Tried[] => {
@@ -122,5 +135,9 @@ export async function setOut(drawing: Drawing, dress: (frame: Frame) => Promise<
   })
   await run(label, said, [...boxes, ...laid.blocks.map(({ part, y, height }) => ({ mark: part, x: 0, y, width: laid.width, height }))], MARK)
   const shut = lists.filter(({ cell }) => cell !== list || !isOpen).map(({ cell, isDrawn }) => ({ row: all[cell]!.row, isDrawn }))
-  return { seen: { ...seen, frame: { ...seen.frame, width: laid.width }, whole, ends: undefined, room: undefined, measured }, came: { tried, live, shut, hung: hung.map(n => cells[n]!.row) } }
+  const spots = Object.fromEntries(boxes.map(({ mark, ...box }, i): [string, Spot] => {
+    const { x, y, width, reach } = places[i]!, { at, like } = rows[cells[i]!.row]!, print = printOf(points, box)
+    return [mark, { x, y, width, height: Math.ceil(reach.bottom - reach.top), like, ...(print === undefined ? {} : { print }), ...(at === undefined ? {} : { at }) }]
+  }))
+  return { seen: { ...seen, frame: { ...seen.frame, width: laid.width }, whole, ends: undefined, room: undefined, measured }, came: { tried, live, shut, spots, hung: hung.map(n => cells[n]!.row) } }
 }

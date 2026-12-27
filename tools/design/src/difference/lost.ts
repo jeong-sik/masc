@@ -15,6 +15,7 @@ import type { Causes } from './causes.ts'
 import { dubbed } from './classes.ts'
 import { ALIGNED, type Along, bounded, type Broken, type Chains, chains, edgesOf, type Kept, kept, SEEN, type Side } from './edges.ts'
 import type { Finding } from './finding.ts'
+import { elementKey } from './keys.ts'
 import type { Laid, Thing } from './laid.ts'
 import { called, px } from './say.ts'
 import type { Wrote } from './wrote.ts'
@@ -113,7 +114,7 @@ export function lost(laid: Laid, causes: Causes, wrote: Wrote): Finding[] {
   const names = new Set(causes.names.flatMap(({ name }) => (causes.still.has(name) ? [] : [name])))
   /** What was done to an element itself that can have moved its edges. */
   const itself = (t: Thing, along: Along): string[] => [
-    ...[...causes.of(t, movable[along]), wrote.room(t) ?? ''].filter(key => key === t.mark || names.has(key)), ...(dubbed(laid, t, movable[along]) ? [t.mark] : []),
+    ...[...causes.of(t, movable[along]), wrote.room(t) ?? ''].filter(key => key === elementKey(t.mark) || names.has(key)), ...(dubbed(laid, t, movable[along]) ? [elementKey(t.mark)] : []),
   ]
   /** An element, and all in its words that stand at that edge of them. Whatever is done to one of these moves the edge. */
   const edging = (t: Thing, side: Side): readonly Thing[] => {
@@ -141,7 +142,7 @@ export function lost(laid: Laid, causes: Causes, wrote: Wrote): Finding[] {
     const went = beyond ? [] : all.map(o => kept(o, axisOf(o.side)))
     return {
       key: `${pair.join(' ')} ${side}`, kind: 'lost', thing: a,
-      hangs: [...two.flatMap(({ thing, along }) => itself(thing, along)), ...all.flatMap(relaid), ...(went.every(keys => keys.size) ? went.flatMap(keys => [...keys]) : [])], or: two.flatMap(({ thing }) => (wrote.swapped(thing) ? [thing.mark] : [])),
+      hangs: [...two.flatMap(({ thing, along }) => itself(thing, along)), ...all.flatMap(relaid), ...(went.every(keys => keys.size) ? went.flatMap(keys => [...keys]) : [])], or: two.flatMap(({ thing }) => (wrote.swapped(thing) ? [elementKey(thing.mark)] : [])),
       what: beyond ? { always: `now ends beyond ${called(b)} and all else above and below it`, text: `by ${px(far)}px${also}` }
         : { always: `${many} no longer in line with ${edge} of ${called(b)}`, text: `${px(Math.abs(far))}px ${far > 0 ? on : back}${also}` },
     }

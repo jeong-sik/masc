@@ -554,3 +554,51 @@ test('a page that nests deeper than a function can call itself is told like any 
   assert.ok(followed.length > 0)
   assert.deepEqual(unasked, [])
 })
+
+/** On their sheet the note stands above the menus, of which there are two kinds. What a menu opens hangs below it there. */
+const SET: Page = {
+  foundation: SPACES,
+  html: `<main><h1>Bread</h1><a-note><p>Open on Thursday</p></a-note>
+<act-menu id="one">Order</act-menu><act-menu id="two" look="quiet">Later</act-menu><act-menu id="three">Fetch</act-menu></main>`,
+  parts: {
+    'a-note': '<style>.note{padding:var(--gap);border:1px solid var(--line)}</style><section class="note"><slot></slot></section>',
+    'act-menu': `<style>.act{padding:12px 20px;color:#fff;background:#1d4ed8} .quiet{color:#1d4ed8;background:#fff} .act:hover{color:#fff;background:#1e3a8a} .list{width:160px;padding:var(--gap)}</style>
+<div><button type="button" class="act {look=loud}" popovertarget="{id}"><slot></slot></button><div class="list" popover id="{id}">Rye, oat and fig</div></div>`,
+  },
+}
+const HIGHER: Change = { edits: [{ in: 'a-note', old: 'padding:var(--gap)', new: 'padding:60px' }] }
+
+test('whatever comes of a change on the sheet of parts leads back to it, too', PATIENT, async t => {
+  const set = await studio(t, SET, ['390', 'parts']), foundation = SPACES.replace('gap = 8px', 'gap = 30px')
+  await leadBack(t, set, {
+    'the look of a part in one state': { edits: [{ in: 'act-menu', old: '#1e3a8a', new: '#7c2d12' }] },
+    'a part that is higher': HIGHER,
+    'a part that is wider than its column now': { edits: [{ in: 'act-menu', old: 'padding:12px 20px', new: 'padding:12px 120px' }] },
+    'a name of the foundation': { foundation },
+    'other words in a use': { edits: [{ in: 'e5', old: 'Order', new: 'Order now' }] },
+    'what the page writes in a use': { edits: [{ in: 'e4', old: 'Thursday', new: 'Friday' }, { put: '<p>Closed on Monday</p>', where: 'after', of: 'e4' }] },
+    'states that a part has now': { edits: [{ in: 'a-note', old: '</section>', new: '<button type="button">More</button></section>' }] },
+    'a kind that is new': { edits: [{ put: '<act-menu id="four" look="wide">Now</act-menu>', where: 'before', of: 'e5' }] },
+    'a kind that another use stands for now': { edits: [{ remove: 'e5' }] },
+    'a new use that stands for its kind now': { edits: [{ put: '<act-menu id="four">Now</act-menu>', where: 'before', of: 'e5' }] },
+    'a page typed anew': { html: SET.html.replace('Later', 'Tomorrow').replace('<h1>', '<p>Closed on Monday</p><h1>') },
+  })
+  // The page and the sheet both show it.
+  assert.equal(keys((await set.after({ foundation })).changes).filter(key => key === 'gap').length, 1)
+})
+
+test('what was done to a part is told once for all of its states, and nothing of those that only gave way to it', PATIENT, async t => {
+  const { after } = await studio(t, SET, ['parts']), { changes } = await after({ edits: [{ in: 'act-menu', old: '#1e3a8a', new: '#7c2d12' }] })
+  assert.deepEqual(keys(changes), ['<act-menu>', 'act-menu/e2 colour'])
+  assert.match(changes[1]!.say, /\bhover\b/)
+  assert.doesNotMatch(changes[1]!.say, /\brest\b/)
+  // Menus of another width are not held against those before, so nobody knows what this comes to in the picture.
+  const { asked } = await after({ edits: [{ in: 'act-menu', old: 'padding:12px 20px', new: 'padding:12px 120px' }] })
+  assert.deepEqual([keys(asked), asked.some(({ say }) => say.includes('nothing'))], [['<act-menu>'], false])
+  // All menus lie lower, and with them what they open.
+  const higher = await after(HIGHER)
+  assert.deepEqual(higher.changes.filter(({ key, say }) => `${key} ${say}`.includes('act-menu')), [])
+  assert.ok(higher.same.length === 1 && higher.same[0]!.includes('a-note') && !higher.same[0]!.includes('act-menu'), higher.same[0])
+  // The second kind is the only one now, and goes by the number of the first.
+  assert.deepEqual(keys((await after({ edits: [{ remove: 'e5' }, { remove: 'e7' }] })).changes), ['was e5'])
+})

@@ -3,7 +3,7 @@
 import { hashes, TILE } from '../eyes/prints.ts'
 import type { Remembered } from '../remember.ts'
 import type { Finding } from './finding.ts'
-import type { Laid, One, Thing } from './laid.ts'
+import { cellOf, type Laid, type One, type Thing } from './laid.ts'
 import { bounded } from './edges.ts'
 import { between, called, listed, px, sized } from './say.ts'
 import type { Other } from './shared.ts'
@@ -79,6 +79,8 @@ function nudged({ was, is }: Thing): boolean {
 /** `shared` tells what an element shows from elsewhere. */
 export function unexplained(laid: Laid, findings: readonly Finding[], shared: (thing: Thing) => Other | undefined): Finding[] {
   const { before, after, things, page } = laid
+  // Of a sheet of parts, `byState` tells which of them look as they did.
+  if (after.spots) return []
   const tiles = differing(before, after)
   // How the page itself looks shows everywhere, and a picture behind it is stretched with it, as is what it draws beside its words, such
   // as a frame around all that it holds. How it lays that out shows in where it lies.
@@ -120,6 +122,9 @@ export function unexplained(laid: Laid, findings: readonly Finding[], shared: (t
 
 /** Whether the pictures show an element as they did: where it was, and with nothing in it or around it that is another. */
 export function asBefore({ before, after, page, homes }: Laid): (thing: Thing) => boolean {
+  const { spots } = after
+  // A cell lies elsewhere as soon as one above it is higher, and has a picture of its own.
+  if (spots) return ({ is }) => { const cell = is ? cellOf(is) : '', print = spots[cell]?.print; return print !== undefined && print === before.spots?.[cell]?.print }
   const all = differing(before, after).map(tile => boxOf([tile]))
   return thing => {
     const { was, is } = thing

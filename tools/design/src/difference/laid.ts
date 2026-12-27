@@ -2,6 +2,7 @@
 // what holds what.
 import type { Placed } from '../eyes/nodes.ts'
 import type { Dress, Look } from '../eyes/worn.ts'
+import { markOf, readMark } from '../parts/sheet.ts'
 import type { Lined, Remembered } from '../remember.ts'
 import { type Item, matched } from './match.ts'
 
@@ -56,7 +57,10 @@ export interface Laid {
 const known = ({ worn: { looks }, built: { places } }: Remembered): ReadonlySet<string> =>
   new Set([...Object.keys(looks), ...Object.entries(places).flatMap(([mark, { fills, draws }]) => [mark, ...draws, ...Object.values(fills).flatMap(marks => marks ?? [])])])
 
-/** The marks of one drawing with those of the other, for all that is in both texts, drawn or not. What a part draws is named after its place. */
+/**
+ * The marks of one drawing with those of the other, for all that is in both texts, drawn or not. What a part draws is
+ * named after its place. On a sheet of parts that is a cell, and what the page writes in it has its own mark before that.
+ */
 function carried(from: Remembered, to: Remembered, marks: Marks): [string, string][] {
   const other = new Map(marks), [here, there] = [from.built, to.built], seen = known(to)
   const told = new Set(marks.flatMap(([mark]) => (mark.includes('/') ? [mark.split('/')[0]!] : []))), kept = new Set(Object.keys(here.parts).filter(part => JSON.stringify(here.parts[part]) === JSON.stringify(there.parts[part])))
@@ -64,8 +68,8 @@ function carried(from: Remembered, to: Remembered, marks: Marks): [string, strin
   const goes = (part: string, step: string, at: string): string | undefined =>
     told.has(part) ? other.get(`${part}/${step}`)?.split('/')[1] : kept.has(part) || seen.has(`${at}/${step}`) ? step : undefined
   return [...known(from)].flatMap((mark): [string, string][] => {
-    const [first = '', ...steps] = mark.split('/')
-    let at = first, went = other.get(first)
+    const [first = '', ...steps] = mark.split('/'), [written = '', cell] = first.split('@'), now = other.get(written)
+    let at = first, went = to.spots?.[first] ? first : cell === undefined ? now : now && `${now}@${cell}`
     for (const step of steps) {
       const { part } = here.places[at]!, next: string | undefined = went !== undefined && there.places[went]?.part === part ? goes(part, step, went) : undefined
       went = next && `${went}/${next}`
@@ -90,6 +94,9 @@ const items = (all: readonly Remembered[]): Item[] => {
 const written = ({ worn: { looks, rules }, built, nodes }: Remembered) =>
   JSON.stringify([Object.entries(looks).map(([mark, { attributes, words, inner }]) => [mark, attributes, words, inner]), nodes.map(n => n.words), built, rules])
 
+/** The cell that something on a sheet of parts stands in. A page has none. */
+export const cellOf = ({ mark }: { readonly mark: string }): string => { const read = readMark(mark); return read ? markOf(read) : '' }
+
 export interface Paired {
   /** By their marks before, the marks after of all that is in both texts. One that is not drawn can be among them. */
   readonly to: ReadonlyMap<string, string>
@@ -107,8 +114,9 @@ export function paired(before: readonly Remembered[], after: readonly Remembered
   if (marks) return { to: new Map([...carried(was, is, marks), ...carried(is, was, marks.map(([b, a]) => [a, b])).map(([a, b]): [string, string] => [b, a])]) }
   // The same text stands for itself, also where two of its elements say the same.
   if (written(was) === written(is)) return { to: new Map(Object.keys(was.worn.looks).map(m => [m, m])) }
-  const olds = items(before), news = items(after)
-  return { to: matched(olds, news), typed: [olds.length, news.length] }
+  const olds = items(before), news = items(after), theirs = Map.groupBy(news, cellOf)
+  // What a part draws is looked for in no other part.
+  return { to: new Map([...Map.groupBy(olds, cellOf)].flatMap(([cell, all]) => [...matched(all, theirs.get(cell) ?? [])])), typed: [olds.length, news.length] }
 }
 
 /** The page itself. */

@@ -105,7 +105,7 @@ export function wroteIn(both: Laid, which: Paired): Wrote {
     other.set(t, by === PAGE ? t.mark : by)
     if (!is) findings.push({ ...told(t, by), what: { always: 'is gone', text: '', enclosed: enclosed(t, 'was') } })
     else if (is.node || !waits(t)) {
-      const at = is.node ? `${sized(is.node.w, is.node.h)} at x ${px(is.node.x)}, y ${px(is.node.y)}` : heldBy(t, 'is').some(o => o.is?.node) ? 'without a box' : 'not drawn'
+      const at = is.node ? `${sized(is.node.w, is.node.h)}${after.spots ? '' : ` at x ${px(is.node.x)}, y ${px(is.node.y)}`}` : heldBy(t, 'is').some(o => o.is?.node) ? 'without a box' : 'not drawn'
       findings.push({ ...told(t, by), what: { always: 'is new', text: at, enclosed: enclosed(t, 'is') } })
     }
   }

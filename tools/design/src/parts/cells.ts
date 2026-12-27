@@ -108,6 +108,16 @@ export function place(places: readonly Place[], widest: number, CELL: string, HU
 }
 place.uses = [hang]
 
+/**
+ * Has each cell painted by itself, or all of them as one again. A browser paints a page in tiles, and what lies over the
+ * edge of two comes out otherwise by a step, so a cell that only gave way would have another picture.
+ */
+export function paintApart(isApart: boolean, CELL: string, APART: string): void {
+  if (!isApart) { document.getElementById(APART)?.remove(); return }
+  const alone = '{ will-change: transform !important }'
+  document.head.append(Object.assign(document.createElement('style'), { id: APART, textContent: `${CELL}, :popover-open, :modal ${alone} ::picker(select) ${alone}` }))
+}
+
 /** Writes on the sheet what stands where. All has been measured by then, so none of this is taken for a part. `boxes` are what is shown by a mark; of two with one mark the last is. */
 export function label(names: readonly { readonly x: number; readonly y: number; readonly text: string; readonly isPart: boolean }[], boxes: readonly Box[], MARK: string): void {
   const colour = getComputedStyle(document.body).color

@@ -3,6 +3,7 @@ import { signal } from '@preact/signals-react'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { h } from '../../../lib/html'
+import { chatPictureOf, resolveRoute } from '../../../routes/router'
 import { asksOnStage, hitlSourceStatus, pendingAsks, type PendingAskItem } from '../../../shell/shell-state'
 import type { Candle } from '../../../flow-views/candle'
 import type { MoveQuestion, MoveWords } from './lane-moves'
@@ -65,7 +66,7 @@ function fakeLook(name: string, over: Partial<Drawing> = {}, cards?: string) {
       return { draw: () => false, box: () => ({ x: 10, y: 10, width: 20, height: 20 }), ...over }
     },
   }
-  const entry: LaneLook = { name, ground: 'black', ink: 'white', accent: 'gold', small: '', load: async () => module, loadCards: async () => cards ?? '' }
+  const entry: LaneLook = { id: 'quiet', name, ground: 'black', ink: 'white', accent: 'gold', small: '', load: async () => module, loadCards: async () => cards ?? '' }
   return { entry, stages, stage: () => { const last = stages.at(-1); if (last === undefined) throw new Error('not mounted'); return last } }
 }
 
@@ -474,12 +475,14 @@ describe('LookFrame', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
     const one = fakeLook('하나', {}, '.lk-card { color: teal }')
     const two = fakeLook('둘', {}, '.lk-card { color: coral }')
+    const next: LaneLook = { ...two.entry, id: 'lodge' }
     const { wear, onFail } = setUp(one.entry)
     await waitFor(() => expect(one.stages).toHaveLength(1))
-    act(() => { one.stage().hand.open(NEWS) })
+    act(() => { one.stage().hand.open(ADA) })
     const card = screen.getByRole('dialog')
+    const destination = () => resolveRoute(within(card).getByRole<HTMLAnchorElement>('link').hash)
     const firstSheet = document.adoptedStyleSheets.at(-1)!
-    wear({ ...two.entry, loadCards: () => Promise.reject(new Error('theme unavailable')) })
+    wear({ ...next, loadCards: () => Promise.reject(new Error('theme unavailable')) })
     await screen.findByRole('button', { name: '새로고침' })
     expect(screen.getByRole('dialog')).toBe(card)
     expect(screen.getByTestId('lanes-look').getAttribute('aria-label')).toBe(one.entry.name)
@@ -487,9 +490,13 @@ describe('LookFrame', () => {
     expect(one.stage().signal.aborted).toBe(false)
     expect(two.stages).toHaveLength(0)
     expect(onFail).not.toHaveBeenCalled()
-    wear(two.entry)
+    expect(chatPictureOf(destination().query)).toBe(one.entry.id)
+    const path = destination().path
+    wear(next)
     await waitFor(() => expect(two.stages).toHaveLength(1))
     expect(screen.getByRole('dialog')).toBe(card)
+    expect(destination().path).toBe(path)
+    expect(chatPictureOf(destination().query)).toBe(next.id)
     expect(screen.getByTestId('lanes-look').getAttribute('aria-label')).toBe(two.entry.name)
     expect(one.stage().signal.aborted).toBe(true)
     expect(document.adoptedStyleSheets).not.toContain(firstSheet)

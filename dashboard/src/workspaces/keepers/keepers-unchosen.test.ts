@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import { resourceCache } from '../../core/resource-cache'
 import { html } from '../../lib/html'
-import { resetRouterForTests } from '../../routes/router'
+import { currentRoute, navigate, resetRouterForTests } from '../../routes/router'
 import { resetShellStateForTests, viewportWidth } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import {
@@ -54,7 +54,10 @@ it('opens with the first Keeper of the list while none is chosen, and stays with
     if (isKeepersTurnsGqlUrl(url, init)) return Response.json(makeKeepersTurnsGqlEnvelope({ keepers: [] }))
     return Response.json({ operations: [], messages: [], rows: [], keepers: [] })
   }))
-  const view = render(html`<${RoutedScreen} screen=${KeepersWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+  resetRouterForTests('/keepers?scope=operator')
+  const screen = () => html`<${RoutedScreen} screen=${KeepersWorkspace} subroute=${currentRoute.value.subroute}
+    entityId=${currentRoute.value.entityId} entityTab=${currentRoute.value.entityTab} onNavigate=${navigate} onInspect=${vi.fn()} />`
+  const view = render(screen())
   const names = () => [...view.container.querySelectorAll<HTMLElement>('.kp-roster-row')].map((row) => row.dataset.keeper)
   const shown = () => view.container.querySelector<HTMLElement>('.kp-roster-row[data-selected="true"]')?.dataset.keeper
   await waitFor(() => expect(names()).toEqual(['moe', 'zoe', 'ada']))
@@ -64,4 +67,16 @@ it('opens with the first Keeper of the list while none is chosen, and stays with
   await act(async () => { await loadKeeperRosterSource('listing', 'manual') })
   await waitFor(() => expect(names()).toEqual(['ada', 'moe', 'zoe']))
   expect(shown()).toBe('moe')
+
+  const picture = await view.findByRole('combobox', { name: '대화 그림' })
+  fireEvent.change(picture, { target: { value: 'lodge' } })
+  expect(currentRoute.value.path).toBe('/keepers/moe/chat')
+  expect(currentRoute.value.query).toEqual({ scope: 'operator', chatPicture: 'lodge' })
+  view.rerender(screen())
+  expect(shown()).toBe('moe')
+  keepers = keepers.filter(item => item.name !== 'moe')
+  await act(async () => { await loadKeeperRosterSource('listing', 'manual') })
+  await waitFor(() => expect(names()).toEqual(['ada', 'zoe']))
+  expect(shown()).toBeUndefined()
+  expect(view.queryByRole('combobox', { name: '대화 그림' })).toBeNull()
 })

@@ -806,10 +806,20 @@ let test_media_viewer_follows_artifact_dive_target () =
   check_copies "a late enable cannot restore a revoked link" []
     (copies (share_response off (applied enabled)));
   let late_detail = { dive_detail with sharing = Some enabled } in
-  let after_read =
-    receive off (Msg.Reply_artifact_detail { id = art_dive.id; result = Ok late_detail })
+  let read_at requested_at (m : Model.t) =
+    let reply =
+      Msg.Reply_artifact_detail { id = art_dive.id; requested_at; result = Ok late_detail }
+    in
+    fst (Update.step ~now:t2 m (Msg.Http_reply { epoch = m.epoch; reply }))
   in
-  check_copies "a late read cannot restore a revoked link" [] (copies after_read);
+  check_copies "a read during revocation cannot supply a link" []
+    (copies (read_at t2 disabling));
+  check_copies "a pre-write read cannot settle a lost reply" []
+    (copies (read_at t0 uncertain));
+  check_copies "a fresh read can confirm a failed revoke" [ reader_url art_dive.id ]
+    (copies (read_at t2 uncertain));
+  check_copies "a late read cannot restore a revoked link" [] (copies (read_at t0 off));
+  check_copies "a lower version cannot restore a revoked link" [] (copies (read_at t2 off));
   let same_body_entry = { art_list with body = art_dive.body } in
   let other_publication =
     {
@@ -818,6 +828,28 @@ let test_media_viewer_follows_artifact_dive_target () =
       sharing = Some { access = shared_at same_body_entry.id; version = 7 };
     }
   in
+  let select id (m : Model.t) =
+    { m with knowledge = Knowledge_documents_store.select_artifact_by_id ~id_or_sha:id m.knowledge }
+  in
+  let load_other (m : Model.t) =
+    receive m
+      (Msg.Reply_artifact_detail
+         { id = art_list.id; requested_at = t0; result = Ok other_publication })
+  in
+  let elsewhere = select art_list.id enabling in
+  let switched = load_other elsewhere in
+  let after_publication = share_response switched (applied enabled) in
+  Alcotest.(check bool) "the original publication still reports the change" true
+    (match after_publication.toast with
+     | Some { level = Model.Toast_success; _ } -> true
+     | Some _ | None -> false);
+  check_copies "the new document keeps its own link" [ reader_url art_list.id ]
+    (copies after_publication);
+  check_copies "the new selection cannot use the previous document's receipt" []
+    (copies (share_response elsewhere (applied enabled)));
+  let back = select art_list.id off |> load_other |> select art_dive.id in
+  check_copies "switching away and back cannot revive an earlier link" []
+    (copies (read_at t0 back));
   let m_wrong_detail =
     {
       m_with_ws with

@@ -411,10 +411,14 @@ let artifacts ~now
         ~source:Health.Source_client_http ~ko:"산출물 목록 조회"
         ~en:"Artifacts fetch" err m
 
-let artifact_detail ~now
+let artifact_detail ~now ~requested_at
     ~(id : string)
     (result : (Wire_artifacts.published_artifact_detail, Msg.http_error) result)
     (m : Model.t) =
+  let can_refresh_share =
+    Knowledge_documents_store.artifact_read_after_share ~id ~epoch:m.epoch
+      ~requested_at m.knowledge
+  in
   match result with
   | Ok detail ->
       (* Guard against stale out-of-order responses after selection changed. *)
@@ -430,13 +434,12 @@ let artifact_detail ~now
       if not (String.equal id detail.artifact.id && matches_active && matches_rev)
       then (m, [])
       else
-        ( {
-            m with
-            knowledge =
-              Knowledge_documents_store.apply_artifact_detail ~observed_at:now detail
-                m.knowledge;
-          }
-        , [] )
+        let apply =
+          if can_refresh_share then Knowledge_documents_store.apply_artifact_detail
+          else Knowledge_documents_store.apply_earlier_artifact_body
+        in
+        ({ m with knowledge = apply ~observed_at:now detail m.knowledge }, [])
+  | Error _ when not can_refresh_share -> (m, [])
   | Error err ->
       let matches_active =
         match Knowledge_documents_store.selected_artifact m.knowledge with
@@ -518,48 +521,63 @@ let artifact_share ~now
     ~(id : string)
     (result : (Wire_artifacts.artifact_share_result, Msg.http_error) result)
     (m : Model.t) =
+  let knowledge =
+    Knowledge_documents_store.note_artifact_share_change ~id
+      (Knowledge_state.Share_answered_at now) m.knowledge
+  in
+  let for_document message = Say.concat ~sep:" · " [ Say.literal id; message ] in
+  let selected =
+    match Update_action_reads.active_artifact_target m with
+    | Some art when String.equal art.id id -> Some art
+    | Some _ | None -> None
+  in
   match result with
   | Ok res -> (
       match
         Knowledge_documents_store.apply_artifact_share_result ~observed_at:now
-          res m.knowledge
+          res knowledge
       with
       | None -> (m, [])
       | Some knowledge ->
           let next = { m with knowledge } in
           match res.outcome with
           | `Conflict ->
+              let refresh =
+                match selected with
+                | None -> []
+                | Some art ->
+                    [ Cmd.Http_get
+                        { epoch = m.epoch; req = View_fetches.artifact_detail_req art next } ]
+              in
               ( Model.with_toast ~now ~level:Model.Toast_warning
-                  (Say.make ~ko:"공유 버전이 달라 최신 상태를 다시 읽습니다."
-                     ~en:"Share version conflict. Refreshing the document.")
+                  (for_document
+                     (Say.make ~ko:"공유 상태가 바뀌어 요청을 적용하지 않았습니다."
+                        ~en:"Sharing changed before this request could apply."))
                   next
-              , [ Cmd.Http_get
-                    { epoch = m.epoch;
-                      req = Cmd.Get_artifact_detail { id; revision = None } } ] )
+              , refresh )
           | `Applied ->
               let message =
                 match res.current.access with
-                | Wire_artifacts.Shared_at _ ->
+                | Wire_artifacts.Shared_at _ when Option.is_some selected ->
                     Say.make ~ko:"외부 공유 중입니다. [Y]로 링크를 복사하세요."
                       ~en:"External sharing is on. Press [Y] to copy the link."
+                | Shared_at _ ->
+                    Say.make ~ko:"외부 공유 중입니다." ~en:"External sharing is on."
                 | Shared_without_address ->
                     Say.make ~ko:"외부 공유 중입니다. 공개 주소는 설정하지 않았습니다."
                       ~en:"Sharing is on. There is no configured public address."
                 | Private ->
                     Say.make ~ko:"외부 공유를 껐습니다." ~en:"External sharing is off."
               in
-              (Model.with_toast ~now ~level:Model.Toast_success message next, []))
+              (Model.with_toast ~now ~level:Model.Toast_success (for_document message) next, []))
   | Error err ->
-      let knowledge =
-        Knowledge_documents_store.invalidate_artifact_share ~id m.knowledge
-      in
       let next, cmds =
         Update_incident.record_http_incident ~now ~source:Health.Source_client_http
-          ~context:(Say.make ~ko:"산출물 외부 공유" ~en:"Artifact share toggle")
+          ~context:(for_document (Say.make ~ko:"산출물 외부 공유" ~en:"Artifact share toggle"))
           err { m with knowledge }
       in
       ( Model.with_toast ~now ~level:Model.Toast_error
-          (Msg.http_error_summary err) next
+          (for_document (Msg.http_error_summary err)) next
       , cmds )
 
 let world_memory ~now

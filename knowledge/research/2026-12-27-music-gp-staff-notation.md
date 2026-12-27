@@ -11,7 +11,7 @@ alphaTab의 PartConfiguration은 첫 보표의 표기 선택을
 제조사 표기와 차이가 있다. 실제 파일의 표기와 화면에서 선택한 음을
 확인하기 위한 보조 표기가 서로 바뀌면 안 된다.
 
-[번호보와 온쉼표에 관한 보고](https://github.com/CoderLine/alphaTab/issues/2803)와
+[숫자보와 온쉼표에 관한 보고](https://github.com/CoderLine/alphaTab/issues/2803)와
 [첫 대시보드 검사](https://github.com/jeong-sik/masc/actions/runs/52106954974/job/161121005390)를 대조했다.
 1.8.4는 긴 쉼표의 빔을 배치하면서 존재하지 않는 음표의 좌표를 찾는다.
 숫자보에 온쉼표를 넣고 다음 마디에서 두 번째 성부를 사용하면

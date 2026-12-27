@@ -57,7 +57,7 @@ function setStrip({ part, staff }, changes) {
     strip.setAttribute('version', 'E56')
   }
   const existing = one(strip, 'Parameters')
-  // alphaTab 1.8.4 reads channel-strip parameters in sixteenths. Keep the
+  // alphaTab reads channel-strip parameters in sixteenths. Keep the
   // remaining parameters, including the precision of the unedited control.
   const values = existing ? words(existing.textContent) : [
     0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 1, 0.5,

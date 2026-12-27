@@ -1,4 +1,4 @@
-// alphaTab 1.8.4 PartConfiguration and LayoutConfiguration. There is a
+// GP PartConfiguration and LayoutConfiguration. There is a
 // full-score view followed by one part per track in a GP7 export. Some
 // files have only the full score. Never guess how a custom part is grouped.
 const partPath = 'Content/PartConfiguration'

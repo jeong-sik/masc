@@ -443,6 +443,8 @@ let () =
                    station "a guest receives feedback on the original panel line" Radio_script_cases.guest ];
       "newsroom", [ station "the calendar alone decides" Radio_newsroom_cases.calendar;
                     station "the reserve desk alone decides" Radio_newsroom_cases.music;
+                    station "a dismissed submission stays off the line" Radio_newsroom_cases.submission;
+                    station "a plan expires when its broadcast day begins" Radio_newsroom_cases.planning;
                     station "a disabled channel retires its alert" Radio_newsroom_cases.disabled;
                     station "a warning follows the committed deferral" Radio_newsroom_cases.publication ];
       "handover", [ case "open and close once after a late first tick" test_late_handover;

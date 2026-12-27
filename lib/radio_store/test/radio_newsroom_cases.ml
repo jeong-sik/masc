@@ -3,10 +3,12 @@
 module Config = Radio_station.Config
 module Database = Radio_store.Database
 module Desk = Radio_newsroom.Desk
+module Editors = Radio_store.Editors
 module Laws = Radio_calls_laws
 module Line = Radio_calls.Line
 module Recipients = Radio_store.Recipients
 module Signal = Radio_store.Signal
+module Story = Radio_store.Story
 
 open Result.Syntax
 
@@ -25,12 +27,12 @@ name = "Quiet"
 enabled = false
 |})
 
-let desk db ~warn =
+let desk ?(current = false) ?(wired = outputs) db ~warn =
   let unexpected () = Alcotest.fail "the sender already has the lineup" in
   let untouched _ _ = Alcotest.fail "a reservation cannot withdraw a story" in
   Desk.create ~settings:"news-feeds.json"
-    { records = db; config = unexpected; current = (fun () -> false);
-      outputs = (fun () -> outputs); cancel = untouched; withdraw = untouched;
+    { records = db; config = unexpected; current = (fun () -> current);
+      outputs = (fun () -> wired); cancel = untouched; withdraw = untouched;
       wake = (fun () -> Alcotest.fail "no replacement was posted"); now = (fun () -> at); warn }
 
 let read db id =
@@ -92,6 +94,53 @@ let music db =
     (fun music -> { Desk.calendar = unexpected_owner; music })
 
 let no_desks = { Desk.calendar = unexpected_owner; music = unexpected_owner }
+
+(* An assignment is checked again at reservation. Keep the same queued copy
+   across the change so only the live story or broadcast day can retire it. *)
+let recheck db ~config ~wired ~change =
+  let alert = match ok (Radio_store.Signals.due db ~busy:[] ~early:false ~most:2 ~now:at) with
+    | [ alert ] -> alert
+    | [] | _ :: _ :: _ -> Alcotest.fail "expected a single newsroom notice" in
+  let newsroom = desk ~current:true ~wired db ~warn:unexpected_warning in
+  let inspect heartbeat =
+    let reserve = Desk.reserve newsroom ~config ~desks:no_desks ~heartbeat in
+    let review = ok (Database.transaction db (fun writer -> reserve writer alert ~at)) in
+    review.publish ();
+    review.action in
+  Alcotest.check instruction "current assignment" Laws.Send (inspect None);
+  let heartbeat = change () in
+  Alcotest.check instruction "assignment has ended" Laws.Keep_waiting (inspect heartbeat);
+  Alcotest.(check (option string)) "retired in the store" (Some Signal.superseded) (read db alert.id).stopped
+
+let submission db =
+  let channel = List.find_opt (fun (ch : Config.channel) -> ch.id = "main") config.channels
+    |> Option.to_result ~none:"no main channel" |> ok in
+  let story, _ = ok (Database.transaction db (fun writer ->
+    let* ctx = Radio_store.Clock.inspect (Database.reading writer) config channel ~at in
+    Radio_store.News_alerts.add writer ctx ~outputs ~kind:Story.Laws.Bulletin ~actor:None
+      ~title:"Notice" ~body:"A message for the host" ~priority:1 ~at ())) in
+  recheck db ~config ~wired:outputs ~change:(fun () ->
+    let changed = ok (Database.transaction db (fun writer ->
+      Story.decide writer story.id Story.Laws.Dismissed ~by:"rin" ~at ())) in
+    Alcotest.(check bool) "dismissed" true changed;
+    None)
+
+let planning db =
+  let config = ok (Config.of_toml {|
+station = { timezone = "UTC" }
+participants = { newsroom = ["editor"] }
+[[channels]]
+id = "main"
+name = "Main"
+brief_editor = "editor"
+shows = [ { start_hour = 0, end_hour = 1, title = "Morning", host = "rin" } ]
+|}) in
+  let wired = [ ok (Radio_station.Text.port "desk" "editor") ] in
+  ok (Database.transaction db (fun writer ->
+    Editors.request writer config Editors.Day_plans ~outputs:wired ~current:true ~at ~heartbeat:None));
+  (* The clock can move back after tomorrow's broadcast has begun. *)
+  let _, next = Radio_station.Schedule.broadcast_day config.zone (Radio_store.Instant.second at) in
+  recheck db ~config ~wired ~change:(fun () -> Some (float_of_int next))
 
 let disabled db =
   let alert = post db ~key:"disabled" [ "source", `String "music"; "channel", `String "quiet" ] in

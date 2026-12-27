@@ -349,7 +349,7 @@ let declares_observation_effects ~sw folder =
   List.iter (fun (name, expected) ->
       Alcotest.(check bool) name true (List.assoc_opt name effects = Some expected))
     [ "design_draw", May_change; "design_edit", May_change; "design_show", May_change;
-      "design_release", May_change; "design_read", Reads_only; "design_look", Reads_only ]
+      "design_release", May_change; "design_import", May_change; "design_read", Reads_only; "design_look", Reads_only ]
 
 let a_closed_design_is_not_told_of ~sw folder =
   let run = start ~sw folder in

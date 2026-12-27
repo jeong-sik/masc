@@ -6,6 +6,7 @@ module Drawings = Design_studio_drawings
 module Engine = Design_studio_engine
 module Foundation = Design_studio_foundation
 module Jobs = Design_studio_jobs
+module Lift = Design_studio_lift
 module Names = Design_studio_names
 module Pins = Design_studio_pins
 module Protocol = Design_studio_protocol
@@ -26,6 +27,7 @@ type t = {
   drawings : Drawings.t;
   looks : (Protocol.picture, Engine.trouble) result Jobs.t;
   tars : (string, Engine.trouble) result Jobs.t;
+  lifts : (Lift.t, Engine.trouble) result Jobs.t;
   places : Pins.there option Jobs.t;
   folder : string option;
   now : unit -> float;
@@ -43,9 +45,9 @@ let create ~sw ~state ~folder ~browser ~start ~now ~chance ~sleep =
   let engine = Engine.create ~sw ~sleep ~start ~hello and names = Names.create (inside "names") in
   let drawings = Drawings.create ~sw store ~kept ~drawn engine ~now in
   let looks = Jobs.create ~sw ~is_final:Engine.is_final and tars = Jobs.create ~sw ~is_final:Engine.is_final in
-  let places = Jobs.create ~sw ~is_final:(Fun.const false) in
+  let lifts = Jobs.create ~sw ~is_final:Engine.is_final and places = Jobs.create ~sw ~is_final:(Fun.const false) in
   fun () ->
-    { store; names; kept; engine; drawings; looks; tars; places; folder; now; chance;
+    { store; names; kept; engine; drawings; looks; tars; lifts; places; folder; now; chance;
       until = Engine.after engine seconds_for_a_call }
 
 (* What the disk says names folders of this machine. That is for the log. *)

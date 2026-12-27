@@ -25,6 +25,7 @@ let for_a_keeper kit ~guide ~keeper = function
   | Look asked -> Look.answer kit ~keeper asked
   | Show asked -> Show.answer kit ~keeper asked
   | Release asked -> Pack.answer kit ~keeper asked
+  | Import (asked, sent) -> Make.import kit ~keeper (asked, sent)
 
 let wrong why = Error (Reply.Wrong why)
 

@@ -5885,6 +5885,7 @@
 (include stanzas/test_design_studio_went_out.inc)
 (include stanzas/test_design_studio_pack.inc)
 (include stanzas/test_design_studio_mix.inc)
+(include stanzas/test_design_studio_import.inc)
 (include stanzas/test_operator_quiz_projection.inc)
 (include stanzas/test_operator_quiz_golden.inc)
 (include stanzas/test_operator_quiz_flow.inc)

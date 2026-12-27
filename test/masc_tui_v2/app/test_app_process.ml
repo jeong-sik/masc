@@ -228,6 +228,7 @@ let test_exit_line_fd_and_local_tz_offset () =
       measure = "3 stack";
       procedure = "test";
       criterion_revision = Some "r1";
+      measurement = Masc_tui_protocol.Wire_goals.Measurement_not_recorded;
       criterion_verdict = Masc_tui_protocol.Wire_goals.Criterion_valid;
       last_review_note = None;
       last_review_at = None;

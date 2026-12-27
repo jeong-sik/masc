@@ -211,6 +211,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
       measure = "All checks pass";
       procedure = "Verify";
       criterion_revision = Some "rev-7";
+      measurement = Masc_tui_protocol.Wire_goals.Measurement_not_recorded;
       criterion_verdict = Wire_goals.Criterion_valid;
       last_review_note = None;
       last_review_at = None;

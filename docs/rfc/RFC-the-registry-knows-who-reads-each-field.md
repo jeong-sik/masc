@@ -22,7 +22,7 @@ masc 는 옛 필드를 남기지 않고 지운다(헌법 `legacy_residue`). 그�
 이 RFC 는 GraphQL Hive(Cloud, Hobby) target 하나에 네 가지를 잇는다.
 
 1. **서버가 자기 스키마를 올린다.** 준비를 마친 서버가 자기가 내는 SDL 을 publish 한다. 레지스트리의 최신 버전이 곧 지금 도는 서버의 스키마다.
-2. **PR 이 스키마를 견준다.** `schema.graphql` 을 바꾼 PR 에서 `hive schema:check` 가 돈다. 1 의 최신 버전, 3 의 사용량, 4 의 app deployment 와 견준다.
+2. **PR 이 스키마를 견준다.** `schema.graphql` 을 바꾼 PR 에서 `hive schema:check` 가 돈다. 이 PR 이 바꾸기 전의 스키마와 견주고, 바뀐 필드를 3 의 사용량과 4 의 app deployment 에서 찾는다.
 3. **서버가 사용량을 보낸다.** 실행한 operation 과 그 operation 이 닿은 필드 좌표를 메모리에 모아 usage API 로 보낸다. 좌표는 서버가 이미 가진 스키마 색인(`Graphql_schema_meta`)으로 센다.
 4. **Dashboard 는 문서 대신 id 를 보낸다.** Relay 가 persisted document 를 만든다. 서버가 자기가 내는 Dashboard 묶음의 문서를 Hive app deployment 로 올린다. 그래서 2 가 운영 Dashboard 가 실제로 보내는 문서와 견준다.
 

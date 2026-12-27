@@ -99,6 +99,24 @@ test('every browser draws the first page that it opens, also one with nothing on
   }
 })
 
+test('photographs that a page lets come later are in its first picture', { ...drawing, timeout: 180_000 }, async t => {
+  const eyes = await startBrowser(browser!), TIMES = 4, PHOTOGRAPHS = 64
+  t.after(() => eyes.close())
+  const wall = await eyes.open()
+  await wall.run((colour: string) => { document.documentElement.style.background = colour }, LOAF)
+  const { data } = await wall.call('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true, clip: { x: 0, y: 0, width: 1800, height: 1200, scale: 1 } })
+  await wall.close()
+  // Chromium lets only those of more than a megabyte come later. By another address each of them is one of its own, and has to be read for itself.
+  // Eight rows fill the window. The colours are read from a picture half as large, and half of each width and height is a whole number of points.
+  const all = Array.from({ length: PHOTOGRAPHS }, (_, i) => `<img decoding="async" src="data:image/png;number=${i};base64,${String(data)}" alt="">`)
+  const html = `<!doctype html><style>body{margin:0;background:#fff;display:grid;grid-template-columns:repeat(8,1fr)} img{display:block;width:100%;height:114px}</style>${all.join('')}`
+  for (let i = 0; i < TIMES; i++) {
+    const page = await draw(eyes, html), { palette } = await page.see(DESK)
+    await page.close()
+    assert.deepEqual(palette.map(p => p.hex), [LOAF], `the colours of drawing ${i}`)
+  }
+})
+
 test('a page that ends within a point of a smaller picture has no colour there but its own', { ...drawing, timeout: 120_000 }, async t => {
   const eyes = await startBrowser(browser!), EIGHTH = 1 / 8
   t.after(() => eyes.close())

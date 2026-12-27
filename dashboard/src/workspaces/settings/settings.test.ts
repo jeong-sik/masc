@@ -1617,26 +1617,25 @@ describe('workspaces/settings', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => String(input).startsWith('/api/v1/config/schema')
       ? jsonResponse({ schema_version: 1, instance_id: 'inst-1', generated_at_unix: 1_700_000_000, data: SAMPLE_SCHEMA })
       : jsonResponse({ data: null }))
-    resetRouterForTests('/settings/prompts')
-    renderInShell(html`<${RoutedScreen} screen=${SettingsWorkspace} subroute="prompts" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    resetRouterForTests('/settings/presets')
+    renderInShell(html`<${RoutedScreen} screen=${SettingsWorkspace} subroute="presets" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     const marked = () => Array.from(container.querySelectorAll('[data-shortcut-search]')).map((box) => box.getAttribute('aria-label'))
-    const presets = await vi.waitFor(() => {
-      const button = container.querySelector<HTMLButtonElement>('[data-section="presets"]')
-      expect(button).not.toBeNull()
-      return button!
+    const filter = await vi.waitFor(() => {
+      const box = container.querySelector<HTMLInputElement>('[data-testid="preset-filter-input"]')
+      expect(box).not.toBeNull()
+      return box!
     })
     expect(marked()).not.toContain('설정 찾기')
-    fireEvent.click(presets)
-    expect(presets.getAttribute('aria-pressed')).toBe('true')
+    fireEvent.input(filter, { target: { value: 'night' } })
 
     const search = container.querySelector<HTMLInputElement>('[aria-label="설정 찾기"]')!
     fireEvent.input(search, { target: { value: 'log' } })
     await vi.waitFor(() => expect(container.querySelector('.set-page-head h2')?.textContent).toContain('log'))
-    expect(presets.closest('[hidden]')).not.toBeNull()
+    expect(filter.closest('[hidden]')).not.toBeNull()
 
     fireEvent.input(search, { target: { value: '' } })
-    await vi.waitFor(() => expect(presets.closest('[hidden]')).toBeNull())
-    expect(container.contains(presets)).toBe(true)
-    expect(presets.getAttribute('aria-pressed')).toBe('true')
+    await vi.waitFor(() => expect(filter.closest('[hidden]')).toBeNull())
+    expect(container.contains(filter)).toBe(true)
+    expect(filter.value).toBe('night')
   })
 })

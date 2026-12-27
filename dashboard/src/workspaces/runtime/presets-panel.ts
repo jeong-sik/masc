@@ -1,5 +1,5 @@
 /**
- * Prompt presets: list, read, save, restore and delete (#32777).
+ * Presets: list, read, save, restore and delete (#32777).
  *
  * - The list counts what each preset holds; picking one reads it whole
  *   (`preset-detail.ts`). Directories the server could not read are listed
@@ -9,7 +9,7 @@
  *   name is taken the server answers 409, and the operator chooses to
  *   replace that preset (`POST /api/v1/presets`) or not. The name and the
  *   description that met the 409 are kept with the other write outcomes, so
- *   the choice is still there after leaving the Presets view.
+ *   the choice is still there after leaving the page.
  * - A restore changes prompt overrides and the `_autosave` preset, so both
  *   the preset list and the prompt catalog are read again afterwards.
  * - Transport decodes only a 2xx answer, so an answer that fails to decode is
@@ -23,7 +23,7 @@
  *   clicking the selected row reads its preset again.
  * - The write in flight and what it left live in `preset-writes.ts`, outside
  *   this view. Failed answers are read by `failureOutcome`, the same function
- *   the Prompts view uses.
+ *   the shared prompts use.
  */
 
 import { announceRuntimeTomlWritten, announceRuntimeTomlWriteUncertain } from '../../lib/runtime-toml-source-generation'
@@ -40,10 +40,12 @@ import type {
 import { apiMutate, authSession, canAccessAdmin, canAccessMemberWorkspace, resourceCache, sessionEpoch, type ApiError } from '../../core'
 import { useUnnamedReads } from '../../core/followed-reads'
 import { fetchRelayQuery } from '../../core/relay-environment'
+import { resolveCopy } from '../../lib/copy'
 import { err, ok, type Result } from '../../lib/result'
 import { MasterDetail } from '../../components/primitives/master-detail'
 import { RefreshButton } from '../../components/primitives'
 import { pushShellToast } from '../../shell/shell-state'
+import { settingsPageTitle } from '../settings/settings-catalog'
 import { Chip } from './prompt-chip'
 import { loadPresetShow, PresetDetail } from './preset-detail'
 import { restoreSummary } from './preset-restore-report'
@@ -158,7 +160,7 @@ export function PresetsPanel({ canEdit, catalog }: PresetsPanelProps) {
   const filterInputRef = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
   // Kept outside this component: the answer can arrive after the operator
-  // left the Presets view, and the form's own fields are gone by then.
+  // left the page, and the form's own fields are gone by then.
   const { busy, taken } = presetWriteState(epoch)
   const promptDrafts = [...promptEditsFor(epoch).drafts.keys()]
 
@@ -268,7 +270,7 @@ export function PresetsPanel({ canEdit, catalog }: PresetsPanelProps) {
     if (epoch !== sessionEpoch.peek()) return
     if (!res.ok && res.error.kind === 'conflict_cas') {
       finishWrite(epoch, { taken: target })
-      pushShellToast(`${target.name} 프리셋이 이미 있어 저장하지 않았습니다. 「프리셋」에서 덮어쓸지 선택하세요.`, 'warning')
+      pushShellToast(`${target.name} 프리셋이 이미 있어 저장하지 않았습니다. 「${resolveCopy(settingsPageTitle('presets'))}」 화면에서 덮어쓸지 선택하세요.`, 'warning')
       return
     }
     const out = await settle(res, false)
@@ -333,7 +335,7 @@ export function PresetsPanel({ canEdit, catalog }: PresetsPanelProps) {
         <${RefreshButton} onRefresh=${() => reread(true)} />
       </div>
       <div style=${{ fontSize: 'var(--fs-12)', color: 'var(--fg-2)' }}>
-        프롬프트 override, Keeper instructions, Runtime 배정과 내부 작업 설정을 한 이름으로 저장하고 되돌립니다.
+        지금 쓰는 모델 순서와 지시문을 이름을 붙여 저장해 두고, 나중에 한 번에 되돌립니다. 내부 작업 설정과 고친 공유 프롬프트도 함께 저장합니다.
       </div>
       <div role="search" aria-label="프리셋 필터" data-testid="preset-filter-bar"
         style=${{ display: 'flex', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap', minWidth: 0 }}>
@@ -431,7 +433,7 @@ export function PresetsPanel({ canEdit, catalog }: PresetsPanelProps) {
                   </span>
                   <span style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)', overflowWrap: 'anywhere' }}>${p.description}</span>
                   <span style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
-                    override ${p.override_count} · Keeper ${p.keepers.length} · 배정 ${p.assignment_count} · 내부 작업 ${p.lane_count} · ${p.created_at}
+                    Keeper 모델 ${p.assignment_count} · 내부 작업 ${p.lane_count} · 지시문 ${p.keepers.length} · 공유 프롬프트 ${p.override_count} · ${p.created_at}
                   </span>
                 </button>
               </div>

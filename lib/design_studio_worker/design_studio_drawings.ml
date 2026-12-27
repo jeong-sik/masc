@@ -22,11 +22,13 @@ type t = {
   jobs : (made, Engine.trouble) result Jobs.t;
   mutable in_turn : asked list;  (* The next one first. *)
   mutable takes_turns : bool;  (* A fiber draws them. *)
+  mutable calls : int;  (* That wait for their answer. *)
+  answered : Eio.Condition.t;  (* One of them. *)
 }
 
 let create ~sw store ~kept ~drawn engine ~now =
   { sw; store; kept; drawn; engine; now; jobs = Jobs.create ~sw ~is_final:Engine.is_final; in_turn = [];
-    takes_turns = false }
+    takes_turns = false; calls = 0; answered = Eio.Condition.create () }
 
 type trouble =
   | Records of string
@@ -191,11 +193,18 @@ let newest_first (one : asked) (other : asked) =
   let turn { draft = { at; design; n; _ }; brief = _ } = at, design, n in
   Stdlib.compare (turn other) (turn one)
 
+let comes_first studio answer =
+  studio.calls <- studio.calls + 1;
+  let ended () =
+    studio.calls <- studio.calls - 1;
+    Eio.Condition.broadcast studio.answered in
+  Fun.protect ~finally:ended answer
+
 (* The browser serves whoever comes first, and only one of these is ever with
-   it. So a Keeper who draws waits for that one at most. *)
+   it. None begins during a call, which can draw a second time: an edit is held
+   against the draft before it. So a Keeper waits for one of them at most. *)
 let rec draw_in_turn studio =
-  (* The answer that says of them that they are being drawn goes first. *)
-  Eio.Fiber.yield ();
+  Eio.Condition.loop_no_mutex studio.answered (fun () -> if studio.calls = 0 then Some () else None);
   match studio.in_turn with
   | [] -> studio.takes_turns <- false
   | next :: later ->

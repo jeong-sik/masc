@@ -155,12 +155,13 @@ let what_has_no_picture_is_drawn_by_itself ~sw folder =
   settle ();
   let told = later ~sw (fun () ->
       call run "design_draw" (show [ "from", `Int 3; "page", string "<h1>새 빵</h1>" ])) in
-  goes_on ~ask:"draw" folder run;
-  goes_on ~ask:"draw" folder run;
+  (* The one that is being made, the new one, and the one that it is held against. *)
+  for _ = 1 to 3 do goes_on ~ask:"draw" folder run done;
   is "a Keeper waits for one of them at most" true (Option.is_some (told ()));
   goes_on ~ask:"draw" folder run;
-  texts "in this order" (of_the_front @ [ "<h1>바쁜빵</h1>"; "<h1>새 빵</h1>"; "<h1>느린빵</h1>" ]) (drawn ());
-  texts "and that is all of them" [ "drawn"; "not_drawn"; "drawn"; "drawn" ] (states ());
+  texts "in this order" (of_the_front @ [ "<h1>바쁜빵</h1>"; "<h1>새 빵</h1>"; "<h1>쉬는빵</h1>"; "<h1>느린빵</h1>" ])
+    (drawn ());
+  texts "and that is all of them" [ "drawn"; "drawn"; "drawn"; "drawn" ] (states ());
   Alcotest.(check int) "only the Keeper's brings fonts" 1 (List.length (asked "fonts"))
 
 let a_long_story_comes_in_pages ~sw folder =

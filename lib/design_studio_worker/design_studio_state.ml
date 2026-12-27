@@ -1,4 +1,5 @@
 module Colours = Design_studio_colours
+module Drawings = Design_studio_drawings
 module Exports = Design_studio_exports
 module Kit = Design_studio_kit
 module Lanes = Design_studio_lanes
@@ -42,8 +43,8 @@ let called kit ~guide arguments = match Lane_addon_call_context.of_json argument
         | Keeper _, Error why -> wrong (why ^ ".")
         | Keeper keeper, Ok asked -> for_a_keeper kit ~guide ~keeper asked))
 
-let answer ?id { kit; questions; guide; max_reply_bytes } name arguments =
-  let kit = kit () and arguments = Option.value arguments ~default:(`Assoc []) in
+let answered ?id { questions; guide; max_reply_bytes; _ } (kit : Kit.t) name arguments =
+  let arguments = Option.value arguments ~default:(`Assoc []) in
   let of_the_host shape act = Reply.observed (Result.bind (Shape.read shape "arguments" arguments) act) in
   if String.equal name Lane_addon_call_context.effects_tool then
     let open Lane_addon_call_context in
@@ -65,3 +66,7 @@ let answer ?id { kit; questions; guide; max_reply_bytes } name arguments =
   else if String.equal name Ports.host_result then
     of_the_host Ports.delivery (fun (id, result) -> Question.delivered questions ~now:(kit.now ()) id result)
   else Reply.observed (Error (Printf.sprintf "the host calls %s through %s" name Lane_addon_call_context.tool_name))
+
+let answer ?id worker name arguments =
+  let kit = worker.kit () in
+  Drawings.comes_first kit.drawings (fun () -> answered ?id worker kit name arguments)

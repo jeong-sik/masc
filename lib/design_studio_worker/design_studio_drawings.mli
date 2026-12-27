@@ -63,6 +63,10 @@ val take_turns_back : t -> unit
 (** For when somebody looks at other drafts now. The one that is being drawn
     goes on. *)
 
+val comes_first : t -> (unit -> 'a) -> 'a
+(** Every call is answered in here. None of the drawings in turn begins before
+    the answer is there, not even between two that the call needs. *)
+
 val latest : t -> asked -> made option
 (** The drawing currently on record, without starting a render. *)
 

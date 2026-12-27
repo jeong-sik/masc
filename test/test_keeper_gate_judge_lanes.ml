@@ -592,6 +592,10 @@ let test_dashboard_review_checks_the_pending_keeper () =
     @@ fun fx ->
     let other = "worker-keeper" in
     F.create_person_keeper fx ~owner:fx.worker_user_id ~keeper_id:"worker-id" ~engine_name:other;
+    let meta = Masc_test_deps.meta_of_json_fixture
+        (`Assoc ["name", `String other; "trace_id", `String "private-review"]) |> get Fun.id in
+    Masc.Keeper_meta_store.replace_snapshot config meta |> get Fun.id;
+    ignore (Mode.set config ~actor:(F.admin_actor fx) Mode.Manual |> get Fun.id);
     let request ~authorization ~session_cookies ~csrf =
       R.admission (Masc.Route_access.Token_permission Masc_domain.CanAdmin)
         { Masc.Auth_gate.credentials =
@@ -609,11 +613,13 @@ let test_dashboard_review_checks_the_pending_keeper () =
     let admin = session fx.admin_session in
     let call = human_request config keeper_name in
     let id = ask call in
-    let resolve ?(via = Masc.Keeper_approval_reviewer.Dashboard_gate) admission ~id decision =
+    let resolve ?(via = Masc.Keeper_approval_reviewer.Dashboard_gate) ?(remember = false)
+        admission ~id decision =
       Http.dashboard_gate_resolve_http_json ~workspace_config:config ~base_path
         ~reviewer:(R.gate_reviewer via (Some admission))
         ~args:(`Assoc
           [ "id", `String id; "decision", `String decision; "reason", `String "declined"
+          ; "remember_rule", `Bool remember
           ; "keeper_name", `String keeper_name; "created_by", `String "not-the-reviewer" ]) ()
     in
     let denied ?via admission id =
@@ -624,7 +630,8 @@ let test_dashboard_review_checks_the_pending_keeper () =
         | Ok _ -> Alcotest.fail "a caller without authority decided a request")
         [ "approve"; "reject" ]
     in
-    let other_id = ask (human_request config other) in
+    let other_call = human_request config other in
+    let other_id = ask other_call in
     denied admin other_id;
     check_untouched "another person's Keeper" (pending ~base_path other_id);
     let owner = session fx.worker_session and via = Masc.Keeper_approval_reviewer.Keeper_review in
@@ -642,6 +649,10 @@ let test_dashboard_review_checks_the_pending_keeper () =
     in
     denied ~via owner ordinary;
     check_untouched "the Keeper endpoint cannot decide ordinary actions" (pending ~base_path ordinary);
+    (match resolve ~via ~remember:true owner ~id:other_id "approve" with
+     | Error (Http.Bad_request _) -> ()
+     | Ok _ | Error _ -> Alcotest.fail "a person-only decision cannot authorize a standing rule");
+    check_untouched "the question still needs a single decision" (pending ~base_path other_id);
     ignore (resolve ~via owner ~id:other_id "approve" |> get Http.approval_resolve_http_error_to_string);
     denied (session fx.worker_session) id;
     denied (bearer (F.service_headers fx.service_credential)) id;
@@ -658,15 +669,19 @@ let test_dashboard_review_checks_the_pending_keeper () =
     check_untouched "expired browser session" (pending ~base_path expires);
     denied admin id;
     reload base_path;
-    let authorize ~answer ~(approved : Rule_types.pending_approval) =
-      Alcotest.(check bool) "reviewed by the authenticated session" true
-        (answer = Grant.Answered_by_person (F.admin_actor fx));
-      eligibility (Yojson.Safe.equal approved.input call.input)
+    let verify (call : Gate.request) id actor =
+      let authorize ~answer ~(approved : Rule_types.pending_approval) =
+        Alcotest.(check bool) "reviewed by the authenticated session" true
+          (answer = Grant.Answered_by_person actor);
+        eligibility (Yojson.Safe.equal approved.input call.input)
+      in
+      match Gate.decide_review ~authorize ~cycle_grant:(human_grant call id) call with
+      | Ok (Gate.Allow { source = One_shot_resolution receipt; _ }) ->
+        Alcotest.(check string) "the authorized request reached execution" id receipt
+      | _ -> Alcotest.fail "the signed-in reviewer's decision was lost"
     in
-    match Gate.decide_review ~authorize ~cycle_grant:(human_grant call id) call with
-    | Ok (Gate.Allow { source = One_shot_resolution receipt; _ }) ->
-      Alcotest.(check string) "the authorized request reached execution" id receipt
-    | _ -> Alcotest.fail "the signed-in operator's decision was lost")
+    verify call id (F.admin_actor fx);
+    verify other_call other_id (F.worker_actor fx))
 ;;
 
 let test_human_replacement_during_review ~authorized () =

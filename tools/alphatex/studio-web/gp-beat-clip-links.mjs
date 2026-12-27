@@ -1,4 +1,5 @@
-import { attr, gpPlace, integer, one, property, refs, textOf } from './gp-tree.mjs'
+import { attr, gpPlace, integer, one, refs } from './gp-tree.mjs'
+import { checkFollowingSimile, checkRhythm, fileReference, inspectNote } from './gp-beat-check.mjs'
 import { selectedStaff } from './gp-transpose-instrument.mjs'
 import { noteLinks, problem } from './gp-transpose-fingering.mjs'
 import { keepTies } from './gp-continuity.mjs'
@@ -18,7 +19,7 @@ function connected(beats) {
 
 // A count is the number of existing beats to replace. Zero means insert
 // before the cursor. A vacant voice has no written beat to copy or replace.
-export function spans(tree, score, start, { end, count }) {
+export function spans(tree, score, start, { end, count, cut = false }) {
   const staff = selectedStaff(score, start)
   const { voice } = start
   integer(voice, 0, 3, '성부')
@@ -31,10 +32,12 @@ export function spans(tree, score, start, { end, count }) {
   let remaining = count
   for (let index = start.bar; index <= last; index++) {
     const pos = { ...start, bar: index, beat: index === start.bar ? start.beat : 0 }
-    const { measure, line, bar, beats, staffSlot } = gpPlace(tree, score, pos)
+    const { master, measure, line, bar, beats, staffSlot } = gpPlace(tree, score, pos)
     const written = line ? bar.voices[voice]?.beats : []
-    if (!measure || !written || written.length !== beats.length)
+    if (!measure || bar.index !== index || bar.staff !== staff || !written || written.length !== beats.length)
       problem({ pos }, '악보 파일에서 이 성부와 박을 확인할 수 없습니다.')
+    if (byCount && one(master, 'Fermatas')?.childElementCount)
+      problem({ pos }, '늘임표가 있는 마디에서는 박의 위치를 바꿀 수 없습니다.')
     if (bar.simileMark) problem({ pos }, '앞 마디 반복 기호가 있는 마디는 박을 따로 옮길 수 없습니다.')
     if (count !== 0 && !written.length)
       problem({ pos }, '빈 성부입니다. 박을 추가하거나 앞에 끼워 넣으세요.')
@@ -51,33 +54,14 @@ export function spans(tree, score, start, { end, count }) {
     }
   }
   if (remaining) throw new Error('교체할 박이 부족합니다. 붙이는 횟수를 줄이거나 앞에 끼워 넣으세요.')
+  if (byCount || cut) checkFollowingSimile(tree, rows[0].staffSlot, rows.at(-1).bar.index)
   const selected = rows.flatMap(row => row.selected)
   connected(selected.map(item => item.beat))
   // A sustained note may skip rests in earlier bars. An insertion between
   // its endpoints can extend the tie even if it inserts only more rests.
   if (byCount) connected(staff.bars.slice(0, start.bar).flatMap(b => b.voices[voice]?.beats ?? [])
     .concat(rows[0].written.slice(0, start.beat)))
-  return { rows, selected, voice, staff }
-}
-
-function fileReference(node, allowed) {
-  for (const child of node.getElementsByTagName('*'))
-    if (child !== allowed && child.hasAttribute('ref')) return true
-  return node.hasAttribute('ref')
-}
-
-const connectedSlideFlags = 1 | 2 // GPIF shift and legato slides
-function inspectNote(note, head, item) {
-  const tied = one(head, 'Tie')
-  if (!note.isPercussion && Number(textOf(head, 'InstrumentArticulation')) !== 0)
-    problem(item, '이 악기만의 주법 번호가 있어 마디 단위로 복사해야 합니다.')
-  if (!head || fileReference(head)
-      || attr(tied, 'destination') === 'true' && !note.tieOrigin
-      || attr(tied, 'origin') === 'true' && !note.tieDestination
-      || one(property(head, 'HopoOrigin'), 'Enable') && !note.hammerPullDestination
-      || one(property(head, 'HopoDestination'), 'Enable') && !note.hammerPullOrigin
-      || (Number(textOf(property(head, 'Slide'), 'Flags')) & connectedSlideFlags) && !note.slideTarget)
-    problem(item, '음표의 연결을 확인할 수 없습니다. 붙임줄이나 연결 주법을 확인하세요.')
+  return { rows, selected, voice, staff, retimed: byCount ? voice : undefined }
 }
 
 // alphaTab drops a dangling slide or tie while reading. Inspect the GPIF
@@ -94,6 +78,7 @@ export function writtenRow(tree, item) {
     problem(item, '마디의 페르마타나 트랙의 가사가 연결된 박은 따로 옮길 수 없습니다.')
   if (!rhythm || fileReference(pulse, reference) || fileReference(rhythm))
     problem(item, '이 파일에 연결된 기호를 박 단위로 옮길 수 없습니다.')
+  checkRhythm({ rhythm, beat, pos: item.pos })
   const heads = refs(pulse, 'Notes').filter(id => id !== '-1').map(id => tree.row('Notes', id))
   if (heads.length !== beat.notes.length) problem(item, '복사할 음표의 수를 확인할 수 없습니다.')
   heads.forEach((head, i) => inspectNote(beat.notes[i], head, item))

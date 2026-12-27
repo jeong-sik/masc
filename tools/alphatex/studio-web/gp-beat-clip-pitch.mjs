@@ -1,10 +1,10 @@
 import { assignments, noteLinks, problem } from './gp-transpose-fingering.mjs'
 import { writtenInstrument } from './gp-transpose-instrument.mjs'
 import { pitchProperty } from './gp-pitches.mjs'
-import { integer, setProperty } from './gp-tree.mjs'
+import { field, integer, one, property, setProperty, textOf } from './gp-tree.mjs'
 import { pitch, rhythm } from './gp-voice-assist-check.mjs'
 
-const beatKeys = [...rhythm, 'hasRasgueado', 'hasWhammyBar', 'deadSlapped', 'tap', 'slap', 'pop']
+const beatKeys = [...rhythm, 'playbackStart', 'hasRasgueado', 'hasWhammyBar', 'deadSlapped', 'tap', 'slap', 'pop']
 const noteKeys = [...pitch, 'isStringed', 'isPiano', 'realValueWithoutHarmonic', 'displayValueWithoutBend',
   'isTrill', 'trillValue', 'harmonicValue', 'hasBend', 'isLeftHandTapped', 'showStringNumber']
 const kitKeys = ['elementType', 'staffLine', 'outputMidiNumber', 'noteHeadDefault',
@@ -47,7 +47,8 @@ export function partOf(tree, score, pos, staff) {
 function guitarEffects(beat) {
   return beat.brushType || beat.hasRasgueado || beat.hasWhammyBar || beat.deadSlapped
     || beat.tap || beat.slap || beat.pop || beat.notes.some(n => n.hasBend || n.harmonicType || n.isDead
-      || n.isPalmMute || n.slideInType || n.slideOutType || n.isHammerPullOrigin || n.isLeftHandTapped)
+      || n.isPalmMute || n.slideInType || n.slideOutType || n.isHammerPullOrigin || n.isLeftHandTapped
+      || n.showStringNumber)
 }
 
 function checkKit(clip, target) {
@@ -61,7 +62,7 @@ function checkKit(clip, target) {
 
 // The clipboard spans one voice. Assign each simultaneous attack one
 // interval, so every link in a string's chain participates in the search.
-export function pitchPlan(clip, target, pos) {
+export function pitchPlan(clip, target, pos, selected) {
   if (target.drums) {
     checkKit(clip, target)
     return null
@@ -76,7 +77,7 @@ export function pitchPlan(clip, target, pos) {
     if (from && !to && guitarEffects(beat))
       throw new Error('줄에 연결된 주법은 건반으로 옮길 수 없습니다. 리듬만 붙여 넣으세요.')
     const group = beat.notes.map((source, note) => {
-      const address = { ...pos, beat: pos.beat + i, note }
+      const address = selected.length ? { ...selected[i].pos, note } : { ...pos, beat: pos.beat + i, note }
       if (from ? !source.isStringed : !source.isPiano) problem({ pos: address }, '원래 음높이를 확인할 수 없습니다.')
       const base = integer(source.realValueWithoutHarmonic, 0, 127, '실음')
       const written = integer(base + target.transposition, 0, 127, '악기 음높이')
@@ -94,8 +95,17 @@ export function pitchPlan(clip, target, pos) {
   return { groups, same, to, display: clip.part.display - target.display }
 }
 
+// Preserve the original step and accidental between octave-transposing
+// staves. Rebuilding a flat from MIDI alone would turn it into a sharp.
+function changeDisplay(head, note, offset) {
+  const pitch = one(property(head, 'TransposedPitch'), 'Pitch')
+  const octave = textOf(pitch, 'Octave').trim()
+  if (offset % 12 === 0 && octave && Number.isInteger(Number(octave)))
+    field(pitch, 'Octave', Number(octave) + offset / 12)
+  else pitchProperty(head, 'TransposedPitch', note.displayValueWithoutBend + offset)
+}
+
 // The five Ottavia enum values run from 15ma to 15mb in octave steps.
-// A changed clef or transposing staff changes the spelling, not the sound.
 export function writePositions(plan, index, beat, heads, bar) {
   const offset = plan.display + (bar.clefOttava - beat.clefOttava) * 12
   for (const [i, head] of heads.entries()) {
@@ -108,9 +118,8 @@ export function writePositions(plan, index, beat, heads, bar) {
       setProperty(head, 'Fret', 'Fret', plan.to ? fret : null)
       setProperty(head, 'Octave', 'Number', plan.to ? null : Math.floor(written / 12))
       setProperty(head, 'Tone', 'Step', plan.to ? null : written % 12)
-      if (!plan.to) setProperty(head, 'ShowStringNumber', 'Enable', null)
       setProperty(head, 'Midi', 'Number', note.realValue)
     }
-    if (offset) pitchProperty(head, 'TransposedPitch', note.displayValueWithoutBend + offset)
+    if (offset) changeDisplay(head, note, offset)
   }
 }

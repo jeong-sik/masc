@@ -60,11 +60,6 @@ let reject_verification (form : Form.t) verification_id =
        })
 
 let overrule_harness form ~notes_hash =
-  let* () =
-    Form.require
-      (Wire_verification.is_valid_notes_hash notes_hash)
-      "notes_hash must be 64 lowercase hex characters"
-  in
   let* verdict =
     match String.lowercase_ascii (Form.text form "verdict") with
     | "approve" -> Ok `Approve

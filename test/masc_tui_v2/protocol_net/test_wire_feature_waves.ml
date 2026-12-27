@@ -1117,13 +1117,13 @@ let test_wave3_live_wire_codecs () =
     "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
   in
   Alcotest.(check bool) "valid 64 lowercase hex" true
-    (Wire_verification.is_valid_notes_hash valid_hash);
+    (Wire_common.is_lowercase_sha256_hex valid_hash);
   Alcotest.(check bool) "rejects uppercase hex" false
-    (Wire_verification.is_valid_notes_hash (String.uppercase_ascii valid_hash));
+    (Wire_common.is_lowercase_sha256_hex (String.uppercase_ascii valid_hash));
   Alcotest.(check bool) "rejects 63-char hex" false
-    (Wire_verification.is_valid_notes_hash (String.sub valid_hash 0 63));
+    (Wire_common.is_lowercase_sha256_hex (String.sub valid_hash 0 63));
   Alcotest.(check bool) "rejects non-hex" false
-    (Wire_verification.is_valid_notes_hash (String.make 64 'z'));
+    (Wire_common.is_lowercase_sha256_hex (String.make 64 'z'));
   (* The TUI reads harnessHealth over GraphQL (#57836), so the reply is a
      typed [Harness_health_graphql_t.query_root] encoded with [atdgen] inside
      the GraphQL [data] envelope, as the test_app stub does (#57860). *)

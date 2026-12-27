@@ -514,8 +514,7 @@ let test_menu_reachability () =
   Alcotest.(check bool) "an unreadable binding store arms nothing" true
     (Option.is_none m_unreadable_asked.Model.unbind_armed);
 
-  (* 5f. Harness_overrule dive callsites refuse empty modal when no 64-hex verdict is linked,
-     and reject 63-hex & task IDs while accepting exact 64-hex *)
+  (* 5f. Harness_overrule dive callsites refuse empty modal when no 64-hex verdict is linked *)
   let m_vdive_check =
     {
       base with
@@ -551,23 +550,11 @@ let test_menu_reachability () =
           m_ho.inline_modal;
     }
   in
-  let hash63 = String.make 63 'a' in
   let hash64 =
     "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
   in
-  List.iter
-    (fun (label, bad_val) ->
-      let m_err, bad_cmds = step (open_overrule bad_val) (mk_key Keymap.Input.Enter) in
-      Alcotest.(check int) (label ^ " emits 0 cmds") 0 (List.length bad_cmds);
-      Alcotest.(check bool) (label ^ " shows 64-hex modal error") true
-        (match m_err.inline_modal with
-        | Some (md : Model.inline_modal_state) ->
-            Option.equal String.equal md.error
-              (Some "notes_hash must be 64 lowercase hex characters")
-        | None -> false))
-    [ ("non-hex task ID", "task-123"); ("63-char hex", hash63) ];
   let _, ok_cmds = step (open_overrule hash64) (mk_key Keymap.Input.Enter) in
-  Alcotest.(check bool) "Harness_overrule accepts valid 64-char lowercase hex"
+  Alcotest.(check bool) "Harness_overrule sends the hash it was opened for"
     true
     (List.exists
        (function

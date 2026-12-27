@@ -23,7 +23,7 @@ let matches (row : Wire_verification.harness_verdict_row) = function
   | Task id -> String.equal row.task_id id
 
 let selected hash =
-  if Wire_verification.is_valid_notes_hash hash then Selected hash else No_match
+  if Wire_common.is_lowercase_sha256_hex hash then Selected hash else No_match
 
 let indirect (health : Wire_verification.harness_health) subjects =
   (* A task can have an older submission outside the recent rows. Only a

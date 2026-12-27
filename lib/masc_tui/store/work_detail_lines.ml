@@ -62,7 +62,7 @@ let harness_verdict_detail_lines ~width (m : Model.t) : Detail_text.styled_line 
         (Printf.sprintf "Verdict: %s · Evaluator: %s"
            (Wire_verification.harness_verdict_label v)
            v.evaluator_runtime);
-      let hash_valid = Wire_verification.is_valid_notes_hash v.notes_hash in
+      let hash_valid = Wire_common.is_lowercase_sha256_hex v.notes_hash in
       push ~tone:(if hash_valid then Detail_text.Line_ok else Detail_text.Line_warn)
         (Printf.sprintf "notes_hash (%s): %s"
            (if hash_valid then "valid 64-hex" else "invalid/missing")

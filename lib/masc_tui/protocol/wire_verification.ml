@@ -297,19 +297,6 @@ type harness_health = {
   unreadable_verdicts_count : int;
 }
 
-let is_valid_notes_hash s =
-  let len = String.length s in
-  if len <> 64 then false
-  else
-    let rec loop i =
-      if i = 64 then true
-      else
-        let c = s.[i] in
-        if (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') then loop (i + 1)
-        else false
-    in
-    loop 0
-
 let harness_verdict_decision_to_string = function
   | Harness_approve -> "approve"
   | Harness_reject -> "reject"

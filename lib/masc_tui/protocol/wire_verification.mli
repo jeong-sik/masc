@@ -152,10 +152,6 @@ type harness_health = {
   unreadable_verdicts_count : int;
 }
 
-val is_valid_notes_hash : string -> bool
-(** Strict 64-character lowercase hexadecimal validator matching server
-    [POST /api/v1/dashboard/harness-label]. *)
-
 val decode_harness_health : Yojson.Safe.t -> (harness_health, string) result
 
 type verification_evidence_item =

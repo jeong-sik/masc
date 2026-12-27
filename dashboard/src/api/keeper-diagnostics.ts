@@ -3,8 +3,10 @@
  */
 
 import { observedAbsent, observedValue, type Observed } from '../core/resource-cache'
+import { type ApiError, decodeFailed } from '../core/transport'
 import { isRecord } from '../lib/type-guards'
 import { asFiniteNumber, asNonEmptyString } from '../lib/json-coerce'
+import { err, ok, type Result } from '../lib/result'
 
 /** `unassigned`: the Keeper has no runtime of its own. `not_loaded`: the
  *  server has loaded no runtime for any Keeper. */
@@ -48,6 +50,42 @@ export function decodeKeeperPathRest(raw: unknown): SharedKeeperPathRest | null 
     runtime_id: asNonEmptyString(raw.runtime_id),
     release_at: formatUnixOrIso(raw.release_at) ?? formatUnixOrIso(raw.release_at_unix),
     release_basis: asNonEmptyString(raw.release_basis),
+  }
+}
+
+export function keeperPathRestStatus(
+  raw: 'SERVING' | 'RESTING' | 'UNASSIGNED' | 'NOT_LOADED' | '%future added value',
+): Result<KeeperPathRestStatus, ApiError> {
+  switch (raw) {
+    case 'SERVING':
+      return ok('serving')
+    case 'RESTING':
+      return ok('resting')
+    case 'UNASSIGNED':
+      return ok('unassigned')
+    case 'NOT_LOADED':
+      return ok('not_loaded')
+    default: {
+      const unknownStatus: '%future added value' = raw
+      return err(decodeFailed(`Query.keepers: 알 수 없는 KeeperPathRestStatus 값: ${String(unknownStatus)}`, 'invalid_keeper_roster'))
+    }
+  }
+}
+
+export function keeperContextProvenance(
+  raw: 'MEASURED' | 'ESTIMATED' | 'UNAVAILABLE' | '%future added value',
+): Result<'measured' | 'estimated' | 'unavailable', ApiError> {
+  switch (raw) {
+    case 'MEASURED':
+      return ok('measured')
+    case 'ESTIMATED':
+      return ok('estimated')
+    case 'UNAVAILABLE':
+      return ok('unavailable')
+    default: {
+      const unknownProv: '%future added value' = raw
+      return err(decodeFailed(`Query.keepers: 알 수 없는 KeeperContextProvenance 값: ${String(unknownProv)}`, 'invalid_keeper_roster'))
+    }
   }
 }
 
@@ -226,4 +264,21 @@ export function decodeKeeperAttention(raw: unknown): KeeperAttention {
     }
   }
   return { state: 'blocked', summary: KEEPER_ATTENTION_UNREADABLE }
+}
+
+export function keeperRosterAttention(
+  raw: { readonly state: 'CLEAR' | 'RETRYING' | 'BLOCKED' | '%future added value'; readonly summary: string | null | undefined },
+): Result<KeeperAttention, ApiError> {
+  switch (raw.state) {
+    case 'CLEAR':
+      return ok(decodeKeeperAttention({ state: 'clear', summary: raw.summary }))
+    case 'RETRYING':
+      return ok(decodeKeeperAttention({ state: 'retrying', summary: raw.summary }))
+    case 'BLOCKED':
+      return ok(decodeKeeperAttention({ state: 'blocked', summary: raw.summary }))
+    default: {
+      const unknownState: '%future added value' = raw.state
+      return err(decodeFailed(`Query.keepers: 알 수 없는 KeeperAttentionState 값: ${String(unknownState)}`, 'invalid_keeper_roster'))
+    }
+  }
 }

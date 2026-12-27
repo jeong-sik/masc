@@ -7,38 +7,8 @@ import type { DashboardShellGroup } from '../../types/keeper-group'
 import type { KeeperGroupName } from '../../lib/keeper-group'
 import type { Observed } from '../../core/resource-cache'
 import type uPlot from 'uplot'
-import type { KeeperAttention, KeeperPathRestStatus } from '../../api/keeper-diagnostics'
-
-export interface PulseTurnSlot {
-  readonly starts_at: number
-  readonly ok: number
-  readonly rested: number
-  readonly failed: number
-  readonly scheduled: number
-  readonly reacted: number
-  readonly chat: number
-  readonly own: number
-  readonly unknown: number
-}
-
-export interface PulseKeeperPathRest {
-  readonly status: KeeperPathRestStatus
-  readonly runtime_id: string | null
-  readonly release_at: string | null
-  readonly release_basis: string | null
-}
-
-export interface PulseKeeperLaneFailure {
-  readonly runtime_id: string | null
-  readonly summary: string
-  readonly fault_kind: string | null
-  readonly attempt?: number | null
-  readonly dispatch?: string | null
-  readonly failure_kind?: string | null
-  readonly failure_detail?: string | null
-  readonly provider?: string | null
-  readonly network_kind?: string | null
-}
+import type { KeeperAttention, SharedKeeperLaneFailure, SharedKeeperPathRest } from '../../api/keeper-diagnostics'
+import type { ValidatedTurnSlot } from '../keepers/turn-context'
 
 /** The run of failed turns behind a failing row. The server's durable store
  *  keeps `count` and not the start, so `since` is null for a streak restored
@@ -71,14 +41,14 @@ export interface PulseKeeperRow {
   readonly attention: KeeperAttention
   readonly runtime_blocker_summary: string | null
   readonly runtime_blocker_signature?: string | null
-  readonly runtime_path_rest?: PulseKeeperPathRest | null
+  readonly runtime_path_rest?: SharedKeeperPathRest | null
   readonly operator_disposition?: string | null
   readonly operator_disposition_reason?: string | null
   readonly failing_since?: number | null
   readonly turn_failure_streak?: PulseTurnFailureStreak | null
-  readonly runtime_lane_failures?: readonly PulseKeeperLaneFailure[]
+  readonly runtime_lane_failures?: readonly SharedKeeperLaneFailure[]
   readonly last_failure: { readonly cause: string; readonly at_unix: number | null } | null
-  readonly recent_turns: { readonly known_since: number; readonly slots: readonly PulseTurnSlot[] } | null
+  readonly recent_turns: { readonly known_since: number; readonly slots: readonly ValidatedTurnSlot[] } | null
   readonly directory_issue?: string | null
 }
 

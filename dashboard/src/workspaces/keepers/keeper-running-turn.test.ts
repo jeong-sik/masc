@@ -7,7 +7,7 @@ import { observedValue } from '../../core/resource-cache'
 import { observerConnected, startObserverStream } from '../../core/observer'
 import { KeeperChatTab } from './keeper-chat-tab'
 import { KeeperHeader } from './keeper-header'
-import type { KeeperRosterItem, TurnActivity } from './types'
+import type { KeeperRosterItem, KeeperTurnLane, TurnActivity } from './types'
 import { finishObserver, makeRosterKeeper, setUpKeeperScreens } from './keeper-screens.test-fixture'
 
 describe('what a running turn is doing', () => {
@@ -248,7 +248,7 @@ describe('what a running turn is doing', () => {
       view.unmount()
       return seen
     }
-    const turn = (lane: string, preview: Partial<NonNullable<NonNullable<KeeperRosterItem['active_turn']>['preview']>> | null) => ({
+    const turn = (lane: KeeperTurnLane, preview: Partial<NonNullable<NonNullable<KeeperRosterItem['active_turn']>['preview']>> | null) => ({
       lane, started_at_unix: 10,
       preview: preview && {
         status_text: 'rt-1 · said by the server', activity: 'tool' as TurnActivity, preparation: null, work_context: null, open_activities: null,
@@ -267,7 +267,7 @@ describe('what a running turn is doing', () => {
     })
     // A server that sends no list: the activity's word, and no guess from the last tool.
     expect(header(turn('chat_operation', {}))?.says).toBe('● 대화 턴 · 도구 실행 중')
-    expect(header(turn('schedule', { activity: 'preparing' }))?.says).toBe('● 예약 턴 · 준비 중')
+    expect(header(turn('maintenance', { activity: 'preparing' }))?.says).toBe('● 유지보수 턴 · 준비 중')
     // The pill is the color of an open turn whatever the turn is doing: the words say the rest.
     expect(header(turn('autonomous', { activity: 'failed', open_activities: [] }))).toMatchObject({ says: '● 자율 턴 · 시도 실패', tone: 'brass' })
     expect(header(turn('autonomous', {
@@ -281,7 +281,7 @@ describe('what a running turn is doing', () => {
   })
 
   it('uses an observed turn in place of idle health while keeping pause and fault visible', () => {
-    const activeTurn = { lane: 'chat_operation', started_at_unix: 10, preview: null }
+    const activeTurn: KeeperRosterItem['active_turn'] = { lane: 'chat_operation', started_at_unix: 10, preview: null }
     const header = (active_turn: KeeperRosterItem['active_turn'], options: Partial<KeeperRosterItem> = {}) =>
       html`<${KeeperHeader}
         keeper=${makeRosterKeeper({ health: 'idle', active_turn, ...options })}

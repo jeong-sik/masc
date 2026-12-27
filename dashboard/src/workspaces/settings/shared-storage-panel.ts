@@ -1,8 +1,6 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
 import { Database, FolderClosed } from 'lucide-react'
-import {
-  authSession, canManageWorkspaceContent, currentSessionEpoch, isEpochCurrent, sessionEpoch,
-} from '../../core/auth'
+import { authSession, canManageWorkspaceContent, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import { KEEPER_SEGMENT_COPY, resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
 import { copyToClipboard } from '../../components/common/copyable-code'
@@ -221,7 +219,6 @@ export function SharedStoragePanel({ keeper, addon, workerState }: {
   const verifiedNames = new Set(folders?.filter(folder => folder.directoryVerified).map(folder => folder.name))
   const failed = inventory.kind === 'failed' || inventory.kind === 'absent'
   const allowed = canManageWorkspaceContent(authSession.value)
-  const epoch = sessionEpoch.value
   const [selection, setSelection] = useState<{ revision: string; target: EditTarget } | null>(null)
   const [removingTarget, setRemovingTarget] = useState<{ name: string; revision: string } | null>(null)
   const [connectingId, setConnectingId] = useState<string | null>(null)
@@ -231,15 +228,6 @@ export function SharedStoragePanel({ keeper, addon, workerState }: {
   const showReceipt = (at: string, result: Receipt | null) => setReceipt(result && { ...result, at })
   const [saving, setSaving] = useState(false)
   const pending = useRef(false)
-  useEffect(() => {
-    pending.current = false
-    setSelection(null)
-    setRemovingTarget(null)
-    setConnectingId(null)
-    setTestingS3Name(null)
-    setReceipt(null)
-    setSaving(false)
-  }, [epoch])
   const blocked = saving || inventory.kind !== 'value' || inventory.stale
   const targetFor = (folder: SharedFolder): EditTarget | null => {
     if (!allowed || !selection || selection.revision !== folder.revision) return null

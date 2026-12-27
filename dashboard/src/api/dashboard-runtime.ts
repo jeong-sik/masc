@@ -456,15 +456,6 @@ async function postRuntimeViaCore(path: string, body: unknown): Promise<unknown>
     throw res.error.cause
   }
   const data = isRecord(res.error.body) ? res.error.body : null
-  const configApplied = data && typeof data.config_applied === 'boolean' ? data.config_applied : undefined
-  const configApplicationState = data && isRecord(data.config_application)
-    && data.config_application.state === 'indeterminate'
-    ? 'indeterminate'
-    : undefined
-  const runtimeSync = data && (data.runtime_sync === 'failed' || data.runtime_sync === 'not_attempted')
-    ? data.runtime_sync
-    : undefined
-  const authoritativeReloadRequired = data ? data.authoritative_reload_required === true : false
   const authErrorCode = data && typeof data.auth_error_code === 'string' && data.auth_error_code.trim() !== ''
     ? data.auth_error_code.trim()
     : undefined
@@ -477,10 +468,6 @@ async function postRuntimeViaCore(path: string, body: unknown): Promise<unknown>
     errorCode: res.error.code ?? undefined,
     authErrorCode,
     responseData: res.error.body,
-    configApplied,
-    configApplicationState,
-    runtimeSync,
-    authoritativeReloadRequired,
   })
 }
 
@@ -533,9 +520,7 @@ export async function saveRuntimeTomlConfig(
     if (error instanceof ApiRequestError && error.method === 'POST'
       && error.path === '/api/v1/runtime/config/raw'
       && (error.status === 400 || error.status === 401 || error.status === 403)
-      && !error.timeout && error.configApplied !== true
-      && error.configApplicationState !== 'indeterminate' && !error.authoritativeReloadRequired
-      && error.runtimeSync === undefined) {
+      && !error.timeout) {
       const failure = error.responseData
       if (isRecord(failure) && typeof failure.error === 'string' && failure.error.trim() !== ''
         && (failure.ok === undefined || failure.ok === false)

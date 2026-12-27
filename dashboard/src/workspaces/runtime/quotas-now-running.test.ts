@@ -46,7 +46,7 @@ const tool = (name: string): TurnOpenActivity => ({
   kind: 'tool', tool_use_id: null, name, stage: 'executing', started_at_unix: NOW - 9, since_unix: NOW - 9, cohort: null, reach: null,
 })
 const inTurn = (p: KeeperActiveTurnPreview): KeeperTurnRead => ({
-  status: 'ok', active: { lane: 'main', owner_key: 'owner', started_at_unix: NOW - 60, preview: p },
+  status: 'ok', active: { lane: 'autonomous', owner_key: 'owner', started_at_unix: NOW - 60, preview: p },
 })
 const turnsOf = (rows: ReadonlyArray<readonly [string, KeeperTurnRead]>): Observed<ReadonlyMap<string, KeeperTurnRead>> =>
   ({ kind: 'value', data: new Map(rows), stale: false, updatedAt: NOW * 1000 })
@@ -163,7 +163,7 @@ describe('the turns running now on 「지금 실행」 (RFC quotas D2)', () => {
         ['b-twin', inTurn(preview({ activity: 'waiting', runtime_id: 'cc.twin' }))],
         ['c-haiku', inTurn(preview({ activity: 'waiting', runtime_id: 'cc.haiku' }))],
         ['d-stray', inTurn(preview({ activity: 'waiting', runtime_id: 'cc.other' }))],
-        ['e-blind', { status: 'ok', active: { lane: 'main', owner_key: 'o', started_at_unix: NOW - 60, preview: null } }],
+        ['e-blind', { status: 'ok', active: { lane: 'autonomous', owner_key: 'o', started_at_unix: NOW - 60, preview: null } }],
       ]),
     })
 

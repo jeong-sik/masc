@@ -512,17 +512,12 @@ export function PermissionSetsTab(): ReactElement {
   ]))
 
   useAccountSlashSearchFocus(searchInputRef, !loading && sets.length > 0)
-  const { cursorKey, clearCursor } = useAccountListNav({
+  const { cursorKey } = useAccountListNav({
     keys: filteredSets.map((record) => record.id),
     rowAttr: 'data-permission-set-id',
     containerRef: sectionRef,
     enabled: !loading && filteredSets.length > 0,
   })
-
-  useEffect(() => {
-    setQuery('')
-    clearCursor()
-  }, [epoch, clearCursor])
 
   return html`
     <section ref=${sectionRef} className="ap-card" data-testid="account-permission-sets-tab">

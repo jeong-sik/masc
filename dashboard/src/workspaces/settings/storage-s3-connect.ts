@@ -1,5 +1,4 @@
-import { useEffect, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react'
-import { sessionEpoch } from '../../core/auth'
+import { useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react'
 import { html } from '../../lib/html'
 import { isValidStorageName } from './storage-folder-places'
 import type { S3RegistrationInput } from './storage-grants'
@@ -50,7 +49,6 @@ export function S3BucketPlace({
   /** What the last press in this row came to. */
   readonly result: ReactNode
 }) {
-  const epoch = sessionEpoch.value
   const [open, setOpen] = useState(false)
   const [provider, setProvider] = useState<ProviderChoice>('CLOUDFLARE_R2')
   const [accountId, setAccountId] = useState('')
@@ -84,23 +82,6 @@ export function S3BucketPlace({
     setLocalError(null)
     clearSecrets()
   }
-
-  // Clear all form state (including secrets) whenever the browser auth session changes.
-  useEffect(() => {
-    setOpen(false)
-    setProvider('CLOUDFLARE_R2')
-    setRegion('auto')
-    setPathStyle(true)
-    setAccountId('')
-    setCustomEndpoint('')
-    setBucket('')
-    setPrefix('')
-    setStorageName('')
-    setNameTouched(false)
-    setAccessKeyId('')
-    setSecretAccessKey('')
-    setLocalError(null)
-  }, [epoch])
 
   const selectProvider = (next: ProviderChoice) => {
     if (next !== provider) {

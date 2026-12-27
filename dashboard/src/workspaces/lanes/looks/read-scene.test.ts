@@ -31,7 +31,7 @@ function waiting(count: number, holding: number, over: Partial<KeeperWaitingSumm
 
 function runningTurn(tool: string | null): NonNullable<KeeperRosterItem['active_turn']> {
   return {
-    lane: 'main',
+    lane: 'autonomous',
     started_at_unix: NOW_SEC - 90,
     preview: {
       status_text: '', activity: tool === null ? 'streaming' : 'tool', preparation: null, work_context: null,

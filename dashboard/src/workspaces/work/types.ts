@@ -883,7 +883,7 @@ export interface CandleBalanceRow {
 export interface CandleDiagnosticItem {
   readonly goalId: string
   readonly title: string | null
-  readonly kind: string
+  readonly kind: 'candidate_window_held' | 'unattributed'
   readonly reason: string | null
   readonly observation: string
   readonly linkedTaskCount: number
@@ -907,9 +907,9 @@ export interface CandleLedgerData {
   readonly totalEvents: number
   readonly balanceError: string | null
   readonly policy: {
-    readonly configuration: string
+    readonly configuration: 'off' | 'disabled' | 'enabled'
     readonly disabledReason: string | null
-    readonly pricingMode: string
+    readonly pricingMode: 'off' | 'disabled' | 'fixed' | 'supply_scaled'
     readonly halfLifeMode: 'off' | 'decay'
     readonly halfLifeHours: number | null
     readonly halfLifeSec: number | null

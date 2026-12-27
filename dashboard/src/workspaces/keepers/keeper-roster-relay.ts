@@ -5,11 +5,12 @@ import type { KeeperRosterRelayQuery$data } from '../../__generated__/KeeperRost
 import { keeperGroupName } from '../../lib/keeper-group'
 import type { KeeperRosterPageSlice } from './keeper-roster-pages'
 import {
-  decodeKeeperAttention,
   decodeKeeperLaneFailures,
   decodeKeeperPathRest,
   decodeKeeperTerminalFailure,
-  type KeeperPathRestStatus,
+  keeperContextProvenance,
+  keeperPathRestStatus,
+  keeperRosterAttention,
 } from '../../api/keeper-diagnostics'
 import { err, ok, type Result } from '../../lib/result'
 import { type ApiError, decodeFailed } from '../../core/transport'
@@ -222,59 +223,6 @@ function mapRelayOwnership(
   }
 }
 
-function mapRelayAttention(
-  raw: { readonly state: 'CLEAR' | 'RETRYING' | 'BLOCKED' | '%future added value'; readonly summary: string | null | undefined },
-): Result<KeeperRosterItem['attention'], ApiError> {
-  switch (raw.state) {
-    case 'CLEAR':
-      return ok(decodeKeeperAttention({ state: 'clear', summary: raw.summary }))
-    case 'RETRYING':
-      return ok(decodeKeeperAttention({ state: 'retrying', summary: raw.summary }))
-    case 'BLOCKED':
-      return ok(decodeKeeperAttention({ state: 'blocked', summary: raw.summary }))
-    default: {
-      const unknownState: '%future added value' = raw.state
-      return err(decodeFailed(`Query.keepers: 알 수 없는 KeeperAttentionState 값: ${String(unknownState)}`, 'invalid_keeper_roster'))
-    }
-  }
-}
-
-function mapRelayContextProvenance(
-  raw: 'MEASURED' | 'ESTIMATED' | 'UNAVAILABLE' | '%future added value',
-): Result<'measured' | 'estimated' | 'unavailable', ApiError> {
-  switch (raw) {
-    case 'MEASURED':
-      return ok('measured')
-    case 'ESTIMATED':
-      return ok('estimated')
-    case 'UNAVAILABLE':
-      return ok('unavailable')
-    default: {
-      const unknownProv: '%future added value' = raw
-      return err(decodeFailed(`Query.keepers: 알 수 없는 KeeperContextProvenance 값: ${String(unknownProv)}`, 'invalid_keeper_roster'))
-    }
-  }
-}
-
-function mapRelayPathRestStatus(
-  raw: 'SERVING' | 'RESTING' | 'UNASSIGNED' | 'NOT_LOADED' | '%future added value',
-): Result<KeeperPathRestStatus, ApiError> {
-  switch (raw) {
-    case 'SERVING':
-      return ok('serving')
-    case 'RESTING':
-      return ok('resting')
-    case 'UNASSIGNED':
-      return ok('unassigned')
-    case 'NOT_LOADED':
-      return ok('not_loaded')
-    default: {
-      const unknownStatus: '%future added value' = raw
-      return err(decodeFailed(`Query.keepers: 알 수 없는 KeeperPathRestStatus 값: ${String(unknownStatus)}`, 'invalid_keeper_roster'))
-    }
-  }
-}
-
 function mapRelayPortrait(
   portrait:
     | { readonly __typename: 'KeeperPortraitReady'; readonly equipment: { readonly face: string; readonly neck: string; readonly head: string; readonly hand: string; readonly base: string; readonly back: string } }
@@ -318,11 +266,11 @@ export function mapRelayKeeperRosterPage(
       case 'KeeperRosterReady': {
         const ownershipRes = mapRelayOwnership(row.ownership)
         if (!ownershipRes.ok) return ownershipRes
-        const provRes = mapRelayContextProvenance(row.context.provenance)
+        const provRes = keeperContextProvenance(row.context.provenance)
         if (!provRes.ok) return provRes
-        const attRes = mapRelayAttention(row.attention)
+        const attRes = keeperRosterAttention(row.attention)
         if (!attRes.ok) return attRes
-        const restStatusRes = mapRelayPathRestStatus(row.runtimePathRest.status)
+        const restStatusRes = keeperPathRestStatus(row.runtimePathRest.status)
         if (!restStatusRes.ok) return restStatusRes
         const portraitRes = mapRelayPortrait(row.portrait)
         if (!portraitRes.ok) return portraitRes
@@ -406,7 +354,7 @@ export function mapRelayKeeperRosterPage(
       case 'KeeperRosterDeclared': {
         const ownershipRes = mapRelayOwnership(row.ownership)
         if (!ownershipRes.ok) return ownershipRes
-        const attRes = mapRelayAttention(row.attention)
+        const attRes = keeperRosterAttention(row.attention)
         if (!attRes.ok) return attRes
         const portraitRes = mapRelayPortrait(row.portrait)
         if (!portraitRes.ok) return portraitRes

@@ -10,7 +10,7 @@ const preview = (over: Partial<KeeperActiveTurnPreview>): KeeperActiveTurnPrevie
   text_tail: '', last_tool: null, last_failure: null, runtime_id: null, updated_at_unix: 120, revision: 1, ...over,
 })
 const turn = (ownerKey: string, p: KeeperActiveTurnPreview | null): KeeperActiveTurn => ({
-  lane: 'main', owner_key: ownerKey, started_at_unix: 100, preview: p,
+  lane: 'autonomous', owner_key: ownerKey, started_at_unix: 100, preview: p,
 })
 const running = (t: KeeperActiveTurn): KeeperTurnRead => ({ status: 'ok', active: t })
 const tool = (name: string): TurnOpenActivity => ({

@@ -216,7 +216,7 @@ function runningTurn(over: {
   readonly lastFailure?: string
 } = {}) {
   return {
-    lane: 'main',
+    lane: 'autonomous' as const,
     started_at_unix: 100,
     preview: {
       status_text: 'running',

@@ -158,17 +158,12 @@ export function ChangesTab(): ReactElement {
   })
 
   useAccountSlashSearchFocus(searchInputRef, !loading && changes.length > 0)
-  const { cursorKey, clearCursor } = useAccountListNav({
+  const { cursorKey } = useAccountListNav({
     keys: filteredChanges.map((entry) => String(entry.seq)),
     rowAttr: 'data-change-seq',
     containerRef: sectionRef,
     enabled: !loading && filteredChanges.length > 0,
   })
-
-  useEffect(() => {
-    setQuery('')
-    clearCursor()
-  }, [epoch, clearCursor])
 
   return html`
     <section ref=${sectionRef} className="ap-card" data-testid="account-changes-tab">

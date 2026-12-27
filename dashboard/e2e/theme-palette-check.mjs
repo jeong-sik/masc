@@ -63,6 +63,75 @@ async function checkRecovery(page, details, file, capture) {
   await details.locator('summary').click()
 }
 
+// Two files share a title. Switch between them, export the inactive one
+// and confirm its removal in another language without changing selection.
+async function checkPaletteFiles(page, profile, details, first, size, capture) {
+  const other = { ...first, id: 'tide-after-midnight', accent: first.action }
+  const title = file => file.name + ' · ' + file.id
+  const row = file => details.getByRole('group', { name: title(file), exact: true })
+  const current = details.locator('[aria-current=true]')
+  const selected = async file => {
+    await row(file).and(current).waitFor()
+    assert.equal(await current.count(), 1)
+    await profile.getByRole('button', { name: title(file), exact: true, pressed: true }).waitFor()
+    assert.equal(await page.locator('html').getAttribute('data-local-palette'), file.id)
+  }
+  const measure = async name => {
+    await details.locator('.dl-files-row[role=group]').first().evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
+    const result = await profile.evaluate(async root => {
+      await document.fonts.ready
+      const rows = [...root.querySelectorAll('.dl-files-row[role=group]')]
+      const buttons = rows.flatMap(r => [...r.querySelectorAll('button')])
+      const labels = rows.map(r => {
+        const name = r.querySelector('bdi').getBoundingClientRect()
+        const id = r.querySelector('small').getBoundingClientRect()
+        return Math.max(id.left - name.right, id.top - name.bottom)
+      })
+      const items = [...rows, ...buttons, ...root.querySelectorAll('.dl-local-grid button, .dl-files')]
+      return {
+        width: innerWidth, scale: document.documentElement.style.getPropertyValue('--ui-scale'),
+        gaps: labels, height: Math.min(...buttons.map(b => b.getBoundingClientRect().height)),
+        overflow: Math.max(...items.map(el => el.scrollWidth - el.clientWidth)),
+      }
+    })
+    console.info('Palette files', name, JSON.stringify(result))
+    assert.equal(result.gaps.length, 2)
+    assert(result.gaps.every(gap => gap > 0) && result.overflow === 0)
+    if (size === 'phone') assert(result.height >= 44)
+    await capture(page, name)
+  }
+  await selected(first)
+  await upload(details, other)
+  await selected(other)
+  await profile.getByRole('button', { name: title(first), exact: true }).click()
+  await selected(first)
+  assert.deepEqual(await download(page, row(other).getByRole('button', { name: '내보내기' })), other)
+  await measure(size + '-palette-files')
+  const viewport = page.viewportSize()
+  const scale = profile.getByRole('slider', { name: '전체 크기' })
+  const original = await scale.inputValue()
+  if (size === 'phone') {
+    await page.setViewportSize({ width: 320, height: 568 })
+    await scale.press('End')
+    await page.waitForFunction(value => document.documentElement.style.getPropertyValue('--ui-scale') === value,
+      await scale.getAttribute('max'))
+  }
+  await profile.getByRole('radio', { name: 'English' }).click()
+  await row(other).getByRole('button', { name: 'Remove', exact: true }).click()
+  await selected(first)
+  await measure(size + '-palette-remove')
+  await row(other).getByRole('button', { name: 'Confirm removal' }).click()
+  await row(other).waitFor({ state: 'detached' })
+  await selected(first)
+  assert.deepEqual(await download(page, row(first).getByRole('button', { name: 'Export' })), first)
+  await profile.getByRole('radio', { name: '한국어' }).click()
+  if (size === 'phone') {
+    await scale.fill(original)
+    await page.waitForFunction(value => document.documentElement.style.getPropertyValue('--ui-scale') === value, original)
+    await page.setViewportSize(viewport)
+  }
+}
+
 export async function checkCustomPalettes(page, choose, size, capture) {
   const visit = path => page.evaluate(address => { location.hash = address }, path)
   const { dialog, example } = await galleryExample(page)
@@ -101,6 +170,8 @@ export async function checkCustomPalettes(page, choose, size, capture) {
   }
   await details.evaluate(node => node.scrollIntoView({ block: 'center', behavior: 'instant' }))
   await capture(page, 'routes/' + size + '/palette')
+  await checkPaletteFiles(page, profile, details, palette, size, capture)
+  await check()
   await upload(details, { ...palette, id: 'bad', action: palette.panel })
   await details.getByRole('alert').waitFor()
   assert.equal(await profile.locator('.dl-local-grid button').count(), 1)
@@ -161,6 +232,7 @@ async function checkSharedStorage(page, other, example) {
   await files(page).locator('summary').click()
   await upload(files(page), dark)
   await selected(other, dark.id)
+  await files(other).getByRole('group', { name: '밤바다 · night' }).and(files(other).locator('[aria-current=true]')).waitFor()
   const scale = profile(other).getByRole('slider', { name: '전체 크기' })
   const initial = await scale.inputValue()
   await scale.press('ArrowRight')

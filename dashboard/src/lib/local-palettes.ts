@@ -24,6 +24,12 @@ export function paletteKey(palette: LocalPalette): PaletteKey {
   return `palette:${palette.id}`
 }
 
+/** Names are chosen by the file author. Only the ID distinguishes two saved
+ * palettes with the same name, including in a command or a screen reader. */
+export function paletteLabel(palette: LocalPalette): string {
+  return `${palette.name} · ${palette.id}`
+}
+
 export function parseChoice(raw: unknown, palettes: readonly LocalPalette[], fallback: ThemeChoice): ThemeChoice {
   const preset = THEME_PRESETS.find(key => key === raw)
   if (preset) return preset
@@ -41,7 +47,8 @@ interface MenuChoice {
 const BUILT_INS = THEME_PRESETS.map(key => ({ key, base: key, ...THEMES[key] }))
 
 function paletteChoice(p: LocalPalette): MenuChoice {
-  return { key: paletteKey(p), base: p.base, name: { ko: p.name, en: p.name }, keywords: [p.id] }
+  const label = paletteLabel(p)
+  return { key: paletteKey(p), base: p.base, name: { ko: label, en: label }, keywords: [p.name, p.id] }
 }
 
 export function themeMenu(palettes: readonly LocalPalette[]): readonly MenuChoice[] {

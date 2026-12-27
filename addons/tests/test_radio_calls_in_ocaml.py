@@ -427,9 +427,11 @@ class CallsInOcaml(unittest.TestCase):
         assert isinstance(posted, dict)
         signal_id = posted["id"]
         assert isinstance(signal_id, str)
+        # Put the shift boundary inside the first HTTP attempt's window
+        # so the alarm belongs to the shift even with a single timer.
         with answering(Masc(["kept"])) as server:
             [answer] = self.done([["preempt on answer", str(self.workspace), server.server_port,
-                                   signal_id, DAWN - 30.0, DAWN]])
+                                   signal_id, DAWN - 0.5, DAWN]])
         self.assertEqual([json.loads(body)["delivery_id"] for _, _, _, body in server.calls], [signal_id])
         self.assertEqual(answer, ["arrived", True, None])
 

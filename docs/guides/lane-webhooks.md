@@ -558,9 +558,11 @@ returns the state Google has for an event. It can combine several edits.
 A cancelled occurrence may have only its ID and the original start. An all-day
 event's end date is exclusive. Open the link with an account that can read it.
 
-The next page is saved only after every delivery has a receipt. If an answer
-is lost, the script retries the unfinished page with the same IDs for unchanged
-payloads. A `calendar_sync_reset` receipt means Google rejected the previous
+The script saves each matching receipt ID until its page is complete.
+If an answer is lost, it retries the unfinished changes with the same IDs
+for unchanged payloads. The Google examples set `Idempotency-Key` to the
+body ID so a new proxy request ID does not turn a retry into a new event.
+A `calendar_sync_reset` receipt means Google rejected the previous
 sync token. Check the calendar for missed changes. The script takes a new
 baseline without announcing every old event.
 

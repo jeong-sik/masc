@@ -1,8 +1,9 @@
 import { noteAt, pitchProperty } from './gp-pitches.mjs'
 import { selectedBars } from './gp-selection.mjs'
 import { editableHeads, field, integer, setProperty } from './gp-tree.mjs'
-import { changedInstrument, selectedStaff, writeInstrument, writtenInstrument } from './gp-transpose-instrument.mjs'
-import { noteLinks, planPitches, problem } from './gp-transpose-fingering.mjs'
+import { changedInstrument, sameTuning, selectedStaff, tuningLabel, writeInstrument, writtenInstrument } from './gp-transpose-instrument.mjs'
+import { noteLinks, planPitches, problem, ringingDuration } from './gp-transpose-fingering.mjs'
+import { checkInstrument, checkShapes } from './gp-transpose-guards.mjs'
 
 // AlphaTab SimileMark. A one-bar mark depends on the preceding bar.
 // Both halves of a two-bar repeat also have to stay on the same side.
@@ -21,10 +22,10 @@ export function transpositionRange(staff, pos) {
   return { first, last }
 }
 
-function writeHead(head, row, staff) {
+function writeHead(head, row, count) {
   if (!head) problem(row, '기보 파일의 음표를 찾지 못했습니다.')
   if (row.source.isStringed) {
-    setProperty(head, 'String', 'String', staff.tuning.length - row.string)
+    setProperty(head, 'String', 'String', count - row.string)
     setProperty(head, 'Fret', 'Fret', row.fret)
   } else {
     setProperty(head, 'Octave', 'Number', Math.floor(row.written / 12))
@@ -39,14 +40,14 @@ function writeHead(head, row, staff) {
   }
 }
 
-function checkScore(score, next, staff, instrument, rows) {
+function checkScore(score, next, staff, instrument, rows, count) {
   for (const track of score.tracks) for (const original of track.staves) {
     const actual = next.tracks[track.index].staves[original.index]
     const expected = original === staff && instrument ? instrument : original
     if (!actual || actual.bars.length !== original.bars.length || actual.capo !== expected.capo
         || actual.transpositionPitch !== original.transpositionPitch
         || actual.displayTranspositionPitch !== original.displayTranspositionPitch
-        || actual.tuning.length !== expected.tuning.length || actual.tuning.some((p, i) => p !== expected.tuning[i]))
+        || !sameTuning(actual.tuning, expected.tuning))
       throw new Error('다시 연 파일의 보표나 조율이 달라 편집을 취소했습니다.')
   }
   const notes = new Map(rows.map(({ source, pos }) => [source, noteAt(next, pos)]))
@@ -56,25 +57,38 @@ function checkScore(score, next, staff, instrument, rows) {
         || note.displayValueWithoutBend !== row.display || (note.isTrill ? note.trillValue : null) !== row.trill
         || note.beat.playbackStart !== old.beat.playbackStart || note.beat.playbackDuration !== old.beat.playbackDuration
         || note.beat.notes.length !== old.beat.notes.length || note.isStringed !== old.isStringed
-        || old.isStringed && (note.string !== staff.tuning.length + 1 - row.string || note.fret !== row.fret))
+        || old.isStringed && (note.string !== count + 1 - row.string || note.fret !== row.fret))
       problem(row, '다시 연 음의 위치, 길이, 음높이 또는 운지가 달라 편집을 취소했습니다.')
+    if (row.ringing !== undefined && ringingDuration(note) !== row.ringing)
+      problem(row, '줄을 옮기면 음을 더 울리는 길이가 달라집니다.')
     for (const key of noteLinks) {
       if ((notes.get(old[key]) ?? null) !== (note[key] ?? null))
         problem(row, '이어지는 음표가 달라 편집을 취소했습니다.')
     }
   }
+  return notes
 }
 
 function plan(tree, score, pos, step, settings, placement) {
   const staff = selectedStaff(score, pos)
   if (staff.isPercussion) throw new Error('타악기 보표에서는 이조나 조율을 바꿀 수 없습니다.')
   const current = writtenInstrument(tree, score, pos)
+  if (settings && current) current.label = tuningLabel(tree, score, pos)
   const instrument = settings ? changedInstrument(current, settings) : current
+  const count = instrument?.tuning.length ?? 0
+  const selected = { track: staff.track.index, staff: staff.index }
+  if (settings) checkShapes(tree, score, selected, staff, current, instrument)
   const span = settings ? { first: 0, last: staff.bars.length - 1 } : transpositionRange(staff, pos)
-  const rows = planPitches(staff, span, instrument, step, settings?.keep, placement)
+  const samePositions = settings && instrument.capo === current.capo && instrument.frets >= current.frets &&
+    sameTuning(instrument.tuning, current.tuning)
+  const rows = samePositions ? [] : planPitches(staff, span, instrument, step, settings?.keep, placement)
   const moved = ({ source, string, fret }) => source.isStringed
     && (source.string !== staff.tuning.length + 1 - string || source.fret !== fret)
   const edits = rows.filter(row => row.step !== 0 || moved(row))
+  // GPIF counts from the bass string. Adding a lower string changes
+  // stored indices even when every visible fingering stays the same.
+  const writes = count === staff.tuning.length ? edits : rows.filter(row => row.step !== 0 ||
+    row.source.isStringed && (row.source.string !== count + 1 - row.string || row.source.fret !== row.fret))
   if (placement && !edits.length) throw new Error('이 구간에서 바꿀 운지가 없습니다.')
   const first = edits[0]
   return {
@@ -84,10 +98,13 @@ function plan(tree, score, pos, step, settings, placement) {
     change(draft, original) {
       // A preview names particular attacks on one revision of the score.
       if (original !== score) throw new Error('악보가 바뀌었습니다. 이조나 조율을 다시 확인하세요.')
-      const heads = editableHeads(draft, score, edits.map(row => row.pos))
-      for (const [i, row] of edits.entries()) writeHead(heads[i], row, staff)
-      if (settings) writeInstrument(draft, staff, { track: staff.track.index, staff: staff.index }, instrument)
-      return next => checkScore(score, next.score, staff, instrument, rows)
+      const heads = editableHeads(draft, score, writes.map(row => row.pos))
+      for (const [i, row] of writes.entries()) writeHead(heads[i], row, count)
+      if (settings) writeInstrument(draft, staff, selected, current, instrument)
+      return next => {
+        const notes = checkScore(score, next.score, staff, instrument, rows, count)
+        if (settings) checkInstrument(score, staff, current, instrument, next, notes)
+      }
     },
   }
 }

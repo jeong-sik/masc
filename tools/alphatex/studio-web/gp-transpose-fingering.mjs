@@ -12,16 +12,39 @@ export function problem({ pos }, reason) {
   throw new Error(where + ' · ' + reason, { cause: pos })
 }
 
+// For let-ring the player continues across attacks on other strings, up
+// to one measure. A new fingering must not cut this sustain short or
+// remove the note that used to stop it.
+export function ringingDuration(note) {
+  const { beat } = note
+  if (!note.isLetRing || note.isDead || note.isPalmMute || note.isStaccato) return beat.playbackDuration
+  const limit = beat.voice.bar.masterBar.calculateDuration()
+  let length = beat.playbackDuration
+  for (let next = beat.nextBeat; next && length < limit; next = next.nextBeat) {
+    if (next.isRest || next.hasNoteOnString(note.string)) break
+    length = Math.min(limit, next.absolutePlaybackStart + next.playbackDuration - beat.absolutePlaybackStart)
+  }
+  return length
+}
+
 function target(row, staff, instrument, step, keep) {
   const { source } = row
   const degrees = typeof step === 'function' ? step : null
   if (degrees) step = degrees(source.realValue, row.pos)
   if (source.isStringed) {
     const string = staff.tuning.length + 1 - source.string
-    if (!instrument || !Number.isInteger(instrument.tuning[string - 1]) || source.fret < 0)
+    if (!instrument || !Number.isInteger(staff.tuning[string - 1]) || !Number.isInteger(source.fret) || source.fret < 0)
       problem(row, '기존 줄과 프렛을 읽을 수 없습니다.')
     row.string = string
+    if (keep && source.isLetRing) {
+      row.ringing = ringingDuration(source)
+      row.end = Math.max(row.end, row.start + row.ringing)
+    }
     if (keep === 'frets') {
+      if (string > instrument.tuning.length)
+        problem(row, string + '번 줄이 없어집니다. 실음 유지를 고르거나 줄을 추가하세요.')
+      if (source.fret + instrument.capo > instrument.frets)
+        problem(row, string + '번 줄의 운지가 마지막 프렛을 넘습니다.')
       step = instrument.tuning[string - 1] + instrument.capo - source.stringTuning
     }
   } else if (!source.isPiano || keep === 'frets') problem(row, '이 음표에는 유지할 운지가 없습니다.')
@@ -47,7 +70,8 @@ function choicesFor(members, instrument, keep, placement) {
       const fret = fretAt(instrument, string, written)
       if (fret === null || trill !== null && fretAt(instrument, string, trill) === null) break
       if (placement && !pin && (!fits(fret) || trill !== null && !fits(fretAt(instrument, string, trill)))) break
-      if (keep === 'frets' && string !== members[0].string) break
+      if ((keep === 'frets' || keep && source.beat.isBarre) &&
+          (string !== members[0].string || fret !== source.fret)) break
       if (source.harmonicType === naturalHarmonic &&
           (fret !== source.fret || source.harmonicValue + instrument.capo > instrument.frets)) break
       frets.push(fret)

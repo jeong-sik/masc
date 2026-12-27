@@ -231,7 +231,7 @@ let build ~now_unix ~mode (inp : input) =
                   empty_series
                     (Say.make ~ko:"-제거" ~en:"-Removed")
                     Chart.Gradient.Warm_flow;
-                scale = Chart.Scale.Synced_pair;
+                scale = Chart.Scale.Shared;
                 window;
               }
         | Net_total ->
@@ -241,7 +241,7 @@ let build ~now_unix ~mode (inp : input) =
                   empty_series
                     (Say.make ~ko:"총량" ~en:"Total")
                     Chart.Gradient.Ai_flow;
-                scale = Chart.Scale.Auto_ceil { floor = 0.0; nice_step = true };
+                scale = Chart.Scale.Rounded;
                 window;
               }
       in
@@ -302,7 +302,7 @@ let build ~now_unix ~mode (inp : input) =
                     avg = dn_avg;
                     delta_pct = None;
                   };
-                scale = Chart.Scale.Synced_pair;
+                scale = Chart.Scale.Shared;
                 window;
               }
         | Some (opening, posts) ->
@@ -337,7 +337,7 @@ let build ~now_unix ~mode (inp : input) =
                     avg;
                     delta_pct;
                   };
-                scale = Chart.Scale.Auto_ceil { floor = 0.0; nice_step = true };
+                scale = Chart.Scale.Rounded;
                 window;
               }
       in
@@ -415,18 +415,6 @@ let merge_velocity_height_for ~avail_w ~avail_h =
   else if avail_h >= 15 then 7
   else if avail_h >= 14 then 6
   else 0
-
-let used_rows_for_chart_mode ~rect_h = function
-  | Chart.Render_mode.Dual_mirror_chart { half_rows; _ } ->
-      let has_zero_line = (2 * half_rows) + 3 <= rect_h in
-      let plot_end = 1 + (2 * half_rows) + (if has_zero_line then 1 else 0) in
-      if plot_end < rect_h then plot_end + 1
-      else Int.min rect_h plot_end
-  | Chart.Render_mode.Inline_sparkline _ -> Int.min 2 rect_h
-  | Chart.Render_mode.Numeric_delta_pill -> Int.min 1 rect_h
-  | Chart.Render_mode.Full_area_chart _
-  | Chart.Render_mode.Half_block_gauge _ ->
-      rect_h
 
 let build_merge_velocity ~now_unix (inp : merge_velocity_input) : built =
   let mapped_revs =
@@ -510,11 +498,10 @@ let draw_merge_velocity grid ~(rect : Rect.t) ~(theme : Theme.t) ~caps ~lang
         else 1
     | 1, Some sub when rect.h >= 3 ->
         let chart_r = Rect.make ~x:rect.x ~y:rect.y ~w:rect.w ~h:(rect.h - 1) in
-        let mode =
+        let chart_rows =
           Chart.draw grid ~end_label ~rect:chart_r ~theme ~caps ~lang ~show_title:true
             built.spec
         in
-        let chart_rows = used_rows_for_chart_mode ~rect_h:chart_r.h mode in
         let sub_y = rect.y + Int.min (rect.h - 1) chart_rows in
         ignore
           (Cell_grid.put_text ~clip:rect grid ~x:rect.x ~y:sub_y
@@ -522,7 +509,4 @@ let draw_merge_velocity grid ~(rect : Rect.t) ~(theme : Theme.t) ~caps ~lang
              (Grapheme.truncate_to_width ~max_width:rect.w (Say.resolve lang sub)));
         sub_y - rect.y + 1
     | _ ->
-        let mode =
-          Chart.draw grid ~end_label ~rect ~theme ~caps ~lang ~show_title:true built.spec
-        in
-        used_rows_for_chart_mode ~rect_h:rect.h mode
+        Chart.draw grid ~end_label ~rect ~theme ~caps ~lang ~show_title:true built.spec

@@ -88,8 +88,8 @@ type merge_velocity_input = {
 val merge_velocity_height_for : avail_w:int -> avail_h:int -> int
 (** Exact vertical row reservation for {!draw_merge_velocity}: returns [7] when
     [avail_w >= 36 && avail_h >= 15], [6] when [avail_w >= 36 && avail_h >= 14],
-    else [0]. Always satisfies {!Chart.Render_mode.Dual_mirror_chart}'s
-    [36 x 6] minimum while keeping at least 8 rows for the event list below. *)
+    else [0]. Enough for the plots of {!Chart.mirror_layout}, and at least 8 rows
+    are left for the event list below. *)
 
 val build_merge_velocity : now_unix:float -> merge_velocity_input -> built
 (** Build a mirrored {!Chart.Spec.Dual_inverted} Braille chart showing

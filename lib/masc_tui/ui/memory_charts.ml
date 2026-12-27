@@ -316,8 +316,7 @@ let draw_facts_trend grid ~(rect : Rect.t) ~(theme : Theme.t)
     ~(caps : Presenter.capabilities) ~(lang : Say.lang) ?bg ?title
     ?observed_derived points =
   let points = List.filter (fun (at, _) -> Memory_instant.known at) points in
-  if Rect.is_empty rect then Chart.Render_mode.Numeric_delta_pill
-  else
+  if not (Rect.is_empty rect) then begin
     let bg = Option.value bg ~default:(Color.of_rgb theme.surface_1) in
     let chart_rect, footer_rect_opt =
       match observed_derived with
@@ -395,15 +394,13 @@ let draw_facts_trend grid ~(rect : Rect.t) ~(theme : Theme.t)
           Chart.Spec.Time_series
             {
               series;
-              scale = Chart.Scale.Auto_ceil { floor = 0.0; nice_step = true };
+              scale = Chart.Scale.Rounded;
               window = choose_time_window points;
             };
       }
     in
-    let mode =
-      Chart.draw grid ~rect:chart_rect ~theme ~caps ~lang ~show_title:true spec
-    in
-    (match footer_rect_opt, observed_derived with
+    ignore (Chart.draw grid ~rect:chart_rect ~theme ~caps ~lang ~show_title:true spec);
+    match footer_rect_opt, observed_derived with
     | Some fr, Some (obs, drv) when not (Rect.is_empty fr) ->
         let tot = obs + drv in
         let obs_pct =
@@ -420,8 +417,8 @@ let draw_facts_trend grid ~(rect : Rect.t) ~(theme : Theme.t)
           (put_clipped ~clip:fr grid ~x:fr.x ~y:fr.y ~max_w:fr.w
              ~style:(Typography.whisper ~bg ~italic:false theme)
              line)
-    | Some _, Some _ | Some _, None | None, (Some _ | None) -> ());
-    mode
+    | Some _, Some _ | Some _, None | None, (Some _ | None) -> ()
+  end
 
 type merge_activity_counts = {
   created : int;

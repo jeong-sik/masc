@@ -338,7 +338,7 @@ let draw_cache_hits ~(model : Model.t) ~cache ~(rt : Runtime_state.t)
                   avg;
                   delta_pct = None;
                 };
-              scale = Chart.Scale.Fixed_bounds { floor = 0.0; ceiling = 100.0 };
+              scale = Chart.Scale.Up_to 100.0;
               window = Chart.Time_window.Last_24h;
             };
       }
@@ -353,137 +353,79 @@ let draw_velocity ~(model : Model.t) ~cache ~(rt : Runtime_state.t)
     ~rect:(dual_rect : Rect.t)
     ~(theme : Theme.t) ~bp grid =
   let lang = model.lang in
-  let series_stats = Chart.Series.stats ~observed_at:model.freshness.last_mono in
+  let measured = Chart.Series.measured ~observed_at:model.freshness.last_mono in
   let vel_kind = Runtime_spend_store.velocity_series_24h rt in
   let dual_title, dual_subtitle, dual_scale, upper_series, lower_series =
     match vel_kind with
     | Runtime_spend_store.Velocity_tokens pts ->
-        let up = Array.of_list (List.map (fun (_, u, _) -> Chart.Series.sample u) pts) in
-        let dn = Array.of_list (List.map (fun (_, _, l) -> Chart.Series.sample l) pts) in
-        let uc, upk, uavg = series_stats up in
-        let lc, lpk, lavg = series_stats dn in
+        let samples of_point =
+          Array.of_list (List.map (fun pt -> Chart.Series.sample (of_point pt)) pts)
+        in
         ( Say.make ~ko:"토큰 속도 (이중 반전)"
             ~en:"Token Velocity (Dual-Mirror)"
         , Say.make ~ko:"24h · tok" ~en:"24h · tok"
-        , Chart.Scale.Synced_pair
-        , {
-            Chart.Series.label = Say.make ~ko:"입력/캐시" ~en:"Input/Cache";
-            unit = Format_val.Tokens;
-            gradient = Chart.Gradient.Cool_flow;
-            samples = up;
-            current = uc;
-            peak = upk;
-            avg = uavg;
-            delta_pct = None;
-          }
-        , {
-            Chart.Series.label = Say.make ~ko:"출력" ~en:"Output";
-            unit = Format_val.Tokens;
-            gradient = Chart.Gradient.Warm_flow;
-            samples = dn;
-            current = lc;
-            peak = lpk;
-            avg = lavg;
-            delta_pct = None;
-          } )
+        , Chart.Scale.Shared
+        , measured
+            ~label:(Say.make ~ko:"입력/캐시" ~en:"Input/Cache")
+            ~unit:Format_val.Tokens ~gradient:Chart.Gradient.Cool_flow
+            (samples (fun (_, input, _) -> input))
+        , measured
+            ~label:(Say.make ~ko:"출력" ~en:"Output")
+            ~unit:Format_val.Tokens ~gradient:Chart.Gradient.Warm_flow
+            (samples (fun (_, _, output) -> output)) )
     | Runtime_spend_store.Velocity_calls_and_spend pts ->
-        let up = Array.of_list (List.map (fun (_, u, _) -> Chart.Series.sample u) pts) in
-        let dn_raw =
-          Array.of_list
-            (List.map
-               (fun (_, _, cost) ->
-                 match cost with
-                 | Some value -> Chart.Series.sample value
-                 | None -> Chart.Series.Absent)
-               pts)
+        let calls = List.map (fun (_, calls, _) -> Chart.Series.sample calls) pts in
+        let spend =
+          List.map
+            (fun (_, _, cost) ->
+              Option.fold ~none:Chart.Series.Absent ~some:Chart.Series.sample cost)
+            pts
         in
-        let uc, upk, uavg = series_stats up in
-        let lc, lpk, lavg = series_stats dn_raw in
-        let max_u = Option.value ~default:0. (Observed.to_option upk) in
-        let max_l = Option.value ~default:0. (Observed.to_option lpk) in
-        let top_max =
-          Chart.Scale.nice_ceiling (if max_u > 0.0 then max_u else 1.0)
+        let lower =
+          measured
+            ~label:(Say.make ~ko:"지출" ~en:"Spend")
+            ~unit:Format_val.Usd ~gradient:Chart.Gradient.Warm_flow (Array.of_list spend)
         in
-        let bot_max = if max_l > 0.0 then max_l else 1.0 in
         let peak_usd =
-          Format_val.format_observed Format_val.Usd lpk ~lang
+          Format_val.format_observed Format_val.Usd lower.peak ~lang
         in
-        let peak_unit = if Observed.is_value lpk then "/h" else "" in
+        let peak_unit = if Observed.is_value lower.peak then "/h" else "" in
         ( Say.make ~ko:"24h 처리량 · 비용 (이중 반전)"
             ~en:"24h Throughput & Cost (Dual-Mirror)"
         , Say.make
             ~ko:(Printf.sprintf "최대 %s%s" peak_usd peak_unit)
             ~en:(Printf.sprintf "peak %s%s" peak_usd peak_unit)
-        , Chart.Scale.Dual_independent
-            { top_min = 0.0; top_max; bot_min = 0.0; bot_max }
-        , {
-            Chart.Series.label = Say.make ~ko:"호출" ~en:"Calls";
-            unit = Format_val.Count;
-            gradient = Chart.Gradient.Cool_flow;
-            samples = up;
-            current = uc;
-            peak = upk;
-            avg = uavg;
-            delta_pct = None;
-          }
-        , {
-            Chart.Series.label = Say.make ~ko:"지출" ~en:"Spend";
-            unit = Format_val.Usd;
-            gradient = Chart.Gradient.Warm_flow;
-            samples = dn_raw;
-            current = lc;
-            peak = lpk;
-            avg = lavg;
-            delta_pct = None;
-          } )
+        , Chart.Scale.Each { upper = Chart.Scale.Rounded; lower = Chart.Scale.Highest }
+        , measured
+            ~label:(Say.make ~ko:"호출" ~en:"Calls")
+            ~unit:Format_val.Count ~gradient:Chart.Gradient.Cool_flow (Array.of_list calls)
+        , lower )
     | Runtime_spend_store.Velocity_tool_calls_and_p95 buckets ->
-        let series_stats =
+        let measured =
           match Observed.observed_at (Runtime_tools_store.daily_tool_usage rt) with
-          | Some observed_at -> Chart.Series.stats ~observed_at
-          | None -> series_stats
+          | Some observed_at -> Chart.Series.measured ~observed_at
+          | None -> measured
         in
-        let up = Tool_usage.samples Calls buckets in
-        let dn_raw = Tool_usage.samples Latency_p95 buckets in
-        let uc, upk, uavg = series_stats up in
-        let lc, lpk, lavg = series_stats dn_raw in
-        let max_u = Option.value ~default:0. (Observed.to_option upk) in
-        let max_l = Option.value ~default:0. (Observed.to_option lpk) in
-        let top_max =
-          Chart.Scale.nice_ceiling (if max_u > 0.0 then max_u else 1.0)
-        in
-        let bot_max =
-          Chart.Scale.nice_ceiling (if max_l > 0.0 then max_l else 1.0)
+        let lower =
+          measured
+            ~label:(Say.make ~ko:"지연 p95" ~en:"p95")
+            ~unit:Format_val.Milliseconds ~gradient:Chart.Gradient.Ai_flow
+            (Tool_usage.samples Latency_p95 buckets)
         in
         let peak_ms =
-          Format_val.format_observed Format_val.Milliseconds lpk ~lang
+          Format_val.format_observed Format_val.Milliseconds lower.peak ~lang
         in
         ( Say.make ~ko:"24h 도구 부하 (이중 반전)"
             ~en:"24h Tool Load (Dual-Mirror)"
         , Say.make
             ~ko:(Printf.sprintf "최대 %s" peak_ms)
             ~en:(Printf.sprintf "peak %s" peak_ms)
-        , Chart.Scale.Dual_independent
-            { top_min = 0.0; top_max; bot_min = 0.0; bot_max }
-        , {
-            Chart.Series.label = Say.make ~ko:"호출" ~en:"Calls";
-            unit = Format_val.Count;
-            gradient = Chart.Gradient.Cool_flow;
-            samples = up;
-            current = uc;
-            peak = upk;
-            avg = uavg;
-            delta_pct = None;
-          }
-        , {
-            Chart.Series.label = Say.make ~ko:"지연 p95" ~en:"p95";
-            unit = Format_val.Milliseconds;
-            gradient = Chart.Gradient.Ai_flow;
-            samples = dn_raw;
-            current = lc;
-            peak = lpk;
-            avg = lavg;
-            delta_pct = None;
-          } )
+        , Chart.Scale.Each { upper = Chart.Scale.Rounded; lower = Chart.Scale.Rounded }
+        , measured
+            ~label:(Say.make ~ko:"호출" ~en:"Calls")
+            ~unit:Format_val.Count ~gradient:Chart.Gradient.Cool_flow
+            (Tool_usage.samples Calls buckets)
+        , lower )
     | Runtime_spend_store.Velocity_empty ->
         let empty_sample =
           if
@@ -508,7 +450,7 @@ let draw_velocity ~(model : Model.t) ~cache ~(rt : Runtime_state.t)
         ( Say.make ~ko:"24h 처리량 · 지연 (이중 반전)"
             ~en:"24h Throughput & Latency (Dual-Mirror)"
         , Say.make ~ko:"24h" ~en:"24h"
-        , Chart.Scale.Synced_pair
+        , Chart.Scale.Shared
         , empty_s (Say.make ~ko:"입력/호출" ~en:"In/Calls") Format_val.Tokens
             Chart.Gradient.Cool_flow
         , empty_s (Say.make ~ko:"출력/지연" ~en:"Out/p95") Format_val.Tokens

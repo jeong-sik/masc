@@ -75,7 +75,7 @@ val draw_facts_trend :
   ?title:Say.t ->
   ?observed_derived:(int * int) ->
   (float * int) list ->
-  Chart.Render_mode.layout_mode
+  unit
 (** Paint the Fact-Count Evolution Braille time series using {!Chart.draw}
     ([Chart.Spec.Time_series]) from chronological [(recorded_at_unix, facts)]
     samples, preserving explicit absent vs zero distinction. *)

@@ -423,7 +423,7 @@ let render_candle_scorecard ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
                           delta_pct = None;
                         };
                       scale =
-                        Chart.Scale.Auto_ceil { floor = 0.0; nice_step = true };
+                        Chart.Scale.Rounded;
                       window = Chart.Time_window.Next_7d;
                     };
                 hotkey_hint = None;

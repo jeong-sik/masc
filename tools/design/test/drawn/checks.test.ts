@@ -9,6 +9,10 @@ import { CHECKS } from '../../src/eyes/checks.ts'
 import { draw, type Seen } from '../../src/eyes/look.ts'
 import { verdictOf } from '../../src/verdict.ts'
 import { browser as program } from '../program.ts'
+import { HEARD } from './hearing.ts'
+
+/** These are pieces of pages, without a title or a label. What is told of that is in heard.test.ts. */
+const SEEN = CHECKS.filter(({ kind }) => !HEARD.has(kind))
 
 const TEXT = 'The lines of this text are long enough to run over the width of the box that holds them, more than once.'
 const DARK = '#26150d', PALE = '#fffaf0'
@@ -233,7 +237,7 @@ test('each kind of damage is told by its name, and what only looks like it is no
     // Fonts differ from one system to the next, so a run tells of all pages and with what was said.
     for (const [what, told, body] of PAGES) {
       const { measured } = await see(browser, body)
-      const broken = CHECKS.filter(limit => verdictOf(limit, measured.filter(m => m.check === limit.check)).kind === 'broken').map(c => c.check)
+      const broken = SEEN.filter(limit => verdictOf(limit, measured.filter(m => m.check === limit.check)).kind === 'broken').map(c => c.check)
       if (JSON.stringify(broken) !== JSON.stringify(told)) amiss.push(`${what}: ${JSON.stringify(told)} was to be told, and there is ${JSON.stringify(measured.filter(m => broken.includes(m.check)).map(m => `${m.check} ${m.value.join('/')}: ${m.say}`))}`)
     }
   } finally { await browser.close() }
@@ -257,7 +261,7 @@ test('a word that stands on several lines is told once, with the room that it ha
     // Without room for them a page of ours breaks words anywhere.
     const narrow = `<section style="overflow-wrap:anywhere"><p style="width:13px">14일</p><div role="img" aria-label="Buses"><b style="display:block;width:30px">17:50</b></div>
       <h2 style="width:90px;font-size:40px">Sourdough</h2><div style="width:7em">천천히 구워냈습니다</div><b aria-hidden="true" style="display:block;width:20px">2026</b></section>${full('모두 ‘가’', '의 말')}${full('모두 (나)', '는')}${full('모두 『다』', '의 말')}`
-    const { facts, measured } = await see(browser, narrow), broken = measured.filter(m => CHECKS.some(limit => limit.check === m.check && verdictOf(limit, [m]).kind === 'broken'))
+    const { facts, measured } = await see(browser, narrow), broken = measured.filter(m => SEEN.some(limit => limit.check === m.check && verdictOf(limit, [m]).kind === 'broken'))
     // Korean that is not set to keep its words whole breaks though the word would fit. Where it is, it breaks behind a closing mark.
     assert.deepEqual(Object.fromEntries(facts.lines.flatMap(l => (l.cut ? [[l.at, l.cut.has]] : []))), { e2: 13, e4: 30, e5: 90, e6: null, e7: 20, e10: null, e13: null, e16: null })
     assert.deepEqual(broken.map(m => m.check), Array<string>(8).fill('cut'))
@@ -277,7 +281,7 @@ test('what hides a text or runs through it is named, and a text in the colour of
       <div style="position:relative;height:30px"><i style="position:absolute;width:2em;height:30px;background:${DARK}"></i><p style="position:absolute;left:10px;margin:0">01:10 oven on</p></div>
       <p style="position:relative;width:max-content">Twelve loaves${across('left:-12px;right:-12px;top:50%')}</p>
       <p style="position:relative;width:max-content;margin-top:1500px">Thirteen loaves${across('left:-12px;right:-12px;top:50%')}</p>`)
-    const broken = measured.filter(m => CHECKS.some(limit => limit.check === m.check && verdictOf(limit, [m]).kind === 'broken'))
+    const broken = measured.filter(m => SEEN.some(limit => limit.check === m.check && verdictOf(limit, [m]).kind === 'broken'))
     assert.deepEqual(broken.map(m => [m.check, ...m.say.match(/\be\d+\b/g) ?? []]), [['covered', 'e2', 'e1'], ['covered', 'e4', 'e3'], ['contrast', 'e7', 'e6'], ['struck', 'e8', 'e9'], ['struck', 'e10', 'e11']])
   } finally { await browser.close() }
 })
@@ -302,7 +306,7 @@ test('what an author means holds for a part of a line too, and beside what a box
   try {
     const { measured, unread } = await see(browser, `<section data-meant="tiny: a stamp"><p data-meant="contrast: pale ink" style="font-size:9px;color:#d8d0c4">A stamp in the corner</p></section>
       <p>Words with a <span data-meant="Contrast: as if from far away" style="color:#d8d0c4">pale part</span></p><p data-meant="contrast, just so">More words</p>`)
-    const broken = measured.filter(m => CHECKS.some(limit => limit.check === m.check && verdictOf(limit, [m]).kind === 'broken'))
+    const broken = measured.filter(m => SEEN.some(limit => limit.check === m.check && verdictOf(limit, [m]).kind === 'broken'))
     assert.deepEqual(broken.map(m => m.meant).toSorted(), ['a stamp', 'as if from far away', 'pale ink'])
     assert.ok(unread.some(u => u.why === 'meant'))
     // At the place of a part it holds for all that the part draws there, and nowhere else.

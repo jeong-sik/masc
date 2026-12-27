@@ -95,7 +95,7 @@ export interface Laid<T> {
 /** Draws a page on each of these screens, and reads it there. `knows` are custom properties that the browser is told of before. */
 export async function laid<T>(browser: Browser, page: { readonly html: string; readonly css: string; readonly lang: string }, { frames, between }: Screens, knows: readonly PropertyDefinition[], reads: (drawing: Drawing, frame: Frame) => Promise<T>): Promise<Laid<T>> {
   const { drawn, outside, stilled } = compose({ ...page, parts: [], assets: new Map() })
-  const drawing = await draw(browser, drawn, page => page.run(register, knows)), seen: Seen[] = [], shown: Shown[] = [], read: T[] = [], further: T[] = []
+  const drawing = await draw(browser, drawn, { begins: page => page.run(register, knows) }), seen: Seen[] = [], shown: Shown[] = [], read: T[] = [], further: T[] = []
   try {
     for (const frame of frames) { const one = await drawing.see(frame); seen.push(one); shown.push({ at: nameOf(frame), height: one.facts.height, pixels: await drawing.pixels() }); read.push(await reads(drawing, frame)) }
     for (const frame of between) { await drawing.wants(frame); further.push(await reads(drawing, frame)) }

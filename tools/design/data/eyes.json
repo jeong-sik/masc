@@ -32,7 +32,17 @@
     "uneven": { "kind": "uneven", "text": "things of one kind that follow each other have the same space between them", "high": [2, 1], "why": "ours: a pixel or two come of rounding" },
     "seam": { "kind": "seam", "text": "no crack shows between two surfaces", "high": [0, 1], "why": "ours: one pixel of what is behind them looks like a crack" },
     "digits": { "kind": "digits", "text": "no number that stands alone is pulled apart at its comma or point", "high": [0, 1], "why": "ours: digits of one width are for columns, and some fonts make a comma as wide as a digit along with them" },
-    "bars": { "kind": "bars", "text": "the bars of a chart are as long as their numbers ask for", "high": [10, 100], "why": "ours: in shares of the longest bar; one that keeps a few pixels for a small number is off by less" }
+    "bars": { "kind": "bars", "text": "the bars of a chart are as long as their numbers ask for", "high": [10, 100], "why": "ours: in shares of the longest bar; one that keeps a few pixels for a small number is off by less" },
+    "named": { "kind": "named", "text": "what is pressed or filled in has a name, and so has a heading", "high": [0, 1], "why": "WCAG 2.2, 4.1.2 and 3.3.2; WAI-ARIA 1.2, roles whose name is required; HTML, the placeholder attribute: it is no label" },
+    "named.seen": { "kind": "named", "text": "what is pressed is called by the words that stand on it", "high": [0, 1], "why": "WCAG 2.2, 2.5.3" },
+    "keyboard": { "kind": "keyboard", "text": "the keyboard comes to all that is pressed or filled in, in the order of the page", "high": [0, 1], "why": "WCAG 2.2, 2.1.1 and 2.4.3" },
+    "heading.first": { "kind": "heading", "text": "a page has a heading of level 1", "high": [0, 1], "why": "HTML, headings and outlines: at least one heading should have level 1" },
+    "heading.levels": { "kind": "heading", "text": "a heading is at most one level below the one that it stands under", "high": [1, 1], "why": "HTML, headings and outlines: at most 1 greater than that of the heading before" },
+    "heading.late": { "kind": "heading", "text": "a heading is read before what stands right under it", "high": [0, 1], "why": "WCAG 2.2, 1.3.2" },
+    "main": { "kind": "main", "text": "whoever hears a page can go past its navigation to its main part", "high": [0, 1], "why": "WCAG 2.2, 2.4.1, and the ARIA Authoring Practices Guide: one main landmark on each page; ours: only after navigation, since on other pages there is nothing to go past" },
+    "table": { "kind": "table", "text": "a table says what its cells stand for", "high": [0, 1], "why": "WCAG 2.2, 1.3.1" },
+    "spelled": { "kind": "spelled", "text": "no word is written as single letters with spaces between them", "high": [0, 1], "why": "WCAG 2.2, 1.3.2; ours: five letters or more, since fewer can be short words" },
+    "language": { "kind": "language", "text": "words are in the letters of the language that they are read out in", "high": [0, 1], "why": "WCAG 2.2, 3.1.1 and 3.1.2" }
   },
   "counted": {
     "about": "What the checks find of the damage that scripts/planted.ts puts into pages that look right: into how many pages it was put, in how many it was found at every width where it shows and on every system, and how often the same checks told something of the pages as they are. A check stays while it finds 9 of 11 and is wrong at most once. unseen names what is not found; every drawing says so.",
@@ -72,7 +82,7 @@
       { "kind": "a row of cards that shows one of them and no trace of the next", "by": ["sideways"], "planted": 10, "caught": 10, "false": 0 },
       { "kind": "words at the side of their box", "by": ["touch"], "planted": 10, "caught": 10, "false": 0 },
       { "kind": "two columns with less between them than two words", "by": ["columns"], "planted": 10, "caught": 10, "false": 0 },
-      { "kind": "a row that runs into the right margin, on a phone alone", "by": ["margin"], "planted": 10, "caught": 9, "false": 0 },
+      { "kind": "a row that runs into the right margin, on a phone alone", "by": ["margin"], "planted": 10, "caught": 10, "false": 0 },
       { "kind": "a line of the ground between two surfaces", "by": ["seam"], "planted": 10, "caught": 10, "false": 0 },
       { "kind": "justified lines with holes between the words", "by": ["loose"], "planted": 9, "caught": 9, "false": 0 },
       { "kind": "a poster that runs below its frame", "by": ["below"], "planted": 10, "caught": 10, "false": 0 },
@@ -86,7 +96,21 @@
       { "kind": "a large number that is pulled apart at its comma", "by": ["digits"], "planted": 10, "caught": 9, "false": 0 },
       { "kind": "a total that is not the sum of its numbers", "by": [], "planted": 10, "caught": 0, "false": 0, "unseen": "numbers that contradict each other or a chart without plain bars" },
       { "kind": "two boxes that run into each other", "by": [], "planted": 10, "caught": 0, "false": 0, "unseen": "boxes that run into each other" },
-      { "kind": "one card of a row with other corners", "by": [], "planted": 10, "caught": 0, "false": 0, "unseen": "one of a row that is styled otherwise" }
+      { "kind": "one card of a row with other corners", "by": [], "planted": 10, "caught": 0, "false": 0, "unseen": "one of a row that is styled otherwise" },
+      { "kind": "a button with nothing on it but a drawing", "by": ["named"], "planted": 10, "caught": 10, "false": 0 },
+      { "kind": "a field with its words beside it, and no label", "by": ["named"], "planted": 10, "caught": 10, "false": 0 },
+      { "kind": "a link that is called otherwise than it says", "by": ["named.seen"], "planted": 10, "caught": 10, "false": 0 },
+      { "kind": "a button that the keyboard does not come to", "by": ["keyboard"], "planted": 10, "caught": 10, "false": 0 },
+      { "kind": "a link that the keyboard comes to before all else", "by": ["keyboard"], "planted": 10, "caught": 10, "false": 0 },
+      { "kind": "a page whose title is a plain box", "by": ["heading.first"], "planted": 11, "caught": 10, "false": 0 },
+      { "kind": "a heading two levels below the one before it", "by": ["heading.levels"], "planted": 9, "caught": 9, "false": 0 },
+      { "kind": "a card with its name written after its text", "by": ["heading.late"], "planted": 10, "caught": 10, "false": 0 },
+      { "kind": "a menu before the main part of a page, which is a plain box", "by": ["main"], "planted": 9, "caught": 9, "false": 0 },
+      { "kind": "a table without heads", "by": ["table"], "planted": 10, "caught": 10, "false": 0 },
+      { "kind": "a word whose letters are set apart with spaces", "by": ["spelled"], "planted": 10, "caught": 10, "false": 0 },
+      { "kind": "a text that is read out in another language than it is written in", "by": ["language"], "planted": 9, "caught": 8, "false": 0 },
+      { "kind": "the title of a part that is a plain box", "by": [], "planted": 9, "caught": 0, "false": 0, "unseen": "titles that are read as plain text" },
+      { "kind": "three steps that are read in another order than they stand", "by": [], "planted": 10, "caught": 0, "false": 0, "unseen": "an order of reading that jumps where no heading does" }
     ]
   }
 }

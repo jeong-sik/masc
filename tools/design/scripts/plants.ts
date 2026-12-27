@@ -1,13 +1,15 @@
 // The kinds of damage that planted.ts puts into pages that look right, one at a
 // time. Each strikes the eye of a person, and each is something that authors of
-// screens really do. How it gets into a page is in planting.ts.
+// screens really do. How it gets into a page is in planting.ts, and what nobody
+// sees of a page is in plants-heard.ts.
 import { contrast, distance, fromHex, toRgb } from '../src/colour.ts'
 import type { Seen } from '../src/eyes/look.ts'
 import { edit, elements, read } from '../src/nodes.ts'
 import {
-  added, asLast, away, both, type Colours, dress, HANGUL, isLong, largest, list, onHint, oneOf, onPhone, OPENING, pair, paragraph, PLANTED, put, row, SHAPE, share,
+  added, asLast, away, both, type Colours, dress, FIELD, HANGUL, isLong, largest, list, ONE_LINE, onHint, oneOf, onPhone, OPENING, pair, paragraph, PLANTED, put, row, SHAPE, share,
   styled, subject, texts, thinned, top, words, type Both, type Plant, type Planted, type Right, type Width,
 } from './planting.ts'
+import { HEARD } from './plants-heard.ts'
 
 /** How wide words are set, nearly, in em: Hangul fills most of its square, other letters half of it. */
 const wide = (text: string) => [...text].reduce((em, letter) => em + (HANGUL.test(letter) ? 0.85 : /[\p{L}\p{N}]/u.test(letter) ? 0.52 : 0.28), 0)
@@ -55,9 +57,6 @@ const endingWith = (line: string, rest: string) => `<div ${PLANTED} style="width
 
 const RULE = 1.5, NEARLY = 1.15, SMALL_TEXT = 3, HINT = 2
 const COLOURS = /colour (#\w+) on (#\w+)/
-const ONE_LINE = 'white-space:nowrap;font-size:16px'
-/** A field that is seen, whatever the page does with its own. */
-const FIELD = 'position:static;opacity:1;box-sizing:border-box;width:220px;height:44px;padding:0 12px;background:transparent;color:inherit;font:16px sans-serif'
 // Red and blue, dark and light.
 const OTHERS = ['#8c1d18', '#1d3fa8', '#ff8a80', '#8ab4f8'] as const
 /** Red or blue that can be read on this ground, whichever is less like the ink. */
@@ -100,7 +99,7 @@ export const PLANTS: readonly Plant[] = [
       const { ink, ground } = pair(page, one.mark), style = `width:28px;height:28px;vertical-align:middle;fill:none;stroke:${thinned(ink, ground, RULE)};stroke-width:2.5`
       return { html: put(page.html, 'first', one.mark, `<svg ${PLANTED} viewBox="0 0 24 24" style="${style}"><path d="M4 12h15M13 6l6 6-6 6"/></svg> `) }
     } },
-  { kind: 'a field whose outline stands out by 1.5', checks: ['field'], unseen: 'fields whose edge is hard to see',
+  { kind: 'a field whose outline stands out by 1.5', checks: ['field'], brings: ['named'], unseen: 'fields whose edge is hard to see',
     plant: added(({ ink, ground }, page) => {
       const pale = thinned(ink, ground, RULE)
       return oneOf(page, [
@@ -109,7 +108,7 @@ export const PLANTS: readonly Plant[] = [
         `<p ${PLANTED} style="box-sizing:border-box;width:246px;margin:16px 0;padding:0 12px;border:1px solid ${pale}"><input type="text" style="${FIELD};border:0"></p>`,
       ])
     }) },
-  { kind: 'a hint in a field that stands out by 2', checks: ['contrast'], unseen: 'words in a field that are hard to read',
+  { kind: 'a hint in a field that stands out by 2', checks: ['contrast'], brings: ['named'], unseen: 'words in a field that are hard to read',
     plant: page => {
       const made = added(({ ink }) => `<p style="margin:16px 0"><input ${PLANTED} type="text" placeholder="${words(page, 12)}" style="${FIELD};border:1px solid ${ink}"></p>`)(page)
       if (!made?.after) return undefined
@@ -222,7 +221,7 @@ export const PLANTS: readonly Plant[] = [
       `<div ${PLANTED} style="width:260px;padding:10px 0;border:1px solid ${ink};font-size:16px">${words(page, 60)}</div>`,
       `<div ${PLANTED} style="width:200px;padding:10px 0;background:${ink};color:${ground};font-size:18px;text-align:right">${words(page, 12)}</div>`,
     ])) },
-  { kind: 'two columns with less between them than two words', checks: ['columns'], unseen: 'columns that read as one line',
+  { kind: 'two columns with less between them than two words', checks: ['columns'], brings: ['table'], unseen: 'columns that read as one line',
     plant: added((_, page) => {
       // The longest word of the first column makes it as wide as it is.
       const cells = [[3, 7], [9, 5], [5, 8]].map(some => some.map(letters => words(page, letters))), css = 'margin:16px 0;font-size:16px;white-space:nowrap'
@@ -282,4 +281,5 @@ export const PLANTS: readonly Plant[] = [
       const card = (round: number) => `<div style="width:84px;height:84px;padding:12px;border-radius:${round}px;background:${ink};color:${ground}">${words(page, 4)}</div>`
       return `<div ${PLANTED} style="display:flex;gap:10px;margin:16px 0;font-size:14px">${row([14, 14, 0], card)}</div>`
     }) },
+  ...HEARD,
 ]

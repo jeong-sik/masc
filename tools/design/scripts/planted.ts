@@ -105,10 +105,10 @@ const keyOf = ({ check, say }: Told) => `${check} ${say.match(MARK)?.[0] ?? say}
 
 interface Shot { readonly seen: Seen; readonly picture: Buffer }
 
-/** Whether the damage came out where it was put, and can be seen. */
-const took = (mark: string, { after, whole }: Planted, { seen, picture }: Shot, before: Shot): boolean => {
+/** Whether the damage came out where it was put, and can be seen where it is of that kind. */
+const took = (mark: string, { after, whole, heard }: Planted, { seen, picture }: Shot, before: Shot): boolean => {
   const it = seen.nodes.find(n => n.mark === mark), above = seen.nodes.find(n => n.mark === after)
-  return !picture.equals(before.picture) && (!!whole || (!!it && (!above || it.y + 1 > above.y + above.h || it.x + 1 > above.x + above.w)))
+  return (heard || !picture.equals(before.picture)) && (!!whole || (!!it && (!above || it.y + 1 > above.y + above.h || it.x + 1 > above.x + above.w)))
 }
 
 function compare(plant: Plant, right: Right, html: string, mark: string, shows: readonly Width[], { seen }: Shot, { seen: before }: Shot): At {

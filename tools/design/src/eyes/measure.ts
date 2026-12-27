@@ -4,6 +4,7 @@ import type { A11yCheck } from '../a11y.ts'
 import { measureBars } from './bars.ts'
 import { measureBeside } from './beside.ts'
 import { type Check, HUNDREDTHS, type Measured, type Notes, type Sight } from './checks.ts'
+import { measureHeard } from './heard.ts'
 import { whyMeant } from './meant.ts'
 import { few, isBelow, measureWords } from './reading.ts'
 import { measureStruck } from './struck.ts'
@@ -38,5 +39,6 @@ export function measure(sight: Sight): Measured[] {
   measureThings(sight, note)
   measureBeside(sight, note)
   measureBars(sight, note)
+  measureHeard(sight, note)
   return found
 }

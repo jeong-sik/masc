@@ -1,5 +1,6 @@
 // Draws a page at the sizes it is meant for, and tells what came out: the
 // picture, and the facts read from the page and from its pixels.
+import type { Built } from '../built.ts'
 import { LOST, MARK, MEANT, OF, OURS } from '../expand.ts'
 import { isPhone, lengthOf } from '../frames.ts'
 import { sidesIn } from './box-sides.ts'
@@ -8,6 +9,7 @@ import { type Counts, countsOf } from './counts.ts'
 import type { Measured } from './checks.ts'
 import { readCuts, type Used } from './cuts.ts'
 import { FAINT, type Figured, figured, groundAround } from './figures.ts'
+import { hear, type Heard } from './hear.ts'
 import { bothShow, type Lettered, letters, loudOn, paintLetters, showLetters } from './ink.ts'
 import { measure } from './measure.ts'
 import { type Placed, readNodes } from './nodes.ts'
@@ -44,6 +46,8 @@ export interface Seen {
   /** The lines of its words, each with what it stands on. */
   readonly lines: readonly Lettered[]
   readonly nodes: readonly Placed[]
+  /** What is read out of it to somebody who does not see it, in that order. */
+  readonly heard: readonly Heard[]
   /** Why each of them looks as it does. */
   readonly worn: Worn
   /** Tells whether two drawings are the same to the pixel, and where not. */
@@ -213,8 +217,11 @@ async function load(browser: Browser, html: string, refused: string[], begins: B
   } catch (problem) { await page.close().catch(() => undefined); throw problem }
 }
 
-/** One drawing can take more than one page, so what a page has to know goes into `begins`. */
-export async function draw(browser: Browser, html: string, begins?: Begins): Promise<Drawing> {
+/**
+ * One drawing can take more than one page, so what a page has to know goes into `begins`.
+ * `built` says which parts it is made of, so that what is wrong in one can be told by its name.
+ */
+export async function draw(browser: Browser, html: string, { begins, built }: { readonly begins?: Begins; readonly built?: Built } = {}): Promise<Drawing> {
   const refused: string[] = []
   let page = await load(browser, html, refused, begins), phone = false, faces = ''
   const shoot = async (clip: Region, scale: number, format: Record<string, unknown>) => {
@@ -296,11 +303,13 @@ export async function draw(browser: Browser, html: string, begins?: Begins): Pro
       const screen = frame.height * HALF, ends = frame.fixed ? undefined : endOf(shot, screen, screen * CUT_SHORT)
       const room = frame.fixed || ends ? undefined : largestRoom(shot, { width: (frame.width * HALF) / 3, height: (screen * 2) / 3 })
       const lines = facts.lines.map(l => letters(l, drawn)), typed = facts.typed.map(t => letters(t, drawn)), meetings = facts.meetings.filter(m => bothShow(m, facts.lines, drawn))
-      const blank = counted.bins.length === 1 && !lines.some(l => l.shown)
+      const blank = counted.bins.length === 1 && !lines.some(l => l.shown), printed = prints(await pixels(whole, 1))
+      // Last of all, so that nothing is drawn while the browser keeps the tree for it.
+      const { heard, stops } = await hear(page)
       return {
-        frame, whole, facts, lines, nodes, worn, prints: prints(await pixels(whole, 1)), tally: own, palette, counts: countsOf(facts, patches(own), frame),
+        frame, whole, facts, lines, nodes, heard, worn, prints: printed, tally: own, palette, counts: countsOf(facts, patches(own), frame),
         ends: ends && ends / HALF, room: room && { x: room.x / HALF, y: room.y / HALF, width: room.width / HALF, height: room.height / HALF },
-        measured: measure({ facts: { ...facts, controls }, lines, typed, meetings, figures, struck, showsSide: sidesIn(bare, HALF), nodes, frame, blank }),
+        measured: measure({ facts: { ...facts, controls }, lines, typed, meetings, figures, struck, showsSide: sidesIn(bare, HALF), nodes, heard, stops, built, frame, blank }),
         unread: unreadOf(facts, lines, worn),
       }
     },

@@ -1,5 +1,5 @@
 // Draws a sheet and tells its author what came of it.
-import { type A11yCheck, evaluateSemanticA11y } from './a11y.ts'
+import type { A11yCheck } from './a11y.ts'
 import type { Browser } from './eyes/browser.ts'
 import { allOf, asWritten, draw, type Drawing, type Frame, type Region, type Seen, TALLEST } from './eyes/look.ts'
 import { below, type Below, between } from './between.ts'
@@ -88,7 +88,7 @@ export interface Made extends Omit<Composed, 'drawn' | 'leaving' | 'outside'> {
   readonly unused: readonly string[]
   /** The addresses that it would fetch from outside, whether they were left out of it or the browser asked for them. */
   readonly refused: readonly string[]
-  /** Structured a11y checks recorded separately from WCAG 2.2 house bounds (APCA and semantic checks). */
+  /** Structured a11y checks recorded separately from WCAG 2.2 house bounds (APCA). */
   readonly a11y: readonly A11yCheck[]
   /** Concrete factual entities on the page that do not appear in `brief`. */
   readonly briefFindings: readonly BriefFinding[]
@@ -228,7 +228,7 @@ export function openHand(browser: Browser, fonts: FontStore): Hand {
   /** Lays the sheet out at each frame, brings in the fonts it asks for there, and does the work. The first one can name `more` frames, which are only seen. */
   const drawn = async <T, R>(job: Job, at: (drawing: Drawing, seen: Seen, dress: (frame: Frame) => Promise<void>, composed: Composed) => Promise<T>, end: (drawing: Drawing, composed: Composed, all: readonly T[], dressed: Dressed) => Promise<R>, more?: (first: Seen) => { readonly frames: readonly Frame[]; readonly glimpsed: (seen: Seen) => void }): Promise<R> => {
     const activeFonts = job.fonts?.length ? withCustomFonts(fonts, job.fonts) : fonts
-    const composed = compose({ html: job.html, lang: job.lang, css: css(job), parts: job.parts, assets: job.assets }), drawing = await draw(browser, composed.drawn)
+    const composed = compose({ html: job.html, lang: job.lang, css: css(job), parts: job.parts, assets: job.assets }), drawing = await draw(browser, composed.drawn, { built: composed.parts.built })
     try {
       const all: T[] = [], source = written(job), letters = lettersOf([job.html, ...job.parts.map(p => p.html)]), axes = axesIn(source), own = ownIn(job)
       const cuts = new Map<string, Cut>(), unfetched = new Map<string, Unfetched>(), lacking = new Map<string, Lacking>(), unheld = new Map<string, Unheld>(), custom = new Map<string, CustomFontReport>(), asked = new Set<string>()
@@ -334,19 +334,6 @@ export function openHand(browser: Browser, fonts: FontStore): Hand {
               if (!apcaSeen.has(key)) apcaSeen.set(key, m.apca)
             }
           }
-          const semanticSeen = new Map<string, A11yCheck>()
-          const failedSemanticIds = new Set<string>()
-          if (!specimen) {
-            for (const one of all) {
-              for (const check of evaluateSemanticA11y(one.facts.a11y)) {
-                if (check.status !== 'pass') failedSemanticIds.add(check.id)
-                const key = `${check.id}|${check.at ?? ''}|${check.status}|${check.measured ?? ''}|${check.say}`
-                if (!semanticSeen.has(key)) semanticSeen.set(key, check)
-              }
-            }
-          }
-          const semantic = [...semanticSeen.values()].filter(c => c.status !== 'pass' || !failedSemanticIds.has(c.id))
-          const a11y: A11yCheck[] = [...apcaSeen.values(), ...semantic]
           const briefFindings = !specimen && job.brief?.trim() ? checkBriefFidelity(page, job.brief) : []
           // The pages that were counted were not read in the dark.
           const [widest] = shown.map(s => s.seen).toSorted((a, b) => Number(a.frame.dark) - Number(b.frame.dark) || b.frame.width - a.frame.width)
@@ -364,7 +351,7 @@ export function openHand(browser: Browser, fonts: FontStore): Hand {
             // What a part is given is only in the page, and a part that stands nowhere is not in it.
             unused: job.foundation && !specimen ? unused([page, ...job.parts.map(p => p.html)].join('\n'), job.foundation.read) : [],
             refused: [...new Set([...outside.map(asWritten), ...drawing.refused])],
-            a11y,
+            a11y: [...apcaSeen.values()],
             briefFindings,
             usual: widest && usualIn(widest, job.foundation?.read, specimen),
           }

@@ -43,7 +43,6 @@ export interface Picture extends Place {
   readonly broken: boolean
   /** The address of a file that did not come. Null for one that came, or that a broken picture brought along. */
   readonly lost: string | null
-  readonly named: boolean
 }
 
 /** Children of one kind that follow each other in one direction, and the spaces between them. */
@@ -142,7 +141,7 @@ export function readBoxes(tools: Inside, lines: Words['lines'], LOST: string): B
     const r = e.getBoundingClientRect(), tag = e.localName, isOpen = !hidden(e) && r.width >= 1 && r.height >= 1
     const place = () => ({ at: placeOf(e), ...areaOf(onPage(r)) }), thing = () => ({ ...place(), behind: isBehind(e, onPage(r)) })
     const broken = e instanceof HTMLImageElement ? e.complete && (e.naturalWidth === 0 || tools.isClear(e)) : e.hasAttribute(LOST), lost = broken ? lostAt(e) : null
-    if (lost !== null || (tag === 'img' && isOpen)) pictures.push({ ...place(), broken, lost, named: e.hasAttribute('alt') })
+    if (lost !== null || (tag === 'img' && isOpen)) pictures.push({ ...place(), broken, lost })
     if (!isOpen) continue
     const fill = paint(s.backgroundColor)
     const border = [sideOf(s, 'Top'), sideOf(s, 'Right'), sideOf(s, 'Bottom'), sideOf(s, 'Left')] as const

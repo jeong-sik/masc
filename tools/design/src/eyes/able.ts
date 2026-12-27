@@ -63,6 +63,9 @@ export function choiceAround(e: Element): Element | null {
   return holds === undefined ? null : e.closest(`${holds}:not([aria-multiselectable="true"])`)
 }
 
+/** Whether the keyboard stops at it. A link that leads nowhere says so of itself too, and a frame does for what is in it. Runs inside the page. */
+export function isStop(e: HTMLElement): boolean { return e.tabIndex >= 0 && !e.matches(':disabled, a:not([href], [tabindex]), iframe, object, embed, [inert], [inert] *') }
+
 /**
  * Finds what can be in the state: the element that is named, or else its field,
  * all that is in it, or what is around it. Without a name, all of the page.
@@ -112,8 +115,7 @@ export function readAble(state: State, at: string | null, waited: readonly strin
   const can = (e: HTMLElement): boolean => {
     switch (state) {
       case 'hover': case 'pressed': return e === named || (asked.has(e) && !e.matches(':disabled') && getComputedStyle(e).pointerEvents !== 'none')
-      // A link that leads nowhere says that it can have it, and a frame has it for what is in it.
-      case 'focus': return e.tabIndex >= 0 && !e.matches(':disabled, a:not([href], [tabindex]), iframe, object, embed, [inert], [inert] *')
+      case 'focus': return isStop(e)
       case 'open': return asked.has(e) && (e === named || opens(e))
       // What is disabled by the fieldset around it is so whatever is written on it.
       case 'disabled': return asked.has(e) && (!e.matches(':disabled') || e.hasAttribute('disabled'))
@@ -198,4 +200,4 @@ export function readAble(state: State, at: string | null, waited: readonly strin
   Reflect.set(globalThis, HELD, held)
   return { able, unseen }
 }
-readAble.uses = [choiceAround]
+readAble.uses = [choiceAround, isStop]

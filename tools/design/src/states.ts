@@ -256,8 +256,8 @@ export function touched(own: readonly Pick<Able, 'mark' | 'seat'>[], { laid, fin
 /** Only one element at a time can be so, and with it what holds it. */
 export const ONE_BY_ONE: ReadonlySet<State> = new Set(['hover', 'focus', 'pressed'])
 const PALE: ReadonlySet<Check> = new Set(['contrast', 'contrast.large'])
-/** The spaces in a row are uneven while one of its cards is lifted, and what cannot be used may be pale (WCAG 1.4.3). */
-const allowed = (state: State, check: Check): boolean => check === 'uneven' || (state === 'disabled' && PALE.has(check))
+/** The spaces in a row are uneven while one of its cards is lifted, nobody hears the title and the main part of a page behind an open dialog, and what cannot be used may be pale (WCAG 1.4.3). */
+const allowed = (state: State, check: Check): boolean => check === 'uneven' || check === 'heading.first' || check === 'main' || (state === 'disabled' && PALE.has(check))
 /** What goes wrong only in the state, at one of the marks that it touches or on the page as a whole, which has none. */
 export function wrongIn(state: State, touches: readonly string[], before: readonly Measured[], after: readonly Measured[]): Measured[] {
   const there = new Set(['body', ...touches])

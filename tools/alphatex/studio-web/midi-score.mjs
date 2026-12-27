@@ -91,11 +91,11 @@ export function openMidiScore(host, { bridge, current, edit, closed }) {
     const { paper } = ui
     const box = preview.first
     if (!box || !paper.clientHeight) return
-    // A larger viewport can clamp the previous automatic scroll, even to
-    // zero. Only a move away from that reachable position belongs to the reader.
+    // opening is the position the browser actually applied. A larger
+    // viewport can clamp it, but even a one-pixel move away is the reader's.
     const limit = Math.max(0, paper.scrollHeight - paper.clientHeight)
     const expected = Math.min(preview.opening, limit)
-    if (Math.abs(paper.scrollTop - expected) > 1) return
+    if (paper.scrollTop !== expected) return
     const fits = box.y + box.h <= paper.clientHeight
     paper.scrollTop = fits ? 0 : Math.max(0, box.y - Math.max(0, (paper.clientHeight - box.h) / 2))
     preview.opening = paper.scrollTop

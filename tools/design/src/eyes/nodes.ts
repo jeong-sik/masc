@@ -14,6 +14,8 @@ export interface Placed {
   readonly within: string | undefined
   /** Page coordinates in CSS pixels. */
   readonly x: number; readonly y: number; readonly w: number; readonly h: number
+  /** It is turned or slanted, itself or with what is around it, so its place is larger than it is. */
+  readonly turned?: true
   /** Its own words, without those of marked elements inside it. */
   readonly words: string
   /** These as somebody reads them, with those of the elements that stand in their lines, such as a bold one. Empty without words of its own. */
@@ -34,6 +36,9 @@ export interface Placed {
   /** What its author says of it, such as what a picture shows. */
   readonly shows: string | undefined
 }
+
+/** What its own style and those around it make of an element: how much larger its area is, and whether it is turned or slanted. */
+interface Moved { readonly area: number; readonly turned: boolean }
 
 /** `MARK` is the attribute that holds the mark of an element. */
 export function readNodes(MARK: string): Placed[] {
@@ -60,19 +65,19 @@ export function readNodes(MARK: string): Placed[] {
     }
     return undefined
   }
-  /** By how much its own scale and those around it enlarge the area of an element. */
-  const areas = new Map<Element, number>()
-  const areaOf = (e: Element | null): number => {
-    if (!e) return 1
-    let area = areas.get(e)
-    if (area === undefined) {
-      const { scale, transform } = getComputedStyle(e), [x = 1, y = x] = scale === 'none' ? [] : scale.split(' ').map(Number), { a, b, c, d } = new DOMMatrix(transform)
-      area = Math.abs(x * y * (a * d - b * c)) * areaOf(e.parentElement)
-      areas.set(e, area)
+  const moves = new Map<Element, Moved>()
+  const movedBy = (e: Element | null): Moved => {
+    if (!e) return { area: 1, turned: false }
+    let moved = moves.get(e)
+    if (!moved) {
+      const { scale, rotate, transform } = getComputedStyle(e), [x = 1, y = x] = scale === 'none' ? [] : scale.split(' ').map(Number), { a, b, c, d } = new DOMMatrix(transform)
+      const around = movedBy(e.parentElement)
+      moved = { area: Math.abs(x * y * (a * d - b * c)) * around.area, turned: around.turned || !/^(none|0deg)$/.test(rotate) || b !== 0 || c !== 0 }
+      moves.set(e, moved)
     }
-    return area
+    return moved
   }
-  const sizeOf = (e: Element) => Math.round(parseFloat(getComputedStyle(e).fontSize) * (e.currentCSSZoom ?? 1) * Math.sqrt(areaOf(e)) * 100) / 100
+  const sizeOf = (e: Element) => Math.round(parseFloat(getComputedStyle(e).fontSize) * (e.currentCSSZoom ?? 1) * Math.sqrt(movedBy(e).area) * 100) / 100
   const displays = new Map<Element, string>()
   const displayOf = (e: Element) => { const is = displays.get(e) ?? getComputedStyle(e).display; displays.set(e, is); return is }
   const isPlain = (e: Element) => /^(inline|contents|ruby)$/.test(displayOf(e))
@@ -116,7 +121,7 @@ export function readNodes(MARK: string): Placed[] {
     const label = e.getAttribute('aria-label') ?? e.getAttribute('alt') ?? e.querySelector(':scope > title')?.textContent ?? undefined
     const one: Placed = {
       mark, tag: e.localName, within: around === mark ? undefined : around,
-      x: tenth(r.left + scrollX), y: tenth(r.top + scrollY), w: tenth(r.width), h: tenth(r.height),
+      x: tenth(r.left + scrollX), y: tenth(r.top + scrollY), w: tenth(r.width), h: tenth(r.height), ...(movedBy(e).turned ? { turned: true } : {}),
       ...text, size: sizeOf(e), weight: Number(s.fontWeight),
       family: s.fontFamily.split(',')[0]!.replace(/["']/g, '').trim(), ink: inkOf(e), outlined: parseFloat(s.webkitTextStrokeWidth) > 0 ? hex(s.webkitTextStrokeColor) : undefined,
       fill: isCut(s) ? undefined : hex(s.backgroundColor), behind: isCut(s) ? undefined : patternOf(s.backgroundImage), shows: label?.trim() || undefined,

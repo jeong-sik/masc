@@ -112,6 +112,8 @@ const PAGES: readonly (readonly [what: string, told: readonly string[], html: st
   ['words on the upper and the lower line of their box', ['touch.line'], capitals('p', `width:max-content;padding:1px 12px;border:1px solid ${DARK}`, 'FRESH BREAD')],
   ['words at the sides of boxes that nobody sees, on a band in the same colour', [], onBand('#f1b92b', '#f1b92b')],
   ['words at the sides of boxes in the colour of the page, on a band of another one', ['touch', 'touch.line'], onBand('#f1b92b', PALE)],
+  ['words at the side of a box whose colour goes on beside them as its shadow', [],
+    '<p style="width:max-content;padding:12px 12px 12px 0;background:#f1b92b;box-shadow:-8px 0 0 #f1b92b">FRESH BREAD</p>'],
   ['a line under a word that is as long as the word, and a box that leaves 3px above and below its words', [],
     `<p>${capitals('a', `display:inline-block;padding-bottom:1px;border-bottom:1px solid ${DARK}`, 'FRESH BREAD')}</p>${capitals('p', `width:max-content;padding:3px 12px;border:1px solid ${DARK}`, 'FRESH BREAD')}`],
   ['a line that ends in an ellipsis beside a price', [],
@@ -184,6 +186,10 @@ const PAGES: readonly (readonly [what: string, told: readonly string[], html: st
     `${lined('Bread')}${lined('Coffee')}<div style="display:grid;margin-top:20px"><b style="width:440px">Sixty loaves</b><p style="width:367px;text-align:right">Open from nine</p></div>
       <svg style="margin-left:300px" width="120" height="40"><path fill="#eadfce" d="M0 0h80v40H0z"/><path d="M80 0h40v40H80z"/></svg>`],
   ['a line of the page between two surfaces that nearly touch', ['seam'], surface(`background:${DARK}`) + surface('margin-top:1px;background:#b5532a')],
+  // From 50.42 to 52.42px, where tenths make it from 50.5 to 52.4.
+  ['two surfaces that are set two pixels apart', [], `<div style="padding-top:.0625px">${surface(`height:30.36px;background:${DARK}`)}${surface('margin-top:2px;background:#b5532a')}</div>`],
+  // What is around each of them is 10.4px higher than it is.
+  ['two surfaces that are turned and stand 11.4px apart', [], surface(`background:${DARK};rotate:3deg`) + surface('margin-top:11.42px;background:#b5532a;rotate:3deg')],
   ['two surfaces that touch half way between two pixels', [], `<div style="padding-top:.24px">${surface(`height:30.24px;background:${DARK}`)}${surface('background:#b5532a')}</div>`],
   ['a line that is drawn between two surfaces, and one between each two of a row', [],
     surface(`background:${DARK}`) + surface('height:1px;background:#6b7280') + surface('margin-bottom:20px;background:#b5532a') + row(1, 1, 1)],

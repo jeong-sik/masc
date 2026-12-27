@@ -211,6 +211,8 @@ val settlement_issue : issue option -> bool -> issue option
 
 val may_report_unanswered : issue option -> bool
 
+val teardown_issue : issue option -> issue option
+
 val waiting_step :
   ('a1 -> ('a2 * bool) option) -> ('a2 -> 'a3 -> 'a3) -> ('a3 * bool) -> 'a1
   -> 'a3 * bool

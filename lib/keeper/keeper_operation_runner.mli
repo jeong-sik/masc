@@ -13,7 +13,10 @@ type operation_execution =
       (** The same facts are read back from the accepted operation on
           settlement and recovery. Before committing them, the Owner fills
           an absent outcome reference from this invocation's unambiguous
-          turn. The store considers native call evidence when recording the
+          turn. If switch teardown raises after a failure was returned,
+          the stop supplies the cause while the returned turn reference
+          and evidence of committed or uncertain effects survive. The
+          store also considers native call evidence when recording the
           public issue for this operation. *)
 
 type operation_executor =

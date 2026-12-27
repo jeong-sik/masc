@@ -484,6 +484,16 @@ let may_report_unanswered = function
    | Already_done -> false)
 | None -> false
 
+(** val teardown_issue : issue option -> issue option **)
+
+let teardown_issue = function
+| Some i ->
+  (match i with
+   | Explain _ -> None
+   | Check_effect -> Some Check_effect
+   | Already_done -> Some Already_done)
+| None -> None
+
 (** val waiting_step :
     ('a1 -> ('a2 * bool) option) -> ('a2 -> 'a3 -> 'a3) -> ('a3 * bool) ->
     'a1 -> 'a3 * bool **)

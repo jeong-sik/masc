@@ -181,7 +181,9 @@ test('whoever does what the guide says loads files that are there, each after wh
 
 test('the guide names what the styles of the parts can share with a site', async () => {
   const css = `/* It isn't .old */ .card, .a:not(.b) > h3 { content: 'x' } ul li, .day a[href$=".pdf"] { margin: 0.5em } @keyframes rise { 0.5% { top: 0 } }`
-  const { text } = await carried({ sheet: '<day-row></day-row>', parts: [{ name: 'day-row', html: `<style>${css}</style><p class="card"></p>` }] }), told = new Set([...text('DESIGN.md').matchAll(/`([^`]+)`/g)].map(m => m[1]))
+  const { text } = await carried({ sheet: '<day-row></day-row>', parts: [{ name: 'day-row', html: `<style>${css}</style><p class="card"></p>` }] })
+  // Lines of code stand between fences of the same letter that names stand between.
+  const told = new Set([...text('DESIGN.md').replace(/^(`{3,}).*\n[^]*?\n\1$/gm, '').matchAll(/`([^`]+)`/g)].map(m => m[1]))
   assert.deepEqual(['card', 'a', 'b', 'day', 'rise', 'ul li'].filter(name => !told.has(name)), [])
   assert.deepEqual(['pdf', 'old', '5', 'h3'].filter(name => told.has(name)), [])
 })

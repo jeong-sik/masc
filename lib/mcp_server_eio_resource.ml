@@ -1408,13 +1408,10 @@ let handle_read_resource_eio ~sender state id params =
               in
               (* JSON is a newest-first snapshot even with a lower bound.
                  Only committed posts count towards the filtered window. *)
+              let keep = if posted_only uri then Workspace.is_posted_message else Fun.const true in
               let messages =
                 run_blocking_resource_io (fun () ->
-                  if posted_only uri
-                  then
-                    Workspace.get_messages_matching config ~since_seq ~limit
-                      ~keep:Workspace.is_posted_message
-                  else Workspace.get_messages_raw config ~since_seq ~limit)
+                  Workspace.get_messages_matching config ~since_seq ~limit ~keep)
               in
               let json = `List (List.map Masc_domain.message_to_yojson messages) in
               Ok (Some (`Text ("application/json", Yojson.Safe.pretty_to_string json)))

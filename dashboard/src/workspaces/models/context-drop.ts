@@ -142,6 +142,10 @@ export function dropsSaid(before: ModelSettings, edit: Edit | null, isSaved: boo
   ]
 }
 
+/** What the Keepers that move with a change lose, to be read before it is saved. */
+export const movesSaid = (before: ModelSettings, edit: Edit): readonly BilingualCopy[] =>
+  contextDrops(before, edit).filter(({ keepers }) => keepers !== null).map((drop) => dropWords(drop, true, false))
+
 const lineOf = (words: BilingualCopy) => html`<p key=${words.en} className="mdl-reach mdl-drop" data-tone="rest" data-testid="models-context-drop">${resolveCopy(words)}</p>`
 
 /** One drop, with the name of its order. */

@@ -144,14 +144,17 @@ export function DescribeField({ draft, uses, onChange }: FieldProps & { readonly
   const offer = offerOf(stored, draft.service, draft.model)
   const saved = typeof offer?.window === 'number' ? { window: offer.window, tools: offer.takesTools } : null
   const said = draft.described ?? saved
-  // An account that was asked for its models may have said it.
-  const isUnsaid = saved === null && typeof draft.listed?.window !== 'number'
+  const size = said?.window ?? null
+  // An account that was asked for its models may have said it, or the person with the name of the model.
+  const [isUnsaid] = useState(saved === null && size === null)
   const tools = said?.tools ?? null
-  const [text, setText] = useState(typeof said?.window === 'number' ? tokenText(said.window) : '')
+  const [typed, setTyped] = useState('')
+  // It can be said again with the name, which this field has not heard of.
+  const text = readTokens(typed) === size ? typed : size === null ? '' : tokenText(size)
   const inputId = useId()
   const isAsked = usesTools(stored, draft, uses) === null
   const change = (nextText: string, nextTools: boolean | null) => {
-    setText(nextText)
+    setTyped(nextText)
     const window = readTokens(nextText)
     onChange({ ...draft, described: window === saved?.window && nextTools === saved.tools ? null : { window, tools: nextTools } })
   }

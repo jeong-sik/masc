@@ -1,16 +1,17 @@
 /** Every model a person can choose, by the service it is called through, narrowed by what they type. */
 
 import { Fragment, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type SyntheticEvent } from 'react'
+import { resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
 import { isUnmodifiedKeyDown } from '../../lib/keyboard'
 import { ShellIcon } from '../../shell/icons'
 import { connectRefusalWords } from './connect/connect-refusals'
 import { useListings } from './listings'
-import { groupsFor, indexModels, unfitServices, type ModelRow, type MoreRow, type Row } from './model-groups'
+import { groupsFor, indexModels, NOT_TAKEN, readTyped, unfitServices, type ModelRow, type MoreRow, type Row } from './model-groups'
 import type { ModelSettings, StepUse } from './model-types'
 import { useModels } from './models-view'
-import type { ModelRef } from './step-draft'
-import { accountName, say, tokenWords } from './words'
+import type { ModelRef, Wanted } from './step-draft'
+import { accountName, modelManner, say, tokenWords } from './words'
 
 /** Moves the list, and not the page around it. The option and the ones beside it come into sight. */
 function showIn(list: HTMLElement | null, selector: string): void {
@@ -22,12 +23,16 @@ function showIn(list: HTMLElement | null, selector: string): void {
   else if (bottom + height > frame.bottom) list.scrollTop += bottom + height - frame.bottom
 }
 
+/** A model, with what pressing it chooses along with it. */
 function ModelWords({ row, isPicked }: { readonly row: ModelRow; readonly isPicked: boolean }) {
+  const { effort, window, limit } = row.wanted
+  const manner = modelManner({ effort })
+  const size = row.window === null ? window : Math.min(row.window, limit ?? row.window)
   return html`
-    <span className="mdl-option-name">${row.label}</span>
+    <span className="mdl-option-name">${row.label}${manner && html`${' '}<span className="mdl-step-manner">${resolveCopy(manner)}</span>`}</span>
     <span className="mdl-option-side tnum">
       ${isPicked && html`<${ShellIcon} name="check" size=${13} />`}
-      ${!row.isTyped && html`<span><span className="sr-only">${say('컨텍스트 ', 'context ')}</span>${row.window === null ? say('모름', 'unknown') : tokenWords(row.window)}</span>`}
+      ${(size !== null || !row.isTyped) && html`<span><span className="sr-only">${say('컨텍스트 ', 'context ')}</span>${size === null ? say('모름', 'unknown') : tokenWords(size)}</span>`}
     </span>
   `
 }
@@ -56,11 +61,13 @@ export interface ModelPickerProps {
   readonly uses: readonly StepUse[]
   /** The services that are called there already, in their order. A name nobody lists is most likely of one of them. */
   readonly calls: readonly string[]
+  /** Whether a size typed after a model whose own is known goes for the order it is put in. */
+  readonly takesLimit?: boolean
   readonly isPicked: (service: string, model: string) => boolean
-  readonly onPick: (ref: ModelRef) => void
+  readonly onPick: (ref: ModelRef, wanted: Wanted) => void
 }
 
-export function ModelPicker({ uses, calls, isPicked, onPick }: ModelPickerProps) {
+export function ModelPicker({ uses, calls, takesLimit = false, isPicked, onPick }: ModelPickerProps) {
   const { stored, now } = useModels()
   const [query, setQuery] = useState('')
   /**
@@ -73,9 +80,10 @@ export function ModelPicker({ uses, calls, isPicked, onPick }: ModelPickerProps)
   const list = useRef<HTMLDivElement>(null)
   const { listings, askForModels } = useListings()
   const services = useMemo(() => indexModels(stored.services, listings), [stored.services, listings])
-  const groups = groupsFor(stored, now, services, query, uses, calls)
+  const typed = readTyped(services, query)
+  const groups = groupsFor(stored, now, services, { typed, uses, takesLimit }, calls)
   const rows = groups.flatMap((group) => group.rows)
-  const unfit = unfitServices(services, query.trim(), uses)
+  const unfit = unfitServices(services, typed.name, uses)
   // The row that asks an account gives way to what was found there.
   const current = active === null
     ? rows.findIndex((row) => row.kind === 'model' && isPicked(row.service, row.model))
@@ -100,7 +108,7 @@ export function ModelPicker({ uses, calls, isPicked, onPick }: ModelPickerProps)
   const press = (row: Row) => {
     setActive(row.id)
     if (row.kind === 'more') askForModels(row.account)
-    else onPick({ service: row.service, model: row.model, listed: row.listed ?? null, foundOn: row.foundOn ?? [] })
+    else onPick({ service: row.service, model: row.model, listed: row.listed ?? null, foundOn: row.foundOn ?? [] }, row.wanted)
   }
   const onKeyDown = (event: KeyboardEvent) => {
     if (!isUnmodifiedKeyDown(event)) return
@@ -114,7 +122,10 @@ export function ModelPicker({ uses, calls, isPicked, onPick }: ModelPickerProps)
         return goTo(current - 1)
       case 'Enter':
         event.preventDefault()
-        if (at) press(at)
+        if (!at) return
+        press(at)
+        // The next name is typed in the place of this one.
+        if (at.kind === 'model') input.current?.select()
     }
   }
 
@@ -139,7 +150,7 @@ export function ModelPicker({ uses, calls, isPicked, onPick }: ModelPickerProps)
           onChange=${(event: SyntheticEvent<HTMLInputElement>) => {
             const next = event.currentTarget.value
             setQuery(next)
-            setActive(groupsFor(stored, now, services, next, uses, calls).flatMap((group) => group.rows).find((row) => row.kind === 'model')?.id ?? null)
+            setActive(groupsFor(stored, now, services, { typed: readTyped(services, next), uses, takesLimit }, calls).flatMap((group) => group.rows).find((row) => row.kind === 'model')?.id ?? null)
           }}
           onKeyDown=${onKeyDown}
         />
@@ -182,7 +193,7 @@ export function ModelPicker({ uses, calls, isPicked, onPick }: ModelPickerProps)
         ${unfit.map(({ name, label }) => html`
           <p key=${name} className="mdl-options-none">${say(`${label} 제공자의 이 모델은 이 일을 할 수 없습니다.`, `The one of ${label} cannot do this.`)}</p>
         `)}
-        ${!rows.some((row) => row.kind === 'model') && unfit.length === 0 && html`<p className="mdl-options-none">${say('맞는 모델이 없습니다.', 'No model matches.')}</p>`}
+        ${!rows.some((row) => row.kind === 'model') && unfit.length === 0 && !groups.some(({ id }) => id === NOT_TAKEN) && html`<p className="mdl-options-none">${say('맞는 모델이 없습니다.', 'No model matches.')}</p>`}
       </div>
       <div className="sr-only" role="status">${told.map((line) => html`<p key=${line}>${line}</p>`)}</div>
     </div>

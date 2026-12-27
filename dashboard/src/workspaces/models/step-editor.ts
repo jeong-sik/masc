@@ -18,7 +18,7 @@ import { useModels } from './models-view'
 import { FormNote } from './save-note'
 import { Fields, SaveButton, useSaving, type Save } from './saving'
 import {
-  alsoChanged, isSameManner, isUnfinished, mannerLost, mannerOf, withAdded, withDraft, withKnownTools, withModel, type ModelRef, type StepDraft,
+  alsoChanged, isSameManner, isUnfinished, mannerLost, mannerOf, withAdded, withDraft, withKnownTools, withModel, withWanted, type ModelRef, type StepDraft, type Wanted,
 } from './step-draft'
 import { StepFields } from './step-fields'
 import { useInSight } from './use-in-sight'
@@ -39,7 +39,10 @@ export interface StepEditorProps {
   /** Where the steps stand. The list is narrowed to the models that can do what they are called for there. */
   readonly caller: Caller
   readonly head?: ReactNode
-  readonly foot?: ReactNode
+  /** What goes for all of the drafts, once there are any. */
+  readonly foot?: (drafts: readonly StepDraft[]) => ReactNode
+  /** Hears of a size that was typed after a model whose own is known: it goes for the order that is made. */
+  readonly onLimit?: (tokens: number) => void
   /** What else can be done with what is edited. */
   readonly acts?: (save: Save) => ReactNode
   /** `false` while what stands around the steps, such as a name, cannot be saved. */
@@ -47,19 +50,29 @@ export interface StepEditorProps {
   /** The change that saving the drafts makes. What it does to an order is said before. */
   readonly edit: (drafts: readonly StepDraft[]) => Edit | null
   readonly onSave: (edit: Edit, save: Save) => void
+  /** Another button that saves the drafts, together with something more. */
+  readonly more?: { readonly label: string; readonly edit: (drafts: readonly StepDraft[]) => Edit }
   readonly onClose: () => void
 }
 
-function Picked({ drafts, unfinished, from, at, onAt, onDrop }: {
+function Picked({ drafts, unfinished, from, at, takesLimit, onAt, onDrop }: {
   readonly drafts: readonly StepDraft[]
   /** Those that something is still to be said of. */
   readonly unfinished: readonly number[]
   readonly from: number
   readonly at: number
+  readonly takesLimit: boolean
   readonly onAt: (index: number) => void
   readonly onDrop: (index: number) => void
 }) {
-  if (drafts.length === 0) return html`<p className="mdl-hint">${say('호출할 차례대로 모델을 누르세요.', 'Press the models in the order they should be called.')}</p>`
+  if (drafts.length === 0) {
+    return html`
+      <p className="mdl-hint">${say('호출할 차례대로 모델을 누르세요.', 'Press the models in the order they should be called.')}</p>
+      <p className="mdl-hint">${takesLimit
+        ? say('추론 강도와 컨텍스트는 이름 뒤에 적어도 됩니다. 예: sol high 200k', 'Reasoning effort and context can be typed after the name, as in: sol high 200k')
+        : say('추론 강도는 이름 뒤에 적어도 됩니다. 예: sol high', 'Reasoning effort can be typed after the name, as in: sol high')}</p>
+    `
+  }
   const left = unfinished.filter((index) => index !== at).map((index) => from + index + 1)
   return html`
     <ol className="mdl-picked">
@@ -93,9 +106,9 @@ export function Misfit({ reason }: { readonly reason: string }) {
 }
 
 export function StepEditor(props: StepEditorProps) {
-  const { many, from = 0, isReady = true } = props
+  const { many, more, from = 0, isReady = true } = props
   const uses = [useOf(props.caller)]
-  const { stored } = useModels()
+  const { stored, canChange } = useModels()
   const saving = useSaving()
   const [begun] = useState(props.first)
   const [drafts, setDrafts] = useState(begun)
@@ -109,29 +122,35 @@ export function StepEditor(props: StepEditorProps) {
   const unfinished = ready.flatMap((entry, index) => (isUnfinished(entry) ? [index] : []))
   const form = useInSight<HTMLFormElement>(draft ? `${draft.service} ${draft.model}` : '')
 
-  const pick = saving.field((ref: ModelRef) => {
+  const change = saving.field((next: StepDraft) => {
+    if (draft && !isSameManner(next, draft)) setAsked(mannerOf(next))
+    setDrafts(withDraft(drafts, at, next))
+  })
+  const pick = saving.field((ref: ModelRef, wanted: Wanted) => {
     const { service, model } = ref
+    if (wanted.limit !== null) props.onLimit?.(wanted.limit)
     if (many) {
-      setDrafts(withAdded(stored, drafts, ref))
+      setDrafts(withAdded(stored, drafts, ref, wanted))
       return setAt(drafts.length)
     }
-    if (draft?.service === service && draft.model === model) return
+    if (draft?.service === service && draft.model === model) {
+      return wanted.effort === null && wanted.window === null ? undefined : change(withWanted(draft, wanted))
+    }
     // Back at the model it came from, a step is what it was. Back at the service, it has its accounts and values again.
     const [was] = props.first
     if (was?.service === service && was.model === model) {
-      setAsked(mannerOf(was))
-      return setDrafts([was])
+      const back = withWanted(was, wanted)
+      setAsked(mannerOf(back))
+      return setDrafts([back])
     }
     const before = [draft, was].find((entry) => entry?.service === service) ?? draft ?? null
-    setDrafts([withModel(stored, before && { ...before, ...asked }, ref)])
+    const next = withWanted(withModel(stored, before && { ...before, ...asked }, ref), wanted)
+    if (wanted.effort !== null) setAsked(mannerOf(next))
+    setDrafts([next])
   })
   const drop = saving.field((index: number) => {
     setDrafts(drafts.filter((_, i) => i !== index))
     setAt(Math.max(0, at > index || at === drafts.length - 1 ? at - 1 : at))
-  })
-  const change = saving.field((next: StepDraft) => {
-    if (draft && !isSameManner(next, draft)) setAsked(mannerOf(next))
-    setDrafts(withDraft(drafts, at, next))
   })
   const canSave = isReady && drafts.length > 0 && unfinished.length === 0
   const edit = drafts.length > 0 ? props.edit(ready) : null
@@ -163,17 +182,18 @@ export function StepEditor(props: StepEditorProps) {
           <${ModelPicker}
             uses=${uses}
             calls=${[...servicesOf(stored, props.caller), ...drafts.map(({ service }) => service)]}
+            takesLimit=${props.onLimit !== undefined}
             isPicked=${(service: string, model: string) => drafts.some((entry) => entry.service === service && entry.model === model)}
             onPick=${pick}
           />
         <//>
         <div className="mdl-editor-side">
           <${Fields} saving=${saving}>
-            ${many && html`<${Picked} drafts=${drafts} unfinished=${unfinished} from=${from} at=${at} onAt=${setAt} onDrop=${drop} />`}
+            ${many && html`<${Picked} drafts=${drafts} unfinished=${unfinished} from=${from} at=${at} takesLimit=${props.onLimit !== undefined} onAt=${setAt} onDrop=${drop} />`}
             ${draft && html`<${StepFields} draft=${draft} use=${useOf(props.caller)} onChange=${change} />`}
             ${lost && html`<p className="mdl-hint" data-tone="rest">${mannerLostWords(lost)}</p>`}
             ${leftBehind.length > 0 && html`<p className="mdl-hint" data-tone="rest">${leftBehindWords(leftBehind)}</p>`}
-            ${props.foot}
+            ${drafts.length > 0 && props.foot?.(ready)}
           <//>
           ${readyDraft && html`<${AlsoChanged} edit=${edit} model=${readyDraft} here=${props.caller} />`}
           <${ContextDrops} edit=${edit} />
@@ -183,6 +203,10 @@ export function StepEditor(props: StepEditorProps) {
             ${props.acts?.(saving.save)}
             <span className="mdl-acts-end">
               <button type="button" className="btn-ghost" onClick=${props.onClose}>${isUntouched ? say('닫기', 'Close') : say('취소', 'Cancel')}</button>
+              ${more && html`<button
+                type="button" className="btn-ghost" disabled=${!canSave || saving.isNumberWrong} aria-disabled=${!canChange}
+                onClick=${() => props.onSave(more.edit(ready), saving.save)}
+              >${more.label}</button>`}
               ${!isUntouched && html`<${SaveButton} saving=${saving} label=${props.saveLabel} canSave=${canSave} />`}
             </span>
           </div>

@@ -378,6 +378,39 @@ let test_paused_reading_with_a_broken_log () =
     ()
 ;;
 
+let test_pausing_keeps_the_last_read_and_reports_request_gaps () =
+  let module Start = Masc.Keeper_request_start in
+  Deps.with_file_owned_values [ Env_config.KeeperMemoryOs.librarian_env_key, "false" ] @@ fun () ->
+  in_workspace (fun ~sw config ->
+    let keepers_dir = Masc.Workspace.keepers_runtime_dir config in
+    let trace_id = "trace-" ^ keeper in
+    let first =
+      match Deps.write_closed_turn_log ~keepers_dir ~keeper_name:keeper ~trace_id [ 1; 2 ] with
+      | [ first; _ ] -> first
+      | _ -> fail "expected two completed turns"
+    in
+    let summary = "The first turn asked for a draft." in
+    Deps.commit_memory_read ~config ~keeper_name:keeper ~trace_id
+      ~working_state:(Masc.Librarian_answer.Set summary) first;
+    let view = Deps.booted_memory_writer_view ~sw ~config keeper in
+    check (option string) "the existing summary remains available" (Some summary) view.working_state;
+    Eio.Switch.on_release sw (fun () -> Start.forget ~config ~keeper_name:keeper);
+    let observe message =
+      Start.of_request ~config ~keeper_name:keeper ~trace_id
+        ~sends_from:(Start.From_message { message; rows_before = None })
+      |> Start.record ~config ~keeper_name:keeper;
+      row_of config
+    in
+    let skipped = observe 2 in
+    check string "the request skipped the second message" "behind"
+      (text "kind" (member "request" skipped));
+    check (list string) "only the request gap warns" [ "W2" ] (alarms skipped);
+    let covered = observe 1 in
+    check (list string) "covering the second message removes the gap" [] (alarms covered);
+    check bool "a request does not advance the reader" true (member "unread" covered = `Bool true))
+    ()
+;;
+
 let test_worker_reads_the_current_writer_and_request () =
   let module Start = Masc.Keeper_request_start in
   Eio_main.run (fun env ->
@@ -525,6 +558,8 @@ let () =
         ; test_case "an open writer" `Quick test_an_open_writer
         ; test_case "paused reading keeps unread turns visible" `Quick test_paused_reading
         ; test_case "paused reading reports a broken log" `Quick test_paused_reading_with_a_broken_log
+        ; test_case "a paused reader still reports gaps in the request" `Quick
+            test_pausing_keeps_the_last_read_and_reports_request_gaps
         ; test_case "worker reads the current writer and request" `Quick
             test_worker_reads_the_current_writer_and_request
         ; test_case "a stopped writer" `Quick test_a_stopped_writer

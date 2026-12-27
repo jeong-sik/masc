@@ -940,7 +940,7 @@ let all =
       ~value_kind:Boolean
       ~consumers:[ "Env_config_keeper.KeeperMemoryOs"; "Keeper memory librarian" ]
       ~category:Memory
-      "Enable post-turn memory librarian extraction"
+      "After restart, extract memories from completed turns. Turning this off keeps existing memories and conversations. Re-enabling resumes from the last read."
   ; shipped_file_setting
       ~range:(int_range ~min:1 ~max:10485760 ())
       ~effective:(Reader (fun () -> display_int (Env_config_keeper.KeeperVision.max_image_bytes ())))

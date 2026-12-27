@@ -24,10 +24,21 @@ Keeper마다 Memory writer(`Librarian_writer`)가 하나 있다. 상태 이름�
    `false`로 바꾸고 서버를 다시 시작하면 자동 추출이 멈춘다.
    직접 기록하거나 조회할 수 있다. 대화 기록은 남는다.
    `true`로 바꾸고 다시 시작하면 읽지 않은 턴부터 이어간다.
+   꺼 둔 동안 나눈 대화도 이때 읽을 수 있다.
 2. 자동 추출이 켜져 있으면 모델 화면의 ‘기억 정리’를 확인한다.
    `[runtime.exact_output_lanes.librarian_memory]`에서
    `enabled`가 꺼져 있거나 `max_output_tokens`가 빠지면 모델에 묻지 않는다.
    두 값이 맞으면 모델과 계정을 확인한다.
+
+마지막으로 저장한 작업 요약(`working_state`)도 남는다.
+요청에 이 요약이 들어가면 Writer가 마지막으로 읽은 시점까지의 내용이다.
+그 뒤에 바뀐 결정은 원래 대화에서 확인한다.
+
+자동 추출을 끄면 읽지 않은 턴이 쌓여도 그것만으로는 `W1`이 켜지지 않는다.
+다만 모델에 보낸 요청이 Writer가 아직 읽지 않은 메시지를 건너뛰면
+이때도 `W2`가 켜진다. 이 경고는 요약과 요청 양쪽에서 빠진 구간을 알린다.
+`/health?full=1`에서 해당 Keeper의 `request.kind`가 `behind`이면
+[`W2`와 읽기 위치](#요청의-시작-위치를-비교할-수-없는-경우)를 확인한다.
 
 `available_acts`에 나온 조치는 터미널 화면의 Memory에서 `A`로 연다. [TUI 안내](../TUI-GUIDE.md#viewing-memory-evolution)에 키가 있다. `adopt`는 `stopped`에서만 나오고, `restart_reading`, `skip_item`, `skip_line`은 저장소가 열린 상태에서만 나온다.
 

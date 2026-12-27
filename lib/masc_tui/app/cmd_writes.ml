@@ -331,6 +331,9 @@ let post t ~epoch (req : Cmd.post_request) =
         (match id with
         | Some _ -> Say.make ~ko:"목표 수정 완료" ~en:"Goal updated"
         | None -> Say.make ~ko:"목표 생성 완료" ~en:"Goal created")
+  | Post_board_author { post_id; modal_submission_id; version; change } ->
+      let result = read (Wire_board.decode_author_change version change) in
+      say (Reply_board_author { post_id; modal_submission_id; result })
   | Post_board_pin { pinned; _ } ->
       from_screen
         (if pinned then Say.make ~ko:"게시글 고정됨" ~en:"Post pinned"

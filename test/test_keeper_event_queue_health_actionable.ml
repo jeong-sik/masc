@@ -40,6 +40,13 @@ let queue
     ]
 ;;
 
+(* [json] with [fields] in place of its own fields of the same names. *)
+let with_fields fields = function
+  | `Assoc rest ->
+    `Assoc (fields @ List.filter (fun (name, _) -> not (List.mem_assoc name fields)) rest)
+  | _ -> fail "expected an object"
+;;
+
 let dimensions input =
   match Fleet.keeper_event_queue_health_dimensions ~source_unavailable:false input with
   | `Assoc fields -> fields
@@ -204,10 +211,58 @@ let test_a_storage_read_error_needs_an_answer () =
     (action_reasons fields)
 ;;
 
+(* The age of the oldest source is not the time an entry has waited. A queue
+   without a recorded admission says so, and a recorded one is carried as it is
+   without moving the verdict. *)
+let test_time_in_the_queue_is_recorded_or_unknown () =
+  let aged =
+    queue ~runnable:2 () |> with_fields [ "runnable_oldest_source_age_seconds", `Float 6000.0 ]
+  in
+  let residence fields = List.assoc_opt "queue_residence" fields in
+  let unknown = dimensions aged in
+  let recorded =
+    Keeper_event_queue_persistence.(
+      queue_residence_to_yojson
+        (Observed { oldest_admitted_at = 100.0; oldest_age_seconds = 3.0 }))
+  in
+  let known = dimensions (with_fields [ "queue_residence", recorded ] aged) in
+  check bool "unknown without an admission" true
+    (residence unknown
+     = Some
+         Keeper_event_queue_persistence.(
+           queue_residence_to_yojson (Unknown First_admission_not_recorded)));
+  check bool "the recorded one is carried" true (residence known = Some recorded);
+  check string "status" (string_field "status" unknown) (string_field "status" known);
+  check bool "operator action"
+    (bool_field "operator_action_required" unknown)
+    (bool_field "operator_action_required" known)
+;;
+
+let test_backlog_clean_means_nothing_is_left () =
+  List.iter
+    (fun (label, source_unavailable, input, expected) ->
+       match Fleet.keeper_event_queue_health_dimensions ~source_unavailable input with
+       | `Assoc fields -> check bool label expected (bool_field "backlog_clean" fields)
+       | _ -> fail "expected an object")
+    [ "an empty queue", false, queue (), true
+    ; "work to run", false, queue ~runnable:1 (), false
+    ; "work an operator has to free", false, queue ~recoverable:1 (), false
+    ; ( "a transition not projected yet"
+      , false
+      , with_fields [ "transition_outbox_count", `Int 1 ] (queue ())
+      , false )
+    ; "a queue that could not be read", true, queue (), false
+    ]
+;;
+
 let () =
   run "Keeper event queue health actionability"
     [ ( "schema"
       , [ test_case "unavailable health" `Quick test_unavailable_health_schema ] )
+    ; ( "what is left in the queue"
+      , [ test_case "time in the queue" `Quick test_time_in_the_queue_is_recorded_or_unknown
+        ; test_case "backlog_clean" `Quick test_backlog_clean_means_nothing_is_left
+        ] )
     ; ( "operator_intended"
       , [ test_case "paused_dead" `Quick test_paused_dead_is_not_actionable
         ; test_case "retained_disabled" `Quick test_retained_disabled_is_not_actionable

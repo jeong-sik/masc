@@ -108,6 +108,7 @@ class Top:
     stack: int
     base_sha: str
     base_ref: str | None
+    size: int
 
 
 type Plan = Alone | Lower | Top
@@ -244,7 +245,7 @@ def plan(raw_stack: str) -> Plan:
     if not isinstance(sha, str) or _SHA.fullmatch(sha) is None:
         return Alone("the payload stack has no base.sha")
     ref = _field(base, "ref")
-    return Top(number, sha, ref if isinstance(ref, str) else None)
+    return Top(number, sha, ref if isinstance(ref, str) else None, size)
 
 
 def _git(git_dir: str, *args: str) -> str:
@@ -263,8 +264,31 @@ def changed_paths(git_dir: str, old: str, new: str) -> tuple[str, ...]:
     return tuple(path for path in out.split("\0") if path)
 
 
-def fetch_commit(git_dir: str, remote: str, sha: str) -> None:
-    _git(git_dir, "fetch", "-q", "--depth=1", "--filter=blob:none", remote, sha)
+def stack_base(git_dir: str, remote: str, merge: str, top: Top) -> str:
+    """Identify the tree GitHub merged the bottom layer into.
+
+    For a native stack on squash-only main, each layer adds a two-parent
+    commit (previous result, layer head). The event's stack.base.sha can
+    predate changes already present in that first parent. Reading a moving
+    branch tip instead would include changes after this run was scheduled.
+    """
+    if top.base_ref != "main":
+        _git(git_dir, "fetch", "-q", "--depth=1", "--filter=blob:none", remote, top.base_sha)
+        return top.base_sha
+
+    # Read one generation beyond the candidate base. A shallow boundary
+    # hides its parents, which could make another merge look like a root.
+    _git(git_dir, "fetch", "-q", f"--depth={top.size + 2}", "--filter=blob:none", remote, merge)
+    log = _git(git_dir, "rev-list", "--first-parent", "--parents", f"--max-count={top.size + 1}", merge)
+    parents = [line.split()[1:] for line in log.splitlines()]
+    layers = parents[:top.size]
+    if (len(parents) != top.size + 1 or any(len(pair) != 2 for pair in layers)
+            or len(parents[-1]) > 1):
+        raise ValueError(f"stack #{top.stack}: expected {top.size} layer merges onto squash-only main")
+    base = layers[0][0] if top.size == 1 else layers[1][1]
+    if layers[0][1] != os.environ["HEAD_SHA"] or base != os.environ["BASE_SHA"]:
+        raise ValueError(f"stack #{top.stack}: merge parents disagree with the pull request head or base")
+    return layers[-1][0]
 
 
 @dataclass(frozen=True, slots=True)
@@ -293,11 +317,11 @@ def scope(git_dir: str, remote: str, merge: str, chosen: Plan) -> Scope:
             return Scope(since, paths, f"{reason}; {len(paths)} files in this pull request")
         case Lower(stack):
             return Scope(None, (), f"stack #{stack}: the top pull request checks every layer")
-        case Top(stack, base_sha):
-            fetch_commit(git_dir, remote, base_sha)
-            paths = changed_paths(git_dir, base_sha, merge)
+        case Top():
+            since = stack_base(git_dir, remote, merge, chosen)
+            paths = changed_paths(git_dir, since, merge)
             return Scope(
-                base_sha, paths, f"top of stack #{stack}; {len(paths)} files since {base_sha[:12]}"
+                since, paths, f"top of stack #{chosen.stack}; {len(paths)} files since {since[:12]}"
             )
         case _:
             assert_never(chosen)

@@ -187,9 +187,8 @@ jobs:
       # lower stack layers included), read with a blobless two-commit fetch:
       # about one second and one megabyte. A native stack is checked once, at
       # its top pull request: a lower layer answers false without reading a
-      # diff, and the top reads the difference from the stack's base, one more
-      # commit to fetch (scripts/ci/pr_source_changes.py; RFC
-      # stack-type-check-runs-at-the-top). The REST listing this replaced
+      # diff. The top follows the first parents of the layer merges to the
+      # main commit used for this run. The REST listing this replaced
       # spent the Actions token's hourly budget on every push, and when that
       # budget ran out this required check went red on pull requests whose
       # code was fine (nine open pull requests on 2026-11-12T01:34Z).
@@ -202,8 +201,9 @@ jobs:
           # stack member, and its documentation does not list the fields. The
           # decision script reads number, position, size and base.sha from
           # it; a stack of any other shape is decided as if there were none.
-          # The action and base.sha are logged only.
+          # Check the top two layer heads against the same event as the merge.
           EVENT_ACTION: ${{ github.event.action }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           STACK_JSON: ${{ toJSON(github.event.pull_request.stack) }}
           DISPATCH_DASHBOARD_SINCE: ${{ inputs.dashboard_since }}
@@ -254,7 +254,7 @@ jobs:
           decide="$decider/pr_source_changes.py"
           git -C "$work" show "$GITHUB_SHA:scripts/ci/pr_source_changes.py" > "$decide"
           git -C "$work" show "$GITHUB_SHA:scripts/ci/radio-pr.json" > "$decider/radio-pr.json"
-          # Fetch and diff a stack base once. An incomplete decision must
+          # Resolve and diff a stack base once. An incomplete decision must
           # fail this required job, since skipped checks satisfy the ruleset.
           python3 -I "$decide" --git-dir "$work" --remote origin --merge "$GITHUB_SHA" \
             --paths-out "$RUNNER_TEMP/pr-paths" |

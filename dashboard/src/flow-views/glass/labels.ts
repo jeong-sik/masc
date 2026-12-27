@@ -4,7 +4,8 @@ import { at, el, keyed, put } from '../kit/elements'
 import { facesWith } from '../kit/faces'
 import type { Lighting } from '../kit/lighting'
 import { amount, type Measure } from '../kit/words'
-import type { FlowScene } from '../scene'
+import { runningCount } from '../../lib/keeper-activity'
+import { activityCount, type FlowScene } from '../scene'
 import { edgeAt } from './beams'
 import { FACE } from './fonts'
 import { askText, type Letter } from './letters'
@@ -26,9 +27,9 @@ export interface Labels {
 
 /** How many work. Null when that was not read: a paused Keeper is known to rest, and says nothing about the others. */
 export function howMany({ keepers }: FlowScene): { readonly number: string; readonly words: string } | null {
-  const turning = keepers.filter((k) => k.activity === 'turning').length, unseen = keepers.some((k) => k.activity === 'unobserved')
-  if (unseen && turning === 0) return null
-  return { number: `${amount(turning)}${unseen ? '+' : ''}`, words: `/ ${amount(keepers.length)}명이\n일합니다` }
+  const { kind, running, unread } = activityCount(keepers)
+  if (kind === 'unknown') return null
+  return { number: runningCount(running, unread, amount), words: `/ ${amount(keepers.length)}명이\n일합니다` }
 }
 
 const unseenWords = ({ keepers }: FlowScene): string => `Keeper ${amount(keepers.length)}명\n작업 상태 모름`

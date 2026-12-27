@@ -10,7 +10,7 @@
 
 import { isKeeperPathResting } from '../../api/keeper-diagnostics'
 import type { Observed } from '../../core/resource-cache'
-import type { KeeperActivity } from '../../lib/keeper-activity'
+import { countActivity, type KeeperActivity } from '../../lib/keeper-activity'
 import { keeperGroupName } from '../../lib/keeper-group'
 import { isWaitingUnavailable, startReasonLabel, waitingBreakdown } from '../keepers/turn-context'
 import { listedOpenWork, turnDoing, TURN_RUNNING_PHRASE, type TurnDoing } from '../keepers/turn-doing'
@@ -62,11 +62,15 @@ interface ActivityFields {
  */
 export type LaneActivity = KeeperActivity
 
+function canReadTurn(row: KeeperRosterItem, turns: TurnView): boolean {
+  return turns === 'live' && row.turn_unread !== true
+}
+
 export function keeperActivity(k: ActivityFields, turns: TurnView): LaneActivity {
   if (k.roster === null) return 'unobserved'
   // Without a turns read a row has no turn, and `running` and `offline` (which reads the turn) say nothing. What the
   // listing says by itself still holds: a paused Keeper, or one that waits for an operator, takes no turn.
-  if (turns === 'unseen' || k.roster.turn_unread === true) return k.paused || k.needsOperatorStart ? 'down' : 'unobserved'
+  if (!canReadTurn(k.roster, turns)) return k.paused || k.needsOperatorStart ? 'down' : 'unobserved'
   if (k.running) return 'turning'
   if (k.needsOperatorStart || k.offline || k.paused) return 'down'
   if (k.resting) return 'resting'
@@ -140,6 +144,8 @@ export interface BuildLanesListInput {
 
 /** What one roster row says about its Keeper, read once. */
 export interface KeeperFacts extends ActivityFields {
+  readonly roster: KeeperRosterItem
+  readonly activity: LaneActivity
   readonly name: string
   readonly group: string | null
   readonly activeTurnDoing: TurnDoing | null
@@ -151,8 +157,7 @@ export interface KeeperFacts extends ActivityFields {
   readonly turnTaskId: string | null
   readonly turnTextTail: string | null
   readonly blockerText: string | null
-  readonly queuedHoldingCount: number
-  readonly waitingParts: readonly string[]
+  readonly waiting: ReturnType<typeof waitingBreakdown> | null
   readonly waitingReason: string | null
   readonly assignedTasks: readonly TaskItem[]
   readonly activeTaskCount: number
@@ -192,19 +197,19 @@ function isGoalNeedsAttention(goal: GoalItem): boolean {
 function summarizeWaiting(roster: KeeperRosterItem) {
   const ws = roster.waiting_summary
   if (!ws || isWaitingUnavailable(ws)) {
-    return { queuedHoldingCount: 0, needsOperatorStart: false, waitingParts: [], waitingReason: null }
+    return { waiting: null, needsOperatorStart: false, waitingReason: null }
   }
   // A failed read still deserves a card. Only the shared summary can say
   // how much of the inventory is work, a diagnostic or a future schedule.
-  const { holding, parts, diagnostic } = waitingBreakdown(ws, '건')
-  const starter = ws.heads.find(head => head.next_action === 'operator_start_keeper')
+  const waiting = waitingBreakdown(ws, '건')
+  const { diagnostic, workHeads } = waiting
+  const starter = workHeads.find(head => head.next_action === 'operator_start_keeper')
   // A queue message can precede its read error. Do not pair an error badge
   // with that message when the matching example is absent.
-  const head = starter ?? ws.heads.find(h => diagnostic ? h.source === diagnostic : h.next_action !== 'wait_until_due')
+  const head = starter ?? (diagnostic ? ws.heads.find(h => h.source === diagnostic) : workHeads[0])
   return {
-    queuedHoldingCount: holding,
+    waiting,
     needsOperatorStart: starter !== undefined,
-    waitingParts: parts,
     waitingReason: head?.what ?? null,
   }
 }
@@ -229,7 +234,9 @@ function compareBoolDesc(a: boolean, b: boolean): number {
   return a === b ? 0 : a ? -1 : 1
 }
 
-export function readKeeper(roster: KeeperRosterItem, ownTasks: readonly TaskItem[]): KeeperFacts {
+export function readKeeper(listed: KeeperRosterItem, ownTasks: readonly TaskItem[], turns: TurnView): KeeperFacts {
+  // Suppress the old turn and its queue before deriving cards, clocks and counts.
+  const roster = canReadTurn(listed, turns) ? listed : { ...listed, active_turn: null, waiting_summary: null }
   const active = roster.active_turn
   const running = active !== null
   const preview = active?.preview ?? null
@@ -237,10 +244,10 @@ export function readKeeper(roster: KeeperRosterItem, ownTasks: readonly TaskItem
     ? null
     : preview != null
       ? turnDoing(preview)
-      : { phrase: TURN_RUNNING_PHRASE, sinceUnix: null, tone: 'info' as const }
-  const hasCurrentTurnFault = running && (activeTurnDoing?.tone === 'bad' || preview?.activity === 'failed')
+      : { phrase: TURN_RUNNING_PHRASE, sinceUnix: null, tone: 'info' as const, fault: null }
+  const turnFault = activeTurnDoing?.fault ?? null
   const faultState: LaneKeeperFaultState =
-    roster.attention.state === 'blocked' || hasCurrentTurnFault
+    roster.attention.state === 'blocked' || turnFault !== null
       ? 'active_fault'
       : roster.attention.state === 'retrying'
         ? 'retrying'
@@ -253,7 +260,7 @@ export function readKeeper(roster: KeeperRosterItem, ownTasks: readonly TaskItem
   if (sandboxLabel !== null) rawWhere.push(`sandbox:${sandboxLabel}`)
 
   const rawReasons = active?.preview?.work_context?.start_reasons ?? []
-  return {
+  const facts = {
     name: roster.name,
     group: keeperGroupName(roster.group),
     roster,
@@ -278,13 +285,14 @@ export function readKeeper(roster: KeeperRosterItem, ownTasks: readonly TaskItem
     // here. A fault the next attempt clears is the provider's, said with it.
     blockerText: roster.attention.state === 'blocked'
       ? collapseSingleLine(roster.attention.summary, 140)
-      : hasCurrentTurnFault
-        ? collapseSingleLine(preview?.last_failure, 140)
+      : turnFault?.kind === 'attempt'
+        ? collapseSingleLine(turnFault.detail, 140)
         : null,
     assignedTasks: ownTasks.filter((t) => t.status !== 'Done').sort(compareOpenTasks),
     activeTaskCount: ownTasks.filter((t) => t.status === 'Claimed' || t.status === 'InProgress').length,
     awaitingVerificationCount: ownTasks.filter((t) => t.status === 'AwaitingVerification').length,
   }
+  return { ...facts, activity: keeperActivity(facts, turns) }
 }
 
 /** The Task of the running turn, else the first one the Keeper holds and how many more. */
@@ -302,12 +310,14 @@ export function keeperTaskText(k: KeeperFacts, taskById: ReadonlyMap<string, Tas
 /** The status of a Keeper that runs no turn and is not blocked, in the order the cards rank it. */
 function restingStatus(k: KeeperFacts): 'awaiting_verification' | 'queued' | 'working' | null {
   if (k.awaitingVerificationCount > 0) return 'awaiting_verification'
-  if (k.queuedHoldingCount > 0) return 'queued'
+  if ((k.waiting?.holding ?? 0) > 0) return 'queued'
   if (k.activeTaskCount > 0) return 'working'
   return null
 }
 
-function cardOf(k: KeeperFacts, taskById: ReadonlyMap<string, TaskItem>, turns: TurnView): SpotlightActor | null {
+function cardOf(k: KeeperFacts, taskById: ReadonlyMap<string, TaskItem>): SpotlightActor | null {
+  const waitingParts = k.waiting?.parts ?? []
+  const queuedHoldingCount = k.waiting?.holding ?? 0
   let statusKind: SpotlightStatusKind
   let statusLabel: string
   let tone: SpotlightActor['tone']
@@ -334,12 +344,12 @@ function cardOf(k: KeeperFacts, taskById: ReadonlyMap<string, TaskItem>, turns: 
         tone = 'warn'
         break
       case 'queued':
-        statusLabel = k.waitingParts[0] ?? '대기 목록'
+        statusLabel = waitingParts[0] ?? '대기 목록'
         tone = 'warn'
         break
       case 'working': {
         // A paused or offline Keeper keeps its Tasks InProgress, but nothing works them.
-        const stopped = keeperActivity(k, turns) === 'down'
+        const stopped = k.activity === 'down'
         statusLabel = stopped ? '멈춘 채 Task 보유' : '작업 진행'
         tone = stopped ? 'warn' : 'ok'
         break
@@ -386,10 +396,10 @@ function cardOf(k: KeeperFacts, taskById: ReadonlyMap<string, TaskItem>, turns: 
   let noteText: string | null = null
   if (statusKind === 'queued') {
     // The badge already shows the first count. Keep the others with the card.
-    noteText = k.waitingParts.slice(1).join(' · ') || null
-  } else if (k.queuedHoldingCount > 0 || k.needsOperatorStart) {
+    noteText = waitingParts.slice(1).join(' · ') || null
+  } else if (queuedHoldingCount > 0 || k.needsOperatorStart) {
     const reason = statusKind === 'needs_start' ? null : k.waitingReason
-    noteText = [...k.waitingParts, reason].filter(Boolean).join(' · ') || null
+    noteText = [...waitingParts, reason].filter(Boolean).join(' · ') || null
   }
   const startReasonsText = k.turnStartReasons.length > 0 ? k.turnStartReasons.join(' · ') : null
   const context = startReasonsText ?? lastWordsText
@@ -403,7 +413,7 @@ function cardOf(k: KeeperFacts, taskById: ReadonlyMap<string, TaskItem>, turns: 
     faultState: k.faultState,
     statusLabel,
     tone,
-    activity: keeperActivity(k, turns),
+    activity: k.activity,
     startedAtMs: k.activeTurnStartedAtMs,
     whereText: whereParts.length > 0 ? whereParts.join(' · ') : '로컬',
     lastWordsText,
@@ -416,7 +426,7 @@ function cardOf(k: KeeperFacts, taskById: ReadonlyMap<string, TaskItem>, turns: 
     faultText: k.blockerText,
     activeTaskCount: k.activeTaskCount,
     awaitingVerificationCount: k.awaitingVerificationCount,
-    queuedHoldingCount: k.queuedHoldingCount,
+    queuedHoldingCount,
   }
 }
 
@@ -444,9 +454,9 @@ export function buildLanesList(input: BuildLanesListInput): LanesListSnapshot {
   const cards: SpotlightActor[] = []
   const activityByKeeper = new Map<string, LaneActivity>()
   for (const roster of input.keepers) {
-    const facts = readKeeper(roster, tasksByAssignee.get(roster.name) ?? [])
-    activityByKeeper.set(roster.name, keeperActivity(facts, turns))
-    const card = cardOf(facts, taskById, turns)
+    const facts = readKeeper(roster, tasksByAssignee.get(roster.name) ?? [], turns)
+    activityByKeeper.set(roster.name, facts.activity)
+    const card = cardOf(facts, taskById)
     if (card !== null) cards.push(card)
   }
   cards.sort(
@@ -459,13 +469,14 @@ export function buildLanesList(input: BuildLanesListInput): LanesListSnapshot {
       || a.name.localeCompare(b.name),
   )
 
+  const counts = countActivity(activityByKeeper.values())
   const addonModules = input.rack === null ? [] : modulesOf(input.rack)
   return {
     keepers: cards,
     activityByKeeper,
     summary: {
-      runningKeeperCount: input.keepers.filter((k) => k.active_turn !== null).length,
-      unreadTurnCount: input.keepers.filter((k) => k.turn_unread === true).length,
+      runningKeeperCount: counts.running,
+      unreadTurnCount: counts.unread,
       keeperCount: input.keepers.length,
       attentionGoalCount: input.goals.filter(isGoalNeedsAttention).length,
       troubleAddonTitles: addonModules.filter((mod) => mod.lamp === 'trouble').map((mod) => mod.title),

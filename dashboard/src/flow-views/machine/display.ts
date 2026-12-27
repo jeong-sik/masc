@@ -7,7 +7,7 @@ import { hold, whoStays } from '../kit/places'
 import { spanOf, sumOf } from '../kit/words'
 import type { Candle } from '../candle'
 import type { Thing } from '../look'
-import { DAY_SLOTS, directKeeper, isGone, onlySource, type FlowScene, type SceneFlow, type SceneKeeper } from '../scene'
+import { activityCount, DAY_SLOTS, directKeeper, isGone, onlySource, type FlowScene, type SceneFlow, type SceneKeeper } from '../scene'
 import { drawCreature, drawSmall } from '../kit/pixels/creature'
 import { digitsWide, penAt, wordDots, type Dots, type FontOf } from '../kit/pixels/dots'
 import { KOREAN, clamp, type Rect } from './type'
@@ -125,10 +125,9 @@ const lineWide = ({ size, w, parts }: Line): number => parts.reduce((all, { text
 
 function idleScreen(dots: Dots, { scene, seats, unix, tick, candle }: Talk): void {
   const { across, down } = dots, roomy = across >= 340, high = down >= 58 ? 21 : 18, foot = high
-  const works = scene.keepers.filter(turning).length, unseen = scene.keepers.filter((k) => k.activity === 'unobserved').length, owed = sumOf(scene.keepers.map((k) => k.backlog))
-  // Who is down was read. When nothing else was, nobody can say how many work.
-  const blind = unseen > 0 && scene.keepers.every((k) => k.activity === 'unobserved' || k.activity === 'down')
-  const lineIn = (size: number, w: number, gap: number, end: string): Line => ({ size, w, parts: blind ? [{ text: `${scene.keepers.length}명이 일하는지 모릅니다`, after: 0 }] : [
+  const { running: works, unread: unseen, kind } = activityCount(scene.keepers)
+  const owed = sumOf(scene.keepers.map((k) => k.backlog))
+  const lineIn = (size: number, w: number, gap: number, end: string): Line => ({ size, w, parts: kind === 'unknown' ? [{ text: `${scene.keepers.length}명이 일하는지 모릅니다`, after: 0 }] : [
     { text: String(works), digits: true, after: 4 }, { text: `/${scene.keepers.length - unseen}명${end}`, after: gap },
     ...unseen > 0 ? [{ text: `${unseen}명 모름`, after: gap }] : [],
     ...owed === null ? [] : [{ text: '밀린 일', after: 5 }, { text: String(owed.n), digits: true as const, after: 2 }, ...owed.least ? [{ text: '+', after: 0 }] : []],

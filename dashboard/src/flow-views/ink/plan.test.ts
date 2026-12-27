@@ -176,8 +176,11 @@ it('paints one that has stopped otherwise than one nobody could read', () => {
 })
 
 it('does not count who works while no turn could be read', () => {
-  const works = (...activities: ('unobserved' | 'down' | 'idle')[]) => plan(scene(activities.map((activity, i) => keeper(`k${i}`, { activity })), [])).plan.head.works
+  const works = (...activities: ('unobserved' | 'down' | 'idle' | 'turning')[]) => plan(scene(activities.map((activity, i) => keeper(`k${i}`, { activity })), [])).plan.head.works
   expect(works('unobserved', 'down')).toBe('?')
+  expect(works('unobserved', 'idle')).toBe('?')
+  expect(works('unobserved', 'turning')).toBe('1+')
+  expect(works('idle', 'turning')).toBe('1')
   expect(works('idle', 'down')).toBe('0')
 })
 

@@ -17,6 +17,7 @@ import { checkDesignBoard } from './theme-design-board.mjs'
 import { checkFlowOrders, withFlowReadings } from './theme-flow-orders.mjs'
 import { checkCustomPalettes } from './theme-palette-check.mjs'
 import { checkWorkshop } from './theme-workshop.mjs'
+import { checkWorkshopChoices } from './theme-workshop-choices.mjs'
 import { boardArticleSelector, checkRoutes } from './theme-routes.mjs'
 import { checkStudy } from './theme-study.mjs'
 import { checkPatchPlan } from './theme-patch-plan.mjs'
@@ -156,6 +157,7 @@ async function scenario(origin, mobile, journey) {
       await page.evaluate(address => { location.hash = address }, path)
       await page.locator('.ap-main:not([aria-busy]) ' + selector).first().waitFor()
     }
+    if (journey === 'choices') return await checkWorkshopChoices({ page, capture, size, origin })
     if (journey === 'flows') await withFlowReadings(page, origin)
     const listening = journey === 'study' ? Promise.all(
       ['/api/v1/auth/events', '/api/v1/lane-addons/asks'].map(path =>
@@ -299,7 +301,7 @@ try {
   }
   const origin = `http://127.0.0.1:${vite.httpServer.address().port}`
   browser = await chromium.launch()
-  for (const journey of ['patch-plan', 'study', 'conversation', 'flows', 'design', 'gallery']) {
+  for (const journey of ['patch-plan', 'study', 'conversation', 'flows', 'design', 'choices', 'gallery']) {
     for (const mobile of journey === 'flows' ? [false] : [false, true]) {
       try {
         await scenario(origin, mobile, journey)

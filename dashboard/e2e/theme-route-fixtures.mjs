@@ -29,9 +29,8 @@ const documentRow = {
 
 // The schedule demo includes undeclared workers. Give the route tour a
 // saved installation for each one, including the second one it opens.
-function installations() {
+export function installations(studio = workshopRack()) {
   const rack = browserScheduleRack()
-  const studio = workshopRack()
   const workers = [...rack.instances, studio.worker]
   const declarations = workers.map(instance => ({
     ...rack.configuration.declarations[0],

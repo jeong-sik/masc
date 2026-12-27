@@ -4,7 +4,7 @@ import { checkedMastering, type Mastering } from './mastering'
 import { OUTPUT_GAIN } from './protocol'
 import { RATE, FRAME_BYTES, HEADER_BYTES, header } from './audio-pcm'
 import { readSmf } from './smf'
-import { instrumentsOf, songForRange, TempoMap, type Instrument, type Song, type TickRange } from './song'
+import { includesPerformance, instrumentsOf, songForRange, TempoMap, type Instrument, type Song, type TickRange } from './song'
 import { fadeAt, WaveRms } from './wave-rms'
 
 const RIFF_BYTES = 0xffff_ffff + 8 // the size field excludes the first eight bytes
@@ -95,7 +95,9 @@ function planFor({ bytes, range, maxBytes = RIFF_BYTES, mastering, normalize = t
   if (written > room) throw new Error('준비 박을 포함한 WAV 파일이 크기 한도를 넘습니다.')
   const instruments = instrumentsOf(song)
   if (!stems && !instruments.length) throw new Error('WAV로 만들 연주가 없습니다. 음표와 음소거 설정을 확인하세요.')
-  return { song, instruments, from, written, room: stems ? written : room, mastering: settings, normalize, rmsDb, stems }
+  const tailOnly = from > 0 && !includesPerformance(song, from)
+  return { song, instruments, from, written, room: stems ? written : room, mastering: settings, stems,
+    normalize: normalize && !tailOnly, rmsDb: tailOnly ? undefined : rmsDb }
 }
 
 function ready(plan: Plan, sound: Sound) {
@@ -156,9 +158,11 @@ function measure(plan: Plan, sound: Sound, progress: Progress) {
       }
       return offset + left.length - keep < QUIET_FRAMES
     })
-  if (!plan.stems && peak < SILENCE) throw new Error('선택 구간에서 소리가 나지 않습니다. 악기와 음량을 확인하세요.')
+  if (peak < SILENCE) {
+    if (!plan.stems) throw new Error('선택 구간에서 소리가 나지 않습니다. 악기와 음량을 확인하세요.')
+    return { frames: keep, fade: 0, gain: 0 }
+  }
   const fade = plan.stems ? 0 : Math.min(FADE, Math.max(1, Math.floor(keep / 2)))
-  if (peak === 0) return { frames: keep, fade, gain: 0 }
   if (rms) return { frames: keep, fade, gain: rms.finish(keep, fade) }
   // When printing a mix at playback level, do not amplify quiet passages.
   // Apply the same attenuation to both channels only if PCM would clip.

@@ -62,7 +62,7 @@ let make_result ?(verdict = AR.Approve "") ?(runtime = "verifier")
 let test_notes_hash_deterministic () =
   let h1 = Cal.notes_hash ~task_title:"t" ~notes:"n" in
   let h2 = Cal.notes_hash ~task_title:"t" ~notes:"n" in
-  check string "same input -> same hash" h1 h2
+  check string "same input -> same hash" (h1 :> string) (h2 :> string)
 
 let test_notes_hash_sensitive () =
   let h1 = Cal.notes_hash ~task_title:"t1" ~notes:"n" in
@@ -71,16 +71,18 @@ let test_notes_hash_sensitive () =
 
 let test_notes_hash_length () =
   let h = Cal.notes_hash ~task_title:"t" ~notes:"n" in
-  check int "SHA256 hex = 64 chars" 64 (String.length h)
+  check int "SHA256 hex = 64 chars" 64 (String.length (h :> string))
 
 let expected_default_notes_hash =
   "1c82730a31bb70ffd25a1f14e8e6791aac785d8b7c56523313e3b994493b8666"
 
+let default_notes_hash () =
+  let req = make_req () in
+  Cal.notes_hash ~task_title:req.task_title ~notes:req.completion_notes
+
 let test_notes_hash_known_vector () =
   check string "SHA256(title + newline + notes)" expected_default_notes_hash
-    (Cal.notes_hash
-       ~task_title:"Fix auth bug"
-       ~notes:"Implemented JWT refresh token rotation")
+    (default_notes_hash () :> string)
 
 (* ================================================================ *)
 (* Record verdict tests                                              *)
@@ -216,7 +218,7 @@ let test_record_human_label () =
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let dir = tmpdir () in
   Cal.record_human_label ~base_path:dir
-    ~notes_hash:"abc123" ~human_verdict:Cal.Reject_label
+    ~notes_hash:(default_notes_hash ()) ~human_verdict:Cal.Reject_label
     ~labeler:"vincent" ~reason:"work was incomplete";
   let store = Cal.store ~base_path:dir in
   let records = Dated_jsonl.read_recent store 10 in
@@ -334,7 +336,7 @@ let test_written_records_are_read_back () =
      check string "full task" "full" full.task_id;
      check string "full title" "Round trip" full.task_title;
      check string "full agent" "alice" full.agent_name;
-     check string "full hash" hash full.notes_hash;
+     check string "full hash" (hash :> string) (full.notes_hash :> string);
      check bool "full verdict keeps its reason" true
        (full.verdict = AR.Reject { reason = "vague: no evidence"; flaws = None });
      check string "full evaluator" "verifier" full.evaluator_runtime;
@@ -344,7 +346,7 @@ let test_written_records_are_read_back () =
    | rows -> failf "expected two verdicts, read %d" (List.length rows));
   match window.labels with
   | [ label ] ->
-    check string "label hash" hash label.notes_hash;
+    check string "label hash" (hash :> string) (label.notes_hash :> string);
     check bool "label verdict" true (label.human_verdict = Cal.Approve_label);
     check string "labeler" "vincent" label.labeler;
     check string "label reason" "evidence was attached" label.reason
@@ -375,6 +377,7 @@ let test_rows_no_writer_produces_are_skipped_and_counted () =
     ; without "producer_execution"
     ; replaced "generator_runtime" (`Int 3)
     ; replaced "record_type" (`String "note")
+    ; replaced "notes_hash" (`String "abc")
     ; [ "record_type", `String "label"; "notes_hash", `String "abc" ]
     ]
   in
@@ -391,13 +394,67 @@ let test_rows_no_writer_produces_are_skipped_and_counted () =
 (* Few-shot example tests                                            *)
 (* ================================================================ *)
 
+let test_latest_judgment_is_the_evaluators_example () =
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  let base_path = tmpdir () in
+  let judge task_id verdict =
+    let req = { (make_req ()) with task_id } in
+    Cal.record_verdict ~base_path ~task_id ~req ~result:(make_result ~verdict ()) ()
+  in
+  let label human_verdict =
+    Cal.record_human_label ~base_path ~notes_hash:(default_notes_hash ())
+      ~human_verdict ~labeler:"operator" ~reason:"reviewed"
+  in
+  judge "first" (AR.Approve "ok");
+  label Cal.Reject_label;
+  judge "second" (AR.Reject { reason = "no file"; flaws = None });
+  check int "the new verdict now agrees" 0 (List.length (examples ~base_path ~max_examples:3));
+  label Cal.Approve_label;
+  let window = read_ok (Cal.read_evaluator_window ~base_path ()) in
+  (match Cal.latest_judgments window with
+   | [ machine, Some human ] ->
+     check string "same submission, latest review" "second" machine.task_id;
+     check bool "newest correction" true (human.human_verdict = Cal.Approve_label)
+   | _ -> fail "expected one corrected submission");
+  match examples ~base_path ~max_examples:3 with
+  | [ { correct_verdict = Cal.Verdict_approve; _ } ] -> ()
+  | _ -> fail "the evaluator must see the same correction"
+
+let test_damaged_label_does_not_reinstate_a_previous_example () =
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  let base_path = tmpdir () in
+  let req = make_req () in
+  Cal.record_verdict ~base_path ~task_id:req.task_id ~req ~result:(make_result ()) ();
+  Cal.record_human_label ~base_path ~notes_hash:(default_notes_hash ())
+    ~human_verdict:Cal.Reject_label ~labeler:"operator" ~reason:"no proof";
+  let store = Cal.store ~base_path in
+  let fields =
+    match Dated_jsonl.read_recent store 1 with
+    | [ `Assoc written ] -> written
+    | _ -> fail "expected a human label"
+  in
+  let replace key value fields = (key, value) :: List.remove_assoc key fields in
+  let correction = replace "human_verdict" (`String "approve") fields in
+  (match Cal.stored_record_of_json (`Assoc (replace "timestamp" (`Float infinity) correction)) with
+   | Error _ -> ()
+   | Ok _ -> fail "non-finite label time");
+  Dated_jsonl.append store (`Assoc (replace "notes_hash" (`String "abc") correction));
+  let window = read_ok (Cal.read_evaluator_window ~base_path ()) in
+  check int "one damaged correction" 1 window.unreadable_rows;
+  check int "only the previous label was readable" 1 (List.length window.labels);
+  match Cal.select_examples ~base_path ~max_examples:3 with
+  | Error (Cal.Incomplete_history 1) -> ()
+  | Error _ | Ok _ -> fail "a truncated key must not revive a stale example"
+
 let test_incomplete_label_history () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let base_path = tmpdir () in
   let req = make_req () in
   Cal.record_verdict ~base_path ~task_id:req.task_id ~req ~result:(make_result ()) ();
-  Cal.record_human_label ~base_path ~notes_hash:expected_default_notes_hash
+  Cal.record_human_label ~base_path ~notes_hash:(default_notes_hash ())
     ~human_verdict:Cal.Reject_label ~labeler:"operator" ~reason:"missing change";
   check int "a disagreement is available" 1 (List.length (examples ~base_path ~max_examples:3));
   let store = Cal.store ~base_path in
@@ -515,6 +572,10 @@ let () =
         test_rows_no_writer_produces_are_skipped_and_counted;
     ];
     "examples", [
+      test_case "a damaged target cannot reinstate a previous label" `Quick
+        test_damaged_label_does_not_reinstate_a_previous_example;
+      test_case "last verdict and label decide the example" `Quick
+        test_latest_judgment_is_the_evaluators_example;
       test_case "an unreadable correction leaves the judge without examples" `Quick
         test_incomplete_label_history;
       test_case "max cap" `Quick test_select_examples_max;

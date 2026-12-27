@@ -7,7 +7,7 @@
 (** {1 Operator labels} *)
 
 type label_request =
-  { label_notes_hash : string
+  { label_notes_hash : Eval_calibration.notes_hash
   ; label_verdict : Eval_calibration.label_verdict
   ; label_reason : string
   }

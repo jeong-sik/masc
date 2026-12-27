@@ -58,9 +58,11 @@ let label_verdict_of_verdict = function
   | Task.Anti_rationalization.Approve _ -> Approve_label
   | Task.Anti_rationalization.Reject _ -> Reject_label
 
+type notes_hash = string
+
 type verdict_record = {
   record_type : record_type;
-  notes_hash : string;            (** SHA256(task_title ^ "\n" ^ completion_notes) *)
+  notes_hash : notes_hash;
   task_id : string;
   task_title : string;
   agent_name : string;
@@ -74,7 +76,7 @@ type verdict_record = {
 
 type label_record = {
   record_type : record_type;
-  notes_hash : string;
+  notes_hash : notes_hash;
   human_verdict : label_verdict;
   labeler : string;
   reason : string;
@@ -82,7 +84,7 @@ type label_record = {
 }
 
 type divergence = {
-  notes_hash : string;
+  notes_hash : notes_hash;
   evaluator_verdict : Task.Anti_rationalization.verdict;
   human_verdict : label_verdict;
   task_title : string;
@@ -137,7 +139,11 @@ let store ~base_path =
 (* Hashing                                                           *)
 (* ================================================================ *)
 
-let notes_hash ~(task_title : string) ~(notes : string) : string =
+let notes_hash_of_string value =
+  if String_util.is_lowercase_sha256_hex value then Ok value
+  else Error "notes_hash must be 64 lowercase hex characters"
+
+let notes_hash ~(task_title : string) ~(notes : string) : notes_hash =
   let input = task_title ^ "\n" ^ notes in
   Agent_core_sha256.hex input
 
@@ -214,7 +220,7 @@ let record_verdict
 
 let record_human_label
     ~(base_path : string)
-    ~(notes_hash : string)
+    ~(notes_hash : notes_hash)
     ~(human_verdict : label_verdict)
     ~(labeler : string)
     ~(reason : string) : unit =
@@ -259,11 +265,15 @@ let string_field fields name =
   | `String text -> Ok text
   | _ -> Error (Printf.sprintf "%s: not a string" name)
 
+let notes_hash_field fields =
+  let* text = string_field fields "notes_hash" in
+  notes_hash_of_string text
+
 let timestamp_field fields =
   let* value = required_field fields "timestamp" in
   match value with
-  | `Float seconds -> Ok seconds
-  | _ -> Error "timestamp: not a float"
+  | `Float seconds when Float.is_finite seconds -> Ok seconds
+  | _ -> Error "timestamp: expected a finite float"
 
 let nullable_string_field fields name =
   let* value = required_field fields name in
@@ -282,7 +292,7 @@ let nullable_identity_field fields name =
      | Error detail -> Error (Printf.sprintf "%s: %s" name detail))
 
 let verdict_record_of_fields fields : (verdict_record, string) result =
-  let* notes_hash = string_field fields "notes_hash" in
+  let* notes_hash = notes_hash_field fields in
   let* task_id = string_field fields "task_id" in
   let* task_title = string_field fields "task_title" in
   let* agent_name = string_field fields "agent_name" in
@@ -312,7 +322,7 @@ let verdict_record_of_fields fields : (verdict_record, string) result =
     }
 
 let label_record_of_fields fields : (label_record, string) result =
-  let* notes_hash = string_field fields "notes_hash" in
+  let* notes_hash = notes_hash_field fields in
   let* raw_verdict = string_field fields "human_verdict" in
   let* human_verdict =
     match label_verdict_of_string raw_verdict with
@@ -391,31 +401,37 @@ let newest_by_hash (type a) (hash_of : a -> string) (records : a list) : a Strin
 (* Divergence analysis                                               *)
 (* ================================================================ *)
 
-let find_divergences ?since ?until ~base_path () =
+let read_evaluator_window ?since ?until ~base_path () =
   let* history = read_history ?since ?until ~base_path ~max_rows:divergence_scan_rows () in
-  let window = window history in
+  Ok (window history)
+
+let latest_judgments (window : window) =
   let verdicts =
     newest_by_hash (fun (record : verdict_record) -> record.notes_hash) window.verdicts
   in
   let labels =
     newest_by_hash (fun (record : label_record) -> record.notes_hash) window.labels
   in
+  StringMap.fold
+    (fun hash verdict acc -> (verdict, StringMap.find_opt hash labels) :: acc)
+    verdicts []
+
+let find_divergences ?since ?until ~base_path () =
+  let* window = read_evaluator_window ?since ?until ~base_path () in
   let divergences =
-    StringMap.fold (fun hash (verdict : verdict_record) acc ->
-      match StringMap.find_opt hash labels with
-      | None -> acc
-      | Some (label : label_record) ->
-        if label_verdict_of_verdict verdict.verdict <> label.human_verdict then
-          {
-            notes_hash = hash;
-            evaluator_verdict = verdict.verdict;
-            human_verdict = label.human_verdict;
-            task_title = verdict.task_title;
-          }
-          :: acc
-        else
-          acc
-    ) verdicts []
+    List.filter_map
+      (fun ((verdict : verdict_record), label) ->
+         match label with
+         | Some (label : label_record)
+           when label_verdict_of_verdict verdict.verdict <> label.human_verdict ->
+           Some {
+             notes_hash = verdict.notes_hash;
+             evaluator_verdict = verdict.verdict;
+             human_verdict = label.human_verdict;
+             task_title = verdict.task_title;
+           }
+         | None | Some _ -> None)
+      (latest_judgments window)
   in
   Ok { divergences; unreadable_rows = window.unreadable_rows }
 

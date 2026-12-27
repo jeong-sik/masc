@@ -21,9 +21,11 @@ val label_verdict_to_string : label_verdict -> string
 val verdict_to_string : Task.Anti_rationalization.verdict -> string
 val verdict_of_string : string -> Task.Anti_rationalization.verdict option
 
+type notes_hash = private string
+
 type verdict_record = {
   record_type : record_type;
-  notes_hash : string;
+  notes_hash : notes_hash;
   task_id : string;
   task_title : string;
   agent_name : string;
@@ -37,7 +39,7 @@ type verdict_record = {
 
 type label_record = {
   record_type : record_type;
-  notes_hash : string;
+  notes_hash : notes_hash;
   human_verdict : label_verdict;
   labeler : string;
   reason : string;
@@ -45,7 +47,7 @@ type label_record = {
 }
 
 type divergence = {
-  notes_hash : string;
+  notes_hash : notes_hash;
   evaluator_verdict : Task.Anti_rationalization.verdict;
   human_verdict : label_verdict;
   task_title : string;
@@ -94,7 +96,10 @@ val store : base_path:string -> Dated_jsonl.t
 
 (** {1 Hashing} *)
 
-val notes_hash : task_title:string -> notes:string -> string
+val notes_hash_of_string : string -> (notes_hash, string) result
+(** The same canonical submission identifier for stored rows and operator input. *)
+
+val notes_hash : task_title:string -> notes:string -> notes_hash
 (** SHA256 hex digest of [(task_title ^ "\n" ^ notes)].
     Used to cross-reference verdict and label records. *)
 
@@ -120,7 +125,7 @@ val record_verdict :
 
 val record_human_label :
   base_path:string ->
-  notes_hash:string ->
+  notes_hash:notes_hash ->
   human_verdict:label_verdict ->
   labeler:string ->
   reason:string ->
@@ -150,6 +155,15 @@ val window : ?max_rows:int -> history -> window
     Omit the limit for all rows from the same read. *)
 
 (** {1 Analysis} *)
+
+val read_evaluator_window :
+  ?since:string -> ?until:string -> base_path:string -> unit ->
+  (window, Dated_jsonl.read_error) result
+(** The physical rows used to select calibration examples. *)
+
+val latest_judgments : window -> (verdict_record * label_record option) list
+(** The last recorded machine verdict for each title and submission, paired
+    with the last human judgment in this window. Labels alone have no case. *)
 
 val find_divergences :
   ?since:string -> ?until:string -> base_path:string -> unit ->

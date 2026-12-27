@@ -105,3 +105,6 @@ val load_harness_health_snapshot :
 
 val harness_health_snapshot_typ :
   (Graphql_request_context.ctx, harness_health_snapshot option) Gql_field_error.Schema.typ
+
+val corrections_field : (Graphql_request_context.ctx, unit) Gql_field_error.Schema.field
+(** Administrator read of the most recent distinct submissions in the evaluator window. *)

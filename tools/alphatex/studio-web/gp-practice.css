@@ -1,0 +1,57 @@
+.ms-gp-practice {
+  container:gp-practice / inline-size;
+  min-width:0;
+  padding:10px 12px 14px;
+  color:var(--fg-2);
+  font-size:12px;
+  line-height:1.45;
+  font-variant-numeric:tabular-nums;
+}
+.ms-gp-practice-bar {
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:7px;
+  padding-bottom:9px;
+  border-bottom:1px solid var(--line-1);
+}
+.music-studio .ms-gp-practice-bar label {color:var(--fg-2)}
+.ms-gp-practice-bar [data-practice=completion] {flex:1 1 15rem;min-width:0}
+.ms-gp-practice-bar progress {flex:1;min-width:0;accent-color:var(--brass-1)}
+.ms-gp-practice-bar [data-practice=percent] {color:var(--fg-1);text-align:end;min-width:3rem}
+.music-studio .ms-gp-practice h3 {
+  color:var(--fg-1);
+  font-size:13px;
+  margin:8px 0;
+}
+.ms-gp-practice .ms-trainer > div {
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  gap:9px 16px;
+  align-items:start;
+}
+.ms-gp-practice .ms-trainer form {min-width:0}
+.ms-gp-practice .ms-trainer-rate {grid-template-columns:minmax(0,1fr) auto}
+.ms-gp-practice .ms-trainer form button {white-space:normal}
+.ms-gp-practice .ms-trainer p {color:var(--fg-3);margin:0}
+.ms-gp-practice .ms-trainer :is(output,[role=alert]) {grid-column:1/-1}
+.ms-gp-practice .ms-trainer output {
+  font-weight:600;
+  background:var(--brass-soft);
+  border-left:3px solid var(--brass-1);
+  padding:5px 9px;
+}
+@container gp-practice (min-width:38rem) {
+  .ms-gp-practice .ms-trainer > div {grid-template-columns:minmax(15rem,1fr) minmax(19rem,1.4fr)}
+  .ms-gp-practice .ms-trainer-bpm {grid-column:1;grid-row:2;border-bottom:none}
+  .ms-gp-practice .ms-trainer-steps {
+    grid-column:2;
+    grid-row:1/3;
+    border-left:1px solid var(--line-2);
+    padding-left:16px;
+  }
+}
+@container gp-practice (min-width:60rem) {
+  .ms-gp-practice .ms-trainer-steps {grid-template-columns:repeat(4,minmax(0,1fr))}
+  .ms-gp-practice .ms-trainer-steps button {grid-column:span 2}
+}

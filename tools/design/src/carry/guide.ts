@@ -3,7 +3,7 @@
 // headings are those of https://github.com/google-labs-code/design.md.
 import { toHex } from '../colour.ts'
 import { cssName, describe } from '../css.ts'
-import type { Value } from '../expression.ts'
+import { saysOwn, type Value } from '../expression.ts'
 import type { Definition, Facet } from '../foundation.ts'
 import type { Loss } from '../loss.ts'
 import { declarations } from '../syntax.ts'
@@ -46,7 +46,7 @@ function decisions(decided: Decided, isPage: boolean): string[] {
   }
   return [
     '## How to read what was decided',
-    `${OPENING} What is made of other names follows them, so change those and not the result. ${narrow < wide ? `${code('16px..18px')} is 16px on a screen ${narrow}px wide, 18px on one ${wide}px wide, and grows evenly between.` : `All of it is for one width, ${narrow}px, and no length grows with the screen.`}${dark ? ' What is said of the dark is for a device that is set to it.' : ''}`,
+    `${OPENING} What is made of other names follows them, so change those and not the result. ${narrow < wide ? `${code('16px..18px')} is 16px on a screen ${narrow}px wide, 18px on one ${wide}px wide, and grows evenly between.` : `All of it is for one width, ${narrow}px, and no length grows with the screen.`}${read.definitions.some(d => saysOwn(d.value) || saysOwn(d.dark)) ? ` ${code('own( )')} stands around fonts that are as large as they are by themselves.` : ''}${dark ? ' What is said of the dark is for a device that is set to it.' : ''}`,
     ...HEADINGS.flatMap(([heading, facets]) => {
       const some = read.definitions.filter(d => d.facet && facets.includes(d.facet))
       return some.length ? [`## ${heading}`, some.map(line).join('\n')] : []
@@ -102,6 +102,15 @@ function componentsIn(components: Components, called: ReadonlyMap<string, string
   return ['## Components', ...(about ? [about] : []), ...(reach ? [reach] : []), [...parts.map(c => component(c, called.get(c.name) ?? '', isPage, address)), ...(isPage ? [`- In React, ${code(`<${called.get(PAGE) ?? PAGE}>`)} is the page itself. It takes nothing.`] : [])].join('\n')]
 }
 
+/** What a site has to know that has some of these fonts already, or takes others. */
+function sizes(fonts: Told['fonts']): string {
+  const some = (isLevelled: boolean) => [...fonts].flatMap(([family, is]) => (is === isLevelled ? [code(family)] : [])), level = some(true), own = some(false)
+  return [
+    ...(level.length ? [` It levels ${level.join(', ')}: at one size the letters of every font come out equally tall. A rule of the site for ${level.length > 1 ? 'one of these fonts' : 'this font'} would show other sizes than those that were drawn, so take that out.`] : []),
+    ...(own.length ? [` ${own.join(', ')} ${own.length > 1 ? 'keep their' : 'keeps its'} own measures, so a copy that the site has already shows the same sizes.`] : []),
+  ].join('')
+}
+
 /** What is told alike of several things is told once. */
 function losses(lost: readonly Loss[]): string {
   const together = new Map<string, string[]>()
@@ -117,12 +126,14 @@ export interface Told {
   /** What each of them is called in React. */
   readonly called: ReadonlyMap<string, string>
   readonly files: ReadonlySet<string>
+  /** The families that it has fonts of, each with whether its rules level it. */
+  readonly fonts: ReadonlyMap<string, boolean>
   /** Where a picture lies for a page beside the folder. */
   readonly address: (picture: string) => string | undefined
   readonly lost: readonly Loss[]
 }
 
-export function guide({ name, version, decided, components, called, files, address, lost }: Told): string {
+export function guide({ name, version, decided, components, called, files, fonts, address, lost }: Told): string {
   const has = (start: string) => [...files].some(f => f.startsWith(start)), about = decided?.read.about, isPage = components.has(PAGE)
   const asComponents = [
     ...(isPage ? ['the page as a component of React 19'] : []),
@@ -132,8 +143,8 @@ export function guide({ name, version, decided, components, called, files, addre
     ['page.html', 'is the page as it was drawn. It opens alone, with its fonts and pictures inside.'],
     ['specimen.html', 'is no page, since nobody had written one yet. It shows what is decided, in use and in the amounts that it is meant for. It opens alone, with its fonts inside.'],
     ['sheet.html', 'is the page as it was written, with the files beside it.'],
-    ['foundation.css', `has every name as a custom property, with what it is made of still in it, and the fonts with their measures. It goes before the styles of the site. ${code('foundation.txt')} says the same for Design Studio, which drew this.`],
-    ['fonts.css', 'has the fonts of the page with their measures.'],
+    ['foundation.css', `has every name as a custom property, with what it is made of still in it, and the fonts with their measures. It goes before the styles of the site.${sizes(fonts)} ${code('foundation.txt')} says the same for Design Studio, which drew this.`],
+    ['fonts.css', `has the fonts of the page with their measures.${sizes(fonts)}`],
     ['ground.css', `takes away the look of the browser from whatever wears the foundation, and sets the page in its paper, ink and text. The parts were drawn on it. Everything else wins over it, so what a site says of every ${code('p')} or ${code('a')} shows in them too.`],
     ['tailwind.css', 'makes the names a theme of Tailwind v4. Its first lines say how to load it.'],
     ['tokens.json', `has the values for design tools that read the Design Tokens format${has('tokens.dark.json') ? `, and ${code('tokens.dark.json')} those of a dark screen` : ''}.`],

@@ -102,7 +102,8 @@ function faceOf(terms: readonly Term[]): Value | undefined {
     const words = part.flatMap(t => (t.kind === 'word' ? [t.text] : []))
     return words.length && words.length === part.length ? words.join(' ') : ''
   })
-  return families.some(f => !f || TAKEN_ON.test(f)) ? undefined : { kind: 'face', families }
+  // A browser draws every font by its own measures.
+  return families.some(f => !f || TAKEN_ON.test(f)) ? undefined : { kind: 'face', families, own: true }
 }
 /** Any words could be the names of families. These surely are. */
 const areFamilies = (terms: readonly Term[]) => terms.some(t => t.kind === 'string' || (t.kind === 'word' && GENERIC.has(t.text.toLowerCase())))
@@ -211,7 +212,7 @@ export function textOf(value: Value): string {
     case 'number': { const one = (n: number) => `${plain(n)}${value.unit}`; return value.narrow === value.wide ? one(value.wide) : `${one(value.narrow)}..${one(value.wide)}` }
     case 'colour': return paintText(value.colour)
     // The first one stands in quotes, or it would be read as a name.
-    case 'face': return value.families.map((f, i) => (i && GENERIC.has(f.toLowerCase()) ? f.toLowerCase() : `"${f}"`)).join(', ')
+    case 'face': { const list = value.families.map((f, i) => (i && GENERIC.has(f.toLowerCase()) ? f.toLowerCase() : `"${f}"`)).join(', '); return value.own ? `own(${list})` : list }
     case 'curve': return `curve(${value.points.map(plain).join(', ')})`
     case 'shadow': return cast(value, paintText(value.colour))
   }

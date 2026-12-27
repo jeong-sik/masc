@@ -8,7 +8,8 @@ const UNITS: readonly Unit[] = ['px', 'em', 'ms', '%', 'deg', '']
 /** From the narrowest screen to the widest. Most values have one number twice. */
 export interface Span { readonly kind: 'number'; readonly unit: Unit; readonly narrow: number; readonly wide: number }
 export interface Paint { readonly kind: 'colour'; readonly colour: Colour }
-export interface Face { readonly kind: 'face'; readonly families: readonly string[] }
+/** `own` leaves its fonts as large as they are by themselves, as a product that is there already shows them. All others are levelled. */
+export interface Face { readonly kind: 'face'; readonly families: readonly string[]; readonly own: boolean }
 export interface Curve { readonly kind: 'curve'; readonly points: readonly [number, number, number, number] }
 export interface Shadow { readonly kind: 'shadow'; readonly x: Span; readonly y: Span; readonly blur: Span; readonly colour: Colour }
 export type Value = Span | Paint | Face | Curve | Shadow
@@ -137,12 +138,12 @@ class Reader {
   }
 
   // Families are listed from the first choice to the last.
-  private face(first: string): Expression {
+  private face(first: string, own = false): Expression {
     const families = [first]
     while (this.takes(',')) families.push(this.font())
     // These would end the name, or the whole style, where it is written into the page.
     if (families.some(family => /[\\<\u0000-\u001f\u007f]/.test(family))) return refuse('the name of a font family has no backslash, no "<" and no control character in it')
-    return { kind: 'value', value: { kind: 'face', families } }
+    return { kind: 'value', value: { kind: 'face', families, own } }
   }
 
   /** A family as a list of CSS has it: in quotes, or as words, which can begin as `-apple-system` does. */
@@ -186,13 +187,18 @@ class Reader {
       if ([a, c].some(time => time < 0 || time > 1)) return refuse('the first and the third number of curve are times, and run from 0 to 1')
       return { kind: 'value', value: { kind: 'curve', points: [a, b, c, d] } }
     }
+    if (name === 'own') {
+      const face = this.face(this.font(), true)
+      this.wants(')')
+      return face
+    }
     if (isCall(name)) {
       const inputs: Expression[] = []
       do inputs.push(this.sum()); while (this.takes(','))
       this.wants(')')
       return inputs.length === CALLS[name] ? { kind: 'call', name, inputs } : refuse(`${name} takes ${CALLS[name]} values`)
     }
-    return refuse(`${name}() is not a function here. There are oklch, curve, ${Object.keys(CALLS).join(', ')}`)
+    return refuse(`${name}() is not a function here. There are oklch, curve, own, ${Object.keys(CALLS).join(', ')}`)
   }
 }
 
@@ -218,6 +224,9 @@ export function hasRange(expression: Expression | undefined): boolean {
     case 'call': return expression.inputs.some(hasRange)
   }
 }
+
+/** Whether it is a list of fonts that says so itself, and not by another name, that they keep their own measures. */
+export const saysOwn = (made: Expression | undefined): boolean => made?.kind === 'value' && made.value.kind === 'face' && made.value.own
 
 /** The names that a value is made of. */
 export function namesIn(expression: Expression | undefined): string[] {

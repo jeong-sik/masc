@@ -169,7 +169,7 @@ test('the fonts of a drawn page can lie in files with the same measures', () => 
   // Only what the engine wrote counts, and not what an author wrote before or after it.
   const other = `<style data-from="fonts">${face({ ...FONT, family: 'Dongle' }, FONT.data)}</style>`
   const found = facesIn(`<!doctype html>\n<!--${other}--><html><head><style data-from="foundation"></style><style data-from="fonts">${rules.join('\n')}</style>${other}</head><body>${other}</body></html>`)
-  assert.deepEqual(found.map(f => [f.family, f.weight, f.italic]), [['Gowun Batang', '400', false], ['Fraunces', '100 900', true]])
+  assert.deepEqual(found.map(f => [f.family, f.weight, f.italic, f.isLevelled]), [['Gowun Batang', '400', false, true], ['Fraunces', '100 900', true, false]])
   assert.deepEqual(found.map(f => f.rule('there.woff2')), rules.map(r => r.replace(/url\([^)]*\)/, 'url("there.woff2")')))
 })
 

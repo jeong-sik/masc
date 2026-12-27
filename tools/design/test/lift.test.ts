@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { after, before, test } from 'node:test'
 import { foundationCss, groundCss } from '../src/carry/styles.ts'
 import { toHex } from '../src/colour.ts'
-import { compose } from '../src/compose.ts'
+import { compose, face } from '../src/compose.ts'
 import { toCss } from '../src/css.ts'
 import { type Browser, startBrowser } from '../src/eyes/browser.ts'
 import { draw, type Drawing } from '../src/eyes/look.ts'
@@ -17,6 +17,7 @@ import { frameOf } from '../src/serve/draft.ts'
 import { pageOf } from '../src/tree.ts'
 import type { Values } from '../src/values.ts'
 import { decided } from './decided.ts'
+import { letterless } from './letterless.ts'
 import { browser as program, drawing, start } from './program.ts'
 
 const PATIENT = { ...drawing, timeout: 300_000 }
@@ -255,8 +256,9 @@ colour
   ink.soft = alpha(ink, 70%)
   crust    = #8a5226
 type
-  text.face = "Georgia", serif
-  text.lead = 1.6
+  text.face  = "Georgia", serif
+  title.face = own("Times New Roman", serif)
+  text.lead  = 1.6
 scale
   text.size  = 16px..18px
   title.size = text.size * 3.2
@@ -269,7 +271,7 @@ motion
 `
 
 test('a page that went out from here, and a site that wears it, come back with the names and values that they stand on', PATIENT, async () => {
-  const shop = decided(SHOP), html = `<style>body { line-height: var(--text-lead) } main { padding: var(--gap) } h1 { font-size: var(--title-size) } .lead { color: var(--ink-soft) } .ribbon { height: 9px; background: #8a5226 }
+  const shop = decided(SHOP), html = `<style>body { line-height: var(--text-lead) } main { padding: var(--gap) } h1 { font-size: var(--title-size); font-family: var(--title-face) } .lead { color: var(--ink-soft) } .ribbon { height: 9px; background: #8a5226 }
 button { rotate: var(--tilt); padding: 12px 28px; background: var(--crust); color: var(--paper) }</style>
 <main><h1>Open at seven</h1><p class="lead">What is baked by nine is sold by noon.</p><p>There is no second batch.</p><button>Order a loaf</button><div class="ribbon"></div></main>`
   const page = compose({ html, css: toCss(shop.read, shop.values) + ground(shop.values), lang: 'en', parts: [], assets: new Map() }).leaving('')
@@ -279,6 +281,13 @@ button { rotate: var(--tilt); padding: 12px 28px; background: var(--crust); colo
     const foundation = await drawsTheSame(went, ['390', '1440', '1440 dark'])
     assert.deepEqual(plain(decided(foundation).values), plain(shop.values))
   }
+})
+
+test('a font that a page from here has levelled is levelled again, and every other one keeps its own measures', PATIENT, async () => {
+  const font = { family: 'Inter', weight: '400', italic: false, stretch: undefined, level: { hangul: 0, capital: 0.7, middle: 0.35 }, data: letterless() }, fonts = [font, { ...font, family: 'Fraunces', level: undefined }]
+  const html = '<style>h1 { font-family: Inter, sans-serif } p { font-family: Fraunces, serif }</style><h1>Open at seven</h1><p>What is baked by nine is sold by noon, and there is no second batch.</p>'
+  const { foundation } = await read('page', compose({ html, css: '', lang: 'en', parts: [], assets: new Map() }).leaving(fonts.map(f => face(f, f.data)).join('\n'))), { values } = decided(foundation)
+  assert.deepEqual(['title.face', 'text.face'].map(name => { const light = values.get(name)?.light; return light && textOf(light) }), ['"Inter", sans-serif', 'own("Fraunces", serif)'])
 })
 
 test('a release that one element wears alone is not the foundation of the page', () => {

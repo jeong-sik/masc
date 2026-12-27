@@ -315,23 +315,18 @@ let settled_observation_predicate =
   "accepted=1 AND at < ? AND NOT EXISTS \
    (SELECT 1 FROM redeliveries r WHERE r.event=observations.event AND r.at >= ?)"
 
-(* Arrivals wait in line behind a prune, so it goes through the oldest rows in
-   steps of this many and lets them in between. Removing one step's rows takes
-   about a second. *)
+(* Arrivals wait in line behind a prune, so it goes through the inbox in steps
+   of this many rows and lets them in between. A step that removes all its rows
+   takes about a second. *)
 let rows_per_prune_step = 500
 
-type prune_step =
-  | No_inbox
-  | Last of int
-  | Next of { removed : int; after : int64 }
-
-let prune_step ~now ~cutoff ~after db =
-  let* newest = choose db ~operation:"find the end of a webhook prune step"
-    "SELECT sequence,at FROM observations WHERE sequence>? ORDER BY sequence LIMIT 1 OFFSET ?"
-    [ Sqlite3.Data.INT after; Sqlite3.Data.INT (Int64.of_int (rows_per_prune_step - 1)) ]
-    (fun st -> Ok (Sqlite3.column_int64 st 0, Sqlite3.column_double st 1)) in
-  (* Fewer rows are left than a step covers: this one takes them all. *)
-  let upto = match newest with Some (sequence,_) -> sequence | None -> Int64.max_int in
+(* Prunes among the next rows, and names the last row it looked at. *)
+let prune_step ~cutoff ~after ~last db =
+  let* step_end = choose db ~operation:"find the end of a webhook prune step"
+    "SELECT sequence FROM observations WHERE sequence>? AND sequence<? ORDER BY sequence LIMIT 1 OFFSET ?"
+    [ Sqlite3.Data.INT after; Sqlite3.Data.INT last; Sqlite3.Data.INT (Int64.of_int (rows_per_prune_step - 1)) ]
+    (fun st -> Ok (Sqlite3.column_int64 st 0)) in
+  let upto = Option.value step_end ~default:last in
   let removable = "sequence>? AND sequence<=? AND " ^ settled_observation_predicate in
   let delete ~operation sql =
     delete_count db ~operation sql
@@ -342,32 +337,34 @@ let prune_step ~now ~cutoff ~after db =
   let* redeliveries = delete ~operation:"prune settled webhook redeliveries" (child_sql "redeliveries") in
   let+ observations = delete ~operation:"prune settled webhook observations"
     ("DELETE FROM observations WHERE " ^ removable) in
-  let removed = receivers + redeliveries + observations in
-  match newest with
-  (* Rows lie in the order they arrived, so one from inside the window has only
-     newer rows behind it. A time ahead of [now] came from a wrong clock and
-     does not say that. *)
-  | Some (after,at) when at < cutoff || at > now -> Next {removed;after}
-  | Some _ | None -> Last removed
+  upto, receivers + redeliveries + observations
 
+(* An arrival's time is taken before it waits to be stored, and a clock can be
+   set back, so old rows may lie behind recent ones. Every row is looked at,
+   up to the newest one there is at the start. *)
 let prune_settled ~config ~retention_days =
   if retention_days <= 0 then Ok 0
   else
-    let now = Time_compat.now () in
-    let cutoff = now -. Masc_time_constants.days_to_seconds retention_days in
+    let cutoff =
+      Time_compat.now () -. Masc_time_constants.days_to_seconds retention_days
+    in
     if not (Float.is_finite cutoff) then Ok 0
     else
-      let rec walk ~after total =
-        let* step = with_db ~config ~mode:Prune ~missing:No_inbox
-          ~after_commit:(fun db -> function
-            | Last _ -> run_post_prune_maintenance db
-            | Next _ | No_inbox -> ())
-          (prune_step ~now ~cutoff ~after) in
-        match step with
-        | No_inbox -> Ok total
-        | Last removed -> Ok (total + removed)
-        | Next {removed;after} -> walk ~after (total + removed) in
-      walk ~after:0L 0
+      let* newest = with_db ~config ~mode:Read ~missing:None (fun db ->
+        choose db ~operation:"find the newest webhook"
+          "SELECT sequence FROM observations ORDER BY sequence DESC LIMIT 1" []
+          (fun st -> Ok (Sqlite3.column_int64 st 0))) in
+      match newest with
+      | None -> Ok 0
+      | Some last ->
+          let rec walk ~after total =
+            let* upto, removed = with_db ~config ~mode:Prune ~missing:(last, 0)
+              ~after_commit:(fun db (upto, _) ->
+                if Int64.equal upto last then run_post_prune_maintenance db)
+              (prune_step ~cutoff ~after ~last) in
+            let total = total + removed in
+            if Int64.equal upto last then Ok total else walk ~after:upto total in
+          walk ~after:0L 0
 
 let select_columns body =
   "run,installation,binding,output,keeper,authority,configuration,delivery,event,body_digest,revision,previous,receipt,at,"

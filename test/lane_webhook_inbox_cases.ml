@@ -373,26 +373,39 @@ let fill config ~count ~at =
     count at)
 
 let arrivals_are_stored_while_old_rows_are_pruned () = with_inbox (fun ~base_path:_ config ->
+  let path = S.database_path config in
   let day = Masc_time_constants.days_to_seconds 1 in
   let now = Time_compat.now () in
   let arrive name = ignore (stored (admit ~observed_at:now config (S.Sender (Named name)))) in
   let rows condition =
-    match query_column (S.database_path config)
-            ("SELECT count(*) FROM observations WHERE " ^ condition) with
+    match query_column path ("SELECT count(*) FROM observations WHERE " ^ condition) with
     | [Some count] -> int_of_string count
     | _ -> fail "the inbox gave no count" in
   let old = Printf.sprintf "at<%.1f" (now -. day) in
   arrive "recent";
-  (* The clock was a day ahead when these came. The old rows are behind them. *)
-  fill config ~count:600 ~at:(now +. day);
-  fill config ~count:1_200 ~at:(now -. (2. *. day));
-  let removed = ref 0 and old_when_stored = ref 0 in
-  Eio_main.run (fun _env ->
-    Eio.Fiber.both
-      (fun () -> removed := stored (S.prune_settled ~config ~retention_days:1))
-      (fun () -> arrive "meanwhile"; old_when_stored := rows old));
-  check bool "the arrival did not wait for the whole prune" true (!old_when_stored > 0);
-  check (pair int int) "every old row is removed" (1_200, 0) (!removed, rows old);
+  fill config ~count:200 ~at:(now -. (2. *. day));
+  (* More recent rows than one step looks at, and old ones behind them. *)
+  fill config ~count:600 ~at:(now -. (day /. 2.));
+  fill config ~count:1_000 ~at:(now -. (2. *. day));
+  let reader = Sqlite3.db_open ~mode:`NO_CREATE path in
+  let read_step statement =
+    if not (Sqlite3.Rc.is_success (Sqlite3.exec reader statement)) then fail (Sqlite3.errmsg reader) in
+  Fun.protect ~finally:(fun () -> ignore (Sqlite3.db_close reader : bool)) (fun () ->
+    read_step "BEGIN; SELECT count(*) FROM observations";
+    Eio_main.run (fun env -> Eio.Switch.run (fun sw ->
+      let prune = Eio.Fiber.fork_promise ~sw (fun () ->
+        stored (S.prune_settled ~config ~retention_days:1)) in
+      (* Once this file is there, the first step is writing. It cannot commit
+         before the reader is done, so the arrival comes in the middle of it. *)
+      while not (Sys.file_exists (path ^ "-journal") || Eio.Promise.is_resolved prune) do
+        Eio.Time.sleep env#clock 0.001
+      done;
+      let old_when_stored = Eio.Fiber.fork_promise ~sw (fun () -> arrive "meanwhile"; rows old) in
+      read_step "COMMIT";
+      check int "the arrival waited for the first step only" 1_000
+        (Eio.Promise.await_exn old_when_stored);
+      let removed = Eio.Promise.await_exn prune in
+      check (pair int int) "every old row is removed" (1_200, 0) (removed, rows old))));
   check int "and no other row is" 602 (rows "1"))
 
 let cases = [

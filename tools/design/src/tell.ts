@@ -11,6 +11,7 @@ import { sayUnread } from './eyes/unread.ts'
 import { few } from './few.ts'
 import type { Unheld } from './fonts.ts'
 import { lengthOf, nameOf } from './frames.ts'
+import { sayBorrowed } from './parts/borrowed.ts'
 import { atRest } from './parts/sheet.ts'
 import { tellKit } from './parts/tell.ts'
 import type { Bound, Reading } from './protocol.ts'
@@ -102,7 +103,8 @@ function kitIn(shown: Made['shown']): string[] {
 /** What is worth knowing and breaks nothing. */
 export const notesOn = ({ specimen, crowded, shown, borrowed, between, fonts, stray, unused, unfetched, lacking, unheld, stilled, a11y, briefFindings, usual }: Made, today = new Date()): string[] => [
   ...kitIn(shown),
-  ...borrowed,
+  // On the page itself they have it.
+  ...(shown.some(s => s.parts) ? sayBorrowed(borrowed) : []),
   ...crowded,
   ...(between.measured.length ? [`measured without a picture too: ${byWidth(between.measured)}`] : []),
   ...(between.left.length ? [`not looked at, though the page can break there: ${byWidth(between.left)}`] : []),

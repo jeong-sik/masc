@@ -2,9 +2,12 @@
 // one that is written in it, so where it is used next all of this is gone.
 import type { Built } from '../built.ts'
 import type { Drawing } from '../eyes/look.ts'
-import { BEGINS, readWorn } from '../eyes/worn.ts'
+import { BEGINS, readWorn, type Worn } from '../eyes/worn.ts'
 import { MARK, OF, OURS } from '../expand.ts'
 import { few } from '../few.ts'
+
+/** By the name of a part, the properties that it has only so. */
+export type Borrowed = Readonly<Record<string, readonly string[]>>
 
 /** Where a part stands, and how much room it has there, is for the page to say. */
 const OF_ITS_PLACE = new RegExp(`^(${[
@@ -29,9 +32,10 @@ function givenBy(asked: Readonly<Record<string, readonly string[]>>, MARK: strin
   return Object.fromEntries(all.map(({ mark, names }, i) => [mark, names.filter((_, n) => worn[i]![n] !== bare[i]![n])]))
 }
 
-/** For a page as it is laid out now. */
-export async function borrowedIn({ run }: Pick<Drawing, 'run'>, { places }: Built): Promise<string[]> {
-  const { rules, looks, dresses } = await run(readWorn, MARK, OF, OURS, BEGINS), asked: Record<string, readonly string[]> = {}
+/** For a page as it is laid out now. `worn` is what it wears, where that was read already. */
+export async function borrowedIn({ run }: Pick<Drawing, 'run'>, { places }: Built, worn?: Worn): Promise<Borrowed> {
+  if (!Object.keys(places).length) return {}
+  const { rules, looks, dresses } = worn ?? await run(readWorn, MARK, OF, OURS, BEGINS), asked: Record<string, readonly string[]> = {}
   /** The part that writes the element: the one that it is the outermost of, or the one that it is inside of. */
   const partAt = (mark: string) => (places[mark] ?? places[mark.replace(/\/[^/]*$/, '')])?.part
   for (const [mark, { dress }] of Object.entries(looks)) {
@@ -45,6 +49,8 @@ export async function borrowedIn({ run }: Pick<Drawing, 'run'>, { places }: Buil
     for (const name of names) known.add(name)
     if (known.size) given.set(part, known)
   }
-  return [...Map.groupBy(given, ([, names]) => few([...names]))]
-    .map(([names, those]) => `the page's own <style> dresses ${those.map(([part]) => part).join(', ')} (${names}); a part goes out with the one in it alone, and stands here so`)
+  return Object.fromEntries([...given].map(([part, names]) => [part, [...names]]))
 }
+
+export const sayBorrowed = (borrowed: Borrowed): string[] => [...Map.groupBy(Object.entries(borrowed), ([, names]) => few(names))]
+  .map(([names, those]) => `the page's own <style> dresses ${those.map(([part]) => part).join(', ')} (${names}); a part goes out with the one in it alone, and stands here so`)

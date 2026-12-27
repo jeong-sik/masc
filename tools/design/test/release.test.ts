@@ -71,7 +71,7 @@ const release: Release = {
   // Two of the parts have names that come to one name in React, but for a capital.
   parts: [{ name: 'day-row', html: `<!-- ${HOSTILE} --><p title="{only}"><slot></slot></p>` }, { name: 'a-bc', html: '<i>1</i>' }, { name: 'a-b-c', html: '<i>2</i>' }],
   assets: new Map([picture('a/../../Day'), picture('day.svg'), picture('a-day.svg'), picture('unused.png', 'image/png'), picture('../../.zshenv')]),
-  page: `<!doctype html>\n<html><head><style data-from="fonts">${face(FONT, FONT.data)}</style></head><body></body></html>\n`, drawings: [{ frame: '1440 dark', picture: Buffer.from('drawn') }],
+  page: `<!doctype html>\n<html><head><style data-from="fonts">${face(FONT, FONT.data)}</style></head><body></body></html>\n`, drawings: [{ frame: '1440 dark', picture: Buffer.from('drawn') }], borrowed: {}, spots: undefined,
 }
 const fontless: WholeFonts = { whole: async () => undefined }
 /** The files of a release by their paths inside it, and what it lost. */

@@ -99,7 +99,8 @@ export function openAnswers({ bytes, eyes, fonts, fetcher, ending }: Kit): Answe
       const job = await jobOf(draft, frames.map(frameOf), bytes, brief), made = await hand.make(job), values = job.foundation?.values ?? new Map()
       const keep = async (shown: (typeof made.shown)[number]): Promise<Shown> => {
         const { seen, picture, glance, built, parts } = shown
-        const [a, b, c, d] = await Promise.all([picture, glance, outline({ ...seen, carried: made.carried }, values), JSON.stringify(remember(shown, values, built, made.specimen && !parts))].map(bytes.put))
+        const kept: Remembered = { ...remember(shown, values, built, made.specimen && !parts), borrowed: made.borrowed }
+        const [a, b, c, d] = await Promise.all([picture, glance, outline({ ...seen, carried: made.carried }, values), JSON.stringify(kept)].map(bytes.put))
         return { frame: nameOf(seen.frame), width: seen.whole.width, height: seen.whole.height, picture: a!, glance: b!, outline: c!, facts: d! }
       }
       return { page: await bytes.put(made.page), frames: await Promise.all(made.shown.map(keep)), bounds: made.bounds, lacking: lackingIn(made), notes: [...pageless(made), ...notesOn(made)], whole: !made.unfetched.length }
@@ -157,7 +158,10 @@ export function openAnswers({ bytes, eyes, fonts, fetcher, ending }: Kit): Answe
     async carry({ draft, page, pictures, name, version, story }) {
       const { html, specimen, lang, foundation, parts, assets, fonts: customFonts = [] } = await jobOf(draft, [], bytes), drawn = (await bytes.find(page, 'the page')).toString('utf8')
       const drawings = await Promise.all(pictures.map(async p => ({ frame: nameOf(frameOf(p.frame)), picture: await bytes.find(p.picture, `the picture at ${p.frame}`) })))
-      const { files, lost } = await carry({ name, version, story, lang, foundation, sheet: specimen ? undefined : html, parts, assets, page: drawn, drawings }, withCustomWhole(fonts, customFonts)).catch(heavy), packed = tar(files)
+      // Every drawing knows what the parts borrow, and that of the parts alone how they stand beside each other.
+      const one = pictures.find(p => frameOf(p.frame).parts) ?? pictures[0], known = one && await facts(one.facts)
+      const release = { name, version, story, lang, foundation, sheet: specimen ? undefined : html, parts, assets, page: drawn, drawings, borrowed: known?.borrowed ?? {}, spots: known?.spots }
+      const { files, lost } = await carry(release, withCustomWhole(fonts, customFonts)).catch(heavy), packed = tar(files)
       return { tar: await bytes.put(packed), bytes: packed.length, files: files.map(f => ({ name: f.name, bytes: f.data.length })), lost }
     },
     lift: ({ from, bytes: name, name: called, lang }) => inTurn(async () => lift(from, await bytes.find(name, 'what is to be read'), called, lang, eyes).catch(unread)),

@@ -180,7 +180,7 @@ export interface Carry {
   readonly draft: Draft
   /** As `draw` answered it. */
   readonly page: Sha
-  readonly pictures: readonly { readonly frame: string; readonly picture: Sha }[]
+  readonly pictures: readonly { readonly frame: string; readonly picture: Sha; readonly facts: Sha }[]
   /** "slow-bread" and "1.0.0". */
   readonly name: string
   readonly version: string

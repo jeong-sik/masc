@@ -3,9 +3,12 @@ import { createHash } from 'node:crypto'
 import { type Asset, assetsIn, compose, withPictures } from '../compose.ts'
 import { write } from '../cross.ts'
 import type { Part } from '../expand.ts'
+import { few } from '../few.ts'
 import type { WholeFonts } from '../fonts.ts'
 import type { Foundation } from '../foundation.ts'
 import type { Loss } from '../loss.ts'
+import type { Borrowed } from '../parts/borrowed.ts'
+import type { Spot } from '../remember.ts'
 import { still, stillText } from '../still.ts'
 import { partOf, xmlOf } from '../tree.ts'
 import type { Values } from '../values.ts'
@@ -38,6 +41,10 @@ export interface Release {
   /** As the engine drew it, with everything inside: the page, or the specimen of the foundation where there is none. */
   readonly page: string
   readonly drawings: readonly { readonly frame: string; readonly picture: Buffer }[]
+  /** What its parts have only by the page's own styles. */
+  readonly borrowed: Borrowed
+  /** Its parts as they were drawn beside each other, by their marks there. None where nobody asked for that. */
+  readonly spots: Readonly<Record<string, Spot>> | undefined
 }
 
 /** What a release can be called, and its version. Both name files. */
@@ -120,6 +127,10 @@ export async function carry(release: Release, fonts: WholeFonts): Promise<{ read
 
   lost.push(...lossesOf(opens.stilled, SHEET))
   for (const what of new Set(misplaced.map(({ tag, holder }) => (holder ? `${tag} in ${holder.tag}` : tag)))) lost.push({ in: SHEET, what, outcome: 'approximated', say: 'No markup can say this, so a browser that reads page.html moves it out, as in the drawings. A part that builds itself does put it there, and that can look another way.' })
+  for (const [part, names] of Object.entries(release.borrowed)) lost.push({
+    in: 'components/', what: `${part} (${few(names)})`, outcome: 'dropped',
+    say: 'The page dresses it so by its own <style>, and a component comes with the one of its part alone: what belongs to it has to be written there.',
+  })
   lost.push(...worn.lost, ...undone, ...react.lost)
   const list = 'release.json'
   files.set(VERIFY, verifyFile())

@@ -61,7 +61,9 @@ test('page.html and sheet.html open from a disk as the design was drawn', { ...d
     pictures: await Promise.all(PICTURES.map(async ({ name, drawing }) => ({ name, type: 'image/svg+xml', bytes: await kept.put(drawing) }))),
   }
   const { page, frames } = await told({ ask: 'draw', draft, frames: ['390', '390 dark', '1440'], brief: '' })
-  const { tar } = await told({ ask: 'carry', draft, page, pictures: frames.map(({ frame, picture }) => ({ frame, picture })), name: 'slow-bread', version: '1.0.0', story: [] })
+  const { tar, lost } = await told({ ask: 'carry', draft, page, pictures: frames.map(({ frame, picture, facts }) => ({ frame, picture, facts })), name: 'slow-bread', version: '1.0.0', story: [] })
+  // Whoever takes one of them alone hears what it had from the styles of the sheet.
+  assert.deepEqual(lost.filter(l => l.in === 'components/' && l.what.includes('(')).map(l => l.what.split(' ')[0]).sort(), ['day-card', 'hour-row', 'more-link'])
   const packed = join(folder, 'release.tar')
   await writeFile(packed, (await drawn.get(tar))!)
   await promisify(execFile)('tar', ['-xf', packed, '-C', folder])

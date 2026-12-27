@@ -81,6 +81,9 @@ let knows ~kept ~drawn { ask; question; _ } =
                      @ if ask = "look" then [ "say", `List [ string "the whole page" ] ] else []))
   | "carry" ->
     let named key = text_of (field key) in
+    (* What the parts have only by the page stands in the facts. *)
+    List.iter (fun picture -> ignore (ok (Bytes.get drawn (text_of (get "facts" picture))) : string))
+      (list_of (field "pictures"));
     let files = [ "page.html", ok (Bytes.get drawn (named "page")) ] in
     let story = List.map text_of (list_of (field "story")) in
     let tar = packed (named "name") files ~version:(named "version") ~story in

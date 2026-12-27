@@ -142,7 +142,7 @@ const questions: { readonly [A in Ask]: Read<Extract<Question, { readonly ask: A
   }),
   beside: record<Beside>({ ask: one('beside'), cells: list(record<Beside['cells'][number]>({ label: text, picture: sha, width: whole(1), height: whole(1) }), 1) }),
   carry: record<Carry>({
-    ask: one('carry'), draft, page: sha, pictures: list(record<Carry['pictures'][number]>({ frame: text, picture: sha })), story: list(text),
+    ask: one('carry'), draft, page: sha, pictures: list(record<Carry['pictures'][number]>({ frame: text, picture: sha, facts: sha })), story: list(text),
     // They name files.
     name: such(t => NAME.test(t), 'a name such as slow-bread'), version: such(t => VERSION.test(t), 'a version such as 1.0.0'),
   }),

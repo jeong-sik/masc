@@ -242,8 +242,8 @@ let beside cells =
 
 (* What is in the tar, the tar says itself. *)
 let carry draft ({ page; shown; _ } : drawn) ~name ~version ~story =
-  let picture ({ frame; picture; _ } : shown) : Yojson.Safe.t =
-    `Assoc [ "frame", string frame; "picture", string picture ] in
+  let picture ({ frame; picture; facts; _ } : shown) : Yojson.Safe.t =
+    `Assoc [ "frame", string frame; "picture", string picture; "facts", string facts ] in
   question Reading "carry"
     [ "draft", draft_json draft; "page", string page; "pictures", `List (List.map picture shown);
       "name", string name; "version", string version; "story", strings story ]

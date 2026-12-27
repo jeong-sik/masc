@@ -24,7 +24,7 @@ import { house } from './house.ts'
 import { lettersOf } from './letters.ts'
 import { atMoments, type Still, type Strip, type Timed } from './moments.ts'
 import { unnamed, unused } from './names.ts'
-import { borrowedIn } from './parts/borrowed.ts'
+import { type Borrowed, borrowedIn } from './parts/borrowed.ts'
 import { type Came, setOut } from './parts/set-out.ts'
 import { type Kit, sheetOf } from './parts/sheet.ts'
 import { hold } from './promises.ts'
@@ -95,8 +95,8 @@ export interface Made extends Omit<Composed, 'drawn' | 'leaving' | 'outside'> {
   readonly lacking: readonly Lacking[]
   readonly unheld: readonly Unheld[]
   readonly stray: readonly Stray[]
-  /** What its parts have only by the page's own styles, said where they are shown without these. */
-  readonly borrowed: readonly string[]
+  /** What its parts have only by the page's own styles. */
+  readonly borrowed: Borrowed
   /** Custom properties that nothing gives a value. */
   readonly unnamed: readonly string[]
   /** Names of the foundation that nothing uses. */
@@ -381,7 +381,7 @@ export function openHand(browser: Browser, fonts: FontStore): Hand {
             // A family draws the letters that it has, which can be the fewer ones on a page.
             fonts: resolvedFonts,
             stray: specimen ? [] : strays(await drawing.styles(), values),
-            borrowed: kit && !specimen ? await borrowedIn(drawing, parts.built) : [],
+            borrowed: specimen ? {} : await borrowedIn(drawing, parts.built, shown.findLast(s => !s.parts)?.seen.worn),
             page: leaving(rules(cuts, leads, true)),
             shown, parts, misplaced, vain, stilled, missing, unfetched, lacking, unheld, carried: [...carried],
             // The specimen has no parts in it.

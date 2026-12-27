@@ -12,6 +12,7 @@ import type { Value } from './expression.ts'
 import { SCREEN } from './foundation.ts'
 import { lengthOf, nameOf, screenIn } from './frames.ts'
 import { at } from './outline.ts'
+import type { Borrowed } from './parts/borrowed.ts'
 import type { Shown } from './studio.ts'
 import { screenOf, type Settled, type Values } from './values.ts'
 
@@ -64,6 +65,8 @@ export interface Remembered {
   readonly prints: Prints
   /** By their marks, those of a sheet of parts. A page has none. */
   readonly spots?: Readonly<Record<string, Spot>>
+  /** What the parts have only by the page's own styles, for a release. */
+  readonly borrowed?: Borrowed
 }
 
 function linedOf({ blocks }: Facts): Record<string, Lined> {

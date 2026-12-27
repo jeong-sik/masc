@@ -15,10 +15,10 @@
 
    Every source converges on one Shell IR at the gate, so
    Exec_policy.validate_shell_ir_paths runs this pass on plain argv
-   children, shell-costumed children and the script child alike: argv
-   operands come from the closed table, script destinations from
-   re-opening the [sh -c] / [bash -c] subscript with the repo's subset
-   parser.
+   children, shell-costumed children and the script child alike: a
+   stage's cwd and redirect files come from its own fields, argv
+   operands from the closed table, script destinations from re-opening
+   the [sh -c] / [bash -c] subscript with the repo's subset parser.
 
    Naming is intentionally partial and fails OPEN, not closed: an
    operand this table cannot cleanly name (a shell variable, a glob, a
@@ -37,9 +37,8 @@
    is refused for the [../b] of the folder in front of the [cd], where
    [exit] ends the line before the [rm]. Every
    destination it DOES name is judged by the caller's own whitelist
-   function — the same one that already judges cwd and redirects — so
-   there is exactly one judge and one set of error messages, never a
-   second containment rule invented here. *)
+   function, so there is exactly one judge and one set of error
+   messages, never a second containment rule invented here. *)
 
 (* A destination is a path as the command names it. Whether it exists is not
    asked: an earlier step of the same line may make it, and the shell says so
@@ -361,11 +360,7 @@ let stage_extra_destinations (stage : Masc_exec.Shell_ir.simple) : string list =
     List.filter_map
       (function
         | Masc_exec.Redirect_scope.File { target; _ } ->
-          let scope = Masc_exec.Redirect_scope.target_as_written target in
-          let raw = Masc_exec.Path_scope.raw scope in
-          if Masc_exec.Path_scope.is_discard_sink scope || String.equal raw "/dev/null"
-          then None
-          else Some raw
+          Some (Masc_exec.Path_scope.raw (Masc_exec.Redirect_scope.target_as_written target))
         | Masc_exec.Redirect_scope.Fd_to_fd _ | Masc_exec.Redirect_scope.Literal _ -> None)
       stage.redirects
   in
@@ -525,12 +520,12 @@ let shell_reading ~handed (written : Masc_exec.Shell_ir.simple)
 ;;
 
 (* ------------------------------------------------------------------ *)
-(* The operand pass: one walk over the IR the gate already holds.      *)
+(* The operand pass: the one walk over the IR the gate holds. It names *)
+(* the cwd and the redirect files of each stage too.                   *)
 (* The caller supplies the judge, so this module never invents a       *)
 (* second whitelist or error message — it only names destinations for  *)
 (* [Exec_policy.validate_shell_ir_paths]'s own [validate_path_value]   *)
-(* to judge, the same function that already judges cwd and redirect    *)
-(* targets.                                                            *)
+(* to judge.                                                           *)
 (* ------------------------------------------------------------------ *)
 
 let rec judge_destinations ~(judge : string -> (unit, string) result) = function

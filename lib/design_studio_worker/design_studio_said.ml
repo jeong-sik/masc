@@ -59,7 +59,7 @@ let choice (asked : Rounds.t) =
 let choices asked = String.concat "\n" (List.concat_map choice asked)
 
 (* An element is named as other calls take it. *)
-let pin ({ design; place = { draft; frame; x; y }; say; there; id = _; at = _ } : Pins.t) =
+let pin ({ design; place = { draft; frame; x; y }; say; there; id = _; at = _; picture = _ } : Pins.t) =
   let on = match there with
     | Some { mark = Some mark; words } ->
       [ Address.element (Address.draft design draft) mark; Address.one_line words ]

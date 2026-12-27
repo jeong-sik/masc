@@ -115,3 +115,35 @@ AlphaTex를 읽는다. 압축 MusicXML과 GP7·8은 모두 ZIP이다.
 소리 스레드에서 한 블록씩 이뤄진다.
 같은 블록에서 악보의 재생 위치에 맞는 오디오 표본을 읽으면
 화면을 다시 그리는 시점에 반주가 의존하지 않는다.
+
+## 기보를 보는 자리에서 편집하기
+
+[음표 입력](https://www.guitar-pro.com/docs/gp8/score/note/note-input)은
+커서 이동과 입력, 속성 변경을 구분한다. TAB에서 숫자는 프렛이며
+두 자리 수일 수 있다. 한 음을 편집한 후 취소하면 직전 음을 보아야 한다.
+[명령 팔레트](https://www.guitar-pro.com/docs/gp8/tools/command-palette)는
+명령을 찾는 일과 입력 위치에서 실행 가능한지 확인하는 일을 나눈다.
+명령 이름은 한국어로 표시하고, 영문과 알려진 키로도 찾을 수 있게 한다.
+
+[조율과 카포](https://www.guitar-pro.com/docs/gp8/score/track-settings/track-tuning)를
+바꿀 때 기존 운지를 유지하면 소리가 달라진다. 소리를 유지하면
+다른 줄과 프렛이 필요하다. 같은 코드의 다른 음과 줄이 겹치거나
+악기의 음역을 벗어나는지 모든 음을 함께 봐야 한다.
+[이조](https://www.guitar-pro.com/docs/gp8/tools/tools-transposition)와
+[기보의 음높이](https://www.guitar-pro.com/docs/gp8/score/track-settings/tonality-transposition)는
+구분된다. 들리는 음을 옮길 때에는 저장 후에도 같은 음정만큼 바뀌어야 한다.
+[트랙 추가와 삭제](https://www.guitar-pro.com/docs/gp8/score/project/new-track)는
+사용자가 고른 악기와 각 마디에서 해당하는 보표를 함께 바꾼다.
+
+[악기 화면](https://www.guitar-pro.com/docs/gp8/display-options/instrument-views)과
+[음계 분석](https://www.guitar-pro.com/docs/gp8/tools/scales)은 현재 위치와
+선택 구간, 현재 악기의 조율을 쓴다. 인접 마디로 넘어갈 때마다
+구간을 다시 고르지 않아도 그 마디의 후보음과 지판이 달라져야 한다.
+짧은 구간에서 음계나 코드가 하나로 정해지지 않을 수 있다.
+Studio의 기존 음계·코드 분석과 장르별 제안을 사용하고
+사용자가 실제 들리는 음을 확인하고 결정할 수 있게 한다.
+
+트랙의 [음량과 좌우](https://www.guitar-pro.com/docs/gp8/audio/automations/volume-pan-tempo),
+[음색 변경](https://www.guitar-pro.com/docs/gp8/audio/automations/sound-automation)은
+마디 중간에도 일어날 수 있다. 음표와 달리 다음 변경까지 이어진다.
+파일에 적힌 값, 미리 듣기, MIDI와 오디오 파일에서 바뀌는 시점을 대조한다.

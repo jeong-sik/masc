@@ -1,0 +1,75 @@
+.db-start-toggle {
+  margin-left: auto;
+}
+
+.db-start {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-4);
+  max-width: 46rem;
+  margin-top: var(--sp-4);
+  padding: clamp(16px, 3cqi, 28px);
+  color: var(--db-ink);
+  background: var(--db-beam);
+  border-radius: 6px;
+  box-shadow: 0 6px 18px rgb(0 0 0 / 0.15);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.db-start label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-2);
+  font-weight: 600;
+}
+
+.db-start .db-words {
+  min-height: calc(3lh + 22px);
+  font-weight: 400;
+  resize: vertical;
+}
+
+.db-start-choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  gap: var(--sp-3);
+}
+
+.db-start select {
+  width: 100%;
+  min-height: 46px;
+  padding-inline: var(--sp-3);
+  border-radius: 4px;
+  background: var(--db-soft);
+  color: var(--db-ink);
+  font-size: var(--fs-16);
+  font-weight: 400;
+  text-overflow: ellipsis;
+}
+
+.db-start :is(p button, a) {
+  justify-self: start;
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.db-start-send {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+}
+
+.db-start-send p {
+  font-size: var(--fs-14);
+  color: var(--db-quiet);
+}
+
+@container db-room (width < 520px) {
+  .db-start-send button {
+    width: 100%;
+  }
+}

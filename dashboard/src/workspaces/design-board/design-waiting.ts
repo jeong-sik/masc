@@ -1,6 +1,6 @@
 /** 「볼 것」: the questions that wait for a person, and below them every design there is. */
 
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { formatRelativeTime } from '../../lib/format-time'
 import { html } from '../../lib/html'
 import { designBoardPath, designQuestionLink, designStoryLink, entityPath, ROUTE } from '../../routes/paths'
@@ -9,6 +9,7 @@ import type { Card, Round } from './design-answers'
 import type { Board } from './design-board'
 import { faceOf, frameLike, framesOf, picturesIn, shotOf } from './design-frames'
 import { Leaf, useNear, useTable } from './design-leaf'
+import { DesignStart } from './design-start'
 import { troubleIn } from './design-store'
 
 /** The frame in which the question opens: its pictures are here by then. */
@@ -53,6 +54,7 @@ export function DesignWaiting({ board }: { board: Board }) {
   const waiting = known?.waiting.filter(counter.waits) ?? []
   const designs = known?.designs ?? []
   const { table, onScroll } = useTable(installationId)
+  const [starting, setStarting] = useState(false)
 
   useEffect(() => store.watchFront(), [store])
   // Those of the questions come whether they are in view or not: whoever opens one finds them there.
@@ -67,12 +69,17 @@ export function DesignWaiting({ board }: { board: Board }) {
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7" /></svg>
         </a>
         <h1>볼 것</h1>
+        <button type="button" className="db-key db-start-toggle" aria-expanded=${starting}
+          onClick=${() => setStarting(!starting)}>
+          ${starting ? '요청 접기' : '새 디자인 요청'}
+        </button>
       </header>
+      ${starting && html`<${DesignStart} board=${board} owners=${designs.map(one => one.owner)} />`}
       ${trouble !== undefined && html`
         <p role="alert">${trouble}</p>
         <button type="button" className="db-key" onClick=${board.refresh}>다시 읽기</button>`}
       ${front.kind === 'unread' && html`<p role="status">물음을 읽고 있습니다.</p>`}
-      ${front.kind === 'known' && front.whole && waiting.length === 0 && html`<p role="status">기다리는 물음이 없습니다.</p>`}
+      ${!starting && front.kind === 'known' && front.whole && waiting.length === 0 && html`<p role="status">기다리는 물음이 없습니다.</p>`}
       <div className="db-bundles">
         ${waiting.map(round => html`<${Bundle} key=${round.ask} board=${board} round=${round} card=${known?.cards[round.design]} />`)}
       </div>

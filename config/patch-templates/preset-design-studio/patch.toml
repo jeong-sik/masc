@@ -1,0 +1,31 @@
+# A signal from an add-on is a doorbell: it says that somebody chose, or that a version came out,
+# and the Keeper reads which one with design_read. Only a person chooses. So new drafts and
+# questions that wait for an answer, the outputs drafts and to_choose, wake nobody here.
+#
+# addon:design-studio/design-studio is an example. Applying the template asks which installation
+# takes its place (card.toml).
+[patch]
+name = "고른 시안을 화면으로"
+description = "Design Studio에서 사람이 시안을 고르면 화면을 만드는 Keeper 한 명이 깨어나 실제 화면을 만듭니다. 디자인의 새 판이 나오면 저장소를 맡은 Keeper가 모두 깨어나, 그 디자인을 쓰는 저장소의 파일을 바꿉니다."
+enabled = false
+operator_authority = false
+archetype = "watch"
+cover = "design-atelier"
+
+# One choice is one piece of work.
+[[cables]]
+id = "pick-to-builders"
+from = "addon:design-studio/design-studio.out.picks"
+to = "group:design-builders.in.dispatch_one"
+wake = "now"
+when = "any"
+exclude_actor = false
+
+# Every repository that uses the design has work to do.
+[[cables]]
+id = "release-to-users"
+from = "addon:design-studio/design-studio.out.releases"
+to = "group:design-users.in.broadcast"
+wake = "now"
+when = "any"
+exclude_actor = false

@@ -10,6 +10,8 @@ module S = Patchbay_signal
 module P = Patchbay_producer
 module Patchbay_templates = Masc.Patchbay_templates
 module Patchbay_template_card = Masc.Patchbay_template_card
+module Lane_addon_carried = Masc.Lane_addon_carried
+module Lane_addon_manifest = Masc.Lane_addon_manifest
 
 let shipped = Patchbay_templates.shipped ()
 
@@ -139,6 +141,47 @@ let test_every_cable_starts_from_a_ringing_jack () =
                   template.utilities))
         template.cables)
     shipped_patches
+
+(* [P.produces] takes any name of an add-on's output, and a cable from an output
+   that the package does not declare stays silent. A template that names an
+   installation after a package this masc carries is compared here with what that
+   package declares. *)
+let test_add_on_cables_start_from_declared_outputs () =
+  with_temp_dir (fun packages ->
+      let declared id =
+        match Lane_addon_carried.install ~packages id with
+        | Error error ->
+            Alcotest.fail (Lane_addon_carried.install_error_to_string id error)
+        | Ok (path, (_ : Lane_addon_carried.folder_outcome)) -> (
+            match Lane_addon_manifest.load ~path with
+            | Error error ->
+                Alcotest.fail (Lane_addon_manifest.error_to_string error)
+            | Ok (package : Masc.Lane_addon_types.package) ->
+                List.map fst package.outputs)
+      in
+      List.iter
+        (fun (template : Patchbay_toml.patch_doc) ->
+          List.iter
+            (fun (cable : S.cable) ->
+              let carried =
+                Option.bind
+                  (FC.addon_installation_id cable.from_jack.owner)
+                  Lane_addon_carried.of_name
+              in
+              match (Patchbay_jack_rings.source cable.from_jack, carried) with
+              | Patchbay_jack_rings.Addon_output output, Some id ->
+                  Alcotest.(check bool)
+                    (Printf.sprintf "%s cable %s: %s declares the output %s"
+                       template.id cable.id (Lane_addon_carried.name id) output)
+                    true
+                    (List.mem output (declared id))
+              | Patchbay_jack_rings.Addon_output (_ : string), None
+              | ( ( Patchbay_jack_rings.Observer | Connector_path | Owner_mention
+                  | Tool_input | Utility_output | Addon_action _ | Addon_any ),
+                  (Some _ | None) ) ->
+                  ())
+            template.cables)
+        shipped_patches)
 
 let test_approval_template_keeps_the_existing_channel_routes () =
   let module V = Outside_text_vocabulary in
@@ -976,6 +1019,24 @@ let test_broadcast_station_routes_media_speech_and_qc () =
       | Trigger_addon_act _ | Trigger_fusion_deliberate _ | Trigger_patch_walk _ -> false)
       (step (judged ~task_id:"show-task" ~producer:"maker" S.Verdict_approved)))
 
+(* The outputs that stand for a person who has not chosen yet press nobody. *)
+let test_design_studio_routes_choices_and_releases () =
+  let groups = [roster "design-builders" ["builder-a"; "builder-b"];
+    roster "design-users" ["app"; "shop"]] in
+  let woken_by output_id =
+    route_preset "preset-design-studio" groups (P.Addon_output_committed {
+      event_id = "design-" ^ output_id; run_id = "design-studio";
+      installation_id = "design-studio"; output_id;
+      output_ref = {kind = FC.Addon_output_ref; id = "design-studio/design-studio:" ^ output_id;
+        revision_digest = output_id ^ "-1"} })
+    |> wake_names |> List.sort String.compare in
+  (match woken_by "picks" with
+   | [("builder-a" | "builder-b")] -> ()
+   | names -> Alcotest.failf "a choice is built by one builder, not by [%s]" (String.concat "; " names));
+  Alcotest.(check (list string)) "a release reaches every repository" ["app"; "shop"] (woken_by "releases");
+  List.iter (fun output -> Alcotest.(check (list string)) (output ^ " wakes nobody") [] (woken_by output))
+    ["drafts"; "to_choose"]
+
 let () =
   Alcotest.run "Patchbay_templates"
     [
@@ -987,6 +1048,8 @@ let () =
             test_every_template_saves_as_a_patch;
           Alcotest.test_case "every cable starts from a jack a producer rings"
             `Quick test_every_cable_starts_from_a_ringing_jack;
+          Alcotest.test_case "add-on cables start from outputs their package declares"
+            `Quick test_add_on_cables_start_from_declared_outputs;
           Alcotest.test_case "approval without changing channel wiring" `Quick
             test_approval_template_keeps_the_existing_channel_routes;
           Alcotest.test_case "every template ships turned off" `Quick
@@ -1002,6 +1065,8 @@ let () =
           Alcotest.test_case "tool failure rescue gate" `Quick test_tool_failure_rescue_gate;
           Alcotest.test_case "broadcast station requests, media, speech, and QC" `Quick
             test_broadcast_station_routes_media_speech_and_qc;
+          Alcotest.test_case "Design Studio choices and releases" `Quick
+            test_design_studio_routes_choices_and_releases;
         ] );
       ( "scan",
         [

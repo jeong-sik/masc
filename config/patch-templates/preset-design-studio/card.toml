@@ -1,0 +1,6 @@
+[card]
+order = 16
+category = "tools_addons"
+short_label = "Design Studio · 고른 시안을 화면으로"
+summary = "사람이 시안을 고르면 화면을 만드는 Keeper 한 명이 깨어나 실제 화면을 만듭니다. 새 판이 나오면 저장소를 맡은 Keeper가 모두 깨어나, 그 디자인을 쓰는 저장소의 파일을 바꿉니다. 새 시안과 답을 기다리는 물음은 아무도 깨우지 않습니다."
+output_binding = "chosen_installation"

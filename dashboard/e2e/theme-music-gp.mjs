@@ -112,6 +112,10 @@ export async function checkGpEditor(page, url, directory, size) {
     const dialog = studio.locator('.ms-gp-editor[open]')
     await dialog.locator('[data-gp=paper] svg').first().waitFor()
     await dialog.locator('.ms-gp-selected-note').waitFor()
+    for (const key of ['save', 'close']) {
+      const button = await pick(key).boundingBox()
+      assert(button.x >= 0 && button.x + button.width <= page.viewportSize().width)
+    }
     for (const index of [1, 0]) {
       // Read the painted symbol, independently of the editor's hit boxes.
       const target = await app.evaluate(({ blackHead, host }, i) => {

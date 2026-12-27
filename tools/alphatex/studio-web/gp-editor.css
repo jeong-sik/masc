@@ -13,6 +13,7 @@
 .ms-gp-editor header strong { font-weight:700; white-space:nowrap; color:var(--brass-1) }
 .ms-gp-editor header h3 { font-size:15px; min-width:0; text-overflow:ellipsis; overflow:hidden; white-space:nowrap; flex:1 0 6rem }
 .ms-gp-editor header small { color:var(--warn-fg); font-size:12px }
+.ms-gp-actions { display:contents }
 .ms-gp-location { border-block:1px solid var(--line-1); background:var(--bg-1) }
 .ms-gp-location [data-gp=track] { max-width:min(18rem,100%) }
 .ms-gp-location input[type=number] { width:5rem; font-variant-numeric:tabular-nums }
@@ -49,10 +50,11 @@
   .ms-gp-main { grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(0,1.1fr) minmax(0,1fr) }
   .ms-gp-main aside { border-left:none; border-top:1px solid var(--line-2) }
   .ms-gp-editor :is(header,nav,footer,.ms-gp-location) { padding:5px; gap:4px }
-  .ms-gp-editor :is(header,.ms-gp-location) { flex-wrap:nowrap; overflow:auto }
-  .ms-gp-editor :is(header,.ms-gp-location) > * { flex-shrink:0; white-space:nowrap }
+  .ms-gp-editor header { display:grid; grid-template-columns:auto minmax(0,1fr) auto auto auto }
+  .ms-gp-actions { display:flex; grid-column:1/-1; grid-row:2; gap:4px; min-width:0; overflow:auto }
+  .ms-gp-editor .ms-gp-location { flex-wrap:nowrap; overflow:auto }
+  .ms-gp-editor :is(.ms-gp-actions,.ms-gp-location) > * { flex-shrink:0; white-space:nowrap }
   .ms-gp-main nav { flex-wrap:nowrap; overflow:auto }
-  .ms-gp-editor header h3 { flex:1 0 5rem }
 }
 @media (forced-colors:active) {
   .ms-gp-editor button[aria-pressed=true],.ms-gp-selected-bar,.ms-gp-selected-note { outline:2px solid Highlight }

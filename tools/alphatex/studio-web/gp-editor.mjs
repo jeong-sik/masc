@@ -13,12 +13,15 @@ function shell(host) {
   dialog.innerHTML = `
     <header>
       <strong>GP 기보</strong><h3 data-gp="title"></h3><small data-gp="dirty"></small>
+      <div class="ms-gp-actions">
       <button data-gp="undo" title="실행 취소" aria-label="실행 취소">↶</button>
       <button data-gp="redo" title="다시 실행" aria-label="다시 실행">↷</button>
       <button data-gp="play">처음부터 재생</button><button data-gp="repeat">마디 반복</button>
       <select data-gp="format" aria-label="내려받을 파일 형식">
         <option value="gp">Guitar Pro</option><option value="mid">MIDI</option><option value="atex">AlphaTex</option></select>
-      <button data-gp="download">내려받기</button><button data-gp="save" class="ms-primary">사본 저장</button>
+      <button data-gp="download">내려받기</button>
+      </div>
+      <button data-gp="save" class="ms-primary">사본 저장</button>
       <button data-gp="close">닫기</button>
     </header>
     <div class="ms-gp-location">

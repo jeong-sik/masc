@@ -22,8 +22,6 @@ type error =
   | Missing_caller_query
   | Invalid_control_role of { message_index : int; role : Types.role }
   | Non_text_control of { message_index : int }
-  | Invalid_system_frame
-  | Invalid_user_frame
   | Context_must_follow_user of { message_index : int }
   | Context_must_precede_assistant of { message_index : int }
 [@@deriving show]
@@ -74,27 +72,6 @@ type t = Types.media_source lowered
     are quoted for reference. Controls cannot supply the required caller query.
     Native Ollama tool followups must be text. Tool images belong to ToolResult. *)
 val lower : policy -> 'source Types.message_with list -> ('source lowered, error) result
-
-(** Quote ordinary caller text and outside context as a JSON string at the
-    wire boundary, so neither can collide with the template's reserved
-    tool_response syntax.
-    Media parts retain their native shape. Encode a true typed tool-media followup using the template's tool_response
-    protocol. This runs after tool-result media projection and modality ordering
-    so the protocol delimiters enclose the actual emitted media parts. *)
-val encode_user_boundary
-  :  policy
-  -> message:Types.message
-  -> Yojson.Safe.t list
-  -> (Yojson.Safe.t list, error) result
-
-(** Add the configured system prompt, combining it with the consolidated first
-    System frame for initial-system templates. Payloads must come from the
-    native/OAI Chat serializer, whose System content is a scalar string. *)
-val prepend_system_prompt
-  :  policy
-  -> system_prompt:string option
-  -> Yojson.Safe.t list
-  -> (Yojson.Safe.t list, error) result
 
 (** Native Messages header, shared by serialization and creation-prefix hashing.
     Dynamic current/historical context has identical role/clear_at encoding. *)

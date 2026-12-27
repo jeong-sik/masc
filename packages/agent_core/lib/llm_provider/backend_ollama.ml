@@ -101,7 +101,7 @@ let build_request_artifact_result
          ^ Reasoning_history_projection.error_to_string error)
   in
   Reasoning_history_projection.observe ~component:"backend_ollama" ~stream projection;
-  let* raw_provider_messages =
+  let* history =
     Backend_openai_serialize.ollama_messages_of_history
       ~control_lowering
       ~modality_priority:caps.modality_priority
@@ -110,13 +110,9 @@ let build_request_artifact_result
       projection.messages
     |> Result.map_error (fun error -> "Backend_ollama.build_request: " ^ error)
   in
-  let* provider_messages =
-    Message_origin_lowering.prepend_system_prompt
-      control_lowering
-      ~system_prompt
-      raw_provider_messages
-    |> Result.map_error (fun error ->
-         "Backend_ollama.build_request: " ^ Message_origin_lowering.error_to_string error)
+  let provider_messages =
+    Chat_message.with_system_prompt control_lowering system_prompt history
+    |> List.map Chat_message.to_json
   in
   let body = [ "model", `String config.model_id; "messages", `List provider_messages ] in
   (* Emit native thinking control only when the caller supplied it. Some

@@ -70,7 +70,7 @@ let dialect_messages_of_history
       dialect
       messages
   with
-  | Ok wire -> wire
+  | Ok { standing; turn_local } -> List.map Chat_message.to_json (standing @ turn_local)
   | Error error ->
     Alcotest.failf
       "typed reasoning replay projection failed: %s"

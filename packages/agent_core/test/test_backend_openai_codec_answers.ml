@@ -617,7 +617,8 @@ let test_inline_carrier_validation_and_synthetic_stream () =
   (match Serialize.dialect_messages_of_history ~content_inline_reasoning:Capabilities.Think_tags_with_chat_replay
       ~replay_capability ~stream:true (Reasoning_dialect.for_provider_config config)
       [make_message ~role:User [Text "use the tool"];msg] with
-   | Ok [_; wire] ->
+   | Ok { standing = [ _; answer ]; turn_local = [] } ->
+     let wire = Chat_message.to_json answer in
      check_string "inline content stays byte exact" raw_content (member "content" wire |> to_string);
      check_string "interleaved tool stays addressable" "unknown"
        (member "tool_calls" wire |> to_list |> List.hd |> member "id" |> to_string)

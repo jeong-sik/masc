@@ -469,7 +469,13 @@ Theorem a_changed_or_reserved_edition_has_no_recommendation :
 Proof. destruct same, free; cbn; intuition discriminate. Qed.
 
 Theorem a_recommendation_ends_with_the_first_deadline :
-  forall stop expires at,
-    display_until true true stop expires = Some at ->
-    at <= stop /\ at <= expires /\ (at = stop \/ at = expires).
-Proof. cbn. intros stop expires at H. inversion H. lia. Qed.
+  forall stop expires cutoff,
+    display_until true true stop expires = Some cutoff ->
+    cutoff <= stop /\ cutoff <= expires /\ (cutoff = stop \/ cutoff = expires).
+Proof.
+  intros stop expires cutoff H.
+  change (Some (Nat.min stop expires) = Some cutoff) in H.
+  destruct (stop <=? expires) eqn:E.
+  - apply Nat.leb_le in E. rewrite Nat.min_l in H by exact E. inversion H. lia.
+  - apply Nat.leb_gt in E. rewrite Nat.min_r in H by lia. inversion H. lia.
+Qed.

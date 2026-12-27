@@ -157,7 +157,20 @@ async function scenario(origin, mobile, journey, route) {
     const page = await context.newPage()
     const label = [engine.name(), size, journey].join(' ')
     page.once('crash', () => { crashed = true })
-    page.on('pageerror', error => errors.push(label + ': ' + error))
+    page.on('pageerror', error => {
+      console.error('Page error', label, error.message)
+      errors.push(label + ': ' + error)
+    })
+    // Keep the timing of interrupted reads alongside the actual navigation.
+    // A cancelled request and an exception in the document are distinct.
+    if (journey === 'gallery') {
+      page.on('domcontentloaded', () => console.info('Document ready', label, Date.now()))
+      page.on('requestfailed', request => {
+        const url = new URL(request.url())
+        const name = graphqlOperation(url, { body: request.postData() }) ?? url.pathname
+        console.info('Interrupted request', label, name, request.timing().startTime, request.failure()?.errorText)
+      })
+    }
     if (journey === 'design') return await checkDesignBoard({ page, origin, size, capture })
     if (journey === 'design-question') return await checkDesignQuestion({ page, origin, size, capture })
     if (journey.startsWith('design-near')) return await checkDesignNear({ page, origin, size, journey, capture })

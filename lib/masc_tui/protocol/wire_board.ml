@@ -358,9 +358,9 @@ let post_extras ~closed_successor (row : G.board_post) =
         reactions;
       }
 
-let author_karma ~observed_at = function
-  | Some credits -> Observed.known ~observed_at credits
-  | None ->
+let author_karma ~observed_at credits = function
+  | [] -> Observed.known ~observed_at credits
+  | _ :: _ ->
       Observed.failed ~reason:"the Board could not read all posts, comments or votes"
         ~retryable:true ~at:observed_at
 
@@ -403,7 +403,8 @@ let decode_post ~observed_at ~line ?closed_successor (row : G.board_post) =
       updated_at_unix = Some updated_at_unix;
       score = row.votes;
       comment_count;
-      author_karma = author_karma ~observed_at row.author_karma;
+      author_karma =
+        author_karma ~observed_at row.author_karma row.unreadable_karma_sources;
       line;
       extras = post_extras ~closed_successor row;
       pinned = row.pinned;
@@ -428,7 +429,8 @@ let decode_comment ~observed_at (row : G.board_comment) =
           (fun (parent : G.board_comment_reference) -> parent.comment_id)
           row.parent;
       author;
-      author_karma = author_karma ~observed_at row.author_karma;
+      author_karma =
+        author_karma ~observed_at row.author_karma row.unreadable_karma_sources;
       body = row.content;
       audience_label = audience_label row.audience;
       created_at_unix;

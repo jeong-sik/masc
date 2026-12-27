@@ -137,10 +137,18 @@ type board_post_media = [
   | BoardPostMediaUrl <json name="BoardPostMediaUrl"> of board_post_media_url
 ] <ocaml repr="classic">
 
+type board_source = [
+  | Source_posts <json name="POSTS">
+  | Source_comments <json name="COMMENTS">
+  | Source_votes <json name="VOTES">
+  | Source_reactions <json name="REACTIONS">
+] <ocaml repr="classic">
+
 type board_post <graphql fragment="BoardPost"> = {
   post_id <json name="postId"> : string;
   author : string;
-  author_karma <json name="authorKarma"> : int nullable;
+  author_karma <json name="authorKarma"> : int;
+  unreadable_karma_sources <json name="unreadableKarmaSources"> : board_source list;
   title : string;
   body : string;
   post_kind <json name="postKind"> : board_post_kind;
@@ -173,13 +181,6 @@ type page_info = {
   has_next_page <json name="hasNextPage"> : bool;
 }
 
-type board_source = [
-  | Source_posts <json name="POSTS">
-  | Source_comments <json name="COMMENTS">
-  | Source_votes <json name="VOTES">
-  | Source_reactions <json name="REACTIONS">
-] <ocaml repr="classic">
-
 type board_post_connection = {
   edges : board_post_edge list;
   page_info <json name="pageInfo"> : page_info;
@@ -205,7 +206,8 @@ type board_comment = {
   comment_id <json name="commentId"> : string;
   parent : board_comment_reference nullable;
   author : string;
-  author_karma <json name="authorKarma"> : int nullable;
+  author_karma <json name="authorKarma"> : int;
+  unreadable_karma_sources <json name="unreadableKarmaSources"> : board_source list;
   content : string;
   audience : board_audience nullable;
   created_at <json name="createdAt"> : float;

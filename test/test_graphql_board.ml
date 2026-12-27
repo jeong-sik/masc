@@ -343,7 +343,8 @@ let audience_fields =
   "audience { __typename ... on BoardAudienceTargets { targets } }"
 
 let entry_fields =
-  "authorKarma votes currentVote reactions { emoji count reacted } supportedReactionEmojis"
+  "authorKarma unreadableKarmaSources votes currentVote reactions { emoji count \
+   reacted } supportedReactionEmojis"
 
 (* Every field of [BoardPost] but [comment]. *)
 let post_fields =
@@ -597,14 +598,22 @@ let test_author_karma_for_each_reader () =
     let board_reader = member_reader actor in
     let response =
       read_node ~config ~caller:(a_worker ()) ~board_reader ~on:"BoardComment"
-        ~fields:"authorKarma votes post { authorKarma } parent { votes authorKarma }"
+        ~fields:"authorKarma unreadableKarmaSources \
+                 post { authorKarma unreadableKarmaSources } \
+                 parent { votes authorKarma unreadableKarmaSources }"
         (comment_node_ref reply)
     in
     Alcotest.(check (list string)) label [] (error_messages response);
     let row = node_of response in
     let check_karma name expected row =
-      Alcotest.(check (option int)) (label ^ " " ^ name) expected
-        Yojson.Safe.Util.(row |> member "authorKarma" |> to_int_option)
+      let credits = number "authorKarma" row in
+      let unread = List.map Yojson.Safe.Util.to_string (rows "unreadableKarmaSources" row) in
+      let what = label ^ " " ^ name in
+      match expected with
+      | Some total ->
+          Alcotest.(check (list string)) what [] unread;
+          Alcotest.(check int) what total credits
+      | None -> Alcotest.(check (list string)) what [ "VOTES" ] unread
     in
     check_karma "reply author" alice row;
     check_karma "post author" alice (Yojson.Safe.Util.member "post" row);
@@ -615,7 +624,8 @@ let test_author_karma_for_each_reader () =
           (number "votes" root)) score;
     let post =
       read_post_root ~config ~board_reader ~fields:
-        "comments(first: 2) { edges { node { authorKarma } } }" post_id
+        "comments(first: 2) { edges { node { authorKarma unreadableKarmaSources } } }"
+        post_id
     in
     match nodes (Yojson.Safe.Util.member "comments" post) with
     | [ first; second ] ->

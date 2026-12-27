@@ -18,21 +18,22 @@ const script = await readFile(new URL('../../../addons/design-studio/skills/desi
 /** As long as what takes its place, so that the field shows as many dots. */
 const TYPED = 'crust-44'
 /** What the page knows and nobody else may: what it was given and shows nobody, and a password in sight and out of it. */
-const SECRETS = ['token-of-the-page', 'token-of-a-field', 'token-of-a-link', 'token-of-a-note', 'token-of-an-attribute', 'token-of-a-header', 'token-of-a-handler', TYPED, 'shown-crust-45']
+const SECRETS = ['token-of-the-page', 'token-of-a-field', 'token-of-a-link', 'token-of-a-note', 'token-of-an-attribute', 'token-of-a-header', 'token-of-a-handler', 'token-of-a-frame', TYPED, 'shown-crust-45']
 const PAGE = `<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="csrf-token" content="token-of-the-page"><title>주문</title><style>
 @layer base, parts;
 :root { --paper: #f4ecdc; --ink: #2a2018; --line: #b89f78 }
 @layer parts { .card { border: 2px solid var(--line); border-bottom: 9px solid var(--ink); padding: 24px; & h1 { color: var(--ink); font-size: 30px } } }
 @layer base { body { margin: 0; background: var(--paper) } .card h1 { color: red } }
 dialog::backdrop { background: rgb(40 20 0 / .5) } dialog:modal { border: 6px solid var(--line); border-radius: 20px }
+.dark, .light { display: inline-block; width: 40px; height: 40px } .dark { background: var(--ink); background-image: none } .light { background: var(--line); background-image: none }
 [data-tone=warm] { color: #713f12 } [wire\\:loading] { display: none } .note::before { content: attr(data-kind) }
 </style></head><body><!-- token-of-a-note --><main class="card" data-tone="warm" data-page='{"key":"token-of-an-attribute"}' hx-headers='{"key":"token-of-a-header"}' onclick="pay('token-of-a-handler')"><h1>느린 빵집</h1><input id="who"><input id="pass" type="password"><canvas width="90" height="60"></canvas>
-<img alt="오븐" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='30'%3E%3Cpath d='M4 28V9h32v19z' fill='%23a34f1b'/%3E%3C/svg%3E"><p class="note" data-kind="메모: ">껍질을 얇게</p><p wire:loading>보내는 중</p><a href="/bill?key=token-of-a-link">계산서</a><input type="hidden" value="token-of-a-field"><input id="again" name="password-again" style="visibility: hidden"><shelf-tag hidden></shelf-tag></main>
+<img alt="오븐" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='30'%3E%3Cpath d='M4 28V9h32v19z' fill='%23a34f1b'/%3E%3C/svg%3E"><p class="note" data-kind="메모: ">껍질을 얇게</p><p wire:loading>보내는 중</p><i class="dark"></i><i class="light"></i><input type="submit"><iframe hidden srcdoc="token-of-a-frame"></iframe><a href="/bill?key=token-of-a-link">계산서</a><input type="hidden" value="token-of-a-field"><input id="again" name="password-again" style="visibility: hidden"><shelf-tag hidden></shelf-tag></main>
 <dialog>이대로 주문할까요?</dialog><script>
 const at = id => document.getElementById(id), pen = document.querySelector('canvas').getContext('2d'), sheet = new CSSStyleSheet()
 at('who').value = '윤서'; at('pass').value = '${TYPED}'; at('again').value = 'shown-crust-45'
 pen.fillStyle = '#935'; pen.fillRect(8, 8, 40, 44)
-sheet.replaceSync('.note { background: #fff; outline: 3px dotted #935 }'); document.adoptedStyleSheets = [sheet]
+sheet.replaceSync('.note { background: var(--paper); background-image: none; border: 3px dotted var(--ink); border-left: 9px solid #935 }'); document.adoptedStyleSheets = [sheet]
 customElements.define('shelf-tag', class extends HTMLElement { constructor() { super(); this.attachShadow({ mode: 'open' }).textContent = '선반' } })
 document.querySelector('dialog').showModal(); document.activeElement.blur()
 </script></body></html>`
@@ -60,7 +61,7 @@ test('a page that runs is saved as it looks, without its secrets, and nothing is
   assert.deepEqual(asked, [])
   for (const secret of SECRETS) assert.ok(!`${saved}${about}`.includes(secret), `it gives away "${secret}"`)
   assert.equal(bytes, Buffer.byteLength(saved))
-  assert.match(about, /what the shadow root of shelf-tag draws/)
+  for (const lost of [/what the shadow root of shelf-tag draws/, /what iframe draws/, /a name in a style sheet, with its value of now in its place/]) assert.match(about, lost)
   assert.ok(saved.includes(about), 'the file does not say what was left out')
 
   const again = await draw(eyes, compose({ html: saved, css: '', lang: 'ko', parts: [], assets: new Map() }).drawn)

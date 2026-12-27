@@ -164,26 +164,25 @@ let append_user_row turn ~user_row_origin ~continuation_channel =
   | Already_persisted_upstream -> Ok ()
   | Needs_append ->
     let { payload; submission; _ } = turn in
-    Result.bind (Rows.request_id turn.rows) (fun request_id ->
-      Keeper_chat_store.append_user_message_once
-        ~base_dir:turn.base_path
-        ~keeper_name:payload.name
-        ~delivery_key:(Keeper_chat_delivery_identity.Operation request_id)
-        ~content:payload.message
-        ~attachments:payload.attachments
-        ~surface:submission.surface
-        ~speaker:submission.speaker
-        ?conversation_id:submission.conversation_id
-        ?external_message_id:submission.external_message_id
-        ?workspace_id:submission.workspace_id
-        ?sender_workspace_id:
-          (Keeper_continuation_channel.slack_sender_team_id continuation_channel)
-        ?dashboard_sender:submission.dashboard_sender
-        ?passive_quote:submission.passive_quote
-        ~mention_policy:(Keeper_chat_operation_payload.mention_policy submission.surface)
-        ~extra_mentions:submission.extra_mentions
-        ()
-      |> Result.map ignore)
+    Keeper_chat_store.append_user_message_once
+      ~base_dir:turn.base_path
+      ~keeper_name:payload.name
+      ~delivery_key:(Keeper_chat_delivery_identity.Operation (Rows.request_id turn.rows))
+      ~content:payload.message
+      ~attachments:payload.attachments
+      ~surface:submission.surface
+      ~speaker:submission.speaker
+      ?conversation_id:submission.conversation_id
+      ?external_message_id:submission.external_message_id
+      ?workspace_id:submission.workspace_id
+      ?sender_workspace_id:
+        (Keeper_continuation_channel.slack_sender_team_id continuation_channel)
+      ?dashboard_sender:submission.dashboard_sender
+      ?passive_quote:submission.passive_quote
+      ~mention_policy:(Keeper_chat_operation_payload.mention_policy submission.surface)
+      ~extra_mentions:submission.extra_mentions
+      ()
+    |> Result.map ignore
 ;;
 
 (* Whether a Keeper can take a turn lives in the registry, not on disk. The

@@ -2,7 +2,7 @@ type t = string
 
 let max_length = 128
 
-let of_string value =
+let parse ~what value =
   let length = String.length value in
   let rec valid_chars index =
     if index = length
@@ -14,15 +14,17 @@ let of_string value =
       | _ -> false
   in
   if length = 0
-  then Error "operation_id must not be empty"
+  then Error (what ^ " must not be empty")
   else if length > max_length
-  then Error "operation_id exceeds 128 bytes"
+  then Error (what ^ " exceeds 128 bytes")
   else if String.equal value "." || String.equal value ".."
-  then Error "operation_id must not be a path segment"
+  then Error (what ^ " must not be a path segment")
   else if valid_chars 0
   then Ok value
-  else Error "operation_id contains an unsupported character"
+  else Error (what ^ " contains an unsupported character")
 ;;
+
+let of_string = parse ~what:"operation_id"
 
 let to_string value = value
 let equal = String.equal

@@ -470,18 +470,13 @@ let tool_row_owners ~operation_id entries =
          | Events.Batch_bound { operation_id = bound_op; execution_id } ->
            if String.equal (Keeper_chat_operation.Operation_id.to_string bound_op) operation_id
            then (
-             match
-               Delivery.Request_id.of_string
-                 (Keeper_chat_operation.Operation_id.to_string execution_id)
-             with
-             | Ok exec_id ->
-               let batch_ids =
-                 if List.exists (Delivery.Request_id.equal exec_id) batch_ids
-                 then batch_ids
-                 else exec_id :: batch_ids
-               in
-               batch_ids, committed_keys
-             | Error _ -> batch_ids, committed_keys)
+             let exec_id = Delivery.Request_id.of_operation_id execution_id in
+             let batch_ids =
+               if List.exists (Delivery.Request_id.equal exec_id) batch_ids
+               then batch_ids
+               else exec_id :: batch_ids
+             in
+             batch_ids, committed_keys)
            else batch_ids, committed_keys
          | Events.Tool_transcript_committed { delivery_key; _ } ->
            let committed_keys =

@@ -1259,15 +1259,12 @@ let delegate_status_read ~(config : Workspace.config) ~caller (keeper_name, oper
              | None -> operation.operation_id
            in
            let reply =
-             match Keeper_chat_delivery_identity.Request_id.of_string
-               (Keeper_owner.Chat_operation.Operation_id.to_string execution_id) with
-             | Error _ ->
-               `Assoc [ "status", `String "unavailable"
-                      ; "reason", `String "invalid_delivery_identity" ]
-             | Ok request_id ->
-               let delivery_key = Keeper_chat_delivery_identity.Operation request_id in
-               completed_delegate_reply ~base_dir:config.base_path
-                 ~keeper_name ~delivery_key ~outcome_ref
+             let delivery_key =
+               Keeper_chat_delivery_identity.Operation
+                 (Keeper_chat_delivery_identity.Request_id.of_operation_id execution_id)
+             in
+             completed_delegate_reply ~base_dir:config.base_path
+               ~keeper_name ~delivery_key ~outcome_ref
            in
            `Assoc (fields @ [ "completed_reply", reply ])
          | Keeper_owner.Chat_operation.Queued, `Assoc fields ->

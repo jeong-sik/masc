@@ -170,9 +170,9 @@ let connector_input ~base_path ~clock ~keeper_name ~operation_id
   match source.connector_attachments with
   | [] -> Ok (input, false)
   | _ :: _ ->
-    let* request_id = Keeper_chat_delivery_identity.Request_id.of_string
-        (Keeper_chat_operation.Operation_id.to_string operation_id) in
-    let delivery_key = Keeper_chat_delivery_identity.Operation request_id in
+    let delivery_key =
+      Keeper_chat_delivery_identity.Operation
+        (Keeper_chat_delivery_identity.Request_id.of_operation_id operation_id) in
     let* row_id =
       Keeper_chat_store.accepted_user_row_id ~base_dir:base_path ~keeper_name ~delivery_key
       |> Result.map_error (store_error "The accepted connector message cannot be located")
@@ -328,22 +328,18 @@ let operation_payload_of_json ?base_path ?connector_source ?batch
         input.user_blocks
     else raw_message
   in
-  let* passive =
+  let passive =
     match connector_source with
     | Some (base_path, _) when String.trim source.channel_user_id <> "" ->
-      let* request_id =
-        invalid
-          (Keeper_chat_delivery_identity.Request_id.of_string
-             (Keeper_chat_operation.Operation_id.to_string operation_id))
-      in
-      Ok
-        (Server_discord_turn_context.passive
-           ~base_path
-           ~keeper_name
-           ~succeeded:(operation_succeeded ~base_path ~keeper_name)
-           ~delivery_key:(Keeper_chat_delivery_identity.Operation request_id)
-           source)
-    | Some _ | None -> Ok Server_discord_turn_context.No_passive_rows
+      Server_discord_turn_context.passive
+        ~base_path
+        ~keeper_name
+        ~succeeded:(operation_succeeded ~base_path ~keeper_name)
+        ~delivery_key:
+          (Keeper_chat_delivery_identity.Operation
+             (Keeper_chat_delivery_identity.Request_id.of_operation_id operation_id))
+        source
+    | Some _ | None -> Server_discord_turn_context.No_passive_rows
   in
   (match passive with
    | Server_discord_turn_context.Passive_unread detail ->
@@ -553,10 +549,10 @@ let persist_batch_user_rows ~base_dir ~keeper_name ~input_marker ~chat_writer me
       match source.user_row_origin with
       | Keeper_chat_store.Already_persisted_upstream -> Ok included
       | Needs_append ->
-        let* request_id = Keeper_chat_delivery_identity.Request_id.of_string
-          (Keeper_chat_operation.Operation_id.to_string operation.operation_id) in
         Keeper_chat_store.append_user_message_once ~base_dir ~keeper_name
-          ~delivery_key:(Keeper_chat_delivery_identity.Operation request_id)
+          ~delivery_key:
+            (Keeper_chat_delivery_identity.Operation
+               (Keeper_chat_delivery_identity.Request_id.of_operation_id operation.operation_id))
           ~content:decoded.payload.Server_keeper_chat_request.message ~attachments:decoded.payload.Server_keeper_chat_request.attachments
           ~surface:source.surface
           ~speaker:(Server_keeper_chat_request.chat_speaker_of_request ~chat_writer decoded.payload)

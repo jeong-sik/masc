@@ -66,7 +66,7 @@ let kept_of_reply ~waits ~turn_outcome ~reply =
 type t =
   { base_path : string
   ; keeper_name : string
-  ; request_id : (Keeper_chat_delivery_identity.Request_id.t, string) result
+  ; request_id : Keeper_chat_delivery_identity.Request_id.t
   ; run : (Transcript.run, string) result
   ; surface : Surface_ref.t
   ; conversation_id : string option
@@ -86,9 +86,7 @@ let create ~base_path ~keeper_name ~operation_id ~surface ~conversation_id =
   in
   { base_path
   ; keeper_name
-  ; request_id =
-      Keeper_chat_delivery_identity.Request_id.of_string
-        (Keeper_chat_operation.Operation_id.to_string operation_id)
+  ; request_id = Keeper_chat_delivery_identity.Request_id.of_operation_id operation_id
   ; run
   ; surface
   ; conversation_id
@@ -115,16 +113,15 @@ let write t ?blocks ?turn_ref ?reply_capture ~tool_calls settlement =
     | None -> Keeper_turn_preview_owner.current_turn_ref ()
   in
   let* run = t.run in
-  let* operation_id = t.request_id in
-  Transcript.persist ~base_dir:t.base_path ~keeper_name:t.keeper_name ~operation_id ~run
-    ~settlement ~tool_calls ~surface:t.surface ?conversation_id:t.conversation_id ?blocks
-    ?turn_ref ?reply_capture ?stream_lifecycle:(stream_lifecycle settlement) ()
+  Transcript.persist ~base_dir:t.base_path ~keeper_name:t.keeper_name
+    ~operation_id:t.request_id ~run ~settlement ~tool_calls ~surface:t.surface
+    ?conversation_id:t.conversation_id ?blocks ?turn_ref ?reply_capture
+    ?stream_lifecycle:(stream_lifecycle settlement) ()
 ;;
 
 let committed_tool_events t tool_calls =
   let open Result.Syntax in
   let* run = t.run in
-  let* operation_id = t.request_id in
   Transcript.committed_tool_events ~base_dir:t.base_path ~keeper_name:t.keeper_name
-    ~operation_id ~run tool_calls
+    ~operation_id:t.request_id ~run tool_calls
 ;;

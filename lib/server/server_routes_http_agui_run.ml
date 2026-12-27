@@ -140,8 +140,10 @@ let snapshot ~base_path ~keeper_name pending =
     | None -> Ok None
     | Some { operation_id; text } ->
       let id = Keeper_chat_operation.Operation_id.to_string operation_id in
-      let* request_id = Keeper_chat_delivery_identity.Request_id.of_string id in
-      let delivery_key = Keeper_chat_delivery_identity.Operation request_id in
+      let delivery_key =
+        Keeper_chat_delivery_identity.Operation
+          (Keeper_chat_delivery_identity.Request_id.of_operation_id operation_id)
+      in
       let* written =
         Keeper_chat_store.accepted_user_row_id ~base_dir:base_path ~keeper_name ~delivery_key
       in
@@ -266,9 +268,10 @@ let recorded ~base_path ~keeper_name (operation : Keeper_chat_operation.t) =
     let* decoded = Keeper_chat_operation_payload.input_of_json input in
     Ok (Recorded_input decoded.message)
   | None ->
-    let id = Keeper_chat_operation.Operation_id.to_string operation.operation_id in
-    let* request_id = Keeper_chat_delivery_identity.Request_id.of_string id in
-    let delivery_key = Keeper_chat_delivery_identity.Operation request_id in
+    let delivery_key =
+      Keeper_chat_delivery_identity.Operation
+        (Keeper_chat_delivery_identity.Request_id.of_operation_id operation.operation_id)
+    in
     let* row = Keeper_chat_store.accepted_user_row ~base_dir:base_path ~keeper_name ~delivery_key in
     (match row with
      | None -> Ok Nothing_recorded

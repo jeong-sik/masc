@@ -5,6 +5,7 @@ module Request_id : sig
   type t
 
   val of_string : string -> (t, string) result
+  val of_operation_id : Keeper_operation_id.t -> t
   val to_string : t -> string
   val equal : t -> t -> bool
 end

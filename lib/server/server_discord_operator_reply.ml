@@ -364,10 +364,8 @@ let announce_settled ~base_path ~keeper_name ~operation_id =
    a source; the reply was still delivered. *)
 let record_delivered ~base_path ~keeper_name ~operation_id place sent =
   let appended =
-    let* operation_id =
-      Keeper_chat_delivery_identity.Request_id.of_string (Keeper_operation_id.to_string operation_id)
-    in
-    Keeper_chat_store.append_operator_reply_once ~base_dir:base_path ~keeper_name ~operation_id
+    Keeper_chat_store.append_operator_reply_once ~base_dir:base_path ~keeper_name
+      ~operation_id:(Keeper_chat_delivery_identity.Request_id.of_operation_id operation_id)
       ?operator:sent.operator ~content:sent.content ~surface:place.surface
       ?conversation_id:place.conversation_id ?blocks:sent.blocks ()
   in

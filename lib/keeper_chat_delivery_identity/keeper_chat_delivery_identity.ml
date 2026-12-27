@@ -1,33 +1,11 @@
 (** Exact identities shared by Keeper delivery producers and consumers. *)
 module Request_id = struct
-  type t = string
+  type t = Keeper_operation_id.t
 
-  let max_length = 128
-
-  let of_string value =
-    let length = String.length value in
-    let rec valid_chars index =
-      if index = length
-      then true
-      else
-        match value.[index] with
-        | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_' | '-' | '.' ->
-          valid_chars (index + 1)
-        | _ -> false
-    in
-    if length = 0
-    then Error "Keeper request id must not be empty"
-    else if length > max_length
-    then Error "Keeper request id exceeds 128 bytes"
-    else if String.equal value "." || String.equal value ".."
-    then Error "Keeper request id must not be a path segment"
-    else if valid_chars 0
-    then Ok value
-    else Error "Keeper request id contains an unsupported character"
-  ;;
-
-  let to_string value = value
-  let equal = String.equal
+  let of_string = Keeper_operation_id.parse ~what:"Keeper request id"
+  let of_operation_id operation_id = operation_id
+  let to_string = Keeper_operation_id.to_string
+  let equal = Keeper_operation_id.equal
 end
 
 type approval_input_binding =

@@ -4,12 +4,10 @@ module Operation = Keeper_chat_operation
 
 (* A turn that failed leaves its notice in the same slot, under another role. *)
 let find ~base_path ~keeper_name (ran : Operation.t) =
-  let* request_id =
-    Identity.Request_id.of_string (Operation.Operation_id.to_string ran.operation_id)
-  in
   let* row_id =
     Keeper_chat_store_transcript_index.delivered_row_id ~base_dir:base_path ~keeper_name
-      { Identity.delivery_key = Identity.Operation request_id
+      { Identity.delivery_key =
+          Identity.Operation (Identity.Request_id.of_operation_id ran.operation_id)
       ; transcript_slot = Identity.Terminal_result
       }
   in

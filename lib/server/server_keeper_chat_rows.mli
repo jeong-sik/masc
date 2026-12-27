@@ -54,7 +54,7 @@ val create :
     it reads which run this is from the claim, and the dispatch consumes that. A
     claim that cannot be read is the error of every later write. *)
 
-val request_id : t -> (Keeper_chat_delivery_identity.Request_id.t, string) result
+val request_id : t -> Keeper_chat_delivery_identity.Request_id.t
 
 val write :
   t ->

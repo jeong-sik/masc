@@ -119,7 +119,7 @@ function project(current) {
     const { track, attacks, positions } = line
     const board = line.board ??= fretboard(current, pos, staff, positions)
     const voices = staff.bars[pos.bar].voices
-    const beats = voices[integer(pos.voice, 0, Math.max(0, voices.length - 1), '성부')]?.beats ?? []
+    const beats = voices[integer(pos.voice, 0, 3, '성부')]?.beats ?? []
     const beat = beats[integer(pos.beat, 0, Math.max(0, beats.length - 1), '박')]
     const tick = bars[pos.bar].tick + (beat?.displayStart ?? 0)
     if (!Number.isSafeInteger(tick) || tick < bars[pos.bar].tick || tick >= bars[pos.bar].end)

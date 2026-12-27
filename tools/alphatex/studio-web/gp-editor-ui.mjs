@@ -29,6 +29,10 @@ export function shell(host) {
       <button data-gp="after" aria-label="다음 마디">›</button>
       <button data-gp="entry" title="악보에서 ↑↓로 줄을 고르고 숫자로 프렛을 입력합니다. Enter로 확정합니다." hidden></button>
       <button data-gp="span" aria-label="마디 구간 편집"></button>
+      <select data-gp="unit" aria-label="악보에서 드래그할 때">
+        <option value="bars">마디 선택</option><option value="beats">박 선택</option>
+        <option value="string">운지 이동</option>
+      </select>
       <label>성부<select data-gp="voice"></select></label><label>박<select data-gp="beat"></select></label>
       <button data-gp="meter" aria-label="성부의 박자 확인"></button>
       <label>음표<select data-gp="note"></select></label>
@@ -73,14 +77,15 @@ export function locate(ui, score, request) {
   standard.disabled = !part.staves.some(s => s.showStandardNotation)
   if (ui.profile.selectedOptions[0]?.disabled) ui.profile.value = 'score-tab'
   const bar = bounded(request.bar, stave.bars), measure = stave.bars[bar]
-  const voice = bounded(request.voice, measure.voices)
+  const slots = Array.from({ length: 4 }, (_, i) => String(i + 1) + (measure.voices[i] && !measure.voices[i].isEmpty ? '' : ' · 빈 성부'))
+  const voice = bounded(request.voice, slots)
   const beats = measure.voices[voice]?.beats ?? []
   const beat = bounded(request.beat, beats), heads = beats[beat]?.notes ?? []
   const note = request.note === -1 && heads.length ? -1 : bounded(request.note, heads)
   options(ui.track, score.tracks.map((t, i) => (i + 1) + ' · ' + t.name), track)
   options(ui.staff, part.staves.map((_, i) => '보표 ' + (i + 1)), staff)
   ui.staff.hidden = part.staves.length === 1
-  options(ui.voice, measure.voices.map((_, i) => String(i + 1)), voice)
+  options(ui.voice, slots, voice)
   options(ui.beat, beats.map((b, i) => (i + 1) + (b.isRest ? ' · 쉼' : '')), beat)
   options(ui.note, heads.map(n => n.isStringed
     ? (stave.tuning.length + 1 - n.string) + '번 줄 · ' + n.fret + '프렛'

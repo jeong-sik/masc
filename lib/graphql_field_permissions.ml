@@ -87,6 +87,10 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Query", "memoryDiff", Holds Masc_domain.CanReadState)
   ; ("Query", "configSchema", Holds Masc_domain.CanAdmin)
   ; ("Query", "taskInspection", Holds Masc_domain.CanReadState)
+  (* A plan can only be reached through taskInspection. Its body also
+     requires the permission that reads it through masc_run_get. *)
+  ; ("TaskInspectionBacklog", "runPlan", Holds Masc_domain.CanBroadcast)
+  ; ("TaskInspectionArchive", "runPlan", Holds Masc_domain.CanBroadcast)
   ; ("Query", "setupInventory", Holds Masc_domain.CanAdmin)
   ; ("Query", "dashboardShell", Holds Masc_domain.CanReadState)
   ; ("Query", "hostDisk", Holds Masc_domain.CanReadState)

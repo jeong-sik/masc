@@ -248,7 +248,8 @@ let update_plan config ~task_id ~revise =
 
 (* Selecting an explicit revision never creates a run. Capture the head
    once: older records cannot be replaced once that head is committed. *)
-let select config ~task_id ~number =
+let read_revision config ~task_id ~revision:number =
+  let* task_id = validate_task_id task_id in
   let* head = current config task_id in
   match head with
   | None -> Error (Missing_revision { task_id; revision = number })
@@ -263,10 +264,10 @@ let select config ~task_id ~number =
     | Some _ | None -> Error (Invalid_run { task_id; path })
 
 let get ?agent_name ?revision config ~task_id =
-  let* task_id = validate_task_id task_id in
   let+ run = match revision with
-    | Some number -> select config ~task_id ~number
+    | Some number -> read_revision config ~task_id ~revision:number
     | None ->
+      let* task_id = validate_task_id task_id in
       with_run_lock config ~task_id (fun () ->
         let* found = current config task_id in
         match found with

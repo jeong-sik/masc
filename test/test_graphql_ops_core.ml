@@ -2,7 +2,7 @@
     - [Query.memoryDiff]
     - [Query.configSchema]
     - [Query.taskInspection]
-    - [Task.history], read through the Task that [taskInspection] returns
+    - [Task.history] and [runPlan] under [taskInspection]
 
     Verifies RBAC ([CanReadState] vs [CanAdmin], [FORBIDDEN] extensions vs
     plain [Failed] input/config errors), per-Keeper privacy on [memoryDiff],
@@ -344,7 +344,7 @@ let test_task_inspection () =
 ;;
 
 (* ------------------------------------------------------------------------- *)
-(* 4. Task.history                                                           *)
+(* 4. Task plans and history                                                  *)
 (* ------------------------------------------------------------------------- *)
 
 let add_history_task config =
@@ -354,6 +354,146 @@ let add_history_task config =
   with
   | Ok created -> created.task_id
   | Error err -> Alcotest.fail (Workspace.add_task_error_to_string err)
+;;
+
+let inspect_plan ~config ~caller ~task_id ?revision () =
+  let argument =
+    match revision with
+    | None -> ""
+    | Some number -> Printf.sprintf "(revision: %S)" number
+  in
+  let selection =
+    Printf.sprintf
+      {|runPlan%s {
+          __typename
+          ... on TaskPlanNotStarted { taskId }
+          ... on TaskPlanRevision { taskId revision previousRevision plan updatedAt }
+          ... on TaskPlanUnavailable { taskId reason }
+        }|} argument
+  in
+  exec_api ~config ~caller
+    (Printf.sprintf
+       {|{ taskInspection(taskId: %S) {
+          __typename
+          ... on TaskInspectionBacklog { %s }
+          ... on TaskInspectionArchive { %s }
+       } }|} task_id selection selection)
+;;
+
+let require_saved = function
+  | Ok (_ : Run_eio.run_record) -> ()
+  | Error detail -> Alcotest.fail (Run_eio.error_to_string detail)
+;;
+
+let test_read_committed_plan () =
+  with_workspace @@ fun ~base_path:_ ~config ->
+  let task_id = add_history_task config in
+  let worker = make_worker_caller () in
+  let read_only =
+    let permission_set_id =
+      match Authz_types.Permission_set_id.of_string "ps-task-plan-read-only" with
+      | Ok id -> id
+      | Error _ -> Alcotest.fail "invalid test permission set"
+    in
+    { worker with Auth_gate.narrowing =
+        Auth.Narrowed_by
+          { permission_set_id; name = "read-only";
+            permissions = Authz_permission_set_event.Permissions.of_list [ Masc_domain.CanReadState ] } }
+  in
+  let read_only_pat =
+    let open Authz_types in
+    { worker with Auth_gate.pat_binding =
+        Pat_binding.Pat
+          { Pat_scope.scope =
+              { Authorization_scope.runtimes = Runtime_scope.all
+              ; channels = Channel_scope.all
+              ; allowed_effects = Effect_scope.only (Effect.Set.singleton Effect.Read_state) }
+          ; expires_at = None } }
+  in
+  let check_denied caller =
+    let ordinary =
+      exec_api ~config ~caller
+        (Printf.sprintf "{ taskInspection(taskId: %S) { __typename } }" task_id)
+    in
+    Alcotest.(check int) "can read task detail" 0 (List.length (error_list ordinary));
+    assert_forbidden "cannot also read its plan"
+      (inspect_plan ~config ~caller ~task_id ())
+  in
+  let inspect ?revision expected =
+    let answer = inspect_plan ~config ~caller:worker ~task_id ?revision () in
+    Alcotest.(check int) "typed plan answer" 0 (List.length (error_list answer));
+    let open Yojson.Safe.Util in
+    let row = answer |> member "data" |> member "taskInspection" in
+    Alcotest.(check string) "task location" expected (member "__typename" row |> to_string);
+    let plan = member "runPlan" row in
+    Alcotest.(check string) "same task" task_id (member "taskId" plan |> to_string);
+    plan
+  in
+  let backlog = "TaskInspectionBacklog" in
+  let current_path = Run_eio.run_json_path config task_id in
+  let empty = inspect backlog in
+  Alcotest.(check string) "no plan" "TaskPlanNotStarted"
+    Yojson.Safe.Util.(empty |> member "__typename" |> to_string);
+  Alcotest.(check bool) "reading starts no run" false (Sys.file_exists current_path);
+  require_saved (Run_eio.init config ~task_id ~agent_name:(Some "author"));
+  let save text = require_saved (Run_eio.update_plan config ~task_id ~revise:(Fun.const text)) in
+  save "first\nplan";
+  save "second";
+  let before = Fs_compat.load_file current_path in
+  let check_plan (row : Yojson.Safe.t) number previous text =
+    let open Yojson.Safe.Util in
+    Alcotest.(check string) "requested plan" text (row |> member "plan" |> to_string);
+    Alcotest.(check string) "exact number" number (row |> member "revision" |> to_string);
+    Alcotest.(check (option string)) "previous number" previous
+      (row |> member "previousRevision" |> to_string_option)
+  in
+  List.iter check_denied [ read_only; read_only_pat ];
+  check_plan (inspect backlog) "2" (Some "1") "second";
+  check_plan (inspect ~revision:"1" backlog) "1" (Some "0") "first\nplan";
+  check_plan (inspect ~revision:"0" backlog) "0" None "";
+  List.iter (fun (revision, reason) ->
+      let row = inspect ~revision backlog in
+      Alcotest.(check string) "no substitution" reason
+        Yojson.Safe.Util.(row |> member "reason" |> to_string))
+    [ "3", "REVISION_NOT_FOUND"; "-1", "INVALID_REVISION"; "01", "INVALID_REVISION" ];
+  Alcotest.(check string) "inspection did not restore a revision" before
+    (Fs_compat.load_file current_path);
+  let tasks = Workspace_backlog.read_backlog config in
+  (match Workspace_task_id.append_archive_tasks config tasks.tasks with
+   | Ok () -> ()
+   | Error detail -> Alcotest.fail detail);
+  Workspace_backlog.write_backlog config { tasks with tasks = [] };
+  let archive = "TaskInspectionArchive" in
+  List.iter check_denied [ read_only; read_only_pat ];
+  check_plan (inspect ~revision:"1" archive) "1" (Some "0") "first\nplan";
+  Fs_compat.save_file current_path "{}";
+  let unreadable = inspect archive in
+  Alcotest.(check string) "no fabricated plan on corruption" "UNREADABLE"
+    Yojson.Safe.Util.(unreadable |> member "reason" |> to_string);
+  Alcotest.(check string) "damaged record is untouched" "{}" (Fs_compat.load_file current_path)
+;;
+
+let test_plan_without_task () =
+  with_workspace @@ fun ~base_path:_ ~config ->
+  let deleted = add_history_task config in
+  (match Workspace.delete_task_r config ~task_id:deleted with
+   | Ok Workspace.Task_deleted -> ()
+   | Ok (Workspace.Task_already_absent | Workspace.Task_delete_cleanup_failed _) ->
+       Alcotest.fail "expected a deletion receipt"
+   | Error detail -> Alcotest.fail (Masc_domain.show_masc_error detail));
+  let check (task_id, expected) =
+    (* The run store can hold a plan independently of the task backlog. *)
+    require_saved (Run_eio.init config ~task_id ~agent_name:None);
+    require_saved (Run_eio.update_plan config ~task_id ~revise:(Fun.const "orphan plan"));
+    let result = inspect_plan ~config ~caller:(make_worker_caller ()) ~task_id () in
+    Alcotest.(check int) "inspection succeeded" 0 (List.length (error_list result));
+    let open Yojson.Safe.Util in
+    let row = result |> member "data" |> member "taskInspection" in
+    Alcotest.(check string) "no task to inspect" expected (row |> member "__typename" |> to_string);
+    Alcotest.(check bool) "plan not returned" false (List.mem_assoc "runPlan" (to_assoc row))
+  in
+  List.iter check
+    [ deleted, "TaskInspectionDeletionRecorded"; "task-805", "TaskInspectionNotObserved" ]
 ;;
 
 (* One day of the Task ledger, one line per row. *)
@@ -559,7 +699,10 @@ let () =
             test_config_schema_authz_redaction_and_targets
         ] )
     ; ( "task_inspection"
-      , [ Alcotest.test_case "validation and a backlog task" `Quick test_task_inspection ] )
+      , [ Alcotest.test_case "validation and a backlog task" `Quick test_task_inspection
+        ; Alcotest.test_case "committed plans on live and archived tasks" `Quick test_read_committed_plan
+        ; Alcotest.test_case "orphan plans are not task details" `Quick test_plan_without_task
+        ] )
     ; ( "task_history"
       , [ Alcotest.test_case "pages by edge cursors" `Quick test_task_history_connection
         ; Alcotest.test_case "a damaged row is counted and an unread ledger is an error" `Quick

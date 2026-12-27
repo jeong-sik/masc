@@ -162,12 +162,13 @@ let a_flaw_is_told (_ : string) =
   let ink = line "ink" (Under Colour) ~needs:[ "paper" ] and paper = line "paper" (Under Colour) in
   let promise = line "keep contrast(ink, paper)" (Promise (Some Colour)) ~needs:[ "ink"; "paper" ] in
   check "each after what it needs" "paper ink" (order [ promise; ink; paper ]);
-  check "a name of a promise" "keep contrast(ink, paper) lacks paper" (order [ line "ink" (Under Colour); promise ]);
+  check "a promise about a name that is not there" "ink" (order [ line "ink" (Under Colour); promise ]);
   check "a circle" "a circle of ink paper" (order [ ink; line "paper" (Under Colour) ~needs:[ "ink" ] ]);
   check "one name for the page" "title.size and title-size are --title-size"
     (order [ line "title.size" (Under Scale); paper; line "title-size" (Under Scale) ]);
-  check "a line that cannot be read" "1 cannot be read"
-    (order [ paper; { ink with text = { written = "ink = ?"; wrong = Some "?" } } ]);
+  let wrong (line : line) = { line with text = { line.text with wrong = Some "?" } } in
+  check "a promise that cannot be read" "paper ink" (order [ paper; ink; wrong promise ]);
+  check "a line that cannot be read" "1 cannot be read" (order [ paper; wrong ink; promise ]);
   refused (amend [ Laws.Drop "rule" ] (foundation [ paper ]))
 
 (* What a Keeper is handed over must not be refused when it comes. *)
@@ -190,8 +191,8 @@ let a_flaw_is_mended (_ : string) =
     | Error name -> Alcotest.fail ("there is no " ^ name)
     | Ok mended -> Alcotest.(check bool) "it is in order then" true (Result.is_ok (order (Some mended))) in
   let ink = line "ink" (Under Colour) ~needs:[ "paper" ] in
-  mends "names and promises" [ "paper = 1"; "drop keep sizes = ?"; "keep 1" ] [ wrong "paper" (Under Colour); ink; promise ];
-  mends "one line written twice" [ "drop keep sizes = ?"; "keep 1" ] [ promise; promise ];
+  mends "names and promises, each once" [ "paper = 1"; "drop keep sizes = ?"; "keep 1" ]
+    [ wrong "paper" (Under Colour); ink; promise; promise ];
   mends "one name for the page" [ "drop title-size" ]
     [ line "title.size" (Under Scale); wrong "title-size" (Under Scale) ];
   mends "a name that nobody decides" [ "ink = 1" ] [ ink ]

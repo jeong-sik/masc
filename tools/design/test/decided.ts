@@ -10,7 +10,8 @@ export function decided(source: string): Decided {
   assert.ok(read.ok, JSON.stringify(read))
   const order = orderOf(needs(read.value))
   assert.ok(order.kind === 'ordered')
-  const values = settle(read.value, order.names)
-  assert.ok(values.ok, JSON.stringify(values))
-  return { read: read.value, values: values.value }
+  const settled = settle(read.value, order.names)
+  assert.ok(settled.ok, JSON.stringify(settled))
+  assert.deepEqual(settled.value.read.unmeasurable, [])
+  return settled.value
 }

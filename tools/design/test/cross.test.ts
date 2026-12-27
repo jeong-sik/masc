@@ -9,9 +9,9 @@ const read = (source: string): Foundation => { const f = readFoundation(source);
 const valuesOf = (foundation: Foundation) => {
   const order = orderOf(needs(foundation))
   assert.ok(order.kind === 'ordered', JSON.stringify(order))
-  const values = settle(foundation, order.names)
-  assert.ok(values.ok, JSON.stringify(values))
-  return values.value
+  const settled = settle(foundation, order.names)
+  assert.ok(settled.ok, JSON.stringify(settled))
+  return settled.value.values
 }
 
 const clay = read(`foundation clay

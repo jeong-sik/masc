@@ -2,7 +2,7 @@
 // one after what it needs.
 import { type Colour, clear, contrast, mix } from './colour.ts'
 import { type Expression, hasRange, namesIn, Refusal, refuse, type Span, type Unit, type Value } from './expression.ts'
-import { type Facet, type Foundation, needsOf, type Problem, type Read, SCREEN } from './foundation.ts'
+import { type Facet, type Foundation, type Keep, needsOf, type Problem, type Read, SCREEN } from './foundation.ts'
 
 export interface Settled {
   readonly light: Value
@@ -89,8 +89,18 @@ export function compute(expression: Expression, look: (name: string) => Value): 
 /** Whether what is below it shows, on a light screen or on a dark one. */
 const sheer = ({ light, dark }: Settled) => [light, dark].some(value => value?.kind === 'colour' && value.colour.a < 1)
 
-/** Computes every value in this order, which names each one after what it needs. */
-export function settle(foundation: Foundation, names: readonly string[]): Read<Values> {
+/** What is in the way of measuring a promise about these colours. */
+const inTheWay = ({ measure, of }: Keep, values: Values): string[] => of.flatMap((wanted, at) => {
+  const value = values.get(wanted)
+  if (!value) return [`no line decides ${wanted}`]
+  if (value.light.kind !== 'colour') return [`${wanted} is not a colour`]
+  // The first colour of a contrast stands on the second. What lies below any other is written nowhere.
+  if (sheer(value) && measure === 'area') return [`${wanted} lets through what is below it, so the picture shows other colours in its place. Decide ${SOLID}, and name that`]
+  return sheer(value) && at > 0 ? [`the second name is the ground, and ${wanted} lets through what is below it. Name the ground there, or decide ${SOLID}, and name that`] : []
+})
+
+/** Computes every value in this order, which names each one after what it needs. With them it is known which promises can be measured, and the others are set aside. */
+export function settle(foundation: Foundation, names: readonly string[]): Read<{ readonly read: Foundation; readonly values: Values }> {
   const values = new Map<string, Settled>(), problems: Problem[] = []
   const written = new Map(foundation.definitions.map(d => [d.name, d]))
   for (const name of names) {
@@ -120,19 +130,10 @@ export function settle(foundation: Foundation, names: readonly string[]): Read<V
     const why = 'this grows with the screen, and screen has one width. Write one length here, or two widths there, as in "390px..1440px"'
     problems.push(...foundation.definitions.filter(d => d.name !== SCREEN && [d.value, d.dark].some(hasRange)).map(({ line }) => ({ line, why })))
   }
-  for (const { line, measure, of } of foundation.promises) {
-    for (const [at, wanted] of of.entries()) {
-      const value = values.get(wanted)
-      // A line that came to nothing is told above.
-      if (!value && written.has(wanted)) continue
-      if (!value) problems.push({ line, why: `no line decides ${wanted}, which this promise names` })
-      else if (value.light.kind !== 'colour') problems.push({ line, why: `${wanted} is not a colour` })
-      // The first colour of a contrast stands on the second. What lies below any other is written nowhere.
-      else if (sheer(value) && measure === 'area') problems.push({ line, why: `${wanted} lets through what is below it, so the picture shows other colours in its place. Decide ${SOLID}, and name that` })
-      else if (sheer(value) && at > 0) problems.push({ line, why: `the second name is the ground, and ${wanted} lets through what is below it. Name the ground there, or decide ${SOLID}, and name that` })
-    }
-  }
-  return problems.length ? { ok: false, problems } : { ok: true, value: values }
+  if (problems.length) return { ok: false, problems }
+  const judged = foundation.promises.map(promise => ({ promise, why: inTheWay(promise, values).join('; ') }))
+  const others = judged.filter(({ why }) => why).map(({ promise: { line, text, because }, why }) => ({ line, text: `keep ${text}${because ? ` because ${because}` : ''}`, why }))
+  return { ok: true, value: { read: { ...foundation, promises: judged.filter(({ why }) => !why).map(({ promise }) => promise), unmeasurable: [...foundation.unmeasurable, ...others] }, values } }
 }
 
 /** The screens a range of values runs between when a foundation names none. */

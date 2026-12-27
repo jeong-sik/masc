@@ -10,6 +10,7 @@ import { type Frame, type Seen, TALLEST } from './eyes/look.ts'
 import { sayUnread } from './eyes/unread.ts'
 import { few } from './few.ts'
 import type { Unheld } from './fonts.ts'
+import type { Unmeasurable } from './foundation.ts'
 import { lengthOf, nameOf } from './frames.ts'
 import type { Bound, Reading } from './protocol.ts'
 import { partOf, type Stray } from './stray.ts'
@@ -26,8 +27,11 @@ const group = (title: string, lines: readonly string[]) => (lines.length ? [titl
 export const pageless = ({ specimen }: Made): string[] =>
   (specimen ? ['there is no page yet, so this is a specimen of what is decided; promises about a page are measured once there is one'] : [])
 
-/** What the draft refers to and is not there. A picture that stands empty tells of its file itself. */
-export function lackingIn({ shown, unnamed, missing, parts, misplaced, vain, refused }: Pick<Made, 'shown' | 'unnamed' | 'missing' | 'parts' | 'misplaced' | 'vain' | 'refused'>): string[] {
+/** A promise that stands in the foundation, and that no drawing was held to. */
+export const sayUnmeasurable = ({ text, why }: Unmeasurable): string => `"${text}" is not measured: ${why}. Take it out with "drop ${text}"`
+
+/** What the draft refers to and is not there, and what it asks for and nobody can do. A picture that stands empty tells of its file itself. */
+export function lackingIn({ shown, unmeasurable, unnamed, missing, parts, misplaced, vain, refused }: Pick<Made, 'shown' | 'unmeasurable' | 'unnamed' | 'missing' | 'parts' | 'misplaced' | 'vain' | 'refused'>): string[] {
   const told = new Set(shown.flatMap(({ seen }) => seen.facts.pictures.map(p => p.lost))), files = new Map(missing.map(name => [`asset:${name}`, name]))
   const unmoved = new Map(shown.flatMap(({ seen }) => seen.facts.unmoved.map(({ name, at }) => [name, at] as const)))
   /** What is wrong in the text of a part is told by its place there, as `day-row/e2`, and once, however often the part is used. */
@@ -37,6 +41,7 @@ export function lackingIn({ shown, unnamed, missing, parts, misplaced, vain, ref
     some([...Map.groupBy(all, one => say('', one)).values()].map(same => say(few([...new Set(same.map(({ at }) => where(at)))]), same[0]!)))
   return [
     ...some(unnamed.map(name => `var(${name}) has no value: no line of the foundation decides it`)),
+    ...some(unmeasurable.map(sayUnmeasurable)),
     ...some([...unmoved].map(([name, at]) => `there is no @keyframes named ${name}, so nothing moves by it (${at})`)),
     ...[...files].filter(([address]) => !told.has(address)).map(([, name]) => `there is no picture named ${name}: send its file in pictures`),
     ...parts.unknown.map(name => `there is no part named ${name}: send it in parts`),

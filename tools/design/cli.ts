@@ -44,7 +44,7 @@ import type { Answers, Case, State, Stress } from './src/protocol.ts'
 import { remember } from './src/remember.ts'
 import { pageFor } from './src/specimen.ts'
 import { type Hand, type Job, type Made, openHand } from './src/studio.ts'
-import { tell } from './src/tell.ts'
+import { sayUnmeasurable, tell } from './src/tell.ts'
 import { tellCases } from './src/tell-cases.ts'
 import { tellMoments, tellStill } from './src/tell-moments.ts'
 import { tellNothing, tellStates } from './src/tell-states.ts'
@@ -53,7 +53,7 @@ import type { Asset } from './src/compose.ts'
 import type { Part } from './src/expand.ts'
 import { readCases, readEdits, readMoments, readState, readStress } from './src/serve/questions.ts'
 import { Refused } from './src/serve/refused.ts'
-import { settle, type Values } from './src/values.ts'
+import { settle } from './src/values.ts'
 import { wantedBy } from './src/wanted.ts'
 
 const { positionals, values } = parseArgs({
@@ -75,7 +75,9 @@ async function foundationAt(path: string): Promise<Foundation> {
   return found.ok ? found.value : stop(found.problems.map(p => `${path}, line ${p.line}: ${p.why}`).join('\n'))
 }
 
-function valued(foundation: Foundation): Values {
+type Decided = NonNullable<Job['foundation']>
+
+function valued(foundation: Foundation): Decided {
   const order = orderOf(needs(foundation))
   if (order.kind === 'missing') return stop(`${order.name} needs ${order.wanted}, which no line decides`)
   if (order.kind === 'circle') return stop(`these names need each other: ${order.names.join(', ')}`)
@@ -107,10 +109,9 @@ const editsIn = (text: string) => typed(() => readEdits(JSON.parse(text)))
 /** A page with the parts and the values that it is drawn with. */
 type Draft = Pick<Job, 'html' | 'parts' | 'foundation'>
 
-async function decidedAt(path: string): Promise<NonNullable<Draft['foundation']>> {
-  const read = await foundationAt(path)
-  return { read, values: valued(read) }
-}
+const decidedAt = async (path: string): Promise<Decided> => valued(await foundationAt(path))
+/** For what draws nothing. A drawing tells of them itself. */
+const warnOf = ({ read }: Decided): void => { for (const one of read.unmeasurable) process.stderr.write(`${sayUnmeasurable(one)}\n`) }
 
 /** What a foundation is kept in. */
 const FOUNDATION = '.txt'
@@ -258,13 +259,16 @@ else switch (verb) {
   }
   case 'lift': await (NAME.test(more ?? '') ? read(file, more ?? '') : stop('say what the foundation is called, such as slow-bread')); break
   case 'differ': await compare(file, more ?? '[]'); break
-  case 'values':
-    for (const [name, { light, dark }] of valued(await foundationAt(file))) say(`${name.padEnd(16)} ${describe(light)}${dark ? ` | dark: ${describe(dark)}` : ''}`)
+  case 'values': {
+    const decided = await decidedAt(file)
+    for (const [name, { light, dark }] of decided.values) say(`${name.padEnd(16)} ${describe(light)}${dark ? ` | dark: ${describe(dark)}` : ''}`)
+    warnOf(decided)
     break
+  }
   case 'cross': {
     const taken = await Promise.all(FACETS.flatMap(facet => { const from = values[facet]; return from ? [foundationAt(from).then(f => ({ facet, from: f }))] : [] }))
     const base = await foundationAt(file), made = cross(values.name, base, taken), facets = new Set(taken.map(t => t.facet))
-    valued(made.foundation)
+    warnOf(valued(made.foundation))
     process.stdout.write(write(made.foundation))
     const left = made.stays.filter(name => { const facet = base.definitions.find(d => d.name === name)?.facet; return facet && facets.has(facet) })
     if (left.length) process.stderr.write(`these keep their value, because neither they nor what they are made of was taken: ${left.join(', ')}\n`)

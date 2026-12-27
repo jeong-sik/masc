@@ -50,7 +50,7 @@ export function draft({ name, about, screen }: Head, lines: readonly Line[]): Dr
       const { made, wrong: why } = readRow(`${line.name} = ${light}${dark === undefined ? '' : ` | dark: ${dark}`}`, i + 1, line.facet)
       if (made && isDefinition(made)) definitions.push({ ...made, because: line.because }); else wrong.set(line, why ?? 'it is no value')
     })
-    const read: Foundation = { name, about: about?.replace(/["\s]+/g, ' ').trim() || undefined, definitions, promises: [] }, of = (one: string) => left.filter(l => l.name === one)
+    const read: Foundation = { name, about: about?.replace(/["\s]+/g, ' ').trim() || undefined, definitions, promises: [], unmeasurable: [] }, of = (one: string) => left.filter(l => l.name === one)
     if (!wrong.size) {
       const order = orderOf(needs(read))
       if (order.kind === 'missing') for (const line of of(order.name)) wrong.set(line, `it needs ${order.wanted}, which is not here`)
@@ -58,8 +58,8 @@ export function draft({ name, about, screen }: Head, lines: readonly Line[]): Dr
       else {
         const settled = settle(read, order.names)
         if (!settled.ok) for (const { line, why } of settled.problems) { const one = left[line - 1]; if (one) wrong.set(one, why) }
-        else for (const line of left) if (!agrees(line, settled.value.get(line.name))) wrong.set(line, 'it comes to something else')
-        if (settled.ok && !wrong.size) return { read, values: settled.value, plainly, refused }
+        else for (const line of left) if (!agrees(line, settled.value.values.get(line.name))) wrong.set(line, 'it comes to something else')
+        if (settled.ok && !wrong.size) return { ...settled.value, plainly, refused }
       }
     }
     if (!wrong.size) refuse(`these lines make no foundation: ${write(read)}`)
@@ -69,10 +69,8 @@ export function draft({ name, about, screen }: Head, lines: readonly Line[]): Dr
 
 /** A foundation that promises these things as well, such as `contrast(ink, paper) >= 7`. One that it cannot promise, since it has no such colour, is told. */
 export function promising(read: Foundation, promises: readonly string[]): { readonly read: Foundation; readonly told: readonly Told[] } {
-  const order = orderOf(needs(read)), names = order.kind === 'ordered' ? order.names : [], kept: Keep[] = [], vain: string[] = []
-  for (const text of promises) {
-    const { made } = readRow(`keep ${text}`, 0, undefined)
-    if (made && !isDefinition(made) && settle({ ...read, promises: [made] }, names).ok) kept.push(made); else vain.push(`keep ${text}`)
-  }
+  const order = orderOf(needs(read)), rows = promises.map(text => readRow(`keep ${text}`, 0, undefined))
+  const settled = settle({ ...read, promises: rows.flatMap(({ made }) => (made && !isDefinition(made) ? [made] : [])) }, order.kind === 'ordered' ? order.names : [])
+  const kept: readonly Keep[] = settled.ok ? settled.value.read.promises : [], vain = rows.filter(({ made }) => !kept.some(promise => promise === made)).map(({ text }) => text)
   return { read: { ...read, promises: kept }, told: tellAll(vain, 'dropped', 'These are no promises, or not about colours of this foundation that let nothing through.') }
 }

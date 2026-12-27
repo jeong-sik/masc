@@ -30,7 +30,7 @@ export function cross(name: string, base: Foundation, taken: readonly Taken[]): 
     for (const d of base.definitions) if (needsOf(d).some(n => changed.has(n))) changed.add(d.name)
   }
   const stays = base.definitions.filter(d => !changed.has(d.name)).map(d => d.name)
-  return { foundation: { name, about: base.about, definitions: [...lines.values()], promises: base.promises }, stays }
+  return { foundation: { name, about: base.about, definitions: [...lines.values()], promises: base.promises, unmeasurable: base.unmeasurable }, stays }
 }
 
 const aligned = (rows: readonly (readonly [string, string, string | undefined])[], indent: string) => {
@@ -39,12 +39,13 @@ const aligned = (rows: readonly (readonly [string, string, string | undefined])[
 }
 
 /** A foundation as it is written: the screen, the facets in their order, then the promises. */
-export function write({ name, about, definitions, promises }: Foundation): string {
+export function write({ name, about, definitions, promises, unmeasurable }: Foundation): string {
   const of = (facet: Facet | undefined) => definitions.filter(d => d.facet === facet).map(d => [d.name, d.text, d.because] as const)
   return [
     `foundation ${name}${about ? ` "${about}"` : ''}`,
     ...aligned(of(undefined), ''),
     ...FACETS.flatMap(facet => { const rows = of(facet); return rows.length ? [facet, ...aligned(rows, '  ')] : [] }),
     ...promises.map(p => `keep ${p.text}${p.because ? `  because ${p.because}` : ''}`),
+    ...unmeasurable.map(({ text }) => text),
   ].join('\n') + '\n'
 }

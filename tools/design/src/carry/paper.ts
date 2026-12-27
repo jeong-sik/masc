@@ -77,7 +77,7 @@ export function endLinks(): readonly string[] {
 export function called(e: Element): string { return !document.body.contains(e) ? 'the page' : `${e.localName}${e.id && `#${e.id}`}${[...e.classList].slice(0, 2).map(name => `.${name}`).join('')}` }
 
 /** Something that is seen: an element, or what is drawn beside it. The shadow of letters comes down to every element inside, so it counts only where some are. */
-interface Shown { readonly e: HTMLElement | SVGElement; readonly part: string; readonly style: CSSStyleDeclaration; readonly what: string; readonly letters: boolean }
+export interface Shown { readonly e: HTMLElement | SVGElement; readonly part: string; readonly style: CSSStyleDeclaration; readonly what: string; readonly letters: boolean }
 export function shown(): readonly Shown[] {
   return [...document.querySelectorAll<HTMLElement | SVGElement>('*')].flatMap(e => (e.checkVisibility({ visibilityProperty: true, opacityProperty: true }) && !e.closest('defs') ? ['', '::before', '::after'] : []).flatMap(part => {
     const style = getComputedStyle(e, part || null), letters = part !== '' || [...e.childNodes].some(n => n instanceof Text && n.data.trim())
@@ -96,6 +96,12 @@ export function softerThan(most: number): readonly string[] {
   return shown().flatMap(({ style, what, letters }) => ([...blursOf(style.boxShadow), ...(letters ? blursOf(style.textShadow) : [])].some(({ blur }) => blur > most) ? [what] : []))
 }
 softerThan.uses = [shown, blursOf]
+
+/** What has a filter that blurs it by more px than this. */
+export function hazierThan(most: number): readonly string[] {
+  return shown().flatMap(({ style, what }) => ([...style.filter.matchAll(/\bblur\(([\d.]+)px\)/g)].some(([, px]) => Number(px) > most) ? [what] : []))
+}
+hazierThan.uses = [shown]
 
 /** An element that paper shows in another way, for something in its style. `words`: a filter over words. `emoji`: a filter over one, or its soft shadow, which a browser on a Mac puts too high. */
 export interface Odd { readonly what: string; readonly why: 'filter' | 'words' | 'shadow' | 'behind' | 'lighter' | 'emoji' }

@@ -139,6 +139,8 @@ test('what lies behind a page lies on paper where the drawing has it', { skip: !
     const picture = Array.from({ length: edged.pdf.next }, (_, object) => ({ object })).find(one => edged.pdf.under(one, '/Subtype') === '/Image'), bytes = Buffer.from(picture ? edged.pdf.body(picture) : '', 'latin1')
     const edge = (Array.from({ length: down }, (_, y) => bytes[y * across * 3] ?? 255).findIndex(light => light < 128) / down) * FRAME.height, seen = inkIn(readPng(edged.held.get('images/600x400.png')!))
     if (seen.y !== 80 || Math.abs(edge - seen.y) > 0.5) amiss.push(`an edge at ${seen.y} is at ${edge} on paper`)
+    // All of a poster would be 16 million px, and each column of them is the same.
+    if (across !== 1) amiss.push(`what changes only downwards is a picture of ${across} columns`)
     // Whatever is drawn beside it says no more of its colours than this.
     if (edged.pdf.under(picture, '/ColorSpace') !== '/DeviceRGB') amiss.push('a picture of a ground has colours of its own')
     // The border of a root would be under such a ground, so that one stays, and it is told.
@@ -148,24 +150,38 @@ test('what lies behind a page lies on paper where the drawing has it', { skip: !
   assert.deepEqual(amiss, [])
 })
 
-/** Skia blurs over 256 dots at most, which are 64 px in a picture of four times the size, and 160 in what paper has of such a shadow. */
-const INSIDE: readonly (readonly [blur: number, outcomes: readonly string[]])[] = [[40, ['frozen']], [200, ['approximated', 'frozen']]]
-
-test('a soft shadow inside a box is as dark on paper as it is on a screen, and the large picture tells where one is harder', { skip: !program }, async () => {
-  const browser = await startBrowser(program!), box = { x: 104, y: 84, width: 200, height: 120 }
+test('a soft shadow inside a box is as dark on paper and in the large picture as it is on a screen', { skip: !program }, async () => {
+  const browser = await startBrowser(program!), box = { x: 104, y: 84, width: 200, height: 120 }, LARGE = 4
   try {
-    for (const [blur, outcomes] of INSIDE) {
+    // Skia has a frame of 128 dots at most cast it, which is 32 px in the large picture.
+    for (const blur of [20, 40, 200]) {
       const { pdf, held, lost } = await made(browser, `<div style="position:absolute;left:100px;top:80px;width:200px;height:120px;border:4px solid #c33;border-radius:12px;background:#fff;box-shadow:inset 0 0 ${blur}px #000"></div>`)
-      const { width, channels, data } = readPng(held.get('images/600x400.png')!), [shadow, ...more] = picturesOn(pdf), dark = onWhite(pdf)
+      const { width, channels, data } = readPng(held.get('images/600x400.png')!), large = readPng(held.get(`images/600x400-${LARGE}x.png`)!), [shadow, ...more] = picturesOn(pdf), dark = onWhite(pdf)
       assert.ok(near(shadow?.at, box, 0.5) && !more.length, JSON.stringify([shadow, more]))
       // From the middle of its left edge inwards.
       const far = [0, 4, 9, 18, 30].map(x => {
         const seen = data[((box.y + box.height / 2) * width + box.x + x) * channels]!, there = dark.data[(Math.floor(dark.height / 2) * dark.width + Math.floor(((x + 0.5) / box.width) * dark.width)) * dark.channels]!
-        return [x, seen, there] as const
+        return [x, seen, there, large.data[((box.y + box.height / 2) * LARGE * large.width + (box.x + x + 0.5) * LARGE) * large.channels]!] as const
       })
-      assert.ok(far[0]![1] < 155 && far.every(([, seen, there]) => Math.abs(seen - there) <= 6), JSON.stringify([blur, far]))
-      assert.deepEqual(lost.map(l => [l.what, l.outcome]), outcomes.map(outcome => ['div', outcome]))
+      assert.ok(far[0]![1] < 155 && far.every(([, seen, ...others]) => others.every(there => Math.abs(seen - there) <= 6)), JSON.stringify([blur, far]))
+      assert.deepEqual(lost.map(l => [l.what, l.outcome]), [['div', 'frozen']])
     }
+  } finally { await browser.close() }
+})
+
+test('what fades, and what is cut out by letters or by more than one mask, is written so that every viewer shows the same', { skip: !program }, async () => {
+  const browser = await startBrowser(program!), RIM = 6, box = { x: 100, y: 200, width: 160, height: 100 }
+  const ring = `<i id="ring" style="position:absolute;left:${box.x}px;top:${box.y}px;box-sizing:border-box;width:${box.width}px;height:${box.height}px;padding:${RIM}px;background:${INK};mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0)"></i>`
+  try {
+    const { pdf, words, lost } = await made(browser, `<style>body{margin:0;background:radial-gradient(#fc68,#fc60 70%),linear-gradient(#3691,#3690),#fff}</style><h1 style="background:linear-gradient(90deg,#c33,#36c);background-clip:text;color:#0000">Slow bread</h1>${ring}`), all = picturesOn(pdf)
+    // As it comes from Chromium, the words are there once more under a mask that is turned round, and each light is a program.
+    assert.equal(words.split('Slow bread').length, 2, words)
+    assert.deepEqual(all.filter(p => p.as === 'program'), [])
+    const cut = all.find(p => p.as === 'mask'), picture = Array.from({ length: pdf.next }, (_, object) => ({ object })).find(one => cut && ['/Width', '/Height'].every((name, i) => pdf.follow(pdf.under(one, name)) === [cut.across, cut.down][i])), seen = Buffer.from(pdf.body(pdf.under(picture, '/SMask')), 'latin1')
+    assert.ok(cut && near(cut.at, box, 0.5), JSON.stringify(all))
+    // Along the middle row: its rim, and nothing inside of that.
+    assert.deepEqual([0.5, RIM - 0.5, RIM + 0.5, box.width / 2, box.width - 0.5].map(x => seen[Math.floor(cut.down / 2) * cut.across + Math.floor((x / box.width) * cut.across)]), [255, 255, 0, 0, 255])
+    assert.ok(lost.some(l => l.what === 'i#ring' && l.outcome === 'frozen'), JSON.stringify(lost))
   } finally { await browser.close() }
 })
 
@@ -188,6 +204,16 @@ test('an emoji lies on paper where the drawing has it, as fine as its font has i
   assert.deepEqual(amiss, [])
 })
 
+test('a sheet that the browser cannot print is told, and its pictures leave', { skip: !program }, async () => {
+  const browser = await startBrowser(program!)
+  const unable: Browser = { ...browser, open: async () => { const page = await browser.open(); return { ...page, call: (method, params) => (method === 'Page.printToPDF' ? Promise.reject(new Error(`${method}: Printing failed`)) : page.call(method, params)) } } }
+  try {
+    const { files, say, lost } = await print(unable, compose({ html: text, lang: 'en', css: '', parts: [], assets: new Map() }).leaving(''), FRAME)
+    assert.deepEqual([files.map(f => f.name), say.length], [['images/600x400.png', 'images/600x400-4x.png'], 1])
+    assert.deepEqual(lost.map(l => [l.in, l.what, l.outcome]), [['print/600x400.pdf', 'the sheet', 'dropped']])
+  } finally { await browser.close() }
+})
+
 test('what leaves for paper is the same twice, and its pictures are as large as they say', { skip: !program }, async () => {
   const browser = await startBrowser(program!), html = `<style>body{margin:0;background:radial-gradient(${INK} 1.5px,#fff0 2px) 0 0/12px 12px,#fffaf0}</style>${text}`
   try {
@@ -204,11 +230,13 @@ test('what leaves for paper is the same twice, and its pictures are as large as 
 test('all that paper shows in another way is told by its name, and nothing else is', { skip: !program }, async () => {
   const browser = await startBrowser(program!)
   try {
-    const { lost, words } = await made(browser, `<p id="haze" style="filter:blur(1px)">Haze</p><i class="sun" style="display:block;width:40px;height:40px;background:#c33;filter:blur(4px)"></i>
+    const { lost, words } = await made(browser, `<p id="haze" style="filter:blur(1px)">Haze</p><i class="sun" style="display:block;width:40px;height:40px;background:#c33;filter:blur(4px)"></i><i class="mist" style="display:block;width:40px;height:40px;background:#c33;filter:blur(150px)"></i>
+      <div class="turned" style="width:90px;height:40px;transform:perspective(200px) rotateY(30deg);background:linear-gradient(90deg,#c33,#36c)"></div>
       <div class="card" style="box-shadow:0 4px 12px #0006">Card</div><div class="far" style="box-shadow:0 0 90px #0006">Far</div><div class="pane" style="backdrop-filter:blur(4px)">Pane</div><b class="glow" style="mix-blend-mode:plus-lighter">Glow</b>
       <a href="next.html">Next</a> <a href="https://there.example/">There</a> <a href="#haze">Up</a>${mark}`)
-    assert.deepEqual(new Map(lost.map(l => [l.what, l.outcome])), new Map([['next.html', 'dropped'], ['p#haze', 'frozen'], ['i.sun', 'frozen'], ['div.card, div.far', 'frozen'], ['div.pane', 'dropped'], ['b.glow', 'dropped'], ['div.far', 'approximated'], ['img.mark', 'approximated']]))
-    assert.deepEqual(lost.flatMap(l => (l.what === 'div.far' ? [l.in] : [])), ['images/600x400-4x.png', 'print/600x400.pdf'])
+    assert.deepEqual(new Map(lost.map(l => [l.what, l.outcome])), new Map([['next.html', 'dropped'], ['p#haze', 'frozen'], ['i.sun, i.mist', 'frozen'], ['i.mist', 'approximated'], ['div.turned', 'approximated'], ['div.card, div.far', 'frozen'], ['div.pane', 'dropped'], ['b.glow', 'dropped'], ['div.far', 'approximated'], ['img.mark', 'approximated']]))
+    // Skia blurs a shadow over 256 dots at most, and a thing itself over 532, which are 170 px on paper.
+    assert.deepEqual(['div.far', 'i.mist'].map(what => lost.flatMap(l => (l.what === what ? [l.in] : []))), [['images/600x400-4x.png', 'print/600x400.pdf'], ['images/600x400-4x.png']])
     assert.deepEqual(['Haze', 'Card', 'Pane', 'Glow', 'Next', 'There', 'Up'].filter(word => !words.includes(word)), ['Haze'])
     const plain = await made(browser, `${text}<svg width="90" height="90"><circle cx="45" cy="45" r="40" fill="${INK}"/></svg><div style="height:60px;border-radius:9px;background:linear-gradient(90deg,#c33,#fc6);box-shadow:4px 4px 0 ${INK}"></div>`)
     assert.deepEqual([plain.lost, picturesOn(plain.pdf)], [[], []])

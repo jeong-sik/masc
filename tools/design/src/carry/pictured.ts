@@ -1,6 +1,7 @@
 // What of a page of a PDF is a picture, where it can be seen, and how fine it
 // is. A browser writes letters as letters and shapes as shapes, and takes a
 // picture of whatever the format has no word for, such as a blurred shadow.
+// What it writes as a program is as coarse as a viewer makes it, so it is found, too.
 import type { Region } from '../eyes/look.ts'
 import { type Matrix, matrixOf, SAME, times } from './matrix.ts'
 import { isDictionary, type Pdf, readerOf, type Value } from './pdf.ts'
@@ -13,8 +14,8 @@ export interface Pictured {
   readonly down: number
   /** To an inch of the paper, in the direction that has fewer. One px is the same all along, however far it is drawn out. */
   readonly dots: number
-  /** Whether it is shown itself, fills something, tells how much of something is seen, or is a letter of a font, such as an emoji. */
-  readonly as: 'itself' | 'ground' | 'mask' | 'letter'
+  /** Whether it is shown itself, fills something, tells how much of something is seen, is a letter of a font, such as an emoji, or is a gradient by a program, which has no dots of its own. */
+  readonly as: 'itself' | 'ground' | 'mask' | 'letter' | 'program'
 }
 
 interface Box { readonly left: number; readonly low: number; readonly right: number; readonly high: number }
@@ -37,6 +38,7 @@ const seen = (box: Box) => box.right - box.left > THIN && box.high - box.low > T
 export function picturesOn(pdf: Pdf): readonly Pictured[] {
   const found: Pictured[] = [], { under, numbers } = pdf
   const [left = 0, low = 0, right = 0, high = 0] = numbers(under(pdf.page, '/MediaBox')), paper: Box = { left, low, right, high }
+  const placeOf = (box: Box): Region => ({ x: (box.left - paper.left) / PX, y: (paper.high - box.high) / PX, width: (box.right - box.left) / PX, height: (box.high - box.low) / PX })
 
   /** `from` is how the stream lies on the paper. What fills something is seen in all of it, wherever its first tile lies. */
   const walk = (stream: Value | undefined, resources: Value | undefined, from: Matrix, clip: Box, as: Pictured['as'], filled?: Box): void => {
@@ -45,8 +47,10 @@ export function picturesOn(pdf: Pdf): readonly Pictured[] {
     const point = (x = 0, y = 0) => { path = reach(path, now.to, x, y) }
     const paint = (box: Box) => {
       const pattern = now.ground
+      if (pattern === undefined || !seen(box)) return
       // The other kind is a gradient, which stays one.
-      if (pattern !== undefined && pdf.follow(under(pattern, '/PatternType')) === 1 && seen(box)) walk(pattern, under(pattern, '/Resources'), times(matrixOf(numbers(under(pattern, '/Matrix'))), from), box, as === 'mask' ? as : 'ground', box)
+      if (pdf.follow(under(pattern, '/Shading', '/ShadingType')) === 1) found.push({ at: placeOf(box), across: 0, down: 0, dots: 0, as: 'program' })
+      if (pdf.follow(under(pattern, '/PatternType')) === 1) walk(pattern, under(pattern, '/Resources'), times(matrixOf(numbers(under(pattern, '/Matrix'))), from), box, as === 'mask' ? as : 'ground', box)
     }
     const end = () => { if (clips) now = { ...now, clip: both(now.clip, path) }; clips = false; path = NOWHERE }
     for (let word = words.next(); word !== undefined; word = words.next()) {
@@ -86,10 +90,7 @@ export function picturesOn(pdf: Pdf): readonly Pictured[] {
           if (pdf.follow(under(drawn, '/Subtype')) === '/Form') { walk(drawn, under(drawn, '/Resources') ?? resources, times(matrixOf(numbers(under(drawn, '/Matrix'))), now.to), now.clip, as, filled); break }
           const across = Number(pdf.follow(under(drawn, '/Width'))), down = Number(pdf.follow(under(drawn, '/Height'))), [a, b, c, d] = now.to, fine = (px: number, long: number) => (px > 1 ? (INCH * px) / long : Infinity)
           const box = filled ?? both(UNIT.reduce((all, [x, y]) => reach(all, now.to, x, y), NOWHERE), now.clip)
-          if (seen(box)) found.push({
-            at: { x: (box.left - paper.left) / PX, y: (paper.high - box.high) / PX, width: (box.right - box.left) / PX, height: (box.high - box.low) / PX },
-            across, down, dots: Math.min(fine(across, Math.hypot(a, b)), fine(down, Math.hypot(c, d))), as,
-          })
+          if (seen(box)) found.push({ at: placeOf(box), across, down, dots: Math.min(fine(across, Math.hypot(a, b)), fine(down, Math.hypot(c, d))), as })
         }
       }
       given = []

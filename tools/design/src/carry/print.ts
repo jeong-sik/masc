@@ -3,7 +3,7 @@
 // both, from the page that leaves with the release.
 import { platform } from 'node:os'
 import { crc32 } from 'node:zlib'
-import type { Browser } from '../eyes/browser.ts'
+import { type Browser, BrowserGone } from '../eyes/browser.ts'
 import { draw, type Drawing, type Frame, TALLEST } from '../eyes/look.ts'
 import { readPng } from '../eyes/png.ts'
 import { FAR, holdLeft, letGo } from '../eyes/side.ts'
@@ -12,8 +12,8 @@ import type { Loss } from '../loss.ts'
 import { groundOf, layGround } from './behind.ts'
 import { withEmoji } from './emoji.ts'
 import { type Bleed, edgeOf, finish } from './finish.ts'
-import { inPx, raise, type Raised } from './grounds.ts'
-import { endLinks, keepDark, keepWhole, namesAt, type Odd, oddOnPaper, onSheet, softerThan } from './paper.ts'
+import { inPx, raise, type Raised, sink } from './grounds.ts'
+import { endLinks, hazierThan, keepDark, keepWhole, namesAt, type Odd, oddOnPaper, onSheet, softerThan } from './paper.ts'
 import { readPdf } from './pdf.ts'
 import { type Pictured, picturesOn } from './pictured.ts'
 import { dotsOn, enlarged, fineOn, MM, type Size, written } from './sizes.ts'
@@ -43,6 +43,8 @@ const SOFT = 150
 const SHADED = 300
 /** It blurs a shadow over so many dots and no further, however many of them a px has (SkBlurMaskFilterImpl::computeXformedDeviceSigma). */
 const BLURRED = 256
+/** The same for what is blurred itself (SkBlurImageFilter.cpp, kMaxSigma). */
+const HAZY = 532
 
 const TOLD: Readonly<Record<Odd['why'], readonly [Loss['outcome'], string]>> = {
   words: ['frozen', 'It has a filter, so it is a picture there with 300 dots to an inch, and its words cannot be selected or found.'],
@@ -52,12 +54,13 @@ const TOLD: Readonly<Record<Odd['why'], readonly [Loss['outcome'], string]>> = {
   lighter: ['dropped', 'A PDF does not know plus-lighter, so it covers what lies behind it. Of what a PDF knows, screen comes closest.'],
   emoji: ['approximated', 'On a Mac an emoji under a filter, and the soft shadow of one, stand an eighth of its size too high there, and what stands out can be cut off. A picture in its place lies where it should.'],
 }
-const RAISED: Readonly<Record<Raised['as'], string>> = { whole: 'It', ground: 'What it is filled with', shadow: 'Its shadow inside' }
+const RAISED: Readonly<Record<Raised['as'], string>> = { whole: 'It', ground: 'What it is filled with', mask: 'What it is cut out by', shadow: 'Its shadow inside' }
 const SOFTER: Readonly<Record<Pictured['as'], (dots: number) => string>> = {
   itself: dots => `This picture has ${dots} dots to an inch there. One with more px is sharper on paper, up to 300.`,
   ground: dots => `Its ground is a picture there with ${dots} dots to an inch.`,
   mask: dots => `What it is cut out by is a picture there with ${dots} dots to an inch.`,
   letter: dots => `Its emoji are pictures there with ${dots} dots to an inch.`,
+  program: () => 'It is turned in space, so its gradient is a program there. Chrome and Preview draw that as it is, and Evince and Firefox can show other colours.',
 }
 
 async function pictureOf(sheet: Drawing, { width, height }: Frame, scale: number): Promise<Buffer> {
@@ -83,10 +86,13 @@ function lossOf(file: string, what: readonly string[], outcome: Loss['outcome'],
   return all.length ? [{ in: file, what: `${all.slice(0, MOST_NAMED).join(', ')}${left > 0 ? ` and ${left} more` : ''}`, outcome, say }] : []
 }
 
-/** The shadows that are softer in the drawing than in this file, where a px has so many dots. */
+/** What is softer in the drawing than in this file, where a px has so many dots. */
 async function harder(sheet: Drawing, file: string, dots: number): Promise<readonly Loss[]> {
-  const most = BLURRED / dots
-  return lossOf(file, await sheet.run(softerThan, most), 'approximated', `Its shadow is harder there than in the drawing, as if its blur were ${Math.round(most)} px. A gradient in its place is as soft as it is drawn.`)
+  const say = (it: string, most: number) => `${it} harder there than in the drawing, as if its blur were ${Math.round(most)} px. A gradient in its place is as soft as it is drawn.`
+  return [
+    ...lossOf(file, await sheet.run(softerThan, BLURRED / dots), 'approximated', say('Its shadow is', BLURRED / dots)),
+    ...lossOf(file, await sheet.run(hazierThan, HAZY / dots), 'approximated', say('It is', HAZY / dots)),
+  ]
 }
 
 /** What its files are called. */
@@ -94,8 +100,10 @@ const stem = (frame: Frame) => inPath(nameOf(frame))
 const inMm = (px: number) => Math.round((px / PX) * MM)
 
 /** The sheet as large as it was drawn, which is also handed over by itself, and as large as its print needs it. */
-async function picturesOf(sheet: Drawing, frame: Frame, size: Size | undefined): Promise<Printed & { readonly plain: Buffer }> {
+async function picturesOf(sheet: Drawing, frame: Frame, size: Size | undefined): Promise<Printed & { readonly plain: Buffer; readonly sunk: readonly Raised[] }> {
   const { scale, paper, enough } = enlarged(frame, size), times = Number(scale.toFixed(2)), plain = await pictureOf(sheet, frame, 1), files: Parcel[] = [{ name: `images/${stem(frame)}.png`, data: plain }], say: string[] = [], lost: Loss[] = []
+  const sunk = scale > 1 ? await sheet.run(sink, scale) : []
+  if (sunk.length) await sheet.settle()
   if (scale > 1) {
     const picture = await pictureOf(sheet, frame, scale), across = picture.readUInt32BE(16), down = picture.readUInt32BE(20), dots = dotsOn(across, paper), large = `images/${stem(frame)}-${times}x.png`
     files.push({ name: large, data: onPaper(picture, dots) })
@@ -103,11 +111,11 @@ async function picturesOf(sheet: Drawing, frame: Frame, size: Size | undefined):
     lost.push(...await harder(sheet, large, scale))
   }
   if (size && !enough) lost.push(...lossOf('images/', [written(size)], 'approximated', `The picture is ${times} times the drawing, and none is made larger. The PDF is as sharp at any size.`))
-  return { plain, files, say, lost }
+  return { plain, sunk, files, say, lost }
 }
 
-/** The sheet on one page of paper. The page is changed for it, and shows on a screen what it showed before. */
-async function pageOf(sheet: Drawing, frame: Frame, bleed: Bleed | undefined): Promise<Printed> {
+/** The sheet on one page of paper. The page is changed for it, and shows on a screen what it showed before. `sunk` was changed already. */
+async function pageOf(sheet: Drawing, frame: Frame, bleed: Bleed | undefined, sunk: readonly Raised[]): Promise<Printed> {
   const { width, height, dark } = frame, around = bleed?.around ?? 0, at = `print/${stem(frame)}.pdf`
   await sheet.run(onSheet, width, height, around)
   await sheet.run(inPx)
@@ -117,15 +125,17 @@ async function pageOf(sheet: Drawing, frame: Frame, bleed: Bleed | undefined): P
   const links = await sheet.run(endLinks)
   await sheet.call('Emulation.setEmulatedMedia', { media: 'screen', features: [{ name: 'prefers-color-scheme', value: dark ? 'dark' : 'light' }] })
   await sheet.settle()
-  const odd = Map.groupBy(await sheet.run(oddOnPaper, mac), o => o.why), raised = Map.groupBy(await sheet.run(raise), r => `${RAISED[r.as]} is a picture there with ${r.dots} dots to an inch.`)
+  const odd = Map.groupBy(await sheet.run(oddOnPaper, mac), o => o.why), raised = Map.groupBy([...sunk, ...await sheet.run(raise)], r => `${RAISED[r.as]} is a picture there with ${r.dots} dots to an inch.`)
   await sheet.settle()
 
   const paper = { paperWidth: (width + 2 * around) / PX, paperHeight: (height + 2 * around) / PX, marginTop: 0, marginBottom: 0, marginLeft: 0, marginRight: 0 }
-  const { data } = await sheet.call('Page.printToPDF', { ...paper, printBackground: true, displayHeaderFooter: false, preferCSSPageSize: true, generateTaggedPDF: true, pageRanges: '1' })
-  const file = await withEmoji(sheet, Buffer.from(String(data), 'base64')), soft = picturesOn(readPdf(file)).filter(p => p.dots < SOFT)
+  // On a Mac the whole font of the emoji goes along once for each size that they have (SerializeOopTypeface in metafile_utils.cc). That is 180 MB each time: ten came through, and eleven did not.
+  const printed = await sheet.call('Page.printToPDF', { ...paper, printBackground: true, displayHeaderFooter: false, preferCSSPageSize: true, generateTaggedPDF: true, pageRanges: '1' }).catch((problem: unknown) => { if (problem instanceof BrowserGone) throw problem; return undefined })
+  if (!printed) return { files: [], say: [], lost: lossOf(at, ['the sheet'], 'dropped', 'The browser could not print it. On a Mac it cannot where emoji stand in more than ten sizes. The pictures in images/ have all of it.') }
+  const file = finish(await withEmoji(sheet, Buffer.from(String(printed.data), 'base64')), { width, height, titled: await sheet.run(() => document.title.trim() !== ''), bleed }), soft = picturesOn(readPdf(file)).filter(p => p.dots < SOFT)
   const names = await sheet.run(namesAt, soft.map(({ at: place }) => ({ ...place, x: place.x - around, y: place.y - around })))
   return {
-    files: [{ name: at, data: finish(file, { width, height, titled: await sheet.run(() => document.title.trim() !== ''), bleed }) }],
+    files: [{ name: at, data: file }],
     say: [`${at} is one page of ${inMm(width)}x${inMm(height)} mm${around ? `, with ${inMm(around)} mm around it to cut off` : ''}.`],
     lost: [
       ...(whole ? [] : lossOf(at, ['html'], 'approximated', 'Something stands out of the sheet at its right or lower side, and the page moves when it is held together as one. So the sheet can be smaller there, or lack a line at its lower edge. Give html the size of the sheet and no margin.')),
@@ -154,7 +164,7 @@ export async function print(browser: Browser, page: string, frame: Frame, wish: 
   try {
     await sheet.wants(frame)
     const pictures = await picturesOf(sheet, frame, wish.size), cut = wish.bleed ? bleedOf(pictures.plain, frame, wish.bleed) : { lost: [] }
-    const paper = await pageOf(sheet, frame, 'bleed' in cut ? cut.bleed : undefined)
+    const paper = await pageOf(sheet, frame, 'bleed' in cut ? cut.bleed : undefined, pictures.sunk)
     return { files: [...pictures.files, ...paper.files], say: [...pictures.say, ...paper.say], lost: [...pictures.lost, ...paper.lost, ...('lost' in cut ? cut.lost : [])] }
   } finally { await sheet.close() }
 }

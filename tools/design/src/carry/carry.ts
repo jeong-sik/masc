@@ -120,7 +120,7 @@ export async function carry(release: Release, fonts: WholeFonts): Promise<{ read
 
   lost.push(...lossesOf(opens.stilled, SHEET))
   for (const what of new Set(misplaced.map(({ tag, holder }) => (holder ? `${tag} in ${holder.tag}` : tag)))) lost.push({ in: SHEET, what, outcome: 'approximated', say: 'No markup can say this, so a browser that reads page.html moves it out, as in the drawings. A part that builds itself does put it there, and that can look another way.' })
-  lost.push(...worn.lost, ...undone, ...react.lost, ...(printed.length ? [INKS] : []), ...release.printed.flatMap(p => p.lost))
+  lost.push(...worn.lost, ...undone, ...react.lost, ...(printed.some(f => f.name.startsWith(INKS.in)) ? [INKS] : []), ...release.printed.flatMap(p => p.lost))
   const list = 'release.json'
   files.set(GUIDE, guide({ name, version, decided: foundation, components, called: react.called, files: new Set([...files.keys(), list]), address: from(`${name}/pictures/`), printed: sizes, lost }))
   const parcels = [...files].map(([file, data]) => ({ name: file, data: typeof data === 'string' ? Buffer.from(data) : data })).sort((a, b) => (a.name < b.name ? -1 : 1))

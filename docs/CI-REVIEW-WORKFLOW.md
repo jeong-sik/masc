@@ -160,6 +160,23 @@ With `exec_shim_notices` set, the probe also writes the shim's license notice
 archive (`masc-exec-shim-licenses-linux-<arch>.tar.gz`) the way the release build
 does; the candidate's `build-shim.sh` must accept `--notices`.
 
+To run one standalone radio Python test, give the manual workflow a full
+commit SHA and the filename in `addons/tests`. The workflow ref supplies the
+job definition. The selected commit supplies the packages, runner and test.
+
+```sh
+gh workflow run pr-check.yml --ref main \
+  -f radio-source-sha="$(git rev-parse HEAD)" \
+  -f radio-python-test=test_radio_shift_log.py
+```
+
+Push the selected commit first. The job logs its checked-out SHA. It installs
+the pinned radio wheels on Ubuntu and fails on a skip, an empty suite or a
+test failure. It does not build OCaml programs. Use the PR workflow for
+`*_in_ocaml.py` and tests listed under `programs` in `scripts/ci/radio-pr.json`.
+With only these two inputs, the other job is the workflow ref's credential
+scan. Neither job supplies a PR check or a proof report for the selected SHA.
+
 To check dashboard work on a branch without starting Rocq, the server build
 or the radio tests, use the manual workflow on a ref that includes the action.
 Pass the full lowercase SHA of the commit to compare against.

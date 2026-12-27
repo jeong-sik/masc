@@ -3,6 +3,16 @@ name: Minimal manual checks
 on:
   workflow_dispatch:
     inputs:
+      radio-source-sha:
+        description: Exact commit for one standalone radio test (full lowercase SHA)
+        required: false
+        default: ''
+        type: string
+      radio-python-test:
+        description: Python test filename in addons/tests, for example test_radio_shift_log.py
+        required: false
+        default: ''
+        type: string
       dashboard_since:
         description: Check the dashboard on this ref against a full commit SHA. Leave empty to skip.
         required: false
@@ -52,6 +62,47 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Scan the tracked tree for credentials
         run: python3 scripts/ci/check-committed-secrets.py
+
+  radio-python:
+    name: Standalone radio test
+    if: inputs.radio-python-test != '' || inputs.radio-source-sha != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      SOURCE_SHA: ${{ inputs.radio-source-sha }}
+      RADIO_TEST: ${{ inputs.radio-python-test }}
+    steps:
+      - name: Require a commit and one radio test filename
+        shell: bash
+        run: |
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo 'Use a full lowercase radio source SHA' >&2; exit 1; }
+          [[ "$RADIO_TEST" =~ ^test_radio_[a-z0-9_]+\.py$ && "$RADIO_TEST" != *_in_ocaml.py ]] ||
+            { echo 'Choose one standalone test_radio_*.py filename' >&2; exit 1; }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.radio-source-sha }}
+          persist-credentials: false
+      - name: Check the selected radio source and test
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          file="addons/tests/$RADIO_TEST"
+          [[ "$(git ls-tree --format='%(objectmode)' HEAD -- "$file")" =~ ^100(644|755)$ ]] ||
+            { echo 'Choose a tracked regular test file' >&2; exit 1; }
+          jq -e --arg file "$file" '.programs | type == "array" and (index($file) == null)' \
+            scripts/ci/radio-pr.json >/dev/null ||
+            { echo 'Use the PR workflow for tests that require compiled programs' >&2; exit 1; }
+          printf 'Testing %s at %s\n' "$file" "$SOURCE_SHA"
+      - name: Run the selected test without skips
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/radio-venv"
+          python="$RUNNER_TEMP/radio-venv/bin/python"
+          "$python" -m pip install --quiet --disable-pip-version-check \
+            --no-deps --only-binary=:all: --require-hashes -r addons/tests/radio_ci_requirements.txt
+          "$python" -I scripts/ci/run_tests_without_skips.py "addons/tests/$RADIO_TEST"
 
   native-tui:
     if: inputs.native-tui-source-sha != ''

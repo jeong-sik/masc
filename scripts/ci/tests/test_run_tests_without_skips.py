@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 import tempfile
@@ -10,6 +11,7 @@ import unittest
 from pathlib import Path
 
 RUNNER = Path(__file__).resolve().parents[1] / "run_tests_without_skips.py"
+WORKFLOW = RUNNER.parents[2] / ".github/workflows/pr-check.yml"
 SUITE = textwrap.dedent('''
     import unittest
 
@@ -20,6 +22,58 @@ SUITE = textwrap.dedent('''
         def test_skips(self):
             self.skipTest("a program is missing")
 ''')
+
+
+class ManualRadioTests(unittest.TestCase):
+    """Exercise both selection steps with the same source identity as the job."""
+
+    def test_dispatch_accepts_one_tracked_standalone_test_at_the_requested_commit(self) -> None:
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+
+        def git(*args: str) -> str:
+            return subprocess.check_output(["git", *args], cwd=root, env=env, text=True).strip()
+
+        git("init", "-q")
+        tests = root / "addons/tests"
+        tests.mkdir(parents=True)
+        name = "test_radio_shift_log.py"
+        for path in (name, "test_radio_worker.py", "test_radio_store_in_ocaml.py", "test_other.py"):
+            (tests / path).write_text(SUITE)
+        (tests / "test_radio_link.py").symlink_to(name)
+        manifest = root / "scripts/ci/radio-pr.json"
+        manifest.parent.mkdir(parents=True)
+        manifest.write_text('{"programs":["addons/tests/test_radio_worker.py"]}')
+        git("add", "addons/tests", "scripts/ci/radio-pr.json")
+        git("-c", "user.name=test", "-c", "user.email=test@example.invalid", "commit", "-qm", "fixture")
+        head = git("rev-parse", "HEAD")
+        (tests / "test_radio_untracked.py").write_text(SUITE)
+
+        def command(step: str) -> str:
+            body = WORKFLOW.read_text().split(f"      - name: {step}\n", 1)[1]
+            return textwrap.dedent(body.split("        run: |\n", 1)[1].split("\n      - ", 1)[0])
+
+        selection = "\n".join([
+            command("Require a commit and one radio test filename"),
+            command("Check the selected radio source and test"),
+        ])
+        for sha, filename in (
+            (head, name), ("main", name), ("f" * 40, name), (head, ""),
+            (head, "../tests/" + name), (head, name + "\n"), (head, "test_other.py"),
+            (head, "test_radio_link.py"), (head, "test_radio_worker.py"),
+            (head, "test_radio_store_in_ocaml.py"), (head, "test_radio_untracked.py"),
+        ):
+            with self.subTest(sha=sha, filename=filename):
+                result = subprocess.run(
+                    ["bash", "-euc", selection], cwd=root, capture_output=True, text=True, check=False,
+                    env={**env, "SOURCE_SHA": sha, "RADIO_TEST": filename},
+                )
+                if (sha, filename) == (head, name):
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn(f"addons/tests/{name} at {head}", result.stdout)
+                else:
+                    self.assertNotEqual(result.returncode, 0, result.stdout)
 
 
 class RunnerTests(unittest.TestCase):

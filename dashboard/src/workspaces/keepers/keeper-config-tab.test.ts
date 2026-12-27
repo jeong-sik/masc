@@ -1098,10 +1098,10 @@ describe('KeeperConfigTab categories', () => {
     const link = within(defaults).getByRole('link')
     expect(link.getAttribute('href')).toBe(`#${settingsPagePath('sandbox', 'container')}`)
     fireEvent.input(count, { target: { value: '64' } })
-    const save = view.getByRole<HTMLButtonElement>('button', { name: '저장' })
-    expect(save.disabled).toBe(false)
+    const save = view.getByRole('button', { name: '저장' })
+    expect(save.matches(':enabled')).toBe(true)
     fireEvent.input(count, { target: { value: '' } })
-    expect(save.disabled).toBe(true)
+    expect(save.matches(':disabled')).toBe(true)
     fireEvent.click(save)
     expect(api.patchBodies).toHaveLength(0)
   })
@@ -1161,15 +1161,20 @@ describe('KeeperConfigTab categories', () => {
       patchStatus: () => reject ? 422 : undefined,
     })
     const { view, apply } = renderAlpha()
-    const size = await view.findByLabelText<HTMLInputElement>(nameOf(tmp))
+    const size = await view.findByLabelText(nameOf(tmp))
     fireEvent.input(view.getByLabelText(nameOf(memory)), { target: { value: '' } })
     fireEvent.input(size, { target: { value: '0m' } })
     apply()
     await view.findByText('rejected preview')
-    expect(view.getByLabelText<HTMLInputElement>(nameOf(memory)).value).toBe('')
-    expect(size.value).toBe('0m')
+    const cleared = view.getByLabelText(nameOf(memory))
+    const rejected = view.getByLabelText(nameOf(tmp))
+    if (!(cleared instanceof HTMLInputElement && rejected instanceof HTMLInputElement)) {
+      throw new Error('Expected both size inputs after the rejected save')
+    }
+    expect(cleared.value).toBe('')
+    expect(rejected.value).toBe('0m')
     reject = false
-    fireEvent.input(size, { target: { value: '128m' } })
+    fireEvent.input(rejected, { target: { value: '128m' } })
     apply()
     await waitFor(() => expect(api.patchBodies).toMatchObject(['0m', '128m'].map(value => ({
       dry_run: false, expected_sha256: 'sha-before',

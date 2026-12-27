@@ -71,6 +71,23 @@ let command ?stdin_content ?(exit = 0) endpoint argv =
      | None | Some (Remote.Execution_unavailable _) -> failwith "missing execution receipt");
     stdout, stderr
 
+(* Observe the guest kernel through the same shim used for Keeper commands.
+   A working vsock connection alone says nothing about guest IP networking. *)
+let check_closed_network endpoint =
+  let open Yojson.Safe.Util in
+  let ip args =
+    let out, _ = command endpoint ("ip" :: "-j" :: args) in
+    Yojson.Safe.from_string out |> to_list
+  in
+  (match ip ["link"; "show"] with
+   | [link] ->
+     let flags = member "flags" link |> to_list |> List.map to_string in
+     expect "the only guest interface must be active loopback"
+       (List.mem "LOOPBACK" flags && List.mem "UP" flags)
+   | [] | _ :: _ :: _ -> failwith "expected exactly one loopback device");
+  expect "a closed guest has a default route" (ip ["route"; "show"; "default"] = [])
+;;
+
 let interactive endpoint =
   (* Releasing the session cancels stdin. Whichever arrives first, EOF or
      TERM, the guest must deliver the program's own final status. *)
@@ -237,12 +254,35 @@ let exercise ~base_path ~fs ~stage =
     let next = start (turn ()) in
     expect "a second turn replaced the first guest" (Remote.same_endpoint first next);
     ignore (command next ["test"; "-f"; "/tmp/first-boot"]);
-    let closed = Turn.create ~config ~meta ~image ~network_mode:Profile.Network_policy () in
-    expect "policy was silently downgraded"
-      (Result.is_error (Turn.microvm_remote_endpoint ~timeout_sec closed));
-    expect "policy refusal replaced the running guest"
-      (Remote.same_endpoint next (require "attach after refusal" (attach ())));
-    report "warm adoption and network policy refusal";
+    check_closed_network next;
+    report "warm adoption, only loopback up and no default route";
+    let refuse_switch network_mode =
+      let requested = { meta with network_mode } in
+      let attempt = Turn.create ~config ~meta:requested ~image ~network_mode () in
+      (match Turn.microvm_remote_endpoint ~timeout_sec attempt with
+       | Ok _ -> failwith "unavailable network selection started a guest"
+       | Error reason ->
+         Printf.printf "Firecracker refused network %s (%s)\n%!"
+           (Profile.network_mode_to_string network_mode) (String.trim reason));
+      expect "failed network change attached the previous guest to the new settings"
+        (Result.is_error (Turn.microvm_attached_endpoint ~timeout_sec ~config ~meta:requested ()));
+      expect "network refusal replaced the running guest"
+        (Remote.same_endpoint next (require "attach after refusal" (attach ())));
+      expect "network refusal lost the original work file"
+        (require "read after refusal" (read original) = body);
+      ignore (command next ["test"; "-f"; "/tmp/first-boot"]);
+      check_closed_network next
+    in
+    refuse_switch Profile.Network_policy;
+    (* Supply a syntactically valid resolver. This fresh workspace has no
+       TAP declaration, regardless of the runner's own resolver settings. *)
+    Masc_test_deps.with_saved_value "MASC_KEEPER_MICROVM_DNS" "192.0.2.1"
+      (fun () ->
+        let dns = Turn.For_testing.microvm_boot_nameserver ~backend
+            ~network_mode:Profile.Network_inherit |> require "resolve guest DNS" in
+        expect "inherit did not resolve a nameserver" (Option.is_some dns);
+        refuse_switch Profile.Network_inherit);
+    report "policy and missing TAP refused, same closed guest and work bytes";
     disconnect_agent next;
     let recovered = start (turn ()) in
     expect "the unresponsive agent was adopted" (not (Remote.same_endpoint recovered next));
@@ -260,7 +300,8 @@ let exercise ~base_path ~fs ~stage =
     expect "a stale read authority crossed boots" (Result.is_error (read original) && Result.is_error (read before_stop));
     ignore (command ~exit:1 restarted ["test"; "-f"; "/tmp/first-boot"]);
     expect "work data was lost at restart" (require "read after reboot" (read (capture ())) = body);
-    report "new boot, stale route refusal, empty scratch and retained work bytes";
+    check_closed_network restarted;
+    report "new boot, loopback only, stale route refusal, empty scratch and retained work bytes";
     tools ~config ~meta
   in
   let run () = match stage with

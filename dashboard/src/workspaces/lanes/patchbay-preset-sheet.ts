@@ -1,7 +1,8 @@
 /** The dialog that applies a preset: what it saves, whom it seats in which group, and what went wrong. */
 
-import { useEffect, useRef, type SyntheticEvent } from 'react'
+import type { SyntheticEvent } from 'react'
 import { useBackdropPress } from '../../lib/backdrop-press'
+import { useDialogWhileMounted } from './patchbay-dialog'
 import { useFocusScope } from '../../lib/use-focus-scope'
 import { html } from '../../lib/html'
 import { approvalSummary } from './patchbay-approval-rules'
@@ -107,23 +108,6 @@ function SavedRules({ patch, keptCount }: { patch: PatchbayPatch; keptCount: num
       `}
     </section>
   `
-}
-
-/** Shows the dialog above the page while the sheet is there, and hands the focus back when it goes. */
-function useDialogWhileMounted(focusAfter: () => HTMLElement | null) {
-  const dialogRef = useRef<HTMLDialogElement>(null)
-  const focusAfterRef = useRef(focusAfter)
-  focusAfterRef.current = focusAfter
-  useEffect(() => {
-    const dialog = dialogRef.current
-    if (dialog === null) return
-    dialog.showModal()
-    return () => {
-      dialog.close()
-      if (document.activeElement === document.body) focusAfterRef.current()?.focus({ preventScroll: true })
-    }
-  }, [])
-  return dialogRef
 }
 
 export function PresetSheet(props: PresetSheetProps) {

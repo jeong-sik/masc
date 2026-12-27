@@ -1,0 +1,49 @@
+foundation tasteful-pills-sonnet "오늘 약"
+colour
+  paper  = #fffefa
+  ink    = #141a17
+  sub    = #3f4a44
+  table  = #d9e0da
+  line   = #8d9a92
+  seal   = #b8281c
+  go     = #0d5941
+  mark   = #ffd43b
+  grey   = #bfc8c1
+  grey.2 = #c3ccc5
+  white  = #ffffff
+  grey.3 = #eef0ea
+  black  = alpha(ink, 14%)
+type
+  text.face   = "Pretendard", "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif
+  text.weight = 600
+  title.lead  = 1.1
+  face        = "Nanum Myeongjo", "AppleMyungjo", "Batang", serif
+  semibold    = 600
+  extrabold   = 800
+  heavy       = 900
+scale
+  title.size = 52px
+  size.2     = 40px
+  size.3     = 30px
+  size.4     = 27px
+  size.5     = 21px
+  text.size  = 20px
+  note.size  = 19px
+space
+  space.1 = 8px
+  space.2 = 12px
+  space.3 = 20px
+  space.4 = 22px
+shape
+  radius     = 18px
+  rule.width = 3px
+motion
+  slow = 280ms
+  ease = curve(0, 0, 0.58, 1)
+keep contrast(ink, paper) >= 17.4
+keep faces <= 2
+keep weights <= 3
+keep sizes <= 7
+keep smallest >= 19px
+keep radius <= 18px
+keep shadows <= 2

@@ -1,0 +1,66 @@
+foundation plain-incident-haiku "장애 관리 메인 | 당번 대시보드"
+colour
+  bg       = #0f1419
+  panel    = #171e26
+  panel-2  = #1e2731
+  line     = #2a3441
+  text     = #e6edf3
+  muted    = #8b98a7
+  crit     = #ff4d4f
+  major    = #ff9f1a
+  warn     = #f5d547
+  ok       = #3fb950
+  info     = #4c9aff
+  white    = #ffffff
+  red      = #ffb3b4
+  brown    = #1a1100
+  brown.2  = #1a1500
+  yellow   = #ffd08a
+  red.2    = alpha(crit, 60%)
+  orange   = alpha(major, 60%)
+  red.3    = alpha(crit, 50%)
+  blue     = alpha(info, 50%)
+  red.4    = alpha(crit, 25%)
+  red.5    = alpha(crit, 12%)
+  orange.2 = alpha(major, 10%)
+  red.6    = alpha(crit, 10%)
+  orange.3 = alpha(major, 8%)
+type
+  text.face   = "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", sans-serif
+  head.weight = 700
+  text.lead   = 1.45
+  regular     = 400
+  semibold    = 600
+  bold        = 700
+  extrabold   = 800
+scale
+  size.1    = 36px
+  size.2    = 24px
+  size.3    = 22px
+  size.4    = 20px
+  head.size = 16px
+  size.6    = 14px
+  size.7    = 13px
+  text.size = 12px
+space
+  edge    = 32px
+  space.1 = 2px
+  space.2 = 4px
+  space.3 = 6px
+  space.4 = 8px
+  space.5 = 10px
+  space.6 = 12px
+  space.7 = 14px
+  space.8 = 16px
+shape
+  radius         = 8px
+  radius.control = 6px
+  rule.width     = 1px
+  radius.2       = 4px
+  radius.3       = 10px
+keep faces <= 2
+keep weights <= 4
+keep sizes <= 8
+keep smallest >= 12px
+keep radius <= 11.7px
+keep shadows <= 2

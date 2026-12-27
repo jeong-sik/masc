@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en"><head>
+<style>
+/* This page was made without the ground that a foundation lays under a sheet. */
+@layer ground {
+  *, ::before, ::after { box-sizing: revert-layer; margin: revert-layer; font-synthesis: revert-layer }
+  body { background-color: revert-layer; color: revert-layer; font-family: revert-layer; font-size: revert-layer; line-height: revert-layer; overflow-wrap: revert-layer; -webkit-text-size-adjust: revert-layer }
+  :lang(ko) { word-break: revert-layer }
+  h1, h2, h3, h4, h5, h6 { font: revert-layer; letter-spacing: revert-layer; text-wrap: revert-layer }
+  p, li, dd, figcaption, blockquote { text-wrap: revert-layer }
+  a, button, input, select, textarea { font: revert-layer; letter-spacing: revert-layer; color: revert-layer }
+  button { background: revert-layer; border: revert-layer; padding: revert-layer; cursor: revert-layer }
+  img, svg, video, canvas { display: revert-layer }
+  img, video { max-width: revert-layer; height: revert-layer }
+  table { border-collapse: revert-layer }
+}
+</style><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Night ferry fares</title>
+<style>
+  *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+  html{-webkit-text-size-adjust:100%}
+  body{font-family:var(--text-face);font-size:var(--size-6);line-height:var(--text-lead);color:var(--ink);background:var(--paper)}
+  a{color:inherit}
+  .wrap{width:min(1184px,100% - 2 * 32px);margin:0 auto}
+  header{display:flex;justify-content:space-between;align-items:baseline;padding:var(--space-2) 0;border-bottom:var(--rule-width) solid var(--rule)}
+  .brand{font-size:var(--size-5);font-weight:var(--bold);letter-spacing:-.01em;text-decoration:none}
+  nav a{margin-left:28px;font-size:var(--size-8);color:var(--ink-soft);text-decoration:none}
+  nav a:hover{color:var(--ink);text-decoration:underline}
+  h1{font-size:var(--title-size);line-height:var(--title-lead);letter-spacing:var(--title-track);font-weight:var(--title-weight);padding:72px 0 var(--space-2)}
+  .intro{font-size:var(--lead-size);max-width:34em;color:var(--ink-soft)}
+  .plans{display:grid;grid-template-columns:repeat(3,1fr);gap:24px;padding:64px 0 104px}
+  .plan{background:var(--paper-alt);border-radius:var(--radius);padding:var(--space-3) var(--space-2) 32px;box-shadow:0 1px 2px rgb(from var(--ink) r g b / 12%)}
+  .plan h2{font-size:var(--head-size);line-height:1.2;font-weight:var(--head-weight)}
+  .plan .price{font:var(--bold) var(--size-2)/1.02 var(--text-face);letter-spacing:-.045em;margin:18px 0 6px}
+  .plan .per{font-size:var(--size-10);color:var(--ink-soft)}
+  .plan ul{list-style:none;margin-top:var(--space-2);border-top:var(--rule-width) solid var(--rule)}
+  .plan li{padding:var(--space-1) 0;border-bottom:var(--rule-width) solid var(--pale-blue);font-size:var(--text-size)}
+  .plan.best{background:var(--accent)}
+  .plan.best li{border-color:var(--navy)}
+  .go{display:block;margin-top:var(--space-3);padding:14px 18px;border:2px solid var(--ink);border-radius:var(--radius-control);text-align:center;font-weight:var(--bold);text-decoration:none;transition:background-color var(--quick),color var(--quick)}
+  .go:hover,.best .go{background:var(--ink);color:var(--paper-alt)}
+  table{width:100%;border-collapse:collapse;margin-bottom:104px;font-size:var(--size-9)}
+  th,td{padding:var(--space-1) var(--space-2) var(--space-1) 0;text-align:left;border-bottom:var(--rule-width) solid var(--rule);font-variant-numeric:tabular-nums}
+  thead th{font-size:var(--note-size);font-weight:var(--medium);color:var(--ink-soft)}
+  tbody tr:nth-child(odd){background:var(--white)}
+  td:last-child{font-family:var(--mono-face);font-size:var(--size-10)}
+  footer{border-top:var(--rule-width) solid var(--rule);padding:var(--space-3) 0 64px;font-size:var(--note-size);color:var(--ink-soft)}
+  @media (max-width:760px){
+    .wrap{width:calc(100% - 40px)}
+    .plans{grid-template-columns:1fr;gap:18px;padding:40px 0 72px}
+    .plan .price{font-size:var(--size-2)}
+    nav a{margin-left:14px;font-size:var(--size-8)}
+    .intro{font-size:var(--lead-size)}
+  }
+  @media print{body{background:var(--paper-alt);color:#000}}
+</style></head><body>
+<div class="wrap">
+<header><a class="brand" href="#">Night Ferry</a><nav><a href="#fares">Fares</a><a href="#times">Times</a><a href="#cabins">Cabins</a></nav></header>
+<h1>Leave at ten,<br>wake up there.</h1>
+<p class="intro">Three ways to spend the night on the water. Each one includes the crossing, a bed or a chair, and coffee from five in the morning.</p>
+<section class="plans">
+<div class="plan"><h2>Chair</h2><p class="price">39</p><p class="per">for one, one way</p><ul><li>Reclining chair on deck six</li><li>Two bags</li><li>Coffee from five</li></ul><a class="go" href="#">Take a chair</a></div>
+<div class="plan best"><h2>Cabin for two</h2><p class="price">118</p><p class="per">for both, one way</p><ul><li>Two beds and a window</li><li>Shower and towels</li><li>Breakfast until eight</li></ul><a class="go" href="#">Take a cabin</a></div>
+<div class="plan"><h2>Car and cabin</h2><p class="price">196</p><p class="per">up to five metres long</p><ul><li>Everything of the cabin</li><li>A place on the car deck</li><li>First off the ship</li></ul><a class="go" href="#">Bring the car</a></div>
+</section>
+<table><thead><tr><th>Day</th><th>Leaves</th><th>Arrives</th><th>Ship</th></tr></thead><tbody>
+<tr><td>Monday</td><td>22:00</td><td>07:30</td><td>NF-201</td></tr><tr><td>Wednesday</td><td>22:00</td><td>07:30</td><td>NF-203</td></tr><tr><td>Friday</td><td>21:15</td><td>06:45</td><td>NF-205</td></tr><tr><td>Sunday</td><td>22:30</td><td>08:00</td><td>NF-207</td></tr>
+</tbody></table>
+<footer>Fares hold until the end of March. A bicycle travels free of charge.</footer>
+</div></body></html>

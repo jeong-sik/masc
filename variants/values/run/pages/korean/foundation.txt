@@ -1,0 +1,44 @@
+foundation korean "골목 책방"
+screen = 390px..1440px
+colour
+  paper     = #f7f5ef
+  paper.alt = #e4dccb
+  ink       = #22201b
+  ink.soft  = #6d675b
+  point     = #1f5b46
+  line      = #d9d3c4
+  white     = #ffffff
+  orange    = #c9843f
+type
+  title.face   = "Noto Serif KR", "Nanum Myeongjo", serif
+  text.face    = "Pretendard", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif
+  title.weight = 700
+  head.weight  = 600
+  title.lead   = 1.3
+  text.lead    = 1.75
+  title.track  = -0.03em
+  leading.2    = 1.4
+  bold         = 700
+scale
+  title.size = 36px..56px
+  head.size  = 26px..32px
+  size.3     = 22px
+  size.4     = 17px..20px
+  lead.size  = 17px..19px
+  size.6     = 16px
+  text.size  = 15px
+  note.size  = 14px
+space
+  edge    = 20px..40px
+  space.2 = 56px..88px
+shape
+  radius = 4px
+keep contrast(ink, paper) >= 14.9
+keep contrast(ink.soft, paper) >= 5.1
+keep contrast(ink, paper.alt) >= 11.9
+keep faces <= 2
+keep weights <= 3
+keep sizes <= 8
+keep smallest >= 14px
+keep radius <= 4px
+keep shadows <= 0

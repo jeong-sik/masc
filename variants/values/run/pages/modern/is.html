@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en"><head>
+<style>
+/* This page was made without the ground that a foundation lays under a sheet. */
+@layer ground {
+  *, ::before, ::after { box-sizing: revert-layer; margin: revert-layer; font-synthesis: revert-layer }
+  body { background-color: revert-layer; color: revert-layer; font-family: revert-layer; font-size: revert-layer; line-height: revert-layer; overflow-wrap: revert-layer; -webkit-text-size-adjust: revert-layer }
+  :lang(ko) { word-break: revert-layer }
+  h1, h2, h3, h4, h5, h6 { font: revert-layer; letter-spacing: revert-layer; text-wrap: revert-layer }
+  p, li, dd, figcaption, blockquote { text-wrap: revert-layer }
+  a, button, input, select, textarea { font: revert-layer; letter-spacing: revert-layer; color: revert-layer }
+  button { background: revert-layer; border: revert-layer; padding: revert-layer; cursor: revert-layer }
+  img, svg, video, canvas { display: revert-layer }
+  img, video { max-width: revert-layer; height: revert-layer }
+  table { border-collapse: revert-layer }
+}
+</style><meta charset="utf-8"><meta name="color-scheme" content="light dark"><title>Field notes</title>
+<style>
+@layer reset, base, parts;
+@property --turn { syntax: "<angle>"; inherits: false; initial-value: 0deg }
+@layer reset { *, ::before, ::after { box-sizing: border-box } :where(h1, h2, p, ul) { margin: 0 } }
+@layer base {
+  :root {
+    color-scheme: light dark;
+    
+  }
+  body { margin: 0; background: var(--paper); color: var(--ink); font: var(--text-size)/var(--text-lead) var(--text-face) }
+}
+@layer parts {
+  main { container-type: inline-size; max-width: 1080px; margin-inline: auto; padding-inline: calc(var(--step) * 3); padding-block: var(--wide) }
+  h1 { font-size: var(--title-size); line-height: var(--title-lead); letter-spacing: var(--title-track); font-weight: var(--title-weight); text-wrap: balance }
+  .lede { margin-block: 20px var(--wide); font-size: var(--lead-size); color: var(--ink-soft); max-inline-size: 40em }
+  .notes { display: grid; gap: calc(var(--step) * 2); list-style: none; padding: 0;
+    & > li { border: var(--rule-width) solid var(--rule); border-radius: var(--radius); padding: 16px 20px; background: color-mix(in oklab, var(--paper), var(--accent) 8%);
+      & h2 { font-size: var(--head-size); font-weight: var(--head-weight) }
+      & small { font-size: var(--note-size); color: var(--ink-soft) }
+      &:has(em) { border-color: var(--accent) }
+      &:hover { background: oklch(from var(--paper) calc(l - .04) c h) } } }
+  @container (min-width: 700px) { .notes { grid-template-columns: repeat(3, 1fr) } }
+  button { all: unset; margin-block-start: var(--wide); padding: 12px 24px; border-radius: var(--radius-control); background: var(--accent); color: var(--accent-ink); font-weight: var(--weight); transition: scale var(--quick) var(--ease);
+    &:focus-visible { outline: 3px solid color-mix(in oklab, var(--accent), white 40%); outline-offset: 2px } }
+  .wheel { width: 64px; aspect-ratio: 1; border-radius: 50%; background: conic-gradient(from var(--turn), var(--accent), var(--yellow), var(--accent)); animation: turn var(--slow) linear infinite; float: right }
+}
+@supports (height: 1dvh) { main { min-height: 100dvh } }
+@media (width < 700px) {.lede { font-size: var(--lead-size) } }
+@media (prefers-reduced-motion: reduce) { .wheel { animation: none } }
+@keyframes turn { to { --turn: 360deg; opacity: .9 } }
+</style></head><body><main>
+<div class="wheel"></div>
+<h1>Three days in the wet meadow</h1>
+<p class="lede">Notes from the edge of the reeds, written standing up. The ink ran on the second day and was gone over again in the evening.</p>
+<ul class="notes"><li><h2>Snipe</h2><p>Heard twice before light, never seen. <em>Counted as one.</em></p><small>Monday, 5:40</small></li><li><h2>Marsh orchid</h2><p>Eleven in flower on the north side, four of them bitten off.</p><small>Tuesday, 11:15</small></li><li><h2>Water level</h2><p>Down by a hand since April. The third stake stands dry.</p><small>Wednesday, 8:05</small></li></ul>
+<button>Read the first day</button>
+</main></body></html>

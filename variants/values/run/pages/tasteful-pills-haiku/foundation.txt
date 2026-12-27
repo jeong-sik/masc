@@ -1,0 +1,70 @@
+foundation tasteful-pills-haiku "오늘의 약"
+colour
+  paper     = #f4eee2
+  ink       = #1e2622
+  card      = #fbf8f1
+  sub       = #58605a
+  line      = #d6cbb6
+  done      = #2f6b4f
+  done-soft = #e1ebdd
+  next      = #c4481e
+  later     = #8c857a
+  cream     = #e3daca
+  white     = #ffffff
+  green     = #c5d8c7
+  green.2   = #9db9a2
+  green.3   = #2a4d3a
+  sand      = #f0b79b
+  grey      = #cfd6cf
+  cream.2   = #fff8f0
+  sand.2    = #c9bea8
+  cream.3   = #e9d9c2
+  brown     = #5a3a22
+  sand.3    = #c9b79b
+  white.2   = alpha(#ffffff, 35%)
+  white.3   = alpha(#ffffff, 25%)
+  grey.2    = alpha(ink, 18%)
+type
+  title.face   = "Nanum Myeongjo", "Noto Serif KR", "Apple SD Gothic Neo", "Georgia", serif
+  text.face    = "Pretendard", "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif
+  title.weight = 700
+  head.weight  = 700
+  medium       = 500
+  semibold     = 600
+  bold         = 700
+  extrabold    = 800
+  heavy        = 900
+  track.1      = -0.01em
+scale
+  title.size = 48px
+  size.2     = 31px
+  head.size  = 25px
+  size.4     = 22px
+  size.5     = 20px
+  text.size  = 17px
+  size.7     = 16px
+  note.size  = 15px
+  size.9     = 14px
+space
+  edge     = 20px
+  space.1  = 3px
+  space.2  = 4px
+  space.3  = 6px
+  space.4  = 8px
+  space.5  = 12px
+  space.6  = 14px
+  space.7  = 18px
+  space.9  = 20px
+  space.10 = 22px
+shape
+  radius         = 24px
+  radius.control = 20px
+  rule.width     = 1px
+  radius.2       = 99px
+keep contrast(ink, paper) >= 13.4
+keep faces <= 2
+keep weights <= 4
+keep sizes <= 7
+keep smallest >= 14px
+keep radius <= 24px
+keep shadows <= 12

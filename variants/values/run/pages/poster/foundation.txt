@@ -1,0 +1,24 @@
+foundation poster
+screen = 390px..1440px
+colour
+  paper  = #12151f
+  ink    = #f6efe0
+  orange = #ff8a4c
+  sand   = #ffd9a0
+  red    = #b93a1d
+type
+  text.face    = "sans-serif"
+  title.weight = 800
+  title.lead   = 0.88
+  title.track  = -0.03em
+scale
+  title.size = 58.5px..210px
+  lead.size  = 20px..40px
+  text.size  = 18px
+keep contrast(ink, paper) >= 15.9
+keep faces <= 1
+keep weights <= 3
+keep sizes <= 3
+keep smallest >= 18px
+keep radius <= 0px
+keep shadows <= 0

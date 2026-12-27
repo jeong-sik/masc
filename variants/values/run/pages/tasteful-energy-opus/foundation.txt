@@ -1,0 +1,50 @@
+foundation tasteful-energy-opus "How a small island town gave up most of its diesel"
+colour
+  hull  = #b82a1c
+  sea   = #10303f
+  sky   = #c9dce0
+  sun   = #f1b92b
+  foam  = #f3f6f4
+  white = #ffffff
+  red   = #8f1a0f
+  red.2 = alpha(#280000, 28%)
+type
+  text.face    = "Archivo", "Helvetica Neue", "Arial", sans-serif
+  title.weight = 700
+  head.weight  = 700
+  title.lead   = 0.95
+  text.lead    = 1.5
+  title.track  = -0.025em
+  leading.2    = 1
+  leading.3    = 1.1
+  leading.4    = 1.2
+  leading.6    = 1.5
+  regular      = 400
+  semibold     = 600
+  bold         = 700
+  extrabold    = 800
+  track.1      = -0.03em
+scale
+  title.size = 94px
+  head.size  = 52px
+  size.3     = 50px
+  size.4     = 46px
+  size.5     = 26px
+  size.6     = 24px
+  size.7     = 21px
+  size.8     = 20px
+  lead.size  = 19px
+  text.size  = 18px
+  note.size  = 17px
+  size.12    = 16px
+  size.13    = 15px
+space
+  space.1 = 10px
+shape
+  rule.width = 2px
+keep faces <= 1
+keep weights <= 3
+keep sizes <= 12
+keep smallest >= 15px
+keep radius <= 0px
+keep shadows <= 0

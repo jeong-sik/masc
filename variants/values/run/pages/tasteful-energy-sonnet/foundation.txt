@@ -1,0 +1,56 @@
+foundation tasteful-energy-sonnet "Three of every four litres: an island town and its diesel, 2019–2026"
+colour
+  paper    = #e4ebe8
+  ink      = #0f2a33
+  ink.soft = #4d666d
+  rust     = #bd431c
+  line     = #0f2a33
+  sun      = #f2c14e
+  grey     = #83999d
+  grey.2   = #eef4f1
+  white    = #ffffff
+  grey.3   = #a9bbb9
+type
+  title.face   = "Iowan Old Style", "Palatino Linotype", "Palatino", "Georgia", serif
+  text.face    = "Avenir Next", "Segoe UI", "Helvetica", "Arial", sans-serif
+  title.weight = 700
+  head.weight  = 700
+  title.lead   = 0.98
+  text.lead    = 1.6
+  title.track  = -0.022em
+  face         = "Iowan Old Style", "Palatino", "Georgia", serif
+  face.2       = "Avenir Next", "Segoe UI", "Helvetica", sans-serif
+  leading.2    = 1
+  leading.3    = 1.55
+  regular      = 400
+  semibold     = 600
+scale
+  title.size = 76px
+  size.2     = 64px
+  size.3     = 34px
+  size.4     = 30px
+  head.size  = 27px
+  lead.size  = 19px
+  size.7     = 18px
+  size.8     = 17px
+  size.9     = 16px
+  size.10    = 15px
+  size.11    = 14px
+  text.size  = 13px
+space
+  edge    = 64px
+  space.1 = 2px
+  space.2 = 8px
+  space.3 = 16px
+  space.4 = 18px
+  space.5 = 22px
+shape
+  rule.width = 1px
+keep contrast(ink, paper) >= 12.3
+keep contrast(ink.soft, paper) >= 5
+keep faces <= 2
+keep weights <= 3
+keep sizes <= 12
+keep smallest >= 13px
+keep radius <= 0px
+keep shadows <= 0

@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<style>
+/* This page was made without the ground that a foundation lays under a sheet. */
+@layer ground {
+  *, ::before, ::after { box-sizing: revert-layer; margin: revert-layer; font-synthesis: revert-layer }
+  body { background-color: revert-layer; color: revert-layer; font-family: revert-layer; font-size: revert-layer; overflow-wrap: revert-layer; -webkit-text-size-adjust: revert-layer }
+  :lang(ko) { word-break: revert-layer }
+  h1, h2, h3, h4, h5, h6 { font: revert-layer; letter-spacing: revert-layer; text-wrap: revert-layer }
+  p, li, dd, figcaption, blockquote { text-wrap: revert-layer }
+  a, button, input, select, textarea { font: revert-layer; letter-spacing: revert-layer; color: revert-layer }
+  button { background: revert-layer; border: revert-layer; padding: revert-layer; cursor: revert-layer }
+  img, svg, video, canvas { display: revert-layer }
+  img, video { max-width: revert-layer; height: revert-layer }
+  table { border-collapse: revert-layer }
+}
+</style>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>오늘의 약</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{background:var(--cream)}
+body{font-family:var(--text-face);color:var(--ink);display:flex;justify-content:center;min-height:100vh;-webkit-font-smoothing:antialiased}
+
+.screen{
+  width:390px;min-height:844px;background:var(--paper);
+  position:relative;display:flex;flex-direction:column;
+  padding:56px var(--edge) 0;overflow:hidden;
+}
+
+/* ---------- header ---------- */
+.date{font-size:var(--size-7);font-weight:var(--semibold);color:var(--sub);letter-spacing:.01em}
+h1{font-family:var(--title-face);font-size:var(--size-2);line-height:1.32;font-weight:var(--bold);margin-top:var(--space-4);letter-spacing:var(--track-1)}
+h1 .hl{color:var(--done);text-decoration:underline;text-decoration-thickness:3px;text-underline-offset:6px;text-decoration-color:var(--done-soft)}
+
+.progress{margin-top:var(--space-9);display:flex;align-items:center;justify-content:space-between}
+.track{display:flex;gap:var(--space-3)}
+.cap{width:30px;height:14px;border-radius:var(--radius-2);background:transparent;box-shadow:inset 0 0 0 2px var(--line)}
+.cap.on{background:var(--done);box-shadow:none}
+.count-label{font-size:var(--text-size);font-weight:var(--bold);color:var(--sub)}
+.count-label b{color:var(--ink);font-size:var(--size-4)}
+
+/* ---------- slots ---------- */
+.slots{margin-top:var(--space-10);display:flex;flex-direction:column;gap:var(--space-6)}
+
+.slot{position:relative;border-radius:var(--radius);padding:var(--space-9) var(--space-9) var(--space-10);background:var(--card);border:var(--rule-width) solid var(--line)}
+
+.slot-head{display:flex;align-items:center;justify-content:space-between;gap:var(--space-4)}
+.when{font-family:var(--title-face);font-size:var(--head-size);font-weight:var(--head-weight)}
+.when small{font-family:var(--text-face);font-size:var(--size-7);font-weight:var(--semibold);color:var(--sub);margin-left:var(--space-3)}
+.time{font-size:var(--text-size);font-weight:var(--bold);color:var(--sub)}
+
+.count{display:flex;align-items:flex-end;gap:var(--space-6);margin-top:var(--space-6)}
+.num{font-family:var(--title-face);font-size:var(--title-size);font-weight:var(--title-weight);line-height:.9}
+.num small{font-family:var(--text-face);font-size:var(--size-5);font-weight:var(--bold);margin-left:var(--space-1)}
+.pills{display:flex;gap:var(--space-3);margin-left:auto;align-items:center;padding-bottom:var(--space-2)}
+.pill{width:30px;height:15px;border-radius:var(--radius-2);background:linear-gradient(90deg in srgb,var(--c,var(--later)) 50%,var(--white) 50%);box-shadow:inset 0 0 0 1.5px var(--grey-2);transform:rotate(-18deg)}
+
+/* 1) done */
+.slot.done{background:var(--done-soft);border-color:var(--green)}
+.slot.done .when{color:var(--done)}
+.stamp{font-size:var(--note-size);font-weight:var(--extrabold);color:var(--done);border:2.5px solid var(--done);border-radius:10px;padding:var(--space-2) 10px var(--space-1);transform:rotate(-5deg);background:var(--white-2)}
+.done-note{margin-top:var(--space-6);padding-top:var(--space-5);border-top:1.5px dashed var(--green-2);font-size:var(--text-size);font-weight:var(--semibold);color:var(--green-3)}
+.done-note span{color:var(--sub);font-weight:var(--medium)}
+
+/* 2) next: the one to act on now */
+.slot.next{background:var(--ink);border-color:var(--ink);color:var(--paper);padding:24px var(--space-9) var(--space-10)}
+.slot.next .when{color:var(--paper)}
+.slot.next .time{color:var(--sand)}
+.slot.next .num{color:var(--white)}
+.slot.next .count-desc{color:var(--grey);font-size:var(--text-size);font-weight:var(--semibold)}
+.slot.next .pill{--c:#F0B79B;box-shadow:inset 0 0 0 1.5px var(--white-3)}
+.slot.next .pill:nth-child(odd){--c:#E7A07B}
+.now-tag{display:inline-block;font-size:var(--size-9);font-weight:var(--extrabold);letter-spacing:.02em;background:var(--sand);color:var(--ink);border-radius:var(--radius-2);padding:var(--space-2) 11px var(--space-1);margin-bottom:var(--space-5)}
+
+.take{
+  margin-top:var(--space-7);width:100%;height:72px;border:0;border-radius:var(--radius-control);
+  background:var(--next);color:var(--cream-2);font-family:var(--text-face);font-size:var(--size-4);font-weight:var(--extrabold);
+  letter-spacing:var(--track-1);display:flex;align-items:center;justify-content:center;gap:var(--space-5);cursor:pointer;
+  box-shadow:0 4px 0 #8E2F10;
+}
+.take:active{transform:translateY(3px);box-shadow:0 1px 0 #8E2F10}
+.take .dot{width:28px;height:28px;border-radius:50%;background:var(--cream-2);color:var(--next);display:grid;place-items:center;font-size:var(--text-size);font-weight:var(--heavy)}
+.take-note{margin-top:10px;text-align:center;font-size:var(--note-size);color:var(--grey);font-weight:var(--medium)}
+
+/* 3) later */
+.slot.later{background:transparent;border:2px dashed var(--sand-2);padding:var(--space-7) var(--space-9) var(--space-9)}
+.slot.later .when{color:var(--sub)}
+.slot.later .time{color:var(--later)}
+.slot.later .num{color:var(--sub)}
+.slot.later .pill{--c:#CFC6B5}
+.wait{margin-top:var(--space-5);font-size:var(--size-7);color:var(--sub);font-weight:var(--medium)}
+
+/* ---------- child notice ---------- */
+.notice{
+  margin-top:var(--space-7);display:flex;align-items:center;gap:var(--space-6);
+  padding:var(--space-6) var(--space-2) 0;border-top:var(--rule-width) solid var(--line);
+}
+.avatar{
+  width:50px;height:50px;border-radius:50%;flex:none;
+  background:var(--cream-3);display:grid;place-items:center;
+  font-family:var(--title-face);font-size:var(--size-4);font-weight:var(--bold);color:var(--brown);
+  box-shadow:inset 0 0 0 2px var(--paper), 0 0 0 2px var(--sand-3);
+}
+.notice-text{flex:1;min-width:0}
+.notice-text strong{display:block;font-size:var(--text-size);font-weight:var(--bold)}
+.notice-text p{margin-top:var(--space-1);font-size:var(--note-size);color:var(--sub);font-weight:var(--medium);line-height:1.4}
+.sent{font-size:var(--size-9);font-weight:var(--extrabold);color:var(--done);white-space:nowrap}
+.sent::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--done);margin-right:var(--space-3);vertical-align:middle;transform:translateY(-1px)}
+
+/* ---------- bottom tabs ---------- */
+.tabs{
+  margin-top:auto;margin-left:-20px;margin-right:-20px;
+  display:grid;grid-template-columns:repeat(3,1fr);
+  background:var(--card);border-top:var(--rule-width) solid var(--line);
+  padding:var(--space-4) var(--space-5) 30px;
+}
+.tab{position:relative;background:none;border:0;font-family:var(--text-face);font-size:var(--text-size);font-weight:var(--semibold);color:var(--later);height:56px;cursor:pointer}
+.tab.on{color:var(--ink);font-weight:var(--extrabold)}
+.tab.on::before{content:"";position:absolute;top:-9px;left:50%;transform:translateX(-50%);width:36px;height:4px;border-radius:4px;background:var(--next)}
+</style>
+</head>
+<body>
+<main class="screen">
+
+  <header>
+    <p class="date">12월 26일 토요일</p>
+    <h1>아침 약은 <span class="hl">드셨어요</span>,<br>남은 약은 4알이에요</h1>
+
+    <div class="progress" aria-label="오늘 복용 진행률 2 of 6">
+      <div class="track" aria-hidden="true">
+        <span class="cap on"></span><span class="cap on"></span><span class="cap"></span><span class="cap"></span><span class="cap"></span><span class="cap"></span>
+      </div>
+      <p class="count-label"><b>2</b> / 6알 완료</p>
+    </div>
+  </header>
+
+  <section class="slots">
+
+    <!-- 아침: 완료 -->
+    <article class="slot done">
+      <div class="slot-head">
+        <h2 class="when">아침<small>2알</small></h2>
+        <span class="stamp">복용 완료</span>
+      </div>
+      <div class="count">
+        <div class="pills" aria-hidden="true">
+          <span class="pill" style="--c:#2F6B4F"></span>
+          <span class="pill" style="--c:#2F6B4F"></span>
+        </div>
+      </div>
+      <p class="done-note">7시 52분에 드셨어요 <span>· 자녀에게 전달됨</span></p>
+    </article>
+
+    <!-- 점심: 지금 해야 할 일 -->
+    <article class="slot next">
+      <span class="now-tag">지금 드실 차례</span>
+      <div class="slot-head">
+        <h2 class="when">점심</h2>
+        <span class="time">12:00</span>
+      </div>
+      <div class="count">
+        <div>
+          <p class="count-desc">약 1알</p>
+        </div>
+        <div class="pills" aria-hidden="true">
+          <span class="pill"></span>
+        </div>
+      </div>
+      <button class="take" type="button">
+        <span class="dot" aria-hidden="true">✓</span>
+        점심 약 먹었어요
+      </button>
+      <p class="take-note">누르면 자녀에게 바로 알려 드려요</p>
+    </article>
+
+    <!-- 저녁: 대기 -->
+    <article class="slot later">
+      <div class="slot-head">
+        <h2 class="when">저녁</h2>
+        <span class="time">18:00</span>
+      </div>
+      <div class="count">
+        <p class="num">3<small>알</small></p>
+        <div class="pills" aria-hidden="true">
+          <span class="pill"></span><span class="pill"></span><span class="pill"></span>
+        </div>
+      </div>
+      <p class="wait">18시가 되면 알려 드릴게요</p>
+    </article>
+
+  </section>
+
+  <aside class="notice">
+    <div class="avatar" aria-hidden="true">민</div>
+    <div class="notice-text">
+      <strong>자녀 민준님께 알림이 가요</strong>
+      <p>아침 복용 확인을 보냈어요</p>
+    </div>
+    <span class="sent">7:53 전송</span>
+  </aside>
+
+  <nav class="tabs" aria-label="하단 메뉴">
+    <button class="tab on" type="button">오늘</button>
+    <button class="tab" type="button">약 목록</button>
+    <button class="tab" type="button">기록</button>
+  </nav>
+
+</main>
+</body>
+</html>

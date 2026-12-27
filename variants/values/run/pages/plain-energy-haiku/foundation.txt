@@ -1,0 +1,53 @@
+foundation plain-energy-haiku "From 6.1 to 1.4 Million Litres: An Island Town Weans Itself Off Diesel"
+colour
+  paper     = #f6f4ef
+  paper.alt = #ffffff
+  ink       = #1d2a33
+  ink.soft  = #2f3d45
+  rule      = #e2ded4
+  teal      = #0f7b6c
+  grey      = #46545c
+  orange    = #b5582a
+  grey.2    = #7a868d
+  grey.3    = #c9c4b8
+  grey.4    = #8a969c
+  grey.5    = #5e6a71
+  grey.6    = #d6d1c5
+type
+  text.face = "-apple-system", "Segoe UI", "Helvetica", "Arial", sans-serif
+  text.lead = 1.5
+  bold      = 700
+  weight    = 750
+  extrabold = 800
+scale
+  size.1    = 52px
+  size.2    = 40px
+  size.3    = 34px
+  size.4    = 28px
+  head.size = 22px
+  size.6    = 20px
+  size.7    = 19px
+  text.size = 16px
+  note.size = 14px
+  size.10   = 13px
+space
+  edge    = 64px
+  space.1 = 6px
+  space.2 = 8px
+  space.3 = 18px
+  space.4 = 24px
+  space.5 = 28px
+  space.6 = 40px
+shape
+  radius     = 12px
+  rule.width = 1px
+  radius.2   = 6px
+keep contrast(ink, paper) >= 13.3
+keep contrast(ink.soft, paper) >= 10.1
+keep contrast(ink, paper.alt) >= 14.6
+keep faces <= 1
+keep weights <= 4
+keep sizes <= 9
+keep smallest >= 13px
+keep radius <= 12px
+keep shadows <= 0

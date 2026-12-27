@@ -1,0 +1,405 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<style>
+/* This page was made without the ground that a foundation lays under a sheet. */
+@layer ground {
+  *, ::before, ::after { box-sizing: revert-layer; margin: revert-layer; font-synthesis: revert-layer }
+  body { background-color: revert-layer; font-family: revert-layer; font-size: revert-layer; overflow-wrap: revert-layer; -webkit-text-size-adjust: revert-layer }
+  :lang(ko) { word-break: revert-layer }
+  h1, h2, h3, h4, h5, h6 { font: revert-layer; letter-spacing: revert-layer; text-wrap: revert-layer }
+  p, li, dd, figcaption, blockquote { text-wrap: revert-layer }
+  a, button, input, select, textarea { font: revert-layer; letter-spacing: revert-layer; color: revert-layer }
+  button { background: revert-layer; border: revert-layer; padding: revert-layer; cursor: revert-layer }
+  img, svg, video, canvas { display: revert-layer }
+  img, video { max-width: revert-layer; height: revert-layer }
+  table { border-collapse: revert-layer }
+}
+</style>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1280">
+<title>흙과 시월 — 브랜드 시트</title>
+<style>
+  * { box-sizing: border-box; }
+  html { background: var(--paper-alt); }
+  body {
+    margin: 0 auto;
+    width: 1280px;
+    padding: 44px var(--edge) 56px;
+    background: var(--paper-alt);
+    color: var(--cheolhwa);
+    font-family: var(--text-face);
+    font-size: var(--size-14);
+    line-height: var(--leading-6);
+    word-break: keep-all;
+    -webkit-font-smoothing: antialiased;
+    font-variant-numeric: tabular-nums;
+  }
+  p, h1, h2, h3, dl, dd, ul { margin: 0; padding: 0; }
+  ul { list-style: none; }
+  svg.mark { display: block; flex: none; }
+  .wm { font-family: var(--title-face); font-weight: var(--semibold); letter-spacing: .14em; white-space: nowrap; }
+
+  /* 머리 */
+  .top {
+    display: flex; justify-content: space-between; align-items: baseline;
+    font-size: var(--lead-size); padding-bottom: var(--space-4); border-bottom: 2px solid var(--rule);
+  }
+  .top b { font-family: var(--title-face); font-weight: var(--semibold); font-size: var(--size-13); letter-spacing: var(--track-5); }
+  .top span { color: var(--ink-soft); }
+  .lead {
+    display: grid; grid-template-columns: 128px 1fr 300px; column-gap: var(--space-8);
+    padding: 40px 0 48px; align-items: end;
+  }
+  .lead h1 {
+    font-family: var(--title-face); font-weight: var(--medium); font-size: var(--size-7); line-height: 1.45;
+    letter-spacing: -.005em; grid-column: 2;
+  }
+  .lead p { font-size: var(--size-16); color: var(--ink-soft); line-height: var(--leading-7); padding-bottom: var(--space-1); }
+
+  /* 단 */
+  section {
+    display: grid; grid-template-columns: 128px 1016px; column-gap: var(--space-8);
+    border-top: var(--rule-width) solid var(--rule); padding: var(--space-6) 0 var(--gap-section);
+  }
+  .tag { line-height: var(--leading-1); }
+  .tag i { font-style: normal; font-family: var(--title-face); font-weight: var(--semibold); font-size: var(--size-4); display: block; }
+  .tag span { display: block; margin-top: var(--space-5); font-size: var(--size-14); font-weight: var(--medium); }
+  .tag small { display: block; margin-top: var(--space-1); font-size: var(--text-size); color: var(--ink-soft); line-height: var(--leading-5); }
+  .note { font-size: var(--text-size); color: var(--ink-soft); line-height: var(--leading-5); }
+
+  /* 가. 로고 */
+  .logo-grid { display: grid; grid-template-columns: 600px 392px; gap: var(--space-8); }
+  .main-lock {
+    height: 432px; background: var(--paper); position: relative;
+    display: flex; align-items: center; justify-content: center; gap: 30px;
+  }
+  .main-lock svg { width: 150px; height: 150px; }
+  .main-lock .wm { font-size: var(--size-2); line-height: var(--leading-1); display: block; }
+  .main-lock .sub { display: block; margin-top: 18px; font-size: var(--size-15); letter-spacing: .34em; color: var(--taeto); }
+  .corner { position: absolute; left: 16px; bottom: 12px; font-size: var(--text-size); line-height: var(--leading-4); }
+  .variants { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-8); }
+  .v { height: 204px; position: relative; display: flex; align-items: center; justify-content: center; }
+  .v1 { background: var(--bunjang); flex-direction: column; gap: var(--space-3); padding-bottom: var(--space-5); }
+  .v1 svg { width: 42px; height: 42px; }
+  .v1 .wm { writing-mode: vertical-rl; text-orientation: upright; font-size: var(--size-10); letter-spacing: var(--track-5); line-height: var(--leading-1); }
+  .v2 { background: var(--hoecheong); }
+  .v2 svg { width: 96px; height: 96px; }
+  .v3 { background: var(--taeto); color: var(--paper-alt); gap: var(--space-4); }
+  .v3 svg { width: 40px; height: 40px; }
+  .v3 .wm { font-size: var(--size-9); }
+  .v4 { background: var(--accent); color: var(--white); }
+  .v4 svg { width: 96px; height: 96px; }
+  .v3 .corner { color: var(--paper-alt); }
+  .v4 .corner { color: var(--white); }
+
+  .three { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--space-8); margin-top: 28px; }
+  .three h3, .use h3 { font-family: var(--title-face); font-weight: var(--head-weight); font-size: var(--head-size); margin-bottom: var(--space-1); letter-spacing: var(--track-1); }
+  .three p, .three li { font-size: var(--size-15); line-height: var(--leading-7); }
+  .three li { padding-left: var(--space-5); position: relative; }
+  .three li::before { content: ""; position: absolute; left: 0; top: .82em; width: 7px; height: 1px; background: var(--cheolhwa); }
+
+  /* 나. 색 */
+  .band { display: flex; height: 112px; }
+  .band div { display: flex; align-items: flex-end; padding: 0 0 var(--space-1) var(--space-3); font-size: var(--lead-size); font-weight: var(--medium); }
+  .swatches { display: grid; grid-template-columns: repeat(6, 1fr); gap: var(--space-6); margin-top: var(--space-7); }
+  .sw h3 { font-family: var(--title-face); font-weight: var(--head-weight); font-size: var(--size-11); display: flex; align-items: center; gap: var(--space-2); line-height: var(--leading-3); }
+  .sw h3 i { width: 14px; height: 14px; border-radius: 50%; flex: none; box-shadow: inset 0 0 0 1px var(--grey-4); }
+  .sw p { font-size: var(--lead-size); line-height: 1.7; margin: var(--space-1) 0 var(--space-3); min-height: 66px; }
+  .sw dl { font-size: var(--text-size); line-height: var(--leading-6); border-top: var(--rule-width) solid var(--hair); padding-top: var(--space-1); color: var(--ink-soft); }
+  .sw dl b { color: var(--cheolhwa); font-weight: var(--medium); }
+
+  /* 다. 글꼴 */
+  .faces { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-8); }
+  .face { border-bottom: var(--rule-width) solid var(--hair); padding-bottom: var(--space-7); }
+  .face .name { display: flex; justify-content: space-between; align-items: baseline; font-size: var(--lead-size); }
+  .face .name b { font-weight: var(--medium); }
+  .face .name span { color: var(--ink-soft); }
+  .spec-serif { font-family: var(--title-face); font-weight: var(--title-weight); font-size: var(--title-size); line-height: var(--title-lead); letter-spacing: var(--title-track); margin: var(--space-5) 0 6px; white-space: nowrap; }
+  .spec-sans { font-family: var(--text-face); font-weight: var(--medium); font-size: var(--size-3); line-height: var(--leading-3); letter-spacing: -.01em; margin: var(--space-9) 0 23px; white-space: nowrap; }
+  .face .line { font-size: var(--size-9); line-height: 1.5; white-space: nowrap; }
+  .face .line.s { font-family: var(--title-face); font-weight: var(--medium); letter-spacing: var(--track-3); }
+  .face .use-for { margin-top: var(--space-4); font-size: var(--lead-size); color: var(--ink-soft); }
+  .scale { margin-top: var(--space-9); }
+  .scale .row { display: grid; grid-template-columns: 128px 1fr 220px; column-gap: var(--space-8); align-items: baseline; padding: 13px 0; border-bottom: var(--rule-width) solid var(--hair); }
+  .scale .row > span { font-size: var(--lead-size); }
+  .scale .row > em { font-style: normal; font-size: var(--text-size); color: var(--ink-soft); text-align: right; }
+  .t1 { font-family: var(--title-face); font-weight: var(--semibold); font-size: var(--size-6); line-height: 1.25; letter-spacing: var(--track-1); }
+  .t2 { font-family: var(--title-face); font-weight: var(--medium); font-size: var(--size-9); line-height: var(--leading-4); }
+  .t3 { font-size: var(--size-14); line-height: var(--leading-6); }
+  .t4 { font-size: var(--text-size); line-height: var(--leading-5); font-weight: var(--medium); letter-spacing: var(--track-3); }
+
+  /* 라. 쓰임 */
+  .uses { display: grid; grid-template-columns: 440px 300px 228px; gap: var(--space-8); align-items: start; }
+  .use h3 { margin-top: 18px; }
+  .use p { font-size: var(--size-16); line-height: var(--leading-6); }
+  .stage { height: 440px; position: relative; }
+
+  .card { position: absolute; width: 324px; height: 180px; box-shadow: var(--shadow), 0 10px 22px -12px var(--grey-3); overflow: hidden; }
+  .card.front { left: 0; top: 0; background: var(--paper); padding: var(--space-6) var(--space-7); display: flex; flex-direction: column; justify-content: space-between; }
+  .card.front .head { display: flex; align-items: center; gap: var(--space-2); }
+  .card.front .head svg { width: 28px; height: 28px; }
+  .card.front .head .wm { font-size: var(--size-14); }
+  .card.front .foot { display: flex; justify-content: space-between; align-items: flex-end; }
+  .card.front .who b { font-family: var(--title-face); font-weight: var(--semibold); font-size: var(--size-8); letter-spacing: .22em; display: block; line-height: var(--leading-3); }
+  .card.front .who span { font-size: var(--note-size); letter-spacing: var(--track-4); }
+  .card.front .tel { font-size: var(--size-20); line-height: 1.65; text-align: right; }
+  .card.back { left: 116px; top: 214px; background: var(--hoecheong); padding: var(--space-6) var(--space-7); }
+  .card.back .wm { font-size: var(--size-14); position: relative; }
+  .card.back .craft { position: absolute; left: 22px; bottom: 18px; font-size: var(--note-size); letter-spacing: var(--track-4); }
+  .card.back svg { position: absolute; width: 236px; height: 236px; right: -52px; bottom: -86px; color: var(--taeto); }
+  .mm { position: absolute; font-size: var(--note-size); color: var(--ink-soft); }
+
+  .box { position: absolute; left: 20px; top: 0; width: 260px; height: 260px; background: var(--board);
+    box-shadow: inset 0 0 0 1px var(--grey-6), inset 0 0 0 9px var(--white-2), 0 16px 26px -16px var(--grey-2); }
+  .box .wrap { position: absolute; left: 0; right: 0; top: 148px; height: 62px; background: var(--paper);
+    display: flex; align-items: center; justify-content: center; gap: var(--space-2); box-shadow: 0 1px 2px rgba(35,31,28,.16); }
+  .box .wrap svg { width: 26px; height: 26px; }
+  .box .wrap .wm { font-size: var(--head-size); }
+  .seal { position: absolute; right: 14px; top: 124px; width: 50px; height: 50px; border-radius: 50%; background: var(--accent); color: var(--accent-ink);
+    font-family: var(--title-face); font-weight: var(--semibold); font-size: var(--size-14); letter-spacing: .06em; display: flex; align-items: center; justify-content: center; }
+  .strip { position: absolute; left: 0; top: 318px; width: 300px; height: 44px; background: var(--paper); box-shadow: var(--shadow);
+    display: flex; align-items: center; justify-content: space-between; padding: 0 var(--space-5); }
+  .strip .l { display: flex; align-items: center; gap: 7px; }
+  .strip svg { width: 20px; height: 20px; }
+  .strip .wm { font-size: var(--lead-size); }
+  .strip small { font-size: var(--size-20); letter-spacing: .16em; }
+
+  .wall { position: absolute; inset: 0; background: var(--bunjang); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px;
+    box-shadow: inset 0 -26px 0 var(--taeto); padding-bottom: var(--space-9); }
+  .tile { width: 72px; height: 72px; background: var(--paper); display: flex; align-items: center; justify-content: center;
+    font-family: var(--title-face); font-weight: var(--semibold); font-size: var(--size-5); line-height: var(--leading-1); color: var(--grey);
+    box-shadow: inset 0 0 0 1px rgba(255,255,255,.7), inset 0 -3px 5px rgba(78,70,64,.14), 0 1px 2px rgba(35,31,28,.3); }
+  .tile svg { width: 46px; height: 46px; }
+
+  footer { border-top: 2px solid var(--rule); padding-top: var(--space-4); display: flex; justify-content: space-between; font-size: var(--text-size); color: var(--ink-soft); }
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <defs>
+    <mask id="gwiyal" maskUnits="userSpaceOnUse" x="0" y="0" width="120" height="120">
+      <rect width="120" height="120" fill="var(--white)"/>
+      <path d="M10 76 Q60 81 99 75" fill="none" stroke="var(--black)" stroke-width="2.6" stroke-linecap="round"/>
+      <path d="M30 88 Q62 91 110 85" fill="none" stroke="var(--black)" stroke-width="1.7" stroke-linecap="round"/>
+    </mask>
+    <symbol id="mark" viewBox="0 0 120 120">
+      <path d="M17 58.5 C17 37 30 24.5 45 21 L43.5 13.5 H80.5 L79 21 C94 24.5 107 37 107 58.5 Z" fill="none" stroke="currentColor" stroke-width="3.6" stroke-linejoin="round"/>
+      <path d="M13 65 H107 C107 86 94 100 77 104.5 V110 H43 V104.5 C26 100 13 86 13 65 Z" fill="currentColor" mask="url(#gwiyal)"/>
+    </symbol>
+  </defs>
+</svg>
+
+<header class="top">
+  <b>흙과 시월</b>
+  <span>브랜드 시트 · 한 장</span>
+  <span>이천 · 백자와 분청</span>
+</header>
+
+<div class="lead">
+  <h1>위는 백자, 아래는 분청.<br>사발 두 개를 맞붙여 항아리 하나를 만듭니다.</h1>
+  <p>두 사람이 한 공방에서 각자의 그릇을 만듭니다. 이 시트는 그 둘을 한 이름으로 묶을 때 지킬 것만 적었습니다.</p>
+</div>
+
+<section>
+  <div class="tag"><i>가</i><span>로고</span><small>마크와 이름,<br>네 가지 놓는 법</small></div>
+  <div>
+    <div class="logo-grid">
+      <div class="main-lock">
+        <svg class="mark" viewBox="0 0 120 120" role="img" aria-label="흙과 시월 마크"><use href="#mark"/></svg>
+        <div>
+          <span class="wm">흙과 시월</span>
+          <span class="sub">이천 · 백자와 분청</span>
+        </div>
+        <span class="corner">기본 조합 · 가로</span>
+      </div>
+      <div class="variants">
+        <div class="v v1">
+          <svg class="mark" viewBox="0 0 120 120" aria-hidden="true"><use href="#mark"/></svg>
+          <span class="wm">흙과 시월</span>
+          <span class="corner">세로</span>
+        </div>
+        <div class="v v2">
+          <svg class="mark" viewBox="0 0 120 120" aria-hidden="true"><use href="#mark"/></svg>
+          <span class="corner">마크만 · 회청 위</span>
+        </div>
+        <div class="v v3">
+          <svg class="mark" viewBox="0 0 120 120" aria-hidden="true"><use href="#mark"/></svg>
+          <span class="wm">흙과 시월</span>
+          <span class="corner">태토 위 · 설백으로</span>
+        </div>
+        <div class="v v4">
+          <svg class="mark" viewBox="0 0 120 120" aria-hidden="true"><use href="#mark"/></svg>
+          <span class="corner">도장 · 감색 위</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="three">
+      <div>
+        <h3>생김새</h3>
+        <p>달항아리는 한 번에 올리지 못해 위아래를 따로 차서 붙입니다. 위쪽은 선만 남긴 백자, 아래쪽은 귀얄 자국 두 줄이 지나간 분청입니다. 이음매는 일부러 조금 어긋나 있습니다.</p>
+      </div>
+      <div>
+        <h3>여백과 크기</h3>
+        <p>마크 높이의 4분의 1만큼 사방을 비웁니다. 인쇄에서는 마크 너비 9mm, 화면에서는 24px보다 작게 쓰지 않습니다. 그보다 작으면 귀얄 두 줄이 뭉칩니다.</p>
+      </div>
+      <div>
+        <h3>하지 않는 것</h3>
+        <ul>
+          <li>위아래를 뒤집거나 이음매를 맞추지 않습니다.</li>
+          <li>두 반쪽을 서로 다른 색으로 칠하지 않습니다.</li>
+          <li>이름 글자를 고딕으로 바꾸지 않습니다.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="tag"><i>나</i><span>색</span><small>띠의 너비가<br>쓰는 양입니다</small></div>
+  <div>
+    <div class="band" role="img" aria-label="색 사용 비율: 설백 50, 분장 18, 회청 14, 태토 8, 철화 6, 감 4">
+      <div style="width:50%;background:var(--paper);box-shadow:inset 0 0 0 1px var(--grey-5)">50</div>
+      <div style="width:18%;background:var(--bunjang)">18</div>
+      <div style="width:14%;background:var(--hoecheong)">14</div>
+      <div style="width:8%;background:var(--taeto);color:var(--paper-alt)">8</div>
+      <div style="width:6%;background:var(--cheolhwa);color:var(--paper-alt)">6</div>
+      <div style="width:4%;background:var(--accent);color:var(--accent-ink)">4</div>
+    </div>
+    <div class="swatches">
+      <div class="sw">
+        <h3><i style="background:var(--paper-alt)"></i>설백</h3>
+        <p>푸른 기가 도는 백자 유약. 종이와 화면의 바탕입니다.</p>
+        <dl><dd><b>#EDEFEA</b></dd><dd>237 · 239 · 234</dd><dd>C6 M3 Y7 K0</dd></dl>
+      </div>
+      <div class="sw">
+        <h3><i style="background:var(--bunjang)"></i>분장</h3>
+        <p>분청에 입히는 백토 물. 넓은 면과 벽에 씁니다.</p>
+        <dl><dd><b>#D9D4C6</b></dd><dd>217 · 212 · 198</dd><dd>C15 M13 Y21 K0</dd></dl>
+      </div>
+      <div class="sw">
+        <h3><i style="background:var(--hoecheong)"></i>회청</h3>
+        <p>분청 유약 아래 비치는 잿빛. 위에는 철화색 글자만 올립니다.</p>
+        <dl><dd><b>#7C8A83</b></dd><dd>124 · 138 · 131</dd><dd>C54 M38 Y46 K8</dd></dl>
+      </div>
+      <div class="sw">
+        <h3><i style="background:var(--taeto)"></i>태토</h3>
+        <p>굽기 전 젖은 흙. 어두운 바탕이 필요할 때 씁니다.</p>
+        <dl><dd><b>#4E4640</b></dd><dd>78 · 70 · 64</dd><dd>C62 M62 Y66 K48</dd></dl>
+      </div>
+      <div class="sw">
+        <h3><i style="background:var(--rule)"></i>철화</h3>
+        <p>철 안료로 그린 붓 자국. 글자와 마크의 기본색입니다.</p>
+        <dl><dd><b>#231F1C</b></dd><dd>35 · 31 · 28</dd><dd>C70 M68 Y68 K78</dd></dl>
+      </div>
+      <div class="sw">
+        <h3><i style="background:var(--accent)"></i>감</h3>
+        <p>시월에 익는 감. 한 면에 한 군데, 도장처럼만 씁니다.</p>
+        <dl><dd><b>#C2502A</b></dd><dd>194 · 80 · 42</dd><dd>C18 M80 Y95 K5</dd></dl>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="tag"><i>다</i><span>글꼴</span><small>명조 하나,<br>고딕 하나</small></div>
+  <div>
+    <div class="faces">
+      <div class="face">
+        <div class="name"><b>본명조 Noto Serif KR</b><span>SemiBold · Medium</span></div>
+        <div class="spec-serif">시월의 흙</div>
+        <div class="line s">물레 앞에 두 사람이 앉습니다</div>
+        <p class="use-for">이름, 제목, 간판에 씁니다. 세로로 세워도 됩니다. 없으면 기기에 있는 명조로 대신합니다.</p>
+      </div>
+      <div class="face">
+        <div class="name"><b>프리텐다드 Pretendard</b><span>Regular · Medium</span></div>
+        <div class="spec-sans">그릇 안내와 가격표</div>
+        <div class="line">0123456789 · 지름 142mm · 1,250℃</div>
+        <p class="use-for">설명, 치수, 연락처에 씁니다. 숫자는 폭이 같은 숫자로 맞추고, 굵기는 Medium까지만 올립니다.</p>
+      </div>
+    </div>
+    <div class="scale">
+      <div class="row"><span>큰 제목</span><div class="t1">가마를 여는 날</div><em>명조 600 · 40 / 50 · 자간 +20</em></div>
+      <div class="row"><span>작은 제목</span><div class="t2">분청 귀얄문 사발, 다섯 점</div><em>명조 500 · 22 / 31</em></div>
+      <div class="row"><span>본문</span><div class="t3">귀얄은 풀비로 백토 물을 한 번에 훑어 바르는 일입니다. 붓이 지나간 속도가 그대로 무늬로 남습니다.</div><em>고딕 400 · 15 / 26</em></div>
+      <div class="row"><span>덧글</span><div class="t4">손으로 만들어 크기와 빛깔이 조금씩 다릅니다.</div><em>고딕 500 · 12 / 19 · 자간 +40</em></div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="tag"><i>라</i><span>쓰임</span><small>명함, 포장 상자,<br>간판</small></div>
+  <div class="uses">
+    <div class="use">
+      <div class="stage">
+        <div class="card front">
+          <div class="head">
+            <svg class="mark" viewBox="0 0 120 120" aria-hidden="true"><use href="#mark"/></svg>
+            <span class="wm">흙과 시월</span>
+          </div>
+          <div class="foot">
+            <div class="who"><b>윤서하</b><span>백자 만드는 사람</span></div>
+            <div class="tel">031-000-0000<br>경기도 이천시 ○○면 ○○로 00</div>
+          </div>
+        </div>
+        <span class="mm" style="left:336px;top:4px">앞면</span>
+        <div class="card back">
+          <span class="wm">흙과 시월</span>
+          <span class="craft">이천 · 백자와 분청</span>
+          <svg class="mark" viewBox="0 0 120 120" aria-hidden="true"><use href="#mark"/></svg>
+        </div>
+        <span class="mm" style="left:72px;top:218px">뒷면</span>
+        <span class="mm" style="left:116px;top:402px">90 × 50mm</span>
+      </div>
+      <h3>명함</h3>
+      <p>비도공 백색지에 철화색 한 가지로 찍습니다. 이름 아래에는 직함 대신 만드는 그릇을 적습니다. 뒷면은 회청 바탕에 마크를 오른쪽 아래로 흘려 자릅니다.</p>
+    </div>
+
+    <div class="use">
+      <div class="stage">
+        <div class="box">
+          <div class="wrap">
+            <svg class="mark" viewBox="0 0 120 120" aria-hidden="true"><use href="#mark"/></svg>
+            <span class="wm">흙과 시월</span>
+          </div>
+          <div class="seal">시월</div>
+        </div>
+        <span class="mm" style="left:20px;top:270px">상자 윗면</span>
+        <div class="strip">
+          <div class="l">
+            <svg class="mark" viewBox="0 0 120 120" aria-hidden="true"><use href="#mark"/></svg>
+            <span class="wm">흙과 시월</span>
+          </div>
+          <small>이천 · 백자와 분청</small>
+        </div>
+        <span class="mm" style="left:0;top:372px">띠지 펼친 모습 · 폭 62mm</span>
+      </div>
+      <h3>포장 상자</h3>
+      <p>무표백 판지 상자에는 아무것도 찍지 않습니다. 설백 띠지를 한 번 두르고, 감색 도장은 띠지가 겹치는 자리에 하나만 찍어 봉합니다.</p>
+    </div>
+
+    <div class="use">
+      <div class="stage">
+        <div class="wall">
+          <div class="tile"><svg class="mark" viewBox="0 0 120 120" aria-hidden="true"><use href="#mark"/></svg></div>
+          <div class="tile">흙</div>
+          <div class="tile">과</div>
+          <div class="tile">시</div>
+          <div class="tile">월</div>
+        </div>
+      </div>
+      <h3>간판</h3>
+      <p>150mm 백자 도판 다섯 장을 세로로 붙입니다. 첫 장에 마크, 나머지는 한 장에 한 글자씩 철화로 씁니다. 줄눈은 10mm.</p>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <span>명함의 이름, 전화번호, 주소는 자리를 보여 주기 위한 예시입니다.</span>
+  <span>인쇄 색은 교정쇄를 뽑아 실제 그릇 옆에 놓고 맞춥니다.</span>
+</footer>
+
+</body>
+</html>

@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en">
+<head>
+<style>
+/* This page was made without the ground that a foundation lays under a sheet. */
+@layer ground {
+  *, ::before, ::after { box-sizing: revert-layer; margin: revert-layer; font-synthesis: revert-layer }
+  body { background-color: revert-layer; color: revert-layer; font-family: revert-layer; font-size: revert-layer; line-height: revert-layer; overflow-wrap: revert-layer; -webkit-text-size-adjust: revert-layer }
+  :lang(ko) { word-break: revert-layer }
+  h1, h2, h3, h4, h5, h6 { font: revert-layer; letter-spacing: revert-layer; text-wrap: revert-layer }
+  p, li, dd, figcaption, blockquote { text-wrap: revert-layer }
+  a, button, input, select, textarea { font: revert-layer; letter-spacing: revert-layer; color: revert-layer }
+  button { background: revert-layer; border: revert-layer; padding: revert-layer; cursor: revert-layer }
+  img, svg, video, canvas { display: revert-layer }
+  img, video { max-width: revert-layer; height: revert-layer }
+  table { border-collapse: revert-layer }
+}
+</style>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pricing · PDF to JSON API</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--paper);color:var(--ink);font:var(--text-size)/var(--text-lead) var(--text-face)}
+.wrap{max-width:1120px;margin:0 auto;padding:0 var(--edge)}
+code,.mono,.price,td.n{font-family:var(--title-face);font-variant-numeric:tabular-nums}
+header{display:flex;justify-content:space-between;padding:20px 0;border-bottom:var(--rule-width) solid var(--line);font-weight:var(--semibold)}
+header span{color:var(--ink-soft);font-weight:var(--regular)}
+.hero{padding:52px 0 32px}
+h1{font-size:var(--title-size);line-height:var(--title-lead);letter-spacing:var(--title-track)}
+.hero p{margin-top:var(--space-2);color:var(--ink-soft);font-size:var(--size-5)}
+h2{font-size:var(--head-size);margin:var(--gap-section) 0 var(--space-1);letter-spacing:-.01em}
+.sub{color:var(--ink-soft);margin-bottom:var(--space-4)}
+.plans{display:grid;grid-template-columns:repeat(3,1fr);gap:var(--space-3)}
+.plan{background:var(--paper-alt);border:var(--rule-width) solid var(--line);border-radius:var(--radius);padding:26px;display:flex;flex-direction:column}
+.plan.hl{border:2px solid var(--accent);padding:25px}
+.plan h3{font-size:var(--size-4)}
+.plan .who{color:var(--ink-soft);font-size:var(--size-7)}
+.price{font-size:var(--title-size);font-weight:var(--title-weight);margin-top:var(--space-4);letter-spacing:-.03em}
+.price small{font-size:var(--size-7);font-weight:var(--regular);color:var(--ink-soft);letter-spacing:0}
+.unit{background:var(--soft);border-radius:8px;padding:10px var(--space-2);margin:14px 0 var(--space-4);font-size:var(--note-size)}
+.unit b{display:block;font-size:var(--size-3);color:var(--accent)}
+dl{border-top:var(--rule-width) solid var(--line);margin-bottom:var(--space-5)}
+dl div{display:flex;justify-content:space-between;gap:var(--space-2);padding:9px 0;border-bottom:var(--rule-width) solid var(--line)}
+dt{color:var(--ink-soft)}dd{text-align:right;font-weight:var(--semibold)}
+.tbd{display:inline-block;border:var(--rule-width) dashed var(--rule);color:var(--brown);background:var(--cream);border-radius:4px;padding:0 var(--space-1);font-size:var(--size-9);font-weight:var(--semibold)}
+.btn{margin-top:auto;display:block;text-align:center;padding:11px;border-radius:var(--radius-control);border:var(--rule-width) solid var(--accent);color:var(--accent);font-weight:var(--semibold);text-decoration:none}
+.hl .btn{background:var(--accent);color:var(--accent-ink)}
+table{width:100%;border-collapse:collapse;background:var(--paper-alt);border:var(--rule-width) solid var(--line)}
+th,td{padding:var(--space-2) var(--space-3);border-bottom:var(--rule-width) solid var(--line);text-align:left}
+thead th{font-size:var(--note-size);color:var(--ink-soft);background:var(--grey)}
+tbody th{font-weight:var(--medium)}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:var(--space-3)}
+pre{background:var(--code);color:var(--pale-green);border-radius:var(--radius);padding:var(--space-5);font-size:var(--note-size);line-height:1.6;overflow:auto}
+.faq{background:var(--paper-alt);border:var(--rule-width) solid var(--line);border-radius:var(--radius);padding:20px var(--space-5)}
+.faq h3{font-size:var(--text-size);margin-bottom:var(--space-1)}.faq p{color:var(--ink-soft)}
+footer{margin-top:56px;padding:24px 0 40px;border-top:var(--rule-width) solid var(--line);color:var(--ink-soft);font-size:var(--note-size)}
+@media(max-width:860px){.plans,.two{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>PDF → JSON API <span>Pricing</span></header>
+
+<section class="hero">
+<h1>Priced by the page.<br>PDF in, structured JSON out.</h1>
+<p>Start free with 500 pages a month. Compare what each page costs as your volume grows.</p>
+</section>
+
+<section class="plans" aria-label="Plans">
+<article class="plan">
+<h3>Hobby</h3><p class="who">Prototypes and side projects</p>
+<p class="price">$0 <small>/ month</small></p>
+<div class="unit"><b class="mono">$0.00000</b>per page, up to 500 pages</div>
+<dl>
+<div><dt>Pages per month</dt><dd>500</dd></div>
+<div><dt>Requests per minute</dt><dd><span class="tbd">TBD</span></dd></div>
+<div><dt>Concurrent jobs</dt><dd><span class="tbd">TBD</span></dd></div>
+</dl>
+<a class="btn" href="#">Start free</a>
+</article>
+
+<article class="plan hl">
+<h3>Team</h3><p class="who">Production apps with steady volume</p>
+<p class="price">$49 <small>for 20,000 pages / month</small></p>
+<div class="unit"><b class="mono">$0.00245</b>effective per page, if you use all 20,000</div>
+<dl>
+<div><dt>Pages per month</dt><dd>20,000</dd></div>
+<div><dt>Requests per minute</dt><dd><span class="tbd">TBD</span></dd></div>
+<div><dt>Concurrent jobs</dt><dd><span class="tbd">TBD</span></dd></div>
+</dl>
+<a class="btn" href="#">Choose Team</a>
+</article>
+
+<article class="plan">
+<h3>Scale</h3><p class="who">High-volume document pipelines</p>
+<p class="price">$0.0018 <small>/ page after 250,000</small></p>
+<div class="unit"><b class="mono">$1.80</b>per 1,000 pages beyond the first 250,000</div>
+<dl>
+<div><dt>First 250,000 pages</dt><dd><span class="tbd">Price TBD</span></dd></div>
+<div><dt>Requests per minute</dt><dd><span class="tbd">TBD</span></dd></div>
+<div><dt>Concurrent jobs</dt><dd><span class="tbd">TBD</span></dd></div>
+</dl>
+<a class="btn" href="#">Talk to us</a>
+</article>
+</section>
+
+<h2>What a page really costs on Team</h2>
+<p class="sub">The $49 is flat, so unused pages raise your effective rate.</p>
+<table>
+<thead><tr><th>Pages used in a month</th><th>Monthly price</th><th>Effective cost per page</th><th>Per 1,000 pages</th></tr></thead>
+<tbody>
+<tr><th>2,000</th><td class="n">$49</td><td class="n">$0.02450</td><td class="n">$24.50</td></tr>
+<tr><th>5,000</th><td class="n">$49</td><td class="n">$0.00980</td><td class="n">$9.80</td></tr>
+<tr><th>10,000</th><td class="n">$49</td><td class="n">$0.00490</td><td class="n">$4.90</td></tr>
+<tr><th>20,000</th><td class="n">$49</td><td class="n">$0.00245</td><td class="n">$2.45</td></tr>
+</tbody>
+</table>
+
+<h2>Limits and overages</h2>
+<p class="sub">Check these before you size a batch job.</p>
+<table>
+<thead><tr><th style="width:34%"></th><th>Hobby</th><th>Team</th><th>Scale</th></tr></thead>
+<tbody>
+<tr><th>Requests per minute</th><td><span class="tbd">TBD</span></td><td><span class="tbd">TBD</span></td><td><span class="tbd">TBD</span></td></tr>
+<tr><th>Concurrent jobs</th><td><span class="tbd">TBD</span></td><td><span class="tbd">TBD</span></td><td><span class="tbd">TBD</span></td></tr>
+<tr><th>Max pages per file</th><td><span class="tbd">TBD</span></td><td><span class="tbd">TBD</span></td><td><span class="tbd">TBD</span></td></tr>
+<tr><th>Max file size</th><td><span class="tbd">TBD</span></td><td><span class="tbd">TBD</span></td><td><span class="tbd">TBD</span></td></tr>
+<tr><th>Past the page allowance</th><td><span class="tbd">TBD</span></td><td><span class="tbd">TBD</span></td><td class="mono">$0.0018 / page after 250,000</td></tr>
+</tbody>
+</table>
+
+<h2>What you get back</h2>
+<p class="sub">An illustrative response shape. Field names are examples, not the API reference.</p>
+<div class="two">
+<pre>{
+  "document": "invoice.pdf",
+  "page_count": 2,
+  "pages": [
+    {
+      "number": 1,
+      "blocks": [
+        { "type": "heading", "text": "Invoice" },
+        { "type": "table",
+          "rows": [["Item", "Qty"], ["Widget", "4"]] }
+      ]
+    }
+  ]
+}</pre>
+<div class="faq">
+<h3>How do I estimate my bill?</h3>
+<p>Count pages, not files. A 2-page PDF uses 2 pages of your allowance.</p>
+<h3 style="margin-top:var(--space-4)">What if I need more than 20,000 pages but fewer than 250,000?</h3>
+<p><span class="tbd">TBD: pricing for this range</span></p>
+<h3 style="margin-top:var(--space-4)">Do failed conversions count?</h3>
+<p><span class="tbd">TBD: billing policy</span></p>
+</div>
+</div>
+
+<footer>Prices in USD. Per-page figures for Team are $49 divided by pages used. Items marked TBD are not yet published.</footer>
+</div>
+</body>
+</html>

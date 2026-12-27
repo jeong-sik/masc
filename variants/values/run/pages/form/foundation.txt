@@ -1,0 +1,35 @@
+foundation form
+colour
+  paper      = #f3f7f5
+  paper.alt  = #ffffff
+  ink        = #21302b
+  ink.soft   = #5d7168
+  rule       = #9fb5ab
+  accent     = #1f6b52
+  accent.ink = #ffffff
+  pale-teal  = #cfdcd6
+type
+  text.face = "sans-serif"
+  text.lead = 1.5
+  bold      = 700
+scale
+  title.size = 26px
+  text.size  = 16px
+  note.size  = 14px
+space
+  space.1 = 12px
+shape
+  radius         = 14px
+  radius.control = 8px
+  rule.width     = 1px
+keep contrast(ink, paper) >= 12.7
+keep contrast(ink.soft, paper) >= 4.8
+keep contrast(ink, paper.alt) >= 13.7
+keep contrast(accent.ink, accent) >= 6.3
+keep area(accent) <= 3%
+keep faces <= 1
+keep weights <= 2
+keep sizes <= 4
+keep smallest >= 13.3px
+keep radius <= 19px
+keep shadows <= 0

@@ -1,0 +1,63 @@
+foundation plain-bakery-fable "느린빵 — 연남동 사워도우 빵집"
+screen = 390px..1440px
+colour
+  paper       = #f4f0e8
+  paper.alt   = #e9e2d4
+  ink         = #231c15
+  ink.soft    = #6b6052
+  rule        = #d6cdbc
+  crust       = #a8501c
+  crust-light = #d9925a
+  grey        = #3a3026
+  sand        = #9a8f7f
+  sand.2      = #d8cfc0
+  sand.3      = #a39885
+  sand.4      = #c4b9a5
+type
+  title.face   = "Noto Serif KR", "Nanum Myeongjo", "AppleMyungjo", "Batang", serif
+  text.face    = "Pretendard", "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif
+  title.weight = 700
+  head.weight  = 700
+  title.lead   = 1.14
+  text.lead    = 1.7
+  title.track  = -0.02em
+  semibold     = 600
+  bold         = 700
+scale
+  title.size = 60px..92px
+  size.2     = 40px
+  head.size  = 38px
+  size.4     = 34px
+  size.5     = 26px
+  size.6     = 22px
+  size.7     = 21px
+  lead.size  = 19px
+  size.9     = 18px
+  size.10    = 17px
+  size.11    = 16px
+  size.12    = 15px
+  text.size  = 14px
+space
+  space.1 = 10px
+  space.2 = 12px
+  space.3 = 20px
+  space.4 = 28px
+  space.5 = 36px
+  space.6 = 40px
+  space.7 = 96px
+shape
+  radius         = 10px
+  radius.control = 999px
+  rule.width     = 1px
+  radius.2       = 8px
+motion
+  quick = 150ms
+keep contrast(ink, paper) >= 14.7
+keep contrast(ink.soft, paper) >= 5.4
+keep contrast(ink, paper.alt) >= 13
+keep faces <= 2
+keep weights <= 3
+keep sizes <= 11
+keep smallest >= 14px
+keep radius <= 41.2px
+keep shadows <= 0

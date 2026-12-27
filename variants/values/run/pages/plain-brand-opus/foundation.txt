@@ -1,0 +1,53 @@
+foundation plain-brand-opus "흙과 시월 브랜드 시트"
+colour
+  paper     = #f1f4f3
+  paper.alt = #ffffff
+  ink       = #26221f
+  accent    = #2f62a8
+  buncheong = #8c9793
+  taeto     = #6e5d50
+  grey      = #d3dad7
+  white     = #f9fbfa
+  grey.2    = #6f7a76
+  grey.3    = #b4beba
+type
+  title.face   = "Hahmlet", "AppleMyungjo", "Batang", serif
+  text.face    = "IBM Plex Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif
+  title.weight = 400
+  head.weight  = 500
+  text.weight  = 400
+  title.lead   = 1.35
+  text.lead    = 1.7
+  title.track  = -0.02em
+  regular      = 400
+  medium       = 500
+  leading.2    = 1.4
+  leading.3    = 1.6
+  leading.4    = 1.65
+scale
+  title.size = 62px
+  head.size  = 34px
+  lead.size  = 25px
+  size.4     = 23px
+  size.5     = 21px
+  size.6     = 20px
+  size.7     = 16px
+  text.size  = 15px
+  note.size  = 14px
+  size.10    = 12px
+space
+  gap.section = 104px
+  space.1     = 26px
+  space.2     = 36px
+  width.1     = 680px
+shape
+  line.1 = 1px
+keep contrast(ink, paper) >= 14.2
+keep contrast(ink, paper.alt) >= 15.7
+keep area(accent) <= 5%
+keep faces <= 2
+keep weights <= 3
+keep sizes <= 10
+keep smallest >= 12px
+keep radius <= 0px
+keep shadows <= 3

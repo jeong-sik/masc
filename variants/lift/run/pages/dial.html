@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Tide clock</title>
+<style>
+:root{--deep:#0f1a24;--foam:#e8f1f2;--sun:#f1b92b;--sea:#2f7f8f;--dim:rgba(232,241,242,.62);--w:min(92vw,980px)}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--deep);color:var(--foam)}
+body{font:400 16px/1.55 Avenir,"Avenir Next","Segoe UI",sans-serif;display:grid;justify-items:center;padding:40px 16px 96px}
+h1{font-size:44px;font-weight:600;line-height:1.1;margin:0;letter-spacing:-.02em}
+h1+p{margin:10px 0 40px;color:var(--dim);font-size:18px}
+.face{width:var(--w);max-width:640px}
+.face text{font-family:inherit;font-size:13px;fill:var(--dim)}
+.face .now{fill:var(--foam);font-size:34px;font-weight:600}
+.key{display:flex;gap:24px;list-style:none;padding:0;margin:32px 0 0;font-size:14px}
+.key li::before{content:"";display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:8px;background:currentColor}
+.key .a{color:var(--sun)} .key .b{color:var(--sea)} .key .c{color:#8fa3a6}
+.panel{margin-top:56px;width:var(--w);max-width:640px;border:1px solid rgba(232,241,242,.18);border-radius:16px;padding:24px 28px;background:linear-gradient(180deg,rgba(47,127,143,.28),rgba(47,127,143,.06))}
+.panel b{color:var(--sun);font-weight:600}
+.panel svg{stroke:currentColor;stroke-width:1.5;fill:none;vertical-align:-4px;margin-right:8px}
+@media (max-width:600px){h1{font-size:32px}.key{gap:14px;flex-wrap:wrap}.panel{padding:18px 16px}}
+</style></head><body>
+<h1>High water at 14:20</h1><p>Two metres and a hand above the mark</p>
+<svg class="face" viewBox="0 0 320 320" role="img" aria-label="The tide as a clock">
+<defs><radialGradient id="glow"><stop offset="0%" stop-color="#2f7f8f" stop-opacity=".9"/><stop offset="100%" stop-color="#0f1a24" stop-opacity="0"/></radialGradient><linearGradient id="arc" x1="0" x2="1"><stop stop-color="#f1b92b"/><stop offset="1" stop-color="var(--sea)"/></linearGradient></defs>
+<circle cx="160" cy="160" r="150" fill="url(#glow)"/>
+<circle cx="160" cy="160" r="128" fill="none" stroke="#e8f1f2" stroke-opacity=".2" stroke-width="1"/>
+<path d="M160 32a128 128 0 0 1 110.8 192" fill="none" stroke="url(#arc)" stroke-width="8" stroke-linecap="round"/>
+<g stroke="#8fa3a6" stroke-width="2"><path d="M160 26v12"/><path d="M294 160h-12"/><path d="M160 294v-12"/><path d="M26 160h12"/></g>
+<circle cx="270.8" cy="224" r="9" fill="#f1b92b" stroke="#0f1a24" stroke-width="3"/>
+<path d="M160 160L270.8 224" stroke="#f1b92b" stroke-width="2"/>
+<circle cx="160" cy="160" r="5" fill="#e8f1f2"/>
+<text class="now" x="160" y="118" text-anchor="middle">2.1 m</text><text x="160" y="22" text-anchor="middle">noon</text><text x="160" y="312" text-anchor="middle">midnight</text>
+</svg>
+<ul class="key"><li class="a">now</li><li class="b">rising</li><li class="c">slack water</li></ul>
+<section class="panel"><svg width="20" height="20" viewBox="0 0 20 20"><circle cx="10" cy="10" r="8"/><path d="M10 5v5l3 2"/></svg><b>Next low water</b> is at 20:35. The causeway is dry from 19:10 until 22:00.</section>
+</body></html>

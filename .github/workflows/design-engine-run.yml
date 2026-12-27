@@ -24,7 +24,10 @@ jobs:
       max-parallel: 4
       matrix:
         include:
-          - { os: ubuntu-24.04, what: firstshot }
+          - { os: ubuntu-24.04, what: lift }
+          - { os: macos-26, what: lift }
+          - { os: ubuntu-24.04, what: empty }
+          - { os: macos-26, what: empty }
     defaults:
       run:
         working-directory: variants/${{ matrix.what }}

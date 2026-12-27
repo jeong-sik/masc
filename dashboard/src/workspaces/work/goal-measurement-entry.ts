@@ -1,4 +1,4 @@
-import type { ChangeEvent } from 'react'
+import { useRef, type ChangeEvent, type ClipboardEvent } from 'react'
 import { html } from '../../lib/html'
 import { isRecord } from '../../lib/type-guards'
 import { ok } from '../../lib/result'
@@ -15,6 +15,16 @@ type Source = typeof sources[number]
 interface Entry {
   readonly text: string
   readonly literal: boolean
+}
+
+// A tag with nothing after it can occur while the name is being edited.
+function taggedPayload(source: Source, raw: string): string | null {
+  if (source.kind === 'note') return null
+  const text = raw.trim()
+  const colon = text.indexOf(':')
+  return colon >= 0 && text.slice(0, colon) === source.kind
+    ? text.slice(colon + 1).trim()
+    : null
 }
 
 export interface MeasurementDraft {
@@ -71,12 +81,11 @@ export function GoalMeasurementEntry({ revision, draft, setDraft, current, busy,
   const source = draft?.source ?? sources[0]
   const entries: MeasurementDraft['evidence'] = draft?.evidence ?? {}
   const entry = entries[source.kind] ?? { text: '', literal: false }
-  // A pasted reference has one tag. Task IDs and file names can themselves
-  // contain a colon, so allow the operator to include the tag in the name.
-  const text = entry.text.trim()
-  const colon = text.indexOf(':')
-  const tagged = source.kind !== 'note' && colon >= 0 && text.slice(0, colon) === source.kind
-  const payload = tagged && !entry.literal ? text.slice(colon + 1).trim() : text
+  // The paste event has the old selection. Only the subsequent input
+  // confirms a replacement. Leave the clipboard and undo stack to the browser.
+  const replacing = useRef<Entry | null>(null)
+  const tagged = taggedPayload(source, entry.text)
+  const payload = tagged !== null && !entry.literal ? tagged : entry.text.trim()
   const reference = payload ? `${source.kind}:${payload}` : null
   const edit = (fields: Partial<Omit<MeasurementDraft, 'revision'>>) => {
     if (!disabled && revision) setDraft({ revision, value, source, evidence: entries, ...fields })
@@ -112,10 +121,19 @@ export function GoalMeasurementEntry({ revision, draft, setDraft, current, busy,
       </div>
       <label className="wk-field">${source.label}
         <textarea className="wk-textarea" rows="2" value=${entry.text} disabled=${disabled}
-          onChange=${(e: ChangeEvent<HTMLTextAreaElement>) =>
-            changeEntry({ text: e.currentTarget.value, literal: false })} />
+          onPaste=${(e: ClipboardEvent<HTMLTextAreaElement>) => {
+            const { selectionStart, selectionEnd, value } = e.currentTarget
+            replacing.current = selectionStart === 0 && selectionEnd === value.length ? entry : null
+          }}
+          onChange=${(e: ChangeEvent<HTMLTextAreaElement>) => {
+            const text = e.currentTarget.value
+            const newReference = replacing.current === entry && e.nativeEvent instanceof InputEvent
+              && e.nativeEvent.inputType === 'insertFromPaste'
+            replacing.current = null
+            changeEntry({ text, literal: entry.literal && !newReference && taggedPayload(source, text) !== null })
+          }} />
       </label>
-      ${tagged && html`
+      ${tagged !== null && html`
         <div className="wk-muted-sm">
           ${source.kind !== 'board' && html`
             <label>

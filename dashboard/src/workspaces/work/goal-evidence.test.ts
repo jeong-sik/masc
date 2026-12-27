@@ -229,14 +229,48 @@ describe('Goals tab: the latest measurement and its evidence', () => {
     await waitFor(() => expect(shellToasts.peek().some(t => t.tone === 'success')).toBe(true))
   })
 
-  it('can keep a literal task prefix when it belongs to the ID itself', async () => {
-    const evidence = 'task:task:my-id'
+  it.each([
+    ['task', '근거로 쓸 할 일 ID', 'task:까지 ID에 포함', 'task:my-id', 'task:task:my-id'],
+    ['artifact', '산출물 상대 경로', 'artifact:까지 경로에 포함', 'artifact:logs/a.txt', 'artifact:artifact:logs/a.txt'],
+  ])('preserves a literal %s tag while editing the name', async (source, label, choice, input, evidence) => {
+    const result = { ...saved, measurement: { ...saved.measurement, evidence } }
+    const write = vi.fn(() => ({ goals: [initial], result, isError: false }))
+    const { view, save } = await start(write)
+    const kind = view.getByLabelText('근거 유형')
+    fireEvent.change(kind, { target: { value: source } })
+    fireEvent.change(view.getByLabelText(label), { target: { value: input + 'x' } })
+    fireEvent.click(view.getByRole('checkbox', { name: choice }))
+    fireEvent.change(kind, { target: { value: 'note' } })
+    fireEvent.change(kind, { target: { value: source } })
+    fireEvent.change(view.getByLabelText(label), { target: { value: ` ${input} ` } })
+    fireEvent.click(save)
+    await waitFor(() => expect(write).toHaveBeenCalledWith(expect.objectContaining({
+      arguments: expect.objectContaining({ evidence }),
+    })))
+    await waitFor(() => expect(shellToasts.peek().some(t => t.tone === 'success')).toBe(true))
+  })
+
+  it.each([
+    { action: 'remove the tag', from: null, inputType: 'insertText', evidence: 'task:next' },
+    { action: 'paste over the whole value', from: 0, inputType: 'insertFromPaste', evidence: 'task:next' },
+    { action: 'paste over the name', from: 'task:'.length, inputType: 'insertFromPaste', evidence: 'task:task:next' },
+    { action: 'type after a cancelled paste', from: 0, inputType: 'insertText', evidence: 'task:task:next' },
+  ])('applies the literal choice to the intended entry when I $action', async ({ from, inputType, evidence }) => {
     const result = { ...saved, measurement: { ...saved.measurement, evidence } }
     const write = vi.fn(() => ({ goals: [initial], result, isError: false }))
     const { view, save } = await start(write)
     fireEvent.change(view.getByLabelText('근거 유형'), { target: { value: 'task' } })
-    fireEvent.change(view.getByLabelText('근거로 쓸 할 일 ID'), { target: { value: 'task:my-id' } })
+    const field = view.getByLabelText('근거로 쓸 할 일 ID')
+    if (!(field instanceof HTMLTextAreaElement)) throw new Error('Expected a task evidence textarea')
+    fireEvent.change(field, { target: { value: 'task:first' } })
     fireEvent.click(view.getByRole('checkbox', { name: 'task:까지 ID에 포함' }))
+    if (from === null) {
+      fireEvent.change(field, { target: { value: 'first' } })
+    } else {
+      field.setSelectionRange(from, field.value.length)
+      expect(fireEvent.paste(field)).toBe(true)
+    }
+    fireEvent.input(field, { inputType, target: { value: 'task:next' } })
     fireEvent.click(save)
     await waitFor(() => expect(write).toHaveBeenCalledWith(expect.objectContaining({
       arguments: expect.objectContaining({ evidence }),

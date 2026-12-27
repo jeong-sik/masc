@@ -7,7 +7,7 @@ export interface KeptDesign {
   readonly brief: string
   readonly owner: string
   readonly frames: readonly string[]
-  readonly drafts: readonly Draft[]
+  drafts: readonly Draft[]
   rounds: readonly Round[]
   pins?: readonly Pin[]
   releases?: readonly Release[]
@@ -154,6 +154,17 @@ export function designStudio({ designs, files = new Map(), installation = 'desig
       case 'unpin': {
         const one = designOf(action.design)
         one.pins = one.pins?.filter(({ id }) => id !== action.id)
+        return {}
+      }
+      case 'implementation':
+      case 'unlink_implementation': {
+        const one = designOf(action.design)
+        const current = one.drafts.find(row => row.n === action.draft)
+        if (!current) throw new Refused('그런 시안이 없습니다.')
+        const url = action.kind === 'implementation' ? action.url : undefined
+        if (url !== undefined && typeof url !== 'string') throw new Refused('주소를 읽을 수 없습니다.')
+        if (url !== current.implementation && action.previous !== current.implementation) throw new Refused('구현 링크가 바뀌었습니다.')
+        one.drafts = one.drafts.map(row => row === current ? { ...row, implementation: url } : row)
         return {}
       }
       case 'reader': {

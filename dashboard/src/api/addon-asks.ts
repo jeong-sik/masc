@@ -98,9 +98,16 @@ function decodeToldKeeper(told: unknown): ToldKeeper | null {
 
 function decodeTarget(ask: Record<string, unknown>, context: string): LaneAddonAskTarget {
   if (ask.study === undefined) {
-    return ask.addon_id === undefined ? {} : { addon_id: expectRequiredStringField(ask, 'addon_id', context) }
+    if (ask.addon_id === undefined && ask.answer_instance_id === undefined) return {}
+    const addon_id = expectRequiredStringField(ask, 'addon_id', context)
+    if (ask.answer_instance_id === undefined) return { addon_id }
+    const answer_instance_id = expectRequiredStringField(ask, 'answer_instance_id', context)
+    if (!answer_instance_id.trim()) throw new Error(`${context}에서 답을 받을 워커 ID가 비었습니다.`)
+    return { addon_id, answer_instance_id }
   }
-  if (ask.addon_id !== undefined) throw new Error(`${context}에서 답변 화면을 두 곳으로 지정했습니다.`)
+  if (ask.addon_id !== undefined || ask.answer_instance_id !== undefined) {
+    throw new Error(`${context}에서 답변 화면을 두 곳으로 지정했습니다.`)
+  }
   const study = expectWireRecord(ask.study, `${context}.study`)
   if ('state' in study) {
     if ((study.state !== 'waiting_for_worker' && study.state !== 'disabled') || Object.keys(study).length !== 1) {

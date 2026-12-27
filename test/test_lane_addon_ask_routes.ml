@@ -158,9 +158,18 @@ let test_the_list_shows_open_questions_in_the_keeper_form () =
          check string "an operator must restart a disabled installation" "disabled"
            (text "state" (member "study" disabled));
          let at_board = Routes.installation_ask_json
-             ~target:(Masc.Lane_addon_host_cycle.Package "design-studio")
+             ~target:(Masc.Lane_addon_host_cycle.Package
+               {addon_id = "design-studio"; answer_instance_id = Some "studio-live"})
              ~declaration_id:"studio" ("q", (ask ~declaration_id:"studio" "q", Ask.Open)) in
          check string "the running package, not a guess from the title" "design-studio" (text "addon_id" at_board);
+         check string "the worker serving this question" "studio-live" (text "answer_instance_id" at_board);
+         let shared = Routes.installation_ask_json
+             ~target:(Masc.Lane_addon_host_cycle.Package
+               {addon_id = "design-studio"; answer_instance_id = None})
+             ~declaration_id:"studio" ("q", (ask ~declaration_id:"studio" "q", Ask.Open)) in
+         check string "a shared link keeps its destination" "design-studio" (text "addon_id" shared);
+         check bool "shared links omit the receiver identity" false
+           (List.mem_assoc "answer_instance_id" (Yojson.Safe.Util.to_assoc shared));
          check bool "a package link has no study result" true (member "study" at_board = `Null);
          check string "with its context" "From the ledger" (text "context" row);
          check string "open" "open" (text "state" (member "resolution" row));

@@ -97,7 +97,7 @@ let require_owned t volume =
   then Alcotest.failf "refusing a mount without a confirmed test volume: %s" volume
 ;;
 
-let run t ~allow ~timeout_sec argv =
+let run ?leaving_at t ~allow ~timeout_sec argv =
   let { keeper_name; base_path; image; source = volume_name; copy; _ } = t in
   let claimant = Record.workspace_of ~base_path in
   let helper = Helper.helper_name ~base_path ~keeper_name in
@@ -119,14 +119,20 @@ let run t ~allow ~timeout_sec argv =
       Unix.WEXITED 1, "", "no helper to stop")
     else if argv = Vm.apple_volume_create_argv ~volume_name:copy ~size
     then ok (create t ~list:listed ~exec:command copy)
+    else if argv = Vm.apple_volume_inspect_argv ~volume_name:copy
+    then (
+      (* The recovery question measures the space freed by the unfinished copy. *)
+      require_owned t copy;
+      exec ())
     else if
       List.mem argv
         [ Vm.apple_volume_inspect_argv ~volume_name
         ; Marker.apple_volume_workspaces_read_argv ~keeper_name ~volume_name ~image
         ; Marker.apple_volume_claim_add_argv ~keeper_name ~volume_name ~image ~claimant
-        ; Marker.apple_volume_leave_argv ~keeper_name ~volume_name ~image ~claimant
-            ~reason:(Record.answer_to_string Record.Copy) ~at
         ]
+      || Option.fold ~none:false ~some:(fun at ->
+           argv = Marker.apple_volume_leave_argv ~keeper_name ~volume_name ~image ~claimant
+                    ~reason:(Record.answer_to_string Record.Copy) ~at) leaving_at
     then (
       require_owned t volume_name;
       exec ())

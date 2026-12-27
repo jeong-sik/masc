@@ -3676,11 +3676,9 @@ let test_direct_reads_and_aggregates () =
   ignore (Result.get_ok (Board_dispatch.vote_comment ~reader:Masc_board_handlers.Board_access.Operator ~voter:"peer"
     ~comment_id:(Board.Comment_id.to_string comment.id) ~direction:Board.Up));
   let karma reader =
-    let totals = Board_dispatch.get_all_karma ~reader () in
-    Alcotest.(check (option (list (pair string int))))
-      "complete sources agree with this reader's loaded votes" (Some totals)
-      (Board_dispatch.read_karma ~reader ());
-    totals
+    let credits, unread = Board_dispatch.read_karma ~reader () in
+    Alcotest.(check bool) "the store read every source of credits" true (unread = []);
+    credits
   in
   Alcotest.(check (list (pair string int))) "operator sees both earned votes" [owner, 2]
     (karma Masc_board_handlers.Board_access.Operator);

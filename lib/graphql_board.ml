@@ -34,7 +34,7 @@ type current_vote =
    lazy parts are shared by the rows read together, so a query that selects
    none of them does not wait for the Board's write lock. *)
 type entry = {
-  en_author_karma : int option Lazy.t;
+  en_author_karma : (int * Board_dispatch.page_source list) Lazy.t;
   en_votes : int;
   en_current_vote : current_vote option Lazy.t;
       (** [None] when the votes cannot be read. *)
@@ -61,7 +61,7 @@ type attachment =
 (* One reader's view, shared by the posts in a page and their threads. *)
 type shared = {
   sh_auth : authorized;
-  sh_karma : int Id_map.t option Lazy.t;
+  sh_karma : (int Id_map.t * Board_dispatch.page_source list) Lazy.t;
   sh_predecessors : (post_id:string -> Board.post list) Lazy.t;
 }
 
@@ -187,10 +187,12 @@ let entry_of shared marks target ~author ~votes =
   {
     en_author_karma =
       lazy
-        (Lazy.force shared.sh_karma
-        |> Option.map (fun totals ->
-               Id_map.find_opt (Board.Agent_id.to_string author) totals
-               |> Option.value ~default:0));
+        (let totals, unread = Lazy.force shared.sh_karma in
+         let credits =
+           Id_map.find_opt (Board.Agent_id.to_string author) totals
+           |> Option.value ~default:0
+         in
+         credits, unread);
     en_votes = votes;
     en_current_vote =
       lazy (Option.map current_vote_of (Lazy.force marks.mk_votes target));
@@ -233,8 +235,8 @@ let share (auth : authorized) =
     sh_auth = auth;
     sh_karma =
       on_demand ~name:"Graphql_board.karma" (fun () ->
-          Board_dispatch.read_karma ~reader:auth.reader ()
-          |> Option.map (fun totals -> Id_map.of_seq (List.to_seq totals)));
+          let totals, unread = Board_dispatch.read_karma ~reader:auth.reader () in
+          Id_map.of_seq (List.to_seq totals), unread);
     sh_predecessors =
       on_demand ~name:"Graphql_board.predecessors" (fun () ->
           Board_dispatch.predecessors ~reader:auth.reader ());
@@ -861,12 +863,15 @@ let make_bundle ~authorize ~page_info_typ =
     | Board_tool_attachment.Artifact { kind; reference; name } ->
         media_as_artifact (kind, name, reference)
   in
+  let sources_typ = Schema.non_null (Schema.list (Schema.non_null source_typ)) in
   let entry_typ : (_, [ `BoardEntry ]) Schema.abstract_typ =
     Schema.interface "BoardEntry" ~fields:(fun _ ->
         [ Schema.abstract_field "id"
             ~typ:(Schema.non_null Schema.guid)
             ~args:Arg.[]
-        ; Schema.abstract_field "authorKarma" ~typ:Schema.int ~args:Arg.[]
+        ; Schema.abstract_field "authorKarma"
+            ~typ:(Schema.non_null Schema.int) ~args:Arg.[]
+        ; Schema.abstract_field "unreadableKarmaSources" ~typ:sources_typ ~args:Arg.[]
         ; Schema.abstract_field "votes"
             ~typ:(Schema.non_null Schema.int)
             ~args:Arg.[]
@@ -883,10 +888,14 @@ let make_bundle ~authorize ~page_info_typ =
   (* The fields of [BoardEntry] besides [id], for a post and a comment. *)
   let entry_fields entry_of_row =
     [ Schema.field "authorKarma"
-        ~doc:"Upvotes this author received on posts and comments visible to this reader. Null if the sources are incomplete."
-        ~typ:Schema.int
+        ~doc:"Upvotes on this author's posts and comments visible to the reader. Check unreadableKarmaSources before displaying a total."
+        ~typ:(Schema.non_null Schema.int)
         ~args:Arg.[]
-        ~resolve:(fun _ row -> Lazy.force (entry_of_row row).en_author_karma)
+        ~resolve:(fun _ row -> fst (Lazy.force (entry_of_row row).en_author_karma))
+    ; Schema.field "unreadableKarmaSources"
+        ~doc:"An empty list means the author count is complete."
+        ~typ:sources_typ ~args:Arg.[]
+        ~resolve:(fun _ row -> snd (Lazy.force (entry_of_row row).en_author_karma))
     ; Schema.field "votes"
         ~typ:(Schema.non_null Schema.int)
         ~args:Arg.[]
@@ -1128,8 +1137,7 @@ let make_bundle ~authorize ~page_info_typ =
                  posts can be missing. With COMMENTS or VOTES, those counts \
                  can be wrong, and so can the orders that sort by them. With \
                  REACTIONS, reactions is null."
-              ~typ:
-                (Schema.non_null (Schema.list (Schema.non_null source_typ)))
+              ~typ:sources_typ
               ~args:Arg.[]
               ~resolve:(fun _ (page : posts_page) -> page.pp_unreadable)
           ])

@@ -1504,10 +1504,6 @@ let reader_karma_locked store ~reader =
           { rk_store = store; rk_index = index; rk_totals = totals });
       totals
 
-let get_all_karma ~reader () =
-  let store = backend () in
-  Board.with_lock store (fun () -> reader_karma_locked store ~reader)
-
 let read_karma ~reader () =
   let store = backend () in
   Board.with_lock store (fun () ->
@@ -1515,8 +1511,10 @@ let read_karma ~reader () =
       | Posts | Comments | Votes -> true
       | Reactions -> false
     in
-    if List.exists contributes (unreadable_sources store) then None
-    else Some (reader_karma_locked store ~reader))
+    let unread = List.filter contributes (unreadable_sources store) in
+    reader_karma_locked store ~reader, unread)
+
+let get_all_karma ~reader () = fst (read_karma ~reader ())
 
 let started () =
   match Atomic.get backend_state with

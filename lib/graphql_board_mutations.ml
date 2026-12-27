@@ -149,13 +149,17 @@ let add_comment (auth : Graphql_board.authorized) ~post_id ~parent_id ~content
     | uploads ->
         (* An upload is kept from here on, so the comment's place is checked
            first. *)
-        let* () =
+        let* visibility =
           Board_dispatch.require_readable_reply_target ~reader:auth.reader
             ~post_id ~parent_id ~promotes_attachments:true
           |> Result.map_error detail_of_error
         in
-        Board_tool_attachment.promote_uploads ~reader:auth.reader
-          ~base_path:auth.base_path uploads
+        (* A durable upload can be read by any member who has its id. *)
+        (match visibility with
+         | Board.Direct -> Error "Direct replies cannot include workspace attachments."
+         | Board.Internal | Board.Public | Board.Unlisted ->
+             Board_tool_attachment.promote_uploads ~reader:auth.reader
+               ~base_path:auth.base_path uploads)
   in
   Board_dispatch.add_comment ~reader:auth.reader ~post_id ~author:auth.actor
     ~content ?parent_id ~attachment_ids ()
@@ -166,20 +170,39 @@ type creation =
   | Unconfirmed of string
   | Not_created of string
 
-let create_post (auth : Graphql_board.authorized) ~title ~body ~hearth ~uploads =
-  if String.equal (String.trim title) "" then
-    Not_created "Title must not be empty or whitespace-only"
+type publication =
+  | Workspace_post of string list
+  | Direct_post of string list
+
+let rec reader_ids acc = function
+  | [] -> Ok (List.rev acc)
+  | raw :: rest ->
+      let* id = Board.Agent_id.of_string raw |> Result.map_error detail_of_error in
+      reader_ids (id :: acc) rest
+
+let create_post (auth : Graphql_board.authorized) ~title ~body ~hearth publication =
+  if String.equal (String.trim title) "" || String.equal (String.trim body) "" then
+    Not_created "A post needs both a title and a body."
   else
-    match
-      Board_tool_attachment.promote_uploads ~reader:auth.reader
-        ~base_path:auth.base_path uploads
-    with
+    let prepare = function
+      | Workspace_post uploads ->
+          let+ ids =
+            Board_tool_attachment.promote_uploads ~reader:auth.reader
+              ~base_path:auth.base_path uploads
+          in
+          Board.Internal, None, ids
+      | Direct_post names ->
+          let+ targets = reader_ids [] names in
+          Board.Direct, Some targets, []
+    in
+    match prepare publication with
     | Error detail -> Not_created detail
-    | Ok attachment_ids -> (
+    | Ok (visibility, confirmed_direct_targets, attachment_ids) -> (
         match
-          Board_dispatch.create_post_with_unresolved ~author:auth.actor ~title
+          Board_dispatch.create_post_with_unresolved ?confirmed_direct_targets
+            ~author:auth.actor ~title
             ~body ~content:body ~post_kind:Board.Human_post
-            ~visibility:Board.Internal
+            ~visibility
             ~ttl_hours:Board.Limits.default_ttl_hours
             ?hearth:(String_util.option_trim hearth) ~attachment_ids ()
         with
@@ -403,7 +426,27 @@ let make_fields ~authorize (board : _ Graphql_board.bundle) =
         let* auth = authorize info.Schema.ctx ~field:name in
         resolve auth input)
   in
-  [ mutation "createBoardPost" ~typ:creation_result_typ
+  let publish auth ~body ~hearth ~title publication =
+    Ok
+      (match create_post auth ~title ~body ~hearth publication with
+       | Created post -> creation_as_created (Graphql_board.row_of_post auth post)
+       | Unconfirmed detail -> creation_as_unconfirmed detail
+       | Not_created detail -> creation_as_failed detail)
+  in
+  [ mutation "createDirectBoardPost" ~typ:creation_result_typ
+      ~input:
+        (Arg.obj "CreateDirectBoardPostInput"
+           ~coerce:(fun body targets hearth title -> (body, targets, hearth, title))
+           ~fields:
+             Arg.
+               [ arg "body" ~typ:(non_null string)
+               ; arg "confirmedTargets" ~typ:(non_null (list (non_null string)))
+               ; arg "hearth" ~typ:string
+               ; arg "title" ~typ:(non_null string)
+               ])
+      (fun auth (body, targets, hearth, title) ->
+        publish auth ~body ~hearth ~title (Direct_post targets))
+  ; mutation "createBoardPost" ~typ:creation_result_typ
       ~input:
         (Arg.obj "CreateBoardPostInput"
            ~coerce:(fun uploads body hearth title ->
@@ -416,12 +459,7 @@ let make_fields ~authorize (board : _ Graphql_board.bundle) =
                ; arg "title" ~typ:(non_null string)
                ])
       (fun auth (uploads, body, hearth, title) ->
-        Ok
-          (match create_post auth ~title ~body ~hearth ~uploads with
-           | Created post ->
-               creation_as_created (Graphql_board.row_of_post auth post)
-           | Unconfirmed detail -> creation_as_unconfirmed detail
-           | Not_created detail -> creation_as_failed detail))
+        publish auth ~body ~hearth ~title (Workspace_post uploads))
   ; mutation "createBoardSubBoard" ~typ:sub_board_result
       ~input:
         (Arg.obj "CreateBoardSubBoardInput"

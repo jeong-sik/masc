@@ -1,4 +1,5 @@
 import { ticksPerQuarter } from '../score-performance.mjs'
+import { watchScoreWidth } from './score-width.mjs'
 
 // Bounds are in page coordinates. Each SVG paints at its own origin, and
 // stacking integer-sized fragments drops the page inset and fractional rows.
@@ -73,7 +74,7 @@ function marker(host, name) {
 }
 
 export function previewSurface(host, render, select) {
-  let bars, beats, selectBar, selectSymbol, sounding, playing, position, current, profile
+  let bars, beats, selectBar, selectSymbol, sounding, playing, position, current, profile, width
   let markers = [], drag
   function highlight(pos, follow = false) {
     position = pos
@@ -99,6 +100,7 @@ export function previewSurface(host, render, select) {
       host.scrollLeft = Math.max(0, box.x - 20)
   }
   function paint(score, pos, choice) {
+    width = host.clientWidth
     current = score
     profile = choice
     const points = []
@@ -160,10 +162,9 @@ export function previewSurface(host, render, select) {
     if (selected) select({ ...selected, anchor: e.shiftKey ? position.anchor : selected.bar })
   }
   const repaint = () => { if (current && position && host.isConnected) paint(current, position, profile) }
-  const observer = new ResizeObserver(repaint)
-  observer.observe(host)
+  const stopWatchingWidth = watchScoreWidth(host, () => width, repaint)
   function destroy() {
-    observer.disconnect()
+    stopWatchingWidth()
     host.onclick = host.onpointerdown = host.onpointermove = host.onpointerup = null
     host.onpointercancel = host.onlostpointercapture = null
   }

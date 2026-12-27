@@ -24,6 +24,7 @@ import { openBatchDialog } from './batch-dialog.mjs'
 import { convertBatch } from './batch-run.mjs'
 import { showGpEditor } from './gp-editor.mjs'
 import { drawWrittenScore } from './gp-preview.mjs'
+import { watchScoreWidth } from './score-width.mjs'
 import { compositionAudition, transitionMidi, passageMidi } from './composition-audition.mjs'
 
 const decode = (data) => Uint8Array.from(atob(data), (c) => c.charCodeAt(0))
@@ -1164,11 +1165,13 @@ export function mountStudio(host, bridge) {
     ui.insert.disabled = ui.rest.disabled = busy || !writable()
     drawNotation()
   }
+  let scoreWidth
   function drawScore() {
     if (inspecting || view !== 'source' || !score || !song) return
     const i = song.tracks.findIndex((t) => t.id === selectedTrack)
     const index = song.tracks[i]?.index
     if (score.tracks[index]) {
+      scoreWidth = ui.score.clientWidth
       barBoxes = drawWrittenScore(ui.score, bridge.drawScore, score, index, ui.profile.value)
       scoreCursor = document.createElement('span')
       scoreCursor.className = 'ms-bar-highlight'
@@ -2181,15 +2184,7 @@ export function mountStudio(host, bridge) {
     }
   }
   document.addEventListener('keydown', keys)
-  let scoreWidth = 0
-  const resize = new ResizeObserver(() => {
-    const width = ui.score.clientWidth
-    if (width && width !== scoreWidth) {
-      scoreWidth = width
-      drawScore()
-    }
-  })
-  resize.observe(ui.score)
+  const stopWatchingWidth = watchScoreWidth(ui.score, () => scoreWidth, drawScore)
   function repaintTheme() {
     if (!active()) return
     // One preference update can set the palette ID and all its inline
@@ -2246,7 +2241,7 @@ export function mountStudio(host, bridge) {
     printing.destroy()
     notation.destroy()
     owner++
-    resize.disconnect()
+    stopWatchingWidth()
     theme.disconnect()
     contrast?.removeEventListener('change', repaintTheme)
     arrangement.close()

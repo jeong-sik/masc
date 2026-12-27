@@ -226,13 +226,13 @@ let conclude ~masc_dir ~emit ~request_id ending =
    failure that is not caught here would be told nowhere. A run the server's
    stop cancels keeps its receipt as it is, and [recover] closes it at the next
    start. *)
-let run ~config ~masc_dir ~emit ~(ground : ground) ~headline ~wiring
+let run ~config ~masc_dir ~emit ~(ground : ground) ~headline ~rejection ~wiring
     ~preset_slug ~request_id ~event first rest =
   try
     let ending =
       try
         match
-          Patchbay_fusion_brief.read ~config ~headline ~event first rest
+          Patchbay_fusion_brief.read ~config ~headline ~event ?rejection first rest
         with
         | Error { pointer; cause } ->
             Degraded
@@ -275,7 +275,7 @@ let run ~config ~masc_dir ~emit ~(ground : ground) ~headline ~wiring
         "patchbay_fusion_host: closing deliberation request_id=%s raised: %s"
         request_id (Printexc.to_string exn)
 
-let dispatch_deliberate ~ground ~(config : Workspace.config) ~emit ~headline
+let dispatch_deliberate ~ground ~(config : Workspace.config) ~emit ~headline ?rejection
     ~patch_id ~cable_id ~wiring
     (envelope : Patchbay_signal.trigger_envelope) : Patchbay_passage.outcome =
   match envelope.refs with
@@ -322,7 +322,7 @@ let dispatch_deliberate ~ground ~(config : Workspace.config) ~emit ~headline
                   | FR.Admit_new_dispatch receipt ->
                       let request_id = receipt.request_id in
                       ground.fork (fun () ->
-                          run ~config ~masc_dir ~emit ~ground ~headline ~wiring
+                          run ~config ~masc_dir ~emit ~ground ~headline ~rejection ~wiring
                             ~preset_slug ~request_id ~event:envelope first rest);
                       (Patchbay_passage.Delivered { row_id = Some request_id }, [])
                 in

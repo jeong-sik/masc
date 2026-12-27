@@ -55,17 +55,42 @@ purge again.
 
 ### Dashboard
 
-1. Open the Keeper detail view and expand **Checkpoint & Snapshots**.
-2. Select **정리 미리보기**. Preview is read-only and may run while the
-   Keeper is active.
-3. Stop the Keeper completely, preview again, then select **백업 후 청소**.
-   Apply is unavailable while the Keeper is registered. The server takes the
-   same lifecycle key used by boot, writes and reads back a byte-exact backup
-   (see [Backup and rollback](#backup-and-rollback)), then installs only
-   against the exact checkpoint source reference it read. The backup is
+1. Sign in as a workspace administrator and open an operator Keeper's chat.
+   Select **Debug 열기** or press Ctrl+. or ⌘. On a phone, scroll to the
+   start of the chat, open **표시**, then select **디버그 열기**.
+   Personal Keepers and shared read-only workspaces have no cleanup button.
+2. In **컨텍스트** → **체크포인트 · 초기화**, select **정리 미리보기**.
+   Check the message count, the cut at any broken tool cycle and the number
+   of archived heads to delete. This includes the copy of the current head
+   that the inventory hides. **The backup does not restore these entries.**
+3. A registered Keeper can be previewed. To apply, stop it completely and
+   preview again. Pausing alone is insufficient. If nothing would change,
+   there is no write or archive deletion.
+4. Type the displayed Keeper name and select **백업 후 청소**.
+   Under the lifecycle lock used by boot, the server recomputes the preview
+   before writing a recovery line. A changed checkpoint, rewrite result or
+   archive requires a new preview. It checks again if it closed an open turn.
+   It writes and reads back the current checkpoint and its objects before
+   installing against the exact source reference. The backup is
    `<base-path>/artifacts/checkpoint-purge-backups/backups-checkpoint-purge-<trace>-<source sha256>/`.
-4. Keep the displayed backup directory until the Keeper completes a healthy
-   turn.
+5. Keep the displayed backup directory until the Keeper completes a healthy
+   turn. If a warning says the archive changed during installation, the
+   installed checkpoint remains in place and the new selection is left alone.
+   If the response was lost, inspect the current checkpoint and backup before
+   deciding whether to run another preview.
+
+The dashboard posts `preview_purge` to
+`/api/v1/keepers/<keeper>/checkpoints`. Only a stopped Keeper with a change
+gets a `preview_id`. The dashboard submits `apply_previewed_purge` with that
+id. A malformed id returns 400. A stale plan or registered Keeper returns 409.
+The id describes the reviewed data and grants no access. Both requests use
+the same operator session checks. The terminal's explicit `apply_purge`
+command operates on the current head without a dashboard preview.
+
+For a structural recovery, the server closes open messages and records
+`Reset` before replacing the checkpoint. A backup conflict at this stage
+leaves the messages in place, closed, and the line in the log. Keep the
+existing backup and check the conflict before another attempt.
 
 ### CLI
 

@@ -207,18 +207,12 @@ let test_shared_post_admission_matrix () =
   assert_result_error "tools/call requires a session id"
     (Transport.validate_session_requirement ~session_was_provided:false
        (body "tools/call"));
-  assert_result_ok "2026 stateless request does not require a session id"
-    (Transport.validate_session_requirement ~session_was_provided:false
-       (stateless_body ()));
   assert_result_ok "known session passes Q3"
     (Transport.validate_session_known ~session_was_provided:true ~is_known:true
        (body "tools/call"));
   assert_result_error "unknown session blocks tools/call"
     (Transport.validate_session_known ~session_was_provided:true ~is_known:false
        (body "tools/call"));
-  assert_result_ok "unknown supplied session is ignored for 2026 stateless"
-    (Transport.validate_session_known ~session_was_provided:true ~is_known:false
-       (stateless_body ()));
   assert_result_ok "unknown session still permits initialize"
     (Transport.validate_session_known ~session_was_provided:true ~is_known:false
        initialize_body);

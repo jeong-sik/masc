@@ -1006,11 +1006,6 @@ let protocol_version_from_request_meta_json = function
 let protocol_version_from_request_meta_body body =
   Option.bind (Mcp_request_body.json body) protocol_version_from_request_meta_json
 
-let body_uses_stateless_protocol body =
-  match protocol_version_from_request_meta_body body with
-  | Some version -> is_stateless_protocol_version version
-  | None -> false
-
 let protocol_version_from_initialize_request_json = function
   | `Assoc fields -> (
       match

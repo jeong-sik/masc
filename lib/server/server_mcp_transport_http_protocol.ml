@@ -34,7 +34,6 @@ let method_from_body body =
 
 let validate_session_requirement ~session_was_provided body =
   if session_was_provided then Ok ()
-  else if Mcp_transport_protocol.body_uses_stateless_protocol body then Ok ()
   else
     match method_from_body body with
     | Some "initialize" | Some "notifications/initialized" | Some "ping"
@@ -58,7 +57,6 @@ let validate_session_requirement ~session_was_provided body =
 let validate_session_known ~session_was_provided ~is_known body =
   if not session_was_provided then Ok ()
   else if is_known then Ok ()
-  else if Mcp_transport_protocol.body_uses_stateless_protocol body then Ok ()
   else
     match method_from_body body with
     | Some "initialize" | Some "notifications/initialized" | Some "ping"

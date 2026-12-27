@@ -369,10 +369,6 @@ val protocol_version_from_request_meta_body : Mcp_request_body.t -> string optio
 (** {!protocol_version_from_request_meta_json} of a request body. Returns
     [None] on malformed JSON. *)
 
-val body_uses_stateless_protocol : Mcp_request_body.t -> bool
-(** [true] iff the JSON-RPC body declares a stateless protocol version
-    in per-request [_meta]. *)
-
 val protocol_version_from_body : Mcp_request_body.t -> string option
 (** The protocol version an [initialize] body negotiates. Returns [None] for
     another method and on malformed JSON. *)

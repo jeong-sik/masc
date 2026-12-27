@@ -66,12 +66,12 @@ val method_from_body : Mcp_request_body.t -> string option
 val validate_session_requirement :
   session_was_provided:bool -> Mcp_request_body.t -> (unit, string) result
 (** [validate_session_requirement ~session_was_provided body]
-    enforces the MCP session-id contract:
+    enforces the MCP session-id contract. It is not asked about a
+    stateless 2026-07-28 request ({!request_uses_stateless_protocol}),
+    which has no session:
 
     - Returns [Ok ()] when [session_was_provided = true] (session
       header / cookie / query-param resolved).
-    - When [session_was_provided = false], stateless 2026-07-28
-      bodies are admitted without a session.
     - Otherwise inspects the JSON-RPC method via {!method_from_body}.
       Permits the bootstrap methods [initialize] /
       [notifications/initialized] / [ping] / [server/discover] to
@@ -86,10 +86,10 @@ val validate_session_known :
   Mcp_request_body.t ->
   (unit, string) result
 (** Reject [POST /mcp] when the client echoes an
-    [Mcp-Session-Id] the server has no state for. Returns
-    [Ok ()] when [session_was_provided = false] (a missing header is
-    handled by {!validate_session_requirement}), when [is_known = true],
-    when the body declares a stateless 2026-07-28 protocol version, or
+    [Mcp-Session-Id] the server has no state for. It is not asked about a
+    stateless request either. Returns [Ok ()] when
+    [session_was_provided = false] (a missing header is
+    handled by {!validate_session_requirement}), when [is_known = true], or
     when the JSON-RPC method is one of the bootstrap/probe set
     ([initialize] / [notifications/initialized] / [ping] /
     [server/discover]). Otherwise returns [Error] with a message

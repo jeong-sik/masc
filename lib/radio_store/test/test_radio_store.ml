@@ -441,6 +441,10 @@ let () =
                    station "lost, refused and recalled invitations" Radio_script_cases.retry;
                    station "feedback expires when the author revises" Radio_script_cases.revision;
                    station "a guest receives feedback on the original panel line" Radio_script_cases.guest ];
+      "newsroom", [ station "the calendar alone decides" Radio_newsroom_cases.calendar;
+                    station "the reserve desk alone decides" Radio_newsroom_cases.music;
+                    station "a disabled channel retires its alert" Radio_newsroom_cases.disabled;
+                    station "a warning follows the committed deferral" Radio_newsroom_cases.publication ];
       "handover", [ case "open and close once after a late first tick" test_late_handover;
                     case "preempt before reservation" (test_preemption `Before_claim);
                     case "preempt a retry without losing an earlier receipt" (test_preemption `After_loss);

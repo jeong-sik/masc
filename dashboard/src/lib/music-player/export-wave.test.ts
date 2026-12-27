@@ -237,6 +237,28 @@ it('aligns silent and delayed stems to the same frames and cuts only the tail be
   expect(sounding.rmsDb()).toBeCloseTo(-18, 2)
 })
 
+it.each([true, false])('does not raise a previous release to the peak or RMS target (peak %s)', async normalize => {
+  const range = { startTick: 1000, endTick: 3000 }
+  const settings = { range, stems: true, normalize, rmsDb: normalize ? undefined : -18 }
+  const print = async (level: number, until: number) => {
+    vi.mocked(arithmeticOf).mockImplementation(() => new Samples(level))
+    const midi = midiFile(DIVISION, 4000, [
+      said(0, 0x90, 60, 96), said(until, 0x90, 60, 0), ...note(range.endTick, 100, 62),
+    ])
+    return audio(await exportWave(midi, async () => file(), signal(), settings))
+  }
+  // A held sample is twice its release. The held part is outside the file.
+  const residual = await print(1 / 32768, range.startTick - 1)
+  expect(residual.frames).toBe(range.endTick - range.startTick)
+  expect(residual.rmsDb()).toBe(-Infinity)
+  const audible = await print(1 / 32, range.startTick)
+  expect(audible.sample(0)).toEqual([2048, -1024])
+  expect(audible.sample(TAIL)).toEqual([0, 0])
+  const held = await print(1 / 32, range.endTick)
+  if (normalize) expect(held.sample(0)[0]).toBe(Math.round(MAXIMUM))
+  else expect(held.rmsDb()).toBeCloseTo(-18, 2)
+})
+
 it('retains the count-in and every frame of an otherwise silent stem at the file size limit', async () => {
   const midi = midiFile(DIVISION, DIVISION, [meter(0, 3, 3)])
   const drums = async () => ({ id: 'click', bytes: smallFont([128, 0]) })

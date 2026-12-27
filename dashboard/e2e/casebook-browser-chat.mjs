@@ -77,7 +77,7 @@ try {
   stage = 'open-first-chat'
   assert.equal((await lines.next()).value, 'send')
   await form.waitFor({ state: 'detached' })
-  const composer = page.getByRole('textbox', { name: 'Keeper 대화 입력', exact: true })
+  const composer = page.getByRole('textbox', { name: 'Keeper 채팅 입력', exact: true })
   await composer.fill(question)
   stage = 'send'
   const [stream] = await Promise.all([

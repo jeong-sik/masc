@@ -6,6 +6,7 @@ import { keeperAccessPanel } from './keeper-access.mjs'
 import { applySourceEdits, fileSounds, lacksChannel, neutralSound, newPartSound, partLane, partSoundAt, performanceMidi, trackSoundAt, trackSounds, validatePartRoutes } from '../studio-performance.mjs'
 import { instrumentName, instrumentOptions } from './instruments.mjs'
 import { pianoRoll, pitchName, write, arrangementView, observeStudioGestures, trackColor, studioPalette, rhythmTicks } from './piano-roll.mjs'
+import { trackPanel } from './track-panel.mjs'
 import { editOverlaps, phraseOf, placed, portAt, quantized, shifted, stepOccupancy, stepPortProblem, tieTarget } from './note-edits.mjs'
 import { changedTracks, isSameState, stepsAfterSave, stepsOnTop, stepTo, takenIn } from './song-merge.mjs'
 import { fields, sourceEditsFor, scoreBody, checkedDraft, fingering, retuned, keptNotation, notesIn, transformed } from './score-draft.mjs'
@@ -130,11 +131,14 @@ export function mountStudio(host, bridge) {
           <label>B<input data-el="loopB" type="number" min=".25" step=".25" value="4" aria-label="반복 끝 (4분음표)"></label><span>박</span></div>
       </div>
       <section class="ms-arrangement" aria-label="Arrangement">
-        <div class="ms-arr-title"><h3>Arrangement</h3><span data-el="count"></span>
+        <div class="ms-arr-title">
+          <h3><button data-el="toggleTracks" aria-expanded="true" title="트랙 목록 접기">트랙 <span data-el="count"></span></button></h3>
           <details class="ms-popover ms-add" data-el="addMenu"><summary aria-label="악기 트랙 추가" title="악기 트랙 추가">＋</summary>
             <div><label>새 파트 악기<select data-el="instrument" aria-label="새 파트 악기"><option value="bass">Bass</option><option value="drums">Drums</option><option value="piano">Piano</option><option value="guitar">Guitar</option></select></label><button data-el="addTrack">파트 추가</button></div></details>
         </div><div class="ms-arr-ruler" data-el="ruler"></div>
-        <div class="ms-arr-rows" data-el="tracks"></div>
+        <div class="ms-arr-rows" data-el="tracks" role="region" tabindex="0" aria-label="트랙 목록"></div>
+        <div data-el="trackSize" role="separator" tabindex="0" aria-orientation="horizontal" aria-label="트랙 목록 높이"
+          title="끌거나 ↑↓로 높이 조절 · 두 번 클릭하면 원래 높이" hidden></div>
       </section>
       <section class="ms-edit-zone">
         <div class="ms-editor-bar">
@@ -160,7 +164,7 @@ export function mountStudio(host, bridge) {
           </div>
         </div>
         <div class="ms-score-tools" data-el="scoreTools" hidden></div>
-        <div data-el="score" class="ms-score" title="마디 클릭으로 이동, Shift+클릭으로 구간 반복" aria-label="원본 악보"></div>
+        <div data-el="score" class="ms-score" tabindex="0" role="region" title="마디 클릭으로 이동, Shift+클릭으로 구간 반복" aria-label="원본 악보"></div>
         <div data-el="editor" class="ms-editor">
           <div data-el="paper" hidden></div>
           <p data-el="unavailable" hidden>이 곡의 마디 경계가 MIDI 틱 사이에 있습니다. 피아노 롤에서 편집하세요.</p>
@@ -614,6 +618,7 @@ export function mountStudio(host, bridge) {
       refreshSound()
     },
   })
+  const panel = trackPanel(ui, arrangement.repaint)
   const roll = pianoRoll(ui.roll, palette, {
     add: (t, p) => editFromRoll(() => addNote({ tick: t, pitch: p, duration: step(), velocity: 96 })),
     pick(ids, audition) {
@@ -1332,6 +1337,7 @@ export function mountStudio(host, bridge) {
       marks,
       loop,
     })
+    panel.layout()
   }
   // An edit, an undo or a save can take picked notes away.
   function keepPicked() {
@@ -2155,6 +2161,7 @@ export function mountStudio(host, bridge) {
     })
     if (view === 'source') view = 'score'
     chooseTrack(part.id)
+    panel.revealLast()
   })
   ui.program.onchange = () => setSound('program', ui.program.value === '' ? undefined : Number(ui.program.value))
   for (const field of ['level', 'pan']) {
@@ -2329,6 +2336,7 @@ export function mountStudio(host, bridge) {
     theme.disconnect()
     contrast?.removeEventListener('change', repaintTheme)
     arrangement.close()
+    panel.close()
     stopObservingGestures()
     window.removeEventListener('beforeunload', beforeUnload)
     stop(false)

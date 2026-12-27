@@ -5,6 +5,8 @@ import type { ExactLaneRunSummary, LaneRunRecord, LaneRunSummary, LaneRunsRespon
 import { authSession, resetAuthStateForTests, resourceCache } from '../../core'
 import { html } from '../../lib/html'
 import { err, ok } from '../../lib/result'
+import { jobRunsPath, modelJobPath, ROUTE } from '../../routes/paths'
+import { resolveRoute } from '../../routes/router'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { JobRunsTab } from './job-runs-tab'
 import type { WorkspaceInspectPayload } from './types'
@@ -37,18 +39,23 @@ async function settle(): Promise<void> {
   await act(async () => { await Promise.resolve() })
 }
 
-/** Renders the tab, and what a row opens in the drawer beside it. */
-async function openTab() {
+/** Renders the tab at an address, and what a row opens in the drawer beside it. */
+async function openTab(address: string = ROUTE.jobRuns) {
   const opened: WorkspaceInspectPayload[] = []
-  const view = render(html`<${JobRunsTab} subroute="job-runs" onInspect=${(payload: WorkspaceInspectPayload) => { opened.push(payload) }} />`)
+  const tab = (at: string) => html`<${JobRunsTab} route=${resolveRoute(at)} subroute="job-runs" onInspect=${(payload: WorkspaceInspectPayload) => { opened.push(payload) }} />`
+  const view = render(tab(address))
   await settle()
+  const moveTo = async (at: string) => {
+    view.rerender(tab(at))
+    await settle()
+  }
   const inspect = async (name: string) => {
     fireEvent.click(screen.getByText(name))
     const drawer = render(html`${opened.at(-1)!.render!()}`)
     await settle()
     return drawer.container
   }
-  return { ...view, inspect }
+  return { ...view, inspect, moveTo }
 }
 
 describe('the record of internal jobs', () => {
@@ -120,6 +127,29 @@ describe('the record of internal jobs', () => {
     fireEvent.click(screen.getByRole('radio', { name: '목표 검증' }))
     await settle()
     expect(reads.page.mock.lastCall?.[0]).toMatchObject({ runKind: 'goal_verification', before: undefined })
+  })
+
+  it('shows the runs of the job its address names, from the latest, and leads from a run to that job', async () => {
+    reads.page.mockResolvedValue(ok(page([NOTES], true)))
+    const { inspect, moveTo } = await openTab(jobRunsPath('librarian_exact'))
+    const asked = () => reads.page.mock.lastCall?.[0]
+    expect(asked()).toMatchObject({ lane: 'librarian_exact', before: undefined })
+    expect(asked()).not.toHaveProperty('runKind')
+    expect(screen.queryByRole('radio')).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: '더 이전' }))
+    await settle()
+    expect(asked()).toMatchObject({ lane: 'librarian_exact', before: { runId: 'run-notes' } })
+    await moveTo(jobRunsPath('verifier_exact'))
+    expect(asked()).toMatchObject({ lane: 'verifier_exact', before: undefined })
+    await moveTo(ROUTE.jobRuns)
+    expect(asked()).not.toHaveProperty('lane')
+    expect(screen.getAllByRole('radio').length).toBeGreaterThan(0)
+
+    reads.run.mockResolvedValue(err({ kind: 'network', status: null, code: 'offline', message: 'server away', retryable: true }))
+    const run = await inspect('작업 요약 기록')
+    expect([...run.querySelectorAll('a')].map((link) => link.getAttribute('href')))
+      .toEqual([`#${modelJobPath('librarian_exact')}`, `#${jobRunsPath('librarian_exact')}`])
   })
 
   it('asks the server for nothing when the person is not an admin', async () => {

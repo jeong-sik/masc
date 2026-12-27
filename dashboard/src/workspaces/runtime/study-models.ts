@@ -5,7 +5,7 @@ import { authSession, canManageWorkspaceContent, currentSessionEpoch, isEpochCur
 import { useStoreRead } from '../../core/relay-store-read'
 import { StoreReadBoundary } from '../../core/store-read-boundary'
 import { html } from '../../lib/html'
-import { ROUTE } from '../../routes/paths'
+import { modelJobPath, ROUTE } from '../../routes/paths'
 import { hasJobTable, orderNamed, type ModelJob, type ModelSettings } from '../models/model-types'
 import { followModelSettings, isReadBehind, modelsLine, modelsRead } from '../models/models-read'
 import { refusalWords } from '../models/refusal-words'
@@ -45,7 +45,7 @@ function summary(existing: readonly ModelJob[], missing: number, running: boolea
 function ExistingJob({ job, suffix }: { job: ModelJob; suffix: string }) {
   return html`
     <div>
-      <a href=${`#${ROUTE.models}?job=${encodeURIComponent(job.name)}`}>${job.name} · ${suffix} ↗</a>
+      <a href=${`#${modelJobPath(job.name)}`}>${job.name} · ${suffix} ↗</a>
       ${job.steps.length > 0 && html`<p>${job.steps.map(step => `${step.service} / ${step.model}`).join(' → ')}</p>`}
     </div>
   `

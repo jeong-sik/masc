@@ -6,7 +6,7 @@
 // screen, and where two of them meet in an edge, each program has it somewhere
 // else. Of a soft shadow inside a box only a part arrives. The functions run in
 // the page.
-import { called } from './paper.ts'
+import { blursOf, shown } from './paper.ts'
 
 /** Something that is a picture on paper now, the whole of it or only this, and how fine it is there. */
 export interface Raised { readonly what: string; readonly as: 'whole' | 'ground' | 'shadow'; readonly dots: number }
@@ -138,7 +138,7 @@ function tileOf(style: CSSStyleDeclaration, kind: string, layer: number, own: Ow
 tileOf.uses = [listed, boxOf]
 
 /** So much of a box with this style as a picture. A canvas that is read back is drawn by the processor, so it is the same each time. */
-async function pictureOf(look: string, { width, height }: { readonly width: number; readonly height: number }, edges: boolean): Promise<{ readonly address: string; readonly dots: number }> {
+async function pictureOf(look: string, { width, height }: { readonly width: number; readonly height: number }, edges: boolean, blur = 0): Promise<{ readonly address: string; readonly dots: number }> {
   // A screen has 96 dots to an inch, and this makes 384. What has no edges needs no more than 154.
   const FINE = 4, SMOOTH = 1.6, MOST = 16_000_000, INCH = 96, scale = Math.min(edges ? FINE : SMOOTH, Math.sqrt(MOST / (width * height)))
   const dotsIn = (n: number) => Math.max(1, Math.round(n * scale)), across = dotsIn(width), down = dotsIn(height)
@@ -146,30 +146,38 @@ async function pictureOf(look: string, { width, height }: { readonly width: numb
   const [wide, high] = [width, height].map(n => (Number.isInteger(n) ? n : Math.ceil(n) + 1))
   const style = `width:${wide}px;height:${high}px;${look}`.replace(/[&<"]/g, c => `&#${c.charCodeAt(0)};`)
   const drawing = `<svg xmlns="http://www.w3.org/2000/svg" width="${across}" height="${down}" viewBox="0 0 ${width} ${height}" preserveAspectRatio="none"><foreignObject width="100%" height="100%"><div xmlns="http://www.w3.org/1999/xhtml" style="${style}"></div></foreignObject></svg>`
-  const drawn = Object.assign(new Image(), { src: `data:image/svg+xml,${encodeURIComponent(drawing)}` }), canvas = Object.assign(document.createElement('canvas'), { width: across, height: down })
+  const drawn = Object.assign(new Image(), { src: `data:image/svg+xml,${encodeURIComponent(drawing)}` })
   await drawn.decode()
-  canvas.getContext('2d', { willReadFrequently: true })!.drawImage(drawn, 0, 0)
+  const canvasOf = (picture: CanvasImageSource, share: number) => {
+    const canvas = Object.assign(document.createElement('canvas'), { width: Math.ceil(across * share), height: Math.ceil(down * share) })
+    canvas.getContext('2d', { willReadFrequently: true })!.drawImage(picture, 0, 0, canvas.width, canvas.height)
+    return canvas
+  }
+  // Skia blurs nothing further than this many dots, so what is softer is drawn smaller first.
+  const BLURRED = 256, share = BLURRED / (blur * scale), canvas = canvasOf(share < 1 ? canvasOf(drawn, share) : drawn, 1)
   return { address: canvas.toDataURL('image/png'), dots: Math.round(Math.min(across / width, down / height) * INCH) }
 }
 
 /**
- * The soft shadows inside a box as a picture on top of its grounds, which is
+ * The soft shadows inside a box as pictures on top of its grounds, which is
  * where a browser paints them. What casts such a shadow lies all around the box,
  * and in a PDF it ends right beside it, so a third of the shadow is missing at the
  * edge, and more of a large one (SkPDFDevice::internalDrawPathWithFilter reckons
  * how far a blur reaches before it makes everything larger).
  */
-async function sunkIn(style: CSSStyleDeclaration): Promise<{ readonly now: readonly (readonly [name: string, value: string])[]; readonly dots: number } | undefined> {
-  // The lengths of a shadow are its two steps, its blur, and by how much it grows. A blur of less than this is as good as an edge.
-  const SOFT = 2, shadows = listed(style.boxShadow), inner = shadows.filter(shadow => shadow.endsWith(' inset')), blurs = inner.map(shadow => Number(shadow.match(/-?[\d.]+(?=px)/g)?.[2] ?? 0))
+async function sunkIn(style: CSSStyleDeclaration): Promise<{ readonly now: readonly (readonly [name: string, value: string])[]; readonly dots: readonly number[] } | undefined> {
+  // A blur of less than this is as good as an edge.
+  const SOFT = 2, blurs = blursOf(style.boxShadow), shadows = listed(style.boxShadow).map((shadow, i) => ({ shadow, ...blurs[i]! })), inner = shadows.filter(s => s.inner)
   const { whole: [across = 0, down = 0], begins, ends } = boxOf(style), [left = 0, top = 0] = begins('padding-box'), [right = 0, low = 0] = ends('padding-box'), width = across - left - right, height = down - top - low
-  if (!blurs.some(blur => blur > 0) || !(width > 0 && height > 0)) return undefined
-  const { address, dots } = await pictureOf(`box-sizing:border-box;width:${across}px;height:${down}px;margin:${-top}px 0 0 ${-left}px;border:solid #0000;border-width:${top}px ${right}px ${low}px ${left}px;border-radius:${style.borderRadius};box-shadow:${inner.join(',')}`, { width, height }, blurs.some(blur => blur < SOFT))
-  const LAYER = { image: `url("${address}")`, size: '100% 100%', position: '0 0', repeat: 'no-repeat', origin: 'padding-box', clip: 'padding-box', attachment: 'scroll', 'blend-mode': 'normal' }, layers = listed(style.backgroundImage)
-  const grounds = Object.entries(LAYER).map(([name, value]) => { const given = listed(style.getPropertyValue(`background-${name}`)); return [`background-${name}`, [value, ...layers.map((_, i) => given[i % given.length])].join(', ')] as const })
-  return { now: [...grounds, ['box-shadow', shadows.filter(shadow => !inner.includes(shadow)).join(', ') || 'none']], dots }
+  if (!inner.some(s => s.blur > 0) || !(width > 0 && height > 0)) return undefined
+  const box = `box-sizing:border-box;width:${across}px;height:${down}px;margin:${-top}px 0 0 ${-left}px;border:solid #0000;border-width:${top}px ${right}px ${low}px ${left}px;border-radius:${style.borderRadius}`
+  const pictures = await Promise.all(inner.map(({ shadow, blur }) => pictureOf(`${box};box-shadow:${shadow}`, { width, height }, blur < SOFT, blur)))
+  const LAYER = { size: '100% 100%', position: '0 0', repeat: 'no-repeat', origin: 'padding-box', clip: 'padding-box', attachment: 'scroll', 'blend-mode': 'normal' }, layers = listed(style.backgroundImage)
+  const ground = (name: string, first: readonly string[]) => { const given = listed(style.getPropertyValue(`background-${name}`)); return [`background-${name}`, [...first, ...layers.map((_, i) => given[i % given.length])].join(', ')] as const }
+  const grounds = [ground('image', pictures.map(p => `url("${p.address}")`)), ...Object.entries(LAYER).map(([name, value]) => ground(name, pictures.map(() => value)))]
+  return { now: [...grounds, ['box-shadow', shadows.flatMap(s => (s.inner ? [] : [s.shadow])).join(', ') || 'none']], dots: pictures.map(p => p.dots) }
 }
-sunkIn.uses = [listed, boxOf, pictureOf]
+sunkIn.uses = [listed, blursOf, boxOf, pictureOf]
 
 /**
  * Puts them there, and tells where. PDFium, which is in Chrome, draws a gradient
@@ -182,33 +190,27 @@ export async function raise(): Promise<readonly Raised[]> {
   // A filter that changes nothing makes something a picture of 300 dots to an inch, as Skia makes everything under a filter.
   const NOTHING = 'drop-shadow(0 0 0 #0000)', FILTERED = 300
   const found: Raised[] = []
-  for (const e of document.querySelectorAll<HTMLElement | SVGElement>('*')) {
-    if (!e.checkVisibility({ visibilityProperty: true, opacityProperty: true })) continue
-    const own = getComputedStyle(e)
-    const patterned = e instanceof SVGGeometryElement && !e.closest('defs, mask, clipPath, pattern, marker, symbol') && [own.fill, own.stroke].some(paint => { const id = /^url\("?#([^")]+)"?\)/.exec(paint)?.[1]; return id !== undefined && document.getElementById(id) instanceof SVGPatternElement })
-    if (own.filter === 'none' && patterned) { e.style.setProperty('filter', NOTHING, 'important'); found.push({ what: called(e), as: 'whole', dots: FILTERED }) }
+  for (const { e, part, style, what } of shown()) {
+    const patterned = e instanceof SVGGeometryElement && !e.closest('mask, clipPath, pattern, marker, symbol') && [style.fill, style.stroke].some(paint => { const id = /^url\("?#([^")]+)"?\)/.exec(paint)?.[1]; return id !== undefined && document.getElementById(id) instanceof SVGPatternElement })
+    if (style.filter === 'none' && patterned) { e.style.setProperty('filter', NOTHING, 'important'); found.push({ what, as: 'whole', dots: FILTERED }) }
     if (e instanceof SVGElement && !(e instanceof SVGSVGElement)) continue
-    for (const part of ['', '::before', '::after']) {
-      const style = getComputedStyle(e, part || null), what = `${called(e)}${part}`
-      if (part && /^(none|normal)$/.test(style.content)) continue
-      const sunk = await sunkIn(style)
-      if (sunk) { change(e, part, sunk.now); found.push({ what, as: 'shadow', dots: sunk.dots }) }
-      for (const kind of ['background', 'mask']) {
-        const images = listed(style.getPropertyValue(`${kind}-image`)), given = listed(style.getPropertyValue(`${kind}-size`)), sizes = images.map((_, i) => given[i % given.length]!), before = found.length
-        for (const [layer, image] of images.entries()) {
-          const gradient = /^[a-z-]*gradient\(/.test(image), address = /^url\("(data:image\/svg.*)"\)$/s.exec(image)?.[1]?.replace(/\\(.)/gs, '$1')
-          const size = gradient ? { width: 0, height: 0, sized: false } : address === undefined ? undefined : sizeIn(address), tile = size && tileOf(style, kind, layer, size, part ? undefined : e.getBoundingClientRect())
-          if (!tile) continue
-          const edges = !gradient || tile.small || hasEdges(image, Math.hypot(tile.width, tile.height))
-          if (!tile.repeated && !(gradient && (edges || comesBack(image) || meetsElsewhere(image)))) continue
-          const picture = await pictureOf(`color:${style.color};background:${image} 0 0/${tile.width}px ${tile.height}px`, tile, edges)
-          images[layer] = `url("${picture.address}")`; sizes[layer] = `${tile.width}px ${tile.height}px`
-          found.push({ what, as: 'ground', dots: picture.dots })
-        }
-        if (found.length > before) change(e, part, [[`${kind}-image`, images.join(', ')], [`${kind}-size`, sizes.join(', ')]])
+    const sunk = await sunkIn(style)
+    if (sunk) { change(e, part, sunk.now); for (const dots of sunk.dots) found.push({ what, as: 'shadow', dots }) }
+    for (const kind of ['background', 'mask']) {
+      const images = listed(style.getPropertyValue(`${kind}-image`)), given = listed(style.getPropertyValue(`${kind}-size`)), sizes = images.map((_, i) => given[i % given.length]!), before = found.length
+      for (const [layer, image] of images.entries()) {
+        const gradient = /^[a-z-]*gradient\(/.test(image), address = /^url\("(data:image\/svg.*)"\)$/s.exec(image)?.[1]?.replace(/\\(.)/gs, '$1')
+        const size = gradient ? { width: 0, height: 0, sized: false } : address === undefined ? undefined : sizeIn(address), tile = size && tileOf(style, kind, layer, size, part ? undefined : e.getBoundingClientRect())
+        if (!tile) continue
+        const edges = !gradient || tile.small || hasEdges(image, Math.hypot(tile.width, tile.height))
+        if (!tile.repeated && !(gradient && (edges || comesBack(image) || meetsElsewhere(image)))) continue
+        const picture = await pictureOf(`color:${style.color};background:${image} 0 0/${tile.width}px ${tile.height}px`, tile, edges)
+        images[layer] = `url("${picture.address}")`; sizes[layer] = `${tile.width}px ${tile.height}px`
+        found.push({ what, as: 'ground', dots: picture.dots })
       }
+      if (found.length > before) change(e, part, [[`${kind}-image`, images.join(', ')], [`${kind}-size`, sizes.join(', ')]])
     }
   }
   return found
 }
-raise.uses = [called, listed, change, comesBack, hasEdges, meetsElsewhere, sizeIn, tileOf, pictureOf, sunkIn]
+raise.uses = [shown, listed, change, comesBack, hasEdges, meetsElsewhere, sizeIn, tileOf, pictureOf, sunkIn]

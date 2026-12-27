@@ -13,7 +13,7 @@ import { groundOf, layGround } from './behind.ts'
 import { withEmoji } from './emoji.ts'
 import { type Bleed, edgeOf, finish } from './finish.ts'
 import { inPx, raise, type Raised } from './grounds.ts'
-import { endLinks, keepDark, keepWhole, namesAt, type Odd, oddOnPaper, onSheet } from './paper.ts'
+import { endLinks, keepDark, keepWhole, namesAt, type Odd, oddOnPaper, onSheet, softerThan } from './paper.ts'
 import { readPdf } from './pdf.ts'
 import { type Pictured, picturesOn } from './pictured.ts'
 import { dotsOn, enlarged, fineOn, MM, type Size, written } from './sizes.ts'
@@ -39,6 +39,10 @@ export const INKS: Loss = { in: 'print/', what: 'colours', outcome: 'approximate
 const PX = 96   // In an inch, wherever CSS says px.
 /** Under so many dots to an inch a picture looks soft on paper. */
 const SOFT = 150
+/** Skia draws the shadows of a PDF with so many dots to an inch. */
+const SHADED = 300
+/** It blurs a shadow over so many dots and no further, however many of them a px has (SkBlurMaskFilterImpl::computeXformedDeviceSigma). */
+const BLURRED = 256
 
 const TOLD: Readonly<Record<Odd['why'], readonly [Loss['outcome'], string]>> = {
   words: ['frozen', 'It has a filter, so it is a picture there with 300 dots to an inch, and its words cannot be selected or found.'],
@@ -79,19 +83,27 @@ function lossOf(file: string, what: readonly string[], outcome: Loss['outcome'],
   return all.length ? [{ in: file, what: `${all.slice(0, MOST_NAMED).join(', ')}${left > 0 ? ` and ${left} more` : ''}`, outcome, say }] : []
 }
 
+/** The shadows that are softer in the drawing than in this file, where a px has so many dots. */
+async function harder(sheet: Drawing, file: string, dots: number): Promise<readonly Loss[]> {
+  const most = BLURRED / dots
+  return lossOf(file, await sheet.run(softerThan, most), 'approximated', `Its shadow is harder there than in the drawing, as if its blur were ${Math.round(most)} px. A gradient in its place is as soft as it is drawn.`)
+}
+
 /** What its files are called. */
 const stem = (frame: Frame) => inPath(nameOf(frame))
 const inMm = (px: number) => Math.round((px / PX) * MM)
 
 /** The sheet as large as it was drawn, which is also handed over by itself, and as large as its print needs it. */
 async function picturesOf(sheet: Drawing, frame: Frame, size: Size | undefined): Promise<Printed & { readonly plain: Buffer }> {
-  const { scale, paper, enough } = enlarged(frame, size), times = Number(scale.toFixed(2)), plain = await pictureOf(sheet, frame, 1), files: Parcel[] = [{ name: `images/${stem(frame)}.png`, data: plain }], say: string[] = []
+  const { scale, paper, enough } = enlarged(frame, size), times = Number(scale.toFixed(2)), plain = await pictureOf(sheet, frame, 1), files: Parcel[] = [{ name: `images/${stem(frame)}.png`, data: plain }], say: string[] = [], lost: Loss[] = []
   if (scale > 1) {
     const picture = await pictureOf(sheet, frame, scale), across = picture.readUInt32BE(16), down = picture.readUInt32BE(20), dots = dotsOn(across, paper), large = `images/${stem(frame)}-${times}x.png`
     files.push({ name: large, data: onPaper(picture, dots) })
     say.push(`${large} has ${across}x${down} px, which is ${size?.unit === 'mm' ? `${dots} dots to an inch on ${Math.round(paper.width)}x${Math.round(paper.height)} mm` : fineOn(across, frame)}.`)
+    lost.push(...await harder(sheet, large, scale))
   }
-  return { plain, files, say, lost: size && !enough ? lossOf('images/', [written(size)], 'approximated', `The picture is ${times} times the drawing, and none is made larger. The PDF is as sharp at any size.`) : [] }
+  if (size && !enough) lost.push(...lossOf('images/', [written(size)], 'approximated', `The picture is ${times} times the drawing, and none is made larger. The PDF is as sharp at any size.`))
+  return { plain, files, say, lost }
 }
 
 /** The sheet on one page of paper. The page is changed for it, and shows on a screen what it showed before. */
@@ -121,6 +133,7 @@ async function pageOf(sheet: Drawing, frame: Frame, bleed: Bleed | undefined): P
       ...lossOf(at, links, 'dropped', 'It leads to a page beside this one, which a sheet of paper does not have.'),
       ...[...odd].flatMap(([why, all]) => lossOf(at, all.map(o => o.what), ...TOLD[why])),
       ...[...raised].flatMap(([told, all]) => lossOf(at, all.map(r => r.what), 'frozen', told)),
+      ...await harder(sheet, at, SHADED / PX),
       ...[...Map.groupBy(soft.map(({ as, dots }, i) => ({ told: SOFTER[as](Math.round(dots)), what: names[i]! })), s => s.told)].flatMap(([told, all]) => lossOf(at, all.map(s => s.what), 'approximated', told)),
     ],
   }

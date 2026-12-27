@@ -18,12 +18,13 @@ const HEX = 16
 const wordsIn = (digits: string) => Buffer.from(digits, 'hex').swap16().toString('utf16le')
 const digitsOf = (code: number, length: number) => code.toString(HEX).toUpperCase().padStart(length, '0')
 
-/** What the letters of a font stand for, each by its own digits, from the table that goes with it. */
+/** What the letters of a font stand for, each by its own digits, from the table that goes with it. One letter can stand for several signs, such as a hand and its colour. */
 export function meaningsIn(table: string): ReadonlyMap<string, string> {
   const all = new Map<string, string>()
   for (const [, first = '', last = first, words = ''] of table.matchAll(/^<(\w+)>(?: <(\w+)>)? <(\w{4,})>$/gm)) {
-    const from = parseInt(first, HEX), means = wordsIn(words).codePointAt(0) ?? 0
-    for (let code = from; code <= parseInt(last, HEX); code++) all.set(digitsOf(code, first.length), String.fromCodePoint(means + code - from))
+    // A line for more than one letter goes on from its last sign.
+    const from = parseInt(first, HEX), signs = [...wordsIn(words)], means = signs.pop()?.codePointAt(0) ?? 0
+    for (let code = from; code <= parseInt(last, HEX); code++) all.set(digitsOf(code, first.length), signs.join('') + String.fromCodePoint(means + code - from))
   }
   return all
 }
@@ -45,7 +46,7 @@ function emojiIn(pdf: Pdf): readonly Emoji[] {
     return family ? [{ font, family }] : []
   })
   if (!fonts.length) return []
-  // One that is written in several signs, such as a flag, is not in the table of its font. What it stands for is said where it is drawn.
+  // Where the words are not what the font has for a letter, such as those of a flag, they are said where it is drawn.
   const said = new Map<string, string>()
   for (const held of objects) {
     const named = follow(under(held, '/Resources', '/Font'))
@@ -62,7 +63,7 @@ function emojiIn(pdf: Pdf): readonly Emoji[] {
     const table = meaningsIn(body(under(font, '/ToUnicode'))), names = follow(under(font, '/Encoding', '/Differences'))
     // The list begins with the number of its first letter, which is always 0.
     return (Array.isArray(names) ? names.slice(1) : []).flatMap((name, code) => {
-      const digits = digitsOf(code, 2), words = table.get(digits) ?? said.get(`${font.object} ${digits}`)
+      const digits = digitsOf(code, 2), words = said.get(`${font.object} ${digits}`) ?? table.get(digits)
       const letter = under(font, '/CharProcs', String(name)), picture = under(font, '/Resources', '/XObject', /(\/\S+) Do\b/.exec(body(letter))?.[1] ?? ''), mask = under(picture, '/SMask')
       // A single sign, such as a heart, can be a letter as well. The one behind it asks for the emoji: https://unicode.org/reports/tr51/#Emoji_Variation_Sequences.
       return words && isReference(letter) && isReference(picture) && isReference(mask) ? [{ font, family, words: [...words].length > 1 ? words : `${words}\uFE0F`, letter, picture, mask }] : []

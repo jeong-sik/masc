@@ -38,6 +38,8 @@ test('a picture is found wherever a PDF has it, with the place where it is seen 
   // What fills something is seen in all of it.
   assert.deepEqual(told('/Pattern cs\n/P7 scn\n0 0 75 37.5 re\nf\n'), [['ground', 0, 50, 100, 50, 600]])
   assert.deepEqual(told('/G9 gs\n0 0 0 rg\n0 0 150 75 re\nf\n'), [['mask', 0, 0, 66.667, 66.667, 108]])
+  // A line of px that is drawn out loses nothing: with such lines Skia goes on beyond the edge of a picture.
+  assert.deepEqual(seen(readPdf(pageOf('q\n150 0 0 75 0 0 cm\n/X5 Do\nQ\n', [PICTURE.replace('75', '1'), ...NAMED.slice(1)]))), [['itself', 0, 0, 200, 100, 72]])
 })
 
 test('nothing else of a PDF is taken for a picture', () => {

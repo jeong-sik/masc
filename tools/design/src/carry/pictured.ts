@@ -11,7 +11,7 @@ export interface Pictured {
   /** Its own pixels. */
   readonly across: number
   readonly down: number
-  /** To an inch of the paper, in the direction that has fewer. */
+  /** To an inch of the paper, in the direction that has fewer. One px is the same all along, however far it is drawn out. */
   readonly dots: number
   /** Whether it is shown itself, fills something, tells how much of something is seen, or is a letter of a font, such as an emoji. */
   readonly as: 'itself' | 'ground' | 'mask' | 'letter'
@@ -84,11 +84,11 @@ export function picturesOn(pdf: Pdf): readonly Pictured[] {
         case 'Do': {
           const drawn = under(resources, '/XObject', name)
           if (pdf.follow(under(drawn, '/Subtype')) === '/Form') { walk(drawn, under(drawn, '/Resources') ?? resources, times(matrixOf(numbers(under(drawn, '/Matrix'))), now.to), now.clip, as, filled); break }
-          const across = Number(pdf.follow(under(drawn, '/Width'))), down = Number(pdf.follow(under(drawn, '/Height'))), [a, b, c, d] = now.to
+          const across = Number(pdf.follow(under(drawn, '/Width'))), down = Number(pdf.follow(under(drawn, '/Height'))), [a, b, c, d] = now.to, fine = (px: number, long: number) => (px > 1 ? (INCH * px) / long : Infinity)
           const box = filled ?? both(UNIT.reduce((all, [x, y]) => reach(all, now.to, x, y), NOWHERE), now.clip)
           if (seen(box)) found.push({
             at: { x: (box.left - paper.left) / PX, y: (paper.high - box.high) / PX, width: (box.right - box.left) / PX, height: (box.high - box.low) / PX },
-            across, down, dots: INCH * Math.min(across / Math.hypot(a, b), down / Math.hypot(c, d)), as,
+            across, down, dots: Math.min(fine(across, Math.hypot(a, b)), fine(down, Math.hypot(c, d))), as,
           })
         }
       }

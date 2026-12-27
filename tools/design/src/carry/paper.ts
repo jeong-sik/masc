@@ -76,18 +76,35 @@ export function endLinks(): readonly string[] {
 /** What an element is called where it has no mark. The ground of a page can be written for its body, and lies beside that. */
 export function called(e: Element): string { return !document.body.contains(e) ? 'the page' : `${e.localName}${e.id && `#${e.id}`}${[...e.classList].slice(0, 2).map(name => `.${name}`).join('')}` }
 
+/** Something that is seen: an element, or what is drawn beside it. The shadow of letters comes down to every element inside, so it counts only where some are. */
+interface Shown { readonly e: HTMLElement | SVGElement; readonly part: string; readonly style: CSSStyleDeclaration; readonly what: string; readonly letters: boolean }
+export function shown(): readonly Shown[] {
+  return [...document.querySelectorAll<HTMLElement | SVGElement>('*')].flatMap(e => (e.checkVisibility({ visibilityProperty: true, opacityProperty: true }) && !e.closest('defs') ? ['', '::before', '::after'] : []).flatMap(part => {
+    const style = getComputedStyle(e, part || null), letters = part !== '' || [...e.childNodes].some(n => n instanceof Text && n.data.trim())
+    return part && /^(none|normal)$/.test(style.content) ? [] : [{ e, part, style, what: `${called(e)}${part}`, letters }]
+  }))
+}
+shown.uses = [called]
+
+/** How far each shadow of a list is blurred, and whether it is inside. Their lengths are two steps, the blur, and by how much they grow. */
+export function blursOf(shadows: string): readonly { readonly blur: number; readonly inner: boolean }[] {
+  return shadows.replace(/[a-z-]+\([^()]*\)/g, '').split(',').map(shadow => ({ blur: Number(shadow.match(/-?[\d.]+(?=px)/g)?.[2] ?? 0), inner: shadow.endsWith('inset') }))
+}
+
+/** What has a shadow with a blur of more px than this. */
+export function softerThan(most: number): readonly string[] {
+  return shown().flatMap(({ style, what, letters }) => ([...blursOf(style.boxShadow), ...(letters ? blursOf(style.textShadow) : [])].some(({ blur }) => blur > most) ? [what] : []))
+}
+softerThan.uses = [shown, blursOf]
+
 /** An element that paper shows in another way, for something in its style. `words`: a filter over words. `emoji`: a filter over one, or its soft shadow, which a browser on a Mac puts too high. */
 export interface Odd { readonly what: string; readonly why: 'filter' | 'words' | 'shadow' | 'behind' | 'lighter' | 'emoji' }
 
 export function oddOnPaper(mac: boolean): readonly Odd[] {
-  /** The lengths of a shadow are its two steps, its blur, and by how much it grows. One inside a box is told by whoever makes a picture of it. */
-  const soft = (shadows: string) => shadows.replace(/[a-z-]+\([^()]*\)/g, '').split(',').some(shadow => !shadow.endsWith('inset') && (shadow.match(/-?[\d.]+(?=px)/g)?.map(Number)[2] ?? 0) > 0)
-  const own = (e: Element) => [...e.childNodes].some(n => n instanceof Text && n.data.trim())
-  return [...document.querySelectorAll('*')].flatMap(e => (e.checkVisibility() && !e.closest('defs') ? ['', '::before', '::after'] : []).flatMap((part): Odd[] => {
-    const style = getComputedStyle(e, part || null), what = `${called(e)}${part}`
-    if (part && /^(none|normal)$/.test(style.content)) return []
-    // The shadow of letters comes down to every element inside.
-    const filtered = style.filter !== 'none', shaded = soft(style.textShadow) && (part || own(e))
+  /** One inside a box is told by whoever makes a picture of it. */
+  const soft = (shadows: string) => blursOf(shadows).some(({ blur, inner }) => blur > 0 && !inner)
+  return shown().flatMap(({ e, part, style, what, letters }): Odd[] => {
+    const filtered = style.filter !== 'none', shaded = letters && soft(style.textShadow)
     return [
       ...(filtered ? [{ what, why: !part && e.textContent?.trim() ? 'words' : 'filter' } as const] : []),
       ...(soft(style.boxShadow) || shaded ? [{ what, why: 'shadow' } as const] : []),
@@ -95,9 +112,9 @@ export function oddOnPaper(mac: boolean): readonly Odd[] {
       ...(style.backdropFilter && style.backdropFilter !== 'none' ? [{ what, why: 'behind' } as const] : []),
       ...(style.mixBlendMode === 'plus-lighter' ? [{ what, why: 'lighter' } as const] : []),
     ]
-  }))
+  })
 }
-oddOnPaper.uses = [called]
+oddOnPaper.uses = [shown, blursOf]
 
 /** What the smallest element around each of these places is called. */
 export function namesAt(places: readonly Region[]): readonly string[] {

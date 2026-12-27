@@ -72,6 +72,73 @@ it('writes a B-flat instrument with a name and volume in one edit and keeps the 
   expect(heard(editor)).toEqual(played)
 })
 
+it('keeps G, C and A minor in the file and MIDI while a B3 instrument reads A-flat, D-flat and B-flat minor', () => {
+  const source = open('\\track "Wind" ' + piano + ':1 r | :2 c4 b3 | :1 r ' +
+    '\\track "Other" \\instrument 25 :1 0.1 | :1 r | :1 r')
+  source.edit(setMeasure(at, { key: 1, minor: false }))
+  source.edit(setMeasure({ ...at, bar: 2 }, { key: 0, minor: true }))
+  const path = 'Content/private.bin', attachment = Uint8Array.of(0, 33, 255)
+  const editor = open(zip.zipSync({ ...zip.unzipSync(source.current.bytes), [path]: attachment }, { level: 0 }))
+  const original = editor.current, bytes = original.bytes.slice(), played = heard(editor)
+  const keys = (archive, track = 0) => archive.current.score.tracks[track].staves[0].bars
+    .map(bar => [bar.keySignature, bar.keySignatureType])
+  const concert = [[1, 0], [0, 0], [0, 1]], written = [[-4, 0], [-5, 0], [-5, 1]]
+  const c = { bar: 1 }, b = { bar: 1, beat: 1 }
+  expect(keys(editor)).toEqual(concert)
+  expect([note(editor, c).realValue, note(editor, b).realValue]).toEqual([60, 59])
+
+  editor.edit(setTrack(at, { transpose: -1 }))
+  const copy = saved(editor), { tree, score } = copy.current
+  const shift = one(part(tree), 'Transpose')
+  expect([Number(textOf(shift, 'Octave')), Number(textOf(shift, 'Chromatic'))]).toEqual([-1, 11])
+  expect(score.tracks[0].staves[0].displayTranspositionPitch).toBe(-1)
+  expect(keys(copy)).toEqual(written)
+  expect(keys(copy, 1)).toEqual(concert)
+  expect(spelling(copy, c)).toEqual(['D', 'b', 5])
+  expectDisplay(copy, c, 61)
+  expectDisplay(copy, b, 60)
+  for (const pos of [c, b]) {
+    const before = pitch(place(original, pos).head, 'ConcertPitch')
+    expect(xml(copy, pos, 'ConcertPitch').isEqualNode(before)).toBe(true)
+    expect(note(copy, pos).realValue).toBe(noteAt(original.score, { ...at, ...pos }).realValue)
+  }
+  for (const [i, master] of tree.masters.entries())
+    expect(one(master, 'Key').isEqualNode(one(original.tree.masters[i], 'Key'))).toBe(true)
+  expect(part(tree, 1).isEqualNode(part(original.tree, 1))).toBe(true)
+  expect(note(copy, { track: 1 })).toMatchObject({ string: 6, fret: 0, realValue: 64 })
+  expect(zip.unzipSync(copy.current.bytes)[path]).toEqual(attachment)
+  expect(heard(copy)).toEqual(played)
+  // A lone wrong part would change the conductor key. A disagreement
+  // with the second part would suppress all conductor key changes.
+  for (const selection of [{ part: 0 }, {}]) {
+    const result = copy.performance(selection)
+    const changes = midiSourcePattern(importMidiSource(result.bytes)).events.filter(e => e.kind === 'meta' && e.type === 0x59)
+    expect(changes.map(e => [e.tick, ...e.data])).toEqual(result.bars.map(({ tick, index }) => [tick, ...concert[index]]))
+  }
+  expect(original.bytes).toEqual(bytes)
+  editor.undo()
+  expect(editor.current.bytes).toEqual(bytes)
+  expect(keys(editor)).toEqual(concert)
+  expect(editor.dirty).toBe(false)
+  const restored = editor.current
+  expect(() => editor.edit((draft, score) => {
+    const check = writeTrackTranspose(draft, score, 0, -1)
+    return next => {
+      next.score.tracks[0].staves[0].bars[1].keySignature = 6
+      check(next)
+    }
+  })).toThrow(/2마디.*조표/)
+  expect(editor.current).toBe(restored)
+  expect(editor.canRedo).toBe(true)
+  editor.redo()
+  expect(keys(saved(editor))).toEqual(written)
+  expect(heard(editor)).toEqual(played)
+  copy.edit(setTrack(at, { transpose: 0 }))
+  expect(keys(saved(copy))).toEqual(concert)
+  expectDisplay(copy, c, 60)
+  expect(heard(copy)).toEqual(played)
+})
+
 it('writes every staff, chord and voice while separating shared GPIF rows from the neighboring part', () => {
   const input = new engine.importer.AlphaTexImporter()
   input.initFromString('\\track "Upper" ' + piano + ':1 (c4 e4) | :1 d4 ' +

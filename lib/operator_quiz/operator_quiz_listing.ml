@@ -48,7 +48,9 @@ let resolve ~scopes store sessions entry =
   match entry with
   | (Next_read session | Pending_author (session, _))
     when not (Operator_quiz_parts.Study.covers scopes session.study) ->
-    Error (`Invalid_binding ("the original record grants are not active for " ^ session.session_id))
+    Error (`Invalid_binding
+      ("the original record grants are not active for " ^ session.session_id
+       ^ ". Start a new mixed, quick or explain round to read with the current grants."))
   | Next_read session ->
     let* next = Store.next_read store session sessions in
     Ok (Option.map (fun request -> Read { session; request }) next)

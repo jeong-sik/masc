@@ -173,7 +173,15 @@ let pending_author_requires_the_original_scope state =
   let invalid = merge (`Assoc W.binding_json) [ "records", `List [] ] in
   ignore (W.refused reopened "lane_observe"
             (`Assoc [ "context", W.context; "binding", invalid; "sources", `List [] ]));
-  withheld ()
+  withheld ();
+  ignore (W.observe ~binding:tightened_binding reopened);
+  ignore (review reopened "practice");
+  withheld ();
+  ignore (W.compose reopened "read-current");
+  let fresh = one "only the replacement round is pending" (W.requests reopened) in
+  check_json "read fresh material with the active grant" (`String "read_records") (get "kind" fresh);
+  check_json "new source scope starts without the old cursor" `Null (get "after" fresh);
+  check_json "start at the new round" (`Float W.opened_at) (get "since" fresh)
 
 let a_revoked_grant_withholds_the_grade_not_the_answer state =
   let worker = W.start state and host = W.host_with_posts () in

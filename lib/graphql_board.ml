@@ -1269,6 +1269,36 @@ let make_bundle ~authorize ~page_info_typ =
   let sub_boards_as_unavailable =
     Schema.add_type sub_boards_result_typ sub_boards_unavailable_typ
   in
+  let recipients_result : (_, [ `BoardDirectRecipientsResult ]) Schema.abstract_typ =
+    Schema.union "BoardDirectRecipientsResult"
+  in
+  let recipients = Schema.add_type recipients_result audience_targets_typ in
+  let unavailable =
+    Schema.add_type recipients_result
+      (Schema.obj "BoardDirectRecipientsUnavailable"
+         ~fields:
+           [ Schema.field "detail" ~typ:(Schema.non_null Schema.string)
+               ~args:Arg.[] ~resolve:(fun _ (detail : string) -> detail) ])
+  in
+  let direct_recipients_field =
+    Schema.io_field "boardDirectRecipients"
+      ~typ:(Schema.non_null recipients_result)
+      ~args:Arg.[ arg "body" ~typ:(non_null string); arg "title" ~typ:(non_null string) ]
+      ~resolve:(fun info () body title ->
+        let* _ = authorize info.Schema.ctx ~field:"boardPost" in
+        let+ _ = authorize info.Schema.ctx ~field:"boardDirectRecipients" in
+        match
+          Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+              Board_dispatch.preview_direct_recipients ~title ~body)
+        with
+        | Ok names -> recipients names
+        | Error (Board.Validation_error detail) -> unavailable detail
+        | Error
+            ( Board.Invalid_id _ | Board.Post_not_found _ | Board.Comment_not_found _
+            | Board.Io_error _ | Board.Already_voted _ | Board.Already_exists _
+            | Board.Unauthorized _ | Board.Recipient_lookup_failed _ ) ->
+            unavailable "Could not verify the recipients.")
+  in
   let board_sub_boards_field =
     Schema.io_field "boardSubBoards"
       ~typ:(Schema.non_null sub_boards_result_typ)
@@ -1346,7 +1376,7 @@ let make_bundle ~authorize ~page_info_typ =
   in
   {
     query_fields =
-      [ board_sub_boards_field; board_post_field; board_posts_field ];
+      [ direct_recipients_field; board_sub_boards_field; board_post_field; board_posts_field ];
     post_typ;
     comment_typ;
     sub_board_typ;

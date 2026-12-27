@@ -127,6 +127,7 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Query", "keeperToolApprovalModes", Holds Masc_domain.CanReadState)
   ; ("Query", "boardHearths", Holds Masc_domain.CanReadState)
   ; ("Query", "boardSubBoards", Holds Masc_domain.CanReadState)
+  ; ("Query", "boardDirectRecipients", Holds Masc_domain.CanBroadcast)
   ; ("Query", "boardPost", Holds Masc_domain.CanReadState)
   ; ("Query", "boardPosts", Holds Masc_domain.CanReadState)
   ; ("Query", "asyncRequests", Holds Masc_domain.CanAdmin)

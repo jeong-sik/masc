@@ -185,6 +185,12 @@ enum BoardCurrentVote {
   NONE
 }
 
+union BoardDirectRecipientsResult = BoardAudienceTargets | BoardDirectRecipientsUnavailable
+
+type BoardDirectRecipientsUnavailable {
+  detail: String!
+}
+
 interface BoardEntry {
   id: ID!
   authorKarma: Int!
@@ -6765,6 +6771,7 @@ type Query {
   sharedStoragePresets: [SharedStoragePreset!]!
   sharedStorageEntries(directory: [String!], keeperName: String!, storage: String!): SharedStorageDirectoryListing!
   sharedStorageFile(directory: [String!], keeperName: String!, name: String!, storage: String!): SharedStorageFileRead!
+  boardDirectRecipients(body: String!, title: String!): BoardDirectRecipientsResult!
   boardSubBoards: BoardSubBoardsResult!
   boardPost(id: String!): BoardPostResult!
   boardPosts(after: String, excludeSuperseded: Boolean, excludeSystem: Boolean, first: Int!, hearth: String, query: String, sortBy: BoardSortOrder!): BoardPostConnection!

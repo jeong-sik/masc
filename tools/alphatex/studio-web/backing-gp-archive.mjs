@@ -101,7 +101,9 @@ export function packGp(bundle, zip, limit, assetPath, audio) {
   const { files, path, tree, total } = bundle
   const xml = encoder.encode(new XMLSerializer().serializeToString(tree.doc))
   limitOf(total - files[path].length + xml.length + audio.length, limit)
-  const copy = zip.zipSync({ ...files, [path]: xml, [assetPath]: [audio, { level: 0 }] })
+  // Store attachments verbatim. Recompressing a small, previously stored
+  // attachment can produce a one-code distance tree alphaTab cannot read.
+  const copy = zip.zipSync({ ...files, [path]: [xml, { level: 6 }], [assetPath]: audio }, { level: 0 })
   const saved = unpackGp(copy, zip, limit)
   if (saved.path !== path || !saved.tree.root.isEqualNode(tree.root))
     throw new Error('반주를 넣은 뒤 GP 기보가 달라 사본을 만들지 않았습니다.')

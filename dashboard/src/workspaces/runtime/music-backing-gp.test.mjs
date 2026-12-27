@@ -84,6 +84,17 @@ it('reads the GP writer’s padding and maps sync points for each pass back into
   expect(embeddedBacking(raw(write(score)), bars).markers).toEqual([{ bar: 1, seconds: 0 }])
 })
 
+it('keeps a stored third-party attachment readable after adding audio', () => {
+  const { source, options } = fixture()
+  const name = 'Content/extra.json'
+  const data = zip.strToU8(JSON.stringify([{ group: 'mix', enabled: true, value: 'preserve', index: 0 }]))
+  const input = zip.zipSync({ ...zip.unzipSync(source), [name]: [data, { level: 0 }] })
+  const result = embedBacking(input, options)
+  const stored = zip.unzipSync(result, { filter: entry => entry.name === name && entry.compression === 0 })
+  expect(stored[name]).toEqual(data)
+  expect(embeddedAudio(raw(result)).bytes).toEqual(options.bytes)
+})
+
 it('keeps unrelated GPIF, assets, tempo and the original bytes while embedding all five visits', () => {
   const { source, options, bars, markers } = fixture()
   const prior = 'Content/Assets/backing-track'

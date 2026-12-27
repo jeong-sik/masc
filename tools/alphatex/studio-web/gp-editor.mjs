@@ -146,7 +146,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     ui.overview.inert = ui.palette.inert = ui.transport.inert = pending
     ui.showInspector.disabled = ui.showOverview.disabled = ui.showPalette.disabled = pending
     ui.scales.inert = pending
-    ui.zoom.disabled = ui.focus.disabled = ui.finishDesign.disabled = pending
+    ui.zoom.disabled = ui.focus.disabled = ui.finishDesign.disabled = ui.written.disabled = pending
     for (const panel of Object.values(lower)) panel.inert = pending
     dialog.setAttribute('aria-busy', String(pending))
   }
@@ -476,7 +476,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     try {
       printing = openGpPrint(host, {
         bridge, tree: archive.current.tree, score: archive.current.score, track: pos.track,
-        tracks: screen.tracks(), title: name(),
+        tracks: screen.tracks(), title: name(), concert: screen.concert,
         selection: pos.bar === pos.anchor ? null : selectedBars(pos),
         closed() { printing = null; updateInstrument(); if (active()) ui.print.focus() },
       })

@@ -4,9 +4,11 @@ import * as engine from '@coderline/alphatab'
 import * as zip from 'fflate'
 import { openGpArchive } from '../../../../tools/alphatex/studio-web/gp-archive.mjs'
 import { concertPlan } from '../../../../tools/alphatex/studio-web/gp-concert.mjs'
+import { shell } from '../../../../tools/alphatex/studio-web/gp-editor-ui.mjs'
 import { setMeasure } from '../../../../tools/alphatex/studio-web/gp-measures.mjs'
 import { controls } from '../../../../tools/alphatex/studio-web/gp-print-controls.mjs'
 import { gpPrintLayout, gpPrintPage } from '../../../../tools/alphatex/studio-web/gp-print-layout.mjs'
+import { scoreScreen } from '../../../../tools/alphatex/studio-web/gp-screen.mjs'
 import { setTrack } from '../../../../tools/alphatex/studio-web/gp-track.mjs'
 import { one } from '../../../../tools/alphatex/studio-web/gp-tree.mjs'
 
@@ -83,4 +85,40 @@ it('reports an unreadable master instead of treating its written key as sounding
   expect(gpPrintLayout(engine, score, ok, tree).scorePages).toBe(1)
   expect(() => gpPrintLayout(engine, score, { ...ok, last: 2 }, tree)).toThrow(/2마디/)
   expect(gpPrintLayout(engine, score, { ...ok, last: 2, concert: false }, tree).scorePages).toBe(1)
+})
+
+it('uses the same concert staff at different zooms and restores the written view without an edit', () => {
+  const editor = ensemble(), snapshot = editor.current
+  const { dialog, ui } = shell(document.createElement('div'))
+  let view
+  function draw() {
+    view = screen.plan(pos, ui.profile.value)
+    screen.draw(ui.tools)
+  }
+  const errors = []
+  const screen = scoreScreen(ui, dialog, { engine, current: () => editor.current, position: () => pos,
+    fail: error => errors.push(error.message), commit: () => true, redraw: draw })
+  const toggle = () => ui.tools.querySelector('[data-view=concert]').click()
+  const first = () => view.score.tracks[0].staves[0].bars[0].voices[0].beats[0].notes[0]
+  draw()
+  expect(first().displayValueWithoutBend).toBe(62)
+  toggle()
+  const concert = view.score
+  expect(screen.concert).toBe(true)
+  expect(ui.written.hidden).toBe(false)
+  expect(first().displayValueWithoutBend).toBe(60)
+  ui.zoom.value = '150'
+  ui.zoom.dispatchEvent(new Event('change'))
+  expect(view.score === concert).toBe(true)
+  ui.written.click()
+  expect(screen.concert).toBe(false)
+  expect(first().displayValueWithoutBend).toBe(62)
+  expect(errors).toHaveLength(0)
+  expect(editor.current === snapshot).toBe(true)
+  one(snapshot.tree.masters[0], 'Key').remove()
+  toggle()
+  expect(errors[0]).toMatch(/1번 트랙 1번 보표 1마디/)
+  expect(screen.concert).toBe(false)
+  expect(first().displayValueWithoutBend).toBe(62)
+  expect(ui.written.hidden).toBe(true)
 })

@@ -1,11 +1,12 @@
 import { scoreDesign } from './gp-design-panel.mjs'
+import { ConcertKeyError, concertPlan } from './gp-concert.mjs'
 
 // These settings are local to an editing window. A visible part can be
 // muted, a hidden one can still sound, and neither choice edits a GP file.
 const barsPerLine = ['auto', 'source', '1', '2', '3', '4', '6', '8', '12', '16']
 const zooms = [40, 50, 67, 75, 90, 100, 110, 125, 150, 175, 200, 250, 300]
 const defaults = () => ({ zoom: 100, flow: 'page', parts: 'active', layout: 'auto', tabRhythm: 'Automatic',
-  chosen: new Set(), numbers: true, follow: true, cursor: 'smooth', design: false })
+  chosen: new Set(), numbers: true, follow: true, cursor: 'smooth', design: false, concert: false })
 const option = (value, label) => {
   const item = document.createElement('option')
   item.value = String(value)
@@ -42,16 +43,17 @@ function needsGuide(staff) {
   return staff.bars.some(bar => bar.isMultiVoice || bar.voices[0]?.beats.some(beat => beat.notes.length > 1))
 }
 
-function displayNotation(engine, source, tracks, profile, expandRests) {
+function displayNotation(engine, source, tracks, profile, expandRests, project) {
   const visible = tracks.flatMap(i => source.tracks[i].staves)
   const guides = new Set(profile === 'score-tab' ? visible.filter(needsGuide) : [])
-  if (!expandRests && !guides.size && visible.every(staff => showsStaff(staff, profile)))
+  if (!project && !expandRests && !guides.size && visible.every(staff => showsStaff(staff, profile)))
     return { score: source, guided: false }
 
   // A filtered-out staff needs a fallback. Keep all GP indices intact and
   // apply both the fallback and any editing guides to a single display copy.
   const converter = engine.model.JsonConverter
   const score = converter.jsObjectToScore(converter.scoreToJsObject(source), new engine.Settings())
+  project?.(score, engine)
   if (expandRests) {
     score.stylesheet.multiTrackMultiBarRest = false
     score.stylesheet.perTrackMultiBarRest = new Set()
@@ -79,10 +81,14 @@ export function screenView(engine, current, index, profile, options, cache = {})
   // renderer column, so expand it on this projection before applying counts.
   const expandRests = !horizontal && options.layout === 'source' && (tracks.length > 1
     ? source.stylesheet.multiTrackMultiBarRest : source.stylesheet.perTrackMultiBarRest?.has(index) === true)
-  if (cache.source !== source || cache.profile !== profile || cache.expandRests !== expandRests ||
+  const concert = options.concert === true
+  if (cache.source !== source || cache.profile !== profile || cache.expandRests !== expandRests || cache.concert !== concert ||
       cache.tracks.length !== tracks.length ||
-      tracks.some((track, i) => track !== cache.tracks[i]))
-    Object.assign(cache, { source, profile, tracks, expandRests, ...displayNotation(engine, source, tracks, profile, expandRests) })
+      tracks.some((track, i) => track !== cache.tracks[i])) {
+    const project = concert ? concertPlan(current, tracks) : null
+    const display = displayNotation(engine, source, tracks, profile, expandRests, project)
+    Object.assign(cache, { source, profile, tracks, expandRests, concert, ...display })
+  }
   const { score, guided } = cache
   return {
     tracks, score, guided, follow: options.follow, cursor: options.cursor,
@@ -163,7 +169,18 @@ export function scoreScreen(ui, dialog, { engine, current, position, redraw, fai
       const ids = identities(snapshot.tree)
       state.chosen = new Set(screenTracks(ids, pos.track, state).map(i => ids[i]))
     }
-    const view = screenView(engine, snapshot, pos.track, profile, state, notation)
+    let view
+    try {
+      view = screenView(engine, snapshot, pos.track, profile, state, notation)
+    } catch (error) {
+      // A newly selected part may lack a concert key. Restore its
+      // unmodified written view and report the exact offending measure.
+      if (!(error instanceof ConcertKeyError)) throw error
+      state = { ...state, concert: false }
+      view = screenView(engine, snapshot, pos.track, profile, state, notation)
+      fail(new Error(error.message + ' 악기별 기보로 돌아왔습니다.', { cause: error }))
+    }
+    ui.written.hidden = !state.concert
     ui.finishDesign.hidden = !state.design
     if (state.design) view.decorate = design.overlay(view.tracks)
     else design.stop()
@@ -175,6 +192,8 @@ export function scoreScreen(ui, dialog, { engine, current, position, redraw, fai
     return view
   }
 
+  ui.written.onclick = () => update({ concert: false })
+
   function draw(host) {
     const { score, tree } = current()
     const pos = position(), shown = new Set(tracks())
@@ -184,6 +203,7 @@ export function scoreScreen(ui, dialog, { engine, current, position, redraw, fai
       <fieldset>
         <legend>악보 보기</legend>
         <button data-view="design" aria-pressed="false">마디 폭과 단 편집</button>
+        <label>콘서트 톤 · 실음으로 보기<input data-view="concert" type="checkbox"></label>
         <label>배치<select data-view="flow"><option value="page">여러 단으로 보기</option><option value="row">가로 한 줄</option></select></label>
         <label>한 단의 마디 수<select data-view="layout"></select></label>
         <label>TAB 리듬<select data-view="tabRhythm">
@@ -226,7 +246,7 @@ export function scoreScreen(ui, dialog, { engine, current, position, redraw, fai
       el(key).value = state[key]
       el(key).onchange = event => update({ [key]: event.target.value })
     }
-    for (const key of ['numbers', 'follow']) {
+    for (const key of ['numbers', 'follow', 'concert']) {
       el(key).checked = state[key]
       el(key).onchange = event => update({ [key]: event.target.checked })
     }
@@ -261,5 +281,5 @@ export function scoreScreen(ui, dialog, { engine, current, position, redraw, fai
     if (prior) el(prior)?.focus({ preventScroll: true })
     host.scrollTop = scroll
   }
-  return { draw, handle, exitFocus, exitDesign, tracks, plan }
+  return { draw, handle, exitFocus, exitDesign, tracks, plan, get concert() { return state.concert } }
 }

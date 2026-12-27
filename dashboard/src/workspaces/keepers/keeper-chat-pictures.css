@@ -29,6 +29,12 @@
   touch-action: manipulation;
 }
 
+/* A native select can size itself to its longest option. Reserve the jump
+   first, then grow from the minimum width of the selected title. */
+.ap-shell[data-mobile="true"] .kp-chat-picture:has(+ .kp-chat-jump) {
+  flex: 1 1 0;
+}
+
 .ap-shell[data-mobile="true"] .kp-chat-main[data-illustration] .kp-chat-list > .kp-chat-toolbar {
   background-color: var(--bg-1);
 }

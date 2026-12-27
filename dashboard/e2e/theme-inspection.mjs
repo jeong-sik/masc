@@ -112,7 +112,8 @@ export async function checkExtension(page, choose, pictures) {
           return { fill: style.backgroundColor, texture: style.backgroundImage,
             shadow: style.boxShadow, font: getComputedStyle(label).fontFamily }
         }
-        return { shared: read(card, heading), custom: read(panel, title) }
+        return { selected: document.documentElement.dataset.dashboardLook ?? null,
+          shared: read(card, heading), custom: read(panel, title) }
       })
     }
     const before = await sample()
@@ -120,15 +121,21 @@ export async function checkExtension(page, choose, pictures) {
     assert.notEqual(before.custom.texture, 'none')
     await choose('dark')
     const plain = await sample()
+    assert.equal(plain.selected, null)
     assert.equal(plain.custom.texture, 'none')
     assert.equal(plain.custom.shadow, 'none')
     assert.notEqual(plain.custom.fill, before.custom.fill)
+    const surfaces = new Set()
     for (const picture of pictures) {
       await choose(picture)
-      const { custom, shared } = await sample()
+      const { selected, custom, shared } = await sample()
+      assert.equal(selected, picture)
       assert.deepEqual(custom, shared, 'Shadow root must inherit the ' + picture + ' surface')
       assert.notEqual(custom.texture, 'none')
+      surfaces.add(JSON.stringify(custom))
     }
+    assert.equal(surfaces.size, pictures.length, 'Each illustration must reach the mounted card')
+    if (before.selected !== pictures.at(-1)) await choose(before.selected)
     assert.deepEqual(await sample(), before)
   } finally {
     await extension.evaluate(({ mount }) => mount.remove())

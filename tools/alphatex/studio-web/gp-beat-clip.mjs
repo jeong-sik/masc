@@ -38,7 +38,7 @@ export function copyBeats({ tree, score }, start, end) {
   return clip
 }
 
-// Link the original rhythm row, including dots and nested tuplet data.
+// Link the original rhythm row, including dots and tuplet ratios.
 // The new rest owns no attack, lyric, note effect or diagram reference.
 function silent(tree, rhythm, beat, model) {
   if (beat.graceType) throw new Error('꾸밈음은 같은 길이의 쉼표로 바꿀 수 없습니다.')
@@ -47,7 +47,8 @@ function silent(tree, rhythm, beat, model) {
   tree.setLinks(pulse, 'Rhythms', [rhythm])
   const expected = new model.Beat()
   expected.dynamics = model.DynamicValue.MF
-  for (const key of ['duration', 'dots', 'tupletNumerator', 'tupletDenominator', 'playbackDuration'])
+  // Cuts keep the original onset. Pasted rests follow the destination.
+  for (const key of ['duration', 'dots', 'tupletNumerator', 'tupletDenominator', 'playbackStart', 'playbackDuration'])
     expected[key] = beat[key]
   return { id: attr(pulse, 'id'), beat: expected }
 }
@@ -69,7 +70,7 @@ function converted(tree, clip, take, plan, index, beat, bar) {
   return attr(pulse, 'id')
 }
 
-function imports(tree, clip, plan, rests, times, rows, model) {
+function repeatBeats(tree, clip, plan, rests, times, rows, model) {
   const take = rowTransfer(clip.tree, tree), items = []
   let row = 0, slot = 0
   for (let pass = 0; pass < times; pass++) {
@@ -94,7 +95,7 @@ function imports(tree, clip, plan, rests, times, rows, model) {
   return items
 }
 
-function apply(tree, score, { rows, voice }, items) {
+function apply(tree, score, { rows, voice, retimed }, items) {
   const counts = new Map(), changes = new Map()
   // Detach all shared bars and voices before replacing any of their links.
   const edits = rows.map(row => {
@@ -122,7 +123,7 @@ function apply(tree, score, { rows, voice }, items) {
     }
     const voices = bar.voices.slice()
     voices[voice] = { beats: written.slice(0, first).concat(added.map(item => item.beat), written.slice(first + count)) }
-    changes.set(bar, { voices, retimed: voice })
+    changes.set(bar, { voices, retimed })
     offset += added.length
   }
   if (align) alignVoices(tree, rows[0].staffSlot)
@@ -131,7 +132,7 @@ function apply(tree, score, { rows, voice }, items) {
 
 export function cutBeats(start, end) {
   return (tree, score, _views, _id, engine) => {
-    const range = spans(tree, score, start, { end })
+    const range = spans(tree, score, start, { end, cut: true })
     const rests = range.selected.map(item => {
       const { rhythm } = writtenRow(tree, item)
       return silent(tree, attr(rhythm, 'id'), item.beat, engine.model)
@@ -152,8 +153,8 @@ export function pasteBeats(block, pos, { mode = 'insert', times = 1 } = {}) {
     const range = spans(tree, score, pos, { count })
     for (const item of range.selected) writtenRow(tree, item)
     const rests = mode === 'rhythm' || clip.part.drums !== range.staff.isPercussion
-    const plan = rests ? null : pitchPlan(clip, partOf(tree, score, pos, range.staff), pos)
-    const items = imports(tree, clip, plan, rests, times, range.rows, engine.model)
+    const plan = rests ? null : pitchPlan(clip, partOf(tree, score, pos, range.staff), pos, range.selected)
+    const items = repeatBeats(tree, clip, plan, rests, times, range.rows, engine.model)
     return apply(tree, score, range, items)
   }
 }

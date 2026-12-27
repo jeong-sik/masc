@@ -49,6 +49,7 @@ type look = {
   frame : string option;
   at : string option;  (** The mark of an element. *)
   scale : int;
+  how : Protocol.how;  (** At rest when there are several to look at. *)
 }
 
 type show =

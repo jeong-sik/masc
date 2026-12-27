@@ -107,7 +107,31 @@ type picture = {
   says : string list;  (** What is on it, a line each. *)
 }
 
-val look : draft -> frame:string -> at:string option -> scale:int -> picture question
+type state = Hover | Focus | Pressed | Open | Checked | Disabled | Wrong
+
+(** Content that whoever drew the page did not think of: other texts, no rows or
+    more of them, letters twice as large. *)
+type stress = Long | Short | Empty | Many | Large
+
+(** What can happen to an element or to a whole page. *)
+type change =
+  | Into of state
+  | With of stress
+
+type how =
+  | At_rest
+  | Changed of change
+      (** The element, or else the page: for a state one element of each kind on it, each seen at rest, too. *)
+  | At_moments of int list  (** In ms after the page has opened. *)
+  | In_cases of (change * string option) list
+      (** Each beside the drawing at rest. With the element that it happens to, or without one to all that is shown. *)
+
+val state_text : state -> string
+val stress_text : stress -> string
+
+val look : draft -> frame:string -> at:string option -> scale:int -> how -> picture question
+(** Refused with [No_place] where nothing on the page can be seen so. *)
+
 val beside : (string * picture) list -> picture question
 (** Each under its label. *)
 

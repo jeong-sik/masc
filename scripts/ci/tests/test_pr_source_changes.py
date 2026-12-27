@@ -23,13 +23,14 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import ModuleType
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / "scripts" / "ci" / "pr_source_changes.py"
 
 
-def load() -> ModuleType:
-    spec = importlib.util.spec_from_file_location("pr_source_changes", SCRIPT)
+def load(name: str) -> ModuleType:
+    spec = importlib.util.spec_from_file_location(name, SCRIPT.with_name(f"{name}.py"))
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
@@ -37,7 +38,8 @@ def load() -> ModuleType:
     return module
 
 
-SOURCES = load()
+SOURCES = load("pr_source_changes")
+MANUAL = load("manual_rocq")
 
 
 class RocqInputs(unittest.TestCase):
@@ -277,6 +279,55 @@ class PullRequestChecks(unittest.TestCase):
             check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env,
         )
         return json.loads(done.stdout)
+
+    def manual_skip(self, base: str | OSError, head: str, **overrides: str) -> bool:
+        event = {
+            "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/check/radio",
+            "GITHUB_SHA": head, "GITHUB_REPOSITORY": "example/project",
+            "GITHUB_REF_PROTECTED": "false", "FORCE_ROCQ": "false", "ROCQ_COMPOSITION": "false",
+            **overrides,
+        }
+        with patch.dict(os.environ, self.env, clear=True), patch.object(MANUAL, "branch_base", side_effect=[base]):
+            return MANUAL.can_skip(event, self.git)
+
+    def test_manual_topic_uses_all_commits_since_the_fork(self) -> None:
+        base = self.run_git("rev-parse", "HEAD")
+        self.commit("lib/radio/clock.ml", "let at = 0\n")
+        head = self.commit("addons/radio/show.py", "show = 1\n")
+        self.shallow_fetch(head)
+        self.run_git("update-ref", "HEAD", head)
+        self.assertTrue(self.manual_skip(base, head))
+        for key, value in (
+            ("GITHUB_REF", "refs/heads/main"), ("GITHUB_REF", "refs/heads/release/v1"),
+            ("GITHUB_REF", "refs/tags/v1"), ("GITHUB_REF_PROTECTED", "true"),
+            ("GITHUB_EVENT_NAME", "pull_request"), ("FORCE_ROCQ", "true"),
+            ("ROCQ_COMPOSITION", "true"), ("FORCE_ROCQ", ""),
+        ):
+            with self.subTest(key=key, value=value):
+                self.assertFalse(self.manual_skip(base, head, **{key: value}))
+        self.assertFalse(self.manual_skip(head, head))
+        self.assertFalse(self.manual_skip("--all", head))
+        self.assertFalse(self.manual_skip(OSError("comparison unavailable"), head))
+        self.assertFalse(self.manual_skip(base, "f" * 40))
+        self.run_git("remote", "remove", "origin")
+        self.assertFalse(self.manual_skip(base, head))
+
+    def test_manual_keeps_proof_moved_away_in_a_lower_commit(self) -> None:
+        base = self.commit("proofs/Example.v", "Check True.\n")
+        self.run_git("mv", "proofs/Example.v", "notes.txt")
+        self.run_git("commit", "-qm", "move proof out of the inventory")
+        head = self.commit("addons/radio/show.py", "show = 1\n")
+        self.shallow_fetch(head)
+        self.run_git("update-ref", "HEAD", head)
+        self.assertFalse(self.manual_skip(base, head))
+
+    def test_manual_keeps_an_extraction_beneath_a_radio_edit(self) -> None:
+        base = self.run_git("rev-parse", "HEAD")
+        self.commit("lib/radio/clock_laws.mli", "val at : int\n")
+        head = self.commit("addons/radio/show.py", "show = 1\n")
+        self.shallow_fetch(head)
+        self.run_git("update-ref", "HEAD", head)
+        self.assertFalse(self.manual_skip(base, head))
 
     def selected_suites(self) -> list[str]:
         done = subprocess.run(

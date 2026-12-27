@@ -1,6 +1,6 @@
 import type { Box } from '../look'
 import { ACTIVITY_WORD, runningCount } from '../../lib/keeper-activity'
-import { activityCount, turnSeconds, type FlowScene, type SceneFlow, type SceneKeeper } from '../scene'
+import { activityCount, turnSeconds, type FlowScene, type SceneAsk, type SceneFlow, type SceneKeeper } from '../scene'
 import type { Paint, Region } from './canvas'
 import { initialsOf } from './faces'
 import { amount, fitLines, fitName, spanOf, type FontAt } from './words'
@@ -9,6 +9,14 @@ type Pen = CanvasRenderingContext2D
 
 /** A font loaded by the active look, optionally followed by a second face for Korean. */
 export const font = (family: string, weight: number): FontAt => size => `${weight} ${size}px ${family}`
+
+/** The first question is already visible. Read-only access never hides how many more there are. */
+export function askDetails(ask: SceneAsk): string {
+  return [
+    ask.questionCount > 1 ? `질문 ${amount(ask.questionCount)}개` : '',
+    ask.canAnswer ? '' : '읽기 전용',
+  ].filter(Boolean).join('   ·   ')
+}
 
 /** Fit actual glyph widths before painting. Pixel counts never decide what a word means. */
 export function label(c: Pen, text: string, box: Box, face: FontAt, size: number, ink: string | { fill: string; outline: string },

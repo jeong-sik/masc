@@ -702,6 +702,8 @@ module Relay = struct
   let version = 2
 
   let serve_flag = "--serve"
+  let serve_vsock_flag = "--serve-vsock"
+  let vsock_port = 1023
 
   type request_kind =
     | Run

@@ -469,6 +469,13 @@ module Relay : sig
   (** The shim argument that makes it the agent:
       [masc-exec-shim --serve SOCKET UID:GID]. *)
 
+  val serve_vsock_flag : string
+  (** [masc-exec-shim --serve-vsock UID:GID] in a Firecracker guest. *)
+
+  val vsock_port : int
+  (** The guest's reserved port. Binding it on Linux requires
+      [CAP_NET_BIND_SERVICE], which the agent drops before serving. *)
+
   type request_kind =
     | Run  (** a finite request frame follows; queued input precedes EOF *)
     | Probe  (** the agent answers with the shim's [--probe] output *)
@@ -492,7 +499,7 @@ module Relay : sig
           knew none). The host runs only an agent whose identity equals its
           own (RFC host-and-shim-share-one-build-identity). *)
     ; root_read_only : bool
-      (** the agent re-mounted the guest root read-only after binding *)
+      (** the guest root is mounted read-only *)
     ; uid : int  (** the uid the agent runs as once it has dropped root *)
     ; gid : int
     ; no_new_privs : bool

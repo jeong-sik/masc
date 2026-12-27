@@ -13,6 +13,10 @@ external no_new_privs : unit -> bool = "ocaml_shim_agent_no_new_privs"
 external mark_inherited_descriptors_close_on_exec : unit -> unit
   = "ocaml_shim_agent_cloexec_inherited"
 
+external listen_vsock : int -> int -> Unix.file_descr = "ocaml_shim_agent_listen_vsock"
+external accept_vsock : Unix.file_descr -> Unix.file_descr option
+  = "ocaml_shim_agent_accept_vsock"
+
 type owner =
   { uid : int
   ; gid : int
@@ -61,6 +65,8 @@ type start_error =
       ; detail : string
       }
   | Remount_failed of string
+  | Root_writable
+  | Root_check_failed of string
   | Drop_failed of string
 
 let start_error_to_string = function
@@ -79,6 +85,8 @@ let start_error_to_string = function
       directory
   | Listen_failed { socket; detail } -> Printf.sprintf "listen on %s: %s" socket detail
   | Remount_failed detail -> "re-mount / read-only: " ^ detail
+  | Root_writable -> "the Firecracker guest root must already be read-only"
+  | Root_check_failed detail -> "check read-only root: " ^ detail
   | Drop_failed detail -> "drop to the Keeper's uid and gid: " ^ detail
 ;;
 
@@ -152,22 +160,48 @@ let drop owner =
   | exception Failure detail -> Error (Drop_failed detail)
 ;;
 
-let start ~socket ~owner =
+type address = Published of string | Vsock
+
+let bind = function
+  | Published socket ->
+    let open Result.Syntax in
+    if Filename.is_relative socket
+    then Error (Socket_path_relative socket)
+    else (
+      let directory = Filename.dirname socket in
+      let* () = make_socket_directory directory in
+      let* () = on_root_filesystem directory in
+      listen socket)
+  | Vsock ->
+    (match listen_vsock Relay.vsock_port listen_backlog with
+     | fd -> Ok fd
+     | exception Unix.Unix_error (error, call, argument) ->
+       Error (Listen_failed
+         { socket = Printf.sprintf "vsock port %d" Relay.vsock_port
+         ; detail = unix_detail error call argument }))
+;;
+
+let prepare_root = function
+  | Published _ -> remount ()
+  | Vsock ->
+    (* The root block device is read-only from boot. Never remount a
+       misconfigured guest and make its hello look like a successful boot. *)
+    (match root_read_only () with
+     | true -> Ok ()
+     | false -> Error Root_writable
+     | exception Unix.Unix_error (error, call, argument) ->
+       Error (Root_check_failed (unix_detail error call argument)))
+;;
+
+let start_agent address ~owner =
   let open Result.Syntax in
   let euid = Unix.geteuid () in
   if euid <> 0
   then Error (Not_root { euid })
-  else if Filename.is_relative socket
-  then Error (Socket_path_relative socket)
   else (
-    let directory = Filename.dirname socket in
-    let* () = make_socket_directory directory in
-    let* () = on_root_filesystem directory in
-    let* listener = listen socket in
-    (* The socket exists on the root filesystem now, so it can go read-only;
-       and while the agent is still root, so it can re-mount at all. *)
+    let* listener = bind address in
     match
-      let* () = remount () in
+      let* () = prepare_root address in
       drop owner
     with
     | Ok () -> Ok listener
@@ -175,6 +209,8 @@ let start ~socket ~owner =
       Unix.close listener;
       Error error)
 ;;
+
+let start ~socket ~owner = start_agent (Published socket) ~owner
 
 let hello () : Relay.hello =
   { Relay.relay_version = Relay.version
@@ -444,6 +480,8 @@ let read_kind conn =
   read ()
 ;;
 
+let report message = prerr_endline ("masc-exec-shim agent: " ^ message)
+
 let run_child ~kind ~conn ~program ~argv ~env ~host_signal_number =
   let stdin_r, stdin_w = Unix.pipe ~cloexec:true () in
   let stdout_r, stdout_w = Unix.pipe ~cloexec:true () in
@@ -459,7 +497,7 @@ let run_child ~kind ~conn ~program ~argv ~env ~host_signal_number =
   | Error detail ->
     (* No exit chunk: the host reads a connection that ends without one as a
        transport failure, which is what a shim that never ran is. *)
-    prerr_endline (Printf.sprintf "masc-exec-shim --serve: run %s: %s" program detail);
+    report (Printf.sprintf "run %s: %s" program detail);
     List.iter Unix.close [ stdin_w; stdout_r; stderr_r ]
   | Ok pid ->
     pump ~kind ~conn ~pid ~stdin_w
@@ -506,23 +544,26 @@ let fork_relay ~listener ~conn ~program ~env ~host_signal_number =
      | exception exn ->
        (* A forked relay must never return into the accept loop it was
           forked from. *)
-       prerr_endline ("masc-exec-shim --serve: relay: " ^ Printexc.to_string exn);
+       report ("relay: " ^ Printexc.to_string exn);
        Unix._exit 1)
   | _relay -> Unix.close conn
   | exception Unix.Unix_error (error, call, argument) ->
-    prerr_endline ("masc-exec-shim --serve: " ^ unix_detail error call argument);
+    report (unix_detail error call argument);
     Unix.close conn
 ;;
 
-let serve ~listener ~program ~host_signal_number =
+let accept_published listener = Some (fst (Unix.accept ~cloexec:true listener))
+
+let serve_with accept ~listener ~program ~host_signal_number =
   let env = Unix.environment () in
   let rec loop () =
     reap_children ();
     (match Unix.select [ listener ] [] [] reap_interval_sec with
      | [], _, _ -> ()
      | _ :: _, _, _ ->
-       (match Unix.accept ~cloexec:true listener with
-        | conn, _ -> fork_relay ~listener ~conn ~program ~env ~host_signal_number
+       (match accept listener with
+        | Some conn -> fork_relay ~listener ~conn ~program ~env ~host_signal_number
+        | None -> ()
         | exception
             Unix.Unix_error
               ((Unix.EINTR | Unix.EAGAIN | Unix.EWOULDBLOCK | Unix.ECONNABORTED), _, _) ->
@@ -531,7 +572,7 @@ let serve ~listener ~program ~host_signal_number =
           (* The agent holds one descriptor between connections, so this is
              the VM running out of something. Ending the agent ends the VM,
              and masc boots a new one. *)
-          prerr_endline ("masc-exec-shim --serve: " ^ unix_detail error call argument);
+          report (unix_detail error call argument);
           exit 1)
      | exception Unix.Unix_error (Unix.EINTR, _, _) -> ());
     loop ()
@@ -539,12 +580,16 @@ let serve ~listener ~program ~host_signal_number =
   loop ()
 ;;
 
+let serve ~listener ~program ~host_signal_number =
+  serve_with accept_published ~listener ~program ~host_signal_number
+;;
+
 let fail message =
-  prerr_endline ("masc-exec-shim --serve: " ^ message);
+  report message;
   exit 1
 ;;
 
-let main ~host_signal_number ~argv0 ~socket ~owner =
+let run_agent address ~host_signal_number ~argv0 ~owner =
   (* Every EPIPE branch above depends on this: with SIGPIPE at its default, a
      host that goes away would kill the relay writing to it. Forked relays
      inherit the disposition. *)
@@ -561,7 +606,17 @@ let main ~host_signal_number ~argv0 ~socket ~owner =
             relay runs"
            argv0)
     else (
-      match start ~socket ~owner with
+      match start_agent address ~owner with
       | Error error -> fail (start_error_to_string error)
-      | Ok listener -> serve ~listener ~program:argv0 ~host_signal_number)
+      | Ok listener ->
+        let accept = match address with Published _ -> accept_published | Vsock -> accept_vsock in
+        serve_with accept ~listener ~program:argv0 ~host_signal_number)
+;;
+
+let main ~host_signal_number ~argv0 ~socket ~owner =
+  run_agent (Published socket) ~host_signal_number ~argv0 ~owner
+;;
+
+let main_vsock ~host_signal_number ~argv0 ~owner =
+  run_agent Vsock ~host_signal_number ~argv0 ~owner
 ;;

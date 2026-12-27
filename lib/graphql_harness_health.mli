@@ -50,6 +50,7 @@ type harness_verdict_row = {
   hvr_reason : string;
   hvr_evaluator_runtime : string;
   hvr_notes_hash : string;
+  hvr_verification_id : string option;
 }
 
 type harness_health_snapshot = {

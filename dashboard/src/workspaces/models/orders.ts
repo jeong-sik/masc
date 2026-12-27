@@ -10,6 +10,7 @@ import { NewOrder } from './new-order'
 import { OrderCard } from './order-card'
 import { OrderKeepers } from './order-keepers'
 import { useNoteSpot } from './save-note'
+import { isOrderFound, isUnassignedFound, sought } from './sought'
 import { UnusedOrders } from './unused-orders'
 import { ContextCap } from './window-choice'
 import { say } from './words'
@@ -17,10 +18,11 @@ import { say } from './words'
 /** The Keepers on no order, which have no model. */
 function KeepersOnNone({ onNewOrder }: { readonly onNewOrder: (keeper: string) => void }) {
   const { shown } = useModels()
+  const looks = sought.value
   const without = shown.keepers.filter((keeper) => !walksAnOrder(keeper))
   if (without.length === 0) return null
   return html`
-    <article className="mdl-card" data-unassigned="true" data-testid="models-no-model">
+    <article className="mdl-card" hidden=${looks !== null && !isUnassignedFound(looks, shown)} data-unassigned="true" data-testid="models-no-model">
       <header className="mdl-card-head"><h3>${say('모델이 없는 Keeper', 'Keepers without a model')}</h3></header>
       <p className="mdl-hint">${say('순서로 옮기면 응답할 수 있습니다.', 'Move them to an order, and they can answer.')}</p>
       <${OrderKeepers} keepers=${without} jobs=${0} onNewOrder=${onNewOrder} />
@@ -57,6 +59,9 @@ export function Orders() {
   const isShown = (order: ModelOrder) =>
     kept.includes(firstName(order.name)) || isInUse(shown, order) || isNew(order) || noteSpot === `order ${order.name}`
   const folded = orders.filter((order) => !isShown(order))
+  const looks = sought.value
+  const isFound = (order: ModelOrder) =>
+    looks === null || isNew(order) || noteSpot === `order ${order.name}` || isOrderFound(looks, shown, [order.name, firstName(order.name)])
   const isMaking = mayChange && adds !== null
   const addFor = (keeper: string) => setAdds({ keeper })
   const card = (order: ModelOrder) => {
@@ -65,18 +70,19 @@ export function Orders() {
       if (isHeld && isShown(order)) setKept((before) => [...before, first])
       setHeld((before) => [...before.filter((name) => name !== first), ...(isHeld ? [first] : [])])
     }
-    return html`<${OrderCard} key=${`order ${first}`} order=${order} onHold=${hold} onNewOrder=${addFor} onRenamed=${(to: string) =>
+    return html`<${OrderCard} key=${`order ${first}`} order=${order} isHidden=${!isFound(order)} onHold=${hold} onNewOrder=${addFor} onRenamed=${(to: string) =>
       setFirstNames(new Map([...firstNames].filter(([, other]) => other !== first)).set(to, first))} />`
   }
   // One list, so that a card which goes from one part of it to the other is still the same card.
   const cards = [
     ...orders.filter(isShown).map(card),
     html`<${KeepersOnNone} key="none" onNewOrder=${addFor} />`,
-    folded.length > 0 && html`<${UnusedOrders} key="fold" count=${folded.length} isOpen=${all} onToggle=${() => setAll(!all)} />`,
-    ...folded.filter((order) => all || held.includes(firstName(order.name))).map(card),
+    folded.length > 0 && looks === null && html`<${UnusedOrders} key="fold" count=${folded.length} isOpen=${all} onToggle=${() => setAll(!all)} />`,
+    ...folded.filter((order) => all || held.includes(firstName(order.name)) || (looks !== null && isFound(order))).map(card),
   ]
+  const isNoneFound = looks !== null && !isMaking && !orders.some(isFound) && !isUnassignedFound(looks, shown)
   return html`
-    <section className="mdl-orders" aria-labelledby="mdl-orders-title">
+    <section className="mdl-orders" hidden=${isNoneFound} aria-labelledby="mdl-orders-title">
       <header className="mdl-section-head">
         <h2 id="mdl-orders-title">${say('모델 순서', 'Model order')}</h2>
         <p className="mdl-hint">${say('1번부터 호출합니다. 한도를 다 쓰거나 응답하지 못하면 다음으로 넘어갑니다.', 'Number 1 is called first. When it cannot answer, the next one is.')}</p>
@@ -89,7 +95,10 @@ export function Orders() {
         `}
       </header>
       ${isMaking && html`<${NewOrder}
-        keeper=${adds.keeper} onClose=${() => setAdds(null)} onMade=${(name: string) => setKept([...kept, name])} onSaved=${(name: string) => setSaved({ name })}
+        keeper=${adds.keeper} onClose=${() => setAdds(null)} onMade=${(name: string) => setKept([...kept, name])} onSaved=${(name: string) => {
+          sought.value = null
+          setSaved({ name })
+        }}
       />`}
       ${!isMaking && orders.length === 0 && html`<p className="mdl-hint">${say('아직 순서가 없습니다.', 'There are no orders yet.')}</p>`}
       ${cards}

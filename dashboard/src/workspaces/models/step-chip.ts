@@ -7,6 +7,7 @@ import { resolveCopy } from '../../lib/copy'
 import { dragged, dragProps, isPastMiddle, landing, letGo, moveByKeys, pointed } from './dragging'
 import { serviceNamed, type ChainRef, type ModelCall, type ModelService, type ModelStep } from './model-types'
 import { useModels } from './models-view'
+import { hasWords, sought, stepTexts } from './sought'
 import { accountSpokenOf, outlookOf, stepState, UNKNOWN } from './standing-words'
 import { modelManner, say } from './words'
 
@@ -80,6 +81,7 @@ export function StepChip({ step, place, answering, isOpen, onOpen, register }: S
   const { shown, now, mayChange, canChange } = useModels()
   const [drop, setDrop] = useState<'before' | 'after' | null>(null)
   const held = dragged.value
+  const looks = sought.value
   const from = heldIn(held, place)
   const state = stepState(shown, step, now)
   const outlook = answering && outlookOf(answering)
@@ -113,6 +115,7 @@ export function StepChip({ step, place, answering, isOpen, onOpen, register }: S
   const look = {
     'data-tone': outlook === 'answers' ? 'now' : state.tone,
     'data-misfit': step.refusal ? 'true' : undefined,
+    'data-found': looks !== null && hasWords(looks, stepTexts(shown, step)) ? 'true' : undefined,
     'data-testid': 'models-step',
     onPointerEnter: () => { pointed.value = step.service },
     onPointerLeave: () => { pointed.value = null },

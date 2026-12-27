@@ -22,6 +22,7 @@ import { lengthNote, readLength, type Reading } from './readings'
 import type { Spot } from './parts'
 import { CardNote, useNoteSpot } from './save-note'
 import type { Save } from './saving'
+import { isJobFound, isSeatFound, sought } from './sought'
 import { StepChip } from './step-chip'
 import { draftOf, type StepDraft } from './step-draft'
 import { Misfit, StepEditor } from './step-editor'
@@ -225,6 +226,8 @@ interface Row {
   /** What an Add-on says of its job, which tells more than the name does. */
   readonly about: string | null
   readonly asks: boolean
+  /** Whether it has the words that are looked for. */
+  readonly isFound: boolean
   readonly draw: (isFolded: boolean, title: Ref<HTMLHeadingElement>) => ReactNode
 }
 
@@ -234,6 +237,7 @@ export function Jobs({ linked }: {
 }) {
   const { stored, shown, now } = useModels()
   const noteSpot = useNoteSpot()
+  const looks = sought.value
   const [all, setAll] = useState(false)
   /** The rows that asked for a person, or a person asked for, since the screen was opened. None goes away under their hands. */
   const [asked, setAsked] = useState<ReadonlySet<Spot>>(new Set())
@@ -254,6 +258,7 @@ export function Jobs({ linked }: {
         name: resolveCopy(jobWords(job.name).name),
         about: job.description ?? null,
         asks: isLinked || noteSpot === spot || wantsModel(job) || stored.jobs.some((entry) => entry.name === job.name && isUndone(entry)),
+        isFound: looks === null || isLinked || noteSpot === spot || isJobFound(looks, shown, job),
         draw: (isFolded, title) => html`<${JobRow} key=${spot} job=${job} stuck=${stuck} isFolded=${isFolded} title=${title} />`,
       }
     }),
@@ -265,6 +270,7 @@ export function Jobs({ linked }: {
         name: resolveCopy(seatKindWords(media.seat).name),
         about: null,
         asks: stored.media.some((entry) => entry.seat === media.seat && (isAway(entry) || isUnfilled(stored, entry))) || (name !== null && noteSpot === `seat ${name}`),
+        isFound: looks === null || (name !== null && noteSpot === `seat ${name}`) || isSeatFound(looks, shown, media),
         draw: (isFolded, title) => html`<${SeatRow} key=${spot} media=${media} isFolded=${isFolded} title=${title} />`,
       }
     }),
@@ -274,6 +280,7 @@ export function Jobs({ linked }: {
   const isQuiet = ({ asks, spot }: Row) => !asks && !asked.has(spot)
   const quiet = rows.filter(isQuiet)
   const isAll = quiet.length === rows.length
+  const isFolded = (row: Row) => (looks === null ? !all && isQuiet(row) : !row.isFound)
   const holdTitle = (spot: Spot) => (title: HTMLHeadingElement | null) => {
     if (title) titles.current.set(spot, title)
     else titles.current.delete(spot)
@@ -284,17 +291,17 @@ export function Jobs({ linked }: {
     goToRow(titles.current.get(spot))
   }
   return html`
-    <section className="mdl-jobs" aria-labelledby="mdl-jobs-title">
+    <section className="mdl-jobs" hidden=${looks !== null && !rows.some(({ isFound }) => isFound)} aria-labelledby="mdl-jobs-title">
       <header className="mdl-section-head">
         <h2 id="mdl-jobs-title" tabIndex=${-1}>${say('내부 작업', 'Internal jobs')}</h2>
         <p className="mdl-hint">${say('MASC가 뒤에서 하는 일입니다. 모델을 따로 정할 수 있습니다.', 'What MASC does behind the scenes. Each job can have a model of its own.')} ${allRun(stored) && say('지금 멈춘 작업은 없습니다.', 'No job is stopped right now.')}</p>
       </header>
-      ${idle.length > 0 && html`<p className="mdl-hint">${say(
+      ${idle.length > 0 && looks === null && html`<p className="mdl-hint">${say(
         `작업 ${idle.length}개는 모델이 없어 아직 돌지 않습니다. 모든 Keeper가 쓰는 순서를 만들면 그 순서를 따릅니다.`,
         `Without a model, ${counted(idle.length, 'job')} cannot run yet. Make an order for every Keeper, and it serves ${idle.length === 1 ? 'the job' : 'them'} too.`,
       )}</p>`}
-      <ul className="mdl-job-list" hidden=${!all && isAll}>${rows.map((row) => row.draw(!all && isQuiet(row), holdTitle(row.spot)))}</ul>
-      ${quiet.length > 0 && html`
+      <ul className="mdl-job-list" hidden=${rows.every(isFolded)}>${rows.map((row) => row.draw(isFolded(row), holdTitle(row.spot)))}</ul>
+      ${quiet.length > 0 && looks === null && html`
         <div className="mdl-folded">
           ${!all && html`<ul className="mdl-toggles">${quiet.map(({ spot, name, about }) => html`
             <li key=${spot}><button type="button" className="mdl-toggle" onClick=${() => call(spot)}>

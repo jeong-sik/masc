@@ -3,6 +3,7 @@
 import { createContext, useContext } from 'react'
 import { html } from '../../../lib/html'
 import { isInUse, type ModelSettings } from '../model-types'
+import { showEverything } from '../sought'
 import { say } from '../words'
 import { callersIn, FIRST_ORDER, type Put } from './connect-plan'
 import { Press } from './connect-parts'
@@ -26,6 +27,7 @@ export function orderToSee(settings: ModelSettings, account: string, put: Put): 
  * that nobody uses, and that is folded away, it goes to the button that shows it.
  */
 export function goToOrder(name: string): void {
+  showEverything()
   const card = [...document.querySelectorAll<HTMLElement>('.mdl-orders [data-testid="models-order"]')].find((one) => one.dataset.order === name)
   const at = card?.querySelector('button') ?? document.querySelector<HTMLElement>('.mdl-orders > .mdl-fold')
   at?.focus({ preventScroll: true })

@@ -8,7 +8,8 @@ import { AccountRow } from './account-row'
 import { pointed } from './dragging'
 import { areRanked, type ModelAccount, type ModelService } from './model-types'
 import { useModels } from './models-view'
-import { CardNote } from './save-note'
+import { CardNote, useNoteSpot } from './save-note'
+import { isAccountFound, sought } from './sought'
 import { billingWords, say } from './words'
 
 function StartChoice({ service }: { readonly service: ModelService }) {
@@ -52,12 +53,16 @@ function Undecided({ service }: { readonly service: ModelService }) {
   `
 }
 
-export function ServiceCard({ service, linked }: {
+export function ServiceCard({ service, isHidden, linked }: {
   readonly service: ModelService
+  readonly isHidden: boolean
   /** The account a link on another screen led to. */
   readonly linked?: string | undefined
 }) {
-  const { change } = useModels()
+  const { shown, change } = useModels()
+  const noteSpot = useNoteSpot()
+  const looks = sought.value
+  const isUnfound = ({ name }: ModelAccount) => looks !== null && name !== linked && noteSpot !== `account ${name}` && !isAccountFound(looks, shown, name)
   const inOrder = accountsAsShown(service)
   const aside = service.accounts.filter((account) => !inOrder.includes(account))
   const billings = [...new Set(service.accounts.map((account) => account.billing))].map((billing) => resolveCopy(billingWords(billing)))
@@ -67,21 +72,21 @@ export function ServiceCard({ service, linked }: {
   }
   const row = (account: ModelAccount, index: number | null) => html`
     <${AccountRow}
-      key=${account.name} service=${service} account=${account} isLinked=${account.name === linked}
+      key=${account.name} service=${service} account=${account} isHidden=${isUnfound(account)} isLinked=${account.name === linked}
       place=${index === null ? null : { index, names: inOrder.map((entry) => entry.name), onMove: move }}
     />
   `
   return html`
-    <article className="mdl-card" data-testid="models-service" data-lit=${pointed.value === service.name ? 'true' : undefined}>
+    <article className="mdl-card" hidden=${isHidden} data-testid="models-service" data-lit=${pointed.value === service.name ? 'true' : undefined}>
       <header className="mdl-card-head">
         <h3>${service.label}</h3>
         <span className="mdl-hint">${billings.join(' · ')}</span>
       </header>
       ${service.undecided && html`<${Undecided} service=${service} />`}
-      ${inOrder.length > 0 && html`<ol className="mdl-accounts">${inOrder.map((account, index) => row(account, index))}</ol>`}
+      ${inOrder.length > 0 && html`<ol className="mdl-accounts" hidden=${inOrder.every(isUnfound)}>${inOrder.map((account, index) => row(account, index))}</ol>`}
       ${areRanked(service) && html`<${StartChoice} service=${service} />`}
       ${aside.length > 0 && html`
-        <div className="mdl-aside">
+        <div className="mdl-aside" hidden=${aside.every(isUnfound)}>
           <h4>${service.undecided ? say('꺼 둔 계정', 'Turned off') : say('계정 순서에서 제외한 계정', 'Out of the account order')}</h4>
           <ul className="mdl-accounts">${aside.map((account) => row(account, null))}</ul>
         </div>

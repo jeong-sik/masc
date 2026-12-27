@@ -47,8 +47,9 @@ function SpareLine({ order }: { readonly order: ModelOrder }) {
   `
 }
 
-export function OrderCard({ order, onRenamed, onHold, onNewOrder }: {
+export function OrderCard({ order, isHidden, onRenamed, onHold, onNewOrder }: {
   readonly order: ModelOrder
+  readonly isHidden: boolean
   readonly onRenamed: (to: string) => void
   /** Something was opened in the card, or closed. */
   readonly onHold: (isHeld: boolean) => void
@@ -73,7 +74,7 @@ export function OrderCard({ order, onRenamed, onHold, onNewOrder }: {
   }
   return html`
     <article
-      className="mdl-card" data-testid="models-order" data-order=${order.name} data-drop=${takes && isOver ? 'true' : undefined} data-takes=${takes ? 'true' : undefined}
+      className="mdl-card" data-testid="models-order" data-order=${order.name} hidden=${isHidden} data-drop=${takes && isOver ? 'true' : undefined} data-takes=${takes ? 'true' : undefined}
       onDragOver=${(event: DragEvent) => {
         if (!takes) return
         event.preventDefault()

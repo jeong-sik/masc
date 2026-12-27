@@ -529,3 +529,53 @@ Proof.
         exact (proj1 IH N x I).
       * intros H. apply IH. intros x I. apply H. apply in_cons. exact I.
 Qed.
+
+(** The chart is the provider's complete ordered snapshot for the
+    station's storefront. There is no partial page with new ranks. *)
+Definition chart_page (same_store dated : bool) (size bound : nat) :=
+  same_store && dated && (0 <? size) && (size <=? bound).
+
+Definition chart_song (is_song decimal_id : bool) := is_song && decimal_id.
+
+Fixpoint numbered {A : Type} (place : nat) (items : list A)
+    : list (nat * A) :=
+  match items with
+  | [] => []
+  | item :: tail => (place, item) :: numbered (S place) tail
+  end.
+
+Theorem the_chart_is_local_dated_and_bounded :
+  forall same_store dated size bound,
+    chart_page same_store dated size bound = true <->
+    same_store = true /\ dated = true /\ 0 < size /\ size <= bound.
+Proof.
+  intros. unfold chart_page.
+  rewrite !andb_true_iff, Nat.ltb_lt, Nat.leb_le. tauto.
+Qed.
+
+Theorem other_storefronts_are_not_a_chart :
+  forall dated size bound, chart_page false dated size bound = false.
+Proof. intros. reflexivity. Qed.
+
+Theorem each_chart_entry_identifies_a_song :
+  forall is_song decimal_id, chart_song is_song decimal_id = true <->
+    is_song = true /\ decimal_id = true.
+Proof. intros. apply andb_true_iff. Qed.
+
+Theorem numbering_keeps_the_provider_order :
+  forall (A : Type) (items : list A) place,
+    map snd (numbered place items) = items.
+Proof.
+  intros A items. induction items as [|x rest IH]; intros place; cbn.
+  - reflexivity.
+  - rewrite IH. reflexivity.
+Qed.
+
+Theorem ranks_are_consecutive :
+  forall (A : Type) (items : list A) place,
+    map fst (numbered place items) = seq place (length items).
+Proof.
+  intros A items. induction items as [|x rest IH]; intros place; cbn.
+  - reflexivity.
+  - rewrite IH. reflexivity.
+Qed.

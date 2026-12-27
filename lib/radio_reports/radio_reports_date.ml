@@ -27,7 +27,7 @@ let clock text = match String.split_on_char ':' text with
     Some (hour, minute, second)
   | [] | _ :: _ -> None
 
-let instant ~unknown text = match String.split_on_char ' ' text with
+let parsed ~unknown text = match String.split_on_char ' ' text with
   | [ _; day; month; year; time; zone ] ->
     let* day = Digits.read ~least:1 ~most:2 day in
     let* month = List.find_index (String.equal month) months in
@@ -35,8 +35,20 @@ let instant ~unknown text = match String.split_on_char ' ' text with
     let* time = clock time in
     let* offset = offset ~unknown zone in
     let* instant = Ptime.of_date_time ((year, month + 1, day), (time, offset)) in
-    Some (int_of_float (Ptime.to_float_s instant))
+    Some (instant, offset)
   | [] | _ :: _ -> None
+
+let instant ~unknown text =
+  let* time, _ = parsed ~unknown text in
+  Some (int_of_float (Ptime.to_float_s time))
+
+let timestamp text =
+  let* time, offset = parsed ~unknown:None text in
+  if abs offset >= 86_400 then None
+  else
+    let label = Ptime.to_rfc3339 ~frac_s:0 ~tz_offset_s:offset time in
+    if String.ends_with ~suffix:"Z" label then Some (String.sub label 0 (String.length label - 1) ^ "+00:00")
+    else Some label
 
 let read = instant ~unknown:None
 let read_universal = instant ~unknown:(Some 0)

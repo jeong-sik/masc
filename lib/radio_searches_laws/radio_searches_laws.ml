@@ -172,3 +172,19 @@ let rec first_known read = function
   (match read x with
    | Some b -> Some b
    | None -> first_known read rest)
+
+(** val chart_page : bool -> bool -> int -> int -> bool **)
+
+let chart_page same_store dated size bound =
+  (&&) ((&&) ((&&) same_store dated) ((<) 0 size)) ((<=) size bound)
+
+(** val chart_song : bool -> bool -> bool **)
+
+let chart_song =
+  (&&)
+
+(** val numbered : int -> 'a1 list -> (int * 'a1) list **)
+
+let rec numbered place = function
+| [] -> []
+| item :: tail -> (place, item) :: (numbered (Stdlib.Int.succ place) tail)

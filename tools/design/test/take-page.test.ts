@@ -61,6 +61,7 @@ test('a page that runs is saved as it looks, without its secrets, and nothing is
   assert.deepEqual(asked, [])
   for (const secret of SECRETS) assert.ok(!`${saved}${about}`.includes(secret), `it gives away "${secret}"`)
   assert.equal(bytes, Buffer.byteLength(saved))
+  console.log('SAVED_PAGE_BEGIN\n' + saved + '\nSAVED_PAGE_END')
   for (const lost of [/what the shadow root of shelf-tag draws/, /what iframe draws/, /a name in a style sheet, with its value of now in its place/]) assert.match(about, lost)
   assert.ok(saved.includes(about), 'the file does not say what was left out')
 

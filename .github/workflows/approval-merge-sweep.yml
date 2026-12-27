@@ -51,6 +51,11 @@ jobs:
           # commit. Pull request content is only ever read as data.
           ref: ${{ github.workflow_sha }}
           persist-credentials: false
+          # The sweep starts the same worker as approval-auto-merge.yml.
+          sparse-checkout: |
+            /scripts/review/
+            /scripts/ci/
+          sparse-checkout-cone-mode: false
       - name: Run the merge worker on every approved scope still open
         env:
           GH_TOKEN: ${{ github.token }}

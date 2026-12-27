@@ -1,0 +1,40 @@
+foundation one-load "one word from across the street, the rest with a laundry bag in the hand"
+colour
+  paper      = oklch(0.54 0.21 28)             because 「이불」 is one of the five films, and a wedding quilt is red like the curtain of a cinema
+  seam       = mix(paper, #000000, 22%)
+  puff       = mix(paper, #ffffff, 5%)
+  dent       = mix(paper, #000000, 9%)
+  thread     = mix(paper, ink, 26%)
+  shade      = oklch(0.22 0.09 22 / 40%)
+  ink        = #fffaf2
+  cotton     = #fffaf2
+  rib        = mix(cotton, blue, 20%)
+  denim      = oklch(0.78 0.095 255)
+  sky        = oklch(0.88 0.055 235)
+  blue       = oklch(0.42 0.14 262)
+  pink       = oklch(0.85 0.09 5)
+  lint       = mix(cotton, blue, 13%)            because the lint of a dryer is grey, whatever went in
+  quilt      = mix(paper, ink, 58%)
+  rose       = oklch(0.6 0.19 12)
+  accent     = oklch(0.85 0.18 140)            because 「양말 한 짝」 has no mate, so its green stands nowhere else
+  moss       = oklch(0.42 0.11 148)
+type
+  title.face  = "Do Hyeon", sans-serif          because the words on a shop door are cut from sheet
+  text.face   = "Gothic A1", sans-serif
+  text.weight = 500
+  head.weight = 700
+  text.lead   = 1.35
+scale
+  text.size  = 32px
+  lead.size  = 66px
+  head.size  = 42px
+  note.size  = 26px
+space
+  edge       = 48px
+  gap.tight  = 12px
+  minute     = 19px                            because one stitch is one minute and a row is the 45 of the drying
+keep contrast(ink, paper) >= 4.5               because it is read through a glass door
+keep smallest >= 26px                          because a phone shows the picture at a third of its width
+keep sizes <= 4
+keep faces <= 2
+keep area(accent) <= 3%                        because only one sock is alone

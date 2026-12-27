@@ -76,6 +76,10 @@ function planLane(lane, slot, spans, tempo) {
   const output = [], active = new Map()
   let offset = 0, sync = -1
   for (const { start, end, clip } of spans) {
+    if (clip?.omit?.has(slot === 0 ? 'master' : 'track')) {
+      offset += end - start
+      continue
+    }
     const { prior: previous, inside } = clip ? clip.events[slot] : slice(lane.events, start, end)
     const prior = new Map(previous)
     const written = new Set(inside.filter(e => e.index === start && e.position === 0).map(e => e.type))

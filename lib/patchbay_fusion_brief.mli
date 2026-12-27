@@ -10,6 +10,9 @@
 
     The Task may have moved to the archive since this event was queued.
     Both a walk and a deliberation read it there by the same Task id.
+    They receive its completion criteria and required evidence. A rejection
+    includes the recorded flaws for the verification the event names. The
+    Task's other rejections and the contents of submitted files stay out.
 
     An Add-on's output is read at the revision the pointer names
     ({!Patchbay_addon_evidence}): the commit the event is about, whatever the

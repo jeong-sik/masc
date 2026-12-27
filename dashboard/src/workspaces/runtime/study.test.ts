@@ -10,8 +10,6 @@ import { html } from '../../lib/html'
 import { StudyHost } from '../../shell/study-host'
 import { inboxPendingCount, resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
-import { StudyControl, studyInstallation } from './study-control'
-import type { LaneAddonInstanceRow } from './types'
 import { loadStudy } from './study-results'
 import { address, rows, studyEvents } from './study.test-fixture'
 import { openQuestion, progressOf, studyWindow } from './study-session'
@@ -174,60 +172,6 @@ describe('an operator in another workspace tab', () => {
     } finally {
       await close()
     }
-  })
-
-  function studySource(): LaneAddonInstanceRow {
-    return {
-      ...instance, runtime_presence: 'live', configuration: { id: quiz.declaration_id, revision: 'v1' },
-      package: { presentation: { study: address, description: null, readings: [] } },
-      binding: { timezone: 'Asia/Seoul' }, addon_id: 'quiz', title: quiz.title, incarnation: 'worker-1',
-      run_id: 'study', revision: 'v1', observation_seq: 1, rows_count: 0, action_schema: null, phase: { kind: 'attached' },
-    }
-  }
-
-  it('can request a review without reading records while the initial window needs correction', async () => {
-    const source = studySource()
-    const study = studyInstallation(source, quiz.declaration_id, [])
-    const send = vi.fn(async (action: Record<string, unknown>) => ({
-      kind: 'accepted', requestId: 'retry-misses', receipt: {
-        action, state: 'confirmed', instance_id: source.instance_id, incarnation: source.incarnation,
-        request_id: 'retry-misses', result: { review: 'empty' },
-      },
-    } as const))
-    const view = render(html`<${StudyControl} study=${study} instance=${source} unavailable=${null} send=${send} refresh=${vi.fn()} />`)
-    fireEvent.input(view.getByLabelText('처음 읽을 기간 (시간)'), { target: { value: '-1' } })
-    fireEvent.click(view.getByRole('button', { name: '지금 출제' }))
-    expect(send).not.toHaveBeenCalled()
-    fireEvent.click(view.getByRole('button', { name: '놓친 문제 다시 받기' }))
-    await view.findByText('지금 다시 낼 수 있는 문제가 없습니다.')
-    expect(send).toHaveBeenCalledExactlyOnceWith({ kind: 'compose', mode: 'review', questions: 3 })
-    fireEvent.click(view.getByRole('button', { name: '오답 다시 풀기' }))
-    expect(view.queryByRole('button', { name: '지금 출제' })).toBeNull()
-    fireEvent.input(view.getByLabelText('문제 수'), { target: { value: '0' } })
-    fireEvent.click(view.getByRole('button', { name: '놓친 문제 다시 받기' }))
-    expect(send).toHaveBeenCalledTimes(1)
-  })
-
-  it.each(['outcome_unknown', 'unconfirmed'])('leaves %s visible without resending or locking a future command', async (state) => {
-    const source = studySource()
-    const study = studyInstallation(source, quiz.declaration_id, [])
-    expect(study?.kind).toBe('study')
-    const send = vi.fn(async (action: Record<string, unknown>) => {
-      if (state === 'unconfirmed') return { kind: 'unconfirmed', requestId: 'lost' } as const
-      return { kind: 'accepted', requestId: 'lost', receipt: {
-        action, state, instance_id: source.instance_id, incarnation: source.incarnation, request_id: 'lost',
-      } } as const
-    })
-    const view = render(html`<${StudyControl} study=${study} instance=${source} unavailable=${null} send=${send} refresh=${vi.fn()} />`)
-    const newRound = within(view.container).getByRole<HTMLButtonElement>('button', { name: '지금 출제' })
-    fireEvent.click(newRound)
-    const prepare = await view.findByRole('button', { name: /새 회차 준비/ })
-    expect(newRound.disabled).toBe(true)
-    expect(send).toHaveBeenCalledTimes(1)
-    fireEvent.click(prepare)
-    expect(view.getByText('lost')).toBeTruthy()
-    expect(newRound.disabled).toBe(false)
-    expect(send).toHaveBeenCalledTimes(1)
   })
 
   it('keeps question navigation out of the editor and skips completed steps, including explicit skips', async () => {

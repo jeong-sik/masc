@@ -145,9 +145,10 @@ export interface SaveLine {
   readonly notTakenIn: ReadonlySignal<{ readonly file: string; readonly why: NotSaved } | null>
   /**
    * `isHeard` says whether the form it was made in is still open when the answer comes, and `last` is what that form was
-   * told of the save before.
+   * told of the save before. The receipt carries this edit's warnings even
+   * when another screen has already dismissed the shared save message.
    */
-  save(edit: Edit, isHeard?: () => boolean, last?: NotSaved | null): Promise<Outcome>
+  save(edit: Edit, isHeard?: () => boolean, last?: NotSaved | null): Promise<Written>
   /**
    * Takes the nearest save back, or makes the one again that was taken back last. When somebody has changed the same since,
    * that is `overtaken`, which asks. `isAgreed` is the yes to that question: pressing the same once more is not. It is

@@ -147,7 +147,10 @@ type host_wait_reason =
   | Exact_waiting of exact_wait
 
 type host_status = { cycles : int; waiting : (string * host_wait_reason) list;
-  exact_waiting : exact_wait list; observed_at : float option; issue : host_issue option }
+  exact_waiting : exact_wait list; observed_at : float option; issue : host_issue option;
+  (* For Inspect only. While the next cycle runs, a visited id supersedes its
+     old wait. None means no wait has been established again. *)
+  rechecked : (string, exact_wait option) Hashtbl.t }
 
 type current_action =
   | Action_in_progress of { receipt : Lane_addon_action.receipt; saved : Lane_addon_action.state }

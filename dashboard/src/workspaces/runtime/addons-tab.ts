@@ -1193,8 +1193,12 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const samePackage = draftPackage ? registered(draftPackage.id) : []
   const otherAddress = createDraft && !createDraft.tomlEditedByHand ? declarationInput(createDraft).otherAddress : null
   const workshopCatalog = offer?.planning && selectedInstance ? catalogOf(selectedInstance.instance_id, rows) : null
+  const observedRuns = selectionMatches && workshopVisible && selectedInstance && !rackError
+    ? workshopRuns(selectedInstance.instance_id, rows, !workshopUnavailable && observedWorkshop(selectedInstance.instance_id, payload?.coverage)
+      ? selectedInstance : undefined)
+    : []
   const decisions = selectionMatches && workshopVisible && selectedInstance && selectedModule?.installationId && !rackError
-    ? workshopDecisions(selectedModule.installationId, scopedAsks.visible, workshopRuns(selectedInstance.instance_id, rows))
+    ? workshopDecisions(selectedModule.installationId, scopedAsks.visible, observedRuns)
     : undefined
 
   const renderReadyPackageRow = (entry: CatalogPackage) => html`
@@ -1542,9 +1546,18 @@ export function AddonsTab(props: WorkspaceViewProps) {
         onInvalid=${(message: string) => setBanner({ kind: 'err', text: `입력값을 확인하세요. ${message}` })} />
     <//>
   `
-  // Keep the question and open decisions first. Without a working settings panel,
-  // the installation information must still be available where it normally is.
-  const inWorkshopSettings = workshopVisible && !!guide
+  // Lead with the active tool. If its worker or settings are unavailable,
+  // keep the installation details visible for diagnosis.
+  const studying = study?.kind === 'study' && serving
+  const infoInSettings = !!guide && (workshopVisible || studying)
+  const openStudySettings = studying && settingsFirst
+  // A second queue above the editor moves the field whenever a model resumes.
+  // Only workshop runs repeat the waits in the editor.
+  const waits = selectedInstance?.host_requests?.waiting
+  const queueInSettings = workshopVisible && infoInSettings && Array.isArray(waits) && waits.length > 0
+    && observedRuns.filter(run => run.progress.modelWait).length === waits.length
+  const queue = !rackError && selectedInstance && html`
+    <${AddonHostStatus} instance=${selectedInstance} refresh=${() => void loadAddons('manual')} />`
   const installationInfo = html`
     ${canAdminAddons && (selectionMatches || historyMatches) && logId && html`
       <${AddonInstallationLogs} key=${JSON.stringify([epoch, selectedPastInstanceId, manualLogs, logId])}
@@ -1560,12 +1573,13 @@ export function AddonsTab(props: WorkspaceViewProps) {
     ${(guide || declarationCard || settingsFirst) && html`
       <${AddonSection} panel=${workshopPanel} key=${JSON.stringify(['settings', epoch, selectedModule?.id, settingsFirst])}
         title="연결과 설정" hint=${canAdminAddons && declarationCard
-          ? inWorkshopSettings ? '담당자 연결, 설치 상태와 로그를 확인하고 사용 여부를 바꿉니다.'
+          ? infoInSettings ? '담당자 연결, 설치 상태와 로그를 확인하고 사용 여부를 바꿉니다.'
             : '사용 여부를 바꾸거나 다음 작업을 받을 담당자를 확인합니다.'
           : '다음 작업을 받을 담당자와 연결된 경로를 확인합니다.'}
         opened=${settingsFirst || selectedModule?.lamp === 'trouble' || selectedModule?.enabled === false}>
         ${guide}
-        ${inWorkshopSettings && installationInfo}
+        ${infoInSettings && installationInfo}
+        ${queueInSettings && queue}
         ${settingsFirst && !isAdmin ? html`<div role="status">Add-on 설정은 관리자만 열 수 있습니다.</div>` : declarationCard}
       <//>
     `}
@@ -2026,7 +2040,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
           <p>지난 기록에서는 작업을 실행할 수 없습니다.</p>
         </header>
       `}
-      ${!inWorkshopSettings && installationInfo}
+      ${!infoInSettings && installationInfo}
       ${!rackError && selectionMatches && selectedModule?.installationId === null && html`
         <p className="la-instructions">${manual
           ? '등록 없이 실행한 워커입니다. 등록 메뉴에 추가되지 않으며 실행 ID로 로그를 읽습니다.'
@@ -2047,19 +2061,14 @@ export function AddonsTab(props: WorkspaceViewProps) {
               ${musicDiagnostic}
             </p>
           `}
-          <${AddonHostStatus} instance=${selectedInstance} refresh=${() => void loadAddons('manual')} />
+          ${!queueInSettings && queue}
       `}
+      ${openStudySettings && preferences}
       ${study?.kind === 'unreadable' && html`<div role="alert" className="la-notice">${study.message}</div>`}
       ${study?.kind === 'study' && selectedInstance && html`
-        <${StudyControl} key=${JSON.stringify([epoch, selectedInstance.instance_id, selectedInstance.incarnation])}
-          study=${study} instance=${selectedInstance} unavailable=${commandUnavailable}
+        <${StudyControl} study=${study} instance=${selectedInstance} unavailable=${commandUnavailable}
           send=${(action: Record<string, unknown>) => sendAction(selectedInstance, action)}
-          refresh=${() => void loadAddons('manual')} />
-        <div className="la-schedule">
-          <${AddonSchedulesCard} key=${`schedules:${epoch}:${study.target.declarationId}`}
-            installationId=${study.target.declarationId} canAdmin=${canAdminAddons}
-            studySchedule=${study.schedule} onChanged=${refreshImpact} />
-        </div>
+          refresh=${() => void loadAddons('manual')} canAdmin=${canAdminAddons} onChanged=${refreshImpact} />
       `}
       ${selectionMatches && asksPanel}
 
@@ -2084,7 +2093,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
           <${addonPatchTargets.Component} module=${selectedModule} />
         <//>
       `}
-      ${settingsFirst && preferences}
+      ${settingsFirst && !openStudySettings && preferences}
       ${canAdminAddons && detailVisible && playerTarget && selectedInstance && mediaCandidate(selectedInstance) && html`
         <${AddonPlaybar} key=${JSON.stringify([epoch, selectedInstance.instance_id, selectedInstance.incarnation])}
           instance=${selectedInstance} epoch=${epoch} />

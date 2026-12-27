@@ -153,6 +153,60 @@ it('does not silently rebind a reviewed brief to another catalogue or worker', (
   expect(post).not.toHaveBeenCalled()
 })
 
+it('compares the active request with its own deadline and drops a stale warning on retry', () => {
+  const until = Date.UTC(2030, 0, 3, 5, 30) / 1000
+  const held = (request_id: string) => ({ request_id, reason: { reason: 'every_slot_held', until, detail: 'private diagnostic' } })
+  const row = (id: string, request_id: string, deadline: unknown) => ({
+    ...run, subject_id: id, fields: { ...run.fields, run: id, publication: null, workshop: {
+      schema: progress.schema, kind: 'waiting', step: 'review', headline: progress.headline, detail: progress.detail,
+      delivery: { ...delivery, review: 'pending', upload: 'pending' }, host_request: { request_id, deadline },
+    } },
+  })
+  const request = row('one', 'opaque-1', until)
+  const show = (rows: unknown[], waiting = [held('opaque-1')], source = coverage, worker = instance, issue?: Record<string, unknown>) =>
+    html`<${AddonWorkshop} epoch=${sessionEpoch.peek()} rows=${rows} coverage=${source}
+      instance=${{ ...worker, host_requests: { waiting, issue } }} offer=${workshopOffer(schema)}
+      enabled=${true} unavailable=${null} refresh=${refresh} showSettings=${vi.fn()} />`
+  const view = render(show([request, row('two', 'opaque-2', until - 100)]))
+  const times = () => Array.from(view.container.querySelectorAll('time'), date => date.dateTime)
+  const risk = () => view.container.querySelector('[data-risk]')
+  const iso = (seconds: number) => new Date(seconds * 1000).toISOString()
+  expect(times()).toEqual([iso(until), iso(until)])
+  expect(risk()?.querySelector('a')?.getAttribute('href')).toBe('#/models')
+  expect(view.container.textContent).not.toContain('private diagnostic')
+  const pair = [request, row('two', 'opaque-2', until - 100)]
+  const both = [held('opaque-1'), held('opaque-2')]
+  for (const kind of ['result_delivery_failed', 'exact_record_failed', 'ask_record_failed']) {
+    view.rerender(show(pair, both, coverage, instance, { kind, request_id: 'opaque-1' }))
+    expect(times()).toEqual([iso(until), iso(until - 100)])
+    expect(risk()?.querySelector('a')?.getAttribute('href')).toBe('#/models')
+  }
+  for (const issue of [{ kind: 'result_delivery_failed' }, { kind: 'listing_failed' }, { kind: 'unknown', request_id: 'opaque-1' }]) {
+    view.rerender(show(pair, both, coverage, instance, issue))
+    expect(times()).toEqual([])
+    expect(risk()).toBeNull()
+  }
+  view.rerender(show([row('one', 'opaque-1', until + 10)]))
+  expect(times()).toEqual([iso(until), iso(until + 10)])
+  expect(risk()).toBeNull()
+  view.rerender(show([row('one', 'opaque-1', 'unknown')]))
+  expect(times()).toEqual([iso(until)])
+  expect(risk()).toBeNull()
+  view.rerender(show([row('one', 'opaque-2', until - 10)]))
+  expect(times()).toEqual([])
+  view.rerender(show([request, row('two', 'opaque-1', until + 10)]))
+  expect(times()).toEqual([])
+  view.rerender(show([request], [held('opaque-1'), held('opaque-1')]))
+  expect(times()).toEqual([])
+  view.rerender(show([request], undefined, []))
+  expect(times()).toEqual([])
+  view.rerender(show([request], undefined, coverage, { ...instance, runtime_presence: 'retained' }))
+  expect(times()).toEqual([])
+  view.rerender(show([request], []))
+  expect(times()).toEqual([])
+  expect(post).not.toHaveBeenCalled()
+})
+
 it('ties the plan to its own pending card and drops the link after the decision', () => {
   const pending = { ...progress, step: 'intake', kind: 'waiting', plan_id: 'card-1',
     delivery: { ...delivery, page: false, gate: 'pending', review: 'pending', upload: 'pending' },

@@ -1,6 +1,7 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode, type SyntheticEvent } from 'react'
 import { html } from '../../lib/html'
 import { formatTimestampKo } from '../../lib/format-time'
+import { ModelWaitNotice } from './addon-host-status'
 import { costNote, matchesQuestion, sameTopic, steps, submissionNote, workshopRuns, type Progress, type WorkshopRun } from './addon-workshop-model'
 import { BriefEditor, BriefSummary, PlanReader, briefProblem, freshBrief, preparedBrief } from './addon-workshop-brief'
 import { WorkshopFollowUp } from './addon-workshop-followup'
@@ -20,7 +21,8 @@ const stageNames = { waiting: '대기', assigned: '배정됨', processing: '처�
 const milestones = { started: '접수', review: '검수', repair: '수정', filed: '결과' }
 const deliveries = { pending: '알림 대기', reserved: '발송 확인 전', queued: '전송 대기열 접수', posted: '발송 확인' }
 
-function statusLabel({ step, kind, delivery }: Progress) {
+function statusLabel({ step, kind, delivery, modelWait }: Progress) {
+  if (modelWait) return modelWait.atRisk ? '기한 초과 위험' : modelWait.label
   if (kind !== 'checking') return stageNames[kind]
   if (step === 'plan') return '조사·설계 검토 중'
   if (step === 'make') return '초안 검사 중'
@@ -135,7 +137,7 @@ function ProgressCard({ progress, target, run, subject, receiptId = run }: {
     card?.scrollIntoView({ block: 'center' })
   }
   return html`
-    <section className="lw-progress" data-state=${progress.failed ? 'failed' : progress.kind} aria-label="진행 상황">
+    <section className="lw-progress" data-state=${progress.failed ? 'failed' : progress.modelWait?.atRisk ? 'blocked' : progress.kind} aria-label="진행 상황">
       <div className="lw-row" role="status" aria-live="polite" aria-atomic="true">
         <b>${progress.headline}</b>
         <span className="sr-only"> · 현재 단계 ${stepNames[progress.step]} · </span>
@@ -150,7 +152,9 @@ function ProgressCard({ progress, target, run, subject, receiptId = run }: {
           </li>
         `)}
       </ol>`}
-      <p>${progress.detail}</p>
+      ${progress.modelWait
+        ? html`<${ModelWaitNotice} wait=${progress.modelWait} />`
+        : html`<p>${progress.detail}</p>`}
       ${decision && decision.run.id === run && html`
         <button type="button" className="btn-primary lw-choose" aria-controls=${decision.anchor}
           onClick=${() => showDecision(decision.anchor)}>답변 선택하기 ↑</button>`}
@@ -231,7 +235,7 @@ function RunList({ runs, target, numbers }: {
           <${HistoryDetails} summary=${html`
             <summary className="lw-run-summary">
               <b>${questionTitle(topic)}</b>
-              <small data-attention=${progress.failed || progress.kind === 'blocked' || undefined}>
+              <small data-attention=${progress.failed || progress.kind === 'blocked' || progress.modelWait?.atRisk || undefined}>
                 ${statusLabel(progress)} · ${progress.headline}${progress.preview && ' · 제작본 있음'}
               </small>
               <${WorkNumber} label=${numbers.get(id)} />
@@ -312,7 +316,8 @@ function WorkshopSession(props: Props) {
   const problem = brief ? briefProblem(brief, catalog) : null
   const count = offer.planning ? draft.length : Array.from(draft).length
   const canReview = enabled && draft.trim().length > 0 && count <= offer.max && !problem
-  const runs = workshopRuns(instance.instance_id, props.rows)
+  const observed = observedWorkshop(instance.instance_id, props.coverage)
+  const runs = workshopRuns(instance.instance_id, props.rows, observed && !props.unavailable ? instance : undefined)
   const receipt = attempt?.receipt
   const runId = receipt?.state === 'confirmed' || receipt?.state === 'unknown' ? receipt.run : null
   const current = runId ? runs.find(row => row.id === runId) : undefined
@@ -331,7 +336,6 @@ function WorkshopSession(props: Props) {
   const stale = library && (!sources || sources.length !== 1 || sources[0]?.complete !== true)
   // The snapshot also includes other installations and their input sources.
   // Only the host's status for this instance describes its last observation.
-  const observed = observedWorkshop(instance.instance_id, props.coverage)
   const workshop: WorkshopTarget = { ...props, catalog, library, wiring: observed ? props.wiring : undefined, enabled: enabled && observed }
   const history = page === 'history'
   const composing = !browsing && !history

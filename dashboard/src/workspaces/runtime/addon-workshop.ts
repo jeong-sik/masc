@@ -3,8 +3,7 @@ import { html } from '../../lib/html'
 import { formatTimestampKo } from '../../lib/format-time'
 import { costNote, matchesQuestion, sameTopic, steps, submissionNote, workshopRuns, type Progress, type WorkshopRun } from './addon-workshop-model'
 import { BriefEditor, BriefSummary, PlanReader, briefProblem, freshBrief, preparedBrief } from './addon-workshop-brief'
-import { WorkshopFollowUp, hasFollowUpReceipt } from './addon-workshop-followup'
-import { WorkshopJournal } from './addon-workshop-journal'
+import { WorkshopFollowUp } from './addon-workshop-followup'
 import { catalogOf, sameBrief, type Brief, type Catalog } from './addon-workshop-contract'
 import { requestKey, useQuestionRequest, useWriting, type Draft, type QuestionTarget } from './addon-workshop-request'
 import { LibraryPanel, libraryOf, matches, type Library } from './addon-library'
@@ -80,11 +79,7 @@ interface WorkshopTarget extends QuestionTarget {
 function MoreForRun({ target, run, progress }: { target: WorkshopTarget; run: string; progress: Progress }) {
   const { journal, controls, brief, plans, awaiting } = progress
   const outlet = awaiting && target.catalog?.outlets.find(item => item.port === awaiting.port)
-  const [proposal, propose] = useState<{ run: string; seq: number; text: string } | null>(null)
   const sameScope = progress.delivery?.service === (target.offer.scope === 'external_review_and_submit' ? 'enabled' : 'disabled')
-  const canDraft = target.enabled && target.offer.controls && controls && sameScope && journal === controls.sequence
-    && (controls.operations.includes('revise') || controls.operations.includes('resume')) && !hasFollowUpReceipt(target, run, controls.sequence)
-  const suggest = canDraft && controls ? (text: string) => propose({ run, seq: controls.sequence, text }) : undefined
   return html`
     ${awaiting && outlet && target.wiring && html`<${Connections} key=${JSON.stringify([run, outlet.port, awaiting.since, target.wiring])}
       epoch=${target.epoch} target=${target.wiring} outlets=${[outlet]} since=${awaiting.since} />`}
@@ -102,12 +97,8 @@ function MoreForRun({ target, run, progress }: { target: WorkshopTarget; run: st
     </details>`}
     ${brief && html`<details><summary>맡긴 조건과 이해 목표</summary>
       <${BriefSummary} brief=${brief} catalog=${target.catalog ?? null} library=${target.library ?? null} /></details>`}
-    ${journal && html`<${WorkshopJournal} target=${target} run=${run} sequence=${journal} suggested=${progress.suggested} suggest=${suggest} />`}
-    ${controls && html`
-      <${WorkshopFollowUp} target=${target} run=${run} controls=${controls} sameScope=${sameScope}
-        proposal=${proposal?.run === run && controls.sequence === proposal.seq ? proposal : null}
-        consume=${() => propose(null)} />
-    `}
+    <${WorkshopFollowUp} target=${target} run=${run} controls=${controls} sameScope=${sameScope}
+      journal=${journal} suggested=${progress.suggested} />
   `
 }
 

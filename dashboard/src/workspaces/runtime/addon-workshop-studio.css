@@ -8,7 +8,7 @@
   overflow-wrap: anywhere;
 }
 .lw-brief { border: 0; margin: 0; padding: 0; }
-.lw-brief legend, .lw-brief label, .lw-action label, .lw-report label {
+.lw-brief legend, .lw-brief label, .lw-report label {
   font-size: var(--fs-13);
   font-weight: 600;
 }
@@ -18,7 +18,7 @@
   color: var(--fg-2);
   margin: 0;
 }
-.lw-brief label, .lw-report label, .lw-action label { display: grid; gap: var(--sp-1); min-width: 0; }
+.lw-brief label, .lw-report label { display: grid; gap: var(--sp-1); min-width: 0; }
 .lw-brief-grid, .lw-ways, .lw-pair {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr));
@@ -56,8 +56,24 @@
   padding-block: var(--sp-4) var(--sp-1);
   border-block-start: 1px solid var(--line-1);
 }
-.lw-shell .lw-action > h3 { margin: 0; font-size: var(--fs-18, 18px); line-height: 1.35; }
-.lw-action textarea { resize: vertical; padding: var(--sp-3); background: var(--bg-0); }
+.lw-editor-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--sp-1); }
+.lw-editor-head small { font-size: var(--fs-12); color: var(--fg-3); font-variant-numeric: tabular-nums; }
+.lw-editor-head small[data-over], .lw-action .lw-warning { color: var(--warn-fg); }
+:is(.lw-shell, .lw-decision) .lw-action h3 { margin: 0; font-size: var(--fs-18, 18px); line-height: 1.35; }
+.lw-action textarea {
+  resize: vertical;
+  padding: var(--sp-3);
+  background: var(--bg-0);
+  line-height: 1.5;
+  field-sizing: content;
+  min-height: 6em;
+  max-height: max(6em, 32dvh);
+}
+.lw-sent-note { white-space: pre-wrap; overflow-wrap: anywhere; }
+.lw-terms { display: grid; margin: 0; gap: var(--sp-2); font-size: var(--fs-13); }
+.lw-terms > div { display: grid; grid-template-columns: 5em minmax(0, 1fr); gap: var(--sp-2); }
+.lw-terms dt { font-weight: 600; }
+.lw-terms dd { margin: 0; color: var(--fg-2); }
 .lw-action .lw-row { justify-content: flex-end; }
 .lw-stale { color: var(--warn-fg); padding-block: var(--sp-2); }
 .lw-ops { margin-block-start: var(--sp-2); }
@@ -90,7 +106,7 @@
 .lw-report li p { margin-top: var(--sp-1); white-space: pre-line; }
 .lw-findings { max-height: 25em; overflow: auto; }
 .lw-reader { gap: var(--sp-1); padding-block: var(--sp-1); }
-.lw-reader > button.lw-link { justify-self: start; text-align: start; color: var(--info-fg); font-size: var(--fs-13); }
+.lw-reader button.lw-link { justify-self: start; text-align: start; color: var(--info-fg); font-size: var(--fs-13); }
 .lw-report > .lw-reader > h3 { color: var(--ok-fg); }
 .lw-report > .lw-reader > p { color: var(--fg-1); font-size: var(--fs-14); }
 .lw-reader p { white-space: pre-line; }
@@ -99,5 +115,6 @@
   .lw-brief .lw-switch button { flex: 1 1 0; }
   .lw-brief .lw-ways { gap: var(--sp-1); }
   .lw-action .btn-primary { flex: 1 1 auto; }
+  .lw-terms > div { grid-template-columns: 4.5em minmax(0, 1fr); }
   .lw-brief-summary div { display: grid; }
 }

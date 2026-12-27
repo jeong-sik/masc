@@ -15,6 +15,7 @@ import {
   mergeCustomReport, type Unfetched, withCustomFonts,
 } from './fonts.ts'
 import type { Foundation, Keep } from './foundation.ts'
+import { nameOf, readFrame } from './frames.ts'
 import { fold, folded, type Sized } from './board.ts'
 import { ground } from './ground.ts'
 import { house } from './house.ts'
@@ -28,7 +29,7 @@ import { isJudged, type Page } from './specimen.ts'
 import { type Asked, inState, type Nothing, type Stage, type States } from './states.ts'
 import { type Stray, strays } from './stray.ts'
 import { type Other, type Stressed, type Unchanged, under } from './stress.ts'
-import type { Values } from './values.ts'
+import { screenOf, type Values } from './values.ts'
 
 export interface Job extends Page {
   readonly lang: string
@@ -191,6 +192,12 @@ const rules = (cuts: readonly Cut[], leads: Leads, packed: boolean) =>
   [...cuts.map(c => face(c, packed && c.format !== 'woff2' ? toWoff2(c.data) : undefined)), ...leadRules(leads)].join('\n')
 /** What a drawing of this job can keep. A specimen keeps no promise about a page. */
 const heldIn = ({ foundation, specimen }: Job): readonly Keep[] => (foundation?.read.promises ?? []).filter(promise => !specimen || isJudged(promise))
+/** Where it is found what the lines of a specimen need. At the ends of its screens they need the same whichever frame is drawn, so one that is looked at alone shows them as all others do. */
+const settledAt = ({ foundation, frames, specimen }: Job): readonly Frame[] => {
+  if (!specimen || !foundation) return []
+  const { narrow, wide } = screenOf(foundation.values)
+  return [...new Map([...[narrow, wide].flatMap(width => readFrame(`${Math.round(width)}`) ?? []), ...frames].map(frame => [nameOf(frame), frame])).values()]
+}
 /** The axes that a sheet moves by their own names. */
 const axesIn = (text: string) => [...new Set([...text.matchAll(/["']([A-Za-z]{4})["']\s+-?[\d.]/g)].map(m => m[1]!))]
 
@@ -240,6 +247,7 @@ export function openHand(browser: Browser, fonts: FontStore): Hand {
         await drawing.carry(rules([...cuts.values()], leads, false))
         return drawing.see(frame)
       }
+      for (const frame of settledAt(job)) await see(frame)
       for (const [i, frame] of job.frames.entries()) {
         const seen = await see(frame), also = i ? undefined : more?.(seen)
         all.push(await at(drawing, seen, dress, composed))

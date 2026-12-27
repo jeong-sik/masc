@@ -83,9 +83,11 @@ export const attributeOf = (element: Tree.Element, name: string): string | undef
 
 // The second is tried only where white space begins. Tried at each space of a long stretch, it would read the rest of it every time.
 const AT_START = /^[ \t\n\r\f]+/, AT_END = /(?<![ \t\n\r\f])[ \t\n\r\f]+$/
-/** Takes the white space off one end if a line ends in it. Styles and comments draw nothing, so all that stands before the first thing that is drawn is one space. */
+/** Elements that draw nothing, whatever a style says of the page. */
+const UNDRAWN: ReadonlySet<string> = new Set(['style', 'script', 'template', 'link', 'meta', 'title'])
+/** Takes the white space off one end if a line ends in it. These and comments draw nothing, so all that stands before the first thing that is drawn is one space. */
 function trimmed(nodes: Tree.ChildNode[], space: RegExp): Tree.ChildNode[] {
-  const drawn = nodes.findIndex(n => (isText(n) ? !isBlank(n.value) : isElement(n) && n.tagName !== 'style')), outer = drawn < 0 ? nodes : nodes.slice(0, drawn + 1)
+  const drawn = nodes.findIndex(n => (isText(n) ? !isBlank(n.value) : isElement(n) && !UNDRAWN.has(n.tagName))), outer = drawn < 0 ? nodes : nodes.slice(0, drawn + 1)
   if (!outer.some(n => isText(n) && space.exec(n.value)?.[0].includes('\n'))) return nodes
   return [...outer.map(n => (isText(n) ? { ...n, value: n.value.replace(space, '') } : n)).filter(n => !isText(n) || n.value), ...nodes.slice(outer.length)]
 }

@@ -336,12 +336,14 @@ jobs:
             exit 0
           fi
           if [ "${TARGET_SUITES}" = radio-python ]; then
-            dune build lib/radio_store/test/radio_store_driver.exe bin/masc_addon_worker.exe
+            dune build lib/radio_store/test/radio_store_driver.exe bin/masc_addon_worker.exe bin/masc_radio_recording.exe
             mkdir -p "$RUNNER_TEMP/radio-python-bin"
             ln -sf "$PWD/_build/default/lib/radio_store/test/radio_store_driver.exe" \
               "$RUNNER_TEMP/radio-python-bin/radio-store-driver"
             ln -sf "$PWD/_build/default/bin/masc_addon_worker.exe" \
               "$RUNNER_TEMP/radio-python-bin/masc-addon-worker"
+            ln -sf "$PWD/_build/default/bin/masc_radio_recording.exe" \
+              "$RUNNER_TEMP/radio-python-bin/masc-radio-recording"
             export PATH="$RUNNER_TEMP/radio-python-bin:$PATH"
             python3 -m venv "$RUNNER_TEMP/radio-python-venv"
             python="$RUNNER_TEMP/radio-python-venv/bin/python"

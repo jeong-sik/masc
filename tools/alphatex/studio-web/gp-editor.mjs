@@ -3,6 +3,7 @@ import { openGpPrint } from './gp-print.mjs'
 import { downloadBlob } from './score-download.mjs'
 import { openWaveExport } from './wave-export.mjs'
 import { exportAsciiTab } from './ascii-tab.mjs'
+import { beatCount, playedSelection, selectedBars, writtenTools } from './gp-selection.mjs'
 import { exportMusicXml } from './musicxml-export.mjs'
 import { gpInspector, inspectorTabs } from './gp-inspector.mjs'
 import { previewSurface, writtenPosition } from './gp-preview.mjs'
@@ -37,7 +38,9 @@ function shell(host) {
       <button data-gp="before" aria-label="앞 마디">‹</button>
       <label>마디<input data-gp="bar" type="number" min="1"></label><span data-gp="length"></span>
       <button data-gp="after" aria-label="다음 마디">›</button>
+      <button data-gp="span" aria-label="마디 구간 편집"></button>
       <label>성부<select data-gp="voice"></select></label><label>박<select data-gp="beat"></select></label>
+      <button data-gp="meter" aria-label="성부의 박자 확인"></button>
       <label>음표<select data-gp="note"></select></label>
       <select data-gp="profile" aria-label="표기"><option value="score-tab">오선보 + TAB</option>
         <option value="score">오선보</option><option value="tab">TAB</option></select>
@@ -106,12 +109,18 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     ui.message.classList.toggle('is-error', error)
   }
   const surface = previewSurface(ui.paper, bridge.drawScore, select)
+  const positions = new Map()
+  const selection = writtenTools({ archive, position: () => pos, select, report, fail, apply, refresh: inspect })
+  const spanLabel = () => {
+    const { first, last } = selectedBars(pos)
+    return (first === last ? String(first + 1) : (first + 1) + '–' + (last + 1)) + '마디'
+  }
   const stop = () => {
     player?.stop()
     playing = null
     surface.play(undefined)
     ui.play.textContent = '처음부터 재생'
-    ui.repeat.textContent = '마디 반복'
+    ui.repeat.textContent = pos && pos.anchor !== pos.bar ? '구간 반복' : '마디 반복'
   }
   function fail(error) {
     if (!active()) return
@@ -119,9 +128,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     report(error.message, true)
   }
   function writtenRange({ bars }) {
-    const here = bars.find(row => row.index === pos.bar)
-    if (!here) throw new Error('연주 순서에 없는 마디입니다. 이동 기호를 확인하세요.')
-    return { startTick: here.tick, endTick: here.end }
+    return playedSelection(selectedBars(pos), bars)
   }
   function playback(repeat) {
     if (pending) return
@@ -153,6 +160,11 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
   }
   function inspect() {
     for (const node of ui.tabs.children) node.setAttribute('aria-pressed', String(node.dataset.panel === page))
+    ui.span.setAttribute('aria-pressed', String(pos.bar !== pos.anchor))
+    ui.span.textContent = pos.bar === pos.anchor ? '구간 선택' : spanLabel()
+    if (!playing?.repeat) ui.repeat.textContent = pos.bar !== pos.anchor ? '구간 반복' : '마디 반복'
+    beatCount(ui.meter, archive.current.score, pos)
+    if (page === 'range') return selection.draw(ui.tools)
     gpInspector(ui.tools, page, archive.current, pos, apply)
   }
   function select(change = {}, redraw = false) {
@@ -160,27 +172,32 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     const { score } = archive.current
     const previous = pos
     pos = locate(ui, score, { ...pos, ...change })
-    if (playing?.repeat && pos.bar !== previous.bar) stop()
+    pos.anchor = bounded(change.anchor ?? (change.bar === undefined ? previous?.anchor : pos.bar) ?? pos.bar, score.masterBars)
+    if (playing?.repeat && (pos.bar !== previous.bar || pos.anchor !== previous.anchor)) stop()
+    if (change.anchor !== undefined && pos.anchor !== pos.bar && !redraw) page = 'range'
     if (redraw || pos.track !== previous?.track) surface.paint(score, pos, ui.profile.value)
     surface.highlight(pos, true)
     refresh()
     inspect()
   }
   function apply(change, move = {}) {
-    if (pending) return
+    if (pending) return false
     try {
       stop()
+      positions.set(archive.current.id, pos)
       archive.edit(change)
       report('기보에 반영했습니다.')
       select(move, true)
-    } catch (error) { fail(error); inspect() }
+      return true
+    } catch (error) { fail(error); inspect(); return false }
   }
   function history(step) {
     if (pending) return
     try {
       stop()
+      positions.set(archive.current.id, pos)
       archive[step]()
-      select({}, true)
+      select(positions.get(archive.current.id) ?? {}, true)
       report(step === 'undo' ? '실행을 취소했습니다.' : '다시 실행했습니다.')
     } catch (error) { fail(error) }
   }
@@ -211,7 +228,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
           waveExport = openWaveExport(host, {
             bridge, title: name(),
             tracks: current.score.tracks.map(({ name }, id) => ({ name, id })),
-            ranges: [{ label: (pos.bar + 1) + '마디 · 첫 연주', ticks: writtenRange }],
+            ranges: [{ label: spanLabel() + ' · 첫 연주', ticks: writtenRange }],
             performance: part => archive.performance({ listen: true, part }),
             closed() { waveExport = null; if (active()) ui.download.focus() },
           })
@@ -248,7 +265,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     if (pending || archive.dirty && !window.confirm('저장하지 않은 GP 기보 편집을 닫을까요?')) return
     dispose()
   }
-  for (const [key, title] of Object.entries(inspectorTabs)) {
+  for (const [key, title] of Object.entries({ ...inspectorTabs, range: '구간' })) {
     const button = document.createElement('button')
     button.dataset.panel = key
     button.textContent = title
@@ -264,8 +281,9 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
   }
   ui.profile.value = ['score', 'tab'].includes(profile) ? profile : 'score-tab'
   ui.profile.onchange = () => select({}, true)
-  ui.before.onclick = () => select({ bar: pos.bar - 1, beat: 0, note: 0 })
-  ui.after.onclick = () => select({ bar: pos.bar + 1, beat: 0, note: 0 })
+  ui.before.onclick = e => select({ bar: pos.bar - 1, beat: 0, note: 0, anchor: e.shiftKey ? pos.anchor : undefined })
+  ui.after.onclick = e => select({ bar: pos.bar + 1, beat: 0, note: 0, anchor: e.shiftKey ? pos.anchor : undefined })
+  ui.span.onclick = ui.meter.onclick = () => { page = 'range'; ui.tools.scrollTop = 0; inspect() }
   ui.play.onclick = () => playback(false)
   ui.repeat.onclick = () => playback(true)
   ui.undo.onclick = () => history('undo')
@@ -277,6 +295,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     try {
       printing = openGpPrint(host, {
         bridge, score: archive.current.score, track: pos.track, profile: ui.profile.value, title: name(),
+        selection: pos.bar === pos.anchor ? null : selectedBars(pos),
         closed() { printing = null; if (active()) ui.print.focus() },
       })
     } catch (error) { fail(error) }
@@ -306,12 +325,26 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
       return
     }
     if (event.target.closest('input,textarea,select')) return
+    if (event.target === ui.paper && (event.metaKey || event.ctrlKey) && !event.altKey) {
+      const action = { c: 'copyBars', x: 'cutBars', v: 'pasteBars', d: 'doubleBars' }[key]
+      if (action || key === 'a') {
+        event.preventDefault()
+        if (event.repeat) return
+        if (key === 'a') select({ anchor: 0, bar: archive.current.score.masterBars.length - 1, beat: 0, note: 0 })
+        else selection.command(action)
+        return
+      }
+    }
     if ((event.metaKey || event.ctrlKey) && key === 'z') {
       event.preventDefault()
       history(event.shiftKey ? 'redo' : 'undo')
     } else if (event.target === ui.paper && ['ArrowLeft', 'ArrowRight'].includes(event.key)) {
       event.preventDefault()
       const delta = event.key === 'ArrowRight' ? 1 : -1
+      if (event.shiftKey) {
+        select({ anchor: pos.anchor, bar: pos.bar + delta, beat: 0, note: 0 })
+        return
+      }
       const beat = noteAt(archive.current.score, pos)?.beat ??
         archive.current.score.tracks[pos.track].staves[pos.staff].bars[pos.bar].voices[pos.voice]?.beats[pos.beat]
       const other = delta > 0 ? beat?.nextBeat : beat?.previousBeat

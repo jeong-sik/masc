@@ -1,7 +1,7 @@
 import { gpPrintLayout, gpPrintPage } from './gp-print-layout.mjs'
 import { fillPaperSizes, printBook, savePage } from './score-print-page.mjs'
 
-function controls(dialog, { score, track, profile = 'source', title }) {
+function controls(dialog, { score, track, profile = 'source', title, selection }) {
   dialog.innerHTML = `
     <header>
       <h2>GP 기보 인쇄</h2>
@@ -74,6 +74,10 @@ function controls(dialog, { score, track, profile = 'source', title }) {
   // both staves on would replace a saved slash or numbers-only part.
   ui.profile.value = profile === 'score-tab' ? 'source' : profile
   ui.first.max = ui.last.max = ui.last.value = String(score.masterBars.length)
+  if (selection) {
+    ui.first.value = String(selection.first + 1)
+    ui.last.value = String(selection.last + 1)
+  }
   fillPaperSizes(ui.paper)
   const boxes = score.tracks.map((part, i) => {
     const label = document.createElement('label')

@@ -242,9 +242,8 @@ let test_multi_worker_inventory () =
     let space_presence=List.filter_map (fun (client:Lane.client_info) ->
       Option.map (fun (space:Lane.ego_space) -> client.client_id,
         {Masc.Browser_ego_space_observation.space_id=space.id;observed_at=42.;state=Present}) client.space) clients in
-    {instance_id;published={Masc.Browser_addon_observation.clients;
-      space_presence;
-      client_rows=List.map (fun (client:Lane.client_info) -> Masc.Browser_addon_observation.publish_client client
+    {instance_id;published={Masc.Browser_addon_observation.space_presence;
+      clients=List.map (fun (client:Lane.client_info) -> client,Masc.Browser_addon_observation.publish_client client
         ~space_observation:None ~space_presence:(List.assoc_opt client.client_id space_presence)) clients;
       unavailable=[]}} in
   let ego={(client "1" Lane.Ego_task_space) with browser=Lane.Ego_lite} and another=client "2" Lane.Ego_task_space in
@@ -265,7 +264,7 @@ let test_multi_worker_inventory () =
   List.iter (fun state ->
     let presence={Masc.Browser_ego_space_observation.space_id=51;observed_at=43.;state} in
     let published={first.published with space_presence=[ego.client_id,presence];
-      client_rows=[Masc.Browser_addon_observation.publish_client ego ~space_observation:None ~space_presence:(Some presence)]} in
+      clients=[ego,Masc.Browser_addon_observation.publish_client ego ~space_observation:None ~space_presence:(Some presence)]} in
     let unavailable=report [{first with published}] in
     check bool "missing or unknown Space is never advertised as automatically browseable" true
       (member "automatic" unavailable |> member "browse" |> member "ok" = `Bool false);
@@ -307,9 +306,9 @@ let test_ego_user_owned_inventory () =
      needs. *)
   let observation instance_id clients unavailable : I.observation =
     let presence = (present clients).live_space_presence in
-    {instance_id;published={Masc.Browser_addon_observation.clients;
-      space_presence=presence;client_rows=List.map (fun (client:Lane.client_info) ->
-        Masc.Browser_addon_observation.publish_client client ~space_observation:None
+    {instance_id;published={Masc.Browser_addon_observation.space_presence=presence;
+      clients=List.map (fun (client:Lane.client_info) ->
+        client,Masc.Browser_addon_observation.publish_client client ~space_observation:None
           ~space_presence:(List.assoc_opt client.client_id presence)) clients;
       unavailable}} in
   let refusal=Masc.Browser_addon_observation.Ego_user_owned_name

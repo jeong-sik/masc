@@ -28,12 +28,14 @@ val publish_client : Browser_lane.client_info ->
 
 (** What a serving browser worker published: its connected clients. *)
 type published = {
-  clients : Browser_lane.client_info list;
+  clients : (Browser_lane.client_info * Yojson.Safe.t) list;
+  (** Each client with its row as the worker sent it, for a caller that passes
+      the row on. *)
   space_presence : (Browser_lane.client_id * Browser_ego_space_observation.presence) list;
-  client_rows : Yojson.Safe.t list;
-  (** The client rows as the worker sent them, for a caller that passes them on. *)
   unavailable : unavailable list;
 }
+
+val client_infos : published -> Browser_lane.client_info list
 
 val decode_snapshot : Yojson.Safe.t -> (published, string) result
 (** Read a browser worker snapshot. Only a serving worker's snapshot reads;

@@ -72,19 +72,19 @@ let publish_client (client : Browser_lane.client_info) ~(space_observation : Bro
   `Assoc (("spacePresence",presence)::("spaceObservation",observation)::fields)
 
 type published = {
-  clients : Browser_lane.client_info list;
+  clients : (Browser_lane.client_info * Yojson.Safe.t) list;
   space_presence : (Browser_lane.client_id * Browser_ego_space_observation.presence) list;
-  client_rows : Yojson.Safe.t list;
   unavailable : unavailable list;
 }
+let client_infos published = List.map fst published.clients
 
 let decode_snapshot = function
   | `Assoc fields ->
       (match List.assoc_opt "state" fields,List.assoc_opt "clients" fields with
        | Some (`String "serving"),Some (`List rows) ->
-           let rec decode acc = function
-             | [] -> Ok (List.rev acc)
-             | `Assoc row::rest ->
+           let rec decode clients presences = function
+             | [] -> Ok (List.rev clients,List.rev presences)
+             | (`Assoc row as sent)::rest ->
                  let* ()=Json_decode_fields.object_members ~context:"browser inventory client"
                    ~required:["browser";"clientId";"engineVersion";"interactions";"lastActivities";"space";"spaceObservation";"spacePresence";"transport";"version"]
                    row in
@@ -102,23 +102,18 @@ let decode_snapshot = function
                    | Ego_task_space,(Some _|None),Some `Null -> Ok ()
                    | Ego_task_space,(Some _|None),(None|Some _) ->
                        Error "invalid browser Space observation" in
-                 if List.exists (fun (known : Browser_lane.client_info) -> known.client_id=client.client_id) acc
-                 then Error "duplicate browser inventory client" else decode (client::acc) rest
+                 let* ()=if List.exists (fun ((known : Browser_lane.client_info),_) -> known.client_id=client.client_id) clients
+                   then Error "duplicate browser inventory client" else Ok () in
+                 let* presences=match client.transport,client.space,List.assoc_opt "spacePresence" row with
+                   | Ego_task_space,Some space,Some value when value<>`Null ->
+                     Browser_ego_space_observation.presence_of_json ~expected_id:space.id value
+                     |> Result.map (fun presence -> (client.client_id,presence)::presences)
+                   | Ego_task_space,(Some _|None),Some `Null -> Ok presences
+                   | Ego_task_space,(Some _|None),(None|Some _) ->
+                     Error "invalid browser Space presence" in
+                 decode ((client,sent)::clients) presences rest
              | _::_ -> Error "invalid browser inventory client" in
-           let* clients=decode [] rows in
-           let rec presences acc clients rows = match clients,rows with
-             | [],[] -> Ok (List.rev acc)
-             | (client:Browser_lane.client_info)::clients,`Assoc row::rows ->
-               let* presence=match client.transport,client.space,List.assoc_opt "spacePresence" row with
-                 | Ego_task_space,Some space,Some value when value<>`Null ->
-                   Browser_ego_space_observation.presence_of_json ~expected_id:space.id value
-                   |> Result.map (fun presence -> Some (client.client_id,presence))
-                 | Ego_task_space,(Some _|None),Some `Null -> Ok None
-                 | Ego_task_space,(Some _|None),(None|Some _) ->
-                   Error "invalid browser Space presence" in
-               presences (match presence with None -> acc | Some value -> value::acc) clients rows
-             | [],_::_ | _::_,([]|_::_) -> Error "invalid browser inventory presence alignment" in
-           let* space_presence=presences [] clients rows in
+           let* clients,space_presence=decode [] [] rows in
            let rec unavailable acc = function
              | [] -> Ok (List.rev acc)
              | row :: rest -> let* item = unavailable_of_json row in unavailable (item :: acc) rest in
@@ -126,7 +121,7 @@ let decode_snapshot = function
              | None -> Ok []
              | Some (`List rows) -> unavailable [] rows
              | Some _ -> Error "invalid unavailable browser backends" in
-           Ok {clients;space_presence;client_rows=rows;unavailable}
+           Ok {clients;space_presence;unavailable}
        | Some (`String "retired"),(None|Some _) -> Error "the browser worker is retired"
        | (None|Some _),(None|Some _) -> Error "browser inventory is unavailable")
   | _ -> Error "browser inventory is unavailable"
@@ -177,17 +172,9 @@ let check_ego_identity knowledge (client:Browser_lane.client_info) =
 let merge workers =
   let live=List.filter_map (fun (backend,published) -> if serves_live backend then published else None) workers in
   let clients=List.concat_map (fun published -> published.clients) live in
-  let conflicts=live_conflicts clients in
-  let usable client=not (List.exists (conflicts_with client) conflicts) in
-  let clients=List.filter usable clients in
-  let has_id id=List.exists (fun (client:Browser_lane.client_info) -> client.client_id=id) clients in
-  let rows published =
-    let rec align acc clients rows = match clients,rows with
-      | [],[] -> List.rev acc
-      | client::clients,row::rows -> align (if usable client then row::acc else acc) clients rows
-      | [],_::_ | _::_,[] -> [] in
-    align [] published.clients published.client_rows in
+  let conflicts=live_conflicts (List.map fst clients) in
+  let clients=List.filter (fun (client,_) -> not (List.exists (conflicts_with client) conflicts)) clients in
+  let has_id id=List.exists (fun ((client:Browser_lane.client_info),_) -> client.client_id=id) clients in
   { clients;
     space_presence=List.concat_map (fun published -> List.filter (fun (id,_) -> has_id id) published.space_presence) live;
-    client_rows=List.concat_map rows live;
     unavailable=List.concat_map (fun published -> published.unavailable) live }

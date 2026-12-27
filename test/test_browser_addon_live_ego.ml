@@ -686,8 +686,8 @@ let scenario mode =
             | W.Receipt|W.Issue_result _|Download_reply _|Poll_result _|Service_refusal _ ->
                 fail "expected worker observation" in
           let published=ok (Masc.Browser_addon_observation.decode_snapshot value) in
-          match published.client_rows with
-          | [row] -> Yojson.Safe.Util.member "spaceObservation" row
+          match published.clients with
+          | [_,row] -> Yojson.Safe.Util.member "spaceObservation" row
           | _ -> fail "expected original live client" in
         check string "attachment SDK ownership is in the ordinary worker snapshot" "agent"
           Yojson.Safe.Util.(published_space_observation () |> member "ownership" |> to_string);

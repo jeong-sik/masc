@@ -36,7 +36,8 @@ type decision = Selected of S.selected | Refused of S.error | Incomplete | Worke
 type t = {client_rows:Yojson.Safe.t list; issues:issue list; browse:decision}
 module Instance_set = Set.Make (String)
 let snapshot (published:Browser_addon_observation.published) : S.snapshot =
-  {live_activity=B.Enabled;live_clients=published.clients;live_space_presence=published.space_presence}
+  {live_activity=B.Enabled;live_clients=Browser_addon_observation.client_infos published;
+    live_space_presence=published.space_presence}
 let decide snapshot = match S.choose ~bound:false ~snapshot S.Automatic with
   | Ok selected -> Selected selected | Error error -> Refused error
 let breaks_completeness (issue : issue)=match issue with
@@ -53,16 +54,8 @@ let build ~observations ~issues =
       | Browser_addon_observation.Ego_end_unconfirmed {space;space_id;observed_at} ->
         Ego_end_unconfirmed {instance_id=observation.instance_id;space;space_id;observed_at})
       observation.published.unavailable) observations in
-  let pairs,issues=List.fold_left (fun (pairs,issues) observation ->
-    let rec align acc clients rows = match clients,rows with
-      | [],[] -> Some (List.rev acc)
-      | (client:B.client_info)::clients,row::rows -> align ((observation.instance_id,client,row)::acc) clients rows
-      | [],_::_ | _::_,[] -> None in
-    match align [] observation.published.clients observation.published.client_rows with
-    | Some rows -> List.rev_append rows pairs,issues
-    | None -> pairs,Source_unreadable {instance_id=observation.instance_id;
-        message="client metadata and row inventory do not match"}::issues) ([],List.rev (ego_issues @ issues)) observations in
-  let pairs=List.rev pairs and issues=List.rev issues in
+  let pairs=List.concat_map (fun observation ->
+    List.map (fun (client,row) -> observation.instance_id,client,row) observation.published.clients) observations in
   let conflicts=Browser_addon_observation.live_conflicts (List.map (fun (_,client,_) -> client) pairs) in
   let duplicate_issues=List.map (fun conflict ->
     let instances=List.fold_left (fun owners (instance_id,client,_) ->
@@ -71,7 +64,7 @@ let build ~observations ~issues =
     match conflict with
     | Browser_addon_observation.Duplicate_client client_id -> Duplicate_client {client_id;instances}
     | Duplicate_ego_space space_id -> Duplicate_ego_space {space_id;instances}) conflicts in
-  let issues=issues @ duplicate_issues in
+  let issues=ego_issues @ issues @ duplicate_issues in
   let pairs=List.filter (fun (_,client,_) -> not (List.exists (Browser_addon_observation.conflicts_with client) conflicts)) pairs in
   (* An ego Space that is refused or ended is a lane fact the worker answered completely, not
      a missing observation: it stays listed as an issue but does not make

@@ -167,23 +167,23 @@ let gather t ~reach =
       | Ok (listed:Browser_addon_observation.published)
         when Browser_addon_observation.serves_live served.service.backend -> Some (served,listed)
       | Ok _|Error _ -> None) answers in
-    let listed=List.concat_map (fun (_, (published:Browser_addon_observation.published)) -> published.clients) live in
+    let listed=List.concat_map (fun (_,published) -> Browser_addon_observation.client_infos published) live in
     let conflicts=Browser_addon_observation.live_conflicts listed in
     let unready=List.filter_map (fun (unready:Lane_addon_unready.t) -> match unready.service with
       | Browser_service backend -> Some (backend,Browser_addon_observation.Unobserved_clients)
       | Mcp_tools -> None) current.unready in
     let identities=List.map (fun ((served:served),answer) -> served.service.backend,
       match answer with
-      | Ok (published:Browser_addon_observation.published) -> Browser_addon_observation.Observed_clients published.clients
+      | Ok published -> Browser_addon_observation.Observed_clients (Browser_addon_observation.client_infos published)
       | Error _ -> Browser_addon_observation.Unobserved_clients) answers @ unready in
     let ego_identities=Browser_addon_observation.ego_identity_knowledge identities in
     let incomplete=List.exists (fun (_,answer) -> Result.is_error answer) answers || unready<>[] in
     Ok {published;conflicts;listed;incomplete;ego_identities;
         unavailable=List.filter (fun (_, (listed:Browser_addon_observation.published)) -> listed.unavailable<>[]) live;
         selection={live_activity=(match live with [] -> Browser_lane.Unobserved | _::_ -> Browser_lane.Enabled);
-          live_clients=published.clients;live_space_presence=published.space_presence};
+          live_clients=Browser_addon_observation.client_infos published;live_space_presence=published.space_presence};
         holders=List.concat_map (fun (served,(listed:Browser_addon_observation.published)) ->
-          List.map (fun (client:Browser_lane.client_info) ->
+          List.map (fun ((client:Browser_lane.client_info),_) ->
             Browser_lane.client_id_to_string client.client_id,served) listed.clients) live}
 let client_conflict gathered id =
   List.find_map (fun (client:Browser_lane.client_info) -> if client.client_id<>id then None else
@@ -374,7 +374,8 @@ let bind_goal_space t ~goal_id ~client_id =
   let* ()=match client_conflict gathered client_id with
     | Some conflict -> Error (Browser_goal_space.Conflict (Browser_addon_observation.conflict_message conflict))
     | None -> Ok () in
-  match List.find_opt (fun (client:Browser_lane.client_info) -> client.client_id=client_id) gathered.published.clients with
+  match List.find_opt (fun (client:Browser_lane.client_info) -> client.client_id=client_id)
+          (Browser_addon_observation.client_infos gathered.published) with
   | None -> Error (Browser_goal_space.Unavailable "clientId is not an observed browser connection")
   | Some {transport=Ego_task_space;space=None;_} ->
       Error (Browser_goal_space.Invalid "Goal Space binding requires an observed Ego Space connection")
@@ -502,7 +503,7 @@ let resolve ?goal_space ~required_actions t ~preference verb ~start_time =
         | Error (Snapshot_unreadable detail) -> fail ~class_:Tool_result.Runtime_failure
             ~effect_disposition:Tool_result.Proven_pre_effect
             ("browser snapshot is unreadable; no browser command was dispatched: " ^ detail) in
-      let published=gathered.published and snapshot=gathered.selection in
+      let clients=Browser_addon_observation.client_infos gathered.published and snapshot=gathered.selection in
       let* ()=match preference,goal_space with
         | Browser_selection.Automatic,None when gathered.incomplete ->
             fail ~class_:Tool_result.Dependency_unavailable ~effect_disposition:Tool_result.Proven_pre_effect
@@ -538,7 +539,7 @@ let resolve ?goal_space ~required_actions t ~preference verb ~start_time =
              | [] -> Ok ())
         | Exact (Browser_lane.Live_route None) -> Ok () in
       let* selected=Browser_selection.choose ~required_actions ~bound:(Browser_selection.bound verb) ~snapshot preference
-        |> Result.fold ~ok:Result.ok ~error:(unchosen ~clients:published.clients) in
+        |> Result.fold ~ok:Result.ok ~error:(unchosen ~clients) in
       let* client=Browser_selection.target ~verb ~snapshot selected.route
         |> Result.fold ~ok:Result.ok ~error:(fun error -> refuse (Browser_lane.selection_error_message error)) in
       let* ()=Browser_addon_observation.check_ego_identity gathered.ego_identities client
@@ -546,7 +547,7 @@ let resolve ?goal_space ~required_actions t ~preference verb ~start_time =
             ~tool_name:Browser_addon_tool.definition.name ~start_time
             ~class_:Tool_result.Dependency_unavailable ~effect_disposition:Tool_result.Proven_pre_effect detail) in
       let* ()=Browser_selection.require required_actions client
-        |> Result.fold ~ok:Result.ok ~error:(unchosen ~clients:published.clients) in
+        |> Result.fold ~ok:Result.ok ~error:(unchosen ~clients) in
       let* served=served_for gathered client |> Result.fold ~ok:Result.ok ~error:refuse in
       Ok (Browser_binding.of_client selected client,served)
 (* Run the command once on the chosen service and route. *)

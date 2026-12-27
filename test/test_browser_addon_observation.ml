@@ -88,9 +88,9 @@ let published_space_observation () =
   let retained=ok (Types.output_of_json (Types.output_to_json output)) in
   let published=ok (Observation.read retained) in
   check bool "dated native observation survives publication and host readback" true
-    (List.map (Yojson.Safe.Util.member "spaceObservation") published.client_rows=[native]);
+    (List.map (fun (_,row) -> Yojson.Safe.Util.member "spaceObservation" row) published.clients=[native]);
   check bool "cached observation never replaces attachment identity" true
-    ((List.hd published.clients).space=Some {Browser_lane.id=32;name="Attachment name"});
+    ((fst (List.hd published.clients)).space=Some {Browser_lane.id=32;name="Attachment name"});
   ignore (ok (Observation.decode_snapshot (serving [ego_client (sdk_observation 32 "future-native-owner")])));
   ignore (ok (Observation.decode_snapshot (serving [ego_client `Null])));
   let codec=ok (Masc.Browser_ego_space_observation.of_json ~expected_id:32 native) in

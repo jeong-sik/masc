@@ -109,7 +109,7 @@ let exchange t ~settlement ~on_cancel_after_dispatch command =
             | Some requested,Some current -> requested==current
             | None,(None|Some _) | Some _,None -> false in
           if current && not t.revoked then
-            t.live_transports <- Some (List.map (fun (client:Browser_lane.client_info) -> client.client_id,client.transport) published.clients);
+            t.live_transports <- Some (List.map (fun ((client:Browser_lane.client_info),_) -> client.client_id,client.transport) published.clients);
           result
         | Error detail -> Error (Outcome_unknown ("invalid browser transport snapshot: " ^ detail)))
      | Ok (Download_reply _|Poll_result _|Receipt|Issue_result _|Service_refusal _)

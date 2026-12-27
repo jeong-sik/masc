@@ -172,7 +172,7 @@ let document_services m (reading : browser_reading) route =
   let clients (service : browser_service) = match Hashtbl.find_opt m.Lane_addon_instance.entries service.instance_id with
     | None -> Browser_addon_observation.Unobserved_clients
     | Some (e : Lane_addon_instance.entry) -> (match Browser_addon_observation.read e.Lane_addon_instance.output with
-        | Ok published -> Browser_addon_observation.Observed_clients published.clients
+        | Ok published -> Browser_addon_observation.Observed_clients (Browser_addon_observation.client_infos published)
         | Error _ -> Browser_addon_observation.Unobserved_clients) in
   let unready=List.filter_map (fun (source:Lane_addon_unready.t) -> match source.service with
     | Browser_service backend -> Some backend | Mcp_tools -> None) reading.unready in

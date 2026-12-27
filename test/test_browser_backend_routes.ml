@@ -42,7 +42,7 @@ let refused ?because name ~issue route=match issue route with
   | Error _,_::_ -> fail (name ^ ": a refused command reached a worker")
 let ids clients=List.sort compare (List.map (fun (c:B.client_info) -> B.client_id_to_string c.client_id) clients)
 let snapshot host=match Browser_addon_host.selection_snapshot host with
-  | Ok (published,_) -> published
+  | Ok (published,_) -> Browser_addon_observation.client_infos published
   | Error (Browser_addon_host.Snapshot_unavailable detail|Snapshot_unreadable detail) -> fail detail
 let live client=B.Live_route (Some client.B.client_id)
 let ledger attached = List.map (fun (worker:F.attached) -> worker.instance_id,worker.commands ()) attached
@@ -67,7 +67,7 @@ let every_source_reaches_its_own_worker () =
     (fun ~config:_ ~host ~issue ~attached:_ ->
       reaches "an ego client reaches the ego worker" ~issue (live ego) B.Backend.Ego;
       check (list string) "the choice lists the clients of the worker"
-        (ids [ego]) (ids (snapshot host).clients);
+        (ids [ego]) (ids (snapshot host));
       List.iter (fun backend -> check bool (B.Backend.to_wire backend ^ " is observed on its own worker") true
         (Result.is_ok (Browser_addon_host.snapshot host ~backend))) B.Backend.all)
 
@@ -93,7 +93,7 @@ let independent_ego_spaces_route_exact_clients () =
         (fun () -> fst (issue (live first)));
       reaches_instance "second Space reaches exactly its publisher" attached (List.nth attached 1) (live second) B.Tabs_list
         (fun () -> fst (issue (live second)));
-      check (list string) "all distinct live clients remain visible" (ids [first;second]) (ids (snapshot host).clients);
+      check (list string) "all distinct live clients remain visible" (ids [first;second]) (ids (snapshot host));
       let goal=match Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test") config ~title:"Second Space routing" ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"verified" () with
         | Ok (goal, _, _) -> goal.id | Error error -> fail (Goal_store.write_error_to_string error) in
       let bound=match Browser_addon_host.bind_goal_space host ~goal_id:goal ~client_id:second.client_id with
@@ -111,7 +111,7 @@ let independent_ego_spaces_route_exact_clients () =
     (fun ~config:_ ~host ~issue ~attached:_ ->
       refused "first controller of duplicate native Space is refused" ~because:"multiple browser controllers" ~issue (live first);
       refused "second controller of duplicate native Space is refused" ~because:"multiple browser controllers" ~issue (live conflicting);
-      check (list string) "duplicate native controllers are excluded from choices" [] (ids (snapshot host).clients))
+      check (list string) "duplicate native controllers are excluded from choices" [] (ids (snapshot host)))
 
 let unreadable_live_controller_never_authorizes_ego_input () =
   let first={ego with space=Some {B.id=51;name="First Goal"}} in

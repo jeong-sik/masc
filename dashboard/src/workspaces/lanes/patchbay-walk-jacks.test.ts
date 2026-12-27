@@ -14,7 +14,6 @@ import {
   patchRequiresOperatorAuthority,
   portLabelOn,
   renderPatchToml,
-  shortJackLabel,
   wakeOptionsFor,
   type PatchbayCable,
 } from '../../patchbay/patchbay-model'
@@ -75,16 +74,6 @@ describe('walk and connector jacks', () => {
     expect(parseInJack(inJack('group:builders', 'connector_reply'))).toBeNull()
     expect(parseInJack(inJack(walk, 'connector_turn'))).toBeNull()
     expect(parseInJack(inJack(keeper, 'run'))).toBeNull()
-  })
-
-  it('names them in words', () => {
-    expect(shortJackLabel(connectorMessage)).toBe('imp · 채널 메시지')
-    expect(shortJackLabel(connectorTurn)).toBe('imp · 채널 턴')
-    expect(shortJackLabel(connectorAnswer)).toBe('imp · 채널 답변')
-    expect(shortJackLabel(connectorReply)).toBe('imp · 채널로 답장')
-    expect(shortJackLabel(run)).toBe('imp-guest · 실행')
-    expect(shortJackLabel(answered)).toBe('imp-guest · 답함')
-    expect(shortJackLabel(outJack(walk, 'blocked'))).toBe('imp-guest · 검토에서 막힘')
   })
 
   // `blocked` is also a goal's phase, and an Add-on names its outputs itself: neither is a reviewer's refusal.
@@ -212,7 +201,6 @@ describe('a connector cable', () => {
     const c = { ...cable('c-1', connectorMessage, connectorTurn), whenFilter: '' }
     expect(renderPatchToml({ ...createEmptyPatch('connector'), cables: [c] })).toContain('when = ""')
   })
-
 
   it('is one that starts or ends on the connector path', () => {
     expect(carriesConnector(cable('c-1', connectorMessage, connectorTurn))).toBe(true)

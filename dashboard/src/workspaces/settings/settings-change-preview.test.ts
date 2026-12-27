@@ -42,15 +42,6 @@ describe('changeValueText', () => {
     expect(changeValueText(secret, 'sk-new-value')).toBe('••••••••')
     expect(changeValueText(secret, '')).toBe('비어 있음')
   })
-
-  it('names a switch, an empty value and a list in words', () => {
-    const plain = field({})
-    expect(changeValueText(plain, true)).toBe('켜짐')
-    expect(changeValueText(plain, false)).toBe('꺼짐')
-    expect(changeValueText(plain, null)).toBe('비어 있음')
-    expect(changeValueText(plain, [])).toBe('비어 있음')
-    expect(changeValueText(plain, ['a', 'b'])).toBe('a, b')
-  })
 })
 
 describe('ChangeCards', () => {

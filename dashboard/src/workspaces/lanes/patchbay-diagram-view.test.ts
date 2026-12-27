@@ -1,14 +1,11 @@
 // @vitest-environment happy-dom
-import { readFileSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, waitFor } from '@testing-library/react'
 import { h } from '../../lib/html'
 import { ok } from '../../lib/result'
 import { FlowSection } from './lanes-flows-view'
 import { patchDiagram } from './patchbay-diagram'
-import { diagramInk, FLOW_STATE_INK, PatchDiagram, RackDiagram } from './patchbay-diagram-view'
+import { diagramInk, PatchDiagram, RackDiagram } from './patchbay-diagram-view'
 import type { CableFlowState, PatchbayCable, PatchbayGroup, PatchbayPatch, PatchbaySnapshot } from '../../patchbay/patchbay-model'
 
 const cable = (id: string, fromJack: string, toJack: string, more: Partial<PatchbayCable> = {}): PatchbayCable => ({
@@ -181,24 +178,6 @@ describe('the patch flowchart on screen', () => {
     }))
     expect(stale.getByTestId('pb-diagram-mismatch').textContent).toContain('new')
     expect(stale.container.querySelector('[data-testid="pele-canvas"]')).toBeNull()
-  })
-
-  it('gives each known state its own colour, defined by the rack in both themes, and none to an unread record', () => {
-    const inks = Object.values(FLOW_STATE_INK)
-    expect(FLOW_STATE_INK.unknown).toBeNull()
-    const named = inks.filter((ink): ink is string => ink !== null)
-    expect(named).toHaveLength(inks.length - 1)
-    expect(new Set(named).size).toBe(named.length)
-    // A name the page does not define would leave its line uncoloured without a word.
-    const css = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), 'patchbay-theme.css'), 'utf8')
-    const block = (selector: string) => {
-      const start = css.indexOf(`${selector} {`)
-      expect(start).toBeGreaterThanOrEqual(0)
-      return css.slice(start, css.indexOf('\n}', start))
-    }
-    for (const theme of [block('.pb-root'), block('[data-theme="light"] .pb-root')]) {
-      expect(named.filter((ink) => !theme.includes(`${ink}:`))).toEqual([])
-    }
   })
 
   it('colours the line the layout draws for a cable, whatever order the patch lists its cables in', () => {

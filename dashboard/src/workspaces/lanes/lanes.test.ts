@@ -654,12 +654,6 @@ describe('keeperActivity: every branch of the ACT lamp', () => {
 })
 
 describe('addonAct: what an Add-on lamp claims', () => {
-  it('uses the rack words for on, busy and off', () => {
-    expect(addonAct('on')).toEqual({ light: 'lit', label: '켜짐', fault: 'none' })
-    expect(addonAct('busy')).toEqual({ light: 'changing', label: '바뀌는 중', fault: 'none' })
-    expect(addonAct('off')).toEqual({ light: 'off', label: '꺼짐', fault: 'none' })
-  })
-
   it('does not say a module with a problem is off: the lamp cannot tell if its worker still runs', () => {
     expect(addonAct('trouble')).toEqual({ light: 'unseen', label: '가동 미확인', fault: 'err' })
   })

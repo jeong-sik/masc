@@ -156,6 +156,7 @@ function createEmptyNewPageDraft(): WikiDraftState {
     tags: '',
     body: '',
     note: 'create page',
+    creationIdentity: {},
     base: { kind: 'new' },
     casConflict: null,
     changed: false,
@@ -312,7 +313,7 @@ function WikiTabContentBody(props: WikiTabContentProps) {
   const editBase = activeDraft?.base
   const casConflict = activeDraft?.casConflict ?? null
 
-  const updateActiveDraft = useCallback((patch: Partial<Omit<WikiDraftState, 'base'>>) => {
+  const updateActiveDraft = useCallback((patch: Partial<Omit<WikiDraftState, 'base' | 'creationIdentity'>>) => {
     if (creatingNewRef.current) {
       updateNewWikiPageDraft((prev) => (prev ? { ...prev, ...patch, changed: true } : prev))
       return
@@ -1315,6 +1316,7 @@ function WikiTabContentBody(props: WikiTabContentProps) {
       detail=${detailWithTabs}
       hasSelection=${editing || selectedSlug !== null}
       selectionKey=${creatingNew ? NEW_WIKI_TAB_ID : selectedSlug}
+      scrollIdentity=${activeDraft?.creationIdentity}
       linkedKey=${props.entityId ?? null}
       masterLabel="Wiki 인덱스"
       detailLabel="Wiki 본문"

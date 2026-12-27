@@ -117,7 +117,8 @@ let compared (kit : Kit.t) (design : Designs.t) (draft : Drafts.t) n made =
      | [], _ -> Error "the two were drawn at other frames"
      | first, second ->
        let+ difference = of_the_engine
-           (Engine.ask kit.engine ~until:kit.until (Protocol.differ ~before:first ~after:second ~marks:change.marks)) in
+           (Engine.ask ~drawn_by:after.maker kit.engine ~until:kit.until
+              (Protocol.differ ~before:first ~after:second ~marks:change.marks)) in
        after, Judge.since ~before:before.drawn ~after:after.drawn ~edited:change.edited difference)
 
 let of_draft (kit : Kit.t) design (draft : Drafts.t) ~fetch =

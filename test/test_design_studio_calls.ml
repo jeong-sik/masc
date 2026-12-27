@@ -222,6 +222,26 @@ let another_engine_draws_what_it_compares ~sw folder =
   ignore (report () : string);
   texts "and once is enough" [ "draw"; "draw"; "differ"; "differ" ] (asks ())
 
+let an_upgrade_during_a_comparison ~sw folder =
+  ignore (two_drafts ~sw folder : run);
+  let run = start ~sw folder in
+  let report () = does run "design_read" [ "of", string "slow-bread/2"; "what", string "report" ] in
+  let knows = run.played.reply in
+  holding "differ" run;
+  let pending = later ~sw report in
+  let requests () = List.rev_map (fun (request : asked) -> request.run, request.ask) run.played.heard in
+  let check_requests = Alcotest.(check (list (pair int string))) in
+  check_requests "the old engine has both measurements" [ 1, "differ" ] (requests ());
+  run.played.engine <- "engine-2";
+  run.played.reply <- knows;
+  ends run.played;
+  Alcotest.(check bool) "the report can be requested again" true (Option.is_some (pending ()));
+  check_requests "the replacement did not read the old measurements" [ 1, "differ" ] (requests ());
+  ignore (report () : told);
+  check_requests "the next report measures both drafts before comparing"
+    [ 1, "differ"; 2, "draw"; 2, "draw"; 2, "differ" ] (requests ());
+  numbers "the drafts were not edited" [ 2; 1 ] (kept run)
+
 let last_line text = List.hd (List.rev (String.split_on_char '\n' text))
 
 (* The text of a draft, put together from as many answers as it takes. *)
@@ -337,6 +357,7 @@ let () =
     "answers", [
       test "a page that was typed anew was asked for" a_page_typed_anew_was_asked_for;
       test "another engine draws what it compares" another_engine_draws_what_it_compares;
+      test "an upgrade during comparison leaves both drafts available" an_upgrade_during_a_comparison;
       test "a long text is read to its end" a_long_text_is_read_to_its_end;
       test "a picture without room is named" a_picture_without_room_is_named;
       test "declares observation effects" declares_observation_effects;

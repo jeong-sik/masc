@@ -151,7 +151,7 @@ let pair studio ~engine ~before ~after there ~until =
   else
     let* second = made after first.maker in
     if same_maker first second then Ok (first, second)
-    else Error (after, Unanswered (Engine.Broke_off "another browser took the place of the first one"))
+    else Error (after, Unanswered Engine.Maker_changed)
 
 (* -- What is known without drawing. -- *)
 

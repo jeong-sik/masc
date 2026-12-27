@@ -396,29 +396,32 @@ let published_artifact_node =
     Graphql_nodes.load = Graphql_published_artifacts.load_published_artifact;
   }
 
-(* [CanAdmin] is what the resolve route asks first. It then asks
-   [Keeper_access.gate_decider] of the Keeper, and so does each original input
-   here. A caller without [CanAdmin] is judged Keeper by Keeper, as
-   [visible_keeper_tool_approvals] judges its waits. *)
+(* Every caller — including an administrator — sees only the Keepers their
+   per-Keeper read right admits, matching {!Keeper_access} and
+   [visible_keeper_tool_approvals]. [decides] solely controls whether an
+   already-visible pending request exposes its unmasked [originalInputJson]:
+   only an active [CanAdmin] session that {!Keeper_access.gate_decider} admits
+   for that Keeper gets it. *)
 let dashboard_gate_fields =
   Graphql_dashboard_gate.make_fields ~keeper:Graphql_entity_graph.keeper_edge
     ~authorize:(fun ctx ~parent ~field ->
       let open Result.Syntax in
       let* live = Graphql_field_permissions.authorize_entry ctx ~parent ~field in
-      let reader =
+      let decides =
         match Auth_gate.holds live.Graphql_request_context.caller Masc_domain.CanAdmin with
         | Ok _ ->
-            let decides keeper =
+            fun keeper ->
               Option.is_some
                 (Keeper_access.gate_decider
                    ~state:live.Graphql_request_context.sources.authz_state
                    ~caller:live.Graphql_request_context.caller ~keeper)
-            in
-            Graphql_dashboard_gate.Decides_requests { decides }
-        | Error _ ->
-            Graphql_dashboard_gate.Reads_keepers live.Graphql_request_context.sources.reads_keeper
+        | Error _ -> Fun.const false
       in
-      Ok { Graphql_dashboard_gate.config = live.Graphql_request_context.workspace_config; reader })
+      Ok
+        { Graphql_dashboard_gate.config = live.Graphql_request_context.workspace_config
+        ; reads_keeper = live.Graphql_request_context.sources.reads_keeper
+        ; decides
+        })
 
 let keepers_query_fields =
   Graphql_keepers.make_fields

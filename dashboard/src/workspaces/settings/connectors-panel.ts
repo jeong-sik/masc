@@ -27,7 +27,7 @@ import { html } from '../../lib/html'
 import { focusNavigationControl } from '../../lib/keyboard'
 import { connectorSetupPath, patchbayTriggersPath, settingsConnectorsPath } from '../../routes/paths'
 import { useStreamRefresh } from '../provider-credentials/stream-refresh'
-import { channels, isChannel } from '../keepers/external-activity'
+import { channels, isChannel, providers } from '../keepers/external-activity'
 import { summarizeConnectorTile, type ConnectorTileMeta } from './connector-status'
 import { ConnectorActivity, useLatestActivity } from './connector-activity'
 import { ConnectorCheck } from './connector-check'
@@ -101,7 +101,9 @@ function ScopedConnectorPanel({
   const [selectedId, setSelectedId] = useState<string>(
     normalizedQueryConnector || channels[0]!,
   )
-  const [loadState, setLoadState] = useState<ConnectorsLoadState>({ kind: 'loading', rows: null })
+  const [loadState, setLoadState] = useState<ConnectorsLoadState>(() =>
+    canAdmin ? { kind: 'loading', rows: null } : { kind: 'ready', rows: [] },
+  )
   const [roster, setRoster] = useState<readonly string[] | null>(null)
   const [refreshNonce, setRefreshNonce] = useState<number>(0)
   const [activityRevision, refreshActivity] = useState(0)
@@ -128,10 +130,10 @@ function ScopedConnectorPanel({
   }, [normalizedQueryConnector])
 
   const loadConnectors = useCallback(async (opts?: { readonly bumpNonce?: boolean }) => {
-    if (!canAccessMemberWorkspace(authSession.peek())) return
     // These are independent readers. A gate failure must not strand the
     // activity panel or leave a previous receipt visible after a refresh.
     if (opts?.bumpNonce) refreshActivity(n => n + 1)
+    if (!canAccessAdmin(authSession.peek())) return
     connectorsReqRef.current?.abort()
     const controller = new AbortController()
     connectorsReqRef.current = controller
@@ -159,15 +161,15 @@ function ScopedConnectorPanel({
   }, [])
 
   useEffect(() => {
-    setLoadState({ kind: 'loading', rows: null })
+    setLoadState(canAdmin ? { kind: 'loading', rows: null } : { kind: 'ready', rows: [] })
     setRoster(null)
-    if (!canReadMember) return undefined
+    if (!canAdmin) return undefined
     void loadConnectors()
     return () => {
       connectorsReqRef.current?.abort()
       connectorsReqRef.current = null
     }
-  }, [canReadMember, epoch, loadConnectors])
+  }, [canAdmin, epoch, loadConnectors])
 
   useEffect(() => {
     keepersReqRef.current?.abort()
@@ -210,6 +212,16 @@ function ScopedConnectorPanel({
   const loadFailedWithoutRows = loadState.kind === 'error' && loadState.rows === null
 
   const tiles = useMemo<readonly ConnectorTileMeta[]>(() => {
+    if (!canAdmin) {
+      return channels.map((id) => ({
+        id,
+        displayName: isChannel(id) ? providers[id] : id,
+        tone: 'idle' as const,
+        label: '관리자 전용',
+        meta: '',
+        row: null,
+      }))
+    }
     const orderedIds: string[] = [...channels]
     for (const row of loadState.rows ?? []) {
       const lower = row.connector_id.toLowerCase()
@@ -218,7 +230,7 @@ function ScopedConnectorPanel({
     return orderedIds.map((id) =>
       summarizeConnectorTile(id, rowsById.get(id) ?? null, loadingWithoutRows, loadFailedWithoutRows),
     )
-  }, [loadingWithoutRows, loadFailedWithoutRows, loadState.rows, rowsById])
+  }, [canAdmin, loadingWithoutRows, loadFailedWithoutRows, loadState.rows, rowsById])
 
   const activeTile = tiles.find((tile) => tile.id === selectedId) ?? tiles[0]!
 
@@ -244,7 +256,9 @@ function ScopedConnectorPanel({
       <div className="wka-h">
         <div className="kp-pill-row">
           <h2 className="conn-heading">이을 메신저 고르기</h2>
-          ${loadingWithoutRows
+          ${!canAdmin
+            ? html`<span className="kp-pill" data-testid="connectors-summary-pill">관리자 전용</span>`
+            : loadingWithoutRows
             ? html`<span className="kp-pill">확인 중…</span>`
             : loadFailedWithoutRows
             ? html`<span className="kp-pill" data-tone="warn" data-testid="connectors-summary-pill">조회 실패</span>`
@@ -323,7 +337,21 @@ function ScopedConnectorPanel({
         data-testid="connector-active-panel"
         data-connector-id=${activeTile.id}
       >
-        ${loadingWithoutRows
+        ${!canAdmin
+          ? html`
+              <div className="conn-block" data-testid="connectors-admin-only-panel">
+                <div className="conn-block-title">
+                  <div className="kp-pill-row">
+                    <h3>${activeTile.displayName} 연결 상태</h3>
+                    <span className="kp-pill">관리자 전용</span>
+                  </div>
+                </div>
+                <p className="conn-desc">
+                  커넥터 상태와 채널 연결 정보는 관리자만 조회하고 변경할 수 있습니다.
+                </p>
+              </div>
+            `
+          : loadingWithoutRows
           ? html`<${LoadingState}>커넥터 상태를 불러오는 중…<//>`
           : loadFailedWithoutRows
             ? html`

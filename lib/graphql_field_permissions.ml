@@ -41,7 +41,10 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Query", "preset", Holds Masc_domain.CanReadState)
   ; ("Query", "skills", Holds Masc_domain.CanReadState)
   ; ("Query", "runtimeMetrics", Holds Masc_domain.CanAdmin)
-  ; ("Query", "gateConnectors", Holds Masc_domain.CanReadState)
+  (* Connector status exposes every Keeper's bindings, Slack app metadata/scopes/
+     errors/strayFiles, and host iMessage paths/selfChatGuid: only an operator
+     reads them, matching sibling gateConnectorNames and gateSlackAppChannels. *)
+  ; ("Query", "gateConnectors", Holds Masc_domain.CanAdmin)
   (* Every Keeper's learned names, private channels included, with no record
      of who saw them: only the operator who binds channels reads them (RFC
      the-whole-connector-name-list-is-the-operators-and-a-shared-app-keeper-names-only-its-own-channels

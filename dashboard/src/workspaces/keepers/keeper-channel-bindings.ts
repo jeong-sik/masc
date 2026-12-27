@@ -19,7 +19,7 @@ import type {
   KeeperChannelBindingsQuery,
   KeeperChannelBindingsQuery$data,
 } from '../../__generated__/KeeperChannelBindingsQuery.graphql'
-import { authSession, canAccessMemberWorkspace, sessionEpoch } from '../../core/auth'
+import { authSession, canAccessAdmin, sessionEpoch } from '../../core/auth'
 import { noticeNamesFor } from '../../core/observer-notice'
 import { fetchRelayQuery } from '../../core/relay-environment'
 import { observedAbsent, resourceCache, type FetchReason, type Observed } from '../../core/resource-cache'
@@ -67,7 +67,7 @@ export const KEEPER_CHANNEL_BINDINGS_KEY = 'keepers:channel-bindings'
  */
 export const CONNECTOR_TOPICS = noticeNamesFor(['gate_connectors'])
 
-const SIGNED_OUT = 'signed_out'
+const ADMIN_ONLY = 'admin_only'
 
 /** How long a read answers a workspace that opens again without asking the server. */
 const BINDINGS_TTL_MS = 60_000
@@ -194,7 +194,7 @@ export function decodeKeeperChannelBindings(payload: Payload): Result<KeeperChan
  * marked it stale; `manual` asks the server whatever the last read says.
  */
 export function loadKeeperChannelBindings(reason: FetchReason): Promise<Observed<KeeperChannelBindings>> {
-  if (!canAccessMemberWorkspace(authSession.peek())) return Promise.resolve(observedAbsent(SIGNED_OUT))
+  if (!canAccessAdmin(authSession.peek())) return Promise.resolve(observedAbsent(ADMIN_ONLY))
   return resourceCache.fetch<KeeperChannelBindings>(
     KEEPER_CHANNEL_BINDINGS_KEY,
     async (signal) => {
@@ -209,10 +209,10 @@ export function loadKeeperChannelBindings(reason: FetchReason): Promise<Observed
 
 /**
  * The last read, for a component to draw from. A refresh that failed for a reason that may pass leaves
- * the last value, stale, with the failure as `refreshError`. A session that is not a member sees none.
+ * the last value, stale, with the failure as `refreshError`. A session that is not an admin sees none.
  */
 export function readKeeperChannelBindings(): Observed<KeeperChannelBindings> {
-  if (!canAccessMemberWorkspace(authSession.value)) return observedAbsent(SIGNED_OUT)
+  if (!canAccessAdmin(authSession.value)) return observedAbsent(ADMIN_ONLY)
   return resourceCache.observeKeepingLastValue<KeeperChannelBindings>(KEEPER_CHANNEL_BINDINGS_KEY).value
 }
 
@@ -231,16 +231,17 @@ export function channelBindingsFailure(read: Observed<KeeperChannelBindings>): A
  */
 export function useKeeperChannelBindings(enabled: boolean): void {
   const epoch = sessionEpoch.value
+  const canRead = enabled && canAccessAdmin(authSession.value)
   const read = readKeeperChannelBindings()
   const staleRead = read.kind === 'value' && read.stale && read.refreshError === undefined ? read : null
   useEffect(() => {
-    if (!enabled) return
+    if (!canRead) return
     void loadKeeperChannelBindings('mount')
-  }, [enabled, epoch])
+  }, [canRead, epoch])
   useEffect(() => {
-    if (!enabled || staleRead === null) return
+    if (!canRead || staleRead === null) return
     void loadKeeperChannelBindings('mount')
-  }, [enabled, staleRead])
+  }, [canRead, staleRead])
 }
 
 const NO_CHANNELS: readonly KeeperChannel[] = []

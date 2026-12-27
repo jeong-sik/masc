@@ -62,9 +62,10 @@ let route_access_of_get_request : Cmd.get_request -> Rbac.route_access =
   (* A language server's answer carries a Keeper's files (RFC
      keeper-lsp-runs-inside-the-sandbox D5). *)
   | Cmd.Get_lsp_question _
-  (* Every Keeper's learned names, private channels included (RFC
-     the-whole-connector-name-list-is-the-operators-and-a-shared-app-keeper-names-only-its-own-channels
-     D1). *)
+  (* Connector status, bindings, Slack apps, and every Keeper's learned names
+     belong to the operator (matching Query.gateConnectors and
+     Query.gateConnectorNames). *)
+  | Cmd.Get_connectors
   | Cmd.Get_connector_names _ ->
       Rbac.Admin_only
   (* Workspace_read (Read_auth / CanReadState: Admin | Worker | Service) *)
@@ -126,7 +127,6 @@ let route_access_of_get_request : Cmd.get_request -> Rbac.route_access =
   | Cmd.Get_skills
   | Cmd.Get_presets
   | Cmd.Get_preset_show _
-  | Cmd.Get_connectors
   | Cmd.Get_browser_lane
   | Cmd.Get_lane_addons
   | Cmd.Get_addon_history

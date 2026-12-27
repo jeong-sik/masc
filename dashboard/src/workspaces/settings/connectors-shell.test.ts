@@ -486,7 +486,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     expect(triggerPolicyLabelKo('custom_policy')).toBe('custom_policy')
   })
 
-  it('renders read-only Connectors view for non-admin members with zero config/schema fetches and only the pages a member may open in the menu', async () => {
+  it('renders admin-only Connectors notice for non-admin members with zero gateConnectors/status/schema fetches and only member pages in the menu', async () => {
     const requestedUrls: string[] = []
     authSession.value = makeSignedInSession({ role: 'worker' })
     resetRouterForTests('/settings/connectors')
@@ -494,22 +494,8 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       requestedUrls.push(url)
-      if (isGateConnectorsRead(url)) {
-        return jsonResponse(gqlGateConnectorsEnvelope(SAMPLE_CONNECTORS))
-      }
-      if (url.startsWith('/api/v1/gate/connector/status')) {
-        const parsed = new URL(url, 'http://localhost')
-        return jsonResponse({ channel: parsed.searchParams.get('name') ?? 'slack', recent_audit: [] })
-      }
-      if (isGateConnectorNamesRead(url)) {
-        const req = parseGraphqlRequest(input)
-        return jsonResponse(
-          gqlGateConnectorNamesEnvelope({
-            connectorId: String(req?.vars.connector ?? 'slack'),
-            scope: String(req?.vars.scope ?? 'CHANNEL'),
-            mappings: [],
-          }),
-        )
+      if (url.startsWith('/api/v1/external-activity/mine/latest')) {
+        return latest([])
       }
       return jsonResponse({ error: 'unexpected' }, 500)
     }) as typeof fetch
@@ -522,18 +508,20 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     expect(view.getByTestId('connectors-readonly-notice').textContent).toContain(
       '현재 읽기 전용 모드입니다. 연결 추가·변경은 관리자만 할 수 있습니다.',
     )
+    expect(view.getByTestId('connectors-admin-only-panel')).toBeTruthy()
+    expect(view.queryByTestId('connector-detail-slack')).toBeNull()
 
     await waitFor(() => {
-      expect(view.getByTestId('connector-detail-slack')).toBeTruthy()
+      expect(requestedUrls.some((u) => u.startsWith('/api/v1/external-activity/mine/latest'))).toBe(true)
     })
 
-    // Zero speculative 403 schema or admin-only fetches
-    expect(requestedUrls.some(isGateConnectorsRead)).toBe(true)
+    // Zero speculative 403 admin-only connector, audit, schema, or name fetches
+    expect(requestedUrls.some(isGateConnectorsRead)).toBe(false)
+    expect(requestedUrls.some((u) => u.includes('/api/v1/gate/connector/status'))).toBe(false)
     expect(requestedUrls.some((u) => u.includes('/api/v1/gate/connectors'))).toBe(false)
     expect(requestedUrls.some((u) => u.includes('/api/v1/config/schema'))).toBe(false)
     expect(requestedUrls.some((u) => u.includes('/api/v1/config/effective'))).toBe(false)
     expect(requestedUrls.some((u) => isKeepersRosterGqlUrl(u) || u.includes('/api/v1/gate/keepers'))).toBe(false)
-    // The learned-name list is the operator's: a member never asks for it.
     expect(requestedUrls.some(isGateConnectorNamesRead)).toBe(false)
 
     const nav = within(view.getByRole('navigation', { name: '설정 메뉴' }))
@@ -1043,7 +1031,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
   })
 
   it('shows honest failure state instead of fake 0/4 or unregistered cards when initial fetch fails', async () => {
-    authSession.value = makeSignedInSession({ role: 'worker' })
+    authSession.value = makeSignedInSession({ role: 'admin' })
     resetRouterForTests('/settings/connectors')
 
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
@@ -1069,7 +1057,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
   })
 
   it('resets selected connector back to default Slack when query param clears on browser back', async () => {
-    authSession.value = makeSignedInSession({ role: 'worker' })
+    authSession.value = makeSignedInSession({ role: 'admin' })
     resetRouterForTests('/settings/connectors?connector=discord')
 
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
@@ -1162,7 +1150,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
   })
 
   it('renders accurate tile summaries for Slack Connected_unavailable, Telegram disconnected, and iMessage unreadable/stale/disconnected', async () => {
-    authSession.value = makeSignedInSession({ role: 'worker' })
+    authSession.value = makeSignedInSession({ role: 'admin' })
     resetRouterForTests('/settings/connectors')
 
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {

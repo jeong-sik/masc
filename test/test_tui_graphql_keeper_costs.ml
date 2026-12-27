@@ -105,6 +105,7 @@ let test_live_roundtrip_via_atdgen () =
   let resp =
     Masc_test_graphql.handle_query ~config
       ~caller:(Masc_test_deps.operator_caller ())
+      ~reads_keeper:(Fun.const true)
       ~keeper_costs:fixture ~allow_mutations:false
       ~variables_json:(`Assoc [ ("windowMinutes", `Int 60) ])
       ~query:Costs_query.compact_query ()
@@ -195,6 +196,7 @@ let test_extended_keeper_cost_row_fields () =
   let resp =
     Masc_test_graphql.handle_query ~config
       ~caller:(Masc_test_deps.operator_caller ())
+      ~reads_keeper:(Fun.const true)
       ~keeper_costs:fixture ~allow_mutations:false
       ~variables_json:(`Assoc [ ("w", `Int 60) ])
       ~query ()

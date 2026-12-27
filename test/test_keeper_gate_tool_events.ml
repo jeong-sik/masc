@@ -76,6 +76,92 @@ let test_projection_shape () =
    | Error _ -> fail "an empty pending set must project as a readable queue");
   check int "window propagated" 60 events.window_minutes
 
+let test_rejection_counts_filter_by_keeper_and_unattributed () =
+  GM.inject_with_keeper_for_testing ~keeper_name:"keeper-a" ~tool_name:"bash"
+    ~reason_code:"denied" ~ts:now;
+  GM.inject_with_keeper_for_testing ~keeper_name:"keeper-b" ~tool_name:"bash"
+    ~reason_code:"denied" ~ts:now;
+  GM.inject_for_testing ~tool_name:"curl" ~reason_code:"policy" ~ts:now;
+  let non_admin =
+    GM.tool_rejection_counts ~reads_keeper:(String.equal "keeper-a")
+      ~include_unattributed:false ~now_ts:(now +. 1.0) ~window_minutes:60 ()
+  in
+  check (list (triple string string int))
+    "non-admin sees only admitted keeper rejections"
+    [ ("bash", "denied", 1) ]
+    non_admin;
+  let admin_scoped =
+    GM.tool_rejection_counts ~reads_keeper:(String.equal "keeper-a")
+      ~include_unattributed:true ~now_ts:(now +. 1.0) ~window_minutes:60 ()
+  in
+  check (list (triple string string int))
+    "admin sees admitted keeper and unattributed rejections, not hidden keepers"
+    [ ("bash", "denied", 1); ("curl", "policy", 1) ]
+    admin_scoped;
+  let full =
+    GM.tool_rejection_counts ~reads_keeper:(Fun.const true)
+      ~include_unattributed:true ~now_ts:(now +. 1.0) ~window_minutes:60 ()
+  in
+  check (list (triple string string int))
+    "full admin sees every rejection"
+    [ ("bash", "denied", 2); ("curl", "policy", 1) ]
+    full
+
+let pending_fixture ~id ~keeper_name ~requested_at :
+    Keeper_approval_queue_rules_types.pending_approval =
+  { Keeper_approval_queue_rules_types.id
+  ; keeper_name
+  ; tool_name = "bash"
+  ; input_hash = "hash-" ^ id
+  ; input = `Assoc []
+  ; sequence = 1
+  ; requested_at
+  ; turn_id = None
+  ; origin = Keeper_approval_origin.unavailable
+  ; request_context = None
+  ; observation = None
+  ; cable_handover = None
+  ; task_id = None
+  ; goal_id = None
+  ; continuation_channel = Keeper_continuation_channel.unrouted "gate-events test"
+  ; audit_base_path = "/tmp/gate-events-test"
+  ; summary_status = Keeper_approval_queue_rules_types.Summary_not_requested
+  ; exact_attempt = Keeper_approval_queue_rules_types.Exact_unbound
+  ; summary_attempt_disposition = Keeper_approval_queue_rules_types.Summary_attempt_ready
+  }
+
+let test_pending_summary_filters_by_reads_keeper () =
+  let p_a = pending_fixture ~id:"p-a" ~keeper_name:"keeper-a" ~requested_at:(now -. 10.0) in
+  let p_b = pending_fixture ~id:"p-b" ~keeper_name:"keeper-b" ~requested_at:(now -. 120.0) in
+  let scoped =
+    GM.of_pending_result_for_testing
+      ~reads_keeper:(String.equal "keeper-a")
+      ~include_unattributed:false
+      ~now_ts:now ~window_minutes:60 (Ok [ p_a; p_b ])
+  in
+  (match scoped.approval_queue with
+   | Ok q ->
+       check int "scoped depth excludes hidden keeper" 1 q.depth;
+       check (option (float 0.001)) "scoped oldest_pending_sec" (Some 10.0)
+         q.oldest_pending_sec;
+       check (option (float 0.001)) "scoped p50_wait_sec" (Some 10.0) q.p50_wait_sec;
+       check (option (float 0.001)) "scoped p95_wait_sec" (Some 10.0) q.p95_wait_sec
+   | Error _ -> fail "expected readable approval queue");
+  let empty =
+    GM.of_pending_result_for_testing
+      ~reads_keeper:(Fun.const false)
+      ~include_unattributed:false
+      ~now_ts:now ~window_minutes:60 (Ok [ p_a; p_b ])
+  in
+  match empty.approval_queue with
+  | Ok q ->
+      check int "hidden-all depth is zero" 0 q.depth;
+      check (option (float 0.001)) "hidden-all oldest_pending_sec is None" None
+        q.oldest_pending_sec;
+      check (option (float 0.001)) "hidden-all p50_wait_sec is None" None q.p50_wait_sec;
+      check (option (float 0.001)) "hidden-all p95_wait_sec is None" None q.p95_wait_sec
+  | Error _ -> fail "expected readable empty approval queue"
+
 let test_unavailable_queue_is_not_projected_as_empty () =
   let error : Masc.Keeper_approval_queue_result.storage_error =
     { path = "/tmp/masc-gate-metrics-unavailable"
@@ -126,9 +212,13 @@ let () =
       test_case "window filter" `Quick (with_fresh test_window_filter);
       test_case "deterministic sort" `Quick (with_fresh test_deterministic_sort);
       test_case "ring caps oldest event" `Quick (with_fresh test_ring_caps_oldest_event);
+      test_case "rejection counts filter by reads_keeper and include_unattributed" `Quick
+        (with_fresh test_rejection_counts_filter_by_keeper_and_unattributed);
     ];
     "projection", [
       test_case "projection shape" `Quick (with_fresh test_projection_shape);
+      test_case "pending summary filters by reads_keeper" `Quick
+        (with_fresh test_pending_summary_filters_by_reads_keeper);
       test_case
         "unavailable queue is not empty"
         `Quick

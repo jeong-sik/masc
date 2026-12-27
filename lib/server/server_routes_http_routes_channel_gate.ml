@@ -31,21 +31,21 @@ let handle_gate_connector_status _state request reqd =
   in
   match connector_name with
   | None | Some "" ->
-      respond_public_read_json_value ~status:`Bad_request request reqd
+      respond_json_value_with_cors ~status:`Bad_request request reqd
         (Channel_gate.error_json "name or channel is required")
   | Some name -> (
       match Channel_gate_connector.find name with
       | None ->
-          respond_public_read_json_value ~status:`Not_found request reqd
+          respond_json_value_with_cors ~status:`Not_found request reqd
             (Channel_gate.error_json ("unknown connector: " ^ name))
       | Some connector ->
           match int_query_param request "audit_limit" ~default:10 with
           | Error detail ->
-              respond_public_read_json_value ~status:`Bad_request request reqd
+              respond_json_value_with_cors ~status:`Bad_request request reqd
                 (Channel_gate.error_json detail)
           | Ok audit_limit ->
           let audit_limit = clamp ~min_v:1 ~max_v:50 audit_limit in
-          respond_public_read_json_value ~status:`OK request reqd
+          respond_json_value_with_cors ~status:`OK request reqd
             (Channel_gate_connector.reading_status_json
                (Channel_gate_connector.read_connector ~audit_limit connector)))
 
@@ -1350,7 +1350,7 @@ end
 
 let add_routes_with ~slack_app_token_check ~sw ~clock router =
   router
-  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/gate/connector/status" (fun state request reqd ->
+  |> Server_route.get (Server_route.Permission Masc_domain.CanAdmin) "/api/v1/gate/connector/status" (fun state request reqd ->
          handle_gate_connector_status state request reqd
        )
 

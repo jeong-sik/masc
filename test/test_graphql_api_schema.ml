@@ -343,6 +343,7 @@ let test_permission_set_narrowing_denies_reads () =
            Graphql_field_permissions.field_permissions))
     [ "dashboardLogs"
     ; "harnessCorrections"
+    ; "gateConnectors"
     ; "gateConnectorNames"
     ; "gateSlackAppChannels"
     ; "keeperCleanup"

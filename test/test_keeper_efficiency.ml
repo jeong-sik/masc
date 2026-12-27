@@ -262,6 +262,63 @@ let month_tests =
           check int "empty view keepers" 0 (List.length view.KE.keepers);
           check int "empty view days" 0 view.KE.days_covered;
           check int "empty fleet turns" 0 view.KE.fleet.KE.turns_total) )
+  ; ( "read_month_for_reader filters keepers, fleet totals, and days_covered"
+    , `Quick
+    , fun () ->
+      with_masc_root (fun root ->
+          let write_day subdir month day lines =
+            let dir = Filename.concat (Filename.concat root subdir) month in
+            Fs_compat.mkdir_p dir;
+            Fs_compat.save_file
+              (Filename.concat dir (day ^ ".jsonl"))
+              (String.concat "\n" lines ^ "\n")
+          in
+          let month = "2026-06" in
+          write_day "costs" month "01"
+            [ Yojson.Safe.to_string
+                (CL.to_json
+                   (cost_row ~agent:"keeper-vis" ~turn:1 ~input_tokens:100
+                      ~output_tokens:50 ~cost_usd:0.5 Resolved))
+            ; Yojson.Safe.to_string
+                (CL.to_json
+                   (cost_row ~agent:"keeper-hid" ~turn:1 ~input_tokens:900
+                      ~output_tokens:450 ~cost_usd:4.5 Resolved))
+            ];
+          write_day "costs" month "02"
+            [ Yojson.Safe.to_string
+                (CL.to_json
+                   (cost_row ~agent:"keeper-hid" ~turn:2 ~input_tokens:500
+                      ~output_tokens:250 ~cost_usd:2.5 Resolved))
+            ];
+          write_day "tool_calls" month "01"
+            [ Yojson.Safe.to_string (tool_row ~keeper:"keeper-vis" ~duration_ms:200.0 ())
+            ; Yojson.Safe.to_string (tool_row ~keeper:"keeper-hid" ~duration_ms:800.0 ())
+            ];
+          write_day "tool_calls" month "02"
+            [ Yojson.Safe.to_string (tool_row ~keeper:"keeper-hid" ~duration_ms:400.0 ()) ];
+          let full = KE.read_month ~masc_root:root ~month |> Result.get_ok in
+          check int "full days_covered" 2 full.KE.days_covered;
+          check int "full fleet turns_total" 3 full.KE.fleet.KE.turns_total;
+          let scoped =
+            KE.read_month_for_reader
+              ~reads_keeper:(String.equal "keeper-vis")
+              ~masc_root:root ~month
+            |> Result.get_ok
+          in
+          check (list string) "scoped keepers" [ "keeper-vis" ]
+            (List.map (fun (k : KE.keeper_month) -> k.KE.keeper) scoped.KE.keepers);
+          check int "scoped days_covered ignores hidden-only day" 1 scoped.KE.days_covered;
+          check int "scoped fleet turns_total" 1 scoped.KE.fleet.KE.turns_total;
+          near "scoped fleet cost_usd_per_turn" 0.5 scoped.KE.fleet.KE.cost_usd_per_turn;
+          near "scoped fleet calls_per_turn" 1.0 scoped.KE.fleet.KE.calls_per_turn;
+          near "scoped fleet tool_s_per_turn" 0.2 scoped.KE.fleet.KE.tool_s_per_turn;
+          let empty =
+            KE.read_month_for_reader ~reads_keeper:(Fun.const false) ~masc_root:root ~month
+            |> Result.get_ok
+          in
+          check int "empty reader keepers" 0 (List.length empty.KE.keepers);
+          check int "empty reader days_covered" 0 empty.KE.days_covered;
+          check int "empty reader fleet turns_total" 0 empty.KE.fleet.KE.turns_total) )
   ; ( "the counted record_kind is the ledger's own tool call"
     , `Quick
     , fun () ->
@@ -755,6 +812,56 @@ let gateway_spend_tests =
           append_gateway_row costs ~agent:"keeper-a" ~turn:2 ~billing_source:"go-plus"
             ~allowance_usd:0.25 Raw_per_request;
           check int "after an append" 2 (requests ())) )
+  ; ( "read_gateway_spend_window_for_reader filters rows and days_with_rows"
+    , `Quick
+    , fun () ->
+      with_masc_root (fun root ->
+          let costs = costs_store root in
+          let now = Unix.time () in
+          let yesterday = now -. 86_400.0 in
+          let row_at ~ts ~agent ~turn ~billing_source ~allowance_usd =
+            Dated_jsonl.append_at costs ~ts
+              (CL.to_json
+                 ~extra_fields:
+                   (Gateway_spend_fields.to_fields
+                      (Some
+                         { Gateway_spend_fields.billing_source = Some billing_source
+                         ; list_cost_usd = Some 0.1
+                         ; allowance_usd = Some allowance_usd
+                         }))
+                 (cost_row ~agent ~turn ~input_tokens:10 ~output_tokens:5 ~cost_usd:0.0
+                    Raw_per_request))
+          in
+          row_at ~ts:now ~agent:"keeper-vis" ~turn:1 ~billing_source:"go-plus"
+            ~allowance_usd:0.25;
+          row_at ~ts:now ~agent:"keeper-hid" ~turn:1 ~billing_source:"go-plus"
+            ~allowance_usd:0.75;
+          row_at ~ts:yesterday ~agent:"keeper-hid" ~turn:2 ~billing_source:"go"
+            ~allowance_usd:0.50;
+          let full =
+            KE.read_gateway_spend_window ~masc_root:root ~now ~days:2 |> Result.get_ok
+          in
+          check int "full days_with_rows" 2 full.KE.Gateway_spend.days_with_rows;
+          check int "full rows" 3 (List.length full.KE.Gateway_spend.rows);
+          let scoped =
+            KE.read_gateway_spend_window_for_reader
+              ~reads_keeper:(String.equal "keeper-vis")
+              ~masc_root:root ~now ~days:2
+            |> Result.get_ok
+          in
+          check int "scoped days_with_rows excludes hidden-only day" 1
+            scoped.KE.Gateway_spend.days_with_rows;
+          check (list string) "scoped keepers" [ "keeper-vis" ]
+            (List.map (fun (r : KE.Gateway_spend.row) -> r.KE.Gateway_spend.keeper)
+               scoped.KE.Gateway_spend.rows);
+          let empty =
+            KE.read_gateway_spend_window_for_reader
+              ~reads_keeper:(Fun.const false)
+              ~masc_root:root ~now ~days:2
+            |> Result.get_ok
+          in
+          check int "empty reader days_with_rows" 0 empty.KE.Gateway_spend.days_with_rows;
+          check int "empty reader rows" 0 (List.length empty.KE.Gateway_spend.rows)) )
   ; ( "a window needs at least one day and a real time"
     , `Quick
     , fun () ->

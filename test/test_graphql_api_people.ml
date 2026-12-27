@@ -504,6 +504,30 @@ let test_gate_connectors_parity_and_names_cursor_pagination () =
     (imsg |> member "configState" |> member "reason" |> to_string);
   Alcotest.(check bool) "imessageConfig selfChatGuidConfigured" true
     (imsg |> member "imessageConfig" |> member "selfChatGuidConfigured" |> to_bool);
+  (* Query.gateConnectors requires CanAdmin (matching sibling gateConnectorNames
+     and gateSlackAppChannels): both a Worker and an Admin PAT are refused. *)
+  let connectors_probe = "{ gateConnectors { connectorId } }" in
+  let worker_connectors =
+    exec_ok ~config ~caller:(make_worker_caller ~narrowing:Auth.Unnarrowed ()) connectors_probe
+  in
+  Alcotest.(check bool) "a worker gets no gateConnectors data" true
+    (member "data" worker_connectors = `Null
+     || member "gateConnectors" (member "data" worker_connectors) = `Null);
+  Alcotest.(check bool) "a worker is refused gateConnectors" true
+    (List.length (member "errors" worker_connectors |> to_list) >= 1);
+  let admin_pat_caller =
+    let pat_binding =
+      Authz_types.Pat_binding.Pat
+        { Authz_types.Pat_scope.scope = Authz_local_operator.mcp_pat_scope; expires_at = None }
+    in
+    Masc_test_deps.gate_caller ~role:Masc_domain.Admin ~pat_binding "test-admin-pat"
+  in
+  let admin_pat_connectors = exec_ok ~config ~caller:admin_pat_caller connectors_probe in
+  Alcotest.(check bool) "an admin PAT gets no gateConnectors data" true
+    (member "data" admin_pat_connectors = `Null
+     || member "gateConnectors" (member "data" admin_pat_connectors) = `Null);
+  Alcotest.(check bool) "an admin PAT is refused gateConnectors" true
+    (List.length (member "errors" admin_pat_connectors |> to_list) >= 1);
   (* Cursor pagination on gateConnectorNames *)
   Masc.Keeper_connector_names.remember_many ~base_dir:base_path
     ~connector:"w2d-slack-stub" ~scope:Masc.Keeper_connector_names.Channel

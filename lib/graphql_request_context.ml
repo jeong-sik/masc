@@ -203,7 +203,17 @@ let make_live_ctx ~(config : Workspace_utils.config) ~caller ~sources =
         sources.models_metrics ~window_minutes ~bucket_minutes)
     in
     let keeper_costs =
-      answer_each_once (fun window_minutes -> sources.keeper_costs ~window_minutes)
+      answer_each_once (fun window_minutes ->
+        Result.map
+          (fun (view : Keeper_cost_view.t) ->
+            { view with
+              keepers =
+                List.filter
+                  (fun (row : Keeper_cost_view.keeper_row) ->
+                    sources.reads_keeper row.keeper_name)
+                  view.keepers
+            })
+          (sources.keeper_costs ~window_minutes))
     in
     let tool_series =
       answer_each_once (fun (since_hours, width, utc_offset_min, tool_name) ->

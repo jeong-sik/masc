@@ -296,9 +296,10 @@ let keeper_efficiency_query_field =
           let month =
             Keeper_efficiency.month_of_unix_time (Unix.time ())
           in
+          let reads_keeper = live.Graphql_request_context.sources.reads_keeper in
           Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
               Graphql_keeper_costs.ledger_read_result (fun () ->
-                  Keeper_efficiency.read_month ~masc_root ~month)))
+                  Keeper_efficiency.read_month_for_reader ~reads_keeper ~masc_root ~month)))
 
 let keeper_gateway_spend_query_field =
   Schema.io_field "keeperGatewaySpend"
@@ -322,11 +323,12 @@ let keeper_gateway_spend_query_field =
                     retention_days days))
           else
             let masc_root = Workspace.masc_dir live.Graphql_request_context.workspace_config in
+            let reads_keeper = live.Graphql_request_context.sources.reads_keeper in
             Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
               (fun () ->
                 Graphql_keeper_costs.ledger_read_result (fun () ->
-                    Keeper_efficiency.read_gateway_spend_window ~masc_root
-                      ~now:(Unix.time ()) ~days)))
+                    Keeper_efficiency.read_gateway_spend_window_for_reader
+                      ~reads_keeper ~masc_root ~now:(Unix.time ()) ~days)))
 
 let model_settings_query_field =
   Schema.io_field "modelSettings"
@@ -1643,13 +1645,31 @@ let execution =
           | Ok live ->
               (* The rejection ring and the approval queue are both held in
                  memory: no file is read here, so this stays off the I/O
-                 pool. *)
-              Ok
-                (Keeper_gate_tool_events.read
-                   ~base_path:live.Graphql_request_context.workspace_config.base_path
-                   ~window_minutes:
-                     (Graphql_tool_approvals.gate_tool_events_window_minutes window_minutes)
-                   ()))
+                 pool. Both pending approvals and attributed rejections are
+                 filtered by [reads_keeper]; unattributed rejections and raw
+                 storage-error details stay restricted to [CanAdmin]. *)
+              let is_admin =
+                Result.is_ok
+                  (Auth_gate.holds live.Graphql_request_context.caller
+                     Masc_domain.CanAdmin)
+              in
+              let events =
+                Keeper_gate_tool_events.read
+                  ~reads_keeper:live.Graphql_request_context.sources.reads_keeper
+                  ~include_unattributed:is_admin
+                  ~base_path:live.Graphql_request_context.workspace_config.base_path
+                  ~window_minutes:
+                    (Graphql_tool_approvals.gate_tool_events_window_minutes window_minutes)
+                  ()
+              in
+              (match events.approval_queue with
+               | Ok _ -> ()
+               | Error err ->
+                   Log.Keeper.warn
+                     "graphql.gateToolEvents: approval queue unavailable base_path=%s: %s"
+                     live.Graphql_request_context.workspace_config.base_path
+                     (Keeper_approval_queue_result.storage_error_to_string err));
+              Ok events)
     ; Schema.io_field "tuiPreferences"
         ~typ:(Schema.non_null Graphql_runtime_config.tui_preferences_typ)
         ~args:Arg.[]

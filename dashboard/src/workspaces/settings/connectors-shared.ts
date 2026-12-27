@@ -11,7 +11,6 @@ import type { GateConnectorRow } from '../../api/schemas/gate-connectors'
 import {
   authSession,
   canAccessAdmin,
-  canAccessMemberWorkspace,
   currentSessionEpoch,
   isEpochCurrent,
   sessionEpoch,
@@ -170,7 +169,8 @@ export function useConnectorAudit(
 } {
   const session = authSession.value
   const epoch = sessionEpoch.value
-  const canRead = canAccessMemberWorkspace(session)
+  // Audit history comes from /api/v1/gate/connector/status (CanAdmin).
+  const canRead = canAccessAdmin(session)
   const scopeKey = `${epoch}:${connectorId}`
 
   const [state, setState] = useState<ConnectorAuditState>({

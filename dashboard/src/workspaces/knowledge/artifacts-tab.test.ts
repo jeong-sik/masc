@@ -1467,6 +1467,20 @@ describe('ArtifactsTab external sharing', () => {
     expect(listReads()).toBe(2)
   })
 
+  it('invalidates the catalog when the reader leaves before confirmation', async () => {
+    const { idA, idB, blocked, release, listReads } = servePublication('receipt')
+    const view = render(tab(idA))
+    fireEvent.click(await view.findByTestId('artifact-open-draft-btn'))
+    fireEvent.click(await view.findByTestId('artifact-draft-publish-btn'))
+    await waitFor(() => expect(blocked()).toBe(true))
+    view.unmount()
+    await act(async () => { release(); await settle() })
+    expect(listReads()).toBe(1)
+    const reopened = render(tab(idB))
+    await reopened.findByRole('button', { name: /Report.*\br2\b/ })
+    expect(listReads()).toBe(2)
+  })
+
   it('does not refresh the next session with a previous publication receipt', async () => {
     const { idA, idB, blocked, release, listReads } = servePublication('receipt')
     const view = render(tab(idA))

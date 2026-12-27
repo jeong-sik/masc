@@ -31,6 +31,30 @@ function readPart(bytes) {
   return { tuning: score.tracks[0].staves[0].tuning, notes }
 }
 
+async function firstMeasure(page, stage, directory, label) {
+  // Measure the rendered heads in the scrollport, including after the
+  // desktop layout has reduced its entire scroll range to zero.
+  try {
+    const measure = await page.waitForFunction(glyph => {
+      const paper = document.querySelector('.ms-midi-score[open] [data-midi=paper]')
+      const frame = paper.getBoundingClientRect()
+      const notes = [...paper.querySelectorAll('g.at > text')].filter(el => el.textContent === glyph)
+      const visible = notes.length >= 2 && notes.every(el => {
+        const { f, e } = el.getScreenCTM()
+        return f >= frame.top && f < frame.bottom && e >= frame.left && e < frame.right
+      })
+      return visible && { top: paper.scrollTop, limit: paper.scrollHeight - paper.clientHeight, height: paper.clientHeight }
+    }, String.fromCodePoint(engine.model.MusicFontSymbol.NoteheadBlack))
+    const position = await measure.jsonValue()
+    await measure.dispose()
+    console.info('MIDI opening measure', label, position)
+    return position
+  } catch (error) {
+    await stage.screenshot({ path: join(directory, label + '-measure-failure.png') })
+    throw error
+  }
+}
+
 export async function checkMidiScore(page, app, directory) {
   const stage = app.locator('.ms-midi-score[open]')
   const ui = key => stage.locator('[data-midi="' + key + '"]')
@@ -84,6 +108,7 @@ export async function checkMidiScore(page, app, directory) {
     await ui('paper').locator('svg').first().waitFor()
     assert(await ui('paper').evaluate(el => el.matches(':focus')))
     assert(await ui('recovery').isHidden())
+    await firstMeasure(page, stage, directory, 'phone-rebuilt')
   } finally { await page.setViewportSize(prior) }
   await ui('paper').locator('svg').first().waitFor()
   const bytes = await save(page, ui('download'), 'Signal.gp')
@@ -91,20 +116,25 @@ export async function checkMidiScore(page, app, directory) {
   assert.equal(merged.tuning.at(-1), 38)
   assert.deepEqual(merged.notes, [[55, 0, 960], [64, 0, 960]])
   await stage.screenshot({ path: join(directory, 'desktop-midi-score.png') })
+  const wide = await firstMeasure(page, stage, directory, 'desktop-rebuilt')
+  assert.equal(wide.limit, 0)
   try {
     await page.setViewportSize({ width: 390, height: 844 })
     await ui('paper').locator('svg').first().waitFor()
     assert(await stage.evaluate(el => el.scrollWidth <= el.clientWidth + 1))
-    await page.waitForFunction(glyph => {
-      const paper = document.querySelector('.ms-midi-score[open] [data-midi=paper]')
-      const frame = paper.getBoundingClientRect()
-      const notes = [...paper.querySelectorAll('g.at > text')].filter(el => el.textContent === glyph)
-      return notes.length >= 2 && notes.every(el => {
-        const { f, e } = el.getScreenCTM()
-        return f >= frame.top && f < frame.bottom && e >= frame.left && e < frame.right
-      })
-    }, String.fromCodePoint(engine.model.MusicFontSymbol.NoteheadBlack))
+    const narrow = await firstMeasure(page, stage, directory, 'phone-again')
     await stage.screenshot({ path: join(directory, 'phone-midi-score.png') })
+    assert(narrow.top > 0)
+    await ui('paper').press('Home')
+    await page.waitForFunction(() => document.querySelector('.ms-midi-score[open] [data-midi=paper]').scrollTop === 0)
+    await page.setViewportSize({ width: 390, height: 800 })
+    const manual = await ui('paper').evaluate(async el => {
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+      return { top: el.scrollTop, height: el.clientHeight }
+    })
+    assert(manual.height < narrow.height)
+    assert.equal(manual.top, 0)
+    console.info('MIDI kept the reader’s position after Home', manual)
     const before = await ui('paper').boundingBox()
     await ui('focus').click()
     assert(await ui('settings').isHidden())

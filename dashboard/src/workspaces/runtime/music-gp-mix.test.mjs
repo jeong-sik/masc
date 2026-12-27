@@ -3,7 +3,7 @@ import { expect, it } from 'vitest'
 import * as engine from '@coderline/alphatab'
 import * as zip from 'fflate'
 import { importMidiSource, midiSourcePattern, tempoEvent } from '../../../../tools/alphatex/midi-source.mjs'
-import { mixPath, performedSteps, stepped } from '../../../../tools/alphatex/score-mix.mjs'
+import { mixPath, performedSteps, stepped, stripAt } from '../../../../tools/alphatex/score-mix.mjs'
 import { openGpArchive } from '../../../../tools/alphatex/studio-web/gp-archive.mjs'
 import { writtenMusic } from '../../../../tools/alphatex/studio-web/gp-composition.mjs'
 import { writtenNote } from '../../../../tools/alphatex/studio-web/gp-composition-audition.mjs'
@@ -12,7 +12,7 @@ import { editMix } from '../../../../tools/alphatex/studio-web/gp-mix-edit.mjs'
 import { editSound } from '../../../../tools/alphatex/studio-web/gp-sound-change.mjs'
 import { copyTrack } from '../../../../tools/alphatex/studio-web/gp-track-copy.mjs'
 import { moveTrack, removeTrack } from '../../../../tools/alphatex/studio-web/gp-track-order.mjs'
-import { copyWritten, moveWritten, pasteWritten } from '../../../../tools/alphatex/studio-web/gp-range.mjs'
+import { copyWritten, deleteWritten, moveWritten, pasteWritten } from '../../../../tools/alphatex/studio-web/gp-range.mjs'
 import { editMeasure } from '../../../../tools/alphatex/studio-web/gp-rhythm.mjs'
 
 const deps = { engine, zip }
@@ -127,13 +127,46 @@ it('copies, moves and removes mixer points with their tracks and measures', () =
   const block = copyWritten(a.current, 1, 1)
   a.edit(moveWritten(1, 1, 0))
   a.edit(pasteWritten(block, 2))
-  expect(reopen(a).current.mix.map(p => [p.bar, p.value])).toEqual([[0, 96], [2, 96]])
+  const copy = reopen(a)
+  expect(copy.current.mix.filter(p => p.position === 0.25).map(p => [p.bar, p.value])).toEqual([[0, 96], [2, 96]])
+  const after = copy.performance()
+  const setting = cc(events(after.bytes), 10)
+  const base = stripAt(copy.current.score.tracks[0], 'pan')
+  expect(after.bars.map(b => setting.findLast(([t]) => t <= b.tick)[1])).toEqual([base, base, base, 96])
+  expect(after.bars.map(b => setting.findLast(([t]) => t < b.end)[1])).toEqual([96, base, 96, 96])
   a.undo()
   a.undo()
   expect(a.current.mix).toEqual([pan])
   a.edit(editMix(pan, null))
   expect(zip.unzipSync(a.current.bytes)[mixPath]).toBeUndefined()
   expect(reopen(a).current.mix).toEqual([])
+})
+
+it('carries a held level to the remaining music when the mark moves or is deleted', () => {
+  const a = editor()
+  a.edit(editMix(null, { ...volume, linear: false }))
+  for (const edit of [moveWritten(0, 0, 3), deleteWritten(0, 0)]) {
+    a.edit(edit)
+    const result = reopen(a).performance()
+    const level = cc(events(result.bytes), 7)
+    for (const bar of result.bars) expect(level.findLast(([tick]) => tick <= bar.tick)[1]).toBe(32)
+    a.undo()
+  }
+})
+
+it('clips a ramp at both ends without making a later change in the destination its new target', () => {
+  const a = editor()
+  a.edit(editMix(null, volume))
+  const end = { ...volume, bar: 2, value: 96, linear: false }
+  a.edit(editMix(null, end))
+  const middle = copyWritten(a.current, 1, 1)
+  a.edit(editMix(end, { ...end, value: 120 }))
+  a.edit(pasteWritten(middle, 0))
+  const after = reopen(a).performance()
+  const levels = cc(events(after.bytes), 7)
+  const heard = tick => levels.findLast(([t]) => t <= tick)[1]
+  expect(after.bars.map(bar => heard(bar.tick))).toEqual([64, 32, 76, 120])
+  expect(heard(after.bars[0].end - 1)).toBe(95)
 })
 
 it('refuses an edit that would exceed the archive reader total after adding mix data', () => {

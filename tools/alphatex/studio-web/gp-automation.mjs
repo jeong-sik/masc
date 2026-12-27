@@ -1,4 +1,4 @@
-import { byTime, offsetIn, stepped, stripAt, writtenBars } from '../score-mix.mjs'
+import { byTime, stepped, stripAt, writtenBars } from '../score-mix.mjs'
 import { editMix } from './gp-mix-edit.mjs'
 import { editSound, initialSound, soundPoints } from './gp-sound-change.mjs'
 import { setAutomation, tempoAt } from './gp-measures.mjs'
@@ -84,13 +84,4 @@ export function automationLane(current, engine, track, kind) {
   }
 }
 
-export function valueAt(lane, pos) {
-  const { points, bars, base } = lane
-  const index = points.findLastIndex(p => byTime(p, pos) <= 0)
-  if (index < 0) return base
-  const previous = points[index], next = points[index + 1]
-  if (!previous.linear || !next) return previous.value
-  const tick = p => bars[p.bar].tick + offsetIn(bars[p.bar], p.position)
-  const until = tick(next) - tick(previous)
-  return previous.value + (until ? Math.trunc((next.value - previous.value) * (tick(pos) - tick(previous)) / until) : 0)
-}
+export { valueAt } from '../score-mix.mjs'

@@ -5,6 +5,13 @@ const storageKey = 'masc.music.gp.shortcuts'
 const fixedKeys = new Set(['r'])
 const letters = Array.from('abcdefghijklmnopqrstuvwxyz').filter(key => !fixedKeys.has(key))
 const allowed = new Set(letters.flatMap(key => [key, 'shift+' + key]))
+const defaults = new Map([['panel.performance', 'shift+f']])
+function effectiveKeys(bindings) {
+  const keys = new Map(bindings)
+  for (const [id, key] of defaults)
+    if (!keys.has(id) && ![...keys.values()].includes(key)) keys.set(id, key)
+  return keys
+}
 const display = key => key ? key.toUpperCase().replace('SHIFT+', 'Shift + ') : '지정 안 함'
 const clean = text => text.normalize('NFC').toLowerCase().replace(/[\s·_-]+/gu, '')
 
@@ -52,7 +59,7 @@ function layout(host) {
   return { dialog, ui }
 }
 
-export function commandPalette(host, { commands, focus, commit, fail }) {
+export function commandPalette(host, { commands, focus, commit, fail, keysChanged }) {
   let opened, bindings, issue
   try { bindings = readBindings() }
   catch (error) {
@@ -60,6 +67,7 @@ export function commandPalette(host, { commands, focus, commit, fail }) {
     issue = '단축키를 읽지 못했습니다. ' + error.message
   }
 
+  let keys = effectiveKeys(bindings)
   function destroy() {
     if (!opened) return
     const { dialog } = opened
@@ -91,6 +99,9 @@ export function commandPalette(host, { commands, focus, commit, fail }) {
       const current = found[index]
       ui.binding.disabled = !current
       ui.binding.value = current && bindings.get(current.id) || ''
+      ui.binding.options[0].textContent = current && defaults.has(current.id) &&
+          ![...bindings].some(([id, value]) => id !== current.id && value === defaults.get(current.id))
+        ? '기본값 · ' + display(defaults.get(current.id)) : '지정 안 함'
       if (!row) {
         ui.search.removeAttribute('aria-activedescendant')
         say('일치하는 명령이 없습니다.')
@@ -125,7 +136,7 @@ export function commandPalette(host, { commands, focus, commit, fail }) {
         const label = document.createElement('span')
         label.textContent = item.label
         const hint = document.createElement('small')
-        hint.textContent = item.reason || (bindings.has(item.id) ? display(bindings.get(item.id)) : '')
+        hint.textContent = item.reason || (keys.has(item.id) ? display(keys.get(item.id)) : '')
         row.append(label, hint)
         row.onclick = () => { choose(index); activate(index) }
         return row
@@ -138,6 +149,8 @@ export function commandPalette(host, { commands, focus, commit, fail }) {
       if (next.size) window.localStorage.setItem(storageKey, JSON.stringify([...next]))
       else window.localStorage.removeItem(storageKey)
       bindings = next
+      keys = effectiveKeys(bindings)
+      keysChanged?.(keys)
       issue = ''
       filter(found[active]?.id)
       say(message)
@@ -154,7 +167,7 @@ export function commandPalette(host, { commands, focus, commit, fail }) {
       const next = new Map(bindings)
       if (key) next.set(item.id, key)
       else next.delete(item.id)
-      try { save(next, key ? item.label + ' · ' + display(key) : '이 명령의 단축키를 지웠습니다.') }
+      try { save(next, key ? item.label + ' · ' + display(key) : '직접 지정한 단축키를 지웠습니다.') }
       catch (error) {
         ui.binding.value = bindings.get(item.id) ?? ''
         say('단축키를 저장하지 못했습니다. ' + error.message)
@@ -194,7 +207,7 @@ export function commandPalette(host, { commands, focus, commit, fail }) {
     }
     if (event.metaKey || event.ctrlKey) return false
     const chord = (event.shiftKey ? 'shift+' : '') + key
-    const pair = [...bindings].find(([, value]) => value === chord)
+    const pair = [...keys].find(([, value]) => value === chord)
     if (!pair) return false
     event.preventDefault()
     if (event.repeat || !commit()) return true
@@ -206,5 +219,5 @@ export function commandPalette(host, { commands, focus, commit, fail }) {
     } catch (error) { fail(error) }
     return true
   }
-  return { open, handle, destroy }
+  return { open, handle, destroy, get keys() { return keys } }
 }

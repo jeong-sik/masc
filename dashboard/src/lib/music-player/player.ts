@@ -249,7 +249,10 @@ export class MusicPlayer {
       const basis: FrameBasis = timing.basis
       const changed = !this.basis || this.basis.rate !== basis.rate || this.basis.fixedBpm !== basis.fixedBpm
       const countIn = wish.countIn && (this.start?.counts ?? (!changed || this.counting))
-      const score = songOf(id, smf, map, { ...wish, speed, countIn }, this.start?.tick ?? this.tick)
+      // Solo keeps the score clock, count-in and optional click. Suppress
+      // note events before instrument loading and loop restoration.
+      const parts = this.backing?.solo ? { ...smf, messages: [] } : smf
+      const score = songOf(id, parts, map, { ...wish, speed, countIn }, this.start?.tick ?? this.tick)
       await Promise.all(instrumentsOf(score).map(instrument => this.bring(line, instrument)))
       // The song that was to be changed can have ended meanwhile.
       if (!latest() || !this.busy) return

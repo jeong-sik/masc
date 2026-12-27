@@ -9,6 +9,7 @@ import { laneAddonsRelayData } from '../src/test-support/lane-addons-graphql.ts'
 import { scorePerformance } from '../../tools/alphatex/score-performance.mjs'
 import { describePerformance } from '../../tools/alphatex/studio-performance.mjs'
 import { inspectAsciiTab } from '../../tools/alphatex/studio-web/ascii-tab.mjs'
+import { checkBacking } from './theme-music-backing.mjs'
 
 const installation = 'studio-preview'
 const lane = { instance_id: 'music-worker', incarnation: 'fixture' }
@@ -135,6 +136,8 @@ export async function checkStudioPage(parent, { prefix, url, serveScore, directo
     assert(peak > 29000 && peak < 30000)
     assert(fonts.length > 0)
     await wave('close').click()
+    await checkBacking(page, app, url, directory, audio, song.bars)
+    assert.equal(imports.length, 1)
     await el('gpEditor').click()
     const gp = key => app.locator('[data-gp="' + key + '"]')
     await gp('format').selectOption('txt')

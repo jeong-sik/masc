@@ -1,124 +1,101 @@
 name: Alphatex native harnesses
 
-# tools/alphatex/native holds the macOS audio/MIDI Swift sources. They are
-# compiled by their own Node harnesses, which invoke `xcrun swiftc`; nothing
-# else in CI runs this set of probes. The JavaScript suite exercises Studio
-# imports and the installed bundle, including on browser-only pull requests.
-on:
-  workflow_dispatch: {}
-  # PR type-check selects the entire stack's diff at the top, including
-  # when only a lower layer touches this package.
-  workflow_call: {}
-
+# One-off comparison, only on ci/verify-coremidi-lifetime-6198.
+on: workflow_dispatch
 permissions:
   contents: read
 
-concurrency:
-  # Cancelling a caller on the same head can cancel required PR checks.
-  # Only independent manual runs can replace one another.
-  group: alphatex-native-${{ github.event_name == 'workflow_dispatch' && github.ref || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
-
 jobs:
-  native:
-    name: Compile and run the alphatex native harnesses
+  compare:
     runs-on: macos-26
-    timeout-minutes: 45
+    timeout-minutes: 6
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          # Read the actual PR merge and both parents without a file-list API.
-          fetch-depth: 2
-      - name: Check the inputs to the Swift probes
-        id: scope
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          STACK_JSON: ${{ toJSON(github.event.pull_request.stack) }}
-        run: python3 scripts/ci/alphatex_native_scope.py >> "$GITHUB_OUTPUT"
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "24"
-      - name: Swift toolchain
-        run: xcrun swiftc --version
-      - name: Install the SoundFont synthesis library
+      - name: Compare independent CoreMIDI clients on one host
+        shell: bash
         run: |
-          brew install fluid-synth
-          python3 - <<'PY'
-          import ctypes
-          import ctypes.util
-          path = ctypes.util.find_library('fluidsynth')
-          if not path:
-              raise RuntimeError('FluidSynth library unavailable to Python')
-          library = ctypes.CDLL(path)
-          library.fluid_version_str.restype = ctypes.c_char_p
-          print('FluidSynth', library.fluid_version_str().decode())
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          sw_vers
+          xcrun swiftc --version
+          cat > Client.swift <<'SWIFT'
+          import CoreMIDI
+          import Foundation
+          var client = MIDIClientRef()
+          let before = DispatchTime.now().uptimeNanoseconds
+          let status = MIDIClientCreateWithBlock("MASC CI client" as CFString, &client, { _ in })
+          print(before, status)
+          fflush(stdout)
+          if status == noErr {
+              _ = readLine()
+              // Reproduce the exit of one independently compiled harness.
+              let closed = MIDIClientDispose(client)
+              guard closed == noErr else { exit(2) }
+              print(DispatchTime.now().uptimeNanoseconds)
+          }
+          SWIFT
+          xcrun swiftc -O Client.swift -framework CoreMIDI -o client
+          cat > compare.py <<'PY'
+          import os, subprocess as sp, time
+          def connect():
+              proc = sp.Popen(["./client"], stdin=sp.PIPE, stdout=sp.PIPE, text=True)
+              before, status = map(int, proc.stdout.readline().split())
+              return proc, before, status
+          def close(proc):
+              out, _ = proc.communicate(input="\n", timeout=6)
+              if proc.returncode:
+                  raise SystemExit("the test client failed to close")
+              return int(out) if out.strip() else None
+          def server():
+              answer = sp.run(["pgrep", "-x", "MIDIServer"], text=True, capture_output=True)
+              if answer.returncode not in (0, 1):
+                  raise SystemExit("pgrep failed")
+              return answer.stdout.split()
+          group = os.environ["CONDITION"]
+          print("condition gap_ms elapsed_ms same_server status", flush=True)
+          for gap in (1000, 4750, 4950, 5000, 5050, 5100, 5150, 5200, 5300, 5400, 5750, 7500):
+              previous, _, status = connect()
+              if status:
+                  raise SystemExit(f"the preceding client could not start ({status})")
+              first = server()
+              stopped = close(previous)
+              time.sleep(gap / 1000)
+              current, started, status = connect()
+              second = server()
+              close(current)
+              print(group, gap, round((started - stopped) / 1e6, 2), first == second if first else "unobserved", status, flush=True)
+              if group == "held" and (status or (first and first != second)):
+                  raise SystemExit("the client lost the server during the native suite")
           PY
-      - name: Install the terminal package dependencies
-        working-directory: tools/alphatex
-        run: |
-          set -euo pipefail
-          corepack enable
-          corepack prepare pnpm@12.26.0 --activate
-          pnpm install --frozen-lockfile
-      - name: Native Swift harnesses
-        if: steps.scope.outputs.web_only != 'true'
-        run: |
-          set -euo pipefail
-          shopt -s nullglob
-          harnesses=(tools/alphatex/native/test-*.mjs)
-          if (( ${#harnesses[@]} == 0 )); then
-            echo "::warning::No test-*.mjs harness under tools/alphatex/native on this ref."
-            echo "SKIP native harnesses: none on this ref."
-            echo "The alphatex native Swift transport harnesses are carried by the"
-            echo "#43719 music stack; this step runs them as soon as they are on the ref."
-            exit 0
-          fi
-          build_wave_exporter() {
-            local native=tools/alphatex/native
-            xcrun swiftc -parse-as-library -D MIDI_LIBRARY -O \
-              "$native/WaveArrangement.swift" "$native/WaveLoopClock.swift" \
-              "$native/SourceAudioClock.swift" "$native/CaptureAudioClock.swift" \
-              "$native/PulseAudioClock.swift" "$native/PulseLoopClock.swift" \
-              "$native/MidiTransport.swift" "$native/UmpTransport.swift" \
-              "$native/UmpOutput.swift" "$native/UmpRegions.swift" \
-              "$native/HybridMidiTransport.swift" "$native/UmpLoopTransport.swift" \
-              "$native/UmpState.swift" -o "$1" \
-              -framework AVFoundation -framework CoreAudio -framework CoreMIDI
+          cat > owner.swift <<'SWIFT'
+          import CoreMIDI
+          import Foundation
+          var owner = MIDIClientRef()
+          let rc = MIDIClientCreate("MASC CI tests" as CFString, nil, nil, &owner)
+          guard rc == noErr else {
+              FileHandle.standardError.write(Data("CoreMIDI test client failed (\(rc))\n".utf8))
+              exit(1)
           }
-          wave_root=
-          wave_binary=
-          run_harness() {
-            case "${1##*/}" in
-              test-wave-export.mjs|test-soundfont-wave-export.mjs)
-                # Share one build in this job. Each Node process creates its own results.
-                if [[ -z "$wave_root" ]]; then
-                  wave_root="$(mktemp -d)" || return
-                  trap 'rm -rf -- "$wave_root"' EXIT
-                  echo "Building the shared Wave exporter"
-                  time build_wave_exporter "$wave_root/music-arrangement" || return 1
-                  wave_binary="$wave_root/music-arrangement"
-                fi
-                # A failed compiler can leave a partial file behind.
-                [[ -n "$wave_binary" ]] || return 1
-                node "$1" "$wave_binary" "$wave_root/${1##*/}.results"
-                ;;
-              *) node "$1" ;;
-            esac
-          }
-          status=0
-          for harness in "${harnesses[@]}"; do
-            name="$(basename "$harness")"
-            echo "::group::$name"
-            if run_harness "$harness"; then
-              echo "PASS $name"
+          let suite = Process()
+          suite.executableURL = URL(fileURLWithPath: "/bin/bash")
+          suite.arguments = ["--noprofile", "--norc", "-e", "-o", "pipefail", CommandLine.arguments[1]]
+          try suite.run()
+          suite.waitUntilExit()
+          exit(suite.terminationReason == .exit ? suite.terminationStatus : 128 + suite.terminationStatus)
+          SWIFT
+          printf '%s\n' 'printf "after failure\\n" >> should-not-run' > unexpected.sh
+          printf '%s\n' 'exit 17' 'source unexpected.sh' > 'nonzero exit.sh'
+          printf '%s\n' 'false | true' 'source unexpected.sh' > 'bad pipeline.sh'
+          printf '%s\n' 'CONDITION=held python3 compare.py' > 'measure clients.sh'
+          CONDITION=unheld python3 compare.py
+          xcrun swift owner.swift 'measure clients.sh'
+          for arg in 'nonzero exit.sh' 'bad pipeline.sh'; do
+            result=0
+            xcrun swift owner.swift "$arg" || result=$?
+            if [[ "$arg" == 'nonzero exit.sh' ]]; then
+              test "$result" = 17
             else
-              echo "FAIL $name" >&2
-              status=1
+              test "$result" = 1
             fi
-            echo "::endgroup::"
+            test ! -f should-not-run
+            echo "$arg produced $result"
           done
-          exit "$status"
-      - name: Alphatex JavaScript suite
-        working-directory: tools/alphatex
-        run: node --test test/*.test.mjs

@@ -37,16 +37,11 @@ val revision : run_record -> int
 
 val run_record_to_json : run_record -> Yojson.Safe.t
 
-(** What {!list} found: [total] is every run there is, [shown] the most
-    recently updated ones, newest first. *)
-type run_listing = {
-  total : int;
-  shown : run_record list;
-}
+type run_listing
 
-(** [{"count": total, "shown": n, "runs": [...]}]. A row is the record without
-    its plan text: [task_id], [revision], [agent_name] (string or null), [plan_bytes] (the
-    plan's length, 0 when none was written), [created_at], [updated_at]. *)
+(** [count] counts readable runs. [shown] counts the [runs] returned, each
+    with [plan_bytes] in place of its body. [unreadable_count] counts
+    failures, with [unreadable_task_ids] in task ID order. *)
 val run_listing_to_json : run_listing -> Yojson.Safe.t
 
 (** {1 Path builders} *)
@@ -91,10 +86,10 @@ val get :
   task_id:string ->
   (Yojson.Safe.t, error) result
 
-(** The [limit] most recently updated runs under {!runs_dir}, newest first,
-    and how many runs there are. A run whose [updated_at] does not parse comes
-    after every one that does. [limit] below 1 shows none. *)
-val list : Workspace_utils.config -> limit:int -> run_listing
+(** Newest readable runs first. A timestamp that does not parse sorts last.
+    [limit] applies separately to the readable runs and the unreadable IDs.
+    Failure to enumerate the store returns an error. *)
+val list : Workspace_utils.config -> limit:int -> (run_listing, error) result
 
 val runs_dirname : string
 (** The directory runs sit in below [<base>/.masc]. *)

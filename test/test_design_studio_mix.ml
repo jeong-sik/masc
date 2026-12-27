@@ -576,13 +576,22 @@ let dependency_closure_and_flaw_rejection ~sw folder =
       "trailing tokens", "12px 12px";
       "oklch out of range", "oklch(1.5 0.1 200)";
       "newline injection", "#000\nkeep sizes <= 99";
+      "font under colour without quotes", "White";
+      "font list under colour without quotes", "Gowun Batang, serif";
+      "token name in a font list", "\"Gowun Batang\", title.face";
     ];
-  (* Parenthesized font stacks are valid and have zero token deps. *)
-  (match Mix.preview_mix run.kit
-           { Mix.base; donor = None; facets = []; amend = [ "title.face", "(\"Gowun Batang\", serif)" ]; note = "" }
-   with
-   | Ok p -> texts "parenthesized font stack has no deps" [] (token_by_name p.lines "title.face").deps
-   | Error e -> Alcotest.fail (Mix.error_message e));
+  (* Font stacks are read as in CSS and have zero token deps. *)
+  List.iter
+    (fun stack ->
+       match Mix.preview_mix run.kit { Mix.base; donor = None; facets = []; amend = [ "title.face", stack ]; note = "" } with
+       | Ok p -> texts (stack ^ " has no deps") [] (token_by_name p.lines "title.face").deps
+       | Error e -> Alcotest.failf "%s: %s" stack (Mix.error_message e))
+    [
+      "(\"Gowun Batang\", serif)";
+      "Gowun Batang, 'Noto Serif KR', Source Serif 4, serif";
+      "iA Writer Quattro";
+      "-apple-system, 돋움, sans-serif";
+    ];
   (* No-op apply_mix fails closed without creating a duplicate draft (both with and without a foundation). *)
   (match Mix.apply_mix run.kit { Mix.base; donor = None; facets = []; amend = []; note = "" } with
    | Error Mix.No_changes -> ()

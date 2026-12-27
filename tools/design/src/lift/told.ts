@@ -1,6 +1,6 @@
 // What did not come along from where a foundation was read, in sentences.
 import { cssName } from '../css.ts'
-import type { Span, Value } from '../expression.ts'
+import { GENERIC, type Span, type Value } from '../expression.ts'
 import type { Outcome } from '../loss.ts'
 import { deep, termsOf } from '../syntax.ts'
 import type { Comes } from './ask.ts'
@@ -10,7 +10,7 @@ import type { Sort } from './decides.ts'
 import type { Line } from './draft.ts'
 import { wasMade } from './lines.ts'
 import { pictured, type Readings } from './readings.ts'
-import { GENERIC, isVivid, textOf } from './value.ts'
+import { isVivid, textOf } from './value.ts'
 import { grown, stepsOf, type Stop, TABLET } from './widths.ts'
 
 /** One sentence, and all that it is said of. */

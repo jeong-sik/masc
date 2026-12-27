@@ -1,10 +1,10 @@
 // The values of design tokens: which of them a line of a foundation can hold,
 // what each is for, and how CSS writes it.
-import { refuse } from '../expression.ts'
+import { GENERIC, refuse } from '../expression.ts'
 import type { Sort } from './decides.ts'
 import { type Branch, DEEPEST, isBranch, isList, type Json, pointed, targetOf, type Token, type Tokens, under } from './dtcg.ts'
 import { namedAfter } from './kept.ts'
-import { GENERIC, tried } from './value.ts'
+import { tried } from './value.ts'
 
 /** One value of a token. */
 export interface Part {

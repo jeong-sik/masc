@@ -20,6 +20,9 @@ export type Expression =
   | { readonly kind: 'range'; readonly narrow: Expression; readonly wide: Expression }
   | { readonly kind: 'call'; readonly name: keyof typeof CALLS; readonly inputs: readonly Expression[] }
 
+/** The words of CSS for a kind of font. One of them stands for whatever font a machine has of it. */
+export const GENERIC: ReadonlySet<string> = new Set(['serif', 'sans-serif', 'monospace', 'cursive', 'fantasy', 'system-ui', 'ui-serif', 'ui-sans-serif', 'ui-monospace', 'ui-rounded', 'math', 'emoji', 'fangsong'])
+
 /** The functions whose inputs can be other names, and how many each takes. */
 const CALLS = { mix: 3, alpha: 2, over: 3, clear: 3, shadow: 4 } as const
 const isCall = (name: string): name is keyof typeof CALLS => Object.hasOwn(CALLS, name)
@@ -34,10 +37,15 @@ type Token =
   | { readonly kind: 'number'; readonly value: number; readonly unit: Unit }
   | { readonly kind: 'word'; readonly text: string }
   | { readonly kind: 'text'; readonly text: string }
+  /** Words that cannot be the name of a line, such as `Noto Sans KR`. */
+  | { readonly kind: 'bare'; readonly text: string }
   | { readonly kind: 'hex'; readonly text: string }
   | { readonly kind: 'mark'; readonly text: string }
 
-const TOKEN = /\s*(?:(\.\.)|(#[0-9a-zA-Z]+)|(\d+(?:\.\d+)?|\.\d+)([a-zA-Z%]*)|([a-z][a-z0-9-]*(?:\.[a-z0-9][a-z0-9-]*)*)|"([^"]*)"|([-+*/(),|:]))/y
+// As in CSS, all that is beyond ASCII is a letter.
+const TOKEN = /\s*(?:(\.\.)|(#[0-9a-zA-Z]+)|(\d+(?:\.\d+)?|\.\d+)([a-zA-Z%]*)|([a-z][a-z0-9-]*(?:\.[a-z0-9][a-z0-9-]*)*)(?![\w\u0080-\uffff])|"([^"]*)"|'([^'"]*)'|([a-zA-Z_\u0080-\uffff][\w\u0080-\uffff-]*(?:\s+[\w\u0080-\uffff][\w\u0080-\uffff-]*)*)|([-+*/(),|:]))/y
+/** So much of a text is said again, for its writer to find the place. */
+const SAID = 24
 
 export function tokens(text: string): Token[] {
   const found: Token[] = []
@@ -45,8 +53,8 @@ export function tokens(text: string): Token[] {
   while (TOKEN.lastIndex < text.trimEnd().length) {
     const from = TOKEN.lastIndex
     const m = TOKEN.exec(text)
-    if (!m) return refuse(`cannot read "${text.slice(from).trim().slice(0, 24)}"`)
-    const [, range, hex, number, unit = '', word, quoted, mark] = m
+    if (!m) return refuse(`cannot read "${text.slice(from).trim().slice(0, SAID)}"`)
+    const [, range, hex, number, unit = '', word, double, quoted = double, bare, mark] = m
     if (range) found.push({ kind: 'mark', text: '..' })
     else if (hex) found.push({ kind: 'hex', text: hex })
     else if (number !== undefined) {
@@ -56,6 +64,7 @@ export function tokens(text: string): Token[] {
       found.push({ kind: 'number', value, unit: known })
     } else if (word) found.push({ kind: 'word', text: word })
     else if (quoted !== undefined) found.push({ kind: 'text', text: quoted })
+    else if (bare) found.push({ kind: 'bare', text: bare })
     else if (mark) found.push({ kind: 'mark', text: mark })
   }
   return found
@@ -64,11 +73,15 @@ export function tokens(text: string): Token[] {
 // -- One value. --
 
 const number = (value: number, unit: Unit = ''): Span => ({ kind: 'number', unit, narrow: value, wide: value })
+/** CSS takes `Serif` for the kind of font, too. */
+const familyOf = (words: string): string => (GENERIC.has(words.toLowerCase()) ? words.toLowerCase() : words)
 
 class Reader {
   private at = 0
   private readonly list: readonly Token[]
-  constructor(list: readonly Token[]) { this.list = list }
+  /** Whether a font can stand here without quotes. */
+  private readonly isType: boolean
+  constructor(list: readonly Token[], isType: boolean) { this.list = list; this.isType = isType }
 
   peek(): Token | undefined { return this.list[this.at] }
   next(): Token { return this.list[this.at++] ?? refuse('the value ends too early') }
@@ -76,6 +89,12 @@ class Reader {
   takes(mark: string): boolean { if (!this.sees(mark)) return false; this.at++; return true }
   wants(mark: string): void { if (!this.takes(mark)) refuse(`expected "${mark}" here`) }
   get done(): boolean { return this.at >= this.list.length }
+
+  /** One word in small letters is the name of a line. With a comma after it, it is a font, since nothing else is listed. */
+  whole(): Expression {
+    const after = this.list.slice(this.sees('-') ? 1 : 0).find(t => t.kind !== 'word' && t.kind !== 'bare')
+    return this.isType && after?.kind === 'mark' && after.text === ',' ? this.face(this.font()) : this.range()
+  }
 
   range(): Expression {
     const narrow = this.sum()
@@ -111,22 +130,30 @@ class Reader {
         return colour ? { kind: 'value', value: { kind: 'colour', colour } } : refuse(`${token.text} is not a colour`)
       }
       case 'text': return this.face(token.text)
+      case 'bare': return this.isType ? this.face(familyOf(token.text)) : refuse(`"${token.text.slice(0, SAID)}" is no value and no name of a line. A name has small letters, and a font stands in quotes or under "type"`)
       case 'word': return this.sees('(') ? this.call(token.text) : { kind: 'name', name: token.text }
       case 'mark': return refuse(`there is no value before "${token.text}"`)
     }
   }
 
-  // Families are listed from the first choice to the last, the generic one bare.
+  // Families are listed from the first choice to the last.
   private face(first: string): Expression {
     const families = [first]
-    while (this.takes(',')) {
-      const token = this.next()
-      if (token.kind !== 'text' && token.kind !== 'word') return refuse('write a font family in quotes, or a generic one such as serif, sans-serif or monospace')
-      families.push(token.text)
-    }
+    while (this.takes(',')) families.push(this.font())
     // These would end the name, or the whole style, where it is written into the page.
     if (families.some(family => /[\\<\u0000-\u001f\u007f]/.test(family))) return refuse('the name of a font family has no backslash, no "<" and no control character in it')
     return { kind: 'value', value: { kind: 'face', families } }
+  }
+
+  /** A family as a list of CSS has it: in quotes, or as words, which can begin as `-apple-system` does. */
+  private font(): string {
+    const first = this.peek(), words: string[] = []
+    if (first?.kind === 'text') { this.at++; return first.text }
+    const hyphen = this.takes('-') ? '-' : ''
+    for (let word = this.peek(); word?.kind === 'word' || word?.kind === 'bare'; word = this.peek()) { this.at++; words.push(word.text) }
+    const line = words.find(word => word.includes('.'))
+    if (line) return refuse(`${line} is the name of a line, and stands alone. A list has the names of fonts`)
+    return words.length ? familyOf(hyphen + words.join(' ')) : refuse('a list has the names of fonts, with commas between them. Where one cannot be read, write it in quotes')
   }
 
   /** A number, with what one of it comes to in each unit that it can have. */
@@ -172,12 +199,12 @@ class Reader {
 // Every bracket and every minus is read by a call within a call, and thousands of those have no room.
 const MOST_TOKENS = 1000
 
-/** Reads one whole value. */
-export const readValue = (text: string): Expression => {
-  const words = tokens(text), reader = new Reader(words)
+/** Reads one whole value. Under `type` a font needs no quotes. */
+export const readValue = (text: string, isType = false): Expression => {
+  const words = tokens(text), reader = new Reader(words, isType)
   if (words.length > MOST_TOKENS) return refuse(`a value is made of ${MOST_TOKENS} numbers, words and marks at most`)
   if (reader.done) return refuse('there is no value')
-  const value = reader.range()
+  const value = reader.whole()
   return reader.done ? value : refuse('something is left over after the value')
 }
 

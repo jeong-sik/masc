@@ -1,10 +1,10 @@
 // What the lists and tables of a design file say of its values. A heading tells
 // which group they belong to, by the names that the format has for the groups.
+import { GENERIC } from '../expression.ts'
 import type { Json, Token } from './dtcg.ts'
 import { worded } from './decisions.ts'
 import { type Cell, type Entry, propertyOf, VALUE } from './prose.ts'
 import { DARK } from './themes.ts'
-import { GENERIC } from './value.ts'
 
 /** Each with the type that the Design Tokens Format has for its values. The format of these files has no group for shadows, and many of them have a table. */
 export const GROUPS = { colors: 'color', typography: 'typography', rounded: 'dimension', spacing: 'dimension', shadows: 'shadow', motion: 'transition' } as const

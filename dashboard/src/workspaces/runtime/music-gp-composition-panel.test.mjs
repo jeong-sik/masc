@@ -42,7 +42,7 @@ it('selects the heard beats for a swing comparison but edits the full written me
   expect(notes.map(n => n.start)).toEqual([0, 640, 960, 1600])
   const ref = { id: 'separate', title: 'My sketch', kind: 'midi', ppq: 960, parts: [], meters: [],
     tracks: [{ id: 'part', name: 'Test', channel: 0,
-      notes: notes.slice(0, 2).map(n => ({ ...n, tick: n.start, pitch: n.pitch + 2 })) }] }
+      notes: notes.slice(0, 3).map(n => ({ ...n, tick: n.start, pitch: n.pitch + 2 })) }] }
   const { host, field, compare, update, player, command, apply, fail } = mount(archive, ref)
   const before = archive.current
   update(pair)
@@ -50,6 +50,13 @@ it('selects the heard beats for a swing comparison but edits the full written me
   expect(field('passage').textContent).toContain('1마디 전체')
   expect(field('detected').textContent).toContain('F/A (GP 코드)')
   expect(field('detected').textContent).toContain('F major (GP 조표)')
+  field('topic').value = 'rhythm'
+  field('topic').dispatchEvent(new Event('change'))
+  const prompt = field('draft').textContent
+  expect(prompt).toMatch(/1번째 박.*2번째 박.*F major.*F\/A/)
+  expect(prompt).toContain('쉼')
+  expect(field('advice').textContent).toContain('0.5박')
+  expect(field('ask').hidden).toBe(true)
   expect(command).not.toHaveBeenCalled()
   await compare('list').onclick()
   compare('reference').value = ref.id
@@ -57,14 +64,32 @@ it('selects the heard beats for a swing comparison but edits the full written me
   await compare('start').onclick()
   expect(compare('result').textContent).toContain('리듬 100% (3/3)')
   expect(compare('result').textContent).toContain('+2반음')
+  const stats = () => [...host.querySelectorAll('[data-continuation]')]
+  expect(stats().length).toBeGreaterThan(0)
+  for (const el of stats()) {
+    const pitch = Number(el.parentNode.parentNode.querySelector('[data-idea]').dataset.pitch)
+    expect(Number(el.dataset.continuation)).toBe(pitch - 65)
+    expect(el.textContent).toContain(pitch === 67 ? '1/1곡' : '0/1곡')
+  }
+  expect(field('draft').textContent).toBe(prompt)
+  field('genre').value = 'blues'
+  field('genre').dispatchEvent(new Event('change'))
+  expect(field('draft').textContent).toContain('블루스')
+  expect(field('draft').textContent).not.toContain(ref.title)
+  expect(stats().length).toBeGreaterThan(0)
+  expect(apply).not.toHaveBeenCalled()
   compare('here').click()
   const take = midiSourcePattern(importMidiSource(await player.play.mock.lastCall[0]()))
   expect(take.notes.map(n => n.start)).toEqual([0, 640])
   expect(archive.current).toBe(before)
   update({ ...pair, beat: 1, anchorBeat: 0 })
   expect(compare('here').hidden).toBe(false)
+  expect(stats().length).toBeGreaterThan(0)
   update({ ...pair, beat: 2, anchorBeat: 3 })
   expect(compare('here').hidden).toBe(true)
+  expect(stats()).toHaveLength(0)
+  expect(field('evidence').textContent).toBe('')
+  expect(field('draft').textContent).toMatch(/3번째 박.*4번째 박/)
   expect(compare('result').textContent).toBe('')
   expect(player.stop).toHaveBeenCalled()
   update(pair)

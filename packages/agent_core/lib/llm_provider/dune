@@ -18,6 +18,9 @@
   openai_stream_state
   block_events
   stream_tool_calls
+  anthropic_cache
+  anthropic_head
+  anthropic_history
   anthropic_stream
   synthetic_stream
   ollama_stream

@@ -12,9 +12,12 @@ import { type Decided, hasDark, madeOf, valueOf, writtenOf } from './decided.ts'
 import { along, ALONG, alongName, alongWith, KNOWN_WIDTH, living, SCREEN_WIDTH } from './live.ts'
 
 export const FOUNDATION_CSS = 'foundation.css', GROUND_CSS = 'ground.css'
+/** Whoever reads such a file again knows it for one of ours by these words. */
+export const OPENING = 'Made from foundation.txt, and says the same.'
 
 /** An element that says so wears the foundation alone. The page does where there is none, and is left as it is where there is one. */
-const cornerOf = ({ name }: Foundation) => `[data-wear="${name}"]`, wearerOf = (read: Foundation) => `:root:where(:not(:has(${cornerOf(read)}))), ${cornerOf(read)}`
+const cornerOf = ({ name }: Pick<Foundation, 'name'>) => `[data-wear="${name}"]`
+export const wearerOf = (read: Pick<Foundation, 'name'>): string => `:root:where(:not(:has(${cornerOf(read)}))), ${cornerOf(read)}`
 
 /** Words that nobody can end a comment with, nor the page that the styles are written into. */
 const comment = (text: string) => `/* ${text.replaceAll('*/', '* /').replaceAll('</', '< /')} */`
@@ -54,7 +57,7 @@ export function foundationCss(decided: Decided, faces: readonly string[]): { rea
 ${lines([{ name: SCREEN_WIDTH, value: '100vw', note: '' }, { name: ALONG, value: along(screen), note: '' }, ...ways(false)], '  ')}\n` : ''
   const dark = [lines(ways(true), '    '), night].filter(Boolean).join('\n'), worn = wearerOf(read)
   const css = [
-    comment(`${read.name}${read.about ? `, "${read.about}"` : ''}. Made from foundation.txt, and says the same. Write var(--name) in your styles, never the number. The whole page has them, and where an element has ${cornerOf(read).slice(1, -1)}, only that one.`),
+    comment(`${read.name}${read.about ? `, "${read.about}"` : ''}. ${OPENING} Write var(--name) in your styles, never the number. The whole page has them, and where an element has ${cornerOf(read).slice(1, -1)}, only that one.`),
     ...faces,
     ...(grows ? [KNOWN_WIDTH] : []),
     `${worn} {\n  color-scheme: ${schemeOf(values)};\n${helpers}${light}\n}`,

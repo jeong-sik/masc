@@ -85,7 +85,7 @@ export async function linesOfTokens(browser: Browser, day: Parts, night: Parts |
   const texts = new Map([day, ...(night ? [night] : [])].flatMap(parts => textsOf(parts, leave))), all = [...texts.values()]
   const screen = await endsOf(browser, all.flatMap(text => clampsIn(text, termsOf(text)))) ?? USUAL_SCREEN
   // A window is whole px wide. On these two every length has come to its end.
-  const narrow = Math.floor(screen.narrow), wide = Math.ceil(screen.wide), widths = [narrow, ...widthsBetween(narrow, wide), wide], at = await askedAt(browser, all, widths)
+  const narrow = Math.floor(screen.narrow), wide = Math.ceil(screen.wide), widths = [narrow, ...widthsBetween([], narrow, wide), wide], at = await askedAt(browser, all, widths)
   const comesIn = (parts: Parts) => new Map([...parts.all].flatMap(([key, part]) => {
     const text = texts.get(part), come = text === undefined ? undefined : comeOf(part, text, at, widths, leave)
     // One that does not wait has decided nothing.

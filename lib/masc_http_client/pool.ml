@@ -1147,7 +1147,7 @@ let with_optional_timeout
       Error (timed_out t))
   | _ -> f ()
 
-let request t ?(clock : [> float Eio.Time.clock_ty ] Eio.Resource.t option)
+let buffered_request t ?(clock : [> float Eio.Time.clock_ty ] Eio.Resource.t option)
     ?timeout_seconds ?max_body_bytes ?resolved_addresses ?path_encoding ?completed
     ~method_ ~url ?headers ?body () =
   match max_body_bytes with
@@ -1162,6 +1162,14 @@ let request t ?(clock : [> float Eio.Time.clock_ty ] Eio.Resource.t option)
     with_optional_timeout ?clock ?timeout_seconds
       ~timed_out:(fun after_seconds -> Timed_out { after_seconds }) @@ fun () ->
     do_request t ?headers ?body ?max_body_bytes ?resolved_addresses ?path_encoding ?completed ~method_ ~key uri
+
+let request t ?clock ?timeout_seconds ?max_body_bytes ?resolved_addresses ?path_encoding
+    ~method_ ~url ?headers ?body () =
+  buffered_request t ?clock ?timeout_seconds ?max_body_bytes ?resolved_addresses ?path_encoding
+    ~method_ ~url ?headers ?body ()
+
+let request_with_completion t ~completed ~max_body_bytes ~method_ ~url ~headers ?body () =
+  buffered_request t ~completed ~max_body_bytes ~method_ ~url ~headers ?body ()
 
 (* ── idle-timeout request with streaming progress ────── *)
 

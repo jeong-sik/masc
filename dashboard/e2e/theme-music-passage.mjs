@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
 
-export async function checkPassages(page, app, dialog, pick, action, control, directory, size) {
+export async function checkPassages(page, app, dialog, pick, action, control, directory, size, reopen) {
   await dialog.locator('[data-panel=passage]').click()
   await pick('profile').selectOption('score-tab')
   await pick('beat').selectOption('0')
@@ -56,11 +56,20 @@ export async function checkPassages(page, app, dialog, pick, action, control, di
   await control('pasteMode').selectOption('replace')
   await control('beatCopies').fill('2')
   await action('pasteBeats').click()
-  await pick('beat').selectOption('3')
+  // The displayed numbers start at one. A bare string also matches an
+  // earlier option's label, so address both fourth slots by value.
+  await pick('beat').selectOption({ value: '3' })
+  assert.equal(await pick('beat').inputValue(), '3')
   assert.equal(await pick('note').locator('option').count(), 1)
-  await control('otherVoice').selectOption('3')
+  await control('otherVoice').selectOption({ value: '3', label: '4' })
+  assert.equal(await control('otherVoice').inputValue(), '3')
   await action('copyVoice').click()
   assert.equal(await pick('voice').inputValue(), '3')
+  await pick('format').selectOption('gp')
+  const saved = await reopen()
+  const voices = saved.tracks[0].staves[0].bars[0].voices
+  const pitches = voice => voice.beats.flatMap(beat => beat.notes.map(n => n.realValue))
+  assert.deepEqual(voices.map(pitches), [[64, 64, 64, 64], [], [], [64, 64, 64, 64]])
   await dialog.screenshot({ path: join(directory, size + '-gp-voices.png') })
   for (let i = 0; i < 3; i++) await pick('undo').click()
   assert.equal(await pick('undo').isDisabled(), true)

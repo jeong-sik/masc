@@ -1,3 +1,5 @@
+import { showsStaff } from './gp-screen.mjs'
+
 export function shell(host) {
   const dialog = document.createElement('dialog')
   dialog.className = 'ms-gp-editor'
@@ -100,8 +102,8 @@ export function locate(ui, score, request, visible = index => [index]) {
   const tab = ui.profile.querySelector('option[value=tab]')
   const standard = ui.profile.querySelector('option[value=score]')
   const staves = visible(track).flatMap(i => score.tracks[i].staves)
-  tab.disabled = !staves.some(s => s.showTablature && s.isStringed && !s.isPercussion)
-  standard.disabled = !staves.some(s => s.showStandardNotation)
+  tab.disabled = !staves.some(s => showsStaff(s, 'tab'))
+  standard.disabled = !staves.some(s => showsStaff(s, 'score'))
   if (ui.profile.selectedOptions[0]?.disabled) ui.profile.value = 'score-tab'
   const bar = bounded(request.bar, stave.bars), measure = stave.bars[bar]
   const slots = Array.from({ length: 4 }, (_, i) => String(i + 1) + (measure.voices[i] && !measure.voices[i].isEmpty ? '' : ' · 빈 성부'))

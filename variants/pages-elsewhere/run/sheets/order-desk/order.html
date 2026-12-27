@@ -1,0 +1,53 @@
+<style>:root { --page-number: 2; --page-count: 3; }</style>
+<style>
+body { display: grid; grid-template: auto 1fr / 380px 1fr; min-height: 100vh; background: var(--paper); color: var(--ink); font: 400 var(--text-size)/1.5 var(--text-face); }
+header { grid-column: 1 / -1; display: flex; gap: 24px; align-items: center; padding: 14px 24px; background: var(--ink); color: var(--paper); }
+header b { font-size: 20px; }
+header a { color: inherit; }
+.list { border-right: 2px solid var(--ink); }
+.list a { display: grid; grid-template-columns: 64px 1fr auto; gap: 4px 12px; padding: 16px 24px; border-bottom: 1px solid var(--ink); color: inherit; text-decoration: none; }
+.list time { font-weight: 800; font-variant-numeric: tabular-nums; }
+.late { color: var(--late); font-weight: 700; }
+main { padding: 32px; }
+h1 { font: 800 var(--head-size)/1.2 var(--text-face); }
+button { padding: 12px 18px; border: 2px solid var(--ink); background: var(--paper); font: 700 var(--text-size)/1 var(--text-face); }
+button.do { background: var(--accent); }
+.list [aria-current] { background: var(--accent); color: var(--accent-ink); }
+</style>
+<header><b>오늘 예약</b> <span>여섯 건</span> <a href="#print">종이로 뽑기</a></header>
+<nav class="list" aria-label="오늘 예약">
+  <a href="order.html" aria-current="page"><time>8:00</time> <span>통밀식빵 2, 치아바타 1</span> <span>한 분</span></a>
+  <a href="#"><time>8:20</time> <span>통밀식빵 4</span> <span class="late">늦음</span></a>
+  <a href="#"><time>12:00</time> <span>바게트 3</span> <span>두 분</span></a>
+  <a href="#"><time>12:10</time> <span>올리브빵 1, 바게트 1</span> <span>한 분</span></a>
+  <a href="#"><time>16:00</time> <span>호밀빵 2</span> <span>한 분</span></a>
+  <a href="#"><time>16:30</time> <span>무화과빵 6</span> <span>한 분</span></a>
+</nav>
+<main data-page="order"><title>예약 상세</title>
+<style>
+dl { display: grid; grid-template-columns: 120px 1fr; gap: 12px; margin: 24px 0; padding: 24px; border: 2px solid var(--ink); }
+dt { font-weight: 700; }
+.do-row { display: flex; gap: 12px; }
+dialog { max-width: 420px; margin: auto; padding: 28px; border: 4px solid var(--ink); background: var(--paper); }
+dialog::backdrop { background: rgb(29 26 16 / .7); }
+@media (max-width: 700px) { body { grid-template: auto 1fr / 1fr; } .list { display: none; } }
+</style>
+  <h1>8:00 통밀식빵 2, 치아바타 1</h1>
+  <dl>
+    <dt>찾으러 오는 때</dt><dd>오늘 8:00</dd>
+    <dt>전화</dt><dd>[전화번호]</dd>
+    <dt>남긴 말</dt><dd>식빵은 썰지 말아 주세요.</dd>
+  </dl>
+  <div class="do-row">
+    <button class="do">다 챙겼어요</button>
+    <button commandfor="cancel" command="show-modal">예약 취소</button>
+  </div>
+  <dialog id="cancel">
+    <h2>8:00 예약을 취소할까요?</h2>
+    <p>손님에게 문자가 갑니다.</p>
+    <div class="do-row">
+      <button commandfor="cancel" command="close">그대로 두기</button>
+      <button class="do" commandfor="cancel" command="close">취소하기</button>
+    </div>
+  </dialog>
+</main>

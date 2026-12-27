@@ -1,0 +1,48 @@
+<style>:root { --page-number: 1; --page-count: 5; }</style>
+<style>
+body { background: var(--paper); color: var(--ink); font: 400 var(--text-size)/1.6 var(--text-face); }
+header, main, footer { padding-inline: var(--edge); }
+header { display: flex; align-items: baseline; gap: var(--gap-wide); padding-block: 20px; background: var(--accent); color: var(--accent-ink); }
+.sign { margin-right: auto; font: 400 30px/1 var(--title-face); }
+nav { display: flex; gap: var(--gap); }
+nav a { padding: 10px 2px; color: inherit; text-decoration: none; }
+h1 { font: 400 var(--title-size)/1.05 var(--title-face); text-wrap: balance; }
+h2 { font: 400 var(--head-size)/1.2 var(--title-face); }
+main { display: grid; gap: var(--gap-section); padding-block: var(--gap-section); }
+.button { justify-self: start; padding: 16px 24px; border: 0; background: var(--ink); color: var(--paper); font: 700 var(--text-size)/1 var(--text-face); text-decoration: none; }
+.button:hover { background: var(--accent); color: var(--accent-ink); }
+footer { display: grid; gap: 4px; padding-block: 40px; background: var(--ink); color: var(--paper); font-size: var(--note-size); }
+@media (max-width: 600px) { header { flex-wrap: wrap; } .sign { flex-basis: 100%; } }
+nav [aria-current] { box-shadow: inset 0 -4px 0 var(--accent-ink); }
+</style>
+<header>
+  <span class="sign">느린빵</span>
+  <nav>
+    <a href="home.html" aria-current="page">첫 화면</a>
+    <a href="menu.html">빵</a>
+    <a href="order.html">예약</a>
+    <a href="visit.html">오시는 길</a>
+    <a href="gift.html">선물</a>
+  </nav>
+</header>
+<main data-page="home"><title>느린빵</title>
+<style>
+.times { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px; background: var(--ink); border: 2px solid var(--ink); }
+.times li { display: grid; gap: 8px; padding: 24px 16px; background: var(--paper); }
+.times b { font: 400 var(--title-size)/1 var(--title-face); color: var(--accent); }
+@media (max-width: 600px) { .times { grid-template-columns: 1fr; } }
+</style>
+  <h1>하루 세 번, 오븐 문이 열립니다</h1>
+  <ol class="times">
+    <li><b>8시</b> <span>식빵과 치아바타</span></li>
+    <li><b>12시</b> <span>바게트와 올리브빵</span></li>
+    <li><b>4시</b> <span>호밀빵과 무화과빵</span></li>
+  </ol>
+  <p>반죽은 하루 전에 시작합니다. 그래서 다 팔리면 그날은 더 굽지 못합니다. 꼭 드시고 싶은 빵은 전날까지 예약해 주세요.</p>
+  <a href="order.html" class="button">빵 예약하기</a>
+</main>
+<footer>
+  <strong>느린빵</strong>
+  <span>월요일은 쉽니다</span>
+  <span>전화 예약은 굽는 시간을 피해 주세요</span>
+</footer>

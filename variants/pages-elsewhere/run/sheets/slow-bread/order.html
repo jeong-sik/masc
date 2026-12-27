@@ -1,0 +1,56 @@
+<style>:root { --page-number: 3; --page-count: 5; }</style>
+<style>
+body { background: var(--paper); color: var(--ink); font: 400 var(--text-size)/1.6 var(--text-face); }
+header, main, footer { padding-inline: var(--edge); }
+header { display: flex; align-items: baseline; gap: var(--gap-wide); padding-block: 20px; background: var(--accent); color: var(--accent-ink); }
+.sign { margin-right: auto; font: 400 30px/1 var(--title-face); }
+nav { display: flex; gap: var(--gap); }
+nav a { padding: 10px 2px; color: inherit; text-decoration: none; }
+h1 { font: 400 var(--title-size)/1.05 var(--title-face); text-wrap: balance; }
+h2 { font: 400 var(--head-size)/1.2 var(--title-face); }
+main { display: grid; gap: var(--gap-section); padding-block: var(--gap-section); }
+.button { justify-self: start; padding: 16px 24px; border: 0; background: var(--ink); color: var(--paper); font: 700 var(--text-size)/1 var(--text-face); text-decoration: none; }
+.button:hover { background: var(--accent); color: var(--accent-ink); }
+footer { display: grid; gap: 4px; padding-block: 40px; background: var(--ink); color: var(--paper); font-size: var(--note-size); }
+@media (max-width: 600px) { header { flex-wrap: wrap; } .sign { flex-basis: 100%; } }
+nav [aria-current] { box-shadow: inset 0 -4px 0 var(--accent-ink); }
+</style>
+<header>
+  <span class="sign">느린빵</span>
+  <nav>
+    <a href="home.html">첫 화면</a>
+    <a href="menu.html">빵</a>
+    <a href="order.html" aria-current="page">예약</a>
+    <a href="visit.html">오시는 길</a>
+    <a href="gift.html">선물</a>
+  </nav>
+</header>
+<main data-page="order"><title>예약 · 느린빵</title>
+<style>
+form { display: grid; gap: 20px; max-width: 520px; }
+label { display: grid; gap: 6px; font-weight: 700; }
+input, select { padding: 14px; border: 2px solid var(--ink); background: #fff; font: 400 var(--text-size)/1.2 var(--text-face); }
+fieldset { display: flex; flex-wrap: wrap; gap: 12px; border: 0; }
+fieldset label { display: flex; gap: 8px; padding: 12px 16px; border: 2px solid var(--ink); }
+fieldset label:has(:checked) { background: var(--accent); color: var(--accent-ink); }
+</style>
+  <h1>빵 예약</h1>
+  <form>
+    <label>어떤 빵을 드릴까요 <select name="bread"><option>통밀식빵</option><option>바게트</option><option>호밀빵</option></select></label>
+    <label>몇 개 <input name="count" type="number" min="1" max="9" value="1"></label>
+    <fieldset>
+      <legend>언제 오시나요</legend>
+      <label><input type="radio" name="time" checked> 8시</label>
+      <label><input type="radio" name="time"> 12시</label>
+      <label><input type="radio" name="time"> 4시</label>
+    </fieldset>
+    <label>전화번호 <input name="phone" type="tel" required placeholder="010"></label>
+    <button class="button">예약하기</button>
+  </form>
+  <p>굽는 시간에서 두 시간까지 맡아 둡니다. 길을 모르시면 <a href="visit.html">오시는 길</a>을 봐 주세요.</p>
+</main>
+<footer>
+  <strong>느린빵</strong>
+  <span>월요일은 쉽니다</span>
+  <span>전화 예약은 굽는 시간을 피해 주세요</span>
+</footer>

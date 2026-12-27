@@ -51,7 +51,7 @@ proofs/runtime_walk	MascRuntimeWalk	RuntimeWalkLaws.v	runtime_walk_laws	lib/runt
 proofs/failure_progress	MascFailureProgress	FailureProgressLaws.v	failure_progress_laws	lib/failure_progress_laws	42
 proofs/radio_clock	MascRadioClock	RadioClockLaws.v	radio_clock_laws	lib/radio_clock_laws	51
 proofs/group_membership	MascGroupMembership	GroupMembershipLaws.v	group_membership_laws	lib/group_membership_laws	17
-proofs/outside_text	MascOutsideText	OutsideTextLaws.v	outside_text_laws	lib/outside_text_laws	127
+proofs/outside_text	MascOutsideText	OutsideTextLaws.v	outside_text_laws	lib/outside_text_laws	129
 proofs/quiz_questions	MascQuizQuestions	QuizQuestionLaws.v	quiz_question_laws	lib/quiz_question_laws	4
 proofs/lane_action	MascLaneAction	LaneActionLaws.v	lane_action_laws	lib/lane_action_laws	31
 proofs/conversation_start	MascConversationStart	ConversationStartLaws.v	conversation_start_laws	lib/keeper	26
@@ -133,4 +133,4 @@ proofs/studio_arrangements	MascStudioArrangements	StudioArrangementLaws.v	studio
 proofs/design_lines	MascDesignLines	DesignLinesLaws.v	design_lines_laws	lib/design_lines_laws	32
 proofs/login_sharing	MascLoginSharing	LoginSharingLaws.v	login_sharing_laws	lib/login_sharing_laws	21
 proofs/scoped_review	MascScopedReview	ScopedReviewLaws.v	scoped_review_laws	lib/keeper	32
-proofs/tool_cable	MascToolCable	ToolCableLaws.v	tool_cable_laws	lib/tool_cable_laws	22
+proofs/tool_cable	MascToolCable	ToolCableLaws.v	tool_cable_laws	lib/tool_cable_laws	23

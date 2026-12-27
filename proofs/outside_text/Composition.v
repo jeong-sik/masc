@@ -195,3 +195,79 @@ Theorem bug_a_post_goes_around_the_reviewer :
     [reviewed_answer 7 (W.Block W.Secret)] = [].
 Proof. split; reflexivity. Qed.
 End Answers.
+
+(** [Patchbay_walks.check] reads the endpoints and the pair on the whole
+    wiring. It checks multiplicity only among cables selected by the
+    original writer. The request and the reply can have different filters. *)
+Module ChannelPaths.
+
+Definition per_writer r :=
+  match r with
+  | W.Rule_one_connector_message | W.Rule_one_connector_answer => true
+  | _ => false
+  end.
+
+Section Paths.
+Context {Walk Keeper : Type}.
+Variable same_walk : Walk -> Walk -> bool.
+Variable same_keeper : Keeper -> Keeper -> bool.
+Hypothesis exact_keeper : forall a b, same_keeper a b = true <-> a = b.
+
+Definition row := (T.connector_selection * W.cable Walk Keeper)%type.
+Definition selected writer (entry : row) :=
+  match W.cable_from (snd entry) with
+  | W.From_connector_message _ | W.From_connector_answer _ _ =>
+      match T.choose_connector false (fst entry) writer with
+      | T.Test_gate => true
+      | T.Ordinary_route | T.Path_required => false
+      end
+  | W.From_walk _ _ | W.From_other => false
+  end.
+Definition paths writer rows := map snd (filter (selected writer) rows).
+
+Theorem one_path_per_direction writer rows k :
+  let cs := paths writer rows in
+  W.check_with same_walk same_keeper per_writer [] cs = [] ->
+  length (filter (W.keyed same_keeper W.message_keeper k) cs) <= 1 /\
+  length (filter (W.keyed same_keeper W.answer_keeper k) cs) <= 1.
+Proof.
+  intros cs Checked. unfold W.check_with in Checked.
+  apply app_eq_nil in Checked as [_ Checked].
+  apply app_eq_nil in Checked as [_ Checked].
+  apply app_eq_nil in Checked as [_ Checked].
+  apply app_eq_nil in Checked as [Messages Checked].
+  apply app_eq_nil in Checked as [Answers _].
+  unfold W.gate in Messages, Answers.
+  cbn [per_writer] in Messages, Answers.
+  apply map_eq_nil in Messages. apply map_eq_nil in Answers.
+  split; apply (W.keyed_once same_keeper exact_keeper).
+  - exact (proj1 (W.repeated_nil same_keeper exact_keeper _ [] Messages)).
+  - exact (proj1 (W.repeated_nil same_keeper exact_keeper _ [] Answers)).
+Qed.
+
+Theorem selected_endpoints_stay_with_the_keeper decls rows writer c k :
+  W.check_with same_walk same_keeper (fun rule => negb (per_writer rule))
+    decls (map snd rows) = [] ->
+  In c (paths writer rows) ->
+  (W.cable_from c = W.From_connector_message k -> W.cable_to c = W.To_connector_turn k) /\
+  (forall r, W.cable_from c = W.From_connector_answer k r ->
+             W.cable_to c = W.To_connector_reply k).
+Proof.
+  intros Checked Selected. unfold paths in Selected.
+  apply in_map_iff in Selected as [entry [<- Selected]].
+  apply filter_In in Selected as [Member _].
+  unfold W.check_with in Checked.
+  apply app_eq_nil in Checked as [_ Checked].
+  apply app_eq_nil in Checked as [_ Checked].
+  apply app_eq_nil in Checked as [Cables _].
+  assert (Here : In (snd entry) (map snd rows)) by (apply in_map; exact Member).
+  pose proof (W.flat_map_nil _ _ Cables _ Here) as Cable.
+  change (W.cable_refusals_with same_walk same_keeper W.all_rules decls (snd entry) = []) in Cable.
+  destruct (W.cable_refusals_parts same_walk same_keeper _ _ Cable)
+    as [_ [Message [_ [Answer _]]]].
+  split.
+  - exact (W.connector_message_target_rule_nil same_keeper exact_keeper _ _ Message).
+  - intro r. exact (W.connector_answer_target_rule_nil same_keeper exact_keeper _ _ r Answer).
+Qed.
+End Paths.
+End ChannelPaths.

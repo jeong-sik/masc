@@ -21,7 +21,7 @@ const archive = Schema.Struct({
   previous_body_root: Schema.Literal('workspace', 'source'),
   previous_body_path: text,
 })
-type Archive = Schema.Schema.Type<typeof archive>
+export type Archive = Schema.Schema.Type<typeof archive>
 const decodeArchive = Schema.decodeUnknownResult(archive)
 
 const profile = Schema.Struct({ reference })
@@ -74,10 +74,18 @@ type Editor = (Selection & { readonly phase: 'loading' })
   | (Selection & { readonly phase: 'failed'; readonly error: string })
   | Draft
 
-interface UnpublishedSkill {
+interface UnpublishedSkill extends Selection {
   readonly key: string
-  readonly name: string
   readonly reason: string
+  readonly history: Archive
+}
+
+interface UnconfirmedDraft {
+  readonly id: number
+  readonly skill: SkillReference
+  readonly source: string
+  readonly error: string
+  readonly history: Archive | null
 }
 
 const without = (key: string) => (items: readonly UnpublishedSkill[]) =>
@@ -89,6 +97,9 @@ function needsConfirmation(error: ApiError) {
 }
 
 function saveFailure(error: ApiError, skill: SkillReference) {
+  if (error.code === 'source_read_only') {
+    return '이 소스가 읽기 전용으로 바뀌었습니다. 편집한 글을 복사해 두세요.'
+  }
   if (error.kind === 'conflict_cas') {
     return '다른 판이 있습니다. 편집한 글을 복사해 둔 뒤 목록을 새로고침하고 다시 여세요.'
   }
@@ -106,14 +117,17 @@ function saveFailure(error: ApiError, skill: SkillReference) {
 export function useSkillEditor(epoch: number, canAdmin: boolean, refresh: () => void) {
   const [editor, setEditor] = useState<Editor | null>(null)
   const [unpublishedSkills, setUnpublished] = useState<readonly UnpublishedSkill[]>([])
+  const [unsaved, setUnsaved] = useState<readonly UnconfirmedDraft[]>([])
+  const submission = useRef(0)
   const active = useRef<AbortController | null>(null)
-  const pending = useRef(new Map<string, AbortController>())
+  const pending = useRef(new Map<AbortController, SkillReference>())
   const clear = useCallback(() => {
     active.current?.abort()
     active.current = null
     pending.current.clear()
     setEditor(null)
     setUnpublished([])
+    setUnsaved([])
   }, [])
   useEpochAdvance(epoch, clear)
   useLayoutEffect(() => {
@@ -128,6 +142,7 @@ export function useSkillEditor(epoch: number, canAdmin: boolean, refresh: () => 
     active.current = visit
     // Only the exact reference goes back to the editor API, never list metadata.
     const skill = { identity: item.identity, content_revision: item.content_revision }
+    const outstanding = new Set(pending.current.keys())
     setEditor({ phase: 'loading', skill, visit })
     const result = await apiMutate('POST', '/api/v1/skills/editor/read', { reference: skill },
       { signal: visit.signal, decode: readReceipt(skill) })
@@ -137,8 +152,14 @@ export function useSkillEditor(epoch: number, canAdmin: boolean, refresh: () => 
       return
     }
     const key = skillKey(skill)
-    pending.current.delete(key)
-    setUnpublished(without(key))
+    // Reopening the old revision while its save is in flight cannot settle
+    // a publication failure. A read of another revision can.
+    const stillAtStart = (saved: SkillReference) => saved.content_revision === skill.content_revision
+    for (const [ticket, saved] of pending.current) {
+      if (sameSkill(saved, skill) && !stillAtStart(saved)) pending.current.delete(ticket)
+    }
+    setUnpublished(items => items.filter(item => item.key !== key
+      || (outstanding.has(item.visit) && stillAtStart(item.skill))))
     setEditor({
       phase: 'open', visit, skill, source: result.value.source_text, writable: result.value.access === 'read_write',
       reading: true, busy: false, note: null, error: null, history: null,
@@ -160,6 +181,11 @@ export function useSkillEditor(epoch: number, canAdmin: boolean, refresh: () => 
       { reference: draft.skill, source_text: draft.source },
       { signal: draft.visit.signal, decode: Schema.decodeUnknownSync(Schema.Struct({ preview })) })
     if (!current()) return
+    if (!result.ok && result.error.code === 'source_read_only') {
+      const error = saveFailure(result.error, draft.skill)
+      change(before => ({ ...before, writable: false, busy: false, error }))
+      return
+    }
     if (!result.ok && accessLost(result.error)) return clear()
     const diagnostics = result.ok ? result.value.preview.diagnostics : []
     const note = !result.ok ? `검증에 실패했습니다. ${result.error.message}`
@@ -172,8 +198,9 @@ export function useSkillEditor(epoch: number, canAdmin: boolean, refresh: () => 
     if (!draft?.writable || draft.busy || !current()) return
     const { skill } = draft
     const key = skillKey(skill)
-    if (pending.current.get(key) === draft.visit) return
-    pending.current.set(key, draft.visit)
+    if (pending.current.has(draft.visit)) return
+    pending.current.set(draft.visit, skill)
+    const id = ++submission.current
     change(before => ({ ...before, busy: true, error: null }))
     const result = await apiMutate('POST', '/api/v1/skills/editor/save',
       { reference: skill, source_text: draft.source }, { decode: saveReceipt(skill) })
@@ -181,28 +208,31 @@ export function useSkillEditor(epoch: number, canAdmin: boolean, refresh: () => 
     if (result.ok || needsConfirmation(result.error)) refresh()
     // A publication failure still concerns its own Skill when another one is
     // open. A later successful read of that Skill already settled the notice.
-    if (pending.current.get(key) === draft.visit) {
-      pending.current.delete(key)
-      if (result.ok) {
-        const outcome = result.value
-        if (outcome.status === 'saved_but_unpublished') {
-          setUnpublished(items => [...without(key)(items), { key, name: skill.identity.name, reason: outcome.reason }])
-        } else {
-          setUnpublished(without(key))
-        }
-      }
-    }
-    if (!current()) return
+    const unsettled = pending.current.delete(draft.visit)
     if (!result.ok) {
-      if (accessLost(result.error)) return clear()
+      const readOnly = result.error.code === 'source_read_only'
+      if (!readOnly && accessLost(result.error)) return clear()
       const receipt = decodeArchive(result.error.body)
       const history = result.error.code === 'write_failed' && receipt.ok
         && receipt.value.previous_content_revision === skill.content_revision ? receipt.value : null
-      change(before => ({ ...before, busy: false, history, error: saveFailure(result.error, skill) }))
+      const error = saveFailure(result.error, skill)
+      if (!current()) {
+        setUnsaved(items => [...items, { id, skill, source: draft.source, error, history }])
+        return
+      }
+      change(before => ({ ...before, busy: false, history, error, writable: before.writable && !readOnly }))
       return
     }
     const saved = result.value
-    const history = saved.status === 'unchanged' ? null : saved
+    if (unsettled && saved.status === 'saved_but_unpublished') {
+      setUnpublished(items => [...without(key)(items), {
+        key, skill, visit: draft.visit, reason: saved.reason, history: saved,
+      }])
+    } else if (unsettled && saved.status === 'saved_and_published') {
+      setUnpublished(without(key))
+    }
+    if (!current()) return
+    const history = saved.status === 'saved_and_published' ? saved : null
     // Only a confirmed publication advances the draft. A catalog refresh may
     // already name a later writer's version, which this editor has never read.
     change(before => ({
@@ -216,6 +246,7 @@ export function useSkillEditor(epoch: number, canAdmin: boolean, refresh: () => 
 
   return {
     selectedSkill: editor?.skill ?? null, draft, open, validate, save, setSource, toggle, unpublishedSkills,
+    unsaved, dismiss: (id: number) => setUnsaved(items => items.filter(item => item.id !== id)),
     error: editor && editor.phase !== 'loading' ? editor.error : null,
   }
 }

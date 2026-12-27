@@ -58,7 +58,7 @@ import {
 import { fetchRelayQuery } from '../../core/relay-environment'
 import type { ApiError } from '../../core/transport'
 import { err, ok, type Result } from '../../lib/result'
-import { skillKey, useSkillEditor, type SkillReference } from './use-skill-editor'
+import { skillKey, useSkillEditor, type Archive, type SkillReference } from './use-skill-editor'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { useStoreRead, type UnansweredRead } from '../../core/relay-store-read'
 import { StoreReadBoundary } from '../../core/store-read-boundary'
@@ -558,6 +558,17 @@ function ToolObservation({ name, backend }: Pick<DashboardToolRow, 'name' | 'bac
   `
 }
 
+function SkillHistory({ skill, history }: { readonly skill: SkillReference; readonly history: Archive }) {
+  return html`
+    <div role="status" style=${{ overflowWrap: 'anywhere' }}>
+      ${history.previous_body_root === 'workspace'
+        ? '이전 원문을 작업 공간에 보관했습니다.'
+        : `이전 원문을 ${skill.identity.source_id} 소스 폴더에 보관했습니다.`}
+      <code className="mono" style=${{ display: 'block', whiteSpace: 'normal', userSelect: 'all' }}>${history.previous_body_path}</code>
+    </div>
+  `
+}
+
 export function ToolsTab({ onInspect }: WorkspaceViewProps) {
   const win = timeWindow.value
   const session = authSession.value
@@ -898,10 +909,23 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
         </div>
       </header>
 
-      ${unpublishedSkills.map(({ key, name, reason }) => html`
+      ${canAdminTools && unpublishedSkills.map(({ key, skill, reason, history }) => html`
         <div key=${key} role="alert" className="ap-error sev-warn">
-          ${`'${name}' 스킬을 파일에 저장했지만 아직 적용되지 않았습니다. Keeper는 이 내용을 읽지 않습니다. 다시 열면 다른 사람이 고친 글이 보일 수 있으니 편집한 글을 먼저 복사해 두세요. 원인을 해결하고 masc-tui에서 /skill refresh를 실행하세요. 스킬 목록을 새로고침한 뒤 스킬을 다시 여세요. 원인: ${reason}`}
+          ${`‘${skill.identity.name}’ 스킬을 저장했지만 아직 발행하지 못했습니다. Keeper는 새 글을 읽지 못합니다. ${reason}`}
+          <p>편집한 글을 복사해 두세요. 원인을 해결하고 masc-tui에서 <code>/skill refresh</code>를 실행하세요. 목록을 새로고침한 뒤 다시 여세요.</p>
+          <${SkillHistory} skill=${skill} history=${history} />
         </div>
+      `)}
+      ${canAdminTools && editor.unsaved.map(({ id, skill, error, history, source }) => html`
+        <details key=${id} className="ap-disclosure">
+          <summary>${skill.identity.name} · 저장을 확인하지 못한 초안</summary>
+          <p>${error}</p>
+          ${history && html`<${SkillHistory} skill=${skill} history=${history} />`}
+          <p>화면을 떠나기 전에 아래 글을 복사해 두세요.</p>
+          <textarea readOnly rows=${6} aria-label=${`${skill.identity.name} 저장 요청 원문`}
+            value=${source} className="mono" style=${{ width: '100%' }} />
+          <button type="button" className="btn-ghost" onClick=${() => editor.dismiss(id)}>이 초안 닫기</button>
+        </details>
       `)}
       ${canAdminTools && editor.error && html`<div role="alert" className="ap-error">${editor.error}</div>`}
       <div className="ap-viewseg" ...${viewTabs.list} aria-label="도구 화면 선택" style=${{ alignSelf: 'flex-start', flexWrap: 'wrap' }}>
@@ -1117,14 +1141,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
             ${!canAdminTools
               ? html`<div className="dtable-absent" data-testid="tools-skills-admin-locked" role="status">SKILL.md 본문 조회 및 편집은 관리자 전용입니다.</div>`
               : html`
-                  ${draft?.history && html`
-                    <div role="status" style=${{ overflowWrap: 'anywhere' }}>
-                      ${draft.history.previous_body_root === 'workspace'
-                        ? '이전 원문을 작업 공간에 보관했습니다.'
-                        : `이전 원문을 ${draft.skill.identity.source_id} 소스 폴더에 보관했습니다.`}
-                      <code className="mono" style=${{ display: 'block', whiteSpace: 'normal', userSelect: 'all' }}>${draft.history.previous_body_path}</code>
-                    </div>
-                  `}
+                  ${draft?.history && html`<${SkillHistory} skill=${draft.skill} history=${draft.history} />`}
                   ${draft?.note && html`<div className="mono" role="status">${draft.note}</div>`}
                   ${draft
                     ? draft.reading

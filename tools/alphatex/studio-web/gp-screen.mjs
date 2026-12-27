@@ -33,28 +33,50 @@ export function showsStaff(staff, profile) {
   throw new Error('악보에 표시할 표기를 선택하세요.')
 }
 
-export function screenView(engine, current, index, profile, options) {
+function needsGuide(staff) {
+  // Numbered and slash renderers expose only the first note of voice 1.
+  // Inspect the whole staff so a click can reach a previously hidden note.
+  if (staff.showStandardNotation || showsTab(staff, 'score-tab') || !(staff.showNumbered || staff.showSlash)) return false
+  return staff.bars.some(bar => bar.isMultiVoice || bar.voices[0]?.beats.some(beat => beat.notes.length > 1))
+}
+
+function displayNotation(engine, source, tracks, profile) {
+  const visible = tracks.flatMap(i => source.tracks[i].staves)
+  const guides = new Set(profile === 'score-tab' ? visible.filter(needsGuide) : [])
+  if (!guides.size && visible.every(staff => showsStaff(staff, profile))) return { score: source, guided: false }
+
+  // A filtered-out staff needs a fallback. Keep all GP indices intact and
+  // apply both the fallback and any editing guides to a single display copy.
+  const converter = engine.model.JsonConverter
+  const score = converter.jsObjectToScore(converter.scoreToJsObject(source), new engine.Settings())
+  for (const i of tracks) for (const [index, staff] of score.tracks[i].staves.entries()) {
+    const original = source.tracks[i].staves[index]
+    if (profile === 'score-tab' && showsStaff(original, profile)) {
+      if (guides.has(original)) staff.showStandardNotation = true
+      continue
+    }
+    staff.showTablature = profile === 'tab' && showsTab(original, profile)
+    staff.showStandardNotation = !staff.showTablature
+    staff.showNumbered = staff.showSlash = false
+  }
+  return { score, guided: guides.size > 0 }
+}
+
+export function screenView(engine, current, index, profile, options, cache = {}) {
   const tracks = screenTracks(identities(current.tree), index, options)
   const horizontal = options.flow === 'row'
-  let score = current.score
-  const mixed = tracks.some(i => score.tracks[i].staves.some(staff => !showsStaff(staff, profile)))
-  if (mixed) {
-    // Keep the source flags and track indices, including hidden tracks.
-    // A staff that would disappear gets standard notation on the display copy.
-    const converter = engine.model.JsonConverter
-    score = converter.jsObjectToScore(converter.scoreToJsObject(score), new engine.Settings())
-    for (const i of tracks) for (const staff of score.tracks[i].staves) {
-      if (profile === 'score-tab' && showsStaff(staff, profile)) continue
-      staff.showTablature = profile === 'tab' && showsStaff(staff, profile)
-      staff.showStandardNotation = !staff.showTablature
-      staff.showNumbered = staff.showSlash = false
-    }
-  }
+  // Zoom, layout and theme redraws can reuse this window's last projection.
+  // A fresh score (also after undo), filter or part selection replaces it.
+  const source = current.score
+  if (cache.source !== source || cache.profile !== profile || cache.tracks.length !== tracks.length ||
+      tracks.some((track, i) => track !== cache.tracks[i]))
+    Object.assign(cache, { source, profile, tracks, ...displayNotation(engine, source, tracks, profile) })
+  const { score, guided } = cache
   return {
-    tracks, score, follow: options.follow, cursor: options.cursor,
+    tracks, score, guided, follow: options.follow, cursor: options.cursor,
     configure(settings) {
       const display = settings.display
-      if (mixed) display.staveProfile = engine.StaveProfile.Default
+      if (score !== source) display.staveProfile = engine.StaveProfile.Default
       display.scale *= options.zoom / 100
       display.layoutMode = horizontal ? engine.LayoutMode.Horizontal : engine.LayoutMode.Page
       if (options.layout === 'source') display.systemsLayoutMode = engine.SystemsLayoutMode.UseModelLayout
@@ -67,6 +89,9 @@ export function screenView(engine, current, index, profile, options) {
 
 export function scoreScreen(ui, dialog, { engine, current, position, redraw, fail, commit, reading }) {
   let state = defaults()
+  const notation = {}
+  const file = ui.profile.querySelector('[value="score-tab"]')
+  const fileLabel = file.textContent, profileHint = ui.profile.title
   const zoom = ui.zoom
   zoom.replaceChildren(...zooms.map(value => option(value, value + '%')))
   function update(patch, move) {
@@ -118,7 +143,13 @@ export function scoreScreen(ui, dialog, { engine, current, position, redraw, fai
       const ids = identities(snapshot.tree)
       state.chosen = new Set(screenTracks(ids, pos.track, state).map(i => ids[i]))
     }
-    return screenView(engine, snapshot, pos.track, profile, state)
+    const view = screenView(engine, snapshot, pos.track, profile, state, notation)
+    const label = view.guided ? fileLabel + ' · 편집용 오선보' : fileLabel
+    if (file.textContent !== label) file.textContent = label
+    ui.profile.title = view.guided
+      ? '화음과 다른 성부를 선택할 수 있게 화면에만 오선보를 덧붙였습니다.'
+      : profileHint
+    return view
   }
 
   function draw(host) {

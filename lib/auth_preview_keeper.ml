@@ -205,10 +205,7 @@ let make_request_of body =
 let define ~base_path ~engine_name ~conflict declaration =
   let written =
     Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-      Person_keeper_declaration.commit
-        ~base_path
-        ~engine_name:(Authz_types.Engine_name.to_string engine_name)
-        declaration)
+      Person_keeper_declaration.commit ~base_path ~engine_name declaration)
   in
   match written with
   | Ok Person_keeper_declaration.Created -> Ok "written"
@@ -216,8 +213,7 @@ let define ~base_path ~engine_name ~conflict declaration =
   | Error (Person_keeper_declaration.Other_values_present _) ->
     Error (error R.Conflict_409 conflict)
   | Error
-      (( Person_keeper_declaration.Name_not_a_file_component _
-       | Person_keeper_declaration.Path_unreadable _
+      (( Person_keeper_declaration.Path_unreadable _
        | Person_keeper_declaration.Path_escapes_base_path _
        | Person_keeper_declaration.Read_failed _
        | Person_keeper_declaration.Write_failed _ ) as failure) ->

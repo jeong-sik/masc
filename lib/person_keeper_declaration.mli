@@ -98,9 +98,6 @@ type outcome =
 
 (** Why the declaration is not the owner's choice. *)
 type error =
-  | Name_not_a_file_component of string
-  (** The engine name is not a single path component, so it could name a file
-      outside the [keepers] directory. *)
   | Path_unreadable of { path : string; reason : string }
   | Path_escapes_base_path of { path : string; base_path : string }
   (** The resolved path is not under [base_path]: a symlinked [keepers]
@@ -114,7 +111,7 @@ type error =
 
 (** The path a declaration of [engine_name] is written to:
     [<engine_name>.toml] in {!Config_dir_resolver.keepers_dir_for_base_path}. *)
-val path_for : base_path:string -> engine_name:string -> (string, error) result
+val path_for : base_path:string -> engine_name:Authz_types.Engine_name.t -> string
 
 (** Read the same declaration that creation checks, including the name its
     owner gave the Keeper. The caller must authorize the turn first and use
@@ -134,7 +131,8 @@ val instructions :
     same locks, the same before-image journal and the same atomic replacement a
     Keeper configuration write already has. A write that lost a race is decided
     again on what the winner left. *)
-val commit : base_path:string -> engine_name:string -> t -> (outcome, error) result
+val commit :
+  base_path:string -> engine_name:Authz_types.Engine_name.t -> t -> (outcome, error) result
 
 (** One line for a log. It names the path. *)
 val error_message : error -> string

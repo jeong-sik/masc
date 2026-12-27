@@ -2165,8 +2165,14 @@ let committed = function
   | Error error -> fail (Person.error_message error)
 ;;
 
-let person_declaration_path ~base_path engine_name =
-  committed (Person.path_for ~base_path ~engine_name)
+let person_engine_name name =
+  match Authz_types.Engine_name.of_string name with
+  | Ok engine_name -> engine_name
+  | Error error -> fail (Authz_id.error_to_string error)
+;;
+
+let person_declaration_path ~base_path name =
+  Person.path_for ~base_path ~engine_name:(person_engine_name name)
 ;;
 
 let loaded_person_declaration ~path declaration =
@@ -2263,7 +2269,9 @@ let test_person_keeper_declaration_refuses_text_the_engine_refuses () =
 let test_person_keeper_declaration_write_creates () =
   with_profile_base @@ fun ~base_path ~config_dir:_ ~keepers_dir:_ ->
   let declaration = accepted (person_declaration ()) in
-  (match committed (Person.commit ~base_path ~engine_name:"kp-created" declaration) with
+  (match
+     committed (Person.commit ~base_path ~engine_name:(person_engine_name "kp-created") declaration)
+   with
    | Person.Created -> ()
    | Person.Already_present -> fail "a fresh base path cannot already hold the declaration");
   let path = person_declaration_path ~base_path "kp-created" in
@@ -2285,7 +2293,7 @@ let test_person_keeper_declaration_compares_what_the_owner_chose () =
   let commit ?activation_mode ?instructions () =
     Person.commit
       ~base_path
-      ~engine_name:"kp-chosen"
+      ~engine_name:(person_engine_name "kp-chosen")
       (accepted (person_declaration ?activation_mode ?instructions ()))
   in
   let chosen () = commit ~activation_mode:Person.Autonomous ~instructions:"Answer in one line." () in
@@ -2321,7 +2329,8 @@ let test_person_keeper_declaration_compares_what_the_owner_chose () =
 let test_person_keeper_declaration_settles_two_writers () =
   with_profile_base @@ fun ~base_path ~config_dir:_ ~keepers_dir:_ ->
   Eio_main.run @@ fun env ->
-  let commit engine_name instructions () =
+  let commit name instructions () =
+    let engine_name = person_engine_name name in
     let declaration = accepted (person_declaration ~instructions ()) in
     Eio.Domain_manager.run (Eio.Stdenv.domain_mgr env) (fun () ->
       Person.commit ~base_path ~engine_name declaration)
@@ -2354,19 +2363,6 @@ let test_person_keeper_declaration_settles_two_writers () =
       "Second words."
       [ "created"; "other values present" ]
   done
-;;
-
-let test_person_keeper_declaration_write_refuses_a_name_that_is_not_a_component () =
-  with_profile_base @@ fun ~base_path ~config_dir:_ ~keepers_dir:_ ->
-  let declaration = accepted (person_declaration ()) in
-  List.iter
-    (fun name ->
-       match Person.commit ~base_path ~engine_name:name declaration with
-       | Error (Person.Name_not_a_file_component refused) ->
-         check string "the refused name is the one asked for" name refused
-       | Ok (Person.Created | Person.Already_present) -> failf "%S must not name a file" name
-       | Error error -> fail (Person.error_message error))
-    [ "../escaped"; "nested/name"; ".."; "."; "" ]
 ;;
 
 let () =
@@ -2514,8 +2510,6 @@ let () =
             test_person_keeper_declaration_compares_what_the_owner_chose;
           test_case "two writers at once leave one declaration" `Quick
             test_person_keeper_declaration_settles_two_writers;
-          test_case "an engine name that is not a path component is refused" `Quick
-            test_person_keeper_declaration_write_refuses_a_name_that_is_not_a_component;
         ] );
       ( "discovery",
         [

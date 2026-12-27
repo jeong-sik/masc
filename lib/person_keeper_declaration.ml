@@ -113,7 +113,6 @@ type outcome =
   | Already_present
 
 type error =
-  | Name_not_a_file_component of string
   | Path_unreadable of { path : string; reason : string }
   | Path_escapes_base_path of { path : string; base_path : string }
   | Read_failed of { path : string; reason : string }
@@ -121,8 +120,6 @@ type error =
   | Write_failed of { path : string; reason : string }
 
 let error_message = function
-  | Name_not_a_file_component name ->
-    Printf.sprintf "%S is not a single path component" name
   | Path_unreadable { path; reason } ->
     Printf.sprintf "cannot resolve %s: %s" path reason
   | Path_escapes_base_path { path; base_path } ->
@@ -134,20 +131,10 @@ let error_message = function
   | Write_failed { path; reason } -> Printf.sprintf "writing %s failed: %s" path reason
 ;;
 
-let name_is_a_component name =
-  String.trim name = name
-  && (not (String.equal name ""))
-  && (not (String.equal name "."))
-  && (not (String.equal name ".."))
-  && (not (String.contains name '/'))
-  && not (String.contains name '\\')
-  && not (String.contains name '\000')
-;;
-
 let path_for ~base_path ~engine_name =
-  if not (name_is_a_component engine_name)
-  then Error (Name_not_a_file_component engine_name)
-  else Ok (Config_dir_resolver.keeper_toml_path_for_base_path ~base_path engine_name)
+  Config_dir_resolver.keeper_toml_path_for_base_path
+    ~base_path
+    (Authz_types.Engine_name.to_string engine_name)
 ;;
 
 (* An engine name comes from the authorization log. A link must not make
@@ -164,7 +151,7 @@ let read ~base_path path =
 ;;
 
 let instructions ~base_path ~engine_name =
-  let* path = path_for ~base_path ~engine_name:(Authz_types.Engine_name.to_string engine_name) in
+  let path = path_for ~base_path ~engine_name in
   let* defaults = read ~base_path path in
   match defaults.instructions with
   | Some text -> Ok text
@@ -208,7 +195,7 @@ let has_the_choice_of { choice; loaded; content = _ } (held : Profile.keeper_pro
 
 (* What is on disk decides. A commit that lost a race says what it found, and
    that is decided the same way. *)
-let rec settle ~base_path ~engine_name ~path declaration (observed : Persistence.config_revision) =
+let rec settle ~base_path ~keeper_name ~path declaration (observed : Persistence.config_revision) =
   match observed.manifest with
   | Persistence.Sha256 (_ : string) ->
     (match read ~base_path path with
@@ -220,7 +207,7 @@ let rec settle ~base_path ~engine_name ~path declaration (observed : Persistence
        Persistence.commit_declaration_at_base_path
          ~expected_revision:observed
          ~base_path
-         ~keeper_name:engine_name
+         ~keeper_name
          ~content:declaration.content
          ~publish:(fun (_ : Persistence.outcome) (_ : Persistence.config_revision) -> ())
          ()
@@ -230,14 +217,14 @@ let rec settle ~base_path ~engine_name ~path declaration (observed : Persistence
          (fun warning ->
             Log.Keeper.warn
               "the declaration of %s was written with a warning: %s"
-              engine_name
+              keeper_name
               (Yojson.Safe.to_string (Persistence.warning_to_yojson warning)))
          warnings;
        Ok Created
      | Error
          (Persistence.Configuration_error
            (Persistence.Revision_conflict { observed; expected = _ })) ->
-       settle ~base_path ~engine_name ~path declaration observed
+       settle ~base_path ~keeper_name ~path declaration observed
      | Error
          (( Persistence.Invalid_keeper_name _
           | Persistence.Invalid_declaration _
@@ -251,12 +238,13 @@ let rec settle ~base_path ~engine_name ~path declaration (observed : Persistence
 ;;
 
 let commit ~base_path ~engine_name declaration =
-  let* path = path_for ~base_path ~engine_name in
+  let path = path_for ~base_path ~engine_name in
+  let keeper_name = Authz_types.Engine_name.to_string engine_name in
   let* () = make_directory path in
   let* () = inside_base_path ~base_path path in
   let* observed =
-    Persistence.current_config_revision_at_base_path ~base_path ~keeper_name:engine_name
+    Persistence.current_config_revision_at_base_path ~base_path ~keeper_name
     |> Result.map_error (fun reason -> Read_failed { path; reason })
   in
-  settle ~base_path ~engine_name ~path declaration observed
+  settle ~base_path ~keeper_name ~path declaration observed
 ;;

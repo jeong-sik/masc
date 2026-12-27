@@ -38,7 +38,7 @@ let should_fence_tool_call_started
   | Runtime_acp_protocol.Native_tool { kind; _ } ->
     (match native_posture with
      | Runtime_native_tools.Native_full -> true
-     | Runtime_native_tools.Native_read -> not (Runtime_acp_tool_call.is_read_only_tool_kind kind)
+     | Runtime_native_tools.Native_read -> not (Runtime_acp_tool_frame.is_read_only_kind kind)
      | Runtime_native_tools.Native_none -> true)
 ;;
 

@@ -13,7 +13,7 @@ type active_turn_hooks =
   { session_id : string
   ; permission_policy : Runtime_acp_permission.permission_policy
   ; mcp_server_name : string option
-  ; tool_calls_by_id : (string, Runtime_acp_tool_call.tool_call_wire) Hashtbl.t
+  ; tool_calls_by_id : (string, Runtime_acp_tool_frame.t) Hashtbl.t
   ; on_event : Runtime_acp_protocol.stream_event -> unit
   }
 

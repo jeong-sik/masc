@@ -4,8 +4,10 @@ import * as engine from '@coderline/alphatab'
 import * as zip from 'fflate'
 import { openGpArchive } from '../../../../tools/alphatex/studio-web/gp-archive.mjs'
 import { gpInspector } from '../../../../tools/alphatex/studio-web/gp-inspector.mjs'
-import { child, field, one, textOf } from '../../../../tools/alphatex/studio-web/gp-tree.mjs'
+import { child, children, field, one, textOf } from '../../../../tools/alphatex/studio-web/gp-tree.mjs'
 import { setAutomation, tempoAt } from '../../../../tools/alphatex/studio-web/gp-measures.mjs'
+import { editBeat, editMeasure } from '../../../../tools/alphatex/studio-web/gp-rhythm.mjs'
+import { editPitch, noteAt, tieForward } from '../../../../tools/alphatex/studio-web/gp-pitches.mjs'
 
 const at = { track: 0, staff: 0, bar: 0, voice: 0, beat: 0, note: 0 }
 const reopen = editor => openGpArchive(editor.current.bytes, { engine, zip })
@@ -72,4 +74,63 @@ it('keeps shared writing credits and multiline notes when editing a different fi
   split.input('Instructions').value += '\n셋째'
   split.apply('credits')
   expect(reopen(copy).current.score).toMatchObject({ words: '공동', music: '새 이름', instructions: '첫째\n둘째\n셋째' })
+})
+
+it('cannot borrow the fret of an earlier attack by deleting one end of a tie', () => {
+  const editor = start()
+  const origin = { ...at, beat: 1 }, end = { ...at, beat: 2 }
+  for (const pos of [origin, end]) editor.edit(editPitch(pos, 'move', { string: 1, fret: 3 }))
+  editor.edit(tieForward(origin))
+  const before = editor.current
+  for (const pos of [origin, end]) for (const op of ['remove', 'rest', 'duplicate'])
+    expect(() => editor.edit(editBeat(pos, op))).toThrow(/붙임줄/)
+  expect(editor.current).toBe(before)
+  expect(noteAt(reopen(editor).current.score, end)).toMatchObject({ fret: 3, isTieDestination: true })
+  editor.edit(editMeasure(0, 'duplicate'))
+  expect(noteAt(reopen(editor).current.score, { ...end, bar: 1 })).toMatchObject({ fret: 3, isTieDestination: true })
+})
+
+it('keeps tied measures together and keeps all voice slots through a blank measure', () => {
+  const editor = start()
+  editor.edit(tieForward({ ...at, beat: 3 }))
+  editor.edit(editBeat(at, 'voice', { duration: 'Quarter' }))
+  for (const i of [0, 1]) for (const op of ['remove', 'duplicate'])
+    expect(() => editor.edit(editMeasure(i, op))).toThrow(/붙임줄/)
+  expect(() => editor.edit(editBeat(at, 'dropVoice'))).toThrow(/붙임줄/)
+  editor.edit(editMeasure(1, 'insert'))
+  const bars = reopen(editor).current.score.tracks[0].staves[0].bars
+  expect(bars.map(b => b.voices.length)).toEqual([2, 2, 2, 2])
+  expect(bars[2].isEmpty).toBe(true)
+  expect(bars[1].voices[0].beats[0].notes[0].isTieDestination).toBe(true)
+})
+
+it('carries the final tempo, release and instrument to the next measure without replacing its own changes', () => {
+  const editor = start(), middle = { ...at, bar: 1 }
+  editor.edit(setAutomation(at, 'SustainPedal', 0, 'down'))
+  editor.edit(setAutomation(middle, 'SustainPedal', 0.75, 'up'))
+  editor.edit(setAutomation(middle, 'Tempo', 0.75, 90, false, '3'))
+  editor.edit(setAutomation(middle, 'Tempo', 0, 100))
+  editor.edit(tree => {
+    const track = tree.row('Tracks', tree.order[0])
+    const sounds = one(track, 'Sounds'), events = one(track, 'Automations')
+    const change = one(sounds, 'Sound').cloneNode(true)
+    field(change, 'Name', 'Second')
+    field(one(change, 'MIDI'), 'Program', 33)
+    sounds.append(change)
+    const entry = children(events, 'Automation').find(item => textOf(item, 'Type') === 'Sound').cloneNode(true)
+    field(entry, 'Bar', 1)
+    const id = ['Path', 'Name', 'Role'].map(key => textOf(change, key)).join(';')
+    one(entry, 'Value').replaceChildren(tree.doc.createCDATASection(id))
+    events.append(entry)
+  })
+  editor.edit(editMeasure(1, 'remove'))
+  const { score } = reopen(editor).current
+  const bar = score.tracks[0].staves[0].bars[1]
+  expect(score.masterBars[1].tempoAutomations.map(a => a.value)).toEqual([135])
+  expect(bar.sustainPedals[0]).toMatchObject({ ratioPosition: 0, pedalType: engine.model.SustainPedalMarkerType.Up })
+  expect(bar.voices[0].beats[0].automations.some(a => a.type === engine.model.AutomationType.Instrument && a.value === 33)).toBe(true)
+  editor.undo()
+  editor.edit(setAutomation({ ...at, bar: 2 }, 'Tempo', 0, 118))
+  editor.edit(editMeasure(1, 'remove'))
+  expect(reopen(editor).current.score.masterBars[1].tempoAutomations.map(a => a.value)).toEqual([118])
 })

@@ -1,4 +1,5 @@
-import { attr, child, children, field, gpPlace, integer, one, refs, textOf } from './gp-tree.mjs'
+import { keepTies, relocateEvents, writtenBeats } from './gp-continuity.mjs'
+import { attr, child, field, gpPlace, integer, one, refs, textOf } from './gp-tree.mjs'
 
 export const durations = { Whole: '온음표', Half: '2분', Quarter: '4분', Eighth: '8분',
   '16th': '16분', '32nd': '32분', '64th': '64분', '128th': '128분', '256th': '256분' }
@@ -40,11 +41,32 @@ export function freeVoice({ voices, line }, pos) {
   return [0, 1, 2, 3].find(slot => !voices.includes(slot))
 }
 
+// The GP reader chains each voice to the same numbered slot in the
+// following measure, including through empty measures. Change the width
+// of the staff once, preserving holes and every occupied slot.
+function alignVoices(tree, staffSlot) {
+  const rows = tree.masters.map(master => {
+    const bar = tree.at(master, 'Bars', staffSlot)
+    return { master, slots: refs(bar, 'Voices') }
+  })
+  const width = rows.reduce((n, row) => Math.max(n, row.slots.findLastIndex(id => id !== '-1') + 1), 1)
+  for (const { master, slots } of rows) {
+    if (slots.length === width) continue
+    const measure = tree.at(master, 'Bars', staffSlot, true)
+    if (!measure) throw new Error('이 보표의 마디를 찾을 수 없습니다.')
+    while (slots.length < width) slots.push('-1')
+    tree.setLinks(measure, 'Voices', slots.slice(0, width))
+  }
+}
+
 export function editBeat(pos, op, value) {
   return (tree, score) => {
-    const { measure, line, pulse, rhythm, voices, beats } = gpPlace(tree, score, pos,
+    const { measure, line, pulse, rhythm, voices, beats, staffSlot, bar } = gpPlace(tree, score, pos,
       op === 'rhythm' ? 'rhythm' : op === 'rest' ? 'beat' : 'voice')
     if (!measure) throw new Error('보표의 마디가 없습니다.')
+    const voiceBeats = bar.voices[pos.voice]?.beats ?? []
+    if (op === 'dropVoice') keepTies(voiceBeats)
+    if (['rest', 'duplicate', 'remove'].includes(op) && voiceBeats[pos.beat]) keepTies([voiceBeats[pos.beat]])
     if (op === 'voice' || !line && op === 'insert') {
       if (voices.length >= 4) throw new Error('한 마디에는 성부를 네 개까지 넣을 수 있습니다.')
       const parts = refs(measure, 'Voices')
@@ -55,12 +77,14 @@ export function editBeat(pos, op, value) {
       while (parts.length < slot) parts.push('-1')
       parts[slot] = attr(voice, 'id')
       tree.setLinks(measure, 'Voices', parts)
+      alignVoices(tree, staffSlot)
     } else if (op === 'dropVoice' && line) {
       if (voices.length <= 1) throw new Error('마지막 성부는 남겨 두세요.')
       const parts = refs(measure, 'Voices')
       parts[pos.voice] = '-1'
       while (parts.at(-1) === '-1') parts.pop()
       tree.setLinks(measure, 'Voices', parts)
+      alignVoices(tree, staffSlot)
     } else if (op === 'rhythm' && rhythm) writeRhythm(rhythm, value)
     else if (op === 'rest' && pulse) tree.setLinks(pulse, 'Notes', [])
     else if (line && ['insert', 'duplicate', 'remove'].includes(op)) {
@@ -82,37 +106,17 @@ function anotherBar(tree, id, blank) {
   const bar = tree.create('Bars', tree.row('Bars', id))
   if (blank) {
     for (const tag of ['SimileMark', 'XProperties']) one(bar, tag)?.remove()
-    tree.setLinks(bar, 'Voices', ['-1'])
+    tree.setLinks(bar, 'Voices', Array(Math.max(1, refs(bar, 'Voices').length)).fill('-1'))
   } else tree.setLinks(bar, 'Voices', refs(bar, 'Voices').map(voiceId =>
     voiceId === '-1' ? voiceId : attr(tree.create('Voices', tree.row('Voices', voiceId)), 'id')))
   return attr(bar, 'id')
 }
 
-// Master and track automations use zero-based measure indices. Sync points
-// can store the index inside their value. Do not move an earlier tempo.
-function relocateEvents(tree, index, delta) {
-  for (const automation of Array.from(tree.doc.getElementsByTagName('Automation'))) {
-    const nested = one(one(automation, 'Value'), 'BarIndex')
-    const bar = one(automation, 'Bar')
-    const original = Number((nested ?? bar)?.textContent)
-    if (!Number.isInteger(original) || original < index) continue
-    if (delta < 0 && original === index) {
-      if (index === 0 && textOf(automation, 'Type') === 'Tempo' && Number(textOf(automation, 'Position')) === 0) {
-        const next = children(automation.parentElement, 'Automation').some(item => textOf(item, 'Type') === 'Tempo'
-          && Number(textOf(item, 'Bar')) === 1 && Number(textOf(item, 'Position')) === 0)
-        if (!next) continue
-      }
-      automation.remove()
-    } else for (const target of [nested, bar]) {
-      if (target && Number(target.textContent) === original) target.textContent = String(original + delta)
-    }
-  }
-}
-
 export function editMeasure(index, op) {
-  return tree => {
+  return (tree, score) => {
     const current = tree.masters[index]
     if (!current) throw new Error('편집할 마디를 선택하세요.')
+    if (op === 'remove' || op === 'duplicate') keepTies(writtenBeats(score, index))
     if (op === 'remove') {
       if (tree.masters.length === 1) throw new Error('마지막 한 마디는 지울 수 없습니다.')
       current.remove()

@@ -51,35 +51,41 @@ radio_record() (
     printf '%s\n' "$@"
     exit 0
   fi
+  ex_md=':(exclude,glob)addons/radio/*.md'
+  ex_test=':(exclude,glob)lib/*/test/**'
   root=$(git -C "$dir" rev-parse --show-toplevel) || exit 1
   cd "$root" || exit 1
+  unset GIT_DIFF_OPTS GIT_EXTERNAL_DIFF GIT_EXTERNAL_DIFF_TRUST_EXIT_CODE \
+    GIT_LITERAL_PATHSPECS GIT_NOGLOB_PATHSPECS GIT_GLOB_PATHSPECS GIT_ICASE_PATHSPECS
   head=$(git --no-replace-objects rev-parse --verify "${rev}^{commit}") || exit 1
   if [ "$mode" = ocaml ]; then
     # Dune compiles the working tree, not HEAD. Emit Some only when every
     # shipped radio input and decider build input matches HEAD cleanly so a
     # dirty binary cannot impersonate HEAD's --source-id.
-    unset GIT_DIFF_OPTS GIT_EXTERNAL_DIFF GIT_EXTERNAL_DIFF_TRUST_EXIT_CODE
     git --no-replace-objects --no-optional-locks diff --quiet --no-ext-diff --no-textconv "$head" -- \
-      "$@" \
-      ':(exclude,glob)addons/radio/*.md' ':(exclude,glob)lib/*/test/**' >/dev/null 2>&1 || exit 1
+      "$@" "$ex_md" "$ex_test" >/dev/null 2>&1 || exit 1
     git --no-replace-objects --no-optional-locks diff --cached --quiet --no-ext-diff --no-textconv "$head" -- \
-      "$@" \
-      ':(exclude,glob)addons/radio/*.md' ':(exclude,glob)lib/*/test/**' >/dev/null 2>&1 || exit 1
-    untracked=$(git --no-replace-objects --no-optional-locks ls-files --others --exclude-standard -- \
-      "$@" \
-      ':(exclude,glob)addons/radio/*.md' ':(exclude,glob)lib/*/test/**') || exit 1
+      "$@" "$ex_md" "$ex_test" >/dev/null 2>&1 || exit 1
+    untracked=$(git --no-replace-objects --no-optional-locks -c core.quotePath=true \
+      ls-files --others --exclude-standard -- \
+      "$@" "$ex_md" "$ex_test") || exit 1
     [ -z "$untracked" ] || exit 1
   fi
-  files=$(git --no-replace-objects -c core.quotePath=true ls-tree -r --full-tree "$head" -- "$@") || exit 1
-  [ -n "$files" ] || exit 1
-  tab=$(printf '\t')
-  shipped=$(printf '%s\n' "$files" | grep -Ev "${tab}(addons/radio/[^/]*\.md\$|lib/[^/]+/test/)") || exit 1
-  id=$(printf '%s\n' "$shipped" | git hash-object --stdin) || exit 1
+  # Filter via git pathspecs before quoting paths so non-ASCII or special
+  # filenames in excluded subtrees (e.g. lib/*/test/자료.ml, addons/radio/안내.md)
+  # match the exact same rules as git diff, ls-files, and log -1.
+  empty_tree=$(git --no-replace-objects --no-optional-locks hash-object -t tree /dev/null) || exit 1
+  shipped=$(git --no-replace-objects --no-optional-locks -c core.quotePath=true \
+    diff-tree -r --raw --no-abbrev --no-renames --ignore-submodules=none \
+    --no-ext-diff --no-textconv --no-color \
+    "$empty_tree" "$head" -- "$@" "$ex_md" "$ex_test") || exit 1
+  [ -n "$shipped" ] || exit 1
+  id=$(printf '%s\n' "$shipped" | git --no-replace-objects hash-object --stdin) || exit 1
 
   # A release version bump can follow a newer radio on main. Date the
   # shipped paths in this checkout, using the same commit as the tree.
   last=$(git --no-replace-objects log -1 --format='%H %ct %P' "$head" -- \
-    "$@" ':(exclude,glob)addons/radio/*.md' ':(exclude,glob)lib/*/test/**') || exit 1
+    "$@" "$ex_md" "$ex_test") || exit 1
   # Git reports no parents at a shallow boundary. Its apparent root
   # might not be the change that introduced this radio.
   read -r commit at parents <<EOF

@@ -56,7 +56,7 @@ from voice import DialogueModel
 
 def _packaged(rel: Path) -> bool:
     """lane.toml is rendered separately; top-level Markdown is documentation."""
-    return rel.as_posix() != "lane.toml" and not (len(rel.parts) == 1 and rel.suffix == ".md")
+    return rel.as_posix() != "lane.toml" and not (len(rel.parts) == 1 and rel.name.endswith(".md"))
 
 
 def discover_package_files(pkg_dir: Path = RADIO_PKG_DIR) -> tuple[str, ...]:
@@ -294,6 +294,19 @@ def _source_record(commit: str = "HEAD") -> str:
         raise ValueError(f"Cannot name the radio source at {commit} of {REPO_ROOT}") from exc
 
 
+_GIT_PATHSPEC_ENV_VARS = frozenset({
+    "GIT_LITERAL_PATHSPECS",
+    "GIT_NOGLOB_PATHSPECS",
+    "GIT_GLOB_PATHSPECS",
+    "GIT_ICASE_PATHSPECS",
+})
+
+
+def _git_clean_pathspec_env() -> dict[str, str]:
+    """Strip global git pathspec overrides that conflict with explicit --literal-pathspecs."""
+    return {k: v for k, v in os.environ.items() if k not in _GIT_PATHSPEC_ENV_VARS}
+
+
 def _staged_commit_mismatches(
     commit: str,
     staging: Path,
@@ -303,11 +316,14 @@ def _staged_commit_mismatches(
     include_installer: bool = False,
 ) -> list[str]:
     """Return repository paths whose staged bytes or membership differ from `commit`."""
+    git_env = _git_clean_pathspec_env()
+
     def git_bytes(*args: str) -> bytes:
         try:
             return subprocess.run(
-                ["git", "--no-replace-objects", "--no-optional-locks", "-C", str(REPO_ROOT), *args],
-                check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                ["git", "--no-replace-objects", "--no-optional-locks", "--literal-pathspecs",
+                 "-C", str(REPO_ROOT), *args],
+                check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=git_env,
             ).stdout
         except (OSError, subprocess.CalledProcessError) as exc:
             raise ValueError(f"Cannot verify staged radio files against {commit}") from exc

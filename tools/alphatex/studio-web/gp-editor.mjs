@@ -396,7 +396,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
   ui.entry.onclick = focusPaper
   ui.commands.onclick = palette.open
   const confirming = new Set([ui.save, ui.play, ui.repeat, ui.print, ui.download, ui.commands,
-    ui.showInspector, ui.showPalette, ui.showOverview, ui.focus])
+    ui.showInspector, ui.showPalette, ui.showOverview, ui.focus, ui.zoom])
   ui.paper.onblur = event => {
     const target = event.relatedTarget
     if (confirming.has(target) || [ui.transport, ui.palette, ui.overview].some(node => node.contains(target))) return

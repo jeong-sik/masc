@@ -190,6 +190,37 @@ let number_in db key =
   | None -> Ok 0
   | Some text -> Option.to_result (int_of_string_opt text) ~none:(key ^ " is not a number")
 
+(* Use the opening invitation's admission number, not the latest
+   reply's airtime. Neither a missing question nor a later edit can
+   make an old conversation cross a channel closure. *)
+let opening_index db ~channel ~thread =
+  let* first = found db "a.thread_id = ? ORDER BY a.turn_index LIMIT 1" [ Db.text thread ] in
+  match first with
+  | start :: _ when String.equal start.ask.ak_channel channel ->
+    Ok (Option.map (fun (q : Laws.piece) -> q.pc_admitted) (Laws.question (exchange start)))
+  | _ :: _ | [] -> Ok None
+
+let recorded_close db ~channel ~now =
+  let* rows =
+    Database.rows db
+      "SELECT COALESCE(MAX(s.rowid),0) FROM channel_closures c JOIN segments s ON s.id = c.segment_id \
+       WHERE c.channel = ? AND c.closed_at <= ?"
+      [ Db.text channel; Db.real now ] (fun row -> Db.number_at row 0) in
+  Db.only rows
+
+let continuing db ~channel ~thread ~now ~matches =
+  let* first = opening_index db ~channel ~thread in
+  let* latest = latest_turn db thread in
+  match first, latest with
+  | Some first, Some kept when String.equal kept.ask.ak_channel channel ->
+    let* stopped = number_in db (closed_through channel) in
+    let* closed = recorded_close db ~channel ~now in
+    let check = Option.fold ~none:(Ok false) ~some:matches in
+    let* asked = check kept.question in
+    let+ answered = check kept.reply in
+    if Laws.continues first stopped closed (exchange kept) asked answered then Some kept else None
+  | (None | Some _), (None | Some _) -> Ok None
+
 let stopped_at db ~channel =
   let key = "stopped_at:" ^ channel in
   let* text = Database.meta db key in

@@ -665,3 +665,33 @@ let standalone p role intro response invitation =
   | Regular -> (&&) (voice p) (negb ((||) ((||) intro response) invitation))
   | Newsroom -> false
   | Relief -> false
+
+(** val survives : bool -> piece option -> bool **)
+
+let survives same = function
+| Some p -> (&&) same (negb (dropped p))
+| None -> false
+
+(** val latest_intact : exchange -> bool -> bool -> bool **)
+
+let latest_intact e asked answered_here =
+  let live =
+    match e.ex_ask.ak_state with
+    | Open -> true
+    | Answered -> true
+    | Declined -> true
+    | Withdrawn -> false
+    | Expired -> true
+  in
+  let response =
+    match e.ex_ask.ak_reply with
+    | Some _ -> survives answered_here (reply e)
+    | None -> true
+  in
+  (&&) ((&&) live (survives asked (question e))) response
+
+(** val continues : int -> int -> int -> exchange -> bool -> bool -> bool **)
+
+let continues first stopped closed e asked answered_here =
+  (&&) ((&&) ((<) stopped first) ((<) closed first))
+    (latest_intact e asked answered_here)

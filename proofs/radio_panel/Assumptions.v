@@ -19,3 +19,10 @@ Print Assumptions a_callout_ends_when_the_talk_goes_on.
 Print Assumptions a_song_comes_between_answer_and_question.
 Print Assumptions a_relief_presenter_keeps_the_credit.
 Print Assumptions only_unattached_words_stand_alone.
+Print Assumptions a_later_answer_cannot_reopen_a_conversation.
+Print Assumptions no_withdrawn_question_can_continue.
+Print Assumptions the_last_question_is_required.
+Print Assumptions a_named_reply_is_required.
+Print Assumptions no_dropped_piece_survives.
+Print Assumptions an_open_question_can_continue.
+Print Assumptions an_answered_question_can_continue.

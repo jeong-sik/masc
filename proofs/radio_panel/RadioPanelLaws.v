@@ -836,3 +836,84 @@ Proof.
   intros. unfold standalone. destruct news, relief; cbn [duty_of]; try solve [intuition discriminate].
   rewrite andb_true_iff, negb_true_iff, !orb_false_iff. intuition.
 Qed.
+
+(** A script that continues the conversation needs its latest exchange.
+    The first question, even if it has yet to air, dates the thread.
+    A later answer cannot move that opening past either kind of closure. *)
+Definition survives (same : bool) (line : option piece) : bool :=
+  match line with Some p => same && negb (dropped p) | None => false end.
+
+Definition latest_intact (e : exchange) (asked answered_here : bool) : bool :=
+  let live := match ak_state (ex_ask e) with Withdrawn => false | _ => true end in
+  let response :=
+    match ak_reply (ex_ask e) with
+    | None => true
+    | Some _ => survives answered_here (reply e)
+    end in
+  live && survives asked (question e) && response.
+
+Definition continues (first stopped closed : nat) (e : exchange)
+    (asked answered_here : bool) : bool :=
+  (stopped <? first) && (closed <? first) && latest_intact e asked answered_here.
+
+Theorem a_later_answer_cannot_reopen_a_conversation :
+  forall first stopped closed e asked answered_here,
+    continues first stopped closed e asked answered_here = true ->
+    stopped < first /\ closed < first.
+Proof.
+  intros first stopped closed e asked answered_here H.
+  unfold continues in H. rewrite !andb_true_iff, !Nat.ltb_lt in H. tauto.
+Qed.
+
+Theorem no_withdrawn_question_can_continue :
+  forall e asked answered_here,
+    ak_state (ex_ask e) = Withdrawn -> latest_intact e asked answered_here = false.
+Proof. intros e asked answered_here H. unfold latest_intact. rewrite H. reflexivity. Qed.
+
+Theorem the_last_question_is_required :
+  forall e asked answered_here,
+    latest_intact e asked answered_here = true -> survives asked (question e) = true.
+Proof.
+  intros e asked answered_here H. unfold latest_intact in H. cbv zeta in H.
+  rewrite !andb_true_iff in H. tauto.
+Qed.
+
+Theorem a_named_reply_is_required :
+  forall e id asked answered_here,
+    ak_reply (ex_ask e) = Some id ->
+    latest_intact e asked answered_here = true -> survives answered_here (reply e) = true.
+Proof.
+  intros e id asked answered_here R H. unfold latest_intact in H. cbv zeta in H.
+  rewrite R, andb_true_iff in H. exact (proj2 H).
+Qed.
+
+Theorem no_dropped_piece_survives : forall same p,
+  dropped p = true -> survives same (Some p) = false.
+Proof. intros same p H. unfold survives. rewrite H. destruct same; reflexivity. Qed.
+
+Theorem an_open_question_can_continue :
+  forall first stopped closed e q,
+    stopped < first -> closed < first ->
+    ak_state (ex_ask e) = Open -> question e = Some q ->
+    dropped q = false -> ak_reply (ex_ask e) = None ->
+    continues first stopped closed e true false = true.
+Proof.
+  intros first stopped closed e q A B S Q D R.
+  apply Nat.ltb_lt in A. apply Nat.ltb_lt in B.
+  unfold continues, latest_intact. cbv zeta.
+  rewrite A, B, S, Q, R. unfold survives. rewrite D. reflexivity.
+Qed.
+
+Theorem an_answered_question_can_continue :
+  forall first stopped closed e q r id,
+    stopped < first -> closed < first ->
+    ak_state (ex_ask e) = Answered -> question e = Some q ->
+    ak_reply (ex_ask e) = Some id -> reply e = Some r ->
+    dropped q = false -> dropped r = false ->
+    continues first stopped closed e true true = true.
+Proof.
+  intros first stopped closed e q r id A B S Q N R D E.
+  apply Nat.ltb_lt in A. apply Nat.ltb_lt in B.
+  unfold continues, latest_intact. cbv zeta.
+  rewrite A, B, S, Q, N, R. unfold survives. rewrite D, E. reflexivity.
+Qed.

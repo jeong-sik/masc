@@ -4,9 +4,10 @@ import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 're
 import { isEditableTarget, isImeComposing } from '../../lib/keyboard'
 import { hasOpenModalDialog } from '../../lib/list-keyboard-shortcuts'
 import {
-  asDrawn, lyingWhile, paneFor, scaleFor, seatsFor, swapped, zoomBy, zoomIn, zoomOut,
+  asDrawn, lyingWhile, paneFor, scaleFor, seatsFor, swapped, wholeFor, windowOn, zoomBy, zoomIn, zoomOut,
   type Held, type Lying, type ZoomMode,
 } from './design-lie'
+import type { Screen } from './design-still'
 
 export type ViewMode = 'beside' | 'alone' | 'overlay'
 
@@ -79,6 +80,10 @@ export interface Stand {
   readonly slot: number
   readonly scale: number
   readonly zoom: ZoomMode
+  /** How large a page is at most while the pages fit. */
+  readonly most: number
+  /** The height of the tallest thing on the stage, in CSS pixels. */
+  readonly tall: number
   /** True when the zoomed drawing exceeds the available pane width and 2D scroll panning is active. */
   readonly panning: boolean
   /** `[compareIndex, primaryIndex]` while overlay mode is active, otherwise `null`. */
@@ -89,6 +94,10 @@ export interface Stand {
   readonly opacity: number
   readonly pinsHidden: boolean
   readonly helpOpen: boolean
+  /** Whether any of the drafts has a page to try out. */
+  readonly canTry: boolean
+  /** While the pages are tried out: what the window of each is, and the row of the page that it begins with. Null while their pictures are there. */
+  readonly tried: { readonly screen: Screen; readonly from: number } | null
   /** The draft in each place, as the screen shows it now. */
   readonly lying: Lying
   /** The drafts that stand, from the left. */
@@ -109,6 +118,8 @@ export interface Stand {
   togglePins(): void
   toggleHelp(): void
   closeHelp(): void
+  /** Opens the pages in the place of their pictures, or brings the pictures back. Both begin where the person was. */
+  toggleTry(): void
   bring(draft: number): void
   /** Shows a draft in the place of a standing one, until `letGo`. */
   look(draft: number): void
@@ -122,11 +133,13 @@ export interface Stand {
  * The browser's own scrolling holds the place: down is the place on the page, the same for every draft. For a draft that
  * stands alone, across is which draft that is. So a finger, a wheel and a key all move the same thing.
  */
-export function useStand({ count, page, tall, chosen }: {
+export function useStand({ count, page, tall, trying, chosen }: {
   readonly count: number
   /** The width of the pages, and the height of the longest, in CSS pixels. */
   readonly page: number
   readonly tall: number
+  /** What the pages can be tried out on, and the height of the longest one that is only a picture. Undefined where all are. */
+  readonly trying?: { readonly screen: Screen; readonly pictured: number } | undefined
   /** The draft that is marked as the one. It keeps its place when another comes. */
   readonly chosen: number | null
 }): Stand {
@@ -138,6 +151,8 @@ export function useStand({ count, page, tall, chosen }: {
   const [opacity, setOpacityState] = useState(DEFAULT_OPACITY)
   const [pinsHidden, setPinsHidden] = useState(false)
   const [helpOpen, setHelpOpen] = useState(false)
+  /** How far down the pictures the person was when the pages were opened: a share, since another frame has other rows. */
+  const [opened, setOpened] = useState<number | null>(null)
   const [lying, setLying] = useState<Lying>(() => asDrawn(count))
   // A question that opens again has the marked draft in front: that is the one that would be handed in.
   const [{ at, before }, setFront] = useState(() => {
@@ -149,12 +164,18 @@ export function useStand({ count, page, tall, chosen }: {
   // By the width with the scroll bar, which only comes with the second draft.
   const room = outer === 0 ? 1 : seatsFor(outer, page, count)
   const canOverlay = count >= 2
-  const view: ViewMode = viewChoice === 'overlay' && canOverlay ? 'overlay'
+  const frame = opened === null ? undefined : trying?.screen
+  const isTried = frame !== undefined
+  // Pictures can lie on each other. Of two windows that did, one could not be used.
+  const view: ViewMode = viewChoice === 'overlay' && canOverlay && !isTried ? 'overlay'
     : viewChoice === 'alone' || room === 1 ? 'alone' : 'beside'
   const seats = view === 'beside' ? room : 1
   const pane = paneFor(width, page, seats)
-  const fitScale = scaleFor(pane, page, 'fit')
-  const scale = scaleFor(pane, page, zoom)
+  const most = frame === undefined ? Infinity : wholeFor({ width, height }, frame)
+  const fitScale = scaleFor(pane, page, 'fit', most)
+  const scale = scaleFor(pane, page, zoom, most)
+  const screen = frame === undefined ? undefined : windowOn({ width, height }, frame, scale)
+  const tallest = screen === undefined ? tall : Math.max(screen.height, trying?.pictured ?? 0)
   const drawnWidth = page * scale
   const panning = zoom !== 'fit'
     && (seats === 1 ? width > 0 && drawnWidth > width + PAN_EPSILON : pane > 0 && drawnWidth > pane + PAN_EPSILON)
@@ -162,6 +183,7 @@ export function useStand({ count, page, tall, chosen }: {
   const row = view === 'alone' ? asDrawn(count) : lying
   const now = lyingWhile(row, held)
   const overlayPair: readonly [number, number] | null = view === 'overlay' && now.length >= 2 ? [now[0]!, now[1]!] : null
+  const standing: Lying = overlayPair !== null ? overlayPair : seats === 1 ? [now[at]!] : now.slice(0, seats)
   const activeSlots = view === 'overlay' ? 2 : seats
   const stands = (draft: number) => (view === 'alone' ? draft === at : lying.indexOf(draft) < activeSlots)
   /** The place that another draft takes: the last one whose draft is not the chosen one. */
@@ -211,15 +233,27 @@ export function useStand({ count, page, tall, chosen }: {
 
   // Another frame, or the same one at another size, begins where the person was on the page.
   const top = useRef(0)
-  const drawn = useRef(tall * scale)
+  /** The row of the pages at which their pictures come back. */
+  const backTo = useRef(0)
+  const headOf = (node: HTMLElement | null) => node?.querySelector<HTMLElement>('.db-lying')?.offsetTop
+  const size = tallest * scale
+  const drawn = useRef({ size, isTried })
+  // A page is scrolled in its window, and the stage shows all of that. A poster or a card lies where its picture lay.
+  const isPoster = trying?.screen.fixed === true
   useLayoutEffect(() => {
     const node = stage.current
     const was = drawn.current
-    drawn.current = tall * scale
-    const head = node?.querySelector<HTMLElement>('.db-lying')?.offsetTop
-    if (node === null || head === undefined || was <= 0 || was === drawn.current || top.current <= head) return
-    node.scrollTop = head + (top.current - head) * (drawn.current / was)
-  }, [tall, scale])
+    drawn.current = { size, isTried }
+    const head = headOf(node)
+    if (node === null || head === undefined) return
+    if (was.isTried !== isTried) {
+      // Above the first row there is the question.
+      if (!isPoster) node.scrollTop = isTried ? head : backTo.current > 0 ? head + backTo.current * scale : 0
+    } else if (was.size > 0 && was.size !== size) {
+      if (top.current > head) node.scrollTop = head + (top.current - head) * (size / was.size)
+      else if (isTried && !isPoster) node.scrollTop = head
+    }
+  }, [size, isTried])
 
   const bring = (draft: number) => {
     if (view === 'alone') goTo(draft)
@@ -241,11 +275,30 @@ export function useStand({ count, page, tall, chosen }: {
       if (!stands(draft)) { bring(draft); return }
     }
   }
+  const toggleTry = () => {
+    const node = stage.current
+    if (opened === null) {
+      backTo.current = Math.max(0, (node?.scrollTop ?? 0) - (headOf(node) ?? 0)) / scale
+      setOpened(backTo.current / tall)
+      return
+    }
+    // Each window was scrolled by itself, and there is one place for all the pictures: that of the window that went furthest.
+    const panes = node?.querySelectorAll('.db-pane')
+    const rows = standing.flatMap(index =>
+      panes?.[index]?.querySelector<HTMLIFrameElement>('iframe[data-open]')?.contentDocument?.defaultView?.scrollY ?? [])
+    // Whoever changes their mind before a page is there is where they were.
+    backTo.current = rows.length > 0 ? Math.max(...rows) : opened * tall
+    setOpened(null)
+  }
+  const chooseView = (next: ViewMode) => {
+    if (next === 'overlay' && opened !== null) toggleTry()
+    setViewChoice(next)
+  }
   const cycleView = () => {
     if (room > 1) {
-      setViewChoice(view === 'beside' ? 'alone' : view === 'alone' ? 'overlay' : 'beside')
+      chooseView(view === 'beside' ? 'alone' : view === 'alone' ? 'overlay' : 'beside')
     } else if (canOverlay) {
-      setViewChoice(view === 'overlay' ? 'alone' : 'overlay')
+      chooseView(view === 'overlay' ? 'alone' : 'overlay')
     }
   }
   const stepZoomIn = () => setZoom(current => zoomIn(current, fitScale))
@@ -253,7 +306,8 @@ export function useStand({ count, page, tall, chosen }: {
   const setWipe = (percent: number) => setWipeState(clampPercent(percent))
   const setOpacity = (percent: number) => setOpacityState(clampPercent(percent))
   const swapOverlay = () => { if (count >= 2) setLying(was => swapped(was, 0, 1)) }
-  const togglePins = () => setPinsHidden(hidden => !hidden)
+  // Nobody would see that the pins have gone while there are none.
+  const togglePins = () => { if (!isTried) setPinsHidden(hidden => !hidden) }
   const toggleHelp = () => setHelpOpen(open => !open)
   const closeHelp = () => setHelpOpen(false)
 
@@ -300,12 +354,13 @@ export function useStand({ count, page, tall, chosen }: {
   }, [count])
 
   return {
-    stage, width, height, seats, roomy: room > 1, canOverlay, view, pane, slot, scale, zoom, panning,
-    overlayPair, wipe, opacity, pinsHidden, helpOpen, lying: now,
-    standing: overlayPair !== null ? overlayPair : seats === 1 ? [now[at]!] : now.slice(0, seats),
+    stage, width, height, seats, roomy: room > 1, canOverlay, view, pane, slot, scale, zoom, most, tall: tallest, panning,
+    overlayPair, wipe, opacity, pinsHidden, helpOpen, lying: now, standing,
+    canTry: trying !== undefined,
+    tried: opened === null || screen === undefined ? null : { screen, from: opened * tall },
     held: held !== null,
     alone: isAlone => setViewChoice(isAlone ? 'alone' : 'beside'),
-    setView: setViewChoice,
+    setView: chooseView,
     cycleView,
     setZoom,
     zoomIn: stepZoomIn,
@@ -317,6 +372,7 @@ export function useStand({ count, page, tall, chosen }: {
     togglePins,
     toggleHelp,
     closeHelp,
+    toggleTry,
     bring, look, trade, letGo,
     onScroll() {
       const node = stage.current

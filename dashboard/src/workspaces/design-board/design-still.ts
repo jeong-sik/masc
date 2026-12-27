@@ -54,37 +54,41 @@ const ALWAYS = '(min-width: 0px)'
 const NEVER = '(max-width: 0px)'
 
 /** A media query with what it asks about the hand, light and dark, and moving things answered as the engine's browser answers, whatever the person holds and has set. */
-export function answered(media: string, { dark, touched }: Pick<Screen, 'dark' | 'touched'>): string {
-  const has: Readonly<Record<string, string>> = {
+export function answered(media: string, { dark, touched }: Pick<Screen, 'dark' | 'touched'>, isTried = false): string {
+  const has: Readonly<Record<string, string | undefined>> = {
     hover: touched ? 'none' : 'hover', pointer: touched ? 'coarse' : 'fine',
-    'prefers-color-scheme': dark ? 'dark' : 'light', 'prefers-reduced-motion': 'no-preference',
+    'prefers-color-scheme': dark ? 'dark' : 'light',
+    // Whoever tries a page out sees things move, and has told the browser whether they may.
+    'prefers-reduced-motion': isTried ? undefined : 'no-preference',
   }
-  return media.replace(OF_THE_DEVICE, (_, asked: string, value?: string) => {
+  return media.replace(OF_THE_DEVICE, (whole: string, asked: string, value?: string) => {
     const is = has[asked.toLowerCase()]
+    if (is === undefined) return whole
     return (value === undefined ? is !== 'none' && is !== 'no-preference' : value.toLowerCase() === is) ? ALWAYS : NEVER
   })
 }
 
-type Grouping = Partial<Pick<CSSMediaRule, 'media' | 'cssRules'>>
+type Rule = Partial<Pick<CSSMediaRule, 'media' | 'cssRules'> & Pick<CSSStyleRule, 'selectorText'>>
 
-/** Sheets, and the rules in them that hold others. */
-function* groupsIn(all: Iterable<unknown>): Generator<Grouping> {
+/** Sheets, and all the rules in them, one inside the other. */
+export function* rulesIn(all: Iterable<unknown>): Generator<Rule> {
   for (const one of all) {
-    const group = one as Grouping
-    yield group
-    if (group.cssRules !== undefined) yield* groupsIn(group.cssRules)
+    const rule = one as Rule
+    yield rule
+    if (rule.cssRules !== undefined) yield* rulesIn(rule.cssRules)
   }
 }
 
-function answerMedia(page: Document, screen: Screen): void {
-  for (const { media } of groupsIn(page.styleSheets)) {
+/** Answers all the media queries of a page as `answered` does. */
+export function answerMedia(page: Document, screen: Screen, isTried = false): void {
+  for (const { media } of rulesIn(page.styleSheets)) {
     if (media === undefined) continue
-    const text = answered(media.mediaText, screen)
+    const text = answered(media.mediaText, screen, isTried)
     if (text !== media.mediaText) media.mediaText = text
   }
   // A picture can have one file for a light page and one for a dark one.
   for (const source of page.querySelectorAll('source')) {
-    const text = answered(source.media, screen)
+    const text = answered(source.media, screen, isTried)
     if (text !== source.media) source.media = text
   }
 }
@@ -94,7 +98,7 @@ function fix(element: HTMLElement, styles: Readonly<Record<string, string>>): vo
 }
 
 /** What says that it comes both light and dark comes as its frame is. Chrome would ask the person's system, and not the iframe. */
-function chooseColours(view: Window, dark: boolean): void {
+export function chooseColours(view: Window, dark: boolean): void {
   const colours = dark ? 'dark' : 'light'
   const hasBoth = (said: string) => /\blight\b/.test(said) && /\bdark\b/.test(said)
   for (const meta of view.document.querySelectorAll<HTMLMetaElement>('meta[name="color-scheme" i]')) {

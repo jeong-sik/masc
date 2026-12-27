@@ -196,7 +196,7 @@ was measured and what you saw.
 | An example of the guide or of this skill turns up in a design | Its values are odd on purpose, and its idea fits its own subject. Take yours from the brief |
 | A design looks like your last one | Put the two beside each other with `design_look`. Start from another fact, not from another colour |
 | A heading is explained by a line above it and a sentence below | Say it once |
-| A set of components was asked for | Write them as `parts` with real controls in them, `<input>`, `<select>`, `<button>`. Nobody can build with the picture of a field, and a release hands over parts |
+| A set of components was asked for | Write them as `parts` with real controls in them, `<input>`, `<select>`, `<button>`, and `popover` or `<dialog>` for what opens. People can try those out on the board. Nobody can build with the picture of a field, and a release hands over parts |
 | The page needs what you do not know, such as a telephone number | Leave its place out and ask |
 | You were told that something is not decided yet | Say so where people will look for it: 「번호는 아직 정하는 중이에요」 |
 

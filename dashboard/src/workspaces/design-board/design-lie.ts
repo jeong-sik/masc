@@ -1,5 +1,7 @@
 /** Where the drafts lie. A place is counted from the left and a draft by its turn in the lot's order, both from 0. */
 
+import type { Screen } from './design-still'
+
 /** The draft in each place. */
 export type Lying = readonly number[]
 
@@ -14,6 +16,12 @@ export type Held =
 const ROOM_FOR_TWO = 720
 /** A page that is nearly as wide as its pane is drawn up to its edges. */
 const NEARLY = 1.15
+/** Under the end of a page there is room for the clip, so that nothing of the page stays behind it. */
+export const UNDER_THE_END = 88
+/** A low stage does not make a window smaller than this: what is in it has to be read, and hit. */
+const SMALLEST_WINDOW = 0.7
+/** Nor lower than this, in rows of the page. A page of a telephone would take it for one that lies on its side. */
+const LOWEST_WINDOW = 400
 
 export const asDrawn = (count: number): Lying => Array.from({ length: count }, (_, draft) => draft)
 
@@ -49,10 +57,28 @@ const NEAREST = 8
 const STEPS = [...BUTTONS, 4, NEAREST]
 const ZOOM_EPSILON = 0.01
 
-/** How large a page of this width is drawn: at real size, and smaller only when its pane is, unless zoomed explicitly. */
-export function scaleFor(pane: number, page: number, zoom: ZoomMode = 'fit'): number {
+/** How large a page of this width is drawn: at real size, and smaller only when its pane or `most` is, unless zoomed explicitly. */
+export function scaleFor(pane: number, page: number, zoom: ZoomMode = 'fit', most = Infinity): number {
   if (zoom !== 'fit') return zoom
-  return pane < page * NEARLY ? pane / page : 1
+  return Math.min(most, pane < page * NEARLY ? pane / page : 1)
+}
+
+interface Size { readonly width: number; readonly height: number }
+
+/** How large a window like this screen is drawn at most, for all of it to be in view. On a telephone a page has the whole width. */
+export function wholeFor(stage: Size, { height, fixed }: Screen): number {
+  return fixed || stage.width < ROOM_FOR_TWO ? Infinity : Math.max(SMALLEST_WINDOW, (stage.height - UNDER_THE_END) / height)
+}
+
+/**
+ * This screen as a window on the stage. Where all its rows are not in view it is lower: a finger in the window moves the
+ * page and not the stage, and nobody would get to what lies at its lower edge.
+ */
+export function windowOn(stage: Size, screen: Screen, scale: number): Screen {
+  // A poster or a card has no other rows, and does not move.
+  if (screen.fixed) return screen
+  const inView = Math.round((stage.height - UNDER_THE_END) / scale)
+  return { ...screen, height: Math.min(screen.height, Math.max(LOWEST_WINDOW, inView)) }
 }
 
 /** The next larger step. `fitScale` is how large the pages are when they fit. */

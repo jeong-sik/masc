@@ -129,13 +129,13 @@ let release ({ draft; kind; chosen; tar; bytes; who; at; _ } as release : Releas
 
 (* -- All designs. -- *)
 
-type card = { design : Designs.t; last : Drafts.t; drafts : int; releases : Releases.t list }
+type card = { design : Designs.t; last : Drafts.t; drafts : int; release : Releases.t option }  (* The newest. *)
 
 (* The whole brief stands at the design. *)
-let card kit { design; last; drafts; releases } : Yojson.Safe.t =
+let card kit { design; last; drafts; release } : Yojson.Safe.t =
   `Assoc [ "design", `String design.name; "brief", `String (Reply.clipped design.brief); "owner", `String design.owner;
-           "drafts", `Int drafts; "last", draft kit design last; "releases", texts (List.map version releases);
-           "at", `Float last.at ]
+           "drafts", `Int drafts; "last", draft kit design last;
+           "release", or_null (fun release -> `String (version release)) release; "at", `Float last.at ]
 
 let is_open (round : Rounds.t) = match round.state with
   | Rounds.Open -> true
@@ -143,11 +143,12 @@ let is_open (round : Rounds.t) = match round.state with
 
 let cards db =
   let* newest = Drafts.newest_of_each db in
+  let* went_out = Releases.newest_of_each db in
   Masc_result_list.map (fun ((last : Drafts.t), drafts) ->
       let* found = Designs.find db last.design in
-      let* design = Option.to_result found ~none:(last.design ^ " has drafts and is not written down") in
-      let+ releases = Releases.of_design db last.design in
-      { design; last; drafts; releases }) newest
+      let+ design = Option.to_result found ~none:(last.design ^ " has drafts and is not written down") in
+      let release = List.find_opt (fun (release : Releases.t) -> String.equal release.design last.design) went_out in
+      { design; last; drafts; release }) newest
 
 let front (kit : Kit.t) ~from =
   let+ asked, all = Store.read kit.store (fun db ->

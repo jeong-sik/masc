@@ -32,8 +32,7 @@ function Bundle({ board, round, card }: { board: Board; round: Round; card: Card
 }
 
 /** A design by its last draft. */
-function Kept({ board: { installationId, shelf }, card: { design, brief, drafts, last, releases, at } }: { board: Board; card: Card }) {
-  const newest = [...releases].sort((one, other) => other.localeCompare(one, 'en', { numeric: true }))[0]
+function Kept({ board: { installationId, shelf }, card: { design, brief, drafts, last, release, at } }: { board: Board; card: Card }) {
   return html`
     <a className="db-bundle" href=${`#${designStoryLink(installationId, design)}`}>
       <span className="db-leaves db-loose"><${Leaf} shelf=${shelf} shot=${faceOf(last)} /></span>
@@ -41,7 +40,7 @@ function Kept({ board: { installationId, shelf }, card: { design, brief, drafts,
       <span className="db-quiet">
         ${brief !== '' && html`<span>${brief}</span>`}
         <span>시안 ${drafts}개 · ${formatRelativeTime(at)}</span>
-        ${newest !== undefined && html`<span>${newest} 내보냄</span>`}
+        ${release !== null && html`<span>${release} 내보냄</span>`}
       </span>
     </a>`
 }

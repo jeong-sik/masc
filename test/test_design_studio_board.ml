@@ -145,7 +145,7 @@ let what_went_out_comes_with_its_files ~sw folder =
     "1.0.1 patch, draft 1 by bakery, chosen by 이름 없는 사람 in round 1";
     "1.0.0 first, draft 1 by bakery, chosen by nobody" ] (List.map fst releases);
   let _, _, designs, _ = reads run Board.front "board" [] in
-  texts "the design has both" [ "slow-bread: 2 drafts, the last one is 2. Out: 1.0.1 1.0.0" ] designs;
+  texts "the design has the newest" [ "slow-bread: 2 drafts, the last one is 2. Out: 1.0.1" ] designs;
   Fs_compat.remove_tree (Filename.concat folder "drawn");
   List.iter (fun (_, (tar, bytes)) ->
       let files = in_pieces run tar ~says:(Printf.sprintf "application/x-tar, %d bytes" bytes) in

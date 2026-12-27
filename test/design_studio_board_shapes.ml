@@ -70,9 +70,9 @@ let round = closed (that (function
 
 let card = closed (
     let+ design = need "design" text and+ _ = need "brief" any_text and+ _ = need "owner" any_text
-    and+ drafts = need "drafts" from_one and+ last = need "last" draft and+ releases = need "releases" (many text)
+    and+ drafts = need "drafts" from_one and+ last = need "last" draft and+ release = need "release" (or_null text)
     and+ _ = need "at" number in
-    Printf.sprintf "%s: %d drafts, the last one is %d. Out: %s" design drafts last.n (String.concat " " releases))
+    Printf.sprintf "%s: %d drafts, the last one is %d. Out: %s" design drafts last.n (Option.value release ~default:""))
 
 let next = may "next_offset" from_one
 

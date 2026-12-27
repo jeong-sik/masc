@@ -15,6 +15,7 @@ import {
   resetRelayEnvironmentForTest,
 } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
+import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { RoutedScreen } from '../../test-support/routed-screen'
 import { observerHeaders } from '../../../fixtures/observer/headers'
@@ -204,6 +205,7 @@ describe('WikiTab Relay index', () => {
   afterEach(() => {
     stopObserverStream()
     render(null, { container })
+    resetShellStateForTests()
     container.remove()
     globalThis.fetch = originalFetch
     vi.restoreAllMocks()
@@ -698,24 +700,34 @@ describe('WikiTab Relay index', () => {
     expect([lintCalls, logCalls]).toEqual([2, 2])
   })
 
-  it('preserves edits made while a save is in flight', async () => {
+  const savedEdit = {
+    __typename: 'SaveWikiPageSuccess', action: 'UPDATED', slug: 'page-001',
+    revision: 2, sha256: 'sha-page-001-2', warnings: [], missingMediaRefs: [],
+    savedPage: wikiDetail('page-001', { revision: 2, sha256: 'sha-page-001-2' }),
+  }
+  it.each([
+    { outcome: 'saved', result: savedEdit, tone: 'success', detail: 'rev 2' },
+    {
+      outcome: 'saved with a warning', tone: 'warning', detail: 'image missing',
+      result: { ...savedEdit, warnings: ['image missing'], missingMediaRefs: ['rack.png'] },
+    },
+    {
+      outcome: 'refused', tone: 'error', detail: 'invalid edit',
+      result: { __typename: 'SaveWikiPageValidationFailure', field: 'tags', message: 'invalid edit' },
+    },
+    {
+      outcome: 'unavailable', tone: 'error', detail: 'save unavailable',
+      result: { __typename: 'SaveWikiPageUnavailable', message: 'save unavailable' },
+    },
+    {
+      outcome: 'in conflict', tone: 'error', detail: 'another revision',
+      result: { __typename: 'SaveWikiPageConflict', message: 'another revision', currentPage: savedEdit.savedPage },
+    },
+  ])('preserves edits made while the earlier Wiki save was $outcome', async ({ result, tone, detail }) => {
     let saveCalls = 0
     let completeSave!: () => void
     const saveResponse = new Promise<Response>((resolve) => {
-      completeSave = () => resolve(jsonResponse({
-        data: {
-          saveWikiPage: {
-            __typename: 'SaveWikiPageSuccess',
-            action: 'UPDATED',
-            slug: 'page-001',
-            revision: 2,
-            sha256: 'sha-page-001-2',
-            warnings: [],
-            missingMediaRefs: [],
-            savedPage: wikiDetail('page-001', { revision: 2, sha256: 'sha-page-001-2' }),
-          },
-        },
-      }))
+      completeSave = () => resolve(jsonResponse({ data: { saveWikiPage: result } }))
     })
     globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const call = parseGraphql(input, init)
@@ -761,6 +773,25 @@ describe('WikiTab Relay index', () => {
 
     expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Markdown 본문 편집기"]')?.value)
       .toBe('Follow-up edit not yet saved')
+    expect(container.querySelector('.kn-conflict-box, .kn-detail-pad [role="alert"]')).toBeNull()
+    expect(shellToasts.value).toHaveLength(1)
+    const [notice] = shellToasts.value
+    if (!notice) throw new Error('The previous save has no result')
+    expect(notice.tone).toBe(tone)
+    expect(notice.message).toContain('page-001')
+    expect(notice.message).toContain(detail)
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    if (tone === 'warning') {
+      expect(notice.message).toContain('rev 2')
+      notice.action?.run()
+      expect(open).toHaveBeenCalledWith('#/knowledge/wiki/page-001', '_blank', 'noopener,noreferrer')
+    }
+    act(() => { render(null, { container }) })
+    act(() => { bumpSessionEpoch() })
+    expect(shellToasts.value).toHaveLength(0)
+    notice.action?.run()
+    expect(open).toHaveBeenCalledTimes(tone === 'warning' ? 1 : 0)
+    expect(saveCalls).toBe(1)
   })
 
   it('preserves a draft recreated for the same slug while an earlier save is in flight', async () => {

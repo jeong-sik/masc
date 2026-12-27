@@ -2660,14 +2660,14 @@ async function main() {
   const box = els.get("discover-results");
   Object.defineProperty(box, "textContent", { set() { this.children = []; } });
   const submitted = [];
-  const received = () => ({ ok: true, status: 201, json: async () => ({ accepted: true, request_id: "test-request", channel: "main" }) });
+  const received = () => ({ ok: true, status: 201, json: async () => ({ accepted: true, request_id: "test-request", channel: "main", repeated: false }) });
   let post = () => Promise.resolve(received());
   let lookup = async () => ({ ok: true, json: async () => ({ items: discoverItems }) });
   let scheduledDiscover = null;
   const ctx = {
     window: null,
     RadioRequestReceipts: {
-      async reserve() { return { id: require("node:crypto").randomBytes(16).toString("hex"), confirm() {} }; },
+      async reserve() { return { id: require("node:crypto").randomBytes(16).toString("hex"), release() {} }; },
     },
     document: {
       title: "",

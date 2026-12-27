@@ -1718,7 +1718,7 @@
   let readingNow = false;
   let readingEpoch = 0;
   let refusedThrough = 0;
-  let sendingRequest = false;
+  let sendingRequest = null;
   const readingText = () => requestText(
     "Requests are closed while the station reads a book.", "낭독 시간에는 신청을 받지 않습니다.",
   );
@@ -1743,35 +1743,41 @@
     return { entered, chosen, listener, payload, key };
   }
 
-  function requestBlocker() {
-    if (readingNow) return "reading";
+  function requestAction() {
+    if (sendingRequest) return sendingRequest;
     if (!activeChannel) return "channel";
-    if (sendingRequest) return "sending";
+    if (readingNow) return requestQuery.value.trim() ? "lookup" : "reading";
     if (unconfirmedRequests.size && unconfirmedRequests.has(requestDraft().key)) {
-      return "unconfirmed";
+      return "retry";
     }
-    return null;
+    return "submit";
   }
 
   function updateRequestState(outcome = "") {
-    const blocker = requestBlocker();
-    $("request-submit").disabled = blocker !== null;
+    const action = requestAction();
+    const recover = action === "retry" || action === "lookup";
+    $("request-submit").disabled = action !== "submit";
+    $("request-submit").hidden = recover;
     if (retryRequest) {
       const focused = document.activeElement === retryRequest;
-      retryRequest.hidden = blocker !== "unconfirmed" &&
-        !(blocker === "sending" && unconfirmedRequests.has(requestDraft().key));
-      retryRequest.setAttribute("aria-disabled", String(blocker !== "unconfirmed"));
-      if (focused && retryRequest.hidden) requestQuery.focus();
+      retryRequest.hidden = !recover;
+      retryRequest.disabled = !recover;
+      retryRequest.textContent = action === "lookup"
+        ? requestText("Check receipt only", "접수증만 확인")
+        : requestText("Retry same request", "같은 신청 다시 시도");
+      if (focused && !recover) requestQuery.focus();
     }
-    const notice = blocker && {
+    const notice = {
       reading: readingText(),
+      lookup: readingText(),
       channel: requestText("Waiting for a channel…", "채널을 확인하고 있어요."),
       sending: requestText("Sending…", "보내는 중…"),
-      unconfirmed: requestText(
+      checking: requestText("Checking receipt…", "접수증 확인 중…"),
+      retry: requestText(
         "No receipt yet. Retry to send only if the station did not receive it.",
         "접수증을 받지 못했어요. 다시 시도하면 미접수일 때만 새로 등록합니다.",
       ),
-    }[blocker];
+    }[action];
     $("req-feedback").textContent = [outcome, notice].filter(Boolean).join(" ");
   }
 
@@ -1798,7 +1804,6 @@
       "req-search": requestText("Search", "검색"),
       "req-note-label": requestText("Message for the host (optional)", "DJ에게 남길 사연 (선택)"),
       "request-submit": requestText("Send request", "신청하기"),
-      "request-retry": requestText("Retry same request", "같은 신청 다시 시도"),
       "react-enjoy": requestText("Nice", "좋아요"),
       "react-music": requestText("Track", "노래 좋다"),
       "react-talk": requestText("Talk", "이야기 좋다"),
@@ -1991,9 +1996,10 @@
   });
   $("req-search")?.addEventListener("click", () => search(true));
 
-  async function submitRequest(retry) {
+  async function submitRequest(action) {
     if (composing) return;
-    if (requestBlocker() !== (retry ? "unconfirmed" : null)) return updateRequestState();
+    if (requestAction() !== action) return updateRequestState();
+    const checking = action === "lookup";
     const { entered, chosen, listener, payload, key } = requestDraft();
     if (!entered) {
       updateRequestState(requestText("Enter a song or artist.", "신청할 곡이나 가수 이름을 입력해 주세요."));
@@ -2011,22 +2017,26 @@
     };
     const submittedChannel = channelSeq;
     const submittedEpoch = readingEpoch;
-    sendingRequest = true;
+    sendingRequest = checking ? "checking" : "sending";
     updateRequestState();
     let outcome = "";
     try {
       if (!ticket) {
         try {
-          ticket = await window.RadioRequestReceipts.reserve(key);
+          const receipts = window.RadioRequestReceipts;
+          ticket = checking ? await receipts.lookup(key) : await receipts.reserve(key);
         } catch {
-          outcome = requestText(
-            "Not sent. Allow site storage and use HTTPS or localhost to retry safely.",
-            "신청 번호를 저장하지 못해 보내지 않았어요. 사이트 저장을 허용하고 HTTPS나 로컬 주소에서 다시 시도해 주세요.",
-          );
+          outcome = requestText("Not sent. Allow site storage and use HTTPS or localhost.",
+            "신청 번호에 접근하지 못해 보내지 않았어요. 사이트 저장을 허용하고 HTTPS나 로컬 주소에서 다시 시도해 주세요.");
+          return;
+        }
+        if (!ticket) {
+          outcome = requestText("No pending request for these details in this browser.",
+            "이 브라우저에 같은 내용으로 확인할 신청 번호가 없습니다.");
           return;
         }
       }
-      if (readingNow || submittedChannel !== channelSeq) {
+      if ((!checking && readingNow) || submittedChannel !== channelSeq) {
         outcome = requestText("The programme changed before sending.", "전송 전에 방송이 바뀌어 보내지 않았어요.");
         return;
       }
@@ -2034,26 +2044,36 @@
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "same-origin",
-        body: JSON.stringify({ ...payload, submission_id: ticket.id }),
+        body: JSON.stringify({ ...payload, submission_id: ticket.id, receipt_only: checking || undefined }),
       });
       const data = await resp.json();
       const receipt = resp.status === 201 && data?.accepted === true
         && typeof data.request_id === "string" && data.request_id.trim()
-        && data.channel === payload.channel;
+        && data.channel === payload.channel && typeof data.repeated === "boolean"
+        && (!checking || data.repeated);
       const refused = resp.status >= 400 && resp.status < 500;
       const reading = resp.status === 409 && data?.reason === "reading_programme";
+      const mismatch = resp.status === 409 && data?.reason === "submission_mismatch";
       let retained = false;
-      if (receipt) {
+      if (receipt || mismatch) {
         unconfirmedRequests.delete(key);
-        try { await ticket.confirm(); } catch { retained = true; }
+        try { await ticket.release(); } catch { retained = true; }
       }
       // Editing the next song does not change which programme refused this one.
       // A later channel or an already observed reopening supersedes that refusal.
-      if (!receipt && !refused) {
+      if (mismatch) {
+        outcome = requestText("That ID belongs to different details. Review before making a new request.",
+          "이전 접수 내역과 내용이 달라요. 새로 신청하기 전에 내용을 확인해 주세요.");
+      } else if (receipt && data.repeated) {
+        outcome = changed() || readingNow
+          ? requestText("The earlier request was already received.", "앞선 신청은 이미 접수됐어요.")
+          : requestText("Already received. Send again only for a new request.",
+            "이미 접수된 신청입니다. 새로 신청하려면 한 번 더 눌러 주세요.");
+      } else if (checking) {
+        outcome = requestText("No receipt confirmed. No new request was sent.",
+          "접수증을 확인하지 못했어요. 새 신청은 보내지 않았습니다.");
+      } else if (!receipt && !refused) {
         outcome = unconfirmed();
-      } else if (resp.status === 409 && data?.reason === "submission_mismatch") {
-        outcome = requestText("Request ID already used for different details. Check with the station.",
-          "다른 신청에 쓰인 번호입니다. 방송국에 접수 내역을 확인해 주세요.");
       } else if (reading && submittedChannel === channelSeq
           && submittedEpoch === readingEpoch) {
         refusedThrough = onAirSeq;
@@ -2074,20 +2094,22 @@
         clearChoice();
         closeSearch();
       }
-      if (retained) outcome += " " + requestText("An identical request may still return this receipt.",
-        "임시 번호가 남아 같은 내용을 다시 신청하면 이번 접수증이 돌아올 수 있어요.");
+      if (retained) outcome += " " + requestText("The browser could not clear the previous ID.",
+        "브라우저에서 이전 신청 번호를 지우지 못했습니다.");
     } catch (_) {
-      outcome = unconfirmed();
+      outcome = checking
+        ? requestText("Could not check the receipt.", "접수증을 확인하지 못했어요.")
+        : unconfirmed();
     } finally {
-      sendingRequest = false;
+      sendingRequest = null;
       updateRequestState(outcome);
     }
   }
   $("request-form").addEventListener("submit", ev => {
     ev.preventDefault();
-    return submitRequest(false);
+    return submitRequest("submit");
   });
-  retryRequest?.addEventListener("click", () => submitRequest(true));
+  retryRequest?.addEventListener("click", () => submitRequest(readingNow ? "lookup" : "retry"));
   const appleBtn = $("apple-connect-btn");
   if (appleBtn) {
     appleBtn.addEventListener("click", async () => {

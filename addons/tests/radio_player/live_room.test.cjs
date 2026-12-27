@@ -46,7 +46,7 @@ function receiver(availability = "ready", receipt) {
     navigator: { language: "ko", mediaDevices: { getUserMedia() { assert.fail("physical microphone"); } } },
     crypto: {}, RadioLiveTools: {},
     RadioRequestReceipts: {
-      async reserve() { return { id: require("node:crypto").randomBytes(16).toString("hex"), confirm() {} }; },
+      async reserve() { return { id: require("node:crypto").randomBytes(16).toString("hex"), release() {} }; },
     },
     RadioLiveAudio: {
       open(options) {
@@ -85,7 +85,7 @@ function receiver(availability = "ready", receipt) {
         const body = JSON.parse(request.body);
         requests.push(body);
         if (typeof receipt === "function") return receipt(body);
-        result = receipt ?? { accepted: true, request_id: "id", channel: body.channel };
+        result = receipt ?? { accepted: true, request_id: "id", channel: body.channel, repeated: false };
         return { ok: true, status: 201, json: async () => result };
       }
       return { ok: true, status: 200, json: async () => result };
@@ -130,9 +130,11 @@ test("only the human submit sends the reviewed draft, without the former track i
 });
 
 test("missing or unrelated receipts keep the request in the form and never repeat it", async () => {
-  for (const receipt of [{ accepted: true, channel: "main" },
-    { accepted: true, channel: "cinema", request_id: "other" },
-    { accepted: false, channel: "main", request_id: "refused" }]) {
+  for (const receipt of [{ accepted: true, channel: "main", repeated: false },
+    { accepted: true, channel: "cinema", request_id: "other", repeated: false },
+    { accepted: true, channel: "main", request_id: "missing-replay-flag" },
+    { accepted: true, channel: "main", request_id: "wrong-type", repeated: "false" },
+    { accepted: false, channel: "main", request_id: "refused", repeated: true }]) {
     const { get, calls, requests } = receiver("ready", receipt);
     await settle();
     get("live-open").click();
@@ -154,7 +156,7 @@ test("a lost receipt after storage blocks another submit, even after edits or an
   const { get, calls, requests } = receiver("ready", body => {
     stored.push(body);
     if (stored.length === 1) throw new TypeError("connection closed after commit");
-    return { status: 201, json: async () => ({ accepted: true, request_id: "next", channel: body.channel }) };
+    return { status: 201, json: async () => ({ accepted: true, request_id: "next", channel: body.channel, repeated: false }) };
   });
   await settle();
   const submit = () => get("request-form").emit("submit");
@@ -227,7 +229,7 @@ test("an explicit refusal lets the listener retry and receive a valid receipt", 
   let refused = true;
   const { get, requests } = receiver("ready", body => refused
     ? { status: 429, json: async () => ({ error: "too many" }) }
-    : { status: 201, json: async () => ({ accepted: true, request_id: "id", channel: body.channel }) });
+    : { status: 201, json: async () => ({ accepted: true, request_id: "id", channel: body.channel, repeated: false }) });
   await settle();
   get("req-query").value = "Try again";
   await get("request-form").emit("submit");
@@ -244,11 +246,11 @@ test("a retry after a lost receipt uses the submitted ID through a refusal and a
   const { get, requests, env } = receiver("ready", body => {
     if (requests.length === 1) throw new Error("no reply");
     if (requests.length === 2) return { status: 429, json: async () => ({ error: "later" }) };
-    return { status: 201, json: async () => ({ accepted: true, request_id: "original", channel: body.channel }) };
+    return { status: 201, json: async () => ({ accepted: true, request_id: "original", channel: body.channel, repeated: true }) };
   });
   env.RadioRequestReceipts.reserve = async () => {
     opened++;
-    return { id: "a".repeat(32), confirm() { confirmed++; } };
+    return { id: "a".repeat(32), release() { confirmed++; } };
   };
   await settle();
   const retry = get("request-retry");
@@ -274,8 +276,33 @@ test("a retry after a lost receipt uses the submitted ID through a refusal and a
   assert.equal(opened, 1);
   assert.equal(confirmed, 1);
   assert.equal(retry.hidden, true);
-  assert.equal(get("req-query").value, "");
+  assert.equal(get("req-query").value, "A request");
+  assert.equal(get("req-note").value, " one  two ");
+  assert.equal(get("request-submit").disabled, false);
   assert.equal(env.document.activeElement, get("req-query"));
+});
+
+test("a mismatched receipt releases that ID but needs a separate action to send again", async () => {
+  let released = 0;
+  const { get, requests, env } = receiver("ready", body => {
+    if (requests.length === 1) return { status: 409, json: async () => ({ reason: "submission_mismatch" }) };
+    return { status: 201, json: async () => ({ accepted: true, request_id: "new", channel: body.channel, repeated: false }) };
+  });
+  env.RadioRequestReceipts.reserve = async () => ({
+    id: String(released).repeat(32), release() { released++; },
+  });
+  await settle();
+  const submit = () => get("request-form").emit("submit");
+  get("req-query").value = "From the catalogue";
+  await submit();
+  assert.equal(released, 1);
+  assert.equal(requests.length, 1);
+  assert.equal(get("req-query").value, "From the catalogue");
+  assert.equal(get("request-submit").disabled, false);
+  assert.equal(get("request-retry").hidden, true);
+  await submit();
+  assert.notEqual(requests[1].submission_id, requests[0].submission_id);
+  assert.equal(get("req-query").value, "");
 });
 
 test("storage failure preserves the draft and a channel switch during reservation prevents the POST", async () => {
@@ -295,7 +322,7 @@ test("storage failure preserves the draft and a channel switch during reservatio
   assert.equal(get("request-submit").disabled, true);
   get("channels").children[1].click();
   await settle();
-  release({ id: "b".repeat(32), confirm() { assert.fail("nothing sent"); } });
+  release({ id: "b".repeat(32), release() { assert.fail("nothing sent"); } });
   await pending;
   assert.deepEqual(requests, []);
   assert.equal(get("request-submit").disabled, false);
@@ -308,7 +335,7 @@ test("receipt cleanup failure cannot reclassify an acknowledged request or wipe 
   const confirming = new Promise(resolve => { entered = resolve; });
   env.RadioRequestReceipts.reserve = async () => ({
     id: "c".repeat(32),
-    confirm: () => new Promise((_, reject) => { fail = reject; entered(); }),
+    release: () => new Promise((_, reject) => { fail = reject; entered(); }),
   });
   const query = get("req-query");
   query.value = "First";

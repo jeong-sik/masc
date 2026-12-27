@@ -43,7 +43,7 @@ let log_restart (e : Lane_addon_instance.entry) step =
   Lane_addon_instance.log_event e Log.Info ~event:"restart" ~outcome text
 
 let package_ready m ~package =
-  (Lane_addon_worker_backend.backend ~store:m.Lane_addon_instance.store ~artifact_store:m.Lane_addon_instance.artifact_store ()).Lane_addon_instance.package_ready ~package
+  (Lane_addon_worker_backend.backend ~store:m.Lane_addon_instance.store ~artifact_store:m.Lane_addon_instance.artifact_store ~base_path:m.Lane_addon_instance.base_path ()).Lane_addon_instance.package_ready ~package
 
 let attach_live_entry ~sw m ~run_id ~package ~binding ~configuration ~webhook_actions ~webhook_outputs ~source_access ~visibility ~max_exact_in_flight ~caller_opened =
   let* () =
@@ -101,7 +101,7 @@ let attach_live_entry ~sw m ~run_id ~package ~binding ~configuration ~webhook_ac
      | Some owner -> "attached for installation " ^ owner.Lane_addon_retained_binding.id
      | None -> "attached manually");
   Lane_addon_instance.wake e; Lane_addon_instance_run.run ~sw ~read_browser_document:(Lane_addon_browser_service.read_browser_document m)
-    (Lane_addon_worker_backend.backend ~store:m.Lane_addon_instance.store ~artifact_store:m.Lane_addon_instance.artifact_store ()) m e;
+    (Lane_addon_worker_backend.backend ~store:m.Lane_addon_instance.store ~artifact_store:m.Lane_addon_instance.artifact_store ~base_path:m.Lane_addon_instance.base_path ()) m e;
   Ok e
 let attach_entry ~sw m ~run_id ~package ~binding ~configuration ~webhook_actions ~webhook_outputs ~source_access ~visibility ~max_exact_in_flight =
   attach_live_entry ~sw m ~run_id ~package ~binding ~configuration ~webhook_actions ~webhook_outputs ~source_access ~visibility ~max_exact_in_flight
@@ -118,5 +118,5 @@ let detach_entry ~sw m e =
     Lane_addon_instance.retire_admission e;
     e.Lane_addon_instance.state <- Lifecycle.Detaching earlier; Lane_addon_instance.notify_exports m e; Lane_addon_instance.wake e;
     Lane_addon_instance_inputs.wake_dependents m e;
-    Lane_addon_instance_run.stop_entry ~sw ~backend:(Lane_addon_worker_backend.backend ~store:m.Lane_addon_instance.store ~artifact_store:m.Lane_addon_instance.artifact_store ()) m e);
+    Lane_addon_instance_run.stop_entry ~sw ~backend:(Lane_addon_worker_backend.backend ~store:m.Lane_addon_instance.store ~artifact_store:m.Lane_addon_instance.artifact_store ~base_path:m.Lane_addon_instance.base_path ()) m e);
   let* () = Lane_addon_instance_record.persist m e in Ok (Lane_addon_instance.entry_json e)

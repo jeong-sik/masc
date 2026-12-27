@@ -244,8 +244,9 @@ let call_of package seat name value =
 let call package value =
   match Lane_addon_call_context.of_json value with
   | Error why -> Json.refuse "%s" why
-  | Ok { controller = Some _; _ } | Ok { webhook_event_id = Some _; _ } -> Json.refuse "this table binds no sources"
-  | Ok { tool; arguments; principal; controller = None; webhook_event_id = None } ->
+  | Ok { controller = Some _; _ } | Ok { webhook_event_id = Some _; _ } | Ok { files = _ :: _; _ } ->
+    Json.refuse "this table binds no sources"
+  | Ok { tool; arguments; principal; controller = None; webhook_event_id = None; files = [] } ->
     (match principal with
      | Keeper seat when is_seat seat ->
        let* call = call_of package seat tool arguments in

@@ -29,5 +29,5 @@ val browser_source_table :
     runtime.toml was loaded or it has no table for that source. *)
 
 val backend :
-  store:Lane_addon_store.t -> artifact_store:Tool_blob_store.t -> unit ->
+  store:Lane_addon_store.t -> artifact_store:Tool_blob_store.t -> base_path:string -> unit ->
   Lane_addon_instance.backend

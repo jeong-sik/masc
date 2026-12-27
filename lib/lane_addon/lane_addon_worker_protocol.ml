@@ -183,6 +183,10 @@ let initialize t client =
             let* checks = result in
             let* hooks = Lane_addon_tool_hooks.prepare ~hooks:t.contract.tool_hooks tool
               |> Result.map_error (fun detail -> Protocol_failed detail) in
+            let* () = match t.contract.tool_invocation, Lane_addon_tool_hooks.stored_files hooks with
+              | Direct, _ :: _ -> Error (Protocol_failed
+                  (tool.name ^ ": a stored file needs invocation = \"host_context\""))
+              | Direct, [] | Host_context, ([] | _ :: _) -> Ok () in
             Ok ((tool.name, hooks) :: checks)) (Ok []) exported in
           Ok {client;tool_hooks;action_schema;operator_schema;observation_effects;
             exported_tools=List.rev exported}
@@ -325,6 +329,7 @@ type result_finalizer = name:string -> arguments:Yojson.Safe.t ->
   (Mcp_protocol.Mcp_types.tool_result, string) result
 let call_exported_tool ?(on_result = fun _ -> ()) ?(on_dispatch = fun () -> ())
     ?(finalize_result = fun ~name:_ ~arguments:_ ~principal:_ ~result -> Ok result)
+    ?(stored_files = Lane_addon_stored_file.no_reader)
     ?authorize ?(principal = Lane_addon_call_context.Anonymous) t ~name ~arguments =
   (* A call cancelled while it waits for the RPC mutex, or in its mediation
      before its first RPC, wrote nothing, and the session stays as it was. *)
@@ -343,6 +348,9 @@ let call_exported_tool ?(on_result = fun _ -> ()) ?(on_dispatch = fun () -> ())
         | None -> Error (Protocol_failed "exported tool middleware is unavailable") in
       let* () = Lane_addon_tool_hooks.before_call hooks arguments
         |> Result.map_error (fun detail -> Host_refusal (Lane_addon_call_context.Rejected detail)) in
+      (* Outside the RPC mutex: no other call waits until this file is read. *)
+      let* files = stored_files ~principal (Lane_addon_tool_hooks.stored_files hooks) arguments
+        |> Result.map_error (fun refusal -> Host_refusal refusal) in
       let call ~check ~name ~arguments =
         let module Call = Lane_addon_call_context in
         Eio.Mutex.use_ro t.mutex (fun () ->
@@ -367,7 +375,7 @@ let call_exported_tool ?(on_result = fun _ -> ()) ?(on_dispatch = fun () -> ())
             |> Result.map_error (fun error -> Call.Transport_error (Agent_core.Error.to_string error))) in
       try
         let* result = Lane_addon_worker_invocation.run ~invocation:t.contract.tool_invocation
-          ~authorize ~principal ~name ~arguments ~call
+          ~authorize ~principal ~files ~name ~arguments ~call
         |> Result.map_error (function
           | Lane_addon_call_context.Host_refusal refusal -> Host_refusal refusal
           | Transport_error detail -> Protocol_failed detail) in

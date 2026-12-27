@@ -78,6 +78,7 @@ type result_finalizer = name:string -> arguments:Yojson.Safe.t ->
 val call_exported_tool : ?on_result:(Mcp_protocol.Mcp_types.tool_result -> unit) ->
   ?on_dispatch:(unit -> unit) ->
   ?finalize_result:result_finalizer ->
+  ?stored_files:Lane_addon_stored_file.reader ->
   ?authorize:Lane_addon_call_context.mediation ->
   ?principal:Lane_addon_call_context.principal -> t -> name:string ->
   arguments:Yojson.Safe.t -> (Mcp_protocol.Mcp_types.tool_result, error) result
@@ -89,6 +90,8 @@ val call_exported_tool : ?on_result:(Mcp_protocol.Mcp_types.tool_result -> unit)
     RPC, the controller snapshot included, so one cancelled while its next
     RPC waits for the mutex also revokes: more than needed, never less.
     [on_result] sees each original RPC reply under the RPC mutex.
+    [stored_files] reads what the marked arguments name before anything is
+    written, outside that mutex; its refusal is a [Host_refusal].
     After invocation succeeds, [finalize_result] runs once outside that mutex,
     before the output hooks validate its result.
     Finalization errors are post-dispatch protocol failures, never replayed.

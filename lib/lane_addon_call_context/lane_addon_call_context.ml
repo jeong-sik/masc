@@ -8,9 +8,20 @@ type admission =
   | Webhook_recipient of string
   | Checked_webhook_recipient of {event_id:string; recheck:dispatch_check}
 
+let stored_file_marker = "x-io.github.jeong-sik/masc.stored-file"
+let stored_file_mark ~max_bytes = stored_file_marker, `Assoc ["max_bytes", `Int max_bytes]
+
+type file = { mime_type : string; bytes : string }
+type sent_files = (string * Yojson.Safe.t) list
+let no_files = []
+let files_to_send files =
+  List.map (fun (reference, { mime_type; bytes }) ->
+    reference, `Assoc ["mime_type", `String mime_type; "data", `String (Base64.encode_string bytes)]) files
+
 type t = { tool : string; arguments : Yojson.Safe.t; principal : principal;
   controller : Machine_controller_contract.admission option;
-  webhook_event_id : string option }
+  webhook_event_id : string option;
+  files : (string * file) list }
 let webhook_input_schema = function
   | `Assoc fields ->
       let marker = "x-io.github.jeong-sik/masc.webhook-recipient" in
@@ -28,20 +39,31 @@ let principal_to_json = function
   | Host_actor name -> `Assoc ["kind", `String "host_actor"; "name", `String name]
   | Operator -> `Assoc ["kind", `String "operator"]
   | Anonymous -> `Assoc ["kind", `String "anonymous"]
-let to_json_with_admission ~admission ~tool ~arguments ~principal =
+let to_json_with_admission ~admission ~files ~tool ~arguments ~principal =
   let private_fields = match admission with
     | None -> []
     | Some (Controller value) -> ["controller", Machine_controller_contract.admission_to_json value]
     | Some (Webhook_recipient event_id | Checked_webhook_recipient {event_id;_}) -> ["webhook_event_id", `String event_id] in
+  (* A worker that marks no argument may not know this field. *)
+  let files = match files with [] -> [] | _ :: _ -> ["files", `Assoc files] in
   `Assoc (["tool", `String tool; "arguments", arguments; "caller", principal_to_json principal]
-    @ private_fields)
+    @ private_fields @ files)
 let to_json_with_controller ~controller =
-  to_json_with_admission ~admission:(Option.map (fun c -> Controller c) controller)
+  to_json_with_admission ~admission:(Option.map (fun c -> Controller c) controller) ~files:no_files
 let to_json = to_json_with_controller ~controller:None
 open Result.Syntax
+let file_of_json (reference, value) =
+  let* fields = Json_decode_fields.object_fields ~context:"Lane call file"
+    ~required:["mime_type";"data"] value in
+  match List.assoc "mime_type" fields, List.assoc "data" fields with
+  | `String mime_type, `String data ->
+      Base64.decode data
+      |> Result.map (fun bytes -> reference, { mime_type; bytes })
+      |> Result.map_error (fun (`Msg detail) -> "Lane call file data: " ^ detail)
+  | _ -> Error "a Lane call file requires its kind and its data as text"
 let of_json json =
   let* fields = Json_decode_fields.object_fields ~context:"Lane call context"
-    ~required:["tool";"arguments";"caller"] ~optional:["controller"; "webhook_event_id"] json in
+    ~required:["tool";"arguments";"caller"] ~optional:["controller"; "webhook_event_id"; "files"] json in
   let* controller = match List.assoc_opt "controller" fields with
     | None -> Ok None
     | Some value -> Result.map Option.some (Machine_controller_contract.admission_of_json value) in
@@ -70,7 +92,11 @@ let of_json json =
          | Authenticated_agent _ | Host_actor _ | Operator | Anonymous ->
              Error "a webhook delivery requires a Keeper")
     | Some _ -> Error "invalid webhook delivery admission" in
-  Ok {tool;arguments;principal;controller;webhook_event_id}
+  let* files = match List.assoc_opt "files" fields with
+    | None -> Ok []
+    | Some (`Assoc given) -> Json_decode_fields.decode_list "files" file_of_json given
+    | Some _ -> Error "Lane call files must be an object" in
+  Ok {tool;arguments;principal;controller;webhook_event_id;files}
 
 let input_schema = `Assoc [
   "type", `String "object"; "additionalProperties", `Bool false;
@@ -80,6 +106,7 @@ let input_schema = `Assoc [
     "arguments", `Assoc ["type", `String "object"];
     "caller", `Assoc ["type", `String "object"];
     "webhook_event_id", `Assoc ["type", `String "string"];
+    "files", `Assoc ["type", `String "object"];
     "controller", Machine_controller_contract.admission_schema]]
 
 let actor_label = function

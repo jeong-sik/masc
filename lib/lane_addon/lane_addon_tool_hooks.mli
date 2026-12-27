@@ -9,7 +9,10 @@ val selection_of_json : Yojson.Safe.t -> (hook list, string) result
 type t
 val prepare : hooks:hook list -> Mcp_protocol.Mcp_types.tool -> (t, string) result
 (** Validate each selected schema at publication. Calls reuse these immutable
-    declarations and check only the supplied value. *)
+    declarations and check only the supplied value. masc's own words in the
+    input schema are read here for every exported tool, whichever hooks it has:
+    one that this host does not know is an [Error]. *)
+val stored_files : t -> Lane_addon_stored_file.mark list
 val before_call : t -> Yojson.Safe.t -> (unit, string) result
 (** Pure validation, including a returned [Error]: no validation logs, counters
     or span events are emitted. The caller maps input refusal to [Host_refusal]

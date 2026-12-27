@@ -778,7 +778,7 @@ sources=[]
       | Ok admission -> admission
       | Error _ -> fail "the original concrete recipient was refused" in
     let envelope = Lane_addon_call_context.to_json_with_admission ~admission
-        ~tool:"review" ~principal ~arguments:(`Assoc []) in
+        ~files:Lane_addon_call_context.no_files ~tool:"review" ~principal ~arguments:(`Assoc []) in
     let decoded = Lane_addon_call_context.of_json envelope |> ok Fun.id in
     check (option string) "the private envelope pins the delivered event" (Some event_id)
       decoded.webhook_event_id;

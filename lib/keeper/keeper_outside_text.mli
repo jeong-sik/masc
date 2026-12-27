@@ -51,6 +51,15 @@ val check :
     A call that must ask while the accounts cannot be read is [Reject]:
     whose words the question is about cannot be told. *)
 
+val shown_input :
+  base_path:string -> keeper_name:string -> identity_tool_index:Keeper_identity_tool_index.t ->
+  tool_name:string -> input:Yojson.Safe.t -> (Yojson.Safe.t, string) result
+(** The arguments of a call for whoever answers it. A stored file that the call
+    publishes stands there as {!Keeper_artifact_publish.shown} writes it, and
+    one that it hands to an Add-on as {!Lane_addon_stored_file.shown} does.
+    [Error] says why the call could not have that file: nobody is asked about
+    it. Every other call is shown as it was sent. *)
+
 val answerer : review -> Outside_text_laws.answerer
 (** Who may answer. [Asks_judge] when the Gate mode lets the Auto Judge
     review and no guest opened the turn, else [Asks_person]. Text a guest
@@ -60,9 +69,7 @@ val answerer : review -> Outside_text_laws.answerer
     answers. *)
 
 val shown : review -> Yojson.Safe.t
-(** What whoever answers reads of the call: its arguments, where a stored file
-    that the call publishes stands as {!Keeper_artifact_publish.shown} writes
-    it. *)
+(** What whoever answers reads of the call: {!shown_input} of its arguments. *)
 
 val because : review -> string
 val approval_reason : review -> ordinary:string -> string

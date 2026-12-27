@@ -93,7 +93,7 @@ let reconcile_configuration ~config ~directory = Eio_context.run_on_owner_domain
     (* A failure whose variant says the attempt would only repeat the refusal
        is left alone until its condition holds. That is one cheap read, not a
        cleanup, a persisted write or an event per beat. *)
-    let engine_control = Lane_addon_worker_backend.backend ~store:m.Lane_addon_instance.store ~artifact_store:m.Lane_addon_instance.artifact_store () in
+    let engine_control = Lane_addon_worker_backend.backend ~store:m.Lane_addon_instance.store ~artifact_store:m.Lane_addon_instance.artifact_store ~base_path:m.Lane_addon_instance.base_path () in
     let waiting ~runtime = function
       | Lifecycle.Failed failed ->
           (match Lifecycle.heal failed.cause with

@@ -117,9 +117,135 @@ let test_reload_folder ~folder db =
   Alcotest.(check int) "the next status reads it from the catalogue" 1
     (Json.member "tracks" status |> Json.to_int)
 
+module Preview = Radio_sounds.Preview
+module Reel = Radio_sounds.Reel
+module Date = Radio_store.Date
+
+let calendar_station timezone =
+  ok (Config.of_toml (Printf.sprintf {|
+station = { timezone = "%s", timed_minutes = [15], timed_rest_seconds = 7200 }
+participants = { newsroom = ["desk"] }
+[[channels]]
+id = "main"
+name = "Main"
+default_host = "rin"
+|} timezone))
+
+(* Empty MPEG-1 layer III frames. Each length gives a different file
+   without needing an encoder or recordings from a running station. *)
+let recording masters frames kind fields =
+  let header = "\xff\xfb\x90\x00" in
+  let frame_bytes = 144 * 128_000 / 44_100 in
+  let frame = header ^ String.make (frame_bytes - String.length header) '\000' in
+  let bytes = String.concat "" (List.init frames (fun _ -> frame)) in
+  let source = Filename.concat masters kind in
+  Out_channel.with_open_bin source (fun channel -> output_string channel bytes);
+  let digest = Fs_compat.sha256_owned_regular_file ~ownership_root:masters source
+               |> Result.map_error Fs_compat.owned_regular_file_read_error_to_string |> ok in
+  let sha = match digest with Some value -> value | None -> Alcotest.fail "missing test recording" in
+  Sys.rename source (Filename.concat masters (sha ^ ".mp3"));
+  let seconds = ok (Radio_sounds.Mp3.seconds ~live:false bytes) in
+  `Assoc (["sha256", `String sha; "seconds", `Float seconds; "kind", `String kind;
+           "title", `String kind; "notice", `String "station"] @ fields)
+
+let refused expected = function
+  | Error (Command.Refused { code; _ }) -> Alcotest.(check string) "refusal" expected code
+  | Error (Failed reason) -> Alcotest.fail reason
+  | Ok _ -> Alcotest.fail ("accepted instead of " ^ expected)
+
+let publish_calendar ~folder db station ~at ~first ~past =
+  let manifest = Filename.concat folder "station-breaks.json" in
+  let masters = Filename.concat folder "station-breaks" in
+  let reel = Reel.create ~manifest ~folder:(Filename.concat folder "play") in
+  ok (Reel.refresh reel db station);
+  Alcotest.(check bool) "no calendar before publication" true
+    (Option.is_none (ok (Preview.build reel station ~at)));
+  Unix.mkdir masters 0o700;
+  let clips = [
+    recording masters 10 "bumper" [];
+    recording masters 11 "original" ["music_after", `Float 0.1];
+    recording masters 12 "campaign" [
+      "minute", `Int 15; "starts_at", `String first; "ends_at", `String past];
+  ] in
+  Yojson.Safe.to_file manifest (`Assoc ["version", `Int 2; "clips", `List clips]);
+  ok (Reel.refresh reel db station);
+  let build () = match ok (Preview.build reel station ~at) with
+    | Some calendar -> calendar | None -> Alcotest.fail "a published calendar disappeared" in
+  let status t reader = `Assoc (ok (Preview.status t station ~at ~reader ~channel:"main")) in
+  let interrupt () =
+    Out_channel.with_open_bin manifest (fun out -> output_string out "{");
+    Alcotest.(check bool) "reject an incomplete publication" true (Result.is_error (Reel.refresh reel db station));
+    build () in
+  build (), status, interrupt
+
+let field key row = Json.member key row |> Json.to_string
+let shortages row = Json.member "timed_shortages" row |> Json.to_list
+
+let test_calendar ~folder db =
+  let station = calendar_station "Asia/Seoul" in
+  let day = Date.day (ok (Date.of_string "2026-12-31")) in
+  let boundary day hour = float_of_int (Radio_station.Schedule.boundary station.zone ~day ~hour) in
+  let at = boundary day 23 and midnight = boundary (day + 1) 0 in
+  let first_slot = "2026-12-31T23:15:00+09:00" in
+  let calendar, status, interrupt = publish_calendar ~folder db station ~at
+      ~first:first_slot ~past:"2027-01-01T00:16:00+09:00" in
+  let months t = status t (Preview.Member "desk") |> Json.member "months" |> Json.to_list in
+  let page ?(reader = Preview.Operator) ?edition ?(offset = 0) month =
+    Preview.page calendar station ~at ~reader ~channel:"main" ~month ~offset ~limit:1 ~edition in
+  Alcotest.(check bool) "no summary for a listener" true (status calendar (Member "listener") = `Assoc []);
+  refused "newsroom_only" (page ~reader:(Member "listener") "2026-12");
+  let rows = months calendar in
+  Alcotest.(check (list string)) "three local months across New Year"
+    ["2026-12"; "2027-01"; "2027-02"] (List.map (field "month") rows);
+  let december, january = match rows with
+    | dec :: jan :: _ -> dec, jan | _ -> Alcotest.fail "missing months" in
+  Alcotest.(check int) "one recording for the first slot" 0 (List.length (shortages december));
+  (match shortages january with
+   | [gap] ->
+     Alcotest.(check int) "cannot repeat across midnight" 1 (Json.member "missing" gap |> Json.to_int);
+     Alcotest.(check string) "the first slot is in December" first_slot (field "first_slot" gap)
+   | _ -> Alcotest.fail "expected one January shortage");
+  let first = answer (page "2026-12") in
+  let offset = Json.member "next_offset" first |> Json.to_int in
+  let edition = field "edition" first in
+  refused "calendar_changed" (page ~offset "2026-12");
+  refused "calendar_changed" (page ~edition "2027-01");
+  let next = answer (page ~reader:(Member "desk") ~edition ~offset "2026-12") in
+  let ids row = Json.member "items" row |> Json.to_list |> List.map (field "recording_id") in
+  Alcotest.(check bool) "different recordings on consecutive pages" true
+    (match ids first, ids next with [a], [b] -> not (String.equal a b) | _ -> false);
+  Alcotest.(check bool) "local midnight invalidates the report" false
+    (ok (Preview.current calendar station ~at:midnight));
+  let interrupted = months (interrupt ()) in
+  refused "calendar_unavailable" (page ~edition "2026-12");
+  List.iter (fun row ->
+    Alcotest.(check bool) "no stock while suspended" true (Json.member "inventory" row = `Assoc [])) interrupted;
+  Alcotest.(check (list string)) "retain the last known campaign in missing material"
+    ["2026-12-31"; "2027-01-01"; "2027-02-01"]
+    (List.map (fun row -> Json.member "first_day_without_material" row |> field "campaign") interrupted)
+
+let calendar_at_clock_change ~date ~first ~past ~expected ~folder db =
+  let station = calendar_station "America/New_York" in
+  let day = Date.day (ok (Date.of_string date)) in
+  let at = float_of_int (Radio_station.Schedule.boundary station.zone ~day ~hour:0) in
+  let calendar, status, _ = publish_calendar ~folder db station ~at ~first ~past in
+  let months = status calendar Preview.Operator |> Json.member "months" |> Json.to_list in
+  let slots gap = field "first_slot" gap, field "last_slot" gap in
+  Alcotest.(check (list (pair string string))) "shortages use actual occurrences"
+    expected (List.concat_map shortages months |> List.map slots)
+
 let () =
   let case name test = Alcotest.test_case name `Quick (with_station test) in
+  let autumn = "2026-11-01T01:15:00-04:00" in
   Alcotest.run "radio configuration"
     [ "status", [ case "a new file conflicts with a live pop-up" test_lineup_conflict;
                   case "unreadable records stay an error" test_unreadable_records ];
-      "reload", [ case "a linked folder adds tracks, an unusable root refuses before writing" test_reload_folder ] ]
+      "reload", [ case "a linked folder adds tracks, an unusable root refuses before writing" test_reload_folder ];
+      "calendar", [
+        case "the newsroom reads the installed calendar across New Year" test_calendar;
+        case "two occurrences of the same minute need two recordings"
+          (calendar_at_clock_change ~date:"2026-11-01" ~first:autumn ~past:"2026-11-01T01:16:00-05:00"
+             ~expected:[autumn, "2026-11-01T01:15:00-05:00"]);
+        case "a skipped hour does not consume a recording"
+          (calendar_at_clock_change ~date:"2026-03-08" ~first:"2026-03-08T01:15:00-05:00"
+             ~past:"2026-03-08T03:00:00-04:00" ~expected:[]) ] ]

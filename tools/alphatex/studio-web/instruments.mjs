@@ -26,7 +26,12 @@ export const instrumentName = (program, drums) => drums ? kits[program] ?? 'Kit 
 
 // The choices of an instrument menu. `unset` names what plays without a choice.
 export function instrumentOptions(drums, unset, chosen) {
-  const option = (name, program) => new Option(name, String(program))
+  const option = (name, program) => {
+    const el = document.createElement('option')
+    el.value = String(program)
+    el.textContent = name
+    return el
+  }
   const first = unset === undefined ? [] : [option(unset, '')]
   if (drums) {
     const numbers = new Set([...Object.keys(kits).map(Number), ...chosen === undefined ? [] : [chosen]])

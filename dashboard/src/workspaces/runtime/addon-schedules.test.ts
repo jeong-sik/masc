@@ -24,6 +24,7 @@ import {
   SCHEDULE_CREATE_TOOL_PATH,
   SCHEDULE_UPDATE_TOOL_PATH,
 } from './addon-schedules-card'
+import { starterPlan } from './study-plan'
 import { newWhenEdit, storedWhenEdit } from '../work/schedule-when'
 
 function jsonRes(body: unknown, status = 200): Response {
@@ -60,7 +61,7 @@ function wireScheduleRow(overrides: Record<string, unknown> = {}): Record<string
   }
 }
 
-const studySchedule = { zone: 'Asia/Seoul', operatorOnly: true }
+const studySchedule = { zone: 'Asia/Seoul', operatorOnly: true, plan: starterPlan }
 
 function openDetails(container: HTMLElement) {
   const details = container.querySelector<HTMLDetailsElement>('[data-testid="addon-schedules-card"]')!
@@ -195,11 +196,22 @@ describe('AddonSchedulesCard', () => {
         { activeOnlySelector: false, payloadTargetSelector: 'lane:quiz' }) })
     }) as typeof fetch
 
-    const view = render(html`<${AddonSchedulesCard} installationId="quiz" canAdmin=${true} studySchedule=${studySchedule} />`)
-    fireEvent.click(await view.findByLabelText('sched-1 수정'))
+    const chosen = { ...studySchedule, plan: { ...starterPlan, questions: '8', mode: 'quick' } as const }
+    const view = render(html`<${AddonSchedulesCard} installationId="quiz" canAdmin=${true} studySchedule=${chosen} />`)
+    const saved = within(await view.findByRole('group', { name: '저장된 예약' }))
+    const proposal = within(view.getByRole('group', { name: '새 예약' }))
+    expect(proposal.getByRole('button', { name: '출제 예약하기' })).toBeTruthy()
+    fireEvent.click(saved.getByLabelText('sched-1 수정'))
     expect(calls).toEqual([])
     expect(view.queryByTestId('addon-schedule-action-input')).toBeNull()
-    fireEvent.input(view.getByLabelText('처음 읽을 기간 (시간)'), { target: { value: '12' } })
+    const editing = within(view.getByRole('group', { name: '예약할 문제' }))
+    expect(editing.getByRole('button', { name: '섞어 풀기', pressed: true })).toBeTruthy()
+    expect(editing.getByLabelText<HTMLInputElement>('문제 수').value).toBe('3')
+    fireEvent.input(editing.getByLabelText('처음 읽을 기간 (시간)'), { target: { value: '12' } })
+    fireEvent.click(view.getByTestId('addon-schedule-new-btn'))
+    fireEvent.click(view.getByLabelText('sched-1 취소'))
+    expect(view.queryByTestId('addon-schedule-cancel-form')).toBeNull()
+    expect(within(view.container).getByLabelText<HTMLInputElement>('처음 읽을 기간 (시간)').value).toBe('12')
     fireEvent.click(view.getByRole('button', { name: '오답 다시 풀기' }))
     expect(view.queryByLabelText('처음 읽을 기간 (시간)')).toBeNull()
     await act(async () => fireEvent.click(view.getByTestId('addon-schedule-submit-btn')))
@@ -209,7 +221,9 @@ describe('AddonSchedulesCard', () => {
     } }])
 
     fireEvent.click(view.getByTestId('addon-schedule-new-btn'))
-    fireEvent.click(view.getByRole('button', { name: '한 가지 고르기' }))
+    const fresh = within(view.getByRole('group', { name: '예약할 문제' }))
+    expect(fresh.getByRole('button', { name: '한 가지 고르기', pressed: true })).toBeTruthy()
+    expect(fresh.getByLabelText<HTMLInputElement>('문제 수').value).toBe('8')
     fireEvent.input(view.getByLabelText('문제 수'), { target: { value: '4' } })
     fireEvent.input(view.getByLabelText('처음 읽을 기간 (시간)'), { target: { value: '72' } })
     await act(async () => fireEvent.click(view.getByTestId('addon-schedule-submit-btn')))
@@ -217,6 +231,32 @@ describe('AddonSchedulesCard', () => {
       installation_id: 'quiz', action: { kind: 'compose', questions: 4, mode: 'quick', initial_window_hours: 72 },
       recurrence_kind: 'cron', recurrence_timezone: 'Asia/Seoul',
     } })
+  })
+
+  it('keeps the proposed schedule and custom ID when switching to the JSON editor', async () => {
+    const settings = { ...studySchedule, plan: { mode: 'quick', questions: '2', windowHours: '12' } } as const
+    const calls: unknown[] = []
+    globalThis.fetch = async (input, init) => {
+      if (parseGraphqlRequest(input, init)?.op === 'ScheduledAutomationPageQuery') {
+        return jsonRes({ data: gqlScheduledAutomationPageData([], { activeOnlySelector: false, payloadTargetSelector: 'lane:quiz' }) })
+      }
+      calls.push({ url: String(input), body: JSON.parse(String(init?.body)) })
+      return jsonRes({ ok: true, data: { schedule_id: 'lunch' } })
+    }
+    const view = render(html`<${AddonSchedulesCard} installationId="quiz" canAdmin studySchedule=${settings} />`)
+    await view.findByTestId('addon-schedules-empty')
+    fireEvent.click(view.getByRole('button', { name: '출제 예약하기' }))
+    fireEvent.click(view.getByText('고급 설정'))
+    fireEvent.input(view.getByLabelText('예약 id'), { target: { value: 'lunch' } })
+    fireEvent.click(view.getByRole('button', { name: '다른 작업을 JSON으로 예약' }))
+    const action = { kind: 'compose', mode: 'quick', questions: 2, initial_window_hours: 12 }
+    const raw = within(view.container).getByLabelText<HTMLTextAreaElement>('예약 action JSON')
+    expect(JSON.parse(raw.value)).toEqual(action)
+    expect(calls).toEqual([])
+    await act(async () => fireEvent.click(view.getByRole('button', { name: '예약 등록' })))
+    expect(calls).toEqual([{ url: SCHEDULE_CREATE_TOOL_PATH, body: expect.objectContaining({
+      installation_id: 'quiz', schedule_id: 'lunch', action,
+    }) }])
   })
 
   it('follows a cancellation in another tab without replacing the study settings being edited', async () => {
@@ -281,9 +321,12 @@ describe('AddonSchedulesCard', () => {
     const history = within(view.container).getByRole<HTMLAnchorElement>('link', { name: '기존 예약 확인' })
     expect(new URLSearchParams(history.hash.split('?')[1]).get('instance')).toBe('inst-1')
     fireEvent.click(copy)
+    fireEvent.click(view.getByText('고급 설정'))
     const id = within(view.container).getByLabelText<HTMLInputElement>('예약 id')
     expect(id.value).toBe('')
     fireEvent.input(id, { target: { value: 'sched-1' } })
+    fireEvent.click(copy)
+    expect(id.value).toBe('sched-1')
     const submit = view.getByTestId('addon-schedule-submit-btn')
     await act(async () => fireEvent.click(submit))
     expect(calls).toEqual([])

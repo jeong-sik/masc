@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { THEME_PRESETS, isPictureTheme } from '../src/lib/appearance-names.ts'
 import { checkButton, waitForColours } from './theme-inspection.mjs'
 import { useGalleryPalette } from './theme-palette-check.mjs'
+import { checkStudySetup } from './theme-study-setup.mjs'
 
 const address = {
   instance_id: 'practice-1', questions_lane: 'quiz/questions', topics_lane: 'quiz/topics',
@@ -267,4 +268,5 @@ export async function checkStudy({ page, mobile, choose, capture, notify }) {
     await page.unroute(onAnswer)
     await page.unroute(onResults)
   }
+  await checkStudySetup({ page, size, installation, address, capture, notify })
 }

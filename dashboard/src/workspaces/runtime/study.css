@@ -87,6 +87,63 @@
 .study-setup input[type="number"] { width: 6rem; }
 .study-setup input[type="checkbox"] { accent-color: var(--focus); }
 .study-setup :disabled { cursor: default; }
+.study-batch {
+  display: grid;
+  gap: var(--sp-1);
+  grid-template-columns: minmax(0, 1fr);
+  color: var(--fg-1);
+  font-size: var(--fs-12);
+}
+.study-order {
+  margin: 0;
+  border-radius: var(--radius-md);
+  padding: var(--sp-2) var(--sp-2) var(--sp-2) var(--sp-5);
+  color: var(--fg-1);
+  background: var(--bg-2);
+}
+.study-setup .study-modes {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  align-items: stretch;
+}
+.study-modes button { min-width: 0; word-break: keep-all; }
+.study-timetable { background-image: var(--look-panel, none); }
+.study-timetable > summary { font-family: var(--look-heading, inherit); }
+.study-timetable .wk-when { grid-template-columns: minmax(0, 1fr); }
+.study-proposal {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1) var(--sp-2);
+  color: var(--fg-2);
+  font-size: var(--fs-12);
+}
+.study-proposal b { font-weight: 600; color: var(--fg-1); }
+.study-scheduled-plan { color: var(--fg-1); font-size: var(--fs-14); font-weight: 600; }
+.study-advanced { color: var(--fg-2); font-size: var(--fs-12); }
+.study-advanced > summary { cursor: pointer; padding-block: var(--sp-1); }
+.study-advanced > summary:focus-visible { outline: 2px solid var(--focus); }
+.study-advanced > :not(summary) { margin-block-start: var(--sp-2); }
+.study-advanced input { min-width: 0; color: var(--fg-1); }
+
+@container lane-details (max-width: 36rem) {
+  .study-setup .study-modes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .study-setup .study-modes button { padding-inline: var(--sp-1); }
+}
+
+@container lane-details (max-width: 24rem) {
+  .study-entry { flex-direction: column; }
+  .study-entry > :last-child:not(:first-child) { align-self: flex-end; }
+  .study-timetable .wk-when > .ap-seg {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    justify-self: stretch;
+  }
+  .study-timetable .wk-when-week > button { flex: 1 1 0; min-width: 0; }
+}
+
+.ap-shell[data-mobile="true"] :is(.study-modes button, .study-advanced > summary) {
+  min-height: var(--mobile-touch-target-min);
+}
 .study-panel > * { flex: none; min-width: 0; }
 .study-panel :is(h2, h3, p, figure, blockquote, dl, dd) { margin: 0; }
 .study-panel :is(h2, h3) { color: var(--fg-1); font-family: var(--look-heading, inherit); font-size: var(--fs-16); }

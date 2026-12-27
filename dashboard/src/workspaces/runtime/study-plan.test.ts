@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { readStudyReceipt } from './study-control'
 import { editRuns, whenEditArguments } from '../work/schedule-when'
-import { starterPlan, storedPlan, studyAction, studyTime } from './study-plan'
+import { describePlan, starterPlan, storedPlan, studyAction, studyTime } from './study-plan'
 
 describe('study modes', () => {
   it('keeps the installation clock in the request when the browser cannot preview that region', () => {
@@ -25,6 +25,17 @@ describe('study modes', () => {
     expect(studyAction({ ...starterPlan, mode: 'review' })).toEqual({ ok: true, value: {
       kind: 'compose', questions: 3, mode: 'review',
     } })
+  })
+
+  it('previews the same reading window that goes into the selected action', () => {
+    const plan = { ...starterPlan, mode: 'explain', questions: '4', windowHours: '48' } as const
+    const review = { ...plan, mode: 'review' } as const
+    expect(studyAction(plan)).toEqual({ ok: true, value: {
+      kind: 'compose', mode: 'explain', questions: 4, initial_window_hours: 48,
+    } })
+    expect(describePlan(plan)).toContain('48시간')
+    expect(studyAction(review)).toEqual({ ok: true, value: { kind: 'compose', mode: 'review', questions: 4 } })
+    expect(describePlan(review)).not.toContain('시간')
   })
 
   it('distinguishes a queued request, no eligible review, an opened round and the wrong receipt', () => {

@@ -1,6 +1,6 @@
 import { isRecord } from '../../lib/type-guards'
 import { stepBody } from '../models/changes'
-import type { Edit } from '../models/edit'
+import { joined, type Edit } from '../models/edit'
 import { hasJobTable, internalJobStep, orderNamed, serviceNamed, type ModelJob, type ModelOrder, type ModelSettings, type ModelStep } from '../models/model-types'
 import { chainWords } from '../models/words'
 
@@ -50,6 +50,10 @@ export function connectStudyJob(job: StudyJob, revision: string, orderName: stri
     says: { ko: `「${name}」에 「${orderName}」의 모델 순서를 복사했습니다.`, en: `Copied the steps of “${orderName}” to “${name}”.` },
     deed: { ko: `「${name}」에 모델을 연결한 것`, en: `connecting models to “${name}”` },
     gone: { ko: '모델 설정이 바뀌었습니다. 연결할 순서를 다시 확인하세요.', en: 'Model settings changed. Check the order again.' },
+    unanswered: {
+      ko: '모델 설정을 다시 읽어 연결을 확인했습니다. 저장 응답에 담긴 경고는 확인할 수 없습니다.',
+      en: 'The settings match the requested changes. Warnings from the lost save response are unavailable.',
+    },
     isUndrawn: true,
     draw: (settings: ModelSettings) => {
       if (settings.revision !== revision) return null
@@ -70,5 +74,25 @@ export function connectStudyJob(job: StudyJob, revision: string, orderName: stri
       if (!added) throw new Error('연결할 작업을 찾지 못했습니다.')
       return [{ change: 'set_job', job: name, enabled: true, steps: added.steps.map(stepBody) }]
     },
+  }
+}
+
+/** All reviewed jobs share one revision. The save line checks every joined
+ *  target on a lost reply and keeps the whole group together for undo. */
+export function connectStudyJobs(
+  [first, ...rest]: readonly [StudyJob, ...StudyJob[]], revision: string, orderName: string,
+): Edit {
+  const copy = (job: StudyJob) => connectStudyJob(job, revision, orderName)
+  const edit = copy(first)
+  if (!rest.length) return edit
+  const names = [first, ...rest].map(job => job.name).join(', ')
+  return {
+    ...rest.reduce((group, job) => joined(group, copy(job)), edit),
+    title: { ko: names, en: names },
+    says: {
+      ko: `작업 ${rest.length + 1}개에 「${orderName}」의 모델 순서를 복사했습니다.`,
+      en: `Copied the steps of “${orderName}” to ${names}.`,
+    },
+    deed: { ko: `${names}에 모델을 연결한 것`, en: `connecting models to ${names}` },
   }
 }

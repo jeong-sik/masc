@@ -10,11 +10,11 @@ import { hasJobTable, orderNamed, type ModelJob, type ModelSettings } from '../m
 import { followModelSettings, isReadBehind, modelsLine, modelsRead } from '../models/models-read'
 import { refusalWords } from '../models/refusal-words'
 import { isUnheard, type Outcome } from '../models/save-line'
-import { connectStudyJob, studyOrder, type StudyJob } from './study-model-orders'
+import { connectStudyJobs, studyOrder, type StudyJob } from './study-model-orders'
 
-function note(result: Outcome, job: StudyJob, settings: ModelSettings) {
+function note(result: Outcome, saved: string, settings: ModelSettings) {
   switch (result.kind) {
-    case 'saved': return `${job.name} 설정을 저장했습니다.`
+    case 'saved': return saved
     case 'gone':
     case 'overtaken': return '모델 설정이 바뀌었습니다. 연결할 순서를 다시 확인하세요.'
     case 'refused': return result.refusals.map(r => refusalWords(r, result.sent ?? settings).ko).join(' ')
@@ -25,8 +25,24 @@ function note(result: Outcome, job: StudyJob, settings: ModelSettings) {
 const readAgain = () => void modelsRead.refresh('manual')
 const models = html`<a href=${`#${ROUTE.models}`}>Models 열기</a>`
 
-function ExistingJob({ job }: { job: ModelJob }) {
-  const suffix = !job.enabled ? '꺼짐' : job.lacks ? '설정 확인 필요' : '설정됨'
+function jobStatus(job: ModelJob, running: boolean) {
+  if (!job.enabled) return '꺼짐'
+  if (job.lacks) return '설정 확인 필요'
+  if (!running) return '적용 대기'
+  return job.answersNow ? '응답 가능' : '현재 응답 불가'
+}
+
+function summary(existing: readonly ModelJob[], missing: number, running: boolean) {
+  const counts = new Map<string, number>()
+  if (missing) counts.set('미설정', missing)
+  for (const job of existing) {
+    const status = jobStatus(job, running)
+    counts.set(status, (counts.get(status) ?? 0) + 1)
+  }
+  return [...counts].map(([name, count]) => `${name} ${count}개`).join(' · ')
+}
+
+function ExistingJob({ job, suffix }: { job: ModelJob; suffix: string }) {
   return html`
     <div>
       <a href=${`#${ROUTE.models}?job=${encodeURIComponent(job.name)}`}>${job.name} · ${suffix} ↗</a>
@@ -43,7 +59,7 @@ interface Fields {
 
 export function StudyModelFields({ jobs, settings, behind }: Fields) {
   const [choice, select] = useState<{ readonly revision: string; readonly name: string } | null>(null)
-  const [message, report] = useState<string | null>(null)
+  const [message, report] = useState<{ text: string; warnings: readonly string[] } | null>(null)
   const chosen = choice?.revision === settings.revision ? orderNamed(settings, choice.name) : undefined
   const plan = chosen && studyOrder(settings, chosen)
   const options = settings.orders.filter(order => order.steps.length > 0)
@@ -51,18 +67,33 @@ export function StudyModelFields({ jobs, settings, behind }: Fields) {
   const missing = jobs.filter(job => !existing.some(configured => configured.name === job.name))
   const busy = modelsLine.now.value
   const blocked = behind || typeof settings.changedRevision === 'string'
-  const connect = async (job: StudyJob) => {
+  const [expanded, show] = useState(missing.length > 0)
+  const [first, ...others] = missing
+  const connect = async (job: StudyJob, ...more: StudyJob[]) => {
     if (!chosen || !plan || blocked || modelsLine.now.peek() || !canManageWorkspaceContent(authSession.peek())) return
     const epoch = currentSessionEpoch()
     report(null)
-    const result = await modelsLine.save(connectStudyJob(job, settings.revision, chosen.name))
-    if (isEpochCurrent(epoch)) report(note(result, job, settings))
+    const edit = connectStudyJobs([job, ...more], settings.revision, chosen.name)
+    const result = await modelsLine.save(edit)
+    if (!isEpochCurrent(epoch)) return
+    report({
+      text: note(result, edit.says.ko, settings),
+      warnings: result.kind === 'saved' && result.saved ? result.saved.warnings.map(warning => warning.ko) : [],
+    })
   }
 
-  return html`
+  const oneAtATime = expanded && missing.map(job => html`
+    <div key=${job.name} className="study-line">
+      <span>${job.name} · 미설정${job.description && html`<br />${job.description}`}</span>
+      <button type="button" className="btn-ghost" aria-label=${`${job.name} 모델 연결`}
+        disabled=${blocked || busy !== null || !plan} onClick=${() => void connect(job)}>이 순서로 연결</button>
+    </div>
+  `)
+  const fields = expanded && html`
     <fieldset className="study-setup">
       <legend>${missing.length > 0 ? '연결할 모델 선택' : '연결한 모델'}</legend>
-      ${existing.map(job => html`<${ExistingJob} key=${job.name} job=${job} />`)}
+      ${existing.map(job => html`<${ExistingJob} key=${job.name} job=${job}
+        suffix=${blocked ? '확인 필요' : jobStatus(job, settings.running)} />`)}
       ${!settings.running && html`<p role="status">서버가 모델 설정을 아직 적용하지 못했습니다.</p>`}
       ${blocked && html`<p role="alert">현재 적용 중인 모델 설정을 확인할 수 없습니다. Models에서 설정을 확인하세요.</p>`}
       ${missing.length > 0 && html`
@@ -79,30 +110,48 @@ export function StudyModelFields({ jobs, settings, behind }: Fields) {
           </label>
           ${chosen && !plan && html`<p role="alert">모델을 제공하는 서비스를 확인하지 못했습니다. Models에서 순서를 확인하세요.</p>`}
           ${plan && html`
-            <ol>${plan.steps.map((step, i) => html`
+            <ol className="study-order">${plan.steps.map((step, i) => html`
               <li key=${i}>
                 ${step.service} / ${step.model}
+                ${step.ownAccounts && html`<small> · 계정 ${step.ownAccounts.join(', ')}</small>`}
+                ${step.effort && html`<small> · effort ${step.effort}</small>`}
+                ${typeof step.thinking === 'boolean' && html`<small> · thinking ${step.thinking ? '켜짐' : '꺼짐'}</small>`}
                 ${step.request.map(value => html`<small key=${value.key}> · ${value.key} ${value.valueJson}</small>`)}
               </li>`)}</ol>
             ${plan.omitted.length > 0 && html`<small>이 작업에 복사되지 않는 옵션 · ${plan.omitted.join(', ')}</small>`}
-            <p>연결하면 대기 중인 요청부터 자료 원문과 풀이가 위 서비스에 전송되고 비용이 발생할 수 있습니다.</p>
+            <p>연결하면 대기 중인 요청부터 자료 원문과 풀이를 위 서비스에 보냅니다. 비용이 들 수 있습니다.</p>
           `}
-          <small>모델 단계와 제공자 제한을 복사합니다. 원본 순서를 바꿔도 복사한 단계는 바뀌지 않습니다.</small>
+          <small>모델 단계와 제공자 제한을 복사합니다. 이후 원본을 고쳐도 이 설정은 유지됩니다.</small>
         ` : html`<p>Models에서 모델 순서를 먼저 만들어 주세요.</p>`}
-        ${missing.map(job => html`
-          <div key=${job.name} className="study-line">
-            <span>${job.name} · 미설정${job.description && html`<br />${job.description}`}</span>
-            <button type="button" className="btn-ghost" aria-label=${`${job.name} 모델 연결`}
-              disabled=${blocked || busy !== null || !plan} onClick=${() => void connect(job)}>이 순서로 연결</button>
+        ${first && others.length > 0 ? html`
+          <div className="study-batch" role="group" aria-label="함께 연결할 작업">
+            <span>${missing.map(job => job.name).join(' · ')}</span>
+            <button type="button" className="btn-primary" disabled=${blocked || busy !== null || !plan}
+              onClick=${() => void connect(first, ...others)}>미설정 작업 ${missing.length}개 함께 연결</button>
           </div>
-        `)}
+          <details className="study-advanced">
+            <summary>작업별로 연결</summary>
+            ${oneAtATime}
+          </details>
+        ` : oneAtATime}
       `}
-      ${isUnheard(busy) && html`<p role="status">저장됐는지 아직 모릅니다. 모델 설정을 다시 읽어 주세요.</p>`}
-      ${message && html`<p role="status">${message}</p>`}
       <div className="study-line">${models}
         <button type="button" className="btn-ghost" onClick=${readAgain}>모델 설정 다시 읽기</button>
       </div>
     </fieldset>
+  `
+  return html`
+    <div className="study-line">
+      <button type="button" className="btn-ghost" aria-expanded=${expanded}
+        onClick=${() => show(open => !open)}>출제·채점 모델</button>
+      <span>${blocked ? '모델 설정 확인 필요' : summary(existing, missing.length, settings.running)}</span>
+    </div>
+    ${fields}
+    ${isUnheard(busy) && html`<p role="status">저장됐는지 아직 모릅니다. 모델 설정을 다시 읽어 주세요.</p>`}
+    ${message && html`
+      <p role="status">${message.text}</p>
+      ${message.warnings.length > 0 && html`<p role="alert">${message.warnings.join(' ')}</p>`}
+    `}
   `
 }
 

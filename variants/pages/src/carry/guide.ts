@@ -14,8 +14,6 @@ import { type Component, type Components, elementOf, PAGE, withNeeds } from './c
 import { type Decided, hasDark, valueOf, writtenOf } from './decided.ts'
 
 export const GUIDE = 'DESIGN.md'
-/** Whoever reads such a file again knows it for one of ours by this sentence. */
-export const OPENING = 'A line is a decision: its name, how it is made, what that comes to, and the reason in the words of whoever decided.'
 
 /** Words of others as words, whatever Markdown or a page would make of them. "10시~6시, 1~2개" would be struck through. */
 const prose = (text: string) => text.replace(/\s+/g, ' ').replace(/[\\`*_[\]<>~]|&(?=#?\w+;)/g, '\\$&')
@@ -40,7 +38,7 @@ function decisions(decided: Decided, isPage: boolean): string[] {
     `- ${code(cssName(name))} is ${code(made)}${bare(comes) === bare(made) ? '' : `, which is ${code(comes)}`}${dark ? `, and ${code(dark)} in the dark` : ''}${because(reason)}`
   return [
     '## How to read what was decided',
-    `${OPENING} What is made of other names follows them, so change those and not the result. ${code('16px..18px')} is 16px on a screen ${narrow}px wide, 18px on one ${wide}px wide, and grows evenly between.${dark ? ' What is said of the dark is for a device that is set to it.' : ''}`,
+    `A line is a decision: its name, how it is made, what that comes to, and the reason in the words of whoever decided. What is made of other names follows them, so change those and not the result. ${code('16px..18px')} is 16px on a screen ${narrow}px wide, 18px on one ${wide}px wide, and grows evenly between.${dark ? ' What is said of the dark is for a device that is set to it.' : ''}`,
     ...HEADINGS.flatMap(([heading, facets]) => {
       const some = read.definitions.filter(d => d.facet && facets.includes(d.facet))
       return some.length ? [`## ${heading}`, some.map(d => line(d.name, writtenOf(d, false), told(valueOf(decided, d.name, false)), hasDark(decided, d.name) ? told(valueOf(decided, d.name, true)) : undefined, d.because)).join('\n')] : []

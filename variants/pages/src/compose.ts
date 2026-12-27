@@ -4,7 +4,6 @@
 import type { DefaultTreeAdapterTypes as Tree } from 'parse5'
 import { type Expanded, expand, MARK, marksIn, OURS, type Part } from './expand.ts'
 import { type Level, type Levelled, levelled } from './level.ts'
-import { keepOnly } from './pages.ts'
 import { still } from './still.ts'
 import { attributeOf, element, isElement, isStyles, nodesOf, pageOf, text, written } from './tree.ts'
 import { type Vain, vainIn } from './vain.ts'
@@ -26,8 +25,6 @@ export interface Sheet {
   readonly css: string
   readonly parts: readonly Part[]
   readonly assets: ReadonlyMap<string, Asset>
-  /** The one to put together, of a sheet that names its pages. Left out, all that the text holds stands there. */
-  readonly page?: string | undefined
 }
 
 /** An element that stands where markup cannot put it, such as a div in a paragraph. */
@@ -121,11 +118,8 @@ export function begin(page: Tree.Document, lang: string, first: readonly Tree.El
 }
 
 /** A whole page to draw, and to give away. In its head the foundation comes first, then the parts, then what the author wrote, which wins. */
-export function compose({ html, lang, css, parts, assets, page: only }: Sheet): Composed {
-  const page = pageOf(html), head = headOf(page), marks = marksIn(page)
-  // Its elements keep the marks of the whole text, where an edit looks for them.
-  if (only !== undefined) keepOnly(page, only)
-  const { told, styles } = expand(bodyOf(page), marks, parts)
+export function compose({ html, lang, css, parts, assets }: Sheet): Composed {
+  const page = pageOf(html), head = headOf(page), { told, styles } = expand(bodyOf(page), marksIn(page), parts)
   head.childNodes.unshift(...onLines(styles.map(({ part, style }) => ({ ...style, attrs: [...style.attrs, { name: 'data-part-style', value: part }] }))))
   const { runs: stilled, fetched: outside } = still(page), fonts = element('style', { 'data-from': 'fonts' })
   begin(page, lang, [element('style', { 'data-from': 'foundation' }, `\n${css}`), fonts])

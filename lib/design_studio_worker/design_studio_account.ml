@@ -142,7 +142,11 @@ let compared (kit : Kit.t) ({ design; draft; address } : Kit.seen) n made =
     let has_no_drawing ((asked : Drawings.asked), trouble) =
       let address = Kit.address asked.draft in
       let because, (_ : string list) = not_drawn address trouble in
-      let why = Printf.sprintf "%s has no drawing by the present engine: %s" address because in
+      (* One of an engine or of a browser that is no longer here can be there all the same. *)
+      let drawn = match Drawings.latest kit.drawings asked with
+        | Some (_ : Drawings.made) -> "has no drawing by the present engine"
+        | None -> "is not drawn" in
+      let why = Printf.sprintf "%s %s: %s" address drawn because in
       match trouble with
       | Drawings.Goes_on -> later why
       | Records _ | Flawed _ -> why

@@ -268,7 +268,12 @@ describe('StructuredPayloadView', () => {
       values: { text: string; secret: boolean }[]
     } = JSON.parse(file)
     for (const { key, secret } of cases.keys) expect(isSecretJsonKey(key), key).toBe(secret)
-    for (const { text, secret } of cases.values) expect(isSecretJsonValue(text), text).toBe(secret)
+    for (const { text, secret } of cases.values) {
+      expect(isSecretJsonValue(text), text).toBe(secret)
+      expect(redactJsonValue({ description: text })).toEqual({
+        description: secret ? '[REDACTED]' : text,
+      })
+    }
   })
 
   it('masks credentials across naming styles and leaves usage counts readable', () => {

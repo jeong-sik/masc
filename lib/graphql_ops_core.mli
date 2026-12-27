@@ -20,11 +20,12 @@ val make_fields :
     [[ memoryDiff; configSchema; taskInspection ]].
 
     They execute on a pool domain ([Graphql_execution.create]'s
-    [pool_fields]): every field below them takes its value from what the root
-    read, or is an edge of a Task.
+    [pool_fields]). The optional selection of [runPlan] reads the plan of
+    one observed task. No list of tasks reads their plans.
 
     [authorize] must enforce:
     - [CanReadState] for [memoryDiff] and [taskInspection]
+    - [CanBroadcast] for [runPlan] on both backlog and archive results
     - [CanAdmin] for [configSchema]
 
     For [memoryDiff(scope: KEEPER, ...)], [reads_keeper] decides whether the

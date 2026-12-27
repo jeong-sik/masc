@@ -1415,24 +1415,24 @@ let make_fields (type ctx)
            (fun v -> Schema.enum_value (task_deletion_cleanup_name v) ~value:v)
            all_of_task_deletion_cleanup_enum)
   in
-  let task_inspection_backlog_typ =
-    Schema.obj "TaskInspectionBacklog"
+  let run_plan =
+    Graphql_task_plan.make_field
+      ~authorize:(fun ctx ~parent ~field ->
+        authorize ctx ~parent ~field |> Result.map (fun auth -> auth.config))
+      ~task_id_of:(fun (v : task_inspection_found_view) -> v.tif_task_id)
+  in
+  let task_found parent =
+    Schema.obj parent
       ~fields:
         [ Schema.field "taskId" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
             ~resolve:(fun _ (v : task_inspection_found_view) -> v.tif_task_id)
         ; Schema.field "task" ~typ:(Schema.non_null task_typ) ~args:Arg.[]
             ~resolve:(fun _ (v : task_inspection_found_view) -> v.tif_task)
+        ; run_plan ~parent
         ]
   in
-  let task_inspection_archive_typ =
-    Schema.obj "TaskInspectionArchive"
-      ~fields:
-        [ Schema.field "taskId" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
-            ~resolve:(fun _ (v : task_inspection_found_view) -> v.tif_task_id)
-        ; Schema.field "task" ~typ:(Schema.non_null task_typ) ~args:Arg.[]
-            ~resolve:(fun _ (v : task_inspection_found_view) -> v.tif_task)
-        ]
-  in
+  let task_inspection_backlog_typ = task_found "TaskInspectionBacklog" in
+  let task_inspection_archive_typ = task_found "TaskInspectionArchive" in
   let task_inspection_deletion_typ =
     Schema.obj "TaskInspectionDeletionRecorded"
       ~fields:

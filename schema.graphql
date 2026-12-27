@@ -8156,11 +8156,13 @@ type TaskInProgress {
 type TaskInspectionArchive {
   taskId: String!
   task: Task!
+  runPlan(revision: String): TaskPlanResult!
 }
 
 type TaskInspectionBacklog {
   taskId: String!
   task: Task!
+  runPlan(revision: String): TaskPlanResult!
 }
 
 type TaskInspectionDeletionRecorded {
@@ -8226,6 +8228,31 @@ enum TaskLoopWindow {
   DAY
   WEEK
   MONTH
+}
+
+type TaskPlanNotStarted {
+  taskId: String!
+}
+
+enum TaskPlanProblem {
+  INVALID_REVISION
+  REVISION_NOT_FOUND
+  UNREADABLE
+}
+
+union TaskPlanResult = TaskPlanNotStarted | TaskPlanRevision | TaskPlanUnavailable
+
+type TaskPlanRevision {
+  taskId: String!
+  revision: String!
+  previousRevision: String
+  updatedAt: String!
+  plan: String!
+}
+
+type TaskPlanUnavailable {
+  taskId: String!
+  reason: TaskPlanProblem!
 }
 
 enum TaskRejectionDelivery {

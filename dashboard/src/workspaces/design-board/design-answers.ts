@@ -25,6 +25,8 @@ export interface DraftPromise {
 
 export interface Draft {
   readonly n: number
+  /** Operator-supplied, private to people and Keepers who can open this draft. */
+  readonly implementation?: string
   readonly from: number | null
   /** The facets that came whole from another draft, with its address. */
   readonly took: Readonly<Partial<Record<Facet, string>>>
@@ -237,6 +239,7 @@ const ShotShape: WireSchema<Shot> = Schema.Struct({
 
 const DraftShape: WireSchema<Draft> = Schema.Struct({
   n: FromOne,
+  implementation: Schema.optional(Schema.NonEmptyString),
   from: Schema.NullOr(FromOne),
   took: Schema.Record({ key: FacetWord, value: Schema.NonEmptyString }),
   wears: Schema.NullOr(Schema.NonEmptyString),
@@ -424,6 +427,8 @@ export interface Results {
   readonly check_case: typeof CaseResult.Type
   readonly pin: Pin
   readonly unpin: null
+  readonly implementation: null
+  readonly unlink_implementation: null
   readonly reader: Pick<DesignPage, 'readers'>
 }
 
@@ -440,5 +445,7 @@ export const readers: { readonly [K in keyof Results]: (raw: unknown) => Results
   check_case: Schema.decodeUnknownSync(CaseResult),
   pin: Schema.decodeUnknownSync(PinShape),
   unpin: () => null,
+  implementation: () => null,
+  unlink_implementation: () => null,
   reader: Schema.decodeUnknownSync(Schema.Struct({ readers: Schema.Array(Schema.String) })),
 }

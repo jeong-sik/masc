@@ -33,6 +33,7 @@ let author_revision (post : Board.post) =
     ; `String post.title
     ; `String post.body
     ; `Float post.content_updated_at
+    ; optional Board.Author_change_id.to_string post.author_change_id
     ; closure
     ]
   in

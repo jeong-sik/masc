@@ -43,22 +43,19 @@ let directory_payload files =
   let rec capture seen captured = function
     | [] -> Ok (List.rev captured)
     | (file : directory_file) :: rest ->
-      if String.contains file.leaf '\000' || not (Capability_leaf.is_valid file.leaf)
-      then Error (Invalid_directory_leaf file.leaf)
-      else if Directory_leaf_set.mem file.leaf seen
-      then Error (Duplicate_directory_leaf file.leaf)
-      else
-        match Recovery.permissions_of_int file.permissions with
-        | Error _ ->
-          Error (Invalid_directory_file_permissions
-                   { leaf = file.leaf; permissions = file.permissions })
-        | Ok permissions ->
-          (match Capability_leaf.of_string file.leaf with
-           | None -> Error (Invalid_directory_leaf file.leaf)
-           | Some leaf ->
-             capture (Directory_leaf_set.add file.leaf seen)
-               ({ captured_leaf = leaf; captured_content = file.content
-                ; captured_permissions = permissions } :: captured) rest)
+      (match Capability_leaf.of_string file.leaf with
+       | None -> Error (Invalid_directory_leaf file.leaf)
+       | Some _ when Directory_leaf_set.mem file.leaf seen ->
+         Error (Duplicate_directory_leaf file.leaf)
+       | Some leaf ->
+         (match Recovery.permissions_of_int file.permissions with
+          | Error _ ->
+            Error (Invalid_directory_file_permissions
+                     { leaf = file.leaf; permissions = file.permissions })
+          | Ok permissions ->
+            capture (Directory_leaf_set.add file.leaf seen)
+              ({ captured_leaf = leaf; captured_content = file.content
+               ; captured_permissions = permissions } :: captured) rest))
   in
   capture Directory_leaf_set.empty [] files
 ;;

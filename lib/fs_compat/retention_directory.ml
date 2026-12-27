@@ -18,8 +18,7 @@ let descriptor directory =
   directory.fd
 
 let leaf name =
-  if name = "" || name = "." || name = ".."
-     || String.contains name '/' || String.contains name '\000'
+  if not (Capability_leaf.is_valid name)
   then invalid_arg "retention directory requires one child name"
 
 let scope io path fd f =

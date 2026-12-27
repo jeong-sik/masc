@@ -6,23 +6,36 @@ export const MM = 25.4   // In an inch.
 const SHARP = 300
 /** Times the px of the drawing. A larger print is made from the PDF, whose letters and shapes have no size. */
 const MOST = 4
-/** A browser takes 25 MB for each million and 1400 for itself, measured on Linux, and a drawing may take 3000. */
+/** A browser takes up to 26 MB for each million and 1200 for itself on Linux, and less on a Mac. A drawing may take 3000. */
 const MOST_PIXELS = 50_000_000
 
 /** Of paper, in mm. */
 interface Paper { readonly width: number; readonly height: number }
-const A3: Paper = { width: 297, height: 420 }, A4: Paper = { width: 210, height: 297 }
+/** The sides of A0, A1 and so on (ISO 216). The shorter one of each is the longer one of the next. */
+const SIDES = [1189, 841, 594, 420, 297, 210, 148, 105]
+function paperOf(name: number): Paper | undefined {
+  const [height, width] = SIDES.slice(name)
+  return height && width ? { width, height } : undefined
+}
+const A3 = paperOf(3)!, A4 = paperOf(4)!
 
 /** What was asked for: so many px, or paper with so many dots to an inch, whichever way that lies. The sheet has a place in it as a whole, and keeps its own sides. */
 export type Size = ({ readonly unit: 'px' } & Paper) | ({ readonly unit: 'mm'; readonly dots: number } & Paper)
 
-const WRITTEN = /^([1-9]\d{0,4})x([1-9]\d{0,4})(?:(mm)(?:@([1-9]\d{1,3}))?)?$/
-/** "4320x5400" in px, "297x420mm" on paper, and "297x420mm@200" for one that is looked at from further away. */
+const IN_PX = /^([1-9]\d{0,4})x([1-9]\d{0,4})(?:px)?$/i, ON_PAPER = /^(?:A(\d)|([1-9]\d{0,3})x([1-9]\d{0,3})mm)(?:@([1-9]\d{1,3})(?:dpi)?)?$/i
+/** What people write in the place of an x, or around it. */
+const plain = (text: string) => text.replace(/\s+/g, '').replace('×', 'x')
+/** "4320x5400" in px, "A3" or "297x420mm" on paper, and "A3@200" for one that is looked at from further away. */
 export function readSize(text: string): Size | undefined {
-  const m = WRITTEN.exec(text.trim())
-  if (!m) return undefined
-  const paper = { width: Number(m[1]), height: Number(m[2]) }
-  return m[3] ? { unit: 'mm', ...paper, dots: Number(m[4] ?? SHARP) } : { unit: 'px', ...paper }
+  const [, across, down] = IN_PX.exec(plain(text)) ?? [], [, name, width, height, dots = SHARP] = ON_PAPER.exec(plain(text)) ?? []
+  if (across && down) return { unit: 'px', width: Number(across), height: Number(down) }
+  const paper = name ? paperOf(Number(name)) : width && height ? { width: Number(width), height: Number(height) } : undefined
+  return paper && { unit: 'mm', ...paper, dots: Number(dots) }
+}
+/** "3mm", as much as is cut off around a sheet. */
+export function readBleed(text: string): number | undefined {
+  const mm = /^(\d{1,2}(?:\.\d+)?)mm$/i.exec(plain(text))?.[1]
+  return mm === undefined ? undefined : Number(mm)
 }
 export const written = (size: Size): string => `${size.width}x${size.height}${size.unit === 'mm' ? `mm@${size.dots}` : ''}`
 

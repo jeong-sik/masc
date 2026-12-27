@@ -111,6 +111,7 @@ const questions: { readonly [A in Ask]: Read<Extract<Question, { readonly ask: A
     ask: one('carry'), draft, page: sha, pictures: list(record<Carry['pictures'][number]>({ frame: text, picture: sha })), story: list(text),
     // They name files.
     name: such(t => NAME.test(t), 'a name such as slow-bread'), version: such(t => VERSION.test(t), 'a version such as 1.0.0'),
+    print: maybe(record<NonNullable<Carry['print']>>({ size: maybe(text), bleed: maybe(text) })),
   }),
   lift: record<Lift>({ ask: one('lift'), from: one('page', 'css', 'tokens', 'tailwind', 'design.md', 'picture'), bytes: sha, name: such(t => NAME.test(t), 'a name such as slow-bread'), lang }),
 }

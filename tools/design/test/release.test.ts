@@ -157,10 +157,12 @@ test('what was made for paper goes out with the rest, and the guide tells how la
   })
   const { held, lost, text } = await carried({ printed: ['600x400', '600x400-dark'].map(made) }), guide = text('DESIGN.md')
   assert.deepEqual([...held.keys()].filter(name => /^(images|print)\//.test(name)), ['images/600x400-dark.png', 'images/600x400.png', 'print/600x400-dark.pdf', 'print/600x400.pdf'])
+  assert.deepEqual((JSON.parse(text('release.json')) as { print?: string[] }).print, ['600x400', '600x400-dark'].flatMap(frame => made(frame).say))
   for (const words of ['images/600x400-dark.png has 9x9 px.', 'print/600x400.pdf is one page of 3x2 mm.', 'div.sun']) assert.ok(guide.includes(words), words)
   // That a printer works with inks is told once for all of them, and not where nothing is for a printer.
   assert.equal(lost.filter(l => l.in === 'print/').length, 1)
-  assert.ok(!(await carried()).lost.some(l => l.in.startsWith('print/')))
+  const bare = await carried()
+  assert.ok(!bare.lost.some(l => l.in.startsWith('print/')) && !('print' in (JSON.parse(bare.text('release.json')) as object)))
 })
 
 test('a whole font goes out as it came, and with its licence', async t => {

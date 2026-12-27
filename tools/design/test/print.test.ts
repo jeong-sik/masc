@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { edgeOf } from '../src/carry/finish.ts'
-import { dotsOn, enlarged, fineOn, readSize } from '../src/carry/sizes.ts'
-import { TALLEST } from '../src/eyes/look.ts'
+import { dotsOn, enlarged, fineOn, readBleed, readSize } from '../src/carry/sizes.ts'
+import { type Frame, TALLEST } from '../src/eyes/look.ts'
+import { readFrame } from '../src/frames.ts'
+import { Refused } from '../src/serve/refused.ts'
+import { type Asked, sheetsOf, wishOf } from '../src/serve/wish.ts'
+import type { Page } from '../src/specimen.ts'
 
 type Sides = Parameters<typeof enlarged>[0]
 const POSTER = { width: 1080, height: 1350 }, SLIDE = { width: 1920, height: 1080 }
@@ -20,7 +24,27 @@ test('a picture for print is as large as it was asked for', () => {
   // Paper lies the way that the sheet does.
   for (const paper of ['297x420mm@300', '420x297mm']) assert.deepEqual(made(SLIDE, paper), [5760, 3240, 348, true])
   assert.equal(fineOn(4320, POSTER), '369 dots to an inch on A3 and 523 on A4')
-  for (const text of ['', '4320', '0x5400', '-297x420mm', '297x420cm', '297x420mm@', '1e3x1e3']) assert.equal(readSize(text), undefined, text)
+  for (const text of ['', '4320', '0x5400', '-297x420mm', '297x420cm', '297x420mm@', '1e3x1e3', '4320x5400@300', 'A', 'A7', 'B2', 'A3@']) assert.equal(readSize(text), undefined, text)
+})
+
+test('paper is asked for by its name or in mm, however somebody writes that', () => {
+  for (const [names, across, down, dots] of [[['A3', 'a3', '297x420mm', '297 × 420 mm', 'A3@300dpi'], 297, 420, 300], [['A4@200', '210x297mm @ 200'], 210, 297, 200], [['A0'], 841, 1189, 300], [['A6'], 105, 148, 300]] as const) {
+    for (const name of names) assert.deepEqual(readSize(name), { unit: 'mm', width: across, height: down, dots }, name)
+  }
+  assert.deepEqual(readSize('4320x5400 px'), readSize('4320x5400'))
+  assert.deepEqual(['3mm', '2.5 mm', '0mm', '3', '3cm', '-3mm', '300mm', ''].map(readBleed), [3, 2.5, 0, undefined, undefined, undefined, undefined, undefined])
+})
+
+test('whoever asks for print hears how to ask, before anything is drawn', () => {
+  const page: Page = { html: '<p>Slow bread</p>' }, bare: Page = { ...page, specimen: true }, poster = readFrame('1080x1350')!, wide = readFrame('390')!
+  // What nobody asked for is no reason to refuse.
+  assert.deepEqual([sheetsOf(page, [wide, poster], undefined), sheetsOf(page, [wide], undefined), sheetsOf(bare, [poster], undefined)], [[poster], [], []])
+  const asks = (asked: Asked, of: Page, frame: Frame) => () => { wishOf(asked); sheetsOf(of, [frame], asked) }
+  assert.doesNotThrow(asks({ size: 'A3', bleed: '3mm' }, page, poster))
+  for (const [ask, says] of [
+    [asks({ size: 'A33' }, page, poster), /"A33"[^]*A3 or 297x420mm/], [asks({ bleed: '3' }, page, poster), /"3"[^]*3mm/],
+    [asks({}, page, wide), /fixed size[^]*1080x1350/], [asks({ size: 'A3' }, bare, poster), /no page yet/],
+  ] as const) assert.throws(ask, (problem: unknown) => problem instanceof Refused && problem.why === 'unreadable' && says.test(problem.message))
 })
 
 test('no picture for print is larger than a browser can draw, and one that is too small is told', () => {

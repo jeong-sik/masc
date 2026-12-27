@@ -3,7 +3,7 @@
 //   node tools/design/cli.ts draw page.html --foundation f.txt --frames 390,1440 --out drawn
 //   node tools/design/cli.ts draw f.txt                a foundation that has no page yet, in use; f.txt stands for a page wherever one is drawn
 //   node tools/design/cli.ts carry page.html slow-bread@1.0.0 --foundation f.txt --out releases
-//   node tools/design/cli.ts carry poster.html slow-bread@1.0.0 --frames 1080x1350 --print 297x420mm@300 --bleed 3   one that goes to a printer
+//   node tools/design/cli.ts carry poster.html slow-bread@1.0.0 --frames 1080x1350 --print A3 --bleed 3mm   one that goes to a printer
 //   node tools/design/cli.ts lift page.html slow-bread --out lifted   a foundation read off a page, a .css, a .json of tokens or a DESIGN.md, and a page again with its names in it; of a picture, colours to begin one with
 //   node tools/design/cli.ts values f.txt
 //   node tools/design/cli.ts cross f.txt --colour g.txt --type h.txt --name both
@@ -26,8 +26,7 @@ import { parseArgs } from 'node:util'
 import { afar } from './src/board.ts'
 import { carry, NAME, type Release, VERSION } from './src/carry/carry.ts'
 import { placeOf, put } from './src/carry/folder.ts'
-import { print, type Printed, type Wish } from './src/carry/print.ts'
-import { readSize } from './src/carry/sizes.ts'
+import { print, type Printed } from './src/carry/print.ts'
 import { type Browser, startBrowser } from './src/eyes/browser.ts'
 import { cross, write } from './src/cross.ts'
 import { describe } from './src/css.ts'
@@ -58,6 +57,7 @@ import type { Asset } from './src/compose.ts'
 import type { Part } from './src/expand.ts'
 import { readCases, readEdits, readMoments, readState, readStress } from './src/serve/questions.ts'
 import { Refused } from './src/serve/refused.ts'
+import { sheetsOf, wishOf } from './src/serve/wish.ts'
 import { settle, type Values } from './src/values.ts'
 import { wantedBy } from './src/wanted.ts'
 
@@ -68,7 +68,7 @@ const { positionals, values } = parseArgs({
     out: { type: 'string', default: 'drawn' }, browser: { type: 'string' }, fonts: { type: 'string', default: join(process.env['TMPDIR'] ?? '/tmp', 'design-fonts') },
     lang: { type: 'string', default: 'ko' }, name: { type: 'string', default: 'crossed' }, state: { type: 'string' }, stress: { type: 'string' }, moments: { type: 'string' }, cases: { type: 'string' }, at: { type: 'string' }, far: { type: 'boolean', default: false },
     colour: { type: 'string' }, type: { type: 'string' }, scale: { type: 'string' }, space: { type: 'string' }, shape: { type: 'string' }, motion: { type: 'string' },
-    print: { type: 'string' }, bleed: { type: 'string', default: '0' },
+    print: { type: 'string' }, bleed: { type: 'string' },
   },
 })
 const say = (line: string) => process.stdout.write(`${line}\n`)
@@ -127,12 +127,14 @@ async function draftAt(file: string): Promise<Draft> {
   return { html: isPage ? await readFile(file, 'utf8') : '', parts: values.parts ? await partsIn(values.parts) : [], foundation: from ? await decidedAt(from) : undefined }
 }
 
+/** The sizes that were asked for. */
+const framesIn = () => values.frames.split(',').map(f => readFrame(f) ?? stop(`"${f}" is not a frame; write 390 or 1080x1350`))
+
 const started = async () => startBrowser(await findBrowser(values.browser) ?? stop('no Chromium was found; name one with --browser'))
 
 /** Does its work with one browser, which draws a page after the other. */
 async function drawing<T>(work: (make: (draft: Draft) => Promise<Made>, hand: Hand, jobOf: (draft: Draft) => Promise<Job>, browser: Browser) => Promise<T>): Promise<T> {
-  const frames = values.frames.split(',').map(f => readFrame(f) ?? stop(`"${f}" is not a frame; write 390 or 1080x1350`))
-  const assets = await pictures(), fonts = openFonts(values.fonts), fetcher = openFetcher(fonts)
+  const frames = framesIn(), assets = await pictures(), fonts = openFonts(values.fonts), fetcher = openFetcher(fonts)
   const browser = await started()
   try {
     const hand = openHand(browser, fonts), jobOf = async ({ html, parts, foundation }: Draft): Promise<Job> => {
@@ -144,18 +146,12 @@ async function drawing<T>(work: (make: (draft: Draft) => Promise<Made>, hand: Ha
   } finally { await browser.close() }
 }
 
-/** What a release is to have for paper. */
-function wished(): Wish {
-  const { print: size } = values, bleed = Number(values.bleed)
-  if (!(bleed >= 0)) stop(`"${values.bleed}" is not how much is to be cut off; write it in mm, such as 3`)
-  return { bleed, size: size === undefined ? undefined : readSize(size) ?? stop(`"${size}" is not a size for print; write 4320x5400 for px, or 297x420mm@300 for paper and dots to an inch`) }
-}
-
 async function draw(sheet: string, release?: Pick<Release, 'name' | 'version'>): Promise<void> {
-  const started = performance.now(), draft = await draftAt(sheet), wish = wished()
+  const started = performance.now(), draft = await draftAt(sheet), { print: size, bleed } = values, asked = size === undefined && bleed === undefined ? undefined : { size, bleed }
+  const [wish, sheets] = typed(() => [wishOf(asked), release ? sheetsOf(pageFor(draft, draft.foundation, values.lang), framesIn(), asked) : []] as const)
   const { made, printed } = await drawing(async (make, _hand, _jobOf, browser) => {
     const made = await make(draft), printed: Printed[] = []
-    for (const { seen: { frame } } of made.shown) if (release && frame.fixed) printed.push(await print(browser, made.page, frame, wish))
+    for (const frame of sheets) printed.push(await print(browser, made.page, frame, wish))
     return { made, printed }
   })
   await mkdir(values.out, { recursive: true })

@@ -30,6 +30,7 @@ import { within } from './limits.ts'
 import { readChanges, readLines } from './lines.ts'
 import { placeAt } from './place.ts'
 import { refuse, Refused } from './refused.ts'
+import { sheetsOf, wishOf } from './wish.ts'
 
 export interface Kit { readonly bytes: Bytes; readonly eyes: Eyes; readonly fonts: FontFolder; readonly fetcher: Fetcher; readonly ending: AbortSignal }
 
@@ -127,11 +128,11 @@ export function openAnswers({ bytes, eyes, fonts, fetcher, ending }: Kit): Answe
       const { picture, width, height } = await (far ? afar(eyes, pictures.map(c => ({ ...c, screen: frameOf(c.frame ?? refuse('bad_question', `"${c.label}" has no "frame", and far needs one`)).height }))) : side(eyes, pictures))
       return { picture: await bytes.put(picture), width, height }
     }),
-    async carry({ draft, page, pictures, name, version, story }) {
-      const { html, specimen, lang, foundation, parts, assets } = await jobOf(draft, [], bytes), drawn = (await bytes.find(page, 'the page')).toString('utf8')
+    async carry({ draft, page, pictures, name, version, story, print: asked }) {
+      const wish = wishOf(asked), job = await jobOf(draft, [], bytes), sheets = sheetsOf(job, pictures.map(p => frameOf(p.frame)), asked)
+      const { html, specimen, lang, foundation, parts, assets } = job, drawn = (await bytes.find(page, 'the page')).toString('utf8')
       const drawings = await Promise.all(pictures.map(async p => ({ frame: nameOf(frameOf(p.frame)), picture: await bytes.find(p.picture, `the picture at ${p.frame}`) })))
-      // A page that goes on below its screen is not printed.
-      const printed = await Promise.all(pictures.map(p => frameOf(p.frame)).filter(f => f.fixed).map(f => inTurn(() => print(eyes, drawn, f)).catch((problem: unknown): Printed => {
+      const printed = await Promise.all(sheets.map(f => inTurn(() => print(eyes, drawn, f, wish)).catch((problem: unknown): Printed => {
         // One that takes too much is no reason to go without the rest.
         if (!(problem instanceof Refused) || problem.why !== 'too_heavy') throw problem
         return { files: [], lost: [{ in: 'print/', what: nameOf(f), outcome: 'dropped', say: `There is no picture or page for print: ${problem.message}.` }], say: [] }

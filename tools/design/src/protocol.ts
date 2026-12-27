@@ -187,6 +187,12 @@ export interface Carry {
   readonly version: string
   /** Where it came from and who chose it, a line each, written by the add-on. */
   readonly story: readonly string[]
+  /**
+   * For a printer, as somebody wrote it: "A3" or "297x420mm@200" for how large
+   * and how fine its pictures have to be, and "3mm" for what is cut off around
+   * it. Every drawing of a fixed size is there for print without this too.
+   */
+  readonly print?: { readonly size?: string; readonly bleed?: string }
 }
 
 /** Reads a foundation off something that was made elsewhere, and off a picture the colours that one could begin with. */

@@ -114,7 +114,7 @@ export async function carry(release: Release, fonts: WholeFonts): Promise<{ read
   files.set(drawn, page)
   if (isPage) files.set(SHEET, opens.page)
   for (const { frame, picture } of release.drawings) files.set(`drawings/${inPath(frame)}.webp`, picture)
-  const printed = release.printed.flatMap(p => p.files)
+  const printed = release.printed.flatMap(p => p.files), sizes = release.printed.flatMap(p => p.say)
   for (const { name: file, data } of printed) files.set(file, data)
   if (story.length) files.set('story.txt', `${story.join('\n')}\n`)
 
@@ -122,9 +122,9 @@ export async function carry(release: Release, fonts: WholeFonts): Promise<{ read
   for (const what of new Set(misplaced.map(({ tag, holder }) => (holder ? `${tag} in ${holder.tag}` : tag)))) lost.push({ in: SHEET, what, outcome: 'approximated', say: 'No markup can say this, so a browser that reads page.html moves it out, as in the drawings. A part that builds itself does put it there, and that can look another way.' })
   lost.push(...worn.lost, ...undone, ...react.lost, ...(printed.length ? [INKS] : []), ...release.printed.flatMap(p => p.lost))
   const list = 'release.json'
-  files.set(GUIDE, guide({ name, version, decided: foundation, components, called: react.called, files: new Set([...files.keys(), list]), address: from(`${name}/pictures/`), printed: release.printed.flatMap(p => p.say), lost }))
+  files.set(GUIDE, guide({ name, version, decided: foundation, components, called: react.called, files: new Set([...files.keys(), list]), address: from(`${name}/pictures/`), printed: sizes, lost }))
   const parcels = [...files].map(([file, data]) => ({ name: file, data: typeof data === 'string' ? Buffer.from(data) : data })).sort((a, b) => (a.name < b.name ? -1 : 1))
   const hashes = Object.fromEntries(parcels.map(({ name: file, data }) => [file, { sha256: createHash('sha256').update(data).digest('hex'), bytes: data.length }]))
-  const whole = [...parcels, { name: list, data: Buffer.from(`${JSON.stringify({ name, version, story, files: hashes, lost }, null, 2)}\n`) }]
+  const whole = [...parcels, { name: list, data: Buffer.from(`${JSON.stringify({ name, version, story, files: hashes, ...(sizes.length ? { print: sizes } : {}), lost }, null, 2)}\n`) }]
   return { files: whole.map(({ name: file, data }) => ({ name: `${name}/${file}`, data })), lost }
 }

@@ -133,12 +133,29 @@ let others (session : Session.t) sessions =
 
 (* What the author is told of and what a question may ask again are this one
    list, so an item whose question is still open is in neither. *)
-let history session sessions =
-  let others = others session sessions in
-  let* items = Grading.items others in
+let authorized_history scopes sessions =
+  let answered = List.filter (fun session -> Option.is_some (Session.answer session)) sessions in
+  let* items = Grading.items answered in
+  (* An item's prompt can combine facts from the author's whole input.
+     Keep all its evidence in the score history, but never teach from it
+     again if one of the contributing sessions has lost permission. *)
+  let module Blocked = Set.Make (String) in
+  let blocked = List.fold_left (fun blocked (session : Session.t) ->
+      let allowed = Study.covers scopes session.study in
+      List.fold_left (fun acc (posed : Event.Posed.t) ->
+          if allowed && Option.is_none (Session.unheard_dispute session posed.question_id) then acc
+          else Blocked.add posed.item_id acc) blocked session.posed) Blocked.empty answered in
+  let items = List.filter (fun (item : Grading.item) ->
+      Option.fold ~none:false ~some:Grading.is_graded (Grading.latest item)
+      && not (Blocked.mem item.item_id blocked)) items in
   let asks (other : Session.t) (item : Grading.item) =
     List.exists (fun (posed : Event.Posed.t) -> String.equal posed.item_id item.item_id) other.posed in
-  Ok (Quiz_course_laws.free_to_ask (fun (other : Session.t) -> other.state) asks others items)
+  Ok (Quiz_course_laws.free_to_ask (fun (other : Session.t) -> other.state) asks sessions items)
+
+let history (session : Session.t) sessions =
+  match session.study with
+  | Some study -> authorized_history study.scopes (others session sessions)
+  | None -> Ok []
 
 let rec before session_id = function
   | [] -> []
@@ -148,18 +165,37 @@ let rec before session_id = function
 let next_read_id (session : Session.t) =
   Printf.sprintf "%s-read-%d" session.session_id (List.length session.material)
 
+let starts_at (session : Session.t) =
+  match session.study with
+  | Some { mode = Study.Read { initial_window_hours = Some hours; _ }; _ } ->
+    max 0. (session.opened_at -. (Float.of_int hours *. 3600.))
+  | Some { mode = Study.Read { initial_window_hours = None; _ } | Study.Review _; _ }
+  | None -> session.opened_at
+
 let next_read store (session : Session.t) sessions =
   (* A session reached asked when it posed questions, even if the host later
      refused its ask, so the start of a session never moves. Material of a
      session that failed before asking is read again. *)
-  let earlier = List.map (fun (earlier : Session.t) -> (earlier.posed <> [], fun () -> cursor_reads store earlier))
-      (before session.session_id sessions) in
-  let first_opened = match sessions with (first : Session.t) :: _ -> first.opened_at | [] -> session.opened_at in
-  let start grant =
-    let* after = Read.last_cursor grant earlier in
+  let earlier = before session.session_id sessions in
+  let start (grant : Addon_records.Grant.t) =
+    let same_source (other : Session.t) = match session.study, other.study with
+      | Some study, Some { mode = Study.Read _; scopes } ->
+        (match List.assoc_opt grant.source_id study.scopes with
+         | Some scope -> List.assoc_opt grant.source_id scopes = Some scope
+         | None -> false)
+      | Some _, (Some { mode = Study.Review _; _ } | None) | None, _ -> false in
+    let matching = List.filter same_source earlier in
+    let previous = List.map (fun (prior : Session.t) ->
+        prior.posed <> [], fun () -> cursor_reads store prior) matching in
+    let* after = Read.last_cursor grant previous in
     match after with
     | Some cursor -> Ok (Request.After (Some cursor))
-    | None -> Ok (Request.Since first_opened) in
+    | None ->
+      (* Until a reader establishes a cursor the operator can widen an
+         empty window. Retrying later never drops unread earlier records. *)
+      let earliest = List.fold_left (fun start prior -> min start (starts_at prior))
+          (starts_at session) matching in
+      Ok (Request.Since earliest) in
   let* reads = reads store session in
   Read.next_read ~request_id:(next_read_id session)
     session.grants reads ~start
@@ -169,6 +205,8 @@ let author_body store session ~history ~scope records =
 
 let material store (session : Session.t) ~history =
   let* reads = reads store session in
+  let scope =
+    if List.for_all Grading.open_debt history then History_scope.All else History_scope.Open_debt_only in
   let rec go out checked = function
     | [] -> Ok out
     | read :: older ->
@@ -176,32 +214,33 @@ let material store (session : Session.t) ~history =
       let out = page @ out in
       let count = List.length out in
       if count > 0 && count >= 2 * checked then
-        let* body = author_body store session ~history ~scope:History_scope.All out in
+        (* Another page can still fit after omitting mastered items. *)
+        let* body = author_body store session ~history ~scope out in
         if store.fits body then go out count older else Ok out
       else go out checked older in
   go [] 0 (List.rev reads)
 
 let request_author store (session : Session.t) ~history ~scope records =
   let request_id = Bodies.author_request_id session in
-  let rec go records =
-    let* body = author_body store session ~history ~scope records in
-    if store.fits body then
-      let* key = keep store body store.requests in
-      Ok (Quiz_course_laws.The_request
-            (Event.Exact_requested { session_id = session.session_id; request_id; output = Exact_output.Author;
-                                     digest = key },
-             [ Event.Author_context_recorded { session_id = session.session_id; request_id;
-                                               history_scope = scope } ]))
-    else
-      match Quiz_course_laws.smaller records with
-      | Some newer -> go newer
-      | None ->
-        (* With no record left to drop, the history alone is too large;
-           halving an empty material would never end. *)
-        Ok (Quiz_course_laws.The_reason
-              (Event.Session_failed { session_id = session.session_id;
-                                      reason = Failure.Author_request_exceeds_frame { request_id } })) in
-  go records
+  let failed reason = Ok (Quiz_course_laws.The_reason
+      (Event.Session_failed { session_id = session.session_id; reason })) in
+  let rec go scope records =
+    match Quiz_course_laws.when_all_is_read records (Quiz_course_laws.told Grading.open_debt scope history) with
+    | Nothing_to_ask -> failed Failure.No_material
+    | Ask_for_questions ->
+      let* body = author_body store session ~history ~scope records in
+      if store.fits body then
+        let* key = keep store body store.requests in
+        Ok (Quiz_course_laws.The_request
+              (Event.Exact_requested { session_id = session.session_id; request_id; output = Exact_output.Author;
+                                       digest = key },
+               [ Event.Author_context_recorded { session_id = session.session_id; request_id;
+                                                 history_scope = scope } ]))
+      else
+        match Quiz_course_laws.after_a_refusal Grading.open_debt history scope records with
+        | Some (scope, newer) -> go scope newer
+        | None -> failed (Failure.Author_request_exceeds_frame { request_id }) in
+  go scope records
 
 let request_grade store session (posed : Event.Posed.t) response ~dispute =
   let* body = Bodies.grade_body ~prompt:store.prompts.grade session posed response ~dispute in

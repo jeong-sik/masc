@@ -1,4 +1,5 @@
 module S = Mcp_protocol.Mcp_types
+module Study = Operator_quiz.Parts.Study
 
 let text = [ "type", `String "string"; "minLength", `Int 1 ]
 
@@ -21,13 +22,22 @@ let action_kind ~title ~kind ~description members required =
            "required", `List (List.map (fun key -> `String key) ("kind" :: required));
            "properties", `Assoc (("kind", `Assoc [ "type", `String "string"; "const", `String kind ]) :: members) ]
 
+let modes =
+  let reads = List.map (fun format -> Study.Read { format; initial_window_hours = None }) Study.formats in
+  `List (List.map (fun mode -> `String (Study.name mode)) (reads @ [ Study.Review () ]))
+
 (* The object node carries nothing but its alternatives: the host checker
    refuses required or additionalProperties on an object without properties. *)
 let action = `Assoc [ "type", `String "object"; "oneOf", `List [
     action_kind ~title:"질문 만들기" ~kind:"compose"
-      ~description:"작업 기록을 바탕으로 질문을 만듭니다. 답변은 승인 화면에서 받습니다."
+      ~description:"바뀐 기록을 읽고 문제를 내거나 놓친 문제를 다시 냅니다."
       [ "questions", `Assoc [ "type", `String "integer"; "minimum", `Int 1; "title", `String "질문 수";
-                              "description", `String "한 번에 만들 질문의 개수입니다." ] ]
+                              "description", `String "한 번에 풀 최대 문항 수입니다." ];
+        "mode", `Assoc [ "type", `String "string"; "title", `String "풀이 방식"; "enum", modes;
+                         "description", `String "mixed는 섞어서, quick은 하나 고르기, explain은 직접 설명하기, review는 틀리거나 건너뛴 문제를 다시 풉니다." ];
+        "initial_window_hours", `Assoc [ "type", `String "integer"; "minimum", `Int 1;
+                                        "title", `String "처음 읽을 범위(시간)";
+                                        "description", `String "처음 읽는 출처에서 몇 시간 전부터 볼지 정합니다. review에서는 비워 두세요." ] ]
       [ "questions" ];
     action_kind ~title:"채점 이의 제기" ~kind:"dispute"
       ~description:"이미 답한 문항 하나를 다시 채점하게 합니다."

@@ -1,8 +1,9 @@
 (** The operator quiz Lane Add-on's record, what it publishes and what it
     asks the host: the log events and their fold, grading, the rows of an
-    observation, and what a session lists and does with each result. The log
-    lines it writes keep the byte form the 0.6.x Python worker wrote, so a
-    log that worker wrote reads here unless it holds a lesson event. *)
+    observation, and what a session lists and does with each result.
+    Each study opening records the mode and the identity of each record
+    grant. An opening with no such evidence still contributes to the
+    operator's history and cannot supply prompts or reading cursors. *)
 
 module Parts = Operator_quiz_parts
 module Event = Operator_quiz_event

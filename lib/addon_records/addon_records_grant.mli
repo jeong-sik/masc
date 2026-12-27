@@ -6,11 +6,15 @@ type kind =
   | Repository of string list  (** the files read for each new commit; never empty *)
   | Wiki
   | Github_pulls
+  | Artifacts
+  | Tasks
+  | Goals
+  | World_memory  (** shared, active facts in the retained change log *)
 
 type t = private { source_id : string; kind : kind }
 
 val kind_name : kind -> string
-(** [board], [repository], [wiki] or [github_pulls], as the log spells it. *)
+(** The spelling of the grant on the wire and in the log. *)
 
 val paths : t -> string list
 (** A repository grant's paths; empty for every other grant. *)
@@ -33,6 +37,12 @@ val of_binding : (string * Yojson.Safe.t) list -> (t list, [> Addon_records_erro
     without a nonempty array of nonempty string paths, a kind this package
     does not read, and a source named twice. A blank source id or path is
     taken here as Python took it; the log then refuses to keep it. *)
+
+val scopes_of_binding :
+  (string * Yojson.Safe.t) list ->
+  ((string * string) list, [> Addon_records_errors.invalid_binding ]) result
+(** Each source id and its complete grant digest. Object member order and
+    the order of paths or visibilities do not change the digest. *)
 
 val since_of_binding : (string * Yojson.Safe.t) list -> (float, [> Addon_records_errors.invalid_binding ]) result
 (** [binding.since]: a finite, non-negative Unix time in seconds, used when

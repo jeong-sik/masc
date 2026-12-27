@@ -180,9 +180,9 @@ type entry = {
   mutable unchanged_source_refreshes : int;
   mutable running : bool; mutable started : bool; mutable active_tool_calls : int; persistence_mutex : Eio.Mutex.t;
   mutable deferred_captures : String_set.t;
-  (* The run loop's last observation failed and none has begun since. The
-     loop then waits to be asked again, unlike after a failure a command
-     reports, which asks for an observation itself. *)
+  (* The last completed observation failed. A retry is not a recovery
+     until it publishes new output. A command failure, in contrast,
+     asks the loop to observe the worker again. *)
   mutable observation_failed : bool;
   mutable coalesced_wakes : int;
   mutable cancel_worker : (unit -> unit) option;
@@ -255,7 +255,7 @@ type sweep_retry = {
    that starts changes nothing here. *)
 type machine_view = (string * (Yojson.Safe.t option, Lane_addon_unready.reason) result) list
 
-type manager = { store : Lane_addon_store.t; base_path : string; artifact_store : Tool_blob_store.t; entries : (string, entry) Hashtbl.t;
+type manager = { store : Lane_addon_store.t; workspace : Workspace.config; base_path : string; artifact_store : Tool_blob_store.t; entries : (string, entry) Hashtbl.t;
   recovering : (string, recovery) Hashtbl.t;
   configuration_mutex : Eio.Mutex.t; action_mutex : Eio.Mutex.t; broadcast_mutex : Eio.Mutex.t;
   action_repairs : ((string * string), Lane_addon_action.receipt) Hashtbl.t;
@@ -280,8 +280,14 @@ let installation_id (e : entry) = Lane_addon_tool_request_owner.installation_id 
 let keeper_caller (e : entry) ~keeper_name = installation_id e, e.package.id, keeper_name
 let note_keeper_call m e ~keeper_name = Hashtbl.replace m.keeper_callers (keeper_caller e ~keeper_name) ()
 let keeper_called m e ~keeper_name = Hashtbl.mem m.keeper_callers (keeper_caller e ~keeper_name)
-let notify_exports m e =
+(* Only the address changed. No question was appended, so do not send
+   another operator push. *)
+let notify_question_target (e : entry) =
+  if e.package.operator_asks && Option.is_some e.configuration then
+    Workspace_dataset_event.announce_dashboard_observation ~scope:`Workspace `Installation_asks
+let notify_exports m (e : entry) =
   Eio.Condition.broadcast m.installations_changed;
+  if not e.observation_failed then notify_question_target e;
   publish_owner_event ~root:(Lane_addon_store.root m.store) ~package_id:e.package.id Export_inventory_changed;
   notify_tool_change e.package;
   if e.package.exported_tools <> [] then
@@ -509,7 +515,7 @@ let manager config =
   let root = store_directory config in
   match Hashtbl.find_opt managers root with
   | Some m -> m
-  | None -> let m = { store = Lane_addon_store.create ~root; base_path = config.base_path;
+  | None -> let m = { store = Lane_addon_store.create ~root; workspace = config; base_path = config.base_path;
                      artifact_store=Tool_blob_store.create ~base_path:config.Workspace.base_path; entries = Hashtbl.create 8;
                      recovering = Hashtbl.create 4; configuration_mutex = Eio.Mutex.create ();
                      action_mutex = Eio.Mutex.create (); action_repairs = Hashtbl.create 0; broadcast_mutex = Eio.Mutex.create ();

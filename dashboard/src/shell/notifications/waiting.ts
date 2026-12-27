@@ -9,6 +9,9 @@
  */
 
 import { effect } from '@preact/signals-react'
+import { addonAsks, addonAskKey } from '../../workspaces/runtime/addon-asks-read'
+import { authSession, canManageWorkspaceContent } from '../../core/auth'
+import type { LaneAddonAskRow } from '../../workspaces/runtime/types'
 import { decodeApprovalQueuePhase } from '../../lib/gate-approval-labels'
 import { readInstantMs } from '../../lib/format-time'
 import { NAV_SUBTAB_COPY, resolveCopy } from '../../lib/copy'
@@ -28,12 +31,11 @@ import {
 } from '../shell-state'
 import { clipNotificationText, type ShellNotificationSeed } from './model'
 import { closeEndedWaitNotifications, showWaitNotification } from './push'
-import { addShellNotifications, markShellNotificationRead } from './store'
+import { addShellNotifications, clearWaitNotifications, markShellNotificationRead } from './store'
 
 /** The lists whose rows the Inbox asks a person to answer. Passing one as a
- *  `WaitSource` checks that the server's pushes use the same names. The server
- *  pushes nothing for the question of an installed Add-on. */
-type WaitingSource = Exclude<HitlSourceKey, 'verification' | 'addon_asks'>
+ *  `WaitSource` checks that the server's pushes use the same names. */
+type WaitingSource = Exclude<HitlSourceKey, 'verification'>
 
 interface WaitingItem {
   /** Names one wait for as long as it lasts. */
@@ -68,6 +70,17 @@ function askWaiting(ask: PendingAskItem, observedAt: number): WaitingItem {
     body: clipNotificationText(ask.prompt),
     at: askedAtMs(ask.askedAt, observedAt),
   }, inboxItemPath('keeper_ask', ask.askId), ask.pushedToOperator)
+}
+
+function installationWaiting(ask: LaneAddonAskRow): WaitingItem {
+  const key = addonAskKey(ask)
+  return waitingItem(key, {
+    id: `ask:addon:${key}`,
+    kind: 'ask',
+    title: ask.title,
+    body: `질문 ${ask.questions.length}개가 도착했어요.`,
+    at: ask.asked_at * MS_PER_SECOND,
+  }, inboxItemPath('addon_ask', key), true)
 }
 
 /** Names the tool only. The question and the arguments can carry what the call
@@ -156,7 +169,7 @@ export function watchWaitingNotifications(): WaitingNotifications {
       now.set(key, id)
       pathOf.set(id, path)
       pushedOf.set(id, pushed)
-      if (before !== undefined && known === undefined) arrived.push({ ...seed, id })
+      if (before !== undefined && known === undefined) arrived.push({ ...seed, id, waitSource: source })
     }
     seen.set(source, now)
     const waitedBefore = waitingPaths.get(source)
@@ -187,7 +200,7 @@ export function watchWaitingNotifications(): WaitingNotifications {
     }
   }
 
-  const stop = effect(() => {
+  const stopInbox = effect(() => {
     const status = hitlSourceStatus.value
     const approvals = pendingApprovals.value
     const asks = pendingAsks.value
@@ -209,13 +222,40 @@ export function watchWaitingNotifications(): WaitingNotifications {
     }
   })
 
+  // Only an installation response should advance this list. A permission
+  // change can arrive while the Inbox still holds the previous account's rows.
+  const stopInstallations = effect(() => {
+    const installations = addonAsks.value
+    if (canManageWorkspaceContent(authSession.peek()) && installations.kind === 'value' && !installations.stale) {
+      compare('addon_asks', installations.data.asks.map(installationWaiting))
+    }
+  })
+  const forgetInstallations = () => {
+    const paths = waitingPaths.get('addon_asks')
+    seen.delete('addon_asks')
+    waitingPaths.delete('addon_asks')
+    clearWaitNotifications('addon_asks')
+    if (paths && paths.size > 0) {
+      void closeEndedWaitNotifications('addon_asks', path =>
+        paths.has(path) && !waitingPaths.get('addon_asks')?.has(path))
+    }
+  }
+  const stopAccess = authSession.subscribe(session => {
+    if (!canManageWorkspaceContent(session)) forgetInstallations()
+  })
+
   return {
     reset: () => {
       generation += 1
+      forgetInstallations()
       seen.clear()
       waits.clear()
       waitingPaths.clear()
     },
-    stop,
+    stop: () => {
+      stopAccess()
+      stopInstallations()
+      stopInbox()
+    },
   }
 }

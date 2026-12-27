@@ -8,7 +8,8 @@
     accepted only after it: a package that dies first lists the request
     again and the host delivers the same retained result.
 
-    A session reads its grants one request at a time, from where the last
+    A review repeats questions directly from the log. A session creating
+    new questions reads grants one request at a time, from where the last
     asked session stopped. When everything is read, the session asks the
     author output once. That request is written before the last read, so a
     write that is cut leaves a session that goes on. A refusal for size is
@@ -57,43 +58,52 @@ val no_sources : (string * Yojson.Safe.t) list -> (unit, [> Addon_records.Errors
 
 (** {1 Actions} *)
 
+type launch = Writing of string | Reviewing of string | Nothing_due
+
 val compose :
+  ?mode:unit Operator_quiz_parts.Study.mode ->
   t -> action_request_id:string -> questions:int -> binding:(string * Yojson.Safe.t) list -> opened_at:float ->
-  (string, [> error ]) result
-(** Opens the session of one compose action and names it; the same action
-    again names the same session and writes nothing. The opening carries
-    the grade requests of every written answer whose grading ended in a
-    final failure or never started, once per compose. If a recovered
+  (launch, [> error | `Review_refused of string ]) result
+(** Starts a reading session or repeats eligible wrong and skipped items.
+    The same action returns the same outcome and writes nothing. A review
+    with no eligible items leaves both the score and the reader untouched.
+    A reading session also retries grades under the same grants whose
+    earlier request failed or never started. If a recovered
     opening is missing one of those requests, replay returns a log error
     without appending anything. *)
 
 val dispute :
+  scopes:Operator_quiz_parts.Study.scopes ->
   t -> action_request_id:string -> ask_id:string -> question_id:string -> note:string ->
   (string, [> error | `Dispute_refused of string ]) result
 (** The operator's words about one answered question (§6.4): a [disputed]
     line and a new grade request with the note, the verdict it disputes and
     the records this package read for each source, in one write. Names the
-    grade request. The same action again writes nothing and names the same
-    request if its two lines are complete and agree with the action. When
-    the worker stopped before the request was written, it writes the request,
-    or names the one that a later quiz wrote for the same objection.
+    grade request. Replays also check the current grants. The same action
+    writes nothing and names the same request if its two lines are complete
+    and agree with the action. When the worker stopped before the request
+    was written, it writes the request or names the one that a later quiz
+    wrote for the same objection.
     Refused before anything is written: a blank note, a question
-    no answered ask of this package posed, and one whose grade request
-    still waits. *)
+    no answered ask of this package posed, one whose grade request
+    still waits, or one no longer covered by the current record grants. *)
 
 (** {1 The host's requests} *)
 
-val listing : t -> (Yojson.Safe.t list, [> error ]) result
+val listing : scopes:Operator_quiz_parts.Study.scopes -> t -> (Yojson.Safe.t list, [> error ]) result
 (** The writing session's request first (its next read, or its author
     request), then the grade requests of answered questions, then every
     open ask. An ask waits on the operator with no end, so nothing waits
     behind one. A retained request whose body cannot be verified stays
     pending. Independent requests can still run. If only broken requests
-    remain, the listing returns the first error. *)
+    remain, the listing returns the first error. The worker passes its
+    current grant identities so only authorized requests are dispatched. *)
 
-val deliver : t -> request_id:string -> Yojson.Safe.t -> (bool, [> error ]) result
+val deliver : scopes:Operator_quiz_parts.Study.scopes -> t -> request_id:string -> Yojson.Safe.t ->
+  (bool, [> error ]) result
 (** Consumes one delivered result; [Ok true] once what it comes to is in
     the log. [Ok false] when no request of the current listing has that
-    id, as for a superseded session. A matching request with an unreadable
-    or mismatched body returns an error and stays pending. A result this package cannot consume
-    is an [`Invalid_result] and nothing is written. *)
+    id, as for a superseded session or a grade withheld under the current
+    grants. A matching request with an unreadable or mismatched body returns
+    an error and stays pending. A result this package cannot consume is an
+    [`Invalid_result] and nothing is written. *)

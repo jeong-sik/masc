@@ -6,6 +6,7 @@
   "addon": "/lanes/addons/radio%2F1",
   "inbox": "/work/inbox",
   "inbox_question": "/work/inbox/ask-1",
+  "inbox_addon": "/work/inbox/%5B%22course%2F1%22%2C%22ask%3A2%22%5D?source=addon_ask",
   "inbox_tool_approval": "/work/inbox/ap%201?source=tool_approval",
   "inbox_channel_gate": "/work/inbox/gate-1?source=channel_gate",
   "inbox_goal_confirmation": "/work/inbox/goal-1?source=goal_confirmation",

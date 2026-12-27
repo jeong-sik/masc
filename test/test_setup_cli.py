@@ -264,6 +264,40 @@ sys.exit(int(open(exit_code).read()) if os.path.exists(exit_code) else 0)
             # model step on.
             self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
 
+    def test_somebody_without_a_login_or_key_gets_to_the_models_screen(self):
+        assert BINARY is not None
+        with tempfile.TemporaryDirectory(prefix='masc-setup-later-') as tmp:
+            root = Path(tmp).resolve()
+            base = root / 'workspace'
+            base.mkdir()
+            programs = root / 'bin'
+            programs.mkdir()
+            opened = root / 'opened'
+            for name in ('open', 'xdg-open'):
+                opener = programs / name
+                opener.write_text(f"#!/bin/sh\nprintf '%s\\n' \"$1\" >> '{opened}'\n")
+                opener.chmod(0o755)
+            env = {'PATH': f'{programs}:/usr/bin:/bin', 'HOME': tmp, 'XDG_CONFIG_HOME': str(root / 'config')}
+            port = self.unused_port()
+            def run(*args, timeout=60):
+                return subprocess.run([BINARY, *args, '--base-path', str(base), '--port', port], env=env, text=True,
+                                      capture_output=True, timeout=timeout, stdin=subprocess.DEVNULL)
+            def owner():
+                return json.loads(run('setup-server').stdout)
+            try:
+                result = run('setup', '--models-later', timeout=240)
+                left = owner()
+            finally:
+                if 'server_pid' in (ending := owner()):
+                    os.kill(ending['server_pid'], signal.SIGTERM)
+                    deadline = time.monotonic() + 60
+                    while owner().get('status') != 'free' and time.monotonic() < deadline:
+                        time.sleep(.2)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(left['status'], 'same_workspace')
+            self.assertRegex(result.stdout, r'http://127\.0\.0\.1:' + port + r'/auth/local\?page=models#\S+')
+            self.assertEqual(len(opened.read_text().splitlines()), 1)
+
     def test_init_writes_the_addon_packages_the_dashboard_offers(self):
         # The Dashboard offers a carried Add-on package when its folder is in
         # the workspace. A workspace made after the installer ran had none, and

@@ -230,7 +230,8 @@ before running it, download it first and review `~/masc-install.sh`.
 1. Run `masc setup` if the wizard did not open automatically. It pre-selects
    detected CLI logins and API keys and lists local model servers (press Space
    to select a local server, Enter to connect). Setup verifies each connected
-   account with a short probe.
+   account with a short probe. With no login or key yet, choose **Later, on the
+   Models screen**: setup finishes and opens that screen.
 2. Choose a sandbox. Setup prepares the image, starts the workspace server, and
    opens the [dashboard](#dashboard) on [Patchbay](#patchbay).
 3. In the empty Keeper slot on Patchbay, click **+ Keeper 만들기**. Name the Keeper

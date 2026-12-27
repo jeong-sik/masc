@@ -60,7 +60,7 @@ On an Apple Silicon Mac, follow the release from download to the first Keeper tu
 | N | Download the installer with `curl` and run it with Bash. A terminal install suggests `~/MASC` for a new workspace. Executables go in `~/.local/bin` by default, and workspace state goes in the selected directory's `.masc`. A Rosetta shell still selects the Apple Silicon asset. | Network access, write permissions, or a Mac outside the Apple Silicon and macOS 26 minimum. |
 | N+1 | Resolve the release tag, read `SHA256SUMS`, and verify the bundled runtime archive. Run the bundled Python for the rest of the install. | Missing or mismatched checksums, archive extraction, or Python startup. This path needs no Homebrew, Xcode command-line tools, system Python, opam, OCaml, or Node.js. |
 | N+2 | Verify and stage the server, TUI, companion executables, and dashboard. Check the workspace and seed configuration, then check `masc --version` and commit the installation. | Missing release assets, unreadable existing state, or a failed configuration write or executable check. |
-| N+3 | In `masc setup`, press Enter to connect the logins and API keys found on this computer, or pick a service and sign in or paste its key. Setup asks each account one short question. | No account answers: a sign-in, a refused key, or the network. **Later** keeps the installed files. |
+| N+3 | In `masc setup`, press Enter to connect the logins and API keys found on this computer, or pick a service and sign in or paste its key. Setup asks each account one short question. | No account answers: a sign-in, a refused key, or the network. **Later, on the Models screen** goes on without a model. |
 | N+4 | Check the sandbox service and prepare its image. Start or connect to the workspace server, establish local operator access, apply the model settings, leave the server running, and open the dashboard on the Patchbay. | A stopped Docker engine, Apple Container requirements, a failed image build, or an occupied port. |
 | N+5 | Create the first Keeper on the Patchbay. In its chat, confirm a reply, the output of `pwd` and `ls`, and a Board post and Task that you can find in the workspace. | A rejected tool call or a pending approval can hold up the first request. Check completion verification, model fallback, and continuity after a restart through their own workflows. |
 
@@ -308,8 +308,9 @@ and a second way to the same login or key do not. Enter connects what is
 marked. **Connect something else…** lists every service: an official client is
 installed if it is missing and signed in there, a key is typed where it is not
 shown, and a server of your own takes its address and then its key, if it needs
-one. **Later** leaves the settings as they are; Keepers start all the same, and
-cannot answer until one of the accounts in their order does.
+one. **Later, on the Models screen** leaves the settings as they are. Setup goes on
+without asking a model and opens the dashboard on the **Models** screen, where you
+connect one. Keepers cannot answer until one of the accounts in their order does.
 
 A new workspace has Claude Code and Codex in its order already. One of them that
 is not installed or signed in here, or whose mark you take away, is left out of
@@ -406,12 +407,14 @@ masc setup --base-path "$HOME/masc-workspace" --no-browser \
   --sandbox-profile docker
 ```
 
-`--no-browser` prints the command that opens the Patchbay instead of opening it.
+`--no-browser` prints the command that opens the dashboard instead of opening it.
+`--models-later` asks no model and ends on the **Models** screen.
 Setup exits with 3 when the model check fails and 1 on any other failure.
 
 The prepared server stays running when you leave the setup journey. If another
-workspace occupies the port, choose a free one with `--port 8936`. **Later** and
-**Finish later** keep what is already saved.
+workspace occupies the port, choose a free one with `--port 8936`. **Later** at the
+sandbox step goes on without one, and each Keeper names its sandbox when it is
+created. **Finish later** keeps what is already saved.
 
 ## Your first Keeper on the Patchbay
 

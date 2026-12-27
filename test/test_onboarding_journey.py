@@ -318,6 +318,21 @@ class Journey(StepByStep):
         opened.assert_not_called()
         self.assertIn('4 · Open the Patchbay', printed.getvalue())
 
+    def test_what_is_left_for_later_does_not_keep_the_dashboard_closed(self):
+        prepare = ['/owned/masc', 'setup', '--base-path', '/saved', '--port', '9123', '--no-browser']
+        opened = ['/owned/masc', 'dashboard', '--base-path', '/saved', '--port', '9123', '--page']
+        for how, argvs in (
+                (dict(models_later=True), [prepare + ['--models-later'], opened + ['models']]),
+                (dict(), [prepare, opened + ['patchbay']]),
+                # Another sandbox was all this one came for.
+                (dict(refresh_owner=True), [])):
+            with self.subTest(how=how), patch.object(SETUP, 'select_sandbox', return_value=None), \
+                    patch.object(SETUP, 'select_setup_server', return_value=9123), \
+                    patch.object(SETUP.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0)) as run, \
+                    contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(SETUP.sandbox_journey('/owned/masc', '/saved', 9123, **how), 0)
+                self.assertEqual([call.args[0] for call in run.call_args_list], argvs)
+
     def test_a_failed_setup_offers_a_retry_and_opens_nothing(self):
         codes = iter((1, 1))
         with patch.object(SETUP, 'select_sandbox', return_value=['--sandbox-profile', 'docker']), \
@@ -415,6 +430,7 @@ class Journey(StepByStep):
                 patch.object(SETUP, 'workspace_port', side_effect=port) as connection, \
                 patch.object(SETUP, 'select_setup_server', side_effect=server), \
                 patch.object(SETUP, 'connect_models', return_value=False), \
+                patch.object(SETUP, 'sandbox_journey', return_value=0), \
                 patch.object(SETUP.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0)), \
                 contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(SETUP.journey('/owned/masc', None, None), 0)
@@ -1474,7 +1490,10 @@ class VerifyThenPatchbay(unittest.TestCase):
         walked['models'].assert_called_once_with('/bin/masc', '/workspace', 8945, ask_first=True)
         # A model that answers there goes on to the sandbox.
         walked = self.walk([SETUP.SETUP_MODEL_FAILED], connected=True)
-        walked['sandbox'].assert_called_once_with('/bin/masc', '/workspace', 8945, quick_backend=None)
+        walked['sandbox'].assert_called_once_with('/bin/masc', '/workspace', 8945, quick_backend=None, models_later=False)
+        # So does somebody who leaves the model for later.
+        walked = self.walk([SETUP.SETUP_MODEL_FAILED], connected=False)
+        walked['sandbox'].assert_called_once_with('/bin/masc', '/workspace', 8945, quick_backend=None, models_later=True)
 
     def test_any_other_failure_offers_a_retry(self):
         walked = self.walk([1, 0, 0], picks=[0])
@@ -1774,14 +1793,14 @@ class QuickSetup(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual([call.args[0] for call in picker.call_args_list], ['Quick setup'])
         models.assert_called_once_with('/bin/masc', '/workspace', 8945, ask_first=False)
-        sandbox.assert_called_once_with('/bin/masc', '/workspace', 8945, quick_backend='apple_container')
+        sandbox.assert_called_once_with('/bin/masc', '/workspace', 8945, quick_backend='apple_container', models_later=False)
 
     def test_choosing_each_step_is_the_journey_as_it_was(self):
         code, picker, models, sandbox = self.journey([[1], [0]], self.PLAN)
         self.assertEqual(code, 0)
         self.assertEqual([call.args[0] for call in picker.call_args_list], ['Quick setup', '1 \u00b7 Your workspace'])
         models.assert_called_once_with('/bin/masc', '/workspace', 8945, ask_first=False)
-        sandbox.assert_called_once_with('/bin/masc', '/workspace', 8945, quick_backend=None)
+        sandbox.assert_called_once_with('/bin/masc', '/workspace', 8945, quick_backend=None, models_later=False)
 
     def test_finishing_later_from_the_plan_writes_nothing(self):
         code, _, models, sandbox = self.journey([[2]], self.PLAN)

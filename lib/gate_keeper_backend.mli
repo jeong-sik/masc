@@ -104,14 +104,11 @@ val contextualize_message :
   channel_user_id:string ->
   channel_user_name:string ->
   channel_workspace_id:string ->
-  metadata:(string * string) list ->
-  quoted:string list ->
   content:string ->
   string
 (** Render a stable external-channel context envelope ahead of the raw
-    user message so keeper memory can retain actor/channel metadata.
-    [quoted] is what the message answers, one line each; it sits between the
-    metadata and the message. The [context.reply_delivery] section of
+    user message so keeper memory can retain who wrote and where. The
+    [context.reply_delivery] section of
     config/prompts/keeper.md tells the Keeper which text the channel keeps.
     Slack and Discord then add [context.slack_drawing] or
     [context.discord_drawing], with the channel's supported formats and

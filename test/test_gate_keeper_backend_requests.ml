@@ -61,8 +61,6 @@ let test_contextualize_message_slack_hears_what_slack_draws () =
       ~channel_user_id:"U42"
       ~channel_user_name:"Alice"
       ~channel_workspace_id:"T9"
-      ~metadata:[]
-      ~quoted:[]
       ~content:"표로 정리해 줘"
   in
   check string "slack envelope"
@@ -80,15 +78,13 @@ user_name: Alice
 표로 정리해 줘|})
     rendered
 
-let test_contextualize_message_includes_external_metadata () =
+let test_contextualize_message_says_who_wrote_and_where () =
   let rendered =
     Gate_keeper_backend.contextualize_message
       ~channel:"discord"
       ~channel_user_id:"user-42"
       ~channel_user_name:"Alice"
       ~channel_workspace_id:"workspace-9"
-      ~metadata:[]
-      ~quoted:[]
       ~content:"hello keeper"
   in
   check string "message envelope"
@@ -111,8 +107,6 @@ let test_contextualize_message_sanitizes_context_lines () =
       ~channel_user_id:"user-42"
       ~channel_user_name:"Alice\tOps"
       ~channel_workspace_id:"workspace-9\rthread"
-      ~metadata:[]
-      ~quoted:[]
       ~content:"hello keeper"
   in
   check string "sanitized context"
@@ -128,69 +122,18 @@ user_name: Alice Ops
 hello keeper|})
     rendered
 
-let test_contextualize_message_includes_channel_metadata () =
-  let rendered =
-    Gate_keeper_backend.contextualize_message
-      ~channel:"discord"
-      ~channel_user_id:"user-42"
-      ~channel_user_name:"Alice"
-      ~channel_workspace_id:"thread-9"
-      ~quoted:[]
-      ~metadata:
-        [
-          ("discord.guild_id", "guild-1");
-          ("discord.bound_channel_id", "parent-1");
-          ("discord.binding_via_parent", "true");
-        ]
-      ~content:"hello from a thread"
-  in
-  check string "metadata envelope"
-    ({|[External channel context]
-channel: discord
-workspace_id: thread-9
-user_id: user-42
-user_name: Alice
-
-[External channel metadata]
-discord.guild_id: guild-1
-discord.bound_channel_id: parent-1
-discord.binding_via_parent: true
-
-|} ^ discord_delivery () ^ {|
-
-[User message]
-hello from a thread|})
-    rendered
-
 let test_contextualize_message_preserves_content () =
   let content = "    첫 줄\n    둘째 줄  \n\n" in
   let rendered =
     Gate_keeper_backend.contextualize_message
       ~channel:"discord" ~channel_user_id:"user-42" ~channel_user_name:"Alice"
-      ~channel_workspace_id:"thread-9" ~metadata:[] ~quoted:[] ~content
+      ~channel_workspace_id:"thread-9" ~content
   in
   check string "context remains separate from verbatim message"
     ("[External channel context]\nchannel: discord\nworkspace_id: thread-9\n"
      ^ "user_id: user-42\nuser_name: Alice\n\n" ^ discord_delivery ()
      ^ "\n\n[User message]\n" ^ content)
     rendered
-
-(* The rule sits after everything the connector supplied, so it is the last
-   thing the Keeper reads before the person's own words. *)
-let test_contextualize_message_states_reply_delivery_before_the_message () =
-  let rendered =
-    Gate_keeper_backend.contextualize_message
-      ~channel:"discord" ~channel_user_id:"user-42" ~channel_user_name:"Alice"
-      ~channel_workspace_id:"thread-9" ~metadata:[ ("discord.guild_id", "guild-1") ]
-      ~quoted:[ "> earlier line" ] ~content:"hello"
-  in
-  let delivery = discord_delivery () in
-  check bool "the section opens with its heading" true
-    (String.starts_with ~prefix:"[Reply delivery]\n" delivery);
-  check bool "the rule comes after the quote and right before the message" true
-    (String.ends_with
-       ~suffix:("> earlier line\n\n" ^ delivery ^ "\n\n[User message]\nhello")
-       rendered)
 
 let test_parse_keeper_chat_stream_request_accepts_connector_context () =
   let body =
@@ -965,18 +908,14 @@ let suites =
             test_agent_name_for_channel_actor
       ; test_case "agent name separates workspaces" `Quick
             test_agent_name_for_channel_actor_separates_workspaces
-      ; test_case "contextualized message keeps external metadata" `Quick
-            test_contextualize_message_includes_external_metadata
+      ; test_case "contextualized message says who wrote and where" `Quick
+            test_contextualize_message_says_who_wrote_and_where
       ; test_case "a Slack envelope adds what Slack draws" `Quick
             test_contextualize_message_slack_hears_what_slack_draws
       ; test_case "context envelope sanitizes metadata lines" `Quick
             test_contextualize_message_sanitizes_context_lines
-      ; test_case "context envelope includes channel metadata" `Quick
-            test_contextualize_message_includes_channel_metadata
       ; test_case "context envelope preserves message whitespace" `Quick
             test_contextualize_message_preserves_content
-      ; test_case "context envelope states reply delivery before the message" `Quick
-            test_contextualize_message_states_reply_delivery_before_the_message
       ; test_case "chat input preserves text whitespace" `Quick
             test_chat_input_preserves_text_whitespace
       ; test_case "blank chat input remains rejected" `Quick

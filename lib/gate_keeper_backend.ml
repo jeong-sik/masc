@@ -111,19 +111,11 @@ let connector_turn_context ~channel ~metadata ~quoted =
   }
 
 let contextualize_message ~channel ~channel_user_id ~channel_user_name
-    ~channel_workspace_id ~metadata ~quoted ~content =
+    ~channel_workspace_id ~content =
   let safe_channel = normalized_or_unknown channel in
   let safe_user_id = normalized_or_unknown channel_user_id in
   let safe_user_name = normalized_or_unknown channel_user_name in
   let safe_workspace_id = normalized_or_unknown channel_workspace_id in
-  let metadata_lines =
-    metadata
-    |> List.filter_map (fun (key, value) ->
-           let key = normalized_context_value key in
-           let value = normalized_context_value value in
-           if key = "" || value = "" then None
-           else Some (key ^ ": " ^ value))
-  in
   let context_lines =
     [
       "[External channel context]";
@@ -133,20 +125,8 @@ let contextualize_message ~channel ~channel_user_id ~channel_user_name
       "user_name: " ^ safe_user_name;
     ]
   in
-  let metadata_block =
-    match metadata_lines with
-    | [] -> []
-    | lines -> "" :: "[External channel metadata]" :: lines
-  in
-  let quoted_block =
-    match quoted with
-    | [] -> []
-    | lines -> "" :: List.map normalized_context_line lines
-  in
   String.concat "\n"
     (context_lines
-     @ metadata_block
-     @ quoted_block
      @ [ ""; reply_delivery_paragraph () ]
      @ surface_paragraphs ~channel
      @ [ ""; "[User message]"; content ])

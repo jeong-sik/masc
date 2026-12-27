@@ -96,8 +96,6 @@ let message_for_request payload =
       ~channel_user_id:payload.channel_user_id
       ~channel_user_name:payload.channel_user_name
       ~channel_workspace_id:payload.channel_workspace_id
-      ~metadata:[]
-      ~quoted:[]
       ~content:payload.message
   else
     payload.message
@@ -329,8 +327,6 @@ let parse_keeper_chat_stream_request ?stored_files ~media_store body_str =
             ~channel_user_id
             ~channel_user_name
             ~channel_workspace_id
-            ~metadata:[]
-            ~quoted:[]
             ~content:message
         else message
       in

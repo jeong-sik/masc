@@ -25,8 +25,9 @@
 (** Why a folder kept the shim it had. *)
 type kept =
   | No_own_shim of string
-      (** This server's installer left no shim that was built from this
-          server's source and matches its checksum. *)
+      (** The installer left no shim of this server's source, or its bytes do
+          not match the checksum beside it. A shim that was built together with
+          the server has no checksum, and only its source is checked. *)
   | Shim_unread of string  (** The folder's shim could not be read. *)
   | Config_unread of string  (** The folder's config could not be read. *)
   | Config_refused of string  (** What the new shim says of the config. *)
@@ -37,7 +38,10 @@ type kept =
   | Not_written of string
 
 type outcome =
-  | Already_own  (** The folder's shim was built from this server's source. *)
+  | Already_own
+      (** The folder holds the file this server would put there. Where the
+          server has none for that machine, because it has no shim of its own or
+          one for another CPU, the folder's shim is of this server's source. *)
   | Placed
   | Kept of kept
 
@@ -47,11 +51,14 @@ type placement =
   }
 
 val place : base_path:string -> unit
-(** Every folder once, in the order of their names. The file is replaced as a
-    whole, so a command that starts at that moment runs the old shim or the new
-    one, and one that is running keeps the shim it started with. Logs each
-    [Placed] and [Kept], and never fails: a machine with another shim still
-    runs commands. *)
+(** Every folder once, in the order of their names. Logs each [Placed] and
+    [Kept], and never fails: a machine with another shim still runs commands.
+
+    To be called before the server sends its first command. A command that is
+    running keeps the shim it started with, but for a moment after the file is
+    replaced a container finds none under its name, and a command that starts
+    then fails: 0.4 to 0.5 s on Apple's virtiofs and under 0.1 s on Docker
+    Desktop (measured 2026-12-28). *)
 
 val placements : base_path:string -> placement list
 (** What the last {!place} did in this process, or [[]] before it. *)

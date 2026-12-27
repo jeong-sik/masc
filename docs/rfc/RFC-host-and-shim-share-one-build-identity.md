@@ -24,7 +24,7 @@ related: []
   - D4. SSH 기기도 같은 열쇠로 비교한다. 이 호스트에서 도는 기기에는 서버가 켜질 때 자기 shim 을 놓는다. 신원이 다른 기기는 거절하지 않고, 로그와 화면이 다르다고 말한다(§3.4).
 - 운영자 결정(2026-11-18, 원문 취지): 「정석으로 고친다. 필요하면 전부 하드컷한다. 이런 일이 다시는 없어야 한다.」
 - 출발점은 #52973(병합됨)이다. relay 번호 선언, `Shim_relay_version_mismatch`, 모든 백엔드에서 지우기 전에 확인하는 `boot_shim` 이 이미 main 에 있다. 이 RFC 는 선언과 거절의 열쇠를 relay 번호에서 소스 신원으로 바꾸고, `boot_shim` 경로는 그대로 쓴다(§1.3).
-- 마이그레이션은 없다. 신원을 선언하지 않은 shim 은 모두 거절된다(§6).
+- 마이그레이션은 없다. 신원을 선언하지 않은 shim 으로는 microVM 게스트를 띄우지 않고, SSH 기기에서는 다르다고 알린다(§6).
 
 ## 1. 지금
 
@@ -121,13 +121,14 @@ val scan : string -> scan  (* 바이너리 바이트에서 선언을 모두 찾�
 
 - probe 응답에 `source_identity` 를 싣고, 서버는 이것을 자기 신원과 비교한다. 릴리즈 번호는 비교하지 않는다. 릴리즈 사이의 빌드는 모두 앞 릴리즈의 번호를 갖기 때문이다.
 - 이 호스트에서 도는 기기(sshd 를 둔 컨테이너 등)는 `<base>/.masc/ssh/<기기>/` 폴더에 `masc-exec-shim` 과 `masc-exec-shim.conf` 를 두고 읽기 전용으로 붙인다. 서버는 켜질 때 이런 폴더마다 자기 shim 을 놓는다(`Keeper_ssh_machine_shims`). 놓는 shim 은 §3.3 의 설치가 `<base>/.masc/microvm/shim/` 에 둔 파일이다. 기기가 폴더의 파일을 바로 실행하면 서버를 올릴 때 따로 할 일이 없다.
+- 놓는 것은 첫 명령을 보내기 전이다. 파일을 바꾼 직후에는 컨테이너가 그 이름을 잠깐 못 찾아서, 그때 시작한 명령이 실패한다. Apple virtiofs 는 0.4~0.5초, Docker Desktop 은 0.1초 아래다(2026-12-28 측정). 이미 도는 명령은 처음 연 shim 으로 끝까지 돈다.
 - 놓기 전에 확인한다. 하나라도 걸리면 그 폴더는 그대로 두고 까닭을 남긴다.
-  - 서버의 shim 이 자기 신원과 같고 sidecar 와 맞는다.
+  - 서버의 shim 이 자기 신원과 같다. sidecar 가 있으면 그것과도 맞는다. 서버와 함께 소스로 빌드한 shim 에는 sidecar 가 없다.
   - 새 shim 이 기기의 설정을 받는다. shim 과 서버가 같은 문법을 쓴다(`Exec_shim_config`). 설정을 거절하는 shim 은 모든 명령을 `remote_ssh_shim_config_error` 로 끝낸다.
   - 두 shim 이 같은 CPU 용이다.
 - 신원이 다른 기기에도 명령은 보낸다. 다른 컴퓨터에 있는 기기에는 서버가 파일을 놓을 수 없어서, 그 기기는 서버보다 늦게 바뀐다. 거절하면 그사이 그 기기를 쓰는 Keeper 가 모두 멈춘다. 함께 돌 수 없는 짝은 프로토콜 major 와 `effect_box` 가 이미 거절한다.
 - 다르다는 것은 세 곳에 보인다. 서버 로그의 `remote_shim_outdated`, `keeper_lane_status` 의 `shim_source` 와 `server_source`, 대시보드 Sandboxes 화면의 `Shim` 칸이다. 놓지 못한 폴더는 로그와 그 화면에 까닭과 함께 나온다.
-- SSH 채널로 올리지 않는다. 로그인 계정이 shim 을 바꿀 수 있으면 Keeper 의 명령도 자기를 가두는 프로그램을 바꿀 수 있다. 그래서 기기의 shim 은 root 소유이고, 서버가 로그인하는 계정에는 그것을 바꿀 권한이 없어야 한다.
+- SSH 채널로 올리지 않는다. 로그인 계정이 shim 을 바꿀 수 있으면 Keeper 의 명령도 자기를 가두는 프로그램을 바꿀 수 있다. 그래서 서버가 로그인하는 계정에는 기기의 shim 을 바꿀 권한이 없어야 한다. 폴더는 읽기 전용으로 붙이므로 기기 안에서는 그 파일을 바꾸지 못한다.
 - `Docker_exec` 전송은 다른 사람이 띄운 컨테이너라서 서버가 파일을 놓지 않는다.
 
 ### 3.5 CI·릴리즈 불변식
@@ -144,8 +145,8 @@ val scan : string -> scan  (* 바이너리 바이트에서 선언을 모두 찾�
 | 소스 서버 + 릴리즈 shim (이번 사건) | 신원이 다르다 → 부팅 전 거절, 설치도 거절(L2) |
 | 같은 HEAD, 고친 내용이 다른 두 빌드 | `state` 가 다르다 |
 | 옛 바이트로 떠 있는 agent | hello 신원이 다르다 → 디스크 shim 이 맞을 때만 교체 |
-| 선언 없는 shim (≤0.73.1 전부) | `Undeclared` → 거절 |
-| 신원 없는 서버 빌드 | `server = None` → 모든 shim 거절 |
+| 선언 없는 shim (≤0.73.1 전부) | `Undeclared` → microVM 은 거절하고, SSH 기기는 알린다 |
+| 신원 없는 서버 빌드 | `server = None` → microVM 게스트를 띄우지 않는다. SSH 기기에는 shim 을 놓지 않고, 모두 다르다고 알린다 |
 | SSH 기기가 옛 shim | 이 호스트의 기기는 서버가 켜질 때 놓는다. 나머지는 probe 신원 비교로 보인다(L3) |
 | 릴리즈가 다른 commit 의 shim 을 실음 | 릴리즈 워크플로 비교(L4) |
 
@@ -182,7 +183,7 @@ val scan : string -> scan  (* 바이너리 바이트에서 선언을 모두 찾�
 |---|---|---|
 | 선언 없는 shim(0.73.1 이하 릴리즈 자산, L1 전 checkout 빌드) 전부 | L1 | L2 전: `scripts/remote-ssh/build-shim.sh --arch arm64` 결과를 `<base>/.masc/microvm/shim/masc-exec-shim` 에 넣고 `.sha256` 을 지운다. L2 뒤: `install-local-build.sh` 가 한다 |
 | 옛 shim 으로 떠 있는 게스트 | L1 | 없음. 디스크 shim 이 맞으면 다음 턴에 교체된다 |
-| `MASC_BUILD_COMMIT` 만 넘기는 빌드(`Dockerfile.oneclick`, `docker-compose.yml`) | L1 | `MASC_BUILD_SOURCE_STATE` 도 넘긴다. 안 넘기면 그 서버는 shim 을 하나도 쓰지 않는다 |
+| `MASC_BUILD_COMMIT` 만 넘기는 빌드(`Dockerfile.oneclick`, `docker-compose.yml`) | L1 | `MASC_BUILD_SOURCE_STATE` 도 넘긴다. 안 넘기면 그 서버는 microVM 게스트를 띄우지 않고, SSH 기기의 shim 은 모두 다르다고 알린다 |
 | hello 거절 `Other_relay_version`, #52973 의 relay 선언과 `microvm_shim_relay_version_mismatch` | L1 | 없음 |
 | `--refresh-guest-shim`, sha256 sidecar | L2 | `<base>/.masc/microvm/shim/masc-exec-shim.sha256` 를 지운다 |
 | 릴리즈 번호로 하던 SSH 기기 비교, 원격 `/usr/local/share/masc/exec-shim.version` | L3 | 엔드포인트의 version 파일은 지워도 되고 남아도 읽지 않는다. 신원을 싣지 않는 shim(0.92.0 이하)은 새 shim 을 깔 때까지 「빌드 표시 없음」으로 보인다 |

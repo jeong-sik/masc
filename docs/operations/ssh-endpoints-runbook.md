@@ -734,11 +734,17 @@ every such folder, so upgrading the server upgrades these machines.
 - Have the machine run the file in the folder. In the container's start script:
   `ln -sfn /opt/<machine>/masc-exec-shim /usr/local/bin/masc-exec-shim`. A
   machine that copies the shim when it starts runs the old one until it starts
-  again. Rerunning the bootstrap replaces the link with a copy, so make the link
-  again after it.
+  again. Rerunning the bootstrap puts a copy in place of the link and writes
+  `/etc/masc-exec-shim.conf` again: make the link again after it, and give the
+  folder the same config, because the folder's is the one the server checks.
 - Mount the folder, not the file. The server renames a new file into place, and
   a mount of the single file keeps showing the old one. A command that is
   running at that moment ends with the shim it started with.
+- Replace the file by hand only while no Keeper works on the machine. For a
+  moment after the rename the container finds no file under that name, and a
+  command that starts then fails: 0.4 to 0.5 s on Apple's virtiofs and under
+  0.1 s on Docker Desktop (measured 2026-12-28). The server replaces it before
+  it sends its first command.
 - The shim the server gives is `<base>/.masc/microvm/shim/masc-exec-shim`. The
   installer replaces it together with the server. `install-local-build.sh` does
   so only where a shim already exists: on a host that has SSH machines and no
@@ -750,12 +756,13 @@ The server checks before it writes. It leaves the folder's shim as it is, and
 says why in the log (`ssh machine shim not placed`) and on the Sandboxes screen,
 when:
 
-- its own shim is missing, was built from another source, or does not match its
-  checksum;
+- its own shim is missing, was built from another source, or does not match the
+  checksum beside it;
 - `masc-exec-shim.conf` in the folder cannot be read, or the new shim would
   refuse it. The keys of that file can change with the shim, and a shim that
   refuses its config fails every command with `remote_ssh_shim_config_error`;
-- the folder's shim is built for another CPU.
+- the folder's shim is built for another CPU;
+- the server cannot read that shim, or cannot write into the folder.
 
 Repair the cause and restart the server. The server reads the config in the
 folder: a machine that copied it to `/etc` when it started needs another start

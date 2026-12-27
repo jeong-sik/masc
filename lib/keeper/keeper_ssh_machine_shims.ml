@@ -84,6 +84,7 @@ let own_shim ~base_path =
 
 (* Every login account on the machine runs the file. *)
 let shim_mode = 0o755
+let runs_for_every_account = 0o555
 
 let write path bytes =
   match
@@ -98,14 +99,24 @@ let write path bytes =
     Error (Not_written (Fs_compat.atomic_replace_failure_to_string failure))
 ;;
 
-let place_in ~own dir =
-  let path = Filename.concat dir Shim.shim_binary_name in
-  let placed =
-    let* installed = read path |> Result.map_error (fun detail -> Shim_unread detail) in
-    if is_own (Source_identity.scan installed)
+(* The folder's shim is compared with the file this server would put there. A
+   copy made by hand can name this server's source and still be cut short, or
+   closed to the accounts that run it. The source alone decides only where the
+   server has no file for that machine. *)
+let place_over ~own dir ~path ~mode =
+  let* installed = read path |> Result.map_error (fun detail -> Shim_unread detail) in
+  let same_source = is_own (Source_identity.scan installed) in
+  match Lazy.force own with
+  | Error _ when same_source -> Ok Already_own
+  | Error kept -> Error kept
+  | Ok own ->
+    let folder = built_for installed and server = built_for own in
+    if not (String.equal folder server)
+    then if same_source then Ok Already_own else Error (Not_the_same_cpu { folder; server })
+    else if String.equal installed own
+            && mode land runs_for_every_account = runs_for_every_account
     then Ok Already_own
     else
-      let* own = Lazy.force own in
       let* config =
         read (Filename.concat dir Shim.shim_config_name)
         |> Result.map_error (fun detail -> Config_unread detail)
@@ -113,39 +124,48 @@ let place_in ~own dir =
       let* (_ : Exec_shim_config.t) =
         Exec_shim_config.parse config |> Result.map_error (fun detail -> Config_refused detail)
       in
-      let folder = built_for installed and server = built_for own in
-      let* () =
-        if String.equal folder server then Ok () else Error (Not_the_same_cpu { folder; server })
-      in
       let* () = write path own in
       Ok Placed
-  in
-  match placed with
-  | Ok outcome -> outcome
-  | Error kept -> Kept kept
 ;;
 
-let holds_shim dir =
-  match (Unix.lstat (Filename.concat dir Shim.shim_binary_name)).Unix.st_kind with
-  | Unix.S_REG -> true
-  | Unix.S_DIR | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK -> false
-  | exception Unix.Unix_error _ -> false
+(* [None] for a name under [.masc/ssh] that is no machine's folder. *)
+let place_in ~own dir =
+  let path = Filename.concat dir Shim.shim_binary_name in
+  match Unix.lstat path with
+  | { Unix.st_kind = Unix.S_REG; st_perm = mode; _ } ->
+    Some
+      (match place_over ~own dir ~path ~mode with
+       | Ok outcome -> outcome
+       | Error kept -> Kept kept)
+  | { Unix.st_kind =
+        ( Unix.S_DIR
+        | Unix.S_CHR
+        | Unix.S_BLK
+        | Unix.S_LNK
+        | Unix.S_FIFO
+        | Unix.S_SOCK )
+    ; _
+    } -> None
+  | exception Unix.Unix_error ((Unix.ENOENT | Unix.ENOTDIR), _, _) -> None
+  | exception Unix.Unix_error (error, _, _) ->
+    Some (Kept (Shim_unread (Unix.error_message error)))
 ;;
 
 (* No [.masc/ssh] is a workspace without SSH machines. *)
 let entries root =
   match Sys.readdir root with
-  | names -> List.sort String.compare (Array.to_list names)
-  | exception Sys_error _ -> []
+  | names -> Ok (List.sort String.compare (Array.to_list names))
+  | exception Sys_error detail -> if Sys.file_exists root then Error detail else Ok []
 ;;
 
 let place_in_all ~base_path =
   let root = Filename.concat base_path Exec_ssh_endpoint.credentials_dir in
   let own = lazy (own_shim ~base_path) in
   entries root
-  |> List.filter (fun folder -> holds_shim (Filename.concat root folder))
-  |> List.map (fun folder ->
-    { folder; outcome = place_in ~own (Filename.concat root folder) })
+  |> Result.map
+       (List.filter_map (fun folder ->
+          place_in ~own (Filename.concat root folder)
+          |> Option.map (fun outcome -> { folder; outcome })))
 ;;
 
 let last : (string * placement list) list Atomic.t = Atomic.make []
@@ -167,10 +187,14 @@ let log_placement { folder; outcome } =
 ;;
 
 let place ~base_path =
-  let placed =
+  match
     Eio_guard.run_in_systhread ~label:"ssh-machine-shims" (fun () -> place_in_all ~base_path)
-  in
-  Lockfree_atomic.update last (fun known ->
-    (base_path, placed) :: List.remove_assoc base_path known);
-  List.iter log_placement placed
+  with
+  | Error detail ->
+    Log.Keeper.warn "ssh machine shims not placed: %s. Every machine keeps the shim it has"
+      detail
+  | Ok placed ->
+    Lockfree_atomic.update last (fun known ->
+      (base_path, placed) :: List.remove_assoc base_path known);
+    List.iter log_placement placed
 ;;

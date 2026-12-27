@@ -96,8 +96,25 @@ let test_a_machine_gets_the_servers_shim () =
   check int "and does not replace it again" placed.Unix.st_ino (Unix.stat shim).Unix.st_ino
 ;;
 
+(* A copy that someone made by hand. Its source says it is the right one, and
+   the machine cannot run it all the same. *)
+let test_a_broken_copy_of_the_servers_shim_is_replaced () =
+  with_base @@ fun base ->
+  install base Shim.shim_binary_name own_shim;
+  let without_its_end = String.sub own_shim 0 (String.length own_shim - 1) in
+  let cut_short = shim_of (add_machine base "cut-short" ~shim:without_its_end) in
+  let for_its_owner = shim_of (add_machine base "for-its-owner" ~shim:own_shim) in
+  Unix.chmod cut_short 0o755;
+  Unix.chmod for_its_owner 0o700;
+  check_outcomes "each is given a whole one" base
+    [ "cut-short", "placed"; "for-its-owner", "placed" ];
+  check string "with all of its bytes" own_shim (read cut_short);
+  check int "and for every account" 0o755 (Unix.stat for_its_owner).Unix.st_perm
+;;
+
 (* Each of these would leave the machine without a shim that runs. The machine
-   beside them is given its shim all the same. *)
+   beside them is given its shim all the same. One for another CPU that was
+   built from this server's source needs nothing. *)
 let test_a_shim_that_could_not_run_there_is_not_placed () =
   with_base @@ fun base ->
   install base Shim.shim_binary_name own_shim;
@@ -107,6 +124,8 @@ let test_a_shim_that_could_not_run_there_is_not_placed () =
     , other_shim, "kept: config refused"
     ; "amd64", add_machine base "amd64" ~shim:(program ~cpu:amd64 other_source)
     , program ~cpu:amd64 other_source, "kept: another CPU"
+    ; "amd64-own", add_machine base "amd64-own" ~shim:(program ~cpu:amd64 this_source)
+    , program ~cpu:amd64 this_source, "already its own"
     ; "box", add_machine base "box", own_shim, "placed"
     ; "no-config", add_machine base "no-config" ~config:None, other_shim, "kept: config unread"
     ; "script", add_machine base "script" ~shim:script, script, "kept: another CPU"
@@ -160,6 +179,42 @@ let test_a_shim_that_is_not_this_servers_is_not_given () =
       (String.make 64 '0' ^ "  " ^ Shim.shim_binary_name ^ "\n"))
 ;;
 
+(* The server says which folders it could not read or write. *)
+let test_a_folder_closed_to_the_server_is_reported () =
+  if Unix.geteuid () = 0 then skip ();
+  with_base @@ fun base ->
+  install base Shim.shim_binary_name own_shim;
+  let closed = add_machine base "closed" in
+  let read_only = add_machine base "read-only" in
+  let unread = add_machine base "unread" in
+  Unix.chmod (shim_of unread) 0o000;
+  Unix.chmod closed 0o000;
+  Unix.chmod read_only 0o500;
+  Fun.protect
+    ~finally:(fun () -> List.iter (fun dir -> Unix.chmod dir 0o700) [ closed; read_only ])
+    (fun () ->
+      check_outcomes "each folder and why" base
+        [ "closed", "kept: shim unread"
+        ; "read-only", "kept: not written"
+        ; "unread", "kept: shim unread"
+        ]);
+  check string "a folder it cannot write keeps its shim" other_shim (read (shim_of read_only))
+;;
+
+let test_a_list_of_machines_that_cannot_be_read_is_logged () =
+  if Unix.geteuid () = 0 then skip ();
+  with_base @@ fun base ->
+  let _ : string = add_machine base "box" in
+  let root = ssh_dir base in
+  Unix.chmod root 0o000;
+  Fun.protect ~finally:(fun () -> Unix.chmod root 0o700) (fun () ->
+    Machines.place ~base_path:base);
+  check bool "the log names the folder" true
+    (Log.Ring.recent ~limit:50 ~module_filter:"Keeper" ()
+     |> List.exists (fun (entry : Log.Ring.entry) ->
+       Astring.String.is_infix ~affix:root entry.message))
+;;
+
 let test_the_server_places_them_when_it_starts () =
   with_base @@ fun base_path ->
   Eio_main.run @@ fun env ->
@@ -193,12 +248,18 @@ let () =
     [ ( "machine folders"
       , [ test_case "a machine gets the server's shim" `Quick
             test_a_machine_gets_the_servers_shim
+        ; test_case "a broken copy of the server's shim is replaced" `Quick
+            test_a_broken_copy_of_the_servers_shim_is_replaced
         ; test_case "a shim that could not run there is not placed" `Quick
             test_a_shim_that_could_not_run_there_is_not_placed
         ; test_case "only a machine folder is written" `Quick
             test_only_a_machine_folder_is_written
         ; test_case "a shim that is not this server's is not given" `Quick
             test_a_shim_that_is_not_this_servers_is_not_given
+        ; test_case "a folder closed to the server is reported" `Quick
+            test_a_folder_closed_to_the_server_is_reported
+        ; test_case "a list of machines that cannot be read is logged" `Quick
+            test_a_list_of_machines_that_cannot_be_read_is_logged
         ; test_case "the server places them when it starts" `Quick
             test_the_server_places_them_when_it_starts
         ] )

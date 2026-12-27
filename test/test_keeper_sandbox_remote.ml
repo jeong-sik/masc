@@ -1157,6 +1157,54 @@ let test_the_outdated_warning_follows_the_shims_source () =
   warnings "recurrence after repair" 6
 ;;
 
+(* What the Sandboxes screen says of a machine's shim is the source that the
+   machine named in its answer, next to this server's. *)
+let test_the_fleet_compares_a_machines_shim_by_its_source () =
+  with_ssh_server @@ fun () ->
+  let parity source_identity =
+    let base_path = temp_dir () in
+    let answer =
+      Exec_ssh_protocol.render_probe
+        { name = "masc-exec-shim"; version = "3.0.0"; capabilities = []
+        ; release = Some Build_version.current; source_identity; boot_id = None }
+    in
+    let ssh =
+      Ssh_stand_in.install ~dir:base_path
+        ~shim:(Printf.sprintf "#!/bin/sh\nprintf '%%s\\n' %s\n" (shell_quote answer)) ()
+    in
+    Ssh_stand_in.save_keys ~base_path build_box;
+    Keeper_sandbox_ssh.For_testing.set_ssh_bin_override (Some ssh);
+    Fun.protect ~finally:(fun () -> Keeper_sandbox_ssh.For_testing.set_ssh_bin_override None)
+    @@ fun () ->
+    (match Keeper_sandbox_ssh.create ~base_path ~keeper_name:"keeper-a" ~endpoint:build_box () with
+     | Error error -> fail error
+     | Ok machine ->
+       (match Keeper_sandbox_remote.For_testing.run_probe machine with
+        | Ok (_ : Exec_ssh_protocol.major) -> ()
+        | Error error -> fail error));
+    let declared : Keeper_sandbox_ssh.configured_endpoint = { endpoint = build_box; note = None } in
+    let fleet =
+      Sandbox_fleet.build ~base_path
+        ~probe:{ Sandbox_fleet_types.phase = Sandbox_fleet_types.Probe_fresh; measured_at = 0. }
+        ~endpoints:(Ok [ declared, Sandbox_fleet_types.Ssh_probe_pending ]) ()
+    in
+    match fleet.Sandbox_fleet_types.fs_ssh_pools with
+    | [ { Sandbox_fleet_types.sp_shim_probe =
+            Sandbox_fleet_types.Spr_answered { shim_parity; _ }; _ } ] -> shim_parity
+    | _ -> fail "the machine's answer is not in the fleet"
+  in
+  let named = Source_identity.to_string in
+  let other = source_of '0' in
+  check bool "this server's own shim" true
+    (parity (Some this_source)
+     = Sandbox_fleet_types.Shim_matched { build_identity = named this_source });
+  check bool "a shim from another source, and whose is whose" true
+    (parity (Some other)
+     = Sandbox_fleet_types.Shim_mismatch { shim = named other; server = Some (named this_source) });
+  check bool "a shim that names no source" true
+    (parity None = Sandbox_fleet_types.Shim_undeclared)
+;;
+
 let test_fresh_probe_and_boot_comparison () =
   with_eio @@ fun () ->
   let _, response_path, state = changing_probe_fixture () in
@@ -2292,6 +2340,8 @@ let () =
           ; test_case "latest probe and boot comparison" `Quick test_fresh_probe_and_boot_comparison
           ; test_case "the outdated warning follows the shim's source" `Quick
               test_the_outdated_warning_follows_the_shims_source
+          ; test_case "the fleet compares a machine's shim by its source" `Quick
+              test_the_fleet_compares_a_machines_shim_by_its_source
           ; test_case "shared endpoint probes cannot reorder boots" `Quick test_concurrent_probes_do_not_reorder_boots
           ; test_case "concurrent failed probes share one result" `Quick test_concurrent_failed_probes_are_shared
           ; test_case "forced preflights share only a new probe" `Quick test_forced_preflights_share_only_a_new_probe

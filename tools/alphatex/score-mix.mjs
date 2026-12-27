@@ -59,13 +59,17 @@ export function valueAt(lane, pos) {
 // Emit a value only when the controller changes. Arrive at the exact
 // endpoint, even for a descending ramp shorter than the number of values.
 export function stepped(points, bars) {
+  return steps(points, bars, false)
+}
+
+function steps(points, bars, allowCoincident) {
   const changes = []
   let previous
   for (const p of points) {
     const row = bars[p.bar]
     const tick = row.tick + offsetIn(row, p.position)
     if (previous) {
-      if (tick < previous.tick || tick === previous.tick && byTime(previous, p) !== 0)
+      if (tick < previous.tick || !allowCoincident && tick === previous.tick && byTime(previous, p) !== 0)
         throw new Error((p.bar + 1) + '마디의 변화 지점이 같은 MIDI 시각에 겹칩니다.')
       if (previous.linear && tick > previous.tick) {
         const duration = tick - previous.tick
@@ -132,15 +136,10 @@ export function tempoPoints(score) {
 }
 
 // Imported tempo marks can occur after the nominal end of a cadenza.
-// At MIDI resolution only the last tempo at that instant is audible.
-// Leave all score markings intact, and keep stepped() strict for editing.
+// Interpolate up to the first mark before replacing its instant with the
+// last audible tempo. Leave score markings intact and editing strict.
 export function tempoSteps(points, bars) {
-  const byTick = new Map()
-  for (const p of points) {
-    const bar = bars[p.bar]
-    byTick.set(bar.tick + offsetIn(bar, p.position), p)
-  }
-  return stepped(byTick.values(), bars)
+  return steps(points, bars, true)
 }
 
 // GPIF changes are all attached to the first beat by alphaTab 1.8.4.

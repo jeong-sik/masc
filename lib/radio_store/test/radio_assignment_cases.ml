@@ -82,7 +82,7 @@ let booking db =
   let station = settings "Second" in
   let later = context db station 3600. in
   let index = match later.place.on_air.show with
-    | Some show -> show.programme.sh_about.index
+    | Some show -> show.sh_about.index
     | None -> Alcotest.fail "the second programme is missing" in
   let request = accepted (Rota.request (`Assoc [
     "action", `String "book"; "channel", `String channel; "host", `String "sangsu"; "slot_index", `Int index ])) in

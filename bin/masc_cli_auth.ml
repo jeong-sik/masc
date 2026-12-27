@@ -813,6 +813,7 @@ let cmd =
     [ bootstrap_cmd
     ; invite_cmd
     ; preview_cmd
+    ; Masc_cli_pat.cmd
     ; service_credential_cmd
     ; preflight_operator_keepers_cmd
     ; register_operator_keepers_cmd

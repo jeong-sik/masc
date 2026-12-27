@@ -19,6 +19,12 @@ let refresh_discovered_credential t =
     Eio_unix.run_in_systhread (fun () -> Local_operator_login.resolve_startup_credential t.Executor_state.cli)
     |> Account_connection.replace_discovered_credential t.Executor_state.account
 
+let use_session_signed_in_elsewhere t ~refused =
+  refresh_discovered_credential t;
+  match (Executor_state.current_endpoint t).credential with
+  | Http_client.Session_cookie _ as found -> not (Http_client.equal_credential found refused)
+  | Http_client.Bearer_token _ | Http_client.No_credential -> false
+
 let refresh_local_session_via_login t =
   let open Result.Syntax in
   let account = t.Executor_state.account in

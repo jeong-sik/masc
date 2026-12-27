@@ -340,8 +340,11 @@ masc mcp-config --client env             # 그 외 클라이언트용 셸 export
 ```
 
 발급한 PAT는 `.masc/auth/local-operator.pat`(권한 `0600`)에 저장되며, 클라이언트 설정 파일은
-직접 수정하지 않습니다. `--expiring`(24시간)이나 `--expiry-hours N`을 지정하지 않으면
-만료되지 않으며, 이전 토큰은 대시보드 **계정 → 액세스 토큰**에서 언제든 폐기할 수 있습니다.
+직접 수정하지 않습니다. PAT는 90일 뒤에 만료됩니다. `--expiring`(24시간), `--expiry-hours N`,
+`--no-expiry`로 기간을 바꿀 수 있습니다. 실행할 때마다 새 PAT가 나오고 이전 PAT도 계속 쓸 수
+있습니다. `--replace`를 붙이면 이름이 같은 이전 PAT를 폐기합니다. `masc auth pat list`와
+`masc auth pat revoke PAT_ID`, 또는 대시보드 **계정 → 액세스 토큰**에서 언제든 확인하고 폐기할
+수 있습니다.
 
 <details>
 <summary>Claude Code 설정과 연결 확인</summary>

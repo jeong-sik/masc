@@ -20,7 +20,7 @@ let error_message = function
   | Admin_required ->
     "The running server refused (401 or 403) the operator credential that this MASC had just \
      checked or written for the workspace. This MASC accepts that credential and the server \
-     does not; signing in again only writes another one this MASC accepts."
+     does not; signing in again does not change this."
   | Server_starting ->
     "The running workspace is still starting. Try again once it is ready; signing in does not change this."
   | Admin_check_unanswered ->
@@ -57,8 +57,11 @@ let is_loopback_origin origin =
   && Uri.query uri = []
   && Option.is_none (Uri.fragment uri)
 
+let session_cookie_header cookie =
+  "cookie", Authz_browser_request.session_cookie ^ "=" ^ Authz_browser_session.Cookie.to_value cookie
+
 let session_headers ~origin cookie =
-  [ "cookie", Authz_browser_request.session_cookie ^ "=" ^ Authz_browser_session.Cookie.to_value cookie
+  [ session_cookie_header cookie
   ; "origin", origin
   ; Authz_browser_request.csrf_header, Authz_browser_session.csrf_token cookie
   ; "content-type", "application/json"
@@ -92,7 +95,16 @@ let exchange_local_operator_session ~clock ~origin ~base_path =
     let open Result.Syntax in
     let* key =
       Authz_local_operator.read_key ~base_path
-      |> Result.map_error Authz_local_operator.verify_error_to_string
+      |> Result.map_error (fun error ->
+        let reason = Authz_local_operator.verify_error_to_string error in
+        match error with
+        | Authz_local_operator.Key_absent ->
+          Printf.sprintf
+            "%s; sign in through the dashboard at %s%s"
+            reason
+            origin
+            Dashboard_link.(path Account)
+        | Authz_local_operator.Key_unreadable (_ : string) | Authz_local_operator.Key_mismatch -> reason)
     in
     let* response =
       Masc_http_client.post_response_sync
@@ -129,26 +141,6 @@ let ensure_local_operator_session ~clock ~origin ~base_path =
     | Ok cookie -> Ok cookie
     | Error _ -> exchange_local_operator_session ~clock ~origin ~base_path
 
-let ensure_local_operator_login ~clock ~base_path ~port =
-  let origin = Host_address.loopback_origin ~port in
-  let result =
-    match Authz_local_operator.read_key ~base_path with
-    | Ok (_ : string) -> exchange_local_operator_session ~clock ~origin ~base_path
-    | Error Authz_local_operator.Key_absent ->
-      (match Authz_local_operator.read_session ~base_path with
-       | Ok cookie -> Ok cookie
-       | Error err -> Error (Authz_local_operator.session_read_error_to_string err))
-    | Error ((Authz_local_operator.Key_unreadable _ | Authz_local_operator.Key_mismatch) as err) ->
-      Error (Authz_local_operator.verify_error_to_string err)
-  in
-  match result with
-  | Ok (_ : Authz_browser_session.Cookie.t) ->
-    prerr_endline "Local operator credential ready.";
-    0
-  | Error message ->
-    prerr_endline message;
-    1
-
 let port_free port =
   try
     let socket = Unix.socket ~cloexec:true Unix.PF_INET Unix.SOCK_STREAM 0 in
@@ -166,7 +158,7 @@ let owner ~base_path ~port =
 let owner_unread ~base_path reason =
   Printf.sprintf "The owner of %s could not be checked (%s). No server was changed." base_path reason
 
-let confirmed_origin ~base_path ~port =
+let confirmed_listener ~base_path ~port =
   let root = (Host_config.host ()).base_path_lease_root in
   match Upgrade.owner_without_making root ~base_path ~port with
   | Error unread ->
@@ -177,12 +169,71 @@ let confirmed_origin ~base_path ~port =
          (Server_startup_takeover.owner_capture_error_to_string unread))
   | Ok (Upgrade.Server_here listener) ->
     (match Upgrade.confirm listener with
-     | Ok () -> Ok (Host_address.loopback_origin ~port:(Upgrade.listener_port listener))
+     | Ok () -> Ok listener
      | Error departure -> Error (Upgrade.departure_sentence listener departure ^ " Nothing was sent."))
   | Ok ((Upgrade.Unowned | Upgrade.Server_elsewhere _ | Upgrade.Owner_unannounced _) as other) ->
     Error
       (Upgrade.owner_sentence ~lease_dir:(Upgrade.lease_directory root ~base_path) ~base_path ~port other
        ^ " Nothing was sent.")
+
+let listener_origin listener = Host_address.loopback_origin ~port:(Upgrade.listener_port listener)
+
+let confirmed_origin ~base_path ~port =
+  Result.map listener_origin (confirmed_listener ~base_path ~port)
+
+let whoami_path = "/api/v1/auth/whoami"
+
+(* Each trade of the key is one more session that lives for seven days, so the
+   stored one is asked about first. Only a 401 says that it ended. A server
+   that is not ready answers something else, which says nothing about it. *)
+let working_local_operator_session ~clock listener =
+  let open Result.Syntax in
+  let base_path = Upgrade.listener_base_path listener in
+  let origin = listener_origin listener in
+  let confirmed () =
+    Upgrade.confirm listener |> Result.map_error (Upgrade.departure_sentence listener)
+  in
+  let sign_in () =
+    let* () = confirmed () in
+    exchange_local_operator_session ~clock ~origin ~base_path
+  in
+  let not_said why =
+    Error
+      (Printf.sprintf
+         "the server did not say whether the stored local operator session still works (%s), \
+          so no new one was made. Try again once the server is ready."
+         why)
+  in
+  match Authz_local_operator.read_session ~base_path with
+  | Error
+      ( Authz_local_operator.Session_absent
+      | Authz_local_operator.Session_unreadable (_ : string)
+      | Authz_local_operator.Session_malformed ) -> sign_in ()
+  | Ok cookie ->
+    let* () = confirmed () in
+    (match
+       Masc_http_client.get_sync
+         ~clock
+         ~timeout_sec:Masc_http_client.default_request_timeout_sec
+         ~url:(origin ^ whoami_path)
+         ~headers:[ session_cookie_header cookie ]
+         ()
+     with
+     | Ok (200, (_ : string)) -> Ok cookie
+     | Ok (401, (_ : string)) -> sign_in ()
+     | Ok (status, (_ : string)) -> not_said (Printf.sprintf "HTTP %d" status)
+     | Error detail -> not_said detail)
+
+let ensure_local_operator_login ~clock ~base_path ~port =
+  match
+    Result.bind (confirmed_listener ~base_path ~port) (working_local_operator_session ~clock)
+  with
+  | Ok (_ : Authz_browser_session.Cookie.t) ->
+    prerr_endline "Local operator credential ready.";
+    0
+  | Error message ->
+    prerr_endline message;
+    1
 
 (* The kernel names the server and the port it announces. The answer of that
    port only says whether it serves and which version, read without

@@ -96,12 +96,12 @@ Slack 연결은 그대로 둔다. 연결은 Slack 계정의 이름일 뿐이고,
 
 ### 2.5 명령줄은 있는 로그인을 다시 쓴다
 
-- `masc login`, `masc restart`, setup, 터미널 화면은 저장해 둔 세션이 아직 통하는지 `GET /api/v1/auth/whoami` 로 묻고, 통하면 그대로 쓴다. 통하지 않을 때만 로컬 키로 새로 받는다.
+- `masc login`, setup, 터미널 화면은 저장해 둔 세션이 아직 통하는지 `GET /api/v1/auth/whoami` 로 묻고, 통하면 그대로 쓴다. 통하지 않을 때만 로컬 키로 새로 받는다.
 - 터미널 화면은 401 을 받으면 파일을 먼저 다시 읽는다. 다른 프로그램이 이미 새로 받아 두었으면 그것을 쓴다.
 - `masc mcp-config` 의 토큰은 말하지 않으면 90일 뒤에 끝난다. 끝나지 않는 토큰은 `--no-expiry` 로 청한다. 이름은 `mcp-config <client>` 다. `--name` 으로 바꾼다. 같은 이름의 살아 있는 토큰이 있으면 id 를 알려 주고, `--replace` 면 새 토큰을 받은 뒤 그것들을 끝낸다.
 - `masc auth pat list`, `masc auth pat revoke <pat id>` 를 더한다. 로컬 운영자의 토큰을 보고 끝낸다.
 
-90일은 `masc_cli_login` 의 이름 있는 상수다. 명령을 부르는 사람이 `--expiry-hours` 로 바꾸므로 설정 파일에 두지 않는다.
+90일은 `masc_cli_pat` 의 이름 있는 상수다. 명령을 부르는 사람이 `--expiry-hours` 로 바꾸므로 설정 파일에 두지 않는다.
 
 ## 3. 길
 

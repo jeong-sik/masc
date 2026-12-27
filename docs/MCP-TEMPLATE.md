@@ -27,10 +27,15 @@ masc mcp-config --base-path /path/to/project --port 8935 --client env
   `manage_own_keeper`·`manage_operator_keeper`입니다. Admin 권한은 없습니다.
 - `manage_operator_keeper`가 있어서 운영자 계정이 Admin인 동안 이 PAT로 운영 Keeper를
   읽고 다룹니다. 이 효과가 없는 예전 PAT는 `masc mcp-config`로 다시 받습니다.
-- `--expiring`(24시간)이나 `--expiry-hours N`을 주지 않으면 만료되지 않습니다.
-  서버를 다시 시작해도 그대로 씁니다.
-- 실행할 때마다 새 PAT가 발급되고 저장된 파일을 바꿉니다. 이전 PAT는 대시보드의
-  계정 → 액세스 토큰에서 폐기할 때까지 계속 씁니다.
+- 90일 뒤에 만료됩니다. `--expiring`(24시간), `--expiry-hours N`,
+  `--no-expiry`(만료 없음)로 기간을 바꿉니다. 서버를 다시 시작해도 그대로 씁니다.
+- 이름은 `mcp-config codex`처럼 클라이언트를 따라 붙습니다. `--name NAME`을 주면 그
+  이름을 씁니다.
+- 실행할 때마다 새 PAT가 발급되고 저장된 파일을 바꿉니다. 이전 PAT는 계속 쓸 수
+  있습니다. 이름이 같은 PAT가 살아 있으면 명령이 id와 마지막으로 쓰인 시각을 알려
+  줍니다. `--replace`를 붙이면 새 PAT를 저장한 뒤 이전 것을 폐기합니다.
+- `masc auth pat list`는 PAT를 모두 보여 주고, `masc auth pat revoke PAT_ID`는 하나를
+  폐기합니다. 대시보드의 계정 → 액세스 토큰에서도 할 수 있습니다.
 
 ## quickstart로 실행한 경우
 

@@ -63,15 +63,19 @@ Use the unified login command against the workspace's loopback server:
 masc login --base-path <base> --port 8935
 ```
 
-The command confirms the workspace listener before sending credentials. When a
-local key exists, it exchanges that key for a fresh Admin session and writes
-`<base>/.masc/auth/local-operator.session` with mode `0600`; otherwise it
-verifies the existing session. It prints no credential value. With no running
-workspace owner, it bootstraps or checks the workspace under its BasePath
-lease. Add `--json` for machine-readable status.
+The command confirms the workspace listener before sending credentials. It asks
+the server whether the session in `<base>/.masc/auth/local-operator.session`
+still works and keeps it when it does. When it has ended, or there is none, the
+command exchanges the local key for a new Admin session and writes that file
+with mode `0600`. A server that is not ready changes nothing: the command fails
+and makes no session. It prints no credential value. With no running workspace
+owner, it bootstraps or checks the workspace under its BasePath lease. Add
+`--json` for machine-readable status.
 
 External MCP clients use `masc mcp-config`, which issues a scoped non-admin PAT
-instead of exposing the operator session. A browser on this computer signs in
+instead of exposing the operator session. The PAT ends after 90 days unless a
+flag says otherwise, and `masc auth pat list` and `masc auth pat revoke` show
+and end the PATs of the local operator. A browser on this computer signs in
 with `masc dashboard --base-path <base>`. Every way in is in
 [Signing in](sign-in.md).
 

@@ -210,7 +210,8 @@ jq -nr --slurpfile seen "$SEEN" --slurpfile read "$body" '
 mv "$body" "$SEEN"
 ```
 
-- The local operator's session lasts seven days. Renew it on the same
-  schedule, for example once a day, with `masc login --base-path "$BASE"`.
+- The local operator's session lasts seven days. Run
+  `masc login --base-path "$BASE"` before each run of the watcher. It keeps
+  the session while it works and signs in again once it has ended.
 - An alert that appears and clears between two runs is not seen. Run the
   watcher more often to make that window smaller.

@@ -11,7 +11,7 @@ in, and the server refuses anything else with `401`: a token from an old
 | You started the server; a browser on the same computer | `masc dashboard` | A browser session for 7 days |
 | You, in the terminal UI | `masc` or `masc-tui` | The TUI signs in by itself |
 | You, in an MCP client (Claude Code, Codex, Claude Desktop) | `masc mcp-config --client …` | A personal access token (PAT) |
-| You, in scripts and `curl` | `masc login` | A fresh session in `.masc/auth/local-operator.session` |
+| You, in scripts and `curl` | `masc login` | A session that works, in `.masc/auth/local-operator.session` |
 | Someone on another computer | An invitation link, then GitHub or Google | A browser session |
 
 You are the *local operator*: the Admin that the first start of a workspace
@@ -57,8 +57,10 @@ themselves. They use the first of these that is set:
 
 The TUI reads the local files only for a loopback address. If you pass
 `--url` explicitly, also pass `--base-path` to use the workspace's files.
-When the local server offers sign-in, the TUI can renew a refused saved
-session with `.masc/auth/local-operator.key`.
+When the server refuses the saved session, the TUI reads the file again, since
+another terminal may have signed in meanwhile. If there is no newer session and
+the local server offers sign-in, the TUI gets one with
+`.masc/auth/local-operator.key`.
 
 For a remote server, sign in to its dashboard and issue your own PAT. Pass
 it with `MASC_TOKEN` or `masc-tui --token`. Observer events require a
@@ -75,7 +77,17 @@ and prints the configuration for the client. A PAT reads and uses tools; it
 never holds Admin. The configuration for each client, including a
 `.mcp.json` entry for Claude Code, is in [MCP templates](../MCP-TEMPLATE.md).
 
-Revoke a PAT in the dashboard under Account, Personal Access Tokens.
+The PAT works for 90 days. `--expiring` (24 hours), `--expiry-hours N` and
+`--no-expiry` change that, and `--name NAME` says what it is called. When an
+earlier PAT of the same name is still open, the command says so; with
+`--replace` it revokes that one once the new one is saved.
+
+```bash
+masc auth pat list            # each PAT with its status, its expiry and its last use
+masc auth pat revoke PAT_ID   # the client that sends it stops working at once
+```
+
+The dashboard does the same under Account, Personal Access Tokens.
 
 ## Scripts and `curl`
 
@@ -96,7 +108,7 @@ the `Origin` of the server and the CSRF token of the session:
 ```bash
 MASC=http://127.0.0.1:8935
 BASE=/path/to/workspace
-masc login --base-path "$BASE"   # with the server running: signs in with the key, saves a fresh session
+masc login --base-path "$BASE"   # with the server running: keeps a saved session that works, or signs in with the key
 COOKIE="__Host-masc_session=$(cat "$BASE/.masc/auth/local-operator.session")"
 CSRF=$(curl -fsS -H "Cookie: $COOKIE" "$MASC/auth/session" | jq -er .csrf_token)
 admin_curl() {
@@ -106,7 +118,8 @@ admin_curl() {
 admin_curl "$MASC/health?full=1" | jq '.paths'
 ```
 
-The session lasts 7 days. `masc login` prints no secret.
+A session lasts 7 days. `masc login` makes another only when the saved one no
+longer works. It prints no secret.
 
 ## Someone on another computer
 
@@ -134,6 +147,7 @@ belongs in Git or in a message.
 | You see | Why | Do this |
 |---|---|---|
 | `401` `multi-account mode refuses a legacy bearer` | An old token: `masc login --agent`, `admin.token` | Use one of the ways above. For an MCP client, run `masc mcp-config` again. |
+| `401` `the PAT of the token has expired` | A PAT of `masc mcp-config` ends after 90 days, unless a flag said otherwise | Run `masc mcp-config` again and copy the new configuration into the client. |
 | `401` `multi-account mode reads no credential from a query string` on `/mcp` | The address contains a token (`?token=`) | Send the PAT in the `Authorization` header. |
 | `401` for `?token=` or `403` for a PAT on `/api/v1/auth/events` | Observer events require a session cookie | Sign in to the dashboard on the same origin and let the browser send the session cookie. |
 | The home page `/` has no 「이 컴퓨터에서 로그인」 (sign in on this computer) card | The request did not come from this computer, the workspace has no `local-operator.key`, or the local operator is disabled or not an Admin | Open `http://127.0.0.1:8935/` on the computer that runs the server. Elsewhere, use an invitation. |

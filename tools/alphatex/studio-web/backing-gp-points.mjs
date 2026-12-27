@@ -48,9 +48,8 @@ export function readMarkers(score, bars) {
       markers.push({ bar: written[index][value.barOccurence], seconds: value.millisecondOffset / 1000 })
     }
   }
-  if (!markers.length) return [{ bar: 1, seconds: 0 }]
   markers.sort((a, b) => a.bar - b.bar)
-  check(markers, bars.length)
+  if (markers.length) check(markers, bars.length)
   return markers
 }
 

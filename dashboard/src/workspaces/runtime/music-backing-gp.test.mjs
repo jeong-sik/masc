@@ -171,6 +171,10 @@ it('rejects unrepresentable native points without changing the extracted audio',
   expect(download.bytes).toEqual(options.bytes)
   download.bytes.fill(0)
   expect(embeddedAudio(midBar).bytes).toEqual(options.bytes)
+  const unknown = options.bytes.slice(44)
+  score.backingTrack.rawAudioFile = unknown
+  expect(embeddedAudio(score)).toEqual({ bytes: unknown, name: 'backing-track.bin' })
+  score.backingTrack.rawAudioFile = options.bytes
   for (const points of [[first, { ...later, barOccurence: 3 }], [later], [first, first],
     [first, { ...later, millisecondOffset: 0 }], [first, { ...later, millisecondOffset: NaN }]]) {
     score.applyFlatSyncPoints(points)
@@ -247,4 +251,24 @@ it('counts both new audio and enlarged GPIF against the decoder limit and reject
   }
   expect(() => embedBacking(source, { ...options, zip: damaged })).toThrow(/첨부/)
   expect(source).toEqual(before)
+})
+
+it('requires a saved start at zero to reopen as an explicit sync point', () => {
+  const { source, options, bars } = fixture()
+  const markers = [{ bar: 1, seconds: 0 }]
+  const copy = embedBacking(source, { ...options, markers })
+  const saved = raw(copy)
+  expect(saved.exportFlatSyncPoints()).toEqual([
+    { barIndex: 0, barOccurence: 0, barPosition: 0, millisecondOffset: 0 },
+  ])
+  expect(embeddedBacking(saved, bars).markers).toEqual(markers)
+  class DropsSync extends engine.importer.ScoreLoader {
+    static loadScoreFromBytes(bytes, settings) {
+      const score = super.loadScoreFromBytes(bytes, settings)
+      if (score.backingTrack) score.applyFlatSyncPoints([])
+      return score
+    }
+  }
+  const losesStart = { ...engine, importer: { ...engine.importer, ScoreLoader: DropsSync } }
+  expect(() => embedBacking(source, { ...options, markers, engine: losesStart })).toThrow(/동기화점/)
 })

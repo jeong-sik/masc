@@ -6,14 +6,18 @@ import { attr, child, children, field, one, textOf } from './gp-tree.mjs'
 // The alphaTab score retains the embedded bytes, not the source path or
 // filename. Name the download after its container and never transcode it.
 function container(bytes) {
+  if (bytes.length < 12) return undefined
   const tag = (start, end) => String.fromCharCode(...bytes.subarray(start, end))
   const first = tag(0, 4)
-  if (['RIFF', 'RF64', 'RIFX'].includes(first) && tag(8, 12) === 'WAVE') return 'wav'
+  if (['RIFF', 'RF64', 'RIFX', 'BW64'].includes(first) && tag(8, 12) === 'WAVE') return 'wav'
   if (first === 'FORM' && ['AIFF', 'AIFC'].includes(tag(8, 12))) return 'aiff'
   if (first === 'fLaC') return 'flac'
   if (first === 'OggS') return 'ogg'
   if (tag(4, 8) === 'ftyp') return 'm4a'
-  if (tag(0, 3) === 'ID3' || bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0) return 'mp3'
+  // ADTS has the same leading sync bits but reserves the MPEG layer field.
+  const mpeg = bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0 &&
+    (bytes[1] & 0x18) !== 0x08 && (bytes[1] & 0x06) !== 0
+  if (tag(0, 3) === 'ID3' || mpeg) return 'mp3'
   return undefined
 }
 
@@ -26,7 +30,12 @@ export function embeddedAudio(score) {
 
 export function embeddedBacking(score, bars) {
   const file = embeddedAudio(score)
-  return file && { ...file, markers: readMarkers(score, bars) }
+  if (!file) return null
+  const markers = readMarkers(score, bars)
+  // The editor can start an unaligned recording at zero. Verification of
+  // a newly saved point must still distinguish it from no point at all.
+  if (!markers.length) markers.push({ bar: 1, seconds: 0 })
+  return { ...file, markers }
 }
 
 function single(parent, tag) {
@@ -47,7 +56,8 @@ function assetSlot(bundle) {
   for (const item of children(assets, 'Asset')) {
     const id = attr(item, 'id')
     const embedded = single(item, 'EmbeddedFilePath')
-    if (!id.trim() || used.has(id) || embedded && !Object.hasOwn(bundle.files, embedded.textContent))
+    if (!id.trim() || used.has(id) || embedded &&
+        (embedded.textContent.endsWith('/') || !Object.hasOwn(bundle.files, embedded.textContent)))
       throw new Error('기존 GP 첨부 파일의 번호나 경로를 구별할 수 없습니다.')
     used.add(id)
   }

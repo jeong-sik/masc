@@ -231,7 +231,10 @@ let test_folded_post () =
   in
   Alcotest.(check string) "edit uses the successor revision" "lead" revision;
   let absent = { before with knowledge = { before.knowledge with board = Observed.absent } } in
-  check_selection listed.id (feed absent)
+  let linked, _ = Nav_jump.jump_to_knowledge_thread absent listed.id in
+  let joined = feed linked in
+  check_selection listed.id joined;
+  check_selection lead.id (feed_reply [lead] joined)
 
 let test_filtered_post () =
   let first = { listed with title = "pending" } in
@@ -251,6 +254,12 @@ let test_filtered_post () =
   check_selection second.id searched;
   Alcotest.(check (list string)) "finishing a filter asks for the new post"
     [second.id] (thread_reads reads);
+  let wiki = letter "]" before in
+  Alcotest.(check bool) "left Board for Wiki" true
+    (Nav.equal_knowledge_tab wiki.knowledge.active_tab Nav.Knowledge_wiki);
+  let wiki_filtered, _ = search "crate" wiki in
+  let returned = letter "[" wiki_filtered in
+  check_selection second.id returned;
   let pending, _ = search "pend" before in
   let edited = { original with title = "done"; updated_at_unix = Some 110. } in
   let after_feed = feed_reply [{ edited with extras = None }; second] in
@@ -265,7 +274,8 @@ let test_filtered_post () =
       ready |> letter "x" |> paste "finished" |> send_to second.id "node-later"
     in
     Alcotest.(check string) "the visible result owns the request" "lead" revision)
-    [ thread original searched; pending |> after_feed |> thread edited;
+    [ thread original searched; thread original returned;
+      pending |> after_feed |> thread edited;
       pending |> thread edited |> after_feed ];
   let empty, _ = search "zz" before in
   let late = thread original empty in

@@ -1088,7 +1088,8 @@ let test_board_closes_during_reply () =
   List.iter (refused closed_feed) [char_key "c"; char_key "a"; char_key ~shift:true "R"];
   let same_time = { open_post with updated_at_unix = closed.updated_at_unix } in
   refused (read |> thread t1 same_time |> feed t2 [closed]) (char_key "c");
-  refused (on_board |> thread t1 closed) (char_key "c");
+  let from_link, _ = Nav_jump.jump_to_knowledge_thread on_board closed.id in
+  refused (from_link |> thread t1 closed) (char_key "c");
   let armed = type_key closed_feed "+" in
   let _, votes = press armed (char_key "+") in
   Alcotest.(check bool) "a closed post can still be voted on" true

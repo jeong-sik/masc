@@ -1173,7 +1173,7 @@ let test_ux_sweep_12_fixes () =
   Alcotest.(check bool)
     "Finding #2: non-retryable 404 sets active_thread_target and blocks refetch loops"
     true
-    (Option.equal String.equal m_board_404.knowledge.active_thread_target (Some "post-1")
+    (Knowledge_state.targets_post ~post_id:"post-1" m_board_404.knowledge
      && (not (has_cmd is_thread_get fetches_after_404))
      && not (has_cmd is_thread_get cmds_boundary_up));
 
@@ -1364,7 +1364,7 @@ let test_ux_sweep_12_fixes () =
               unreadable_sources = [];
             };
         active_thread = Observed.known ~observed_at:t0 (long_post_a, many_comments);
-        active_thread_target = Some "post-a";
+        active_thread_target = Some (Knowledge_state.Listed_post "post-a");
         thread_selected_comment = Some "c-0";
       }
     in
@@ -1446,7 +1446,7 @@ let test_ux_sweep_12_fixes () =
     "CR P2 #1: jump_to_knowledge_thread B marks active_thread Loading for B & clears comment selection"
     true
     (Observed.is_loading m_jump_b.knowledge.active_thread
-     && Option.equal String.equal m_jump_b.knowledge.active_thread_target (Some "post-b")
+     && Knowledge_state.targets_post ~post_id:"post-b" m_jump_b.knowledge
      && Option.is_none m_jump_b.knowledge.thread_selected_comment
      && has_cmd
           (function
@@ -1465,7 +1465,7 @@ let test_ux_sweep_12_fixes () =
         {
           m_jump_b.knowledge with
           active_thread = Observed.known ~observed_at:t0 (long_post_a, many_comments);
-          active_thread_target = Some "post-a";
+          active_thread_target = Some (Knowledge_state.Listed_post "post-a");
           thread_selected_comment = Some "c-0";
         };
     }
@@ -1534,8 +1534,7 @@ let test_ux_sweep_12_fixes () =
     "CR P2 #1: Board pane 0 Down to post-2 marks active_thread Loading for post-2"
     true
     (Observed.is_loading m_board_sel2.knowledge.active_thread
-     && Option.equal String.equal m_board_sel2.knowledge.active_thread_target
-          (Some "post-2"));
+     && Knowledge_state.targets_post ~post_id:"post-2" m_board_sel2.knowledge);
 
   (* CR P2 #3: Attention ID-anchored selection across Work > Inbox filter clear & workspace switch *)
   let m_inbox_3 =

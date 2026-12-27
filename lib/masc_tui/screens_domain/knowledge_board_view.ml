@@ -151,8 +151,7 @@ let draw_board_preview ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
             when String.equal post.id post_id ->
               slot
           | (Observed.Loading _ | Observed.Failed _) as slot
-            when Option.equal String.equal k.active_thread_target (Some post_id)
-            ->
+            when Knowledge_state.targets_post ~post_id k ->
               slot
           | Observed.Value _
           | Observed.Loading _
@@ -440,10 +439,10 @@ let draw_board_preview ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
             | Observed.Value { data = tp, cs; _ } when String.equal tp.id p.id ->
                 (`Ready, cs, tp.comment_count)
             | Observed.Loading _
-              when Option.equal String.equal k.active_thread_target (Some p.id) ->
+              when Knowledge_state.targets_post ~post_id:p.id k ->
                 (`Loading, [], 0)
             | Observed.Failed { reason; _ }
-              when Option.equal String.equal k.active_thread_target (Some p.id) ->
+              when Knowledge_state.targets_post ~post_id:p.id k ->
                 (`Failed reason, [], 0)
             | Observed.Value _ | Observed.Loading _ | Observed.Failed _
             | Observed.Absent | Observed.Unreported ->

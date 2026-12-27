@@ -30,7 +30,51 @@ let read_allowlist ~config_path ~keeper_name =
   | Some entry -> Ok entry.Egress_allowlist.allow
 ;;
 
+type address = Tcp of int | Vsock of string
+
+type endpoint =
+  { address : address
+  ; auth : string
+  }
+
 let listen_backlog = 16
 let request_line_read_timeout_s = 10.0
-let listen_address = `Tcp (Eio.Net.Ipaddr.V4.any, 0)
-let generate_proxy_auth () = Random_id.hex ~bytes:24
+let socket_name_bytes = 16
+let auth_bytes = 24
+
+let matches (backend : Keeper_microvm_backend.t) endpoint =
+  match backend, endpoint.address with
+  | Firecracker, Vsock _ -> true
+  | Firecracker, Tcp _ -> false
+  | (Apple_container | Microsandbox | Nerdctl_kata), Tcp _ -> true
+  | (Apple_container | Microsandbox | Nerdctl_kata), Vsock _ -> false
+;;
+
+let with_listener ~net ~(backend : Keeper_microvm_backend.t) ~slot serve =
+  Eio.Switch.run @@ fun sw ->
+  let socket, address =
+    match backend with
+    | Firecracker ->
+      (* Firecracker connects to this private path through its own v_PORT
+         link. Never reuse a path still named by a previous guest. Eio
+         unlinks the Unix socket when this switch closes. *)
+      let path = Filename.concat (Runtime_process_folder.temp_dir ())
+          (Random_id.prefixed ~prefix:"fc-" ~bytes:socket_name_bytes) in
+      Eio.Net.listen ~sw ~backlog:listen_backlog net (`Unix path), Vsock path
+    | Apple_container | Microsandbox | Nerdctl_kata ->
+      (* Host-only guests reach the gateway, not the host loopback. *)
+      let socket = Eio.Net.listen ~sw ~backlog:listen_backlog ~reuse_addr:true
+          net (`Tcp (Eio.Net.Ipaddr.V4.any, 0)) in
+      (match Eio.Net.listening_addr socket with
+       | `Tcp (_, port) when port > 0 -> socket, Tcp port
+       | `Tcp _ | `Unix _ -> failwith "egress proxy did not bind a TCP port")
+  in
+  let endpoint = { address; auth = Random_id.hex ~bytes:auth_bytes } in
+  let published = Some endpoint in
+  Atomic.set slot published;
+  Fun.protect
+    ~finally:(fun () ->
+      (* A replacement listener owns its own registration. *)
+      ignore (Atomic.compare_and_set slot published None : bool))
+    (fun () -> serve endpoint socket)
+;;

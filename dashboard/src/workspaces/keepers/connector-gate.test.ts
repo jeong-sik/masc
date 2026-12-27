@@ -298,8 +298,13 @@ describe('connector timeline Gate decisions', () => {
       { ...pending, decision_route: 'KEEPER_REVIEW' },
       { ...pending, id: 'busy', waits_for_person: false, decision_route: 'KEEPER_REVIEW' },
       { ...pending, id: 'readable', decision_route: null },
+      { ...pending, id: 'unknown', decision_route: 'FUTURE_REVIEW' },
+      { ...pending, id: 'invalid', waits_for_person: 'true', decision_route: 'KEEPER_REVIEW' },
     ] })
     await view.findByRole('article', { name: request.id })
+    expect(view.getByRole('article', { name: 'unknown' })).toBeTruthy()
+    expect(view.queryByRole('article', { name: 'invalid' })).toBeNull()
+    expect(view.getByRole('alert')).toBeTruthy()
     expect(view.getAllByRole('button', { name: '이번만 승인' })).toHaveLength(1)
     fireEvent.click(within(view.getByRole('article', { name: request.id })).getByRole('button', { name: '이번만 승인' }))
     await waitFor(() => expect(view.paths).toContain('/api/v1/keepers/patchbay-review'))

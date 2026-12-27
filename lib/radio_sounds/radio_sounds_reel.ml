@@ -26,11 +26,13 @@ type clip = {
   checked : Fs_compat.owned_regular_file_snapshot;
 }
 
+type inspection = Unchecked | Interrupted | Validated
+
 type library = {
   revision : Fs_compat.owned_regular_file_snapshot option;
   minutes : int list;
   recordings : clip list;
-  suspended : bool;
+  inspection : inspection;
 }
 
 type t = {
@@ -47,7 +49,7 @@ let most_bytes = 512 * 1024
 let required = "station_reel_required"
 
 let create ~manifest ~folder =
-  let empty = { revision = None; minutes = []; recordings = []; suspended = true } in
+  let empty = { revision = None; minutes = []; recordings = []; inspection = Unchecked } in
   let masters = Filename.concat (Filename.dirname manifest) "station-breaks" in
   { manifest; masters; folder; library = Atomic.make empty }
 
@@ -213,17 +215,17 @@ let refresh t db (station : Config.t) =
   let minutes = station.timed_minutes in
   let read () =
     let* revision = seen t in
-    if not previous.suspended && same revision previous.revision && minutes = previous.minutes then Ok previous
+    if previous.inspection = Validated && same revision previous.revision && minutes = previous.minutes then Ok previous
     else
       let* () = published db (Option.is_some revision) in
       let* recordings = load t minutes revision in
       let* later = seen t in
-      if same revision later then Ok { revision; minutes; recordings; suspended = false }
+      if same revision later then Ok { revision; minutes; recordings; inspection = Validated }
       else Error "the station library changed during validation" in
   match read () with
   | Error why ->
-    if not previous.suspended then
-      ignore (Atomic.compare_and_set t.library previous { previous with suspended = true } : bool);
+    if previous.inspection <> Interrupted then
+      ignore (Atomic.compare_and_set t.library previous { previous with inspection = Interrupted } : bool);
     Error why
   | Ok book ->
     if Atomic.compare_and_set t.library previous book then Ok ()
@@ -263,7 +265,7 @@ let view reel (station : Config.t) =
 let calendar view = view.schedule
 
 let suspended view =
-  view.book.suspended || not view.matched || Atomic.get view.reel.library != view.book ||
+  view.book.inspection <> Validated || not view.matched || Atomic.get view.reel.library != view.book ||
   match seen view.reel with
   | Ok current -> not (same current view.book.revision)
   | Error _ -> true
@@ -272,14 +274,17 @@ let clips view = if suspended view then [] else view.book.recordings
 
 let in_use t =
   let book = Atomic.get t.library in
-  book.suspended || Option.is_some book.revision
+  match book.inspection with
+  | Unchecked -> None
+  | Interrupted -> Some true
+  | Validated -> Some (Option.is_some book.revision)
 
 let installed view =
   Option.is_some view.book.revision && not (suspended view)
 
 let current view =
   Atomic.get view.reel.library == view.book &&
-  (view.book.suspended || not (suspended view))
+  (view.book.inspection = Interrupted || not (suspended view))
 
 type forecast = {
   interrupted : bool;
@@ -288,7 +293,7 @@ type forecast = {
 
 let forecast view =
   if not (current view) then Error "the station library is changing"
-  else if view.book.suspended then
+  else if view.book.inspection = Interrupted then
     let stock = List.map (fun clip -> clip, false) view.book.recordings in
     Ok (Some { interrupted = true; stock })
   else if Option.is_none view.book.revision then Ok None

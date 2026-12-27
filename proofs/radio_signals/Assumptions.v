@@ -32,3 +32,6 @@ Print Assumptions only_a_superseded_call_can_be_replaced.
 Print Assumptions checking_a_receipt_requires_delivery.
 Print Assumptions the_first_gap_after_a_song_needs_a_call.
 Print Assumptions a_song_reopens_only_a_new_break.
+Print Assumptions a_calendar_receipt_survives_replacement.
+Print Assumptions a_calendar_receipt_does_not_change_an_earlier_receipt.
+Print Assumptions a_newsroom_retry_requires_a_missing_notice.

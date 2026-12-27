@@ -114,5 +114,5 @@ let check db (ctx : Clock.context) (notice : Signal.kept) ~outputs ~current ~hea
         let first = List.nth_opt desks 0 |> Option.join in
         Commissions.still_asks db first ~binding fields
       | Idle | Station_fill | Prepare_script | Pre_break | Pre_break_reminder | Panel_timeout
-      | Panel_unavailable | Reserve_needed | Another_reason -> Ok false in
+      | Panel_unavailable | Reserve_needed | Calendar_review | Another_reason -> Ok false in
     if asked then Recipients.Deliver else Recipients.Retire

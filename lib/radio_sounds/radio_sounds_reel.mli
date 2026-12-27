@@ -51,8 +51,10 @@ val calendar : view -> Calendar.t
 val clips : view -> clip list
 (** In declaration order. Empty if the list has been suspended. *)
 
-val in_use : t -> bool
-(** Includes an interrupted library whose resources need attention. *)
+val in_use : t -> bool option
+(** [None] until the first completed refresh attempt. [Some false] for
+    an optional library that was checked and is absent. Interrupted
+    supply still needs the editor's attention. *)
 
 val installed : view -> bool
 (** A validated, active library is installed. *)

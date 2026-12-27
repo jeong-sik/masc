@@ -38,6 +38,7 @@ type reason =
 | Music_research
 | Day_plan
 | Reserve_needed
+| Calendar_review
 | Another_reason
 
 type call = { cl_kind : kind; cl_reason : reason; cl_in_voice : bool;
@@ -177,6 +178,7 @@ let resumable c =
   | Music_research -> false
   | Day_plan -> false
   | Reserve_needed -> false
+  | Calendar_review -> false
   | Another_reason -> false
 
 (** val restorable : bool -> call -> stop -> bool **)
@@ -385,6 +387,7 @@ let on_the_return c =
      | Music_research -> false
      | Day_plan -> false
      | Reserve_needed -> false
+     | Calendar_review -> false
      | Another_reason -> false)
   | Break_reminder -> true
   | Shift_prepare -> true
@@ -432,6 +435,7 @@ let answered_by_speaking c =
      | Music_research -> false
      | Day_plan -> false
      | Reserve_needed -> false
+     | Calendar_review -> false
      | Another_reason -> false)
   | Break_reminder ->
     (match c.cl_reason with
@@ -445,6 +449,7 @@ let answered_by_speaking c =
      | Music_research -> false
      | Day_plan -> false
      | Reserve_needed -> false
+     | Calendar_review -> false
      | Another_reason -> false)
   | Shift_prepare -> false
   | Shift_start -> false
@@ -517,6 +522,7 @@ let settles definitive s =
              | Music_research -> true
              | Day_plan -> true
              | Reserve_needed -> true
+             | Calendar_review -> true
              | Another_reason -> false)
           | Listener_request -> false)
      | Primary_returned ->
@@ -863,6 +869,7 @@ let absence c =
      | Music_research -> false
      | Day_plan -> false
      | Reserve_needed -> false
+     | Calendar_review -> false
      | Another_reason -> false)
   | Break_reminder -> false
   | Shift_prepare -> false

@@ -34,6 +34,7 @@ type reason =
 | Music_research
 | Day_plan
 | Reserve_needed
+| Calendar_review
 | Another_reason
 
 type call = { cl_kind : kind; cl_reason : reason; cl_in_voice : bool;

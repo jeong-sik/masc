@@ -87,17 +87,32 @@ let cached t station at =
     let+ current = active published.preview station at in
     if current then Some published else None
 
-type task = Withdraw | Leave | Prepare of Config.t * float
+(* A receipt can arrive after replacement. A line can also come back
+   after reservation retired its notice. Both can change the next
+   delivery without changing any of the material in the forecast. *)
+let missing db ~mode ~recipient preview =
+  let needed (channel, edition) =
+    let* expected = delivery db ~live:(mode = Mode.Live) ~recipient ~channel ~edition in
+    match expected with
+    | None -> Ok false
+    | Some ((_, binding), key) ->
+      let* id = Signal.id ~binding kind ~key in
+      Signals.needed db id in
+  let+ changes = Masc_result_list.map needed (Preview.editions preview) in
+  List.exists Fun.id changes
+
+type task = Withdraw | Leave | Reuse of Preview.t | Prepare of Config.t * float
 
 let plan t db ~settings ~now =
   let* readable, station, mode, recipient, at = observe db ~settings ~now in
-  if not (readable && Reel.in_use t.library) then Ok Withdraw
+  if not readable || Reel.in_use t.library <> Some true then Ok Withdraw
   else
-    let+ known = cached t station at in
+    let* known = cached t station at in
     match known with
-    | Some old when old.mode = mode && old.recipient = recipient &&
-        at -. Preview.checked_at old.preview < Radio_newsroom_desk.interval -> Leave
-    | None | Some _ -> Prepare (station, at)
+    | Some old when at -. Preview.checked_at old.preview < Radio_newsroom_desk.interval ->
+      let+ needs_call = missing db ~mode ~recipient old.preview in
+      if needs_call || old.mode <> mode || old.recipient <> recipient then Reuse old.preview else Leave
+    | None | Some _ -> Ok (Prepare (station, at))
 
 let commit db ~settings ~now preview =
   Database.transaction db (fun writer ->
@@ -110,6 +125,12 @@ let commit db ~settings ~now preview =
       let+ wakes = request writer publication ~at in
       Some (publication, wakes))
 
+let publish t db ~settings ~now preview =
+  let+ publication = commit db ~settings ~now preview in
+  match publication with
+  | Some (published, wakes) -> Atomic.set t.latest (Some published); wakes
+  | None -> false
+
 let refresh t db ~settings ~now =
   if not (Atomic.compare_and_set t.running false true) then Ok false
   else
@@ -118,6 +139,7 @@ let refresh t db ~settings ~now =
       match action with
       | Leave -> Ok false
       | Withdraw -> Atomic.set t.latest None; Ok false
+      | Reuse preview -> publish t db ~settings ~now preview
       | Prepare (station, at) ->
         (* No writer, playout lock or signal reservation is held while
            the off-air reader examines the masters and booking windows. *)
@@ -125,11 +147,7 @@ let refresh t db ~settings ~now =
             (fun () -> Preview.build t.library station ~at) in
         match preview with
         | None -> Atomic.set t.latest None; Ok false
-        | Some preview ->
-          let+ publication = commit db ~settings ~now preview in
-          match publication with
-          | Some (published, wakes) -> Atomic.set t.latest (Some published); wakes
-          | None -> false)
+        | Some preview -> publish t db ~settings ~now preview)
 
 let check t db (ctx : Clock.context) (notice : Signal.kept) ~outputs ~current =
   let channel = ctx.place.channel and station = ctx.station in
@@ -140,12 +158,13 @@ let check t db (ctx : Clock.context) (notice : Signal.kept) ~outputs ~current =
   then Ok Laws.Retire
   else
     let* live = Mode.on_air db in
-    let fresh = live && current in
+    let supply = Reel.in_use t.library in
+    let fresh = live && current && Option.is_some supply in
     let* recipient = Shows.editor_line station ~outputs station.calendar_editor in
     let intended = match recipient with
       | Some (editor, binding) -> String.equal binding notice.binding && says "recipient" editor
       | None -> false in
-    let enabled = Reel.in_use t.library in
+    let enabled = supply = Some true in
     let* view = if fresh && intended && enabled then cached t station ctx.at else Ok None in
     let+ known = match view with
       | None -> Ok None

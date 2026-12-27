@@ -17,7 +17,10 @@ val refresh :
   now:(unit -> float) -> (bool, string) result
 (** Run outside a transaction. [settings] reads a nonblocking snapshot.
     Each reader resolves temporary channels in its own transaction.
-    File checks and projection run outside both. Publish after commit.
+    Before the first [Reel.refresh] attempt, do not publish and hold
+    existing notices. A new receipt or a restored line can reschedule a
+    delivery without rebuilding the forecast. File checks and projection
+    run outside both transactions. Publish after commit.
     [true] asks the caller to wake the sender. *)
 
 val check : t -> Radio_newsroom_desk.check_owner

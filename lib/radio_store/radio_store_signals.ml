@@ -305,11 +305,7 @@ let urgent db ~line ~now =
   Ok (List.filter (fun kept -> Laws.urgent kept.signal.sg_call.cl_kind) there)
 
 let last_delivered db ~binding ~coalesce =
-  let* there =
-    found db
-      "coalesce_key = ? AND binding = ? AND delivered_at IS NOT NULL ORDER BY delivered_at DESC, rowid DESC LIMIT 1"
-      [ Db.text coalesce; Db.text binding ] in
-  Ok (List.nth_opt there 0)
+  Signal.last_delivery db ~binding ~coalesce ~require_receipt:false
 
 let cued db id ~outputs ~until =
   let* known = find db id in

@@ -5,6 +5,7 @@ import * as engine from '@coderline/alphatab'
 import { musicStudioPath } from '../src/routes/paths.ts'
 import { DASHBOARD_WORKER_URL } from '../src/shell/notifications/wait-notice.ts'
 import { graphqlOperation } from '../src/test-support/graphql-request.ts'
+import { checkBatch } from './theme-music-batch.mjs'
 import { laneAddonsRelayData } from '../src/test-support/lane-addons-graphql.ts'
 import { scorePerformance } from '../../tools/alphatex/score-performance.mjs'
 import { describePerformance } from '../../tools/alphatex/studio-performance.mjs'
@@ -117,6 +118,8 @@ export async function checkStudioPage(parent, { prefix, url, serveScore, directo
     assert.equal(imports[0].name, 'Single.gp')
     assert(!JSON.stringify(imports[0]).includes('12----------'))
     assert.deepEqual(song.tracks.flatMap(t => t.notes.map(note => note.pitch)), [77])
+    await checkBatch(page, app, directory, song.source)
+    assert.equal(imports.length, 1)
     await el('fileMenu').locator('summary').click()
     await el('exportWave').click()
     const wave = key => app.locator('[data-wave="' + key + '"]')

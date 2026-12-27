@@ -88,15 +88,35 @@ export function midiDevice(host, actions) {
   let owner, selected, instrument
   const mapped = () => route.value === 'high' || route.value === 'low'
   const options = n => Array.from({ length: n }, (_, i) => option(i + 1, String(i + 1)))
+  function showRoute() {
+    first.parentElement.hidden = route.parentElement.hidden || !mapped()
+    if (route.parentElement.hidden) return
+    route.setAttribute('aria-invalid', String(!route.value))
+    status.textContent = !route.value ? '이 보표에서는 이전 줄 배정을 쓸 수 없습니다. MIDI 채널을 다시 고르세요.'
+      : '0 ms는 건반을 모두 놓을 때 입력합니다.'
+  }
   function configure(next) {
     const count = next?.tuning.length
     if (!route.options.length || count !== instrument?.tuning.length) {
+      // Rebuilding the string options must never widen a channel filter.
+      const previous = !route.options.length ? '0' : mapped() ? '' : route.value
+      const start = first.value
+      chords.reset()
       route.replaceChildren(option(0, '전체'), ...options(channels))
+      first.replaceChildren()
       if (count && count <= channels) {
         route.append(option('high', '기타 · 1번 줄부터'), option('low', '기타 · ' + count + '번 줄부터'))
         first.replaceChildren(...options(channels - count + 1))
+        if (start && Number(start) + count - 1 <= channels) first.value = start
       }
-      first.parentElement.hidden = true
+      route.value = previous
+      if (!route.value) {
+        const choose = option('', '채널 선택')
+        choose.disabled = true
+        route.prepend(choose)
+        route.value = ''
+      }
+      showRoute()
     }
     instrument = next
   }
@@ -105,9 +125,11 @@ export function midiDevice(host, actions) {
     actions.clear()
     first.parentElement.hidden = !selected || !mapped()
   }
-  route.onchange = first.onchange = interval.oninput = cancel
+  route.onchange = () => { cancel(); showRoute() }
+  first.onchange = interval.oninput = cancel
   function receive(event) {
     if (event.currentTarget !== selected?.input || !actions.active()) return
+    if (!route.value || mapped() && !first.value) return
     if (!interval.checkValidity() || !interval.value) {
       actions.report('화음 간격을 0–1000 ms로 입력하세요. 0이면 건반을 놓을 때 입력합니다.')
       return
@@ -147,8 +169,7 @@ export function midiDevice(host, actions) {
       if (input.state !== 'connected') throw new Error('기기 연결이 끊겼습니다.')
       input.addEventListener('midimessage', receive)
       route.parentElement.hidden = interval.parentElement.hidden = false
-      first.parentElement.hidden = !mapped()
-      status.textContent = '0 ms는 건반을 모두 놓을 때 입력합니다.'
+      showRoute()
     } catch (error) {
       if (selected !== choice) return
       detach()

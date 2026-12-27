@@ -294,37 +294,3 @@ let request_refusal { way; window = _ } =
   | Over_http { model; request } -> thinking_refusal model request
   | By_claude_code | By_another_client -> None
 ;;
-
-(* A row that decides its thinking request decides it for every turn on the
-   runtime: the turn applies the same seed and meets the same admission before
-   it sends anything. When admission refuses that request, the runtime loads,
-   takes keepers and lanes, and then fails each turn at its first request
-   (#28447). So the refusal belongs to the row, and it is read here, where the
-   row is. *)
-let validate_runtime_thinking_requests (runtimes : t list)
-  : (unit, load_failure) result
-  =
-  let refusal (r : t) : thinking_request_refusal option =
-    match Runtime_schema.thinking_request r.model with
-    | None -> None
-    | Some (_ : bool) ->
-      Option.map
-        (fun refusal ->
-           { runtime_id = r.id
-           ; execution_model = r.model.api_name
-           ; reason =
-               (match refusal with
-                | Levels_unsaid reason | Control_unsaid reason | Not_taken reason -> reason
-                | Reasoning_unsaid ->
-                  "nothing says whether the model reasons, so the request would go out \
-                   without the switch. State its thinking-support, or the \
-                   thinking-control-format of its capabilities")
-           })
-        (request_refusal (call_of_runtime r))
-  in
-  match List.filter_map refusal runtimes with
-  | [] -> Ok ()
-  | refusals -> Error (Thinking_requests_inadmissible refusals)
-;;
-
-

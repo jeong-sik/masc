@@ -411,12 +411,8 @@ let test_a_switch_goes_out_or_is_refused () =
     | [ runtime ], [] -> runtime
     | _ -> fail "the step made something other than one runtime"
   in
-  let answer (made : Runtime_instance.t) =
-    match Runtime_config_validation.validate_runtime_thinking_requests [ made ] with
-    | Ok () -> `Taken
-    | Error (Thinking_requests_inadmissible [ { runtime_id; reason; _ } ])
-      when String.equal runtime_id made.id -> `Refused reason
-    | Error _ -> fail "the refusal is about something else"
+  let is_taken made =
+    Option.is_none Runtime_config_validation.(request_refusal (call_of_runtime made))
   in
   let enable_thinking (made : Runtime_instance.t) =
     match made.execution with
@@ -440,15 +436,12 @@ let test_a_switch_goes_out_or_is_refused () =
   List.iter
     (fun step ->
        let refused label facts =
-         match answer (runtime ~facts step) with
-         | `Refused _ -> ()
-         | `Taken -> failf "%s: %s loads without a word" label step
+         if is_taken (runtime ~facts step)
+         then failf "%s: %s goes out without a word" label step
        in
        let taken label facts ~sends =
          let made = runtime ~facts step in
-         (match answer made with
-          | `Taken -> ()
-          | `Refused reason -> failf "%s: %s is refused: %s" label step reason);
+         if not (is_taken made) then failf "%s: %s is refused" label step;
          check (option bool) (label ^ ": " ^ step) sends (enable_thinking made)
        in
        refused "a model with no way to stop" reasons;

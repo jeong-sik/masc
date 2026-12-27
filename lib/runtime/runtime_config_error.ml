@@ -53,12 +53,6 @@ type exact_slot_degradation =
   ; emptied_lane_ids : string list
   }
 
-type thinking_request_refusal =
-  { runtime_id : string
-  ; execution_model : string
-  ; reason : string
-  }
-
 (* One runtime an exact lane walks that is an official client whose account
    declares no seats. [Keeper_lane_cli_oneshot.run] starts one client process
    per call and no provider stops an overflow, so the lane walks a CLI slot
@@ -143,7 +137,6 @@ type load_failure =
       }
   | Admission_allowances_disagree of
       Llm_provider.Provider_admission.allowance_disagreement list
-  | Thinking_requests_inadmissible of thinking_request_refusal list
   | Exact_slot_body_deadlines_absent of exact_slot_body_deadline_gap list
   | Accounts_unusable of (string * Runtime_account_fault.t) list
   | Names_differ_only_in_case of Runtime_name_case.t list
@@ -456,21 +449,6 @@ let to_diagnostic_text ~(config_path : string) : load_failure -> string = functi
       lane_id
       resolution.unresolved_id
       (resolution_suffix resolution)
-  | Thinking_requests_inadmissible refusals ->
-    let refusal_line (refusal : thinking_request_refusal) =
-      Printf.sprintf
-        "- runtime %S (model=%s): %s"
-        refusal.runtime_id
-        refusal.execution_model
-        refusal.reason
-    in
-    Printf.sprintf
-      "%s: these runtimes ask for a thinking setting that request admission \
-       refuses, so every turn on them would fail before it is sent. Change what \
-       the step asks, or the thinking-support or capabilities of the model's \
-       table under [runtime.services]:\n%s"
-      config_path
-      (String.concat "\n" (List.map refusal_line refusals))
   | Admission_allowances_disagree disagreements ->
     let allowance_text (allowance : Llm_provider.Provider_admission_state.allowance) =
       match allowance.priority_run_limit with
@@ -556,7 +534,6 @@ let to_operator_text ~(config_path : string) (failure : load_failure) : string =
   | Reference_unresolved _
   | Lane_candidate_unresolved _
   | Admission_allowances_disagree _
-  | Thinking_requests_inadmissible _
   | Exact_slot_body_deadlines_absent _
   | Accounts_unusable _
   | Names_differ_only_in_case _

@@ -1034,7 +1034,8 @@ let add_grouped key item map =
   StringMap.add key (item :: existing) map
 
 let validate_fields_can_merge ~(schema : t)
-    ~(frag_map : Graphql_parser.fragment StringMap.t) ~(parent : type_meta)
+    ~(frag_map : (Graphql_parser.fragment * type_meta) StringMap.t)
+    ~(parent : type_meta)
     (selections : Graphql_parser.selection list) =
   let visits = ref 0 in
   let consume () =
@@ -1067,7 +1068,7 @@ let validate_fields_can_merge ~(schema : t)
   in
   let node_id ~list ~index = number positions (list, index) in
   let fragment_list name = number fragment_lists name in
-  let rec collect ~visiting ~(parent : type_meta) ~list
+  let rec collect ~(parent : type_meta) ~list
       (sels : Graphql_parser.selection list) acc =
     List.fold_left
       (fun res (index, sel) ->
@@ -1098,25 +1099,15 @@ let validate_fields_can_merge ~(schema : t)
                    | None ->
                        Error (Printf.sprintf "Unknown type condition %S" cname))
             in
-            collect ~visiting ~parent:next_parent
+            collect ~parent:next_parent
               ~list:(node_id ~list ~index) inf.selection_set acc
         | Graphql_parser.FragmentSpread spread ->
-            if StringSet.mem spread.name visiting then Ok acc
-            else
-              (match StringMap.find_opt spread.name frag_map with
-               | None ->
-                   Error (Printf.sprintf "Unknown fragment %S" spread.name)
-               | Some frag ->
-                   (match StringMap.find_opt frag.type_condition schema.types with
-                    | None ->
-                        Error
-                          (Printf.sprintf "Unknown type %S on fragment %S"
-                             frag.type_condition frag.name)
-                    | Some cond ->
-                        collect
-                          ~visiting:(StringSet.add spread.name visiting)
-                          ~parent:cond ~list:(fragment_list spread.name)
-                          frag.selection_set acc)))
+            (match StringMap.find_opt spread.name frag_map with
+             | None ->
+                 Error (Printf.sprintf "Unknown fragment %S" spread.name)
+             | Some (frag, cond) ->
+                 collect ~parent:cond ~list:(fragment_list spread.name)
+                   frag.selection_set acc))
       (Ok acc)
       (List.mapi (fun index sel -> (index, sel)) sels)
   in
@@ -1144,9 +1135,7 @@ let validate_fields_can_merge ~(schema : t)
     match Hashtbl.find_opt collected key with
     | Some grouped -> Ok grouped
     | None ->
-        let* grouped =
-          collect ~visiting:StringSet.empty ~parent ~list sels StringMap.empty
-        in
+        let* grouped = collect ~parent ~list sels StringMap.empty in
         Hashtbl.replace collected key grouped;
         Ok grouped
   in
@@ -1254,7 +1243,8 @@ let validate_fields_can_merge ~(schema : t)
 (* Document validation entrypoint                                            *)
 (* ------------------------------------------------------------------------- *)
 
-let check_fragment_cycles (frag_map : Graphql_parser.fragment StringMap.t) =
+let check_fragment_cycles
+    (frag_map : (Graphql_parser.fragment * type_meta) StringMap.t) =
   let rec walk_selections ~visiting ~visited
       (sels : Graphql_parser.selection list) =
     List.fold_left
@@ -1273,7 +1263,7 @@ let check_fragment_cycles (frag_map : Graphql_parser.fragment StringMap.t) =
               (match StringMap.find_opt spread.name frag_map with
                | None ->
                    Error (Printf.sprintf "Unknown fragment %S" spread.name)
-               | Some frag ->
+               | Some (frag, _) ->
                    let* visited =
                      walk_selections
                        ~visiting:(StringSet.add spread.name visiting)
@@ -1284,7 +1274,7 @@ let check_fragment_cycles (frag_map : Graphql_parser.fragment StringMap.t) =
   in
   let* _visited =
     StringMap.fold
-      (fun name (frag : Graphql_parser.fragment) acc ->
+      (fun name ((frag : Graphql_parser.fragment), _) acc ->
         let* visited = acc in
         if StringSet.mem name visited then Ok visited
         else
@@ -1344,10 +1334,10 @@ let validate_document (schema : t) ?(allow_mutations = true) ?operation_name
       (Ok StringMap.empty) frags
   in
   (* §5.5.1.2 Fragments on Composite Types & §5.7.2 directives on fragments *)
-  let* () =
+  let* frag_map =
     StringMap.fold
-      (fun _ (frag : Graphql_parser.fragment) acc ->
-        let* () = acc in
+      (fun name (frag : Graphql_parser.fragment) acc ->
+        let* typed = acc in
         let* () =
           match frag.directives with
           | [] -> Ok ()
@@ -1366,15 +1356,17 @@ let validate_document (schema : t) ?(allow_mutations = true) ?operation_name
               (Printf.sprintf "Unknown type %S on fragment %S"
                  frag.type_condition frag.name)
         | Some cond ->
-            if is_composite cond.type_kind then Ok ()
+            if is_composite cond.type_kind then
+              Ok (StringMap.add name (frag, cond) typed)
             else
               Error
                 (Printf.sprintf
                    "Fragment %S cannot be defined on non-composite type %s"
                    frag.name frag.type_condition))
-      frag_map (Ok ())
+      frag_map (Ok StringMap.empty)
   in
-  (* §5.5.2.2 No Fragment Cycles across all defined fragments *)
+  (* §5.5.2.2 No Fragment Cycles across all defined fragments. The walks below
+     follow every spread and end because of this check. *)
   let* () = check_fragment_cycles frag_map in
   (* Operation selection *)
   let* selected_op =
@@ -1482,7 +1474,7 @@ let validate_document (schema : t) ?(allow_mutations = true) ?operation_name
              max_selection_visits)
       else Ok ()
     in
-    let rec validate_selection_set ~visiting ~depth ~(parent : type_meta)
+    let rec validate_selection_set ~depth ~(parent : type_meta)
         (selections : Graphql_parser.selection list) =
       if depth > max_query_depth then
         Error (Printf.sprintf "Query depth exceeds maximum (%d)" max_query_depth)
@@ -1490,9 +1482,9 @@ let validate_document (schema : t) ?(allow_mutations = true) ?operation_name
         List.fold_left
           (fun acc sel ->
             let* () = acc in
-            validate_selection ~visiting ~depth ~parent sel)
+            validate_selection ~depth ~parent sel)
           (Ok ()) selections
-    and validate_selection ~visiting ~depth ~(parent : type_meta) = function
+    and validate_selection ~depth ~(parent : type_meta) = function
       | Graphql_parser.Field f ->
           (* Only field selections count toward the visit budget. Fragment
              spreads and inline fragments are transparent markers, matching
@@ -1571,7 +1563,7 @@ let validate_document (schema : t) ?(allow_mutations = true) ?operation_name
                           "Field %s.%s of type %s must have a selection set"
                           parent.type_name f.name target_name)
                    else
-                     validate_selection_set ~visiting ~depth:(depth + 1)
+                     validate_selection_set ~depth:(depth + 1)
                        ~parent:target f.selection_set
                  else if f.selection_set <> [] then
                    Error
@@ -1604,41 +1596,27 @@ let validate_document (schema : t) ?(allow_mutations = true) ?operation_name
           in
           (* Inline fragments are transparent to depth: only field nesting
              counts, so Relay's fragment-heavy selections do not inflate it. *)
-          validate_selection_set ~visiting ~depth ~parent:next_parent
-            inf.selection_set
+          validate_selection_set ~depth ~parent:next_parent inf.selection_set
       | Graphql_parser.FragmentSpread spread ->
           let* () =
             validate_selection_directives ~index ~var_env ~used_vars
               spread.directives
           in
-          if StringSet.mem spread.name visiting then
-            Error (Printf.sprintf "Cyclic fragment spread %S" spread.name)
-          else
-            (match StringMap.find_opt spread.name frag_map with
-             | None -> Error (Printf.sprintf "Unknown fragment %S" spread.name)
-             | Some (frag : Graphql_parser.fragment) ->
-                 used_frags := StringSet.add spread.name !used_frags;
-                 (match StringMap.find_opt frag.type_condition index with
-                  | None ->
-                      Error
-                        (Printf.sprintf "Unknown type %S on fragment %S"
-                           frag.type_condition frag.name)
-                  | Some cond ->
-                      if type_condition_compatible ~parent ~cond then
-                        (* Fragment spreads are transparent to depth, like
-                           inline fragments above. *)
-                        validate_selection_set
-                          ~visiting:(StringSet.add spread.name visiting)
-                          ~depth ~parent:cond frag.selection_set
-                      else
-                        Error
-                          (Printf.sprintf
-                             "Fragment %S on %s cannot be spread on %s"
-                             frag.name frag.type_condition parent.type_name)))
+          (match StringMap.find_opt spread.name frag_map with
+           | None -> Error (Printf.sprintf "Unknown fragment %S" spread.name)
+           | Some ((frag : Graphql_parser.fragment), cond) ->
+               used_frags := StringSet.add spread.name !used_frags;
+               if type_condition_compatible ~parent ~cond then
+                 (* Fragment spreads are transparent to depth, like inline
+                    fragments above. *)
+                 validate_selection_set ~depth ~parent:cond frag.selection_set
+               else
+                 Error
+                   (Printf.sprintf "Fragment %S on %s cannot be spread on %s"
+                      frag.name frag.type_condition parent.type_name))
     in
     let* () =
-      validate_selection_set ~visiting:StringSet.empty ~depth:0
-        ~parent:root_meta op.selection_set
+      validate_selection_set ~depth:0 ~parent:root_meta op.selection_set
     in
     (* §5.8.4 All Variables Used *)
     let* () =

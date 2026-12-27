@@ -51,7 +51,7 @@ type t =
   ; base_sha256 : Agent_core_sha256.t
   ; rev : int
   ; blocks : block list
-  ; discussion : Artifact_discussion.event list
+  ; discussion : Artifact_discussion.t
   ; exports : export_record list
   }
 
@@ -1078,7 +1078,7 @@ let history_of_opened ~target ~base_publication ~base_sha256 ~blocks ~actor ~at 
     ; base_sha256
     ; rev = 0
     ; blocks
-    ; discussion = []
+    ; discussion = Artifact_discussion.empty
     ; exports = []
     }
   in
@@ -1149,11 +1149,8 @@ let replay_entry history = function
         match answering with
         | None -> Ok cur.discussion
         | Some thread_id ->
-          let* next_disc, _ =
-            Artifact_discussion.append_answered cur.discussion
-              ~thread_id ~draft_revision:rev ~actor ~at
-          in
-          Ok next_disc
+          Artifact_discussion.append cur.discussion
+            (Artifact_discussion.Answered { thread_id; draft_revision = rev; actor; at })
       in
       let ever_seen_ids =
         let acc =
@@ -1180,11 +1177,10 @@ let replay_entry history = function
         }
   | Discussed { event; rev; changed_block } ->
     let cur = history.current in
-    let next_discussion = cur.discussion @ [ event ] in
-    let* _ = Artifact_discussion.threads next_discussion in
+    let* discussion = Artifact_discussion.append cur.discussion event in
     (match rev, changed_block with
      | None, None ->
-       Ok { history with current = { cur with discussion = next_discussion } }
+       Ok { history with current = { cur with discussion } }
      | Some next_rev, Some b ->
        if next_rev <> cur.rev + 1 then
          Error "discussed entry revision must equal rev + 1"
@@ -1194,7 +1190,7 @@ let replay_entry history = function
          let blocks = replace_block_in cur.blocks b in
          let* _ = doc_nodes_of_blocks blocks in
          let next_draft =
-           { cur with rev = next_rev; blocks; discussion = next_discussion }
+           { cur with rev = next_rev; blocks; discussion }
          in
          Ok
            { history with
@@ -1298,8 +1294,9 @@ let apply_save history ~actor ~at (save : save) =
           match save.answering with
           | None -> Ok ()
           | Some tid ->
-            Artifact_discussion.check_thread_exists cur.discussion tid
-            |> Result.map_error (fun _ -> Unknown_thread tid)
+            if Option.is_some (Artifact_discussion.find_thread cur.discussion tid)
+            then Ok ()
+            else Error (Unknown_thread tid)
         in
         (match answering_check with
          | Error inv -> `Return (Invalid inv)
@@ -1603,9 +1600,8 @@ let apply_discussion history ~actor ~at ~mentions ?updated_block request =
       let next_rev = cur.rev + 1 in
       Some next_rev, Some { b with rev = next_rev; edited_by = actor; edited_at = at }, Some next_rev
   in
-  let* _, event =
-    Artifact_discussion.append_command cur.discussion
-      ~actor ~at ~mentions ~applied_revision request
+  let event =
+    Artifact_discussion.Command { request; actor; at; mentions; applied_revision }
   in
   let entry = Discussed { event; rev; changed_block } in
   let* next_history = replay_entry history entry in

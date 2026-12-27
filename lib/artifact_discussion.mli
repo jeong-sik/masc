@@ -105,34 +105,24 @@ type thread =
   }
 
 val validate_request : request -> (unit, string) result
-val check : event list -> actor:string -> request -> (event option, string) result
+
+type t
+(** The events of a discussion, each applied to the ones before it, and the
+    threads they make. *)
+
+val empty : t
+
+val append : t -> event -> (t, string) result
+(** [Error _] for an event the discussion does not allow: a request id it has
+    already, a thread it does not have, a transition that thread cannot make. *)
+
+val threads : t -> thread list
+val find_thread : t -> string -> thread option
+val check : t -> actor:string -> request -> (event option, string) result
 (** Validate [request] against the existing discussion log.
     Returns [Ok (Some existing)] on idempotent replay by the same [actor] with
     an identical command; returns [Error _] if [request.id] was reused with a
     different command or actor, or if the thread transition is invalid. *)
-
-val check_thread_exists : event list -> string -> (unit, string) result
-(** [Ok ()] iff [thread_id] names a thread created in the discussion log. *)
-
-val append_command :
-  event list ->
-  actor:string ->
-  at:string ->
-  mentions:mention_receipt list ->
-  applied_revision:int option ->
-  request ->
-  (event list * event, string) result
-
-val append_answered :
-  event list ->
-  thread_id:string ->
-  draft_revision:int ->
-  actor:string ->
-  at:string ->
-  (event list * event, string) result
-
-val threads : event list -> (thread list, string) result
-val find_thread : event list -> string -> (thread option, string) result
 
 val anchor_to_json : anchor -> Yojson.Safe.t
 val anchor_of_json : Yojson.Safe.t -> (anchor, string) result

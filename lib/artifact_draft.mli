@@ -34,7 +34,7 @@ type t = private
   ; base_sha256 : Agent_core_sha256.t
   ; rev : int
   ; blocks : block list
-  ; discussion : Artifact_discussion.event list
+  ; discussion : Artifact_discussion.t
   ; exports : export_record list
   }
 

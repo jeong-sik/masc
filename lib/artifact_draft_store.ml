@@ -444,21 +444,18 @@ let block_source_map (draft : Draft.t) =
     Block_id_map.empty draft.blocks
 
 let project_threads (draft : Draft.t) =
-  let* threads = Discussion.threads draft.discussion in
   let sources = block_source_map draft in
-  Ok
-    (List.map
-       (fun (thread : Discussion.thread) ->
-          let block_source = Block_id_map.find_opt thread.anchor.block sources in
-          let anchor_state =
-            Discussion.resolve_anchor ~block_source thread.anchor
-          in
-          { thread; anchor_state })
-       threads)
+  List.map
+    (fun (thread : Discussion.thread) ->
+       let block_source = Block_id_map.find_opt thread.anchor.block sources in
+       let anchor_state =
+         Discussion.resolve_anchor ~block_source thread.anchor
+       in
+       { thread; anchor_state })
+    (Discussion.threads draft.discussion)
 
 let build_full_view ?blocks (draft : Draft.t) =
   let* content = Draft.render_markdown draft in
-  let* threads = project_threads draft in
   let selected =
     match blocks with
     | None -> draft.blocks
@@ -468,7 +465,7 @@ let build_full_view ?blocks (draft : Draft.t) =
            List.exists (Draft_block.Block_id.equal b.id) wanted)
         draft.blocks
   in
-  Ok { draft; blocks = selected; content; threads }
+  Ok { draft; blocks = selected; content; threads = project_threads draft }
 
 let check_body_size ?(max_bytes = Tool_blob_store.max_served_bytes) content =
   if String.length content > max_bytes then
@@ -629,17 +626,13 @@ let read
       | Some since_rev when generation_matches_for_delta ->
         (match Draft.delta history ~since:since_rev with
          | Some delta ->
-           let* threads =
-             project_threads draft
-             |> Result.map_error (fun m -> Read_unavailable (Store_io m))
-           in
            Ok
              (Delta
                 { target = draft.target
                 ; base_publication = draft.base_publication
                 ; base_sha256 = draft.base_sha256
                 ; delta
-                ; threads
+                ; threads = project_threads draft
                 ; exports = draft.exports
                 })
          | None ->
@@ -809,12 +802,8 @@ let discuss ?is_keeper ?(actor_is_keeper = false) ~base_path ~actor ~(target : D
             | Discussion.Resolve _ | Discussion.Reopen _ | Discussion.Reject _ ->
               Ok (None, [])
             | Discussion.Accept thread_id ->
-              let* thread_opt =
-                Discussion.find_thread draft.discussion thread_id
-                |> Result.map_error (fun m -> Discuss_conflict m)
-              in
               let* thread =
-                match thread_opt with
+                match Discussion.find_thread draft.discussion thread_id with
                 | Some t -> Ok t
                 | None -> Error (Discuss_conflict "discussion thread not found")
               in

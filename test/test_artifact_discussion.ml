@@ -85,17 +85,24 @@ let test_lifecycle_idempotency_and_json () =
   let mentions =
     [ { Discussion.keeper = alice; request_id = "req-1" } ]
   in
-  let events, _ =
-    Discussion.append_command [] ~actor:"operator" ~at:"2026-12-01T00:00:00Z"
-      ~mentions ~applied_revision:None comment_req
-    |> require
+  (* Each event is applied as the journal gives it back. *)
+  let append log event =
+    Discussion.event_to_json event |> Discussion.event_of_json |> require
+    |> Discussion.append log |> require
+  in
+  let command ?applied_revision ?(mentions = []) ~actor ~at request =
+    Discussion.Command { request; actor; at; mentions; applied_revision }
+  in
+  let log =
+    append Discussion.empty
+      (command ~mentions ~actor:"operator" ~at:"2026-12-01T00:00:00Z" comment_req)
   in
   (* Idempotent replay succeeds *)
-  (match Discussion.check events ~actor:"operator" comment_req |> require with
+  (match Discussion.check log ~actor:"operator" comment_req |> require with
    | Some _ -> ()
    | None -> Alcotest.fail "expected idempotent replay hit");
   (* Reusing id with a different actor or command fails *)
-  (match Discussion.check events ~actor:"other" comment_req with
+  (match Discussion.check log ~actor:"other" comment_req with
    | Error _ -> ()
    | Ok _ -> Alcotest.fail "reused id by different actor must fail");
   (* Reply, Answered, Accept, Reopen *)
@@ -108,32 +115,22 @@ let test_lifecycle_idempotency_and_json () =
           }
     }
   in
-  let events, _ =
-    Discussion.append_command events ~actor:"alice" ~at:"2026-12-01T00:01:00Z"
-      ~mentions:[] ~applied_revision:None reply_req
-    |> require
-  in
-  let events, _ =
-    Discussion.append_answered events ~thread_id ~draft_revision:2
-      ~actor:"alice" ~at:"2026-12-01T00:02:00Z"
-    |> require
+  let log = append log (command ~actor:"alice" ~at:"2026-12-01T00:01:00Z" reply_req) in
+  let log =
+    append log
+      (Discussion.Answered
+         { thread_id; draft_revision = 2; actor = "alice"; at = "2026-12-01T00:02:00Z" })
   in
   let accept_req =
     { Discussion.id = Random_id.uuid_v7 ()
     ; command = Discussion.Accept thread_id
     }
   in
-  let events, _ =
-    Discussion.append_command events ~actor:"operator" ~at:"2026-12-01T00:03:00Z"
-      ~mentions:[] ~applied_revision:(Some 3) accept_req
-    |> require
+  let log =
+    append log
+      (command ~applied_revision:3 ~actor:"operator" ~at:"2026-12-01T00:03:00Z" accept_req)
   in
-  let roundtripped =
-    List.map
-      (fun event -> Discussion.event_of_json (Discussion.event_to_json event) |> require)
-      events
-  in
-  let ts = Discussion.threads roundtripped |> require in
+  let ts = Discussion.threads log in
   Alcotest.(check int) "single thread" 1 (List.length ts);
   match ts with
   | [ t ] ->

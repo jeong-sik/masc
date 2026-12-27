@@ -420,26 +420,23 @@ let apply_event (seen_ids, threads) = function
     in
     Ok (request.id :: seen_ids, threads)
 
-let threads events =
-  let rec loop state = function
-    | [] -> Ok (snd state)
-    | event :: rest ->
-      let* next = apply_event state event in
-      loop next rest
-  in
-  loop ([], []) events
+type t =
+  { events : event list
+  ; seen : string list
+  ; threads : thread list
+  }
 
-let find_thread events thread_id =
-  let* ts = threads events in
-  Ok (List.find_opt (fun (t : thread) -> String.equal t.id thread_id) ts)
+let empty = { events = []; seen = []; threads = [] }
+let threads t = t.threads
 
-let check_thread_exists events thread_id =
-  let* found = find_thread events thread_id in
-  match found with
-  | Some _ -> Ok ()
-  | None -> Error ("unknown discussion thread: " ^ thread_id)
+let find_thread t thread_id =
+  List.find_opt (fun (thread : thread) -> String.equal thread.id thread_id) t.threads
 
-let check events ~actor (request : request) =
+let append t event =
+  let* seen, threads = apply_event (t.seen, t.threads) event in
+  Ok { events = t.events @ [ event ]; seen; threads }
+
+let check t ~actor (request : request) =
   let* () = validate_request request in
   let* () = valid_nonblank "actor" actor in
   let existing =
@@ -447,7 +444,7 @@ let check events ~actor (request : request) =
       (function
         | Command e -> String.equal e.request.id request.id
         | Answered _ -> false)
-      events
+      t.events
   in
   match existing with
   | Some (Command e as ev) ->
@@ -462,33 +459,17 @@ let check events ~actor (request : request) =
       | Accept _ -> Some 1
       | Comment _ | Reply _ | Resolve _ | Reopen _ | Reject _ -> None
     in
-    let* _ =
-      threads
-        (events
-         @ [ Command
-               { request
-               ; actor
-               ; at = "1970-01-01T00:00:00Z"
-               ; mentions = []
-               ; applied_revision = synthetic_applied
-               }
-           ])
+    let* (_ : t) =
+      append t
+        (Command
+           { request
+           ; actor
+           ; at = "1970-01-01T00:00:00Z"
+           ; mentions = []
+           ; applied_revision = synthetic_applied
+           })
     in
     Ok None
-
-let append_command events ~actor ~at ~mentions ~applied_revision request =
-  let event =
-    Command { request; actor; at; mentions; applied_revision }
-  in
-  let next = events @ [ event ] in
-  let* _ = threads next in
-  Ok (next, event)
-
-let append_answered events ~thread_id ~draft_revision ~actor ~at =
-  let event = Answered { thread_id; draft_revision; actor; at } in
-  let next = events @ [ event ] in
-  let* _ = threads next in
-  Ok (next, event)
 
 (* Strict JSON helpers *)
 

@@ -3,7 +3,10 @@
     both sides read [dashboard/src/api/fixtures/design-studio-answers.json]: a
     word that is new here has to stand there, too. It recommends nothing: what
     was measured belongs to a draft, and to no question. An [Error] is the
-    trouble with the records. *)
+    trouble with the records.
+
+    A draft that is shown here without a drawing gets one: it is told as being
+    drawn, and is drawn when it is its turn. Nobody has to ask for it. *)
 
 module Designs = Design_studio_designs
 module Kit = Design_studio_kit

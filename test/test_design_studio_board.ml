@@ -116,13 +116,52 @@ let a_draft_and_its_drawing ~sw folder =
       "not_comparable, faces <= 2, 2 of nothing" ] drawn.promises;
   Alcotest.(check int) "and what every design promises" 1 drawn.faults;
   Fs_compat.remove_tree (Filename.concat folder "drawn");
-  check "when somebody has removed its pictures" "never_drawn" (newest ()).state;
+  check "when somebody has removed its pictures" "drawing" (newest ()).state;
+  settle ();
+  goes_on folder run;
+  check "it gets new ones" "drawn" (newest ()).state;
   let told = draws "<p>새 장</p>" in
   refuses run.played (last run.played).id "too_heavy";
   is "the Keeper hears of that, too" true (Option.is_some (told ()));
   let heavy = newest () in
   check "a page that is too heavy" "not_drawn" heavy.state;
   is "and why" true (Option.is_some heavy.why)
+
+(* No Keeper has to look at a draft again, so that a person sees it. *)
+let what_has_no_picture_is_drawn_by_itself ~sw folder =
+  let before = two_drafts ~sw folder in
+  ignore (does before "design_edit" (edit ~draft:"slow-bread/2" [ swap "바쁜" "쉬는" ]) : told);
+  pass before.clock 1.;
+  ignore (does before "design_draw" [ "design", string "ferry-ticket"; "brief", string "배표"; "page", string "<h1>배표</h1>" ]
+          : told);
+  (* Another version of the worker may have other fields. *)
+  ok (Store.write before.kit.store (fun db -> Store.add db "UPDATE drawings SET drawn = '{}'" []));
+  let run = start ~sw folder in
+  holding "draw" run;
+  let asked ask = List.filter (fun asked -> String.equal asked.ask ask) run.played.heard in
+  let drawn () = List.rev_map (fun { question; _ } ->
+      ok (Bytes.get run.kit.kept (text_of (get "sheet" (get "draft" question))))) (asked "draw") in
+  let states () = List.map (fun (draft : Board.draft) -> draft.state) (story run).drafts in
+  let the_front () = ignore (reads run Board.front "board" [] : _ * _ * _ * _); settle () in
+  the_front ();
+  texts "one at a time" [ "<h1>배표</h1>" ] (drawn ());
+  goes_on ~ask:"draw" folder run;
+  let of_the_front = [ "<h1>배표</h1>"; "<h1>쉬는빵</h1>" ] in
+  texts "the newest first" of_the_front (drawn ());
+  refuses run.played (last run.played).id "bytes_differ"; settle ();
+  the_front ();
+  texts "of each design the last one, and once" of_the_front (drawn ());
+  texts "whoever opens a design does not wait" [ "not_drawn"; "drawing"; "drawing" ] (states ());
+  settle ();
+  let told = later ~sw (fun () ->
+      call run "design_draw" (show [ "from", `Int 3; "page", string "<h1>새 빵</h1>" ])) in
+  goes_on ~ask:"draw" folder run;
+  goes_on ~ask:"draw" folder run;
+  is "a Keeper waits for one of them at most" true (Option.is_some (told ()));
+  goes_on ~ask:"draw" folder run;
+  texts "in this order" (of_the_front @ [ "<h1>바쁜빵</h1>"; "<h1>새 빵</h1>"; "<h1>느린빵</h1>" ]) (drawn ());
+  texts "and that is all of them" [ "drawn"; "not_drawn"; "drawn"; "drawn" ] (states ());
+  Alcotest.(check int) "only the Keeper's brings fonts" 1 (List.length (asked "fonts"))
 
 let a_long_story_comes_in_pages ~sw folder =
   let run = start ~sw folder and all = 23 in
@@ -418,6 +457,7 @@ let () =
       test "questions and what became of them" questions_and_what_became_of_them;
       test "a line above the question" a_line_above_the_question;
       test "a draft and its drawing" a_draft_and_its_drawing;
+      test "a draft that has no picture" what_has_no_picture_is_drawn_by_itself;
       test "a long story in pages" a_long_story_comes_in_pages;
       test "a picture in pieces" a_picture_comes_in_pieces;
       test "a page by its draft" a_page_comes_by_its_draft;

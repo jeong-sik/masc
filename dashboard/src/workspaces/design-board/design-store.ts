@@ -1,4 +1,5 @@
-/** What the board knows of the design studio, read again whenever the studio says that something changed. */
+/** What the board knows of the design studio, read again whenever the studio says that something changed, and while it
+ *  draws something that the board shows. */
 
 import { signal, type ReadonlySignal, type Signal } from '@preact/signals-react'
 import type { Card, Draft, Pin, Release, Round } from './design-answers'
@@ -98,9 +99,27 @@ function added<T, K>(before: readonly T[] | undefined, more: readonly T[], key: 
 
 interface Watched<T> { readonly known: Signal<Known<T>>; readonly read: Reading; watchers: number }
 
-function watched<T>(known: Signal<Known<T>>, read: Read): Watched<T> {
-  return { known, read: again(read), watchers: 0 }
+/** Nobody tells the board that a drawing is there. While one is made, it looks again after so many ms. */
+export const LOOKS_AGAIN_MS = 3_000
+
+function watched<T>(known: Signal<Known<T>>, read: Read, goesOn: (value: T) => boolean): Watched<T> {
+  let next: ReturnType<typeof setTimeout> | undefined
+  const one: Watched<T> = {
+    known,
+    watchers: 0,
+    read: again(async holds => {
+      clearTimeout(next)
+      await read(holds)
+      const now = known.peek()
+      if (now.kind === 'known' && goesOn(now.value)) {
+        next = setTimeout(() => { if (one.watchers > 0) void one.read.now() }, LOOKS_AGAIN_MS)
+      }
+    }),
+  }
+  return one
 }
+
+const isDrawing = ({ state }: Draft): boolean => state === 'drawing'
 
 export interface DesignStore {
   readonly front: ReadonlySignal<Known<Front>>
@@ -121,7 +140,7 @@ export function openStore(line: Line): DesignStore {
     waiting: added(before?.waiting, page.waiting, round => round.ask),
     cards: { ...before?.cards, ...page.cards },
     designs: added(before?.designs, page.designs, card => card.design),
-  })))
+  })), value => value.designs.some(({ last }) => isDrawing(last)))
 
   const designs = new Map<string, Watched<Design>>()
   function designOf(name: string): Watched<Design> {
@@ -137,7 +156,7 @@ export function openStore(line: Line): DesignStore {
       rounds: added(before?.rounds, page.rounds, round => round.round),
       pins: added(before?.pins, page.pins, pin => pin.id),
       releases: added(before?.releases, page.releases, release => release.version),
-    })))
+    })), ({ drafts }) => drafts.some(isDrawing))
     designs.set(name, one)
     return one
   }

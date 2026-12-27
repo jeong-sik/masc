@@ -24,9 +24,9 @@ jobs:
       max-parallel: 4
       matrix:
         include:
-          - { os: ubuntu-24.04, what: pages-first }
-          - { os: ubuntu-24.04, what: slides }
-          - { os: ubuntu-24.04, what: pptx }
+          - { os: ubuntu-24.04, what: font-lines }
+          - { os: macos-26, what: font-lines }
+          - { os: ubuntu-24.04, what: own-size }
     defaults:
       run:
         working-directory: variants/${{ matrix.what }}

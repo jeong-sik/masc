@@ -472,6 +472,54 @@ let _ = {tag|Keeper_invocation_contract|tag}
             )
 
 
+class TargetedDriverTests(unittest.TestCase):
+    def test_packaged_driver_runs_once_and_keeps_the_nested_suite_separate(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            tests = root / "test"
+            group = tests / "group"
+            group.mkdir(parents=True)
+            (tests / "dune").write_text("""
+(executable (name guest) (public_name -) (package masc) (modules guest))
+(rule (alias runtest-guest)
+ (action (setenv EIO_BACKEND posix (run %{exe:guest.exe} %{dep:../bin/shim.exe}))))
+(alias (name runtest) (deps (alias runtest-guest)))
+(executable (name helper) (modules helper))
+(rule (alias runtest-helper) (action (run python3 check.py %{exe:helper.exe})))
+""", encoding="utf-8")
+            (group / "dune").write_text("(test (name guest) (modules guest))", encoding="utf-8")
+            for path in (tests / "guest.ml", group / "guest.ml", tests / "helper.ml"):
+                path.write_text("let () = ()\n", encoding="utf-8")
+            self.assertEqual(declared_runtest_aliases(root), ["helper"])
+            self.assertEqual(root_shard_targets(root), ("@@test/runtest-guest",))
+            self.assertEqual(select_suites(root, [Path("test/guest.ml")]), {"guest": ["changed test"]})
+
+            # Capture what the real runner submits under its execution timeout.
+            scripts = root / "scripts"
+            scripts.mkdir()
+            source = Path(__file__).resolve().parents[2]
+            (scripts / "ci").symlink_to(source / "ci", target_is_directory=True)
+            runner = scripts / "ci-run-targeted-tests.sh"
+            shutil.copyfile(source / runner.name, runner)
+            trace = root / "argv"
+            command = r"""
+opam() { return 0; }
+timeout() { printf '%s\0' "$@" >> "$TRACE"; }
+export -f opam timeout
+exec bash "$1"
+"""
+            result = subprocess.run(
+                ["bash", "-c", command, "fixture", str(runner)], cwd=root, capture_output=True,
+                env={"PATH": os.environ["PATH"], "TRACE": str(trace), "TMPDIR": directory,
+                     "TARGET_SUITES": "test/guest,guest,group/guest,helper"},
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            targets = [arg for arg in trace.read_bytes().split(b"\0") if arg.startswith(b"@")]
+            self.assertCountEqual(targets, [
+                b"@@test/runtest-guest", b"@@test/group/runtest-guest", b"@runtest-helper",
+            ])
+
+
 class ShardTests(unittest.TestCase):
     def run_shards(self, root: Path) -> tuple[int, list[str]]:
         """Capture the real shell runner's build requests in an isolated checkout."""

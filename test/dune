@@ -4382,15 +4382,25 @@
  (action
   (setenv EIO_BACKEND posix (run %{test} %{dep:../bin/masc_exec_shim.exe}))))
 
-; The Agent_socket delivery of Keeper_sandbox_remote: runner and probe
-; through the guest agent relay to the real shim.
-(test
+; A test stanza leaves the driver unversioned. The real guest shim names
+; its package, so the Keeper that probes it needs the same build metadata.
+(executable
  (name test_keeper_sandbox_remote_agent_socket)
+ (public_name -)
+ (package masc)
  (modules test_keeper_sandbox_remote_agent_socket)
- (libraries masc_test_deps shim_agent exec_shim exec_ssh_protocol eio_main cstruct unix)
+ (libraries masc_test_deps masc.build_version shim_agent exec_shim exec_ssh_protocol eio_main cstruct unix))
+
+(rule
+ (alias runtest-test_keeper_sandbox_remote_agent_socket)
  (deps ../bin/masc_exec_shim.exe)
  (action
-  (setenv EIO_BACKEND posix (run %{test} %{dep:../bin/masc_exec_shim.exe}))))
+  (setenv EIO_BACKEND posix
+   (run %{exe:test_keeper_sandbox_remote_agent_socket.exe} %{dep:../bin/masc_exec_shim.exe}))))
+
+(alias
+ (name runtest)
+ (deps (alias runtest-test_keeper_sandbox_remote_agent_socket)))
 
 (test
  (name test_shim_clock)

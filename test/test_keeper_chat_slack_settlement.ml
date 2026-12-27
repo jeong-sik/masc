@@ -521,7 +521,7 @@ let test_retry_keeps_review_references () =
   let previous = String.make 64 'c' in
   let file role digest =
     E.Attachment_emitted
-      { attachment_id = Attachment_store.id_prefix ^ digest; role
+      { attachment_id = Result.get_ok (Agent_core_sha256.of_hex digest); role
       ; tool_call_id = None; caption = None }
   in
   let attempt index =

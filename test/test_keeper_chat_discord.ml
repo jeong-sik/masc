@@ -3280,7 +3280,7 @@ let test_retry_keeps_review_references () =
   let module E = Masc.Keeper_chat_events in
   let digest = String.make 64 'a' in
   let input = E.Attachment_emitted
-    { attachment_id = Attachment_store.id_prefix ^ digest; role = Attachment_user
+    { attachment_id = Result.get_ok (Agent_core_sha256.of_hex digest); role = Attachment_user
     ; tool_call_id = None; caption = None }
   in
   let attempt index =

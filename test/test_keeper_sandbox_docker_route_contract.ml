@@ -302,7 +302,7 @@ let test_replay_network_drift_rejected_before_always_allow () =
   let meta = { meta with Keeper_meta_contract.sandbox_image = Some "base";
     network_mode = Keeper_types_profile_sandbox.Network_none; always_allow = Some true } in
   let args = tool_execute_typed_exec_args ~cwd:playground "touch" ~argv:[ "mounted-file" ] in
-  let approved = Keeper_tool_execute_runtime.execute_gate_input
+  let approved = Masc.Keeper_tool_execute_gate_input.make
     ~stdin:None
     ~input:args ~cwd:playground ~sandbox_profile:"docker"
     ~sandbox_target:"docker:alpine:test"
@@ -489,7 +489,7 @@ let test_execute_names_the_frozen_microvm_backend () =
   in
   let args = tool_execute_typed_exec_args ~cwd:playground "pwd" ~argv:[] in
   let drifted =
-    Keeper_tool_execute_runtime.execute_gate_input
+    Masc.Keeper_tool_execute_gate_input.make
       ~stdin:None
       ~input:args ~cwd:playground ~sandbox_profile:"microvm"
       ~sandbox_target:"microvm:drifted" ~ssh_endpoint:None ~network_mode:frozen.network_mode

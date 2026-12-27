@@ -343,7 +343,7 @@ let execute_through_gate
     match decision with
     | Gate.Allow { source; _ } ->
       (match
-         Masc.Keeper_tool_execute_runtime.For_testing.secret_files_for_source
+         Masc.Keeper_tool_execute_route.secret_files_for_source
            ~source ~observed:observed_secret_files ~prepare:prepare_secret_files
        with
        | Ok _ -> ()

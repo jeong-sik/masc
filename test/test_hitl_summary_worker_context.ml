@@ -494,7 +494,7 @@ let write_registered_masc_catalog base_path =
 ;;
 
 let execute_gate_input ~cwd argv =
-  Masc.Keeper_tool_execute_runtime.execute_gate_input
+  Masc.Keeper_tool_execute_gate_input.make
     ~stdin:None
     ~input:(`Assoc [ "argv", `List (List.map (fun value -> `String value) argv) ])
     ~cwd

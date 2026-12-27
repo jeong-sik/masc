@@ -40,7 +40,7 @@ let with_workspace f =
 ;;
 
 let execute_input argv =
-  Masc.Keeper_tool_execute_runtime.execute_gate_input
+  Masc.Keeper_tool_execute_gate_input.make
     ~stdin:None
     ~input:
       (`Assoc

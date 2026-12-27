@@ -44,6 +44,7 @@ type profile_update =
   ; microvm_backend : Keeper_microvm_backend.t option
   ; microvm_memory : Keeper_microvm_guest_size.memory option
   ; microvm_cpus : Keeper_microvm_guest_size.cpus option
+  ; docker_limits : Keeper_docker_limits.t
   ; network_mode : Keeper_types_profile.network_mode
   ; mention_targets : string list
   ; board_interests : string list
@@ -419,6 +420,7 @@ let apply_existing (state : state) meta command =
       ; microvm_backend = update.microvm_backend
       ; microvm_memory = update.microvm_memory
       ; microvm_cpus = update.microvm_cpus
+      ; docker_limits = update.docker_limits
       ; network_mode = update.network_mode
       ; mention_targets = update.mention_targets
       ; board_interests = update.board_interests

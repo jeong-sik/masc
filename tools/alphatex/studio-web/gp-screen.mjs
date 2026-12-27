@@ -3,7 +3,7 @@
 const barsPerLine = ['auto', 'source', '1', '2', '3', '4', '6', '8', '12', '16']
 const zooms = [40, 50, 67, 75, 90, 100, 110, 125, 150, 175, 200, 250, 300]
 const defaults = () => ({ zoom: 100, flow: 'page', parts: 'active', layout: 'auto', tabRhythm: 'Automatic',
-  chosen: new Set(), numbers: true, follow: true })
+  chosen: new Set(), numbers: true, follow: true, cursor: 'smooth' })
 const option = (value, label) => {
   const item = document.createElement('option')
   item.value = String(value)
@@ -37,7 +37,7 @@ export function screenView(engine, current, index, profile, options) {
     }
   }
   return {
-    tracks, score, follow: options.follow,
+    tracks, score, follow: options.follow, cursor: options.cursor,
     configure(settings) {
       const display = settings.display
       if (mixed) display.staveProfile = engine.StaveProfile.Default
@@ -120,6 +120,10 @@ export function scoreScreen(ui, dialog, { engine, current, position, redraw, fai
           <option value="ShowWithBars">빔으로 묶기</option><option value="ShowWithBeams">하나씩 표시</option>
         </select></label>
         <label>마디 번호<input data-view="numbers" type="checkbox"></label>
+        <label>재생 표시<select data-view="cursor">
+          <option value="smooth">부드럽게 이동</option><option value="beat">박마다 이동</option>
+          <option value="bar">마디만</option><option value="none">숨김</option>
+        </select></label>
         <label>재생 위치 따라가기<input data-view="follow" type="checkbox"></label>
         <button data-view="out" aria-label="악보 축소">−</button>
         <button data-view="actual">100%</button>
@@ -136,7 +140,7 @@ export function scoreScreen(ui, dialog, { engine, current, position, redraw, fai
     el('layout').replaceChildren(...barsPerLine.map(n =>
       option(n, n === 'auto' ? '폭에 맞춤' : n === 'source' ? '파일에 지정한 배치' : n + '마디')))
     el('layout').disabled = state.flow === 'row'
-    for (const key of ['flow', 'layout', 'tabRhythm']) {
+    for (const key of ['flow', 'layout', 'tabRhythm', 'cursor']) {
       el(key).value = state[key]
       el(key).onchange = event => update({ [key]: event.target.value })
     }

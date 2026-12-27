@@ -16,8 +16,10 @@ import { previewSurface, writtenPosition } from './gp-preview.mjs'
 import { noteAt } from './gp-pitches.mjs'
 import { mixer } from './gp-mixer.mjs'
 import { dryMaster } from './gp-master-panel.mjs'
-import { panelDivider } from './gp-divider.mjs'
-import { writtenPractice } from './gp-practice.mjs'
+import { workspacePanels } from './gp-workspace.mjs'
+import { trackOverview } from './gp-overview.mjs'
+import { editingPalette } from './gp-palette.mjs'
+import { scorePlayback } from './gp-playback.mjs'
 import { shell, locate } from './gp-editor-ui.mjs'
 import { writtenEntry } from './gp-entry.mjs'
 import { scoreScreen } from './gp-screen.mjs'
@@ -35,10 +37,9 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
   const archive = openGpArchive(bytes, { engine, zip, harmony: projectHarmony(project) })
   let linked = archive.converted ? null : project, composer
   const { ui, dialog } = shell(host)
-  const removeDivider = panelDivider(ui.divider)
   const lower = { compose: ui.compose, mix: ui.mix, practice: ui.practice }
   let soundDesk, mastering = dryMaster()
-  let pos, page = 'effects', player, printing, waveExport, playing = null, pending = false, disposed = false
+  let pos, page = 'effects', printing, waveExport, pending = false, disposed = false
   if (bridge.renderWave) {
     const item = document.createElement('option')
     item.value = 'wav'
@@ -72,12 +73,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
   const focusPaper = () => ui.paper.focus({ preventScroll: true })
   const screen = scoreScreen(ui, dialog, {
     engine, current: () => archive.current, position: () => pos, fail, commit: entry.commit,
-    reading(on) {
-      if (on) {
-        soundDesk?.detach()
-        composer?.stop()
-      } else inspect()
-    },
+    reading(on) { panels.reading(on) },
     redraw: (move = {}) => select({ inputString: entry.state().string, ...move }, true),
   })
   const palette = commandPalette(host, {
@@ -86,22 +82,35 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
   })
   const rememberCursor = () => positions.set(archive.current.id, { ...pos, inputString: entry.state().string, unit: ui.unit.value })
   const repeatLabel = () => isBeatRange(pos) ? '선택 박 반복' : pos?.anchor !== pos?.bar ? '구간 반복' : '마디 반복'
-  const practice = writtenPractice(ui.practice, {
-    adjust() { if (playing) player.change(playing.make, practice.wish(playing.range)) },
-    start() { playback(true, true) }, fail,
+  const commitInput = () => !pending && entry.commit()
+  const panels = workspacePanels(dialog, ui, {
+    commit: commitInput, exitFocus: screen.exitFocus,
+    changed(visible) {
+      if (!visible) {
+        soundDesk?.detach()
+        composer?.stop()
+        updateComposer()
+      } else if (pos) inspect()
+    },
   })
-  function ended() {
-    practice.stopped()
-    playing = null
-    surface.play(undefined)
-    ui.play.textContent = '처음부터 재생'
-    ui.repeat.textContent = repeatLabel()
+  function openPanel(key) {
+    const tab = [...ui.tabs.children].find(node => node.dataset.panel === key)
+    if (!tab) throw new Error('기보 도구를 찾을 수 없습니다.')
+    tab.click()
   }
-  const stop = () => {
-    composer?.stop()
-    player?.stop()
-    ended()
-  }
+  const mix = (change, move) => commit(() => archive.edit(change), move, true)
+  const actions = { engine, select, apply, mix, openPanel, commit: commitInput, focus: focusPaper, fail }
+  const tools = editingPalette(ui.palette, actions)
+  const overview = trackOverview(ui.overview, actions)
+  const rehearsal = scorePlayback(ui, {
+    bridge, archive, active, commit: commitInput, stopPreview: () => composer?.stop(),
+    mastering: () => mastering, repeatLabel, rangeOf: writtenRange, fail,
+    highlight(index, tick, lookup) {
+      surface.play(index, tick, lookup)
+      overview.play(index)
+    },
+  })
+  const stop = rehearsal.stop
   function fail(error) {
     if (!active()) return
     stop()
@@ -110,40 +119,6 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
   function writtenRange({ bars }) {
     return fromPlayedBeats(archive.current.score, pos, bars, playedSelection(selectedBars(pos), bars))
   }
-  function listen(repeat, resume) {
-    const performance = archive.performance({ listen: true })
-    const range = repeat ? writtenRange(performance) : null
-    const make = () => performance.bytes
-    const wish = practice.wish(range)
-    playing = { repeat, range, make, bars: performance.bars }
-    if (resume) player.change(make, wish)
-    else player.play(make, wish, range?.startTick ?? 0)
-  }
-  function playback(repeat, restart = false) {
-    if (pending || !entry.commit()) {
-      if (restart) throw new Error('현재 입력을 확인한 뒤 다시 시작하세요.')
-      return
-    }
-    const toggling = playing && playing.repeat === repeat
-    stop()
-    if (toggling && !restart) return
-    try {
-      player ??= bridge.createPlayer({
-        began() {}, loading() {}, ended, failed: fail,
-        practice: progress => practice.progress(progress),
-        place(tick) {
-          if (active() && playing) surface.play(playing.bars.findLast(b => b.tick <= tick)?.index)
-        },
-      })
-      if (mastering.enabled) player.setMastering(mastering)
-      listen(repeat, false)
-      const control = repeat ? ui.repeat : ui.play
-      control.textContent = '정지'
-    } catch (error) {
-      if (restart) { stop(); throw error }
-      fail(error)
-    }
-  }
   function refresh() {
     ui.title.textContent = archive.current.score.title || title
     ui.dirty.textContent = archive.dirty ? '편집 중' : ''
@@ -151,6 +126,8 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     ui.redo.disabled = !archive.canRedo || pending
     ui.save.disabled = ui.download.disabled = ui.print.disabled = ui.close.disabled = ui.commands.disabled = pending
     ui.tools.inert = pending
+    ui.overview.inert = ui.palette.inert = ui.transport.inert = pending
+    ui.showInspector.disabled = ui.showOverview.disabled = ui.showPalette.disabled = pending
     ui.scales.inert = pending
     ui.zoom.disabled = ui.focus.disabled = pending
     ui.compose.inert = pending
@@ -158,13 +135,15 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     dialog.setAttribute('aria-busy', String(pending))
   }
   function updateComposer() {
-    composer?.update({ position: pos, project: linked, busy: pending, visible: page === 'compose' })
+    composer?.update({ position: pos, project: linked, busy: pending, visible: page === 'compose' && !ui.inspector.hidden })
   }
   function inspect() {
     for (const node of ui.tabs.children) node.setAttribute('aria-pressed', String(node.dataset.panel === page))
     ui.span.setAttribute('aria-pressed', String(pos.bar !== pos.anchor || isBeatRange(pos)))
     ui.span.textContent = pos.bar === pos.anchor && !isBeatRange(pos) ? '구간 선택' : passageName(pos)
-    if (!playing?.repeat) ui.repeat.textContent = repeatLabel()
+    tools.update(archive.current, pos)
+    overview.update(archive.current, pos)
+    rehearsal.update(archive.current, pos)
     beatCount(ui.meter, archive.current.score, pos)
     ui.tools.hidden = Object.hasOwn(lower, page)
     for (const [id, section] of Object.entries(lower)) section.hidden = id !== page
@@ -175,13 +154,13 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     updateComposer()
     if (page === 'mix') soundDesk ??= mixer(ui.mix, {
       engine, select, report, fail, signal: bridge.signal, settings: () => mastering,
-      apply: (change, move) => commit(() => archive.edit(change), move, true),
+      apply: mix,
       master(next) {
-        player?.setMastering(next)
+        rehearsal.setMastering(next)
         mastering = next
       },
     })
-    soundDesk?.update(archive.current, pos, page === 'mix')
+    soundDesk?.update(archive.current, pos, page === 'mix' && !ui.inspector.hidden)
     if (ui.tools.hidden) return
     if (page === 'range') return selection.draw(ui.tools)
     if (page === 'view') return screen.draw(ui.tools)
@@ -203,8 +182,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     entry.cancel(true, change.inputString)
     if (previous && (pos.bar !== previous.bar || pos.anchor !== previous.anchor || pos.anchorBeat !== previous.anchorBeat ||
         isBeatRange(pos) && ['track', 'staff', 'voice', 'beat'].some(key => pos[key] !== previous[key]))) {
-      if (playing?.repeat) stop()
-      practice.reset()
+      rehearsal.moved()
     }
     if (!Object.hasOwn(lower, page) && change.anchor !== undefined && !redraw) {
       if (isBeatRange(pos)) page = 'passage'
@@ -213,6 +191,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     showDiagrams(ui.scales, archive.current, pos, move => {
       if (pending || !entry.commit()) return
       screen.exitFocus()
+      panels.revealInspector()
       page = 'scale'
       select(move)
       ui.tools.scrollTop = 0
@@ -242,8 +221,8 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
       write()
       report('기보에 반영했습니다.')
       select(move, true)
-      if (liveMix && playing) {
-        try { listen(playing.repeat, true) }
+      if (liveMix) {
+        try { rehearsal.change() }
         catch (error) { fail(error) }
       }
       return true
@@ -334,12 +313,13 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     palette.destroy()
     composer?.destroy()
     soundDesk?.destroy()
-    removeDivider()
-    practice.destroy()
+    panels.destroy()
+    tools.destroy?.()
+    overview.destroy()
+    rehearsal.destroy()
     waveExport?.destroy()
     printing?.destroy()
     surface.destroy()
-    player?.close()
     dialog.remove()
     closed()
   }
@@ -371,6 +351,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     button.textContent = title
     button.onclick = () => {
       screen.exitFocus()
+      panels.revealInspector()
       page = key
       inspect()
       const panel = lower[key] ?? ui.tools
@@ -397,16 +378,18 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
   ui.commands.onclick = palette.open
   const confirming = new Set([ui.save, ui.play, ui.repeat, ui.print, ui.download, ui.commands])
   ui.paper.onblur = event => {
-    if (!confirming.has(event.relatedTarget)) entry.cancel(false)
+    const target = event.relatedTarget
+    if (confirming.has(target) || [ui.transport, ui.palette, ui.overview].some(node => node.contains(target))) return
+    entry.cancel(false)
   }
   ui.profile.onchange = () => select({}, true)
   ui.before.onclick = e => select({ bar: pos.bar - 1, beat: 0, note: 0, anchor: e.shiftKey ? pos.anchor : undefined })
   ui.after.onclick = e => select({ bar: pos.bar + 1, beat: 0, note: 0, anchor: e.shiftKey ? pos.anchor : undefined })
   ui.unit.onchange = () => mode(ui.unit.value)
-  ui.span.onclick = () => { screen.exitFocus(); page = isBeatRange(pos) ? 'passage' : 'range'; ui.tools.scrollTop = 0; inspect() }
-  ui.meter.onclick = () => { screen.exitFocus(); page = 'range'; ui.tools.scrollTop = 0; inspect() }
-  ui.play.onclick = () => playback(false)
-  ui.repeat.onclick = () => playback(true)
+  ui.span.onclick = () => openPanel(isBeatRange(pos) ? 'passage' : 'range')
+  ui.meter.onclick = () => openPanel('range')
+  ui.play.onclick = () => rehearsal.toggle(false)
+  ui.repeat.onclick = () => rehearsal.toggle(true)
   ui.undo.onclick = () => history('undo')
   ui.redo.onclick = () => history('redo')
   ui.save.onclick = save
@@ -454,9 +437,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
       if (event.shiftKey && key === 'v') {
         event.preventDefault()
         if (event.repeat || !entry.commit()) return
-        screen.exitFocus()
-        page = 'range'
-        inspect()
+        openPanel('range')
         selection.showPaste(ui.tools)
         return
       }
@@ -502,11 +483,12 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
       if (other) select({ bar: other.voice.bar.index, voice: other.voice.index, beat: other.index, note: 0 })
     } else if (event.code === 'Space' && !event.target.closest('button')) {
       event.preventDefault()
-      if (!event.repeat) playback(false)
+      if (!event.repeat) rehearsal.space()
     }
   }
   try {
     dialog.showModal()
+    panels.layout()
     select(writtenPosition(archive.current.score, position), true)
     focusPaper()
     ui.caution.textContent = [archive.converted && '기존 형식을 GP로 옮겼습니다. 원본의 세부 표기를 확인하세요.',

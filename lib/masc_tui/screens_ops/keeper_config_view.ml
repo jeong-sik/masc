@@ -27,7 +27,7 @@ let is_secret_schema_field (f : Wire_config.schema_field) =
   | Wire_config.Field_float _
   | Wire_config.Field_string
   | Wire_config.Field_text
-  | Wire_config.Field_enum _
+  | Wire_config.Field_enum _ | Wire_config.Field_network_mode _
   | Wire_config.Field_string_list
   | Wire_config.Field_structured ->
       false
@@ -80,9 +80,9 @@ let form_value_of_schema_field (f : Wire_config.schema_field) =
         | Wire_config.Val_secret _
         | Wire_config.Val_null ) ) ->
         Form.float_val_of_raw ""
-    | Wire_config.Field_enum opts, Wire_config.Val_string s ->
+    | (Wire_config.Field_enum opts | Wire_config.Field_network_mode { options = opts; _ }), Wire_config.Val_string s ->
         Form.enum_val_of_raw opts s
-    | ( Wire_config.Field_enum _
+    | ( (Wire_config.Field_enum _ | Wire_config.Field_network_mode _)
       , ( Wire_config.Val_bool _
         | Wire_config.Val_int _
         | Wire_config.Val_float _
@@ -161,7 +161,8 @@ let form_value_of_patch_op (f : Wire_config.schema_field) op =
     | Wire_config.Set_float { value; _ } -> Form.float_val value
     | Wire_config.Set_scalar { value; _ } -> (
         match f.kind with
-        | Wire_config.Field_enum opts -> Form.enum_val_of_raw opts value
+        | Wire_config.Field_enum opts | Wire_config.Field_network_mode { options = opts; _ } ->
+            Form.enum_val_of_raw opts value
         | Wire_config.Field_secret -> Form.secret_val ~revealed:false value
         | Wire_config.Field_text -> Form.Multiline_val value
         | Wire_config.Field_bool
@@ -212,7 +213,7 @@ let build_keeper_form_state ~(model : Model.t) ~name ~target_matches
                 | Wire_config.Field_int _
                 | Wire_config.Field_float _
                 | Wire_config.Field_string
-                | Wire_config.Field_enum _
+                | Wire_config.Field_enum _ | Wire_config.Field_network_mode _
                 | Wire_config.Field_string_list
                 | Wire_config.Field_structured
                 | Wire_config.Field_secret ->

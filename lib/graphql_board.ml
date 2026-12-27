@@ -11,6 +11,34 @@ type authorized = {
   charge : int -> (unit, Gql_field_error.t) result;
 }
 
+(* Pinning, voting and adding a comment do not change the text an author
+   reviewed. A different text or closing decision must invalidate the form,
+   even if two writes have the same wall-clock time. *)
+let author_revision (post : Board.post) =
+  let optional f = function None -> `Null | Some v -> `String (f v) in
+  let closure =
+    match post.closed with
+    | None -> `Null
+    | Some c ->
+        `List
+          [ `String (Board.Agent_id.to_string c.closed_by)
+          ; `Float c.closed_at
+          ; optional Fun.id c.summary
+          ; optional Board.Post_id.to_string c.successor_id
+          ]
+  in
+  let fields =
+    [ `String (Board.Post_id.to_string post.id)
+    ; `String (Board.Agent_id.to_string post.author)
+    ; `String post.title
+    ; `String post.body
+    ; `Float post.content_updated_at
+    ; optional Board.Author_change_id.to_string post.author_change_id
+    ; closure
+    ]
+  in
+  Agent_core_sha256.hex (Yojson.Safe.to_string (`List fields))
+
 type attachment_media_kind =
   | Media_image
   | Media_audio
@@ -1002,6 +1030,15 @@ let make_bundle ~authorize ~page_info_typ =
                   ~args:Arg.[]
                   ~resolve:(fun _ (r : post_row) ->
                     Board.Agent_id.to_string r.pr_post.author)
+              ; Schema.field "authorRevision"
+                  ~doc:"The text and closure the author saw. Null for other readers."
+                  ~typ:Schema.string
+                  ~args:Arg.[]
+                  ~resolve:(fun _ (r : post_row) ->
+                    let actor = r.pr_thread.th_shared.sh_auth.actor in
+                    if String.equal actor (Board.Agent_id.to_string r.pr_post.author)
+                    then Some (author_revision r.pr_post)
+                    else None)
               ; Schema.field "title"
                   ~typ:(Schema.non_null Schema.string)
                   ~args:Arg.[]

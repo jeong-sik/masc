@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<fe92eb58013206ea9cafa849e5db3e6c>>
- * @relayHash df57684c0b283d2658fdf9e5b4c3a294
+ * @generated SignedSource<<2b62f961af4ca245380f7aec09701bfd>>
+ * @relayHash 7ec115072853c5e4d1a3d9b54e9f8396
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID c72310b99c9fa8ca4f42f81cf5c9859b2747d552fc778d2f37552005f6897fb0
+// @relayRequestID 36c62e7422b2ee824a8aef89270e1e090d5eae94710330773a2437b9307df016
 
 import { ConcreteRequest } from 'relay-runtime';
 import { FragmentRefs } from "relay-runtime";
@@ -584,6 +584,13 @@ return {
                 "alias": null,
                 "args": null,
                 "kind": "ScalarField",
+                "name": "authorRevision",
+                "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
                 "name": "body",
                 "storageKey": null
               },
@@ -860,12 +867,12 @@ return {
     ]
   },
   "params": {
-    "cacheID": "df57684c0b283d2658fdf9e5b4c3a294",
-    "id": "c72310b99c9fa8ca4f42f81cf5c9859b2747d552fc778d2f37552005f6897fb0",
+    "cacheID": "7ec115072853c5e4d1a3d9b54e9f8396",
+    "id": "36c62e7422b2ee824a8aef89270e1e090d5eae94710330773a2437b9307df016",
     "metadata": {},
     "name": "BoardPostQuery",
     "operationKind": "query",
-    "text": "query BoardPostQuery(\n  $postId: String!\n  $commentId: String!\n  $linked: Boolean!\n  $count: Int!\n) {\n  boardPost(id: $postId) {\n    __typename\n    ... on BoardPost {\n      author\n      ...BoardPost_post_yu5n1\n      comment(id: $commentId) @include(if: $linked) {\n        ...BoardComments_focus\n        id\n      }\n    }\n    ... on BoardPostNotFound {\n      postId\n    }\n    ... on BoardPostUnavailable {\n      detail\n    }\n    ... on Node {\n      __isNode: __typename\n      id\n    }\n  }\n}\n\nfragment AttachmentNodes_attachments on AttachmentResult {\n  __isAttachmentResult: __typename\n  __typename\n  ... on Attachment {\n    attachmentId\n    sha256\n    url\n    mimeType\n    kind\n    bytes\n    width\n    height\n    filename\n    origin\n  }\n  ... on AttachmentUnavailable {\n    attachmentId\n    detail\n  }\n}\n\nfragment BoardAudience_audience on BoardAudience {\n  __isBoardAudience: __typename\n  __typename\n  ... on BoardAudienceTargets {\n    targets\n  }\n  ... on BoardAudienceBroadcast {\n    broadcast\n  }\n}\n\nfragment BoardAuthorKarma_entry on BoardEntry {\n  __isBoardEntry: __typename\n  authorKarma\n  unreadableKarmaSources\n}\n\nfragment BoardComment_comment on BoardComment {\n  id\n  commentId\n  parent {\n    id\n  }\n  author\n  content\n  createdAtIso\n  audience {\n    __typename\n    ...BoardAudience_audience\n  }\n  attachments {\n    __typename\n    ...AttachmentNodes_attachments\n    ... on Node {\n      __isNode: __typename\n      id\n    }\n  }\n  ...BoardReactions_entry\n  ...BoardVotes_entry\n}\n\nfragment BoardComments_focus on BoardComment {\n  id\n  createdAt\n  author\n  ...BoardAuthorKarma_entry\n  ...BoardComment_comment\n  ancestors {\n    id\n    createdAt\n    author\n    ...BoardAuthorKarma_entry\n    ...BoardComment_comment\n  }\n}\n\nfragment BoardComments_post_yu5n1 on BoardPost {\n  id\n  author\n  ...BoardAuthorKarma_entry\n  replyCount\n  comments(first: $count) {\n    edges {\n      cursor\n      node {\n        id\n        createdAt\n        author\n        ...BoardAuthorKarma_entry\n        ...BoardComment_comment\n        __typename\n      }\n    }\n    pageInfo {\n      endCursor\n      hasNextPage\n    }\n  }\n}\n\nfragment BoardPostChain_post on BoardPost {\n  predecessors {\n    postId\n    title\n    closed {\n      summary\n    }\n    ...BoardPostHead_post\n    id\n  }\n  successor {\n    postId\n    title\n    ...BoardPostHead_post\n    id\n  }\n}\n\nfragment BoardPostHead_post on BoardPost {\n  title\n  author\n  hearth\n  pinned\n  createdAtIso\n  updatedAtIso\n  audience {\n    __typename\n    ...BoardAudience_audience\n  }\n  origin {\n    turnRef\n  }\n}\n\nfragment BoardPostModeration_post on BoardPost {\n  id\n  pinned\n}\n\nfragment BoardPost_post_yu5n1 on BoardPost {\n  id\n  postId\n  author\n  ...BoardAuthorKarma_entry\n  body\n  closed {\n    closedBy\n    summary\n  }\n  attachments {\n    __typename\n    ...AttachmentNodes_attachments\n    ... on Node {\n      __isNode: __typename\n      id\n    }\n  }\n  media {\n    __typename\n    ...BoardTypedMedia_media\n  }\n  ...BoardComments_post_yu5n1\n  ...BoardPostChain_post\n  ...BoardPostHead_post\n  ...BoardPostModeration_post\n  ...BoardReactions_entry\n  ...BoardVotes_entry\n}\n\nfragment BoardReactions_entry on BoardEntry {\n  __isBoardEntry: __typename\n  id\n  reactions {\n    emoji\n    count\n    reacted\n  }\n  supportedReactionEmojis\n}\n\nfragment BoardTypedMedia_media on BoardPostMedia {\n  __isBoardPostMedia: __typename\n  __typename\n  ... on BoardPostMediaArtifact {\n    kind\n    name\n    sha256\n    bytes\n  }\n  ... on BoardPostMediaUrl {\n    kind\n    name\n    url\n  }\n}\n\nfragment BoardVotes_entry on BoardEntry {\n  __isBoardEntry: __typename\n  id\n  votes\n  currentVote\n}\n"
+    "text": "query BoardPostQuery(\n  $postId: String!\n  $commentId: String!\n  $linked: Boolean!\n  $count: Int!\n) {\n  boardPost(id: $postId) {\n    __typename\n    ... on BoardPost {\n      author\n      ...BoardPost_post_yu5n1\n      comment(id: $commentId) @include(if: $linked) {\n        ...BoardComments_focus\n        id\n      }\n    }\n    ... on BoardPostNotFound {\n      postId\n    }\n    ... on BoardPostUnavailable {\n      detail\n    }\n    ... on Node {\n      __isNode: __typename\n      id\n    }\n  }\n}\n\nfragment AttachmentNodes_attachments on AttachmentResult {\n  __isAttachmentResult: __typename\n  __typename\n  ... on Attachment {\n    attachmentId\n    sha256\n    url\n    mimeType\n    kind\n    bytes\n    width\n    height\n    filename\n    origin\n  }\n  ... on AttachmentUnavailable {\n    attachmentId\n    detail\n  }\n}\n\nfragment BoardAudience_audience on BoardAudience {\n  __isBoardAudience: __typename\n  __typename\n  ... on BoardAudienceTargets {\n    targets\n  }\n  ... on BoardAudienceBroadcast {\n    broadcast\n  }\n}\n\nfragment BoardAuthorKarma_entry on BoardEntry {\n  __isBoardEntry: __typename\n  authorKarma\n  unreadableKarmaSources\n}\n\nfragment BoardComment_comment on BoardComment {\n  id\n  commentId\n  parent {\n    id\n  }\n  author\n  content\n  createdAtIso\n  audience {\n    __typename\n    ...BoardAudience_audience\n  }\n  attachments {\n    __typename\n    ...AttachmentNodes_attachments\n    ... on Node {\n      __isNode: __typename\n      id\n    }\n  }\n  ...BoardReactions_entry\n  ...BoardVotes_entry\n}\n\nfragment BoardComments_focus on BoardComment {\n  id\n  createdAt\n  author\n  ...BoardAuthorKarma_entry\n  ...BoardComment_comment\n  ancestors {\n    id\n    createdAt\n    author\n    ...BoardAuthorKarma_entry\n    ...BoardComment_comment\n  }\n}\n\nfragment BoardComments_post_yu5n1 on BoardPost {\n  id\n  author\n  ...BoardAuthorKarma_entry\n  replyCount\n  comments(first: $count) {\n    edges {\n      cursor\n      node {\n        id\n        createdAt\n        author\n        ...BoardAuthorKarma_entry\n        ...BoardComment_comment\n        __typename\n      }\n    }\n    pageInfo {\n      endCursor\n      hasNextPage\n    }\n  }\n}\n\nfragment BoardPostChain_post on BoardPost {\n  predecessors {\n    postId\n    title\n    closed {\n      summary\n    }\n    ...BoardPostHead_post\n    id\n  }\n  successor {\n    postId\n    title\n    ...BoardPostHead_post\n    id\n  }\n}\n\nfragment BoardPostHead_post on BoardPost {\n  title\n  author\n  hearth\n  pinned\n  createdAtIso\n  updatedAtIso\n  audience {\n    __typename\n    ...BoardAudience_audience\n  }\n  origin {\n    turnRef\n  }\n}\n\nfragment BoardPostModeration_post on BoardPost {\n  id\n  pinned\n}\n\nfragment BoardPost_post_yu5n1 on BoardPost {\n  id\n  postId\n  author\n  authorRevision\n  ...BoardAuthorKarma_entry\n  body\n  closed {\n    closedBy\n    summary\n  }\n  attachments {\n    __typename\n    ...AttachmentNodes_attachments\n    ... on Node {\n      __isNode: __typename\n      id\n    }\n  }\n  media {\n    __typename\n    ...BoardTypedMedia_media\n  }\n  ...BoardComments_post_yu5n1\n  ...BoardPostChain_post\n  ...BoardPostHead_post\n  ...BoardPostModeration_post\n  ...BoardReactions_entry\n  ...BoardVotes_entry\n}\n\nfragment BoardReactions_entry on BoardEntry {\n  __isBoardEntry: __typename\n  id\n  reactions {\n    emoji\n    count\n    reacted\n  }\n  supportedReactionEmojis\n}\n\nfragment BoardTypedMedia_media on BoardPostMedia {\n  __isBoardPostMedia: __typename\n  __typename\n  ... on BoardPostMediaArtifact {\n    kind\n    name\n    sha256\n    bytes\n  }\n  ... on BoardPostMediaUrl {\n    kind\n    name\n    url\n  }\n}\n\nfragment BoardVotes_entry on BoardEntry {\n  __isBoardEntry: __typename\n  id\n  votes\n  currentVote\n}\n"
   }
 };
 })();

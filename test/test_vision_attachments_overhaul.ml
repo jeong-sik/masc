@@ -1334,6 +1334,7 @@ let test_board_attachments_roundtrip () =
     ; audience = None
     ; created_at = 1700000000.0
     ; content_updated_at = 1700000000.0
+    ; author_change_id = None
     ; updated_at = 1700000000.0
     ; expires_at = 0.0
     ; votes_up = 1

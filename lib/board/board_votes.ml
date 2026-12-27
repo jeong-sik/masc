@@ -138,7 +138,7 @@ let set_closed ?(authorize = fun _ -> Ok ()) store ~post_id ~closed_by ~successo
                  Some { closed_by = closed_by_id; closed_at = Time_compat.now (); successor_id
                       ; summary = Some summary }
                in
-               Ok { post with closed; updated_at = touched_now post })
+               Ok (record_author_change { post with closed; updated_at = touched_now post }))
          in
          Result.bind staged (Board_core_persist.replace_post store)))
 ;;
@@ -161,7 +161,9 @@ let reopen ~authorize store ~post_id : (unit, board_error) Result.t =
           | Some post ->
             let* () = authorize post in
             if Option.is_none post.closed then Ok None
-            else Ok (Some { post with closed = None; updated_at = touched_now post }))
+            else
+              let opened = { post with closed = None; updated_at = touched_now post } in
+              Ok (Some (record_author_change opened)))
       in
       match staged with
       | Error e -> Error e

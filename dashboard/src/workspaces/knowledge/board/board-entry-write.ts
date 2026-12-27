@@ -21,10 +21,14 @@ const resultFragment = graphql`
   }
 `
 
+export function boardWriteAnswer(result: BoardEntryWrite_result$key) {
+  return readInlineData(resultFragment, result)
+}
+
 // Board links use the identifiers shown on the post and its comments.
 export const BoardPostWrite = createContext<{
   readonly postId: string
-  readonly onVote: () => void
+  readonly onChange: () => void
 } | null>(null)
 export const BoardCommentId = createContext<string | null>(null)
 
@@ -33,7 +37,7 @@ export function useBoardWriteFeedback() {
   const commentId = useContext(BoardCommentId)
   const epoch = currentSessionEpoch()
   if (scope === null) throw new Error('A Board write needs its post')
-  const { postId, onVote } = scope
+  const { postId, onChange } = scope
 
   const tellFailure = (what: string, why: string) => {
     const post = `글 ${shortIdentifier(postId)}`
@@ -51,7 +55,7 @@ export function useBoardWriteFeedback() {
   }
 
   const tellRefusal = (what: string, result: BoardEntryWrite_result$key, onWritten?: () => void) => {
-    const answer = readInlineData(resultFragment, result)
+    const answer = boardWriteAnswer(result)
     switch (answer.__typename) {
       case 'BoardEntryWritten':
         if (isEpochCurrent(epoch)) onWritten?.()
@@ -66,6 +70,6 @@ export function useBoardWriteFeedback() {
       }
     }
   }
-  const tellVote = (result: BoardEntryWrite_result$key) => tellRefusal('투표 실패', result, onVote)
-  return { tellFailure, tellError, tellRefusal, tellVote }
+  const tellVote = (result: BoardEntryWrite_result$key) => tellRefusal('투표 실패', result, onChange)
+  return { tellFailure, tellError, tellRefusal, tellVote, onChange }
 }

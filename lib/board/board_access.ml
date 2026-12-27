@@ -83,6 +83,20 @@ let can_read_fields ~reader ~author ~visibility ~audience =
 let can_read ~reader (post : Board_types.post) =
   can_read_fields ~reader ~author:post.author ~visibility:post.visibility ~audience:post.audience
 
+let authorize_closure ~reader ~action ~actor (post : Board_types.post) =
+  let open Board_types in
+  let id = Post_id.to_string post.id in
+  let actor = Agent_id.to_string actor in
+  let author = Agent_id.to_string post.author in
+  if not (can_read ~reader post) then Error (Post_not_found id)
+  else if String.equal author actor then Ok ()
+  else
+    let verb = match action with `Close -> "close" | `Reopen -> "reopen" in
+    Error
+      (Unauthorized
+         (Printf.sprintf "agent %s cannot %s post %s owned by %s: not its author"
+            actor verb id author))
+
 let can_post_in_sub_board ~author_id (board : Board_types.sub_board) =
   let author = Board_types.Agent_id.to_string author_id in
   let owner = Board_types.Agent_id.to_string board.owner in

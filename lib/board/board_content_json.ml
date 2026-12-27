@@ -89,6 +89,11 @@ let post_to_yojson (p : post) : Yojson.Safe.t =
     | None -> tail
   in
   let tail =
+    match p.author_change_id with
+    | None -> tail
+    | Some id -> ("author_change_id", `String (Author_change_id.to_string id)) :: tail
+  in
+  let tail =
     match p.closed with
     | Some c -> ("closed", post_close_state_to_yojson c) :: tail
     | None -> tail
@@ -405,6 +410,7 @@ type raw_post_fields =
   ; mutable p_audience : Yojson.Safe.t option
   ; mutable p_created_at : Yojson.Safe.t option
   ; mutable p_content_updated_at : Yojson.Safe.t option
+  ; mutable p_author_change_id : Author_change_id.t option
   ; mutable p_updated_at : Yojson.Safe.t option
   ; mutable p_expires_at : Yojson.Safe.t option
   ; mutable p_votes_up : Yojson.Safe.t option
@@ -431,6 +437,7 @@ let extract_post_fields fields =
     ; p_audience = None
     ; p_created_at = None
     ; p_content_updated_at = None
+    ; p_author_change_id = None
     ; p_updated_at = None
     ; p_expires_at = None
     ; p_votes_up = None
@@ -504,6 +511,15 @@ let extract_post_fields fields =
           | None ->
             s.p_content_updated_at <- Some value;
             fill rest)
+       | "author_change_id" ->
+         (match s.p_author_change_id, value with
+          | None, `String raw ->
+            (match Author_change_id.of_string raw with
+             | Error _ -> None
+             | Ok id ->
+               s.p_author_change_id <- Some id;
+               fill rest)
+          | Some _, _ | None, _ -> None)
        | "updated_at" ->
          (match s.p_updated_at with
           | Some _ -> None
@@ -672,6 +688,7 @@ let post_of_yojson (json : Yojson.Safe.t) : post decoded =
                 ; audience
                 ; created_at
                 ; content_updated_at
+                ; author_change_id = s.p_author_change_id
                 ; updated_at
                 ; expires_at
                 ; votes_up

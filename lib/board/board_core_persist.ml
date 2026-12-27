@@ -875,6 +875,7 @@ let create_post_with_audience
                 ; audience = Some audience
                 ; created_at = now
                 ; content_updated_at = now
+                ; author_change_id = None
                 ; updated_at = now
                 ; expires_at
                 ; votes_up = 0
@@ -1125,6 +1126,7 @@ let update_post_with_outcome
                         ; updated_at = now
                         }
                       in
+                      let edited = if content_changed then record_author_change edited else edited in
                       replace_post store edited
                       |> Result.map (fun () ->
                         { edited; recorded_audience = audience; unresolved; content_changed }))

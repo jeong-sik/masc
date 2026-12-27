@@ -841,6 +841,132 @@ describe('an open post', () => {
   })
 })
 
+describe('closing a post as its author', () => {
+  const close = 'BoardPostClosureCloseMutation'
+  const reopen = 'BoardPostClosureReopenMutation'
+  const mine = () => fakePost('p-mine', { author: 'acct-admin-1', comments: [fakeComment('before')] })
+  const button = (name: string) => post().getByRole<HTMLButtonElement>('button', { name })
+  const summary = () => post().getByRole<HTMLTextAreaElement>('textbox', { name: '닫는 이유와 결론' })
+  const begin = async () => press(await post().findByRole('button', { name: '글 닫기' }))
+
+  it('closes once, links the next post and allows another comment only after reopening', async () => {
+    const original = mine()
+    const next = fakePost('p-next')
+    openBoard([original, next])
+    await begin()
+    write(summary(), '   ')
+    expect(button('닫기 확인').disabled).toBe(true)
+    write(summary(), '  다음 글에서 계속합니다.  ')
+    write(post().getByLabelText('이어지는 글 번호 (선택)'), '  p-next  ')
+    const release = hold(close)
+    const closing = post().getByRole('form', { name: '글 닫기' })
+    fireEvent.submit(closing)
+    fireEvent.submit(closing)
+    await waitFor(() => expect(board.variablesOf(close)).toHaveLength(1))
+    expect(summary().disabled).toBe(true)
+    expect(original.closed).toBeNull()
+    await release()
+    await post().findByText('다음 글에서 계속합니다.')
+    expect(board.variablesOf(close)).toEqual([{ input: {
+      postId: btoa('BoardPost:p-mine'), summary: '다음 글에서 계속합니다.', successorPostId: 'p-next',
+      expectedAuthorRevision: expect.any(String),
+    } }])
+    expect(button(next.title)).toBeTruthy()
+    expect(post().getByText('Says before')).toBeTruthy()
+    expect(post().queryByRole('button', { name: '댓글 등록' })).toBeNull()
+    await waitFor(() => expect(list().queryByText(original.title)).toBeNull())
+
+    press(button('글 다시 열기'))
+    press(button('취소'))
+    expect(board.variablesOf(reopen)).toEqual([])
+    press(button('글 다시 열기'))
+    press(button('다시 열기 확인'))
+    await post().findByRole('button', { name: '댓글 등록' })
+    expect(original.closed).toBeNull()
+    expect(post().queryByText('다음 글에서 계속합니다.')).toBeNull()
+    expect(post().queryByRole('button', { name: next.title })).toBeNull()
+    await list().findByText(original.title)
+    write(post().getByRole('textbox'), 'after reopening')
+    press(submitComment())
+    await post().findByText('after reopening')
+    expect(original.comments.map(one => one.content)).toEqual(['Says before', 'after reopening'])
+  })
+
+  it('keeps the draft through a refusal and only reuses it with an explicitly reviewed revision', async () => {
+    const original = mine()
+    openBoard([original])
+    await begin()
+    write(summary(), '남겨 둘 결론')
+    board.posts[0] = { ...original, body: 'a different question' }
+    press(button('닫기 확인'))
+    await post().findByText('post changed')
+    await post().findByText('a different question')
+    expect(summary().value).toBe('남겨 둘 결론')
+    expect(button('닫기 확인').disabled).toBe(true)
+    fireEvent.submit(post().getByRole('form', { name: '글 닫기' }))
+    expect(board.variablesOf(close)).toHaveLength(1)
+    press(button('현재 글을 확인했습니다'))
+    press(button('닫기 확인'))
+    await post().findByRole('button', { name: '글 다시 열기' })
+    expect(board.posts[0]?.closed?.summary).toBe('남겨 둘 결론')
+    expect(board.posts[0]?.closed?.successorId).toBeNull()
+  })
+
+  it('rereads after a lost receipt without resending or dropping the decision', async () => {
+    const original = mine()
+    openBoard([original])
+    await begin()
+    write(summary(), '결론')
+    board.instead.set(close, answer => { answer(); return failing() })
+    press(button('닫기 확인'))
+    await post().findByText(/저장 결과를 확인하지 못했습니다/)
+    await post().findByText(/새 댓글을 달 수 없습니다/)
+    expect(summary().value).toBe('결론')
+    expect(button('닫기 확인').disabled).toBe(true)
+    expect(board.variablesOf(close)).toHaveLength(1)
+    press(button('취소'))
+    expect(button('글 다시 열기')).toBeTruthy()
+  })
+
+  it('does not repeat a lost close when another tab has already reopened the same text', async () => {
+    const original = mine()
+    openBoard([original])
+    await begin()
+    write(summary(), '이전 결론')
+    board.instead.set(close, answer => {
+      answer()
+      expect(original.closed?.summary).toBe('이전 결론')
+      original.closed = null
+      original.authorChanges++
+      return failing()
+    })
+    press(button('닫기 확인'))
+    await post().findByText(/저장 결과를 확인하지 못했습니다/)
+    await post().findByRole('button', { name: '현재 글을 확인했습니다' })
+    expect(summary().value).toBe('이전 결론')
+    expect(button('닫기 확인').disabled).toBe(true)
+    fireEvent.submit(post().getByRole('form', { name: '글 닫기' }))
+    expect(board.variablesOf(close)).toHaveLength(1)
+    expect(original.closed).toBeNull()
+    expect(submitComment()).toBeTruthy()
+  })
+
+  it('keeps author actions off another admin’s screen even with the same display name', async () => {
+    authSession.value = makeSignedInSession({ accountId: 'another', displayName: mine().author })
+    openBoard([mine()])
+    await post().findByText('Says before')
+    expect(button('고정')).toBeTruthy()
+    expect(post().queryByRole('button', { name: '글 닫기' })).toBeNull()
+  })
+
+  it('keeps a shared read-only view read-only for its author', async () => {
+    authSession.value = makeSignedInSession({ contentAccess: 'shared_read_only' })
+    openBoard([mine()])
+    await post().findByText('Says before')
+    expect(post().queryByRole('button', { name: '글 닫기' })).toBeNull()
+  })
+})
+
 describe('the comments', () => {
   /** The button that reads the missing comments stands between these two. */
   const expectMissingBetween = (before: string, after: string) => {

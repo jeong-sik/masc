@@ -125,32 +125,38 @@ let keeper_effect_names =
   ]
 ;;
 
-let test_second_tool_snapshot_contains_first_tool_result () =
+let test_the_judge_of_a_second_call_reads_what_the_first_gave_back () =
   let context =
     Keeper_gate_causal_context.create ~origin:Keeper_approval_origin.unavailable
       ~turn_id:(Some 17)
       ~initial:(`Assoc [ "user_message", `String "inspect, then act" ])
   in
   let first_input = `Assoc [ "path", `String "README.md" ] in
+  let read = {|{"ok":true,"content":"exact evidence"}|} in
   let first_result =
-    Tool_result.ok
-      ~tool_name:"tool_read_file"
-      ~start_time:(Tool_timing.start ())
-      {|{"ok":true,"content":"exact evidence"}|}
+    Tool_result.ok ~tool_name:"tool_read_file" ~start_time:(Tool_timing.start ()) read
   in
-  Keeper_gate_causal_context.record_tool_result
-    context
-    ~operation:"tool_read_file"
-    ~input:first_input
-    first_result;
-  let second_call_context = Keeper_gate_causal_context.snapshot context in
-  check (option int) "same turn" (Some 17) second_call_context.turn_id;
-  let calls =
-    second_call_context.snapshot
+  Keeper_gate_causal_context.(
+    record
+      context
+      (completed_call
+         ~operation:"tool_read_file"
+         ~input:first_input
+         ~returned:read
+         first_result));
+  let calls (evidence : Masc.Keeper_gate.causal_context) =
+    evidence.snapshot ()
     |> Yojson.Safe.Util.member "completed_tool_calls"
     |> Yojson.Safe.Util.to_list
   in
-  match calls with
+  let second_call_context =
+    Keeper_gate_causal_context.for_judge
+      ~base_path:(Filename.get_temp_dir_name ())
+      ~keeper_name:"second-call"
+      context
+  in
+  check (option int) "same turn" (Some 17) second_call_context.turn_id;
+  match calls second_call_context with
   | [ call ] ->
     check string
       "first operation"
@@ -162,21 +168,17 @@ let test_second_tool_snapshot_contains_first_tool_result () =
       "first disposition"
       (Tool_result.string_of_disposition first_result)
       Yojson.Safe.Util.(call |> member "disposition" |> to_string);
-    (* [result] is deliberately absent from this rendering. The cell records the
-       typed result, but the judge is asked to weigh operation identity and
-       input, never the payload a previous tool returned; rendering it put whole
-       tool outputs into a prompt about a different call and the judge slot
-       refused them. [disposition] carries the part the judgment turns on.
-       Asserting absence rather than dropping the check keeps a re-added
-       [result] failing here instead of silently restoring that shape. *)
-    check
-      bool
-      "first result stays out of the judge rendering"
-      true
-      (match Yojson.Safe.Util.(call |> member "result") with
-       | `Null -> true
-       | _ -> false)
-  | _ -> failf "expected one completed call, got %d" (List.length calls)
+    check string
+      "what the first gave back"
+      read
+      Yojson.Safe.Util.(call |> member "returned" |> to_string);
+    (* A service outside the host is sent the other rendering. *)
+    (match calls (Keeper_gate_causal_context.snapshot context) with
+     | [ sent ] ->
+       check bool "it stays out of the rendering that leaves the host" false
+         (String_util.contains_substring (Yojson.Safe.to_string sent) "exact evidence")
+     | sent -> failf "expected the one call there too, got %d" (List.length sent))
+  | calls -> failf "expected one completed call, got %d" (List.length calls)
 ;;
 
 let select_workspace config mode =
@@ -706,9 +708,9 @@ let () =
     "keeper_gate_effect_coverage"
     [ ( "causal_context"
       , [ test_case
-            "second tool snapshot contains first tool result"
+            "the judge of a second call reads what the first gave back"
             `Quick
-            test_second_tool_snapshot_contains_first_tool_result
+            test_the_judge_of_a_second_call_reads_what_the_first_gave_back
         ] )
     ; ( "keeper_effects"
       , [ test_case

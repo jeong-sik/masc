@@ -79,12 +79,24 @@ let tells_place (entry : pending_approval) =
 let prepare_flow
       ~(entry : pending_approval)
   =
-  let* context_bundle =
-    Hitl_summary_request.capture_context_bundle ~entry
-    |> Lane_addon_action.canonical
+  (* Read once, for the question and for the text that explains it. A judge that may not
+     read more is asked as it was before there was more to read, in the same order. *)
+  let reads_results = File_setting.(read judge_reads_instructions_and_results) in
+  let bundle, tells_results =
+    Hitl_summary_request.capture_context_bundle ~reads_results ~entry
+  in
+  let* context_bundle = Lane_addon_action.canonical bundle in
+  let context_bundle =
+    if reads_results
+    then Hitl_summary_request.shared_first context_bundle
+    else context_bundle
   in
   let* system_prompt =
-    system_prompt ~tells_place:(tells_place entry)
+    system_prompt
+      ~tells_place:(tells_place entry)
+      ~tells_instructions:
+        (Option.is_some (Hitl_summary_request.instructions_told context_bundle))
+      ~tells_results
     |> Result.map_error (fun detail ->
       "HITL Gate judgment prompt unavailable: " ^ detail)
   in
@@ -103,8 +115,14 @@ let prepare_flow
 ;;
 
 let snapshot_topology_readiness () =
-  (* The longer of the two texts, so that none is missing when a call needs it. *)
-  let* system_prompt = system_prompt ~tells_place:true in
+  let reads_results = File_setting.(read judge_reads_instructions_and_results) in
+  (* The longest of the texts, so that none is missing when a call needs it. *)
+  let* system_prompt =
+    system_prompt
+      ~tells_place:true
+      ~tells_instructions:reads_results
+      ~tells_results:reads_results
+  in
   let* registry = Registry.current () |> Result.map_error registry_error in
   let* resolved =
     Registry.resolve_lane registry ~lane_id

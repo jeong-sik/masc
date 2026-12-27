@@ -326,6 +326,114 @@ let with_saved_value name value f =
     | None -> Config_boot_overrides.clear name)
 ;;
 
+(** Runs [f] where the operator lets the judges read the Keeper's instructions and what the
+    tools gave back. *)
+let with_judges_told_more f =
+  with_saved_value File_setting.judge_reads_instructions_and_results.store_name "true" f
+;;
+
+(* A pending turn shared by the CLI and patch judges. One extra call is too
+   large even by itself. It displaces the first ordinary call only for a judge
+   allowed to read more. All calls have the same operation name. *)
+module Judge_turn = struct
+  module Evidence = Masc.Keeper_gate_causal_context
+
+  let initial = `Assoc [ "user_message", `String "tell the others" ]
+  let returned = "the page of the day"
+  let description = "Starts a show."
+
+  let start () =
+    Evidence.create ~turn_id:(Some 3) ~origin:Keeper_approval_origin.unavailable ~initial
+  ;;
+
+  (* A call to an attached service, the Skill reader or the tool listing. *)
+  let record_additional turn input =
+    let answer = Ok { Agent_core.Types.content = returned; content_blocks = None; _meta = None } in
+    Evidence.record turn
+      (Evidence.answered_call ~operation:"read" ~input:(`String input) answer
+         (Tool_result.Completed ()))
+  ;;
+
+  (** What a judge is shown of each of the next three. *)
+  let without_calls ~omitted =
+    `Assoc
+      [ "initial", initial
+      ; "completed_tool_calls", `List []
+      ; "completed_tool_calls_omitted", `Int omitted
+      ]
+  ;;
+
+  (** The first call of a turn, saved while the judges may read results. *)
+  let first_call ~base_path ~keeper_name = Evidence.for_judge ~base_path ~keeper_name (start ())
+
+  (** A call that waits since before they might, behind one to an attached service. *)
+  let saved_before () =
+    let turn = start () in
+    record_additional turn "a page";
+    Evidence.snapshot turn
+  ;;
+
+  (** A call behind one that is too long to be listed. *)
+  let behind_a_long_call ~base_path ~keeper_name =
+    let turn = start () in
+    record_additional turn (String.make Evidence.evidence_budget_bytes 'x');
+    Evidence.for_judge ~base_path ~keeper_name turn
+  ;;
+
+  let media () =
+    let turn = start () in
+    let record input =
+      Evidence.record turn
+        (Evidence.completed_call ~operation:"read" ~input:(`String input) ~returned
+           (Tool_result.Completed ()))
+    in
+    record "before setup";
+    let capture_at_read = Evidence.for_media turn in
+    record "before reading";
+    capture_at_read (), (Evidence.snapshot turn).snapshot ()
+  ;;
+
+  let expected ~reads_results =
+    let call input =
+      `Assoc
+        ([ "operation", `String "read"; "input", `String input; "disposition", `String "completed" ]
+         @ if reads_results then [ "returned", `String returned ] else [])
+    in
+    let first = if reads_results then "additional page" else "original page" in
+    `Assoc
+      ([ "initial", initial
+       ; "completed_tool_calls", `List [ call first; call "recent page" ]
+       ; "completed_tool_calls_omitted", `Int (if reads_results then 2 else 0)
+       ]
+       @ if reads_results then [ "tool_description", `String description ] else [])
+  ;;
+
+  let capture ~base_path ~keeper_name =
+    with_judges_told_more @@ fun () ->
+    let turn = start () in
+    let ordinary input =
+      Evidence.record turn
+        (Evidence.completed_call ~operation:"read" ~input:(`String input) ~returned
+           (Tool_result.Completed ()))
+    in
+    ordinary "original page";
+    record_additional turn (String.make Evidence.evidence_budget_bytes 'x');
+    record_additional turn "additional page";
+    ordinary "recent page";
+    Alcotest.check (Alcotest.testable Yojson.Safe.pp Yojson.Safe.equal)
+      "the default budget only counts ordinary calls" (expected ~reads_results:false)
+      ((Evidence.snapshot turn).snapshot ());
+    let context = Evidence.for_judge ~base_path ~keeper_name ~tool_description:description turn in
+    let saved = context.snapshot () in
+    let open Yojson.Safe.Util in
+    Alcotest.check Alcotest.(list string) "one copy of each retained input"
+      [ "original page"; "additional page"; "recent page" ]
+      (saved |> member "completed_tool_calls" |> to_list
+       |> List.map (fun call -> call |> member "input" |> to_string));
+    { context with snapshot = (fun () -> saved) }
+  ;;
+end
+
 (** The setting [full_key] as the settings page reads it, from a new workspace
     whose runtime.toml is [runtime_toml]. *)
 let settings_field ~runtime_toml full_key : Masc.Config_schema_projection.field_spec =

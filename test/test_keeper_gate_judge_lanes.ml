@@ -818,7 +818,7 @@ let in_a_turn (call : Gate.request) =
       Some
         { Gate.turn_id = Some 1
         ; origin = Keeper_approval_origin.unavailable
-        ; snapshot = `Assoc [ "user_message", `String "tell the others" ]
+        ; snapshot = (fun () -> `Assoc [ "user_message", `String "tell the others" ])
         }
   }
 ;;

@@ -376,6 +376,7 @@ let agent_tool
       ~(meta : keeper_meta)
       ?continuation_channel
       ?gate_context
+      ?record_gate_result
       ?gate_grant
       ~inline_ceiling_bytes
       (offered : Keeper_identity_tools.offered_tool)
@@ -408,37 +409,28 @@ let agent_tool
     Keeper_tool_call_log.set_mcp_images ~invocation
       (Keeper_mcp_image_preview.retain ~base_path ~keeper_name:meta.name
         ~retained:!retained projection.shared_images);
-    projection.tool_result
+    projection.tool_result, projection.whole_text
   in
   let tool_name = offered.Keeper_identity_tools.schema.Agent_core.Types.name in
   let dispatch result =
     Tool_dispatch.run_dispatch_observers Dispatch_outcome.Handled (Some result)
   in
-  let gated invocation arguments =
-    (* The hook gets the model's answer, for which a queued approval is Ok.
-       Carry the actual outcome across the same invocation as the artifacts. *)
-    let observe (result : Tool_result.result) =
-      let disposition =
-        match result with
-        | Tool_result.Completed _ -> Tool_result.Completed ()
-        | Tool_result.Deferred _ -> Tool_result.Deferred ()
-        | Tool_result.Failed { class_; _ } -> Tool_result.Failed class_
-      in
-      Keeper_tool_call_log.set_disposition ~invocation ~disposition;
-      dispatch result
-    in
+  (* How the call ended, and what the model is told of it. The text is there besides when
+     the service answered: a long answer is stored, and the model is told its beginning. *)
+  let ended invocation arguments
+    : Tool_result.result * Agent_core.Types.tool_result * string option =
     let start_time = Tool_timing.start () in
     match account_of_call offered arguments with
     | Error message ->
       (* Nothing was asked of the Gate or sent: the model named no account
          this tool can reach, and naming one (or none, for a tool with one
          account) fixes it. *)
-      observe
-        (observed_failure ~tool_name ~start_time ~class_:Tool_result.Policy_rejection
-           ~effect_disposition:Tool_result.Proven_pre_effect);
-      Error
-        { Agent_core.Types.message; recoverable = true
-        ; error_class = Some Agent_core.Types.Deterministic }
+      ( observed_failure ~tool_name ~start_time ~class_:Tool_result.Policy_rejection
+          ~effect_disposition:Tool_result.Proven_pre_effect
+      , Error
+          { Agent_core.Types.message; recoverable = true
+          ; error_class = Some Agent_core.Types.Deterministic }
+      , None )
     | Ok (account, arguments) ->
     (* Provider annotations are hints, not authority to bypass this lane. *)
       let provider = offered.Keeper_identity_tools.provider in
@@ -477,54 +469,81 @@ let agent_tool
              ~audit_receipts
              ()
          in
-         observe
-           (Keeper_gate_deferred_payload.to_tool_result ~tool_name ~start_time payload);
-         Ok
-           { Agent_core.Types.content =
-               Yojson.Safe.to_string (Keeper_gate_deferred_payload.data payload)
-           ; content_blocks = None; _meta = None
-           }
+         ( Keeper_gate_deferred_payload.to_tool_result ~tool_name ~start_time payload
+         , Ok
+             { Agent_core.Types.content =
+                 Yojson.Safe.to_string (Keeper_gate_deferred_payload.data payload)
+             ; content_blocks = None; _meta = None
+             }
+         , None )
        | Keeper_gate.Refused refusal ->
          let class_ = Keeper_gate_refusal.failure_class refusal in
-         observe
-           (observed_failure
-              ~tool_name
-              ~start_time
-              ~class_
-              ~effect_disposition:Tool_result.Proven_pre_effect);
-         Error
-           { Agent_core.Types.message = Keeper_gate_refusal.payload refusal
-           ; recoverable = true
-           ; error_class =
-               Some (Tool_projection.agent_core_error_class_of_tool_failure_class class_)
-           }
+         ( observed_failure
+             ~tool_name
+             ~start_time
+             ~class_
+             ~effect_disposition:Tool_result.Proven_pre_effect
+         , Error
+             { Agent_core.Types.message = Keeper_gate_refusal.payload refusal
+             ; recoverable = true
+             ; error_class =
+                 Some (Tool_projection.agent_core_error_class_of_tool_failure_class class_)
+             }
+         , None )
        | Keeper_gate.Unavailable reason ->
-         observe
-           (observed_failure
-              ~tool_name
-              ~start_time
-              ~class_:Tool_result.Dependency_unavailable
-              ~effect_disposition:Tool_result.Proven_pre_effect);
-         Error
-           { Agent_core.Types.message = gate_unavailable_message reason
-           ; recoverable = true
-           ; error_class = Some Agent_core.Types.Transient
-           }
+         ( observed_failure
+             ~tool_name
+             ~start_time
+             ~class_:Tool_result.Dependency_unavailable
+             ~effect_disposition:Tool_result.Proven_pre_effect
+         , Error
+             { Agent_core.Types.message = gate_unavailable_message reason
+             ; recoverable = true
+             ; error_class = Some Agent_core.Types.Transient
+             }
+         , None )
        | Keeper_gate.Allow authorization ->
          let answer = send ~account arguments in
-         let read = read_answer ~invocation answer in
-         observe (observed_of_call_result ~tool_name ~start_time ~answer ~read);
-         (match read with
-          | Ok output ->
-            Ok
-              { output with
-                Agent_core.Types._meta =
-                  Some
-                    (Keeper_gate.authorization_metadata
-                       ?producer_metadata:output.Agent_core.Types._meta
-                       authorization)
-              }
-          | Error _ as failed -> failed))
+         let read, whole_text = read_answer ~invocation answer in
+         let told =
+           match read with
+           | Ok output ->
+             Ok
+               { output with
+                 Agent_core.Types._meta =
+                   Some
+                     (Keeper_gate.authorization_metadata
+                        ?producer_metadata:output.Agent_core.Types._meta
+                        authorization)
+               }
+           | Error _ as failed -> failed
+         in
+         observed_of_call_result ~tool_name ~start_time ~answer ~read, told, Some whole_text)
+  in
+  (* Every ending is told to the log, to the observers and to the turn's evidence
+     here. The hook gets the model's answer, for which a queued approval is Ok, so
+     the actual outcome crosses with the same invocation as the artifacts. *)
+  let gated invocation arguments =
+    let result, answer, whole_text = ended invocation arguments in
+    let disposition =
+      match result with
+      | Tool_result.Completed _ -> Tool_result.Completed ()
+      | Tool_result.Deferred _ -> Tool_result.Deferred ()
+      | Tool_result.Failed { class_; _ } -> Tool_result.Failed class_
+    in
+    Keeper_tool_call_log.set_disposition ~invocation ~disposition;
+    dispatch result;
+    Option.iter
+      (fun record ->
+         record
+           (Keeper_gate_causal_context.answered_call
+              ?whole_text
+              ~operation:tool_name
+              ~input:arguments
+              answer
+              disposition))
+      record_gate_result;
+    answer
   in
   Agent_core.Base.Tool.of_schema
     ?descriptor:(schedule_of_offered offered)

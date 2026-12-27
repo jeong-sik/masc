@@ -13,8 +13,24 @@ val judge_board : string
 
 val judge_effect : string
 (** Approve, deny, or escalate one exact Keeper external effect. Variables:
-    [input_speaker], the text of {!judge_input_speaker}, and [destination], the
-    text of {!judge_destination} where a place is told. *)
+    [input_speaker], the text of {!judge_input_speaker}, [destination], the
+    text of {!judge_destination} where a place is told, [keeper_instructions],
+    the text of {!judge_keeper_instructions} where they are told, [results] and
+    [read_text], each the first of two texts below or its [_unseen]. *)
+
+val judge_effect_results : string
+(** What the finished calls of the turn gave back, for a judge that is shown it
+    ({!File_setting.judge_reads_instructions_and_results}). *)
+
+val judge_effect_results_unseen : string
+(** That it is not in the question, for a judge that is not. *)
+
+val judge_effect_read_text : string
+(** Where the judge of a call that waits because of someone else's text finds what
+    the Keeper read in this turn, and the description of the called tool. *)
+
+val judge_effect_read_text_unseen : string
+(** That what the Keeper read is not in the question. *)
 
 val judge_input_speaker : string
 (** What the host's mark on a user message says about who sent it. The judges
@@ -25,10 +41,20 @@ val judge_destination : string
 (** What the host tells the same two judges of the place where a call leaves its
     words. A judge that is told no place does not get this text either. *)
 
+val judge_keeper_instructions : string
+(** What the Keeper's instructions say to the judge of {!judge_effect}, and what
+    they leave open. A judge that is shown none does not get this text either. *)
+
 val judge_tool_call : string
 (** What a patch's judge is told before it judges one tool call. Variables:
     [instructions], the judge's own, [input_speaker] and [destination], as for
-    {!judge_effect}. *)
+    {!judge_effect}, and [results], one of the two texts below. *)
+
+val judge_tool_call_results : string
+(** The finished calls of the turn, for a judge that is shown what they gave back. *)
+
+val judge_tool_call_results_unseen : string
+(** The finished calls of the turn, for a judge that is not. *)
 
 val judge_tool_call_message : string
 (** The call that a patch's judge is asked about. Variables: [turn], [call]. *)

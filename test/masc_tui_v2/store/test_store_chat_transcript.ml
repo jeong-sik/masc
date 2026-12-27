@@ -452,6 +452,9 @@ let test_p1_chat_transcript_ssot_exact_bounds () =
       ( "scrub api_key:+CRLF+spaces"
       , "api_key:\r\n  plain_api_secret_crlf"
       , "api_key:\r\n  [redacted]" );
+      ( "scrub the pair under a name that only JSON knows"
+      , "accessToken =\npassword = fake1"
+      , "accessToken =\npassword = [redacted]" );
       ( "scrub Authorization Bearer+LF+indent"
       , "Authorization: Bearer\n  hdr_secret_444"
       , "Authorization: Bearer [redacted]" );
@@ -480,6 +483,9 @@ let test_p1_chat_transcript_ssot_exact_bounds () =
       ( "scrub multi-line PEM block"
       , "before\n-----BEGIN PRIVATE KEY-----\nMIIEbody\n-----END PRIVATE KEY-----\nafter"
       , "before\n[redacted]\nafter" );
+      ( "scrub a PEM block behind a name that only JSON knows"
+      , "privateKey = -----BEGIN PRIVATE KEY-----\nMIIEbody\n-----END PRIVATE KEY-----\nafter"
+      , "privateKey = [redacted]\nafter" );
       ( "scrub Cookie header with multiple pairs"
       , "Cookie: session=abc123; csrf=xyz987\nnext"
       , "Cookie: [redacted]\nnext" );

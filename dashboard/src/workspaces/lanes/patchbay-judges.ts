@@ -14,6 +14,7 @@ import { validatePatchSlug } from '../../lib/patchbay-slug'
 import './patchbay-approval-rules.css'
 import './patchbay-judges.css'
 import { nextUniqueSlug, type PatchbayJudge } from './patchbay-model'
+import { JUDGE_READS_MORE } from '../settings/judge-reading-name'
 
 export interface JudgesProps {
   readonly judges: readonly PatchbayJudge[]
@@ -103,7 +104,7 @@ export function Judges({ judges, editable, onChange }: JudgesProps) {
       <details open=${startsOpen}>
         <summary>도구 호출 심판 · ${judges.length}개</summary>
         <div className="pb-approval-body">
-          <p>심판은 Keeper와 별개인 모델입니다. 여기 적은 지시문, 그 턴의 기록, 도구 호출을 읽고 실행할지, 멈출지, 사람에게 넘길지 정합니다. 앞서 부른 도구의 결과는 보지 못합니다. 패치를 지우면 함께 없어집니다.</p>
+          <p>심판은 Keeper와 별개인 모델입니다. 여기 적은 지시문, 그 턴의 기록, 도구 호출을 읽고 실행할지, 멈출지, 사람에게 넘길지 정합니다. 설정에서 「${JUDGE_READS_MORE}」를 켜면 도구 결과와 함께 스킬 읽기·도구 찾기·연결한 서비스 호출의 입력도 읽습니다. 패치를 지우면 함께 없어집니다.</p>
           <p>심판이 허용한 호출은 Gate 방식이 무엇이든 실행됩니다. 이미 승인한 호출과 늘 허용한 Keeper나 호출은 심판에게 가지 않습니다.</p>
           ${judges.map((judge) => {
             const change = (next: PatchbayJudge) => onChange(judges.map((other) => (other.id === judge.id ? next : other)))

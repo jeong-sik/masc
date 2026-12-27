@@ -68,6 +68,13 @@ val judge_stderr_bytes : int t
     the judge. The refusal is the last thing a program reports, and the row is
     durable while a program can print megabytes before it. *)
 
+val judge_reads_instructions_and_results : bool t
+(** Off by default. When enabled, approval and patch judges can read the turn's
+    tool results and the inputs of Skill, listing and attached service calls.
+    Media questions can include calls since reader setup. The approval judge
+    also receives Keeper and group instructions and the description of a tool
+    whose effect the host does not know. A judge can use another provider. *)
+
 (** {1 Starting Keepers} *)
 
 val keeper_retry_sec : int t

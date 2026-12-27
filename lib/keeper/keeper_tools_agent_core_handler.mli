@@ -62,8 +62,7 @@ val make_keeper_tool_handler
   -> ?gate_context:(unit -> Keeper_gate.causal_context)
   -> ?gate_grant:Keeper_gate.cycle_grant
   -> ?execution_scope:Keeper_execution_scope_id.t
-  -> ?record_gate_result:
-       (operation:string -> input:Yojson.Safe.t -> Tool_result.result -> unit)
+  -> ?record_gate_result:(Keeper_gate_causal_context.completed_call -> unit)
   -> ?observe_execution_evidence:
        (failure_effect_disposition:Tool_result.failure_effect_disposition option
         -> deferred_kind:Keeper_tool_execution.deferred_kind option

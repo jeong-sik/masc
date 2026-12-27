@@ -10,8 +10,12 @@ module Request = Masc.Hitl_summary_request
 
 let yojson = testable Yojson.Safe.pretty_print Yojson.Safe.equal
 
-let context_bundle entry =
-  match Request.capture_context_bundle ~entry |> Masc.Lane_addon_action.canonical with
+let captured ?(reads_results = false) entry =
+  Request.capture_context_bundle ~reads_results ~entry |> fst
+;;
+
+let context_bundle ?reads_results entry =
+  match captured ?reads_results entry |> Masc.Lane_addon_action.canonical with
   | Ok bundle -> bundle
   | Error detail -> fail detail
 ;;
@@ -37,6 +41,22 @@ let with_temp_dir prefix f =
   Sys.remove path;
   Unix.mkdir path 0o700;
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree path) (fun () -> f path)
+;;
+
+let save_in_masc ~base_path path contents =
+  let path = Filename.concat base_path (Filename.concat ".masc" path) in
+  Fs_compat.mkdir_p (Filename.dirname path);
+  Fs_compat.save_file path contents
+;;
+
+let declare_keeper ?group ~base_path ~instructions keeper_name =
+  save_in_masc
+    ~base_path
+    (Printf.sprintf "config/keepers/%s.toml" keeper_name)
+    (Printf.sprintf
+       "[keeper]\ninstructions = %S\nsandbox_profile = \"docker\"\nsandbox_image = \"base\"\n%s"
+       instructions
+       (Option.fold ~none:"" ~some:(Printf.sprintf "group = %S\n") group))
 ;;
 
 let install_queue base_path =
@@ -70,23 +90,27 @@ let pending_entry
       ?(input_tag = "default")
       ?(keeper_name = "keeper")
       ?(include_request_context = true)
+      ?turn
       ?destination
       ~base_path
       ()
   =
   let place = Option.map (fun place -> Masc.Keeper_gate.destination_key, place) destination in
-  let request_context =
-    `Assoc
-      ([ ( "initial"
-         , `Assoc
-             [ "history_messages", `List [ `String "older turn" ]
-             ; "user_message", `String "inspect the exact requested operation"
-             ; "dynamic_context", `String "current context"
-             ] )
-       ; "completed_tool_calls", `List []
-       ]
-       @ Option.to_list place)
+  let fields =
+    match turn with
+    | Some (context : Masc.Keeper_gate.causal_context) ->
+      Yojson.Safe.Util.to_assoc (context.snapshot ())
+    | None ->
+      [ ( "initial"
+        , `Assoc
+            [ "history_messages", `List [ `String "older turn" ]
+            ; "user_message", `String "inspect the exact requested operation"
+            ; "dynamic_context", `String "current context"
+            ] )
+      ; "completed_tool_calls", `List []
+      ]
   in
+  let request_context = `Assoc (fields @ Option.to_list place) in
   let id =
     match
       Q.submit_pending ~origin:Keeper_approval_origin.unavailable

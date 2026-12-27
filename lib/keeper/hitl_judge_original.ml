@@ -1,14 +1,36 @@
 module Schema = Keeper_structured_output_schema
 
-let system_prompt ~tells_place =
+let system_prompt ~tells_place ~tells_instructions ~tells_results =
   let open Result.Syntax in
   let* input_speaker =
     Prompt_registry.render_prompt_template Prompt_names.judge_input_speaker []
   in
-  let* destination = Keeper_call_destination.explained ~told:tells_place in
+  let* destination =
+    Judge_field.explained ~told:tells_place Prompt_names.judge_destination
+  in
+  let* keeper_instructions =
+    Judge_field.explained ~told:tells_instructions Prompt_names.judge_keeper_instructions
+  in
+  let* results =
+    Judge_field.either
+      ~told:tells_results
+      Prompt_names.judge_effect_results
+      ~untold:Prompt_names.judge_effect_results_unseen
+  in
+  let* read_text =
+    Judge_field.either
+      ~told:tells_results
+      Prompt_names.judge_effect_read_text
+      ~untold:Prompt_names.judge_effect_read_text_unseen
+  in
   Prompt_registry.render_prompt_template
     Prompt_names.judge_effect
-    [ "input_speaker", input_speaker; "destination", destination ]
+    [ "input_speaker", input_speaker
+    ; "destination", destination
+    ; "keeper_instructions", keeper_instructions
+    ; "results", results
+    ; "read_text", read_text
+    ]
 ;;
 
 (* The contract sentence lives in the keeper.hitl_summary.output_contract

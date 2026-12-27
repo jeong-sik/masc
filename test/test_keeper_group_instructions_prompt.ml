@@ -5,6 +5,7 @@
 open Alcotest
 
 module Prompt = Masc.Keeper_unified_prompt
+module Declared = Masc.Keeper_declared_instructions
 module KTP = Masc.Keeper_types_profile
 
 (* The shared Keeper prompt identifies the repository root from a Dune sandbox. *)
@@ -94,8 +95,8 @@ let test_group_name_is_escaped () =
     (contains ~needle:"<group name=\"R&D \"core\"\">" rendered);
   check bool "group body is rendered" true (contains ~needle:"\nShip it.\n</group>" rendered)
 
-(* [member_group] reads the group file under the config root the resolver
-   gives for the workspace, [<base_path>/.masc/config]. *)
+(* The group file is read under the config root the resolver gives for the
+   workspace, [<base_path>/.masc/config]. *)
 let temp_dir () =
   let dir = Filename.temp_file "test_keeper_group_prompt_" "" in
   Unix.unlink dir;
@@ -113,28 +114,26 @@ let with_group_file f =
       (match Keeper_group_config.save_atomic ~config_root (group "Take the task.") with
        | Ok () -> ()
        | Error msg -> failf "save_atomic failed: %s" msg);
-      f (Masc.Workspace.default_config base_path))
+      f base_path)
 
 let declared raw_group =
   { KTP.empty_keeper_profile_defaults with group = raw_group }
 
 let test_member_group_reads_the_named_file () =
-  with_group_file @@ fun config ->
-  match Prompt.member_group ~config ~profile_defaults:(declared (Some "builders")) () with
+  with_group_file @@ fun base_path ->
+  match Declared.group ~base_path (declared (Some "builders")) with
   | Some group ->
     check string "instructions" "Take the task." group.Keeper_group_config.instructions
   | None -> fail "expected the builders group"
 
 let test_member_group_is_none_without_a_readable_group () =
-  with_group_file @@ fun config ->
-  let none label found = check bool label true (Option.is_none found) in
-  none "no group declared"
-    (Prompt.member_group ~config ~profile_defaults:(declared None) ());
-  none "group file is gone"
-    (Prompt.member_group ~config ~profile_defaults:(declared (Some "ghost")) ());
-  none "stored value is not a group id"
-    (Prompt.member_group ~config ~profile_defaults:(declared (Some "Bad Slug")) ());
-  none "no declaration given" (Prompt.member_group ~config ())
+  with_group_file @@ fun base_path ->
+  let none label raw_group =
+    check bool label true (Option.is_none (Declared.group ~base_path (declared raw_group)))
+  in
+  none "no group declared" None;
+  none "group file is gone" (Some "ghost");
+  none "stored value is not a group id" (Some "Bad Slug")
 
 let () =
   run "keeper_group_instructions_prompt"

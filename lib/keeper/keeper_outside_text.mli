@@ -21,6 +21,13 @@ val create :
 
 type decision = Run | Reject of string | Ask of review
 
+val tool_name : review -> string
+(** The tool of the call, by the name the model called. *)
+
+val effect_kind : review -> Outside_text_laws.effect_kind
+(** What the host files the call as. [Writes_outside] is also what it files a tool as
+    whose effect it does not know. *)
+
 val check :
   ?before_review:(unit -> (unit, string) result) ->
   ?approval_requested:bool ->

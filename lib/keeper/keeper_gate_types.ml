@@ -1,7 +1,7 @@
 type causal_context =
   { turn_id : int option
   ; origin : Keeper_approval_origin.t
-  ; snapshot : Yojson.Safe.t
+  ; snapshot : unit -> Yojson.Safe.t
   }
 
 type request =
@@ -20,6 +20,12 @@ type request =
 type destination_look = unit -> Yojson.Safe.t option
 
 let destination_key = "destination"
+let completed_calls_key = "completed_tool_calls"
+let omitted_calls_key = "completed_tool_calls_omitted"
+let ordinary_omitted_key = "ordinary_calls_omitted"
+let only_when_reading_results_key = "only_when_reading_results"
+let returned_key = "returned"
+let tool_description_key = "tool_description"
 
 (* Gate operation vocabulary — the strings the approval store keys on and
    the host replay engine dispatches on. The Gate owns them so that

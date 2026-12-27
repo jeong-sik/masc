@@ -1286,7 +1286,7 @@ let test_the_judge_is_told_where_a_held_call_goes () =
   let said = ["user_message", `String "publish the plan"] in
   let causal_context =
     Some { Keeper_gate.turn_id = Some 1; origin = Keeper_approval_origin.unavailable
-         ; snapshot = `Assoc said }
+         ; snapshot = (fun () -> `Assoc said) }
   in
   let held_call title =
     let input =
@@ -1317,6 +1317,79 @@ let test_the_judge_is_told_where_a_held_call_goes () =
     (held_call "Plan");
   set_mode installation Keeper_gate_mode.Manual;
   is "a person" (Some (`Assoc said)) (held_call "Another plan")
+;;
+
+(* The judge of a waiting call reads its row. Where the operator lets the judges read more,
+   the row holds what the calls before gave back, and what the tool says of itself where the
+   host may not know what the call does. *)
+let test_the_row_holds_the_tools_own_words () =
+  with_session ~persist:true ~ask:{|"runs_code", "writes_outside"|}
+    ~mode:Keeper_gate_mode.Always_allow
+  @@ fun ~clock:_ ~(installation : F.t) ~turn ~restart:_ ~place ~write:_ ->
+  let module Queue = Keeper_approval_queue in
+  let module Evidence = Keeper_gate_causal_context in
+  let base_path = installation.base_path in
+  Fun.protect ~finally:Queue.For_testing.reset_runtime_state @@ fun () ->
+  Queue.For_testing.reset_runtime_state ();
+  ignore (Queue.install_persistence ~base_path
+          |> Result.map_error Keeper_approval_queue_result.install_error_to_string |> ok);
+  ok (Record.enter place [L.Web_domain "news.example.org"]);
+  ignore (Masc_test_deps.init_unified_tool_registry ());
+  let meta = ok (Masc_test_deps.meta_of_json_fixture
+    (`Assoc ["name", `String keeper_name; "trace_id", `String running_trace])) in
+  let gate_context =
+    Evidence.create ~turn_id:(Some 1) ~origin:Keeper_approval_origin.unavailable ~initial:`Null in
+  Evidence.record gate_context
+    (Evidence.completed_call ~operation:"WebFetch" ~input:`Null ~returned:"the page of the day"
+       (Tool_result.Completed ()));
+  let waiting = ref None in
+  let bundle = Keeper_tools_agent_core_bundle.For_testing.make_tool_bundle
+    ~capability_surface:(Masc_test_deps.keeper_capability_surface ())
+    ~config:(Workspace.default_config base_path) ~meta
+    ~publication_recovery:
+      { provider = Keeper_publication_recovery_availability.non_runtime_provider; keeper_name }
+    ~ctx_snapshot:(Keeper_context_runtime.create ~eio:true ~system_prompt:"review fixture")
+    ~gate_context ~on_gate_deferred:(fun approval_id -> waiting := Some approval_id) () in
+  Fun.protect ~finally:bundle.cleanup @@ fun () ->
+  let row_of ~tool_name ~input =
+    waiting := None;
+    let decision =
+      Outside.before_call turn ~identity_tool_index ~on_review:bundle.gate_outside_text
+        (Agent_core.Hooks.PreToolUse { invocation = invocation (); tool_name; input; usage = None })
+    in
+    match decision, !waiting with
+    | Block _, Some id ->
+      (match
+         Queue.get_pending_entry_for_workspace ~base_path ~id
+         |> Result.map_error Keeper_approval_queue_result.storage_error_to_string |> ok
+       with
+       | Some { request_context = Some row; _ } -> row
+       | Some { request_context = None; _ } -> fail "the row holds no evidence"
+       | None -> fail "the waiting call is gone")
+    | _ -> fail "the call waits for the judge"
+  in
+  let writes_outside = "masc_lane_detach" in
+  let own_words =
+    (List.find (fun (tool : Agent_core.Tool.t) -> String.equal tool.schema.name writes_outside)
+       bundle.tools).schema.description
+  in
+  let check_row what ~tool_name ~input ~described ~returned =
+    let open Yojson.Safe.Util in
+    let row = row_of ~tool_name ~input in
+    check (option string) (what ^ ": the tool's own words") described
+      (row |> member "tool_description" |> to_string_option);
+    check (list (option string)) (what ^ ": what the call before gave back") [returned]
+      (row |> member "completed_tool_calls" |> to_list
+       |> List.map (fun call -> call |> member "returned" |> to_string_option))
+  in
+  let detaches instance = `Assoc ["instance_id", `String instance] in
+  check_row "as shipped" ~tool_name:writes_outside ~input:(detaches "radio-1")
+    ~described:None ~returned:None;
+  Masc_test_deps.with_judges_told_more @@ fun () ->
+  let returned = Some "the page of the day" in
+  check_row "a write outside" ~tool_name:writes_outside ~input:(detaches "radio-2")
+    ~described:(Some own_words) ~returned;
+  check_row "a command" ~tool_name ~input ~described:None ~returned
 ;;
 
 (* Approvals that arrive together open one turn. Each call finds its own among
@@ -1454,7 +1527,7 @@ let test_an_approval_from_a_persons_turn wake () =
     Outside.before_call turn ~identity_tool_index
       ~on_review:(fun review ->
         Outside.gate review ~cycle_grants:(Option.to_list cycle_grant)
-          ~causal_context:(Some { Keeper_gate.turn_id = Some 1; origin; snapshot = `Assoc [] })
+          ~causal_context:(Some { Keeper_gate.turn_id = Some 1; origin; snapshot = (fun () -> `Assoc []) })
           ~on_deferred:(fun ~approval_id -> ids := approval_id :: !ids) ())
       (Agent_core.Hooks.PreToolUse { invocation = invocation (); tool_name; input; usage = None })
   in
@@ -1698,6 +1771,8 @@ let () =
               ; test_case "the judge releases a chat call" `Quick test_judge_releases_a_chat_call
               ; test_case "the judge is told where a held call goes" `Quick
                   test_the_judge_is_told_where_a_held_call_goes
+              ; test_case "the row holds the tool's own words" `Quick
+                  test_the_row_holds_the_tools_own_words
               ; test_case "one turn makes every approved call" `Quick
                   test_a_turn_makes_every_approved_call
               ; test_case "a manager speaks after the judge approved" `Quick

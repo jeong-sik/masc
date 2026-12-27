@@ -1,16 +1,17 @@
 // From dashboard/: agent-check -- pnpm exec tsx e2e/theme-gallery.mjs
-// One Chromium process. Each viewport has its own storage, media and session.
+// One browser process. Each journey and viewport has its own storage and media.
 import assert from 'node:assert/strict'
-import { mkdir } from 'node:fs/promises'
+import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { chromium } from 'playwright'
+import { parseArgs } from 'node:util'
+import { chromium, firefox, webkit } from 'playwright'
 import { createServer, preview } from 'vite'
 import { PICTURE_THEMES, COLOR_THEMES, THEMES } from '../src/lib/appearance-names.ts'
 import { ROUTE } from '../src/routes/paths.ts'
 import { DASHBOARD_WORKER_URL } from '../src/shell/notifications/wait-notice.ts'
 import { graphqlOperation } from '../src/test-support/graphql-request.ts'
 import { settingsPagePath } from '../src/workspaces/settings/settings-catalog.ts'
-import { checkChooser, checkNarrowChooser, chooseWithMotion } from './theme-chooser.mjs'
+import { checkChooser, checkNarrowChooser, checkSavedThemes, chooseWithMotion } from './theme-chooser.mjs'
 import { themeFixtures } from './theme-fixtures.mjs'
 import { checkConversations } from './theme-conversations.mjs'
 import { checkDesignBoard } from './theme-design-board.mjs'
@@ -27,6 +28,11 @@ import { checkExtension, inspect, checkButton } from './theme-inspection.mjs'
 import { inspectSchedule } from './schedule-inspection.mjs'
 import { checkMusicScore } from './theme-music-score.mjs'
 
+const { values } = parseArgs({ options: {
+  built: { type: 'boolean' }, browser: { type: 'string', default: 'chromium' },
+} })
+const engine = [chromium, firefox, webkit].find(type => type.name() === values.browser)
+assert(engine, 'Unknown Playwright browser: ' + values.browser)
 const directory = join('..', 'artifacts', 'dashboard', 'looks', new Date().toISOString().replaceAll(':', '-'))
 await mkdir(directory, { recursive: true })
 console.info('Captures', directory)
@@ -128,7 +134,8 @@ async function checkScheduleReturn(page) {
 async function scenario(origin, mobile, journey) {
   const size = mobile ? 'phone' : 'desktop'
   const viewport = mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 }
-  const context = await browser.newContext({ viewport, screen: viewport, isMobile: mobile, hasTouch: mobile,
+  // Firefox takes the touch viewport directly, without mobile meta-viewport emulation.
+  const context = await browser.newContext({ viewport, screen: viewport, hasTouch: mobile, isMobile: mobile && engine !== firefox,
     deviceScaleFactor: journey === 'design-near-twice' ? 2 : 1,
     reducedMotion: mobile ? 'reduce' : 'no-preference', timezoneId: 'Asia/Seoul' })
   try {
@@ -145,7 +152,8 @@ async function scenario(origin, mobile, journey) {
       return route.continue()
     })
     const page = await context.newPage()
-    page.on('pageerror', error => errors.push(String(error)))
+    const label = [engine.name(), size, journey].join(' ')
+    page.on('pageerror', error => errors.push(label + ': ' + error))
     if (journey === 'design') return await checkDesignBoard({ page, origin, size, capture })
     if (journey === 'design-question') return await checkDesignQuestion({ page, origin, size, capture })
     if (journey.startsWith('design-near')) return await checkDesignNear({ page, origin, size, journey, capture })
@@ -172,6 +180,7 @@ async function scenario(origin, mobile, journey) {
     const filter = page.getByTestId('lanes-filter-input')
     const dawn = page.getByTestId('lanes-spotlight-card-dawn')
     await dawn.waitFor()
+    assert.equal(await page.locator('.ap-shell').getAttribute('data-mobile'), String(mobile))
     if (journey === 'patch-plan') return await checkPatchPlan({ page, origin, mobile, capture })
     if (journey === 'flows') return await checkFlowOrders(page, capture)
     if (journey === 'conversation') {
@@ -183,6 +192,18 @@ async function scenario(origin, mobile, journey) {
       await checkStudy({ page, mobile, choose, capture, notify: fixtures.notifyDataset })
       return
     }
+    if (journey === 'saved') {
+      const saved = await checkSavedThemes(page, choose, dawn)
+      await writeFile(join(directory, size + '-saved.json'), JSON.stringify(saved, null, 2))
+      console.info(label, saved.length, 'choices survived reload without a URL override')
+      return
+    }
+    if (journey === 'routes') return await checkRoutes({ page, choose, size, directory, capture, errors })
+    if (journey === 'studio') {
+      await visit(ROUTE.accountProfile, '[data-testid=account-appearance]')
+      return await checkMusicScore(page, choose, directory, size)
+    }
+    if (journey === 'palettes') return await checkCustomPalettes(page, choose, size, capture)
     const original = await inspect(page, mobile)
     assert.equal(original.selected, null)
     await checkChooser(page, () => capture(page, size + '-gallery'))
@@ -273,16 +294,12 @@ async function scenario(origin, mobile, journey) {
       assert.equal((await inspect(page, false)).selected, 'btop')
       await checkWorkshop({ page, size, capture, fixtures })
     }
-    await checkRoutes({ page, choose, size, directory, capture, errors })
-    await checkCustomPalettes(page, choose, size, capture)
     for (const theme of COLOR_THEMES) {
       await choose(theme)
       assert.equal((await inspect(page, mobile)).selected, null)
     }
     await choose('dark')
     assert.equal((await inspect(page, mobile)).background, original.background)
-    await visit(ROUTE.accountProfile, '[data-testid=account-appearance]')
-    await checkMusicScore(page, choose, directory, size)
     await visit(ROUTE.lanes, '.ln-spot-card')
     await capture(page, size + '-default')
     if (mobile) await checkNarrowBar(page)
@@ -298,20 +315,26 @@ async function scenario(origin, mobile, journey) {
 
 try {
   const local = { host: '127.0.0.1', port: 0 }
-  if (process.argv.includes('--built')) {
+  if (values.built) {
     vite = await preview({ preview: local, logLevel: 'error' })
   } else {
     vite = await createServer({ server: { ...local, hmr: false, watch: null }, logLevel: 'error' })
     await vite.listen()
   }
   const origin = `http://127.0.0.1:${vite.httpServer.address().port}`
-  browser = await chromium.launch()
-  for (const journey of ['patch-plan', 'study', 'conversation', 'flows', 'design', 'design-question', 'design-near', 'design-near-twice', 'choices', 'gallery']) {
+  browser = await engine.launch()
+  const runtime = { browser: engine.name(), version: browser.version(), built: Boolean(values.built) }
+  console.info('Theme browser', runtime)
+  await writeFile(join(directory, 'browser.json'), JSON.stringify(runtime, null, 2))
+  for (const journey of ['patch-plan', 'study', 'conversation', 'flows', 'design', 'design-question', 'design-near', 'design-near-twice', 'choices', 'gallery', 'saved', 'palettes', 'studio', 'routes']) {
     for (const mobile of journey === 'flows' ? [false] : [false, true]) {
       try {
         await scenario(origin, mobile, journey)
       } catch (error) {
-        errors.push(error instanceof Error ? error.stack : String(error))
+        const failure = [engine.name(), mobile ? 'phone' : 'desktop', journey,
+          error instanceof Error ? error.stack : String(error)].join(' ')
+        console.error(failure)
+        errors.push(failure)
       }
     }
   }

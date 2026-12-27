@@ -1,5 +1,6 @@
 // All requests in this round stay in the gallery's isolated browser context.
 // Observation events travel through the same stream as the dashboard.
+import { askAgain, checkGuidePrompt } from './theme-study-guide.mjs'
 import assert from 'node:assert/strict'
 import { THEME_PRESETS, isPictureTheme } from '../src/lib/appearance-names.ts'
 import { checkButton, waitForColours } from './theme-inspection.mjs'
@@ -126,6 +127,7 @@ export async function checkStudy({ page, mobile, choose, capture, notify }) {
     return route.fulfill({ json: { instances: [instance], rows: feedback(graded, at) } })
   })
   try {
+    await choose('cult')
     const filter = page.getByTestId('lanes-filter-input')
     await filter.fill('dawn')
     const location = page.url()
@@ -143,6 +145,7 @@ export async function checkStudy({ page, mobile, choose, capture, notify }) {
     const press = name => panel.getByRole('button', { name, exact: typeof name === 'string' }).click()
     announce()
     await start.waitFor()
+    await bar.locator('.study-guide[data-pose=invite][data-picture=cult]').waitFor()
     assert(await filter.evaluate(el => document.activeElement === el), 'An arriving question took focus')
     const viewport = page.viewportSize()
     if (mobile) await page.setViewportSize(smallPhone)
@@ -157,7 +160,7 @@ export async function checkStudy({ page, mobile, choose, capture, notify }) {
     const presets = ['dark', ...THEME_PRESETS.filter(id => id !== 'dark')]
     for (const theme of [...presets, 'palette']) {
       const palette = theme === 'palette' ? await useGalleryPalette(page) : null
-      if (!palette && theme !== 'dark') await choose(theme)
+      if (!palette) await choose(theme)
       await openRound()
       const picked = panel.getByRole('button', { name: /지금 Wiki/ })
       if (theme === 'dark') {
@@ -213,8 +216,11 @@ export async function checkStudy({ page, mobile, choose, capture, notify }) {
         assert.equal(await root.getAttribute('data-theme-preset'), theme)
         assert.equal(await root.getAttribute('data-dashboard-look'), isPictureTheme(theme) ? theme : null)
       }
+      await checkGuidePrompt({ panel, picture: palette?.base ?? theme, prompt: reading.prompt, pose: 'answer' })
+      if (theme === 'cult') await askAgain({ page, panel, picked, reading, capture, size })
       await capture(page, size + '-study-' + theme)
-      if (!palette) {
+      if (palette) await picked.focus()
+      else {
         await press('나중에 계속')
         await panel.waitFor({ state: 'detached' })
       }
@@ -223,22 +229,33 @@ export async function checkStudy({ page, mobile, choose, capture, notify }) {
     await page.waitForFunction(() => !document.documentElement.hasAttribute('data-dashboard-look'))
     if (mobile) await page.setViewportSize(smallPhone)
     await fits(panel)
+    await panel.locator('.study-guide').waitFor({ state: 'detached' })
+    const selected = panel.getByRole('button', { name: reading.choices[0].label, pressed: true })
+    assert(await selected.evaluate(el => document.activeElement === el), 'Contrast changed the focused answer')
     await capture(page, size + '-study-contrast')
     await reachable(panel.getByRole('button', { name: /다음 문제/ }))
     await page.emulateMedia({ contrast: 'no-preference' })
     await page.waitForFunction(() => document.documentElement.hasAttribute('data-dashboard-look'))
     await press(/다음 문제/)
-    await panel.getByRole('textbox').fill(words)
+    const writingField = panel.getByRole('textbox')
+    await writingField.fill(words)
+    const picture = await page.locator('html').getAttribute('data-dashboard-look')
+    assert(picture, 'The custom palette restored its picture')
+    await checkGuidePrompt({ panel, picture, prompt: writing.prompt, pose: 'answer' })
+    assert(await writingField.evaluate(el => document.activeElement === el))
     assert.equal(reads, 0, 'Opening a question or editing an answer fetched its solution')
     assert.deepEqual(posts, [])
     await reachable(panel.getByRole('button', { name: '제출하고 풀이 보기' }))
     await capture(page, size + '-study-writing')
     await press('제출하고 풀이 보기')
     await panel.locator('[data-verdict=awaiting_judgment]').waitFor()
+    await panel.locator('.study-round .study-guide[data-pose=waiting]').waitFor()
+    await capture(page, size + '-study-waiting')
     assert.deepEqual(posts, [{ ...target, answers }])
     graded = true
     notify({ dataset: 'lane_addons', instance_id: address.instance_id })
     await panel.locator('[data-verdict=correct]').waitFor()
+    await panel.locator('.study-round .study-guide[data-pose=review]').waitFor()
     await fits(panel)
     await capture(page, size + '-study-grade')
     await press('전체 기록')
@@ -247,15 +264,22 @@ export async function checkStudy({ page, mobile, choose, capture, notify }) {
     await capture(page, size + '-study-score')
     await press(/Wiki의 변경 이력 .*복습/)
     await panel.locator('.study-options').waitFor()
+    const practice = panel.locator('.study-recall')
+    await practice.locator('.study-guide[data-pose=ask]').waitFor()
+    await capture(page, size + '-study-recall')
     assert.equal(await panel.getByText(wikiQuote, { exact: true }).count(), 0)
     await press(reading.choices[1].label)
+    await practice.locator('.study-guide[data-pose=answer]').waitFor()
     await press('답과 근거 보기')
+    await practice.locator('.study-guide[data-pose=review]').waitFor()
     await panel.getByText(wikiQuote, { exact: true }).waitFor()
     await fits(panel)
     await capture(page, size + '-study-source')
     await press('기억났어요')
     const progress = panel.getByRole('progressbar', { name: '이번 복습' })
     assert.equal(await progress.evaluate(el => el.value), 1)
+    await practice.locator('.study-guide[data-pose=done]').waitFor()
+    await capture(page, size + '-study-done')
     await press('닫기')
     await panel.waitFor({ state: 'detached' })
     assert.equal(page.url(), location)

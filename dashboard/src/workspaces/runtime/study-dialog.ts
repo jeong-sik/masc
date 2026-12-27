@@ -51,8 +51,6 @@ function Round({ ask }: { ask: LaneAddonAskRow }) {
       <span className="sr-only">${i + 1}번 문제${mark && ` · ${mark.label}`}</span>`,
   }))
   if (!question) return html`<p role="alert">질문을 읽지 못했습니다.</p>`
-  const pose = !steps[index]?.mark ? 'ask'
-    : draft.get(question.questionId)?.isSkipped ? 'skip' : 'answer'
   return html`
     ${ask.study && error && html`<p className="study-error" role="alert">${error}</p>`}
     ${!current && !sending && (settled || read.kind === 'failed') && html`<div role="status" className="study-line">
@@ -80,7 +78,7 @@ function Round({ ask }: { ask: LaneAddonAskRow }) {
           ? `답하면 Keeper ${ask.keeper.name}에게도 전합니다.`
           : `Keeper ${ask.keeper.name} 대신 묻지만 답은 Add-on에만 갑니다.`}</p>`}
         <${AskQuestionEditor} questions=${[question]} draft=${draft} locked=${editingLocked}
-          study=${{ guide: html`<${StudyGuide} pose=${pose} />` }}
+          study=${{ guide: html`<${StudyGuide} pose=${steps[index]?.mark?.kind ?? 'ask'} />` }}
           choiceOrWords=${true} isOver=${settled && !current} onAnswer=${answer} />
       </div>
       <div className="study-line study-actions">

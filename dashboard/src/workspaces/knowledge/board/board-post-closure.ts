@@ -39,7 +39,7 @@ export function BoardPostClosure(props: {
     : { kind: 'close', revision: props.revision, summary: '', successor: '' })
   const sending = closing || reopening
   const action = draft.kind === 'close' ? '글 닫기' : '글 다시 열기'
-  const { begin, form, clearFailure, notice } = useBoardAuthorWrite(action, props.onDone)
+  const { begin, form, clearFailure, notice, confirmedThread } = useBoardAuthorWrite(action, props.onDone)
   const changed = props.revision !== draft.revision
   const empty = draft.kind === 'close' && draft.summary.trim() === ''
   const send = (event: FormEvent) => {
@@ -85,7 +85,7 @@ export function BoardPostClosure(props: {
         </label>
       ` : html`<span className="kn-body-sm">다시 열면 닫을 때 남긴 요약과 연결이 사라집니다. 새 댓글을 받습니다.</span>`}
       ${notice}
-      ${changed && !sending && html`
+      ${changed && !sending && confirmedThread && html`
         <div className="kn-notice kn-notice--info" role="status">
           작성 중에 글이 바뀌었습니다. 현재 내용을 확인하세요.
           ${props.closed === (draft.kind === 'reopen') && html`
@@ -97,7 +97,7 @@ export function BoardPostClosure(props: {
         </div>
       `}
       <div className="kn-actions">
-        <button type="submit" className="btn-primary" disabled=${sending || empty || changed}>
+        <button type="submit" className="btn-primary" disabled=${!confirmedThread || sending || empty || changed}>
           ${draft.kind === 'close' ? '닫기 확인' : '다시 열기 확인'}
         </button>
         <button type="button" className="btn-ghost" disabled=${sending} onClick=${props.onDone}>취소</button>

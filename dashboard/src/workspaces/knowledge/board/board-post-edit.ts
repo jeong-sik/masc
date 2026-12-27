@@ -38,7 +38,7 @@ export function BoardPostEdit(props: {
   const { current } = props
   const [draft, setDraft] = useState<Draft>(() => ({ base: current, title: current.title, body: current.body }))
   const [commit, sending] = useMutation<BoardPostEditMutation>(editMutation)
-  const { begin, form, clearFailure, notice } = useBoardAuthorWrite('글 수정', props.onDone)
+  const { begin, form, clearFailure, notice, confirmedThread } = useBoardAuthorWrite('글 수정', props.onDone)
   const changed = current.revision !== draft.base.revision
   const empty = draft.title.trim() === '' || draft.body.trim() === ''
   const same = draft.title === current.title && draft.body === current.body
@@ -125,7 +125,7 @@ export function BoardPostEdit(props: {
           onInput=${(event: ChangeEvent<HTMLTextAreaElement>) => setDraft({ ...draft, body: event.currentTarget.value })} />
       </label>
       ${notice}
-      ${changed && !sending && html`
+      ${changed && !sending && confirmedThread && html`
         <div className="kn-notice kn-notice--info kn-stack-1">
           <span role="status">수정 중에 글이 바뀌었습니다. 저장된 글과 수정본을 확인하세요.</span>
           ${compare('title', '제목')}
@@ -135,7 +135,7 @@ export function BoardPostEdit(props: {
         </div>
       `}
       <div className="kn-actions">
-        <button type="submit" className="btn-primary" disabled=${sending || changed || same || empty}>수정 저장</button>
+        <button type="submit" className="btn-primary" disabled=${!confirmedThread || sending || changed || same || empty}>수정 저장</button>
         <button type="button" className="btn-ghost" disabled=${sending} onClick=${props.onDone}>수정 취소</button>
       </div>
     </form>

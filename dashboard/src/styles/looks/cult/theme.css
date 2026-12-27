@@ -1,18 +1,4 @@
 /* The altar combines a near-black ink line, warm bone, velvet and bright wax. */
-@font-face {
-  font-family: 'Dashboard Germania';
-  src: url('../../../assets/fonts/germ.woff2') format('woff2');
-  font-display: swap;
-  font-weight: 400 900;
-}
-
-@font-face {
-  font-family: 'Dashboard Bagel';
-  src: url('../../../assets/fonts/bagel.woff2') format('woff2');
-  font-display: swap;
-  font-weight: 400 900;
-}
-
 :root[data-dashboard-look="cult"] {
   --bg-0: oklch(0.176 0.044 346);
   --bg-1: oklch(0.218 0.059 348);

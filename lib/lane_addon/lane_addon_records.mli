@@ -21,8 +21,6 @@ type grant =
       (** The pull requests that merged a registered repository's
           default-branch commits, with their reviews, read from GitHub. *)
 
-val source_id : grant -> string
-
 val grants_of_binding : Yojson.Safe.t -> (grant list, string) result
 (** The grants of a binding object, read without asking who owns it. No
     [records] key is no grant. Every

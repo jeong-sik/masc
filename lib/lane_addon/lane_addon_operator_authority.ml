@@ -66,8 +66,7 @@ let admit_with ~workspace ~configuration (d : Lane_addon_config.declaration) aut
 
 (* An unmarked refusal names the operator's line only
    when the line would lift it, that is when the same checks pass with the
-   authority a marked file of this visibility gets. A marked Keeper_only file
-   still reads as its Keeper, so its record grant is refused either way. *)
+   authority a marked file of this visibility gets. *)
 let admit_declared ~workspace ~configuration (d : Lane_addon_config.declaration) visibility authority =
   match admit_with ~workspace ~configuration d authority with
   | Ok () -> Ok ()

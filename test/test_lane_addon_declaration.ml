@@ -262,6 +262,10 @@ visibilities = ["public"]
         ["keeper.toml"; "anonymous.toml"]);
     let operator_bytes = with_records "operator-records" in
     ignore (save config (request ~mode:"create" ~file_name:"operator.toml" operator_bytes));
+    let keeper_opens leaf = Runtime.read_declaration ~caller:"editor-keeper" ~config
+      (`Assoc ["source_path", `String (Filename.concat directory leaf)]) in
+    check bool "a Keeper who opens it by path gets the answer of a file that is not there" true
+      (Result.is_error (keeper_opens "absent.toml") && keeper_opens "operator.toml" = keeper_opens "absent.toml");
     let current = read config directory "operator.toml" in
     check bool "Keeper edit that keeps the operator's record grant is refused" false
       (keeper_save ~revision:(text "source_revision" current) ~mode:"save" "operator.toml"
@@ -1063,28 +1067,30 @@ let test_removed_line_stops_a_host_process_the_pass_cannot_apply () =
     (match Lane_addon_store.remove_binding store ~instance_id:unreadable_id with
      | Ok () -> () | Error message -> fail message))
 
-(* The operator's line is named only where it would lift the refusal. A marked
-   Keeper_only file still reads as its Keeper, so its record grant stays
-   refused. *)
-let test_operator_line_is_named_only_where_it_lifts_the_refusal () =
-  with_fixture (fun _clock config directory root started ->
+(* What a record grant opens is the operator's alone, so a declaration that
+   holds one runs only with the operator's line. With it the worker reads as
+   the operator, also beside an upstream that one Keeper reads. *)
+let test_record_grants_run_only_with_the_operators_line () =
+  with_fixture (fun clock config directory root started ->
     write (Filename.concat directory "inbox.toml") (private_declaration ~root ~id:"inbox" "keeper-a");
     let records = {|[[binding.records]]
 source_id = "notes"
 kind = "board"
 visibilities = ["public"]
 |} in
-    let shared = Filename.concat directory "shared-records.toml" in
-    write shared (declaration ~id:"shared-records" () ^ records);
-    let private_ = Filename.concat directory "private-records.toml" in
-    write private_ ("operator_authority = true\n" ^ reading ~id:"private-records" ["inbox"] ^ records);
+    let unmarked = Filename.concat directory "unmarked-records.toml" in
+    write unmarked (declaration ~id:"unmarked-records" () ^ records);
+    let marked = Filename.concat directory "marked-records.toml" in
+    write marked ("operator_authority = true\n" ^ reading ~id:"marked-records" ["inbox"] ^ records);
     let result = reconcile config directory in
-    let refused = "only an operator-owned declaration may hold record grants" in
-    check (Alcotest.list Alcotest.string) "a Shared grant names the line that lifts it"
-      [refused ^ "; only the operator allows it, with operator_authority = true"] (issue_for result shared);
-    check (Alcotest.list Alcotest.string) "a Keeper_only grant does not name a line that would not lift it"
-      [refused] (issue_for result private_);
-    check int "nothing started" 0 (List.length !started))
+    check (Alcotest.list Alcotest.string) "the unmarked declaration is refused with the line it needs"
+      ["a binding that reads an operator-only source requires operator_authority = true"]
+      (issue_for result unmarked);
+    check (Alcotest.list Alcotest.string) "the marked declaration has no issue" [] (issue_for result marked);
+    await clock (fun () -> List.length !started = 1);
+    check string "its worker reads as the operator" "operator_configuration" (reads_as config);
+    check string "and only the operator reads the worker" "operator"
+      (one_live config |> member "visibility" |> text "kind"))
 
 (* RFC lane-declaration-operator-authority 3.5: a marked file is the
    operator's, so nobody else's Detach removes it. *)
@@ -1181,6 +1187,16 @@ tab_id = 4
 target_id = "secret-target"
 environment = "secret-env"
 request_id = "secret-req"
+|} secret_snap in
+    (* Record grants read what not everyone may read, so they make a
+       declaration the operator's alone. *)
+    let granted_toml = {|id = "granted"
+enabled = false
+operator_authority = true
+run_id = "editor-world"
+manifest_path = "../../package.toml"
+[binding]
+sources = []
 [[binding.records]]
 source_id = "notes"
 kind = "board"
@@ -1197,7 +1213,7 @@ kind = "wiki"
 source_id = "prs"
 kind = "github_pulls"
 repository_id = "masc-private"
-|} secret_snap in
+|} in
     let missing_upstream_toml = {|id = "missing-upstream"
 enabled = false
 run_id = "editor-world"
@@ -1216,6 +1232,7 @@ selection = "latest_completed"
       ignore (save config (request ~mode:"create" ~file_name:name bytes)))
       [ "producer.toml", producer_toml
       ; "shared.toml", shared_toml
+      ; "granted.toml", granted_toml
       ; "missing.toml", missing_upstream_toml
       ; "keeper-a.toml", keeper_only "keeper-a"
       ; "keeper-b.toml", keeper_only "keeper-b"
@@ -1235,8 +1252,8 @@ selection = "latest_completed"
     (* Operator receives all declarations, including full unprojected binding
        and visibility = null when an upstream lane_output producer is absent. *)
     let op_decls = declarations_for ~access:Lane_addon_sources.Operator_configuration () in
-    check (Alcotest.list string) "operator sees all 6 disabled declarations"
-      [ "keeper-a-only"; "keeper-b-only"; "missing-upstream"; "operator-only"; "producer"; "shared-decl" ]
+    check (Alcotest.list string) "operator sees all 7 disabled declarations"
+      [ "granted"; "keeper-a-only"; "keeper-b-only"; "missing-upstream"; "operator-only"; "producer"; "shared-decl" ]
       (decl_ids op_decls);
     let op_shared = find_decl "shared-decl" op_decls in
     check string "operator title" "Editor fixture" (text "title" op_shared);
@@ -1248,7 +1265,9 @@ selection = "latest_completed"
     check string "operator keeps custom binding field" "op-only-secret" (text "secret_token" op_binding);
     let op_snap = list "sources" op_binding |> List.find (fun s -> text "source_id" s = "snap") in
     check string "operator keeps snapshot_file path" secret_snap (text "path" op_snap);
-    let op_repo = list "records" op_binding |> List.find (fun r -> text "source_id" r = "repo") in
+    let op_granted = find_decl "granted" op_decls in
+    check_json "operator granted visibility" (`Assoc ["kind", `String "operator"]) (member "visibility" op_granted);
+    let op_repo = list "records" (member "binding" op_granted) |> List.find (fun r -> text "source_id" r = "repo") in
     check_json "operator keeps repository paths" (`List [`String "lib/secret/"]) (member "paths" op_repo);
     let op_missing = find_decl "missing-upstream" op_decls in
     check string "missing upstream still has title" "Editor fixture" (text "title" op_missing);
@@ -1265,12 +1284,7 @@ selection = "latest_completed"
             ; `Assoc ["source_id", `String "msx"; "kind", `String "msx_capture"]
             ; `Assoc ["source_id", `String "dos"; "kind", `String "dos_capture"]
             ; `Assoc ["source_id", `String "web"; "kind", `String "browser_document";
-                      "installation_id", `String "browser-addon"] ]
-        ; "records", `List
-            [ `Assoc ["source_id", `String "notes"; "kind", `String "board"]
-            ; `Assoc ["source_id", `String "repo"; "kind", `String "repository"]
-            ; `Assoc ["source_id", `String "wiki"; "kind", `String "wiki"]
-            ; `Assoc ["source_id", `String "prs"; "kind", `String "github_pulls"] ] ] in
+                      "installation_id", `String "browser-addon"] ] ] in
     let assert_shared_projected label decls =
       let shared = find_decl "shared-decl" decls in
       check string (label ^ " title") "Editor fixture" (text "title" shared);
@@ -1280,7 +1294,7 @@ selection = "latest_completed"
       check_json (label ^ " projects binding to minimal rack-wiring fields")
         expected_shared_projection (member "binding" shared);
       let prod = find_decl "producer" decls in
-      check_json (label ^ " omits empty records key and custom binding keys")
+      check_json (label ^ " omits custom binding keys")
         (`Assoc ["sources", `List []]) (member "binding" prod) in
     (* Unauthenticated sees only shared declarations with projected binding. *)
     let anon_decls = declarations_for ~access:Lane_addon_sources.Unauthenticated () in
@@ -1289,7 +1303,7 @@ selection = "latest_completed"
     assert_shared_projected "unauthenticated" anon_decls;
     (* Foreign keeper sees only shared declarations. *)
     let kc_decls = declarations_for ~caller:"keeper-c" ~access:(Lane_addon_sources.Keeper "keeper-c") () in
-    check (Alcotest.list string) "keeper-c sees neither private, operator-only nor missing-upstream declarations"
+    check (Alcotest.list string) "keeper-c sees no private, operator-only, granted or missing-upstream declaration"
       [ "producer"; "shared-decl" ] (decl_ids kc_decls);
     assert_shared_projected "keeper-c" kc_decls;
     (* Owning keeper sees shared + own Keeper_only declaration, both with
@@ -1393,8 +1407,8 @@ let () = run "Lane declaration editing" ["webhook ingress",[
     test_inherited_visibility_does_not_grant_keeper_authority;
   test_case "removed line stops a host process the pass cannot apply" `Quick
     test_removed_line_stops_a_host_process_the_pass_cannot_apply;
-  test_case "operator line is named only where it lifts the refusal" `Quick
-    test_operator_line_is_named_only_where_it_lifts_the_refusal;
+  test_case "record grants run only with the operator's line" `Quick
+    test_record_grants_run_only_with_the_operators_line;
   test_case "only the operator removes a marked declaration" `Quick
     test_only_the_operator_removes_a_marked_declaration;
   test_case "non-operator cannot run host_process or read outside snapshot_file" `Quick

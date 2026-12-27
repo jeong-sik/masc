@@ -422,6 +422,28 @@ class CallsInOcaml(unittest.TestCase):
         assert isinstance(kept, dict)
         self.assertEqual((kept["stopped"], kept["receipt"]), ("preparation_unconfirmed", None))
 
+    def test_a_receipt_survives_preemption_during_shift_alarm_cleanup(self) -> None:
+        [posted] = self.done([self.signals("handover", SignalKind.SHIFT_PREPARE)])
+        assert isinstance(posted, dict)
+        signal_id = posted["id"]
+        assert isinstance(signal_id, str)
+        with answering(Masc(["kept"])) as server:
+            [answer] = self.done([["preempt on answer", str(self.workspace), server.server_port,
+                                   signal_id, DAWN - 30.0, DAWN]])
+        self.assertEqual([json.loads(body)["delivery_id"] for _, _, _, body in server.calls], [signal_id])
+        self.assertEqual(answer, ["arrived", True, None])
+
+        # A new driver opens the file. The first real receipt is already
+        # durable and cannot be replaced by a repeated acknowledgement.
+        duplicate, saved, watched = self.done([
+            ["delivered", signal_id, "duplicate", DAWN + 1.0],
+            ["signal", signal_id], ["watched", [signal_id]],
+        ])
+        self.assertIs(duplicate, False)
+        assert isinstance(saved, dict)
+        event = patchbay_signal.event_id(STATION, "cue", signal_id)
+        self.assertEqual((saved["receipt"], saved["stopped"], watched), (event, None, {}))
+
     def test_a_second_attempt_waits_longer(self) -> None:
         slow = f"after {PATIENCE + 1}"
         with answering(Masc([slow, slow])) as server:

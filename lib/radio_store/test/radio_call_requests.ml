@@ -23,8 +23,33 @@ let ended ended =
     | Line.Called { outcome = said; counts; trouble } -> outcome said, counts, trouble in
   `List [ `String word; `Bool counts; Radio_shift_requests.or_null (fun trouble -> `String trouble) trouble ]
 
+(* The response has returned when it cancels the shift alarm. Commit a
+   preemption during that alarm's cleanup, before the race can return.
+   Yield behind the stop waiter we just woke, without sleeping or polling.
+   The HTTP client's own timeouts still use the real clock. *)
+let preempt_on_answer db kept clock ~at ~deadline send =
+  let stop, cancel = Eio.Promise.create () in
+  let interrupted = ref (Ok false) in
+  let preempt () =
+    Eio.Cancel.protect (fun () ->
+      interrupted := Radio_store.Database.transaction db (fun writer ->
+        Signals.interrupt writer kept Preempted);
+      Eio.Promise.resolve cancel ();
+      Eio.Fiber.yield ()) in
+  let module Alarm = struct
+    type t = unit
+    type time = float
+    let now () = at
+    let sleep_until () instant =
+      if Float.equal instant deadline then Fun.protect ~finally:preempt Eio.Fiber.await_cancel
+      else Eio.Time.sleep clock (instant -. at)
+  end in
+  let result = send (Eio.Resource.T ((), Eio.Time.Pi.clock (module Alarm))) stop in
+  let* committed = !interrupted in
+  if committed then result else Error "the preparation was not interrupted before settlement"
+
 (* [back]: MASC connects again during the call. *)
-let deliver db line id ~now ~back =
+let deliver ?preempt_at db line id ~now ~back =
   let connected = ref 0 in
   let connections () =
     if back then incr connected;
@@ -34,7 +59,11 @@ let deliver db line id ~now ~back =
   Eio_main.run (fun env ->
     Eio.Switch.run (fun sw ->
       Masc_http_client.with_scoped_pool ~sw ~env (fun () ->
-        Line.deliver (Eio.Stdenv.clock env) db line ~now:(fun () -> now) ~connections kept)))
+        let clock = Eio.Stdenv.clock env in
+        let send ?stop clock = Line.deliver clock db line ~now:(fun () -> now) ~connections ?stop kept in
+        match preempt_at with
+        | None -> send clock
+        | Some deadline -> preempt_on_answer db kept clock ~at:now ~deadline (fun clock stop -> send ~stop clock))))
 
 (* Hold the preempting writer until the preparation has an HTTP answer.
    The second generation read is between receipt and its transaction.
@@ -90,6 +119,9 @@ let dispatch db line make_station =
     | Ok result -> result)
 
 let act db = function
+  | `List [ `String "preempt on answer"; `String workspace; `Int port; `String id; `Float now; `Int start ] ->
+    Result.map ended
+      (deliver ~preempt_at:(float_of_int start) db { Line.workspace; port; installation = "radio" } id ~now ~back:false)
   | `List [ `String "dispatch"; `String workspace; `Int port ] ->
     Result.map (fun () -> `Null) (dispatch db { Line.workspace; port; installation = "radio" } (fun _ -> Ok normally))
   | `List [ `String "refuse interrupted receipt"; `String workspace; `Int port ] ->

@@ -61,6 +61,10 @@ val toggle_board_pin : now:Clock.Mono.t -> Model.t -> Model.t * Cmd.t list
 val dismiss_keeper_chat_errors :
   now:Clock.Mono.t -> keeper:string -> Model.t -> Model.t * Cmd.t list
 
+val take_back_message : keeper:string -> Model.t -> Model.t option
+(** {!Drafts.take_back} for the Keeper the message box then writes to. The error
+    of the message's stream goes too. *)
+
 val step_artifact_search :
   now:Clock.Mono.t -> delta:int -> Model.t -> Model.t * Cmd.t list
 

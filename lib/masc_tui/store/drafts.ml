@@ -18,6 +18,12 @@ type tx_state =
   | Delivered
   | Failed_retryable of { reason : string }
 
+type returned_message = {
+  request_id : string;
+  body : string;
+  files : Wire_attachment.t list;
+}
+
 type pending_message = {
   request_id : string;
   keeper : string;
@@ -37,6 +43,7 @@ type keeper_draft = {
   preferred_mode : delivery_mode;
   attachments : Wire_attachment.t list;
   uploading_count : int;
+  returned : returned_message option;
 }
 
 type voice_phase =
@@ -111,6 +118,7 @@ let empty_keeper_draft =
     preferred_mode = Mode_follow_up;
     attachments = [];
     uploading_count = 0;
+    returned = None;
   }
 
 let empty =
@@ -156,6 +164,19 @@ let absence_notice (tx : pending_message) =
   | None -> Say.make ~ko:"상태 기록 없음 · 전송 결과 미확인" ~en:"No status record · delivery unconfirmed"
   | Some _ -> Say.make ~ko:"이전에 접수됨 · 현재 상태 기록 없음" ~en:"Previously accepted · no current status record"
 
+let unsent_notice (tx : pending_message) =
+  match tx.state with
+  | No_operation_record -> Some (absence_notice tx)
+  | Failed_retryable { reason } ->
+      Some (Say.make ~ko:("전송 실패: " ^ reason) ~en:("Send failed: " ^ reason))
+  | Queued
+  | Sending
+  | Pending_processing
+  | Confirming_delivery
+  | Interrupting
+  | Delivered ->
+      None
+
 let tx_state_label = function
   | Queued -> Masc_tui_ui.Composer.pending_tx_label Tx_queued
   | Sending -> Masc_tui_ui.Composer.pending_tx_label Tx_sending
@@ -180,15 +201,20 @@ let draft_for ~keeper t =
 
 let current_draft t = draft_for ~keeper:(target_keeper_key t) t
 
+let holds_nothing (d : keeper_draft) =
+  String.equal d.text "" && d.attachments = []
+
 let draft_is_completely_empty (d : keeper_draft) =
-  String.equal d.text ""
-  && d.attachments = []
+  holds_nothing d
   && d.uploading_count <= 0
   && equal_delivery_mode d.preferred_mode Mode_follow_up
 
 let with_keeper_draft ?(reset_popup = true) ~keeper f t =
   let prev = draft_for ~keeper t in
   let next = f prev in
+  (* What is written in an emptied box is a new message, also when it says
+     what the last one said. *)
+  let next = if holds_nothing next then { next with returned = None } else next in
   let by_keeper =
     if draft_is_completely_empty next then String_map.remove keeper t.by_keeper
     else String_map.add keeper next t.by_keeper
@@ -254,9 +280,7 @@ let set_focus focused t =
     }
 let is_focused t = t.focused
 
-let has_non_empty_draft t =
-  let d = current_draft t in
-  (not (String.equal d.text "")) || d.attachments <> []
+let has_non_empty_draft t = not (holds_nothing (current_draft t))
 
 let current_draft_is_multiline t =
   String.contains (current_draft t).text '\n'
@@ -326,7 +350,8 @@ let clear_current_draft_all t =
     (fun d -> { d with text = ""; cursor = 0; attachments = [] })
     t
 
-let set_keeper_draft_slot ~keeper ~text ~cursor ~attachments ~uploading_count t =
+let set_keeper_draft_slot ?returned ~keeper ~text ~cursor ~attachments
+    ~uploading_count t =
   with_keeper_draft ~reset_popup:true ~keeper
     (fun d ->
       {
@@ -335,6 +360,7 @@ let set_keeper_draft_slot ~keeper ~text ~cursor ~attachments ~uploading_count t 
         cursor = Text_util.clamp_utf8_cursor text cursor;
         attachments;
         uploading_count = Int.max 0 uploading_count;
+        returned;
       })
     t
 
@@ -457,9 +483,17 @@ let enqueue_submission ~now ~keeper ~mode t =
   if d.uploading_count > 0 then None
   else if String.equal (String.trim d.text) "" && d.attachments = [] then None
   else
-    let request_id = fresh_request_id "chat" t.next_request_seq in
-    let next_seq =
-      if t.next_request_seq = Int.max_int then 1 else t.next_request_seq + 1
+    (* The server runs a request once and refuses its id with other words, so
+       only an unchanged message goes out under the id it had. *)
+    let request_id, next_seq =
+      match d.returned with
+      | Some back
+        when String.equal back.body d.text
+             && List.equal Wire_attachment.equal back.files d.attachments ->
+          (back.request_id, t.next_request_seq)
+      | Some _ | None ->
+          ( fresh_request_id "chat" t.next_request_seq
+          , if t.next_request_seq = Int.max_int then 1 else t.next_request_seq + 1 )
     in
     let msg : pending_message =
       {
@@ -475,7 +509,9 @@ let enqueue_submission ~now ~keeper ~mode t =
         updated_at = now;
       }
     in
-    let cleared = { d with text = ""; cursor = 0; attachments = [] } in
+    let cleared =
+      { d with text = ""; cursor = 0; attachments = []; returned = None }
+    in
     let by_keeper =
       if draft_is_completely_empty cleared then String_map.remove keeper t.by_keeper
       else String_map.add keeper cleared t.by_keeper
@@ -665,27 +701,50 @@ let remove_tx ~request_id t =
   in
   { t with pending_txs }
 
+let is_unsent_of ~keeper (m : pending_message) =
+  String.equal m.keeper keeper && Option.is_some (unsent_notice m)
+
 let dismiss_notices_for_keeper ~keeper t =
-  let removed = ref 0 in
-  let pending_txs =
-    List.filter
-      (fun (m : pending_message) ->
-        if String.equal m.keeper keeper then
-          match m.state with
-          | No_operation_record | Failed_retryable _ ->
-              incr removed;
-              false
-          | Queued
-          | Sending
-          | Pending_processing
-          | Confirming_delivery
-          | Interrupting
-          | Delivered ->
-              true
-        else true)
-      t.pending_txs
+  let dismissed, pending_txs =
+    List.partition (is_unsent_of ~keeper) t.pending_txs
   in
-  ({ t with pending_txs }, !removed)
+  ({ t with pending_txs }, List.length dismissed)
+
+let newest_unsent ~keeper t =
+  List.fold_left
+    (fun newest m -> if is_unsent_of ~keeper m then Some m else newest)
+    None t.pending_txs
+
+let take_back ~keeper t =
+  newest_unsent ~keeper t
+  |> Option.map (fun (tx : pending_message) ->
+         let written = draft_for ~keeper t in
+         let text =
+           [ tx.body; written.text ]
+           |> List.filter (fun part -> not (String.equal part ""))
+           |> String.concat "\n\n"
+         in
+         (* The server refuses a message that has one file twice. *)
+         let attachments =
+           List.fold_left
+             (fun files file -> append_unique_attachment file files)
+             tx.attachments written.attachments
+         in
+         (* A request the server has accepted once does not run again. *)
+         let returned =
+           match tx.operation_id with
+           | None when holds_nothing written ->
+               Some
+                 {
+                   request_id = tx.request_id;
+                   body = tx.body;
+                   files = tx.attachments;
+                 }
+           | None | Some _ -> None
+         in
+         remove_tx ~request_id:tx.request_id t
+         |> with_keeper_draft ~keeper (fun d ->
+                { d with text; cursor = String.length text; attachments; returned }))
 
 let active_tx_priority = function
   | Interrupting -> Some 0

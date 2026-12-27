@@ -101,7 +101,15 @@ let press ~now (m : Model.t) (norm : Keymap.Input.key_event) =
     let between_lines =
       unmodified && Drafts.current_draft_is_multiline m.drafts
     in
-    if between_lines && is_key Keymap.Input.Up then write (Move Line_up)
+    let takes_back =
+      unmodified && is_key Keymap.Input.Up
+      && not (Drafts.has_non_empty_draft m.drafts)
+    in
+    if takes_back then
+      ( Update_action_steps.take_back_message ~keeper:(Model.target_keeper_key m) m
+        |> Option.value ~default:m
+      , [] )
+    else if between_lines && is_key Keymap.Input.Up then write (Move Line_up)
     else if between_lines && is_key Keymap.Input.Down then
       write (Move Line_down)
     else

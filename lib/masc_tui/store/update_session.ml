@@ -574,17 +574,7 @@ let transition_auth_session ~server_starting ~now ~(next_session : Rbac.auth_ses
     let sync_cmd =
       Cmd.Sync_streams { epoch = next.epoch; streams = Subscriptions.plan next }
     in
-    let detached =
-      next.drafts.pending_txs
-      |> List.filter_map (fun (tx : Drafts.pending_message) ->
-             if tx.state = Drafts.Confirming_delivery then Some tx.keeper
-             else None)
-      |> List.sort_uniq String.compare
-      |> List.concat_map (fun keeper ->
-             View_fetches.chat_status_fetches ~keeper next)
-    in
-    let boot_cmds = View_fetches.bootstrap_fetches next @ detached in
-    (next, sync_cmd :: boot_cmds)
+    (next, sync_cmd :: View_fetches.bootstrap_fetches next)
   else ({ m with auth_session = next_session }, [])
 
 let apply_auth_session_transition = transition_auth_session ~server_starting:None

@@ -589,6 +589,23 @@ let unsettled_message_reads (m : Model.t) =
   |> List.concat_map (fun keeper ->
          chat_status_requests ~queue_view:false ~keeper m)
 
+(* How each of the messages stands whose stream ended before it said so. The
+   server is at work on the other unsettled ones, and the chat asks this each
+   time it is planned. *)
+let confirming_message_reads messages =
+  List.filter_map
+    (fun (tx : Drafts.pending_message) ->
+      if Drafts.equal_tx_state tx.state Drafts.Confirming_delivery then
+        let operation_id = Option.value tx.operation_id ~default:tx.request_id in
+        Some (Cmd.Get_chat_status { keeper = tx.keeper; operation_id })
+      else None)
+    messages
+
+let confirming_message_fetches (m : Model.t) =
+  confirming_message_reads m.drafts.pending_txs
+  |> List.map (fun req -> Cmd.Http_get { epoch = m.epoch; req })
+  |> Rbac_policy.filter_cmds m.auth_session
+
 let chat_status_fetches ~keeper (m : Model.t) =
   chat_status_requests ~queue_view:false ~keeper m
   |> List.map (fun req -> Cmd.Http_get { epoch = m.epoch; req })
@@ -679,6 +696,8 @@ let keeper_tab_fetches ~force ~name ~tab (m : Model.t) =
       |> add_if hist_needed
            (Cmd.Get_chat_history
               { keeper = name; limit = Some 80; cursor = None }))
+      (* A Keeper that was still starting could not say. *)
+      @ confirming_message_reads (Drafts.pending_txs_for_keeper ~keeper:name m.drafts)
       @ cut_reply_reqs ~force ~keeper:name m
   | Nav.Keeper_trace -> (
       let ks = Keeper_context_store.get_keeper ~keeper:name m.keeper_context in
@@ -2107,7 +2126,9 @@ let bootstrap_fetches (m : Model.t) =
   let needs_turns =
     Option.is_some m.fleet.turns_scope_since && needs_fetch ~force:false m.fleet.turns
   in
-  dedup_reqs (add_if needs_turns Cmd.Get_keeper_turns (core_reqs @ view_reqs))
+  dedup_reqs
+    (add_if needs_turns Cmd.Get_keeper_turns
+       (core_reqs @ view_reqs @ confirming_message_reads m.drafts.pending_txs))
   |> List.map (fun req -> Cmd.Http_get { epoch = m.epoch; req })
   |> Rbac_policy.filter_cmds m.auth_session
 

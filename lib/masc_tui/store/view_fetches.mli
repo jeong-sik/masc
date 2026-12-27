@@ -79,6 +79,9 @@ val candle_account_fetches : Model.t -> Cmd.t list
 val shop_receipt_fetches : Model.t -> Cmd.t list
 (** Refresh the first page of a visible receipt book on a projection change. *)
 
+val confirming_message_fetches : Model.t -> Cmd.t list
+(** Asks how each message stands whose stream ended before it said so. *)
+
 val chat_status_fetches : keeper:string -> Model.t -> Cmd.t list
 (** Detached nonterminal requests are reconciled by their own operation ids. *)
 
@@ -115,7 +118,8 @@ val selected_wiki_page_fetch : Model.t -> Cmd.t list
     this; the selected page's reply asks for it to read the artifact list. *)
 
 val bootstrap_fetches : Model.t -> Cmd.t list
-(** Initial/recovery fetch batch emitted after a healthy [/health] handshake. *)
+(** Initial/recovery fetch batch emitted after a healthy [/health] handshake,
+    {!confirming_message_fetches} included. *)
 
 val keeper_lifecycle_refresh_fetches : name:string -> Model.t -> Cmd.t list
 (** Immediate post-mutation refresh after a Keeper lifecycle reply (success,

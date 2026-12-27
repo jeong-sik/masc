@@ -82,17 +82,26 @@ let in_keepers (m : Model.t) =
     | Some name -> open_page ~target:(Wire_config.Target_keeper name)
     | None -> (m, [])
   in
-  if not (m.nav.pane_index >= 1 || Model.is_zoomed_active m) then (m, [])
-  else
-    match m.fleet.keeper_dive_tab with
-    | Keeper_work_sandbox ->
-        of_keeper (fun ~target -> settings_page ~target Nav.Settings_sandbox_ssh m)
-    | Keeper_config ->
-        of_keeper (fun ~target ->
-            Nav_open.open_settings_at ~target Nav.Settings_keepers_companies m)
-    | Keeper_memory ->
-        memory_evolution { m with nav = { m.nav with keeper_detail_scroll_offset = 0 } }
-    | Keeper_chat | Keeper_trace | Keeper_identity -> (m, [])
+  let chat_keeper =
+    if Model.is_personal_keepers_mode m then None else Model.selected_keeper_name m
+  in
+  let in_detail = m.nav.pane_index >= 1 || Model.is_zoomed_active m in
+  match m.fleet.keeper_dive_tab with
+  (* The notice in the chat names this key whichever pane has the focus. *)
+  | Keeper_chat ->
+      Option.bind chat_keeper (fun keeper -> take_back_message ~keeper m)
+      |> Option.fold ~none:(m, []) ~some:Update_action_focus.focus_composer
+  | Keeper_work_sandbox | Keeper_config | Keeper_memory | Keeper_trace | Keeper_identity
+    when not in_detail ->
+      (m, [])
+  | Keeper_work_sandbox ->
+      of_keeper (fun ~target -> settings_page ~target Nav.Settings_sandbox_ssh m)
+  | Keeper_config ->
+      of_keeper (fun ~target ->
+          Nav_open.open_settings_at ~target Nav.Settings_keepers_companies m)
+  | Keeper_memory ->
+      memory_evolution { m with nav = { m.nav with keeper_detail_scroll_offset = 0 } }
+  | Keeper_trace | Keeper_identity -> (m, [])
 
 let in_addons ~now (m : Model.t) =
   if m.runtime.addon_view = Catalog then

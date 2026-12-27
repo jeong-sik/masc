@@ -1664,7 +1664,9 @@ let apply_sse_event ~now (m : Model.t) = function
           | Resumed | Resumed_after_gap _ | Reset _ -> false
         in
         let next, models_reads = Update_models.reached_again next in
-        let reads = oauth_reads @ models_reads in
+        let reads =
+          oauth_reads @ models_reads @ View_fetches.confirming_message_fetches next
+        in
         if fresh_connection then refresh_scene (next, reads) else (next, reads)
   | Msg.Sse_observer_delivery delivery -> (
       let freshness =
@@ -2200,13 +2202,11 @@ let apply_chat_stream_done ~now ~keeper ~request_id ~is_btw ~result (m : Model.t
         Update_incident.record_http_incident ~now
           ~source:(Health.Source_keeper keeper) ~context err m
     | Error err ->
-        let refusal =
-          match err with
-          | Msg.Http_error { status; _ } -> status >= 400 && status < 500
-          | Msg.Workspace_mismatch _ -> true
-          | Msg.Transport _ | Msg.Decode_error _ -> false
+        let rejected =
+          match Msg.write_outcome err with
+          | Msg.Write_refused -> not accepted
+          | Msg.Write_applied | Msg.Write_unknown -> false
         in
-        let rejected = refusal && not (accepted) in
         let detail = Msg.http_error_detail err in
         let fleet = Fleet_chat_stream.finish_chat_stream ~keeper ~request_id
             ~error:(if rejected then Some detail else None) m.fleet in

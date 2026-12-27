@@ -486,6 +486,12 @@ let dismiss_keeper_chat_errors ~now ~keeper (m : Model.t) =
     , [] )
   else (m, [])
 
+let take_back_message ~keeper (m : Model.t) =
+  m.drafts |> Drafts.set_active_keeper keeper |> Drafts.take_back ~keeper
+  |> Option.map (fun drafts ->
+         let fleet = Fleet_chat_stream.clear_inactive_chat_stream_error ~keeper m.fleet in
+         { m with drafts; fleet })
+
 let artifact_search_match_rows (m : Model.t) (a : Wire_artifacts.artifact_entry) =
   let bp = Surface_frame.ui_bp m in
   let detail =

@@ -100,6 +100,7 @@
    test_store_chat_stream
    test_store_chat_transcript
    test_store_chat_turn
+   test_store_chat_unsent
    test_store_command_mutations
    test_store_connection
    test_store_discord_reply

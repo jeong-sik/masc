@@ -107,8 +107,8 @@ let send_to_target ~now ~mode (m : Model.t) =
   | Some keeper -> send_to ~now ~mode m keeper
 
 let put_draft ~keeper ~uploading_count (d : Drafts.keeper_draft) =
-  Drafts.set_keeper_draft_slot ~keeper ~text:d.text ~cursor:d.cursor
-    ~attachments:d.attachments ~uploading_count
+  Drafts.set_keeper_draft_slot ?returned:d.returned ~keeper ~text:d.text
+    ~cursor:d.cursor ~attachments:d.attachments ~uploading_count
 
 let choose_command ~now (m : Model.t) (menu : Composer_popup.menu)
     (choice : Composer_popup.candidate option) =
@@ -173,7 +173,7 @@ and send_through ~now ~mode (m : Model.t) ~keeper ~text (written : Drafts.keeper
     cleared
     |> Drafts.set_active_keeper keeper
     |> put_draft ~keeper ~uploading_count:0
-         { written with text; cursor = String.length text }
+         { written with text; cursor = String.length text; returned = None }
   in
   let sent, cmds = submit ~now ~mode { m with drafts } in
   let left = Drafts.draft_for ~keeper sent.drafts in

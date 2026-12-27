@@ -32,9 +32,9 @@ const integer = (value, name, min = 0, max = Number.MAX_SAFE_INTEGER) => {
   if (!Number.isSafeInteger(value) || value < min || value > max) throw new Error(`Invalid ${name}`)
   return value
 }
-const channelBytes = bytes => {
+export const channelBytes = bytes => {
   if (!Array.isArray(bytes) || !bytes.length) throw new Error('Invalid MIDI channel message')
-  bytes.forEach(byte => integer(byte, 'MIDI byte', 0, 255))
+  for (const byte of bytes) integer(byte, 'MIDI byte', 0, 255)
   const status = bytes[0]
   if (status < 0x80 || status >= 0xf0 || bytes.length !== ([0xc0, 0xd0].includes(status & 0xf0) ? 2 : 3)
       || bytes.slice(1).some(byte => byte >= 128)) throw new Error('Invalid MIDI channel message')

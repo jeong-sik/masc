@@ -861,8 +861,11 @@ the same song again, choose **Send request** once more. A fresh acceptance
 clears the submitted song and message. Edits made during a send stay in place.
 
 While the station is reading, **Check receipt only** appears when the browser
-finds a pending ID for the form. This cannot add a request, even if the reading
-ends before the station answers. A missing receipt or a temporary refusal
+finds a pending ID for the form. A tab that sent a request can check its own
+unconfirmed ID. A tab that only showed the button reads the shared ID again
+when you press it. If another tab has cleared that ID and no new one exists,
+nothing is sent. A check cannot add a request, even if the reading ends
+before the station answers. A missing receipt or a temporary refusal
 keeps the ID available. A confirmed receipt releases only its own ID. If
 the station reports that the details no longer match, the browser releases
 that ID too. Review the details before sending a new request. If the browser

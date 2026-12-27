@@ -170,6 +170,30 @@ describe('reviewing a model decision in Tasks', () => {
     expect(notes).toHaveBeenCalledTimes(1)
   })
 
+  it.each([false, true])('forgets a checked quote on collapse even if reopened (%s)', async reopen => {
+    const text = '내용이 같은 제출문'
+    const { write } = serve(history(), preview(text), ...(reopen ? [preview(text)] : []),
+      Response.json({ ok: true }), history())
+    open()
+    const save = await draft()
+    const toggle = button('제출문 확인')
+    toggle.focus()
+    fireEvent.click(toggle)
+    fireEvent.click(await screen.findByRole('checkbox', { name: shareName }))
+    const collapse = button('선택 해제하고 접기')
+    collapse.focus()
+    fireEvent.click(collapse)
+    expect(document.activeElement).toBe(button('제출문 확인'))
+    expect(screen.queryByText(text)).toBeNull()
+    if (reopen) {
+      fireEvent.click(button('제출문 확인'))
+      expect((await screen.findByRole<HTMLInputElement>('checkbox', { name: shareName })).checked).toBe(false)
+    }
+    fireEvent.click(save)
+    await waitFor(() => expect(write).toHaveBeenCalledTimes(1))
+    expect(write).toHaveBeenCalledWith({ notes_hash: first, verdict: 'reject', reason: '다시 확인함' })
+  })
+
   it('drops a delayed preview and a checked quotation when the submission changes', async () => {
     const late = pending()
     const { notes, write } = serve(history(), late.promise, preview('두 번째 글'), Response.json({ ok: true }), history())

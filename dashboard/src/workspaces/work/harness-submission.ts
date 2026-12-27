@@ -1,4 +1,4 @@
-import { useState, type ChangeEvent } from 'react'
+import { useId, useState, type ChangeEvent } from 'react'
 import { graphql } from 'react-relay'
 import type { HarnessSubmissionQuery } from '../../__generated__/HarnessSubmissionQuery.graphql'
 import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
@@ -65,34 +65,36 @@ interface NoteProps {
   previouslyShared: boolean
 }
 
+function actionLabel(preview: Preview, loading: boolean) {
+  if (loading) return '취소'
+  if (preview.kind === 'open') return preview.shared ? '선택 해제하고 접기' : '접기'
+  return preview.kind === 'closed' ? '제출문 확인' : '제출문 다시 읽기'
+}
+
 export function SubmissionNote({ note, onOpen, disabled, previouslyShared }: NoteProps) {
   const { preview } = note
+  const quoteId = useId()
+  const hintId = useId()
+  const expanded = preview.kind === 'open'
   return html`
     <div className="wk-field">
-      ${note.loading ? html`
-        <div className="wk-actions">
-          <span role="status">제출문을 읽고 있습니다.</span>
-          <button type="button" className="btn-ghost" onClick=${note.clear}>취소</button>
-        </div>
-      ` : preview.kind === 'open' ? html`
-        <div className="wk-actions justify-between">
-          <strong>제출문 일부</strong>
-          <button type="button" className="btn-ghost" disabled=${disabled}
-            onClick=${note.clear}>${preview.shared ? '선택 해제하고 접기' : '접기'}</button>
-        </div>
-        <blockquote className="whitespace-pre-wrap rounded-[var(--r-2)] border p-2" dir="auto">${preview.text}</blockquote>
+      <div className="wk-actions justify-between">
+        ${note.loading && html`<span role="status">제출문을 읽고 있습니다.</span>`}
+        ${expanded && html`<strong>제출문 일부</strong>`}
+        <button type="button" className="btn-ghost" disabled=${disabled} aria-expanded=${expanded}
+          onClick=${note.loading || expanded ? note.clear : onOpen}>${actionLabel(preview, note.loading)}</button>
+      </div>
+      ${preview.kind === 'absent' && html`<p className="wk-muted-sm" role="status">이 판정에는 읽을 수 있는 제출 노트가 없습니다.</p>`}
+      ${preview.kind === 'failed' && html`<p role="alert">제출문을 읽지 못했습니다. 판정만 기록할 수 있습니다.</p>`}
+      ${expanded && html`
+        <blockquote id=${quoteId} className="whitespace-pre-wrap rounded-[var(--r-2)] border p-2" dir="auto">${preview.text}</blockquote>
         <label className="inline-flex items-center gap-2 py-2">
           <input type="checkbox" checked=${preview.shared} disabled=${disabled}
+            aria-describedby=${quoteId + ' ' + hintId}
             onChange=${(event: ChangeEvent<HTMLInputElement>) => note.choose(event.currentTarget.checked)} />
           이 글을 다음 심사 예시에 함께 보내기
         </label>
-        <p className="wk-muted-sm">모델과 판정이 다르면 위 글을 예시로 쓸 수 있습니다. 앞 200자에 개인 정보가 남아 있는지 확인하세요.</p>
-      ` : html`
-        ${preview.kind === 'absent' ? html`<p className="wk-muted-sm">이 판정에는 읽을 수 있는 제출 노트가 없습니다.</p>` : html`
-          ${preview.kind === 'failed' && html`<p role="alert">제출문을 읽지 못했습니다. 판정만 기록할 수 있습니다.</p>`}
-          <button type="button" disabled=${disabled} className="btn-ghost self-start"
-            onClick=${onOpen}>${preview.kind === 'failed' ? '제출문 다시 읽기' : '제출문 확인'}</button>
-        `}
+        <p id=${hintId} className="wk-muted-sm">모델과 판정이 다르면 위 글을 예시로 쓸 수 있습니다. 앞 200자에 개인 정보가 남아 있는지 확인하세요.</p>
       `}
       ${previouslyShared && !(preview.kind === 'open' && preview.shared) && html`
         <p className="wk-notice wk-notice--warn">이전 판정은 제출문을 공유했습니다. 지금 선택하지 않고 기록하면 다음 심사부터 글이 빠집니다.</p>

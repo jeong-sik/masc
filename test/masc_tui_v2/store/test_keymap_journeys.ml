@@ -1121,14 +1121,26 @@ let test_journeys_tab_multipane_dives_safety () =
     m_z_esc2.knowledge.filter_query;
 
   (* R7 & R8: Bounded scroll on End, Micro composer/paste lock, Work_inbox/Tasks_schedules pane counts, Palette Tab clamp *)
-  let m_h_end, _ =
-    let m_h, _ = step base (char_key "?") in
-    step m_h (mk_key Keymap.Input.End)
+  let m_h, _ = step base (char_key "?") in
+  let m_h_end, _ = step m_h (mk_key Keymap.Input.End) in
+  (* Even in one column each group adds at most a heading and a spacer.
+     Use this as a limit on key presses, independent of the End action. *)
+  let groups =
+    Keymap.compact_help_entries ~scope_chain:Keymap.all_scopes ~lang:m_h.lang
   in
+  let max_steps = Keymap.help_entry_count groups + (2 * List.length groups) in
+  let rec bottom remaining (m : Model.t) =
+    if remaining = 0 then Alcotest.fail "Help scrolls past every shortcut";
+    let next, _ = step m (mk_key Keymap.Input.Down) in
+    if next.nav.help_scroll_offset = m.nav.help_scroll_offset then
+      m.nav.help_scroll_offset
+    else bottom (remaining - 1) next
+  in
+  let last = bottom max_steps m_h in
+  Alcotest.(check bool) "R8 Help has another page" true (last > 0);
+  Alcotest.(check int) "R8 Help End reaches the last page reached with Down"
+    last m_h_end.nav.help_scroll_offset;
   let m_h_dn, _ = step m_h_end (mk_key Keymap.Input.Down) in
-  (* Help filter header consumes 2 rows; Alt+M, [%] and [*] add 3 contextual entries (+5 vs 60). *)
-  Alcotest.(check bool) "R8 Help End scroll bounded (<= 66)" true
-    (m_h_end.nav.help_scroll_offset <= 66);
   Alcotest.(check int) "R8 Help Down at End clamps"
     m_h_end.nav.help_scroll_offset m_h_dn.nav.help_scroll_offset;
   let m_micro = populated_model ~cols:60 ~rows:20 () in

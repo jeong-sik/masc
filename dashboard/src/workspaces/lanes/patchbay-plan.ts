@@ -35,7 +35,7 @@ function previousChanges(
   ids: PlanChangeIds | null,
 ): Result<CheckedPlan['sincePrevious'], string> {
   if (before === null && ids === null) return ok(null)
-  const problem = '직전 제안과 이번 수정의 차이를 확인할 수 없습니다. 다시 제안받아 주세요.'
+  const problem = '비교 정보가 일치하지 않아 반영하지 않았습니다. 작성한 글은 남아 있습니다.'
   if (!before || !ids || before.id !== after.id) return err(problem)
   const resolve = (patch: PatchbayPatch, keys: readonly string[]) => {
     const selected = new Set(keys)

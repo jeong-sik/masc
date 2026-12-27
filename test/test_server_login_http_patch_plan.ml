@@ -529,12 +529,16 @@ let proposal () =
     let message = "완료할 때만 전달해 주세요." in
     let history = [{Server_patch_plan.request = instruction; answer = U.member "note" json |> U.to_string}] in
     let follow_up = {Http_plan.history; proposal_toml = Some (U.member "toml" json |> U.to_string)} in
-    let unchanged : R.answer = plan ~message ~follow_up (fun ~prompt:_ ~tools ->
+    let unchanged : R.answer = plan ~message ~follow_up (fun ~prompt ~tools ->
       expect "an empty edit must not resubmit the old proposal" false (propose tools []);
+      let id = U.member "current_cables" (Yojson.Safe.from_string prompt) |> U.index 0 |> U.member "id" in
+      expect "removing and recreating the same route must not create an empty comparison" false
+        (propose tools ~remove:[id] [addition keeper]);
       Ok "완료한 사람에게도 전달할까요?") in
     let clarification = Yojson.Safe.from_string unchanged.body in
-    Alcotest.(check bool) "only the question survives an empty follow-up" true
+    Alcotest.(check bool) "only the question survives an unchanged follow-up" true
       (unchanged.status = R.Ok_200 && U.member "kind" clarification = `String "reply"
+       && not (List.mem_assoc "since_previous" (U.to_assoc clarification))
        && U.member "toml" clarification = `Null);
     let refined : R.answer = plan ~message ~follow_up (fun ~prompt ~tools ->
       let input = Yojson.Safe.from_string prompt in
@@ -591,7 +595,12 @@ to = "keeper:%s.in.inbox"
         | Some row -> U.member "id" row
       in
       Alcotest.(check bool) "the checker assigns the tool's id" false (id = `String "shown-review");
-      expect "keep only the completion notice" true (propose tools ~remove:[id] []);
+      let result = propose tools ~remove:[id] [] in
+      expect "keep only the completion notice" true result;
+      let receipt = Yojson.Safe.from_string result.content in
+      Alcotest.(check bool) "the tool sees the removal from its own current cables" true
+        (U.member "added" receipt = `List []
+         && List.map (U.member "id") (U.member "removed" receipt |> U.to_list) = [id]);
       Ok "done") in
     if answer.status <> R.Ok_200 then Alcotest.fail answer.body;
     let json = Yojson.Safe.from_string answer.body in

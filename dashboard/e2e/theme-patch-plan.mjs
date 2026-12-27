@@ -88,6 +88,12 @@ async function measure(page, action, name, capture) {
         node.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2))
     }
     const touch = document.querySelector('.ap-shell').dataset.mobile === 'true'
+    const ports = Array.from(body.querySelectorAll('.pb-plan-diff code span'))
+    const wrapped = ports.filter(port => {
+      const range = document.createRange()
+      range.selectNodeContents(port)
+      return new Set(Array.from(range.getClientRects(), rect => rect.top)).size > 1
+    })
     return {
       width: innerWidth, height: innerHeight, panel: body.clientWidth,
       overflow: body.scrollWidth - body.clientWidth, inside: b.left >= 0 && b.right <= innerWidth,
@@ -96,6 +102,7 @@ async function measure(page, action, name, capture) {
       ...(content && {
         contentOverflow: content.scrollWidth - content.clientWidth,
         contentScroll: content.scrollHeight - content.clientHeight,
+        addresses: ports.length, wrappedAddresses: wrapped.length,
         close: reachable(body.querySelector('header button')),
         controls: Array.from(body.querySelectorAll('footer button')).every(reachable),
       }),
@@ -128,8 +135,10 @@ export async function checkPatchPlan({ page, origin, mobile, capture }) {
   const submit = button('연결 제안받기')
   const written = '작업을 제출할 때 검토를 요청해 주세요.'
   await sheet.getByLabel('새 패치 ID').fill(id)
-  await plan.fill(written)
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), button('텍스트 파일 추가').click()])
+  await chooser.setFiles({ name: 'plan.md', mimeType: 'text/markdown', buffer: Buffer.from(written) })
   await account.selectOption(runtime)
+  assert.equal(await plan.inputValue(), written)
   await page.keyboard.press('Escape')
   await sheet.waitFor({ state: 'detached' })
   await open.click()
@@ -190,15 +199,24 @@ export async function checkPatchPlan({ page, origin, mobile, capture }) {
   assert.equal(await answer.inputValue(), correction)
   assert(await apply.isDisabled())
   assert(await latest.isVisible())
-  await shot('retry', next)
-  await next.click()
+  const retry = button('다시 요청')
+  await shot('retry', retry)
+  if (mobile) {
+    const normal = page.viewportSize()
+    await page.setViewportSize({ width: 320, height: 568 })
+    await answer.click()
+    await shot('short', retry)
+    await page.setViewportSize(normal)
+  }
+  assert.equal(requests.length, 4)
+  await retry.click()
   await changes.getByText(second.toJack, { exact: false }).waitFor()
   await changes.getByText(first.toJack, { exact: false }).waitFor()
   assert.equal(await latest.count(), 0)
   assert.equal(requests.length, 5)
-  for (const retry of requests.slice(3)) {
-    assert.equal(retry.plan, correction)
-    assert.deepEqual(retry.follow_up, requests[2].follow_up)
+  for (const request of requests.slice(3)) {
+    assert.equal(request.plan, correction)
+    assert.deepEqual(request.follow_up, requests[2].follow_up)
   }
   assert(requests.every(x => x.draft_toml === requests[0].draft_toml
     && x.patch_id === id && x.runtime_id === runtime && x.expected_revision === null))

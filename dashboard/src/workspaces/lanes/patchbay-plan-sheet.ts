@@ -375,7 +375,7 @@ function PlanSheet(props: SheetProps) {
               : page === 'history' ? html`<p>내 글만 다시 편집하면 AI의 답과 제안을 지우고 계정을 다시 고릅니다.</p>`
                 : page === 'difference' ? html`<p>초안에 반영할 모든 연결은 전체 변경에서 확인하세요.</p>`
                 : last && runtime ? html`<p>${later.length
-                  ? '이 제안까지의 문답과 연결만 보냅니다. 새 답을 받으면 이후 문답은 사라집니다.'
+                  ? '이 제안까지의 문답과 연결만 보냅니다. 새 답을 받으면 이 제안 뒤의 기존 대화는 지워집니다.'
                   : '이어서 요청하면 이 창의 문답과 연결을 보냅니다.'} ${runtime.model} 계정 사용량이 발생합니다.</p>`
                   : html`<p>선택한 모델에 계획서와 현재 연결을 보냅니다. 내게 보이는 모듈과 잭을 조회할 수 있으며 계정 사용량이 발생합니다.</p>`}
           </div>
@@ -387,7 +387,7 @@ function PlanSheet(props: SheetProps) {
           ` : html`
             <button type="button" className=${reviewing && !text.trim() ? 'pb-btn' : 'pb-btn pb-btn--primary'}
               disabled=${!canAsk} onClick=${ask}>
-              ${operation.running === 'ask' ? '제안 확인 중…' : last ? '이어서 요청' : '연결 제안받기'}
+              ${operation.running === 'ask' ? '제안 확인 중…' : !last ? '연결 제안받기' : error ? '다시 요청' : '이어서 요청'}
             </button>
             ${reviewing && html`
               <button type="button" className=${text.trim() ? 'pb-btn' : 'pb-btn pb-btn--primary'}

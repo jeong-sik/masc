@@ -135,8 +135,8 @@ export function PlanConversation(props: {
         <button type="button" className="pb-btn" onClick=${() => props.open('difference')}
           aria-label=${`이번 수정 보기, 추가 ${step.added.length}개, 제거 ${step.removed.length}개`}
           disabled=${props.disabled}>이번 수정
-          <span className="pb-plan-operation">+${step.added.length}</span>
-          <span className="pb-plan-minus">−${step.removed.length}</span>
+          ${step.added.length > 0 && html`<span className="pb-plan-operation">+${step.added.length}</span>`}
+          ${step.removed.length > 0 && html`<span className="pb-plan-minus">−${step.removed.length}</span>`}
         </button>
       `}
     </div>

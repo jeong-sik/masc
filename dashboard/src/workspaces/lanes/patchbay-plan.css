@@ -131,7 +131,8 @@
 
 .pb-plan-history ol {
   margin: 0;
-  padding-inline-start: var(--sp-4);
+  list-style: decimal inside;
+  padding: 0;
 }
 
 .pb-plan-history ol > li,
@@ -240,7 +241,7 @@
 .pb-plan-diff li {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
-  gap: var(--sp-2);
+  gap: var(--sp-1) var(--sp-2);
   padding: var(--sp-3);
 }
 
@@ -254,8 +255,11 @@
 }
 
 .pb-plan-diff code {
-  display: block;
-  margin-top: var(--sp-1);
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 1ch;
+  grid-column: 2;
+  font-size: var(--fs-13);
   color: var(--pb-muted);
   white-space: normal;
   overflow-wrap: anywhere;
@@ -278,6 +282,19 @@
 
 .ap-shell[data-mobile="true"] .pb-plan-sheet :is(.pb-plan-diff li, .pb-plan-answer) {
   padding: var(--sp-2);
+}
+
+/* Give each address the row before wrapping a long identifier. */
+.ap-shell[data-mobile="true"] .pb-plan-sheet .pb-plan-diff code {
+  grid-column: 1 / -1;
+}
+
+.ap-shell[data-mobile="true"] .pb-plan-history {
+  padding-inline: var(--sp-2);
+}
+
+.ap-shell[data-mobile="true"] .pb-plan-history .pb-plan-diff {
+  margin-inline: calc(-1 * var(--sp-2));
 }
 
 .ap-shell[data-mobile="true"] .pb-plan-sheet :is(button, select, input, a.pb-btn) {

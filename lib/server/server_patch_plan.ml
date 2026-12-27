@@ -248,12 +248,9 @@ let tool name description input_schema respond : Tool.dynamic_tool =
       { success; content; content_blocks = None; abort_turn = None; on_response_sent = None }) }
 
 let ask ~read ~check ~turn ~plan edit =
-  let review (draft : Toml.patch_doc) explanation =
-    let* draft, changes = validate ~read ~check edit.original draft.cables in
-    let since_previous = Option.map (fun previous ->
-      Changes.between ~before:previous.shown ~after:draft.cables) edit.preview
-    in
-    Ok {draft; changes; since_previous; explanation}
+  let active = working edit in
+  let review (draft : Toml.patch_doc) =
+    validate ~read ~check edit.original draft.cables
   in
   let catalog =
     tool "patchbay_catalog"
@@ -280,22 +277,31 @@ let ask ~read ~check ~turn ~plan edit =
         match fields input with
         | Some ["add", `List add; "explanation", `String explanation; "remove", `List remove]
           when not (String.equal (String.trim explanation) "") ->
-            let* draft = tool_edit (working edit) ~add ~remove in
-            let* proposal = review draft explanation in
-            accepted := Some proposal;
-            Ok (`Assoc ["added", `List (List.map route_json proposal.changes.added);
-                        "removed", `List (List.map route_json proposal.changes.removed)])
+            let* draft = tool_edit active ~add ~remove in
+            let* checked, cumulative = review draft in
+            (* A tool removing a provisional route must see that removal,
+               under the same id that appeared in current_cables. *)
+            let step = match edit.preview with
+              | None -> cumulative
+              | Some _ -> Changes.between ~before:active.cables ~after:checked.cables
+            in
+            accepted := Some (checked, explanation);
+            Ok (`Assoc ["added", `List (List.map route_json step.added);
+                        "removed", `List (List.map route_json step.removed)])
         | _ -> Error "Supply add, remove and a nonempty explanation.")
   in
   let* reply = turn ~prompt:(prompt plan edit) ~tools:[catalog; propose] in
   match !accepted with
-  | Some proposal ->
-      let* final = review proposal.draft proposal.explanation in
+  | Some (candidate, explanation) ->
+      let* draft, changes = review candidate in
+      let since_previous = Option.map (fun previous ->
+        Changes.between ~before:previous.shown ~after:draft.cables) edit.preview
+      in
       let text = String.trim reply in
       let note =
-        if String.equal text "" || String.equal text (String.trim final.explanation) then None
+        if String.equal text "" || String.equal text (String.trim explanation) then None
         else Some text
       in
-      Ok (Proposed {proposal = final; note})
+      Ok (Proposed {proposal = {draft; changes; since_previous; explanation}; note})
   | None when not (String.equal (String.trim reply) "") -> Ok (Replied reply)
   | None -> Error "No proposal or answer was returned."

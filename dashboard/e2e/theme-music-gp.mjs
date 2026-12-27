@@ -274,6 +274,53 @@ async function checkWriting(page, studio, dialog, pick, action, control, directo
   console.info(size, 'GP fret entry, custom command, transpose, piano, track move and deletion passed')
 }
 
+// Send a constant half-scale signal through the browser's Web Audio graph.
+// Only the device provider is replaced. No real capture request is made.
+async function checkLineInput(page, dialog, path) {
+  const input = await page.evaluateHandle(() => {
+    const prior = Object.getOwnPropertyDescriptor(navigator, 'mediaDevices')
+    const context = new AudioContext()
+    const out = context.createMediaStreamDestination()
+    const signal = context.createConstantSource()
+    signal.offset.value = 0.5
+    signal.connect(out)
+    signal.start()
+    const devices = Object.assign(new EventTarget(), {
+      enumerateDevices: async () => [],
+      async getUserMedia() {
+        await context.resume()
+        return out.stream
+      },
+    })
+    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: devices })
+    const track = out.stream.getAudioTracks()[0]
+    return { track, async close() {
+      if (prior) Object.defineProperty(navigator, 'mediaDevices', prior)
+      else delete navigator.mediaDevices
+      signal.stop()
+      track.stop()
+      await context.close()
+    } }
+  })
+  try {
+    await dialog.locator('[data-mix-mode=input]').click()
+    await dialog.locator('[data-line=connect]').click()
+    await page.waitForFunction(() => {
+      const level = document.querySelector('.ms-gp-editor [data-line=level]')
+      return level && Math.abs(level.value - 20 * Math.log10(0.5)) < 0.1
+    }, undefined, { timeout: 8000 })
+    assert.equal(await dialog.locator('[data-line=monitor]').getAttribute('aria-pressed'), 'false')
+    await dialog.locator('[data-line=freeze]').click()
+    await dialog.screenshot({ path })
+    await dialog.locator('[data-mix-mode=automation]').click()
+    assert.equal(await input.evaluate(({ track }) => track.readyState), 'ended')
+    assert.equal(await dialog.locator('[data-line=monitor]').count(), 0)
+  } finally {
+    await input.evaluate(handle => handle.close())
+    await input.dispose()
+  }
+}
+
 async function checkMixer(page, app, dialog, pick, directory, size) {
   const curve = key => dialog.locator('[data-curve="' + key + '"]')
   await dialog.locator('[data-panel=mix]').click()
@@ -317,11 +364,7 @@ async function checkMixer(page, app, dialog, pick, directory, size) {
   await curve('position').fill('25')
   await curve('value').fill('32')
   await curve('apply').click()
-  await dialog.locator('[data-mix-mode=input]').click()
-  await dialog.locator('[data-line=monitor]').waitFor({ state: 'attached' })
-  await dialog.screenshot({ path: join(directory, size + '-gp-input.png') })
-  await dialog.locator('[data-mix-mode=automation]').click()
-  assert.equal(await dialog.locator('[data-line=monitor]').count(), 0)
+  await checkLineInput(page, dialog, join(directory, size + '-gp-input.png'))
   const edits = size === 'desktop' ? 5 : 4
   for (let i = 0; i < edits; i++) await pick('undo').click()
   assert.equal(await pick('undo').isDisabled(), true)

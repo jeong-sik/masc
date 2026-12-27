@@ -113,6 +113,8 @@ let answer kit ~guide ~keeper { Tools.subject; piece; from } = match subject, pi
   | None, None -> Welcome.answer kit ~guide ~keeper ~from
   | None, Some (Text Answers) -> choices kit ~from
   | None, Some (Text Releases) -> Went_out.everywhere kit ~from
+  | (None | Some (Address.Design _ | Element _)), Some (Found _) ->
+    wrong "find looks in a text of a draft, such as the page of slow-bread/4."
   | None, Some (Text ((Brief | Pins | Page | Foundation_text | Parts | Report | Outline | Losses) as what)) ->
     wrong (Printf.sprintf "Say of which draft you want the %s, such as slow-bread/4." (Tools.what_text what))
   | Some (Address.Design name), None ->
@@ -144,6 +146,9 @@ let answer kit ~guide ~keeper { Tools.subject; piece; from } = match subject, pi
   | Some (Draft (design, which)), Some (Text what) ->
     let* seen = Kit.seen kit ~keeper { design; which } in
     Read_draft.text kit seen what ~from
+  | Some (Draft (design, which)), Some (Found { what; find }) ->
+    let* seen = Kit.seen kit ~keeper { design; which } in
+    Read_draft.text kit seen ~find what ~from
   | Some (Element (design, which, element)), None ->
     let* seen = Kit.seen kit ~keeper { design; which } in
     Read_draft.element kit seen element ~from

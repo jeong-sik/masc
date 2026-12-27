@@ -481,8 +481,8 @@ let serving_question_worker ~readable live declaration_id =
   | [] | _ :: _ :: _ -> None
   | [entry] ->
     match Lane_addon_instance.readiness entry with
-    | Ready _ -> Some entry
-    | Unready _ | Gone -> None
+    | Ready _ when not entry.observation_failed -> Some entry
+    | Ready _ | Unready _ | Gone -> None
 
 let study_of_worker (entry : Lane_addon_instance.entry) =
   Option.map (fun study -> entry.instance_id, study) entry.package.presentation.study

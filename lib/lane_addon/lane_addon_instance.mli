@@ -204,9 +204,9 @@ type entry = {
   mutable unchanged_source_refreshes : int;
   mutable running : bool; mutable started : bool; mutable active_tool_calls : int; persistence_mutex : Eio.Mutex.t;
   mutable deferred_captures : Set.Make(String).t;
-  (* The run loop's last observation failed and none has begun since. The
-     loop then waits to be asked again, unlike after a failure a command
-     reports, which asks for an observation itself. *)
+  (* The last completed observation failed. A retry is not a recovery
+     until it publishes new output. A command failure, in contrast,
+     asks the loop to observe the worker again. *)
   mutable observation_failed : bool;
   mutable coalesced_wakes : int;
   mutable cancel_worker : (unit -> unit) option;
@@ -300,6 +300,7 @@ val keeper_called : manager -> entry -> keeper_name:string -> bool
     is the same installation. Kept in memory only: a restart forgets it, and
     [false] means that this process saw no call, not that there was none. *)
 
+val notify_question_target : entry -> unit
 val notify_exports : manager -> entry -> unit
 
 val offload : (unit -> 'a) -> 'a

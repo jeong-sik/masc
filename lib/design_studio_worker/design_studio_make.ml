@@ -3,11 +3,11 @@ module Address = Design_studio_address
 module Bytes = Design_studio_bytes
 module Designs = Design_studio_designs
 module Drafts = Design_studio_drafts
-module Drawings = Design_studio_drawings
 module Foundation = Design_studio_foundation
 module Kit = Design_studio_kit
 module Pictures = Design_studio_pictures
 module Protocol = Design_studio_protocol
+module Receipt = Design_studio_receipt
 module Records = Design_records_laws
 module Reply = Design_studio_reply
 module Store = Design_studio_store
@@ -22,51 +22,11 @@ let put (kit : Kit.t) bytes = Kit.down (Bytes.put kit.kept bytes)
 let put_parts kit =
   Masc_result_list.map (fun (part, markup) -> Result.map (fun markup -> { Words.part; markup }) (put kit markup))
 
-(* -- The answer, once a draft is kept. Nothing below may say that it is not. -- *)
-
-let pictures (kit : Kit.t) address (drawn : Protocol.drawn) see =
-  List.partition_map (fun (shown : Protocol.shown) ->
-      match Drawings.file kit.drawings shown.glance with
-      | Ok webp ->
-        let instead = Printf.sprintf "The picture at %s finds no room here: %s" shown.frame
-            (Tools.to_look ~frame:shown.frame [ address ]) in
-        Either.Left (shown.frame, { Reply.webp; instead })
-      | Error why -> Right (Printf.sprintf "The picture at %s %s." shown.frame why))
-    (List.filter (fun (shown : Protocol.shown) -> List.mem shown.frame see) drawn.shown)
-
-let also_from (kit : Kit.t) (draft : Drafts.t) = match draft.parent with
-  | None -> "", []
-  | Some parent ->
-    let address = Address.draft draft.design in
-    let others = match Store.read kit.store (fun db -> Drafts.also_from db ~design:draft.design ~parent draft.n) with
-      | Ok others -> others
-      (* The store tells its own trouble, and the draft is kept. *)
-      | Error (_ : string) -> [] in
-    ", from " ^ address parent,
-    (match others with
-     | [] -> []
-     | _ :: _ -> [ Printf.sprintf "Also from %s: %s." (address parent) (Reply.some (List.map address others)) ])
-
-let answer (kit : Kit.t) design (draft : Drafts.t) ~is_kept ~see ~remarks =
-  let address = Kit.address draft in
-  let account = Account.of_draft kit design draft ~fetch:true in
-  let from, others = also_from kit draft in
-  let first = Printf.sprintf "%s %s%s" address is_kept from in
-  let first, pictures, unseen = match Account.drawn account with
-    | Ok drawn ->
-      let pictures, unseen = pictures kit address drawn see in
-      first ^ ", and drawn.", pictures, unseen
-    | Error Goes_on ->
-      Printf.sprintf "%s. %s." first (String.capitalize_ascii (fst (Account.not_drawn address Goes_on))), [], []
-    | Error ((Records _ | Flawed _ | Unanswered _) as trouble) ->
-      Printf.sprintf "%s, not drawn: %s." first (fst (Account.not_drawn address trouble)), [], [] in
-  let lines = (first :: Reply.pictured (List.map fst pictures)) @ others @ remarks @ unseen in
-  { Reply.parts = Reply.Lines lines :: Account.short account; pictures = List.map snd pictures }
-
 (* -- The call. -- *)
 
+(* The same path can name other bytes later. *)
 let call ~keeper tool sent files =
-  let files = List.map (fun (picture : Words.picture) -> `String picture.bytes) files in
+  let files = List.map (fun sha -> `String sha) files in
   let said = `Assoc [ "tool", `String tool; "sent", `Assoc sent; "files", `List files ] in
   { Drafts.who = keeper; hash = Bytes.name (Yojson.Safe.to_string (Yojson.Safe.sort said)) }
 
@@ -90,7 +50,7 @@ let made_before (kit : Kit.t) (design : Designs.t) call ~see =
   | Some n ->
     let* draft = found kit design n in
     let+ see = seen kit (see draft.frames) ~frames:draft.frames in
-    Some (answer kit design draft ~is_kept:"is kept already" ~see ~remarks:[])
+    Some (Receipt.answer kit design draft ~is_kept:"is kept already" ~see ~remarks:[])
 
 (* A new design and its first draft are kept together or not at all. *)
 let keep (kit : Kit.t) (design : Designs.t) ~is_new call fresh ~see ~remarks =
@@ -106,7 +66,7 @@ let keep (kit : Kit.t) (design : Designs.t) ~is_new call fresh ~see ~remarks =
     | Records.Next n -> n, "is kept"
     | Already n -> n, "is kept already" in
   match found kit design n with
-  | Ok draft -> Ok (answer kit design draft ~is_kept ~see ~remarks)
+  | Ok draft -> Ok (Receipt.answer kit design draft ~is_kept ~see ~remarks)
   | Error (Wrong why | Down why) -> Ok (Reply.lines [ why ])
 
 (* -- A page as a whole. -- *)
@@ -128,6 +88,25 @@ let first_or see frames = Option.value see ~default:(List.take 1 frames)
 type whose =
   | There of Designs.t
   | New of string  (* What was asked for. *)
+
+let whose kit ~keeper name brief =
+  let* door = Kit.records kit (fun db -> Designs.door db ~keeper name) in
+  match door, brief with
+  | Designs.Open design, _ -> Ok (There design)
+  | Closed design, _ -> Error (Kit.not_let_in design)
+  | Nothing_there, Some brief -> Ok (New brief)
+  | Nothing_there, None ->
+    wrong (Printf.sprintf "There is no design %s yet. Send a brief with its first draft: what was asked for, in the \
+                           words of whoever asked." name)
+
+(* The same call makes one draft, however often it comes. *)
+let once kit call whose ~see make =
+  let* before = match whose with
+    | New (_ : string) -> Ok None
+    | There design -> made_before kit design call ~see:(first_or see) in
+  match before with
+  | Some answer -> Ok answer
+  | None -> make ()
 
 let brief_stays (design : Designs.t) = function
   | Some brief when not (String.equal brief design.brief) ->
@@ -178,23 +157,12 @@ let draw_anew kit ~keeper (asked : Tools.draw) call pictures whose =
   keep kit design ~is_new call ~see ~remarks:(brief_stays design asked.brief)
     { Drafts.came_from; took = []; wears; words = name; frames; note = asked.note }
 
-let draw (kit : Kit.t) ~keeper ((asked : Tools.draw), sent) =
-  let* door = Kit.records kit (fun db -> Designs.door db ~keeper asked.design) in
-  let* whose = match door, asked.brief with
-    | Designs.Open design, _ -> Ok (There design)
-    | Closed design, _ -> Error (Kit.not_let_in design)
-    | Nothing_there, Some brief -> Ok (New brief)
-    | Nothing_there, None ->
-      wrong (Printf.sprintf "There is no design %s yet. Send a brief with its first draft: what was asked for, in the \
-                             words of whoever asked." asked.design) in
+let draw kit ~keeper ((asked : Tools.draw), sent) =
+  let* whose = whose kit ~keeper asked.design asked.brief in
   let* pictures = Pictures.given kit asked.pictures in
-  let call = call ~keeper Tools.draw_name sent (Option.value pictures ~default:[]) in
-  let* before = match whose with
-    | New (_ : string) -> Ok None
-    | There design -> made_before kit design call ~see:(first_or asked.see) in
-  match before with
-  | Some answer -> Ok answer
-  | None -> draw_anew kit ~keeper asked call pictures whose
+  let files = List.map (fun (picture : Words.picture) -> picture.bytes) (Option.value pictures ~default:[]) in
+  let call = call ~keeper Tools.draw_name sent files in
+  once kit call whose ~see:asked.see (fun () -> draw_anew kit ~keeper asked call pictures whose)
 
 (* -- A draft out of another one. -- *)
 

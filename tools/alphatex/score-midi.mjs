@@ -7,6 +7,8 @@ import { scorePerformance } from './score-performance.mjs'
 // pickup or a grace note of one part moves the others.
 export const scoreMidi = (source, options) => playScore(source, options).midi
 
-export function playScore(source, options) {
-  return scorePerformance(alphaTab, readScore(source), options)
+export function playScore(source, { headings, ...options } = {}) {
+  const written = readScore(source)
+  headings?.apply(written.score)
+  return scorePerformance(alphaTab, written, options)
 }

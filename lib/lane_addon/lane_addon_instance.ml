@@ -280,8 +280,13 @@ let installation_id (e : entry) = Lane_addon_tool_request_owner.installation_id 
 let keeper_caller (e : entry) ~keeper_name = installation_id e, e.package.id, keeper_name
 let note_keeper_call m e ~keeper_name = Hashtbl.replace m.keeper_callers (keeper_caller e ~keeper_name) ()
 let keeper_called m e ~keeper_name = Hashtbl.mem m.keeper_callers (keeper_caller e ~keeper_name)
-let notify_exports m e =
+let notify_exports m (e : entry) =
   Eio.Condition.broadcast m.installations_changed;
+  (* A waiting question can gain or lose its board or study address when
+     the worker starts, stops, fails or recovers. Only the read changed:
+     no question was appended, so do not send an operator push. *)
+  if e.package.operator_asks && Option.is_some e.configuration then
+    Workspace_dataset_event.announce_dashboard_observation ~scope:`Workspace `Installation_asks;
   publish_owner_event ~root:(Lane_addon_store.root m.store) ~package_id:e.package.id Export_inventory_changed;
   notify_tool_change e.package;
   if e.package.exported_tools <> [] then

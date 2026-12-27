@@ -2311,7 +2311,19 @@ let test_study_is_scoped_to_the_granted_installation () =
 presentation='''{"study":{"questions_lane":"answers","measures_lane":"all","review_lane":"again",
   "scorecard_lane":"score","topics_lane":"subjects","sessions_lane":"games"}}'''
 |} in
-  with_installation ~manifest ~declaration:wiki_granted ~listing:[ask "first"]
+  let refreshes = ref 0 in
+  let owner_setup _clock _config =
+    let id = Printf.sprintf "study-address-%d" (Unix.getpid ()) in
+    let waiting = Workspace_dataset_event.Dashboard_observation
+        {topic = `Installation_asks; scope = `Workspace} in
+    Sse.subscribe_external ~id ~may_read:(fun _ -> true)
+      ~callback:(fun (event : Sse.external_event) ->
+        match event.ext_payload with
+        | `Assoc fields ->
+            if Workspace_dataset_event.of_fields fields = Ok waiting then incr refreshes
+        | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> ()) ();
+    fun () -> Sse.unsubscribe_external id in
+  with_installation ~owner_setup ~manifest ~declaration:wiki_granted ~listing:[ask "first"]
     (fun clock config _worker _ _ ->
       await clock (fun () -> cycles config >= 1);
       let groups access = Lane_addon_host_cycle.installation_questions ~config ~reader:(question_reader access) |> unwrap in
@@ -2354,6 +2366,7 @@ presentation='''{"study":{"questions_lane":"answers","measures_lane":"all","revi
         | _ -> fail "expected the answer's current worker" in
       check string "the original worker has the answer" live.instance_id (answered_address ());
       check_private ();
+      let before_stop = !refreshes in
       let directory = Lane_addon_declaration_files.configuration_directory config in
       write (Filename.concat directory "quiz.toml") ("enabled=false\n" ^ declaration);
       ignore (reconcile config directory);
@@ -2369,9 +2382,13 @@ presentation='''{"study":{"questions_lane":"answers","measures_lane":"all","revi
         (lookup None = Lane_addon_host_cycle.Installation None
          && lookup (Some "first") = Lane_addon_host_cycle.Answered_question None);
       await clock (fun () -> Lane_addon_inventory.live_instances ~config = []);
+      check bool "the queue learns that the old address is gone" true (!refreshes > before_stop);
+      let before_start = !refreshes in
       write (Filename.concat directory "quiz.toml") wiki_granted;
       ignore (reconcile config directory);
       await clock (fun () -> cycles config >= 1);
+      check bool "the replacement refreshes the queue without another question" true
+        (!refreshes > before_start);
       let replacement = answered_address () in
       check bool "the answer follows the replacement" true (not (String.equal live.instance_id replacement));
       check_address replacement;

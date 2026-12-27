@@ -119,6 +119,7 @@ let an_admission_makes_an_admin () =
      Alcotest.(check string) "the workspace" "workspace-1" (Workspace_id.to_string workspace_id);
      Alcotest.(check string) "the namespace" "ns-alice" (Account_home_namespace.to_string account_home_namespace)
    | None -> Alcotest.fail "no membership was made");
+  Alcotest.(check (option int)) "the time of the record" (Some at_ms) (P.joined_at_ms principals alice);
   Alcotest.(check (option string))
     "the namespace names the member"
     (Some "alice")
@@ -595,6 +596,7 @@ let a_deletion () =
   Alcotest.(check bool) "not active" false (P.is_active deleted bob);
   Alcotest.(check bool) "the identity is free" true (Option.is_none (P.find_identity deleted (google "222")));
   Alcotest.(check bool) "no membership" true (Option.is_none (P.find_membership deleted bob));
+  Alcotest.(check (option int)) "no time they joined" None (P.joined_at_ms deleted bob);
   Alcotest.(check (option string))
     "the namespace stays given"
     (Some "bob")

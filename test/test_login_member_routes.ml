@@ -1,8 +1,9 @@
-(* The member route against the writer zone on real files: the first Admin
+(* The member routes against the writer zone on real files: the first Admin
    joins through an invitation and holds a browser session, others join
-   through the allowlist and an Admin invitation, and the Admin lists them as
-   a browser would. Each case bootstraps a fresh installation in a temporary
-   directory. No network: the route reaches no provider. *)
+   through the allowlist and an Admin invitation, and the Admin lists them and
+   reads what each holds as a browser would. Each case bootstraps a fresh
+   installation in a temporary directory. No network: the routes reach no
+   provider. *)
 
 open Authz_types
 open Authz_records
@@ -11,12 +12,14 @@ module B = Authz_bootstrap
 module Bs = Authz_browser_session
 module C = Login_change_routes
 module E = Authz_invite_event
+module F = Masc_test_rbac_fixture
 module M = Login_member_routes
 module Q = Authz_browser_request
 module R = Login_routes
 module Z = Authz_zone
 
 let start_ms = 1_700_000_000_000
+let an_hour_ms = 3_600_000
 let admin_token = String.make 64 'a'
 let second_admin_token = String.make 64 'b'
 
@@ -56,18 +59,19 @@ let session_for zone user_id =
 
 let unreachable ~url ~headers:_ = Alcotest.failf "a request to %s" url
 
-let start_instant =
-  match Ptime.of_float_s (Float.of_int start_ms /. 1000.) with
+let instant_of ms =
+  match Ptime.of_float_s (Float.of_int ms /. 1000.) with
   | Some instant -> instant
   | None -> Alcotest.fail "the clock left the range of Ptime"
 ;;
 
-(* An Admin invitation that the local operator issues, as the first Admin's. *)
-let admin_invitation zone ~invite_id ~token =
+(* An Admin invitation that lasts an hour. The local operator issues the first
+   Admin's. *)
+let admin_invitation ?(author = Author.Local_operator) zone ~invite_id ~token =
   match
     Z.commit
       zone
-      { Z.author = Author.Local_operator
+      { Z.author
       ; kind = Authz_record.Kind.Invite
       ; body =
           get_ok
@@ -75,7 +79,7 @@ let admin_invitation zone ~invite_id ~token =
                (E.Issued
                   { invite_id = get_ok (Invite_id.of_string invite_id)
                   ; token_digest = E.Token_digest.of_token token
-                  ; expires_at_ms = start_ms + 3_600_000
+                  ; expires_at_ms = start_ms + an_hour_ms
                   ; role = E.Admin
                   }))
       }
@@ -123,7 +127,7 @@ let with_installation ?(changes = None) f =
             ; github = None
             ; get = unreachable
             ; post = (fun ~url ~headers ~body:_ -> unreachable ~url ~headers)
-            ; now = (fun () -> start_instant)
+            ; now = (fun () -> instant_of start_ms)
             ; draw
             }
           in
@@ -210,6 +214,25 @@ let labels values = Some (`List (List.map (fun value -> `String value) values))
 
 let skip_for_superuser () = if Unix.geteuid () = 0 then Alcotest.skip ()
 
+(* The record of [commit] cannot be appended: the log is read-only while the zone
+   writes it, so the external store keeps an intent that no record follows. *)
+let not_recorded ~log_path label commit =
+  Unix.chmod log_path 0o400;
+  Fun.protect
+    ~finally:(fun () -> Unix.chmod log_path 0o600)
+    (fun () ->
+      match commit () with
+      | Ok (_ : Z.committed) -> Alcotest.failf "%s: the read-only log took the record" label
+      | Error (_ : Z.error) -> ())
+;;
+
+(* The next start, which reads a given-up intent and holds its subject (design 8.3). *)
+let reopened ~log_path ~store_path =
+  match Z.open_at_start ~changes:None ~now_ms:(fun () -> start_ms) ~log_path ~store_path with
+  | Ok zone -> zone
+  | Error error -> Alcotest.failf "zone not reopened: %s" (Z.open_error_to_string error)
+;;
+
 (* ---- the cases ---- *)
 
 (* The two who join after the first Admin draw their ids counting down, so the
@@ -223,7 +246,16 @@ let an_admin_lists_every_member () =
       Printf.sprintf "%064x" !countdown
     in
     let disabled = a_member_joins ~draw:down t 7 in
-    admin_invitation t.zone ~invite_id:"invite-second" ~token:second_admin_token;
+    let registration_id =
+      match member "registrations" (A.list t.routes (read admin)) with
+      | Some (`List [ `Assoc entry ]) -> Option.value ~default:`Null (field "registration_id" entry)
+      | _ -> Alcotest.fail "the allowlist does not have the one entry"
+    in
+    admin_invitation
+      t.zone
+      ~author:(Author.Authenticated (Principal.Human t.admin_id))
+      ~invite_id:"invite-second"
+      ~token:second_admin_token;
     let second_admin =
       match sign_in ~draw:down t.zone ~invite:(E.Token_digest.of_token second_admin_token) (google "222") with
       | Ok (Authz_login.Admitted { user_id; _ }) -> user_id
@@ -233,7 +265,9 @@ let an_admin_lists_every_member () =
      | Ok (_ : Z.committed) -> ()
      | Error error -> Alcotest.failf "the disable was refused: %s" (Z.error_detail error));
     let members = listed (M.list t.routes (read admin)) in
-    let expect label id ~identity ~role ~status =
+    let invitation id = `Assoc [ "kind", `String "invitation"; "invite_id", `String id ] in
+    let the_first_admin = `String (User_id.to_string t.admin_id) in
+    let expect label id ~identity ~role ~status ~through ~let_in_by =
       match List.assoc_opt (User_id.to_string id) members with
       | None -> Alcotest.failf "%s: not listed" label
       | Some fields ->
@@ -244,18 +278,57 @@ let an_admin_lists_every_member () =
         Alcotest.(check (option json)) (label ^ ": role") (text role) (field "role" fields);
         Alcotest.(check (option json)) (label ^ ": status") (text status) (field "status" fields);
         Alcotest.(check (option json)) (label ^ ": not held") (labels []) (field "held" fields);
+        Alcotest.(check (option json))
+          (label ^ ": joined at")
+          (Some (`Int start_ms))
+          (field "joined_at_ms" fields);
+        Alcotest.(check (option json))
+          (label ^ ": joined through")
+          (Some through)
+          (field "joined_through" fields);
+        Alcotest.(check (option json)) (label ^ ": let in by") (Some let_in_by) (field "let_in_by" fields);
         Alcotest.(check (list string))
           (label ^ ": the members")
-          [ "user_id"; "identity"; "role"; "status"; "held" ]
+          [ "user_id"
+          ; "identity"
+          ; "role"
+          ; "status"
+          ; "held"
+          ; "joined_at_ms"
+          ; "joined_through"
+          ; "let_in_by"
+          ; "last_used_at_ms"
+          ]
           (List.map fst fields)
     in
     Alcotest.(check (list string))
       "in the order of the ids"
       (List.map User_id.to_string [ t.admin_id; second_admin; disabled ])
       (List.map fst members);
-    expect "the first Admin" t.admin_id ~identity:{|{"provider":"google","sub":"111"}|} ~role:"admin" ~status:"active";
-    expect "the second Admin" second_admin ~identity:{|{"provider":"google","sub":"222"}|} ~role:"admin" ~status:"active";
-    expect "the disabled Member" disabled ~identity:{|{"provider":"github","user_id":7}|} ~role:"member" ~status:"disabled";
+    expect
+      "the first Admin"
+      t.admin_id
+      ~identity:{|{"provider":"google","sub":"111"}|}
+      ~role:"admin"
+      ~status:"active"
+      ~through:(invitation "invite-admin")
+      ~let_in_by:`Null;
+    expect
+      "the second Admin"
+      second_admin
+      ~identity:{|{"provider":"google","sub":"222"}|}
+      ~role:"admin"
+      ~status:"active"
+      ~through:(invitation "invite-second")
+      ~let_in_by:the_first_admin;
+    expect
+      "the disabled Member"
+      disabled
+      ~identity:{|{"provider":"github","user_id":7}|}
+      ~role:"member"
+      ~status:"disabled"
+      ~through:(`Assoc [ "kind", `String "allowlist"; "registration_id", registration_id ])
+      ~let_in_by:the_first_admin;
     (match disable t.zone ~admin:t.admin_id second_admin with
      | Ok (_ : Z.committed) -> ()
      | Error error -> Alcotest.failf "the second Admin was not disabled: %s" (Z.error_detail error));
@@ -270,6 +343,54 @@ let an_admin_lists_every_member () =
       (Option.bind (List.assoc_opt (User_id.to_string second_admin) members) (field "status")))
 ;;
 
+(* The latest of what the person signs in with, whichever it was. A person whose
+   use nobody recorded has none, and does not get somebody else's. *)
+let the_last_use_is_the_newest () =
+  with_installation (fun t ->
+    let member_id = a_member_joins t 7 in
+    let a_session () = Authz_credential_use.Session (Bs.Cookie.session_id (session_for t.zone member_id)) in
+    let earlier = a_session () in
+    let later = a_session () in
+    let pat =
+      match
+        Authz_pat.issue
+          t.zone
+          ~user_id:member_id
+          ~draw
+          ~scope:Authorization_scope.all
+          ~expires_at_ms:None
+      with
+      | Ok token -> Authz_credential_use.Pat (Authz_credential_token.Pat.id token)
+      | Error error -> Alcotest.failf "no PAT: %s" (Authz_write.error_to_string error)
+    in
+    let uses = Z.uses t.zone in
+    Authz_credential_use.start uses ~now_ms:start_ms;
+    let used credential at_ms =
+      Authz_credential_use.note uses credential { Authz_credential_use.at_ms; client = None }
+    in
+    let answer () = M.list t.routes (read (Some t.admin)) in
+    let check_last label expected user_id =
+      Alcotest.(check (option json))
+        label
+        (Some expected)
+        (Option.bind
+           (List.assoc_opt (User_id.to_string user_id) (listed (answer ())))
+           (field "last_used_at_ms"))
+    in
+    check_last "no use is known" `Null member_id;
+    used earlier (start_ms + 1);
+    used pat (start_ms + 2);
+    used later (start_ms + 3);
+    check_last "a session was last" (`Int (start_ms + 3)) member_id;
+    used pat (start_ms + 4);
+    check_last "a PAT was last" (`Int (start_ms + 4)) member_id;
+    check_last "the Admin used nothing" `Null t.admin_id;
+    Alcotest.(check (option json))
+      "since when uses are recorded"
+      (Some (`Int start_ms))
+      (member "recorded_since_ms" (answer ())))
+;;
+
 let a_member_does_not_list_members () =
   with_installation (fun t ->
     let a_member = session_for t.zone (a_member_joins t 7) in
@@ -281,9 +402,8 @@ let a_member_does_not_list_members () =
     Alcotest.(check int) "a navigation" 200 (code (M.list t.routes (read ~origin:Q.No_origin (Some t.admin)))))
 ;;
 
-(* A reduction whose record cannot be appended: the log is read-only while the
-   zone writes it. The next start reads the given-up intent and holds the
-   principal (design 8.3), who is still in the state as before. A disable,
+(* The next start holds a principal whose reduction was not recorded, and who is
+   still in the state as before. A disable,
    the disable made again, and then a deletion of the same Member are held
    so, one after the other. The list names each change once; a disable made
    again closes the holds of its own change only, and the deletion made again
@@ -292,20 +412,8 @@ let a_held_member_is_marked () =
   skip_for_superuser ();
   with_installation (fun t ->
     let held = a_member_joins t 7 in
-    let reopen () =
-      match Z.open_at_start ~changes:None ~now_ms:(fun () -> start_ms) ~log_path:t.log_path ~store_path:t.store_path with
-      | Ok zone -> zone
-      | Error error -> Alcotest.failf "zone not reopened: %s" (Z.open_error_to_string error)
-    in
-    let not_recorded label commit =
-      Unix.chmod t.log_path 0o400;
-      Fun.protect
-        ~finally:(fun () -> Unix.chmod t.log_path 0o600)
-        (fun () ->
-          match commit () with
-          | Ok (_ : Z.committed) -> Alcotest.failf "%s: the read-only log took the record" label
-          | Error (_ : Z.error) -> ())
-    in
+    let reopen () = reopened ~log_path:t.log_path ~store_path:t.store_path in
+    let not_recorded = not_recorded ~log_path:t.log_path in
     not_recorded "the disable" (fun () -> disable t.zone ~admin:t.admin_id held);
     let zone = reopen () in
     not_recorded "the disable made again" (fun () -> disable zone ~admin:t.admin_id held);
@@ -563,6 +671,492 @@ let an_admin_deletes_a_member_and_protects_last_admin () =
       "deleting the same member again is 404"
       404
       (code (M.delete t.routes (request (Some t.admin)) ~user_id:member_str)))
+;;
+
+(* ---- what one person holds ---- *)
+
+let no_patches (_ : User_id.t) = Some []
+
+(* What [cookie], an Admin's, reads of a person. *)
+let access_through ?tool routes cookie user_id =
+  let answer =
+    M.access routes (read (Some cookie)) ~patches:no_patches ~user_id:(User_id.to_string user_id) ~tool
+  in
+  Alcotest.(check int) ("access: " ^ answer.R.body) 200 (code answer);
+  answer
+;;
+
+let access_of ?(now_ms = start_ms) t user_id =
+  access_through { t.routes with R.now = (fun () -> instant_of now_ms) } t.admin user_id
+;;
+
+(* A Runtime of [owner], on an account of its own. *)
+let a_runtime t ~owner name =
+  let provider_account_id = get_ok (Provider_account_id.of_string ("account-" ^ name)) in
+  let runtime_id = get_ok (Runtime_id.of_string name) in
+  (match
+     Authz_provider_account.link
+       t.zone
+       ~user_id:owner
+       ~provider_account_id
+       ~integration_id:(get_ok (Integration_id.of_string "an-integration"))
+   with
+   | Ok () -> ()
+   | Error error -> Alcotest.failf "no account: %s" (Authz_provider_account.error_to_string error));
+  match
+    Authz_runtime.make
+      t.zone
+      ~user_id:owner
+      ~provider_account_id
+      ~runtime_id
+      ~asked:{ Authz_runtime_event.model = "a-model"; effort = None; thinking = None }
+      ~self_effects:(Effect.Set.of_list [ Effect.Invoke_model; Effect.Use_tool ])
+      ~draw
+  with
+  | Ok (_ : Grant_id.t) -> runtime_id
+  | Error error -> Alcotest.failf "no Runtime: %s" (Authz_write.error_detail error)
+;;
+
+let lend t ~lender ~borrower ~expires_at_ms runtime_id =
+  match
+    Authz_runtime_grant.issue
+      t.zone
+      ~user_id:lender
+      ~runtime_id
+      ~grantee:borrower
+      ~allowed_effects:(Effect.Set.singleton Effect.Invoke_model)
+      ~expires_at_ms
+      ~draw
+  with
+  | Ok grant_id -> grant_id
+  | Error error -> Alcotest.failf "no loan: %s" (Authz_write.error_detail error)
+;;
+
+let committed label = function
+  | Ok (_ : Z.committed) -> ()
+  | Error error -> Alcotest.failf "%s: %s" label (Z.error_detail error)
+;;
+
+(* A loan is in the answer about the one who lends and in the answer about the one
+   who borrows, and leaves both when it ends. A lender who is stopped lends
+   nothing meanwhile. *)
+let a_loan_is_in_both_answers () =
+  with_installation (fun t ->
+    let lender = a_member_joins t 7 in
+    let borrower = a_member_joins t 8 in
+    let runtime_id = a_runtime t ~owner:lender "lent" in
+    let expires_at_ms = start_ms + an_hour_ms in
+    let grant_id = lend t ~lender ~borrower ~expires_at_ms:(Some expires_at_ms) runtime_id in
+    let lent_to ?now_ms () =
+      match member "runtimes" (access_of ?now_ms t lender) with
+      | Some (`List [ `Assoc runtime ]) -> field "lent_to" runtime
+      | _ -> Alcotest.fail "the lender does not have the one Runtime"
+    in
+    let borrowed ?now_ms () = member "borrowed_runtimes" (access_of ?now_ms t borrower) in
+    let check_rows label rows shown = Alcotest.(check (option json)) label (Some (`List rows)) shown in
+    let what_is_lent =
+      [ "effects", `List [ `String (Effect.to_string Effect.Invoke_model) ]
+      ; "expires_at_ms", `Int expires_at_ms
+      ]
+    in
+    check_rows
+      "the lender sees whom"
+      [ `Assoc
+          ([ "grant_id", `String (Grant_id.to_string grant_id)
+           ; "user_id", `String (User_id.to_string borrower)
+           ]
+           @ what_is_lent)
+      ]
+      (lent_to ());
+    check_rows
+      "the borrower sees whose"
+      [ `Assoc
+          ([ "runtime_id", `String (Runtime_id.to_string runtime_id)
+           ; "lender", `String (User_id.to_string lender)
+           ]
+           @ what_is_lent)
+      ]
+      (borrowed ());
+    check_rows "its time is over, for the lender" [] (lent_to ~now_ms:expires_at_ms ());
+    check_rows "its time is over, for the borrower" [] (borrowed ~now_ms:expires_at_ms ());
+    committed "the lender is disabled" (disable t.zone ~admin:t.admin_id lender);
+    check_rows "the lender is stopped" [] (borrowed ());
+    committed
+      "the lender is enabled"
+      (principal_event t.zone ~admin:t.admin_id (Authz_principal_event.Enabled { user_id = lender }));
+    (match Authz_runtime_grant.revoke t.zone ~user_id:lender ~grant_id with
+     | Ok () -> ()
+     | Error error -> Alcotest.failf "the loan was not revoked: %s" (Authz_write.error_detail error));
+    check_rows "it was revoked, for the lender" [] (lent_to ());
+    check_rows "it was revoked, for the borrower" [] (borrowed ()))
+;;
+
+(* A permission set cuts what the person can spend, and not what is theirs: a
+   Runtime that it leaves out stays in the answer, without an effect and with the
+   reason. *)
+let a_permission_set_cuts_what_a_runtime_gives () =
+  with_installation (fun t ->
+    let member_id = a_member_joins t 7 in
+    let user_id = User_id.to_string member_id in
+    let (_ : Runtime_id.t) = a_runtime t ~owner:member_id "left-in" in
+    let (_ : Runtime_id.t) = a_runtime t ~owner:member_id "left-out" in
+    let (_ : Grant_id.t) =
+      lend
+        t
+        ~lender:t.admin_id
+        ~borrower:member_id
+        ~expires_at_ms:None
+        (a_runtime t ~owner:t.admin_id "borrowed")
+    in
+    let shown () =
+      let answer = access_of t member_id in
+      List.concat_map
+        (fun name ->
+          match member name answer with
+          | Some (`List rows) ->
+            List.map
+              (function
+                | `Assoc fields ->
+                  List.map
+                    (fun name -> field name fields)
+                    [ "runtime_id"; "effects"; "outside_permission_set" ]
+                | _ -> Alcotest.failf "a Runtime that is not an object in %S" answer.R.body)
+              rows
+          | _ -> Alcotest.failf "no %s in %S" name answer.R.body)
+        [ "runtimes"; "borrowed_runtimes" ]
+    in
+    let check_runtimes = Alcotest.(check (list (list (option json)))) in
+    let gives runtime_id effects = [ text runtime_id; labels (List.map Effect.to_string effects); None ] in
+    let left_out runtime_id = [ text runtime_id; labels []; Some (`Bool true) ] in
+    check_runtimes
+      "without a set"
+      [ gives "left-in" [ Effect.Invoke_model; Effect.Use_tool ]
+      ; gives "left-out" [ Effect.Invoke_model; Effect.Use_tool ]
+      ; gives "borrowed" [ Effect.Invoke_model ]
+      ]
+      (shown ());
+    let created =
+      Login_permission_set_routes.create
+        t.routes
+        (request (Some t.admin))
+        ~body:
+          {|{"name":"one model","permissions":["CanReadState"],"scope":{"runtimes":["left-in"],"allowed_effects":["invoke_model"]}}|}
+    in
+    let set =
+      match member "permission_set_id" created with
+      | Some (`String id) -> id
+      | _ -> Alcotest.failf "no permission set in %S" created.R.body
+    in
+    let attached =
+      Login_permission_set_routes.attach_member
+        t.routes
+        (request (Some t.admin))
+        ~user_id
+        ~body:(Printf.sprintf {|{"permission_set_id":%S}|} set)
+    in
+    Alcotest.(check int) ("attached: " ^ attached.R.body) 204 (code attached);
+    check_runtimes
+      "under the set"
+      [ gives "left-in" [ Effect.Invoke_model ]; left_out "left-out"; left_out "borrowed" ]
+      (shown ()))
+;;
+
+(* A key stays on the server until its removal went through, and so long the answer
+   has the account, with how far the removal got. *)
+let an_account_is_shown_until_it_is_gone () =
+  with_installation (fun t ->
+    let owner = a_member_joins t 7 in
+    let provider_account_id = get_ok (Provider_account_id.of_string "account-1") in
+    (match
+       Authz_provider_account.link_key
+         t.zone
+         ~user_id:owner
+         ~provider_account_id
+         ~integration_id:(get_ok (Integration_id.of_string "an-integration"))
+     with
+     | Ok () -> ()
+     | Error error -> Alcotest.failf "no account: %s" (Authz_provider_account.error_to_string error));
+    let check_accounts label rows =
+      Alcotest.(check (option json))
+        label
+        (Some (`List rows))
+        (member "provider_accounts" (access_of t owner))
+    in
+    let with_removal removal =
+      [ `Assoc
+          [ "provider_account_id", `String "account-1"
+          ; "kind", `String "key"
+          ; "integration_id", `String "an-integration"
+          ; "removal", removal
+          ]
+      ]
+    in
+    let written label = function
+      | Ok () -> ()
+      | Error error -> Alcotest.failf "%s: %s" label (Authz_purge.error_detail error)
+    in
+    let account = { Authz_purge_event.owner; provider_account_id } in
+    let removes () =
+      written
+        "the removal starts"
+        (Authz_purge.start t.zone ~user_id:owner (Authz_purge_event.Provider_account account))
+    in
+    check_accounts "nobody removes it" (with_removal `Null);
+    removes ();
+    check_accounts "its removal began" (with_removal (`String "begun"));
+    written
+      "the key is not removed"
+      (Authz_purge.failed
+         t.zone
+         (Authz_purge_event.Account_not_purged
+            { account; failed_stage = Authz_purge_event.Key_not_removed }));
+    check_accounts "the key is still there" (with_removal (`String "key_not_removed"));
+    removes ();
+    written
+      "the key is gone"
+      (Authz_purge.purged t.zone (Authz_purge_event.Account_purged { account }));
+    check_accounts "nothing of it is left" [])
+;;
+
+(* How many ways in a person wrote that still let somebody in: what the lists of the
+   invitations and the entries call open. *)
+let the_ways_in_a_person_wrote_are_counted_while_they_are_open () =
+  with_installation (fun t ->
+    let admin = Some t.admin in
+    admin_invitation
+      t.zone
+      ~author:(Author.Authenticated (Principal.Human t.admin_id))
+      ~invite_id:"invite-of-the-admin"
+      ~token:second_admin_token;
+    admin_invitation t.zone ~invite_id:"invite-of-the-operator" ~token:(String.make 64 'c');
+    let (_ : User_id.t) = a_member_joins t 7 in
+    let registered = A.register t.routes (request admin) ~body:{|{"provider":"github","user_id":8}|} in
+    let registration_id =
+      match member "registration_id" registered with
+      | Some (`String id) -> id
+      | _ -> Alcotest.failf "no entry in %S" registered.R.body
+    in
+    let check_open ?now_ms label ~invitations ~registrations =
+      let answer = access_of ?now_ms t t.admin_id in
+      Alcotest.(check (list (option json)))
+        label
+        [ Some (`Int invitations); Some (`Int registrations) ]
+        [ member "open_invitations" answer; member "open_registrations" answer ]
+    in
+    check_open "theirs, and none that was spent" ~invitations:1 ~registrations:1;
+    check_open
+      "once the invitation is over"
+      ~now_ms:(start_ms + an_hour_ms)
+      ~invitations:0
+      ~registrations:1;
+    Alcotest.(check int)
+      "the invitation is revoked"
+      204
+      (code (Login_invite_routes.revoke t.routes (request admin) ~invite_id:"invite-of-the-admin"));
+    Alcotest.(check int)
+      "the entry is removed"
+      204
+      (code (A.remove t.routes (request admin) ~registration_id));
+    check_open "none is left" ~invitations:0 ~registrations:0)
+;;
+
+(* Everybody who signed in reads of themselves what an Admin reads of them, and
+   nothing of anybody else. *)
+let a_person_reads_their_own_access () =
+  with_installation (fun t ->
+    let member_id = a_member_joins t 7 in
+    let cookie = Some (session_for t.zone member_id) in
+    let own ?expected_user request =
+      M.own_access ?expected_user t.routes request ~patches:no_patches ~tool:None
+    in
+    let theirs = own (read cookie) in
+    Alcotest.(check int) ("their own: " ^ theirs.R.body) 200 (code theirs);
+    Alcotest.(check string) "what the Admin reads of them" (access_of t member_id).R.body theirs.R.body;
+    let of_somebody user_id =
+      M.access
+        t.routes
+        (read cookie)
+        ~patches:no_patches
+        ~user_id:(User_id.to_string user_id)
+        ~tool:None
+    in
+    Alcotest.(check int) "somebody else's" 403 (code (of_somebody t.admin_id));
+    Alcotest.(check int) "no session" 401 (code (own (read None)));
+    Alcotest.(check int) "a token and no session" 401 (code (own { (read None) with Q.bearer = true }));
+    Alcotest.(check int)
+      "a page that still shows somebody else"
+      403
+      (code
+         (own
+            ~expected_user:(R.expected_user_of_values [ User_id.to_string t.admin_id ])
+            (read cookie))))
+;;
+
+(* ["allowed"] is not all of an answer when a tool asks for a Keeper. The word beside
+   it says on which Keepers the call goes through, so [Keeper_access.check], which
+   judges the call, admits the person on those and on no other. *)
+let the_word_for_the_keeper_of_a_tool_is_how_the_call_is_judged () =
+  let of_the_member = "the-members"
+  and of_the_admin = "the-admins"
+  and of_the_operator = "the-operators" in
+  F.with_fixture_eio ~operator_keepers:[ of_the_operator ] (fun t ->
+    F.create_person_keeper
+      t
+      ~owner:t.F.worker_user_id
+      ~keeper_id:"keeper-of-the-member"
+      ~engine_name:of_the_member;
+    F.create_person_keeper
+      t
+      ~owner:t.F.admin_user_id
+      ~keeper_id:"keeper-of-the-admin"
+      ~engine_name:of_the_admin;
+    let state = (Z.snapshot t.F.zone).Z.state in
+    let word user_id tool =
+      match member "tool" (access_through ~tool t.F.login_routes t.F.admin_session user_id) with
+      | Some (`Assoc fields) -> field "keeper" fields
+      | _ -> Alcotest.failf "no answer about %s" tool
+    in
+    (* On a Keeper of their own, on somebody else's and on one of the operator.
+       Nobody here shares a Keeper, so a person reads their own, and an Admin the
+       operator's too. *)
+    let said ~is_admin = function
+      | Some (`String "own_keeper") -> [ true; false; false ]
+      | Some (`String "own_or_operator_keeper") -> [ true; false; true ]
+      | Some (`String "any_keeper") -> [ true; true; true ]
+      | Some (`String "operator_keeper_admin_session") -> [ false; false; is_admin ]
+      | Some (`String "readable_keeper") -> [ true; false; is_admin ]
+      | Some other -> Alcotest.failf "%s says nothing of a named Keeper" (Yojson.Safe.to_string other)
+      | None -> Alcotest.fail "no word for the Keeper"
+    in
+    let judged user_id scope keeper =
+      Masc.Keeper_access.check
+        ~state
+        ~caller:(Masc.Keeper_access.Slack_linked_person user_id)
+        ~scope
+        ~keeper
+    in
+    List.iter
+      (fun tool ->
+        match Tool_catalog.keeper_column tool with
+        | Some (Keeper_access_scope.Names_keeper { argument = _; scope }) ->
+          List.iter
+            (fun (who, user_id, is_admin, own, somebody_elses) ->
+              Alcotest.(check (list bool))
+                (Printf.sprintf "%s calls %s" who tool)
+                (List.map (judged user_id scope) [ own; somebody_elses; of_the_operator ])
+                (said ~is_admin (word user_id tool)))
+            [ "a Member", t.F.worker_user_id, false, of_the_member, of_the_admin
+            ; "an Admin", t.F.admin_user_id, true, of_the_admin, of_the_member
+            ]
+        | Some
+            ( Keeper_access_scope.No_keeper
+            | Keeper_access_scope.Resolves_keeper
+            | Keeper_access_scope.Carries_keepers
+            | Keeper_access_scope.Own_keepers )
+        | None -> ())
+      (Tool_catalog.known_names ());
+    Alcotest.(check (list (option json)))
+      "a message goes to a Keeper of their own, and the status asks for none"
+      [ text "own_keeper"; text "none" ]
+      (List.map (word t.F.worker_user_id) [ "masc_keeper_msg"; "masc_status" ]))
+;;
+
+(* A Keeper of [owner], who registered its Slack app. *)
+let a_keeper_in_slack t ~owner keeper =
+  F.create_person_keeper t ~owner ~keeper_id:"keeper-1" ~engine_name:keeper;
+  let (_ : Slack_link_id.t) =
+    F.register_slack_owner t ~app_id:"A1" ~keeper ~owner ~team:"TOFTHEOWNER" ~user:"UOFTHEOWNER"
+  in
+  ()
+;;
+
+(* Somebody in Slack whom [owner] let in with a code of the Keeper. *)
+let a_guest t ~owner keeper =
+  match
+    Authz_slack_guest.grant
+      t.F.zone
+      ~author:owner
+      ~engine_name:(get_ok (Engine_name.of_string keeper))
+      ~subject:
+        (Authz_slack_guest_event.By_code
+           { owner_link = F.slack_owner_link t ~keeper
+           ; team_id = get_ok (Slack_team_id.of_string "TOFTHEGUEST")
+           ; slack_user_id = get_ok (Slack_user_id.of_string "UOFTHEGUEST")
+           })
+      ~draw
+  with
+  | Ok grant_id -> grant_id
+  | Error error -> Alcotest.failf "no guest: %s" (Authz_write.error_detail error)
+;;
+
+(* An Admin learns how many people in Slack talk to a Keeper of this person, and
+   not who they are there. *)
+let the_guests_of_a_keeper_are_counted_and_not_named () =
+  F.with_fixture_eio (fun t ->
+    let owner = t.F.worker_user_id in
+    let keeper = "the-members" in
+    a_keeper_in_slack t ~owner keeper;
+    let answer () = access_through t.F.login_routes t.F.admin_session owner in
+    let check_guests label rows =
+      Alcotest.(check (option json)) label (Some (`List rows)) (member "slack_guests" (answer ()))
+    in
+    check_guests "nobody was let in" [];
+    let grant_id = a_guest t ~owner keeper in
+    check_guests "one guest" [ `Assoc [ "keeper", `String keeper; "guests", `Int 1 ] ];
+    let shown = answer () in
+    Alcotest.(check (option json))
+      "one account acts as the person"
+      (Some (`Int 1))
+      (member "slack_accounts" shown);
+    List.iter
+      (fun slack_id ->
+        Alcotest.(check bool)
+          (slack_id ^ " is not in the answer")
+          false
+          (Astring.String.is_infix ~affix:slack_id shown.R.body))
+      [ "TOFTHEOWNER"; "UOFTHEOWNER"; "TOFTHEGUEST"; "UOFTHEGUEST" ];
+    (match Authz_slack_guest.revoke t.F.zone ~author:owner grant_id with
+     | Ok () -> ()
+     | Error error -> Alcotest.failf "the guest was not ended: %s" (Authz_write.error_detail error));
+    check_guests "the guest is out" [])
+;;
+
+(* Nobody gets in through a person who does not act, so the answer about them counts
+   no way in: not while a disabling that did not reach the log holds them, and not
+   once they are disabled. *)
+let nobody_gets_in_through_a_person_who_does_not_act () =
+  skip_for_superuser ();
+  F.with_fixture_eio (fun t ->
+    let person = t.F.worker_user_id in
+    let keeper = "the-members" in
+    a_keeper_in_slack t ~owner:person keeper;
+    let (_ : Slack_guest_grant_id.t) = a_guest t ~owner:person keeper in
+    committed "the person becomes an Admin" (F.grant_worker_admin t);
+    admin_invitation
+      t.F.zone
+      ~author:(Author.Authenticated (Principal.Human person))
+      ~invite_id:"invite-of-the-person"
+      ~token:second_admin_token;
+    let check_ways_in label zone ways_in =
+      let answer = access_through { t.F.login_routes with R.zone } t.F.admin_session person in
+      Alcotest.(check (list (option json)))
+        label
+        (List.map Option.some ways_in)
+        (List.map
+           (fun name -> member name answer)
+           [ "slack_accounts"; "slack_guests"; "open_invitations" ])
+    in
+    check_ways_in
+      "while they act"
+      t.F.zone
+      [ `Int 1; `List [ `Assoc [ "keeper", `String keeper; "guests", `Int 1 ] ]; `Int 1 ];
+    let none = [ `Int 0; `List []; `Int 0 ] in
+    let stopped zone = disable zone ~admin:t.F.admin_user_id person in
+    not_recorded ~log_path:t.F.log_path "the disabling" (fun () -> stopped t.F.zone);
+    let zone = reopened ~log_path:t.F.log_path ~store_path:t.F.store_path in
+    check_ways_in "while a disabling is held" zone none;
+    committed "the disabling made again" (stopped zone);
+    check_ways_in "once they are disabled" zone none)
 ;;
 
 (* ---- the access changes ---- *)
@@ -839,6 +1433,7 @@ let () =
     "login_member_routes"
     [ ( "members"
       , [ Alcotest.test_case "an Admin lists every member" `Quick an_admin_lists_every_member
+        ; Alcotest.test_case "the last use is the newest" `Quick the_last_use_is_the_newest
         ; Alcotest.test_case "a Member does not" `Quick a_member_does_not_list_members
         ; Alcotest.test_case "a held Member is marked" `Quick a_held_member_is_marked
         ; Alcotest.test_case
@@ -854,6 +1449,34 @@ let () =
             "an Admin deletes a member and protects last Admin"
             `Quick
             an_admin_deletes_a_member_and_protects_last_admin
+        ] )
+    ; ( "access"
+      , [ Alcotest.test_case "a loan is in both answers" `Quick a_loan_is_in_both_answers
+        ; Alcotest.test_case
+            "a permission set cuts what a Runtime gives"
+            `Quick
+            a_permission_set_cuts_what_a_runtime_gives
+        ; Alcotest.test_case
+            "an account is shown until it is gone"
+            `Quick
+            an_account_is_shown_until_it_is_gone
+        ; Alcotest.test_case
+            "the ways in a person wrote are counted while they are open"
+            `Quick
+            the_ways_in_a_person_wrote_are_counted_while_they_are_open
+        ; Alcotest.test_case "a person reads their own" `Quick a_person_reads_their_own_access
+        ; Alcotest.test_case
+            "the word for the Keeper of a tool is how the call is judged"
+            `Quick
+            the_word_for_the_keeper_of_a_tool_is_how_the_call_is_judged
+        ; Alcotest.test_case
+            "the guests of a Keeper are counted and not named"
+            `Quick
+            the_guests_of_a_keeper_are_counted_and_not_named
+        ; Alcotest.test_case
+            "nobody gets in through a person who does not act"
+            `Quick
+            nobody_gets_in_through_a_person_who_does_not_act
         ] )
     ; ( "changes"
       , [ Alcotest.test_case "only an Admin reads them" `Quick only_an_admin_reads_the_changes

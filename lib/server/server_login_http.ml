@@ -253,17 +253,58 @@ let member_post_action t request reqd =
           respond reqd (Login_credential_routes.end_all_of t browser ~user_id))))
 ;;
 
-(* [GET /api/v1/auth/members/<id>/access]. The id is one path segment; the
-   only query key read is [tool]. *)
-let member_access t request reqd =
+(* The ids of the patches that a person owns, or [None] when they are not all
+   known. Each patch is a file, and a file that the rack refuses does not say
+   whose patch it is. *)
+let owned_patches ~base_path user_id =
+  let config_root = Patchbay_patch_store.config_root_of (Workspace.default_config base_path) in
+  let { Patchbay_toml.active_patches; refused_patches } =
+    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+      Patchbay_toml.scan_dir ~config_root)
+  in
+  match refused_patches with
+  | [] ->
+    let person = Patchbay_toml.Owner.of_string (Authz_types.User_id.to_string user_id) in
+    let id_when_owned (patch : Patchbay_toml.patch_doc) =
+      match patch.authority with
+      | Patchbay_toml.Owned owner ->
+        if Patchbay_toml.Owner.equal owner person then Some patch.id else None
+      | Patchbay_toml.Operator_authority | Patchbay_toml.Shared -> None
+    in
+    Some (List.filter_map id_when_owned active_patches)
+  | _ :: _ ->
+    let why (refused : Patchbay_toml.refused_patch) =
+      Printf.sprintf
+        "%s: %s: %s"
+        refused.id_or_file
+        (Patchbay_toml.refused_reason_to_string refused.reason)
+        refused.detail
+    in
+    Log.Server.warn
+      "The patches of a person are not listed, because the rack refuses files that may be theirs: %s"
+      (String.concat "; " (List.map why refused_patches));
+    None
+;;
+
+(* The only query key an access route reads. *)
+let asked_tool (request : Httpun.Request.t) =
+  Uri.get_query_param (Uri.of_string request.target) "tool"
+;;
+
+(* [GET /api/v1/auth/members/<id>/access]. The id is one path segment. *)
+let member_access t ~base_path request reqd =
   with_entry ~prefix:member_entry_prefix request reqd (fun rest ->
     match String.split_on_char '/' rest with
     | [ user_id; "access" ] when not (String.equal user_id "") ->
-      let tool =
-        Uri.get_query_param (Uri.of_string request.Httpun.Request.target) "tool"
-      in
       with_browser request reqd (fun browser ->
-        respond reqd (Login_member_routes.access t browser ~user_id ~tool))
+        respond
+          reqd
+          (Login_member_routes.access
+             t
+             browser
+             ~patches:(owned_patches ~base_path)
+             ~user_id
+             ~tool:(asked_tool request)))
     | _ -> Http.Response.not_found reqd)
 ;;
 
@@ -341,6 +382,18 @@ let issue_pat t request reqd =
 let expected_user (request : Httpun.Request.t) =
   Httpun.Headers.get_multi request.headers "x-masc-expected-user-id"
   |> R.expected_user_of_values
+;;
+
+let own_access t ~base_path request reqd =
+  with_browser request reqd (fun browser ->
+    respond
+      reqd
+      (Login_member_routes.own_access
+         ~expected_user:(expected_user request)
+         t
+         browser
+         ~patches:(owned_patches ~base_path)
+         ~tool:(asked_tool request)))
 ;;
 
 let list_pats t request reqd =
@@ -434,7 +487,6 @@ let add_routes t router =
   |> Server_route.get access members_path (list_members t)
   |> Server_route.get access changes_path (list_changes t)
   |> Server_route.prefix_post access member_entry_prefix (member_post_action t)
-  |> Server_route.prefix_get access member_entry_prefix (member_access t)
   |> Server_route.prefix_delete access member_entry_prefix (delete_member t)
   |> Server_route.get access permission_sets_path (list_permission_sets t)
   |> Server_route.post access permission_sets_path (create_permission_set t)
@@ -993,6 +1045,8 @@ let add_person_routes t ~sw ~env ~base_path ~observer_cursor router =
   |> Server_route.post access local_login_path (local_login t ~links ~base_path)
   |> Server_route.post access local_login_links_path (local_login_link t ~links ~base_path)
   |> Server_route.get access whoami_path (whoami t ~observer_cursor)
+  |> Server_route.prefix_get access member_entry_prefix (member_access t ~base_path)
+  |> Server_route.get access Login_member_routes.own_access_path (own_access t ~base_path)
   |> Server_route.post access Auth_preview.connect_path (connect t ~base_path)
   |> Server_route.post access Auth_preview.verify_path (verify t ~base_path)
   |> Server_route.get access Auth_preview_keeper.keepers_path (keepers t)

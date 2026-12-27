@@ -601,7 +601,33 @@ let permission_set_narrows_member_across_paths_and_role_transitions () =
           | Error err -> Alcotest.fail (Play_room.error_message err)
         in
         let trusted = snapshot () in
+        (* What whoami tells a person of the set they are judged with. *)
+        let whoami_says trusted cookie =
+          let { Login_routes.body; status = _; headers = _; refusal = _ } =
+            Auth_preview.whoami trusted ~now_ms:start_ms (request (Cookie cookie))
+          in
+          match
+            List.assoc_opt "permission_set" (Yojson.Safe.Util.to_assoc (Yojson.Safe.from_string body))
+          with
+          | Some `Null -> "no set"
+          | Some (`Assoc [ ("name", `String name); ("narrowed_permissions", `List cut) ]) ->
+            let cuts permission =
+              List.exists
+                (Yojson.Safe.equal (`String (Masc_domain.permission_to_string permission)))
+                cut
+            in
+            Printf.sprintf
+              "%s, cuts reading: %b, cuts adding a task: %b"
+              name
+              (cuts Masc_domain.CanReadState)
+              (cuts Masc_domain.CanAddTask)
+          | Some _ | None -> Alcotest.failf "whoami does not say it in %S" body
+        in
         (* 1. Unattached Member2 is unchanged across HTTP gate, MCP tool check, and Play Room. *)
+        Alcotest.(check string)
+          "whoami of unattached Member2"
+          "no set"
+          (whoami_says trusted m2_session);
         Alcotest.(check string)
           "unattached Member2 adds task over HTTP gate"
           "worker by sess-m2"
@@ -631,6 +657,10 @@ let permission_set_narrows_member_across_paths_and_role_transitions () =
          | Ok (G.Anonymous | G.Judged_by_route) | Error _ ->
            Alcotest.fail "unattached Member2 must authenticate");
         (* 2. Narrowed Member1 is allowed CanReadState, refused CanAddTask & CanPlayMachine. *)
+        Alcotest.(check string)
+          "whoami of narrowed Member1"
+          "read only, cuts reading: false, cuts adding a task: true"
+          (whoami_says trusted m1_session);
         Alcotest.(check string)
           "narrowed Member1 reads state over HTTP gate"
           "worker by sess-m1"
@@ -700,6 +730,10 @@ let permission_set_narrows_member_across_paths_and_role_transitions () =
           Authz_record.Kind.Admin_assignment
           (get (Authz_admin_event.to_body (Authz_admin_event.Granted { user_id = member1 })));
         let trusted_promoted = snapshot () in
+        Alcotest.(check string)
+          "whoami of promoted Admin"
+          "no set"
+          (whoami_says trusted_promoted m1_session);
         Alcotest.(check string)
           "promoted Admin adds task over HTTP gate"
           "admin by sess-m1"

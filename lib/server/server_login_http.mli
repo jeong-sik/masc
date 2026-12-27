@@ -143,6 +143,13 @@ type observer_position =
       snapshot of the zone. It reads every [Authorization] and
       [x-masc-internal-token] field and every session cookie, so two of them
       are several credentials.
+    - [GET /api/v1/auth/members/<id>/access] ({!Login_member_routes.access})
+      and [GET /api/v1/auth/access] ({!Login_member_routes.own_access}), for a
+      browser session as the routes of {!add_routes}. They are here because
+      they name the patches of the person, and the patches are files under the
+      workspace [base_path]. While a patch file is refused
+      ({!Patchbay_toml.scan_dir}) nothing says whose it is, so [patches] is
+      [null] and the server log names the file and the reason
 
     - [POST /api/v1/setup/accounts/login] and [GET] and [POST] under
       [/api/v1/setup/accounts/login/], the subscription connect route of the

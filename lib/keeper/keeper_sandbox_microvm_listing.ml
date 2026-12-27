@@ -20,6 +20,7 @@ open Keeper_sandbox_microvm_inventory
 let guest_listing_argv_for backend =
   match (backend : Backend.t) with
   | Backend.Apple_container -> apple_container_list_argv ()
+  | Backend.Firecracker -> command_argv_for backend @ ["list"]
   | Backend.Microsandbox -> command_argv_for backend @ [ "list"; "--format"; "json" ]
   | Backend.Nerdctl_kata -> nerdctl_inventory_argv ()
 ;;
@@ -100,7 +101,7 @@ let nerdctl_listing_rows raw =
    being skipped. *)
 let listing_rows_for backend raw =
   match (backend : Backend.t) with
-  | Backend.Apple_container -> apple_listing_rows raw
+  | Backend.Apple_container | Backend.Firecracker -> apple_listing_rows raw
   | Backend.Microsandbox -> msb_listing_rows raw
   | Backend.Nerdctl_kata -> nerdctl_listing_rows raw
 ;;
@@ -157,6 +158,9 @@ let list_live_containers_for_with ~run backend ~base_path ~keeper_name ~timeout_
          (Backend.to_string backend)
          reason)
   | (Labelled_json_array argv | Nerdctl_labelled_json_lines argv) as listing ->
+    let argv = match backend with
+      | Backend.Firecracker -> argv @ ["--workspace"; Keeper_sandbox_runtime.base_path_hash base_path]
+      | Backend.Apple_container | Backend.Nerdctl_kata | Backend.Microsandbox -> argv in
     (match run ~timeout_sec argv with
      | Unix.WEXITED 0, stdout, _ ->
        (match listing with
@@ -207,7 +211,8 @@ type sweep_outcome =
    raising: a guest that refuses to stop is worth reporting, and is not a
    reason to fail whatever asked for the sweep. A listing that cannot be read
    removes nothing. *)
-let sweep_one_backend backend ~base_path ~timeout_sec ~is_pid_alive ~run_argv listing =
+let sweep_nerdctl ~base_path ~timeout_sec ~is_pid_alive ~run_argv listing =
+  let backend = Backend.Nerdctl_kata in
   match run_argv ~timeout_sec listing with
   | Unix.WEXITED 0, out ->
     let candidates =
@@ -254,8 +259,7 @@ let sweep_abandoned_guests
         | Labelled_json_array listing | Nerdctl_labelled_json_lines listing ->
           Some
             ( backend
-            , sweep_one_backend
-                backend
+            , sweep_nerdctl
                 ~base_path
                 ~timeout_sec
                 ~is_pid_alive

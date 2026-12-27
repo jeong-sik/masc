@@ -299,17 +299,17 @@ let shim_exec_prefix_for ?(stdin = true) runtime ~container_name ~uid ~gid ~remo
    nerdctl and msb keep the bare [stop <name>]: the grace period was not
    measured there. *)
 let stop_argv_for backend ~container_name =
-  match (backend : Backend.t) with
+  match (backend : Backend.container) with
   | Backend.Apple_container ->
     let no_grace = [ "--time"; "0" ] in
     command_argv_for backend @ [ "stop" ] @ no_grace @ [ container_name ]
-  | Backend.Microsandbox | Backend.Nerdctl_kata | Backend.Firecracker ->
+  | Backend.Microsandbox | Backend.Nerdctl_kata ->
     command_argv_for backend @ [ "stop"; container_name ]
 ;;
 
 let delete_force_argv_for backend ~container_name =
-  match (backend : Backend.t) with
-  | Backend.Apple_container | Backend.Firecracker ->
+  match (backend : Backend.container) with
+  | Backend.Apple_container ->
     command_argv_for backend @ [ "delete"; "--force"; container_name ]
   | Backend.Microsandbox ->
     command_argv_for backend @ [ "remove"; "--force"; container_name ]

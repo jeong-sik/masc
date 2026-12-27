@@ -39,11 +39,13 @@ async function firstMeasure(page, stage, directory, label) {
       const paper = document.querySelector('.ms-midi-score[open] [data-midi=paper]')
       const frame = paper.getBoundingClientRect()
       const notes = [...paper.querySelectorAll('g.at > text')].filter(el => el.textContent === glyph)
-      const visible = notes.length >= 2 && notes.every(el => {
-        const { f, e } = el.getScreenCTM()
-        return f >= frame.top && f < frame.bottom && e >= frame.left && e < frame.right
+      const heads = notes.map(el => {
+        const { e, f } = el.getScreenCTM()
+        return { x: e - frame.left, y: f - frame.top }
       })
-      return visible && { top: paper.scrollTop, limit: paper.scrollHeight - paper.clientHeight, height: paper.clientHeight }
+      const { scrollTop: top, clientHeight: height, clientWidth: width } = paper
+      const visible = heads.length >= 2 && heads.every(({ x, y }) => x >= 0 && x < width && y >= 0 && y < height)
+      return visible && { top, limit: paper.scrollHeight - height, height, width, heads }
     }, String.fromCodePoint(engine.model.MusicFontSymbol.NoteheadBlack))
     const position = await measure.jsonValue()
     await measure.dispose()
@@ -53,6 +55,17 @@ async function firstMeasure(page, stage, directory, label) {
     await stage.screenshot({ path: join(directory, label + '-measure-failure.png') })
     throw error
   }
+}
+
+async function resizePaper(page, paper, height) {
+  await page.setViewportSize({ width: 390, height })
+  // Observe the laid-out score after the dialog's own resize observer.
+  return paper.evaluate(el => new Promise(resolve => {
+    new ResizeObserver((_, observer) => {
+      observer.disconnect()
+      resolve({ top: el.scrollTop, height: el.clientHeight })
+    }).observe(el)
+  }))
 }
 
 export async function checkMidiScore(page, app, directory) {
@@ -125,14 +138,19 @@ export async function checkMidiScore(page, app, directory) {
     const narrow = await firstMeasure(page, stage, directory, 'phone-again')
     await stage.screenshot({ path: join(directory, 'phone-midi-score.png') })
     assert(narrow.top > 0)
+    const moved = await ui('paper').evaluate(el => {
+      el.scrollTop -= 1
+      return el.scrollTop
+    })
+    assert.equal(moved, narrow.top - 1)
+    const resized = await resizePaper(page, ui('paper'), 822)
+    assert(resized.height < narrow.height)
+    assert.equal(resized.top, moved)
+    console.info('MIDI kept a one-pixel scroll', { moved, resized })
     await ui('paper').press('Home')
     await page.waitForFunction(() => document.querySelector('.ms-midi-score[open] [data-midi=paper]').scrollTop === 0)
-    await page.setViewportSize({ width: 390, height: 800 })
-    const manual = await ui('paper').evaluate(async el => {
-      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
-      return { top: el.scrollTop, height: el.clientHeight }
-    })
-    assert(manual.height < narrow.height)
+    const manual = await resizePaper(page, ui('paper'), 800)
+    assert(manual.height < resized.height)
     assert.equal(manual.top, 0)
     console.info('MIDI kept the reader’s position after Home', manual)
     const before = await ui('paper').boundingBox()

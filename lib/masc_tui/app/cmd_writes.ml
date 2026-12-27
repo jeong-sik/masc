@@ -196,6 +196,9 @@ let post t ~epoch (req : Cmd.post_request) =
         (Say.make ~ko:"로그인 입력 전송됨" ~en:"Login input submitted")
   | Post_setup_login_cancel { login_id } ->
       say (Reply_setup_login_cancel { login_id; result = ack () })
+  | Post_keeper_group_create { modal_submission_id; group } ->
+      let result = read (Wire_keeper_group.decode ~expected_id:group.id) in
+      say (Reply_keeper_group_create { modal_submission_id; group_id = group.id; result })
   | Post_auth_keeper_create { keeper_id; modal_submission_id; _ } ->
       let result =
         read (Wire_personal_keepers.decode_made_keeper ~expected_keeper_id:keeper_id)

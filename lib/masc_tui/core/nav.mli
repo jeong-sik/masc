@@ -182,6 +182,7 @@ type inline_action_kind =
       provider_account_id : string;
       integration_id : string;
     }
+  | Keeper_group_create_form
   | Ma_keeper_create_form
   | Ma_keeper_assign_form of { keeper_id : string }
   | Ma_keeper_turn_form of {

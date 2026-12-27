@@ -55,6 +55,7 @@ let inline_action_title ~lang (kind : Nav.inline_action_kind) =
            ~en:
              (Printf.sprintf "Check Account · %s (%s)" integration_id
                 provider_account_id))
+  | Nav.Keeper_group_create_form -> Say.resolve lang Keeper_group_form.title
   | Nav.Ma_keeper_create_form ->
       Say.resolve lang
         (Say.make ~ko:"개인 Keeper 생성" ~en:"Create Personal Keeper")
@@ -464,6 +465,7 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     | Nav.Ma_provider_key_replace_form _
     | Nav.Ma_provider_key_remove_confirm _
     | Nav.Ma_provider_verify_form _
+    | Nav.Keeper_group_create_form
     | Nav.Ma_keeper_create_form
     | Nav.Ma_keeper_assign_form _
     | Nav.Ma_keeper_turn_form _
@@ -577,6 +579,7 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
       | Nav.Ma_provider_key_replace_form _
       | Nav.Ma_provider_key_remove_confirm _
       | Nav.Ma_provider_verify_form _
+      | Nav.Keeper_group_create_form
       | Nav.Ma_keeper_create_form
       | Nav.Ma_keeper_assign_form _
       | Nav.Ma_keeper_turn_form _
@@ -793,6 +796,7 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
       | Nav.Ma_provider_key_replace_form _
       | Nav.Ma_provider_key_remove_confirm _
       | Nav.Ma_provider_verify_form _
+      | Nav.Keeper_group_create_form
       | Nav.Ma_keeper_create_form
       | Nav.Ma_keeper_assign_form _
       | Nav.Ma_keeper_turn_form _
@@ -889,6 +893,7 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                 | Nav.Ma_provider_key_replace_form _
                 | Nav.Ma_provider_key_remove_confirm _
                 | Nav.Ma_provider_verify_form _
+                | Nav.Keeper_group_create_form
                 | Nav.Ma_keeper_create_form
                 | Nav.Ma_keeper_turn_form _ ->
                 0
@@ -1136,6 +1141,7 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                 | Nav.Ma_provider_key_replace_form _
                 | Nav.Ma_provider_key_remove_confirm _
                 | Nav.Ma_provider_verify_form _
+                | Nav.Keeper_group_create_form
                 | Nav.Ma_keeper_create_form
                 | Nav.Ma_keeper_turn_form _ ->
                 ()

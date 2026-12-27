@@ -11,6 +11,7 @@ let () =
        ; Test_store_approvals.suites
        ; Test_store_keepers.suites
        ; Test_store_keeper_controls.suites
+       ; Test_store_keeper_group.suites
        ; Test_store_keepers_workspace.suites
        ; Test_store_chat_stream.suites
        ; Test_store_chat_observer.suites

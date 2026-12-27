@@ -3,6 +3,11 @@ open Masc_tui_protocol
 open Result.Syntax
 module Form = Update_submit_form
 
+let create_group form =
+  let group = Keeper_group_form.creation ~raw_text:(Form.raw_text form) in
+  Form.post_numbered form (fun modal_submission_id ->
+      Cmd.Post_keeper_group_create { modal_submission_id; group })
+
 let path_and_root (ws : Wire_common.expected_workspace) =
   (ws.base_path, ws.masc_root)
 

@@ -66,6 +66,7 @@ let ack_matches_modal ~for_modal (modal : Model.inline_modal_state) =
        | Nav.Ma_provider_key_replace_form _
        | Nav.Ma_provider_key_remove_confirm _
        | Nav.Ma_provider_verify_form _
+       | Nav.Keeper_group_create_form
        | Nav.Ma_keeper_create_form
        | Nav.Ma_keeper_assign_form _
        | Nav.Ma_keeper_turn_form _ ) as expected), actual ->
@@ -194,7 +195,7 @@ let apply ~now ~label ~ack_scope ~for_modal result (m : Model.t) =
       in
       (Model.with_toast ~now ~level:Model.Toast_error toast_msg next, cmds)
 
-let mcp_action_refused ~now ~for_modal ~reason (m : Model.t) =
+let refused ~now ~for_modal ~reason (m : Model.t) =
   let detail = Chat_secrets.scrub_secrets_in_text reason |> Text_util.sanitize_single_line in
   let short = Masc_tui_term.Grapheme.truncate_to_width ~max_width:200 ~ellipsis:"..." detail in
   let summary = Say.make ~ko:("요청 거절: " ^ short) ~en:("Request refused: " ^ short) in
@@ -234,5 +235,51 @@ let task_create ~now ~modal_submission_id result m =
   match result with
   | Ok Masc_tui_protocol.Wire_goals.Accepted -> acknowledge (Ok ())
   | Ok (Masc_tui_protocol.Wire_goals.Refused reason) ->
-      mcp_action_refused ~now ~for_modal ~reason m
+      refused ~now ~for_modal ~reason m
   | Error err -> acknowledge (Error err)
+
+let refresh_group_choices ((next : Model.t), cmds) =
+  let open Masc_tui_protocol in
+  (* The schema lists empty groups before the roster has a member to show. *)
+  match next.config.target with
+  | Wire_config.Target_runtime -> (next, cmds)
+  | Wire_config.Target_keeper _ | Wire_config.Target_keeper_create ->
+      let config =
+        { next.config with schema = Observed.invalidate next.config.schema }
+      in
+      let refresh =
+        Cmd.Http_get { epoch = next.epoch; req = Cmd.Get_config_schema config.target }
+      in
+      ({ next with config }, refresh :: cmds)
+
+let keeper_group_create ~now ~modal_submission_id ~group_id result (m : Model.t) =
+  let open Masc_tui_protocol in
+  let for_modal =
+    submitted_modal ~modal_submission_id m
+      ~accept:(Nav.equal_inline_action_kind Nav.Keeper_group_create_form)
+  in
+  match result with
+  | Ok (Wire_keeper_group.Refused reason) -> refused ~now ~for_modal ~reason m
+  | Error err ->
+      let label =
+        Say.make ~ko:"그룹을 만들었는지 확인하지 못했습니다. 그룹 목록을 확인하세요."
+          ~en:"Group creation unconfirmed. Check the group list before retrying."
+      in
+      let next, cmds =
+        apply ~now ~label ~ack_scope:Msg.Ack_close_modal ~for_modal (Error err) m
+      in
+      (match Msg.write_outcome err with
+       | Msg.Write_refused -> next, cmds
+       | Msg.Write_applied | Msg.Write_unknown ->
+           (* A 2xx GraphQL reply can itself contain an error. Only a matching
+              group ID confirms creation, even if the file now exists. *)
+           let next = Model.with_toast ~now ~level:Model.Toast_error label next in
+           refresh_group_choices (next, cmds))
+  | Ok Wire_keeper_group.Created ->
+      let label =
+        Say.make
+          ~ko:(group_id ^ " 그룹을 만들었습니다. Keeper 설정에서 그룹을 고르세요.")
+          ~en:("Created " ^ group_id ^ ". Choose the group in Keeper settings.")
+      in
+      apply ~now ~label ~ack_scope:Msg.Ack_close_modal ~for_modal (Ok ()) m
+      |> refresh_group_choices

@@ -319,6 +319,10 @@ type post_request =
       input : Wire_setup_login.setup_login_input;
     }
   | Post_setup_login_cancel of { login_id : string }
+  | Post_keeper_group_create of {
+      modal_submission_id : int;
+      group : Wire_keeper_group.creation;
+    }
   | Post_auth_keeper_create of {
       modal_submission_id : int;
       keeper_id : string;

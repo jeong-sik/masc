@@ -4176,6 +4176,11 @@
 (include stanzas/test_tui_graphql_gate_shell.inc)
 (include stanzas/test_tui_graphql_keepers_gate_artifacts.inc)
 (include stanzas/test_tui_graphql_keepers_roster.inc)
+(test
+ (name test_tui_graphql_keeper_group)
+ (modules test_tui_graphql_keeper_group)
+ (libraries masc_test_deps masc.patchbay masc_tui_protocol))
+
 (include stanzas/test_tui_graphql_model_settings.inc)
 (include stanzas/test_tui_model_changes.inc)
 (include stanzas/test_tui_model_refusals.inc)

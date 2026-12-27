@@ -926,6 +926,44 @@ let test_personal_keeper_create_instructions () =
         && String.equal over (Modal_form.modal_active_field_value modal)
     | None -> false)
 
+let test_new_group_authority () =
+  let group : Wire_keeper_group.creation =
+    { id = "editors"; name = "Editors"; description = ""; instructions = ""; goals = [] }
+  in
+  let post = Cmd.Post_keeper_group_create { group; modal_submission_id = 1 } in
+  let kind = Nav.Keeper_group_create_form in
+  List.iter
+    (fun (session, expected) ->
+       let m, cmds = Nav_forms.open_inline_modal (Model.initial ~auth_session:session ()) kind in
+       Alcotest.(check bool) "opening the form does not write" true (List.is_empty cmds);
+       Alcotest.(check bool) "may open the form" expected (Option.is_some m.inline_modal);
+       Alcotest.(check bool) "may send the mutation" expected
+         (Rbac_policy.decide_post session post = Rbac.Allowed))
+    [ Rbac.admin_session, true; Rbac.admin_pat, false; Rbac.worker_session, false;
+      Rbac.player_session, false; Rbac.service_worker, false ];
+  let other =
+    Rbac.Signed_in
+      { principal = { kind = Rbac.Human; id = "another-admin" };
+        role = Rbac.Admin; binding = { kind = Rbac.Session; id = "other-session" };
+        auth_methods = Rbac.default_auth_methods }
+  in
+  let recheck next_session m =
+    fst (Update_session.apply_auth_session_transition ~now:t1 ~next_session m)
+  in
+  List.iter
+    (fun form ->
+       let opened, _ =
+         Nav_forms.open_inline_modal (Model.initial ~auth_session:Rbac.admin_session ()) form
+       in
+       let draft, _ = Update.step ~now:t0 opened (Msg.Paste_text group.id) in
+       let kept = recheck Rbac.admin_session draft in
+       Alcotest.(check bool) "same admin keeps the draft" true
+         (Option.is_some kept.inline_modal && kept.inline_modal = draft.inline_modal);
+       let switched = recheck other draft in
+       Alcotest.(check bool) "no draft follows a different admin" true
+         (Option.is_none switched.inline_modal && Option.is_none switched.nav.overlay))
+    [ kind; Nav.Task_create_form ]
+
 let test_personal_keeper_create_retry () =
   let keeper_id = "alpha" in
   let instructions = "  한 줄\n다음 줄  " in
@@ -1703,6 +1741,8 @@ let () =
         ] );
       ( "policy_and_d4_alignment"
       , [
+          Alcotest.test_case "Keeper group creation and draft ownership" `Quick
+            test_new_group_authority;
           Alcotest.test_case "SSE stream policy & D2/D4 route elevations" `Quick
             test_streams_and_d4_elevations;
           Alcotest.test_case "/addon status slash & GET RBAC (Workspace_read)"

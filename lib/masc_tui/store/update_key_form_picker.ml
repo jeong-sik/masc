@@ -146,6 +146,7 @@ let step_field ~delta (m : Model.t) (modal : Model.inline_modal_state)
       | Nav.Ma_provider_key_add_form
       | Nav.Ma_provider_key_replace_form _
       | Nav.Ma_provider_key_remove_confirm _
+      | Nav.Keeper_group_create_form
       | Nav.Ma_keeper_create_form
       | Nav.Ma_keeper_turn_form _
       | Nav.Board_comment _

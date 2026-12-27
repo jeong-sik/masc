@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { cssColour } from '../src/css.ts'
 import type { Written } from '../src/eyes/styles.ts'
 import { needs, readFoundation } from '../src/foundation.ts'
 import { orderOf } from '../src/order.ts'
@@ -53,6 +54,12 @@ test('the name of another colour is not told as the nearest', () => {
   assert.deepEqual(nearest({ sort: 'colour', value: 'rgba(255, 255, 255, 0.3)' }), { names: ['paper', 'linen'], share: 0.3, same: false })
   // Letters in this grey would be gone in the colour of the paper.
   assert.equal(nearest({ sort: 'colour', value: 'rgb(170, 170, 170)' }), undefined)
+})
+
+test('a name that is given its own value again, in a part that is shown as by night, is not told', () => {
+  const night = (property: string, value: string): Written => ({ sort: 'colour', value, property, at: '.night', times: 1 }), ink = values.value.get('ink')?.light
+  assert.ok(ink?.kind === 'colour')
+  assert.deepEqual(strays([night('--ink', cssColour(ink.colour)), night('--paper', cssColour(ink.colour))], values.value).map(s => s.property), ['--paper'])
 })
 
 test('a page without a foundation has no names to use', () => {

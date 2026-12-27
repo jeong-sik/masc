@@ -31,12 +31,12 @@ const PAGE = `<style>
   <svg width="0" height="0"><symbol id="wheel"><rect width="20" height="40"><animate attributeName="x" to="20" dur="700ms" repeatCount="indefinite"/></rect></symbol></svg><svg width="40" height="40"><use href="#wheel"/></svg>
   <svg id="drawn" width="200" height="40"><svg width="20" height="20"><rect id="inner" height="4"><animate attributeName="width" from="0" to="8" dur="1s" repeatDur="2500ms" fill="freeze"/></rect></svg><circle id="grows" cx="20" cy="20" r="0"><animate attributeName="r" to="8" begin="1s" dur="2s" fill="freeze"/></circle>
     <circle id="beats" cy="20" r="8"><animate attributeName="opacity" values="0;1;0" dur="900ms" repeatCount="indefinite"/><animate attributeName="cx" from="60" to="180" dur="900ms" repeatCount="indefinite"/></circle></svg>
-  <img src="film.gif" width="40" height="40" alt="">
+  <img src="asset:film.gif" width="40" height="40" alt="">
   <div id="comes">Baked <a id="link" href="#leaves">in the night</a></div><div id="last">By the gate</div>`
 
 const stands = (sheet: Drawing) => sheet.run(() => {
   const styles = (id: string) => getComputedStyle(document.getElementById(id)!), shows = (id: string) => Math.round(Number(styles(id).opacity) * 100) / 100
-  return { leaves: shows('leaves'), comes: shows('comes'), last: shows('last') < 0.5, seen: shows('seen'), beats: shows('beats') > 0.5, link: styles('link').color, grows: styles('grows').r, inner: Math.round(parseFloat(styles('inner').width) * 100) / 100, bar: styles('bar').scale, share: styles('share').scale }
+  return { leaves: shows('leaves'), comes: shows('comes'), last: shows('last') < 0.5, seen: shows('seen'), beats: shows('beats') > 0.5, link: styles('link').color, grows: styles('grows').r, inner: Math.round(parseFloat(styles('inner').width) * 100) / 100, bar: styles('bar').scale, share: styles('share').scale, film: document.querySelector('img')!.naturalWidth }
 })
 
 test('a page is drawn as it comes to rest, and the same each time', { ...drawing, timeout: 300_000 }, async t => {
@@ -46,7 +46,7 @@ test('a page is drawn as it comes to rest, and the same each time', { ...drawing
   const [sheet, again] = [await open(), await open()], points = async (one: Drawing) => Buffer.from((await one.pixels()).data)
   // The last thing on the page never comes further than its lower edge, and half of the way over the screen would show it in full.
   // What goes on for two rounds and a half ends in the middle of one, and what its author stopped stays there.
-  const rests = { leaves: 1, comes: 1, last: true, seen: 1, beats: true, link: 'rgb(170, 51, 51)', grows: '8px', inner: 4, bar: '0 1', share: '0.4 1' }, { idOf } = idsIn(PAGE)
+  const rests = { leaves: 1, comes: 1, last: true, seen: 1, beats: true, link: 'rgb(170, 51, 51)', grows: '8px', inner: 4, bar: '0 1', share: '0.4 1', film: 1 }, { idOf } = idsIn(PAGE)
   // What goes with the scroll depends on how much a screen shows.
   for (const frame of [FRAME, { ...FRAME, width: 500, height: 700 }, FRAME]) {
     const { unread } = await sheet.see(frame)

@@ -94,6 +94,7 @@ let test_ux_sweep_12_fixes () =
       updated_at = Some "2026-01-02T00:00:00Z";
       criterion_verdict = Wire_goals.Criterion_valid;
       criterion_revision = Some "rev-1";
+      measurement = Masc_tui_protocol.Wire_goals.Measurement_not_recorded;
       last_review_note = None;
       last_review_at = None;
       proof_refusal = Wire_goals.Proof_not_refused;

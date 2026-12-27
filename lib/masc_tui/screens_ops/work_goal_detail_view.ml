@@ -125,13 +125,13 @@ let draw_warnings pen (row : Rect.t) warnings =
   end
 
 let draw_criteria pen ~scroll ({ heading; body } : Goal_detail_layout.section)
-    markdown =
+    criteria =
   draw_heading pen heading
-    (Say.make ~ko:"성공 조건 · 측정 절차" ~en:"Success Criteria & Procedure");
+    (Say.make ~ko:"성공 조건 · 최근 측정 · 측정 절차" ~en:"Criteria, Measurement & Procedure");
   if not (Rect.is_empty body) then
     ignore
-      (Markdown.draw pen.grid ~rect:body ~theme:pen.theme ~osc8:true ~scroll
-         markdown)
+      (Goal_detail_layout.criteria_lines ~theme:pen.theme ~area:body criteria
+       |> Markdown.draw_lines pen.grid ~rect:body ~theme:pen.theme ~osc8:true ~scroll)
 
 let draw_submitted pen (body : Rect.t)
     (request : Wire_verification.verification_request) =
@@ -198,6 +198,6 @@ let draw grid ~theme ~(model : Model.t) ~inner ~warnings (g : Wire_goals.goal)
   Option.iter (draw_gauge pen) layout.gauge;
   Option.iter (fun note -> draw_note pen note g) layout.note;
   draw_warnings pen layout.warnings warnings;
-  draw_criteria pen ~scroll layout.criteria layout.criteria_markdown;
+  draw_criteria pen ~scroll layout.criteria layout.criteria_content;
   Option.iter (draw_proof pen ~scroll) layout.proof;
   draw_actions pen layout.actions g.phase

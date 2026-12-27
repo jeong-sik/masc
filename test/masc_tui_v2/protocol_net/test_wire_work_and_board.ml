@@ -214,6 +214,7 @@ let test_wire_work () =
                 "id": "node-goal-1",
                 "goalId": "goal-1",
                 "criterionRevision": "rev-3",
+                "measurement": { "__typename": "GoalMeasurementNotRecorded", "criterionRevision": "rev-3" },
                 "title": "Ship MASC TUI v2",
                 "measure": { "__typename": "GoalDoneWhenMeasure", "condition": "All 6 workspaces pass visual gate" },
                 "procedure": "Run capture_tui.py",
@@ -1319,6 +1320,11 @@ let test_live_round1_wire_payloads () =
                 "id": "node-g-count",
                 "goalId": "g-count",
                 "criterionRevision": "rev-1",
+                "measurement": {
+                  "__typename": "GoalMeasurementReported", "criterionRevision": "rev-1",
+                  "observedValue": "2 of 3", "actor": "reviewer", "recordedAt": "2026-11-22T07:00:00Z",
+                  "evidence": { "__typename": "EvidenceBoardPost", "reference": "board:p-two" }
+                },
                 "title": "Ship 3 stacks",
                 "measure": { "__typename": "GoalCountMeasure", "noun": "stack", "total": 3 },
                 "procedure": "Merge all 3",
@@ -1336,6 +1342,11 @@ let test_live_round1_wire_payloads () =
                 "id": "node-g-qty",
                 "goalId": "g-qty",
                 "criterionRevision": "rev-2",
+                "measurement": {
+                  "__typename": "GoalMeasurementReported", "criterionRevision": "older",
+                  "observedValue": "35 ms", "actor": "perf", "recordedAt": "2026-11-19T07:00:00Z",
+                  "evidence": { "__typename": "EvidenceNote", "reference": "note:old benchmark" }
+                },
                 "title": "Cut latency",
                 "measure": { "__typename": "GoalQuantityMeasure", "unit": "ms", "direction": "AT_MOST", "target": 50.0 },
                 "procedure": "Benchmark p95",
@@ -1353,6 +1364,7 @@ let test_live_round1_wire_payloads () =
                 "id": "node-g-donewhen",
                 "goalId": "g-donewhen",
                 "criterionRevision": "rev-3",
+                "measurement": { "__typename": "GoalMeasurementUnavailable", "detail": "ledger unreadable" },
                 "title": "Visual QA green",
                 "measure": { "__typename": "GoalDoneWhenMeasure", "condition": "All 37 PNGs pass gate" },
                 "procedure": "Inspect PNGs",
@@ -1388,6 +1400,14 @@ let test_live_round1_wire_payloads () =
   let g0 = List.nth snap.goals 0 in
   let g1 = List.nth snap.goals 1 in
   let g2 = List.nth snap.goals 2 in
+  Alcotest.(check bool) "measurement and its author, date and Board reference travel together" true
+    (g0.measurement = Wire_goals.Measurement_reported
+       { observed_value = "2 of 3"; actor = "reviewer"; recorded_at = "2026-11-22T07:00:00Z";
+         evidence = "board:p-two" });
+  Alcotest.(check bool) "the old evidence is not a measurement of the new criterion" true
+    (g1.measurement = Wire_goals.Measurement_criterion_mismatch);
+  Alcotest.(check bool) "an unreadable record is not an absent record" true
+    (g2.measurement = Wire_goals.Measurement_unavailable "ledger unreadable");
   Alcotest.(check string) "count measure formatted" "3 stack" g0.measure;
   Alcotest.(check string) "quantity measure formatted" "<= 50 ms" g1.measure;
   Alcotest.(check string) "done_when measure formatted" "All 37 PNGs pass gate" g2.measure;

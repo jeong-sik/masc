@@ -28,6 +28,7 @@ let goal phase : Wire_goals.goal =
     measure = "measure";
     procedure = long_text;
     criterion_revision = None;
+    measurement = Masc_tui_protocol.Wire_goals.Measurement_criterion_mismatch;
     criterion_verdict = Wire_goals.Criterion_valid;
     last_review_note = None;
     last_review_at = None;
@@ -337,6 +338,35 @@ let test_literal_task_requirements () =
   in
   check (Task_detail_layout.of_task ~lang:m.lang ~bp inner work row).description;
   check (Task_dive_layout.of_task ~lang:m.lang ~bp inner work row).description
+
+let test_goal_observation_links () =
+  let guide = "https://example.test/guide" in
+  let observation =
+    Wire_goals.Measurement_reported
+      { observed_value = "[4 of 6](https://example.test/count)"
+      ; actor = "operator"
+      ; recorded_at = timestamp
+      ; evidence = "note:[report](https://example.test/report)" }
+  in
+  let g =
+    { (goal Wire_goals.Executing) with criterion_revision = Some "r1";
+      measurement = observation; procedure = "[Instructions](" ^ guide ^ ")" }
+  in
+  let work =
+    Work_store.apply_planning ~observed_at:at { goals = [g]; tasks = [] } Work_store.empty
+  in
+  let m = model Nav.Work_pipeline work ~cols:120 ~rows:32 in
+  let bp = Surface_frame.ui_bp m and inner = Surface_frame.ui_body_rect m in
+  let theme = Theme.of_preset m.theme_preset in
+  let check area content =
+    let lines = Goal_detail_layout.criteria_lines ~theme ~area content in
+    Alcotest.(check (list string)) "only the procedure creates a link"
+      [guide] (List.map fst (Markdown.link_first_lines lines))
+  in
+  let card = Goal_detail_layout.of_goal ~bp ~warn_links:false ~linked:[] ~verifications:[] inner m g in
+  let dive = Goal_dive_layout.of_goal ~bp ~lang:m.lang inner work g in
+  check card.criteria.body card.criteria_content;
+  check dive.criteria dive.criteria_content
 
 let test_selected_task_requirements () =
   let criteria : Wire_tasks.task_contract =
@@ -836,6 +866,7 @@ let () =
       ( "a pane scrolls to its last line, where a click focuses it"
       , [
           Alcotest.test_case "Goal detail" `Quick test_goal;
+          Alcotest.test_case "Only the Goal procedure adds a link" `Quick test_goal_observation_links;
           Alcotest.test_case "Task detail" `Quick test_task;
           Alcotest.test_case "Candle events" `Quick test_candle;
           Alcotest.test_case "Past decisions" `Quick test_past_decisions;

@@ -33,6 +33,8 @@ type proof =
   | Rejected of Wire_verification.verification_request
   | Submitted of Wire_verification.verification_request
 
+type criteria_content
+
 type t = {
   content : Rect.t;
   title : Rect.t;  (** Two rows for the title band, or one for the criterion. *)
@@ -41,7 +43,7 @@ type t = {
   note : (Rect.t * string) option;
   warnings : Rect.t;
   criteria : section;
-  criteria_markdown : string;
+  criteria_content : criteria_content;
   proof : (proof * section) option;
   actions : Rect.t;  (** The keys in the last row, under a rule if there are two. *)
 }
@@ -49,6 +51,15 @@ type t = {
 val link_warnings : Model.t -> int * int
 (** How many Tasks have no Goal, and how many Candle payouts could not be
     attributed. *)
+
+val criteria_content : lang:Say.lang -> headed:bool -> Wire_goals.goal -> criteria_content
+(** Criteria, current measurement and procedure shared by the Goal card and Dive. *)
+
+val criteria_lines :
+  theme:Theme.t -> area:Rect.t -> criteria_content -> Masc_tui_ui.Markdown.rendered_line list
+(** The measure and procedure can contain links. A measurement is literal data. *)
+
+val criteria_max_scroll : theme:Theme.t -> area:Rect.t -> criteria_content -> int
 
 val of_goal :
   bp:Masc_tui_ui.Layout.breakpoint ->

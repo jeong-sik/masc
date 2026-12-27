@@ -18,6 +18,21 @@ let json_of_goal (g : Wire_goals.goal) : Yojson.Safe.t =
     | Wire_goals.Criterion_invalid r -> `Assoc [ ("invalid", `String r) ]
     | Wire_goals.Criterion_unavailable r -> `Assoc [ ("unavailable", `String r) ]
   in
+  let measurement =
+    match g.measurement with
+    | Wire_goals.Measurement_not_recorded -> `Assoc [("state", `String "not_recorded")]
+    | Measurement_unavailable detail ->
+        `Assoc [("state", `String "unavailable"); ("detail", `String detail)]
+    | Measurement_criterion_mismatch -> `Assoc [("state", `String "criterion_mismatch")]
+    | Measurement_reported { observed_value; actor; recorded_at; evidence } ->
+        `Assoc
+          [ ("state", `String "reported")
+          ; ("observed_value", `String observed_value)
+          ; ("actor", `String actor)
+          ; ("recorded_at", `String recorded_at)
+          ; ("evidence", `String evidence)
+          ]
+  in
   let refusal =
     match g.proof_refusal with
     | Wire_goals.Proof_not_refused -> `Null
@@ -33,6 +48,7 @@ let json_of_goal (g : Wire_goals.goal) : Yojson.Safe.t =
       ("priority", `Int g.priority);
       ("due_date", opt_s g.due_date);
       ("measure", `String g.measure);
+      ("measurement", measurement);
       ("procedure", `String g.procedure);
       ("criterion_revision", opt_s g.criterion_revision);
       ("criterion_verdict", crit);

@@ -370,6 +370,7 @@ let test_planning_retains_completed_tasks_across_refresh () =
                       Pg_t.id = "node-" ^ id;
                       goal_id = id;
                       criterion_revision = "rev-1";
+                      measurement = Pg_t.GoalMeasurementNotRecorded { criterion_revision = "rev-1" };
                       title = "Goal";
                       measure =
                         Pg_t.GoalDoneWhenMeasure

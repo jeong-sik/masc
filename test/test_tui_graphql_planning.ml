@@ -250,7 +250,7 @@ let test_live_refusal_is_read_from_the_ledger () =
     | Ok (goal, _, _) -> goal
     | Error err -> Alcotest.fail (Goal_store.write_error_to_string err)
   in
-  let refusal () =
+  let read_goal () =
     Graphql_planning.invalidate_planning_cache ~base_path ();
     let resp =
       Masc_test_graphql.handle_query ~config
@@ -263,10 +263,30 @@ let test_live_refusal_is_read_from_the_ledger () =
            (Yojson.Safe.from_string resp.body))
     in
     match snap.goals with
-    | [ (goal : Wire_goals.goal) ] -> goal.proof_refusal
+    | [ (goal : Wire_goals.goal) ] -> goal
     | goals -> Alcotest.failf "expected one goal, got %d" (List.length goals)
   in
+  let refusal () = (read_goal ()).proof_refusal in
   let goal = save "Run suite" in
+  let first = read_goal () in
+  Alcotest.(check bool) "no measurement exists yet" true
+    (first.measurement = Wire_goals.Measurement_not_recorded);
+  let record observed_value evidence =
+    match Goal_measurement.record config ~goal_id:goal.id
+            ~criterion_revision:goal.criterion_revision ~observed_value ~evidence
+            ~actor:(Goal_event_row.Person "tester") with
+    | Ok receipt -> receipt.measurement
+    | Error err -> Alcotest.fail (Goal_measurement.error_to_string err)
+  in
+  ignore (record "1 of 4" "note:first run");
+  let latest = record "4 of 4" "note:second run" in
+  let measured = read_goal () in
+  Alcotest.(check bool) "the latest value stays with the evidence of that run" true
+    (measured.measurement = Wire_goals.Measurement_reported
+       { observed_value = "4 of 4"; evidence = "note:second run";
+         actor = "tester"; recorded_at = latest.recorded_at });
+  Alcotest.(check bool) "a value reaching the target does not advance the phase" true
+    (first.phase = measured.phase);
   let criterion = Goal_store.criterion_of_goal goal in
   let request_id =
     match
@@ -305,6 +325,8 @@ let test_live_refusal_is_read_from_the_ledger () =
   Alcotest.(check bool)
     "the edit starts a new criterion" false
     (String.equal revised.criterion_revision goal.criterion_revision);
+  Alcotest.(check bool) "an earlier measurement is not current after changing the procedure"
+    true ((read_goal ()).measurement = Wire_goals.Measurement_not_recorded);
   Alcotest.(check bool)
     "a verdict on the earlier criterion refuses nothing" true
     (refusal () = Wire_goals.Proof_not_refused);
@@ -377,6 +399,7 @@ let test_atdgen_denormalize_roundtrip () =
       Planning_t.id = "node-" ^ id;
       goal_id = id;
       criterion_revision = "rev-1";
+      measurement = Planning_t.GoalMeasurementNotRecorded { criterion_revision = "rev-1" };
       title;
       measure;
       procedure = "Verify criterion";
@@ -548,7 +571,7 @@ let () =
             "live Graphql_api PlanningSnapshot decodes via atdgen" `Quick
             test_live_graphql_snapshot_roundtrip
         ; Alcotest.test_case
-            "a Goal's refusal is read from the verification ledger" `Quick
+            "a Goal's measurement and proof refusal belong to the current criterion" `Quick
             test_live_refusal_is_read_from_the_ledger
         ; Alcotest.test_case
             "live Graphql_api GoalStoreUnavailable decodes to explicit error"

@@ -18,11 +18,12 @@ export function openBatchDialog(host, { run, closed }) {
     ui.run.disabled = busy || !selected.length
     ui.run.classList.toggle('ms-primary', !prepared)
     ui.cancel.hidden = ui.progress.hidden = !busy
-    ui.download.hidden = ui.download.disabled = !prepared
+    ui.download.hidden = ui.download.disabled = busy || !prepared
   }
 
   function forget() {
     prepared = null
+    ui.download.textContent = 'ZIP 다운로드'
     ui.report.hidden = true
     ui.results.replaceChildren()
     for (const count of [ui.succeeded, ui.failed, ui.outputs, ui.warnings]) count.textContent = '0'
@@ -86,19 +87,33 @@ export function openBatchDialog(host, { run, closed }) {
     choose()
   }
 
+  function retry(error) {
+    ui.path.textContent = ''
+    ui.progress.value = 0
+    ui.report.hidden = !prepared
+    ui.message.textContent = error ? '' : '변환을 취소했습니다. 고른 파일은 그대로입니다.'
+    ui.problem.textContent = error ? message(error) : ''
+    if (prepared) {
+      ui.download.textContent = '직전 ZIP 다운로드'
+      ui.message.textContent += ' 직전에 완성한 ZIP과 보고서를 유지합니다.'
+    }
+    ui.run.textContent = '다시 시도'
+  }
+
   function cancel() {
     if (!request || disposed) return
     abort()
-    forget()
+    retry()
     controls()
-    ui.message.textContent = '변환을 취소했습니다. 고른 파일은 그대로입니다.'
-    ui.run.textContent = '다시 시도'
     ui.run.focus()
   }
 
   async function convert() {
     if (disposed || request || !selected.length) return
-    forget()
+    // Only a changed selection or a completed replacement owns the last
+    // download. A cancelled retry must not discard a finished archive.
+    ui.problem.textContent = ''
+    ui.report.hidden = true
     const owner = request = new AbortController()
     const files = selected.slice(), target = ui.target.value
     const current = () => !disposed && request === owner
@@ -117,8 +132,15 @@ export function openBatchDialog(host, { run, closed }) {
       if (!current()) return
       if (output.results.length !== files.length)
         throw new Error('선택한 파일 수와 변환 결과 수가 다릅니다. 다시 시도하세요.')
+      if (prepared && (!output.blob || !output.results.some(row => !row.error && row.outputs.length))) {
+        const reasons = output.results.map(row => row.path + ' · ' + (row.error || '이번 변환에서 사본을 만들지 못했습니다.'))
+        throw new Error(reasons.join('\n'))
+      }
       const saved = showResults(ui, output)
-      if (saved) prepared = { blob: output.blob, name: 'masc-scores-' + target + '.zip' }
+      if (saved) {
+        prepared = { blob: output.blob, name: 'masc-scores-' + target + '.zip' }
+        ui.download.textContent = 'ZIP 다운로드'
+      }
       ui.message.textContent = saved
         ? saved + '개 성공 · ' + (files.length - saved) + '개 실패. ZIP에 사본과 보고서가 있습니다.'
         : '저장할 사본이 없습니다. 파일별 문제를 확인하세요.'
@@ -126,10 +148,7 @@ export function openBatchDialog(host, { run, closed }) {
       ui.body.scrollTop = ui.report.offsetTop
     } catch (error) {
       if (!current()) return
-      ui.message.textContent = ''
-      if (error?.name === 'AbortError') ui.message.textContent = '변환을 취소했습니다.'
-      else ui.problem.textContent = message(error)
-      ui.run.textContent = '다시 시도'
+      retry(error?.name === 'AbortError' ? undefined : error ?? new Error('다시 시도해 주세요.'))
     } finally {
       if (current()) {
         const refocus = dialog.ownerDocument.activeElement === ui.cancel

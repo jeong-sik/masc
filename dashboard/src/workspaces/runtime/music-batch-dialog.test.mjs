@@ -136,6 +136,36 @@ it('keeps the selection on cancel, ignores a late response during retry and hand
   expect(downloads).toHaveLength(0)
 })
 
+it('replaces a finished ZIP and its report only after the next conversion succeeds', async () => {
+  const { get, pick, start, url, target } = setup()
+  pick([file('score.gp')])
+  const previous = archive(), newer = archive()
+  start().resolve({ blob: previous, results: [result('first')] })
+  await Promise.resolve()
+  const oldRow = get('results').firstElementChild
+  for (const failure of ['cancel', 'writer', 'file']) {
+    const attempt = start()
+    expect(get('download').disabled).toBe(true)
+    if (failure === 'cancel') {
+      get('cancel').click()
+      attempt.resolve({ blob: archive(), results: [result('late')] })
+    } else if (failure === 'writer') attempt.reject(new Error('cannot pack'))
+    else attempt.resolve({ blob: null, results: [{ path: 'score.gp', outputs: [], warnings: [], error: 'gone' }] })
+    await Promise.resolve()
+    expect(get('results').firstElementChild).toBe(oldRow)
+    expect(get('report').hidden).toBe(false)
+    get('download').click()
+    expect(url.mock.calls.at(-1)[0]).toBe(previous)
+  }
+  start().resolve({ blob: newer, results: [result('second')] })
+  await Promise.resolve()
+  expect(get('results').firstElementChild).not.toBe(oldRow)
+  get('download').click()
+  expect(url.mock.calls.at(-1)[0]).toBe(newer)
+  target('mid')
+  expect(get('download').disabled).toBe(true)
+})
+
 it.each(['close', 'cancel', 'destroy'])('aborts and discards late conversion callbacks after %s', async action => {
   const { get, pick, start, panel, closed, host, url } = setup()
   pick([file('part.gp')])

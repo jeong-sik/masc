@@ -67,11 +67,14 @@ let before_save name : Wire_skills.skill_history =
     root = Workspace_root;
     path = ".masc/skill-history/before.md" }
 
+let replacement name : Wire_skills.skill_replacement =
+  { history = before_save name; written_revision = "after" }
+
 let confirmed action name : Wire_skills.skill_editor_outcome =
   let status, recovery_id =
     match action with
     | `Create -> Wire_skills.Skill_created_published, None
-    | `Save -> Wire_skills.Skill_saved_published (before_save name), None
+    | `Save -> Wire_skills.Skill_saved_published (replacement name), None
     | `Delete -> Wire_skills.Skill_deleted_published, Some "recovery"
   in
   { status; snapshot_revision = Some "after"; reason = None;
@@ -155,9 +158,34 @@ let test_skill_decode_failure_keeps_the_draft () =
     check_failure pending reply;
     let after, cmds = receive pending reply in
     check bool "unconfirmed writes do not refresh as success" false (Cmd.reads Get_skills cmds);
-    check bool "no archive was confirmed" true (Option.is_none after.runtime.last_skill_history)
+    check bool "no archive was confirmed" true (Option.is_none after.runtime.last_skill_write)
   in
-  List.iter reject [ "saved"; "created_and_published"; "saved_and_published" ]
+  List.iter reject [ "saved"; "created_and_published"; "saved_and_published" ];
+  let result =
+    Wire_skills.decode_skill_save_failure ~requested:initial_ref
+      (`Assoc [ "ok", `Bool false; "code", `String "write_failed";
+                "previous_content_revision", `String "before";
+                "previous_body_root", `String "workspace";
+                "previous_body_path", `String ".masc/skill-history/before.md" ])
+    |> Result.map_error (fun detail -> Msg.Decode_error detail)
+  in
+  let reply = Msg.Reply_skill_editor_outcome { modal_submission_id; action = `Save; reference; result } in
+  check_failure pending reply;
+  let after, cmds = receive pending reply in
+  check bool "a failed replacement preserves the archive and rechecks the catalog" true
+    (Cmd.reads Get_skills cmds &&
+     match after.runtime.last_skill_write, after.toast with
+     | Some { status = Skill_save_unconfirmed history; _ }, Some { level = Model.Toast_error; _ } ->
+         history = before_save reference
+     | _ -> false)
+
+let last_history (m : Model.t) ~stale json =
+  Option.bind m.runtime.last_skill_write (fun receipt ->
+      Wire_skills.history_for_reference ~stale receipt.status json)
+
+let reference_json reference source revision =
+  `Assoc [ "identity", `Assoc [ "source_id", `String source; "package_id", `String reference;
+                                "name", `String reference ]; "content_revision", `String revision ]
 
 let test_skill_publication_feedback () =
   let reference = "alpha" in
@@ -170,31 +198,70 @@ let test_skill_publication_feedback () =
   let unchanged, cmds = reply { saved with status = Skill_unchanged } in
   check bool "the unchanged document stays current" true
     (unchanged.runtime.skill_editor_loaded = model.runtime.skill_editor_loaded
-     && Option.is_none unchanged.runtime.last_skill_history
+     && Option.is_none unchanged.runtime.last_skill_write
      && not (Cmd.reads Get_skills cmds));
   check bool "no successful write claimed" true
     (match unchanged.toast with Some { level = Model.Toast_info; _ } -> true | _ -> false);
   let changed, commands = reply saved in
   let previous = before_save reference in
+  let ref_json = reference_json reference in
   check bool "a replacement keeps a receipt and requests the current catalog" true
-    (changed.runtime.last_skill_history = Some previous && Cmd.reads Get_skills commands);
+    (last_history changed ~stale:true (ref_json "workspace" "before") = Some previous
+     && Cmd.reads Get_skills commands);
   let unpublished, _ =
-    reply { saved with status = Skill_saved_unpublished previous; snapshot_revision = None;
+    reply { saved with status = Skill_saved_unpublished (replacement reference); snapshot_revision = None;
                        reason = Some "catalog unavailable" }
   in
   check bool "the retained prior read is stale after an unpublished write" true
     (Observed.is_stale unpublished.runtime.skill_editor_loaded
-     && unpublished.runtime.last_skill_history = Some previous);
+     && last_history unpublished ~stale:true (ref_json "workspace" "before") = Some previous);
   check bool "an unpublished write warns" true
     (match unpublished.toast with Some { level = Model.Toast_warning; _ } -> true | _ -> false);
-  let ref_json source =
-    `Assoc [ "identity", `Assoc [ "source_id", `String source; "package_id", `String reference;
-                                  "name", `String reference ]; "content_revision", `String "after" ]
-  in
   check bool "the new revision can find its source's history" true
-    (Wire_skills.history_for_reference previous (ref_json "workspace"));
-  check bool "another source with the same name cannot claim the receipt" false
-    (Wire_skills.history_for_reference previous (ref_json "elsewhere"))
+    (last_history changed ~stale:false (ref_json "workspace" "after") = Some previous);
+  List.iter (fun current ->
+      check bool "another source or revision cannot claim the receipt" true
+        (Option.is_none (last_history changed ~stale:false current)))
+    [ ref_json "elsewhere" "after"; ref_json "workspace" "later"; ref_json "workspace" "before" ]
+
+let test_skill_history_ownership () =
+  let reference = "alpha" in
+  let model = loaded_skill ~requested:reference ~reference in
+  let a, model = Model.next_modal_submission_id model in
+  let b, model = Model.next_modal_submission_id model in
+  let receive_ok m action id = fst (receive m (success ~action ~reference id)) in
+  let changed = receive_ok model `Save b in
+  let later = receive_ok changed `Delete a in
+  let archive m =
+    last_history m ~stale:false (reference_json reference "workspace" "after")
+  in
+  check bool "an earlier deletion cannot clear the later archive" true
+    (archive later = Some (before_save reference));
+  let c, changed = Model.next_modal_submission_id changed in
+  let removed = receive_ok changed `Delete c in
+  check bool "deleting a Skill clears its archive" true (Option.is_none (archive removed));
+  let d, removed = Model.next_modal_submission_id removed in
+  let recreated = receive_ok removed `Create d in
+  let received_late = receive_ok recreated `Save a in
+  check bool "a late confirmation cannot revive the archive after recreation" true
+    (Option.is_none (archive received_late));
+  let other =
+    Rbac.Signed_in
+      { principal = { kind = Rbac.Human; id = "another-admin" };
+        role = Rbac.Admin; binding = { kind = Rbac.Session; id = "other-session" };
+        auth_methods = Rbac.default_auth_methods }
+  in
+  let recheck next_session =
+    fst (Update_session.apply_auth_session_transition ~now ~next_session changed)
+  in
+  check bool "rechecking the same admin preserves the receipt" true
+    (archive (recheck Rbac.admin_session) = Some (before_save reference));
+  List.iter (fun session ->
+      let next = recheck session in
+      check bool "another identity or grant starts without source or receipt" true
+        (Option.is_none next.runtime.last_skill_write &&
+         Option.is_none (Observed.to_option next.runtime.skill_editor_loaded)))
+    [ other; Rbac.worker_session ]
 
 let test_unrelated_skill_write () =
   let m = loaded_skill ~requested:"alpha" ~reference:"beta" |> with_preview (Some "beta") in
@@ -540,6 +607,7 @@ let () =
     test_case "preview for a new skill" `Quick test_new_skill_preview;
     test_case "unconfirmed Skill replies retain the submitted draft" `Quick test_skill_decode_failure_keeps_the_draft;
     test_case "only a changed Skill invalidates the loaded source" `Quick test_skill_publication_feedback;
+    test_case "later writes and session changes supersede Skill archives" `Quick test_skill_history_ownership;
     test_case "skill create" `Quick (check_skill `Create Nav.Skill_create_form);
     test_case "skill save" `Quick (check_skill `Save (Nav.Skill_edit_form { reference = "alpha" }));
     test_case "skill delete" `Quick (check_skill `Delete (Nav.Skill_delete_confirm { reference = "alpha" }));

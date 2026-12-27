@@ -44,10 +44,12 @@ type save_outcome =
       }
   | Saved_and_published of
       { preview : preview
+      ; previous : Workspace_skill_update.previous_body
       ; snapshot_revision : Skill_catalog_snapshot.snapshot_revision
       }
   | Saved_but_unpublished of
       { preview : preview
+      ; previous : Workspace_skill_update.previous_body
       ; reason : string
       }
 
@@ -139,6 +141,11 @@ type error =
       }
   | Source_too_large of { bytes : int; max_bytes : int }
   | Validation_failed of string
+  | Previous_body_not_saved
+  | Replacement_failed of
+      { previous : Workspace_skill_update.previous_body
+      ; detail : string
+      }
   | Write_failed of string
   | Quarantine_failed of
       { candidate_moved : bool
@@ -156,6 +163,7 @@ type error =
 type target =
   { snapshot : Skill_catalog_snapshot.t
   ; entry : Skill_catalog_snapshot.entry
+  ; anchor : Skill_source_config.anchor
   ; source_root : string
   ; path : string
   ; access : access
@@ -328,7 +336,8 @@ let error_refusal_code = function
     Server_refusal.Code.Revision_conflict
   | Source_too_large _ -> Server_refusal.Code.(Skill_editor Source_too_large)
   | Validation_failed _ -> Server_refusal.Code.(Skill_editor Validation_failed)
-  | Write_failed _ -> Server_refusal.Code.(Skill_editor Write_failed)
+  | Previous_body_not_saved -> Server_refusal.Code.(Skill_editor Previous_body_not_saved)
+  | Replacement_failed _ | Write_failed _ -> Server_refusal.Code.(Skill_editor Write_failed)
   | Quarantine_failed _ -> Server_refusal.Code.(Skill_editor Quarantine_failed)
   | Recovery_required _ -> Server_refusal.Code.(Skill_editor Recovery_required)
 ;;
@@ -363,7 +372,10 @@ let error_to_string = function
   | Source_too_large { bytes; max_bytes } ->
     Printf.sprintf "SKILL.md is too large: %d bytes (maximum %d)" bytes max_bytes
   | Validation_failed detail -> "Skill validation failed: " ^ detail
-  | Write_failed detail -> "Skill durable write failed: " ^ detail
+  | Previous_body_not_saved ->
+    "The previous Skill text could not be kept. SKILL.md was not changed."
+  | Replacement_failed { detail; _ } | Write_failed detail ->
+    "Skill durable write failed: " ^ detail
   | Quarantine_failed { candidate_moved; recovery_id; disposition = _; cause } ->
     Printf.sprintf
       "Skill quarantine failed after candidate move=%b%s; cause=%s"
@@ -397,8 +409,20 @@ let error_recovery = function
   | Source_read_failed | Source_path_rejected _ | Source_read_only
   | Confirmation_required | Package_already_exists | Invalid_package_id _
   | Revision_conflict _ | Source_too_large _ | Validation_failed _
+  | Previous_body_not_saved | Replacement_failed _
   | Write_failed _ | Quarantine_failed _ ->
     None
+;;
+
+let error_previous = function
+  | Replacement_failed { previous; _ } -> Some previous
+  | Invalid_workspace | Snapshot_not_registered | Snapshot_uninitialized
+  | Reference_not_current | Source_not_ready _ | Source_file_missing
+  | Source_read_failed | Source_path_rejected _ | Source_read_only
+  | Confirmation_required | Package_already_exists | Invalid_package_id _
+  | Revision_conflict _ | Delete_revision_conflict _ | Source_too_large _
+  | Validation_failed _ | Previous_body_not_saved | Write_failed _
+  | Quarantine_failed _ | Recovery_required _ -> None
 ;;
 
 let current_snapshot ~base_path =
@@ -437,7 +461,7 @@ let resolve_target ~base_path reference =
   let path =
     Filename.concat source_root (Filename.concat entry.directory "SKILL.md")
   in
-  Ok { snapshot; entry; source_root; path; access }
+  Ok { snapshot; entry; anchor = source_scan.source.source.anchor; source_root; path; access }
 ;;
 
 let read_current target =
@@ -565,59 +589,63 @@ let shadow_winner snapshot identity =
 ;;
 
 let save ~base_path ~reference ~source_text ~refresh =
-  let* initial_target = resolve_target ~base_path reference in
-  if initial_target.access = Read_only
+  let* initial = resolve_target ~base_path reference in
+  let checked_source () =
+    let* target = resolve_target ~base_path reference in
+    if target.access = Read_only
+    then Error Source_read_only
+    else if not (String.equal target.path initial.path) || target.anchor <> initial.anchor
+    then Error (Source_path_rejected Identity_changed)
+    else (
+      let* current, actual = read_current target in
+      let* () = require_expected_revision reference actual in
+      Ok (target, current, actual))
+  in
+  if initial.access = Read_only
   then Error Source_read_only
   else
-    with_path_lock initial_target.path (fun () ->
-      let* target = resolve_target ~base_path reference in
-      if target.access = Read_only
-      then Error Source_read_only
-      else
-        let* current_source, actual = read_current target in
-        let* () = require_expected_revision reference actual in
-        let* preview = validate_candidate target reference source_text in
-        if String.equal current_source source_text
-        then
-          Ok
-            (Unchanged
-               { preview
-               ; snapshot_revision = Skill_catalog_snapshot.snapshot_revision target.snapshot
-               })
-        else
-          match
-            Keeper_fs.save_bytes_durable_atomic
-              ~ownership_root:target.source_root
-              target.path
-              source_text
-          with
-          | Error error ->
-            Error (Write_failed (Keeper_fs.durable_write_error_to_string error))
-          | Ok () ->
-            (match refresh () with
-             | Error reason -> Ok (Saved_but_unpublished { preview; reason })
-             | Ok publication ->
-               (match published_snapshot publication with
-                | Error reason -> Ok (Saved_but_unpublished { preview; reason })
-                | Ok snapshot ->
-                  (match
-                     Skill_catalog_snapshot.resolve_reference
-                       snapshot
-                       preview.profile.reference
-                   with
-                   | Error _ ->
-                     Ok
-                       (Saved_but_unpublished
-                          { preview
-                          ; reason = "candidate revision was not present after publication"
-                          })
-                   | Ok _ ->
-                     Ok
-                       (Saved_and_published
-                          { preview
-                          ; snapshot_revision =
-                              Skill_catalog_snapshot.snapshot_revision snapshot
-                          })))))
+    with_path_lock initial.path (fun () ->
+      let* target, current, actual = checked_source () in
+      let* preview = validate_candidate target reference source_text in
+      if String.equal current source_text
+      then
+        Ok
+          (Unchanged
+             { preview
+             ; snapshot_revision = Skill_catalog_snapshot.snapshot_revision target.snapshot
+             })
+      else (
+        let* previous =
+          Server_skill_history.keep
+            ~base_path ~source_root:target.source_root ~anchor:target.anchor
+            ~revision:actual current
+          |> Result.map_error (fun detail ->
+            Log.Server.warn "Skill history could not be written: %s" detail;
+            Previous_body_not_saved)
+        in
+        (* An external editor can change the file while the archive is being
+           synced. Check the same locked target again before replacing it. *)
+        let* target, _, _ = checked_source () in
+        let* () =
+          Keeper_fs.save_bytes_durable_atomic
+            ~ownership_root:target.source_root target.path source_text
+          |> Result.map_error (fun error ->
+            Replacement_failed
+              { previous; detail = Keeper_fs.durable_write_error_to_string error })
+        in
+        let unpublished reason = Ok (Saved_but_unpublished { preview; previous; reason }) in
+        match Result.bind (refresh ()) published_snapshot with
+        | Error reason -> unpublished reason
+        | Ok snapshot ->
+          (match Skill_catalog_snapshot.resolve_reference snapshot preview.profile.reference with
+           | Error _ -> unpublished "candidate revision was not present after publication"
+           | Ok _ ->
+             Ok
+               (Saved_and_published
+                  { preview
+                  ; previous
+                  ; snapshot_revision = Skill_catalog_snapshot.snapshot_revision snapshot
+                  }))))
 ;;
 
 let ready_source_root source_scan =
@@ -1351,19 +1379,19 @@ let save_outcome_to_yojson = function
       ; ( "snapshot_revision"
         , `String (Skill_catalog_snapshot.snapshot_revision_to_string snapshot_revision) )
       ]
-  | Saved_and_published { preview; snapshot_revision } ->
+  | Saved_and_published { preview; snapshot_revision; previous } ->
     `Assoc
-      [ "status", `String "saved_and_published"
+      ([ "status", `String "saved_and_published"
       ; "preview", preview_to_yojson preview
       ; ( "snapshot_revision"
         , `String (Skill_catalog_snapshot.snapshot_revision_to_string snapshot_revision) )
-      ]
-  | Saved_but_unpublished { preview; reason } ->
+      ] @ Workspace_skill_update.previous_fields previous)
+  | Saved_but_unpublished { preview; reason; previous } ->
     `Assoc
-      [ "status", `String "saved_but_unpublished"
+      ([ "status", `String "saved_but_unpublished"
       ; "preview", preview_to_yojson preview
       ; "reason", `String reason
-      ]
+      ] @ Workspace_skill_update.previous_fields previous)
 ;;
 
 let writable_source_to_yojson source =
@@ -1437,6 +1465,7 @@ let error_to_yojson error =
      ; "error", `String (error_to_string error)
      ]
      @ match error with
+       | Replacement_failed { previous; _ } -> Workspace_skill_update.previous_fields previous
        | Revision_conflict { actual } ->
          [ ( "actual_revision"
            , `String (Skill_reference.content_revision_to_string actual) )
@@ -1480,6 +1509,6 @@ let error_to_yojson error =
        | Reference_not_current | Source_file_missing
        | Source_read_failed | Source_read_only
        | Confirmation_required | Package_already_exists | Invalid_package_id _
-       | Source_too_large _ | Validation_failed _ | Write_failed _ ->
+       | Source_too_large _ | Validation_failed _ | Previous_body_not_saved | Write_failed _ ->
          [])
 ;;

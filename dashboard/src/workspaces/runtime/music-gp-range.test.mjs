@@ -73,6 +73,17 @@ it('moves across either edge in original coordinates and undoes a whole deletion
   expect(frets(editor)).toEqual([[3], [0]])
 })
 
+it('pastes a cut passage after its original measures have disappeared', () => {
+  const editor = start()
+  editor.edit(setAutomation(at(1), 'Tempo', 0, 88))
+  const block = copyWritten(editor.current, 1, 2, { cut: true })
+  editor.edit(deleteWritten(1, 2))
+  expect(frets(editor)).toEqual([[0, 3], [3, 0]])
+  editor.edit(pasteWritten(block, 2))
+  expect(frets(editor)).toEqual([[0, 3, 1, 2], [3, 0, 2, 1]])
+  expect(tempoAt(reopen(editor).current.tree, 2).bpm).toBe('88')
+})
+
 it('rejects other sessions, forged clips, changed instruments and invalid ranges without using history', () => {
   const editor = start(), block = copyWritten(editor.current, 1, 2)
   const other = reopen(editor), initial = other.current
@@ -145,6 +156,10 @@ it('moves tempo, pedal and sync points by written measure and restores the tempo
   editor.edit(setAutomation(at(1, 1), 'SustainPedal', 0.5, 'down'))
   editor.edit(setAutomation(at(2, 1), 'SustainPedal', 0.75, 'up'))
   editor.edit(tree => addSync(tree, 1, 44100))
+  const original = editor.current
+  expect(() => copyWritten(original, 0, 1, { cut: true })).toThrow(/동기화점/)
+  expect(editor.current).toBe(original)
+  expect(copyWritten(original, 2, 3, { cut: true }).length).toBe(2)
   const block = copyWritten(editor.current, 1, 2)
   editor.edit(moveWritten(1, 2, 4))
   const saved = reopen(editor).current

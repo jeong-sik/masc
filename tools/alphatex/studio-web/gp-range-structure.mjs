@@ -128,7 +128,10 @@ export function rememberBars(score, start, end) {
 // one. If that opening moves away from the beginning, make it explicit.
 export function checkWritten(masters, plan) {
   for (const [index, entry] of plan.entries()) {
-    if (entry.implicit && index > 0) child(masters[index], 'Repeat').setAttribute('start', 'true')
+    if (!entry.implicit || index === 0) continue
+    const repeat = child(masters[index], 'Repeat')
+    repeat.setAttribute('start', 'true')
+    if (!repeat.hasAttribute('end')) repeat.setAttribute('end', 'false')
   }
   return ({ score }) => {
     if (score.masterBars.length !== plan.length || score.tracks.some(track =>

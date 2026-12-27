@@ -28,11 +28,13 @@ function slice(events, start, end) {
   return { prior, inside }
 }
 
-export function copyEvents(tree, start, end, doc) {
+export function copyEvents(tree, start, end, doc, cut) {
   const clone = event => point(doc.importNode(event.node, true))
   return lanes(tree).map(({ events }) => {
     const { prior, inside } = slice(events, start, end)
     // A frame offset names a single instant in the original recording.
+    if (cut && inside.some(e => e.type === 'SyncPoint'))
+      throw new Error('반주 동기화점이 있는 구간은 ‘선택 구간 이동’을 사용하세요.')
     return {
       prior: new Map([...prior].map(([type, event]) => [type, clone(event)])),
       inside: inside.filter(e => e.type !== 'SyncPoint').map(clone),

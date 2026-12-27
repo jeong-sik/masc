@@ -34,11 +34,12 @@ function transfer(source, target, masters) {
     target.setLinks(master, 'Bars', refs(master, 'Bars').map(id => importRow('Bars', id)))
 }
 
-export function copyWritten({ archiveId, tree, score }, first, last) {
+export function copyWritten({ archiveId, tree, score }, first, last, { cut = false } = {}) {
   if (typeof archiveId !== 'symbol') throw new Error('복사할 악보를 다시 여세요.')
   selection(tree, score, first, last, 'copy')
   const end = last + 1
   const doc = tree.doc.implementation.createDocument(null, 'GPIF')
+  const events = copyEvents(tree, first, end, doc, cut)
   field(append(doc.documentElement, 'MasterTrack'), 'Tracks', tree.order.join(' '))
   const bars = append(doc.documentElement, 'MasterBars')
   for (const master of tree.masters.slice(first, end)) bars.appendChild(doc.importNode(master, true))
@@ -47,7 +48,7 @@ export function copyWritten({ archiveId, tree, score }, first, last) {
   const block = Object.freeze({ first, last, length: end - first })
   clips.set(block, {
     archiveId, tree: snapshot, tempo: score.tempo, instruments: instruments(tree, score),
-    written: rememberBars(score, first, end), events: copyEvents(tree, first, end, doc),
+    written: rememberBars(score, first, end), events,
   })
   return block
 }
@@ -68,6 +69,8 @@ function arrange(tree, score, pieces, deleting) {
       : tree.masters.slice(start, end)
     if (clip) transfer(clip.tree, tree, rows)
     const entries = clip ? clip.written : rememberBars(score, start, end)
+    if (entries.length !== end - start || entries.length !== rows.length)
+      throw new Error('원본과 읽어 들인 악보의 마디 수가 달라 편집을 취소했습니다.')
     for (const [i, entry] of entries.entries()) {
       masters.push(rows[i])
       plan.push({ ...entry, copy: !!clip })

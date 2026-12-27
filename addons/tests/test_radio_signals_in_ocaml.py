@@ -189,6 +189,56 @@ class SignalsInOcaml(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.folder = Path(folder.name).resolve()
 
+    def test_a_calendar_answer_arrives_after_the_next_edition_queues(self) -> None:
+        editor = "ann"
+        binding = binding_id("desk", editor)
+        reason = "calendar_review"
+        place = f"{reason}:{CHANNEL}"
+        kind = SignalKind.NEWSROOM_BRIEF
+
+        def edition(name: str, at: float) -> tuple[Request, str, Payload]:
+            key = f"{place}:{name}"
+            payload: Payload = {"source": "editorial", "channel": CHANNEL, "recipient": editor,
+                                "reason": reason, "edition": name, "items": None,
+                                "tools": ["radio_status", "radio_newsroom"]}
+            return (["post", binding, kind.value, payload, key, place, True, {}, at],
+                    RadioStore._signal_id(binding, kind, key), payload)
+
+        first, old, payload = edition("B", DAWN)
+        second, new, _ = edition("C", DAWN + 1)
+        at = DAWN + 2
+        cases: tuple[tuple[Request, str | None, str | None, int], ...] = (
+            (["delivered", old, "receipt-B", at], "receipt-B", None, 0),
+            (["refused", old, "rejected_or_unconfigured", at], None, "rejected_or_unconfigured", 1),
+            (["lost", old, False, None, at], None, "superseded", 0),
+        )
+        for answer, receipt, stopped, attempts in cases:
+            with self.subTest(answer=answer[0]):
+                ours = self.folder / f"ocaml-{answer[0]}"
+                theirs = self.folder / f"python-{answer[0]}"
+                requests: list[Request] = [
+                    first, ["claim", old, False, 0, payload], second, ["signal", old],
+                    answer, ["signal", old], ["signal", new], ["last delivered", binding, place],
+                    ["needed", binding, kind.value, f"{place}:B"],
+                ]
+                station = Station(theirs)
+                try:
+                    expected = [station.answer(request) for request in requests]
+                    self.assertEqual(expected[1], {"ok": True})
+                    self.assertTrue(station.store.signal_pending(new))
+                    row = station.row(old)
+                    if row is None:
+                        self.fail("the previous calendar edition disappeared")
+                    self.assertEqual((row["receipt_id"], row["terminal_error"], row["attempts"]),
+                                     (receipt, stopped, attempts))
+                    self.assertEqual(station.store.last_calendar_delivery(binding, CHANNEL),
+                                     (old, "B") if receipt else None)
+                    self.assertEqual(expected[-1], {"ok": stopped == "superseded"})
+                finally:
+                    station.store.close()
+                self.assertEqual(records.ask(ours, requests), expected)
+                self.assertEqual(records.rows(ours / "radio.sqlite3"), records.rows(theirs / "radio.sqlite3"))
+
     def test_the_same_work_leaves_the_same_signals(self) -> None:
         rng = random.Random(62_900)
         done: dict[str, int] = {}

@@ -1,8 +1,8 @@
 (include_subdirs no)
 
-;; Scheduled internal automation domain + service/store/runner. The runner emits
-;; generic schedule signals and can call a consumer supplied by the server layer;
-;; consumer-specific behavior stays outside this library.
+;; Scheduled internal automation domain + service/store/runner. The runner hands
+;; what is due to a consumer supplied by the server layer; consumer-specific
+;; behavior stays outside this library.
 
 ;; Clients can also check a recurrence before submitting it without linking
 ;; the store, service or runner. Only the server supplies the dispatch clock.
@@ -39,7 +39,6 @@
   masc_backend
   masc_types
   masc_workspace
-  dated_jsonl
   masc_log
   masc_core
   masc_cancel_safe

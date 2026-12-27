@@ -202,12 +202,11 @@ let run_schedule_runner_tick ~clock (config : Workspace.config) ~state =
       let newly_held = Schedule_runner.newly_held ~previous:previous.held result.held in
       List.iter log_schedule_hold_started newly_held;
       Server_schedule_consumers.resume_fenced_owners config ~newly_held result.held;
-      if result.Schedule_runner.emitted <> []
-         || result.rescheduled > 0 || result.dispatches <> []
+      if result.dispatches <> []
       then Log.Server.info
-        "schedule_runner: due_changed=%d emitted=%d rescheduled=%d dispatched=%d pending_settlements=%d"
-        result.due_changed (List.length result.emitted) result.rescheduled
-        (List.length result.dispatches) (List.length result.pending_settlements)
+        "schedule_runner: due_changed=%d dispatched=%d pending_settlements=%d"
+        result.due_changed (List.length result.dispatches)
+        (List.length result.pending_settlements)
       else Log.Server.debug
         "schedule_runner: idle due_changed=%d held=%d pending_settlements=%d"
         result.due_changed (List.length result.held) (List.length result.pending_settlements);
@@ -227,7 +226,7 @@ let run_schedule_runner_tick ~clock (config : Workspace.config) ~state =
       let outcome, record = match failure.error with
         | Schedule_runner.Tick_raised _ ->
           "crash", Schedule_runner_status.record_tick_crash
-        | Schedule_runner.Service_error _ | Schedule_runner.Signal_store_error _ ->
+        | Schedule_runner.Service_error _ ->
           "error", Schedule_runner_status.record_tick_error in
       record_schedule_runner_tick_outcome outcome;
       Log.Server.warn "schedule_runner: tick %s: %s" outcome error;
@@ -640,7 +639,7 @@ let start_background_maintenance ~sw ~clock ~net ~env (state : Mcp_server.server
     | (Dispatch_outcome.Handled, None) | (Dispatch_outcome.No_handler, _) -> ());
   (* Scheduled automation runner.  Public schedule tools and the
      dashboard-only approval route only mutate the durable ledger; this loop is
-     the production caller that observes due rows and emits at-most-once generic wake signals.  It
+     the production caller that dispatches the rows that are due.  It
      catches per-tick failures so a corrupt schedule row or transient write
      error cannot cancel unrelated keeper/server fibers. It also retires
      finished rows using the configured retention window. *)

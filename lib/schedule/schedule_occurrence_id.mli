@@ -6,7 +6,6 @@
 
 type t = private string
 
-val protocol_tag : string
 val make :
   schedule_instance_id:string ->
   schedule_id:string ->

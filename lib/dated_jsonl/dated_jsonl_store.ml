@@ -11,13 +11,11 @@ module Root = struct
     | Costs
     | Provider_usage_history
     | Wire_capture
-    | Schedule_signals
     | Telemetry_coverage_gaps
     | Patchbay_passages
   [@@deriving enumerate]
 
-  (* The path below [<base>/.masc]. Schedule signals sit one level down,
-     beside the schedule ledger. *)
+  (* The path below [<base>/.masc]. *)
   let segments = function
     | Audit_approvals -> [ "audit-approvals" ]
     | Verdicts -> [ "verdicts" ]
@@ -30,7 +28,6 @@ module Root = struct
     | Costs -> [ "costs" ]
     | Provider_usage_history -> [ "provider_usage_history" ]
     | Wire_capture -> [ "wire-capture" ]
-    | Schedule_signals -> [ "schedules"; "signals" ]
     | Telemetry_coverage_gaps -> [ "telemetry-coverage-gaps" ]
     | Patchbay_passages -> [ "patchbay-passages" ]
 
@@ -135,15 +132,13 @@ let root_retention = function
   | Root.Activity_events
   | Root.Tool_calls
   | Root.Agent_core_events
-  | Root.Costs -> Operator_window
+  | Root.Costs
+  | Root.Telemetry_coverage_gaps -> Operator_window
   (* Human labels cannot be made again, and the verdict statistics read
      the newest 5,000 rows (about half a year at the 2026-10 rate). *)
   | Root.Verdicts -> Kept
   | Root.Provider_usage_history -> Fixed_days provider_usage_history_days
   | Root.Wire_capture -> Own_days Env_config_keeper.KeeperWireCapture.retention_days
-  (* Only the dashboard reads signal rows; [schedules/signal_keys.json]
-     keeps a signal from firing twice. *)
-  | Root.Schedule_signals | Root.Telemetry_coverage_gaps -> Operator_window
   (* Evidence of what the patchbay delivered. The rack counts its lines;
      routing reads none of them. *)
   | Root.Patchbay_passages -> Operator_window
@@ -190,7 +185,6 @@ let root_facts = function
   | Root.Agent_core_events
   | Root.Provider_usage_history
   | Root.Wire_capture
-  | Root.Schedule_signals
   | Root.Telemetry_coverage_gaps
   | Root.Patchbay_passages -> Read_from_the_files
 
@@ -241,7 +235,6 @@ let root_side_file store name =
   | Root.Costs
   | Root.Provider_usage_history
   | Root.Wire_capture
-  | Root.Schedule_signals
   | Root.Telemetry_coverage_gaps
   | Root.Patchbay_passages -> false
 

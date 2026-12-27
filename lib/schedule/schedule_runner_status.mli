@@ -7,8 +7,6 @@
 
 type tick_counts =
   { due_changed : int
-  ; emitted : int
-  ; rescheduled : int
   ; dispatch_succeeded : int
   ; dispatch_failed : int
   ; dispatch_unsupported : int

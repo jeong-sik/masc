@@ -19,15 +19,13 @@ module Root : sig
     | Costs
     | Provider_usage_history
     | Wire_capture
-    | Schedule_signals
     | Telemetry_coverage_gaps
     | Patchbay_passages
 
   val all : t list
 
   val relative_path : t -> string
-  (** The store's path below [<base>/.masc]. One segment for every store but
-      schedule signals, which sit beside the schedule ledger. *)
+  (** The store's path below [<base>/.masc]. *)
 end
 
 (** Stores under [<base>/.masc/keepers/<keeper>/], one per keeper. *)

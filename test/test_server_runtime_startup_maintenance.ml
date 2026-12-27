@@ -38,8 +38,7 @@ let test_shared_prune_skips_ancestor_links () =
       ["keepers";"keeper-a"], ["turn-records";"2020-01";"01.jsonl"];
       ["keepers";"keeper-a";"raw-traces"], ["old.jsonl"];
       ["keepers";"keeper-a";"reaction-ledger";"v7"], ["2020-01";"01.jsonl"];
-      ["agent-core-events";"2020-01"], ["01.jsonl"];
-      ["schedules"], ["signals";"2020-01";"01.jsonl"] ]
+      ["agent-core-events";"2020-01"], ["01.jsonl"] ]
 
 let test_shared_prune_accepts_base_alias () =
   let base = fresh_dir "masc_prune_alias_base" in

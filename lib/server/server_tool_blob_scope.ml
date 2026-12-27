@@ -31,14 +31,13 @@ let dated_tree root =
     }
 ;;
 
-(* Every dated store but schedule signals is one directory below .masc. *)
 let dated_store root =
   let name = Dated_jsonl.Store.Root.relative_path root in
   let open Dated_jsonl.Store.Root in
   match root with
   (* Tool-call rows can be the only owner of a result. The bounded wire
      capture owns its references for as long as its row stays in retention. *)
-  | Tool_calls | Wire_capture -> Some (dated_tree root)
+  | Tool_calls | Wire_capture -> dated_tree root
   | Audit_approvals
   | Verdicts
   | Audit
@@ -49,15 +48,13 @@ let dated_store root =
   | Provider_usage_history
   | Telemetry_coverage_gaps
   (* A passage line names records by id and digest. *)
-  | Patchbay_passages -> Some (no_reference name)
+  | Patchbay_passages -> no_reference name
   (* Rows carry observability previews truncated to 200 bytes
      ([Observability_redact.default_max_len]) and [_seq] is a plain counter;
      no reader resolves blobs from here, while authoritative stores
      ([tool_calls], [wire-capture], [board_posts.jsonl], [keepers]) stay in
      scope. *)
-  | Activity_events -> Some (excluded M.Truncated_copies name)
-  (* [schedules/signals]: inside the schedule directory classified below. *)
-  | Schedule_signals -> None
+  | Activity_events -> excluded M.Truncated_copies name
 ;;
 
 let lane_addons =
@@ -95,7 +92,7 @@ let lane_addons =
 ;;
 
 let workspace =
-  List.filter_map dated_store Dated_jsonl.Store.Root.all
+  List.map dated_store Dated_jsonl.Store.Root.all
   @ [ tree Keeper_gate_path.dirname
     ; tree Common.keepers_runtime_dirname
     ; tree Keeper_chat_store.chat_dirname
@@ -172,7 +169,6 @@ let workspace =
     ; attachment_only Config_dir_resolver.wiki_dirname
     ; no_reference Config_dir_resolver.microvm_dirname
     ; no_reference Config_dir_resolver.runtime_dirname
-    ; no_reference Schedule_runner.schedules_dirname
     ; no_reference Schedule_store.schedules_filename
     ; no_reference Schedule_store.finished_schedules_filename
     ; no_reference Schedule_store.schedule_notes_filename
@@ -269,6 +265,8 @@ let workspace =
       (* Nor these records of Keeper state changes and decisions. *)
     ; no_reference "transition-audit"
     ; no_reference "decision_audit"
+      (* Nor this log of what came due in the schedules. *)
+    ; no_reference "schedules"
     ; no_reference Server_mcp_transport_http_session.sessions_filename
     ; no_reference Host_fd_pressure_poller.state_filename
     ; no_reference Builtin_skill_package.skills_dirname

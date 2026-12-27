@@ -229,7 +229,7 @@ let test_missing_zone_does_not_lose_a_row () =
   | Error reason -> fail reason
   | Ok row ->
     check bool "the saved region is preserved" true (row.recurrence = recurrence);
-    match reschedule_after_due_signal ~now:row.due_at row with
+    match reschedule_recurring ~now:row.due_at row with
     | Repetition_stopped (next, Schedule_calendar.Unavailable_zone { timezone; reason }) ->
       check_status "no repeat delivery and no silent completion" Failed next.status;
       check string "the missing region is identified" "Missing/Zone" timezone;

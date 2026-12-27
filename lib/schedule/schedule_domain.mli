@@ -258,7 +258,6 @@ val reschedule_recurring : now:float -> schedule_request -> rescheduling
 (** [Unchanged] for one-shot. A calendar that can no longer produce an instant
     fails its own schedule without invalidating the settled occurrence or
     leaving the same occurrence due for another delivery. *)
-val reschedule_after_due_signal : now:float -> schedule_request -> rescheduling
 
 val payload_of_yojson : Yojson.Safe.t -> (payload, string) result
 val payload_to_yojson : payload -> Yojson.Safe.t

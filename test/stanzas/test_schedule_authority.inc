@@ -10,6 +10,5 @@
   masc_core
   masc_workspace
   masc_schedule
-  dated_jsonl
   unix
   yojson))

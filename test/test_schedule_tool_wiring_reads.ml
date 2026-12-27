@@ -42,43 +42,6 @@ let test_get_recurring_schedule_after_accept_advance () =
     (Tool_result.data get_result |> member "due_at" |> to_float)
 ;;
 
-let test_due_signal_is_emitted_and_kept () =
-  with_config
-  @@ fun config ->
-  let request =
-    create_service_exn config ~schedule_id:"sched-signal" ~due_at:200.0
-      ~payload:(keeper_wake_payload "signal me") ()
-  in
-  let tick =
-    match Schedule_runner.tick ~pending_settlements:[] config ~now:201.0
-      ~retention_days:Schedule_store.terminal_schedule_retention_days with
-    | Ok result -> result
-    | Error err -> fail (Schedule_runner.tick_failure_to_string err)
-  in
-  check int "one signal" 1 (List.length tick.emitted);
-  let signal = List.hd tick.emitted in
-  check string "signal kind" "schedule.due_candidate"
-    (Schedule_runner.signal_kind_to_string signal.kind);
-  check string "signal request" request.schedule_id signal.schedule_id;
-  check string "signal schedule instance" request.schedule_instance_id
-    signal.schedule_instance_id;
-  let signal_json =
-    match
-      Dated_jsonl.read_recent
-        (Schedule_runner.signal_store config)
-        1
-    with
-    | [ row ] -> row
-    | rows -> failf "expected one persisted wake signal, got %d" (List.length rows)
-  in
-  check int "signal field count" 8
-    (Yojson.Safe.Util.to_assoc signal_json |> List.length);
-  (match Schedule_runner.wake_signal_of_yojson signal_json with
-   | Ok persisted ->
-     check string "persisted signal request" signal.schedule_id persisted.schedule_id
-   | Error detail -> failf "persisted wake signal did not decode: %s" detail)
-;;
-
 let keeper_wake_payload_for keeper_name message =
   `Assoc
     [ "kind", `String Schedule_supported_kinds.keeper_wake
@@ -1336,8 +1299,6 @@ let suites =
             test_note_tool_reports_actual_log_append_failure
       ; test_case "get recurring schedule after accept advance" `Quick
             test_get_recurring_schedule_after_accept_advance
-      ; test_case "due signal and dashboard projection" `Quick
-            test_due_signal_is_emitted_and_kept
       ; test_case "list reads the owner it is asked for" `Quick
             test_list_reads_the_owner_it_is_asked_for
       ; test_case "list pages by schedule_id" `Quick

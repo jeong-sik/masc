@@ -88,7 +88,7 @@ grep -rnE \
   -e '(selfChatGuid|self_chat_guid|gate/connector/status|fusionSeats)' \
   -e '(inputJson|outputExcerpt|PatchbayCheckRun|VerificationToolObservation)' \
   -e '(attached-tools|masc_operator_snapshot|masc_operator_digest|withheld_change_count)' \
-  -e 'transition[_-]audit|decision_audit' \
+  -e 'transition[_-]audit|decision_audit|schedule_runner' \
   -e '/graphql([^a-zA-Z]|$)' \
   "$WATCHERS"
 ```
@@ -189,6 +189,10 @@ diff -U0 -F '^[a-z]' schema-v0.92.0.graphql schema-v0.93.0.graphql | grep -E '^(
 **지표 `masc_keeper_transition_audit_queue_depth`와 `masc_keeper_decision_audit_ring_overflows_total`이
 없어집니다.** `masc_store_bytes`와 `masc_store_files`에서도 `store="transition-audit"`가 빠집니다. 이 지표가 세던
 기록을 0.93.0은 남기지 않습니다.
+
+**`GET /health`의 `schedule_runner`에서 `emitted`와 `rescheduled`가 없어집니다.** `last_counts`와 `totals`에 함께 있던
+칸입니다. `emitted`가 세던 기록은 이제 남기지 않고, `rescheduled`는 늘 0이었습니다. 예약이 몇 번 나갔는지는
+`dispatch_succeeded`에 있습니다.
 
 ## Keeper와 Add-on의 읽기 권한
 
@@ -370,10 +374,11 @@ grep -nE '^[[:space:]]*url[[:space:]]*=.*https?://[^/"]+@' "$BASE/.masc/config/r
   ```
 
 - **더 쓰지 않는 기록 폴더는 지울 수 있습니다.** 0.93.0은 아래 폴더에 적지도, 읽지도 않고 오래된 파일을 치우지도
-  않습니다. 크기를 보고 지웁니다. 지운 뒤에 0.92.0으로 돌아가도 0.92.0이 폴더를 새로 만듭니다.
+  않습니다. 크기를 보고 지웁니다. 지운 뒤에 0.92.0으로 돌아가도 0.92.0이 폴더를 새로 만듭니다. 이름이 비슷한
+  `schedules.json`과 `schedules-finished.json`은 예약 자체이니 지우지 않습니다.
 
   ```sh
-  (cd /path/to/workspace/.masc && du -sh tool-events transition-audit decision_audit)
+  (cd /path/to/workspace/.masc && du -sh tool-events transition-audit decision_audit schedules/)
   ```
 
 - **라디오 방송국을 서비스 관리자로 따로 켜 두었으면** 라디오를 새로 게시한 뒤 그 서비스를 새 폴더에서 다시 켭니다.

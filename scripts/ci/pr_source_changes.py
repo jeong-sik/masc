@@ -306,6 +306,14 @@ def needs_pr_radio_web_check(found: Scope, git_dir: str, merge: str) -> bool:
     return any(program_inputs.matches(path) for path in found.paths)
 
 
+def needs_alphatex_check(paths: Iterable[str]) -> bool:
+    return any(
+        path.startswith("tools/alphatex/")
+        or path in (".github/workflows/alphatex-native.yml", "scripts/ci/alphatex_native_scope.py")
+        for path in paths
+    )
+
+
 def needs_graphql_schema_check(paths: Iterable[str]) -> bool:
     """The Hive check sends `schema.graphql` and nothing else, so that file
     decides, and so does the CLI that sends it: a CLI bump runs the check
@@ -471,6 +479,7 @@ class Checks:
     src: bool
     rocq: bool
     radio_web: bool
+    alphatex: bool
     graphql_schema: bool
     binary_free: bool
     dashboard_since: str | None
@@ -483,6 +492,7 @@ def checks(found: Scope, *, rocq: bool, radio_web: bool | None = None) -> Checks
         src=needs_type_check(paths),
         rocq=rocq,
         radio_web=needs_radio_web_check(paths) if radio_web is None else radio_web,
+        alphatex=needs_alphatex_check(paths),
         graphql_schema=needs_graphql_schema_check(paths),
         binary_free=needs_binary_free(paths),
         dashboard_since=found.since if needs_dashboard_check(paths) else None,

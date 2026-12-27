@@ -51,6 +51,7 @@ class Job(Step):
 class Coverage:
     ocaml: str | None = None
     dashboard: str | None = None
+    alphatex: str | None = None
 
 
 def run_jobs(repo: str, run_id: int) -> list[Job]:
@@ -119,8 +120,13 @@ def first_run_coverage(runs: list[Run], merge: str, run_number: int, repo: str, 
     markers = [job for job in records if job["name"] in (caller, suite)]
     if len(markers) != 1 or markers[0].get("run_attempt") != 1:
         return Coverage()
-    return Coverage(ocaml=covered_by(peer, records, suite) if selected_suites(selection) else None,
-                    dashboard=covered_by(peer, records, "dashboard"))
+    # An ordinary PR can omit Swift probes. Only the full stack job can
+    # cover another stack event, even for the very same checkout.
+    return Coverage(
+        ocaml=covered_by(peer, records, suite) if selected_suites(selection) else None,
+        dashboard=covered_by(peer, records, "dashboard"),
+        alphatex=covered_by(peer, records, "alphatex-stack / Compile and run the alphatex native harnesses"),
+    )
 
 
 def main() -> None:

@@ -1,6 +1,6 @@
 ; The operator quiz against a fake host: the flow (compose, drafts, grading,
 ; disputes, where each session reads, recovery, pieces and frames) and the
-; worker's four tools and reply frame. The fake host and the worker harness
+; worker's tools and reply frame. The fake host and the worker harness
 ; are shared by the tests, which is why they are one stanza.
 
 (tests
@@ -12,6 +12,7 @@
   test_operator_quiz_study
   test_operator_quiz_worker
   test_operator_quiz_worker_writes
+  test_operator_quiz_pages
   test_operator_quiz_worker_frame)
  (modules
   test_operator_quiz_flow
@@ -21,6 +22,7 @@
   test_operator_quiz_study
   test_operator_quiz_worker
   test_operator_quiz_worker_writes
+  test_operator_quiz_pages
   test_operator_quiz_worker_frame
   operator_quiz_fake_host
   operator_quiz_review_grants
@@ -34,6 +36,7 @@
   eio_main
   masc.addon_records
   masc.fs_compat
+  masc.lane_addon_call_context
   masc.lane_worker_reply
   masc.operator_quiz
   masc.operator_quiz_worker

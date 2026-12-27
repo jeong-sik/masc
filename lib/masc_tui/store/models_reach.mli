@@ -7,6 +7,9 @@ open Wire_models_write
 val keepers : int -> Say.t
 (** [Keeper 34명]. *)
 
+val first_names : most:int -> string list -> string * int
+(** The names up to [most], and how many are left out. It is never one that is. *)
+
 val keepers_named : most:int -> string list -> Say.t
 (** [Keeper planner, triage 외 3명]: up to [most] names, and how many more there are. *)
 

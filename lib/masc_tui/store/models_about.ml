@@ -15,11 +15,9 @@ let users (settings : Wire_models.t) name =
   | [] ->
       Say.make ~ko:"이 순서를 사용하는 Keeper가 아직 없습니다." ~en:"No Keeper uses this order yet."
   | names ->
-      let count = List.length names in
-      let said = String.concat ", " (List.filteri (fun i _ -> i < names_said) names) in
-      let rest = count - names_said in
-      let who = Models_reach.keepers count in
-      if rest <= 0 then
+      let said, rest = Models_reach.first_names ~most:names_said names in
+      let who = Models_reach.keepers (List.length names) in
+      if rest = 0 then
         Say.make
           ~ko:(Printf.sprintf "%s이 사용 중입니다: %s." who.ko said)
           ~en:(Printf.sprintf "Used by %s: %s." who.en said)

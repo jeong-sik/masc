@@ -613,6 +613,7 @@ Six 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
    | `*` | Set the models for all Keepers: they are called in the order they are added with `+` |
    | `n` | Make a new order, and leave the Keepers on theirs |
    | `w` | Move Keepers to another order |
+   | `c` | Set the context limit of the orders that have none of their own |
    | `a` | Connect a model account |
    | `l` | Sign in to the account again, or see the command that does it, or replace its key |
    | `t` | Ask the models of the order, or the account, for one short answer |

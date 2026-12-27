@@ -470,43 +470,6 @@ module Make (Payload : Payload) = struct
         ]
   ;;
 
-  let event_of_yojson json =
-    let* event = Json_decode_fields.required_string_field json "event" in
-    match event with
-    | "register" ->
-      let* fields =
-        Json_decode_fields.object_fields
-          ~context:"register event"
-          ~required:[ "event"; "id"; "started_at"; "registration" ]
-          json
-      in
-      let* id = Json.string_field "id" fields in
-      let* started_at = Json.float_field "started_at" fields in
-      let* registration_json =
-        match List.assoc_opt "registration" fields with
-        | Some value -> Ok value
-        | None -> Error "missing field registration"
-      in
-      let* registration = Payload.registration_of_yojson registration_json in
-      Ok (Register { id; started_at; registration })
-    | "complete" ->
-      let* fields =
-        Json_decode_fields.object_fields
-          ~context:"complete event"
-          ~required:[ "event"; "id"; "completion" ]
-          json
-      in
-      let* id = Json.string_field "id" fields in
-      let* completion_json =
-        match List.assoc_opt "completion" fields with
-        | Some value -> Ok value
-        | None -> Error "missing field completion"
-      in
-      let* completion = Payload.completion_of_yojson completion_json in
-      Ok (Complete { id; completion })
-    | label -> Error (Printf.sprintf "unknown %s event %S" Payload.name label)
-  ;;
-
   let parsed_event_of_yojson json =
     let* event = Json_decode_fields.required_string_field json "event" in
     match event with
@@ -548,7 +511,9 @@ module Make (Payload : Payload) = struct
     | label -> Error (Printf.sprintf "unknown %s event %S" Payload.name label)
   ;;
 
-  let validate_event_json json = Result.map (fun _ -> ()) (event_of_yojson json)
+  let validate_event_json json =
+    Result.map (fun (_ : parsed_event) -> ()) (parsed_event_of_yojson json)
+  ;;
 
   let append_event_result t event =
     match t.path with
@@ -965,95 +930,22 @@ module Make (Payload : Payload) = struct
     | Volatile_store
     | Not_initialized
     | Incomplete_startup of replay_report
-    | Non_regular_history of Unix.file_kind
     | Invalid_history of string
     | Incomplete_history
-    | Snapshot_changed
-    | Read_failed of string
-    | Read_cleanup_failed of { primary : current_read_error option; detail : string }
 
   (* Shared wording for the strict current-source refusals. Task and Goal
-     spell the same eight cases around their own registry name; the
+     spell the same cases around their own registry name; the
      exact-lane registry keeps its own receipt wording. *)
-  let rec source_error_to_string ~volatile ~proper = function
+  let source_error_to_string ~volatile ~proper = function
     | Volatile_store ->
       Printf.sprintf "A volatile %s cannot confirm durable publication" volatile
     | Not_initialized ->
       Printf.sprintf "%s startup authority has not been established" proper
     | Incomplete_startup _ ->
       Printf.sprintf "%s startup history was incomplete or malformed" proper
-    | Non_regular_history _ ->
-      Printf.sprintf "%s history is not a regular file" proper
-    | Invalid_history detail | Read_failed detail -> detail
+    | Invalid_history detail -> detail
     | Incomplete_history ->
       Printf.sprintf "%s history has an incomplete tail" proper
-    | Snapshot_changed ->
-      Printf.sprintf "%s history changed during observation" proper
-    | Read_cleanup_failed { primary; detail } ->
-      (match primary with
-       | None -> detail
-       | Some error ->
-         source_error_to_string ~volatile ~proper error ^ "; " ^ detail)
-  ;;
-
-  let read_current_from_log t ~id =
-    Cross_context_mutex.with_lock t.mutation_mutex (fun () ->
-      match t.path, t.replay_status with
-      | None, (Not_replayed | Log_absent | Replayed _) -> Error Volatile_store
-      | Some _, Not_replayed -> Error Not_initialized
-      | Some _, Replayed report
-          when report.malformed_lines <> 0 || not report.reached_end ->
-        Error (Incomplete_startup report)
-      | Some path, (Log_absent | Replayed _) ->
-        (* Track every active and retired registration identity to reject
-           unrelated orphan completions while recognizing paired retired rows,
-           and retain full payloads only for the requested id. *)
-        let folded = Fs_compat.fold_private_jsonl_locked_result path
-          ~init:(Ok (Id_map.empty, Id_map.empty, None), 1)
-          ~f:(fun (reading, line_no) line ->
-            let reading = Result.bind reading (fun (registered, retired, selected) ->
-              match parse_event_line ~path ~line_no line with
-              | Error detail -> Error (Invalid_history detail)
-              | Ok None -> Ok (registered, retired, selected)
-              | Ok (Some (Live (Register r))) ->
-                let selected = if String.equal r.id id then
-                    Some {id=r.id;started_at=r.started_at;registration=r.registration;status=Running}
-                  else selected in
-                Ok (Id_map.add r.id () registered, Id_map.remove r.id retired, selected)
-              | Ok (Some (Retired_register r)) ->
-                let selected = if String.equal r.id id then None else selected in
-                Ok (Id_map.remove r.id registered, Id_map.add r.id () retired, selected)
-              | Ok (Some (Live (Complete c))) ->
-                if Id_map.mem c.id registered then
-                  if String.equal c.id id then
-                    (match selected with
-                     | Some entry -> Ok (registered, retired, Some {entry with status=Completed c.completion})
-                     | None -> Error (Invalid_history "requested completion has no selected registration"))
-                  else Ok (registered, retired, selected)
-                else if Id_map.mem c.id retired then
-                  Ok (registered, retired, selected)
-                else
-                  Error (Invalid_history (Printf.sprintf "%s:%d: completion has no matching registration" path line_no))) in
-            reading, line_no + 1) in
-        let read_error = function
-          | Fs_compat.Private_jsonl_fold.Snapshot_changed -> Snapshot_changed
-          | Read_error (Fs_compat.Private_jsonl_rows.Non_regular_file kind) -> Non_regular_history kind
-          | Read_error (Io_failed exn) -> Read_failed (Printexc.to_string exn) in
-        let observed = function
-          | Fs_compat.Private_jsonl_fold.Missing -> Ok None
-          | Present {value=(reading,_);rows_end;end_offset} ->
-            if rows_end <> end_offset then Error Incomplete_history
-            else Result.map (fun (_, _, selected) -> selected) reading in
-        match folded with
-        | Fs_compat.Private_file_failed error -> Error (read_error error)
-        | Private_file_failed_with_cleanup_failure {error;cleanup_failure} ->
-          Error (Read_cleanup_failed {primary=Some (read_error error);
-            detail=Fs_compat.private_jsonl_operation_failure_to_string cleanup_failure})
-        | Private_file_succeeded_with_cleanup_failure {value;cleanup_failure} ->
-          let primary = match observed value with Ok (Some _ | None) -> None | Error error -> Some error in
-          Error (Read_cleanup_failed {primary;
-            detail=Fs_compat.private_jsonl_operation_failure_to_string cleanup_failure})
-        | Private_file_succeeded value -> observed value)
   ;;
 
   type reconciliation_change =

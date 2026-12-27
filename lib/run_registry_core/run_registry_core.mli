@@ -263,12 +263,8 @@ module Make (Payload : Payload) : sig
     | Volatile_store
     | Not_initialized
     | Incomplete_startup of replay_report
-    | Non_regular_history of Unix.file_kind
     | Invalid_history of string
     | Incomplete_history
-    | Snapshot_changed
-    | Read_failed of string
-    | Read_cleanup_failed of { primary : current_read_error option; detail : string }
 
   val source_error_to_string
     :  volatile:string
@@ -279,27 +275,6 @@ module Make (Payload : Payload) : sig
       the registry's own name spellings: [volatile] in "A volatile … cannot
       confirm durable publication", [proper] in every other sentence. The
       exact-lane registry keeps its own receipt wording instead. *)
-
-  val read_current_from_log
-    : t -> id:string -> (entry option, current_read_error) result
-  (** Fresh strict read of the complete current log under the mutation lock.
-      [Ok None] means this id has no registration in the observed history,
-      including a genuinely absent log. [Some] retains the full latest
-      registration and its [Running] or [Completed] status, without shedding
-      payloads or synthesizing a restart completion. A later registration
-      resets the previous lifecycle. Malformed unrelated rows, orphan
-      completions, incomplete tails and source changes refuse the whole read.
-
-      A pathless store, a [create] instance without startup replay, and an
-      incomplete startup replay are explicit errors. A clean startup permits
-      this fresh read; it does not prove its success or durability. Cancellation
-      propagates. [Read_cleanup_failed] retains a simultaneous source failure
-      in [primary]; [None] means the source read succeeded but descriptor
-      settlement did not. This read does not compact, repair, append, alter the live
-      projection or confirm fsync. Its result is not an ACK or a capability
-      for a later conditional write: that write must reacquire the serializer,
-      revalidate its source and confirm publication durability. The caller must
-      retain exclusive ownership of the log, as for [replay]. *)
 
   type reconciliation_change =
     | Confirm_current
@@ -336,7 +311,9 @@ module Make (Payload : Payload) : sig
       the entry. It grants neither domain effects nor perpetual retention.
       This transaction uses the existing complete-byte updater and temporarily
       retains the complete log string; it is not a streamed-read optimization.
-      Startup authority restrictions match [read_current_from_log]. *)
+      A pathless store, a [create] instance without startup replay and an
+      incomplete startup replay are refused: a clean startup permits this read,
+      it does not prove its success. *)
   val compact_retained_log : t -> live_compaction_result
   (** Stream-compacts the live JSONL log under [t]'s mutation lock, keeping
       every entry currently retained in memory, every [Running] registration on

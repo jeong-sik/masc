@@ -17,7 +17,17 @@ module Payload = struct
   let completed_retention = `All
   let retention_group = None
 end
-module R = Run_registry_core.Make (Payload)
+(* A registry and what its strict reader finds on disk. The decision refuses
+   whatever it is given, so nothing is written. *)
+module With_disk (P : Run_registry_core.Payload) = struct
+  include Run_registry_core.Make (P)
+  let on_disk registry ~id =
+    match reconcile_current registry ~id ~decide:(fun current -> Error current) with
+    | Error (Decision_refused current) -> Ok current
+    | Error (Current_source_unavailable error) -> Error error
+    | Ok () | Error (Invalid_change _ | Publication_failed _) -> fail "the strict read did not finish"
+end
+module R = With_disk (Payload)
 let json = testable Yojson.Safe.pp Yojson.Safe.equal
 let write path bytes = Out_channel.with_open_bin path (fun channel -> output_string channel bytes)
 let load = Fs_compat.load_file
@@ -25,7 +35,7 @@ let with_path work =
   let directory = Filename.temp_dir "registry-current-disk-" "" in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree directory)
     (fun () -> work directory (Filename.concat directory "runs.jsonl"))
-let selected registry = match R.read_current_from_log registry ~id:"original" with
+let selected registry = match R.on_disk registry ~id:"original" with
   | Ok (Some entry) -> entry
   | Ok None -> fail "original registration is absent"
   | Error _ -> fail "original history is unreadable"
@@ -42,12 +52,8 @@ let error_name = function
   | R.Volatile_store -> "volatile"
   | Not_initialized -> "not initialized"
   | Incomplete_startup _ -> "incomplete startup"
-  | Non_regular_history _ -> "nonregular"
   | Invalid_history _ -> "invalid history"
   | Incomplete_history -> "incomplete history"
-  | Snapshot_changed -> "snapshot changed"
-  | Read_failed _ -> "read failed"
-  | Read_cleanup_failed _ -> "read cleanup failed"
 let check_error label expected = function
   | Error error -> check string label expected (error_name error)
   | Ok (Some _ | None) -> fail (label ^ ": unexpectedly readable")
@@ -74,23 +80,11 @@ let test_full_lifecycle () = with_path (fun _ path ->
 
 let test_readiness () = with_path (fun _ path ->
   check_error "volatile state is unavailable" "volatile"
-    (R.read_current_from_log (R.create ()) ~id:"original");
+    (R.on_disk (R.create ()) ~id:"original");
   let unopened = R.create ~path () in
   register unopened (`String "real bytes"); complete unopened (`String "real result");
   check_error "create cannot borrow disk authority from its live projection" "not initialized"
-    (R.read_current_from_log unopened ~id:"original"))
-
-let test_missing_is_read_only () = with_path (fun directory path ->
-  let registry = R.replay path in
-  let before = Array.to_list (Sys.readdir directory) in
-  check bool "initial ENOENT is distinct absence" true
-    (R.read_current_from_log registry ~id:"original" = Ok None);
-  check (list string) "read creates no log or sibling lock file" before (Array.to_list (Sys.readdir directory));
-  write path "";
-  Unix.chmod path 0o640;
-  check bool "present empty log has no original registration" true
-    (R.read_current_from_log registry ~id:"original" = Ok None);
-  check int "read does not chmod existing history" 0o640 ((Unix.stat path).st_perm land 0o777))
+    (R.on_disk unopened ~id:"original"))
 
 let test_current_damage_refuses_all () = with_path (fun _ path ->
   let registry = R.replay path in
@@ -99,12 +93,12 @@ let test_current_damage_refuses_all () = with_path (fun _ path ->
   List.iter (fun suffix ->
     write path (valid ^ suffix);
     check_error "unrelated malformed/orphan history refuses the requested terminal" "invalid history"
-      (R.read_current_from_log registry ~id:"original"))
+      (R.on_disk registry ~id:"original"))
     ["{bad JSON}\n";complete_row "unregistered-other" (`String "orphan")];
   write path (valid ^ "{unfinished");
   let bytes = load path in
   check_error "unterminated tail refuses even a readable original terminal" "incomplete history"
-    (R.read_current_from_log registry ~id:"original");
+    (R.on_disk registry ~id:"original");
   check string "failed read does not truncate or repair" bytes (load path))
 
 let test_incomplete_startup_is_not_erased () = with_path (fun _ path ->
@@ -112,7 +106,7 @@ let test_incomplete_startup_is_not_erased () = with_path (fun _ path ->
   let registry = R.replay path in
   write path (register_row "original" (`String "input"));
   check_error "later readable bytes do not erase incomplete startup" "incomplete startup"
-    (R.read_current_from_log registry ~id:"original"))
+    (R.on_disk registry ~id:"original"))
 
 let test_disk_running_is_not_replay_projection () = with_path (fun _ path ->
   let registry = R.replay path in
@@ -134,17 +128,6 @@ let test_prefix_rewrite_is_fresh () = with_path (fun _ path ->
     ^ register_row "another" `Null);
   check int "fixture rewrites and extends the same inode" inode (Unix.stat path).st_ino;
   check json "the read follows the rewritten bytes" (`String "other") (selected registry).registration)
-
-let test_io_is_not_absence () = with_path (fun directory path ->
-  write path "regular parent";
-  let impossible = Filename.concat path "child.jsonl" in
-  let registry = R.replay impossible in
-  check_error "ENOTDIR is not ENOENT" "read failed"
-    (R.read_current_from_log registry ~id:"original");
-  let registry = R.replay (Filename.concat directory "not-yet-present") in
-  Unix.mkdir (Filename.concat directory "not-yet-present") 0o700;
-  check_error "a directory cannot be an empty history" "nonregular"
-    (R.read_current_from_log registry ~id:"original"))
 
 let folded path f = Fs_compat.fold_private_jsonl_locked_result path ~init:[]
   ~f:(fun rows row -> f row;row::rows)
@@ -191,8 +174,8 @@ let test_startup_orphan_cannot_be_compacted_away () = with_path (fun _ path ->
   check bool "strict reconciliation cannot borrow false clean startup authority" true
     (match B.reconcile_current registry ~id:"original" ~decide:(fun _ -> Ok (B.Confirm_current,())) with
      | Error (B.Current_source_unavailable (B.Incomplete_startup report)) -> report.malformed_lines=1
-     | Ok () | Error (Current_source_unavailable (Volatile_store | Not_initialized | Non_regular_history _
-         | Invalid_history _ | Incomplete_history | Snapshot_changed | Read_failed _ | Read_cleanup_failed _)
+     | Ok () | Error (Current_source_unavailable (Volatile_store | Not_initialized
+         | Invalid_history _ | Incomplete_history)
          | Decision_refused _ | Invalid_change _ | Publication_failed _) -> false))
 
 module Retired_payload = struct
@@ -215,7 +198,7 @@ module Retired_payload = struct
        | Some _ | None -> Error "non-active registration")
     | _ -> Error "registration must be an object"
 end
-module RT = Run_registry_core.Make (Retired_payload)
+module RT = With_disk (Retired_payload)
 
 let register_row_at id started_at input =
   Yojson.Safe.to_string
@@ -304,12 +287,12 @@ let test_retired_pair_is_counted_and_compacted_while_preserving_active () = with
   check bool "first boot emits no per-id unknown completion warning" false
     (contains_substring ~needle:"replay skipped completion for unknown id" first_logs);
   check bool "retired id is absent from projection" true (Option.is_none (RT.get_metadata first ~id:"retired-1"));
-  check bool "retired id is absent from strict read" true (RT.read_current_from_log first ~id:"retired-1" = Ok None);
-  (match RT.read_current_from_log first ~id:"active-1" with
+  check bool "retired id is absent from strict read" true (RT.on_disk first ~id:"retired-1" = Ok None);
+  (match RT.on_disk first ~id:"active-1" with
    | Ok (Some { registration; status = RT.Completed (`String "out-1"); _ }) ->
      check json "active-1 registration preserved" (active_reg "a1") registration
    | _ -> fail "active-1 was not preserved");
-  (match RT.read_current_from_log first ~id:"active-2" with
+  (match RT.on_disk first ~id:"active-2" with
    | Ok (Some { registration; status = RT.Completed (`String "out-2"); _ }) ->
      check json "active-2 registration preserved" (active_reg "a2") registration
    | _ -> fail "active-2 was not preserved");
@@ -341,8 +324,8 @@ let test_retired_pair_allows_strict_reads () = with_path (fun _ path ->
   let channel = open_out_gen [Open_append; Open_binary] 0o600 path in
   output_string channel (complete_row "retired-1" (`String "late-retired-out"));
   close_out channel;
-  check bool "retired id returns Ok None in read_current_from_log" true
-    (RT.read_current_from_log registry ~id:"retired-1" = Ok None);
+  check bool "a retired id reads as absent" true
+    (RT.on_disk registry ~id:"retired-1" = Ok None);
   check bool "reconcile_current confirms active-1 despite retained retired rows" true
     (RT.reconcile_current registry ~id:"active-1"
        ~decide:(fun current ->
@@ -371,7 +354,7 @@ let test_true_orphan_and_corrupted_retired_row_remain_malformed () = with_path (
        } -> ()
    | _ -> fail "true orphan must still be counted as malformed");
   check bool "incomplete startup refuses strict read when orphan is present" true
-    (match RT.read_current_from_log reg_orphan ~id:"retired-1" with
+    (match RT.on_disk reg_orphan ~id:"retired-1" with
      | Error (RT.Incomplete_startup report) -> report.malformed_lines = 1
      | _ -> false);
   let broken_retired =
@@ -410,7 +393,7 @@ let test_registration_order_is_not_the_clocks () = with_path (fun _ path ->
     (ids (R.entries_in_registration_order (R.replay path))))
 
 let test_live_compaction_drops_evicted_and_preserves_running_and_retained () =
-  let module B = Run_registry_core.Make (struct include Payload let completed_retention = `Latest 2 end) in
+  let module B = With_disk (struct include Payload let completed_retention = `Latest 2 end) in
   with_path (fun _ path ->
     let registry = B.replay path in
     let register id started_at input =
@@ -445,7 +428,7 @@ let test_live_compaction_drops_evicted_and_preserves_running_and_retained () =
       expected (load path);
     check bool "evicted old-1 absent" true (Option.is_none (B.get_metadata registry ~id:"old-1"));
     check bool "evicted old-2 absent" true (Option.is_none (B.get_metadata registry ~id:"old-2"));
-    (match B.read_current_from_log registry ~id:"running-live" with
+    (match B.on_disk registry ~id:"running-live" with
      | Ok (Some { status = B.Running; registration; _ }) ->
        check json "in-flight registration preserved" (`String "in-flight") registration
      | _ -> fail "live compaction must not synthesize a restart completion");
@@ -582,12 +565,10 @@ let () = run "strict current registry disk observation" ["current history",[
   test_case "true orphans and corrupted retired rows remain malformed" `Quick test_true_orphan_and_corrupted_retired_row_remain_malformed;
   test_case "full registration, terminal, reset and available null" `Quick test_full_lifecycle;
   test_case "volatile and uninitialized stores are refused" `Quick test_readiness;
-  test_case "absent and empty reads never create or chmod" `Quick test_missing_is_read_only;
   test_case "unrelated damage and partial tails refuse without repair" `Quick test_current_damage_refuses_all;
   test_case "incomplete startup remains explicit" `Quick test_incomplete_startup_is_not_erased;
   test_case "actual disk Running differs from replay completion" `Quick test_disk_running_is_not_replay_projection;
   test_case "same-inode prefix replacement is read fresh" `Quick test_prefix_rewrite_is_fresh;
-  test_case "I/O and nonregular history are not absence" `Quick test_io_is_not_absence;
   test_case "stream framing and regular symlink contract" `Quick test_stream_framing_and_alias;
   test_case "changed path binding rejects stale descriptor" `Quick test_changed_binding_is_refused;
   test_case "current read serializes with completion" `Quick test_concurrent_reads_and_writes]]

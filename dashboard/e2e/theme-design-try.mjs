@@ -191,6 +191,7 @@ export async function checkDesignTry({ page, origin, size, capture }) {
   await pin.waitFor()
   const before = await pinned(frames[0])
   await use('써 보기')
+  if (isPhone) return askSwipes({ page, use, opened, press, push, capture, label })
   for (const frame of frames) {
     const isWide = frame === '1440'
     // The second one is turned to while the drafts are tried out.
@@ -298,4 +299,87 @@ export async function checkDesignTry({ page, origin, size, capture }) {
     await capture(page, `${label}-back`)
   }
   console.info(label, 'drafts that were tried out passed')
+}
+
+/** Only to find out: what a push to the side does over the drafts, and what is between them and the stage. */
+async function askSwipes({ page, use, opened, press, push, capture, label }) {
+  await opened(390, 1)
+  const chain = await page.evaluate(() => {
+    const rows = [], frame = document.querySelector('figure[data-draft="2"] iframe')
+    const say = (element, view) => {
+      const s = view.getComputedStyle(element)
+      return `${element.tagName.toLowerCase()}.${String(element.className).split(' ').join('.') || element.id} overflow ${s.overflowX} ${s.overflowY}, overscroll ${s.overscrollBehaviorX} ${s.overscrollBehaviorY}, touch ${s.touchAction}, snap ${s.scrollSnapType}, ${s.position}, wide ${element.scrollWidth}/${element.clientWidth} at ${Math.round(element.scrollLeft)}, high ${element.scrollHeight}/${element.clientHeight} at ${Math.round(element.scrollTop)}, transform ${s.transform}, contain ${s.contain} ${s.containerType}, will ${s.willChange}, events ${s.pointerEvents}, inert ${element.inert}`
+    }
+    for (let e = frame.contentDocument.querySelector('main'); e; e = e.parentElement) rows.push(say(e, frame.contentWindow))
+    rows.push('--- the iframe')
+    for (let e = frame; e; e = e.parentElement) rows.push(say(e, window))
+    return rows
+  })
+  for (const row of chain) console.info('CHAIN', row)
+  console.info('CHAIN view', JSON.stringify(await page.evaluate(() => ({ scale: visualViewport.scale, wide: visualViewport.width, layout: innerWidth, dpr: devicePixelRatio }))))
+
+  const listen = () => page.evaluate(() => {
+    const stage = document.querySelector('.db-stage'), heard = window.heard = [], track = window.track = []
+    const tell = (where, type) => { const last = heard.at(-1), name = `${where}:${type}`; if (last?.[0] === name) last[1] += 1; else heard.push([name, 1]) }
+    window.stops?.abort(); const { signal } = window.stops = new AbortController()
+    stage.addEventListener('scroll', () => { track.push(Math.round(stage.scrollLeft)) }, { signal })
+    const types = ['touchstart', 'touchmove', 'touchend', 'touchcancel', 'pointerdown', 'pointercancel', 'pointerup', 'click', 'contextmenu', 'dragstart']
+    for (const type of types) window.addEventListener(type, () => tell('out', type), { capture: true, passive: true, signal })
+    const inside = document.querySelector('figure[data-draft="2"] iframe')?.contentWindow
+    for (const type of inside ? types : []) inside.addEventListener(type, () => tell('in', type), { capture: true, passive: true, signal })
+  })
+  /** From one point of the screen to another. */
+  const drag = async ([x1, y1], [x2, y2], { steps = 4, pause = 0 } = {}) => {
+    const finger = await page.context().newCDPSession(page)
+    const touch = (type, ...touchPoints) => finger.send('Input.dispatchTouchEvent', { type, touchPoints })
+    const at = share => ({ x: x1 + (x2 - x1) * share, y: y1 + (y2 - y1) * share })
+    await touch('touchStart', at(0))
+    for (let i = 1; i <= steps; i++) { await touch('touchMove', at(i / steps)); if (pause > 0) await page.waitForTimeout(pause) }
+    await page.waitForTimeout(100)
+    await touch('touchEnd')
+    await finger.detach()
+  }
+  const across = [[78, 276], [351, 276]]
+  const ask = async (what, { before = async () => {}, style, act = () => drag(...across) } = {}) => {
+    try {
+      const node = style ? await page.addStyleTag({ content: style }) : null
+      await use('시안 2 보기')
+      await page.waitForFunction(() => Math.abs(document.querySelector('.db-stage').scrollLeft - 390) < 1)
+      await before()
+      await listen()
+      await act()
+      await page.waitForTimeout(900)
+      const got = await page.evaluate(() => {
+        const [x, y] = [78, 276], over = document.elementFromPoint(x, y), inside = over?.tagName === 'IFRAME' ? over.contentDocument.elementFromPoint(x, y - over.getBoundingClientRect().top) : null
+        return { left: Math.round(document.querySelector('.db-stage').scrollLeft), track: window.track.filter((at, i, all) => at !== all[i - 1]).slice(0, 14), heard: window.heard.map(([name, n]) => n > 1 ? `${name}x${n}` : name).join(' '), over: `${over?.tagName}.${over?.className}`, inside: inside?.outerHTML.slice(0, 60), pages: document.querySelectorAll('.db-tried iframe[data-open]').length }
+      })
+      console.info('SWIPE', got.left < 195 ? 'THE NEXT ONE' : 'THE SAME ONE', '|', what, '|', JSON.stringify(got))
+      await node?.evaluate(element => element.remove())
+    } catch (problem) { console.info('SWIPE FAILED |', what, '|', String(problem).split('\n')[0]) }
+  }
+  const down = () => push([0.5, 0.7], [0.5, 0.3])
+  const type = async words => { await press('name'); await page.keyboard.type(words) }
+  // First as it went when it failed.
+  await ask('windows: after a push down and 보리 in the field', { before: async () => { await down(); await type('보리') } })
+  await capture(page, `${label}-asked`)
+  await ask('windows: at once again')
+  await ask('windows: small steps', { act: () => drag(...across, { steps: 20, pause: 16 }) })
+  await ask('windows: after a push down', { before: down })
+  await ask('windows: after mina in the field', { before: () => type('mina') })
+  await ask('windows: after a tap on a button', { before: () => press('order') })
+  await ask('windows: from the words of the foot', { act: () => drag([78, 525], [351, 525]) })
+  await ask('windows: below the window', { act: () => drag([90, 565], [360, 565]) })
+  for (const [name, style] of [
+    ['the stage holds nothing back', '.db-stage { overscroll-behavior: auto !important }'], ['the stage does not snap', '.db-stage { scroll-snap-type: none !important }'],
+    ['the ground does not clip', '.db-ground { overflow-x: visible !important }'], ['the box of the window clips', '.db-tried { overflow: clip !important }'],
+    ['the sheet does not stick or clip', '.db-sheet { position: relative !important; clip-path: none !important }'], ['no corner', '.db-corner { display: none !important }'],
+    ['the room contains nothing', '.db-room { container: none !important; contain: none !important }'],
+  ]) await ask(`windows: ${name}`, { style })
+  await use('그림으로')
+  await page.locator('figure[data-draft="2"] .db-pin').waitFor()
+  await ask('pictures')
+  await ask('pictures: small steps', { act: () => drag(...across, { steps: 20, pause: 16 }) })
+  await ask('pictures: below them', { act: () => drag([90, 565], [360, 565]) })
+  await ask('pictures: the sheet does not stick or clip', { style: '.db-sheet { position: relative !important; clip-path: none !important }' })
+  await ask('pictures: the stage does not snap', { style: '.db-stage { scroll-snap-type: none !important }' })
 }

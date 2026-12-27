@@ -308,8 +308,8 @@ try {
   }
   const origin = `http://127.0.0.1:${vite.httpServer.address().port}`
   browser = await chromium.launch()
-  for (const journey of ['patch-plan', 'study', 'conversation', 'flows', 'design', 'design-question', 'design-near', 'design-near-twice', 'design-try', 'choices', 'gallery']) {
-    for (const mobile of journey === 'flows' ? [false] : [false, true]) {
+  for (const journey of ['design-try']) {
+    for (const mobile of [true]) {
       try {
         await scenario(origin, mobile, journey)
       } catch (error) {

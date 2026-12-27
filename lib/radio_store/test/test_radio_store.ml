@@ -269,6 +269,10 @@ let test_reopened_song_gap ~state ~file:_ =
   let posted = using state Radio_break_cases.first_gap in
   using state (Radio_break_cases.check_gap posted)
 
+let test_break_reminder ~state ~file:_ =
+  let posted = using state Radio_break_delivery_cases.prepare in
+  using state (Radio_break_delivery_cases.recheck posted)
+
 let test_standby_after_restart ~state ~file:_ =
   let ids = using state Radio_relief_cases.reserve in
   using state (Radio_relief_cases.after_restart ids)
@@ -441,7 +445,8 @@ let () =
                   station "bulletins belong to a particular shift" Radio_break_cases.bulletins;
                   station "a failed review invitation releases the presenter" Radio_break_cases.review;
                   case "recover a fill interrupted by a bulletin" test_interrupted_fill;
-                  case "one new call after a song covers a fill" test_reopened_song_gap ];
+                  case "one new call after a song covers a fill" test_reopened_song_gap;
+                  case "a reminder follows a break across clips and restart" test_break_reminder ];
       "standby", [ case "honour outstanding offers after restart" test_standby_after_restart ];
       "listener requests", [ case "reply authority and persistence" test_listener_reply ];
       "assignments", [

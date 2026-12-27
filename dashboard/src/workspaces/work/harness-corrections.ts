@@ -1,10 +1,11 @@
-import { useState, type SyntheticEvent } from 'react'
+import { useEffect, useState, type SyntheticEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { graphql } from 'react-relay'
 import type { HarnessCorrectionsQuery } from '../../__generated__/HarnessCorrectionsQuery.graphql'
 import { DialogOverlay } from '../../components/common/dialog'
 import { DEFAULT_GET_TIMEOUT_MS, DEFAULT_POST_TIMEOUT_MS } from '../../config/constants'
 import { authSession, canManageWorkspaceContent, isEpochCurrent } from '../../core/auth'
+import { followReads } from '../../core/observer-notice'
 import { fetchRelaySnapshot } from '../../core/relay-environment'
 import { accessLost, apiMutate } from '../../core/transport'
 import { formatDateTimeKo } from '../../lib/format-time'
@@ -31,9 +32,11 @@ type Choice = 'approve' | 'reject'
 type FollowUp =
   | { kind: 'accepted'; hash: string; choice: Choice }
   | { kind: 'uncertain'; hash: string; reason: string }
+  | { kind: 'refresh'; hash: string; reason: string }
 type Panel =
   | { kind: 'reading'; after?: FollowUp }
-  | { kind: 'failed'; denied: boolean; after?: FollowUp }
+  | { kind: 'failed'; after?: FollowUp }
+  | { kind: 'denied'; accepted: boolean; after?: never }
   | { kind: 'ready'; history: History; selected: string; after?: FollowUp }
 
 function decisionText(decision: Decision): string {
@@ -44,7 +47,13 @@ function decisionText(decision: Decision): string {
 
 // Saving appends a row. It can move a verdict out of the window or race
 // with a later correction, so a successful write and the next read differ.
-function receiptText(panel: Panel, saved: FollowUp): string {
+function receiptText(panel: Panel, saved: FollowUp): string | null {
+  if (saved.kind === 'refresh') {
+    if (panel.kind !== 'ready') return null
+    return panel.selected
+      ? '최근 판정을 다시 읽었습니다. 기록할 판정을 선택하세요.'
+      : '선택한 제출이 최근 목록에서 빠졌습니다.'
+  }
   if (saved.kind === 'uncertain') {
     return panel.kind === 'ready' && !panel.selected
       ? '이 제출은 최근 목록에 없어 저장 결과를 확인할 수 없습니다.'
@@ -66,6 +75,11 @@ export function HarnessCorrections({ epoch }: { epoch: number }) {
   const [choice, setChoice] = useState<Choice | null>(null)
   const [reason, setReason] = useState('')
   const [failure, setFailure] = useState<'refused' | 'uncertain' | null>(null)
+  const [changed, setChanged] = useState(false)
+  const open = panel !== null
+  useEffect(() => open
+    ? followReads(['harness_corrections'], () => setChanged(true))
+    : undefined, [open])
   const allowed = () => isEpochCurrent(epoch) && canManageWorkspaceContent(authSession.peek())
   const busy = write.running !== null
 
@@ -85,6 +99,7 @@ export function HarnessCorrections({ epoch }: { epoch: number }) {
   function load(after?: FollowUp) {
     if (!allowed()) return
     resetDraft()
+    setChanged(false)
     setPanel({ kind: 'reading', after })
     void read.run(async (signal, wanted) => {
       const result = await fetchRelaySnapshot<HarnessCorrectionsQuery>(
@@ -92,20 +107,22 @@ export function HarnessCorrections({ epoch }: { epoch: number }) {
       )
       if (!wanted() || !allowed()) return
       if (!result.ok) {
-        const denied = accessLost(result.error)
-        setPanel({ kind: 'failed', denied, after: denied ? undefined : after })
+        setPanel(accessLost(result.error)
+          ? { kind: 'denied', accepted: after?.kind === 'accepted' }
+          : { kind: 'failed', after })
         return
       }
       const history = result.value.harnessCorrections
       const target = after
         ? history.recent.find(row => row.verdict.notesHash === after.hash)
         : history.recent[0]
-      if (after?.kind === 'uncertain' && target) setReason(after.reason)
+      if (after && after.kind !== 'accepted' && target) setReason(after.reason)
       setPanel({ kind: 'ready', history, selected: target?.verdict.notesHash ?? '', after })
     })
   }
 
   const history = panel?.kind === 'ready' ? panel.history : null
+  const receipt = panel?.after && receiptText(panel, panel.after)
   const selected = panel?.kind === 'ready' ? panel.selected : ''
   const row = history?.recent.find(item => item.verdict.notesHash === selected)
   const verdict = row?.verdict
@@ -127,7 +144,7 @@ export function HarnessCorrections({ epoch }: { epoch: number }) {
         load(saved)
       } else if (!result.ok && accessLost(result.error)) {
         resetDraft()
-        setPanel({ kind: 'failed', denied: true })
+        setPanel({ kind: 'denied', accepted: false })
       } else {
         const refused = !result.ok && (result.error.kind === 'validation' || result.error.kind === 'csrf_rejected')
         setFailure(refused ? 'refused' : 'uncertain')
@@ -154,13 +171,24 @@ export function HarnessCorrections({ epoch }: { epoch: number }) {
             <h2 className="wk-heading" id="correction-title">모델 판정 바로잡기</h2>
             <button type="button" className="btn-ghost" onClick=${close} disabled=${busy}>닫기</button>
           </div>
-          ${panel.after && html`<p role="status" className="wk-notice wk-notice--info">${receiptText(panel, panel.after)}</p>`}
+          ${receipt && html`<p role="status" className="wk-notice wk-notice--info">${receipt}</p>`}
           ${panel.kind === 'reading' && html`<p role="status">최근 판정을 읽고 있습니다.</p>`}
+          ${panel.kind === 'denied' && html`
+            <p role="alert" className="wk-notice wk-notice--err">
+              ${panel.accepted && '저장은 완료됐습니다. '}
+              판정 기록에 접근할 수 없습니다. 관리자 권한을 확인하세요.
+            </p>
+          `}
           ${panel.kind === 'failed' && html`
-            <p role="alert" className="wk-notice wk-notice--err">${panel.denied
-              ? '판정 기록에 접근할 수 없습니다. 관리자 권한을 확인하세요.'
-              : '판정을 읽지 못했습니다. 연결 상태와 판정 폴더, 날짜별 파일 이름, 읽기 권한을 확인하세요.'}</p>
+            <p role="alert" className="wk-notice wk-notice--err">판정을 읽지 못했습니다. 연결 상태와 판정 폴더, 날짜별 파일 이름, 읽기 권한을 확인하세요.</p>
             <button type="button" className="btn-ghost" onClick=${() => load(panel.after)}>판정 다시 읽기</button>
+          `}
+          ${history && changed && !uncertain && !busy && html`
+            <div className="wk-notice wk-notice--warn" role="status">
+              판정 기록이 바뀌었을 수 있습니다. 다시 읽으면 같은 제출에 적은 이유가 남습니다.
+              <button type="button" className="btn-ghost"
+                onClick=${() => load(verdict && { kind: 'refresh', hash: verdict.notesHash, reason })}>판정 다시 읽기</button>
+            </div>
           `}
           ${history && history.unreadableRecordCount > 0 && html`
             <p role="alert" className="wk-notice wk-notice--warn">
@@ -190,7 +218,7 @@ export function HarnessCorrections({ epoch }: { epoch: number }) {
               <details className="wk-muted-sm"><summary>제출 식별자</summary><code>${verdict.notesHash}</code></details>
               <p>모델 판정 · <strong>${decisionText(verdict.decision)}</strong> · ${verdict.evaluatorRuntime}</p>
               <p className="whitespace-pre-wrap">${verdict.reason || '모델이 이유를 남기지 않았습니다.'}</p>
-              <p>관리자 판정 · ${label
+              <p>마지막으로 읽은 관리자 판정 · ${label
                 ? `${decisionText(label.decision)} · ${formatDateTimeKo(label.timestamp)}`
                 : '최근 1,000줄에 읽을 수 있는 판정 없음'}</p>
             </section>

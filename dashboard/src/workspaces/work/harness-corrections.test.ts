@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, bumpSessionEpoch, currentSessionEpoch, resetAuthStateForTests } from '../../core/auth'
+import * as observer from '../../core/observer'
 import { html } from '../../lib/html'
 import { makePlayerSession, makeSignedInSession } from '../../test-support/auth-session'
 import { graphqlOperation } from '../../test-support/graphql-request'
@@ -81,6 +82,7 @@ describe('reviewing a model decision in Tasks', () => {
 
   afterEach(() => {
     cleanup()
+    vi.restoreAllMocks()
     vi.unstubAllGlobals()
     resetAuthStateForTests()
   })
@@ -189,6 +191,47 @@ describe('reviewing a model decision in Tasks', () => {
     expect((await screen.findByRole('alert')).textContent).toContain('관리자 권한')
     expect(screen.queryByRole('textbox')).toBeNull()
     expect(screen.queryByText('task-one의 근거가 부족합니다.')).toBeNull()
+  })
+
+  it('retains only confirmation when access is lost after an accepted write', async () => {
+    const { write } = serve(history(), Response.json({ ok: true }), Response.json({}, { status: 403 }))
+    open()
+    fireEvent.click(await draft())
+    const notice = await screen.findByRole('alert')
+    expect(notice.textContent).toContain('저장은 완료')
+    expect(notice.textContent).toContain('관리자 권한')
+    const panel = screen.getByRole('dialog')
+    expect(panel.textContent).not.toContain('반려')
+    expect(panel.textContent).not.toContain('task-one')
+    expect(panel.querySelector('textarea')).toBeNull()
+    expect(write).toHaveBeenCalledTimes(1)
+  })
+
+  it('lets the operator check a change without replacing an open draft or posting it', async () => {
+    const frames = new Set<observer.ObserverListener>()
+    vi.spyOn(observer, 'subscribeObserverFrames').mockImplementation(listener => {
+      frames.add(listener)
+      return () => { frames.delete(listener) }
+    })
+    const { read, write } = serve(history(), history([other, judgment(first, 'task-one', 'REJECT')]))
+    open()
+    await draft()
+    const notice = (dataset: string) => act(() => {
+      const data = { type: 'workspace_dataset_changed', dataset }
+      for (const listener of frames) listener({ data, raw: '', event: 'message', id: null })
+    })
+    notice('backlog')
+    expect(screen.queryByText('판정 다시 읽기')).toBeNull()
+    notice('harness_verdicts')
+    expect(read).toHaveBeenCalledTimes(1)
+    expect(button('판정 기록').disabled).toBe(false)
+    fireEvent.click(button('판정 다시 읽기'))
+    await screen.findByText(/관리자 판정 · 반려/)
+    expect(screen.getByRole<HTMLTextAreaElement>('textbox').value).toBe('  다시 확인함  ')
+    expect(button('판정 기록').disabled).toBe(true)
+    expect(write).not.toHaveBeenCalled()
+    fireEvent.click(button('닫기'))
+    expect(frames.size).toBe(0)
   })
 
   it('discards the old read on close and on account change', async () => {

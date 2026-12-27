@@ -1,5 +1,6 @@
 import { openGpArchive } from './gp-archive.mjs'
 import { openGpPrint } from './gp-print.mjs'
+import { openMidiOutput } from './gp-midi-output.mjs'
 import { downloadBlob } from './score-download.mjs'
 import { openWaveExport } from './wave-export.mjs'
 import { exportAsciiTab } from './ascii-tab.mjs'
@@ -99,6 +100,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     ui.dirty.textContent = archive.dirty ? '편집 중' : ''
     ui.undo.disabled = !archive.canUndo || pending
     ui.redo.disabled = !archive.canRedo || pending
+    ui.midiOut.disabled = pending
     ui.save.disabled = ui.download.disabled = ui.print.disabled = ui.close.disabled = ui.commands.disabled = pending
     ui.tools.inert = pending
     ui.compose.inert = pending
@@ -187,6 +189,22 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
       if (active()) { refresh(); updateComposer() }
     }
   }
+  let external
+  function openOutput() {
+    if (external || pending || !entry.commit()) return
+    stop()
+    const opened = archive.current
+    const { first, last } = selectedBars(pos)
+    try {
+      external = openMidiOutput(host, {
+        tracks: opened.score.tracks,
+        selection: '선택 구간 (' + (first + 1) + (last === first ? '' : '–' + (last + 1)) + '마디)',
+        perform: part => archive.performance({ listen: true, part }), ticks: writtenRange,
+        signal: bridge.signal, current: () => active() && archive.current === opened,
+        closed() { external = null; if (active()) ui.midiOut.focus() },
+      })
+    } catch (error) { fail(error) }
+  }
   function download() {
     if (waveExport || pending || !entry.commit()) return
     try {
@@ -223,6 +241,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
   function dispose() {
     if (disposed) return
     disposed = true
+    external?.destroy()
     dialog.onclose = null
     entry.cancel()
     palette.destroy()
@@ -280,6 +299,8 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     } catch (error) { fail(error) }
   }
   ui.download.onclick = download
+  confirming.add(ui.midiOut)
+  ui.midiOut.onclick = openOutput
   ui.format.onchange = () => {
     if (ui.format.value === 'txt') report('선택한 트랙 한 개를 줄과 프렛, 음가가 있는 텍스트로 저장합니다.')
     else if (['musicxml', 'mxl'].includes(ui.format.value))

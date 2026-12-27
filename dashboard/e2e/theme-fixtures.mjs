@@ -65,7 +65,7 @@ function query(url, init) {
         usage: { __typename: 'GraphqlHiveUsageOff', offReason: 'SETTINGS' },
       } })
     case 'TaskSourcesPlanningQuery':
-    case 'InboxGoalConfirmationsQuery':
+    case 'InboxGoalsQuery':
     case 'WorkflowsTabQuery':
       return data({ planning: { __typename: 'PlanningSnapshot', goals: [] } })
     case 'PatchbayRelayQuery':
@@ -95,12 +95,14 @@ function query(url, init) {
     case 'KeeperAddonSubscriptionsQuery': return data({ keeperAddonSubscriptions: [] })
     case 'KeeperToolApprovalModesQuery':
       return data({ keeperToolApprovalModes: { defaultMode: 'AUTO', overrides: [], restoreError: null } })
-    case 'BoardTabHearthsQuery': return data({ boardHearths: [] })
-    case 'BoardTabSubBoardsQuery':
-      return data({ boardSubBoards: { __typename: 'BoardSubBoardsReady', subBoards: [] } })
+    case 'BoardListQuery':
+      return data({
+        boardPosts: { edges: [], pageInfo: { endCursor: null, hasNextPage: false }, unreadableSources: [] },
+        boardHearths: [],
+        boardSubBoards: { __typename: 'BoardSubBoardsReady', subBoards: [] },
+      })
     case 'FeedBoardPostsQuery':
-    case 'BoardTabPostsQuery':
-      return data({ boardPosts: { hasMore: false, filteredOutCount: 0, signalScanTruncated: false, posts: [] } })
+      return data({ boardPosts: { edges: [], unreadableSources: [] } })
     case 'ScheduledAutomationPageQuery':
     case 'ScheduledAutomationDetailQuery':
       return previewFetch(url, init)

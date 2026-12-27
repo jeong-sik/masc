@@ -31,6 +31,93 @@ async function capture(name, fullPage = false) {
   const bytes = await page.screenshot({ path: `${output}/${name}.png`, fullPage })
   receipt.screenshots[name] = createHash('sha256').update(bytes).digest('hex')
 }
+async function tryBoard() {
+  // Nothing can reach the operator's real Board. This installation has
+  // a fresh local workspace, no other participants and no connectors.
+  const begin = name => {
+    stage = 'board-' + name
+    check = stage
+  }
+  let votes = 0
+  let reactions = 0
+  let errors = 0
+  let rateLimited = 0
+  page.on('pageerror', () => { errors++ })
+  page.on('response', res => { if (res.status() === 429) rateLimited++ })
+  page.on('request', req => {
+    if (req.method() !== 'POST' || req.url() !== origin + '/graphql') return
+    const { operationName } = req.postDataJSON()
+    if (operationName === 'BoardVotesCastMutation') votes++
+    if (operationName === 'BoardReactionsToggleMutation') reactions++
+  })
+  begin('open')
+  const title = '진열대 실사 기록'
+  const body = '실사를 마친 진열대 목록을 공유합니다.'
+  const comment = '북쪽 진열대부터 확인했습니다.'
+  const list = page.getByLabel('게시글 목록', { exact: true })
+  const detail = page.getByLabel('게시글 상세', { exact: true })
+  const comments = detail.getByLabel('댓글 스레드', { exact: true })
+  const button = (scope, name) => scope.getByRole('button', { name, exact: true })
+  const post = detail.locator('article + .kn-reactions')
+  const entry = comments.locator('.kn-reactions')
+  const assertOwnEntries = async () => {
+    await detail.locator('.kn-section-head').getByText('▲ 0', { exact: true }).waitFor()
+    await comments.getByText('▲ 0', { exact: true }).waitFor()
+    assert.equal(await detail.getByRole('button', { name: /^(추천 \d+|비추천)$/ }).count(), 0)
+  }
+  const pressed = (bar, emoji) => bar.getByRole('button', { name: emoji + ' 1', exact: true, pressed: true })
+  const add = async (bar, emoji) => {
+    await button(bar, '반응 추가').click()
+    await button(bar, emoji).click()
+    await pressed(bar, emoji).waitFor()
+  }
+  await page.goto(origin + '/dashboard/#/knowledge/board', { waitUntil: 'domcontentloaded' })
+  await list.getByRole('button', { name: /새 글/ }).click()
+  begin('write-post')
+  await list.getByPlaceholder('제목', { exact: true }).fill(title)
+  await list.getByPlaceholder(/Markdown 본문/).fill(body)
+  await button(list, '게시').click()
+  await list.getByText(title, { exact: true }).click()
+  await detail.getByText(body, { exact: true }).waitFor()
+  begin('post-reaction')
+  await add(post, '🔥')
+  begin('write-comment')
+  await detail.getByRole('textbox').fill(comment)
+  await button(detail, '댓글 등록').click()
+  await comments.getByText(comment, { exact: true }).waitFor()
+  begin('own-controls')
+  await assertOwnEntries()
+  receipt.checks.push('board-own-scores-without-ballots')
+  begin('comment-reaction')
+  await add(entry, '👍')
+  await pressed(post, '🔥').waitFor()
+  begin('reread')
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  await detail.getByText(body, { exact: true }).waitFor()
+  await comments.getByText(comment, { exact: true }).waitFor()
+  await pressed(post, '🔥').waitFor()
+  await pressed(entry, '👍').waitFor()
+  await assertOwnEntries()
+  await capture('board-post-and-comment')
+  receipt.checks.push('board-reactions-on-distinct-entries-after-reload')
+  begin('remove-comment-reaction')
+  await pressed(entry, '👍').click()
+  await pressed(entry, '👍').waitFor({ state: 'detached' })
+  await button(entry, '반응 추가').click()
+  await button(entry, '👍').waitFor()
+  await pressed(post, '🔥').waitFor()
+  await button(entry, '반응 추가').click()
+  begin('remove-post-reaction')
+  await pressed(post, '🔥').click()
+  await pressed(post, '🔥').waitFor({ state: 'detached' })
+  await button(post, '반응 추가').click()
+  await button(post, '🔥').waitFor()
+  receipt.checks.push('board-reactions-removed-independently')
+  begin('own-vote-count')
+  assert.deepEqual({ votes, reactions, errors, rateLimited }, { votes: 0, reactions: 4, errors: 0, rateLimited: 0 })
+  receipt.boardWrite = { votes, reactions, errors, rateLimited, browser: browser.version(),
+    postAndCommentScores: true, ownBallots: 0, recoveredBothReactions: true, removedIndependently: true }
+}
 const query = `query A12Readback { patchbay {
   templates { templateId card { order } patch {
     id enabled cables { id fromJack toJack }
@@ -351,10 +438,14 @@ try {
     check = 'write-refusal-readback'
     writeFileSync(`${output}/refusal-readback.json`, JSON.stringify(result, null, 2))
     Object.assign(receipt, { refusals: result.refusedPatches })
+    await tryBoard()
   }
   receipt.passed = true
 } catch (error) {
   receipt.failure = { stage, check, kind: 'browser_check_failed' }
+  if (stage.startsWith('board-') && !page.isClosed()) {
+    await capture('board-failure').catch(() => console.error('Board screenshot unavailable'))
+  }
   // The Python owner redirects this stream into private/, never CI/artifacts.
   console.error(error)
   process.exitCode = 1

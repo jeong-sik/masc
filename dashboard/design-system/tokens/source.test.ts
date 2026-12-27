@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { source } from './source'
+import { contrastRatio, type Rgb } from '../../src/lib/srgb-contrast'
 
 const ALL = [...source.raw, ...source.semantic]
 
@@ -19,8 +20,6 @@ describe('design-system tokens (source.ts)', () => {
 
 // Measure the border against the panel it sits on. An empty control needs
 // a visible edge even when it has no text or placeholder.
-type Rgb = readonly [number, number, number]
-
 function oklchToSrgb(value: string): Rgb {
   const match = value.match(/^oklch\(\s*([\d.]+)\s+([\d.]+)\s+([\d.]+)\s*\)$/)
   if (!match) throw new Error(`Expected oklch() token value, got: ${value}`)
@@ -45,17 +44,6 @@ function oklchToSrgb(value: string): Rgb {
     return clamped <= 0.0031308 ? 12.92 * clamped : 1.055 * clamped ** (1 / 2.4) - 0.055
   }
   return [encode(lin[0]), encode(lin[1]), encode(lin[2])]
-}
-
-function relativeLuminance(srgb: Rgb): number {
-  const decode = (c: number): number => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)
-  return 0.2126 * decode(srgb[0]) + 0.7152 * decode(srgb[1]) + 0.0722 * decode(srgb[2])
-}
-
-function contrastRatio(a: Rgb, b: Rgb): number {
-  const la = relativeLuminance(a)
-  const lb = relativeLuminance(b)
-  return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05)
 }
 
 function edgeColor(value: string, background: Rgb, lookup: (name: string) => string): Rgb {

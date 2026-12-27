@@ -3,6 +3,7 @@
 import { signal } from '@preact/signals-react'
 import { useEffect, useMemo } from 'react'
 import { html } from '../../lib/html'
+import { contrastRatio, type Rgb } from '../../lib/srgb-contrast'
 import type { MeasuredElement, Shot, Word } from './design-answers'
 import type { Line } from './design-line'
 import './design-inspect.css'
@@ -80,11 +81,38 @@ function nameOf(item: MeasuredElement) {
   }
 }
 
+// The path runs from the outermost box to the hit. A child can paint over
+// its parent, so stop at the selection, and never look through an image.
+function background(path: readonly MeasuredElement[], item: MeasuredElement) {
+  for (let i = path.indexOf(item); i >= 0; i--) {
+    const fill = path[i]!.fill
+    if (fill) return fill
+  }
+  return undefined
+}
+
+function solid(value: string | undefined): Rgb | null {
+  if (!value || !/^#[0-9a-f]{6}(?:ff)?$/i.test(value)) return null
+  const channel = (start: number) => parseInt(value.slice(start, start + 2), 16) / 255
+  return [channel(1), channel(3), channel(5)]
+}
+
+function contrast(ink: string | undefined, ground: string | undefined) {
+  const a = solid(ink)
+  const b = solid(ground)
+  return html`<div className="db-contrast">
+    <dt>지정색 대비</dt>
+    <dd>${a && b ? contrastRatio(a, b).toFixed(2) + '∶1' : '확인 불가'}</dd>
+  </div>`
+}
+
 function paint(name: string, value: string | undefined) {
   if (!value) return null
   const pattern = value === 'gradient' ? '그라데이션' : value === 'picture' ? '이미지' : null
-  return html`<span>${name} ${pattern ?? html`
-    <i aria-hidden="true" style=${{ backgroundColor: value }}></i>${value.toUpperCase()}`}</span>`
+  return html`<div className="db-paint">
+    <dt>${!pattern && html`<i aria-hidden="true" style=${{ backgroundColor: value }}></i>`}${name}</dt>
+    <dd>${pattern ?? value.toUpperCase()}</dd>
+  </div>`
 }
 
 export function ElementProperties({ inspection }: { inspection: Inspection }) {
@@ -95,6 +123,7 @@ export function ElementProperties({ inspection }: { inspection: Inspection }) {
   if (inspection.kind === 'empty') return html`<p className="db-inspect">이 위치에는 측정한 요소가 없습니다.</p>`
   const { item, path, choose } = inspection
   const { font } = item
+  const ground = font ? background(path, item) : item.fill
   const leaf = path.at(-1)
   return html`
     <section className="db-inspect" aria-label="요소 속성">
@@ -106,17 +135,18 @@ export function ElementProperties({ inspection }: { inspection: Inspection }) {
               onClick=${() => choose(box)}>${nameOf(box)}</button>
           </span>`)}
       </div>
-      <div className="db-properties" aria-live="polite">
-        <span>${item.width} × ${item.height} px</span>
-        ${item.part && html`<span>컴포넌트 · ${item.part}</span>`}
+      <dl className="db-properties" aria-live="polite">
         ${font && html`
-          <strong>${font.family}</strong>
-          <span>${font.size}px</span>
-          <span>굵기 ${font.weight}</span>
-          ${font.style && html`<span>${font.style === 'italic' ? '기울임' : font.style}</span>`}
-          ${paint('글자', font.ink)}`}
-        ${paint('배경', item.fill)}
-      </div>
+          <div><dt>지정 글꼴${font.style && ' · ' + (font.style === 'italic' ? '기울임' : font.style)}</dt><dd>${font.family}</dd></div>
+          <div><dt>글자 크기</dt><dd>${font.size}px</dd></div>
+          <div><dt>굵기</dt><dd>${font.weight}</dd></div>
+          ${paint('글자색', font.ink)}
+          ${paint('배경색', ground)}
+          ${contrast(font.ink, ground)}`}
+        ${!font && paint('배경색', ground)}
+        <div className="db-dimensions"><dt>요소 크기</dt><dd>${item.width} × ${item.height} px</dd></div>
+        ${item.part && html`<div><dt>컴포넌트</dt><dd>${item.part}</dd></div>`}
+      </dl>
       ${leaf && item !== leaf && html`<p>메모 위치 · ${nameOf(leaf)}</p>`}
     </section>`
 }

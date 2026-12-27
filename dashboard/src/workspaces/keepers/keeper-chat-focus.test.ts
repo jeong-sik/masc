@@ -176,7 +176,7 @@ it('keeps keyboard focus and scroll when a new destination arrives before the sc
   expect(list.scrollTop).toBe(list.scrollHeight)
 })
 
-it('follows a return across a draft resize but lets the reader interrupt it by one pixel', () => {
+it.each(['before', 'after'])('follows a return when a draft grows %s the first scroll event but respects one pixel of reading', timing => {
   let resized: () => void
   vi.stubGlobal('ResizeObserver', class {
     constructor(callback: () => void) { resized = callback }
@@ -206,7 +206,9 @@ it('follows a return across a draft resize but lets the reader interrupt it by o
   fireEvent.scroll(list)
   fireEvent.click(screen.getByRole('button'))
   expect(list.scrollTop).toBe(187)
+  if (timing === 'after') fireEvent.scroll(list)
   height = 193
+  // A notification for the same offset can now see the smaller list.
   fireEvent.scroll(list)
   act(() => resized())
   expect(list.scrollTop).toBe(284)

@@ -4,8 +4,9 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { gzipSync } from 'node:zlib'
+import { chromium, type Browser } from 'playwright'
 import { build, type Rollup } from 'vite'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 
 type ManifestEntry = {
   file?: string
@@ -68,6 +69,14 @@ function isEffectModule(moduleId: string): boolean {
 }
 
 describe('dashboard production bundle preloads', () => {
+  let browser: Browser
+  beforeAll(async () => {
+    browser = await chromium.launch({ channel: 'chrome', headless: true })
+  })
+  afterAll(async () => {
+    if (browser) await browser.close()
+  })
+
   afterEach(() => {
     while (outDirs.length > 0) {
       const dir = outDirs.pop()
@@ -75,7 +84,7 @@ describe('dashboard production bundle preloads', () => {
     }
   })
 
-  it.each([1, 2048, 4096])('measures cold JavaScript for a target of %i bytes', async (target) => {
+  it.each([1, 2048, 4096, 8192, 16384, 32768, 65536])('loads the shipped modules with a target of %i bytes', async (target) => {
     const outDir = mkdtempSync(join(tmpdir(), 'masc-dashboard-preload-'))
     outDirs.push(outDir)
 
@@ -168,7 +177,6 @@ describe('dashboard production bundle preloads', () => {
     report('keepers', 'keepers/index.ts')
     report('chat', 'keepers/index.ts', 'keepers/keeper-chat-tab.ts')
     report('portrait', 'keepers/index.ts', 'keepers/keeper-portrait-candle-tab.ts')
-    report('personal', 'keepers/index.ts', 'keepers/personal-keepers-workspace.ts')
     report('goals', 'work/index.ts', 'work/goals-tab.ts')
     report('lanes', 'lanes/workflows-tab.ts')
     const initialModuleIds = staticChunkClosure(chunks, entryChunk)
@@ -189,6 +197,47 @@ describe('dashboard production bundle preloads', () => {
     expect(shipped.equals(readFileSync(resolve(__dirname, '__generated__/persisted-documents.json')))).toBe(true)
     const bundleHash = createHash('sha256').update(shipped).digest('hex')
     expect(chunks.some(chunk => chunk.code.includes(JSON.stringify(bundleHash)))).toBe(true)
+
+    // Load only this build. The installed-product trial separately supplies
+    // the HTTP service, operator workspace, fixtures and real data reads.
+    const base = 'http://127.0.0.1/dashboard/'
+    const files = new Map(outputs.flatMap(output => output.output)
+      .map(file => [base + file.fileName, join(outDir, file.fileName)] as const))
+    const context = await browser.newContext({ serviceWorkers: 'block' })
+    try {
+      await context.route('**/*', route => {
+        const url = route.request().url()
+        const path = files.get(url)
+        if (path) return route.fulfill({ path })
+        if (url === base) return route.fulfill({ contentType: 'text/html', body: html })
+        return route.fulfill({ status: 401, json: {} })
+      })
+      const page = await context.newPage()
+      const errors: string[] = []
+      page.on('pageerror', error => errors.push(error.name + ' ' + error.message.slice(0, 130)))
+      await page.goto(base, { waitUntil: 'domcontentloaded' })
+      const modules = [entryChunk, ...['keepers/index.ts', 'keepers/keeper-portrait-candle-tab.ts', 'work/goals-tab.ts', 'lanes/workflows-tab.ts'].map(suffix => {
+        const chunk = chunks.find(c => c.moduleIds.some(id => id.endsWith('/src/workspaces/' + suffix)))
+        if (!chunk) throw new Error('no module for ' + suffix)
+        return chunk
+      })]
+      for (const chunk of modules) {
+        try {
+          await page.evaluate('import(' + JSON.stringify(base + chunk.fileName) + ').then(() => true)')
+        } catch (error) {
+          if (!(error instanceof Error)) throw error
+          errors.push(chunk.name + ' ' + error.message.split('\n').slice(0, 3).join(' ').slice(0, 260))
+        }
+      }
+      const shell = staticChunkClosure(chunks, entryChunk)
+      process.stdout.write('CASEBOOK_BOOT ' + JSON.stringify({
+        target, errors: errors.slice(0, 5),
+        imports: shell.map(c => [c.name, c.imports.map(f => chunks.find(s => s.fileName === f)?.name)]),
+      }) + '\n')
+      expect(errors).toEqual([])
+    } finally {
+      await context.close()
+    }
   }, 120_000)
 
   it('does not write a new stamp when bundle generation fails', async () => {

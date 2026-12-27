@@ -31,6 +31,136 @@ async function capture(name, fullPage = false) {
   const bytes = await page.screenshot({ path: `${output}/${name}.png`, fullPage })
   receipt.screenshots[name] = createHash('sha256').update(bytes).digest('hex')
 }
+async function measureGoal() {
+  const goalStage = name => {
+    stage = 'goal-' + name
+    check = stage
+  }
+  goalStage('new')
+  await page.goto(origin + '/dashboard/work/goals', { waitUntil: 'domcontentloaded' })
+  page.setDefaultTimeout(15000)
+  const title = '진열대 30곳의 수량을 확인한다'
+  const note = '실사표에서 확인을 마친 진열대가 12곳입니다.'
+  if (phase === 'refusals') {
+    goalStage('after-restart')
+    await page.getByRole('heading', { name: title, exact: true }).waitFor()
+    const persisted = page.getByTestId('goal-latest-measurement')
+    await persisted.locator('strong').filter({ hasText: /^12$/ }).waitFor()
+    await persisted.getByText('메모 · ' + note, { exact: true }).waitFor()
+    await persisted.scrollIntoViewIfNeeded()
+    await capture('goal-after-restart')
+    receipt.checks.push('goal-value-and-evidence-after-restart')
+    return
+  }
+  const saves = []
+  page.on('request', request => {
+    if (request.method() !== 'POST' || new URL(request.url()).pathname !== '/mcp') return
+    const params = request.postDataJSON()?.params
+    if (params?.name !== 'masc_goal_measure') return
+    const { goal_id, criterion_revision, observed_value, evidence, expected_workspace } = params.arguments
+    saves.push({ goal_id, criterion_revision, observed_value, evidence,
+      bound: Boolean(expected_workspace?.base_path && expected_workspace?.masc_root) })
+  })
+  goalStage('open-create')
+  await page.getByRole('button', { name: '+ 새 목표', exact: true }).click()
+  goalStage('create-count')
+  await page.locator('#goal-title').fill(title)
+  await page.locator('#goal-measure-kind').selectOption('count')
+  await page.locator('#goal-measure-noun').fill('진열대')
+  await page.locator('#goal-measure-total').fill('30')
+  await page.locator('#goal-procedure').fill('실사표에서 확인을 마친 진열대 수를 세세요.')
+  await page.getByRole('button', { name: '목표 저장', exact: true }).click()
+  goalStage('open-saved-goal')
+  const detail = page.getByRole('heading', { name: title, exact: true })
+  await detail.waitFor()
+  const latest = page.getByTestId('goal-latest-measurement')
+  const evidence = page.getByTestId('goal-measurement-evidence')
+  const openEntry = async () => {
+    const summary = page.locator('summary').filter({ hasText: '측정값 기록' })
+    await summary.waitFor()
+    if (!await summary.evaluate(el => el.parentElement.open)) await summary.click()
+  }
+  const value = page.getByLabel('측정값', { exact: true })
+  const kind = page.getByLabel('근거 유형', { exact: true })
+  const save = page.getByRole('button', { name: '측정값 저장', exact: true })
+  const waitForValue = async expected => {
+    await latest.locator('strong').filter({ hasText: new RegExp('^' + expected + '$') }).waitFor()
+    await evidence.waitFor()
+  }
+  const copy = async text => {
+    await kind.selectOption('note')
+    const field = page.getByLabel('근거 메모', { exact: true })
+    await field.fill(text)
+    await field.press('Control+a')
+    await field.press('Control+c')
+    await kind.selectOption('task')
+  }
+  goalStage('partial-paste')
+  await openEntry()
+  await value.fill('0')
+  if (!await save.isDisabled()) throw new Error('A measurement without evidence was offered')
+  await copy('shelf-12')
+  const task = page.getByLabel('근거로 쓸 할 일 ID', { exact: true })
+  const literal = page.getByRole('checkbox', { name: 'task:까지 ID에 포함', exact: true })
+  const paste = async expected => {
+    await task.press('Control+v')
+    await page.waitForFunction(value => document.activeElement instanceof HTMLTextAreaElement &&
+      document.activeElement.value === value, expected)
+  }
+  await task.fill('task:shelf-1')
+  await literal.check()
+  await task.focus()
+  await task.evaluate(el => el.setSelectionRange('task:'.length, el.value.length))
+  await paste('task:shelf-12')
+  if (!await literal.isChecked()) {
+    throw new Error('Partial paste lost the operator choice')
+  }
+  await task.evaluate(el => el.scrollIntoView({ block: 'center' }))
+  await capture('goal-partial')
+  goalStage('full-paste')
+  await copy('task:shelf-17')
+  await task.press('Control+a')
+  await paste('task:shelf-17')
+  if (await literal.isChecked()) {
+    throw new Error('Full replacement inherited the previous reference choice')
+  }
+  goalStage('write-zero')
+  await save.click()
+  await waitForValue('0')
+  await evidence.getByRole('button', { name: 'Task shelf-17 →', exact: true }).waitFor()
+  if (saves.length !== 1 || saves[0].observed_value !== '0' || saves[0].evidence !== 'task:shelf-17') {
+    throw new Error('Unexpected Task reference in the first write')
+  }
+  goalStage('reload-zero')
+  await page.reload()
+  await detail.waitFor()
+  await waitForValue('0')
+  await evidence.getByRole('button', { name: 'Task shelf-17 →', exact: true }).waitFor()
+  await latest.evaluate(el => el.scrollIntoView({ block: 'center' }))
+  await capture('goal-zero')
+  goalStage('note')
+  await openEntry()
+  await value.fill('12')
+  await kind.selectOption('note')
+  await page.getByLabel('근거 메모', { exact: true }).fill(note)
+  goalStage('write-twelve')
+  await save.click()
+  await waitForValue('12')
+  if (saves.length !== 2 || saves[1].observed_value !== '12' || saves[1].evidence !== 'note:' + note ||
+      saves.some(row => !row.bound || !row.criterion_revision || !row.goal_id) ||
+      saves[0].goal_id !== saves[1].goal_id || saves[0].criterion_revision !== saves[1].criterion_revision) {
+    throw new Error('Measurement requests lost the criterion, value or evidence')
+  }
+  goalStage('reload-twelve')
+  await page.reload()
+  await detail.waitFor()
+  await waitForValue('12')
+  await evidence.getByText('메모 · ' + note, { exact: true }).waitFor()
+  await latest.evaluate(el => el.scrollIntoView({ block: 'center' }))
+  await capture('goal-twelve')
+  receipt.checks.push('goal-partial-kept-full-reset', 'goal-zero-and-twelve-after-reload', 'goal-workspace-and-criterion')
+  receipt.goal = { total: 30, values: saves.map(row => row.observed_value), reloads: 2, sameCriterion: true, workspaceBound: true }
+}
 const query = `query A12Readback { patchbay {
   templates { templateId card { order } patch { id enabled cables { id fromJack toJack } } }
   refusedTemplates { reason }
@@ -85,6 +215,16 @@ try {
       assert.ok(Array.isArray(result?.data?.patchbay?.refusedPatches))
     })
     return result.data.patchbay
+  }
+  try {
+    await measureGoal()
+  } catch (error) {
+    const failedAt = stage
+    await capture('goal-failure')
+    check = failedAt
+    throw error
+  } finally {
+    page.setDefaultTimeout(30000)
   }
   // Both phases need the browser's real same-origin cookie transport. The
   // refusal phase starts a new browser after the installed server restarted.

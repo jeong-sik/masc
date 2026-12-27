@@ -85,6 +85,73 @@ let the_host_can_check_what_tools_take ~sw:_ (_ : string) =
       is name true (Result.is_ok (Masc.Lane_addon_action.validate_value_schema schema)))
     ((Operator.tool.name, Operator.tool.input_schema) :: taken)
 
+let stored_file_marker_validation () =
+  let marker = Lane_addon_call_context.stored_file_marker in
+  let valid_mark = Lane_addon_call_context.stored_file_mark ~max_bytes:1024 in
+  let obj_schema properties =
+    `Assoc
+      [ "type", `String "object"
+      ; "additionalProperties", `Bool false
+      ; "properties", `Assoc properties
+      ]
+  in
+  let valid_prop = `Assoc [ "type", `String "string"; valid_mark ] in
+  let top_level_valid = obj_schema [ "artifact", valid_prop ] in
+  let nested_valid =
+    obj_schema
+      [ "pictures", `Assoc [ "type", `String "array"; "items", obj_schema [ "artifact", valid_prop ] ] ]
+  in
+  is "valid top-level stored-file marker" true
+    (Result.is_ok (Masc.Lane_addon_action.validate_value_schema top_level_valid));
+  is "valid nested stored-file marker" true
+    (Result.is_ok (Masc.Lane_addon_action.validate_value_schema nested_valid));
+  is "value validation accepts string under stored-file marker" true
+    (Result.is_ok
+       (Masc.Lane_addon_action.validate_value ~schema:top_level_valid ~name:"design_import"
+          (`Assoc [ "artifact", `String "abc" ])));
+  is "value validation rejects non-string under stored-file marker" true
+    (Result.is_error
+       (Masc.Lane_addon_action.validate_value ~schema:top_level_valid ~name:"design_import"
+          (`Assoc [ "artifact", `Int 1 ])));
+  List.iter
+    (fun (label, schema) ->
+      is label true (Result.is_error (Masc.Lane_addon_action.validate_value_schema schema)))
+    [ "boolean marker value", obj_schema [ "artifact", `Assoc [ "type", `String "string"; marker, `Bool true ] ]
+    ; "integer marker value", obj_schema [ "artifact", `Assoc [ "type", `String "string"; marker, `Int 1 ] ]
+    ; "zero max_bytes", obj_schema [ "artifact", `Assoc [ "type", `String "string"; marker, `Assoc [ "max_bytes", `Int 0 ] ] ]
+    ; "above max_served_bytes",
+      obj_schema
+        [ "artifact", `Assoc [ "type", `String "string"; marker, `Assoc [ "max_bytes", `Int (Tool_blob_store.max_served_bytes + 1) ] ] ]
+    ; "extra marker field",
+      obj_schema
+        [ "artifact", `Assoc [ "type", `String "string"; marker, `Assoc [ "max_bytes", `Int 1; "extra", `Bool true ] ] ]
+    ; "marker on non-string", obj_schema [ "artifact", `Assoc [ "type", `String "integer"; valid_mark ] ]
+    ; "marker inside oneOf",
+      obj_schema
+        [ "artifact", `Assoc [ "type", `String "string"; "oneOf", `List [ valid_prop ] ] ]
+    ; "marker inside object under oneOf",
+      obj_schema
+        [ "artifact", `Assoc [ "type", `String "object"; "oneOf", `List [ obj_schema [ "file", valid_prop ] ] ] ]
+    ; "marker at root", valid_prop
+    ];
+  let req_obj properties =
+    `Assoc
+      [ "type", `String "object"
+      ; "additionalProperties", `Bool false
+      ; "required", `List (List.map (fun (k, _) -> `String k) properties)
+      ; "properties", `Assoc properties
+      ]
+  in
+  let action_envelope =
+    req_obj
+      [ "context", req_obj [ "instance_id", `Assoc [ "type", `String "string" ]; "incarnation", `Assoc [ "type", `String "string" ] ]
+      ; "request_id", `Assoc [ "type", `String "string" ]
+      ; "action", req_obj [ "artifact", valid_prop ]
+      ]
+  in
+  is "marker rejected in closed action envelope" true
+    (Result.is_error (Masc.Lane_addon_action.validate_schema action_envelope))
+
 let the_host_can_ask_it ~sw folder =
   let run = two_drafts ~sw folder in
   let told = shows run (ask [ 1; 2 ]) in
@@ -245,7 +312,9 @@ let nobody_is_asked_in_vain ~sw folder =
 let () =
   let test name run = Alcotest.test_case name `Quick (with_folder run) in
   Alcotest.run "design_studio_rounds" [
-    "a tool", [ test "the host can check what it takes" the_host_can_check_what_tools_take ];
+    "a tool", [
+      test "the host can check what it takes" the_host_can_check_what_tools_take;
+      Alcotest.test_case "stored-file marker validation" `Quick stored_file_marker_validation ];
     "a round", [
       test "the host can ask it" the_host_can_ask_it;
       test "an answer counts once" an_answer_counts_once;

@@ -26,6 +26,7 @@ module Requests = Radio_store_requests
 module Reactions = Radio_store_reactions
 module Story = Radio_store_story
 module History = Radio_store_history
+module Breaks = Radio_store_breaks
 module Wire = Radio_store_wire
 module Copy = Radio_store_copy
 module Script = Radio_store_script

@@ -1,0 +1,7 @@
+(include_subdirs no)
+
+;; Decisions that follow a station clock cut.
+(library
+ (name masc_radio_breaks_laws)
+ (public_name masc.radio_breaks_laws)
+ (wrapped false))

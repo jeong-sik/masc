@@ -24,6 +24,7 @@
   masc.addon_records
   masc.iana_zone
   masc.radio_audience_laws
+  masc.radio_breaks_laws
   masc.radio_briefs_laws
   masc.radio_catalog_laws
   masc.radio_clock_laws

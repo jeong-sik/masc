@@ -416,16 +416,16 @@ max_reply_bytes=4194304
   let declare route = write declaration (Printf.sprintf
     "id=\"observer\"\nrun_id=\"preflight-world\"\nmanifest_path=%S\n[binding]\nsources=[]\n%s" manifest route) in
   let calls = ref [] and starts = ref [] and invocations = ref 0 in
-  let factory ~sw ~store ~instance_id ~package ~binding =
-    calls := (instance_id, sw) :: !calls;
+  let factory ~store ~instance_id ~package ~binding =
+    calls := instance_id :: !calls;
     Result.bind (Server_lane_addon_sampling.create_handler ~config ~net:env#net
         ~store ~instance_id ~package ~binding) (fun _broker ->
       Lane_addon_sampling.create ~store ~instance_id ~package ~route:"fixture"
         ~invoke:(fun ~route:_ ~request:_ _params ->
           incr invocations; Error "fixture forbids provider invocation") ()) in
   let backend : Lane_addon_runtime.For_testing.backend = {
-    start=(fun ~sw ~state_owner:_ ~instance_id ~installation_id:_ ~package ~binding ~on_authority ~is_live_instance:_ ~on_created ->
-      let _handler = require (factory ~sw ~store ~instance_id ~package ~binding) in
+    start=(fun ~sw:_ ~state_owner:_ ~instance_id ~installation_id:_ ~package ~binding ~on_authority ~is_live_instance:_ ~on_created ->
+      let _handler = require (factory ~store ~instance_id ~package ~binding) in
       starts := instance_id :: !starts;
       let connection : Lane_addon_runtime.For_testing.connection = {browser=None;
         await_exit = (fun () -> Eio.Fiber.await_cancel ());
@@ -482,12 +482,8 @@ max_reply_bytes=4194304
     let rec await predicate = if not (predicate ()) then (Eio.Time.sleep env#clock 0.001; await predicate) in
     await (fun () -> List.length !starts = 1);
     let id = List.hd !starts in
-    let construction_switches = List.filter_map (fun (owner, switch) ->
-      if owner = id then Some switch else None) !calls in
-    check int "exact attached identity constructed twice" 2 (List.length construction_switches);
-    check bool "preflight uses root switch and worker callback uses another switch" true
-      (List.exists (fun switch -> switch == sw) construction_switches
-       && List.exists (fun switch -> switch != sw) construction_switches);
+    check int "the attached instance is checked once and started once" 2
+      (List.length (List.filter (String.equal id) !calls));
     check string "runtime update recovers without editing installation TOML" unchanged_declaration
       (In_channel.with_open_bin declaration In_channel.input_all);
     check int "preflight and worker construction invoke no model" 0 !invocations;

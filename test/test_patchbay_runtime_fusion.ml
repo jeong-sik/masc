@@ -621,12 +621,114 @@ let test_missing_and_unreadable_task_pointers () =
   Alcotest.(check bool) "cannot inspect the archive" true
     (read_cause () = Brief.Record_unreadable)
 
+(* Hold the actual Task outbox until a later verdict has already landed. *)
+let test_a_panel_receives_only_the_flaws_named_by_the_verdict () =
+  with_workspace @@ fun ~base_path:_ ~config_root ~config ->
+  let module Input = Patchbay_task_input in
+  let module Producer = Patchbay_producer in
+  let contract : Masc_domain.task_contract =
+    { completion_contract = [ "Keep the rows"; "Show \"no results\" when empty" ]
+    ; required_evidence = [ "Import report" ]
+    ; inspect_gate_evidence = [ "internal inspection" ]
+    ; verify_gate_evidence = [ "internal verification" ] }
+  in
+  let reject task_id verification_id id =
+    let flaws = Rejection_flaws.of_list [ { id; description = "fix " ^ id } ]
+      |> Result.map_error Rejection_flaws.refusal_to_string |> Result.get_ok
+    in
+    decide_task config ~task_id ~verification_id
+      ~verdict:(Masc_domain.Verdict_rejected { reason = "review again"; flaws = Some flaws })
+  in
+  let producer = "builder-a" in
+  let patches = Filename.concat config_root "patches" in
+  write_raw patches "temporarily unreadable rack";
+  let first, second =
+    with_installed_runtime ~config (fun () ->
+        let created =
+          Workspace.add_task_with_result config ~contract ~title:"Check the import"
+            ~priority:2 ~description:"Inspect the results"
+          |> Result.map_error Workspace.add_task_error_to_string |> Result.get_ok
+        in
+        let task_id = created.Workspace.task_id in
+        let first = submit_for_review config ~producer ~task_id in
+        reject task_id first "missing-row";
+        let second = resubmit config ~producer ~task_id in
+        reject task_id second "empty-view";
+        first, second)
+  in
+  let events = ref [] in
+  let accept (row : Input.committed) =
+    let input = row.input in
+    let event =
+      Producer.of_task_work ~event_id:input.event_id ~task_id:input.task_id
+        ~work:input.work ~goals:(Producer.Goals_linked [])
+        ~revision_digest:input.revision_digest ~actor:input.actor
+      |> Producer.envelope
+    in
+    events := event :: !events;
+    Ok ()
+  in
+  (match Workspace_patchbay_task_outbox.drain config ~accept with
+   | Ok () -> ()
+   | Error detail -> Alcotest.fail detail);
+  let facts (event : S.trigger_envelope) =
+    let first, rest = match event.refs with
+      | [] -> Alcotest.fail "no Task pointer"
+      | first :: rest -> first, rest
+    in
+    let prompt =
+      match Masc.Patchbay_fusion_brief.read ~config ~headline:"Review" ~event first rest with
+      | Ok text -> text
+      | Error unread -> Alcotest.fail (Masc.Patchbay_fusion_brief.cause_to_string unread.cause)
+    in
+    let rec review = function
+      | "Task review" :: json :: _ -> Yojson.Safe.from_string json
+      | _ :: tail -> review tail
+      | [] -> Alcotest.fail "the question omits the review criteria"
+    in
+    review (String.split_on_char '\n' prompt)
+  in
+  let find matches =
+    match List.find_opt matches !events with
+    | Some event -> event
+    | None -> Alcotest.fail "no matching Task outbox event"
+  in
+  let submitted = find (fun event -> event.fact = S.Task_submitted) in
+  let criteria = facts submitted in
+  let open Yojson.Safe.Util in
+  Alcotest.(check (list string)) "only the two public criteria lists"
+    [ "completion_contract"; "required_evidence" ]
+    (List.sort String.compare (keys criteria));
+  let list_field name = criteria |> member name |> to_list |> List.map to_string in
+  Alcotest.(check (list string)) "completion criteria" contract.completion_contract
+    (list_field "completion_contract");
+  Alcotest.(check (list string)) "evidence requirements" contract.required_evidence
+    (list_field "required_evidence");
+  let check_verdict verification_id expected =
+    let event = find (fun item -> item.event_id = verification_id) in
+    let rejection = facts event |> member "rejection" in
+    Alcotest.(check string) "the exact verification" verification_id
+      (rejection |> member "verification_id" |> to_string);
+    let flaws = rejection |> member "flaws" |> Rejection_flaws.of_yojson
+      |> Result.get_ok |> Rejection_flaws.to_list in
+    Alcotest.(check (list (pair string string))) "only its own flaws"
+      [ expected, "fix " ^ expected ]
+      (List.map (fun (flaw : Rejection_flaws.flaw) -> flaw.id, flaw.description) flaws);
+    let other = { event with subject_key = "another-task" } in
+    Alcotest.(check bool) "a different subject receives no flaws" true
+      (member "rejection" (facts other) = `Null)
+  in
+  check_verdict first "missing-row";
+  check_verdict second "empty-view"
+
 let suites =
   [ ( "fusion"
     , [ Alcotest.test_case "a cable runs one deliberation for one event"
             `Quick test_a_cable_runs_one_deliberation_for_one_event
       ; Alcotest.test_case "a delayed panel reads the archived Task once"
           `Quick test_delayed_deliberation_reads_the_archived_task
+      ; Alcotest.test_case "each verdict selects its own Task flaws after resubmission"
+          `Quick test_a_panel_receives_only_the_flaws_named_by_the_verdict
       ; Alcotest.test_case "a deleted Task and an archive read failure give different causes"
           `Quick test_missing_and_unreadable_task_pointers
       ; Alcotest.test_case "edits and receipt replay stay with one panel"

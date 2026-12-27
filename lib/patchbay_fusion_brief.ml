@@ -17,10 +17,54 @@ type part =
   | Text of string
   | Name_only
 
-let task_text (task : Masc_domain.task) =
-  Printf.sprintf "Task %s: %s\nStatus: %s\n%s" task.id task.title
-    (Masc_domain.task_status_to_string task.task_status)
-    task.description
+(* Project the same two lists a Task reader sees. The other contract
+   fields describe internal checks, and a handoff is private to its reader. *)
+let task_criteria (task : Masc_domain.task) =
+  let lines name = function
+    | [] -> []
+    | items -> [ name, `List (List.map (fun item -> `String item) items) ]
+  in
+  match task.contract with
+  | None -> []
+  | Some contract ->
+      lines "completion_contract" contract.completion_contract
+      @ lines "required_evidence" contract.required_evidence
+
+(* A delayed verdict may have been followed by another rejection of this
+   Task. Only the verification named by this event can supply its flaws. *)
+let rejected_flaws ~(event : Patchbay_signal.trigger_envelope)
+    ~(pointer : FC.payload_ref) (task : Masc_domain.task) =
+  let names_verification (reference : FC.payload_ref) =
+    reference.kind = FC.Verification_ref
+    && String.equal reference.id pointer.revision_digest
+  in
+  if Patchbay_signal.out_port_matches_fact FC.Out_verdict_rejected event.fact
+     && String.equal event.subject_key task.id
+     && List.exists names_verification event.refs
+  then
+    match
+      List.find_opt
+        (fun (row : Masc_domain.Flaw_rejection.t) ->
+          String.equal row.verification_id pointer.revision_digest)
+        task.flaw_rejections
+    with
+    | Some row ->
+        [ "rejection", `Assoc
+            [ "verification_id", `String row.verification_id
+            ; "flaws", Rejection_flaws.to_yojson row.flaws
+            ] ]
+    | None -> []
+  else []
+
+let task_text ~event ~pointer (task : Masc_domain.task) =
+  let summary =
+    Printf.sprintf "Task %s: %s\nStatus: %s\n%s" task.id task.title
+      (Masc_domain.task_status_to_string task.task_status)
+      task.description
+  in
+  match task_criteria task @ rejected_flaws ~event ~pointer task with
+  | [] -> summary
+  | facts -> summary ^ "\nTask review\n" ^ Yojson.Safe.to_string (`Assoc facts)
 
 (* The verdict on the criterion the Goal has now. A request still waiting and a
    verdict on an earlier criterion say nothing here. *)
@@ -135,7 +179,8 @@ let read_pointer ~(config : Workspace.config)
   | FC.Task_ref -> (
       (* A queued event can outlive the Task's stay in the backlog. *)
       match Workspace.read_task_inspection_r config ~task_id:pointer.id with
-      | Ok (Workspace.Inspected_task { task; _ }) -> Ok (Text (task_text task))
+      | Ok (Workspace.Inspected_task { task; _ }) ->
+          Ok (Text (task_text ~event ~pointer task))
       | Ok (Workspace.Task_unobserved | Workspace.Task_deletion_recorded _) ->
           Error Record_absent
       | Error detail ->

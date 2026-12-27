@@ -53,6 +53,36 @@ describe('rack versions', () => {
     expect(restored.editBase?.current?.revision).toBe('three')
   })
 
+  it('keeps the newer edit base when an earlier save returns after the rack has advanced', async () => {
+    const draft = clonePatch(current)
+    let finish!: (patch: PatchbayPatch) => void
+    const pending = new Promise<PatchbayPatch>((resolve) => { finish = resolve })
+    const savePatch = vi.fn(async () => ok({ kind: 'saved' as const, patch: await pending }))
+    const first = savePatchDocument({ ...defaultPatchbayTransport, savePatch }, draft, false)
+    expect(savePatch).toHaveBeenCalledWith(draft.id, expect.any(String), false, current.revision)
+
+    const newer = { ...current, revision: 'four' }
+    draft.editBase!.current = newer
+    finish({ ...current, revision: 'three' })
+    await first
+    expect(draft.editBase?.current).toBe(newer)
+    const next = vi.fn(async () => ok({ kind: 'saved' as const, patch: { ...newer, revision: 'five' } }))
+    await savePatchDocument({ ...defaultPatchbayTransport, savePatch: next }, draft, false)
+    expect(next).toHaveBeenCalledWith(draft.id, expect.any(String), false, newer.revision)
+  })
+
+  it('refuses both a restore and a write when the edit base belongs to a different patch', async () => {
+    const listed = { ...current, id: 'another' }
+    const edited = { ...clonePatch(listed), cables: [] }
+    expect(versionsFor(edited, listed, true, false).map((version) => version.kind)).toEqual(['base'])
+    const draft = { ...edited, editBase: { current } }
+    expect(versionsFor(draft, listed, true, false)).toEqual([])
+    const savePatch = vi.fn()
+    const result = await savePatchDocument({ ...defaultPatchbayTransport, savePatch }, draft, false)
+    expect(result).toMatchObject({ ok: true, value: { kind: 'validation_failure' } })
+    expect(savePatch).not.toHaveBeenCalled()
+  })
+
   it('a save must have replaced the exact listed revision, in this session and authority', () => {
     const versions = () => versionsFor(draft, current, false, false)
     rememberReplaced(old, 'older', current)

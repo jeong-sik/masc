@@ -2,12 +2,11 @@
  * revision. A snapshot is usable strictly on its direct successor. */
 import { sessionEpoch } from '../../core/auth'
 import { cablesWithActivity } from './patchbay-cable-activity'
-import { samePatchAuthority } from './patchbay-edit-rights'
+import { currentPatchEdit, samePatchAuthority } from './patchbay-edit-rights'
 import {
   cableSignature, createEmptyPatch, renderPatchToml,
   type PatchbayPatch,
 } from '../../patchbay/patchbay-model'
-import { currentPatchEdit } from './patchbay-rack-writes'
 
 interface Previous {
   readonly before: PatchbayPatch

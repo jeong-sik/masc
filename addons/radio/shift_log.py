@@ -2,6 +2,7 @@
 
 import json
 import math
+import sqlite3
 from bisect import bisect_left
 from collections import Counter, defaultdict
 from datetime import datetime
@@ -224,38 +225,42 @@ def set_aside_recording(store, channel, host, recent, now):
     return None
 
 
-def _observation(store, shift):
+def _observation(store, shift) -> sqlite3.Row | None:
     return store.db.execute(
-        """SELECT seq, programme_key, observed_at, after_start_seq, through_start_seq
+        """SELECT seq, programme_key, after_start_seq, through_start_seq
            FROM shift_airtime WHERE shift_id=? AND channel=?
            ORDER BY seq DESC LIMIT 1""", (shift["id"], shift["channel"]),
     ).fetchone()
 
 
+def _start_number(value: object) -> int | None:
+    if value is None:
+        return None
+    if not isinstance(value, int) or value < 0:
+        raise sqlite3.DataError("Invalid microphone start number")
+    return value
+
+
+def _start_range(observed: sqlite3.Row) -> tuple[int, int] | None:
+    floor = _start_number(observed["after_start_seq"])
+    ceiling = _start_number(observed["through_start_seq"])
+    if floor is None or ceiling is None:
+        return None
+    if ceiling < floor:
+        raise sqlite3.DataError("Microphone start numbers out of order")
+    return floor, ceiling
+
+
 def host_aircheck(store, shift):
     """Private part of a completed host's report, fenced by recorded airtime instead of the live cursor."""
     observed = _observation(store, shift)
-    if not observed:
+    # A clock adjustment can put a previous start after this observation
+    # by wall time. Only the two recorded positions identify this turn.
+    if observed is None or (bounds := _start_range(observed)) is None:
         return None
     start, end = shift["slot_start"], shift["slot_end"]
-    floor, ceiling = observed["after_start_seq"], observed["through_start_seq"]
-    if floor is None:
-        # Older clocks have no start sequence boundaries. Never infer
-        # authorship across a replacement, closure or repeated assignment.
-        ambiguous = store.db.execute(
-            """SELECT 1 FROM shift_history WHERE channel=?1 AND slot_start=?2
-                 AND (id<>?4 OR status IN ('released','superseded'))
-               UNION ALL SELECT 1 FROM channel_closures WHERE channel=?1 AND closed_at>=?2 AND closed_at<?3
-               UNION ALL SELECT 1 FROM shift_airtime WHERE channel=?1 AND observed_at>=?2 AND observed_at<?3
-                 GROUP BY channel HAVING COUNT(*)>1 LIMIT 1""", (shift["channel"], start, end, shift["id"]),
-        ).fetchone()
-        if ambiguous:
-            return None
-        start, floor = max(start, shift["created_at"], observed["observed_at"]), 0
-    elif ceiling is None:
-        return None
     view = _host_lines(store, shift["channel"], start, end, observed["programme_key"],
-                       shift["host"], end, for_author=True, archived=True, bounds=(floor, ceiling))
+                       shift["host"], end, for_author=True, archived=True, bounds=bounds)
     if not view:
         return None
     note = store.db.execute(
@@ -550,13 +555,11 @@ def _exchange(row, host_lines, start, end, continuous):
 
 def report(store, shift, *, offset, limit):
     channel, start, end = shift["channel"], shift["slot_start"], shift["slot_end"]
-    # Before airtime keys were saved, only a scheduled occurrence can
-    # be reconstructed from the booking itself. Never match by hour alone.
+    # Public programme totals can use the booked occurrence. Only the
+    # private report requires both observations of the microphone.
     observation = _observation(store, shift)
     recorded = observation["programme_key"] if observation else None
-    start_range = None
-    if observation and observation["after_start_seq"] is not None and observation["through_start_seq"] is not None:
-        start_range = observation["after_start_seq"], observation["through_start_seq"]
+    start_range = _start_range(observation) if observation is not None else None
     floor, ceiling = start_range or (None, None)
     bounds = {"floor": floor, "ceiling": ceiling}
     key = recorded or programme_identity(

@@ -9,7 +9,7 @@ import type { Loss } from '../loss.ts'
 import { declarations } from '../syntax.ts'
 import { attributeOf, isElement, nodesOf } from '../tree.ts'
 import { screenOf } from '../values.ts'
-import { beginning } from './begin.ts'
+import { beginning, type Begins } from './begin.ts'
 import { type Component, type Components, elementOf, PAGE, withNeeds } from './components/part.ts'
 import { type Decided, hasDark, valueOf, writtenOf } from './decided.ts'
 
@@ -97,18 +97,13 @@ function losses(lost: readonly Loss[]): string {
   return [...together].map(([key, what]) => { const [file, say] = JSON.parse(key) as [string, string]; return `- ${code(file)}, ${what.map(code).join(', ')}: ${prose(say)}` }).join('\n')
 }
 
-export interface Told {
-  readonly name: string
+export interface Told extends Omit<Begins, 'foundation'> {
   readonly version: string
   readonly decided: Decided | undefined
-  readonly components: Components
-  /** What each of them is called in React. */
-  readonly called: ReadonlyMap<string, string>
-  readonly files: ReadonlySet<string>
   readonly lost: readonly Loss[]
 }
 
-export function guide({ name, version, decided, components, called, files, lost }: Told): string {
+export function guide({ name, version, decided, components, called, files, address, lost }: Told): string {
   const has = (start: string) => [...files].some(f => f.startsWith(start)), about = decided?.read.about
   const uses = [
     ['page.html', 'is the page as it was drawn. It opens alone, with its fonts and pictures inside.'],
@@ -129,7 +124,7 @@ export function guide({ name, version, decided, components, called, files, lost 
   return `${[
     `# ${name}`,
     `Version ${version}, for whoever builds with it next.${about ? ` ${prose(about)}` : ''}`,
-    ...beginning({ name, foundation: decided?.read.name, components, called, files }),
+    ...beginning({ name, foundation: decided?.read.name, components, called, files, address }),
     ...(decided ? decisions(decided) : []),
     ...componentsIn(components, called),
     '## Files',

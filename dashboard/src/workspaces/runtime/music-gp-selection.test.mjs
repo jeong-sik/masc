@@ -2,6 +2,7 @@
 import { expect, it, onTestFinished, vi } from 'vitest'
 import * as engine from '@coderline/alphatab'
 import * as zip from 'fflate'
+import { readSmf } from '../../lib/music-player/smf'
 import { importMidiSource, midiSourcePattern } from '../../../../tools/alphatex/midi-source.mjs'
 import { openGpArchive } from '../../../../tools/alphatex/studio-web/gp-archive.mjs'
 import { showGpEditor } from '../../../../tools/alphatex/studio-web/gp-editor.mjs'
@@ -379,7 +380,9 @@ it('keeps a playing loop while moving a control point and restores the mix after
   expect(player.stop).not.toHaveBeenCalled()
   expect(player.change).toHaveBeenCalledTimes(2)
   pick('undo').click()
-  expect(player.stop).toHaveBeenCalledOnce()
+  expect(player.stop).not.toHaveBeenCalled()
+  expect(player.change).toHaveBeenCalledTimes(3)
+  expect(player.change.mock.lastCall[1].repeat).toEqual({ startTick: 0, endTick: 3840 })
   change('point', '0')
   expect(curve('position').valueAsNumber).toBe(25)
   curve('delete').click()
@@ -387,6 +390,57 @@ it('keeps a playing loop while moving a control point and restores the mix after
   pick('undo').click()
   pick('undo').click()
   expect(panel.dirty()).toBe(false)
+})
+
+it('changes live tempo and pedal through undo and redo, but stops when the written passage changes', () => {
+  const player = { play: vi.fn(), change: vi.fn(), stop: vi.fn(), close: vi.fn() }
+  const { host, pick, field, action } = editor({ player })
+  host.querySelector('[data-panel=text]').click()
+  pick('repeat').click()
+  player.stop.mockClear()
+  const last = () => readSmf(player.change.mock.lastCall[0]())
+  const pedal = () => last().messages.filter(e => (e.status & 0xf0) === 0xb0 && e.first === 64)
+    .map(e => [e.tick, e.second])
+  const tempo = () => last().tempos.findLast(t => t.tick === 0).quarter
+  const original = readSmf(player.play.mock.lastCall[0]()).tempos.findLast(t => t.tick === 0).quarter
+  field('unit').value = '2'
+  field('tempo').value = '60'
+  action('tempo').click()
+  expect(tempo()).toBe(1000000)
+  field('pedal').value = 'down'
+  action('pedal').click()
+  expect(pedal()).toEqual([[0, 127], [11520, 0]])
+  pick('undo').click()
+  expect(pedal()).toEqual([])
+  expect(tempo()).toBe(1000000)
+  pick('undo').click()
+  expect(tempo()).toBe(original)
+  pick('redo').click()
+  expect(tempo()).toBe(1000000)
+  pick('redo').click()
+  expect(pedal()).toEqual([[0, 127], [11520, 0]])
+  expect(player.play).toHaveBeenCalledTimes(1)
+  expect(player.stop).not.toHaveBeenCalled()
+  expect(player.change).toHaveBeenCalledTimes(6)
+  for (const [, wish] of player.change.mock.calls) expect(wish.repeat).toEqual({ startTick: 0, endTick: 3840 })
+  host.querySelector('[data-panel=measures]').click()
+  action('insertBar').click()
+  expect(player.stop).toHaveBeenCalled()
+  const { length } = player.change.mock.calls
+  pick('play').click()
+  player.stop.mockClear()
+  pick('undo').click()
+  expect(player.stop).toHaveBeenCalledOnce()
+  expect(player.change).toHaveBeenCalledTimes(length)
+})
+
+it('reserves space on a settings disclosure for the native keyboard action', () => {
+  const { host, plays } = editor()
+  host.querySelector('[data-panel=practice]').click()
+  const summary = host.querySelector('[data-practice=settings] summary')
+  const event = new KeyboardEvent('keydown', { key: ' ', code: 'Space', bubbles: true, cancelable: true })
+  expect(summary.dispatchEvent(event)).toBe(true)
+  expect(plays).toEqual([])
 })
 
 it('changes the live master and restores a local preset without changing GP or requesting input access', () => {

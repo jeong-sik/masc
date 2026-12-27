@@ -4,7 +4,6 @@ import type { ReadonlySignal } from '@preact/signals-react'
 import { html } from '../../../lib/html'
 import type { PictureId } from '../../../lib/picture-names'
 import { chatPictureAddress } from '../../../routes/router'
-import { keeperPath } from '../../../routes/paths'
 import { amount as digits } from '../../../flow-views/kit/words'
 import { waitingText } from '../../../flow-views/waiting'
 import { DayBars, Face, TurnStatus } from './look-parts'
@@ -45,7 +44,7 @@ export function KeeperCard({ picture, keeper, scene, clock, until, faces }: {
   readonly until: number | null
   readonly faces: Faces
 }) {
-  const chat = chatPictureAddress({ path: keeperPath(keeper.name, 'chat'), query: {} }, picture)
+  const chat = chatPictureAddress(keeper.name, {}, picture)
   const group = scene.groups.find(({ id }) => id === keeper.group)?.name ?? keeper.group
   return html`
     <header className="lk-head">

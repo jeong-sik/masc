@@ -82,6 +82,9 @@ presentation = '''{"description":"여러 채널의 방송 편성과 출연자, �
   {"lane_id":"radio/air","path":["listeners_last_hour_low"],"label":"Last hour lowest","format":"number"},
   {"lane_id":"radio/air","path":["listeners_last_hour_high"],"label":"Last hour highest","format":"number"},
   {"lane_id":"radio/air","path":["listeners_last_hour_average"],"label":"Last hour average","format":"number"},
+  {"lane_id":"radio/air","path":["radio_version"],"label":"Radio, next to this MASC","format":"text"},
+  {"lane_id":"radio/air","path":["radio_published"],"label":"Radio published","format":"text"},
+  {"lane_id":"radio/air","path":["radio_commit"],"label":"Last radio change","format":"text"},
   {"lane_id":"radio/air","path":["receiver_site"],"label":"Public receiver page","format":"text"},
   {"lane_id":"radio/air","path":["receiver_code"],"label":"Public receiver code","format":"text"},
   {"lane_id":"radio/air","path":["receiver_seen_age_s"],"label":"Public receiver seen (s ago)","format":"number"}

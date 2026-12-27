@@ -3,7 +3,7 @@ import type { LookStage } from '../look'
 import type { SceneKeeper } from '../scene'
 import { spreadOf, type Spacing } from './ambient-plan'
 import { canvasDrawing, thingOf, type Paint, type Region } from './canvas'
-import { census, disk, flowCount, flowTitle, font, inView, isLit, label, rect } from './canvas-words'
+import { askDetails, census, disk, flowCount, flowTitle, font, inView, isLit, label, rect } from './canvas-words'
 import { amount, type FontAt } from './words'
 
 export { css } from './canvas'
@@ -64,8 +64,7 @@ function entry(p: Paint, region: Region, style: Atmosphere) {
       break
     case 'ask': {
       const { ask } = region
-      const count = ask.questionCount > 1 ? `   ·   질문 ${amount(ask.questionCount)}개` : ''
-      const by = ask.keeper + count + (ask.canAnswer ? '' : '   ·   읽기 전용')
+      const by = [ask.keeper, askDetails(ask)].filter(Boolean).join('   ·   ')
       label(c, by, rect(x, y + 4, width, 19), text, 14, soft)
       label(c, ask.text, rect(x, y + 23, width, height - 27), headline, 21, selected ? accent : ink, 'left', 'two')
       break

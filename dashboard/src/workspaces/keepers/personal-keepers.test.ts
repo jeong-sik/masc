@@ -1212,12 +1212,18 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
   it('keeps a personal draft and targets only the outcomes of this account on picture changes', async () => {
     authSession.value = makeMaSession('worker')
     const reads: string[] = []
+    let releaseHistory!: () => void
+    const historyGate = new Promise<void>(resolve => { releaseHistory = resolve })
+    const conversations = ['earlier', 'first'].map((id, index) => ({
+      conversation_id: id, provider_account_id: 'pa-claude-1', started_at_ms: 1_700_000_000_000 + index,
+    }))
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       const operation = graphqlOperation(url, init)
       if (operation === 'PersonalKeepersWireListQuery') {
         return jsonResponse({ data: { personalKeepers: [
           { keeperId: 'alpha', engineName: 'kp-alpha', runtimeId: 'rt-claude-sonnet', readers: 'OWNER_ONLY' },
+          { keeperId: 'beta', engineName: 'kp-beta', runtimeId: 'rt-claude-sonnet', readers: 'OWNER_ONLY' },
         ] } })
       }
       if (operation === 'PersonalKeepersWireProviderAccountsQuery') {
@@ -1225,10 +1231,21 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
       }
       if (operation === 'IntegrationsReadQuery') return jsonResponse({ data: { personIntegrations: [] } })
       reads.push(url)
+      if (url === '/api/v1/auth/keepers/conversation?keeper_id=beta') {
+        return jsonResponse({ keeper_id: 'beta', conversation_id: null, current_conversation_id: null, conversations: [], turns: [] })
+      }
+      if (url === '/api/v1/auth/keepers/conversation?keeper_id=alpha&conversation_id=earlier') {
+        await historyGate
+        return jsonResponse({
+          keeper_id: 'alpha', conversation_id: 'earlier', current_conversation_id: 'first', conversations,
+          turns: [
+            { message: '실패', asked_at_ms: 1_700_000_000_001, outcome: 'answered', text: '이전 답변', model: 'example', answered_at_ms: 1_700_000_000_002 },
+          ],
+        })
+      }
       if (url === '/api/v1/auth/keepers/conversation?keeper_id=alpha') {
         return jsonResponse({
-          keeper_id: 'alpha', conversation_id: 'first', current_conversation_id: 'first',
-          conversations: [{ conversation_id: 'first', provider_account_id: 'pa-claude-1', started_at_ms: 1_700_000_000_000 }],
+          keeper_id: 'alpha', conversation_id: 'first', current_conversation_id: 'first', conversations,
           turns: [
             { message: '실패', asked_at_ms: 1_700_000_000_001, outcome: 'answered', text: '실패', model: 'example', answered_at_ms: 1_700_000_000_002 },
             { message: '실패', asked_at_ms: 1_700_000_000_003, outcome: 'unrecorded', model_may_have_read: true },
@@ -1259,6 +1276,29 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
     expect(view.getByLabelText('개인 Keeper 메시지 입력')).toBe(composer)
     expect(composer.value).toBe('전송 전')
     expect(reads).toEqual(['/api/v1/auth/keepers/conversation?keeper_id=alpha'])
+
+    choose('ink')
+    fireEvent.click(view.container.querySelector('[data-conversation-id="earlier"] .kp-ma-conv-select')!)
+    expect(marked()).toBeNull()
+    expect(view.container.querySelector('.kp-chat-jump')).toBeNull()
+    releaseHistory()
+    const answer = await view.findByText('이전 답변')
+    expect(marked()).toBe(answer.closest('article'))
+    const target = answer.closest('article')!
+    target.scrollIntoView = vi.fn()
+    fireEvent.click(view.container.querySelector('.kp-chat-jump')!)
+    expect(document.activeElement).toBe(target)
+    expect(target.scrollIntoView).toHaveBeenCalledOnce()
+    fireEvent.click(view.container.querySelector('.kp-roster-row[data-keeper="beta"]')!)
+    await view.findByTestId('ma-conversation-empty')
+    expect(currentRoute.value.path).toBe('/keepers/beta/chat')
+    expect(currentRoute.value.query).toEqual({ scope: 'personal' })
+    expect(marked()).toBeNull()
+    expect(reads).toEqual([
+      '/api/v1/auth/keepers/conversation?keeper_id=alpha',
+      '/api/v1/auth/keepers/conversation?keeper_id=alpha&conversation_id=earlier',
+      '/api/v1/auth/keepers/conversation?keeper_id=beta',
+    ])
   })
 
   it('sends the displayed conversation and keeps the draft when another tab starts one', async () => {
@@ -1336,6 +1376,8 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
     authSession.value = makeMaSession('worker', 'acct-alice', 'csrf-alice')
     let turnAttempt = 0
     let convReads = 0
+    let finishRetry!: () => void
+    const retry = new Promise<void>(resolve => { finishRetry = resolve })
 
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
@@ -1373,6 +1415,7 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
         if (turnAttempt === 1) {
           return jsonResponse({ error: 'No quota left.', code: 'no_quota' }, 429)
         }
+        await retry
         return jsonResponse({
           keeper_id: 'alice-ephemeral',
           runtime_id: 'rt-claude-sonnet',
@@ -1383,7 +1426,7 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
       throw new Error(`Unexpected request: ${method} ${url}`)
     }))
 
-    const view = render(html`<${RoutedScreen} screen=${KeepersWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    const view = render(html`<${RoutedScreen} screen=${KeepersWorkspace} subroute="" onNavigate=${navigate} onInspect=${vi.fn()} />`)
     await waitFor(() => {
       expect(view.getByTestId('ma-conversation-empty')).toBeTruthy()
     })
@@ -1402,11 +1445,29 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
     // 2. Retry succeeds with ephemeral (unrecorded) answer -> clears draft and displays honest ephemeral card
     const send = view.getByTestId('ma-send-turn-btn') as HTMLButtonElement
     await waitFor(() => expect(send.disabled).toBe(false))
+    const choose = (id: string) => fireEvent.change(view.getByRole('combobox', { name: '대화 그림' }), { target: { value: id } })
+    const marked = () => view.container.querySelector('[data-chat-landmark]')
+    choose('dusk')
+    expect(marked()).toBeNull()
     fireEvent.click(send)
+    const pending = await view.findByTestId('ma-turn-pending')
+    expect(marked()).toBe(pending.querySelector('[role=status]'))
+    choose('glass')
+    expect(marked()).toBe(pending.querySelector('[data-role=user]'))
+    choose('ink')
+    expect(marked()).toBeNull()
+    finishRetry()
     await waitFor(() => {
       expect(view.getByTestId('ma-ephemeral-reply').textContent).toContain('One-shot ephemeral reply')
       expect(view.getByTestId('ma-ephemeral-reply').textContent).toContain('일회성 응답 (미저장)')
     })
+    await waitFor(() => expect(view.queryByTestId('ma-turn-pending')).toBeNull())
+    const ephemeral = view.getByTestId('ma-ephemeral-reply')
+    expect(marked()).toBe(ephemeral.querySelector('[data-role=assistant]'))
+    choose('glass')
+    expect(marked()).toBe(ephemeral.querySelector('[data-role=user]'))
+    choose('dusk')
+    expect(marked()).toBeNull()
     expect((view.getByLabelText('개인 Keeper 메시지 입력') as HTMLTextAreaElement).value).toBe('')
 
     // 3. Account switch (acct-alice -> acct-bob) remounts workspace, purges Alice's ephemeral reply & loads Bob's keeper

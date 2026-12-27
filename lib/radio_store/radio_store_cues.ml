@@ -49,7 +49,7 @@ let prepare db (ctx : Clock.context) ~live ~current ~outputs ~returns =
     | None -> Ok false
     | Some (mic, back) ->
       let returns line = if String.equal line mic then Some back else None in
-      let+ posted = Signals.prepare_shift db ~channel ~start ~until ~host (payload shift) ~returns ~at:ctx.at in
+      let+ posted = Signals.prepare_shift ~interruptible:true db ~channel ~start ~until ~host (payload shift) ~returns ~at:ctx.at in
       Option.fold ~none:false ~some:(fun (p : Signals.posted) -> p.wakes) posted
 
 let remaining_seconds (ctx : Clock.context) =

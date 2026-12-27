@@ -248,7 +248,8 @@ class ReleaseGcTests(unittest.TestCase):
         repo = self.base / "source"
         (repo / "scripts/lib").mkdir(parents=True)
         shutil.copyfile(ROOT / "scripts/install-radio.py", repo / "scripts/install-radio.py")
-        shutil.copyfile(ROOT / "scripts/lib/stable_executable.py", repo / "scripts/lib/stable_executable.py")
+        for name in ("stable_executable.py", "radio-source-id.sh"):
+            shutil.copyfile(ROOT / "scripts/lib" / name, repo / "scripts/lib" / name)
         shutil.copytree(ROOT / "addons/radio", repo / "addons/radio",
                         ignore=shutil.ignore_patterns("__pycache__"))
         shutil.copyfile(ROOT / "addons/protocol.py", repo / "addons/protocol.py")

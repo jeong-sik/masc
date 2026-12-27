@@ -254,3 +254,103 @@ Proof.
       first [split; [exact H | reflexivity] | discriminate H].
   - intros [U H]. rewrite U, H. reflexivity.
 Qed.
+
+(** Recheck the letter under the station writer. An optional story hint
+    can disappear while the presenter is busy, but the station must
+    retry the original letter once a receiver might have seen it. *)
+Inductive instruction := Keep_waiting | Send | Omit_story.
+Inductive release := Leave | Original | Without_story.
+
+Definition release_call (action : instruction) (fresh story unsent : bool) : release :=
+  if fresh then
+    match action with
+    | Keep_waiting => Leave
+    | Send => Original
+    | Omit_story => if story && unsent then Without_story else Original
+    end
+  else Leave.
+
+Theorem a_changed_request_cannot_be_sent :
+  forall action story unsent, release_call action false story unsent = Leave.
+Proof. reflexivity. Qed.
+
+Theorem only_an_unsent_story_hint_can_be_removed :
+  forall action fresh story unsent,
+    release_call action fresh story unsent = Without_story ->
+    fresh = true /\ story = true /\ unsent = true /\ action = Omit_story.
+Proof.
+  intros [] [] [] []; cbn; intuition discriminate.
+Qed.
+
+From Stdlib Require Import Arith String.
+
+(** Each receiver has one physical destination. Several roles can name
+    that same line. The store supplies requests in priority order. *)
+Section Dispatch.
+Variable A : Type.
+Variable line : A -> string.
+
+Fixpoint batch (ordered : list A) (busy : list string) (free : nat) {struct ordered} : list A :=
+  match ordered, free with
+  | [], _ | _, O => []
+  | item :: rest, S remaining =>
+      if existsb (String.eqb (line item)) busy
+      then batch rest busy free
+      else item :: batch rest (line item :: busy) remaining
+  end.
+
+Lemma line_busy :
+  forall item busy,
+    existsb (String.eqb (line item)) busy = true <-> In (line item) busy.
+Proof.
+  intros item busy. rewrite existsb_exists. split.
+  - intros [other [H E]]. apply String.eqb_eq in E. now subst other.
+  - intro H. exists (line item). split; [exact H|apply String.eqb_refl].
+Qed.
+
+Theorem a_batch_leaves_busy_lines_alone :
+  forall ordered busy free destination,
+    In destination (map line (batch ordered busy free)) -> ~ In destination busy.
+Proof.
+  induction ordered as [|item rest IH]; intros busy [|remaining] destination H;
+    try (cbn in H; contradiction).
+  cbn [batch] in H. destruct (existsb (String.eqb (line item)) busy) eqn:E.
+  - exact (IH busy (S remaining) destination H).
+  - cbn [map] in H. destruct H as [H|H].
+    + subst destination. intro B. apply (proj2 (line_busy item busy)) in B. congruence.
+    + intro B. apply (IH (line item :: busy) remaining destination H).
+      right. exact B.
+Qed.
+
+Theorem one_call_per_destination :
+  forall ordered busy free, NoDup (map line (batch ordered busy free)).
+Proof.
+  induction ordered as [|item rest IH]; intros busy [|remaining]; try solve [constructor].
+  cbn [batch]. destruct (existsb (String.eqb (line item)) busy).
+  - apply IH.
+  - cbn [map]. constructor.
+    + intro H. apply (a_batch_leaves_busy_lines_alone rest (line item :: busy) remaining (line item) H).
+      left. reflexivity.
+    + apply IH.
+Qed.
+
+Theorem the_first_waiting_call_has_priority :
+  forall item rest busy free,
+    ~ In (line item) busy ->
+    batch (item :: rest) busy (S free) =
+      item :: batch rest (line item :: busy) free.
+Proof.
+  intros item rest busy free H. cbn [batch].
+  destruct (existsb (String.eqb (line item)) busy) eqn:E; [|reflexivity].
+  apply line_busy in E. contradiction.
+Qed.
+
+Theorem the_batch_fits_the_available_lines :
+  forall ordered busy free, List.length (batch ordered busy free) <= free.
+Proof.
+  induction ordered as [|item rest IH]; intros busy [|remaining]; try apply Nat.le_0_l.
+  cbn [batch]. destruct (existsb (String.eqb (line item)) busy).
+  - apply IH.
+  - cbn [List.length]. apply (proj1 (Nat.succ_le_mono _ _)). apply IH.
+Qed.
+End Dispatch.

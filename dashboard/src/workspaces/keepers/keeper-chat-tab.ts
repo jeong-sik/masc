@@ -384,7 +384,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
     activeTurn: !turn.isObserved || !turn.isWorking ? null : isTurnCardShown ? 'live-card' : 'progress',
     failedCard: isTurnCardShown && Boolean(turn.failure),
     hasQueue: queue.read?.kind === 'ready' && queue.read.operations.length > 0,
-  }))
+  }), scroll.onScroll)
   const isLoading = history.isLoading || messages.isSwitching
   const rowCount = shown.visible.length
   useFollowTail(scroll, {

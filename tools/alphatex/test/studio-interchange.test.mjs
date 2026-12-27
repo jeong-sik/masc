@@ -18,6 +18,30 @@ const xml = `<?xml version="1.0" encoding="UTF-8"?>
   </measure></part>
 </score-partwise>`
 
+test('only a GP copy accepts written harmony and maps the choice onto every performance', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'masc-gp-harmony-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const run = request => studioCommand(root, request)
+  const { score } = readScore(':1 0.1 | 0.1')
+  score.masterBars[0].isRepeatStart = true
+  score.masterBars[1].repeatCount = 2
+  const data = Buffer.from(new exporter.Gp7Exporter().export(score)).toString('base64')
+  const original = { op: 'import', name: 'Study.gp', data }
+  const choice = { tonic: 'C', scale: 'dorian', chord: 'Cm7' }
+  const row = { index: 1, ...choice }
+  const save = { ...original, gpCopy: true, gpHarmony: [row] }
+  await assert.rejects(run({ ...original, gpHarmony: [row] }))
+  for (const gpHarmony of [[row, row], [{ ...row, index: 4 }], [{ ...row, chord: 'unknown' }]])
+    await assert.rejects(run({ ...save, gpHarmony }))
+  assert.equal((await run({ op: 'list' })).projects.length, 0)
+  const { id } = await run(save)
+  const project = await run({ op: 'open', id })
+  assert.deepEqual(project.bars.map(bar => bar.index), [0, 1, 0, 1])
+  assert.deepEqual(project.sheet.sections, project.bars.filter(bar => bar.index === 1)
+    .map(bar => ({ startTick: bar.tick, endTick: bar.end, ...choice })))
+  assert.equal(project.source.data, data)
+})
+
 test('the library can reopen each saved GP copy by its own title without renaming the score', async t => {
   const root = await mkdtemp(join(tmpdir(), 'masc-studio-gp-copy-'))
   t.after(() => rm(root, { recursive: true, force: true }))

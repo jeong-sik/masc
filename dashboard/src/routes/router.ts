@@ -780,12 +780,13 @@ export function chatPictureOf(query: ResolvedRoute['query']): PictureId | null {
   return pictureId(query.chatPicture)
 }
 
-/** A chat presentation is part of the link. It does not set the dashboard theme. */
-export function chatPictureAddress(route: Pick<ResolvedRoute, 'path' | 'query'>, picture: PictureId | null): string {
-  const query = { ...route.query }
+/** A roster can show a conversation at /keepers before the reader picks a row.
+ * A picture link always names the actual Keeper, even if the roster changes. */
+export function chatPictureAddress(keeper: string, current: ResolvedRoute['query'], picture: PictureId | null): string {
+  const query = { ...current }
   if (picture === null) delete query.chatPicture
   else query.chatPicture = picture
-  return routeAddress({ path: route.path, query })
+  return routeAddress({ path: keeperPath(keeper, 'chat'), query })
 }
 
 /** One Keeper's screen. The name alone can also identify an Operator Keeper, so the address keeps

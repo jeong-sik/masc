@@ -11,6 +11,8 @@ related: ["every-add-on-worker-runs-in-ocaml-and-calls-the-extracted-proofs"]
 # RFC: masc 를 설치하면 깔려 있는 방송국이 따라 올라간다
 
 > 2026-12-24: `install-radio.py upgrade`(4.1)와 활성 링크(4.2)는 만들지 않는다. 컨트롤러는 `RFC-every-add-on-worker-runs-in-ocaml-and-calls-the-extracted-proofs` §3.1 대로 masc 가 싣는다. 방송국 서비스와 공개 수신기가 스스로 갈아타는 부분(4.3, 4.4)은 남는다. 무엇을 보고 새 판인지 알지는 그 RFC 의 8층에서 정한다.
+>
+> 2026-12-27: 깔린 방송국이 이 masc 의 라디오와 같은 판인지는 카드에 보인다. 게시기가 라디오 소스의 이름을 패키지에 적고(`source.json`), masc 는 자기가 빌드된 소스의 이름을 작업자에게 넘긴다(`MASC_RADIO_SOURCE`). 두 이름은 `scripts/lib/radio-source-id.sh` 하나가 만든다. 보이기만 하고 아무것도 바꾸지 않는다.
 
 ## 0. 요약
 

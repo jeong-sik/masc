@@ -58,7 +58,7 @@ function alternatives(group, count) {
   return plans[0]
 }
 
-function place(group, count, fingers) {
+export function placeFingers(group, count, fingers) {
   const until = Array(count).fill(0)
   // Most phrases need only the first available position. Explore other
   // choices only for a connected passage where this leaves a note out.
@@ -98,12 +98,12 @@ export function fingersFor(notes, instrument, strings) {
     }).sort((a, b) => a.fret - b.fret)
     if (!choices.length) continue
     if (group.length && end <= note.tick) {
-      place(group, count, fingers)
+      placeFingers(group, count, fingers)
       group.length = 0
     }
     group.push({ note, choices })
     end = Math.max(end, endOf(note))
   }
-  place(group, count, fingers)
+  placeFingers(group, count, fingers)
   return fingers
 }

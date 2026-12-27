@@ -54,6 +54,37 @@ async function readChat(chat) {
   })
 }
 
+// Keep the device and viewport fixed. A short viewport can switch the shell
+// to the phone layout and replace the toolbar under a pending scroll.
+async function checkReadingPosition(page, visit) {
+  await visit(keeperPath('mist', 'chat'), '.kp-chat-feed .kp-msg')
+  const chat = page.locator('.kp-chat-main')
+  const field = chat.locator('.kp-chat-picture')
+  const messages = chat.locator('.kp-chat-feed .kp-msg')
+  await messages.nth(23).waitFor()
+  assert.equal(await messages.count(), 24)
+  await page.evaluate(() => document.fonts.ready)
+  const row = await messages.nth(8).elementHandle()
+  await row.evaluate(node => node.scrollIntoView({ block: 'center', behavior: 'instant' }))
+  await chat.getByTestId('chat-scroll-bottom').waitFor()
+  const read = () => row.evaluate(node => ({
+    top: node.getBoundingClientRect().top, scrollTop: node.closest('.kp-chat-list').scrollTop,
+  }))
+  const anchor = await read()
+  assert.ok(anchor.scrollTop > 0)
+  for (const id of ['lodge', 'machine', 'quiet']) {
+    await field.selectOption(id)
+    await page.locator(`.kp-chat-main[data-illustration="${id}"]`).waitFor()
+    await waitForColours(chat)
+    const position = await read()
+    console.info('Reading position', id, anchor, position)
+    assert.deepEqual(position, anchor)
+  }
+  await chat.locator('.kp-chat-jump').press('Enter')
+  await messages.last().and(page.locator('[data-chat-landmark]:focus')).waitFor()
+  assert.ok((await read()).scrollTop > anchor.scrollTop)
+}
+
 export async function checkConversations({ page, mobile, size, visit, choose, capture }) {
   // An explicit picture starts at the Keeper the user opened, even while
   // the server sends the same transcript and the dashboard stays unchanged.
@@ -78,6 +109,8 @@ export async function checkConversations({ page, mobile, size, visit, choose, ca
       assert.equal(await field.inputValue(), '')
     }
   } else {
+    await checkReadingPosition(page, visit)
+    await visit(ROUTE.lanes, '[data-testid=lanes-spotlight-card-dawn]')
     await page.getByRole('button', { name: '그림 선택' }).click()
     await page.getByTestId('lanes-look-lodge').click()
     const frame = page.getByTestId('lanes-look')
@@ -150,40 +183,8 @@ export async function checkConversations({ page, mobile, size, visit, choose, ca
     await capture(page, size + '-conversation-' + id)
   }
 
-  const viewport = page.viewportSize()
-  if (!mobile) {
-    // Make the transcript taller than its viewport. Changing the marked
-    // record must leave the reader where they stopped.
-    await page.setViewportSize({ width: viewport.width, height: 500 })
-    const list = chat.locator('.kp-chat-list')
-    const reading = () => list.evaluate(el => ({
-      top: el.scrollTop,
-      height: el.clientHeight,
-      content: el.scrollHeight,
-      focus: document.activeElement?.className,
-      rows: [...el.querySelector('.kp-chat-feed').children].map(row => [
-        row.dataset.role ?? row.tagName, row.offsetTop, row.offsetHeight,
-      ]),
-    }))
-    console.info('Transcript after resizing', JSON.stringify(await reading()))
-    const anchor = await list.evaluate(el => {
-      el.scrollTop = (el.scrollHeight - el.clientHeight) / 2
-      return el.scrollTop
-    })
-    assert.ok(anchor > 0)
-    for (const id of ['lodge', 'machine', 'quiet']) {
-      console.info('Transcript before selection', id, JSON.stringify(await reading()))
-      await field.selectOption(id)
-      await waitForPicture(id)
-      await waitForColours(chat)
-      const after = await reading()
-      console.info('Transcript after selection', id, anchor, JSON.stringify(after))
-      assert.equal(after.top, anchor)
-    }
-    await chat.locator('.kp-chat-jump').press('Enter')
-    await chat.locator('[data-role=assistant][data-chat-landmark]:focus').waitFor()
-    assert.ok(await list.evaluate((el, last) => el.scrollTop > last, anchor))
-  } else {
+  if (mobile) {
+    const viewport = page.viewportSize()
     await page.setViewportSize({ width: 320, height: 568 })
     await field.selectOption('lodge')
     await waitForPicture('lodge')
@@ -192,8 +193,8 @@ export async function checkConversations({ page, mobile, size, visit, choose, ca
     console.info('Small phone chat', JSON.stringify(small))
     assert(!small.overflow && !small.outside && !small.overlap)
     await capture(page, 'small-conversation-lodge')
+    await page.setViewportSize(viewport)
   }
-  await page.setViewportSize(viewport)
   await field.selectOption('lodge')
   await waitForPicture('lodge')
   const saved = await field.inputValue()

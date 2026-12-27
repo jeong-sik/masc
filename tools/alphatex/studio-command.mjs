@@ -5,6 +5,7 @@ import { basename, extname, isAbsolute, join } from 'node:path'
 import { checkedAudioEdit, fullAudioEdit, importStudioAudio, renderStudioAudio, zoomStudioAudio } from './studio-audio.mjs'
 import { importMidiSource, midiSourceInfo } from './midi-source.mjs'
 import { checkedSheet, keepStaves, storedSheet } from './studio-sheet.mjs'
+import { copySheet } from './studio-web/gp-harmony.mjs'
 import { nativeCommand, nativeEntries } from './studio-native.mjs'
 import { recordStudioDiagnostic } from './studio-diagnostics.mjs'
 import { blankBacking, importBacking } from './studio-import.mjs'
@@ -167,6 +168,8 @@ async function copyTitle(root, title) {
 }
 
 async function createProject(root, request, fork = null, markSaveEffect) {
+  if (request.gpHarmony !== undefined && (fork || request.op !== 'import' || request.gpCopy !== true))
+    throw fault('invalid', '기보 사본을 저장할 때만 마디별 음계를 지정할 수 있습니다.')
   const id = randomUUID()
   let sourceName = null, original = null, backing
   if (fork) {
@@ -195,7 +198,7 @@ async function createProject(root, request, fork = null, markSaveEffect) {
   const info = { id, kind: backing.kind, title: backing.title, sourceName,
     ...(backing.warnings ? { warnings: backing.warnings } : {}),
     ...(backing.trackNames ? { trackNames: backing.trackNames, bars: backing.bars } : {}) }
-  const notation = storedSheet(fork?.sheet)
+  const notation = storedSheet(request.gpHarmony === undefined ? fork?.sheet : copySheet(request.gpHarmony, backing.bars))
   const projection = describePerformance({ ...info, ...notation }, source, fork?.sounds)
   const parts = fork?.parts ?? (request.op === 'new' ? [firstPart(request.instrument)] : [])
   validatePartRoutes(parts, projection.tracks)

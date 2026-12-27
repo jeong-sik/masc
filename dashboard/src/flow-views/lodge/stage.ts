@@ -3,7 +3,7 @@ import type { Box } from '../look'
 import { mark } from '../kit/ambient'
 import { pine } from '../kit/ambient-colours'
 import { thingOf, type Paint, type Region } from '../kit/canvas'
-import { census, disk, flowCount, flowTitle, font, inView, isLit, label, rect } from '../kit/canvas-words'
+import { askDetails, census, disk, flowCount, flowTitle, font, inView, isLit, label, rect } from '../kit/canvas-words'
 import { amount } from '../kit/words'
 import type { Programme } from './plan'
 
@@ -42,9 +42,9 @@ function place(p: Paint, r: Region) {
   switch (r.kind) {
     case 'ask': {
       const { ask } = r
-      const info = ask.canAnswer ? '질문 ' + amount(ask.questionCount) : '읽기 전용'
+      const info = askDetails(ask)
       label(c, ask.keeper, rect(x + 16, y + 12, inner, 19), body, 14, soft, 'left', 'name')
-      label(c, ask.text, rect(x + 16, y + 33, inner, height - 66), title, 17, colour, 'left', 'two')
+      label(c, ask.text, rect(x + 16, y + 33, inner, height - (info ? 66 : 45)), title, 17, colour, 'left', 'two')
       label(c, info, rect(x + 16, y + height - 29, inner, 20), body, 13, accent, 'right')
       break
     }
@@ -89,7 +89,7 @@ export function show(p: Paint, layout: Programme, poster: HTMLImageElement) {
   if (inView(p, screen)) proscenium(c, screen, poster)
   const issues = failures !== null && failures > 0
   const routes = scene.flows === null ? '흐름 미확인' : `흐름 ${amount(scene.flows.length)}개`
-  caption(c, transmissions, '전송 기록', issues ? `${routes}   ·   미전달 기록 ${amount(failures)}개` : routes, issues)
+  caption(c, transmissions, '전송 기록', issues ? `${routes}   ·   미전달 흐름 ${amount(failures)}개` : routes, issues)
   caption(c, questions, '열린 질문', scene.asks === null ? '질문 미확인' : `${amount(scene.asks.length)}건`)
   caption(c, people, '심야극장', scene.keepers.length ? census(scene) : 'Keeper가 없습니다')
   for (const r of layout.regions) if (inView(p, r)) place(p, r)

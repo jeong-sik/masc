@@ -48,6 +48,7 @@ type stop =
 | Primary_returned
 | Out_of_attempts
 | Closed
+| In_flight
 
 type state =
 | Waiting
@@ -187,85 +188,99 @@ let restorable again c why =
      | Superseded -> again
      | Primary_returned -> false
      | Out_of_attempts -> false
-     | Closed -> false)
+     | Closed -> false
+     | In_flight -> false)
   | Script_changes ->
     (match why with
      | Superseded -> again
      | Primary_returned -> false
      | Out_of_attempts -> false
-     | Closed -> false)
+     | Closed -> false
+     | In_flight -> false)
   | Script_queued ->
     (match why with
      | Superseded -> again
      | Primary_returned -> false
      | Out_of_attempts -> false
-     | Closed -> false)
+     | Closed -> false
+     | In_flight -> false)
   | Break_due ->
     (match why with
      | Superseded -> false
      | Primary_returned -> true
      | Out_of_attempts -> false
-     | Closed -> false)
+     | Closed -> false
+     | In_flight -> false)
   | Break_reminder ->
     (match why with
      | Superseded -> false
      | Primary_returned -> true
      | Out_of_attempts -> false
-     | Closed -> false)
+     | Closed -> false
+     | In_flight -> false)
   | Shift_prepare ->
     (match why with
      | Superseded -> again
      | Primary_returned -> false
      | Out_of_attempts -> false
-     | Closed -> false)
+     | Closed -> false
+     | In_flight -> false)
   | Shift_start ->
     (match why with
      | Superseded -> again
      | Primary_returned -> false
      | Out_of_attempts -> false
-     | Closed -> false)
+     | Closed -> false
+     | In_flight -> false)
   | Shift_closing ->
     (match why with
      | Superseded -> again
      | Primary_returned -> false
      | Out_of_attempts -> false
-     | Closed -> false)
+     | Closed -> false
+     | In_flight -> false)
   | Shift_invite ->
     (match why with
      | Superseded -> again
      | Primary_returned -> false
      | Out_of_attempts -> false
-     | Closed -> false)
+     | Closed -> false
+     | In_flight -> false)
   | Standby_offer ->
     (match why with
      | Superseded -> again
      | Primary_returned -> false
      | Out_of_attempts -> false
-     | Closed -> false)
+     | Closed -> false
+     | In_flight -> false)
   | Panel_ask ->
     (match why with
      | Superseded -> again
      | Primary_returned -> false
      | Out_of_attempts -> false
-     | Closed -> false)
+     | Closed -> false
+     | In_flight -> false)
   | Panel_reply ->
     (match why with
      | Superseded -> again
      | Primary_returned -> false
      | Out_of_attempts -> false
-     | Closed -> false)
+     | Closed -> false
+     | In_flight -> false)
   | Newsroom_brief ->
     (match why with
      | Superseded -> again
      | Primary_returned -> false
      | Out_of_attempts -> false
-     | Closed -> false)
+     | Closed -> false
+     | In_flight -> false)
   | Listener_request ->
     (match why with
      | Superseded -> again
      | Primary_returned -> false
      | Out_of_attempts -> false
-     | Closed -> false)
+     | Closed -> false
+     | In_flight -> false)
 
 type request =
 | Leaves
@@ -323,12 +338,33 @@ let story_cue c =
   | Newsroom_brief -> false
   | Listener_request -> false
 
-(** val added : call -> signal **)
+(** val preparation : call -> bool **)
 
-let added c =
+let preparation c =
+  match c.cl_kind with
+  | Script_review -> false
+  | Script_changes -> false
+  | Script_queued -> false
+  | Break_due -> false
+  | Break_reminder -> false
+  | Shift_prepare -> true
+  | Shift_start -> false
+  | Shift_closing -> false
+  | Shift_invite -> false
+  | Standby_offer -> false
+  | Panel_ask -> false
+  | Panel_reply -> false
+  | Newsroom_brief -> false
+  | Listener_request -> false
+
+(** val added : bool -> call -> signal **)
+
+let added interruptible c =
   { sg_call = c; sg_state = Waiting; sg_attempts = 0; sg_live_from =
     (if (&&) (private_ask c) (negb c.cl_early) then Some 0 else None);
-    sg_unsent = ((||) (private_ask c) (story_cue c)) }
+    sg_unsent =
+    ((||) ((||) (private_ask c) (story_cue c))
+      ((&&) interruptible (preparation c))) }
 
 (** val on_the_return : call -> bool **)
 
@@ -372,7 +408,8 @@ let needed = function
       | Superseded -> true
       | Primary_returned -> false
       | Out_of_attempts -> false
-      | Closed -> false)
+      | Closed -> false
+      | In_flight -> false)
    | Delivered -> false)
 | None -> true
 
@@ -499,7 +536,8 @@ let settles definitive s =
         | Newsroom_brief -> false
         | Listener_request -> false)
      | Out_of_attempts -> false
-     | Closed -> false)
+     | Closed -> false
+     | In_flight -> (&&) definitive (preparation s.sg_call))
   | Delivered -> false
 
 (** val most_failures : int **)
@@ -583,7 +621,8 @@ let opened s =
               | Superseded -> Goes_live
               | Primary_returned -> Stays
               | Out_of_attempts -> Goes_live
-              | Closed -> Stays)
+              | Closed -> Stays
+              | In_flight -> Stays)
            | Delivered -> Stays))
   else Not_early
 
@@ -679,19 +718,22 @@ let paused s why =
      | Superseded -> false
      | Primary_returned -> true
      | Out_of_attempts -> false
-     | Closed -> false)
+     | Closed -> false
+     | In_flight -> false)
   | Break_reminder ->
     (match why with
      | Superseded -> false
      | Primary_returned -> true
      | Out_of_attempts -> false
-     | Closed -> false)
+     | Closed -> false
+     | In_flight -> false)
   | Shift_prepare ->
     (match why with
      | Superseded -> true
      | Primary_returned -> false
      | Out_of_attempts -> false
-     | Closed -> false)
+     | Closed -> false
+     | In_flight -> false)
   | Shift_start -> false
   | Shift_closing -> false
   | Shift_invite -> false
@@ -707,7 +749,8 @@ let paused s why =
      | Superseded -> true
      | Primary_returned -> false
      | Out_of_attempts -> false
-     | Closed -> false)
+     | Closed -> false
+     | In_flight -> false)
   | Listener_request -> false
 
 (** val watched : bool -> signal -> watch **)
@@ -716,9 +759,24 @@ let watched holds s =
   if stands holds s.sg_call.cl_kind
   then (match s.sg_state with
         | Waiting -> Unconfirmed
-        | Stopped why -> if paused s why then Paused else Forgotten
+        | Stopped why ->
+          if paused s why
+          then Paused
+          else if settles true s then Unconfirmed else Forgotten
         | Delivered -> Forgotten)
   else Forgotten
+
+type interruption_of_preparation =
+| No_interruption
+| Never_sent
+| Await_receipt
+
+(** val interrupt : int -> signal -> interruption_of_preparation **)
+
+let interrupt attempt s =
+  if (&&) ((&&) (waits s) (preparation s.sg_call)) ((=) s.sg_attempts attempt)
+  then if s.sg_unsent then Never_sent else Await_receipt
+  else No_interruption
 
 type notice =
 | From_wire
@@ -782,7 +840,8 @@ let earlier_wait newest older = function
    | Superseded -> Some (if (<=) older newest then older else newest)
    | Primary_returned -> None
    | Out_of_attempts -> None
-   | Closed -> None)
+   | Closed -> None
+   | In_flight -> None)
 | Delivered -> None
 
 (** val absence : call -> bool **)
@@ -855,7 +914,8 @@ let pursue waiting after_song same = function
       | Superseded -> if same then Leave_alone else Call_once
       | Primary_returned -> Leave_alone
       | Out_of_attempts -> Leave_alone
-      | Closed -> Leave_alone)
+      | Closed -> Leave_alone
+      | In_flight -> Leave_alone)
    | Delivered -> Check_receipt)
 | None -> if (&&) waiting (negb after_song) then Leave_alone else Call_once
 

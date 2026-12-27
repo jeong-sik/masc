@@ -1,4 +1,12 @@
 
+(** val existsb : ('a1 -> bool) -> 'a1 list -> bool **)
+
+let existsb f =
+  let rec existsb0 = function
+  | [] -> false
+  | a :: l0 -> (||) (f a) (existsb0 l0)
+  in existsb0
+
 (** val filter : ('a1 -> bool) -> 'a1 list -> 'a1 list **)
 
 let filter f =
@@ -207,3 +215,40 @@ let unsent_yet unsent = function
 | O_refused -> false
 | O_unknown -> false
 | O_never_left -> unsent
+
+type instruction =
+| Keep_waiting
+| Send
+| Omit_story
+
+type release =
+| Leave
+| Original
+| Without_story
+
+(** val release_call : instruction -> bool -> bool -> bool -> release **)
+
+let release_call action fresh story unsent =
+  if fresh
+  then (match action with
+        | Keep_waiting -> Leave
+        | Send -> Original
+        | Omit_story -> if (&&) story unsent then Without_story else Original)
+  else Leave
+
+(** val batch :
+    ('a1 -> string) -> 'a1 list -> string list -> int -> 'a1 list **)
+
+let batch line =
+  let rec batch0 ordered busy free =
+    match ordered with
+    | [] -> []
+    | item :: rest ->
+      ((fun z s n -> if n <= 0 then z () else s (n - 1))
+         (fun _ -> [])
+         (fun remaining ->
+         if existsb ((=) (line item)) busy
+         then batch0 rest busy free
+         else item :: (batch0 rest ((line item) :: busy) remaining))
+         free)
+  in batch0

@@ -37,10 +37,7 @@ export async function withFlowReadings(page, origin) {
   })
 }
 
-export async function checkFlowOrders(page, capture) {
-  const open = page.getByRole('button', { name: '그림 선택' })
-  await open.click()
-  const picker = page.getByRole('group', { name: '모습', exact: true })
+async function measurePicker(page, picker) {
   await picker.waitFor()
   await page.evaluate(() => document.fonts.ready)
   await picker.evaluate(async root => {
@@ -59,8 +56,36 @@ export async function checkFlowOrders(page, capture) {
     })
     return { tiles: tiles.length, clipped: clipped.length, overflow: root.scrollWidth - root.clientWidth }
   })
-  console.info('Flow picker', captions)
+  console.info('Flow picker', page.viewportSize(), captions)
   assert.deepEqual(captions, { tiles: FLOW_VIEW_IDS.length, clipped: 0, overflow: 0 })
+}
+
+async function checkTemporaryList(page, picker, capture, picture) {
+  const viewport = page.viewportSize()
+  const list = page.getByTestId('lanes-view-flows')
+  await page.setViewportSize({ width: 820, height: 660 })
+  await page.getByTestId('lanes-spotlight-card-dawn').waitFor()
+  assert.equal(await list.getAttribute('aria-pressed'), 'true')
+  await page.getByTestId('lanes-looks').click()
+  await measurePicker(page, picker)
+  assert.equal(await picker.getByTestId('lanes-look-' + picture).getAttribute('aria-pressed'), 'true')
+  await capture(page, 'narrow-flow-picker')
+  await page.keyboard.press('Escape')
+  await picker.waitFor({ state: 'detached' })
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.locator('.lk-wardrobe').waitFor({ state: 'detached' })
+  await list.click()
+  assert.equal(await list.getAttribute('aria-pressed'), 'true')
+  await page.setViewportSize(viewport)
+  await page.locator(`.ln-root[data-look="${picture}"] .lk-stage canvas`).first().waitFor()
+  console.info('Restored picture after narrow and phone lists', picture)
+}
+
+export async function checkFlowOrders(page, capture) {
+  const open = page.getByRole('button', { name: '그림 선택' })
+  await open.click()
+  const picker = page.getByRole('group', { name: '모습', exact: true })
+  await measurePicker(page, picker)
   await capture(page, 'desktop-flow-picker')
   for (const [picture, keeper] of [
     ['quiet', 'moon'], ['city', 'mist'], ['cult', 'moon'], ['ink', 'rain'], ['news', 'rain'], ['lodge', 'tide'],
@@ -92,6 +117,7 @@ export async function checkFlowOrders(page, capture) {
     await capture(page, 'desktop-flow-order-' + picture)
     await page.keyboard.press('Escape')
     await card.waitFor({ state: 'detached' })
+    if (picture === 'lodge') await checkTemporaryList(page, picker, capture, picture)
     await page.getByTestId('lanes-view-flows').click()
     await frame.waitFor({ state: 'detached' })
   }

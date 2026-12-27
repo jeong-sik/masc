@@ -1,5 +1,4 @@
 import type { ChangeEvent } from 'react'
-import { keeperPath } from '../../routes/paths'
 import { chatPictureAddress, chatPictureOf, type ResolvedRoute } from '../../routes/router'
 import type { ChatJump } from './use-chat-landmark'
 import { resolveCopy } from '../../lib/copy'
@@ -14,11 +13,9 @@ export interface ChatPictureChoice {
 export function chatPictureChoice(
   keeper: string, query: ResolvedRoute['query'], navigate: (address: string) => void,
 ): ChatPictureChoice {
-  // A conversation can also be shown beside its roster at /keepers. Give
-  // the link the exact Keeper, even if the roster later changes order.
   return {
     requested: chatPictureOf(query),
-    onSelect: id => navigate(chatPictureAddress({ path: keeperPath(keeper, 'chat'), query }, id)),
+    onSelect: id => navigate(chatPictureAddress(keeper, query, id)),
   }
 }
 
@@ -45,7 +42,7 @@ function ChatPictureSelect({ requested, onSelect, hasJump, describe }: ChatPictu
     <select
       className="kp-chat-picture"
       aria-label="대화 그림"
-      title="이 대화에만 적용"
+      title="이 Keeper의 대화에 적용"
       value=${requested ?? ''}
       onChange=${(event: ChangeEvent<HTMLSelectElement>) => onSelect(pictureId(event.currentTarget.value))}
     >

@@ -409,7 +409,9 @@ export function PersonalKeeperChatPanel(props: PersonalKeeperChatPanelProps) {
   const conversations = conversation?.conversations ?? []
   const turns = conversation?.turns ?? []
   const picture = pictureChoice(props.picture.requested)
-  const { mark, jump } = useChatLandmark(personalLandmark(picture.selected, {
+  // While a different conversation opens the previous rows may still be
+  // visible. They cannot be the destination of a jump in the new one.
+  const { mark, jump } = useChatLandmark(loading ? null : personalLandmark(picture.selected, {
     turns, sending: sendingMessage !== null, ephemeral: ephemeralReply !== null,
   }))
 

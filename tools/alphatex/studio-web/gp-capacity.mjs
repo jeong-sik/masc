@@ -17,7 +17,7 @@ const values = Array.from(figures, ([duration, name]) => [0, 1, 2].flatMap(dots 
   return n * perQuarter % d ? [] : [{ units: Number(n * perQuarter / d), value: { duration: name, dots } }]
 })).flat().sort((a, b) => b.units - a.units)
 
-function ordinary([n, d]) {
+export function ordinaryRests([n, d]) {
   if (n < 0n || n * perQuarter % d) return null
   let left = Number(n * perQuarter / d)
   const result = []
@@ -54,9 +54,9 @@ function mixedTuplets(beats, remaining) {
       const missing = (count - n * units / d % count) % count
       left = subRational(left, [missing * size, units * count])
       if (left[0] < 0n) continue grid
-      for (const value of ordinary([missing, units])) rests.push({ ...value, numerator, denominator })
+      for (const value of ordinaryRests([missing, units])) rests.push({ ...value, numerator, denominator })
     }
-    const tail = ordinary(left)
+    const tail = ordinaryRests(left)
     if (tail) return rests.concat(tail)
   }
   return null
@@ -71,13 +71,13 @@ function planRests(beats, remaining) {
     const numerator = last.tupletNumerator, denominator = last.tupletDenominator
     const count = numerator - group.beats.length
     const [n, d] = length(last)
-    const tail = ordinary(subRational(remaining, [BigInt(count) * n, d]))
+    const tail = ordinaryRests(subRational(remaining, [BigInt(count) * n, d]))
     if (tail) {
       const value = { duration: figures.get(last.duration), dots: last.dots, numerator, denominator }
       return [...Array(count).fill(value), ...tail]
     }
   }
-  return ordinary(remaining) ?? mixedTuplets(beats, remaining)
+  return ordinaryRests(remaining) ?? mixedTuplets(beats, remaining)
 }
 
 function invalid(reason) {

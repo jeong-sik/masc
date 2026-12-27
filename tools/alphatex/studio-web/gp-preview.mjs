@@ -142,12 +142,20 @@ export function previewSurface(host, render, select) {
     drag.last = end.bar
     select({ ...end, anchor: drag.anchor })
   }
-  host.onpointerup = host.onpointercancel = host.onlostpointercapture = e => {
+  host.onpointerup = e => {
+    if (drag?.id === e.pointerId) drag = null
+    if (bars && e.isPrimary && e.pointerType === 'touch') {
+      const selected = hit(e)
+      if (selected) select({ ...selected, anchor: selected.bar })
+    }
+  }
+  host.onpointercancel = host.onlostpointercapture = e => {
     if (drag?.id === e.pointerId) drag = null
   }
-  // A touch drag scrolls the score. A completed tap still picks a symbol.
+  // Some browsers dispatch a MouseEvent (without pointerType) even at
+  // the end of a drag. Only handle non-pointer activation here.
   host.onclick = e => {
-    if (!bars || (e.pointerType && e.pointerType !== 'touch')) return
+    if (!bars || e.detail || e.pointerType) return
     const selected = hit(e)
     if (selected) select({ ...selected, anchor: e.shiftKey ? position.anchor : selected.bar })
   }

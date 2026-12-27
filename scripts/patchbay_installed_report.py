@@ -109,6 +109,8 @@ def installation(evidence, number, record, source):
     desktop = [picture(folder, preset, 'preview', 'IT 스튜디오 미리보기'),
                picture(folder, preset, 'reopened', '저장 후 다시 연 패치')]
     mobile = [picture(folder, preset, f'menu-{key}', text) for key, text in MENUS.items()]
+    panels = [picture(folder, preset, 'panel-320', '자리 이름과 모델 순서'),
+              picture(folder, preset, 'panel-unwired', '필요한 답과 연결 부족 안내')]
     checks = [
         observation('서버의 카드·템플릿과 메뉴 항목', preset, 'no-refused-templates',
                     'server-preset-present', 'menu-matches-catalog'),
@@ -117,6 +119,9 @@ def installation(evidence, number, record, source):
                     'saved-real-submission-source', 'saved-no-retired-port'),
         observation('다시 연 배선', preset, 'reopened-drawing-matches-saved',
                     'reopened-cables-match-saved', 'reopened-patch-disabled'),
+        observation('패널 입력과 선택값 너비', preset, 'panel-1440', 'panel-390', 'panel-320', 'panel-unwired'),
+        observation('자리 이름 편집과 Tab 이동', preset, 'panel-keyboard'),
+        observation('연결 부족 경고 해제와 저장본 유지', preset, 'panel-recovery'),
         observation('재시작 뒤 배선', restart, 'restarted-cables-match-saved', 'restarted-patch-disabled'),
         observation('비활성 예약 연결', restart, 'schedule-tick-accepted', 'schedule-tick-disabled'),
         observation('그룹의 작업 제출 연결', restart, 'group-submission-accepted', 'group-submission-disabled'),
@@ -127,7 +132,7 @@ def installation(evidence, number, record, source):
     done = (record['passed'] is True
             and all(row is not None and row.get('passed') is True and 'failure' not in row
                     for row in (preset, restart))
-            and all(ok for _, ok in checks + menus + desktop + mobile))
+            and all(ok for _, ok in checks + menus + desktop + mobile + panels))
     return f"""<section id="run-{number}">
 <h2>{title} {badge(done, '통과', '미완료')}</h2>
 <ul>{''.join(line for line, _ in checks)}</ul>
@@ -138,6 +143,8 @@ def installation(evidence, number, record, source):
 <p>메뉴 경계, 키보드로 이동한 항목의 노출, Escape를 누른 뒤 초점 복귀를 확인합니다.</p>
 <ul>{''.join(line for line, _ in menus)}</ul>
 <div class="gallery mobile">{''.join(line for line, _ in mobile)}</div></details>
+<details><summary>320px에서 패널 편집과 연결 부족 안내</summary>
+<div class="gallery">{''.join(line for line, _ in panels)}</div></details>
 <p><a href="#top">맨 위로</a></p></section>""", done
 
 

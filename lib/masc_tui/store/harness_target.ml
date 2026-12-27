@@ -40,11 +40,15 @@ let indirect (health : Wire_verification.harness_health) subjects =
       health.recent_verdicts
     |> List.sort_uniq String.compare
   in
-  match hashes, subjects with
-  | [], _ -> No_match
-  | [ hash ], [ Request _ ] -> selected hash
-  | [ hash ], _ when not incomplete -> selected hash
-  | [ _ ], _ | _ :: _ :: _, _ -> Choose_submission
+  match hashes with
+  | [] -> No_match
+  | [ hash ] ->
+      (match subjects with
+       | [ Request _ ] -> selected hash
+       | [] -> No_match
+       | [ Task _ ] | _ :: _ :: _ ->
+           if incomplete then Choose_submission else selected hash)
+  | _ :: _ :: _ -> Choose_submission
 
 let resolve_loaded (model : Model.t) health =
   let work = model.work in

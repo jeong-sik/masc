@@ -1,6 +1,8 @@
 // Write a new score from the editable performance. GP source bytes and
 // the original MIDI events stay in Studio, including controller automation.
-import { Settings, exporter, model } from '@coderline/alphatab'
+import * as engine from '@coderline/alphatab'
+import * as zip from 'fflate'
+import { studioGp } from './studio-web/gp-staff-input.mjs'
 import { midiSourcePattern, tempoEvent } from './midi-source.mjs'
 import { playScore } from './score-midi.mjs'
 import { attackDynamic } from './studio-dynamics.mjs'
@@ -9,6 +11,7 @@ import { instrumentFor, staffFor, stringsFor } from './studio-sheet.mjs'
 import { drumChannel } from './studio-web/harmony.mjs'
 import { degreeOf, fingersFor } from './studio-web/score-layout.mjs'
 
+const { model, Settings } = engine
 const melodicChannels = 15, octave = 12
 const clefs = {
   treble: [model.Clef.G2, 0], treble8: [model.Clef.G2, -octave],
@@ -78,7 +81,10 @@ function playableStaff(score, sheet, source) {
   if (sound.level !== undefined) playback.volume = Math.round(sound.level * 16 / 127)
   if (sound.pan !== undefined) playback.balance = Math.round(sound.pan * 16 / 127)
   staff.isPercussion = drum
-  if (drum) return { staff, clef: model.Clef.Neutral, noteOf: percussionNotes(track) }
+  if (drum) {
+    staff.showTablature = false
+    return { staff, clef: model.Clef.Neutral, noteOf: percussionNotes(track) }
+  }
 
   const instrument = instrumentFor(sheet, source)
   const [clef, transpose] = clefs[instrument.clef]
@@ -131,7 +137,8 @@ function writeTrack(score, sheet, source, bars, durations) {
 }
 
 function checkStaff({ staff, fingers, noteOf }, read, source, bars) {
-  if (!read || read.isPercussion !== staff.isPercussion) fail(source.name + ' 트랙')
+  if (!read || read.isPercussion !== staff.isPercussion || !staff.isPercussion && read.isStringed !== staff.isStringed ||
+      read.showTablature !== staff.showTablature) fail(source.name + ' 트랙')
   for (const [i, expected] of staff.bars.entries()) {
     const bar = read.bars[i]
     if (!bar || bar.keySignature !== expected.keySignature || bar.keySignatureType !== expected.keySignatureType)
@@ -194,7 +201,7 @@ export function guitarProBytes(song) {
   let bytes, decoded
   try {
     score.finish(new Settings())
-    bytes = new exporter.Gp7Exporter().export(score)
+    bytes = studioGp(engine, zip, score)
     decoded = playScore(bytes)
   } catch (cause) {
     throw new Error('GP 악보를 쓰고 다시 읽지 못했습니다. ' + cause.message, { cause })

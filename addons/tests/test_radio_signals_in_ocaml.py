@@ -37,7 +37,8 @@ KEYS = 3
 ASKS = 6
 REASONS = ("idle", "station_fill", "prepare_script", "pre_break", "pre_break_reminder", "panel_timeout",
            "panel_unavailable", "stage_open")
-BRIEFS = ("music_research", "day_plan", "reserve_needed", "news_review")
+CALENDAR = "calendar_review"
+BRIEFS = ("music_research", "day_plan", "reserve_needed", "news_review", CALENDAR)
 OTHERS = tuple(SignalKind(kind) for kind in (
     "radio_script_review", "radio_script_changes", "radio_script_queued", "radio_shift_start",
     "radio_shift_closing", "radio_shift_invite", "radio_listener_request"))
@@ -189,6 +190,51 @@ class SignalsInOcaml(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.folder = Path(folder.name).resolve()
 
+    def test_a_calendar_answer_arrives_after_the_next_edition_queues(self) -> None:
+        binding = binding_id("mic", "ann")
+        place = f"{CALENDAR}:{CHANNEL}"
+        kind = SignalKind.NEWSROOM_BRIEF
+
+        def edition(name: str, at: float) -> tuple[Request, str, Payload]:
+            key = f"{place}:{name}"
+            payload: Payload = {"channel": CHANNEL, "source": "editorial", "recipient": "ann",
+                                "reason": CALENDAR, "edition": name}
+            return (["post", binding, kind.value, payload, key, place, True, {}, at],
+                    RadioStore._signal_id(binding, kind, key), payload)
+
+        first, old, payload = edition("B", DAWN)
+        second, new, _ = edition("C", DAWN + 1)
+        at = DAWN + 2
+        cases: tuple[tuple[Request, str | None, str | None, int], ...] = (
+            (["delivered", old, "receipt-B", at], "receipt-B", None, 0),
+            (["refused", old, "rejected_or_unconfigured", at], None, "rejected_or_unconfigured", 1),
+            (["lost", old, False, None, at], None, "superseded", 0),
+        )
+        for answer, receipt, stopped, attempts in cases:
+            with self.subTest(answer=answer[0]):
+                ours = self.folder / f"ocaml-{answer[0]}"
+                theirs = self.folder / f"python-{answer[0]}"
+                requests: list[Request] = [
+                    first, ["claim", old, False, 0, payload], second, ["signal", old],
+                    answer, ["signal", old], ["signal", new], ["last delivered", binding, place],
+                ]
+                station = Station(theirs)
+                try:
+                    expected = [station.answer(request) for request in requests]
+                    self.assertEqual(expected[1], {"ok": True})
+                    self.assertTrue(station.store.signal_pending(new))
+                    row = station.row(old)
+                    if row is None:
+                        self.fail("the previous calendar edition disappeared")
+                    self.assertEqual((row["receipt_id"], row["terminal_error"], row["attempts"]),
+                                     (receipt, stopped, attempts))
+                    self.assertEqual(station.store.last_calendar_delivery(binding, CHANNEL),
+                                     (old, "B") if receipt else None)
+                finally:
+                    station.store.close()
+                self.assertEqual(records.ask(ours, requests), expected)
+                self.assertEqual(records.rows(ours / "radio.sqlite3"), records.rows(theirs / "radio.sqlite3"))
+
     def test_the_same_work_leaves_the_same_signals(self) -> None:
         rng = random.Random(62_900)
         done: dict[str, int] = {}
@@ -332,7 +378,7 @@ class Work:
                  f"standby:{CHANNEL}:cho", False, self.wiring(), self.now()]]
 
     def briefed(self) -> Request:
-        rng, reason = self.rng, self.rng.choice((*BRIEFS, *["calendar_review"] * 3))
+        rng, reason = self.rng, self.rng.choice((*BRIEFS, CALENDAR, CALENDAR))
         coalesce = f"{reason}:{CHANNEL}"
         payload: Payload = {"channel": CHANNEL, "source": "editorial", "reason": reason, "edition": "2027-01-15"}
         return ["post", binding_id("mic", rng.choice(HOSTS)), SignalKind.NEWSROOM_BRIEF.value, payload,

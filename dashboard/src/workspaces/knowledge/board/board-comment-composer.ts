@@ -8,7 +8,7 @@ import { isImeComposing } from '../../../lib/keyboard'
 import { pushShellToast } from '../../../shell/shell-state'
 import type { WriteComment } from './board-comment-write'
 import { useBoardDraft } from './board-draft'
-import { tellError } from './board-entry-write'
+import { useBoardWriteFeedback } from './board-entry-write'
 
 export interface ReplyTarget {
   /** The comment's Node id. */
@@ -23,6 +23,7 @@ export function BoardCommentComposer(props: {
   readonly onStopReply: (target: ReplyTarget) => void
 }) {
   const { replyTo, write } = props
+  const { tellError } = useBoardWriteFeedback()
   const open = write !== null
   const { draft: text, setDraft: setText, files, revision } = useBoardDraft('', { open, replyTo })
   const [sending, setSending] = useState(false)

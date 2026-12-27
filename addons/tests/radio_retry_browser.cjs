@@ -6,6 +6,14 @@ const dashboard = require('node:module').createRequire(path.resolve(__dirname, '
 const { chromium } = dashboard('playwright')
 const [cases, screens] = process.argv.slice(2)
 
+const { spawn } = require('node:child_process')
+const { createInterface } = require('node:readline')
+const { once } = require('node:events')
+const { tmpdir } = require('node:os')
+const { join } = path
+const { mkdtemp, rm } = fs
+const views = new WeakMap()
+let driver
 async function pending(page) {
   return page.evaluate(async () => {
     const open = indexedDB.open('radio-request-receipts')
@@ -35,6 +43,8 @@ async function pending(page) {
 }
 
 async function measure(page, phase) {
+  await page.bringToFront()
+  await page.waitForFunction(() => document.hasFocus() && document.visibilityState === 'visible')
   const form = page.locator('#request-form')
   await page.evaluate(() => document.fonts.ready.then(() => undefined))
   await form.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
@@ -54,7 +64,14 @@ async function measure(page, phase) {
     }
   })
   console.error(phase, JSON.stringify(layout))
-  if (screens) await page.screenshot({ path: path.join(screens, layout.width + '-' + phase + '.png'), animations: 'disabled' })
+  const { dev, width, height } = views.get(page)
+  assert.deepEqual([layout.width, layout.height], [width, height])
+  if (screens) {
+    const { data } = await dev.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false })
+    const bytes = Buffer.from(data, 'base64')
+    assert.deepEqual([bytes.readUInt32BE(16), bytes.readUInt32BE(20)], [width, height])
+    await fs.writeFile(path.join(screens, width + '-' + phase + '.png'), bytes)
+  }
   assert.deepEqual(layout.overflow, [0, 0, 0, 0])
   assert(layout.reachable && !layout.overlap)
   for (const rect of [layout.button, layout.message])
@@ -63,11 +80,33 @@ async function measure(page, phase) {
 }
 
 async function exercise(browser, { origin, width, height, track }) {
-  const viewport = { width, height }
-  const context = await browser.newContext({
-    viewport, screen: viewport, isMobile: width !== 1280, hasTouch: width !== 1280,
-    locale: 'ko-KR', timezoneId: 'Asia/Seoul', serviceWorkers: 'block', reducedMotion: 'reduce',
-  })
+  const mobile = width !== 1280
+  const windows = new Set()
+  const tabs = []
+  let routeRequest
+  const { browserContextId } = await driver.send('Target.createBrowserContext', { disposeOnDetach: true })
+  const context = browser.contexts()[0]
+  async function openTab() {
+    const received = context.waitForEvent('page')
+    const { targetId } = await driver.send('Target.createTarget', { browserContextId, url: 'about:blank', background: false })
+    const tab = await received
+    const dev = await context.newCDPSession(tab)
+    const { targetInfo } = await dev.send('Target.getTargetInfo')
+    assert.equal(targetInfo.browserContextId, browserContextId)
+    assert.equal(targetInfo.targetId, targetId)
+    const { windowId } = await driver.send('Browser.getWindowForTarget', { targetId })
+    views.set(tab, { dev, width, height })
+    await tab.setViewportSize({ width, height })
+    await dev.send('Emulation.setDeviceMetricsOverride', { width, height, screenWidth: width, screenHeight: height,
+      deviceScaleFactor: 1, mobile })
+    await dev.send('Emulation.setTouchEmulationEnabled', { enabled: mobile })
+    await dev.send('Emulation.setTimezoneOverride', { timezoneId: 'Asia/Seoul' })
+    await dev.send('Emulation.setLocaleOverride', { locale: 'ko_KR' })
+    await tab.bringToFront()
+    windows.add(windowId)
+    assert.equal(windows.size, 1)
+    return tab
+  }
   const late = Promise.withResolvers()
   const refuse = Promise.withResolvers()
   const errors = []
@@ -98,7 +137,9 @@ async function exercise(browser, { origin, width, height, track }) {
     await page.fill('#req-note', note)
   }
   async function open(reading = false) {
-    const page = await context.newPage()
+    const page = await openTab()
+    tabs.push(page)
+    await page.route('**/*', routeRequest)
     page.on('pageerror', e => errors.push(String(e)))
     // A page can still show a reading after the station reopens. It must
     // not admit a new request when the listener only checks for a receipt.
@@ -115,7 +156,7 @@ async function exercise(browser, { origin, width, height, track }) {
   try {
     let heldPage
     const both = Promise.withResolvers()
-    await context.route('**/*', async route => {
+    routeRequest = async route => {
       const req = route.request()
       const target = new URL(req.url())
       if (target.origin !== origin) return route.abort()
@@ -138,12 +179,16 @@ async function exercise(browser, { origin, width, height, track }) {
       if (n <= 2 && entry.held) await late.promise
       else if (n <= 2 || n === 5 || n === 8) return route.abort('failed')
       return route.fulfill({ response })
-    })
+    }
     const first = await open()
-    heldPage = await open()
     await fill(first)
+    heldPage = await open()
     await fill(heldPage, '첫 줄  둘째 줄')
-    await Promise.all([first.click('#request-submit'), heldPage.click('#request-submit')])
+    // Only one actual tab has a window to paint into. Dispatch both real
+    // form submissions without waiting for a frame in the background tab.
+    await Promise.all([first, heldPage].map(page => page.evaluate(() =>
+      document.querySelector('#request-form').requestSubmit())))
+    await first.bringToFront()
     await retry(first).waitFor()
     assert.equal(requests.length, 2)
     const old = requests[0].id
@@ -187,6 +232,7 @@ async function exercise(browser, { origin, width, height, track }) {
     await retry(first).waitFor()
     const next = requests[4].id
     assert.notEqual(next, old)
+    await heldPage.bringToFront()
     late.resolve()
     await ready(heldPage)
     const delayed = requests.find(r => r.held)
@@ -209,8 +255,16 @@ async function exercise(browser, { origin, width, height, track }) {
     assert(await other.locator('#request-submit').isDisabled())
     assert.equal(await other.inputValue('#req-query'), '신청곡')
     await measure(other, 'checked')
+    await other.evaluate(() => {
+      window.transitions = []
+      for (const name of ['focus', 'blur']) addEventListener(name, event => {
+        if (event.isTrusted && event.target === window) transitions.push(event.type)
+      })
+    })
     const result = await other.locator('#req-feedback').innerText()
     await first.bringToFront()
+    await first.waitForFunction(() => document.hasFocus())
+    assert.deepEqual(await other.evaluate(() => [document.visibilityState, document.hasFocus()]), ['hidden', false])
     await retry(first).focus()
     // Hold Enter through the response and send another keydown before keyup.
     await first.keyboard.down('Enter')
@@ -221,6 +275,10 @@ async function exercise(browser, { origin, width, height, track }) {
     await first.keyboard.press('Enter')
     await measure(first, 'retry-complete')
     await other.bringToFront()
+    await other.waitForFunction(() => document.hasFocus() && document.visibilityState === 'visible')
+    const transitions = await other.evaluate(() => window.transitions)
+    console.error('Native window events', width, transitions)
+    assert(transitions.includes('blur') && transitions.at(-1) === 'focus')
     await other.locator('#req-feedback[aria-busy=false]').waitFor()
     assert.equal(await other.locator('#req-feedback').innerText(), result)
     await measure(other, 'returned')
@@ -237,6 +295,7 @@ async function exercise(browser, { origin, width, height, track }) {
     }
     // These two catalogue results label the same verified track differently.
     // The original request was stored even though its response was lost.
+    await first.bringToFront()
     await first.reload({ waitUntil: 'domcontentloaded' })
     await choose(first, '이전 제목')
     await first.click('#request-submit')
@@ -259,24 +318,48 @@ async function exercise(browser, { origin, width, height, track }) {
     return [requests[0].receipt.request_id, requests[4].receipt.request_id, saved.receipt.request_id]
   } catch (error) {
     console.error(width, requests.map(r => r.status), errors)
-    if (screens) for (const [i, page] of context.pages().entries())
+    if (screens) for (const [i, page] of tabs.entries())
       await page.screenshot({ path: path.join(screens, width + '-failed-' + i + '.png') })
     throw error
   } finally {
     refuse.resolve()
     late.resolve()
-    await context.close()
+    await driver.send('Target.disposeBrowserContext', { browserContextId })
   }
 }
 
 async function run() {
   if (screens) await fs.mkdir(screens, { recursive: true })
-  const browser = await chromium.launch()
+  // Chromium's ordinary Playwright contexts emulate a focused page even
+  // after switching tabs. Attach without those overrides and use real,
+  // disposable browser contexts for each pair of tabs.
+  const profile = await mkdtemp(join(tmpdir(), 'radio-keyboard-'))
+  const child = spawn(chromium.executablePath(), [
+    '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1', '--user-data-dir=' + profile,
+    '--no-first-run', '--no-default-browser-check', '--disable-background-networking', '--mute-audio',
+    '--disable-dev-shm-usage', '--no-sandbox', '--lang=ko-KR', 'about:blank',
+  ], { stdio: ['ignore', 'ignore', 'pipe'] })
+  const exited = once(child, 'exit')
+  const endpoint = new Promise((resolve, reject) => {
+    createInterface({ input: child.stderr }).on('line', line => {
+      if (line.startsWith('DevTools listening on ')) resolve(line.slice('DevTools listening on '.length))
+    })
+    exited.then(() => reject(new Error('Browser exited before startup')))
+  })
+  let browser
   const ids = []
   try {
+    browser = await chromium.connectOverCDP(await endpoint, { noDefaults: true, isLocal: true })
+    driver = await browser.newBrowserCDPSession()
     for (const screen of JSON.parse(cases)) ids.push(await exercise(browser, screen))
     console.log(JSON.stringify(ids))
-  } finally { await browser.close() }
+  } finally {
+    await driver?.send('Browser.close').catch(() => {})
+    await browser?.close().catch(() => {})
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM')
+    await exited
+    await rm(profile, { recursive: true, force: true })
+  }
 }
 run().catch(error => {
   console.error(error)

@@ -184,6 +184,7 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Mutation", "saveWebPushSubscription", Holds Masc_domain.CanAdmin)
   ; ("Mutation", "deleteWebPushSubscription", Holds Masc_domain.CanAdmin)
   ; ("Mutation", "createBoardPost", Holds Masc_domain.CanBroadcast)
+  ; ("Mutation", "editBoardPost", Holds Masc_domain.CanBroadcast)
   ; ("Mutation", "addBoardComment", Holds Masc_domain.CanBroadcast)
   ; ("Mutation", "castBoardVote", Holds Masc_domain.CanVote)
   ; ("Mutation", "toggleBoardReaction", Holds Masc_domain.CanVote)

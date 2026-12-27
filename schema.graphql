@@ -281,6 +281,11 @@ type BoardPostEdge {
   node: BoardPost!
 }
 
+type BoardPostEdited {
+  post: BoardPost!
+  unresolvedRecipients: [String!]!
+}
+
 enum BoardPostKind {
   HUMAN
   AUTOMATION
@@ -1403,6 +1408,15 @@ union DeletePatchResult = DeletePatchSuccess | PatchAuthorityDenied | PatchNotFo
 type DeletePatchSuccess {
   id: String!
 }
+
+input EditBoardPostInput {
+  body: String!
+  expectedAuthorRevision: String!
+  postId: ID!
+  title: String!
+}
+
+union EditBoardPostResult = BoardPostEdited | BoardWriteFailed
 
 type EvidenceArtifact {
   reference: String!
@@ -5315,6 +5329,7 @@ type Mutation {
   saveWebPushSubscription(auth: String!, endpoint: String!, p256dh: String!): WebPushSubscription!
   deleteWebPushSubscription(id: String!): Boolean!
   createBoardPost(input: CreateBoardPostInput!): CreateBoardPostResult!
+  editBoardPost(input: EditBoardPostInput!): EditBoardPostResult!
   addBoardComment(input: AddBoardCommentInput!): AddBoardCommentResult!
   castBoardVote(input: CastBoardVoteInput!): BoardEntryWriteResult!
   toggleBoardReaction(input: ToggleBoardReactionInput!): BoardEntryWriteResult!

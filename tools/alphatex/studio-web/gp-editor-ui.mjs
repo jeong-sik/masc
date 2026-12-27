@@ -11,6 +11,8 @@ export function shell(host) {
       <button data-gp="undo" title="실행 취소" aria-label="실행 취소">↶</button>
       <button data-gp="redo" title="다시 실행" aria-label="다시 실행">↷</button>
       <button data-gp="commands" title="악보 명령 검색과 단축키 설정 (?)" aria-haspopup="dialog" aria-keyshortcuts="Control+E Meta+E">명령</button>
+      <select data-gp="zoom" aria-label="악보 확대율"></select>
+      <button data-gp="focus" aria-pressed="false">악보만</button>
       <button data-gp="play">처음부터 재생</button><button data-gp="repeat">마디 반복</button>
       <button data-gp="print" aria-haspopup="dialog">기보 인쇄</button>
       <select data-gp="format" aria-label="내려받을 파일 형식">

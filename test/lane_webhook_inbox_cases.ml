@@ -407,7 +407,10 @@ let arrivals_are_stored_while_old_rows_are_pruned () = with_inbox (fun ~base_pat
   fill config ~count:200 ~at:(now -. (2. *. day));
   (* More recent rows than one step looks at, and old ones behind them. *)
   fill config ~count:600 ~at:(now -. (day /. 2.));
-  fill config ~count:1_000 ~at:(now -. (2. *. day));
+  fill config ~count:999 ~at:(now -. (2. *. day));
+  (* A clock correction makes the last stored row the oldest by time.
+     Deleting it first would let SQLite reuse its sequence for an arrival. *)
+  fill config ~count:1 ~at:(now -. (3. *. day));
   let reader = Sqlite3.db_open ~mode:`NO_CREATE path in
   let read_step statement =
     if not (Sqlite3.Rc.is_success (Sqlite3.exec reader statement)) then fail (Sqlite3.errmsg reader) in
@@ -421,15 +424,22 @@ let arrivals_are_stored_while_old_rows_are_pruned () = with_inbox (fun ~base_pat
       while not (Sys.file_exists (path ^ "-journal") || Eio.Promise.is_resolved prune) do
         Eio.Time.sleep env#clock 0.001
       done;
-      let old_when_stored = Eio.Fiber.fork_promise ~sw (fun () -> arrive "meanwhile"; rows old) in
+      let old_when_stored = Eio.Fiber.fork_promise ~sw (fun () ->
+        ignore (stored (admit ~observed_at:(now -. (1.5 *. day)) ~handoff:S.Keep
+          config (S.Sender (Named "meanwhile"))));
+        rows old) in
       read_step "COMMIT";
-      (* Step 1 prunes 500 expired rows directly via settled_observations_at,
-         leaving 700 of the 1,200 expired rows when the arrival commits. *)
-      check int "the arrival waited for the first step only" 700
+      (* Of 1,200 old rows, 700 remain when the delayed arrival commits. *)
+      check int "the arrival waited for the first step only" 701
         (Eio.Promise.await_exn old_when_stored);
       let removed = Eio.Promise.await_exn prune in
-      check (pair int int) "every old row is removed" (1_200, 0) (removed, rows old))));
-  check int "and no other row is" 602 (rows "1"))
+      check (pair int int) "only the rows present when pruning started expire" (1_200, 1)
+        (removed, rows old))));
+  check int "the delayed arrival is retained" 1 (rows "delivery='meanwhile' AND accepted=1");
+  check int "and no other row is removed" 602 (rows "1");
+  check int "the next prune can remove the delayed arrival" 1
+    (stored (S.prune_settled ~config ~retention_days:1));
+  check int "only recent rows remain" 601 (rows "1"))
 
 let settled_index_created_on_fresh_and_existing_dbs () = with_inbox (fun ~base_path:_ config ->
   let path = S.database_path config in

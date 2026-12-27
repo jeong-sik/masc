@@ -89,10 +89,9 @@ type field_value =
       }
 
 val registry_default_value :
-  Keeper_runtime_setting_registry.setting -> (field_value, string) result
-(** A registry row's default as its kind: a number for a numeric row,
-    [Val_null] for one that reads as unset (["(none)"]). [Error] carries text
-    the row's kind cannot read, such as a phrase in place of a number. *)
+  Keeper_runtime_setting_registry.setting -> field_value
+(** A registry row's default: a number for a numeric row, [Val_null] for one
+    that is left unset. *)
 
 (** What a runtime field belongs to, read from its TOML table. A section is any
     table with no kind of its own, named by its id. *)

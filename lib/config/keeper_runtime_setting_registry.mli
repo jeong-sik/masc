@@ -33,11 +33,11 @@ type exposure =
   | Toml_only of string
   | Env_only
 
-(** How {!effective_value} reads a row: [Reader] renders the owning typed
-    accessor the runtime consumer calls; [Credential_presence] reports only
-    whether the variable holds a non-blank value. *)
+(** How {!shown_value} reads a row: [Reader] says what is shown for the owning
+    typed accessor the runtime consumer calls; [Credential_presence] reports
+    only whether the variable holds a non-blank value. *)
 type effective =
-  | Reader of (unit -> string)
+  | Reader of (unit -> Setting_display.t)
   | Credential_presence
 
 (** The operator-facing group a row is listed under. *)
@@ -75,11 +75,11 @@ type applies =
   | After_restart
 
 (** Where the operator surface reads a row's default from. [Shown] restates it
-    here: a value, or a phrase such as ["(none)"]. [Shipped key] is the value
+    here: a value, or why there is none. [Shipped key] is the value
     the config/runtime.toml of this masc build holds at [key], read when it is
     shown, so the value lives in that file alone. *)
 type default =
-  | Shown of string
+  | Shown of Setting_display.t
   | Shipped of string
 
 type setting =
@@ -129,39 +129,22 @@ val reads_process_env : setting -> bool
 (** [false] only for a [Toml_only] row: the process environment does not feed
     it, so a variable of the same name is not a caller override. *)
 
-val default_display : setting -> string
+val shown_default : setting -> Setting_display.t
 (** The row's default as the operator surface shows it. A [Shipped] key that
     this build's runtime.toml does not hold raises
     {!Env_config_core.Config_error}: the build is broken. *)
 
-val unset_display : string
-(** Canonical rendering of an optional setting left unset (["(none)"]). *)
+val default_display : setting -> string
+(** The text of {!shown_default}. *)
 
-val set_display : string
-(** Rendering of a set value that must not be shown (["(set)"]). *)
-
-val derived_display : string
-(** Rendering of a setting that, left unset, the server works out from other
-    settings (["(derived)"]). *)
-
-val provider_default_display : string
-(** Rendering of a setting left unset so the selected runtime keeps its
-    provider default (the thinking request). *)
-
-val is_unset_display : string -> bool
-(** [true] only when a registry display value is blank or equals one of the
-    canonical unset markers ({!unset_display}, {!derived_display},
-    {!provider_default_display}). *)
-
-val display_file_float : float -> string
-(** Render a file-backed float with enough digits to recover the same value.
-    The existing [%g] spelling is preserved when it already round-trips. *)
+val shown_value : setting -> Setting_display.t
+(** What is shown for the value the row's runtime consumer reads. Never echoes
+    raw process input: a malformed or clamped value shows as its owner resolves
+    it, and a credential only as set or not.
+    @raise Env_config_core.Config_error when the owner rejects the input. *)
 
 val effective_value : setting -> string
-(** The value the row's runtime consumer reads, rendered for operators. Never
-    echoes raw process input: a malformed or clamped value shows as its owner
-    resolves it, and a credential only as ["(set)"] or ["(none)"].
-    @raise Env_config_core.Config_error when the owner rejects the input. *)
+(** The text of {!shown_value}. *)
 
 val effective_source : setting -> Config_boot_overrides.source
 (** The layer that supplies {!effective_value}. For a row the process

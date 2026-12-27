@@ -69,7 +69,7 @@ let typed_value_of_toml ~(kind : Keeper_runtime_setting_registry.value_kind) = f
 let value_to_string = function
   | Keeper_toml_loader.Toml_string s -> Some s
   | Keeper_toml_loader.Toml_int i -> Some (string_of_int i)
-  | Keeper_toml_loader.Toml_float f -> Some (Keeper_runtime_setting_registry.display_file_float f)
+  | Keeper_toml_loader.Toml_float f -> Some (Setting_display.float_to_string f)
   | Keeper_toml_loader.Toml_bool b -> Some (if b then "true" else "false")
   | ( Keeper_toml_loader.Toml_string_array _
     | Keeper_toml_loader.Toml_array _
@@ -441,7 +441,7 @@ let turn_timeout_issue doc =
     let detail =
       Printf.sprintf "%s interrupts %s early. Set %s to at least %s seconds, or lower the stream timeout."
         watchdog_key budget_key watchdog_key
-        (Keeper_runtime_setting_registry.display_file_float minimum)
+        (Setting_display.float_to_string minimum)
     in
     Some (validation_issue ~key:budget_key ~kind:Out_of_range ~severity:Error detail)
 ;;

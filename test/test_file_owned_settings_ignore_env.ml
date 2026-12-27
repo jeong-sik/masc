@@ -654,7 +654,7 @@ let test_the_load_refuses_a_turn_admission_bound_outside_its_range () =
 
 (* A float literal the file reads back as [value]. *)
 let float_literal value =
-  let text = R.display_file_float value in
+  let text = Setting_display.float_to_string value in
   if String.exists (fun c -> Char.equal c '.' || Char.equal c 'e') text
   then text
   else text ^ ".0"

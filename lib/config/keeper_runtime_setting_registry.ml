@@ -29,11 +29,11 @@ type exposure =
   | Env_only
 
 (* How the operator surface reads the value a runtime consumer sees. A
-   [Reader] calls the owning typed accessor and renders its result; it may
-   raise [Env_config_core.Config_error] for a malformed input. A credential is
-   projected as present or absent, never as its value. *)
+   [Reader] calls the owning typed accessor and says what is shown for its
+   result; it may raise [Env_config_core.Config_error] for a malformed input. A
+   credential is projected as present or absent, never as its value. *)
 type effective =
-  | Reader of (unit -> string)
+  | Reader of (unit -> Setting_display.t)
   | Credential_presence
 
 (* The operator-facing group a row is listed under. *)
@@ -70,7 +70,7 @@ type applies =
   | After_restart
 
 type default =
-  | Shown of string
+  | Shown of Setting_display.t
   | Shipped of string
 
 type setting =
@@ -102,50 +102,18 @@ let float_above ?max above =
   Float_range { lower = Some (Kind.Exclusive above); upper = inclusive_bound max }
 ;;
 
-let display_bool value = if value then "true" else "false"
-let display_int = string_of_int
-
-(* Keep the old display when it preserves the number. File-backed floats are
-   also serialized through this path for the boot readers, so add only as
-   many digits as needed to recover the same binary value. *)
-let display_file_float value =
-  let rec find precision =
-    let text = Printf.sprintf "%.*g" precision value in
-    if precision = 17 || Option.fold ~none:false ~some:(Float.equal value) (float_of_string_opt text)
-    then text
-    else find (precision + 1)
-  in
-  find 6
-;;
-
-let unset_display = "(none)"
-let set_display = "(set)"
-let derived_display = "(derived)"
-
-let display_string_option = function
-  | Some value -> value
-  | None -> unset_display
-;;
-
-let display_float_option = Option.fold ~none:unset_display ~some:display_file_float
-
-(* An unset thinking request leaves the selected runtime's provider default in
-   place; the row's advertised default and its effective value say so alike. *)
-let provider_default_display = "unset (provider default)"
-
-let is_unset_display (raw : string) : bool =
-  let trimmed = String.trim raw in
-  String.equal trimmed ""
-  || String.equal trimmed unset_display
-  || String.equal trimmed derived_display
-  || String.equal trimmed provider_default_display
-;;
+let display_bool value = Setting_display.Bool value
+let display_int value = Setting_display.Int value
+let display_file_float value = Setting_display.Float value
+let display_text value = Setting_display.Text value
+let display_string_option = Option.fold ~none:Setting_display.Unset ~some:display_text
+let display_float_option = Option.fold ~none:Setting_display.Unset ~some:display_file_float
 
 (* The web-search chain admits a provider on the same test, a non-blank
    value. *)
 let display_credential_presence = function
-  | Some value when String.trim value <> "" -> set_display
-  | Some _ | None -> unset_display
+  | Some value when String.trim value <> "" -> Setting_display.Withheld
+  | Some _ | None -> Setting_display.Unset
 ;;
 
 let row
@@ -235,16 +203,18 @@ let shipped_file_setting
     ~consumers ~category description
 ;;
 
-let default_display row =
+let shown_default row =
   match row.default with
-  | Shown text -> text
+  | Shown shown -> shown
   | Shipped key ->
     (match row.value_kind with
      | Boolean -> display_bool (Shipped_runtime_toml.bool key)
      | Integer _ -> display_int (Shipped_runtime_toml.int key)
      | Float _ -> display_file_float (Shipped_runtime_toml.float key)
-     | String -> Shipped_runtime_toml.string key)
+     | String -> display_text (Shipped_runtime_toml.string key))
 ;;
+
+let default_display row = Setting_display.to_string (shown_default row)
 
 (* A web-search provider's API address. Brave's LLM context reads Brave's
    key, so it has no row of its own. SearXNG takes no key, so its address is
@@ -264,7 +234,7 @@ let web_search_address_setting provider =
     ~env_name:(Web_search_provider.address_env_name provider)
     ~exposure:(Toml_only (Web_search_provider.address_key provider))
     ~value_kind:String
-    ~default:unset_display
+    ~default:Setting_display.Unset
     ~consumers:[ "Tool_misc_web_search" ]
     ~category:Web_search
     (Printf.sprintf
@@ -341,11 +311,11 @@ let all =
            (fun () ->
               (* Reports the same string the prompt builder uses, so the settings
                  panel and the turn agree. *)
-              Env_config_keeper.KeeperAutonomous.wake_prompt ()))
+              display_text (Env_config_keeper.KeeperAutonomous.wake_prompt ())))
       ~env_name:"MASC_KEEPER_AUTONOMOUS_WAKE_PROMPT"
       ~exposure:(Toml_only Env_config_keeper.KeeperAutonomous.wake_prompt_toml_key)
       ~value_kind:String
-      ~default:Env_config_keeper.KeeperAutonomous.default_wake_prompt
+      ~default:(display_text Env_config_keeper.KeeperAutonomous.default_wake_prompt)
       ~consumers:[ "Keeper_unified_prompt" ]
       ~category:Lifecycle
       "User message an autonomous turn is woken with, before any keeper override"
@@ -454,7 +424,8 @@ let all =
         (Reader
            (fun () ->
               (match Env_config_keeper.KeeperKeepalive.turn_tick_sec () with
-              | Ok tick -> Env_config_keeper.KeeperKeepalive.turn_tick_to_string tick
+              | Ok tick ->
+                display_text (Env_config_keeper.KeeperKeepalive.turn_tick_to_string tick)
               | Error detail -> raise (Env_config_core.Config_error detail))))
       ~applies:On_save
       ~env_name:Env_config_keeper.KeeperKeepalive.turn_tick_sec_env
@@ -639,12 +610,12 @@ let all =
            (fun () ->
               (match Env_config_keeper.KeeperTurn.enable_thinking () with
               | Some enabled -> display_bool enabled
-              | None -> provider_default_display)))
+              | None -> Setting_display.Provider_default)))
       ~applies:On_save
       ~env_name:"MASC_KEEPER_ENABLE_THINKING"
       ~exposure:(Toml_only "turn.enable_thinking")
       ~value_kind:Boolean
-      ~default:provider_default_display
+      ~default:Setting_display.Provider_default
       ~consumers:[ "Keeper_config.keeper_enable_thinking"; "Keeper_agent_run" ]
       ~category:Turn
       "Pass the thinking-mode request to the selected runtime"
@@ -825,7 +796,7 @@ let all =
       ~env_name:Env_config_keeper.KeeperKeepalive.body_timeout_env_key
       ~exposure:(Toml_only Env_config_keeper.KeeperKeepalive.body_timeout_toml_key)
       ~value_kind:(Float Number_unit.Seconds)
-      ~default:unset_display
+      ~default:Setting_display.Unset
       ~consumers:[ "Keeper_runtime_resolved"; "Runtime_agent_context sync body reader" ]
       ~category:Turn
       "Non-streaming provider response-body deadline"
@@ -934,8 +905,8 @@ let all =
         (Reader
            (fun () ->
               (match Env_config_keeper.KeeperMemoryOs.librarian_config_state () with
-              | Env_config_keeper.KeeperMemoryOs.Enabled -> "true"
-              | Env_config_keeper.KeeperMemoryOs.Disabled -> "false"
+              | Env_config_keeper.KeeperMemoryOs.Enabled -> display_bool true
+              | Env_config_keeper.KeeperMemoryOs.Disabled -> display_bool false
               | Env_config_keeper.KeeperMemoryOs.Invalid ->
                 raise
                   (Env_config_core.Config_error
@@ -1061,9 +1032,9 @@ let all =
       ~consumers:[ "Attachment_store.max_video_bytes" ]
       ~category:Media
       "Maximum video attachment payload size in bytes"
-  ; oauth_setting ~meaning:Keeper_oauth.validate_name Keeper_oauth.registration_name String Fun.id
+  ; oauth_setting ~meaning:Keeper_oauth.validate_name Keeper_oauth.registration_name String display_text
       "Default name for dynamic OAuth registration when a service declares none"
-  ; oauth_setting ~meaning:Keeper_oauth.validate_callback_path Keeper_oauth.callback_path String Fun.id
+  ; oauth_setting ~meaning:Keeper_oauth.validate_callback_path Keeper_oauth.callback_path String display_text
       "Path where Keeper OAuth receives the browser redirect after consent"
   ; (* The browser schedules the status read with a signed 32-bit millisecond delay. *)
     oauth_setting ~range:(int_range ~min:1 ~max:(Int32.to_int Int32.max_int / 1000) ())
@@ -1075,19 +1046,21 @@ let all =
       "Seconds each Keeper OAuth HTTP request (discovery, registration, token exchange) may wait"
   ; oauth_setting ~meaning:Keeper_oauth.validate_user_agent_product
       ~consumers:[ "Server_keeper_oauth"; "Server_keeper_oauth_http"; "Keeper_identity_tools" ]
-      Keeper_oauth.user_agent_product String Fun.id
+      Keeper_oauth.user_agent_product String display_text
       "HTTP User-Agent product token sent on Keeper OAuth requests"
   ; oauth_setting Keeper_oauth.cimd_enabled Boolean display_bool
       "Publish and use the OAuth client metadata document on public HTTPS installations"
-  ; oauth_setting ~meaning:Keeper_oauth.validate_name Keeper_oauth.cimd_name String Fun.id
+  ; oauth_setting ~meaning:Keeper_oauth.validate_name Keeper_oauth.cimd_name String display_text
       "Client name in the public OAuth metadata document"
-  ; oauth_setting ~meaning:Keeper_oauth.validate_cimd_path Keeper_oauth.cimd_path String Fun.id
+  ; oauth_setting ~meaning:Keeper_oauth.validate_cimd_path Keeper_oauth.cimd_path String display_text
       "Path of the public OAuth client metadata document"
   ; oauth_setting Keeper_oauth.cimd_loopback Boolean display_bool
       "Include the local HTTP listener's loopback callbacks in the public document"
   ; shipped_file_setting
       ~meaning:Env_config_runtime.Mcp_client_config.validate_name
-      ~effective:(Reader (fun () -> Env_config_runtime.Mcp_client_config.client_name.read ()))
+      ~effective:
+        (Reader
+           (fun () -> display_text (Env_config_runtime.Mcp_client_config.client_name.read ())))
       ~env_name:Env_config_runtime.Mcp_client_config.client_name.store_name
       ~toml_key:Env_config_runtime.Mcp_client_config.client_name.toml_key
       ~value_kind:String
@@ -1101,7 +1074,9 @@ let all =
       "Client name sent in outbound MCP initialize clientInfo and stateless _meta"
   ; shipped_file_setting
       ~meaning:Env_config_runtime.Mcp_client_config.validate_name
-      ~effective:(Reader (fun () -> Env_config_runtime.Mcp_client_config.client_title.read ()))
+      ~effective:
+        (Reader
+           (fun () -> display_text (Env_config_runtime.Mcp_client_config.client_title.read ())))
       ~env_name:Env_config_runtime.Mcp_client_config.client_title.store_name
       ~toml_key:Env_config_runtime.Mcp_client_config.client_title.toml_key
       ~value_kind:String
@@ -1111,7 +1086,9 @@ let all =
   ; shipped_file_setting
       ~meaning:Env_config_runtime.Mcp_client_config.validate_user_agent_product
       ~effective:
-        (Reader (fun () -> Env_config_runtime.Mcp_client_config.user_agent_product.read ()))
+        (Reader
+           (fun () ->
+              display_text (Env_config_runtime.Mcp_client_config.user_agent_product.read ())))
       ~env_name:Env_config_runtime.Mcp_client_config.user_agent_product.store_name
       ~toml_key:Env_config_runtime.Mcp_client_config.user_agent_product.toml_key
       ~value_kind:String
@@ -1279,7 +1256,7 @@ let all =
            (fun () ->
               (match Env_config_runtime.Transport.https_port () with
                | Some port -> display_int port
-               | None -> "0")))
+               | None -> display_int 0)))
       ~env_name:Env_config_runtime.Transport.https_port_name
       ~toml_key:Env_config_runtime.Transport.https_port_toml_key
       ~value_kind:(Integer Number_unit.Plain)
@@ -1293,7 +1270,7 @@ let all =
       ~env_name:"MASC_TLS_CERT_FILE"
       ~exposure:(Toml_only "transport.tls_cert_file")
       ~value_kind:String
-      ~default:unset_display
+      ~default:Setting_display.Unset
       ~consumers:["Server_tls_material"]
       ~category:Transport
       "PEM certificate chain for the HTTPS listener; unset, a self-signed pair under <base-path>/.masc/tls is used"
@@ -1304,7 +1281,7 @@ let all =
       ~env_name:"MASC_TLS_KEY_FILE"
       ~exposure:(Toml_only "transport.tls_key_file")
       ~value_kind:String
-      ~default:unset_display
+      ~default:Setting_display.Unset
       ~consumers:["Server_tls_material"]
       ~category:Transport
       "PEM private key for transport.tls_cert_file; set both or neither"
@@ -1324,7 +1301,7 @@ let all =
       ~env_name:Env_config_core.http_base_url_name
       ~exposure:(Toml_only Env_config_core.http_base_url_toml_key)
       ~value_kind:String
-      ~default:derived_display
+      ~default:Setting_display.Derived
       ~consumers:
         [ "Server_bootstrap_http listener config"
         ; "Server_accounts login client preflight"
@@ -1339,7 +1316,8 @@ let all =
         | Ok _ -> Ok ()
         | Error (`Malformed _) ->
           Error "expected comma-separated serialized HTTP(S) origins with no paths")
-      ~effective:(Reader Env_config_runtime.Transport.dev_mutation_origins)
+      ~effective:
+        (Reader (fun () -> display_text (Env_config_runtime.Transport.dev_mutation_origins ())))
       ~env_name:Env_config_runtime.Transport.dev_mutation_origins_env
       ~toml_key:Env_config_runtime.Transport.dev_mutation_origins_toml_key
       ~value_kind:String
@@ -1361,7 +1339,7 @@ let all =
              Error
                "expected an IPv4 or IPv6 address such as 127.0.0.1 or ::1; a \
                 name such as localhost is not resolved"))
-      ~effective:(Reader Env_config_runtime.Transport.host)
+      ~effective:(Reader (fun () -> display_text (Env_config_runtime.Transport.host ())))
       ~env_name:Env_config_core.host_env_key
       ~toml_key:Env_config_runtime.Transport.host_toml_key
       ~value_kind:String
@@ -1513,7 +1491,7 @@ let all =
         (Reader
            (fun () ->
               match Env_config_runtime_services.Maintenance.runtime_manifest_retention_days () with
-              | Env_config_core.Retain_forever -> "0"
+              | Env_config_core.Retain_forever -> display_int 0
               | Env_config_core.Prune_after_days days -> display_int days))
       ~env_name:Env_config_runtime_services.Maintenance.runtime_manifest_retention_days_env
       ~toml_key:Env_config_runtime_services.Maintenance.runtime_manifest_retention_days_toml_key
@@ -1827,7 +1805,7 @@ let all =
       "Seconds the audio test tone may take, sox start-up included"
   ; shipped_file_setting
       ~meaning:Env_config_runtime.Voice.validate_whisper_model_url
-      ~effective:(Reader Env_config_runtime.Voice.whisper_model_url)
+      ~effective:(Reader (fun () -> display_text (Env_config_runtime.Voice.whisper_model_url ())))
       ~env_name:Env_config_runtime.Voice.whisper_model_url_env
       ~toml_key:Env_config_runtime.Voice.whisper_model_url_toml_key
       ~value_kind:String
@@ -1873,7 +1851,7 @@ let all =
         (Reader
            (fun () ->
               (match Env_config_sandbox.Runtime.microvm_memory () with
-              | Ok memory -> Keeper_microvm_guest_size.memory_argv memory
+              | Ok memory -> display_text (Keeper_microvm_guest_size.memory_argv memory)
               | Error detail -> raise (Env_config_core.Config_error detail))))
       ~env_name:"MASC_KEEPER_MICROVM_MEMORY"
       ~toml_key:Env_config_sandbox.Runtime.microvm_memory_toml_key
@@ -1922,7 +1900,7 @@ let all =
       ~env_name:"MASC_KEEPER_MICROVM_DNS"
       ~exposure:(Toml_only "sandbox.microvm_dns")
       ~value_kind:String
-      ~default:unset_display
+      ~default:Setting_display.Unset
       ~consumers:[ "Keeper_turn_sandbox_runtime microvm boot" ]
       ~category:Sandbox
       "Nameserver (an IP address) handed to a microVM guest on the default network. \
@@ -1947,7 +1925,7 @@ let all =
       ~category:Sandbox
       "Soft and hard nofile limit inside hardened keeper containers"
   ; shipped_file_setting
-      ~effective:(Reader (fun () -> Env_config_sandbox.Hardening.memory ()))
+      ~effective:(Reader (fun () -> display_text (Env_config_sandbox.Hardening.memory ())))
       ~env_name:Env_config_sandbox.Hardening.memory_env
       ~toml_key:Env_config_sandbox.Hardening.memory_toml_key
       ~value_kind:String
@@ -1955,7 +1933,7 @@ let all =
       ~category:Sandbox
       "Memory limit for hardened keeper containers"
   ; shipped_file_setting
-      ~effective:(Reader (fun () -> Env_config_sandbox.Hardening.tmpfs_size ()))
+      ~effective:(Reader (fun () -> display_text (Env_config_sandbox.Hardening.tmpfs_size ())))
       ~env_name:Env_config_sandbox.Hardening.tmpfs_size_env
       ~toml_key:Env_config_sandbox.Hardening.tmpfs_size_toml_key
       ~value_kind:String
@@ -1967,7 +1945,8 @@ let all =
         if String.trim text = ""
         then Error "a muse permission profile name, such as :ask-me"
         else Ok ())
-      ~effective:(Reader Env_config_runtime.Official_clients.muse_permission_profile)
+      ~effective:
+        (Reader (fun () -> display_text (Env_config_runtime.Official_clients.muse_permission_profile ())))
       ~env_name:Env_config_runtime.Official_clients.muse_permission_profile_env
       ~toml_key:Env_config_runtime.Official_clients.muse_permission_profile_toml_key
       ~value_kind:String
@@ -1976,7 +1955,8 @@ let all =
       "Permission profile a Muse Code host runs under, written into its own HOME's settings"
   ; shipped_file_setting
       ~meaning:Env_config_runtime.Keeper_oauth.validate_name
-      ~effective:(Reader Env_config_runtime.Official_clients.client_name)
+      ~effective:
+        (Reader (fun () -> display_text (Env_config_runtime.Official_clients.client_name ())))
       ~env_name:Env_config_runtime.Official_clients.client_name_env
       ~toml_key:Env_config_runtime.Official_clients.client_name_toml_key
       ~value_kind:String
@@ -1985,7 +1965,8 @@ let all =
       "Client name sent in initialize clientInfo to official client hosts (ACP and Codex)"
   ; shipped_file_setting
       ~meaning:Env_config_runtime.Keeper_oauth.validate_name
-      ~effective:(Reader Env_config_runtime.Official_clients.client_title)
+      ~effective:
+        (Reader (fun () -> display_text (Env_config_runtime.Official_clients.client_title ())))
       ~env_name:Env_config_runtime.Official_clients.client_title_env
       ~toml_key:Env_config_runtime.Official_clients.client_title_toml_key
       ~value_kind:String
@@ -2058,7 +2039,7 @@ let all =
       "Seconds to wait for a microVM guest to be removed"
   ; shipped_file_setting
       ~effective:
-        (Reader (fun () -> Env_config_sandbox.Runtime.microvm_work_volume_size ()))
+        (Reader (fun () -> display_text (Env_config_sandbox.Runtime.microvm_work_volume_size ())))
       ~env_name:Env_config_sandbox.Runtime.microvm_work_volume_size_env
       ~toml_key:Env_config_sandbox.Runtime.microvm_work_volume_size_toml_key
       ~value_kind:String
@@ -2067,7 +2048,7 @@ let all =
       "Ceiling of the per-keeper microVM work volume"
   ; shipped_file_setting
       ~effective:
-        (Reader (fun () -> Env_config_sandbox.Runtime.microvm_build_volume_size ()))
+        (Reader (fun () -> display_text (Env_config_sandbox.Runtime.microvm_build_volume_size ())))
       ~env_name:Env_config_sandbox.Runtime.microvm_build_volume_size_env
       ~toml_key:Env_config_sandbox.Runtime.microvm_build_volume_size_toml_key
       ~value_kind:String
@@ -2076,7 +2057,7 @@ let all =
       "Ceiling of the per-keeper microVM build volume"
   ; shipped_file_setting
       ~effective:
-        (Reader (fun () -> Env_config_sandbox.Runtime.docker_playground_container_root ()))
+        (Reader (fun () -> display_text (Env_config_sandbox.Runtime.docker_playground_container_root ())))
       ~env_name:
         Env_config_sandbox.Runtime.docker_playground_container_root_env
       ~toml_key:
@@ -2115,7 +2096,7 @@ let all =
       ~category:Sandbox
       "Free KiB an SSH endpoint's remote root needs"
   ; shipped_file_setting
-      ~effective:(Reader Env_config_sandbox.Hardening.seccomp_profile)
+      ~effective:(Reader (fun () -> display_text (Env_config_sandbox.Hardening.seccomp_profile ())))
       ~env_name:Env_config_sandbox.Hardening.seccomp_profile_env
       ~toml_key:Env_config_sandbox.Hardening.seccomp_profile_toml_key
       ~value_kind:String
@@ -2151,7 +2132,7 @@ let all =
       ~env_name:Env_config_secret_refs.op_store_name
       ~exposure:(Toml_only Env_config_secret_refs.op_toml_key)
       ~value_kind:String
-      ~default:unset_display
+      ~default:Setting_display.Unset
       ~consumers:[ "Keeper_secret_ref" ]
       ~category:Sandbox
       "The op executable that reads the 1Password references in Keeper secret scopes"
@@ -2160,7 +2141,7 @@ let all =
       ~env_name:Env_config_secret_refs.token_file_store_name
       ~exposure:(Toml_only Env_config_secret_refs.token_file_toml_key)
       ~value_kind:String
-      ~default:unset_display
+      ~default:Setting_display.Unset
       ~consumers:[ "Keeper_secret_ref" ]
       ~category:Sandbox
       "File holding the 1Password service account token given to op alone"
@@ -2196,7 +2177,7 @@ let all =
       ~env_name:"MASC_WEB_SEARCH_PROVIDER_ORDER"
       ~exposure:(Toml_only "web_search.provider_order")
       ~value_kind:String
-      ~default:unset_display
+      ~default:Setting_display.Unset
       ~consumers:[ "Env_config_runtime.Inference"; "Tool_misc_web_search" ]
       ~category:Web_search
       "Web-search providers to use, in order; unset, every provider with a key or an address"
@@ -2210,7 +2191,7 @@ let all =
       ~env_name:"BRAVE_SEARCH_API_KEY"
       ~exposure:Env_only
       ~value_kind:String
-      ~default:unset_display
+      ~default:Setting_display.Unset
       ~consumers:[ "Tool_misc_web_search" ]
       ~category:Web_search
       "Brave Search API key (admits the brave and brave_llm_context providers)"
@@ -2219,7 +2200,7 @@ let all =
       ~env_name:"TAVILY_API_KEY"
       ~exposure:Env_only
       ~value_kind:String
-      ~default:unset_display
+      ~default:Setting_display.Unset
       ~consumers:[ "Tool_misc_web_search" ]
       ~category:Web_search
       "Tavily API key (admits the tavily provider)"
@@ -2228,7 +2209,7 @@ let all =
       ~env_name:"EXA_API_KEY"
       ~exposure:Env_only
       ~value_kind:String
-      ~default:unset_display
+      ~default:Setting_display.Unset
       ~consumers:[ "Tool_misc_web_search" ]
       ~category:Web_search
       "Exa API key (admits the exa provider)"
@@ -2237,7 +2218,7 @@ let all =
       ~env_name:"OLLAMA_API_KEY"
       ~exposure:Env_only
       ~value_kind:String
-      ~default:unset_display
+      ~default:Setting_display.Unset
       ~consumers:[ "Tool_misc_web_search" ]
       ~category:Web_search
       "Ollama account API key (admits the ollama provider)"
@@ -2246,7 +2227,7 @@ let all =
       ~env_name:"ZAI_API_KEY"
       ~exposure:Env_only
       ~value_kind:String
-      ~default:unset_display
+      ~default:Setting_display.Unset
       ~consumers:[ "Tool_misc_web_search" ]
       ~category:Web_search
       "z.ai GLM Coding Plan key (the zai provider reads it when named in provider_order; the glm-coding model provider reads the same variable)"
@@ -2270,7 +2251,8 @@ let all =
       "Web-search result cache TTL in seconds"
   ; shipped_file_setting
       ~meaning:Env_config_runtime.Tools.validate_searxng_image
-      ~effective:(Reader Env_config_runtime.Tools.web_search_searxng_image)
+      ~effective:
+        (Reader (fun () -> display_text (Env_config_runtime.Tools.web_search_searxng_image ())))
       ~env_name:Env_config_runtime.Tools.web_search_searxng_image_env
       ~toml_key:Env_config_runtime.Tools.web_search_searxng_image_toml_key
       ~value_kind:String
@@ -2291,7 +2273,7 @@ let all =
           (fun (_ : string option) -> ())
           (Env_config_runtime.Otel.endpoint_configured text))
       ~effective:
-        (Reader (fun () -> Option.value (Env_config_runtime.Otel.endpoint ()) ~default:unset_display))
+        (Reader (fun () -> display_string_option (Env_config_runtime.Otel.endpoint ())))
       ~env_name:Env_config_runtime.Otel.endpoint_env
       ~toml_key:Env_config_runtime.Otel.endpoint_toml_key
       ~value_kind:String
@@ -2311,7 +2293,7 @@ let all =
       ~default:
         (Result.fold
            ~ok:display_file_float
-           ~error:Fun.id
+           ~error:display_text
            Env_config_runtime.Lane_addon_control.shipped_command_timeout_sec)
       ~consumers:
         [ "Lane_addon_worker_backend container engine control"
@@ -2413,12 +2395,14 @@ let find_by_toml_key key =
     all
 ;;
 
-let effective_value setting =
+let shown_value setting =
   match setting.effective with
   | Reader read -> read ()
   | Credential_presence ->
     display_credential_presence (Env_config_core.raw_value_opt setting.env_name)
 ;;
+
+let effective_value setting = Setting_display.to_string (shown_value setting)
 
 (* A [Toml_only] row ignores the process environment, so the layer in effect is
    the file's value or the default whatever the shell exported. *)

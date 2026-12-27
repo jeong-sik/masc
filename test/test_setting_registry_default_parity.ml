@@ -60,7 +60,7 @@ let test_every_shipped_default_is_what_its_reader_returns () =
       (fun (row : Registry.setting) ->
          match row.default with
          | Registry.Shipped key -> Some (row, key)
-         | Registry.Shown (_ : string) -> None)
+         | Registry.Shown (_ : Setting_display.t) -> None)
       Registry.all
   in
   check bool "some rows take their default from the shipped file" true (shipped <> []);

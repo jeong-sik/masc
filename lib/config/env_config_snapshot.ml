@@ -115,18 +115,18 @@ let imessage_row (knob : Env_setting.String_opt_knob.t) =
     | Imessage_reply_mode ->
       ( "reply_mode"
       , "iMessage reply mode: self-chat (unset means this) or source-chat"
-      , Registry.unset_display
+      , Setting_display.(to_string Unset)
       , Option.is_some reply_mode
       , Ok (Env_config_imessage.reply_mode_opt ()) )
     | Imessage_self_chat_guid ->
       ( "self_chat_guid"
       , "Explicit note-to-self chat handle, shown only as set or not; unset \
          resolves from chat.db"
-      , Registry.derived_display
+      , Setting_display.(to_string Derived)
       , Option.is_some self_chat_guid
       , Ok
           (Option.map
-             (fun (_ : string) -> Registry.set_display)
+             (fun (_ : string) -> Setting_display.(to_string Withheld))
              (Env_config_imessage.self_chat_guid_opt ())) )
     | Imessage_poll_interval_sec ->
       ( "poll_interval_sec"
@@ -139,7 +139,7 @@ let imessage_row (knob : Env_setting.String_opt_knob.t) =
     | Imessage_cursor_path ->
       ( "cursor_path"
       , "Where the last delivered message ROWID is kept"
-      , Registry.derived_display
+      , Setting_display.(to_string Derived)
       , Option.is_some cursor_path
       , Ok (Env_config_imessage.cursor_path_opt ()) )
   in
@@ -165,11 +165,11 @@ let imessage_row (knob : Env_setting.String_opt_knob.t) =
 let shipped_http_port =
   match Connection_toml.shipped_http_port () with
   | Some port -> string_of_int (port :> int)
-  | None -> Registry.unset_display
+  | None -> Setting_display.(to_string Unset)
 ;;
 
 let endpoint_row () =
-  variable_row ~default:Registry.derived_display Env_config_core.mcp_url_env_key
+  variable_row ~default:Setting_display.(to_string Derived) Env_config_core.mcp_url_env_key
     "MASC MCP endpoint URL (derived from base URL when unset)"
 ;;
 
@@ -178,7 +178,7 @@ let server_rows () =
       "HTTP server port. masc start --port sets it too, and so does [server] \
        http_port in the workspace's connection.toml"
   ; endpoint_row ()
-  ; variable_row ~default:Registry.unset_display "MASC_ASSETS_DIR"
+  ; variable_row ~default:Setting_display.(to_string Unset) "MASC_ASSETS_DIR"
       "Assets directory override; None when unset"
   ; variable_row
       ~default:(Filename.concat "<base path>" Common.owner_lease_dirname)

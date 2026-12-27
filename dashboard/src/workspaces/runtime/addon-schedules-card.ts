@@ -339,9 +339,28 @@ export function AddonSchedulesCard({ installationId, canAdmin, studySchedule, on
     return projection?.state === 'available' && projection.truncated ? '전체 예약 확인' : '출제 시간과 문제 수 설정'
   }
 
+  const scheduleIdField = form?.kind === 'create' && html`
+    <label style=${{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: 'var(--fs-12)' }}>
+      <span>schedule_id (선택)</span>
+      <input
+        type="text"
+        className="mono"
+        aria-label="예약 id"
+        placeholder="비우면 서버가 생성"
+        value=${scheduleId}
+        disabled=${busy}
+        onInput=${(e: SyntheticEvent<HTMLInputElement>) => {
+          setFormError(null)
+          setScheduleId(e.currentTarget.value)
+        }}
+        style=${INPUT_STYLE}
+      />
+    </label>
+  `
+
   return html`
     <details
-      className="wka-card"
+      className=${study ? 'wka-card study-timetable' : 'wka-card'}
       data-testid="addon-schedules-card"
       open=${open}
       onToggle=${handleToggle}
@@ -410,34 +429,21 @@ export function AddonSchedulesCard({ installationId, canAdmin, studySchedule, on
                 <p>${form.copiedFrom}의 설정을 가져왔습니다. 시간과 문제 수를 확인하세요.
                   새 예약을 등록해도 원래 예약은 남습니다. 실행할 예약만 남기고 나머지는 취소하세요.</p>
               `}
-              ${form.kind === 'create' && html`
-                <label style=${{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: 'var(--fs-12)' }}>
-                  <span>schedule_id (선택)</span>
-                  <input
-                    type="text"
-                    className="mono"
-                    aria-label="예약 id"
-                    placeholder="비우면 서버가 생성"
-                    value=${scheduleId}
-                    disabled=${busy}
-                    onInput=${(e: SyntheticEvent) => {
-                      setFormError(null)
-                      setScheduleId((e.currentTarget as HTMLInputElement).value)
-                    }}
-                    style=${INPUT_STYLE}
-                  />
-                </label>
-              `}
               ${plan && html`
                 <${StudyPlanFields} plan=${plan} disabled=${busy} scheduled
                   onChange=${(next: StudyPlan) => { setPlan(next); setFormError(null) }} />
-                <button type="button" className="btn-ghost" disabled=${busy} onClick=${() => {
-                  const built = studyAction(plan)
-                  if (!built.ok) { setFormError(built.error); return }
-                  setActionText(JSON.stringify(built.value, null, 2))
-                  setPlan(null)
-                }}>다른 작업을 JSON으로 예약</button>
+                <details className="study-advanced">
+                  <summary>고급 설정${form.kind === 'create' && scheduleId.trim() && ` · ${scheduleId.trim()}`}</summary>
+                  ${scheduleIdField}
+                  <button type="button" className="btn-ghost" disabled=${busy} onClick=${() => {
+                    const built = studyAction(plan)
+                    if (!built.ok) { setFormError(built.error); return }
+                    setActionText(JSON.stringify(built.value, null, 2))
+                    setPlan(null)
+                  }}>다른 작업을 JSON으로 예약</button>
+                </details>
               `}
+              ${!plan && scheduleIdField}
               ${!plan && html`<label style=${{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: 'var(--fs-12)' }}>
                 <span>action (JSON 객체)</span>
                 <textarea

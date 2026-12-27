@@ -226,6 +226,32 @@ describe('AddonSchedulesCard', () => {
     } })
   })
 
+  it('keeps the proposed schedule and custom ID when switching to the JSON editor', async () => {
+    const settings = { ...studySchedule, plan: { mode: 'quick', questions: '2', windowHours: '12' } } as const
+    const calls: unknown[] = []
+    globalThis.fetch = async (input, init) => {
+      if (parseGraphqlRequest(input, init)?.op === 'ScheduledAutomationPageQuery') {
+        return jsonRes({ data: gqlScheduledAutomationPageData([], { activeOnlySelector: false, payloadTargetSelector: 'lane:quiz' }) })
+      }
+      calls.push({ url: String(input), body: JSON.parse(String(init?.body)) })
+      return jsonRes({ ok: true, data: { schedule_id: 'lunch' } })
+    }
+    const view = render(html`<${AddonSchedulesCard} installationId="quiz" canAdmin studySchedule=${settings} />`)
+    await view.findByTestId('addon-schedules-empty')
+    fireEvent.click(view.getByRole('button', { name: '출제 예약하기' }))
+    fireEvent.click(view.getByText('고급 설정'))
+    fireEvent.input(view.getByLabelText('예약 id'), { target: { value: 'lunch' } })
+    fireEvent.click(view.getByRole('button', { name: '다른 작업을 JSON으로 예약' }))
+    const action = { kind: 'compose', mode: 'quick', questions: 2, initial_window_hours: 12 }
+    const raw = within(view.container).getByLabelText<HTMLTextAreaElement>('예약 action JSON')
+    expect(JSON.parse(raw.value)).toEqual(action)
+    expect(calls).toEqual([])
+    await act(async () => fireEvent.click(view.getByRole('button', { name: '예약 등록' })))
+    expect(calls).toEqual([{ url: SCHEDULE_CREATE_TOOL_PATH, body: expect.objectContaining({
+      installation_id: 'quiz', schedule_id: 'lunch', action,
+    }) }])
+  })
+
   it('follows a cancellation in another tab without replacing the study settings being edited', async () => {
     let changes!: ReadableStreamDefaultController<Uint8Array>
     const stream = new ReadableStream<Uint8Array>({ start(controller) { changes = controller } })
@@ -288,6 +314,7 @@ describe('AddonSchedulesCard', () => {
     const history = within(view.container).getByRole<HTMLAnchorElement>('link', { name: '기존 예약 확인' })
     expect(new URLSearchParams(history.hash.split('?')[1]).get('instance')).toBe('inst-1')
     fireEvent.click(copy)
+    fireEvent.click(view.getByText('고급 설정'))
     const id = within(view.container).getByLabelText<HTMLInputElement>('예약 id')
     expect(id.value).toBe('')
     fireEvent.input(id, { target: { value: 'sched-1' } })

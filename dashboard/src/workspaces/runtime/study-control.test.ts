@@ -113,6 +113,7 @@ describe('a study installation', () => {
       await view.findByTestId('addon-schedules-empty')
       fireEvent.click(view.getByRole('button', { name: '한 가지 고르기' }))
       fireEvent.click(view.getByRole('button', { name: '출제 예약하기' }))
+      fireEvent.click(view.getByText('고급 설정'))
       fireEvent.input(view.getByLabelText('예약 id'), { target: { value: 'private-draft' } })
       if (change === 'installation') view.rerender(controls('second'))
       else await act(async () => { bumpSessionEpoch() })

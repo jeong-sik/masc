@@ -63,7 +63,7 @@ export function StudyPlanFields({ plan, disabled, onChange, scheduled = false }:
   return html`
     <fieldset className="study-setup" disabled=${disabled}>
       <legend>${scheduled ? '예약할 문제' : '출제 방식'}</legend>
-      <div className="study-switch">
+      <div className="study-switch study-modes">
         ${formats.map(({ mode, name }) => html`
           <button key=${mode} type="button" aria-pressed=${plan.mode === mode}
             onClick=${() => onChange({ ...plan, mode })}>${name}</button>

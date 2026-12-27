@@ -17,6 +17,34 @@ export function noteAt(score, pos) {
 }
 
 export function editPitch(pos, action, input) {
+  return editHeads(pos, action, [input])
+}
+
+// Detach a shared GPIF beat once for the entire chord. The source score
+// still has its original notes until the archive reopens the new bytes.
+export function addPitches(pos, inputs) {
+  if (!inputs.length) throw new Error('입력할 음을 고르세요.')
+  return editHeads(pos, 'add', inputs)
+}
+
+function writePosition(target, input, staff, instrument, used) {
+  if (!instrument) {
+    const value = integer(input.midi + staff.transpositionPitch, 0, 127, '악기 음높이')
+    setProperty(target, 'Octave', 'Number', Math.floor(value / 12))
+    setProperty(target, 'Tone', 'Step', value % 12)
+    return input.midi
+  }
+  const string = integer(input.string, 1, staff.tuning.length, '줄 번호')
+  const fret = integer(input.fret, 0, instrument.frets - instrument.capo, '카포 기준 프렛')
+  const fromBass = staff.tuning.length - string
+  if (used.has(fromBass)) throw new Error('이 줄에 이미 음표가 있습니다.')
+  used.add(fromBass)
+  setProperty(target, 'String', 'String', fromBass)
+  setProperty(target, 'Fret', 'Fret', fret)
+  return staff.tuning[string - 1] + staff.capo + fret - staff.transpositionPitch
+}
+
+function editHeads(pos, action, inputs) {
   return (tree, score) => {
     const adding = action === 'add'
     const { pulse, staff, notes, head, measure } = gpPlace(tree, score, pos, adding ? 'beat' : 'note')
@@ -31,46 +59,44 @@ export function editPitch(pos, action, input) {
       return
     }
     if (!adding && action !== 'move') throw new Error('지원하지 않는 음표 편집입니다.')
-    const target = adding ? tree.create('Notes') : head
-    let midi
-    if (staff.isPercussion) {
-      const index = integer(input.articulation, 0, Math.max(0, staff.track.percussionArticulations.length - 1), '타악기 번호')
-      if (!staff.track.percussionArticulations[index]) throw new Error('이 트랙에 타악기 목록이 없습니다.')
-      field(target, 'InstrumentArticulation', index)
-    } else {
-      const transposition = staff.transpositionPitch
-      if (staff.isStringed) {
-        const string = integer(input.string, 1, staff.tuning.length, '줄 번호')
-        const instrument = writtenInstrument(tree, score, pos)
-        const fret = integer(input.fret, 0, instrument.frets - instrument.capo, '카포 기준 프렛')
-        const fromBass = staff.tuning.length - string
-        if (notes.some(index => (adding || index !== notes[pos.note])
-          && Number(textOf(property(tree.row('Notes', ids[index]), 'String'), 'String')) === fromBass))
-          throw new Error('이 줄에 이미 음표가 있습니다.')
-        midi = staff.tuning[string - 1] + staff.capo + fret - transposition
-        setProperty(target, 'String', 'String', fromBass)
-        setProperty(target, 'Fret', 'Fret', fret)
-      } else {
-        midi = input.midi
-        const value = integer(midi + transposition, 0, 127, '악기 음높이')
-        setProperty(target, 'Octave', 'Number', Math.floor(value / 12))
-        setProperty(target, 'Tone', 'Step', value % 12)
-      }
-      integer(midi, 0, 127, '음높이')
-      const display = midi - staff.displayTranspositionPitch + (offsets[textOf(pulse, 'Ottavia')] ?? 0)
-        + (offsets[textOf(measure, 'Ottavia')] ?? 0)
-      pitchProperty(target, 'ConcertPitch', midi)
-      pitchProperty(target, 'TransposedPitch', display)
-      setProperty(target, 'Midi', 'Number', midi)
-      if (adding) field(target, 'InstrumentArticulation', 0)
+    const instrument = writtenInstrument(tree, score, pos)
+    const used = new Set()
+    if (instrument) for (const index of notes) {
+      if (!adding && index === notes[pos.note]) continue
+      used.add(Number(textOf(property(tree.row('Notes', ids[index]), 'String'), 'String')))
     }
-    if (adding) tree.setLinks(pulse, 'Notes', [...ids, attr(target, 'id')])
+    const checks = inputs.map((input, i) => {
+      const target = adding ? tree.create('Notes') : head
+      const where = { ...pos, note: adding ? notes.length + i : pos.note }
+      let midi
+      if (staff.isPercussion) {
+        const index = integer(input.articulation, 0, Math.max(0, staff.track.percussionArticulations.length - 1), '타악기 번호')
+        if (!staff.track.percussionArticulations[index]) throw new Error('이 트랙에 타악기 목록이 없습니다.')
+        field(target, 'InstrumentArticulation', index)
+      } else {
+        midi = integer(writePosition(target, input, staff, instrument, used), 0, 127, '음높이')
+        const display = midi - staff.displayTranspositionPitch + (offsets[textOf(pulse, 'Ottavia')] ?? 0)
+          + (offsets[textOf(measure, 'Ottavia')] ?? 0)
+        pitchProperty(target, 'ConcertPitch', midi)
+        pitchProperty(target, 'TransposedPitch', display)
+        setProperty(target, 'Midi', 'Number', midi)
+        if (adding) field(target, 'InstrumentArticulation', 0)
+      }
+      if (adding) ids.push(attr(target, 'id'))
+      return reopened => {
+        const note = noteAt(reopened.score, where)
+        if (note?.isTieOrigin || note?.isTieDestination)
+          throw new Error('이 음표가 기존 붙임줄에 이어집니다. 먼저 붙임줄을 풀어 주세요.')
+        if (!note || (staff.isPercussion ? note.percussionArticulation !== input.articulation
+          : note.realValueWithoutHarmonic !== midi)) throw new Error('저장 후 음높이가 바뀌어 편집을 중단했습니다.')
+        if (instrument && (note.string !== note.beat.voice.bar.staff.tuning.length + 1 - input.string ||
+            note.fret !== input.fret))
+          throw new Error('다시 연 악보의 줄이나 프렛이 달라 편집을 취소했습니다.')
+      }
+    })
+    if (adding) tree.setLinks(pulse, 'Notes', ids)
     return reopened => {
-      const note = noteAt(reopened.score, { ...pos, note: adding ? notes.length : pos.note })
-      if (note?.isTieOrigin || note?.isTieDestination)
-        throw new Error('이 음표가 기존 붙임줄에 이어집니다. 먼저 붙임줄을 풀어 주세요.')
-      if (!note || (staff.isPercussion ? note.percussionArticulation !== input.articulation
-        : note.realValueWithoutHarmonic !== midi)) throw new Error('저장 후 음높이가 바뀌어 편집을 중단했습니다.')
+      for (const check of checks) check(reopened)
     }
   }
 }

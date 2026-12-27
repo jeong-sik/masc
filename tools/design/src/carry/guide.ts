@@ -14,6 +14,8 @@ import { type Component, type Components, elementOf, PAGE, withNeeds } from './c
 import { type Decided, hasDark, valueOf, writtenOf } from './decided.ts'
 
 export const GUIDE = 'DESIGN.md'
+/** Whoever reads such a file again knows it for one of ours by this sentence. */
+export const OPENING = 'A line is a decision: its name, how it is made, what that comes to, and the reason in the words of whoever decided.'
 
 /** Words of others as words, whatever Markdown or a page would make of them. "10시~6시, 1~2개" would be struck through. */
 const prose = (text: string) => text.replace(/\s+/g, ' ').replace(/[\\`*_[\]<>~]|&(?=#?\w+;)/g, '\\$&')
@@ -38,7 +40,7 @@ function decisions(decided: Decided, isPage: boolean): string[] {
     `- ${code(cssName(name))} is ${code(made)}${bare(comes) === bare(made) ? '' : `, which is ${code(comes)}`}${dark ? `, and ${code(dark)} in the dark` : ''}${because(reason)}`
   return [
     '## How to read what was decided',
-    `A line is a decision: its name, how it is made, what that comes to, and the reason in the words of whoever decided. What is made of other names follows them, so change those and not the result. ${code('16px..18px')} is 16px on a screen ${narrow}px wide, 18px on one ${wide}px wide, and grows evenly between.${dark ? ' What is said of the dark is for a device that is set to it.' : ''}`,
+    `${OPENING} What is made of other names follows them, so change those and not the result. ${code('16px..18px')} is 16px on a screen ${narrow}px wide, 18px on one ${wide}px wide, and grows evenly between.${dark ? ' What is said of the dark is for a device that is set to it.' : ''}`,
     ...HEADINGS.flatMap(([heading, facets]) => {
       const some = read.definitions.filter(d => d.facet && facets.includes(d.facet))
       return some.length ? [`## ${heading}`, some.map(d => line(d.name, writtenOf(d, false), told(valueOf(decided, d.name, false)), hasDark(decided, d.name) ? told(valueOf(decided, d.name, true)) : undefined, d.because)).join('\n')] : []
@@ -108,11 +110,14 @@ export interface Told {
   readonly files: ReadonlySet<string>
   /** Where a picture lies for a page beside the folder. */
   readonly address: (picture: string) => string | undefined
+  /** How large the pictures and the pages for paper are, a sentence each. */
+  readonly printed: readonly string[]
   readonly lost: readonly Loss[]
 }
 
-export function guide({ name, version, decided, components, called, files, address, lost }: Told): string {
+export function guide({ name, version, decided, components, called, files, address, printed, lost }: Told): string {
   const has = (start: string) => [...files].some(f => f.startsWith(start)), about = decided?.read.about, isPage = components.has(PAGE)
+  const sizes = (folder: string) => printed.filter(line => line.startsWith(folder)).map(prose).join(' ')
   const asComponents = [
     ...(isPage ? ['the page as a component of React 19'] : []),
     ...([...components.keys()].some(c => c !== PAGE) ? [`the parts as custom elements and as components of React${isPage ? '' : ' 19'}, with one style sheet for both. An element gives way to its markup, so it is for a page that no framework draws`] : []),
@@ -131,6 +136,8 @@ export function guide({ name, version, decided, components, called, files, addre
     ['pictures/', 'has the pictures.'],
     ['fonts/', 'has the whole fonts, for words that the drawing did not have. The licence of a font goes wherever the font goes.'],
     ['drawings/', isPage ? 'shows how it has to look.' : `has pictures of ${code('specimen.html')}.`],
+    ['images/', `has the drawings without loss, each once as large as it is and once larger, for print. ${sizes('images/')}`],
+    ['print/', `has them as PDFs for a printer. Letters are letters there and their fonts are inside, so words can be selected, and everything that is not named below is sharp at any size. ${sizes('print/')}`],
     ['story.txt', 'tells where the design came from and who chose it.'],
     ['release.json', 'names every file with its SHA-256.'],
   ] as const

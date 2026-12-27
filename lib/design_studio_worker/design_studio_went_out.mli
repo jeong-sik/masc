@@ -24,7 +24,8 @@ val carried : Kit.t -> Releases.t -> (string * Carried.t, Reply.refusal) result
 (** Its tar, and what is in it. *)
 
 val handed_over : Releases.t -> string * Carried.t -> string list -> Reply.answer
-(** The same as {!of_release} under these lines, with the tar beside it. *)
+(** The same as {!of_release} under these lines, with the tar beside it unless
+    it is too large for a Keeper. *)
 
 val file : Kit.t -> Releases.t -> string -> from:int -> (Reply.answer, Reply.refusal) result
 (** One of its files, or the tar with all of them. A text is shown. Anything

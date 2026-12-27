@@ -2,6 +2,7 @@
     and a number never means two of them. *)
 
 module Foundation = Design_studio_foundation
+module Imports = Design_studio_imports
 module Laws = Design_records_laws
 module Names = Design_studio_names
 module Store = Design_studio_store
@@ -39,6 +40,7 @@ type fresh = {
   words : string;
   frames : string list;
   note : string;
+  read_off : Imports.t option;  (** When it was made elsewhere. *)
 }
 
 val made_before : Store.db -> Names.t -> design:string -> call -> (int option, string) result

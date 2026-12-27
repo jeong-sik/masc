@@ -19,7 +19,7 @@ let draft run n = match read run (fun db -> Drafts.find db ~design:"slow-bread" 
   | Some draft -> draft
   | None -> Alcotest.failf "there is no draft %d" n
 
-let next run n = read run (fun db -> Releases.next db run.kit.names run.kit.kept (draft run n))
+let next run n = read run (fun db -> Releases.next db run.kit.names run.kit.kept (draft run n) ~print:None)
 
 let keeps run n plan =
   ok (Releases.keep run.kit.store run.kit.names run.kit.kept (draft run n) plan ~tar:(Bytes.name "its files") ~bytes:9
@@ -135,13 +135,14 @@ let the_same_is_all_of_it ~sw:_ (_ : string) =
   let picture bytes = { Words.called = "loaf.webp"; media = "image/webp"; bytes } in
   let words = {
     Words.lang = "ko"; foundation = None; sheet = Bytes.name page; parts = []; pictures = [ picture "one" ] } in
-  let pieces ?(frames = [ "390" ]) ?round words = Pieces.of_a_draft words ~frames ~round in
+  let pieces ?(frames = [ "390" ]) ?round ?print words = Pieces.of_a_draft words ~frames ~round ~print in
   List.iter (fun (what, expected, now) ->
       check what expected (Releases.kind_text (Laws.kind String.equal String.equal (Some (pieces words)) now))) [
     "the same", "same", pieces words;
     "another picture", "patch", pieces { words with pictures = [ picture "another" ] };
     "another language", "patch", pieces { words with lang = "en" };
     "another frame", "patch", pieces words ~frames:[ "390"; "1440" ];
+    "another paper", "patch", pieces words ~print:{ Protocol.size = Some "A3"; bleed = None };
     "somebody chose it", "patch", pieces words ~round:1 ]
 
 let () =

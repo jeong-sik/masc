@@ -2,6 +2,9 @@ module S = Mcp_protocol.Mcp_types
 
 let most = 12_000
 
+(* Tool_blob_store.max_served_bytes. *)
+let most_in_a_file = 32 * 1024 * 1024
+
 type long = { title : string option; text : string; from : int; call : int -> string }
 type part = Lines of string list | Long of long
 type picture = { webp : string; instead : string }
@@ -32,6 +35,7 @@ let pictured = function
 type refusal = Wrong of string | Down of string
 
 let for_the_operator = "Only the operator can mend that, so tell them."
+let only_the_operator why = Down (Printf.sprintf "%s %s" why for_the_operator)
 
 let call tool arguments = tool ^ " " ^ Yojson.Safe.to_string (`Assoc arguments)
 
@@ -119,7 +123,9 @@ let result ?id ~max_reply_bytes = function
         | last :: before, _ -> that_fits { answer with pictures = List.rev before } (last.instead :: instead)
         | [], last :: before -> that_fits { answer with files = List.rev before } (last.instead :: instead)
         | [], [] -> result in
-    that_fits answer []
+    let stored, larger =
+      List.partition (fun (file : file) -> String.length file.bytes <= most_in_a_file) answer.files in
+    that_fits { answer with files = stored } (List.map (fun (file : file) -> file.instead) larger)
 
 let observed : (Yojson.Safe.t, string) result -> S.tool_result = function
   | Ok output -> { content = []; is_error = Some false; structured_content = Some output; _meta = None }

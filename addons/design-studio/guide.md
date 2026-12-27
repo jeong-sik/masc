@@ -46,6 +46,9 @@ or three of them.
   The headings are colour type scale space shape motion.
 - `because` is for a reason that can be checked: words of the brief, or the thing a value was taken
   from. No reason is better than one made up.
+- What is there already need not be typed again: design_import reads a foundation off a page, CSS, design
+  tokens, a Tailwind theme or a DESIGN.md, and says what did not come along. Of a picture it tells the
+  colours to choose from.
 - `keep` is a promise, measured on every drawing: contrast(A, B) area(A) hues faces weights sizes smallest
   line lead edges boxes nest screens radius shadows motion. Three to five are enough.
 - The words below are shared: designs that use them can wear each other's colours and letters. What went
@@ -63,14 +66,14 @@ control field picture figure lone uneven seam. Up to four widths that you did no
 too, without a picture: the narrowest `screen`, and where your @media rules change. A line says at which
 widths it is so. `not looked at here` names what could not be measured on this page, `not looked at` the
 faults that nothing looks for on any page: look for both yourself. e12 is the twelfth element that you
-wrote; design_edit and design_read take it as a place. day-row/e2 is the second one in the part day-row,
-for design_edit. After an edit read `also, not asked for` first: there an edit breaks what was right. When
-a promise breaks, change the page, not the promise.
+wrote, and day-row/e2 the second one in the part day-row: design_edit and design_read take both as places.
+After an edit read `also, not asked for` first: there an edit breaks what was right. When a promise
+breaks, change the page, not the promise.
 
 THEN
-- Look at the picture once: is the thing seen first the one you decided on? Then look with design_look at
-  what a drawing at rest does not show, where the page has it: state for what is pressed or typed into,
-  stress for longer texts and empty lists, moments for what moves. cases puts several states and
+- Look once from far, with design_look and far: is the thing seen first the one you decided on? Then look
+  at what a drawing at rest does not show, where the page has it: state for what is pressed or typed
+  into, stress for longer texts and empty lists, moments for what moves. cases puts several states and
   stresses in one picture, beside the drawing at rest.
 - After two rounds of repair, go on from the best draft, which need not be the last, or take another
   direction. More rounds polish a weak one.
@@ -78,7 +81,8 @@ THEN
   they are built; one page in three colours is one choice. The answer comes as that person's message.
   Then read the design: they may have left words at places of the pictures, too.
 - design_release packs a draft as files for whoever builds with it: the page, its styles, tokens,
-  components, pictures and fonts. They say who chose it, or that nobody did.
+  components, pictures and fonts. They say who chose it, or that nobody did. A sheet of a fixed size is
+  in it as PNG and PDF for print, too; print says for which paper, and what is cut off around it.
 - Leave out what you were not told: prices, hours, numbers, addresses, quotations. Ask for them. What you
   were told is not decided yet, the page may say so.
 

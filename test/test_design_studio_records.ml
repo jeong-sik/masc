@@ -38,7 +38,7 @@ let keep ?(who = "bakery") ?parent run hash =
   let fresh = {
     Drafts.came_from = Option.map (fun parent -> parent, change) parent;
     took = [ Foundation.Colour, "other/3" ]; wears = None; words = ok (Words.put run.kept words);
-    frames = [ "390" ]; note = "제목을 더 크게" } in
+    frames = [ "390" ]; note = "제목을 더 크게"; read_off = None } in
   match ok (Store.write run.store (fun db ->
       Drafts.keep db run.names ~design:"slow-bread" ~now:2. { Drafts.who; hash } fresh)) with
   | Records.Next n -> n
@@ -80,7 +80,7 @@ let a_number_is_not_given_twice state =
   write (Filename.concat (Filename.concat state "names") "slow-bread") "{\"draft\":";
   refused (Store.write run.store (fun db ->
       Drafts.keep db run.names ~design:"slow-bread" ~now:3. { Drafts.who = "bakery"; hash = "c" }
-        { Drafts.came_from = None; took = []; wears = None; words = ""; frames = []; note = "" }));
+        { Drafts.came_from = None; took = []; wears = None; words = ""; frames = []; note = ""; read_off = None }));
   numbers "nothing without a number that is sure" [ 3; 1 ] (numbers_of run)
 
 let a_name_outlives_the_tables state =

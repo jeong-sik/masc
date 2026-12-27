@@ -11,18 +11,6 @@ open Result.Syntax
 
 type made = { drawn : Protocol.drawn; maker : Engine.maker }
 
-type t = {
-  store : Store.t;
-  kept : Bytes.t;
-  drawn : Bytes.t;
-  engine : Engine.t;
-  now : unit -> float;
-  jobs : (made, Engine.trouble) result Jobs.t;
-}
-
-let create ~sw store ~kept ~drawn engine ~now =
-  { store; kept; drawn; engine; now; jobs = Jobs.create ~sw ~is_final:Engine.is_final }
-
 type trouble =
   | Records of string
   | Flawed of { flaw : Foundation.flaw; mending : Foundation.mending list }
@@ -30,6 +18,20 @@ type trouble =
   | Goes_on
 
 type asked = { draft : Drafts.t; brief : string }
+
+type t = {
+  store : Store.t;
+  kept : Bytes.t;
+  drawn : Bytes.t;
+  engine : Engine.t;
+  now : unit -> float;
+  jobs : (made, Engine.trouble) result Jobs.t;
+  pairs : (made * made, asked * trouble) result Jobs.t;  (* By the address of the second draft. *)
+}
+
+let create ~sw store ~kept ~drawn engine ~now =
+  { store; kept; drawn; engine; now; jobs = Jobs.create ~sw ~is_final:Engine.is_final;
+    pairs = Jobs.create ~sw ~is_final:(Fun.const false) }
 
 let file studio name = Bytes.get studio.drawn name
 
@@ -152,6 +154,19 @@ let pair studio ~engine ~before ~after there ~until =
     let* second = made after first.maker in
     if same_maker first second then Ok (first, second)
     else Error (after, Unanswered Engine.Maker_changed)
+
+let both studio ~before ~after ~until =
+  let because trouble = after, trouble in
+  let act () =
+    (* The engine has a limit for each answer, so this ends without one. *)
+    let until = lazy (fst (Eio.Promise.create ())) in
+    let* engine = Result.map_error (fun trouble -> because (Unanswered trouble)) (Engine.name studio.engine ~until) in
+    let* there = Result.map_error because (make studio after ~fetch:false ~until) in
+    pair studio ~engine ~before ~after there ~until in
+  let name = Design_studio_address.draft after.draft.design after.draft.n in
+  match Jobs.ask studio.pairs name ~until act with
+  | None -> Error (because Goes_on)
+  | Some ending -> Jobs.forget studio.pairs name; ending
 
 (* -- What is known without drawing. -- *)
 

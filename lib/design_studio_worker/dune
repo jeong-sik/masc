@@ -41,9 +41,11 @@
   masc.studio_arrangement_laws
   masc.time_codec
   masc.tool_types
+  masc.url_text
   mcp_protocol
   mcp_protocol.eio
   unix
+  uri
   yojson))
 
 ; The sandbox holds only these files, so nothing else of the package reaches

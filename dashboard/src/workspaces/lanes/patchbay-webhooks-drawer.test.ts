@@ -1,0 +1,633 @@
+// @vitest-environment jsdom
+import { act, fireEvent, render } from '@testing-library/react'
+import { describe, expect, it, vi } from 'vitest'
+import { html } from '../../lib/html'
+import type { WebhookDeclarationInventory } from '../runtime/addon-webhooks'
+import { PatchbayWebhooksDrawer } from './patchbay-webhooks-drawer'
+import { jsonResponse, multiPortWebhookDecl, setUpWebhooks } from './patchbay-webhooks.test-fixture'
+
+describe('the webhook drawer', () => {
+  setUpWebhooks()
+
+  it('creates a new Webhook installation directly inside PatchbayWebhooksDrawer', async () => {
+    const posted: Record<string, unknown>[] = []
+    const id = '회의봇'
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url === '/api/v1/lane-addons/declaration' && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>
+        posted.push(body)
+        return jsonResponse({
+          document: {
+            file_name: `${id}.toml`,
+            source_path: `/cfg/lane-addons/${id}.toml`,
+            source_text: String(body.source_text),
+            source_revision: 'b'.repeat(64),
+            installation_id: id,
+            enabled: true,
+            run_id: 'prod',
+            binding: { sources: [] },
+            webhook_ports: [],
+            validation: { valid: true, messages: [] },
+          },
+          write: { state: 'created', durability: 'durable', detail: null },
+        })
+      }
+      return jsonResponse({}, 404)
+    }) as typeof fetch
+
+    const onSelect = vi.fn()
+    const onRefresh = vi.fn()
+    const view = render(html`
+      <${PatchbayWebhooksDrawer}
+        open=${true}
+        declarations=${[multiPortWebhookDecl]}
+        loading=${false}
+        error=${null}
+        selectedInstallationId="webhook"
+        onSelectInstallation=${onSelect}
+        onClose=${vi.fn()}
+        onRefreshAll=${onRefresh}
+      />
+    `)
+
+    await act(async () => {
+      fireEvent.click(view.getByTestId('pb-wh-create-open'))
+    })
+    const form = view.getByTestId('pb-wh-create-form')
+    const inputs = form.querySelectorAll('input')
+    await act(async () => {
+      fireEvent.input(inputs[0]!, { target: { value: id } })
+      fireEvent.input(inputs[1]!, { target: { value: 'prod' } })
+    })
+    await act(async () => {
+      fireEvent.submit(form)
+    })
+
+    expect(posted).toHaveLength(1)
+    expect(posted[0]?.mode).toBe('create')
+    expect(posted[0]?.file_name).toBe(`${id}.toml`)
+    expect(String(posted[0]?.source_text)).toContain(`id = "${id}"`)
+    expect(String(posted[0]?.source_text)).toContain('operator_authority = true')
+    expect(String(posted[0]?.source_text)).toContain('package = "webhook"')
+    expect(String(posted[0]?.source_text)).not.toContain('manifest_path')
+    expect(onSelect).toHaveBeenCalledWith(id)
+    expect(onRefresh).toHaveBeenCalledTimes(1)
+  })
+
+  it('names the carried webhook package without asking for a path or reading the catalog', async () => {
+    const requestedUrls: string[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      requestedUrls.push(String(input))
+      return jsonResponse({}, 404)
+    }) as typeof fetch
+
+    const view = render(html`
+      <${PatchbayWebhooksDrawer}
+        open=${true}
+        declarations=${[]}
+        loading=${false}
+        error=${null}
+        selectedInstallationId=${null}
+        onSelectInstallation=${vi.fn()}
+        onClose=${vi.fn()}
+        onRefreshAll=${vi.fn()}
+      />
+    `)
+
+    await act(async () => {
+      fireEvent.click(view.getByTestId('pb-wh-create-open'))
+    })
+    const form = view.getByTestId('pb-wh-create-form')
+    expect(form.querySelectorAll('input')).toHaveLength(2)
+    expect(view.getByTestId('pb-wh-create-package').textContent).toContain('webhook')
+    expect(requestedUrls).not.toContain('/api/v1/lane-addons/package-catalog')
+  })
+
+  it('renders the signal catalog in the Patchbay drawer, adds a UDP jack, and pokes a ready binding', async () => {
+    const signalDecl: WebhookDeclarationInventory = {
+      ...multiPortWebhookDecl,
+      installationId: 'signal-hub',
+      packageId: 'signal-triggers',
+      fileName: 'signal-hub.toml',
+      sourcePath: '/cfg/lane-addons/signal-hub.toml',
+      bindings: [
+        {
+          id: 'audio-freq',
+          identity: { kind: 'installation' },
+          direction: 'inbound',
+          port: 'audio_freq',
+          destination: null,
+          endpointPath: '/api/v1/lane-webhooks/signal-hub/audio-freq',
+          patchbayJack: 'addon:ops/signal-hub.out.audio_freq',
+          protocol: 'masc_v1',
+          secretName: 'audio_freq_key',
+          timestampToleranceSeconds: null,
+          deliverWhen: {},
+          eventKey: [],
+          credentialStatus: 'ready',
+          canProvision: true,
+        },
+      ],
+    }
+
+    let revision = signalDecl.sourceRevision
+    const editCalls: Record<string, unknown>[] = []
+    const pokeCalls: Record<string, unknown>[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.startsWith('/api/v1/lane-addons/declaration?source_path=')) {
+        return jsonResponse({
+          file_name: 'signal-hub.toml',
+          source_path: '/cfg/lane-addons/signal-hub.toml',
+          source_text: 'id = "signal-hub"\nrun_id = "ops"\noperator_authority = true\n',
+          source_revision: revision,
+          installation_id: 'signal-hub',
+          enabled: true,
+          run_id: 'ops',
+          binding: { sources: [] },
+          webhook_ports: [{ id: 'audio-freq', direction: 'inbound', port: 'audio_freq' }],
+          validation: { valid: true, messages: [] },
+        })
+      }
+      if (url === '/api/v1/lane-addons/declaration/edit' && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>
+        editCalls.push(body)
+        return jsonResponse({ source_text: `${String(body.source_text)}\n[webhooks.udp-in]\n` })
+      }
+      if (url === '/api/v1/lane-addons/declaration' && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>
+        return jsonResponse({
+          document: {
+            file_name: 'signal-hub.toml',
+            source_path: '/cfg/lane-addons/signal-hub.toml',
+            source_text: String(body.source_text),
+            source_revision: 'b'.repeat(64),
+            installation_id: 'signal-hub',
+            enabled: true,
+            run_id: 'ops',
+            binding: { sources: [] },
+            webhook_ports: [
+              { id: 'audio-freq', direction: 'inbound', port: 'audio_freq' },
+              { id: 'udp-in', direction: 'inbound', port: 'udp' },
+            ],
+            validation: { valid: true, messages: [] },
+          },
+          write: { state: 'saved', durability: 'durable', detail: null },
+        })
+      }
+      if (url === '/api/v1/lane-addons/webhook-poke' && init?.method === 'POST') {
+        pokeCalls.push(JSON.parse(String(init.body)) as Record<string, unknown>)
+        return jsonResponse({ event_id: 'evt-sig-1', state: 'retained', offered: true }, 202)
+      }
+      return jsonResponse({}, 404)
+    }) as typeof fetch
+
+    const onRefresh = vi.fn()
+    const view = render(html`
+      <${PatchbayWebhooksDrawer}
+        open=${true}
+        declarations=${[signalDecl]}
+        loading=${false}
+        error=${null}
+        selectedInstallationId="signal-hub"
+        onSelectInstallation=${vi.fn()}
+        onClose=${vi.fn()}
+        onRefreshAll=${onRefresh}
+      />
+    `)
+
+    await act(async () => {
+      fireEvent.click(view.getByTestId('pb-wh-mode-signals'))
+    })
+
+    expect(view.getByTestId('pb-signal-triggers-hub')).not.toBeNull()
+    for (const kind of [
+      'udp', 'port_knock', 'tcp', 'unix', 'net_presence',
+      'websocket', 'mqtt', 'sse',
+      'audio_freq', 'osc', 'midi',
+      'bluetooth', 'thunderbolt_usb', 'serial_uart', 'fs_watch',
+      'git_watch', 'stdin_pipe', 'http_poll', 'process_watch', 'power_battery',
+      'call_poke', 'cron_pulse',
+    ]) {
+      expect(view.getByTestId(`pb-sig-card-${kind}`)).not.toBeNull()
+    }
+
+    // Category filter narrows to the 3 streaming/IoT transports and restores cleanly on 'all'.
+    await act(async () => {
+      fireEvent.click(view.getByTestId('pb-sig-filter-실시간 스트림/IoT'))
+    })
+    expect(view.queryByTestId('pb-sig-card-mqtt')).not.toBeNull()
+    expect(view.queryByTestId('pb-sig-card-websocket')).not.toBeNull()
+    expect(view.queryByTestId('pb-sig-card-sse')).not.toBeNull()
+    expect(view.queryByTestId('pb-sig-card-udp')).toBeNull()
+    await act(async () => {
+      fireEvent.click(view.getByTestId('pb-sig-filter-all'))
+    })
+    expect(view.queryByTestId('pb-sig-card-udp')).not.toBeNull()
+
+    // Wait for initial declaration load to clear lockedReason.
+    await vi.waitFor(() => {
+      expect((view.getByTestId('pb-sig-add-udp') as HTMLButtonElement).disabled).toBe(false)
+    })
+
+    // The signal shortcut must also compare the inventory revision, even
+    // if a background read already found a newer document at the same path.
+    revision = 'c'.repeat(64)
+    await act(async () => { fireEvent.click(view.getByTestId('pb-sig-add-udp')) })
+    expect(editCalls).toHaveLength(0)
+    expect(view.container.textContent).toContain('파일이 그사이 바뀌어서 Webhook udp-in')
+    revision = signalDecl.sourceRevision
+    // Add UDP Patchbay jack in 1 click.
+    await act(async () => {
+      fireEvent.click(view.getByTestId('pb-sig-add-udp'))
+    })
+    expect(editCalls).toHaveLength(1)
+    expect((editCalls[0]?.change as Record<string, unknown>)?.webhook_id).toBe('udp-in')
+
+    // Poke the already-ready audio_freq binding directly from its signal card.
+    await act(async () => {
+      fireEvent.click(view.getByTestId('pb-sig-poke-audio_freq'))
+    })
+    expect(pokeCalls).toHaveLength(1)
+    expect(pokeCalls[0]?.installation_id).toBe('signal-hub')
+    expect(pokeCalls[0]?.binding_id).toBe('audio-freq')
+    expect((pokeCalls[0]?.payload as Record<string, unknown>)?.trigger_kind).toBe('audio_freq')
+    expect(onRefresh.mock.calls.length).toBeGreaterThanOrEqual(2)
+  })
+
+  it('names the carried signal-triggers package on the signals tab without reading the catalog', async () => {
+    const requestedUrls: string[] = []
+    const posted: Record<string, unknown>[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      requestedUrls.push(url)
+      if (url === '/api/v1/lane-addons/declaration' && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>
+        posted.push(body)
+        return jsonResponse({
+          document: {
+            file_name: 'signal-hub.toml',
+            source_path: '/cfg/lane-addons/signal-hub.toml',
+            source_text: String(body.source_text),
+            source_revision: 'b'.repeat(64),
+            installation_id: 'signal-hub',
+            enabled: true,
+            run_id: 'default',
+            binding: { sources: [] },
+            webhook_ports: [],
+            validation: { valid: true, messages: [] },
+          },
+          write: { state: 'created', durability: 'durable', detail: null },
+        })
+      }
+      return jsonResponse({}, 404)
+    }) as typeof fetch
+
+    const view = render(html`
+      <${PatchbayWebhooksDrawer}
+        open=${true}
+        declarations=${[]}
+        loading=${false}
+        error=${null}
+        selectedInstallationId=${null}
+        onSelectInstallation=${vi.fn()}
+        onClose=${vi.fn()}
+        onRefreshAll=${vi.fn()}
+      />
+    `)
+
+    await act(async () => {
+      fireEvent.click(view.getByTestId('pb-wh-mode-signals'))
+    })
+    await act(async () => {
+      fireEvent.click(view.getByTestId('pb-wh-create-open'))
+    })
+    const form = view.getByTestId('pb-wh-create-form')
+    expect(form.querySelectorAll('input')).toHaveLength(2)
+    expect(view.getByTestId('pb-wh-create-package').textContent).toContain('signal-triggers')
+
+    // The form stays open across the two tabs and names each tab's package.
+    await act(async () => {
+      fireEvent.click(view.getByTestId('pb-wh-mode-webhooks'))
+    })
+    expect(view.getByTestId('pb-wh-create-package').textContent).toContain('webhook')
+    expect(view.getByTestId('pb-wh-create-package').textContent).not.toContain('signal-triggers')
+    await act(async () => {
+      fireEvent.click(view.getByTestId('pb-wh-mode-signals'))
+    })
+
+    await act(async () => {
+      fireEvent.input(view.getByTestId('pb-wh-create-form').querySelectorAll('input')[0]!, { target: { value: 'signal-hub' } })
+    })
+    await act(async () => {
+      fireEvent.submit(view.getByTestId('pb-wh-create-form'))
+    })
+    expect(posted).toHaveLength(1)
+    expect(String(posted[0]?.source_text)).toContain('package = "signal-triggers"')
+    expect(String(posted[0]?.source_text)).not.toContain('manifest_path')
+    expect(requestedUrls).not.toContain('/api/v1/lane-addons/package-catalog')
+  })
+
+  it.each([
+    ['webhooks', 'webhook'],
+    ['signals', 'signal-triggers'],
+  ])('shows the server refusing a new %s module whose package is not installed', async (tab, packageName) => {
+    const refusal = `lane addon declaration package ${packageName} is not installed; masc carried-addon-setup writes it`
+    const posted: string[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === '/api/v1/lane-addons/declaration' && init?.method === 'POST') {
+        posted.push(String((JSON.parse(String(init.body)) as Record<string, unknown>).source_text))
+        return jsonResponse({ error: refusal, code: 'invalid_declaration', current: null }, 400)
+      }
+      return jsonResponse({}, 404)
+    }) as typeof fetch
+    const onSelect = vi.fn()
+    const onRefresh = vi.fn()
+
+    const view = render(html`
+      <${PatchbayWebhooksDrawer}
+        open=${true}
+        declarations=${[]}
+        loading=${false}
+        error=${null}
+        selectedInstallationId=${null}
+        onSelectInstallation=${onSelect}
+        onClose=${vi.fn()}
+        onRefreshAll=${onRefresh}
+      />
+    `)
+
+    await act(async () => {
+      fireEvent.click(view.getByTestId(`pb-wh-mode-${tab}`))
+    })
+    await act(async () => {
+      fireEvent.click(view.getByTestId('pb-wh-create-open'))
+    })
+    await act(async () => {
+      fireEvent.input(view.getByTestId('pb-wh-create-form').querySelectorAll('input')[0]!, { target: { value: 'new-module' } })
+    })
+    await act(async () => {
+      fireEvent.submit(view.getByTestId('pb-wh-create-form'))
+    })
+    expect(posted).toHaveLength(1)
+    expect(posted[0]).toContain(`package = "${packageName}"\n`)
+    const form = view.getByTestId('pb-wh-create-form')
+    expect(form.querySelector('[role="alert"]')?.textContent).toBe(refusal)
+    expect(onSelect).not.toHaveBeenCalled()
+    expect(onRefresh).not.toHaveBeenCalled()
+  })
+
+  it('surfaces follow-up page HTTP errors and order drift during initial log scan instead of showing an empty state', async () => {
+    const cursor1 = 'a'.repeat(64)
+    let pageCalls = 0
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url === '/api/v1/external-activity') {
+        pageCalls += 1
+        return jsonResponse({
+          schema: 'masc.external_activity.v1',
+          entries: [{
+            id: cursor1,
+            ts: 1_760_000_500,
+            service: 'slack',
+            kind: 'message',
+            state: 'received',
+            installation: null,
+            label: '#chat',
+            keeper: 'maker',
+            http_status: null,
+          }],
+          next: cursor1,
+        })
+      }
+      if (url === `/api/v1/external-activity?before=${cursor1}`) {
+        pageCalls += 1
+        return jsonResponse({ error: 'external activity unavailable' }, 503)
+      }
+      return jsonResponse({}, 404)
+    }) as typeof fetch
+
+    const errDrawer = render(html`
+      <${PatchbayWebhooksDrawer}
+        open=${true}
+        initialTab="logs"
+        declarations=${[multiPortWebhookDecl]}
+        loading=${false}
+        error=${null}
+        selectedInstallationId=${null}
+        onSelectInstallation=${vi.fn()}
+        onClose=${vi.fn()}
+        onRefreshAll=${vi.fn()}
+      />
+    `)
+    await vi.waitFor(() => {
+      expect(errDrawer.getByTestId('pb-log-error').textContent).toContain('external activity unavailable')
+    })
+    expect(pageCalls).toBe(2)
+    expect(errDrawer.queryByTestId('pb-log-empty')).toBeNull()
+    expect(errDrawer.getByTestId('pb-log-load-more')).not.toBeNull()
+    errDrawer.unmount()
+
+    // Order drift on page 2 surfaces explicit order-drift error and clears broken cursor.
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url === '/api/v1/external-activity') {
+        return jsonResponse({
+          schema: 'masc.external_activity.v1',
+          entries: [{
+            id: cursor1,
+            ts: 1_760_000_500,
+            service: 'slack',
+            kind: 'message',
+            state: 'received',
+            installation: null,
+            label: '#chat',
+            keeper: 'maker',
+            http_status: null,
+          }],
+          next: cursor1,
+        })
+      }
+      if (url === `/api/v1/external-activity?before=${cursor1}`) {
+        return jsonResponse({
+          schema: 'masc.external_activity.v1',
+          entries: [{
+            id: 'b'.repeat(64),
+            ts: 1_760_000_999,
+            service: 'slack',
+            kind: 'message',
+            state: 'received',
+            installation: null,
+            label: '#chat',
+            keeper: 'maker',
+            http_status: null,
+          }],
+          next: 'b'.repeat(64),
+        })
+      }
+      return jsonResponse({}, 404)
+    }) as typeof fetch
+
+    const driftDrawer = render(html`
+      <${PatchbayWebhooksDrawer}
+        open=${true}
+        initialTab="logs"
+        declarations=${[multiPortWebhookDecl]}
+        loading=${false}
+        error=${null}
+        selectedInstallationId=${null}
+        onSelectInstallation=${vi.fn()}
+        onClose=${vi.fn()}
+        onRefreshAll=${vi.fn()}
+      />
+    `)
+    await vi.waitFor(() => {
+      expect(driftDrawer.getByTestId('pb-log-error').textContent).toContain('기록 페이지 순서가 어긋났습니다')
+    })
+    expect(driftDrawer.queryByTestId('pb-log-empty')).toBeNull()
+    expect(driftDrawer.queryByTestId('pb-log-load-more')).toBeNull()
+  })
+
+  it('keeps the saved module for management without reusing its device cable on Add another', async () => {
+    const git = {
+      ...multiPortWebhookDecl.bindings[0]!, id: 'git-watch', port: 'git_watch', protocol: 'masc_v1' as const,
+      endpointPath: '/api/v1/lane-webhooks/webhook/git-watch', patchbayJack: 'addon:ops/webhook.out.git_watch',
+    }
+    const document = {
+      file_name: 'webhook.toml', source_path: multiPortWebhookDecl.sourcePath, source_text: 'id = "webhook"',
+      source_revision: multiPortWebhookDecl.sourceRevision, installation_id: 'webhook', enabled: true,
+      run_id: 'ops', binding: { sources: [] }, validation: { valid: true, messages: [] }, webhook_ports: [],
+    }
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input)
+      if (path.startsWith('/api/v1/lane-addons/declaration?')) return jsonResponse(document)
+      if (path.endsWith('/declaration/edit')) return jsonResponse({ source_text: document.source_text + '\n[webhooks.git-watch]' })
+      if (path.endsWith('/declaration') && init?.method === 'POST') return jsonResponse({
+        document: { ...document, source_revision: 'b'.repeat(64),
+          webhook_ports: [{ id: git.id, direction: 'inbound', port: git.port }] },
+        write: { state: 'saved', durability: 'durable', detail: null },
+      })
+      if (path.endsWith('/webhook-credentials')) return jsonResponse({ state: 'provisioned', installation_id: 'webhook', binding_id: git.id })
+      return jsonResponse({}, 404)
+    }) as typeof fetch
+
+    const select = vi.fn<(id: string) => void>()
+    const drawer = (seq: number, inventory: WebhookDeclarationInventory) => html`
+      <${PatchbayWebhooksDrawer} open=${true} initialTab="wizard" tabRequestSeq=${seq} initialChoiceId="sig-git_watch"
+        selectedInstallationId=${select.mock.lastCall?.[0] ?? null} declarations=${[inventory]} error=${null} loading=${false}
+        keepers=${['maker']} onSelectInstallation=${select} onClose=${vi.fn()} onRefreshAll=${vi.fn()} />
+    `
+    const view = render(drawer(1, { ...multiPortWebhookDecl, bindings: [] }))
+    await act(async () => { fireEvent.submit(view.getByTestId('pb-trigger-wizard-step2')) })
+    expect(select).toHaveBeenCalledWith('webhook')
+    const refreshed = { ...multiPortWebhookDecl, sourceRevision: 'b'.repeat(64), bindings: [git] }
+    view.rerender(drawer(1, refreshed))
+    fireEvent.click(view.getByTestId('pb-wiz-add-another'))
+    fireEvent.click(view.getByTestId('pb-wiz-choice-sig-git_watch'))
+    expect(view.getByTestId('pb-wiz-route-preview').textContent).toContain('addon:default/signal-hub.out.git_watch')
+
+    // A new navigation explicitly requesting the same module may share the port.
+    view.rerender(drawer(2, refreshed))
+    expect(view.getByTestId('pb-wiz-route-preview').textContent).toContain(git.patchbayJack)
+    expect(view.getByRole('status').textContent).toContain('배선을 공유합니다')
+  })
+
+  it('keeps the wizard argument on the new binding when switching tabs and does not confuse a dotted keeper name', async () => {
+    const git = (id: string) => ({
+      ...multiPortWebhookDecl.bindings[0]!, id, port: 'git_watch', protocol: 'masc_v1' as const,
+      endpointPath: '/api/v1/lane-webhooks/webhook/' + id, patchbayJack: 'addon:ops/webhook.out.git_watch',
+    })
+    const document = {
+      file_name: 'webhook.toml', source_path: multiPortWebhookDecl.sourcePath, source_text: 'id = "webhook"',
+      source_revision: multiPortWebhookDecl.sourceRevision, installation_id: 'webhook', enabled: true,
+      run_id: 'ops', binding: { sources: [] }, validation: { valid: true, messages: [] },
+      webhook_ports: [{ id: 'git-watch', direction: 'inbound', port: 'git_watch' }],
+    }
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input)
+      if (path.startsWith('/api/v1/lane-addons/declaration?')) return jsonResponse(document)
+      if (path.endsWith('/declaration/edit')) return jsonResponse({ source_text: document.source_text + '\n[webhooks.git-watch-2]' })
+      if (path.endsWith('/declaration') && init?.method === 'POST') {
+        return jsonResponse({
+          document: { ...document, source_revision: 'b'.repeat(64),
+            webhook_ports: [...document.webhook_ports, { id: 'git-watch-2', direction: 'inbound', port: 'git_watch' }] },
+          write: { state: 'saved', durability: 'durable', detail: null },
+        })
+      }
+      if (path.endsWith('/webhook-credentials')) return jsonResponse({ state: 'provisioned', installation_id: 'webhook', binding_id: 'git-watch-2' })
+      return jsonResponse({}, 404)
+    }) as typeof fetch
+    const drawer = (ids: string[]) => html`
+      <${PatchbayWebhooksDrawer}
+        open=${true} initialTab="wizard" keepers=${['review.in.ops']} loading=${false} error=${null}
+        declarations=${[{ ...multiPortWebhookDecl, sourceRevision: (ids.length > 1 ? 'b' : 'a').repeat(64), bindings: ids.map(git) }]}
+        selectedInstallationId="webhook" onSelectInstallation=${vi.fn()} onClose=${vi.fn()} onRefreshAll=${vi.fn()}
+        onWireCable=${async (fromJack: string, toJack: string) => ({ state: 'draft_added', patchName: 'demo', fromJack, toJack })}
+      />
+    `
+    const view = render(drawer(['git-watch']))
+    await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-choice-sig-git_watch')) })
+    await act(async () => { fireEvent.input(view.getByTestId('pb-wiz-signal-arg'), { target: { value: '/project/b' } }) })
+    await act(async () => { fireEvent.submit(view.getByTestId('pb-trigger-wizard-step2')) })
+    expect(view.getByTestId('pb-wiz-command').textContent).toContain('"arg":"/project/b"')
+    expect(view.container.querySelector('.pb-wiz-wire-node:last-child strong')?.textContent).toBe('keeper:review.in.ops')
+    view.rerender(drawer(['git-watch', 'git-watch-2']))
+    await act(async () => { fireEvent.click(view.getByTestId('pb-wh-mode-signals')) })
+    const value = (id: string) => view.container.querySelector<HTMLInputElement>('[data-binding-id="' + id + '"] input')?.value
+    expect(value('git-watch')).toBe('.')
+    expect(value('git-watch-2')).toBe('/project/b')
+    await act(async () => { window.dispatchEvent(new Event('pagehide')) })
+    expect(value('git-watch-2')).toBe('.')
+    expect(view.getByTestId('pb-sig-copy-bundle')).not.toBeNull()
+  })
+
+  it('uses each inbound port once, keeps duplicate kinds distinct, and omits stdin from the copied JSON', async () => {
+    const binding = (id: string, port: string) => ({
+      ...multiPortWebhookDecl.bindings[0]!,
+      id, port, endpointPath: '/api/v1/lane-webhooks/webhook/' + id,
+      patchbayJack: 'addon:ops/webhook.out.' + port, protocol: 'masc_v1' as const,
+    })
+    const signals = {
+      ...multiPortWebhookDecl,
+      bindings: [binding('git-watch', 'stdin_pipe'), binding('a', 'git_watch'), binding('b', 'git_watch'),
+        binding('udp-in', 'http_poll'), binding('power', 'power_battery')],
+    }
+    const view = render(html`
+      <${PatchbayWebhooksDrawer}
+        open=${true} initialTab="signals"
+        declarations=${[signals]} loading=${false} error=${null}
+        selectedInstallationId="webhook" onSelectInstallation=${vi.fn()}
+        onClose=${vi.fn()} onRefreshAll=${vi.fn()}
+      />
+    `)
+    expect(view.queryByTestId('pb-sig-poke-udp')).toBeNull()
+    const input = (id: string) => view.container.querySelector<HTMLInputElement>('[data-binding-id="' + id + '"] input')!
+    const copy = vi.fn(async (_value: string) => {})
+    const original = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: copy } })
+    try {
+      await act(async () => {
+        fireEvent.input(input('a'), { target: { value: '/project/a' } })
+        fireEvent.input(input('b'), { target: { value: '/project/b' } })
+        fireEvent.input(input('power'), { target: { value: '100' } })
+      })
+      const button = view.getByTestId('pb-sig-copy-bundle') as HTMLButtonElement
+      expect(button.disabled).toBe(true)
+      await act(async () => { fireEvent.input(input('power'), { target: { value: '15' } }) })
+      await act(async () => { fireEvent.click(button) })
+      const command = copy.mock.calls[0]![0]
+      const { routes } = JSON.parse(command.slice(command.indexOf('{'), command.lastIndexOf('}') + 1))
+      expect(routes).toHaveLength(4)
+      expect(routes).toEqual(expect.arrayContaining([
+        expect.objectContaining({ id: 'a', kind: 'git_watch', arg: '/project/a' }),
+        expect.objectContaining({ id: 'b', kind: 'git_watch', arg: '/project/b' }),
+        expect.objectContaining({ id: 'power', kind: 'power_battery', arg: '15' }),
+        expect.objectContaining({ id: 'udp-in', kind: 'http_poll' }),
+      ]))
+    } finally {
+      if (original) Object.defineProperty(navigator, 'clipboard', original)
+      else Reflect.deleteProperty(navigator, 'clipboard')
+    }
+  })
+})

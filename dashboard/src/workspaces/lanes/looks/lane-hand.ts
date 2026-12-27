@@ -242,7 +242,7 @@ export function createLaneMoves(transport: PatchbayTransport, reader: string | n
     }
     const asked: MoveQuestion = {
       at: move.at, text: plan.text, confirm: plan.confirm, options: plan.options,
-      answer: (ids) => batch(() => { if (close() && ids.length > 0) start(move, { ...answers, [plan.key]: ids }) }),
+      answer: (ids) => batch(() => { if (close() && ids.length > 0) start(move, { ...plan.answers, [plan.key]: ids }) }),
       cancel: () => batch(close),
     }
     question.value = asked

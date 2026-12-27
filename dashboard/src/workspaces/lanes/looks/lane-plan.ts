@@ -30,6 +30,8 @@ type Option = MoveQuestion['options'][number]
 export interface PlanAsk {
   readonly kind: 'ask'
   readonly key: AnswerKey
+  /** Earlier choices, including an event selected because it was the only one available. */
+  readonly answers: Answers
   readonly text: string
   readonly confirm: MoveQuestion['confirm']
   readonly options: readonly Option[]
@@ -58,11 +60,11 @@ export const CHANGED_ELSEWHERE = '다른 곳에서 바뀌었습니다.'
 const no = (words: string): PlanNo => ({ kind: 'no', words })
 
 /** The one option there is, the answer that was given, or the question. */
-function choose(answers: Answers, ask: Omit<PlanAsk, 'kind' | 'confirm'>): { readonly kind: 'chosen'; readonly id: string } | PlanAsk | PlanNo {
+function choose(answers: Answers, ask: Omit<PlanAsk, 'kind' | 'confirm' | 'answers'>): { readonly kind: 'chosen'; readonly id: string } | PlanAsk | PlanNo {
   const given = answers[ask.key]?.[0]
   if (given !== undefined) return ask.options.some((option) => option.id === given) ? { kind: 'chosen', id: given } : no(CHANGED_ELSEWHERE)
   const [first, second] = ask.options
-  return first !== undefined && second === undefined ? { kind: 'chosen', id: first.id } : { ...ask, kind: 'ask', confirm: null }
+  return first !== undefined && second === undefined ? { kind: 'chosen', id: first.id } : { ...ask, kind: 'ask', confirm: null, answers }
 }
 
 function refusedBy(reasons: readonly (LineRefusal | null)[]): PlanNo {
@@ -184,7 +186,7 @@ function connectSender(facts: LaneFacts, patches: PatchbaySnapshot, key: string,
     if (answers.flow !== undefined || answers.manner !== undefined) return no(CHANGED_ELSEWHERE)
     return addLine(patches, newFlow(facts, patches, event.id), true, event.id, keeper, answers)
   }
-  const chosen = choose(answers, {
+  const chosen = choose({ ...answers, event: [event.id] }, {
     key: 'flow', text: '이을 흐름을 고르세요.', flow: null,
     options: place.flows.map(flow => ({ flow, delivered: deliveredOver(flow.cables) }))
       .sort((a, b) => Number(b.flow.enabled) - Number(a.flow.enabled) || mostDeliveredFirst(a.delivered, b.delivered))
@@ -245,7 +247,7 @@ function pickLines(
 ): PlanAsk | PlanNo | { readonly kind: 'picked'; readonly lines: readonly PatchbayCable[] } {
   if (open.length > 1 && answers.lines === undefined) {
     return {
-      kind: 'ask', key: 'lines', text, confirm, flow: flow.id,
+      kind: 'ask', key: 'lines', text, confirm, flow: flow.id, answers,
       options: offerBySender(patches, flow, open.map((cable) =>
         ({ id: cable.id, jack: cable.fromJack, cables: [cable], detail: wakeLabel(cable) }))),
     }

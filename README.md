@@ -163,6 +163,10 @@ each model once regardless of how many accounts back it.
   number, or `f` in the terminal, take you to where you fix them. Each order
   highlights its active step, resting accounts show when their quota resets, and
   accounts needing re-login, a key, or billing action state why.
+- **Change many at once.** Set the models of every Keeper, replace a model
+  everywhere, or remove the orders nobody uses. The dashboard has a button for
+  each. In the terminal they are `*`, `e`, and `d` on the line of unused orders.
+  Each is one save, and one undo takes it back.
 - **Validation before save.** Steps with no backing account, unknown context
   size, or unsupported reasoning effort are flagged inline before saving.
 - **Undo, step by step.** Saves apply immediately. **Undo** takes back one save

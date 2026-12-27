@@ -52,7 +52,9 @@ def arguments(argv: Sequence[str]) -> Options:
     remove.add_argument("--workspace", required=True, type=workspace_hash)
     remove.add_argument("--keeper", required=True)
     commands.add_parser("check")
-    commands.add_parser("ensure", help="consume one Keeper boot request on stdin")
+    boot = commands.add_parser("ensure", allow_abbrev=False, help="consume one Keeper boot request on stdin")
+    boot.add_argument("--replace-generation", dest="generation",
+                      help="replace only this unresponsive agent's generation")
     for action in ("list", "inspect", "logs", "stop", "delete"):
         command = commands.add_parser(action, allow_abbrev=False)
         command.add_argument("--workspace", type=workspace_hash, help="full MASC workspace hash")
@@ -77,7 +79,7 @@ def dispatch(args: Options) -> int:
         command = check_host()
         store = open_store()
         plan = validate_plan(decode(sys.stdin.read()), store)
-        print(json.dumps([ensure(store, plan, command)]))
+        print(json.dumps([ensure(store, plan, command, replace_generation=args.generation)]))
         return 0
     store = open_store()
     match args.action:

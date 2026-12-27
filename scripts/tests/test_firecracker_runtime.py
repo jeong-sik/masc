@@ -182,6 +182,26 @@ class FirecrackerGuests(_Fixture):
         self.assertEqual(marker, self.disk.stat().st_ino)
         self.assertEqual([], json.loads(self.run_cli("list")))
 
+    def test_replace_only_the_unresponsive_generation(self) -> None:
+        first = self.ensure(self.request())
+        disk = self.disk.stat().st_ino
+        retry = ("ensure", "--replace-generation", str(first["generation"]))
+        # Failed preparation must leave the original guest available for recovery.
+        failure = self.store / "reject-format"
+        failure.touch()
+        self.run_cli(*retry, request=self.request(), status=2)
+        self.assertEqual(first["generation"], self.ensure(self.request())["generation"])
+        failure.unlink()
+        second = json.loads(self.run_cli(*retry, request=self.request()))[0]
+        self.assertTrue(second["fresh"])
+        self.assertNotEqual(first["vsock"], second["vsock"])
+        self.assertEqual(disk, self.disk.stat().st_ino)
+        self.run_cli(*retry, request=self.request(), status=2)
+        self.assertEqual(second["generation"], self.ensure(self.request())["generation"])
+        self.run_cli("delete", "--force", _GUEST)
+        self.run_cli(*retry, request=self.request(), status=2)
+        self.assertEqual([], json.loads(self.run_cli("list")))
+
     def test_inspect_does_not_wait_for_another_keepers_disk(self) -> None:
         current = self.ensure(self.request())
         pending = self.store / "guests" / _WORKSPACE / ("0" * 64)

@@ -90,7 +90,8 @@ def _remove(slot: Path, run: Path) -> None:
     sync_directory(slot)
 
 
-def ensure(store: Path, plan: BootPlan, command: tuple[str, ...]) -> dict[str, object]:
+def ensure(store: Path, plan: BootPlan, command: tuple[str, ...],
+           *, replace_generation: str | None = None) -> dict[str, object]:
     image = image_at(store, plan.image)
     if image is None:
         raise Refusal("Firecracker image missing, run masc-firecracker image import")
@@ -101,6 +102,8 @@ def ensure(store: Path, plan: BootPlan, command: tuple[str, ...]) -> dict[str, o
     slot = slot_for(store, new.volume)
     with _writer(slot) as pending:
         old = load_guest(slot)
+        if replace_generation is not None and (old is None or old.generation != replace_generation):
+            raise Refusal("guest changed since the failed agent check")
         exists = check_work_drive(plan, store)
         if old is not None:
             _require_owner(old, new.owner.pid)
@@ -110,7 +113,8 @@ def ensure(store: Path, plan: BootPlan, command: tuple[str, ...]) -> dict[str, o
             with _observe(store, old) as fd:
                 if fd is not None:
                     vm.verify_disk_in_use(work_path(plan, store))
-                    if old.owner == new.owner and old.fingerprint == new.fingerprint:
+                    if (replace_generation is None and old.owner == new.owner
+                            and old.fingerprint == new.fingerprint):
                         (previous / "provision.ext4").unlink(missing_ok=True)
                         return old.row(store, running=True, fresh=False)
         if slot.stat().st_dev != run.parent.stat().st_dev or os.path.lexists(run):

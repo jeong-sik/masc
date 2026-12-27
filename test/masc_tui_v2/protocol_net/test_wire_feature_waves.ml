@@ -79,6 +79,7 @@ let test_round2_wire_regressions () =
                  "items": [
                    {
                      "approvalId": "gate-42",
+                     "decisionRoute": "KEEPER_REVIEW",
                      "keeperName": "wkbl-growth",
                      "toolName": "masc_shell",
                      "heldTool": null,
@@ -105,6 +106,8 @@ let test_round2_wire_regressions () =
   Alcotest.(check int) "1 live gate decoded" 1 (List.length live_gate.pending);
   let g0 = List.hd live_gate.pending in
   Alcotest.(check string) "gate id" "gate-42" g0.id;
+  Alcotest.(check bool) "this row takes a Keeper review" true
+    (g0.decision_route = Some Wire_gate.Keeper_review);
   Alcotest.(check string) "gate keeper" "wkbl-growth" g0.keeper;
   Alcotest.(check string) "gate tool_name" "masc_shell" g0.tool_name;
   Alcotest.(check string) "gate phase" "human_required" g0.phase;

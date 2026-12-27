@@ -279,6 +279,7 @@ let test_wave4_layer2_wire_codecs () =
                     "items": [
                       {
                         "approvalId": "appr-1",
+                        "decisionRoute": "DASHBOARD_GATE",
                         "keeperName": "alpha",
                         "toolName": "outside_text_auto",
                         "heldTool": "WebSearch",

@@ -23,8 +23,15 @@ let hitl_approval_recover_path ~approval_id =
   Printf.sprintf "/api/v1/keepers/hitl/approvals/%s/recover"
     (percent_encode (String.trim approval_id))
 
+type decision_route = Dashboard_gate | Keeper_review
+
+let decision_path = function
+  | Dashboard_gate -> gate_resolve_path
+  | Keeper_review -> "/api/v1/keepers/patchbay-review"
+
 type gate_pending = {
   id : string;
+  decision_route : decision_route option;
   keeper : string;
   tool_name : string;
   input_json : string;
@@ -319,6 +326,11 @@ let decode_gql_gate_pending
   let pending =
     {
       id;
+      decision_route = Option.map
+          (function
+           | Dashboard_gate_graphql_t.Dashboard_gate -> Dashboard_gate
+           | Dashboard_gate_graphql_t.Keeper_review -> Keeper_review)
+          p.decision_route;
       keeper;
       tool_name = gql_gate_called_tool ~held_tool:p.pending_held_tool ~tool_name;
       input_json = p.input_json;

@@ -696,7 +696,6 @@ let field_value fixture ~tool_name field_name schema =
   | "verifier" -> `String fixture.agent_name
   | "verdict" -> `String "pass"
   | "score" -> `Float 0.9
-  | "timeout" when tool_name = "masc_listen" -> `Int 1
   | "ice_candidates" -> `List [ `String "candidate:tool-matrix" ]
   | "tool_name" -> `String "masc_status"
   | "subscription_id" -> `String "subscription-001"

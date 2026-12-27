@@ -1,5 +1,4 @@
-(** Types_auth — authentication, authorization, and rate-limit
-    types.
+(** Types_auth — authentication and authorization types.
 
     {b Include runtime:} starts with [include Masc_error] so the
     error type / serialisation surface flows through into
@@ -7,27 +6,13 @@
 
     - {!agent_role} (Worker / Admin / Player) + serialisers.
     - {!auth_config} record + JSON round-trip + default value.
-    - {!permission} variant + role->permissions table.
-    - Rate-limit role multipliers ({!multiplier_for_role},
-      {!effective_limit}). *)
+    - {!permission} variant + role->permissions table. *)
 
 include module type of struct
   include Masc_error
 end
 
 (** {1 Result type aliases} *)
-
-type rate_limit_config = Masc_error.rate_limit_config = {
-  per_minute : int;
-  burst_allowed : int;
-  priority_agents : string list;
-  worker_multiplier : float;
-  admin_multiplier : float;
-  broadcast_per_minute : int;
-  task_ops_per_minute : int;
-}
-(** Re-declared for record disambiguation in JSON serialisers.
-    Type identity is preserved with {!Masc_error.rate_limit_config}. *)
 
 type masc_error = t
 (** Alias to {!Masc_error.t}. *)
@@ -169,19 +154,3 @@ val permissions_for_role : agent_role -> permission list
 
 val has_permission : agent_role -> permission -> bool
 (** Whether [role] holds [p]. The one place that says so. *)
-
-(** {1 Rate-limit role multipliers} *)
-
-val multiplier_for_role : rate_limit_config -> agent_role -> float
-(** [multiplier_for_role cfg role] returns
-    [cfg.worker_multiplier] for [Worker] and [Player] and
-    [cfg.admin_multiplier] for [Admin]. *)
-
-val effective_limit :
-  rate_limit_config ->
-  role:agent_role ->
-  category:rate_limit_category ->
-  int
-(** [effective_limit cfg ~role ~category] returns
-    [int_of_float (limit_for_category cfg category *
-       multiplier_for_role cfg role)]. *)

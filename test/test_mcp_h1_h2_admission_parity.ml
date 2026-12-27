@@ -4,7 +4,7 @@ module Transport = Server_mcp_transport_http
 module Request_context = Server_mcp_request_context
 module Headers = Server_mcp_transport_http_headers
 module Negotiation = Mcp_transport_protocol.Http_negotiation
-module Mcp_store = Masc.Session.McpSessionStore
+module Mcp_store = Masc.Mcp_session_store
 module Transport_headers = Server_mcp_transport_http_headers
 module Auth = Auth
 
@@ -293,8 +293,8 @@ let test_sse_backing_session_bridge_requires_known_transport_session () =
   let cleanup () =
     Transport.forget_mcp_session transport_session_id;
     Transport.forget_mcp_session unknown_transport_session_id;
-    ignore (Mcp_store.remove sse_session_id);
-    ignore (Mcp_store.remove unknown_sse_session_id)
+    Mcp_store.remove sse_session_id;
+    Mcp_store.remove unknown_sse_session_id
   in
   Fun.protect ~finally:cleanup (fun () ->
       cleanup ();
@@ -302,13 +302,13 @@ let test_sse_backing_session_bridge_requires_known_transport_session () =
       Transport.ensure_sse_backing_session_for_known_transport_session
         ~transport_session_id ~sse_session_id;
       check bool "known transport session creates SSE backing session" true
-        (Option.is_some (Mcp_store.peek sse_session_id));
+        (Option.is_some (Mcp_store.find sse_session_id));
       Transport.ensure_sse_backing_session_for_known_transport_session
         ~transport_session_id:unknown_transport_session_id
         ~sse_session_id:unknown_sse_session_id;
       check bool "unknown transport session does not mint SSE backing session"
         true
-        (Option.is_none (Mcp_store.peek unknown_sse_session_id)))
+        (Option.is_none (Mcp_store.find unknown_sse_session_id)))
 
 let test_records_mcp_server_session_duration_metric () =
   let session_id = "h1-h2-parity-session-duration" in
@@ -428,8 +428,8 @@ let test_session_owner_binding_activity_refresh_and_cleanup () =
   in
   let cleanup () =
     Transport.forget_mcp_session session_id;
-    ignore (Mcp_store.remove session_id);
-    ignore (Mcp_store.remove presence_id)
+    Mcp_store.remove session_id;
+    Mcp_store.remove presence_id
   in
   Fun.protect ~finally:cleanup (fun () ->
     cleanup ();
@@ -440,11 +440,11 @@ let test_session_owner_binding_activity_refresh_and_cleanup () =
       ~response_json;
     check (option string) "owner bound on initialize" (Some "agent-a")
       (Transport.session_owner session_id);
-    (match Mcp_store.peek session_id with
+    (match Mcp_store.find session_id with
      | Some row ->
        check (option string) "backing store records owner" (Some "agent-a")
          row.Mcp_store.agent_name
-     | None -> fail "initialize must sync McpSessionStore");
+     | None -> fail "initialize must record the session");
     (* Repeated initialize cannot overwrite the established owner. *)
     Transport.remember_protocol_version_if_initialize_succeeded
       ~owner:intruder.agent_name
@@ -468,19 +468,16 @@ let test_session_owner_binding_activity_refresh_and_cleanup () =
     check bool "narrowed admin lacking CanAdmin forbidden on DELETE" true
       (Result.is_error (Transport.verify_delete_session_owner ~principal:narrowed_admin ~session_id));
     let before_activity =
-      match Mcp_store.peek session_id with
+      match Mcp_store.find session_id with
       | Some row -> row.Mcp_store.last_activity
       | None -> fail "missing backing store row before refresh"
     in
-    let _ =
-      Mcp_store.sync_transport_session
-        ~id:presence_id ~agent_name:"agent-a" ~last_activity:before_activity ()
-    in
+    Mcp_store.touch ~id:presence_id ~agent_name:"agent-a" ~at:before_activity ();
     Unix.sleepf 0.01;
     Transport.remember_mcp_profile session_id Transport.Full;
     Transport.ensure_sse_backing_session_for_known_transport_session
       ~transport_session_id:session_id ~sse_session_id:session_id;
-    (match Mcp_store.peek session_id with
+    (match Mcp_store.find session_id with
      | Some row ->
        check bool "backing store last_activity refreshes from transport session" true
          (row.Mcp_store.last_activity > before_activity)
@@ -489,9 +486,9 @@ let test_session_owner_binding_activity_refresh_and_cleanup () =
     check (option string) "owner cleared on forget" None
       (Transport.session_owner session_id);
     check bool "backing store row removed on forget" true
-      (Option.is_none (Mcp_store.peek session_id));
+      (Option.is_none (Mcp_store.find session_id));
     check bool "presence backing store row removed on forget" true
-      (Option.is_none (Mcp_store.peek presence_id)))
+      (Option.is_none (Mcp_store.find presence_id)))
 
 let auth_error_cors ~headers =
   let request =

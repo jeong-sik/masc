@@ -191,18 +191,7 @@ let handle_transition ~tool_name ~start_time ctx args =
            | Masc_domain.Task_error.TransitionRejected _
            | Masc_domain.Task_error.VerificationSuperseded _ )
        | Masc_domain.Agent _ | Masc_domain.Auth _ | Masc_domain.System _ ) -> ());
-  (match result with
-   | Ok _ ->
-        (* Notification harness: push task transition to all active sessions *)
-       (Atomic.get Workspace_hooks.push_task_event_fn)
-          ~event_type:"masc/task_transition"
-          ~details:[
-            ("task_id", `String task_id);
-            ("action", `String action_s);
-            ("agent_name", `String ctx.agent_name);
-          ];
-   | Error err ->
-       log_task_transition_failed ~agent_name:ctx.agent_name err);
+  Result.iter_error (log_task_transition_failed ~agent_name:ctx.agent_name) result;
   (* Record metrics *)
   (* A metric with no real start cannot say how long the work took, and an
      invented one is worse than a missing row: it lands in the same average.

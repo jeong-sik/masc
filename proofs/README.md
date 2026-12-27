@@ -1149,10 +1149,9 @@ while the phase is `Lazy` or `Degraded`.
 The projection covers the startup observer's blocking and serving
 states. Its input is a linearization of reads and successful atomic
 updates, with faithful name and token comparison. It does not assume
-that a cancelled worker returns, prove a bound on restore time or
-cover the effects of restoring sessions. `test_server_startup_batch`
-checks delayed, repeated, missing and concurrent results.
-`test_keeper_held_session_restore` checks the real restore barrier.
+that a cancelled worker returns or bound the time a task takes.
+`test_server_startup_batch` checks delayed, repeated, missing and
+concurrent results.
 
 ### Which group can wake a Keeper
 

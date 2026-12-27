@@ -233,9 +233,6 @@ val record_task_metric_fn :
    handoff_to:string option ->
    unit) Atomic.t
 
-val push_task_event_fn :
-  (event_type:string -> details:(string * Yojson.Safe.t) list -> unit) Atomic.t
-
 val task_terminal_committed_fn :
   (Workspace_utils_backend_setup.config ->
    actor:task_terminal_actor ->

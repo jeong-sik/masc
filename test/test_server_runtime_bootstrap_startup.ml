@@ -122,41 +122,6 @@ let test_otel_exporter_setup_does_not_block_maintenance_wiring () =
     !returned;
   Eio.Promise.resolve resolve_release ()
 
-let test_retention_does_not_hold_restoration () =
-  let previous = Server_startup_state.snapshot () in
-  Fun.protect
-    ~finally:(fun () -> Server_startup_state.For_testing.restore previous)
-    (fun () ->
-      Server_startup_state.reset ();
-      Server_startup_state.mark_state_ready () |> Result.get_ok;
-      let batch = Server_startup_state.prepare_lazy_tasks
-        ~tasks:(Server_runtime_bootstrap.lazy_startup_task_names ())
-      |> Result.get_ok in
-      Eio_main.run (fun _ ->
-        Eio.Switch.run (fun sw ->
-          let entered, entered_r = Eio.Promise.create () in
-          let release, release_r = Eio.Promise.create () in
-          let finished, finished_r = Eio.Promise.create () in
-          Server_runtime_startup_maintenance.start_maintenance ~sw
-            ~task:Server_runtime_startup_maintenance.Jsonl_retention
-            ~run:(fun () ->
-              Eio.Promise.resolve entered_r ();
-              Eio.Promise.await release;
-              Eio.Promise.resolve finished_r ());
-          Eio.Promise.await entered;
-          Alcotest.(check bool) "pending restoration remains observable"
-            false (Server_startup_state.pending_lazy_tasks () = []);
-          Server_startup_state.finish_lazy_task ~batch ~task:"restore_sessions";
-          Alcotest.(check (list string)) "held retention does not hold the barrier"
-            [] (Server_startup_state.pending_lazy_tasks ());
-          let state = Server_startup_state.snapshot () in
-          Alcotest.(check bool) "restoration completion publishes ready"
-            true (state.phase = Server_startup_state.Ready);
-          Alcotest.(check (option string)) "maintenance needs no boot-guard failure"
-            None state.last_error;
-          Eio.Promise.resolve release_r ();
-          Eio.Promise.await finished)))
-
 let test_retention_failure_does_not_fail_owner () =
   let previous = Server_startup_state.snapshot () in
   Fun.protect
@@ -577,8 +542,6 @@ let suites =
             test_otel_exporter_setup_failure_is_soft
       ; Alcotest.test_case "otel exporter setup is background" `Quick
             test_otel_exporter_setup_does_not_block_maintenance_wiring
-      ; Alcotest.test_case "retention does not delay restored Keeper startup"
-            `Quick test_retention_does_not_hold_restoration
       ; Alcotest.test_case "retention failure is isolated"
             `Quick test_retention_failure_does_not_fail_owner
       ; Alcotest.test_case "startup state json reports lazy failure" `Quick

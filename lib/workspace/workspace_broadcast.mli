@@ -78,8 +78,8 @@ type broadcast_delivery =
       (** The stored recipient policy. [mention_delivery] always describes the
           single [mention], never the additional context recipients. *)
   ; workspace_only : bool
-      (** Publish to the workspace without copying to session inboxes or
-          Keeper conversations. Preserved on a read or retry. *)
+      (** Publish to the workspace without copying to Keeper conversations.
+          Preserved on a read or retry. *)
   ; msg_type : string
   ; mention_delivery : mention_delivery
   ; fanout_state : fanout_state

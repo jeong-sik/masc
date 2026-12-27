@@ -1284,7 +1284,7 @@ let test_private_addon_events_are_scoped_to_their_readers () =
   let admin_session = "private-admin-" ^ string_of_int (Random.bits ()) in
   let subscription = "private-addon-external-" ^ string_of_int (Random.bits ()) in
   let register session_id auth =
-    ignore (Session.McpSessionStore.get_or_create ~id:session_id ());
+    Mcp_session_store.touch ~id:session_id ();
     match Sse.register ~may_read:(fun _ -> true) ~kind:Sse.Observer ~on_disconnect:ignore ~principal:auth session_id ~last_event_id:0 with
     | Ok (client_id, stream) -> client_id, stream
     | Error error -> fail (Sse.registration_error_to_string error)
@@ -1372,7 +1372,7 @@ let test_replay_rejects_replaced_session_identity () =
     Masc_test_deps.gate_principal ~role:Masc_domain.Admin "replacement-admin"
   in
   let session_id = "private-replacement-" ^ string_of_int (Random.bits ()) in
-  ignore (Session.McpSessionStore.get_or_create ~id:session_id ());
+  Mcp_session_store.touch ~id:session_id ();
   let register auth =
     match Sse.register ~may_read:(fun _ -> true) ~kind:Sse.Observer ~on_disconnect:ignore ~principal:auth session_id ~last_event_id:0 with
     | Ok (client_id, _) -> client_id

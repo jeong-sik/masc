@@ -1,10 +1,5 @@
 (** Unified error type for MASC MCP *)
 
-include module type of Rate_limit_types
-
-val default_rate_limit : rate_limit_config
-val limit_for_category : rate_limit_config -> rate_limit_category -> int
-
 module Task_error : sig
   type transition_rejection =
     | Current_owner_required of { current_assignee : string }

@@ -288,9 +288,7 @@ let with_registered_session prefix f =
     (fun () ->
        let auth = Masc_test_deps.gate_principal "sse-drain-test-agent" in
        let session_id = fresh_session prefix in
-       let (_ : Masc.Session.McpSessionStore.mcp_session) =
-         Masc.Session.McpSessionStore.get_or_create ~id:session_id ()
-       in
+       Masc.Mcp_session_store.touch ~id:session_id ();
        match Sse.register ~may_read:(fun _ -> true) ~on_disconnect:ignore ~principal:auth session_id ~last_event_id:0 with
        | Error error -> fail (Sse.registration_error_to_string error)
        | Ok (client_id, event_stream) ->

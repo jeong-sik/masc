@@ -796,10 +796,6 @@ let create_server_state ~sw ~base_path ?input_base_path ~clock ~mono_clock ~net
   Pool_metrics.register ();
   state
 
-let restore_persisted_sessions (state : Mcp_server.server_state) =
-  Session.restore_from_disk state.session_registry
-    ~agents_path:(Workspace.agents_dir (Mcp_server.workspace_config state))
-
 (* Startup maintenance extracted to
    [Server_runtime_startup_maintenance] (godfile decomp). *)
 include Server_runtime_startup_maintenance
@@ -811,25 +807,6 @@ let bootstrap_server_state_blocking (state : Mcp_server.server_state) =
   Config_dir_resolver.reset ();
   let (_init_msg : string) = Workspace.init (Mcp_server.workspace_config state) ~agent_name:None in
   Mcp_server.set_sse_callback state Sse.broadcast
-
-
-type lazy_startup_task = Restore_sessions
-
-type lazy_startup_group = {
-  group_name : string;
-  tasks : lazy_startup_task list;
-}
-
-let lazy_startup_plan () =
-  [ { group_name = "initialize"; tasks = [ Restore_sessions ] } ]
-
-let lazy_startup_task_name = function
-  | Restore_sessions -> "restore_sessions"
-
-let names_of_lazy_plan plan =
-  List.concat_map (fun group -> List.map lazy_startup_task_name group.tasks) plan
-
-let lazy_startup_task_names () = names_of_lazy_plan (lazy_startup_plan ())
 
 type startup_failure_disposition =
   | Fatal_pre_ready
@@ -856,7 +833,6 @@ type owner_initialization_error =
   | Keeper_persistence_start_failed of
       Server_bootstrap_loops.keeper_persistence_start_error
   | Startup_path_guard_rejected of Server_base_path_diagnostics.t
-  | Lazy_startup_barrier_failed of Server_startup_state.lazy_prepare_error
   | Readiness_transition_failed of Server_startup_state.state_ready_error
   | Readiness_publication_failed of
       { observed_phase : Server_startup_state.phase
@@ -926,8 +902,6 @@ let owner_initialization_error_to_string = function
     Option.value
       diagnostics.Server_base_path_diagnostics.warning
       ~default:"startup path guard rejected malformed runtime state"
-  | Lazy_startup_barrier_failed error ->
-    Server_startup_state.lazy_prepare_error_to_string error
   | Readiness_transition_failed error ->
     Server_startup_state.state_ready_error_to_string error
   | Readiness_publication_failed { observed_phase } ->
@@ -1616,47 +1590,6 @@ let bootstrap_prompt_state ~boot_stage (state : Mcp_server.server_state) =
      signals sent before this point are held and released here once (#54296). *)
   Keeper_working_context_pass.prompts_ready ~prompt_markdown_dir
 
-let start_owner_lazy_tasks ~sw state =
-  let plan = lazy_startup_plan () in
-  let task_names = names_of_lazy_plan plan in
-  let batch =
-    match Server_startup_state.prepare_lazy_tasks ~tasks:task_names with
-    | Ok batch -> batch
-    | Error error ->
-      raise (Owner_initialization_failed (Lazy_startup_barrier_failed error)) in
-  let run_lazy_task (task_name, task_fn) =
-    Log.Server.info "lazy_task: starting %s" task_name;
-    try
-      task_fn ();
-      Log.Server.info "lazy_task: finished %s" task_name;
-      Server_startup_state.finish_lazy_task ~batch ~task:task_name
-    with
-    | Eio.Cancel.Cancelled _ as exn -> raise exn
-    | exn ->
-      let error = Printexc.to_string exn in
-      Log.Server.error "lazy startup task %s failed: %s" task_name error;
-      Server_startup_state.fail_lazy_task ~batch ~task:task_name ~error
-  in
-  let task_fn = function
-    | Restore_sessions -> fun () -> restore_persisted_sessions state
-  in
-  let task_groups =
-    plan
-    |> List.map (fun group ->
-      group, List.map (fun task -> lazy_startup_task_name task, task_fn task) group.tasks)
-  in
-  let run_lazy_task_group (group, tasks) =
-    Log.Server.info
-      "lazy_task_group: starting %s (%d tasks)"
-      group.group_name
-      (List.length tasks);
-    Eio.Fiber.all (List.map (fun task () -> run_lazy_task task) tasks);
-    Log.Server.info "lazy_task_group: finished %s" group.group_name
-  in
-  Eio.Fiber.fork ~sw (fun () ->
-    Eio.Switch.run ~name:"lazy-startup-tasks" @@ fun _ ->
-    List.iter run_lazy_task_group task_groups)
-
 let runs_memory_lanes access =
   match Runtime_account_access.published_access access with
   | Runtime_account_access.Multi_account _ -> true
@@ -1994,9 +1927,6 @@ let activate_owner_state
   Server_mcp_transport_http_session.load_sessions_from_file
     ~base_path:(Mcp_server.workspace_config state).base_path ();
   boot_stage "mcp_sessions.end";
-  boot_stage "lazy_tasks.begin";
-  start_owner_lazy_tasks ~sw state;
-  boot_stage "lazy_tasks.end";
   boot_stage "keeper_secret_refs.begin";
   (let base_path = (Mcp_server.workspace_config state).base_path in
    (* One read may wait [one_password.read_timeout_sec]; a beat after each

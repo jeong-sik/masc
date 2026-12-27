@@ -518,7 +518,7 @@ let invoke_disconnect_hook_for session_id client removal =
 (** A supplied MCP session retains its existence, expiry and owner checks.
     Reading it must not create a session or refresh its activity window. *)
 let validate_registration ~(principal : Request_principal.t) session_id =
-  match Session.McpSessionStore.peek session_id with
+  match Mcp_session_store.find session_id with
   | None -> Error (Unknown_session { session_id })
   | Some session ->
     let now = Time_compat.now () in

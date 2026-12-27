@@ -1164,7 +1164,7 @@ let handle_read_resource_eio ~sender state id params =
         | None -> Mcp_error_code.response ~id Mcp_error_code.Invalid_params "uri cannot be read"
         | Some (resource_id, uri) ->
         let config = (Mcp_server.workspace_config state) in
-        let registry = state.Mcp_server.session_registry in
+        let callers = state.Mcp_server.callers in
 
         (* Newest first. *)
         let recent_events read ~limit =
@@ -1369,13 +1369,12 @@ let handle_read_resource_eio ~sender state id params =
                 Masc_domain.workspace_state_to_yojson
                   (Workspace.state_of_observation state_observation)
               in
-              let connected_agents = Session.get_agent_statuses registry in
               let json = `Assoc [
                 ("base_path", `String config.base_path);
                 ("state", state_json);
                 ("state_read", Workspace.state_observation_to_yojson state_observation);
                 ("backlog", backlog_json);
-                ("connected_agents", `List connected_agents);
+                ("callers", Caller_activity.to_yojson callers);
               ] in
               Ok (Some (`Text ("application/json", Yojson.Safe.pretty_to_string json)))
           | Tasks_markdown ->
@@ -1387,10 +1386,9 @@ let handle_read_resource_eio ~sender state id params =
               in
               Ok (Some (`Text ("application/json", Yojson.Safe.pretty_to_string backlog_json)))
           | Who_markdown ->
-              Ok (Some (`Text ("text/markdown", Session.status_string registry)))
+              Ok (Some (`Text ("text/markdown", Caller_activity.to_markdown callers)))
           | Who_json ->
-              let statuses = Session.get_agent_statuses registry in
-              Ok (Some (`Text ("application/json", Yojson.Safe.pretty_to_string (`List statuses))))
+              Ok (Some (`Text ("application/json", Yojson.Safe.pretty_to_string (Caller_activity.to_yojson callers))))
           | Messages_markdown ->
               let posted_only = posted_only uri in
               let* since_seq = since_seq_query uri in

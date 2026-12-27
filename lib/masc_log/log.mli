@@ -334,7 +334,6 @@ module Mcp : LOGGER
 module Auth : LOGGER
 module Backend : LOGGER
 module Session : LOGGER
-module Sub : LOGGER
 module Pulse : LOGGER
 module BoardLog : LOGGER
 module MsxLog : LOGGER

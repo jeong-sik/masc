@@ -1,22 +1,5 @@
 (** Unified error type for MASC MCP *)
 
-include Rate_limit_types
-
-let default_rate_limit = {
-  per_minute = 10;
-  burst_allowed = 5;
-  priority_agents = [];
-  worker_multiplier = 1.0;
-  admin_multiplier = 2.0;
-  broadcast_per_minute = 15;
-  task_ops_per_minute = 30;
-}
-
-let limit_for_category config = function
-  | GeneralLimit -> config.per_minute
-  | BroadcastLimit -> config.broadcast_per_minute
-  | TaskOpsLimit -> config.task_ops_per_minute
-
 module Task_error = struct
   type transition_rejection =
     | Current_owner_required of { current_assignee : string }

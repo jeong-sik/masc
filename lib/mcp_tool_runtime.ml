@@ -18,18 +18,12 @@ type context = Mcp_tool_runtime_types.context = {
   config : Workspace.config;
   agent_name : string;
   board_reader : Masc_board_handlers.Board_access.reader;
-  registry : Session.registry;
   state : Mcp_server.server_state;
   sw : Eio.Switch.t;
   clock : float Eio.Time.clock_ty Eio.Resource.t;
   arguments : Yojson.Safe.t;
   mcp_session_id : string option;
   record_mcp_session_agent : string -> unit;
-  wait_for_message :
-    Session.registry ->
-    agent_name:string ->
-    timeout:float ->
-    Yojson.Safe.t option;
 }
 
 (** Dispatch a tool call.

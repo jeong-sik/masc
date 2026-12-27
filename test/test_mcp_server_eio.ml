@@ -2818,30 +2818,20 @@ let test_broadcast_records_external_credential_origin () =
     ignore (Masc.Workspace.init config ~agent_name:None);
     let agent_name = "test-keeper-agent" in
     let content = "broadcast from a credential holder" in
-    let registry = state.Mcp_server.session_registry in
-    let listener = "other-session" in
-    ignore (Masc.Session.register registry ~agent_name:listener : Masc.Session.session);
     let stream = ref [] in
     Mcp_server.set_sse_callback state (fun ~about:_ event -> stream := event :: !stream);
-    let publish ?(allow_deferred = false) content =
-      let result =
-        Mcp_eio.execute_tool_eio ~sw ~clock ~workspace_scope:(Mcp_server.workspace_scope state)
-          ~bearer:(Masc_test_deps.gate_principal agent_name) state
-          ~name:"masc_broadcast"
-          ~arguments:(`Assoc [ "agent_name", `String agent_name; "content", `String content ])
-      in
-      (match result with
-       | Tool_result.Completed _ -> ()
-       | Tool_result.Deferred _ when allow_deferred -> ()
-       | Tool_result.Deferred _ | Tool_result.Failed _ ->
-         Alcotest.fail (Tool_result.message result));
-      Tool_result.data result
+    let result =
+      Mcp_eio.execute_tool_eio ~sw ~clock ~workspace_scope:(Mcp_server.workspace_scope state)
+        ~bearer:(Masc_test_deps.gate_principal agent_name) state
+        ~name:"masc_broadcast"
+        ~arguments:(`Assoc [ "agent_name", `String agent_name; "content", `String content ])
     in
-    let take () = Masc.Session.pop_message registry ~agent_name:listener in
-    let receipt = publish content in
+    (match result with
+     | Tool_result.Completed _ -> ()
+     | Tool_result.Deferred _ | Tool_result.Failed _ ->
+       Alcotest.fail (Tool_result.message result));
     Alcotest.(check bool) "public notice receipt" true
-      (Yojson.Safe.Util.member "workspace_only" receipt = `Bool true);
-    Alcotest.(check bool) "no unsolicited session copy" true (Option.is_none (take ()));
+      (Yojson.Safe.Util.member "workspace_only" (Tool_result.data result) = `Bool true);
     let public_events =
       List.filter (fun event ->
         let open Yojson.Safe.Util in
@@ -2850,41 +2840,10 @@ let test_broadcast_records_external_credential_origin () =
         && member "workspace_only" event = `Bool true) !stream
     in
     Alcotest.(check int) "same notice on the public stream" 1 (List.length public_events);
-    let announcement = "@@all maintenance window" in
-    let announced = publish announcement in
-    (match take () with
-     | None -> Alcotest.fail "a session missed the explicit announcement"
-     | Some message ->
-       let open Yojson.Safe.Util in
-       Alcotest.(check string) "the session message identifies its workspace row"
-         (announced |> member "request_id" |> to_string)
-         (message |> member "request_id" |> to_string);
-       Alcotest.(check string) "announcement in session inbox" announcement
-         (message |> member "content" |> to_string));
-    Alcotest.(check bool) "no second copy via subscriptions" true (Option.is_none (take ()));
-    Alcotest.(check bool) "no copy back to the sender" true
-      (Option.is_none (Masc.Session.pop_message registry ~agent_name));
-    let recipients = [ "alpha"; "beta" ] in
-    List.iter (fun agent_name ->
-      ignore (Masc.Session.register registry ~agent_name : Masc.Session.session)) recipients;
-    let directed = "@alpha @beta @alpha please check" in
-    (* There is no Keeper wake handler in this MCP state. Each addressed
-       MCP session can still receive its own copy. *)
-    let addressed = publish ~allow_deferred:true directed in
-    Alcotest.(check bool) "no bystander copy" true (Option.is_none (take ()));
-    List.iter (fun agent_name ->
-      let take () = Masc.Session.pop_message registry ~agent_name in
-      (match take () with
-       | None -> Alcotest.failf "session %s missed a directed message" agent_name
-       | Some event ->
-         let open Yojson.Safe.Util in
-         Alcotest.(check string) "matched directed request"
-           (addressed |> member "request_id" |> to_string)
-           (event |> member "request_id" |> to_string);
-         Alcotest.(check string) "the first address stays primary" "alpha"
-           (event |> member "mention" |> to_string));
-      Alcotest.(check bool) "one copy despite repeated addresses" true
-        (Option.is_none (take ()))) recipients;
+    Alcotest.(check (list string)) "the caller is listed" [ agent_name ]
+      (Masc.Caller_activity.to_yojson state.Mcp_server.callers
+       |> Yojson.Safe.Util.to_list
+       |> List.map (fun row -> Yojson.Safe.Util.(row |> member "name" |> to_string)));
     match Masc.Workspace.get_messages_matching config ~since_seq:0 ~limit:2
       ~keep:(fun message -> String.equal message.content content) with
     | [ message ] ->

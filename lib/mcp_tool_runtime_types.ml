@@ -11,7 +11,6 @@ type context = {
   config : Workspace.config;
   agent_name : string;
   board_reader : Masc_board_handlers.Board_access.reader;
-  registry : Session.registry;
   state : Mcp_server.server_state;
   sw : Eio.Switch.t;
   clock : float Eio.Time.clock_ty Eio.Resource.t;
@@ -19,10 +18,4 @@ type context = {
   mcp_session_id : string option;
   (** Record the resolved agent name for this MCP session. *)
   record_mcp_session_agent : string -> unit;
-  (** Wait for a message from a given agent *)
-  wait_for_message :
-    Session.registry ->
-    agent_name:string ->
-    timeout:float ->
-    Yojson.Safe.t option;
 }

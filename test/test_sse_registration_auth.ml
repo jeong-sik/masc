@@ -2,15 +2,14 @@
     is the one the gate admitted; [Sse.register] checks the session it names
     and returns a typed [registration_error] on failure.
 
-    Security fix: validate_registration uses Session.McpSessionStore.peek
-    instead of get_or_create, so a client-provided session_id cannot
-    auto-bootstrap a new session. Unknown session_ids now return
-    Unknown_session; session creation remains in the initialize handler. *)
+    validate_registration only reads Mcp_session_store, so a client-provided
+    session_id cannot create a session. An unknown session_id returns
+    Unknown_session; the initialize handler creates sessions. *)
 
 open Alcotest
 
 module Sse = Masc.Sse
-module Session = Masc.Session
+module Mcp_session_store = Masc.Mcp_session_store
 
 let setup () =
   let workspace = Masc_test_deps.setup_test_workspace () in
@@ -23,10 +22,7 @@ let test_valid_token_registers () =
   let workspace, auth = setup () in
   Fun.protect ~finally:(fun () -> cleanup workspace) (fun () ->
     let session_id = "valid-reg-session" in
-    let (_ : Session.McpSessionStore.mcp_session) =
-      Session.McpSessionStore.get_or_create ~id:session_id
-        ~agent_name:"sse-reg-test-agent" ()
-    in
+    Mcp_session_store.touch ~id:session_id ~agent_name:"sse-reg-test-agent" ();
     match Sse.register ~may_read:(fun _ -> true) ~on_disconnect:ignore ~principal:auth session_id ~last_event_id:0 with
     | Ok (client_id, _stream) ->
         check bool "registered" true (Sse.exists session_id);
@@ -61,10 +57,7 @@ let test_expired_session_rejected () =
     @@ fun () ->
     let session_id = "expired-session" in
     (* Create the session bound to the token owner. *)
-    let (_ : Session.McpSessionStore.mcp_session) =
-      Session.McpSessionStore.get_or_create ~id:session_id
-        ~agent_name:"sse-reg-test-agent" ()
-    in
+    Mcp_session_store.touch ~id:session_id ~agent_name:"sse-reg-test-agent" ();
     Unix.sleepf 0.6;
     match Sse.register ~may_read:(fun _ -> true) ~on_disconnect:ignore ~principal:auth session_id ~last_event_id:0 with
     | Ok _ -> fail "registration with expired session should fail"
@@ -80,10 +73,7 @@ let test_session_owner_mismatch_rejected () =
   Fun.protect ~finally:(fun () -> cleanup workspace) (fun () ->
     (* Session belongs to agent-a; token belongs to agent-b. *)
     let session_id = "owner-mismatch-session" in
-    let (_ : Session.McpSessionStore.mcp_session) =
-      Session.McpSessionStore.get_or_create ~id:session_id ~agent_name:"agent-a"
-        ()
-    in
+    Mcp_session_store.touch ~id:session_id ~agent_name:"agent-a" ();
     let auth = Masc_test_deps.gate_principal "agent-b" in
     match Sse.register ~may_read:(fun _ -> true) ~on_disconnect:ignore ~principal:auth session_id ~last_event_id:0 with
     | Ok _ -> fail "registration with session owner mismatch should fail"

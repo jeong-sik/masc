@@ -5,8 +5,6 @@
     checks authorization, session-binds, and delegates to tool modules.
 *)
 
-let wait_for_message_eio = Mcp_server_eio_helpers.wait_for_message_eio
-
 let lane_access_for_caller (caller : Mcp_server_eio_caller_identity.t) =
   Mcp_server_eio_caller_identity.lane_access
     ~owner_keeper:(fun () -> caller.owner_keeper_identity)
@@ -107,7 +105,6 @@ let execute_tool_eio
       ~name
       ~arguments
   =
-  (* clock parameter used for wait_for_message_eio *)
   (* mcp_session_id: HTTP MCP session ID for in-process identity continuity. *)
   (* Defensive: bind fiber-local request switch and refresh ambient clock for
      downstream helpers that consult them during a request, without overwriting
@@ -117,7 +114,6 @@ let execute_tool_eio
   (* Otel_metric_store: count every inbound tool call *)
   Otel_metric_store.record_request ();
   let config = workspace_scope.config in
-  let registry = state.Mcp_server.session_registry in
   (* Fix 3: Cache workspace_initialized to avoid repeated stat syscalls. *)
   let workspace_init_cached = Workspace.is_initialized config in
   (* Fix 4: Check resolved-name cache for fast identity resolution.
@@ -299,18 +295,12 @@ let execute_tool_eio
                   agent_name
                   (Printexc.to_string exn))
            | Some _ | None -> ());
-          (* Every identified caller participates in the same session timeline,
-             independent of tool metadata. *)
-          if agent_name <> "unknown"
-          then (
-            let (_ : Session.session) = Session.register registry ~agent_name in
-            ());
           (* Log tool call *)
           Log.Mcp.debug "[%s] %s" agent_name name;
           (* Update activity for any tool call *)
           if agent_name <> "unknown"
           then (
-            Session.update_activity registry ~agent_name ();
+            Caller_activity.touch state.Mcp_server.callers ~agent_name;
             (* Every identified call follows the same best-effort workspace
                heartbeat path, independent of tool metadata. *)
             if workspace_init_cached
@@ -624,7 +614,6 @@ let execute_tool_eio
                          (match Tool_name.Board_name.of_string name with
                           | Some _ -> board_reader_for_caller ~config caller_identity
                           | None -> Masc_board_handlers.Board_access.Anonymous)
-                     ; registry
                      ; state
                      ; sw
                      ; clock
@@ -636,9 +625,6 @@ let execute_tool_eio
                        record_mcp_session_agent =
                          record_mcp_session_agent
                            ~is_ephemeral:caller_identity.agent_name_is_ephemeral
-                     ; wait_for_message =
-                         (fun registry ~agent_name ~timeout ->
-                           wait_for_message_eio ~clock registry ~agent_name ~timeout)
                      }
                    in
                    Mcp_tool_runtime.dispatch mcp_runtime_ctx ~name

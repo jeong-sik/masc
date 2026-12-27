@@ -69,14 +69,6 @@ let emit_auto_start_side_effects config ~agent_name ~task_id ~from_status ~to_st
       ~task_id
       ~kind:(Event_kind.Task.to_string Event_kind.Task.Started)
       ~payload:(`Assoc [ "task_id", `String task_id ]));
-  run "push_task_event" (fun () ->
-    (Atomic.get Workspace_hooks.push_task_event_fn)
-      ~event_type:"masc/task_transition"
-      ~details:
-        [ "task_id", `String task_id
-        ; "action", `String "start"
-        ; "agent_name", `String agent_name
-        ]);
   run "transition_log" (fun () ->
     log_event
       config

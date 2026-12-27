@@ -8,7 +8,7 @@ let with_observer f =
   let auth = Masc_test_deps.gate_principal "epoch-observer" in
   let session_id = "epoch-observer-" ^ string_of_int (Random.bits ()) in
   let original_buffer = Sse.event_buffer_events_for_test () in
-  ignore (Masc.Session.McpSessionStore.get_or_create ~id:session_id ());
+  Masc.Mcp_session_store.touch ~id:session_id ();
   Fun.protect
     ~finally:(fun () ->
       Sse.unregister session_id;

@@ -47,10 +47,8 @@ val notify_submit_for_verification :
   verification_id:string ->
   claim:Masc_domain.verification_claim ->
   unit
-(** [notify_submit_for_verification ...] emits the
-    [masc/verification/requested] SSE event without mutating state.
-    Used by callers that have already written the request record
-    ({!prepare_submit_request}) but need a separate SSE broadcast. *)
+(** Posts the request on the Board. The request record itself is written by
+    {!prepare_submit_request}'s writer. *)
 
 (** {1 Task verdict notifications} *)
 
@@ -60,11 +58,8 @@ val notify_approve_verification :
   verification_id:string ->
   notes:string ->
   unit
-(** [notify_approve_verification ...] emits the SSE
-    [masc/verification/verdict] event with [verdict=approved]. The [type]
-    field carries the event name, and [authority_kind]/[authority_actor]
-    carry typed provenance.
-    State-free — no FSM mutation, no journal write. *)
+(** Posts the approval on the Board. The post's [authority_kind] and
+    [authority_actor] say who judged. *)
 
 val notify_reject_verification :
   task_id:string ->
@@ -72,11 +67,7 @@ val notify_reject_verification :
   verification_id:string ->
   reason:string ->
   unit
-(** [notify_reject_verification ...] emits the SSE
-    [masc/verification/rejected] event with [verdict=rejected]. The [type]
-    field carries the event name, and [authority_kind]/[authority_actor]
-    carry typed provenance.
-    State-free. *)
+(** Posts the rejection on the Board, like {!notify_approve_verification}. *)
 
 (** How soon an armed retry fires. [Full_interval] is a timer this stall
     armed itself: it fires after [seconds]. [Shared_timer] is a timer that
@@ -96,14 +87,3 @@ type stall_disposition =
   | Original_observation_scheduled of { delay : retry_delay }
   | Original_repair_required
   | No_retry_armed
-
-module For_testing : sig
-  val verdict_event_json :
-    authority:Masc_domain.completion_authority ->
-    task_id:string ->
-    verification_id:string ->
-    verdict:Masc_domain.completion_verdict ->
-    notes:string ->
-    timestamp:float ->
-    Yojson.Safe.t
-end

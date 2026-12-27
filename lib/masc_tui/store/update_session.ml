@@ -115,7 +115,6 @@ let purge_disallowed_state ~(session : Rbac.auth_session) (m : Model.t) :
           setup_inventory = Observed.unreported;
           async_requests_auth_denied = false;
           skill_editor_sources_auth_denied = false;
-          skill_editor_tools_auth_denied = false;
         }
       else
         {
@@ -128,7 +127,6 @@ let purge_disallowed_state ~(session : Rbac.auth_session) (m : Model.t) :
           (* The operator's account usage is an admin read. *)
           usage_windows = Observed.unreported;
           skill_editor_sources = Observed.unreported;
-          skill_editor_tools = Observed.unreported;
           skill_editor_loaded = Observed.unreported;
           skill_editor_preview = Observed.unreported;
           async_requests = Observed.unreported;

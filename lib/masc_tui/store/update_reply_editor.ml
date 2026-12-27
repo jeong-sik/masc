@@ -142,7 +142,7 @@ let after_skill_write ~owned ~action ~reference ~inspected (m : Model.t) =
     | `Delete when loaded_matches -> Observed.absent
     | `Save | `Delete | `Create -> runtime.skill_editor_loaded
   in
-  (* A saved source invalidates its old diagnostics even if Esc closed the
+  (* A saved source invalidates its old preview even if Esc closed the
      submitting form. New-skill previews belong to the create form. *)
   let clear_preview =
     match action with
@@ -150,9 +150,8 @@ let after_skill_write ~owned ~action ~reference ~inspected (m : Model.t) =
     | `Save | `Delete when editing_new_skill m -> false
     | `Save | `Delete ->
         (match Observed.to_option runtime.skill_editor_preview with
-         | Some { reference = Some name; _ } -> same name
-         | Some { reference = None; _ } | None ->
-             Option.fold ~none:loaded_matches ~some:same inspected)
+         | Some { checked } -> same checked
+         | None -> Option.fold ~none:loaded_matches ~some:same inspected)
   in
   { runtime with
     skills = Observed.invalidate runtime.skills;

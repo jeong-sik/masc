@@ -33,9 +33,7 @@ type loaded =
   }
 
 type preview =
-  { profile : Keeper_skill_observability.profile
-  ; diagnostics : string list
-  }
+  { reference : Skill_reference.t }
 
 type save_outcome =
   | Unchanged of
@@ -496,27 +494,6 @@ let require_expected_revision reference actual =
   else Error (Revision_conflict { actual })
 ;;
 
-let authoring_descriptors ~config ~access =
-  let static = Keeper_tool_descriptor.all_descriptors () in
-  let reserved = Unified_tool_registry.reserved_tool_names () in
-  let reading = Lane_addon_exports.tool_export_snapshot ~config ~access ~reserved in
-  static @ List.map Keeper_lane_addon_descriptor.create reading.exports
-;;
-
-let authoring_tools_to_yojson descriptors =
-  let tools = List.concat_map (fun (descriptor : Keeper_tool_descriptor.t) ->
-    let execution = Keeper_tool_descriptor.execution_to_string descriptor.execution in
-    Keeper_tool_descriptor.keeper_model_names descriptor
-    |> List.map (fun name -> name, `Assoc
-      [ "name", `String name
-      ; "description", `String descriptor.description
-      ; "input_schema", descriptor.input_schema
-      ; "execution", `String execution ])) descriptors
-    |> List.sort (fun (left, _) (right, _) -> String.compare left right) in
-  `Assoc [ "schema", `String "masc.skill-authoring-tools/v1"
-         ; "tools", `List (List.map snd tools) ]
-;;
-
 let validate_source ~directory source_text =
   Keeper_skill_catalog.validate_authored_source ~directory source_text
   |> Result.map_error (function
@@ -526,20 +503,16 @@ let validate_source ~directory source_text =
       Validation_failed (Keeper_skill_catalog.error_to_string error))
 ;;
 
-let near_miss_diagnostics _skill = [] ;;
-
 let validate_candidate target reference source_text =
-  let* skill = validate_source ~directory:target.entry.directory source_text in
+  let* (_ : Keeper_skill_catalog.skill) =
+    validate_source ~directory:target.entry.directory source_text
+  in
   let candidate_reference =
     Skill_reference.make
       ~identity:reference.Skill_reference.identity
       ~content_revision:(Skill_reference.content_revision_of_source_text source_text)
   in
-  Ok
-    { profile =
-        Keeper_skill_observability.of_skill_with_reference candidate_reference skill
-    ; diagnostics = near_miss_diagnostics skill
-    }
+  Ok { reference = candidate_reference }
 ;;
 
 let load ~base_path reference =
@@ -637,7 +610,7 @@ let save ~base_path ~reference ~source_text ~refresh =
         match Result.bind (refresh ()) published_snapshot with
         | Error reason -> unpublished reason
         | Ok snapshot ->
-          (match Skill_catalog_snapshot.resolve_reference snapshot preview.profile.reference with
+          (match Skill_catalog_snapshot.resolve_reference snapshot preview.reference with
            | Error _ -> unpublished "candidate revision was not present after publication"
            | Ok _ ->
              Ok
@@ -686,19 +659,13 @@ let find_writable_source snapshot source_id =
        Ok source_root)
 ;;
 
-type expected_kind = Instruction_kind | Composition_kind
-
-let preview_new ~expected_kind ~source_id ~package_id source_text =
+let preview_new ~source_id ~package_id source_text =
   let* parsed_package_id =
     Skill_reference.package_id_of_directory package_id
     |> Result.map_error (fun error ->
       Invalid_package_id (Skill_reference.package_id_error_to_string error))
   in
   let* skill = validate_source ~directory:package_id source_text in
-  let* () = match expected_kind, skill.surface with
-    | None, _ | Some Instruction_kind, Keeper_skill_catalog.Instruction -> Ok ()
-    | Some Composition_kind, Keeper_skill_catalog.Instruction ->
-      Error (Validation_failed "Composition skills have been retired; use instruction skills instead.") in
   let identity =
     Skill_reference.make_identity
       ~source_id
@@ -710,10 +677,7 @@ let preview_new ~expected_kind ~source_id ~package_id source_text =
       ~identity
       ~content_revision:(Skill_reference.content_revision_of_source_text source_text)
   in
-  Ok
-    { profile = Keeper_skill_observability.of_skill_with_reference reference skill
-    ; diagnostics = near_miss_diagnostics skill
-    }
+  Ok { reference }
 ;;
 
 (* A declared read-write source whose folder does not exist yet can never
@@ -782,9 +746,9 @@ let with_missing_source_root_created ~base_path ~refresh snapshot source_id =
         | Ok (_ : Skill_catalog_snapshot_service.publication) -> current_snapshot ~base_path))
 ;;
 
-let create ~expected_kind ~base_path ~source_id ~package_id ~source_text ~refresh =
+let create ~base_path ~source_id ~package_id ~source_text ~refresh =
   let* snapshot = current_snapshot ~base_path in
-  let* preview = preview_new ~expected_kind ~source_id ~package_id source_text in
+  let* preview = preview_new ~source_id ~package_id source_text in
   let* snapshot = with_missing_source_root_created ~base_path ~refresh snapshot source_id in
   let* source_root = find_writable_source snapshot source_id in
   let package_dir = Filename.concat source_root package_id in
@@ -850,7 +814,7 @@ let create ~expected_kind ~base_path ~source_id ~package_id ~source_text ~refres
               (match
                  Skill_catalog_snapshot.resolve_reference
                    published
-                   preview.profile.reference
+                   preview.reference
                with
                | Ok entry ->
                  let snapshot_revision =
@@ -1354,9 +1318,7 @@ end
 
 let preview_to_yojson (preview : preview) =
   `Assoc
-    [ "profile", Keeper_skill_observability.to_yojson preview.profile
-    ; "diagnostics", `List (List.map (fun value -> `String value) preview.diagnostics)
-    ]
+    [ "reference", Skill_reference.to_yojson preview.reference ]
 ;;
 
 let loaded_to_yojson (loaded : loaded) =

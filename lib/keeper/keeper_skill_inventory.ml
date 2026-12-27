@@ -1,6 +1,3 @@
-type skill_kind =
-  | Instruction
-
 type catalog_status =
   | Effective
   | Shadowed
@@ -8,9 +5,7 @@ type catalog_status =
 type valid_skill =
   { reference : Skill_reference.t
   ; description : string
-  ; kind : skill_kind
   ; catalog_status : catalog_status
-  ; diagnostics : Keeper_skill_catalog.error list
   }
 
 type invalid_error =
@@ -37,18 +32,16 @@ type t =
   ; items : skill_inventory_item list
   }
 
-let valid_of_projection ~effective entry (skill : Keeper_skill_catalog.skill) diagnostics =
+let valid_of_projection ~effective entry (skill : Keeper_skill_catalog.skill) =
   Valid
     { reference = Skill_catalog_snapshot.entry_reference entry
     ; description = skill.description
-    ; kind = Instruction
     ; catalog_status = if effective then Effective else Shadowed
-    ; diagnostics
     }
 ;;
 
 let item_of_entry ~effective (entry : Skill_catalog_snapshot.entry) = function
-  | Keeper_skill_catalog.Projected skill -> valid_of_projection ~effective entry skill []
+  | Keeper_skill_catalog.Projected skill -> valid_of_projection ~effective entry skill
   | Entry_unavailable error ->
     Invalid
       { source_index = entry.source_index

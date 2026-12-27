@@ -199,11 +199,6 @@ let skill_inspector_lines ~width (m : Model.t) ~reference : Detail_text.styled_l
         | Some (_ :: _ as xs) -> String.concat ", " xs
         | Some [] | None -> "—"
       in
-      let tools_s =
-        match Observed.to_option rt.skill_editor_tools with
-        | Some xs -> Int.to_string (List.length xs)
-        | None -> "—"
-      in
       let access_s = Wire_skills.skill_access_to_string loaded.access in
       if folded then
         push_all ~tone:Detail_text.Line_accent
@@ -212,14 +207,14 @@ let skill_inspector_lines ~width (m : Model.t) ~reference : Detail_text.styled_l
                 (Say.make
                    ~ko:
                      (Printf.sprintf
-                        "▸ %s · %s · rev=%s · 소스=%s · 도구 %s개 ([Space] 상세)"
+                        "▸ %s · %s · rev=%s · 소스=%s ([Space] 상세)"
                         loaded.reference access_s loaded.snapshot_revision
-                        sources_s tools_s)
+                        sources_s)
                    ~en:
                      (Printf.sprintf
-                        "▸ %s · %s · rev=%s · sources=%s · %s tools ([Space] details)"
+                        "▸ %s · %s · rev=%s · sources=%s ([Space] details)"
                         loaded.reference access_s loaded.snapshot_revision
-                        sources_s tools_s))))
+                        sources_s))))
       else (
         push_all
           (Detail_text.wrap_prefixed_lines ~width:w ~prefix:"Reference: "
@@ -227,38 +222,12 @@ let skill_inspector_lines ~width (m : Model.t) ~reference : Detail_text.styled_l
                 access_s loaded.snapshot_revision));
         push_all
           (Detail_text.wrap_prefixed_lines ~width:w ~prefix:"Writable Sources: "
-             (Printf.sprintf "%s · Authoring Tools: %s" sources_s tools_s)));
+             sources_s));
       (match Observed.to_option rt.skill_editor_preview with
       | None -> ()
-      | Some pv ->
+      | Some (_ : Wire_skills.skill_editor_preview) ->
           push ~tone:Detail_text.Line_section "Preview";
-          if pv.diagnostics = [] then
-            push_all (Detail_text.wrap_lines ~width:w "  preview: valid (0 diagnostics)")
-          else
-            let diag_n = List.length pv.diagnostics in
-            let shown_diags =
-              if folded && diag_n > 6 then List.take 4 pv.diagnostics
-              else pv.diagnostics
-            in
-            List.iter
-              (fun d ->
-                push_all ~tone:Detail_text.Line_warn
-                  (Detail_text.wrap_prefixed_lines ~width:w ~prefix:"  [DIAG] "
-                     (Chat_secrets.scrub_secrets_in_text d)))
-              shown_diags;
-            if folded && diag_n > 6 then
-              push_all ~tone:Detail_text.Line_accent
-                (Detail_text.wrap_lines ~width:w
-                   (Say.resolve lang
-                      (Say.make
-                         ~ko:
-                           (Printf.sprintf
-                              "  ▸ … +%d개 진단 더 있음 — [Space] 펼치기"
-                              (diag_n - 4))
-                         ~en:
-                           (Printf.sprintf
-                              "  ▸ … +%d more diagnostics — [Space] expand"
-                              (diag_n - 4))))));
+          push_all (Detail_text.wrap_lines ~width:w "  preview: valid"));
       push ~tone:Detail_text.Line_section "SKILL.md Source";
       let clean_src = Chat_secrets.scrub_secrets_in_text loaded.source_text in
       List.iter

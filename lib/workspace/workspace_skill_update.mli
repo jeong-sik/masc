@@ -34,32 +34,21 @@ type audit_observation = Workspace_skill_publish.audit_observation =
   | Audit_call_returned
   | Audit_unconfirmed
 
-type skill_kind =
-  | Instruction_skill_kind
-
-val skill_kind_to_string : skill_kind -> string
-
 type update_outcome =
   | Updated_and_published of
       { reference : Skill_reference.t
       ; snapshot_revision : string
-      ; kind : skill_kind
-      ; diagnostics : string list
       }
       (** The file was written and the catalog republished. *)
   | Unchanged of
       { reference : Skill_reference.t
       ; snapshot_revision : string
-      ; kind : skill_kind
-      ; diagnostics : string list
       }
       (** The replacement was byte-identical to the file already on disk. No
           write happened. *)
   | Updated_but_unpublished of
       { reference : Skill_reference.t
       ; reason : string
-      ; kind : skill_kind
-      ; diagnostics : string list
       }
       (** The file was written, but the catalog snapshot that would make it
           visible was not published. *)

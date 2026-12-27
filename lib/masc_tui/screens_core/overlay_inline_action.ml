@@ -1119,35 +1119,15 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
             | Nav.Skill_create_form -> (
                 match Observed.to_option model.runtime.skill_editor_preview with
                 | None -> ()
-                | Some prev ->
-                    let style, msg =
-                      match prev.diagnostics with
-                      | [] ->
-                          ( ok_st
-                          , Glyph.to_utf8 Glyph.Check_mark
-                            ^ " "
-                            ^ Say.resolve lang
-                                (Say.make ~ko:"미리보기 검증 통과 (진단 없음)"
-                                   ~en:"Preview valid (0 diagnostics)") )
-                      | first :: rest ->
-                          let n = 1 + List.length rest in
-                          let sanitized =
-                            Chat_secrets.scrub_secrets_in_text first
-                            |> String.map (function
-                                 | '\r' | '\n' | '\t' -> ' '
-                                 | c -> c)
-                          in
-                          ( attn_st
-                          , Printf.sprintf "%s %s: %s"
-                              (Glyph.to_utf8 Glyph.Warning_triangle)
-                              (Say.resolve lang
-                                 (Say.make
-                                    ~ko:(Printf.sprintf "진단 %d건" n)
-                                    ~en:(Printf.sprintf "%d diag(s)" n)))
-                              sanitized )
+                | Some (_ : Masc_tui_protocol.Wire_skills.skill_editor_preview) ->
+                    let msg =
+                      Glyph.to_utf8 Glyph.Check_mark
+                      ^ " "
+                      ^ Say.resolve lang
+                          (Say.make ~ko:"미리보기 검증 통과" ~en:"Preview valid")
                     in
                     ignore
-                      (Cell_grid.put_text ~clip:er grid ~x:er.x ~y:er.y ~style
+                      (Cell_grid.put_text ~clip:er grid ~x:er.x ~y:er.y ~style:ok_st
                          (Grapheme.truncate_to_width ~max_width:er.w msg)))
             | Nav.Board_goal_proposal
             | Nav.Goal_confirm _

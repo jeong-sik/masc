@@ -4,7 +4,6 @@ open Result.Syntax
 
 let skills_path = Skills_graphql_query.get_path
 let skill_editor_sources_path = "/api/v1/skills/editor/sources"
-let skill_editor_tools_path = "/api/v1/skills/editor/tools"
 let skill_editor_read_path = "/api/v1/skills/editor/read"
 let skill_editor_preview_new_path = "/api/v1/skills/editor/preview-new"
 let skill_editor_create_path = "/api/v1/skills/editor/create"
@@ -201,12 +200,6 @@ let skill_access_to_string = function
   | Skill_read_only -> "read_only"
   | Skill_read_write -> "read_write"
 
-type skill_authoring_tool = {
-  name : string;
-  description : string option;
-  execution : string option;
-}
-
 type skill_editor_loaded = {
   reference : string;
   reference_json : Yojson.Safe.t;
@@ -215,14 +208,7 @@ type skill_editor_loaded = {
   access : skill_access;
 }
 
-type skill_editor_preview = {
-  reference : string option;
-  kind : string option;
-  activation_tool : string option;
-  execution : string option;
-  body_bytes : int option;
-  diagnostics : string list;
-}
+type skill_editor_preview = { checked : string }
 
 type skill_editor_outcome = {
   status : string;
@@ -230,7 +216,6 @@ type skill_editor_outcome = {
   reason : string option;
   recovery_id : string option;
   audit_status : string option;
-  preview : skill_editor_preview option;
 }
 
 type skill_refresh_receipt = {
@@ -246,17 +231,11 @@ let encode_skill_preview_or_save_body ~reference_json ~source_text =
   `Assoc
     [ ("reference", reference_json); ("source_text", `String source_text) ]
 
-let encode_skill_create_body ~source_id ~package_id ~kind ~source_text =
-  let kind_s =
-    match kind with
-    | `Instruction -> "instruction"
-    | `Composition -> "composition"
-  in
+let encode_skill_create_body ~source_id ~package_id ~source_text =
   `Assoc
     [
       ("source_id", `String (String.trim source_id));
       ("package_id", `String (String.trim package_id));
-      ("kind", `String kind_s);
       ("source_text", `String source_text);
     ]
 
@@ -268,25 +247,6 @@ let decode_skill_editor_sources json =
   let* raw = required_list_field body "sources" in
   decode_list "sources"
     (fun item -> required_nonblank_string item "source_id")
-    raw
-
-let decode_skill_editor_tools json =
-  let* _, body = unwrap_v2_or_raw json in
-  let* raw = required_list_field body "tools" in
-  decode_list "tools"
-    (fun item ->
-      let* name = required_nonblank_string item "name" in
-      let description =
-        match optional_nonblank_string item "description" with
-        | Ok v -> v
-        | Error _ -> None
-      in
-      let execution =
-        match optional_nonblank_string item "execution" with
-        | Ok v -> v
-        | Error _ -> None
-      in
-      Ok { name; description; execution })
     raw
 
 let decode_skill_editor_loaded json =
@@ -307,58 +267,11 @@ let decode_skill_editor_loaded json =
     in
     Ok { reference; reference_json; snapshot_revision; source_text; access }
 
-let decode_skill_preview_obj obj =
-  let* diagnostics = optional_string_list obj "diagnostics" in
-  let profile_opt =
-    match optional_object_field obj "profile" with
-    | Ok v -> v
-    | Error _ -> None
-  in
-  let reference, kind, activation_tool, execution, body_bytes =
-    match profile_opt with
-    | None -> (None, None, None, None, None)
-    | Some p ->
-        let ref_s =
-          if has_field p "reference" then
-            Some (string_of_ref_or_obj (member "reference" p))
-          else None
-        in
-        let k =
-          match optional_nonblank_string p "kind" with
-          | Ok v -> v
-          | Error _ -> None
-        in
-        let act =
-          match optional_nonblank_string p "activation_tool" with
-          | Ok v -> v
-          | Error _ -> None
-        in
-        let exec =
-          match optional_nonblank_string p "execution" with
-          | Ok v -> v
-          | Error _ -> None
-        in
-        let bb =
-          match optional_object_field p "context" with
-          | Ok (Some ctx) -> (
-              match optional_int_field ctx "body_bytes" with
-              | Ok v -> v
-              | Error _ -> None)
-          | Ok None | Error _ -> None
-        in
-        (ref_s, k, act, exec, bb)
-  in
-  Ok { reference; kind; activation_tool; execution; body_bytes; diagnostics }
-
 let decode_skill_editor_preview json =
   let* _, body = unwrap_v2_or_raw json in
-  let* prev_obj =
-    match optional_object_field body "preview" with
-    | Ok (Some p) -> Ok p
-    | Ok None -> Ok body
-    | Error _ as err -> err
-  in
-  decode_skill_preview_obj prev_obj
+  let* preview = required_object_field body "preview" in
+  let* reference = required_object_field preview "reference" in
+  Ok { checked = string_of_ref_or_obj reference }
 
 type skill_write_status =
   | Skill_saved_published
@@ -404,15 +317,7 @@ let decode_skill_editor_outcome json =
     | Ok v -> v
     | Error _ -> None
   in
-  let preview =
-    match optional_object_field body "preview" with
-    | Ok (Some p) -> (
-        match decode_skill_preview_obj p with
-        | Ok v -> Some v
-        | Error _ -> None)
-    | Ok None | Error _ -> None
-  in
-  Ok { status; snapshot_revision; reason; recovery_id; audit_status; preview }
+  Ok { status; snapshot_revision; reason; recovery_id; audit_status }
 
 let decode_skill_refresh_receipt json =
   let* _, body = unwrap_v2_or_raw json in

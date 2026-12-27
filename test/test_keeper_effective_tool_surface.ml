@@ -213,13 +213,6 @@ let test_projection_names_equal_turn_surface_authority () =
     check bool "the exact load reason is the catalog default" true
       (List.map snd surface.skill_load_reasons
        = [ [ Keeper_effective_tool_surface.Catalog_default ] ]);
-    (match surface.skill_profiles with
-     | [ instruction ] ->
-       check string "instruction activation" "on_demand"
-         (Keeper_skill_observability.execution_label instruction.surface);
-       check (option int) "shared instruction schema is not double-counted" None
-         instruction.tool_schema_bytes
-     | profiles -> failf "expected one instruction Skill profile, got %d" (List.length profiles));
     check (option int) "resource bound follows frozen snapshot"
       (Some Skill_source_config.skill_file_max_bytes)
       surface.skill_resource_read_max_bytes;

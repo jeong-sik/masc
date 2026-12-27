@@ -197,7 +197,7 @@ let test_outcomes_project_typed () =
       Ok
         { Publish.creation =
             Publish.Created_and_published
-              { reference; snapshot_revision = "rev-1"; kind = Workspace_skill_publish.Instruction_skill_kind; diagnostics = [] }
+              { reference; snapshot_revision = "rev-1" }
         ; audit = Publish.Audit_call_returned
         })
   in
@@ -206,9 +206,6 @@ let test_outcomes_project_typed () =
   check string "status" "created_and_published" (string_field "status" data);
   check string "audit call returned" "audit_call_returned" (string_field "audit_status" data);
   check string "snapshot revision" "rev-1" (string_field "snapshot_revision" data);
-  check string "kind" "instruction" (string_field "kind" data);
-  check (list string) "diagnostics" []
-    Yojson.Safe.Util.(member "diagnostics" data |> to_list |> List.map to_string);
   check bool "exact reference" true
     (Yojson.Safe.Util.member "reference" data = Skill_reference.to_yojson reference);
   (match !calls with
@@ -224,8 +221,6 @@ let test_outcomes_project_typed () =
              Publish.Created_but_unpublished
                { reference
                ; reason = "refresh failed"
-               ; kind = Workspace_skill_publish.Instruction_skill_kind
-               ; diagnostics = [ "fence info \"TOML Composition\" reads like \"toml composition\"" ]
                }
          ; audit = Publish.Audit_unconfirmed
          }));
@@ -239,11 +234,6 @@ let test_outcomes_project_typed () =
   check string "unpublished audit" "unconfirmed" (string_field "audit_status" (snd unpublished));
   check bool "unpublished reference kept" true
     (Yojson.Safe.Util.member "reference" (snd unpublished) = Skill_reference.to_yojson reference);
-  check string "kind" "instruction" (string_field "kind" (snd unpublished));
-  check (list string) "diagnostics"
-    [ "fence info \"TOML Composition\" reads like \"toml composition\"" ]
-    Yojson.Safe.Util.(
-      member "diagnostics" (snd unpublished) |> to_list |> List.map to_string);
   let winner =
     Skill_reference.make_identity
       ~source_id:
@@ -256,7 +246,7 @@ let test_outcomes_project_typed () =
        Ok
          { Publish.creation =
              Publish.Created_but_shadowed
-               { reference; snapshot_revision = "rev-2"; winner; kind = Workspace_skill_publish.Instruction_skill_kind; diagnostics = [] }
+               { reference; snapshot_revision = "rev-2"; winner }
          ; audit = Publish.Audit_unconfirmed
          }));
   let shadowed = call config (args source_text) in
@@ -273,9 +263,6 @@ let test_outcomes_project_typed () =
     (Yojson.Safe.Util.member "reference" (snd shadowed) = Skill_reference.to_yojson reference);
   check string "shadowed snapshot revision" "rev-2"
     (string_field "snapshot_revision" (snd shadowed));
-  check string "shadowed kind" "instruction" (string_field "kind" (snd shadowed));
-  check (list string) "shadowed diagnostics" []
-    Yojson.Safe.Util.(member "diagnostics" (snd shadowed) |> to_list |> List.map to_string);
   ignore
     (install_stub (fun _ ->
        Error
@@ -370,9 +357,6 @@ let test_editor_publishes_and_never_overwrites () =
   if result.Keeper_tool_execution.disposition <> Tool_result.Completed ()
   then fail ("publish did not complete: " ^ Yojson.Safe.to_string data);
   check string "status" "created_and_published" (string_field "status" data);
-  check string "kind" "instruction" (string_field "kind" data);
-  check (list string) "diagnostics" []
-    Yojson.Safe.Util.(member "diagnostics" data |> to_list |> List.map to_string);
   let expected_reference = reference_of "proposed" original in
   check bool "reference names the project-agents package" true
     (Yojson.Safe.Util.member "reference" data = Skill_reference.to_yojson expected_reference);
@@ -578,7 +562,7 @@ let test_refusal_names_the_path_and_why () =
   in
   let error =
     match
-      Server_skill_editor.create ~expected_kind:None
+      Server_skill_editor.create
         ~base_path
         ~source_id
         ~package_id:"blocked"

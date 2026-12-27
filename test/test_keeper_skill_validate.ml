@@ -26,31 +26,8 @@ let instruction name =
   Printf.sprintf "---\nname: %s\ndescription: Inspect the lane status.\n---\nRead keeper_lane_status before reporting.\n" name
 ;;
 
-let composition tool =
-  Printf.sprintf
-    {|---
-name: proposed
-description: Inspect the lane status.
----
-```toml composition
-[[compositions]]
-name = "proposed"
-description = "Inspect the lane status."
-execution = "inline"
-[[compositions.nodes]]
-id = "lane"
-tool = %S
-[compositions.nodes.input]
-kind = "literal"
-value = {}
-```
-|} tool
-;;
-
-(* Instruction-skill counterparts of the retired composition fixture: caller-choosen
-   prose so the repeat-cache tests keep validating bytes no other test in this
-   process validates. Compositions were retired (#54361), so the cache cases
-   that were carried by them keep their coverage on an instruction source. *)
+(* Prose chosen by the caller, so the repeat-cache tests validate bytes no
+   other test in this process validates. *)
 let instruction_about name blurb =
   Printf.sprintf
     "---\nname: %s\ndescription: %s\n---\nRead keeper_lane_status before reporting.\n"
@@ -218,7 +195,7 @@ let failed code (result, data) =
   check bool "reason is preserved" true (String.length (string_field "message" data) > 0)
 ;;
 
-let valid kind ~source artifact (result, data) =
+let valid ~source artifact (result, data) =
   check bool "completed static validation" true
     (result.Keeper_tool_execution.disposition = Tool_result.Completed ());
   let identity = Yojson.Safe.Util.member "source" data in
@@ -231,7 +208,6 @@ let valid kind ~source artifact (result, data) =
   check bool "no artifact reference is echoed" true
     (Yojson.Safe.Util.member "artifact" data = `Null);
   check string "static only" "static" (string_field "validation" data);
-  check string "kind" kind (string_field "kind" data);
   check string "package identity" "proposed" (string_field "package_id" data);
   check string "document name" "proposed" (string_field "name" data)
 ;;
@@ -253,18 +229,7 @@ let test_instruction () = with_fixture @@ fun artifact call ->
   check bool "model contract refuses a draft-only request" true
     (Result.is_error (prepare draft_only));
   let input = prepare (args exported) |> require "model can submit the exported artifact" in
-  call input |> valid "instruction" ~source exported
-;;
-
-(* Composition skills were retired (#54361). This tool never passes an expected
-   kind, so a `toml composition` document is no longer a distinct surface here:
-   it validates as an instruction. Pin that retirement rather than pretending the
-   composition kind still exists, and drop the node-level cases it carried
-   (a nonexistent node tool and a denied node tool) — those subjects are gone. *)
-let test_composition_document_is_retired () = with_fixture @@ fun artifact call ->
-  let source = composition "keeper_lane_status" in
-  let exported = artifact source in
-  call (args exported) |> valid "instruction" ~source exported
+  call input |> valid ~source exported
 ;;
 
 let test_invalid_document () = with_fixture @@ fun artifact call ->
@@ -327,9 +292,9 @@ let test_repeated_success_cached () = with_fixture @@ fun artifact call ->
   let first = call (args exported) in
   let second = call (args exported) in
   let third = call (args exported) in
-  valid "instruction" ~source exported first;
-  valid "instruction" ~source exported second;
-  valid "instruction" ~source exported third;
+  valid ~source exported first;
+  valid ~source exported second;
+  valid ~source exported third;
   check bool "first validation parses" false (cached_flag (snd first));
   check bool "second validation reuses the parse" true (cached_flag (snd second));
   check bool "third validation reuses the parse" true (cached_flag (snd third))
@@ -353,8 +318,6 @@ let () =
   run "Keeper Skill validation"
     [ "public artifact validation",
       [ test_case "instruction without publication" `Quick test_instruction
-      ; test_case "composition document is retired into an instruction" `Quick
-          test_composition_document_is_retired
       ; test_case "invalid document and package mismatch" `Quick test_invalid_document
       ; test_case "invalid request" `Quick test_invalid_request
       ; test_case "shared authoring size limit" `Quick test_size_limit

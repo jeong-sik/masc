@@ -94,7 +94,7 @@ function skillSave(
 ) {
   return jsonResponse({
     status, reason,
-    preview: { profile: { reference: skillReference(name, current) }, diagnostics: [] },
+    preview: { reference: skillReference(name, current) },
     ...(status === 'unchanged' ? {} : {
       previous_content_revision: previous, previous_body_root: 'workspace',
       previous_body_path: `.masc/skill-history/${previous}.md`,
@@ -715,11 +715,11 @@ describe('ToolsTab keyboard & filter UX', () => {
     await waitFor(() => expect(preview).toHaveBeenCalledOnce())
     fireEvent.input(editor(), { target: { value: 'after' } })
     pending.answer(jsonResponse({
-      preview: { profile: { reference: skillReference('alpha-skill', 'candidate') }, diagnostics: ['obsolete diagnostic'] },
+      preview: { reference: skillReference('alpha-skill', 'candidate') },
     }))
     await answered()
     expect(editor().value).toBe('after')
-    expect(within(container).queryByText(/obsolete diagnostic/)).toBeNull()
+    expect(within(container).queryByText('검증 통과')).toBeNull()
   })
 
   it('says that a saved Skill is not live until it opens again, and does not put the next save on top of a text nobody has seen', async () => {

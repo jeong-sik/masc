@@ -40,8 +40,7 @@ let parse_skill_editor_body body_str =
             Ok { reference; source_text; confirmed })))
 
 type skill_create_body =
-  { expected_kind : Server_skill_editor.expected_kind
-  ; source_id : Skill_source_config.source_id
+  { source_id : Skill_source_config.source_id
   ; package_id : string
   ; source_text : string
   }
@@ -64,10 +63,6 @@ let parse_skill_create_body body_str =
         |> Result.map_error (fun detail -> "invalid source_id: " ^ detail)
       in
       let* package_id = required "package_id" in
-      let* expected_kind = match Json_util.assoc_member_opt "kind" json with
-        | Some (`String "instruction") -> Ok Server_skill_editor.Instruction_kind
-        | Some (`String "composition") -> Ok Server_skill_editor.Composition_kind
-        | _ -> Error "kind must be instruction or composition" in
       let* source_text =
         match Json_util.assoc_member_opt "source_text" json with
         | Some (`String value) when not (String.equal value "") -> Ok value
@@ -75,7 +70,7 @@ let parse_skill_create_body body_str =
         | Some _ -> Error "source_text must be a string"
         | None -> Error "source_text required"
       in
-      Ok { expected_kind; source_id; package_id; source_text })
+      Ok { source_id; package_id; source_text })
 
 let skill_editor_error_status = function
   | Server_skill_editor.Source_read_only -> `Forbidden
@@ -220,14 +215,6 @@ let skill_error_recovery error =
     , Server_skill_editor.recovery_disposition_to_string disposition ))
 ;;
 
-(* The authoring tool descriptors for an operator editing through the
-   dashboard. *)
-let authoring_descriptors state =
-  Server_skill_editor.authoring_descriptors
-    ~config:(Mcp_server.workspace_config state)
-    ~access:Lane_addon_sources.Operator_configuration
-;;
-
 let add_routes router =
   router
   |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/skills/editor/sources" (fun state _agent_name req reqd ->
@@ -247,17 +234,12 @@ let add_routes router =
                        (List.map Server_skill_editor.writable_source_to_yojson sources) )
                  ])
                reqd)
-  |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/skills/editor/tools" (fun state _agent_name req reqd ->
-           let descriptors = authoring_descriptors state in
-           Http.Response.json_value ~compress:true ~request:req
-             (Server_skill_editor.authoring_tools_to_yojson descriptors) reqd)
   |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/skills/editor/preview-new" (fun _state _agent_name req reqd ->
            Http.Request.read_body_async reqd (fun body_str ->
              match parse_skill_create_body body_str with
              | Error message -> Keeper_api_types.respond_error ~status:`Bad_request ~request:req reqd message
-             | Ok { expected_kind; source_id; package_id; source_text } ->
+             | Ok { source_id; package_id; source_text } ->
                (match Server_skill_editor.preview_new
-                 ~expected_kind:(Some expected_kind)
                  ~source_id ~package_id source_text with
                 | Error error -> respond_skill_editor_error ~request:req reqd error
                 | Ok preview -> Http.Response.json_value ~compress:true ~request:req
@@ -268,12 +250,11 @@ let add_routes router =
              match parse_skill_create_body body_str with
              | Error message ->
                Keeper_api_types.respond_error ~status:`Bad_request ~request:req reqd message
-             | Ok { expected_kind; source_id; package_id; source_text } ->
+             | Ok { source_id; package_id; source_text } ->
                let base_path = (Mcp_server.workspace_config state).base_path in
                let refresh () = Server_skill_snapshot_runtime.refresh ~base_path in
                (match
                   Server_skill_editor.create
-                    ~expected_kind:(Some expected_kind)
                     ~base_path
                     ~source_id
                     ~package_id
@@ -306,7 +287,7 @@ let add_routes router =
                     audit_skill_write
                       state
                       agent_name
-                      ~reference:preview.profile.reference
+                      ~reference:preview.reference
                       ~source_text
                       ~status
                       ~outcome:audit_outcome

@@ -96,7 +96,6 @@ let publish ~refresh (config : Workspace.config) (request : Publish.request) =
   | Ok source_id ->
     (match
        Server_skill_editor.create
-         ~expected_kind:None
          ~base_path:config.base_path
          ~source_id
          ~package_id:(Skill_reference.package_id_to_string request.package_id)
@@ -133,14 +132,9 @@ let publish ~refresh (config : Workspace.config) (request : Publish.request) =
            , "created_and_published"
            , Audit_log.Success
            , Publish.Created_and_published
-               { reference = preview.profile.reference
+               { reference = preview.reference
                ; snapshot_revision =
                    Skill_catalog_snapshot.snapshot_revision_to_string snapshot_revision
-               ; kind =
-                   (match preview.profile.surface with
-                    | Keeper_skill_observability.Instruction_skill ->
-                        Publish.Instruction_skill_kind)
-               ; diagnostics = preview.diagnostics
                } )
          | Created_but_shadowed { preview; snapshot_revision; winner } ->
            (* The write and the republish succeeded; which package the name
@@ -150,41 +144,31 @@ let publish ~refresh (config : Workspace.config) (request : Publish.request) =
            , "created_but_shadowed"
            , Audit_log.Success
            , Publish.Created_but_shadowed
-               { reference = preview.profile.reference
+               { reference = preview.reference
                ; snapshot_revision =
                    Skill_catalog_snapshot.snapshot_revision_to_string snapshot_revision
                ; winner
-               ; kind =
-                   (match preview.profile.surface with
-                    | Keeper_skill_observability.Instruction_skill ->
-                        Publish.Instruction_skill_kind)
-               ; diagnostics = preview.diagnostics
                } )
          | Created_but_unpublished { preview; reason } ->
            ( preview
            , "created_but_unpublished"
            , Audit_log.Failure reason
            , Publish.Created_but_unpublished
-               { reference = preview.profile.reference
+               { reference = preview.reference
                ; reason
-               ; kind =
-                   (match preview.profile.surface with
-                    | Keeper_skill_observability.Instruction_skill ->
-                        Publish.Instruction_skill_kind)
-               ; diagnostics = preview.diagnostics
                } )
        in
        let audit = Server_skill_write_audit.record
          config
          ~agent_id:request.actor
-         ~subject:(Server_skill_write_audit.Published preview.profile.reference)
+         ~subject:(Server_skill_write_audit.Published preview.reference)
          ~source_text:request.source_text
          ~status
          ~evidence:(Publish.evidence_to_list request.evidence)
          ~outcome:audit_outcome
          ()
        in
-       post_board_receipt ~actor:request.actor preview.profile.reference ~status;
+       post_board_receipt ~actor:request.actor preview.reference ~status;
        Ok { Publish.creation = result; audit })
 ;;
 

@@ -29,7 +29,6 @@ type t =
   ; skill_snapshot_revision : Skill_catalog_snapshot.snapshot_revision
   ; skill_resource_read_max_bytes : int option
   ; instruction_skills : Skill_reference.t list
-  ; skill_profiles : Keeper_skill_observability.profile list
   ; skill_load_reasons : (Skill_reference.t * skill_load_reason list) list
   ; tool_surface_bytes : int
   ; skill_tool_surface_bytes : int
@@ -259,7 +258,6 @@ let project
           Skill_catalog_snapshot.snapshot_revision skill_snapshot
       ; skill_resource_read_max_bytes
       ; instruction_skills
-      ; skill_profiles
       ; skill_load_reasons
       ; tool_surface_bytes
       ; skill_tool_surface_bytes

@@ -586,8 +586,6 @@ let answer t ~epoch ~path ~requested_at ~show (req : Cmd.get_request) : Msg.t =
       reply (Reply_keeper_board_attention_status { keeper; result })
   | Get_skill_editor_sources ->
       reply (Reply_skill_editor_sources (read Wire_skills.decode_skill_editor_sources))
-  | Get_skill_editor_tools ->
-      reply (Reply_skill_editor_tools (read Wire_skills.decode_skill_editor_tools))
   | Get_async_requests ->
       reply (Reply_async_requests (read Wire_async_requests.decode_async_requests))
   | Get_prompts -> reply (Reply_prompts (read Wire_prompts.decode_prompts_catalog))

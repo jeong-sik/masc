@@ -1,6 +1,3 @@
-type surface =
-  | Instruction
-
 type provenance =
   { source_root : string option
   ; resource_read_max_bytes : Skill_source_config.resource_read_max_bytes option
@@ -13,7 +10,6 @@ type skill =
   ; body : string
   ; reference : Skill_reference.t option
   ; provenance : provenance option
-  ; surface : surface
   }
 
 type t = skill list
@@ -64,7 +60,6 @@ let parse_document (document : Agent_core.Skill_document.t) =
     ; body = document.body
     ; reference = None
     ; provenance = None
-    ; surface = Instruction
     }
 ;;
 
@@ -373,10 +368,6 @@ let find catalog name =
 
 let instruction_entries catalog =
   List.map (fun skill -> skill.name, skill.description, skill.body) catalog
-;;
-
-let surface_to_string = function
-  | Instruction -> "instruction"
 ;;
 
 let error_code = function

@@ -56,7 +56,6 @@ let route_access_of_get_request : Cmd.get_request -> Rbac.route_access =
   | Cmd.Get_model_login _
   | Cmd.Get_runtime_metrics
   | Cmd.Get_skill_editor_sources
-  | Cmd.Get_skill_editor_tools
   | Cmd.Get_async_requests
   | Cmd.Get_repository_activity _
   (* A language server's answer carries a Keeper's files (RFC

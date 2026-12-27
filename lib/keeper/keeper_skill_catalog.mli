@@ -4,9 +4,6 @@
     This module assembles documents into a duplicate-free, name-sorted catalog
     of instruction skills served through {!Keeper_instruction_skill}. *)
 
-type surface =
-  | Instruction
-
 type provenance = private
   { source_root : string option
   ; resource_read_max_bytes : Skill_source_config.resource_read_max_bytes option
@@ -19,7 +16,6 @@ type skill = private
   ; body : string
   ; reference : Skill_reference.t option
   ; provenance : provenance option
-  ; surface : surface
   }
 
 type t
@@ -107,6 +103,5 @@ val empty : t
 val skills : t -> skill list
 val find : t -> string -> skill option
 val instruction_entries : t -> (string * string * string) list
-val surface_to_string : surface -> string
 val error_code : error -> string
 val error_to_string : error -> string

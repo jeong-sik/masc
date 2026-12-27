@@ -118,9 +118,6 @@ type t = {
   skill_editor_sources : string list Observed.t;
   skill_editor_sources_absent : bool;
   skill_editor_sources_auth_denied : bool;
-  skill_editor_tools : Wire_skills.skill_authoring_tool list Observed.t;
-  skill_editor_tools_absent : bool;
-  skill_editor_tools_auth_denied : bool;
   skill_editor_loaded : (string * Wire_skills.skill_editor_loaded) Observed.t;
   skill_editor_preview : Wire_skills.skill_editor_preview Observed.t;
   skill_selected_index : int;

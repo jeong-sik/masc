@@ -8,7 +8,7 @@ import {
 } from '../../test-support/sandboxes-graphql'
 import { html } from '../../lib/html'
 import { chooseChatPicture, openChatPictures } from '../../test-support/chat-pictures'
-import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { observerHeaders } from '../../../fixtures/observer/headers'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import {
@@ -1283,6 +1283,9 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
     expect(view.container.querySelector('.kp-chat-jump')).toBeNull()
     const gallery = openChatPictures()
     const reply = gallery.tile('ink')
+    const art = within(gallery.dialog).getByRole('group', { name: '그림만 적용' })
+    expect(art.contains(reply)).toBe(false)
+    expect(art.contains(gallery.tile('btop'))).toBe(true)
     expect(reply.querySelector('[data-available=true]')).toBeNull()
     expect(gallery.tile('lodge').querySelector('[data-available=true]')).toBeNull()
     expect(gallery.tile('btop').querySelector('[data-available]')).toBeNull()
@@ -1292,7 +1295,11 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
     expect(document.activeElement).toBe(reply)
     expect(reply.querySelector('[data-available=true]')).not.toBeNull()
     expect(gallery.tile('lodge').querySelector('[data-available=true]')).toBeNull()
-    fireEvent.keyDown(reply, { key: 'Escape' })
+    // End can reach a picture without a shortcut. Browsing there keeps the reply selected.
+    fireEvent.keyDown(reply, { key: 'End' })
+    expect(art.contains(document.activeElement)).toBe(true)
+    expect(marked()).toBe(answer.closest('article'))
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
     const target = answer.closest('article')!
     target.scrollIntoView = vi.fn()
     fireEvent.click(view.container.querySelector('.kp-chat-jump')!)

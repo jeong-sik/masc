@@ -14,6 +14,10 @@ import { visualizer } from 'rollup-plugin-visualizer'
 
 const dashboardBasePath = '/dashboard/'
 const dashboardVendorChunkName = 'vendor'
+// On a cold Keeper visit, small imports compete with the account reads.
+// This pre-minification target halved the portrait module requests. Doubling
+// it again brought more code to the same number of requests.
+const sharedChunkTargetBytes = 16 * 1024
 
 function normalizeModuleId(id: string): string {
   return id.replace(/\\/g, '/')
@@ -240,7 +244,10 @@ export default defineConfig(({ command }) => {
       },
       rollupOptions: {
         output: {
-          onlyExplicitManualChunks: true,
+          experimentalMinChunkSize: sharedChunkTargetBytes,
+          // Keep runtime helpers with their consumers. Otherwise a helper
+          // used by vendor can land in a UI chunk that itself imports React.
+          onlyExplicitManualChunks: false,
           manualChunks(id) {
             const normalizedId = normalizeModuleId(id)
             if (chunkByPackage(normalizedId, ['react', 'react-dom', 'react-relay', 'relay-runtime', 'scheduler', 'htm', '@preact/signals-react', '@preact/signals-core', 'use-sync-external-store'])) {

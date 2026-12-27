@@ -39,7 +39,6 @@ async function measureGoal() {
   goalStage('new')
   receipt.goalLoads = []
   page.on('response', response => {
-    if (!stage.startsWith('goal-')) return
     const type = response.request().resourceType()
     const status = response.status()
     const bucket = receipt.goalLoads.find(row => row.stage === stage && row.type === type && row.status === status)
@@ -406,6 +405,9 @@ try {
   receipt.passed = true
 } catch (error) {
   receipt.failure = { stage, check, kind: 'browser_check_failed' }
+  if (stage === 'preset-reopen' && !page.isClosed()) {
+    await capture('preset-reopen-failure').catch(() => console.error('No screenshot at preset reload'))
+  }
   // The Python owner redirects this stream into private/, never CI/artifacts.
   console.error(error)
   process.exitCode = 1

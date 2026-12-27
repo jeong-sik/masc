@@ -391,7 +391,7 @@ it('repairs a file that names an order it does not have with one save, which ser
   await press(screen.getByRole('button', { name: '새 순서' }))
   await pickModel('sol')
   expect(within(editor()).queryByRole('button', { name: /모든 Keeper에 적용$/ })).toBeNull()
-  expect(editor().textContent).toContain('모든 Keeper가 이 순서를 씁니다.')
+  expect(editor().textContent).toContain('Keeper 2명이 모두 이 순서를 씁니다.')
   expect(editor().textContent).toContain('따로 정한 Keeper 1명의 배정이 풀립니다.')
   server.saves(at('r2'))
   await press(within(editor()).getByRole('button', { name: /^만들기/ }))
@@ -696,7 +696,7 @@ it('says how many Keepers lose a choice of their own to an order for everybody, 
     await press(within(card('review')).getByRole('button', { name: '「review」 순서 고치기' }))
     return screen.getByRole('menuitem', { name: /^모든 Keeper에 적용/ })
   }
-  await press(screen.getByRole('button', { name: '새 순서' }))
+  await press(screen.getByRole('button', { name: '모든 Keeper의 모델 정하기' }))
   await pickModel('sol')
   expect(editor().textContent).toContain('따로 정한 Keeper 1명의 배정이 풀립니다.')
   const entry = await everybody()

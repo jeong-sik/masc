@@ -9,7 +9,7 @@ type chosen = { call : Models_edit.call; limit : int option }
 type purpose =
   | Change of Models_edit.at
   | Add of owner
-  | New_order of chosen list
+  | New_order of { for_everybody : bool; chosen : chosen list }
   | Everywhere of { service : string; model : string }
   | Describe of { service : string; model : string }
 
@@ -250,7 +250,8 @@ let called_there settings = function
       Models_edit.steps settings owner
       |> Result.fold ~error:(fun _ -> [])
            ~ok:(List.map (fun (step : step) -> step.spec.service))
-  | New_order chosen -> List.map (fun ({ call; _ } : chosen) -> call.spec.service) chosen
+  | New_order { chosen; _ } ->
+      List.map (fun ({ call; _ } : chosen) -> call.spec.service) chosen
 
 let wanted settings t =
   match t.purpose with
@@ -477,10 +478,15 @@ let ask ?(said = nothing_said) t =
   | Some _, _ | None, None -> t
   | None, Some _ -> { t with question = Some said }
 
+let for_everybody t =
+  match t.purpose with
+  | New_order { for_everybody; _ } -> for_everybody
+  | Change _ | Add _ | Everywhere _ | Describe _ -> false
+
 let has_chosen t =
   match t.purpose with
-  | New_order (_ :: _) -> true
-  | New_order [] | Change _ | Add _ | Everywhere _ | Describe _ -> false
+  | New_order { chosen = _ :: _; _ } -> true
+  | New_order { chosen = []; _ } | Change _ | Add _ | Everywhere _ | Describe _ -> false
 
 (* Where nothing is typed, Enter makes the new order of the models it has. The first of
    the list would go into it with them. *)
@@ -490,8 +496,8 @@ let on_first t =
 
 let ready t =
   match t.purpose, t.cursor with
-  | New_order (first :: next), None -> Some (first, next)
-  | New_order [], None
+  | New_order { chosen = first :: next; _ }, None -> Some (first, next)
+  | New_order { chosen = []; _ }, None
   | New_order _, Some _
   | (Change _ | Add _ | Everywhere _ | Describe _), (Some _ | None) ->
       None
@@ -581,8 +587,9 @@ let backspace t =
       { t with question = Some { question with window = Models_words.without_last question.window } }
   | None -> (
       match t.query, t.purpose with
-      | "", New_order (_ :: _ as chosen) ->
-          on_first { t with purpose = New_order (List.take (List.length chosen - 1) chosen) }
+      | "", New_order { for_everybody; chosen = _ :: _ as chosen } ->
+          let chosen = List.take (List.length chosen - 1) chosen in
+          on_first { t with purpose = New_order { for_everybody; chosen } }
       | _, (New_order _ | Change _ | Add _ | Everywhere _ | Describe _) ->
           on_first { t with query = Models_words.without_last t.query })
 

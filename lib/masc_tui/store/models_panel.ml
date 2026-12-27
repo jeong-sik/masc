@@ -336,7 +336,7 @@ let lost settings panel =
   | Keepers finder -> among keeper_name finder.chosen (keepers settings finder)
   | Orders finder -> among order_name finder.chosen (orders settings finder)
   | Find finder ->
-      among Models_find.row finder.chosen (Models_find.lines settings ~query:finder.query)
+      among Models_find.leads finder.chosen (Models_find.lines settings finder)
   | Menu { row; chosen } -> (
       match menu settings row with
       | [] -> Some (Say.make ~ko:"더 이상 존재하지 않습니다." ~en:"No longer available.")

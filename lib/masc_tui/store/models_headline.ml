@@ -137,14 +137,19 @@ let everybody (settings : Wire_models.t) =
     | first :: rest ->
         let order = Models_words.owner (In_order first.name) in
         let those =
-          match List.length rest with
-          | 0 -> order
-          | also ->
+          match rest with
+          | [] -> order
+          | [ second ] ->
+              let name (o : order) = Models_words.quoted (Say.literal o.name) in
+              let first = name first and second = name second in
+              Say.make
+                ~ko:(Printf.sprintf "%s, %s 순서" first.ko second.ko)
+                ~en:(Printf.sprintf "%s and %s" first.en second.en)
+          | _ :: _ :: _ ->
+              let also = List.length rest in
               Say.make
                 ~ko:(Printf.sprintf "%s 외 %d개" order.ko also)
-                ~en:
-                  (Printf.sprintf "%s and %d other %s" order.en also
-                     (plural also "order" "orders"))
+                ~en:(Printf.sprintf "%s and %d other orders" order.en also)
         in
         [
           calm

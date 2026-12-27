@@ -157,7 +157,7 @@ let save settings (choice : Models_choice.t) line describe =
   | Change { was; _ } when describe = None && equal_spec was call.spec -> Same_as_now
   | Change at -> Save (Change_step { at; call })
   | Add owner -> Save (Add_step { owner; call })
-  | New_order chosen -> (
+  | New_order { chosen; _ } -> (
       let last = { call; limit = typed_limit choice line } in
       match chosen with
       | [] -> Make { first = last; next = [] }

@@ -241,7 +241,7 @@ let another_line = pair "↑↓" ~ko:"이동" ~en:"Select" []
 
 let nothing_chosen =
   let letters =
-    List.map (fun letter -> Letter letter) [ "+"; "<"; ">"; "d"; "e"; "l"; "t"; "x" ]
+    List.map (fun letter -> Letter letter) [ "+"; "<"; ">"; "d"; "l"; "t"; "x" ]
   in
   let says_so key = (key, tell Models_words.choose_again) in
   [

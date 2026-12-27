@@ -55,6 +55,23 @@ type decision =
   | Handled  (** Waiting, stopped, already handled or handed over. *)
   | Check_with_owner  (** Another desk must decide. No sending permission. *)
 
+type assessment
+
+val assess :
+  t -> Radio_store.Database.writing -> config:Radio_station.Config.t -> Radio_store.Signal.kept ->
+  at:float -> (assessment, string) result
+(** Inspect the live row in the same transaction as a sender's reservation.
+    [config] is the resolved lineup for this transaction, including any
+    temporary channels. A different station connection is refused. *)
+
+val decision : assessment -> decision
+(** Only [Send] permits this news notice to leave. A damaged notice is
+    deferred and returns [Handled] so the deferral can commit. *)
+
+val publish : assessment -> unit
+(** Once after commit, wake the sender for any replacement and report
+    new defects. Discard an assessment after rollback. *)
+
 val decide : t -> Radio_store.Signal.kept -> at:float -> (decision, string) result
 (** Reads the current signal and station mode under the write lock. A malformed
     signal is deferred and identified in the returned error. The desk warns

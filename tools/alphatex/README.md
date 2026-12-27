@@ -3,7 +3,7 @@
 For a complete phrase, voicing and three-lane arrangement experiment, see the [eight-bar music laboratory](MUSICAL-LAB.md).
 
 
-The full score view uses the pinned official alphaTab 1.8.4 importer,
+The full score view uses the pinned official alphaTab 1.9.0 importer,
 alphaSkia 3.5.147 engraver, MIDI generator and AlphaSynth synthesizer. MASC does not translate
 notation into its own reduced score model. Bravura is loaded explicitly for
 music glyphs; alphaTab's own Skia backend draws the terminal's PNG. Only the

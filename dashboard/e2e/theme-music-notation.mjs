@@ -8,9 +8,9 @@ const notes = staff => firstBeat(staff).notes.map(n => [n.string, n.fret, n.real
 
 export async function checkTrackNotation(page, app, studio, dialog, pick, action, control, download, directory, size) {
   const tab = key => dialog.locator('[data-panel="' + key + '"]')
-  const read = async () => {
+  const read = async (track = 0) => {
     const bytes = new Uint8Array(await download(page, pick('download'), 'gp'))
-    return importer.ScoreLoader.loadScoreFromBytes(bytes).tracks[0].staves[0]
+    return importer.ScoreLoader.loadScoreFromBytes(bytes).tracks[track].staves[0]
   }
   await pick('format').selectOption('gp')
   await pick('bar').fill('1')
@@ -74,5 +74,24 @@ export async function checkTrackNotation(page, app, studio, dialog, pick, action
   const after = await read()
   assert.deepEqual(notes(after), notes(initial))
   assert.deepEqual(notation(after), notation(initial))
+  await tab('track').click()
+  await control('newTrackKind').selectOption('keyboard')
+  await control('newTrackNotation').selectOption('numbered')
+  await action('addTrack').click()
+  assert.equal(await pick('track').inputValue(), '1')
+  const rest = await read(1)
+  assert.equal(rest.showNumbered, true)
+  assert.equal(firstBeat(rest).isRest, true)
+  const bar = pick('paper').locator('.ms-gp-selected-bar')
+  await bar.waitFor()
+  await pick('after').click()
+  assert.equal(await pick('bar').inputValue(), '2')
+  await bar.waitFor()
+  await pick('print').click()
+  await print.locator('[data-gp-print=preview] svg[data-tracks="1"] g[data-last-bar="2"]').waitFor()
+  await print.locator('[data-gp-print=close]').click()
+  await pick('undo').click()
+  assert(await pick('undo').isDisabled())
+  assert.equal(await pick('track').inputValue(), '0')
   console.info(size, 'GP track notation, hidden TAB, second chord head and printed source flags passed')
 }

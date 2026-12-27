@@ -7,6 +7,7 @@ module Engine = Design_studio_engine
 module Foundation = Design_studio_foundation
 module Judge = Design_studio_judge
 module Kit = Design_studio_kit
+module Links = Design_studio_links
 module Pins = Design_studio_pins
 module Protocol = Design_studio_protocol
 module Question = Design_studio_question
@@ -79,7 +80,7 @@ let promise ({ bound; verdict; meant = _ } : Judge.judged) : Yojson.Safe.t =
 (* Those that every design keeps are counted among the faults. *)
 let own_promises drawn = List.filter (fun (judged : Judge.judged) -> not judged.bound.house) (Judge.promises drawn)
 
-let draft (kit : Kit.t) (design : Designs.t) (draft : Drafts.t) : Yojson.Safe.t =
+let draft ?implementation (kit : Kit.t) (design : Designs.t) (draft : Drafts.t) : Yojson.Safe.t =
   let asked = { Drawings.draft; brief = design.brief } in
   let state, why, drawn = match Drawings.state kit.drawings asked with
     | Drawings.Drawn drawn -> "drawn", None, Some drawn
@@ -100,6 +101,7 @@ let draft (kit : Kit.t) (design : Designs.t) (draft : Drafts.t) : Yojson.Safe.t 
       "report", texts (all_of (Report.of_drawing Report.Short));
       "promises", `List (List.map promise (all_of own_promises)) ]
       @ Option.to_list (Option.map (fun (drawn : Protocol.drawn) -> "page", `String drawn.page) drawn)
+      @ Option.to_list (Option.map (fun link -> "implementation", `String (Links.text link)) implementation)
       @ Option.to_list (Option.map (fun why -> "why", `String why) why))
 
 (* -- What people were asked. -- *)
@@ -185,18 +187,20 @@ let pin ({ id; place = { draft; frame; x; y }; picture; say; at; there; design =
             "at", `Float at ] @ Option.fold ~none:[] ~some:(fun sha -> [ "picture", `String sha ]) picture @ on)
 
 let design (kit : Kit.t) (design : Designs.t) ~from =
-  let+ drafts, rounds, pins, releases, readers = Store.read kit.store (fun db ->
+  let+ drafts, rounds, pins, releases, readers, links = Store.read kit.store (fun db ->
       let* drafts = Drafts.of_design db design.name in
+      let* links = Links.of_design db design.name in
       let* rounds = Rounds.of_design db design.name in
       let* pins = Pins.of_design db design.name in
       let* releases = Releases.of_design db design.name in
       let+ readers = Designs.readers db design.name in
-      drafts, rounds, pins, releases, readers) in
+      drafts, rounds, pins, releases, readers, links) in
   turns_begin_anew kit ~from;
   let drafts, more_drafts = page drafts ~from and rounds, more_rounds = page rounds ~from in
   let pins, more_pins = page pins ~from and releases, more_releases = page releases ~from in
+  let one (row : Drafts.t) = draft ?implementation:(List.assoc_opt row.n links) kit design row in
   `Assoc ([ "design", `String design.name; "brief", `String design.brief; "lang", `String design.lang;
             "frames", texts design.frames; "owner", `String design.owner; "readers", texts readers;
-            "drafts", `List (List.map (draft kit design) drafts); "rounds", `List (List.map round rounds);
+            "drafts", `List (List.map one drafts); "rounds", `List (List.map round rounds);
             "pins", `List (List.map pin pins); "releases", `List (List.map release releases) ]
           @ next ~from (more_drafts || more_rounds || more_pins || more_releases))

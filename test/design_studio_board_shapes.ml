@@ -39,7 +39,7 @@ let promise = closed (
 
 type draft = {
   n : int; state : string; why : string option; frames : string list; page : string option; faults : int;
-  promises : string list }
+  promises : string list; implementation : string option }
 
 let draft = closed (
     let+ n = need "n" from_one and+ _ = need "from" (or_null from_one) and+ _ = need "took" (Foundation.by_facet text)
@@ -47,8 +47,9 @@ let draft = closed (
     and+ _ = need "at" number and+ state = need "state" (word "state")
     and+ why = may "why" text and+ frames = need "shots" (many shot) and+ page = may "page" Words.sha
     and+ faults = need "faults" count
+    and+ implementation = may "implementation" text
     and+ _ = need "report" (many any_text) and+ promises = need "promises" (many promise) in
-    { n; state; why; frames; page; faults; promises })
+    { n; state; why; frames; page; faults; promises; implementation })
 
 (* An account, or nothing. *)
 let person = need "who" (or_null any_text)

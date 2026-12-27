@@ -8,6 +8,7 @@ module Engine = Design_studio_engine
 module Exports = Design_studio_exports
 module Foundation = Design_studio_foundation
 module Kit = Design_studio_kit
+module Links = Design_studio_links
 module Mix = Design_studio_mix
 module Pins = Design_studio_pins
 module Places = Design_studio_places
@@ -40,6 +41,7 @@ type reading =
 type act =
   | Pin of { design : string; place : Pins.place; picture : string option; say : string }
   | Unpin of { design : string; id : int }
+  | Implementation of { design : string; draft : int; previous : Links.t option; url : Links.t option }
   | Reader of { design : string; keeper : string; enabled : bool }
   | Mix_apply of Mix.mix_request
 
@@ -107,6 +109,12 @@ let kinds = Argument_shape.(
       "pin", does (let+ design = design and+ place = place and+ picture = may "picture" Words.sha
                    and+ say = need "say" text in Pin { design; place; picture; say });
       "unpin", does (let+ design = design and+ id = need "id" from_one in Unpin { design; id });
+      "implementation", does (let+ design = design and+ draft = need "draft" from_one
+                              and+ previous = may "previous" Links.url and+ url = need "url" Links.url in
+                              Implementation { design; draft; previous; url = Some url });
+      "unlink_implementation", does (let+ design = design and+ draft = need "draft" from_one
+                                     and+ previous = need "previous" Links.url in
+                                     Implementation { design; draft; previous = Some previous; url = None });
       "reader", does (let+ design = design and+ keeper = need "keeper" a_keeper and+ enabled = need "enabled" flag in
                       Reader { design; keeper; enabled });
       "mix_apply", does (let+ req = mix_fields in Mix_apply req) ])
@@ -115,7 +123,7 @@ let action = Argument_shape.(closed (need "action" (by_kind kinds)))
 
 let tool =
   Ports.tool Lane_addon_call_context.operator_tool
-    "Read designs, measured elements and remarks, leave words at a place of a picture, or let a Keeper in."
+    "Read designs, measured elements and remarks, manage a draft's implementation link, leave notes or let a Keeper in."
     (Argument_shape.schema action)
 
 (* -- What is answered. A person reads the refusals. -- *)
@@ -309,6 +317,13 @@ let unpin (kit : Kit.t) name id : (Yojson.Safe.t, refusal) result =
   let* was_there = was_written (Pins.take_away kit.store ~design:name id ~now:(kit.now ())) in
   if was_there then Ok (`Assoc []) else refused Missing "그런 말이 없습니다."
 
+let implementation (kit : Kit.t) ~design ~draft ~previous url =
+  let* saved = was_written (Links.replace kit.store ~design ~draft ~previous url ~now:(kit.now ())) in
+  match saved with
+  | Links.Saved -> Ok (`Assoc [])
+  | Links.No_draft -> refused Missing "그런 시안이 없습니다."
+  | Links.Changed -> refused Invalid "구현 링크가 바뀌었습니다. 최신 주소를 확인한 뒤 다시 편집해 주세요."
+
 (* -- Who comes in. -- *)
 
 let reader (kit : Kit.t) name keeper enabled : (Yojson.Safe.t, refusal) result =
@@ -349,6 +364,7 @@ let read kit = function
 let act kit = function
   | Pin { design; place; picture; say } -> pin kit design place picture say
   | Unpin { design; id } -> unpin kit design id
+  | Implementation { design; draft; previous; url } -> implementation kit ~design ~draft ~previous url
   | Reader { design; keeper; enabled } -> reader kit design keeper enabled
   | Mix_apply req -> mix_result Mix.applied_to_json (Mix.apply_mix kit req)
 

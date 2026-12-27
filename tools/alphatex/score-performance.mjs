@@ -128,6 +128,10 @@ function performance(alphaTab, score, settings, captureTab, onTickLookup, captur
     },
     addNote(track, start, length, key, velocity, channel) {
       const on = at(start)
+      if (captureSources && beatNow?.beat.deadSlapped && !beatNow.stopped) {
+        tracks[track].rests.push({ tick: on, beat: beatNow.beat })
+        beatNow.stopped = true
+      }
       // A tremolo or a trill strikes the target of a slide, at the target's key.
       tracks[track].notes.push({ channel, key: clamp(key, 127), velocity: clamp(velocity, 127), on,
         ...(captureSources && noteNow && { source: noteNow.source, strike: noteNow }),

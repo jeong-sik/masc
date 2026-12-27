@@ -11,6 +11,7 @@ import { pendingLyrics } from './gp-lyrics-panel.mjs'
 import { pendingDiagrams } from './gp-diagram-drafts.mjs'
 import { pendingPerformance } from './gp-performance-panel.mjs'
 import { pendingDrumMix } from './gp-drum-mix.mjs'
+import { pendingInterpretation } from './gp-interpretation-panel.mjs'
 import { previewSurface, writtenPosition } from './gp-preview.mjs'
 import { noteAt } from './gp-pitches.mjs'
 import { mixer } from './gp-mixer.mjs'
@@ -345,7 +346,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
   function hasDrafts() {
     const { tree } = archive.current
     return pendingLyrics(ui.tools, tree) || pendingDiagrams(ui.tools, tree) ||
-      pendingPerformance(ui.tools, tree) || pendingDrumMix(ui.tools, tree)
+      pendingPerformance(ui.tools, tree) || pendingDrumMix(ui.tools, tree) || pendingInterpretation(ui.tools, tree)
   }
   function leave() {
     if (pending) return

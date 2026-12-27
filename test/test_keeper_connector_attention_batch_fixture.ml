@@ -74,10 +74,10 @@ let discord_surface ~channel_id =
 (* What a gateway does with a message: record it, then queue the row that names
    it. *)
 let record_and_name ~base_path ~channel (item : A.item) : Q.stimulus =
-  (match A.record ~base_path item with
-   | `Recorded -> ()
-   | `Duplicate _ -> failf "unexpected duplicate external attention: %s" item.event_id
-   | `Error detail -> failf "external attention record failed: %s" detail);
+  (match A.record_original ~base_path item with
+   | Ok (`Recorded _) -> ()
+   | Ok (`Duplicate _) -> failf "unexpected duplicate external attention: %s" item.event_id
+   | Error detail -> failf "external attention record failed: %s" detail);
   match channel with
   | Error detail -> failf "channel fixture failed: %s" detail
   | Ok channel ->

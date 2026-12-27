@@ -243,8 +243,10 @@ let test_personal_evidence_survives_replay () =
   let dedupe_key = Attention.discord_message_dedupe_key
       ~conversation_id:conversation.conversation_id ~message_id:"400" in
   let item = { first_item with dedupe_key; event_id = Attention.event_id_of_dedupe_key dedupe_key } in
-  check bool "original ingress was recorded" true
-    (Attention.record ~base_path item = `Recorded);
+  (match Attention.record_original ~base_path item with
+   | Ok (`Recorded _) -> ()
+   | Ok (`Duplicate _) -> fail "original ingress was already recorded"
+   | Error detail -> fail detail);
   let source =
     let open Result.Syntax in
     let* json = Payload.source_to_json ~submitted_by:"discord:200"
@@ -270,6 +272,34 @@ let test_personal_evidence_survives_replay () =
     (direct ~route:first_route ~message:"other message" = Ok None);
   check bool "a different reply route receives no direct scope" true
     (direct ~route:latest_route ~message:claim = Ok None);
+  let filler_dedupe_key = Attention.discord_message_dedupe_key
+      ~conversation_id:conversation.conversation_id ~message_id:"404" in
+  let filler =
+    { item with
+      dedupe_key = filler_dedupe_key
+    ; event_id = Attention.event_id_of_dedupe_key filler_dedupe_key
+    ; external_message =
+        Option.map
+          (fun (msg : Attention.external_message_ref) -> { msg with message_id = "404" })
+          item.external_message
+    ; content_preview = String.make (Attention.dedup_window_bytes + 1) 'x'
+    }
+  in
+  (match Attention.record_original ~base_path filler with
+   | Ok (`Recorded _) -> ()
+   | Ok (`Duplicate _) -> fail "filler ingress was already recorded"
+   | Error detail -> fail detail);
+  (match direct ~route:first_route ~message:claim with
+   | Ok (Some request) ->
+     check (result (option string) string)
+       "direct recall still finds the original past the 64 KB tail window" recalled
+       (Recall.render ~keepers_dir:place.memory_dir ~keeper_id request)
+   | Ok None -> fail "direct recall dropped original past 64 KB tail window"
+   | Error error -> fail error);
+  let attention_path = Attention.attention_path ~base_path ~keeper_name:keeper_id in
+  write_file attention_path (file_bytes attention_path ^ "{\"event\":");
+  check bool "incomplete final attention row propagates Error instead of silent Ok None" true
+    (Result.is_error (direct ~route:first_route ~message:claim));
   let read source =
     let scope = Option.get (Attention.original_message_scope source) in
     match Reader.read_personal_facts ~keepers_dir:place.memory_dir ~keeper_id ~scope with

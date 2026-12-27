@@ -760,6 +760,8 @@ let same_event_in_two_workspaces () =
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) @@ fun () ->
   Unix.mkdir (Common.masc_dir_from_base_path ~base_path) 0o700;
   let event_id = Attention.event_id_of_dedupe_key "slack:slack:channel:C:1.0" in
+  let path = Attention.attention_path ~base_path ~keeper_name:"studio" in
+  Fs_compat.mkdir_p (Filename.dirname path);
   let record id team content_preview =
     let item : Attention.item =
       { event_id = id; dedupe_key = id; keeper_name = "studio";
@@ -769,11 +771,9 @@ let same_event_in_two_workspaces () =
         actor = { actor_id = Some "U"; display_name = None;
                   authority = Keeper_chat_store.External; account = None };
         urgency = Mention; content_preview; content_ref = None; received_at = 1.; metadata = []; attachments = None } in
-    match Attention.For_testing.record_with_clock ~now:(fun () -> 1.) ~base_path item with
-    | `Recorded -> ()
-    | `Duplicate _ | `Error _ -> fail "expected a new attention record" in
+    Fs_compat.append_jsonl path (Attention.event_to_json (Attention.Recorded item)) in
+  (* Legacy logs could hold two rows for the same event_id across workspaces. *)
   record event_id "A" "first";
-  record "other" "A" (String.make (Attention.dedup_window_bytes + 1) 'x');
   record event_id "B" "second";
   List.iteri (fun index team_id ->
     A.observe ~base_path ~owner:keeper ~key:event_id ~at:(float_of_int (index + 1))
@@ -809,9 +809,9 @@ let chat_messages () =
                   authority = Keeper_chat_store.External; account = None };
         urgency = Direct_message; content_preview = content; content_ref = None;
         received_at = 1.; metadata = []; attachments = None } in
-    match Attention.record ~base_path item with
-    | `Recorded -> ()
-    | `Duplicate _ | `Error _ -> fail "attention item not recorded" in
+    match Attention.record_original ~base_path item with
+    | Ok (`Recorded _) -> ()
+    | Ok (`Duplicate _) | Error _ -> fail "attention item not recorded" in
   let add ?(guild = "G") ?source key at =
     A.observe ~base_path ~owner:keeper ~key ~at
       ?source:(Option.map (fun event_id -> A.Attention { event_id }) source)
@@ -912,9 +912,9 @@ let inbound_files () =
                   authority = Keeper_chat_store.External; account = None };
         urgency = Direct_message; content_preview = content; content_ref = None;
         received_at = 1.; metadata = []; attachments } in
-    match Attention.record ~activity_text:written ~base_path item with
-    | `Recorded -> ()
-    | `Duplicate _ | `Error _ -> fail "attention item not recorded" in
+    match Attention.record_original ~activity_text:written ~base_path item with
+    | Ok (`Recorded _) -> ()
+    | Ok (`Duplicate _) | Error _ -> fail "attention item not recorded" in
   let cat = Attention.attachment ~name:(Some "cat.png") ~media_type:(Some "image/png") ~bytes:(Some 68) in
   let key = Attention.attachment ~name:(Some "studio.private!.txt") ~media_type:None ~bytes:None in
   record "photo" ~written:"사진이에요" "사진이에요\n[file] cat.png (68 bytes, image/png)" (Some [cat]);
@@ -970,10 +970,10 @@ let slack_inbound_files () =
         actor = { actor_id = Some "U"; display_name = None; authority = Chat.External; account = None };
         urgency = Mention; content_preview = id; content_ref = None; received_at = 1.;
         metadata = []; attachments = Some [file] } in
-    (match Attention.record ~base_path item with
-     | `Recorded -> ()
-     | `Error detail -> fail detail
-     | `Duplicate _ -> fail "duplicate Slack event");
+    (match Attention.record_original ~base_path item with
+     | Ok (`Recorded _) -> ()
+     | Error detail -> fail detail
+     | Ok (`Duplicate _) -> fail "duplicate Slack event");
     A.observe ~base_path ~owner:keeper ~key:id ~at:(float_of_string message_id)
       ~source:(A.Attention {event_id = id}) (chat ~team_id:"T" Message);
     let delivery_key = match Keeper_chat_delivery_identity.Request_id.of_string id with

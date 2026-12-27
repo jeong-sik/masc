@@ -5,7 +5,7 @@ import { barsSelection, selectionBar, selectionSpan } from '../studio-web/propos
 import { pageOf, scorePages, writtenEnd } from '../studio-web/score-bars.mjs'
 import { atTick } from '../studio-web/score-engraving.mjs'
 import { scoreFretboard } from '../studio-web/score-fingering.mjs'
-import { scrollingScore, stringY, xAt } from '../studio-web/score-layout.mjs'
+import { scoreLayout, stringY, xAt } from '../studio-web/score-layout.mjs'
 import { printLayout } from '../studio-web/score-print-layout.mjs'
 import { scorePoint } from '../studio-web/score-surface.mjs'
 
@@ -61,7 +61,7 @@ test('a gap splits ties, preserves the sounding pitches and keeps TAB, slash and
   for (const perPage of [12, 24]) for (const profile of ['score-tab', 'tab', 'slash', 'numbered']) {
     const pages = scorePages(song, 5525, perPage)
     const entry = { tick: 4810, pitch: 69 }
-    const chart = scrollingScore({ song, pages, track, profile, sections, fretboard, instrument: fretboard.instrument, entry }, 12000)
+    const chart = scoreLayout({ song, pages, track, profile, sections, fretboard, instrument: fretboard.instrument, entry }, 12000)
     const view = chart.visible(0, chart.height)
     assert.equal(pages.indexAt(entry.tick), null)
     assert.equal(chart.at(entry.tick), null)

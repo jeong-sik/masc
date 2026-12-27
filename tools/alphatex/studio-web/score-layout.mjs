@@ -252,7 +252,9 @@ function scoreStyle(state) {
   return { clef, written, compact, staff, tab, fingers }
 }
 
-export function scoreLayout(state, width, style = scoreStyle(state)) {
+// Lay out the supplied bars in a single block. Print uses its own page
+// breaks while the editor asks scoreLayout for the current visible blocks.
+export function scorePage(state, width, style = scoreStyle(state)) {
   const { clef, written, staff, tab, fingers } = style
   const compact = style.compact?.part === 'slash' ? { ...style.compact, groups: new Map() } : style.compact
   const { instrument } = state
@@ -334,10 +336,10 @@ function preceding(spans, value, field) {
 // key have equal dimensions. Measure one of them, then lay out its siblings
 // only as they enter view. A single distant MIDI event or held chord need
 // not create thousands of rest or continuation pages.
-export function scrollingScore(state, width) {
+export function scoreLayout(state, width) {
   const { pages, track, entry } = state
   if (!pages) {
-    const layout = scoreLayout(state, width)
+    const layout = scorePage(state, width)
     return { height: layout.height, visible: () => layout, at: () => layout }
   }
   const style = scoreStyle(state)
@@ -360,7 +362,7 @@ export function scrollingScore(state, width) {
   const spans = [], sorted = [...cuts].sort((a, b) => a - b)
   let height = 0, widest = width, sounding = [], next = 0
   const mounted = new Map()
-  const layout = (bars, notes) => scoreLayout({ ...state, bars, track: { ...track, notes } }, width, style)
+  const layout = (bars, notes) => scorePage({ ...state, bars, track: { ...track, notes } }, width, style)
   for (let i = 0; i < sorted.length - 1; i++) {
     const index = sorted[i], bars = pages.bars(index)
     const from = bars[0].startTick, until = bars.at(-1).endTick

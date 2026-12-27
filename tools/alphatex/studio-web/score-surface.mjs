@@ -1,6 +1,6 @@
 import { atTick, paintScore } from './score-engraving.mjs'
 import { watchScoreWidth } from './score-width.mjs'
-import { degreeOf, fretAt, pitchAt, scrollingScore, staffSpace, staffY, stringSpace, stringY, tickAt, xAt } from './score-layout.mjs'
+import { degreeOf, fretAt, pitchAt, scoreLayout, staffSpace, staffY, stringSpace, stringY, tickAt, xAt } from './score-layout.mjs'
 import { keyName } from './piano-roll.mjs'
 import { drumChannel } from './harmony.mjs'
 import { shifted } from './note-edits.mjs'
@@ -179,7 +179,7 @@ export function scoreSurface(host, actions) {
     if (rebuild || selected !== previous || next.busy) typed = undefined
     if (rebuild) {
       width = host.clientWidth
-      score = scrollingScore(state, width / state.scale)
+      score = scoreLayout(state, width / state.scale)
       page = visible()
       const paper = document.createDocumentFragment()
       drawing = paintScore(paper, page, state)
@@ -198,6 +198,13 @@ export function scoreSurface(host, actions) {
     showHead()
   }
   on('scroll', scroll)
+  // A taller pane reveals more rows without changing the line breaks.
+  // Use the same window of rows as a wheel gesture at this position.
+  const viewport = new ResizeObserver(() => {
+    if (width === host.clientWidth) scroll()
+  })
+  viewport.observe(host)
+  lifetime.signal.addEventListener('abort', () => viewport.disconnect())
   function cancel() {
     const before = drag
     drag = undefined
@@ -457,13 +464,6 @@ export function scoreSurface(host, actions) {
   const stopWatchingWidth = watchScoreWidth(host, () => width, () => {
     if (state) draw({ ...state, tick: playhead })
   })
-  // A taller pane reveals more rows without changing the line breaks.
-  // Reuse the same window of rows as a wheel gesture at this position.
-  const viewport = new ResizeObserver(() => {
-    if (width === host.clientWidth) scroll()
-  })
-  viewport.observe(host)
-  lifetime.signal.addEventListener('abort', () => viewport.disconnect())
   // Step entry needs the displayed string before a removed note disappears
   // from the layout. Its MIDI pitch alone can belong to several strings.
   function stringOf(id) {

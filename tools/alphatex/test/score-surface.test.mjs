@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { atTick } from '../studio-web/score-engraving.mjs'
-import { degreeOf, fingersFor, fretAt, pitchAt, scoreLayout, scrollingScore, staffY, stringY, xAt } from '../studio-web/score-layout.mjs'
+import { degreeOf, fingersFor, fretAt, pitchAt, scorePage, scoreLayout, staffY, stringY, xAt } from '../studio-web/score-layout.mjs'
 import { scoreMove, scorePoint } from '../studio-web/score-surface.mjs'
 import { scoreFretboard } from '../studio-web/score-fingering.mjs'
 import { pageOf, scorePages } from '../studio-web/score-bars.mjs'
@@ -81,7 +81,7 @@ test('page turns, zoom and the fretboard share positions until the track, pins o
   const song = { ppq: 480, meters: [{ tick: 0, numerator: 4, denominator: 4 }] }
   const pages = Array.from({ length: count / perPage }, (_, i) => pageOf(song, i * perPage * barTicks, count * barTicks, perPage))
   const layout = (bars, fretboard, width) =>
-    scoreLayout({ song, track, bars, profile: 'score-tab', instrument: fretboard.instrument, fretboard }, width)
+    scorePage({ song, track, bars, profile: 'score-tab', instrument: fretboard.instrument, fretboard }, width)
   const separate = pages.map(bars => layout(bars, scoreFretboard(undefined, track), 1400).fingers)
   let board = scoreFretboard(undefined, track)
   const shared = pages.map((bars, index) => {
@@ -115,7 +115,7 @@ test('a pickup and repeated GP bars on opposite sides of a page break keep their
   const pages = scorePages(song, bars.at(-1).end, 12)
   const [first, again] = bars.slice(11)
   const state = score([note('before', first.tick, 63), note('after', again.tick, 64)], { song, pages })
-  const chart = scrollingScore(state, 900)
+  const chart = scoreLayout(state, 900)
   const y = atTick(chart.at(again.tick), again.tick).row.top
   const view = chart.visible(y - 80, y + 120)
   for (const [i, occurrence] of [first, again].entries()) {
@@ -154,7 +154,7 @@ test('long rests and a held note scroll to the correct occurrence without measur
     const measured = []
     const pages = { ...source, bars(index) { measured.push(index); return source.bars(index) } }
     const state = score(held ? [note('held', 0, 64, end)] : [note('late', end - 480, 64)], { song, pages })
-    const chart = scrollingScore(state, 900)
+    const chart = scoreLayout(state, 900)
     const tick = 30000 * 1920
     const middle = atTick(chart.at(tick), tick)
     const view = chart.visible(middle.row.top, middle.row.bottom)
@@ -179,10 +179,10 @@ test('the numbered view measures a held note again after a section key changes i
   const sections = [{ startTick: 3 * pageTicks, endTick: 7 * pageTicks, scale: 'major', tonic: 'B' }]
   const pages = scorePages(song, end, 12)
   const state = score([note('held', 0, 60, end)], { song, pages, sections, profile: 'numbered' })
-  const chart = scrollingScore(state, 880)
+  const chart = scoreLayout(state, 880)
   let height = 0
   for (let i = 0; i < pages.length; i++) {
-    const direct = scoreLayout({ ...state, bars: pages.bars(i) }, 880)
+    const direct = scorePage({ ...state, bars: pages.bars(i) }, 880)
     const tick = i * pageTicks
     assert.equal(atTick(chart.at(tick), tick).row.top, height + direct.rows[0].top)
     height += direct.height
@@ -205,7 +205,7 @@ test('a pinned fingering reserves its whole duration, with the capo reducing the
 
 test('TAB uses a different string for each sounding chord tone and preserves a chosen voicing across a bar line', () => {
   const notes = [note('root', 1680, 64), note('third', 1680, 68), note('fifth', 1680, 71)]
-  const page = scoreLayout(score(notes, { strings: new Map([['root', 3]]) }), 420)
+  const page = scorePage(score(notes, { strings: new Map([['root', 3]]) }), 420)
   const strings = new Set()
   for (const { id, pitch } of notes) {
     const finger = page.fingers.get(id)
@@ -227,7 +227,7 @@ test('TAB uses a different string for each sounding chord tone and preserves a c
 })
 
 test('a pickup-sized rest, a dotted value, a triplet and an off-grid release keep exact durations', () => {
-  const page = scoreLayout(score([note('dot', 120, 64, 720), note('three', 840, 65, 160), note('human', 1000, 66, 143)]), 1200)
+  const page = scorePage(score([note('dot', 120, 64, 720), note('three', 840, 65, 160), note('human', 1000, 66, 143)]), 1200)
   const { bar } = atTick(page, 0)
   assert.equal(bar.columns[0].rest.ticks, 120)
   const heads = bar.columns.flatMap(c => c.heads)
@@ -246,7 +246,7 @@ test('explicit harmony changes spelling, while a tie across it keeps its pitch a
     { startTick: 1920, endTick: 2640, tonic: 'B', scale: 'major', chord: null },
   ]
   const previous = note('flat', 1680, 70), next = note('sharp', 2160, 70, 240)
-  const page = scoreLayout(score([previous, next], { sections }), 1200)
+  const page = scorePage(score([previous, next], { sections }), 1200)
   const sound = head => pitchAt(page.clef, head.degree) + head.alter
   const attack = atTick(page, 1680).bar.columns.find(c => c.tick === previous.tick).heads[0]
   const [over, fresh] = atTick(page, 1920).bar.columns.flatMap(c => c.heads)
@@ -262,7 +262,7 @@ test('explicit harmony changes spelling, while a tie across it keeps its pitch a
 test('TAB rhythm follows every attack and release and keeps a single target for each tied string', () => {
   for (const [top, bass] of [[1920, 480], [480, 1920]]) {
     const notes = [note('treble', 0, 64, top), note('bass', 0, 40, bass), note('inner', 720, 55, 480)]
-    const page = scoreLayout(score(notes, { profile: 'tab' }), 800)
+    const page = scorePage(score(notes, { profile: 'tab' }), 800)
     const { columns } = atTick(page, 0).bar
     assert.deepEqual(columns.map(c => [c.tick, c.heads[0].ticks]), [[0, 480], [480, 240], [720, 480], [1200, 720]])
     for (const column of columns) assert.ok(column.heads.every(head => head.ticks === column.heads[0].ticks))
@@ -271,14 +271,14 @@ test('TAB rhythm follows every attack and release and keeps a single target for 
       assert.equal(fragments.reduce((sum, h) => sum + h.ticks, 0), source.duration)
       assert.ok(fragments.every((h, i) => h.incoming === (i > 0) && h.outgoing === (i + 1 < fragments.length)))
     }
-    const both = atTick(scoreLayout(score(notes), 800), 0).bar
+    const both = atTick(scorePage(score(notes), 800), 0).bar
     assert.deepEqual(both.columns[0].heads.map(h => h.ticks), [top, bass])
   }
 })
 
 test('an immediate MIDI release on a bar line is a selectable attack only in the new bar', () => {
   const instant = note('tap', 1920, 42, 0)
-  const page = scoreLayout(score([instant]), 800)
+  const page = scorePage(score([instant]), 800)
   const attacks = bar => bar.columns.flatMap(column => column.heads.map(head => head.note))
   assert.deepEqual(attacks(atTick(page, 0).bar), [])
   assert.deepEqual(attacks(atTick(page, 1920).bar), [instant])
@@ -287,7 +287,7 @@ test('an immediate MIDI release on a bar line is a selectable attack only in the
 test('dense note spacing and line wraps preserve the click-to-tick map in both notations', () => {
   const state = score([note('a', 0, 61, 25), note('b', 25, 62, 60), note('high', 120, 91)])
   for (const width of [340, 1200]) {
-    const page = scoreLayout(state, width)
+    const page = scorePage(state, width)
     for (const tick of [0, 120, 360, 960, 1800, 1920, 2520, 2640]) {
       const { row, bar } = atTick(page, tick)
       const x = xAt(bar, tick)
@@ -305,7 +305,7 @@ test('dense note spacing and line wraps preserve the click-to-tick map in both n
 test('a relative drag keeps human timing and all selected intervals, with TAB moves keeping the fret', () => {
   const a = note('a', 21, 65), b = note('b', 141, 70)
   const state = score([a, b], { strings: new Map([['a', 1]]) })
-  const page = scoreLayout(state, 1200)
+  const page = scorePage(state, 1200)
   const start = { part: 'tab', note: a, notes: [a, b], time: 21, string: 1 }
   assert.deepEqual(scoreMove(page, state, start, { time: 154, string: 2 }), { tick: 120, pitch: -5, string: 2 })
   const staff = { ...start, part: 'staff', pitch: a.pitch }
@@ -318,7 +318,7 @@ test('a relative drag keeps human timing and all selected intervals, with TAB mo
 test('drum keys are reachable on their own staff and never acquire guitar fret numbers', () => {
   const drums = [note('kick', 0, 36), note('snare', 480, 38), note('hat', 480, 42), note('crash', 960, 49)]
   const state = score(drums, { profile: 'tab', track: { channel: 9, notes: drums } })
-  const page = scoreLayout(state, 1100)
+  const page = scorePage(state, 1100)
   assert.equal(page.tab, false)
   assert.equal(page.staff, true)
   for (const n of drums) {

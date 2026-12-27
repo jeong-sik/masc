@@ -342,10 +342,8 @@ let test_oauth_auto_open_input_and_event_reads () =
                   {
                     login_id = "login-9";
                     integration_id = "codex_cli";
-                    status = "running";
+                    status = Wire_setup_login.Setup_login_running;
                     account = None;
-                    account_ref = None;
-                    authentication = None;
                   };
                };
          })
@@ -438,10 +436,8 @@ let test_oauth_auto_open_input_and_event_reads () =
                   {
                     login_id = "login-9";
                     integration_id = "codex_cli";
-                    status = "interrupted";
+                    status = Wire_setup_login.Setup_login_interrupted;
                     account = None;
-                    account_ref = None;
-                    authentication = None;
                   };
                };
          })
@@ -467,10 +463,8 @@ let test_oauth_auto_open_input_and_event_reads () =
                   {
                     login_id = "login-9";
                     integration_id = "codex_cli";
-                    status = "complete";
+                    status = Wire_setup_login.Setup_login_complete;
                     account = Some "keyring_host";
-                    account_ref = None;
-                    authentication = Some "login_completed";
                   };
                };
          })

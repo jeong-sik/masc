@@ -141,7 +141,8 @@ let login lang session (runtime : Runtime_state.t) =
          in
          Text
            ( Accent
-           , Printf.sprintf "%s: %s [%s] (%s)%s" name receipt.integration_id receipt.status
+           , Printf.sprintf "%s: %s [%s] (%s)%s" name receipt.integration_id
+               (Wire_setup_login.setup_login_status_label receipt.status)
                receipt.login_id where ))
 
 (* {1 The accounts of this person} *)

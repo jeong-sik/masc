@@ -5,10 +5,6 @@ open Masc_tui_store
 
 let chat_stream_header_timeout_sec = 45.0
 
-let is_terminal_setup_login_status status =
-  Wire_setup_login.is_terminal_setup_login_status
-    (Wire_setup_login.classify_setup_login_status status)
-
 let run_setup_login_stream
     ?(on_output = fun ~text:_ ~auth_url:_ ~device_code:_ -> ())
     ?(on_input_ready = fun ~login_id:_ -> ())
@@ -110,10 +106,9 @@ let run_setup_login_stream
                 match Wire_setup_login.decode_setup_login_receipt json with
                 | Ok receipt ->
                     last_login_id := Some receipt.login_id;
-                    if is_terminal_setup_login_status receipt.status then (
-                      terminal_published := true;
-                      publish (Ok receipt))
-                    else publish (Ok receipt)
+                    if Wire_setup_login.is_terminal_setup_login_status receipt.status
+                    then terminal_published := true;
+                    publish (Ok receipt)
                 | Error _ -> (
                     match json with
                     | `Assoc fields -> (

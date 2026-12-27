@@ -10,52 +10,49 @@ let setup_login_status_path ~login_id =
 let setup_login_input_path ~login_id = setup_login_status_path ~login_id ^ "/input"
 let setup_login_cancel_path ~login_id = setup_login_status_path ~login_id ^ "/cancel"
 
-type setup_login_receipt = {
-  login_id : string;
-  integration_id : string;
-  status : string;
-  account : string option;
-  account_ref : string option;
-  authentication : string option;
-}
-
 type setup_login_status =
+  | Setup_login_running
   | Setup_login_complete
   | Setup_login_failed
   | Setup_login_cancelled
-  | Setup_login_pending
+  | Setup_login_interrupted
   | Setup_login_other of string
 
-let classify_setup_login_status status =
-  match String.lowercase_ascii (String.trim status) with
-  | "complete" | "completed" -> Setup_login_complete
+type setup_login_receipt = {
+  login_id : string;
+  integration_id : string;
+  status : setup_login_status;
+  account : string option;
+}
+
+let setup_login_status_of_string = function
+  | "running" -> Setup_login_running
+  | "complete" -> Setup_login_complete
   | "failed" -> Setup_login_failed
-  | "cancelled" | "canceled" | "interrupted" -> Setup_login_cancelled
-  | "pending" | "running" | "started" | "awaiting_input" -> Setup_login_pending
+  | "cancelled" -> Setup_login_cancelled
+  | "interrupted" -> Setup_login_interrupted
   | other -> Setup_login_other other
 
+let setup_login_status_label = function
+  | Setup_login_running -> "running"
+  | Setup_login_complete -> "complete"
+  | Setup_login_failed -> "failed"
+  | Setup_login_cancelled -> "cancelled"
+  | Setup_login_interrupted -> "interrupted"
+  | Setup_login_other word -> word
+
 let is_terminal_setup_login_status = function
-  | Setup_login_complete | Setup_login_failed | Setup_login_cancelled -> true
-  | Setup_login_pending | Setup_login_other _ -> false
+  | Setup_login_complete | Setup_login_failed | Setup_login_cancelled
+  | Setup_login_interrupted -> true
+  | Setup_login_running | Setup_login_other _ -> false
 
 let decode_setup_login_receipt json =
   let* _, body = unwrap_v2_or_raw json in
   let* login_id = required_nonblank_string body "login_id" in
   let* integration_id = required_nonblank_string body "integration_id" in
   let* account = optional_nonblank_string body "account" in
-  let* account_ref = optional_nonblank_string body "account_ref" in
-  let* authentication = optional_nonblank_string body "authentication" in
-  let* status =
-    match optional_nonblank_string body "status" with
-    | Ok (Some s) -> Ok s
-    | Ok None -> (
-        match optional_nonblank_string body "error" with
-        | Ok (Some _) -> Ok "failed"
-        | Ok None | Error _ ->
-            if Option.is_some authentication then Ok "complete" else Ok "running")
-    | Error _ as err -> err
-  in
-  Ok { login_id; integration_id; status; account; account_ref; authentication }
+  let+ status = required_nonblank_string body "status" in
+  { login_id; integration_id; status = setup_login_status_of_string status; account }
 
 let clamp_setup_login_terminal_size ~rows ~columns =
   let max_dimension = 65535 in

@@ -300,6 +300,7 @@ let test_setup_login_stream_error_and_single_delivery () =
   let failed_json =
     {|{"login_id":"login-001","integration_id":"vibe_acp","status":"failed"}|}
   in
+  let label = Masc_tui_protocol.Wire_setup_login.setup_login_status_label in
   let collect ~stream =
     let emitted = ref [] in
     Cmd_streams.run_setup_login_stream
@@ -318,7 +319,7 @@ let test_setup_login_stream_error_and_single_delivery () =
     (List.length err_after_running);
   (match err_after_running with
   | [ Ok r; Error (Msg.Transport (Health.Other_io msg)) ] ->
-      Alcotest.(check string) "first event is running receipt" "running" r.status;
+      Alcotest.(check string) "first event is running receipt" "running" (label r.status);
       Alcotest.(check string) "second event propagates stream error"
         "connection reset" msg
   | _ ->
@@ -335,8 +336,8 @@ let test_setup_login_stream_error_and_single_delivery () =
     (List.length normal);
   (match normal with
   | [ Ok r1; Ok r2 ] ->
-      Alcotest.(check string) "first is running" "running" r1.status;
-      Alcotest.(check string) "second is complete" "complete" r2.status
+      Alcotest.(check string) "first is running" "running" (label r1.status);
+      Alcotest.(check string) "second is complete" "complete" (label r2.status)
   | _ -> Alcotest.fail "expected [Ok running; Ok complete]");
   (* 3. Terminal receipt followed by post-terminal transport error preserves terminal receipt once *)
   let after_terminal_err =
@@ -349,8 +350,8 @@ let test_setup_login_stream_error_and_single_delivery () =
     (List.length after_terminal_err);
   (match after_terminal_err with
   | [ Ok r1; Ok r2 ] ->
-      Alcotest.(check string) "first is running" "running" r1.status;
-      Alcotest.(check string) "second is terminal failed" "failed" r2.status
+      Alcotest.(check string) "first is running" "running" (label r1.status);
+      Alcotest.(check string) "second is terminal failed" "failed" (label r2.status)
   | _ -> Alcotest.fail "expected [Ok running; Ok failed]");
   (* 4. Empty clean stream close emits Decode_error *)
   let empty_ok = collect ~stream:(fun ~on_chunk:_ -> Ok ()) in
@@ -403,7 +404,8 @@ let test_setup_login_interruption_closes_owned_input () =
      && Option.equal Nav.equal_overlay !model.nav.overlay (Some Nav.Account));
   Alcotest.(check bool) "EOF preserves the last server receipt" true
     (Option.fold ~none:false ~some:(fun (r : Masc_tui_protocol.Wire_setup_login.setup_login_receipt) ->
-      r.login_id = "one" && r.status = "running")
+      r.login_id = "one"
+      && r.status = Masc_tui_protocol.Wire_setup_login.Setup_login_running)
       !model.runtime.setup_login)
 
 let test_setup_login_stream_output_auth_url_input_ready_and_oauth_tick_gate () =

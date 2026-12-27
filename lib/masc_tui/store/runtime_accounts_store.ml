@@ -40,10 +40,6 @@ let apply_setup_inventory ~observed_at inv t =
       Observed.settle (Observed.answer ~observed_at inv) t.Runtime_state.setup_inventory;
   }
 
-let is_terminal_setup_login_status status =
-  Wire_setup_login.is_terminal_setup_login_status
-    (Wire_setup_login.classify_setup_login_status status)
-
 let is_setup_login ~login_id t =
   match t.Runtime_state.setup_login with
   | Some receipt -> String.equal receipt.login_id login_id
@@ -51,7 +47,7 @@ let is_setup_login ~login_id t =
 
 let apply_setup_login_receipt (receipt : Wire_setup_login.setup_login_receipt) t =
   let same_session = is_setup_login ~login_id:receipt.login_id t in
-  let is_terminal = is_terminal_setup_login_status receipt.status in
+  let is_terminal = Wire_setup_login.is_terminal_setup_login_status receipt.status in
   {
     t with
     Runtime_state.setup_login = Some receipt;
@@ -74,7 +70,7 @@ let is_current_setup_login_attempt ~attempt t = Int.equal attempt t.Runtime_stat
 let active_setup_login_id t =
   match t.Runtime_state.setup_login with
   | Some receipt
-    when (not (is_terminal_setup_login_status receipt.status))
+    when (not (Wire_setup_login.is_terminal_setup_login_status receipt.status))
          && not (String.equal (String.trim receipt.login_id) "") ->
       Some receipt.login_id
   | Some _ | None -> None

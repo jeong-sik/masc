@@ -1535,8 +1535,6 @@ let own_login ~login_id status : Wire_setup_login.setup_login_receipt =
     integration_id = "claude";
     status;
     account = None;
-    account_ref = None;
-    authentication = None;
   }
 
 let test_own_login_in_account_overlay () =
@@ -1551,7 +1549,7 @@ let test_own_login_in_account_overlay () =
       opened with
       runtime =
         opened.runtime
-        |> Runtime_accounts_store.apply_setup_login_receipt (own_login ~login_id:"own-1" "running")
+        |> Runtime_accounts_store.apply_setup_login_receipt (own_login ~login_id:"own-1" Wire_setup_login.Setup_login_running)
         |> Runtime_accounts_store.apply_setup_login_output ~text:"fixture output"
              ~auth_url:(Some page) ~device_code:(Some "fixture-code")
         |> Runtime_accounts_store.mark_setup_login_input_ready true;
@@ -1642,24 +1640,24 @@ let test_setup_login_reply_for_a_left_login_is_ignored () =
   let earlier, m0 = start m0 in
   let m1 =
     reply m0 (Msg.Login_stream { attempt = earlier })
-      (Ok (own_login ~login_id:"own-1" "running"))
+      (Ok (own_login ~login_id:"own-1" Wire_setup_login.Setup_login_running))
   in
   Alcotest.(check bool) "the stream installs its login" true (is_current "own-1" m1);
   let later, m1 = start m1 in
   let m2 =
     reply m1 (Msg.Login_stream { attempt = later })
-      (Ok (own_login ~login_id:"own-2" "running"))
+      (Ok (own_login ~login_id:"own-2" Wire_setup_login.Setup_login_running))
   in
   Alcotest.(check bool) "the later start replaces it" true (is_current "own-2" m2);
   let late_poll =
     reply m2 (Msg.Login_status { login_id = "own-1" })
-      (Ok (own_login ~login_id:"own-1" "running"))
+      (Ok (own_login ~login_id:"own-1" Wire_setup_login.Setup_login_running))
   in
   Alcotest.(check bool) "the earlier login's status reply changes nothing" true
     (untouched ~before:m2 late_poll);
   let late_stream =
     reply m2 (Msg.Login_stream { attempt = earlier })
-      (Ok (own_login ~login_id:"own-1" "complete"))
+      (Ok (own_login ~login_id:"own-1" Wire_setup_login.Setup_login_complete))
   in
   Alcotest.(check bool) "the earlier start's stream receipt changes nothing" true
     (untouched ~before:m2 late_stream);
@@ -1704,11 +1702,12 @@ let test_setup_login_reply_for_a_left_login_is_ignored () =
   Alcotest.(check bool) "the earlier start's interruption changes nothing" true (untouched ~before:m2 late_break);
   let own_poll =
     reply m2 (Msg.Login_status { login_id = "own-2" })
-      (Ok (own_login ~login_id:"own-2" "complete"))
+      (Ok (own_login ~login_id:"own-2" Wire_setup_login.Setup_login_complete))
   in
   Alcotest.(check (option string)) "the current login's status reply applies" (Some "complete")
     (Option.map
-       (fun (r : Wire_setup_login.setup_login_receipt) -> r.status)
+       (fun (r : Wire_setup_login.setup_login_receipt) ->
+         Wire_setup_login.setup_login_status_label r.status)
        own_poll.runtime.setup_login)
 
 let test_slash_addon_status_rbac () =

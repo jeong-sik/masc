@@ -581,16 +581,15 @@ let test_tui_memory_os_and_runtime_setup_codecs () =
       {|{
         "login_id": "login-vibe-1",
         "integration_id": "vibe_acp",
+        "status": "complete",
         "account": "keyring_host",
-        "account_ref": null,
         "authentication": "login_completed"
       }|}
   in
   let recp = expect_ok "setup_login_receipt keyring_host SSE"
       (Wire_setup_login.decode_setup_login_receipt receipt_json) in
-  Alcotest.(check string) "inferred status complete" "complete" recp.status;
-  Alcotest.(check (option string)) "account keyring_host" (Some "keyring_host") recp.account;
-  Alcotest.(check (option string)) "account_ref None" None recp.account_ref
+  Alcotest.(check bool) "status complete" true (recp.status = Wire_setup_login.Setup_login_complete);
+  Alcotest.(check (option string)) "account keyring_host" (Some "keyring_host") recp.account
 
 let suites =
   [ ( "settings"

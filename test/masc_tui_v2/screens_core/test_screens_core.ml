@@ -998,8 +998,8 @@ let test_short_account_overlay_keeps_a_login_in_view () =
       kind = Provider_login; blocked = None }
   in
   let waiting : Wire_setup_login.setup_login_receipt =
-    { login_id = "login-1"; integration_id = "service-00"; status = "waiting";
-      account = None; account_ref = None; authentication = None }
+    { login_id = "login-1"; integration_id = "service-00"; status = Setup_login_running;
+      account = None }
   in
   let initial = Model.initial ~auth_session:Rbac.admin_session ~cols ~rows ~lang:Say.Lang_en () in
   let account =

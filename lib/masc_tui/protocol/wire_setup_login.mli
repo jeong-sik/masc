@@ -11,23 +11,23 @@ val setup_login_input_path : login_id:string -> string
 val setup_login_cancel_path : login_id:string -> string
 
 type setup_login_status =
+  | Setup_login_running
   | Setup_login_complete
   | Setup_login_failed
   | Setup_login_cancelled
-  | Setup_login_pending
+  | Setup_login_interrupted
   | Setup_login_other of string
 
-val classify_setup_login_status : string -> setup_login_status
+val setup_login_status_label : setup_login_status -> string
+(** The server's own word. *)
 
 val is_terminal_setup_login_status : setup_login_status -> bool
 
 type setup_login_receipt = {
   login_id : string;
   integration_id : string;
-  status : string;
+  status : setup_login_status;
   account : string option;
-  account_ref : string option;
-  authentication : string option;
 }
 
 val decode_setup_login_receipt :

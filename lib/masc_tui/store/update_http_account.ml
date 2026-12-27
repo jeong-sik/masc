@@ -450,50 +450,37 @@ let setup_login_receipt ~now ~(origin : Msg.setup_login_origin)
       (m, [])
   | Ok receipt ->
       let runtime = Runtime_accounts_store.apply_setup_login_receipt receipt m.runtime in
-      let login_status =
-        Wire_setup_login.classify_setup_login_status receipt.status
-      in
-      let is_done, is_failed_or_cancelled =
-        match login_status with
-        | Wire_setup_login.Setup_login_complete -> (true, false)
-        | Wire_setup_login.Setup_login_failed | Wire_setup_login.Setup_login_cancelled ->
-            (false, true)
-        | Wire_setup_login.Setup_login_pending | Wire_setup_login.Setup_login_other _ ->
-            (false, false)
-      in
-      let is_terminal =
-        Wire_setup_login.is_terminal_setup_login_status login_status
-      in
-      let level =
-        if is_done then Model.Toast_success
-        else if is_failed_or_cancelled then Model.Toast_error
-        else Model.Toast_info
+      let level, refresh_cmds =
+        match receipt.status with
+        | Wire_setup_login.Setup_login_complete ->
+            ( Model.Toast_success
+            , [
+                Cmd.Http_get { epoch = m.epoch; req = Cmd.provider_accounts_read m.account };
+                Cmd.Http_get { epoch = m.epoch; req = Cmd.integrations_read m.account };
+                Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_runtime_resolved };
+              ] )
+        | Wire_setup_login.Setup_login_failed | Wire_setup_login.Setup_login_cancelled
+        | Wire_setup_login.Setup_login_interrupted ->
+            (Model.Toast_error, [])
+        | Wire_setup_login.Setup_login_running | Wire_setup_login.Setup_login_other _ ->
+            (Model.Toast_info, [])
       in
       let m =
-        if is_terminal then Update_session.close_setup_login_input ~login_id:receipt.login_id m else m
+        if Wire_setup_login.is_terminal_setup_login_status receipt.status then
+          Update_session.close_setup_login_input ~login_id:receipt.login_id m
+        else m
       in
       let detail =
+        let status = Wire_setup_login.setup_login_status_label receipt.status in
         match receipt.account with
         | Some acc ->
-            Printf.sprintf "%s [%s/%s] (%s)" receipt.integration_id
-              receipt.status acc receipt.login_id
-        | None ->
-            Printf.sprintf "%s [%s] (%s)" receipt.integration_id receipt.status
-              receipt.login_id
+            Printf.sprintf "%s [%s/%s] (%s)" receipt.integration_id status acc receipt.login_id
+        | None -> Printf.sprintf "%s [%s] (%s)" receipt.integration_id status receipt.login_id
       in
       let next =
         { m with runtime }
         |> Model.with_toast ~now ~level
              (Say.make ~ko:("로그인 상태: " ^ detail) ~en:("Login: " ^ detail))
-      in
-      let refresh_cmds =
-        if is_done then
-          [
-            Cmd.Http_get { epoch = m.epoch; req = Cmd.provider_accounts_read m.account };
-            Cmd.Http_get { epoch = m.epoch; req = Cmd.integrations_read m.account };
-            Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_runtime_resolved };
-          ]
-        else []
       in
       (next, refresh_cmds)
   (* A login refused with 403 means this person may not manage their own

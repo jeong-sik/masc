@@ -755,7 +755,7 @@ class UnsettledTypeCheck(unittest.TestCase):
             # listed beside it decides nothing.
             'an app without a slug': [run(1), run(2, app={'slug': None})],
             'no app': [run(1), run(2, app=None)],
-            'an id that is not a number': [run(1), run('2')],
+            'an id that is not a number': [run(1), run(2, id='2')],
             'a run that is not an object': [run(1), 'type-check'],
             'a listing of another shape': {'message': 'ok'},
         }

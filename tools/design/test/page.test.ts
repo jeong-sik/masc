@@ -72,6 +72,16 @@ test('words are seen however far below the screen they stand', { ...drawing, tim
   }
 })
 
+test('a page that ends within a point of a smaller picture has no colour there but its own', { ...drawing, timeout: 120_000 }, async t => {
+  const eyes = await startBrowser(browser!), EIGHTH = 1 / 8
+  t.after(() => eyes.close())
+  // Half as large it has 450 rows and a half. Its first screen is as large as the window, and has 48 columns and three quarters by 105 rows and a half.
+  const page = await draw(eyes, `<!doctype html><style>body{margin:0;height:901px;background:${LOAF}}</style>`), { palette, whole } = await page.see(PHONE)
+  const small = await page.pixels(whole, EIGHTH), screen = await page.pixels({ ...whole, height: PHONE.height }, EIGHTH)
+  await page.close()
+  assert.deepEqual([palette, patches(tally(small)), patches(tally(screen))].map(all => all.map(p => p.hex)), [[LOAF], [LOAF], [LOAF]])
+})
+
 test('a page with a photograph of several megabytes is read like any other', { ...drawing, timeout: 120_000 }, async t => {
   const eyes = await startBrowser(browser!), loaf = { name: 'loaf.jpg', type: 'image/jpeg', data: Buffer.alloc(8_000_000, 1) }
   t.after(() => eyes.close())

@@ -20,6 +20,8 @@ import { mountScorePrint } from './score-print.mjs'
 import { downloadBlob } from './score-download.mjs'
 import { openWaveExport } from './wave-export.mjs'
 import { openAsciiImport } from './ascii-import.mjs'
+import { openBatchDialog } from './batch-dialog.mjs'
+import { convertBatch } from './batch-run.mjs'
 import { showGpEditor } from './gp-editor.mjs'
 import { drawWrittenScore } from './gp-preview.mjs'
 import { compositionAudition, transitionMidi, passageMidi } from './composition-audition.mjs'
@@ -79,6 +81,7 @@ export function mountStudio(host, bridge) {
         <div><label>저장한 프로젝트<select data-el="library" aria-label="프로젝트"></select></label>
           <span data-el="libraryStatus" role="status" hidden></span><button data-el="refreshLibrary">목록 새로고침</button>
           <button data-el="textTab" aria-haspopup="dialog" hidden>텍스트 TAB 붙여넣기</button>
+          <button data-el="batch" aria-haspopup="dialog" hidden>여러 악보 변환</button>
           <form data-el="newForm"><input data-el="title" aria-label="새 프로젝트 제목" placeholder="새 프로젝트 제목"><button data-el="create" type="submit">새 MIDI 곡</button>
             <button data-el="createGuitar" type="submit">새 기타 악보</button></form></div></details>
       <button data-el="import">파일 열기</button><input data-el="file" type="file" accept=".wav,.wave,.mid,.midi,.rmi,.rmid,${scoreExtensions.join(',')},.cpr,.dawproject" hidden>
@@ -1796,6 +1799,21 @@ export function mountStudio(host, bridge) {
     ui.textTab.hidden = false
     listen(ui.textTab, () => { if (!busy) readTab('') })
   }
+  let batch
+  if (bridge.notationEngine && bridge.loadScoreArchive) {
+    ui.batch.hidden = false
+    listen(ui.batch, () => {
+      if (!active() || batch || busy) return
+      ui.libraryMenu.open = false
+      batch = openBatchDialog(host.firstElementChild, {
+        run: request => convertBatch(request, bridge),
+        closed() {
+          batch = undefined
+          if (active()) ui.libraryMenu.querySelector('summary').focus()
+        },
+      })
+    })
+  }
   listen(ui.refreshLibrary, library)
   listen(ui.retryLibrary, library)
   // A CPR shown from a file can go into the library: as a new revision of the
@@ -2217,6 +2235,7 @@ export function mountStudio(host, bridge) {
     inputs.destroy()
     waveExport?.destroy()
     tabImport?.destroy()
+    batch?.destroy()
     gpEditor?.destroy()
     printing.destroy()
     notation.destroy()

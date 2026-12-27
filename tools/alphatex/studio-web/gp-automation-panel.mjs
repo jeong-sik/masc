@@ -112,7 +112,7 @@ export function pointEditor(host, engine, apply, report) {
     ui.program.parentElement.hidden = !sound
     ui.notice.textContent = sound ? '첫 마디의 시작 악기는 트랙에서 바꿉니다. 중간 음색은 GP의 MIDI 악기로 저장합니다.'
       : tempo ? '4분음표 기준 빠르기입니다. 기존 표시의 기준 음표는 유지합니다.'
-        : '0~127 사이에서 고릅니다. 점을 끌어 변경하고 빈 곳을 눌러 추가합니다. Studio 사본과 MIDI·WAV에 반영합니다.'
+        : '0~127 사이에서 고릅니다. 점을 끌어 변경하고 빈 곳을 눌러 추가합니다. Studio 사본과 MIDI·오디오에 반영합니다.'
     ui.point.replaceChildren(new Option(blank, ''), ...lane.points.map((p, i) => new Option(
       (p.bar + 1) + '마디 · ' + Number((p.position * 100).toFixed(3)) + '% · ' + lane.describe(p.value), String(i))))
     const span = ui.span.value === 'all' ? { first: 0, last: lane.bars.length - 1 } : selectedBars(pos)

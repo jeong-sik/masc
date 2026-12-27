@@ -92,7 +92,7 @@ export function mountStudio(host, bridge) {
       <details class="ms-popover ms-files" data-el="fileMenu"><summary aria-label="프로젝트 파일 작업" title="파일 작업">···</summary><div>
         <button data-el="copy">다른 이름으로 저장</button><button data-el="reload">저장본 다시 열기</button>
         <button data-el="export">MIDI 내보내기</button><button data-el="exportGp" hidden>GP 악보 내보내기</button>
-        <button data-el="exportWave" aria-haspopup="dialog" hidden>WAV 내보내기</button>
+        <button data-el="exportWave" aria-haspopup="dialog" hidden>오디오 내보내기</button>
         <button data-el="original">원본 다운로드</button></div></details>
     </header>
     <p class="ms-message" data-el="message" role="status"></p>
@@ -1375,6 +1375,9 @@ export function mountStudio(host, bridge) {
     return { ...part, notes: part.notes.map((n) => (n.id != null ? n : { ...n, id: named(n) })) }
   })
   function install(s) {
+    // A stem export requests each track separately. End it before the
+    // next track could be read from another project or revision.
+    waveExport?.destroy()
     notePlayer.stop()
     stop(false)
     backing.project(s.id, s.source?.data)
@@ -1993,6 +1996,7 @@ export function mountStudio(host, bridge) {
     if (waveExport || busy || !song || song.kind === 'audio') return
     stop(false)
     notePlayer.stop()
+    const original = draft
     const ranges = []
     function add(label, { startTick, endTick }) {
       ranges.push({ label, ticks: () => ({ startTick, endTick }) })
@@ -2002,6 +2006,7 @@ export function mountStudio(host, bridge) {
     waveExport = openWaveExport(host.firstElementChild, {
       bridge, title: song.title, tracks: all(), ranges,
       async performance(id) {
+        if (original !== draft) throw new Error('편집 중인 악보가 바뀌었습니다. 구간과 트랙을 다시 고르세요.')
         return { bytes: await (id === undefined ? songMidi() : prepareMidi([id])) }
       },
       closed() { waveExport = null; if (active()) ui.fileMenu.querySelector('summary').focus() },

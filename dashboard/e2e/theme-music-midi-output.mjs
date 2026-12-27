@@ -70,6 +70,16 @@ export async function checkMidiOutput(page, app, gp, directory) {
     const sizes = await dialog.evaluate(node => [node, node.querySelector('section')].map(
       element => [element.clientWidth, element.scrollWidth]))
     assert(sizes.every(([view, content]) => view === content), JSON.stringify(sizes))
+    const fits = await out('scope').evaluate(select => {
+      const style = getComputedStyle(select)
+      const pen = document.createElement('canvas').getContext('2d')
+      pen.font = style.fontSize + ' ' + style.fontFamily
+      // Leave an em for the disclosure arrow in addition to both insets.
+      const available = select.clientWidth - parseFloat(style.paddingLeft) -
+        parseFloat(style.paddingRight) - parseFloat(style.fontSize)
+      return pen.measureText(select.selectedOptions[0].textContent).width <= available
+    })
+    assert(fits, 'selected measure number should be readable on the phone')
     await dialog.screenshot({ path: join(directory, 'phone-midi-output.png') })
     await out('close').click()
     await dialog.waitFor({ state: 'detached' })

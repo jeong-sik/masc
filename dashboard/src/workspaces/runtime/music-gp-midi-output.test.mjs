@@ -153,6 +153,27 @@ it('keeps colliding routes and invalid settings off the port, and restores assig
   expect(ui('play').hidden).toBe(false)
 })
 
+it('keeps identically named devices distinct when one disappears and sends only to the selected output', async () => {
+  const { open, choose, tick, ui, output, access } = harness()
+  const other = port('second')
+  access.outputs.set(other.id, other)
+  open(() => take(phrase(58)))
+  await choose()
+  const labels = [...ui('port').options].slice(1).map(item => item.textContent)
+  expect(labels[0]).not.toBe(labels[1])
+  change(ui('port'), other.id)
+  access.outputs.delete(output.id)
+  access.dispatchEvent(new Event('statechange'))
+  expect(ui('port').selectedOptions[0].textContent).toBe(labels[1])
+  ui('play').click()
+  await tick()
+  expect(output.open).not.toHaveBeenCalled()
+  expect(other.send).toHaveBeenCalledWith([0x90, 58, 90], expect.any(Number))
+  ui('stop').click()
+  await tick()
+  expect(other.close).toHaveBeenCalledOnce()
+})
+
 it('does not reuse a port ID after a disconnect and closes a new selection on pagehide', async () => {
   const { open, choose, tick, ui, output, access } = harness()
   open(() => take(phrase(65)))

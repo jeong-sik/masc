@@ -35,7 +35,7 @@ export function openMidiOutput(host, { tracks, selection, perform, ticks, signal
     const restoreFocus = page.activeElement === ui.stop
     playing = null
     status(message, error)
-    update()
+    describePort()
     if (restoreFocus && !ui.play.disabled) ui.play.focus()
   }
   function stop(message) {
@@ -52,8 +52,8 @@ export function openMidiOutput(host, { tracks, selection, perform, ticks, signal
       playing = selected
       ui.progress.max = plan.duration
       ui.progress.value = 0
-      status(selected.name ? selected.name + ' 연주 중' : '외부 MIDI 연주 중')
-      update()
+      status('연주 중')
+      describePort()
       ui.stop.focus()
       void device.play(selected, plan, ui.loop.checked)
     } catch (error) { finish(error.message, true) }
@@ -86,7 +86,8 @@ export function openMidiOutput(host, { tracks, selection, perform, ticks, signal
   }
 
   function describePort() {
-    ui.connection.textContent = selected ? '출력 기기를 선택했습니다. 연주를 누르면 연결합니다.' :
+    ui.connection.textContent = selected ? ui.port.selectedOptions[0].textContent +
+      (playing ? '' : ' · 연주를 누르면 연결합니다.') :
       ui.port.disabled ? '연결된 MIDI 출력 기기가 없습니다.' : '연주할 기기를 고르세요.'
     update()
   }

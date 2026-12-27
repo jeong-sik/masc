@@ -17,6 +17,7 @@
 .ms-midi-output small { font-size:12px; color:var(--fg-3) }
 .ms-midi-output .ms-midi-device { display:flex; gap:8px; align-items:end }
 .ms-midi-output .ms-midi-device label { flex:1 }
+.ms-midi-output [data-output="connection"] { overflow-wrap:anywhere }
 .ms-midi-output [data-output="status"] { flex:1; min-width:0; overflow-wrap:anywhere }
 .ms-midi-output [data-output="status"].is-error { color:var(--err-fg) }
 .ms-midi-output footer div { display:grid; gap:2px; max-width:45%; font-variant-numeric:tabular-nums }
@@ -35,6 +36,7 @@
 .ms-midi-output [data-route] strong { font-weight:600; font-variant-numeric:tabular-nums; color:var(--brass-1) }
 @media (max-width:580px) {
   .ms-midi-output .ms-midi-take { grid-template-columns:repeat(2,minmax(0,1fr)); align-items:center }
+  .ms-midi-output .ms-midi-take label:has(select) { grid-column:1 / -1 }
   .ms-midi-output [data-route] { grid-template-columns:repeat(3,minmax(0,1fr)) }
   .ms-midi-output [data-route] strong { grid-column:span 2 }
   .ms-midi-output footer { flex-wrap:wrap }

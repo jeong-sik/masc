@@ -84,10 +84,17 @@ export function midiOutputView(tracks, selection) {
   ui.scope.append(option('selection', selection + ' · 첫 연주'))
   for (const [i, track] of tracks.entries()) ui.part.append(option(i, (i + 1) + '. ' + (track.name || '트랙')))
 
+  // Two interfaces of the same model can have the same browser label.
+  // Keep the visible number stable when a different port is unplugged.
+  const numbers = new WeakMap()
+  let serial = 0
   function list(outputs, selected) {
     ui.port.replaceChildren(option('', '기기를 고르세요'))
-    for (const [i, output] of outputs.entries())
-      ui.port.append(option(output.id, output.name || output.manufacturer || 'MIDI 출력 ' + (i + 1)))
+    for (const output of outputs) {
+      if (!numbers.has(output)) numbers.set(output, ++serial)
+      const label = output.name || output.manufacturer || 'MIDI 출력'
+      ui.port.append(option(output.id, numbers.get(output) + ' · ' + label))
+    }
     ui.port.disabled = !outputs.length
     ui.port.value = selected?.id ?? ''
   }

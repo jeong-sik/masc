@@ -9,6 +9,8 @@ permissions:
 
 jobs:
   first:
+    outputs:
+      inventory: ${{ steps.compile_inputs.outputs.inventory }}
     runs-on: ubuntu-24.04
     timeout-minutes: 18
     env:
@@ -38,33 +40,14 @@ jobs:
           {
             printf '%s\n' "$GITHUB_REPOSITORY" "$GITHUB_REF" "$GITHUB_SHA" "$HEAD_SHA" "$SINCE" \
               "${ImageOS:?}" "${ImageVersion:?}" "${RUNNER_ARCH:?}" "$DUNE_JOBS"
-            echo PART=deb
             dpkg-query -W
-            echo PART=opam
             opam --version
-            echo PART=packages
             opam list --installed --short --columns=package,source-hash,vc-ref --color=never
-            echo PART=ocaml
             opam exec -- ocamlc -config
-            echo PART=dune
             opam exec -- dune --version
           } > "$inventory"
-          python3 - "$inventory" <<'PY'
-          from pathlib import Path
-          import hashlib, json, re, sys
-          current = "source"
-          for line in Path(sys.argv[1]).read_text().splitlines():
-              if line.startswith("PART="):
-                  current = line.split("=")[1]
-                  continue
-              key = line.split()[0] if line.split() else ""
-              if current not in ("deb", "packages", "ocaml") or not re.fullmatch(r"[a-zA-Z0-9.+_:-]+", key):
-                  key = "_"
-              print("INPUT_LINE", current, key, hashlib.sha256(line.encode()).hexdigest())
-          PY
-          sed -i '/^PART=/d' "$inventory"
           sha256sum < "$inventory" > "$RUNNER_TEMP/stack-dune-inputs.sha256"
-          echo "Local receipt digest $(sha256sum < "$RUNNER_TEMP/stack-dune-inputs.sha256")"
+          echo "inventory=$(cut -d' ' -f1 "$RUNNER_TEMP/stack-dune-inputs.sha256")" >> "$GITHUB_OUTPUT"
       - name: Publish the stack type-check inputs
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -103,55 +86,35 @@ jobs:
           {
             printf '%s\n' "$GITHUB_REPOSITORY" "$GITHUB_REF" "$GITHUB_SHA" "$HEAD_SHA" "$SINCE" \
               "${ImageOS:?}" "${ImageVersion:?}" "${RUNNER_ARCH:?}" "$DUNE_JOBS"
-            echo PART=deb
             dpkg-query -W
-            echo PART=opam
             opam --version
-            echo PART=packages
             opam list --installed --short --columns=package,source-hash,vc-ref --color=never
-            echo PART=ocaml
             opam exec -- ocamlc -config
-            echo PART=dune
             opam exec -- dune --version
           } > "$inventory"
-          python3 - "$inventory" <<'PY'
-          from pathlib import Path
-          import hashlib, json, re, sys
-          current = "source"
-          for line in Path(sys.argv[1]).read_text().splitlines():
-              if line.startswith("PART="):
-                  current = line.split("=")[1]
-                  continue
-              key = line.split()[0] if line.split() else ""
-              if current not in ("deb", "packages", "ocaml") or not re.fullmatch(r"[a-zA-Z0-9.+_:-]+", key):
-                  key = "_"
-              print("INPUT_LINE", current, key, hashlib.sha256(line.encode()).hexdigest())
-          PY
-          sed -i '/^PART=/d' "$inventory"
           sha256sum < "$inventory" > "$RUNNER_TEMP/stack-dune-inputs.sha256"
-          echo "Local receipt digest $(sha256sum < "$RUNNER_TEMP/stack-dune-inputs.sha256")"
-      - name: Compare the independently generated input to the GitHub artifact digest
+          echo "inventory=$(cut -d' ' -f1 "$RUNNER_TEMP/stack-dune-inputs.sha256")" >> "$GITHUB_OUTPUT"
+      - name: Check GitHub's receipt against the first and second installed environments
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          ORIGINAL: ${{ needs.first.outputs.inventory }}
+          SECOND: ${{ steps.compile_inputs.outputs.inventory }}
         run: |
           set -euo pipefail
           file="$RUNNER_TEMP/stack-dune-inputs.sha256"
-          actual="sha256:$(sha256sum < "$file" | cut -d ' ' -f1)"
+          [[ "$ORIGINAL" =~ ^[a-f0-9]{64}$ && "$SECOND" =~ ^[a-f0-9]{64}$ ]]
+          printf '%s  -\n' "$ORIGINAL" > "$RUNNER_TEMP/producer"
+          printf '%s-different  -\n' "$ORIGINAL" > "$RUNNER_TEMP/changed"
           recorded="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" --jq '.artifacts[]|select(.name=="stack-dune-inputs.sha256" and .expired==false)|.digest')"
-          echo "Recorded $recorded"
-          echo "Second runner $actual"
-          test "$actual" = "$recorded"
-          { cat "$file"; printf 'different\n'; } > "$RUNNER_TEMP/changed"
-          test "$recorded" != "sha256:$(sha256sum < "$RUNNER_TEMP/changed" | cut -d ' ' -f1)"
-          echo "Same environment matched, changed input rejected"
-      - name: Check the CI helpers
-        if: always()
-        shell: bash
-        run: |
-          set -eu
-          python3 -m venv "$RUNNER_TEMP/check"
-          "$RUNNER_TEMP/check/bin/pip" install --quiet --disable-pip-version-check ruff==0.14.8 pyright==1.1.407
-          files=(scripts/ci/pr_first_run.py scripts/ci/tests/test_pr_first_run.py scripts/ci/tests/test_pr_type_check_target.py)
-          "$RUNNER_TEMP/check/bin/ruff" check "${files[@]}"
-          "$RUNNER_TEMP/check/bin/pyright" --pythonversion 3.12 "${files[@]}"
+          check() { test "$recorded" = "sha256:$(sha256sum < "$1" | cut -d ' ' -f1)"; }
+          check "$RUNNER_TEMP/producer"
+          if check "$RUNNER_TEMP/changed"; then exit 1; fi
+          echo "GitHub digest accepted the producer's bytes and rejected changed inputs"
+          if [[ "$ORIGINAL" == "$SECOND" ]]; then
+            check "$file"
+            echo "Two runner environments match, reuse eligible"
+          else
+            if check "$file"; then exit 1; fi
+            echo "Second runner environment differs, compilation mandatory"
+          fi

@@ -156,7 +156,7 @@ function phrased(said: Line['said'], frames: number): string {
   return [...(everywhere.length ? [everywhere.join(', ')] : []), ...alike.map(([text, all]) => `${text} at ${listed(all.map(([frame]) => frame))}`)].join('; ')
 }
 
-const plural = (text: string) => text.replace(/^(is|was|says|has)\b/, verb => ({ is: 'are', was: 'were', says: 'say', has: 'have' })[verb] ?? verb)
+const plural = (text: string) => text.replace(/^(is|was|says|has)\b/, verb => ({ is: 'are', was: 'were', says: 'say', has: 'have' })[verb] ?? verb).replace(/(, with \d+ elements?) in it\b/, '$1 in each')
 
 /** What is said of the element `of` alone does not name it: that is for whoever tells of nothing but it. */
 export function lines(frames: readonly Framed[], of?: string): Changed[] {

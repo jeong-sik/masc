@@ -227,6 +227,32 @@ let test_standby_after_restart ~state ~file:_ =
   let ids = using state Radio_relief_cases.reserve in
   using state (Radio_relief_cases.after_restart ids)
 
+let test_listener_receipt ~state ~file:_ =
+  let module Requests = Radio_store.Requests in
+  let submit db ~accepting hex query at =
+    let submission = ok (Requests.submission (String.make 32 hex)) in
+    ok (Database.transaction db (fun writing ->
+      Requests.add writing ~channel:"main" ~listener:"reader" ~query ~note:"" ~submission ~accepting ~at ())) in
+  let query = "A song?" in
+  let first = using state (fun db ->
+    match submit db ~accepting:true 'a' query 1. with
+    | Requests.Added kept -> kept
+    | Requests.Full | Requests.Repeated _ | Requests.Submission_mismatch | Requests.Closed ->
+      Alcotest.fail "the first request should have been admitted") in
+  using state (fun db ->
+    let again = submit db ~accepting:false 'a' query 2. in
+    Alcotest.(check bool) "a restart and a closed inbox preserve the first receipt" true
+      (again = Requests.Repeated first);
+    Alcotest.(check bool) "the old number cannot change the request" true
+      (submit db ~accepting:true 'a' "Another" 3. = Requests.Submission_mismatch);
+    Alcotest.(check bool) "a new number cannot bypass closure" true
+      (submit db ~accepting:false 'b' query 4. = Requests.Closed);
+    match submit db ~accepting:true 'b' query 5. with
+    | Requests.Added kept ->
+      Alcotest.(check bool) "the same words can start a new request" false (String.equal kept.id first.id)
+    | Requests.Full | Requests.Repeated _ | Requests.Submission_mismatch | Requests.Closed ->
+      Alcotest.fail "the listener should be able to ask twice")
+
 let test_listener_reply ~state ~file:_ =
   let module Requests = Radio_store.Requests in
   let module Command = Radio_store.Command in
@@ -235,9 +261,11 @@ let test_listener_reply ~state ~file:_ =
     let new_request () =
       match ok (Database.transaction db (fun writing ->
         Requests.add writing ~channel:"main" ~listener:"reader" ~query:"A song?"
-          ~note:"" ~at:1. ())) with
+          ~note:"" ~accepting:true ~at:1. ())) with
       | Requests.Added kept -> kept.id
       | Requests.Full -> Alcotest.fail "the test inbox is full"
+      | Requests.Repeated _ | Requests.Submission_mismatch | Requests.Closed ->
+        Alcotest.fail "a new request without a receipt must be admitted"
     in
     let read id =
       match ok (Requests.find db id) with
@@ -390,4 +418,5 @@ let () =
                   case "recover a fill interrupted by a bulletin" test_interrupted_fill;
                   case "one new call after a song covers a fill" test_reopened_song_gap ];
       "standby", [ case "honour outstanding offers after restart" test_standby_after_restart ];
-      "listener requests", [ case "reply authority and persistence" test_listener_reply ] ]
+      "listener requests", [ case "reply authority and persistence" test_listener_reply;
+                             case "a receipt survives a restart and a closed inbox" test_listener_receipt ] ]

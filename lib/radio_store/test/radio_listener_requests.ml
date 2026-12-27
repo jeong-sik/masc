@@ -45,6 +45,8 @@ let named db name add =
   let* added = add db in
   match added with
   | Requests.Full -> Error Requests.full_message
+  | Requests.Repeated _ | Requests.Submission_mismatch | Requests.Closed ->
+    Error "expected a new request without a receipt"
   | Requests.Added kept ->
     let* (_ : int) =
       Database.change db "UPDATE listener_requests SET id = ? WHERE id = ?" [ Db.text name; Db.text kept.id ] in
@@ -55,7 +57,7 @@ let act db : Yojson.Safe.t -> (Yojson.Safe.t, string) result = function
             `Float at ] ->
     let* song = or_nothing song in
     Database.transaction db (fun db ->
-        named db name (fun db -> Requests.add db ~channel ~listener ~query ~note ?song ~at ()))
+        named db name (fun db -> Requests.add db ~channel ~listener ~query ~note ?song ~accepting:true ~at ()))
   | `List [ `String "find request"; `String id ] -> Result.map (or_null request) (Requests.find db id)
   | `List [ `String "unanswered"; channel; since ] ->
     let* channel = or_nothing channel in

@@ -229,27 +229,42 @@ let closed_for_a_book =
 let reads_a_book ({ show; _ } : Schedule.on_air) =
   match show with Some show -> show.sh_reads | None -> false
 
+let submission_of sent =
+  match one_of sent "submission_id" with
+  | None -> Ok None
+  | Some (`String id) -> Result.map Option.some (Requests.submission id)
+  | Some (`Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null) ->
+    Error "submission_id must be a text"
+
 let ask t _ sent =
   let config = t.station.config () and at = t.station.now () in
   Reply.either
     (let* channel = theirs (channel config sent) in
-     if reads_a_book (Schedule.at config.zone channel (Instant.second at)) then Error closed_for_a_book
+     let* submission = theirs (submission_of sent) in
+     let accepting = not (reads_a_book (Schedule.at config.zone channel (Instant.second at))) in
+     if not accepting && Option.is_none submission then Error closed_for_a_book
      else
        let* listener = theirs (name_of sent) in
        let* note = theirs (note_of sent) in
        let* { song; query } = wanted t sent in
        let* added, wakes =
          own t (Database.transaction t.station.records (fun db ->
-           let* added = Requests.add db ~channel:channel.id ~listener ~query ~note ?song ~at () in
+           let* added = Requests.add db ~channel:channel.id ~listener ~query ~note ?song ?submission ~accepting ~at () in
            match added with
-           | Requests.Full -> Ok (added, false)
+           | Requests.Full | Requests.Closed | Requests.Submission_mismatch | Requests.Repeated _ ->
+             Ok (added, false)
            | Requests.Added { id; _ } ->
              let+ { wakes; _ } = tell t db config channel id ~at in
              added, wakes)) in
        if wakes then t.station.wake ();
        match added with
        | Requests.Full -> Error (Reply.problem 429 Requests.full_message)
-       | Requests.Added { id; _ } ->
+       | Requests.Closed -> Error closed_for_a_book
+       | Requests.Submission_mismatch ->
+         Error (Reply.json ~status:409
+           (`Assoc [ "error", `String "This submission is for another request";
+                     "reason", `String "submission_mismatch" ]))
+       | Requests.Added { id; query; _ } | Requests.Repeated { id; query; _ } ->
          Ok (Reply.json ~status:201
            (`Assoc
              [ "accepted", `Bool true; "request_id", `String id; "channel", `String channel.id;

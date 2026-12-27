@@ -18,7 +18,7 @@
 (test
  (name test_models_edit)
  (modules test_models_edit)
- (libraries tui_models_fixture masc_tui_protocol masc_tui_store yojson alcotest))
+ (libraries tui_models_fixture masc_tui_core masc_tui_protocol masc_tui_store yojson alcotest))
 
 (test
  (name test_models_beyond)

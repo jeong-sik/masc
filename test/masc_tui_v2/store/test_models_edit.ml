@@ -739,8 +739,9 @@ let test_an_order_that_only_others_come_to_is_told () =
       in
       let keepers = List.map comes settings.keepers in
       let direct = { main with name = "spare" } in
+      (* Named, and before any other one. *)
       let named (o : order) view =
-        let prefix = (Models_words.owner (In_order o.name)).ko in
+        let prefix = (Models_words.quoted (Masc_tui_core.Say.literal o.name)).ko in
         Models_headline.everybody view
         |> List.exists (fun (line : Models_sentence.t) ->
                String.starts_with ~prefix line.says.ko)

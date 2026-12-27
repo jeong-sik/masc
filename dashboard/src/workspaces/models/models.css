@@ -317,7 +317,8 @@ button.mdl-step[data-tone="now"]:hover { background: color-mix(in oklab, var(--i
 @container models (max-width: 560px) {
   .mdl-head-says, .mdl-head-acts, .mdl-seek { flex-basis: 100%; }
   .mdl-card { padding: var(--sp-3); }
-  .mdl-section-acts { margin-inline-start: calc(-1 * var(--sp-2)); }
+  .mdl-section-acts { flex-basis: 100%; margin-inline-start: 0; }
+  .mdl-section-acts > .pm-wrap { order: 1; margin-inline-start: calc(-1 * var(--sp-2)); }
   .mdl-chain { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
   .mdl-chain > li { grid-column: 1 / -1; align-items: stretch; }
   /* The last model shares its line with the button that adds one after it. */

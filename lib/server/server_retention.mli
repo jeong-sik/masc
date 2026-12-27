@@ -10,7 +10,9 @@ val prune_day_files : base_path:string -> unit
 (** {!Server_runtime_startup_maintenance.prune_jsonl_at_resolved_window}. *)
 
 val maintain_compaction_stores : base_path:string -> unit
-(** {!Keeper_compaction.maintain} for every Keeper with a compaction store. *)
+(** {!Keeper_compaction.maintain} for every Keeper with a regular compaction
+    store file. Symlinks, directories, non-regular entries, and a bare suffix
+    with an empty Keeper name are skipped. *)
 
 val prune_external_activity : base_path:string -> unit
 

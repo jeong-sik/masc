@@ -315,6 +315,17 @@ let post t ~epoch (req : Cmd.post_request) =
       from_modal
         (Nav.Task_link_goal { task_id })
         (Say.make ~ko:"작업-목표 연결 완료" ~en:"Task linked to goal")
+  | Post_goal_measure { request; modal_submission_id } ->
+      let result =
+        read_mcp ~method_:"tools/call" ~tool_name:(Some Wire_goal_record.tool_name)
+          (Wire_goal_record.decode request)
+      in
+      let target : Nav.goal_measure_target =
+        { goal_id = request.goal_id; criterion_revision = request.criterion_revision;
+          workspace_base_path = request.expected_workspace.base_path;
+          workspace_masc_root = request.expected_workspace.masc_root }
+      in
+      say (Reply_goal_measure { modal_submission_id; target; result })
   | Post_goal_upsert { id; _ } ->
       mcp_from_modal "masc_goal_upsert" (Nav.Goal_upsert_form id)
         (match id with

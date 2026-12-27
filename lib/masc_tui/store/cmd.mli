@@ -447,6 +447,10 @@ type post_request =
       goal_id : string;
       expected_workspace : Wire_common.expected_workspace;
     }
+  | Post_goal_measure of {
+      modal_submission_id : int;
+      request : Wire_goal_record.request;
+    }
   | Post_goal_upsert of {
       id : string option;
       title : string;

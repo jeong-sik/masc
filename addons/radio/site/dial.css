@@ -231,7 +231,8 @@
   background: var(--live);
 }
 
-@media (max-width: 540px) {
+/* The two pills stack where a row of them would squeeze the station's name. */
+@container masthead (max-width: 400px) {
   .masthead-status {
     flex-direction: column;
     align-items: flex-end;
@@ -1053,6 +1054,7 @@ body {
 }
 
 .masthead {
+  container: masthead / inline-size;
   display: flex;
   justify-content: space-between;
   gap: 16px;
@@ -1064,7 +1066,6 @@ body {
   letter-spacing: -0.01em;
   margin: 0;
   font: 400 36px/1.05 var(--display);
-  white-space: nowrap;
 }
 
 .channel-bar {
@@ -1881,7 +1882,10 @@ button.row {
     height: 0;
     max-height: none;
   }
+}
 
+/* The form follows only where a window holds all of it, search results included. */
+@media (min-width: 1024px) and (min-height: 700px) {
   .request-card {
     position: sticky;
     top: 0;

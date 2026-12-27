@@ -103,6 +103,19 @@ test("a song with only its plays opens them, and the next song with a story fold
   assert.deepEqual(opened().map(([, open]) => open), [true, true, false, true]);
 });
 
+test("a list opened for want of a story stays open when the artist arrives", async () => {
+  const answers = { a: { ...bare, plays: full.plays }, b: full };
+  const { opened, show, timers, settle } = page(answers);
+  await show("a");
+  assert.deepEqual(opened(), [["6 plays", true]]);
+  answers.a = { ...full, story: null };
+  timers[0]();
+  await settle();
+  assert.deepEqual(opened(), [["Kinks", true], ["2 albums", false], ["6 plays", true]]);
+  await show("b");
+  assert.deepEqual(opened().map(([, open]) => open), [true, true, false, false]);
+});
+
 test("a song with nothing to read shows no section, and the last song's does not stay", async () => {
   const { parts, show } = page({ a: full, b: bare });
   for (const next of ["b", "missing"]) {

@@ -10,6 +10,8 @@
     const { box, cover, title, performer, pages } = parts;
     // A page the listener folds or opens stays that way for the next song.
     const folded = new Map();
+    // The pages open for this song, so a second read of it folds none of them.
+    let opened = new Set();
     let shown = null;
     let again = null;
 
@@ -30,7 +32,9 @@
     function place(found) {
       const read = found.some(({ name }) => READ_FIRST.includes(name));
       for (const { name, el } of found) {
-        const start = folded.has(name) ? !folded.get(name) : !read || READ_FIRST.includes(name);
+        const start = folded.has(name) ? !folded.get(name)
+          : opened.has(name) || !read || READ_FIRST.includes(name);
+        if (start) opened.add(name);
         el.open = start;
         // Opening it here fires toggle too. That is not the listener's choice.
         el.addEventListener("toggle", () => {
@@ -101,6 +105,7 @@
       show(segment) {
         if (segment === shown) return;
         shown = segment;
+        opened = new Set();
         clearTimeout(again);
         if (segment) read(segment, false);
         else box.hidden = true;

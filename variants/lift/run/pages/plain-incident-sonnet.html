@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1440">
+<title>[SEV1] 결제 승인 실패 · 장애 현황</title>
+<style>
+:root{--bg:#0f1216;--panel:#171b21;--line:#2a303a;--text:#dde2e8;--sub:#939dab;--s1:#ff6b6b;--s2:#ffa94d;--s3:#e5d06a;--link:#8ab8ff}
+*{box-sizing:border-box;margin:0;padding:0}
+body{width:1440px;margin:0 auto;background:var(--bg);color:var(--text);font:14px/1.45 -apple-system,"Apple SD Gothic Neo","Pretendard","Noto Sans KR",sans-serif;font-variant-numeric:tabular-nums}
+a{color:var(--link);text-decoration:none}
+header{display:flex;align-items:center;gap:28px;height:60px;padding:0 20px;border-bottom:1px solid var(--line)}
+header h1{font-size:17px}
+.clock{font-size:26px;font-weight:700}
+.clock small,.sub{font-size:13px;font-weight:400;color:var(--sub)}
+.counts{display:flex;gap:18px;font-size:15px}
+.counts b{font-size:20px}
+.me{margin-left:auto;text-align:right}
+main{display:grid;grid-template-columns:1000px 388px;gap:16px;padding:16px 18px}
+h2{font-size:15px;margin-bottom:8px;display:flex;justify-content:space-between;align-items:baseline}
+section{margin-bottom:18px}
+.badge{display:inline-block;min-width:46px;padding:1px 7px;border-radius:4px;font-size:12px;font-weight:800;text-align:center;border:1px solid currentColor}
+.sev1{color:var(--s1)}.sev2{color:var(--s2)}.sev3{color:var(--s3)}
+.inc{background:var(--panel);border:1px solid var(--line);border-left:6px solid;border-radius:8px;margin-bottom:10px}
+.inc.a{border-color:var(--s1);background:#21171a}
+.inc.b{border-left-color:var(--s2)}
+.inc.c{border-left-color:var(--s3)}
+.top{display:flex;align-items:center;gap:10px;padding:12px 16px 4px}
+.top h3{font-size:17px}
+.a .top h3{font-size:23px}
+.elapsed{margin-left:auto;font-size:18px;font-weight:700}
+.a .elapsed{font-size:28px;color:var(--s1)}
+.body{padding:0 16px 12px}
+.meta{color:var(--sub)}
+.meta b{color:var(--text);font-weight:600}
+.alert{display:inline-block;background:var(--s1);color:#1a0b0b;font-weight:800;padding:2px 9px;border-radius:4px}
+.facts{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:10px 0}
+.fact{background:#12151a;border:1px solid var(--line);border-radius:6px;padding:8px 12px}
+.fact span{display:block;color:var(--sub);font-size:12px}
+.fact strong{font-size:19px}
+.next{display:grid;grid-template-columns:110px 1fr;gap:6px 10px;margin:10px 0 12px;font-size:15px}
+.next dt{color:var(--sub)}
+.actions{display:flex;gap:10px;align-items:center}
+.btn{display:inline-block;padding:8px 16px;border:1px solid #46505e;border-radius:6px;color:var(--text);font-weight:600}
+.btn.main{background:var(--s1);border-color:var(--s1);color:#1a0b0b;font-size:17px;font-weight:800;padding:10px 28px}
+.box{background:var(--panel);border:1px solid var(--line);border-radius:8px;overflow:hidden}
+table{width:100%;border-collapse:collapse;table-layout:fixed}
+th{font-size:12px;font-weight:600;color:var(--sub);text-align:left;padding:7px 8px;border-bottom:1px solid var(--line)}
+td{padding:5px 8px;border-bottom:1px solid #222831;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:13px}
+tr:last-child td{border-bottom:0}
+.r{text-align:right}
+tr.day td{background:#12151a;color:var(--sub);font-size:12px;font-weight:700;padding:4px 8px}
+tr.rel td{background:#251d20}
+.svc td{padding:5px 8px}
+.svc tr.down td{background:#3a1c20}
+.svc tr.deg td{background:#2d2419}
+.ok{color:var(--sub)}
+.oncall td{white-space:normal;vertical-align:top;padding:7px 8px}
+.oncall tr.hot td{background:#2a1d20}
+footer{padding:0 20px 20px;color:var(--sub);font-size:12px}
+</style>
+</head>
+<body>
+<header>
+  <h1>장애 현황</h1>
+  <div class="clock">03:12 <small>12/25 (금·공휴일) KST 기준</small></div>
+  <div class="counts">
+    <span>진행 중 <b>3</b></span>
+    <span class="sev1">SEV1 <b>1</b></span>
+    <span class="sev2">SEV2 <b>1</b></span>
+    <span class="sev3">SEV3 <b>1</b></span>
+    <span class="sub">서비스 14개 중 장애 1 · 저하 3</span>
+  </div>
+  <div class="me"><b>김도윤</b> 님 · 결제 1차 당번<div class="sub">근무 12/24 18:00 ~ 12/25 09:00</div></div>
+</header>
+
+<main>
+<div>
+  <section>
+    <h2>지금 진행 중 <span class="sub">심각도 순</span></h2>
+
+    <article class="inc a" id="i2482">
+      <div class="top"><span class="badge sev1">SEV1</span><h3>결제 승인 실패율 급증</h3><div class="elapsed">8분째</div></div>
+      <div class="body">
+        <div class="meta"><span class="alert">아직 아무도 확인하지 않음</span>&nbsp; <b>03:15에 2차 당번(이서연)에게 자동 호출</b> · INC-2482 · 03:04 발생 · payment, order</div>
+        <div class="facts">
+          <div class="fact"><span>결제 승인 실패율 (평소 0.3%)</span><strong class="sev1">18.4%</strong></div>
+          <div class="fact"><span>03:04 이후 실패한 결제</span><strong>312건</strong></div>
+          <div class="fact"><span>payment p95 응답 (평소 420ms)</span><strong class="sev1">6,800ms</strong></div>
+        </div>
+        <dl class="next">
+          <dt>의심 원인</dt><dd><b>payment-api v3.18.2 배포 (02:55, 발생 9분 전)</b> · 인과관계는 미확인</dd>
+          <dt>먼저 할 일</dt><dd>PG 응답 상태 확인 → PG가 정상이면 v3.18.1로 롤백</dd>
+          <dt>비슷한 장애</dt><dd><a href="#i2466">INC-2466 (12/21) PG 타임아웃</a> · 보조 PG 전환으로 42분 만에 해결</dd>
+        </dl>
+        <div class="actions">
+          <a class="btn main" href="#">내가 확인함 (ACK)</a>
+          <a class="btn" href="#">롤백 절차</a>
+          <a class="btn" href="#">결제 대시보드</a>
+          <a class="btn" href="#">#inc-2482 채널</a>
+          <a class="btn" href="#">2차 지금 호출</a>
+        </div>
+      </div>
+    </article>
+
+    <article class="inc b" id="i2481">
+      <div class="top"><span class="badge sev2">SEV2</span><h3>푸시 알림 발송 지연</h3><div class="elapsed">1시간 14분째</div></div>
+      <div class="body">
+        <div class="meta">대응 중 <b>박지호</b> (메시징 1차) · INC-2481 · 01:58 발생 · notification</div>
+        <div style="margin:6px 0"><b>02:56</b> 워커를 8대에서 16대로 증설. 대기열 42,000 → 27,000건으로 감소 중. 다음 공유 03:30</div>
+        <div class="actions"><a class="btn" href="#">#inc-2481 채널</a><a class="btn" href="#">대시보드</a></div>
+      </div>
+    </article>
+
+    <article class="inc c" id="i2479">
+      <div class="top"><span class="badge sev3">SEV3</span><h3>검색 색인 반영 지연</h3><div class="elapsed">4시간 42분째</div></div>
+      <div class="body">
+        <div class="meta">복구 관찰 중 <b>최민준</b> (검색·데이터 1차) · INC-2479 · 12/24 22:30 발생 · search</div>
+        <div style="margin:6px 0"><b>02:10</b> 재색인 완료, 지연 35분 → 4분. 06:00까지 유지되면 종료 예정. <span class="sub">지금 할 일 없음</span></div>
+      </div>
+    </article>
+  </section>
+
+  <section>
+    <h2>최근 7일 해결된 장애 21건 <span class="sub">SEV1 1 · SEV2 7 · SEV3 13 · 진행 중 3건은 제외 · 분홍 줄은 결제 장애</span></h2>
+    <div class="box">
+    <table>
+      <colgroup><col style="width:56px"><col style="width:66px"><col style="width:112px"><col style="width:250px"><col><col style="width:88px"><col style="width:76px"></colgroup>
+      <thead><tr><th>시작</th><th>등급</th><th>서비스</th><th>장애</th><th>해결 조치</th><th class="r">지속</th><th class="r">번호</th></tr></thead>
+      <tbody>
+        <tr class="day"><td colspan="7">12/24 (목)</td></tr>
+        <tr><td>23:41</td><td><span class="badge sev3">SEV3</span></td><td>media-upload</td><td>이미지 업로드 간헐 실패</td><td>스토리지 연결 재설정</td><td class="r">14분</td><td class="r"><a href="#">2480</a></td></tr>
+        <tr><td>19:05</td><td><span class="badge sev3">SEV3</span></td><td>chat</td><td>읽음 표시 지연</td><td>컨슈머 재시작</td><td class="r">22분</td><td class="r"><a href="#">2478</a></td></tr>
+        <tr><td>14:32</td><td><span class="badge sev2">SEV2</span></td><td>api-gateway</td><td>5xx 응답 증가</td><td>비정상 노드 제외</td><td class="r">31분</td><td class="r"><a href="#">2477</a></td></tr>
+        <tr><td>09:10</td><td><span class="badge sev3">SEV3</span></td><td>admin</td><td>관리자 목록 조회 시간 초과</td><td>인덱스 추가</td><td class="r">48분</td><td class="r"><a href="#">2476</a></td></tr>
+        <tr class="day"><td colspan="7">12/23 (수)</td></tr>
+        <tr><td>21:17</td><td><span class="badge sev2">SEV2</span></td><td>notification</td><td>푸시 알림 발송 지연</td><td>워커 증설</td><td class="r">1시간 5분</td><td class="r"><a href="#">2475</a></td></tr>
+        <tr><td>16:40</td><td><span class="badge sev3">SEV3</span></td><td>report</td><td>일간 리포트 생성 실패</td><td>작업 재실행</td><td class="r">2시간 12분</td><td class="r"><a href="#">2474</a></td></tr>
+        <tr><td>04:02</td><td><span class="badge sev3">SEV3</span></td><td>batch</td><td>새벽 배치 지연</td><td>잠금 해제 후 재실행</td><td class="r">37분</td><td class="r"><a href="#">2473</a></td></tr>
+        <tr class="day"><td colspan="7">12/22 (화)</td></tr>
+        <tr><td>20:55</td><td><span class="badge sev2">SEV2</span></td><td>order</td><td>주문 생성 오류 증가</td><td>배포 롤백</td><td class="r">18분</td><td class="r"><a href="#">2472</a></td></tr>
+        <tr><td>13:26</td><td><span class="badge sev3">SEV3</span></td><td>search</td><td>자동완성 응답 지연</td><td>캐시 예열</td><td class="r">26분</td><td class="r"><a href="#">2471</a></td></tr>
+        <tr><td>08:48</td><td><span class="badge sev3">SEV3</span></td><td>cdn</td><td>일부 지역 이미지 지연</td><td>CDN 업체 측 복구</td><td class="r">12분</td><td class="r"><a href="#">2470</a></td></tr>
+        <tr><td>00:19</td><td><span class="badge sev3">SEV3</span></td><td>batch</td><td>정산 배치 중단</td><td>메모리 상향 후 재실행</td><td class="r">54분</td><td class="r"><a href="#">2469</a></td></tr>
+        <tr class="day"><td colspan="7">12/21 (월)</td></tr>
+        <tr><td>18:33</td><td><span class="badge sev2">SEV2</span></td><td>auth</td><td>로그인 실패 증가</td><td>세션 저장소 장애 조치</td><td class="r">9분</td><td class="r"><a href="#">2468</a></td></tr>
+        <tr><td>15:02</td><td><span class="badge sev3">SEV3</span></td><td>user</td><td>프로필 수정 저장 오류</td><td>핫픽스 배포</td><td class="r">33분</td><td class="r"><a href="#">2467</a></td></tr>
+        <tr class="rel" id="i2466"><td>11:47</td><td><span class="badge sev1">SEV1</span></td><td>payment</td><td>PG 타임아웃으로 결제 실패</td><td>보조 PG로 전환</td><td class="r">42분</td><td class="r"><a href="#">2466</a></td></tr>
+        <tr class="rel"><td>02:14</td><td><span class="badge sev3">SEV3</span></td><td>billing</td><td>영수증 발행 지연</td><td>대기열 재처리</td><td class="r">1시간 20분</td><td class="r"><a href="#">2465</a></td></tr>
+        <tr class="day"><td colspan="7">12/20 (일)</td></tr>
+        <tr><td>22:08</td><td><span class="badge sev3">SEV3</span></td><td>media-upload</td><td>동영상 변환 지연</td><td>변환 워커 증설</td><td class="r">19분</td><td class="r"><a href="#">2464</a></td></tr>
+        <tr><td>12:30</td><td><span class="badge sev2">SEV2</span></td><td>chat</td><td>메시지 전송 실패</td><td>브로커 노드 교체</td><td class="r">27분</td><td class="r"><a href="#">2463</a></td></tr>
+        <tr class="day"><td colspan="7">12/19 (토)</td></tr>
+        <tr><td>17:51</td><td><span class="badge sev3">SEV3</span></td><td>search</td><td>검색 결과 누락</td><td>부분 재색인</td><td class="r">41분</td><td class="r"><a href="#">2462</a></td></tr>
+        <tr><td>10:05</td><td><span class="badge sev2">SEV2</span></td><td>cdn</td><td>정적 파일 404 증가</td><td>캐시 무효화</td><td class="r">16분</td><td class="r"><a href="#">2461</a></td></tr>
+        <tr class="day"><td colspan="7">12/18 (금)</td></tr>
+        <tr><td>19:44</td><td><span class="badge sev3">SEV3</span></td><td>notification</td><td>이메일 발송 지연</td><td>발송 한도 상향</td><td class="r">35분</td><td class="r"><a href="#">2460</a></td></tr>
+        <tr><td>09:22</td><td><span class="badge sev2">SEV2</span></td><td>order</td><td>주문 내역 조회 지연</td><td>읽기 복제본 추가</td><td class="r">23분</td><td class="r"><a href="#">2459</a></td></tr>
+      </tbody>
+    </table>
+    </div>
+  </section>
+</div>
+
+<aside>
+  <section>
+    <h2>서비스 14개 <span class="sub">장애 1 · 저하 3 · 정상 10</span></h2>
+    <div class="box">
+    <table class="svc">
+      <colgroup><col><col style="width:78px"><col style="width:66px"><col style="width:78px"></colgroup>
+      <thead><tr><th>서비스</th><th>상태</th><th class="r">오류율</th><th class="r">p95</th></tr></thead>
+      <tbody>
+        <tr class="down"><td><a href="#i2482">payment</a></td><td class="sev1"><b>✕ 장애</b></td><td class="r">18.4%</td><td class="r">6,800ms</td></tr>
+        <tr class="deg"><td><a href="#i2482">order</a></td><td class="sev2"><b>▲ 저하</b></td><td class="r">4.1%</td><td class="r">1,900ms</td></tr>
+        <tr class="deg"><td><a href="#i2481">notification</a></td><td class="sev2"><b>▲ 저하</b></td><td class="r">1.2%</td><td class="r">2,400ms</td></tr>
+        <tr class="deg"><td><a href="#i2479">search</a></td><td class="sev2"><b>▲ 저하</b></td><td class="r">0.2%</td><td class="r">610ms</td></tr>
+        <tr><td>api-gateway</td><td class="ok">● 정상</td><td class="r">0.4%</td><td class="r">180ms</td></tr>
+        <tr><td>auth</td><td class="ok">● 정상</td><td class="r">0.1%</td><td class="r">95ms</td></tr>
+        <tr><td>user</td><td class="ok">● 정상</td><td class="r">0.1%</td><td class="r">130ms</td></tr>
+        <tr><td>billing</td><td class="ok">● 정상</td><td class="r">0.2%</td><td class="r">340ms</td></tr>
+        <tr><td>chat</td><td class="ok">● 정상</td><td class="r">0.1%</td><td class="r">110ms</td></tr>
+        <tr><td>media-upload</td><td class="ok">● 정상</td><td class="r">0.3%</td><td class="r">820ms</td></tr>
+        <tr><td>admin</td><td class="ok">● 정상</td><td class="r">0.0%</td><td class="r">260ms</td></tr>
+        <tr><td>batch</td><td class="ok">● 정상</td><td class="r">0.0%</td><td class="r">–</td></tr>
+        <tr><td>report</td><td class="ok">● 정상</td><td class="r">0.0%</td><td class="r">540ms</td></tr>
+        <tr><td>cdn</td><td class="ok">● 정상</td><td class="r">0.1%</td><td class="r">45ms</td></tr>
+      </tbody>
+    </table>
+    </div>
+  </section>
+
+  <section>
+    <h2>당번 표 <span class="sub">09:00 교대</span></h2>
+    <div class="box">
+    <table class="oncall">
+      <colgroup><col><col style="width:112px"><col style="width:112px"></colgroup>
+      <thead><tr><th>영역 · 담당 서비스</th><th>1차</th><th>2차</th></tr></thead>
+      <tbody>
+        <tr class="hot"><td><b>결제</b><div class="sub">payment, billing</div></td><td><b>김도윤 (나)</b><div class="sub">내선 4101</div></td><td>이서연<div class="sub">내선 4102</div></td></tr>
+        <tr class="hot"><td><b>주문</b><div class="sub">order</div></td><td>정하은<div class="sub">내선 4201</div></td><td>윤시우<div class="sub">내선 4202</div></td></tr>
+        <tr><td><b>메시징</b><div class="sub">notification, chat</div></td><td>박지호<div class="sub">내선 4301</div></td><td>한예린<div class="sub">내선 4302</div></td></tr>
+        <tr><td><b>검색·데이터</b><div class="sub">search, batch, report</div></td><td>최민준<div class="sub">내선 4401</div></td><td>오지안<div class="sub">내선 4402</div></td></tr>
+        <tr><td><b>플랫폼</b><div class="sub">api-gateway, auth, cdn</div></td><td>강서준<div class="sub">내선 4501</div></td><td>임수아<div class="sub">내선 4502</div></td></tr>
+        <tr><td><b>회원·콘텐츠</b><div class="sub">user, media-upload, admin</div></td><td>송유나<div class="sub">내선 4601</div></td><td>배현우<div class="sub">내선 4602</div></td></tr>
+        <tr><td><b>장애 총괄</b><div class="sub">SEV1 의사결정·공지</div></td><td>조은우<div class="sub">내선 4001</div></td><td>신아린<div class="sub">내선 4002</div></td></tr>
+      </tbody>
+    </table>
+    </div>
+  </section>
+</aside>
+</main>
+<footer>화면의 장애, 수치, 이름, 내선 번호는 모두 시안용 예시 데이터입니다. 시간은 03:12에 고정되어 있고 버튼과 링크는 실제 시스템에 연결되어 있지 않습니다.</footer>
+</body>
+</html>

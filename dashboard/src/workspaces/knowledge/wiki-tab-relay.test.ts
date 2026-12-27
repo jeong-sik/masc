@@ -890,6 +890,12 @@ describe('WikiTab Relay index', () => {
     expect(inputs[1]).toMatchObject({ slug, body: 'Keep the follow-up edit', expectedRevision, expectedSha256 })
     expect(container.querySelector('.kn-conflict-box')).not.toBeNull()
     expect(form.getByDisplayValue('Keep the follow-up edit')).toBe(form.getByLabelText(body))
+    if (next === 'change address') {
+      fill('Slug', 'page-003')
+      expect(container.querySelector('.kn-conflict-box')).toBeNull()
+      expect(form.queryByRole('button', { name: /Rebase & Retry/ })).toBeNull()
+      expect(inputs).toHaveLength(2)
+    }
   })
 
   it('focuses missing Wiki fields on save and opens the editor when the preview hides the empty body', async () => {

@@ -976,7 +976,7 @@ function WikiTabContentBody(props: WikiTabContentProps) {
                 className="kn-input mono"
                 disabled=${!creatingNew}
                 value=${editSlug}
-                onInput=${(e: SyntheticEvent) => updateActiveDraft({ slug: (e.target as HTMLInputElement).value })}
+                onInput=${(e: SyntheticEvent<HTMLInputElement>) => updateActiveDraft({ slug: e.currentTarget.value, casConflict: null })}
                 placeholder="예: architecture-notes"
               />
             </div>

@@ -1527,6 +1527,7 @@ describe('workspaces/work', () => {
       render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="tasks" entityId="task-observed" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
       await flushUi()
       expect(container.textContent).toContain('Observed Task')
+      expect(container.querySelector('details[aria-label="작업 계획"]')).toBeNull()
       expect(container.textContent).not.toContain('+ 새 Task')
       expect(container.querySelector('[aria-label="Task 작업 제어"]')).not.toBeNull()
       const buttonNames = Array.from(container.querySelectorAll('button'), (button) => button.textContent?.trim())
@@ -1614,6 +1615,61 @@ describe('workspaces/work', () => {
     await flushUi()
     expect(container.textContent).toContain('끝난 Task 7건 생략')
     expect(container.textContent).toContain('표시 범위에 해당하는 Task가 없습니다.')
+  })
+
+  it('Tasks discards the previous plan on a Task or session change', async () => {
+    const requested: unknown[] = []
+    let finish!: (response: Response) => void
+    const slow = new Promise<Response>(resolve => { finish = resolve })
+    const plan = (taskId: string, text: string) => jsonResponse({
+      data: {
+        taskInspection: {
+          __typename: 'TaskInspectionBacklog', taskId,
+          runPlan: {
+            __typename: 'TaskPlanRevision', taskId, revision: '1', previousRevision: '0',
+            updatedAt: '2026-12-25T02:00:00Z', plan: text,
+          },
+        },
+      },
+    })
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (isTasksGql(url)) return gqlTasks([
+        gqlTask({ id: 'task-99', title: 'Slow task', status: 'in_progress', priority: 1 }),
+        gqlTask({ id: 'task-100', title: 'Second task', status: 'claimed', priority: 2 }),
+      ])
+      const asked = parseGraphqlRequest(input, init)
+      if (asked?.op === 'TaskPlanSectionQuery') {
+        requested.push(asked.vars)
+        return asked.vars.taskId === 'task-99' ? slow : plan('task-100', 'Current plan')
+      }
+      if (isTaskVerificationsRead(url)) return gqlVerificationRequests()
+      if (url.startsWith('/graphql')) return gqlPlanning()
+      return jsonResponse({})
+    }) as typeof fetch
+    const disclosure = () => within(container).getByLabelText<HTMLDetailsElement>('작업 계획')
+    render(
+      html`<${RoutedScreen} screen=${WorkWorkspace} subroute="tasks" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      { container },
+    )
+    await flushUi(4)
+    expect(requested).toEqual([])
+    act(() => { disclosure().open = true })
+    await flushUi()
+    expect(requested).toEqual([{ taskId: 'task-99', revision: null }])
+    fireEvent.click(within(container).getByRole('button', { name: /Second task/ }))
+    await flushUi(4)
+    expect(disclosure().open).toBe(false)
+    act(() => { disclosure().open = true })
+    await flushUi()
+    expect(disclosure().querySelector('pre')?.textContent).toBe('Current plan')
+    finish(plan('task-99', 'Late plan'))
+    await flushUi()
+    expect(disclosure().querySelector('pre')?.textContent).toBe('Current plan')
+    act(() => { bumpSessionEpoch() })
+    await flushUi(4)
+    expect(container.textContent).not.toContain('Current plan')
+    expect(requested).toEqual([{ taskId: 'task-99', revision: null }, { taskId: 'task-100', revision: null }])
   })
 
   it('Tasks tab reads a Task history once it is opened, pages through it, and starts over when asked', async () => {
@@ -5080,6 +5136,7 @@ describe('workspaces/work', () => {
     const detail = container.querySelector('.md-detail')!
     expect(detail.textContent).toContain('Archived task')
     expect(detail.textContent).not.toContain('First task')
+    expect(detail.querySelector('details[aria-label="작업 계획"]')).not.toBeNull()
     expect(detail.querySelector('[data-testid="task-archived-notice"]')).not.toBeNull()
     expect(detail.querySelector('[data-testid="task-unlisted-notice"]')).toBeNull()
     // Delete answers "already absent" for a task the backlog does not hold,

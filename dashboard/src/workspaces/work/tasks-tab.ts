@@ -72,6 +72,7 @@ import { deleteTask } from './task-deletion'
 import { TaskFlawRejectionsSection } from './task-flaw-rejections'
 import { blankTask, taskArguments, TaskTextFields, type TaskDraft } from './task-draft'
 import { TaskHistorySection } from './task-history-section'
+import { TaskPlanSection } from './task-plan-section'
 import { fetchTaskVerifications, type TaskVerificationReport } from './task-verifications-read'
 import { orderTasksForChip, TaskRejectionBadge, TaskStateAge } from './task-state-age'
 import { ROUTE, connectorTimelinePath, entityPath } from '../../routes/paths'
@@ -1150,6 +1151,10 @@ export function TasksTab(props: TasksTabProps) {
               `}
 
               <${TaskCriteria} criteria=${selectedTask.criteria} />
+
+              ${canReadMember && !sharedReadOnly && html`
+                <${TaskPlanSection} key=${`plan:${epoch}:${selectedTask.id}`} taskId=${selectedTask.id} />
+              `}
 
               <${WorkMaterials} key=${`${epoch}:${selectedTask.id}`}
                 target=${{ kind: 'task', id: selectedTask.id }} onNavigate=${props.onNavigate} />

@@ -29,6 +29,7 @@ import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
 import { resetTimeWindowForTests, setTimeWindow } from '../../core/time-window'
 import { normalizeWikiGraphqlFixture } from '../../test-support/wiki-graphql'
+import { memoryActAnswer } from '../../test-support/memory-act'
 import { makePlayerSession, makeSignedInSession } from '../../test-support/auth-session'
 import { renderInShell } from '../../test-support/relay-shell'
 import { claimChange, fakeWorldLog } from '../../test-support/world-log-graphql'
@@ -833,8 +834,9 @@ describe('workspaces/knowledge', () => {
         return log.asked.at(-1)?.window === 'WINDOW_7D' ? new Promise(resolve => { failSevenDayRead = resolve }) : answer
       }
       if (url === '/api/v1/keepers/sangsu/memory/act' && init?.method === 'POST') {
-        actPosts.push({ url, body: JSON.parse(String(init.body)) })
-        return jsonResponse({ outcome: 'acted', store: 'open' })
+        const body: unknown = JSON.parse(String(init.body))
+        actPosts.push({ url, body })
+        return jsonResponse(memoryActAnswer(url, body, { store: 'open' }))
       }
       return jsonResponse({})
     }) as typeof fetch

@@ -40,7 +40,7 @@ Keeper마다 Memory writer(`Librarian_writer`)가 하나 있다. 상태 이름�
 `/health?full=1`에서 해당 Keeper의 `request.kind`가 `behind`이면
 [`W2`와 읽기 위치](#요청의-시작-위치를-비교할-수-없는-경우)를 확인한다.
 
-`available_acts`에 나온 조치는 터미널 화면의 Memory에서 `A`로 연다. [TUI 안내](../TUI-GUIDE.md#viewing-memory-evolution)에 키가 있다. 대시보드에서는 공유 기억 화면의 「기억 정리」(`#/knowledge/memory?section=writers`)에 Keeper마다 단추로 나온다. `adopt`는 `stopped`에서만 나오고, `restart_reading`, `skip_item`, `skip_line`은 저장소가 열린 상태에서만 나온다.
+`available_acts`에 나온 조치는 터미널 화면의 Memory에서 `A`로 연다. [TUI 안내](../TUI-GUIDE.md#viewing-memory-evolution)에 키가 있다. 대시보드에서는 공유 기억 화면의 「기억 정리」(`#/knowledge/memory?section=writers`)에 Keeper마다 단추로 나온다. Keeper 하나만 볼 때는 그 Keeper의 기억 탭에서 「자세히 보기」를 누르면 같은 단추가 있다. `adopt`는 `stopped`에서만 나오고, `restart_reading`, `skip_item`, `skip_line`은 저장소가 열린 상태에서만 나온다.
 
 ## 관측 범위와 배포
 

@@ -1,4 +1,4 @@
-/** What a person does to a Keeper's memory: acts on facts, retractions and corrections. */
+/** What a person does to the facts a Keeper remembers: retractions and corrections. */
 
 import { err, type Result } from '../../lib/result'
 import {
@@ -7,25 +7,7 @@ import {
 import { type ApiError, apiMutate } from '../../core/transport'
 import { DEFAULT_POST_TIMEOUT_MS } from '../../config/constants'
 import { randomUuid } from '../../lib/uuid'
-import type { MemoryActPayload } from './types'
 import { isRecord } from '../../lib/type-guards'
-
-export function postKeeperMemoryAct(keeper: string, payload: MemoryActPayload, signal?: AbortSignal) {
-  return apiMutate<Record<string, unknown>>(
-    'POST',
-    `/api/v1/keepers/${encodeURIComponent(keeper)}/memory/act`,
-    payload,
-    {
-      signal,
-      decode: (raw) => {
-        if (!isRecord(raw) || raw.ok !== true || raw.keeper !== keeper || raw.action !== payload.action) {
-          throw new Error('메모리 복구 결과를 확인할 수 없습니다.')
-        }
-        return raw
-      },
-    },
-  )
-}
 
 type MemoryRetractionReceipt = {
   readonly memoryId: string

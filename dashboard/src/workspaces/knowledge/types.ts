@@ -6,7 +6,7 @@
  * - World Memory & Librarian: Reads `world_memory.db` answers (`#36`) and all 5 Librarian Recovery Acts.
  */
 
-import type { MemoryRecoveryAct, MemoryRecoveryActPayload } from '../../lib/memory-recovery'
+import type { MemoryRecoveryAct } from '../../lib/memory-recovery'
 
 export type { WorkspaceInspectPayload, WorkspaceViewProps } from '../types'
 
@@ -105,4 +105,4 @@ export interface LibrarianWriters {
 }
 
 export { buildMemoryRecoveryPayload } from '../../lib/memory-recovery'
-export type { MemoryRecoveryAct, MemoryRecoveryActPayload }
+export type { MemoryRecoveryAct }

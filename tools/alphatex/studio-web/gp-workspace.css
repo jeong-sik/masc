@@ -14,7 +14,7 @@
 .ms-gp-score-area > .ms-gp-page { flex:1 1 0 }
 .ms-gp-score-area > .ms-gp-palette { flex:0 0 10.75rem; min-height:0; min-width:0 }
 .ms-gp-score-area:has(> .is-horizontal) { flex-direction:column }
-.ms-gp-score-area > .ms-gp-palette.is-horizontal { flex:0 0 auto; min-height:38px; max-height:min(6rem,34%) }
+.ms-gp-score-area > .ms-gp-palette.is-horizontal { flex:0 0 auto; min-height:41px; max-height:min(6rem,34%) }
 .ms-gp-workspace > .ms-gp-overview {
   flex:0 0 var(--gp-overview-height,22%); min-width:0; min-height:0; overflow:hidden;
   box-sizing:border-box;
@@ -50,17 +50,30 @@
 .ms-gp-panels svg { inline-size:21px; block-size:18px; fill:none; stroke:currentColor; stroke-width:1.6 }
 .ms-gp-panels path { fill:currentColor; stroke:none }
 .ms-gp-panels [aria-pressed=false] path { fill:none; stroke:currentColor; stroke-width:1 }
-.ms-gp-editor > header .ms-gp-transport { flex:0 1 22rem; min-width:19rem }
-@container (width > 47rem) and (width < 94rem) {
-  .ms-gp-editor > header { display:grid; grid-template-columns:auto minmax(0,1fr) auto auto auto }
-  .ms-gp-editor .ms-gp-actions {
-    display:flex; grid-column:1/-1; grid-row:2; gap:5px; min-width:0;
-    align-items:center; overflow:auto; padding:2px;
-  }
-  .ms-gp-editor > header > :not(.ms-gp-actions) { grid-row:1 }
-  .ms-gp-actions > * { flex-shrink:0; white-space:nowrap }
-  .ms-gp-editor .ms-gp-location { flex-wrap:nowrap; overflow:auto }
-  .ms-gp-editor .ms-gp-location > * { flex-shrink:0; white-space:nowrap }
+.ms-gp-editor > header .ms-gp-transport { flex:1 1 23rem; min-width:22rem; max-width:35rem }
+/* The dashboard's mobile modal controls have a 44px hit area. Reserve
+   the same space in each grid instead of letting adjacent buttons overlap. */
+.ms-gp-editor[data-touch] .ms-gp-score-area > .ms-gp-palette.is-horizontal {
+  --gp-tool-size:var(--gp-touch); min-height:calc(var(--gp-touch) + 7px);
+  block-size:calc(var(--gp-touch) + 7px);
+}
+.ms-gp-editor[data-touch] > header .ms-gp-transport {
+  --gp-button:var(--gp-touch); height:var(--gp-touch);
+  min-width:calc(6 * var(--gp-button) + 12rem);
+}
+.ms-gp-editor[data-touch] .ms-gp-overview [data-overview=scroll] {
+  --mix-columns:minmax(0,1fr) var(--step) var(--step);
+}
+.ms-gp-editor[data-touch] .ms-gp-overview [data-overview=scroll][data-compact=true] {
+  --mix-width:calc(5 * var(--step) + 10px);
+}
+.ms-gp-editor[data-touch] .ms-gp-overview [data-overview=scroll][data-compact=false] {
+  --mix-width:calc(5 * var(--step) + 10px + 2 * var(--level-width));
+  --level-width:clamp(34px,calc((100cqi - 6 * var(--step) - 10px) / 2),5rem);
+}
+.ms-gp-editor[data-touch] .ms-gp-overview [data-overview=tools] button { flex:1; padding:0 }
+.ms-gp-editor[data-touch] .ms-gp-overview [data-overview=tools] [data-overview=mix] {
+  overflow:hidden; text-overflow:ellipsis;
 }
 @media (pointer:coarse) {
   .ms-gp-workspace > [data-gp=overviewDivider] { block-size:24px }

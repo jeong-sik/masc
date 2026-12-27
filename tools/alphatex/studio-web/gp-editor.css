@@ -23,7 +23,20 @@
 .ms-gp-editor > header strong { font-weight:700; white-space:nowrap; color:var(--brass-1) }
 .ms-gp-editor > header h3 { font-size:15px; min-width:0; text-overflow:ellipsis; overflow:hidden; white-space:nowrap; flex:1 0 6rem }
 .ms-gp-editor > header small { color:var(--warn-fg); font-size:12px }
-.ms-gp-actions { display:contents }
+.ms-gp-editor[open] > header {
+  display:grid; grid-template-columns:auto minmax(0,1fr) auto auto auto;
+}
+.ms-gp-editor > header > :not(.ms-gp-actions) { grid-row:1 }
+.ms-gp-editor .ms-gp-actions {
+  display:flex; grid-column:1/-1; grid-row:2; align-items:center;
+  gap:5px; min-width:0; overflow:auto; padding:2px;
+}
+.ms-gp-editor .ms-gp-location { flex-wrap:nowrap; overflow:auto }
+.ms-gp-editor :is(.ms-gp-actions,.ms-gp-location) > * { flex-shrink:0; white-space:nowrap }
+@container (min-width:102rem) {
+  .ms-gp-editor[open] > header { display:flex; flex-wrap:nowrap }
+  .ms-gp-editor > header h3 { flex:1 1 10rem }
+}
 .music-studio .ms-gp-command {
   width:min(36rem,94vw); height:min(34rem,85dvh); color:var(--fg-1);
   background:var(--bg-1); border:1px solid var(--line-2); border-radius:10px;
@@ -142,11 +155,7 @@
 .ms-gp-playing { background:var(--gp-highlight); border-inline:2px solid var(--focus) }
 @container (max-width: 47rem) {
   .ms-gp-editor > :is(header,footer,.ms-gp-location) { padding:5px; gap:4px }
-  .ms-gp-editor > header { display:grid; grid-template-columns:auto minmax(0,1fr) auto auto auto }
-  .ms-gp-actions { display:flex; grid-column:1/-1; grid-row:2; order:1; gap:4px; min-width:0; overflow:auto }
-  .ms-gp-editor > header > :not(.ms-gp-actions) { grid-row:1 }
-  .ms-gp-editor .ms-gp-location { flex-wrap:nowrap; overflow:auto }
-  .ms-gp-editor :is(.ms-gp-actions,.ms-gp-location) > * { flex-shrink:0; white-space:nowrap }
+  .ms-gp-editor .ms-gp-actions { padding:0; gap:4px }
 }
 @media (max-height:30rem) {
   .ms-gp-editor > :is(header,.ms-gp-location,footer) { padding:4px 6px; gap:4px }

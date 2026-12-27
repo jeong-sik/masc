@@ -74,7 +74,7 @@ export function panelDivider(node, { size = '--gp-tools-height', heightLabel = '
     limits = {
       min: navigation + Math.min(minimum, reserve),
       max: navigation + room - Math.min(remaining, reserve),
-      initial: navigation + Math.round(room * initial),
+      initial: navigation + Math.round(room * (typeof initial === 'function' ? initial() : initial)),
     }
     node.tabIndex = 0
     node.setAttribute('aria-valuemin', String(limits.min))

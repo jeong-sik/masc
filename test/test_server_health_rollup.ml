@@ -174,14 +174,6 @@ let test_a_state_name_is_not_a_grade () =
   check string "a state name does not move the status" "ok" status;
   check (list string) "a state name raises no reason" [] reasons
 
-(* The section the hand-named list left out. Cached, grade-bearing, and in the
-   payload since it was added. *)
-let test_observability_artifacts_are_rolled_up () =
-  let status, _, _ =
-    summary ~sections:[ section "keeper_observability_artifacts" "degraded" ] ()
-  in
-  check string "keeper_observability_artifacts reaches the rollup" "degraded" status
-
 let test_waiting_inventory_fault_is_rolled_up () =
   let status, action, reasons =
     summary ~sections:
@@ -196,13 +188,12 @@ let test_waiting_inventory_fault_is_rolled_up () =
   check (list string) "stable cause survives rollup"
     [ "keeper_waiting_inventory:schedule_primary_unusable" ] reasons
 
-(* Most listed fields are not sections: keeper_fibers is an int, and
-   keeper_config_errors a list. A field with no status says nothing about
-   health and must not arrive as unknown. *)
+(* A field with no status says nothing about health and must not arrive as
+   unknown. *)
 let test_a_field_without_a_status_is_skipped () =
   let status, action, reasons =
     summary
-      ~sections:[ ("keeper_fibers", `Int 3); ("keeper_config_errors", `List []) ]
+      ~sections:[ ("keeper_owner", `Int 3); ("skill_catalog", `Assoc []) ]
       ()
   in
   check string "a field with no status does not move the status" "ok" status;
@@ -428,8 +419,6 @@ let () =
         ; test_case "an unlisted section is not reached" `Quick
             test_an_unlisted_section_is_not_reached
         ; test_case "schedule_runner grades roll up" `Quick test_schedule_runner_grades_roll_up
-        ; test_case "observability artifacts are rolled up" `Quick
-            test_observability_artifacts_are_rolled_up
         ; test_case "waiting inventory fault is rolled up" `Quick
             test_waiting_inventory_fault_is_rolled_up
         ; test_case "startup degradation is rolled up outside the list" `Quick

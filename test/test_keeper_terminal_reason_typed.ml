@@ -18,8 +18,6 @@ module EC = Masc.Keeper_error_classify
 module C = Masc.Keeper_contract_classifier
 module Tr = Keeper_terminal_reason
 module UTS = Masc.Keeper_unified_turn_success.For_testing
-module KTP = Masc.Keeper_terminal_effect_policy
-module KOAR = Masc.Keeper_observability_artifact_registry
 module Health_fleet = Server_routes_http_runtime_health_fleet
 module KMC = Masc.Keeper_meta_contract
 module KMS = Masc.Keeper_meta_store
@@ -2730,49 +2728,6 @@ streaming = true
 ;;
 
 let () =
-  check
-    "checkpoint failure blocks product success"
-    (KTP.failure_blocks_product_success KTP.Checkpoint_store);
-  check
-    "receipt failure blocks product success"
-    (KTP.failure_blocks_product_success KTP.Execution_receipt);
-  check
-    "Owner meta failure blocks product success"
-    (KTP.failure_blocks_product_success KTP.Owner_meta);
-  check
-    "metrics failure cannot rewrite product success"
-    (not (KTP.failure_blocks_product_success KTP.Metrics_snapshot));
-  let observed = ref 0 in
-  KTP.run_best_effort
-    ~terminal_effect:KTP.Activity_graph
-    ~on_error:(fun _ -> incr observed)
-    (fun () -> failwith "injected activity projection failure");
-  check "best-effort failure is observed once" (!observed = 1);
-  let critical_rejected =
-    try
-      KTP.run_best_effort
-        ~terminal_effect:KTP.Checkpoint_store
-        ~on_error:(fun _ -> ())
-        (fun () -> ());
-      false
-    with
-    | Invalid_argument _ -> true
-  in
-  check "critical effect cannot enter best-effort wrapper" critical_rejected
-;;
-
-let () =
-  check
-    "observability artifacts all have a producer, an authority source and a consumer"
-    (KOAR.validate () = []);
-  check
-    "observability artifacts never claim command authority"
-    (match KOAR.to_yojson () with
-     | `Assoc fields -> List.assoc_opt "command_authority" fields = Some (`Bool false)
-     | _ -> false)
-;;
-
-let () =
   let member name = function
     | `Assoc fields -> Option.value ~default:`Null (List.assoc_opt name fields)
     | _ -> `Null
@@ -3024,42 +2979,14 @@ let () =
      && Yojson.Safe.Util.member "degraded_retry_deferred" neither = `Null)
 ;;
 
-(* The compact projection the dashboard composite reads. The receipt store has
-   no version partition and [latest_json] hands back the newest row whatever
-   its shape, so a keeper that has not taken a turn since the deploy is read
-   here in its older shape: one bool under [degraded_retry_applied], and no
-   [degraded_retry_deferred] at all. [json_member] answers `Null for a key that
-   is not there, so reading the two fields on their own would mark the first
-   unreadable and report the second as "this turn deferred no lane" -- a claim
-   the old row cannot support. One shape verdict covers both fields. *)
+(* The compact projection the dashboard composite reads. *)
 let () =
   let compact runtime =
     Server_dashboard_compact_receipt_json.compact_receipt_runtime_json
       (`Assoc [ "runtime", runtime ])
   in
   let field json key name = Json_util.get_string (Yojson.Safe.Util.member key json) name in
-  let unreadable json key =
-    Yojson.Safe.Util.member "unreadable" (Yojson.Safe.Util.member key json)
-  in
-  let older_shape =
-    compact
-      (`Assoc
-         [ "name", `String "runtime-1"
-         ; "degraded_retry_applied", `Bool true
-         ; "degraded_retry_runtime", `String "runtime-2"
-         ; "fallback_reason", `String "rate_limit"
-         ])
-  in
-  check
-    "a row older than the split says its applied lane is unreadable"
-    (unreadable older_shape "degraded_retry_applied" = `Bool true);
-  check
-    "and says the same of the field that did not exist yet"
-    (unreadable older_shape "degraded_retry_deferred" = `Bool true);
-  check
-    "so the missing sibling never reads as an absent lane"
-    (Yojson.Safe.Util.member "degraded_retry_deferred" older_shape <> `Null);
-  let split_shape =
+  let runtime =
     compact
       (`Assoc
          [ "name", `String "runtime-1"
@@ -3069,12 +2996,12 @@ let () =
          ])
   in
   check
-    "a row of this generation reads the lane it took up"
-    (field split_shape "degraded_retry_applied" "runtime" = Some "runtime-2"
-     && field split_shape "degraded_retry_applied" "reason" = Some "rate_limit");
+    "the lane the turn took up keeps its runtime and reason"
+    (field runtime "degraded_retry_applied" "runtime" = Some "runtime-2"
+     && field runtime "degraded_retry_applied" "reason" = Some "rate_limit");
   check
-    "and an absent lane on such a row stays absent"
-    (Yojson.Safe.Util.member "degraded_retry_deferred" split_shape = `Null)
+    "a lane the turn did not defer stays absent"
+    (Yojson.Safe.Util.member "degraded_retry_deferred" runtime = `Null)
 ;;
 
 

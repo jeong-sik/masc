@@ -10,9 +10,7 @@ let joined_thread_of_item (item : Keeper_external_attention.item) =
   let thread channel_id root_ts =
     match Slack_message_admission.fields item.metadata with
     | Error _ -> None
-    | Ok admission ->
-      let registration = Option.bind admission snd in
-      Some { channel_id; root_ts; registration }
+    | Ok (_, registration) -> Some { channel_id; root_ts; registration }
   in
   let open Slack_message_admission in
   match route item, item.Keeper_external_attention.external_message with

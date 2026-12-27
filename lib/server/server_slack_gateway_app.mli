@@ -37,4 +37,4 @@ val private_follow_up :
   (operator_keeper:bool -> Connector_laws.delivery) -> unit -> bool
 
 val receiver_team :
-  gateway_app -> event_team_id:string option -> gateway_team_id:string option -> string option
+  gateway_app -> event_team_id:string option -> string option

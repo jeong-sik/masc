@@ -5,7 +5,7 @@ val default_reaction_reads :
   Server_slack_reaction_turn.reads
 
 val submit_reaction :
-  app:Server_slack_gateway_app.gateway_app -> team_id:string option ->
+  app:Server_slack_gateway_app.gateway_app ->
   user_directory:Slack_user_directory.t option -> reads:Server_slack_reaction_turn.reads ->
   dispatch_for_delivery:(Masc.Gate_keeper_backend.connector_delivery -> Channel_gate.dispatch_fn) ->
   clock:_ Eio.Time.clock -> base_dir:string ->

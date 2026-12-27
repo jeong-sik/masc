@@ -795,19 +795,14 @@ let admit_with_clock ~now ~base_path item =
   | Error detail -> `Error detail
 ;;
 
-(* Two facts the timeline needs later and only this moment has. They sit in
-   the item's metadata, so its routing identity and text stay as received. *)
-let activity_team_key = "activity_slack_team_id"
+(* The timeline needs the masked text later. It sits in the item's metadata,
+   so the item's text stays as received. *)
 let activity_masked_key = "activity_masked_text"
 
 let activity_channel item =
   match item.conversation.surface with
   | Discord { guild_id; _ } -> Some (External_activity.Discord { guild_id })
-  | Slack { team_id; _ } ->
-      let team_id = match List.assoc_opt activity_team_key item.metadata with
-        | Some _ as observed -> observed
-        | None -> team_id in
-      Some (External_activity.Slack { team_id })
+  | Slack { team_id; _ } -> Some (External_activity.Slack { team_id })
   | Dashboard _ | Webhook _ | Agent | Broadcast | Gate _ -> None
 
 let activity_text item =
@@ -826,10 +821,7 @@ let authored_mentions (item : item) =
      | json -> Keeper_lane_mentions.ids_of_json json |> Result.value ~default:[]
      | exception Yojson.Json_error _ -> [])
 
-let with_activity_facts ?slack_activity_team_id ?activity_text ?authored_text ~base_path item =
-  let team = match item.conversation.surface, slack_activity_team_id with
-    | Slack { team_id; _ }, Some observed when team_id <> Some observed -> [activity_team_key, observed]
-    | (Slack _ | Discord _ | Dashboard _ | Webhook _ | Agent | Broadcast | Gate _), (Some _ | None) -> [] in
+let with_activity_facts ?activity_text ?authored_text ~base_path item =
   let redaction =
     Keeper_chat_store_redaction.redaction_for ~base_dir:base_path ~keeper_name:item.keeper_name in
   let masked =
@@ -858,10 +850,10 @@ let with_activity_facts ?slack_activity_team_id ?activity_text ?authored_text ~b
         [authored_mentions_key, Yojson.Safe.to_string encoded]
   in
   let metadata = List.filter (fun (key, _) -> key <> authored_mentions_key) item.metadata in
-  { item with metadata = metadata @ team @ masked @ mentions; attachments }
+  { item with metadata = metadata @ masked @ mentions; attachments }
 
-let observe ?slack_activity_team_id ?activity_text ?authored_text ~base_path item =
-  match with_activity_facts ?slack_activity_team_id ?activity_text ?authored_text ~base_path item with
+let observe ?activity_text ?authored_text ~base_path item =
+  match with_activity_facts ?activity_text ?authored_text ~base_path item with
   | exception (Eio.Cancel.Cancelled _ as cancellation) -> raise cancellation
   (* Without the masked text the item would read as holding no secret, so it
      is refused like any other failed write. *)
@@ -887,8 +879,8 @@ let original_result = function
   | `Duplicate original -> Ok (`Duplicate original)
   | `Error detail -> Error detail
 
-let record_original ?slack_activity_team_id ?activity_text ?authored_text ~base_path item =
-  observe ?slack_activity_team_id ?activity_text ?authored_text ~base_path item
+let record_original ?activity_text ?authored_text ~base_path item =
+  observe ?activity_text ?authored_text ~base_path item
   |> original_result
 ;;
 

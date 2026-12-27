@@ -75,9 +75,9 @@ let resolve_channel_name ~writer ~clock ~base_dir ~(app : Server_slack_gateway_a
      | _ -> ());
     name
 
-let slack_attention_surface ~team_id ~channel_id ~channel_name ~thread_ts =
+let slack_attention_surface ~(app : Server_slack_gateway_app.gateway_app) ~channel_id ~channel_name ~thread_ts =
   Keeper_external_attention.Slack
-    { team_id; channel_id; channel_name; thread_ts }
+    { team_id = Some app.team_id; channel_id; channel_name; thread_ts }
 
 let slack_attention_key ~channel_id ~ts =
   Printf.sprintf "slack:%s:%s" (Server_slack_keeper_queue_entry.slack_conversation_id ~channel_id) ts
@@ -94,10 +94,10 @@ let attention_attachments files =
 
 (* Writes [item] once and gives back the row the log holds for its event:
    the first one, also when Slack sends the event again. *)
-let record_original_attention ?authored_text ~activity_team_id ~activity_text ~base_dir ~channel_id
+let record_original_attention ?authored_text ~activity_text ~base_dir ~channel_id
     (item : Keeper_external_attention.item) =
   match Keeper_external_attention.record_original ?authored_text
-          ?slack_activity_team_id:activity_team_id ~activity_text ~base_path:base_dir item with
+          ~activity_text ~base_path:base_dir item with
   | Ok (`Recorded original | `Duplicate original) -> Ok original
   | Error detail as failed ->
     Log.Server.warn "slack external attention record failed (channel=%s keeper=%s): %s"
@@ -161,20 +161,19 @@ let read_admission ~(app : Server_slack_gateway_app.gateway_app) ~sender_team_id
       | None | Some _ -> invalid ()
     in
     let+ viewing_context = nullable "viewing_context" in
-    Some { conversation; registration; is_app_mention; sender_team_id = writer; viewing_context }
+    { conversation; registration; is_app_mention; sender_team_id = writer; viewing_context }
   in
   match Slack_message_admission.fields metadata with
   | Error detail -> Server_slack_gateway_app.ingress_refusal detail
-  | Ok None -> Ok None
-  | Ok (Some (fields, registration)) -> read fields registration
+  | Ok (fields, registration) -> read fields registration
 
 (* [content] is what the Keeper reads, with a line per file; [text] is the
    message before those lines, which the timeline shows beside the files. *)
-let record_external_attention ~admission ~activity_team_id ~base_dir ~keeper_name ~team_id ~channel_id
+let record_external_attention ~(app : Server_slack_gateway_app.gateway_app) ~admission ~base_dir ~channel_id
     ~channel_name ~thread_ts ~ts ~user_id ~user_name ~content ~authored_text ~text ~files ~mentions_bot
     ~route ~urgency =
   let surface =
-    slack_attention_surface ~team_id ~channel_id ~channel_name ~thread_ts
+    slack_attention_surface ~app ~channel_id ~channel_name ~thread_ts
   in
   let conversation_id = Server_slack_keeper_queue_entry.slack_conversation_id ~channel_id in
   let dedupe_key = slack_attention_key ~channel_id ~ts in
@@ -182,7 +181,7 @@ let record_external_attention ~admission ~activity_team_id ~base_dir ~keeper_nam
   let item : Keeper_external_attention.item =
     { event_id
     ; dedupe_key
-    ; keeper_name
+    ; keeper_name = app.keeper_name
     ; conversation = { conversation_id; surface }
     ; external_message =
         Some { surface; message_id = ts; reply_to_message_id = thread_ts }
@@ -205,31 +204,31 @@ let record_external_attention ~admission ~activity_team_id ~base_dir ~keeper_nam
         [ "route", route
         ; "mentions_bot", string_of_bool mentions_bot
         ; "slack_channel_id", channel_id
+        ; "slack_team_id", app.team_id
         ]
-        @ metadata_opt "slack_team_id" team_id
         @ metadata_opt "slack_thread_ts" thread_ts
-        @ admission
+        @ admission_metadata ~app admission
     ; attachments = Some (attention_attachments files)
     }
   in
-  record_original_attention ~authored_text ~activity_team_id ~activity_text:text ~base_dir ~channel_id item
+  record_original_attention ~authored_text ~activity_text:text ~base_dir ~channel_id item
 
 (* A person's emoji on a message of this app's bot. It is no message, so
    [external_message] is [None]: the message it names is the Keeper's own,
    and nobody else is to be cited for it. The thread to answer in is kept on
    the surface. *)
-let record_reaction_attention ~admission ~activity_team_id ~base_dir ~keeper_name ~team_id ~channel_name
+let record_reaction_attention ~(app : Server_slack_gateway_app.gateway_app) ~admission ~base_dir ~channel_name
     ~root_ts ~user_name ~content ~urgency (reaction : Server_slack_reaction_turn.t) =
   let channel_id = reaction.channel_id in
   let dedupe_key = Server_slack_reaction_turn.attention_key reaction in
   let item : Keeper_external_attention.item =
     { event_id = Keeper_external_attention.event_id_of_dedupe_key dedupe_key
     ; dedupe_key
-    ; keeper_name
+    ; keeper_name = app.keeper_name
     ; conversation =
         { conversation_id = Server_slack_keeper_queue_entry.slack_conversation_id ~channel_id
         ; surface =
-            slack_attention_surface ~team_id ~channel_id ~channel_name ~thread_ts:(Some root_ts)
+            slack_attention_surface ~app ~channel_id ~channel_name ~thread_ts:(Some root_ts)
         }
     ; external_message = None
     ; source_label = State.channel
@@ -250,18 +249,18 @@ let record_reaction_attention ~admission ~activity_team_id ~base_dir ~keeper_nam
         ; "mentions_bot", string_of_bool false
         ; "slack_channel_id", channel_id
         ; "slack_thread_ts", root_ts
+        ; "slack_team_id", app.team_id
         ]
-        @ metadata_opt "slack_team_id" team_id
-        @ admission
+        @ admission_metadata ~app admission
     ; attachments = None
     }
   in
-  record_original_attention ~activity_team_id ~activity_text:content ~base_dir ~channel_id item
+  record_original_attention ~activity_text:content ~base_dir ~channel_id item
 
-let restore_original_source ~(app : Server_slack_gateway_app.gateway_app) ~team_id ~event_team_id ~channel_id ~thread_ts ~ts
+let restore_original_source ~(app : Server_slack_gateway_app.gateway_app) ~event_team_id ~channel_id ~thread_ts ~ts
     ~user_id ~sender_team_id
     (original : Keeper_external_attention.item) =
-  let* source = match original.conversation.surface, original.actor.actor_id, original.external_message with
+  let* channel_name = match original.conversation.surface, original.actor.actor_id, original.external_message with
     | Surface_ref.Slack surface, Some stored_user, Some message
       when String.equal original.keeper_name app.Server_slack_gateway_app.keeper_name
         && String.equal original.dedupe_key (slack_attention_key ~channel_id ~ts)
@@ -272,14 +271,11 @@ let restore_original_source ~(app : Server_slack_gateway_app.gateway_app) ~team_
         && String.equal stored_user user_id
         && surface.thread_ts = thread_ts
         && String.equal surface.channel_id channel_id
+        && surface.team_id = Some app.team_id
         && String.equal message.message_id ts
         && message.reply_to_message_id = thread_ts
-        && Surface_ref.equal message.surface original.conversation.surface
-        && (match team_id, surface.team_id with
-            | Some expected, Some observed -> String.equal expected observed
-            | Some expected, None -> String.equal expected app.Server_slack_gateway_app.team_id
-            | None, (Some _ | None) -> true) ->
-      Ok (surface.team_id, surface.channel_name)
+        && Surface_ref.equal message.surface original.conversation.surface ->
+      Ok surface.channel_name
     | (Surface_ref.Slack _ | Surface_ref.Dashboard _ | Surface_ref.Discord _
       | Surface_ref.Webhook _ | Surface_ref.Agent | Surface_ref.Broadcast | Surface_ref.Gate _),
       (Some _ | None), (Some _ | None) ->
@@ -288,16 +284,12 @@ let restore_original_source ~(app : Server_slack_gateway_app.gateway_app) ~team_
   let* mentioned = match List.filter (fun (key, _) -> String.equal key "mentions_bot") original.metadata with
     | [(_, "true")] -> Ok true | [(_, "false")] -> Ok false
     | [] | _ :: _ -> Server_slack_gateway_app.ingress_refusal "original Slack attention has no unique boolean mention fact" in
-  let* admission = read_admission ~app ~sender_team_id original.metadata in
   let* () =
-    match Keeper_external_attention.activity_channel original with
-    | Some (External_activity.Slack { team_id = observed })
-      when Option.for_all (fun expected -> observed = Some expected) event_team_id
-           && (Option.is_some admission || observed = Some app.Server_slack_gateway_app.team_id) -> Ok ()
-    | None | Some (Slack _ | Discord _ | Telegram | Imessage) ->
-      Server_slack_gateway_app.ingress_refusal "Slack event workspace differs from the original observation"
+    if Option.for_all (String.equal app.team_id) event_team_id then Ok ()
+    else Server_slack_gateway_app.ingress_refusal "Slack event workspace differs from the original observation"
   in
-  Ok (source, mentioned, admission)
+  let+ admission = read_admission ~app ~sender_team_id original.metadata in
+  channel_name, mentioned, admission
 
 let ambient_delivery_key (original : Keeper_external_attention.item) =
   let+ request_id = Keeper_chat_delivery_identity.Request_id.of_string original.event_id
@@ -307,9 +299,10 @@ let ambient_delivery_key (original : Keeper_external_attention.item) =
 (* [answer_user_id] and [answer_thread_ts] are the account and the thread the
    turn answers with. The writer stays on the transcript line. The result is
    [None] when the observation wakes nobody. *)
-let observe_original ~base_dir ~app ~registration ~keeper_name ~conversation ~team_id ~channel_id
+let observe_original ~base_dir ~(app : Server_slack_gateway_app.gateway_app) ~registration ~conversation ~channel_id
     ~ts ~user_id ~answer_user_id ~answer_thread_ts ~sender_team_id
     (original : Keeper_external_attention.item) =
+  let keeper_name = app.keeper_name in
   let* delivery_key = ambient_delivery_key original in
   let* appended = Keeper_chat_store.append_user_message_once
     ~base_dir ~keeper_name ~content:original.content_preview
@@ -331,7 +324,7 @@ let observe_original ~base_dir ~app ~registration ~keeper_name ~conversation ~te
     match Runtime_account_access.engine_keeper_admission keeper_name with
     | Registered_operator_keeper ->
       (* Only the transcript speaks for the verified writer. *)
-      let* channel = Server_slack_keeper_queue_entry.slack_continuation ~app ~registration ~conversation ~team_id ~channel_id
+      let* channel = Server_slack_keeper_queue_entry.slack_continuation ~app ~registration ~conversation ~channel_id
         ~thread_ts:answer_thread_ts ~user_id:answer_user_id ~sender_team_id:None
         |> Result.map_error (fun detail -> Gw.Retryable_refusal detail) in
       Server_connector_attention_delivery.deliver ~base_path:base_dir
@@ -344,10 +337,10 @@ let observe_original ~base_dir ~app ~registration ~keeper_name ~conversation ~te
   Slack_observability.record_ambient Slack_observability.Ambient_recorded;
   delivered
 
-let finish_ambient_original ~base_dir ~app ~registration ~keeper_name ~conversation ~team_id ~channel_id
+let finish_ambient_original ~base_dir ~app ~registration ~conversation ~channel_id
     ~thread_ts ~ts ~user_id ~sender_team_id original =
   let+ (_ : Server_connector_attention_delivery.delivered option) =
-    observe_original ~base_dir ~app ~registration ~keeper_name ~conversation ~team_id ~channel_id
+    observe_original ~base_dir ~app ~registration ~conversation ~channel_id
       ~ts ~user_id ~answer_user_id:user_id ~answer_thread_ts:thread_ts ~sender_team_id original
   in
   Gw.Durable_accepted

@@ -28,17 +28,14 @@ type message_admission =
   ; viewing_context : string option
   }
 
-val admission_metadata :
-  app:Server_slack_gateway_app.gateway_app -> message_admission -> (string * string) list
-
 val read_admission :
   app:Server_slack_gateway_app.gateway_app -> sender_team_id:string option ->
   (string * string) list ->
-  (message_admission option, Slack_gateway_state.ingress_refusal) result
+  (message_admission, Slack_gateway_state.ingress_refusal) result
 
 val record_external_attention :
-  admission:(string * string) list -> activity_team_id:string option -> base_dir:string ->
-  keeper_name:string -> team_id:string option -> channel_id:string ->
+  app:Server_slack_gateway_app.gateway_app -> admission:message_admission -> base_dir:string ->
+  channel_id:string ->
   channel_name:string option -> thread_ts:string option -> ts:string -> user_id:string ->
   user_name:string option -> content:string -> authored_text:string -> text:string ->
   files:Slack_gateway_state.inbound_file list -> mentions_bot:bool -> route:string ->
@@ -47,17 +44,19 @@ val record_external_attention :
 (** The durable attention producer of both the triggered and ambient lanes. *)
 
 val record_reaction_attention :
-  admission:(string * string) list -> activity_team_id:string option -> base_dir:string ->
-  keeper_name:string -> team_id:string option -> channel_name:string option ->
+  app:Server_slack_gateway_app.gateway_app -> admission:message_admission -> base_dir:string ->
+  channel_name:string option ->
   root_ts:string -> user_name:string option -> content:string ->
   urgency:Masc.Keeper_external_attention.urgency -> Server_slack_reaction_turn.t ->
   (Masc.Keeper_external_attention.item, string) result
 
 val restore_original_source :
-  app:Server_slack_gateway_app.gateway_app -> team_id:string option ->
+  app:Server_slack_gateway_app.gateway_app ->
   event_team_id:string option -> channel_id:string -> thread_ts:string option -> ts:string ->
   user_id:string -> sender_team_id:string option -> Masc.Keeper_external_attention.item ->
-  ((string option * string option) * bool * message_admission option, Slack_gateway_state.ingress_refusal) result
+  (string option * bool * message_admission, Slack_gateway_state.ingress_refusal) result
+(** The channel name, whether the message mentioned the bot, and the admission
+    saved with the first observation. *)
 
 val ambient_delivery_key :
   Masc.Keeper_external_attention.item ->
@@ -65,15 +64,15 @@ val ambient_delivery_key :
 
 val observe_original :
   base_dir:string -> app:Server_slack_gateway_app.gateway_app -> registration:string option ->
-  keeper_name:string -> conversation:Slack_gateway_state.conversation_kind option ->
-  team_id:string option -> channel_id:string -> ts:string -> user_id:string ->
+  conversation:Slack_gateway_state.conversation_kind option ->
+  channel_id:string -> ts:string -> user_id:string ->
   answer_user_id:string -> answer_thread_ts:string option -> sender_team_id:string option ->
   Masc.Keeper_external_attention.item ->
   (Server_connector_attention_delivery.delivered option, Slack_gateway_state.ingress_refusal) result
 
 val finish_ambient_original :
   base_dir:string -> app:Server_slack_gateway_app.gateway_app -> registration:string option ->
-  keeper_name:string -> conversation:Slack_gateway_state.conversation_kind option ->
-  team_id:string option -> channel_id:string -> thread_ts:string option -> ts:string ->
+  conversation:Slack_gateway_state.conversation_kind option ->
+  channel_id:string -> thread_ts:string option -> ts:string ->
   user_id:string -> sender_team_id:string option -> Masc.Keeper_external_attention.item ->
   (Slack_gateway_state.ingress_receipt, Slack_gateway_state.ingress_refusal) result

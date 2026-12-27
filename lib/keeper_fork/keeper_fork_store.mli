@@ -59,12 +59,6 @@ val dialogue_record :
   t option -> directory:string -> keeper:string -> operation:string -> (row option, error) result
 (** Read a prior native event even when this process has no supervisor. *)
 
-val ambiguous_slack :
-  t option -> directory:string -> keeper:string -> channel:string -> message:string ->
-  (bool, error) result
-(** Refuse a replay without a workspace when the same Slack channel
-    and message pair already belongs to a scoped fork. *)
-
 val panel_claimed :
   t option -> directory:string -> keeper:string -> event:string -> (bool, error) result
 (** Read even when no supervisor is installed. Never creates a database.

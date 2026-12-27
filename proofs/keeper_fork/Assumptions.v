@@ -144,12 +144,6 @@ Print Assumptions unreadable_reobserved.
 Print Assumptions one_followup.
 Print Assumptions coalesce_release.
 Print Assumptions quiet_after_followup.
-Print Assumptions alias_new_iff.
-Print Assumptions two_receipts_refused.
-Print Assumptions unknown_alias_refused.
-Print Assumptions alias_migration.
-Print Assumptions unrelated_time_collision.
-Print Assumptions native_keys_converge.
 Print Assumptions Composition.RoomTurn.next_iff.
 Print Assumptions Composition.RoomTurn.starts_in_a_quiet_room.
 Print Assumptions Composition.RoomTurn.skipped_observation.

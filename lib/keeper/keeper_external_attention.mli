@@ -154,22 +154,19 @@ val dedup_window_bytes : int
     window. *)
 
 val record_original :
-  ?slack_activity_team_id:string -> ?activity_text:string -> ?authored_text:string ->
+  ?activity_text:string -> ?authored_text:string ->
   base_path:string -> item -> ([ `Recorded of item | `Duplicate of item ], string) result
 (** Find the earliest event with this ID or append the new observation in
     one locked transaction. The complete log must decode. A damaged row or
     unfinished tail blocks admission. Sync the existing row on replay and
     return the stored observation including the original routing facts.
 
-    [slack_activity_team_id] labels the Slack activity receipt. If omitted,
-    the activity uses the item's workspace when known. [activity_text] is the
-    message as written, before the gateway added a line per file for the
-    Keeper; it defaults to [content_preview]. The item's routing identity and
-    text are stored as received; its files' names and media types are masked
-    with the Keeper's secrets. Its metadata also keeps a workspace that
-    differs from the item's, and [activity_text] masked with the Keeper's
-    secrets when that differs from [content_preview], for
-    {!activity_channel} and {!activity_text}. When supplied, [authored_text]
+    [activity_text] is the message as written, before the gateway added a
+    line per file for the Keeper; it defaults to [content_preview]. The item's
+    routing identity and text are stored as received; its files' names and
+    media types are masked with the Keeper's secrets. Its metadata also keeps
+    [activity_text] masked with the Keeper's secrets when that differs from
+    [content_preview], for {!activity_text}. When supplied, [authored_text]
     is the text before display-only material is added. Its redacted
     mention IDs are recorded once for the original event. A new item's
     persisted [received_at] is sampled under the admission lock, replacing

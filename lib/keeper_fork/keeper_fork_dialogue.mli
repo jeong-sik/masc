@@ -28,14 +28,11 @@ val address : route:route -> workspace:string -> channel:string -> speaker:strin
 val make : address -> uid:string -> digest:string -> source:Yojson.Safe.t -> (t, string) result
 val network : address -> string
 val operation : address -> string
-val slack_prefix : string
 val slack_operation : team:string -> channel:string -> message:string -> string
-val legacy_slack_operation : message:string -> string
-val slack_message_operation : team:string option -> channel:string -> message:string -> string
-(** The operation a Slack message becomes: named by workspace, channel and
-    timestamp when its workspace is known, by the timestamp alone when it is
-    not. The connector names its request with it and channel admission keeps
-    that name for the turn, so the receipt the connector holds finds the turn. *)
+(** The operation a Slack message becomes, named by the app's workspace, the
+    channel and the timestamp. The connector names its request with it and
+    the turn keeps that name, so the receipt the connector holds finds the
+    turn. *)
 val discord_operation : message:string -> string
 val is_channel_operation : string -> bool
 val key : address -> string Keeper_fork_laws.conversation_key

@@ -900,7 +900,13 @@ let the_preview_follows_a_login () =
 
 let what_the_server_reads () =
   with_installation (fun t ->
-    let check label expected (reply : reply) = Alcotest.(check int) (label ^ ": " ^ reply.body) expected reply.status in
+    let check label expected (reply : reply) =
+      Alcotest.(check int) (label ^ ": " ^ reply.body) expected reply.status;
+      Alcotest.(check (list string))
+        (label ^ ": a 401 says what the server takes, and nothing else does")
+        (if expected = 401 then [ "Bearer" ] else [])
+        (all "www-authenticate" reply)
+    in
     let b = fresh_browser () in
     check "a start from another origin" 403 (start t ~headers:[ "Origin", "https://evil.example" ] b []);
     check "a start with no origin" 403 (start t ~headers:[] b []);

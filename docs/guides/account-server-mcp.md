@@ -111,7 +111,10 @@ credential on its own. A read-only PAT lists the `masc_my_*` tools and is
 refused at the call, for example `masc_my_keepers` with `the scope of the PAT
 does not allow manage_own_keeper`. The server's own tools are on the list too.
 A token with `read_state` calls the tools that need only `read_state`, such as
-`masc_board_list`, `masc_wiki_read` and `masc_status`.
+`masc_board_list`, `masc_wiki_read` and `masc_status`. No token calls a tool
+that needs the Admin's permission, such as `masc_keeper_up`, whatever its scope
+and whoever made it: the refusal says that a PAT does not get `CanAdmin`. An
+Admin does that work in the dashboard.
 
 ## Connect a client
 
@@ -454,7 +457,7 @@ Keeper effect, has no `code`.
   subscription while one runs is refused, and so are a new conversation of
   a Keeper whose current conversation is on that subscription and the
   deletion of a conversation that began on it.
-- **No OAuth.** A 401 carries no `WWW-Authenticate` challenge and the
-  server publishes no protected resource metadata, so a client that
-  connects only through MCP OAuth cannot connect. Use a client that sends a
-  bearer header.
+- **No OAuth.** A 401 carries `WWW-Authenticate: Bearer`, which names no
+  authorization server, and the server publishes no protected resource
+  metadata, so a client that connects only through MCP OAuth cannot connect.
+  Use a client that sends a bearer header.

@@ -413,7 +413,7 @@ export function pianoRoll(container, palette, actions) {
     }
   }
   function redraw() {
-    if (!state) return
+    if (!state || container.hidden) return
     const result = paint(canvas)
     if (!result) return
     const { ctx, width, height } = result,
@@ -697,7 +697,7 @@ export function pianoRoll(container, palette, actions) {
   }
   function position(value) {
     tick = value
-    if (!painted) return
+    if (!painted || container.hidden) return
     const { beat, gutter } = painted
     head.hidden = tick < state.first || tick >= state.first + state.beats * state.ppq
     head.style.left = gutter + ((tick - state.first) / state.ppq) * beat + 'px'

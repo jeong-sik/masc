@@ -150,7 +150,10 @@ export function scoreSurface(host, actions) {
   }
   function draw(next) {
     const changed = !state || state.song.id !== next.song.id || state.track.id !== next.track.id
-    const resized = state && (state.scale !== next.scale || width !== host.clientWidth || state.profile !== next.profile)
+    // A selection updates the toolbar and the editor in the same event.
+    // ResizeObserver supplies the new width after their layout is final.
+    const resized = state && (state.scale !== next.scale || state.profile !== next.profile ||
+      !pointing && width !== host.clientWidth)
     const rebuild = changed || resized || state.pages !== next.pages || state.bars !== next.bars ||
       state.track !== next.track || state.fretboard !== next.fretboard || state.instrument !== next.instrument ||
       state.sections !== next.sections || state.song.midi !== next.song.midi || state.song.ppq !== next.song.ppq ||
@@ -256,7 +259,8 @@ export function scoreSurface(host, actions) {
   })
   on('pointerup', e => {
     if (!drag || drag.id !== e.pointerId) return
-    const start = drag, at = point(e), movedAway = start.moved || moved(e)
+    const start = drag, movedAway = start.moved || moved(e)
+    const at = movedAway ? point(e) : start
     cancel()
     if (start.part !== 'ruler' && !start.margin) activePart = start.part
     if (movedAway && start.note) {

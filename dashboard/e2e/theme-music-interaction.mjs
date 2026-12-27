@@ -138,16 +138,26 @@ export async function checkInteraction(page, app, directory) {
   await end.waitFor()
   // A locator click would scroll the page on its own. Check the actual
   // position and the hit target before giving Playwright that chance.
-  const hit = await notes.last().evaluate(node => {
-    const { x, y, width, height } = node.getBoundingClientRect()
-    const target = document.elementFromPoint(x + width / 2, y + height / 2)
-    return { visible: node.contains(target), id: node.dataset.noteId }
+  const lastHit = () => notes.last().evaluate(node => {
+    const view = node.closest('[data-el=paper]')
+    const bounds = node.getBoundingClientRect()
+    const x = bounds.x + bounds.width / 2, y = bounds.y + bounds.height / 2
+    const target = document.elementFromPoint(x, y)
+    return { visible: node.contains(target), id: node.dataset.noteId, x, y,
+      top: view.scrollTop, height: view.clientHeight, total: view.scrollHeight,
+      document: node.closest('[data-el=document]').scrollTop }
   })
+  const hit = await lastHit()
   assert(hit.visible)
   assert.notEqual(firstId, hit.id)
-  await notes.last().click()
+  await page.mouse.click(hit.x, hit.y)
   assert.equal(await end.evaluate(node => node.classList.contains('is-selected')), true)
-  assert.equal(await paper.evaluate(el => el.scrollTop), top)
+  const picked = await lastHit()
+  console.info('MUSIC_END', JSON.stringify({ hit, picked, top, length, visible }))
+  assert.equal(picked.id, hit.id)
+  assert.equal(hit.top, top)
+  assert.equal(picked.top, top)
+  assert.equal(picked.y, hit.y)
   await app.locator('[data-tool=clear]').click()
   assert.equal(await paper.locator('.is-picked, [data-bar].is-selected').count(), 0)
   assert.equal((await wheel(page, paper, -100000))[0], 0)

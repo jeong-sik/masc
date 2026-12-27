@@ -56,7 +56,7 @@ const TOLD: Readonly<Record<Odd['why'], readonly [Loss['outcome'], string]>> = {
 }
 const RAISED: Readonly<Record<Raised['as'], string>> = { whole: 'It', ground: 'What it is filled with', mask: 'What it is cut out by', shadow: 'Its shadow inside' }
 const SOFTER: Readonly<Record<Pictured['as'], (dots: number) => string>> = {
-  itself: dots => `This picture has ${dots} dots to an inch there. One with more px is sharper on paper, up to 300.`,
+  itself: dots => `This picture has ${dots} dots to an inch there. One with more px is sharper on paper, up to 300, unless it is turned in space.`,
   ground: dots => `Its ground is a picture there with ${dots} dots to an inch.`,
   mask: dots => `What it is cut out by is a picture there with ${dots} dots to an inch.`,
   letter: dots => `Its emoji are pictures there with ${dots} dots to an inch.`,

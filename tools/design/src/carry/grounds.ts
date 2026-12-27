@@ -213,7 +213,9 @@ sink.uses = [shown, blursOf, dotsBeside, sinkIn]
  * border with the colours of a gradient, all of the box was seen.
  */
 async function maskOf(style: CSSStyleDeclaration): Promise<{ readonly address: string; readonly dots: number } | undefined> {
-  const PARTS = ['image', 'size', 'position', 'repeat', 'origin', 'clip', 'mode', 'composite'], images = listed(style.maskImage), ways = listed(style.maskComposite), { whole: [width = 0, height = 0] } = boxOf(style)
+  const PARTS = ['image', 'size', 'position', 'repeat', 'origin', 'clip', 'mode', 'composite'], images = listed(style.maskImage), ways = listed(style.maskComposite)
+  // A box is painted from one whole px to another.
+  const [width = 0, height = 0] = boxOf(style).whole.map(Math.round)
   // One that stands in the page itself cannot be taken along.
   if (images.slice(1).every((_, i) => ways[i % ways.length] === 'add') || images.some(image => image.startsWith('url("#')) || !(width > 0 && height > 0)) return undefined
   return pictureOf(`box-sizing:border-box;border:solid #0000;border-width:${style.borderWidth};padding:${style.padding};background:#000;${PARTS.map(name => `mask-${name}:${style.getPropertyValue(`mask-${name}`)}`).join(';')}`, { width, height }, {})

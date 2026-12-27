@@ -67,7 +67,7 @@ function joined(findings: readonly Finding[]): Told[] {
 
 /** How far it went to the right and down, or how much wider and higher it is. */
 const stepsOf = (what: What): readonly number[] => ('text' in what ? [] : 'right' in what ? [what.right, what.down] : [delta(what.wide), delta(what.high)])
-const farOf = ({ what }: Finding) => ('text' in what ? [what.always ?? '', what.text].flat().join(' ') : stepsOf(what).map(Math.round).join(' '))
+const farOf = ({ what }: Finding) => ('text' in what ? [what.enclosed ?? 0, what.always ?? '', what.text].flat().join(' ') : stepsOf(what).map(Math.round).join(' '))
 
 /** A finding with its place among all, and all that was written that it leads back to. `pushed` is what moved or grew because something else did. */
 type Led = Told & { readonly i: number; readonly because: readonly string[]; readonly roots: string; readonly pushed: boolean }
@@ -97,10 +97,14 @@ const grouped = (way: Way): Pick<Group, 'keys' | 'because' | 'rooted' | 'itself'
 })
 function groupOf(way: Way): Group {
   const first = way[0]!
-  return {
+  const group = {
     ...grouped(way), kind: first.kind, key: moves(first) ? `${first.thing!.mark} ${first.kind}` : first.key, things: way.flatMap(f => f.thing ?? []),
     who: first.who ?? '', always: 'text' in first.what ? first.what.always ?? '' : '', said: said(way.map(f => f.what)),
   }
+  // Count only what came or went with each element. The quoted words may say the same thing.
+  if (!('text' in first.what) || !first.what.enclosed) return group
+  const n = first.what.enclosed, count = `with ${n} element${n > 1 ? 's' : ''} in ${way.length > 1 ? 'each' : 'it'}`
+  return first.thing?.is ? { ...group, said: [...group.said, count] } : { ...group, always: `${group.always}, ${count}` }
 }
 
 /** The order of the page. Those that the first frame does not have come last. */
@@ -173,7 +177,7 @@ function spotsOf({ frame, laid: { things, boxes: { holder } } }: Framed, marks: 
   return [...all].flatMap(t => { const node = t[side]?.node; return node?.w && node.h && !isHeld(t) ? [{ frame, x: node.x, y: node.y, width: node.w, height: node.h }] : [] })
 }
 
-const plural = (text: string) => text.replace(/^(is|was|says|has)\b/, verb => ({ is: 'are', was: 'were', says: 'say', has: 'have' })[verb] ?? verb).replace(/(, with \d+ elements?) in it\b/, '$1 in each')
+const plural = (text: string) => text.replace(/^(is|was|says|has)\b/, verb => ({ is: 'are', was: 'were', says: 'say', has: 'have' })[verb] ?? verb)
 
 /** What is said of the element `of` alone does not name it: that is for whoever tells of nothing but it. */
 export function lines(frames: readonly Framed[], of?: string): Changed[] {

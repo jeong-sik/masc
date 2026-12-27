@@ -178,7 +178,7 @@
   gap: var(--sp-3);
 }
 
-.pb-plan-sheet :is(input, select, textarea) {
+.pb-plan-sheet :is(input:not([type="checkbox"]), select, textarea) {
   color: var(--pb-ink);
   font: inherit;
   min-height: 2.5rem;
@@ -275,6 +275,121 @@
   color: var(--pb-orange);
 }
 
+.pb-plan-sheet .pb-plan-pick {
+  min-height: 2rem;
+  height: auto;
+  justify-content: space-between;
+  gap: var(--sp-1) var(--sp-2);
+  flex-wrap: wrap;
+  font-size: var(--fs-13);
+  white-space: normal;
+  text-align: start;
+  padding-block: var(--sp-1);
+}
+
+.pb-plan-pick span:first-child {
+  font-weight: 650;
+  color: var(--pb-ink);
+}
+
+.pb-plan-missing,
+.pb-plan-trial {
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--pb-hairline-strong);
+  border-radius: 8px;
+  background: var(--pb-surface-subtle);
+}
+
+.pb-plan-missing > summary {
+  color: var(--pb-ink);
+  font-weight: 600;
+}
+
+.pb-plan-missing > div,
+.pb-plan-trial li {
+  border-top: 1px solid var(--pb-hairline);
+  padding-block: var(--sp-2);
+}
+
+.pb-plan-missing > div {
+  display: grid;
+  justify-items: start;
+  gap: var(--sp-1);
+}
+
+.pb-plan-missing small {
+  font-size: var(--fs-13);
+  color: var(--pb-ink-soft);
+}
+
+.pb-plan-trial {
+  display: grid;
+  gap: var(--sp-2);
+  grid-template-columns: minmax(0, 1fr);
+  padding-block: var(--sp-3);
+}
+
+.pb-plan-trial ul {
+  list-style: none;
+  padding: 0;
+}
+
+.pb-plan-trial select {
+  background: var(--pb-surface);
+}
+
+.pb-plan-diff [data-selected] {
+  position: relative;
+}
+
+.pb-plan-diff [data-selected="false"] {
+  background: var(--pb-surface-subtle);
+}
+
+.pb-plan-sheet .pb-plan-toggle {
+  display: flex;
+  align-items: center;
+  align-self: start;
+  gap: var(--sp-2);
+  cursor: pointer;
+}
+
+/* The entire change row toggles its native checkbox. */
+.pb-plan-toggle::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
+.pb-plan-toggle input {
+  position: relative;
+  z-index: 1;
+  margin: 0;
+  width: 1.125rem;
+  height: 1.125rem;
+  accent-color: var(--pb-primary, var(--pb-orange));
+  cursor: pointer;
+}
+
+.pb-plan-diff [data-selected]:focus-within {
+  outline: 2px solid var(--pb-blue);
+  outline-offset: -2px;
+}
+
+.pb-plan-diff li > .pb-plan-cites {
+  grid-column: 1 / -1;
+  border-inline-start: 2px solid var(--pb-blue);
+  padding-inline-start: var(--sp-2);
+  margin-top: var(--sp-1);
+  white-space: pre-wrap;
+}
+
+.pb-plan-cites b,
+.pb-plan-missing b {
+  color: var(--pb-ink);
+  font-size: var(--fs-13);
+}
+
 .ap-shell[data-mobile="true"] .pb-plan-sheet {
   padding: var(--sp-3);
   gap: var(--sp-2);
@@ -297,7 +412,7 @@
   margin-inline: calc(-1 * var(--sp-2));
 }
 
-.ap-shell[data-mobile="true"] .pb-plan-sheet :is(button, select, input, a.pb-btn) {
+.ap-shell[data-mobile="true"] .pb-plan-sheet :is(button, select, input:not([type="checkbox"]), a.pb-btn) {
   min-height: var(--mobile-touch-target-min);
 }
 

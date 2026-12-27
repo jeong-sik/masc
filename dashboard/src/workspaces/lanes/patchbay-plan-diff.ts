@@ -1,3 +1,4 @@
+import type { PlanLine } from '../../api/patchbay-plan-wire'
 import { html } from '../../lib/html'
 import {
   describeCableFlow, humanFilterLabel, humanGateLabel, WAKE_OPTIONS, type PatchbayCable, type PatchbayPatch,
@@ -9,6 +10,12 @@ export function ConnectionChanges(props: {
   readonly groups: ReadonlyMap<string, string>
   readonly added: readonly PatchbayCable[]
   readonly removed: readonly PatchbayCable[]
+  readonly pick?: {
+    readonly selected: ReadonlySet<string>
+    readonly sources: ReadonlyMap<string, readonly PlanLine[]>
+    readonly disabled: boolean
+    readonly toggle: (id: string) => void
+  }
 }) {
   const byId = (doc: PatchbayPatch) => new Map(doc.utilities.map((u) => [u.id, u]))
   const current = byId(props.patch)
@@ -16,11 +23,20 @@ export function ConnectionChanges(props: {
   const rows = (operation: 'add' | 'remove', changes: readonly PatchbayCable[]) => changes.map((cable) => {
     const utilities = operation === 'add' ? current : previous
     const wake = WAKE_OPTIONS.find((option) => option.mode === cable.wake)
+    const name = operation === 'add' ? '추가' : '제거'
+    const flow = describeCableFlow(cable, props.groups, utilities)
+    const pick = props.pick
     return html`
-      <li key=${operation + cable.id} data-change=${operation}>
-        <span className="pb-plan-operation">${operation === 'add' ? '추가' : '제거'}</span>
+      <li key=${operation + cable.id} data-change=${operation} data-selected=${pick?.selected.has(cable.id)}>
+        ${pick ? html`
+          <label className="pb-plan-toggle">
+            <input type="checkbox" aria-label=${name + ' · ' + flow} checked=${pick.selected.has(cable.id)}
+              disabled=${pick.disabled} onChange=${() => pick.toggle(cable.id)} />
+            <span className="pb-plan-operation">${name}</span>
+          </label>
+        ` : html`<span className="pb-plan-operation">${name}</span>`}
         <div>
-          <strong>${describeCableFlow(cable, props.groups, utilities)}</strong>
+          <strong>${flow}</strong>
           <div>${[wake?.label ?? cable.wake, humanFilterLabel(cable.whenFilter),
             cable.excludeActor ? '행위자 제외' : null,
             cable.gate !== null ? humanGateLabel(cable.gate, props.groups) : null,
@@ -28,6 +44,13 @@ export function ConnectionChanges(props: {
             cable.judge ? `심판 ${cable.judge}` : null].filter(Boolean).join(' · ')}</div>
         </div>
         <code><span>${cable.fromJack}</span> <span>→ ${cable.toJack}</span></code>
+        ${pick && html`
+          <div className="pb-plan-cites">
+            ${pick.sources.get(cable.id)?.map(line => html`
+              <p key=${line.id}><b>요청 ${line.id}</b> ${line.text}</p>
+            `)}
+          </div>
+        `}
       </li>
     `
   })

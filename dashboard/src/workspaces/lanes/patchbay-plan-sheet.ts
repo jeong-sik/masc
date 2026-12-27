@@ -15,6 +15,7 @@ import { useDialogWhileMounted } from './patchbay-dialog'
 import { currentPatchEdit, samePatchAuthority } from './patchbay-edit-rights'
 import { createEmptyPatch, nextUniqueSlug, renderPatchToml, type PatchbayPatch } from '../../patchbay/patchbay-model'
 import { goalPlan, readCheckedPlan } from './patchbay-plan'
+import { PlanSelection } from './patchbay-plan-selection'
 import {
   continuation, PlanConversation, revisit, writtenPlan,
   type Conversation, type PlanPage, type PlanSuggestion, type PlanTurn,
@@ -31,6 +32,7 @@ export interface PlanActionProps {
   readonly stored: PatchbayPatch | null
   readonly groups: ReadonlyMap<string, string>
   readonly goals: readonly GoalItem[]
+  readonly keepers: readonly string[]
   readonly taken: readonly string[]
   readonly planner: PatchPlanner
   readonly view: NonNullable<PatchbayTransport['viewDraft']>
@@ -266,9 +268,10 @@ function PlanSheet(props: SheetProps) {
     const written = ownText()
     close(!stale && isEpochCurrent(epoch) && written ? { id, text: written, origin } : null)
   }
-  const apply = () => {
-    if (page !== 'review' || !reviewing || text.trim() || problem || operation.inFlight() || !isEpochCurrent(epoch)) return
-    props.apply(last.change.patch)
+  const apply = (patch: PatchbayPatch) => {
+    if ((page !== 'review' && page !== 'selection') || !reviewing || text.trim() || problem
+      || operation.inFlight() || !isEpochCurrent(epoch)) return
+    props.apply(patch)
     close(null)
   }
 
@@ -278,7 +281,8 @@ function PlanSheet(props: SheetProps) {
       <div className="pb-role-sheet pb-plan-sheet" ref=${panel} tabIndex=${-1}>
         <header>
           <div>
-            <h2 className="pb-sheet-title">${page === 'history' ? '대화 기록' : page === 'difference' ? '이번 수정' : 'AI로 연결'}</h2>
+            <h2 className="pb-sheet-title">${page === 'history' ? '대화 기록' : page === 'difference' ? '이번 수정'
+              : page === 'selection' ? '계획 대조' : 'AI로 연결'}</h2>
             <div className="pb-plan-step" aria-label="진행 순서">
               <span aria-current=${!last ? 'step' : undefined}>1 계획</span> →
               <span aria-current=${last ? 'step' : undefined}>2 검토</span> →
@@ -287,6 +291,13 @@ function PlanSheet(props: SheetProps) {
           </div>
           <button className="pb-btn" type="button" onClick=${pause}>닫기</button>
         </header>
+        ${page === 'selection' && reviewing && runtime ? html`
+          <${PlanSelection} plan=${last.change} account=${account} runtimeId=${runtime.id}
+            revision=${origin.revision} groups=${groups} keepers=${props.keepers} goals=${goals}
+            planner=${planner} view=${props.view} problem=${problem} writing=${!!text.trim()}
+            reject=${reject} cancel=${() => show('review')} apply=${apply}
+            reuse=${(line: string) => { append(line); show('review') }} />
+        ` : html`
         <div ref=${content} className="pb-plan-body">
           ${last && runtime ? html`
             <${PlanConversation} turns=${turns} draft=${draft} groups=${groups}
@@ -309,9 +320,10 @@ function PlanSheet(props: SheetProps) {
               ` : html`<p>편집 중인 패치 · <strong>${draft.name || draft.id}</strong></p>`}
               <label>작업 계획서
                 <textarea rows="4" disabled=${busy} value=${text}
-                  placeholder="어떤 일이 생기면 누가 무엇을 받아야 하나요? 예를 들어 작업이 제출되면 리뷰 그룹에서 한 명에게 전달해 주세요."
+                  placeholder=${'작업을 제출하면 리뷰 그룹에서 한 명에게 전달해 주세요.\n완료하면 담당자에게 알려 주세요.'}
                   onChange=${(event: ChangeEvent<HTMLTextAreaElement>) => write(event.currentTarget.value)} />
               </label>
+              <p className="pb-plan-note">요청을 한 줄씩 쓰면 연결별로 근거를 확인하기 쉽습니다.</p>
               <div className="pb-plan-sources">
                 <button className="pb-btn" type="button" disabled=${busy}
                   onClick=${() => fileInput.current?.click()}>텍스트 파일 추가</button>
@@ -391,10 +403,11 @@ function PlanSheet(props: SheetProps) {
             </button>
             ${reviewing && html`
               <button type="button" className=${text.trim() ? 'pb-btn' : 'pb-btn pb-btn--primary'}
-                disabled=${!!problem || busy || !!text.trim()} onClick=${apply}>초안에 반영</button>
+                disabled=${!!problem || busy || !!text.trim()} onClick=${() => apply(last.change.patch)}>초안에 반영</button>
             `}
           `}
         </footer>
+        `}
       </div>
     </dialog>
   `

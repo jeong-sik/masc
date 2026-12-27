@@ -62,7 +62,36 @@ export async function checkConcert(page, studio, dialog, pick, action, control, 
   await pick('undo').click()
   assert(await pick('undo').isDisabled())
   assert.deepEqual(await read(), initial)
+  // A B instrument writes a concert E as F. Check the actual key glyphs
+  // in both views as well as the pitches after downloading the GP copy.
+  await tab('track').click()
+  await control('trackPitch').selectOption({ value: '11' })
+  await control('trackOctave').selectOption({ value: '3' })
+  await action('setTrack').click()
+  await tab('view').click()
+  await pick('profile').selectOption('score')
+  await dialog.locator('[data-view=flow]').selectOption('row')
+  assert.equal(await flats(paper), 5)
+  const bPart = importer.ScoreLoader.loadScoreFromBytes(await read()).tracks[0].staves[0]
+  const bNote = bPart.bars[0].voices[0].beats[0].notes[0]
+  assert.deepEqual([bPart.displayTranspositionPitch, bPart.bars[0].keySignature, bNote.realValue,
+    bNote.displayValueWithoutBend, bNote.fret], [-1, -5, 64, 65, 0])
+  await toggle.check()
+  assert.equal(await flats(paper), 0)
+  await pick('print').click()
+  if (!await output('concert').isVisible()) await output('toggle').click()
+  await output('last').fill('1')
+  await preview.locator('svg g[data-last-bar="1"]').waitFor({ state: 'attached' })
+  assert.equal(await flats(preview), 0)
+  await output('concert').uncheck()
+  assert.equal(await flats(preview), 5)
+  await output('close').click()
+  await toggle.uncheck()
+  await dialog.locator('[data-view=flow]').selectOption('page')
+  await pick('undo').click()
+  assert(await pick('undo').isDisabled())
+  assert.deepEqual(await read(), initial)
   await pick('profile').selectOption('score-tab')
   await pick('beat').selectOption({ value: '0' })
-  console.info(size, 'GP written F sharp, sounding E, two concert flats and independent print preference')
+  console.info(size, 'GP concert and written keys on screen and in print, including a B part in five flats')
 }

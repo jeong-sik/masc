@@ -19,51 +19,11 @@ let history_now ~base_path =
   , answer shared.Model_inference_metrics_kept.reading )
 ;;
 
+(* Goes over every kept row, so it is a pool job. *)
 let next_change ~base_path ~after =
-  match Model_inference_metrics_kept.peek_shared ~base_path ~window_minutes with
-  | None -> None
-  | Some kept -> Model_inference_metrics_kept.next_change kept ~window_minutes ~after
-;;
-
-let install ~sw ~clock ~(config : Workspace.config) =
-  let announce () =
-    Workspace_dataset_event.announce Workspace_dataset_event.Runtime_metrics
-  in
-  let own_masc_root = Common.masc_dir_from_base_path ~base_path:config.base_path in
-  Cost_ledger_row_signal.install (fun ~masc_root ->
-    if String.equal masc_root own_masc_root then announce ());
-  let kept_rows = Change_signal.create () in
-  Model_inference_metrics_kept.install_shared_observer
-    (fun ~base_path ~window_minutes:updated_window ->
-      if updated_window = window_minutes && String.equal base_path config.base_path
-      then Change_signal.announce kept_rows);
-  Eio.Fiber.fork_daemon ~sw (fun () ->
-    let rec watch () =
-      (* Goes over every kept row, each time one row leaves. A reading kept
-         meanwhile stays announced, so the wait below ends at once. *)
-      let after = Eio.Time.now clock in
-      let next =
-        Pool_work.submit
-          (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
-             next_change ~base_path:config.base_path ~after))
-      in
-      (match next with
-       | None -> Change_signal.await kept_rows
-       | Some at ->
-         (match
-            Eio.Fiber.first
-              (fun () ->
-                Change_signal.await kept_rows;
-                `Kept_rows_changed)
-              (fun () ->
-                Eio.Time.sleep_until clock at;
-                `Left_window)
-          with
-          (* The row can have left while the job above waited for a worker, and
-             the next look counts only rows still to leave. *)
-          | `Kept_rows_changed -> if at <= Eio.Time.now clock then announce ()
-          | `Left_window -> announce ()));
-      watch ()
-    in
-    watch ())
+  Pool_work.submit
+    (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
+       Option.bind
+         (Model_inference_metrics_kept.peek_shared ~base_path ~window_minutes)
+         (Model_inference_metrics_kept.next_change ~window_minutes ~after)))
 ;;

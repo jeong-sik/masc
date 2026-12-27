@@ -1,0 +1,38 @@
+foundation wheel-shadow-wall "read in an underpass, one hand holding a bike with a flat tyre"
+screen = 360px..1440px
+colour
+  paper        = oklch(0.81 0.078 168)
+  shade        = oklch(0.38 0.058 178)        because 벽에 공구마다 자리 그림자가 그려져 있어서 빠진 공구가 바로 보여요
+  ink          = oklch(0.2 0.03 185)
+  steel        = oklch(0.975 0.008 168)
+  steel.mid    = mix(steel, shade, 30%)
+  grip         = mix(paper, shade, 42%)
+  accent       = oklch(0.69 0.19 43)          because 오시는 분들은 대부분 펑크 나서 오세요: only the tool for that job has a colour
+  accent.deep  = oklch(0.57 0.17 38)
+type
+  title.face   = "Black Han Sans", "IBM Plex Sans KR", sans-serif
+  text.face    = "IBM Plex Sans KR", sans-serif
+  title.weight = 400
+  head.weight  = 700
+  text.weight  = 500
+  title.lead   = 1
+  text.lead    = 1.55
+scale
+  text.size    = 17px..20px
+  lead.size    = 22px..32px
+  head.size    = 44px..60px
+  title.size   = 84px..140px
+  big.size     = 205px..340px                 because 오시는 분들은 대부분 출퇴근하다가 펑크 나서 끌고 오세요
+space
+  minute       = 12px..18px                   because 15분, 30분, 20분, 20분: a tool hangs as long as its wait
+  nail         = 14px..30px
+  edge         = 16px..56px
+  gap.tight    = 6px..8px
+  gap          = 16px..24px
+  gap.wide     = 24px..40px
+  gap.section  = 60px..92px
+keep contrast(ink, paper) >= 7                because 굴다리에서 휴대폰으로 찾아보시더라고요
+keep contrast(shade, paper) >= 3.5            because 빠진 공구가 바로 보여요
+keep area(accent) <= 2%                       because one job of five carries the colour
+keep sizes <= 5
+keep boxes = 0

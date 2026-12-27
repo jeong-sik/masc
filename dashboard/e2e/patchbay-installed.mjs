@@ -60,17 +60,40 @@ async function measurePanels(readback, baseline) {
       const controls = [...root.querySelectorAll('input, textarea, select, button')]
         .filter(node => node.getClientRects().length > 0)
       const clipped = []
+      const fields = []
       for (const el of controls) {
         const box = el.getBoundingClientRect()
         if (box.left < 0 || box.right > innerWidth || box.left < rect.left || box.right > rect.right) {
           clipped.push({ tag: el.tagName, left: box.left, right: box.right, width: box.width })
         }
+        if (!el.matches('input[type="text"],input[type="number"],select')) continue
+        const label = el.labels[0]
+        const caption = [...label.childNodes].find(node => node.nodeType === Node.TEXT_NODE && node.textContent.trim())
+        const range = document.createRange()
+        range.selectNodeContents(caption)
+        const text = range.getBoundingClientRect()
+        const probe = document.createElement('span')
+        probe.textContent = caption.textContent.trim()
+        probe.style.cssText = 'position:absolute;visibility:hidden;white-space:nowrap;width:max-content'
+        label.append(probe)
+        const textWidth = probe.getBoundingClientRect().width
+        probe.remove()
+        let choiceWidth = null
+        if (el instanceof HTMLSelectElement) {
+          const intrinsic = el.cloneNode(false)
+          intrinsic.append(el.selectedOptions[0].cloneNode(true))
+          intrinsic.style.cssText = 'position:absolute;visibility:hidden;width:max-content;max-width:none'
+          label.append(intrinsic)
+          choiceWidth = intrinsic.getBoundingClientRect().width
+          intrinsic.remove()
+        }
+        fields.push({ kind: el.type, width: box.width, caption: text.width, textWidth, choiceWidth })
       }
       return {
         viewport: innerWidth, left: rect.left, right: rect.right, width: rect.width,
         rootOverflow: document.documentElement.scrollWidth - innerWidth,
         groupOverflow: root.scrollWidth - root.clientWidth,
-        controls: controls.length, clipped,
+        controls: controls.length, clipped, fields,
       }
     })
     evidence.layouts.push({ ...item, phase })
@@ -115,6 +138,16 @@ async function measurePanels(readback, baseline) {
       await measure(editor, width, 'initial')
       await capture('panel-' + width)
     }
+    stage = 'rename-and-restore-panel'
+    const first = row(panels[0].id)
+    const name = first.getByRole('textbox', { name: '자리 이름' })
+    const initial = await name.inputValue()
+    await name.fill(initial + '-edit')
+    await name.press('Tab')
+    assert.equal(await name.inputValue(), initial + '-edit')
+    assert.ok(await first.getByTestId('pb-judge-order').evaluate(el => el === document.activeElement))
+    await name.fill(initial)
+    assert.equal(await name.inputValue(), initial)
     stage = 'compare-connected-and-unwired-seats'
     await editor.getByTestId('pb-add-panel-' + final.fusionPreset).click()
     assert.equal(await rows.count(), seats.length + 1)
@@ -144,6 +177,11 @@ async function measurePanels(readback, baseline) {
       assert.equal(item.rootOverflow, 0)
       assert.equal(item.groupOverflow, 0)
       assert.equal(item.clipped.length, 0)
+      assert.ok(item.fields.length > 0)
+      for (const field of item.fields) {
+        assert.ok(field.caption >= field.textWidth)
+        if (field.choiceWidth !== null) assert.ok(field.width >= field.choiceWidth)
+      }
     }
     evidence.passed = true
     stage = saved

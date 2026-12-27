@@ -6,6 +6,7 @@
  * which makes the look a file of its own.
  */
 
+import { lineOrders, type LineOrder } from './line-order'
 import { PICTURE_NAMES } from '../lib/picture-names'
 import type { LookId } from '../lib/flow-view-ids'
 import btop from './btop/small.webp'
@@ -28,6 +29,7 @@ import dusk from './dusk/small.webp'
 export type { LookId }
 
 export interface LookEntry {
+  readonly order: LineOrder
   readonly name: string
   readonly ground: string
   /** Readable on `ground`, also at 70% of its strength. */
@@ -42,6 +44,7 @@ export interface LookEntry {
 export const LOOKS: Readonly<Record<LookId, LookEntry>> = {
   glass: {
     name: PICTURE_NAMES.glass.ko,
+    order: lineOrders.volume,
     ground: 'oklch(0.17 0.032 325)',
     ink: 'oklch(0.92 0.03 82)',
     accent: 'oklch(0.83 0.14 78)',
@@ -50,6 +53,7 @@ export const LOOKS: Readonly<Record<LookId, LookEntry>> = {
   },
   cult: {
     name: PICTURE_NAMES.cult.ko,
+    order: lineOrders.unattended,
     ground: 'oklch(0.202 0.063 325)',
     ink: 'oklch(0.937 0.046 82)',
     accent: 'oklch(0.717 0.181 13)',
@@ -58,6 +62,7 @@ export const LOOKS: Readonly<Record<LookId, LookEntry>> = {
   },
   btop: {
     name: PICTURE_NAMES.btop.ko,
+    order: lineOrders.oldest,
     ground: 'oklch(0.141 0.002 17)',
     ink: 'oklch(0.907 0.021 79)',
     accent: 'oklch(0.894 0.072 85)',
@@ -66,6 +71,7 @@ export const LOOKS: Readonly<Record<LookId, LookEntry>> = {
   },
   machine: {
     name: PICTURE_NAMES.machine.ko,
+    order: lineOrders.silent,
     ground: 'oklch(0.977 0.013 87)',
     ink: 'oklch(0.323 0.018 67)',
     accent: 'oklch(0.513 0.197 30)',
@@ -74,6 +80,7 @@ export const LOOKS: Readonly<Record<LookId, LookEntry>> = {
   },
   ink: {
     name: PICTURE_NAMES.ink.ko,
+    order: lineOrders.lowVolume,
     ground: 'oklch(0.926 0.017 88)',
     ink: 'oklch(0.235 0.011 61)',
     accent: 'oklch(0.476 0.164 30)',
@@ -82,6 +89,7 @@ export const LOOKS: Readonly<Record<LookId, LookEntry>> = {
   },
   news: {
     name: PICTURE_NAMES.news.ko,
+    order: lineOrders.recent,
     ground: 'oklch(0.933 0.037 46)',
     ink: 'oklch(0.22 0.027 320)',
     accent: 'oklch(0.475 0.17 21)',
@@ -90,6 +98,7 @@ export const LOOKS: Readonly<Record<LookId, LookEntry>> = {
   },
   metro: {
     name: PICTURE_NAMES.metro.ko,
+    order: lineOrders.missing,
     ground: 'oklch(0.968 0.016 112)',
     ink: 'oklch(0.216 0.014 214)',
     accent: 'oklch(0.51 0.195 24)',
@@ -98,6 +107,7 @@ export const LOOKS: Readonly<Record<LookId, LookEntry>> = {
   },
   stitch: {
     name: PICTURE_NAMES.stitch.ko,
+    order: lineOrders.events,
     ground: 'oklch(0.24 0.034 300)',
     ink: 'oklch(0.966 0.06 82)',
     accent: 'oklch(0.82 0.15 68)',
@@ -106,6 +116,7 @@ export const LOOKS: Readonly<Record<LookId, LookEntry>> = {
   },
   najeon: {
     name: PICTURE_NAMES.najeon.ko,
+    order: lineOrders.direct,
     ground: 'oklch(0.185 0.021 321)',
     ink: 'oklch(0.966 0.053 78)',
     accent: 'oklch(0.82 0.103 78)',
@@ -114,6 +125,7 @@ export const LOOKS: Readonly<Record<LookId, LookEntry>> = {
   },
   city: {
     name: PICTURE_NAMES.city.ko,
+    order: lineOrders.waiting,
     ground: 'oklch(0.228 0.052 303)',
     ink: 'oklch(0.97 0.032 82)',
     accent: 'oklch(0.84 0.118 78)',
@@ -122,6 +134,7 @@ export const LOOKS: Readonly<Record<LookId, LookEntry>> = {
   },
   samguk: {
     name: PICTURE_NAMES.samguk.ko,
+    order: lineOrders.groups,
     ground: 'oklch(0.225 0.06 282)',
     ink: 'oklch(0.959 0.05 83)',
     accent: 'oklch(0.864 0.135 78)',
@@ -130,18 +143,21 @@ export const LOOKS: Readonly<Record<LookId, LookEntry>> = {
   },
   lodge: {
     name: PICTURE_NAMES.lodge.ko,
+    order: lineOrders.loss,
     ...pine,
     small: lodge,
     load: () => import('./lodge/index'),
   },
   quiet: {
     name: PICTURE_NAMES.quiet.ko,
+    order: lineOrders.configured,
     ...paper,
     small: quiet,
     load: () => import('./quiet/index'),
   },
   dusk: {
     name: PICTURE_NAMES.dusk.ko,
+    order: lineOrders.taken,
     ...evening,
     small: dusk,
     load: () => import('./dusk/index'),

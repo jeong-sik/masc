@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { h } from '../../../lib/html'
 import { chatPictureOf, resolveRoute } from '../../../routes/router'
 import { asksOnStage, hitlSourceStatus, pendingAsks, type PendingAskItem } from '../../../shell/shell-state'
+import { lineOrders } from '../../../flow-views/line-order'
 import type { Candle } from '../../../flow-views/candle'
 import type { MoveQuestion, MoveWords } from './lane-moves'
 import { NoGpu, type Drawing, type LookModule, type LookStage, type Thing } from '../../../flow-views/look'
@@ -66,7 +67,7 @@ function fakeLook(name: string, over: Partial<Drawing> = {}, cards?: string) {
       return { draw: () => false, box: () => ({ x: 10, y: 10, width: 20, height: 20 }), ...over }
     },
   }
-  const entry: LaneLook = { id: 'quiet', name, ground: 'black', ink: 'white', accent: 'gold', small: '', load: async () => module, loadCards: async () => cards ?? '' }
+  const entry: LaneLook = { id: 'quiet', order: lineOrders.configured, name, ground: 'black', ink: 'white', accent: 'gold', small: '', load: async () => module, loadCards: async () => cards ?? '' }
   return { entry, stages, stage: () => { const last = stages.at(-1); if (last === undefined) throw new Error('not mounted'); return last } }
 }
 

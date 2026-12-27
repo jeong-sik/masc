@@ -27,7 +27,7 @@ import './look-card-ask'
 const made = vi.hoisted(() => ({ load: null as null | (() => Promise<unknown>) }))
 vi.mock('../../../flow-views/catalogue', async () => {
   const { LANES_LOOK_PREFS } = await import('../../../lib/user-prefs')
-  const look = { name: '시험', ground: 'black', ink: 'white', accent: 'gold', small: '', load: () => made.load?.() }
+  const look = { name: '시험', order: { label: '설정 순서', compare: () => 0 }, ground: 'black', ink: 'white', accent: 'gold', small: '', load: () => made.load?.() }
   return { LOOKS: Object.fromEntries(LANES_LOOK_PREFS.filter((id) => id !== 'list').map((id) => [id, look])) }
 })
 

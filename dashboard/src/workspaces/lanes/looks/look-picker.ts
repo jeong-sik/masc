@@ -197,6 +197,8 @@ export function LookPicker({ chosen, worn, failed, onChoose }: {
               style=${dressOf(LOOKS[id])}
               data-testid=${`lanes-look-${id}`}
               aria-pressed=${chosen === id}
+              aria-label=${LOOKS[id].name}
+              aria-describedby=${`${panelId}-order-${id}`}
               onClick=${() => {
                 if (!opens) {
                   shut()
@@ -206,7 +208,10 @@ export function LookPicker({ chosen, worn, failed, onChoose }: {
               }}
             >
               <${Small} look=${LOOKS[id]} />
-              <span>${LOOKS[id].name}</span>
+              <span>
+                ${LOOKS[id].name}
+                <small id=${`${panelId}-order-${id}`}>흐름 · ${LOOKS[id].order.label}</small>
+              </span>
             </button>
           `)}
         </div>

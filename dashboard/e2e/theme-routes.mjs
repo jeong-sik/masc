@@ -165,6 +165,26 @@ async function readDocument(page, main) {
   const action = iframe.contentFrame().locator('.masc-action')
   await action.waitFor(wait)
   const frame = await (await iframe.elementHandle()).contentFrame()
+  // A theme change replaces srcdoc. Read each state in the document where
+  // its token and pointer state are current, without retaining a node across frames.
+  const readSurface = async (fill, over) => {
+    const result = await frame.waitForFunction(({ fill, over }) => {
+      const link = document.querySelector('.masc-action')
+      if (!link || link.matches(':hover') !== over) return false
+      const style = getComputedStyle(link)
+      if (style.getPropertyValue('--cta-bg').trim() !== fill) return false
+      const card = getComputedStyle(link.closest('.masc-card'))
+      return {
+        action: style.backgroundColor, text: style.color,
+        shadow: card.boxShadow, texture: card.backgroundImage,
+      }
+    }, { fill, over }, wait)
+    try {
+      return await result.jsonValue()
+    } finally {
+      await result.dispose()
+    }
+  }
   return async () => {
     const { fill, surface, hover } = await page.evaluate(() => {
       const sample = document.createElement('span')
@@ -183,34 +203,21 @@ async function readDocument(page, main) {
         sample.remove()
       }
     })
-    await frame.waitForFunction(expected => {
-      const link = document.querySelector('.masc-action')
-      return link && getComputedStyle(link).getPropertyValue('--cta-bg').trim() === expected
-    }, fill, wait)
     // Dismissing a picture tile can leave the pointer over the document link.
     // Exercise both states explicitly, including on a touch-capable viewport.
-    await action.hover(wait)
-    await waitForColours(action)
-    const hovered = await action.evaluate(link => ({
-      over: link.matches(':hover'), action: getComputedStyle(link).backgroundColor,
-    }))
-    assert.deepEqual(hovered, { over: true, action: hover })
-    assert.notEqual(hover, surface.action)
     await page.locator('.dl-trigger').hover(wait)
-    await waitForColours(action)
-    const actual = await action.evaluate(link => {
-      const card = getComputedStyle(link.closest('.masc-card'))
-      const style = getComputedStyle(link)
-      return {
-        over: link.matches(':hover'), action: style.backgroundColor, text: style.color,
-        shadow: card.boxShadow, texture: card.backgroundImage,
-      }
-    })
+    const actual = await readSurface(fill, false)
     assert.notEqual(actual.action, 'rgba(0, 0, 0, 0)')
     assert.notEqual(actual.text, actual.action)
     assert.notEqual(actual.texture, 'none')
     assert.notEqual(actual.shadow, 'none')
-    assert.deepEqual(actual, { over: false, ...surface }, 'The sandboxed card and action render the selected colours and shadow')
+    assert.deepEqual(actual, surface, 'The sandboxed card and action render the selected colours and shadow')
+    await action.hover(wait)
+    const hovered = await readSurface(fill, true)
+    assert.notEqual(hover, surface.action)
+    assert.deepEqual(hovered, { ...surface, action: hover })
+    await page.locator('.dl-trigger').hover(wait)
+    assert.deepEqual(await readSurface(fill, false), surface, 'Leaving the link restores the selected fill')
     return { ...actual, hover: hovered.action }
   }
 }

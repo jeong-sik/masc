@@ -429,7 +429,7 @@ module Aircheck_cases = struct
   module Aircheck = Radio_store.Aircheck
   module Command = Radio_store.Command
   module Shifts = Radio_store.Shifts
-  module Json = Yojson.Safe.Util
+  module Field = Radio_store.Fields
 
   let accepted = Radio_assignment_cases.accepted
   let change = Radio_break_cases.change
@@ -454,9 +454,11 @@ shows = [ { start_hour = 0, end_hour = 1, title = "Morning", host = "rin" } ]
        VALUES (?1,'voice','finished',?2,'A question','voice',1,?3,100,100+?4,101+?4,?4)"
       [ Db.text (id n); Db.text host; Db.text programme; Db.number n ]
 
+  let field read name view = ok (Field.as_object (Field.need read name) "aircheck" view)
+
   let check_lines expected view =
-    let actual = Json.member "lines" view |> Json.to_list
-        |> List.map (fun item -> Json.member "voice_segment_id" item |> Json.to_string) in
+    let turn = Field.as_object (Field.need Field.as_text "voice_segment_id") in
+    let actual = field (Field.as_list turn) "lines" view in
     Alcotest.(check (list string)) "only completed turns within this assignment" (List.map id expected) actual
 
   let interruption db =
@@ -543,15 +545,16 @@ shows = [ { start_hour = 0, end_hour = 1, title = "Morning", host = "rin" } ]
       ignore (accepted (send db 0 "Listen")));
     using state (fun db ->
       let retry = accepted (send db 0 "Listen") in
-      Alcotest.(check int) "same note after reopening" 1 (Json.member "reflection_revision" retry |> Json.to_int);
+      Alcotest.(check int) "same note after reopening" 1 (field Field.as_whole "reflection_revision" retry);
       denied "stale_reflection" (send db 0 "Pause");
       ignore (accepted (send db 1 "Pause"));
       Alcotest.(check int) "two distinct changes" 2 !effects);
     using state (fun db ->
       let private_view = view db in
-      Alcotest.(check int) "revision after the edit" 2 (Json.member "reflection_revision" private_view |> Json.to_int);
+      Alcotest.(check int) "revision after the edit" 2 (field Field.as_whole "reflection_revision" private_view);
+      let correction = Field.as_object (Field.need Field.as_text "change") in
       Alcotest.(check string) "saved correction" "Pause"
-        (private_view |> Json.member "reflection" |> Json.member "change" |> Json.to_string);
+        (field correction "reflection" private_view);
       List.iter (fun reader ->
         Alcotest.(check bool) "other readers get only the shared report" true
           (Option.is_none (report db reader))) [ None; editor ])
@@ -568,11 +571,11 @@ let () =
       "stage", [ case "reopen after recording a stop" (test_stop_recovery Stop_recorded);
                  case "reopen after ending the cues" (test_stop_recovery Cues_ended);
                  case "reopen after acknowledgement" (test_stop_recovery Stop_acknowledged) ];
-      "channels", [ case "added on the air" test_added_on_the_air ];
       "aircheck", [
         station "a closed microphone clears recent citations" Aircheck_cases.interruption;
         station "no private report without both start numbers" Aircheck_cases.incomplete;
         case "a reflection survives reopening and an identical retry" Aircheck_cases.retry ];
+      "channels", [ case "added on the air" test_added_on_the_air ];
       "scripts", [ station "a second invitation for the same revision" Radio_script_cases.reinvitation;
                    station "lost, refused and recalled invitations" Radio_script_cases.retry;
                    station "feedback expires when the author revises" Radio_script_cases.revision;

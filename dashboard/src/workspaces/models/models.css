@@ -36,7 +36,7 @@
 .mdl-leads .mdl-link:hover { color: var(--fg-1); text-decoration: underline; }
 .mdl-jump-accounts { display: none; }
 .mdl-head-acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
-.mdl-seek { flex: 0 1 240px; }
+.mdl-seek { inline-size: 240px; }
 /* What was looked for, in a card that has more than that. */
 :is(.mdl-step, .mdl-keeper)[data-found="true"]:not(:focus-visible) { outline: 1px solid var(--info-border); outline-offset: 1px; }
 

@@ -1309,6 +1309,32 @@ describe('KeeperConfigTab categories', () => {
     expect([...access.options].some(option => option.value === 'policy' && !option.disabled)).toBe(false)
   })
 
+  it.each([null, 'apple_container'])('checks policy against host default %s when clearing Firecracker', async fallback => {
+    const profile = { ...keeperField('sandbox_profile', 'enum', 'microvm'), enum_values: ['microvm'] }
+    const network = { ...keeperField('network_mode', 'enum', 'policy'), policy_backends: ['firecracker', 'apple_container'], enum_values: ['none', 'inherit', 'policy'] }
+    const microvm = {
+      ...keeperField('microvm_backend', 'enum', 'firecracker'),
+      default_value: fallback, enum_values: ['firecracker', 'apple_container'],
+    }
+    const api = stubConfigApi({ readSchema: () => envelope({
+      ...CONTEXT_AND_ACTIVATION_SCHEMA,
+      categories: [category('sandbox_infra', [profile, network, microvm])],
+    }) })
+    const { view, apply } = renderAlpha()
+    fireEvent.change(await view.findByLabelText(nameOf(microvm)), { target: { value: '' } })
+    apply()
+    if (fallback === null) {
+      expect(api.patchBodies).toHaveLength(0)
+      fireEvent.change(view.getByLabelText(nameOf(microvm)), { target: { value: 'apple_container' } })
+      apply()
+    }
+    const key = { table: microvm.table, key: microvm.key, full_key: microvm.full_key }
+    const expected = fallback === null
+      ? { ...key, op: 'set_string', value: 'apple_container' }
+      : { ...key, op: 'remove' }
+    await waitFor(() => expect(api.patchBodies[0]?.changes).toEqual([expected]))
+  })
+
   it('requires a compatible network when changing from Firecracker to Kata', async () => {
     const runtime = 'nerdctl_kata'
     const profile = { ...keeperField('sandbox_profile', 'enum', 'microvm'), enum_values: ['docker', 'microvm', 'remote_ssh'] }

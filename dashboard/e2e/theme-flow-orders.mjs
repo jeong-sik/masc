@@ -3,6 +3,7 @@ import { HALF_HOUR_SEC } from '../src/flow-views/scene.ts'
 import { FLOW_VIEW_IDS } from '../src/lib/flow-view-ids.ts'
 import { inJack, moduleAddrKey, outJack } from '../src/lib/patchbay-address.ts'
 import { graphqlOperation } from '../src/test-support/graphql-request.ts'
+import { resizeDashboard } from './theme-inspection.mjs'
 
 // One read-only flow. Its configured, latest, waiting and failed destinations
 // are four different Keepers. Only the selected picture changes between views.
@@ -63,7 +64,7 @@ async function measurePicker(page, picker) {
 async function checkTemporaryList(page, picker, capture, picture) {
   const viewport = page.viewportSize()
   const list = page.getByTestId('lanes-view-flows')
-  await page.setViewportSize({ width: 820, height: 660 })
+  await resizeDashboard(page, { width: 820, height: 660 })
   await page.getByTestId('lanes-spotlight-card-dawn').waitFor()
   assert.equal(await list.getAttribute('aria-pressed'), 'true')
   await page.getByTestId('lanes-looks').click()
@@ -72,11 +73,11 @@ async function checkTemporaryList(page, picker, capture, picture) {
   await capture(page, 'narrow-flow-picker')
   await page.keyboard.press('Escape')
   await picker.waitFor({ state: 'detached' })
-  await page.setViewportSize({ width: 390, height: 844 })
+  await resizeDashboard(page, { width: 390, height: 844 })
   await page.locator('.lk-wardrobe').waitFor({ state: 'detached' })
   await list.click()
   assert.equal(await list.getAttribute('aria-pressed'), 'true')
-  await page.setViewportSize(viewport)
+  await resizeDashboard(page, viewport)
   await page.locator(`.ln-root[data-look="${picture}"] .lk-stage canvas`).first().waitFor()
   console.info('Restored picture after narrow and phone lists', picture)
 }

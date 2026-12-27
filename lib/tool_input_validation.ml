@@ -64,11 +64,6 @@ let validate_with_contract ~contract ?internal_name ~schema ~name ~args () =
          "tool_input_validation rejected %s (server schema defect): %s"
          tool
          rejection.message
-     | Retired_transition_alias _ ->
-       Log.Tool_validation.warn
-         "tool_input_validation rejected %s (retired field): %s"
-         tool
-         rejection.message
      | Arguments_for_fieldless_schema
      | Arguments_did_not_arrive
      | Unsupported_fields _

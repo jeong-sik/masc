@@ -107,8 +107,8 @@ let core_remote_operation_names =
 let string_member name json = Json_util.get_string json name
 
 (* A projection is a declared schema: fields, alternatives and bounds are
-   checked by the declared-schema contract, without the host-tool marker and
-   alias rules. *)
+   checked by the declared-schema contract, without the host-tool marker
+   rules. *)
 let validate_binding_input (binding : agent_core_tool_binding) json =
   Tool_input_contract.check_arguments
     ~contract:Tool_input_contract.Declared_schema

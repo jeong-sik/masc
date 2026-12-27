@@ -46,15 +46,6 @@ let keeper_model_board_post_get_schema =
 let tool_execute_schema =
   find_schema_exn "tool_execute" Config.raw_all_tool_schemas
 
-(* One binding for the two tests below, which reach the same producer by
-   different routes (validate_args directly, and the registered pre-hook).
-   Hand-copying the sentence into both would make a wording change at
-   lib/tool_input_contract/tool_input_contract.ml a two-site edit in one file. *)
-let retired_alias_rejection_message =
-  "Tool 'masc_transition' received retired transition alias field(s): note, \
-   to; use action and notes"
-;;
-
 (* A Keeper's call of a tool registered with [schema]: the arguments the tool
    received, or the refusal that kept it from running. *)
 let call_registered ~schema ~tool_name ~args =

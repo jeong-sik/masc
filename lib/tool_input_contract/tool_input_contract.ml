@@ -40,7 +40,6 @@ type violation =
       ; keyword : bound_keyword
       }
   | Arguments_for_fieldless_schema
-  | Retired_transition_alias of { fields : string list }
   | Arguments_did_not_arrive
   | Unsupported_fields of { fields : string list }
   | No_one_of_branch_matches
@@ -384,15 +383,6 @@ let bound_keyword_json_name = Tool_input_bounds.bound_keyword_json_name
 let bounds_comparable = Tool_input_bounds.bounds_comparable
 let constraint_declaration_paths = Tool_input_bounds.constraint_declaration_paths
 
-let retired_transition_alias_names ~name = function
-  | `Assoc fields when String.equal name "masc_transition" ->
-    fields
-    |> List.filter_map (fun (field, _) ->
-      if String.equal field "to" || String.equal field "note" then Some field else None)
-    |> List.sort_uniq String.compare
-  | _ -> []
-;;
-
 let empty_tool_args = function
   | `Null | `Assoc [] -> true
   | _ -> false
@@ -443,7 +433,6 @@ let accepted_reason = function
 
 let violation_class = function
   | Arguments_for_fieldless_schema
-  | Retired_transition_alias _
   | Arguments_did_not_arrive
   | Unsupported_fields _
   | No_one_of_branch_matches
@@ -462,7 +451,6 @@ let violation_reason = function
   | Schema_bound_malformed _ -> "malformed_schema"
   | Arguments_for_fieldless_schema -> "empty_schema_args"
   | Arguments_did_not_arrive -> "empty_args_required"
-  | Retired_transition_alias _
   | Unsupported_fields _
   | No_one_of_branch_matches
   | Several_one_of_branches_match
@@ -485,7 +473,6 @@ let rejection_result ~start_time (rejection : rejection) =
     | Schema_unusable _
     | Schema_bound_malformed _
     | Arguments_for_fieldless_schema
-    | Retired_transition_alias _
     | Arguments_did_not_arrive
     | Unsupported_fields _
     | No_one_of_branch_matches
@@ -543,101 +530,87 @@ let check_arguments ~contract ~schema ~name ~args =
         Arguments_for_fieldless_schema
         (Printf.sprintf "Tool '%s' declares no input fields but received arguments" name))
   else
-    let retired_aliases = match contract with
-      | Host_tool -> retired_transition_alias_names ~name prepared_args
-      | Declared_schema | External_export -> []
-    in
-    (match retired_aliases with
-     | alias :: aliases ->
-       reject
-         (Retired_transition_alias { fields = alias :: aliases })
-         (Printf.sprintf
-            "Tool '%s' received retired transition alias field(s): %s; use action \
-             and notes"
-            name
-            (String.concat ", " (alias :: aliases)))
-     | [] ->
-       (match empty_args_rejection schema prepared_args with
-        | Some message ->
-          reject Arguments_did_not_arrive (Printf.sprintf "Tool '%s' %s" name message)
-        | None ->
-          (match (match contract with
-                  | Host_tool | Declared_schema -> schema_shape_error schema prepared_args
-                  | External_export ->
-                      (* The oneOf presence checker above models host-generated
-                         exact forms, not arbitrary external alternatives. Only
-                         reject a top-level closed-property violation here. *)
-                      let unsupported =
-                        match Json_util.assoc_member_opt "patternProperties" schema with
-                        | Some _ -> [] (* Pattern acceptance belongs to the worker. *)
-                        | None -> unsupported_arg_names schema prepared_args
-                      in
-                      (match unsupported with
-                       | [] -> None
-                       | fields -> Some (Unsupported_fields { fields },
-                           "received fields forbidden by additionalProperties=false"))) with
-           | Some (violation, message) ->
-             reject violation (Printf.sprintf "Tool '%s' %s" name message)
-           | None ->
-             (* The full schema, not its parameter projection: the projection
-                keeps name/type/required only, so it would pass an [enum] value
-                Agent-Core refuses. *)
-             (match
-                Agent_core.Types.tool_schema_of_input_schema
-                  ~name
-                  ~description:""
-                  ~input_schema:schema
-                  ()
-              with
-              | Error detail ->
-                reject
-                  (Schema_unusable { detail })
-                  (schema_unusable_message ~name detail)
-              | Ok authoritative ->
-                (* Declared ranges are checked only once agent core has accepted
-                   the declared types, so a mistyped value reports its type
-                   error rather than a confusing range error. Top-level closed
-                   properties were already checked by [schema_shape_error] /
-                   [unsupported_arg_names] above, so skip the duplicate
-                   top-level [undeclared_errors] pass here. *)
-                (match
-                   Agent_core.Tool_input_validation.validate
-                     ~check_undeclared:false
-                     authoritative
-                     prepared_args
-                 with
-                 | Agent_core.Tool_input_validation.Invalid errors ->
-                   reject
-                     (Field_errors errors)
-                     (Agent_core.Tool_input_validation.format_errors_inline
-                        ~tool_name:name
-                        ~args:prepared_args
-                        errors)
-                 | Agent_core.Tool_input_validation.Valid _ ->
-                   let bounded =
-                     match Tool_input_bounds.schema_constraint_failure schema prepared_args with
-                     | Some failure -> Error failure
-                     | None ->
-                       (match contract with
-                        | Host_tool ->
-                          Tool_input_bounds.with_native_integers ~path:"" schema prepared_args
-                        | Declared_schema | External_export -> Ok prepared_args)
+    (match empty_args_rejection schema prepared_args with
+     | Some message ->
+       reject Arguments_did_not_arrive (Printf.sprintf "Tool '%s' %s" name message)
+     | None ->
+       (match (match contract with
+               | Host_tool | Declared_schema -> schema_shape_error schema prepared_args
+               | External_export ->
+                   (* The oneOf presence checker above models host-generated
+                      exact forms, not arbitrary external alternatives. Only
+                      reject a top-level closed-property violation here. *)
+                   let unsupported =
+                     match Json_util.assoc_member_opt "patternProperties" schema with
+                     | Some _ -> [] (* Pattern acceptance belongs to the worker. *)
+                     | None -> unsupported_arg_names schema prepared_args
                    in
-                   (match bounded with
-                    | Error (Tool_input_bounds.Out_of_range { path; keyword; declared; message }) ->
-                      reject
-                        (Argument_out_of_range { path; keyword; declared })
-                        (Printf.sprintf "Tool '%s' %s" name message)
-                    | Error (Tool_input_bounds.Malformed_bound { path; keyword; message }) ->
-                      reject
-                        (Schema_bound_malformed { path; keyword })
-                        (Printf.sprintf "Tool '%s' %s" name message)
-                    | Ok prepared_args ->
-                      match contract with
-                      | External_export -> Ok (prepared_args, Accepted_external_subset)
-                      | Declared_schema -> Ok (prepared_args, Accepted_valid)
-                      | Host_tool ->
-                          if Yojson.Safe.equal prepared_args args
-                          then Ok (prepared_args, Accepted_valid)
-                          else Ok (prepared_args, Accepted_normalized)))))))
+                   (match unsupported with
+                    | [] -> None
+                    | fields -> Some (Unsupported_fields { fields },
+                        "received fields forbidden by additionalProperties=false"))) with
+        | Some (violation, message) ->
+          reject violation (Printf.sprintf "Tool '%s' %s" name message)
+        | None ->
+          (* The full schema, not its parameter projection: the projection
+             keeps name/type/required only, so it would pass an [enum] value
+             Agent-Core refuses. *)
+          (match
+             Agent_core.Types.tool_schema_of_input_schema
+               ~name
+               ~description:""
+               ~input_schema:schema
+               ()
+           with
+           | Error detail ->
+             reject
+               (Schema_unusable { detail })
+               (schema_unusable_message ~name detail)
+           | Ok authoritative ->
+             (* Declared ranges are checked only once agent core has accepted
+                the declared types, so a mistyped value reports its type
+                error rather than a confusing range error. Top-level closed
+                properties were already checked by [schema_shape_error] /
+                [unsupported_arg_names] above, so skip the duplicate
+                top-level [undeclared_errors] pass here. *)
+             (match
+                Agent_core.Tool_input_validation.validate
+                  ~check_undeclared:false
+                  authoritative
+                  prepared_args
+              with
+              | Agent_core.Tool_input_validation.Invalid errors ->
+                reject
+                  (Field_errors errors)
+                  (Agent_core.Tool_input_validation.format_errors_inline
+                     ~tool_name:name
+                     ~args:prepared_args
+                     errors)
+              | Agent_core.Tool_input_validation.Valid _ ->
+                let bounded =
+                  match Tool_input_bounds.schema_constraint_failure schema prepared_args with
+                  | Some failure -> Error failure
+                  | None ->
+                    (match contract with
+                     | Host_tool ->
+                       Tool_input_bounds.with_native_integers ~path:"" schema prepared_args
+                     | Declared_schema | External_export -> Ok prepared_args)
+                in
+                (match bounded with
+                 | Error (Tool_input_bounds.Out_of_range { path; keyword; declared; message }) ->
+                   reject
+                     (Argument_out_of_range { path; keyword; declared })
+                     (Printf.sprintf "Tool '%s' %s" name message)
+                 | Error (Tool_input_bounds.Malformed_bound { path; keyword; message }) ->
+                   reject
+                     (Schema_bound_malformed { path; keyword })
+                     (Printf.sprintf "Tool '%s' %s" name message)
+                 | Ok prepared_args ->
+                   match contract with
+                   | External_export -> Ok (prepared_args, Accepted_external_subset)
+                   | Declared_schema -> Ok (prepared_args, Accepted_valid)
+                   | Host_tool ->
+                       if Yojson.Safe.equal prepared_args args
+                       then Ok (prepared_args, Accepted_valid)
+                       else Ok (prepared_args, Accepted_normalized))))))
 ;;

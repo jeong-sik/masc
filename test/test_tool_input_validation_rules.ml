@@ -597,43 +597,6 @@ let test_validation_telemetry_records_pass_and_fail_counters () =
               "expected empty schema no-arg pass, got %s"
               (Yojson.Safe.to_string (Tool_result.data result))))
 
-let test_validation_telemetry_rejects_retired_transition_aliases () =
-  check_validation_metric_increment
-    ~tool:"masc_transition"
-    ~result:"fail"
-    ~reason:"invalid_args"
-    (fun () ->
-       match
-         Tool_input_validation.validate_args
-           ~schema:masc_transition_schema
-           ~name:"masc_transition"
-           ~args:
-             (`Assoc
-                [
-                  "task_id", `String "task-239";
-                  "action", `String "claim";
-                  "to", `String "claimed";
-                  "note", `String "PR #8308 Draft";
-                ])
-           ()
-       with
-       | Error result ->
-         (* Whole-message compare.  The substring pair it replaces could not
-            fail: the rejection payload always carries
-            "agent_core_tool_middleware", which contains "to", and
-            schema_shape.properties always lists "notes", which contains
-            "note".  Both needles held for every masc_transition refusal,
-            including ones that never looked at a retired alias. *)
-         Alcotest.(check string)
-           "names both retired aliases and their replacements"
-           retired_alias_rejection_message
-           (Tool_result.message result)
-       | Ok forwarded ->
-         Alcotest.fail
-           (Printf.sprintf
-              "expected transition alias rejection, got %s"
-              (Yojson.Safe.to_string forwarded)))
-
 let test_validation_telemetry_emits_otel_event () =
   let tool = "__tool_input_validation_otel_event" in
   let schema = make_schema ~required:[ "path" ] [ "path", "string" ] in
@@ -870,8 +833,6 @@ let suites =
         test_validation_telemetry_records_pass_and_fail_counters
       ; Alcotest.test_case "asking about a call does not count it" `Quick
         test_check_args_answers_without_counting
-      ; Alcotest.test_case "rejects retired transition aliases counter" `Quick
-        test_validation_telemetry_rejects_retired_transition_aliases
       ; Alcotest.test_case "emits OTel validation event" `Quick
         test_validation_telemetry_emits_otel_event
       ] )

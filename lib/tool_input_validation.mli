@@ -49,7 +49,6 @@ type violation = Tool_input_contract.violation =
       ; keyword : bound_keyword
       }
   | Arguments_for_fieldless_schema
-  | Retired_transition_alias of { fields : string list }
   | Arguments_did_not_arrive
       (** An empty object for a schema that cannot accept one. *)
   | Unsupported_fields of { fields : string list }

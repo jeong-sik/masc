@@ -219,7 +219,7 @@ let test_typed_tool_contract_rejection_corpus () =
       , keeper_model_board_post_get_schema
       , `Assoc []
       , [ "post_id" ] )
-    ; ( "masc_transition retired alias fields"
+    ; ( "masc_transition undeclared fields"
       , "masc_transition"
       , masc_transition_schema
       , `Assoc

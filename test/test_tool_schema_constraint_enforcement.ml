@@ -55,7 +55,6 @@ let expect_out_of_range ~label ~schema ~name ~args ~path ~keyword =
      | Schema_unusable _
      | Schema_bound_malformed _
      | Arguments_for_fieldless_schema
-     | Retired_transition_alias _
      | Arguments_did_not_arrive
      | Unsupported_fields _
      | No_one_of_branch_matches

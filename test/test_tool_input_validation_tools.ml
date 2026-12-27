@@ -1080,26 +1080,6 @@ let test_validate_args_tool_execute_rejects_bad_argv_type () =
       "expected typed tool_execute argv string to fail, got %s"
       (Yojson.Safe.to_string forwarded)
 
-let test_registered_hook_transition_rejects_to_and_note () =
-  let args =
-    `Assoc
-      [
-        ("task_id", `String "task-239");
-        ("action", `String "claim");
-        ("to", `String "claimed");
-        ("note", `String "PR #8308 Draft");
-      ]
-  in
-  (* Same defeat as the telemetry test above: "to" is satisfied by
-     "agent_core_tool_middleware" and "note" by the "notes" entry in
-     schema_shape.properties, so both needles held on every refusal this
-     hook can emit.  Compare the message the hook actually produced. *)
-  Alcotest.(check string)
-    "names both retired aliases and their replacements"
-    retired_alias_rejection_message
-    (Tool_result.message
-       (refusal ~schema:masc_transition_schema ~tool_name:"masc_transition" ~args))
-
 let test_registered_hook_transition_preserves_canonical_action () =
   let args =
     `Assoc
@@ -1312,8 +1292,6 @@ let suites =
         test_validate_args_edit_accepts_patch_args
       ; Alcotest.test_case "direct Edit accepts an explicit cwd" `Quick
         test_validate_args_edit_accepts_cwd
-      ; Alcotest.test_case "masc_transition rejects to/note aliases" `Quick
-        test_registered_hook_transition_rejects_to_and_note
       ; Alcotest.test_case "masc_transition canonical action value" `Quick
         test_registered_hook_transition_preserves_canonical_action
       ; Alcotest.test_case "masc_transition strips internal markers" `Quick

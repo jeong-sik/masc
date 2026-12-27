@@ -315,9 +315,8 @@ let test_validation_precedes_effect () = with_fixture (fun clock fixture ->
   detach clock fixture id; detach clock fixture observer)
 
 (* A package's action schema owns every member it declares. Host tools strip
-   underscore-prefixed transport markers and refuse masc_transition's retired
-   aliases; an action that shares a key or a tool name with them is not a
-   host tool call. *)
+   underscore-prefixed transport markers; an action that shares a key or a
+   tool name with them is not a host tool call. *)
 let act_with fixture id request_id action = dispatch fixture Lane_addon_operation.Act ["instance_id",str id;
   "expected_incarnation",str id;"request_id",str request_id;"action",obj action]
 let test_declared_underscore_member_reaches_the_worker () = with_fixture (fun clock fixture ->

@@ -170,7 +170,6 @@ let check_arguments ~include_input ~schema ~name ~args =
              | Schema_unusable _
              | Schema_bound_malformed _
              | Arguments_for_fieldless_schema
-             | Retired_transition_alias _
              | Arguments_did_not_arrive
              | Unsupported_fields _
              | No_one_of_branch_matches

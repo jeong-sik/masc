@@ -131,6 +131,38 @@ it('shares a link on just the named draft without fetching, pinning or sending i
   expect([messages, uploads, studio.answers]).toEqual([[], [], []])
 })
 
+it('keeps a reopened implementation draft when the first save is acknowledged', async () => {
+  let acknowledge!: () => void
+  const receipt = new Promise<void>(resolve => { acknowledge = resolve })
+  const send = studio.fetch.bind(studio)
+  vi.spyOn(studio, 'fetch').mockImplementation(async (url, init) => {
+    const response = await send(url, init)
+    if (typeof init?.body === 'string') {
+      const body = JSON.parse(init.body) as { arguments?: { action?: { kind?: string } } }
+      if (body.arguments?.action?.kind === 'implementation') await receipt
+    }
+    return response
+  })
+
+  openDraft()
+  await press('구현 링크 추가')
+  enter('구현 화면 주소', original)
+  await press('링크 저장')
+  const writes = () => studio.calls.filter(action => action.kind === 'implementation')
+  await waitFor(() => expect(writes()).toHaveLength(1))
+  await press('구현 링크 추가')
+  expect(screen.queryByLabelText('구현 화면 주소')).toBeNull()
+  await press('구현 링크 추가')
+  const next = 'https://example.org/next'
+  enter('구현 화면 주소', next)
+
+  await act(async () => { acknowledge() })
+  await waitFor(() => expect(implementation()?.getAttribute('href')).toBe(original))
+  expect(screen.getByLabelText<HTMLInputElement>('구현 화면 주소').value).toBe(next)
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: '링크 저장' }).disabled).toBe(true)
+  expect(writes()).toHaveLength(1)
+})
+
 it('does not overwrite a link another operator just saved', async () => {
   openDraft()
   await press('구현 링크 추가')

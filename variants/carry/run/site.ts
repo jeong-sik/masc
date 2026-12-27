@@ -44,9 +44,9 @@ const shoot = async (shown: Page, clip: Clip): Promise<Buffer> => {
   const { data } = await shown.call('Page.captureScreenshot', { format: 'webp', quality: QUALITY, captureBeyondViewport: true, clip })
   return Buffer.from(String(data), 'base64')
 }
-/** The addresses of a page that no picture came from, and how many it asks for. */
+/** The addresses of a page that no picture came from, and how many it asks for. An image without an address asks for none: nothing filled its hole. */
 const emptyIn = (shown: Page) => shown.run(async () => {
-  const all = [...document.images], came = await Promise.all(all.map(i => i.decode().then(() => true, () => false)))
+  const all = [...document.images].filter(i => i.getAttribute('src')), came = await Promise.all(all.map(i => i.decode().then(() => true, () => false)))
   return { all: all.length, none: all.flatMap((i, at) => (came[at] ? [] : [i.getAttribute('src') ?? ''])) }
 })
 try {

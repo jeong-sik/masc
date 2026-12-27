@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<4a32c9a49368c8e83764dac91663b523>>
- * @relayHash 3a5ab644571c78a5adfe97727e1761b3
+ * @generated SignedSource<<cca882fd5bbff85d3b8d30f99e0b5d83>>
+ * @relayHash 227ff511319e1fb415eb231c45f6f86a
  * @lightSyntaxTransform
  */
 
@@ -8,13 +8,14 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID a1bedda66ed8a048dcaa72755fb508e4162cac76cdde3c7cd439282fa4cb5ab1
+// @relayRequestID 3be6cbdef4b955837fc3d686c9ee3829317b42da00c2207052b4be4b88828239
 
 import { ConcreteRequest } from 'relay-runtime';
 import { FragmentRefs } from "relay-runtime";
 export type DashboardGateApprovalQueuePhase = "BLOCKED" | "HUMAN_REQUIRED" | "JUDGING" | "QUEUED" | "%future added value";
 export type DashboardGateAuditReadStage = "LIST_RECENT_RESOLVED" | "READ_RECENT" | "%future added value";
 export type DashboardGateDecisionKind = "APPROVE" | "REJECT" | "%future added value";
+export type DashboardGateDecisionRoute = "DASHBOARD_GATE" | "KEEPER_REVIEW" | "%future added value";
 export type DashboardGateDecisionSource = "ALWAYS_ALLOWED" | "AUTO_JUDGE" | "HUMAN_OPERATOR" | "%future added value";
 export type DashboardGatePreWorkerUnavailableCode = "AUTO_JUDGE_UNAVAILABLE" | "MODE_STATE_INVALID" | "START_RESERVED" | "%future added value";
 export type DashboardGateQuery$variables = {
@@ -41,6 +42,7 @@ export type DashboardGateQuery$data = {
           // value in case none of the concrete values match.
           readonly __typename: "%other";
         } | null | undefined;
+        readonly decisionRoute: DashboardGateDecisionRoute | null | undefined;
         readonly exactAttempt: {
           readonly " $fragmentSpreads": FragmentRefs<"DashboardGateReadExactAttempt_attempt">;
         };
@@ -278,66 +280,73 @@ v6 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "keeperName",
+  "name": "decisionRoute",
   "storageKey": null
 },
 v7 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "toolName",
+  "name": "keeperName",
   "storageKey": null
 },
 v8 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "inputHash",
+  "name": "toolName",
   "storageKey": null
 },
 v9 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "sequence",
+  "name": "inputHash",
   "storageKey": null
 },
 v10 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "requestedAt",
+  "name": "sequence",
   "storageKey": null
 },
 v11 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "waitingSec",
+  "name": "requestedAt",
   "storageKey": null
 },
 v12 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "turnId",
+  "name": "waitingSec",
   "storageKey": null
 },
 v13 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "taskId",
+  "name": "turnId",
   "storageKey": null
 },
 v14 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "goalId",
+  "name": "taskId",
   "storageKey": null
 },
 v15 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "goalId",
+  "storageKey": null
+},
+v16 = {
   "alias": null,
   "args": null,
   "concreteType": "DashboardGateApprovalOrigin",
@@ -434,7 +443,7 @@ v15 = {
   ],
   "storageKey": null
 },
-v16 = {
+v17 = {
   "alias": null,
   "args": null,
   "concreteType": null,
@@ -482,35 +491,35 @@ v16 = {
   ],
   "storageKey": null
 },
-v17 = {
+v18 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "inputJson",
   "storageKey": null
 },
-v18 = {
+v19 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "inputMasked",
   "storageKey": null
 },
-v19 = {
+v20 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "originalInputJson",
   "storageKey": null
 },
-v20 = {
+v21 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "inputPreview",
   "storageKey": null
 },
-v21 = {
+v22 = {
   "kind": "InlineFragment",
   "selections": [
     {
@@ -524,7 +533,7 @@ v21 = {
   "type": "DashboardGateSummaryNotRequested",
   "abstractKey": null
 },
-v22 = {
+v23 = {
   "kind": "InlineFragment",
   "selections": [
     {
@@ -538,7 +547,7 @@ v22 = {
   "type": "DashboardGateSummaryPending",
   "abstractKey": null
 },
-v23 = {
+v24 = {
   "kind": "InlineFragment",
   "selections": [
     {
@@ -599,22 +608,22 @@ v23 = {
   "type": "DashboardGateSummaryAvailable",
   "abstractKey": null
 },
-v24 = {
+v25 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "reason",
   "storageKey": null
 },
-v25 = {
+v26 = {
   "kind": "InlineFragment",
   "selections": [
-    (v24/*:: as any*/)
+    (v25/*:: as any*/)
   ],
   "type": "DashboardGateSummaryFailed",
   "abstractKey": null
 },
-v26 = {
+v27 = {
   "alias": null,
   "args": null,
   "concreteType": null,
@@ -627,10 +636,10 @@ v26 = {
       "name": "DashboardGateReadSummaryStatus_status",
       "selections": [
         (v4/*:: as any*/),
-        (v21/*:: as any*/),
         (v22/*:: as any*/),
         (v23/*:: as any*/),
-        (v25/*:: as any*/)
+        (v24/*:: as any*/),
+        (v26/*:: as any*/)
       ],
       "args": null,
       "argumentDefinitions": ([]/*:: as any*/)
@@ -638,7 +647,7 @@ v26 = {
   ],
   "storageKey": null
 },
-v27 = {
+v28 = {
   "kind": "InlineFragment",
   "selections": [
     {
@@ -652,12 +661,12 @@ v27 = {
   "type": "DashboardGateExactAttemptUnbound",
   "abstractKey": null
 },
-v28 = {
+v29 = {
   "kind": "InlineFragment",
   "selections": [
     (v5/*:: as any*/),
-    (v8/*:: as any*/),
     (v9/*:: as any*/),
+    (v10/*:: as any*/),
     {
       "alias": null,
       "args": null,
@@ -704,7 +713,7 @@ v28 = {
   "type": "DashboardGateExactAttemptBound",
   "abstractKey": null
 },
-v29 = {
+v30 = {
   "alias": null,
   "args": null,
   "concreteType": null,
@@ -717,8 +726,8 @@ v29 = {
       "name": "DashboardGateReadExactAttempt_attempt",
       "selections": [
         (v4/*:: as any*/),
-        (v27/*:: as any*/),
-        (v28/*:: as any*/)
+        (v28/*:: as any*/),
+        (v29/*:: as any*/)
       ],
       "args": null,
       "argumentDefinitions": ([]/*:: as any*/)
@@ -726,17 +735,17 @@ v29 = {
   ],
   "storageKey": null
 },
-v30 = {
+v31 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "operatorDetail",
   "storageKey": null
 },
-v31 = [
-  (v30/*:: as any*/)
+v32 = [
+  (v31/*:: as any*/)
 ],
-v32 = {
+v33 = {
   "alias": null,
   "args": null,
   "concreteType": null,
@@ -747,7 +756,7 @@ v32 = {
     (v4/*:: as any*/),
     {
       "kind": "InlineFragment",
-      "selections": (v31/*:: as any*/),
+      "selections": (v32/*:: as any*/),
       "type": "DashboardGateDispositionIdentityUnbound",
       "abstractKey": null
     },
@@ -767,7 +776,7 @@ v32 = {
     },
     {
       "kind": "InlineFragment",
-      "selections": (v31/*:: as any*/),
+      "selections": (v32/*:: as any*/),
       "type": "DashboardGateDispositionPersistenceUncertain",
       "abstractKey": null
     },
@@ -781,7 +790,7 @@ v32 = {
           "name": "reasonCode",
           "storageKey": null
         },
-        (v30/*:: as any*/)
+        (v31/*:: as any*/)
       ],
       "type": "DashboardGateDispositionPreWorkerUnavailable",
       "abstractKey": null
@@ -817,21 +826,21 @@ v32 = {
   ],
   "storageKey": null
 },
-v33 = {
+v34 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "phase",
   "storageKey": null
 },
-v34 = {
+v35 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "waitsForPerson",
   "storageKey": null
 },
-v35 = {
+v36 = {
   "kind": "InlineFragment",
   "selections": [
     {
@@ -848,7 +857,7 @@ v35 = {
       "name": "title",
       "storageKey": null
     },
-    (v30/*:: as any*/),
+    (v31/*:: as any*/),
     {
       "alias": null,
       "args": null,
@@ -867,63 +876,63 @@ v35 = {
   "type": "DashboardGateApprovalQueueUnavailable",
   "abstractKey": null
 },
-v36 = {
+v37 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "event",
   "storageKey": null
 },
-v37 = {
+v38 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "heldTool",
   "storageKey": null
 },
-v38 = {
+v39 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "decision",
   "storageKey": null
 },
-v39 = {
+v40 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "decisionKind",
   "storageKey": null
 },
-v40 = {
+v41 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "decisionReason",
   "storageKey": null
 },
-v41 = {
+v42 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "resolvedAt",
   "storageKey": null
 },
-v42 = {
+v43 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "actor",
   "storageKey": null
 },
-v43 = {
+v44 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "decisionSource",
   "storageKey": null
 },
-v44 = {
+v45 = {
   "alias": null,
   "args": null,
   "concreteType": "DashboardGateResolvedPage",
@@ -976,14 +985,14 @@ v44 = {
   ],
   "storageKey": null
 },
-v45 = {
+v46 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "error",
   "storageKey": null
 },
-v46 = {
+v47 = {
   "kind": "InlineFragment",
   "selections": [
     {
@@ -993,12 +1002,12 @@ v46 = {
       "name": "stage",
       "storageKey": null
     },
-    (v45/*:: as any*/)
+    (v46/*:: as any*/)
   ],
   "type": "DashboardGateRecentResolvedUnavailable",
   "abstractKey": null
 },
-v47 = {
+v48 = {
   "alias": null,
   "args": null,
   "concreteType": null,
@@ -1025,8 +1034,8 @@ v47 = {
               "name": "ruleId",
               "storageKey": null
             },
-            (v6/*:: as any*/),
             (v7/*:: as any*/),
+            (v8/*:: as any*/),
             {
               "alias": null,
               "args": null,
@@ -1072,7 +1081,7 @@ v47 = {
     {
       "kind": "InlineFragment",
       "selections": [
-        (v45/*:: as any*/)
+        (v46/*:: as any*/)
       ],
       "type": "DashboardGateApprovalRulesUnavailable",
       "abstractKey": null
@@ -1080,32 +1089,32 @@ v47 = {
   ],
   "storageKey": null
 },
-v48 = {
+v49 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "mode",
   "storageKey": null
 },
-v49 = {
+v50 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "configured",
   "storageKey": null
 },
-v50 = {
+v51 = {
   "kind": "InlineFragment",
   "selections": [
-    (v48/*:: as any*/),
-    (v49/*:: as any*/)
+    (v49/*:: as any*/),
+    (v50/*:: as any*/)
   ],
   "type": "DashboardGateModeReady",
   "abstractKey": null
 },
-v51 = [
-  (v48/*:: as any*/),
+v52 = [
   (v49/*:: as any*/),
+  (v50/*:: as any*/),
   {
     "alias": null,
     "args": null,
@@ -1114,40 +1123,40 @@ v51 = [
     "storageKey": null
   }
 ],
-v52 = {
+v53 = {
   "kind": "InlineFragment",
-  "selections": (v51/*:: as any*/),
+  "selections": (v52/*:: as any*/),
   "type": "DashboardGateModeUnavailable",
   "abstractKey": null
 },
-v53 = {
+v54 = {
   "kind": "InlineFragment",
-  "selections": (v51/*:: as any*/),
+  "selections": (v52/*:: as any*/),
   "type": "DashboardGateModeInvalid",
   "abstractKey": null
 },
-v54 = [
+v55 = [
   {
     "kind": "InlineDataFragmentSpread",
     "name": "DashboardGateReadModeStatus_mode",
     "selections": [
       (v4/*:: as any*/),
-      (v50/*:: as any*/),
-      (v52/*:: as any*/),
-      (v53/*:: as any*/)
+      (v51/*:: as any*/),
+      (v53/*:: as any*/),
+      (v54/*:: as any*/)
     ],
     "args": null,
     "argumentDefinitions": ([]/*:: as any*/)
   }
 ],
-v55 = {
+v56 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "laneId",
   "storageKey": null
 },
-v56 = {
+v57 = {
   "alias": null,
   "args": null,
   "concreteType": null,
@@ -1159,7 +1168,7 @@ v56 = {
     {
       "kind": "InlineFragment",
       "selections": [
-        (v55/*:: as any*/),
+        (v56/*:: as any*/),
         {
           "alias": null,
           "args": null,
@@ -1174,8 +1183,8 @@ v56 = {
     {
       "kind": "InlineFragment",
       "selections": [
-        (v55/*:: as any*/),
-        (v24/*:: as any*/)
+        (v56/*:: as any*/),
+        (v25/*:: as any*/)
       ],
       "type": "DashboardGateJudgeLaneUnavailable",
       "abstractKey": null
@@ -1183,7 +1192,7 @@ v56 = {
   ],
   "storageKey": null
 },
-v57 = {
+v58 = {
   "alias": null,
   "args": null,
   "concreteType": null,
@@ -1196,14 +1205,14 @@ v57 = {
       "kind": "TypeDiscriminator",
       "abstractKey": "__isDashboardGateSummaryStatus"
     },
-    (v21/*:: as any*/),
     (v22/*:: as any*/),
     (v23/*:: as any*/),
-    (v25/*:: as any*/)
+    (v24/*:: as any*/),
+    (v26/*:: as any*/)
   ],
   "storageKey": null
 },
-v58 = {
+v59 = {
   "alias": null,
   "args": null,
   "concreteType": null,
@@ -1216,20 +1225,20 @@ v58 = {
       "kind": "TypeDiscriminator",
       "abstractKey": "__isDashboardGateExactAttempt"
     },
-    (v27/*:: as any*/),
-    (v28/*:: as any*/)
+    (v28/*:: as any*/),
+    (v29/*:: as any*/)
   ],
   "storageKey": null
 },
-v59 = [
+v60 = [
   (v4/*:: as any*/),
   {
     "kind": "TypeDiscriminator",
     "abstractKey": "__isDashboardGateModeStatus"
   },
-  (v50/*:: as any*/),
-  (v52/*:: as any*/),
-  (v53/*:: as any*/)
+  (v51/*:: as any*/),
+  (v53/*:: as any*/),
+  (v54/*:: as any*/)
 ];
 return {
   "fragment": {
@@ -1284,11 +1293,12 @@ return {
                       (v18/*:: as any*/),
                       (v19/*:: as any*/),
                       (v20/*:: as any*/),
-                      (v26/*:: as any*/),
-                      (v29/*:: as any*/),
-                      (v32/*:: as any*/),
+                      (v21/*:: as any*/),
+                      (v27/*:: as any*/),
+                      (v30/*:: as any*/),
                       (v33/*:: as any*/),
-                      (v34/*:: as any*/)
+                      (v34/*:: as any*/),
+                      (v35/*:: as any*/)
                     ],
                     "storageKey": null
                   }
@@ -1296,7 +1306,7 @@ return {
                 "type": "DashboardGateApprovalQueueReady",
                 "abstractKey": null
               },
-              (v35/*:: as any*/)
+              (v36/*:: as any*/)
             ],
             "storageKey": null
           },
@@ -1321,34 +1331,34 @@ return {
                     "plural": true,
                     "selections": [
                       (v5/*:: as any*/),
-                      (v36/*:: as any*/),
-                      (v6/*:: as any*/),
-                      (v7/*:: as any*/),
                       (v37/*:: as any*/),
+                      (v7/*:: as any*/),
+                      (v8/*:: as any*/),
                       (v38/*:: as any*/),
                       (v39/*:: as any*/),
                       (v40/*:: as any*/),
                       (v41/*:: as any*/),
-                      (v12/*:: as any*/),
+                      (v42/*:: as any*/),
                       (v13/*:: as any*/),
                       (v14/*:: as any*/),
-                      (v42/*:: as any*/),
+                      (v15/*:: as any*/),
                       (v43/*:: as any*/),
-                      (v26/*:: as any*/),
-                      (v29/*:: as any*/)
+                      (v44/*:: as any*/),
+                      (v27/*:: as any*/),
+                      (v30/*:: as any*/)
                     ],
                     "storageKey": null
                   },
-                  (v44/*:: as any*/)
+                  (v45/*:: as any*/)
                 ],
                 "type": "DashboardGateRecentResolvedReady",
                 "abstractKey": null
               },
-              (v46/*:: as any*/)
+              (v47/*:: as any*/)
             ],
             "storageKey": null
           },
-          (v47/*:: as any*/),
+          (v48/*:: as any*/),
           {
             "alias": null,
             "args": null,
@@ -1364,7 +1374,7 @@ return {
                 "kind": "LinkedField",
                 "name": "gateMode",
                 "plural": false,
-                "selections": (v54/*:: as any*/),
+                "selections": (v55/*:: as any*/),
                 "storageKey": null
               },
               {
@@ -1374,10 +1384,10 @@ return {
                 "kind": "LinkedField",
                 "name": "externalGateMode",
                 "plural": false,
-                "selections": (v54/*:: as any*/),
+                "selections": (v55/*:: as any*/),
                 "storageKey": null
               },
-              (v56/*:: as any*/)
+              (v57/*:: as any*/)
             ],
             "storageKey": null
           }
@@ -1440,11 +1450,12 @@ return {
                       (v18/*:: as any*/),
                       (v19/*:: as any*/),
                       (v20/*:: as any*/),
-                      (v57/*:: as any*/),
+                      (v21/*:: as any*/),
                       (v58/*:: as any*/),
-                      (v32/*:: as any*/),
+                      (v59/*:: as any*/),
                       (v33/*:: as any*/),
-                      (v34/*:: as any*/)
+                      (v34/*:: as any*/),
+                      (v35/*:: as any*/)
                     ],
                     "storageKey": null
                   }
@@ -1452,7 +1463,7 @@ return {
                 "type": "DashboardGateApprovalQueueReady",
                 "abstractKey": null
               },
-              (v35/*:: as any*/)
+              (v36/*:: as any*/)
             ],
             "storageKey": null
           },
@@ -1477,34 +1488,34 @@ return {
                     "plural": true,
                     "selections": [
                       (v5/*:: as any*/),
-                      (v36/*:: as any*/),
-                      (v6/*:: as any*/),
-                      (v7/*:: as any*/),
                       (v37/*:: as any*/),
+                      (v7/*:: as any*/),
+                      (v8/*:: as any*/),
                       (v38/*:: as any*/),
                       (v39/*:: as any*/),
                       (v40/*:: as any*/),
                       (v41/*:: as any*/),
-                      (v12/*:: as any*/),
+                      (v42/*:: as any*/),
                       (v13/*:: as any*/),
                       (v14/*:: as any*/),
-                      (v42/*:: as any*/),
+                      (v15/*:: as any*/),
                       (v43/*:: as any*/),
-                      (v57/*:: as any*/),
-                      (v58/*:: as any*/)
+                      (v44/*:: as any*/),
+                      (v58/*:: as any*/),
+                      (v59/*:: as any*/)
                     ],
                     "storageKey": null
                   },
-                  (v44/*:: as any*/)
+                  (v45/*:: as any*/)
                 ],
                 "type": "DashboardGateRecentResolvedReady",
                 "abstractKey": null
               },
-              (v46/*:: as any*/)
+              (v47/*:: as any*/)
             ],
             "storageKey": null
           },
-          (v47/*:: as any*/),
+          (v48/*:: as any*/),
           {
             "alias": null,
             "args": null,
@@ -1520,7 +1531,7 @@ return {
                 "kind": "LinkedField",
                 "name": "gateMode",
                 "plural": false,
-                "selections": (v59/*:: as any*/),
+                "selections": (v60/*:: as any*/),
                 "storageKey": null
               },
               {
@@ -1530,10 +1541,10 @@ return {
                 "kind": "LinkedField",
                 "name": "externalGateMode",
                 "plural": false,
-                "selections": (v59/*:: as any*/),
+                "selections": (v60/*:: as any*/),
                 "storageKey": null
               },
-              (v56/*:: as any*/)
+              (v57/*:: as any*/)
             ],
             "storageKey": null
           }
@@ -1543,16 +1554,16 @@ return {
     ]
   },
   "params": {
-    "cacheID": "3a5ab644571c78a5adfe97727e1761b3",
-    "id": "a1bedda66ed8a048dcaa72755fb508e4162cac76cdde3c7cd439282fa4cb5ab1",
+    "cacheID": "227ff511319e1fb415eb231c45f6f86a",
+    "id": "3be6cbdef4b955837fc3d686c9ee3829317b42da00c2207052b4be4b88828239",
     "metadata": {},
     "name": "DashboardGateQuery",
     "operationKind": "query",
-    "text": "query DashboardGateQuery(\n  $force: Boolean\n  $limit: Int\n  $windowMinutes: Int\n) {\n  dashboardGate(force: $force, limit: $limit, windowMinutes: $windowMinutes) {\n    generatedAt\n    note\n    approvalQueue {\n      __typename\n      ... on DashboardGateApprovalQueueReady {\n        items {\n          approvalId\n          keeperName\n          toolName\n          inputHash\n          sequence\n          requestedAt\n          waitingSec\n          turnId\n          taskId\n          goalId\n          origin {\n            turnRef\n            source {\n              __typename\n              ... on DashboardGateOriginAdmittedSources {\n                sources {\n                  snapshotRef\n                  admittedRevision\n                  boardPostId\n                }\n              }\n              ... on DashboardGateOriginDirectOperation {\n                operationId\n              }\n              ... on DashboardGateOriginNoAdmittedSource {\n                noAdmittedSource\n              }\n            }\n          }\n          cableHandover {\n            __typename\n            ... on DashboardGateCableHandoverPatchesUnread {\n              patchesUnread\n            }\n            ... on DashboardGateCableHandoverJudgeAsks {\n              patchId\n              judgeId\n              note\n            }\n          }\n          inputJson\n          inputMasked\n          originalInputJson\n          inputPreview\n          summaryStatus {\n            __typename\n            ...DashboardGateReadSummaryStatus_status\n          }\n          exactAttempt {\n            __typename\n            ...DashboardGateReadExactAttempt_attempt\n          }\n          summaryAttemptDisposition {\n            __typename\n            ... on DashboardGateDispositionIdentityUnbound {\n              operatorDetail\n            }\n            ... on DashboardGateDispositionInFlight {\n              inFlight\n            }\n            ... on DashboardGateDispositionPersistenceUncertain {\n              operatorDetail\n            }\n            ... on DashboardGateDispositionPreWorkerUnavailable {\n              reasonCode\n              operatorDetail\n            }\n            ... on DashboardGateDispositionReady {\n              ready\n            }\n            ... on DashboardGateDispositionSettled {\n              settled\n            }\n          }\n          phase\n          waitsForPerson\n        }\n      }\n      ... on DashboardGateApprovalQueueUnavailable {\n        code\n        title\n        operatorDetail\n        severity\n        icon\n      }\n    }\n    recentResolved {\n      __typename\n      ... on DashboardGateRecentResolvedReady {\n        items {\n          approvalId\n          event\n          keeperName\n          toolName\n          heldTool\n          decision\n          decisionKind\n          decisionReason\n          resolvedAt\n          turnId\n          taskId\n          goalId\n          actor\n          decisionSource\n          summaryStatus {\n            __typename\n            ...DashboardGateReadSummaryStatus_status\n          }\n          exactAttempt {\n            __typename\n            ...DashboardGateReadExactAttempt_attempt\n          }\n        }\n        page {\n          returned\n          matched\n          limit\n          windowMinutes\n          truncated\n          scanExhausted\n        }\n      }\n      ... on DashboardGateRecentResolvedUnavailable {\n        stage\n        error\n      }\n    }\n    approvalRules {\n      __typename\n      ... on DashboardGateApprovalRulesReady {\n        rules {\n          ruleId\n          keeperName\n          toolName\n          requestFingerprint\n          createdAt\n          createdBy\n          sourceApprovalId\n          expiresAt\n        }\n      }\n      ... on DashboardGateApprovalRulesUnavailable {\n        error\n      }\n    }\n    hitl {\n      gateMode {\n        __typename\n        ...DashboardGateReadModeStatus_mode\n      }\n      externalGateMode {\n        __typename\n        ...DashboardGateReadModeStatus_mode\n      }\n      judgeLane {\n        __typename\n        ... on DashboardGateJudgeLaneAvailable {\n          laneId\n          slots\n        }\n        ... on DashboardGateJudgeLaneUnavailable {\n          laneId\n          reason\n        }\n      }\n    }\n  }\n}\n\nfragment DashboardGateReadExactAttempt_attempt on DashboardGateExactAttempt {\n  __isDashboardGateExactAttempt: __typename\n  __typename\n  ... on DashboardGateExactAttemptUnbound {\n    unbound\n  }\n  ... on DashboardGateExactAttemptBound {\n    approvalId\n    inputHash\n    sequence\n    slotId\n    callId\n    planFingerprint\n    requestBodySha256\n    status\n    quarantineCause\n  }\n}\n\nfragment DashboardGateReadModeStatus_mode on DashboardGateModeStatus {\n  __isDashboardGateModeStatus: __typename\n  __typename\n  ... on DashboardGateModeReady {\n    mode\n    configured\n  }\n  ... on DashboardGateModeUnavailable {\n    mode\n    configured\n    readError\n  }\n  ... on DashboardGateModeInvalid {\n    mode\n    configured\n    readError\n  }\n}\n\nfragment DashboardGateReadSummaryStatus_status on DashboardGateSummaryStatus {\n  __isDashboardGateSummaryStatus: __typename\n  __typename\n  ... on DashboardGateSummaryNotRequested {\n    notRequested\n  }\n  ... on DashboardGateSummaryPending {\n    pending\n  }\n  ... on DashboardGateSummaryAvailable {\n    summary {\n      summaryVersion\n      generatedAt\n      modelRunId\n      contextSummary\n      keyQuestions\n      judgment\n      rationale\n    }\n  }\n  ... on DashboardGateSummaryFailed {\n    reason\n  }\n}\n"
+    "text": "query DashboardGateQuery(\n  $force: Boolean\n  $limit: Int\n  $windowMinutes: Int\n) {\n  dashboardGate(force: $force, limit: $limit, windowMinutes: $windowMinutes) {\n    generatedAt\n    note\n    approvalQueue {\n      __typename\n      ... on DashboardGateApprovalQueueReady {\n        items {\n          approvalId\n          decisionRoute\n          keeperName\n          toolName\n          inputHash\n          sequence\n          requestedAt\n          waitingSec\n          turnId\n          taskId\n          goalId\n          origin {\n            turnRef\n            source {\n              __typename\n              ... on DashboardGateOriginAdmittedSources {\n                sources {\n                  snapshotRef\n                  admittedRevision\n                  boardPostId\n                }\n              }\n              ... on DashboardGateOriginDirectOperation {\n                operationId\n              }\n              ... on DashboardGateOriginNoAdmittedSource {\n                noAdmittedSource\n              }\n            }\n          }\n          cableHandover {\n            __typename\n            ... on DashboardGateCableHandoverPatchesUnread {\n              patchesUnread\n            }\n            ... on DashboardGateCableHandoverJudgeAsks {\n              patchId\n              judgeId\n              note\n            }\n          }\n          inputJson\n          inputMasked\n          originalInputJson\n          inputPreview\n          summaryStatus {\n            __typename\n            ...DashboardGateReadSummaryStatus_status\n          }\n          exactAttempt {\n            __typename\n            ...DashboardGateReadExactAttempt_attempt\n          }\n          summaryAttemptDisposition {\n            __typename\n            ... on DashboardGateDispositionIdentityUnbound {\n              operatorDetail\n            }\n            ... on DashboardGateDispositionInFlight {\n              inFlight\n            }\n            ... on DashboardGateDispositionPersistenceUncertain {\n              operatorDetail\n            }\n            ... on DashboardGateDispositionPreWorkerUnavailable {\n              reasonCode\n              operatorDetail\n            }\n            ... on DashboardGateDispositionReady {\n              ready\n            }\n            ... on DashboardGateDispositionSettled {\n              settled\n            }\n          }\n          phase\n          waitsForPerson\n        }\n      }\n      ... on DashboardGateApprovalQueueUnavailable {\n        code\n        title\n        operatorDetail\n        severity\n        icon\n      }\n    }\n    recentResolved {\n      __typename\n      ... on DashboardGateRecentResolvedReady {\n        items {\n          approvalId\n          event\n          keeperName\n          toolName\n          heldTool\n          decision\n          decisionKind\n          decisionReason\n          resolvedAt\n          turnId\n          taskId\n          goalId\n          actor\n          decisionSource\n          summaryStatus {\n            __typename\n            ...DashboardGateReadSummaryStatus_status\n          }\n          exactAttempt {\n            __typename\n            ...DashboardGateReadExactAttempt_attempt\n          }\n        }\n        page {\n          returned\n          matched\n          limit\n          windowMinutes\n          truncated\n          scanExhausted\n        }\n      }\n      ... on DashboardGateRecentResolvedUnavailable {\n        stage\n        error\n      }\n    }\n    approvalRules {\n      __typename\n      ... on DashboardGateApprovalRulesReady {\n        rules {\n          ruleId\n          keeperName\n          toolName\n          requestFingerprint\n          createdAt\n          createdBy\n          sourceApprovalId\n          expiresAt\n        }\n      }\n      ... on DashboardGateApprovalRulesUnavailable {\n        error\n      }\n    }\n    hitl {\n      gateMode {\n        __typename\n        ...DashboardGateReadModeStatus_mode\n      }\n      externalGateMode {\n        __typename\n        ...DashboardGateReadModeStatus_mode\n      }\n      judgeLane {\n        __typename\n        ... on DashboardGateJudgeLaneAvailable {\n          laneId\n          slots\n        }\n        ... on DashboardGateJudgeLaneUnavailable {\n          laneId\n          reason\n        }\n      }\n    }\n  }\n}\n\nfragment DashboardGateReadExactAttempt_attempt on DashboardGateExactAttempt {\n  __isDashboardGateExactAttempt: __typename\n  __typename\n  ... on DashboardGateExactAttemptUnbound {\n    unbound\n  }\n  ... on DashboardGateExactAttemptBound {\n    approvalId\n    inputHash\n    sequence\n    slotId\n    callId\n    planFingerprint\n    requestBodySha256\n    status\n    quarantineCause\n  }\n}\n\nfragment DashboardGateReadModeStatus_mode on DashboardGateModeStatus {\n  __isDashboardGateModeStatus: __typename\n  __typename\n  ... on DashboardGateModeReady {\n    mode\n    configured\n  }\n  ... on DashboardGateModeUnavailable {\n    mode\n    configured\n    readError\n  }\n  ... on DashboardGateModeInvalid {\n    mode\n    configured\n    readError\n  }\n}\n\nfragment DashboardGateReadSummaryStatus_status on DashboardGateSummaryStatus {\n  __isDashboardGateSummaryStatus: __typename\n  __typename\n  ... on DashboardGateSummaryNotRequested {\n    notRequested\n  }\n  ... on DashboardGateSummaryPending {\n    pending\n  }\n  ... on DashboardGateSummaryAvailable {\n    summary {\n      summaryVersion\n      generatedAt\n      modelRunId\n      contextSummary\n      keyQuestions\n      judgment\n      rationale\n    }\n  }\n  ... on DashboardGateSummaryFailed {\n    reason\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "2b045ff1c48dcf54cd7f0893289e07ef";
+(node as any).hash = "55c6c423ebec2d9d18199f70e7dbf8fd";
 
 export default node;

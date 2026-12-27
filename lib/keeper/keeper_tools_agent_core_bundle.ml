@@ -1166,7 +1166,7 @@ let make_tool_bundle_for_capability_surface
   ; terminal_effect_state = (fun () -> Atomic.get terminal_effect_state)
   ; gate_replay_inputs
   ; gate_outside_text =
-      (fun review ->
+      (fun ~live review ->
         (* Every other effect is the host's own word for what the call does. Beside it a
            description only gives the judge new doubts. *)
         let tool_description =
@@ -1182,7 +1182,7 @@ let make_tool_bundle_for_capability_surface
           | Within | Answers_here | Posts_elsewhere | Hands_off | Persists | Sends_to_network
           | Runs_code -> None
         in
-        Keeper_outside_text.gate review ~cycle_grants:held_grants
+        Keeper_outside_text.gate review ?live ~cycle_grants:held_grants
           ~causal_context:(Option.map (for_judge ?tool_description) gate_context)
           ~on_deferred:mark_external_effect_deferred ())
   ; turn_sandbox_factory

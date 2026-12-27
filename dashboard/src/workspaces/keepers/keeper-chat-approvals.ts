@@ -20,21 +20,22 @@ import {
 import { batch } from '@preact/signals-react'
 import { decisionFailureText } from '../../api/keeper-tool-approvals'
 import { mapRelayApprovalQueuePhase, readDashboardGateRaw, readRelaySummaryStatusData } from '../../api/dashboard-gate-read'
+import { decodeResolveGateApprovalResponse, type ResolveGateApprovalResponse } from '../../api/dashboard-gate'
+import { gateDecisionPath, type GateDecisionRoute } from '../../lib/gate-decision-route'
 import { proseHoldsSecret } from '../../components/primitives/structured-payload'
 import { TargetLockedAction, type TargetLockState } from '../../components/primitives/target-locked-action'
-import { authSession, canAccessAdmin, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
+import { authSession, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import { noticeNamesFor } from '../../core/observer-notice'
 import { resourceCache } from '../../core/resource-cache'
 import { type ApiError, apiMutate, decodeFailed } from '../../core/transport'
 import { earliestFirst } from '../../lib/earliest-first'
 import { formatDuration } from '../../lib/format-time'
-import { ADMIN_DECISION_LOCKED, gateDecisionLabel, KEEPER_ANSWER_LOCKED } from '../../lib/gate-approval-labels'
+import { ADMIN_DECISION_LOCKED, GATE_DECISION_LOCKED, gateDecisionLabel, KEEPER_ANSWER_LOCKED } from '../../lib/gate-approval-labels'
 import { isImeComposing } from '../../lib/keyboard'
 import { nowSecondsSignal, useNowSecondsTicker } from '../../lib/now-signal'
 import { err, ok, type Result } from '../../lib/result'
 import { useSettled } from '../../lib/settled-press'
 import { ApprovalRecheck } from '../../shell/approval-recheck'
-import { isRecord } from '../../lib/type-guards'
 import {
   isMobileViewport,
   pendingApprovals,
@@ -100,6 +101,7 @@ export function chatApprovalsOf(
 
 interface GateRequest {
   readonly sequence: number
+  readonly decisionRoute: GateDecisionRoute
   /** The row's phase when it was read. A judge that has since handed the row over has added its summary. */
   readonly phase: string
   readonly tool: string
@@ -143,6 +145,7 @@ async function readGateRequests(signal: AbortSignal): Promise<Result<ReadonlyMap
     const judged = status?.__typename === 'DashboardGateSummaryAvailable' ? status.summary : null
     requests.set(row.approvalId, {
       sequence: row.sequence,
+      decisionRoute: row.decisionRoute ?? null,
       phase: mapRelayApprovalQueuePhase(row.phase) ?? UNKNOWN_PHASE,
       tool: held?.tool ?? row.toolName,
       effect: held?.effect ?? null,
@@ -172,26 +175,28 @@ type Decision =
   | { readonly kind: 'approve' }
   | { readonly kind: 'deny'; readonly reason: string }
 
-async function decideGate(item: PendingGateItem, tool: string, decision: Decision): Promise<boolean> {
+async function decideGate(item: PendingGateItem, request: GateRequest | undefined, decision: Decision): Promise<boolean> {
+  if (!request) return false
+  const path = gateDecisionPath(request.decisionRoute, authSession.peek())
+  if (path === null) return false
   const epoch = currentSessionEpoch()
   const wire = decision.kind === 'approve' ? 'approve' : 'reject'
   const label = gateDecisionLabel(wire)
-  const res = await apiMutate<unknown>('POST', '/api/v1/dashboard/gate/resolve', {
+  const res = await apiMutate<ResolveGateApprovalResponse>('POST', path, {
     id: item.id,
     decision: wire,
     remember_rule: false,
     ...(decision.kind === 'deny' ? { reason: decision.reason } : {}),
-  })
+  }, { decode: (raw) => decodeResolveGateApprovalResponse(raw, item.id, wire, path) })
   if (!isEpochCurrent(epoch)) return false
   if (res.ok) {
-    const receipts = isRecord(res.value) && Array.isArray(res.value.audit_receipts) ? res.value.audit_receipts : []
-    const unrecorded = receipts.some((receipt) => isRecord(receipt) && receipt.recorded === false)
+    const unrecorded = res.value.audit_receipts.some((receipt) => receipt.recorded === false)
     batch(() => {
       pendingGateApprovals.value = pendingGateApprovals.peek().filter((row) => row.id !== item.id)
       rereadHitlAfterDecision(['gate'])
     })
     pushShellToast(
-      `${item.keeper} · ${tool} ${label}했습니다.${unrecorded ? ' 감사 기록은 저장하지 못했습니다.' : ''}`,
+      `${item.keeper} · ${request.tool} ${label}했습니다.${unrecorded ? ' 감사 기록은 저장하지 못했습니다.' : ''}`,
       unrecorded || decision.kind === 'deny' ? 'warning' : 'success',
     )
   } else {
@@ -247,12 +252,18 @@ export function KeeperChatApprovals(props: {
 }) {
   const rows = chatApprovalsOf(props.keeperName, pendingApprovals.value, pendingGateApprovals.value)
   const mobile = isMobileViewport.value
-  const isAdmin = canAccessAdmin(authSession.value)
-  // The routes ask different rights: a held tool call that of the Keeper, which the server says per row, a Gate
-  // request an Admin.
-  const canDecide = (row: ChatApproval) => (row.kind === 'tool' ? row.item.viewerCanAnswer : isAdmin)
+  const session = authSession.value
   const observed = resourceCache.observeKeepingLastValue<ReadonlyMap<string, GateRequest>>(GATE_REQUESTS_KEY).value
   const requests = observed.kind === 'value' ? observed.data : null
+  const canDecide = (row: ChatApproval) => row.kind === 'tool'
+    ? row.item.viewerCanAnswer
+    : gateDecisionPath(requests?.get(row.id)?.decisionRoute ?? null, session) !== null
+  const lockedReason = (row: ChatApproval) => {
+    if (row.kind === 'tool') return KEEPER_ANSWER_LOCKED
+    const request = requests?.get(row.id)
+    if (!request) return '요청을 읽은 뒤에 결정할 수 있습니다.'
+    return request.decisionRoute === 'DASHBOARD_GATE' ? ADMIN_DECISION_LOCKED : GATE_DECISION_LOCKED
+  }
   const readFailure = observed.kind === 'failed' ? observed.error : observed.kind === 'value' ? observed.refreshError : null
 
   const unread = rows.flatMap((row) => (
@@ -329,7 +340,7 @@ export function KeeperChatApprovals(props: {
     try {
       return row.kind === 'tool'
         ? await decideTool(row.item, decision)
-        : await decideGate(row.item, requests?.get(row.id)?.tool ?? row.item.toolName, decision)
+        : await decideGate(row.item, requests?.get(row.id), decision)
     } finally {
       sendingRef.current.delete(row.id)
       setSending(new Set(sendingRef.current))
@@ -366,12 +377,12 @@ export function KeeperChatApprovals(props: {
       pushShellToast('입력하는 동안 맨 위 요청이 바뀌어 보내지 않았습니다. 명령을 지우고 다시 입력하세요.', 'warning')
       return false
     }
-    if (!canDecide(row)) {
-      pushShellToast(row.kind === 'tool' ? KEEPER_ANSWER_LOCKED : ADMIN_DECISION_LOCKED, 'warning')
-      return false
-    }
     if (revisionOf(row) === null) {
       pushShellToast('요청 내용을 아직 읽지 못했습니다. 카드에 내용이 보이면 다시 보내세요.', 'warning')
+      return false
+    }
+    if (!canDecide(row)) {
+      pushShellToast(lockedReason(row), 'warning')
       return false
     }
     if (replaced(row)) {
@@ -435,7 +446,7 @@ export function KeeperChatApprovals(props: {
                       ${row.askedAt !== null && html`<${WaitedFor} askedAt=${row.askedAt} />`}
                     </div>
                     <div className="ap-fast-actions">
-                      ${row.kind === 'tool' && row.item.awaitingDecisionRead ? html`<${ApprovalRecheck} />` : canDecide(row) ? html`
+                      ${row.kind === 'tool' && row.item.awaitingDecisionRead ? html`<${ApprovalRecheck} />` : revision === null || canDecide(row) ? html`
                         <button
                           type="button"
                           className="btn-primary ap-fast-btn"
@@ -455,7 +466,7 @@ export function KeeperChatApprovals(props: {
                         >
                           거절${hint && html` <kbd className="ap-kbd">/거절</kbd>`}
                         </button>
-                      ` : html`<span className="ap-fast-question">${row.kind === 'tool' ? KEEPER_ANSWER_LOCKED : ADMIN_DECISION_LOCKED}</span>`}
+                      ` : html`<span className="ap-fast-question">${lockedReason(row)}</span>`}
                     </div>
                   </div>
                   ${reasonFor === row.id && html`

@@ -208,6 +208,11 @@ val describe : t -> string
     link or grant. *)
 val slack_sender_team_id : t -> string option
 
+(** Compare all stored coordinates, including the registration or the reason
+    there is no route. Use for checking a stored request across a lock release.
+    Delivery and replay require {!same_route}. *)
+val same_record : t -> t -> bool
+
 (** [same_route a b] is [true] when two channels denote the same reply
     destination, used to coalesce continuations without losing routing. Two
     [Unrouted] values are never the same route (an unroutable value has no

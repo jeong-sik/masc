@@ -1563,7 +1563,7 @@ let test_timeout_budgets_and_reattach_on_timeout_detail () =
           } );
       ( "Post_gate_resolution"
       , Cmd.Post_gate_resolution
-          { id = "g-1"; approved = true; reason = None } );
+          { id = "g-1"; via = Dashboard_gate; approved = true; reason = None } );
       ( "Post_keeper_lifecycle(wakeup)"
       , Cmd.Post_keeper_lifecycle
           {

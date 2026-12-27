@@ -503,7 +503,10 @@ let as_asked review origin =
       }
 ;;
 
-let gate review ?(cycle_grants = []) ~causal_context ~on_deferred () =
+type review_handler =
+  live:Agent_core.Hooks.tool_approval_prompt option -> review -> Agent_core.Hooks.hook_decision
+
+let review_call review ~live ~cycle_grants ~causal_context ~on_deferred =
   let turn = review.turn in
   let base_path = turn.config.base_path and keeper_name = turn.meta.name in
   let redaction = Keeper_secret_redaction.snapshot_waiting ~base_path ~keeper_name in
@@ -569,27 +572,38 @@ let gate review ?(cycle_grants = []) ~causal_context ~on_deferred () =
     | Changed -> Error Gate.Authority_changed
     | Pending _ -> Error Gate.Authority_unverified
   in
-  let not_for_this_call = function
-    | Error (Gate.Approval_not_applicable | Authority_changed) -> true
-    | Error (Wrong_operation | Authority_unverified) | Ok (_ : Gate.decision) -> false
+  (* An approval brought by this turn answers its original call even if
+     the operator has since set a live deadline. Unrelated grants leave
+     the new question to today's policy. *)
+  let read_once = lazy (facts turn) in
+  let try_grant cycle_grant () =
+    match decide ~cycle_grant read_once with
+    | Error (Gate.Approval_not_applicable | Authority_changed) -> None
+    | (Error (Wrong_operation | Authority_unverified) | Ok _) as answer -> Some answer
   in
-  let answer =
-    (* The approvals of the turn are tried on one reading of the records. *)
-    let read_once = lazy (facts turn) in
-    Scoped_review_laws.first_answer not_for_this_call
-      (List.map (fun cycle_grant () -> decide ~cycle_grant read_once) cycle_grants)
-      (fun () -> decide (lazy (facts turn)))
+  let finish = function
+    | Ok (Gate.Allow _) -> Agent_core.Hooks.Continue
+    | Ok (Gate.Deferred { approval_id; _ }) ->
+      on_deferred ~approval_id:(Some approval_id);
+      Agent_core.Hooks.Block "Waiting for approval. The tool did not run."
+    | Error Gate.Authority_unverified ->
+      Agent_core.Hooks.Block "Reviewer records could not be verified. The tool did not run."
+    | Ok (Gate.Refused _ | Gate.Unavailable _)
+    | Error (Wrong_operation | Approval_not_applicable | Authority_changed) ->
+      Agent_core.Hooks.Block "The approval could not be verified. The tool did not run."
   in
-  match answer with
-  | Ok (Gate.Allow _) -> Agent_core.Hooks.Continue
-  | Ok (Gate.Deferred { approval_id; _ }) ->
-    on_deferred ~approval_id:(Some approval_id);
-    Agent_core.Hooks.Block "Waiting for approval. The tool did not run."
-  | Error Gate.Authority_unverified ->
-    Agent_core.Hooks.Block "Reviewer records could not be verified. The tool did not run."
-  | Ok (Gate.Refused _ | Gate.Unavailable _)
-  | Error (Wrong_operation | Approval_not_applicable | Authority_changed) ->
-    Agent_core.Hooks.Block "The approval could not be verified. The tool did not run."
+  match Scoped_review_laws.first_answer Option.is_none (List.map try_grant cycle_grants)
+          (fun () -> None), live with
+  | Some answer, _ -> finish answer
+  | None, Some prompt -> Agent_core.Hooks.ElicitToolApproval prompt
+  | None, None -> finish (decide (lazy (facts turn)))
+;;
+
+let gate review ?live ?(cycle_grants = []) ~causal_context ~on_deferred () =
+  match live, cycle_grants with
+  | Some prompt, [] -> Agent_core.Hooks.ElicitToolApproval prompt
+  | None, _ | Some _, _ :: _ ->
+    review_call review ~live ~cycle_grants ~causal_context ~on_deferred
 ;;
 
 let before_call ?clock turn ~identity_tool_index ~on_review (event : Agent_core.Hooks.hook_event) =

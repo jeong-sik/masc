@@ -146,8 +146,14 @@ type dashboard_gate_summary_attempt_disposition = [
   | DashboardGateDispositionSettled <json name="DashboardGateDispositionSettled"> of dashboard_gate_disposition_settled
 ] <ocaml repr="classic">
 
+type dashboard_gate_decision_route = [
+  | Dashboard_gate <json name="DASHBOARD_GATE">
+  | Keeper_review <json name="KEEPER_REVIEW">
+] <ocaml repr="classic">
+
 type dashboard_gate_pending_approval = {
   pending_approval_id <json name="approvalId"> : string;
+  decision_route <json name="decisionRoute"> : dashboard_gate_decision_route nullable;
   pending_keeper_name <json name="keeperName"> : string;
   pending_tool_name <json name="toolName"> : string;
   pending_held_tool <json name="heldTool"> : string nullable;

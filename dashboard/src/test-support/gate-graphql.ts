@@ -453,6 +453,7 @@ export function gqlDashboardGatePendingItem(
 ): Record<string, unknown> {
   return {
     approvalId: 'appr-1',
+    decisionRoute: 'DASHBOARD_GATE',
     keeperName: 'keeper-a',
     toolName: 'shell_exec',
     inputHash: 'a'.repeat(64),

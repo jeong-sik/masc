@@ -240,7 +240,8 @@ let human_grant (call : Gate.request) approval_id =
   |> Option.get
 ;;
 
-let reviewer ~base_path id ~keeper =
+let reviewer ~base_path id =
+  Masc.Keeper_approval_reviewer.For_testing.dashboard @@ fun ~keeper ->
   (* The callback must be free to read the queue outside its lock. *)
   let entry = pending ~base_path id in
   Alcotest.(check string) "review the pending Keeper" entry.keeper_name keeper;
@@ -425,22 +426,33 @@ let test_human_replaces_an_obsolete_decision () =
 let test_human_slack_registration_survives_restart () =
   with_workspace (fun config keeper_name ->
     let module Channel = Keeper_continuation_channel in
+    let module F = Masc_test_rbac_fixture in
+    let module Reviewer = Masc.Keeper_approval_reviewer in
+    let base_path = config.Masc.Workspace.base_path in
+    F.with_fixture ~base_path @@ fun fx ->
+    let team = "T123" and user = "U0MEMBER1" and app_id = "AWORKER" in
+    F.create_person_keeper fx ~owner:fx.worker_user_id ~keeper_id:"worker-id" ~engine_name:keeper_name;
+    ignore (F.register_slack_owner fx ~keeper:keeper_name ~owner:fx.worker_user_id ~team ~user ~app_id);
+    let previous = Env_config_slack.connector_state () in
+    Fun.protect ~finally:(fun () ->
+      Slack_apps.remove_keeper_app ~keeper_name;
+      Env_config_slack.configure_connector previous)
+    @@ fun () ->
+    Env_config_slack.configure_connector Env_config_slack.Enabled;
+    Slack_apps.set_keeper_apps ~folder_problems:[]
+      [keeper_name, Slack_apps.Starting { bot_token = "worker-credential" }];
     let public =
-      Channel.slack_direct_message ~sender_team_id:(Some "T1") ~direct_messages_team_id:"T1"
-        ~team_id:(Some "T1") ~channel_id:"D1" ~thread_ts:None ~user_id:"U1"
+      Channel.slack_direct_message ~sender_team_id:(Some team) ~direct_messages_team_id:team
+        ~team_id:(Some team) ~channel_id:"D1" ~thread_ts:None ~user_id:user
       |> get Fun.id
     in
-    let registered name =
-      let reference = Agent_core_sha256.hex name in
-      Channel.with_slack_registration public reference |> get Fun.id
-    in
-    let original = registered "original" in
+    let registered reference = Channel.with_slack_registration public reference |> get Fun.id in
+    let original = registered (Authz_record.Hash.to_hex (F.slack_owner_link fx ~keeper:keeper_name)) in
     let call = { (human_request config keeper_name) with continuation_channel = Some original } in
-    let base_path = call.base_path in
     let id = ask call in
     reload base_path;
     let entry = pending ~base_path id in
-    Alcotest.(check bool) "the queue remembers the invitation" true
+    Alcotest.(check bool) "the queue remembers the registration" true
       (Channel.same_route original entry.continuation_channel);
     let fields =
       Masc.Keeper_approval_queue_projection.pending_entry_json_fields
@@ -448,7 +460,23 @@ let test_human_slack_registration_survives_restart () =
     in
     Alcotest.(check bool) "the pending event contains only Slack coordinates" true
       (Yojson.Safe.equal (Channel.to_yojson public) (List.assoc "continuation_channel" fields));
-    resolve_human ~base_path id;
+    let actor = F.worker_actor fx in
+    let caller = Masc_test_deps.gate_caller actor in
+    let reviewer = Reviewer.from_session Keeper_review (fun () ->
+      Some ((Authz_zone.snapshot fx.zone).state, caller))
+    in
+    let resolve () = AQ.resolve_as_reviewer ~base_path ~id ~reviewer ~decision:Rule_types.Decision.Approve () in
+    (match resolve () with
+     | Error (AQ.Not_found _) -> ()
+     | Error _ | Ok _ -> Alcotest.fail "an unverified Slack app must leave the question open");
+    let bot : Slack_app.bot_identity =
+      { bot_user_id = "U0WORKERBOT"; bot_app_id = app_id; team_id = team
+      ; bot_name = None; team_name = None }
+    in
+    (match Slack_apps.claim_keeper_hello ~keeper_name ~bot ~app_id:(Some app_id) with
+     | Ok () -> ()
+     | Error _ -> Alcotest.fail "the personal Keeper's app must be verified");
+    ignore (resolve () |> get AQ.resolve_error_to_string);
     reload base_path;
     let resolution =
       Keeper_event_queue_persistence.pending_selections_result ~base_path ~keeper_name
@@ -463,7 +491,7 @@ let test_human_slack_registration_survives_restart () =
     in
     let grant () = Gate.cycle_grant_of_resolution resolution |> Option.get in
     let authorize ~answer ~(approved : Rule_types.pending_approval) =
-      eligibility (by_reviewer answer && Yojson.Safe.equal approved.input call.input)
+      eligibility (answer = Grant.Answered_by_person actor && Yojson.Safe.equal approved.input call.input)
     in
     let run route =
       Gate.decide_review ~authorize ~cycle_grant:(grant ())
@@ -472,10 +500,10 @@ let test_human_slack_registration_survives_restart () =
     let refused route =
       match run route with
       | Error Gate.Approval_not_applicable -> ()
-      | _ -> Alcotest.fail "a missing, replaced or spent invitation cannot use this review"
+      | _ -> Alcotest.fail "a missing, replaced or spent registration cannot use this review"
     in
     refused public;
-    refused (registered "replacement");
+    refused (registered (Agent_core_sha256.hex "replacement"));
     (match run original with
      | Ok (Gate.Allow { source = One_shot_resolution used; _ }) ->
        Alcotest.(check string) "the original decision authorizes the call" id used
@@ -591,6 +619,10 @@ let test_dashboard_review_checks_the_pending_keeper () =
     @@ fun fx ->
     let other = "worker-keeper" in
     F.create_person_keeper fx ~owner:fx.worker_user_id ~keeper_id:"worker-id" ~engine_name:other;
+    let meta = Masc_test_deps.meta_of_json_fixture
+        (`Assoc ["name", `String other; "trace_id", `String "private-review"]) |> get Fun.id in
+    Masc.Keeper_meta_store.replace_snapshot config meta |> get Fun.id;
+    ignore (Mode.set config ~actor:(F.admin_actor fx) Mode.Manual |> get Fun.id);
     let request ~authorization ~session_cookies ~csrf =
       R.admission (Masc.Route_access.Token_permission Masc_domain.CanAdmin)
         { Masc.Auth_gate.credentials =
@@ -608,23 +640,47 @@ let test_dashboard_review_checks_the_pending_keeper () =
     let admin = session fx.admin_session in
     let call = human_request config keeper_name in
     let id = ask call in
-    let resolve admission ~id decision =
-      Http.dashboard_gate_resolve_http_json ~workspace_config:config ~base_path ~reviewer:(R.gate_reviewer admission)
+    let resolve ?(via = Masc.Keeper_approval_reviewer.Dashboard_gate) ?(remember = false)
+        admission ~id decision =
+      Http.dashboard_gate_resolve_http_json ~workspace_config:config ~base_path
+        ~reviewer:(R.gate_reviewer via (Some admission))
         ~args:(`Assoc
           [ "id", `String id; "decision", `String decision; "reason", `String "declined"
+          ; "remember_rule", `Bool remember
           ; "keeper_name", `String keeper_name; "created_by", `String "not-the-reviewer" ]) ()
     in
-    let denied admission id =
+    let denied ?via admission id =
       List.iter (fun decision ->
-        match resolve admission ~id decision with
+        match resolve ?via admission ~id decision with
         | Error (Http.Gone (AQ.Not_found _)) -> ()
         | Error e -> Alcotest.fail (Http.approval_resolve_http_error_to_string e)
         | Ok _ -> Alcotest.fail "a caller without authority decided a request")
         [ "approve"; "reject" ]
     in
-    let other_id = ask (human_request config other) in
+    let other_call = human_request config other in
+    let other_id = ask other_call in
     denied admin other_id;
     check_untouched "another person's Keeper" (pending ~base_path other_id);
+    let owner = session fx.worker_session and via = Masc.Keeper_approval_reviewer.Keeper_review in
+    denied owner other_id;
+    denied ~via admin other_id;
+    denied ~via owner id;
+    denied ~via (bearer (F.pat_headers fx.admin_pat)) id;
+    denied ~via (request ~authorization:[]
+              ~session_cookies:[ Authz_browser_session.Cookie.to_value fx.worker_session ]
+              ~csrf:None) other_id;
+    let ordinary =
+      Gate.decide ~intent:Masc.Keeper_tool_execute_typed_input.Request_effect
+        ~keeper_always_allow:false (workspace_write ~base_path ~keeper_name:other)
+      |> deferred_id "a separate workspace approval"
+    in
+    denied ~via owner ordinary;
+    check_untouched "the Keeper endpoint cannot decide ordinary actions" (pending ~base_path ordinary);
+    (match resolve ~via ~remember:true owner ~id:other_id "approve" with
+     | Error (Http.Bad_request _) -> ()
+     | Ok _ | Error _ -> Alcotest.fail "a person-only decision cannot authorize a standing rule");
+    check_untouched "the question still needs a single decision" (pending ~base_path other_id);
+    ignore (resolve ~via owner ~id:other_id "approve" |> get Http.approval_resolve_http_error_to_string);
     denied (session fx.worker_session) id;
     denied (bearer (F.service_headers fx.service_credential)) id;
     denied (bearer (F.pat_headers fx.admin_pat)) id;
@@ -640,15 +696,19 @@ let test_dashboard_review_checks_the_pending_keeper () =
     check_untouched "expired browser session" (pending ~base_path expires);
     denied admin id;
     reload base_path;
-    let authorize ~answer ~(approved : Rule_types.pending_approval) =
-      Alcotest.(check bool) "reviewed by the authenticated session" true
-        (answer = Grant.Answered_by_person (F.admin_actor fx));
-      eligibility (Yojson.Safe.equal approved.input call.input)
+    let verify (call : Gate.request) id actor =
+      let authorize ~answer ~(approved : Rule_types.pending_approval) =
+        Alcotest.(check bool) "reviewed by the authenticated session" true
+          (answer = Grant.Answered_by_person actor);
+        eligibility (Yojson.Safe.equal approved.input call.input)
+      in
+      match Gate.decide_review ~authorize ~cycle_grant:(human_grant call id) call with
+      | Ok (Gate.Allow { source = One_shot_resolution receipt; _ }) ->
+        Alcotest.(check string) "the authorized request reached execution" id receipt
+      | _ -> Alcotest.fail "the signed-in reviewer's decision was lost"
     in
-    match Gate.decide_review ~authorize ~cycle_grant:(human_grant call id) call with
-    | Ok (Gate.Allow { source = One_shot_resolution receipt; _ }) ->
-      Alcotest.(check string) "the authorized request reached execution" id receipt
-    | _ -> Alcotest.fail "the signed-in operator's decision was lost")
+    verify call id (F.admin_actor fx);
+    verify other_call other_id (F.worker_actor fx))
 ;;
 
 let test_human_replacement_during_review ~authorized () =

@@ -352,7 +352,13 @@ Six 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
 
 #### Approvals
 
-Pending operator decisions appear in two places:
+When Patchbay asks a person to approve a tool and `[approval].wait_sec` is
+zero, the Keeper leaves the question in Gate and releases the turn. The
+server checks who can decide each request. A personal Keeper owner can
+answer a human review for that Keeper. Slack reviews require the registered
+owner. Ordinary Gate decisions still require administrator access.
+
+Pending decisions appear in two places.
 
 - **Fast Approval Strip**: whenever an actionable item is waiting (held Tool
   Approval, Gate request, Ask, or Goal confirmation), a 1-row strip appears

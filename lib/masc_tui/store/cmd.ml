@@ -242,6 +242,7 @@ type post_request =
     }
   | Post_gate_resolution of {
       id : string;
+      via : Wire_gate.decision_route;
       approved : bool;
       reason : string option;
     }
@@ -980,7 +981,7 @@ let get_request_path = function
 let post_request_path = function
   | Post_ask_answer _ -> Wire_approvals.keeper_ask_answer_path
   | Post_tool_approval _ -> Wire_approvals.keeper_tool_approval_path
-  | Post_gate_resolution _ -> "/api/v1/dashboard/gate/resolve"
+  | Post_gate_resolution { via; _ } -> Wire_gate.decision_path via
   | Post_goal_transition _ -> "/api/v1/tools/masc_goal_transition"
   | Post_goal_confirmation _ | Post_board_author _ -> "/graphql"
   | Post_verification_verdict _ -> Wire_verification.verification_verdict_path
@@ -1208,7 +1209,7 @@ let post_request_body = function
       { keeper; tool_call_id; approval_id; decision; expected_workspace } ->
       Wire_approvals.encode_tool_approval_decision ~keeper ~tool_call_id ~approval_id
         ~decision ?expected_workspace ()
-  | Post_gate_resolution { id; approved; reason } ->
+  | Post_gate_resolution { id; approved; reason; via = _ } ->
       Wire_gate.encode_gate_resolution ~id ~approved ~reason
   | Post_goal_transition { goal_id; action; note; expected_workspace } ->
       Wire_goals.encode_goal_transition ~goal_id ~action ~note

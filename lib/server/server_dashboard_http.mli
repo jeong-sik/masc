@@ -34,7 +34,8 @@ val approval_resolve_http_error_to_string :
 val scoped_gate_http_json :
   base_path:string ->
   keepers:string list ->
-  decides:(string -> bool) ->
+  decision_route:(Keeper_approval_queue_rules_types.pending_approval ->
+                  Keeper_approval_reviewer.route option) ->
   principal:(string -> string option) ->
   Yojson.Safe.t
 (** The Gate queue and history of the Keepers one reader may read, computed
@@ -43,7 +44,7 @@ val scoped_gate_http_json :
 val dashboard_gate_resolve_http_json :
   ?workspace_config:Workspace.config ->
   base_path:string ->
-  reviewer:(keeper:string -> Authz_types.User_id.t option) ->
+  reviewer:Keeper_approval_reviewer.t ->
   args:Yojson.Safe.t ->
   unit ->
   (Yojson.Safe.t, approval_resolve_http_error) result

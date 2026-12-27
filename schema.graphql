@@ -1015,6 +1015,11 @@ enum DashboardGateDecisionKind {
   REJECT
 }
 
+enum DashboardGateDecisionRoute {
+  DASHBOARD_GATE
+  KEEPER_REVIEW
+}
+
 enum DashboardGateDecisionSource {
   ALWAYS_ALLOWED
   AUTO_JUDGE
@@ -1146,6 +1151,7 @@ union DashboardGateOriginSource = DashboardGateOriginAdmittedSources | Dashboard
 
 type DashboardGatePendingApproval {
   approvalId: String!
+  decisionRoute: DashboardGateDecisionRoute
   keeperName: String!
   keeper: Keeper
   toolName: String!

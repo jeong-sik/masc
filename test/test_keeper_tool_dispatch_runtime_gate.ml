@@ -343,7 +343,7 @@ let test_direct_gate_current_history_resume ?(handed_over_by=The_reconciliation)
         check bool "no resolution invented" true
           ((Masc.Keeper_owner.claim_next_operation owner |> require "still pending") = None);
         (if human_review then
-           let reviewer ~keeper =
+           let reviewer = Masc.Keeper_approval_reviewer.For_testing.dashboard @@ fun ~keeper ->
              check string "review names the suspended Keeper" keeper_name keeper;
              Some (Authz_types.User_id.of_string "reviewer" |> require "reviewer identity") in
            Masc.Keeper_approval_queue.resolve_as_reviewer ~base_path ~id:approval_id ~decision ~reviewer ()

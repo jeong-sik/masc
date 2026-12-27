@@ -279,10 +279,14 @@ let test_verifier_regressions () =
   Alcotest.(check string) "Get_artifacts path"
     Masc_tui_protocol.Wire_artifacts.published_artifacts_path
     (Cmd.get_request_path (Cmd.Get_artifacts { generation = 0 }));
-  Alcotest.(check string) "Post_gate_resolution path"
-    "/api/v1/dashboard/gate/resolve"
-    (Cmd.post_request_path
-       (Cmd.Post_gate_resolution { id = "g1"; approved = true; reason = None }));
+  let decision via = Cmd.Post_gate_resolution { id = "g1"; via; approved = true; reason = None } in
+  Alcotest.(check string) "dashboard Gate decision"
+    "/api/v1/dashboard/gate/resolve" (Cmd.post_request_path (decision Dashboard_gate));
+  Alcotest.(check string) "personal Keeper review"
+    "/api/v1/keepers/patchbay-review" (Cmd.post_request_path (decision Keeper_review));
+  Alcotest.(check bool) "route selection changes no decision fields" true
+    (Yojson.Safe.equal (Cmd.post_request_body (decision Dashboard_gate))
+       (Cmd.post_request_body (decision Keeper_review)));
   let board_post = Cmd.Post_board_create
     { modal_submission_id = 42; title = "t"; body = "b"; hearth = Some "goals"; attachment_ids = ["att-1"] } in
   Alcotest.(check string) "Post_board_create path" "/api/v1/tools/masc_board_post"

@@ -301,7 +301,7 @@ let stop_for_review ~config ~session_dir root =
   write (approval_path root) approval_id
 
 let approve_review ~config ~meta root =
-  let reviewer ~keeper =
+  let reviewer = Keeper_approval_reviewer.For_testing.dashboard @@ fun ~keeper ->
     check string "the review names the Keeper that asked" keeper_name keeper;
     Some (Authz_types.User_id.of_string "reviewer" |> require "reviewer") in
   Keeper_approval_queue.resolve_as_reviewer ~base_path:root ~id:(read (approval_path root))

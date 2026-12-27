@@ -261,6 +261,7 @@ let suites =
                         keeper = "alpha";
                         tool_name = "Bash";
                         input_json = "{}";
+                        decision_route = Some Dashboard_gate;
                         waiting_s = Some 4.0;
                         phase = "blocked";
                       };

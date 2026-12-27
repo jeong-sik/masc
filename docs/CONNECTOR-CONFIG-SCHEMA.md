@@ -490,7 +490,7 @@ freeing the owner slot for another account.
 |---|---|
 | Owner turn, ambient read, DM viewing context and rating | Registered owner with current Keeper access |
 | Answer a recorded question | Registered owner of the operator Keeper, on that question |
-| Approve a held tool | Registered owner in the Dashboard or TUI, or through the approval buttons in the owner's Slack DM with an operator Keeper. |
+| Approve a held tool | Registered owner in the Dashboard or TUI. Live approvals can also show buttons in the owner's Slack DM with an operator Keeper. |
 | Issue or withdraw a code, revoke access | Registered owner in an authorized dashboard session |
 | Ask as a guest | Redeem an unused invitation in the app's DM. The invitation and a matching Patchbay path must both be active. |
 | Stop a request | Its own sender, in the same conversation and thread, under the same registration or invitation |
@@ -539,6 +539,16 @@ an existing path and its rules as configured.
   that needs review still requires a person in either mode. If the host
   cannot read the session's writer record for that review, the tool stops.
   The ordinary tool policy also applies.
+  When Patchbay requires a person and `[approval].wait_sec` is zero,
+  the Keeper stores the question in Gate and releases the turn. The
+  registered owner can decide from Keeper chat, Inbox, the connector
+  timeline or the TUI. The server checks the current reviewer against
+  the stored Keeper and Slack owner, then rechecks the request before
+  execution. A personal Keeper owner can answer that Keeper's human
+  review with masked input. Ordinary Gate decisions still require a
+  workspace administrator with access to the Keeper. A positive wait
+  keeps live questions in supported chats. Ordinary chat approvals and
+  model reviews retain their own behavior.
 - Use [connector-path-reviewed](../config/patch-templates/connector-path-reviewed.toml)
   to review the outgoing text, blocks and attachment descriptions together.
   This review cannot authorize a tool. A rule on `answers_here` covers a

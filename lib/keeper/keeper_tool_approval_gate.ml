@@ -16,13 +16,16 @@ type answer =
 
 type t =
   { for_session :
-      Keeper_outside_text.t -> identity_tool_index:Keeper_identity_tool_index.t ->
-      Agent_core.Hooks.tool_approval_callback
-  ; before_review : tool_name:string -> (unit, string) result
+      t -> Outside.t -> identity_tool_index:Keeper_identity_tool_index.t ->
+      on_review:Outside.review_handler -> t
   ; pre_tool_use : identity_tool_index:Keeper_identity_tool_index.t -> Agent_core.Hooks.hook
   ; tool_approval : Agent_core.Hooks.tool_approval_callback
   ; identity_tool_index : Keeper_identity_tool_index.t
-  ; redact_text : string -> string
+  }
+
+type protection =
+  { chat : t option
+  ; unattended : Agent_core.Hooks.hook
   }
 
 type origin =
@@ -154,13 +157,21 @@ let create ~occurrence_for ~origin ~registry ~late_approvals ~publish ~redact_te
       then Registry.Unauthorized
       else Registry.Obsolete
   in
+  let matches_origin review =
+    match origin, Outside.slack_owner_registration review with
+    | Slack _, None | Non_slack, Some _ -> false
+    | Slack _, Some _ | Non_slack, None -> true
+  in
+  let queue review wait =
+    Outside_text_laws.queue_chat_review (Outside.answerer review) (Option.is_some wait)
+  in
   let callback outside ~index =
     let check ~identity_tool_index ~tool_name ~input =
       match outside with
       | None -> Outside.Run
-      | Some turn -> Outside.check ~approval_requested:true turn ~identity_tool_index ~tool_name ~input
+      | Some (turn, _) -> Outside.check ~approval_requested:true turn ~identity_tool_index ~tool_name ~input
     in
-    let ask ?slack_owner_registration ?reviewer_check
+    let ask ~wait ?slack_owner_registration ?reviewer_check
         (request : Agent_core.Hooks.tool_approval_request) review =
       let scope = Option.map Outside.scope review in
       (* Registry checks run outside its mutex. Only a dashboard answer can
@@ -313,7 +324,7 @@ let create ~occurrence_for ~origin ~registry ~late_approvals ~publish ~redact_te
                       ?slack_registration ?slack_owner_registration
                       ~base_path ~keeper_name ~tool_call_id ~approval_id
                       ~tool_name:request.tool_name ~args:request.input ())
-                  registry ?timeout_sec:(timeout_sec ()) ~clock
+                  registry ?timeout_sec:wait ~clock
                   ~on_registered:publish_request
                   ~keeper_name ~tool_call_id ~approval_id
                   ~tool_name:request.tool_name
@@ -360,21 +371,30 @@ let create ~occurrence_for ~origin ~registry ~late_approvals ~publish ~redact_te
       | Ok () ->
         match check ~identity_tool_index:index ~tool_name:request.tool_name ~input:request.input with
         | Outside.Reject _ -> Agent_core.Hooks.Denied
+        | Outside.Ask review when not (matches_origin review) -> Agent_core.Hooks.Denied
         | Outside.Ask review ->
-          let slack_owner_registration = Outside.slack_owner_registration review in
-          (match origin, slack_owner_registration with
-           | Slack _, None | Non_slack, Some _ -> Agent_core.Hooks.Denied
-           | Slack _, Some _ | Non_slack, None ->
-             ask ?slack_owner_registration ~reviewer_check:(Outside.check_reviewer review)
-               request (Some review))
+          (* Policy or the wait setting may have changed since the hook.
+             Use one reading for both the handoff and the registry. *)
+          let wait = timeout_sec () in
+          if queue review wait then
+            (match outside with
+             | None -> Agent_core.Hooks.Denied
+             | Some (_, on_review) ->
+               match on_review ~live:None review with
+               | Agent_core.Hooks.Continue -> Agent_core.Hooks.Approved
+               | Block _ | AdjustParams _ | ElicitInput _ | ElicitToolApproval _
+               | HookFailed _ | Nudge _ -> Agent_core.Hooks.Denied)
+          else
+            ask ~wait ?slack_owner_registration:(Outside.slack_owner_registration review)
+              ~reviewer_check:(Outside.check_reviewer review) request (Some review)
         | Outside.Run ->
           match origin with
-          | Non_slack -> ask request None
+          | Non_slack -> ask ~wait:(timeout_sec ()) request None
           | Slack { authorize; _ } ->
             match Writer.slack_owner_registration (read_facts ()) ~keeper:keeper_name with
             | None -> Agent_core.Hooks.Denied
             | Some registration ->
-              ask ~slack_owner_registration:registration
+              ask ~wait:(timeout_sec ()) ~slack_owner_registration:registration
                 ~reviewer_check:(check_owner ~registration ~authorize) request None
     in
     (* Record the final decision once, after any release checks. An exception
@@ -392,7 +412,6 @@ let create ~occurrence_for ~origin ~registry ~late_approvals ~publish ~redact_te
        | Agent_core.Hooks.Timed_out -> record "timed_out");
       outcome
   in
-  let for_session turn ~identity_tool_index = callback (Some turn) ~index:identity_tool_index in
   let identity_tool_index = Keeper_identity_tool_index.empty in
   let before_review ~tool_name =
     match current ~tool_name with
@@ -402,32 +421,47 @@ let create ~occurrence_for ~origin ~registry ~late_approvals ~publish ~redact_te
     | Error (Approved | Denied) ->
       Error "This Slack request is no longer authorized. The tool did not run."
   in
-  { for_session; before_review; pre_tool_use; tool_approval = callback None ~index:identity_tool_index
-  ; identity_tool_index; redact_text }
+  let for_session parent turn ~identity_tool_index ~on_review =
+    let tool_approval = callback (Some (turn, on_review)) ~index:identity_tool_index in
+    let pre_tool_use ~identity_tool_index event =
+      let ordinary () = parent.pre_tool_use ~identity_tool_index event in
+      match event with
+      | Agent_core.Hooks.PreToolUse { tool_name; input; _ } ->
+        let verify () = before_review ~tool_name in
+        (match Outside.check ~before_review:verify turn ~identity_tool_index ~tool_name ~input with
+         | Outside.Run -> ordinary ()
+         | Outside.Reject reason -> Agent_core.Hooks.Block reason
+         | Outside.Ask review ->
+           let prompt () : Agent_core.Hooks.tool_approval_prompt =
+             { question = Policy.question_for ~redact_text ~tool_name ~input
+             ; because = Outside.because review }
+           in
+           match Outside.answerer review with
+           | Outside_text_laws.Asks_judge ->
+             (* A separate ordinary question still takes precedence. *)
+             (match ordinary () with
+              | Continue -> on_review ~live:None review
+              | (Block _ | AdjustParams _ | ElicitInput _ | ElicitToolApproval _
+                | HookFailed _ | Nudge _) as held -> held)
+           | Asks_person ->
+             (match verify () with
+              | Error why -> Agent_core.Hooks.Block why
+              | Ok () when not (matches_origin review) ->
+                Agent_core.Hooks.Block "The approval owner could not be verified. The tool did not run."
+              | Ok () ->
+                let live = if queue review (timeout_sec ()) then None else Some (prompt ()) in
+                on_review ~live review)
+           | No_question -> Agent_core.Hooks.ElicitToolApproval (prompt ()))
+      | BeforeTurn _ | BeforeTurnParams _ | AfterTurn _ | AfterRestoredTurn _
+      | PostToolUse _ | PostToolUseFailure _ | OnToolError _ | OnError _ | OnStop _ ->
+        ordinary ()
+    in
+    { parent with pre_tool_use; tool_approval; identity_tool_index }
+  in
+  { for_session; pre_tool_use; tool_approval = callback None ~index:identity_tool_index
+  ; identity_tool_index }
 ;;
 
-let attach parent turn ~identity_tool_index =
-  let tool_approval = parent.for_session turn ~identity_tool_index in
-  let pre_tool_use ~identity_tool_index event =
-    match event with
-    | Agent_core.Hooks.PreToolUse { tool_name; input; _ } ->
-      let before_review () = parent.before_review ~tool_name in
-      (match Outside.check ~before_review turn ~identity_tool_index ~tool_name ~input with
-       | Outside.Run -> parent.pre_tool_use ~identity_tool_index event
-       | Outside.Reject reason -> Agent_core.Hooks.Block reason
-       | Outside.Ask review ->
-         (match Outside.answerer review with
-          (* The judge answers from the Gate queue, which holds the call after
-             this hook. Only ordinary policy may still ask in the chat. *)
-          | Outside_text_laws.Asks_judge -> parent.pre_tool_use ~identity_tool_index event
-          | Asks_person | No_question ->
-            Agent_core.Hooks.ElicitToolApproval
-              { question = Policy.question_for ~redact_text:parent.redact_text ~tool_name ~input
-              ; because = Outside.because review
-              }))
-    | BeforeTurn _ | BeforeTurnParams _ | AfterTurn _ | AfterRestoredTurn _
-    | PostToolUse _ | PostToolUseFailure _ | OnToolError _ | OnError _ | OnStop _ ->
-      parent.pre_tool_use ~identity_tool_index event
-  in
-  { parent with pre_tool_use; tool_approval; identity_tool_index }
+let attach parent turn ~identity_tool_index ~on_review =
+  parent.for_session parent turn ~identity_tool_index ~on_review
 ;;

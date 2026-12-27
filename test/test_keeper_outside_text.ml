@@ -6,6 +6,7 @@ module Gate = Keeper_tool_approval_gate
 module Mode = Keeper_tool_approval_mode
 module Record = Keeper_session_record
 module Registry = Keeper_tool_approval_registry
+let dashboard_reviewer = Keeper_approval_reviewer.For_testing.dashboard
 module F = Masc_test_rbac_fixture
 
 let keeper_name = "luna"
@@ -341,6 +342,13 @@ let test_unread_account_asks () =
   asks "a Slack account without a workspace" (L.Slack_account (None, "U_ELSEWHERE")) true
 ;;
 
+let live_gate base turn =
+  Gate.attach base turn ~identity_tool_index
+    ~on_review:(fun ~live review ->
+      Outside.gate review ?live ~causal_context:None
+        ~on_deferred:(fun ~approval_id:_ -> fail "this question must stay in the live chat") ())
+;;
+
 let check_chat_question ?(before_request = fun call -> call ())
     ?(before_answer = fun ~registry:_ ~approval_id:_ ~tool_call_id:_ answer -> answer ())
     ?(call = (tool_name, input)) ?(redact_text = Fun.id)
@@ -372,7 +380,7 @@ let check_chat_question ?(before_request = fun call -> call ())
   in
   let base = Gate.create ~occurrence_for:(Fun.const None) ~origin ~registry ~base_path ~keeper_name ~clock ~timeout_sec:(fun () -> Some timeout_sec)
     ~late_approvals:(Keeper_late_approval.create ()) ~publish ~redact_text in
-  let gate = Gate.attach base turn ~identity_tool_index and invocation = invocation () in
+  let gate = live_gate base turn and invocation = invocation () in
   let event = Agent_core.Hooks.PreToolUse { invocation; tool_name; input; usage = None } in
   match before_request (fun () -> gate.pre_tool_use ~identity_tool_index event) with
   | ElicitToolApproval prompt ->
@@ -558,7 +566,7 @@ let check_auto ~origin ~clock ~(installation : F.t) ~turn ~other_task =
   let late_approvals = Late.create () in
   let owner = L.Masc_person installation.admin_user_id in
   let manager = L.Masc_person installation.worker_user_id in
-  let call turn respond =
+  let call ?(wait = Some 0.02) turn respond =
     let published = ref None in
     let publish = function
       | Keeper_chat_events.Tool_approval_requested { approval_id; tool_call_id; because; _ } ->
@@ -568,9 +576,9 @@ let check_auto ~origin ~clock ~(installation : F.t) ~turn ~other_task =
         respond answer
       | _ -> ()
     in
-    let base = Gate.create ~occurrence_for:(Fun.const None) ~origin ~registry ~base_path ~keeper_name ~clock ~timeout_sec:(fun () -> Some 0.02)
+    let base = Gate.create ~occurrence_for:(Fun.const None) ~origin ~registry ~base_path ~keeper_name ~clock ~timeout_sec:(fun () -> wait)
       ~late_approvals ~publish ~redact_text:Fun.id in
-    let gate = Gate.attach base turn ~identity_tool_index and invocation = invocation () in
+    let gate = live_gate base turn and invocation = invocation () in
     let event = Agent_core.Hooks.PreToolUse { invocation; tool_name; input; usage = None } in
     match gate.pre_tool_use ~identity_tool_index event with
     | ElicitToolApproval prompt ->
@@ -584,8 +592,8 @@ let check_auto ~origin ~clock ~(installation : F.t) ~turn ~other_task =
       result, approval_id, tool_call_id
     | _ -> fail "Auto must ask before publishing to the shared folder"
   in
-  let decide turn reviewer decision =
-    let result, _, _ = call turn (fun answer ->
+  let decide ?wait turn reviewer decision =
+    let result, _, _ = call ?wait turn (fun answer ->
       (match origin with
        | Gate.Non_slack -> ()
        | Slack _ ->
@@ -603,8 +611,8 @@ let check_auto ~origin ~clock ~(installation : F.t) ~turn ~other_task =
     check bool "other channels keep ordinary approval" true
       (decide turn manager Registry.Approve = Agent_core.Hooks.Approved)
   | Slack _ ->
-    check bool "owner approval releases the call" true
-      (decide turn owner Registry.Approve = Agent_core.Hooks.Approved);
+    check bool "an unbounded ordinary Slack question still reaches the owner" true
+      (decide ~wait:None turn owner Registry.Approve = Agent_core.Hooks.Approved);
     let expired, approval_id, tool_call_id = call turn ignore in
     check bool "the unanswered question timed out" true (expired = Agent_core.Hooks.Timed_out);
     check bool "the owner's late decision was saved" true
@@ -738,7 +746,7 @@ let test_owner_schedule () =
   check_delivery ()
 ;;
 
-let with_registered_invitation run =
+let with_registered_invitation ?persist run =
   with_slack @@ fun () ->
   let user = "U0GUEST1" in
   let grant (installation : F.t) id =
@@ -772,7 +780,7 @@ let with_registered_invitation run =
     grant_admin installation;
     Some (route installation (grant installation original))
   in
-  with_session ~source @@ fun ~clock ~(installation : F.t) ~turn ~restart ~place ~write ->
+  with_session ?persist ~source @@ fun ~clock ~(installation : F.t) ~turn ~restart ~place ~write ->
   let first = Result.get_ok (Authz_types.Slack_guest_grant_id.of_string original) in
   let channel = route installation first in
   let revoke () =
@@ -783,8 +791,8 @@ let with_registered_invitation run =
   run ~clock ~installation ~turn ~restart ~write ~place ~user ~original ~channel ~revoke ~reinvite
 ;;
 
-let with_invitation run =
-  with_registered_invitation @@ fun ~clock ~installation ~turn ~restart ~write ~place
+let with_invitation ?persist run =
+  with_registered_invitation ?persist @@ fun ~clock ~installation ~turn ~restart ~write ~place
     ~user ~original ~channel ~revoke ~reinvite ->
   ok (Record.enter place [L.Slack_account (Some team, owner); L.Slack_account (Some team, user)]);
   run ~clock ~installation ~turn ~restart ~write ~user ~original ~channel ~revoke ~reinvite
@@ -1103,7 +1111,7 @@ let test_the_question_shows_no_password () =
       ~late_approvals:(Keeper_late_approval.create ()) ~publish:ignore
       ~redact_text:Observability_redact.redact_text
   in
-  let gate = Gate.attach base turn ~identity_tool_index in
+  let gate = live_gate base turn in
   let input = `Assoc ["command", `String "deploy apply --password Hunter2 --force"] in
   match
     gate.pre_tool_use ~identity_tool_index
@@ -1173,9 +1181,9 @@ let test_changed_review timing () =
       ok (Record.enter place [L.Web_domain "changed.example.org"])
     | _ -> ()
   in
-  let base = Gate.create ~occurrence_for:(Fun.const None) ~origin:Gate.Non_slack ~registry ~base_path ~keeper_name ~clock ~timeout_sec:(fun () -> None)
+  let base = Gate.create ~occurrence_for:(Fun.const None) ~origin:Gate.Non_slack ~registry ~base_path ~keeper_name ~clock ~timeout_sec:(fun () -> Some 1.)
     ~late_approvals ~publish ~redact_text:Fun.id in
-  let gate = Gate.attach base turn ~identity_tool_index in
+  let gate = live_gate base turn in
   let call () =
     let invocation = invocation () in
     let event = Agent_core.Hooks.PreToolUse { invocation; tool_name; input; usage = None } in
@@ -1220,9 +1228,9 @@ let test_approved_review_waits_for_accounts ~resuming () =
     | _ -> fail "expected one initial question"
   in
   ignore (Queue.resolve_as_reviewer ~base_path ~id ~decision:Keeper_approval_queue_rules_types.Decision.Approve
-      ~reviewer:(fun ~keeper ->
+      ~reviewer:(dashboard_reviewer (fun ~keeper ->
         check string "the manager reviews the right Keeper" keeper_name keeper;
-        Some installation.admin_user_id) ()
+        Some installation.admin_user_id)) ()
     |> Result.map_error Queue.resolve_error_to_string |> ok);
   let channel = ok (Keeper_continuation_channel.keeper ~keeper_name) in
   let cycle_grant =
@@ -1278,19 +1286,16 @@ let test_judge_releases_a_chat_call () =
   Fun.protect ~finally:(fun () -> set before) @@ fun () ->
   set Mode.Yolo;
   let base = Gate.create ~occurrence_for:(Fun.const None) ~origin:Gate.Non_slack ~registry:(Registry.create ()) ~base_path
-    ~keeper_name ~clock ~timeout_sec:(fun () -> Some 1.) ~late_approvals:(Keeper_late_approval.create ())
+    ~keeper_name ~clock ~timeout_sec:(fun () -> None) ~late_approvals:(Keeper_late_approval.create ())
     ~publish:(fun _ -> fail "nobody is asked in the chat") ~redact_text:Fun.id in
-  let gate = Gate.attach base turn ~identity_tool_index in
   let event = Agent_core.Hooks.PreToolUse { invocation = invocation (); tool_name; input; usage = None } in
-  (match gate.pre_tool_use ~identity_tool_index event with
-   | Continue -> ()
-   | _ -> fail "the chat must leave this call to the judge");
   let ids = ref [] in
   let run ?cycle_grant () =
-    let on_review review =
-      Outside.gate review ~cycle_grants:(Option.to_list cycle_grant) ~causal_context:None
+    let on_review ~live review =
+      Outside.gate review ?live ~cycle_grants:(Option.to_list cycle_grant) ~causal_context:None
         ~on_deferred:(fun ~approval_id -> ids := approval_id :: !ids) () in
-    Outside.before_call turn ~identity_tool_index ~on_review event
+    let gate = Gate.attach base turn ~identity_tool_index ~on_review in
+    gate.pre_tool_use ~identity_tool_index event
   in
   let approve () =
     let outcome = run () in
@@ -1397,7 +1402,7 @@ let test_the_row_holds_the_tools_own_words () =
   let row_of ~tool_name ~input =
     waiting := None;
     let decision =
-      Outside.before_call turn ~identity_tool_index ~on_review:bundle.gate_outside_text
+      Outside.before_call turn ~identity_tool_index ~on_review:(bundle.gate_outside_text ~live:None)
         (Agent_core.Hooks.PreToolUse { invocation = invocation (); tool_name; input; usage = None })
     in
     match decision, !waiting with
@@ -1466,7 +1471,7 @@ let test_a_turn_makes_every_approved_call () =
     f (fun directory ->
       let input =
         `Assoc ["argv", `List [`String "ls"; `String directory]; "cwd", `String "."] in
-      Outside.before_call turn ~identity_tool_index ~on_review:bundle.gate_outside_text
+      Outside.before_call turn ~identity_tool_index ~on_review:(bundle.gate_outside_text ~live:None)
         (Agent_core.Hooks.PreToolUse
            { invocation = invocation (); tool_name; input; usage = None }))
   in
@@ -1550,7 +1555,7 @@ let test_judge_approval_after_new_words ~colleague () =
    words are in the record: for nobody they would ask, and the question the
    manager answered would not be this one. *)
 let test_an_approval_from_a_persons_turn wake () =
-  with_session ~persist:true @@ fun ~clock:_ ~(installation : F.t) ~turn:_ ~restart ~place ~write:_ ->
+  with_session ~persist:true @@ fun ~clock ~(installation : F.t) ~turn:_ ~restart ~place ~write:_ ->
   let module Queue = Keeper_approval_queue in
   let module Result_row = Keeper_approval_queue_result in
   let base_path = installation.base_path in
@@ -1566,13 +1571,31 @@ let test_an_approval_from_a_persons_turn wake () =
       ~turn_ref:(Ids.Turn_ref.make ~trace_id:"review-trace" ~absolute_turn:1)
   in
   let ids = ref [] in
+  let registry = Registry.create () in
+  let chat =
+    Gate.create ~occurrence_for:(Fun.const None) ~origin:Gate.Non_slack ~registry
+      ~base_path ~keeper_name ~clock ~timeout_sec:(fun () -> None)
+      ~late_approvals:(Keeper_late_approval.create ()) ~redact_text:Fun.id
+      ~publish:(fun _ -> fail "no second question is opened on the stream")
+  in
   let call ?cycle_grant ~origin turn =
-    Outside.before_call turn ~identity_tool_index
-      ~on_review:(fun review ->
-        Outside.gate review ~cycle_grants:(Option.to_list cycle_grant)
-          ~causal_context:(Some { Keeper_gate.turn_id = Some 1; origin; snapshot = (fun () -> `Assoc []) })
-          ~on_deferred:(fun ~approval_id -> ids := approval_id :: !ids) ())
-      (Agent_core.Hooks.PreToolUse { invocation = invocation (); tool_name; input; usage = None })
+    let on_review ~live review =
+      Outside.gate review ?live ~cycle_grants:(Option.to_list cycle_grant)
+        ~causal_context:(Some { Keeper_gate.turn_id = Some 1; origin; snapshot = (fun () -> `Assoc []) })
+        ~on_deferred:(fun ~approval_id -> ids := approval_id :: !ids) ()
+    in
+    let hook =
+      match cycle_grant with
+      | None ->
+        let gate = Gate.attach chat turn ~identity_tool_index ~on_review in
+        gate.pre_tool_use ~identity_tool_index
+      | Some _ -> Outside.before_call turn ~identity_tool_index ~on_review:(on_review ~live:None)
+    in
+    let decision =
+      hook (Agent_core.Hooks.PreToolUse { invocation = invocation (); tool_name; input; usage = None })
+    in
+    check int "the tool holds no live waiter" 0 (List.length (Registry.pending registry));
+    decision
   in
   let id =
     let outcome = call ~origin (restart ~principal:asker ()) in
@@ -1580,9 +1603,13 @@ let test_an_approval_from_a_persons_turn wake () =
     | Block _, [Some id] -> id
     | _ -> fail "expected one question in the colleague's turn"
   in
+  (* Reload the stored question after the original chat has gone away. *)
+  Queue.For_testing.reset_runtime_state ();
+  ignore (Queue.install_persistence ~base_path
+          |> Result.map_error Result_row.install_error_to_string |> ok);
   ignore (Queue.resolve_as_reviewer ~base_path ~id
             ~decision:Keeper_approval_queue_rules_types.Decision.Approve
-            ~reviewer:(fun ~keeper:_ -> Some installation.admin_user_id) ()
+            ~reviewer:(dashboard_reviewer (fun ~keeper:_ -> Some installation.admin_user_id)) ()
           |> Result.map_error Queue.resolve_error_to_string |> ok);
   let cycle_grant =
     Keeper_gate.cycle_grant_of_resolution
@@ -1615,6 +1642,143 @@ let test_an_approval_from_a_persons_turn wake () =
     check bool "the call asks again" false (String.equal next id)
   | `Asker, _, _ -> fail "the approval was not used in the turn it woke"
   | (`Nobody | `New_writer), _, _ -> fail "the approval covered words nobody reviewed"
+;;
+
+(* The original guest request owns the continuation. No question on this
+   path may open a live waiter, even if the setting changes between the
+   pre-tool hook and its callback. *)
+let test_slack_queued_review scenario () =
+  with_invitation ~persist:true @@ fun ~clock ~(installation : F.t) ~turn ~restart ~write:_
+    ~user:_ ~original:_ ~channel ~revoke ~reinvite ->
+  let module Queue = Keeper_approval_queue in
+  let module Store = Keeper_approval_queue_result in
+  let module Decision = Keeper_approval_queue_rules_types.Decision in
+  let base_path = installation.base_path in
+  Fun.protect ~finally:Queue.For_testing.reset_runtime_state @@ fun () ->
+  ignore (Queue.install_persistence ~base_path |> Result.map_error Store.install_error_to_string |> ok);
+  set_mode installation Keeper_gate_mode.Auto_judge;
+  let registry = Registry.create () and ids = ref [] in
+  let wait = ref (if scenario = `Change_wait then Some 1. else None) in
+  let invocation = invocation () in
+  let event = Agent_core.Hooks.PreToolUse { invocation; tool_name; input; usage = None } in
+  let attached ?grant ~registry ~channel turn =
+    let base = Gate.create ~occurrence_for:(Fun.const None)
+        ~origin:(Gate.origin_of_channel ~keeper_name channel) ~registry ~base_path
+        ~keeper_name ~clock ~timeout_sec:(fun () -> !wait) ~redact_text:Fun.id
+        ~late_approvals:(Keeper_late_approval.create ())
+        ~publish:(fun _ -> fail "the chat must not wait on a queued review") in
+    let on_review ~live review =
+      check bool "only a person can answer" true (Outside.answerer review = L.Asks_person);
+      Outside.gate review ?live ~cycle_grants:(Option.to_list grant) ~causal_context:None
+        ~on_deferred:(fun ~approval_id -> ids := approval_id :: !ids) ()
+    in
+    Gate.attach base turn ~identity_tool_index ~on_review
+  in
+  let gate = attached ~registry ~channel turn in
+  (match gate.pre_tool_use ~identity_tool_index event, scenario with
+   | Block _, (`Approve | `Reject | `Replace | `Set_wait) -> ()
+   | ElicitToolApproval prompt, `Change_wait ->
+     wait := None;
+     check bool "the live callback cannot release the deferred call" true
+       (gate.tool_approval { prompt; invocation; tool_name; input } = Agent_core.Hooks.Denied)
+   | _ -> fail "the first request did not take the selected approval path");
+  let id = match !ids with
+    | [Some id] -> id
+    | _ -> fail "the turn needs exactly one stored obligation" in
+  check int "no live waiter remains" 0 (List.length (Registry.pending registry));
+  (* Only the persisted entry and a fresh admission may carry this request
+     across the end of chat. *)
+  Queue.For_testing.reset_runtime_state ();
+  ignore (Queue.install_persistence ~base_path |> Result.map_error Store.install_error_to_string |> ok);
+  let session user =
+    let state = (Authz_zone.snapshot installation.zone).state in
+    let caller = { (Masc_test_deps.operator_caller ()) with
+      Auth_gate.principal = Authz_types.Principal.Human user } in
+    state, caller
+  in
+  let channel =
+    match Queue.list_pending_entries_for_workspace ~base_path
+          |> Result.map_error Store.storage_error_to_string |> ok with
+   | [entry] ->
+     check bool "the approval belongs to the original Slack request" true
+       (Keeper_continuation_channel.same_route channel entry.continuation_channel);
+     let route user =
+       let state, caller = session user in
+       Keeper_approval_reviewer.route ~state ~caller entry
+     in
+     check bool "the Slack owner can decide" true
+       (route installation.admin_user_id = Some Keeper_approval_reviewer.Dashboard_gate);
+     let other = route installation.worker_user_id in
+     check bool "another administrator has no decision route" true (Option.is_none other);
+     check bool "another administrator cannot open the original input" false
+       (Keeper_approval_reviewer.may_read_original other);
+     entry.continuation_channel
+   | _ -> fail "one request must yield one pending question"
+  in
+  let decision = if scenario = `Reject then Decision.Reject "no" else Decision.Approve in
+  let resolve user decision =
+    let reviewer = Keeper_approval_reviewer.from_session Dashboard_gate
+        (fun () -> Some (session user)) in
+    Queue.resolve_as_reviewer ~base_path ~id ~decision ~reviewer ()
+  in
+  List.iter (fun vote ->
+    match resolve installation.worker_user_id vote with
+    | Error (Queue.Not_found _) -> ()
+    | Ok _ | Error _ -> fail "another administrator closed the owner's Slack question")
+    [Decision.Approve; Decision.Reject "not my question"];
+  ignore (resolve installation.admin_user_id decision
+          |> Result.map_error Queue.resolve_error_to_string |> ok);
+  match scenario with
+  | `Reject ->
+    (match Queue.approved_resolution_request ~base_path ~id with
+     | Error (Store.Grant_resolution_not_approved rejected) -> check string "refused" id rejected
+     | Ok _ | Error _ -> fail "a rejection must not supply a grant")
+  | `Approve | `Replace | `Change_wait | `Set_wait ->
+    if scenario = `Replace then (revoke (); ignore (reinvite ()));
+    if scenario = `Set_wait then wait := Some 1.;
+    let grant = Keeper_gate.cycle_grant_of_resolution
+        { approval_id = id; channel; decision = Hitl_approved } |> Option.get in
+    let resumed = attached ~grant ~registry:(Registry.create ()) ~channel
+        (restart ~continuation:(Some channel) ()) in
+    match resumed.pre_tool_use ~identity_tool_index event, scenario with
+    | Block _, `Replace -> ()
+    | Continue, `Set_wait ->
+      check int "the answer from Gate suffices after setting a deadline" 1 (List.length !ids);
+      (match resumed.pre_tool_use ~identity_tool_index event with
+       | ElicitToolApproval _ -> ()
+       | _ -> fail "only a new question uses the live deadline")
+    | Continue, (`Approve | `Change_wait) ->
+      check int "release does not open a second review" 1 (List.length !ids);
+      (match resumed.pre_tool_use ~identity_tool_index event, !ids with
+       | Block _, [Some next; Some _] ->
+         check bool "a repeated call needs a fresh answer" false (String.equal next id)
+       | _ -> fail "one answer must not run a second call")
+    | _ -> fail "only the original live grant can resume the approved request"
+;;
+
+let test_unavailable_chat_queue () =
+  with_session @@ fun ~clock ~(installation : F.t) ~turn ~restart:_ ~place ~write:_ ->
+  let module Queue = Keeper_approval_queue in
+  let base_path = installation.base_path and registry = Registry.create () in
+  Fun.protect ~finally:Queue.For_testing.reset_runtime_state @@ fun () ->
+  Queue.For_testing.reset_runtime_state ();
+  ok (Record.enter place [L.Bot_app "B1"]);
+  let base =
+    Gate.create ~occurrence_for:(Fun.const None) ~origin:Gate.Non_slack ~registry
+      ~base_path ~keeper_name ~clock ~timeout_sec:(fun () -> None)
+      ~late_approvals:(Keeper_late_approval.create ()) ~redact_text:Fun.id
+      ~publish:(fun _ -> fail "storage failure must not open a live wait")
+  in
+  let on_review ~live review =
+    Outside.gate review ?live ~causal_context:None
+      ~on_deferred:(fun ~approval_id:_ -> fail "no durable question was recorded") ()
+  in
+  let gate = Gate.attach base turn ~identity_tool_index ~on_review in
+  match gate.pre_tool_use ~identity_tool_index
+      (Agent_core.Hooks.PreToolUse { invocation = invocation (); tool_name; input; usage = None })
+  with
+  | Block _ -> check int "no live fallback" 0 (List.length (Registry.pending registry))
+  | _ -> fail "a missing queue must stop the tool before execution"
 ;;
 
 let test_no_chat () =
@@ -1831,6 +1995,18 @@ let () =
                   (test_an_approval_from_a_persons_turn `Nobody)
               ; test_case "a new writer drops a person's approval" `Quick
                   (test_an_approval_from_a_persons_turn `New_writer)
+              ; test_case "a Slack approval resumes only once" `Quick
+                  (test_slack_queued_review `Approve)
+              ; test_case "a denied Slack call has no grant" `Quick
+                  (test_slack_queued_review `Reject)
+              ; test_case "a new invitation cannot inherit a Slack approval" `Quick
+                  (test_slack_queued_review `Replace)
+              ; test_case "a wait removed before the callback goes to the Gate" `Quick
+                  (test_slack_queued_review `Change_wait)
+              ; test_case "setting a live deadline keeps an existing Gate approval" `Quick
+                  (test_slack_queued_review `Set_wait)
+              ; test_case "unavailable storage neither grants nor parks a live chat" `Quick
+                  test_unavailable_chat_queue
               ; test_case "no chat parks the call" `Quick test_no_chat
               ; test_case "the queue shows what runs behind a secret" `Quick
                   test_the_queue_shows_what_runs_behind_a_secret

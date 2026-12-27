@@ -30,7 +30,7 @@ let pending_identity (entry : Keeper_approval_queue_rules_types.pending_approval
         ~provider_id:call.provider_id ~remote_name:call.remote_name
 ;;
 
-let queue_items ~base_path ~keepers ~decides =
+let queue_items ~base_path ~keepers ~decision_route =
   match keepers with
   | [] -> `List [], []
   | _ :: _ ->
@@ -42,9 +42,16 @@ let queue_items ~base_path ~keepers ~decides =
          List.filter (fun (entry : Keeper_approval_queue_rules_types.pending_approval) ->
            Names.mem entry.keeper_name names) entries
        in
-       let input = Keeper_approval_queue_projection.Masked_and_original_input { decides } in
+       let waits_for_person = Keeper_gate_person.waits_for_person ~base_path in
        let rows = List.map (fun entry ->
-         `Assoc (Keeper_approval_queue_projection.pending_entry_json_fields ~input entry))
+         let access = decision_route entry in
+         let input = Keeper_approval_queue_projection.Masked_and_original_input
+             { decides = Fun.const (Keeper_approval_reviewer.may_read_original access) }
+         in
+         `Assoc (("waits_for_person", `Bool (waits_for_person entry)) ::
+                 ("decision_route", Json_encode.string_opt
+                   (Option.map Keeper_approval_reviewer.route_name access)) ::
+                 Keeper_approval_queue_projection.pending_entry_json_fields ~input entry))
            visible
        in
        `List rows, List.filter_map pending_identity visible)
@@ -64,8 +71,8 @@ let resolved_identities ~base_path ~principal rows =
   External_activity.gate_identities ~base_path (List.filter_map request rows)
 ;;
 
-let scoped_json ~base_path ~keepers ~decides ~principal ~limit ~window_minutes =
-  let approval_queue, pending = queue_items ~base_path ~keepers ~decides in
+let scoped_json ~base_path ~keepers ~decision_route ~principal ~limit ~window_minutes =
+  let approval_queue, pending = queue_items ~base_path ~keepers ~decision_route in
   (* NDT-OK: HTTP observation boundary; captured once for the pure projection,
      matching [Keeper_gate_tool_events.read]. *)
   let now_ts = Unix.gettimeofday () in

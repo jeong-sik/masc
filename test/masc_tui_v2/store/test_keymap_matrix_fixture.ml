@@ -406,6 +406,7 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
           keeper = "gamma";
           tool_name = "deploy";
           input_json = "staging";
+          decision_route = Some Dashboard_gate;
           waiting_s = Some 12.0;
           phase = "pending";
         };

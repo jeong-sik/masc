@@ -5,8 +5,12 @@ let fast_approval_entry_access (e : Attention.entry) =
   | Attention.Payload_tool_approval { viewer_can_answer; _ }
   | Attention.Payload_ask { viewer_can_answer; _ } ->
       Rbac.Keeper_answer { viewer_can_answer }
-  | Attention.Payload_gate _ | Attention.Payload_goal_confirmation _ ->
-      Rbac.Admin_only
+  | Attention.Payload_gate { decision_route = Some Dashboard_gate; _ }
+  | Attention.Payload_goal_confirmation _ -> Rbac.Admin_only
+  | Attention.Payload_gate { decision_route = Some Keeper_review; _ } ->
+      Rbac.Keeper_answer { viewer_can_answer = true }
+  | Attention.Payload_gate { decision_route = None; _ } ->
+      Rbac.Keeper_answer { viewer_can_answer = false }
 
 let fast_approval_strip_item m =
   let on_work_inbox =

@@ -784,7 +784,7 @@ let all =
       ~range:(float_range ~min:0.0 ~max:3600.0 ())
       ~consumers:[ "Server_keeper_chat_turn" ]
       ~category:Turn
-      "Seconds a held tool call waits for an answer; 0 waits until someone answers"
+      "Seconds to wait in chat. At 0, Patchbay queues human reviews in Gate and ordinary chat waits for an answer"
   ; file_setting File_setting.approval_late_window_sec (Float Number_unit.Seconds) display_file_float
       ~range:(float_range ~min:0.0 ())
       ~consumers:[ "Keeper_late_approval" ]

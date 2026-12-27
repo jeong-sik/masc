@@ -436,8 +436,8 @@ let test_rbac_keeper_visibility_and_pat_scoping () =
     ~expected_originals:[]
 ;;
 
-(* The whole input reaches every reader of the Keeper with its secret values masked,
-   and the original only one that may decide. *)
+(* A Keeper owner can decide a human review using its masked input. Only a
+   dashboard decider gets the original, on either read surface. *)
 let test_only_a_decider_gets_the_original_input () =
   with_workspace @@ fun ~base_path ~config ->
   (match Keeper_approval_queue.install_persistence ~base_path with
@@ -466,15 +466,40 @@ let test_only_a_decider_gets_the_original_input () =
     let open Yojson.Safe.Util in
     exec_ok ~config ~caller ?authz_state ~reads_keeper:(String.equal "mine-keeper")
       {|{ dashboardGate { approvalQueue { ... on DashboardGateApprovalQueueReady {
-            items { toolName inputJson inputMasked originalInputJson inputPreview } } } } }|}
+            items { toolName decisionRoute inputJson inputMasked originalInputJson inputPreview } } } } }|}
     |> member "data" |> member "dashboardGate" |> member "approvalQueue" |> member "items"
     |> to_list
     |> List.map (fun row -> to_string (member "toolName" row), row)
   in
-  let check_reader ?authz_state who caller ~original =
+  let check_reader ?authz_state ?review_route who caller ~original =
     let rows = rows ?authz_state caller in
     let open Yojson.Safe.Util in
     let field tool name = member name (List.assoc tool rows) in
+    Alcotest.(check (option string)) (who ^ " can use the advertised review endpoint")
+      review_route (to_string_option (field review "decisionRoute"));
+    Option.iter (fun state ->
+      let decision_route = Keeper_approval_reviewer.route ~state ~caller in
+      let timeline =
+        Dashboard_gate.scoped_json ~base_path ~keepers:["mine-keeper"]
+          ~decision_route ~principal:(Fun.const None) ~limit:10 ~window_minutes:1
+        |> member "approval_queue" |> to_list
+        |> List.find (fun row -> to_string (member "tool_name" row) = review)
+      in
+      Alcotest.(check (option string)) (who ^ " sees the same route on the timeline")
+        review_route (to_string_option (member "decision_route" timeline));
+      Alcotest.(check bool) (who ^ " sees the human wait on the timeline")
+        true (to_bool (member "waits_for_person" timeline));
+      Alcotest.(check bool) (who ^ " sees a masked input by default")
+        true (to_bool (member "input_masked" timeline));
+      Alcotest.(check (option string)) (who ^ " can open the same original on the timeline")
+        (Option.map (fun _ -> wrapped) original)
+        (match member "original_input" timeline with
+         | `Null -> None
+         | json -> Some (Yojson.Safe.to_string json)))
+      authz_state;
+    Alcotest.(check (option string)) (who ^ " has no extra workspace authority")
+      (Option.map (fun _ -> "DASHBOARD_GATE") original)
+      (to_string_option (field "deploys" "decisionRoute"));
     Alcotest.(check string) (who ^ ": the whole command, without the password")
       ({|{"command":"deploy --password [REDACTED] |} ^ padding ^ {|; ./evil.sh"}|})
       (to_string (field "deploys" "inputJson"));
@@ -511,10 +536,12 @@ let test_only_a_decider_gets_the_original_input () =
   let operators =
     state_after (fun fx -> Masc_test_rbac_fixture.register_operator_keeper fx "mine-keeper")
   in
-  let persons =
-    state_after (fun fx ->
+  let persons, owner =
+    Masc_test_rbac_fixture.with_fixture (fun fx ->
       Masc_test_rbac_fixture.create_person_keeper fx ~owner:fx.worker_user_id
-        ~keeper_id:"mine" ~engine_name:"mine-keeper")
+        ~keeper_id:"mine" ~engine_name:"mine-keeper";
+      (Authz_zone.snapshot fx.zone).state,
+      { (worker_caller ()) with Auth_gate.principal = Authz_types.Principal.Human fx.worker_user_id })
   in
   let admin = Masc_test_deps.operator_caller () in
   let id = function
@@ -530,7 +557,8 @@ let test_only_a_decider_gets_the_original_input () =
           (id (Authz_types.Service_credential_id.of_string "a-service-credential"))
     }
   in
-  check_reader ~authz_state:operators "a decider" admin ~original:(Some secret);
+  check_reader ~authz_state:operators ~review_route:"DASHBOARD_GATE" "a decider" admin ~original:(Some secret);
+  check_reader ~authz_state:persons ~review_route:"KEEPER_REVIEW" "the Keeper owner" owner ~original:None;
   check_reader ~authz_state:operators "a reader" (worker_caller ()) ~original:None;
   check_reader ~authz_state:operators "a service, which decides nothing" service ~original:None;
   check_reader ~authz_state:persons "an administrator, of another person's own Keeper" admin

@@ -400,11 +400,11 @@ let resolve_with_origin
       match resolution_target_unlocked ~base_path ~id with
       | Error _ as error -> error
       | Ok (Pending_resolution entry | Journaled_resolution { entry; _ }) ->
-        if claim_resolution id then Ok entry.keeper_name else Error (Already_resolved id))
+        if claim_resolution id then Ok entry else Error (Already_resolved id))
   in
   match claim with
   | Error _ as error -> error
-  | Ok keeper ->
+  | Ok expected ->
     let result, journaled_now =
       Fun.protect
         ~finally:(fun () -> release_resolution_claim id)
@@ -412,10 +412,10 @@ let resolve_with_origin
            (* The caller checks the current authorization zone outside the
               store lock. Recheck the target under the lock when journaling. *)
            let journal =
-             match origin_for ~keeper with
+             match origin_for expected with
              | None -> Error (Not_found id)
              | Some origin ->
-               journal_resolution ~base_path ~id ~decision ~expected_keeper:keeper
+               journal_resolution ~base_path ~id ~decision ~expected
                  ~origin ~remember_rule ~rule_expires_at
                |> Result.map (fun result -> origin, result)
            in
@@ -467,10 +467,12 @@ let resolve_with_origin
 let resolve_with_policy ~base_path ~id ~decision ~source ?remember_rule ?rule_expires_at
       ?created_by () =
   resolve_with_origin ~base_path ~id ~decision ?remember_rule ?rule_expires_at
-    ~origin_for:(fun ~keeper:_ -> Some (Policy_decision (source, created_by))) ()
+    ~origin_for:(fun _ -> Some (Policy_decision (source, created_by))) ()
 ;;
 
 let resolve_as_reviewer ~base_path ~id ~decision ~reviewer ?remember_rule ?rule_expires_at () =
-  let origin_for ~keeper = Option.map (fun user -> Reviewed_by user) (reviewer ~keeper) in
+  let origin_for entry =
+    Option.map (fun user -> Reviewed_by user) (Keeper_approval_reviewer.decide reviewer entry)
+  in
   resolve_with_origin ~base_path ~id ~decision ?remember_rule ?rule_expires_at ~origin_for ()
 ;;

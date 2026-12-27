@@ -15,8 +15,14 @@ val hitl_late_approval_attempts_path : string
 val hitl_late_approval_restore_path : string
 val hitl_approval_recover_path : approval_id:string -> string
 
+type decision_route = Dashboard_gate | Keeper_review
+
+val decision_path : decision_route -> string
+
 type gate_pending = {
   id : string;
+  decision_route : decision_route option;
+  (** [None] means the viewer may read this request but cannot decide it. *)
   keeper : string;
   tool_name : string;
   (** The tool the request asks to run, also when a review holds its call. *)

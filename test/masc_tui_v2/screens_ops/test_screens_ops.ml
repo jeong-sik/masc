@@ -1395,6 +1395,7 @@ let test_inbox_approval_shows_what_runs () =
            keeper = "alpha";
            tool_name = "bash";
            input_json = input;
+           decision_route = Some Dashboard_gate;
            waiting_s = None;
            phase = "pending";
          })
@@ -1456,7 +1457,7 @@ let test_inbox_gate_shows_whole_command () =
   in
   let gate : Wire_gate.gate_pending =
     { id = "held"; keeper = "alpha"; tool_name = "Execute"; input_json
-    ; waiting_s = None; phase = "pending"
+    ; decision_route = Some Dashboard_gate; waiting_s = None; phase = "pending"
     }
   in
   let attention =

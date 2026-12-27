@@ -20,18 +20,14 @@
 
 type t =
   { for_session :
-      Keeper_outside_text.t -> identity_tool_index:Keeper_identity_tool_index.t ->
-      Agent_core.Hooks.tool_approval_callback
-  ; before_review : tool_name:string -> (unit, string) result
+      t -> Keeper_outside_text.t -> identity_tool_index:Keeper_identity_tool_index.t ->
+      on_review:Keeper_outside_text.review_handler -> t
       (** Prepare the original route for a selected Patchbay effect. *)
   ; pre_tool_use : identity_tool_index:Keeper_identity_tool_index.t -> Agent_core.Hooks.hook
   ; tool_approval : Agent_core.Hooks.tool_approval_callback
   ; identity_tool_index : Keeper_identity_tool_index.t
       (** Empty at stream creation; agent setup copies the gate with the exact
           admitted offering before dispatch. Retained gates are unaffected. *)
-  ; redact_text : string -> string
-      (** The redaction given to {!create}. {!attach} words its own question
-          and needs it there too. *)
   }
 
 type origin =
@@ -89,9 +85,11 @@ val create :
     update. This neither resolves another wait nor restores a spent answer.
     Nothing is published between a successful final check and returning it.
 
-    [timeout_sec] is read at each wait and optionally bounds it. [None] parks the
-    call durably until an operator answers, a duplicate call id displaces it,
-    or the owning fiber is cancelled. [Some sec] races a wall-clock timeout.
+    [timeout_sec] is read at each wait. For an ordinary live chat question,
+    [None] parks the call until an operator answers, a duplicate call id
+    displaces it, or the owning fiber is cancelled. [Some sec] races a
+    wall-clock timeout. {!attach} keeps an unbounded Patchbay question
+    for a person out of this registry.
 
     A wait that ends without an answer — timed out, or displaced by a second
     call claiming the same id — denies the call. Denial goes back to the model
@@ -113,8 +111,21 @@ val create :
     delivery intent, not evidence of a completed tool effect; consume-only
     uncertainty keeps its existing acknowledgement contract. *)
 
-val attach : t -> Keeper_outside_text.t -> identity_tool_index:Keeper_identity_tool_index.t -> t
+val attach :
+  t -> Keeper_outside_text.t -> identity_tool_index:Keeper_identity_tool_index.t ->
+  on_review:Keeper_outside_text.review_handler -> t
 (** Attach the current turn and its own tool index before any pre-tool call.
     Calls outside the patch still go through the supplied policy. If it
     asks, only the registered owner of the original Slack request can answer.
-    An ordinary question retains its reason and has its own replay scope. *)
+    An ordinary question retains its reason and has its own replay scope.
+    [on_review] rechecks grants held by this turn before asking again.
+    A new human question without a deadline goes to Gate. A finite live
+    wait keeps its existing registry and late-answer workflow. *)
+
+type protection =
+  { chat : t option
+  ; unattended : Agent_core.Hooks.hook
+  }
+(** Choose one pre-tool hook per attempt. Official clients and native
+    attempts without a chat stream always use [unattended]. A native
+    attempt with a chat stream uses the attached gate alone. *)

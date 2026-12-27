@@ -5,8 +5,8 @@
  *   the questions of installed Add-ons, Channel Gate, Goal Confirmations and failed schedule dispatches,
  *   with the 24h decisions log (`DataTable`). An Add-on's question is answered where its row leads.
  *   The TUI builds its own queue (`Attention`): approvals come first there and it has no schedule failures.
- * - `canAccessMemberWorkspace` opens the inbox. Who may answer a tool approval or a Keeper's question is each row's
- *   `viewerCanAnswer`, which the server decides per Keeper; Gate requests and Goal confirmations are Admin only.
+ * - `canAccessMemberWorkspace` opens the inbox. The server sends `viewerCanAnswer` for each tool approval
+ *   and Keeper question, and `decisionRoute` for each Gate request. Goal confirmations require an Admin.
  * - What is put down for a Keeper's question outlasts this screen (`shell/ask-progress.ts`).
  * - EVERY Approve / Deny / Answer mutation strictly wrapped in `TargetLockedAction`. A Goal is confirmed by
  *   `GoalConfirm`, whose mutation names the proof that was read.
@@ -88,8 +88,10 @@ import {
   setGateMode,
   type ResolveGateApprovalResponse,
 } from '../../api/dashboard-gate'
+import { gateDecisionPath } from '../../lib/gate-decision-route'
 import {
   ADMIN_DECISION_LOCKED,
+  GATE_DECISION_LOCKED,
   approvalPhaseView,
   decisionSourceBadge,
   gateDecisionLabel,
@@ -306,6 +308,7 @@ export function mapRelayDashboardGateToInbox(
           const input = asNonEmptyString(row.inputJson)
           items.push({
             id,
+            decisionRoute: row.decisionRoute ?? null,
             keeper,
             toolName,
             outsideText: outsideTextQuestion(toolName, input),
@@ -647,6 +650,7 @@ function canDecideInboxEntry(entry: InboxEntry, session: AuthSession): boolean {
     case 'addon_ask':
       return canManageWorkspaceContent(session)
     case 'channel_gate':
+      return gateDecisionPath(entry.item.decisionRoute, session) !== null
     case 'schedule_failure':
       return canAccessAdmin(session)
   }
@@ -655,6 +659,7 @@ function canDecideInboxEntry(entry: InboxEntry, session: AuthSession): boolean {
 /** Why `canDecideInboxEntry` said no. */
 function decisionLockedReason(entry: InboxEntry, session: AuthSession): string {
   if (entry.kind === 'tool_approval' || entry.kind === 'keeper_ask') return KEEPER_ANSWER_LOCKED
+  if (entry.kind === 'channel_gate' && entry.item.decisionRoute !== 'DASHBOARD_GATE') return GATE_DECISION_LOCKED
   return isSharedWorkspaceReadOnly(session) ? READ_ONLY_DECISION_LOCKED : ADMIN_DECISION_LOCKED
 }
 
@@ -1126,7 +1131,8 @@ export function InboxTab(props: WorkspaceViewProps) {
 
   const handleGateResolve = async (item: GatePendingItem, decision: 'approve' | 'reject') => {
     const key = `gate:${item.id}`
-    if (!isAdminNow() || !canSend(key)) return
+    const path = gateDecisionPath(item.decisionRoute, authSession.peek())
+    if (path === null || !canSend(key)) return
     const reason = (rejectReasons[key] ?? '').trim()
     if (decision === 'reject' && reason === '') {
       report(key, 'err', 'Gate 거절(reject) 시 사유를 입력하세요.')
@@ -1138,16 +1144,17 @@ export function InboxTab(props: WorkspaceViewProps) {
       id: item.id,
       decision,
       // The server refuses to remember an answer about text others wrote.
-      remember_rule: decision === 'approve' && item.outsideText === null ? gateRememberRule : false,
+      remember_rule: decision === 'approve' && item.decisionRoute === 'DASHBOARD_GATE'
+        && item.outsideText === null && gateRememberRule,
     }
     if (decision === 'reject') body.reason = reason
     const res = await apiMutate<ResolveGateApprovalResponse>(
       'POST',
-      '/api/v1/dashboard/gate/resolve',
+      path,
       body,
       {
         timeoutMs: DEFAULT_POST_TIMEOUT_MS,
-        decode: (raw) => decodeResolveGateApprovalResponse(raw, item.id, decision),
+        decode: (raw) => decodeResolveGateApprovalResponse(raw, item.id, decision, path),
       },
     )
     if (!isEpochCurrent(epoch)) return
@@ -1687,7 +1694,7 @@ export function InboxTab(props: WorkspaceViewProps) {
                 }}
               />
             </div>
-            ${!isOver && selectedEntry.item.outsideText === null && html`
+            ${!isOver && selectedEntry.item.decisionRoute === 'DASHBOARD_GATE' && selectedEntry.item.outsideText === null && html`
               <label className="wk-check-label">
                 <input
                   type="checkbox"
@@ -1715,7 +1722,7 @@ export function InboxTab(props: WorkspaceViewProps) {
                 <button type="button" className="wk-btn-danger" disabled=${actionDisabled} onKeyDown=${preventRepeatedEnter} onClick=${() => decide(() => handleGateResolve(selectedEntry.item, 'reject'))}>
                   거절
                 </button>
-                ${isBlockedDisposition(selectedEntry.item.disposition)
+                ${canDecideAdmin && isBlockedDisposition(selectedEntry.item.disposition)
                   && selectedEntry.item.inputHash
                   && selectedEntry.item.exactAttempt
                   && html`

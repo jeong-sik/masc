@@ -4,6 +4,19 @@ open Result.Syntax
 module Form = Update_submit_form
 
 let reject_gate (form : Form.t) id =
+  (* A decision may have arrived while the reason form was open. Only
+     the same pending row can still supply the route for this session. *)
+  let* via =
+    List.find_map
+      (fun (entry : Attention.entry) ->
+        match entry.payload with
+        | Attention.Payload_gate gate when String.equal gate.id id
+              && Rbac.is_allowed form.m.auth_session (Fast_approval_strip.fast_approval_entry_access entry) ->
+            gate.decision_route
+        | Payload_gate _ | Payload_tool_approval _ | Payload_ask _ | Payload_goal_confirmation _ -> None)
+      form.m.attention.items
+    |> Option.to_result ~none:"The request is no longer waiting for your decision."
+  in
   let query =
     Attention_answers.active_attention_query
       { form.m with nav = { form.m.nav with overlay = None } }
@@ -18,7 +31,7 @@ let reject_gate (form : Form.t) id =
        ~ko:("게이트 거절 전송 중: " ^ id)
        ~en:("Submitting gate rejection: " ^ id))
     (Cmd.Post_gate_resolution
-       { id; approved = false; reason = Some (Form.text form "reason") })
+       { id; via; approved = false; reason = Some (Form.text form "reason") })
 
 let reject_verification (form : Form.t) verification_id =
   let* v =

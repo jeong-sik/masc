@@ -160,6 +160,7 @@ const dashboardGateQuery = graphql`
         ... on DashboardGateApprovalQueueReady {
           items {
             approvalId
+            decisionRoute
             keeperName
             toolName
             inputHash

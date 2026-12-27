@@ -138,19 +138,10 @@ let chat_speaker_of_request ~chat_writer payload =
     ; speaker_authority = Keeper_chat_store.External
     }
 
-(* Who started the turn decides whether a held tool call has someone to
-   answer it. With no gate, a call the approval policy would ask about runs,
-   as it does in an autonomous cycle.
-   - The operator: the request is the operator's own, and the operator
-     answers on its stream or from the list of open waits.
-   - A person on a connector: the operator answers from the list of open
-     waits, and a call nobody answers is denied, so that person's word alone
-     does not run a held call.
-   - An agent session: as a person on a connector, the operator answers from
-     the list of open waits, and a call nobody answers is denied.
-   - A Keeper: the request is Keeper work, as an autonomous cycle is, so it
-     gets no gate either. With one, nobody answered: every held call waited
-     out the timeout and was then denied. *)
+(* An operator, a connector user or an agent session can open a live
+   question. A message from a Keeper has no chat waiter. Patchbay still
+   checks each host tool call on either path. Its human questions without
+   a live deadline go to Gate. *)
 let approval_gate_for_speaker (speaker : Keeper_chat_store.speaker) ~create =
   match speaker.speaker_authority with
   | Keeper_chat_store.Owner -> Some (create ())

@@ -7,7 +7,7 @@ import { type Pixels, readPng } from '../eyes/png.ts'
 import { putUp } from '../eyes/put-up.ts'
 import { cutTo } from '../eyes/reading.ts'
 import { refuse } from '../expression.ts'
-import { candidates, type Spot } from './candidates.ts'
+import { type Area, candidates, type Spot } from './candidates.ts'
 
 interface Size { readonly width: number; readonly height: number }
 
@@ -43,6 +43,8 @@ const PLACES = [
 const third = (at: number, of: number): 0 | 1 | 2 => (at * 3 < of ? 0 : at * 3 < of * 2 ? 1 : 2)
 const percent = (share: number): string => `${Number((share * 100).toPrecision(2))}%`
 
+const named = ({ hex, isPainted }: Area): string => (isPainted ? hex : `${hex} and shades of it`)
+
 /** What is seen on a picture, a line each. */
 export async function coloursOf(bytes: Uint8Array, browser: Browser): Promise<readonly string[]> {
   const { width, height, shot } = await decoded(bytes, browser), { papers, inks, accents } = candidates(shot)
@@ -54,10 +56,10 @@ export async function coloursOf(bytes: Uint8Array, browser: Browser): Promise<re
   return [
     `A picture of ${width} by ${height} points. Only its colours were read, and they are candidates: which of them is for what is yours to say.`,
     'For paper, the widest even grounds:',
-    ...papers.map(p => `  ${p.hex}: ${percent(p.covers)} of the picture and ${percent(p.border)} of its edge. ${seenAt(p)}`),
+    ...papers.map(p => `  ${named(p)}: ${percent(p.covers)} of the picture and ${percent(p.border)} of its edge. ${seenAt(p)}`),
     ...(inks.length ? ['For ink, what stands on these in small pieces, as letters do, and can be read there:'] : ['For ink, nothing stands on these in small pieces that can be read there.']),
     ...inks.map(i => `  ${i.hex} on ${i.on}: contrast ${cutTo(i.contrast, 2)}. ${seenAt(i)}`),
     ...(accents.length ? ['For accent, the most vivid areas besides the first paper:'] : ['For accent, nothing: besides the first paper no area is more than a grey. A colour that only thin letters have, as a link in a text does, is not looked for.']),
-    ...accents.map(a => `  ${a.hex}: ${percent(a.covers)} of the picture. ${seenAt(a)}`),
+    ...accents.map(a => `  ${named(a)}: ${percent(a.covers)} of the picture. ${seenAt(a)}`),
   ]
 }

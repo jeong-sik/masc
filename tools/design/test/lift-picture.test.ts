@@ -22,10 +22,15 @@ type Four = readonly [r: number, g: number, b: number, a: number]
 const four = (hex: string, a = 255): Four => { const [r, g, b] = toRgb(fromHex(hex)!).map(v => Math.round(v * 255)); return [r!, g!, b!, a] }
 const colourAt = ({ width, data }: Pixels, x: number, y: number): string => { const [r = 0, g = 0, b = 0] = data.subarray((y * width + x) * 4); return toHex(fromRgb([r / 255, g / 255, b / 255])) }
 
+/** A picture that is clear, and what paints a box on it. */
+function sheet(width: number, height: number): { readonly made: Pixels; readonly box: (colour: Four, x: number, y: number, w: number, h: number) => void } {
+  const data = new Uint8Array(width * height * 4)
+  return { made: { width, height, channels: 4, data }, box: (colour, x, y, w, h) => { for (let row = y; row < y + h; row++) for (let i = x; i < x + w; i++) data.set(colour, (row * width + i) * 4) } }
+}
+
 /** A poster of 40 by 60 units with words on its paper and on the sea below, a small seal, and around it all a rim that is clear. */
 function poster(unit: number): Pixels {
-  const width = WIDE * unit, height = HIGH * unit, data = new Uint8Array(width * height * 4)
-  const box = (colour: Four, x: number, y: number, w: number, h: number) => { for (let row = y; row < y + h; row++) for (let i = x; i < x + w; i++) data.set(colour, (row * width + i) * 4) }
+  const width = WIDE * unit, height = HIGH * unit, { made, box } = sheet(width, height)
   // Upright strokes, whose edges are soft as those of letters are.
   const words = (ink: string, on: string, top: number) => {
     const edge = four(toHex(mix(fromHex(ink)!, fromHex(on)!, 0.5))), thick = Math.round(unit * 0.4)
@@ -37,7 +42,7 @@ function poster(unit: number): Pixels {
   words(INK, PAPER, 12)
   words(PAPER, SEA, 46)
   box(four(SEAL), 33 * unit, 6 * unit, unit, unit)
-  return { width, height, channels: 4, data }
+  return made
 }
 
 function pngOf({ width, height, data }: Pixels): Buffer {
@@ -58,6 +63,24 @@ test('grounds, letters and a small seal are told apart, each at a place that has
   assert.deepEqual(inks.map(i => [i.hex, i.on]), [[INK, PAPER], [SEAL, PAPER], [PAPER, SEA]])
   assert.deepEqual(accents.map(a => a.hex), [SEAL, SEA])
   for (const { hex, x, y } of [...papers, ...inks, ...accents]) assert.equal(colourAt(made, x, y), hex, `at ${x},${y}`)
+})
+
+test('a card is told beside the page that it lies on, and letters with the one that they stand on', () => {
+  const PAGE = '#f6f4ef', CARD = '#ffffff', { made, box } = sheet(200, 200)
+  box(four(PAGE), 0, 0, 200, 200)
+  box(four(CARD), 40, 40, 120, 100)
+  // A JPEG leaves greys around its letters. Some of these look like the page.
+  for (let y = 66; y < 94; y++) for (let x = 56; x < 143; x++) { const grey = 222 + ((x * 7 + y * 13) % 20); box([grey, grey, grey, 255], x, y, 1, 1) }
+  for (let x = 60; x < 140; x += 8) box(four(INK), x, 70, 3, 20)
+  const { papers, inks } = candidates(made)
+  assert.deepEqual(papers.map(p => [p.hex, Math.round(p.covers * 10)]), [[PAGE, 7], [CARD, 2]])
+  assert.deepEqual(inks.map(i => [i.hex, i.on]), [[INK, CARD]])
+})
+
+test('the steps of a gradient are one ground, and it is told that these are shades', () => {
+  const { made, box } = sheet(200, 200)
+  for (let step = 0; step < 20; step++) box([250 - step, 240 - step, 230, 255], 0, step * 10, 200, 10)
+  assert.deepEqual(candidates(made).papers.map(p => [p.covers, p.isPainted]), [[1, false]])
 })
 
 test('a picture without any even area still has its colours', () => {

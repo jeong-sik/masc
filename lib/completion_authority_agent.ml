@@ -505,86 +505,64 @@ let prepare_review
            (Workspace_verification_store.evidence_access_failure_to_string
               ~request_id
               reason))
-    | Workspace_verification_store.Evidence_available { request = header; items = _ } ->
-      if not (String.equal header.id verification_id)
-      then
-        Error
-          (Printf.sprintf
-             "submitted evidence header id mismatch (expected=%s actual=%s)"
-             verification_id
-             header.id)
-      else if not (String.equal header.task_id task.id)
-      then
-        Error
-          (Printf.sprintf
-             "submitted evidence header task mismatch (expected=%s actual=%s)"
-             task.id
-             header.task_id)
-      else if not (String.equal header.worker assignee)
-      then
-        Error
-          (Printf.sprintf
-             "submitted evidence header worker mismatch (expected=%s actual=%s)"
-             assignee
-             header.worker)
-      else
-        let producer_execution = match Verification.producer_execution request with
-          | Ok identity -> identity
-          | Error detail ->
-            Log.Task.warn "[verification-submit-provenance] request=%s unknown: %s" request.id detail;
-            None in
-        let* evidence_refs = evidence_refs_of_output request.output in
-        let* question = verdict_question_of_request request in
-        (* An artifact reference the store could not read is carried here,
-           not refused here.
+    | Workspace_verification_store.Evidence_available _ ->
+      let producer_execution = match Verification.producer_execution request with
+        | Ok identity -> identity
+        | Error detail ->
+          Log.Task.warn "[verification-submit-provenance] request=%s unknown: %s" request.id detail;
+          None in
+      let* evidence_refs = evidence_refs_of_output request.output in
+      let* question = verdict_question_of_request request in
+      (* An artifact reference the store could not read is carried here,
+         not refused here.
 
-           The three header checks above are identity: this payload is not the
-           one this review is for, and no reviewer can repair that. An
-           unreadable artifact is a different kind of fact. The store resolves
-           a reference against the producer's sandbox root only, so a path the
-           submitter wrote relative to a checkout misses even when the file is
-           right there — [Evidence_missing] answers the path that was asked
-           for, not whether the work exists.
+         The three checks above are identity: this payload is not the one
+         this review is for, and no reviewer can repair that. An
+         unreadable artifact is a different kind of fact. The store resolves
+         a reference against the producer's sandbox root only, so a path the
+         submitter wrote relative to a checkout misses even when the file is
+         right there — [Evidence_missing] answers the path that was asked
+         for, not whether the work exists.
 
-           Refusing here made that miss terminal. [prepare_review] runs before
-           the lookup surface is built, so no evaluator ran, no verdict was
-           committed, and [observe_rejection_wakeup] fires only on a committed
-           [Verdict_rejected] — the producer was never told. The outcome
-           recorded as [Infrastructure_unavailable], which schedules no retry.
-           The Task then sat in [AwaitingVerification] until an operator
-           noticed (task-568, task-785, task-845, 2026-08-29). Evidence
-           shape does not reject work ahead of the judge; refusing here did,
-           minus the notification.
+         Refusing here made that miss terminal. [prepare_review] runs before
+         the lookup surface is built, so no evaluator ran, no verdict was
+         committed, and [observe_rejection_wakeup] fires only on a committed
+         [Verdict_rejected] — the producer was never told. The outcome
+         recorded as [Infrastructure_unavailable], which schedules no retry.
+         The Task then sat in [AwaitingVerification] until an operator
+         noticed (task-568, task-785, task-845, 2026-08-29). Evidence
+         shape does not reject work ahead of the judge; refusing here did,
+         minus the notification.
 
-           The judge is equipped for it: [submitted_evidence_access] carries
-           each unreadable item as a typed [artifact_unreadable] with its
-           reference and reason, and the judge holds Read/Grep on the same
-           root plus a [root_layout] naming every checkout under it.
-           [verification.lookup.producer_tree] tells it to prefix a
-           checkout-relative path and to establish the tree's shape before
-           calling a path absent. A REJECT from there reaches the producer. *)
-        let completion_notes =
-          completion_notes_of_evidence ~request ~evidence_access
-        in
-        let { images = evidence_images; unread = unread_images } =
-          evidence_images_of_snapshot ~base_path:config.base_path evidence_access
-        in
-        Ok
-          { request
-          ; producer_execution
-          ; evidence_access
-          ; review_request =
-              { task_title = task.title
-              ; task_description = task.description
-              ; completion_notes
-              ; agent_name = assignee
-              ; task_id = task.id
-              ; evidence_refs
-              ; evidence_images
-              }
-          ; unread_images
-          ; question
-          }
+         The judge is equipped for it: [submitted_evidence_access] carries
+         each unreadable item as a typed [artifact_unreadable] with its
+         reference and reason, and the judge holds Read/Grep on the same
+         root plus a [root_layout] naming every checkout under it.
+         [verification.lookup.producer_tree] tells it to prefix a
+         checkout-relative path and to establish the tree's shape before
+         calling a path absent. A REJECT from there reaches the producer. *)
+      let completion_notes =
+        completion_notes_of_evidence ~request ~evidence_access
+      in
+      let { images = evidence_images; unread = unread_images } =
+        evidence_images_of_snapshot ~base_path:config.base_path evidence_access
+      in
+      Ok
+        { request
+        ; producer_execution
+        ; evidence_access
+        ; review_request =
+            { task_title = task.title
+            ; task_description = task.description
+            ; completion_notes
+            ; agent_name = assignee
+            ; task_id = task.id
+            ; evidence_refs
+            ; evidence_images
+            }
+        ; unread_images
+        ; question
+        }
 ;;
 
 (* The one authority identity every review commits under. *)

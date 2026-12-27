@@ -11,7 +11,7 @@ import { editPitch, tieForward } from '../../../../tools/alphatex/studio-web/gp-
 import { editBeat } from '../../../../tools/alphatex/studio-web/gp-rhythm.mjs'
 import { addTrack } from '../../../../tools/alphatex/studio-web/gp-track-add.mjs'
 import { retuneStaff } from '../../../../tools/alphatex/studio-web/gp-transpose.mjs'
-import { field, gpPlace } from '../../../../tools/alphatex/studio-web/gp-tree.mjs'
+import { child, field, gpPlace, one, property, setProperty, textOf } from '../../../../tools/alphatex/studio-web/gp-tree.mjs'
 import { quarterLength } from '../../../../tools/alphatex/studio-web/musicxml-note.mjs'
 
 const deps = { engine, zip }
@@ -111,6 +111,27 @@ it('maps chords by real pitch through a piano, a capo and a different tuning', (
     expect(new Set(chord.notes.map(note => note.string)).size).toBe(2)
     expect(chord.notes.every(note => note.fret >= 0)).toBe(true)
   }
+})
+
+it('preserves a written flat while changing the display octave between guitar and piano', () => {
+  const source = guitar(':4 2.1')
+  source.edit((tree, score) => {
+    const { head } = gpPlace(tree, score, at(), 'note')
+    const pitch = one(property(head, 'TransposedPitch'), 'Pitch')
+    field(pitch, 'Step', 'G')
+    field(pitch, 'Accidental', 'b')
+  })
+  const keys = at(0, 0, 1), clip = copyBeats(source.current, at(), at())
+  source.edit(addTrack({ kind: 'keyboard' }, deps))
+  source.edit(pasteBeats(clip, keys))
+  const copy = reopen(source)
+  const { head } = gpPlace(copy.current.tree, copy.current.score, keys)
+  const pitch = one(property(head, 'TransposedPitch'), 'Pitch')
+  const note = beats(copy, keys)[0].notes[0]
+  expect(note.realValue).toBe(66)
+  expect(note.accidentalMode).toBe(engine.model.NoteAccidentalMode.ForceFlat)
+  expect(textOf(pitch, 'Step')).toBe('G')
+  expect(Number(textOf(pitch, 'Octave'))).toBe(Math.floor(note.displayValueWithoutBend / 12))
 })
 
 it('keeps a drum hit between matching kits and pastes only rests between pitched and drum staves', () => {
@@ -227,6 +248,47 @@ it('checks the expanded passage against the decoding limit before editing the sc
   const paste = pasteBeats(clip, at(), { times: maxBeatCopies })
   expect(() => archive.edit((tree, score, views, id) =>
     paste(tree, score, views, id, { ...engine, Settings: SmallSettings }))).toThrow(/한도/)
+  expect(archive.current).toBe(before)
+  expect(archive.canUndo).toBe(false)
+})
+
+it('protects the original of a simile, later fermatas and a rhythm the GP reader cannot express', () => {
+  const archive = guitar(':4 0.1 | :1 r | :4 1.1 2.1 | :4 3.1')
+  archive.edit((tree, score) => {
+    field(gpPlace(tree, score, at(0, 1), 'bar').measure, 'SimileMark', 'Simple')
+    const fermata = child(child(tree.masters[2], 'Fermatas'), 'Fermata')
+    field(fermata, 'Type', 'Medium')
+    field(fermata, 'Length', 1)
+    field(fermata, 'Offset', '1/1')
+    const { rhythm } = gpPlace(tree, score, at(0, 3), 'rhythm')
+    const extra = child(rhythm, 'SecondaryTuplet')
+    extra.setAttribute('num', '3')
+    extra.setAttribute('den', '2')
+  })
+  const before = archive.current
+  const clip = copyBeats(before, at(), at())
+  expect(() => archive.edit(cutBeats(at(), at()))).toThrow(/반복/)
+  expect(() => archive.edit(pasteBeats(clip, at(), replace))).toThrow(/반복/)
+  expect(() => archive.edit(pasteBeats(clip, at(0, 2)))).toThrow(/늘임표/)
+  expect(() => copyBeats(before, at(0, 3), at(0, 3))).toThrow(/잇단음표/)
+  expect(archive.current).toBe(before)
+})
+
+it('discards a candidate when the GP round trip changed a note on an untouched track', () => {
+  const archive = guitar(':4 0.1 r \\track "Other" \\instrument 25 :4 0.2 r')
+  const before = archive.current
+  const paste = pasteBeats(copyBeats(before, at(), at()), at(1), replace)
+  let checked = false
+  expect(() => archive.edit((tree, score, ...context) => {
+    const verify = paste(tree, score, ...context)
+    const { head } = gpPlace(tree, score, at(0, 0, 1), 'note')
+    setProperty(head, 'Fret', 'Fret', 8)
+    return next => {
+      checked = true
+      verify(next)
+    }
+  })).toThrow()
+  expect(checked).toBe(true)
   expect(archive.current).toBe(before)
   expect(archive.canUndo).toBe(false)
 })

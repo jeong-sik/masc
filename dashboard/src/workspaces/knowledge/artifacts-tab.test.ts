@@ -1169,6 +1169,7 @@ describe('ArtifactsTab external sharing', () => {
         publication_matches: true, requested: sent.shared, outcome: 'applied', snapshot,
       },
       current: snapshot,
+      current_share_url: null,
     })
   }
 

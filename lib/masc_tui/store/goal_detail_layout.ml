@@ -92,15 +92,51 @@ let section ~headed rect =
   let heading, body = row_if headed rect in
   { heading; body }
 
+(* A measured value or a note can itself contain Markdown. Display those
+   characters literally instead of turning the observation into a link. *)
+let literal text =
+  let buf = Buffer.create (String.length text) in
+  String.iter
+    (fun ch ->
+      (match ch with
+       | '!' .. '/' | ':' .. '@' | '[' .. '`' | '{' .. '~' -> Buffer.add_char buf '\\'
+       | _ -> ());
+      Buffer.add_char buf ch)
+    text;
+  Buffer.contents buf
+
+let measurement_text ~lang value =
+  let say ~ko ~en = Say.resolve lang (Say.make ~ko ~en) in
+  match value with
+  | Wire_goals.Measurement_reported { observed_value; actor; recorded_at; evidence } ->
+      Printf.sprintf "**%s** %s · %s · %s  \n**%s** %s"
+        (say ~ko:"최근 측정" ~en:"Last reported value")
+        (literal observed_value) (literal actor) (literal recorded_at)
+        (say ~ko:"근거" ~en:"Evidence") (literal evidence)
+  | Measurement_not_recorded ->
+      say ~ko:"현재 기준으로 잰 기록이 없습니다."
+        ~en:"No measurement for the current criterion."
+  | Measurement_unavailable detail ->
+      say ~ko:"측정 기록을 읽지 못했습니다." ~en:"Could not read the measurement."
+      ^ " " ^ literal detail
+  | Measurement_criterion_mismatch ->
+      say ~ko:"현재 성공 조건과 측정 기록의 기준이 일치하지 않습니다."
+        ~en:"The measurement does not match the current criterion."
+
 let criteria_text ~lang ~headed (g : Wire_goals.goal) =
   let linked = Chat_tool_output.rewrite_masc_links_for_markdown in
-  if headed then
-    Printf.sprintf "**%s:** %s\n\n**%s:** %s"
-      (Say.resolve lang (Say.make ~ko:"성공 조건" ~en:"Success Measure"))
-      (linked g.measure)
-      (Say.resolve lang (Say.make ~ko:"측정 절차" ~en:"Procedure"))
-      (linked g.procedure)
-  else linked (g.measure ^ " · " ^ g.procedure)
+  let field ~ko ~en text =
+    if headed then Printf.sprintf "**%s** %s" (Say.resolve lang (Say.make ~ko ~en)) (linked text)
+    else linked text
+  in
+  let target = field ~ko:"성공 조건" ~en:"Success measure" g.measure in
+  let procedure = field ~ko:"측정 절차" ~en:"Procedure" g.procedure in
+  let observation = measurement_text ~lang g.measurement in
+  match g.measurement with
+  | Measurement_not_recorded ->
+      target ^ (if headed then "\n\n" else " · ") ^ procedure ^ "\n\n" ^ observation
+  | Measurement_reported _ | Measurement_unavailable _ | Measurement_criterion_mismatch ->
+      String.concat (if headed then "\n\n" else "  \n") [target; observation; procedure]
 
 (* A rejection takes the room of the evidence: its rows hold the evidence
    already, against what was asked for. *)

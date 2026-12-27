@@ -39,14 +39,6 @@ let subtitle (g : Wire_goals.goal) =
   | Some text when not (String.equal (String.trim text) "") -> Some text
   | Some _ | None -> g.criterion_revision
 
-let criteria_text ~lang (g : Wire_goals.goal) =
-  let linked = Chat_tool_output.rewrite_masc_links_for_markdown in
-  Printf.sprintf "**%s:** %s\n\n**%s:** %s"
-    (Say.resolve lang (Say.make ~ko:"성공 조건" ~en:"Measure"))
-    (linked g.measure)
-    (Say.resolve lang (Say.make ~ko:"측정 절차" ~en:"Procedure"))
-    (linked g.procedure)
-
 let verifications_in area ~count work =
   let verifications_heading, rest = take 1 area in
   let notices, rest =
@@ -82,7 +74,7 @@ let of_goal ~bp ~lang inner work (g : Wire_goals.goal) =
     subtitle;
     stepper;
     criteria;
-    criteria_markdown = criteria_text ~lang g;
+    criteria_markdown = Goal_detail_layout.criteria_text ~lang ~headed:true g;
     tasks = { tasks_heading; task_rows };
     verifications = verifications_in verifications_area ~count work;
     keys;

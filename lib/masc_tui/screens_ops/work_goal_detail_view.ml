@@ -127,7 +127,7 @@ let draw_warnings pen (row : Rect.t) warnings =
 let draw_criteria pen ~scroll ({ heading; body } : Goal_detail_layout.section)
     markdown =
   draw_heading pen heading
-    (Say.make ~ko:"성공 조건 · 측정 절차" ~en:"Success Criteria & Procedure");
+    (Say.make ~ko:"성공 조건 · 최근 측정 · 측정 절차" ~en:"Criteria, Measurement & Procedure");
   if not (Rect.is_empty body) then
     ignore
       (Markdown.draw pen.grid ~rect:body ~theme:pen.theme ~osc8:true ~scroll

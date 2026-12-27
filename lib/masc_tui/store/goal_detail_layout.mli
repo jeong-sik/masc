@@ -50,6 +50,9 @@ val link_warnings : Model.t -> int * int
 (** How many Tasks have no Goal, and how many Candle payouts could not be
     attributed. *)
 
+val criteria_text : lang:Say.lang -> headed:bool -> Wire_goals.goal -> string
+(** Criteria, current measurement and procedure shared by the Goal card and Dive. *)
+
 val of_goal :
   bp:Masc_tui_ui.Layout.breakpoint ->
   warn_links:bool ->

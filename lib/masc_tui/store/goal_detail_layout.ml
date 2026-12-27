@@ -61,6 +61,12 @@ type proof =
   | Rejected of Wire_verification.verification_request
   | Submitted of Wire_verification.verification_request
 
+type criteria_content = {
+  target : string;
+  observation : string list;
+  procedure : string;
+}
+
 type t = {
   content : Rect.t;
   title : Rect.t;
@@ -69,7 +75,7 @@ type t = {
   note : (Rect.t * string) option;
   warnings : Rect.t;
   criteria : section;
-  criteria_markdown : string;
+  criteria_content : criteria_content;
   proof : (proof * section) option;
   actions : Rect.t;
 }
@@ -92,51 +98,43 @@ let section ~headed rect =
   let heading, body = row_if headed rect in
   { heading; body }
 
-(* A measured value or a note can itself contain Markdown. Display those
-   characters literally instead of turning the observation into a link. *)
-let literal text =
-  let buf = Buffer.create (String.length text) in
-  String.iter
-    (fun ch ->
-      (match ch with
-       | '!' .. '/' | ':' .. '@' | '[' .. '`' | '{' .. '~' -> Buffer.add_char buf '\\'
-       | _ -> ());
-      Buffer.add_char buf ch)
-    text;
-  Buffer.contents buf
-
-let measurement_text ~lang value =
+let criteria_content ~lang ~headed (g : Wire_goals.goal) =
   let say ~ko ~en = Say.resolve lang (Say.make ~ko ~en) in
-  match value with
-  | Wire_goals.Measurement_reported { observed_value; actor; recorded_at; evidence } ->
-      Printf.sprintf "**%s** %s · %s · %s  \n**%s** %s"
-        (say ~ko:"최근 측정" ~en:"Last reported value")
-        (literal observed_value) (literal actor) (literal recorded_at)
-        (say ~ko:"근거" ~en:"Evidence") (literal evidence)
-  | Measurement_not_recorded ->
-      say ~ko:"현재 기준으로 잰 기록이 없습니다."
-        ~en:"No measurement for the current criterion."
-  | Measurement_unavailable detail ->
-      say ~ko:"측정 기록을 읽지 못했습니다." ~en:"Could not read the measurement."
-      ^ " " ^ literal detail
-  | Measurement_criterion_mismatch ->
-      say ~ko:"현재 성공 조건과 측정 기록의 기준이 일치하지 않습니다."
-        ~en:"The measurement does not match the current criterion."
-
-let criteria_text ~lang ~headed (g : Wire_goals.goal) =
-  let linked = Chat_tool_output.rewrite_masc_links_for_markdown in
   let field ~ko ~en text =
-    if headed then Printf.sprintf "**%s** %s" (Say.resolve lang (Say.make ~ko ~en)) (linked text)
-    else linked text
+    let linked = Chat_tool_output.rewrite_masc_links_for_markdown text in
+    if headed then Printf.sprintf "**%s** %s" (say ~ko ~en) linked else linked
   in
-  let target = field ~ko:"성공 조건" ~en:"Success measure" g.measure in
-  let procedure = field ~ko:"측정 절차" ~en:"Procedure" g.procedure in
-  let observation = measurement_text ~lang g.measurement in
-  match g.measurement with
-  | Measurement_not_recorded ->
-      target ^ (if headed then "\n\n" else " · ") ^ procedure ^ "\n\n" ^ observation
-  | Measurement_reported _ | Measurement_unavailable _ | Measurement_criterion_mismatch ->
-      String.concat (if headed then "\n\n" else "  \n") [target; observation; procedure]
+  let observation =
+    match g.measurement with
+    | Measurement_reported { observed_value; actor; recorded_at; evidence } ->
+        [ Printf.sprintf "%s · %s" (say ~ko:"최근 측정" ~en:"Last reported value") observed_value
+        ; actor ^ " · " ^ recorded_at
+        ; Printf.sprintf "%s · %s" (say ~ko:"근거" ~en:"Evidence") evidence ]
+    | Measurement_not_recorded ->
+        [ say ~ko:"현재 기준으로 잰 기록이 없습니다." ~en:"No measurement for the current criterion." ]
+    | Measurement_unavailable detail ->
+        [ say ~ko:"측정 기록을 읽지 못했습니다." ~en:"Could not read the measurement." ^ " " ^ detail ]
+    | Measurement_criterion_mismatch ->
+        [ say ~ko:"현재 성공 조건과 측정 기록의 기준이 일치하지 않습니다."
+            ~en:"The measurement does not match the current criterion." ]
+  in
+  { target = field ~ko:"성공 조건" ~en:"Success measure" g.measure
+  ; observation
+  ; procedure = field ~ko:"측정 절차" ~en:"Procedure" g.procedure
+  }
+
+let criteria_lines ~theme ~(area : Rect.t) { target; observation; procedure } =
+  let open Masc_tui_ui in
+  if Rect.is_empty area then []
+  else
+    let width = area.w in
+    let literal = Markdown_line.literal ~width ~base_style:(Typography.primary theme) in
+    Markdown.render_lines ~width ~theme target
+    @ List.concat_map literal observation
+    @ Markdown.render_lines ~width ~theme procedure
+
+let criteria_max_scroll ~theme ~area content =
+  Detail_text.rows_max_scroll area (List.length (criteria_lines ~theme ~area content))
 
 (* A rejection takes the room of the evidence: its rows hold the evidence
    already, against what was asked for. *)
@@ -202,16 +200,13 @@ let of_goal ~bp ~warn_links ~linked ~verifications (inner : Rect.t) (m : Model.t
     note;
     warnings;
     criteria = section ~headed criteria;
-    criteria_markdown = criteria_text ~lang:m.lang ~headed g;
+    criteria_content = criteria_content ~lang:m.lang ~headed g;
     proof = Option.map (fun (proof, _) -> (proof, section ~headed:true below)) proof;
     actions;
   }
 
-let max_scroll ~theme ~lang { criteria; criteria_markdown; proof; _ } =
-  let criteria_end =
-    Detail_text.markdown_max_scroll ~theme ~width:criteria.body.w
-      ~height:criteria.body.h criteria_markdown
-  in
+let max_scroll ~theme ~lang { criteria; criteria_content; proof; _ } =
+  let criteria_end = criteria_max_scroll ~theme ~area:criteria.body criteria_content in
   match proof with
   | Some (Rejected request, { body; _ }) ->
       Int.max criteria_end

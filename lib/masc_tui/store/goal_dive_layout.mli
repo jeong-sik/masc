@@ -25,7 +25,7 @@ type t = {
       (** The last review, or the revision of the criterion. *)
   stepper : Rect.t;
   criteria : Rect.t;
-  criteria_markdown : string;
+  criteria_content : Goal_detail_layout.criteria_content;
   tasks : tasks;
   verifications : verifications;
   keys : Rect.t;

@@ -20,7 +20,7 @@ type t = {
   subtitle : string option;
   stepper : Rect.t;
   criteria : Rect.t;
-  criteria_markdown : string;
+  criteria_content : Goal_detail_layout.criteria_content;
   tasks : tasks;
   verifications : verifications;
   keys : Rect.t;
@@ -74,12 +74,11 @@ let of_goal ~bp ~lang inner work (g : Wire_goals.goal) =
     subtitle;
     stepper;
     criteria;
-    criteria_markdown = Goal_detail_layout.criteria_text ~lang ~headed:true g;
+    criteria_content = Goal_detail_layout.criteria_content ~lang ~headed:true g;
     tasks = { tasks_heading; task_rows };
     verifications = verifications_in verifications_area ~count work;
     keys;
   }
 
-let criteria_max_scroll ~theme { criteria; criteria_markdown; _ } =
-  Detail_text.markdown_max_scroll ~theme ~width:criteria.w ~height:criteria.h
-    criteria_markdown
+let criteria_max_scroll ~theme { criteria; criteria_content; _ } =
+  Goal_detail_layout.criteria_max_scroll ~theme ~area:criteria criteria_content

@@ -537,8 +537,8 @@ let retryable_refusal retained evidence =
       (Verifier_review_owner.result_to_json (goal_admission_result receipt.result))
     then Ok () else invalid "Goal refusal differs from its original result" in
   match (goal_admission_result receipt.result).AR.retryable_runtimes with
-  | [] -> Ok false
-  | _::_ -> let* () = decode (Verifier_review_owner.retry_result disposition) in Ok true
+  | [] -> Ok (false, disposition)
+  | _::_ -> let* () = decode (Verifier_review_owner.retry_result disposition) in Ok (true, disposition)
 
 (* A new attempt asks the parent's question with the
    lookup authority prepared now. [authority] is forced only on the way to a
@@ -577,8 +577,7 @@ let select_frontier ~automatic ~authority ~store ~installation_id ~package_id ~g
        receipt, the run that ended, or what moved before dispatch. *)
     let* () = match refusal with
       | View.Reviewer_refused r ->
-        let* automatic_retry = retryable_refusal parent r in
-        let* _, disposition = decode (refusal_receipt parent r) in
+        let* automatic_retry, disposition = retryable_refusal parent r in
         (match explicit_retry with
          | None when automatic_retry -> Ok ()
          | None -> invalid "Goal successor lacks a typed automatic retry"
@@ -660,7 +659,7 @@ let select_frontier ~automatic ~authority ~store ~installation_id ~package_id ~g
            && Yojson.Safe.equal existing.record.summary child.record.summary
          then walk child tail else invalid "Goal inventory differs from its original linked child")
     | View.Rejected (View.Reviewer_refused r), [] ->
-      let* retryable = retryable_refusal parent r in
+      let* retryable, _ = retryable_refusal parent r in
       if not retryable || not automatic then Ok (Some parent) else allocate parent
     (* RFC-0489 §2.7. A run that ended without a verdict is not a reviewer
        refusal: there is no receipt to authenticate and no retryable-refusal
@@ -724,8 +723,7 @@ let request_retry ~authority ~store ~installation_id ~package_id ~goal_id ~reque
         ~goal_id ~request_id ~new_run in Ok () in
     match View.view (Progress.phase (progress parent)) with
     | View.Rejected (View.Reviewer_refused r) ->
-      let* _ = retryable_refusal parent r in
-      let* _, disposition = decode (refusal_receipt parent r) in
+      let* _, disposition = retryable_refusal parent r in
       let* () = decode (Verifier_review_owner.terminal_result disposition) in
       spawn parent
     (* RFC-0489 §2.7. A run that ended without a verdict has no receipt to

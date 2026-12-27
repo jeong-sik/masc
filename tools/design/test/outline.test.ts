@@ -26,7 +26,7 @@ const PLAIN: Placed = {
   mark: 'e1', tag: 'p', within: undefined, x: 0, y: 0, w: 300, h: 20, words: WORDS, reads: WORDS, rows: 1, size: 16, weight: 400, family: 'Inter',
   ink: '#2a1a10', outlined: undefined, fill: undefined, behind: undefined, shows: undefined,
 }
-const PAPER = { page: '#f3ead7', behind: undefined, height: PHONE.height } as const, SEEN = { frame: PHONE, facts: PAPER, worn: { rules: [], dresses: [], looks: {} }, carried: [] }
+const PAPER = { page: '#f3ead7', behind: undefined, height: PHONE.height } as const, SEEN = { frame: PHONE, facts: PAPER, worn: { rules: [], dresses: [], looks: {}, text: '' }, carried: [] }
 /** How an element is told, up to its words. */
 const told = (text: string, starts: RegExp) => text.split('\n').find(line => starts.test(line))!.split('"')[0]!
 /** An element among others that are set in plain ink. */
@@ -129,7 +129,7 @@ const depths = (text: string) => [...text.matchAll(/^( *)(e\d+) /gm)].map(([, be
 test('what stands in something without a box is told inside what is around that', () => {
   const held = (mark: string, within?: string): Placed => ({ ...PLAIN, mark, within }), bare = (within: string) => ({ dress: 0, attributes: {}, bare: { tag: 'div', within, words: '' } })
   // The second holds the third, and that one the fourth.
-  const text = outline({ ...SEEN, nodes: [held('e1'), held('e4', 'e3'), held('e5', 'e4'), held('e6', 'e1')], worn: { rules: [], dresses: [{ style: {}, rules: [] }], looks: { e2: bare('e1'), e3: bare('e2') } } })
+  const text = outline({ ...SEEN, nodes: [held('e1'), held('e4', 'e3'), held('e5', 'e4'), held('e6', 'e1')], worn: { ...SEEN.worn, dresses: [{ style: {}, rules: [] }], looks: { e2: bare('e1'), e3: bare('e2') } } })
   assert.deepEqual(depths(text), [['e1', 0], ['e4', 1], ['e5', 2], ['e6', 1]])
 })
 

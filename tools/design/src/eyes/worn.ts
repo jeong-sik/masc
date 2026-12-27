@@ -3,6 +3,7 @@
 // Runs inside the laid-out page.
 import type { Placed } from './nodes.ts'
 import { type Rule, readRules } from './rules.ts'
+import { readSaid } from './said.ts'
 
 type Style = Readonly<Record<string, string>>
 
@@ -26,6 +27,8 @@ export interface Look {
   readonly attributes: Readonly<Record<string, string>>
   /** All of its own words, where `Placed` holds only the first of them. */
   readonly words?: string
+  /** From where to where of the text of the page stands in it, in its own words or in those of an element in it. */
+  readonly holds?: readonly [from: number, to: number]
   /** What is written in it without a mark, such as a line break or the strokes of a drawing, as a hash. */
   readonly inner?: string
   /** How those strokes are painted, as another. */
@@ -43,6 +46,8 @@ export interface Worn {
   readonly dresses: readonly Dress[]
   /** By the mark of the element. The page itself has two, `html` and `body`. */
   readonly looks: Readonly<Record<string, Look>>
+  /** All that can be read on the page, as in `said.ts`. */
+  readonly text: string
 }
 
 /** The first two attributes hold the mark of an element and the parts that draw it. The names of all that the engine writes begin with the third, and are not told. */
@@ -122,7 +127,7 @@ export function readWorn(MARK: string, OF: string, OURS: string): Worn {
     return style
   }
 
-  const { rules, applied } = readRules(MARK, whole), range = document.createRange()
+  const { rules, applied } = readRules(MARK, whole), { text, spans } = readSaid(MARK), range = document.createRange()
   const tenth = (n: number) => Math.round(n * 10) / 10
   /** The first line of its own words, measured as `words.ts` does. */
   const lineOf = (e: Element, s: CSSStyleDeclaration): Line | undefined => {
@@ -190,7 +195,7 @@ export function readWorn(MARK: string, OF: string, OURS: string): Worn {
     // A part whose markup begins with several elements is one thing; the first one speaks for it, and has the words of all.
     if (first) { if (first.bare) looks[mark] = { ...first, bare: { ...first.bare, words: `${first.bare.words} ${own.slice(0, MOST_WORDS)}`.trim() } }; continue }
     const uses = [...new Set(inner.flatMap(c => attributesOf(c).flatMap(([, value]) => value.match(/--[\w\u0080-\uffff-]+(?=\s*[,)])/g) ?? [])))]
-    const line = own ? lineOf(e, s) : undefined
+    const line = own ? lineOf(e, s) : undefined, holds = spans.get(mark)
     const style = comes(s, !!own)
     // Every element has it from what holds it, and only these are drawn with it.
     if (/^(input|progress)$/.test(e.localName) && s.accentColor !== 'auto') style['accent-color'] = hex(s.accentColor)
@@ -200,6 +205,7 @@ export function readWorn(MARK: string, OF: string, OURS: string): Worn {
       // The name of a slot shows nowhere, and is left only where no part takes the element.
       attributes: kept(attributesOf(e).filter(([name]) => !name.startsWith(OURS) && name !== 'data-eyes' && name !== 'slot')),
       ...(own.length > MOST_WORDS ? { words: own } : {}),
+      ...(holds ? { holds } : {}),
       ...(uses.length ? { uses } : {}),
       ...(line ? { line } : {}),
       ...(bare ? { bare: { tag: e.localName, within: e.parentElement?.closest(`[${MARK}]`)?.getAttribute(MARK) ?? undefined, words: own.slice(0, MOST_WORDS) } } : {}),
@@ -207,6 +213,6 @@ export function readWorn(MARK: string, OF: string, OURS: string): Worn {
       ...(svg ? { paints: hash(inner.map(paint).join('\n')) } : {}),
     }
   }
-  return { rules, dresses, looks }
+  return { rules, dresses, looks, text }
 }
-readWorn.uses = [readRules]
+readWorn.uses = [readRules, readSaid]

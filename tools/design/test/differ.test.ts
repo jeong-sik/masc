@@ -303,14 +303,48 @@ test('a removal with a different number of descendants gets its own line', PATIE
 })
 
 test('a sentence is quoted as somebody reads it, also where some of it stands in an element of its own', PATIENT, async t => {
-  const long = 'Flour and water. '.repeat(13), { after } = await studio(t, { html: `<main><p>We bake <b>60 loaves</b> a day.</p><p>${long}<b>Rye</b> is back on Monday.</p></main>` }, ['390'])
+  const long = 'Flour and water. '.repeat(13), { after } = await studio(t, { html: `<main><p>We bake <b>60 loaves</b> a day.</p><p>${long}<b>Rye</b> is back on Monday.</p><p>The first 250,000: not set yet</p></main>` }, ['390'])
   const said = async (mark: string, was: string, now: string) => (await after({ edits: [{ in: mark, old: was, new: now }] })).asked.find(({ key }) => key === mark)?.say ?? ''
   const other = await said('e2', 'a day', 'each morning'), far = await said('e4', 'Monday', 'Friday')
   assert.deepEqual(['loaves a day', 'loaves each morning'].filter(words => !other.includes(words)), [], other)
   assert.deepEqual(['Monday', 'Friday'].filter(words => !far.includes(words)), [], far)
+  // What is left of a number is not another number.
+  assert.deepEqual([...new Set((await said('e6', 'not set yet', 'to confirm')).match(/[\d,]+000/g))], ['250,000'])
   // Nobody reads anything else after this.
   const same = await said('e2', 'a day', '<i>a day</i>')
   assert.ok(same && !same.includes('a day'), same)
+})
+
+test('of two long texts in an attribute that place is quoted where they differ', PATIENT, async t => {
+  const html = '<main><p aria-label="Loaves of bread that were sold on each day of the week: 60 on Thursday">Rye</p></main>'
+  const { asked } = await (await studio(t, { html }, ['390'])).after({ edits: [{ in: 'e2', old: '60 on', new: '80 on' }] })
+  assert.deepEqual(['60', '80'].filter(loaves => !asked[0]!.say.includes(loaves)), [])
+})
+
+test('words that only went into another element are not gone, and what was lost on the way there is told', PATIENT, async t => {
+  const long = 'Flour, water, salt and time. '.repeat(9)
+  const { after } = await studio(t, { html: `<style>h1 span{display:block} h2 b{font-size:12px;color:#888} .off{display:none}</style>
+<main><h1>Slow bread</h1><h2>Since 1987</h2><p>${long}Order a day before.</p><p>60 loaves a day</p><p>Open <span>on Thursday</span></p></main>` }, ['390'])
+  /** What is said of the element, and which others have other letters or colours. */
+  const said = async (mark: string, old: string, now: string) => {
+    const { changes } = await after({ edits: [{ in: mark, old, new: now }] })
+    return [changes.find(({ key }) => key === mark)?.say ?? '', keys(changes).filter(key => / (letters|colour)$/.test(key))] as const
+  }
+  for (const [mark, old, now] of [
+    ['e2', 'Slow bread', '<span>Slow</span><span>bread</span>'], ['e4', 'Order a day before', '<span>Order</span> a day before'],
+    ['e6', '<span>on Thursday</span>', 'on Thursday'],
+  ] as const) {
+    const [say, others] = await said(mark, old, now)
+    assert.match(say, /\bsays the same\b/)
+    assert.deepEqual(others, [])
+  }
+  for (const [mark, old, now, words] of [
+    ['e2', 'Slow bread', '', 'Slow bread'], ['e4', 'Order a day before.', '<span class="off">Order a day before.</span>', 'Order'],
+    // The space between them went with the wrapping.
+    ['e5', '60 loaves', '<span>60</span><span>loaves</span>', '60loaves'],
+  ] as const) assert.ok((await said(mark, old, now))[0].includes(words), `${old} → ${now}`)
+  // A rule that was there before takes hold of the words in their new element.
+  assert.match((await said('e3', '1987', '<b>1987</b>'))[1].join(), /^e4 (letters|colour)$/)
 })
 
 test('what a name does to letters and colours is told with the name, and the elements that show it', PATIENT, async t => {

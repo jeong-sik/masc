@@ -5,7 +5,8 @@ import type { Finding } from './finding.ts'
 import { PAGE, partKey } from './keys.ts'
 import type { Laid, One, Paired, Thing } from './laid.ts'
 import { moved } from './order.ts'
-import { called, listed, pieces, px, quoted, sized } from './say.ts'
+import { alike, apart, textIn } from './said.ts'
+import { called, compared, listed, pieces, px, quoted, sized } from './say.ts'
 import { writerOf } from './writer.ts'
 
 export interface Wrote {
@@ -34,16 +35,16 @@ function attributes(was: Attributes, is: Attributes): string[] {
     const [before, after] = [was[name], is[name]], said = name || 'its words'
     if (before?.startsWith('data:') || after?.startsWith('data:')) return 'shows another picture'
     if (before === undefined) return after ? `${said} is ${short(after)}` : `${said} is new`
-    return after === undefined ? `${said} is gone, was ${short(before)}` : `${said} is ${short(after)}, was ${short(before)}`
+    if (after === undefined) return `${said} is gone, was ${short(before)}`
+    const [had, has] = compared(before, after, MOST)
+    return `${said} is ${short(has)}, was ${short(had)}`
   })
 }
 
-const READ = 200   // As in nodes.ts.
-/** What it says, as somebody reads that: with the words of a bold element in its line. Of a text that was not read to its end its own words tell. */
-function words(was: One, is: One, own: readonly [was: string, is: string]): string {
-  const read = [was.node?.reads ?? own[0], is.node?.reads ?? own[1]] as const, [had, has] = read.some(text => text.length >= READ) ? own : read
-  if (had === has) return 'says the same, split otherwise into elements'
-  const [before, after] = pieces(had, has)
+/** What it says, as somebody reads that: with the words of the elements in it. */
+function words(was: string, is: string): string {
+  if (alike(was, is)) return 'says the same, split otherwise into elements'
+  const [had, has] = apart(was, is), [before, after] = pieces(had, has)
   return !had ? `says ${short(has)}` : !has ? `no longer says ${short(had)}` : `says ${short(after)}, was ${short(before)}`
 }
 
@@ -125,9 +126,10 @@ export function wroteIn(both: Laid, which: Paired): Wrote {
     // One that lost all its words, or had none, can be drawn on one side alone. Of others that are not drawn nothing is told.
     const [said, says] = [wordsOf(was), wordsOf(is)], worded = said !== says && (was.node && is.node ? true : !!(was.node ?? is.node) && !(said && says))
     const stands = [
-      ...(was.tag !== is.tag ? [`is a ${is.tag}, was a ${was.tag}`] : []),
+      ...(was.tag !== is.tag ? [`is <${is.tag}>, was <${was.tag}>`] : []),
       ...attributes(was.look.attributes, is.look.attributes),
-      ...(worded ? [words(was, is, [said, says])] : []),
+      // Nobody reads what is not drawn, so its own words tell there.
+      ...(worded ? [was.node && is.node ? words(textIn(before, was), textIn(after, is)) : words(said, says)] : []),
       ...(was.look.inner !== is.look.inner && !worded ? [is.tag === 'svg' ? 'is drawn with other strokes' : 'has other markup inside that has no mark'] : []),
     ]
     if (!given.length && !stands.length) continue

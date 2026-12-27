@@ -5,12 +5,12 @@ import type { Named } from '../remember.ts'
 import type { Causes, NameChange, RuleChange } from './causes.ts'
 import type { Finding, Kind } from './finding.ts'
 import { PAGE, partKey, STYLES } from './keys.ts'
-import { between, listed, piece, pieces, plain, px } from './say.ts'
+import { between, compared, listed, piece, plain, px } from './say.ts'
 
 const MOST = 60
 const cut = (value = '') => (value.length > MOST ? `${piece(value, 0, MOST)}…` : value)
 function short(was: string, is: string): string {
-  const [before, after] = was.length > MOST || is.length > MOST ? pieces(was, is) : [was, is]
+  const [before, after] = compared(was, is, MOST)
   return `${before} → ${after}`
 }
 

@@ -4,7 +4,8 @@ import type { Remembered } from '../remember.ts'
 import type { Causes, Such } from './causes.ts'
 import type { Finding, Kind } from './finding.ts'
 import type { Laid, One, Thing } from './laid.ts'
-import { further, piece, pieces, plain, sized, step } from './say.ts'
+import { sayers } from './said.ts'
+import { compared, further, piece, plain, sized, step } from './say.ts'
 
 const LETTERS = /^(font|line-height|letter-spacing|word-spacing|text-indent|text-align|text-transform|text-wrap|writing-mode|white-space|word-break|-webkit-text-stroke)/
 const HUES = /^(color|background-color|text-decoration-color|-webkit-text-fill-color)$/
@@ -81,14 +82,19 @@ function kindOf(property: string, was: string | undefined, is: string | undefine
 }
 
 const LINE = 'text-decoration-line', OF_LINE = /^text-.*(decoration|underline)/, ASIDE = /^[xy]$/
+/** These are read only where there are words, as in `eyes/worn.ts`. */
+const OF_WORDS = /^(color$|font|line-height|letter-spacing|word-|text-(?!overflow)|writing-mode|white-space|-webkit-text)/
+const isWorded = (style: Style) => style['font-size'] !== undefined
 
 function changesOf(was: One, is: One): Change[] {
   const found: Change[] = []
   for (const [part, side] of [['style', ''], ['before', '::before'], ['after', '::after']] as const) {
-    const wore = was.dress[part] ?? {}, wears = is.dress[part] ?? {}
+    const wore = was.dress[part] ?? {}, wears = is.dress[part] ?? {}, still = isWorded(wore) === isWorded(wears)
     for (const property of new Set([...Object.keys(wore), ...Object.keys(wears)])) {
       const a = wore[property], b = wears[property]
       if (plain(a ?? '') === plain(b ?? '') || sameInPx(property, wore, wears)) continue
+      // What has no words any more, or had none, has not set them otherwise.
+      if (!still && OF_WORDS.test(property)) continue
       // How a line on words is drawn is told with the line, where there was none or is none now.
       if (property !== LINE && OF_LINE.test(property) && wore[LINE] !== wears[LINE]) continue
       // What is drawn beside the words for the first time has not come from anywhere.
@@ -135,7 +141,7 @@ function told({ property, was, is }: Change, before: Named, after: Named, hangs:
     const same = was !== undefined && is !== undefined && before(was, hangs) === after(is, hangs)
     return `${name} ${same ? was : a} → ${b}`
   }
-  const [short, other] = a.length > LONG || b.length > LONG ? pieces(a, b) : [a, b]
+  const [short, other] = compared(a, b, LONG)
   return `${name} ${piece(short, 0, MOST)} → ${piece(other, 0, MOST)}`
 }
 
@@ -151,8 +157,15 @@ function boxed(was: One, is: One, side: Side, changed: readonly Change[]): strin
 }
 
 /** `key` tells what an element hangs on where its markup is another. */
-export function dressed({ before, after, things, page, text: { holder } }: Laid, causes: Causes, key: (thing: Thing) => string | undefined): Finding[] {
-  const old = namesIn(before), now = namesIn(after)
+export function dressed(laid: Laid, causes: Causes, key: (thing: Thing) => string | undefined): Finding[] {
+  const { before, after, things, page, text: { holder } } = laid, old = namesIn(before), now = namesIn(after), sayer = sayers(laid)
+  /** How words look otherwise since another element says them. A line on them is drawn by whatever holds them, so it is still there. */
+  const handed = (t: Thing): Change[] => {
+    const { was, is } = t
+    if (!is?.node || !isWorded(is.dress.style) || (was && isWorded(was.dress.style))) return []
+    const said = sayer(t)
+    return said ? changesOf(said, is).filter(c => c.side === '' && OF_WORDS.test(c.property) && !OF_LINE.test(c.property)) : []
+  }
   const hangsOn = (t: Thing, { property, was = '', is = '' }: Change): ReadonlySet<string> => {
     const down = HANDED_DOWN.test(property), direct = down ? causes.handed(t, decides(property)) : causes.of(t, decides(property))
     if (direct.size) return direct
@@ -167,14 +180,13 @@ export function dressed({ before, after, things, page, text: { holder } }: Laid,
     return found
   }
   return [...page, ...things].flatMap((t): Finding[] => {
-    const { was, is } = t
-    if (!was || !is || (!page.includes(t) && !(was.node && is.node))) return []
-    const all = changesOf(was, is).map(c => ({ ...c, hangs: hangsOn(t, c) }))
+    const { was, is } = t, own = was && is && (page.includes(t) || (was.node && is.node)) ? changesOf(was, is) : []
+    const all = [...own, ...handed(t)].map(c => ({ ...c, hangs: hangsOn(t, c) }))
     // What is drawn beside its words grows with them. It is told when something says so.
     const seen = all.filter(c => !isBox(c) || causes.of(t, decides(c.property)).size > 0)
     return [...Map.groupBy(seen, c => c.kind)].map(([kind, changes]) => {
       const rest = changes.filter(c => !isBox(c)).map(c => `${c.side ? `${c.side} ` : ''}${told(c, old, now, c.hangs)}`)
-      const boxes = [...Map.groupBy(changes.filter(isBox), c => c.side)].flatMap(([side, all]) => boxed(was, is, side, all))
+      const boxes = was && is ? [...Map.groupBy(changes.filter(isBox), c => c.side)].flatMap(([side, all]) => boxed(was, is, side, all)) : []
       return {
         key: `${t.mark} ${kind === 'place' ? 'dress' : kind}`, kind, thing: t, untold: kind === 'place', hangs: new Set(changes.flatMap(c => [...c.hangs])),
         what: { text: [...new Set([...rest, ...boxes])] },

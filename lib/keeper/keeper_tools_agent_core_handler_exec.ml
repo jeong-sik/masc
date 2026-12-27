@@ -192,7 +192,7 @@ let execute_with_observers
      never become a second failure result for an effect that succeeded. *)
   let execution = project ~name ~start_time result in
   Option.iter (carry_to_row ~tool_name:name result) agent_core_invocation;
-  publish ~origin ~config ~keeper_name:meta.name ~keeper_turn_id ~input
+  publish ~origin ~config ~keeper_name:meta.name ~keeper_turn_id
     ~output:result.raw_output ~agent_core_invocation
     ?already_observed_by:result.already_observed_by execution.tool_result;
   execution

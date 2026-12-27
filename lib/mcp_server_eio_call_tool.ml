@@ -182,46 +182,6 @@ let runtime_mcp_keeper_log_context_of_entry
       Result.to_option (Keeper_meta_contract.runtime_route ~keeper_name:entry.name);
   }
 
-let runtime_mcp_keeper_error_preview message =
-  let max_chars = 400 in
-  let s = String.trim message in
-  String_util.utf8_safe ~max_bytes:(max_chars + 3) ~suffix:"..." s
-  |> String_util.to_string
-
-let runtime_mcp_keeper_tool_call_sse_payload
-    ~(keeper_name : string)
-    ~(keeper_turn_id : int option)
-    ~(tool_name : string)
-    ~(duration_ms : int)
-    ~(disposition : ('completed, 'deferred, 'failed) Tool_result.disposition)
-    ~(arguments : Yojson.Safe.t)
-    ~(message : string) : Yojson.Safe.t =
-  let base_fields =
-    [
-      ("type", `String "keeper_tool_call");
-      ("name", `String keeper_name);
-      ("keeper_turn_id", Json_encode.int_opt keeper_turn_id);
-      ("tool_name", `String tool_name);
-      ("duration_ms", `Int duration_ms);
-      ("disposition", `String (Tool_result.string_of_disposition disposition));
-      ("ts_unix", `Float (Time_compat.now ()));
-    ]
-  in
-  let error_fields =
-    match disposition with
-    | Tool_result.Completed _ | Tool_result.Deferred _ -> []
-    | Tool_result.Failed _ ->
-      [ ("error_text", `String (runtime_mcp_keeper_error_preview message)) ]
-  in
-  let io_fields =
-    Keeper_tools_agent_core_handler_telemetry.tool_io_preview_fields
-      ~tool_name
-      ~input:arguments
-      ~output:message
-      ()
-  in
-  `Assoc (base_fields @ error_fields @ io_fields)
-
 let runtime_mcp_masc_root ~base_path =
   match Keeper_tool_call_log.configured_masc_root () with
   | Some masc_root -> masc_root
@@ -433,30 +393,28 @@ let record_runtime_mcp_keeper_tool_trace
     ();
   (* The receipt above owns retention. Later telemetry cannot undo it. *)
   (try
-  record_runtime_mcp_keeper_trajectory
-    ctx
-    ~base_path:entry.base_path
+     record_runtime_mcp_keeper_trajectory
+       ctx
+       ~base_path:entry.base_path
+       ~tool_name
+       ~arguments
+       ~endpoint
+       ~message
+       ~success
+       ~duration_ms
+       ~execution_id
+   with
+   | Eio.Cancel.Cancelled _ as exn -> raise exn
+   | exn ->
+     Mcp_server_eio_helpers.log_mcp_exn ~label:"runtime MCP post-commit telemetry failed" exn);
+  Keeper_tool_call_broadcast.ended
+    ~keeper_name:ctx.keeper_name
+    ~keeper_turn_id:ctx.keeper_turn_id
     ~tool_name
-    ~arguments
-    ~endpoint
-    ~message
-    ~success
     ~duration_ms
-    ~execution_id;
-  Option.iter
-    (fun about ->
-      Sse.broadcast ~about
-        (runtime_mcp_keeper_tool_call_sse_payload
-           ~keeper_name:ctx.keeper_name
-           ~keeper_turn_id:ctx.keeper_turn_id
-           ~tool_name
-           ~duration_ms
-           ~disposition
-           ~arguments
-           ~message))
-    (Keeper_event_topic.of_keeper_name ctx.keeper_name)
-   with Eio.Cancel.Cancelled _ as exn -> raise exn | exn ->
-     Mcp_server_eio_helpers.log_mcp_exn ~label:"runtime MCP post-commit telemetry failed" exn)
+    ~disposition
+    ~agent_core_invocation:None
+    ~ts_unix:(Time_compat.now ())
 
 (** Resolve managed agent tool call to canonical operation *)
 (* The protocol layer answers this with Invalid_params rather than a generic

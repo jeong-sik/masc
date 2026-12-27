@@ -1385,19 +1385,9 @@ let test_record_runtime_mcp_keeper_tool_trace_logs_and_broadcasts () =
         (sse_payload |> U.member "tool_name" |> U.to_string);
       check string "sse disposition" "failed"
         (sse_payload |> U.member "disposition" |> U.to_string);
-      check bool "sse omits legacy success bool" true
-        (sse_payload |> U.member "success" = `Null);
-      check string "sse error text" "command exited 1"
-        (sse_payload |> U.member "error_text" |> U.to_string);
-      check string "sse args structured input" masked
-        (sse_payload |> U.member "tool_args" |> U.member "cmd" |> U.to_string);
-      check string "sse result structured text" "command exited 1"
-        (sse_payload |> U.member "tool_result" |> U.to_string);
-      check string "sse args preview includes input"
-        (Printf.sprintf {|{"cmd":"%s","session_id":"session-explicit"}|} masked)
-        (sse_payload |> U.member "tool_args_preview" |> U.to_string);
-      check string "sse output preview includes result" "command exited 1"
-        (sse_payload |> U.member "tool_output_preview" |> U.to_string);
+      check (list string) "sse names the call and nothing it was given or answered"
+        [ "disposition"; "duration_ms"; "keeper_turn_id"; "name"; "tool_name"; "ts_unix"; "type" ]
+        (List.sort String.compare (U.keys sse_payload));
       let reference = Tool_blob_store.put_durable
           (Tool_blob_store.create ~base_path) ~bytes:"retained native observation"
           ~mime:"application/vnd.masc.browser-scene+json" in

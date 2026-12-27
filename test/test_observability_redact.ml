@@ -224,8 +224,7 @@ let test_credential_reference_values_still_mask_secrets () =
       Alcotest.(check (option string)) name (Some expected)
         (Option.map Yojson.Safe.to_string actual))
     [ "shared log redactor", Some (Observability_redact.redact_json_strings input)
-    ; "tool input", Some (Observability_redact.redacted_tool_input_json input)
-    ; "tool output", Some (Observability_redact.redacted_tool_output_json (Yojson.Safe.to_string input))
+    ; "tool input", Some (Observability_redact.redact_input_json input)
     ]
 
 (* The rewrite of string values is the one thing the two JSON entry points do
@@ -257,8 +256,7 @@ let test_redact_json_with_rewrites_only_unmasked_string_values () =
 let redacted_json_paths input =
   [ "shared log redactor", Some (Observability_redact.redact_json_strings input)
   ; "structural redactor", Some (Observability_redact.redact_json_value input)
-  ; "tool input", Some (Observability_redact.redacted_tool_input_json input)
-  ; "tool output", Some (Observability_redact.redacted_tool_output_json (Yojson.Safe.to_string input))
+  ; "tool input", Some (Observability_redact.redact_input_json input)
   ]
 
 let test_ordinary_map_keys_mask_credential_patterns () =
@@ -323,13 +321,6 @@ let test_log_sink_masks_listed_keys_only () =
     Alcotest.(check string) "Auth log sink masks the listed key and keeps the rest"
       expected (Yojson.Safe.to_string entry.Log.Ring.details)
   | entries -> Alcotest.failf "expected one Auth log, got %d" (List.length entries)
-
-let test_tool_name_does_not_hide_input () =
-  let result = Observability_redact.redact_tool_input (`Assoc [ "token", `String "secret data" ]) in
-  Alcotest.(check bool)
-    "secret value is redacted"
-    false
-    (String_util.contains_substring result "secret data")
 
 let test_tool_name_does_not_hide_output () =
   Alcotest.(check bool)
@@ -398,9 +389,7 @@ let test_structural_and_tool_paths_preserve_secret_bearing_markers () =
   let input = `String (marker "sk-abc") in
   List.iter (fun (label, actual) -> decode label "[REDACTED]" actual)
     [ "structural", Some (Observability_redact.redact_json_value input)
-    ; "tool input", Some (Observability_redact.redacted_tool_input_json input)
-    ; "tool output", Some (Observability_redact.redacted_tool_output_json
-        (Yojson.Safe.to_string input))
+    ; "tool input", Some (Observability_redact.redact_input_json input)
     ];
   let long_preview = String.make 500 'x' ^ " sk-abc" in
   decode "structural does not truncate" (String.make 500 'x' ^ " [REDACTED]")
@@ -1027,7 +1016,6 @@ let () =
         ] );
       ( "tool_observability",
         [
-          Alcotest.test_case "tool name does not hide input" `Quick test_tool_name_does_not_hide_input;
           Alcotest.test_case "tool name does not hide output" `Quick test_tool_name_does_not_hide_output;
         ] );
     ]

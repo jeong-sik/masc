@@ -12,8 +12,6 @@
     ([log_mcp_exn], [status_of_result],
     [structured_content_of_result],
     [nonempty_string_opt],
-    [runtime_mcp_keeper_error_preview],
-    [runtime_mcp_keeper_tool_call_sse_payload],
     [runtime_mcp_masc_root],
     [record_runtime_mcp_trajectory_coverage_gap],
     [record_runtime_mcp_keeper_trajectory],

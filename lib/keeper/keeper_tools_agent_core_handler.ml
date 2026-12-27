@@ -187,7 +187,7 @@ let make_keeper_tool_handler
              ~deferred_kind:None)
         observe_execution_evidence;
       publish ~origin:Validation ~config ~keeper_name:meta.name ~keeper_turn_id:call_keeper_turn_id
-        ~input ~output:(Tool_result.message validation_result) ~agent_core_invocation
+        ~output:(Tool_result.message validation_result) ~agent_core_invocation
         validation_result;
       (* Input rejection is proven pre-effect. Keep it in dispatch telemetry,
          but do not poison the request-scoped terminal-effect state. *)

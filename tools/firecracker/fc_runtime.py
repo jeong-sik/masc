@@ -163,7 +163,8 @@ def ensure(store: Path, plan: BootPlan, command: tuple[str, ...],
         return new.row(store, running=True, fresh=True)
 
 
-def inspect_guests(store: Path, workspace: str | None, name: str | None) -> list[dict[str, object]]:
+def inspect_guests(store: Path, workspace: str | None, name: str | None,
+                   *, keeper: str | None = None) -> list[dict[str, object]]:
     def read(slot: Path, guest: Guest) -> dict[str, object]:
         with locked(slot, shared=True):
             if guest != load_guest(slot):
@@ -172,14 +173,14 @@ def inspect_guests(store: Path, workspace: str | None, name: str | None) -> list
                 return guest.row(store, running=fd is not None)
 
     if name is None:
-        return [read(slot, guest) for slot, guest in records(store, workspace, None)]
-    match = select_guest(store, workspace, name)
+        return [read(slot, guest) for slot, guest in records(store, workspace, None, keeper=keeper)]
+    match = select_guest(store, workspace, name, keeper=keeper)
     return [] if match is None else [read(*match)]
 
 
 def stop(store: Path, workspace: str | None, name: str, generation: str | None,
-         *, owner_pid: int | None, delete: bool) -> None:
-    match = select_guest(store, workspace, name)
+         *, keeper: str | None = None, owner_pid: int | None, delete: bool) -> None:
+    match = select_guest(store, workspace, name, keeper=keeper)
     if match is None:
         return
     slot, guest = match
@@ -211,8 +212,8 @@ def delete_volume(store: Path, volume: Volume) -> None:
             sync_directory(disk.parent)
 
 
-def logs(store: Path, workspace: str | None, name: str, tail: int) -> str:
-    match = select_guest(store, workspace, name)
+def logs(store: Path, workspace: str | None, name: str, tail: int, *, keeper: str | None = None) -> str:
+    match = select_guest(store, workspace, name, keeper=keeper)
     if match is None:
         raise Refusal("no such Firecracker guest")
     slot, guest = match

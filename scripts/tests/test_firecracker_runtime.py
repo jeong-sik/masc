@@ -202,6 +202,22 @@ class FirecrackerGuests(_Fixture):
         self.run_cli(*retry, request=self.request(), status=2)
         self.assertEqual([], json.loads(self.run_cli("list")))
 
+    def test_one_keeper_is_independent_of_unreadable_neighbors(self) -> None:
+        current = self.ensure(self.request())
+        self.assertTrue(current["owner_alive"])
+        neighbor = self.store / "guests" / _WORKSPACE / ("f" * 64)
+        neighbor.mkdir(mode=0o700)
+        record = next((neighbor.parent).glob("*/guest.json"))
+        (neighbor / record.name).write_text("broken record")
+        args = ("--workspace", _WORKSPACE, "--keeper", "alice")
+        self.run_cli("list", "--keeper", "alice", status=2)
+        self.run_cli("list", "--workspace", _WORKSPACE, status=2)
+        observed = json.loads(self.run_cli("list", *args))
+        self.assertEqual(current["generation"], observed[0]["generation"])
+        self.run_cli("delete", "--force", *args, "--generation", str(current["generation"]), _GUEST)
+        self.assertEqual([], json.loads(self.run_cli("list", *args)))
+        self.assertTrue((neighbor / record.name).is_file())
+
     def test_inspect_does_not_wait_for_another_keepers_disk(self) -> None:
         current = self.ensure(self.request())
         pending = self.store / "guests" / _WORKSPACE / ("0" * 64)

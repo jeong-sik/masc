@@ -30,7 +30,7 @@ class Options(argparse.Namespace):
     kernel: Path
     rootfs: Path
     workspace: str | None
-    keeper: str
+    keeper: str | None
     name: str
     generation: str | None
     owner_pid: int | None
@@ -58,6 +58,7 @@ def arguments(argv: Sequence[str]) -> Options:
     for action in ("list", "inspect", "logs", "stop", "delete"):
         command = commands.add_parser(action, allow_abbrev=False)
         command.add_argument("--workspace", type=workspace_hash, help="full MASC workspace hash")
+        command.add_argument("--keeper", help="restrict lookup to this Keeper in the workspace")
         if action != "list":
             command.add_argument("name")
         if action == "logs":
@@ -94,21 +95,21 @@ def dispatch(args: Options) -> int:
             print(json.dumps({"reference": image.reference}))
         case "list" | "inspect":
             name = args.name if args.action == "inspect" else None
-            rows = inspect_guests(store, args.workspace, name)
+            rows = inspect_guests(store, args.workspace, name, keeper=args.keeper)
             if name is not None and not rows:
                 return 1
             print(json.dumps(rows))
         case "stop" | "delete":
             if args.owner_pid is not None and args.owner_pid <= 0:
                 raise Refusal("owner PID must be positive")
-            stop(store, args.workspace, args.name, args.generation, owner_pid=args.owner_pid,
+            stop(store, args.workspace, args.name, args.generation, keeper=args.keeper, owner_pid=args.owner_pid,
                  delete=args.action == "delete")
         case "volume":
-            if args.workspace is None:
-                raise Refusal("volume deletion requires a workspace")
+            if args.workspace is None or args.keeper is None:
+                raise Refusal("volume deletion requires a workspace and Keeper")
             delete_volume(store, Volume(args.workspace, args.keeper))
         case "logs":
-            sys.stdout.write(logs(store, args.workspace, args.name, args.tail))
+            sys.stdout.write(logs(store, args.workspace, args.name, args.tail, keeper=args.keeper))
         case _:
             raise Refusal("unsupported operation")
     return 0

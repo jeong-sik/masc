@@ -59,7 +59,10 @@ class Guest:
         })
 
     def row(self, store: Path, *, running: bool, fresh: bool | None = None) -> dict[str, object]:
+        with vm.pinned(self.owner) as owner:
+            owner_alive = owner is not None
         row: dict[str, object] = {
+            "owner_alive": owner_alive,
             "id": self.name, "generation": self.generation, "vsock": str(self.run_dir(store) / "v"),
             "configuration": {
                 "labels": dict(self.labels), "image": {"reference": self.image},
@@ -105,8 +108,24 @@ def next_guest(plan: BootPlan) -> Guest:
                  owner, None)
 
 
-def records(store: Path, workspace: str | None, name: str | None) -> Iterator[tuple[Path, Guest]]:
+def records(store: Path, workspace: str | None, name: str | None,
+            *, keeper: str | None = None) -> Iterator[tuple[Path, Guest]]:
     private(store / "r")
+    if keeper is not None:
+        if workspace is None:
+            raise Refusal("Keeper lookup requires a workspace")
+        volume = Volume(workspace, keeper)
+        try:
+            root = directory(directory(store / "guests") / workspace)
+            slot = directory(root / key(volume.volume_owner))
+        except FileNotFoundError:
+            return
+        guest = load_guest(slot)
+        if guest is not None and guest.volume != volume:
+            raise Refusal("guest record does not match the requested Keeper")
+        if guest is not None and (name is None or guest.name == name):
+            yield slot, guest
+        return
     for root in sorted(private(store / "guests").iterdir()):
         if workspace is not None and root.name != workspace:
             continue
@@ -119,8 +138,9 @@ def records(store: Path, workspace: str | None, name: str | None) -> Iterator[tu
                 yield slot, guest
 
 
-def select_guest(store: Path, workspace: str | None, name: str) -> tuple[Path, Guest] | None:
-    matches = tuple(records(store, workspace, name))
+def select_guest(store: Path, workspace: str | None, name: str,
+                 *, keeper: str | None = None) -> tuple[Path, Guest] | None:
+    matches = tuple(records(store, workspace, name, keeper=keeper))
     if len(matches) > 1:
         raise Refusal("ambiguous guest name, specify --workspace")
     return matches[0] if matches else None

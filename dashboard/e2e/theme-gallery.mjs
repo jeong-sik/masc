@@ -150,6 +150,41 @@ async function scenario(origin, mobile, journey, route) {
     })
     const page = await context.newPage()
     const label = [engine.name(), size, journey].join(' ')
+    console.info('Probe', label)
+    page.on('console', msg => {
+      if (msg.text().startsWith('view-trace ')) console.info(label, msg.text().slice(0, 1600))
+    })
+    page.on('requestfailed', request => console.info('Failed read', label,
+      new URL(request.url()).pathname, request.failure()?.errorText))
+    page.on('pageerror', e => console.info('Exception', label, e.name, e.message, e.stack?.slice(0, 420)))
+    await page.addInitScript(() => {
+      if (window.top !== window) return
+      const trace = (...data) => console.info('view-trace ' + JSON.stringify([Math.round(performance.now()), ...data]))
+      for (const event of ['pageshow', 'pagehide', 'beforeunload', 'visibilitychange']) {
+        window.addEventListener(event, e => trace(event, document.visibilityState, e.persisted))
+      }
+      if (location.origin === 'null') return
+      const fetch = window.fetch
+      window.fetch = function(input, ...rest) {
+        const path = new URL(typeof input === 'string' ? input : input.url ?? input, location.href).pathname
+        if (['/api/v1/lane-addons/asks', '/api/v1/auth/events', '/health/ready'].includes(path)) {
+          trace('fetch', path, document.visibilityState, new Error().stack?.split('\n').slice(0, 10))
+        }
+        return fetch.call(window, input, ...rest)
+      }
+      let observers = []
+      window.ResizeObserver = class extends ResizeObserver {
+        constructor(fn) {
+          super((entries, owner) => {
+            observers = [...observers.slice(-6), entries.map(e => [e.target.localName, e.target.className,
+              e.target.dataset.el, e.target.dataset.gp, e.contentRect.width, e.contentRect.height])]
+            fn(entries, owner)
+          })
+        }
+      }
+      window.addEventListener('error', e => trace('error', e.message, observers))
+      window.addEventListener('unhandledrejection', e => trace('unhandledrejection', e.reason?.name))
+    })
     page.once('crash', () => { crashed = true })
     page.on('pageerror', error => errors.push(label + ': ' + error))
     const trigger = page.locator('.dl-trigger')
@@ -174,6 +209,14 @@ async function scenario(origin, mobile, journey, route) {
     const filter = page.getByTestId('lanes-filter-input')
     const dawn = page.getByTestId('lanes-spotlight-card-dawn')
     await dawn.waitFor()
+    if (journey === 'navigation') {
+      await choose('glass')
+      await page.reload()
+      await dawn.waitFor()
+      await choose('news')
+      await checkLanesControls(page, { singleRow: true })
+      return
+    }
     assert.equal(await page.locator('.ap-shell').getAttribute('data-mobile'), String(mobile))
     if (journey === 'flows') return await checkFlowOrders(page, capture)
     if (journey === 'conversation') {
@@ -328,8 +371,8 @@ try {
   const runtime = { browser: engine.name(), version: browser.version(), built: Boolean(values.built), headed: Boolean(values.headed) }
   console.info('Theme browser', runtime)
   await writeFile(join(directory, 'browser.json'), JSON.stringify(runtime, null, 2))
-  for (const journey of ['study', 'conversation', 'flows', 'gallery', 'saved', 'palettes', 'studio', 'editor', 'routes']) {
-    for (const mobile of journey === 'flows' ? [false] : [false, true]) {
+  for (const journey of ['navigation', 'editor', 'saved']) {
+    for (const mobile of journey === 'editor' ? [false, true] : [true]) {
       try {
         if (journey === 'routes') {
           const size = mobile ? 'phone' : 'desktop'

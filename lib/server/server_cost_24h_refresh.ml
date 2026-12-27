@@ -49,25 +49,15 @@ let read (config : Workspace.config) clock () =
 ;;
 
 let install ~(config : Workspace.config) ~sw ~clock =
-  let mutex = Stdlib.Mutex.create () in
-  let changes = Eio.Stream.create 1 in
-  let signal () =
-    Stdlib.Mutex.protect mutex (fun () ->
-      if Eio.Stream.is_empty changes then Eio.Stream.add changes ())
-  in
+  let changes = Change_signal.create () in
   Input.subscribe ~sw ~base_path:config.base_path
-    (fun input -> if may_move_the_cost input then signal ());
+    (fun input -> if may_move_the_cost input then Change_signal.announce changes);
   let announce = Workspace_dataset_event.announce_dashboard_observation ~scope:`Workspace in
   let last = ref None in
-  Proactive_refresh.start_on_change_or_deadline ~sw ~clock ~changes
-    ~config:
-      { (Proactive_refresh.default_config ~label:"dashboard 24h cost"
-           ~interval_s:Server_observation_retry.initial_delay_s)
-        with
-        timeout_s = read_timeout_s
-      ; change_read_spacing_s
-      }
-    ~compute:(read config clock)
+  Change_driven_read.start ~sw ~clock ~label:"dashboard 24h cost"
+    ~timeout_s:read_timeout_s ~spacing_s:change_read_spacing_s ~changes
+    ~on_failure:ignore
+    ~read:(read config clock)
     ~next_deadline:(fun (_, obs) -> next_deadline ~now:(Eio.Time.now clock) obs)
     ~on_result:(fun (observed_at, (obs : Metrics.cost_24h_observation)) ->
       if obs.read_failed then raise Read_failed;

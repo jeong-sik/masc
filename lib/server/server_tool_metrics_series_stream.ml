@@ -21,14 +21,11 @@ let serve ~sw ~clock ~config ~request ~may_read reqd =
       ~flush_headers_immediately:true reqd response in
   Server_sse_response.serve ~sw output (fun () ->
     Eio.Switch.run (fun stream_sw ->
-      let wake = Eio.Stream.create 1 in
-      let wake_mu = Stdlib.Mutex.create () in
+      let changes = Change_signal.create () in
       let active = Atomic.make true in
       let id = "tool-series:" ^ Random_id.uuid_v7 () in
       let callback event =
-        if Atomic.get active && is_invalidation event then
-          Stdlib.Mutex.protect wake_mu (fun () ->
-            if Eio.Stream.is_empty wake then Eio.Stream.add wake ()) in
+        if Atomic.get active && is_invalidation event then Change_signal.announce changes in
       Server_bootstrap_http.with_cleanups_on_release ~sw:stream_sw
         [ (fun () -> Atomic.set active false; Sse.unsubscribe_external id) ];
       (* Register before the pool read. A write during that read retains
@@ -53,7 +50,7 @@ let serve ~sw ~clock ~config ~request ~may_read reqd =
         let action = Eio.Fiber.first
             (fun () -> Server_sse_response.await_closed output; `Closed)
             (fun () -> Eio.Fiber.first
-              (fun () -> Eio.Stream.take wake; `Changed)
+              (fun () -> Change_signal.await changes; `Changed)
               (fun () -> Eio.Time.sleep clock remaining; `Deadline)) in
         match action with
         | `Closed -> ()

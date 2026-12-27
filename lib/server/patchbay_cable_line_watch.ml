@@ -146,31 +146,20 @@ let queue_of ~base_path keeper =
    starts cold again: like the 24h cost read
    ([Server_cost_24h_refresh]), it gets a long timeout. *)
 let cold_read_timeout_s = 120.0
+let change_read_spacing_s = 1.0
 
 let install ~(config : Workspace.config) ~sw ~clock =
   let base_path = config.base_path in
   let masc_root = Workspace.masc_dir config in
-  let changes = Eio.Stream.create 1 in
-  let mutex = Stdlib.Mutex.create () in
-  let signal () =
-    Stdlib.Mutex.protect mutex (fun () ->
-        if Eio.Stream.is_empty changes then Eio.Stream.add changes ())
-  in
+  let changes = Change_signal.create () in
   Input.subscribe ~sw ~base_path
-    (fun input -> if can_wake input then signal ());
+    (fun input -> if can_wake input then Change_signal.announce changes);
   let watch = create () in
-  let interval_s = Server_observation_retry.initial_delay_s in
-  let refresh =
-    {
-      (Proactive_refresh.default_config ~label:"patchbay cable lines"
-         ~interval_s)
-      with
-      timeout_s = cold_read_timeout_s;
-      change_read_spacing_s = interval_s;
-    }
-  in
-  Proactive_refresh.start_on_change ~sw ~clock ~changes ~config:refresh
-    ~compute:(fun () ->
+  Change_driven_read.start ~sw ~clock ~label:"patchbay cable lines"
+    ~timeout_s:cold_read_timeout_s ~spacing_s:change_read_spacing_s ~changes
+    ~next_deadline:(fun (_ : reading) -> None)
+    ~on_failure:ignore
+    ~read:(fun () ->
       let now = Eio.Time.now clock in
       Pool_work.submit
         (Pool_work.cpu ~name:__FUNCTION__ (fun () ->

@@ -487,17 +487,9 @@ let catch_up ~(config : Workspace.config) ?now () =
 
 (* {1 The fiber} *)
 
-type t = {
-  asks : unit Eio.Stream.t;
-  asked : bool Atomic.t;
-}
+type t = Change_signal.t
 
-(* [asked] is true from an ask until the fiber starts the pass that answers
-   it. Only the ask that sets it adds to the stream, and the stream is empty
-   then, so [add] never waits. An ask while it is true is folded into that
-   pass, which has not read the ledger yet. *)
-let wake t =
-  if Atomic.compare_and_set t.asked false true then Eio.Stream.add t.asks ()
+let wake = Change_signal.announce
 
 (* A pass that raises is logged, the file says so, and the fiber serves the
    next ask; only cancellation and the runtime's own failures go on up. *)
@@ -517,7 +509,7 @@ let pass ~config =
           warn "noting the raise raised: %s" (Printexc.to_string exn))
 
 let start ~sw ~(config : Workspace.config) =
-  let t = { asks = Eio.Stream.create 1; asked = Atomic.make false } in
+  let t = Change_signal.create () in
   (* Every ledger write asks, whichever workspace it was for: a pass that
      finds no new row takes no lock and writes nothing. *)
   let unsubscribe = Goal_event_observation.subscribe (fun ~base_path:_ -> wake t) in
@@ -525,8 +517,7 @@ let start ~sw ~(config : Workspace.config) =
   wake t;
   Eio.Fiber.fork ~sw (fun () ->
       let rec serve () =
-        Eio.Stream.take t.asks;
-        Atomic.set t.asked false;
+        Change_signal.await t;
         pass ~config;
         serve ()
       in

@@ -95,7 +95,7 @@ let with_watch ?(pooled = false) ~announce_result f =
           let reads = Atomic.make 0 in
           let read = Eio.Stream.create 8 in
           let announced = Eio.Stream.create 8 in
-          let changes = Eio.Stream.create 1 in
+          let changes = Change_signal.create () in
           match
             Fun.protect ~finally:Domain_pool_ref.clear_for_tests @@ fun () ->
             Eio.Switch.run (fun sw ->
@@ -123,10 +123,10 @@ let test_announces_a_lamp_only_when_it_changes () =
     (fun ~drawn ~read ~announced ~changes ->
       check int "the first read" 1 (Eio.Stream.take read);
       check int "the first lamps are announced" 1 (Eio.Stream.take announced);
-      Eio.Stream.add changes ();
+      Change_signal.announce changes;
       check int "an input reads the lamps again" 2 (Eio.Stream.take read);
       drawn := lamps Patchbay_engine.Member_busy;
-      Eio.Stream.add changes ();
+      Change_signal.announce changes;
       (* Had the second read announced, its notice would come first. *)
       check int "only the read whose lamp moved is announced" 3
         (Eio.Stream.take announced))
@@ -148,7 +148,7 @@ let test_reads_the_lamps_on_the_pool () =
     (fun ~drawn ~read:_ ~announced ~changes ->
       check int "the first lamps are announced" 1 (Eio.Stream.take announced);
       drawn := lamps Patchbay_engine.Member_busy;
-      Eio.Stream.add changes ();
+      Change_signal.announce changes;
       check int "a moved lamp is announced" 2 (Eio.Stream.take announced);
       check int "each read was one pool job" 2 (reads_on_the_pool () - before))
 
@@ -170,10 +170,10 @@ let test_announces_a_turn_that_took_a_cables_row () =
                   event_ids = [ "ev-1" ];
                 } );
             ];
-      Eio.Stream.add changes ();
+      Change_signal.announce changes;
       check int "the turn's start is announced" 2 (Eio.Stream.take announced);
       drawn := lamps Patchbay_engine.Member_idle;
-      Eio.Stream.add changes ();
+      Change_signal.announce changes;
       check int "and so is its end" 3 (Eio.Stream.take announced))
 
 let test_a_notice_that_fails_goes_out_with_the_next_read () =
@@ -182,7 +182,7 @@ let test_a_notice_that_fails_goes_out_with_the_next_read () =
     (fun ~drawn:_ ~read ~announced ~changes ->
       check int "the first read" 1 (Eio.Stream.take read);
       check int "the first notice fails" 1 (Eio.Stream.take announced);
-      Eio.Stream.add changes ();
+      Change_signal.announce changes;
       check int "the same lamps are announced again" 2
         (Eio.Stream.take announced))
 

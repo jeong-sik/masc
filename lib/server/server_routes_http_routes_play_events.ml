@@ -159,16 +159,13 @@ let serve ~state ~name ~reqd ~sw ~clock ~machine ~presence (credential : sse_cre
       in
       refresh_seat_holders ();
       let queue = Server_sse_pump.Queue.create ~max_queued_events:Sse.stream_capacity in
-      let expiry_wake = Eio.Stream.create 1 in
-      let expiry_mu = Stdlib.Mutex.create () in
-      let wake_expiry () = Stdlib.Mutex.protect expiry_mu (fun () ->
-        if Eio.Stream.is_empty expiry_wake then Eio.Stream.add expiry_wake ()) in
+      let seats_changed = Change_signal.create () in
       Sse.subscribe_external
         ~id ~may_read
         ~is_alive:(fun () -> not (Server_sse_response.is_closed response))
         ~callback:(fun event -> Option.iter (fun change ->
           Server_sse_pump.Queue.push queue change;
-          match change with Seats | Snapshot -> wake_expiry () | Machine | Room | Keeper _ -> ())
+          match change with Seats | Snapshot -> Change_signal.announce seats_changed | Machine | Room | Keeper _ -> ())
           (change_of_payload ~machine event.Sse.ext_payload)) ();
       (* The subscription exists before the client is told to read. A commit
          during its initial GET queues another invalidation. *)
@@ -207,7 +204,7 @@ let serve ~state ~name ~reqd ~sw ~clock ~machine ~presence (credential : sse_cre
               (* A boundary may pass between the initial invalidation and
                  this scan. Resync after the scan as well as at its deadline. *)
               Server_sse_pump.Queue.push queue Seats;
-              let changed () = Eio.Stream.take expiry_wake in
+              let changed () = Change_signal.await seats_changed in
               (match next with
                | None -> changed ()
                | Some at -> ignore (Eio.Fiber.first changed (fun () -> Wall_deadline.sleep_until at)));

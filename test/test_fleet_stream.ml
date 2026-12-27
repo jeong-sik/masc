@@ -148,7 +148,7 @@ let quiet_s = 3600.0
 let test_the_fleet_is_scanned_when_it_opens_and_when_it_changes () =
   Eio_mock.Backend.run_full (fun env ->
     let clock = env#clock in
-    let changes = Eio.Stream.create 1 in
+    let changes = Change_signal.create () in
     let frames = Eio.Stream.create 8 in
     let scans = ref 0 in
     let scan = ref (fun () -> fleet 1) in
@@ -164,15 +164,15 @@ let test_the_fleet_is_scanned_when_it_opens_and_when_it_changes () =
       next "the first scan is the first frame" (Some "1", Counts 1);
       Eio.Time.sleep clock quiet_s;
       check int "a quiet fleet is not scanned again" 1 !scans;
-      Eio.Stream.add changes ();
+      Change_signal.announce changes;
       Eio.Time.sleep clock quiet_s;
       check int "a change is scanned" 2 !scans;
       check int "an equal reading sends nothing" 0 (Eio.Stream.length frames);
       scan := (fun () -> fleet 2);
-      Eio.Stream.add changes ();
+      Change_signal.announce changes;
       next "a different reading is sent" (Some "2", Counts 2);
       scan := (fun () -> failwith "the scan broke");
-      Eio.Stream.add changes ();
+      Change_signal.announce changes;
       next "a scan that raises is told" (Some "3", Outage "scan_failed");
       scan := (fun () -> fleet 2);
       next "the retry ends the outage without another change" (Some "4", Counts 2)))

@@ -32,18 +32,15 @@ let install ~sw ~clock ~(config : Workspace.config) =
   let own_masc_root = Common.masc_dir_from_base_path ~base_path:config.base_path in
   Cost_ledger_row_signal.install (fun ~masc_root ->
     if String.equal masc_root own_masc_root then announce ());
-  let wake = Eio.Stream.create 1 in
-  let wake_mu = Stdlib.Mutex.create () in
+  let kept_rows = Change_signal.create () in
   Model_inference_metrics_kept.install_shared_observer
     (fun ~base_path ~window_minutes:updated_window ->
       if updated_window = window_minutes && String.equal base_path config.base_path
-      then
-        Stdlib.Mutex.protect wake_mu (fun () ->
-          if Eio.Stream.is_empty wake then Eio.Stream.add wake ()));
+      then Change_signal.announce kept_rows);
   Eio.Fiber.fork_daemon ~sw (fun () ->
     let rec watch () =
       (* Goes over every kept row, each time one row leaves. A reading kept
-         meanwhile stays in [wake], so the wait below ends at once. *)
+         meanwhile stays announced, so the wait below ends at once. *)
       let after = Eio.Time.now clock in
       let next =
         Pool_work.submit
@@ -51,12 +48,12 @@ let install ~sw ~clock ~(config : Workspace.config) =
              next_change ~base_path:config.base_path ~after))
       in
       (match next with
-       | None -> Eio.Stream.take wake
+       | None -> Change_signal.await kept_rows
        | Some at ->
          (match
             Eio.Fiber.first
               (fun () ->
-                Eio.Stream.take wake;
+                Change_signal.await kept_rows;
                 `Kept_rows_changed)
               (fun () ->
                 Eio.Time.sleep_until clock at;

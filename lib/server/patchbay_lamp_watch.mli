@@ -51,14 +51,14 @@ val equal_lamps : lamps -> lamps -> bool
 val watch :
   sw:Eio.Switch.t ->
   clock:float Eio.Time.clock_ty Eio.Resource.t ->
-  changes:unit Eio.Stream.t ->
+  changes:Change_signal.t ->
   read:(unit -> lamps) ->
   announce:(unit -> (unit, exn) result) ->
   unit
-(** Read the lamps once, then again after a signal on [changes], and call
+(** Read the lamps once, then again after an announcement on [changes], and call
     [announce] when they differ from the lamps last announced. [read] runs as
-    a pool job, on another domain when the process has a pool. Signals that
-    arrive during a read make one more read. The first lamps are announced.
+    a pool job, on another domain when the process has a pool. Changes
+    announced during a read make one more read. The first lamps are announced.
     A notice that fails goes out with the next read, whatever its lamps
     ({!Last_announced.offer}). *)
 

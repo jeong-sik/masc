@@ -4,5 +4,5 @@
 (test
  (name test_fleet_stream)
  (modules test_fleet_stream)
- (libraries masc masc_server masc.sse_wire masc_tui_protocol alcotest eio
+ (libraries masc masc_core masc_server masc.sse_wire masc_tui_protocol alcotest eio
   eio.mock yojson))

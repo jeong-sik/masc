@@ -92,13 +92,13 @@ type keeper_log = {
 
 (* A subscriber owns no copy of the events. It keeps the number of the last
    event it was handed and reads the keeper's log from there, so producers
-   never wait for it and never discard an event on its behalf. [wakeup]
-   holds at most one pending signal that the log grew. *)
+   never wait for it and never discard an event on its behalf. [grew] is
+   announced when the log grows. *)
 type subscriber = {
   id : int;
   keeper : string;
   mutable delivered_seq : int;
-  wakeup : unit Eio.Stream.t;
+  grew : Change_signal.t;
 }
 
 let capture_task_limit = Captures.task_limit
@@ -237,15 +237,11 @@ let append_lines_locked ~keeper ~stream_id ~task_id ~generated_at ~stream texts 
            }))
     texts
 
-(* The capacity-1 wakeup stream is only added to under [mu] and only when
-   empty, so [Eio.Stream.add] never waits here. *)
 let wake_subscribers_locked keeper =
   (* DET-OK: missing subscriber list means no live clients for this keeper. *)
   Hashtbl.find_opt subscribers keeper
   |> Option.value ~default:[]
-  |> List.iter (fun subscriber ->
-    if Eio.Stream.length subscriber.wakeup = 0
-    then Eio.Stream.add subscriber.wakeup ())
+  |> List.iter (fun subscriber -> Change_signal.announce subscriber.grew)
 
 let append_entry_locked ~keeper ~stdout ~stderr latest =
   let captures =
@@ -602,12 +598,12 @@ let subscribe ~keeper_name =
   if String.equal keeper ""
   then None
   else
-    let wakeup = Eio.Stream.create 1 in
     with_lock (fun () ->
       let id = !next_subscriber_id in
       incr next_subscriber_id;
       let subscriber =
-        { id; keeper; delivered_seq = last_logged_seq_locked keeper; wakeup }
+        { id; keeper; delivered_seq = last_logged_seq_locked keeper
+        ; grew = Change_signal.create () }
       in
       let current =
         (* DET-OK: missing subscriber list means this is the first client. *)
@@ -665,7 +661,7 @@ let rec take_event subscriber =
   match with_lock (fun () -> next_event_locked subscriber) with
   | Some event -> event
   | None ->
-    Eio.Stream.take subscriber.wakeup;
+    Change_signal.await subscriber.grew;
     take_event subscriber
 
 let reset_for_testing () =

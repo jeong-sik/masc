@@ -1,0 +1,24 @@
+request = "Task가 완료되면 바로 writer를 깨우고, writer의 턴이 끝나면 editor의 다음 틱에 전해 주세요."
+catalog = ["domain:tasks", "keeper:writer", "keeper:editor"]
+expected = '''
+[patch]
+name = "two-steps"
+enabled = false
+operator_authority = false
+
+[[cables]]
+id = "line-1"
+from = "domain:tasks.out.task_done"
+to = "keeper:writer.in.inbox"
+wake = "now"
+when = "any"
+exclude_actor = false
+
+[[cables]]
+id = "line-2"
+from = "keeper:writer.out.turn_closed"
+to = "keeper:editor.in.inbox"
+wake = "at_tick"
+when = "any"
+exclude_actor = false
+'''

@@ -2312,6 +2312,16 @@ type HarnessCalibrationStats {
   unreadableRecordCount: Int!
 }
 
+type HarnessCorrection {
+  verdict: HarnessVerdictRow!
+  latestReadableLabel: HarnessHumanLabel
+}
+
+type HarnessCorrections {
+  recent: [HarnessCorrection!]!
+  unreadableRecordCount: Int!
+}
+
 enum HarnessEvaluationGate {
   STRUCTURED_TOOL
   INVALID_VERDICT
@@ -2329,6 +2339,11 @@ type HarnessHealthSnapshot {
   calibration: HarnessCalibrationStats!
   recentVerdicts: [HarnessVerdictRow!]!
   recentVerdictsUnreadableCount: Int!
+}
+
+type HarnessHumanLabel {
+  decision: HarnessVerdictDecision!
+  timestamp: Float!
 }
 
 enum HarnessVerdictDecision {
@@ -6651,6 +6666,7 @@ type Query {
   taskLoop(window: TaskLoopWindow!): TaskLoopResult!
   setupInventory: SetupInventory!
   harnessHealth(since: String, until: String): HarnessHealthSnapshot!
+  harnessCorrections: HarnessCorrections!
   gateToolEvents(windowMinutes: Int): GateToolEvents!
   tuiPreferences: TuiPreferences!
   toolQuality(n: Int, windowHours: Float): ToolQuality!

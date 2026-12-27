@@ -69,6 +69,7 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Query", "publishedArtifactChecks", Holds Masc_domain.CanAdmin)
   ; ("Query", "workspaceMemoryContext", Holds Masc_domain.CanReadState)
   ; ("Query", "harnessHealth", Holds Masc_domain.CanReadState)
+  ; ("Query", "harnessCorrections", Holds Masc_domain.CanAdmin)
   ; ("Query", "gateToolEvents", Holds Masc_domain.CanReadState)
   ; ("Query", "dashboardGate", Holds Masc_domain.CanReadState)
   ; ("Query", "candleLedger", Holds Masc_domain.CanReadState)

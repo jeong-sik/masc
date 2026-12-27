@@ -1631,6 +1631,7 @@ let execution =
                            | Some s -> Graphql_request_context.record_backing_stamp live s
                            | None -> Graphql_request_context.taint_response_cache live);
                           Ok snapshot)))
+    ; Graphql_harness_health.corrections_field
     ; Schema.io_field "gateToolEvents"
         ~typ:(Schema.non_null Graphql_tool_approvals.gate_tool_events_typ)
         ~args:Arg.[ Arg.arg "windowMinutes" ~typ:Arg.int ]

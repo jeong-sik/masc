@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>느린빵 | 연남동 사워도우</title>
+<meta name="description" content="연남동 사워도우 빵집 느린빵. 목·금·토 사흘만 열고 하루 60개만 굽습니다. 예약은 전날 저녁 6시까지.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Gothic+A1:wght@500;700;900&display=swap" rel="stylesheet">
+<style>
+:root{
+  --wheat:#efb82c;
+  --ink:#26150d;
+  --crust:#98481a;
+  --flour:#fffaf0;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html{scroll-behavior:smooth}
+body{
+  background:var(--wheat);color:var(--ink);
+  font-family:"Gothic A1","Apple SD Gothic Neo","Malgun Gothic",sans-serif;
+  font-weight:500;font-size:18px;line-height:1.6;
+  word-break:keep-all;overflow-x:hidden;overflow-x:clip;
+  -webkit-font-smoothing:antialiased;
+}
+a{color:inherit}
+.wrap{max-width:1280px;margin:0 auto;padding:0 48px}
+:focus-visible{outline:3px solid currentColor;outline-offset:4px}
+
+/* 첫 화면 */
+.hero{min-height:800px;display:flex;flex-direction:column}
+.top{
+  width:100%;height:84px;display:flex;align-items:center;justify-content:space-between;
+  font-weight:700;
+}
+.top nav{display:flex;gap:32px}
+.top a{text-decoration:none;padding:8px 0;border-bottom:2px solid transparent}
+.top a:hover{border-color:currentColor}
+.sign{width:100%;max-width:1280px;margin:0 auto}
+.sign svg{display:block;width:100%;height:auto;overflow:visible}
+
+.say{
+  width:100%;display:flex;justify-content:space-between;align-items:center;gap:48px;
+  padding-top:36px;padding-bottom:36px;
+}
+.say p{font-size:30px;line-height:1.4;font-weight:700;letter-spacing:-.025em}
+.btn{
+  display:inline-block;flex:none;border:0;cursor:pointer;
+  font:inherit;font-weight:700;font-size:20px;line-height:1;
+  background:var(--ink);color:var(--flour);text-decoration:none;
+  padding:23px 34px 21px;transition:background-color .2s;
+}
+.btn:hover{background:var(--crust)}
+
+/* 일주일: 여는 날만 넓다 */
+.week{
+  margin-top:auto;border-top:3px solid var(--ink);
+}
+.week ol{
+  list-style:none;display:grid;
+  grid-template-columns:1fr 1fr 1fr 4fr 4fr 4fr 1fr;
+}
+.week li{min-height:164px;border-left:3px solid var(--ink)}
+.week li:first-child{border-left:0}
+.shut{padding:20px 0 0 14px;font-weight:700;line-height:1.35}
+.week li:first-child.shut{padding-left:0}
+.shut span{display:block;font-weight:500;font-size:16px}
+.open a{
+  display:flex;height:100%;align-items:flex-end;justify-content:space-between;
+  padding:18px 20px 20px;text-decoration:none;transition:background-color .2s;
+}
+.open a:hover{background:var(--flour)}
+.open b{font-weight:900;font-size:104px;line-height:.95;letter-spacing:-.04em}
+.open span{text-align:right;font-size:17px;line-height:1.4;font-weight:700}
+
+/* 예순 개 */
+.sixty{background:var(--flour);padding:104px 0 112px}
+.sixty .wrap{display:block}
+.sixty h2{
+  font-size:64px;line-height:1.15;font-weight:900;letter-spacing:-.045em;margin-bottom:56px;
+}
+.sixty svg{display:block;width:100%;height:auto}
+.sixty p{margin-top:44px;font-size:20px;max-width:32em}
+
+/* 예약 */
+.reserve{background:var(--ink);color:var(--flour);padding:104px 0 0}
+.reserve .wrap{display:grid;grid-template-columns:5fr 6fr;gap:80px}
+.reserve h2{font-size:64px;line-height:1.15;font-weight:900;letter-spacing:-.045em;color:var(--wheat)}
+.reserve .note{margin-top:28px;font-size:20px;max-width:20em}
+form{display:grid;grid-template-columns:1fr 1fr;gap:36px 28px}
+fieldset{border:0;grid-column:1/-1}
+legend,.f label{font-weight:700;font-size:17px}
+.days{display:grid;grid-template-columns:repeat(3,1fr);margin-top:12px;border:2px solid var(--flour)}
+.days label{position:relative;cursor:pointer}
+.days label+label{border-left:2px solid var(--flour)}
+.days input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+.days span{display:block;text-align:center;font-size:24px;font-weight:700;line-height:1;padding:23px 0 21px}
+.days label:hover span{background:#432a1d}
+.days input:checked+span{background:var(--wheat);color:var(--ink)}
+.days input:focus-visible+span{outline:3px solid var(--flour);outline-offset:5px}
+.f input{
+  display:block;width:100%;height:60px;margin-top:4px;
+  background:transparent;color:var(--flour);border:0;border-bottom:2px solid var(--flour);
+  border-radius:0;font:inherit;font-size:24px;font-weight:700;color-scheme:dark;
+}
+.f input:focus{outline:0;border-color:var(--wheat);box-shadow:0 2px 0 var(--wheat)}
+.wide{grid-column:1/-1}
+.reserve .btn{background:var(--wheat);color:var(--ink);width:100%;grid-column:1/-1;margin-top:8px}
+.reserve .btn:hover{background:var(--flour)}
+footer{margin-top:104px}
+footer .wrap{display:flex;justify-content:space-between;gap:24px;padding-top:26px;padding-bottom:32px;font-size:16px}
+.reserve footer .wrap{display:flex}
+
+@media (max-width:860px){
+  .wrap{padding-left:20px;padding-right:20px}
+  .hero{min-height:0}
+  .say{flex-direction:column;align-items:flex-start;gap:24px}
+  .say p{font-size:23px}
+  .week ol{grid-template-columns:repeat(4,1fr)}
+  .week li{min-height:0;border-left:0;padding-bottom:16px}
+  .week li.shut{padding-left:0}
+  .week li.open{grid-column:1/-1;border-top:3px solid var(--ink);padding:0}
+  .week li:last-child{border-top:3px solid var(--ink);grid-column:1/-1}
+  .open b{font-size:72px}
+  .sixty,.reserve{padding-top:64px}
+  .sixty h2,.reserve h2{font-size:42px}
+  .reserve .wrap{grid-template-columns:1fr;gap:44px}
+}
+@media (prefers-reduced-motion:reduce){
+  html{scroll-behavior:auto}
+  *{transition:none!important}
+}
+</style>
+</head>
+<body>
+
+<main>
+<section class="hero">
+  <header class="top wrap">
+    <span>연남동 사워도우</span>
+    <nav aria-label="주요 메뉴">
+      <a href="#week">여는 날</a>
+      <a href="#sixty">하루 60개</a>
+      <a href="#reserve">예약</a>
+    </nav>
+  </header>
+
+  <h1 class="sign">
+    <svg viewBox="0 0 1280 380" role="img" aria-label="느린빵">
+      <defs>
+        <clipPath id="body"><path d="M166 216C146 146 196 62 322 34C446 8 548 78 562 160C566 188 558 216 540 216Z"/></clipPath>
+      </defs>
+      <!-- 글자: '느'의 가로획을 화면 끝까지 늘였다 -->
+      <g fill="none" stroke="#26150d" stroke-width="40" stroke-linejoin="miter">
+        <path d="M100 0V236H590"/>
+        <path d="M-2000 360H620"/>
+        <path d="M656 20H788V98H676V176H808"/>
+        <path d="M864 0V290"/>
+        <path d="M696 262V360H884"/>
+        <path d="M1162 0V216M1162 98H1232"/>
+        <ellipse cx="1074" cy="304" rx="100" ry="56"/>
+        <g stroke-width="30">
+          <path d="M931 0V181H995V0M931 92H995"/>
+          <path d="M1041 0V181H1105V0M1041 92H1105"/>
+        </g>
+      </g>
+      <!-- 빵 -->
+      <g clip-path="url(#body)">
+        <rect x="140" y="0" width="440" height="220" fill="#98481a"/>
+        <path d="M140 150C250 214 450 214 580 128V220H140Z" fill="#6f2f10"/>
+        <path d="M160 128C196 58 300 16 420 26C330 34 240 72 190 150Z" fill="#b9642a"/>
+        <g fill="none" stroke="#fffaf0" stroke-linecap="round">
+          <path d="M184 178C262 208 420 210 552 138" stroke-width="5" stroke-dasharray="34 7 12 9 52 6"/>
+          <path d="M178 160C262 194 424 194 556 118" stroke-width="6" stroke-dasharray="60 8 20 6 9 10"/>
+          <path d="M178 142C268 178 424 174 552 100" stroke-width="4" stroke-dasharray="18 9 44 7"/>
+          <path d="M206 90C260 48 350 28 440 38" stroke-width="5" stroke-dasharray="40 8 14 7"/>
+          <path d="M232 60C286 34 350 20 410 24" stroke-width="3" stroke-dasharray="16 8 30 9"/>
+        </g>
+      </g>
+      <path d="M204 142C262 78 384 40 512 84C420 88 306 112 232 156C218 162 198 152 204 142Z" fill="#f6d896"/>
+      <path d="M204 142C262 78 384 40 512 84C400 66 286 92 204 142Z" fill="#4d1e0a"/>
+      <g fill="none" stroke="#cf8a3c" stroke-width="4" stroke-linecap="round">
+        <path d="M250 134L262 126M286 118L300 110M330 108L342 98M374 96L388 89M420 88L434 83"/>
+      </g>
+    </svg>
+  </h1>
+
+  <div class="say wrap">
+    <p>사워도우만 굽습니다.<br>목·금·토 사흘 동안, 하루에 60개만.</p>
+    <a class="btn" href="#reserve">빵 예약하기</a>
+  </div>
+
+  <div class="week" id="week">
+    <div class="wrap">
+      <ol aria-label="요일별 영업 안내">
+        <li class="shut">월<span>쉼</span></li>
+        <li class="shut">화<span>쉼</span></li>
+        <li class="shut">수<span>쉼</span></li>
+        <li class="open"><a href="#reserve"><b>목</b><span>수요일 저녁<br>6시까지 예약</span></a></li>
+        <li class="open"><a href="#reserve"><b>금</b><span>목요일 저녁<br>6시까지 예약</span></a></li>
+        <li class="open"><a href="#reserve"><b>토</b><span>금요일 저녁<br>6시까지 예약</span></a></li>
+        <li class="shut">일<span>쉼</span></li>
+      </ol>
+    </div>
+  </div>
+</section>
+
+<section class="sixty" id="sixty">
+  <div class="wrap">
+    <h2>하루에 굽는 빵,<br>이게 전부입니다.</h2>
+    <svg viewBox="0 0 1184 340" role="img" aria-label="사워도우 예순 개를 네 줄로 늘어놓은 그림">
+      <defs>
+        <g id="a">
+          <ellipse rx="35" ry="24" fill="#98481a"/>
+          <path d="M-25 5C-10-9 10-13 26-7C12-3-6 5-20 11Z" fill="#f6d896"/>
+          <path d="M-25 5C-10-9 10-13 26-7C10-8-8-3-25 5Z" fill="#4d1e0a"/>
+        </g>
+        <g id="b">
+          <circle r="31" fill="#b05a22"/>
+          <circle r="24" fill="none" stroke="#fffaf0" stroke-width="2.5" stroke-dasharray="20 5 9 4"/>
+          <path d="M-17-2L-2-3L0-18L3-3L18 0L3 3L1 18L-2 3Z" fill="#f6d896"/>
+        </g>
+        <g id="c">
+          <circle r="31" fill="#7c3611"/>
+          <g fill="none" stroke="#f6d896" stroke-width="3.5" stroke-linecap="round">
+            <path d="M0-21V21M-4-9L-14-16M4-9L14-16M-4 3L-17-4M4 3L17-4M-4 15L-15 8M4 15L15 8"/>
+          </g>
+        </g>
+        <g id="r1">
+          <use href="#a" transform="translate(39) rotate(-24)"/>
+          <use href="#b" transform="translate(118) rotate(12)"/>
+          <use href="#a" transform="translate(197) rotate(38)"/>
+          <use href="#c" transform="translate(276) rotate(-18)"/>
+          <use href="#b" transform="translate(355) rotate(40)"/>
+          <use href="#a" transform="translate(434) rotate(-8)"/>
+          <use href="#a" transform="translate(513) rotate(-52)"/>
+          <use href="#c" transform="translate(592) rotate(24)"/>
+          <use href="#b" transform="translate(671) rotate(-10)"/>
+          <use href="#a" transform="translate(750) rotate(16)"/>
+          <use href="#c" transform="translate(829) rotate(-40)"/>
+          <use href="#a" transform="translate(908) rotate(-30)"/>
+          <use href="#b" transform="translate(987) rotate(28)"/>
+          <use href="#b" transform="translate(1066) rotate(4)"/>
+          <use href="#a" transform="translate(1145) rotate(46)"/>
+        </g>
+        <g id="r2">
+          <use href="#c" transform="translate(39) rotate(14)"/>
+          <use href="#a" transform="translate(118) rotate(-44)"/>
+          <use href="#b" transform="translate(197) rotate(22)"/>
+          <use href="#a" transform="translate(276) rotate(6)"/>
+          <use href="#a" transform="translate(355) rotate(-28)"/>
+          <use href="#c" transform="translate(434) rotate(52)"/>
+          <use href="#b" transform="translate(513) rotate(-16)"/>
+          <use href="#a" transform="translate(592) rotate(34)"/>
+          <use href="#a" transform="translate(671) rotate(-14)"/>
+          <use href="#b" transform="translate(750) rotate(36)"/>
+          <use href="#a" transform="translate(829) rotate(-48)"/>
+          <use href="#b" transform="translate(908) rotate(8)"/>
+          <use href="#c" transform="translate(987) rotate(-26)"/>
+          <use href="#a" transform="translate(1066) rotate(20)"/>
+          <use href="#c" transform="translate(1145) rotate(-6)"/>
+        </g>
+      </defs>
+      <use href="#r1" transform="translate(0 38)"/>
+      <use href="#r2" transform="translate(0 126)"/>
+      <use href="#r1" transform="translate(1184 214) rotate(180)"/>
+      <use href="#r2" transform="translate(1184 302) rotate(180)"/>
+    </svg>
+    <p>세어 보셔도 됩니다. 예순 개예요. 다 나가면 그날은 끝이라, 드시고 싶은 날이 있으면 하루 전에 맡아 두세요.</p>
+  </div>
+</section>
+</main>
+
+<section class="reserve" id="reserve">
+  <div class="wrap">
+    <div>
+      <h2>전날 저녁<br>6시까지<br>받습니다.</h2>
+      <p class="note">목요일 빵은 수요일에, 금요일 빵은 목요일에, 토요일 빵은 금요일에 마감합니다.</p>
+    </div>
+    <!-- action 에 실제 예약 접수 주소를 넣어 주세요 -->
+    <form action="#reserve" method="post">
+      <fieldset>
+        <legend>찾으러 오실 날</legend>
+        <div class="days">
+          <label><input type="radio" name="day" value="목" required checked><span>목요일</span></label>
+          <label><input type="radio" name="day" value="금"><span>금요일</span></label>
+          <label><input type="radio" name="day" value="토"><span>토요일</span></label>
+        </div>
+      </fieldset>
+      <div class="f">
+        <label for="name">이름</label>
+        <input id="name" name="name" type="text" autocomplete="name" required>
+      </div>
+      <div class="f">
+        <label for="count">몇 개</label>
+        <input id="count" name="count" type="number" min="1" max="60" value="1" required>
+      </div>
+      <div class="f wide">
+        <label for="tel">전화번호</label>
+        <input id="tel" name="tel" type="tel" autocomplete="tel" required>
+      </div>
+      <button class="btn" type="submit">예약하기</button>
+    </form>
+  </div>
+  <footer>
+    <div class="wrap">
+      <span>느린빵, 연남동</span>
+      <span>목·금·토에 엽니다</span>
+    </div>
+  </footer>
+</section>
+
+</body>
+</html>

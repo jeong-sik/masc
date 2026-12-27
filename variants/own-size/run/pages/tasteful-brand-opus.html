@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1280">
+<title>흙과 시월 브랜드 시트</title>
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Gothic+A1:wght@400;500;700&family=Hahmlet:wght@400;500&display=swap');
+:root{
+  --baekja:#EEF1EF; --taeto:#A9ABA0; --cheolhwa:#2A2320; --cheonghwa:#2C4690; --byeotjip:#D9BE6A;
+  --title:'Hahmlet','AppleMyungjo','Batang',serif;
+  --text:'Gothic A1','Apple SD Gothic Neo','Malgun Gothic',sans-serif;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html{background:var(--baekja)}
+body{width:1280px;margin:0 auto;background:var(--baekja);color:var(--cheolhwa);font:400 16px/1.75 var(--text);word-break:keep-all;overflow-wrap:break-word}
+svg{display:block}
+.defs{position:absolute;width:0;height:0}
+h2{font:500 30px/1.3 var(--title)}
+p{max-width:34em}
+
+/* 첫 선반 */
+.first{position:relative;height:800px;background:var(--taeto);overflow:hidden}
+.first .mark{position:absolute;left:62px;bottom:0;width:738px;height:650px}
+.first .name{position:absolute;left:860px;top:76px;width:350px}
+.first .say{position:absolute;left:860px;bottom:52px;width:350px}
+.first .say p+p{margin-top:14px}
+.first .say .big{font:500 23px/1.6 var(--title)}
+
+/* 로고 */
+.logo{padding:96px 70px 0}
+.shelf{display:flex;align-items:flex-end;justify-content:space-between;border-bottom:3px solid var(--cheolhwa)}
+.under{display:flex;justify-content:space-between;padding-top:18px;font-size:15px;line-height:1.7}
+.c1{width:620px}.c2{width:190px}.c3{width:230px}
+.c1 p{max-width:510px}
+.sizes{display:flex;align-items:flex-end;gap:26px}
+
+/* 색 */
+.color{padding:120px 70px 0}
+.head{display:flex;justify-content:space-between;align-items:flex-end;margin-bottom:44px}
+.head p{width:520px}
+.tiles{display:flex;align-items:flex-end;gap:10px;border-bottom:3px solid var(--cheolhwa)}
+.tile{position:relative;padding:0 16px 18px;display:flex;flex-direction:column;justify-content:flex-end;border-radius:5px 5px 0 0;font-size:14px;line-height:1.6;font-variant-numeric:tabular-nums}
+.tile::before{content:"";position:absolute;top:18px;left:50%;width:20px;height:20px;margin-left:-10px;border-radius:50%;background:var(--baekja)}
+.tile b{font:500 22px/1.5 var(--title)}
+.t1{width:396px;height:350px;box-shadow:inset 0 0 0 1.5px var(--cheolhwa)}
+.t1::before{border:1.5px solid var(--cheolhwa)}
+.t2{width:276px;height:322px;background:var(--taeto)}
+.t3{width:170px;height:350px;background:var(--cheolhwa);color:var(--baekja)}
+.t4{width:146px;height:300px;background:var(--cheonghwa);color:var(--baekja)}
+.t5{width:112px;height:262px;background:var(--byeotjip);padding-left:13px;padding-right:8px}
+.uses{display:flex;gap:10px;padding-top:16px;font-size:14px;line-height:1.65}
+.uses p{padding-right:14px}
+
+/* 글꼴 */
+.type{padding:130px 70px 0;display:grid;grid-template-columns:690px 370px;justify-content:space-between}
+.type h2{margin-bottom:34px}
+.specimen{font:500 50px/1.42 var(--title);letter-spacing:-.02em}
+.fact{margin-top:30px;font-size:15px}
+.fact strong{font-weight:700}
+.gothic .row{display:flex;justify-content:space-between;padding:11px 0;border-bottom:1px solid var(--taeto);font-size:16px}
+.gothic .row:first-of-type{border-top:3px solid var(--cheolhwa)}
+.gothic .row span:last-child{font-weight:500}
+.gothic .title{font:700 30px/1.3 var(--text);margin-bottom:22px;letter-spacing:-.02em}
+
+/* 명함 */
+.cards{padding:130px 70px 110px;display:grid;grid-template-columns:210px 890px;justify-content:space-between}
+.cards h2{margin-bottom:16px}
+.cards .note{font-size:15px}
+.set{display:flex;align-items:flex-end}
+.card{position:relative;width:208px;height:374px;flex:none;box-shadow:0 1px 2px rgba(42,35,32,.3),0 12px 22px -12px rgba(42,35,32,.45)}
+.card svg.full{position:absolute;inset:0;width:208px;height:374px}
+.info{background:#F8FAF9;padding:22px 20px;display:flex;flex-direction:column;justify-content:space-between;font-size:13px;line-height:1.65}
+.info .who{font:500 25px/1.3 var(--title)}
+.g1{margin-left:34px}.g2{margin-left:18px}
+
+.scene{position:relative;width:1280px}
+.scene .cap{position:absolute}
+.cap h2{margin-bottom:14px}
+.cap p{font-size:15px}
+.pack .cap{left:70px;top:84px;width:262px}
+.sign .cap{left:70px;top:62px;width:290px;color:var(--baekja)}
+</style>
+</head>
+<body>
+
+<svg class="defs" aria-hidden="true">
+  <defs>
+    <path id="bottle" d="M34 10L66 10C64 22 59 32 59 48L59 110C59 142 88 168 88 218C88 256 76 280 70 300L30 300C24 280 12 256 12 218C12 168 41 142 41 110L41 48C41 32 36 22 34 10Z"/>
+    <path id="jar" d="M188 70L262 70L259 84C312 98 342 140 341 187C340 236 306 274 264 287L262 300L188 300L186 287C142 274 109 234 109 185C109 138 140 98 191 84Z"/>
+    <clipPath id="inBottle"><use href="#bottle"/></clipPath>
+    <clipPath id="inJar"><use href="#jar"/></clipPath>
+    <g id="jarline" clip-path="url(#inJar)"><use href="#jar" fill="none" stroke="currentColor" stroke-width="30"/></g>
+    <g id="mono"><use href="#bottle" fill="currentColor"/><use href="#jarline"/></g>
+
+    <filter id="brush" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency="0.006 0.3" numOctaves="3" seed="10" result="n"/>
+      <feColorMatrix in="n" type="matrix" values="0 0 0 0 .933  0 0 0 0 .945  0 0 0 0 .937  9 0 0 0 -3.9" result="s"/>
+      <feComposite in="s" in2="SourceAlpha" operator="in"/>
+    </filter>
+
+    <g id="heuk" fill="none" stroke="currentColor" stroke-width="14">
+      <path d="M76 7H124M46 31H154M4 115H196M14 141H90V177H21V213H97M116 141H182V220"/><circle cx="100" cy="71" r="20"/>
+    </g>
+    <g id="gwa" fill="none" stroke="currentColor" stroke-width="14">
+      <path d="M18 30H116V108M66 90V167M4 167H134M160 0V220M160 104H198"/>
+    </g>
+    <g id="si" fill="none" stroke="currentColor" stroke-width="14">
+      <path d="M74 24V70C74 120 48 160 10 186M75 78C81 122 104 160 138 184M172 0V220"/>
+    </g>
+    <g id="wol" fill="none" stroke="currentColor" stroke-width="14">
+      <circle cx="62" cy="38" r="28"/><path d="M4 92H126M50 92V128M164 0V130M92 117H164M24 147H164V180H31V213H174"/>
+    </g>
+    <g id="word"><use href="#heuk"/><use href="#gwa" x="222"/><use href="#si" x="472"/><use href="#wol" x="676"/></g>
+    <g id="stack"><use href="#heuk"/><use href="#gwa" x="222"/><use href="#si" y="264"/><use href="#wol" x="222" y="264"/></g>
+  </defs>
+</svg>
+
+<header class="first">
+  <svg class="mark" viewBox="0 0 352 310" preserveAspectRatio="xMidYMax meet" role="img" aria-label="분청 병과 백자 항아리가 나란히 서서 숫자 10을 이루는 심볼">
+    <g transform="translate(0 10)">
+      <use href="#bottle" fill="#2A2320"/>
+      <g clip-path="url(#inBottle)">
+        <g filter="url(#brush)">
+          <path d="M-10 158C30 178 70 174 110 150V226C70 250 30 252 -10 232Z"/>
+          <path d="M20 52C40 60 60 58 80 48V84C60 92 40 94 20 88Z"/>
+        </g>
+      </g>
+      <use href="#jar" fill="#F7F9F8"/>
+      <g clip-path="url(#inJar)" fill="none">
+        <path d="M105 191C170 203 280 203 345 188" stroke="#CDD4D2" stroke-width="1.1"/>
+        <path d="M190 85C214 89 238 89 260 85M186 287C212 291 240 291 264 287" stroke="#CDD4D2" stroke-width="1.1"/>
+      </g>
+    </g>
+  </svg>
+  <h1 class="name"><svg viewBox="0 0 422 484" width="350" role="img" aria-label="흙과 시월"><use href="#stack"/></svg></h1>
+  <div class="say">
+    <p class="big">병 하나, 항아리 하나를 나란히 세우면 10. 시월입니다.</p>
+    <p>경기도 이천에서 두 사람이 백자와 분청을 만듭니다. 키 큰 쪽이 분청, 둥근 쪽이 백자입니다.</p>
+  </div>
+</header>
+
+<main>
+<section class="logo" aria-label="로고">
+  <div class="shelf">
+    <svg class="c1" viewBox="-70 -72 1132 454" height="249" role="img" aria-label="가로 로고와 둘레 여백">
+      <rect x="-64" y="-66" width="1116" height="442" fill="none" stroke="#2C4690" stroke-width="2" stroke-dasharray="9 8"/>
+      <rect x="-64" y="224" width="76" height="76" fill="#2C4690" opacity=".18"/>
+      <rect x="976" y="224" width="76" height="76" fill="#2C4690" opacity=".18"/>
+      <use href="#mono"/>
+      <g transform="translate(398 150.4) scale(.68)"><use href="#word"/></g>
+    </svg>
+    <svg class="c2" viewBox="0 0 352 300" height="162" style="color:#2C4690" role="img" aria-label="청화색 심볼"><use href="#mono"/></svg>
+    <div class="c3 sizes">
+      <svg viewBox="8 8 338 292" width="93" height="80" aria-hidden="true"><use href="#mono"/></svg>
+      <svg viewBox="8 8 338 292" width="51" height="44" aria-hidden="true"><use href="#mono"/></svg>
+      <svg viewBox="8 8 338 292" width="28" height="24" aria-hidden="true"><use href="#mono"/></svg>
+    </div>
+  </div>
+  <div class="under">
+    <div class="c1"><p>가로 로고. 둘레에는 병의 폭만큼 자리를 비웁니다. 글자는 직접 그린 것이라 다른 글꼴로 바꿔 쓰지 않습니다.</p></div>
+    <p class="c2">밝은 바탕에서는 항아리를 선으로, 어두운 바탕에서는 흰 면으로 씁니다.</p>
+    <p class="c3">심볼은 높이 24px, 인쇄물에서는 6mm까지 줄일 수 있습니다.</p>
+  </div>
+</section>
+
+<section class="color">
+  <div class="head"><h2>색</h2><p>유약 시편을 세워 두듯 다섯 색을 고릅니다. 시편의 폭이 곧 쓰는 양입니다. 백자를 가장 넓게, 볏짚은 끈 한 줄만큼만 씁니다.</p></div>
+  <div class="tiles">
+    <div class="tile t1"><b>백자</b>#EEF1EF<br>238 241 239</div>
+    <div class="tile t2"><b>분청 흙</b>#A9ABA0<br>169 171 160</div>
+    <div class="tile t3"><b>철화</b>#2A2320<br>42 35 32</div>
+    <div class="tile t4"><b>청화</b>#2C4690<br>44 70 144</div>
+    <div class="tile t5"><b>볏짚</b>#D9BE6A<br>217 190 106</div>
+  </div>
+  <div class="uses">
+    <p style="width:396px">종이와 벽의 바탕. 누런 기 없이 살짝 푸른 흰색입니다.</p>
+    <p style="width:276px">넓은 면과 상자. 위에 올리는 글자는 철화로 씁니다.</p>
+    <p style="width:170px">글자와 로고. 순검정 대신 씁니다.</p>
+    <p style="width:146px">시월 하늘이자 백자에 그리는 푸른 안료.</p>
+    <p style="width:112px">끈, 꼬리표, 창의 불빛.</p>
+  </div>
+</section>
+
+<section class="type">
+  <div>
+    <h2>글꼴</h2>
+    <p class="specimen" style="max-width:none">굽 둘레에 모래가 조금 남아 있습니다. 구울 때 붙은 것이니 손끝으로 문질러 보고 쓰세요.</p>
+    <p class="fact"><strong>함렛 Medium</strong> 제목과 손님에게 건네는 말에 씁니다. 자간 -2%, 행간 140%. 24px보다 작게는 되도록 쓰지 않습니다.</p>
+  </div>
+  <div class="gothic">
+    <p class="title">분청 귀얄 대접</p>
+    <div class="row"><span>지름</span><span>16cm</span></div>
+    <div class="row"><span>높이</span><span>7cm</span></div>
+    <div class="row"><span>흙</span><span>분청토에 백토 분장</span></div>
+    <div class="row"><span>씻기</span><span>부드러운 수세미로 손세척</span></div>
+    <p class="fact"><strong>고딕 A1</strong> 이름표, 치수, 주소처럼 찾아 읽는 글에 씁니다. 본문은 Regular 16px에 행간 175%, 품목명은 Bold, 가장 작은 글은 13px입니다.</p>
+  </div>
+</section>
+
+<section class="cards">
+  <div>
+    <h2>명함</h2>
+    <p class="note">두 사람이 한 장씩 나눠 갖습니다. 한 사람은 병, 한 사람은 항아리. 두 장을 붙여 놓으면 로고가 됩니다.</p>
+    <p class="note" style="margin-top:14px">50 × 90mm 세로형</p>
+  </div>
+  <div class="set">
+    <div class="card" style="background:#2A2320">
+      <svg class="full" viewBox="0 0 208 374" role="img" aria-label="병이 그려진 명함 뒷면"><g transform="translate(66 74)"><use href="#bottle" fill="#A9ABA0"/><g clip-path="url(#inBottle)"><path filter="url(#brush)" d="M-10 158C30 178 70 174 110 150V226C70 250 30 252 -10 232Z"/></g></g></svg>
+    </div>
+    <div class="card" style="background:#2C4690">
+      <svg class="full" viewBox="0 0 208 374" role="img" aria-label="항아리가 그려진 명함 뒷면"><g transform="translate(-72.5 134) scale(.8)"><use href="#jar" fill="#EEF1EF"/></g></svg>
+    </div>
+    <div class="card info g1">
+      <svg viewBox="0 0 422 484" width="82" height="94" aria-label="흙과 시월" role="img"><use href="#stack"/></svg>
+      <div><p class="who">이름</p><p>백자와 분청</p></div>
+      <p>010-0000-0000<br>경기도 이천시<br>도로명 주소 자리</p>
+    </div>
+    <div class="card info g2">
+      <svg viewBox="0 0 422 484" width="82" height="94" style="color:#2C4690" aria-label="흙과 시월" role="img"><use href="#stack"/></svg>
+      <div><p class="who">이름</p><p>백자와 분청</p></div>
+      <p>010-0000-0000<br>경기도 이천시<br>도로명 주소 자리</p>
+    </div>
+  </div>
+</section>
+
+<section class="scene pack">
+  <svg viewBox="0 0 1280 640" width="1280" height="640" role="img" aria-label="병 상자, 항아리 상자, 잔 상자">
+    <rect width="1280" height="640" fill="#A9ABA0"/>
+    <rect y="492" width="1280" height="148" fill="#8E9086"/>
+    <path d="M420 560H1210L1260 526H1230L640 526Z" fill="#6F7168" opacity=".45"/>
+    <!-- 병 상자 -->
+    <path d="M420 120L470 86H640L590 120Z" fill="#4A403B"/>
+    <path d="M590 120L640 86V526L590 560Z" fill="#181311"/>
+    <rect x="420" y="120" width="170" height="440" fill="#2A2320"/>
+    <g transform="translate(445 200) scale(1.2)"><use href="#bottle" fill="#A9ABA0"/><g clip-path="url(#inBottle)"><path filter="url(#brush)" d="M-10 158C30 178 70 174 110 150V226C70 250 30 252 -10 232Z"/></g></g>
+    <path d="M420 160H590L640 126M420 167H590L640 133" fill="none" stroke="#D9BE6A" stroke-width="4"/>
+    <!-- 항아리 상자 -->
+    <path d="M690 250L740 216H1050L1000 250Z" fill="#FBFCFB"/>
+    <path d="M1000 250L1050 216V526L1000 560Z" fill="#C3CAC7"/>
+    <rect x="690" y="250" width="310" height="310" fill="#EEF1EF"/>
+    <g transform="translate(619 305) scale(.85)" style="color:#2C4690"><use href="#jarline"/></g>
+    <path d="M690 290H1000L1050 256M690 297H1000L1050 263" fill="none" stroke="#C9AC55" stroke-width="4"/>
+    <path d="M952 293C934 270 914 274 918 286C921 296 940 296 952 293C968 272 988 272 985 285C982 296 964 296 952 293L944 322M952 293L962 330" fill="none" stroke="#C9AC55" stroke-width="4" stroke-linecap="round"/>
+    <g transform="rotate(3 958 330)">
+      <path d="M934 336L944 326H974L984 336V446H934Z" fill="#D9BE6A"/><circle cx="959" cy="337" r="4" fill="#EEF1EF"/>
+      <g transform="translate(949.5 352) scale(.095)"><use href="#heuk"/><use href="#gwa" y="242"/><use href="#si" y="484"/><use href="#wol" y="726"/></g>
+    </g>
+    <!-- 잔 상자 -->
+    <path d="M1100 450L1134 427H1244L1210 450Z" fill="#5570B6"/>
+    <path d="M1210 450L1244 427V537L1210 560Z" fill="#1F3270"/>
+    <rect x="1100" y="450" width="110" height="110" fill="#2C4690"/>
+    <g transform="translate(1126.500 472.500) scale(.135)" style="color:#EEF1EF"><use href="#stack"/></g>
+  </svg>
+  <div class="cap"><h2>포장 상자</h2><p>병은 길쭉한 상자에, 항아리는 네모난 상자에 담습니다. 선반에 나란히 두면 상자끼리도 10이 됩니다.</p><p style="margin-top:12px">그림은 늘 상자 바닥에 세우고, 볏짚색 끈을 위쪽에 두 번 감습니다.</p></div>
+</section>
+
+<section class="scene sign">
+  <svg viewBox="0 0 1280 720" width="1280" height="720" role="img" aria-label="공방 앞에 걸린 세로 간판과 벽 글자">
+    <rect width="1280" height="720" fill="#2C4690"/>
+    <rect y="630" width="1280" height="90" fill="#8E9086"/>
+    <rect x="470" y="150" width="810" height="480" fill="#EEF1EF"/>
+    <path d="M430 118H1280V150H430Z" fill="#2A2320"/>
+    <rect x="470" y="150" width="810" height="16" fill="#C3CAC7"/>
+    <rect x="470" y="606" width="810" height="24" fill="#A9ABA0"/>
+    <!-- 벽 글자 -->
+    <g transform="translate(544 210) scale(.42)"><use href="#word"/></g>
+    <!-- 창 -->
+    <rect x="544" y="352" width="358" height="206" fill="#2A2320"/>
+    <rect x="554" y="362" width="338" height="186" fill="#D9BE6A"/>
+    <rect x="554" y="534" width="338" height="14" fill="#2A2320"/>
+    <g fill="#2A2320">
+      <use href="#bottle" transform="translate(576 384) scale(.5)"/>
+      <use href="#bottle" transform="translate(816 414) scale(.4)"/>
+      <path d="M770 510H806C805 522 800 530 795 534H781C776 530 771 522 770 510Z"/>
+    </g>
+    <use href="#jar" transform="translate(582 405) scale(.43)" fill="#F7F9F8"/>
+    <rect x="536" y="558" width="374" height="10" fill="#A9ABA0"/>
+    <!-- 문 -->
+    <rect x="986" y="282" width="178" height="348" fill="#2A2320"/>
+    <rect x="998" y="294" width="74" height="336" fill="#5B4D45"/>
+    <rect x="1078" y="294" width="74" height="336" fill="#5B4D45"/>
+    <path d="M1066 440V500M1084 440V500" stroke="#D9BE6A" stroke-width="4"/>
+    <rect x="968" y="630" width="214" height="12" fill="#C3CAC7"/>
+    <!-- 문 옆 항아리 -->
+    <use href="#jar" transform="translate(1146 546) scale(.31)" fill="#A9ABA0" stroke="#2A2320" stroke-width="5"/>
+    <!-- 세로 간판 -->
+    <path d="M470 236H330M470 276L430 236" stroke="#2A2320" stroke-width="7" fill="none"/>
+    <path d="M362 236V256M424 236V256" stroke="#2A2320" stroke-width="4"/>
+    <rect x="344" y="256" width="98" height="330" fill="#F7F9F8"/>
+    <path d="M442 256L448 260V590H350L344 586H442Z" fill="#2A2320"/>
+    <g transform="translate(366 281) scale(.27)"><use href="#heuk"/><use href="#gwa" y="272"/><use href="#si" y="544"/><use href="#wol" y="816"/></g>
+  </svg>
+  <div class="cap"><h2>간판</h2><p>길에서는 세로 간판이 먼저 보이고, 문 앞에 서면 벽 글자가 보입니다. 심볼은 따로 달지 않습니다.</p></div>
+  <div class="cap" style="left:70px;top:330px;width:220px"><p>창가에 병과 항아리를 실제로 세워 두는 것으로 심볼을 대신합니다.</p></div>
+</section>
+</main>
+</body>
+</html>

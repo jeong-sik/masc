@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { keeperPath, patchbayPath, ROUTE } from '../src/routes/paths.ts'
 import { waitForColours } from './theme-inspection.mjs'
+import { checkAccentPreviews } from './theme-accent-previews.mjs'
 
 async function download(page, button) {
   const [file] = await Promise.all([page.waitForEvent('download'), button.click()])
@@ -94,6 +95,10 @@ export async function checkCustomPalettes(page, choose, size, capture) {
     assert.deepEqual(current, { id, base, accent, action, background, chrome: background })
   }
   await check()
+  if (size === 'phone') {
+    await checkAccentPreviews(page, profile, choose, capture, 'palette:' + palette.id)
+    await check()
+  }
   await details.evaluate(node => node.scrollIntoView({ block: 'center', behavior: 'instant' }))
   await capture(page, 'routes/' + size + '/palette')
   await upload(details, { ...palette, id: 'bad', action: palette.panel })

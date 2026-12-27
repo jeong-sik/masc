@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { checkLargePreferences } from './theme-accent-previews.mjs'
 import { keeperPath, ROUTE } from '../src/routes/paths.ts'
 import { checkButton } from './theme-inspection.mjs'
 import { checkPictureGallery, openPictureGallery } from './theme-chat-pictures.mjs'
@@ -66,6 +67,7 @@ export async function checkScaledPictures(page, visit, capture) {
   await checkPhoneTabs(page, 'large-ko')
   await account.getByRole('radio', { name: 'English' }).tap()
   await page.locator('html[lang=en]').waitFor()
+  await checkLargePreferences(page, account, capture)
   const options = account.locator('.dl-options')
   await options.locator('.dl-pictures button').first().scrollIntoViewIfNeeded()
   await capture(page, 'large-account-pictures')

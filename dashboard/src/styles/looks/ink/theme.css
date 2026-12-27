@@ -1,5 +1,6 @@
 /* A mulberry sheet with indigo edges. Cinnabar marks the seal and the actions. */
 :root[data-dashboard-look="ink"] {
+  --theme-accent: oklch(0.449 0.158 30);
   --bg-0: oklch(0.928 0.018 87);
   --bg-1: oklch(0.975 0.015 86);
   --bg-2: oklch(0.947 0.019 84);
@@ -61,7 +62,6 @@
 }
 
 :root[data-dashboard-look="ink"][data-accent="brass"] {
-  --brass-1: oklch(0.449 0.158 30);
   --brass-2: oklch(0.404 0.142 30);
   --brass-3: oklch(0.352 0.126 29);
   --focus: oklch(0.398 0.091 229);

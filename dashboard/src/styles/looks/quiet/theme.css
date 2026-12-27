@@ -1,5 +1,6 @@
 /* Pale rice paper. Dark moss ink, with the first sun reserved for actions. */
 :root[data-dashboard-look="quiet"] {
+  --theme-accent: var(--cta-bg);
   --bg-0: oklch(0.975 0.010 94);
   --bg-1: oklch(0.990 0.006 104);
   --bg-2: oklch(0.956 0.013 133);
@@ -30,7 +31,6 @@
 }
 
 :root[data-dashboard-look="quiet"][data-accent="brass"] {
-  --brass-1: var(--cta-bg);
   --brass-2: var(--cta-bg-hover);
   --brass-3: oklch(0.342 0.074 44);
   --focus: var(--cta-bg-hover);

@@ -1,5 +1,6 @@
 /* A dark lacquer ground, gold fittings and a band of shell cut across the grain. */
 :root[data-dashboard-look="najeon"] {
+  --theme-accent: oklch(0.820 0.103 78);
   --bg-0: oklch(0.185 0.021 321);
   --bg-1: oklch(0.204 0.027 339);
   --bg-2: oklch(0.237 0.030 342);
@@ -65,7 +66,6 @@
 }
 
 :root[data-dashboard-look="najeon"][data-accent="brass"] {
-  --brass-1: oklch(0.820 0.103 78);
   --brass-2: oklch(0.785 0.098 72);
   --brass-3: oklch(0.744 0.092 66);
   --focus: oklch(0.866 0.104 191);

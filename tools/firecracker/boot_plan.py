@@ -187,8 +187,17 @@ _IFF_UP = 0x0001
 
 
 def _check_tap(name: str) -> int:
-    if not _TUN_DEVICE.is_char_device() or not os.access(_TUN_DEVICE, os.R_OK | os.W_OK):
-        raise Refusal("Firecracker needs read/write access to /dev/net/tun")
+    # Opening the clone device checks the actual permissions. No TUNSETIFF
+    # is issued here, so this never creates or attaches to an interface.
+    try:
+        fd = os.open(_TUN_DEVICE, os.O_RDWR | os.O_NONBLOCK | os.O_NOFOLLOW)
+    except OSError as exc:
+        raise Refusal("Firecracker needs read/write access to /dev/net/tun") from exc
+    try:
+        if not stat.S_ISCHR(os.fstat(fd).st_mode):
+            raise Refusal("expected the /dev/net/tun character device")
+    finally:
+        os.close(fd)
     device = _NET_CLASS / name
     try:
         index = int((device / "ifindex").read_text())
@@ -196,10 +205,13 @@ def _check_tap(name: str) -> int:
         flags = int((device / "flags").read_text(), 0)
         owner = int((device / "owner").read_text())
         group = int((device / "group").read_text())
+        confirmed = int((device / "ifindex").read_text())
     except (OSError, ValueError) as exc:
         raise Refusal("cannot inspect the configured TAP in this network namespace") from exc
     # Firecracker opens a TAP without IFF_MULTI_QUEUE. Linux tun_set_iff
     # checks the queue mode and both assigned credentials before attaching.
+    if confirmed != index or index <= 0:
+        raise Refusal("TAP changed during inspection")
     if not (tun & _IFF_TAP) or tun & _IFF_MULTI_QUEUE:
         raise Refusal("Firecracker needs a dedicated single-queue TAP")
     if not (flags & _IFF_UP):

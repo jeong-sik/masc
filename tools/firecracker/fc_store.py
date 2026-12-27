@@ -17,7 +17,7 @@ import stat
 import tempfile
 from uuid import UUID
 
-from boot_plan import Refusal, mapping, text
+from boot_plan import Refusal, Tap, mapping, text
 
 
 def directory(path: Path, *, shared_parent: bool = False) -> Path:
@@ -102,6 +102,42 @@ def write_json(path: Path, data: Mapping[str, object]) -> None:
 
 def key(value: str) -> str:
     return sha256(value.encode()).hexdigest()
+
+
+@contextmanager
+def tap_lease(store: Path, tap: Tap | None, volume_owner: str) -> Iterator[int | None]:
+    """Keep one TAP with one work volume across VMM replacement and launcher exit."""
+    if tap is None:
+        yield None
+        return
+    root = private(store / "tap-locks")
+    namespace = os.stat("/proc/self/ns/net").st_ino
+    path = root / f"{namespace}-{tap.ifindex}"
+    owner = key(volume_owner).encode("ascii")
+    fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NONBLOCK | os.O_NOFOLLOW, 0o600)
+    try:
+        info = os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+                or info.st_nlink != 1 or info.st_mode & 0o077):
+            raise Refusal("unsafe TAP lock")
+        # Serialize only acquisition and downgrade. The old VMM and its
+        # replacement can hold shared locks concurrently for the same
+        # volume. The volume writer serializes access to the actual disk.
+        with locked(root):
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                if os.pread(fd, len(owner) + 1, 0) != owner:
+                    raise Refusal("another Keeper is using the dedicated TAP")
+            else:
+                # An unlocked marker carries no claim, including after a crash.
+                os.ftruncate(fd, 0)
+                if os.write(fd, owner) != len(owner):
+                    raise Refusal("incomplete TAP owner record")
+            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        yield fd
+    finally:
+        os.close(fd)
 
 
 def reference(value: str) -> str:

@@ -14,7 +14,7 @@ from boot_plan import BootPlan, Refusal, Volume
 from fc_guest import CURRENT, Guest, load_guest, next_guest, records, select_guest, slot_for
 import fc_policy
 import fc_process as vm
-from fc_store import directory, image_at, locked, owned_file, private, sync_directory, write_json
+from fc_store import directory, image_at, locked, owned_file, private, sync_directory, tap_lease, write_json
 from provision import check_work_drive, prepare, verify_work_file, work_path
 
 _VSOCK = "v"
@@ -111,7 +111,7 @@ def ensure(store: Path, plan: BootPlan, command: tuple[str, ...],
     vm.check_socket_path(run / _VSOCK)
     private(run.parent)
     slot = slot_for(store, new.volume)
-    with _writer(slot) as pending:
+    with _writer(slot) as pending, tap_lease(store, plan.tap, plan.volume_owner) as tap_fd:
         old = load_guest(slot)
         if replace_generation is not None and (old is None or old.generation != replace_generation):
             raise Refusal("guest changed since the failed agent check")
@@ -144,11 +144,12 @@ def ensure(store: Path, plan: BootPlan, command: tuple[str, ...],
         with vm.pinned(new.owner) as caller:
             if caller is None:
                 raise Refusal("the requesting MASC server exited during guest preparation")
-        # A listener or TAP can change while formatting the boot disk.
-        # Recheck before retiring the current guest.
-        _verify_route(plan, staging)
-        if old is not None:
+        # Recheck after both disk formatting and the old VMM's API round trip.
+        if old is None:
+            _verify_route(plan, staging)
+        else:
             with _observe(store, old) as fd:
+                _verify_route(plan, staging)
                 if fd is not None:
                     _stop(old.run_dir(store), fd, force=True)
             _remove(slot, old.run_dir(store))
@@ -164,7 +165,7 @@ def ensure(store: Path, plan: BootPlan, command: tuple[str, ...],
         launched = False
         try:
             vm.launch(command, run, new.generation, work_path(plan, store),
-                      lambda child: replace(new, child=child).save(slot))
+                      lambda child: replace(new, child=child).save(slot), tap_fd=tap_fd)
             launched = True
         finally:
             if not launched:

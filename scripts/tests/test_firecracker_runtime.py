@@ -263,13 +263,13 @@ class FirecrackerGuests(_Fixture):
             self.assertFalse(os.path.lexists(str(closed["vsock"]) + "_1022"))
             self.assertTrue(live.is_socket())
 
-    def test_unavailable_or_replaced_tap_preserves_the_running_guest(self) -> None:
-        current = self.ensure(self.request())
-        disk = self.disk.stat()
-        request = {**self.request(network="inherit"), "dns": "192.0.2.1"}
-        config = self.store / "networks" / _WORKSPACE / "alice.toml"
-        config.parent.mkdir(parents=True)
+    def tap_request(self, workspace: str = _WORKSPACE) -> dict[str, object]:
+        config = self.store / "networks" / workspace / "alice.toml"
+        config.parent.mkdir(parents=True, exist_ok=True)
         config.write_text('tap="tap0"\naddress="192.0.2.2/30"\ngateway="192.0.2.1"\n')
+        return {**self.request(workspace=workspace, network="inherit"), "dns": "192.0.2.1"}
+
+    def prepare_tap(self) -> tuple[Path, dict[str, str]]:
         interface = self.store / "net" / "tap0"
         interface.mkdir(parents=True)
         # Administratively up, no carrier until the VMM attaches.
@@ -277,6 +277,41 @@ class FirecrackerGuests(_Fixture):
                  "owner": str(os.geteuid()), "group": str(os.getegid())}
         for key, value in ready.items():
             (interface / key).write_text(value)
+        return interface, ready
+
+    def test_tap_is_exclusive_across_workspaces_until_the_vmm_exits(self) -> None:
+        self.prepare_tap()
+        other = "b" * 32
+        original, competing = self.tap_request(), self.tap_request(other)
+        first = self.ensure(original)
+        # The launcher has exited. Only the child can still hold the TAP.
+        closed = self.request(workspace=other)
+        peer = self.ensure(closed)
+        disk = self.store / "volumes" / other / "alice.ext4"
+        before = disk.stat()
+        self.run_cli("ensure", request=competing, status=2)
+        self.assertEqual(peer["generation"], self.ensure(closed)["generation"])
+        self.assertEqual(first["generation"], self.ensure(original)["generation"])
+        self.assertTrue(os.path.samestat(before, disk.stat()))
+        # The original volume may hand over its lock through a live replacement.
+        replaced = self.ensure({**original, "vcpu_count": 2})
+        self.assertNotEqual(first["generation"], replaced["generation"])
+        self.run_cli("ensure", request=competing, status=2)
+        self.run_cli("stop", "--workspace", _WORKSPACE, str(replaced["id"]),
+                     "--generation", str(replaced["generation"]))
+        next_peer = self.ensure(competing)
+        self.assertNotEqual(peer["generation"], next_peer["generation"])
+        self.assertTrue(os.path.samestat(before, disk.stat()))
+        self.run_cli("ensure", request=original, status=2)
+        self.exit_vmm(other, next_peer)
+        # No stop or cleanup command retired the crashed guest's claim.
+        self.assertTrue(self.ensure(original)["fresh"])
+
+    def test_unavailable_or_replaced_tap_preserves_the_running_guest(self) -> None:
+        current = self.ensure(self.request())
+        disk = self.disk.stat()
+        request = self.tap_request()
+        interface, ready = self.prepare_tap()
 
         def refused() -> None:
             self.run_cli("ensure", request=request, status=2)
@@ -411,18 +446,21 @@ class FirecrackerGuests(_Fixture):
         finally:
             os.close(fd)
 
-    def test_crashed_guest_loses_its_socket_but_keeps_the_disk(self) -> None:
-        old = self.ensure(self.request())
-        record, = self.store.glob("guests/*/*/guest.json")
-        before = self.disk.stat().st_ino
+    def exit_vmm(self, workspace: str, guest: dict[str, object]) -> None:
+        record, = (self.store / "guests" / workspace).glob("*/guest.json")
         child = os.pidfd_open(json.loads(record.read_text())["child"]["pid"])
         try:
             poller = select.poll()
             poller.register(child, select.POLLIN)
-            (Path(str(old["vsock"])).parent / "exit-vmm").touch()
+            (Path(str(guest["vsock"])).parent / "exit-vmm").touch()
             self.assertTrue(poller.poll(5000))
         finally:
             os.close(child)
+
+    def test_crashed_guest_loses_its_socket_but_keeps_the_disk(self) -> None:
+        old = self.ensure(self.request())
+        before = self.disk.stat().st_ino
+        self.exit_vmm(_WORKSPACE, old)
         stopped = json.loads(self.run_cli("inspect", _GUEST))[0]
         self.assertEqual("stopped", stopped["status"]["state"])
         replacement = self.ensure(self.request())

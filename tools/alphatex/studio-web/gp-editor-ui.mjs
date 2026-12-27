@@ -38,10 +38,13 @@ export function shell(host) {
     </div>
     <div class="ms-gp-main">
       <div class="ms-score" data-gp="paper" tabindex="0" role="region" aria-label="편집 중인 GP 악보"></div>
+      <div data-gp="divider"></div>
       <aside>
         <nav data-gp="tabs" aria-label="기보 도구"></nav>
         <section data-gp="tools"></section>
         <section data-gp="compose" aria-label="마디별 작곡 도우미" hidden></section>
+        <section data-gp="mix" aria-label="믹서와 마스터링" hidden></section>
+        <section data-gp="practice" aria-label="선택 구간 연습" hidden></section>
       </aside>
     </div>
     <footer><span data-gp="message" role="status"></span><span data-gp="caution"></span></footer>`

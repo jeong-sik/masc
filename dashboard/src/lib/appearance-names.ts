@@ -2,7 +2,7 @@ import type { BilingualCopy } from './copy'
 import type { DensityPref } from './user-prefs'
 
 export const COLOR_THEMES = ['system', 'dark', 'midnight', 'ash', 'light', 'paper-sepia'] as const
-export const PICTURE_THEMES = ['glass', 'cult', 'btop', 'machine', 'ink'] as const
+export const PICTURE_THEMES = ['glass', 'cult', 'btop', 'machine', 'ink', 'lodge'] as const
 export const THEME_PRESETS = [...COLOR_THEMES, ...PICTURE_THEMES] as const
 export type ColorTheme = typeof COLOR_THEMES[number]
 export type PictureTheme = typeof PICTURE_THEMES[number]
@@ -21,6 +21,7 @@ export const THEMES = {
   btop: { name: { ko: '터미널', en: 'Terminal' }, scheme: 'dark', keywords: ['모니터', 'crt'] },
   machine: { name: { ko: '기계', en: 'Machine' }, scheme: 'light', keywords: ['랙', 'rack', 'cable'] },
   ink: { name: { ko: '먹', en: 'Ink' }, scheme: 'light', keywords: ['수묵화', '한지', 'brush'] },
+  lodge: { name: { ko: '심야극장', en: 'Midnight Lodge' }, scheme: 'dark', keywords: ['심야', '오컬트', '라디오', '숲', 'occult', 'radio', 'lodge'] },
 } as const satisfies Readonly<Record<ThemePreset, {
   readonly name: BilingualCopy
   readonly scheme: 'dark' | 'light' | 'system'

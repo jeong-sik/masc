@@ -24,7 +24,8 @@ import { editingPalette } from './gp-palette.mjs'
 import { scorePlayback } from './gp-playback.mjs'
 import { shell, locate } from './gp-editor-ui.mjs'
 import { writtenEntry } from './gp-entry.mjs'
-import { scoreScreen } from './gp-screen.mjs'
+import { scoreScreen, showsTab } from './gp-screen.mjs'
+import { notationFlags } from './gp-track-views.mjs'
 import { adjacentBeat, fromPlayedBeats, isBeatRange, passageName, withBeatAnchor } from './gp-beat-selection.mjs'
 import { passageTools } from './gp-passage-tools.mjs'
 import { moveToString } from './gp-transpose.mjs'
@@ -207,7 +208,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     const cursor = locate(ui, score, { ...pos, ...change, anchor: change.anchor ?? change.bar ?? previous?.anchor }, screen.tracks)
     const tab = score.tracks[cursor.track].staves[cursor.staff]
     const stringMode = ui.unit.querySelector('[value=string]')
-    stringMode.disabled = !tab.isStringed || !tab.showTablature || tab.isPercussion || ui.profile.value === 'score'
+    stringMode.disabled = !showsTab(tab, ui.profile.value)
     if (stringMode.disabled && ui.unit.value === 'string') ui.unit.value = 'bars'
     ui.paper.dataset.unit = ui.unit.value
     pos = withBeatAnchor(score, cursor, previous, change, ui.unit.value)
@@ -244,6 +245,19 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
       afterWrite?.()
     }, move)
   }
+  // A temporary screen filter can hide the very notation just enabled.
+  // Return to the saved view on that change, including undo and redo.
+  function selectEdition(previous, move) {
+    const next = archive.current
+    const index = move.track ?? pos.track
+    const id = next.tree.order[index]
+    if (id !== undefined && next.tree.parts.get(id) === previous.tree.parts.get(id)) {
+      const old = previous.score.tracks[previous.tree.order.indexOf(id)]
+      if (notationFlags(old.staves[0]) !== notationFlags(next.score.tracks[index].staves[0]))
+        ui.profile.value = 'score-tab'
+    }
+    select(move, true)
+  }
   function commit(write, move = {}, liveMix = false) {
     if (pending) return false
     const before = archive.current
@@ -253,7 +267,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
       write()
       if (liveMix && archive.current !== before) liveEdits.add(archive.current.id)
       report('기보에 반영했습니다.')
-      select(move, true)
+      selectEdition(before, move)
       if (liveMix) {
         try { rehearsal.change() }
         catch (error) { fail(error) }
@@ -273,13 +287,13 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
       return
     }
     try {
-      const previous = archive.current.id
+      const previous = archive.current
       rememberCursor()
       archive[step]()
-      if (previous === archive.current.id) return
-      const live = liveEdits.has(step === 'undo' ? previous : archive.current.id)
+      if (previous.id === archive.current.id) return
+      const live = liveEdits.has(step === 'undo' ? previous.id : archive.current.id)
       if (!live) stop()
-      select(positions.get(archive.current.id) ?? {}, true)
+      selectEdition(previous, positions.get(archive.current.id) ?? {})
       if (live) rehearsal.change()
       report(step === 'undo' ? '실행을 취소했습니다.' : '다시 실행했습니다.')
     } catch (error) { fail(error) }
@@ -462,7 +476,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     try {
       printing = openGpPrint(host, {
         bridge, tree: archive.current.tree, score: archive.current.score, track: pos.track,
-        tracks: screen.tracks(), profile: ui.profile.value, title: name(),
+        tracks: screen.tracks(), title: name(),
         selection: pos.bar === pos.anchor ? null : selectedBars(pos),
         closed() { printing = null; updateInstrument(); if (active()) ui.print.focus() },
       })

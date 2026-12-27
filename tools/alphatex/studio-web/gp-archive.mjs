@@ -22,6 +22,11 @@ const xmlOf = (bytes, parts) => gpTree(new DOMParser().parseFromString(decoder.d
 const bytesOf = doc => encoder.encode(new XMLSerializer().serializeToString(doc))
 const hasExpression = ({ notes, drums, tracks }) => notes.length || drums.length || tracks.length
 
+function studioEntries({ mix, diagrams, expression }) {
+  return [[mixPath, mix.length ? mix : null], [scalePath, diagrams.length ? diagrams : null],
+    [expressionPath, hasExpression(expression) ? expression : null]]
+}
+
 function unpack(bytes, zip, limit) {
   const paths = new Set()
   let total = 0
@@ -89,8 +94,16 @@ export function openGpArchive(source, { engine, zip, harmony = new Map() }) {
   if (input && (input.masterBars.length !== state.score.masterBars.length || input.tracks.length !== state.score.tracks.length))
     throw new Error('GP로 옮기는 동안 마디나 트랙 수가 달라졌습니다. 원본을 확인하세요.')
 
+  // Compare the editor's own projection, not the formatting, extra fields
+  // or order of a file's JSON. Even an explicit empty entry is an attachment.
+  const originalSettings = new Map()
+  for (const [name, rows] of studioEntries({ mix: state.mix, diagrams: scaleRows(state.tree),
+    expression: expressionRows(state.tree) })) {
+    if (files[name]) originalSettings.set(name, JSON.stringify(rows))
+  }
+
   function candidate(xml, detail, previous) {
-    const { id, views, choices, mix, diagrams, expression } = detail
+    const { id, views, choices, savedXml } = detail
     const tree = bindHarmony(xmlOf(xml, detail.parts ?? previous.tree.parts), choices)
     const packed = { ...files, [path]: xml }
     delete packed[inputPath]
@@ -99,10 +112,10 @@ export function openGpArchive(source, { engine, zip, harmony = new Map() }) {
     // alphaTab inflates every entry, even ones it doesn't use. Its decoder
     // requires both branches of a distance tree. Tiny JSON records can
     // legitimately have only one distance code, so store them verbatim.
-    const sound = hasExpression(expression) ? expression : null
-    for (const [name, rows] of [[mixPath, mix.length ? mix : null], [scalePath, diagrams.length ? diagrams : null],
-      [expressionPath, sound]]) {
-      if (rows) packed[name] = extra[name] = encoder.encode(JSON.stringify(rows))
+    for (const [name, rows] of studioEntries(detail)) {
+      const json = JSON.stringify(rows)
+      if (originalSettings.get(name) === json) packed[name] = extra[name] = files[name]
+      else if (rows) packed[name] = extra[name] = encoder.encode(json)
       else delete packed[name]
     }
     // An untouched GPIF (including undo) still has its exported fingerings.
@@ -115,9 +128,11 @@ export function openGpArchive(source, { engine, zip, harmony = new Map() }) {
     // Use the edit time for every entry, including the central directory.
     const pack = () => zip.zipSync(packed, { mtime: detail.modified })
     const next = snapshot(pack(), tree, id, views, extra)
-    if (previous && refreshTimers(tree, next.score, engine, previous))
+    if (!savedXml && previous && refreshTimers(tree, next.score, engine, previous))
       return candidate(bytesOf(tree.doc), { ...detail, input: undefined, parts: tree.parts, diagrams: scaleRows(tree) })
-    const pitched = detail.input ? null : writePitched(engine, zip, next)
+    // A native GP may have an unfretted staff without a Studio input file.
+    // Re-encode positions only when the editor supplied new logical XML.
+    const pitched = savedXml ? null : writePitched(engine, zip, next)
     if (pitched) {
       if (total - xml.length + pitched.xml.length + pitched.input.length > limit)
         throw new Error('GP 운지를 포함한 악보가 읽기 한도를 넘습니다.')
@@ -132,7 +147,8 @@ export function openGpArchive(source, { engine, zip, harmony = new Map() }) {
   function checkpoint() {
     return { id: state.id, compressed: state.bytes === original ? null : zip.deflateSync(state.gpif),
       parts: state.tree.parts, views: state.views, choices: harmonyOf(state.tree), mix: state.mix, measureKeys: state.measureKeys,
-      diagrams: scaleRows(state.tree), expression: state.expression, modified: state.modified, input: state.input }
+      diagrams: scaleRows(state.tree), expression: expressionRows(state.tree), modified: state.modified,
+      savedXml: true, input: state.input }
   }
   function commit(next) {
     before.push(checkpoint())
@@ -183,7 +199,7 @@ export function openGpArchive(source, { engine, zip, harmony = new Map() }) {
       const unchanged = draft.doc.isEqualNode(state.tree.doc)
       const xml = unchanged ? state.gpif : bytesOf(draft.doc)
       const next = candidate(xml, { id: serial + 1, modified: Date.now(), views, measureKeys: keys(),
-        input: unchanged ? state.input : undefined,
+        savedXml: unchanged, input: unchanged ? state.input : undefined,
         choices: harmonyOf(draft), mix: mixOf(draft), diagrams: scaleRows(draft), expression: expressionRows(draft) }, state)
       check?.(next)
       commit(next)

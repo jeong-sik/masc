@@ -6,8 +6,9 @@ const textBytes = Int16Array.BYTES_PER_ELEMENT
 const size = new Map([[flag, 1], [int, 4], [2, 4], [4, 8], [5, 8], [6, 16], [7, 4]])
 const decoder = new TextDecoder('utf-8', { fatal: true })
 const encoder = new TextEncoder()
+const invalid = key => new Error('GP 악보 스타일의 ' + key + ' 형식이나 값이 다릅니다.')
 
-function records(bytes) {
+function records(bytes, formats) {
   const source = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   let index = 0
   function take(length) {
@@ -23,29 +24,47 @@ function records(bytes) {
   for (let i = 0; i < count; i++) {
     const length = source.getUint8(take(1))
     const offset = take(length)
-    const key = decoder.decode(bytes.subarray(offset, index))
+    let key
+    try {
+      key = decoder.decode(bytes.subarray(offset, index))
+    } catch (cause) {
+      throw new Error('GP 악보 스타일의 항목 이름이 UTF-8 형식이 아닙니다.', { cause })
+    }
     if (!key || rows.has(key)) throw new Error('GP 악보 스타일에 비었거나 중복된 항목이 있습니다.')
     const type = source.getUint8(take(1))
     const width = type === string ? source.getInt16(take(textBytes)) : size.get(type)
     if (width === undefined) throw new Error('GP 악보 스타일에 길이를 알 수 없는 자료형이 있습니다.')
-    rows.set(key, { type, at: take(width) })
+    const at = take(width)
+    // The renderer silently substitutes defaults for unknown enum values
+    // and interprets any flag other than 1 as false. Check the source bytes
+    // even if the requested change concerns a different display option.
+    if (type === flag && bytes[at] > 1) throw invalid(key)
+    const allowed = formats?.get(key)
+    if (allowed) {
+      const value = type === flag ? bytes[at] === 1 : type === int ? source.getInt32(at) : undefined
+      if (!allowed.includes(value)) throw invalid(key)
+    }
+    rows.set(key, { type, at })
   }
   return { rows, end: index }
 }
 
-export function patchStyle(bytes = new Uint8Array(countBytes), edits) {
-  const { rows, end } = records(bytes)
+export function patchStyle(bytes = new Uint8Array(countBytes), edits, formats) {
+  const { rows, end } = records(bytes, formats)
   const updates = [], added = []
   let extra = 0
   for (const [key, value] of edits) {
     const row = rows.get(key)
     const type = typeof value === 'boolean' ? flag : int
+    if (type === int && (!Number.isInteger(value) || value !== (value | 0))) throw invalid(key)
+    if (formats && !formats.get(key)?.includes(value)) throw invalid(key)
     if (row) {
-      if (row.type !== type || type === flag && bytes[row.at] > 1)
-        throw new Error('GP 악보 스타일의 ' + key + ' 형식이 다릅니다.')
+      if (row.type !== type) throw invalid(key)
       updates.push({ ...row, value })
     } else {
+      if (typeof key !== 'string' || !key) throw new Error('GP 악보 스타일의 항목 이름을 확인하세요.')
       const name = encoder.encode(key)
+      if (name.length > 0xff) throw new Error('GP 악보 스타일의 항목 이름이 너무 깁니다.')
       const entry = new Uint8Array(1 + name.length + 1 + size.get(type))
       entry[0] = name.length
       entry.set(name, 1)

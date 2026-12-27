@@ -4,20 +4,29 @@ import { patchStyle } from './gp-style-binary.mjs'
 const partNames = ['숨김', '첫 단', '모든 단']
 const names = ['전체 이름', '줄인 이름']
 const side = ['가로', '세로']
+const booleans = [false, true]
+const stored = new Map()
 
 function trackNames(suffix, label) {
   const key = suffix === 'Single' ? 'singleTrackTrackNamePolicy' : 'multiTrackTrackNamePolicy'
+  const show = 'System/showTrackName' + suffix, mode = 'System/trackNameMode' + suffix
+  stored.set(show, booleans)
+  // GP modes 0 and 1 both mean the first system. Preserve the existing
+  // encoding if the musician edits another option.
+  stored.set(mode, [0, 1, 2])
   return {
     key, label, choices: partNames,
     edit(out, value) {
-      out.set('System/showTrackName' + suffix, value !== 0)
-      if (value !== 0) out.set('System/trackNameMode' + suffix, value === 1 ? 0 : 2)
+      out.set(show, value !== 0)
+      if (value !== 0) out.set(mode, value === 1 ? 0 : 2)
     },
   }
 }
 
-const option = (key, label, choices, path, convert = value => value) =>
-  ({ key, label, choices, edit: (out, value) => out.set(path, convert(value)) })
+function option(key, label, choices, path, convert = value => value) {
+  stored.set(path, choices ? Array.from(choices.keys(), convert) : booleans)
+  return { key, label, choices, edit: (out, value) => out.set(path, convert(value)) }
+}
 const flag = (key, label, path) => option(key, label, null, path)
 const shortName = (key, label, suffix) => option(key, label, names,
   'System/shortTrackNameOn' + suffix, value => value === 1)
@@ -51,7 +60,7 @@ export function notationStyle(score) {
   const bar = style.scoreConfig.barNumber
   if (staves.some(name => style[name].barNumber !== bar))
     throw new Error('보표마다 다른 마디 번호 설정은 한 값으로 저장할 수 없습니다.')
-  return Object.fromEntries(fields.map(({ key }) => [key, key === 'barNumber' ? bar : style[key]]))
+  return checkedStyle(Object.fromEntries(fields.map(({ key }) => [key, key === 'barNumber' ? bar : style[key]])))
 }
 
 export function checkedStyle(input) {
@@ -76,7 +85,7 @@ export function setStyle(input) {
     for (const { key, edit } of fields)
       if (expected[key] !== original[key]) edit(changes, expected[key])
     if (!changes.size) throw new Error('바뀐 스타일 설정이 없습니다.')
-    views[stylePath] = patchStyle(views[stylePath], changes)
+    views[stylePath] = patchStyle(views[stylePath], changes, stored)
     return next => {
       const after = notationStyle(next.score)
       for (const { key, label } of fields) if (after[key] !== expected[key])

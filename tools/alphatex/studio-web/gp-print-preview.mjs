@@ -1,25 +1,29 @@
 import { gpPrintPage } from './gp-print-layout.mjs'
 
 // A long score may contain many thousands of vector elements. Keep
-// placeholders for every page, but only mount visible sheets and the
-// one selected for export. Single-page preview still shows the SVG alone.
+// placeholders for every page. Paint the selected sheet and its immediate
+// neighbors before the observer gets its first viewport notification.
 export function pagePreview(ui, choose, fail) {
   const host = ui.preview
+  const visible = new Set()
   let book, options, observer, buttons = [], index = -1
   function reset() {
     observer?.disconnect()
+    visible.clear()
     observer = book = options = undefined
     buttons = []
     index = -1
     host.replaceChildren()
   }
-  function fill(page) {
+  function paint(page) {
     const button = buttons[page]
-    if (!button.firstElementChild) button.append(gpPrintPage(book, options, page))
+    if (!button) return
+    if (observer && !visible.has(page) && Math.abs(index - page) > 1) button.replaceChildren()
+    else if (!button.firstElementChild) button.append(gpPrintPage(book, options, page))
   }
   function observe() {
     if (typeof IntersectionObserver !== 'function') {
-      for (const page of buttons.keys()) fill(page)
+      for (const page of buttons.keys()) paint(page)
       return
     }
     const watch = new IntersectionObserver(entries => {
@@ -27,8 +31,9 @@ export function pagePreview(ui, choose, fail) {
       try {
         for (const entry of entries) {
           const page = Number(entry.target.dataset.sheet)
-          if (entry.isIntersecting) fill(page)
-          else if (page !== index) entry.target.replaceChildren()
+          if (entry.isIntersecting) visible.add(page)
+          else visible.delete(page)
+          paint(page)
         }
       } catch (error) { fail(error) }
     }, { root: host, rootMargin: '50%' })
@@ -76,8 +81,9 @@ export function pagePreview(ui, choose, fail) {
       previous.removeAttribute('aria-current')
       previous.tabIndex = -1
     }
+    const old = index
     index = page
-    fill(page)
+    for (const i of [old - 1, old, old + 1, page - 1, page, page + 1]) paint(i)
     const button = buttons[page]
     button.tabIndex = 0
     button.setAttribute('aria-current', 'page')

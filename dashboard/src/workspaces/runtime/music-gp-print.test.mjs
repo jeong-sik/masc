@@ -343,6 +343,7 @@ it('selects a page in a horizontal strip and grid and downloads precisely the se
   const selected = () => pages.querySelector('[aria-current=page] svg')
   change('view', 'row')
   expect(bars(selected())).toEqual(bars(second))
+  expect(pages.querySelectorAll('svg').length).toBeGreaterThan(1)
   expect(pages.querySelectorAll('button').length).toBeGreaterThan(2)
   change('view', 'grid')
   expect(bars(selected())).toEqual(bars(second))
@@ -361,6 +362,42 @@ it('selects a page in a horizontal strip and grid and downloads precisely the se
     .toBe(last.querySelector('[data-page-text=number]').textContent)
   change('view', 'page')
   expect(bars(await preview())).toEqual(bars(last))
+})
+
+it('keeps the selected system during layout edits and ignores a former grid viewport after it closes', async () => {
+  const { press, field, change, preview } = editor(10)
+  change('layout', '1')
+  change('paper', 'A5')
+  change('orientation', 'landscape')
+  change('staff', 10)
+  press('all')
+  await preview()
+  const changes = []
+  vi.stubGlobal('IntersectionObserver', class {
+    constructor(callback) { changes.push(callback) }
+    observe() {}
+    disconnect() {}
+  })
+  change('view', 'grid')
+  const host = field('preview')
+  const old = [...host.querySelectorAll('button')].at(-1)
+  expect(old.querySelector('svg')).toBeNull()
+  changes[0]([{ target: old, isIntersecting: true }])
+  expect(bars(old).at(-1)).toBe(10)
+  changes[0]([{ target: old, isIntersecting: false }])
+  expect(old.querySelector('svg')).toBeNull()
+  host.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }))
+  const first = bars(old)[0]
+  change('header', '쪽 %PAGE%')
+  await nextFrame()
+  const selected = host.querySelector('[aria-current=page]')
+  expect(bars(selected)).toContain(first)
+  expect(selected.querySelector('[data-page-text=header]').textContent).toContain('쪽')
+  change('view', 'page')
+  const current = host.firstElementChild
+  changes[0]([{ target: old, isIntersecting: true }])
+  expect(host.firstElementChild).toBe(current)
+  expect(bars(current)).toContain(first)
 })
 
 it('inserts a credit token where the cursor is and allows hiding the automatic page number', async () => {

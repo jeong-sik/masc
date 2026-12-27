@@ -12,7 +12,7 @@ export function rowTransfer(source, target) {
     const original = source.row(table, id)
     if (!original) throw new Error('복사할 기보의 연결을 찾지 못했습니다.')
     if (shared.has(original)) return shared.get(original)
-    const node = target.create(table, original), next = attr(node, 'id')
+    const node = target.create(table, original, source), next = attr(node, 'id')
     if (table !== 'Bars' && table !== 'Voices') shared.set(original, next)
     for (const key of links[table]) {
       if (key === 'Rhythms') {

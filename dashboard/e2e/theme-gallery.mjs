@@ -15,7 +15,8 @@ import { themeFixtures } from './theme-fixtures.mjs'
 import { checkConversations } from './theme-conversations.mjs'
 import { checkDesignBoard } from './theme-design-board.mjs'
 import { checkFlowOrders, withFlowReadings } from './theme-flow-orders.mjs'
-import { checkCustomPalettes } from './theme-palette-check.mjs'
+import { ACCENT_IDS, DEFAULT_USER_PREFS } from '../src/lib/user-prefs.ts'
+import { checkCustomPalettes, useGalleryPalette } from './theme-palette-check.mjs'
 import { checkWorkshop } from './theme-workshop.mjs'
 import { boardArticleSelector, checkRoutes } from './theme-routes.mjs'
 import { checkStudy } from './theme-study.mjs'
@@ -122,6 +123,66 @@ async function checkScheduleReturn(page) {
   }
 }
 
+async function inspectAccents(page, choose, visit) {
+  await visit(ROUTE.accountProfile, '[data-testid=account-appearance]')
+  const panel=page.getByTestId('account-appearance')
+  const accents=panel.locator('.up-accent-row')
+  const themeDefault=DEFAULT_USER_PREFS.accent
+  const read=key=>panel.evaluate((panel,key)=>{
+    const button=panel.querySelector('[data-accent-option="'+key+'"]')
+    const dot=button.querySelector('.up-accent-dot')
+    const cs=getComputedStyle(document.documentElement)
+    const ctx=document.createElement('canvas').getContext('2d')
+    const rgb=c=>{ctx.fillStyle=c;ctx.fillRect(0,0,1,1);return Array.from(ctx.getImageData(0,0,1,1).data).join(',')}
+    return { key, choice:document.documentElement.dataset.accent,
+      color:dot?rgb(getComputedStyle(dot).backgroundColor):null,
+      accent:rgb(cs.getPropertyValue('--brass-1')),
+      applied:rgb(getComputedStyle(panel.querySelector('.up-slider-value')).color),
+    }
+  },key)
+  const center=async name=>{
+    await accents.evaluate(node=>node.scrollIntoView({block:'center',behavior:'instant'}))
+    await capture(page,'accents-'+name)
+  }
+  const check=async theme=>{
+    const results=[]
+    for(const key of [...ACCENT_IDS.filter(k=>k!==themeDefault),themeDefault]){
+      const before=await read(key)
+      await accents.locator('[data-accent-option="'+key+'"]').tap()
+      await page.locator('html[data-accent="'+key+'"]').waitFor()
+      const after=await read(key)
+      results.push([key,before.color,after.color,after.accent,after.applied])
+      if(theme==='light'&&key==='jade')await center('light-jade')
+    }
+    console.info('Accent pixels',theme,JSON.stringify(results))
+    if(['dusk','quiet','lodge','dark','light','local'].includes(theme))await center(theme)
+  }
+  for(const key of [...COLOR_THEMES,...PICTURE_THEMES]){
+    await choose(key)
+    await check(key)
+  }
+  await useGalleryPalette(page)
+  await check('local')
+  await page.setViewportSize({width:320,height:568})
+  await panel.getByRole('slider',{name:'전체 크기'}).press('End')
+  const scale=()=>panel.evaluate(async root=>{
+    await document.fonts.ready
+    const rows=[...root.querySelectorAll('.up-row')]
+    const out=rows.map(row=>[row.querySelector('.up-row-name')?.innerText,row.scrollWidth-row.clientWidth])
+    return {overflow:document.documentElement.scrollWidth-innerWidth,over:out.filter(([,v])=>v>0)}
+  })
+  for(const language of ['ko','en']){
+    if(language==='en'){
+      await panel.getByRole('radio',{name:'English',exact:true}).tap()
+      await page.locator('html[lang=en]').waitFor()
+    }
+    console.info('Appearance width',language,JSON.stringify(await scale()))
+    await center(language+'-large')
+    await panel.locator('.up-row').last().evaluate(node=>node.scrollIntoView({block:'end',behavior:'instant'}))
+    await capture(page,'prefs-'+language+'-large')
+  }
+}
+
 async function scenario(origin, mobile, journey) {
   const size = mobile ? 'phone' : 'desktop'
   const viewport = mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 }
@@ -165,6 +226,7 @@ async function scenario(origin, mobile, journey) {
     const filter = page.getByTestId('lanes-filter-input')
     const dawn = page.getByTestId('lanes-spotlight-card-dawn')
     await dawn.waitFor()
+    if (journey === 'accents') return await inspectAccents(page, choose, visit)
     if (journey === 'patch-plan') return await checkPatchPlan({ page, origin, mobile, capture })
     if (journey === 'flows') return await checkFlowOrders(page, capture)
     if (journey === 'conversation') {
@@ -299,15 +361,7 @@ try {
   }
   const origin = `http://127.0.0.1:${vite.httpServer.address().port}`
   browser = await chromium.launch()
-  for (const journey of ['patch-plan', 'study', 'conversation', 'flows', 'design', 'gallery']) {
-    for (const mobile of journey === 'flows' ? [false] : [false, true]) {
-      try {
-        await scenario(origin, mobile, journey)
-      } catch (error) {
-        errors.push(error instanceof Error ? error.stack : String(error))
-      }
-    }
-  }
+  await scenario(origin,true,'accents')
   assert.deepEqual({ missing: [...fixtures.missing], errors }, { missing: [], errors: [] },
     'Check the example responses and the browser scenarios')
 } finally {

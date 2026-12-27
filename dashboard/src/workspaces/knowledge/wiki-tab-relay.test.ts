@@ -942,7 +942,7 @@ describe('WikiTab Relay index', () => {
     if (next === 'change address') {
       fill('Slug', 'page-003')
       expect(container.querySelector('.kn-conflict-box')).toBeNull()
-      expect(form.queryByRole('button', { name: /Rebase & Retry/ })).toBeNull()
+      expect(form.queryByRole('button', { name: /내 수정본 저장/ })).toBeNull()
       expect(inputs).toHaveLength(2)
     }
   })
@@ -981,13 +981,14 @@ describe('WikiTab Relay index', () => {
     expect(attempted).toHaveLength(0)
   })
 
-  it.each(['finish', 'keep typing'])('retains an incomplete draft and retries a create conflict with the server revision and SHA (%s)', async (mode) => {
+  it.each(['finish', 'keep typing', 'open server version', 'keep other draft'])('retains an incomplete draft and resolves a create conflict (%s)', async (mode) => {
+    const anotherDraft = mode === 'keep other draft'
     const saveInputs: Fixture[] = []
     let detailCalls = 0
     globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const call = parseGraphql(input, init)
       if (call?.op === 'WikiTabIndexQuery') {
-        return Promise.resolve(jsonResponse({ data: { wikiIndex: indexPayload([], false) } }))
+        return Promise.resolve(jsonResponse({ data: { wikiIndex: indexPayload(anotherDraft ? [wikiPage(1)] : [], false) } }))
       }
       if (call?.op === 'WikiPageDetailQuery') {
         detailCalls += 1
@@ -1028,6 +1029,11 @@ describe('WikiTab Relay index', () => {
     }) as typeof fetch
 
     await mount()
+    const form = within(container)
+    if (anotherDraft) {
+      fireEvent.click(form.getByRole('button', { name: '편집' }))
+      fireEvent.input(form.getByLabelText('Markdown 본문 편집기'), { target: { value: 'Unsaved in the original tab' } })
+    }
     const create = [...container.querySelectorAll<HTMLButtonElement>('button')]
       .find((button) => button.textContent?.includes('+ 새 페이지'))!
     act(() => create.click())
@@ -1072,8 +1078,19 @@ describe('WikiTab Relay index', () => {
       expectedSha256: null, expectedRevision: null,
     }])
 
-    const retry = [...container.querySelectorAll<HTMLButtonElement>('button')]
-      .find((button) => button.textContent?.includes('Rebase & Retry'))!
+    if (anotherDraft || mode === 'open server version') {
+      fireEvent.click(form.getByRole('button', { name: /다시 불러오기|같은 주소의 초안 열기/ }))
+      await settle()
+      const expected = anotherDraft ? 'Unsaved in the original tab' : 'Body of page-001'
+      expect(form.getByTestId('doc-tab-page-001').getAttribute('aria-selected')).toBe('true')
+      expect(form.getByDisplayValue(expected)).toBe(form.getByLabelText('Markdown 본문 편집기'))
+      fireEvent.click(form.getByTestId('doc-tab-__new__'))
+      await settle()
+      expect(form.getByDisplayValue('Local body')).toBe(form.getByLabelText('Markdown 본문 편집기'))
+      expect(saveInputs).toHaveLength(1)
+      return
+    }
+    const retry = form.getByRole('button', { name: /내 수정본 저장/ })
     act(() => retry.click())
     if (mode === 'keep typing') fireEvent.input(body, { target: { value: 'Another paragraph' } })
     await settle()

@@ -1,5 +1,6 @@
 // A question of the design studio on the screen: from what to look for to the answer that leaves.
 import assert from 'node:assert/strict'
+import { devices } from 'playwright'
 import { designQuestionLink } from '../src/routes/paths.ts'
 import { aDraft, aRound, designStudio, sha256 } from '../src/test-support/design-worker.ts'
 import { graphqlOperation } from '../src/test-support/graphql-request.ts'
@@ -167,6 +168,14 @@ export async function checkDesignQuestion({ page, origin, size, capture }) {
     await words.fill(written)
     assert(await inSight(handIn), 'The words must leave the button that hands them in within the window')
     await keep('words')
+    if (size === 'phone') {
+      // The browser of a phone keeps a part of the screen for its own bars.
+      const screen = page.viewportSize()
+      await page.setViewportSize(devices['iPhone 14'].viewport)
+      assert(await inSight(handIn), 'A short window must keep the button that hands them in, too')
+      await keep('short')
+      await page.setViewportSize(screen)
+    }
     console.info(size, 'design question', what, { ready: ready[what],
       hand: await hand.evaluate(({ scrollHeight, clientHeight }) => ({ scrollHeight, clientHeight })) })
 

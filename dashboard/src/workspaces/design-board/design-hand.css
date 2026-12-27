@@ -216,6 +216,29 @@ button.db-strap {
   position: absolute;
 }
 
+/* With the sentences there can be more here than the window of a phone's browser has room for. The words and 「맡기기」
+   then stay at the foot, and the rest scrolls under them. In a grid they could not leave their row, so this is a column. */
+@container db-room (width < 1000px) {
+  .db-hand:has(> .db-ready-lines) {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .db-hand:has(> .db-ready-lines) > * {
+    flex: none;
+  }
+
+  /* The 5px are for the ring of the focus, here too. */
+  .db-ready-lines ~ .db-say {
+    position: sticky;
+    z-index: 3;
+    bottom: 0;
+    margin: calc(-1 * var(--sp-3)) calc(-1 * var(--db-side)) -5px;
+    padding: var(--sp-3) var(--db-side) 5px;
+    background: var(--db-beam);
+  }
+}
+
 /* ── The answer that stands ── */
 
 .db-verdict {

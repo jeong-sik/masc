@@ -8,10 +8,10 @@ none of the drafts. So the first draft shows the thing as it is, and the others 
 | What there is | What to do |
 |---|---|
 | A screen that runs, here or at an address | Take it as it stands: see below |
-| A page as a file | `design_import` with `"from": "page"`. Its styles have to stand in it |
+| A page as a file in your workspace | `keeper_artifact_transfer` with `export` gives you its `artifact`, and `design_import` with `"from": "page"` takes that. Its styles have to stand in it |
 | A repository | Style sheets, tokens and themes give a foundation: `from` is `css`, `tokens`, `tailwind` or `design.md`. How its parts lie on a screen only the screen shows: find out where it runs |
-| A screenshot | Draw after it, and say so in `note` and to the person. Ask for the address or the file all the same |
-| None of these | Say so before you draw, and say what you need: an address, a sign-in, a file or a screenshot. Draw unseen only if the person wants that |
+| A screenshot | Draw after it, and say so in `note` and to the person. Ask for the address all the same |
+| None of these | Say so before you draw, and say what you need: an address, a sign-in or a screenshot. A page itself cannot be attached to a chat. Draw unseen only if the person wants that |
 
 ## Take a screen that runs
 
@@ -27,16 +27,13 @@ none of the drafts. So the first draft shows the thing as it is, and the others 
    It sends nothing anywhere, and leaves out what stands in fields for passwords. Read `about`: it names what is missing.
 5. `masc_browser_read` with `mode` `downloads`. The row of `page-1440.html` has a `sha256` under `artifact`. If it is still
    `pending`, read once more.
-6. `keeper_artifact_transfer` twice: `materialize` with that `artifact` and a `path`, then `to_storage` with that `path` and
-   the `storage` that Design Studio reads. `storage_list` names those that you have.
-7. `design_import` with `"from": "page"` and the name of the file as `file`.
+6. `design_import` with `"from": "page"` and that `sha256` as `artifact`. masc hands the file over: do not write it out.
 
 ## When something is in the way
 
 | What happens | What to do |
 |---|---|
-| The file has more than 1,048,576 `bytes` | Write `room = 0` for `room = 400000` in the script. Grey fields then stand for the pictures |
-| `This installation has no shared folder` | The operator names one with `--folder` and gives you the same folder as a storage. Tell them. A page of a few hundred lines goes as `text`; for a larger one draw after the screenshot, and say so |
+| `design_import` says that the file is too large | Write `room = 0` for `room = 400000` in the script. Grey fields then stand for the pictures |
 | A part is missing or grey, and it matters | `about` says why: another origin, a frame, a shadow root, too large. What stood beside a shadow root may have moved, since what it drew is gone. A list that was scrolled begins at its top again. Draw such parts after the screenshot |
 | `about` counts names with their value of now in place | Those lines keep the colours of the theme that you took. Look at the import in the other theme too, and mend what stands out |
 | Letters look different | Font files stay behind. Name the family in the foundation, or the nearest one that you have |

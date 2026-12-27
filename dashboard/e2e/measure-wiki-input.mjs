@@ -10,6 +10,10 @@ const beforeHook = "import { useEffect, useMemo, useRef, useState } from 'react'
 const hook = resolve('src/workspaces/knowledge/use-wiki-comparison.ts')
 const order = ['before', 'after']
 const cases = ['separate', 'headings', 'near', 'moved', 'short']
+// The first run typed without a delay. Use the same documents and record the
+// actual input timestamps separately from the requested inter-key interval.
+const delay = 100
+const rounds = 6
 const workerPaths = new Map()
 const services = new Map()
 const browser = await chromium.launch({ channel: 'chrome', headless: true })
@@ -47,7 +51,7 @@ try {
   assert.notEqual(workerPaths.get('before'), workerPaths.get('after'))
   console.log('WIKI_BUILDS ' + JSON.stringify(Object.fromEntries(workerPaths)))
   for (const shape of cases) {
-    for (let round = 1; round <= 10; round++) {
+    for (let round = 1; round <= rounds; round++) {
       const sequence = round % 2 ? [0, 1] : [1, 0]
       for (const variant of sequence) {
         const mode = order[variant]
@@ -92,7 +96,7 @@ try {
               const comparison = document.querySelector('.kn-diff-box').textContent
               if (!comparison.includes('abcdefgh')) return
               const end = performance.now()
-              window.burst = { results, jobs,
+              window.burst = { results, jobs, inputs: starts.map(now => now - starts[0]),
                 lastInput: starts[7] - starts[0], lastToReady: end - starts[7],
                 total: end - starts[0], focused: document.activeElement === el,
                 fallback: comparison.includes('이 창에서 비교합니다.'),
@@ -104,7 +108,7 @@ try {
             })
           })
           const start = await sample()
-          await page.keyboard.type('abcdefgh')
+          await page.keyboard.type('abcdefgh', { delay })
           await page.waitForFunction(() => Boolean(window.burst))
           const end = await sample()
           const ms = name => +((end[name] - start[name]) * 1000).toFixed(1)
@@ -120,7 +124,8 @@ try {
           assert.equal(state.times.fallback, false)
           assert.equal(workers, 1)
           assert.deepEqual(state.request, { matched: true, version: 9, hash: 'other', prefix: 'abcdefgh' })
-          console.log('WIKI_RENDER ' + JSON.stringify({ shape, mode, round, browser: browser.version(), workers, layout, style, script, ...state }))
+          assert.equal(state.times.inputs.length, 8)
+          console.log('WIKI_PACE ' + JSON.stringify({ delay, shape, mode, round, browser: browser.version(), workers, layout, style, script, ...state }))
         } finally {
           await context.close()
         }

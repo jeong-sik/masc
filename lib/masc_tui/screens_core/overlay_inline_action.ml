@@ -88,6 +88,9 @@ let inline_action_title ~lang ~knowledge (kind : Nav.inline_action_kind) =
   | Nav.Task_cancel id ->
       Say.resolve lang
         (Say.make ~ko:("Task 취소 · " ^ id) ~en:("Cancel Task · " ^ id))
+  | Nav.Goal_measure_form { goal_id; _ } ->
+      Say.resolve lang
+        (Say.make ~ko:("측정 기록 · " ^ goal_id) ~en:("Record measurement · " ^ goal_id))
   | Nav.Goal_drop id ->
       Say.resolve lang
         (Say.make ~ko:("Goal 중단 · " ^ id) ~en:("Drop Goal · " ^ id))
@@ -456,6 +459,7 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     | Nav.Harness_overrule _
     | Nav.Task_cancel _
     | Nav.Goal_drop _
+    | Nav.Goal_measure_form _
     | Nav.Schedule_form
     | Nav.Connector_form
     | Nav.Repo_add_form
@@ -570,6 +574,7 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
       | Nav.Harness_overrule _
       | Nav.Task_cancel _
       | Nav.Goal_drop _
+      | Nav.Goal_measure_form _
       | Nav.Schedule_form
       | Nav.Connector_form
       | Nav.Repo_add_form
@@ -787,6 +792,7 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
       | Nav.Harness_overrule _
       | Nav.Task_cancel _
       | Nav.Goal_drop _
+      | Nav.Goal_measure_form _
       | Nav.Schedule_form
       | Nav.Connector_form
       | Nav.Repo_add_form
@@ -868,6 +874,7 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                 | Nav.Harness_overrule _
                 | Nav.Task_cancel _
                 | Nav.Goal_drop _
+                | Nav.Goal_measure_form _
                 | Nav.Schedule_form
                 | Nav.Repo_add_form
                 | Nav.Board_comment _
@@ -1116,6 +1123,7 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                 | Nav.Harness_overrule _
                 | Nav.Task_cancel _
                 | Nav.Goal_drop _
+                | Nav.Goal_measure_form _
                 | Nav.Schedule_form
                 | Nav.Repo_add_form
                 | Nav.Board_comment _

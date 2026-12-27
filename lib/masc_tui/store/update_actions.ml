@@ -167,6 +167,12 @@ let rec execute_action ~now (m : Model.t) action =
   | Keymap.Delete_selected -> Update_action_requests.delete_selected ~now m
   | Keymap.Link_task_goal -> Update_action_requests.link_task_goal ~now m
   | Keymap.Block_goal -> block_selected_goal ~now m
+  | Keymap.Record_goal_measurement ->
+      if not (Pane_focus.goal_action_focused m) then (m, [])
+      else (
+        match Work_decisions.goal_measure_target m with
+        | Ok target -> Nav_forms.open_inline_modal m (Nav.Goal_measure_form target)
+        | Error reason -> (Model.with_toast ~now ~level:Model.Toast_warning reason m, []))
   | Keymap.Keeper_wake_or_online -> Update_action_requests.keeper_wake_or_online ~now m
   | Keymap.Keeper_stop_armed -> Update_action_requests.keeper_stop_armed ~now m
   | Keymap.Quit_app -> Update_action_focus.quit_app ~now m

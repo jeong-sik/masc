@@ -85,6 +85,7 @@ let run ~now m (action : Keymap.action) =
   | Keymap.Delete_selected
   | Keymap.Link_task_goal
   | Keymap.Block_goal
+  | Keymap.Record_goal_measurement
   | Keymap.Keeper_wake_or_online
   | Keymap.Keeper_stop_armed ->
       (m, [])

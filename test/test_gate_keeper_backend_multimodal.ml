@@ -9,6 +9,19 @@ let stored_source ~media_type raw =
   | Ok stored -> Agent_core.Types.Stored stored
   | Error error -> failwith (Agent_core.Error.to_string (Agent_core.Error.Media error))
 
+(* The text that names an attached file to the model. A picture and a text
+   file are named in the same form. *)
+let file_label ~name ~attachment_id ~media_type ~bytes =
+  "User-provided attachment metadata: "
+  ^ Yojson.Safe.to_string
+      (`Assoc
+        [ "kind", `String "user_attachment"
+        ; "name", `String name
+        ; "attachment_id", `String attachment_id
+        ; "media_type", `String media_type
+        ; "bytes", `Int bytes
+        ])
+
 (* A payload that does not decode is the sender's error; a store that cannot
    keep a valid payload is the store's, so the two arrive as different
    errors and the operation fails as a store failure, not as bad input. *)
@@ -75,15 +88,124 @@ let test_keeper_multimodal_input_converts_user_blocks_to_agent_core_blocks () =
   with
   | Ok
       [
+        Agent_core.Types.Text label;
         Agent_core.Types.Image { media_type; source = Agent_core.Types.Stored stored };
         Agent_core.Types.Text text;
       ] ->
+      check string "the picture is named right before it"
+        (file_label ~name:"screen.png" ~attachment_id:"att-img" ~media_type:"image/png"
+           ~bytes:(String.length "abc123"))
+        label;
       check string "media type" "image/png" media_type;
       check bool "the store holds the decoded attachment" true
         (media_store.get stored = Ok "abc123");
       check string "text" "describe this" text
-  | Ok _ -> fail "expected image then text AGENT_CORE blocks"
+  | Ok _ -> fail "expected the picture's name, the picture, then the text"
   | Error err -> fail ("expected AGENT_CORE block conversion: " ^ err)
+
+(* The label counts the picture itself, because the size its sender gives can
+   be wrong or missing. Base64 pads each of these three lengths differently. *)
+let test_a_picture_is_named_with_its_own_size () =
+  let media =
+    { Keeper_multimodal_input.attachment_id = "att-img"; name = "screen.png"
+    ; mime_type = "image/png"; size = Some 1024 }
+  in
+  List.iter
+    (fun raw ->
+       let attachment =
+         { K.id = "att-img"; att_type = Attachment_store.Image; name = "screen.png"; size = 1024
+         ; mime_type = "image/png"; data = "data:image/png;base64," ^ Base64.encode_string raw
+         ; width = None; height = None }
+       in
+       match
+         to_agent_core_blocks ~media_store:test_media_store ~attachments:[ attachment ]
+           [ Keeper_multimodal_input.User_image (Attached media) ]
+       with
+       | Ok [ Agent_core.Types.Text label; Agent_core.Types.Image _ ] ->
+           check string "the size is the picture's"
+             (file_label ~name:"screen.png" ~attachment_id:"att-img" ~media_type:"image/png"
+                ~bytes:(String.length raw))
+             label
+       | Ok _ -> fail "expected the picture's name and the picture"
+       | Error err -> fail ("expected the picture to convert: " ^ err))
+    [ "abc123"; "abc1234"; "abc12345" ]
+
+(* Two stored pictures in one message, one sent as an image and one as a file.
+   Each is named by the id the store has it under, so a tool that takes a
+   stored file can be given either one in the turn it came with. *)
+let test_stored_pictures_are_named_in_their_order () =
+  let base_path = Unix.realpath (Filename.temp_dir "chat-pictures-" "") in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) @@ fun () ->
+  let store = Attachment_store.create ~base_path in
+  let upload ~filename ~shade =
+    let bytes =
+      match Rgb_png.encode ~width:4 ~height:4 ~rgb:(String.make (4 * 4 * 3) shade) with
+      | Ok png -> png
+      | Error detail -> fail detail
+    in
+    match
+      Attachment_store.put ~declared_mime:"image/png" ~filename
+        ~origin:Attachment_store.User_upload ~created_by:"user"
+        ~retention:Attachment_store.Durable store ~bytes
+    with
+    | Ok meta -> meta, bytes
+    | Error error -> fail (Attachment_store.put_error_to_string error)
+  in
+  let beach, beach_bytes = upload ~filename:"beach.png" ~shade:'\x40' in
+  let forest, forest_bytes = upload ~filename:"forest.png" ~shade:'\x80' in
+  let media (meta : Attachment_store.meta) : Keeper_multimodal_input.user_media_block =
+    { attachment_id = meta.id; name = ""; mime_type = ""; size = None }
+  in
+  let label ~name (meta : Attachment_store.meta) =
+    file_label ~name ~attachment_id:meta.id ~media_type:"image/png" ~bytes:meta.bytes
+  in
+  let words = "make a poster of these" in
+  let media_store = Agent_core.History.Memory_store.create () in
+  let blocks =
+    match
+      Keeper_multimodal_input.to_agent_core_blocks ~base_path ~media_store ~attachments:[]
+        [ Keeper_multimodal_input.User_text words
+        ; Keeper_multimodal_input.User_image (Attached (media beach))
+        ; Keeper_multimodal_input.User_attachment (media forest)
+        ]
+    with
+    | Ok blocks -> blocks
+    | Error error -> fail (Keeper_multimodal_input.input_error_to_string error)
+  in
+  let seen = function
+    | Agent_core.Types.Text text -> text
+    | Agent_core.Types.Image { source = Agent_core.Types.Stored stored; _ } ->
+        (match media_store.get stored with
+         | Ok raw when String.equal raw beach_bytes -> "the beach"
+         | Ok raw when String.equal raw forest_bytes -> "the forest"
+         | Ok _ | Error _ -> fail "expected only the pictures that were sent")
+    | _ -> fail "expected only words and pictures"
+  in
+  check (list string) "every picture follows its own name"
+    [ words
+    ; label ~name:"beach.png" beach
+    ; "the beach"
+    ; label ~name:"forest.png" forest
+    ; "the forest"
+    ]
+    (List.map seen blocks);
+  (* An official client takes a turn's pictures apart from its words, so there
+     the order alone says which name belongs to which picture. *)
+  match
+    Keeper_official_client_host.text_and_images_of_blocks ~media_store ~runtime_label:"Codex"
+      ~field:"goal_blocks" blocks
+  with
+  | Error error -> fail (Agent_core.Error.to_string error)
+  | Ok (prompt, images) ->
+      check string "the names keep their order"
+        (String.concat "\n"
+           [ words; label ~name:"beach.png" beach; label ~name:"forest.png" forest ])
+        prompt;
+      check (list string) "the pictures keep the same order"
+        [ Base64.encode_string beach_bytes; Base64.encode_string forest_bytes ]
+        (List.map
+           (fun (image : Runtime_official_client_tool.image_input) -> image.base64_data)
+           images)
 
 (* Each media kind string must select its own constructor. The parser used
    to pick the constructor by re-matching a string behind an unreachable
@@ -348,18 +470,9 @@ let test_keeper_multimodal_input_names_text_documents_for_the_reader () =
            ; Agent_core.Types.Document
                { media_type; source = Agent_core.Types.Stored stored }
            ] ->
-           let metadata =
-             Yojson.Safe.to_string
-               (`Assoc
-                 [ "kind", `String "user_attachment"
-                 ; "name", `String "notes.md"
-                 ; "attachment_id", `String "att-doc"
-                 ; "media_type", `String mime_type
-                 ; "bytes", `Int (String.length body)
-                 ])
-           in
            check string (mime_type ^ " naming block")
-             ("User-provided attachment metadata: " ^ metadata)
+             (file_label ~name:"notes.md" ~attachment_id:"att-doc" ~media_type:mime_type
+                ~bytes:(String.length body))
              naming;
            check string (mime_type ^ " stays a document") mime_type media_type;
            check bool (mime_type ^ " the store holds the text") true
@@ -464,11 +577,14 @@ let test_keeper_multimodal_input_accepts_mixed_case_data_url () =
     to_agent_core_blocks ~media_store ~attachments
       [ Keeper_multimodal_input.User_image (Attached media) ]
   with
-  | Ok [ Agent_core.Types.Image { media_type; source = Agent_core.Types.Stored stored } ] ->
+  | Ok
+      [ Agent_core.Types.Text _
+      ; Agent_core.Types.Image { media_type; source = Agent_core.Types.Stored stored }
+      ] ->
       check string "media type" "image/png" media_type;
       check bool "the store holds the decoded attachment" true
         (media_store.get stored = Ok "abc123")
-  | Ok _ -> fail "expected image AGENT_CORE block"
+  | Ok _ -> fail "expected the picture's name and the picture"
   | Error err -> fail ("expected mixed-case data URL conversion: " ^ err)
 
 let test_keeper_multimodal_input_normalizes_inferred_data_url_mime () =
@@ -499,11 +615,18 @@ let test_keeper_multimodal_input_normalizes_inferred_data_url_mime () =
     to_agent_core_blocks ~media_store ~attachments
       [ Keeper_multimodal_input.User_image (Attached media) ]
   with
-  | Ok [ Agent_core.Types.Image { media_type; source = Agent_core.Types.Stored stored } ] ->
+  | Ok
+      [ Agent_core.Types.Text label
+      ; Agent_core.Types.Image { media_type; source = Agent_core.Types.Stored stored }
+      ] ->
+      check string "the name gives the inferred type"
+        (file_label ~name:"screen.png" ~attachment_id:"att-img" ~media_type:"image/png"
+           ~bytes:(String.length "abc123"))
+        label;
       check string "media type" "image/png" media_type;
       check bool "the store holds the decoded attachment" true
         (media_store.get stored = Ok "abc123")
-  | Ok _ -> fail "expected image AGENT_CORE block"
+  | Ok _ -> fail "expected the picture's name and the picture"
   | Error err -> fail ("expected inferred data URL MIME conversion: " ^ err)
 
 let test_keeper_multimodal_input_rejects_mismatched_data_url_mime () =
@@ -609,7 +732,7 @@ let test_keeper_stream_args_preserve_user_blocks () =
   check int "attachments" 1
     (List.length
        (Keeper_invocation_contract.direct_message_attachments direct_message));
-  check int "AGENT_CORE blocks validated at boundary" 2
+  check int "the words, the picture's name and the picture are validated at the boundary" 3
     (Keeper_invocation_contract.direct_message_user_agent_core_blocks direct_message
      |> Option.map List.length
      |> Option.value ~default:0)
@@ -813,6 +936,10 @@ let suites =
             test_keeper_multimodal_input_separates_bad_payloads_from_store_failures
       ; test_case "multimodal input converts user blocks to AGENT_CORE blocks" `Quick
             test_keeper_multimodal_input_converts_user_blocks_to_agent_core_blocks
+      ; test_case "a picture is named with its own size" `Quick
+            test_a_picture_is_named_with_its_own_size
+      ; test_case "stored pictures are named in their order" `Quick
+            test_stored_pictures_are_named_in_their_order
       ; test_case "multimodal parse maps each kind to its constructor" `Quick
             test_keeper_multimodal_parse_maps_each_kind_to_its_constructor
       ; test_case "multimodal parse rejects an unknown kind" `Quick

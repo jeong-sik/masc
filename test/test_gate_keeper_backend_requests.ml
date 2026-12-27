@@ -478,11 +478,13 @@ let test_a_file_is_taken_for_what_its_media_type_says () =
     | Ok payload ->
       Keeper_invocation_contract.direct_message_user_agent_core_blocks payload.direct_message
       |> Option.value ~default:[]
-      |> List.map (function
-        | Agent_core.Types.Image { media_type; _ } -> "image", media_type
-        | Agent_core.Types.Document { media_type; _ } -> "document", media_type
-        | Agent_core.Types.Audio { media_type; _ } -> "audio", media_type
-        | _ -> fail "expected nothing but the file")
+      |> List.filter_map (function
+        | Agent_core.Types.Image { media_type; _ } -> Some ("image", media_type)
+        | Agent_core.Types.Document { media_type; _ } -> Some ("document", media_type)
+        | Agent_core.Types.Audio { media_type; _ } -> Some ("audio", media_type)
+        (* The text that names the file. *)
+        | Agent_core.Types.Text _ -> None
+        | _ -> fail "expected nothing but the file and its name")
   in
   let data_url mime_type bytes =
     Printf.sprintf "data:%s;base64,%s" mime_type (Base64.encode_string bytes)

@@ -105,8 +105,12 @@ val to_agent_core_blocks :
     [File_id] source holding the URL or file id) so the serializers emit it
     as-is; nothing is fetched here.
 
+    A picture that this server holds is preceded by a [Text] block naming its
+    file, attachment id, MIME type and size: the pixels do not say how a tool
+    can be given the picture. An image reference has no such block.
+
     A text attachment ({!Text_format}) is base64-decoded and checked as
     UTF-8 without binary control bytes at this MASC boundary. It stays a
-    [Document] block, preceded by a [Text] block naming its file, attachment
-    id, MIME type and size; {!Keeper_media_reading} reads it into the turn
-    within its inline bound. Other documents remain [Document] blocks. *)
+    [Document] block, preceded by the same [Text] block;
+    {!Keeper_media_reading} reads it into the turn within its inline bound.
+    Other documents remain [Document] blocks. *)

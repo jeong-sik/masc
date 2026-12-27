@@ -5,7 +5,7 @@
 
     When the engine ends under an open question, the question is asked once more.
     One that stays open too long ends the engine, and so does nobody asking
-    anything for 15 minutes or more. *)
+    anything, or waking it, for 15 minutes or more. *)
 
 module Protocol = Design_studio_protocol
 
@@ -38,8 +38,9 @@ val is_final : ('a, trouble) result -> bool
 type maker = { engine : string; browser : string }
 
 val wake : t -> unit
-(** Starts it when it does not run, and waits for nothing: the first start takes
-    a while. *)
+(** Somebody is about to ask. It is started when it does not run, and one that
+    runs stays for another 15 minutes at least. This waits for nothing: the first
+    start takes a while. *)
 
 val after : t -> float -> unit Eio.Promise.t Lazy.t
 (** So many seconds from when somebody first waits for it. *)

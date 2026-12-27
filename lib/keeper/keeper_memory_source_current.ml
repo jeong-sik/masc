@@ -3,6 +3,7 @@
 open Result.Syntax
 
 let suffix = ".memory-source-current.json"
+let store_wire_name = "source_bound_current_memory"
 let max_source_bytes = Keeper_memory_file.max_bytes
 
 type file_source =

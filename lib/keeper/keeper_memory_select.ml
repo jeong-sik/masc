@@ -79,7 +79,7 @@ let collect ~config ~meta ~keepers_dir =
              ; identity = Ordinary fact
              ; detail =
                  `Assoc
-                   [ "store", `String "current_memory_snapshot"
+                   [ "store", `String Keeper_memory_os_fact_version.store_wire_name
                    ; "memory_id", `String id
                    ; "current_fact", Memory.fact_to_tool_json fact
                    ; ( "provenance_guidance"
@@ -106,7 +106,7 @@ let collect ~config ~meta ~keepers_dir =
              ; identity = File fact
              ; detail =
                  `Assoc
-                   [ "store", `String "source_bound_current_memory"
+                   [ "store", `String Keeper_memory_source_current.store_wire_name
                    ; "current_fact", source_json fact
                    ; "source_verified", `Bool true
                    ]
@@ -296,12 +296,12 @@ let handle ?turn_ref ~clock ~config ~(meta : Keeper_meta_contract.keeper_meta) ~
                      match row.identity with
                      | File fact ->
                        `Assoc
-                         [ "store", `String "source_bound_current_memory"
+                         [ "store", `String Keeper_memory_source_current.store_wire_name
                          ; "current_fact", source_json fact
                          ]
                      | Ordinary fact ->
                        `Assoc
-                         [ "store", `String "current_memory_snapshot"
+                         [ "store", `String Keeper_memory_os_fact_version.store_wire_name
                          ; "memory_id", `String choice.id
                          ; "current_fact", Memory.fact_to_tool_json fact
                          ]

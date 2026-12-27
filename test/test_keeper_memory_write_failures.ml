@@ -695,7 +695,7 @@ let test_unconfirmed_mutation_receipts () =
       | Ok _ | Error _ -> Alcotest.fail "expected a confirmed direct commit"
     in
     let evidence : Masc.Librarian_store.recovery = Snapshot_pending commit in
-    let pending = Validation.Recovery_required evidence in
+    let pending = Masc.Keeper_memory_writer_answer.Recovery_required evidence in
     let disposition, _ =
       if retract
       then Validation.memory_retract_failure_effect (Retract_unwritable pending)
@@ -703,7 +703,7 @@ let test_unconfirmed_mutation_receipts () =
     in
     Alcotest.(check bool) "a durable commit must not be retried" true
       (disposition = Tool_result.Proven_post_effect);
-    let receipt = `Assoc (Validation.recovery_fields evidence) in
+    let receipt = `Assoc (Masc.Keeper_memory_writer_answer.recovery_fields evidence) in
     Alcotest.(check int) "which commit" commit.seq (int_field "commit_seq" receipt);
     Alcotest.(check int) "which revision" commit.revision (int_field "revision" receipt);
     let attempt () =

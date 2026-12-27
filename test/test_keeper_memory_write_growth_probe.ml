@@ -3,7 +3,6 @@
     are emitted rather than asserted: this probe must not freeze today's
     immediate-admission behavior as the desired contract. *)
 module Current = Masc.Keeper_memory_os_current
-module Runtime = Masc.Keeper_tool_memory_runtime
 
 let require = function Ok value -> value | Error detail -> Alcotest.fail detail
 
@@ -33,7 +32,7 @@ let run_probe () =
       let receipts = Hashtbl.create 4 in
       Masc_test_deps.Memory_tool_case.writer ~config keeper_id;
       List.iteri (fun index args ->
-        let result = Runtime.keeper_memory_write_with_outcome ~config ~meta ~args in
+        let result = Masc.Keeper_tool_memory_write.write ~config ~meta ~args in
         let receipt = Yojson.Safe.from_string result.Masc.Keeper_tool_execution.raw_output in
         if Yojson.Safe.Util.member "ok" receipt <> `Bool true then
           Alcotest.failf "synthetic write failed cohort=%s write=%d: %s"

@@ -125,7 +125,7 @@ let write env (meta : Masc.Keeper_meta_contract.keeper_meta) ?supersedes ?deriva
            derivation)
   in
   Masc_test_deps.Memory_tool_case.writer ~config:env.config meta.name;
-  (Runtime.keeper_memory_write_with_outcome ~config:env.config ~meta ~args)
+  (Masc.Keeper_tool_memory_write.write ~config:env.config ~meta ~args)
     .Masc.Keeper_tool_execution.raw_output
   |> Yojson.Safe.from_string
 ;;
@@ -548,19 +548,20 @@ let test_search_names_each_current_match_origin () =
 
 let test_supersedes_cannot_ride_a_source_bound_claim () =
   match
-    Runtime.validate_memory_write_args
+    Masc.Keeper_tool_memory_validation.validate_memory_write_args
       (`Assoc
           [ "content", `String "config says eu-west-1"
           ; "source_path", `String "config/deploy.env"
           ; "supersedes", `String ("sha256:" ^ String.make 64 'b')
           ])
   with
-  | Runtime.Memory_write_invalid { error_kind; _ } ->
+  | Error error_kind ->
     Alcotest.(check string)
       "error kind"
       "supersedes_with_source_path_unsupported"
-      (Runtime.memory_write_error_kind_to_string error_kind)
-  | Runtime.Memory_write_ok _ -> Alcotest.fail "supersedes with source_path was accepted"
+      (Masc.Keeper_tool_memory_validation.memory_write_error_kind_to_string error_kind)
+  | Ok (_ : Masc.Keeper_tool_memory_validation.memory_write) ->
+    Alcotest.fail "supersedes with source_path was accepted"
 ;;
 
 let test_history_before_writer_start () =

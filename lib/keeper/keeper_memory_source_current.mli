@@ -13,6 +13,9 @@
     upserts, invalidations and retirements that would change the file fail
     before publication. No-op reads and retirements still succeed. *)
 
+(** The store's name in tool results. *)
+val store_wire_name : string
+
 type file_source =
   { path : string
   ; sha256 : string

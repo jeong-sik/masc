@@ -1,5 +1,5 @@
 module Digest = Agent_core.Checkpoint_objects
-module Unwritable = Keeper_tool_memory_validation
+module Answer = Keeper_memory_writer_answer
 
 let prefix = Server_dashboard_http_keeper_api_types.keeper_api_prefix
 
@@ -237,7 +237,7 @@ let action_name = function
    holds is what an adoption has to name. *)
 let stop_fields (stop : Librarian_store.stop) =
   ( "stopped"
-  , `String (Unwritable.memory_unwritable_to_string (Unwritable.Store_stopped stop)) )
+  , `String (Answer.unwritable_to_string (Answer.Store_stopped stop)) )
   ::
   (match stop with
    | Log_diverged { expected; observed } ->

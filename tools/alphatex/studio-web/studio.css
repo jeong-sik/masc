@@ -8,6 +8,8 @@
 @import './backing-track.css';
 @import './score-print.css';
 @import './gp-editor.css';
+@import './gp-chord.css';
+@import './gp-scale.css';
 @import './gp-mixer.css';
 @import './gp-practice.css';
 @import './line-input.css';

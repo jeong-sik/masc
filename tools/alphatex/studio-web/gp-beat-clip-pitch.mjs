@@ -3,6 +3,7 @@ import { writtenInstrument } from './gp-transpose-instrument.mjs'
 import { pitchProperty } from './gp-pitches.mjs'
 import { field, integer, one, property, setProperty, textOf } from './gp-tree.mjs'
 import { pitch, rhythm } from './gp-voice-assist-check.mjs'
+import { quarterLength } from './musicxml-note.mjs'
 
 const beatKeys = [...rhythm, 'playbackStart', 'hasRasgueado', 'hasWhammyBar', 'deadSlapped', 'tap', 'slap', 'pop']
 const noteKeys = [...pitch, 'isStringed', 'isPiano', 'realValueWithoutHarmonic', 'displayValueWithoutBend',
@@ -17,6 +18,7 @@ export function copyModel(beats) {
   const links = new Map()
   const copies = beats.map(source => {
     const beat = { ...read(source, beatKeys), lyrics: source.lyrics?.slice(),
+      meterRest: source.isFullBarRest ? quarterLength(source) : source.meterRest,
       clefOttava: source.clefOttava ?? source.voice.bar.clefOttava }
     beat.notes = source.notes.map(head => {
       const note = { ...read(head, noteKeys), beat }

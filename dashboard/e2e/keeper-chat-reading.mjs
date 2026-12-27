@@ -46,14 +46,26 @@ export async function checkNarrowComposer(page, capture, name) {
   assert(before.fullRow && before.outside && before.visible && before.hit && !before.overflow)
   assert(before.button.every(length => length >= 44))
 
-  await back.tap()
-  await back.waitFor({ state: 'detached' })
-  await list.and(page.locator(':focus')).waitFor()
-  const actions = await chat.locator('.kp-composer-meta button, .kp-composer-actions button')
-    .evaluateAll(controls => controls.map(control => control.getBoundingClientRect().x))
-  assert.deepEqual(actions, before.actions, 'The return button must not move send or attach')
-  assert.equal(await draft.inputValue(), original)
-
+  // Keep the order of browser events with the layout that each one saw.
+  // A late scroll and an actual move up can leave the same final screenshot.
+  const reading = await list.evaluateHandle(log => {
+    const events = []
+    function record(kind) {
+      const tail = log.querySelector('.kp-chat-feed').lastElementChild
+      events.push({ kind, top: log.scrollTop, height: log.clientHeight, total: log.scrollHeight,
+        below: log.getBoundingClientRect().bottom - tail.getBoundingClientRect().bottom })
+    }
+    const moved = () => record('scroll')
+    const resized = new ResizeObserver(() => record('resize'))
+    log.addEventListener('scroll', moved)
+    resized.observe(log)
+    return () => {
+      resized.disconnect()
+      log.removeEventListener('scroll', moved)
+      record('finish')
+      return events
+    }
+  })
   // Growing the draft reduces the list height but leaves the feed unchanged.
   const endVisible = () => page.waitForFunction(() => {
     const list = document.querySelector('.kp-chat-main .kp-chat-list')
@@ -62,10 +74,22 @@ export async function checkNarrowComposer(page, capture, name) {
     const area = list.getBoundingClientRect()
     return bottom > area.top && bottom <= area.bottom
   })
-  await endVisible()
   const expanded = [original, '확인할 항목', '답변을 읽는 중', '아직 전송하지 않음'].join('\n')
-  await draft.fill(expanded)
-  await endVisible()
+  try {
+    await back.tap()
+    await back.waitFor({ state: 'detached' })
+    await list.and(page.locator(':focus')).waitFor()
+    const actions = await chat.locator('.kp-composer-meta button, .kp-composer-actions button')
+      .evaluateAll(controls => controls.map(control => control.getBoundingClientRect().x))
+    assert.deepEqual(actions, before.actions, 'The return button must not move send or attach')
+    assert.equal(await draft.inputValue(), original)
+    await endVisible()
+    await draft.fill(expanded)
+    await endVisible()
+  } finally {
+    console.info('Reading after return', name, JSON.stringify(await reading.evaluate(finish => finish())))
+    await reading.dispose()
+  }
   await capture(page, name + '-writing')
   const after = await draft.evaluate(el => ({
     height: el.getBoundingClientRect().height,

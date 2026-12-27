@@ -36,9 +36,9 @@ export function useTranscriptScroll(): TranscriptScroll {
   // A bookmark and the next streamed fragment can arrive in the same frame.
   // The scroll handler and the rendered control share one synchronous state.
   const reading = useSignal<Reading>('following')
-  // A write takes effect immediately, but its scroll event can arrive after
-  // the composer has resized the list and before ResizeObserver runs.
-  const pendingEnd = useRef<number | null>(null)
+  // A growing composer can change the list height between scroll events.
+  // A notification at the same position isn't a move away from the end.
+  const followedTop = useRef<number | null>(null)
   const forced = useRef(true)
   const heldPlace = useRef<{ readonly scrollHeight: number; readonly scrollTop: number } | null>(null)
   const drawnTail = useRef('')
@@ -47,11 +47,9 @@ export function useTranscriptScroll(): TranscriptScroll {
     const list = listRef.current
     if (!list) return
     reading.value = 'following'
-    const before = list.scrollTop
     list.scrollTop = list.scrollHeight
-    // Record the clamped position, including any fractional part. A second
-    // write to the same position must leave the first notification pending.
-    if (list.scrollTop !== before) pendingEnd.current = list.scrollTop
+    // Keep the browser's clamped position, including any fractional part.
+    followedTop.current = list.scrollTop
   }, [reading])
 
   const go = useCallback(() => {
@@ -78,11 +76,14 @@ export function useTranscriptScroll(): TranscriptScroll {
   const onScroll = useCallback(() => {
     const list = listRef.current
     if (!list) return
-    const expected = pendingEnd.current
-    pendingEnd.current = null
-    if (list.scrollTop === expected && reading.peek() === 'following') return
-    if (atEnd(list)) reading.value = 'following'
-    else if (reading.peek() === 'following') reading.value = 'earlier'
+    if (reading.peek() === 'following' && list.scrollTop === followedTop.current) return
+    if (atEnd(list)) {
+      followedTop.current = list.scrollTop
+      reading.value = 'following'
+    } else {
+      followedTop.current = null
+      if (reading.peek() === 'following') reading.value = 'earlier'
+    }
   }, [reading])
 
   const forceBottom = useCallback(() => {
@@ -90,7 +91,7 @@ export function useTranscriptScroll(): TranscriptScroll {
   }, [])
   const holdPlace = useCallback(() => {
     const list = listRef.current
-    pendingEnd.current = null
+    followedTop.current = null
     if (list) heldPlace.current = { scrollHeight: list.scrollHeight, scrollTop: list.scrollTop }
   }, [])
   const releasePlace = useCallback(() => {
@@ -98,7 +99,7 @@ export function useTranscriptScroll(): TranscriptScroll {
   }, [])
 
   const reset = useCallback(() => {
-    pendingEnd.current = null
+    followedTop.current = null
     reading.value = 'following'
     forceBottom()
     releasePlace()

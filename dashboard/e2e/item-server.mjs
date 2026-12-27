@@ -203,6 +203,121 @@ try {
   await verifyPanel(landscapeRequestStart)
   await verifyMobileLayout()
   await capture('item-server-landscape-entry')
+  // Continue the isolated inventory session with a count Goal. All writes and
+  // subsequent reads use the native server, including the workspace lookup.
+  const goalStage = name => {
+    stage = 'goal-' + name
+    console.log('CASEBOOK_GOAL stage=' + stage)
+  }
+  goalStage('new')
+  await page.setViewportSize({ width: 1440, height: 980 })
+  await page.goto(new URL('/dashboard/#/work/goals', target.origin).href)
+  await page.reload()
+  page.setDefaultTimeout(15000)
+  const title = '진열대 30곳의 수량을 확인한다'
+  const note = '실사표에서 확인을 마친 진열대가 12곳입니다.'
+  const saves = []
+  page.on('request', request => {
+    if (request.method() !== 'POST' || new URL(request.url()).pathname !== '/mcp') return
+    const params = request.postDataJSON()?.params
+    if (params?.name !== 'masc_goal_measure') return
+    const { goal_id, criterion_revision, observed_value, evidence, expected_workspace } = params.arguments
+    saves.push({ goal_id, criterion_revision, observed_value, evidence,
+      bound: Boolean(expected_workspace?.base_path && expected_workspace?.masc_root) })
+  })
+  await page.getByRole('button', { name: '+ 새 목표', exact: true }).click()
+  await page.locator('#goal-title').fill(title)
+  await page.locator('#goal-measure-kind').selectOption('count')
+  await page.locator('#goal-measure-noun').fill('진열대')
+  await page.locator('#goal-measure-total').fill('30')
+  await page.locator('#goal-procedure').fill('실사표에서 확인을 마친 진열대 수를 세세요.')
+  await page.getByRole('button', { name: '목표 저장', exact: true }).click()
+  const detail = page.getByRole('heading', { name: title, exact: true })
+  await detail.waitFor()
+  const latest = page.getByTestId('goal-latest-measurement')
+  const evidence = page.getByTestId('goal-measurement-evidence')
+  const openEntry = async () => {
+    const summary = page.locator('summary').filter({ hasText: '측정값 기록' })
+    await summary.waitFor()
+    if (!await summary.evaluate(el => el.parentElement.open)) await summary.click()
+  }
+  const value = page.getByLabel('측정값', { exact: true })
+  const kind = page.getByLabel('근거 유형', { exact: true })
+  const save = page.getByRole('button', { name: '측정값 저장', exact: true })
+  const waitForValue = async expected => {
+    await latest.locator('strong').filter({ hasText: new RegExp('^' + expected + '$') }).waitFor()
+    await evidence.waitFor()
+  }
+  const copy = async text => {
+    await kind.selectOption('note')
+    const field = page.getByLabel('근거 메모', { exact: true })
+    await field.fill(text)
+    await field.press('Control+a')
+    await field.press('Control+c')
+    await kind.selectOption('task')
+  }
+  goalStage('partial-paste')
+  await openEntry()
+  await value.fill('0')
+  if (!await save.isDisabled()) throw new Error('A measurement without evidence was offered')
+  await copy('shelf-12')
+  const task = page.getByLabel('근거로 쓸 할 일 ID', { exact: true })
+  const literal = page.getByRole('checkbox', { name: 'task:까지 ID에 포함', exact: true })
+  const paste = async expected => {
+    await task.press('Control+v')
+    await page.waitForFunction(value => document.activeElement instanceof HTMLTextAreaElement &&
+      document.activeElement.value === value, expected)
+  }
+  await task.fill('task:shelf-1')
+  await literal.check()
+  await task.focus()
+  await task.evaluate(el => el.setSelectionRange('task:'.length, el.value.length))
+  await paste('task:shelf-12')
+  if (!await literal.isChecked()) {
+    throw new Error('Partial paste lost the operator choice')
+  }
+  await task.scrollIntoViewIfNeeded()
+  await capture('item-server-goal-partial')
+  goalStage('full-paste')
+  await copy('task:shelf-17')
+  await task.press('Control+a')
+  await paste('task:shelf-17')
+  if (await literal.isChecked()) {
+    throw new Error('Full replacement inherited the previous reference choice')
+  }
+  await save.click()
+  await waitForValue('0')
+  await evidence.getByRole('button', { name: 'Task shelf-17 →', exact: true }).waitFor()
+  if (saves.length !== 1 || saves[0].observed_value !== '0' || saves[0].evidence !== 'task:shelf-17') {
+    throw new Error('Unexpected Task reference in the first write')
+  }
+  goalStage('reload-zero')
+  await page.reload()
+  await detail.waitFor()
+  await waitForValue('0')
+  await evidence.getByRole('button', { name: 'Task shelf-17 →', exact: true }).waitFor()
+  await latest.scrollIntoViewIfNeeded()
+  await capture('item-server-goal-zero')
+  goalStage('note')
+  await openEntry()
+  await value.fill('12')
+  await kind.selectOption('note')
+  await page.getByLabel('근거 메모', { exact: true }).fill(note)
+  await save.click()
+  await waitForValue('12')
+  if (saves.length !== 2 || saves[1].observed_value !== '12' || saves[1].evidence !== 'note:' + note ||
+      saves.some(row => !row.bound || !row.criterion_revision || !row.goal_id) ||
+      saves[0].goal_id !== saves[1].goal_id || saves[0].criterion_revision !== saves[1].criterion_revision) {
+    throw new Error('Measurement requests lost the criterion, value or evidence')
+  }
+  goalStage('reload-twelve')
+  await page.reload()
+  await detail.waitFor()
+  await waitForValue('12')
+  await evidence.getByText('메모 · ' + note, { exact: true }).waitFor()
+  await latest.scrollIntoViewIfNeeded()
+  await capture('item-server-goal-twelve')
+  console.log('CASEBOOK_GOAL passed=true count_target=30 writes=2 reads_after_reload=2 first=0 last=12 partial_literal=true full_literal=false same_criterion=true bound=true')
   stage = 'page-errors-and-receipt'
   if (errors.length) throw new Error(`served dashboard page errors: ${errors.join(' | ')}`)
   successReceipt = {

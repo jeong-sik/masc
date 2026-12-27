@@ -177,6 +177,7 @@ val request :
   ?max_body_bytes:int ->
   ?resolved_addresses:Eio.Net.Ipaddr.v4v6 list ->
   ?path_encoding:[ `Default | `Unreserved ] ->
+  ?completed:response Eio.Promise.u ->
   method_:http_method ->
   url:string ->
   ?headers:(string * string) list ->
@@ -188,6 +189,12 @@ val request :
     [max_idle_per_host]), issues the request, releases the connection
     back to the pool for keep-alive reuse, and returns the typed
     response.
+
+    [completed] is an optional fresh resolver for this request alone.
+    It receives the complete, size-checked and decoded response before
+    the body scope closes, even if an enclosing wait is then cancelled.
+    It is never resolved with a partial body or a failed read. Inspect it
+    after the request unwinds. Cancellation still propagates.
 
     [max_body_bytes] optionally bounds received response bytes. An oversized
     fixed length is refused before reading; other bodies are checked before

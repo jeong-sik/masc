@@ -40,6 +40,9 @@ val deliver :
     response, including at the shift boundary. The same race also
     enforces the 5 or 20 second request window. Errors in storing it
     reach the caller even if a live call also needs this line.
+    A response accepted by the body reader before its scope is
+    cancelled still goes through the same event and receipt checks.
+    Cancelling the caller itself propagates.
     A preempted or expired preparation will not retry. A receipt already
     obtained is recorded even if cancellation wins the database lock.
     Runs in {!Masc_http_client.with_scoped_pool}. *)

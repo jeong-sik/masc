@@ -9,8 +9,6 @@ type level =
 
 type source =
   | Structured
-  | Legacy_stderr
-  | Legacy_traceln
   | Client_tool_host
 
 type event_class = Routine
@@ -167,8 +165,6 @@ let notice fmt =
 
 let source_to_string = function
   | Structured -> "structured"
-  | Legacy_stderr -> "legacy_stderr"
-  | Legacy_traceln -> "legacy_traceln"
   | Client_tool_host -> "client_tool_host"
 
 let event_class_to_string : event_class -> string = function
@@ -781,8 +777,6 @@ module Ring = struct
      drift between encoder and decoder is visible to the reviewer. *)
   let source_of_string = function
     | "structured" -> Structured
-    | "legacy_stderr" -> Legacy_stderr
-    | "legacy_traceln" -> Legacy_traceln
     | "client_tool_host" -> Client_tool_host
     | s -> raise (Entry_decode_error (Printf.sprintf "unknown source: %S" s))
 
@@ -1253,10 +1247,6 @@ module Ring = struct
     | `List items -> `List (List.map sanitize_json_strings items)
     | (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _) as leaf -> leaf
 
-  (* Typed [push]. [~level] and [?source] are typed values, not
-     strings. Legacy options [?raw_level] / [~normalized_level] /
-     [?legacy_classified] are gone — they only existed to carry the
-     pre-typed mirror state through the wire. *)
   let push
       ?(source = Structured)
       ?(details = `Null)
@@ -1523,21 +1513,6 @@ let details_with_event_class event_class details =
 
 let info ?ctx ?category fmt = log Info ?ctx ?category fmt
 let warn ?ctx ?category fmt = log Warn ?ctx ?category fmt
-(* [~level] is now required for the mirror functions. The old
-   [?level] option backed [infer_legacy_level], a string-prefix classifier
-   over the message body — every existing caller already passed
-   [~level:Log.Error/Warn/Debug] explicitly, so the option was dead code
-   masquerading as flexibility. *)
-let emit_legacy_raw ~level ?(module_name = "") ~source message =
-  Console_sink.write message;
-  Ring.push ~level ~source ~module_name ~message ()
-
-let legacy_stderr ~level ?module_name message =
-  emit_legacy_raw ~level ?module_name ~source:Legacy_stderr message
-
-let legacy_traceln ~level ?module_name message =
-  emit_legacy_raw ~level ?module_name ~source:Legacy_traceln message
-
 module type LOGGER = sig
   val emit :
     level ->

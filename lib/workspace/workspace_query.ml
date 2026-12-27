@@ -527,7 +527,20 @@ type message_scan =
   | Newest_window
   | Matching of (Masc_domain.message -> bool)
 
-let collect_recent_messages config ~msgs_path ~since_seq ~limit ~scan ~warn_label =
+(* One name of the listing. A file that is gone or does not decode is no message;
+   the log says which one and why. *)
+let listed_message config msgs_path name =
+  let unreadable reason =
+    Log.Workspace.warn "message %s cannot be read: %s" name reason;
+    None
+  in
+  match read_message config (Filename.concat msgs_path name) with
+  | Ok message -> Some message
+  | Error reason -> unreadable reason
+  | exception (Eio.Cancel.Cancelled _ as e) -> raise e
+  | exception e -> unreadable (Printexc.to_string e)
+
+let collect_recent_messages config ~msgs_path ~since_seq ~limit ~scan =
   let entries = message_entries config msgs_path in
   let len = Array.length entries in
   if limit <= 0 || len = 0 || fst (Array.unsafe_get entries 0) <= since_seq then []
@@ -543,16 +556,9 @@ let collect_recent_messages config ~msgs_path ~since_seq ~limit ~scan ~warn_labe
           if seq <= since_seq then List.rev acc
           else begin
             Eio_guard.yield_step yield_meter;
-            let path = Filename.concat msgs_path name in
-            match read_message config path with
-            | Ok msg when msg.seq > since_seq -> loop (idx + 1) (msg :: acc)
-            | Ok _ | Error _ -> loop (idx + 1) acc
-            | exception (Eio.Cancel.Cancelled _ as e) -> raise e
-            | exception e ->
-              Log.legacy_traceln ~level:Log.Warn ~module_name:"Workspace"
-                (Printf.sprintf "[WARN] Failed to read %s %s: %s" warn_label
-                   name (Printexc.to_string e));
-              loop (idx + 1) acc
+            match listed_message config msgs_path name with
+            | Some msg when msg.seq > since_seq -> loop (idx + 1) (msg :: acc)
+            | Some _ | None -> loop (idx + 1) acc
           end
       in
       loop 0 []
@@ -564,17 +570,10 @@ let collect_recent_messages config ~msgs_path ~since_seq ~limit ~scan ~warn_labe
           if seq <= since_seq then List.rev acc
           else begin
             Eio_guard.yield_step yield_meter;
-            let path = Filename.concat msgs_path name in
-            match read_message config path with
-            | Ok msg when msg.seq > since_seq && predicate msg ->
+            match listed_message config msgs_path name with
+            | Some msg when msg.seq > since_seq && predicate msg ->
               loop (idx + 1) (remaining - 1) (msg :: acc)
-            | Ok _ | Error _ -> loop (idx + 1) remaining acc
-            | exception (Eio.Cancel.Cancelled _ as e) -> raise e
-            | exception e ->
-              Log.legacy_traceln ~level:Log.Warn ~module_name:"Workspace"
-                (Printf.sprintf "[WARN] Failed to read %s %s: %s" warn_label
-                   name (Printexc.to_string e));
-              loop (idx + 1) remaining acc
+            | Some _ | None -> loop (idx + 1) remaining acc
           end
       in
       loop 0 limit []
@@ -585,7 +584,7 @@ let recent_messages config ~since_seq ~limit =
   if limit <= 0 then []
   else
     collect_recent_messages config ~msgs_path:(messages_dir config)
-      ~since_seq ~limit ~scan:Newest_window ~warn_label:"message"
+      ~since_seq ~limit ~scan:Newest_window
 
 let get_messages_raw config ~since_seq ~limit =
   if is_initialized config then recent_messages config ~since_seq ~limit else []
@@ -617,7 +616,6 @@ let get_messages_matching config ~since_seq ~limit ~keep =
       ~since_seq
       ~limit
       ~scan:(Matching keep)
-      ~warn_label:"message"
 
 let is_posted_message (message : Masc_domain.message) =
   (* A stale task broadcast keeps its origin when the system replaces the text. *)
@@ -638,18 +636,10 @@ let get_messages_after config ~since_seq ~limit ~keep =
         else begin
           Eio_guard.yield_step yield_meter;
           let _, name = Array.unsafe_get entries idx in
-          let path = Filename.concat msgs_path name in
-          match read_message config path with
-          | Ok msg when msg.seq > since_seq && keep msg ->
+          match listed_message config msgs_path name with
+          | Some msg when msg.seq > since_seq && keep msg ->
             loop (idx - 1) (remaining - 1) (msg :: acc)
-          | Ok _ | Error _ -> loop (idx - 1) remaining acc
-          | exception (Eio.Cancel.Cancelled _ as e) -> raise e
-          | exception e ->
-            Log.legacy_traceln ~level:Log.Warn ~module_name:"Workspace"
-              (Printf.sprintf
-                 "[WARN] Failed to read workspace message %s: %s"
-                 name (Printexc.to_string e));
-            loop (idx - 1) remaining acc
+          | Some _ | None -> loop (idx - 1) remaining acc
         end
       in
       loop (count - 1) limit []

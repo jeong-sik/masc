@@ -122,8 +122,6 @@ val warn : ?ctx:string -> ?category:category -> ('a, unit, string, unit) format4
 (** Mirror source kinds carried on every [Ring.entry]. *)
 type source =
   | Structured
-  | Legacy_stderr
-  | Legacy_traceln
   | Client_tool_host
 
 val source_to_string : source -> string
@@ -131,14 +129,6 @@ val source_to_string : source -> string
     reads it back.  The dashboard log tab shows it as it arrives
     ([parseLogEntriesFromPayload] in
     [dashboard/src/workspaces/infra/logs-tab.ts]). *)
-
-val legacy_stderr : level:level -> ?module_name:string -> string -> unit
-(** Mirror a stderr line into the dashboard log ring.  [~level] is
-    required. *)
-
-val legacy_traceln : level:level -> ?module_name:string -> string -> unit
-(** Mirror an [Eio.traceln]-style line into the dashboard log ring.
-    [~level] required (see [legacy_stderr]). *)
 
 (** In-memory ring buffer exposed for dashboard log viewer routes. *)
 module Ring : sig

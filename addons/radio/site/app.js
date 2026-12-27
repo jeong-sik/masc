@@ -1748,31 +1748,31 @@
     return { entered, chosen, listener, payload, key };
   }
 
-  function pendingTicket(key) {
-    return unconfirmedRequests.get(key) ?? (readingLookup?.key === key ? readingLookup.ticket : null);
-  }
-
-  // During a reading there is no submission action. Offer a receipt check
-  // only for a matching ID and discard reads superseded by typing or tuning.
-  function readPendingTicket() {
+  // A different tab can confirm this draft and reserve it again. Only cache
+  // whether to offer the button. Read the shared ID when it is activated.
+  function readPendingTicket(refresh = false) {
     if (!readingNow || !activeChannel || composing || !requestQuery.value.trim()) {
       readingLookup = null;
       return;
     }
     const { key } = requestDraft();
-    if (readingLookup?.key === key) return;
-    const lookup = { key, ticket: null, busy: false };
+    if (unconfirmedRequests.has(key) || !window.RadioRequestReceipts) {
+      readingLookup = null;
+      return;
+    }
+    const current = readingLookup?.key === key ? readingLookup : null;
+    if (current && !refresh) return;
+    const lookup = { key, found: current?.found ?? false, busy: true };
     readingLookup = lookup;
-    if (unconfirmedRequests.has(key) || !window.RadioRequestReceipts) return;
-    lookup.busy = true;
     window.RadioRequestReceipts.lookup(key).then(ticket => {
       if (readingLookup !== lookup) return;
       lookup.busy = false;
-      lookup.ticket = ticket;
+      lookup.found = Boolean(ticket);
       renderRequestState();
     }, () => {
       if (readingLookup !== lookup) return;
       lookup.busy = false;
+      lookup.found = false;
       renderRequestState(requestText("Could not read site storage.", "저장된 신청 번호를 읽지 못했습니다."));
     });
   }
@@ -1780,7 +1780,11 @@
   function requestAction() {
     if (sendingRequest) return sendingRequest;
     if (!activeChannel) return "channel";
-    if (readingNow) return pendingTicket(requestDraft().key) ? "lookup" : "reading";
+    if (readingNow) {
+      const { key } = requestDraft();
+      const pending = unconfirmedRequests.has(key) || (readingLookup?.key === key && readingLookup.found);
+      return pending ? "lookup" : "reading";
+    }
     if (unconfirmedRequests.size && unconfirmedRequests.has(requestDraft().key)) {
       return "retry";
     }
@@ -1835,9 +1839,8 @@
   }
 
   window.addEventListener?.("focus", () => {
-    if (readingNow && !sendingRequest && !readingLookup?.ticket) {
-      readingLookup = null;
-      readPendingTicket();
+    if (readingNow && !sendingRequest) {
+      readPendingTicket(true);
       renderRequestState();
     }
   });
@@ -2069,7 +2072,7 @@
     const changed = () => composing || chosen !== selection || entered !== requestQuery.value.trim()
       || listener !== $("req-listener").value.trim() || payload.note !== $("req-note").value.trim()
       || payload.channel !== activeChannel;
-    let ticket = pendingTicket(key);
+    let ticket = unconfirmedRequests.get(key);
     const unconfirmed = () => {
       unconfirmedRequests.set(key, ticket);
       return requestDraft().key !== key
@@ -2081,6 +2084,15 @@
     updateRequestState();
     let outcome = "";
     try {
+      if (checking && !ticket) {
+        ticket = await window.RadioRequestReceipts.lookup(key);
+        if (!ticket) {
+          if (readingLookup?.key === key) readingLookup = null;
+          outcome = requestText("No pending ID for these details. No request was sent.",
+            "이 내용으로 확인할 신청 번호가 없어 전송하지 않았어요.");
+          return;
+        }
+      }
       if (!ticket && action === "submit") {
         try {
           ticket = await window.RadioRequestReceipts.reserve(key);
@@ -2112,7 +2124,7 @@
       let retained = false;
       if (receipt || mismatch) {
         unconfirmedRequests.delete(key);
-        if (readingLookup?.key === key) readingLookup.ticket = null;
+        if (readingLookup?.key === key) readingLookup = null;
         try { await ticket.release(); } catch { retained = true; }
       }
       // Editing the next song does not change which programme refused this one.

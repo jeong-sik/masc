@@ -23,7 +23,11 @@ Proof.
   destruct (successor && own) eqn:S.
   - apply andb_true_iff in S.
     destruct (connected && negb speaking && negb committed && negb queued) eqn:W.
-    + rewrite !andb_true_iff, !negb_true_iff in W. intuition.
+    + apply andb_true_iff in W as [L Q].
+      apply andb_true_iff in L as [L B].
+      apply andb_true_iff in L as [C H].
+      apply negb_true_iff in H. apply negb_true_iff in B.
+      apply negb_true_iff in Q. intuition.
     + split; [discriminate|]. intros [_ [_ [C [H [B Q]]]]].
       rewrite C, H, B, Q in W. discriminate.
   - split; [discriminate|]. intros [H [W _]]. rewrite H, W in S. discriminate.

@@ -241,7 +241,7 @@ it('retargets the reopened GP after a fret commit but rejects a different track 
 })
 
 it('supports touch capture, compact controls, cancellation and destruction during a drag', () => {
-  const { cell, scroll, layout, get, actions, overview, capture, disconnect } = mount()
+  const { cell, scroll, layout, get, actions, overview, capture, disconnect, ui } = mount()
   layout({ width: 360, corner: 150 })
   expect(scroll.dataset.compact).toBe('true')
   get('compact').click()
@@ -253,6 +253,11 @@ it('supports touch capture, compact controls, cancellation and destruction durin
   point(held, 'pointermove', { ...touch, clientX: 156 })
   point(held, 'pointerup', { ...touch, clientX: 156 })
   expect(actions.select).toHaveBeenCalledWith(expect.objectContaining({ track: 1, bar: 0, anchor: 2 }))
+  point(held, 'pointerdown')
+  expect(key(ui.paper, 'Escape')).toBe(true)
+  point(held, 'pointerup')
+  click(held)
+  expect(actions.select).toHaveBeenCalledOnce()
   point(held, 'pointerdown')
   point(cell(0, 4), 'pointermove')
   expect(key(held, 'Escape')).toBe(true)
@@ -283,6 +288,12 @@ it('pages through a large score and follows playback without losing the editing 
   key(cell(0, 79), 'PageUp', { shiftKey: true })
   expect(position().anchor).toBe(79)
   expect(position().bar).toBeLessThan(79)
+  scroll.scrollLeft = 20 * parseFloat(scroll.style.getPropertyValue('--step'))
+  scroll.dispatchEvent(new Event('scroll'))
+  point(cell(0, 26), 'pointerdown')
+  point(scroll, 'pointermove', { clientX: 10 })
+  point(window, 'pointerup')
+  expect(position()).toMatchObject({ anchor: 26, bar: 20 })
 })
 
 it('shows a lower-staff attack when the mixer scrolls vertically and selects that staff', () => {

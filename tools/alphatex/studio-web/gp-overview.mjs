@@ -134,7 +134,6 @@ export function trackOverview(host, { select, apply, mix, openPanel, commit, foc
     const target = event.target.closest('button')
     if (!target || !ready()) return
     const key = target.dataset.overview
-    if (key === 'cell' || key === 'bar') return
     const track = Number(target.closest('[data-track]')?.dataset.track ?? pos.track)
     command(track, () => {
       switch (key) {

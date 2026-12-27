@@ -334,8 +334,10 @@ async function checkHarness(page, main, screenshot) {
   const reason = '일지 뒷장에 같은 날짜의 자료가 있습니다.'
   await dialog.getByRole('textbox', { name: /판정 이유/ }).fill(reason, wait)
   assert(await submit.isEnabled(wait))
+  assert(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth), 'The selected task overflows the dialog')
   await dialog.locator('details').evaluate(node => { node.open = true })
   assert(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth), 'Submission identity overflows the dialog')
+  await screenshot('-harness-identity')
   await dialog.locator('details').evaluate(node => { node.open = false })
   await dialog.evaluate(node => { node.scrollTop = 0 })
   await screenshot('-harness')
@@ -346,6 +348,7 @@ async function checkHarness(page, main, screenshot) {
   assert.equal(await dialog.locator('blockquote').textContent(), reviewedSubmission.note)
   await page.keyboard.press('Tab')
   assert(await share.evaluate(node => node === document.activeElement), 'Tab should reach the sharing checkbox from the preview')
+  assert.equal(await share.isChecked(), false, 'Moving focus must not opt in to sharing')
   await page.keyboard.press('Space')
   assert(await share.isChecked())
   assert(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth), 'Preview overflows the dialog')

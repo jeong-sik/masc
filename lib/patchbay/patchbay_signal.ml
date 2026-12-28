@@ -213,14 +213,11 @@ type trigger_envelope = {
 }
 
 let verification_id (event : trigger_envelope) =
-  match event.fact with
-  | Task_submitted | Verification_verdict _ ->
-      List.find_map
-        (fun (reference : FC.payload_ref) ->
-          if FC.equal_payload_ref_kind reference.kind FC.Verification_ref then Some reference.id
-          else None)
-        event.refs
-  | _ -> None
+  List.find_map
+    (fun (reference : FC.payload_ref) ->
+      if FC.equal_payload_ref_kind reference.kind FC.Verification_ref then Some reference.id
+      else None)
+    event.refs
 
 let is_webhook_event_id value =
   let prefix = "webhook:" in

@@ -263,10 +263,10 @@ let transition_log_event
         | AwaitingVerification { verification_id = previous; _ }
           when not (String.equal previous verification_id) ->
           [ "supersedes_verification_id", `String previous ]
-        | _ -> []
+        | AwaitingVerification _ | Todo | Claimed _ | InProgress _ | Done _ | Cancelled _ -> []
       in
       ("verification_id", `String verification_id) :: supersedes
-    | _ -> []
+    | Todo | Claimed _ | InProgress _ | Done _ | Cancelled _ -> []
   in
   `Assoc
     ([ Workspace_task_loop_event.Key.event_type, `String Workspace_task_loop_event.transition_type

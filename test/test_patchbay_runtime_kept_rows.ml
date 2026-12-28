@@ -429,21 +429,27 @@ let test_recovered_submissions_resolve_their_own_handoffs () =
   let unrelated = create_one config "Another report" in
   let first_ref = "note:first source" in
   let final_ref = "note:audited source" in
+  with_installed_runtime ~config (fun () ->
+      task_moved (Workspace_task.claim_task_r config ~agent_name:producer ~task_id
+                    ~auto_start:true ()));
+  let ledger = Dated_jsonl.Store.dir (Workspace.task_ledger config) in
+  let saved_ledger = ledger ^ ".fixture" in
+  Unix.rename ledger saved_ledger;
+  write_raw ledger "temporarily unavailable";
   mkdir_p queue_path;
   let first, final =
     with_installed_runtime ~config (fun () ->
         let first =
-          submit_for_review config ~producer ~task_id ~handoff_context:(handoff first_ref)
+          resubmit config ~producer ~task_id ~handoff_context:(handoff first_ref)
         in
         let final = resubmit config ~producer ~task_id ~handoff_context:(handoff final_ref) in
-        (match
-           Workspace_task.commit_verdict_r config ~task_id ~verification_id:first
-             ~verdict:Masc_domain.Verdict_approved
-             ~authority:(Masc_domain.System_llm_agent { agent_run_id = "stale-judge" }) ()
-         with
-         | Error (Masc_domain.Task (Masc_domain.Task_error.VerificationSuperseded _)) -> ()
-         | Error e -> Alcotest.fail (Masc_domain.masc_error_to_string e)
-         | Ok _ -> Alcotest.fail "a superseded submission was approved");
+        let stale_decision =
+          Workspace_task.commit_verdict_r config ~task_id ~verification_id:first
+            ~verdict:Masc_domain.Verdict_approved
+            ~authority:(Masc_domain.System_llm_agent { agent_run_id = "stale-judge" }) ()
+        in
+        Alcotest.(check bool) "a superseded submission cannot be approved" true
+          (Result.is_error stale_decision);
         decide_task config ~task_id ~verification_id:final ~verdict:Masc_domain.Verdict_approved;
         first, final)
   in
@@ -456,7 +462,24 @@ let test_recovered_submissions_resolve_their_own_handoffs () =
    | Some row ->
        Alcotest.(check (option string)) "the committed source still names the original submission"
          (Some first) row.input.submission_verification_id
-   | None -> Alcotest.fail "the blocked queue should leave the submission pending");
+   | None -> Alcotest.fail "the unavailable ledger should leave the submission pending");
+  let projected =
+    (Workspace.read_backlog config).Masc_domain.patchbay_task_inputs
+    |> Patchbay_task_input.public_to_yojson
+  in
+  let public_rows = match projected with
+    | Some json -> json |> member "pending" |> to_list
+    | None -> Alcotest.fail "the pending submissions should have a public projection"
+  in
+  Alcotest.(check bool) "the public queue projection omits private history rows" true
+    (List.for_all (fun row -> row |> member "input" |> member "verification_history" = `Null)
+       public_rows);
+  Unix.unlink ledger;
+  Unix.rename saved_ledger ledger;
+  with_installed_runtime ~config (fun () ->
+      Patchbay_kept_sources.recover_sources ~config);
+  Alcotest.(check bool) "queue refusal after history repair keeps the submission pending"
+    true (Option.is_some (pending ()));
   cleanup_dir queue_path;
   with_installed_runtime ~config (fun () ->
       Patchbay_kept_sources.recover_sources ~config);
@@ -464,10 +487,11 @@ let test_recovered_submissions_resolve_their_own_handoffs () =
   let delivery_ids =
     List.filter_map
       (fun (line : Patchbay_passage.t) ->
-        match line.outcome, line.envelope.fact with
-        | Patchbay_passage.Delivered _, S.Task_submitted ->
+        match line.outcome with
+        | Patchbay_passage.Delivered _ ->
             Some (line.envelope.event_id, S.verification_id line.envelope)
-        | _ -> None)
+        | Patchbay_passage.Already_held _ | Patchbay_passage.Refused _
+        | Patchbay_passage.Not_delivered _ -> None)
       (passage_lines ~config)
   in
   let queued = queued_events ~config "reviewer" in

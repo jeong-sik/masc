@@ -216,25 +216,31 @@ let first_appearances keys =
   |> List.rev
 ;;
 
-let stage_input config (backlog : Masc_domain.backlog) observation =
+let stage_input ?verification_history config (backlog : Masc_domain.backlog) observation =
   match (Atomic.get Workspace_hooks.prepare_patchbay_task_source_fn) config observation with
   | None -> backlog, None
   | Some (intent, committed) ->
+      let intent =
+        match verification_history with
+        | Some (id, history) when Patchbay_task_input.verification_id intent = Some id ->
+          { intent with verification_history = Some history }
+        | _ -> intent
+      in
       let patchbay_task_inputs, row = Patchbay_task_input.record
           ~sequence:(backlog.version + 1) intent backlog.patchbay_task_inputs in
       { backlog with patchbay_task_inputs }, Some (fun () -> committed row)
 
-let stage_inputs config backlog observations =
+let stage_inputs ?verification_history config backlog observations =
   let backlog, callbacks = List.fold_left (fun (backlog, callbacks) observation ->
-    let backlog, committed = stage_input config backlog observation in
+    let backlog, committed = stage_input ?verification_history config backlog observation in
     backlog, Option.fold ~none:callbacks ~some:(fun notify -> notify :: callbacks) committed)
     (backlog, []) observations in
   match callbacks with
   | [] -> backlog, None
   | _ :: _ -> backlog, Some (fun () -> List.iter (fun notify -> notify ()) (List.rev callbacks))
 
-let stage_source config backlog observation =
-  stage_input config backlog (Workspace_hooks.Transition observation)
+let stage_source ?verification_history config backlog observation =
+  stage_input ?verification_history config backlog (Workspace_hooks.Transition observation)
 
 let stage_sources config backlog observations =
   stage_inputs config backlog (List.map (fun move -> Workspace_hooks.Transition move) observations)

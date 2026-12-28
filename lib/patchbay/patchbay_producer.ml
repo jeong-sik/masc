@@ -459,8 +459,8 @@ let goal_links : t -> S.goal_links = function
   | Walk_finished _ ->
       S.Goal_links_read
 
-let of_task_work ~event_id ~task_id ~(work : Patchbay_task_input.work) ~goals
-    ~submission_verification_id ~revision_digest ~actor =
+let of_task_work ~event_id ~task_id ~(work : Patchbay_task_input.work)
+    ~submission_verification_id ~goals ~revision_digest ~actor =
   let moved move =
     Task_moved { event_id; task_id; move; goals; revision_digest; actor }
   in

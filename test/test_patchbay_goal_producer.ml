@@ -575,7 +575,7 @@ let test_earlier_task_outbox_hash () =
       ~action_tag:(Input.Action.to_string action) ~details in
   let input : Input.intent = {event_id="task-occurrence"; observed_at=42.; task_id; work=Submitted;
       actor=Some "worker"; owner=Some "worker"; goal_ids=Known []; revision_digest;
-      submission_verification_id=None; canonical_details=None;
+      submission_verification_id=None; verification_history=None; canonical_details=None;
       causes=[]; turn_ref=None} in
   let state, row = Input.record ~sequence:1 input Input.empty in
   let raw = Input.committed_to_yojson row in
@@ -583,6 +583,7 @@ let test_earlier_task_outbox_hash () =
       |> List.map (fun (key,value) -> key, if key=name then f value else value)) in
   let earlier = replace "input" (fun value ->
       `Assoc (Yojson.Safe.Util.to_assoc value |> List.remove_assoc "canonical_details"
+              |> List.remove_assoc "verification_history"
               |> List.remove_assoc "submission_verification_id")) raw in
   let stored = replace "pending" (fun _ -> `List [earlier]) (Input.to_yojson state) in
   let reopened = match Input.of_yojson stored with Ok value -> value | Error error -> fail error in

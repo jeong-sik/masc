@@ -6,13 +6,16 @@
     for it only after the lock is released. *)
 
 val stage_inputs :
+  ?verification_history:(string * Patchbay_task_input.verification_history) ->
   Workspace_utils_backend_setup.config -> Masc_domain.backlog ->
   Workspace_hooks.patchbay_task_observation list ->
   Masc_domain.backlog * (unit -> unit) option
 (** Stage the facts of one primary write in their original order. The callback
-    publishes the committed sequence to the originating turn, without I/O. *)
+    publishes the committed sequence to the originating turn, without I/O.
+    The supplied ledger row is staged on the source of its verification. *)
 
 val stage_source :
+  ?verification_history:(string * Patchbay_task_input.verification_history) ->
   Workspace_utils_backend_setup.config -> Masc_domain.backlog -> Workspace_hooks.task_observation ->
   Masc_domain.backlog * (unit -> unit) option
 val stage_sources :

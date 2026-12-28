@@ -4114,6 +4114,7 @@ let test_handle_request_resources_read_matrix () =
     let revision_digest = I.Revision.task_transition_revision_digest ~task_id ~action_tag:(I.Action.to_string action) ~details in
     ({I.event_id; observed_at=1.; task_id; work=I.move action; actor=Some "worker"; owner=Some "worker";
       goal_ids=Known []; revision_digest; submission_verification_id=None;
+      verification_history=None;
       canonical_details=Some (Yojson.Safe.to_string (I.Revision.canonicalize_json_for_digest details));
       causes=[]; turn_ref=None} : I.intent) in
   let sources,_ = I.record ~sequence:1 (intent I.Action.Start "private-start-occurrence") I.empty in

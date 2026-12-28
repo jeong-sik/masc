@@ -295,6 +295,7 @@ let prepare_patchbay_task_source config
           goal_ids;
           revision_digest;
           submission_verification_id;
+          verification_history = None;
           canonical_details = Some (Yojson.Safe.to_string details);
           causes = [];
           turn_ref = None;
@@ -310,7 +311,8 @@ let prepare_patchbay_task_source config
           match m.action, m.to_status with
           | Submit_for_verification, AwaitingVerification { verification_id; _ } ->
               Some verification_id
-          | _ -> None
+          | Submit_for_verification, (Todo | Claimed _ | InProgress _ | Done _ | Cancelled _)
+          | (Claim | Start | Done_action | Cancel | Release), _ -> None
         in
         row
           ~event_id:(Patchbay_routing.next_event_id ~prefix:"task")
@@ -387,6 +389,11 @@ let route_task_row ~config (row : Patchbay_task_input.committed) =
   let open Result.Syntax in
   let* rejection = Patchbay_task_input.rejection row in
   let input = row.input in
+  let* () =
+    match input.verification_history with
+    | None -> Ok ()
+    | Some history -> Workspace_utils_ops.log_verification_event config history
+  in
   let goals =
     match input.goal_ids with
     | Patchbay_task_input.Known linked -> Patchbay_producer.Goals_linked linked

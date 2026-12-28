@@ -259,7 +259,7 @@ Rows below are Board context. Judge relevance and response from the content and 
 
 ### world.completion_authority.intro
 These decisions come from the system LLM agent (system_llm_agent) or a human operator (human_operator). Neither is a Keeper.
-Check the current owner and status. Match verification_id to your latest submission. Use masc_task_history with task_id and verification_id to read the recorded submission and decision. If you still own the task, its status is in_progress and the rejection matches, correct the gap and resubmit the result and evidence through keeper_task_done.
+Check the current owner and status. Match verification_id to your latest submission. Use masc_task_history with task_id and verification_id to read the recorded submission and decision. Older submissions may appear only in the unfiltered history. Treat a submission without a verification_id as unlinked context. If you still own the task, its status is in_progress and the rejection matches, correct the gap and resubmit the result and evidence through keeper_task_done.
 
 ### world.task_outcomes.heading (vars: count)
 ### Approved Task Outcomes ({{count}})

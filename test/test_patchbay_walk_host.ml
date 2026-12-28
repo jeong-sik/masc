@@ -305,6 +305,7 @@ let test_a_walk_keeps_only_the_verdict_reason () =
     { event_id; observed_at = 1.; task_id; work = Rejected producer
     ; actor = Some judge; owner = Some producer; goal_ids = Known []
     ; revision_digest = event_id; submission_verification_id = None
+    ; verification_history = None
     ; canonical_details = Some (Yojson.Safe.to_string details)
     ; causes = []; turn_ref = None }
   in

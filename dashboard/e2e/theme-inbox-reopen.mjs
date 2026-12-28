@@ -1,0 +1,207 @@
+import assert from 'node:assert/strict'
+import { writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { ROUTE } from '../src/routes/paths.ts'
+import { confirmed, goal, nodeId, proven } from '../src/test-support/inbox-confirmation-journey.ts'
+import { graphqlOperation, parseGraphqlRequest } from '../src/test-support/graphql-request.ts'
+import { keeperToolApprovalsData } from '../src/test-support/keeper-tool-approvals.ts'
+import { gqlDashboardGateData, gqlDashboardGatePendingItem, gqlKeeperAsksListData } from '../src/test-support/gate-graphql.ts'
+
+export async function checkInboxReturn({ page, origin, size, directory, capture, kind, late }) {
+  const name = size + '-inbox-ack-' + kind + (late ? '-late' : '')
+  const first = kind === 'goal' ? 'Goal a' : kind + '-a'
+  const next = kind === 'goal' ? 'Goal b' : kind + '-b'
+  const posts = []
+  const events = []
+  const stats = { size, kind, late, viewport: page.viewportSize(), posts, events }
+  const path = kind === 'gate' ? '/api/v1/dashboard/gate/resolve' : '/api/v1/keepers/tool-approval'
+  const writesHere = url => url.origin === origin && url.pathname === path
+  const isWrite = req => kind === 'goal'
+    ? graphqlOperation(req.url(), { body: req.postData() }) === 'GoalConfirmMutation'
+    : writesHere(new URL(req.url()))
+  const currentList = kind === 'gate' ? 'DashboardGateQuery' : 'KeeperToolApprovalsQuery'
+  const { promise: refreshing, resolve: startedRead } = Promise.withResolvers()
+  const { promise: fresh, resolve: answerRead } = Promise.withResolvers()
+  const now = Math.floor(Date.now() / 1000)
+  let accepted = false
+  let release
+  const held = new Promise(resolve => { release = resolve })
+  const waiting = type => kind === type ? accepted ? [next] : [first, next] : []
+  const askedAt = id => now - (id === first ? 120 : 30)
+
+  await page.clock.install()
+  await page.route(url => url.origin === origin && url.pathname === '/graphql', async route => {
+    const req = route.request()
+    const op = graphqlOperation(req.url(), { body: req.postData() })
+    const reply = data => route.fulfill({ json: { data } })
+    if (late && accepted && op === currentList) {
+      startedRead()
+      await fresh
+    }
+    if (kind === 'goal') {
+      if (op === 'InboxGoalsQuery' || op === 'ShellPlanningAwaitingGoalsQuery') {
+        const a = accepted ? goal('a', 'COMPLETED', confirmed('a')) : goal('a', 'AWAITING_CONFIRMATION', proven('a'))
+        const b = goal('b', 'AWAITING_CONFIRMATION', proven('b', '2026-12-08T01:31:00Z'))
+        return reply({ planning: { __typename: 'PlanningSnapshot', goals: [a, b] } })
+      }
+      if (op === 'GoalConfirmMutation') {
+        const { input } = parseGraphqlRequest(req.url(), { body: req.postData() }).vars
+        posts.push({ method: req.method(), id: input.goalId, decision: input.requestId })
+        events.push('sent')
+        await held
+        accepted = true
+        events.push('received')
+        return reply({ confirmGoal: { __typename: 'GoalConfirmed', goal: goal('a', 'COMPLETED', confirmed('a')) } })
+      }
+    }
+    if (op === 'KeeperToolApprovalsQuery') return reply(keeperToolApprovalsData(waiting('tool').map(id => ({
+      approvalId: id, toolCallId: 'call-' + id, keeperName: 'dawn', tool: id, askedAt: askedAt(id),
+    }))))
+    if (op === 'KeeperAsksOpenQuery') return reply(gqlKeeperAsksListData())
+    if (op === 'DashboardGateQuery') return reply(gqlDashboardGateData({
+      generatedAt: new Date(now * 1000).toISOString(),
+      approvalQueue: {
+        __typename: 'DashboardGateApprovalQueueReady',
+        items: waiting('gate').map(id => gqlDashboardGatePendingItem({
+          approvalId: id, keeperName: 'dawn', toolName: id, sequence: id === first ? 1 : 2,
+          requestedAt: askedAt(id), waitingSec: now - askedAt(id),
+        })),
+      },
+    }))
+    return route.fallback()
+  })
+  if (kind !== 'goal') await page.route(writesHere, async route => {
+    const req = route.request()
+    const body = req.postDataJSON()
+    posts.push({ method: req.method(), id: body.approval_id ?? body.id, decision: body.decision })
+    events.push('sent')
+    await held
+    accepted = true
+    events.push('received')
+    await route.fulfill({ json: kind === 'gate' ? {
+      ok: true, id: body.id, decision: body.decision, rule_id: null, rule_expires_at: null,
+      audit_receipts: [{ event: 'resolved', recorded: true }],
+    } : { ok: true, settled: true } })
+  })
+
+  const heading = page.locator('.wk-inbox-shell .md-detail .wk-heading')
+  const button = page.locator('.wk-inbox-shell .md-detail button.wk-btn-ok')
+  const open = async () => {
+    const row = page.locator('.wk-inbox-shell button.wk-row-btn').filter({ hasText: first })
+    await row.waitFor()
+    await row.click()
+    await heading.filter({ hasText: first }).waitFor()
+    assert.equal(await heading.textContent(), first)
+  }
+  const measure = async step => {
+    await button.scrollIntoViewIfNeeded()
+    await capture(page, name + '-' + step)
+    stats[step] = await button.evaluate(el => {
+      const pane = el.closest('.md-detail')
+      const rect = el.getBoundingClientRect()
+      const heading = pane.querySelector('.wk-heading')
+      const target = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)
+      const current = document.querySelector('.wk-inbox-shell button.wk-row-btn[data-selected=true] .wk-row-title')
+      return { heading: heading.textContent, selected: current?.textContent, focus: document.activeElement === heading,
+        label: el.innerText.trim(), disabled: el.disabled, x: rect.x, y: rect.y, w: rect.width, h: rect.height, hit: el.contains(target),
+        paneWidth: pane.clientWidth, overflow: pane.scrollWidth - pane.clientWidth,
+        pageOverflow: document.documentElement.scrollWidth - innerWidth,
+        over: Boolean(document.querySelector('[data-testid="inbox-over"]')),
+        status: document.querySelector('.wk-inbox-shell .wk-status-pill[role=status]')?.title ?? null }
+    })
+    events.push(step)
+  }
+  const go = async path => page.evaluate(hash => { location.hash = hash }, path)
+  try {
+    await page.goto(origin + '/dashboard/#' + ROUTE.workInbox, { waitUntil: 'domcontentloaded' })
+    await open()
+    await page.locator('.wk-inbox-shell .md-detail button.wk-btn-ok:enabled').waitFor()
+    // Same press interval as useSettled and the work.test.ts stillClock cases.
+    await page.clock.fastForward(500)
+    await Promise.all([
+      page.waitForRequest(req => req.method() === 'POST' && isWrite(req)),
+      button.click(),
+    ])
+    await page.locator('.wk-inbox-shell .md-detail button.wk-btn-ok:disabled').waitFor()
+    await go(ROUTE.knowledgeBoard)
+    await page.locator('button.kn-board-row').first().waitFor()
+    await page.locator('.wk-inbox-shell').waitFor({ state: 'detached' })
+    events.push('away')
+    if (late) {
+      const nextRead = page.waitForRequest(req => graphqlOperation(req.url(), { body: req.postData() }) === currentList)
+      release()
+      await Promise.all([refreshing, nextRead])
+      await go(ROUTE.workInbox)
+      const oldRow = page.locator('.wk-inbox-shell button.wk-row-btn').filter({ hasText: first })
+      await oldRow.waitFor()
+      await capture(page, name + '-refresh')
+      stats.refresh = await oldRow.evaluate(el => ({
+        row: el.querySelector('.wk-row-title').textContent, selected: el.dataset.selected,
+        heading: document.querySelector('.wk-inbox-shell .md-detail .wk-heading')?.textContent ?? null,
+        over: Boolean(document.querySelector('[data-testid="inbox-over"]')),
+        pageOverflow: document.documentElement.scrollWidth - innerWidth,
+      }))
+      events.push('refresh')
+      answerRead()
+      const selected = page.locator('.wk-inbox-shell button.wk-row-btn[data-selected=true]').filter({ hasText: next })
+      await selected.waitFor()
+      if (size !== 'desktop') await selected.click()
+      await heading.filter({ hasText: next }).waitFor()
+      await page.locator('.wk-inbox-shell .md-detail button.wk-btn-ok:enabled').waitFor()
+      await measure('after')
+      assert.equal(stats.refresh.selected, 'false')
+      assert.equal(stats.refresh.heading, null)
+      assert.equal(stats.refresh.over, false)
+      assert.equal(stats.refresh.pageOverflow, 0)
+      assert.equal(stats.after.heading, next)
+      assert.equal(stats.after.over, false)
+      assert.equal(stats.after.disabled, false)
+      assert.equal(stats.after.hit, true)
+      assert.equal(stats.after.overflow, 0)
+      assert.equal(stats.after.pageOverflow, 0)
+      assert.deepEqual(posts, [{ method: 'POST', id: first, decision: 'approve' }])
+      assert.deepEqual(events, ['sent', 'away', 'received', 'refresh', 'after'])
+      stats.passed = true
+      return
+    }
+    await go(ROUTE.workInbox)
+    await open()
+    await page.locator('.wk-inbox-shell .md-detail button.wk-btn-ok:disabled').waitFor()
+    await page.clock.fastForward(500)
+    await button.evaluate(el => el.click())
+    await measure('pending')
+    assert.equal(accepted, false)
+    assert.equal(stats.pending.heading, first)
+    assert.equal(stats.pending.disabled, true)
+    assert.equal(stats.pending.over, false)
+    await heading.focus()
+    release()
+    await heading.filter({ hasText: next }).waitFor()
+    await page.locator('.wk-inbox-shell .md-detail button.wk-btn-ok:enabled').waitFor()
+    await measure('after')
+    assert.equal(stats.after.heading, next)
+    assert.equal(stats.after.disabled, false)
+    assert.equal(stats.after.over, false)
+    assert.equal(stats.after.focus, true)
+    if (kind === 'goal') {
+      assert.equal(stats.pending.label, '확정 중…')
+      assert.equal(stats.after.label, '최종 완료 확정')
+      assert.deepEqual(posts, [{ method: 'POST', id: nodeId('a'), decision: 'vr-a' }])
+    } else {
+      assert.deepEqual(posts, [{ method: 'POST', id: first, decision: 'approve' }])
+    }
+    assert.deepEqual(events, ['sent', 'away', 'pending', 'received', 'after'])
+    for (const m of [stats.pending, stats.after]) {
+      assert(m.paneWidth > 0 && m.w > 0 && m.h > 0)
+      assert.equal(m.overflow, 0)
+      assert.equal(m.pageOverflow, 0)
+    }
+    assert.equal(stats.after.hit, true)
+    stats.passed = true
+  } finally {
+    release()
+    answerRead()
+    console.info(name, JSON.stringify(stats))
+    await writeFile(join(directory, name + '.json'), JSON.stringify(stats, null, 2))
+  }
+}

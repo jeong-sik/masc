@@ -542,7 +542,16 @@ let finish_auth_transition ~server_starting ~now ~(next_session : Rbac.auth_sess
         sidebar_focused = false;
       }
     in
-    let next = { base with nav; inline_modal = None; ask_modal = None } in
+    (* A failed probe hides the form. Only the original sender can reopen
+       it after the workspace and credentials have been checked again. *)
+    let direct_attempt =
+      match next_session with
+      | Rbac.Auth_unavailable _ when Option.is_some m.chat_origin ->
+          Option.map Model.interrupt_direct m.direct_attempt
+      | Rbac.Auth_unavailable _ | Rbac.Signed_out _ | Rbac.Probing_health
+      | Rbac.Probing_identity _ | Rbac.Signed_in _ -> None
+    in
+    let next = { base with nav; inline_modal = None; direct_attempt; ask_modal = None } in
     let next =
       match server_starting with
       | Some _ -> next

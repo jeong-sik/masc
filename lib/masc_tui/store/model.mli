@@ -349,9 +349,9 @@ type t = {
           the screen again. *)
   drafts : Drafts.t;
   chat_origin : (Rbac.auth_session * Wire_common.workspace_identity option) option;
-  (** The identity under which these messages were written survives a health
-      probe. Only [auth_session] grants access. A restart changes the instance,
-      not the workspace. *)
+  (** The owner of chat drafts and unresolved Direct posts survives a
+      health probe. Only [auth_session] grants access. A server restart
+      can change the instance within the same workspace. *)
   fleet : Fleet_state.t;
   keeper_context : Keeper_context_store.t;
   work : Work_store.t;
@@ -409,6 +409,9 @@ val next_modal_submission_id : t -> int * t
 val modal_mark_submitting_with_id : inline_modal_state -> t -> int * t
 (** Mint a fresh submission id via {!next_modal_submission_id} and mark the
     modal submitting with that exact [submission_id] and cleared error. *)
+
+val interrupt_direct : direct_attempt -> direct_attempt
+(** Release the ticket of a request that can no longer receive its reply. *)
 
 val resume_direct : inline_modal_state -> t -> t * inline_modal_state
 (** Restore the original fields and the status of the last Direct submission

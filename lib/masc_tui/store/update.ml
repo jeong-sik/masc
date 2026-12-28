@@ -940,18 +940,6 @@ let leave_old_epoch ~now ~(before : Model.t) (after : Model.t) =
         if Option.is_some modal.lane_addon_declaration_id then None
         else Some { modal with submitting = false })
     in
-    let direct_attempt =
-      Option.map (fun (attempt : Model.direct_attempt) ->
-        match attempt.status with
-        | Model.Publishing_direct _ | Model.Recovering_direct _ ->
-            let reason =
-              Say.make ~ko:"연결이 바뀌어 게시 여부를 확인하지 못했습니다."
-                ~en:"The connection changed before the post was confirmed."
-            in
-            { attempt with status = Model.Unconfirmed_direct reason }
-        | Model.Unconfirmed_direct _ | Model.Refused_direct _ -> attempt)
-        after.direct_attempt
-    in
     let runtime =
       let r0 = after.runtime in
       let mcp_call_result =
@@ -1034,7 +1022,7 @@ let leave_old_epoch ~now ~(before : Model.t) (after : Model.t) =
         work = clear_work_reads after.work |> Work_store.detach_harness;
         nav;
         inline_modal;
-        direct_attempt;
+        direct_attempt = Option.map Model.interrupt_direct after.direct_attempt;
         ask_modal;
         config = Config_store.clear_in_flight after.config;
         knowledge;

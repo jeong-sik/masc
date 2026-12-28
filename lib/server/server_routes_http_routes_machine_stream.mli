@@ -1,8 +1,8 @@
 (** Read-only stream of the shared machine's completed screen publications.
     [GET /api/v1/machines/stream?machine=...] requires a [CanPlayMachine]
-    bearer and stays scoped to the admitted workspace generation. The
-    response includes its [X-Masc-Sse-Instance-Id]. A reconnect can supply
-    that instance in the request. A retired instance is refused with 409.
+    bearer. The response includes its [X-Masc-Sse-Instance-Id]. A reconnect
+    can supply that instance in the request. An instance of an earlier server
+    run is refused with 409.
     The stream cannot
     advance a machine, call a worker, or join a Play room.
 
@@ -15,9 +15,8 @@
     can recover the stream. When a read refused, the [unavailable] that opens
     the stretch carries the refusal's text as [detail], and the server logs it
     once for that connection; later refusals in the same stretch send nothing.
-    The text is the same one the live route answers with in its 503 body. The
-    [unavailable] that ends the stream of a replaced workspace has no detail.
-    A viewer whose credential ended gets no last event.
+    The text is the same one the live route answers with in its 503 body. A viewer whose credential
+    ended gets no last event.
     Reconnection starts with the latest sample. *)
 
 val add_routes :

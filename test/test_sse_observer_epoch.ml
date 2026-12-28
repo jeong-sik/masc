@@ -127,7 +127,7 @@ let test_account_observer_replay_follows_its_reader () =
     in
     let inputs = ref [] in
     let unsubscribe =
-      Sse.subscribe_publication_inputs ~observer_instance_id:"instance-a"
+      Sse.subscribe_publication_inputs
         (fun (event : Sse.external_event) -> inputs := event.ext_payload :: !inputs)
     in
     Fun.protect ~finally:unsubscribe (fun () ->
@@ -142,16 +142,12 @@ let test_account_observer_replay_follows_its_reader () =
         List.map (fun (delivery : Sse.delivery) -> delivery.payload) replay.Sse.deliveries
       in
       let replayed ~may_read =
-        payloads (Sse.replay_after_for_account_observer ~observer_instance_id:"instance-a" ~may_read before)
+        payloads (Sse.replay_after_for_account_observer ~may_read before)
       in
       check bool "a reader of the operator view replays both" true
         (replayed ~may_read:(fun _ -> true) = [ operator_row; shared ]);
       check bool "a reader of no topic replays the shared row alone" true
-        (replayed ~may_read:(fun _ -> false) = [ shared ]);
-      Sse.broadcast_to ~about:Sse.About.Workspace (Sse.Instance_observers "instance-b")
-        (tool_result "another instance");
-      check bool "another instance's event is not replayed to this one" true
-        (replayed ~may_read:(fun _ -> true) = [ operator_row; shared ])))
+        (replayed ~may_read:(fun _ -> false) = [ shared ])))
 ;;
 
 let delivery ~event_id ~emitted_at =

@@ -41,7 +41,7 @@ let stub_main () =
       { name = "masc-exec-shim"
       ; version = string_of_int Exec_ssh_protocol.protocol_version ^ ".0.0"
       ; capabilities = [Exec_ssh_protocol.observe_capability; Exec_ssh_protocol.effect_box_capability]
-      ; release = None; boot_id = None });
+      ; release = None; source_identity = None; boot_id = None });
     exit 0);
   let header = read_exact Unix.stdin 8 in
   let length = Bytes.get_int64_be (Bytes.unsafe_of_string header) 0 |> Int64.to_int in

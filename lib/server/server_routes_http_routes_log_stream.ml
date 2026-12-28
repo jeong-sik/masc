@@ -1,9 +1,5 @@
 let stream_path = "/api/v1/dashboard/logs/stream"
 
-let response_headers ~instance =
-  Server_observer_scope.response_headers ~instance
-;;
-
 type frame =
   { reset : bool
   ; entries : Log.Ring.entry list
@@ -50,8 +46,10 @@ let worth_sending frame =
   | _ :: _ -> true
 ;;
 
-let serve ~sw ~clock ~instance ~current ~replaced ~encode ~(query : Server_logs_query.t) reqd =
-  let response = Httpun.Response.create ~headers:(response_headers ~instance) `OK in
+let serve ~sw ~clock ~encode ~(query : Server_logs_query.t) reqd =
+  let response =
+    Httpun.Response.create ~headers:(Server_observer_instance.response_headers ()) `OK
+  in
   (* A frame waits until its bytes reach the socket, so a client that stops
      reading holds the loop at its send instead of the response's buffer
      growing, and a frame the client does not take ends the stream. The loop
@@ -61,27 +59,18 @@ let serve ~sw ~clock ~instance ~current ~replaced ~encode ~(query : Server_logs_
       ~stalled_after_s:Server_mcp_transport_http_headers.sse_stalled_after_s
       ~flush_headers_immediately:true reqd response
   in
-  (* No byte goes out once the stream's workspace was replaced: the frame
-     would carry the replaced workspace's answer. The loop ends there as it
-     does for a client that is gone. [current] is read again at each send
-     because the read of the ring comes before it. *)
-  let send data =
-    if current () then Server_sse_response.send sse data else Server_sse_response.Closed
-  in
   (* The ring wakes the loop for every entry, also for the ones the query
      leaves out, and such a wake sends nothing. The keepalive is the
      response's own and counts from the last frame sent, so those wakes do
      not put it off. *)
   let rec deliver after =
-    if current ()
+    let frame = next_frame query ~after in
+    if worth_sending frame
     then (
-      let frame = next_frame query ~after in
-      if worth_sending frame
-      then (
-        match send (encode frame) with
-        | Server_sse_response.Written -> wait frame.after
-        | Closed | Stalled -> ())
-      else wait frame.after)
+      match Server_sse_response.send sse (encode frame) with
+      | Server_sse_response.Written -> wait frame.after
+      | Closed | Stalled -> ())
+    else wait frame.after
   and wait after =
     Log.Ring.await_newer_than after;
     deliver (Some after)
@@ -91,11 +80,7 @@ let serve ~sw ~clock ~instance ~current ~replaced ~encode ~(query : Server_logs_
      that frame's send then, so the line wakes only the other streams. The
      response ends the loop when its client is gone: a wait for the ring is
      cancelled with the HTTP/2 stream. *)
-  (* [replaced] returning ends the loop too, and the response with it: a
-     loop that waits for the ring would otherwise hold a replaced workspace's
-     stream open until the next entry. *)
-  Server_sse_response.serve ~sw sse (fun () ->
-    Eio.Fiber.first replaced (fun () -> deliver query.since_seq))
+  Server_sse_response.serve ~sw sse (fun () -> deliver query.since_seq)
 ;;
 
 let add_routes ~sw ~clock router =
@@ -107,13 +92,10 @@ let add_routes ~sw ~clock router =
     | Error json ->
       Http_server_eio.Response.json_value ~status:`Bad_request ~request json reqd
     | Ok query ->
-      (match Server_observer_scope.admit_stream ~state request with
-       | Error error -> Server_observer_scope.refuse_stream error reqd
-       | Ok owner ->
-         let config = Server_observer_scope.stream_config owner in
+      (match Server_observer_instance.admit request with
+       | Error refusal -> Server_observer_instance.refuse refusal reqd
+       | Ok () ->
+         let config = Mcp_server.workspace_config state in
          serve ~sw ~clock ~query reqd
-           ~instance:(Server_observer_scope.stream_instance owner)
-           ~current:(fun () -> Server_observer_scope.stream_is_current owner)
-           ~replaced:(fun () -> Server_observer_scope.await_stream_replaced owner)
            ~encode:(fun frame -> Sse_wire.format_event_yojson (frame_json ~config query frame)))))
 ;;

@@ -1312,14 +1312,9 @@ let log_stream_query : Server_logs_query.t =
   }
 
 (* The stream's loop runs in [outside], a switch that outlives the HTTP/2
-   stream, as the router's switch does. A frame is its entries' messages.
-   The workspace of these streams is never replaced: [current] answers
-   true, and a test may count the loop's questions with it. *)
-let log_stream_handler ~clock ~outside ~current ~stream_end _ h2_reqd =
+   stream, as the router's switch does. A frame is its entries' messages. *)
+let log_stream_handler ~clock ~outside ~stream_end _ h2_reqd =
   Log_stream.serve ~sw:(Eio.Promise.await outside) ~clock
-    ~instance:log_stream_module
-    ~current
-    ~replaced:Eio.Fiber.await_cancel
     ~encode:(fun (frame : Log_stream.frame) ->
       Printf.sprintf "data: %s\n\n"
         (String.concat "," (List.map (fun (entry : Log.Ring.entry) -> entry.message) frame.entries)))
@@ -1385,19 +1380,14 @@ let left_out () = Log.emit Log.Warn ~module_name:"h2-request-fibers-left-out" "l
    The keepalive counts its interval from the end of a send as well as
    from its start, and a send ends when its fiber is back from the flush,
    which can be after the client already holds the bytes. A time moved
-   before that end would put the first keepalive off. So the ring gets an
-   entry the query leaves out, and the time stays until the loop asks
-   [current] again. The loop asks before each read of the ring and before
-   each send, and the frame the client holds was sent after both. The
-   next question comes from the read that the entry woke, which starts
-   only after the send returned. *)
+   before that end would put the first keepalive off. So the time stays
+   for one PING, whose answer comes after the server's fibers ran, the
+   sending one too. *)
 let with_waiting_log_stream ~clock ~loop ~loop_clock run =
   let outside, set_outside = Eio.Promise.create () in
-  let asked = ref 0 in
-  let current () = incr asked; true in
   with_log_capture @@ fun _ ->
   with_connection ~streams:(registry ~clock ()) ~resources:(stalled_ledger ()) Request_fibers
-    (log_stream_handler ~clock:loop_clock ~outside ~current)
+    (log_stream_handler ~clock:loop_clock ~outside)
     (fun ~env:_ ~client ~client_flow:_ ~release:_ ~close_client ~server ->
     Eio.Switch.run @@ fun sw ->
     Eio.Promise.resolve set_outside sw;
@@ -1408,9 +1398,7 @@ let with_waiting_log_stream ~clock ~loop ~loop_clock run =
     let keepalives () = frames_in (Buffer.contents received) Server_sse_response.keepalive_frame in
     ping_until client (fun () -> Buffer.length received > 0 && loop.Loop_clock.sleeps > 0);
     check int "the first frame is no keepalive" 0 (keepalives ());
-    let asked_before = !asked in
-    left_out ();
-    ping_until client (fun () -> !asked > asked_before);
+    ping client;
     run ~client ~keepalives;
     close_client ();
     Eio.Promise.await_exn server)
@@ -1463,8 +1451,7 @@ let test_unread_log_stream_is_reset_at_the_bound () =
   with_log_capture @@ fun logged ->
   with_connection ~streams ~resources ~client_window:(Int32.of_int stalled_window)
     Request_fibers
-    (log_stream_handler ~clock:(clock :> float Eio.Time.clock_ty Eio.Resource.t) ~outside
-      ~current:(fun () -> true))
+    (log_stream_handler ~clock:(clock :> float Eio.Time.clock_ty Eio.Resource.t) ~outside)
     (fun ~env:_ ~client ~client_flow:_ ~release:_ ~close_client:_ ~server:_ ->
     Eio.Switch.run @@ fun sw ->
     Eio.Promise.resolve set_outside sw;
@@ -1502,7 +1489,7 @@ let test_reset_log_stream_ends_its_loop () =
   let outside, set_outside = Eio.Promise.create () in
   with_log_capture @@ fun _ ->
   with_connection ~streams ~resources:(stalled_ledger ()) Request_fibers
-    (log_stream_handler ~clock:loop_clock ~outside ~current:(fun () -> true))
+    (log_stream_handler ~clock:loop_clock ~outside)
     (fun ~env:_ ~client ~client_flow ~release:_ ~close_client:_ ~server:_ ->
     Eio.Switch.run (fun sw ->
       Eio.Promise.resolve set_outside sw;

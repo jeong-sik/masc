@@ -541,12 +541,6 @@ let with_path_lock path f =
     (fun () -> Eio.Mutex.use_ro (Keeper_fs.path_lock_mutex lock) f)
 ;;
 
-let published_snapshot = function
-  | Skill_catalog_snapshot_service.Published snapshot
-  | Unchanged snapshot -> Ok snapshot
-  | Workspace_retired -> Error "workspace retired during Skill publication"
-;;
-
 (* The entry that holds [identity]'s name ahead of it in catalog order, when
    there is one: usually an earlier source's, or in the same source a
    directory that sorts first and normalizes to the same name.
@@ -607,9 +601,10 @@ let save ~base_path ~reference ~source_text ~refresh =
               { previous; detail = Keeper_fs.durable_write_error_to_string error })
         in
         let unpublished reason = Ok (Saved_but_unpublished { preview; previous; reason }) in
-        match Result.bind (refresh ()) published_snapshot with
+        match refresh () with
         | Error reason -> unpublished reason
-        | Ok snapshot ->
+        | Ok publication ->
+          let snapshot = Skill_catalog_snapshot_service.published_snapshot publication in
           (match Skill_catalog_snapshot.resolve_reference snapshot preview.reference with
            | Error _ -> unpublished "candidate revision was not present after publication"
            | Ok _ ->
@@ -808,28 +803,24 @@ let create ~base_path ~source_id ~package_id ~source_text ~refresh =
         (match refresh () with
          | Error reason -> Ok (Created_but_unpublished { preview; reason })
          | Ok publication ->
-           (match published_snapshot publication with
-            | Error reason -> Ok (Created_but_unpublished { preview; reason })
-            | Ok published ->
-              (match
-                 Skill_catalog_snapshot.resolve_reference
-                   published
-                   preview.reference
-               with
-               | Ok entry ->
-                 let snapshot_revision =
-                   Skill_catalog_snapshot.snapshot_revision published
-                 in
-                 (match shadow_winner published entry.identity with
-                  | None -> Ok (Created_and_published { preview; snapshot_revision })
-                  | Some winner ->
-                    Ok (Created_but_shadowed { preview; snapshot_revision; winner }))
-               | Error _ ->
-                 Ok
-                   (Created_but_unpublished
-                      { preview
-                      ; reason = "candidate revision was not present after publication"
-                      })))))
+           let published = Skill_catalog_snapshot_service.published_snapshot publication in
+           (match
+              Skill_catalog_snapshot.resolve_reference published preview.reference
+            with
+            | Ok entry ->
+              let snapshot_revision =
+                Skill_catalog_snapshot.snapshot_revision published
+              in
+              (match shadow_winner published entry.identity with
+               | None -> Ok (Created_and_published { preview; snapshot_revision })
+               | Some winner ->
+                 Ok (Created_but_shadowed { preview; snapshot_revision; winner }))
+            | Error _ ->
+              Ok
+                (Created_but_unpublished
+                   { preview
+                   ; reason = "candidate revision was not present after publication"
+                   }))))
 ;;
 
 type quarantine =
@@ -1238,41 +1229,33 @@ let delete_with
                           ; package_directory
                           })
                    | `Returned (Ok publication) ->
-                     (match published_snapshot publication with
-                      | Error reason ->
+                     let snapshot =
+                       Skill_catalog_snapshot_service.published_snapshot publication
+                     in
+                     (match
+                        Skill_catalog_snapshot.resolve_reference snapshot reference
+                      with
+                      | Error _ ->
                         Ok
-                          (Deleted_but_unpublished
+                          (Deleted_and_published
                              { reference
-                             ; reason = Publication_failed reason
+                             ; snapshot_revision =
+                                 Skill_catalog_snapshot.snapshot_revision snapshot
                              ; recovery_id = quarantine.recovery_id
                              ; disposition = Quarantine_retained
                              ; package_directory
                              })
-                      | Ok snapshot ->
-                        (match
-                           Skill_catalog_snapshot.resolve_reference snapshot reference
-                         with
-                         | Error _ ->
-                           Ok
-                             (Deleted_and_published
-                                { reference
-                                ; snapshot_revision =
-                                    Skill_catalog_snapshot.snapshot_revision snapshot
-                                ; recovery_id = quarantine.recovery_id
-                                ; disposition = Quarantine_retained
-                                ; package_directory
-                                })
-                         | Ok _ ->
-                           Ok
-                             (Deleted_but_unpublished
-                                { reference
-                                ; reason =
-                                    Publication_failed
-                                      "deleted reference remained present after publication"
-                                ; recovery_id = quarantine.recovery_id
-                                ; disposition = Quarantine_retained
-                                ; package_directory
-                                })))))))))
+                      | Ok _ ->
+                        Ok
+                          (Deleted_but_unpublished
+                             { reference
+                             ; reason =
+                                 Publication_failed
+                                   "deleted reference remained present after publication"
+                             ; recovery_id = quarantine.recovery_id
+                             ; disposition = Quarantine_retained
+                             ; package_directory
+                             }))))))))
 ;;
 
 let delete ~base_path ~reference ~confirmed ~refresh =

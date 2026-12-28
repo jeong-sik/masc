@@ -60,7 +60,7 @@ let test_bootstrap_base_path_config_root_copies_shared_seed_but_not_keepers () =
       let base_path = Filename.concat dir "base" in
       mkdir_p base_path;
       with_cwd repo @@ fun () ->
-      (match Server_bootstrap_maintenance.with_initial_configuration ~base_path ~fresh_root:Server_bootstrap_maintenance.Seeded
+      (match Server_boot_configuration.with_initial_configuration ~base_path ~fresh_root:Server_boot_configuration.Seeded
          (fun ~runtime_config_path:_ ->
            Server_runtime_bootstrap.bootstrap_base_path_config_root ~base_path) with
        | Ok () -> () | Error detail -> Alcotest.fail detail);
@@ -117,7 +117,7 @@ let test_fresh_config_root_is_filled_as_asked () =
     let definitions_after fresh_root name =
       let base_path = Filename.concat dir name in
       mkdir_p base_path;
-      (match Server_bootstrap_maintenance.with_initial_configuration ~base_path ~fresh_root
+      (match Server_boot_configuration.with_initial_configuration ~base_path ~fresh_root
          (fun ~runtime_config_path:_ -> ()) with
        | Ok () -> () | Error detail -> Alcotest.fail detail);
       let config_root = Filename.concat base_path ".masc/config" in
@@ -129,9 +129,9 @@ let test_fresh_config_root_is_filled_as_asked () =
         (Array.to_list (Sys.readdir (Filename.concat config_root "keepers")))
     in
     Alcotest.(check (list string)) "a seeded root receives no Keeper definition" []
-      (definitions_after Server_bootstrap_maintenance.Seeded "seeded");
+      (definitions_after Server_boot_configuration.Seeded "seeded");
     Alcotest.(check (list string)) "a refilled root receives no Keeper definition" []
-      (definitions_after Server_bootstrap_maintenance.Refilled "refilled"))
+      (definitions_after Server_boot_configuration.Refilled "refilled"))
 
 let test_bootstrap_base_path_config_root_backfills_missing_prompts () =
   with_temp_dir "startup-config-preserve" (fun dir ->
@@ -578,7 +578,7 @@ let test_periodic_task_gc_archives_only_stale_terminal_tasks () =
       ("{\"timestamp\": \"2020-01-01T00:00:00Z\", \
         \"content\": \"task-gc sentinel\"}");
     close_out oc;
-    Server_bootstrap_maintenance.run_periodic_task_gc config ~days:30;
+    Server_retention.archive_finished_tasks config ~days:30;
     let backlog_ids =
       List.map (fun (t : Types.task) -> t.id) (Workspace.read_backlog config).tasks
     in

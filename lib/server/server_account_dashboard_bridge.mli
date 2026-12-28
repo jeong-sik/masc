@@ -14,9 +14,7 @@
       query-string credentials ({!Auth_gate.Query_credential} yields 401) and
       no cross-origin requests.
     - Requires a live engine state (returns a 503 [server_booting] refusal
-      while [engine_state ()] is [None]) so every subscription binds the
-      admitted workspace's [observer_instance_id] and never opens a stream that
-      silently misses [Instance_observers] events.
+      while [engine_state ()] is [None]).
     - Every replayed and live frame passes through {!project_observer_event}
       against a fresh trusted {!Authz_zone.read} snapshot so private Keeper
       chat/turn streams never leak to non-owners, raw [notifications/board]

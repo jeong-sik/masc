@@ -12,12 +12,6 @@ let with_workspace f =
         f state))
 ;;
 
-let instance_id state =
-  let scope = Mcp_server.workspace_scope state in
-  Build_identity.runtime_instance_id ^ "."
-  ^ Mcp_server.Workspace_scope_epoch.to_string scope.epoch
-;;
-
 let request state headers =
   let output = Buffer.create 1024 in
   let connection = Httpun.Server_connection.create (fun reqd ->
@@ -59,51 +53,30 @@ let request state headers =
 let test_wrong_instance_is_refused () =
   with_workspace (fun state ->
     let status, _ = request state ["x-masc-sse-instance-id", "another-instance"] in
-    check int "different observer generation is refused" 409 status)
+    check int "another run's instance is refused" 409 status)
 ;;
 
-let test_matching_instance_and_same_path_replacement () =
+let test_matching_instance_is_attested () =
   with_workspace (fun state ->
-    let previous = instance_id state in
-    let status, header = request state ["x-masc-sse-instance-id", previous] in
-    check int "matching observer generation can read" 200 status;
-    check (option string) "read response attests the same generation"
-      (Some previous) (header "x-masc-sse-instance-id");
-    (match Mcp_server.set_workspace_config state (Mcp_server.workspace_config state) with
-     | Ok () -> ()
-     | Error _ -> fail "same-path workspace replacement failed");
-    check bool "same path has a new generation" true (instance_id state <> previous);
-    let status, _ = request state ["x-masc-sse-instance-id", previous] in
-    check int "retired generation cannot read the replacement" 409 status)
+    let instance = Server_observer_instance.id in
+    let status, header = request state ["x-masc-sse-instance-id", instance] in
+    check int "the matching instance can read" 200 status;
+    check (option string) "the answer attests the same instance"
+      (Some instance) (header "x-masc-sse-instance-id"))
 ;;
 
 let test_duplicate_instance_is_refused () =
   with_workspace (fun state ->
-    let instance = instance_id state in
+    let instance = Server_observer_instance.id in
     let status, _ = request state ["x-masc-sse-instance-id", instance; "X-Masc-Sse-Instance-Id", instance] in
-    check int "duplicate observer generation is refused" 400 status)
-;;
-
-let test_replacement_during_read_refuses_old_result () =
-  with_workspace (fun state ->
-    let previous = instance_id state in
-    let result = Server_observer_scope.read_if_current ~state
-      ~expected_instances:[previous]
-      ~read:(fun config ->
-        (match Mcp_server.set_workspace_config state config with
-         | Ok () -> ()
-         | Error _ -> fail "same-path workspace replacement failed");
-        `String "old observation") in
-    check bool "a read crossing replacement cannot publish the old result" true
-      (result = Error Server_observer_scope.Scope_changed))
+    check int "a repeated instance is refused" 400 status)
 ;;
 
 let () =
-  run "keeper waiting observer scope"
+  run "keeper waiting observer instance"
     [ "HTTP read",
       [ test_case "wrong instance" `Quick test_wrong_instance_is_refused
-      ; test_case "same-path workspace replacement" `Quick test_matching_instance_and_same_path_replacement
+      ; test_case "matching instance" `Quick test_matching_instance_is_attested
       ; test_case "duplicate instance" `Quick test_duplicate_instance_is_refused
-      ; test_case "replacement during a read" `Quick test_replacement_during_read_refuses_old_result
       ] ]
 ;;

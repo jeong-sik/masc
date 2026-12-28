@@ -244,7 +244,7 @@ related: ["tui-rereads-what-the-notice-names", "health-wire-words-are-one-closed
   - 서버 틈: 서버는 replay 에 빈칸이 있으면 `observer_resync_required` 프레임을 `reason: replay_gap` 으로 보낸다(`server_account_dashboard_bridge.ml:233-241`, `:376-382`). cursor 에 instance 가 없으면 `unscoped_cursor` 로 보낸다(`:364-375`). 대시보드는 이 프레임을 `extractObserverTopics` 결과의 문자열로 찾는다(`observer.ts:365-373`).
   - 전송 손실: HTTP 상태(`observer.ts:489`), handshake 오류(`:503`), EOF(`:644`), 끊김(`:663`)이다.
 - 틈 뒤에는 늘 「뒤처졌을 수 있다」 handshake 가 함께 온다.
-  - 서버 틈 프레임과 handshake 의 `resumed-after-gap` 은 같은 replay 결과에서 나온다(`lib/server/server_observer_scope.ml:33-39`, `lib/sse_wire/sse_wire.ml:304-309`, `:317-319`). 그래서 서버 틈 프레임은 늘 그 handshake 바로 뒤에 온다.
+  - 서버 틈 프레임과 handshake 의 `resumed-after-gap` 은 같은 replay 결과에서 나온다(`lib/server/server_observer_instance.ml:20-29`, `lib/sse_wire/sse_wire.ml:304-309`, `:317-319`). 그래서 서버 틈 프레임은 늘 그 handshake 바로 뒤에 온다.
   - `unscoped_cursor` 의 handshake(`reset-unscoped-cursor`)는 대시보드 파서가 받지 않는다(`dashboard/src/lib/observer-protocol.ts:33-58`). 대시보드는 그것을 handshake 오류로 보고 다시 연결한다(`observer.ts:498-505`).
   - 전송 손실 뒤의 다시 연결은 틈이 기록됐으므로 「뒤처졌을 수 있다」가 된다(`observer.ts:512-514`).
 - 화면 여섯 곳이 `reason === 'observer_resync_required'` 로 서버 틈만 고른다(`dashboard/src/workspaces/work/work-read.ts:29`, `work/inbox-tab.ts:848`, `work/task-sources.ts:444`, `work/goals-tab-reads.ts:502`, `knowledge/memory-tab.ts:748`, `keepers/keeper-memory-tab.ts:252`). 문자열 분류기다.
@@ -360,7 +360,7 @@ TUI: `dashboard_observation` 프레임의 모르는 topic 을 다른 디코드 �
 
    - 전송 손실. 다음 연결의 handshake 가 읽는다. 지금은 손실 때 한 번, 다시 연결 때 한 번 읽는다(§2.5).
    - 서버 틈 프레임. 서버는 이 프레임을 연결의 첫 프레임으로만 보낸다(§2.5).
-     - `replay_gap` 은 `resumed-after-gap` handshake 와 같은 replay 결과에서 나온다(`server_observer_scope.ml:33-39`). 그 handshake 가 이미 읽었다.
+     - `replay_gap` 은 `resumed-after-gap` handshake 와 같은 replay 결과에서 나온다(`server_observer_instance.ml:20-29`). 그 handshake 가 이미 읽었다.
      - `unscoped_cursor` 의 handshake 는 대시보드가 받지 않고 다시 연결한다. 다음 handshake 가 읽는다.
      - 그래서 틈의 이유를 가르는 갈래가 없다. 연결마다 handshake 를 기억하지도 않는다.
 
@@ -602,7 +602,7 @@ L3 뒤에 알림 없이 낡는 것은 넷이다. L3 전에는 TTL 이 지난 ⑤
     - 앞 프로세스에 붙어 있던 화면은 다시 붙으며 목록을 다시 읽는다. 대시보드는 reconnect 에, TUI 는 서버 instance 가 바뀐 cold resync 에 읽는다.
 - 1·2 는 아래 라이브러리가 구독을 열고 서버가 구독한다. `lib/auth`·`lib/runtime` 은 알림 모듈을 부르지 않는다.
   - 같은 꼴이 있다. `Tool_metrics.subscribe_written`, `Goal_event_observation.subscribe` 다(`server_dashboard_snapshot_sources.ml:190-196`).
-  - 구독자는 쓰는 쪽을 막지 않고 신호만 남긴다(`lib/server/proactive_refresh.mli:113-114` 와 같은 약속).
+  - 구독자는 쓰는 쪽을 막지 않고 신호만 남긴다(`Change_signal.announce` 와 같은 약속).
 - 1 의 구독 값은 닫힌 합 `Recorded of Authz_record.Kind.t | Held | Stopped of uncertain` 이다(종류 `lib/auth/authz_record.mli:47`).
   - 영역은 게시한 상태를 세 자리에서 바꾼다(`lib/auth/authz_zone.ml`). 세 자리 모두 구독에 알린다.
   - `:446` 은 앞서 포기한 의도의 막힘을 이번 기록보다 먼저 게시한다(`hold_revocations`, `:410-415`). 상태에 없던 막힘이 생길 때만 `Held` 를 낸다. 붙이지 못한 시도의 막힘은 `:474` 에서 이미 게시됐다. 그 시도를 재시도가 포기해도 상태는 그대로다.
@@ -754,7 +754,7 @@ TUI:
   - 대기열을 못 읽은 Keeper(`queues_unread`)의 줄은 빠진 줄로도 남은 줄로도 세지 않는다. 모르는 대기열을 빈 대기열로 보지 않는다(`docs/constitution.xml:206-210`). 그 Keeper 는 못 읽게 될 때와 다시 읽힐 때 모음이 바뀌어 한 번씩 알린다. 그래서 그 Keeper 의 옛 기준을 붙들지 않는다.
   - 계산을 깨우는 입력은 대기열 커밋뿐이다. 커밋 없이 읽기 가능 여부가 바뀌면(registry 를 떠난 Keeper 의 durable 대기열을 못 읽음) 다음 대기열 커밋 때 알린다.
   - passage 기록을 못 읽으면(`Error`) 그 계산에서 어느 기준도 바꾸지 않고 알리지 않는다. 다시 읽히는 계산이 그사이 빠진 줄을 알린다.
-    - 구현은 이 계산을 실패로 끝낸다. 일꾼이 backoff 로 다시 계산한다(`Proactive_refresh.start_on_change`). 그래서 입력이 더 오지 않아도 다시 읽힌다.
+    - 구현은 이 계산을 실패로 끝낸다. 일꾼이 backoff 로 다시 계산한다(`Change_driven_read.start`). 그래서 입력이 더 오지 않아도 다시 읽힌다.
 - 그래서 줄이 들어올 때는 라우팅만 알린다. 새 줄은 아직 대기열에 있어 모음이 그대로다. 케이블 줄이 아닌 줄이 들고 나도 모음은 그대로다.
 - 패널 fork 가 바로 가져간 줄은 대기열에 들지 않는다(`patchbay_runtime.ml:884-901`). 이 길은 직접 받은 webhook 이 `Wake_now`·`Wake_steer` 이고 사건이 하나일 때뿐이다(`:882-889`). 그 passage 줄도 `Delivered` 라, 감시는 다음 계산에서 이 줄을 빠진 줄로 보고 한 번 알린다. ① 이 같은 답을 한 번 더 읽을 뿐 놓치는 갱신은 없다. 대기열에 들었다 빠진 줄과 이 줄은 계산하는 때의 상태로 가를 수 없다.
 - Keeper scope 이름 `keeper_queue` 로는 ① 을 부르지 않는다. ① 은 Workspace 읽기다. Keeper scope 알림은 그 Keeper 를 읽을 수 있는 사람에게만 간다(§2.1).
@@ -762,8 +762,8 @@ TUI:
 ① 이 그리는 값(케이블마다 줄 수와 가장 오래된 시각)을 견주지 않는 이유:
 
 - 감시는 24시간 비용 일꾼의 꼴이라, 입력은 신호만 남기고 계산은 나중에 돈다.
-  - 신호 칸이 하나라 여러 입력이 한 번의 계산으로 합쳐진다(`server_observation_refresh.ml:139-146`).
-  - 입력이 부른 계산 사이에는 간격이 있다(`proactive_refresh.mli:37-44`). 따로 정하지 않은 일꾼은 1초다(`Server_observation_retry.initial_delay_s`).
+  - 신호 칸이 하나라 여러 입력이 한 번의 계산으로 합쳐진다(`Change_signal`).
+  - 입력이 부른 계산 사이에는 간격이 있다(`Change_driven_read.start` 의 `spacing_s`). 이 감시는 1초다(`patchbay_cable_line_watch.ml` 의 `change_read_spacing_s`).
   - 계산은 입력이 온 때가 아니라 계산하는 때의 상태를 읽는다.
 - 그래서 둘째 줄부터 이런 순서가 생긴다.
   1. 그 Keeper 의 기준은 0줄이다. 케이블이 줄을 넣고 passage 줄을 적는다.

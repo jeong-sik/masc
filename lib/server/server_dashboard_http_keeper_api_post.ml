@@ -1028,8 +1028,7 @@ let handle_keeper_config_post ~sw ~clock state agent_name req reqd body_str =
   | Error reason -> respond_config_refused_before_write reqd reason
   | Ok keeper ->
     let name = Keeper_id.Keeper_name.to_string keeper in
-    let workspace_scope = Mcp_server.workspace_scope state in
-    let config = workspace_scope.config in
+    let config = Mcp_server.workspace_config state in
     match Keeper_meta_store.read_meta config name with
     | Error msg -> respond_config_refused_before_write ~status:`Not_found reqd msg
     | Ok None ->

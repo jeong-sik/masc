@@ -8,22 +8,14 @@ let watch ~clock ~period ~read ~announce =
   loop (read ())
 ;;
 
-let install ~state ~sw ~clock =
-  Server_observation_refresh.install_scoped ~state ~sw
-    ~install:(fun ~scope ~sw ~is_current ->
-      let config = scope.Mcp_server.config in
-      let masc_root = Workspace.masc_dir config in
-      let announce () =
-        if is_current ()
-        then
+let install ~(config : Workspace.config) ~sw ~clock =
+  let masc_root = Workspace.masc_dir config in
+  Server_bootstrap_loops_fiber.fork_logged_fiber ~sw
+    ~on_error:(Server_bootstrap_loops_fiber.log_server_fiber_crash "host disk observer")
+    (fun () ->
+      watch ~clock ~period:Keeper_disk_pressure.snapshot_ttl_sec
+        ~read:(fun () -> Keeper_disk_pressure.reading ~masc_root ())
+        ~announce:(fun () ->
           Dashboard_observation_commit.written ~base_path:config.base_path
-            ~scope:`Workspace `Host_disk
-      in
-      Server_bootstrap_loops_fiber.fork_logged_fiber ~sw
-        ~on_error:(Server_bootstrap_loops_fiber.log_server_fiber_crash "host disk observer")
-        (fun () ->
-          let period = Keeper_disk_pressure.snapshot_ttl_sec in
-          watch ~clock ~period
-            ~read:(fun () -> Keeper_disk_pressure.reading ~masc_root ())
-            ~announce))
+            ~scope:`Workspace `Host_disk))
 ;;

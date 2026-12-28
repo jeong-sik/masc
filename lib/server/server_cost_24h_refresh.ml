@@ -48,48 +48,29 @@ let read (config : Workspace.config) clock () =
     observed_at, reader ~now:observed_at config
 ;;
 
-let install ~state ~sw ~clock =
-  Server_observation_refresh.install_scoped ~state ~sw
-    ~install:(fun ~scope ~sw ~is_current ->
-      let config = scope.Mcp_server.config in
-      let mutex = Stdlib.Mutex.create () in
-      let changes = Eio.Stream.create 1 in
-      let signal () =
-        Stdlib.Mutex.protect mutex (fun () ->
-          if Eio.Stream.is_empty changes then Eio.Stream.add changes ())
+let install ~(config : Workspace.config) ~sw ~clock =
+  let changes = Change_signal.create () in
+  Input.subscribe ~sw ~base_path:config.base_path
+    (fun input -> if may_move_the_cost input then Change_signal.announce changes);
+  let announce = Workspace_dataset_event.announce_dashboard_observation ~scope:`Workspace in
+  let last = ref None in
+  Change_driven_read.start ~sw ~clock ~label:"dashboard 24h cost"
+    ~timeout_s:read_timeout_s ~spacing_s:change_read_spacing_s ~changes
+    ~on_failure:ignore
+    ~read:(read config clock)
+    ~next_deadline:(fun (_, obs) -> next_deadline ~now:(Eio.Time.now clock) obs)
+    ~on_result:(fun (observed_at, (obs : Metrics.cost_24h_observation)) ->
+      if obs.read_failed then raise Read_failed;
+      let previous = !last in
+      last := Some obs;
+      if shows_a_new_cost previous obs then announce `Shell;
+      (* The read must have sampled the window at or past the previous edge.
+         A read that finished past it may still include the old row. *)
+      let passed_an_edge =
+        Option.bind previous (fun prev -> prev.next_change_at)
+        |> Option.exists (fun edge -> edge <= observed_at)
       in
-      Input.subscribe ~sw ~base_path:config.base_path
-        ~observer_instance_id:(Server_observer_scope.instance_id scope)
-        (fun input -> if may_move_the_cost input then signal ());
-      let announce topic =
-        if is_current ()
-        then Workspace_dataset_event.announce_dashboard_observation ~scope:`Workspace topic
-      in
-      let last = ref None in
-      Proactive_refresh.start_on_change_or_deadline ~sw ~clock ~changes
-        ~config:
-          { (Proactive_refresh.default_config ~label:"dashboard 24h cost"
-               ~interval_s:Server_observation_retry.initial_delay_s)
-            with
-            timeout_s = read_timeout_s
-          ; change_read_spacing_s
-          }
-        ~compute:(read config clock)
-        ~next_deadline:(fun (_, obs) -> next_deadline ~now:(Eio.Time.now clock) obs)
-        ~on_result:(fun (observed_at, (obs : Metrics.cost_24h_observation)) ->
-          if is_current () then (
-            if obs.read_failed then raise Read_failed;
-            let previous = !last in
-            last := Some obs;
-            if shows_a_new_cost previous obs then announce `Shell;
-            (* The read must have sampled the window at or past the previous
-               edge. A read that finished past it may still include the old
-               row. *)
-            let passed_an_edge =
-              Option.bind previous (fun prev -> prev.next_change_at)
-              |> Option.exists (fun edge -> edge <= observed_at)
-            in
-            if passed_an_edge then announce `Model_metrics)))
+      if passed_an_edge then announce `Model_metrics)
 ;;
 
 module For_testing = struct

@@ -110,7 +110,9 @@ packages and the musl each shim links statically are in
 `masc-exec-shim-licenses-linux-<arch>.tar.gz` of the same release. The endpoint's architecture can
 differ from the operator machine's. The guest shim installed under
 `<base>/.masc/microvm/shim/` follows the operator's guest architecture, so do not
-assume it matches a different SSH host.
+assume it matches a different SSH host. A machine that has a folder under
+`<base>/.masc/ssh/` on the MASC host gets that shim from the server
+([section 5](#a-machine-with-a-folder-on-the-masc-host)).
 
 From the MASC repository:
 
@@ -183,7 +185,7 @@ The bootstrap then:
    `authorized_keys`: a rerun after the account gets sudo reuses it, and a
    host that will not be provisioned needs it removed there;
 4. uploads and installs the shim and `/etc/masc-exec-shim.conf`;
-5. records the remote shim probe under `/usr/local/share/masc/`;
+5. runs the installed shim's `--probe`, and stops there when it fails;
 6. checks that one connection takes `max_concurrent_sessions` + 2 SSH sessions
    at once, and stops there when it takes fewer or when the check itself fails;
 7. prepares `remote_root/<keeper>` for every `--keeper` and
@@ -697,27 +699,86 @@ scripts/test-ssh-fixture.sh
 It builds a stale static shim, creates an ephemeral key and pinned sshd, runs
 seven integration cases, and cleans up its container, image, and key directory.
 
-To upgrade a real endpoint, take the shim asset from this server's release (or
-rebuild the static artifact) and rerun the bootstrap with the same endpoint and
-keeper token inputs. The dedicated key is reused; the unchanged host key is
-re-confirmed; the shim and recorded probe are replaced through the pinned
-channel. A major-version mismatch blocks preflight.
+The server gives its own shim to a machine that has a folder on the MASC host
+([below](#a-machine-with-a-folder-on-the-masc-host)). To upgrade any other
+endpoint, take the shim built from this server's source and rerun the bootstrap
+with the same endpoint and keeper token inputs. For a release that shim is the
+release's asset. For a server built from a checkout, build it from the same
+checkout ([section 2](#2-build-the-static-shim)). The dedicated key is reused,
+the unchanged host key is re-confirmed, and the shim is replaced through the
+pinned channel. A major-version mismatch blocks preflight.
 
-The shim names its release in its `--probe` answer. The endpoint records it
-in `/usr/local/share/masc/exec-shim.version`. The server refreshes the
-observation on each successful probe. It logs `remote_shim_outdated` once
-per endpoint in a server process while the same mismatch persists. A changed
-release, a missing stamp after a reported release or a confirmed reboot can
-trigger a fresh warning. Probe failures remain visible and the protocol major
-still determines compatibility. A keeper can read the same fact for
-its own lane with the `keeper_lane_status` tool, which reports `shim_release`
-beside `server_release`.
+### Whether an endpoint runs this server's shim
 
-The build that adds the Effect box is the exception. Its shim reads two config
-keys, `read_roots=` and `write_roots=`, that the shim before it refuses as
-unknown, and it refuses a config without `read_roots=` whose `path=` names a
-directory outside the system read roots. Upgrade a `remote_ssh` endpoint in
-one window:
+The shim names the source it was built from in its `--probe` answer: the commit,
+and whether the checkout was clean. The server compares that with its own
+source. The release number does not answer this, because every build between two
+releases has the number of the last one. An endpoint whose shim names another
+source, or none, keeps running commands while the server speaks its protocol
+major and the shim offers `effect_box`. The difference shows in three places:
+
+- the log, as `remote_shim_outdated`: once per endpoint in a server process
+  while the endpoint answers with the same shim, and again after a confirmed
+  reboot;
+- the dashboard's Sandboxes screen, in the `Shim` column of the SSH servers;
+- the `keeper_lane_status` tool, for the Keeper's own lane: `shim_source` beside
+  `server_source`.
+
+### A machine with a folder on the MASC host
+
+An SSH machine can be a container on the MASC host that mounts a folder
+`<base>/.masc/ssh/<machine>/` read-only, with `masc-exec-shim` and
+`masc-exec-shim.conf` in it. When the server starts, it puts its own shim into
+every such folder, so upgrading the server upgrades these machines.
+
+- Have the machine run the file in the folder. In the container's start script:
+  `ln -sfn /opt/<machine>/masc-exec-shim /usr/local/bin/masc-exec-shim`. A
+  machine that copies the shim when it starts runs the old one until it starts
+  again. Rerunning the bootstrap puts a copy in place of the link and writes
+  `/etc/masc-exec-shim.conf` again: make the link again after it, and give the
+  folder the same config, because the folder's is the one the server checks.
+- Mount the folder, not the file. The server renames a new file into place, and
+  a mount of the single file keeps showing the old one. A command that is
+  running at that moment ends with the shim it started with.
+- Replace the file by hand only while no Keeper works on the machine. For a
+  moment after the rename the container finds no file under that name, and a
+  command that starts then fails: 0.4 to 0.5 s on Apple's virtiofs and under
+  0.1 s on Docker Desktop (measured 2026-12-28). A readiness check that falls
+  into that moment refuses the machine for `ssh_preflight_ttl_sec`, 60 s by
+  default. The server replaces the file before it sends its first command.
+- The shim the server gives is `<base>/.masc/microvm/shim/masc-exec-shim`. The
+  installer replaces it together with the server. `install-local-build.sh` does
+  so only where a shim already exists: on a host that has SSH machines and no
+  microVM Keeper, put one there once.
+- A folder counts when its `masc-exec-shim` is a regular file. Where it is a
+  link, the operator has chosen the shim and the server leaves it alone.
+
+The server checks before it writes. It leaves the folder's shim as it is, and
+says why in the log (`ssh machine shim not placed`) and on the Sandboxes screen,
+when:
+
+- its own shim is missing, was built from another source, or does not match the
+  checksum beside it;
+- `masc-exec-shim.conf` in the folder cannot be read, or the new shim would
+  refuse it. The keys of that file can change with the shim, and a shim that
+  refuses its config fails every command with `remote_ssh_shim_config_error`;
+- the folder's shim is built for another CPU;
+- the server cannot read that shim, or cannot write into the folder.
+
+It says nothing where it has no shim for that machine and the folder's was
+built from this server's source: there is nothing to replace.
+
+Repair the cause and restart the server. The server reads the config in the
+folder: a machine that copied it to `/etc` when it started needs another start
+after an edit. The file that `env_file=` names is inside the machine, and the
+server does not check it.
+
+### Upgrading from a shim without the Effect box
+
+The shim that has the Effect box reads two config keys, `read_roots=` and
+`write_roots=`, that the shim before it refuses as unknown, and it refuses a
+config without `read_roots=` whose `path=` names a directory outside the system
+read roots. Upgrade such a `remote_ssh` endpoint in one window:
 
 1. Stop the server. A running microVM guest reads the host's shim binary and
    its config file on every request. That config is the server's: it writes
@@ -775,8 +836,8 @@ sentence saying so is not.
 | `remote_ssh_endpoint_unreachable` | The shim's `--probe` did not succeed. In a failed `Execute`, `preflight` says how. `unanswered`: `ssh` itself failed (exit 255: the connection, the host key or the login), it could not be started, the time ran out, or the key or the pinned hosts file could not be read. `refused`: the endpoint ran the probe and it failed; exit 127 means no shim on the remote PATH. | `unanswered`: check host/port, sshd, key authorization, host key, connect timeout, and the two files. `refused`: verify the installed binary and remote PATH, or reinstall the shim. |
 | `remote_ssh_probe_invalid` | `--probe` did not return the typed probe JSON. | Verify the installed binary and remote PATH; reinstall the shim. |
 | `remote_shim_version_skew` | Remote shim major version is incompatible. | Build and bootstrap the shim from the same MASC revision. |
-| `remote_shim_outdated` (WARN, not a failure) | The endpoint's shim names a different MASC release than this server, or names none because it predates the stamp. The lane keeps running, as long as the shim offers `effect_box`. | Reinstall the shim from this server's release with the same bootstrap command. |
-| `remote_ssh_effect_box_missing` | The server did not send an Effect command, because the shim's `--probe` lists no `effect_box`. A shim from v0.83.17 or before does not know the box and would run the command inside reach of the other Keepers on the endpoint. A newer shim leaves it out when the kernel's Landlock ABI is below 3. | Reinstall the shim from this server's release with the same bootstrap command; calls use it within `ssh_preflight_ttl_sec` seconds. If the shim is already current, move the endpoint to a kernel with Landlock ABI 3 or later and Landlock enabled, or run those Keepers on Docker or a microVM. |
+| `remote_shim_outdated` (WARN, not a failure) | The endpoint's shim was not built from this server's source, or it does not name its source. The lane keeps running, as long as the shim offers `effect_box`. | Install the shim built with this server ([section 5](#5-verify-and-upgrade)). |
+| `remote_ssh_effect_box_missing` | The server did not send an Effect command, because the shim's `--probe` lists no `effect_box`. A shim from v0.83.17 or before does not know the box and would run the command inside reach of the other Keepers on the endpoint. A newer shim leaves it out when the kernel's Landlock ABI is below 3. | Install the shim built with this server ([section 5](#5-verify-and-upgrade)); calls use it within `ssh_preflight_ttl_sec` seconds. If the shim is already current, move the endpoint to a kernel with Landlock ABI 3 or later and Landlock enabled, or run those Keepers on Docker or a microVM. |
 | `effect_box_unsupported` | The shim refused an Effect command: this endpoint's kernel cannot build the Effect box, because its Landlock ABI is below 3. The shim's `--probe` lists no `effect_box`, so the server normally stops first with `remote_ssh_effect_box_missing`. The shim does not run an Effect command unboxed. | Move the endpoint to a kernel with Landlock ABI 3 or later and Landlock enabled, or run those Keepers on Docker or a microVM. |
 | `effect_box_error` | The shim refused an Effect command: the box could not be built, or the config breaks a rule read on the resolved path. For an entry the config declares, the detail names the key and the entry's number, never the entry's path. The shim's own fixed names (the system read roots, `/tmp`, the request root) it does print. | `<key> entry N cannot be granted`: the entry is a link, is not a directory, or is not on the host. `<key> entry N resolves inside remote_root`, `path entry N resolves inside remote_root` or `... resolves to remote_root or to a directory above it`: a link leads a `read_roots` or `write_roots` entry, or a `path` directory, into the endpoint root or above it. `... resolves under a write_roots entry or the shared tmp directory`: a link leads a `read_roots` entry, a `path` entry or the `env_file` under `/tmp` or a `write_roots` entry. `the program found through path= resolves under ...` or `... resolves inside remote_root`: the program a lookup in `path=` found for the name the request gave without a slash is there. `the program found through path= cannot be resolved`: that program was removed or re-pointed between its lookup and its check; run the request again, and look for a link that is being changed. `the request root resolves under the system read root ...`: `remote_root` is kept under a system read root; move it. `the request root cannot be resolved` or `the ruleset cannot be created`: the endpoint's filesystem or kernel could not build the box; the reason follows the colon. Fix the config or the link. |
 | `remote_git_unavailable` | Remote `git --version` failed. | Install/fix git for the endpoint account. |

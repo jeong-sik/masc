@@ -154,7 +154,6 @@ type autoboot_stop_reason =
   | Boot_excluded of Keeper_runtime.autoboot_exclusion_reason
   | Boot_meta_permanent of Keeper_runtime.boot_meta_failure_cause
   | Boot_keepalive_permanent of Keeper_keepalive.start_keepalive_outcome
-  | Boot_workspace_superseded
 
 (** Typed classification of one keeper autoboot attempt. *)
 type autoboot_attempt_outcome =
@@ -232,22 +231,9 @@ module For_testing : sig
     clock:float Eio.Time.clock_ty Eio.Time.clock ->
     retry_interval_s:float ->
     is_registered:(unit -> bool) ->
-    is_scope_current:(unit -> bool) ->
     attempt:(int -> autoboot_attempt_outcome) ->
     on_stop:(int -> autoboot_stop_reason -> unit) ->
     on_registered:(int -> unit) ->
     unit ->
     unit
 end
-
-val start_background_maintenance :
-  sw:Eio.Switch.t ->
-  clock:float Eio.Time.clock_ty Eio.Time.clock ->
-  net:Eio_context.eio_net ->
-  env:Eio_unix.Stdenv.base ->
-  Mcp_server.server_state -> string * string
-(** Spawn the periodic maintenance fibers (cost ledger flush
-    and the rest) under [sw].
-    Returns a [(summary, diagnostics_hint)] pair printed at boot so an
-    operator can see what schedules are active and where to look when
-    one stops. *)

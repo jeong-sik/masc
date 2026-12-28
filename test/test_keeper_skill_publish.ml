@@ -81,7 +81,6 @@ let with_workspace
   Fun.protect
     ~finally:(fun () ->
       Atomic.set Workspace_hooks.keeper_skill_publish_fn default_hook;
-      Service.retire ~workspace;
       Fs_compat.remove_tree base_path)
     (fun () ->
       (match source_root with
@@ -102,7 +101,7 @@ let with_workspace
       in
       (match refresh () with
        | Ok (Service.Published _ | Unchanged _) -> ()
-       | Ok Workspace_retired | Error _ -> fail "fixture snapshot was not published");
+       | Error _ -> fail "fixture snapshot was not published");
       f ~base_path ~workspace ~config:(Workspace.default_config base_path) ~refresh)
 ;;
 

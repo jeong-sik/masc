@@ -1,5 +1,6 @@
 module Api = Server_tool_series_read
-module Stream = Server_tool_metrics_series_stream
+
+let concerns = Server_change_stream.concerns ~topics:Server_tool_metrics_series_stream.topics
 
 let event topic =
   let payload = { Sse_event.Types.topic; scope = `Workspace } in
@@ -14,14 +15,14 @@ let event topic =
   ; ext_about = Masc.Sse.About.Workspace }
 
 let test_invalidation_uses_typed_topic () =
-  Alcotest.(check bool) "metric writer accepted" true (Stream.is_invalidation (event `Tool_metrics));
-  Alcotest.(check bool) "catalog-derived public names accepted" true (Stream.is_invalidation (event `Tools));
-  Alcotest.(check bool) "an unrelated topic does not scan series" false (Stream.is_invalidation (event `Logs));
+  Alcotest.(check bool) "metric writer accepted" true (concerns (event `Tool_metrics));
+  Alcotest.(check bool) "catalog-derived public names accepted" true (concerns (event `Tools));
+  Alcotest.(check bool) "an unrelated topic does not scan series" false (concerns (event `Logs));
   let malformed = { (event `Tool_metrics) with ext_payload =
     `Assoc ["type", `String Masc.Workspace_dataset_event.event_type;
       "dataset", `String "dashboard_observation"; "topic", `String "tool_metrics";
       "scope", `String "unknown"] } in
-  Alcotest.(check bool) "unknown authority scope refused" false (Stream.is_invalidation malformed)
+  Alcotest.(check bool) "unknown authority scope refused" false (concerns malformed)
 
 let test_source_notification_wakes_until_withdrawn () =
   let base_path = Filename.temp_dir "tool-series-source-" "" in
@@ -31,7 +32,7 @@ let test_source_notification_wakes_until_withdrawn () =
     Fs_compat.remove_tree base_path) (fun () ->
     let seen = ref 0 in
     Masc.Sse.subscribe_external ~may_read:(fun _ -> true) ~id
-      ~callback:(fun notification -> if Stream.is_invalidation notification then incr seen) ();
+      ~callback:(fun notification -> if concerns notification then incr seen) ();
     Masc.Workspace_dataset_event.announce_dashboard_observation
       ~scope:`Workspace `Tool_metrics;
     Alcotest.(check int) "committed observation wakes query" 1 !seen;

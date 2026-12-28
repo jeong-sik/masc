@@ -88,7 +88,7 @@ let with_fixture ?(tool_deny = []) ?(damage_exports = false) f =
   let base_path = Filename.temp_dir "keeper-skill-validate-" "" in
   let workspace = Service.workspace_of_base_path ~base_path |> require "workspace" in
   Fun.protect
-    ~finally:(fun () -> Service.retire ~workspace; Fs_compat.remove_tree base_path)
+    ~finally:(fun () -> Fs_compat.remove_tree base_path)
     (fun () ->
       let root = Filename.concat base_path "skills" in
       Unix.mkdir root 0o700;
@@ -100,8 +100,7 @@ let with_fixture ?(tool_deny = []) ?(damage_exports = false) f =
       in
       (match Service.refresh ~workspace ~user_home:None
         ~read_config:(fun () -> { Service.path = "/fixture/runtime.toml"; source_text = config_text }) with
-       | Service.Published _ | Unchanged _ -> ()
-       | Workspace_retired -> fail "fixture snapshot retired");
+       | Service.Published _ | Unchanged _ -> ());
       let config = Workspace.default_config base_path in
       Masc_test_deps.init_unified_tool_registry ();
       let meta = Masc_test_deps.meta_of_json_fixture

@@ -47,7 +47,6 @@
   measurement_types
   exact_output_count_tokens
   exact_output_measurement_receipt
-  exact_output_measurement_transport
   prepared_completion_request
   http_client_phase_observer
   http_client_diagnostics

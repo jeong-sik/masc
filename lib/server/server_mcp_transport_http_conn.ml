@@ -57,17 +57,15 @@ type sse_connect_guard_state = {
 module Connect_guard_key = struct
   type t =
     | Session of string
-    | Standalone_observer of { instance_id : string; agent_name : string }
+    | Standalone_observer of { agent_name : string }
 
   let compare left right =
     match left, right with
     | Session left, Session right -> String.compare left right
     | Session _, Standalone_observer _ -> -1
     | Standalone_observer _, Session _ -> 1
-    | Standalone_observer { instance_id = left_instance; agent_name = left_agent },
-      Standalone_observer { instance_id = right_instance; agent_name = right_agent } ->
-        let instance_order = String.compare left_instance right_instance in
-        if instance_order <> 0 then instance_order else String.compare left_agent right_agent
+    | Standalone_observer { agent_name = left }, Standalone_observer { agent_name = right } ->
+        String.compare left right
 end
 
 module Guard_map = Map.Make (Connect_guard_key)
@@ -427,11 +425,6 @@ let check_connect_guard_at ~now:request_time key =
 let check_sse_connect_guard session_id =
   check_connect_guard_at ~now:(Time_compat.now ()) (Connect_guard_key.Session session_id)
 
-let check_standalone_observer_connect_guard_at ~now ~observer_instance_id
-    ~(principal : Request_principal.t) =
-  check_connect_guard_at ~now
-    (Connect_guard_key.Standalone_observer
-       { instance_id = observer_instance_id; agent_name = principal.agent_name })
-
-let check_standalone_observer_connect_guard ~observer_instance_id ~principal =
-  check_standalone_observer_connect_guard_at ~now:(Time_compat.now ()) ~observer_instance_id ~principal
+let check_standalone_observer_connect_guard (principal : Request_principal.t) =
+  check_connect_guard_at ~now:(Time_compat.now ())
+    (Connect_guard_key.Standalone_observer { agent_name = principal.agent_name })

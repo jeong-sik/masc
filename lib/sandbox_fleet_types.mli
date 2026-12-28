@@ -69,6 +69,9 @@ type shim_probe_report =
       ; capabilities : string list
       ; observed_at_unix : float
       ; boot_change : boot_change
+      ; shim_parity : shim_parity
+          (** Whether the shim that answered was built from this server's
+              source, by the source it named. *)
       }
   | Spr_failed of
       { at_unix : float
@@ -163,6 +166,13 @@ type unobserved_reason =
   ; ur_reason : string
   }
 
+(** A machine folder that kept its old shim when this server started
+    ({!Keeper_ssh_machine_shims}). *)
+type ssh_shim_not_placed =
+  { snp_folder : string
+  ; snp_reason : string
+  }
+
 type fleet_summary =
   { sum_microvm_declared : int
   ; sum_microvm_running : int
@@ -182,6 +192,7 @@ type fleet_snapshot =
   ; fs_shim_parity : shim_parity
   ; fs_microvm_guests : microvm_guest list
   ; fs_ssh_pools : ssh_pool list
+  ; fs_ssh_shims_not_placed : ssh_shim_not_placed list
   ; fs_ssh_unbound_keepers : ssh_unbound_keeper list
   ; fs_docker_keepers : docker_keeper list
   ; fs_volume_gc_report_json : Yojson.Safe.t

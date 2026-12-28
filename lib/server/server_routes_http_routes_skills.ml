@@ -448,24 +448,15 @@ let add_routes router =
            | Error message ->
              Keeper_api_types.respond_error ~status:`Internal_server_error ~request:req reqd message
            | Ok publication ->
-             let snapshot =
-               match publication with
-               | Skill_catalog_snapshot_service.Published s
-               | Skill_catalog_snapshot_service.Unchanged s -> Some s
-               | Skill_catalog_snapshot_service.Workspace_retired -> None
-             in
              let snapshot_revision =
-               match snapshot with
-               | Some s ->
-                 Skill_catalog_snapshot.snapshot_revision_to_string
-                   (Skill_catalog_snapshot.snapshot_revision s)
-               | None -> ""
+               Skill_catalog_snapshot_service.published_snapshot publication
+               |> Skill_catalog_snapshot.snapshot_revision
+               |> Skill_catalog_snapshot.snapshot_revision_to_string
              in
              let publication_status =
                match publication with
                | Skill_catalog_snapshot_service.Published _ -> "published"
                | Skill_catalog_snapshot_service.Unchanged _ -> "unchanged"
-               | Skill_catalog_snapshot_service.Workspace_retired -> "retired"
              in
              Log.Server.info
                "Skill snapshot refreshed by operator=%s revision=%s status=%s"

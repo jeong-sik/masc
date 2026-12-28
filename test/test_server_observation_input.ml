@@ -248,39 +248,66 @@ let test_nonexternal_boundary_and_release () =
       check int "switch release unsubscribes only its own listeners" 2 (List.length !current)))
 ;;
 
-let test_internal_scope_and_presence_bypass () =
+let test_presence_bypass_and_removal () =
   Eio_main.run (fun _env ->
-    let seen = ref 0 and old = ref 0 in
+    let seen = ref 0 and other = ref 0 in
     let remove_current = Sse.subscribe_publication_inputs
-        ~observer_instance_id:"current" (fun _ -> incr seen) in
-    let remove_old = Sse.subscribe_publication_inputs
-        ~observer_instance_id:"old" (fun _ -> incr old) in
-    Fun.protect ~finally:(fun () -> remove_current (); remove_old ()) (fun () ->
-      Sse.broadcast_to ~about:Sse.About.Workspace (Sse.Instance_observers "current") (`Assoc ["type", `String "change"]);
-      check int "current workspace instance receives its publication" 1 !seen;
-      check int "old instance receives none" 0 !old;
+        (fun _ -> incr seen) in
+    let remove_other = Sse.subscribe_publication_inputs
+        (fun _ -> incr other) in
+    Fun.protect ~finally:(fun () -> remove_current (); remove_other ()) (fun () ->
+      Sse.broadcast_to ~about:Sse.About.Workspace Sse.Observers (`Assoc ["type", `String "change"]);
+      check int "an observer publication reaches the input" 1 !seen;
       Sse.broadcast_presence ~about:Sse.About.Workspace (`Assoc ["type", `String "change"]);
       check int "presence never calls observation inputs" 1 !seen;
       remove_current (); remove_current ();
       Sse.broadcast_to_sse_observers ~about:Sse.About.Workspace Goals.(
         `Assoc ["type", `String changed_event]);
       check int "idempotent removal cannot retain the callback" 1 !seen;
-      check int "removing one listener preserves another" 1 !old))
+      check int "removing one listener preserves another" 2 !other))
 ;;
 
 let test_listener_failure_cannot_replace_publication () =
   Eio_main.run (fun _env ->
     let received = ref 0 and committed = ref false in
-    let remove_bad = Sse.subscribe_publication_inputs
-        (fun _ -> raise (Eio.Cancel.Cancelled Exit)) in
     let remove_good = Sse.subscribe_publication_inputs
         (fun _ -> incr received) in
+    (* Listeners run newest first. Exercise the failure before the delivery. *)
+    let remove_bad = Sse.subscribe_publication_inputs
+        (fun _ -> raise (Eio.Cancel.Cancelled Exit)) in
     Fun.protect ~finally:(fun () -> remove_good (); remove_bad ()) (fun () ->
       Sse.broadcast_to_with_commit ~about:Sse.About.Workspace Sse.Observers
         ~on_committed:(fun _ -> committed := true)
         (`Assoc ["type", `String "input"]);
       check bool "the publication keeps its original receipt" true !committed;
       check int "one failed listener cannot suppress another" 1 !received))
+;;
+
+let test_publication_input_has_no_private_reader () =
+  Eio_main.run (fun _env ->
+    let received = ref [] in
+    let observe (event : Sse.external_event) =
+      received := event.ext_payload :: !received
+    in
+    let first = Sse.subscribe_publication_inputs observe in
+    let second = Sse.subscribe_publication_inputs observe in
+    Fun.protect ~finally:(fun () -> first (); second ()) (fun () ->
+      let announce instance_id fields =
+        Dataset.announce_lane_addon ~instance_id ~visibility:(`Assoc fields)
+      in
+      announce "admin" ["kind", `String "operator"];
+      announce "own" ["kind", `String "keeper"; "keeper", `String "piano"];
+      announce "unknown" [];
+      check int "neither registration sees a restricted or malformed notice" 0 (List.length !received);
+      announce "both" ["kind", `String "shared"];
+      first ();
+      first ();
+      announce "one" ["kind", `String "shared"];
+      second ();
+      announce "gone" ["kind", `String "shared"];
+      let name payload = Yojson.Safe.Util.(payload |> member "instance_id" |> to_string) in
+      check (list string) "removal belongs to one registration of the callback"
+        ["both"; "both"; "one"] (List.rev_map name !received)))
 ;;
 
 let test_listener_preserves_the_callers_actual_cancellation () =
@@ -306,18 +333,17 @@ let test_listener_preserves_the_callers_actual_cancellation () =
 let test_source_to_change_worker_without_output_feedback () =
   Eio_mock.Backend.run (fun () ->
     let clock = Eio_mock.Clock.make () in
-    let changes = Eio.Stream.create 1 in
+    let changes = Change_signal.create () in
     let read = Eio.Stream.create 4 in
     let never, _ = Eio.Promise.create () in
     let calls = ref 0 in
     Eio.Fiber.first
       (fun () -> Eio.Switch.run (fun sw ->
-        Input.subscribe ~sw ~base_path:root (fun _ ->
-          if Eio.Stream.is_empty changes then Eio.Stream.add changes ());
-        Proactive_refresh.start_on_change ~sw
-          ~clock:(clock :> float Eio.Time.clock_ty Eio.Resource.t) ~changes
-          ~config:(Proactive_refresh.default_config ~label:"source-to-reader" ~interval_s:60.0)
-          ~compute:(fun () -> incr calls; !calls)
+        Input.subscribe ~sw ~base_path:root (fun _ -> Change_signal.announce changes);
+        Change_driven_read.start ~sw ~clock ~label:"source-to-reader"
+          ~timeout_s:10.0 ~spacing_s:0.0 ~changes
+          ~next_deadline:(fun (_ : int) -> None) ~on_failure:ignore
+          ~read:(fun () -> incr calls; !calls)
           ~on_result:(fun count ->
             Sse.broadcast_to_sse_observers ~about:Sse.About.Workspace
               (`Assoc ["type", `String "operator_snapshot"]);
@@ -345,8 +371,9 @@ let () =
               ; test_case "notification envelopes are exact" `Quick test_notification_envelopes_are_exact ]
     ; "execution sources", [ test_case "actual heartbeat scope and release" `Quick test_agent_heartbeat_reaches_only_its_workspace ]
     ; "publication", [ test_case "non-external source and release" `Quick test_nonexternal_boundary_and_release
-                     ; test_case "instance and presence boundaries" `Quick test_internal_scope_and_presence_bypass
+                     ; test_case "instance and presence boundaries" `Quick test_presence_bypass_and_removal
                      ; test_case "listener failure keeps receipt" `Quick test_listener_failure_cannot_replace_publication
+                     ; test_case "publication inputs see only public notices" `Quick test_publication_input_has_no_private_reader
                      ; test_case "actual caller cancellation remains" `Quick test_listener_preserves_the_callers_actual_cancellation
                      ; test_case "source to worker excludes feedback" `Quick test_source_to_change_worker_without_output_feedback
                      ; test_case "a Board write publishes one notification" `Quick test_a_board_write_publishes_one_notification

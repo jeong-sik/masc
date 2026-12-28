@@ -178,7 +178,7 @@ let create_invalid_keeper_wake_schedule config =
 let runner_status_json_after_dispatches (result : Schedule_runner.tick_result) =
   Schedule_runner_status.reset_for_test ();
   let wake_enqueue_counts =
-    Server_bootstrap_maintenance.wake_enqueue_counts_of_dispatches result.dispatches
+    Server_schedule_runner_loop.wake_enqueue_counts_of_dispatches result.dispatches
   in
   Schedule_runner_status.record_tick_ok
     ~wake_enqueue_counts

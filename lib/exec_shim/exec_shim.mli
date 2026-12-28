@@ -677,7 +677,8 @@ val reserve_missing_standard_descriptors : unit -> unit
 val probe : unit -> Exec_ssh_protocol.probe
 (** The shim identity.  Its semantic-version major is derived from
     {!Exec_ssh_protocol.protocol_version}, which is the compatibility value
-    checked by the SSH runner. [capabilities] carries
+    checked by the SSH runner. [source_identity] is
+    {!Source_identity.current}. [capabilities] carries
     {!Exec_ssh_protocol.observe_capability} exactly when {!observe_supported}
     is true on this host, {!Exec_ssh_protocol.effect_box_capability} exactly
     when {!effect_box_supported} is, and

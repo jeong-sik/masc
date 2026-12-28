@@ -15,16 +15,10 @@ type session_kind = Transport_metrics.sse_session_kind =
   | Presence
 
 (** A server process serves one workspace base path, so every session and
-    subscriber of this hub belongs to it; a target selects by session kind
-    and, for [Instance_observers], by the workspace instance an Observer
-    registered with. *)
+    subscriber of this hub belongs to it; a target selects by session kind. *)
 type broadcast_target =
   | All
   | Observers
-  | Instance_observers of string
-  (** Only Observers that registered for this workspace instance. Capture the
-      instance from the source's admitted workspace before an operation;
-      reading it later does not identify that operation's owner. *)
   | Presence_only
 
 module About = Sse_about
@@ -79,7 +73,6 @@ type client = {
   kind : session_kind;
   agent_name : string;
   role : Masc_domain.agent_role;
-  observer_instance_id : string option;
   event_stream : delivery_stream;
   last_event_id : int Atomic.t;
   created_at : float;
@@ -122,7 +115,7 @@ val fresh_client_id : unit -> int
     id alone neither registers a client nor admits a caller. *)
 
 val register :
-  ?kind:session_kind -> on_disconnect:(removal -> unit) -> ?observer_instance_id:string ->
+  ?kind:session_kind -> on_disconnect:(removal -> unit) ->
   may_read:(About.t -> bool) ->
   principal:Request_principal.t -> string -> last_event_id:int ->
   (int * delivery_stream, registration_error) result
@@ -145,16 +138,12 @@ val register :
     evicted client's hook the same way; no session id is handed back to stop
     again.
 
-    [?observer_instance_id] binds an Observer to its server-advertised
-    workspace generation. The transport must derive the instance from the
-    workspace it actually admitted.
-
     On validation failure a typed [registration_error] is returned so the
     transport layer can respond with an auth error and close the connection
     without leaking a half-registered SSE client. *)
 
 val register_with_client :
-  ?kind:session_kind -> on_disconnect:(removal -> unit) -> ?observer_instance_id:string ->
+  ?kind:session_kind -> on_disconnect:(removal -> unit) ->
   may_read:(About.t -> bool) ->
   principal:Request_principal.t -> string -> last_event_id:int ->
   (client * client option, registration_error) result
@@ -167,7 +156,7 @@ type 'admission_error standalone_observer_error =
   | Admission_refused of 'admission_error
 
 val register_standalone_observer_with_client :
-  on_disconnect:(removal -> unit) -> observer_instance_id:string ->
+  on_disconnect:(removal -> unit) ->
   may_read:(About.t -> bool) ->
   admit:(Request_principal.t -> (unit, 'admission_error) result) ->
   principal:Request_principal.t -> string -> last_event_id:int ->
@@ -184,7 +173,7 @@ val register_standalone_observer_with_client :
     and owner checks. *)
 
 val register_session_with_client :
-  ?kind:session_kind -> on_disconnect:(removal -> unit) -> ?observer_instance_id:string ->
+  ?kind:session_kind -> on_disconnect:(removal -> unit) ->
   may_read:(About.t -> bool) ->
   admit:(Request_principal.t -> (unit, 'admission_error) result) ->
   principal:Request_principal.t -> string -> last_event_id:int ->
@@ -311,13 +300,11 @@ val event_visibility : Yojson.Safe.t -> event_visibility
     by, so the two can never disagree about a payload. *)
 
 val subscribe_publication_inputs :
-  ?observer_instance_id:string ->
   (external_event -> unit) -> (unit -> unit)
 (** Observe committed observer publications inside the server, including
     [broadcast_to_sse_observers] which bypasses external transports.
-    This is a synchronous after-publication hook, with the same instance and
-    visibility selection as external subscribers otherwise. It adds no
-    queue, replay log or transport registration. Presence-only publications
+    This is a synchronous after-publication hook, with the same visibility
+    selection as external subscribers otherwise. It adds no queue, replay log or transport registration. Presence-only publications
     never call it. Subscribe before the initial authoritative read.
 
     A publication input is a consumer inside the server and holds no reader
@@ -330,16 +317,13 @@ val subscribe_publication_inputs :
     unsubscribe removes only this subscription and is idempotent. *)
 
 val subscribe_external :
-  ?observer_instance_id:string ->
   id:string
   -> may_read:(About.t -> bool)
   -> callback:(external_event -> unit)
   -> ?is_alive:(unit -> bool)
   -> unit
   -> unit
-(** An [Instance_observers] event reaches only a subscriber with the matching
-    Observer instance; subscribers must derive that instance from their
-    admitted workspace. Every other target reaches every subscriber. A
+(** Every target but [Presence_only] reaches every subscriber. A
     [Keeper] or [Operators] event reaches a
     subscriber only if [may_read] admits it; it is asked in the publisher's
     fiber, which may run outside Eio, so it must not block. *)
@@ -361,14 +345,13 @@ type replay_continuity =
 type replay = { deliveries : delivery list; continuity : replay_continuity }
 
 val replay_after_for_session :
-  ?observer_instance_id:string ->
   ?client_id:int ->
   may_read:(About.t -> bool) ->
   session_id:string -> kind:session_kind -> int -> replay
 (** Replay-buffer lookup for one exact session, read from one snapshot.
     Targeted deliveries are visible only to their named agent-stream session;
     broadcasts use the same target and JSON-RPC filtering rules as live
-    fan-out. An instance-scoped event requires its Observer instance.
+    fan-out.
 
     Private Add-on deliveries require the exact [client_id] returned by
     {!register}, still registered under this session and [kind]. An absent or
@@ -379,10 +362,9 @@ val replay_after_for_session :
     session's reader function, admits it. *)
 
 val replay_after_for_account_observer :
-  observer_instance_id:string -> may_read:(About.t -> bool) -> int -> replay
+  may_read:(About.t -> bool) -> int -> replay
 (** Replay-buffer lookup for the account observer stream, read from one
-    snapshot: what its publication input of [observer_instance_id] received
-    live, an Observer's broadcasts read without an identity, so only
+    snapshot: what its publication input received live, an Observer's broadcasts read without an identity, so only
     unrestricted/shared ones. A [Keeper] or [Operators] delivery is kept only
     if [may_read], the stream's reader function, admits it. *)
 

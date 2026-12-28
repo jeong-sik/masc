@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<6e083ececd0374c5529f0c78e2ba17fd>>
- * @relayHash f44d0a28b96910823a4e39f6e98b1300
+ * @generated SignedSource<<5eb6ce6478016522df51542f0afc966a>>
+ * @relayHash 3096d25c4ba951b8c4804ae16041f495
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID 55e76c7fc5f6f76e8a4ab22c0fe5bc2d76955e51434103fbf2bd1e884a45b64b
+// @relayRequestID 5fe4772dc386ec8fc8fbec3a2d7f5e7629fccb0a607ff9e20d104a925789034f
 
 import { ConcreteRequest } from 'relay-runtime';
 import { FragmentRefs } from "relay-runtime";
@@ -135,6 +135,24 @@ export type SandboxesRelayKeeperQuery$data = {
           readonly observedAtUnix: number;
           readonly protocolMajor: number;
           readonly release: string | null | undefined;
+          readonly shimParity: {
+            readonly __typename: "SandboxShimMatched";
+            readonly buildIdentity: string;
+          } | {
+            readonly __typename: "SandboxShimMismatch";
+            readonly serverIdentity: string | null | undefined;
+            readonly shimIdentity: string;
+          } | {
+            readonly __typename: "SandboxShimUnavailable";
+            readonly detail: string;
+          } | {
+            readonly __typename: "SandboxShimUndeclared";
+            readonly undeclared: boolean;
+          } | {
+            // This will never be '%other', but we need some
+            // value in case none of the concrete values match.
+            readonly __typename: "%other";
+          };
         } | {
           readonly __typename: "SandboxShimProbeFailed";
           readonly atUnix: number;
@@ -871,7 +889,8 @@ v27 = {
               "kind": "ScalarField",
               "name": "bootChange",
               "storageKey": null
-            }
+            },
+            (v21/*:: as any*/)
           ],
           "type": "SandboxShimProbeAnswered",
           "abstractKey": null
@@ -1226,16 +1245,16 @@ return {
     ]
   },
   "params": {
-    "cacheID": "f44d0a28b96910823a4e39f6e98b1300",
-    "id": "55e76c7fc5f6f76e8a4ab22c0fe5bc2d76955e51434103fbf2bd1e884a45b64b",
+    "cacheID": "3096d25c4ba951b8c4804ae16041f495",
+    "id": "5fe4772dc386ec8fc8fbec3a2d7f5e7629fccb0a607ff9e20d104a925789034f",
     "metadata": {},
     "name": "SandboxesRelayKeeperQuery",
     "operationKind": "query",
-    "text": "query SandboxesRelayKeeperQuery(\n  $keeper: String!\n) {\n  keeperSandbox(keeper: $keeper) {\n    __typename\n    ... on KeeperSandboxPending {\n      message\n    }\n    ... on KeeperSandboxNotFound {\n      message\n    }\n    ... on KeeperSandboxInvalidName {\n      message\n    }\n    ... on KeeperSandboxUnavailable {\n      message\n    }\n    ... on KeeperSandboxFound {\n      keeper\n      probeState {\n        kind\n        measuredAtUnix\n        error\n      }\n      sandbox {\n        __typename\n        ... on SandboxMicrovmGuest {\n          keeper\n          backend\n          guestName\n          presence\n          networkMode\n          guestSize {\n            cpus\n            memoryMib\n          }\n          volume {\n            __typename\n            ... on SandboxWorkVolumeDeclared {\n              name\n            }\n            ... on SandboxWorkVolumeInvalid {\n              detail\n            }\n          }\n          agentSocket {\n            __typename\n            ... on SandboxSocketPresent {\n              pathBasename\n            }\n            ... on SandboxSocketAbsent {\n              pathBasename\n            }\n            ... on SandboxSocketNonSocket {\n              fileKind\n            }\n            ... on SandboxSocketUnreadable {\n              unreadable\n            }\n          }\n          shimParity {\n            __typename\n            ... on SandboxShimMatched {\n              buildIdentity\n            }\n            ... on SandboxShimMismatch {\n              shimIdentity\n              serverIdentity\n            }\n            ... on SandboxShimUndeclared {\n              undeclared\n            }\n            ... on SandboxShimUnavailable {\n              detail\n            }\n          }\n          toolMetrics24h {\n            __typename\n            ...SandboxesRelayToolMetrics_usage\n          }\n        }\n        ... on SandboxSshBoundKeeper {\n          keeper\n          backend\n          pool {\n            poolName\n            host\n            port\n            unixUser\n            remoteRoot\n            note\n            privateHome\n            maxSessions\n            activeSessions\n            reachability {\n              __typename\n              ... on SandboxSshProbePending {\n                pending\n              }\n              ... on SandboxSshReachable {\n                rttMs\n                measuredAtUnix\n              }\n              ... on SandboxSshUnreachable {\n                detail\n                measuredAtUnix\n              }\n            }\n            shimProbe {\n              __typename\n              ... on SandboxShimProbeAnswered {\n                protocolMajor\n                release\n                capabilities\n                observedAtUnix\n                bootChange\n              }\n              ... on SandboxShimProbeFailed {\n                atUnix\n                detail\n              }\n              ... on SandboxShimProbeNotAsked {\n                notAsked\n              }\n            }\n          }\n          session {\n            keeper\n            lastDispatch {\n              __typename\n              ... on SandboxPayloadFinished {\n                atUnix\n                processStatus\n                code\n              }\n              ... on SandboxDispatchFailed {\n                atUnix\n                failure\n                detail\n              }\n            }\n            toolMetrics24h {\n              __typename\n              ...SandboxesRelayToolMetrics_usage\n            }\n          }\n        }\n        ... on SandboxSshUnboundKeeper {\n          keeper\n          backend\n          bindingState\n          remoteEndpoint\n          toolMetrics24h {\n            __typename\n            ...SandboxesRelayToolMetrics_usage\n          }\n        }\n        ... on SandboxDockerKeeper {\n          keeper\n          backend\n          networkMode\n          toolMetrics24h {\n            __typename\n            ...SandboxesRelayToolMetrics_usage\n          }\n        }\n      }\n    }\n  }\n}\n\nfragment SandboxesRelayToolMetrics_usage on SandboxToolMetrics24h {\n  __isSandboxToolMetrics24h: __typename\n  __typename\n  ... on SandboxToolMeasurement {\n    coverage\n    stats {\n      ...ToolSeriesStat_stat\n    }\n  }\n  ... on SandboxToolUnobserved {\n    reason\n  }\n}\n\nfragment ToolSeriesStat_stat on ToolSeriesStat {\n  callCount\n  failureCount\n  deferredCount\n  failureUnclassifiedCount\n  failureClasses {\n    dependencyUnavailable\n    policyRejection\n    runtimeFailure\n    workflowRejection\n    operatorCancelled\n  }\n  totalMs\n  p50Ms\n  p95Ms\n  maxMs\n}\n"
+    "text": "query SandboxesRelayKeeperQuery(\n  $keeper: String!\n) {\n  keeperSandbox(keeper: $keeper) {\n    __typename\n    ... on KeeperSandboxPending {\n      message\n    }\n    ... on KeeperSandboxNotFound {\n      message\n    }\n    ... on KeeperSandboxInvalidName {\n      message\n    }\n    ... on KeeperSandboxUnavailable {\n      message\n    }\n    ... on KeeperSandboxFound {\n      keeper\n      probeState {\n        kind\n        measuredAtUnix\n        error\n      }\n      sandbox {\n        __typename\n        ... on SandboxMicrovmGuest {\n          keeper\n          backend\n          guestName\n          presence\n          networkMode\n          guestSize {\n            cpus\n            memoryMib\n          }\n          volume {\n            __typename\n            ... on SandboxWorkVolumeDeclared {\n              name\n            }\n            ... on SandboxWorkVolumeInvalid {\n              detail\n            }\n          }\n          agentSocket {\n            __typename\n            ... on SandboxSocketPresent {\n              pathBasename\n            }\n            ... on SandboxSocketAbsent {\n              pathBasename\n            }\n            ... on SandboxSocketNonSocket {\n              fileKind\n            }\n            ... on SandboxSocketUnreadable {\n              unreadable\n            }\n          }\n          shimParity {\n            __typename\n            ... on SandboxShimMatched {\n              buildIdentity\n            }\n            ... on SandboxShimMismatch {\n              shimIdentity\n              serverIdentity\n            }\n            ... on SandboxShimUndeclared {\n              undeclared\n            }\n            ... on SandboxShimUnavailable {\n              detail\n            }\n          }\n          toolMetrics24h {\n            __typename\n            ...SandboxesRelayToolMetrics_usage\n          }\n        }\n        ... on SandboxSshBoundKeeper {\n          keeper\n          backend\n          pool {\n            poolName\n            host\n            port\n            unixUser\n            remoteRoot\n            note\n            privateHome\n            maxSessions\n            activeSessions\n            reachability {\n              __typename\n              ... on SandboxSshProbePending {\n                pending\n              }\n              ... on SandboxSshReachable {\n                rttMs\n                measuredAtUnix\n              }\n              ... on SandboxSshUnreachable {\n                detail\n                measuredAtUnix\n              }\n            }\n            shimProbe {\n              __typename\n              ... on SandboxShimProbeAnswered {\n                protocolMajor\n                release\n                capabilities\n                observedAtUnix\n                bootChange\n                shimParity {\n                  __typename\n                  ... on SandboxShimMatched {\n                    buildIdentity\n                  }\n                  ... on SandboxShimMismatch {\n                    shimIdentity\n                    serverIdentity\n                  }\n                  ... on SandboxShimUndeclared {\n                    undeclared\n                  }\n                  ... on SandboxShimUnavailable {\n                    detail\n                  }\n                }\n              }\n              ... on SandboxShimProbeFailed {\n                atUnix\n                detail\n              }\n              ... on SandboxShimProbeNotAsked {\n                notAsked\n              }\n            }\n          }\n          session {\n            keeper\n            lastDispatch {\n              __typename\n              ... on SandboxPayloadFinished {\n                atUnix\n                processStatus\n                code\n              }\n              ... on SandboxDispatchFailed {\n                atUnix\n                failure\n                detail\n              }\n            }\n            toolMetrics24h {\n              __typename\n              ...SandboxesRelayToolMetrics_usage\n            }\n          }\n        }\n        ... on SandboxSshUnboundKeeper {\n          keeper\n          backend\n          bindingState\n          remoteEndpoint\n          toolMetrics24h {\n            __typename\n            ...SandboxesRelayToolMetrics_usage\n          }\n        }\n        ... on SandboxDockerKeeper {\n          keeper\n          backend\n          networkMode\n          toolMetrics24h {\n            __typename\n            ...SandboxesRelayToolMetrics_usage\n          }\n        }\n      }\n    }\n  }\n}\n\nfragment SandboxesRelayToolMetrics_usage on SandboxToolMetrics24h {\n  __isSandboxToolMetrics24h: __typename\n  __typename\n  ... on SandboxToolMeasurement {\n    coverage\n    stats {\n      ...ToolSeriesStat_stat\n    }\n  }\n  ... on SandboxToolUnobserved {\n    reason\n  }\n}\n\nfragment ToolSeriesStat_stat on ToolSeriesStat {\n  callCount\n  failureCount\n  deferredCount\n  failureUnclassifiedCount\n  failureClasses {\n    dependencyUnavailable\n    policyRejection\n    runtimeFailure\n    workflowRejection\n    operatorCancelled\n  }\n  totalMs\n  p50Ms\n  p95Ms\n  maxMs\n}\n"
   }
 };
 })();
 
-(node as any).hash = "987597a0bdb04f67bdc67a7c57007a40";
+(node as any).hash = "5396853c22bdd21cbb4d300521f52c8c";
 
 export default node;

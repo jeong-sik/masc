@@ -27,7 +27,8 @@
 # (e.g. docker --user $(id -u)) there.
 #
 # The script vendors ONLY the shim's own sources (lib/exec_ssh_protocol,
-# lib/exec_shim, bin/masc_exec_shim.ml) into a scratch dune project, so the
+# lib/exec_shim_config, lib/exec_shim, bin/masc_exec_shim.ml and the small
+# libraries they use) into a scratch dune project, so the
 # container never needs the full masc dependency set: dune + yojson +
 # base64 and uuidm only, pinned to the repo switch's versions. The committed dune
 # files are never modified; the static link flag (-ccopt -static) exists
@@ -57,6 +58,8 @@ shim_sources=(
   lib/json_encode/json_encode.mli
   lib/exec_ssh_protocol/exec_ssh_protocol.ml
   lib/exec_ssh_protocol/exec_ssh_protocol.mli
+  lib/exec_shim_config/exec_shim_config.ml
+  lib/exec_shim_config/exec_shim_config.mli
   lib/exec_shim/exec_shim.ml
   lib/exec_shim/exec_shim.mli
   lib/exec_shim/prctl_stub.c
@@ -151,8 +154,9 @@ EOF
 
 # The shim's own libraries come from lib/exec_shim/shim_libraries.inc, the
 # file lib/exec_shim/dune includes, so a library or stub added there reaches
-# this build too. Only what differs is written here: exec_ssh_protocol without
-# the repo's package name, and the executable with its static link flag.
+# this build too. Only what differs is written here: the libraries that have
+# a dune file of their own, without the repo's package name, and the
+# executable with its static link flag.
 cat > "$stage/src/dune" <<'EOF'
 (library
  (name masc_build_commit)
@@ -168,6 +172,11 @@ cat > "$stage/src/dune" <<'EOF'
  (name exec_ssh_protocol)
  (modules exec_ssh_protocol)
  (libraries yojson base64 uuidm (re_export masc_build_commit) masc_json_encode))
+
+(library
+ (name exec_shim_config)
+ (modules exec_shim_config)
+ (libraries exec_ssh_protocol))
 
 (include shim_libraries.inc)
 

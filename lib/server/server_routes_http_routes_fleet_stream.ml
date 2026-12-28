@@ -56,20 +56,15 @@ let follow ~sw ~clock ~changes ~scan ~send =
         (Sse_wire.format_event_yojson ~id:!revision
            (Fleet_stream.encode ~revision:!revision event))
   in
-  let failed : Proactive_refresh.failure -> unit = function
+  let on_failure : Change_driven_read.failure -> unit = function
     | Timed_out _ -> tell (Error Fleet_stream.Scan_timed_out)
     | Raised _ -> tell (Error Fleet_stream.Scan_failed)
   in
-  Proactive_refresh.start_on_change ~sw ~clock ~changes
-    ~config:
-      { (Proactive_refresh.default_config ~label:"fleet stream"
-           ~interval_s:Server_observation_retry.initial_delay_s)
-        with
-        timeout_s = scan_timeout_s
-      ; change_read_spacing_s
-      ; on_failure = Some failed
-      }
-    ~compute:scan
+  Change_driven_read.start ~sw ~clock ~label:"fleet stream"
+    ~timeout_s:scan_timeout_s ~spacing_s:change_read_spacing_s ~changes
+    ~next_deadline:(fun (_ : Fleet_stream.fleet) -> None)
+    ~on_failure
+    ~read:scan
     ~on_result:(fun fleet -> tell (Ok fleet))
 ;;
 
@@ -91,8 +86,7 @@ let response_headers request =
      @ Server_sse_headers.stream Revalidate)
 ;;
 
-let serve ~sw ~clock ~owner ~request reqd =
-  let config = Server_observer_scope.stream_config owner in
+let serve ~sw ~clock ~(config : Workspace.config) ~request reqd =
   let output =
     Server_sse_response.respond ~sw ~clock
       ~stalled_after_s:Server_mcp_transport_http_headers.sse_stalled_after_s
@@ -100,39 +94,29 @@ let serve ~sw ~clock ~owner ~request reqd =
       (Httpun.Response.create ~headers:(response_headers request) `OK)
   in
   let send frame =
-    if Server_observer_scope.stream_is_current owner
-    then
-      (* A frame that did not reach the client closes the response, and that
-         ends this producer. *)
-      ignore (Server_sse_response.send output frame : Server_sse_response.outcome)
+    (* A frame that did not reach the client closes the response, and that
+       ends this producer. *)
+    ignore (Server_sse_response.send output frame : Server_sse_response.outcome)
   in
   Server_sse_response.serve ~sw output (fun () ->
     Eio.Switch.run (fun stream_sw ->
-      let changes = Eio.Stream.create 1 in
-      let mutex = Stdlib.Mutex.create () in
+      let changes = Change_signal.create () in
       (* Subscribed before the first scan: a change that lands while it runs is
          scanned again. *)
       Input.subscribe ~sw:stream_sw ~base_path:config.base_path
-        ~observer_instance_id:(Server_observer_scope.stream_instance owner)
         (fun input ->
-          if can_change_the_reading input
-          then
-            Stdlib.Mutex.protect mutex (fun () ->
-              if Eio.Stream.is_empty changes then Eio.Stream.add changes ()));
+          if can_change_the_reading input then Change_signal.announce changes);
       follow ~sw:stream_sw ~clock ~changes ~scan:(fun () -> shared_scan config) ~send;
-      Server_observer_scope.await_stream_replaced owner))
+      Eio.Fiber.await_cancel ()))
 ;;
 
 let add_routes ~sw ~clock router =
   router
   |> Server_route.get Server_route.Read_auth Fleet_stream.stream_path
        (fun state request reqd ->
-         let owner = Server_observer_scope.capture_stream ~state in
-         match
-           Server_auth.validate_read_workspace_precondition
-             ~config:(Server_observer_scope.stream_config owner) request
-         with
-         | Ok _ -> serve ~sw ~clock ~owner ~request reqd
+         let config = Mcp_server.workspace_config state in
+         match Server_auth.validate_read_workspace_precondition ~config request with
+         | Ok _ -> serve ~sw ~clock ~config ~request reqd
          | Error error ->
            let json, status = Server_auth.read_workspace_precondition_error_response error in
            Http_server_eio.Response.json_value ~status ~request json reqd)

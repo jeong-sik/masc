@@ -995,9 +995,9 @@ let test_startup_recovery_retries_before_admitting_dispatch () =
   Schedule_runner_status.reset_for_test ();
   Fun.protect ~finally:(fun () ->
     Schedule_runner_status.reset_for_test ()) @@ fun () ->
-  let state = Server_bootstrap_maintenance.run_schedule_runner_tick
+  let state = Server_schedule_runner_loop.run_tick
       ~clock:(fun () -> now) config
-      ~state:Server_bootstrap_maintenance.initial_schedule_runner_state in
+      ~state:Server_schedule_runner_loop.initial_state in
   let failed = Schedule_runner_status.snapshot () in
   check int "recovery I/O failure reaches runner status" 1 failed.failure_count;
   check int "no ordinary tick succeeds while startup is pending" 0 failed.success_count;
@@ -1010,7 +1010,7 @@ let test_startup_recovery_retries_before_admitting_dispatch () =
        ~schedule_instance_id:control.schedule_instance_id ~schedule_id:control.schedule_id));
   Unix.rmdir staging;
   Sys.remove snapshot;
-  let state = Server_bootstrap_maintenance.run_schedule_runner_tick
+  let state = Server_schedule_runner_loop.run_tick
       ~clock:(fun () -> now +. 1.) config ~state in
   List.iter (fun request ->
     check bool "recovered/control occurrence is accepted after storage restoration" true
@@ -1030,7 +1030,7 @@ let test_startup_recovery_retries_before_admitting_dispatch () =
       ~schedule_id:"recovery-later" ~keeper_name:"recovery-later" in
   let staging, snapshot = seed_unsettled_running config ~keeper_name:"recovery-later" ~now later in
   Unix.rmdir staging; Sys.remove snapshot;
-  ignore (Server_bootstrap_maintenance.run_schedule_runner_tick ~clock:(fun () -> now +. 2.) config ~state);
+  ignore (Server_schedule_runner_loop.run_tick ~clock:(fun () -> now +. 2.) config ~state);
   check bool "active cadence cannot reclaim a later live Running occurrence" true
     ((recovery_request config later).status = Schedule_domain.Running)
 ;;
@@ -1052,8 +1052,8 @@ let test_recovery_success_survives_a_normal_tick_crash () =
       raise Exit);
     now
   in
-  let state = Server_bootstrap_maintenance.run_schedule_runner_tick ~clock config
-      ~state:Server_bootstrap_maintenance.initial_schedule_runner_state in
+  let state = Server_schedule_runner_loop.run_tick ~clock config
+      ~state:Server_schedule_runner_loop.initial_state in
   check bool "the crash occurs after recovery committed Due" false !at_normal_tick;
   check int "normal tick crash is visible" 1 (Schedule_runner_status.snapshot ()).crash_count;
   pause_recovery_keeper config "after-crash";
@@ -1061,7 +1061,7 @@ let test_recovery_success_survives_a_normal_tick_crash () =
       ~schedule_id:"after-crash" ~keeper_name:"after-crash" in
   let staging, snapshot = seed_unsettled_running config ~keeper_name:"after-crash" ~now later in
   Unix.rmdir staging; Sys.remove snapshot;
-  ignore (Server_bootstrap_maintenance.run_schedule_runner_tick
+  ignore (Server_schedule_runner_loop.run_tick
       ~clock:(fun () -> now +. 1.) config ~state);
   check bool "normal crash does not return the runner to global startup recovery" true
     ((recovery_request config later).status = Schedule_domain.Running)
@@ -1115,8 +1115,8 @@ let check_maintenance_retains_failed_settlement ~clock_failure =
   Fun.protect ~finally:(fun () ->
     if Sys.file_exists staging && Sys.is_directory staging then Unix.rmdir staging;
     Schedule_runner_status.reset_for_test ()) @@ fun () ->
-  let state = Server_bootstrap_maintenance.run_schedule_runner_tick ~clock config
-      ~state:Server_bootstrap_maintenance.initial_schedule_runner_state in
+  let state = Server_schedule_runner_loop.run_tick ~clock config
+      ~state:Server_schedule_runner_loop.initial_state in
   check bool "fault was installed after a genuine identified start" true
     (Option.is_some !observed_attempt);
   check bool "the primary staging path actually rejects file publication" true
@@ -1137,7 +1137,7 @@ let check_maintenance_retains_failed_settlement ~clock_failure =
   Unix.rmdir staging;
   (* A delayed cadence repairs only the returned Retry verdict. It must neither
      run startup recovery nor redispatch this occurrence in the same cadence. *)
-  let state = Server_bootstrap_maintenance.run_schedule_runner_tick
+  let state = Server_schedule_runner_loop.run_tick
       ~clock:(fun () -> now +. 3600.) config ~state in
   check bool "stored pending verdict returns the original occurrence to Due" true
     ((recovery_request config request).status = Schedule_domain.Due);
@@ -1160,7 +1160,7 @@ let check_maintenance_retains_failed_settlement ~clock_failure =
   let repaired_progress = Schedule_runner_status.snapshot () in
   check int "repaired cadence clears pending progress" 0 repaired_progress.pending_settlement_count;
   check int "repaired cadence clears settlement errors" 0 (List.length repaired_progress.settlement_errors);
-  ignore (Server_bootstrap_maintenance.run_schedule_runner_tick
+  ignore (Server_schedule_runner_loop.run_tick
     ~clock:(fun () -> now +. 3601.) config ~state);
   check bool "a later ordinary cadence reconciles durable consumer acceptance" true
     ((recovery_request config request).status = Schedule_domain.Succeeded);

@@ -1942,9 +1942,7 @@ let read_fleet config =
 
 (* One notice makes every open screen ask again at once. Reads that overlap
    share one scan, whoever reads. A read that arrives after a scan has started
-   waits for the next, so no answer is older than its question. The key is the
-   folder: a read asked just after the workspace was replaced can join one asked
-   under the earlier configuration, and both read the same files. *)
+   waits for the next, so no answer is older than its question. *)
 let fleet_reads : (string, (inventory_snapshot, string) result) Single_flight.t =
   Single_flight.create ()
 ;;

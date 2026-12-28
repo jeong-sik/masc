@@ -1665,8 +1665,7 @@ let add_routes ~sw ~clock router =
        "/api/v1/config/patch"
        (fun state actor req reqd ->
           Http.Request.read_body_async reqd (fun body_str ->
-            let scope = Mcp_server.workspace_scope state in
-            let config = scope.config in
+            let config = Mcp_server.workspace_config state in
             (* Read on the request fiber: the pool domain below has no binding. *)
             let caller = Server_auth_context.current () in
             let on_created ~name ~sha256 =
@@ -1676,10 +1675,7 @@ let add_routes ~sw ~clock router =
                 ; publication_recovery_provider =
                     Mcp_server.publication_recovery_availability_provider state }
               in
-              let is_scope_current () =
-                Mcp_server.Workspace_scope_epoch.equal scope.epoch (Mcp_server.workspace_scope state).epoch
-              in
-              Keeper_runtime.start_created_keeper ctx ~is_scope_current ~name ~sha256
+              Keeper_runtime.start_created_keeper ctx ~name ~sha256
             in
             let result = config_patch_json ~on_created ~config ~actor ~caller ~body_str () in
             respond_result ~req reqd result))

@@ -429,7 +429,7 @@
  (modules test_sse_observer_epoch)
  (libraries alcotest masc masc.sse_wire masc.time_compat masc_test_deps))
 
-(include stanzas/test_keeper_waiting_observer_scope.inc)
+(include stanzas/test_keeper_waiting_observer_instance.inc)
 
 (include stanzas/test_server_dashboard_http_keeper_get_route.inc)
 
@@ -2858,7 +2858,7 @@
 (include stanzas/test_tool_metrics_series_stream.inc)
 (include stanzas/test_dispatch_caller.inc)
 (include stanzas/test_model_metrics_stream.inc)
-(include stanzas/test_native_query_observer_scope.inc)
+(include stanzas/test_native_query_observer_instance.inc)
 
 (include stanzas/test_dated_jsonl_mutex_registry_10372.inc)
 (include stanzas/test_dated_jsonl_kept_facts.inc)
@@ -3048,7 +3048,9 @@
 (include stanzas/test_keeper_latched_reason.inc)
 
 (include stanzas/test_keeper_execution_join.inc)
-(include stanzas/test_proactive_refresh_changes.inc)
+(include stanzas/test_change_driven_read.inc)
+(include stanzas/test_server_periodic_jobs.inc)
+(include stanzas/test_server_retention.inc)
 (include stanzas/test_server_observation_input.inc)
 (include stanzas/test_server_observation_writers.inc)
 (include stanzas/test_dashboard_observation_broadcast.inc)

@@ -438,7 +438,7 @@ let major_int p = Result.map Exec_ssh_protocol.int_of_major (Exec_ssh_protocol.m
 
 let test_probe_roundtrip () =
   let p = Exec_ssh_protocol.{ name = "masc-exec-shim"; version = "3.0.0"
-                            ; capabilities = []; release = None; boot_id = None } in
+                            ; capabilities = []; release = None; source_identity = None; boot_id = None } in
   match Exec_ssh_protocol.parse_probe (Exec_ssh_protocol.render_probe p) with
   | Error e -> fail e
   | Ok p' ->
@@ -456,6 +456,7 @@ let test_probe_carries_the_release_it_was_built_from () =
       ; version = "3.0.0"
       ; capabilities = [ "observe" ]
       ; release = Some "0.33.0"
+      ; source_identity = None
       ; boot_id = None
       }
   in
@@ -489,12 +490,33 @@ let test_probe_carries_the_release_it_was_built_from () =
   | Error e -> fail e
   | Ok p -> check (option string) "empty is none" None p.release
 
+(* The source is what says whether the shim is the server's own. A shim built
+   before the field existed sends none, and a value that is not a source
+   identity names none: both read as unknown, and the probe still counts. *)
+let test_probe_carries_the_source_it_was_built_from () =
+  let identity = { Source_identity.commit = String.make 40 'a'; state = Source_identity.Clean } in
+  let read wire =
+    match Exec_ssh_protocol.parse_probe wire with
+    | Ok probe -> Option.map Source_identity.to_string probe.source_identity
+    | Error detail -> fail detail
+  in
+  check (option string) "the source survives" (Some (Source_identity.to_string identity))
+    (read
+       (Exec_ssh_protocol.render_probe
+          { name = "masc-exec-shim"; version = "3.0.0"; capabilities = []; release = None
+          ; source_identity = Some identity; boot_id = None }));
+  check (option string) "an absent key is unknown" None
+    (read {|{"name":"masc-exec-shim","version":"3.0.0","capabilities":[]}|});
+  check (option string) "and so is a value that is not a source" None
+    (read
+       {|{"name":"masc-exec-shim","version":"3.0.0","capabilities":[],"source_identity":"0.92.0"}|})
+
 (* The probe decides which version the caller frames in: a spoken major is
    that version, anything else is a skew the caller names. *)
 let test_probe_boot_id_is_optional_and_validated () =
   let boot_id = "70d55243-7a2b-47bc-95b3-c133f134854e" in
   let probe = Exec_ssh_protocol.{ name = "masc-exec-shim"; version = "3.0.0";
-    capabilities = []; release = None; boot_id = Some boot_id } in
+    capabilities = []; release = None; source_identity = None; boot_id = Some boot_id } in
   (match Exec_ssh_protocol.parse_probe (Exec_ssh_protocol.render_probe probe) with
    | Ok parsed -> check (option string) "boot survives" (Some boot_id) parsed.boot_id
    | Error detail -> fail detail);
@@ -507,7 +529,7 @@ let test_probe_boot_id_is_optional_and_validated () =
 
 let test_probe_major_is_spoken_or_a_skew () =
   let probe version =
-    Exec_ssh_protocol.{ name = "masc-exec-shim"; version; capabilities = []; release = None; boot_id = None }
+    Exec_ssh_protocol.{ name = "masc-exec-shim"; version; capabilities = []; release = None; source_identity = None; boot_id = None }
   in
   check (result int string) "v2 shim" (Ok 2) (major_int (probe "2.4.1"));
   check (result int string) "v3 shim" (Ok 3) (major_int (probe "3.0.0"));
@@ -997,6 +1019,8 @@ let () =
                ; test_case "boot identity is optional and validated" `Quick test_probe_boot_id_is_optional_and_validated
                ; test_case "carries the release it was built from" `Quick
                    test_probe_carries_the_release_it_was_built_from
+               ; test_case "carries the source it was built from" `Quick
+                   test_probe_carries_the_source_it_was_built_from
                ; test_case "major is spoken or a skew" `Quick
                    test_probe_major_is_spoken_or_a_skew ]
     ; "relay", [ test_case "chunks roundtrip" `Quick test_relay_chunks_roundtrip

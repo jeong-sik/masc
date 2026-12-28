@@ -21,6 +21,30 @@ let transport_error_stage = function
     Measurement_response_received status, error
 ;;
 
+let count_of_answer ~protocol ~model_id = function
+  | Error failure ->
+    let stage, error = transport_error_stage failure in
+    Error (Input_token_count.Transport error, stage)
+  | Ok (receipt : Http_client.sync_transport_receipt) ->
+    let response = receipt.response in
+    let body =
+      if Http_client.is_success_status response.status
+      then Ok response.body
+      else
+        Error
+          (Http_error.HttpError
+             { code = response.status
+             ; body =
+                 Http_error.refusal_body_of_response
+                   ~content_type:response.content_type
+                   receipt.body_receipt
+             ; retry_after_header = response.retry_after_header
+             })
+    in
+    Input_token_count.decode_transport_result ~protocol ~model_id body
+    |> Result.map_error (fun error -> error, Measurement_response_received response.status)
+;;
+
 type completion_request_measurement =
   { input_count : Input_token_count.count
   ; output_token_receipt : Types.output_token_receipt

@@ -25,7 +25,7 @@ end
 
 val start : sw:Eio.Switch.t -> clock:_ Eio.Time.clock -> base_path:string -> unit
 (** [start ~sw ~clock ~base_path] forks the poller fiber under [sw]. Wired from
-    [Server_bootstrap_loops.start_background_maintenance]. Cancelled
+    [Server_bootstrap_maintenance.start]. Cancelled
     when [sw] terminates. *)
 
 val state_filename : string

@@ -29,7 +29,6 @@ val browser_principal_for_caller :
 val execute_tool_eio :
   sw:Eio.Switch.t ->
   clock:float Eio.Time.clock_ty Eio.Resource.t ->
-  workspace_scope:Mcp_server.workspace_scope ->
   ?profile:Mcp_server_eio_types.tool_profile ->
   ?mcp_session_id:string ->
   ?invocation_ref:Tool_invocation_ref.t ->
@@ -46,10 +45,6 @@ val execute_tool_eio :
     failure classification.  The wrapper layer
     {!Mcp_server_eio_call_tool.handle_call_tool_eio}
     composes the final JSON-RPC envelope around it.
-
-    [workspace_scope] is the immutable workspace generation captured by the
-    caller at admission.  The dispatcher never re-reads the mutable server
-    state's current workspace while executing the call.
 
     [on_caller_resolved] observes the exact immutable identity used by this
     execution once, immediately after resolution and before authorization or

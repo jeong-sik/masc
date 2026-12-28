@@ -2,10 +2,12 @@
 
     The server and the exec shim both link this module, and both read their
     identity from the one declaration [lib/build_commit/probe-commit.sh]
-    generates. The server runs a shim only when the two are equal: the same
-    source speaks the same relay and behaves the same, so no protocol number
-    has to be kept in step by hand (#52968: a relay-2 server ran a relay-1
-    shim because both installers fetched the shim by release version).
+    generates. The server starts a microVM guest only when the two are equal:
+    the same source speaks the same relay and behaves the same, so no protocol
+    number has to be kept in step by hand (#52968: a relay-2 server ran a
+    relay-1 shim because both installers fetched the shim by release version).
+    An SSH machine with a shim from another source keeps running commands, and
+    the server says that it differs.
 
     A declaration is one string literal,
     [MASC_SOURCE_IDENTITY=<commit>/clean;] or
@@ -28,7 +30,7 @@ type t =
 val current : t option
 (** This binary's identity. [None] when its build knew no commit, or a commit
     without a source state (an unknown state is not [Clean]). A server
-    without an identity runs no shim. *)
+    without an identity starts no microVM guest. *)
 
 val equal : t -> t -> bool
 

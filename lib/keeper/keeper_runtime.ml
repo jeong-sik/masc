@@ -881,7 +881,7 @@ let start_new_operator (ctx : _ context) ~name ~sha256 =
             | None ->
               Log.Keeper.warn ~keeper_name:name "could not start the saved declaration: %s" detail
 
-let start_created_keeper (ctx : _ context) ~is_scope_current ~name ~sha256 =
+let start_created_keeper (ctx : _ context) ~name ~sha256 =
   let base_path = ctx.config.base_path in
   (* The route can already take writes while the server's first roster scan
      is still running. Use its startup policy without waiting for a sweep. *)
@@ -890,7 +890,7 @@ let start_created_keeper (ctx : _ context) ~is_scope_current ~name ~sha256 =
       match Runtime_startup_state.get () with
       | Setup_required _ | Not_initialized -> ()
       | Available ->
-        if is_scope_current () && (Server_startup_state.snapshot ()).state_ready
+        if (Server_startup_state.snapshot ()).state_ready
            && Env_config.KeeperBootstrap.enabled ()
         then start_new_operator ctx ~name ~sha256)
   with exn ->

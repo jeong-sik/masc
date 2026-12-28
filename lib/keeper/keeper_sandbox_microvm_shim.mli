@@ -31,6 +31,8 @@ type shim_inspection =
   ; source : Source_identity.scan
   }
 
+val read_shim : dir:string -> (string * shim_inspection, string) result
+
 val inspect_shim : dir:string -> (shim_inspection, string) result
 
 val shim_guest_path : string

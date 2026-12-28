@@ -12,3 +12,6 @@
 open Masc_tui_core
 
 val submit_inline_modal : now:Clock.Mono.t -> Model.t -> Model.t * Cmd.t list
+
+val publish_direct : now:Clock.Mono.t -> Model.t -> Model.t * Cmd.t list
+(** The separate confirmation key uses the same permission and submission checks. *)

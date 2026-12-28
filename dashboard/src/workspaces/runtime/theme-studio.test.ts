@@ -222,7 +222,7 @@ it.each([
   })
   const view = openInstallation()
   const row = within(await view.findByTestId('addon-schedule-row'))
-  expect(row.getByText(/^다음 실행/)).toBeDefined()
+  expect(row.getByText(/^다음 예정/).querySelector('time')).not.toBeNull()
   expect(view.queryByTestId('addon-action-form')).toBeNull()
   expect(view.queryByRole('region', { name: '팔레트 만들기' })).toBeNull()
   expect(within(view.container).getByRole<HTMLButtonElement>('button', { name: '팔레트 예약하기' }).disabled).toBe(true)
@@ -235,7 +235,8 @@ it.each([
   await waitFor(() => {
     const cancelled = within(view.getByTestId('addon-schedule-row'))
     expect(cancelled.queryByLabelText('sunrise 취소')).toBeNull()
-    expect(cancelled.queryByText(/^다음 실행/)).toBeNull()
+    expect(cancelled.queryByText(/^다음 예정/)).toBeNull()
+    expect(cancelled.getByText(/^마지막 예정 시각/).querySelector('time')).not.toBeNull()
   })
   expect(writes).toEqual([{ path: SCHEDULE_CANCEL_TOOL_PATH, body: {
     schedule_id: 'sunrise', expected_schedule_instance_id: 'original-sunrise', reason: '더 만들지 않음',

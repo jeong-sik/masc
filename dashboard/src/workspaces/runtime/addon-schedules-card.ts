@@ -23,11 +23,11 @@ import {
   scheduleKey,
   scheduleRepeatLabel,
   scheduleStatus,
-  scheduleTime,
   type ScheduleLabel,
   type ScheduleProjection,
   type ScheduleRow,
 } from '../work/schedule-observation'
+import { ScheduleTime, scheduleDueLabel } from '../work/schedule-view'
 import { loadSchedulePage, schedulePageKey, SCHEDULE_READS } from '../work/schedule-read'
 import { useFollowedReads } from '../../core/followed-reads'
 import { scheduleHistoryRoute } from '../../routes/work-tasks-view'
@@ -627,7 +627,7 @@ export function AddonSchedulesCard({ installationId, canAdmin, studySchedule, pa
               style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)' }}>
               ${availableRows.map((row) => {
                 const [statusLabel, statusTone] = scheduleStatus(row.status)
-                const due = row.nextDueAt
+                const due = row.nextDueAt ?? row.dueAt
                 const lastRun = row.lastWake === null ? null : runStatus(row.lastWake, row.queueStatus)
                 const saved = study && row.definition?.kind === 'lane' ? storedPlan(row.definition.action) : null
                 const request = palette && row.definition?.kind === 'lane' ? readPaletteAction(row.definition.action) : null
@@ -660,7 +660,7 @@ export function AddonSchedulesCard({ installationId, canAdmin, studySchedule, pa
                         ${repeat && html`<span style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>· ${repeat}</span>`}
                       </div>
                       <div style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)', display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-2)' }}>
-                        ${due !== null && html`<span className="mono">다음 실행: ${scheduleTime(due)}</span>`}
+                        ${due !== null && html`<span className="mono">${scheduleDueLabel(row)} <${ScheduleTime} at=${due} /></span>`}
                         ${row.hold && html`<span>${holdLabel(row.hold.kind)}</span>`}
                         ${lastRun !== null && html`
                           <span style=${{ color: TONE_COLOR[lastRun[1]] }}>최근 회차: ${lastRun[0]}</span>

@@ -184,6 +184,22 @@ describe('AddonSchedulesCard', () => {
     expect(pageReads).toHaveLength(2)
   })
 
+  it('keeps the due time visible on an ordinary lane when no next run has been scheduled', async () => {
+    const due = '2026-12-08T01:30:00Z'
+    const row = wireScheduleRow({ status: 'due', due_at_iso: due, next_due_at_iso: null, next_due_at: null })
+    globalThis.fetch = vi.fn(async () => jsonRes({
+      data: gqlScheduledAutomationPageData([gqlScheduleRequestFromRest(row)], {
+        activeOnlySelector: false, payloadTargetSelector: 'lane:quiz',
+      }),
+    }))
+    const view = render(html`<${AddonSchedulesCard} installationId="quiz" canAdmin />`)
+    await act(async () => { openDetails(view.container) })
+    const item = within(await view.findByTestId('addon-schedule-row'))
+    const time = item.getByText(/^현재 회차 예정 시각/).querySelector('time')
+    expect(Date.parse(time?.dateTime ?? '')).toBe(Date.parse(due))
+    expect(item.queryByText(/^다음 예정/)).toBeNull()
+  })
+
   it('reads the existing study schedule, preserves its target and saves separate review and reading rules', async () => {
     const calls: { url: string; body: unknown }[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {

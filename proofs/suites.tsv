@@ -92,7 +92,7 @@ proofs/radio_notes	MascRadioNotes	RadioNotesLaws.v	radio_notes_laws	lib/radio_no
 proofs/radio_recipients	MascRadioRecipients	RadioRecipientsLaws.v	radio_recipients_laws	lib/radio_recipients_laws	42
 proofs/radio_audience	MascRadioAudience	RadioAudienceLaws.v	radio_audience_laws	lib/radio_audience_laws	22
 proofs/radio_calls	MascRadioCalls	RadioCallsLaws.v	radio_calls_laws	lib/radio_calls_laws	20
-proofs/radio_voices	MascRadioVoices	RadioVoicesLaws.v	radio_voices_laws	lib/radio_voices_laws	11
+proofs/radio_voices	MascRadioVoices	RadioVoicesLaws.v	radio_voices_laws	lib/radio_voices_laws	15
 proofs/radio_worker	MascRadioWorker	RadioWorkerLaws.v	radio_worker_laws	lib/radio_worker_laws	11
 proofs/radio_bulletins	MascRadioBulletins	RadioBulletinsLaws.v	radio_bulletins_laws	lib/radio_bulletins_laws	12
 proofs/radio_themes	MascRadioThemes	RadioThemesLaws.v	radio_themes_laws	lib/radio_themes_laws	10

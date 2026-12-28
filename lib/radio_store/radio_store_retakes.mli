@@ -35,6 +35,13 @@ val current : attempt -> Radio_store_database.t -> (bool, string) result
 (** Inside a snapshot or writer, before asking another voice engine.
     Also check the current settings and the programme's material. *)
 
+val inspect :
+  attempt ->
+  (Radio_store_database.t -> Radio_store_script.kept -> ('a option, string) result) ->
+  ('a option, string) result
+(** A short read inside the attempt's own station. The callback sees
+    the exact approval only if the reader still owns the turn. *)
+
 val commit :
   attempt -> now:(unit -> float) ->
   (Radio_store_database.writing -> at:float -> Radio_store_script.kept -> ('a, string) result) ->

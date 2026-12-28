@@ -12,4 +12,4 @@ Unset Extraction Optimize.
 Set Extraction Output Directory ".".
 Extraction Language OCaml.
 Extraction "radio_voices_laws.ml" by_default next rest
-  route numbered selected audible.
+  route numbered selected audible presenter.

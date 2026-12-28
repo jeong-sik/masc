@@ -54,3 +54,18 @@ val numbered : reader -> bool
 val selected : bool -> bool -> bool -> bool
 
 val audible : bool -> bool -> bool
+
+type role =
+| Announcer
+| Solo
+| Dialogue
+
+type timing =
+| Normal
+| Question
+| Reply
+| Backchannel
+| Pickup
+| Closing
+
+val presenter : bool -> bool -> bool -> role * timing

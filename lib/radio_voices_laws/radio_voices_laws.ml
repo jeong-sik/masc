@@ -105,3 +105,25 @@ let selected language profile numbers =
 
 let audible =
   (&&)
+
+type role =
+| Announcer
+| Solo
+| Dialogue
+
+type timing =
+| Normal
+| Question
+| Reply
+| Backchannel
+| Pickup
+| Closing
+
+(** val presenter : bool -> bool -> bool -> role * timing **)
+
+let presenter ongoing asks adjacent =
+  if ongoing
+  then if adjacent
+       then (Dialogue, (if asks then Pickup else Closing))
+       else (Dialogue, (if asks then Question else Normal))
+  else if asks then (Dialogue, Question) else (Solo, Normal)

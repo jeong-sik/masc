@@ -311,7 +311,7 @@ let read t limits plan line ~wanted =
 
 (* -- A script that must survive a wait for a voice. -- *)
 
-type role = Announcer | Solo | Dialogue
+type role = Laws.role = Announcer | Solo | Dialogue
 
 type preparation = {
   studio : t;

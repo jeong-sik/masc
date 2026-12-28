@@ -10,4 +10,5 @@
  (public_name masc.radio_voices)
  (libraries base64 digestif eio eio.unix unix yojson masc.addon_records masc.agent_core.http_retry_after masc.fs_compat masc.http_client
   masc.masc_random_id masc.radio_outside masc.radio_schedule_laws masc.radio_sounds masc.radio_station
+  masc.radio_news_laws masc.radio_panel_laws masc.radio_scripts_laws masc.radio_store
   masc.radio_voices_laws masc.radio_worker_laws masc.result_list masc.wss_connection otoml))

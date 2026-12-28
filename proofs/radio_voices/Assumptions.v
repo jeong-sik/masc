@@ -11,3 +11,7 @@ Print Assumptions explicit_routes_exclude_the_default.
 Print Assumptions a_shared_model_needs_a_conversation.
 Print Assumptions a_number_only_selects_a_service_voice.
 Print Assumptions a_recording_keeps_its_speaker_and_measurement.
+Print Assumptions only_a_return_can_pick_up_a_guest.
+Print Assumptions closing_needs_the_answer_next_to_it.
+Print Assumptions an_opening_question_never_closes_the_previous_exchange.
+Print Assumptions only_a_conversation_uses_the_dialogue_voice.

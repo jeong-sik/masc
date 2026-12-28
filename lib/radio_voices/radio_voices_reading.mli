@@ -79,7 +79,7 @@ val read : t -> limits -> plan -> line -> wanted:(unit -> bool) -> outcome * fai
 
 (** {1 An approved script} *)
 
-type role =
+type role = Radio_voices_laws.role =
   | Announcer  (** Station voice, including news read for the desk. *)
   | Solo  (** A named speaker outside a conversation. *)
   | Dialogue  (** Use the live voice if no personal profile selects one. *)

@@ -111,6 +111,11 @@ let current attempt db =
       Mutex.protect t.guard (fun () ->
         not attempt.ended && Laws.may_finish (get t (key attempt.copy)).stage same))
 
+let inspect attempt read =
+  Database.snapshot attempt.owner.db (fun db ->
+    let* valid = current attempt db in
+    if valid then read db attempt.copy else Ok None)
+
 let commit attempt ~now work =
   Database.transaction attempt.owner.db (fun writer ->
     let at = now () in

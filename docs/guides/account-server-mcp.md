@@ -69,9 +69,11 @@ same name, and each of you lists, assigns and runs only your own.
 `masc_my_keeper_create` also writes the definition the server starts the
 Keeper from:
 
-- `instructions` is what the Keeper is told, up to 12 KiB. You can also enter
-  them in **개별 지시문** when creating a personal Keeper in the dashboard.
-  Without them the Keeper is told to answer your messages.
+- Enter `instructions` in **개별 지시문** on the personal Keeper form.
+  The counter above the field shows UTF-8 bytes. If you exceed 12,288 bytes
+  (12 KiB), shorten the text by the amount shown. The first conversation
+  and later turns use the saved instructions. You cannot edit them after
+  creation. Without them the Keeper is told to answer your messages.
 - `activation_mode` is `on_demand` (the default: the Keeper runs when your
   message or a patch wakes it) or `autonomous` (it also takes turns of its own,
   on your subscription). A post on the board, a schedule and a message from

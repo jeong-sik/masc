@@ -67,6 +67,12 @@
   border-color: var(--err-fg);
 }
 
+.kp-instructions-error {
+  font-size: var(--fs-12);
+  color: var(--err-fg);
+  overflow-wrap: anywhere;
+}
+
 @media (max-height: 28rem) {
   .kp-modal-backdrop:has(.kp-create-form) {
     padding-block: var(--sp-2);

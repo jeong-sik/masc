@@ -125,6 +125,20 @@ async function checkPersonalCreation({ page, size, visit, capture }) {
   const modal = page.getByTestId('ma-create-keeper-modal')
   const onDemand = modal.getByRole('radio', { name: '부를 때만' })
   const autonomous = modal.getByRole('radio', { name: '스스로 시작' })
+  const instructions = modal.getByLabel('개별 지시문')
+  const submit = modal.getByTestId('ma-create-keeper-submit')
+  const checkSize = async () => {
+    const counter = modal.getByTestId('ma-instructions-size')
+    const visible = await counter.evaluate(node => {
+      const panel = node.closest('.kp-create-fields')
+      const boundary = panel.getBoundingClientRect()
+      const box = node.getBoundingClientRect()
+      return box.width > 0 && box.height > 0 && box.top >= boundary.top && box.bottom <= boundary.bottom &&
+        box.left >= boundary.left && box.right <= boundary.right &&
+        node.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2))
+    })
+    assert(visible, 'The instruction size must be visible without scrolling to the end of the form')
+  }
   const path = '**/api/v1/auth/keepers'
   const attempted = []
   const refuse = route => {
@@ -140,10 +154,27 @@ async function checkPersonalCreation({ page, size, visit, capture }) {
     await onDemand.press('ArrowRight')
     assert(await autonomous.isChecked())
     assert(await autonomous.evaluate(node => node === document.activeElement))
-    await modal.getByLabel('개별 지시문').fill('일지를 정리합니다.')
+    // The server accepts at most 12 KiB of UTF-8 instructions.
+    const byteLimit = 12 * 1024
+    const atLimit = '한'.repeat(byteLimit / new TextEncoder().encode('한').length)
+    await instructions.fill(atLimit + 'a')
+    await modal.getByRole('alert').waitFor()
+    assert(await submit.isDisabled())
+    assert(await instructions.evaluate(field => {
+      const error = document.getElementById(field.getAttribute('aria-errormessage'))
+      return field.getAttribute('aria-invalid') === 'true' && error?.getAttribute('role') === 'alert'
+    }))
+    await checkSize()
+    await capture(page, size + '-personal-over-limit')
+    await instructions.fill(atLimit)
+    await modal.getByRole('alert').waitFor({ state: 'detached' })
+    assert(await submit.isEnabled())
+    assert.deepEqual(attempted, [])
+    await instructions.fill('일지를 정리합니다.')
+    await checkSize()
     assert(await modal.locator('.kp-create-fields').evaluate(box => box.scrollWidth <= box.clientWidth))
     await capture(page, size + '-personal-activation')
-    await modal.getByTestId('ma-create-keeper-submit').press('Enter')
+    await submit.press('Enter')
     await modal.getByTestId('ma-create-keeper-error').waitFor()
     assert.deepEqual(attempted, [{
       keeper_id: 'heron', activation_mode: 'autonomous', instructions: '일지를 정리합니다.',
@@ -158,9 +189,10 @@ async function checkPersonalCreation({ page, size, visit, capture }) {
     await modal.getByLabel('개인 Keeper 이름').fill('dawn')
     await modal.locator('select:disabled').waitFor()
     assert.equal(await model.inputValue(), '')
+    await checkSize()
     assert(await modal.locator('.kp-create-fields').evaluate(box => box.scrollWidth <= box.clientWidth))
     await capture(page, size + '-personal-retry')
-    await modal.getByTestId('ma-create-keeper-submit').press('Enter')
+    await submit.press('Enter')
     await modal.getByTestId('ma-create-keeper-error').waitFor()
     assert.deepEqual(attempted.slice(1), [{ keeper_id: 'dawn', activation_mode: 'on_demand' }])
     await modal.getByLabel('개인 Keeper 이름').fill('tern')

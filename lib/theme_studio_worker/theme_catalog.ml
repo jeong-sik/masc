@@ -143,6 +143,8 @@ let snapshot t db now =
 
 let observe t ~now = read t (fun db -> snapshot t db now)
 
+type submission = Submitted of string * observation | Input_conflict
+
 let compose t ~now ~action_id ~brief =
   let request_id = Request.request_id action_id in
   let hash = Request.digest brief in
@@ -150,17 +152,19 @@ let compose t ~now ~action_id ~brief =
   let result = write t (fun db ->
       let* seen = one db "SELECT input_hash FROM requests WHERE request_id = ?"
           [Db.text request_id] (fun row -> Db.text_at row 0) in
-      let* () = match seen with
-        | Some kept when String.equal hash kept -> Ok ()
-        | Some _ -> Error "request_id already belongs to another brief"
-        | None ->
-            attempted := true;
-            change db
+      let submitted () =
+        let* observation = snapshot t db now in
+        Ok (Submitted (request_id, observation)) in
+      match seen with
+      | Some kept when String.equal hash kept -> submitted ()
+      | Some _ -> Ok Input_conflict
+      | None ->
+          attempted := true;
+          let* () = change db
               "INSERT INTO requests (request_id, input_hash, changed_at, brief, instructions) \
                VALUES (?, ?, ?, ?, ?)"
               [Db.text request_id; Db.text hash; Db.real now; Db.text brief; Db.text t.package.system] in
-      let* observation = snapshot t db now in
-      Ok (request_id, observation)) in
+          submitted ()) in
   let transfer = match !attempted, result with
     | false, (Ok _ | Error _) -> Lane_action_wire.Not_attempted
     | true, Ok _ -> Completed

@@ -24,9 +24,11 @@ val older : t -> before:string -> (page, string) result
 (** Descending settlement order. The cursor belongs to a published palette,
     so later requests or out-of-order replies do not move it. *)
 
+type submission = Submitted of string * observation | Input_conflict
+
 val compose :
   t -> now:float -> action_id:string -> brief:string ->
-  Lane_action_wire.transfer * ((string * observation), string) result
+  Lane_action_wire.transfer * (submission, string) result
 (** The original request ID on a replay of the same action. A different
     input under that ID is refused before a write. *)
 

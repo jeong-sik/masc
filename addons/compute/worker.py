@@ -38,7 +38,8 @@ JOB_ID = {"job_id": TEXT}
 OPERATOR_OPERATIONS = frozenset({"jobs", "status", "file", "settings", "cancel", "save_settings"})
 OPERATOR_TOOL = tool("lane_operator", "Manage the attached compute worker as an operator.",
                      schema({"tool": {"type": "string", "enum": sorted(OPERATOR_OPERATIONS)},
-                             "arguments": {"type": "object"}}, ("tool", "arguments")))
+                             "arguments": {"type": "object", "properties": {}, "additionalProperties": True}},
+                            ("tool", "arguments")))
 
 
 class UncertainReply(InvalidInput):
@@ -123,7 +124,8 @@ class Forward:
         }, ensure_ascii=True, allow_nan=False, separators=(",", ":")).encode() + b"\n"
         if len(wire) > MAX_WIRE_BYTES:
             raise InvalidInput("Compute request exceeds the file transfer limit")
-        uncertain = "Compute response unavailable. Check the job or repeat the identical request ID."
+        uncertain = ("Compute response unavailable. Refresh the operator panel before retrying." if self.operator
+                     else "Compute response unavailable. Check the job or repeat the identical request ID.")
         try:
             completed = subprocess.run(self.argv, input=wire, capture_output=True, check=False, timeout=20)
             if completed.returncode or len(completed.stdout) > MAX_WIRE_BYTES:

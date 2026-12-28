@@ -56,7 +56,7 @@ it('sends scoped operator requests to inspect, download, cancel and save', async
 
   render(html`<${AddonCompute} instance=${instance} epoch=${1} />`)
   const row = await screen.findByRole('button', { name: 'arm-build' })
-  await waitFor(() => expect(row).toBeEnabled())
+  await waitFor(() => expect((row as HTMLButtonElement).disabled).toBe(false))
   fireEvent.click(row)
   fireEvent.click(await screen.findByRole('button', { name: 'files/report.txt 다운로드' }))
   await waitFor(() => expect(download).toHaveBeenCalledOnce())

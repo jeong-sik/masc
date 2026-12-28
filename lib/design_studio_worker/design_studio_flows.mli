@@ -26,6 +26,7 @@ val index :
   fits:(Yojson.Safe.t -> bool) -> (Yojson.Safe.t, string) result
 (** Newest first. [before] is an exclusive cursor, so appending a revision
     between pages neither duplicates a row nor skips an older revision. *)
+
 val revision :
   Store.db -> design:string -> draft:int -> name:string -> int -> (Yojson.Safe.t option, string) result
 

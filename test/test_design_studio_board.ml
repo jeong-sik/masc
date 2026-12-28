@@ -609,13 +609,29 @@ let private_flows ~sw folder =
     is "new revision" true (save previous (body 2 (string_of_int previous)) = `Int (previous + 1)) in
   let history = 25 in
   for previous = 2 to history - 1 do write previous done;
-  let read_page extra = reads again Argument_shape.anything "flows" (show (("draft", `Int 1) :: extra)) in
-  let latest = read_page [] in
+  let read_page at extra = reads at Argument_shape.anything "flows" (show (("draft", `Int 1) :: extra)) in
+  let latest = read_page again [] in
   write history;
-  let older = read_page [ "before", get "next_before" latest ] in
+  let older = read_page again [ "before", get "next_before" latest ] in
   let listed result = list_of (get "entries" result) |> List.map (get "revision") in
   is "concurrent save does not shift older rows" true
     (listed latest @ listed older = List.init history (fun i -> `Int (history - i)));
+  let small = start ~sw ~max_reply_bytes:800 folder in
+  let first_page = read_page small [] in
+  is "a smaller reply fits fewer of the same names" true
+    (List.length (listed first_page) < List.length (listed latest));
+  let rec history_from result =
+    let visible = listed result in
+    match get "next_before" result with
+    | `Null -> visible
+    | `Int before when before > 0 ->
+      let older = read_page small [ "before", `Int before ] in
+      (match get "next_before" older with
+       | `Int n when n >= before -> Alcotest.fail "history did not advance"
+       | _ -> visible @ history_from older)
+    | _ -> Alcotest.fail "invalid history cursor" in
+  is "no revision lost to the byte budget" true
+    (history_from first_page = List.init (history + 1) (fun i -> `Int (history + 1 - i)));
   let public = does again "design_release" [ "draft", string "slow-bread/1" ] in
   List.iter (fun (_, bytes) -> is "no comments in release" false
       (String_util.contains_substring bytes words)) public.files;

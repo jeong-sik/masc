@@ -39,7 +39,7 @@ import * as observerModule from '../../core/observer'
 import { getRelayEnvironment, resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
 import { resetPortraitCacheForTests } from '../../lib/portrait-cache'
-import { lastInboxRequest, recordedAsks, shellToasts, viewportWidth } from '../../shell/shell-state'
+import { resetShellStateForTests, shellToasts, viewportWidth } from '../../shell/shell-state'
 import { makePlayerSession, makeSignedInSession, type SignedInSession } from '../../test-support/auth-session'
 import { mapRelayCandleTabLedger } from '../../api/candle-relay'
 import { graphqlOperation, parseGraphqlRequest } from '../../test-support/graphql-request'
@@ -374,9 +374,8 @@ describe('workspaces/work', () => {
     resetObserverStateForTests()
     resetPortraitCacheForTests()
     resourceCache.clearAll()
-    lastInboxRequest.value = null
-    // The page remembers the questions it answered, and these tests ask the same one again.
-    recordedAsks.value = new Set()
+    // Auth tests reuse epoch numbers. Clear every decision from the preceding session.
+    resetShellStateForTests()
     // The Goals tab reads the Relay store, so no test starts on another's.
     resetRelayEnvironmentForTest()
     vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(480)
@@ -4034,8 +4033,7 @@ describe('workspaces/work', () => {
     act(() => { bumpSessionEpoch() })
     const second = openWaitingPair(pair)
     await second.ready(pair.first)
-    deliver()
-    await flushUi()
+    await act(async () => { deliver() })
     await second.ready(pair.first)
     expect(second.answered).toEqual([])
   })
@@ -4145,7 +4143,7 @@ describe('workspaces/work', () => {
       await vi.waitFor(() => expect(answered).toEqual(['ask-a']))
       render(null, { container })
       openInbox()
-      await flushUi()
+      await vi.waitFor(() => expect(shownAsk()).toBe('ask-a'))
       arrive()
     }
     await vi.waitFor(() => expect(shownAsk()).toBe('ask-b'))

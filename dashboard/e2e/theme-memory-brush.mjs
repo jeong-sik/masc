@@ -7,6 +7,7 @@ import { MEMORY_JOB_PATH, ROUTE, modelJobPath } from '../src/routes/paths.ts'
 import { graphqlText, parseGraphqlRequest } from '../src/test-support/graphql-request.ts'
 import { claimChange, fakeWorldLog } from '../src/test-support/world-log-graphql.ts'
 import { worldMemoryGraphqlBody } from '../src/test-support/world-memory-graphql.ts'
+import { settingsPagePath } from '../src/workspaces/settings/settings-catalog.ts'
 
 function memoryLog() {
   const changes = [
@@ -136,12 +137,13 @@ export async function checkMemoryBrush({ page, origin, size, directory, capture 
     }
     const jobs = page.getByRole('region', { name: '기억 정리' })
     const model = modelJobPath('librarian_memory')
-    const presets = page.locator('.mdl-head a[href="#' + ROUTE.settingsPresets + '"]')
+    const presetAddress = settingsPagePath('presets')
+    const presets = page.locator('.mdl-head a[href="#' + presetAddress + '"]')
     await follow(page.locator('.kn-notice a[href="#' + MEMORY_JOB_PATH + '"]'), MEMORY_JOB_PATH,
       jobs.getByText('mist', { exact: true }).first(), 'job')
     assert.equal(await changes.isVisible(), false)
     await follow(jobs.locator('a[href="#' + model + '"]'), model, presets, 'model')
-    await follow(presets, ROUTE.settingsPresets,
+    await follow(presets, presetAddress,
       page.getByTestId('settings-presets').getByTestId('preset-filter-input'), 'presets')
     console.info('Measured job and preset navigation', JSON.stringify(measurements.links))
   } finally {

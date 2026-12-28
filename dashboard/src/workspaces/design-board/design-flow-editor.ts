@@ -9,7 +9,7 @@ import type { Design } from './design-store'
 import './design-flow.css'
 
 interface Props {
-  readonly board: Board
+  readonly board: Pick<Board, 'line' | 'shelf'>
   readonly design: Design
   readonly draft: number
   readonly frame: string

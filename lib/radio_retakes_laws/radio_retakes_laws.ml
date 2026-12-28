@@ -64,12 +64,12 @@ type capacity =
 
 (** val capacity_for : bool -> bool -> bool -> capacity **)
 
-let capacity_for measured immediately projected =
-  if projected
-  then Fits
-  else if measured
-       then if immediately then Wait_for_room else Too_long
-       else Wait_for_room
+let capacity_for measured immediately = function
+| true -> Fits
+| false ->
+  if measured
+  then if immediately then Wait_for_room else Too_long
+  else Wait_for_room
 
 (** val displaces : int -> int -> int option -> bool **)
 

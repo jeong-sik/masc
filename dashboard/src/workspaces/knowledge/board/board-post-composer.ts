@@ -9,7 +9,7 @@ import { html } from '../../../lib/html'
 import { isImeComposing } from '../../../lib/keyboard'
 import { pushShellToast } from '../../../shell/shell-state'
 import { useBoardDraft } from './board-draft'
-import { useDirectPost } from './board-direct'
+import { DirectRecovery, firstSend, useDirectPost } from './board-direct'
 import { addressedBody, BoardPersonalReaders, readerLabel, type PersonalReader } from './board-personal-readers'
 
 const createMutation = graphql`
@@ -73,6 +73,9 @@ export function BoardPostComposer(props: {
   const restricted = readers.kind === 'direct'
   const chosen = restricted ? readers.chosen : []
   const targets = restricted ? readers.confirmed : null
+  const text = { title: title.trim(), body: addressedBody(chosen, body.trim()) }
+  const fields = { ...text, hearth: hearth.trim() || null }
+  const recovery = restricted ? direct.recoveryFor(fields) : null
   const change = (part: Partial<Draft>) => {
     setDraft(now => {
       const before = resume(now)
@@ -83,20 +86,19 @@ export function BoardPostComposer(props: {
   const choose = (value: string) => change({ destination: { source: 'author', hearth: value } })
   const empty = title.trim() === '' || body.trim() === ''
 
-  const send = (action: 'submit' | 'confirm') => {
+  const send = (action: 'submit' | 'confirm' | 'recover') => {
     const submittedForm = form.current
     if (sending || pending.current || !submittedForm || files.blocked) return
     if (restricted && files.items.length > 0) return
-    // Submitting the form or repeating Ctrl+Enter cannot confirm a recipient list.
-    if ((action === 'confirm') !== (targets !== null)) return
+    // Neither Enter nor a stale confirmation can resend an uncertain post.
+    if (action !== (recovery ? 'recover' : targets ? 'confirm' : 'submit')) return
     setFailure(empty ? '제목과 본문을 입력하세요.' : null)
     if (empty) return
     pending.current = true
     const epoch = currentSessionEpoch()
     const submitted = revision.current
-    const text = { title: title.trim(), body: addressedBody(chosen, body.trim()) }
     const current = () => isEpochCurrent(epoch) && revision.current === submitted && form.current === submittedForm
-    if (restricted && targets === null) {
+    if (restricted && targets === null && !recovery) {
       void direct.preview(text).then(answer => {
         pending.current = false
         if (!current()) return
@@ -116,6 +118,7 @@ export function BoardPostComposer(props: {
       })
       return
     }
+    const attempt = recovery ? recovery.input : targets ? firstSend(fields, targets) : null
     const tell = (what: string) => {
       if (!isEpochCurrent(epoch)) return
       if (restricted && revision.current === submitted) change({ readers: unchecked(chosen) })
@@ -126,7 +129,9 @@ export function BoardPostComposer(props: {
     const uncertain = (detail: string) => {
       pending.current = false
       if (!isEpochCurrent(epoch)) return
-      tell(`게시글이 올라갔는지 확인하지 못했습니다. 다시 보내기 전에 목록을 보세요. ${detail}`)
+      if (attempt) direct.remember(attempt, false)
+      tell(attempt ? `게시 여부를 확인하지 못했습니다. ${detail}`
+        : `게시글이 올라갔는지 확인하지 못했습니다. 다시 보내기 전에 목록을 보세요. ${detail}`)
       props.onPosted()
     }
     const finish = (answer: BoardPostComposerCreateMutation['response']['createBoardPost'], error?: string) => {
@@ -135,7 +140,8 @@ export function BoardPostComposer(props: {
       if (error !== undefined) return uncertain(error)
       switch (answer.__typename) {
         case 'BoardPostCreated':
-          pushShellToast('게시글을 작성했습니다.', 'success')
+          if (recovery) direct.forget(recovery.input.submission.id)
+          pushShellToast(recovery ? '게시판에서 보낸 글을 확인했습니다.' : '게시글을 작성했습니다.', 'success')
           if (revision.current === submitted) {
             setDraft(null)
             files.clear()
@@ -144,7 +150,12 @@ export function BoardPostComposer(props: {
           props.onPosted()
           return
         case 'BoardPostCreationUnconfirmed': return uncertain(answer.detail)
-        case 'BoardWriteFailed': return tell(`게시글 작성 실패: ${answer.detail}`)
+        case 'BoardWriteFailed':
+          if (recovery) {
+            direct.remember(recovery.input, true)
+            return tell(`전송 결과를 확인할 수 없습니다. ${answer.detail}`)
+          }
+          return tell(`게시글 작성 실패: ${answer.detail}`)
         default: {
           const unnamed: '%other' = answer.__typename
           void unnamed
@@ -152,11 +163,10 @@ export function BoardPostComposer(props: {
         }
       }
     }
-    const fields = { ...text, hearth: hearth.trim() || null }
     const onError = (error: Error) => uncertain(error.message)
-    if (targets !== null) {
+    if (attempt) {
       direct.commit({
-        variables: { input: { ...fields, confirmedTargets: targets } },
+        variables: { input: attempt },
         onError,
         onCompleted: (data, errors) => finish(data.createDirectBoardPost, errors?.[0]?.message),
       })
@@ -245,7 +255,14 @@ export function BoardPostComposer(props: {
         />
       <//>
       ${failure && html`<div className="kn-notice kn-notice--err" role="alert">${failure}</div>`}
-      ${targets !== null && html`
+      ${recovery && html`
+        <${DirectRecovery} recovery=${recovery} busy=${sending} check=${() => send('recover')}
+          startOver=${() => {
+            direct.forget(recovery.input.submission.id)
+            change({ readers: unchecked(chosen) })
+          }} />
+      `}
+      ${!recovery && targets !== null && html`
         <div className="kn-notice kn-inset kn-board-confirm-readers" role="status">
           <span>수신자 ${targets.map(name => readerLabel(name, chosen.find(k => k.engine_name === name))).join(', ')}</span>
           <button type="button" className="btn-primary" disabled=${sending}
@@ -253,7 +270,7 @@ export function BoardPostComposer(props: {
         </div>
       `}
       <div className="kn-actions">
-        ${targets === null && html`
+        ${!recovery && targets === null && html`
           <button type="submit" className="btn-primary" disabled=${sending || empty || files.blocked}>
             ${restricted ? (direct.checking ? '확인 중…' : '수신자 확인') : '게시'}
           </button>

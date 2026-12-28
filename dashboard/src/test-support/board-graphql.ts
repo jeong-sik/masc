@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { buildSchema, graphqlSync } from 'graphql'
 import type { PersonalKeepersWireListQuery$data } from '../__generated__/PersonalKeepersWireListQuery.graphql'
+import { isRecord } from '../lib/type-guards'
 import { graphqlText, parseGraphqlRequest } from './graphql-request'
 
 const schema = buildSchema(readFileSync(resolve(import.meta.dirname, '../../../schema.graphql'), 'utf8'))
@@ -101,6 +102,7 @@ function connection<T>(rows: readonly T[], key: (row: T) => string, node: (row: 
  */
 export function fakeBoard(posts: readonly FakePost[]) {
   const subBoards = new Map<string, Fields>()
+  const directSends = new Map<string, { readonly post: FakePost, readonly input: Fields }>()
   const board = {
     posts: [...posts],
     /** The total the server gives this reader, including posts off this page. */
@@ -205,11 +207,26 @@ export function fakeBoard(posts: readonly FakePost[]) {
     return { __typename: 'BoardEntryWritten', entry: postNode(post) }
   })
   const createPost = (input: Fields, visibility: 'DIRECT' | 'INTERNAL') => write(input, () => {
-    const targets = board.directRecipients
     const confirmed = input.confirmedTargets
-    if (visibility === 'DIRECT' && (!Array.isArray(confirmed) || targets.length === 0
-      || targets.length !== confirmed.length || targets.some((name, index) => name !== confirmed[index]))) {
+    const sameTargets = (expected: unknown) => Array.isArray(expected) && Array.isArray(confirmed)
+      && expected.length === confirmed.length && expected.every((name, index) => name === confirmed[index])
+    // The server checks the current audience before looking up a saved send.
+    const targets = board.directRecipients
+    if (visibility === 'DIRECT' && (targets.length === 0 || !sameTargets(targets))) {
       return { __typename: 'BoardWriteFailed', detail: 'recipient list changed' }
+    }
+    const submission = visibility === 'DIRECT' && isRecord(input.submission) ? input.submission : null
+    if (submission && typeof submission.id === 'string' && submission.mode === 'RECOVER') {
+      const previous = directSends.get(submission.id)
+      if (!previous || !board.posts.includes(previous.post)) {
+        return { __typename: 'BoardWriteFailed', detail: 'no retained post' }
+      }
+      const original = previous.input
+      if (input.title !== original.title || input.body !== original.body || input.hearth !== original.hearth
+        || !sameTargets(original.confirmedTargets)) {
+        return { __typename: 'BoardWriteFailed', detail: 'submission input changed' }
+      }
+      return { __typename: 'BoardPostCreated', post: postNode(previous.post) }
     }
     const post = fakePost(`p-new-${board.posts.length}`, {
       author: 'operator', title: String(input.title), body: String(input.body), visibility,
@@ -217,6 +234,7 @@ export function fakeBoard(posts: readonly FakePost[]) {
       hearth: typeof input.hearth === 'string' ? input.hearth : null,
     })
     board.posts.unshift(post)
+    if (submission && typeof submission.id === 'string') directSends.set(submission.id, { post, input })
     return { __typename: 'BoardPostCreated', post: postNode(post) }
   })
   const root = {

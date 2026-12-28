@@ -11,6 +11,7 @@ import { READ_LATE_AFTER_MS } from '../../core/late-read'
 import * as observer from '../../core/observer'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { html } from '../../lib/html'
+import { isRecord } from '../../lib/type-guards'
 import { resetRouterForTests, resolveRoute } from '../../routes/router'
 import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { makePlayerSession, makeSignedInSession } from '../../test-support/auth-session'
@@ -1968,6 +1969,14 @@ describe('a new post', () => {
 
   const preview = 'BoardDirectRecipientsQuery'
   const direct = 'BoardDirectCreateMutation'
+  const recover = () => list().findByRole('button', { name: '전송 결과 확인' })
+  const submissionId = (at: number) => {
+    const input = board.variablesOf(direct)[at]?.input
+    if (!isRecord(input) || !isRecord(input.submission) || typeof input.submission.id !== 'string') {
+      throw new Error('Expected a Direct submission id')
+    }
+    return input.submission.id
+  }
   const checkReaders = () => list().getByRole('button', { name: '수신자 확인' })
   const confirm = () => list().findByRole('button', { name: '이 수신자에게 게시' })
   const noConfirmation = () => expect(list().queryByRole('button', { name: '이 수신자에게 게시' })).toBeNull()
@@ -2018,7 +2027,10 @@ describe('a new post', () => {
       { ...text, body: '@kp-east @kp-west\n@bob review these counts' },
       text,
     ])
-    expect(board.variablesOf(direct)).toEqual([{ input: { ...text, confirmedTargets: board.directRecipients, hearth: null } }])
+    expect(board.variablesOf(direct)).toEqual([{ input: {
+      ...text, confirmedTargets: board.directRecipients, hearth: null,
+      submission: { id: submissionId(0), mode: 'PUBLISH' },
+    } }])
     expect(board.variablesOf(creation)).toEqual([])
     press(list().getByText(text.title))
     await post().findByText('west-checker (@kp-west)')
@@ -2189,6 +2201,7 @@ describe('a new post', () => {
     await list().findByText('For @a-team')
     expect(board.variablesOf(direct)).toEqual([{ input: {
       title: 'For @a-team', body: '@bob review these counts', hearth: 'ops', confirmedTargets: ['alice', 'bob'],
+      submission: { id: submissionId(0), mode: 'PUBLISH' },
     } }])
     expect(board.variablesOf(creation)).toEqual([])
     expect(board.posts[0]).toMatchObject({ visibility: 'DIRECT', audience: { targets: ['alice', 'bob'] } })
@@ -2225,8 +2238,9 @@ describe('a new post', () => {
     expect(board.variablesOf(creation)).toEqual([])
   })
 
-  it('retains a Direct draft after an unknown name, a lost reply and reopening the form', async () => {
+  it('checks the original Direct send after losing its reply and reopening the form', async () => {
     await composeDirect()
+    write(destination(), 'ops')
     board.directRecipients = []
     press(checkReaders())
     await list().findByText(/no registered recipients/)
@@ -2240,15 +2254,182 @@ describe('a new post', () => {
     })
     press(await confirm())
     await list().findByText('For @a-team')
+    await recover()
     expect(board.posts).toHaveLength(2)
+    const saved = board.posts[0]
     expect(body().value).toBe('@bob review these counts')
     noConfirmation()
     press(list().getByRole('button', { name: '취소' }))
     openForm()
     shortcut()
-    await confirm()
+    fireEvent.submit(list().getByRole('form', { name: '새 게시글 작성' }))
     expect(board.variablesOf(direct)).toHaveLength(1)
+    board.instead.delete(direct)
+    const check = await recover()
+    press(check)
+    press(check)
+    await waitFor(() => expect(list().queryByPlaceholderText('제목')).toBeNull())
+    const fields = {
+      title: 'For @a-team', body: '@bob review these counts', hearth: 'ops', confirmedTargets: ['alice', 'bob'],
+    }
+    expect(board.variablesOf(direct)).toEqual(['PUBLISH', 'RECOVER'].map(mode => ({
+      input: { ...fields, submission: { id: submissionId(0), mode } },
+    })))
+    expect(board.posts).toHaveLength(2)
+    expect(board.posts[0]).toBe(saved)
     expect(board.variablesOf(creation)).toEqual([])
+
+    openForm()
+    press(list().getByRole('radio', { name: '지정한 수신자' }))
+    write(title(), fields.title)
+    write(body(), fields.body)
+    write(destination(), fields.hearth)
+    press(checkReaders())
+    press(await confirm())
+    await waitFor(() => expect(board.posts).toHaveLength(3))
+    expect(submissionId(2)).not.toBe(submissionId(0))
+  })
+
+  it.each(['confirmed', 'lost'] as const)('recovers the first Direct send after a second reply is %s', async secondReply => {
+    await composeDirect()
+    write(destination(), 'ops')
+    board.instead.set(direct, answer => {
+      answer()
+      return failing()
+    })
+    press(checkReaders())
+    press(await confirm())
+    await recover()
+    const first = board.posts[0]
+    const firstId = submissionId(0)
+
+    if (secondReply === 'confirmed') board.instead.delete(direct)
+    write(title(), 'Second @a-team')
+    board.directRecipients = ['bob', 'carol']
+    press(checkReaders())
+    press(await confirm())
+    if (secondReply === 'lost') {
+      await recover()
+      board.instead.delete(direct)
+    } else {
+      await waitFor(() => expect(list().queryByPlaceholderText('제목')).toBeNull())
+      openForm()
+      press(list().getByRole('radio', { name: '지정한 수신자' }))
+      write(body(), '@bob review these counts')
+      write(destination(), 'ops')
+    }
+
+    const secondId = submissionId(1)
+    expect(secondId).not.toBe(firstId)
+    board.directRecipients = ['alice', 'bob']
+    write(title(), 'For @a-team')
+    const check = await recover()
+    press(check)
+    await waitFor(() => expect(list().queryByPlaceholderText('제목')).toBeNull())
+    expect(board.variablesOf(preview)).toHaveLength(2)
+    expect(board.variablesOf(direct)).toHaveLength(3)
+    expect(board.variablesOf(direct)[2]).toEqual({ input: {
+      title: 'For @a-team', body: '@bob review these counts', hearth: 'ops', confirmedTargets: ['alice', 'bob'],
+      submission: { id: firstId, mode: 'RECOVER' },
+    } })
+    expect(board.posts).toHaveLength(3)
+    expect(board.posts).toContain(first)
+    if (secondReply === 'lost') {
+      board.directRecipients = ['bob', 'carol']
+      openForm()
+      press(list().getByRole('radio', { name: '지정한 수신자' }))
+      write(title(), 'Second @a-team')
+      write(body(), '@bob review these counts')
+      write(destination(), 'ops')
+      press(await recover())
+      await waitFor(() => expect(list().queryByPlaceholderText('제목')).toBeNull())
+      expect(board.variablesOf(direct)[3]).toEqual({ input: {
+        title: 'Second @a-team', body: '@bob review these counts', hearth: 'ops',
+        confirmedTargets: ['bob', 'carol'], submission: { id: secondId, mode: 'RECOVER' },
+      } })
+      expect(board.variablesOf(preview)).toHaveLength(2)
+      expect(board.posts).toHaveLength(3)
+    }
+  })
+
+  it('retains a saved send when the current audience temporarily differs from the confirmed one', async () => {
+    await composeDirect()
+    board.instead.set(direct, answer => {
+      answer()
+      return failing()
+    })
+    press(checkReaders())
+    press(await confirm())
+    await recover()
+    const saved = board.posts[0]
+    const id = submissionId(0)
+    board.instead.delete(direct)
+    board.directRecipients = ['bob', 'carol']
+    press(await recover())
+    await list().findByRole('button', { name: '새 글로 작성' })
+    expect(title().value).toBe('For @a-team')
+    expect(board.posts[0]).toBe(saved)
+
+    board.directRecipients = ['alice', 'bob']
+    press(await recover())
+    await waitFor(() => expect(list().queryByPlaceholderText('제목')).toBeNull())
+    expect(board.variablesOf(direct)).toMatchObject(['PUBLISH', 'RECOVER', 'RECOVER'].map(mode =>
+      ({ input: { confirmedTargets: ['alice', 'bob'], submission: { mode, id } } })))
+    expect(board.variablesOf(preview)).toHaveLength(1)
+    expect(board.posts).toHaveLength(2)
+    expect(board.posts[0]).toBe(saved)
+  })
+
+  it('keeps recovery read-only until a missing post is explicitly started over', async () => {
+    await composeDirect()
+    board.instead.set(direct, () => failing())
+    press(checkReaders())
+    press(await confirm())
+    press(await recover())
+    await waitFor(() => expect(board.variablesOf(direct)).toHaveLength(2))
+    await waitFor(() => expect(list().getByRole('button', { name: '전송 결과 확인' }).hasAttribute('disabled')).toBe(false))
+    board.instead.delete(direct)
+    press(await recover())
+    const start = await list().findByRole('button', { name: '새 글로 작성' })
+    expect(board.variablesOf(direct)).toMatchObject(['PUBLISH', 'RECOVER', 'RECOVER'].map(mode =>
+      ({ input: { submission: { mode, id: submissionId(0) } } })))
+    expect(board.posts).toHaveLength(1)
+    press(start)
+    noConfirmation()
+    expect(body().value).toBe('@bob review these counts')
+    press(checkReaders())
+    press(await confirm())
+    await waitFor(() => expect(board.posts).toHaveLength(2))
+    expect(submissionId(3)).not.toBe(submissionId(0))
+    expect(board.variablesOf(direct)[3]).toMatchObject({ input: { submission: { mode: 'PUBLISH' } } })
+  })
+
+  it('recovers only the sent draft and does not pass it to another account', async () => {
+    await composeDirect()
+    board.instead.set(direct, () => Response.json({ data: {
+      createDirectBoardPost: { __typename: 'BoardPostCreationUnconfirmed', detail: 'pending' },
+    } }))
+    press(checkReaders())
+    press(await confirm())
+    await recover()
+    write(destination(), 'elsewhere')
+    expect(checkReaders()).toBeTruthy()
+    write(destination(), '')
+    await recover()
+    write(body(), 'another draft')
+    expect(checkReaders()).toBeTruthy()
+    write(body(), '@bob review these counts')
+    await recover()
+    act(() => {
+      authSession.value = makeSignedInSession({ accountId: 'another-writer' })
+      bumpSessionEpoch()
+    })
+    await screen.findByText('Body of p-1')
+    openForm()
+    expect(title().value).toBe('')
+    expect(body().value).toBe('')
+    expect(board.variablesOf(direct)).toHaveLength(1)
+    expect(board.posts).toHaveLength(1)
   })
 
   it('posts into the selected empty sub-board, then starts a new post with the next selection', async () => {

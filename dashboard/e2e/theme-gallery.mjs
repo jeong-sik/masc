@@ -27,6 +27,7 @@ import { checkPatchPlan } from './theme-patch-plan.mjs'
 import { checkExtension, inspect, checkButton, checkLanesControls, resizeDashboard, setContrast } from './theme-inspection.mjs'
 import { inspectSchedule } from './schedule-inspection.mjs'
 import { checkMusicScore } from './theme-music-score.mjs'
+import { openTestOutput } from './firefox-output.mjs'
 
 const { values } = parseArgs({ options: {
   built: { type: 'boolean' }, browser: { type: 'string', default: 'chromium' }, headed: { type: 'boolean' },
@@ -40,6 +41,7 @@ const fixtures = await themeFixtures()
 process.env.MASC_DASHBOARD_PROXY_TARGET = fixtures.origin
 let vite
 let browser
+let output
 const errors = []
 
 async function capture(page, name) {
@@ -348,7 +350,8 @@ try {
     await vite.listen()
   }
   const origin = `http://127.0.0.1:${vite.httpServer.address().port}`
-  browser = await engine.launch({ headless: !values.headed })
+  output = await openTestOutput()
+  browser = await engine.launch({ headless: !values.headed, env: { ...process.env, PULSE_SERVER: output.server } })
   const runtime = {
     browser: engine.name(), version: browser.version(), platform: process.platform, arch: process.arch,
     built: Boolean(values.built), headed: Boolean(values.headed),
@@ -377,6 +380,7 @@ try {
     'Check the example responses and the browser scenarios')
 } finally {
   await browser?.close()
+  output?.close()
   fixtures.close()
   await vite?.close()
 }

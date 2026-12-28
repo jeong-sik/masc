@@ -135,3 +135,21 @@ button.pb-cable-passage-subject {
 .ap-shell[data-mobile="true"] .pb-passage-selection summary {
   line-height: 44px;
 }
+
+.pb-passage-path {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--sp-1) var(--sp-2);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.pb-passage-path span {
+  padding: var(--sp-1) var(--sp-2);
+  border-radius: 6px;
+  background: var(--pb-surface-subtle);
+  color: var(--pb-ink-soft);
+}
+.pb-passage-path span[data-tone="ok"] { color: var(--pb-green); }
+.pb-passage-path span[data-tone="warn"] { color: var(--pb-ochre); }
+.pb-passage-path span[data-tone="err"] { color: var(--pb-orange); }

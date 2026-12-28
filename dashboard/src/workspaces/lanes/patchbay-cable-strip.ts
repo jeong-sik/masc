@@ -1,27 +1,32 @@
 /** The second bar of the rack while a cable is picked: when it delivers, what it lets through, and its record. */
 
-import { useId, type SyntheticEvent } from 'react'
+import { useId, useState, type SyntheticEvent } from 'react'
 import { html } from '../../lib/html'
 import type { ReadCablePassages } from '../../patchbay/cable-passages'
 import { CablePassageLog } from './patchbay-cable-passages'
 import type { SavedPassageRoute } from './patchbay-rack-cables'
 import type { ChannelNames } from '../../patchbay/patchbay-channel-filter'
+import { gateLeaves } from '../../patchbay/patchbay-gate'
 import { ConnectorFilter } from './patchbay-connector-filter'
 import {
   bringsOwnerMentions,
   cableDelivery,
+  cableSignature,
   carriesConnector,
   describeCableFlow,
   encodeFilterExpr,
+  evaluateGateState,
   formatCableRecordKo,
   humanToolName,
   isFusionSeat,
   parseFilterExpr,
   parseInJack,
   parseOutJack,
+  shortJackLabel,
   judgesToolCalls,
   wakeOptionsFor,
   type PatchbayCable,
+  type GateEvalContext,
   type PatchbayJudge,
   type PatchbayToolPort,
   type PatchbayUtility,
@@ -35,6 +40,7 @@ import {
   type GateBuilderContext,
 } from './patchbay-rack-helpers'
 import type { SlackAppChannels } from './patchbay-slack-channels'
+import type { SignalWave } from './patchbay-signal-flow'
 import { ToolEffects } from './patchbay-tool-effects'
 import { WALK_CARD_TEXT } from './patchbay-walk-card'
 
@@ -62,15 +68,17 @@ export interface CableStripProps {
   readonly slackChannels: SlackAppChannels | undefined
   readonly channelNames: ChannelNames
   readonly gateChoices: GateBuilderContext
+  readonly gateContext: GateEvalContext
   readonly groupNameById: ReadonlyMap<string, string>
   readonly utilById: ReadonlyMap<string, PatchbayUtility>
   readonly nowSec: number
   /** Null when the patch or the cable is not saved, or the server keeps no record. */
   readonly passages: PassageRecord | null
+  readonly opensPassages?: boolean
   /** The test id of the control the walkthrough's current step points at. */
   readonly walkthroughTarget: string | null
   readonly onChange: (fields: CableFields) => void
-  readonly onPreview: () => void
+  readonly onPreview: () => SignalWave | null
   readonly onUnplug: () => void
   readonly onClose: () => void
 }
@@ -192,12 +200,31 @@ export function CableStrip(props: CableStripProps) {
   const wakesKeeper = cableDelivery(cable)?.kind === 'keeper'
   const answersChannel = parseOutJack(cable.fromJack)?.port.kind === 'connector_answer'
   const toolCalls = judgesToolCalls(cable)
+  const signature = cableSignature(cable)
+  const [preview, setPreview] = useState<{
+    readonly route: string
+    readonly result: 'blocked' | 'dynamic' | 'open' | 'quiet'
+  } | null>(null)
+  const previewResult = preview?.route === signature ? preview.result : null
+  const previewLabels = {
+    blocked: '통과 조건에서 멈춤',
+    dynamic: '이 통과 조건은 실제 사건에서 확인합니다',
+    open: '받는 잭까지 연결됨',
+    quiet: '이 연결에 미리보기 신호가 도착하지 않았습니다',
+  } as const
+  const previewCable = () => {
+    const hop = props.onPreview()?.hops.find((entry) => entry.cableId === cable.id)
+    const dynamic = cable.gate !== null && (evaluateGateState(cable.gate, props.gateContext) === 'dynamic'
+      || gateLeaves(cable.gate).some(({ kind }) => kind === 'approval_clear'))
+    setPreview({ route: signature,
+      result: !hop ? 'quiet' : hop.blockedByGate ? 'blocked' : dynamic ? 'dynamic' : 'open' })
+  }
   const activityMeta = formatCableRecordKo(cable, props.nowSec)
   const targetAttr = (testId: string) => (walkthroughTarget === testId ? 'true' : undefined)
   return html`
     <div className="pb-bar2 pb-bar2--active pb-cable-strip" data-testid="patchbay-cable-strip"
       role="region" aria-label="선택한 연결 설정">
-      <span className="pb-route-text" title=${`${cable.fromJack} → ${cable.toJack}`}>
+      <span className="pb-route-text pb-route-text--whole" title=${`${cable.fromJack} → ${cable.toJack}`}>
         ${describeCableFlow(cable, groupNameById, utilById)}
       </span>
       ${activityMeta && html`
@@ -309,6 +336,9 @@ export function CableStrip(props: CableStripProps) {
           cableId=${passages.cable.id}
           fromJack=${passages.cable.fromJack}
           toJack=${passages.cable.toJack}
+          fromLabel=${shortJackLabel(cable.fromJack, groupNameById, utilById)}
+          toLabel=${shortJackLabel(cable.toJack, groupNameById, utilById)}
+          startOpen=${props.opensPassages}
           recordOldestAt=${passages.oldestAt}
           unreadableLines=${passages.unreadableLines}
           read=${passages.read}
@@ -322,7 +352,7 @@ export function CableStrip(props: CableStripProps) {
           className="pb-btn pb-btn--sm pb-btn--pulse"
           data-testid="pb-cable-pulse"
           data-walkthrough-target=${targetAttr('pb-cable-pulse')}
-          onClick=${props.onPreview}
+          onClick=${previewCable}
         >
           통과 미리보기
         </button>
@@ -343,6 +373,12 @@ export function CableStrip(props: CableStripProps) {
           onClick=${props.onClose}
         >×</button>
       </div>
+      ${previewResult !== null && html`
+        <div className="pb-cable-trial" role="status" data-result=${previewResult}>
+          <strong>${previewLabels[previewResult]}</strong>
+          <span>통과 미리보기 · 사건별 필터와 실제 전달은 통과 기록에서 확인하세요.</span>
+        </div>
+      `}
     </div>
   `
 }

@@ -47,6 +47,8 @@ export interface CableConnectionInput {
   readonly startNew: (patch: PatchbayPatch) => void
   readonly closePopover: () => void
   readonly onRefused: (message: string) => void
+  /** A guide can follow the connection into the draft the first cable creates. */
+  readonly onConnected: (patchId: string) => void
 }
 
 export function useCableConnection(input: CableConnectionInput) {
@@ -109,6 +111,7 @@ export function useCableConnection(input: CableConnectionInput) {
     }
     dropCable()
     focus.selectCable(added.id)
+    input.onConnected(patchId)
     preview.flash(added, { id: patchId, cables: [...cables, added], utilities }, gateContext)
     return true
   }

@@ -1,4 +1,4 @@
-import { useId, useState, type SyntheticEvent } from 'react'
+import { useId, useState, type Ref, type SyntheticEvent } from 'react'
 import { html } from '../../lib/html'
 import type { PatchbayOutsideTextRule as Rule, PatchbaySnapshot } from '../../patchbay/patchbay-model'
 import { approvalRuleLabel as label } from '../../lib/patchbay-approval-labels'
@@ -56,6 +56,7 @@ interface Props {
   entry: ReturnType<typeof useApprovalEntry>
   /** The rack can return to the first field of a rule still outside the patch. */
   pendingField?: (field: HTMLSelectElement | null) => void
+  detailsRef?: Ref<HTMLDetailsElement>
   onChange: (rules: readonly Rule[]) => void
 }
 
@@ -102,7 +103,7 @@ export function approvalProblems(policy: Policy | undefined): readonly string[] 
   return policy.problems
 }
 
-export function ApprovalRules({ policy, saved, keepers, rules, enabled, editable, entry, pendingField, onChange }: Props) {
+export function ApprovalRules({ policy, saved, keepers, rules, enabled, editable, entry, pendingField, detailsRef, onChange }: Props) {
   const id = useId()
   if (!editable && rules.length === 0 && (!saved || keepers.length === 0)) return null
   const { adding, setAdding } = entry
@@ -159,7 +160,7 @@ export function ApprovalRules({ policy, saved, keepers, rules, enabled, editable
 
   return html`
     <div className="pb-approval">
-      <details>
+      <details ref=${detailsRef}>
         <summary>도구 실행 승인 · 이 패치 ${rules.length}개${!enabled && ' · 패치 꺼짐'}${pending && ' · 새 규칙 입력 중'}</summary>
         <div className="pb-approval-body">
           <p>켜진 패치의 규칙 중 하나라도 해당하면 도구 실행 전에 한 번 묻습니다.

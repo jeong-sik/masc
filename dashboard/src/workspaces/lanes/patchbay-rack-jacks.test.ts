@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest'
-import { act, fireEvent, waitFor } from '@testing-library/react'
+import { describe, expect, it, vi } from 'vitest'
+import { act, fireEvent, waitFor, within } from '@testing-library/react'
+import { parse as parseToml } from 'smol-toml'
 import { shellToasts } from '../../shell/shell-state'
 import { moduleAddrKey } from '../../lib/patchbay-address'
 import { parseOutJack, type PatchbayCable } from '../../patchbay/patchbay-model'
@@ -14,12 +15,14 @@ import {
   dragCableOutOf,
   IN_JACK,
   jackEl,
+  makeMockTransport,
   mountRack,
   OUT_JACK,
   patchSelect,
   pointerAt,
   previewPreset,
   q,
+  saveButton,
   setUpRack,
   startEditing,
 } from './patchbay-rack.test-fixture'
@@ -27,6 +30,37 @@ import { makeFixtureSnapshot } from './patchbay-snapshot.test-fixture'
 
 describe('plugging cables on the rack', () => {
   setUpRack()
+
+  it('keeps a guided first connection in its draft and previews a gate without saving', async () => {
+    const transport = makeMockTransport([])
+    await mountRack({ ...blankRackSnapshot(), patches: [] }, { transport })
+    const rack = within(container)
+    const click = async (element: Element) => { await act(async () => { fireEvent.click(element) }) }
+    await click(rack.getByRole('button', { name: '한 가닥 잇기' }))
+    await click(jackEl(OUT_JACK)!)
+    await click(jackEl(IN_JACK)!)
+    const guide = rack.getByRole('region', { name: '한 가닥 잇기' })
+    await click(within(guide).getByRole('button', { name: '조건과 미리보기 열기' }))
+    const inspector = rack.getByRole('complementary', { name: '선택한 연결' })
+    expect(document.activeElement).toBe(inspector)
+    const settings = within(inspector)
+    const gate = settings.getByTestId('pb-cable-gate-kind')
+    const preview = settings.getByTestId('pb-cable-pulse')
+    const configure = (value: string) => act(async () => { fireEvent.change(gate, { target: { value } }) })
+    await configure('always_closed')
+    await click(preview)
+    expect(settings.getByRole('status').dataset.result).toBe('blocked')
+    await configure('always_open')
+    await click(preview)
+    expect(settings.getByRole('status').dataset.result).toBe('open')
+    expect(transport.savePatch).not.toHaveBeenCalled()
+    await click(saveButton())
+    const [, toml, createOnly] = vi.mocked(transport.savePatch).mock.calls[0]!
+    expect(createOnly).toBe(true)
+    expect(parseToml(toml)).toMatchObject({
+      patch: { enabled: false }, cables: [{ from: OUT_JACK, to: IN_JACK }],
+    })
+  })
 
   it('connects two jacks when a cable is dragged out of 내보냄 and released over 받음', async () => {
     await mountRack(blankRackSnapshot())

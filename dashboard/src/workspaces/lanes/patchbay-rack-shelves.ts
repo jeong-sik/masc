@@ -342,6 +342,7 @@ export interface BottomShelfProps extends ShelfProps {
   readonly keeperCards: KeeperCards
   readonly channelWiring: ChannelWiring
   readonly keepersTitleRef: Ref<HTMLHeadingElement>
+  readonly keeperApproval?: { readonly keepers: ReadonlySet<string>; readonly open: () => void }
   /** Makes the workspace's first Keeper; null when the shelf offers no place for it. */
   readonly onCreateFirstKeeper: (() => void) | null
 }
@@ -397,6 +398,7 @@ export function BottomShelf(props: BottomShelfProps) {
                 channelWiring=${props.channelWiring}
                 keeperCards=${keeperCards}
                 titleRef=${props.keepersTitleRef}
+                approval=${props.keeperApproval}
               />
             `}
             ${onCreateFirstKeeper !== null && html`

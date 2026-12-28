@@ -87,7 +87,7 @@ export function useSignalPreview(input: {
   }
 }
 
-export type RequestPreview = (request: WalkthroughPulseRequest, nextDraft?: PatchbayPatch | null) => void
+export type RequestPreview = (request: WalkthroughPulseRequest, nextDraft?: PatchbayPatch | null) => SignalWave | null
 
 /** Plays a wave from a jack or along a cable. In a walkthrough, the cables it passes count for the step. */
 export function useRequestPreview(input: {
@@ -109,10 +109,10 @@ export function useRequestPreview(input: {
     const lines = nextDraft?.cables ?? cables
     const modules = nextDraft?.utilities ?? utilities
     const source = request.kind === 'jack' ? request.fromJack : lines.find((c) => c.id === request.cableId)?.fromJack
-    if (source === undefined) return
+    if (source === undefined) return null
     if (silentJacks.has(source)) {
       pushShellToast(SILENT_PULSE_NOTE, 'info')
-      return
+      return null
     }
     const options = { waveId: nextWaveId(), gateContext, silentJacks }
     const wave = request.kind === 'cable'
@@ -126,5 +126,6 @@ export function useRequestPreview(input: {
         pushShellToast('통과 조건에서 신호가 멈췄습니다. 케이블의 통과 조건을 확인하세요.', 'info')
       }
     }
+    return wave
   }, [silentJacks, cables, utilities, gateContext, play, nextWaveId, progress, patchId, onPulsed])
 }

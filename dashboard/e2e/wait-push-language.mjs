@@ -62,6 +62,8 @@ export async function checkClosedWaitPush(browser, origin) {
     await context.grantPermissions(['notifications'], { origin })
     const observer = await context.newPage()
     await observer.goto(control)
+    assert.equal(await observer.evaluate(() => Notification.permission), 'granted',
+      'Chromium must allow notifications for the local test origin')
     const deliver = await register(observer, origin)
     const body = '어느 길로 갈까요?'
     for (const [lang, title] of [['en', 'Keeper question · dawn'], ['ko', '새 Keeper 질문 · dawn']]) {

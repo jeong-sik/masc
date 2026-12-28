@@ -366,16 +366,20 @@ try {
     await vite.listen()
   }
   const origin = `http://127.0.0.1:${vite.httpServer.address().port}`
-  browser = await engine.launch({ headless: !values.headed })
+  // The default headless shell receives pushes but denies notifications.
+  // Share the full browser process, with a fresh context for each journey.
+  const testPush = values.built && engine === chromium
+  const channel = testPush ? 'chromium' : undefined
+  browser = await engine.launch({ headless: !values.headed, channel })
   const runtime = {
-    browser: engine.name(), version: browser.version(), platform: process.platform, arch: process.arch,
+    browser: engine.name(), channel, version: browser.version(), platform: process.platform, arch: process.arch,
     built: Boolean(values.built), headed: Boolean(values.headed),
   }
   console.info('Theme browser', runtime)
   await writeFile(join(directory, 'browser.json'), JSON.stringify(runtime, null, 2))
   // The built worker is a separate entry point. Keep it out of every
   // screenshot context and use Chromium's local push event for this check.
-  if (values.built && engine === chromium) {
+  if (testPush) {
     try {
       await checkClosedWaitPush(browser, origin)
     } catch (error) {

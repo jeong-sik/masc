@@ -893,6 +893,11 @@ let () =
         station "a guest answers in the existing conversation" Radio_release_cases.guest;
         station "a wire copy must still be published and unchanged" Radio_release_cases.wire;
         station "a private copy expires from its original date" Radio_release_cases.private_copy ];
+      "approved reading", [
+        station "a cancelled answer interrupts recording before installation" Radio_approved_cases.interrupted;
+        station "the follow-up can start while the guest is still audible" Radio_approved_cases.question;
+        station "a closing line keeps its own guest and clock" Radio_approved_cases.closing;
+        station "a replacement file needs a fresh measurement" Radio_approved_cases.replaced ];
       "unread invitations", [
         station "one replacement after a delayed receipt and a late read" Radio_unread_cases.once;
         station "the host received the editor's read" Radio_unread_cases.read;

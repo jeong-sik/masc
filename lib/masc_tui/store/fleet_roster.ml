@@ -709,8 +709,8 @@ let patch_roster_row keeper row t =
   let summary, unreadable, declared, extras = match row with
     | Wire_keepers_roster.Listed (summary, extras) ->
         Some (roster_keeper_with_turn t summary), None, None, Some extras
-    | Unreadable unreadable -> None, Some unreadable, None, None
-    | Declared_only declared -> None, None, Some declared, None
+    | Unreadable (unreadable, extras) -> None, Some unreadable, None, Some extras
+    | Declared_only (declared, extras) -> None, None, Some declared, Some extras
     | Not_listed -> None, None, None, None in
   let patch_extra field map =
     match Option.bind extras field with

@@ -1460,9 +1460,6 @@ export function AddonsTab(props: WorkspaceViewProps) {
     && inspected.instance_id === selectedInstance.instance_id && inspected.applied_revision === target.desired_revision
     && owner?.id === inspected.id && owner.revision === target.desired_revision
   const serving = linkedWorker && isServingWorker(selectedInstance)
-  // The operator can choose records before turning the quiz on. A past
-  // worker can still be on the rack but no longer holds a live grant.
-  const studyRecords = isRecord(inspected?.package?.presentation?.study) || (study?.kind === 'study' && serving)
   const pages = !rackError && selectionMatches && selectedInstance && (manual || serving)
     ? currentPages(selectedInstance, rows) : []
   // Replace the panel when the installation or its live page changes. A peer
@@ -1485,6 +1482,9 @@ export function AddonsTab(props: WorkspaceViewProps) {
       pendingRun=${selectedDeclaredRun !== null && selectedDeclaredRun !== selectedModule.runId ? selectedDeclaredRun : null} />
   `
 
+  // The operator can choose records before turning the quiz on. A past
+  // worker can still be on the rack but no longer holds a live grant.
+  const studyRecords = isRecord(inspected?.package?.presentation?.study) || (study?.kind === 'study' && serving)
   const declarationCard = selectionMatches && selectedModule !== null && rack !== null && selectedModule.sourcePath !== null && selectedModule.enabled !== null && canAdminAddons && html`
     <${AddonDeclarationCard}
       key=${declarationKey}

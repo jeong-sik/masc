@@ -3,6 +3,7 @@ import { SETTLE_MS } from '../src/lib/settled-press.ts'
 import { ROUTE } from '../src/routes/paths.ts'
 import { graphqlOperation } from '../src/test-support/graphql-request.ts'
 import { keeperToolApprovalsData } from '../src/test-support/keeper-tool-approvals.ts'
+import { studyInvitation } from './theme-study.mjs'
 
 /** The first receipt stays visible while the next decision is made. */
 export async function checkApprovalNotice({ page, origin, size, capture }) {
@@ -12,6 +13,11 @@ export async function checkApprovalNotice({ page, origin, size, capture }) {
   }))
   const decisions = []
   await page.clock.install()
+  const ask = size === 'desktop' ? studyInvitation(now) : null
+  if (ask) {
+    await page.route(url => url.origin === origin && url.pathname === '/api/v1/lane-addons/asks',
+      route => route.fulfill({ json: { asks: [ask] } }))
+  }
   await page.route(url => url.origin === origin && url.pathname === '/graphql', route => {
     const request = route.request()
     if (graphqlOperation(request.url(), { body: request.postData() }) !== 'KeeperToolApprovalsQuery') return route.fallback()
@@ -30,6 +36,12 @@ export async function checkApprovalNotice({ page, origin, size, capture }) {
   const press = button => size === 'phone' ? button.tap() : button.click()
   await title.filter({ hasText: waits[0].tool }).waitFor()
   await page.clock.fastForward(SETTLE_MS)
+  const drawer = ask && page.getByRole('dialog', { name: ask.title })
+  if (drawer) {
+    await page.locator('.study-bar').getByRole('button', { name: '바로 풀기' }).click()
+    await drawer.getByRole('button', { name: '사이드바에 고정' }).press('y')
+    assert.deepEqual(decisions, [], 'The quiz does not answer the approval')
+  }
   await press(strip.getByRole('button', { name: /^승인( Y)?$/ }))
   await title.filter({ hasText: waits[1].tool }).waitFor()
   const receipt = page.locator('.ap-toast--success').filter({ hasText: waits[0].tool })
@@ -40,6 +52,15 @@ export async function checkApprovalNotice({ page, origin, size, capture }) {
   const notice = await receipt.boundingBox()
   const line = await strip.boundingBox()
   assert(notice && line)
+  if (drawer) {
+    const panel = await drawer.boundingBox()
+    assert(panel && notice.x >= 0 && notice.x + notice.width <= panel.x, JSON.stringify({ notice, panel }))
+    const reachable = await drawer.getByRole('button', { name: '닫기', exact: true }).evaluate(button => {
+      const rect = button.getBoundingClientRect()
+      return button.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2))
+    })
+    assert(reachable, 'The approval receipt cannot cover the quiz close button')
+  }
   const gap = notice.y - (line.y + line.height)
   const buttons = await strip.getByRole('button').evaluateAll(controls => controls.map(button => {
     const { x, y, width, height } = button.getBoundingClientRect()

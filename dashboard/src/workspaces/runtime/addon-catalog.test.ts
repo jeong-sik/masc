@@ -23,6 +23,7 @@ import {
   visibleMachineStreamSources,
 } from './addon-catalog'
 import { AddonsTab } from './addons-tab'
+import { SUBSCRIPTIONS_PATH } from './addon-subscriptions'
 import { address } from './study.test-fixture'
 import { machineStreamSources } from './machine-spectator'
 import type { LaneAddonAskRow, LaneAddonDeclaration, LaneAddonInstanceRow } from './types'
@@ -470,7 +471,7 @@ describe('AddonsTab 새 선언 만들기 (Layer 4)', () => {
     }
     serveCatalogPackages(quizPackage)
     const serve = globalThis.fetch
-    const writes: string[] = []
+    const posts: { url: string; body: unknown }[] = []
     globalThis.fetch = async (input, init) => {
       const url = String(input)
       if (isLaneAddonsRelayUrl(url)) return jsonRes(laneAddonsRelayData({
@@ -482,15 +483,20 @@ describe('AddonsTab 새 선언 만들기 (Layer 4)', () => {
         source_revision: source.source_revision, source_text: 'id = "reading"\nenabled = false',
         enabled: false, run_id: saved.run_id, binding, validation: { messages: [] },
       })
-      if (url.startsWith('/api/v1/lane-addons/') && init?.method === 'POST') writes.push(url)
+      if (url.startsWith('/api/v1/lane-addons/') && init?.method === 'POST') {
+        posts.push({ url, body: JSON.parse(String(init.body)) })
+      }
       return serve(input, init)
     }
     const view = render(html`<${RoutedScreen} screen=${AddonsTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
     const records = await view.findByTestId('addon-records')
     expect(records.querySelector('[data-source-id="recent"]')?.getAttribute('data-standing')).toBe('file_only')
-    fireEvent.click(within(records).getByRole('button', { name: 'World Memory 공유 항목 선택' }))
+    const select = within(records).getByRole('button', { name: 'World Memory 공유 항목 선택' })
+    await act(async () => { fireEvent.click(select) })
     expect(document.activeElement).toBe(within(records).getByLabelText('기록 권한 종류'))
-    expect(writes).toEqual([])
+    // Opening the installation reads subscriptions with a POST. No edit,
+    // grant, subscription change or worker command should accompany it.
+    expect(posts).toEqual([{ url: SUBSCRIPTIONS_PATH, body: { operation: 'inspect' } }])
   })
 
   it('offers records only for the built-in quiz and never gives another package its grants', async () => {

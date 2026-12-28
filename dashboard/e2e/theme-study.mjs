@@ -163,10 +163,14 @@ export function checkStudy(context) {
   return withStudyAccount({ ...context, size, installation, address }, () => answerAndReview({ ...context, size }))
 }
 
+export function studyInvitation(at) {
+  return { ...target, title: '아침 퀴즈', asked_at: at, context: null, questions: [reading, writing], study: address }
+}
+
 async function answerAndReview({ page, mobile, size, choose, capture, notify }) {
   const at = Math.floor(Date.now() / 1000)
-  const ask = { ...target, title: '아침 퀴즈', asked_at: at, context: null, questions: [reading, writing] }
-  let study = address
+  const ask = studyInvitation(at)
+  let study = ask.study
   const announce = () => notify({ dataset: 'dashboard_observation', topic: 'installation_asks' })
   const posts = []
   const images = new Map()

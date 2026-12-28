@@ -54,6 +54,27 @@ it('includes both piano clefs on request, skips silent bars and leaves kit messa
   expect(notes(reopen(editor))).toEqual(expected(t => t !== 2))
 })
 
+it('keeps the compound extension, bass, altered tones and custom intervals in their own storage', () => {
+  const editor = guitar()
+  const choice = { tonic: 'C', chord: 'C7(b9,#11)/E', scale: '1 b2 3 #4 5 b7', label: 'B' }
+  editor.edit(setChord(at(), { name: 'C6/9/E', strings: [0, 1, 0, 0, 0, 0], firstFret: 1 }))
+  editor.setHarmony({ first: 0, last: 1 }, choice)
+  const before = editor.current.bytes.slice()
+  const move = plan(editor, { scope: 'score', harmony: true, chords: true })
+  editor.edit(move.change)
+  const stored = harmonyOf(editor.current.tree)
+  const moved = { ...choice, tonic: 'D', chord: 'D7(b9,#11)/F#' }
+  expect([...stored.values()]).toEqual([moved, choice])
+  const current = openGpArchive(editor.current.bytes, { ...deps, harmony: stored })
+  expect(harmonyOf(current.current.tree).get(0)).toEqual(moved)
+  expect(harmonyOf(reopen(editor).current.tree).size).toBe(0)
+  const chord = current.current.score.tracks[0].staves[0].bars[0].voices[0].beats[0].chord
+  expect(chord).toMatchObject({ name: 'D6/9/F#', strings: [2, 3, 2, 2, 2, 2] })
+  editor.undo()
+  expect([...editor.current.bytes]).toEqual([...before])
+  expect([...harmonyOf(editor.current.tree).values()]).toEqual([choice, choice])
+})
+
 it('moves a written key and an independent Studio choice once per bar without leaking the choice to GP', () => {
   const editor = guitar()
   editor.edit(setChord(at(), { name: 'C/E' }))

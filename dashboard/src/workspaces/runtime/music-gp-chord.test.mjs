@@ -119,13 +119,13 @@ it('rejects invalid positions, barres, visibility, links and empty slots without
   expect(beat(editor).chord.name).toBe('F')
 })
 
-function panel(editor, pos = at) {
+function panel(editor, pos = at, previewVoicing) {
   const host = document.createElement('div')
   document.body.append(host)
   function render() {
     const { tree, score } = editor.current
     host.replaceChildren()
-    chordTools({ host, tree, score, pos, place: gpPlace(tree, score, pos), engine,
+    chordTools({ host, tree, score, pos, place: gpPlace(tree, score, pos), engine, previewVoicing,
       apply(change) { editor.edit(change); render() } })
   }
   render()
@@ -138,6 +138,37 @@ function panel(editor, pos = at) {
   }
   return { get, cell, finger, change }
 }
+
+it('auditions the actual frets of an altered chord before committing only the diagram', () => {
+  const editor = guitar(':1 0.1')
+  const before = editor.current, played = []
+  const { get, change } = panel(editor, at, pitches => played.push(pitches))
+  change(get('name'), 'C7/E', 'input')
+  get('search').click()
+  const ninth = () => get('degrees').querySelector('[data-chord-degree="9"]')
+  change(ninth(), 'b')
+  expect(get('name').value).toBe('C7(b9)/E')
+  change(get('root'), 'F')
+  expect(get('name').value).toBe('F7(b9)')
+  change(get('root'), 'C')
+  change(get('bass'), 'E')
+  expect(get('name').value).toBe('C7(b9)/E')
+  expect(get('preview').disabled).toBe(false)
+  get('preview').click()
+  expect(played).toHaveLength(1)
+  expect(Math.min(...played[0]) % 12).toBe(4)
+  expect(new Set(played[0].map(p => p % 12))).toEqual(new Set([0, 4, 7, 10, 1]))
+  expect(editor.current).toBe(before)
+  get('save').click()
+  expect(ninth().value).toBe('b')
+  const copy = reopen(editor)
+  const { name, strings } = beat(copy).chord
+  expect(name).toBe('C7(b9)/E')
+  const fretted = strings.flatMap((fret, i) => fret < 0 ? [] : [stave(copy).tuning[i] + fret])
+  expect(fretted.sort((a, b) => a - b)).toEqual(played[0].toSorted((a, b) => a - b))
+  editor.undo()
+  expect(beat(editor).chord).toBeNull()
+})
 
 it('reads frets using drop D and a capo, finds alternate bass positions, and commits just the chosen diagram', () => {
   const editor = guitar(':2 (0.6 2.3 2.1) r')

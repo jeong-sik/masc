@@ -132,6 +132,9 @@ describe('outside_text removal on the rack', () => {
     const wired = base.patches[1]!
     const receiver = { ...wired, cables: [{
       ...wired.cables[0]!, fromJack: 'keeper:b-1.out.owner_mention', toJack: 'keeper:b-1.in.inbox',
+    }, {
+      ...newCable(wired.cables, 'keeper:b-1.out.connector_answer', 'keeper:b-1.in.connector_reply'),
+      whenFilter: 'writer:guest', review: 'final-check',
     }] }
     const off = { ...guard, id: 'inactive', name: 'inactive', enabled: false }
     const approvalRoute = vi.fn<ReadRoute>().mockResolvedValue(ok({ mode: 'auto_judge', lane, recent: null }))
@@ -144,6 +147,9 @@ describe('outside_text removal on the rack', () => {
     expect(targets).toContain(`#/lanes?view=patchbay&patch=${guard.id}`)
     expect(targets).not.toContain(`#/lanes?view=patchbay&patch=${off.id}`)
     expect(route()?.textContent).not.toContain('another-keeper')
+    expect(panel.getByText(/초대받은 손님.*답장 검토 final-check/)).toBeDefined()
+    await openRoute(/승인 Gate/)
+    expect(panel.queryByText(/final-check/)).toBeNull()
     expect(panel.getByRole('button', { name: /공용 Judge/ }).textContent).toContain(lane.lane_id)
   })
 

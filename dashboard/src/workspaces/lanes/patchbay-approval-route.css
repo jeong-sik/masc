@@ -95,7 +95,7 @@ a.pb-approval-node > [aria-hidden] { position: absolute; right: 8px; top: 5px; c
 .pb-node-edge::after {
   content: '';
   position: absolute;
-  inset: -4px 3px auto auto;
+  inset: -4px 7px auto auto;
   width: 7px;
   height: 7px;
   border: solid currentColor;
@@ -202,7 +202,7 @@ a.pb-approval-node > [aria-hidden] { position: absolute; right: 8px; top: 5px; c
     border-inline-start: 1.5px dashed currentColor;
   }
   .pb-local-judge-paths .pb-node-edge { border-inline-start-style: solid; }
-  .pb-node-edge::after { inset: auto auto 3px -4px; transform: rotate(135deg); }
+  .pb-node-edge::after { inset: auto auto 6px -4px; transform: rotate(135deg); }
 }
 
 @container (max-width: 345px) {

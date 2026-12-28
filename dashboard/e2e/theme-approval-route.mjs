@@ -39,6 +39,10 @@ export async function checkApprovalRoute({ page, origin, size, capture }) {
       fromJackProduced: true, wake: 'NOW', whenFilter: 'channel:' + channel.mappingId, excludeActor: false,
       gate: null, judge: null, review: null, lastSubjectKey: null, lastFiredAt: null, passage: null,
     }, {
+      id: 'last-reply', fromJack: outJack(address, 'connector_answer'), toJack: inJack(address, 'connector_reply'),
+      fromJackProduced: true, wake: 'NOW', whenFilter: 'writer:guest', excludeActor: false,
+      gate: null, judge: null, review: null, lastSubjectKey: null, lastFiredAt: null, passage: null,
+    }, {
       id: 'check-post', fromJack: outJack(address, 'tool_input'), toJack: inJack(address, 'tool_run'),
       fromJackProduced: true, wake: 'NOW', whenFilter: 'effect:posts_elsewhere', excludeActor: false,
       gate: null, judge: own.id, review: null, lastSubjectKey: null, lastFiredAt: null, passage: null,
@@ -123,6 +127,11 @@ export async function checkApprovalRoute({ page, origin, size, capture }) {
   await trigger.getByText(laneId, { exact: true }).waitFor()
   if (phone) await reveal(surface)
   await capture(page, size + '-approval-route')
+  await surface.getByRole('button', { name: /도구 호출/ }).click()
+  await surface.getByText(/초대받은 손님.*답장 검토 없음/).waitFor()
+  await reveal(phone ? surface.locator('.pb-route-detail') : surface)
+  await capture(page, size + '-approval-route-rules')
+  await surface.getByRole('button', { name: '승인 경로 상세 닫기' }).click()
   const local = page.getByTestId('pb-local-judges')
   await local.getByRole('button', { name: /전용 지시문/ }).click()
   await page.getByTestId('pb-judges').getByText(own.instructions, { exact: true }).waitFor()

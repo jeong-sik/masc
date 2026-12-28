@@ -12,7 +12,7 @@ import { html } from '../../lib/html'
 import { createPreloadableLazy } from '../../lib/lazy-component'
 import { parseModuleAddr } from '../../lib/patchbay-address'
 import {
-  humanFilterLabel, parseOutJack, type PatchbayOutsideTextRule, type PatchbayPatch,
+  humanFilterLabel, parseInJack, parseOutJack, type PatchbayOutsideTextRule, type PatchbayPatch,
 } from '../../patchbay/patchbay-model'
 import type { PatchbayTransport } from '../../patchbay/patchbay-relay'
 import { jobRunsPath, modelJobPath, patchbayPath, ROUTE, settingsSearchPath } from '../../routes/paths'
@@ -250,12 +250,12 @@ export function PatchbayApprovalRoute(props: Props) {
     trigger.current?.focus()
   }
   const promptLink = `#${ROUTE.settingsPrompts}?prompt=${encodeURIComponent(EFFECT_PROMPT)}`
-  const replies = viewing === 'rules' && props.patch.enabled ? props.patch.cables.flatMap(cable => {
+  const replies = props.patch.enabled && keepers.length ? props.patch.cables.flatMap(cable => {
     const from = parseOutJack(cable.fromJack)
     if (from?.port.kind !== 'connector_answer' || from.owner.kind !== 'keeper' || !keepers.includes(from.owner.name)) return []
-    return [html`<p key=${cable.id}>
-      ${from.owner.name} · ${humanFilterLabel(cable.whenFilter)} · ${cable.review ? `답장 검토 ${cable.review}` : '답장 검토 없음'}
-    </p>`]
+    const to = parseInJack(cable.toJack)
+    if (to?.port.kind !== 'connector_reply' || to.target.kind !== 'keeper' || to.target.name !== from.owner.name) return []
+    return [{ keeper: from.owner.name, cable }]
   }) : []
   return html`
     <section className="pb-route" data-testid="pb-approval-route" aria-label="도구 승인 경로"
@@ -268,6 +268,7 @@ export function PatchbayApprovalRoute(props: Props) {
       <div className="pb-path-title">
         <strong>도구 승인 경로${props.edited && ' · 저장본'}</strong>
         <span>서버 공용 · 도구 실행 전</span>
+        ${replies.length > 0 && html`<span>채널의 마지막 답장에는 별도 케이블이 있습니다.</span>`}
       </div>
       <div className="pb-node-path">
         <${ApprovalNode} title="도구 호출" icon="keepers" action=${inspect('rules')}
@@ -305,7 +306,9 @@ export function PatchbayApprovalRoute(props: Props) {
             ${replies.length > 0 && html`
               <div className="pb-route-history">
                 <h4>별도 경로 · 채널 답변 → 채널로 답장</h4>
-                ${replies}
+                ${replies.map(({ keeper, cable }) => html`<p key=${cable.id}>
+                  ${keeper} · ${humanFilterLabel(cable.whenFilter)} · ${cable.review ? `답장 검토 ${cable.review}` : '답장 검토 없음'}
+                </p>`)}
                 <p>이 케이블은 턴의 마지막 답장을 보냅니다. 위 규칙은 도구를 호출할 때 적용됩니다.</p>
               </div>
             `}

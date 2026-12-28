@@ -2235,7 +2235,7 @@ let test_search () =
             ~content:"unique_dispatch_search_term" ~post_kind:Board.Human_post ());
   let ids, _more =
     found_posts
-      (Board_dispatch.search ~reader:Masc_board_handlers.Board_access.Operator
+      (Board_dispatch.search ~scope:Posts_then_comments ~reader:Masc_board_handlers.Board_access.Operator
          ~query:"unique_dispatch_search_term" ~limit:10)
   in
   Alcotest.(check bool) "found search result" true (List.length ids >= 1)
@@ -2252,7 +2252,8 @@ let test_search_holds_every_word_in_any_order () =
   let found query =
     fst
       (found_posts
-         (Board_dispatch.search ~reader:Masc_board_handlers.Board_access.Operator ~query ~limit:10))
+         (Board_dispatch.search ~scope:Posts_then_comments
+            ~reader:Masc_board_handlers.Board_access.Operator ~query ~limit:10))
   in
   let phrase = search_post_id "alpha beta" in
   let apart = search_post_id "beta then alpha" in
@@ -2269,7 +2270,8 @@ let test_search_says_when_it_left_posts_out () =
   let newest = search_post_id "cutword three" in
   let found limit =
     found_posts
-      (Board_dispatch.search ~reader:Masc_board_handlers.Board_access.Operator ~query:"cutword"
+      (Board_dispatch.search ~scope:Posts_then_comments
+         ~reader:Masc_board_handlers.Board_access.Operator ~query:"cutword"
          ~limit)
   in
   Alcotest.(check (pair (list string) bool)) "two of three" ([ newest; middle ], true) (found 2);
@@ -2288,8 +2290,8 @@ let test_search_reads_comments_when_no_post_answers () =
     in
     Board.Comment_id.to_string comment.id
   in
-  let found reader query =
-    match Board_dispatch.search ~reader ~query ~limit:10 with
+  let found ?(scope = Board_dispatch.Posts_then_comments) reader query =
+    match Board_dispatch.search ~reader ~scope ~query ~limit:10 with
     | Ok (Board_dispatch.In_comments { comments; more = _ }) ->
       List.map
         (fun ({ post; comment; offset } : Board_dispatch.comment_hit) ->
@@ -2310,7 +2312,23 @@ let test_search_reads_comments_when_no_post_answers () =
   Alcotest.check hits "a comment on a hidden post is not told" [] (found stranger "hiddenword");
   Alcotest.check hits "a reader of the post finds it"
     [ (Board.Post_id.to_string direct.id, hidden), 0 ] (found operator "hiddenword");
-  Alcotest.check hits "a word nobody wrote" [] (found operator "unwrittenword")
+  Alcotest.check hits "a word nobody wrote" [] (found operator "unwrittenword");
+  let other = search_post_id "needleword and hiddenword" in
+  let posts scope query =
+    fst (found_posts (Board_dispatch.search ~scope ~reader:stranger ~query ~limit:10))
+  in
+  Alcotest.(check (list string)) "automatic lookup still prefers a matching post"
+    [other] (posts Posts_then_comments "needleword");
+  Alcotest.check hits "only search comment text even when a post also matches"
+    [ (Board.Post_id.to_string public.id, answer), 1 ]
+    (found ~scope:Comments_only stranger "needleword");
+  Alcotest.check hits "a matching public post does not expose a private reply"
+    [] (found ~scope:Comments_only stranger "hiddenword");
+  Alcotest.check hits "a permitted reader can find the private reply"
+    [ (Board.Post_id.to_string direct.id, hidden), 0 ]
+    (found ~scope:Comments_only operator "hiddenword");
+  Alcotest.check hits "posts only never falls through to matching replies"
+    [] (found ~scope:Posts_only stranger "earlier reply")
 
 let test_hearths () =
   ignore (Board_dispatch.create_post ~author:"hearth-test" ~content:"fire topic"
@@ -3665,7 +3683,8 @@ let test_direct_reads_and_aggregates () =
       (Board_dispatch.list_posts ~reader ~sort_by:Board_dispatch.Recent ~limit:1 ()
        |> List.map (fun (post : Board.post) -> Board.Post_id.to_string post.id));
     Alcotest.(check int) "search hides Direct" 1
-      (List.length (fst (found_posts (Board_dispatch.search ~reader ~query:"metric" ~limit:10))));
+      (List.length (fst (found_posts
+        (Board_dispatch.search ~scope:Posts_then_comments ~reader ~query:"metric" ~limit:10))));
     Alcotest.(check int) "hearth count excludes private posts" 1
       (List.assoc "shared" (Board_dispatch.list_hearths ~reader ())))
     [stranger; Masc_board_handlers.Board_access.Anonymous];

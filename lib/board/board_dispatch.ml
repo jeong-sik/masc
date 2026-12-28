@@ -945,14 +945,16 @@ let read_comments ~reader ~post_id =
 let get_comments ~reader ~post_id =
   read_comments ~reader ~post_id |> Result.map_error Board.board_error_of_read_error
 
+let require_readable_sources store ~include_comments =
+  Board.with_persist_lock store (fun () ->
+    let open Result.Syntax in
+    let* () = Board.require_posts_source_readable store in
+    if include_comments then Board.require_comments_source_readable store else Ok ())
+  |> Result.map_error (fun error ->
+      Board.board_error_of_read_error (Board.Read_source_unavailable error))
+
 let require_persisted_sources_readable () =
-  let store = backend () in
-      Board.with_persist_lock store (fun () ->
-        let open Result.Syntax in
-        let* () = Board.require_posts_source_readable store in
-        Board.require_comments_source_readable store)
-      |> Result.map_error (fun error ->
-          Board.board_error_of_read_error (Board.Read_source_unavailable error))
+  require_readable_sources (backend ()) ~include_comments:true
 
 let get_post_and_comments_unchecked ~post_id =
   let store = backend () in
@@ -1384,6 +1386,8 @@ type comment_hit =
   ; offset : int
   }
 
+type search_scope = Posts_then_comments | Posts_only | Comments_only
+
 type search_result =
   | In_posts of { posts : Board.post list; more : bool }
   | In_comments of { comments : comment_hit list; more : bool }
@@ -1432,12 +1436,12 @@ let comments_holding (store : Board.store) ~reader ~query ~limit =
 
 (* Matching may read the text of every post, so it is a pool job and runs after
    the store lock is given back: a post is a value that does not change, and the
-   lock is held only to list them. The comments are more text than the posts and
-   are read only when no post answers. *)
-let search ~reader ~query ~limit =
+   lock is held only to list them. A comment lookup does not scan post text. *)
+let search ~reader ~scope ~query ~limit =
+  let open Result.Syntax in
   let store = backend () in
   let limit = max 1 limit in
-  let posts, more =
+  let posts () =
     Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
       Board.search_posts store ~predicate:(fun (_ : Board.post) -> true) ~limit:max_int
       |> List.to_seq
@@ -1446,21 +1450,30 @@ let search ~reader ~query ~limit =
       |> whole_query_first ~query ~text:post_search_text
       |> first limit)
   in
-  match posts with
-  | _ :: _ -> Ok (In_posts { posts; more })
-  | [] ->
-    let open Result.Syntax in
+  let comments () =
     (* A row that was not read may be the one that answers, and a thread
        without it counts its offsets wrong. Asked before the comments are
        listed, because asking can read a refused source again, and outside the
        pool, because it waits for the write that holds persistence. *)
-    let+ () = require_persisted_sources_readable () in
+    let+ () = require_readable_sources store ~include_comments:true in
     (match
        Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
          comments_holding store ~reader ~query ~limit)
      with
      | [], _ -> Nowhere
      | (_ :: _ as comments), more -> In_comments { comments; more })
+  in
+  match scope with
+  | Comments_only -> comments ()
+  | Posts_only ->
+      let+ () = require_readable_sources store ~include_comments:false in
+      (match posts () with
+       | [], _ -> Nowhere
+       | posts, more -> In_posts { posts; more })
+  | Posts_then_comments ->
+      match posts () with
+      | [], _ -> comments ()
+      | posts, more -> Ok (In_posts { posts; more })
 
 let flush () =
   match Atomic.get backend_state with

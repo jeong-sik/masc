@@ -473,26 +473,29 @@ type comment_hit =
         [comment_offset] that [masc_board_post_get] reads it with. *)
   }
 
+type search_scope = Posts_then_comments | Posts_only | Comments_only
+
 type search_result =
   | In_posts of { posts : Board.post list; more : bool }
   | In_comments of { comments : comment_hit list; more : bool }
-      (** No post the reader may read holds the words. *)
-  | Nowhere  (** Nor does a comment on one. *)
+  | Nowhere  (** No match within the requested scope. *)
 
 val search :
   reader:Board_access.reader ->
+  scope:search_scope ->
   query:string ->
   limit:int ->
   (search_result, Board.board_error) Result.t
 (** The posts whose title, body, author id and hearth together hold every
     whitespace-separated word of [query], in any order and ignoring ASCII case
-    ({!String_util.contains_query_term_ci} for each word). When there is none,
-    the comments whose text does, on posts the reader may read. Hits that hold
+    ({!String_util.contains_query_term_ci} for each word). [Posts_then_comments]
+    searches comment text only if no post answers. [Comments_only] searches
+    comments on readable posts even when the posts also match. Hits that hold
     the whole query in one piece come first, and each group is newest first.
     There are at most [limit] hits (1 when [limit] is less), and [more] says
-    whether others were left out. When no post answers and the posts or the
-    comments were not read whole, the answer is the error of
-    {!require_persisted_sources_readable}. *)
+    whether others were left out. A comment search needs both sources to be
+    readable so that its offsets identify the original comments. [Posts_only]
+    needs only the posts source. *)
 
 (** {1 Comments} *)
 

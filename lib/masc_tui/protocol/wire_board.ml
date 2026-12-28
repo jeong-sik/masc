@@ -588,9 +588,17 @@ module Direct = struct
 
   type draft = { title : string; body : string; hearth : string option }
   type checked = { draft : draft; targets : string list }
-  type request = Preview of draft | Publish of checked
+  type submission = { id : string; checked : checked }
+  type request = Preview of draft | Publish of submission | Recover of submission
   type preview = Readers of checked | Unavailable of string
   type receipt = Created of string | Unconfirmed of string | Refused of string
+
+  let new_submission checked = { id = Random_id.uuid_v7 (); checked }
+
+  let submission_body mode { id; checked = { draft = { title; body; hearth }; targets } } =
+    let submission : G.board_direct_submission_input = { id; mode } in
+    Create_direct_board_post_graphql_mutation.post_body ~body ~title
+      ~hearth ~confirmed_targets:targets ~submission
 
   let post_body = function
     | Preview { title; body; hearth = _ } ->
@@ -601,9 +609,8 @@ module Direct = struct
           ; "operationName", `String Q.operation_name
           ; "variables", `Assoc [ "body", `String body; "title", `String title ]
           ]
-    | Publish { draft = { title; body; hearth }; targets } ->
-        Create_direct_board_post_graphql_mutation.post_body ~body ~title
-          ~hearth ~confirmed_targets:targets
+    | Publish submission -> submission_body G.PublishDirect submission
+    | Recover submission -> submission_body G.RecoverDirect submission
 
   let decode_preview draft json =
     let* root = read_answer "boardDirectRecipients"

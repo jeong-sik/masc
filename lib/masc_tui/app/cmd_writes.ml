@@ -236,7 +236,7 @@ let post t ~epoch ~sender (req : Cmd.post_request) =
        | Wire_board.Direct.Preview draft ->
            let result = read (Wire_board.Direct.decode_preview draft) in
            say (Reply_board_recipients { modal_submission_id; result })
-       | Wire_board.Direct.Publish _ ->
+       | Wire_board.Direct.Publish _ | Wire_board.Direct.Recover _ ->
            let result = read Wire_board.Direct.decode_receipt in
            say (Reply_board_direct { modal_submission_id; result }))
   | Post_board_create { modal_submission_id; _ } ->

@@ -8,6 +8,7 @@ import { exportMidiSource, midiSourceFromEvents, midiSourcePattern, tempoEvent }
 import { playScore } from '../score-midi.mjs'
 import { playImportedScore } from '../studio-import.mjs'
 import { gpBinaryFixture } from './gp-binary-fixture.mjs'
+import { powerTabFixture } from './powertab-fixture.mjs'
 import { studioCommand } from '../studio-command.mjs'
 import { guitarProBytes } from '../studio-gp.mjs'
 import { exportableScore } from '../studio-web/gp-staff-input.mjs'
@@ -61,6 +62,7 @@ test('bad GP input never publishes and an explicit text choice does not change t
   const bytes = gpBinaryFixture(5, [0x63, 0x61, 0x66, 0xe9])
   const file = { op: 'import', name: 'sample.gp5', data: Buffer.from(bytes).toString('base64') }
   for (const change of [{ gpEncoding: null }, { gpEncoding: 'cp-unknown' }, { name: 'wrong.gp3' },
+    { firstBar: 'pickup' }, { name: 'sample.ptb', data: Buffer.from(powerTabFixture()).toString('base64'), gpEncoding: 'euc-kr' },
     { data: Buffer.from(bytes.subarray(0, 42)).toString('base64') }]) {
     await assert.rejects(run({ ...file, ...change }))
   }

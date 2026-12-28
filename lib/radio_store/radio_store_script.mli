@@ -145,6 +145,11 @@ val invite_the_editor :
     [instead_of] names a previous signal. [recover] enables watching
     only a first invitation made on air with current settings. *)
 
+val replaceable :
+  Radio_store_database.t -> installation:string -> kept -> message:string -> (bool, string) result
+(** Preflight an explicit reissue before starting any mutation. The
+    latest outbox row must name the editor line and this exact revision. *)
+
 val invite_again :
   Radio_store_database.writing -> installation:string -> string -> revision:int -> message:string -> at:float ->
   (string, string) result

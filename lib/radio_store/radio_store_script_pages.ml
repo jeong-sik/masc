@@ -24,17 +24,13 @@ let optional read fields name =
   if List.mem_assoc name fields then Result.map Option.some (Fields.need read name fields)
   else Ok None
 
-let token name value =
-  let* text = Fields.as_text name value in
-  Result.map_error (fun _ -> "Invalid " ^ name) (Text.sha256 text)
-
 let parse fields =
   let* () = Fields.only [ "channel"; "script_id"; "include_closed"; "before";
                           "before_revision"; "webhook_event_id" ] fields in
   let* channel = optional (fun key value -> Result.bind (Fields.as_text key value) Text.slug) fields "channel" in
-  let* script = optional token fields "script_id" in
+  let* script = optional Fields.as_token fields "script_id" in
   let* archive = optional Fields.as_choice fields "include_closed" in
-  let* before = optional token fields "before" in
+  let* before = optional Fields.as_token fields "before" in
   let* revision = optional Fields.as_whole fields "before_revision" in
   let* event = optional Fields.as_text fields "webhook_event_id" in
   let archive = Option.value archive ~default:false in

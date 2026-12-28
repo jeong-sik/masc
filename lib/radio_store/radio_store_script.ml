@@ -634,19 +634,28 @@ let queue db id ~revision ~voice ?song () =
       [ Db.text voice; Db.text_or_null song; Db.text id ] in
   there db id
 
+let same_invitation (kept : kept) (signal : Signal.kept) ~message =
+  signal.signal.sg_call.cl_kind = Radio_signals_laws.Script_review &&
+  String.equal signal.id message && String.equal signal.binding the_desk &&
+  Option.is_none signal.back &&
+  names signal = Some (kept.script.sc_id, kept.script.sc_revision, kept.channel)
+
+let replaceable db ~installation (kept : kept) ~message =
+  let* readable = for_the_editor db kept in
+  if not readable then Ok false
+  else
+    let* last = last_message db kept.script.sc_id in
+    let* event = Signal.event ~installation ~output:the_desk message in
+    let* previous = former_event ~installation message in
+    let reserved name = Option.equal String.equal kept.version.event (Some name) in
+    let this { signal; delivery } =
+      same_invitation kept signal ~message && Laws.may_be_replaced delivery && (reserved event || reserved previous) in
+    Ok (Option.fold ~none:false ~some:this last)
+
 let invite_again db ~installation id ~revision ~message ~at =
   let* kept = in_turn db id ~revision in
-  let* readable = for_the_editor (Database.reading db) kept in
-  let* last = last_message (Database.reading db) id in
-  let* event = Signal.event ~installation ~output:the_desk message in
-  let* previous = former_event ~installation message in
-  let reserved name = Option.equal String.equal kept.version.event (Some name) in
-  let this { signal; delivery } =
-    signal.signal.sg_call.cl_kind = Radio_signals_laws.Script_review && String.equal signal.id message
-    && Laws.may_be_replaced delivery && (reserved event || reserved previous) in
-  if not readable then Error stale
-  else if Option.fold ~none:false ~some:this last then
-    invite_the_editor db ~installation kept ~instead_of:message ~at ()
+  let* valid = replaceable (Database.reading db) ~installation kept ~message in
+  if valid then invite_the_editor db ~installation kept ~instead_of:message ~at ()
   else Error "This review delivery is pending or has changed. Read radio_scripts again."
 
 (* A manual reissue can replace an undeliverable signal. An automatic
@@ -662,9 +671,7 @@ let reconsider db ~installation ~outputs ~current ~at (entry : Unread.invitation
      | None -> Ok None
      | Some { signal; delivery } ->
        let* event = Signal.event ~installation ~output:the_desk entry.message in
-       let same = String.equal entry.message signal.id && String.equal event entry.event &&
-                  String.equal signal.binding the_desk &&
-                  signal.signal.sg_call.cl_kind = Radio_signals_laws.Script_review &&
+       let same = same_invitation kept signal ~message:entry.message && String.equal event entry.event &&
                   Option.equal String.equal (Some event) kept.version.event &&
                   Option.equal String.equal (Some event) signal.receipt in
        let* valid = current kept in

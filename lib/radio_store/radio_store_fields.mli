@@ -17,6 +17,7 @@ val only : string list -> fields -> (unit, string) result
 (** {1 What a field holds} *)
 
 val as_text : string -> Yojson.Safe.t -> (string, string) result
+val as_token : string -> Yojson.Safe.t -> (string, string) result
 val as_whole : string -> Yojson.Safe.t -> (int, string) result
 val as_real : string -> Yojson.Safe.t -> (float, string) result
 (** A whole number, too. *)

@@ -153,3 +153,7 @@ val reissue : bool -> bool -> bool -> bool -> delivery -> bool
 
 val read_copy :
   bool -> bool -> script -> string -> string option -> bool -> bool
+
+val may_change : string option -> int -> script -> bool
+
+val may_redispatch : bool -> bool -> bool -> bool

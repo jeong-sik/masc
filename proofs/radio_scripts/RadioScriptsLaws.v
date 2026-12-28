@@ -813,3 +813,35 @@ Theorem an_opened_review_needs_an_independent_editor :
 Proof.
   intros. unfold read_copy in H. rewrite !andb_true_iff in H. tauto.
 Qed.
+
+(** An author or the operator can act only on the open revision they
+    read. Withdrawing a stale draft does not require a live programme. *)
+Definition may_change (actor : option string) (revision : nat) (s : script) :=
+  on_shelf actor s && Nat.eqb revision (sc_revision s) && outstanding s.
+
+Definition may_redispatch (live current replaceable : bool) :=
+  live && current && replaceable.
+
+Theorem another_author_cannot_change_a_script :
+  forall actor revision s,
+    may_change (Some actor) revision s = true -> actor = sc_author s.
+Proof.
+  intros actor revision s H. unfold may_change, on_shelf in H.
+  rewrite !andb_true_iff, String.eqb_eq in H. tauto.
+Qed.
+
+Theorem an_author_action_needs_the_open_revision :
+  forall actor revision s,
+    may_change actor revision s = true ->
+    revision = sc_revision s /\ (sc_state s = In_review \/ sc_state s = Sent_back).
+Proof.
+  intros actor revision s H. unfold may_change in H.
+  rewrite !andb_true_iff, Nat.eqb_eq in H. destruct H as [[_ R] O].
+  split; [exact R |]. unfold outstanding in O.
+  destruct (sc_state s); try discriminate; auto.
+Qed.
+
+Theorem redispatch_cannot_revive_a_stale_invitation :
+  forall live current replaceable, may_redispatch live current replaceable = true ->
+    live = true /\ current = true /\ replaceable = true.
+Proof. intros. unfold may_redispatch in H. rewrite !andb_true_iff in H. tauto. Qed.

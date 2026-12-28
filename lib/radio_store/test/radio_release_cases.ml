@@ -4,11 +4,14 @@ open Radio_desk_fixture
 
 module Copy = Radio_store.Copy
 module Draft = Radio_script_cases
+module Instant = Radio_store.Instant
+module Newsroom = Radio_newsroom_cases
 module Release = Radio_store.Script_release
 module Requests = Radio_store.Requests
 module Retake = Radio_retake_cases
 module Retakes = Radio_store.Retakes
 module Script = Radio_store.Script
+module Story = Radio_store.Story
 
 let origin _ (song : Copy.song) = Ok song.offer
 let config = { Radio_aircheck_cases.station with review_prepared_replies = false }
@@ -46,7 +49,7 @@ let presenter ?song ?request ?thread () =
   | Copy.Presents p ->
     let invites : Copy.invitation option = Some { guest = "guest"; question = None } in
     Copy.Presents { p with about = { p.about with song; request; thread; invites } }
-  | _ -> Alcotest.fail "expected a presenter"
+  | Copy.Answers _ | Copy.Reads _ -> Alcotest.fail "expected a presenter"
 
 let requested db =
   let track = "apple:1220001003" in
@@ -59,7 +62,8 @@ let requested db =
       Requests.add w ~channel:"main" ~listener:"listener" ~query:"Catalogue entry"
         ~note:"" ~song:track ~accepting:true ~at:100. ()) with
     | Requests.Added item -> item.id
-    | _ -> Alcotest.fail "the first request was not received" in
+    | Requests.Repeated _ | Requests.Submission_mismatch | Requests.Closed | Requests.Full ->
+      Alcotest.fail "the first request was not received" in
   let _ = approve db ~author:"rin" (presenter ~song ~request ()) in
   request
 
@@ -142,3 +146,55 @@ let guest db =
     about = { ask = "question"; in_thread = "discussion"; callout = None; aside = None;
               shared = false; sources = [] } } in
   conversation db ~author:"guest" ~panel:true reply
+
+let publication ?(feeds = Newsroom.feeds) db story at =
+  let ctx = Radio_assignment_cases.context db Newsroom.press_station at in
+  ok (Release.publication db ctx ~feeds story)
+
+let wire db =
+  let id = Newsroom.report db ~feed:"seoul" ~published_at:100. ~expires_at:150. "morning" in
+  let item = require "no desk copy" (ok (Story.find db id)) in
+  let edition = ok (Story.edition item) in
+  let story : Copy.story = {
+    origin = Of_the_desk { id; edition }; channel = item.channel; kind = item.kind;
+    title = item.title; author = item.author; priority = item.priority;
+  } in
+  let same ?feeds at expected =
+    let actual = publication ?feeds db story at in
+    Alcotest.(check bool) "edition, publication time and feed must all agree" true
+      (actual.permission = expected) in
+  let open Story.Laws in
+  same (Instant.instant (Instant.parts 100. - 1)) Not_yet_published;
+  same 100. May_read;
+  same ~feeds:(Some []) now Retired_copy;
+  same 150. Retired_copy;
+  let station = approve db ~author:"rin" (Copy.Reads { words = "Morning bulletin"; story }) in
+  (* A headline alone cannot identify the edition. First move just the
+     source date. Then restore it and change just the title after approval. *)
+  let change sql = Draft.change db sql [Addon_database.text id] in
+  change "UPDATE news_sources SET published_at = 99 WHERE item_id = ?";
+  same now Retired_copy;
+  change "UPDATE news_sources SET published_at = 100 WHERE item_id = ?";
+  same now May_read;
+  change "UPDATE newsroom_items SET title = 'Revised' WHERE id = ?";
+  same now Retired_copy;
+  Alcotest.(check bool) "cannot air a different edition" true (Result.is_error (record station));
+  Alcotest.(check (list string)) "no stale bulletin was admitted" [] (ids db "SELECT id FROM segments")
+
+let private_copy db =
+  let created_at = 100. in
+  let story : Copy.story = {
+    origin = Private { created_at }; channel = "main"; kind = Bulletin;
+    author = "reporter"; priority = 1; title = "Morning";
+  } in
+  let first = Instant.parts created_at in
+  let last = first + Story.lasts in
+  let check label when_ expected =
+    let copy = publication db story (Instant.instant when_) in
+    Alcotest.(check (option int)) "the original date fixes the deadline" (Some last) copy.deadline;
+    Alcotest.(check bool) label true (copy.permission = expected) in
+  let open Story.Laws in
+  check "before submission" (first - 1) Not_yet_published;
+  check "at submission" first May_read;
+  check "last valid instant" (last - 1) May_read;
+  check "at the deadline" last Retired_copy

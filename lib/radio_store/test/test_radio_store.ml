@@ -890,7 +890,9 @@ let () =
             using state (Radio_release_cases.reopened request));
         station "new curators and stricter review can each withhold a recording" Radio_release_cases.review;
         station "a follow-up keeps its conversation" Radio_release_cases.follow_up;
-        station "a guest answers in the existing conversation" Radio_release_cases.guest ];
+        station "a guest answers in the existing conversation" Radio_release_cases.guest;
+        station "a wire copy must still be published and unchanged" Radio_release_cases.wire;
+        station "a private copy expires from its original date" Radio_release_cases.private_copy ];
       "unread invitations", [
         station "one replacement after a delayed receipt and a late read" Radio_unread_cases.once;
         station "the host received the editor's read" Radio_unread_cases.read;

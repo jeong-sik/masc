@@ -786,8 +786,8 @@ let with_wiki_editor ~answers run =
         Eio.Time.sleep clock 0.001;
         wait_for ready
   in
-  let start ?types ?(before = ignore) ?(resume = ignore) () =
-    let exec = { exec with editor_handoff = { pause_terminal = ignore; resume_terminal = resume } } in
+  let start ?(sw = exec.Executor_state.sw) ?types ?(before = ignore) ?(resume = ignore) () =
+    let exec = { exec with sw; editor_handoff = { pause_terminal = ignore; resume_terminal = resume } } in
     Option.iter (write "next") types;
     Cmd_executor.execute exec
       (Cmd.Open_editor_escape_hatch (Cmd.Edit_wiki_page "guide"));
@@ -818,7 +818,7 @@ let with_wiki_editor ~answers run =
   in
   let login c = Cmd_executor.execute exec (Cmd.Set_bearer_token (Some (String.make 16 c))) in
   let opened () = Sys.file_exists (file "opened") in
-  run ~login ~start ~edit ~reply ~opened
+  run ~login ~start ~edit ~reply ~opened ~bus
 
 let wiki_success page =
   Printf.sprintf
@@ -835,7 +835,7 @@ let test_wiki_text_is_kept_until_it_is_saved () =
         there := page 3 "both";
         wiki_success !there) ]
   in
-  with_wiki_editor ~answers @@ fun ~edit ~start:_ ~login:_ ~reply:_ ~opened:_ ->
+  with_wiki_editor ~answers @@ fun ~login:_ ~start:_ ~edit ~reply:_ ~opened:_ ~bus:_ ->
   let check label expected got =
     Alcotest.(check (triple string string (option (pair string (option int)))))
       label expected got
@@ -849,7 +849,7 @@ let test_wiki_text_is_kept_until_it_is_saved () =
   check "a saved text does not come back" ("both", "", None) (edit ())
 
 let test_wiki_pending_editor_belongs_to_reader () =
-  with_wiki_editor ~answers:(fun _ _ -> []) @@ fun ~login ~start ~opened ~edit:_ ~reply:_ ->
+  with_wiki_editor ~answers:(fun _ _ -> []) @@ fun ~login ~start ~edit:_ ~reply:_ ~opened ~bus:_ ->
   login 'a';
   start ~before:(fun () -> login 'b') ();
   Alcotest.(check bool) "a page fetched before sign-out never reaches the next editor"
@@ -858,7 +858,7 @@ let test_wiki_pending_editor_belongs_to_reader () =
 let test_wiki_editor_does_not_switch_sender () =
   let posted = ref 0 in
   let answers _ _ = [ (fun () -> incr posted; refused_wiki_save ()) ] in
-  with_wiki_editor ~answers @@ fun ~login ~start ~edit ~reply ~opened:_ ->
+  with_wiki_editor ~answers @@ fun ~login ~start ~edit ~reply ~opened:_ ~bus:_ ->
   login 'a';
   start ~types:"private draft" ~resume:(fun () -> login 'b') ();
   let answer = reply () in
@@ -874,7 +874,7 @@ let test_wiki_editor_does_not_switch_sender () =
 
 let test_wiki_drafts_belong_to_each_reader () =
   with_wiki_editor ~answers:(fun _ _ -> [refused_wiki_save; refused_wiki_save])
-  @@ fun ~login ~edit ~start:_ ~reply:_ ~opened:_ ->
+  @@ fun ~login ~start:_ ~edit ~reply:_ ~opened:_ ~bus:_ ->
   login 'a';
   ignore (edit ~types:"a draft" ());
   login 'b';
@@ -898,16 +898,15 @@ let test_wiki_acknowledges_only_the_submitted_draft () =
           wiki_success (page 3 "same text"));
       refused_wiki_save ]
   in
-  with_wiki_editor ~answers @@ fun ~login ~start ~edit ~reply ~opened:_ ->
-  login 'a';
-  start ~types:"same text" ();
-  Eio.Promise.await received;
-  login 'b';
-  ignore (edit ~types:"same text" ());
-  Eio.Promise.resolve finish ();
-  (match reply () with
-   | Msg.Reply_wiki_save { result = Ok (Masc_tui_protocol.Wire_wiki.Wiki_saved _); _ } -> ()
-   | _ -> Alcotest.fail "first request was saved");
+  with_wiki_editor ~answers @@ fun ~login ~start ~edit ~reply:_ ~opened:_ ~bus ->
+  Eio.Switch.run (fun sw ->
+      login 'a';
+      start ~sw ~types:"same text" ();
+      Eio.Promise.await received;
+      login 'b';
+      ignore (edit ~types:"same text" ());
+      Eio.Promise.resolve finish ());
+  Alcotest.(check int) "no page or toast from the previous login" 0 (List.length (Ui_bus.drain bus));
   let body, _, _ = edit ~types:"first" () in
   Alcotest.(check string) "late success cannot discard the second reader's refused draft" "same text" body
 

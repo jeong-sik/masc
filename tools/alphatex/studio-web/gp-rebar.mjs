@@ -145,6 +145,10 @@ function verify(score, next, { rows, stave, voice }) {
     if (meter.timeSignatureNumerator !== expected.timeSignatureNumerator ||
         meter.timeSignatureDenominator !== expected.timeSignatureDenominator)
       throw new Error((i + 1) + '마디의 박자표가 달라져 편집을 취소했습니다.')
+    if (meter.isAnacrusis !== expected.isAnacrusis || meter.isFreeTime !== expected.isFreeTime ||
+        (expected.isAnacrusis || expected.isFreeTime) &&
+          (meter.start !== expected.start || meter.calculateDuration() !== expected.calculateDuration()))
+      throw new Error((i + 1) + '마디의 못갖춘마디나 자유 박자 설정 또는 연주 위치가 달라져 편집을 취소했습니다.')
   }
   const untouched = new Map(), chains = new Map()
   for (const track of score.tracks) for (const staff of track.staves) {

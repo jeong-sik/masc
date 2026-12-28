@@ -17,9 +17,14 @@ const model = ({ duration, dots = 0, numerator = 1, denominator = 1 }) => ({
 function readBar(tree, score, pos, sources, zone, graceType) {
   const { bar, measure, line, master } = gpPlace(tree, score, pos)
   const meter = writtenCapacity(score, pos)
-  if (!measure || !bar || meter.status === 'invalid' || meter.status === 'free' || meter.status === 'simile')
+  if (!measure || !bar || meter.status === 'invalid' || meter.status === 'simile')
     problem({ pos }, meter.reason || '보표와 마디를 확인하세요.')
-  if (bar.masterBar.isAnacrusis) problem({ pos }, '못갖춘마디를 제외하고 선택하세요.')
+  // Keep the source voice out of reflow. In particular a pickup can have
+  // different lengths in different voices, with one downbeat for them all.
+  if (bar.masterBar.isAnacrusis || bar.masterBar.isFreeTime) {
+    if (bar.simileMark) problem({ pos }, '앞 마디 반복 기호가 있는 마디를 확인하세요.')
+    return { pos, fixed: true, parts: [] }
+  }
   if (one(master, 'Fermatas')?.childElementCount) problem({ pos }, '늘임표가 있는 마디의 박은 옮길 수 없습니다.')
   const capacity = reduceRational(BigInt(meter.numerator * 4), BigInt(meter.denominator))
   const ids = refs(line, 'Beats').filter(id => id !== '-1')
@@ -65,11 +70,17 @@ function jump(tree, score, index) {
     || one(one(tree.masters[index], 'Directions'), 'Target')
 }
 
-function checkConnections(sources) {
+function checkConnections(sources, first, last) {
   const selected = new Set(sources.map(s => s.beat))
   for (const source of sources) for (const head of source.beat.notes) {
-    if (noteLinks.some(key => head[key] && !selected.has(head[key].beat)))
+    for (const key of noteLinks) {
+      const linked = head[key]?.beat
+      if (!linked || selected.has(linked)) continue
+      const bar = linked.voice.bar.index
+      if (first <= bar && bar <= last)
+        problem(source, '못갖춘마디나 자유 박자에 걸친 붙임줄 또는 연결 주법이 있습니다. 연결된 마디를 빼고 선택하세요.')
       problem(source, '붙임줄이나 연결 주법의 양쪽 음을 함께 선택하세요.')
+    }
   }
 }
 
@@ -172,16 +183,27 @@ export function planRebar(tree, score, { track, staff, voice }, first, last, lim
   if (!stave.bars.some(b => b.voices[voice])) throw new Error('보표에서 정리할 성부를 선택하세요.')
   const { staffSlot } = gpPlace(tree, score, pos)
   const rows = [], sources = []
-  let zone = 0, startAt = 0
+  let zone = 0, startAt = 0, segment = 0
   for (let bar = first; bar <= last; bar++) {
     if (bar > first && jump(tree, score, bar)) zone++
     const row = readBar(tree, score, { ...pos, bar }, sources, zone, graceType)
+    if (row.fixed) {
+      // Links must stay within one movable passage, even when both ends
+      // are selected and an intervening free measure contains no notes.
+      checkConnections(sources.slice(segment), first, last)
+      segment = sources.length
+      rows.push(row)
+      startAt = rows.length
+      continue
+    }
     // A missing voice is silence in this measure, not an invitation to
     // pull the next phrase forward. Only earlier overflow can fill it.
     if (!row.ids.length) startAt = rows.length + 1
     rows.push({ ...row, startAt })
   }
-  checkConnections(sources)
+  if (rows.every(row => row.fixed))
+    throw new Error('못갖춘마디와 자유 박자는 그대로 둡니다. 박자표에 맞춰 정리할 마디도 선택하세요.')
+  checkConnections(segment ? sources.slice(segment) : sources, first, last)
   checkFollowingSimile(tree, staffSlot, last)
   let cursor = 0
   for (const [index, source] of sources.entries()) {
@@ -201,6 +223,8 @@ export function planRebar(tree, score, { track, staff, voice }, first, last, lim
         rows.push({ pos: { ...pos, bar: first + cursor }, capacity, remaining: capacity, zone, ids: [], parts: [] })
       }
       const row = rows[cursor]
+      if (row.fixed)
+        problem(source, (row.pos.bar + 1) + '마디로 넘칠 수 없습니다. 자유 박자 앞의 음가를 줄이거나 마디를 더 넣으세요.')
       const fits = cmpRational(left, row.remaining) <= 0
       const amount = fits ? left : row.remaining
       place(row, source, amount, !source.parts.length && fits)
@@ -208,8 +232,9 @@ export function planRebar(tree, score, { track, staff, voice }, first, last, lim
       if (row.remaining[0] === 0n) cursor++
     }
   }
-  for (const row of rows) if (row.ids.length || row.parts.length) complete(row)
-  const changed = rows.some(({ ids, parts }) => ids.length !== parts.length ||
+  const editable = rows.filter(row => !row.fixed)
+  for (const row of editable) if (row.ids.length || row.parts.length) complete(row)
+  const changed = editable.some(({ ids, parts }) => ids.length !== parts.length ||
     parts.some((p, i) => p.value || p.source.id !== ids[i]))
   if (!changed) throw new Error('선택한 성부가 이미 마디마다 박자표에 맞습니다.')
   return { rows, sources, staffSlot, stave, voice }

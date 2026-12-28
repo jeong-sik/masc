@@ -20,6 +20,7 @@ on:
           - radio-inbox
           - radio-studio
           - radio-pair
+          - radio-evidence
 
       radio_base:
         description: Source commit before the selected radio feature
@@ -185,6 +186,116 @@ jobs:
         with:
           name: ${{ inputs.target }}-${{ inputs.candidate_sha }}
           path: artifacts/views/
+          if-no-files-found: warn
+
+  radio-evidence:
+    if: inputs.target == 'radio-evidence'
+    name: Replay the saved file offline and stop a receiver during the last frame
+    permissions:
+      contents: read
+      actions: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: probe
+          sparse-checkout: scripts/ci/radio-evidence
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: receiver
+          ref: 105831f7d21c4b2e9390c4183df2d5b80ea96c9b
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - name: Fetch the three completed receiver proofs from this repository
+        working-directory: probe/scripts/ci/radio-evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh run download 52232559692 -R "$GITHUB_REPOSITORY" -n radio-inbox-34b7841df26b6e362ce0d9ecffb8f3c82a0c2417 -D inbox-52232559692
+          gh run download 52233912137 -R "$GITHUB_REPOSITORY" -n radio-studio-105831f7d21c4b2e9390c4183df2d5b80ea96c9b -D studio-52233912137
+          gh run download 52234039049 -R "$GITHUB_REPOSITORY" -n radio-pair-817a1f3b92f3902cf5ede13aa19e9ceffa3b797a -D pair-52234039049
+      - name: Compare the report with the originals and the expected exported file
+        working-directory: probe/scripts/ci/radio-evidence
+        run: |
+          set -euo pipefail
+          python3 -B package-preview.py
+          python3 -B verify-preview.py |tee file-integrity.txt
+          echo 'a43b8251162f9315e5f52ee1847fedf4f9ae641ecc2d642bc36db0f25c3ad7c1  preview.html' |sha256sum --check -
+      - name: Shut down during a pending frame, then try closing two browsers together
+        working-directory: receiver
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD
+          python3 -m venv "$RUNNER_TEMP/radio"
+          "$RUNNER_TEMP/radio/bin/python" -m pip install --quiet --disable-pip-version-check --no-deps --only-binary=:all: --require-hashes -r addons/tests/radio_ci_requirements.txt
+          "$RUNNER_TEMP/radio/bin/python" -B ../probe/scripts/ci/radio-evidence/test_shutdown.py Teardown.test_shutdown_during_a_pending_ack Teardown.test_both_tabs_close_and_the_replacement_can_publish 2>&1 |tee ../probe/scripts/ci/radio-evidence/shutdown.txt
+      - name: Play the offline preview and check all image loads
+        if: ${{ !cancelled() }}
+        working-directory: receiver/dashboard
+        run: |
+          set -euo pipefail
+          corepack enable && corepack prepare pnpm@12.26.0 --activate
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install --with-deps chromium
+          cd "$RUNNER_TEMP"
+          apt-get download fonts-noto-cjk
+          dpkg-deb -x fonts-noto-cjk_*.deb noto
+          mkdir -p "$HOME/.local/share/fonts"
+          cp noto/usr/share/fonts/opentype/noto/NotoSansCJK-{Regular,Bold}.ttc "$HOME/.local/share/fonts/"
+          fc-cache "$HOME/.local/share/fonts"
+          cd "$GITHUB_WORKSPACE/receiver/dashboard"
+          node --input-type=commonjs - <<'NODE'
+          const assert = require('node:assert/strict')
+          const { chromium } = require('playwright')
+          const path = require("node:path")
+          const { pathToFileURL } = require("node:url")
+          const dir = path.resolve('../../probe/scripts/ci/radio-evidence')
+          ;(async () => {
+            const browser = await chromium.launch()
+            try {
+              for (const [width, height] of [[1440,930],[390,844],[320,568]]) {
+                const context = await browser.newContext({ viewport: {width,height}, locale:'ko-KR', offline:true })
+                const page = await context.newPage()
+                const errors = []
+                page.on('pageerror', error => errors.push(error.message))
+                await page.goto(pathToFileURL(path.join(dir,'preview.html')).href)
+                await page.evaluate(async () => {
+                  await document.fonts.ready
+                  await Promise.all(Array.from(document.images, image => image.decode()))
+                  await document.querySelector('video').play()
+                })
+                await page.waitForFunction(() => document.querySelector('video').currentTime > 0.4)
+                const report = await page.evaluate(() => {
+                  const v = document.querySelector("video")
+                  v.pause()
+                  return {width:document.documentElement.scrollWidth, images:document.images.length, video:[v.videoWidth,v.videoHeight], elapsed:v.currentTime}
+                })
+                console.log(JSON.stringify({width,report,errors}))
+                await page.screenshot({path:path.join(dir,width+'-offline.png')})
+                assert.deepEqual(errors, [])
+                assert(report.width <= width)
+                assert.equal(report.images, 5)
+                assert.deepEqual(report.video,[960,540])
+                await context.close()
+              }
+            } finally { await browser.close() }
+          })().catch(error => { console.error(error); process.exitCode = 1 })
+          NODE
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: radio-evidence-${{ github.run_id }}
+          path: |
+            probe/scripts/ci/radio-evidence/preview.html
+            probe/scripts/ci/radio-evidence/preview-identity.json
+            probe/scripts/ci/radio-evidence/file-integrity.txt
+            probe/scripts/ci/radio-evidence/shutdown.txt
+            probe/scripts/ci/radio-evidence/*-offline.png
           if-no-files-found: warn
 
   radio-pair:

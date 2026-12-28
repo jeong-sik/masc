@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; media-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+  <title>MASC 라디오 · 신청함과 방송국 콘솔</title>
+  <style>
+    *{box-sizing:border-box}
+    :root{color-scheme:dark;--bg:#100f14;--text:#fff8ee;--mint:#78e1c7;--gold:#ffda91;--line:#39343d;--soft:#ccc2d0}
+    body{margin:0;background:var(--bg);color:var(--text);font:16px/1.65 system-ui,-apple-system,"Apple SD Gothic Neo",sans-serif;word-break:keep-all}
+    main{width:min(1152px,92%);margin:auto}
+    header,footer,nav,.links{display:flex;align-items:center;flex-wrap:wrap;gap:12px 24px}
+    header,footer{justify-content:space-between;padding:22px 0;border-bottom:1px solid var(--line)}
+    nav a{font-weight:650;text-decoration:none}
+    header b{letter-spacing:.1em} header b::before{content:"◉";color:var(--gold);margin-right:10px}
+    a{color:var(--gold);text-underline-offset:4px}
+    a:hover{color:white;text-decoration:underline}
+    a:focus-visible,summary:focus-visible{outline:3px solid var(--mint);outline-offset:4px}
+    section{border-bottom:1px solid var(--line);padding:clamp(30px,5vw,58px) 0;scroll-margin:16px}
+    h1,h2{font-weight:750;line-height:1.22;letter-spacing:-.04em;margin:13px 0 18px;text-wrap:balance}
+    h1{font-size:clamp(32px,4.6vw,54px)}h2{font-size:clamp(27px,3vw,36px)}
+    p{max-width:57ch;margin:0 0 16px;color:var(--soft)}
+    small,.tag{color:var(--mint);font-size:14px;font-weight:650;letter-spacing:.025em}
+    strong{color:var(--text)}
+    video,img{width:100%;height:auto;border-radius:10px;display:block;background:#14121b;outline:1px solid #ffffff19}
+    .hero{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.62fr);gap:36px;align-items:center}
+    .trio{display:grid;grid-template-columns:minmax(0,1.16fr) repeat(2,minmax(0,1fr));gap:24px;align-items:start}
+    .desk{display:grid;grid-template-columns:minmax(0,1fr) minmax(240px,.45fr);align-items:start;gap:32px}
+    figure{margin:0;min-width:0}
+    figcaption{color:var(--soft);font-size:14px;padding:10px 0}
+    ol{margin:10px 0 22px;padding:0;list-style:none;counter-reset:item}
+    li{position:relative;counter-increment:item;margin:0;border-top:1px solid var(--line);padding:15px 4px 15px 33px;color:var(--soft)}
+    li::before{content:counter(item,decimal-leading-zero);position:absolute;left:0;color:var(--mint);font:14px/1.8 ui-monospace,monospace}
+    .links a{display:inline-block;padding:7px 0}
+    details{border-top:1px solid var(--line);padding:15px 0 0;margin-top:20px}
+    summary{cursor:pointer;color:var(--gold);margin-bottom:12px}
+    footer{font-size:14px;color:var(--soft);border:0;padding-bottom:55px}
+    code{font:13px ui-monospace,monospace}
+    @media(max-width:780px){.hero,.desk,.trio{grid-template-columns:1fr;gap:20px}.trio figure,.phone{max-width:390px;justify-self:center}header{gap:10px}nav{gap:8px 20px}.hero figure{grid-row:2}li{padding-block:12px}}
+    @media print{header nav,video{display:none}section{break-inside:avoid}}
+  </style>
+</head>
+<body>
+<main>
+<header><b>MASC RADIO</b><nav aria-label="화면 모음"><a href="#inbox">내 신청함</a><a href="#studio">방송국 콘솔</a><a href="#watch">영상 보기</a></nav></header>
+<section class="hero">
+ <div><div class="tag">2026.12.28 · 임시 방송국에서 확인한 화면</div>
+ <h1>내 사연을 다시 듣고<br>방송을 영상으로 봐요</h1>
+ <p>브라우저에서 만든 턴테이블 장면입니다. 저장한 원본 영상을 여기서 바로 재생할 수 있어요.</p>
+ <small>960 × 540 · @@SECONDS@@초 · 무음 WebM</small>
+ </div>
+ <figure><video controls muted playsinline preload="metadata" aria-label="미리보기에서 저장한 무음 턴테이블 영상" src="@@CLIP@@"></video>
+ <figcaption>카메라·마이크 입력 없이 그린 장면입니다. 이 페이지는 실제 방송국에 연결하지 않습니다.</figcaption></figure>
+</section>
+<section id="inbox" class="trio">
+ <div>
+ <div class="tag">01 / 청취자</div><h2>신청한 곡과 사연을 찾는 법</h2>
+ <ol><li>곡을 보낸 브라우저에서 <strong>곡과 사연 → 내 신청함</strong>을 열어요.</li>
+ <li>접수 이후 실제로 방송한 시각이 표시돼요. 진행자의 답변이 공개돼 있으면 <strong>이 대목 다시 듣기</strong>로 그 부분만 들어요.</li>
+ <li><strong>생방송으로 돌아가기</strong>로 현재 방송을 다시 들어요.</li></ol>
+ <p>같은 곡을 신청한 두 사람에게 각자 보낸 신청만 보였습니다. 답변이 철회되면 다시 듣기 버튼이 사라졌습니다.</p>
+ <div class="links"><a href="https://github.com/jeong-sik/masc/pull/64304">신청함 PR</a><a href="https://github.com/jeong-sik/masc/actions/runs/52232559692">브라우저 검증</a></div>
+ </div>
+ <figure><img alt="Cinema Wave 신청함에 사연 답변을 방송한 시각과 다시 듣기 버튼이 보인다" src="@@INBOX@@"><figcaption>신청한 브라우저의 채널별 내역</figcaption></figure>
+ <figure><img alt="진행자가 해당 사연에 보낸 답변 한 구간을 재생하는 화면" src="@@REPLAY@@"><figcaption>진행자의 답변 한 대목을 재생하는 화면</figcaption></figure>
+</section>
+<section id="studio">
+ <div class="tag">02 / 진행자</div><h2>먼저 보고, 준비됐을 때 전환해요</h2>
+ <div class="desk"><figure><img alt="미리보기에는 새벽 바다, 실제 송출에는 비 내리는 도시가 표시된다" src="@@DESK@@">
+ <figcaption>왼쪽은 다음에 내보낼 장면입니다. 수신 창에는 오른쪽의 도시가 계속 보입니다.</figcaption></figure>
+ <div><p>이 컴퓨터의 수신기나 <strong>MASC → Add-on → Radio → 방송국 콘솔 열기</strong>에서 시작해요.</p>
+ <ol><li>채널과 장면을 고르고 <strong>이 기기에 송출 시작</strong>을 눌러요.</li>
+ <li><strong>수신 창 열기</strong>로 실제 출력이 보이는지 살펴봐요. 화면을 그린 창만 수신 확인에 집계돼요.</li>
+ <li>다음 장면을 고른 뒤 <strong>선택한 장면으로 전환</strong>을 눌러요.</li></ol>
+ <p><strong>10초 영상 만들기</strong>는 미리보기 화면을 무음 파일로 저장해요. 창을 보이게 둔 채 기다렸다가 <strong>영상 받기</strong>를 누르세요.</p>
+ <div class="links"><a href="https://github.com/jeong-sik/masc/pull/64305">콘솔 PR</a><a href="https://github.com/jeong-sik/masc/actions/runs/52233912137">영상 검증</a></div></div></div>
+</section>
+<section id="watch" class="trio">
+ <div><div class="tag">03 / 별도 수신 창</div><h2>영상 보면서 신청하기</h2>
+ <p>같은 컴퓨터에서 방송국을 열고 같은 채널에서 <strong>영상 보기</strong>를 눌러요. 오디오는 <strong>방송 듣기</strong>로 따로 켤 수 있어요.</p>
+ <p>세 브라우저에서 영상을 보면서 신청한 뒤 다른 채널로 옮겼어요. 내역과 화면이 지워졌고, 원래 채널로 돌아와 다시 연결할 수 있었습니다.</p>
+ <p>실제 프로그램과 음원은 사용하지 않았어요. 방송국과 진행자 이름은 시험용 데이터입니다.</p>
+ <a href="https://github.com/jeong-sik/masc/actions/runs/52234039049/job/161528155671">세 브라우저의 통합 시험 결과</a>
+ </div>
+ <figure><img alt="Firefox에서 채널을 다시 선택한 뒤 보이는 영상과 수신기 재생 버튼" src="@@FIREFOX@@"><figcaption>Firefox · 같은 채널로 돌아와 영상을 다시 연 화면</figcaption></figure>
+ <figure><img alt="WebKit에서 같은 방송을 보며 보낸 신청이 한 번만 나타난다" src="@@WEBKIT@@"><figcaption>WebKit · 영상 시청 중에 보낸 신청</figcaption></figure>
+</section>
+<footer><span>실행 환경은 GitHub 호스팅 Linux와 Playwright입니다.</span><span><code>@@INBOX_HEAD@@</code> · <code>@@STUDIO_HEAD@@</code></span><a href="https://github.com/jeong-sik/masc/pull/64292">후속 설계 문서</a></footer>
+</main>
+</body>
+</html>

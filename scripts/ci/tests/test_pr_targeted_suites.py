@@ -37,10 +37,11 @@ class SelectorTests(unittest.TestCase):
             subprocess.run(["git", "add", "test/dune", "test/rules.inc", "packages/core/test/dune"],
                            cwd=root, check=True)
 
-            def probe(*paths: str) -> subprocess.CompletedProcess[str]:
+            def probe(*paths: str, terminator: str = "\0") -> subprocess.CompletedProcess[str]:
                 return subprocess.run(
                     [sys.executable, str(script), "--probe-empty"], cwd=root,
-                    input="".join(path + "\0" for path in paths), text=True, capture_output=True,
+                    input="\0".join(paths) + terminator if paths else "",
+                    text=True, capture_output=True,
                 )
 
             unrelated = ("dashboard/src/notice.ts", "changelog.d/notice.md")
@@ -48,6 +49,10 @@ class SelectorTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(result.stdout.strip(), "empty=true")
             self.assertEqual(select_suites(root, [Path(p) for p in unrelated]), {})
+            self.assertEqual(probe().stdout, "")
+            truncated = probe(*unrelated, "test/notice.m", terminator="")
+            self.assertNotEqual(truncated.returncode, 0)
+            self.assertEqual(truncated.stdout, "")
             for path in ("dashboard/removed.ts", "dashboard/dark.css", "lib/notice.mli",
                          "test/notice.ml", "dashboard/nested\nfile.ml"):
                 with self.subTest(path=path):

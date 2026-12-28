@@ -262,7 +262,10 @@ def main():
     parser.add_argument("--probe-empty", action="store_true",
                         help="report only selections proved empty without source files")
     args = parser.parse_args()
-    paths = [Path(os.fsdecode(path)) for path in sys.stdin.buffer.read().split(b"\0") if path]
+    data = sys.stdin.buffer.read()
+    if data and not data.endswith(b"\0"):
+        parser.error("incomplete NUL-delimited Git path list")
+    paths = [Path(os.fsdecode(path)) for path in data.split(b"\0") if path]
     if args.probe_empty:
         require_declarations(args.repo_root)
         if paths and selection_inputs(args.repo_root, set(paths)) is None:

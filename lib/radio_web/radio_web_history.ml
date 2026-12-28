@@ -26,12 +26,15 @@ let page_size query usual =
 
 let song covers (played : History.song) =
   let segment = played.piece and piece = played.piece.piece in
+  let title, performer = match played.credit with
+    | Some credit -> text credit.title, text credit.performer
+    | None -> optional text segment.title, `Null in
   let cover = match List.assoc_opt piece.pc_id covers with
     | Some path -> [ "cover", text path ]
     | None -> [] in
   `Assoc
     ([ "id", text piece.pc_id; "channel", text piece.pc_channel;
-       "title", optional text segment.title; "speaker", optional text segment.speaker_name;
+       "title", title; "performer", performer; "speaker", optional text segment.speaker_name;
        "listen_for", optional text piece.pc_words; "station_original", `Bool played.original;
        "started_at", seconds played.started; "duration", seconds played.duration;
        "track", optional Song.public played.recording ] @ cover)

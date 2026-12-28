@@ -14,8 +14,11 @@ let heard row =
   let+ started = Option.to_result ~none:"broadcast has no start" kept.started_at in
   kept, started
 
+type credit = { performer : string; title : string }
+
 type song = {
   piece : Piece.kept;
+  credit : credit option;
   recording : Tracks.kept option;
   original : bool;
   started : float;
@@ -39,8 +42,10 @@ let playlist_sql =
        ORDER BY at_time DESC, tid, seq LIMIT ?3), \
      played AS (\
        SELECT * FROM catalogue UNION ALL SELECT * FROM originals ORDER BY at_time DESC, tid, seq LIMIT ?3) \
-     SELECT %s, p.music, %s FROM played p JOIN segments s ON s.rowid = p.seq \
-       LEFT JOIN tracks t ON t.id = p.tid ORDER BY p.at_time DESC, p.tid, p.seq"
+     SELECT %s, p.music, c.artist, c.title, %s FROM played p JOIN segments s ON s.rowid = p.seq \
+       LEFT JOIN track_air_credits c ON c.segment_id = s.id \
+       LEFT JOIN tracks t ON t.id = p.tid AND t.artist = c.artist AND t.title = c.title \
+       ORDER BY p.at_time DESC, p.tid, p.seq"
     (Piece.columns "s") Tracks.columns
 
 let playlist db ~channel ~now ~before ~most =
@@ -48,11 +53,17 @@ let playlist db ~channel ~now ~before ~most =
   let read row =
     let* piece, aired = heard row in
     let* music = Column.real_or_null_at row Piece.width in
-    let first = Piece.width + 1 in
+    let* performer = Db.text_or_null_at row (Piece.width + 1) in
+    let* credit = match performer with
+      | None -> Ok None
+      | Some performer ->
+        let+ title = Db.text_at row (Piece.width + 2) in
+        Some { performer; title } in
+    let first = Piece.width + 3 in
     let* recording = Tracks.for_history (Array.sub row first (Array.length row - first)) in
     match music, piece.ends_at with
-    | None, _ -> Ok { piece; recording; original = false; started = aired; duration = piece.duration }
-    | Some started, Some ends -> Ok { piece; recording; original = true; started; duration = ends -. started }
+    | None, _ -> Ok { piece; credit; recording; original = false; started = aired; duration = piece.duration }
+    | Some started, Some ends -> Ok { piece; credit; recording; original = true; started; duration = ends -. started }
     | Some _, None -> Error "a station recording has no end" in
   Database.rows db playlist_sql
     [ Db.text channel; Db.real (Option.value before ~default:infinity); Db.number most; Db.real now ] read

@@ -128,7 +128,11 @@ let original_credits db =
     | [song] -> song
     | [] | _ :: _ :: _ -> Alcotest.fail "expected the latest broadcast in the playlist" in
   let check_link label expected =
-    Alcotest.(check bool) label expected (Option.is_some (latest ()).recording) in
+    let played = latest () in
+    let credit = require "stored credit" played.credit in
+    Alcotest.(check (pair string string)) "playlist credit" ("Guest", "Example 9")
+      (credit.performer, credit.title);
+    Alcotest.(check bool) label expected (Option.is_some played.recording) in
   Alcotest.(check bool) "the original recording is available" true
     (Option.is_some (read ()).broadcast.current);
   check_link "the music link matches the broadcast" true;
@@ -147,7 +151,19 @@ let original_credits db =
   Alcotest.(check int) "all earlier plays by this artist in this channel" 6 heard.count;
   Alcotest.(check (list string)) "the latest five in start order"
     ["Example 6"; "Example 5"; "Example 4"; "Example 3"; "Example 2"]
-    (List.map (fun (play : Page.play) -> play.title) heard.recent)
+    (List.map (fun (play : Page.play) -> play.title) heard.recent);
+  change db
+    "INSERT INTO segments(id,kind,status,title,duration,created_at,started_at,ends_at,start_seq) \
+     VALUES ('intro','voice','finished','Station title',30,0,950,980,10)" [];
+  change db "INSERT INTO interludes(segment_id,music_at) VALUES ('intro',957)" [];
+  let original = latest () in
+  Alcotest.(check bool) "station original" true original.original;
+  Alcotest.(check (option string)) "the station supplies the title" (Some "Station title")
+    original.piece.title;
+  Alcotest.(check bool) "no borrowed catalogue credit" true
+    (Option.is_none original.credit && Option.is_none original.recording);
+  Alcotest.(check (float 0.)) "original starts after its introduction" 957. original.started;
+  Alcotest.(check (float 0.)) "only the music counts" 23. original.duration
 
 let replies ~directory db = with_notes directory (fun notes ->
   let id, key = add db 1 in

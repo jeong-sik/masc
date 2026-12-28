@@ -882,6 +882,15 @@ let () =
           using state Radio_retake_cases.before_reopen;
           using state Radio_retake_cases.reopened);
         station "return the draft and accept only its new invitation" Radio_retake_cases.returned ];
+      "approved queue", [
+        case "a failed author notice undoes the whole pair, then a retry answers with the song"
+          (fun ~state ~file:_ ->
+            let request = using state Radio_release_cases.failed in
+            using state (Radio_release_cases.retry request);
+            using state (Radio_release_cases.reopened request));
+        station "new curators and stricter review can each withhold a recording" Radio_release_cases.review;
+        station "a follow-up keeps its conversation" Radio_release_cases.follow_up;
+        station "a guest answers in the existing conversation" Radio_release_cases.guest ];
       "unread invitations", [
         station "one replacement after a delayed receipt and a late read" Radio_unread_cases.once;
         station "the host received the editor's read" Radio_unread_cases.read;

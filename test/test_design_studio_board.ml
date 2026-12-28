@@ -480,13 +480,12 @@ let private_element_sources ~sw folder =
   let save mark previous next =
     changes run Argument_shape.(closed nothing) "set_element_sources" (fields here mark previous next) in
   let refused picture mark previous next =
-    let status, _, effect = operates run (action "set_element_sources" (show (fields picture mark previous next))) in
+    let status, _, does_ = operates run (action "set_element_sources" (show (fields picture mark previous next))) in
     check "rejected" "failed_before_effect" status;
-    is "did not write" true (effect = Some Call.Reads_only) in
+    is "did not write" true (does_ = Some Call.Reads_only) in
   let links run n mark =
-    let locations = reads run Design_studio_links.sources "element_sources"
-        (show [ "draft", `Int n; "mark", string mark ]) in
-    Design_studio_links.sources_json locations in
+    reads run Argument_shape.anything "element_sources"
+      (show [ "draft", `Int n; "mark", string mark ]) in
   refused (Bytes.name "old drawing") "e2" empty one;
   refused here "e3" empty one;
   refused here "e2" empty (`Assoc [ "behavior", string "https://name:pass@example.org/action" ]);

@@ -7,6 +7,7 @@ module Lookups = Radio_search_lookups
 module Musicbrainz = Radio_search_musicbrainz
 module Order = Radio_search_order
 module Public = Radio_search_public
+module Research = Radio_search_research
 module Results = Radio_search_results
 module Services = Radio_search_services
 module Wikipedia = Radio_search_wikipedia

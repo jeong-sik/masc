@@ -135,3 +135,43 @@ Proof.
     + exact Expired.
   - apply Nat.leb_gt. exact Later.
 Qed.
+
+(** A cover, the work and the performer are separate answers.
+    Keep whichever answers arrived. One temporary failure must
+    not disappear behind a malformed or already collected answer. *)
+Inductive finding (A : Type) :=
+| Collected
+| Deferred (why : A)
+| Malformed (why : A).
+Arguments Collected {A}.
+Arguments Deferred {A} _.
+Arguments Malformed {A} _.
+
+Definition together {A : Type} (first next : finding A) :=
+  match first with
+  | Collected => next
+  | Deferred _ => first
+  | Malformed _ =>
+    match next with
+    | Deferred _ => next
+    | Collected | Malformed _ => first
+    end
+  end.
+
+Theorem all_sources_must_have_answered :
+  forall A (a b : finding A),
+    together a b = Collected <-> a = Collected /\ b = Collected.
+Proof. intros A [] []; simpl; intuition discriminate. Qed.
+
+Definition deferred {A : Type} (answer : finding A) :=
+  match answer with Deferred _ => true | Collected | Malformed _ => false end.
+
+Theorem a_service_outage_survives_other_replies :
+  forall A (a b : finding A),
+    deferred (together a b) = deferred a || deferred b.
+Proof. intros A [] []; reflexivity. Qed.
+
+Theorem grouping_lookups_does_not_change_the_result :
+  forall A (a b c : finding A),
+    together (together a b) c = together a (together b c).
+Proof. intros A [] [] []; reflexivity. Qed.

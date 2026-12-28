@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
 const path = require("node:path");
 const autoScenes = require("./radio_auto_scenes.cjs");
+const { examinePicture } = require("./radio_compositor.cjs");
 const dashboard = require("node:module").createRequire(path.resolve(__dirname, "../../dashboard/package.json"));
 const { chromium, firefox, webkit } = dashboard("playwright");
 const [origin, engine, screens] = process.argv.slice(2);
@@ -64,6 +65,10 @@ async function scenes(page) {
 }
 
 async function clip(page) {
+  await page.evaluate(examinePicture);
+  await page.click("[data-layer=wave]");
+  await page.click("[data-layer=logo]");
+  await page.click("[data-layer=background]");
   await page.click("#record");
   await page.waitForSelector("#save:visible", { timeout: 25000 });
   const data = await page.evaluate(async () => {
@@ -82,7 +87,7 @@ async function clip(page) {
         copy.width = 160;
         copy.height = 90;
         copy.getContext("2d").drawImage(video, 0, 0, copy.width, copy.height);
-        resolve({ mediaTime: meta.mediaTime, pixels: copy.toDataURL() });
+        resolve({ mediaTime: meta.mediaTime, pixels: copy.toDataURL(), layers: window.examinePicture(copy) });
       });
     });
     const a = await frame();
@@ -91,6 +96,7 @@ async function clip(page) {
       w: video.videoWidth, h: video.videoHeight,
       audioTracks: stream.getAudioTracks().length, videoTracks: stream.getVideoTracks().length,
       advancing: b.mediaTime > a.mediaTime && b.pixels !== a.pixels,
+      layers: [a.layers, b.layers],
     };
     // A live WebM need not carry a duration. Decode through the last picture
     // to catch exports that stopped immediately after the first few frames.
@@ -110,6 +116,7 @@ async function clip(page) {
   assert.equal(data.videoTracks, 1);
   assert.equal(data.w, 960);
   assert.equal(data.h, 540);
+  assert.deepEqual(data.layers, ["wave,captions", "wave,captions"]);
   assert(data.advancing, JSON.stringify(data));
   assert(data.seconds >= 9 && data.seconds <= 11, JSON.stringify(data));
   const pending = page.waitForEvent("download");

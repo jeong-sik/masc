@@ -19,6 +19,14 @@ export function sameNote(head, source, fields = pitch, edit) {
 // written rest and may disappear when the last occupied slot moves left.
 const written = voice => !voice || voice.isEmpty ? [] : voice.beats
 
+// The decoded time and height both affect playback. A bend still has the
+// same starting pitch when just the release or its timing is lost.
+function sameCurve(before, after) {
+  if (!before?.length || !after?.length) return !before?.length && !after?.length
+  return before.length === after.length && before.every(({ offset, value }, index) =>
+    offset === after[index].offset && value === after[index].value)
+}
+
 export function checkVoice(before, after, mapping, mark, where, retimed = false) {
   const expected = written(before), actual = written(after)
   const changed = () => { throw new Error(where + '의 음표나 음가가 달라져 편집을 취소했습니다.') }
@@ -27,11 +35,13 @@ export function checkVoice(before, after, mapping, mark, where, retimed = false)
     const next = actual[i]
     const words = beat.lyrics ?? [], reopened = next.lyrics ?? []
     if (!retimed && beat.playbackStart !== next.playbackStart ||
-        rhythm.some(key => beat[key] !== next[key]) || beat.notes.length !== next.notes.length ||
+        rhythm.some(key => beat[key] !== next[key]) || !sameCurve(beat.whammyBarPoints, next.whammyBarPoints) ||
+        beat.notes.length !== next.notes.length ||
         words.length !== reopened.length || words.some((word, j) => word !== reopened[j])) changed()
     for (const [j, note] of beat.notes.entries()) {
       const head = next.notes[j]
-      if (!sameNote(head, note, pitch, mark?.notes.has(note) ? mark : undefined)) changed()
+      if (!sameNote(head, note, pitch, mark?.notes.has(note) ? mark : undefined) ||
+          !sameCurve(note.bendPoints, head.bendPoints)) changed()
       mapping.set(note, head)
     }
   }

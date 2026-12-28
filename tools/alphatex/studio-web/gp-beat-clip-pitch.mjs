@@ -11,6 +11,7 @@ const noteKeys = [...pitch, 'isStringed', 'isPiano', 'realValueWithoutHarmonic',
 const kitKeys = ['elementType', 'staffLine', 'outputMidiNumber', 'noteHeadDefault',
   'noteHeadHalf', 'noteHeadWhole', 'techniqueSymbol', 'techniqueSymbolPlacement']
 const read = (source, keys) => Object.fromEntries(keys.map(key => [key, source[key]]))
+const points = curve => curve?.map(({ offset, value }) => ({ offset, value }))
 
 // Keep the musical values without retaining the original score through
 // note.beat.voice. Each repetition also gets a separate graph of ties.
@@ -18,10 +19,11 @@ export function copyModel(beats) {
   const links = new Map()
   const copies = beats.map(source => {
     const beat = { ...read(source, beatKeys), lyrics: source.lyrics?.slice(),
+      whammyBarPoints: points(source.whammyBarPoints),
       meterRest: source.isFullBarRest ? quarterLength(source) : source.meterRest,
       clefOttava: source.clefOttava ?? source.voice.bar.clefOttava }
     beat.notes = source.notes.map(head => {
-      const note = { ...read(head, noteKeys), beat }
+      const note = { ...read(head, noteKeys), bendPoints: points(head.bendPoints), beat }
       links.set(head, note)
       return note
     })

@@ -38,6 +38,9 @@ async function checkTwoParts(sender, target, directory, size) {
   await sender.editor.locator('[data-panel=effects]').click()
   await sender.pick('tools').locator('[data-gp-field=Accent]').selectOption('4')
   await sender.pick('tools').locator('[data-gp-field=PickStroke]').selectOption('Down')
+  await sender.pick('tools').locator('[data-gp-field=SlideOut]').selectOption('1')
+  await sender.pick('tools').locator('[data-gp-field=bend-end]').fill('0')
+  await sender.pick('tools').locator('[data-gp-action=bend]').click()
   const from = await sender.bytes()
   assert.deepEqual(attacks(from, 1)[0], [[0, 67], [960, 64]])
   await sender.editor.locator('[data-panel=passage]').click()
@@ -67,6 +70,8 @@ async function checkTwoParts(sender, target, directory, size) {
   assert(await target.action('apply').isEnabled(), await status.textContent())
   assert.match(await status.textContent(), /악센트/)
   assert.match(await status.textContent(), /피킹/)
+  assert.match(await status.textContent(), /슬라이드/)
+  assert.match(await status.textContent(), /벤드/)
   assert.deepEqual(await target.bytes(), before)
   await target.action('apply').scrollIntoViewIfNeeded()
   await target.editor.screenshot({ path: join(directory, size + '-gp-part-transfer.png') })
@@ -81,13 +86,20 @@ async function checkTwoParts(sender, target, directory, size) {
   const [first, second] = score.tracks[0].staves[0].bars[1].voices[0].beats
   assert.equal(first.notes[0].accentuated, model.AccentuationType.Heavy)
   assert.equal(first.pickStroke, model.PickStroke.Down)
+  const initial = importer.ScoreLoader.loadScoreFromBytes(new Uint8Array(from))
+  const start = initial.tracks[1].staves[0].bars[0].voices[0].beats[0].notes[0]
+  const curve = head => head.bendPoints.map(({ offset, value }) => [offset, value])
+  assert.equal(first.notes[0].slideTarget, second.notes[0])
+  assert.equal(first.notes[0].hasBend, true)
+  assert.deepEqual(curve(first.notes[0]), curve(start))
+  assert.equal(second.notes[0].hasBend, false)
   assert.notEqual(second.notes[0].accentuated, first.notes[0].accentuated)
   assert.notEqual(second.pickStroke, first.pickStroke)
   assert.deepEqual(await sender.bytes(), from)
   await target.pick('undo').click()
   assert.deepEqual(await target.bytes(), before)
   await target.pick('undo').click()
-  for (const edit of ['pick stroke', 'accent', 'fret', 'track']) {
+  for (const edit of ['bend', 'slide', 'pick stroke', 'accent', 'fret', 'track']) {
     assert(await sender.pick('undo').isEnabled(), edit)
     await sender.pick('undo').click()
   }

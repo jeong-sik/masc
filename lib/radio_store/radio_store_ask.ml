@@ -142,9 +142,13 @@ let add db kept =
 
 let save db kept =
   let ask = kept.ask in
-  Result.map ignore
-    (Database.change db
-       "UPDATE panel_asks SET state = ?, reply_segment_id = ?, callout_guest = ?, share_for_review = ?, \
-        decline_reason = ?, updated_at = ? WHERE id = ?"
-       [ state ask.ak_state; Db.text_or_null ask.ak_reply; Db.text_or_null ask.ak_callout; Column.flag kept.shared;
-         Db.text_or_null kept.reason; Db.real kept.updated_at; Db.text ask.ak_id ])
+  let* changed = Database.change db
+      "UPDATE panel_asks SET state = ?, reply_segment_id = ?, callout_guest = ?, share_for_review = ?, \
+       decline_reason = ?, updated_at = ? WHERE id = ?"
+      [ state ask.ak_state; Db.text_or_null ask.ak_reply; Db.text_or_null ask.ak_callout; Column.flag kept.shared;
+        Db.text_or_null kept.reason; Db.real kept.updated_at; Db.text ask.ak_id ] in
+  if changed <> 1 then Error "The invitation decision was not saved"
+  else match kept.review with
+    | Some id when not (Laws.undecided ask.ak_state) ->
+      Database.invitations db (Radio_store_unread.remove id)
+    | None | Some _ -> Ok ()

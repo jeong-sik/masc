@@ -1401,3 +1401,61 @@ Proof.
   intros latest e H. unfold opens_for in H.
   rewrite !andb_true_iff, Nat.ltb_lt, Nat.eqb_eq, String.eqb_eq in H. tauto.
 Qed.
+
+(** Withdrawing one's own answer is distinct from closing the still
+    open invitation. Expiry alone never gives this power to a host. *)
+Inductive retraction := Keep_turn | End_question | Erase_answer.
+
+Definition retract (operator host guest : bool) (s : state) : retraction :=
+  match s with
+  | Open => if operator || host || guest then End_question else Keep_turn
+  | Answered => if operator || guest then Erase_answer else Keep_turn
+  | Declined | Withdrawn | Expired => Keep_turn
+  end.
+
+Definition cancel_question (p : piece) := queued p && negb (began p).
+
+Definition retire_answer (s : status) : option status :=
+  match s with
+  | Queued => Some Cancelled
+  | Playing => Some Skipped
+  | Finished | Skipped | Failed | Cancelled => None
+  end.
+
+Theorem a_host_can_close_an_open_question :
+    retract false true false Open = End_question.
+Proof. reflexivity. Qed.
+
+Theorem inviting_a_guest_does_not_confer_their_right_of_retraction :
+    retract false true false Answered = Keep_turn.
+Proof. reflexivity. Qed.
+
+Theorem strangers_never_close_an_exchange : forall s,
+    retract false false false s = Keep_turn.
+Proof. intros []; reflexivity. Qed.
+
+Theorem only_the_guest_or_operator_can_erase_an_answer : forall operator host guest s,
+    retract operator host guest s = Erase_answer ->
+    s = Answered /\ (operator = true \/ guest = true).
+Proof. intros [] [] [] []; simpl; intro H; try discriminate H; auto. Qed.
+
+Theorem no_closed_question_reopens : forall operator host guest s,
+    undecided s = false -> answered s = false ->
+    retract operator host guest s = Keep_turn.
+Proof. intros operator host guest []; simpl; intros; try discriminate; reflexivity. Qed.
+
+Theorem the_guest_can_take_back_their_answer : forall host,
+    retract false host true Answered = Erase_answer.
+Proof. intros []; reflexivity. Qed.
+
+Theorem an_audible_question_is_not_cancelled : forall p,
+    began p = true -> cancel_question p = false.
+Proof. intros p H. unfold cancel_question. rewrite H. destruct (queued p); reflexivity. Qed.
+
+Theorem only_a_live_answer_can_be_cut_short : forall s,
+    retire_answer s = Some Skipped <-> s = Playing.
+Proof. intros []; split; intro H; try discriminate H; reflexivity. Qed.
+
+Theorem a_cancelled_answer_cannot_have_been_playing : forall s,
+    retire_answer s = Some Cancelled <-> s = Queued.
+Proof. intros []; split; intro H; try discriminate H; reflexivity. Qed.

@@ -34,6 +34,9 @@ val close_channel : Radio_store_database.writing -> channel:string -> reason:str
 val withdraw : Radio_store_database.writing -> string -> reason:string -> at:float -> (unit, string) result
 (** Ends one question, if it is open, and tells its guest nothing more of it. *)
 
+val retire_notices : Radio_store_database.writing -> ask:string -> (unit, string) result
+(** Only the waiting invitation and reply for this retracted exchange. *)
+
 val withdraw_before : Radio_store_database.writing -> channel:string -> float -> at:float -> (unit, string) result
 (** Ends what the programme before this instant asked. *)
 

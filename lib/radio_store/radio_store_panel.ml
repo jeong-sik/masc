@@ -164,6 +164,11 @@ let expire db ~channel ~cutoff ~at =
 
 let withdrawn = "panel_withdrawn"
 
+let retire_notices db ~ask =
+  let stop kind = Signals.withdraw db kind ~ask ~reason:withdrawn in
+  let* () = stop Panel_ask in
+  stop Panel_reply
+
 let close_channel db ~channel ~reason ~at =
   let* () = Talk.close db ~channel in
   let* there = undecided (Database.reading db) ~channel () in

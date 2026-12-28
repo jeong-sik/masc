@@ -34,6 +34,7 @@ module Dialogue = Radio_store_dialogue
 module Music_context = Radio_store_music_context
 module Panel = Radio_store_panel
 module Panel_notices = Radio_store_panel_notices
+module Retraction = Radio_store_retraction
 module Requests = Radio_store_requests
 module Reactions = Radio_store_reactions
 module Story = Radio_store_story

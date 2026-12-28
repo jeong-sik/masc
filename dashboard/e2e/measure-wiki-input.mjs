@@ -82,7 +82,7 @@ try {
             new URLSearchParams({ mode: shape, position, hide }))
           const editor = page.getByRole('textbox', { name: '본문' })
           const retry = page.getByRole('button', { name: /내 수정본 저장/ })
-          await page.addStyleTag({ content: styles[variant] })
+          if (styles[variant]) await page.addStyleTag({ content: styles[variant] })
           await retry.waitFor()
           await page.waitForFunction(() => !document.querySelector('.kn-btn-warn').disabled)
           await page.waitForFunction(() => window.receipt.series.length > 0)
@@ -169,7 +169,7 @@ try {
           const series = await page.evaluate(() => window.receipt.series)
           console.log('WIKI_KEYS ' + JSON.stringify({ delay, shape, position, hide, mode: variant, extent, round, series, browser: browser.version(), workers, layout, style, script, ...state }))
         } catch (error) {
-          console.error('Wiki probe input', { shape, mode, position, hide, round })
+          console.error('Wiki probe input', { shape, mode, position, variant, round })
           throw error
         } finally {
           await context.close()

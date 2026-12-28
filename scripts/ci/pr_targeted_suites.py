@@ -23,11 +23,12 @@ OCAML_SUFFIXES = {".ml", ".mli"}
 SHARED_FIXTURES = Path("test/deps")
 
 
-# This integration suite calls Runtime and uses a fake Claude Code process.
-# Its assertions cover Runtime_claude_code even though the test only names
-# that module in documentation.
+# These tests reach the changed module through a process or a GraphQL
+# request. A source reference alone cannot identify the operation tested.
 INTEGRATION_DEPENDENCIES = {
     "Runtime_claude_code": ("test_verifier_official_client",),
+    "Keeper_roster_row": ("test_tui_graphql_keepers_roster",),
+    "Graphql_keepers": ("test_graphql_keepers", "test_tui_graphql_keepers_roster"),
 }
 
 def changed_module(path):
@@ -190,18 +191,14 @@ def select_suites(repo_root, changed_paths):
             selected_reasons[suite] = reasons
 
     suite_files = {source for sources in suite_sources.values() for source in sources}
-    covered_integration = {
-        module
-        for module, suites in INTEGRATION_DEPENDENCIES.items()
-        if any(suite in suite_sources for suite in suites)
-    }
+    # A named integration covers one path through a module. Keep looking
+    # for tests of its callers if no test references the module directly.
     raw_uncovered = {
         (path.parent.as_posix(), changed_module(path))
         for path in module_paths
         if path not in suite_files
         and path.with_suffix(".ml") not in suite_files
         and changed_module(path) not in covered_modules
-        and changed_module(path) not in covered_integration
     }
     if raw_uncovered:
         rev, owning_dir, wrapper_of_dir = _build_reverse_caller_index(repo_root, suite_files)

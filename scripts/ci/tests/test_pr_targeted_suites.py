@@ -131,6 +131,38 @@ let _ = {tag|Keeper_invocation_contract|tag}
             })
             self.assertEqual(select_suites(root, [Path("README.md")]), {})
 
+    def test_roster_queries_add_to_the_existing_direct_and_caller_tests(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "lib").mkdir()
+            (root / "test").mkdir()
+            sources = {
+                "test_keeper_roster_wire": "let _ = Keeper_roster_row.row",
+                "test_graphql_keepers": "let _ = Masc_test_graphql.handle_query",
+                "test_tui_graphql_keepers_roster": "let _ = Masc_test_graphql.handle_query",
+                "test_graphql_api": "let _ = Graphql_mounted_fields.query",
+                "test_other_query": "let _ = Masc_test_graphql.handle_query",
+            }
+            (root / "test" / "dune").write_text(
+                f"(tests (names {' '.join(sources)}))\n", encoding="utf-8"
+            )
+            for name, source in sources.items():
+                (root / "test" / f"{name}.ml").write_text(source, encoding="utf-8")
+            (root / "lib" / "graphql_keepers.ml").write_text(
+                "let fields = ()\n", encoding="utf-8"
+            )
+            (root / "lib" / "graphql_mounted_fields.ml").write_text(
+                "let query = Graphql_keepers.fields\n", encoding="utf-8"
+            )
+
+            roster = select_suites(root, (Path("lib/keeper_roster_row.mli"),))
+            self.assertEqual(set(roster), {"test_keeper_roster_wire", "test_tui_graphql_keepers_roster"})
+            query = select_suites(root, (Path("lib/graphql_keepers.ml"),))
+            self.assertEqual(set(query), {
+                "test_graphql_keepers", "test_tui_graphql_keepers_roster", "test_graphql_api",
+            })
+            self.assertEqual(query["test_graphql_api"], ["Graphql_keepers -> Graphql_mounted_fields"])
+
     def test_selects_direct_users_of_test_support_and_bin_modules(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

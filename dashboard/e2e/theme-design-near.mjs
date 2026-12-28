@@ -66,8 +66,8 @@ function pointsAcross(picture) {
 }
 
 /** A missing part of a snapshot is transparent even over the board's solid background. */
-export async function readDesignArea(page, label, clip, dots) {
-  const pixels = readPng(await page.screenshot({ fullPage: true, clip, caret: 'initial' }))
+export function readDesignArea(png, label, clip, dots) {
+  const pixels = readPng(png)
   assert.equal(pixels.width, clip.width * dots)
   assert.equal(pixels.height, clip.height * dots)
   if (pixels.channels === 4) {
@@ -210,7 +210,8 @@ export async function checkDesignNear({ page, origin, size, journey, capture, de
     }
     return to >= Math.min(view.bottom, sheet.bottom) - 1
   })
-  const sample = (clip, layer) => readDesignArea(page, `${label}: ${layer}`, clip, dots)
+  const sample = async (clip, layer) => readDesignArea(
+    await page.screenshot({ fullPage: true, clip, caret: 'initial' }), `${label}: ${layer}`, clip, dots)
   /** A part of the screen with the page, and with the picture alone. */
   const pictured = async (...sides) => {
     // A part that begins between two points of the screen comes out soft.

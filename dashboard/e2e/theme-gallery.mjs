@@ -50,7 +50,7 @@ const errors = []
 
 async function capture(page, name) {
   await page.evaluate(() => document.fonts.ready.then(() => undefined))
-  await page.screenshot({ path: join(directory, name + '.png'), animations: 'disabled' })
+  return page.screenshot({ path: join(directory, name + '.png'), animations: 'disabled' })
 }
 
 // The app marks the shell on window blur. Clearing an animation on blur and

@@ -435,15 +435,11 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   assert.deepEqual(await recipient.evaluate(picker => Array.from(picker.options, row => row.value).slice(0, 3)), ['', owner, 'mist'])
   const start = board.locator('.db-start')
   assert(await start.evaluate(panel => panel.scrollWidth <= panel.clientWidth + 1))
-  await capture(page, size + '-design-start')
+  const opened = await capture(page, size + '-design-start')
   if (size === 'phone') {
     // Opening the form pushes the thumbnail below the viewport. Its shadow
     // used to cut a hole in the header above the form.
-    const { clip, dots } = await board.locator('.db-title').evaluate(title => ({
-      clip: { x: 0, y: 0, width: innerWidth, height: Math.ceil(title.getBoundingClientRect().bottom) },
-      dots: devicePixelRatio,
-    }))
-    await readDesignArea(page, size + '-design-start', clip, dots)
+    readDesignArea(opened, size + '-design-start', page.viewportSize(), await page.evaluate(() => devicePixelRatio))
   }
   assert.equal(messages.length, 1)
   await press('요청 보내기')

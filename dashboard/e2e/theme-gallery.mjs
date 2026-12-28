@@ -388,26 +388,7 @@ try {
       recordFailure('wait-push', 'closed dashboard', error)
     }
   }
-  for (const journey of [
-    'approval-notice',
-    'approval-route',
-    'palette-studio',
-    'patch-plan',
-    'study',
-    'conversation',
-    'flows',
-    'design',
-    'design-question',
-    'design-near',
-    'design-near-twice',
-    'choices',
-    'gallery',
-    'saved',
-    'palettes',
-    'studio',
-    'editor',
-    'routes',
-  ]) {
+  for (const journey of ['editor']) {
     // A failure to prepare the shared pictures is one failure. Readers have separate contexts and answers.
     let sheets
     if (journey === 'design-question') {

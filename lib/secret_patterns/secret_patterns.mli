@@ -165,6 +165,9 @@ val mask_matches : Re.re -> source_piece list -> source_piece list
     values supply their existing compiled patterns in the existing order. The
     pattern is matched on the text's own bytes, so a value may hold any. *)
 
+val is_key_header_name : string -> bool
+(** A header whose field value is itself the key, without a scheme or cookie names. *)
+
 val is_sensitive_header_name : string -> bool
 (** Whether an HTTP header of this name (any case, trimmed) carries a credential,
     a cookie or part of an authentication exchange. *)

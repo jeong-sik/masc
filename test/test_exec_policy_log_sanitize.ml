@@ -301,6 +301,13 @@ let structural_secret_tokens_redact_without_flag_markers () =
 
 let fallback_raw_command_and_npm_authtoken_redact () =
   let empty_ir = Masc_exec.Shell_ir.Pipeline [] in
+  Alcotest.(check string) "the raw fallback and the arguments show the same target"
+    "curl -u reader:[REDACTED] host"
+    (Exec_policy_log_sanitize.sanitize_command_for_log_of_ir
+       ~fallback_cmd:"curl -u reader:example host" empty_ir);
+  Alcotest.(check string) "the program consumes its login"
+    "curl -u reader:[REDACTED] host"
+    (Exec_policy_log_sanitize.sanitize_parts [ "curl"; "-u"; "reader:example"; "host" ]);
   Alcotest.(check string) "blank fallback command renders [EMPTY]" "[EMPTY]"
     (Exec_policy_log_sanitize.sanitize_command_for_log_of_ir
        ~fallback_cmd:"   " empty_ir);

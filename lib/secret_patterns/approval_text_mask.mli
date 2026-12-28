@@ -6,8 +6,9 @@
     what they did not see.
 
     Here a mask covers a value that the command is given, and never what a shell can run.
-    The quotes tell one from the other. They are read once, as a shell reads them and on the
-    text as it came ({!Command_secret_mask.read_quotes}), and no mask takes a quote sign.
+    A literal curl password is masked first, keeping the quotes and the surrounding words.
+    The header and bearer checks share one reading of the remaining quotes
+    ({!Command_secret_mask.read_quotes}). No mask takes a quote sign.
     What can be either stays in view.
 
     A word looks as if a machine made it when it is no name, and has a digit in front of a

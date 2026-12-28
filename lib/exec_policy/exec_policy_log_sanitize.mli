@@ -3,7 +3,8 @@ val sanitize_command_for_log_of_ir :
 val sanitize_parts : string list -> string
 (** Redact one command already split into words: a word after a flag that
     {!Command_secret_mask.is_secret_flag} knows and any [key=value] word holding
-    a secret become [[REDACTED]]. Matching is case-insensitive.
+    a secret become [[REDACTED]]. Matching those names is case-insensitive.
+    The curl login options are case-sensitive and keep the user visible.
 
     A word hidden this way can say that more is a secret, as in the words
     [--with-token], [Bearer], [x]: [x] is hidden too. When such a word holds the name of a

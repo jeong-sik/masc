@@ -4,13 +4,14 @@
    before it. *)
 let authorization_headers = [ "proxy-authorization"; "authorization" ]
 
-let sensitive_header_names =
+let key_header_names =
   [ "x-goog-api-key"
   ; "x-auth-token"
   ; "x-api-key"
   ; "api-key"
   ]
-  @ authorization_headers @ [ "set-cookie"; "cookie" ]
+
+let sensitive_header_names = key_header_names @ authorization_headers @ [ "set-cookie"; "cookie" ]
 
 (* Headers of an authentication exchange. A digest or a mutual one puts nonces
    and proofs in them; a [WWW-Authenticate] in a text also says why a request
@@ -52,6 +53,8 @@ let sensitive_field_names =
 let names_one_of lists name =
   let lower = String.lowercase_ascii (String.trim name) in
   List.exists (List.exists (String.equal lower)) lists
+
+let is_key_header_name = names_one_of [ key_header_names ]
 
 let is_sensitive_header_name =
   names_one_of [ sensitive_header_names; challenge_header_names ]

@@ -19,7 +19,7 @@
     - when it is written as the name of a file or starts with a [-];
     - behind a [name:] that a program can take, as in [sudo -p password: run] and
       [tool -n password: x], and where the quotes are not known ({!type-reading});
-    - behind a flag that does not say so: [-p x], [-u me:x].
+    - behind a flag that does not say so, as in [docker run -u me:x].
 
     And a program is hidden when it is one plain word and stands where a secret does:
     behind a flag that takes no value ([dropdb --password production]), in a variable
@@ -34,7 +34,8 @@ val is_secret_flag : string -> bool
     [--no-password], [--ask-password] and [--show-password]. *)
 
 val redact_command : string -> string
-(** Replace, with [[REDACTED]], the value after a secret flag
+(** Mask a literal curl login as in {!redact_http_login}. Replace, with
+    [[REDACTED]], the value after a secret flag
     ([--password x], [--password=x]) and after the name of a secret
     ([AWS_SECRET_ACCESS_KEY=x], [--env=API_TOKEN=x], [?token=x], [password: x],
     [{"password":"x"}]). Quote signs around the value stay. A name is
@@ -47,6 +48,15 @@ val redact_command : string -> string
     The name of a header that is itself such a value stays, and what is behind its
     colon goes: in [token: Authorization: Basic x], {!Secret_patterns.redact_text}
     finds [Basic x] by that name, also when it is the next argument. *)
+
+val redact_http_login : in_prose:bool -> string -> string
+(** The literal password portion of a curl login, leaving the user and
+    subsequent arguments in view. Only prose may mention a command after
+    arbitrary words. A program can use the same options for other purposes. *)
+
+val redact_http_arguments : string list -> string list
+(** Mask login options in one executable and its arguments. A new pipeline
+    stage or a substitution starts with its own executable. *)
 
 (** {1 The quotes of a command} *)
 
@@ -125,8 +135,9 @@ val redact_printed_arguments : redact_text:(string -> string) -> string -> strin
     [redact_text] on each string and {!redact_json}. So it hides all that
     [redact_text] alone hides. Behind the name of a header all goes up to the line
     end, so of arguments on more than one line the later fields go too.
-    Where these find nothing more, and in a text that is no JSON, that is all it
-    does. Arguments that a stream cut off are read as far as they go, and stay cut
+    Where these find nothing more, the original formatting stays. For a non-JSON
+    command, {!redact_http_login} also masks a literal curl login.
+    Arguments that a stream cut off are read as far as they go, and stay cut
     off: a quote that is still open there counts as closed, for nothing of such a
     call runs. The parts of a call are not to be given one by one, for the value of
     [--password] can be in the next part. *)

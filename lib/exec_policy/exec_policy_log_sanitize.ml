@@ -11,7 +11,10 @@ let is_hidden_after opener word =
 (* [Cookie:] hides the rest of the line, [Bearer] only the next word. *)
 let hides_the_rest opener = is_hidden_after (opener ^ " x") "x"
 
-let sanitize_parts parts =
+let sanitize_stages stages =
+  (* A flag belongs to its executable. Keep the existing stream of words
+     for headers and keys, which can span the flattened log line. *)
+  let parts = List.concat_map Command_secret_mask.redact_http_arguments stages in
   (* [opener] is a hidden word that may say the next one is a secret: the [Bearer] of
      [--with-token Bearer x]. The log reads the whole line once more, but by then
      the word it would know [x] by is gone. *)
@@ -67,6 +70,8 @@ let sanitize_parts parts =
   redact ~prev_sensitive:false ~opener:None [] parts
 ;;
 
+let sanitize_parts parts = sanitize_stages [ parts ]
+
 let sanitize_command_for_log cmd =
   let trimmed = String.trim cmd in
   if trimmed = ""
@@ -78,12 +83,13 @@ let sanitize_command_for_log cmd =
     |> Url_userinfo.redact_text
     |> Secret_patterns.redact_inline_secret_assignment
     |> Secret_patterns.redact_text
+    |> Command_secret_mask.redact_http_login ~in_prose:false
 ;;
 
 let sanitize_command_for_log_of_ir ~fallback_cmd ir =
-  match Exec_policy_literal_words.flat_stage_words ir with
+  match Exec_policy_literal_words.stage_words ir with
   | [] -> sanitize_command_for_log fallback_cmd
-  | parts -> sanitize_parts parts
+  | stages -> sanitize_stages stages
 ;;
 
 let truncate_for_log ?(max_len = 240) s =

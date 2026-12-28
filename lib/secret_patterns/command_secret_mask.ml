@@ -915,6 +915,8 @@ let add_quoted_part out text nested ({ first; opener; past } : quoted) =
 
 type shell_word =
   { value : string
+  ; source_at : int
+  ; source_past : int
   ; has_quote : bool
   ; starts_with_assign : bool
   }
@@ -1010,7 +1012,12 @@ let tokenize_shell text (marks : marks) =
              loop (j + 1)))
     in
     let past = loop start in
-    ( { value = Buffer.contents out; has_quote = !quoted; starts_with_assign = !starts_with_assign }
+    ( { value = Buffer.contents out
+      ; source_at = start
+      ; source_past = past
+      ; has_quote = !quoted
+      ; starts_with_assign = !starts_with_assign
+      }
     , past )
   in
   let rec scan i ~tick_stop acc =
@@ -1831,6 +1838,126 @@ let takes_no_value = function
   | _ -> false
 ;;
 
+(* The same option parser reads an argv and the shell words of a command. In
+   particular [-u] does not give a password to docker or sudo. An unknown
+   option may take the next word, so do not guess what follows it. *)
+module Curl_login = struct
+  type position = Program | Options | Consume | Login | Outside
+
+  let userinfo word from =
+    match String.index_from_opt word from ':' with
+    | Some i when i + 1 < String.length word -> Some (i + 1)
+    | Some _ | None -> None
+  ;;
+
+  let option word =
+    let len = String.length word in
+    let next position = position, None in
+    match word with
+    | "--" -> next Outside
+    | "--user" | "--proxy-user" -> next Login
+    | "--header" | "--proxy-header" | "--url" | "--request" | "--user-agent" | "--data" ->
+      next Consume
+    | "--fail" | "--location" | "--show-error" | "--silent" | "--verbose" -> next Options
+    | _ when len < 2 || not (Char.equal word.[0] '-') -> next Options
+    | _ when Char.equal word.[1] '-' ->
+      (match String.index_opt word '=' with
+       | None -> next Outside
+       | Some i ->
+         (match String.sub word 0 i with
+          | "--user" | "--proxy-user" -> Options, userinfo word (i + 1)
+          | _ -> next Options))
+    | _ ->
+      let i = skip_while word takes_no_value 1 in
+      if i = len then next Options
+      else (
+        match word.[i] with
+        | 'u' | 'U' when i + 1 = len -> next Login
+        | 'u' | 'U' -> Options, userinfo word (i + 1)
+        | 'H' | 'X' | 'A' | 'd' -> next (if i + 1 = len then Consume else Options)
+        | _ -> next Outside)
+  ;;
+
+  let is_curl word = Filename.basename word = "curl"
+
+  let read position word =
+    match position with
+    | Program -> (if is_curl word then Options else Outside), None
+    | Outside -> Outside, None
+    | Consume -> Options, None
+    | Login -> Options, userinfo word 0
+    | Options -> option word
+  ;;
+
+  let mask_word position word =
+    let next, password = read position word in
+    let shown =
+      match password with
+      | None -> word
+      | Some first -> String.sub word 0 first ^ mask
+    in
+    next, shown
+  ;;
+
+  (* Keep quotes and all instructions. A password with an expansion or
+     unmatched source bytes has no single literal extent to remove. *)
+  let literal text (word : shell_word) from =
+    let last = word.source_past - 1 in
+    let past = if last >= 0 && is_quote_sign text.[last] then last else last + 1 in
+    let length = String.length word.value - from in
+    let first = past - length in
+    let has_code = function
+      | '$' | '`' | '\\' | '\'' | '"' | '{' | '}' | '\n' | '\r' -> true
+      | _ -> false
+    in
+    if first > word.source_at && Char.equal text.[first - 1] ':'
+       && String.sub text first length = String.sub word.value from length
+       && not (Prose_text_mask.holds text first ~stop:past has_code)
+    then Some (first, past)
+    else None
+  ;;
+
+  let spans ~in_prose text marks =
+    let rec scan position spans = function
+      | [] -> List.rev spans
+      | (Sep | Newline | LParen | RParen) :: rest -> scan Program spans rest
+      | Redir :: Word _ :: rest -> scan position spans rest
+      | Redir :: rest -> scan Outside spans rest
+      | Word word :: rest ->
+        let position = if in_prose && position = Outside then Program else position in
+        if position = Program && (word.starts_with_assign || opens_shell_command word.value)
+        then scan Program spans rest
+        else if word.source_past > marks.read_to && not in_prose then scan Outside spans rest
+        else (
+          let position, from = read position word.value in
+          let range = Option.bind from (literal text word) in
+          scan position (Option.fold ~none:spans ~some:(fun s -> s :: spans) range) rest)
+    in
+    let tokens = tokenize_shell text marks in
+    let names = ref Names.empty in
+    collect_tokens tokens names;
+    if Names.mem "curl" !names || Names.mem "alias" !names then [] else scan Program [] tokens
+  ;;
+end
+
+let redact_http_arguments = function
+  | program :: args when Curl_login.is_curl program ->
+    program :: snd (List.fold_left_map Curl_login.mask_word Curl_login.Options args)
+  | argv -> argv
+;;
+
+let redact_http_login =
+  let curl = Re.(compile (str "curl")) in
+  fun ~in_prose text ->
+    if String.contains text ':' && String.contains text '-' && Re.execp curl text
+    then (
+      let marks = read_marks text ~guesses:false in
+      match Curl_login.spans ~in_prose text marks with
+      | [] -> text
+      | spans -> Prose_text_mask.cover text spans)
+    else text
+;;
+
 let header_flag_past word =
   let is_long flag = String.equal word flag || String.starts_with ~prefix:(flag ^ "=") word in
   match List.find_opt is_long long_header_flags with
@@ -2193,7 +2320,7 @@ let mapping text ~cut ~reading i =
         else None))
 ;;
 
-let mask_command ~cut text =
+let mask_flags_and_assignments ~cut text =
   let reading = lazy (read_quotes text) in
   let len = String.length text in
   let first_quote =
@@ -2240,6 +2367,12 @@ let mask_command ~cut text =
   Buffer.contents out
 ;;
 
+(* A string under a command key and a command refused before execution
+   carry the same shell words. In argv the caller has split them already. *)
+let mask_command ~cut text =
+  redact_http_login ~in_prose:false text |> mask_flags_and_assignments ~cut
+;;
+
 let redact_command = mask_command ~cut:false
 
 (* An argument is one word already, and a quote sign in it is a character. What is in
@@ -2259,7 +2392,7 @@ let redact_argument ~cut arg =
   | Some i when is_secret_flag (String.sub arg 0 i) ->
     String.sub arg 0 (i + 1)
     ^ redact_argument_value (String.sub arg (i + 1) (String.length arg - i - 1))
-  | Some _ | None -> mask_command ~cut arg
+  | Some _ | None -> mask_flags_and_assignments ~cut arg
 ;;
 
 let command_keys = [ "argv"; "command"; "cmd"; "args" ]
@@ -2319,6 +2452,7 @@ and mask_field ~cut (key, value) =
 
 and mask_arguments ~cut arguments =
   let after_flag = ref false in
+  let position = ref Curl_login.Program in
   map_last
     ~cut
     (fun ~cut argument ->
@@ -2327,11 +2461,14 @@ and mask_arguments ~cut arguments =
        match argument with
        | `String arg ->
          after_flag := is_secret_flag arg;
+         let next, arg = Curl_login.mask_word !position arg in
+         position := next;
          `String
            (if is_value && not (String.starts_with ~prefix:"-" arg)
             then redact_argument_value arg
             else redact_argument ~cut arg)
        | (`Assoc _ | `List _ | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _) as other ->
+         position := Curl_login.Outside;
          mask_tree ~cut other)
     arguments
 ;;
@@ -2457,7 +2594,7 @@ let redact_printed_arguments ~redact_text text =
       mask_strings ~redact_text:mask_private_keys json |> print ~added |> redact_text
   in
   match parse one_line with
-  | None -> one_line
+  | None -> redact_http_login ~in_prose:false one_line
   | Some (json, added) ->
     (* A quote that closes the JSON says that a text of it is cut off. *)
     let cut = String.starts_with ~prefix:"\"" added in

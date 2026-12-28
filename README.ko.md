@@ -120,8 +120,40 @@ masc dashboard --base-path /path/to/your/workspace
 | 모델 계정 연결 및 호출 순서 정하기 | **모델** |
 | 작업 공간 기본값과 추적 저장소 관리하기 | **설정 → Git 저장소** |
 | 개인 모델 연결과 액세스 토큰 관리하기 | **계정** |
+| [테마 바꾸고 팔레트 공유하기](#테마와-팔레트) | 상단의 **테마** |
 
 **⌘K** 또는 **Ctrl+K**를 눌러 원하는 화면으로 바로 이동할 수 있습니다.
+
+### 테마와 팔레트
+
+상단에서 팔레트 모양의 **테마** 버튼을 누르세요. 브라우저가 선택을 기억합니다.
+대시보드는 **여백**으로 두고, 실패한 턴을 살펴볼 때만 Keeper 대화에서
+**대화 그림 → 심야극장**을 고를 수 있습니다. 대시보드와 같은 그림으로 돌아가려면
+그 대화에서 **전체 테마**를 고르세요.
+
+<p align="center">
+  <img src="dashboard/src/styles/looks/quiet/panorama.svg" width="32%" alt="여백, 안개 낀 초록 산 너머로 떠오르는 해">
+  <img src="dashboard/src/styles/looks/dusk/panorama.svg" width="32%" alt="잔광, 초승달 아래 호수에 비친 노을">
+  <img src="dashboard/src/assets/illustrations/lodge.svg" width="32%" alt="심야극장, 붉은 막 사이로 보이는 숲속 산장">
+</p>
+
+작업 공간의 Keeper 대화에서는 그림마다 다른 기록을 책갈피로 표시합니다.
+해당 기록이 있을 때만 버튼이 나타납니다. 책갈피를 눌러 이동해도 작성 중인 글은 그대로 남습니다.
+
+- **여백**에서는 Keeper와 마지막으로 주고받은 메시지를 찾습니다.
+- **잔광**에서는 응답을 기다리는 곳이나 답변이 이어지는 곳을 찾습니다.
+- **심야극장**에서는 가장 최근의 오류, 재시도 또는 연결 끊김 기록을 찾습니다.
+
+그림은 유지하고 색을 바꾸려면 **테마 → 내 팔레트 → 직접 만들기**를 여세요.
+이름과 고유한 ID를 정하고 바탕 테마를 고른 뒤 배경, 패널, 본문, 강조, 버튼 색을 미리 보세요.
+
+- **저장하고 적용**을 누르면 이 브라우저에 팔레트가 저장됩니다.
+- **JSON 받기**로 지금 쓰는 테마를 바꾸지 않고 팔레트를 공유할 수 있습니다.
+  받은 사람은 **내 팔레트 → 팔레트 가져오기**에서 파일을 엽니다.
+- **제작 규격 받기**로 편집기에서 쓸 [파일 형식과 예제](dashboard/docs/themes.md#팔레트-제작-규격-v1)를 받습니다.
+
+**플러그인을 만든다면** 공용 카드와 버튼을 쓰세요. 선택한 테마가 자동으로 적용됩니다.
+사용자 정의 요소와 HTML 미리보기는 [플러그인 스타일 가이드(영문)](dashboard/CSS-ARCHITECTURE.md#styling-a-plug-in)를 참고하세요.
 
 ## 모델
 
@@ -475,6 +507,7 @@ MASC 도구와 API로 변경하세요.
 |---|---|
 | 설치, 업그레이드, 작업 공간 복구 | [설치 가이드(영문)](docs/INSTALL.md) · [0.90→0.91 업그레이드](docs/guides/upgrade-0.90-to-0.91.ko.md) |
 | 대시보드·TUI·MCP 클라이언트 로그인 | [로그인 가이드(영문)](docs/guides/sign-in.md) |
+| 대시보드와 터미널 꾸미기 | [대시보드 테마](dashboard/docs/themes.md) · [새 그림 추가(영문)](dashboard/CSS-ARCHITECTURE.md#adding-a-picture) · [터미널 테마(영문)](docs/TUI-THEMES.md) |
 | 다중 계정 서버와 개인 구독 연동 | [계정 서버 설정](docs/guides/account-server-setup.md) · [초대](docs/guides/account-server-invitations.md) · [개인 MCP](docs/guides/account-server-mcp.md) |
 | 터미널 인터페이스 익히기 | [TUI 가이드](docs/TUI-GUIDE.md) |
 | 외부 MCP 클라이언트 연결 | [MCP 템플릿](docs/MCP-TEMPLATE.md) |

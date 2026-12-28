@@ -87,6 +87,28 @@ async function query(url, init) {
     return answer
   }
   switch (request?.op) {
+    case 'ConnectorFeedReadQuery': {
+      const now = Math.floor(Date.now()/1000)
+      const refs = ['AGENTS-101', 'AGENTS-56789123456789123456789', 'AGENTS-103', 'AGENTS-104', 'AGENTS-105', 'AGENTS-106']
+      const shared = refs[1]
+      const items = (names, i) => ({
+        cursor: 'feed-key-' + i,
+        node: {
+          __typename:'KeeperTurn', id:'turn-dawn-' + i, keeperName:'dawn', turnRef: 'trace#dawn#'+i, openedAt:now-i*120-61,
+          closedAt:now-i*120-2, callsUntil:now-i*120-1, outcome:'COMPLETED',
+          cause:{__typename:'KeeperTurnOtherCause', kind:'NOT_RECORDED', sender:null},
+          services:[{providerId:'atlassian',label:'Atlassian',calls:names.length,failed:0,held:0}],
+          subjects:names.map(reference=>({ providerId:'atlassian',label:'Jira 이슈',reference,opaque:false,
+            url:'https://tracker.example/browse/'+reference })),
+          closing:{__typename:'KeeperTurnClosingText',text:i===0?'요청한 변경을 확인했어요.':'같은 변경을 다시 확인했어요.'}
+        }
+      })
+      return data({connectorTurns:{
+        edges:[items(refs,0),items([shared],1)],
+        pageInfo:{startCursor:'feed-key-0',endCursor:'feed-key-1',hasNextPage:false,hasPreviousPage:false},
+        lookedBackTo:now-160,hiddenKeepers:0,unread:[]
+      }})
+    }
     case 'ShellStateHostDiskQuery':
       return data({ hostDisk: {
         status: 'OK', healthStatus: 'HEALTHY', exhaustionTotal: 0,

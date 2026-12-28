@@ -418,10 +418,10 @@ export function compositionPanel(host, actions) {
   ui.ask.onclick = () => { if (state && !state.busy && actions.ask) actions.ask(ui.draft.textContent) }
   panel.ontoggle = () => {
     if (panel.open) draw()
-    else { ahead = false; setWriting(false); finder.clear(); actions.stopSample(); compare(null) }
+    else if (state) { ahead = false; setWriting(false); finder.clear(); actions.stopSample(); compare(null, state.song.id) }
   }
 
-  function update(next) {
+  function update(next, sourceId = next?.song.id) {
     const previous = state
     state = next?.range && next.track && next.track.channel !== drumChannel ? next : null
     panel.hidden = !state
@@ -431,7 +431,7 @@ export function compositionPanel(host, actions) {
       setWriting(false)
       ahead = false
       pending = undefined
-      compare(null)
+      compare(null, sourceId)
     } else if (state.range.startTick !== previous.range.startTick || state.range.endTick !== previous.range.endTick) {
       actions.stopSample()
       if (ahead) { setWriting(false); ahead = false }

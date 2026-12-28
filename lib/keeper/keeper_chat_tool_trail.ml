@@ -76,7 +76,7 @@ let only_call_with_id t call_id =
 ;;
 
 (* The call of a cut run that this run got the result of. A run that goes on
-   with an open model call runs the calls of that answer that have no result. It
+   with an open model call runs the calls of that answer that had not started. It
    publishes each result alone, under an occurrence of its own, so the provider
    id is all that the result and the call share. *)
 let taken_over t call_id =

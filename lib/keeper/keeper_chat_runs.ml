@@ -84,6 +84,12 @@ let later_run_key ~operation_id ~first_seq =
   named_key ~operation_id [ "run"; string_of_int first_seq ]
 ;;
 
+let before_run_key ~operation_id ~first_seq =
+  named_key ~operation_id [ "before_run"; string_of_int first_seq ]
+;;
+
+let cancelled_in_queue_key ~operation_id = named_key ~operation_id [ "cancelled_in_queue" ]
+
 let owns_key run (key : Delivery.delivery_key) =
   match key with
   | Delivery.Operation _ -> first_seq run = 0

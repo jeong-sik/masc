@@ -106,27 +106,38 @@ let row_calls ~base_dir ~keeper_name ~operation_id ~run tool_calls =
     name_restored_executions ~base_dir ~keeper_name ~operation_id tool_calls
     |> Keeper_chat_store.tool_calls_without_row_elsewhere ~base_dir ~keeper_name ~delivery_key
 
+(* A row for every call in the journal that ran and has none. *)
+let write_missing_rows ~base_dir ~keeper_name ~operation_id ~delivery_key ?surface
+    ?conversation_id () =
+  let open Result.Syntax in
+  let* trail =
+    Keeper_chat_failure_projection.journal_trail ~base_path:base_dir ~keeper_name
+      ~operation_id:(Keeper_chat_delivery_identity.Request_id.to_string operation_id)
+  in
+  let* tool_calls =
+    Keeper_chat_tool_trail.executed_calls trail
+    |> Keeper_chat_store.tool_calls_without_row_elsewhere ~base_dir ~keeper_name ~delivery_key
+  in
+  match tool_calls with
+  | [] -> Ok ()
+  | _ :: _ ->
+    Keeper_chat_store.append_tool_calls_once ~base_dir ~keeper_name ~delivery_key ~tool_calls
+      ?surface ?conversation_id ()
+    |> Result.map (fun (_ : Keeper_chat_store.append_once_result) -> ())
+
 let keep_calls_of_cut_runs ~base_dir ~keeper_name ~operation_id ~run ?surface ?conversation_id () =
   match run with
   | First_run | Later_run { earlier = Stored_wait; _ } -> Ok ()
   | Later_run { first_seq; earlier = Open_call | Cut_off } ->
-    let open Result.Syntax in
-    let* trail =
-      Keeper_chat_failure_projection.journal_trail ~base_path:base_dir ~keeper_name
-        ~operation_id:(Keeper_chat_delivery_identity.Request_id.to_string operation_id)
-    in
-    let* delivery_key =
-      Keeper_chat_runs.named_key ~operation_id [ "before_run"; string_of_int first_seq ] in
-    let* tool_calls =
-      Keeper_chat_tool_trail.executed_calls trail
-      |> Keeper_chat_store.tool_calls_without_row_elsewhere ~base_dir ~keeper_name ~delivery_key
-    in
-    (match tool_calls with
-     | [] -> Ok ()
-     | _ :: _ ->
-       Keeper_chat_store.append_tool_calls_once ~base_dir ~keeper_name ~delivery_key ~tool_calls
-         ?surface ?conversation_id ()
-       |> Result.map (fun (_ : Keeper_chat_store.append_once_result) -> ()))
+    Result.bind (Keeper_chat_runs.before_run_key ~operation_id ~first_seq) (fun delivery_key ->
+      write_missing_rows ~base_dir ~keeper_name ~operation_id ~delivery_key ?surface
+        ?conversation_id ())
+
+let keep_calls_of_cancelled_request ~base_dir ~keeper_name ~operation_id ?surface
+    ?conversation_id () =
+  Result.bind (Keeper_chat_runs.cancelled_in_queue_key ~operation_id) (fun delivery_key ->
+    write_missing_rows ~base_dir ~keeper_name ~operation_id ~delivery_key ?surface
+      ?conversation_id ())
 
 let committed_tool_events ~base_dir ~keeper_name ~operation_id ~run tool_calls =
   let open Result.Syntax in

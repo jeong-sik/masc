@@ -496,10 +496,12 @@ streaming = false
     let run =
       Server_keeper_operation_transcript.run_of_claim
         ~first_seq:(if fresh then 0 else 1)
+        ~runs:(fun () -> Ok [])
         ~pending:
           (Keeper_direct_gate_continuation.pending ~base_path:root ~keeper_name ~operation_id
            |> require "pending continuation")
-        ~native_call:(native_state binding) in
+        ~native_call:(native_state binding)
+      |> require "the run of the claim" in
     check bool "the claim says how the run before it ended" true
       (match run with
        | Server_keeper_operation_transcript.First_run

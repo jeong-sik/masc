@@ -263,6 +263,27 @@ let claimed_run ~base_path ~keeper_name ~operation_id ~pending_continuation memb
   in
   { journals; first_seq; run }
 
+(* A run whose process died left its calls only in the journal of each request
+   it ran for. [keep] writes the rows of one request. *)
+let keep_calls_of_cut_runs ~keeper_name ~keep operations =
+  List.iter
+    (fun (operation : Keeper_chat_operation.t) ->
+      let operation_id = Keeper_chat_operation.Operation_id.to_string operation.operation_id in
+      let kept =
+        let open Result.Syntax in
+        let* request_id = Keeper_chat_delivery_identity.Request_id.of_string operation_id in
+        let* (source : Keeper_chat_operation_payload.decoded_source) =
+          Keeper_chat_operation_payload.source_of_json operation.source in
+        keep ~operation_id:request_id ~surface:source.surface
+          ~conversation_id:source.conversation_id
+      in
+      Result.iter_error
+        (fun detail ->
+          Log.Keeper.error ~keeper_name
+            "tool rows of the cut runs of operation %s were not kept: %s" operation_id detail)
+        kept)
+    operations
+
 let operation_executor ~state ~clock ~turn_reactions : Keeper_operation_runner.operation_executor =
   let base_path = (Mcp_server.workspace_config state).base_path in
   fun ~sw ~keeper_name ~claim ->
@@ -691,6 +712,11 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_operation_runner.o
               else operation_payload.Server_keeper_chat_operation_input.source.submitted_by
             in
             let run_turn () =
+              (* Before the turn, so these calls stand ahead of its own. *)
+              keep_calls_of_cut_runs ~keeper_name batch_members
+                ~keep:(fun ~operation_id ~surface ~conversation_id ->
+                  Server_keeper_operation_transcript.keep_calls_of_cut_runs ~base_dir:base_path
+                    ~keeper_name ~operation_id ~run ~surface ?conversation_id ());
               Server_keeper_chat_turn.process_single_turn
                 ~batch_binding:(Option.map (fun (member : Keeper_chat_operation.batch_membership) ->
                   operation.operation_id, member.execution_id) operation.batch_membership)
@@ -941,6 +967,10 @@ let on_operation_execution_settled ~base_path ~keeper_name ~claimed_operation_id
    response and observers get the ends of the items its journal left open,
    then RUN_FINISHED with outcome cancelled (operation_run_close). *)
 let on_queued_operation_cancelled ~base_path ~keeper_name ~operations =
+  keep_calls_of_cut_runs ~keeper_name operations
+    ~keep:(fun ~operation_id ~surface ~conversation_id ->
+      Server_keeper_operation_transcript.keep_calls_of_cancelled_request ~base_dir:base_path
+        ~keeper_name ~operation_id ~surface ?conversation_id ());
   List.iter
     (publish_settled_operation ~base_path ~keeper_name ~turn_failure_seq:None)
     operations

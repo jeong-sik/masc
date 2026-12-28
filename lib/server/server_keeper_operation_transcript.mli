@@ -74,6 +74,17 @@ val keep_calls_of_cut_runs :
     conversation keeps them longer than the journal. Repeating it adds
     nothing. *)
 
+val keep_calls_of_cancelled_request :
+  base_dir:string ->
+  keeper_name:string ->
+  operation_id:Keeper_chat_delivery_identity.Request_id.t ->
+  ?surface:Surface_ref.t ->
+  ?conversation_id:string ->
+  unit ->
+  (unit, string) result
+(** {!keep_calls_of_cut_runs} for a request that a person cancelled in the
+    queue: no run follows to write the rows. *)
+
 val tool_delivery_key :
   operation_id:Keeper_chat_delivery_identity.Request_id.t ->
   run:run ->

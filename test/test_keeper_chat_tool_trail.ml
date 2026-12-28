@@ -400,6 +400,40 @@ let test_executed_calls_of_two_runs () =
           (trail_of [ started "run-1"; tool_start "c1" "Read"; tool_end "c1"; ran "c1" "exec-1" ])))
 ;;
 
+(* A run that goes on with an open model call runs the calls of that answer that
+   had not started. It publishes the result alone, under an occurrence of its
+   own. *)
+let test_a_later_run_gets_the_result_of_a_cut_call () =
+  let started run_id = Events.Run_started { run_id; thread_id = "keeper:trail" } in
+  let result_alone =
+    Events.Tool_result_ready
+      { occurrence = occurrence "alone"
+      ; tool_call_id = Some "c1"
+      ; execution_id = Ids.Execution_id.of_string "exec-1"
+      ; is_error = None
+      }
+  in
+  let opened name = [ tool_start "c1" name; tool_end "c1" ] in
+  List.iter
+    (fun (name, events, expected) ->
+       Alcotest.(check (list (pair string (option string)))) name expected
+         (List.map
+            (fun (call : Masc.Keeper_chat_types.tool_call) ->
+               call.call_name, Option.map Ids.Execution_id.to_string call.execution_id)
+            (Trail.executed_calls (trail_of events))))
+    [ ( "the call of the cut run has the result"
+      , (started "run-1" :: opened "Read") @ [ started "run-2"; result_alone ]
+      , [ "Read", Some "exec-1" ] )
+    ; ( "an id that two calls opened with names neither"
+      , (started "run-1" :: opened "Read") @ (started "run-2" :: opened "Edit")
+        @ [ started "run-3"; result_alone ]
+      , [] )
+    ; ( "a call of the same run is not taken over"
+      , (started "run-1" :: opened "Read") @ [ result_alone ]
+      , [] )
+    ]
+;;
+
 (* --- result digest ------------------------------------------------------- *)
 
 let () =
@@ -438,6 +472,8 @@ let () =
         ; Alcotest.test_case "unknown id dropped" `Quick test_fragment_for_unknown_id_is_dropped
         ; Alcotest.test_case "repeated start" `Quick test_repeated_start_is_one_call
         ; Alcotest.test_case "executed calls of two runs" `Quick test_executed_calls_of_two_runs
+        ; Alcotest.test_case "a later run gets the result of a cut call" `Quick
+            test_a_later_run_gets_the_result_of_a_cut_call
         ; Alcotest.test_case "order and branch" `Quick test_rows_keep_call_order_and_branch
         ; Alcotest.test_case "cap becomes a count" `Quick test_rows_past_the_cap_become_a_count
         ; Alcotest.test_case "no arguments" `Quick test_call_without_arguments_still_gets_a_row

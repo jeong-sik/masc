@@ -547,12 +547,6 @@ let process_single_turn ~batch_binding ~user_row_origin ~submission ~state ~cloc
       ~run:submission.run ~surface:submission.surface
       ~conversation_id:submission.conversation_id
   in
-  Result.iter_error
-    (fun detail ->
-       Log.Keeper.error ~keeper_name
-         "keeper_stream: tool rows of the cut runs of operation %s were not kept: %s"
-         (Keeper_owner.Chat_operation.Operation_id.to_string submission.operation_id) detail)
-    (Rows.keep_calls_of_cut_runs rows);
   let stream =
     Keeper_turn_stream.create ~base_path ~redaction ~generation
       ~stored_attachments:(fun execution_id ->

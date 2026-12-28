@@ -140,8 +140,8 @@ Definition run_lost role st (lost : Lost.call * Lost.start) :=
     end
   end.
 
-(** No number of restarts ends a request. Only an answer, a cancel or a
-    failure of its own does. *)
+(** No number of restarts ends a request while each lost run leaves it its
+    input or a stored wait to go on from. *)
 Theorem any_number_of_restarts role lost :
   role <> C.Role_batch_member ->
   Forall (fun one => Lost.verdict_of Lost.Process_ended (fst one) (snd one) =

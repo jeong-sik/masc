@@ -86,13 +86,6 @@ let create ~base_path ~keeper_name ~operation_id ~run ~surface ~conversation_id 
 
 let request_id t = t.request_id
 
-let keep_calls_of_cut_runs t =
-  let open Result.Syntax in
-  let* operation_id = t.request_id in
-  Transcript.keep_calls_of_cut_runs ~base_dir:t.base_path ~keeper_name:t.keeper_name
-    ~operation_id ~run:t.run ~surface:t.surface ?conversation_id:t.conversation_id ()
-;;
-
 (* What the reader of the stream saw of the run, by how it ended. *)
 let stream_lifecycle : Transcript.settlement -> Keeper_chat_store.stream_lifecycle_event list option
   = function

@@ -2693,7 +2693,7 @@ or only the lost run had what a person answered (`Restart.fails_iff`).
 While the journal of an open call is not read, the row stays as it is. When
 the process lives on and only its store was lost, only a stored wait comes
 back. `any_number_of_restarts` follows from the reducer: no number of
-restarts ends a request.
+restarts ends a request whose lost runs each come back.
 
 A request that comes back keeps its place. `a_lost_run_is_next` shows on the
 basic owner that everything still waiting came after it. Its record also

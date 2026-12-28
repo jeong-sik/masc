@@ -43,6 +43,19 @@ val later_run_key :
 (** The key of the tool rows of a run after the first. Every run numbers its
     calls from zero, so the number of its first event names it. *)
 
+val before_run_key :
+  operation_id:Keeper_chat_delivery_identity.Request_id.t ->
+  first_seq:int ->
+  (Keeper_chat_delivery_identity.delivery_key, string) result
+(** The key of the rows that the run starting at [first_seq] writes for the
+    calls of runs before it. *)
+
+val cancelled_in_queue_key :
+  operation_id:Keeper_chat_delivery_identity.Request_id.t ->
+  (Keeper_chat_delivery_identity.delivery_key, string) result
+(** The key of the rows that a cancel in the queue writes for the calls of the
+    runs that were cut. No run follows to write them. *)
+
 val owns_key : t -> Keeper_chat_delivery_identity.delivery_key -> bool
 (** Whether the run wrote its tool rows under this key, given that it ran for
     the request that the key names. The request's own key is the one of its

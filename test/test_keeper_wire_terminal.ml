@@ -1297,13 +1297,40 @@ let open_native_call () =
     ~api:Keeper_native_call.Continue_from_checkpoint ~seed_checkpoint ~locator
   |> Result.get_ok
 
+(* Only a request that stored a restart from its input asks the journal how its
+   earlier runs ended. *)
+let run_of_claim ?pending ?(events = []) ~native_call first_seq =
+  let runs () =
+    List.mapi (fun seq event -> { Journal.seq; ts = 1.; event }) events
+    |> Keeper_chat_runs.of_journal |> Result.ok in
+  match Server_keeper_operation_transcript.run_of_claim ~first_seq ~runs ~pending ~native_call with
+  | Ok run -> run
+  | Error detail -> fail detail
+
+(* A run that was told of the cut can still store a restart from the input, and
+   the next one starts without what it was told. *)
+let test_a_stored_restart_still_tells_the_model_of_a_cut_run () =
+  let started = Events.Run_started { run_id = "run"; thread_id = "keeper:" ^ keeper_name } in
+  let ended = Events.Run_finished { run_id = "run" } in
+  let pending =
+    Keeper_direct_gate_continuation.Input_restart
+      (Keeper_semantic_execution.input_restart ~attempt:1 ~earliest_start:30. |> Result.get_ok) in
+  List.iter (fun (name, events, told) ->
+    check bool name told
+      (run_of_claim ~pending ~events ~native_call:Keeper_native_call.No_native_call
+         (List.length events)
+       |> Server_keeper_operation_transcript.takes_its_input_again))
+    [ "no run was cut", [ started; ended ], false
+    ; "a run was cut before the one that stored the restart", [ started; started; ended ], true
+    ; "a cut run that never took the restart up did nothing", [ started; ended; started ], false ]
+
 (* The end of the process can cut a request any number of times, also twice in
    the same native call. Each run saves its rows, and the last one answers. No
    run meets the rows of another. *)
 let test_a_request_cut_twice_keeps_its_rows_and_answer () =
   let module Runs = Server_keeper_operation_transcript in
   List.iter (fun (goes_on_with, native_call) ->
-    let claimed first_seq native_call = Runs.run_of_claim ~first_seq ~pending:None ~native_call in
+    let claimed first_seq native_call = run_of_claim ~native_call first_seq in
     check (list string) (goes_on_with ^ ": every run keeps its row and the answer is saved")
       [ "exec-first"; "exec-second"; "exec-third"; "the answer" ]
       (left_by_runs
@@ -1378,7 +1405,7 @@ let test_an_answered_request_keeps_the_calls_of_its_cut_run () =
     if cut_run_saved then
       persist Runs.First_run Runs.Runtime_deferred [ read_call "call-cut" (Some "exec-cut") ];
     let start first_seq =
-      let run = Runs.run_of_claim ~first_seq ~pending:None ~native_call in
+      let run = run_of_claim ~native_call first_seq in
       ok (Runs.keep_calls_of_cut_runs ~base_dir:base_path ~keeper_name ~operation_id ~run ());
       run in
     (* This one is cut before it does anything. *)
@@ -1397,6 +1424,33 @@ let test_an_answered_request_keeps_the_calls_of_its_cut_run () =
         , [ read_call "call-cut" None ] )
       ; "its input", Keeper_native_call.No_native_call, [] ])
     [ false; true ]
+
+(* A cut request that a person cancels in the queue has no later run. The
+   messages of a batch hold the calls of their shared run in a journal each, and
+   a call still gets one row. *)
+let test_a_cancelled_request_keeps_the_calls_of_its_cut_run () =
+  with_workspace @@ fun base_path ->
+  let module Transcript = Keeper_chat_store in
+  let keeper_name = "cut-then-cancelled" in
+  let journal operation opened =
+    ignore (journal_of_a_cut_run ~base_path ~keeper_name ~operation opened : int) in
+  let shared = "call-shared", "exec-shared" in
+  journal "op-cancelled-a" [ shared ];
+  journal "op-cancelled-b" [ "call-alone", "exec-alone"; shared ];
+  let cancel () =
+    Server_routes_http_keeper_stream.For_testing.on_queued_operation_cancelled ~base_path ~keeper_name
+      ~operations:
+        (List.map (fun id ->
+           operation_record keeper_name (op_id id) (Cancelled { completed_at = 44. }))
+           [ "op-cancelled-a"; "op-cancelled-b"; "op-cancelled-never-ran" ]) in
+  let rows () =
+    Transcript.load ~base_dir:base_path ~keeper_name
+    |> List.map (fun (row : Transcript.chat_message) ->
+      Option.fold ~none:row.content ~some:Ids.Execution_id.to_string row.execution_id) in
+  cancel ();
+  check (list string) "each call that ran has one row" [ "exec-shared"; "exec-alone" ] (rows ());
+  cancel ();
+  check (list string) "cancelling again adds nothing" [ "exec-shared"; "exec-alone" ] (rows ())
 
 (* The process died after a tool answered, and the next start opened the native
    call again. That run restores the call of the cut turn without its execution,
@@ -1419,8 +1473,7 @@ let rows_of_a_stopped_reopened_run ~opened ~first_run_saved =
     save Runs.First_run
       (List.map (fun (call_id, execution) -> read_call call_id (Some execution)) opened);
   let reopened =
-    Runs.run_of_claim ~first_seq ~pending:None
-      ~native_call:(Keeper_native_call.Active (open_native_call ())) in
+    run_of_claim ~native_call:(Keeper_native_call.Active (open_native_call ())) first_seq in
   let calls = [ read_call "call-cut" None; read_call "call-new" (Some "exec-new") ] in
   save reopened calls;
   (* The same write again, as a stop after a saved answer makes it. *)
@@ -2659,6 +2712,10 @@ let () =
             test_words_before_an_approval_leave_room_for_the_answer
         ; test_case "a request cut twice keeps its rows and its answer" `Quick
             test_a_request_cut_twice_keeps_its_rows_and_answer
+        ; test_case "a stored restart still tells the model of a cut run" `Quick
+            test_a_stored_restart_still_tells_the_model_of_a_cut_run
+        ; test_case "a cancelled request keeps the calls of its cut run" `Quick
+            test_a_cancelled_request_keeps_the_calls_of_its_cut_run
         ; test_case "an answered request keeps the calls of its cut run" `Quick
             test_an_answered_request_keeps_the_calls_of_its_cut_run
         ; test_case "a stopped reopened run writes each call once" `Quick

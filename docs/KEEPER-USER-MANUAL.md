@@ -1571,7 +1571,8 @@ The request fails instead, and its line in the chat says so, when:
 A request does not run again when the chat already holds its answer for the
 dashboard or for another Keeper. It has that answer.
 
-To drop a cut request, cancel it in the queue. One that ends the server each time
+To drop a cut request, cancel it in the queue. The chat keeps the MASC tool calls
+that had their results. A request that ends the server each time
 it runs is taken up again after every start, so cancel it or pause the Keeper.
 Once the restart has failed an operation, an interrupted execution that
 holds no native call, checkpoint or Gate approval no longer holds back clearing

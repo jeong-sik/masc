@@ -55,10 +55,6 @@ val create :
 
 val request_id : t -> (Keeper_chat_delivery_identity.Request_id.t, string) result
 
-val keep_calls_of_cut_runs : t -> (unit, string) result
-(** {!Server_keeper_operation_transcript.keep_calls_of_cut_runs} for this run.
-    Call it before the turn, so the calls stand ahead of its own. *)
-
 val write :
   t ->
   ?blocks:Keeper_chat_blocks.chat_block list ->

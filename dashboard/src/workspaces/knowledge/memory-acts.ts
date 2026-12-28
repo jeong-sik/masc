@@ -3,6 +3,7 @@
  * (`POST /api/v1/keepers/:k/memory/act`). The server says which acts it would take now, and only those are offered.
  */
 
+import { useSignal } from '@preact/signals-react'
 import { useState, type SyntheticEvent } from 'react'
 import { authSession, isEpochCurrent, sessionEpoch, type AuthSession } from '../../core/auth'
 import { apiMutate, type ApiError } from '../../core/transport'
@@ -138,19 +139,17 @@ export function useMemoryActs({ canAct, onActed }: {
 }): MemoryActs {
   const epoch = sessionEpoch.value
   const [asked, setAsked] = useState<Asked | null>(null)
-  const [isSending, setIsSending] = useState(false)
+  // Both entry points can run again before React disables the controls.
+  const sending = useSignal(false)
   const [refusal, setRefusal] = useState<string | null>(null)
 
-  const send = async (keeper: string, payload: MemoryRecoveryActPayload) => {
-    if (!isEpochCurrent(epoch) || !canAct(authSession.peek())) return
+  const perform = async (keeper: string, payload: MemoryRecoveryActPayload) => {
     const act = actWords(payload.action)
-    setIsSending(true)
     setRefusal(null)
     const sent = await apiMutate<After>('POST', `/api/v1/keepers/${encodeURIComponent(keeper)}/memory/act`, payload, {
       decode: (raw) => decodeAfter(raw, keeper, payload.action),
     })
     if (!isEpochCurrent(epoch)) return
-    setIsSending(false)
     if (!sent.ok) {
       setRefusal(`${keeper} · ${resolveCopy(act)}: ${refusalWords(sent.error)}`)
       return
@@ -171,9 +170,19 @@ export function useMemoryActs({ canAct, onActed }: {
     await onActed()
   }
 
+  const send = async (keeper: string, payload: MemoryRecoveryActPayload) => {
+    if (sending.peek() || !isEpochCurrent(epoch) || !canAct(authSession.peek())) return
+    sending.value = true
+    try {
+      await perform(keeper, payload)
+    } finally {
+      sending.value = false
+    }
+  }
+
   return {
     mayAct: canAct(authSession.value),
-    isSending,
+    isSending: sending.value,
     refusal,
     asked,
     close: () => setAsked(null),

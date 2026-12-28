@@ -508,6 +508,10 @@ let test_a_text_that_nobody_runs () =
     ; {|cookie: "a=b; c=d"|}, {|cookie: "[REDACTED]"|}
     ; {|Authorization: "Basic eA=="|}, {|Authorization: "Basic [REDACTED]"|}
     ; "X-Api-Key: abcd1234 입니다", "X-Api-Key: [REDACTED] 입니다"
+    ; "X-Api-Key: abc 와 /api/v2, 403", "X-Api-Key: [REDACTED] 와 /api/v2, 403"
+    ; "X-Api-Key: rotate now", "X-Api-Key: [REDACTED] now"
+    ; "x-goog-api-key: PlainText. Next?", "x-goog-api-key: [REDACTED]. Next?"
+    ; "API-Key: a, X-Auth-Token: b", "API-Key: [REDACTED], X-Auth-Token: [REDACTED]"
     ; "Authorization: KakaoAK 1a2b 로 보내요", "Authorization: [REDACTED] 로 보내요"
     ; ( {|curl -H "Authorization: Custom abc" u; run|}
       , {|curl -H "Authorization: [REDACTED]" u; run|} )
@@ -629,7 +633,6 @@ let test_a_text_that_nobody_runs () =
     ; "The gateway drops Authorization: headers on redirects to /login. Turn it off in nginx?"
     ; "Authorization: see https://docs.test/v2/auth"
     ; "Set-Cookie: 만료 30일"
-    ; "X-Api-Key: rotate now"
     ; "interface A { authorization: string; cookie: sessionCookie }"
     ; {|"cookie": "^0.7.1",|}
     ; "  tough-cookie: 6.0.1"

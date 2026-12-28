@@ -175,6 +175,13 @@ val brought_back :
 
 (** {1 Changes} *)
 
+val beside :
+  Radio_store_database.t -> channel:string -> author:string -> Radio_store_copy.t ->
+  (string option, string) result
+(** The id of the latest turn with the same host and guest, only if
+    that guest has answered and still shares the answer for review.
+    A later, ineligible turn blocks all earlier turns. *)
+
 val add :
   Radio_store_database.writing -> id:string -> channel:string -> author:string -> programme:string ->
   context:(string * Yojson.Safe.t) list -> Radio_store_copy.t -> at:float -> (kept, string) result

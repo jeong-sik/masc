@@ -693,3 +693,56 @@ Proof.
   destruct H as [_ [_ [O _]]]. unfold outstanding in O.
   destruct (sc_state (an_script a)); try discriminate; auto.
 Qed.
+
+(** A prepared answer has not aired. The stored revision points to
+    one invitation. Recheck the guest's current consent on the last
+    turn before giving the answer to this editor. *)
+Definition editing (invited latest : bool) (s : script) : bool :=
+  match sc_state s with
+  | In_review => invited && latest
+  | _ => false
+  end.
+
+Definition review_turn (invited latest live : bool) (s : script)
+    (stored shared : option string) : option string :=
+  match stored with
+  | None => None
+  | Some id =>
+      if editing invited latest s && live && equals id shared
+      then Some id else None
+  end.
+
+Theorem only_the_invited_editor_sees_the_current_notes :
+  forall invited latest s,
+    editing invited latest s = true ->
+    invited = true /\ latest = true /\ sc_state s = In_review.
+Proof.
+  intros invited latest s H. unfold editing in H.
+  destruct (sc_state s); try discriminate.
+  apply andb_true_iff in H. destruct H as [I L]. now repeat split.
+Qed.
+
+Theorem only_the_same_shared_turn_is_opened :
+  forall invited latest live s stored shared id,
+    review_turn invited latest live s stored shared = Some id ->
+    editing invited latest s = true /\ live = true /\
+    stored = Some id /\ shared = Some id.
+Proof.
+  intros invited latest live s [saved|] shared id H;
+    unfold review_turn in H; try discriminate.
+  destruct (editing invited latest s && live && equals saved shared)
+    eqn:E; try discriminate.
+  injection H as same. subst id.
+  rewrite !andb_true_iff in E. destruct E as [[A B] C].
+  unfold equals in C. destruct shared as [last|]; try discriminate.
+  apply String.eqb_eq in C. subst last. now repeat split.
+Qed.
+
+Theorem a_withdrawn_share_cannot_be_reopened :
+  forall invited latest live s stored,
+    review_turn invited latest live s stored None = None.
+Proof.
+  intros invited latest live s [saved|]; cbn [review_turn equals].
+  - now rewrite andb_false_r.
+  - reflexivity.
+Qed.

@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import asyncio
+import shutil
 import sys
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -15,6 +17,8 @@ from studio_stream import IN_USE, NOT_LIVE, PICTURE_TIMEOUT
 SEND = "/studio/publish?ch="
 WATCH = "/studio/watch?ch="
 STATUS = "/studio/status?ch=main"
+PROGRAM = "/studio/program?ch=main"
+PICTURE = "/studio/program/now?ch=main"
 # Opaque frame boundaries for the wire tests. radio_studio_browser uses
 # real canvas JPEGs, decoded on a second browser context.
 FIRST = b"\xff\xd8\xffone\xff\xd9"
@@ -44,7 +48,8 @@ class LocalStudio(receiver.StationCase):
     async def test_console_never_crosses_a_proxy_even_when_its_authority_is_local(self) -> None:
         self.assertEqual((await self.local.get("/studio")).status, 200)
         for header in ("Forwarded", "X-Forwarded-Host", "X-Forwarded-For", "CF-Connecting-IP"):
-            for path in ("/studio", "/studio/art.js", STATUS, SEND + "main", WATCH + "main"):
+            for path in ("/studio", "/studio/art.js", STATUS, SEND + "main", WATCH + "main",
+                         PROGRAM, PICTURE, "/studio/auto/director.mjs"):
                 self.assertEqual((await self.local.get(path, headers={header: "localhost"})).status, 404)
         relay = await self.start(receiver.build_receiver(
             origin=self.origin, port=self.port, data=self.home, serve_site=True,
@@ -53,11 +58,69 @@ class LocalStudio(receiver.StationCase):
         info = await (await relay.get("/station", headers=headers)).json()
         self.assertNotIn("studio", info["capabilities"])
         self.assertNotIn("live_voice", info["capabilities"])
-        self.assertEqual((await relay.get("/studio", headers=headers)).status, 404)
+        for path in ("/studio", PROGRAM, PICTURE, "/studio/auto/booth.mjs"):
+            self.assertEqual((await relay.get(path, headers=headers)).status, 404)
         await self.publish(receiver.RADIO)
         public = receiver.TestClient(self.station)
         self.addAsyncCleanup(public.close)
-        self.assertEqual((await public.get(STATUS, headers={"Host": "radio.example"})).status, 404)
+        for path in (STATUS, PROGRAM, PICTURE):
+            self.assertEqual((await public.get(path, headers={"Host": "radio.example"})).status, 404)
+
+    async def test_program_is_current_channel_only_and_cannot_claim_the_sender(self) -> None:
+        for route in ("/studio/program", "/studio/program/now"):
+            for query in ("", "?ch=", "?ch=missing", "?ch=main&ch=cinema"):
+                self.assertEqual((await self.local.get(route + query)).status, 400)
+        self.assertEqual((await self.local.post(PICTURE)).status, 405)
+        current = self.store.enqueue_segment(
+            kind=SegmentKind.TRACK, duration=45, speaker="host-a", title="Open window",
+            text="Do not display this script", now=self.at,
+        )
+        self.store.start_segment(current["id"], self.at)
+        upcoming = self.store.enqueue_segment(
+            kind=SegmentKind.TRACK, duration=60, speaker="host-a", title="Next song", now=self.at,
+        )
+        self.assertEqual((await self.local.get(PROGRAM)).status, 200)
+        picture = await (await self.local.get(PICTURE)).json()
+        self.assertEqual(picture["title"], current["title"])
+        self.assertEqual(picture["kind"], SegmentKind.TRACK)
+        self.assertEqual(picture["until"], self.at + 45)
+        for key in ("next", "next_show", "segment", "text", "audio_url", "viewers", "occupied"):
+            self.assertNotIn(key, picture)
+        other = await (await self.local.get("/studio/program/now?ch=cinema")).json()
+        self.assertEqual(other["channel"], "cinema")
+        self.assertIsNone(other["title"])
+        status = await (await self.local.get(STATUS)).json()
+        self.assertTrue(status["auto_scenes"])
+        self.assertFalse(status["occupied"])
+        publisher = await self.connect(SEND + "main")
+        first = await publisher.receive_json()
+        self.assertEqual(first["viewers"], 0)
+        self.assertEqual(first["programme"]["segment"], current["id"])
+        self.at += 45
+        self.assertIsNone((await (await self.local.get(PICTURE)).json())["title"])
+        self.assertEqual([s["id"] for s in self.store.queued_segments("main")], [upcoming["id"]])
+
+    async def test_absent_or_incomplete_scene_bundle_keeps_manual_publishing(self) -> None:
+        for omitted in ("auto_scenes", "booth.mjs"):
+            root = self.root / omitted
+            shutil.copytree(receiver.RADIO / "site", root, ignore=shutil.ignore_patterns(omitted))
+            port = receiver.unused_port()
+            origin = f"http://127.0.0.1:{port}"
+            with patch.object(receiver.web_module, "SITE_DIR", root):
+                app = receiver.build_app(
+                    self.store, self.config, receiver.TrackSearcher(self.store, allow_youtube=False),
+                    self.air, allowed_origin=origin, local_only=True,
+                )
+                async with receiver.TestClient(receiver.TestServer(app, port=port)) as client:
+                    self.assertFalse((await (await client.get(STATUS)).json())["auto_scenes"])
+                    for path in (PROGRAM, PICTURE, "/studio/auto/director.mjs"):
+                        self.assertEqual((await client.get(path)).status, 404)
+                    for path in ("/studio", "/studio/sources.mjs", "/studio/frame.mjs"):
+                        self.assertEqual((await client.get(path)).status, 200)
+                    async with client.ws_connect(SEND + "main", origin=origin) as sender:
+                        await sender.receive_json()
+                        await sender.send_bytes(FIRST)
+                        self.assertEqual((await sender.receive_json())["accepted"], 1)
 
     async def test_only_same_origin_sockets_on_a_declared_channel(self) -> None:
         for role in (SEND, WATCH):

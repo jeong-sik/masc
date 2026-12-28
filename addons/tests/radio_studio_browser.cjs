@@ -2,6 +2,7 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
 const path = require("node:path");
+const autoScenes = require("./radio_auto_scenes.cjs");
 const dashboard = require("node:module").createRequire(path.resolve(__dirname, "../../dashboard/package.json"));
 const { chromium } = dashboard("playwright");
 const [origin, screens] = process.argv.slice(2);
@@ -277,6 +278,7 @@ async function run() {
       catch (error) { failures.push(error); }
     }
     if (failures.length) throw new AggregateError(failures, "Studio scenarios failed");
+    await autoScenes({ browser, origin, capture });
   } finally {
     await browser.close();
   }

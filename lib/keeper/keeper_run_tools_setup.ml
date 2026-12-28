@@ -522,7 +522,8 @@ let prepare_agent_setup
              [ "error_kind", `String "keeper_attached_tool_allow_unnamed"
              ; "tool", `String name
              ])
-        "The profile allows an attached tool this turn does not offer")
+        "The profile allows an attached tool this turn does not offer. If masc cannot use the tool, \
+         refreshing the service's tool list logs why.")
     identity_allow.Keeper_identity_tool_allow.unnamed;
   let turn_model_visible_descriptors =
     Keeper_capability_surface.descriptors capability_surface

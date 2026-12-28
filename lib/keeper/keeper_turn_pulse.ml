@@ -515,14 +515,20 @@ let seed_from_decision_log ?(now = Time_compat.now ()) ~config ~keeper_name () =
 
 (* Reading and parsing one Keeper's logs keeps a pool domain busy. The Keepers
    begin their first turns while this runs, and their work goes through the
-   same pool, so the seed leaves part of it free. *)
+   same pool, so the seed leaves a domain free where the pool has several. *)
 let seed_max_fibers = 3
+
+let seed_fibers () =
+  match Domain_pool_ref.domain_count_opt () with
+  | Some domains -> Int.max 1 (Int.min seed_max_fibers (domains - 1))
+  | None -> 1
+;;
 
 let seed_all_from_decision_logs ?(now = Time_compat.now ()) ~config () =
   match Keeper_meta_store.keeper_names_result config with
   | Ok names ->
     Eio.Fiber.List.iter
-      ~max_fibers:seed_max_fibers
+      ~max_fibers:(seed_fibers ())
       (fun keeper_name -> seed_from_decision_log ~now ~config ~keeper_name ())
       names
   | Error _ -> ()

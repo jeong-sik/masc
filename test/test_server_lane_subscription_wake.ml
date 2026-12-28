@@ -498,6 +498,31 @@ let private_producer_emits_no_wake () =
     check int "foreign private producer wakes nobody" 0 (List.length outcomes);
     check int "0 pending wakes for foreign private producer" 0 (active_wake_count config))
 
+(* While the authorization log cannot be trusted, nobody's access is judged.
+   That takes no access away, so the wake that waits stays, and the list of
+   subscriptions is refused, not empty. *)
+let an_unjudged_access_withdraws_nothing () =
+  with_workspace (fun config ->
+    let scan () =
+      Wake.For_testing.enqueue_due_wakes_detailed
+        ~now:1_780_000_000.0 ~runner_tick_sec:15.0 ~config ()
+    in
+    write_producer config "inst-1" 1;
+    save_subs config [sub_json ~keeper:"researcher" ~wake:true];
+    check int "one outcome" 1 (scan () |> ok |> List.length);
+    check int "one wake waits" 1 (active_wake_count config);
+    Masc_test_rbac_fixture.with_unreadable_zone (fun () ->
+      check bool "the scan says that it could not tell" true (Result.is_error (scan ()));
+      check bool "the subscriptions are refused" true
+        (match
+           Sub.handle ~keeper_caller:Keeper_access.Operator_keeper_turn
+             ~access:Lane_addon_sources.Operator_configuration ~config ~caller:"operator"
+             (`Assoc ["operation", `String "inspect"])
+         with
+         | Error (Sub.Authorization_unread _) -> true
+         | Error (Sub.Policy_rejected _ | Sub.Request_rejected _) | Ok _ -> false));
+    check int "the wake still waits" 1 (active_wake_count config))
+
 let () =
   run "Server lane subscription wake"
     [ "schedule wake dispatch",
@@ -507,5 +532,7 @@ let () =
           failed_wake_blocks_duplicate_generations_until_keeper_recreated
       ; test_case "respects keeper read visibility for private producers" `Quick
           private_producer_emits_no_wake
+      ; test_case "an access that nobody can judge withdraws nothing" `Quick
+          an_unjudged_access_withdraws_nothing
       ]
     ]

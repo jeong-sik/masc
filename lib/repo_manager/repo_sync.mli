@@ -45,6 +45,6 @@ val sync_all :
   now:int64 ->
   ((repository * (advance_outcome, string) result) list, string) result
 (** [sync_all ~base_path ~now] loads the repositories whose row can be read,
-    syncs each one that {!should_sync}, and returns those with what
-    {!sync_repository} answered. A row that cannot be read is logged. [Error]
+    syncs each one that {!should_sync} when its turn comes, and returns those
+    with how their sync ended. A row that cannot be read is logged. [Error]
     is a catalog that could not be read as a whole. *)

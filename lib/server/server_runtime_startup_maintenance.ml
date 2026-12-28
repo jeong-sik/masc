@@ -1212,6 +1212,16 @@ let sweep_stale_current_tasks ~base_path =
        { base_report with failed = base_report.failed + 1 })
 ;;
 
+let remove_command_output_files ~base_path =
+  let directory = Keeper_execute_output_files.capture_directory ~base_path in
+  try Fs_compat.remove_tree directory with
+  | (Sys_error _ | Unix.Unix_error _) as exn ->
+    Log.Server.warn
+      "the command output an earlier server left in %s could not be removed: %s"
+      directory
+      (Local_io_failure.detail exn)
+;;
+
 (* Not in the systhread below: the folders' lock is a fiber's. *)
 let sweep_antigravity_folders ~config_dir ~base_path =
   let warn path detail =

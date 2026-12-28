@@ -241,7 +241,20 @@ let warn_uncertain ~keeper_name ~volume ~observed_at ~detail =
     keeper_name volume observed_at detail
 ;;
 
-let report ~notices ~post ~keeper_name ~(volume : Watch.volume)
+(* Boot makes the build volume again each time and the work volume only once, so
+   a work volume that is missing after the Keeper ran on one is a loss. *)
+let report_absent ~last_work_volume ~keeper_name (volume : Watch.volume) =
+  match volume.kind, last_work_volume ~keeper_name with
+  | Watch.Work, Some last ->
+    Log.Server.warn
+      "keeper volume gone keeper=%s volume=%s: the Keeper last ran on %s, and the next boot \
+       starts on an empty volume"
+      keeper_name volume.name last
+  | Watch.Work, None | Watch.Build, (Some _ | None) ->
+    Log.Server.info "keeper volume absent keeper=%s volume=%s" keeper_name volume.name
+;;
+
+let report ~notices ~post ~last_work_volume ~keeper_name ~(volume : Watch.volume)
     ~previous (observation : Watch.observation) =
   let entry =
     match Hashtbl.find_opt notices.by_volume volume.name with
@@ -313,19 +326,18 @@ let report ~notices ~post ~keeper_name ~(volume : Watch.volume)
          }
      | None ->
        (match failure with
-        | Watch.Volume_absent ->
-          Log.Server.info "keeper volume absent keeper=%s volume=%s" keeper_name volume.name
+        | Watch.Volume_absent -> report_absent ~last_work_volume ~keeper_name volume
         | Watch.Inspect_refused _ | Watch.Inspect_unparsed _ | Watch.Image_unreadable _ ->
           Log.Server.warn
             "keeper volume filesystem unread keeper=%s volume=%s: %s"
             keeper_name volume.name (Watch.failure_to_string failure)))
 ;;
 
-let observe_volume ~notices ~now ~inspect ~read_image ~post
+let observe_volume ~notices ~now ~inspect ~read_image ~post ~last_work_volume
     ~keeper_name (volume : Watch.volume) =
   try
     let previous, observation = Watch.observe ~now:(now ()) ~inspect ~read_image ~volume:volume.name in
-    report ~notices ~post ~keeper_name ~volume ~previous observation
+    report ~notices ~post ~last_work_volume ~keeper_name ~volume ~previous observation
   with
   | Eio.Cancel.Cancelled _ as exn -> raise exn
   | exn ->
@@ -360,7 +372,21 @@ let workspace_volumes ~(config : Workspace.config) ~now ~probe () =
       projections
 ;;
 
-let sweep ~notices ~now ~inspect ~read_image ~post ~warn_uncertain ~volumes =
+let last_work_volume ~base_path ~keeper_name =
+  match Keeper_microvm_volume_record.load ~base_path ~keeper_name with
+  | Ok record ->
+    Option.bind
+      (Keeper_microvm_volume_record.of_this_folder ~base_path record)
+      (fun (record : Keeper_microvm_volume_record.t) ->
+         Option.map
+           (fun (used : Keeper_microvm_volume_record.used) -> used.volume)
+           record.used)
+  | Error _ ->
+    (* The volumes could not have been named either, and that is logged. *)
+    None
+;;
+
+let sweep ~notices ~now ~inspect ~read_image ~post ~last_work_volume ~warn_uncertain ~volumes =
   (* A3-2b: the sweep reads the workspace's own durable Keeper metadata and its
      volumes; it never walks a per-person home, so a multi-account host runs it
      too. *)
@@ -385,7 +411,8 @@ let sweep ~notices ~now ~inspect ~read_image ~post ~warn_uncertain ~volumes =
          match
            List.iter
              (fun (keeper_name, volume) ->
-                observe_volume ~notices ~now ~inspect ~read_image ~post ~keeper_name volume)
+                observe_volume ~notices ~now ~inspect ~read_image ~post ~last_work_volume
+                  ~keeper_name volume)
              (volumes ())
          with
          | () -> warn_unknown ()
@@ -422,8 +449,9 @@ let start ~sw ~clock ~config =
                ~volume_name
                ~timeout_sec:(Env_config_sandbox.Shell_timeout.timeout_sec ~bucket:Io ()))
          in
-         sweep ~notices ~now ~inspect:batch_inspect ~read_image ~post ~warn_uncertain
-           ~volumes:(workspace_volumes ~config ~now ~probe);
+         sweep ~notices ~now ~inspect:batch_inspect ~read_image ~post
+           ~last_work_volume:(last_work_volume ~base_path:config.Workspace.base_path)
+           ~warn_uncertain ~volumes:(workspace_volumes ~config ~now ~probe);
          Eio.Time.sleep clock (Env_config_runtime_services.Timeouts.maintenance_pulse_interval_sec ());
          tick ()
        in

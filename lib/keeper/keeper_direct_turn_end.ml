@@ -12,7 +12,8 @@ type run =
   ; repetition : Keeper_repetition_scope.Execution.t
   ; asked_approvals : string list
   ; deferred_lane : Keeper_walk_order.deferred_runtime_lane option
-  ; failure_release_at : float option
+  ; lane_terminal_error : Keeper_lane_walk.lane_terminal_error option
+  ; runtime_attempt_errors : Keeper_unified_turn_types.runtime_attempt_error list
   ; last_checkpoint : (Keeper_turn_history.snapshot, string) result option
   ; asked_to_start_over : bool
   }
@@ -75,9 +76,10 @@ let commit_spend turn =
 let close turn { outcome; failed_with } =
   let meta = commit_spend turn in
   Option.iter
-    (Keeper_unified_turn_failure.record_chat_turn_failure
-       ?failure_release_at:turn.run.failure_release_at ~config:turn.config ~meta:turn.start.meta
-       ~deferred_runtime_lane:turn.run.deferred_lane)
+    (Keeper_unified_turn_failure.record_chat_turn_failure ~config:turn.config
+       ~meta:turn.start.meta ~deferred_runtime_lane:turn.run.deferred_lane
+       ~lane_terminal_error:turn.run.lane_terminal_error
+       ~runtime_attempt_errors:turn.run.runtime_attempt_errors)
     failed_with;
   turn.restore_keepalive meta;
   outcome

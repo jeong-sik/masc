@@ -115,20 +115,22 @@ let record_failure_observation
   Keeper_registry.set_failure_reason ~base_path meta.name (Some reason)
 ;;
 
-(* The chat lane's failed turn. Its lane names no failed candidate, so the
-   cause carries no runtime id and no other candidate's cause. *)
 let record_chat_turn_failure
-      ?failure_release_at
       ~config
       ~(meta : Keeper_meta_contract.keeper_meta)
       ~deferred_runtime_lane
+      ~(lane_terminal_error : Keeper_lane_walk.lane_terminal_error option)
+      ~runtime_attempt_errors
       err
   =
   let rest =
     match Keeper_meta_contract.runtime_route ~keeper_name:meta.name with
     | Ok assignment_id ->
       rest_of_turn_failure
-        ?failure_release_at
+        ?failure_release_at:
+          (Option.bind lane_terminal_error
+             (fun (terminal : Keeper_lane_walk.lane_terminal_error) ->
+                terminal.failure_release_at))
         ~keeper_name:meta.name
         ~now:(Time_compat.now ())
         ~assignment_id
@@ -148,6 +150,9 @@ let record_chat_turn_failure
       ~terminal_reason:(Keeper_turn_terminal.of_failure err)
       ~err
       ~error_text
-      ~walk_causes:""
-      ~terminal_error_origin:Keeper_unified_turn_types.Terminal_error_not_from_a_candidate
+      ~walk_causes:
+        (Keeper_unified_turn_types.walk_causes_prefix
+           ~lane_terminal_error ~runtime_attempt_errors)
+      ~terminal_error_origin:
+        (Keeper_unified_turn_types.terminal_error_origin lane_terminal_error)
 ;;

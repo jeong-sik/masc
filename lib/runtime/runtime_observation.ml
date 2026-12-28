@@ -248,9 +248,11 @@ let execution_evidence_to_json = function
   | Uncaptured_failure error ->
     `Assoc ["status", `String "uncaptured_failure"; "error_message", `String error]
 
-(* The adapter or the pipeline warns when an execution fails, and the turn's own
-   line names the attempts when none answered. The two rows below tie an outcome
-   to its observation, so they are INFO, like the execution terminal above. *)
+(* The two rows below tie an outcome to its observation, so they are INFO, like
+   the execution terminal above. Most failures have a warning of their own, from
+   the adapter or the pipeline, and the turn names its attempts when none
+   answered. A spent quota or a lost connection that the next model made up for
+   may have this row alone. *)
 let observe_uncaptured_failure ~runtime_id ?keeper_name ?turn_id ~error () =
   let observation_id = Agent_core.Event_bus.fresh_id () in
   let execution_evidence = Uncaptured_failure error in

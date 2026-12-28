@@ -1351,7 +1351,10 @@ let run_keeper_cycle
                         ~terminal_reason
                         ~err
                         ~error_text:e_str
-                        ~walk_causes:(walk_causes_prefix turn_state)
+                        ~walk_causes:
+                          (walk_causes_prefix
+                             ~lane_terminal_error:turn_state.lane_terminal_error
+                             ~runtime_attempt_errors:turn_state.runtime_attempt_errors)
                         ~terminal_error_origin:runtime_attribution.terminal_error_origin;
                       Error err
                   in

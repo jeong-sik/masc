@@ -160,12 +160,13 @@ function renderPulseKeeperErrorDetail(row: PulseKeeperRow) {
   const hasBlocker = row.runtime_blocker_summary != null
   const rest = row.runtime_path_rest?.status === 'resting' ? row.runtime_path_rest : null
   const hasIssue = row.directory_issue != null
+  const hasBootRefusal = row.boot_refusal !== null
   const hasLane = laneFailures.length > 0
   const hasLast = row.last_failure != null
   const action = keeperOperatorAction(row)
   const next = action?.kind === EFFECT_REVIEW ? EFFECT_REVIEW_STEP : row.next_action
   const hasAction = action !== null || next != null
-  const hasAny = hasBlocker || rest !== null || hasIssue || hasLane || hasLast || hasAction
+  const hasAny = hasBootRefusal || hasBlocker || rest !== null || hasIssue || hasLane || hasLast || hasAction
   const hasRawDiag =
     row.runtime_blocker_signature != null
     || laneFailures.some((f) =>
@@ -201,6 +202,9 @@ function renderPulseKeeperErrorDetail(row: PulseKeeperRow) {
       ${hasAny
         ? html`
           <div className="pulse-keeper-error-body">
+            ${row.boot_refusal && html`
+              <div className="pulse-keeper-error-row"><strong>켜지 못한 까닭</strong>: ${row.boot_refusal}</div>
+            `}
             ${row.runtime_blocker_summary && html`
               <div className="pulse-keeper-error-row">
                 <strong>차단 사유</strong>: ${row.runtime_blocker_summary}

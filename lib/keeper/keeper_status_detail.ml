@@ -806,7 +806,6 @@ let handle_keeper_status_config ~keeper_caller ~(config : Workspace.config) ~(ag
            ("active_model", `Null);
            ("disposition", Json_encode.string_opt disposition);
            ("disposition_reason", Json_encode.string_opt disposition_reason);
-           ("next_model_hint", `Null);
            ("runtime_runtime_metrics", runtime_runtime_metrics);
            ("sandbox_profile",
              `String (sandbox_profile_to_string m.sandbox_profile));

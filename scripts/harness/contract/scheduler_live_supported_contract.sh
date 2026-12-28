@@ -2,7 +2,6 @@
 set -euo pipefail
 
 : "${MCP_URL:=http://127.0.0.1:8935/mcp}"
-: "${BASE_PATH:?BASE_PATH must be set by run_all.sh}"
 : "${AGENT_NAME:=${MCP_AGENT_NAME:-scheduler-live-supported-harness}}"
 : "${MCP_SESSION_ID:=}"
 export MCP_SESSION_ID
@@ -20,23 +19,6 @@ DUE_AT_UNIX="$((NOW_UNIX + INTERVAL_SEC))"
 SCHEDULE_JSON="$(mcp_mktemp_file "masc-scheduler-live-supported-schedule" ".json")"
 AUTH_HEADER_FILE=""
 CREATED_SCHEDULE_ID=""
-
-canonical_base="$(cd "$BASE_PATH" && pwd -P)"
-canonical_tmp_root="$(cd "${TMPDIR:-/tmp}" && pwd -P)"
-case "$canonical_base" in
-  "$canonical_tmp_root"/*) ;;
-  *)
-    if [[ "${SCHEDULER_LIVE_SUPPORTED_ALLOW_PERSISTENT_BASE:-0}" != "1" ]]; then
-      echo \
-        "FAIL: scheduler live supported contract refuses non-temp BASE_PATH=${canonical_base}" \
-        >&2
-      echo \
-        "Set SCHEDULER_LIVE_SUPPORTED_ALLOW_PERSISTENT_BASE=1 only for an intentional persistent-base run." \
-        >&2
-      exit 1
-    fi
-    ;;
-esac
 
 cleanup() {
   local status=$?

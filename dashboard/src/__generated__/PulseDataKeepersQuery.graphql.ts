@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<6f6764f3b6a5aed8b973f88a3f4c23e1>>
- * @relayHash 846d23569488e1468a3b5d4fbfaa95a1
+ * @generated SignedSource<<e138f7be10f7c520c48fa895ad95cf41>>
+ * @relayHash dde55dac06fa9c499204f04eafabc435
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID 809ca2bf552dfc653c4948254327b33162a97dd0d185f2d53966419225970b38
+// @relayRequestID 2b3931307dcbd8cb732444693ebc1a3ae0ecf3a88cb109a87c1429763a89f468
 
 import { ConcreteRequest } from 'relay-runtime';
 export type KeeperAttentionState = "BLOCKED" | "CLEAR" | "RETRYING" | "%future added value";
@@ -27,6 +27,7 @@ export type PulseDataKeepersQuery$data = {
           readonly state: KeeperAttentionState;
           readonly summary: string | null | undefined;
         };
+        readonly bootRefusal: string | null | undefined;
         readonly keepaliveRunning: boolean;
         readonly phase: string;
         readonly status: string;
@@ -36,6 +37,7 @@ export type PulseDataKeepersQuery$data = {
           readonly state: KeeperAttentionState;
           readonly summary: string | null | undefined;
         };
+        readonly bootRefusal: string | null | undefined;
         readonly context: {
           readonly contextMax: number | null | undefined;
           readonly contextRatio: number | null | undefined;
@@ -197,6 +199,13 @@ v8 = {
 v9 = {
   "alias": null,
   "args": null,
+  "kind": "ScalarField",
+  "name": "bootRefusal",
+  "storageKey": null
+},
+v10 = {
+  "alias": null,
+  "args": null,
   "concreteType": null,
   "kind": "LinkedField",
   "name": "observation",
@@ -315,6 +324,7 @@ v9 = {
           "name": "runtimeBlockerSignature",
           "storageKey": null
         },
+        (v9/*:: as any*/),
         {
           "alias": null,
           "args": null,
@@ -522,7 +532,8 @@ v9 = {
         (v3/*:: as any*/),
         (v4/*:: as any*/),
         (v5/*:: as any*/),
-        (v8/*:: as any*/)
+        (v8/*:: as any*/),
+        (v9/*:: as any*/)
       ],
       "type": "KeeperRosterDeclared",
       "abstractKey": null
@@ -590,7 +601,7 @@ return {
             "plural": true,
             "selections": [
               (v2/*:: as any*/),
-              (v9/*:: as any*/)
+              (v10/*:: as any*/)
             ],
             "storageKey": null
           }
@@ -624,7 +635,7 @@ return {
             "plural": true,
             "selections": [
               (v2/*:: as any*/),
-              (v9/*:: as any*/),
+              (v10/*:: as any*/),
               {
                 "alias": null,
                 "args": null,
@@ -641,16 +652,16 @@ return {
     ]
   },
   "params": {
-    "cacheID": "846d23569488e1468a3b5d4fbfaa95a1",
-    "id": "809ca2bf552dfc653c4948254327b33162a97dd0d185f2d53966419225970b38",
+    "cacheID": "dde55dac06fa9c499204f04eafabc435",
+    "id": "2b3931307dcbd8cb732444693ebc1a3ae0ecf3a88cb109a87c1429763a89f468",
     "metadata": {},
     "name": "PulseDataKeepersQuery",
     "operationKind": "query",
-    "text": "query PulseDataKeepersQuery(\n  $fresh: Boolean\n) {\n  keepers(fresh: $fresh) {\n    members {\n      name\n      observation {\n        __typename\n        ... on KeeperRosterReady {\n          status\n          phase\n          health\n          paused\n          keepaliveRunning\n          runtimeId\n          meta {\n            sandboxProfile\n          }\n          context {\n            contextRatio\n            contextTokens\n            contextMax\n            provenance\n            estimatedContextRatio\n            metricsUnavailableReason\n          }\n          nextAction\n          attention {\n            state\n            summary\n          }\n          runtimeBlockerSummary\n          runtimeBlockerSignature\n          runtimePathRest {\n            status\n            runtimeId\n            releaseAt\n            releaseBasis\n          }\n          operatorDisposition\n          operatorDispositionReason\n          failingSince\n          turnFailureStreak {\n            count\n            since\n          }\n          runtimeLaneObservationJson\n          lastFailure {\n            cause\n            atUnix\n          }\n          recentTurns {\n            knownSince\n            slots {\n              startsAt\n              ok\n              rested\n              failed\n              scheduled\n              reacted\n              chat\n              own\n              unknown\n            }\n          }\n        }\n        ... on KeeperRosterDeclared {\n          status\n          phase\n          keepaliveRunning\n          attention {\n            state\n            summary\n          }\n        }\n        ... on KeeperRosterUnreadable {\n          keepaliveRunning\n          effectiveMetaError {\n            message\n          }\n          persistedMeta {\n            sandboxProfile\n          }\n        }\n      }\n      id\n    }\n  }\n}\n"
+    "text": "query PulseDataKeepersQuery(\n  $fresh: Boolean\n) {\n  keepers(fresh: $fresh) {\n    members {\n      name\n      observation {\n        __typename\n        ... on KeeperRosterReady {\n          status\n          phase\n          health\n          paused\n          keepaliveRunning\n          runtimeId\n          meta {\n            sandboxProfile\n          }\n          context {\n            contextRatio\n            contextTokens\n            contextMax\n            provenance\n            estimatedContextRatio\n            metricsUnavailableReason\n          }\n          nextAction\n          attention {\n            state\n            summary\n          }\n          runtimeBlockerSummary\n          runtimeBlockerSignature\n          bootRefusal\n          runtimePathRest {\n            status\n            runtimeId\n            releaseAt\n            releaseBasis\n          }\n          operatorDisposition\n          operatorDispositionReason\n          failingSince\n          turnFailureStreak {\n            count\n            since\n          }\n          runtimeLaneObservationJson\n          lastFailure {\n            cause\n            atUnix\n          }\n          recentTurns {\n            knownSince\n            slots {\n              startsAt\n              ok\n              rested\n              failed\n              scheduled\n              reacted\n              chat\n              own\n              unknown\n            }\n          }\n        }\n        ... on KeeperRosterDeclared {\n          status\n          phase\n          keepaliveRunning\n          attention {\n            state\n            summary\n          }\n          bootRefusal\n        }\n        ... on KeeperRosterUnreadable {\n          keepaliveRunning\n          effectiveMetaError {\n            message\n          }\n          persistedMeta {\n            sandboxProfile\n          }\n        }\n      }\n      id\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "4be709085ad9f1bd87bb4a1002e25fb2";
+(node as any).hash = "85c85dbc20e86ece566906ace88cbfd0";
 
 export default node;

@@ -68,12 +68,15 @@ val unread_wake_candidates : config:Workspace.config -> (wake_candidate list, st
     came since the last call, and the acknowledged one to compare them with.
     Each subscription is evaluated under its Keeper's own read authority.
     Unauthorized, stopped, or unreadable producers are skipped individually
-    without masking healthy ones. *)
+    without masking healthy ones. [Error] when nobody's access can be judged
+    ({!Authorization_unread}). *)
 val active_wake_subscription_keys : config:Workspace.config -> (string list, string) result
 (** Deterministic 4-tuple {!key} values for currently configured subscriptions
     with [wake = true] whose subscribing Keeper resolves to a readable turn
     caller. Used to withdraw stale pending wakes when [wake] is disabled, a
-    subscription is removed, or Keeper authority is revoked. *)
+    subscription is removed, or Keeper authority is revoked. [Error] when
+    nobody's access can be judged ({!Authorization_unread}), which withdraws
+    none. *)
 val configured : config:Workspace.config -> (subscription list, string) result
 (** The saved subscriptions, in the file's order, for a screen that shows who
     subscribes to what. It reads the subscription file and nothing else: no

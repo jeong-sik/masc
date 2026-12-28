@@ -471,24 +471,31 @@ let sub_board_slugs ~base_path =
     (Board.reload_sub_boards store)
 
 let schedule_targets config ~reader =
-  Result.map
-    (fun (state : Schedule_store.state) ->
-      List.filter_map
-        (fun (row : Schedule_domain.schedule_request) ->
-          if Schedule_domain.is_terminal row.status then None
-          else
-            match Schedule_payload_projection.delivery_of_payload
-                    (Schedule_domain.payload_to_yojson row.payload) with
-            | Ok Schedule_supported_kinds.Keeper_wake_to_patchbay ->
-                if Tool_schedule.schedule_readable_by ~config ~caller:reader row then
-                  Some (row.schedule_id, Schedule_payload_projection.wake_keeper_name row)
-                else None
-            | Ok (Schedule_supported_kinds.Keeper_wake_to_queue
-                 | Schedule_supported_kinds.Keeper_wake_to_receipt)
-            | Error _ -> None)
-        state.schedules
-      |> List.sort (fun (left, _) (right, _) -> String.compare left right))
-    (Schedule_store.read_state_result config)
+  let open Result.Syntax in
+  let* state =
+    Schedule_store.read_state_result config
+    |> Result.map_error Schedule_store.read_error_to_string
+  in
+  let* readable =
+    List.filter
+      (fun (row : Schedule_domain.schedule_request) ->
+        (not (Schedule_domain.is_terminal row.status))
+        &&
+        match Schedule_payload_projection.delivery_of_payload
+                (Schedule_domain.payload_to_yojson row.payload) with
+        | Ok Schedule_supported_kinds.Keeper_wake_to_patchbay -> true
+        | Ok (Schedule_supported_kinds.Keeper_wake_to_queue
+             | Schedule_supported_kinds.Keeper_wake_to_receipt)
+        | Error _ -> false)
+      state.schedules
+    |> Tool_schedule.readable_schedules ~config ~caller:reader
+  in
+  Ok
+    (List.map
+       (fun (row : Schedule_domain.schedule_request) ->
+         (row.schedule_id, Schedule_payload_projection.wake_keeper_name row))
+       readable
+    |> List.sort (fun (left, _) (right, _) -> String.compare left right))
 
 let patchbay_schedules config ~reader =
   Result.map (List.map fst) (schedule_targets config ~reader)

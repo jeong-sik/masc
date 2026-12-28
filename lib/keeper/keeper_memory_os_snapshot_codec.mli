@@ -8,7 +8,15 @@ val source_of_json :
   Yojson.Safe.t ->
   (Keeper_memory_os_current_types.source, Keeper_memory_os_types.wire_error) result
 
-val change_to_json : Keeper_memory_os_current_types.change -> Yojson.Safe.t
+val change_json :
+  added:Keeper_memory_os_types.fact list ->
+  removed:Keeper_memory_os_types.fact list ->
+  retained:int option ->
+  invalidated:Keeper_memory_os_current_types.support_invalidation list ->
+  Yojson.Safe.t
+(** The JSON of a change. [retained] is [null] where the count of the facts it
+    kept is not known; a snapshot always knows its own. *)
+
 val change_of_json :
   Yojson.Safe.t ->
   (Keeper_memory_os_current_types.change, Keeper_memory_os_types.wire_error) result

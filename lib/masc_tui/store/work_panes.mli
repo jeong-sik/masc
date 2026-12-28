@@ -46,8 +46,15 @@ val inbox_queue :
 val inbox_empty : bp:Masc_tui_ui.Layout.breakpoint -> Rect.t -> Rect.t * Rect.t
 (** With nothing waiting: a status line over the decisions made before. *)
 
+val candle_stop_lines :
+  bp:Masc_tui_ui.Layout.breakpoint -> Rect.t -> Model.t -> string list
+(** Why nothing is paid or sold, on rows as wide as a card across this rect,
+    when candle.toml does not read. Empty when it does and when there is none. *)
+
 type candle = {
   summary : Rect.t;
+      (** Two rows of figures and, below them, the {!candle_stop_lines}. Empty on
+          a short screen. *)
   balances : Rect.t;
   events : Rect.t;
   board : Rect.t;

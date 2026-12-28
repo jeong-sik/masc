@@ -3292,7 +3292,7 @@ enum KeeperMemoryHealthAlertSeverity {
 type KeeperMemoryJournalChange {
   added: [KeeperMemorySnapshotFact!]!
   removed: [KeeperMemorySnapshotFact!]!
-  retained: Int!
+  retained: Int
   invalidated: [KeeperMemoryJournalInvalidation!]!
 }
 

@@ -396,7 +396,21 @@ export function buildAttentionQueue(params: {
   }
 
   for (const k of keepers) {
-    if (k.attention.state === 'blocked') {
+    if (k.boot_refusal !== null) {
+      items.push({
+        id: `keeper:${k.name}`,
+        kind: 'keeper_failure',
+        severity: 'critical',
+        keeper: k.name,
+        title: `${k.name} · 켜지 못함`,
+        detail: k.boot_refusal,
+        sinceSec: null,
+        expiresAtSec: null,
+        cause: null,
+        route: keeperPath(k.name, 'chat'),
+        raw: k,
+      })
+    } else if (k.attention.state === 'blocked') {
       const streak = failingStreakLabel(k)
       const failSummary = k.attention.summary
       const actionableDisposition = keeperOperatorAction(k)?.label

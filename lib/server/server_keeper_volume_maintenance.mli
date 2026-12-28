@@ -33,6 +33,7 @@ val sweep :
   post:
     (keeper_name:string ->
      volume:string -> content:string -> meta_json:Yojson.Safe.t -> (unit, string) result) ->
+  last_work_volume:(keeper_name:string -> string option) ->
   warn_uncertain:(keeper_name:string -> volume:string -> observed_at:float -> detail:string -> unit) ->
   volumes:(unit -> (string * Keeper_volume_filesystem_watch.volume) list) ->
   unit
@@ -41,7 +42,8 @@ val sweep :
     the same observed damage episode; repeated sweeps log that uncertainty.
     A clean observation closes the episode, even if the read was transient.
     This does not deduplicate incidents or survive restart. No maintenance or
-    repair is scheduled. *)
+    repair is scheduled. An absent work volume is a warning when
+    [last_work_volume] names one the Keeper ran on. *)
 
 val start :
   sw:Eio.Switch.t ->

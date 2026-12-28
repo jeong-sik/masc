@@ -1062,9 +1062,9 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
                     </div>
                     <span
                       className=${entry.ok ? 'kp-roster-sub' : 'kp-roster-sub kp-wrap-text'}
-                      title=${entry.ok ? `retained ${entry.retained} · invalidated ${entry.invalidated}` : entry.error}
+                      title=${entry.ok ? `retained ${entry.retained ?? '?'} · invalidated ${entry.invalidated}` : entry.error}
                     >
-                      ${entry.ok ? `retained ${entry.retained} · invalidated ${entry.invalidated}` : entry.error}
+                      ${entry.ok ? `retained ${entry.retained ?? '?'} · invalidated ${entry.invalidated}` : entry.error}
                     </span>
                   </div>
                 `)}

@@ -160,11 +160,16 @@ let handle_keeper_waiting_inventory ~keeper_caller ~tool_name ~start_time ctx ar
   match expect_no_args ~tool_name ~start_time args with
   | Error result -> result
   | Ok () ->
-      Tool_result.make_ok
-        ~tool_name
-        ~start_time
-        ~data:(Server_keeper_waiting_inventory.dashboard_json ~caller:keeper_caller ctx.config)
-        ()
+    (match Keeper_access.refusal_without_judgment () with
+     | Keeper_access.Unjudged (_ : Authz_zone.uncertain) as unread ->
+       (* The inventory of the Keepers the caller may read would be empty. *)
+       Keeper_tool_access.keeper_refusal ~tool_name ~start_time unread
+     | Keeper_access.Denied (_ : Keeper_access.denial) ->
+       Tool_result.make_ok
+         ~tool_name
+         ~start_time
+         ~data:(Server_keeper_waiting_inventory.dashboard_json ~caller:keeper_caller ctx.config)
+         ())
 
 let strip_mcp_prefix = Tool_transport_prefix.strip
 

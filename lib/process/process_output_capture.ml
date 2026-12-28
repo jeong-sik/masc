@@ -356,18 +356,6 @@ let with_reserved_stdout_bytes ?stdout_limit ~capture_dir f =
     | Error _ as error -> error
     | Ok () -> Ok (collect_stdout f t))
 
-let with_capture ?stdout_limit ?stderr_limit ~capture_dir f =
-  let owned = ref None in
-  let result, capture =
-    Eio_guard.protect
-      ~finally:(fun () -> Option.iter close !owned)
-      (fun () ->
-        let capture = create ?stdout_limit ?stderr_limit ~capture_dir () in
-        owned := Some capture;
-        f (Named capture), capture)
-  in
-  result, files capture
-
 let remove (files : files) =
   let remove_source = function
     | Capture_failed { path = None; _ } -> ()
@@ -386,3 +374,14 @@ let remove (files : files) =
   match Eio_guard.execution_context () with
   | Eio_guard.Eio_fiber -> Eio.Cancel.protect remove_both
   | Eio_guard.Non_eio -> remove_both ()
+
+let with_capture ?stdout_limit ?stderr_limit ~capture_dir f =
+  let capture = create ?stdout_limit ?stderr_limit ~capture_dir () in
+  match
+    Eio_guard.protect ~finally:(fun () -> close capture) (fun () -> f (Named capture))
+  with
+  | result -> result, files capture
+  | exception exn ->
+    let backtrace = Printexc.get_raw_backtrace () in
+    remove (files capture);
+    Printexc.raise_with_backtrace exn backtrace

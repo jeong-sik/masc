@@ -502,12 +502,30 @@ let test_failed_chat_turn_counts_one_turn_failure () =
   with_default_runtime @@ fun () ->
   let config = Workspace.default_config base_path in
   let meta = make_meta "chat-turn-failure" in
+  let error = raw_provider_timeout_error ~phase:None in
+  let failed runtime_id : Keeper_unified_turn_types.runtime_attempt_error =
+    { runtime_id; dispatch = Keeper_attempt_dispatch.Dispatched; error }
+  in
+  let terminal : Keeper_lane_walk.lane_terminal_error =
+    { origin_runtime_id = "provider.second"
+    ; origin_attempt = 1
+    ; checkpoint_after = None
+    ; lane_error = error
+    ; failure_release_at = None
+    ; last_composed_request = Keeper_composed_request.Not_composed
+    ; held = []
+    ; stated_paths = []
+    ; checked_waits = []
+    }
+  in
   Fun.protect
     ~finally:(fun () -> R.For_testing.clear ())
     (fun () ->
        ignore (R.For_testing.register ~base_path meta.name meta);
        KUF.record_chat_turn_failure ~config ~meta ~deferred_runtime_lane:None
-         (tls_handshake_internal_error ());
+         ~lane_terminal_error:(Some terminal)
+         ~runtime_attempt_errors:[ failed "provider.first"; failed "provider.second" ]
+         error;
        Alcotest.(check int) "a failed chat turn counts one turn failure" 1
          (R.get_turn_failures ~base_path meta.name);
        match R.get ~base_path meta.name with
@@ -516,8 +534,10 @@ let test_failed_chat_turn_counts_one_turn_failure () =
            (match entry.R.turn_failure_streak with
             | Some { since = Some _; count = 1 } -> true
             | Some _ | None -> false);
-         Alcotest.(check bool) "the failure carries a cause" true
-           (Option.is_some entry.R.last_failure_reason)
+         Alcotest.(check bool) "the cause names the model the walk ended on" true
+           (match entry.R.last_failure_reason with
+            | Some (R.Provider_runtime_error { runtime_id = Some "provider.second"; _ }) -> true
+            | Some _ | None -> false)
        | None -> Alcotest.fail "expected registered keeper")
 
 let test_expired_k3_stated_wait_stays_zero_duration_rest () =
@@ -565,6 +585,8 @@ let test_expired_k3_stated_wait_stays_zero_duration_rest () =
          ~config
          ~meta
          ~deferred_runtime_lane:None
+         ~lane_terminal_error:None
+         ~runtime_attempt_errors:[]
          expired_err;
        Alcotest.(check int)
          "expired K3 stated wait records zero chat turn failures"

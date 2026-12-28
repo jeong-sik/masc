@@ -38,7 +38,8 @@ let answer db desk (kept : Script.kept) ~at (reply : Copy.answer) =
     (match draft with
      | Some row when row.script = kept.script ->
        let* visible = desk.invitation asked in
-       let* () = Command.failed (Radio_store_talk.check_sources db reply.sources ~now:at) in
+       let* valid = Command.failed (Radio_store_talk.sources_stand db reply.sources ~now:at) in
+       let* () = if valid then Ok () else stale () in
        let+ last = Command.failed (Script.last_answer db asked ~reader ~now:at) in
        let heard = Option.map (fun (advice : Script.advice) -> advice.about.piece.pc_id) last in
        visible.private_replies, heard
@@ -91,7 +92,7 @@ let duplicate db desk (kept : Script.kept) = function
     active pending
   | Presents _ | Answers _ | Reads _ -> Ok false
 
-let publish writer desk ~installation ~recover ~at ~fits ~mark_effect (kept : Script.kept) copy =
+let publish writer desk ~installation ~station ~at ~fits ~mark_effect (kept : Script.kept) copy =
   let db = Database.reading writer in
   let id = kept.script.sc_id in
   mark_effect ();
@@ -99,7 +100,8 @@ let publish writer desk ~installation ~recover ~at ~fits ~mark_effect (kept : Sc
   let* valid = Command.failed (desk.actions.inputs.usable revised) in
   if not valid then Error (Command.Failed "This revision no longer has its turn")
   else
-    let* (_ : string) = Command.failed (Script.invite_the_editor writer ~installation revised ~recover ~at ()) in
+    let* (_ : string) = Command.failed (Script.invite_first writer ~installation ~station
+        ~current:desk.actions.current_settings revised ~at) in
     let* () = match copy with
       | Answers _ -> Ok ()
       | Presents _ | Reads _ ->
@@ -134,6 +136,4 @@ let invoke db ~load ~installation ~actor ~now ~mark_effect ~fits request =
           let* copy = Command.failed (bind db ctx kept revised) in
           let* exists = Command.failed (duplicate db desk kept copy) in
           if exists then Command.refused "duplicate_script" "This story already has another pending draft"
-          else
-            let recover = desk.actions.current_settings && station.recover_unread_reviews in
-            publish writer desk ~installation ~recover ~at ~fits ~mark_effect kept copy)
+          else publish writer desk ~installation ~station ~at ~fits ~mark_effect kept copy)

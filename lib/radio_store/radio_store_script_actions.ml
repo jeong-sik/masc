@@ -40,7 +40,7 @@ let stale () = Command.refused "stale_script" "The revision or invitation change
 
 (* An author's withdrawal can uncover another speaker's turn. Only
    the head of the very same programme can receive a new invitation. *)
-let advance writer ~installation ~recover (desk : desk) ~at (former : Script.kept) =
+let advance writer ~installation ~station (desk : desk) ~at (former : Script.kept) =
   let db = Database.reading writer in
   let* pending = Script.outstanding db ~channel:former.channel ~programme:former.script.sc_programme () in
   match pending with
@@ -52,13 +52,14 @@ let advance writer ~installation ~recover (desk : desk) ~at (former : Script.kep
       let* valid = desk.inputs.usable next in
       if not valid then Ok ()
       else
-        let* (_ : string) = Script.invite_the_editor writer ~installation next ~recover ~at () in
+        let* (_ : string) = Script.invite_first writer ~installation ~station
+            ~current:desk.current_settings next ~at in
         desk.retire writer next pending
 
-let cancel writer ~installation ~recover ~at ~mark_effect desk (kept : Script.kept) =
+let cancel writer ~installation ~station ~at ~mark_effect desk (kept : Script.kept) =
   mark_effect ();
   let* removed = Script.withdraw writer kept.script.sc_id ~reason:"withdrawn" ~at in
-  if removed then advance writer ~installation ~recover desk ~at kept
+  if removed then advance writer ~installation ~station desk ~at kept
   else Error "The open revision could not be withdrawn"
 
 let redispatch writer ~installation ~at ~mark_effect desk (kept : Script.kept) message =
@@ -87,8 +88,7 @@ let invoke db ~load ~installation ~actor ~now ~mark_effect ~fits request =
       let* () = match request.message with
         | Some message -> redispatch writer ~installation ~at ~mark_effect desk kept message
         | None ->
-          let recover = desk.current_settings && config.recover_unread_reviews in
-          Command.failed (cancel writer ~installation ~recover ~at ~mark_effect desk kept) in
+          Command.failed (cancel writer ~installation ~station:config ~at ~mark_effect desk kept) in
       (* Every failure past the first write, including a reply too large
          for this request id, must roll back the entire handoff. *)
       let* found = Command.failed (Script.find db request.target.id) in

@@ -31,13 +31,13 @@
 
 .compute-scroll :is(th, td) {
   padding: var(--sp-1) var(--sp-2);
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--line-1);
 }
 
 .compute-detail,
 .compute-settings fieldset {
   min-width: 0;
-  border: 1px solid var(--border);
+  border: 1px solid var(--line-1);
   padding: var(--sp-2);
 }
 

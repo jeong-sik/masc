@@ -116,7 +116,7 @@ function SettingsForm({ loaded, busy, onSave }: {
   const images = [...new Set(Object.values(loaded.ceilings.profiles).map(profile => profile.image))]
   function numberInput(key: string, label: string, value: number, max: number, change: (value: number) => void) {
     return html`<label key=${key}>${label}
-      <input type="number" required min="1" max=${max} value=${Number.isNaN(value) ? '' : value}
+      <input type="number" required min="1" max=${integer(max) ? max : undefined} value=${Number.isNaN(value) ? '' : value}
         onChange=${(e: ChangeEvent<HTMLInputElement>) => change(e.currentTarget.valueAsNumber)} />
     </label>`
   }
@@ -170,7 +170,7 @@ export function AddonCompute({ instance, epoch }: { instance: LaneAddonInstanceR
   const active = useRef<AbortController | null>(null)
   const reload = useRef(0)
 
-  async function run(action: Action) {
+  async function run(action: Action, discover = false) {
     if (active.current) return
     const controller = new AbortController()
     active.current = controller
@@ -178,8 +178,8 @@ export function AddonCompute({ instance, epoch }: { instance: LaneAddonInstanceR
     setBusy(true)
     setError('')
     setNotice('')
+    const address = { instance_id: instance.instance_id, expected_incarnation: instance.incarnation }
     const read: Read = async (operation, args = {}) => {
-      const address = { instance_id: instance.instance_id, expected_incarnation: instance.incarnation }
       const body = { mode: 'invoke', arguments: { tool: operation, arguments: args } }
       const response = operation === 'cancel' || operation === 'save_settings'
         ? await operatorResult(epoch, signal, address, body)
@@ -191,7 +191,16 @@ export function AddonCompute({ instance, epoch }: { instance: LaneAddonInstanceR
         typeof result.message === 'string' ? result.message : '실행기가 작업을 확인하지 못했습니다.')
       return result
     }
-    try { await action(read) }
+    try {
+      if (discover) {
+        const response = await askOperator(epoch, address, { mode: 'describe' }, signal)
+        if (!response?.ok) throw new Error(response?.error.message ?? '관리 권한 또는 실행기 연결을 확인하세요.')
+        if (requireRecord(response.value).schema === null) {
+          throw new Error('Add-on 설치 선언에 전용 관리 키(--operator-identity)를 연결하세요.')
+        }
+      }
+      await action(read)
+    }
     catch (cause) {
       if (!signal.aborted) setError(cause instanceof Error ? cause.message : '실행기 요청에 실패했습니다.')
     } finally {
@@ -224,7 +233,7 @@ export function AddonCompute({ instance, epoch }: { instance: LaneAddonInstanceR
   }
 
   useEffect(() => {
-    void run(async read => { await loadJobs(read); await loadSettings(read) })
+    void run(async read => { await loadJobs(read); await loadSettings(read) }, true)
     return () => { active.current?.abort(); active.current = null }
   }, [epoch, instance.incarnation, instance.instance_id])
 

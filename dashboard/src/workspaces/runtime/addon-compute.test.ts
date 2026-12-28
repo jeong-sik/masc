@@ -35,6 +35,7 @@ it('sends scoped operator requests to inspect, download, cancel and save', async
   const blobUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:compute-output')
 
   vi.mocked(askOperator).mockImplementation(async (_epoch, _address, body) => {
+    if (body.mode === 'describe') return { ok: true, value: { schema: { type: 'object' } } }
     const tool = (body.arguments as { tool: string }).tool
     switch (tool) {
       case 'jobs': return wrap({ jobs: [{ ...job, cancel_requested: cancellation }], next_before: null })

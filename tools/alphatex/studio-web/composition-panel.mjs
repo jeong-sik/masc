@@ -73,7 +73,7 @@ function neck(board, play) {
       const dot = caption('')
       button.append(dot)
       const location = chromatic ? 'MIDI ' + pitch : string + '번 줄 ' + fret + '프렛'
-      return { pitch, string, button, dot, location: location + ' ' + pitchName(pitch) }
+      return { pitch, string, button, dot, location: location + ' ' + pitchName(pitch), marked: false }
     })
     board.replaceChildren(...labels, ...cells.map(cell => cell.button))
   }
@@ -83,16 +83,24 @@ function neck(board, play) {
       build(instrument)
       shape = key
     }
-    for (const { pitch, string, button, dot, location } of cells) {
-      const tone = hearingAt(harmony, pitch)
-      const label = location + ' · ' + tone.name + ' · ' + kindLabel[tone.kind] + (tone.resolves ? ' → ' + tone.resolves : '')
-      if (button.title !== label) {
-        button.title = label
-        button.setAttribute('aria-label', label)
+    // A tone's spelling and function repeat at the octave. Selection
+    // still follows the exact pitch and, for a suggestion, the string.
+    const tones = []
+    for (const cell of cells) {
+      const { pitch, string, button, dot, location, tone: previous } = cell
+      const tone = tones[pitch % 12] ??= hearingAt(harmony, pitch)
+      if (!previous || previous.kind !== tone.kind || previous.name !== tone.name || previous.resolves !== tone.resolves) {
+        cell.tone = tone
+        button.title = location + ' · ' + tone.name + ' · ' + kindLabel[tone.kind] + (tone.resolves ? ' → ' + tone.resolves : '')
+        button.setAttribute('aria-label', button.title)
+        if (previous?.kind !== tone.kind) button.dataset.tone = tone.kind
+        writeLabel(dot, instrument.chromatic ? pitchName(pitch) : tone.name)
       }
-      if (button.dataset.tone !== tone.kind) button.dataset.tone = tone.kind
-      button.classList.toggle('ms-picked-pitch', suggested ? suggested.get(pitch) === string : picked.has(pitch))
-      writeLabel(dot, instrument.chromatic ? pitchName(pitch) : tone.name)
+      const marked = suggested ? suggested.get(pitch) === string : picked.has(pitch)
+      if (cell.marked !== marked) {
+        cell.marked = marked
+        button.classList.toggle('ms-picked-pitch', marked)
+      }
     }
     if (instrument.chromatic) {
       const target = [...picked][0] ?? 60

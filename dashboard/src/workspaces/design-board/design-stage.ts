@@ -4,6 +4,7 @@ import { useEffect, useState, type ChangeEvent, type MouseEvent, type ReactNode 
 import './design-stage.css'
 import { html } from '../../lib/html'
 import type { Shot } from './design-answers'
+import { received } from './design-leaf'
 import { scaleFor } from './design-lie'
 import { Near } from './design-near'
 import { usePinch } from './design-pinch'
@@ -79,8 +80,8 @@ function Page({ shelf, shot, page, scale, name, onTouch }: {
 
 /** The draft before, over the one that was made from it. */
 function Earlier({ shelf, shot, scale }: { shelf: Shelf; shot: Shot; scale: number }) {
-  const picture = shelf.picture(shot.picture).value
-  return picture.kind === 'here' && html`
+  const picture = received(shelf.picture(shot.picture))
+  return picture?.kind === 'here' && html`
     <img
       className="db-earlier" src=${picture.url} alt="앞 시안" decoding="sync" draggable=${false}
       style=${{ width: shot.width * scale, height: shot.height * scale }}
@@ -102,8 +103,8 @@ function OverlayLayer({ shelf, sheet, scale, stand }: {
     if (sheet.shot === undefined) return null
     width = sheet.shot.width
     height = sheet.shot.height
-    const picture = shelf.picture(sheet.shot.picture).value
-    if (picture.kind === 'here') {
+    const picture = received(shelf.picture(sheet.shot.picture))
+    if (picture?.kind === 'here') {
       content = html`
         <img className="db-page" src=${picture.url} alt="" decoding="sync" draggable=${false} />
         ${sheet.page && html`

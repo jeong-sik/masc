@@ -761,7 +761,11 @@ export function pianoRoll(container, palette, actions) {
     draw(next) {
       if (!state || next.notes !== state.notes || next.first !== state.first || next.beats !== state.beats || next.ppq !== state.ppq) {
         windowNotes = undefined
-        if (drag) endDrag(false)
+        if (drag) {
+          const interrupted = endDrag(false)
+          if (canvas.hasPointerCapture?.(interrupted.id)) canvas.releasePointerCapture(interrupted.id)
+          if (interrupted.moved) actions.interrupted()
+        }
       }
       state = next
       redraw()

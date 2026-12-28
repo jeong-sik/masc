@@ -325,7 +325,12 @@ it('previews a pin locally, abandons a cancelled drag and inspects only the fina
   await screen.findByRole('region', { name: '요소 속성' })
   const pin = screen.getByRole('button', { name: /핀. 화살표/ })
   const sheet = pin.parentElement!
-  vi.spyOn(sheet, 'getBoundingClientRect').mockReturnValue(new DOMRect(100, -100, 195, 450))
+  let top = -100
+  sheet.getBoundingClientRect = () => new DOMRect(100, top, 195, 450)
+  pin.closest<HTMLElement>('.db-stage')!.getBoundingClientRect = () => new DOMRect(0, 0, 400, 210)
+  pin.getBoundingClientRect = () => new DOMRect(178, 138, 44, 44)
+  const follow = vi.fn(() => { top -= 20 })
+  pin.scrollIntoView = follow
   pin.setPointerCapture = vi.fn()
   const start = { pointerId: 7, button: 0, clientX: 200, clientY: 160 }
   fireEvent.pointerDown(pin, start)
@@ -335,13 +340,16 @@ it('previews a pin locally, abandons a cancelled drag and inspects only the fina
   fireEvent.pointerDown(pin, start)
   fireEvent.pointerMove(pin, { ...start, clientY: 180 })
   fireEvent.pointerUp(pin, { ...start, pointerId: 8, clientY: 190 })
+  expect(follow).not.toHaveBeenCalled()
   fireEvent.pointerMove(pin, { ...start, clientY: 200 })
+  await waitFor(() => expect(follow).toHaveBeenCalledOnce())
+  expect(readings).toHaveLength(1)
   fireEvent.pointerUp(pin, { ...start, clientX: 205, clientY: 170 })
   await waitFor(() => expect(readings).toMatchObject([
-    { action: { x: 195, y: 550 } }, { action: { x: 205, y: 570 } },
+    { action: { x: 195, y: 550 } }, { action: { x: 205, y: 610 } },
   ]))
   await press('더 크게')
-  await waitFor(() => expect(sentPins()).toMatchObject([{ draft: 4, frame: '390', x: 205, y: 570 }]))
+  await waitFor(() => expect(sentPins()).toMatchObject([{ draft: 4, frame: '390', x: 205, y: 610 }]))
 })
 
 it('does not show a late answer for the previous spot or send superseded moves to the worker', async () => {

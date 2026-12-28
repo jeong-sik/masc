@@ -1,16 +1,34 @@
 /** A draft where it is small: one leaf of a bundle, or a sheet of its own. */
 
+import { computed, type ReadonlySignal } from '@preact/signals-react'
 import { useEffect, useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react'
 import { html } from '../../lib/html'
 import type { Shot } from './design-answers'
-import type { Shelf } from './design-pictures'
+import type { Picture, Shelf } from './design-pictures'
+
+// A picture can occur on many cards. Only the full-size page has a
+// progress bar. Its copies need a notification on completion or failure.
+type Settled = Exclude<Picture, { kind: 'coming' }> | null
+const results = new WeakMap<ReadonlySignal<Picture>, ReadonlySignal<Settled>>()
+
+export function received(file: ReadonlySignal<Picture>): Settled {
+  let result = results.get(file)
+  if (!result) {
+    result = computed(() => {
+      const picture = file.value
+      return picture.kind === 'coming' ? null : picture
+    })
+    results.set(file, result)
+  }
+  return result.value
+}
 
 /** The words around it name the draft, so the picture has no name of its own. */
 export function Leaf({ shelf, shot, children }: { shelf: Shelf; shot: Shot | undefined; children?: ReactNode }) {
-  const picture = shot === undefined ? undefined : shelf.picture(shot.picture).value
+  const picture = shot === undefined ? undefined : received(shelf.picture(shot.picture))
   return html`
     <span
-      className="db-leaf" data-coming=${picture?.kind === 'coming' || undefined} data-sha=${shot?.picture}
+      className="db-leaf" data-coming=${picture === null || undefined} data-sha=${shot?.picture}
       style=${{ aspectRatio: shot === undefined ? undefined : `${shot.width} / ${shot.height}` }}
     >
       ${picture?.kind === 'here' && html`<img src=${picture.url} alt="" draggable=${false} />`}

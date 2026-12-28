@@ -299,6 +299,34 @@ it('keeps focus on a suggestion but writes the new pitch and fingering at the cu
   expect(archive.current.score.tracks[0].staves[0].bars[2].voices[0].beats[0].notes).toHaveLength(0)
 })
 
+it('changes the picked fret independently of its octave and repaints both when the chord changes', () => {
+  const archive = open(String.raw`\track "Line" \instrument 25 :4 0.1 3.1 r r | :4 0.1 3.1 r r`)
+  archive.setHarmony({ first: 0, last: 0 }, { tonic: 'C', scale: 'major', chord: 'C' })
+  archive.setHarmony({ first: 1, last: 1 }, { tonic: 'D', scale: 'minor', chord: 'Dm' })
+  const { host, update } = mount(archive)
+  update(at)
+  const fret = pitch => host.querySelector('.ms-fretboard [data-pitch="' + pitch + '"]')
+  const lower = fret(52), upper = fret(64)
+  expect(lower.dataset.tone).toBe('chord')
+  expect(upper.classList.contains('ms-picked-pitch')).toBe(true)
+  expect(lower.classList.contains('ms-picked-pitch')).toBe(false)
+  const changes = new MutationObserver(() => {})
+  changes.observe(lower, { subtree: true, attributes: true, childList: true, characterData: true })
+  try {
+    update({ ...at, beat: 1 })
+    expect(upper.classList.contains('ms-picked-pitch')).toBe(false)
+    expect(fret(67).classList.contains('ms-picked-pitch')).toBe(true)
+    expect(changes.takeRecords()).toEqual([])
+  } finally {
+    changes.disconnect()
+  }
+  update({ ...at, bar: 1 })
+  expect(fret(52)).toBe(lower)
+  expect(lower.dataset.tone).toBe('scale')
+  expect(upper.dataset.tone).toBe('scale')
+  expect(upper.classList.contains('ms-picked-pitch')).toBe(true)
+})
+
 it('retains the staged scale and its control until the musician changes the tonic or passage', () => {
   const archive = open(String.raw`\track "Line" \instrument 25 :4 0.1 3.1 r r | :4 0.1 3.1 r r`)
   const { update, field, apply } = mount(archive)

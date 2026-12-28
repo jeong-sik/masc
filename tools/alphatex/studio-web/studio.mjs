@@ -655,6 +655,7 @@ export function mountStudio(host, bridge) {
   })
   const panel = trackPanel(ui, arrangement.repaint)
   const roll = pianoRoll(ui.roll, palette, {
+    interrupted: () => message(notices('편집할 음표나 구간이 바뀌어 끌기를 취소했습니다.')),
     add: (t, p) => editFromRoll(() => addNote({ tick: t, pitch: p, duration: step(), velocity: 96 })),
     pick(ids, audition) {
       if (busy) return

@@ -5,8 +5,19 @@ export async function observeGesture(root) {
   const reading = await root.evaluateHandle(element => {
     const listener = new AbortController()
     const { signal } = listener
-    const dispatch = {}, gaps = []
+    const dispatch = {}, gaps = [], toPaint = {}
     let start, previous, frame
+    // Event Timing includes input delay and rendering. Browsers round the
+    // duration and omit short entries. An absent measurement is not zero.
+    const collect = entries => {
+      for (const event of entries) {
+        if (start === undefined || event.startTime < start) continue
+        if (['pointerdown', 'pointerup', 'click'].includes(event.name)) toPaint[event.name] = event.duration
+      }
+    }
+    const timing = globalThis.PerformanceObserver?.supportedEntryTypes?.includes('event')
+      ? new PerformanceObserver(list => collect(list.getEntries())) : null
+    timing?.observe({ type: 'event', durationThreshold: 16 })
     function sample(time) {
       if (previous !== undefined) gaps.push(time - previous)
       previous = time
@@ -16,7 +27,7 @@ export async function observeGesture(root) {
       let began
       window.addEventListener(type, event => {
         if (start === undefined && type === 'pointerdown' && element.contains(event.target)) {
-          start = performance.now()
+          start = event.timeStamp
           frame = requestAnimationFrame(sample)
         }
         if (start !== undefined) began = performance.now()
@@ -31,7 +42,11 @@ export async function observeGesture(root) {
     return () => {
       listener.abort()
       if (frame !== undefined) cancelAnimationFrame(frame)
-      return { dispatch, gaps }
+      if (timing) {
+        collect(timing.takeRecords())
+        timing.disconnect()
+      }
+      return { dispatch, gaps, toPaint: timing ? toPaint : null }
     }
   })
   return async () => {

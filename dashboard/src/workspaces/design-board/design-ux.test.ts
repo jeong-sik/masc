@@ -468,6 +468,10 @@ describe('design-board UX interactions', () => {
 
     const siblingCompare = screen.getByRole('link', { name: '형제 시안 2 비교' })
     expect(siblingCompare.getAttribute('href')).toBe(`#${designDraftLink(installation, 'slow-bread', 3, { compare: 2 })}`)
+    expect(siblingCompare.closest('.db-branch')?.textContent).toContain('형제 1개')
+    const root = screen.getByRole('link', { name: '시안 1 보기' }).closest('li')
+    expect(root?.querySelector('.db-branch-badge')?.textContent).toContain('갈래 2개')
+    expect(root?.querySelector('.db-branch-link')).toBeNull()
 
     const parentCompare = screen.getByRole('link', { name: '시안 3 · 시안 1 비교' })
     expect(parentCompare.getAttribute('href')).toBe(`#${designDraftLink(installation, 'slow-bread', 3, { compare: 1 })}`)

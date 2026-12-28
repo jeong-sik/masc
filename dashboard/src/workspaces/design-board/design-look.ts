@@ -4,6 +4,7 @@ import { useEffect, useRef, type PointerEvent } from 'react'
 import './design-look.css'
 import { html } from '../../lib/html'
 import type { Frame } from './design-frames'
+import { received } from './design-leaf'
 import { ZOOM_LEVELS, type ZoomMode } from './design-lie'
 import type { Shelf } from './design-pictures'
 import { ReferencePicture } from './design-reference'
@@ -41,7 +42,7 @@ function Thumb({ shelf, sheet, index, stand, held }: {
   shelf: Shelf; sheet: Sheet; index: number; stand: Stand; held: boolean
 }) {
   const { name, number } = sheet
-  const picture = sheet.draft === null || sheet.shot === undefined ? undefined : shelf.picture(sheet.shot.picture).value
+  const picture = sheet.draft === null || sheet.shot === undefined ? undefined : received(shelf.picture(sheet.shot.picture))
   const touch = useTapOrStay(() => stand.bring(index), () => stand.look(index), stand.letGo)
   const stands = stand.standing.includes(index)
   const thumb = useRef<HTMLButtonElement>(null)

@@ -372,8 +372,13 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   await press('빼기')
   await savedPin.waitFor({ state: 'detached' })
   if (size === 'desktop') {
-    await picture.click({ position: point })
-    await properties.getByRole('button', { name: heading.reads, pressed: true }).waitFor()
+    const select = await observeGesture(board)
+    try {
+      await picture.click({ position: point })
+      await properties.getByRole('button', { name: heading.reads, pressed: true }).waitFor()
+    } finally {
+      console.info('DESIGN_SELECT', JSON.stringify(await select()))
+    }
     const pin = primary.locator('button[data-in-hand]')
     await pin.hover()
     const before = await pin.boundingBox()

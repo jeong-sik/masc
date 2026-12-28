@@ -2,6 +2,7 @@
 
 import { signal, type ReadonlySignal } from '@preact/signals-react'
 import { act, cleanup, render, renderHook, waitFor } from '@testing-library/react'
+import { Profiler } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests, resourceCache } from '../../core'
 import { html } from '../../lib/html'
@@ -14,7 +15,7 @@ import { isLaneAddonsRelayUrl } from '../../test-support/lane-addons-graphql'
 import { RoutedScreen } from '../../test-support/routed-screen'
 import type { Shot } from './design-answers'
 import { DesignBoard } from './design-board'
-import { useNear } from './design-leaf'
+import { Leaf, useNear } from './design-leaf'
 import { partsOf, shared } from './design-lie'
 import { Near } from './design-near'
 import type { Picture, Shelf } from './design-pictures'
@@ -80,6 +81,30 @@ function watchCards(table: HTMLElement) {
   const { unmount } = renderHook(() => useNear(ref, shelf))
   return { observed, notify: (changes: Change[]) => act(() => notify(changes)), unmount, wanted: () => [...active].flat() }
 }
+
+it('keeps thumbnail copies still between chunks and shows failure, retry and the finished image on both', async () => {
+  const file = signal<Picture>({ kind: 'coming', share: 0 })
+  const shelf: Shelf = { picture: () => file, want: () => () => undefined, retry: vi.fn(), close: vi.fn() }
+  const shot: Shot = { frame: '390', width: 390, height: 900, picture: 'one', glance: 'one' }
+  const changed = vi.fn()
+  const { container, getAllByText } = render(html`
+    <${Profiler} id="drafts" onRender=${changed}>
+      <${Leaf} shelf=${shelf} shot=${shot} /><${Leaf} shelf=${shelf} shot=${shot} />
+    <//>`)
+  const deliver = (next: Picture) => act(async () => { file.value = next })
+  expect(container.querySelectorAll('[data-coming]')).toHaveLength(2)
+  changed.mockClear()
+  await deliver({ kind: 'coming', share: 0.25 })
+  await deliver({ kind: 'coming', share: 0.75 })
+  expect(changed).not.toHaveBeenCalled()
+  await deliver({ kind: 'failed', say: '전송 중단' })
+  expect(getAllByText('전송 중단')).toHaveLength(2)
+  await deliver({ kind: 'coming', share: 0 })
+  expect(container.querySelectorAll('[data-coming]')).toHaveLength(2)
+  await deliver({ kind: 'here', url: 'blob:one' })
+  expect([...container.querySelectorAll('img')].map(image => image.src)).toEqual(['blob:one', 'blob:one'])
+  expect(container.querySelector('[data-coming]')).toBeNull()
+})
 
 it('drops work that scrolled away, keeping a shared picture until both cards leave', () => {
   const table = document.createElement('div')

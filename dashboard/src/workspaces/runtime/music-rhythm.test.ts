@@ -466,6 +466,23 @@ it('paints the latest drag position in a frame and commits the drop even before 
   expect(savedBy(command)).toMatchObject({ edits: [{ id: 'a', pitch: 63 }] })
 })
 
+it('cancels the outstanding roll drag when undo changes the notes before release', async () => {
+  const { roll, clickNote, field, key } = await editor()
+  clickNote(68)
+  pointer(roll, 'pointerup', 68, 150)
+  key('ArrowUp')
+  expect(Number(field('pitch').value)).toBe(61)
+  pointer(roll, 'pointerdown', 68, 140)
+  pointer(roll, 'pointermove', 68, 110)
+  field('undo').click()
+  pointer(roll, 'pointerup', 68, 100)
+  expect(field('message').textContent).toContain('끌기를 취소')
+  expect(Number(field('pitch').value)).toBe(60)
+  expect(field('save').disabled).toBe(true)
+  field('redo').click()
+  expect(Number(field('pitch').value)).toBe(61)
+})
+
 it('hits a sustained note on the next roll page and refreshes its position after undo', async () => {
   const track = source.tracks[0]!
   const held = { ...track.notes[0]!, duration: 5 * source.ppq }

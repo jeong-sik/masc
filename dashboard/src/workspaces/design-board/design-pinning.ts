@@ -98,13 +98,25 @@ const MOVES: Readonly<Record<string, readonly [number, number]>> = {
   ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1],
 }
 
+/** Where the pointer can travel before any part of the pin leaves the stage. */
+function travel({ currentTarget, clientX, clientY }: PointerEvent<HTMLButtonElement>) {
+  const stage = currentTarget.closest('.db-stage')?.getBoundingClientRect()
+  if (!stage) return null
+  const handle = currentTarget.getBoundingClientRect()
+  return new DOMRect(stage.left + clientX - handle.left, stage.top + clientY - handle.top,
+    stage.width - handle.width, stage.height - handle.height)
+}
+
 /** The pin in the person's hand. It can be drawn to another place, or moved with the arrow keys. */
 function PinInHand({ shot, scale, at, onMove, measured }: {
   shot: Shot; scale: number; at: Place; onMove: (to: { x: number; y: number }) => void; measured: boolean
 }) {
   const pin = useRef<HTMLButtonElement>(null)
   /** How far from the place the finger took it. */
-  const grip = useRef<{ id: number; left: number; top: number } | null>(null)
+  const grip = useRef<{ id: number; left: number; top: number; view: DOMRect | null; frame: number | null } | null>(null)
+  useEffect(() => () => {
+    if (grip.current?.frame != null) cancelAnimationFrame(grip.current.frame)
+  }, [])
   useEffect(() => {
     pin.current?.focus({ preventScroll: true })
   }, [at.x, at.y])
@@ -112,8 +124,8 @@ function PinInHand({ shot, scale, at, onMove, measured }: {
     // The beam has grown for the words, and may cover the place.
     pin.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }, [at.x, at.y, measured])
-  // Only the drop changes the inspected point. Moving the pin itself must
-  // not resize the inspector, scroll the page or enqueue worker requests.
+  // Only the drop changes the inspected point. At a zoomed edge the
+  // stage may have scrolled since the last move, so read the current box.
   const target = (event: PointerEvent<HTMLButtonElement>) => {
     const held = grip.current
     const box = event.currentTarget.parentElement?.getBoundingClientRect()
@@ -122,6 +134,7 @@ function PinInHand({ shot, scale, at, onMove, measured }: {
   }
   const release = (event: PointerEvent<HTMLButtonElement>) => {
     if (grip.current?.id !== event.pointerId) return
+    if (grip.current.frame !== null) cancelAnimationFrame(grip.current.frame)
     event.currentTarget.style.transform = ''
     grip.current = null
   }
@@ -134,16 +147,25 @@ function PinInHand({ shot, scale, at, onMove, measured }: {
         const box = event.currentTarget.parentElement?.getBoundingClientRect()
         if (!box?.width || !box.height) return
         grip.current = {
-          id: event.pointerId,
+          id: event.pointerId, view: travel(event), frame: null,
           left: event.clientX - box.left - at.x * box.width / shot.width,
           top: event.clientY - box.top - at.y * box.height / shot.height,
         }
         event.currentTarget.setPointerCapture(event.pointerId)
       }}
       onPointerMove=${(event: PointerEvent<HTMLButtonElement>) => {
-        if (grip.current?.id !== event.pointerId) return
+        const held = grip.current
+        if (held?.id !== event.pointerId) return
         const to = target(event)
-        if (to) event.currentTarget.style.transform = `translate(${(to.x - at.x) * scale}px, ${(to.y - at.y) * scale}px)`
+        if (!to) return
+        event.currentTarget.style.transform = `translate(${(to.x - at.x) * scale}px, ${(to.y - at.y) * scale}px)`
+        const { view } = held
+        if (!view || held.frame !== null) return
+        if (event.clientX >= view.left && event.clientX <= view.right && event.clientY >= view.top && event.clientY <= view.bottom) return
+        held.frame = requestAnimationFrame(() => {
+          held.frame = null
+          if (grip.current === held) pin.current?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' })
+        })
       }}
       onPointerUp=${(event: PointerEvent<HTMLButtonElement>) => {
         if (grip.current?.id !== event.pointerId) return

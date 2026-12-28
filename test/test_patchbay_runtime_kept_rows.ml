@@ -414,7 +414,7 @@ let test_recovered_submissions_resolve_their_own_handoffs
   write_carry_patch ~config_root ~name:"handoff"
     [ carry_cable ~id:"submitted" ~from:"domain:tasks.out.task_submitted"
         ~to_:"keeper:reviewer.in.inbox"
-    ; carry_cable ~id:"created" ~from:"keeper:coordinator.out.task_created"
+    ; carry_cable ~id:"claimed" ~from:"domain:tasks.out.task_claimed"
         ~to_:"keeper:watcher.in.inbox"
     ];
   let queue_path =
@@ -461,15 +461,18 @@ let test_recovered_submissions_resolve_their_own_handoffs
       Workspace_task.commit_verdict_r config ~task_id ~verification_id:final
         ~verdict:Masc_domain.Verdict_approved ~notes:"Reviewed evidence\xFF"
         ~authority:(Masc_domain.System_llm_agent { agent_run_id = "judge-9" }) ()
-      |> Result.map_error Masc_domain.masc_error_to_string
-      |> Result.get_ok |> ignore)
+      |> function
+      | Ok _ -> ()
+      | Error error -> Alcotest.fail (Masc_domain.masc_error_to_string error))
   in
   if missed_verdict then decide ();
   if ledger_unavailable then (
+    let queued_before = List.length (queued_events ~config "watcher") in
     with_installed_runtime ~config (fun () ->
-        ignore (create_one ~created_by:"coordinator" config "Independent work" : string));
+        task_moved (Workspace_task.claim_task_r config ~agent_name:"coordinator"
+                      ~task_id:unrelated ~auto_start:false ()));
     Alcotest.(check int) "an unrelated Task is delivered while history is unavailable"
-      1 (List.length (queued_events ~config "watcher")));
+      (queued_before + 1) (List.length (queued_events ~config "watcher")));
   Alcotest.(check bool) "submissions use distinct identities" true
     (not (String.equal first final));
   let pending () =

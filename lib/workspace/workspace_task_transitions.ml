@@ -167,6 +167,7 @@ let perform_task_transition
       ()
   : executed_transition Masc_domain.masc_result
   =
+  let notes = Safe_ops.sanitize_text_utf8 notes in
   let agent_name, action, actor_kind =
     match request with
     | Agent_action { agent_name; action } -> agent_name, action, Agent
@@ -374,6 +375,7 @@ let perform_task_transition
               (Option.map
                  (fun context -> Masc_domain.Handoff_decoded context)
                  handoff_context)
+          |> Option.map Safe_ops.sanitize_text_utf8
         in
         let action_s = Masc_domain.task_action_to_string action in
         let* decision =
@@ -1070,6 +1072,13 @@ let commit_verdict_r
   : transition_outcome Masc_domain.masc_result
   =
   let open Result.Syntax in
+  let notes = Safe_ops.sanitize_text_utf8 notes in
+  let verdict =
+    match verdict with
+    | Masc_domain.Verdict_approved -> verdict
+    | Masc_domain.Verdict_rejected { reason; flaws } ->
+        Masc_domain.Verdict_rejected { reason = Safe_ops.sanitize_text_utf8 reason; flaws }
+  in
   let* () =
     if not (is_initialized config)
     then Error (Masc_domain.System Masc_domain.System_error.NotInitialized)

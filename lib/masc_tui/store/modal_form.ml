@@ -999,10 +999,12 @@ let goal_proof_to_confirm (modal : Model.inline_modal_state) =
 let reviewing_board (modal : Model.inline_modal_state) =
   match modal.board_draft with
   | Model.Direct_review _ -> true
-  | Model.Direct_draft | Model.Workspace_post _ -> false
+  | Model.Direct_draft | Model.Workspace_post _ | Model.Attachment_conflict _ -> false
 
 let takes_enter (modal : Model.inline_modal_state) =
-  not (reviewing_board modal) &&
+  (match modal.board_draft with
+   | Model.Direct_review _ | Model.Attachment_conflict _ -> false
+   | Model.Direct_draft | Model.Workspace_post _ -> true) &&
   (match modal.kind with
   | Nav.Goal_confirm _ -> Option.is_some (goal_proof_to_confirm modal)
   | _ -> true) [@warning "-4"]

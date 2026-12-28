@@ -12,7 +12,7 @@ let show (modal : Model.inline_modal_state) (m : Model.t) =
 
 let start_board_upload ~now ~notice ~upload (modal : Model.inline_modal_state) (m : Model.t) =
   match modal.board_draft with
-  | Model.Direct_draft | Model.Direct_review _ ->
+  | Model.Direct_draft | Model.Direct_review _ | Model.Attachment_conflict _ ->
       let reason = Say.make ~ko:"지정 글에는 파일을 첨부할 수 없습니다."
           ~en:"Direct posts do not take attachments." in
       Model.with_toast ~now ~level:Model.Toast_warning reason m, []

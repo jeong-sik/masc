@@ -163,6 +163,9 @@ type modal_form_field = {
 
 type board_draft =
   | Workspace_post of Drafts.board_attachments
+  | Attachment_conflict of Drafts.board_attachments
+      (** The author asked for Direct after attaching a file. Enter must
+          not publish the draft to the workspace in that case. *)
   | Direct_draft
   | Direct_review of Wire_board.Direct.checked
 

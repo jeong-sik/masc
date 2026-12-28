@@ -908,6 +908,11 @@ Docker Keeper, and sync no repository registered in a Keeper's folder. If a Keep
 a Docker, SSH or microVM sandbox or answers through an official client, follow the same
 guide **before you install one**.
 
+If you build from `main` after `v0.93.0`, also check
+[the API changes since 0.93.0 (Korean)](guides/upgrade-after-0.93.ko.md)
+before switching the server. These changes affect memory, Task verification,
+shared prompts and Wiki clients.
+
 A running server is not replaced by the install alone. Wind down the work in
 progress, restart the server, and check `masc --version`, `/health?full=1`,
 and the dashboard again. To go back to an earlier version, use that tag's

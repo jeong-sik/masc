@@ -52,7 +52,12 @@ export function markLabels(data) {
   const labels = new Set()
   for (const bar of data.bars) for (const beat of bar.beats) {
     for (const key of Object.keys(beat.marks)) labels.add(beats.get(key).label)
-    for (const note of beat.notes) for (const key of Object.keys(note.marks)) labels.add(notes.get(key).label)
+    for (const note of beat.notes) {
+      if (note.palmMute) labels.add('팜 뮤트')
+      if (note.staccato) labels.add(staccato.label)
+      if (note.ghost) labels.add('고스트 노트')
+      for (const key of Object.keys(note.marks)) labels.add(notes.get(key).label)
+    }
   }
   return [...labels].join(', ')
 }

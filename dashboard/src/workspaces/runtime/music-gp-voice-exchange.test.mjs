@@ -120,6 +120,25 @@ it('restores markings on the intended chord head and beat, leaving the next beat
   expect(target.current.bytes).toEqual(original)
 })
 
+it('preserves the slap, pop, ornament and automation markings only on their chosen beats', () => {
+  const source = guitar(':2 0.2 3.2')
+  const target = guitar(':1 r')
+  const edits = [
+    [0, 'Slapped', true], [0, 'Wah', 'Closed'], [0, 'Ornament', 'Turn'],
+    [1, 'Popped', true], [1, 'Fadding', 'VolumeSwell'], [1, 'Hairpin', 'Crescendo'],
+  ]
+  source.edit((tree, score) => {
+    for (const [beat, key, value] of edits) setMark(at(0, beat), key, value)(tree, score)
+  })
+  target.edit(receive(copy(source), target).change)
+  const [first, next] = bars(target)[0].voices[0].beats
+  expect(first.slap && next.pop).toBe(true)
+  expect(first.pop || next.slap).toBe(false)
+  expect(first.notes[0].ornament).not.toBe(next.notes[0].ornament)
+  for (const key of ['fade', 'crescendo', 'wahPedal']) expect(first[key]).not.toBe(next[key])
+  expect(copy(target)).toBe(copy(source))
+})
+
 it('keeps each attack independent, and refuses a string-only mark on a keyboard', () => {
   const source = guitar(':2 0.1 0.1')
   const keys = open('\\staff {score} \\tuning piano \\instrument 0 :1 r')

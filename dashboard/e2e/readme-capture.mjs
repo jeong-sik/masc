@@ -9,6 +9,8 @@ import { withFlowReadings } from './theme-flow-orders.mjs'
 import { checkStudy } from './theme-study.mjs'
 import { waitForColours } from './theme-inspection.mjs'
 import { DASHBOARD_WORKER_URL } from '../src/shell/notifications/wait-notice.ts'
+import { makeKeepersRosterGqlEnvelope, makeKeepersTurnsGqlEnvelope } from '../src/test-support/keepers-graphql.ts'
+import { observerHeaders } from '../fixtures/observer/headers.ts'
 import { graphqlOperation } from '../src/test-support/graphql-request.ts'
 import { ROUTE, keeperPath, patchbayPracticePath } from '../src/routes/paths.ts'
 import { makeAccount, makeService, makeOrder, makeStep, makeCall, makeOffer, makeSettings, makeKeeper } from '../src/test-support/model-settings.ts'
@@ -32,13 +34,13 @@ function exampleModels(){
  const claude=makeAccount('claude-team',0,{label:'Claude Code',standing:rest})
  const codex=makeAccount('studio',0,{label:'Studio',standing:yes})
  const second=makeAccount('review',1,{label:'Review',standing:yes})
- const glm=makeAccount('glm',0,{label:'GLM',billing:'API_KEY',standing:yes})
- const accounts=[makeService('claude',[claude],{label:'Claude Code',offers:[makeOffer('claude-opus-5-5')]}),
+ const glm=makeAccount('glm',0,{label:'GLM',billing:'SUBSCRIPTION',standing:yes})
+ const accounts=[makeService('claude-code',[claude],{label:'Claude Code',offers:[makeOffer('claude-opus-5-6')]}),
   makeService('codex',[codex,second],{label:'Codex',offers:[makeOffer('gpt-6.2-sol')]}),
-  makeService('glm',[glm],{label:'GLM Coding Plan',kind:'API',offers:[makeOffer('glm-5.4')]})]
- const opus=makeStep('claude','claude-opus-5-5',{effort:'high',calls:[makeCall(claude.name,rest)]})
+  makeService('glm-coding',[glm],{label:'GLM Coding Plan',kind:'API',offers:[makeOffer('glm-5.4')]})]
+ const opus=makeStep('claude-code','claude-opus-5-6',{effort:'high',calls:[makeCall(claude.name,rest)]})
  const sol=makeStep('codex','gpt-6.2-sol',{effort:'high',calls:[makeCall(codex.name,yes),makeCall(second.name,yes)]})
- const flash=makeStep('glm','glm-5.4',{calls:[makeCall(glm.name,yes)]})
+ const flash=makeStep('glm-coding','glm-5.4',{calls:[makeCall(glm.name,yes)]})
  const main=makeOrder('main',[opus,sol,flash],{answersNow:{account:codex.name,step:1}})
  const review=makeOrder('review',[flash,sol],{answersNow:{account:glm.name,step:0}})
  const keepers=['dawn','mist','moon','rain','tide','noon','star','sunset'].map(name=>{
@@ -50,7 +52,7 @@ function exampleModels(){
 }
 const service=(service,label,by,billing='SUBSCRIPTION')=>({service,label,by,billing,command:null,connected:0,takesAnother:true,installed:true,misdirectedAccounts:[],suggested:null,page:null,offers:[]})
 const offered={found:[],services:[
- service('claude','Claude Code','LOGIN'),service('codex','Codex','LOGIN'),service('glm','GLM Coding Plan','KEY','API_KEY'),
+ service('claude-code','Claude Code','LOGIN'),service('codex','Codex','LOGIN'),service('glm-coding','GLM Coding Plan','KEY'),
  service('openrouter','OpenRouter','KEY','API_KEY'),service('ollama','Ollama','OPEN','LOCAL'),service(null,'OpenAI-compatible','ADDRESS','LOCAL')]}
 const thread=lang=>{
  const text=lang==='ko'?
@@ -103,7 +105,9 @@ async function example({scenario,lang='ko',w=1380,h=870,scale=1,theme='dark'},fn
   const dialog=page.locator('[role=dialog].dl-gallery')
   await dialog.locator('[data-theme-option="'+id+'"]').click()
   await dialog.waitFor({state:'detached'})
-  await page.locator('html[data-theme-preset="'+id+'"]').waitFor()
+  assert(await page.locator('.dl-trigger').evaluate(button=>document.activeElement===button),'Restore focus')
+  const displayed=id==='system'?await page.evaluate(()=>matchMedia('(prefers-color-scheme: light)').matches?'light':'dark'):id
+  await page.locator('html[data-theme-preset="'+displayed+'"]').waitFor()
   await waitForColours(page.locator('.ap-shell'))
  }
  const go=async path=>{
@@ -162,6 +166,19 @@ async function practice({page,go,shot}){
 }
 async function conversation({page,go,shot,choose},lang,more){
  const data=thread(lang)
+ const observer_instance_id=observerHeaders['x-masc-sse-instance-id']
+ const keepers=exampleModels().keepers.map(({name},i)=>({
+  name,status:'active',phase:'running',health:'healthy',attention:{state:'clear'},ownership:'operator',
+  operator_disposition:'pass',operator_disposition_reason:'healthy',keepalive_running:true,activation_mode:'manual',
+  runtime_id:'studio',context_ratio:(i+3)/20,context_tokens:(i+3)*10000,context_max:200000,
+  candle_balance_milli:(i+1)*1000,candle_account_revision:1
+ }))
+ for(const op of ['KeeperRosterRelayQuery','KeeperRosterNamesQuery','PulseDataKeepersQuery'])
+   await intercept(page,op,async()=>makeKeepersRosterGqlEnvelope({keepers,observer_instance_id}).data)
+ await intercept(page,'KeeperTurnsRelayQuery',async()=>makeKeepersTurnsGqlEnvelope({
+  observer_instance_id,keepers:keepers.map(({name})=>({keeper_name:name,status:'ok',turn:name==='mist'?
+    {lane:'chat_operation',owner_key:name,started_at_unix:Date.now()/1000-90,preview:null}:null}))
+ }).data)
  await page.route(u=>u.origin===origin&&u.pathname==='/api/v1/keepers/dawn/chat/history/page',r=>r.fulfill({json:data.page}))
  await go(keeperPath('dawn','chat'))
  const chat=page.locator('.kp-chat-main')
@@ -212,6 +229,8 @@ async function models({page,go,shot,choose}){
  await shot('-quiet')
 }
 async function welcome({page,go,shot}){
+ await page.route(u=>u.origin===origin&&u.pathname==='/api/v1/setup/host-accounts/unused',r=>r.fulfill({json:{accounts:[]}}))
+ await page.route(u=>u.origin===origin&&u.pathname==='/api/v1/runtime/models/listed',r=>r.fulfill({json:{models:[]}}))
  await intercept(page,'modelsScreenQuery',async()=>({modelSettings:makeSettings({running:false,defaultOrder:null})}))
  await intercept(page,'connectionsReadQuery',async()=>({modelConnections:offered}))
  await go(ROUTE.models)
@@ -226,8 +245,9 @@ async function lanes({page,go,shot}){
  await page.getByTestId('lanes-spotlight-card-dawn').waitFor()
  await shot('-list')
  for(const id of ['city','quiet','cult','glass','ink','lodge']){
-  await page.getByTestId('lanes-looks').click()
-  await page.getByTestId('lanes-look-'+id).click()
+  const picker=page.getByRole('group',{name:'모습',exact:true})
+  if(!await picker.isVisible())await page.getByRole('button',{name:'그림 선택'}).click()
+  await picker.getByTestId('lanes-look-'+id).click()
   const frame=page.getByTestId('lanes-look')
   const canvas=frame.locator('.lk-stage canvas').first()
   await canvas.waitFor()
@@ -249,7 +269,7 @@ async function lanes({page,go,shot}){
 }
 async function study({page,go,choose}){
  const listed=Promise.all(['/api/v1/auth/events','/api/v1/lane-addons/asks'].map(path=>page.waitForResponse(r=>new URL(r.url()).pathname===path&&r.ok())))
- await Promise.all([go(ROUTE.lanes),listed])
+ await Promise.all([page.goto(origin+'/dashboard/#'+ROUTE.lanes),listed])
  await page.getByTestId('lanes-spotlight-card-dawn').waitFor()
  await checkStudy({page,mobile:false,size:'desktop',choose,capture:snapshot,notify:fixtures.notifyDataset})
 }
@@ -262,7 +282,7 @@ try{
  }
  await example({scenario:'practice',w:1260,h:1100,scale:1.5},practice)
  await example({scenario:'practice',w:1420,h:1060,scale:1.5,theme:'dusk'},practice)
- await example({scenario:'lanes',lang:'ko',w:1380,h:820,theme:'dusk'},lanes)
+ await example({scenario:'lanes',lang:'ko',w:1380,h:820,theme:'dusk',scale:1.4},lanes)
  await example({scenario:'design',w:1440,h:900},({page})=>checkDesignBoard({page,origin,size:'desktop',capture:snapshot}))
  await example({scenario:'study',w:1440,h:900},study)
 }finally{
@@ -275,3 +295,4 @@ try{
 }
 assert.deepEqual(errors,[])
 assert.equal(fixtures.missing.size,0)
+for(const m of measurements.filter(m=>m.name.startsWith('connect-')||m.name.startsWith('conversation-'))){assert.equal(m.overflow,0);assert.deepEqual(m.alerts,[])}

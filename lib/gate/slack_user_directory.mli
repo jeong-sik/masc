@@ -52,6 +52,12 @@ val create_with_config :
 val config : t -> config
 (** Resolved cache configuration. *)
 
+val checked_profile :
+  user_id:string -> Slack_rest_client.user_info_ok ->
+  (Slack_rest_client.user_info_ok, Slack_rest_client.error) result
+(** Bind a [users.info] reply to the requested user before keeping it for
+    display, a writer's workspace or a bot classification. *)
+
 val user_info_for_display :
   t -> user_id:string -> (Slack_rest_client.user_info_ok, Slack_rest_client.error) result option
 (** Like {!display_label}, but keeps the profile so a caller can check the
@@ -76,9 +82,9 @@ val display_label : ?team_id:string -> t -> user_id:string -> string option
 
 val user_info :
   t -> user_id:string -> (Slack_rest_client.user_info_ok, Slack_rest_client.error) result
-(** What [users.info] says of the user, from the same cache. A failure is
-    given to the caller and, unlike in {!display_label}, asked again on the
-    next call. *)
+(** The matching [users.info] profile from the same cache. A failure,
+    including a response for a different user, is returned to the caller.
+    The next call asks Slack again even inside the display failure TTL. *)
 
 (** Who the bot's own mention stands for in one message: the connector-wide
     rule of {!Connector_self_mention}. [Bot_user_id_unknown] is the case where

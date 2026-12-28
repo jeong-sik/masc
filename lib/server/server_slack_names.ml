@@ -92,7 +92,6 @@ let lookup_sender_team ~clock ~user_directory ~channel_id ~user_id =
        with
        | Error `Timeout -> refused "Slack did not answer in time"
        | Ok (Error error) -> refused (Format.asprintf "%a" Slack_rest_client.pp_error error)
-       | Ok (Ok info) when not (String.equal info.user_id user_id) -> Ok None
        | Ok (Ok info) ->
          (match Slack_user_kind.of_user_info info with
           | Slack_user_kind.Person { team_id } -> Ok (Some team_id)

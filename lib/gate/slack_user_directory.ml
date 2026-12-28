@@ -156,8 +156,16 @@ let store_entry t ~user_id entry =
     Hashtbl.replace t.cache user_id
       { entry; fetched_at = now; last_used_seq = t.next_seq })
 
+(* The gateway and a thread read each keep the profile they used to
+   identify the writer. A reply for a different account cannot fill
+   either cache, even if that account belongs to the same workspace. *)
+let checked_profile ~user_id (info : Slack_rest_client.user_info_ok) =
+  if String.equal info.user_id user_id then Ok info
+  else Error (Slack_rest_client.Other "users.info returned a different user")
+;;
+
 let fetch_and_store t ~user_id =
-  let fetched = t.fetch ~user_id in
+  let fetched = Result.bind (t.fetch ~user_id) (checked_profile ~user_id) in
   store_entry t ~user_id
     (match fetched with Ok info -> Known info | Error _ -> Fetch_failed);
   fetched

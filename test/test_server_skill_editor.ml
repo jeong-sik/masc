@@ -641,25 +641,36 @@ let test_history_refusal () =
        let archive = Filename.concat history name in
        let other = Filename.concat elsewhere name in
        let different = "a different text" in
-       let blocked_file =
+       let blocked_file, expected_reason =
          match obstruction with
-         | `Directory_link -> Unix.symlink elsewhere history; None
+         | `Directory_link -> Unix.symlink elsewhere history; None, "directory_unavailable"
          | `Leaf_link ->
            Unix.mkdir history 0o700;
            write_file other different;
            Unix.symlink other archive;
-           Some other
-         | `Wrong_contents ->
+           Some other, "archive_unreadable"
+         | `Not_private | `Wrong_contents ->
            Unix.mkdir history 0o700;
            Out_channel.with_open_gen [ Open_wronly; Open_creat; Open_binary ] 0o600 archive
-             (fun out -> Out_channel.output_string out different);
-           Some archive
+             (fun out ->
+                if obstruction = `Not_private
+                then Unix.fchmod (Unix.descr_of_out_channel out) 0o640;
+                Out_channel.output_string out different);
+           Some archive, (if obstruction = `Not_private then "archive_not_private" else "archive_mismatch")
        in
        let refresh () = fail "refused replacement must not publish" in
        let source_text = skill_text "Must not replace the original." "# Attempt" in
        (match Editor.save ~base_path ~reference ~source_text ~refresh with
-        | Error (Editor.Previous_body_not_saved as error) ->
+        | Error (Editor.Previous_body_not_saved _ as error) ->
           check string "refusal code" "previous_body_not_saved" (Editor.error_code error);
+          let wire = Editor.error_to_yojson error in
+          check string "why the archive was refused" expected_reason
+            Yojson.Safe.Util.(member "reason" wire |> to_string);
+          let response = Yojson.Safe.to_string wire in
+          List.iter (fun private_text ->
+              check bool "no local path or archived text in the error" false
+                (String_util.contains_substring response private_text))
+            [ base_path; elsewhere; different ];
           check bool "no recovery receipt" true (Option.is_none (Editor.error_previous error))
         | Error error -> fail (Editor.error_to_string error)
         | Ok _ -> fail "replacement without a readable, matching original");
@@ -667,7 +678,7 @@ let test_history_refusal () =
        match blocked_file with
        | None -> check bool "no write through directory link" false (Sys.file_exists other)
        | Some path -> check string "other file untouched" different (read_file path))
-    [ `Directory_link; `Leaf_link; `Wrong_contents ]
+    [ `Directory_link; `Leaf_link; `Not_private; `Wrong_contents ]
 ;;
 
 let test_retry_unconfirmed_archive () =
@@ -705,7 +716,8 @@ let test_history_refuses_a_linked_root_before_mkdir () =
   let revision = Skill_reference.content_revision_of_source_text original in
   (match Server_skill_history.keep ~base_path:link ~source_root:base_path
            ~anchor:Skill_source_config.Base_path ~revision original with
-   | Error _ -> ()
+   | Error Root_unavailable -> ()
+   | Error problem -> fail (Server_skill_history.reason problem)
    | Ok _ -> fail "accepted a symbolic link in place of the history root");
   check int "no subfolder created through a link" 0 (Array.length (Sys.readdir elsewhere))
 ;;

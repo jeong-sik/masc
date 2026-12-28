@@ -34,7 +34,7 @@ let cause_of_editor_error : Server_skill_editor.error -> Update.refusal_cause =
   | Source_not_ready _
   | Source_read_failed
   | Source_path_rejected _
-  | Previous_body_not_saved
+  | Previous_body_not_saved _
   | Source_read_only ->
     Update.Source_unavailable
   | Package_already_exists
@@ -89,7 +89,7 @@ let refusal_of_editor_error ?audit ?current ?previous error =
     | Source_too_large _
     | Validation_failed _
     | Confirmation_required
-    | Previous_body_not_saved
+    | Previous_body_not_saved _
     | Replacement_failed _
     | Write_failed _
     | Quarantine_failed _
@@ -133,7 +133,7 @@ let current_document ~base_path (reference : Skill_reference.t) = function
   | Source_too_large _
   | Validation_failed _
   | Confirmation_required
-  | Previous_body_not_saved
+  | Previous_body_not_saved _
   | Replacement_failed _
   | Write_failed _
   | Quarantine_failed _

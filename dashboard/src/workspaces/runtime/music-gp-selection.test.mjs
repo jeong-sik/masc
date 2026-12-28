@@ -63,7 +63,10 @@ it('inserts several bars from the measure panel and one from search, landing at 
   expect(empty()).toEqual([true, true, false, false, false])
   pick('undo').click()
   key('?')
-  host.querySelector('[data-command-id=insertBeforeBar]').click()
+  const search = host.querySelector('[data-command=search]')
+  search.value = 'insert before measure'
+  search.dispatchEvent(new Event('input'))
+  search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
   expect(empty()).toEqual([true, false, false, false])
   pick('undo').click()
   host.querySelector('[data-panel=measures]').click()

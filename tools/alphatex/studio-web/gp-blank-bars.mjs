@@ -37,7 +37,7 @@ function checkSize(measure, staves, count, limit) {
 }
 
 function shiftLyrics(tree, before, count) {
-  for (const id of tree.order) {
+  for (const id of tree.parts.keys()) {
     const part = tree.row('Tracks', id)
     for (const lyrics of children(part, 'Lyrics')) for (const line of children(lyrics, 'Line')) {
       if (!textOf(line, 'Text')) continue

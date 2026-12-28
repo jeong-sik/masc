@@ -3,11 +3,11 @@ import { maxCopies } from './gp-paste-options.mjs'
 
 export const maxBlankBars = maxCopies
 
-// The command search, palette and measure inspector land on the first
-// added bar. Only the inspector takes a count from an editable field.
+// Search selects the first match. Keep Enter on "insert measure" and
+// "빈 마디 추가" adding after the cursor unless the side is specified.
 export const insertActions = [
-  { id: 'insertBeforeBar', op: 'insertBefore', label: '앞에 빈 마디 추가', keys: 'insert before measure' },
   { id: 'insertBar', op: 'insert', label: '다음에 빈 마디 추가', keys: 'insert measure after' },
+  { id: 'insertBeforeBar', op: 'insertBefore', label: '앞에 빈 마디 추가', keys: 'insert before measure' },
 ]
 
 export function insertAtCursor({ op }, index, apply, count = 1) {

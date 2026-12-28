@@ -1,0 +1,234 @@
+.db-flow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(346px, 32%, 440px);
+  grid-template-rows: auto minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
+  font-size: var(--fs-14);
+  line-height: 1.5;
+}
+
+.db-flow > header {
+  grid-column: 1 / -1;
+  padding: var(--sp-2) var(--sp-4);
+  background: var(--db-beam);
+  border-bottom: 1px solid var(--db-soft);
+}
+
+.db-flow h1 {
+  font-size: var(--fs-16);
+}
+
+.db-flow-row {
+  display: flex;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.db-flow > header span {
+  margin-right: auto;
+  color: var(--db-quiet);
+}
+
+.db-flow-row > .db-key,
+.db-flow-row :is(input[type="text"], select),
+.db-flow textarea {
+  min-height: 42px;
+  padding: var(--sp-2) var(--sp-3);
+  font-size: inherit;
+  border-radius: 5px;
+}
+
+.db-flow-row :is(input[type="text"], select),
+.db-flow textarea {
+  background: var(--db-on-key);
+  border: 1px solid var(--db-quiet);
+  color: var(--db-ink);
+  max-width: 100%;
+}
+
+.db-flow-row input[type="text"] {
+  flex: 1 0 8em;
+  min-width: 0;
+}
+
+.db-flow input::placeholder,
+.db-flow textarea::placeholder {
+  color: var(--db-quiet);
+}
+
+.db-flow > header select {
+  max-width: min(55vw, 22em);
+}
+
+.db-flow-view {
+  overflow: auto;
+  padding: var(--sp-4);
+  overscroll-behavior: contain;
+  color: var(--db-on-mat);
+}
+
+.db-flow-paper {
+  position: relative;
+  isolation: isolate;
+  margin: 0 auto;
+  overflow: hidden;
+  background: var(--db-paper);
+  box-shadow: 0 4px 20px var(--db-drop);
+}
+
+.db-flow-paper iframe {
+  position: absolute;
+  inset: 0;
+  border: none;
+  max-width: none;
+  pointer-events: none;
+  transform-origin: top left;
+}
+
+.db-flow-hit {
+  position: absolute;
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.db-flow-hit:is(:hover, :focus-visible, [data-hint]) {
+  outline: 2px solid var(--db-focus);
+  outline-offset: -3px;
+  box-shadow: inset 0 0 0 4px var(--db-focus-gap);
+}
+
+.db-flow-blank {
+  padding: var(--sp-4);
+  text-align: center;
+}
+
+.db-flow-desk {
+  padding: var(--sp-4);
+  background: var(--db-beam);
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+}
+
+.db-flow-desk > * + *,
+.db-flow-link > * + * {
+  margin-top: var(--sp-3);
+}
+
+.db-flow-desk p {
+  color: var(--db-quiet);
+  margin-block: var(--sp-2);
+}
+
+.db-flow-desk :is([role="alert"], [role="status"]) {
+  color: var(--db-ink);
+  font-weight: 600;
+}
+
+.db-flow-desk [role="alert"] {
+  border-left: 3px solid var(--db-focus);
+  padding-inline: var(--sp-2);
+}
+
+.db-flow-transport {
+  gap: var(--sp-1);
+}
+
+.db-flow-transport > :is(.db-key, select) {
+  padding-inline: var(--sp-2);
+  flex: auto;
+}
+
+.db-flow-link,
+.db-flow-note {
+  display: block;
+  padding: var(--sp-3);
+  background: var(--db-soft);
+  border-radius: 6px;
+}
+
+.db-flow-note textarea {
+  display: block;
+  width: 100%;
+  margin-top: var(--sp-1);
+  resize: vertical;
+}
+
+.db-flow-desk ol {
+  list-style: none;
+  padding: 0;
+  max-height: 32vh;
+  overflow-y: auto;
+}
+
+.db-flow-desk li button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: var(--sp-3);
+  color: var(--db-ink);
+  border-bottom: 1px solid var(--db-soft);
+  cursor: pointer;
+}
+
+.db-flow-desk li small {
+  display: block;
+  color: var(--db-quiet);
+  white-space: pre-wrap;
+  font-size: inherit;
+}
+
+.db-flow-desk li button:is(:hover, [aria-current="step"]) {
+  background: var(--db-soft);
+}
+
+.db-flow-desk li button[aria-current="step"] {
+  box-shadow: inset 3px 0 var(--db-focus);
+}
+
+@container db-room (width < 760px) {
+  .db-flow {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1.2fr) minmax(0, 1fr);
+  }
+
+  .db-flow > header {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    white-space: nowrap;
+  }
+
+  .db-flow > header > * {
+    flex: none;
+  }
+
+  .db-flow > header,
+  .db-flow-desk,
+  .db-flow-view {
+    padding: var(--sp-2);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .db-flow-paper[data-motion="fade"] {
+    animation: db-flow-fade 220ms ease-out;
+  }
+
+  .db-flow-paper[data-motion="slide"] {
+    animation: db-flow-slide 220ms ease-out;
+  }
+
+  @keyframes db-flow-fade {
+    from { opacity: 0; }
+  }
+
+  @keyframes db-flow-slide {
+    from { transform: translateX(12%); opacity: 0; }
+  }
+}

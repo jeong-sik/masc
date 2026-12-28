@@ -533,6 +533,21 @@ def hwpx_picture_position(positions: tuple[int, ...], kinds: tuple[str, ...], bl
     return positions[block]
 
 
+def hwpx_picture_control(result: bytes, paragraph: int) -> int:
+    try:
+        placement: object = json.loads(result)
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        fail_refusal("corrupt", "invalid rhwp picture reply")
+    match placement:
+        case {"section": section, "paragraph": para, "ctrl": ctrl} if (
+            type(section) is int and section == 0
+            and type(para) is int and para == paragraph
+            and type(ctrl) is int and ctrl >= 0
+        ):
+            return ctrl
+    fail_refusal("corrupt", "rhwp did not identify the picture in its requested paragraph")
+
+
 def handle_export(fmt: str, payload: bytes) -> None:
     ext = EXPORT_EXT.get(fmt)
     if ext is None:
@@ -636,23 +651,24 @@ def handle_export(fmt: str, payload: bytes) -> None:
             scaffold_path = os.path.join(workdir, "scaffold.json")
             with open(scaffold_path, "w", encoding="utf-8") as fh:
                 json.dump(scaffold, fh, ensure_ascii=False)
-            cur_hwpx = os.path.join(workdir, "step-0.hwpx")
-            run_cmd(["rhwp", "scaffold", scaffold_path, "-o", cur_hwpx, "--json"], cwd=workdir)
+            run_cmd(["rhwp", "scaffold", scaffold_path, "-o", out_path, "--json"], cwd=workdir)
             kinds = tuple(block["type"] for block in scaffold["blocks"])
-            positions = hwpx_block_positions(cur_hwpx, title, kinds)
-            for idx, pic in enumerate(pictures, start=1):
+            positions = hwpx_block_positions(out_path, title, kinds)
+            # Alternate two files so each picture doesn't leave a full copy
+            # of the document on the renderer's tmpfs.
+            inserted = os.path.join(workdir, "inserted.hwpx")
+            for pic in pictures:
                 rel = pic.get("path") if isinstance(pic, dict) else None
                 block_idx = pic.get("block_index") if isinstance(pic, dict) else None
                 if not isinstance(rel, str) or rel not in files:
                     fail_refusal("corrupt", "invalid picture descriptor in hwpx.json")
                 para_idx = hwpx_picture_position(positions, kinds, block_idx)
-                next_hwpx = os.path.join(workdir, f"step-{idx}.hwpx")
-                run_cmd(
+                result = run_cmd(
                     [
                         "rhwp",
                         "edit",
                         "insert-picture",
-                        cur_hwpx,
+                        out_path,
                         "--image",
                         files[rel],
                         "--section",
@@ -662,13 +678,22 @@ def handle_export(fmt: str, payload: bytes) -> None:
                         "--offset",
                         "0",
                         "-o",
-                        next_hwpx,
+                        inserted,
                         "--json",
                     ],
                     cwd=workdir,
                 )
-                cur_hwpx = next_hwpx
-            out_path = cur_hwpx
+                # insert-picture initially floats at the paper origin. The
+                # editor recomposes the host line when it becomes inline.
+                ctrl = hwpx_picture_control(result.stdout, para_idx)
+                run_cmd(
+                    [
+                        "rhwp", "edit", "set-picture", inserted,
+                        "--section", "0", "--para", str(para_idx), "--ctrl", str(ctrl),
+                        "--props", '{"treatAsChar":true}', "-o", out_path, "--json",
+                    ],
+                    cwd=workdir,
+                )
 
         out_bytes = read_expected_file(out_path, out_name)
         if len(out_bytes) == 0:

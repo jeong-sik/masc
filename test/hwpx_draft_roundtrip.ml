@@ -51,12 +51,15 @@ let run base_path =
     Out_channel.with_open_bin (path name) (fun oc -> output_string oc bytes)
   in
   let store = Attachment_store.create ~base_path in
-  let png =
-    Attachment_store.put store ~declared_mime:"image/png" ~filename:"chart.png"
-      ~origin:Attachment_store.User_upload ~created_by:"example"
-      ~retention:Attachment_store.Durable
-      ~bytes:(In_channel.with_open_bin (path "chart.png") In_channel.input_all)
-    |> or_fail Attachment_store.put_error_to_string
+  let picture_id filename =
+    let png =
+      Attachment_store.put store ~declared_mime:"image/png" ~filename
+        ~origin:Attachment_store.User_upload ~created_by:"example"
+        ~retention:Attachment_store.Durable
+        ~bytes:(In_channel.with_open_bin (path filename) In_channel.input_all)
+      |> or_fail Attachment_store.put_error_to_string
+    in
+    png.id
   in
   let content =
     Printf.sprintf
@@ -65,7 +68,7 @@ let run base_path =
        같은 설명\n\n![같은 설명](/api/v1/attachments/%s)\n\n\
        | 이름 | 수량 |\n| --- | --- |\n| 부산 | 둘 |\n\n\
        끝 설명\n\n![끝 설명](/api/v1/attachments/%s)\n"
-      png.id png.id png.id
+      (picture_id "first.png") (picture_id "second.png") (picture_id "third.png")
   in
   let doc = export ~base_path ~content in
   let source_bytes =
@@ -77,6 +80,14 @@ let run base_path =
     | None -> failwith "missing exported attachment"
   in
   save "result.hwpx" source_bytes;
+  (match
+     Renderer.get_page_png ~base_path ~source_sha256:doc.sha256
+       ~format:Document_format.Hwpx ~source_bytes ~page:1 ()
+   with
+   | Ok (bytes, _, _) -> save "page.png" bytes
+   | Error (Renderer.Page_out_of_range _) -> failwith "missing first HWPX page"
+   | Error (Renderer.Page_refused reason) -> refusal reason
+   | Error (Renderer.Page_unavailable reason) -> unavailable reason);
   match
     Renderer.get_extracted_text ~base_path ~source_sha256:doc.sha256
       ~format:Document_format.Hwpx ~source_bytes ()

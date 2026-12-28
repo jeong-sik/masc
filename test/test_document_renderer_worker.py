@@ -109,6 +109,20 @@ class WorkerTests(unittest.TestCase):
         )
         self.assertEqual(positions, (0, 1))
 
+    def test_picture_control_must_match_the_requested_paragraph(self) -> None:
+        control = WORKER["hwpx_picture_control"]
+        self.assertEqual(control(b'{"section":0,"paragraph":6,"ctrl":3}', 6), 3)
+        for result in (
+            b'{"section":0,"paragraph":6}', b'{"section":0,"paragraph":6,"ctrl":null}',
+            b'{"section":1,"paragraph":6,"ctrl":0}', b'{"section":0,"paragraph":5,"ctrl":1}',
+            b'{"section":0,"paragraph":6,"ctrl":false}', b'{"section":0,"paragraph":6,"ctrl":-1}',
+            b'not json',
+        ):
+            with self.subTest(result=result), self.assertRaises(SystemExit) as failure:
+                with contextlib.redirect_stderr(io.StringIO()):
+                    control(result, 6)
+            self.assertEqual(failure.exception.code, 2)
+
     def test_export_refuses_unexpected_table_layouts_before_inserting_pictures(self) -> None:
         for content in (("table", "글"), ("table", "글", ""), ("글", "", "글"), ("table", "", "글", "추가")):
             with self.subTest(content=content), self.assertRaises(SystemExit) as failure:

@@ -264,21 +264,19 @@ export function formatAlphaTexError(err: unknown): AlphaTexDiagnosticSummary {
   return { message: fallbackMessage, details: [] }
 }
 
-/**
- * Render an already-parsed AlphaTab `Score` into an array of SVG markup chunks.
- */
-export function renderScoreToSvgChunks(
+// The editor needs the bounds of every measure to jump to an unpainted bar.
+// AlphaTab supplies them during layout, before any system needs an SVG.
+export function layoutScore(
   alphaTab: AlphaTabModule,
   score: AlphaTabNs.model.Score,
   width: number,
   profile: ScoreProfileChoice,
   palette: AlphaTabThemePalette,
   trackIndex = 0,
-  onBar?: (index: number, box: { x: number; y: number; w: number; h: number }) => void,
+  onBar?: (index: number, box: AlphaTabNs.rendering.Bounds) => void,
   onBeat?: (beat: AlphaTabNs.rendering.BeatBounds) => void,
-  onFragment?: (x: number, y: number) => void,
   view?: ScoreView,
-): readonly string[] {
+) {
   const settings = new alphaTab.Settings()
   settings.core.includeNoteBounds = Boolean(onBeat)
   settings.core.engine = 'svg'
@@ -289,28 +287,16 @@ export function renderScoreToSvgChunks(
   if (onBeat) settings.display.lastSystemFillThreshold = 0
   applyAlphaTabPalette(alphaTab, settings, palette)
   view?.configure(settings)
+  settings.core.enableLazyLoading = true
 
   const renderer = new alphaTab.rendering.ScoreRenderer(settings)
   renderer.width = Math.max(width, MIN_SCORE_WIDTH_PX)
 
-  const chunks: string[] = []
+  const parts: AlphaTabNs.rendering.RenderFinishedEventArgs[] = []
   let renderError: Error | null = null
-  renderer.partialLayoutFinished.on((ev) => {
-    if (ev.id) {
-      renderer.renderResult(ev.id)
-    }
-  })
-  renderer.partialRenderFinished.on((ev) => {
-    if (typeof ev.renderResult === 'string' && ev.renderResult.length > 0) {
-      onFragment?.(ev.x, ev.y)
-      chunks.push(ev.renderResult)
-    }
-  })
+  renderer.partialLayoutFinished.on(ev => { parts.push(ev) })
   renderer.renderFinished.on((ev) => {
-    if (typeof ev.renderResult === 'string' && ev.renderResult.length > 0) {
-      onFragment?.(ev.x, ev.y)
-      chunks.push(ev.renderResult)
-    }
+    if (typeof ev.renderResult === 'string' && ev.renderResult.length > 0) parts.push(ev)
   })
   renderer.error.on((e) => {
     renderError = e
@@ -319,6 +305,7 @@ export function renderScoreToSvgChunks(
   try {
     const tracks = view ? [...view.tracks] : score.tracks.length > 0 ? [trackIndex] : []
     renderer.renderScore(score, tracks)
+    if (renderError) throw renderError
     if ((onBar || onBeat) && renderer.boundsLookup) {
       for (const bar of score.masterBars) {
         const bounds = renderer.boundsLookup.findMasterBarByIndex(bar.index)
@@ -327,12 +314,45 @@ export function renderScoreToSvgChunks(
         if (onBeat) for (const staff of bounds.bars) for (const beat of staff.beats) onBeat(beat)
       }
     }
-  } finally {
+  } catch (error) {
     renderer.destroy()
+    throw error
   }
 
-  if (renderError) throw renderError
-  return chunks
+  return {
+    parts,
+    svg(part: AlphaTabNs.rendering.RenderFinishedEventArgs): string {
+      if (part.renderResult == null) renderer.renderResult(part.id)
+      if (renderError) throw renderError
+      if (typeof part.renderResult !== 'string' || !part.renderResult) throw new Error('악보를 그리지 못했습니다.')
+      return part.renderResult
+    },
+    destroy: () => renderer.destroy(),
+  }
+}
+
+export function renderScoreToSvgChunks(
+  alphaTab: AlphaTabModule,
+  score: AlphaTabNs.model.Score,
+  width: number,
+  profile: ScoreProfileChoice,
+  palette: AlphaTabThemePalette,
+  trackIndex = 0,
+  onBar?: (index: number, box: AlphaTabNs.rendering.Bounds) => void,
+  onBeat?: (beat: AlphaTabNs.rendering.BeatBounds) => void,
+  onFragment?: (x: number, y: number) => void,
+  view?: ScoreView,
+): readonly string[] {
+  const sheet = layoutScore(alphaTab, score, width, profile, palette, trackIndex, onBar, onBeat, view)
+  try {
+    return sheet.parts.map(part => {
+      const svg = sheet.svg(part)
+      onFragment?.(part.x, part.y)
+      return svg
+    })
+  } finally {
+    sheet.destroy()
+  }
 }
 
 export function parseAlphaTexScore(

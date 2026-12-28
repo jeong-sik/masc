@@ -21,6 +21,18 @@ degrees.set('bb7', { letter: alphabet.indexOf('B'), pitch: 9 })
 const pitchOrder = (a, b) => tones.get(a).pitch - tones.get(b).pitch
 export const tonics = [...tones.keys()].sort(pitchOrder)
 const names = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B']
+export const instrumentPitches = Object.freeze(names.map(name => name.replace('b', '♭').replace('#', '♯')))
+
+// The track panel names the sound of written C. Split off whole octaves
+// before measuring both distances in the same direction (B♭3 is −1, −2).
+export function instrumentInterval(semitones) {
+  if (!Number.isSafeInteger(semitones)) throw new Error('악기의 기보 이조 간격을 읽을 수 없습니다.')
+  const octaves = Math.trunc(semitones / octave)
+  const chromatic = semitones - octaves * octave
+  const { letter } = tones.get(names[pc(chromatic)])
+  return { chromatic, diatonic: chromatic < 0 ? letter - alphabet.length : letter, octaves }
+}
+
 const shape = formula => formula.split(' ').map(interval => degrees.get(interval))
 const scales = new Map([
   ['major', '1 2 3 4 5 6 7'], ['minor', '1 2 b3 4 5 b6 b7'],

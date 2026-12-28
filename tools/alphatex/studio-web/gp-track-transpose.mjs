@@ -1,15 +1,13 @@
-import { concertSignature, signatureFor } from './gp-concert-key.mjs'
+import { concertSignature } from './gp-concert-key.mjs'
 import { writtenInstrument } from './gp-transpose-instrument.mjs'
 import { matchesPart } from './gp-transpose-keys.mjs'
 import { attr, child, children, editableHeads, field, gpPlace, integer, one, property, setProperty } from './gp-tree.mjs'
 import { checkLinks, checkVoice } from './gp-voice-assist-check.mjs'
-import { scaleOf } from './harmony.mjs'
+import { knownSpelling, spellPitch } from './gp-pitch-spelling.mjs'
 
 const octave = 12
 const fifthsPerSemitone = 7
 const lowest = -2 * octave, highest = 3 * octave - 1
-const natural = new Map(scaleOf(signatureFor('major', 0).key).notes.map(n => [n.name, n.pc]))
-const signs = new Map([['', 0], ['#', 1], ['b', -1], ['x', 2], ['bb', -2]])
 const pc = n => (n % octave + octave) % octave
 const location = pos => (pos.track + 1) + '번 트랙 ' + (pos.staff + 1) + '번 보표 ' + (pos.bar + 1) + '마디'
 
@@ -62,7 +60,7 @@ function readPitch(properties, name, where) {
   const pitch = one(nodes[0], 'Pitch')
   if (nodes.length !== 1 || nodes[0].childElementCount !== 1 || !pitch) invalid(where)
   const [step, sign, height] = fields(pitch, ['Step', 'Accidental', 'Octave'], where)
-  if (!natural.has(step) || !signs.has(sign)) invalid(where)
+  if (!knownSpelling(step, sign)) invalid(where)
   return { step, sign, height: number(height, where) }
 }
 
@@ -81,38 +79,19 @@ function keyAt(staff, bar, key) {
   }
 }
 
-// A key is stored once for the whole score. Use its relative major to
-// spell the same seven letters in both major and minor on the new part.
-function accidentals(key, shift) {
+function writtenFifths(key, shift) {
   let fifths = key.fifths
   if (shift % octave) {
     fifths = pc(fifths - fifthsPerSemitone * shift)
     if (fifths > octave / 2 || fifths === octave / 2 && key.fifths < 0) fifths -= octave
   }
-  const names = new Map()
-  for (const [step, tone] of natural) {
-    const sign = fifths < 0 ? 'b' : '#'
-    names.set(pc(tone + signs.get(sign)), { step, sign })
-  }
-  for (const [step, tone] of natural) names.set(tone, { step, sign: '' })
-  for (const { name, pc: tone } of scaleOf(signatureFor('major', fifths).key).notes)
-    names.set(tone, { step: name[0], sign: name.slice(1) })
-  return names
+  return fifths
 }
 
-function spelling(display, names, { concert, written }) {
-  // An octave change can retain an explicit Gb instead of forcing F#.
-  // Check the pitch class since a capo or harmonic may have changed it.
-  const same = p => p && pc(natural.get(p.step) + signs.get(p.sign)) === pc(display)
-  const { step, sign } = same(written) ? written : same(concert) ? concert : names.get(pc(display))
-  const height = (display - natural.get(step) - signs.get(sign)) / octave
-  return { step, sign, height }
-}
-
-function rewrite(head, row, names) {
+function rewrite(head, row) {
   const before = pitches(head, row.pos)
   row.concert = before.concert
-  row.written = spelling(row.display, names, before)
+  row.written = spellPitch(row.display, row.fifths, before)
   const pitch = one(property(head, 'TransposedPitch'), 'Pitch') ?? setProperty(head, 'TransposedPitch', 'Pitch', '')
   field(pitch, 'Step', row.written.step)
   field(pitch, 'Accidental', row.written.sign)
@@ -162,24 +141,24 @@ export function writeTrackTranspose(tree, score, index, semitones) {
   integer(semitones, lowest, highest, '기보 C4의 실음 차이')
   const { part, current } = instrument(tree, score, index)
   const keys = tree.masters.map(concertSignature)
-  const rows = [], names = new Map()
+  const rows = []
   const staves = score.tracks[index].staves
   for (const staff of staves) if (staff.isStringed) writtenInstrument(tree, score, { track: index, staff: staff.index })
   for (const staff of staves) for (const bar of staff.bars) {
     const key = keys[bar.index]
     keyAt(staff, bar, key)
-    if (!names.has(key)) names.set(key, accidentals(key, semitones))
+    const fifths = writtenFifths(key, semitones)
     for (const voice of bar.voices) for (const beat of voice.beats) for (const source of beat.notes) {
       const pos = { track: index, staff: staff.index, bar: bar.index, voice: voice.index, beat: beat.index, note: source.index }
       // This value includes clef and beat ottavas, the natural harmonic
       // node, and the stopped pitch of an artificial harmonic.
       const display = source.displayValueWithoutBend + current - semitones
       if (!Number.isSafeInteger(display) || !source.isPiano && !source.isStringed) invalid(location(pos))
-      rows.push({ pos, source, display })
+      rows.push({ pos, source, display, fifths })
     }
   }
   const heads = editableHeads(tree, score, rows.map(row => row.pos))
-  for (const [i, row] of rows.entries()) rewrite(heads[i], row, names.get(keys[row.pos.bar]))
+  for (const [i, row] of rows.entries()) rewrite(heads[i], row)
   const shift = child(part, 'Transpose'), octaves = Math.floor(semitones / octave)
   field(shift, 'Chromatic', semitones - octaves * octave)
   field(shift, 'Octave', octaves)

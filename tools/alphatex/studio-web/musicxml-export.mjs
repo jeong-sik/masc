@@ -28,6 +28,27 @@ function sameAttack(a, b) {
     a.string === b.string && a.fret === b.fret && a.from === b.from && a.to === b.to
 }
 
+// AlphaTex shares the attack checks. Only MusicXML promises these part settings.
+function compareParts(expected, actual) {
+  for (const track of expected.tracks) for (const staff of track.staves) {
+    const copy = actual.tracks[track.index].staves[staff.index]
+    const where = (track.index + 1) + '번 트랙 ' + (staff.index + 1) + '번 보표'
+    if (copy.isPercussion !== staff.isPercussion ||
+        !staff.isPercussion && copy.displayTranspositionPitch !== staff.displayTranspositionPitch)
+      throw new Error(where + '의 악기나 기보 이조가 달라졌습니다.')
+    if (staff.isStringed && !staff.isPercussion && (copy.capo !== staff.capo ||
+        copy.tuning.length !== staff.tuning.length || staff.tuning.some((pitch, i) =>
+          pitch - staff.transpositionPitch !== copy.tuning[i] - copy.transpositionPitch)))
+      throw new Error(where + '의 조율이나 카포가 달라졌습니다.')
+    for (const bar of staff.bars) {
+      const read = copy.bars[bar.index]
+      if (!read || read.keySignature !== bar.keySignature || read.keySignatureType !== bar.keySignatureType ||
+          read.clefOttava !== bar.clefOttava || !staff.isStringed && !staff.isPercussion && read.clef !== bar.clef)
+        throw new Error(where + ' ' + (bar.index + 1) + '마디의 조표나 음자리표가 달라졌습니다.')
+    }
+  }
+}
+
 function sameMusic(source, after, includeRests) {
   // An empty GP bar has no written beat. MusicXML supplies a full-bar
   // rest for it so the following staff starts on the same downbeat.
@@ -90,6 +111,7 @@ export function exportMusicXml(score, { engine, zip, compressed }) {
   if (score.title && result.title !== score.title)
     throw new Error('다시 읽은 MusicXML의 제목이 달라졌습니다.')
   compareWrittenScore(score, result)
+  compareParts(score, result)
   if (repeats.size) compareWrittenScore(score, read(literalMusic(files ? files[musicXmlEntry] : bytes)), repeats)
   return bytes
 }

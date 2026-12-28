@@ -54,6 +54,17 @@ export async function checkConcert(page, studio, dialog, pick, action, control, 
   await output('close').click()
   assert(await toggle.isChecked())
   assert.equal(await flats(paper), 2)
+  for (const ext of ['musicxml', 'mxl']) {
+    await pick('format').selectOption(ext)
+    const file = await download(page, pick('download'), ext)
+    const copy = importer.ScoreLoader.loadScoreFromBytes(new Uint8Array(file)).tracks[0].staves[0]
+    const tone = copy.bars[0].voices[0].beats[1].notes[0]
+    assert.deepEqual([copy.displayTranspositionPitch, copy.bars[0].keySignature, tone.realValue,
+      tone.displayValueWithoutBend, tone.fret], [-2, 0, 64, 66, 0])
+  }
+  await pick('format').selectOption('gp')
+  assert(await toggle.isChecked())
+  console.info(size, 'Concert view exports the written B-flat part in XML and MXL, sounding 64, written 66')
   await pick('written').click()
   assert.equal(await flats(paper), 0)
   assert.equal(await pick('beat').inputValue(), '1')

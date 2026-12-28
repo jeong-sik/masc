@@ -186,25 +186,29 @@ async function scrollHistory({ page, board, installation, designs, cards }) {
 
 // Diagnostic branch only. Interleave layout, paint and scroll controls on the very same DOM.
 async function compareHistoryCosts(table) {
+  const crisp = '.db-story .db-leaf{box-shadow:0 1px 0 var(--db-drop),0 4px 0 var(--db-drop)} .db-story .db-remark>i{box-shadow:0 1px 0 var(--db-drop)}'
+  const fixed = '.db-story .db-loose{isolation:auto;transition:none}'
+  const tint = '.db-table {background:var(--db-mat)}'
+  const grid = '.db-table {background:linear-gradient(var(--db-mat-line) 1px,transparent 1px) 0 0/100px 100px,linear-gradient(90deg,var(--db-mat-line) 1px,transparent 1px) 0 0/100px 100px,linear-gradient(var(--db-mat-fine) 1px,transparent 1px) 0 0/20px 20px,linear-gradient(90deg,var(--db-mat-fine) 1px,transparent 1px) 0 0/20px 20px,var(--db-mat)}'
   const rules = {
     control:'',
-    invisible:'.db-story { visibility:hidden }',
     flat:'.db-table * { box-shadow:none!important; filter:none!important; animation:none!important; transition:none!important }',
-    shadows:'.db-leaf {box-shadow:none}',
-    plain:'.db-room {background:var(--db-mat)}',
-    noImages:'.db-story img {visibility:hidden}',
-    noIsolation:'.db-story .db-loose {isolation:auto;transition:none}',
-    layout:'.db-drawn {contain:layout style}',
-    paint:'.db-drawn {contain:content; overflow-clip-margin:32px}',
-    skip:'.db-drawn {content-visibility:auto;contain-intrinsic-block-size:auto 176px}',
-    lines:'.db-drawn {text-wrap:wrap}',
-    scroller:'.db-table {transform:translateZ(0)}',
-    surface:'.db-story {transform:translateZ(0)}',
-    tiles:'.db-drawn {transform:translateZ(0)}',
-    opaque:'.db-table {background:var(--db-mat)}',
+    shadowless:'.db-story * {box-shadow:none!important}',
+    steps:'.db-story *{animation:none!important;transition:none!important}',
+    nofilter:'.db-table *{filter:none!important}',
+    pin:'.db-story .db-remark>i{box-shadow:none}',
+    still:'.db-story .db-loose{transition:none}',
+    stacked:'.db-story .db-loose{isolation:auto}',
+    crisp,
+    fixed,
+    grid,
+    sharp:crisp + fixed,
+    stillHover:crisp + fixed + '.db-drawn > a:hover{transform:none}',
+    opaque:crisp + fixed + tint,
+    mat:crisp + fixed + grid,
     idle:'',
   }
-  for (const [round, names] of [Object.keys(rules), Object.keys(rules).reverse()].entries()) {
+  for (const [round, names] of [Object.keys(rules), Object.keys(rules).reverse(), Object.keys(rules).slice(8).concat(Object.keys(rules).slice(0,8))].entries()) {
     for (const name of names) {
       const sample = await table.evaluate(async (root,{css,idle}) => {
         const style = document.createElement('style')

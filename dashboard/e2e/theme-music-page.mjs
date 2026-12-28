@@ -54,30 +54,42 @@ function project({ name, data, firstBar, gpEncoding }, id) {
 // fixtures. Load the actual Dashboard bridge and its audio worker, WASM and
 // bundled SoundFont in an isolated browser context, without a live workspace.
 export async function checkStudioPage(parent, options) {
-  await studioSession(parent, options)
-  await studioSession(parent, options, checkInteraction)
+  for (const mode of ['normal','interactive','cold','prepared','repeat']) {
+    console.info('AUDIO_CASE', mode)
+    await studioSession(parent, options, checkInteraction,mode)
+  }
 }
 
-async function studioSession(parent, { prefix, url, serveScore, directory }, exercise) {
+async function studioSession(parent, { prefix, url, serveScore, directory }, exercise,mode) {
   const context = await parent.context().browser().newContext({
     viewport: { width: 1440, height: 900 }, acceptDownloads: true,
   })
   const origin = new URL(parent.url()).origin, errors = [], imports = [], fonts = []
   const projects = new Map()
   const page = await context.newPage()
-  if (exercise) await page.addInitScript(() => {
-    const times = window.studioSamples = []
+  if (exercise) await page.addInitScript(mode => {
+    const times = window.studioSamples = [{mode}]
     const timed = (name, fn) => {
       const start = performance.now()
       try { return fn() }
       finally { times.push({ name, start, duration: performance.now() - start }) }
     }
     const Original = window.AudioContext
+    let ready
+    function prepare() {
+      ready=timed('prepare',()=>new Original({latencyHint:'playback'}))
+      times.push({state:ready.state,when:'created'})
+      ready.suspend().then(()=>times.push({state:ready.state,when:'suspended'}))
+    }
+    if(mode==='cold') window.addEventListener('DOMContentLoaded',prepare,{once:true})
+    if(mode==='prepared') window.addEventListener('click',()=>setTimeout(prepare,200),{once:true})
     window.AudioContext = new Proxy(Original, { construct(Type, args) {
-      const ctx = timed('context', () => new Type(...args))
+      const ctx = ready ?? timed('context', () => mode==='interactive'?new Type({latencyHint:'interactive'}):new Type(...args))
+      times.push({state:ctx.state,when:'construct',time:performance.now()})
+      ctx.addEventListener('statechange',()=>times.push({state:ctx.state,when:'changed',time:performance.now()}))
       const wrap = (object, name) => {
         const original = object[name].bind(object)
-        object[name] = (...args) => timed(name, () => original(...args))
+        object[name] = (...args) => timed(name + '/' + ctx.state, () => original(...args))
       }
       for (const key of ['resume','suspend','createGain']) wrap(ctx, key)
       wrap(ctx.audioWorklet, 'addModule')
@@ -92,7 +104,7 @@ async function studioSession(parent, { prefix, url, serveScore, directory }, exe
         if (start != null) times.push({name:kind,start,duration:performance.now()-start})
       })
     }
-  })
+  },mode)
   page.on('pageerror', error => errors.push(error.message))
   let song
   try {

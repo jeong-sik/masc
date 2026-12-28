@@ -56,6 +56,10 @@ it('keeps 6/9 intact when choosing the bass and adjusting the ninth', () => {
   ninth.value = 'b'
   ninth.dispatchEvent(new Event('change'))
   expect(control('symbol').value).toBe('C6/9(b9)/E')
+  select('root', 'D')
+  expect(control('symbol').value).toBe('D6/9(b9)')
+  select('root', 'C')
+  select('bass', 'E')
   ninth.value = 'base'
   ninth.dispatchEvent(new Event('change'))
   control('play').click()

@@ -1,6 +1,7 @@
 import { sameScoreValue } from '../studio-sheet.mjs'
 import { chordSuffixes, fretsOf, readChord, readChordDefinition, scaleNames, scaleOf, tonics } from './harmony.mjs'
 import { degreeFields } from './chord-degree-fields.mjs'
+import { chordBody } from './chord-formula.mjs'
 import { pitchName } from './piano-roll.mjs'
 import { chordRequest, chordShapes, fretSequence, inspectShape } from './chord-shapes.mjs'
 import { chordBoard } from './chord-board.mjs'
@@ -291,9 +292,10 @@ export function chordPanel(host, { active, preview, insertChord, previewChord, v
     else scaleNotes()
   }
   ui.scale.onclick = () => run(showScale)
-  ui.quality.onchange = ui.root.onchange = () => run(() => {
+  ui.quality.onchange = ui.root.onchange = event => run(() => {
     if (showingScale) return scaleNotes()
-    configure(ui.root.value + ui.quality.value)
+    configure(event.target === ui.root && request ? chordBody({ ...request.parts, tonic: ui.root.value })
+      : ui.root.value + ui.quality.value)
     candidates()
   })
   ui.family.onchange = () => run(scaleNotes)

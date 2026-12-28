@@ -1,5 +1,6 @@
 import { chordBoard } from './chord-board.mjs'
 import { degreeFields } from './chord-degree-fields.mjs'
+import { chordBody } from './chord-formula.mjs'
 import { chordRequest, chordShapes, fretSequence, inspectShape } from './chord-shapes.mjs'
 import { chordSuffixes, readChord, tonics } from './harmony.mjs'
 import { pitchName } from './piano-roll.mjs'
@@ -254,7 +255,9 @@ function diagramEditor(ui, instrument, beat, initial) {
   }
   ui.quality.onchange = ui.root.onchange = ui.bass.onchange = event => run(() => {
     const slash = event.target === ui.bass && ui.bass.selectedIndex > 0 ? '/' + ui.bass.value : ''
-    const core = event.target === ui.bass ? request.chord.symbol : ui.root.value + ui.quality.value
+    const core = event.target === ui.bass ? request.chord.symbol
+      : event.target === ui.root && request ? chordBody({ ...request.parts, tonic: ui.root.value })
+        : ui.root.value + ui.quality.value
     setName(ui.root.value ? core + slash : '')
     if (request) find()
   })

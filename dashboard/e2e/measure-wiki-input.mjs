@@ -7,16 +7,21 @@ import { build, loadConfigFromFile, preview } from 'vite'
 
 const previous = await readFile('e2e/wiki-previous-hook.ts.txt', 'utf8')
 const hook = resolve('src/workspaces/knowledge/use-wiki-comparison.ts')
-const order = ['before', 'after']
+const order = ['after']
+const styles = {
+  base: '',
+  lines: '.kn-diff-box pre { word-break: normal; }',
+  isolation: '.kn-diff-box { contain: strict; }',
+  glyphs: '.kn-diff-box pre { text-rendering: auto; font-kerning: none; font-variant-ligatures: none; }',
+  lazy: '.kn-diff-box pre > span { content-visibility: auto; contain-intrinsic-block-size: auto 1lh; }',
+}
 const cases = [
-  ['short', 'start', 0], ['near', 'start', 0],
-  ['one-paragraph', 'start', 0], ['one-paragraph', 'end', 0],
-  ['one-paragraph', 'start', 1], ['one-paragraph', 'end', 1],
+  ['one-paragraph', 'start', 0], ['one-paragraph', 'end', 0], ['near', 'start', 0],
 ]
 // The first run typed without a delay. Use the same documents and record the
 // actual input timestamps separately from the requested inter-key interval.
 const delay = 100
-const rounds = 6
+const rounds = Object.keys(styles).length
 const workerPaths = new Map()
 const services = new Map()
 const browser = await chromium.launch({ channel: 'chrome', headless: true })
@@ -46,13 +51,12 @@ try {
     const service = await preview({ ...config, preview: { host: '127.0.0.1', port: 0 } })
     services.set(mode, service)
   }
-  assert.equal(workerPaths.get('before'), workerPaths.get('after'))
   console.log('WIKI_BUILDS ' + JSON.stringify(Object.fromEntries(workerPaths)))
   for (const [shape, position, hide] of cases) {
     for (let round = 1; round <= rounds; round++) {
-      const sequence = round % 2 ? [0, 1] : [1, 0]
+      const sequence = [...Object.keys(styles).slice(round - 1), ...Object.keys(styles).slice(0, round - 1)]
       for (const variant of sequence) {
-        const mode = order[variant]
+        const mode = 'after'
         const origin = new URL(services.get(mode).resolvedUrls.local[0]).origin
         const context = await browser.newContext({ viewport: { width: 1040, height: 1000 } })
         try {
@@ -78,6 +82,7 @@ try {
             new URLSearchParams({ mode: shape, position, hide }))
           const editor = page.getByRole('textbox', { name: '본문' })
           const retry = page.getByRole('button', { name: /내 수정본 저장/ })
+          await page.addStyleTag({ content: styles[variant] })
           await retry.waitFor()
           await page.waitForFunction(() => !document.querySelector('.kn-btn-warn').disabled)
           await page.waitForFunction(() => window.receipt.series.length > 0)
@@ -131,6 +136,21 @@ try {
           const layout = ms('LayoutDuration')
           const style = ms('RecalcStyleDuration')
           const script = ms('ScriptDuration')
+          const extent = await page.evaluate(async () => {
+            const region = document.querySelector('.kn-diff-box')
+            const edited = region.querySelector('.kn-diff-added')
+            const height = region.scrollHeight
+            const top = document.querySelector('textarea').getBoundingClientRect().top
+            edited.scrollIntoView({ block: 'start' })
+            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+            const range = document.createRange()
+            range.selectNodeContents(edited)
+            const found = range.toString().includes('abcdefgh')
+            const near = edited.getBoundingClientRect().top <= region.getBoundingClientRect().bottom
+            return { height, after: region.scrollHeight, top, near, found, wide: region.scrollWidth > region.clientWidth + 1 }
+          })
+          assert.equal(extent.found, true)
+          assert.equal(extent.near, true)
           await retry.click()
           const state = await page.evaluate(() => ({
             request: window.receipt.submission, bytes: window.receipt.bytes, times: window.burst,
@@ -147,7 +167,7 @@ try {
             assert.ok(state.times[events].every(Number.isFinite))
           }
           const series = await page.evaluate(() => window.receipt.series)
-          console.log('WIKI_KEYS ' + JSON.stringify({ delay, shape, position, hide, mode, round, series, browser: browser.version(), workers, layout, style, script, ...state }))
+          console.log('WIKI_KEYS ' + JSON.stringify({ delay, shape, position, hide, mode: variant, extent, round, series, browser: browser.version(), workers, layout, style, script, ...state }))
         } catch (error) {
           console.error('Wiki probe input', { shape, mode, position, hide, round })
           throw error

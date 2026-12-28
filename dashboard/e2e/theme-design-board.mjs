@@ -267,6 +267,11 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   const overflow = await board.locator('.db-versions, .db-hand, .db-bar').evaluateAll(nodes =>
     nodes.filter(node => node.scrollWidth > node.clientWidth + 1).map(node => node.className))
   assert.deepEqual(overflow, [])
+  await press('요청 접기')
+  await board.getByRole('button', { name: '자세히', exact: true }).waitFor()
+  await board.getByRole('button', { name: '섞기', exact: true }).waitFor()
+  await press('수정 요청')
+  assert.equal(await board.getByLabel('수정할 내용').inputValue(), '중계를 대진 옆에 놓아 주세요.')
   await press('수정 요청 보내기')
   await board.getByText(/서버가 접수했습니다/).waitFor()
   assert.equal(messages.length, 1)

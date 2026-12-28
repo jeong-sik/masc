@@ -161,12 +161,11 @@ function Beside({ board, design, draft, before, compare, reference, image, onUse
           <${DesignHelpToggle} stand=${stand} />`}
         ${pinning.pointed === null && html`
           <div className="db-revision-actions">
-            ${missing === null && html`
+            ${missing === null && open !== 'revision' && html`
               <button type="button" className="db-key db-soft" aria-expanded=${open === 'findings'}
                 onClick=${() => setOpen(open === 'findings' ? null : 'findings')}>
                 ${open === 'findings' ? '접기' : '자세히'}
-              </button>`}
-            ${missing === null && html`
+              </button>
               <button type="button" className="db-key db-soft" aria-expanded=${open === 'mix'}
                 onClick=${() => setOpen(open === 'mix' ? null : 'mix')}>
                 ${open === 'mix' ? '섞기 접기' : '섞기'}

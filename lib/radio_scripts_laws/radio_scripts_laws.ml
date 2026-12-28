@@ -459,3 +459,13 @@ let read_copy invited latest s editor writer passage =
   (&&)
     ((&&) (editing invited latest s) (independent s.sc_author writer editor))
     passage
+
+(** val may_change : string option -> int -> script -> bool **)
+
+let may_change actor revision s =
+  (&&) ((&&) (on_shelf actor s) ((=) revision s.sc_revision)) (outstanding s)
+
+(** val may_redispatch : bool -> bool -> bool -> bool **)
+
+let may_redispatch live current replaceable =
+  (&&) ((&&) live current) replaceable

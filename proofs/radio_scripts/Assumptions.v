@@ -37,3 +37,6 @@ Print Assumptions a_recheck_requires_an_earlier_controller.
 Print Assumptions an_unconfirmed_delivery_waits_for_its_receipt.
 Print Assumptions reissue_only_the_confirmed_first_invitation.
 Print Assumptions an_opened_review_needs_an_independent_editor.
+Print Assumptions another_author_cannot_change_a_script.
+Print Assumptions an_author_action_needs_the_open_revision.
+Print Assumptions redispatch_cannot_revive_a_stale_invitation.

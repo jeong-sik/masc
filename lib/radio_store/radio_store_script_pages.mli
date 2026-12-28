@@ -47,6 +47,13 @@ val read :
     revisions with their continuation cursor. An editor invitation
     still gives no access to earlier revisions. *)
 
+val by_id :
+  Radio_store_database.t -> actor:string option -> string ->
+  (Script.kept, Radio_store_command.trouble) result
+(** The author's own script or an operator lookup. Use after checking
+    the station roster in this transaction. An invitation cannot expand
+    this lookup. *)
+
 val pending :
   Radio_store_database.t -> channel:string -> host:string ->
   current:(Script.kept -> (bool, string) result) -> refusal:(Script.kept -> string option) ->

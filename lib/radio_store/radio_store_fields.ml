@@ -23,6 +23,10 @@ let as_text key : Yojson.Safe.t -> (string, string) result = function
   | `String value -> Ok value
   | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null -> refused key "a text"
 
+let as_token key value =
+  Result.bind (as_text key value) (fun text ->
+    Result.map_error (fun _ -> "Invalid " ^ key) (Radio_station.Text.sha256 text))
+
 let as_whole key : Yojson.Safe.t -> (int, string) result = function
   | `Int value -> Ok value
   | `Assoc _ | `Bool _ | `Float _ | `Intlit _ | `List _ | `Null | `String _ -> refused key "a whole number"

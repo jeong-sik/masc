@@ -733,8 +733,7 @@ let test_record_reader_is_offered_and_serves_a_carried_artifact () = with_fixtur
     (Yojson.Safe.Util.member "content" carried |> Yojson.Safe.Util.to_string))
 
 let test_goal_request_captures_only_selected_image () = with_fixture (fun config ->
-  let png = Base64.decode_exn
-      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aZ1sAAAAASUVORK5CYII=" in
+  let png = Rgb_png.encode ~width:1 ~height:1 ~rgb:"ggg" |> require "valid PNG" in
   let store = Attachment_store.create ~base_path:config.base_path in
   let image = Attachment_store.put ~origin:Attachment_store.User_upload
       ~created_by:"producer" ~retention:Attachment_store.Durable store ~bytes:png

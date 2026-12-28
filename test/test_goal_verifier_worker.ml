@@ -130,8 +130,7 @@ let with_reviewer reviewer f =
 let test_retained_review_delivers_only_its_filed_image () =
   with_workspace (fun config store _ ->
     let module Evidence = Workspace_verification_store in
-    let png = Base64.decode_exn
-        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aZ1sAAAAASUVORK5CYII=" in
+    let png = Rgb_png.encode ~width:1 ~height:1 ~rgb:"ggg" |> get in
     let prepare ~title ~body_request ~data =
       let goal, _, _ = stored (Goal_store.upsert_goal_with_events
           ~actor:(Goal_event_row.Person "test") config ~title

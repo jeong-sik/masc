@@ -1,5 +1,6 @@
 From MascRadioAircheck Require Import RadioAircheckLaws.
 
+Print Assumptions only_complete_takes_belong_to_the_archive.
 Print Assumptions a_cut_recording_does_not_count.
 Print Assumptions a_line_must_have_ended.
 Print Assumptions only_the_presenters_own_voice.

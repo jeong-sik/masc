@@ -16,10 +16,15 @@ module Nat =
 let window =
   Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0))
 
+(** val in_full : bool -> bool -> bool -> bool **)
+
+let in_full finished positive whole =
+  (&&) ((&&) finished positive) whole
+
 (** val complete : bool -> bool -> bool -> bool -> bool **)
 
 let complete finished positive whole ended =
-  (&&) ((&&) ((&&) finished positive) whole) ended
+  (&&) (in_full finished positive whole) ended
 
 (** val own_voice : bool -> bool -> bool -> bool -> bool -> bool **)
 

@@ -7,22 +7,33 @@ Import ListNotations.
 
 Definition window : nat := 3.
 
+(** A finished recording is a fact of the playout log. Only a
+    report with an explicit historical cut needs its upper limit. *)
+Definition in_full (finished positive whole : bool) :=
+  finished && positive && whole.
+
 Definition complete (finished positive whole ended : bool) :=
-  finished && positive && whole && ended.
+  in_full finished positive whole && ended.
+
+Theorem only_complete_takes_belong_to_the_archive :
+  forall finished positive whole,
+    in_full finished positive whole = true <->
+    finished = true /\ positive = true /\ whole = true.
+Proof. intros. unfold in_full. rewrite !andb_true_iff. tauto. Qed.
 
 Definition own_voice (panel fill newsroom recorded spoken : bool) :=
   negb panel && negb fill && negb newsroom && recorded && spoken.
 
 Theorem a_cut_recording_does_not_count :
   forall finished positive ended, complete finished positive false ended = false.
-Proof. intros. unfold complete. rewrite andb_false_r. reflexivity. Qed.
+Proof. intros. unfold complete, in_full. rewrite andb_false_r. reflexivity. Qed.
 
 Theorem a_line_must_have_ended :
   forall finished positive whole ended,
     complete finished positive whole ended = true ->
     finished = true /\ positive = true /\ whole = true /\ ended = true.
 Proof.
-  intros finished positive whole ended H. unfold complete in H.
+  intros finished positive whole ended H. unfold complete, in_full in H.
   rewrite !andb_true_iff in H. tauto.
 Qed.
 

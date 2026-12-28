@@ -9,6 +9,8 @@ module Nat :
 
 val window : int
 
+val in_full : bool -> bool -> bool -> bool
+
 val complete : bool -> bool -> bool -> bool -> bool
 
 val own_voice : bool -> bool -> bool -> bool -> bool -> bool

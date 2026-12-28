@@ -32,8 +32,8 @@ let introduction db ~now (song : Cards.airing) =
       let turn = kept.piece in
       match kept.started_at, kept.ends_at, turn.pc_words with
       | Some started, Some ended, Some words ->
-        let whole = Aired.complete ~finished:(turn.pc_status = Radio_panel_laws.Finished)
-            ~seconds:planned ~started ~ended ~through:now in
+        let whole = Aired.in_full ~finished:(turn.pc_status = Radio_panel_laws.Finished)
+            ~seconds:planned ~started ~ended in
         let recent = Instant.parts started >= Piece.oldest ~now in
         let recorded = turn.pc_sort = Radio_panel_laws.Voice && turn.pc_recorded in
         let replay = Laws.replayable whole recent recorded (Option.is_some turn.pc_programme)
@@ -72,7 +72,7 @@ let previous db (song : Cards.airing) =
   | (count, _) :: _ -> Ok (count, List.map snd rows)
 
 let read db ~now ~enabled id =
-  let* at = Instant.exact "song history" now in
+  let* _ = Instant.exact "song history" now in
   Database.snapshot db (fun db ->
     let* songs = Cards.airings db [ id ] in
     match songs with
@@ -80,7 +80,9 @@ let read db ~now ~enabled id =
     | _ :: _ ->
       let* broadcast = Db.only songs in
       let start = Instant.parts broadcast.started in
-      if start < Piece.oldest ~now || start > at || not (enabled broadcast.channel) then Ok None
+      (* A positive start sequence establishes that it aired, even if
+         the wall clock moved behind that start. Only expiry uses now. *)
+      if start < Piece.oldest ~now || not (enabled broadcast.channel) then Ok None
       else
         let* introduction = introduction db ~now broadcast in
         let+ count, recent = previous db broadcast in

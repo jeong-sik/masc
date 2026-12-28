@@ -35,8 +35,15 @@ let page reviews : Fields.fields =
     `Assoc (citation line @ [ "seconds", `Float line.seconds ] @ details) in
   [ "untrusted_content", `Bool true; "lines", `List (List.map describe reviews) ]
 
+let extent ~seconds ~started ~ended = seconds > 0., ended >= started +. seconds
+
+let in_full ~finished ~seconds ~started ~ended =
+  let positive, whole = extent ~seconds ~started ~ended in
+  Laws.in_full finished positive whole
+
 let complete ~finished ~seconds ~started ~ended ~through =
-  Laws.complete finished (seconds > 0.) (ended >= started +. seconds) (ended <= through)
+  let positive, whole = extent ~seconds ~started ~ended in
+  Laws.complete finished positive whole (ended <= through)
 
 (* [Piece.read] reports elapsed time after playout. For a cut take we
    also need the original duration, which is still on the segment. *)

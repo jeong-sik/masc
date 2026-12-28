@@ -6,12 +6,17 @@ type t = {
   added : Patchbay_signal.cable list;
 }
 
+val empty : t
+
 val between :
   before:Patchbay_signal.cable list -> after:Patchbay_signal.cable list -> t
-(** One-to-one matching. The order of conditions within each [all] is
-    ignored, including under a negation. Returned cables preserve the
-    document's order and conditions. Reviewers and judges belong to a
-    route even though the printed jack address omits them. *)
+(** Match unchanged (id, route) pairs first, then remaining routes
+    one-to-one across renames. This identifies the removed copy when two
+    identical routes have distinct ids. An id alone never matches a route.
+    The order of conditions within each [all] is ignored, including under a
+    negation. Returned cables preserve the document's order and conditions.
+    Reviewers and judges belong to a route even though the printed jack
+    address omits them. *)
 
 val is_empty : t -> bool
 

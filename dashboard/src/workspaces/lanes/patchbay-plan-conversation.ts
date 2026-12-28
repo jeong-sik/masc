@@ -1,13 +1,13 @@
 /** Only the open sheet owns the dialogue. A plain answer can clarify the
  * last proposal, but cannot stand in for a new checked proposal. */
 import { html } from '../../lib/html'
-import type { PlanExchange, PlanRequest, PlanRuntime } from '../../api/patchbay-plan-wire'
+import type { PlanAnswer, PlanExchange, PlanRequest, PlanRuntime } from '../../api/patchbay-plan-wire'
 import type { PatchbayPatch } from '../../patchbay/patchbay-model'
 import type { CheckedPlan } from './patchbay-plan'
 import { ConnectionChanges } from './patchbay-plan-diff'
 
 export type PlanTurn = { readonly request: string } & (
-  | { readonly kind: 'reply'; readonly message: string }
+  | Extract<PlanAnswer, { kind: 'reply' | 'restored' }>
   | { readonly kind: 'proposed'; readonly change: CheckedPlan }
 )
 
@@ -28,7 +28,7 @@ export function revisit({ turns, later }: Conversation, turn: PlanSuggestion): C
 }
 
 function exchange(turn: PlanTurn): PlanExchange {
-  const answer = turn.kind === 'reply' ? turn.message
+  const answer = turn.kind !== 'proposed' ? turn.message
     : [turn.change.explanation, turn.change.note].filter((part) => part !== null).join('\n\n')
   return { request: turn.request, answer }
 }
@@ -36,6 +36,9 @@ function exchange(turn: PlanTurn): PlanExchange {
 function latestProposal(turns: readonly PlanTurn[]): PlanSuggestion | null {
   for (let index = turns.length - 1; index >= 0; index--) {
     const turn = turns[index]
+    // A clarification can carry the latest edit forward. Returning to the
+    // editor draft ends that edit, even across subsequent clarifications.
+    if (turn?.kind === 'restored') return null
     if (turn?.kind === 'proposed') return turn
   }
   return null
@@ -146,8 +149,11 @@ export function PlanConversation(props: {
         </button>
       `}
     </div>
-    ${last.kind === 'reply' ? html`
+    ${last.kind !== 'proposed' ? html`
       <section aria-label="AI 답변">
+        ${last.kind === 'restored' && html`
+          <strong>제안을 모두 취소했습니다. 원래 초안에서 이어갑니다.</strong>
+        `}
         <p role="status" className="pb-plan-answer">${last.message}</p>
         ${lookBack}
       </section>

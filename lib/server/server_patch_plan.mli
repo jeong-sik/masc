@@ -23,11 +23,16 @@ type answer =
       (** [catalog] is the last validation snapshot, for deriving available
           event examples only. It is never returned to the browser. *)
   | Replied of string
+  | Restored of string
+      (** The checked step undid the whole pending edit. Keep the dialogue
+          but start the next request from the untouched editor document. *)
 
 type exchange = { request : string; answer : string }
 
 (** A private turn works on a checked suggestion but reports changes to the
-    editor's original draft. No server-side conversation is stored. *)
+    editor's original draft. Only a removed, currently offered original
+    cable can be restored by id. The server copies the original settings.
+    No server-side conversation is stored. *)
 type edit
 
 val start : Patchbay_toml.patch_doc -> edit

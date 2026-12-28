@@ -3,14 +3,16 @@ module Jack = Patchbay_first_class
 
 type t = { removed : Signal.cable list; added : Signal.cable list }
 
+let empty = { removed = []; added = [] }
+
 let is_empty = function
   | { removed = []; added = [] } -> true
   | { removed = _ :: _; _ } | { added = _ :: _; _ } -> false
 
 (* Compare the typed ports, including the reader on a connector answer and the
    judge on a tool call. Both are absent from the printable jack address. *)
-module Route = Map.Make (struct
-  type t = Signal.cable_ends * Jack.wake_mode * Signal.cable_filter * bool * Signal.gate_condition option
+module Counts = Map.Make (struct
+  type t = string option * (Signal.cable_ends * Jack.wake_mode * Signal.cable_filter * bool * Signal.gate_condition option)
   let compare = Stdlib.compare
 end)
 
@@ -36,20 +38,25 @@ let route (cable : Signal.cable) =
 
 let same_route a b = route a = route b
 
-let unmatched candidates against =
+let unmatched key candidates against =
   let counts = List.fold_left (fun counts cable ->
-    Route.update (route cable) (function None -> Some 1 | Some n -> Some (n + 1)) counts
-  ) Route.empty against in
+    Counts.update (key cable) (function None -> Some 1 | Some n -> Some (n + 1)) counts
+  ) Counts.empty against in
   let rec walk counts acc = function
     | [] -> List.rev acc
     | cable :: rest ->
-        let key = route cable in
-        match Route.find_opt key counts with
+        let k = key cable in
+        match Counts.find_opt k counts with
         | None -> walk counts (cable :: acc) rest
-        | Some 1 -> walk (Route.remove key counts) acc rest
-        | Some n -> walk (Route.add key (n - 1) counts) acc rest
+        | Some 1 -> walk (Counts.remove k counts) acc rest
+        | Some n -> walk (Counts.add k (n - 1) counts) acc rest
   in
   walk counts [] candidates
 
 let between ~before ~after =
-  { removed = unmatched before after; added = unmatched after before }
+  (* [a; b] -> [b] must remove a even when a and b deliver identically.
+     Only after reserving these pairs may a provisional id be ignored. *)
+  let exact (c : Signal.cable) = Some c.id, route c in
+  let left = unmatched exact before after and right = unmatched exact after before in
+  let renamed c = None, route c in
+  { removed = unmatched renamed left right; added = unmatched renamed right left }

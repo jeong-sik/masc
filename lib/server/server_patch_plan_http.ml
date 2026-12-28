@@ -191,6 +191,7 @@ let with_draft ~base_path ~current ~patch_id ~expected_revision ~draft_toml deci
     in
     match answer with
     | `Turn (Plan.Replied message) -> Ok ["kind", `String "reply"; "message", `String message]
+    | `Turn (Plan.Restored message) -> Ok ["kind", `String "restored"; "message", `String message]
     | `Turn (Plan.Proposed {proposal = {draft; changes; since_previous; explanation; evidence}; note; catalog}) ->
         let* _, fields = checked_fields draft changes in
         let since_previous = match since_previous with

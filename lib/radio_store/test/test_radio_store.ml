@@ -777,6 +777,11 @@ let () =
                 case "a refused file" test_a_refused_file_stays_as_it_was;
                 case "a failed change" test_nothing_of_a_failed_change_is_kept;
                 case "a transaction that is over" test_a_transaction_that_is_over ];
+      "listener count", [
+        case "a report crossing an hour can retry after rollback" (fun ~state ~file ->
+          using state (Radio_tally_cases.retry ~change:(change_file file));
+          using state Radio_tally_cases.reopened);
+        station "the sampler and operator see both waiting reports" Radio_tally_cases.concurrent ];
       "request receipts", [ case "a receipt survives a restart and a closed inbox" test_listener_receipt ];
       "stage", [ case "the active cue and the public vault inventory" test_stage_view;
                  case "reopen after recording a stop" (test_stop_recovery Stop_recorded);
@@ -804,8 +809,12 @@ let () =
           using state (Radio_lookup_cases.expired_on_arrival ~directory:state)) ];
       "recording credits", [
         case "artist and work must agree independently" Radio_credit_cases.credits;
-        case "publish only a complete, distinct set of album pages" Radio_credit_cases.albums ];
+        case "publish only a complete, distinct set of album pages" Radio_credit_cases.albums;
+        case "article language and excerpts count whole characters" Radio_credit_cases.article;
+        case "only keep a photograph with reusable credits and an allowed address" Radio_credit_cases.photograph ];
       "note pictures", [
+        case "withdraw speech during a failed replay cover lookup" (fun ~state ~file:_ ->
+          using state (Radio_replay_cases.withdraw ~state ~change_file));
         case "the listener keeps the aired title with and without a notes shelf" (fun ~state ~file:_ ->
           using state (Radio_picture_cases.playlist ~directory:state));
         case "the song page uses public speech and matching credits after artwork lookup" (fun ~state ~file ->
@@ -849,7 +858,10 @@ let () =
         station "an answer must match the revision accepted in review" Radio_invitation_cases.reviewed ];
       "script material", [ station "the submission still matches the recording" test_submitted_recording;
                            station "a citation belongs to one authorised revision" test_script_citation ];
-      "scripts", [ station "a second invitation for the same revision" Radio_script_cases.reinvitation;
+      "scripts", [ station "only the invited editor reads a still shared answer" Radio_review_cases.consent;
+                   station "neither the invitation nor the answer can be substituted" Radio_review_cases.replacement;
+                   station "a quoted exchange and a private queued answer" Radio_review_cases.broadcast;
+                   station "a second invitation for the same revision" Radio_script_cases.reinvitation;
                    station "lost, refused and recalled invitations" Radio_script_cases.retry;
                    station "feedback expires when the author revises" Radio_script_cases.revision;
                    station "a guest receives feedback on the original panel line" Radio_script_cases.guest ];

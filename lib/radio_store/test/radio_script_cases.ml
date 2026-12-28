@@ -89,21 +89,50 @@ let send_back db invitation =
   write db (fun writing -> Script.tell_the_author writing returned ~queued:false ~at:103.);
   latest db
 
+let check_author db notice revision =
+  let module Desk = Radio_desk_fixture in
+  let module Field = Radio_store.Fields in
+  let module Pages = Radio_store.Script_pages in
+  let grant = event notice in
+  let request = Desk.accepted (Pages.request ~grant:(Some grant)
+      (`Assoc [ "webhook_event_id", `String grant ])) in
+  (* Keep the delivery and the script eligible in both snapshots. The only
+     difference that should decide this read is the current roster. *)
+  let context : Pages.context =
+    { inputs = { current = (fun _ -> Alcotest.fail "unexpected collection read");
+                 usable = (fun kept -> Ok (String.equal kept.script.sc_programme "show"));
+                 refusal = Fun.const None };
+      previous = (fun _ _ _ -> Alcotest.fail "no quoted exchange");
+      more = (fun detail ->
+        Alcotest.(check bool) "returning a decision is not an invitation" false detail.invited;
+        Ok []) } in
+  let read station author =
+    Pages.read db ~load:(fun _ -> Ok (station, context)) ~installation ~actor:(Some author)
+      ~fits:(Fun.const true) request in
+  let included = Radio_assignment_cases.settings "Second" in
+  let page = Desk.accepted (read included "rin") in
+  let actual = ok (Field.as_object (Field.need Field.as_whole "revision") "script" page) in
+  Alcotest.(check int) "current author can open the decision" revision actual;
+  Desk.refused "stale_script" (read included "sangsu");
+  Desk.refused "unauthorized_participant" (read (Radio_aircheck_cases.schedule "sangsu") "rin")
+
 let check_history db invitation =
   let module Pages = Radio_store.Script_pages in
   let module Field = Radio_store.Fields in
   let module Desk = Radio_desk_fixture in
   let station = Radio_assignment_cases.settings "Second" in
+  let loads = ref 0 and extras = ref 0 in
   let context : Pages.context =
     { inputs = { current = (fun _ -> Alcotest.fail "unexpected collection read");
                  usable = (fun _ -> Ok true); refusal = Fun.const None };
       previous = (fun _ _ _ -> Alcotest.fail "no quoted exchange");
-      more = (fun _ -> Ok []) } in
-  let read actor grant fields =
+      more = (fun _ -> incr extras; Ok ["context", `String "이전 편에 쓴 \"내용\""]) } in
+  let read ?(fits = Fun.const true) actor grant fields =
     let request = Desk.accepted (Pages.request ~grant (`Assoc fields)) in
-    Pages.read db ~load:(fun _ -> Ok (station, context)) ~installation ~actor
-      ~fits:(Fun.const true) request in
-  let check label expected result =
+    loads := 0;
+    extras := 0;
+    Pages.read db ~load:(fun _ -> incr loads; Ok (station, context)) ~installation ~actor ~fits request in
+  let check ?next label expected result =
     let page = ok (Field.as_object Result.ok "script" (Desk.accepted result)) in
     let version = Field.as_object (fun fields ->
       let open Result.Syntax in
@@ -112,13 +141,38 @@ let check_history db invitation =
       number, feedback) in
     Alcotest.(check (list (pair int (option string)))) label expected
       (ok (Field.need (Field.as_list version) "history" page));
-    Alcotest.(check bool) "no older page" false (List.mem_assoc "next_before_revision" page) in
+    Alcotest.(check (option int)) "older page" next
+      (ok (Field.may Field.as_whole "next_before_revision" page)) in
   let grant = event invitation in
   let invited fields = read (Some "editor") (Some grant) (("webhook_event_id", `String grant) :: fields) in
   check "only the offered draft" [ 2, None ] (invited []);
   Desk.refused "invalid_input" (invited [ "before_revision", `Int 2 ]);
   let own = [ "script_id", `String draft ] in
-  check "the author keeps the feedback" [ 2, None; 1, Some "Shorter" ] (read (Some "rin") None own);
+  let full = read (Some "rin") None own in
+  check "the author keeps the feedback" [ 2, None; 1, Some "Shorter" ] full;
+  let fields = ok (Field.as_object Result.ok "script" (Desk.accepted full)) in
+  let revisions = ok (Field.need (Field.as_list (fun _ value -> Ok value)) "history" fields) in
+  let newest = match revisions with
+    | [latest; _] -> latest
+    | [] | [_] | _ :: _ :: _ :: _ -> Alcotest.fail "expected both revisions" in
+  let one_page = `Assoc (["history", `List [newest]; "next_before_revision", `Int 2]
+                         @ List.remove_assoc "history" fields) in
+  let bytes value = String.length (Yojson.Safe.to_string value) in
+  let budget = bytes one_page in
+  let fits limit value = bytes value <= limit in
+  let first = read ~fits:(fits budget) (Some "rin") None own in
+  check ~next:2 "one complete revision at the byte limit" [2, None] first;
+  Alcotest.(check (pair int int)) "load and enrich once even when shortening" (1, 1) (!loads, !extras);
+  let reply = ok (Field.as_object Result.ok "script" (Desk.accepted first)) in
+  Alcotest.(check string) "keep the context" "이전 편에 쓴 \"내용\""
+    (ok (Field.need Field.as_text "context" reply));
+  let cursor = ok (Field.need Field.as_whole "next_before_revision" reply) in
+  check "resume before the last visible revision" [1, Some "Shorter"]
+    (read (Some "rin") None (("before_revision", `Int cursor) :: own));
+  check "an exhausted page has no cursor" []
+    (read (Some "rin") None (("before_revision", `Int 1) :: own));
+  Desk.refused "response_too_large" (read ~fits:(fits (budget - 1)) (Some "rin") None own);
+  Alcotest.(check (pair int int)) "refusal did not repeat the lookup" (1, 1) (!loads, !extras);
   check "the operator can read the first draft" [ 1, Some "Shorter" ]
     (read None None (("before_revision", `Int 2) :: own))
 
@@ -127,6 +181,7 @@ let revision db =
   Alcotest.(check string) "the presenter's script line" (ok (Radio_station.Text.port "script" "rin"))
     changes.binding;
   check_delivery db "the author needs to revise" changes (Some (draft, 1));
+  check_author db changes 1;
   let copy = ok (Copy.of_string {|{"text":"Back"}|}) in
   let revised = write db (fun writing -> Script.revise writing draft ~revision:1 copy ~at:104.) in
   check_delivery db "already revised, no newer notice yet" changes None;
@@ -142,7 +197,9 @@ let revision db =
      VALUES ('voice', 'voice', 'queued', 'rin', 'Back', 2, 107)" [];
   let queued = write db (fun writing -> Script.queue writing draft ~revision:2 ~voice:"voice" ()) in
   write db (fun writing -> Script.tell_the_author writing queued ~queued:true ~at:108.);
-  check_delivery db "the queue notice is for the recorded revision" (latest db) (Some (draft, 2))
+  let notice = latest db in
+  check_delivery db "the queue notice is for the recorded revision" notice (Some (draft, 2));
+  check_author db notice 2
 
 let guest db =
   let reply = Copy.Answers {

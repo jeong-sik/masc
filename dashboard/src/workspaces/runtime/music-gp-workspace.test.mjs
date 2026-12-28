@@ -3,13 +3,32 @@ import { expect, it, onTestFinished, vi } from 'vitest'
 import { shell } from '../../../../tools/alphatex/studio-web/gp-editor-ui.mjs'
 import { workspacePanels } from '../../../../tools/alphatex/studio-web/gp-workspace.mjs'
 
-function mount() {
+function mount(sheetSize) {
   const { dialog, ui } = shell(document.body)
   const observers = new Set()
+  const rowsChanged = new Set()
+  const scroll = document.createElement('div')
+  const sheet = document.createElement('div')
+  if (sheetSize) {
+    sheet.dataset.overview = 'sheet'
+    scroll.append(sheet)
+    ui.overview.append(scroll)
+    Object.defineProperty(sheet, 'offsetHeight', { get: () => ui.overview.hidden ? 0 : sheetSize.rows })
+    Object.defineProperty(ui.overview, 'offsetHeight', {
+      get: () => ui.overview.hidden ? 0 : Number(ui.overviewDivider.getAttribute('aria-valuenow') ?? 150),
+    })
+    Object.defineProperty(scroll, 'clientHeight', { get: () => Math.max(0, ui.overview.offsetHeight - 1 - sheetSize.gutter) })
+  }
   vi.stubGlobal('ResizeObserver', class {
     constructor(update) { this.update = update }
-    observe() { observers.add(this.update) }
-    disconnect() { observers.delete(this.update) }
+    observe(target) {
+      observers.add(this.update)
+      if (target === sheet) rowsChanged.add(this.update)
+    }
+    disconnect() {
+      observers.delete(this.update)
+      rowsChanged.delete(this.update)
+    }
   })
   const size = { width: 1360, height: 830 }
   Object.defineProperty(dialog, 'clientWidth', { get: () => size.width })
@@ -26,8 +45,41 @@ function mount() {
     vi.unstubAllGlobals()
   })
   const visible = () => [!ui.palette.hidden, !ui.overview.hidden, !ui.inspector.hidden]
-  return { ui, visible, panels, layout, commit, changed, observers }
+  return { ui, visible, panels, layout, commit, changed, observers, rowsChanged }
 }
+
+it('fits short track lists and the horizontal scrollbar until the musician sets a height', () => {
+  const size = { rows: 64, gutter: 8 }
+  const { ui, panels, rowsChanged, layout } = mount(size)
+  const handle = ui.overviewDivider
+  const height = () => Number(handle.getAttribute('aria-valuenow'))
+  const keys = key => handle.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }))
+  const resize = (rows, gutter) => {
+    Object.assign(size, { rows, gutter })
+    for (const callback of rowsChanged) callback()
+  }
+  expect(height()).toBe(73)
+  resize(96, 0)
+  expect(height()).toBe(97)
+  resize(32 * 13, 8)
+  expect(height()).toBe(Math.round((830 - 120 - 18) * 0.22))
+  keys('ArrowUp')
+  const chosen = height()
+  resize(64, 0)
+  expect(height()).toBe(chosen)
+  panels.reading(true)
+  layout({})
+  expect(handle.hasAttribute('aria-valuenow')).toBe(false)
+  panels.reading(false)
+  layout({})
+  expect(height()).toBe(chosen)
+  keys('Enter')
+  expect(height()).toBe(65)
+  resize(88, 8)
+  expect(height()).toBe(97)
+  panels.destroy()
+  expect(rowsChanged.size).toBe(0)
+})
 
 it('remembers independent panel choices when reading, returning, resizing or rejecting a pending edit', () => {
   const { ui, panels, visible, layout, commit, changed } = mount()

@@ -425,6 +425,39 @@ let spoil_receipt login_id =
       0o644
 ;;
 
+let check_competing_models zone user_id ~name ~first ~second =
+  let position () = Authz_record.next_seq (Authz_zone.snapshot zone).Authz_zone.head in
+  let before = position () in
+  let connect runtime =
+    let body =
+      Printf.sprintf
+        {|{"keeper_id":"%s","runtime_id":"%s","if_unassigned":true}|}
+        name runtime
+    in
+    let started = position () in
+    let reply = Masc.Auth_preview_keeper.assign zone user_id ~body in
+    let decision =
+      match Yojson.Safe.from_string reply.R.body with
+      | `Assoc fields ->
+        (match List.assoc_opt "record" fields, List.assoc_opt "code" fields with
+         | Some (`String label), None | None, Some (`String label) -> label
+         | _ -> Alcotest.fail reply.R.body)
+      | _ -> Alcotest.fail reply.R.body
+    in
+    started, (R.status_code reply.R.status, decision)
+  in
+  let starts, replies =
+    Eio.Fiber.List.map ~max_fibers:2 connect [ first; second ] |> List.split
+  in
+  Alcotest.(check (list int)) "both calls began before the first append" [ before; before ] starts;
+  let other =
+    if String.equal first second then 200, "existing" else 409, "runtime_already_assigned"
+  in
+  Alcotest.(check (list (pair int string))) "one writer wins, in either order"
+    [ (200, "assigned"); other ] (List.sort Stdlib.compare replies);
+  Alcotest.(check int) "the two attempts appended one record" (before + 1) (position ())
+;;
+
 let the_preview_follows_a_login () =
   with_installation (fun t ->
     let router = Server_login_http.add_person_routes t.routes ~sw:t.sw ~env:t.env ~base_path:t.base
@@ -816,6 +849,48 @@ let the_preview_follows_a_login () =
     check_reply "neither refusal changes the saved choices"
       (200, {|{"keeper_id":"heron","record":"existing","definition":"existing"}|})
       (keeper_post made autonomous);
+    (* Two windows can finish creation and connect a model in either order.
+       A delayed first choice may not replace the one that arrived first. *)
+    let initial = "account-1.claude-sonnet-5-5" in
+    let other = connected ^ ".claude-opus-9" in
+    let connect_first runtime =
+      keeper_post assign
+        (Printf.sprintf {|{"keeper_id":"heron","runtime_id":"%s","if_unassigned":true}|} runtime)
+    in
+    let assigned runtime record =
+      200, Printf.sprintf {|{"keeper_id":"heron","runtime_id":"%s","record":"%s"}|} runtime record
+    in
+    let head () =
+      Authz_record.head_hash (Authz_zone.snapshot t.routes.R.zone).Authz_zone.head
+      |> Authz_record.Hash.to_hex
+    in
+    Alcotest.(check int) "a first model still has to belong to the caller" 404
+      (fst (connect_first "account-2.claude-sonnet-5-5"));
+    check_reply "connect the first model" (assigned initial "assigned") (connect_first initial);
+    let first_head = head () in
+    check_reply "retrying the same first choice is idempotent"
+      (assigned initial "existing") (connect_first initial);
+    let conflict =
+      409, {|{"error":"Another model is already connected. Nothing was changed.","code":"runtime_already_assigned"}|}
+    in
+    check_reply "a late first choice cannot replace another model" conflict (connect_first other);
+    Alcotest.(check int) "a malformed condition cannot turn into an explicit switch" 400
+      (fst (keeper_post assign
+              (Printf.sprintf {|{"keeper_id":"heron","runtime_id":"%s","if_unassigned":false}|} other)));
+    Alcotest.(check string) "no duplicate or refused assignment was recorded" first_head (head ());
+    check_reply "the owner can still switch models explicitly"
+      (assigned other "assigned")
+      (keeper_post assign (Printf.sprintf {|{"keeper_id":"heron","runtime_id":"%s"}|} other));
+    check_reply "even the original first choice cannot undo that switch" conflict (connect_first initial);
+    check_reply "the list still has the model selected in settings"
+      (200, listed_keepers t user_id [ "heron", Some other; "keeper-1", Some initial ])
+      (keepers ());
+    List.iter
+      (fun (name, second) ->
+        Alcotest.(check int) "a Keeper with no model" 200
+          (fst (keeper_post made (Printf.sprintf {|{"keeper_id":"%s"}|} name)));
+        check_competing_models t.routes.R.zone user_id ~name ~first:initial ~second)
+      [ "same-model", initial; "different-models", other ];
     Alcotest.(check int)
       "a connect without the CSRF token stops at the gate"
       403

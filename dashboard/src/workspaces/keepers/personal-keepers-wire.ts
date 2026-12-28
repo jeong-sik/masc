@@ -124,7 +124,7 @@ export interface PersonalProviderAccountsData {
 
 export interface MadePersonalKeeper {
   readonly keeper_id: string
-  readonly record: 'made' | 'existing'
+  readonly outcome: 'created' | 'completed' | 'existing'
 }
 
 export interface AssignedPersonalKeeper {
@@ -257,12 +257,13 @@ export function utf8ByteLength(text: string): number {
 
 export function validatePersonalKeeperName(
   raw: string,
+  owned: readonly string[] = [],
 ): { readonly ok: true; readonly value: string } | { readonly ok: false; readonly error: string } {
   const trimmed = raw.trim()
   if (trimmed.length === 0) {
     return { ok: false, error: 'Keeper 이름을 입력하세요.' }
   }
-  if (!PORTABLE_KEEPER_NAME_RE.test(trimmed)) {
+  if (!owned.includes(trimmed) && !PORTABLE_KEEPER_NAME_RE.test(trimmed)) {
     if (/[A-Z]/.test(trimmed)) {
       return {
         ok: false,
@@ -556,7 +557,14 @@ export function decodeMadePersonalKeeper(raw: unknown, expectedKeeperId: string)
   if (record !== 'made' && record !== 'existing') {
     throw new Error(`${ctx}: "record" 필드는 "made" 또는 "existing"이어야 합니다 ("${record}" 수신).`)
   }
-  return { keeper_id: keeperId, record }
+  const definition = expectNonEmptyStringField(rec, 'definition', ctx)
+  if (definition !== 'written' && definition !== 'existing') {
+    throw new Error(`${ctx}: "definition" 필드는 "written" 또는 "existing"이어야 합니다 ("${definition}" 수신).`)
+  }
+  // Two requests can each write one part. Only the one that wrote both
+  // may offer its first model as part of creation.
+  if (definition === 'existing') return { keeper_id: keeperId, outcome: 'existing' }
+  return { keeper_id: keeperId, outcome: record === 'made' ? 'created' : 'completed' }
 }
 
 export function decodeAssignedPersonalKeeper(
@@ -944,15 +952,17 @@ export function createPersonalKeeperApi(
 export function assignPersonalKeeperRuntimeApi(
   keeperId: string,
   runtimeId: string,
+  intent: 'initial' | 'change',
   signal?: AbortSignal,
 ): Promise<Result<AssignedPersonalKeeper, ApiError>> {
   const guard = requireSignedInMemberSession()
   if (!guard.ok) return Promise.resolve(guard)
-  // Strict key order required by `auth_preview_keeper.ml:167`: keeper_id first, runtime_id second.
+  // The account route reads these keys in order. Only an explicit change
+  // may replace the model another window connected during creation.
   return apiMutate<AssignedPersonalKeeper>(
     'POST',
     PERSONAL_KEEPERS_ASSIGN_PATH,
-    { keeper_id: keeperId, runtime_id: runtimeId },
+    { keeper_id: keeperId, runtime_id: runtimeId, ...(intent === 'initial' ? { if_unassigned: true } : {}) },
     { signal, decode: (raw) => decodeAssignedPersonalKeeper(raw, keeperId, runtimeId) },
   )
 }
@@ -1097,6 +1107,11 @@ export function formatPersonalKeeperError(
   }
   const code = error.code
   switch (code) {
+    case 'runtime_already_assigned':
+      return resolveCopy({
+        ko: '다른 모델이 먼저 연결되어 그대로 두었습니다. 설정에서 확인하세요.',
+        en: 'A different model was connected first. Check the current connection in settings.',
+      })
     case 'message_too_long':
       return `메시지가 최대 ${PERSONAL_KEEPER_MESSAGE_MAX_BYTES}바이트를 초과했습니다.`
     case 'message_blank':

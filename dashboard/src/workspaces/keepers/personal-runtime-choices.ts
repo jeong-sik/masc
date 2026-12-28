@@ -226,6 +226,11 @@ export function menuChoices(menu: RuntimeMenu): readonly RuntimeChoice[] {
   }
 }
 
+/** The owner can submit only a choice still offered after a refresh. */
+export function offeredRuntime(menu: RuntimeMenu, selected: string): string | null {
+  return menuChoices(menu).find(choice => choice.runtimeId === selected)?.runtimeId ?? null
+}
+
 export function heldRuntime(runtimeId: string | null, list: RuntimeList): HeldRuntime {
   if (runtimeId === null) return { kind: 'none' }
   if (list.standings === null) return { kind: 'not_offered', runtimeId, label: null, why: 'unchecked' }

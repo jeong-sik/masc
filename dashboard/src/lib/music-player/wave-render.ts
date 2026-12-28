@@ -1,4 +1,5 @@
 import { arithmeticOf } from './arithmetic'
+import { backingParts, backingPath, includesBacking, recordingGain, type Backing, type BackingAudio } from './backing'
 import { PlayerCore } from './core'
 import { checkedMastering, MasterBus, type Mastering } from './mastering'
 import { OUTPUT_GAIN } from './protocol'
@@ -34,6 +35,8 @@ export interface WaveSettings {
   readonly countIn?: boolean
   /** Keep silence and stop exactly at the end of the range. */
   readonly stems?: boolean
+  /** Explicitly include a local recording in this mix. Volume is in (0, 1]. */
+  readonly backing?: { readonly source: Omit<Backing, 'id'>; readonly volume: number }
 }
 
 interface Source extends WaveSettings {
@@ -61,6 +64,7 @@ interface Plan {
   readonly rmsDb?: number
   readonly stems: boolean
   readonly song: Song
+  readonly audio?: BackingAudio
   readonly instruments: readonly Instrument[]
   readonly from: number
   readonly written: number
@@ -68,12 +72,16 @@ interface Plan {
 }
 
 function planFor({ bytes, range, maxBytes = RIFF_BYTES, mastering, normalize = true, rmsDb,
-  metronome = false, countIn = false, stems = false }: Source): Plan {
+  metronome = false, countIn = false, stems = false, backing }: Source): Plan {
   if (typeof normalize !== 'boolean') throw new Error('WAV 음량 설정을 확인하세요.')
   if (rmsDb !== undefined && (normalize || !Number.isFinite(rmsDb) || rmsDb < -60 || rmsDb > 0))
     throw new Error('피크 맞추기를 끄고 RMS를 −60~0 dBFS로 정하세요.')
   if (typeof metronome !== 'boolean' || typeof countIn !== 'boolean' || typeof stems !== 'boolean')
     throw new Error('메트로놈, 준비 박과 트랙별 출력 설정을 확인하세요.')
+  if (backing !== undefined) {
+    if (stems) throw new Error('반주는 전체 믹스에만 넣을 수 있습니다.')
+    if (!backing?.source || backing.volume === 0) throw new Error('반주 파일을 선택하고 음량을 올리세요.')
+  }
   const settings = mastering == null ? null : checkedMastering(mastering)
   if (!Number.isSafeInteger(maxBytes) || maxBytes < HEADER_BYTES) throw new Error('WAV 파일 크기 한도를 확인하세요.')
   const room = Math.floor((Math.min(maxBytes, RIFF_BYTES) - HEADER_BYTES) / FRAME_BYTES)
@@ -89,14 +97,20 @@ function planFor({ bytes, range, maxBytes = RIFF_BYTES, mastering, normalize = t
   if (!Number.isSafeInteger(until) || until <= from) throw new Error('선택한 구간을 오디오 프레임으로 나타낼 수 없습니다.')
   if (until - from > room) throw new Error('WAV 파일 크기 한도를 넘습니다. 더 짧은 구간을 고르세요.')
   if (until > MAX_FRAME) throw new Error('선택한 구간의 끝이 재생기가 지원하는 시간을 넘습니다.')
-  const song = songForRange(smf, map, { startTick, endTick }, { metronome, countIn })
+  const parts = backingParts(smf, backing?.source ?? null)
+  const score = songForRange(parts, map, { startTick, endTick }, { metronome, countIn })
+  const audio = backing && { id: score.id, clip: backing.source.clip, gain: recordingGain(backing.volume) }
+  // Anchors after B can determine the slope inside A–B, so use the full score.
+  const path = backing && backingPath({ ...backing.source, id: score.id }, smf, map, RATE)
+  const song = path ? { ...score, backing: path } : score
   if (song.countIn.end > MAX_FRAME) throw new Error('준비 박이 재생기가 지원하는 시간을 넘습니다.')
   const written = song.countIn.end + until - from
   if (written > room) throw new Error('준비 박을 포함한 WAV 파일이 크기 한도를 넘습니다.')
   const instruments = instrumentsOf(song)
-  if (!stems && !instruments.length) throw new Error('WAV로 만들 연주가 없습니다. 음표와 음소거 설정을 확인하세요.')
-  const tailOnly = from > 0 && !includesPerformance(song, from)
-  return { song, instruments, from, written, room: stems ? written : room, mastering: settings, stems,
+  if (!stems && !audio && !instruments.length) throw new Error('WAV로 만들 연주가 없습니다. 음표와 음소거 설정을 확인하세요.')
+  const tailOnly = from > 0 && !(audio && path && includesBacking(path, audio.clip, from, until))
+    && !includesPerformance(song, from)
+  return { song, audio, instruments, from, written, room: stems ? written : room, mastering: settings, stems,
     normalize: normalize && !tailOnly, rmsDb: tailOnly ? undefined : rmsDb }
 }
 
@@ -147,6 +161,10 @@ function pass(plan: Plan, sound: Sound, limit: number, progress: Progress, consu
       const prefix = frame < count
       const warm = !prefix && frame < count + plan.from
       const player = prefix && lead ? lead : core
+      // Start the recording at A on the score clock. No grains, reverb or
+      // compressor history from the skipped audio enter the mix. The player
+      // stops the recording at B while the instruments and bus can ring out.
+      if (plan.audio && frame === count + plan.from) core.tell({ kind: 'backing', audio: plan.audio })
       player.render(l, r, true)
       if (lead && !prefix && !warm) {
         lead.render(tailL.subarray(0, size), tailR.subarray(0, size), true)

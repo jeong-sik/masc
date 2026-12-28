@@ -3,6 +3,7 @@ import { openGpPrint } from './gp-print.mjs'
 import { openMidiOutput } from './gp-midi-output.mjs'
 import { downloadBlob } from './score-download.mjs'
 import { openWaveExport } from './wave-export.mjs'
+import { scoreBacking } from './gp-backing.mjs'
 import { exportAsciiTab } from './ascii-tab.mjs'
 import { beatCount, selectedBars, writtenTools } from './gp-selection.mjs'
 import { exportMusicXml } from './musicxml-export.mjs'
@@ -39,7 +40,8 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
   const archive = openGpArchive(bytes, { engine, zip, harmony: projectHarmony(project) })
   let linked = archive.converted ? null : project, composer, instruments
   const { ui, dialog } = shell(host)
-  const lower = { compose: ui.compose, instrument: ui.instrument, mix: ui.mix, practice: ui.practice }
+  const lower = { compose: ui.compose, instrument: ui.instrument, mix: ui.mix, practice: ui.practice, backing: ui.recording }
+  let accompaniment
   let soundDesk, mastering = dryMaster()
   let pos, page = 'effects', printing, waveExport, pending = false, disposed = false
   if (bridge.renderWave) {
@@ -120,6 +122,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     highlight(index, tick, lookup) {
       surface.play(index, tick, lookup)
       overview.play(index)
+      accompaniment?.position()
     },
   })
   const stop = rehearsal.stop
@@ -186,6 +189,10 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
       },
     })
     soundDesk?.update(archive.current, pos, page === 'mix' && !ui.inspector.hidden)
+    if (page === 'backing') accompaniment ??= scoreBacking(ui.recording, {
+      engine, zip, archive, rehearsal, position: () => pos, name, report,
+    })
+    accompaniment?.update(archive.current)
     if (ui.tools.hidden) return
     if (page === 'range') return selection.draw(ui.tools)
     if (page === 'view') return screen.draw(ui.tools)
@@ -328,7 +335,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
           stop()
           soundDesk?.detach()
           waveExport = openWaveExport(host, {
-            bridge, title: name(), mastering,
+            bridge, title: name(), mastering, backing: accompaniment?.mix(),
             tracks: current.score.tracks.map(({ name }, id) => ({ name, id })),
             ranges: [{ label: passageName(pos) + ' · 첫 연주', ticks: writtenRange }],
             performance: rehearsal.prepare,
@@ -367,6 +374,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     panels.destroy()
     tools.destroy?.()
     overview.destroy()
+    accompaniment?.destroy()
     rehearsal.destroy()
     waveExport?.destroy()
     printing?.destroy()
@@ -396,7 +404,8 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
       tab.title = key ? tab.textContent + ' · ' + shortcutLabel(key) : tab.textContent
     }
   }
-  for (const [key, title] of Object.entries({ compose: '작곡', instrument: '악기 입력', mix: '믹서', practice: '연습', view: '보기', ...inspectorTabs, range: '구간', passage: '박 · 성부' })) {
+  for (const [key, title] of Object.entries({ compose: '작곡', instrument: '악기 입력', mix: '믹서', practice: '연습',
+    backing: '반주', view: '보기', ...inspectorTabs, range: '구간', passage: '박 · 성부' })) {
     const button = document.createElement('button')
     button.dataset.panel = key
     button.textContent = title

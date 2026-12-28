@@ -1,100 +1,21 @@
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { arithmeticOf } from './arithmetic'
 import { exportWave } from './export-wave'
 import { fontWith as workspaceFont } from './instruments'
 import { arithmeticProgram, type FontFile } from './player'
 import { readSmf } from './smf'
 import { songOf, TempoMap, type Instrument } from './song'
-import { Ear } from './test-support/ear'
 import { meter, midiFile, note, said, smallFont, tempo } from './test-support/files'
-import { waveRenderer, type WaveReply, type WaveRequest } from './wave-render'
+import {
+  audio, BYTES, DIVISION, file, HEADER, LocalWorker, MAXIMUM, RATE, Samples, signal, source, TAIL, useWaveWorker,
+} from './test-support/wave'
 
 // Vitest omits the compiled arithmetic. Keep the actual MIDI reader, rules,
 // SoundFont parser, player core and encoder and make their samples measurable.
 vi.mock('./arithmetic', () => ({ arithmeticOf: vi.fn() }))
 vi.mock('./player', () => ({ arithmeticProgram: vi.fn() }))
 
-const RATE = 44_100
-const DIVISION = RATE / 2 // one frame per tick at 120 BPM
-const TAIL = 256
-const HEADER = 44
-const BYTES = 4
-const MAXIMUM = 32767 * 10 ** (-1 / 20)
-const source = () => midiFile(DIVISION, DIVISION, note(2205, 11025, 60))
-const file = () => ({ id: 'shared', bytes: smallFont([0, 0], [0, 7]) })
-const signal = () => new AbortController().signal
-
-class Samples extends Ear {
-  private remaining = 0
-  constructor(readonly level = 2) { super() }
-
-  override render(left: Float32Array, right: Float32Array, at: number, frames: number): void {
-    super.render(left, right, at, frames)
-    if (this.held.size) this.remaining = TAIL
-    for (let i = 0; i < frames; i++) {
-      const amplitude = this.held.size ? this.level : this.remaining-- > 0 ? this.level / 2 : 0
-      left[at + i] = amplitude
-      right[at + i] = -amplitude / 2
-    }
-  }
-}
-
-// Cross a task boundary and actually transfer the buffers in both requests.
-// The renderer and the browser host communicate with their production messages.
-class LocalWorker {
-  static readonly jobs: LocalWorker[] = []
-  readonly receive = waveRenderer(data => {
-    queueMicrotask(() => this.onmessage?.({ data }))
-  })
-  readonly commands: WaveRequest[] = []
-  onmessage: ((event: { data: WaveReply }) => void) | null = null
-  terminated = 0
-  constructor() { LocalWorker.jobs.push(this) }
-  postMessage(request: WaveRequest, transfer: Transferable[]) {
-    const sent = structuredClone(request, { transfer })
-    this.commands.push(sent)
-    queueMicrotask(() => { if (!this.terminated) this.receive(sent) })
-  }
-  terminate() { this.terminated++ }
-}
-
-const passes: Samples[] = []
-beforeEach(() => {
-  LocalWorker.jobs.length = passes.length = 0
-  vi.stubGlobal('Worker', LocalWorker)
-  vi.mocked(arithmeticProgram).mockResolvedValue(new ArrayBuffer(8))
-  vi.mocked(arithmeticOf).mockImplementation(() => {
-    const samples = new Samples()
-    passes.push(samples)
-    return samples
-  })
-})
-afterEach(() => {
-  vi.unstubAllGlobals()
-  vi.resetAllMocks()
-})
-
-async function audio(blob: Blob) {
-  const raw = await blob.arrayBuffer()
-  const view = new DataView(raw)
-  const text = (offset: number, length: number) => new TextDecoder().decode(new Uint8Array(raw, offset, length))
-  expect(blob.type).toBe('audio/wav')
-  expect([text(0, 4), text(8, 8), text(36, 4)]).toEqual(['RIFF', 'WAVEfmt ', 'data'])
-  expect(view.getUint32(4, true)).toBe(blob.size - 8)
-  expect(view.getUint32(40, true)).toBe(blob.size - HEADER)
-  expect(view.getUint32(24, true)).toBe(RATE)
-  expect(view.getUint32(28, true)).toBe(RATE * BYTES)
-  expect([20, 22, 32, 34].map(at => view.getUint16(at, true))).toEqual([1, 2, BYTES, 16])
-  return {
-    frames: (blob.size - HEADER) / BYTES,
-    sample: (at: number) => [0, 2].map(channel => view.getInt16(HEADER + BYTES * at + channel, true)),
-    rmsDb() {
-      let energy = 0
-      for (let i = HEADER; i < view.byteLength; i += 2) energy += (view.getInt16(i, true) / 32767) ** 2
-      return 10 * Math.log10(energy / ((view.byteLength - HEADER) / 2))
-    },
-  }
-}
+const passes = useWaveWorker()
 
 it('prints a quiet mix at playback level and applies the same output trim in the worker', async () => {
   vi.mocked(arithmeticOf).mockImplementation(() => new Samples(0.0625))

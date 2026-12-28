@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<5fa84807a0ad0f1bb7b08f69e2abad93>>
+ * @generated SignedSource<<afeeeeb052aaa801e37359d1a567be25>>
  * @relayHash b276e6eaa73320075c1c42c2926d4846
  * @lightSyntaxTransform
  */
@@ -11,11 +11,17 @@
 // @relayRequestID fbddf07353cc97672ac96c85a1ee83b9c25222a96e695f59745a855c02c91aaf
 
 import { ConcreteRequest } from 'relay-runtime';
+export type BoardDirectSubmissionMode = "PUBLISH" | "RECOVER" | "%future added value";
 export type CreateDirectBoardPostInput = {
   body: string;
   confirmedTargets: ReadonlyArray<string>;
   hearth?: string | null | undefined;
+  submission?: BoardDirectSubmissionInput | null | undefined;
   title: string;
+};
+export type BoardDirectSubmissionInput = {
+  id: string;
+  mode: BoardDirectSubmissionMode;
 };
 export type BoardDirectCreateMutation$variables = {
   input: CreateDirectBoardPostInput;

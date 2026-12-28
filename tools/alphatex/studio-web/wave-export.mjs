@@ -1,113 +1,146 @@
+import { renderStems } from './audio-stems.mjs'
 import { downloadBlob } from './score-download.mjs'
+import { waveControls } from './wave-export-controls.mjs'
 
-function options(select, labels) {
-  for (const [index, label] of labels.entries()) {
-    const item = document.createElement('option')
-    item.textContent = label
-    item.value = String(index)
-    select.append(item)
-  }
-}
-
-export function openWaveExport(host, { bridge, title, tracks, ranges, performance, closed }) {
+export function openWaveExport(host, { bridge, title, tracks, ranges, performance, mastering, backing, closed }) {
   if (bridge.signal.aborted) throw new DOMException('닫힌 프로젝트입니다.', 'AbortError')
-  const dialog = document.createElement('dialog')
-  dialog.className = 'ms-wave-export'
-  dialog.setAttribute('role', 'dialog')
-  dialog.setAttribute('aria-modal', 'true')
-  dialog.setAttribute('aria-label', 'WAV 내보내기')
-  dialog.innerHTML = `
-    <header><h2>WAV 내보내기</h2><button data-wave="close" type="button">닫기</button></header>
-    <p data-wave="title"></p>
-    <div>
-      <label>소리<select data-wave="track"></select></label>
-      <label>구간<select data-wave="range"></select></label>
-    </div>
-    <p data-wave="source"></p>
-    <p>원래 빠르기로 한 번 연주합니다. 연습 반주와 메트로놈은 제외합니다.</p>
-    <small>44.1 kHz · 16비트 스테레오 · 최대 음량 −1 dBFS</small>
-    <progress data-wave="progress" max="1" value="0" aria-label="오디오 변환" hidden></progress>
-    <footer>
-      <output data-wave="message" aria-live="polite"></output>
-      <button data-wave="run" class="ms-primary" type="button">WAV 만들기</button>
-      <button data-wave="cancel" type="button" hidden>변환 취소</button>
-    </footer>`
-  const ui = Object.fromEntries([...dialog.querySelectorAll('[data-wave]')].map(el => [el.dataset.wave, el]))
-  ui.title.textContent = title
-  options(ui.track, ['현재 믹스', ...tracks.map((track, index) => (index + 1) + '. ' + (track.name || '트랙'))])
-  options(ui.range, ['곡 전체', ...ranges.map(range => range.label)])
+  const { dialog, ui, fields, describe, read, busy } = waveControls({ bridge, title, tracks, ranges, mastering, backing })
   let current = null, disposed = false
-  function describe() {
-    ui.source.textContent = ui.track.value === '0'
-      ? '현재 음소거와 솔로 설정을 적용합니다.'
-      : '선택한 트랙만 내보냅니다. 음소거와 솔로 설정은 무시합니다.'
-    status('')
-  }
+
   function status(text, error = false) {
     ui.message.textContent = text
     ui.message.classList.toggle('is-error', error)
   }
-  function busy(pending) {
-    ui.track.disabled = ui.range.disabled = ui.run.hidden = pending
-    ui.progress.hidden = ui.cancel.hidden = !pending
-  }
+
   function cancel() {
+    if (!current) return
     const owner = current
     current = null
-    owner?.abort()
+    owner.abort()
     busy(false)
+    ui.progress.value = 0
+    ui.progress.removeAttribute('aria-valuetext')
     status('변환을 취소했습니다.')
+    if (!disposed) ui.run.focus()
   }
+
   function destroy() {
     if (disposed) return
     disposed = true
     bridge.signal.removeEventListener('abort', destroy)
     dialog.onclose = null
     cancel()
+    ui.backing.checked = false
     dialog.remove()
     closed()
   }
+
   async function render() {
     if (current || disposed) return
+    let plan
+    try { plan = read() }
+    catch (error) { busy(false); status(error.message, true); return }
+
     const request = new AbortController()
     current = request
-    const selected = Number(ui.track.value) - 1, scope = Number(ui.range.value) - 1
-    const part = tracks[selected]
+    const { signal } = request
     const active = () => !disposed && current === request
-    const onProgress = ratio => {
-      if (!active()) return
-      ui.progress.value = ratio
-      status(ratio ? '변환 중 ' + Math.round(100 * ratio) + '%' : '악기 음원을 준비합니다.')
+    const check = () => {
+      if (!active()) throw new DOMException('변환을 취소했습니다.', 'AbortError')
     }
+
+    const withBacking = !!plan.options.backing
+    const mix = withBacking ? (plan.options.backing.source.solo ? '반주 만들기' : '반주와 악기 소리 섞기') : '악기 소리 만들기'
+    let stage, prefix = '', action = withBacking ? '반주를 준비합니다.' : '악기 음원을 준비합니다.'
+    function progress(ratio) {
+      if (!active()) return
+      const percent = Math.floor(100 * ratio) + '%'
+      ui.progress.value = ratio
+      ui.progress.setAttribute('aria-valuetext', percent)
+      status(prefix + action + ' · ' + percent)
+    }
+
+    // The renderer and codec report their own 0..1 progress. A completed
+    // phase may still deliver a queued callback while the next one runs.
+    function phase(notify, encoding) {
+      const token = {}
+      stage = token
+      action = encoding ? plan.label + ' 인코딩' : mix
+      function update(ratio) {
+        if (active() && stage === token) notify(plan.format ? (Number(encoding) + ratio) / 2 : ratio)
+      }
+      update(0)
+      return update
+    }
+
+    function wave(result, notify) {
+      check()
+      // GP note releases can extend the MIDI end by a different amount
+      // on every track. End the full set at the last performed bar.
+      let range = null
+      if (plan.range) range = plan.range.ticks(result)
+      else if (plan.stems && result.bars?.length) range = { startTick: 0, endTick: result.bars.at(-1).end }
+      return bridge.renderWave(result.bytes, signal, { ...plan.options, range, onProgress: phase(notify, false) })
+    }
+
+    function encode(blob, notify) {
+      check()
+      return bridge.encodeAudio(blob, plan.format, signal, phase(notify, true))
+    }
+
+    async function part(track, index, notify) {
+      check()
+      stage = null
+      prefix = (index + 1) + '/' + tracks.length + ' · ' + (track.name || '트랙') + ' · '
+      status(prefix + '악기 음원을 준비합니다.')
+      const source = await performance(track.id)
+      const pcm = await wave(source, notify)
+      check()
+      return plan.format ? encode(pcm, notify) : pcm
+    }
+
     busy(true)
-    onProgress(0)
+    progress(0)
+    ui.cancel.focus()
     try {
-      const result = await performance(part?.id)
-      if (!active()) return
-      const range = scope < 0 ? null : ranges[scope].ticks(result)
-      const file = await bridge.renderWave(result.bytes, request.signal, { range, onProgress })
-      if (!active()) return
-      const name = title + (part ? '-' + (selected + 1) + '-' + (part.name || '트랙') : '') +
-        (scope < 0 ? '' : '-' + ranges[scope].label) + '.wav'
-      downloadBlob(file, name)
-      status('WAV 파일을 만들었습니다.')
+      let file
+      if (plan.stems) {
+        const zip = await bridge.loadScoreArchive()
+        check()
+        file = await renderStems({ tracks, extension: plan.extension, signal, progress, render: part, zip })
+      } else {
+        const source = withBacking ? await performance(undefined, { backing: true }) : await performance(plan.part?.id)
+        const pcm = await wave(source, progress)
+        file = plan.format ? await encode(pcm, progress) : pcm
+      }
+      check()
+      if (!file?.size) throw new Error('내보낼 오디오 파일이 비어 있습니다.')
+      downloadBlob(file, plan.fileName)
+      status(plan.stems ? tracks.length + '개 트랙을 ZIP으로 묶었습니다.' :
+        (withBacking ? '반주를 포함한 ' : '') + plan.label + ' 파일을 만들었습니다.')
     } catch (error) {
       if (active()) status(error.message, true)
     } finally {
       if (active()) {
+        const refocus = dialog.ownerDocument.activeElement === ui.cancel
         current = null
         busy(false)
+        if (refocus) ui.run.focus()
       }
     }
   }
-  ui.track.onchange = ui.range.onchange = describe
+
+  for (const field of fields) field.onchange = () => {
+    if (current || disposed) return
+    describe(field)
+    status('')
+  }
   ui.run.onclick = render
   ui.cancel.onclick = cancel
   ui.close.onclick = destroy
   dialog.onkeydown = event => event.stopPropagation()
   dialog.oncancel = event => { event.preventDefault(); destroy() }
   dialog.onclose = destroy
-  describe()
   host.append(dialog)
   try { dialog.showModal() } catch (error) { dialog.remove(); throw error }
   bridge.signal.addEventListener('abort', destroy, { once: true })

@@ -12,8 +12,9 @@
   },
   "dependencies": {
     "@coderline/alphaskia": "3.5.147",
-    "@coderline/alphatab": "1.8.4",
+    "@coderline/alphatab": "1.9.0",
     "cli-truncate": "^6.1.1",
+    "fflate": "0.8.4",
     "jzz": "1.9.6",
     "jzz-midi-smf": "1.9.9",
     "saxes": "6.0.0",

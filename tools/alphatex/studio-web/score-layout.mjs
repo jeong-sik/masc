@@ -2,7 +2,7 @@
 // line, the TAB number and the note in the roll all address the same ID.
 import { rhythmTicks } from './piano-roll.mjs'
 import { accidentalsFor, drumChannel } from './harmony.mjs'
-import { numberedKeys } from './score-numbered.mjs'
+import { activeKeys, numberedKeys } from './score-numbered.mjs'
 export { fingersFor, fretAt } from './score-fingering.mjs'
 
 export const staffSpace = 10, stringSpace = 16
@@ -130,7 +130,10 @@ function content(bar, notes, table, written, tabOnly, compact) {
     do {
       const until = next && tick < end ? next.get(tick) : end
       for (const piece of rhythmOf(table, until - tick)) {
-        add(tick, { note, ...position, ...piece, incoming: tick > note.tick, outgoing: tick + piece.ticks < endOf(note) })
+        const release = tick + piece.ticks
+        const incoming = tick > note.tick && !(bar.breakBefore && tick === bar.startTick)
+        const outgoing = release < endOf(note) && !(bar.breakAfter && release === bar.endTick)
+        add(tick, { note, ...position, ...piece, incoming, outgoing })
         tick += piece.ticks
       }
     } while (tick < end)
@@ -173,7 +176,8 @@ function rhythmicColumn(compact, column) {
   column.before = 0
   column.after = 8
   if (compact.part === 'slash') {
-    const attacks = heads.filter(h => !h.incoming)
+    // A tie interrupted by hidden measures is still not a new attack.
+    const attacks = heads.filter(h => h.note.tick === tick)
     if (heads.length) compact.groups.set(tick, (attacks.length ? attacks : heads).map(h => h.note))
     return
   }
@@ -237,14 +241,23 @@ export const tickAt = (bar, x) => project(bar.anchors, 'x', 'tick', x)
 export const staffY = (row, degree) => row.bottomLine - degree * staffSpace / 2
 export const stringY = (row, string) => row.tabTop + (string - 1) * stringSpace
 
-export function scoreLayout(state, width) {
+function scoreStyle(state) {
   const { profile, instrument, track, fretboard } = state
   const clef = track.channel === drumChannel ? percussion : clefs[instrument.clef]
   const written = spelling(clef, state.sections ?? [])
   const compact = clef.drum ? null : profile === 'numbered' ? { part: profile, keyAt: numberedKeys(state.song, state.sections) }
-    : profile === 'slash' ? { part: profile, groups: new Map() } : null
+    : profile === 'slash' ? { part: profile } : null
   const staff = !compact && (clef.drum || profile !== 'tab'), tab = !compact && !clef.drum && profile !== 'score'
   const fingers = tab ? fretboard.positions() : new Map()
+  return { clef, written, compact, staff, tab, fingers }
+}
+
+// Lay out the supplied bars in a single block. Print uses its own page
+// breaks while the editor asks scoreLayout for the current visible blocks.
+export function scorePage(state, width, style = scoreStyle(state)) {
+  const { clef, written, staff, tab, fingers } = style
+  const compact = style.compact?.part === 'slash' ? { ...style.compact, groups: new Map() } : style.compact
+  const { instrument } = state
   const rows = [], available = width - margin * 2 - clefSpace
   let bars = [], occupied = 0, top = margin
   function finish() {
@@ -289,7 +302,7 @@ export function scoreLayout(state, width) {
     const next = bar.lead + bar.width
     const meterSpace = Math.max(String(bar.meter.numerator).length, String(bar.meter.denominator).length) * 18 + 10
     const changed = bar.meter !== bars.at(-1)?.meter
-    if (bars.length && occupied + next + (changed ? meterSpace : 0) > available) finish()
+    if (bars.length && (bar.breakBefore || occupied + next + (changed ? meterSpace : 0) > available)) finish()
     bar.signature = changed || !bars.length ? meterSpace : 0
     bars.push(bar)
     occupied += next + bar.signature
@@ -297,4 +310,101 @@ export function scoreLayout(state, width) {
   if (bars.length) finish()
   for (const row of rows) width = Math.max(width, row.bars.at(-1).right + margin)
   return { rows, width, height: top, clef, staff, tab, fingers, written, compact }
+}
+
+// Preserve the spacing of a page, but put it in the coordinate system of
+// the complete song. Pointer, cursor and TAB geometry all use these rows.
+function placePage(layout, dy) {
+  if (!dy) return layout
+  return { ...layout, rows: layout.rows.map(row => ({
+    ...row, top: row.top + dy, bottom: row.bottom + dy, bottomLine: row.bottomLine + dy,
+    tabTop: row.tabTop + dy, tabBottom: row.tabBottom + dy,
+  })) }
+}
+
+function preceding(spans, value, field) {
+  let low = 0, high = spans.length
+  while (high - low > 1) {
+    const mid = Math.floor((low + high) / 2)
+    if (spans[mid][field] <= value) low = mid
+    else high = mid
+  }
+  return spans[low]
+}
+
+// All full pages between two changes of meter, sounding notes or numbered
+// key have equal dimensions. Measure one of them, then lay out its siblings
+// only as they enter view. A single distant MIDI event or held chord need
+// not create thousands of rest or continuation pages.
+export function scoreLayout(state, width) {
+  const { pages, track, entry } = state
+  if (!pages) {
+    const layout = scorePage(state, width)
+    return { height: layout.height, visible: () => layout, at: () => layout }
+  }
+  const style = scoreStyle(state)
+  const cuts = new Set(pages.cuts)
+  function isolate(tick) {
+    const index = pages.indexAt(tick)
+    if (index === null) return
+    cuts.add(index)
+    cuts.add(index + 1)
+  }
+  const notes = track.notes.toSorted((a, b) => a.tick - b.tick)
+  for (const note of notes) {
+    isolate(note.tick)
+    isolate(endOf(note))
+  }
+  if (entry) isolate(entry.tick)
+  if (style.compact?.part === 'numbered')
+    for (const key of activeKeys(state.song, state.sections)) isolate(key.tick)
+
+  const spans = [], sorted = [...cuts].sort((a, b) => a - b)
+  let height = 0, widest = width, sounding = [], next = 0
+  const mounted = new Map()
+  const layout = (bars, notes) => scorePage({ ...state, bars, track: { ...track, notes } }, width, style)
+  for (let i = 0; i < sorted.length - 1; i++) {
+    const index = sorted[i], bars = pages.bars(index)
+    const from = bars[0].startTick, until = bars.at(-1).endTick
+    sounding = sounding.filter(note => endOf(note) > from)
+    while (next < notes.length && notes[next].tick < until) sounding.push(notes[next++])
+    const first = layout(bars, sounding)
+    // Keep the dimensions for scrolling, not every engraved column.
+    spans.push({ index, top: height, height: first.height, sounding })
+    if (!index) mounted.set(index, first)
+    widest = Math.max(widest, first.width)
+    height += first.height * (sorted[i + 1] - index)
+  }
+  function atY(y) {
+    const span = preceding(spans, Math.max(0, y), 'top')
+    return Math.min(pages.length - 1, span.index + Math.floor((Math.max(0, y) - span.top) / span.height))
+  }
+  function place(index) {
+    if (mounted.has(index)) return mounted.get(index)
+    const span = preceding(spans, index, 'index')
+    return placePage(layout(pages.bars(index), span.sounding), span.top + (index - span.index) * span.height)
+  }
+  let view, first, last
+  function visible(top, bottom) {
+    const start = atY(top - margin), end = atY(bottom + margin)
+    if (view && first === start && last === end) return view
+    first = start
+    last = end
+    for (const index of mounted.keys()) if (index < first || index > last) mounted.delete(index)
+    const blocks = []
+    for (let i = first; i <= last; i++) {
+      const block = place(i)
+      mounted.set(i, block)
+      blocks.push(block)
+    }
+    const compact = style.compact?.part === 'slash'
+      ? { ...style.compact, groups: new Map(blocks.flatMap(b => [...b.compact.groups])) } : style.compact
+    view = { ...style, compact, width: widest, height, rows: blocks.flatMap(block => block.rows) }
+    return view
+  }
+  function at(tick) {
+    const index = pages.indexAt(tick)
+    return index === null ? null : place(index)
+  }
+  return { height, visible, at }
 }

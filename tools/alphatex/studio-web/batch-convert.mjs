@@ -3,17 +3,9 @@ import { exportAsciiTab } from './ascii-tab.mjs'
 import { openGpArchive } from './gp-archive.mjs'
 import { compareWrittenScore, exportMusicXml } from './musicxml-export.mjs'
 import { hasXmlOpening } from './musicxml-header.mjs'
-import { parseAlphaTex, scoreExtensions, scoreSource } from './score-formats.mjs'
+import { GpBinarySource, isPowerTab, parseAlphaTex, powerTabCopy, scoreBytes, scoreExtensions, scoreSource } from './score-formats.mjs'
 
 const utf8 = new TextEncoder()
-
-// A TextEncoder supplied by the host and the score editor may live in
-// different windows. Keep just the returned view, including byteOffset.
-function scoreBytes(value, message) {
-  if (!ArrayBuffer.isView(value) || Object.prototype.toString.call(value) !== '[object Uint8Array]' || !value.byteLength)
-    throw new Error(message)
-  return new Uint8Array(value.buffer, value.byteOffset, value.byteLength)
-}
 
 // ScoreLoader also tries AlphaTex after the binary importers. Check the
 // selected format's signature before allowing it to read the payload.
@@ -27,33 +19,30 @@ function matchesHeader(extension, bytes) {
       const magic = String.fromCharCode(...bytes.subarray(0, 4))
       return magic === 'BCFS' || magic === 'BCFZ'
     }
-    case '.gp3':
-    case '.gp4':
-    case '.gp5': {
-      // A one-byte length precedes the fixed-width version string.
-      const header = utf8.encode('FICHIER GUITAR PRO v' + extension.at(-1) + '.')
-      return bytes[0] >= header.length && header.every((value, index) => value === bytes[index + 1])
-    }
     default: return false
   }
 }
 
-function readInput(name, bytes, engine, zip) {
+function readInput(name, bytes, engine, zip, { firstBar, gpEncoding }) {
   const lower = typeof name === 'string' ? name.toLowerCase() : ''
   const extension = scoreExtensions.find(ext => lower.endsWith(ext))
-  if (!extension) throw new Error('Guitar Pro, MusicXML 또는 AlphaTex 악보를 고르세요.')
+  if (!extension) throw new Error('Guitar Pro, PowerTab 1.7, MusicXML 또는 AlphaTex 악보를 고르세요.')
+  if (firstBar !== undefined && !isPowerTab(name)) throw new Error('PowerTab에서만 첫 마디 길이를 선택할 수 있습니다.')
   bytes = scoreBytes(bytes, '읽을 악보 데이터가 없습니다.')
-  const source = scoreSource(name, bytes)
+  const copy = isPowerTab(name) ? powerTabCopy(engine, bytes, { firstBar }) : null
+  const source = copy ? copy.bytes : scoreSource(name, bytes, { gpEncoding })
+  const format = copy ? '.gp' : extension
   if (typeof source === 'string') {
     if (!source.trim()) throw new Error('AlphaTex 악보가 비었습니다.')
-  } else if (!matchesHeader(extension, bytes)) throw new Error('악보의 확장자와 파일 형식이 다릅니다.')
+  } else if (!(source instanceof GpBinarySource) && !matchesHeader(format, source))
+    throw new Error('악보의 확장자와 파일 형식이 다릅니다.')
   const archive = openGpArchive(source, { engine, zip })
   const { tree, score } = archive.current
-  if (extension === '.gp' && archive.converted || extension === '.mxl' && !archive.converted)
+  if (format === '.gp' && archive.converted || format === '.mxl' && !archive.converted)
     throw new Error('GP와 압축 MusicXML의 확장자를 확인하세요.')
   if (score.tracks.length !== tree.order.length || score.masterBars.length !== tree.masters.length)
     throw new Error('다시 연 GP에서 트랙 또는 마디 수가 달라졌습니다.')
-  return archive
+  return { archive, warnings: copy?.warnings ?? [] }
 }
 
 function tabs(score, warnings) {
@@ -97,10 +86,9 @@ function performance(archive, warnings) {
 }
 
 /** Convert a single local file. Only the caller owns paths and ZIP names. */
-export function convertScore({ name, bytes, target, engine, zip }) {
-  const archive = readInput(name, bytes, engine, zip)
+export function convertScore({ name, bytes, target, engine, zip, firstBar, gpEncoding }) {
+  const { archive, warnings } = readInput(name, bytes, engine, zip, { firstBar, gpEncoding })
   const { score } = archive.current
-  const warnings = []
   if (archive.converted) warnings.push('악보를 GP 기보로 옮겼습니다. 원본의 인쇄 배치와 일부 주법이 달라질 수 있습니다.')
   if (target !== 'gp' && score.backingTrack) warnings.push('악보에 연결한 반주 파일은 포함되지 않습니다.')
   let output

@@ -3,13 +3,19 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { model } from '@coderline/alphatab'
+import * as engine from '@coderline/alphatab'
 import { exportMidiSource, midiSourceFromEvents, midiSourcePattern, tempoEvent } from '../midi-source.mjs'
 import { playScore } from '../score-midi.mjs'
+import { playImportedScore } from '../studio-import.mjs'
+import { gpBinaryFixture } from './gp-binary-fixture.mjs'
+import { powerTabFixture } from './powertab-fixture.mjs'
 import { studioCommand } from '../studio-command.mjs'
 import { guitarProBytes } from '../studio-gp.mjs'
+import { exportableScore } from '../studio-web/gp-staff-input.mjs'
 import { transformed } from '../studio-web/score-draft.mjs'
 import { emptySheet, stringsFor, tunings } from '../studio-sheet.mjs'
+
+const { model } = engine
 
 async function workspace(t) {
   const root = await mkdtemp(join(tmpdir(), 'studio-gp-'))
@@ -24,6 +30,48 @@ const gp = async (run, song, draft) => {
   const file = await run({ op: 'export', id: song.id, revision: song.revision, format: 'gp', ...draft })
   return playScore(Buffer.from(file.data, 'base64'))
 }
+
+test('GP text follows the binary source through reopen, save as and editable MIDI copy', async t => {
+  const run = await workspace(t)
+  for (const version of [3, 4, 5]) {
+    const name = 'sample.GP' + version, bytes = gpBinaryFixture(version)
+    const data = Buffer.from(bytes).toString('base64')
+    const project = await run({ op: 'import', name, data, gpEncoding: 'euc-kr' })
+    assert.equal(project.title, '한글')
+    assert.equal(project.tracks[0].name, '한글')
+    const saved = await run({ op: 'open', id: project.id })
+    assert.deepEqual(saved.source, { name, data, gpEncoding: 'euc-kr' })
+    const { score } = await playImportedScore(saved.source.name, bytes, { gpEncoding: saved.source.gpEncoding })
+    assert.equal(score.artist, '한글 A')
+    const beat = score.tracks[0].staves[0].bars[0].voices[0].beats[0]
+    if (version >= 4) assert.equal(beat.lyrics[0], '한글')
+    assert.equal(beat.notes[0].realValue, 67)
+    const copy = await run({ op: 'save-as', id: saved.id, revision: saved.revision, title: '공연' })
+    assert.deepEqual((await run({ op: 'open', id: copy.id })).source, saved.source)
+    const midi = await run({ op: 'save-as', id: copy.id, revision: copy.revision, format: 'midi', title: 'MIDI' })
+    assert.equal(midi.source.gpEncoding, undefined)
+    assert.equal(midi.tracks[0].name, '한글')
+    assert.equal(midi.tracks[0].notes[0].pitch, 67)
+    assert.equal(midi.sheet.staves[0].positions[0].string, 1)
+    assert.deepEqual(await run({ op: 'export', id: saved.id, format: 'original' }), { name, data })
+  }
+})
+
+test('bad GP input never publishes and an explicit text choice does not change the next default', async t => {
+  const run = await workspace(t)
+  const bytes = gpBinaryFixture(5, [0x63, 0x61, 0x66, 0xe9])
+  const file = { op: 'import', name: 'sample.gp5', data: Buffer.from(bytes).toString('base64') }
+  for (const change of [{ gpEncoding: null }, { gpEncoding: 'cp-unknown' }, { name: 'wrong.gp3' },
+    { firstBar: 'pickup' }, { name: 'sample.ptb', data: Buffer.from(powerTabFixture()).toString('base64'), gpEncoding: 'euc-kr' },
+    { data: Buffer.from(bytes.subarray(0, 42)).toString('base64') }]) {
+    await assert.rejects(run({ ...file, ...change }))
+  }
+  assert.deepEqual((await run({ op: 'list' })).projects, [])
+  const utf = gpBinaryFixture(3, new TextEncoder().encode('여름'))
+  const made = await run({ op: 'import', name: 'new.gp3', data: Buffer.from(utf).toString('base64'), gpEncoding: 'utf-8' })
+  assert.equal(made.title, '여름')
+  assert.equal((await run(file)).title, 'café')
+})
 
 test('Studio GP carries chord fingering, a capo, triplets, held strings, meter changes and a silent tail', async t => {
   const run = await workspace(t)
@@ -106,7 +154,11 @@ test('export uses the unsaved MIDI track at its source PPQ and does not alter th
   const song = await run({ op: 'import', name: 'keys.mid', data })
   const id = song.tracks[0].notes[0].id
   const { score, midi } = await gp(run, song, { edits: [{ kind: 'change', id, tick: 120, duration: 240, pitch: 65 }] })
-  assert.equal(score.tracks[0].staves[0].isStringed, false)
+  const [keys] = score.tracks
+  assert.equal(keys.playbackInfo.program, 0)
+  assert.equal(keys.staves[0].isStringed, false)
+  assert.equal(keys.staves[0].showStandardNotation, true)
+  assert.equal(keys.staves[0].showTablature, false)
   assert.deepEqual(heard(midi), [[0, 240, 65, 480]])
   assert.deepEqual(heard((await run({ op: 'open', id: song.id })).midi), [[0, 0, 60, 480]])
   assert.equal((await run({ op: 'export', id: song.id, format: 'original' })).data, data)
@@ -122,6 +174,24 @@ test('percussion notation plays kit keys, including overlapping hits with indepe
   const { score, midi } = await gp(run, song, { parts: [drums] })
   assert.ok(score.tracks[0].staves[0].isPercussion)
   assert.deepEqual(heard(midi), [[0, 0, 36, 480], [0, 0, 42, 240], [0, 240, 38, 240], [0, 240, 42, 240]])
+})
+
+test('fractional BPM before an attack and at a later beat survives the GP writer and the MIDI clock', () => {
+  const later = 60_000_000 / 460001
+  const song = { title: 'Clock', kind: 'midi', ppq: 960, ticks: 3840,
+    tempos: [{ tick: 0, bpm: 93.75 }, { tick: 960, bpm: later }],
+    meters: [{ tick: 0, numerator: 4, denominator: 4 }],
+    tracks: [{ id: 'keys', name: 'Keys', channel: 0, program: 0, notes: [strike('after', 960, 60, 960)] }], parts: [] }
+  const original = structuredClone(song)
+  const { score, midi } = playScore(guitarProBytes(song))
+  assert.deepEqual(score.masterBars[0].tempoAutomations.map(event => [event.ratioPosition, event.value]),
+    [[0, 93.75], [0.25, later]])
+  const played = midiSourcePattern(midi)
+  assert.deepEqual(played.events.map(tempoEvent).filter(Boolean).map(t => [t.tick, t.micros]),
+    [[0, 640000], [960, 460001]])
+  assert.equal(played.notes[0].seconds, 0.64)
+  assert.deepEqual(heard(midi), [[0, 960, 60, 960]])
+  assert.deepEqual(song, original)
 })
 
 test('a playable chain of overlapping bass strings exports without changing its timing or fixed positions', () => {
@@ -206,7 +276,17 @@ test('a DAWproject projection can contain independent pitched voices tied across
       strike('a', 0, 48, 1920), strike('b', 480, 72, 240), strike('c', 960, 74, 240),
     ] }],
   }
-  const { midi } = playScore(guitarProBytes(song))
+  const bytes = guitarProBytes(song)
+  const raw = engine.importer.ScoreLoader.loadScoreFromBytes(bytes, new engine.Settings())
+  assert.equal(raw.tracks[0].staves[0].isStringed, true)
+  const { score, midi } = playScore(bytes)
+  assert.equal(score.tracks[0].staves[0].isStringed, false)
   assert.deepEqual(heard(midi), [[0, 0, 48, 1920], [0, 480, 72, 240], [0, 960, 74, 240]])
   assert.throws(() => guitarProBytes({ ...song, kind: 'gp' }))
+  const bar = score.tracks[0].staves[0].bars[0]
+  while (bar.voices.length < 5) bar.addVoice(new model.Voice())
+  const extra = new model.Beat()
+  extra.isEmpty = false
+  bar.voices[4].addBeat(extra)
+  assert.throws(() => exportableScore(engine, score), /네 성부/)
 })

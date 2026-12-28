@@ -2,11 +2,14 @@
 // player reads the song, brings the instruments, and tells the audio thread.
 import program from 'virtual:masc-sound'
 import workletUrl from './worklet.ts?worker&url'
-import { backingPath, checkBacking, type Backing } from './backing'
+import { backingParts, backingPath, checkBacking, recordingGain, type Backing } from './backing'
 import type { Progress, Where } from './core'
-import { PLAYER, type Setup, type ToAudio, type ToPage } from './protocol'
+import { OUTPUT_GAIN, PLAYER, type Setup, type ToAudio, type ToPage } from './protocol'
+import { checkedMastering, type Mastering } from './mastering'
 import { readSmf } from './smf'
-import { instrumentsOf, playbackTiming, songOf, type FrameBasis, type Instrument, type Song, type TempoMap, type Wish } from './song'
+import { instrumentsOf, NO_COUNT_IN, playbackTiming, songOf, type Instrument, type Pulse, type Song, type TempoMap, type Wish } from './song'
+
+export type { Pulse } from './song'
 
 /** A SoundFont, and the name that the player keeps it under. */
 export interface FontFile {
@@ -21,6 +24,8 @@ export interface Listener {
   place(tick: number): void
   /** The practice pass that reached the speakers. */
   practice?(progress: Progress): void
+  /** An audible position, including silent beats during the count-in. */
+  pulse?(pulse: Pulse): void
   /** The song came to its end. */
   ended(): void
   /** So many instruments are still on their way. What plays goes on until they are here. */
@@ -46,12 +51,6 @@ interface Shared {
 /** One for the page. It rests while no player needs it, and the listener's click wakes it. */
 let shared: Shared | null = null
 
-/**
- * The arithmetic is as loud as FluidSynth, which leaves room for hundreds of notes at once. Songs
- * of a band peak at 0.05 to 0.15 there, and here at 0.2 to 0.6.
- */
-const LEVEL = 4
-
 function room() {
   if (shared !== null) return shared
   if (typeof AudioWorkletNode === 'undefined') {
@@ -66,7 +65,7 @@ function room() {
     throw error
   })
   const level = context.createGain()
-  level.gain.value = LEVEL
+  level.gain.value = OUTPUT_GAIN
   level.connect(context.destination)
   shared = { context, level, module, awake: new Set() }
   return shared
@@ -107,6 +106,14 @@ interface Report extends Where {
   readonly at: number
 }
 
+interface VisualMetronome {
+  /** Ignore any queued messages from before the display was switched on. */
+  readonly from: number
+  readonly waiting: Array<Extract<ToPage, { kind: 'pulse' }>>
+  ending: boolean
+  silent: boolean
+}
+
 /** Where a song begins, and whether a bar may be counted before it. */
 interface Start {
   readonly tick: number
@@ -120,17 +127,18 @@ export class MusicPlayer {
   private songs = 0
   /** The song that was last told to begin. What is still said of an earlier one is old. */
   private begun = 0
-  private readonly maps = new Map<number, TempoMap>()
-  private basis: FrameBasis | null = null
+  /** A change keeps the clock. A new play replaces it and discards reports from the previous one. */
+  private sounding: TempoMap | null = null
   private backing: Backing | null = null
   private backingId = 0
   private backingNode: AudioWorkletNode | null = null
-  private backingGain = 1 / LEVEL
+  private backingGain = recordingGain(1)
+  private master: Mastering | null = null
   /** Where the next song begins, unless it goes on in the place of one that plays. */
   private start: Start | null = null
-  private sounding = false
-  /** The bar before the song is heard. */
+  /** The count before the song is heard. */
   private counting = false
+  private visual: VisualMetronome | null = null
   /** Places that are not heard yet, and the last one that is. */
   private reports: Report[] = []
   private heard: Report | null = null
@@ -144,6 +152,15 @@ export class MusicPlayer {
     private readonly fontWith: (instrument: Instrument) => Promise<FontFile>,
   ) {}
 
+  setMastering(settings: Mastering | null): void {
+    const next = settings === null ? null : checkedMastering(settings)
+    this.master = next
+    const line = this.line
+    void line?.then(({ node }) => {
+      if (this.line === line && next === this.master) this.post(node, { kind: 'mastering', settings: next })
+    }, () => undefined)
+  }
+
   /** Only the local audio thread gets the recording. The next play or change
    * builds the time mapping from the same MIDI and tempo map as the notes. */
   setBacking(input: Omit<Backing, 'id'> | null): void {
@@ -156,10 +173,7 @@ export class MusicPlayer {
   }
 
   setBackingVolume(volume: number): void {
-    if (!Number.isFinite(volume) || volume < 0 || volume > 1) throw new Error('반주 음량을 확인하세요.')
-    // The shared output gain compensates for the synthesizer's headroom.
-    // A recording is already at its own level.
-    this.backingGain = volume / LEVEL
+    this.backingGain = recordingGain(volume)
     if (this.backingNode && this.backing) this.post(this.backingNode, { kind: 'backingGain', gain: this.backingGain })
   }
 
@@ -188,12 +202,13 @@ export class MusicPlayer {
 
   /** Goes on with this song, or with this way to play it, where the music is. */
   change(make: Make, wish: Wish): void {
-    if (this.busy) void this.tell(make, wish)
+    if (this.start !== null || (this.sounding && !this.visual?.ending)) void this.tell(make, wish)
   }
 
   /** Goes on from another tick. A bar is counted before it only while one is counted. */
   move(make: Make, wish: Wish, tick: number): void {
     if (!this.busy) return
+    if (this.start === null) this.listen()
     this.start = { tick, counts: this.start?.counts ?? this.counting }
     void this.tell(make, wish)
   }
@@ -209,6 +224,7 @@ export class MusicPlayer {
   /** Nothing is heard from this player any more. */
   close(): void {
     this.backing = null
+    this.master = null
     this.disconnect()
   }
 
@@ -225,7 +241,7 @@ export class MusicPlayer {
   }
 
   private get busy(): boolean {
-    return this.start !== null || this.sounding
+    return this.start !== null || this.sounding !== null
   }
 
   /** Of all that is asked for, only the last is heard. */
@@ -244,49 +260,57 @@ export class MusicPlayer {
       const [midi, line] = await Promise.all([making, this.line, woken])
       if (midi === null || !latest()) return
       const smf = readSmf(midi)
-      const timing = playbackTiming(smf, context.sampleRate, wish)
-      const { map, speed } = timing
-      const basis: FrameBasis = timing.basis
-      const changed = !this.basis || this.basis.rate !== basis.rate || this.basis.fixedBpm !== basis.fixedBpm
-      const countIn = wish.countIn && (this.start?.counts ?? (!changed || this.counting))
-      // Solo keeps the score clock, count-in and optional click. Suppress
-      // note events before instrument loading and loop restoration.
-      const parts = this.backing?.solo ? { ...smf, messages: [] } : smf
-      const score = songOf(id, parts, map, { ...wish, speed, countIn }, this.start?.tick ?? this.tick)
+      const { map, speed } = playbackTiming(smf, context.sampleRate, wish)
+      const countIn = wish.countIn && (this.start?.counts ?? this.counting)
+      const parts = backingParts(smf, this.backing)
+      let score = songOf(id, parts, map, { ...wish, speed, countIn }, this.start?.tick ?? this.tick)
       await Promise.all(instrumentsOf(score).map(instrument => this.bring(line, instrument)))
       // The song that was to be changed can have ended meanwhile.
-      if (!latest() || !this.busy) return
+      if (!latest() || !this.busy || (this.start === null && this.visual?.ending)) return
+      const continueInPlace = this.start === null && this.sounding?.sameClock(map)
+      if (this.start === null) {
+        // A change can finish an ongoing count-in, but a new play would
+        // repeat it. The song may also have begun while the font loaded.
+        this.listen()
+        if (countIn && this.heard && (!continueInPlace || !this.counting)) score = { ...score, countIn: NO_COUNT_IN }
+      }
       const song = this.backing
         ? { ...score, backing: backingPath(this.backing, smf, map, context.sampleRate) } : score
       if (this.backingNode !== line.node) {
         if (this.backing) this.sendBacking(line.node, this.backing)
         this.backingNode = line.node
       }
-      this.maps.set(id, map)
-      if (this.start === null && !changed) this.post(line.node, { kind: 'change', song })
-      else {
-        // The same frame denotes a different tick under the new clock.
-        // The old performance may have continued while the fonts loaded.
-        const tick = this.start?.tick ?? this.tick
-        this.basis = basis
-        this.begin(line.node, song, map.frameAt(tick), tick)
+      if (continueInPlace) {
+        this.post(line.node, { kind: 'change', song })
+        this.display(song)
+      } else {
+        // The most recent audible frame can be newer than the last screen refresh.
+        const { heard, sounding } = this
+        const tick = this.start?.tick ?? (sounding && heard && heard.frame !== null ? sounding.tickAt(heard.frame) : this.tick)
+        this.begin(line.node, song, map, tick)
       }
     } catch (error) {
       if (!latest()) return
-      const playing = this.start === null && this.sounding
+      const playing = this.start === null && this.sounding !== null
       if (!playing) this.stop()
       this.listener.failed(error instanceof Error ? error : new Error(String(error)), playing)
     }
   }
 
-  private begin(node: AudioWorkletNode, song: Song, from: number, tick: number): void {
-    this.post(node, { kind: 'play', song, from })
+  private display(song: Song): void {
+    if (!song.line.pulses || !this.listener.pulse) this.visual = null
+    else this.visual ??= { from: song.id, waiting: [], ending: false, silent: false }
+  }
+
+  private begin(node: AudioWorkletNode, song: Song, map: TempoMap, tick: number): void {
+    this.post(node, { kind: 'play', song, from: map.frameAt(tick) })
     this.tick = tick
     this.begun = song.id
     this.start = null
     this.counting = song.countIn.end > 0
     this.quiet()
-    this.sounding = true
+    this.sounding = map
+    this.display(song)
     this.follow()
     this.listener.began()
   }
@@ -300,6 +324,7 @@ export class MusicPlayer {
       const node = new AudioWorkletNode(context, PLAYER, { numberOfInputs: 0, outputChannelCount: [2], processorOptions: setup })
       node.port.onmessage = ({ data }: MessageEvent<ToPage>) => this.hear(data)
       node.onprocessorerror = () => this.fail(new Error('소리 스레드가 멈췄습니다.'))
+      if (this.master) this.post(node, { kind: 'mastering', settings: this.master })
       node.connect(level)
       return { node, instruments: new Map(), fonts: new Set() }
     } catch (error) {
@@ -344,20 +369,31 @@ export class MusicPlayer {
 
   private hear(message: ToPage): void {
     switch (message.kind) {
+      case 'pulse':
+        if (!this.visual || this.start !== null || message.song < this.visual.from) return
+        this.visual.waiting.push(message)
+        this.listen(true)
+        return
       case 'place':
         // An old audio block may still be in transit when the page stops or seeks.
         if (!this.sounding || this.start !== null || message.where.song < this.begun) return
         this.reports.push({ at: message.at, ...message.where })
         // A hidden page draws no pictures, and the places would pile up.
-        this.listen()
+        this.listen(true)
         return
       case 'ended':
         // The next song may have begun, or be about to.
         if (!this.sounding || this.start !== null || message.song < this.begun) return
-        this.quiet()
-        this.listener.ended()
+        // A short last beat can still be in the output device. A hidden
+        // page draws no pictures, so it must still be allowed to finish.
+        if (this.visual?.waiting.length && typeof document !== 'undefined' && !document.hidden) {
+          this.visual.ending = true
+          document.addEventListener('visibilitychange', this.finishHidden)
+          this.listen(true)
+        } else this.finish()
         return
       case 'silent':
+        if (this.visual?.ending) this.visual.silent = true
         if (!this.busy) rest(this)
         return
       case 'failed':
@@ -368,6 +404,16 @@ export class MusicPlayer {
     }
   }
 
+  private readonly finishHidden = (): void => {
+    if (this.start === null && this.visual?.ending && document.hidden) this.finish()
+  }
+
+  private finish(): void {
+    if (this.visual?.silent) rest(this)
+    this.quiet()
+    this.listener.ended()
+  }
+
   /** The audio thread can do nothing more for this player. The next song gets a new one. */
   private fail(error: Error): void {
     // Recreate the audio thread on the next play with the same local file.
@@ -376,7 +422,9 @@ export class MusicPlayer {
   }
 
   private quiet(): void {
-    this.sounding = false
+    this.sounding = null
+    if (this.visual?.ending) document.removeEventListener('visibilitychange', this.finishHidden)
+    this.visual = null
     this.reports = []
     this.heard = null
     this.progress = undefined
@@ -384,27 +432,35 @@ export class MusicPlayer {
   }
 
   /** Finds the place that is heard. The audio thread is ahead of it by what the device has in store. */
-  private listen(): void {
+  private listen(notify = false): void {
     if (shared === null) return
     const { context } = shared
     const now = (context.getOutputTimestamp().contextTime ?? 0) * context.sampleRate
     while (this.reports.length > 0 && this.reports[0]!.at <= now) this.heard = this.reports.shift()!
+    if (this.heard && this.heard.frame !== null) this.counting = false
+    const visual = this.visual
+    if (!notify || !visual || this.start !== null) return
+    while (visual.waiting.length && visual.waiting[0]!.at <= now) {
+      const { pulse } = visual.waiting.shift()!
+      if (!pulse.counting) this.counting = false
+      this.listener.pulse?.(pulse)
+      if (this.visual !== visual || this.start !== null) return
+    }
+    if (visual.ending && !visual.waiting.length) this.finish()
   }
 
   private follow(): void {
     this.picture = requestAnimationFrame(() => {
-      this.listen()
+      this.listen(true)
       // While the music is about to begin elsewhere, the page shows that place.
       if (this.heard !== null && this.start === null) this.show(this.heard)
-      this.follow()
+      if (this.sounding) this.follow()
     })
   }
 
-  private show({ song, frame, practice }: Report): void {
-    const map = this.maps.get(song)
-    if (map === undefined || frame === null) return
-    this.counting = false
-    for (const id of this.maps.keys()) if (id < song) this.maps.delete(id)
+  private show({ frame, practice }: Report): void {
+    const map = this.sounding
+    if (map === null || frame === null) return
     // A whole pass can fit between two pictures at the very same tick.
     if (practice && (!this.progress || this.progress.speed !== practice.speed || this.progress.pass !== practice.pass)) {
       this.listener.practice?.(practice)

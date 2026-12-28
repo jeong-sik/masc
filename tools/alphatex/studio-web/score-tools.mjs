@@ -29,6 +29,7 @@ export function scoreTools(host, actions) {
     </div>
     <button data-tool="loop" aria-pressed="false" title="선택한 마디를 처음부터 반복 재생">↻ 선택 반복</button>
     <button data-tool="pick">구간 음표 선택</button>
+    <button data-tool="clear" aria-keyshortcuts="Escape" title="음표와 마디 선택 해제 (Esc)">선택 해제</button>
     <details data-tool="barMenu" class="ms-popover">
       <summary>마디</summary>
       <div>
@@ -86,7 +87,7 @@ export function scoreTools(host, actions) {
       <div>빈 곳을 눌러 커서를 놓고, TAB에서 프렛 번호를 입력한 뒤 Enter를 누르세요.
         빈 곳을 두 번 눌러도 음표가 생깁니다.<br>
         음표를 끌면 이동하고, 빈 곳을 끌면 마디가 선택됩니다.
-        Shift로 여러 음을 고를 수 있습니다.<br>
+        Shift로 여러 음을 고르고 Esc로 음표와 마디 선택을 풉니다. 반복은 유지됩니다.<br>
         ↑↓ 줄 이동 · Alt+↑↓ 같은 음의 다른 줄 · R 쉼표 · T 붙임줄 · Q 격자 맞춤 · Space 재생</div>
     </details>`
   const ui = Object.fromEntries([...host.querySelectorAll('[data-tool]')].map(el => [el.dataset.tool, el]))
@@ -171,6 +172,7 @@ export function scoreTools(host, actions) {
   }
   on('loop', actions.loop)
   on('pick', actions.pick)
+  on('clear', actions.clearSelection)
   on('convert', actions.convert)
   on('insertForm', submit => actions.bars({ kind: 'insert', count: ui.count.valueAsNumber, after: submit === ui.after }))
   on('duplicate', () => actions.bars({ kind: 'duplicate' }))
@@ -218,14 +220,15 @@ export function scoreTools(host, actions) {
     if (!next) return
     const { range, loop, canStructure, canSetSection, isPart, writable, busy, track, horizon } = next
     host.inert = busy
-    ui.scope.textContent = !range ? '마디 없음' : (range.firstBar === range.lastBar
+    ui.scope.textContent = !range ? (next.picked.size ? next.picked.size + '개 음' : '선택 없음') : (range.firstBar === range.lastBar
       ? range.firstBar : range.firstBar + '–' + range.lastBar) + '마디'
     ui.loop.setAttribute('aria-pressed', String(!!range && loop?.startTick === range.startTick && loop?.endTick === range.endTick))
     ui.loop.disabled = ui.pick.disabled = !range
+    ui.clear.disabled = !range && !next.picked.size && !next.entry
     ui.prev.disabled = !range || !range.startTick
     ui.next.disabled = !range || range.endTick >= horizon
     ui.barMenu.hidden = !canStructure || !range
-    ui.transform.hidden = !writable
+    ui.transform.hidden = !writable || (!range && !next.picked.size)
     ui.convert.hidden = canStructure
     ui.renameForm.hidden = !isPart
     ui.drop.disabled = !isPart || next.lastPart

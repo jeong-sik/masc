@@ -977,7 +977,7 @@ let inline_modal_for kind =
     active_field;
     Model.submitting = false;
     Model.submission_id = 0;
-    Model.board_attachments = Drafts.empty_board_attachments;
+    Model.board_draft = Model.Workspace_post Drafts.empty_board_attachments;
     Model.addon_preview_at_open = None;
     Model.skill_target_at_open = None;
     Model.skill_preview_id = None;
@@ -996,7 +996,13 @@ let goal_proof_to_confirm (modal : Model.inline_modal_state) =
   | None ->
       None
 
+let reviewing_board (modal : Model.inline_modal_state) =
+  match modal.board_draft with
+  | Model.Direct_review _ -> true
+  | Model.Direct_draft | Model.Workspace_post _ -> false
+
 let takes_enter (modal : Model.inline_modal_state) =
+  not (reviewing_board modal) &&
   (match modal.kind with
   | Nav.Goal_confirm _ -> Option.is_some (goal_proof_to_confirm modal)
   | _ -> true) [@warning "-4"]
@@ -1292,6 +1298,7 @@ let is_editable (m : Model.t) (modal : Model.inline_modal_state) =
         false
   in
   (not modal.submitting)
+  && not (reviewing_board modal)
   && ((match modal.kind with
       | Nav.Btw_query -> waits_for_question
       | Nav.Goal_confirm _

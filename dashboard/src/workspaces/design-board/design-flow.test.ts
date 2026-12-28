@@ -81,6 +81,8 @@ it('records and replays a blank id only on the original page after a JSON round 
     const shown = fixture()
     const summary = shown.doc.querySelector('summary')
     if (!summary) throw new Error('Expected the summary')
+    summary.removeAttribute('aria-label')
+    summary.replaceChildren()
     summary.id = '   '
     return shown
   }
@@ -94,6 +96,7 @@ it('records and replays a blank id only on the original page after a JSON round 
   const file = readFlowFile(JSON.parse(JSON.stringify({ flow: { ...flow, steps: events }, revision: 1 })))
   const { doc } = unnamed()
   const step = file.flow.steps[0]
+  expect(step.label.trim()).not.toBe('')
   expect(step.target).toEqual({ kind: 'control', index: 0, page })
   expect(press(doc, 'b'.repeat(64), step).ok).toBe(false)
   expect(doc.querySelector('details')?.open).toBe(false)

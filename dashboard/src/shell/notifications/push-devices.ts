@@ -90,7 +90,7 @@ function SessionDevices(): ReactElement | null {
     <section className="ap-notif-push-devices" data-testid="push-devices">
       ${unavailable !== null
         ? html`<p className="ap-muted ap-notif-push-note" data-testid="push-devices-unavailable">${UNAVAILABLE_TEXT[unavailable]}</p>`
-        : browser.kind === 'unknown'
+        : browser.kind === 'unknown' || browser.kind === 'cannot_register'
           ? html`<p className="ap-muted ap-notif-push-note" role="alert">${browser.message}</p>`
         : thisDevice === null
           ? html`<p className="ap-muted ap-notif-push-note">
@@ -122,7 +122,7 @@ function SessionDevices(): ReactElement | null {
                 <span className="mono ap-muted tnum">${formatRelativeTime(device.savedAt)}</span>
               </span>
               <span className="ap-qpeek-card-text">${device.account}</span>
-              <button type="button" className="btn-ghost" disabled=${busy} onClick=${stop(device)}>지우기</button>
+              <button type="button" className="btn-ghost" disabled=${busy || browser.kind === 'unknown'} onClick=${stop(device)}>지우기</button>
             </li>
           `)}
         </ul>

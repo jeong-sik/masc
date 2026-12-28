@@ -5,7 +5,7 @@ import { activeWorkspaceId, authSession, bumpSessionEpoch, currentSessionEpoch, 
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { browserLocks } from '../../test-support/browser-locks'
 import { makeSignedInSession } from '../../test-support/auth-session'
-import { pushPermission, showWaitNotification } from './push'
+import { closeEndedWaitNotifications, pushPermission, showWaitNotification } from './push'
 import { forgetDroppedSubscription, loadPushDevices, receiveOnThisDevice, stopReceiving, type PushDevices } from './web-push-device'
 
 const ENDPOINT = 'https://push.example/send/this-browser'
@@ -264,7 +264,8 @@ describe('device changes from a panel that was left open', () => {
   it.each(['refused', 'missing'])('leaves a subscription being saved by another tab alone with %s locks', async mode => {
     const held = subscription(ENDPOINT, KEY_BYTES)
     const worker = stubWorker(held)
-    const operations = stubServer(() => listAnswer([]))
+    let listed = false
+    const operations = stubServer(() => listAnswer(listed ? [device('b', ENDPOINT)] : []))
     const unavailable = { request: async () => { throw new DOMException('No access', 'SecurityError') } }
     Object.defineProperty(navigator, 'locks', { configurable: true, value: mode === 'missing' ? undefined : unavailable })
     await forgetDroppedSubscription()
@@ -275,15 +276,21 @@ describe('device changes from a panel that was left open', () => {
     const shown = vi.fn()
     vi.stubGlobal('Notification', class {
       static permission = 'granted'
+      readonly close = vi.fn()
       constructor() { shown() }
     })
-    await showWaitNotification({ source: 'asks', path: '/work/inbox/q', title: 'Question', body: 'Which?', pushed: true }, () => true)
+    const tell = () => showWaitNotification({ source: 'asks', path: '/work/inbox/q', title: 'Question', body: 'Which?', pushed: true }, () => true)
+    expect(await tell()).toBe(true)
+    await closeEndedWaitNotifications('asks', path => path === '/work/inbox/q')
+    listed = true
+    expect((await readPanel()).browser.kind).toBe('on')
+    expect(await tell()).toBe(false)
     expect(shown).toHaveBeenCalledOnce()
     worker.pushManager.getSubscription.mockResolvedValue(null)
     stubPermission('granted')
     expect((await receiveOnThisDevice(panel())).ok).toBe(false)
     expect(worker.pushManager.subscribe).not.toHaveBeenCalled()
-    expect(operations.map(op => op.name)).toEqual(['WebPushDeviceListQuery', 'WebPushDeviceListQuery'])
+    expect(operations.map(op => op.name)).toEqual(Array(3).fill('WebPushDeviceListQuery'))
   })
 
   it('keeps the registration and save together when another tab checks dropped subscriptions', async () => {
@@ -353,7 +360,10 @@ describe('device changes from a panel that was left open', () => {
     const held = subscription(ENDPOINT, KEY_BYTES)
     stubWorker(held)
     const operations = stubServer(() => listAnswer([device('b', ENDPOINT)]))
-    held.unsubscribe.mockImplementationOnce(async () => { bumpSessionEpoch(); return true })
+    held.unsubscribe.mockImplementationOnce(async () => {
+      bumpSessionEpoch()
+      return true
+    })
     expect((await stopReceiving(device('b', ENDPOINT), heldPanel())).ok).toBe(false)
     expect(held.unsubscribe).toHaveBeenCalledOnce()
     expect(operations.map(op => op.name)).toEqual(['WebPushDeviceListQuery'])

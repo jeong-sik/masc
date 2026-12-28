@@ -16,7 +16,7 @@
  */
 
 import { signal } from '@preact/signals-react'
-import { authSession, canAccessAdmin, resolveWorkspaceUrl } from '../../core/auth'
+import { authSession, canAccessAdmin, currentSessionEpoch, isEpochCurrent, resolveWorkspaceUrl } from '../../core/auth'
 import { randomUuid } from '../../lib/uuid'
 import { inBrowserOrder } from './browser-order'
 import type { ShellNotificationSeed } from './model'
@@ -139,6 +139,14 @@ export async function heldPushSubscription(registration: ServiceWorkerRegistrati
   return registration.pushManager?.getSubscription() ?? null
 }
 
+// An unlisted subscription may belong to a save in another tab. Leave it
+// alone, but let this page tell waits until a successful check or save.
+let unconfirmedEpoch: number | null = null
+
+export function recordPushCheck(epoch: number, confirmed: boolean): void {
+  if (isEpochCurrent(epoch)) unconfirmedEpoch = confirmed ? null : epoch
+}
+
 /** A wait as a notice tells it. */
 export interface WaitNotification {
   readonly source: WaitSource
@@ -209,6 +217,7 @@ async function displayWait(
     && registration !== null
     && canAccessAdmin(authSession.peek())
     && (await heldPushSubscription(registration).catch(() => null)) !== null
+    && unconfirmedEpoch !== currentSessionEpoch()
   ) {
     return false
   }

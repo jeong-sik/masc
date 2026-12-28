@@ -26,6 +26,7 @@ let damaged = Fs.Errors_recorded { count = 1; first = None; last = None }
    are inspection, reading, Board publication and warning only. *)
 let run_sweep ~notices ~read_image ~post ~warn_uncertain volumes =
   Sweep.sweep ~notices ~now:(fun () -> 0.) ~inspect ~read_image ~post
+    ~last_work_volume:(fun ~keeper_name:_ -> None)
     ~warn_uncertain ~volumes:(fun () -> volumes)
 ;;
 
@@ -350,6 +351,7 @@ let test_inspect_from_list_batches_and_handles_missing_and_fallback () =
       ~inspect:batch_inspect
       ~read_image:(fun ~path:_ -> Ok Fs.Clean)
       ~post:(fun ~keeper_name:_ ~volume:_ ~content:_ ~meta_json:_ -> Ok ())
+      ~last_work_volume:(fun ~keeper_name:_ -> None)
       ~warn_uncertain:(fun ~keeper_name:_ ~volume:_ ~observed_at:_ ~detail:_ -> ())
       ~volumes:(fun () -> steady_vols)
   in

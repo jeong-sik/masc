@@ -432,6 +432,17 @@ let change_status ~base_path id next =
 let update_status ~base_path id status =
   change_status ~base_path id (fun _ -> Some status)
 
+let start_sync_if ~base_path id due =
+  with_store_lock ~base_path (fun () ->
+      let* catalog = load_all ~base_path in
+      let* found = find_row catalog id in
+      match found with
+      | Some current when due current ->
+        let started = { current with status = Cloning; updated_at = now_unix_seconds () } in
+        let* () = write_all ~base_path (replace_row catalog started) in
+        Ok (Some started)
+      | Some _ | None -> Ok None)
+
 let end_sync ~base_path id status =
   change_status ~base_path id (function
     | Cloning | Error _ -> Some status

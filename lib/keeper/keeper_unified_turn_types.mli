@@ -100,6 +100,9 @@ type keeper_cycle_failed_runtime_attribution =
         order. *)
   }
 
+val terminal_error_origin :
+  Keeper_lane_walk.lane_terminal_error option -> keeper_cycle_failed_terminal_origin
+
 (** [keeper_cycle_failed_runtime_attribution ~entry_deferred_runtime_lane
     ~deferred_runtime_lane ~lane_runtime_id ~runtime_attempt_errors
     ~lane_terminal_error] resolves the runtime a failure report should name.
@@ -144,7 +147,10 @@ val runtime_attempt_errors_to_string : runtime_attempt_error list -> string
     1); the turn ended on: "], the causes by {!Keeper_request_failure.Failure_kind},
     the most frequent first. [""] when one candidate failed or none, and when
     the turn did not end on a candidate's error. *)
-val walk_causes_prefix : turn_state -> string
+val walk_causes_prefix :
+  lane_terminal_error:Keeper_lane_walk.lane_terminal_error option ->
+  runtime_attempt_errors:runtime_attempt_error list ->
+  string
 
 val turn_event_bus_manifest_status :
   coverage:Turn_fsm_laws.ToolBus.coverage ->

@@ -1,62 +1,43 @@
 name = "tool_execute"
 domain = "execution"
 description = """
-Run one command inside the Keeper sandbox and wait for it to finish or reach \
-timeout_sec. Give exactly one of argv (a process vector run without a shell) \
-or command (one line handed to a real shell). cwd is a relative path inside \
-the path jail.
+Run one sandbox command. Choose argv (no shell) or command (one shell line).
+When available, use Read for ranges, Grep for single-line searches, Edit for \
+exact patches and Write for whole files.
 
-Effects: intent=auto, the default, asks for no effect permission and is not a \
-dry run: where the Gate already allows this Keeper, a write persists. An \
-observation-only run returns its real exit status and output, failed writes \
-included. It cannot open a socket, so a command that hides its network error \
-can end with exit 0 and an empty answer. refused_socket_calls in \
-shim_execution_evidence counts the refused calls; without it, none was \
-recorded. \
-Use intent=request_effect when the command needs persistent writes or network \
-effects; the configured Gate decides before it runs. A nonzero exit alone is \
-not a permission request.
+intent=auto requests no permission. Writes persist where the Gate allows \
+them. Observation-only commands cannot open sockets. Check ok, status and \
+shim_execution_evidence.refused_socket_calls (absent if none recorded), \
+since a command may hide network failure and exit 0. Use request_effect for \
+persistent writes or network effects. The Gate decides before execution. A \
+nonzero exit alone does not request permission.
 
-Result: a completed call means the command ran; read ok and status. For checks \
-prefer argv, so the checked program gives the exit status. A pipeline reports \
-its last stage; use bash with -o pipefail when an earlier failure must show. \
-Output that is over the inline limit or not UTF-8 is stored: output_artifact \
-(stdout, then stderr), stdout_artifact and stderr_artifact under \
-structured_content replace output, each with a sha256 and a preview. One with \
-the same sha256 as output_artifact holds the same bytes and has an empty \
-preview. keeper_artifact_read returns the rest. Do not repeat a write because \
-its output was truncated.
+Completion means the command ran. Prefer argv for checks. A pipeline reports \
+its last stage unless you use bash with -o pipefail. Large or non-UTF-8 output \
+is stored under structured_content as output_artifact (stdout then stderr), \
+stdout_artifact and stderr_artifact, with sha256 and preview. A stream with the \
+same sha256 as output_artifact has an empty preview. Use keeper_artifact_read \
+for the rest or stdin_result to filter it. Never repeat a write to recover output.
 
-Stored input: pass the sha256 of any tool's stored result as stdin_result and \
-the command reads all of it from stdin. Search, count or reshape it there and \
-print only the answer.
-
-A sleep loop holds the turn. run_in_background=true returns a request_id, and \
-the receipt of the run wakes the original Keeper when it ends. Its outcome is \
-not_started when the server never ran the command, and unfinished when it lost \
-the run. After unfinished, check what changed before retrying. \
-For a GitHub Actions run, or all \
-pages of a commit's push, pull_request and workflow_run checks, use \
-masc_schedule_create until_github_run or until_github_checks, which wakes the \
-Keeper when they end; checks outside GitHub Actions and downstream runs not \
-registered yet are not covered.
-
-endpoint runs this one call on another SSH endpoint the operator registered, \
-in this Keeper's folder there. Files do not follow between endpoints, and only \
-a Keeper whose own sandbox is remote_ssh can name one."""
+Use run_in_background to avoid a sleep loop. Its receipt wakes the original \
+Keeper. not_started means the command never ran. After unfinished, check what \
+changed before retrying. For GitHub Actions, masc_schedule_create with \
+until_github_run or until_github_checks covers a run or all pages of a \
+commit's push, pull_request and workflow_run checks. It excludes other \
+providers and downstream runs yet to register."""
 
 [[params]]
 name = "argv"
 type = "array"
 items = { type = "string" }
 min_items = 1
-description = "Direct process vector: executable and arguments passed verbatim without a shell."
+description = "Process vector. Arguments pass verbatim without a shell."
 
 [[params]]
 name = "command"
 type = "string"
 min_length = 1
-description = "Shell command line run by a shell. Use for pipes, redirections, and chained commands."
+description = "Shell command for pipes, redirections or chained commands."
 
 [[params]]
 name = "shell"
@@ -69,7 +50,7 @@ description = "Which shell runs command. Defaults to sh."
 name = "cwd"
 type = "string"
 role = "path"
-description = "Working directory for the command relative to workspace root. Defaults to '.'."
+description = "Working directory relative to the workspace root (default)."
 
 [[params]]
 name = "timeout_sec"
@@ -92,22 +73,22 @@ name = "intent"
 type = "string"
 enum = ["auto", "request_effect"]
 default = "auto"
-description = "auto permits restricted execution as configured; request_effect asks the existing Gate for effect authorization, never grants permission by itself."
+description = "auto runs as configured. request_effect asks the Gate for permission."
 
 [[params]]
 name = "run_in_background"
 type = "boolean"
 default = false
-description = "true requires a stable Keeper ID. It returns a request_id at once and runs the command on the server until it exits or reaches timeout_sec. Only the original Keeper can receive its receipt. Defaults to false."
+description = "Requires a stable Keeper ID. Returns request_id immediately. Only that Keeper receives the result after exit or timeout_sec. Defaults to false."
 
 [[params]]
 name = "stdin_result"
 type = "string"
 pattern = "^[0-9a-f]{64}$"
-description = "sha256 of the stored result the command reads from its standard input, copied from a [masc:blob ...] marker or a _blob reference. Omit for an empty input. A line whose program is masc is a tool call and takes none."
+description = "Stored result sha256 from a [masc:blob ...] marker or _blob reference. The command reads it on stdin. Omit for empty input. A masc tool call takes none."
 
 [[params]]
 name = "endpoint"
 type = "string"
 min_length = 1
-description = "Name of a registered SSH endpoint that runs this one call. Omit to run in the Keeper's own sandbox. An unregistered name is refused before anything connects, and so is an argv whose program is masc: that line is a tool call in the Keeper's own turn, so call the tool directly."
+description = "Registered SSH endpoint for this call (remote_ssh Keepers only). Defaults to your sandbox. Files stay on each endpoint. Unknown names and argv starting with masc are refused. Call masc tools directly."

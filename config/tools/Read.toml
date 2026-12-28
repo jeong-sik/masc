@@ -1,61 +1,40 @@
 name = "Read"
 domain = "files"
 description = """
-Read one existing file, or a line range of one file, from the keeper sandbox \
-or an allowed path with no implicit cwd. Read targets a single FILE; to list \
-a directory use the Execute tool with ls. Pass cwd explicitly for \
-repo-relative reads. Read never inherits Execute cwd. Use a path relative to this Keeper's workspace or an allowed absolute path. On path_not_found, locate the file with rg --files in the intended directory. For a line range, pass \
-offset (1-based line) and limit (max lines) — do not run sed -n via Execute \
-for this. The payload carries the exact current bytes (no line numbers) plus \
-offset, returned_lines, truncated; when truncated=true a next_offset field \
-gives the next line offset. If last_line_partial=true, the byte budget cut \
-inside the final returned line and next_offset intentionally skips that \
-line's unseen remainder rather than continuing byte-for-byte. Before Edit, \
-Read the target region so old_string matches current bytes."""
+Read a file or line range without line numbers. Use Execute to list a directory.
+On path_not_found, locate it with Execute (rg --files in the intended cwd). Use offset and limit to read \
+only the lines you need. Reuse current, complete text for Edit."""
 
 [[params]]
 name = "file_path"
 type = "string"
 role = "path"
 required = true
-description = """
-Existing file path to read. Relative paths resolve against cwd when cwd is \
-provided, otherwise against your workspace root. Read does not inherit Execute \
-cwd implicitly; pass cwd explicitly or give a path relative to the workspace \
-root."""
+description = "Existing file relative to cwd, or an allowed absolute path."
 
 [[params]]
 name = "cwd"
 type = "string"
 role = "path"
-description = """
-Optional directory, relative to your workspace root, to resolve file_path \
-from. This is explicit only; Read never inherits the previous Execute cwd."""
+description = "Relative to the workspace root (default). Pass it on each call. Execute's cwd never carries over."
 
 [[params]]
 name = "offset"
 type = "integer"
-description = """
-1-based line number to start reading from (default 1). To continue a \
-truncated read, pass the next_offset value from the previous response. When \
-last_line_partial=true, that offset starts at the following line because the \
-remainder of the byte-capped line is intentionally skipped."""
+description = "First line, counted from 1 (default). If truncated, continue at next_offset. When last_line_partial=true this skips the unseen rest of the cut line."
 
 [[params]]
 name = "limit"
 type = "integer"
-description = """
-Maximum number of LINES to return, counted from offset. The response is \
-additionally bounded by a byte budget; when more content remains, the payload \
-sets truncated=true and next_offset for the follow-up call."""
+description = "Maximum lines from offset. A byte budget also applies. Check returned_lines and truncated."
 
 [[params]]
 name = "endpoint"
 type = "string"
 min_length = 1
-description = "Name of a registered SSH endpoint to read from for this one call: the file is read in this Keeper's folder there, and files do not follow between endpoints. Omit to read in the Keeper's own sandbox. An unregistered name is refused before anything connects, and only a Keeper whose own sandbox is remote_ssh can name one."
+description = "Registered SSH endpoint for this call (remote_ssh Keepers only). Defaults to your sandbox. Each endpoint has its own files. Unknown names are refused before connecting."
 
 [[params]]
 name = "include_source"
 type = "boolean"
-description = "For a file in your own workspace, also return source_path and source_sha256 for keeper_memory_write. The digest covers the entire file even when reading a line range. Files above the memory source size limit are refused in this mode."
+description = "For your own workspace, include source_path and whole-file source_sha256 for keeper_memory_write, even for a range. Files over the memory source limit are refused."

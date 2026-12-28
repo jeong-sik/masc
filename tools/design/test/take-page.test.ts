@@ -83,5 +83,18 @@ test('a page that runs is saved as it looks, without its secrets, and nothing is
       drawn: Array.from(drawn.data.slice(place.point * drawn.channels, place.point * drawn.channels + 4)),
     })),
   }))
+  const bands: Record<number, { n: number; x0: number; x1: number }> = {}
+  for (const { x, y } of places) {
+    const b = Math.floor(y / 16) * 16, row = bands[b] ?? { n: 0, x0: 99999, x1: -1 }
+    row.n++; row.x0 = Math.min(row.x0, x); row.x1 = Math.max(row.x1, x); bands[b] = row
+  }
+  console.log('PIXEL_BANDS', JSON.stringify(bands))
+  const probe = () => {
+    const sels = ['main', 'h1', '#who', '#pass', 'canvas', 'img', '.note', '.dark', '.light', 'input[type=submit]', 'a', 'dialog', 'div[style*="z-index"]']
+    return sels.map(s => { const e = document.querySelector(s); if (!e) return [s, null]; const r = e.getBoundingClientRect(), c = getComputedStyle(e)
+      return [s, { x: r.x, y: r.y, w: r.width, h: r.height, pos: c.position, disp: c.display, z: c.zIndex, col: c.color, bg: c.backgroundColor, border: c.border }] })
+  }
+  console.log('LIVE_RECTS', JSON.stringify(await page.run(probe)))
+  console.log('DRAWN_RECTS', JSON.stringify(await again.run(probe)))
   assert.equal(apart.length, 0, 'it looks another way')
 })

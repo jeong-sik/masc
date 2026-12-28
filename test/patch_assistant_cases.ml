@@ -39,7 +39,13 @@ let correct expected answer =
   | Reply_only _, Replied (_, (Unreviewed | Misses))
   | Wiring _, Replied _ | Reply_only _, Proposed _ | (Wiring _ | Reply_only _), Failed -> false
 
-type problem = Wrong_answer | Needs_review of string | Failed_turn | Missing_turn | Extra_turn
+type problem =
+  | Wrong_answer
+  | Needs_review of string
+  | Failed_turn
+  | Missing_turn
+  | Extra_turn
+  | Activation_blocked of string
 
 let problems ?review case answers =
   let check index {request; expected} answer =
@@ -196,36 +202,55 @@ let inputs case : Yojson.Safe.t =
     "requests", strings (fun turn -> turn.request) case.turns
   ]
 
-let recording case (raw : Yojson.Safe.t) =
+let score_recording ?review case (raw : Yojson.Safe.t) =
   let open Result.Syntax in
   let field name row = List.filter_map (fun (key, value) ->
       if String.equal name key then Some value else None) row in
-  (* Read only the response payload, never a verdict supplied by the client.
-     Bind even a recorded failure to the exact request and position. *)
-  let decode index turn = function
+  let response index pending result =
+    let invalid () = Error (Printf.sprintf "turn %d: invalid response" index) in
+    match field "kind" result, field "toml" result,
+          field "message" result, field "activation_blocked" result with
+    | [`String "proposed"], [`String toml], [], [activation] ->
+        let* draft = P.parse_toml ~id:case.initial.id toml
+          |> Result.map_error (fun err ->
+               Printf.sprintf "turn %d: %s" index (P.parse_error_to_string err))
+        in
+        (* A net undo has its own response and leaves no preview to apply. *)
+        if Changes.is_empty (Changes.between ~before:case.initial.cables ~after:draft.cables)
+        then invalid ()
+        else
+          (match activation with
+           | `Null -> Ok (Proposed draft, true, None)
+           | `String why when not draft.enabled && String.trim why <> "" ->
+               Ok (Proposed draft, true, Some (Activation_blocked why))
+           | _ -> invalid ())
+    | [`String "reply"], [], [`String text], [] ->
+        Ok (Replied (text, Unreviewed), pending, None)
+    | [`String "restored"], [], [`String text], [] when pending && String.trim text <> "" ->
+        Ok (Proposed case.initial, false, None)
+    | [`String "failed"], [], [], [] -> Ok (Failed, pending, None)
+    | _ -> invalid ()
+  in
+  (* Bind even a recorded failure to the exact request and position. *)
+  let decode index pending turn = function
     | `Assoc row ->
         (match field "request" row, field "response" row with
          | [`String request], [`Assoc result] when String.equal request turn.request ->
-             (match field "kind" result, field "toml" result, field "message" result with
-              | [`String "proposed"], [`String toml], [] ->
-                  P.parse_toml ~id:case.initial.id toml
-                  |> Result.map (fun draft -> Proposed draft)
-                  |> Result.map_error (fun err ->
-                       Printf.sprintf "turn %d: %s" index (P.parse_error_to_string err))
-              | [`String "reply"], [], [`String text] -> Ok (Replied (text, Unreviewed))
-              | [`String "failed"], [], [] -> Ok Failed
-              | _ -> Error (Printf.sprintf "turn %d: invalid response" index))
+             response index pending result
          | _ -> Error (Printf.sprintf "turn %d: expected this request and its response" index))
     | _ -> Error (Printf.sprintf "turn %d: expected an object" index)
   in
-  let rec collect index acc turns rows =
+  let rec collect index pending answers blocks turns rows =
     match turns, rows with
-    | _, [] -> Ok (List.rev acc)
+    | _, [] ->
+        let issues = problems ?review case (List.rev answers) in
+        Ok (List.merge (fun (a, _) (b, _) -> Int.compare a b) issues (List.rev blocks))
     | [], _ :: _ -> Error (Printf.sprintf "turn %d: extra response" index)
     | turn :: rest, row :: tail ->
-        let* answer = decode index turn row in
-        collect (index + 1) (answer :: acc) rest tail
+        let* answer, pending, block = decode index pending turn row in
+        let blocks = match block with None -> blocks | Some issue -> (index, issue) :: blocks in
+        collect (index + 1) pending (answer :: answers) blocks rest tail
   in
   match raw with
-  | `List rows -> collect 1 [] case.turns rows
+  | `List rows -> collect 1 false [] [] case.turns rows
   | _ -> Error "expected an array of recorded turns"

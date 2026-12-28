@@ -1,13 +1,15 @@
 import { scoreDesign } from './gp-design-panel.mjs'
 import { stylesheetPanel } from './gp-stylesheet-panel.mjs'
 import { ConcertKeyError, concertPlan } from './gp-concert.mjs'
+import { groupsEnabled, hasRestCues } from './gp-rest-groups.mjs'
+import { groupedRests, setGroupedRests } from './gp-track-views.mjs'
 
 // These settings are local to an editing window. A visible part can be
 // muted, a hidden one can still sound, and neither choice edits a GP file.
 const barsPerLine = ['auto', 'source', '1', '2', '3', '4', '6', '8', '12', '16']
 const zooms = [40, 50, 67, 75, 90, 100, 110, 125, 150, 175, 200, 250, 300]
 const defaults = () => ({ zoom: 100, flow: 'page', parts: 'active', layout: 'auto', tabRhythm: 'Automatic',
-  chosen: new Set(), numbers: true, follow: true, cursor: 'smooth', design: false, concert: false })
+  chosen: new Set(), numbers: true, follow: true, cursor: 'smooth', design: false, concert: false, expandRests: false })
 const option = (value, label) => {
   const item = document.createElement('option')
   item.value = String(value)
@@ -80,8 +82,9 @@ export function screenView(engine, current, index, profile, options, cache = {})
   const source = current.score
   // The file counts written measures. A combined rest occupies one
   // renderer column, so expand it on this projection before applying counts.
-  const expandRests = !horizontal && options.layout === 'source' && (tracks.length > 1
-    ? source.stylesheet.multiTrackMultiBarRest : source.stylesheet.perTrackMultiBarRest?.has(index) === true)
+  const grouped = groupsEnabled(source, tracks)
+  const expandRests = grouped && (options.expandRests || !horizontal && options.layout !== 'auto' ||
+    hasRestCues(tracks.map(i => source.tracks[i]), 0, source.masterBars.length))
   const concert = options.concert === true
   if (cache.source !== source || cache.profile !== profile || cache.expandRests !== expandRests || cache.concert !== concert ||
       cache.tracks.length !== tracks.length ||
@@ -92,7 +95,7 @@ export function screenView(engine, current, index, profile, options, cache = {})
   }
   const { score, guided } = cache
   return {
-    tracks, score, guided, follow: options.follow, cursor: options.cursor,
+    tracks, score, guided, follow: options.follow, cursor: options.cursor, groupedRests: grouped && !expandRests,
     configure(settings) {
       const display = settings.display
       if (score !== source) display.staveProfile = engine.StaveProfile.Default
@@ -233,6 +236,13 @@ export function scoreScreen(ui, dialog, { engine, current, position, redraw, pla
       </fieldset>
       <fieldset data-design="panel" hidden></fieldset>
       <fieldset>
+        <legend>여러 마디 쉼표</legend>
+        <label>현재 파트보에 저장<input data-view="partRests" type="checkbox"></label>
+        <label>총보에 저장<input data-view="ensembleRests" type="checkbox"></label>
+        <label>이 창에서만 펼치기<input data-view="expandRests" type="checkbox"></label>
+        <p data-view="restHint"></p>
+      </fieldset>
+      <fieldset>
         <legend>화면에 보일 트랙</legend>
         <button data-view="active">현재 트랙</button><button data-view="all">총보</button>
         <div class="ms-gp-visible-tracks"></div>
@@ -256,10 +266,27 @@ export function scoreScreen(ui, dialog, { engine, current, position, redraw, pla
       el(key).value = state[key]
       el(key).onchange = event => update({ [key]: event.target.value })
     }
-    for (const key of ['numbers', 'follow', 'concert']) {
+    for (const key of ['numbers', 'follow', 'concert', 'expandRests']) {
       el(key).checked = state[key]
       el(key).onchange = event => update({ [key]: event.target.checked })
     }
+    for (const [key, target] of [['partRests', pos.track], ['ensembleRests', 'ensemble']]) {
+      const box = el(key)
+      const saved = groupedRests(score, target)
+      box.checked = saved
+      box.disabled = target === 'ensemble' && score.tracks.length === 1
+      box.onchange = () => {
+        if (!commit() || !applyStyle(setGroupedRests(target, box.checked))) box.checked = saved
+      }
+    }
+    const mode = shown.size === 1 ? '현재 파트보' : '총보'
+    const grouped = groupsEnabled(score, [...shown])
+    el('expandRests').disabled = !grouped
+    el('restHint').textContent = mode + ' 기준입니다. ' + (!grouped
+      ? '연속된 쉼표를 마디별로 표시합니다.'
+      : state.flow !== 'row' && state.layout !== 'auto'
+        ? '단별 마디 수를 맞추기 위해 펼칩니다. 폭에 맞춤에서 묶어 보세요.'
+        : '반복 기호나 지시가 적힌 쉼표는 펼칩니다. 파일의 연주 길이는 유지합니다.')
     el('in').onclick = () => zoomBy(1)
     el('out').onclick = () => zoomBy(-1)
     el('in').disabled = state.zoom === zooms.at(-1)

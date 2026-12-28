@@ -3,6 +3,7 @@ import { findSymbol, sameBeat, sameVoice, scoreGesture, stringCursor, symbolAddr
 import { ticksPerQuarter } from '../score-performance.mjs'
 import { beatPositions } from './gp-playhead.mjs'
 import { watchScoreWidth } from './score-width.mjs'
+import { restGeometry, restHit } from './gp-rest-groups.mjs'
 
 // Bounds are in page coordinates. Each SVG paints at its own origin, and
 // stacking integer-sized fragments drops the page inset and fractional rows.
@@ -99,7 +100,7 @@ function nearest(offset, viewport, start, size) {
 
 export function previewSurface(host, render, select, { mode, moveString, string, plan, clear, begin }) {
   let bars, beats, selectBar, selectSymbol, sounding, playing, position, current, profile, width
-  let markers = [], visible = 0, showString, targetString, activeStaff, view
+  let markers = [], visible = 0, showString, targetString, activeStaff, view, restGroups
   let playhead, beatPosition, time, timeline
   let browsing = false, left = host.scrollLeft, top = host.scrollTop
   // A manual scroll (including a scrollbar drag) suspends automatic
@@ -163,10 +164,13 @@ export function previewSurface(host, render, select, { mode, moveString, string,
     }
     if (range) {
       const { start, end } = beatSpan(pos)
-      for (let bar = start.bar; bar <= end.bar; bar++) for (const item of beats.at(bar)) {
-        const here = at(item)
-        if (sameVoice(here, pos) && !beforeBeat(here, start) && !beforeBeat(end, here))
-          mark(item.realBounds)
+      for (let bar = start.bar; bar <= end.bar; bar++) {
+        if (bars.get(bar)?.grouped) mark(bars.get(bar))
+        else for (const item of beats.at(bar)) {
+          const here = at(item)
+          if (sameVoice(here, pos) && !beforeBeat(here, start) && !beforeBeat(end, here))
+            mark(item.realBounds)
+        }
       }
     } else {
       const first = Math.min(pos.anchor, pos.bar), last = Math.max(pos.anchor, pos.bar)
@@ -199,6 +203,7 @@ export function previewSurface(host, render, select, { mode, moveString, string,
     const points = []
     view = plan(pos, profile)
     bars = drawWrittenScore(host, render, view.score, pos.track, profile, bounds => points.push(bounds), view)
+    restGroups = view.groupedRests ? restGeometry(bars, view.score, view.tracks) : []
     beats = indexBounds(points)
     view.decorate?.(host, bars, points)
     beatPosition = beatPositions(points)
@@ -259,7 +264,8 @@ export function previewSurface(host, render, select, { mode, moveString, string,
     if (!dragging && (left < 0 || top < 0 || host.clientWidth && left >= host.clientWidth ||
         host.clientHeight && top >= host.clientHeight)) return null
     const x = left + host.scrollLeft, y = top + host.scrollTop
-    return findSymbol(beats.near(x, y), bars, x, y, profile, position.voice, dragging)
+    return restHit(restGroups, x, y, position) ??
+      findSymbol(beats.near(x, y), bars, x, y, profile, position.voice, dragging)
   }
   const gesture = scoreGesture(host, {
     hit, position: () => position, select, mode, moveString, clear, begin, lastBar: () => current.masterBars.length - 1,

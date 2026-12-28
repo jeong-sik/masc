@@ -54,7 +54,7 @@ def arguments(argv: Sequence[str]) -> Options:
     remove.add_argument("--workspace", required=True, type=workspace_hash)
     remove.add_argument("--keeper", required=True)
     commands.add_parser("check")
-    for action in ("compute-serve", "compute-request"):
+    for action in ("compute-serve", "compute-request", "compute-operator"):
         compute = commands.add_parser(action, allow_abbrev=False)
         compute.add_argument("compute_path", type=Path)
     orphans = commands.add_parser("orphans", allow_abbrev=False)
@@ -84,10 +84,10 @@ def dispatch(args: Options) -> int:
 
         serve(args.compute_path)
         return 0
-    if args.action == "compute-request":
+    if args.action in ("compute-request", "compute-operator"):
         from compute_rpc import forward
 
-        forward(args.compute_path)
+        forward(args.compute_path, operator=args.action == "compute-operator")
         return 0
     if args.action == "check":
         check_host()

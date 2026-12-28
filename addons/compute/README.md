@@ -21,7 +21,7 @@ and build the launcher zipapp from the MASC checkout. Install a Linux
 `masc-exec-shim` whose embedded clean source identity you can verify. The worker
 pins this identity when opening the guest agent, separately from the Mac
 MASC binary. Choose an image with the tools the jobs need, including
-`sh`, `cat`, `mkdir`, `realpath` and `head`.
+`sh`, `cat`, `mkdir`, `readlink` and `head`.
 
 Save a worker configuration under the Linux account. Replace the paths,
 image, shim source and Keeper names with values from that installation.
@@ -94,6 +94,33 @@ access before passing input artifacts through, and the worker checks the
 authenticated Keeper name against the Linux configuration. Grant the
 worker's SSH key only to the MASC host for this installation.
 
+## Manage from the Dashboard
+
+Install a second SSH key on the MASC host for the operator console. Pin
+the same Linux host key. Add this separate public key to the Linux
+account with the operator-only forced command and the same state path.
+
+```text
+restrict,command="/home/compute/bin/masc-firecracker compute-operator /home/compute/.local/state/masc-compute" ssh-ed25519 YOUR_OPERATOR_PUBLIC_KEY
+```
+
+Add `"--operator-identity", "/path/to/compute-operator.key"` to the
+Dashboard installation's arguments. Open **Lanes → Add-ons**, select
+the Compute installation, and open its details as a workspace operator.
+The panel lists each job's Keeper, profile and phase. Open a job to see
+its command receipt, VM generation, available downloads and cancellation.
+Use **새로고침** to check for changes and confirm release after cancelling.
+**Lanes → Patchbay** still shows passage of the completion signal.
+
+Open **프로필과 자원 한도** to edit the worker's CPU, memory and queue
+limits or the image, CPU, memory, disk and timeout of each declared
+profile. The Linux TOML defines the allowed images, profile names and
+the capacity, work disk and timeout ceilings. Saved settings take
+effect for new submissions and survive service restarts. Jobs already
+submitted keep their original profiles. A capacity change that would
+strand a queued job is refused. Editing the Linux profile or ceiling
+declarations resets the saved settings to those declarations.
+
 ## Use from a Keeper
 
 1. Call `compute_profiles` to see the available profiles.
@@ -106,7 +133,8 @@ worker's SSH key only to the MASC host for this installation.
    still hold capacity. If a job reports `outcome_unknown`, inspect its
    evidence before submitting any replacement.
 4. Call `compute_result_file` with a name from the job's file list, such
-   as `stdout` or `files/report.txt`. MASC saves a blob the Keeper can
+   as `stdout` or `files/report.txt`. Requested output paths such as
+   `report.txt` work as well. MASC saves a blob the Keeper can
    materialize through `keeper_artifact_transfer`. Output files missing
    or larger than the transfer limit are reported and the worker retains
    the work disk. Stdout and stderr carry explicit truncation flags.

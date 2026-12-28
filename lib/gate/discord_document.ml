@@ -150,11 +150,35 @@ let media use node =
   media_ref use "media" node
 ;;
 
+(* ComponentEmojiForRequest requires a name even for a custom icon.
+   A missing or null ID denotes a Unicode emoji. *)
+let link_emoji node =
+  let* () = shape [ "id"; "name"; "animated" ] node in
+  let* () = boolean "animated" node in
+  let* name = string ~limit:Discord_wire.Emoji.name_limit "name" node in
+  match W.optional "id" node with
+  | None -> error "invalid emoji ID"
+  | Some None when W.field "animated" node = Some (`Bool true) ->
+    error "animated emoji require a custom emoji ID"
+  | Some id ->
+    ensure (Discord_wire.Emoji.valid ~id ~name) "expected a Unicode emoji or a custom emoji name and ID"
+;;
+
 let link kind node =
   let menu = kind = Link_item in
-  let keys = [ "type"; "style"; "url"; "label"; "disabled" ] in
+  let keys = [ "type"; "style"; "url"; "label"; "emoji"; "disabled" ] in
   let* () = shape (if menu then "description" :: keys else keys) node in
-  let* _label = string ~limit:C.button_limit "label" node in
+  let icon = W.field "emoji" node in
+  let* () =
+    match icon with
+    | None -> Ok ()
+    | Some icon -> Result.map_error (at "emoji") (link_emoji icon)
+  in
+  let* () =
+    if menu || Option.is_none icon
+    then Result.map ignore (string ~limit:C.button_limit "label" node)
+    else optional "label" (short C.button_limit) node
+  in
   let* () = optional "description" (short 100) node in
   let* () = boolean "disabled" node in
   let* url = string ~limit:512 "url" node in

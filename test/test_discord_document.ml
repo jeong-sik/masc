@@ -122,6 +122,24 @@ let overflow () =
   refused (present [row 4 0])
 ;;
 
+let link_emoji () =
+  let link extra =
+    let button = `Assoc ([ "type", `Int 2; "style", `Int 5; "url", `String "https://example.org" ] @ extra) in
+    present [ `Assoc [ "type", `Int 1; "components", `List [ button ] ] ]
+  in
+  let label = "label", `String "Open" in
+  ignore (ok (link [ label; "emoji", json {|{"name":"📎"}|} ]) : D.t);
+  refused (link []);
+  List.iter (fun emoji -> refused (link [ label; "emoji", json emoji ]))
+    [ {|{}|}; {|{"id":"42"}|}; {|{"name":"wave","id":42}|}
+    ; {|{"name":"wave","id":"0"}|}; {|{"name":"wave","id":"01"}|}; {|{"name":"wave","id":null}|}
+    ; {|{"name":"📎","name":"🚀"}|}; {|{"name":"📎🚀"}|}; {|{"name":"문서"}|}
+    ; {|{"name":"📎","animated":true}|}; {|{"name":"wave","id":"42","animated":"yes"}|}
+    ; {|{"name":"wave","id":"42","url":"https://example.org/"}|} ];
+  refused (present [json {|{"type":1,"components":[{"type":25,"groups":[{"components":[
+    {"type":26,"style":3,"url":"https://example.org/","emoji":{"name":"📎"}}]}]}]}|}])
+;;
+
 let files () =
   let image = json {|{"type":12,"items":[{"media":{"url":"attachment://a"},
                                           "description":"attachment://a"}]}|} in
@@ -180,6 +198,7 @@ let () =
   run "discord_document"
     [ "layout",
       [ test_case "visible text and declared links" `Quick projection
+      ; test_case "emoji on links still require a valid presentation" `Quick link_emoji
       ; test_case "invalid placements and response controls" `Quick callbacks
       ; test_case "field errors locate the component without echoing input" `Quick shape_diagnostics
       ; test_case "text limit includes prefixed mentions" `Quick text_boundary

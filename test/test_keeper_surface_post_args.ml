@@ -69,7 +69,17 @@ let test_reaction_args_and_approved_input () =
        | Ok _ -> fail (label ^ " was accepted"))
     [ "a shortcode", [ message; "emoji", `String ":thumbsup:" ]
     ; "a word", [ message; "emoji", `String "thumbsup" ]
+    ; "a Korean word", [ message; "emoji", `String "좋아요" ]
     ; "two emoji", [ message; "emoji", `String "👍 👀" ]
+    ; "adjacent emoji", [ message; "emoji", `String "👍👀" ]
+    ; "a dangling joiner", [ message; "emoji", `String "👩\u{200d}" ]
+    ; "a partial flag", [ message; "emoji", `String "🇰" ]
+    ; "a missing tag end", [ message; "emoji", `String "🏴\u{e0067}" ]
+    ; "tags on an ordinary icon", [ message; "emoji", `String "🖇\u{e0067}\u{e007f}" ]
+    ; "a joiner before a flag", [ message; "emoji", `String "👍\u{200d}🇰🇷" ]
+    ; "a misplaced skin tone", [ message; "emoji", `String "🍏🏿" ]
+    ; "a number without a keycap", [ message; "emoji", `String "1" ]
+    ; "a noncanonical custom ID", [ message; "emoji", `String "wave:0042" ]
     ; "no emoji", [ message ]
     ; "a number", [ message; "emoji", `Int 4 ]
     ; "a non-numeric message", [ "message_id", `String "message-1"; "emoji", `String "👍" ]
@@ -81,6 +91,14 @@ let test_reaction_args_and_approved_input () =
     ; "emoji", `String emoji
     ]
   in
+  List.iter
+    (fun emoji ->
+      match Reaction.of_gate_input (`Assoc (fields ~emoji ())) with
+      | Ok reaction ->
+        let wire = Reaction.gate_input reaction in
+        check string "one approved emoji" emoji Yojson.Safe.Util.(wire |> member "emoji" |> to_string)
+      | Error detail -> fail detail)
+    [ "❤️"; "🇰🇷"; "1️⃣"; "👩🏾‍💻"; "👨‍👩‍👧‍👦"; "🏴\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}" ];
   let approved = `Assoc (fields ()) in
   (match Reaction.of_gate_input approved with
    | Ok reaction ->
@@ -93,6 +111,7 @@ let test_reaction_args_and_approved_input () =
        | Error _ -> ()
        | Ok _ -> fail (label ^ " was replayed"))
     [ "an extra field", ("note", `String "x") :: fields ()
+    ; "two adjacent reactions", fields ~emoji:"👍👀" ()
     ; "a non-canonical emoji", fields ~emoji:"<:ship_it:500000000000000005>" ()
     ; "another connector", fields ~connector:"telegram" ()
     ];
@@ -544,7 +563,14 @@ let test_slack_reaction_goes_through_the_keepers_own_app () =
 
 let test_approved_components () =
   let module Replay = Masc.Keeper_connector_post_replay in
-  let components text = `List [ Discord_components.display text ] in
+  let links = Yojson.Safe.from_string
+    {|{"type":1,"components":[
+       {"type":2,"style":5,"emoji":{"name":"👩🏾‍💻","id":null},"url":"https://example.org/team"},
+       {"type":25,"groups":[{"components":[
+         {"type":26,"style":3,"label":"출시","emoji":{"id":"42","name":"ship_it","animated":true},
+          "url":"https://example.org/release"}]}]}]}|}
+  in
+  let components text = `List [ Discord_components.display text; links ] in
   let content = "요약" in
   let fields = [ "components", components "비공개" ] in
   let decode ?(surface = "discord") ?(question = false)
@@ -571,7 +597,20 @@ let test_approved_components () =
   let decode = Replay.connector_post_replay_of_gate_input in
   (match decode input with
    | Ok (Replay.Replay_discord_post { document = Some from_gate; _ }) ->
-     check string "same body" "요약\n\n공개" (Discord_document.text from_gate)
+     check string "same body" "요약\n\n공개" (Discord_document.text from_gate);
+     let wire =
+       match Discord_document.fields from_gate ~uploads:[] with
+       | Ok fields -> `Assoc fields
+       | Error detail -> fail detail
+     in
+     let open Yojson.Safe.Util in
+     let controls = wire |> member "components" |> index 2 |> member "components" in
+     let button = controls |> index 0 in
+     let item = controls |> index 1 |> member "groups" |> index 0 |> member "components" |> index 0 in
+     check string "button emoji" "👩🏾‍💻" (button |> member "emoji" |> member "name" |> to_string);
+     check string "link destination" "https://example.org/team" (button |> member "url" |> to_string);
+     check string "menu emoji ID" "42" (item |> member "emoji" |> member "id" |> to_string);
+     check bool "animated menu icon" true (item |> member "emoji" |> member "animated" |> to_bool)
    | Ok _ -> fail "approved input lost the document"
    | Error detail -> fail detail);
   let changed value =
@@ -580,6 +619,10 @@ let test_approved_components () =
   let control = Yojson.Safe.from_string
     {|[{"type":1,"components":[{"type":2,"style":1,"label":"click","custom_id":"submit"}]}]|} in
   refuse "approved controls still need a host question" (decode (changed control));
+  let hidden_control = Yojson.Safe.from_string
+    {|[{"type":1,"components":[{"type":2,"style":5,"url":"https://example.org/",
+       "emoji":{"name":"🎉","custom_id":"submit"}}]}]|} in
+  refuse "no callbacks inside an approved emoji" (decode (changed hidden_control));
   refuse "file must be approved" (decode (changed (`List [Discord_components.file ~url:"attachment://a"])))
 ;;
 

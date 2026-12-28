@@ -45,7 +45,8 @@ description: "Answer on Discord with Keeper choices, buttons, selection menus, f
         ]}
       ]},
       {"type": 1, "components": [
-        {"type": 2, "style": 5, "label": "근거 자료", "url": "https://example.org/report"}
+        {"type": 2, "style": 5, "label": "근거 자료", "emoji": {"name": "📊"},
+         "url": "https://example.org/report"}
       ]}
     ]}
   ]
@@ -70,6 +71,8 @@ description: "Answer on Discord with Keeper choices, buttons, selection menus, f
 - `content`는 멘션과 함께 맨 위에 들어간다. 본문을 포함한 텍스트 표시 요소는 총 4,000자, 중첩 항목과 파일 표시를 포함해 구성 요소는 총 40개까지다. `flags`는 서버에서 지정한다.
 - `9`는 텍스트 1~3개 옆에 이미지 미리보기(`11`)나 링크를 붙인다. `12`에는 이미지와 동영상을 담는다. 문서와 오디오는 `13`의 `file.url`에 `attachment://<attachment_id>`로 넣는다. 직접 배치하지 않은 첨부는 끝에 표시된다.
 - 링크 버튼은 `style: 5`, 더보기 메뉴(`25`)의 링크 항목(`26`)은 `style: 3`이다. 메뉴 하나에 그룹을 합쳐 링크 8개까지 넣는다. 공개 HTTPS 주소만 사용한다.
+- 링크에 [이모지](https://docs.discord.com/developers/resources/emoji)를 붙일 때는 `emoji` 객체의 `name`에 유니코드 이모지 한 개를 넣는다. 서버 이모지는 `name`에 이름을, `id`에 실제 이모지 ID를 문자열로 넣는다. 버튼은 이모지만 표시할 수 있다. 메뉴 항목에는 `label`도 필요하다.
+- 메시지에 반응을 남길 때는 `keeper_surface_react`의 `emoji`에 `👩🏾‍💻` 같은 이모지 하나 또는 서버 이모지의 `name:id` 문자열을 쓴다.
 - 접거나 펼치는 동작과 링크 열기는 Keeper에게 응답을 보내지 않는다. 결정을 기록하려면 `masc_ask`를 쓴다. 게시물에 `custom_id`를 직접 지정하지 않는다.
 - 레이아웃을 직접 지정한 경우에는 차트나 표를 자동 변환하지 않는다. 자동 렌더링을 원하면 `components`를 생략하고 아래 형식대로 일반 답을 작성한다. 음성 메시지는 따로 보낸다.
 

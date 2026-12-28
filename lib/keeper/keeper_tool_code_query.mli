@@ -4,9 +4,9 @@
     keeper-lsp-runs-inside-the-sandbox D1, D2). In order:
 
     + The path resolves on the endpoint, the way the session's own cwd does
-      ({!Keeper_remote_path.host_to_remote}): relative to the Keeper root, an
-      endpoint path at or below it, or the Keeper's host path for the same
-      file.
+      ({!Keeper_remote_path.host_to_remote}): relative to [cwd] under the
+      Keeper root (the default), an endpoint path at or below the root, or
+      the Keeper's host path for the same file.
     + The file, its project root and, for [references], the reference index
       are read on the sandbox side ({!Keeper_lsp_sandbox_document}) before
       the session holds the endpoint lease.
@@ -35,6 +35,10 @@ type authorize =
 val call_of_gate_input : Yojson.Safe.t -> (Yojson.Safe.t, string) result
 (** The call a parked question was made with, read back from the input the
     Gate stored, for the host replay. *)
+
+val validate_args : Yojson.Safe.t -> (unit, string) result
+(** Parse the question before looking up the Keeper's guest. Path confinement
+    and the choice of project need the endpoint and run on every call. *)
 
 val handle_with_endpoint :
   endpoint:Keeper_sandbox_remote.t ->

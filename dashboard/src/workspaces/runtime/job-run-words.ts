@@ -8,8 +8,8 @@ import type {
   GoalVerificationRunStatus,
   LaneRunKind,
   LaneRunSummary,
+  TaskVerificationRunStatus,
 } from '../../api/dashboard-exact-lane-runs'
-import type { VerificationRunStatusLabel } from '../../api/dashboard-verification-runs'
 import type { BilingualCopy } from '../../lib/copy'
 import { jobWords } from '../models/words'
 
@@ -32,7 +32,7 @@ const JOB_OUTCOMES: Readonly<Record<ExactLaneRunStatus, JobRunOutcome>> = {
   completion_durability_unknown: outcome('warn', '저장됐는지 모름', 'Unknown if saved'),
 }
 
-const TASK_OUTCOMES: Readonly<Record<VerificationRunStatusLabel, JobRunOutcome>> = {
+const TASK_OUTCOMES: Readonly<Record<TaskVerificationRunStatus, JobRunOutcome>> = {
   running: outcome('working', '하는 중', 'Running'),
   execution_pending: outcome('working', '시작을 기다림', 'Waiting to start'),
   approved: outcome('good', '승인', 'Approved'),

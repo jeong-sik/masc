@@ -486,7 +486,7 @@ let lane_run_detail_as_ambiguous =
   Schema.add_type lane_run_detail_result_typ lane_run_detail_ambiguous_typ
 
 (* A list and its page aliases must filter the same rows. The verifier runs
-   are the reads this request shares with [verificationRuns] and a Goal's
+   are the reads this request shares with a Task's and a Goal's
    [verificationRuns]. *)
 let load_lane_runs_memoized (live : Graphql_request_context.live_ctx) =
   Graphql_request_context.memoize "lane_runs" live.Graphql_request_context.lane_runs_cache (fun () ->

@@ -8,6 +8,7 @@ import { musicStudioPath } from '../src/routes/paths.ts'
 import { checkMidiScore } from './theme-music-midi-score.mjs'
 import { DASHBOARD_WORKER_URL } from '../src/shell/notifications/wait-notice.ts'
 import { checkAudioFiles } from './theme-music-audio.mjs'
+import { checkPedalAndPulse } from './theme-music-pulse.mjs'
 import { graphqlOperation } from '../src/test-support/graphql-request.ts'
 import { checkBatch } from './theme-music-batch.mjs'
 import { checkMidiOutput } from './theme-music-midi-output.mjs'
@@ -193,6 +194,7 @@ async function studioSession(parent, { prefix, url, serveScore, directory }, exe
     assert(!dry.subarray(44, span).equals(mixed.subarray(44, span)))
     assert(mixed.subarray(44).some(n => n !== 0))
     await checkAudioFiles(page, app, wave, gp, mixed, directory)
+    await checkPedalAndPulse(page, app, gp, wave, directory)
     console.info('Music master bus applied to SoundFont WAV', { dryBytes: dry.length, wetBytes: mixed.length })
     assert.equal(imports.length, 1)
     assert.deepEqual(errors, [])

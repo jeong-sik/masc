@@ -1049,3 +1049,32 @@ let opens_for latest e =
     ((&&) ((<) (Stdlib.Int.succ 0) latest.ak_turn)
       ((=) e.ex_ask.ak_turn (Stdlib.Int.succ 0)))
     ((=) e.ex_ask.ak_thread latest.ak_thread)
+
+type retraction =
+| Keep_turn
+| End_question
+| Erase_answer
+
+(** val retract : bool -> bool -> bool -> state -> retraction **)
+
+let retract operator host guest = function
+| Open -> if (||) ((||) operator host) guest then End_question else Keep_turn
+| Answered -> if (||) operator guest then Erase_answer else Keep_turn
+| Declined -> Keep_turn
+| Withdrawn -> Keep_turn
+| Expired -> Keep_turn
+
+(** val cancel_question : piece -> bool **)
+
+let cancel_question p =
+  (&&) (queued p) (negb (began p))
+
+(** val retire_answer : status -> status option **)
+
+let retire_answer = function
+| Queued -> Some Cancelled
+| Playing -> Some Skipped
+| Finished -> None
+| Skipped -> None
+| Failed -> None
+| Cancelled -> None

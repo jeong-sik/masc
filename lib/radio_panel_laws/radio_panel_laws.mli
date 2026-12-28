@@ -269,3 +269,14 @@ val prepared_lines :
 val heard_by : string -> string -> int -> exchange -> (piece * piece) option
 
 val opens_for : ask -> exchange -> bool
+
+type retraction =
+| Keep_turn
+| End_question
+| Erase_answer
+
+val retract : bool -> bool -> bool -> state -> retraction
+
+val cancel_question : piece -> bool
+
+val retire_answer : status -> status option

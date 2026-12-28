@@ -155,7 +155,11 @@ function merge(a, b, warn) {
 function firstMeasure(bar, choice, warn) {
   if (choice !== undefined && choice !== 'pickup' && choice !== 'full')
     throw new Error('첫 마디를 못갖춘마디나 온마디로 선택하세요.')
-  if (!bar.used || bar.used === bar.capacity) return
+  if (!bar.used || bar.used === bar.capacity) {
+    if (choice !== undefined)
+      throw new Error('첫 마디가 비었거나 이미 차 있습니다. 첫 마디 길이를 지정하지 마세요.')
+    return
+  }
   if (choice === undefined)
     throw Object.assign(new Error('1마디의 음가가 ' + bar.numerator + '/' + bar.denominator +
       '박자보다 짧습니다. 못갖춘마디로 쓰거나 끝에 쉼표를 넣으세요.'),

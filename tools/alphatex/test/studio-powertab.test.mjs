@@ -98,6 +98,24 @@ test('requires a decision before publishing and never treats a damaged PTB as a 
   assert.deepEqual((await run({ op: 'list' })).projects, [])
 })
 
+test('refuses stale pickup decisions before publishing full or empty first measures', async t => {
+  const run = await workspace(t)
+  const short = [{ at: 0, duration: 4, notes: [{ packed: 0 }] }]
+  for (const source of [
+    { guitar: { systems: [{ upper: [] }, {}] } },
+    { guitar: { systems: [{ upper: short }] }, bass: true },
+    { guitar: { decorations: true }, bass: true },
+  ]) {
+    const data = encode(powerTabFixture(source))
+    for (const firstBar of ['full', 'pickup']) {
+      await assert.rejects(run({ op: 'import', name: 'Study.ptb', data, firstBar }), {
+        message: /첫 마디가 비었거나 이미 차/, studioSaveDisposition: 'rejected',
+      })
+    }
+  }
+  assert.deepEqual((await run({ op: 'list' })).projects, [])
+})
+
 test('does not silently drop added parts or override the first bar on a later revision', async t => {
   const run = await workspace(t)
   const file = { name: 'Both.ptb', data: encode(powerTabFixture({ bass: true, guitar: { decorations: true } })) }

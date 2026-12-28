@@ -34,7 +34,7 @@ type edit = {
   see : string list;
 }
 
-type what = Brief | Answers | Pins | Releases | Page | Foundation_text | Parts | Report | Outline | Losses
+type what = Brief | Answers | Pins | Releases | Page | Foundation_text | Parts | Report | Outline | Losses | Flows
 type piece = Text of what | Found of { what : what; find : string } | File of string
 type read = { subject : Address.t option; piece : piece option; from : int }
 type look = { subjects : Address.t list; frame : string option; at : Address.place option; scale : int; how : Protocol.how }
@@ -62,6 +62,7 @@ type asked =
   | Draw of draw * (string * Yojson.Safe.t) list
   | Edit of edit * (string * Yojson.Safe.t) list
   | Read of read
+  | Save_flow of Design_studio_flows.save
   | Look of look
   | Show of show
   | Release of release
@@ -73,6 +74,7 @@ type asked =
 let draw_name = "design_draw"
 let edit_name = "design_edit"
 let read_name = "design_read"
+let flow_name = "design_flow"
 let look_name = "design_look"
 let show_name = "design_show"
 let release_name = "design_release"
@@ -82,6 +84,7 @@ let what_text = function
   | Brief -> "brief"
   | Answers -> "answers"
   | Pins -> "pins"
+  | Flows -> "flows"
   | Releases -> "releases"
   | Page -> "page"
   | Foundation_text -> "foundation"

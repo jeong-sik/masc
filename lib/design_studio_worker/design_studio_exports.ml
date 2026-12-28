@@ -153,7 +153,7 @@ let edit = closed (
 (* -- Reading and looking. -- *)
 
 let what = one_of (List.map (fun what -> what_text what, what)
-                     [ Page; Foundation_text; Parts; Report; Outline; Losses; Brief; Answers; Pins; Releases ])
+                     [ Page; Foundation_text; Parts; Report; Outline; Losses; Brief; Answers; Pins; Releases; Flows ])
 
 (* What is longer than a line that is shown would not be seen whole in it. *)
 let words = at_most Design_studio_reply.longest_line
@@ -172,6 +172,7 @@ let read = closed (
                                       element such as slow-bread/4#e12 or slow-bread/4#bread-day/e2" address)
        and+ what = may "what" (told "One text of a draft, or of a design: its brief, the answers of people, its \
                                      releases, or the pins, which are words that they left at places of its pictures. \
+                                     flows lists revisions of a numbered draft with step comments. \
                                      losses is what did not come along with an import. Whole, however long" what)
        and+ find = may "find" (told "Of that text of a draft only the lines with these words in them, letter for \
                                      letter. Each says where to read on from" words)
@@ -351,6 +352,12 @@ let all = [
   { name = read_name; keeps = false; takes = read;
     says = "Read how to draw here, designs, what people said, a draft or what went out.\n\
             Changes nothing. A release is open to every Keeper, a draft to those that come into its design." };
+  { name = flow_name; keeps = true;
+    takes = closed (let+ change = Design_studio_flows.fields in Save_flow change);
+    says = "Save a sequence of interactions for a numbered draft, with comments.\n\
+            Start with previous=0. Give the HTML id of a summary, check box, radio, button or link. \
+            Open or close details, check or uncheck a choice, or go to a draft in the same design. \
+            Read versions with design_read of the draft, what=flows. Saving does not run the flow." };
   { name = look_name; keeps = false; takes = look;
     says = "See a draft, an element of it, or several drafts beside each other.\n\
             Changes nothing. The answer is one picture and what there is to say of it. state, stress, moments and \

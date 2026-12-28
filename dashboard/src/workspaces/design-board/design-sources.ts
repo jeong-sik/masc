@@ -2,7 +2,7 @@ import { useId, useRef, useState, type ChangeEvent, type FormEvent } from 'react
 import { createPortal } from 'react-dom'
 import { DialogOverlay } from '../../components/common/dialog'
 import { html } from '../../lib/html'
-import type { ElementSources } from './design-answers'
+import type { ElementSources, SourceSnapshot } from './design-answers'
 import { MAX_LINK, publicLink } from './design-implementation'
 import type { Line, Readings } from './design-line'
 import './design-sources.css'
@@ -16,7 +16,7 @@ type Props = {
 
 type Edit = {
   readonly kind: 'edit'
-  readonly previous: ElementSources
+  readonly previous: SourceSnapshot
   readonly view: string
   readonly behavior: string
   readonly status: 'idle' | 'saving' | 'saved' | { error: string }
@@ -24,7 +24,7 @@ type Edit = {
 
 type Panel = { kind: 'reading' } | { kind: 'failed'; say: string } | Edit
 
-function editor(previous: ElementSources, status: Edit['status']): Edit {
+function editor(previous: SourceSnapshot, status: Edit['status']): Edit {
   return { kind: 'edit', previous, view: previous.view ?? '', behavior: previous.behavior ?? '', status }
 }
 
@@ -69,8 +69,8 @@ export function SourceButton({ line, fields, mark, name }: Props) {
     submitting.current = true
     set({ ...editing, status: 'saving' })
     try {
-      const result = await line.act('set_element_sources', { ...fields, mark, previous: editing.previous, next })
-      if (result.kind === 'done') set(editor(next, 'saved'))
+      const result = await line.act('set_element_sources', { ...fields, mark, revision: editing.previous.revision, next })
+      if (result.kind === 'done') set(editor(result.value, 'saved'))
       else set({ ...editing, status: { error: result.say } })
     } finally {
       submitting.current = false

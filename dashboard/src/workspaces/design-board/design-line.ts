@@ -55,7 +55,7 @@ export interface Acts {
   readonly implementation: { readonly design: string; readonly draft: number; readonly previous?: string; readonly url: string }
   readonly unlink_implementation: { readonly design: string; readonly draft: number; readonly previous: string }
   readonly set_element_sources: Readings['inspect'] & {
-    readonly mark: string; readonly previous: ElementSources; readonly next: ElementSources
+    readonly mark: string; readonly revision: number; readonly next: ElementSources
   }
   /** Lets a Keeper read and change a design, or no longer. */
   readonly reader: { readonly design: string; readonly keeper: string; readonly enabled: boolean }

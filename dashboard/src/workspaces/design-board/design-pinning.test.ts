@@ -124,7 +124,7 @@ it('keeps private code addresses on the selected measured element, separate from
   expect(saved.getAttribute('rel')).toBe('noopener noreferrer')
   expect(writes()).toMatchObject([{
     design: bread.design, draft: 4, mark: 'e2', picture: shot(4)[0]!.picture, frame: '390',
-    previous: {}, next: { view, behavior },
+    revision: 0, next: { view, behavior },
   }])
   fireEvent.keyDown(field, { key: 'Escape' })
   expect(screen.queryByRole('dialog')).toBeNull()
@@ -139,7 +139,11 @@ it('keeps private code addresses on the selected measured element, separate from
   expect(writes()).toHaveLength(1)
   await press('연결 해제')
   await screen.findByText('연결을 해제했습니다.')
-  expect(writes()[1]).toMatchObject({ mark: 'e2', previous: { view, behavior }, next: {} })
+  expect(writes()[1]).toMatchObject({ mark: 'e2', revision: 1, next: {} })
+  fireEvent.input(screen.getByLabelText('동작 코드'), { target: { value: behavior } })
+  await press('연결 저장')
+  await screen.findByRole('link', { name: /동작 코드 열기/ })
+  expect(writes()[2]).toMatchObject({ mark: 'e2', revision: 2, next: { behavior } })
   expect(sentPins()).toEqual([])
   expect(drafts[0]!.implementation).toBeUndefined()
   expect(vi.mocked(globalThis.fetch).mock.calls.some(([url]) => String(url).startsWith('https://example.org/'))).toBe(false)
@@ -160,7 +164,7 @@ it('does not treat a rejected or unconfirmed source write as a saved address', a
       return writes === 1 ? Response.json({ status: 'failed_before_effect', result: { message: '다른 창에서 수정' } })
         : Response.json({ status: 'no_answer' })
     }
-    if (kindOf(body) === 'element_sources') return Response.json({ status: 'confirmed', result: { view: latest } })
+    if (kindOf(body) === 'element_sources') return Response.json({ status: 'confirmed', result: { revision: 7, view: latest } })
     return undefined
   }
   await press('연결 저장')

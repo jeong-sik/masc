@@ -6,3 +6,8 @@ Print Assumptions only_a_pending_search_can_promise_more.
 Print Assumptions no_number_does_not_claim_an_empty_search.
 Print Assumptions a_short_card_cannot_crowd_out_the_song.
 Print Assumptions a_recent_song_has_its_own_credits.
+Print Assumptions a_failed_request_waits_until_its_retry.
+Print Assumptions an_expired_answer_can_be_requested_again.
+Print Assumptions an_unlisted_song_never_promises_another_lookup.
+Print Assumptions a_delayed_retry_is_still_pending.
+Print Assumptions a_malformed_answer_does_not_spin.

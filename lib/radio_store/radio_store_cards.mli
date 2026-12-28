@@ -17,6 +17,10 @@ val tracks :
   Radio_store_database.t -> Radio_station.Track.t list -> (track list, string) result
 (** In request order. Only known catalogue ids have an entry. *)
 
+val scheduled : Radio_store_database.t -> now:float -> (song list, string) result
+(** Songs on air, queued songs and the lists of programmes still to
+    end. A programme drops off the list at its closing instant. *)
+
 val lookup :
   Radio_store_notes.t -> Radio_store_database.t -> now:float -> activity:(song -> Radio_notes_laws.activity) ->
   whole:bool -> Radio_station.Track.t -> ((track * Radio_store_fields.fields) option, string) result

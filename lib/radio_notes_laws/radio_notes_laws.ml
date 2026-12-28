@@ -5,6 +5,12 @@ let negb = function
 | true -> false
 | false -> true
 
+
+
+module Nat =
+ struct
+ end
+
 type activity =
 | Unlisted
 | Waiting
@@ -45,3 +51,33 @@ let include_artist whole song_article =
 
 let may_quote same_artist same_title material =
   (&&) ((&&) same_artist same_title) material
+
+type pause =
+| Retry of int
+| Cached of int
+| Invalid
+
+(** val due : int -> pause option -> bool **)
+
+let due now = function
+| Some p ->
+  (match p with
+   | Retry at_time -> (<=) at_time now
+   | Cached at_time -> (<=) at_time now
+   | Invalid -> false)
+| None -> true
+
+(** val progress : bool -> int -> pause option -> activity **)
+
+let progress listed now prior =
+  if listed
+  then if due now prior
+       then Waiting
+       else (match prior with
+             | Some p ->
+               (match p with
+                | Retry _ -> Waiting
+                | Cached _ -> Settled
+                | Invalid -> Settled)
+             | None -> Settled)
+  else Unlisted

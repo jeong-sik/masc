@@ -18,6 +18,7 @@
   masc.otoml_strings
   masc.radio_asks_laws
   masc.radio_catalog_laws
+  masc.radio_notes_laws
   masc.radio_recording
   masc.radio_reports
   masc.radio_searches_laws

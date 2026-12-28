@@ -1,6 +1,10 @@
 
 val negb : bool -> bool
 
+module Nat :
+ sig
+ end
+
 type activity =
 | Unlisted
 | Waiting
@@ -25,3 +29,12 @@ val state_of : evidence -> state
 val include_artist : bool -> bool -> bool
 
 val may_quote : bool -> bool -> bool -> bool
+
+type pause =
+| Retry of int
+| Cached of int
+| Invalid
+
+val due : int -> pause option -> bool
+
+val progress : bool -> int -> pause option -> activity

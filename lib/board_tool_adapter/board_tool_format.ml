@@ -292,10 +292,9 @@ let format_post_compact ~replies ~intake (p : Board.post) =
 (* Keep a prefix at the requested detail and shorten whole results from the
    end. The divider and the notice are part of the same byte budget. Counting
    down also works when a short comment is smaller than the notice itself. *)
-let search_prefix ~max_bytes ~header ~separator ~note ~render ~shorten hits =
-  let rev = List.rev_map (fun hit -> hit, render hit) hits in
-  let count = List.length rev in
-  let bytes = List.fold_left (fun n (_, text) -> n + String.length text) 0 rev in
+let search_prefix ~max_bytes ~header ~separator ~note ~shorten rendered =
+  let count = List.length rendered in
+  let bytes = List.fold_left (fun n (_, text) -> n + String.length text) 0 rendered in
   let rec choose kept kept_bytes rest rest_bytes rev =
     let notice = if kept = count then "" else note kept (count - kept) in
     let dividers = if kept = count then Int.max 0 (kept - 1) else kept in
@@ -306,35 +305,46 @@ let search_prefix ~max_bytes ~header ~separator ~note ~render ~shorten hits =
     match rev with
     | (hit, text) :: previous when length > max_bytes ->
         let row = shorten hit in
-        choose (kept - 1) (kept_bytes - String.length text) (row :: rest)
+        choose (kept - 1) (kept_bytes - String.length text) ((hit, row) :: rest)
           (rest_bytes + 1 + String.length row) previous
+    | [] when length > max_bytes ->
+        (* Reuse the shorter rows in the next pass without joining an
+           oversized response or formatting the same comments again. *)
+        Error rest
     | [] | _ :: _ ->
         let prefix = List.rev_map snd rev in
         let pieces =
           match rest with
           | [] -> prefix
-          | _ :: _ -> prefix @ [String.concat "\n" (notice :: rest)]
+          | _ :: _ -> prefix @ [String.concat "\n" (notice :: List.map snd rest)]
         in
-        header ^ String.concat separator pieces
+        Ok (header ^ String.concat separator pieces)
   in
-  choose count bytes [] 0 rev
+  choose count bytes [] 0 (List.rev rendered)
 ;;
 
 let join_search_hits ~max_bytes ~header ~full ~one_line ~reference hits =
   (* Even the one-line summaries of 100 comment hits can exceed the wire
      ceiling. A reference keeps the thread, comment id and read position. *)
-  let rows header =
+  let render_with render = List.map (fun hit -> hit, render hit) hits in
+  let rows row_header summaries =
     let note _ count =
       Printf.sprintf
-        "(뒤의 %d개는 번호만 표시합니다. masc_board_post_get에 post_id와 표시된 comment_offset을 넘기세요.)"
+        "(뒤의 %d개는 번호만 표시합니다. masc_board_post_get에 post_id를 넘기세요. \
+         comment_offset이 있으면 함께 넘기세요.)"
         count
     in
-    search_prefix ~max_bytes ~header ~separator:"\n" ~note ~render:one_line
-      ~shorten:reference hits
+    match search_prefix ~max_bytes ~header:row_header ~separator:"\n" ~note
+            ~shorten:reference summaries with
+    | Ok text -> text
+    | Error refs ->
+        (* Prefer every reference over the explanation, even at a custom
+           ceiling smaller than the one used by the official client. *)
+        header ^ String.concat "\n" (List.map snd refs)
   in
   match hits, full with
   | [], _ -> header
-  | _ :: _, None -> rows header
+  | _ :: _, None -> rows header (render_with one_line)
   | _ :: _, Some render ->
       let note shown shortened =
         Printf.sprintf
@@ -343,10 +353,10 @@ let join_search_hits ~max_bytes ~header ~full ~one_line ~reference hits =
            함께 넘기세요.)"
           shown shortened
       in
-      let text = search_prefix ~max_bytes ~header ~separator:"\n---\n" ~note
-          ~render ~shorten:one_line hits in
-      if String.length text <= max_bytes then text
-      else rows (header ^ "(크기 한도 때문에 본문을 생략했습니다.)\n")
+      match search_prefix ~max_bytes ~header ~separator:"\n---\n" ~note
+              ~shorten:one_line (render_with render) with
+      | Ok text -> text
+      | Error summaries -> rows (header ^ "(크기 한도 때문에 본문을 생략했습니다.)\n") summaries
 ;;
 
 let format_comment ?(indent = 0) ?viewer_vote ?reply_to (c : Board.comment) =

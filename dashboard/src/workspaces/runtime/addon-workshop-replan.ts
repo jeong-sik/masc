@@ -1,8 +1,31 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type SyntheticEvent } from 'react'
 import { html } from '../../lib/html'
-import { currentAdmin } from './addon-operator'
+import { isRecord } from '../../lib/type-guards'
+import { callOperator, currentAdmin } from './addon-operator'
+import { replanKind, replanSchema } from './addon-workshop-contract'
+import type { FollowUpRequest, FollowUpState } from './addon-workshop-receipts'
 import { readPlanOpinion } from './addon-workshop-journal'
 import type { QuestionTarget } from './addon-workshop-request'
+
+/** A lost confirmation can only be looked up by ID. Neither the original
+ * opinion nor the edited copy goes through the shared action log. */
+export async function replanOperation(epoch: number, request: FollowUpRequest, operation: 'request' | 'receipt',
+  signal = new AbortController().signal): Promise<FollowUpState> {
+  const { instance_id, expected_incarnation, request_id, action } = request
+  if (action.kind !== replanKind) return 'unverified'
+  const { run, expected_seq, note, confirm } = action
+  const response = await callOperator(epoch, signal, { instance_id, expected_incarnation }, {
+    mode: 'invoke', arguments: { tool: replanKind, arguments: {
+      operation, request_id, run, expected_seq, ...(operation === 'request' && { note, confirm }),
+    } },
+  })
+  const r = response?.result
+  if (!response || !isRecord(r) || r.schema !== replanSchema || r.run !== run
+    || r.expected_seq !== expected_seq || r.request_id !== request_id) return 'unverified'
+  if (response.status === 'confirmed' && r.stage === 'brief') return 'confirmed'
+  if (operation === 'request' && response.status === 'failed_before_effect') return 'rejected'
+  return response.status === 'outcome_unknown' ? 'unknown' : 'unverified'
+}
 
 interface Props {
   target: QuestionTarget

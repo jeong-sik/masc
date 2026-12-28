@@ -1,6 +1,6 @@
 /** A worker opts into the question form through a closed action variant. No
  * installation names, prompt text or event-name guesses select a workflow. */
-import { followKind, journalAt, offersBrief, offersControls, readBrief, readControls, readOriginal, readPlans, replanKind, replanLimit, replanSchema, sameAction, sameBrief, type Brief, type Controls, type Original, type Plans } from './addon-workshop-contract'
+import { followKind, journalAt, offersBrief, offersControls, readBrief, readControls, readOriginal, readPlans, replanSchema, replanScope, sameAction, sameBrief, type Brief, type Controls, type Original, type Plans } from './addon-workshop-contract'
 import { isRecord } from '../../lib/type-guards'
 import { hostRequest, modelWaits, type ModelWait } from './addon-host-wait'
 import type { LaneAddonInstanceRow } from './types'
@@ -16,7 +16,6 @@ export interface WorkshopOffer {
   readonly otherActions: Json | null
   readonly planning?: boolean
   readonly controls?: boolean
-  readonly replanLimit?: number
 }
 
 function line(raw: unknown): string | null {
@@ -47,17 +46,13 @@ export function workshopOffer(schema: Json | null): WorkshopOffer | null {
   const follow = variants.filter(item => isRecord(item.properties) && isRecord(item.properties.kind)
     && item.properties.kind.const === followKind)
   const controls = follow.length === 1 && offersControls(follow[0], scope)
-  const replan = variants.filter(item => isRecord(item.properties) && isRecord(item.properties.kind)
-    && item.properties.kind.const === replanKind)
-  const limit = planning && controls && replan.length === 1 ? replanLimit(replan[0]) : undefined
   const remaining = variants.filter(item => {
     if (item === v || (controls && item === follow[0])) return false
     const id = isRecord(item.properties) && isRecord(item.properties.kind) ? item.properties.kind.const : null
     return !planning || !controls || !isWorkshopCommand(id)
   })
   return {
-    scope, planning, controls, ...(limit && { replanLimit: limit }),
-    title: line(topic.title) ?? '뭐가 궁금하세요?', intro: line(v.title) ?? '궁금한 내용을 질문으로 남겨 보세요.',
+    scope, planning, controls, title: line(topic.title) ?? '뭐가 궁금하세요?', intro: line(v.title) ?? '궁금한 내용을 질문으로 남겨 보세요.',
     max: topic.maxLength, example: line(topic.description),
     otherActions: remaining.length ? { ...schema, oneOf: remaining } : null,
   }
@@ -65,7 +60,7 @@ export function workshopOffer(schema: Json | null): WorkshopOffer | null {
 
 // These variants belong to the lead and the scheduler once a typed workshop owns the same actions.
 export const isWorkshopCommand = (kind: unknown) => typeof kind === 'string'
-  && ['plans', 'open', 'again', 'suggest_revision', 'stop', 'card', 'poll', followKind, replanKind].includes(kind)
+  && ['plans', 'open', 'again', 'suggest_revision', 'stop', 'card', 'poll', followKind].includes(kind)
 
 /** Every value a member's schema spells out, as `const`, `enum` or a `oneOf` of either. */
 function spelledValues(property: Json): readonly unknown[] {
@@ -332,7 +327,8 @@ function progressOf(fields: Json): (Progress & Pick<WorkshopRun, 'scope'>) | nul
     && local.saveAndPause && local.opinionSaved && plans?.choice === null && brief?.mode === 'propose'
     && !('plan_id' in raw) && !('ask_id' in raw) && !('journal' in raw)
     && delivery && !delivery.page && delivery.publication === 'none'
-    && isRecord(raw.replan) && raw.replan.schema === replanSchema && raw.replan.sequence === offered.sequence
+    && isRecord(raw.replan) && raw.replan.schema === replanSchema && raw.replan.scope === replanScope
+    && raw.replan.sequence === offered.sequence
     ? brief.revision : undefined
   const controls = offered && (journal === undefined || journal === offered.sequence)
     ? { ...offered, ...(local.saveAndPause && raw.can_compare === true && { canCompare: true }),

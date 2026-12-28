@@ -40,17 +40,6 @@ export function offersControls(raw: unknown, scope: string) {
     && options(fields.confirm, ['decline', 'confirm_action', scope])
 }
 
-/** A separate variant keeps older follow-up forms usable and prevents
- * production consent from ever doubling as permission to send feedback. */
-export function replanLimit(raw: unknown): number | undefined {
-  const f = object(raw, ['kind', 'run', 'expected_seq', 'confirm', 'note'])
-  if (!f || !fixed(f.kind, replanKind) || !bounded(f.run) || !isRecord(f.note)
-    || !bounded(f.note) || !count(f.note.maxLength) || !isRecord(f.expected_seq)
-    || f.expected_seq.type !== 'integer' || f.expected_seq.minimum !== 1
-    || !options(f.confirm, ['decline', replanScope])) return
-  return f.note.maxLength
-}
-
 export interface Brief {
   schema: typeof briefSchema
   revision: string

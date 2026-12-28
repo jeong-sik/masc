@@ -3816,6 +3816,7 @@
  (modules test_approval_inbox_capture)
  (libraries masc masc.secret_patterns masc_tui_core masc_tui_term masc_tui_ui
   masc_tui_protocol masc_tui_store masc_tui_screens_core masc_tui_screens_ops yojson)
+ (deps test_approval_inbox_capture.exe)
  (action (run python3 %{dep:capture_approval_inbox.py} %{test})))
 
 (test

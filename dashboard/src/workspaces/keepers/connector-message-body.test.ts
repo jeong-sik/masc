@@ -492,7 +492,7 @@ describe('Connector message documents', () => {
     expect(page.getByText(id).closest('a')).toBeNull()
   })
 
-  it('exposes hidden send problems and follows the selected sort order in both directions', () => {
+  it('exposes hidden send problems in collapsed previews and reads expanded threads chronologically', () => {
     const feed = rows(
       { ...item(1, 'a', { writer: 'sender' }), kind: 'message', state: 'received' },
       { ...item(2, 'a'), state: 'unconfirmed' }, { ...item(3, 'a'), state: 'not_sent' },
@@ -501,7 +501,7 @@ describe('Connector message documents', () => {
     const messages = () => page.getAllByText(/^요약 \d$/).map(node => node.textContent)
     expect(messages()).toEqual(['요약 1'])
     fireEvent.click(page.getByRole('button', { name: /다른 메시지 2건.*전송 미확인 1건.*발신 안 됨 1건/ }))
-    expect(messages()).toEqual(['요약 1', '요약 2', '요약 3'])
+    expect(messages()).toEqual(['요약 3', '요약 2', '요약 1'])
     fireEvent.click(page.getByRole('button', { name: '스레드 접기' }))
     fireEvent.click(page.getByRole('button', { name: '최신순' }))
     expect(messages()).toEqual(['요약 3'])

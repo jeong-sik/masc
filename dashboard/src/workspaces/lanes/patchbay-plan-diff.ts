@@ -1,8 +1,16 @@
 import type { PlanLine } from '../../api/patchbay-plan-wire'
 import { html } from '../../lib/html'
+import { splitInJack, splitOutJack, type JackParts } from '../../lib/patchbay-address'
 import {
   describeCableFlow, humanFilterLabel, humanGateLabel, WAKE_OPTIONS, type PatchbayCable, type PatchbayPatch,
 } from '../../patchbay/patchbay-model'
+
+// Let a port move to the next line before breaking the name in two.
+// A soft wrap adds no spaces or punctuation to the copied address.
+function address(raw: string, split: (value: string) => JackParts | null) {
+  const parts = split(raw)
+  return parts === null ? raw : [raw.slice(0, -parts.port.length), html`<wbr key="port" />`, parts.port]
+}
 
 export function ConnectionChanges(props: {
   readonly before: PatchbayPatch
@@ -43,7 +51,7 @@ export function ConnectionChanges(props: {
             cable.review ? `검토 ${cable.review}` : null,
             cable.judge ? `심판 ${cable.judge}` : null].filter(Boolean).join(' · ')}</div>
         </div>
-        <code><span>${cable.fromJack}</span> <span>→ ${cable.toJack}</span></code>
+        <code><span>${address(cable.fromJack, splitOutJack)}</span> <span>→ ${address(cable.toJack, splitInJack)}</span></code>
         ${pick && html`
           <div className="pb-plan-cites">
             ${pick.sources.get(cable.id)?.map(line => html`

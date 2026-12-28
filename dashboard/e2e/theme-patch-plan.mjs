@@ -2,7 +2,7 @@
 // patch writes in this scenario end here, without a runtime or a real store.
 import assert from 'node:assert/strict'
 import { parse as parseToml } from 'smol-toml'
-import { inJack, outJack } from '../src/lib/patchbay-address.ts'
+import { inJack, outJack, splitOutJack } from '../src/lib/patchbay-address.ts'
 import { createEmptyPatch, renderPatchToml } from '../src/patchbay/patchbay-model.ts'
 import { parseGraphqlRequest } from '../src/test-support/graphql-request.ts'
 import { resizeDashboard } from './theme-inspection.mjs'
@@ -265,6 +265,18 @@ export async function checkPatchPlan({ page, origin, mobile, capture }) {
   await earlier.scrollIntoViewIfNeeded()
   await shot('history', earlier)
   assert.equal(await apply.count(), 0)
+  const sourceAddress = sheet.locator('.pb-plan-history .pb-plan-diff code > span').first()
+  const port = splitOutJack(first.fromJack).port
+  const address = await sourceAddress.evaluate((element, name) => {
+    const range = document.createRange()
+    range.selectNodeContents(element)
+    const copied = range.toString()
+    const end = element.lastChild
+    range.setStart(end, end.length - name.length)
+    range.setEnd(end, end.length)
+    return { copied, port: range.toString(), lines: new Set(Array.from(range.getClientRects(), r => r.top)).size }
+  }, port)
+  assert.deepEqual(address, { copied: first.fromJack, port, lines: 1 })
   const historyId = sheet.locator('.pb-plan-history').getByText(runtime, { exact: true })
   await historyId.scrollIntoViewIfNeeded()
   assert(await historyId.evaluate(code => {

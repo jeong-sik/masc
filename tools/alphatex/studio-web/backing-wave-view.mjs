@@ -63,10 +63,13 @@ function detailTiles(layer) {
 }
 
 function handle(layer, point) {
-  const marker = typeof point.key === 'number'
+  const marker = point.address
   const group = make(layer, 'g', { 'data-backing-wave': marker ? 'marker' : point.key,
-    role: 'slider', 'aria-label': point.label, 'aria-orientation': 'horizontal' })
-  if (marker) group.setAttribute('data-backing-bar', point.key)
+    'data-backing-key': point.key, role: 'slider', 'aria-label': point.label, 'aria-orientation': 'horizontal' })
+  if (marker) {
+    group.setAttribute('data-backing-bar', marker.bar)
+    group.setAttribute('data-backing-position', marker.position ?? 0)
+  }
   const title = make(group, 'title', {})
   const hit = make(group, 'rect', { width: gripWidth, height: gripHeight, y: marker ? 0 : height - gripHeight })
   const pin = marker ? 'M-11 1H11V12L0 22L-11 12Z' : 'M0 42L18 50V63H0Z'

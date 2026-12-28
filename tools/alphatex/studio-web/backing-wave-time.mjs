@@ -1,4 +1,5 @@
 import { waveWidth } from './backing-track-grid.mjs'
+import { firstPoint, markerAddress, markerKey, markerLabel } from './backing-markers.mjs'
 
 export const clamp = (value, low, high) => Math.max(low, Math.min(high, value))
 const perSecond = 1000
@@ -19,18 +20,19 @@ function beside(value, direction) {
 export function handles({ markers, settings, duration }) {
   const controls = new Map()
   const start = settings?.inSeconds ?? 0, end = settings?.outSeconds ?? duration
-  function handle(key, label, seconds, low, high) {
+  function handle(key, label, seconds, low, high, address) {
     // An imported point may already occupy the only sub-ms gap. Do not
     // move that point just because the user focused or clicked its handle.
-    controls.set(key, { key, label, seconds, low: Math.min(low, seconds), high: Math.max(high, seconds) })
+    controls.set(key, { key, label, address, seconds, low: Math.min(low, seconds), high: Math.max(high, seconds) })
   }
   handle('in', '반주 시작', start, 0, beside(end, -1))
   handle('out', '반주 끝', end, beside(start, 1), duration)
-  for (const [i, { bar, seconds }] of markers.entries()) {
+  for (const [i, point] of markers.entries()) {
     const before = markers[i - 1], after = markers[i + 1]
-    const low = bar === 1 ? -Infinity : Math.max(0, before ? beside(before.seconds, 1) : 0)
-    const high = after ? beside(after.seconds, -1) : bar === 1 ? beside(duration, -1) : duration
-    handle(bar, bar + '마디 동기화점', seconds, low, high)
+    const first = firstPoint(point)
+    const low = first ? -Infinity : Math.max(0, before ? beside(before.seconds, 1) : 0)
+    const high = after ? beside(after.seconds, -1) : first ? beside(duration, -1) : duration
+    handle(markerKey(point), markerLabel(point) + ' 동기화점', point.seconds, low, high, markerAddress(point))
   }
   return controls
 }

@@ -643,6 +643,7 @@ persistent server with `masc_keeper_down`.
 | Customize the dashboard or terminal | [Dashboard themes (Korean)](dashboard/docs/themes.md) · [Adding a picture](dashboard/CSS-ARCHITECTURE.md#adding-a-picture) · [TUI themes](docs/TUI-THEMES.md) |
 | Run multi-account workspaces with personal subscriptions | [Account server setup](docs/guides/account-server-setup.md) · [Invitations](docs/guides/account-server-invitations.md) · [MCP of a person](docs/guides/account-server-mcp.md) |
 | Learn the terminal interface | [TUI guide](docs/TUI-GUIDE.md) |
+| Check a Direct post or retry a schedule note after losing the reply | [Recover a send in the dashboard or TUI (Korean)](docs/guides/board-and-schedule-recovery.ko.md) |
 | Connect external MCP clients | [MCP templates (Korean)](docs/MCP-TEMPLATE.md) |
 | Listen to a Radio station or route script reviews | [Radio guide](addons/radio/README.md#listen-without-opening-a-provider-for-each-song) |
 | Configure and operate Keepers | [Keeper manual](docs/KEEPER-USER-MANUAL.md) · [File model](docs/KEEPER-FILE-MODEL.md) |

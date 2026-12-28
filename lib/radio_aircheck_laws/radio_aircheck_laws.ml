@@ -205,3 +205,26 @@ let replayable whole recent recorded scheduled words news =
 
 let introduces replay presenter same_channel earlier =
   (&&) ((&&) ((&&) replay presenter) same_channel) earlier
+
+type ('a, 'b) replay_item =
+| Speech of 'a
+| Music of 'b
+
+(** val has_speech : ('a1, 'a2) replay_item list -> bool **)
+
+let rec has_speech = function
+| [] -> false
+| r :: rest -> (match r with
+                | Speech _ -> true
+                | Music _ -> has_speech rest)
+
+(** val episode :
+    ('a1, 'a2) replay_item list -> ('a1, 'a2) replay_item list **)
+
+let episode items =
+  if has_speech items then items else []
+
+(** val release_sound : bool -> bool -> bool -> bool **)
+
+let release_sound enabled same_take same_file =
+  (&&) ((&&) enabled same_take) same_file

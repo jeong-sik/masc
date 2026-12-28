@@ -25,6 +25,10 @@ val open_for_playout : state:string -> (t, string) result
     sent to a second owner. [Radio_store.Stage.open_] also recovers
     incomplete handoffs before exposing the station. *)
 
+val archive : state:string -> (t, string) result
+(** A separate read-only handle to an initialized station. Missing
+    files, foreign schemas and non-private folders are refused. *)
+
 val snapshot : t -> (t -> ('a, string) result) -> ('a, string) result
 (** One consistent view across several queries. It acquires no writer lock. *)
 

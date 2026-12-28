@@ -53,6 +53,9 @@ val close_channel : Radio_store_database.writing -> string -> now:float -> (unit
 val find : Radio_store_database.t -> string -> (kept option, string) result
 val at_place : Radio_store_database.t -> channel:string -> start:int -> (kept option, string) result
 
+val retained : Radio_store_database.t -> channel:string -> since:float -> through:float -> (kept list, string) result
+(** Bookings of this channel that intersect the retained interval. *)
+
 val coming : Radio_store_database.t -> channel:string -> now:float -> (kept list, string) result
 (** The next 100 that are not over, the first one first. *)
 

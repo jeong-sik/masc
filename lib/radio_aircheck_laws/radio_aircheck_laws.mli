@@ -84,3 +84,14 @@ val set_aside : bool -> bool -> bool -> bool -> bool -> int -> int -> bool
 val replayable : bool -> bool -> bool -> bool -> bool -> bool -> bool
 
 val introduces : bool -> bool -> bool -> bool -> bool
+
+type ('a, 'b) replay_item =
+| Speech of 'a
+| Music of 'b
+
+val has_speech : ('a1, 'a2) replay_item list -> bool
+
+val episode :
+  ('a1, 'a2) replay_item list -> ('a1, 'a2) replay_item list
+
+val release_sound : bool -> bool -> bool -> bool

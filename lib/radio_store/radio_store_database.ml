@@ -38,9 +38,10 @@ let using db work =
 let close_file db = ignore (Sqlite3.db_close db : bool)
 let close db = using db close_file
 
-let connect ~state ~durable =
-  let+ sql = Radio_store_files.station ~state ~durable in
-  { sql; serial = Cross_context_mutex.create (); owner = Atomic.make None }
+let handle sql = { sql; serial = Cross_context_mutex.create (); owner = Atomic.make None }
+
+let connect ~state ~durable = Result.map handle (Radio_store_files.station ~state ~durable)
+let archive ~state = Result.map handle (Radio_store_files.archive ~state)
 
 let open_ ~state = connect ~state ~durable:false
 let open_for_playout ~state = connect ~state ~durable:true

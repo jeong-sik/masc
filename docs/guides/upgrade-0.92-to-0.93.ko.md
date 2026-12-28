@@ -251,6 +251,7 @@ JSON 안에서 열거형을 비교하던 코드는 소문자 문자열을 읽도
 |---|---|
 | `hasOverride` | `source`가 `OVERRIDE` |
 | `overrideValue`, `overrideDefaultMoved` | `override`의 `value`, `defaultMoved` |
+| `PromptCatalog.heldBack`은 `[PromptHeldBack!]!` | `[PromptOverride]!`입니다. 목록에서 `null`인 항목만 건너뛰고 다음 글을 읽습니다. |
 | `heldBack`의 `bytes`, `reason` | `heldBack`의 `value`, `heldBackReason` |
 | `charCount`, `fileExists`, `requiredFile`, `authoringIssues`의 `code` | 없습니다 |
 

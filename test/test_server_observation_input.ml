@@ -270,16 +270,44 @@ let test_presence_bypass_and_removal () =
 let test_listener_failure_cannot_replace_publication () =
   Eio_main.run (fun _env ->
     let received = ref 0 and committed = ref false in
-    let remove_bad = Sse.subscribe_publication_inputs
-        (fun _ -> raise (Eio.Cancel.Cancelled Exit)) in
     let remove_good = Sse.subscribe_publication_inputs
         (fun _ -> incr received) in
+    (* Listeners run newest first. Exercise the failure before the delivery. *)
+    let remove_bad = Sse.subscribe_publication_inputs
+        (fun _ -> raise (Eio.Cancel.Cancelled Exit)) in
     Fun.protect ~finally:(fun () -> remove_good (); remove_bad ()) (fun () ->
       Sse.broadcast_to_with_commit ~about:Sse.About.Workspace Sse.Observers
         ~on_committed:(fun _ -> committed := true)
         (`Assoc ["type", `String "input"]);
       check bool "the publication keeps its original receipt" true !committed;
       check int "one failed listener cannot suppress another" 1 !received))
+;;
+
+let test_publication_input_has_no_private_reader () =
+  Eio_main.run (fun _env ->
+    let received = ref [] in
+    let observe (event : Sse.external_event) =
+      received := event.ext_payload :: !received
+    in
+    let first = Sse.subscribe_publication_inputs observe in
+    let second = Sse.subscribe_publication_inputs observe in
+    Fun.protect ~finally:(fun () -> first (); second ()) (fun () ->
+      let announce instance_id fields =
+        Dataset.announce_lane_addon ~instance_id ~visibility:(`Assoc fields)
+      in
+      announce "admin" ["kind", `String "operator"];
+      announce "own" ["kind", `String "keeper"; "keeper", `String "piano"];
+      announce "unknown" [];
+      check int "neither registration sees a restricted or malformed notice" 0 (List.length !received);
+      announce "both" ["kind", `String "shared"];
+      first ();
+      first ();
+      announce "one" ["kind", `String "shared"];
+      second ();
+      announce "gone" ["kind", `String "shared"];
+      let name payload = Yojson.Safe.Util.(payload |> member "instance_id" |> to_string) in
+      check (list string) "removal belongs to one registration of the callback"
+        ["both"; "both"; "one"] (List.rev_map name !received)))
 ;;
 
 let test_listener_preserves_the_callers_actual_cancellation () =
@@ -346,6 +374,7 @@ let () =
     ; "publication", [ test_case "non-external source and release" `Quick test_nonexternal_boundary_and_release
                      ; test_case "instance and presence boundaries" `Quick test_presence_bypass_and_removal
                      ; test_case "listener failure keeps receipt" `Quick test_listener_failure_cannot_replace_publication
+                     ; test_case "publication inputs see only public notices" `Quick test_publication_input_has_no_private_reader
                      ; test_case "actual caller cancellation remains" `Quick test_listener_preserves_the_callers_actual_cancellation
                      ; test_case "source to worker excludes feedback" `Quick test_source_to_change_worker_without_output_feedback
                      ; test_case "a Board write publishes one notification" `Quick test_a_board_write_publishes_one_notification

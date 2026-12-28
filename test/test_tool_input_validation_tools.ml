@@ -364,19 +364,30 @@ let test_validate_args_masc_board_list_accepts_compact () =
       "expected masc_board_list compact arg to pass validation, got %s"
       (Yojson.Safe.to_string (Tool_result.data result))
 
-let test_validate_args_masc_board_search_accepts_compact () =
-  match
-    Tool_input_validation.validate_args
-      ~schema:keeper_model_board_search_schema
-      ~name:"masc_board_search"
-      ~args:(`Assoc [ "query", `String "x"; "compact", `Bool false ])
-      ()
-  with
-  | Ok _ -> ()
-  | Error result ->
-    Alcotest.failf
-      "expected masc_board_search compact arg to pass validation, got %s"
-      (Yojson.Safe.to_string (Tool_result.data result))
+let test_validate_board_search_scope () =
+  let name = "masc_board_search" in
+  let check_schema (label, schema) =
+    let validate fields =
+      let args = `Assoc (["query", `String "산책 탭"; "compact", `Bool false] @ fields) in
+      Tool_input_validation.validate_args ~schema ~name ~args ()
+    in
+    Alcotest.(check bool) (label ^ " accepts compact without a scope") true
+      (Result.is_ok (validate []));
+    List.iter (fun scope ->
+      match validate ["scope", `String scope] with
+      | Ok forwarded ->
+          Alcotest.(check string) (label ^ " forwards " ^ scope)
+            scope (assoc_string "scope" forwarded)
+      | Error result -> Alcotest.fail (Tool_result.message result))
+      ["auto"; "posts"; "comments"];
+    List.iter (fun value ->
+      Alcotest.(check bool) (label ^ " rejects " ^ Yojson.Safe.to_string value) true
+        (Result.is_error (validate ["scope", value])))
+      [`String "replies"; `Int 1]
+  in
+  List.iter check_schema
+    ["Keeper", keeper_model_board_search_schema;
+     "MCP", find_schema_exn name Board_tool.tools]
 
 let test_validate_args_masc_board_post_get_accepts_comment_page () =
   match
@@ -1238,8 +1249,8 @@ let suites =
         test_registered_hook_masc_board_post_accepts_sources_array
       ; Alcotest.test_case "masc_board_list accepts compact" `Quick
         test_validate_args_masc_board_list_accepts_compact
-      ; Alcotest.test_case "masc_board_search accepts compact" `Quick
-        test_validate_args_masc_board_search_accepts_compact
+      ; Alcotest.test_case "Board search forwards compact and explicit scopes" `Quick
+          test_validate_board_search_scope
       ; Alcotest.test_case "masc_board_post_get accepts comment page" `Quick
         test_validate_args_masc_board_post_get_accepts_comment_page
       ; Alcotest.test_case "masc_board_post_get accepts comment cursor" `Quick

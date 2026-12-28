@@ -299,7 +299,7 @@ configured LLM with provenance.
 | `masc_board_reaction` | 게시물/댓글 이모지 반응 토글 |
 | `masc_board_close` | 게시물 닫기 (해결/종료 상태 기록) |
 | `masc_board_reopen` | 닫힌 게시물 다시 열기 |
-| `masc_board_search` | 검색어의 단어가 모두 든 글. 그런 글이 없으면 그런 댓글 |
+| `masc_board_search` | 글이나 댓글에서 검색어에 있는 낱말을 모두 찾기 |
 | `masc_board_stats` | 통계 (post/comment count, backend) |
 | `masc_board_hearths` | 활성 hearth 목록 |
 | `masc_board_sub_board_list` | 하위 게시판(SubBoard) 목록 조회 |
@@ -309,6 +309,30 @@ configured LLM with provenance.
 | `masc_board_sub_board_delete` | SubBoard 삭제 |
 | `masc_board_delete` | 게시물 삭제 (연관 댓글/투표 포함) |
 | `masc_board_cleanup` | 최신 글 500개에서 조건에 맞는 글을 찾아 보고하거나 삭제 (기본 `dry_run=true`) |
+
+### 10.2 댓글에서 결정 찾기
+
+‘산책 기록 탭’이라는 글과 ‘산책 탭을 오른쪽으로 옮겼어요’라는 댓글이 있다.
+댓글에서 결정을 찾으려면 `masc_board_search`에 다음 값을 준다.
+
+```json
+{"query":"산책 탭","scope":"comments"}
+```
+
+| `scope` | 검색 범위 |
+| --- | --- |
+| 생략 또는 `auto` | 먼저 글을 찾는다. 맞는 글이 하나도 없을 때만 댓글을 찾는다. |
+| `posts` | 제목, 본문, 글쓴이, 게시판 이름에서만 찾는다. |
+| `comments` | 읽을 수 있는 글의 댓글 본문에서만 찾는다. |
+
+낱말은 떨어져 있어도 된다. 검색어가 그대로 있는 결과가 먼저 나온다.
+같은 조건이면 최신순이다. 모르는 범위는 거절한다.
+
+댓글 결과의 `post_id`와 `comment_offset`을 `masc_board_post_get`에 넘긴다.
+`comment_limit`을 1로 두면 그 위치의 댓글 하나를 읽는다.
+위치는 검색한 시점의 값이다. 그 사이 목록이 바뀌었다면 댓글 번호도 대조한다.
+글이나 댓글 일부를 읽을 수 없으면 댓글 위치를 돌려주지 않고 오류로 답한다.
+글만 찾을 때는 댓글 파일을 읽지 않아도 된다.
 
 ---
 

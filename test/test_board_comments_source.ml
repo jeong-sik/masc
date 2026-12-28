@@ -397,9 +397,12 @@ let query_thread ~reader post_id =
   Board_tool.handle_tool ~reader ~result_boundary:Tool_output.Sent_to_client
     "masc_board_post_get" (`Assoc ["post_id", `String post_id])
 
-let search_board ~reader query =
+let search_board ?scope ~reader query =
+  let fields = match scope with
+    | None -> []
+    | Some name -> ["scope", `String name] in
   Board_tool.handle_tool ~reader ~result_boundary:Tool_output.Sent_to_client
-    "masc_board_search" (`Assoc ["query", `String query])
+    "masc_board_search" (`Assoc (("query", `String query) :: fields))
 
 let check_runtime_failure label result =
   Alcotest.(check bool) label true
@@ -492,6 +495,10 @@ let test_query_boundary source base_path =
          (search_board ~reader "accepted");
        Alcotest.(check bool) "a post still answers without the comments" true
          (Tool_result.is_success (search_board ~reader "parent"));
+       check_runtime_failure "a matching post cannot mask an incomplete comment search"
+         (search_board ~reader ~scope:"comments" "parent");
+       Alcotest.(check bool) "a posts-only miss does not need the comments source" true
+         (Tool_result.is_success (search_board ~reader ~scope:"posts" "unwrittenword"));
        Alcotest.(check bool) "Keeper refuses to infer self-comment absence" true
          (match self_status with
           | Signal.Unavailable { error = Board.Read_source_unavailable (Board.Io_error _); _ } -> true

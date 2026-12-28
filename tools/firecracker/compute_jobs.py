@@ -193,6 +193,14 @@ class Jobs:
                 WHERE settings.ceilings != excluded.ceilings
             """, (base, base))
             self.apply_settings(json.loads(self.settings_row()["value"]))
+            # Linux configuration changes can lower the ceiling while there
+            # are queued jobs with larger, already accepted profiles.
+            self.db.execute("""
+                UPDATE jobs SET phase=?, outcome=?, result=?, request=NULL
+                WHERE phase=? AND (cpus > ? OR memory_mib > ?)
+            """, (Phase.FINISHED, Result.FAILED,
+                  canonical({"detail": "queued job exceeds the worker's CPU or memory limits after restart"}),
+                  Phase.QUEUED, self.max_cpus, self.max_memory_mib))
             # A process could have stopped between submitting a command and
             # saving its receipt. Observe the scoped VM and reclaim capacity.
             self.db.execute("""

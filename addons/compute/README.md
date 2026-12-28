@@ -109,7 +109,7 @@ Dashboard installation's arguments. Open **Lanes → Add-ons**, select
 the Compute installation, and open its details as a workspace operator.
 The panel lists each job's Keeper, profile and phase. Open a job to see
 its command receipt, VM generation, available downloads and cancellation.
-Use **새로고침** to check for changes and confirm release after cancelling.
+Use **작업 새로고침** to check for changes and confirm release after cancelling.
 **Lanes → Patchbay** still shows passage of the completion signal.
 
 Open **프로필과 자원 한도** to edit the worker's CPU, memory and queue
@@ -117,9 +117,12 @@ limits or the image, CPU, memory, disk and timeout of each declared
 profile. The Linux TOML defines the allowed images, profile names and
 the capacity, work disk and timeout ceilings. Saved settings take
 effect for new submissions and survive service restarts. Jobs already
-submitted keep their original profiles. A capacity change that would
-strand a queued job is refused. Editing the Linux profile or ceiling
-declarations resets the saved settings to those declarations.
+submitted keep their original profiles. The Dashboard rejects a capacity
+change that would strand a queued job. Editing the Linux profile or ceiling
+declarations resets the saved settings. When the worker restarts under a
+lower CPU or memory ceiling, queued jobs that cannot fit fail before a guest
+starts and the Keeper receives the completion. Queued jobs that fit can
+still run with their submitted profiles.
 
 ## Use from a Keeper
 

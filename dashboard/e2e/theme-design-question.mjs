@@ -61,12 +61,13 @@ async function drawn(browser, sheets) {
 
 /** All of it is in the window, and nothing lies on it or cuts it off. This is asked before a click, since Playwright
  *  scrolls to what it clicks and a person has to do that by hand. */
-const inSight = target => target.evaluate(element => {
+function fullyVisible(element) {
   const { left, right, top, bottom } = element.getBoundingClientRect()
   const [x, y] = [(left + right) / 2, (top + bottom) / 2]
   return [[x, top + 1], [x, bottom - 1], [left + 1, y], [right - 1, y]]
     .every(([at, down]) => element.contains(document.elementFromPoint(at, down)))
-})
+}
+const inSight = target => target.evaluate(fullyVisible)
 
 /** A strap cuts off what of its label stands out over the edge. */
 const wholeLabel = strap => strap.evaluate(element => {
@@ -77,7 +78,7 @@ const wholeLabel = strap => strap.evaluate(element => {
 })
 
 /** A finger pushes the row to the left, again as long as that moves it. */
-async function pushToTheEnd(page, row) {
+async function swipeToTheEnd(page, row) {
   const finger = await page.context().newCDPSession(page)
   const touch = (type, ...touchPoints) => finger.send('Input.dispatchTouchEvent', { type, touchPoints })
   const push = async () => {
@@ -91,8 +92,39 @@ async function pushToTheEnd(page, row) {
     return row.evaluate(element => new Promise(resolve =>
       requestAnimationFrame(() => requestAnimationFrame(() => resolve(element.scrollLeft)))))
   }
-  for (let before = 0, now = await push(); now > before; now = await push()) before = now
-  await finger.detach()
+  try {
+    for (let before = 0, now = await push(); now > before; now = await push()) before = now
+  } finally {
+    await finger.detach()
+  }
+}
+
+// Only Chromium exposes a touch-drag session. In the other engines,
+// follow the native tab order and check the last target before tapping.
+async function reachLastSentence(page, row, sentences) {
+  const engine = page.context().browser().browserType().name()
+  const before = await row.evaluate(node => node.scrollLeft)
+  const hidden = !(await inSight(sentences.last()))
+  if (engine === 'chromium') {
+    await swipeToTheEnd(page, row)
+  } else {
+    await sentences.first().focus()
+    const count = await sentences.count()
+    for (let i = 1; i < count; i++) {
+      await page.keyboard.press('Tab')
+      await sentences.nth(i).and(page.locator(':focus')).waitFor()
+    }
+  }
+  const last = await sentences.last().elementHandle()
+  try {
+    const ready = await page.waitForFunction(fullyVisible, last)
+    await ready.dispose()
+  } finally {
+    await last.dispose()
+  }
+  const after = await row.evaluate(node => node.scrollLeft)
+  if (hidden) assert(after > before, 'The row must reveal the last sentence before it is tapped')
+  console.info('Design sentence row', engine, engine === 'chromium' ? 'swipe' : 'Tab', { before, after })
 }
 
 export async function checkDesignQuestion({ page, origin, size, capture }) {
@@ -177,7 +209,7 @@ export async function checkDesignQuestion({ page, origin, size, capture }) {
     await press(scale)
     await press(sentences.first())
     if (size === 'phone') {
-      await pushToTheEnd(page, row)
+      await reachLastSentence(page, row, sentences)
       await keep('pushed')
     }
     const last = sentences.last()

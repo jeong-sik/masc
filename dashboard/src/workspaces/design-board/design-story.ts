@@ -17,6 +17,7 @@ import { Note } from './design-note'
 import type { Shelf } from './design-pictures'
 import { glassOf } from './design-pinning'
 import { DesignReaders } from './design-readers'
+import { ReleaseFiles } from './design-release-files'
 import { troubleIn, type Design } from './design-store'
 
 /** What came later stands above. What came in the same second lies as the studio works: a draft, a question, a release. */
@@ -197,6 +198,7 @@ function Out({ board, design, release }: { board: Board; design: string; release
         <p>${chosen === null ? '고른 사람 없음' : `고른 사람: ${personOf(chosen.who)} · ${formatRelativeTime(chosen.at)}`}</p>
         <p className="db-quiet">${who} · ${formatRelativeTime(at)} 내보냄 · ${formatBytes(bytes)}</p>
         <a className="db-key db-soft" href=${`#${designDraftLink(installationId, design, draft)}`}>시안 ${draft} 비교</a>
+        <${ReleaseFiles} key=${tar} line=${board.line} design=${design} release=${release} />
         <${Download} shelf=${shelf} tar=${tar} name=${`${design}-${version}.tar`} />
       </div>
     </li>`

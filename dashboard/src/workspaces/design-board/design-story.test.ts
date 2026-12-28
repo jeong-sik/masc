@@ -1,6 +1,6 @@
 // The story of a design shows what the studio keeps of it, as it was at the time.
 
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests, resourceCache } from '../../core'
 import { html } from '../../lib/html'
@@ -29,6 +29,7 @@ const keepers = [{ name: 'bakery' }, { name: 'flour' }, { name: 'minas-own', own
 beforeEach(() => {
   // The board stays open while the page is. Each test has a studio of its own.
   board = `story-${count += 1}`
+  files.clear()
   between = () => undefined
   bread = {
     design: 'slow-bread', brief: '동네 빵집', owner: 'bakery', frames: ['390'],
@@ -202,6 +203,68 @@ it('saves a release under its name when all of its bytes are here', async () => 
 
   await waitFor(() => expect(saved).toEqual(['slow-bread-1.0.0.tar']))
   expect([...new Uint8Array(await kept[0]!.arrayBuffer())]).toEqual([...bytes])
+})
+
+const markup = '<img src="https://example.org/tracker" alt="불러오지 않음"><h1>새벽 vs 노을</h1>'
+async function openFiles() {
+  const html = new TextEncoder().encode(markup)
+  const binary = Uint8Array.of(0, 255, 2)
+  const bytes = Uint8Array.of(9, ...html, 0, ...binary, 0)
+  const tar = await sha256(bytes)
+  const entries = [
+    { path: 'components/Title.html', from: 1, bytes: html.length, sha: await sha256(html), text: true },
+    { path: 'icon.png', from: html.length + 2, bytes: binary.length, sha: await sha256(binary), text: false },
+  ]
+  files.set(tar, { type: 'application/x-tar', bytes, entries })
+  bread.releases = [{ version: '1.0.0', draft: 1, kind: 'first', at: START + 90, who: 'bakery', chosen: null, tar, bytes: bytes.length }]
+  await openStory()
+  fireEvent.click(screen.getByRole('button', { name: '파일 보기' }))
+  const dialog = within(await screen.findByRole('dialog', { name: '1.0.0 파일' }))
+  const select = await dialog.findByRole('combobox', { name: '파일 선택' })
+  const choose = (value: string) => fireEvent.change(select, { target: { value } })
+  return { tar, dialog, choose, bytes, binary }
+}
+
+it('shows multipart markup as text, saves binary bytes on their own and retires both links', async () => {
+  const blobs: Blob[] = []
+  vi.spyOn(URL, 'createObjectURL').mockImplementation(file => 'blob:file' + blobs.push(file as Blob))
+  const revoke = vi.spyOn(URL, 'revokeObjectURL')
+  const { dialog, choose, binary } = await openFiles()
+  expect(blobs).toHaveLength(0)
+  choose('components/Title.html')
+  expect((await dialog.findByRole('link')).getAttribute('download')).toBe('Title.html')
+  expect(dialog.getByText(markup).textContent).toBe(markup)
+  expect(dialog.queryByRole('img')).toBeNull()
+  choose('icon.png')
+  expect((await dialog.findByRole('link')).getAttribute('download')).toBe('icon.png')
+  expect(dialog.queryByText(markup)).toBeNull()
+  expect(revoke).toHaveBeenCalledWith('blob:file1')
+  expect([...new Uint8Array(await blobs[1]!.arrayBuffer())]).toEqual([...binary])
+  fireEvent.click(dialog.getByRole('button', { name: '닫기' }))
+  expect(revoke).toHaveBeenCalledWith('blob:file2')
+})
+
+it('discards a superseded read and refuses changed contents before showing a link', async () => {
+  const { dialog, choose, bytes, tar } = await openFiles()
+  let resume: (() => void) | undefined
+  between = (path, body) => {
+    if (path !== '/api/v1/lane-addons/operator') return
+    const { action } = body.arguments as { action: { sha?: string; from?: number } }
+    if (action.sha !== tar || action.from !== 1) return
+    return new Promise(resolve => { resume = () => resolve(undefined) })
+  }
+  const make = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:file')
+  choose('components/Title.html')
+  await waitFor(() => expect(resume).toBeDefined())
+  bytes[bytes.length - 2] = 9
+  choose('icon.png')
+  resume?.()
+  await dialog.findByRole('alert')
+  expect(dialog.queryByRole('link')).toBeNull()
+  expect(make).not.toHaveBeenCalled()
+  bytes[bytes.length - 2] = 2
+  fireEvent.click(dialog.getByRole('button', { name: '다시 읽기' }))
+  expect((await dialog.findByRole('link')).getAttribute('download')).toBe('icon.png')
 })
 
 it('lets another Keeper in, and out again, and names no personal one', async () => {

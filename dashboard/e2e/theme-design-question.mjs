@@ -35,27 +35,36 @@ const sheet = (build, look) => `<!doctype html><html lang="ko"><meta charset="ut
   .noon { color:#1d1d1b; background:#f4e04d } .noon li { border-radius:28px; background:white }
 </style><body class="${build} ${look}"><h1>이번 주 경기</h1><ul>${games}</ul></body></html>`
 
-/** Each sheet in two frames, and where its title ends in each. They are drawn in a window of their own, since a phone
- *  shows a wide page smaller. */
-async function drawn(browser, sheets) {
-  const tab = await browser.newPage()
+/** Both readers compare the same images. Draw the three sheets at each fixed
+ * viewport before opening the studio. The phone scales the wide page down. */
+export async function drawQuestionSheets(browser) {
+  const sheets = [sheet('list', 'night'), sheet('next', 'night'), sheet('list', 'noon')]
+  const drafts = sheets.map(() => [])
   const files = new Map()
-  const drafts = []
   const titles = new Map()
-  for (const html of sheets) {
-    const shots = []
-    for (const [width, height] of [[390, 844], [1440, 900]]) {
-      await tab.setViewportSize({ width, height })
-      await tab.setContent(html)
-      const bytes = await tab.screenshot()
-      const picture = await sha256(bytes)
-      files.set(picture, { type: 'image/png', bytes })
-      titles.set(picture, await tab.locator('h1').evaluate(title => title.getBoundingClientRect().bottom))
-      shots.push({ width, height, picture, glance: picture, frame: String(width) })
+  for (const viewport of [{ width: 390, height: 844 }, { width: 1440, height: 900 }]) {
+    const { width, height } = viewport
+    const tab = await browser.newPage({ viewport })
+    try {
+      for (const [index, html] of sheets.entries()) {
+        await tab.setContent(html)
+        const bottom = await tab.locator('h1').evaluate(async title => {
+          await document.fonts.ready
+          return title.getBoundingClientRect().bottom
+        })
+        const bytes = await tab.screenshot({ type: 'png', scale: 'css' })
+        // The frame dimensions in the PNG header must match what the worker advertises.
+        assert.deepEqual([bytes.readUInt32BE(16), bytes.readUInt32BE(20)], [width, height])
+        const picture = await sha256(bytes)
+        files.set(picture, { type: 'image/png', bytes })
+        titles.set(picture, bottom)
+        drafts[index].push({ width, height, picture, glance: picture, frame: String(width) })
+      }
+      console.info('Design question sheets:', sheets.length, 'drawn at', width, 'by', height)
+    } finally {
+      await tab.close()
     }
-    drafts.push(shots)
   }
-  await tab.close()
   return { files, drafts, titles }
 }
 
@@ -129,10 +138,9 @@ async function reachLastSentence(page, row, sentences) {
   console.info('Design sentence row', engine, engine === 'chromium' ? 'swipe' : next, { before, after })
 }
 
-export async function checkDesignQuestion({ page, origin, size, capture }) {
+export async function checkDesignQuestion({ page, origin, size, capture, sheets }) {
   const installation = 'studio', owner = 'dawn'
-  const { files, drafts: [list, next, noon], titles } = await drawn(page.context().browser(),
-    [sheet('list', 'night'), sheet('next', 'night'), sheet('list', 'noon')])
+  const { files, drafts: [list, next, noon], titles } = sheets
   const asked = (design, [one, other], round) => ({
     design, owner, brief: '동네 리그 일정', frames: one.map(({ frame }) => frame),
     drafts: [aDraft(2, other, { who: owner }), aDraft(1, one, { who: owner })],

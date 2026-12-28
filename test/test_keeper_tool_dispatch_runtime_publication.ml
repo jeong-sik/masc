@@ -1589,8 +1589,6 @@ let test_edit_manifest_through_model_projection () =
 
 let test_peer_artifact_materializes_exact_binary () =
   with_exec_fixture ~process:true "peer-artifact" (fun ~config ~meta ~publication_recovery ~ctx_work ->
-    Masc_test_deps.write_sandbox_image_catalog ~base_path:config.Masc.Workspace.base_path
-      [ "base", "alpine:peer-fixture" ];
     let sender_id = Keeper_id.Uid.generate () and peer_id = Keeper_id.Uid.generate () in
     let sender = { meta with sandbox_profile = Keeper_types_profile_sandbox.Docker;
       sandbox_image = Some "base"; keeper_id = Some sender_id } in
@@ -1613,17 +1611,8 @@ let test_peer_artifact_materializes_exact_binary () =
     let sender_host_root = Unix.realpath source_root in
     let peer_croot = Masc.Keeper_sandbox.container_root peer.name in
     let peer_host_root = Unix.realpath (Masc.Keeper_sandbox.host_root_abs_of_meta ~config peer) in
-    let docker = Filename.concat config.base_path "docker" in
-    let script = Sandbox_read_fixture.confined_file ~image:"alpine:peer-fixture"
-      ~mounts:[sender_croot, sender_host_root; peer_croot, peer_host_root] in
-    Fs_compat.save_file docker script; Unix.chmod docker 0o755;
-    let previous_path = Sys.getenv "PATH" in
-    let previous_fake = Sys.getenv_opt "MASC_TEST_FAKE_DOCKER_PATH" in
-    Unix.putenv "PATH" (config.base_path ^ ":" ^ previous_path);
-    Unix.putenv "MASC_TEST_FAKE_DOCKER_PATH" docker;
-    Fun.protect ~finally:(fun () ->
-      Unix.putenv "PATH" previous_path;
-      Unix.putenv "MASC_TEST_FAKE_DOCKER_PATH" (Option.value ~default:"" previous_fake)) (fun () ->
+    with_sandbox_file_reads ~base_path:config.base_path
+      ~mounts:[sender_croot, sender_host_root; peer_croot, peer_host_root] (fun () ->
     let bundle = Masc.Keeper_tools_agent_core_bundle.For_testing.make_tool_bundle
         ~capability_surface:(Masc_test_deps.keeper_capability_surface ())
         ~config ~meta:sender ~publication_recovery ~ctx_snapshot:ctx_work () in

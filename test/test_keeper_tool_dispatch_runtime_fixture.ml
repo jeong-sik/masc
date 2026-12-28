@@ -79,6 +79,19 @@ let read_file path =
   Fun.protect ~finally:(fun () -> close_in ic) @@ fun () ->
   really_input_string ic (in_channel_length ic)
 
+(* Serve the sandbox reader from these Keepers' temporary playgrounds.
+   All the way out to the chosen host folder the transfer uses real files. *)
+let with_sandbox_file_reads ~base_path ~mounts run =
+  let image = "alpine:peer-fixture" in
+  Masc_test_deps.write_sandbox_image_catalog ~base_path [ "base", image ];
+  let docker = Filename.concat base_path "docker" in
+  Fs_compat.save_file docker (Sandbox_read_fixture.confined_file ~image ~mounts);
+  Unix.chmod docker 0o755;
+  Masc_test_deps.with_process_env "MASC_TEST_FAKE_DOCKER_PATH" (Some docker)
+  @@ fun () ->
+  Masc_test_deps.with_process_env "PATH" (Some (base_path ^ ":" ^ Sys.getenv "PATH")) run
+;;
+
 let fetch_artifact_exn ~base_path artifact_ref =
   let store = Tool_blob_store.create ~base_path in
   match Tool_blob_store.fetch store ~sha256:artifact_ref.Tool_output.sha256 with

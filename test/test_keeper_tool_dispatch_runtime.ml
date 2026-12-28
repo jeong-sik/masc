@@ -13,6 +13,7 @@ let () =
        ; Test_keeper_tool_dispatch_runtime_calls.suites
        ; Test_keeper_tool_dispatch_runtime_surfaces.suites
        ; Test_keeper_tool_dispatch_runtime_publication.suites
+       ; Test_keeper_tool_dispatch_runtime_storage.suites
        ; Test_keeper_tool_dispatch_runtime_approvals.suites
        ; Test_keeper_tool_dispatch_runtime_turns.suites
        ; Test_keeper_tool_dispatch_runtime_frozen.suites

@@ -40,6 +40,7 @@ let post ~id ~author : Board.post =
   ; created_at = 0.
   ; content_updated_at = 0.
   ; author_change_id = None
+  ; direct_submission = None
   ; updated_at = 0.
   ; expires_at = 0.
   ; votes_up = 2

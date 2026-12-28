@@ -629,13 +629,17 @@ let rec toml_to_json = function
     with the rest of the config loading pipeline. *)
 let runtime_toml_path () : string option =
   let resolution = Config_dir_resolver.resolve () in
-  if resolution.config_root.exists then
-    let path =
-      Filename.concat resolution.config_root.path
-        Config_dir_resolver.runtime_toml_filename
-    in
-    if Sys.file_exists path then Some path else None
+  if resolution.config_root.exists || Option.is_some (Host_config.from_env ()).base_path then
+    Some (Filename.concat resolution.config_root.path
+            Config_dir_resolver.runtime_toml_filename)
   else None
+
+let config_file_exists ~source path =
+  match Unix.stat path with
+  | _ -> Ok true
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok false
+  | exception Unix.Unix_error (reason, _, _) ->
+    Error (Printf.sprintf "%s lookup failed: %s: %s" source path (Unix.error_message reason))
 
 (** Parse the [\[voice\]] section out of runtime.toml source text.
     Returns:
@@ -688,19 +692,21 @@ let parse_read_text text =
 let load_from_runtime_toml () =
   match runtime_toml_path () with
   | None -> Ok None
-  | Some path -> (
-    match
-      try Ok (Fs_compat.load_file path) with
-      | Sys_error error ->
-        Error (Printf.sprintf "runtime.toml read failed: %s" error)
-      | Eio.Io _ as exn ->
-        Error
-          (Printf.sprintf
-             "runtime.toml Eio read failed: %s"
-             (Printexc.to_string exn))
-    with
-    | Error msg -> Error msg
-    | Ok text -> parse_read_text text)
+  | Some path ->
+    let* exists = config_file_exists ~source:"runtime.toml" path in
+    if not exists then Ok None
+    else
+      let* text =
+        try Ok (Fs_compat.load_file path) with
+        | Sys_error error ->
+          Error (Printf.sprintf "runtime.toml read failed: %s" error)
+        | Eio.Io _ as exn ->
+          Error
+            (Printf.sprintf
+               "runtime.toml Eio read failed: %s"
+               (Printexc.to_string exn))
+      in
+      parse_read_text text
 
 (* The standalone source read the way the loader reads it, so a surface that
    reports which configuration is active cannot parse the file differently from
@@ -733,9 +739,10 @@ let load_detailed () =
   | Error msg -> Error (Invalid msg)
   | Ok None -> (
     let path = config_path () in
-    if not (Sys.file_exists path)
-    then Error Not_configured
-    else
+    match config_file_exists ~source:"voice config" path with
+    | Error msg -> Error (Invalid msg)
+    | Ok false -> Error Not_configured
+    | Ok true ->
       match load_standalone_file path with
       | Ok config -> Ok config
       | Error msg -> Error (Invalid msg))

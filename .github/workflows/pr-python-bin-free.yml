@@ -58,6 +58,7 @@ jobs:
             scripts/tests/test_package_exec_shim_notices.py \
             scripts/ci/tests/test_alphatex_native_scope.py \
             scripts/ci/tests/test_pr_first_run.py \
+            scripts/ci/tests/test_pr_opening_stack.py \
             scripts/ci/tests/test_pr_type_check_target.py \
             scripts/ci/tests/test_pr_source_changes.py \
             scripts/ci/tests/test_pr_targeted_suites.py \

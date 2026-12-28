@@ -10,14 +10,16 @@ The selector reads the same changed paths from a NUL-delimited file.
 The answer goes to stdout and the reason to stderr. Any git failure exits
 non-zero, so the job goes red instead of skipping a check.
 
-A native stack is checked once, at its top pull request:
+A native stack is checked at its top pull request. On a first opening the
+workflow can supply a newly registered top in place of an empty payload.
 
-  no stack in the payload   the files this pull request changes decide
+  no stack supplied         the files this pull request changes decide
   position < size           false; the top pull request checks the stack
   position == size          the files the whole stack changes decide
   stack of an unknown shape as if there were no stack
 
-Only "position < size" checks less than a pull request on its own would.
+If a lookup identifies a lower layer, this selector still uses its own
+diff. The workflow separately checks whether the top already covers it.
 """
 
 from __future__ import annotations
@@ -83,7 +85,9 @@ HIVE_CLI = "scripts/ci/hive-cli/"
 ROCQ_PROOFS = "proofs/"
 ROCQ_TESTS = "scripts/ci/tests/test_rocq_"
 ROCQ_EXTRACTIONS = ("_laws.ml", "_laws.mli")
-CHECK_DEFINITIONS = (".github/workflows/pr-type-check.yml", "scripts/ci/pr_source_changes.py")
+CHECK_DEFINITIONS = (
+    ".github/workflows/pr-type-check.yml", "scripts/ci/pr_source_changes.py", "scripts/ci/pr_opening_stack.py",
+)
 # The binary-free workflow exercises installer and CI scripts, radio fixtures,
 # proof tooling, the sandbox compiler pin and generated TUI GraphQL queries.
 # Its OCaml inputs are the generated queries, not every module in the tree.

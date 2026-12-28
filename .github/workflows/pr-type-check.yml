@@ -197,7 +197,10 @@ jobs:
       contents: read
       # Look up other jobs for optional tests and lower-layer cleanup.
       actions: read
+      # Read the published layer order when the opened event predates registration.
+      pull-requests: read
     outputs:
+      opening_run: ${{ steps.opening.outcome == 'success' && steps.opening.outputs.run || '' }}
       # This is a concurrency key, never a reason to pass or skip a check.
       stack_compile: >-
         ${{ github.event_name == 'pull_request' && github.event.action == 'synchronize'
@@ -259,7 +262,8 @@ jobs:
                   and all(.workflow_runs[]; .head_sha == $head or .status == "completed"))')"
           echo "idle=$idle" >> "$GITHUB_OUTPUT"
 
-      # The filter needs no checkout or REST call. The file list is the difference between
+      # The filter needs no checkout. Only new branches targeting a feature
+      # branch may need to look up a just-registered stack. The file list is the difference between
       # the pull request's merge commit and its first parent (the base branch,
       # lower stack layers included), read with a blobless two-commit fetch:
       # about one second and one megabyte. A native stack is checked once, at
@@ -281,6 +285,11 @@ jobs:
           # Verify the top head. Log the direct base, which can already be
           # stale when GitHub builds the merge after a simultaneous push.
           EVENT_ACTION: ${{ github.event.action }}
+          NEW_LAYER: >-
+            ${{ github.event.action == 'opened' && github.run_attempt == '1'
+                && github.event.pull_request.head.repo.full_name == github.repository
+                && github.base_ref != 'main' && !startsWith(github.base_ref, 'release/')
+                && !startsWith(github.head_ref, 'release/') }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           STACK_JSON: ${{ toJSON(github.event.pull_request.stack) }}
@@ -337,6 +346,26 @@ jobs:
           git -C "$work" show "$GITHUB_SHA:scripts/ci/pr_source_changes.py" > "$decide"
           git -C "$work" show "$GITHUB_SHA:scripts/ci/dune_deps.py" > "$decider/dune_deps.py"
           git -C "$work" show "$GITHUB_SHA:scripts/ci/radio-pr.json" > "$decider/radio-pr.json"
+          # A late lookup can expand the top's comparison. It cannot turn
+          # this run into a skipped layer. Keep the direct diff until a
+          # matching comparison by the top is visible.
+          opening="$decider/pr_opening_stack.py"
+          if [[ "$NEW_LAYER" == true ]]; then
+            git -C "$work" show "$GITHUB_SHA:scripts/ci/pr_opening_stack.py" > "$opening"
+            if [[ "$STACK_JSON" == null || -z "$STACK_JSON" ]]; then
+              if found="$(python3 -I "$opening" lookup)"; then
+                if jq -e '.top' <<< "$found" > /dev/null; then
+                  if parent="$(git -C "$work" rev-parse "$GITHUB_SHA^1")" && [[ "$parent" != "$BASE_SHA" ]]; then
+                    STACK_JSON="$(jq -c .top <<< "$found")"
+                  fi
+                else
+                  jq -r 'select(.lower != null) | "lower_stack=\(.lower)"' <<< "$found" >> "$GITHUB_OUTPUT"
+                fi
+              else
+                echo "::warning::Cannot confirm stack membership. Checking this PR."
+              fi
+            fi
+          fi
           # Resolve and diff a stack base once. An incomplete decision must
           # fail this required job, since skipped checks satisfy the ruleset.
           python3 -I "$decide" --git-dir "$work" --remote origin --merge "$GITHUB_SHA" \
@@ -357,7 +386,20 @@ jobs:
               "binary_free=\(.binary_free|flag)",
               "dashboard_since=\(.dashboard_since|base)",
               "suite_since=\(.suite_since|base)"
-            ' >> "$GITHUB_OUTPUT"
+            ' > "$decider/selection"
+          cat "$decider/selection" >> "$GITHUB_OUTPUT"
+          if [[ "$NEW_LAYER" == true && "$STACK_JSON" != null && -n "$STACK_JSON" ]]; then
+            SINCE="$(sed -n 's/^suite_since=//p' "$decider/selection")" \
+              python3 -I "$opening" comparison >> "$GITHUB_OUTPUT" \
+              || echo "::warning::The stack comparison cannot be shared."
+          fi
+
+      - name: Compared stack ${{ steps.filter.outputs.comparison }}
+        if: steps.filter.outputs.comparison != ''
+        env:
+          SINCE: ${{ steps.filter.outputs.suite_since }}
+        run: |
+          printf 'Opening stack comparison from %s to %s.\n' "$SINCE" "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
 
       # The second thing this required job answers: if this pull request chooses
       # to add or edit optional changelog fragments under changelog.d/, are they
@@ -567,12 +609,34 @@ jobs:
             echo "::warning::could not tell whether another run tests this merge commit; testing it here"
           fi
 
+      # By the end of selection the top may already have compared all
+      # layer heads. Check once. A missing or failed lookup leaves every
+      # locally selected job in place.
+      - name: Look for the opening comparison at the top
+        id: opening
+        if: steps.filter.outputs.lower_stack != '' && steps.select.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LOWER_STACK: ${{ steps.filter.outputs.lower_stack }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          coverage="$(python3 -I "$RUNNER_TEMP/pr-source-changes/pr_opening_stack.py" coverage)"
+          if [[ "$coverage" =~ ^run=([0-9]+)$ ]]; then
+            printf 'The whole stack is checked in %s/%s/actions/runs/%s.\n' \
+              "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "${BASH_REMATCH[1]}" >> "$GITHUB_STEP_SUMMARY"
+            echo "$coverage" >> "$GITHUB_OUTPUT"
+          fi
+
   alphatex-native:
     # Only stack events always include Swift. Match the full job name in
     # pr_first_run.py so an ordinary web-only run cannot cover a stack.
     name: ${{ github.event.pull_request.stack.number && 'alphatex-stack' || 'alphatex-native' }}
     needs: changes
-    if: needs.changes.outputs.run_alphatex == 'true'
+    if: needs.changes.outputs.opening_run == '' && needs.changes.outputs.run_alphatex == 'true'
     uses: ./.github/workflows/alphatex-native.yml
     with:
       since: ${{ needs.changes.outputs.suite_since }}
@@ -586,7 +650,7 @@ jobs:
     # The lookup matches this name and the called test suite.
     name: targeted-ocaml ${{ needs.changes.outputs.suite_since }}
     needs: changes
-    if: needs.changes.outputs.run_targeted == 'true'
+    if: needs.changes.outputs.opening_run == '' && needs.changes.outputs.run_targeted == 'true'
     uses: ./.github/workflows/test.yml
     with:
       suite: ${{ needs.changes.outputs.suites }}
@@ -608,7 +672,7 @@ jobs:
     # which is exactly why `changes` must be required alongside this job
     # (see the header note): a red `changes` blocks the merge that a
     # skipped type-check alone would not.
-    if: needs.changes.outputs.src == 'true'
+    if: needs.changes.outputs.opening_run == '' && needs.changes.outputs.src == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
@@ -760,7 +824,7 @@ jobs:
     needs: [changes]
     # Skipped here, like `type-check`, so every pull request has the context
     # and the check can be required (see the 2026-12-18 header note).
-    if: needs.changes.outputs.rocq == 'true'
+    if: needs.changes.outputs.opening_run == '' && needs.changes.outputs.rocq == 'true'
     runs-on: ubuntu-24.04
     # Keep the PR limit. Only a manual dependency audit needs the second
     # phase that loads the compiled terms and asks Rocq for their owners.
@@ -925,7 +989,7 @@ jobs:
     # must leave the original dashboard result visible if it later fails.
     name: ${{ needs.changes.outputs.dashboard_elsewhere == 'true' && 'dashboard (duplicate)' || 'dashboard' }}
     needs: [changes]
-    if: needs.changes.outputs.dashboard_since != '' && needs.changes.outputs.dashboard_elsewhere != 'true'
+    if: needs.changes.outputs.opening_run == '' && needs.changes.outputs.dashboard_since != '' && needs.changes.outputs.dashboard_elsewhere != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -946,7 +1010,7 @@ jobs:
     # must leave the original design-engine result visible if it later fails.
     name: ${{ needs.changes.outputs.design_engine_elsewhere == 'true' && 'design-engine (duplicate)' || 'design-engine' }}
     needs: [changes]
-    if: needs.changes.outputs.design_engine == 'true' && needs.changes.outputs.design_engine_elsewhere != 'true'
+    if: needs.changes.outputs.opening_run == '' && needs.changes.outputs.design_engine == 'true' && needs.changes.outputs.design_engine_elsewhere != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:

@@ -322,6 +322,14 @@ const DesignShape: WireSchema<DesignPage> = Schema.Struct({
   next_offset: Offset,
 })
 
+// The names that the design engine can write inside the release folder.
+const ReleasedFileShape = Schema.Struct({
+  path: Schema.String.pipe(Schema.pattern(/^[\w-][\w.-]*(?:\/[\w-][\w.-]*)*$/)),
+  from: FromOne, bytes: Schema.NonNegativeInt, sha: Sha, text: Schema.Boolean,
+})
+export type ReleasedFile = typeof ReleasedFileShape.Type
+const ReleaseFilesShape = Schema.Struct({ tar: Sha, files: Schema.NonEmptyArray(ReleasedFileShape) })
+
 const PieceShape: WireSchema<Piece> = Schema.Struct({
   sha: Sha, type: Schema.NonEmptyString, bytes: FromOne, from: Schema.NonNegativeInt,
   base64: Schema.NonEmptyString, next: Offset,
@@ -417,6 +425,7 @@ const MixAppliedShape: WireSchema<MixApplied> = Schema.Struct({
 export interface Results {
   readonly board: FrontPage
   readonly design: DesignPage
+  readonly release_files: typeof ReleaseFilesShape.Type
   readonly picture: Piece
   readonly page: Piece
   readonly inspect: typeof Inspection.Type
@@ -435,6 +444,7 @@ export interface Results {
 export const readers: { readonly [K in keyof Results]: (raw: unknown) => Results[K] } = {
   board: Schema.decodeUnknownSync(FrontShape),
   design: Schema.decodeUnknownSync(DesignShape),
+  release_files: Schema.decodeUnknownSync(ReleaseFilesShape),
   picture: Schema.decodeUnknownSync(PieceShape),
   page: Schema.decodeUnknownSync(PieceShape),
   inspect: Schema.decodeUnknownSync(Inspection),

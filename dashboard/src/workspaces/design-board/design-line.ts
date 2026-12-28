@@ -33,7 +33,8 @@ interface ComparisonSide {
 export interface Readings {
   readonly board: { readonly offset?: number }
   readonly design: { readonly design: string; readonly offset?: number }
-  readonly picture: { readonly sha: string; readonly from?: number }
+  readonly release_files: { readonly design: string; readonly tar: string }
+  readonly picture: { readonly sha: string; readonly from?: number; readonly most?: number }
   readonly page: { readonly design: string; readonly draft: number; readonly from?: number }
   readonly inspect: { readonly design: string; readonly picture: string } & Omit<Word, 'say'>
   readonly compare: { readonly design: string; readonly frame: string; readonly before: ComparisonSide; readonly after: ComparisonSide }

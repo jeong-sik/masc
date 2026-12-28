@@ -58,7 +58,18 @@ function bytesOf(base64: string): Uint8Array<ArrayBuffer> | null {
   return bytes
 }
 
-async function sha256(file: Blob): Promise<string> {
+/** Offsets, including next, are always relative to the whole stored file. */
+export function pieceAt(piece: Piece, sha: string, offset: number): Uint8Array<ArrayBuffer> | null {
+  const { from, bytes, base64, next } = piece
+  if (piece.sha !== sha || from !== offset) return null
+  const part = bytesOf(base64)
+  if (part === null || part.length === 0) return null
+  const end = from + part.length
+  if (next === undefined ? end !== bytes : next !== end || end >= bytes) return null
+  return part
+}
+
+export async function sha256(file: Blob): Promise<string> {
   const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', await file.arrayBuffer()))
   return Array.from(hash, byte => byte.toString(16).padStart(2, '0')).join('')
 }
@@ -127,11 +138,10 @@ export function openShelf(line: Line, decode: (file: Blob) => Promise<Opened> = 
 
   function take(sha: string, file: Coming, reply: Reply<Piece>): void {
     if (!reply.ok) { settle(sha, { kind: 'failed', say: reply.error }); return }
-    const { from, bytes, base64, next, type } = reply.value
-    const part = bytesOf(base64)
-    const got = file.got + (part?.length ?? 0)
-    if (part === null || part.length === 0 || reply.value.sha !== sha || from !== file.got
-      || (next === undefined ? got !== bytes : next !== got || got >= bytes)) { settle(sha, broken); return }
+    const { bytes, next, type } = reply.value
+    const part = pieceAt(reply.value, sha, file.got)
+    if (part === null) { settle(sha, broken); return }
+    const got = file.got + part.length
     file.parts.push(part)
     file.got = got
     file.whole = next === undefined

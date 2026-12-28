@@ -11,6 +11,7 @@
 import { activeWorkspaceId, authSession, canAccessAdmin, canAccessMemberWorkspace, sessionEpoch, workspaceTargets } from '../../core/auth'
 import { extractObserverTopics, subscribeObserverFrames } from '../../core/observer'
 import type { FetchReason } from '../../core/resource-cache'
+import { savedUiLanguage, userPrefs } from '../../lib/user-prefs'
 import { navigate } from '../../routes/router'
 import { activeOverlay, closeActiveOverlay } from '../shell-state'
 import { listenForWorkerOpens, notificationScope, setPushOpener, syncPushPermission, workspaceReceivesPush } from './push'
@@ -18,6 +19,7 @@ import { clearShellNotifications } from './store'
 import { leadWaitNotices } from './notice-lead'
 import { watchWaitingNotifications } from './waiting'
 import { forgetDroppedSubscription } from './web-push-device'
+import { sharePushLanguage } from './push-language'
 
 type NotificationEngine = typeof import('./engine')
 export type NotificationFeedKey = import('./engine').NotificationFeedKey
@@ -83,6 +85,7 @@ export function refreshShellNotifications(
 }
 
 export function installShellNotifications(): () => void {
+  const stopLanguage = userPrefs.subscribe(() => { void sharePushLanguage(savedUiLanguage) })
   const stopWorkerOpens = listenForWorkerOpens()
   const stopLead = leadWaitNotices()
   const waiting = watchWaitingNotifications()
@@ -170,6 +173,7 @@ export function installShellNotifications(): () => void {
   void refreshShellNotifications('mount')
 
   return () => {
+    stopLanguage()
     stopWorkerOpens()
     stopLead()
     unsubscribeDevices()

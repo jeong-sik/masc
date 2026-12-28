@@ -860,6 +860,9 @@ let () =
       "invitation", [
         station "a guest who received the preview is not invited again" Radio_invitation_cases.preview_received;
         station "a pending preview moves to the cue only once" Radio_invitation_cases.preview_moved;
+        station "no connected output preserves the original guest" Radio_invitation_cases.no_line;
+        station "a guest declined before the question aired" Radio_invitation_cases.early_decline;
+        station "a different speaker cannot be announced as the guest" Radio_invitation_cases.changed_speaker;
         station "the answer and its notice commit together" Radio_invitation_cases.guest_answer;
         station "only the guest on the verified line can continue" Radio_invitation_cases.delivery;
         station "disconnects preserve receipts and speaker changes invalidate them" Radio_invitation_cases.answer;

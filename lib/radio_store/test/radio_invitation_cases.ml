@@ -47,10 +47,13 @@ let deliver_event db (notice : Signal.kept) event =
 
 let lines outputs : Notices.lines = { outputs; returns = Fun.const None }
 
+let private_prompt = "A quiet conversation"
+let private_words = "A private answer"
+
 let queued db =
   Recap.voice db ~thread ~panel:false "question" 95.;
   let asked = write db (fun writer ->
-    Panel.ask writer ~question:"question" ~guest ~prompt:"Private question" ~review:false ~at:96.) in
+    Panel.ask writer ~question:"question" ~guest ~prompt:private_prompt ~review:false ~at:96.) in
   asked.ask.ak_id
 
 let ask_now ?(current = true) ?(usable = true) db outputs at =
@@ -64,8 +67,12 @@ let only_preview db =
   | notices -> Alcotest.failf "expected one preview, got %d" (List.length notices)
 
 let no_prompt (notice : Signal.kept) =
-  let keys = List.map fst notice.payload in
-  Alcotest.(check bool) "no private prompt" false (List.mem "prompt" keys || List.mem "text" keys)
+  let rec private_content : Yojson.Safe.t -> bool = function
+    | `String text -> text = private_prompt || text = private_words
+    | `Assoc fields -> List.exists (fun (_, value) -> private_content value) fields
+    | `List values -> List.exists private_content values
+    | `Int _ | `Intlit _ | `Float _ | `Bool _ | `Null -> false in
+  Alcotest.(check bool) "no private prompt or answer" false (private_content (`Assoc notice.payload))
 
 let preview_received db =
   let ask = queued db in
@@ -103,10 +110,51 @@ let preview_moved db =
   check "a reconnected guest gets no duplicate" false (ask_now db [panel] 100.);
   Alcotest.(check string) "one pending delivery" cue.id (next db).id
 
+let no_line db =
+  let ask = queued db in
+  Recap.air db "question" 1 98.;
+  Alcotest.(check bool) "record even without a live wire" true (ask_now db [] 99.);
+  let notice = next db in
+  Alcotest.(check string) "the missing line still belongs to the guest" panel notice.binding;
+  Alcotest.(check (option string)) "same invitation" (Some ask) (Signal.text_in notice.payload "ask_id");
+  Alcotest.(check bool) "do not also create a shared call" false (ask_now db [Signal.cue] 100.);
+  Alcotest.(check string) "keep one pending notice" notice.id (next db).id
+
+let early_decline db =
+  let ask = queued db in
+  let posted = write db (fun writer ->
+      let open Result.Syntax in
+      let* recorded = Panel.decide writer ask (Panel.Declines "not_available") ~at:97. in
+      if not recorded then Error "an open invitation must take a decision"
+      else Notices.answered writer station (lines [Signal.cue]) ~ask ~at:97.) in
+  Alcotest.(check bool) "tell the presenter" true posted;
+  let cue = next db in
+  no_prompt cue;
+  Alcotest.(check string) "shared notice" Signal.cue cue.binding;
+  Alcotest.(check bool) "decided before airtime" true (Signal.says cue.payload "prepared");
+  Alcotest.(check (option string)) "decision" (Some "decline") (Signal.text_in cue.payload "decision");
+  Alcotest.(check (option string)) "reason" (Some "not_available") (Signal.text_in cue.payload "reason");
+  let mic = ok (Radio_station.Text.port "mic" "host") in
+  Alcotest.(check bool) "no second notice on the host line" false
+    (write db (fun writer -> Notices.answered writer station (lines [mic]) ~ask ~at:98.));
+  Recap.air db "question" 1 99.;
+  Alcotest.(check bool) "no invitation follows a decision" false (ask_now db [panel] 100.)
+
+let changed_speaker db =
+  let ask = queued db in
+  Recap.air db "question" 1 98.;
+  Recap.answer db ~thread ask "answer" 99.;
+  Radio_script_cases.change db "UPDATE segments SET speaker='other' WHERE id='answer'" [];
+  let post = Database.transaction db (fun writer ->
+      Notices.answered writer station (lines [Signal.cue]) ~ask ~at:100.) in
+  Alcotest.(check bool) "the other guest did not answer" true (Result.is_error post);
+  Alcotest.(check bool) "no decision attributed to another speaker" true (due db = [])
+
 let guest_answer db =
   let ask = queued db in
   Recap.air db "question" 1 98.;
   Recap.voice db ~thread ~panel:true "answer" 99.;
+  Radio_script_cases.change db "UPDATE segments SET text=? WHERE id='answer'" [Addon_database.text private_words];
   let mic = ok (Radio_station.Text.port "mic" "host") in
   let answer writer =
     let open Result.Syntax in

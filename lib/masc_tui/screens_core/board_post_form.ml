@@ -10,8 +10,10 @@ let title ~lang state =
          Say.make ~ko:"첨부 있음 · 게시 보류" ~en:"Files attached · Posting paused"
      | Model.Direct_draft ->
          Say.make ~ko:"지정 글 · @수신자" ~en:"Direct post · @recipients"
-     | Model.Direct_review _ ->
-         Say.make ~ko:"지정 글 · 수신자 확인" ~en:"Direct post · Check recipients")
+     | Model.Direct_review (Model.Confirm_readers _) ->
+         Say.make ~ko:"지정 글 · 수신자 확인" ~en:"Direct post · Check recipients"
+     | Model.Direct_review (Model.Check_submission _) ->
+         Say.make ~ko:"지정 글 · 게시 여부 확인" ~en:"Direct post · Check publication")
 
 let keys ~lang (modal : Model.inline_modal_state) =
   Say.resolve lang
@@ -24,9 +26,12 @@ let keys ~lang (modal : Model.inline_modal_state) =
        | Model.Direct_draft ->
            Say.make ~ko:"[Enter] 수신자 확인 · [Tab] 이동 · [Ctrl+O] 전체 공개로 전환"
              ~en:"[Enter] Check readers · [Tab] Next · [Ctrl+O] Switch to workspace"
-       | Model.Direct_review _ ->
+       | Model.Direct_review (Model.Confirm_readers _) ->
            Say.make ~ko:"[Ctrl+P] 이 수신자에게 게시 · [Esc] 수정"
              ~en:"[Ctrl+P] Post to these readers · [Esc] Edit"
+       | Model.Direct_review (Model.Check_submission _) ->
+           Say.make ~ko:"[Ctrl+P] 게시 여부 확인 · [Ctrl+N] 새 초안 · [Esc] 닫기"
+             ~en:"[Ctrl+P] Check status · [Ctrl+N] New draft · [Esc] Close"
        | Model.Attachment_conflict _ ->
            Say.make ~ko:"[Esc] 취소 · [Ctrl+O] 전체 공개로 전환"
              ~en:"[Esc] Cancel · [Ctrl+O] Switch to workspace")

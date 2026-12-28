@@ -86,6 +86,7 @@ import { wordsFound, wordsOf } from '../../lib/match-words'
 import { ReposTab } from '../infra/repos-tab'
 import { GraphqlHivePanel } from '../runtime/graphql-hive-status-card'
 import { loadGraphqlHiveStatus, readGraphqlHiveStatus } from '../runtime/graphql-hive-status-read'
+import { PresetsTab } from '../runtime/presets-tab'
 import { PromptsTab } from '../runtime/prompts-tab'
 import { RuntimeConfigTab } from '../runtime/runtime-config-tab'
 import { loadRuntimeSettings, RUNTIME_SETTINGS_KEY, RUNTIME_TARGET, SETTINGS_READS } from './runtime-settings'
@@ -94,9 +95,9 @@ const HOME_ID = 'home'
 const HOME_TITLE = '한눈에 보기'
 
 /** Pages that list no setting of runtime.toml, so they wait for none. */
-const PAGES_WITHOUT_FIELDS: ReadonlySet<SettingsPageId | null> = new Set(['storage', 'prompts', 'file'])
+const PAGES_WITHOUT_FIELDS: ReadonlySet<SettingsPageId | null> = new Set(['storage', 'prompts', 'presets', 'file'])
 /** Pages that hold more than settings: cards, lists or an editor of their own. */
-const PAGES_WITH_A_PANEL: ReadonlySet<SettingsPageId> = new Set(['connectors', 'storage', 'repositories', 'prompts', 'file'])
+const PAGES_WITH_A_PANEL: ReadonlySet<SettingsPageId> = new Set(['connectors', 'storage', 'repositories', 'prompts', 'presets', 'file'])
 
 function memberPage(id: string) {
   return SETTINGS_MEMBER_PAGES.find((page) => page.subroute === id)
@@ -781,8 +782,10 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
       설정 파일의 키 이름 보기
     </button>
   `
-  // These two put their own actions beside the heading and have a search of their own.
-  const ownsHead = pageId === 'repositories' || pageId === 'prompts'
+  // A list beside what is picked from it, as tall as the window.
+  const fillsWindow = pageId === 'prompts' || pageId === 'presets'
+  // These draw the heading themselves and have a search of their own.
+  const ownsHead = pageId === 'repositories' || fillsWindow
   // Hive is one more place records go to. Its settings are written in the file alone, and this says how it goes.
   const showsHive = pageId === 'records' && !searching && !adminLocked
   // A file carries the settings of every page, so it stands only where all of them are looked at.
@@ -797,6 +800,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
       <${ReposTab} title=${pageTitle} actions=${openFields.length > 0 && !searching && keyPathToggle}
         onRefresh=${() => loadSchema('manual')} onInspect=${props.onInspect} />`
     : pageId === 'prompts' ? html`<${PromptsTab} title=${pageTitle} />`
+    : pageId === 'presets' ? html`<${PresetsTab} title=${pageTitle} />`
       : pageId === 'connectors' ? html`
         <${ConnectorsPanel}
           connector=${routeQuery.connector}
@@ -813,7 +817,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     <div
       ref=${shellRef}
       className="set-shell"
-      data-fill=${!searching && pageId === 'prompts' ? 'true' : undefined}
+      data-fill=${!searching && fillsWindow ? 'true' : undefined}
       data-testid="settings-workspace"
       data-resizable=${hasMenu ? 'true' : undefined}
       data-alone=${isUnderModels ? 'true' : undefined}

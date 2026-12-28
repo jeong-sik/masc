@@ -273,7 +273,7 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
       expect(pages).toEqual([...menu.slice(1), ...(role === 'admin' ? SCREENS_OF_OTHER_MENUS.map(({ title }) => title.ko) : [])])
       // The home is the list of pages, so it has no second one beside it.
       expect(container.querySelector('.set-nav-btn')).toBeNull()
-      const memberPages: readonly string[] = ['connectors', 'repositories', 'prompts']
+      const memberPages: readonly string[] = ['connectors', 'repositories', 'prompts', 'presets']
       expect(menu.slice(1)).toEqual(SETTINGS_PAGES.filter(({ id }) => role === 'admin' || memberPages.includes(id)).map(({ title }) => title.ko))
     },
   )

@@ -48,7 +48,7 @@ function RuntimeLine({ runtime }: { runtime: RuntimeOutcome }) {
       const idleJobs = idleJobsNotice(registry)
       return html`
         <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)' }}>
-          <div style=${noteStyle}>runtime.toml의 배정과 내부 작업을 바꿨습니다.</div>
+          <div style=${noteStyle}>Keeper마다 쓰는 순서와 내부 작업을 바꿨습니다.</div>
           ${runtime.comments_lost && html`<div style=${{ ...noteStyle, color: 'var(--warn-fg)' }}>다시 쓴 설정 안에 있던 주석은 파일에서 사라졌습니다. 되돌려도 돌아오지 않습니다.</div>`}
           ${commit.durability === 'unconfirmed' && html`<div style=${{ ...noteStyle, color: 'var(--warn-fg)' }}>디스크에 남았는지 확인하지 못했습니다: ${commit.durability_detail}</div>`}
           ${commit.warnings.map(w => html`<div key=${w.code} style=${{ ...noteStyle, color: 'var(--warn-fg)' }}>${w.code}: ${w.detail}</div>`)}
@@ -60,14 +60,15 @@ function RuntimeLine({ runtime }: { runtime: RuntimeOutcome }) {
   }
 }
 
+/** Whether the texts MASC ships, which a prompt nobody changed uses, are still those of the day it was saved. */
 export function DefaultPromptsLine({ defaults }: { defaults: DefaultPrompts }) {
   switch (defaults.status) {
     case 'unknown':
-      return html`<${Chip} tone="neutral" title="이 프리셋은 저장할 때 기본 텍스트의 해시를 남기지 않았습니다">기본 텍스트 기록 없음</${Chip}>`
+      return html`<${Chip} tone="neutral" title="이 프리셋은 저장할 때 MASC의 기본 글을 적어 두지 않았습니다">기본 글이 바뀌었는지 모름</${Chip}>`
     case 'matches':
-      return html`<${Chip} tone="ok" title="저장한 뒤 기본 프롬프트 텍스트가 바뀌지 않았습니다">기본 텍스트 그대로</${Chip}>`
+      return null
     case 'differs':
-      return html`<${Chip} tone="warn" title=${defaults.changes.map(c => c.key).join(', ')}>기본 텍스트 ${defaults.changes.length}개 바뀜</${Chip}>`
+      return html`<${Chip} tone="warn" title=${defaults.changes.map(c => c.key).join(', ')}>저장한 뒤 MASC의 기본 글 ${defaults.changes.length}개가 바뀜</${Chip}>`
   }
 }
 
@@ -94,16 +95,16 @@ export function RestoreReportView({ report, onDismiss }: { report: RestoreReport
         <button type="button" className="btn-ghost btn-compact" onClick=${onDismiss}>닫기</button>
       </div>
       <div style=${noteStyle}>
-        복원 전 상태는 <span className="mono">${report.autosave}</span> 프리셋에 있습니다. 그 프리셋을 복원하면 프롬프트 override, Runtime 배정, 내부 작업은 되돌아갑니다.
-        Keeper instructions는 그 프리셋에 있는 것만 다시 씁니다.
+        복원 전 상태는 <span className="mono">${report.autosave}</span> 프리셋에 있습니다. 그 프리셋을 복원하면 모델 순서, 내부 작업, 공유 프롬프트는 되돌아갑니다.
+        Keeper 지시문은 그 프리셋에 있는 것만 다시 씁니다.
       </div>
-      <${Part} title="프롬프트 override" when="바로 적용됩니다." part=${report.prompt_overrides} />
-      <${Part} title="Keeper instructions" when="각 Keeper를 다시 올릴 때 적용됩니다." part=${report.instructions} />
+      <${Part} title="공유 프롬프트" when="바로 적용됩니다." part=${report.prompt_overrides} />
+      <${Part} title="Keeper 지시문" when="각 Keeper를 다시 켤 때 적용됩니다." part=${report.instructions} />
       <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)' }}>
-        <strong style=${{ fontSize: 'var(--fs-13)' }}>Runtime 배정 · 내부 작업</strong>
+        <strong style=${{ fontSize: 'var(--fs-13)' }}>모델 순서 · 내부 작업</strong>
         <${RuntimeLine} runtime=${report.runtime} />
       </div>
-      <div><${DefaultPromptsLine} defaults=${report.default_prompts} /></div>
+      ${report.default_prompts.status !== 'matches' && html`<div><${DefaultPromptsLine} defaults=${report.default_prompts} /></div>`}
     </div>
   `
 }

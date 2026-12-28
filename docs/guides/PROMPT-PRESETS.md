@@ -16,10 +16,11 @@ not registered here, which a preset from another server may name.
 
 ## Dashboard
 
-Open **Settings → Shared prompts**. **Saved prompt settings** lists actual saved
-snapshots; the separate assembly-stage filter changes which prompt rows you see.
-Choose a saved snapshot to inspect its affected settings and compare it with the
-current configuration. Expand the settings list for individual names.
+Open **Settings → Saved models & instructions (presets)**, at `#/settings/presets`.
+The Models screen and the shared prompts link to it. Choose a preset to see which
+models, internal jobs, instructions and shared prompts it holds, and how its
+prompts differ from the ones in force. The page also says which of them a restore
+takes away.
 
 To save, enter a new name and an optional description. An existing name is
 rejected atomically, including when another client creates it after your list

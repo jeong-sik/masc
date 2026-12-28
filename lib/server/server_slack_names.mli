@@ -47,10 +47,13 @@ val user_directory :
   clock:_ Eio.Time.clock -> fetch:(user_id:string -> Slack_user_directory.profile_result) ->
   Slack_user_directory.t
 
-val learn_channel_names :
-  sw:Eio.Switch.t -> clock:_ Eio.Time.clock -> keeper_name:string -> team_id:string ->
-  bot_token:string -> unit
-
-val learn_usergroup_names :
-  sw:Eio.Switch.t -> clock:[> float Eio.Time.clock_ty ] Eio.Resource.t -> base_dir:string ->
-  keeper_name:string -> bot_token:string -> unit
+val open_directories :
+  sw:Eio.Switch.t -> base_dir:string -> keeper_name:string ->
+  checked:Server_slack_open_call.checked_bot ->
+  fetch_page:(types:Slack_rest_client.conversation_type -> cursor:string option ->
+    (Slack_rest_client.users_conversations_ok, Slack_rest_client.error) result) ->
+  fetch_groups:(unit -> (Slack_rest_client.usergroup list, Slack_rest_client.error) result) ->
+  unit
+(** On app open, fetch only the directories covered by the verified bot
+    token's grants. A missing header skips these optional reads. The local
+    channel cache still has the lifetime of the app's switch. *)

@@ -2321,8 +2321,7 @@ describe('a new post', () => {
 
     const secondId = submissionId(1)
     expect(secondId).not.toBe(firstId)
-    // The fixture holds the resolution for one request at a time.
-    board.directRecipients = ['alice', 'bob']
+    board.directRecipients = ['carol']
     write(title(), 'For @a-team')
     const check = await recover()
     press(check)
@@ -2336,7 +2335,6 @@ describe('a new post', () => {
     expect(board.posts).toHaveLength(3)
     expect(board.posts).toContain(first)
     if (secondReply === 'lost') {
-      board.directRecipients = ['bob', 'carol']
       openForm()
       press(list().getByRole('radio', { name: '지정한 수신자' }))
       write(title(), 'Second @a-team')

@@ -852,7 +852,10 @@ let () =
         station "an answer must match the revision accepted in review" Radio_invitation_cases.reviewed ];
       "script material", [ station "the submission still matches the recording" test_submitted_recording;
                            station "a citation belongs to one authorised revision" test_script_citation ];
-      "scripts", [ station "a second invitation for the same revision" Radio_script_cases.reinvitation;
+      "scripts", [ station "only the invited editor reads a still shared answer" Radio_review_cases.consent;
+                   station "neither the invitation nor the answer can be substituted" Radio_review_cases.replacement;
+                   station "a quoted exchange and a private queued answer" Radio_review_cases.broadcast;
+                   station "a second invitation for the same revision" Radio_script_cases.reinvitation;
                    station "lost, refused and recalled invitations" Radio_script_cases.retry;
                    station "feedback expires when the author revises" Radio_script_cases.revision;
                    station "a guest receives feedback on the original panel line" Radio_script_cases.guest ];

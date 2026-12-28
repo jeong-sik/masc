@@ -38,8 +38,10 @@ val with_sender_team :
     deadline. A display lookup can only use the time still available. *)
 
 val channel_for_display :
-  clock:_ Eio.Time.clock -> app:Server_slack_gateway_app.gateway_app -> channel_id:string ->
+  clock:_ Eio.Time.clock -> (timeout_sec:float -> Slack_rest_client.conversation_info_ok option) ->
   Slack_rest_client.conversation_info_ok option
+(** Start a channel lookup only if some time remains. The HTTP request
+    and the watcher both receive the remaining time. *)
 
 val user_directory :
   clock:_ Eio.Time.clock -> fetch:(user_id:string -> Slack_user_directory.profile_result) ->

@@ -87,12 +87,10 @@ let read_seconds () =
   | None -> Env_config_slack.read_before_ack_sec ()
 ;;
 
-let channel_for_display ~clock ~(app : Server_slack_gateway_app.gateway_app) ~channel_id =
+let channel_for_display ~clock read =
   let timeout_sec = read_seconds () in
-  let reply = read_within ~clock ~seconds:timeout_sec (fun () ->
-    Slack_rest_client.conversations_info ~clock ~timeout_sec ~token:app.bot_token ~channel_id ())
-  in
-  Option.bind reply Result.to_option
+  read_within ~clock ~seconds:timeout_sec (fun () -> read ~timeout_sec)
+  |> Option.join
 ;;
 
 (* The writer's own workspace, asked of Slack when a person's message or

@@ -41,16 +41,16 @@ let a_linked_writer_whose_message_names_no_workspace_reaches_a_turn () =
   check int "one turn" 1 !(rig.turns)
 ;;
 
+let app_mention ~ts ~sender_team_id =
+  Gw.App_mention
+    { channel_id = Rig.channel; thread_ts = None; user_id = linked; user_name = None
+    ; text = "look at this"; blocks = Slack_block_text.none
+    ; ts; bot_id = None; files = []; team_id = Some Rig.host_team; sender_team_id }
+;;
+
 let a_mention_that_names_no_workspace_gets_it_too () =
   Rig.with_rig @@ fun rig ->
-  let mention =
-    Gw.App_mention
-      { channel_id = Rig.channel; thread_ts = None; user_id = linked; user_name = None
-      ; text = "look at this"
-      ; blocks = Slack_block_text.none
-      ; ts = "1710000000.000403"; bot_id = None; files = []; team_id = Some Rig.host_team
-      ; sender_team_id = None }
-  in
+  let mention = app_mention ~ts:"1710000000.000403" ~sender_team_id:None in
   check (option string) "users.info named the workspace" (Some Rig.team)
     (sender_team (resolved rig (Some rig.user_directory) mention))
 ;;
@@ -158,6 +158,33 @@ let display_names_share_the_time_left_for_a_message () =
     (Some (Rig.display_name linked)) (rig.remembered linked)
 ;;
 
+let an_app_mention_cannot_start_a_late_channel_read () =
+  Rig.with_rig ~on_lookup:(pause_once (ref true)) @@ fun rig ->
+  let clock = rig.clock and user_directory = rig.user_directory in
+  let calls = ref 0 in
+  let read ~timeout_sec =
+    incr calls;
+    check bool "a positive HTTP timeout" true (timeout_sec > 0.);
+    Some { Slack_rest_client.channel_id = Rig.channel; channel_name = Some "updates"; is_im = Some false }
+  in
+  let label ts =
+    let event = app_mention ~ts ~sender_team_id:(Some Rig.team) in
+    match Server_slack_names.with_sender_team ~clock ~user_directory event (fun ev ->
+      ignore (Server_slack_names.resolve_event_identity ~user_directory ev : Gw.slack_event);
+      Ok (Server_slack_names.channel_for_display ~clock read))
+    with
+    | Ok (Some info) -> info.channel_name
+    | Ok None -> None
+    | Error (Gw.Retryable_refusal detail) -> fail detail
+  in
+  check (option string) "only the ID when the author used the time" None
+    (label "1710000000.000413");
+  check int "no HTTP request" 0 !calls;
+  check (option string) "the next event can read its channel" (Some "updates")
+    (label "1710000000.000414");
+  check int "one channel lookup" 1 !calls
+;;
+
 let cases =
   [ test_case "a linked writer whose message names no workspace reaches a turn" `Quick
       a_linked_writer_whose_message_names_no_workspace_reaches_a_turn
@@ -176,5 +203,7 @@ let cases =
       a_missing_workspace_still_needs_an_answer
   ; test_case "a message shares one deadline across author and mentions" `Quick
       display_names_share_the_time_left_for_a_message
+  ; test_case "a mention shares its author's remaining time with the channel" `Quick
+      an_app_mention_cannot_start_a_late_channel_read
   ]
 ;;

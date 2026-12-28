@@ -376,12 +376,12 @@ let test_runtime_fields_report_their_value_state () =
         else "missing")
     in
     Alcotest.(check (option string))
-      "a shipped provider written with another name"
-      (Some "written_unlike_shipped")
+      "a known client still belongs to the workspace that configured it"
+      (Some "written_unshipped")
       (state_of "providers.codex.display-name");
     Alcotest.(check (option string))
-      "it carries the name this build ships"
-      (Some "\"Codex\"")
+      "removing the account does not restore a shipped Codex name"
+      (Some "null")
       (shipped_of "providers.codex.display-name");
     Alcotest.(check (option string))
       "a connector key written differently carries the shipped value"

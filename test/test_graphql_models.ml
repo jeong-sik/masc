@@ -1585,6 +1585,7 @@ let test_a_new_workspace_waits_for_its_first_model () =
   let nothing_wrong = [ `Bool false; `Null; `Null ] in
   let fresh = settings config in
   check (list json) "nothing runs, and nothing is wrong" nothing_wrong (file_state fresh);
+  check (list json) "no service is connected yet" [] (fresh |> member "services" |> to_list);
   check (list string) "there is no order" [] (orders_of fresh);
   check json "and no default" `Null (member "defaultOrder" fresh);
   (* A limit alone does not make a job run. *)
@@ -1610,12 +1611,16 @@ let test_a_new_workspace_waits_for_its_first_model () =
       []);
   let connected = settings config in
   check (list json) "an account alone starts nothing" nothing_wrong (file_state connected);
-  let account =
-    match connected |> member "accounts" |> to_list with
-    | [ account ] -> account |> member "name" |> to_string
-    | accounts -> failf "%d accounts" (List.length accounts)
+  let service =
+    match connected |> member "services" |> to_list with
+    | [ service ] ->
+      check (list string) "only the account just connected belongs to the service"
+        [ "Study PC" ]
+        (service |> member "accounts" |> to_list
+         |> List.map (fun account -> account |> member "label" |> to_string));
+      Runtime_service.of_name (service |> member "name" |> to_string)
+    | services -> failf "expected one service, got %d" (List.length services)
   in
-  let service = Runtime_service.of_name account in
   saved ~config_path (fun ~runtime_config_path ~expected_source_revision ->
     Runtime_models_commit.edit_models
       ~runtime_config_path

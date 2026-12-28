@@ -8,7 +8,7 @@ import { rereadMountedViews } from '../../core/observer'
 import { html } from '../../lib/html'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { ScheduleNotesPanel } from './schedule-notes-panel'
-import { readNotesPage } from './schedule-notes'
+import { confirmsScheduleNote, readNotesPage } from './schedule-notes'
 
 const target = { schedule_id: 'meeting', expected_schedule_instance_id: 'm1' }
 const earlier = {
@@ -90,13 +90,38 @@ it('reads byte-limited pages using the exclusive anchor and offers no write in a
   expect(calls.every(c => c.name === 'masc_schedule_notes_list')).toBe(true)
 })
 
+it('keeps a blank note as the page boundary and shows the readable notes on both sides', async () => {
+  const blank = { ...recent, author_id: 'handoff', body: '　\u00a0\ufeff' }
+  const newest = { ...latest, total_count: 3, notes: [blank, added] }
+  respond = call => ({ data: call.arguments.before_note_id === '2' ? { ...oldest, total_count: 3 } : newest })
+  const view = openPanel()
+  await view.findByText('Next step')
+  const rows = view.getAllByRole('article')
+  expect(rows).toHaveLength(2)
+  expect(rows[1]?.textContent).toContain('handoff')
+  expect(rows[1]?.querySelector('time')?.getAttribute('datetime')).toBe(new Date(recent.created_at * 1000).toISOString())
+  expect(view.getByRole('note').closest('article')).toBe(rows[1])
+  expect(view.getByText('전체 3건')).toBeTruthy()
+  expect(confirmsScheduleNote({ ...saved, note: blank }, 'meeting', blank.body)).toBe(false)
+  fireEvent.click(view.getByRole('button', { name: '이전 메모 보기' }))
+  await view.findByText(earlier.body)
+  expect(calls[1]?.arguments).toEqual({ ...target, before_note_id: '2' })
+  expect(view.queryByRole('note')).toBeNull()
+  fireEvent.click(view.getByRole('button', { name: '최근 메모 다시 읽기' }))
+  await view.findByRole('note')
+  expect(calls[2]?.arguments).toEqual(target)
+  expect(calls.every(call => call.name === 'masc_schedule_notes_list')).toBe(true)
+})
+
 it('sends one append without claiming an author and rereads only after the matching receipt', async () => {
   const view = openPanel()
   await view.findByText(recent.body)
   const input = view.getByRole('textbox') as HTMLTextAreaElement
   const form = input.closest('form')!
-  fireEvent.change(input, { target: { value: '  ' } })
-  fireEvent.submit(form)
+  for (const value of ['  ', '　\u00a0\ufeff']) {
+    fireEvent.change(input, { target: { value } })
+    fireEvent.submit(form)
+  }
   expect(calls).toHaveLength(1)
   let finish!: (reply: Reply) => void
   respond = () => new Promise(resolve => { finish = resolve })
@@ -188,6 +213,11 @@ it('does not present a malformed or non-advancing page as history', () => {
     { ...latest, notes: [earlier, earlier] }, { ...latest, next_before_note_id: '1' },
     { ...latest, notes: [{ ...recent, created_at: Number.MAX_VALUE }] },
     { ...latest, notes: [{ ...recent, author_kind: 'other' }] },
+    { ...latest, notes: [{ ...recent, body: null }] },
+    { ...latest, notes: [{ ...recent, body: undefined }] },
+    { ...latest, notes: [{ ...recent, body: 5 }] },
+    { ...latest, notes: [{ ...recent, author_id: '　', body: '' }] },
+    { ...latest, notes: [{ ...recent, body: '' }], next_before_note_id: 'other' },
     { ...latest, notes: [{ ...recent, schedule_id: 'other' }] },
     { ...latest, notes: [] }, { ...latest, total_count: 1 },
   ]) expect(readNotesPage(page, 'meeting', null)).toBeNull()

@@ -1,6 +1,7 @@
 import { useRef, useState, type ChangeEvent, type SyntheticEvent } from 'react'
 import { authSession, canAccessMemberWorkspace, canWriteWorkspaceContent, isEpochCurrent } from '../../core/auth'
 import { useUnnamedReads } from '../../core/followed-reads'
+import { resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
 import { useLatestRead, useOneWrite } from '../../lib/use-request'
 import { scheduleTime, type ScheduleActorKind } from './schedule-observation'
@@ -131,7 +132,12 @@ export function ScheduleNotesPanel({ epoch, scheduleId, instance, current, canWr
         ${page?.notes.map(note => html`
           <article className="wk-schedule-prompt" key=${note.id}>
             <header className="wk-muted-sm">${authorLabel[note.kind]} · ${note.author} · <time dateTime=${note.createdAt}>${scheduleTime(note.createdAt)}</time></header>
-            <div>${note.body}</div>
+            ${note.body === null
+              ? html`<div className="wk-muted-sm" role="note">${resolveCopy({
+                  ko: '저장된 메모에 본문이 없습니다.',
+                  en: 'This saved note has no text.',
+                })}</div>`
+              : html`<div>${note.body}</div>`}
           </article>
         `)}
         ${page?.older && html`

@@ -77,13 +77,28 @@ async function sample(app, click) {
 
 async function wheel(page, target, amount) {
   await target.hover()
-  // A wheel can keep scrolling past the next two frames. For an overshoot
-  // measure at the requested edge, before a click can reveal the target.
-  const view = await target.evaluateHandle(node => ({ node, from: node.scrollTop }))
+  // Ignore scrolling caused by hover. A fractional distance to the edge
+  // can already round to zero while this wheel is still moving the list.
+  const view = await target.evaluateHandle((node, delta) => {
+    const controller = new AbortController()
+    const { signal } = controller
+    const motion = { node, from: node.scrollTop, settled: false, controller }
+    node.addEventListener('wheel', event => {
+      if (event.deltaY * delta <= 0) return
+      const edge = delta < 0 ? 0 : node.scrollHeight - node.clientHeight
+      // Scrolling outward at the edge produces no scrollend event.
+      if (motion.from === edge) motion.settled = true
+      else node.addEventListener('scrollend', () => {
+        motion.settled = (node.scrollTop - motion.from) * delta > 0
+      }, { signal })
+    }, { signal, capture: true, passive: true, once: true })
+    return motion
+  }, amount)
   try {
     await page.mouse.wheel(0, amount)
-    const reached = await page.waitForFunction(({ view: { node, from }, amount }) => {
+    const reached = await page.waitForFunction(({ view: { node, from, settled }, amount }) => {
       if (!node.isConnected) throw new Error('The scroller was replaced while scrolling')
+      if (!settled) return false
       const { scrollTop: top, clientHeight: height, scrollHeight: length } = node
       const end = length - height
       if (from + amount <= 0) return top === 0
@@ -93,7 +108,11 @@ async function wheel(page, target, amount) {
     await reached.dispose()
     return await view.evaluate(({ node }) => [node.scrollTop, node.clientHeight, node.scrollHeight])
   } finally {
-    await view.dispose()
+    try {
+      if (!page.isClosed()) await view.evaluate(({ controller }) => controller.abort())
+    } finally {
+      await view.dispose()
+    }
   }
 }
 

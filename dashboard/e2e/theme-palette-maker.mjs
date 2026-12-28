@@ -75,7 +75,10 @@ export async function draftPalette({ page, dialog, directory, size, capture }) {
       await new Promise(resolve => requestAnimationFrame(resolve))
       if (document.activeElement !== el) throw Error('Lost colour input focus')
       const { left, top } = el.getBoundingClientRect()
-      return { left, top }
+      // A delayed resize of the picture rows above the form can move
+      // the focused input or be hidden by scroll anchoring.
+      const list = el.closest('.dl-gallery').querySelector('.dl-pictures')
+      return { left, top, pictures: list.getBoundingClientRect().height }
     })
     const before = await position()
     const points = []
@@ -87,6 +90,7 @@ export async function draftPalette({ page, dialog, directory, size, capture }) {
       points.push(await position())
     }
     await capture(page, label + '-palette-contrast')
+    points.push(await position())
     await field.fill(file.action)
     await maker.locator('.dl-maker-sample').waitFor()
     assert.equal(await field.getAttribute('aria-invalid'), 'false')

@@ -2,7 +2,7 @@ import { meter, checkTuning } from './ascii-tab-values.mjs'
 import { durations } from './gp-rhythm.mjs'
 import { integer } from './gp-tree.mjs'
 import { minStrings, maxStrings } from './gp-transpose-instrument.mjs'
-import { writtenDuration } from './gp-beat-check.mjs'
+import { slideNeedsTarget, writtenDuration } from './gp-beat-check.mjs'
 import { checkArticulation } from './gp-voice-marks.mjs'
 
 // This is an explicitly pasted text fragment. Bound the input before
@@ -70,6 +70,7 @@ function voice(data) {
   checkTuning(data.tuning.map(() => ''), data.tuning, data.capo)
   list(data.bars, 1)
   let ties = new Map()
+  const linked = new Set()
   for (const bar of data.bars) {
     fields(bar, ['numerator', 'denominator', 'beats'])
     meter(bar.numerator, bar.denominator)
@@ -84,9 +85,16 @@ function voice(data) {
       if (beat.num === beat.den && beat.num !== 1) throw new Error('잇단음표 비율을 확인하세요.')
       ties = checkChord(beat, data, ties)
       checkArticulation(beat, data.tuning.length > 0, data.drums)
+      // Unlike a tie, a connection can cross attacks on other strings.
+      // It must reach another attack here, never one in the receiving song.
+      for (const { string, marks } of beat.notes) {
+        linked.delete(string)
+        if (marks.HopoOrigin || slideNeedsTarget(marks.SlideOut)) linked.add(string)
+      }
     }
   }
   if (ties.size) throw new Error('붙임줄의 마지막 음까지 함께 복사하세요.')
+  if (linked.size) throw new Error('슬라이드와 해머온·풀오프의 끝 음까지 함께 복사하세요.')
   return data
 }
 

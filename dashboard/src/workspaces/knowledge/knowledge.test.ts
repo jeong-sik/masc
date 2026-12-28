@@ -28,7 +28,10 @@ import { resetObserverStateForTests } from '../../core/observer'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
 import { resetTimeWindowForTests, setTimeWindow } from '../../core/time-window'
+import { MEMORY_JOB_PATH } from '../../routes/paths'
+import { navigate, resetRouterForTests } from '../../routes/router'
 import { normalizeWikiGraphqlFixture } from '../../test-support/wiki-graphql'
+import { memoryActAnswer } from '../../test-support/memory-act'
 import { makePlayerSession, makeSignedInSession } from '../../test-support/auth-session'
 import { renderInShell } from '../../test-support/relay-shell'
 import { claimChange, fakeWorldLog } from '../../test-support/world-log-graphql'
@@ -281,6 +284,7 @@ describe('workspaces/knowledge', () => {
     resetTimeWindowForTests('24h')
     resetAuthStateForTests()
     resetObserverStateForTests()
+    resetRouterForTests()
   })
 
   it('Artifacts reads a published document for a signed-in worker member', async () => {
@@ -833,8 +837,9 @@ describe('workspaces/knowledge', () => {
         return log.asked.at(-1)?.window === 'WINDOW_7D' ? new Promise(resolve => { failSevenDayRead = resolve }) : answer
       }
       if (url === '/api/v1/keepers/sangsu/memory/act' && init?.method === 'POST') {
-        actPosts.push({ url, body: JSON.parse(String(init.body)) })
-        return jsonResponse({ outcome: 'acted', store: 'open' })
+        const body: unknown = JSON.parse(String(init.body))
+        actPosts.push({ url, body })
+        return jsonResponse(memoryActAnswer(url, body, { store: 'open' }))
       }
       return jsonResponse({})
     }) as typeof fetch
@@ -884,19 +889,16 @@ describe('workspaces/knowledge', () => {
     for (const said of ['Port is 8935', 'sangsu', 'atlas', 'port-a']) expect(portA).toContain(said)
     for (const said of ['Port is 8080', 'dreamer', 'port-b']) expect(portB).toContain(said)
 
-    // Librarian Writers tab: 1-click resume & adopt fire exact POST /api/v1/keepers/sangsu/memory/act
-    const writersTab = [...container.querySelectorAll('button[role="tab"]')].find((b) =>
-      b.textContent?.includes('Librarian Writers'),
-    ) as HTMLButtonElement
-    writersTab.click()
+    // The memory job of each Keeper: trying again and taking the file as it is fire exact POST /api/v1/keepers/sangsu/memory/act
+    act(() => { navigate(MEMORY_JOB_PATH) })
     await flushUi(2)
 
-    const resumeBtn = [...container.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'resume') as HTMLButtonElement
+    const resumeBtn = [...container.querySelectorAll('button')].find((b) => b.textContent?.trim() === '다시 시도') as HTMLButtonElement
     resumeBtn.click()
     await flushUi()
     expect(actPosts[0]).toEqual({ url: '/api/v1/keepers/sangsu/memory/act', body: { action: 'resume' } })
 
-    const adoptBtn = [...container.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'adopt') as HTMLButtonElement
+    const adoptBtn = [...container.querySelectorAll('button')].find((b) => b.textContent?.trim() === '지금 파일 그대로 쓰기') as HTMLButtonElement
     adoptBtn.click()
     await flushUi()
     expect(actPosts[1]).toEqual({

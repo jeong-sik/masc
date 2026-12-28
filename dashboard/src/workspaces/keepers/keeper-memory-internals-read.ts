@@ -10,6 +10,7 @@ import { graphql } from 'relay-runtime'
 import type { KeeperMemoryInternalsReadQuery } from '../../__generated__/KeeperMemoryInternalsReadQuery.graphql'
 import { fetchRelaySnapshot, type FetchRelayQueryOptions } from '../../core/relay-environment'
 import type { ApiError } from '../../core/transport'
+import { memoryRecoveryAct, type MemoryRecoveryAct } from '../../lib/memory-recovery'
 import { err, ok, type Result } from '../../lib/result'
 import { isRecord } from '../../lib/type-guards'
 import type { KeeperMemoryInternalsLive } from './keeper-memory-graph-data'
@@ -75,6 +76,12 @@ function decodeKeeperMemoryInternals(
 ): Result<KeeperMemoryInternalsLive, ApiError> {
   const pendingMolt = pendingMoltOf(answer.librarianMolt.pendingMoltJson)
   if (!pendingMolt.ok) return pendingMolt
+  const availableActs: MemoryRecoveryAct[] = []
+  for (const name of answer.librarianMolt.availableActs) {
+    const act = memoryRecoveryAct(name)
+    if (act === null) return err(decodeFailed(`Memory OS 응답에 모르는 조치가 있습니다: ${name}`))
+    availableActs.push(act)
+  }
   const { compaction, canonicalTurns, memoryDigest, librarianMolt } = answer
   return ok({
     keeper: answer.keeper,
@@ -111,7 +118,7 @@ function decodeKeeperMemoryInternals(
       writer_state: librarianMolt.writerState ?? null,
       pending_molt: pendingMolt.value,
       pending_molt_categories: librarianMolt.pendingMoltCategories,
-      available_acts: librarianMolt.availableActs,
+      available_acts: availableActs,
     },
   })
 }

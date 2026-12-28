@@ -1,0 +1,119 @@
+/**
+ * How the job that picks what a Keeper remembers (`librarian_memory`) stands for each Keeper, the stuck ones first,
+ * and what an admin can do about one.
+ */
+
+import { KeeperBadge } from '../../components/keeper-badge'
+import { DataTable, type DataTableColumn } from '../../components/primitives/data-table'
+import { canManageWorkspaceContent } from '../../core/auth'
+import { resolveCopy, type BilingualCopy } from '../../lib/copy'
+import { html } from '../../lib/html'
+import { modelJobPath } from '../../routes/paths'
+import { jobWords, say } from '../models/words'
+import { SettingsLink } from '../settings/settings-link'
+import { MemoryActButtons, MemoryActPanel, stopWords, useMemoryActs, type MemoryActTarget } from './memory-acts'
+import { formatBytes, type LibrarianWriterRow, type LibrarianWriters, type MemoryWriterState } from './types'
+
+const JOB = 'librarian_memory'
+
+interface StateWords {
+  readonly words: BilingualCopy
+  readonly tone: 'ok' | 'idle' | 'warn' | 'err'
+  /** Where the row stands in the table: what waits for a person is first. */
+  readonly rank: number
+}
+
+function stateWords(state: MemoryWriterState): StateWords {
+  switch (state) {
+    case 'stopped': return { words: { ko: '멈춤', en: 'Stopped' }, tone: 'err', rank: 0 }
+    case 'refused_at_bottom': return { words: { ko: '모든 모델이 거절함', en: 'Refused by every model' }, tone: 'err', rank: 1 }
+    case 'resting': return { words: { ko: '적지 못해 다시 시도할 예정', en: 'Wrote nothing, will try again' }, tone: 'warn', rank: 2 }
+    case 'asking': return { words: { ko: '모델에 묻는 중', en: 'Asking a model' }, tone: 'ok', rank: 3 }
+    case 'booting': return { words: { ko: '아직 시작하지 않음', en: 'Not started yet' }, tone: 'idle', rank: 4 }
+    case 'idle': return { words: { ko: '대기', en: 'Waiting' }, tone: 'ok', rank: 5 }
+    case 'retired': return { words: { ko: '끝남', en: 'Ended' }, tone: 'idle', rank: 6 }
+  }
+}
+
+function State({ row }: { readonly row: LibrarianWriterRow }) {
+  const { words, tone } = stateWords(row.state)
+  return html`
+    <span className=${`kn-badge kn-badge--${tone}`}>${resolveCopy(words)}</span>
+    ${row.stopReason !== null && html`<p>${stopWords(row.stopReason)}</p>`}
+    ${row.snapshotFault !== null && html`<p>${say('기억 파일', 'Memory file')}: <span className="mono">${row.snapshotFault}</span></p>`}
+    ${row.snapshotSha !== null && html`<p>${say('기억 파일', 'Memory file')}: ${formatBytes(row.snapshotBytes)}</p>`}
+  `
+}
+
+function targetOf(row: LibrarianWriterRow): MemoryActTarget {
+  return {
+    keeper: row.keeper,
+    acts: row.availableActs,
+    file: row.snapshotSha === null ? { kind: 'absent' } : { kind: 'present', sha: row.snapshotSha },
+  }
+}
+
+/** Remounted for each session, so nothing of one is sent or shown in the next. */
+export function MemoryJobState({ writers, onActed }: {
+  /** `null` when this server does not run the job. */
+  readonly writers: LibrarianWriters | null
+  readonly onActed: () => Promise<unknown>
+}) {
+  const acts = useMemoryActs({ canAct: canManageWorkspaceContent, onActed })
+  const { name, about } = jobWords(JOB)
+  const columns: readonly DataTableColumn<LibrarianWriterRow>[] = [
+    {
+      id: 'keeper',
+      header: 'Keeper',
+      sortable: true,
+      sortValue: (row) => row.keeper,
+      cell: (row) => html`<${KeeperBadge} id=${row.keeper} portrait=${true} />`,
+    },
+    {
+      id: 'state',
+      header: say('상태', 'State'),
+      sortable: true,
+      sortValue: (row) => stateWords(row.state).rank,
+      cell: (row) => html`<${State} row=${row} />`,
+    },
+    ...(acts.mayAct ? [{
+      id: 'acts',
+      header: say('할 수 있는 일', 'What you can do'),
+      cell: (row: LibrarianWriterRow) => html`<${MemoryActButtons} acts=${acts} target=${targetOf(row)} />`,
+    }] : []),
+  ]
+
+  return html`
+    <section className="kn-section" aria-label=${resolveCopy(name)}>
+      <div className="kn-section-head">
+        <h3 className="kn-section-title">${resolveCopy(name)}</h3>
+        <div className="kn-chips">
+          ${writers === null
+            ? html`<span className="kn-badge kn-badge--idle">${say('이 서버에서 돌지 않음', 'Not run by this server')}</span>`
+            : html`
+              ${writers.errorCount > 0 && html`<span className="kn-badge kn-badge--err">${say('오류', 'Errors')} ${writers.errorCount}</span>`}
+              ${writers.warnCount > 0 && html`<span className="kn-badge kn-badge--warn">${say('경고', 'Warnings')} ${writers.warnCount}</span>`}
+            `}
+        </div>
+      </div>
+      <p className="flex flex-wrap gap-3">
+        ${about !== null && html`<span>${resolveCopy(about)}</span>`}
+        <a href=${`#${modelJobPath(JOB)}`}>${say('이 작업의 모델 바꾸기 →', 'Change the model of this job →')}</a>
+        <${SettingsLink} page="memory" section="made" />
+      </p>
+
+      <${MemoryActPanel} acts=${acts} />
+
+      ${writers !== null && html`
+        <${DataTable}
+          data=${writers.keepers}
+          columns=${columns}
+          getRowId=${(row: LibrarianWriterRow) => row.keeper}
+          initialSort=${{ id: 'state' }}
+          caption=${resolveCopy(name)}
+          emptyLabel=${say('아직 이 작업을 시작한 Keeper가 없습니다.', 'No Keeper has started this job yet.')}
+        />
+      `}
+    </section>
+  `
+}

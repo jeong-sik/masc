@@ -15,10 +15,12 @@ export function SettingsLink(props: {
   readonly icon?: ReactNode
   /** For a form that would lose what a person typed. */
   readonly newTab?: boolean
+  /** The page keeps things of its own rather than settings, so its name stands alone. */
+  readonly nameOnly?: boolean
 }) {
   if (!canAccessAdmin(authSession.value)) return null
   const title = props.section === undefined ? settingsPageTitle(props.page) : settingsSectionTitle(props.page, props.section)
-  const words = resolveCopy({ ko: `${title.ko} 설정`, en: `${title.en} settings` })
+  const words = resolveCopy(props.nameOnly ? title : { ko: `${title.ko} 설정`, en: `${title.en} settings` })
   return html`
     <a
       className=${props.className}

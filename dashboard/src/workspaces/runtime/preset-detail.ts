@@ -2,7 +2,7 @@
  * One preset, named rather than counted (`Query.preset`).
  *
  * - Each prompt override the preset holds is compared with the text in force
- *   now (the list the Prompts view already read). A restore sets
+ *   now (the list the page reads beside the presets). A restore sets
  *   the overrides exactly, so an override in force now that the preset does
  *   not hold is listed as one the restore clears. Until the list is read
  *   it says it cannot tell what the restore clears.
@@ -13,9 +13,9 @@
  *   `_autosave` preset it overwrites, and says what restoring `_autosave`
  *   does not undo (`Prompt_preset.restore`): keeper instructions are written
  *   only for the keepers that preset holds. It names the jobs whose settings
- *   it takes away, each with whether it runs from then on, and the Prompts
- *   view's unsaved drafts, which outlast the restore and would overwrite what
- *   it set if saved. Delete says it cannot be undone.
+ *   it takes away, each with whether it runs from then on, and the shared
+ *   prompts' unsaved drafts, which outlast the restore and would overwrite
+ *   what it set if saved. Delete says it cannot be undone.
  * - A restore sets the runtime assignments and the jobs of MASC to what the
  *   preset holds exactly, so their sections say what happens to a keeper or a
  *   job missing from it.
@@ -27,14 +27,17 @@ import { createTwoFilesPatch } from 'diff'
 import { graphql, useFragment } from 'react-relay'
 import { resourceCache, sessionEpoch } from '../../core'
 import { fetchRelayQuery } from '../../core/relay-environment'
+import { resolveCopy } from '../../lib/copy'
 import { decodeFailed, type ApiError } from '../../core/transport'
 import { err, ok, type Result } from '../../lib/result'
+import { jobWords } from '../models/words'
 import type { PresetDetailOverrides_catalog$key } from '../../__generated__/PresetDetailOverrides_catalog.graphql'
 import type { PresetDetailPrompt_prompt$key } from '../../__generated__/PresetDetailPrompt_prompt.graphql'
 import type {
   PresetDetailQuery,
   PresetDetailQuery$data,
 } from '../../__generated__/PresetDetailQuery.graphql'
+import { TimeAgo } from '../../components/common/time-ago'
 import { UnifiedDiffView } from '../../components/common/unified-diff'
 import { stepBody } from '../models/changes'
 import { Chip } from './prompt-chip'
@@ -280,7 +283,7 @@ export interface PresetDetailProps {
   readonly name: string
   /** The shared prompts as the page read them; `null` until it has. */
   readonly catalog: PresetDetailOverrides_catalog$key | null
-  /** Prompts with a draft the Prompts view has not saved. */
+  /** Shared prompts with a draft nobody saved yet. */
   readonly promptDrafts: readonly string[]
   readonly canEdit: boolean
   readonly busy: boolean
@@ -303,11 +306,18 @@ const preStyle = {
   overflowY: 'auto',
 } as const
 
-function Section({ title, count, children }: { title: string; count: number; children: unknown }) {
+function Section({ title, count, children, note }: {
+  title: string
+  count: number
+  children: unknown
+  /** Said whether the section holds something or not. */
+  note?: unknown
+}) {
   return html`
     <section className="wka-card" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)' }}>
       <h4 style=${{ margin: 0, fontSize: 'var(--fs-13)' }}>${title} (${count})</h4>
       ${count === 0 ? html`<div className="dtable-absent">없습니다.</div>` : children}
+      ${note}
     </section>
   `
 }
@@ -348,22 +358,24 @@ function Overrides({ preset, catalog }: { preset: PresetSnapshot; catalog: Prese
   const prompts = useFragment(overridesFragment, catalog)?.prompts
   const held = new Set(preset.prompt_overrides.map(o => o.key))
   const cleared = prompts?.filter(p => p.source === 'OVERRIDE' && !held.has(p.key)) ?? []
-  return html`
-    <${Section} title="프롬프트 override" count=${preset.prompt_overrides.length}>
-      ${preset.prompt_overrides.map(o => html`
-        <${Override} key=${o.key} override=${o} prompt=${prompts && (prompts.find(p => p.key === o.key) ?? null)} />
-      `)}
-    </${Section}>
+  const lost = html`
     ${prompts === undefined && html`
       <div role="status" data-testid="preset-clears-unknown" style=${{ ...noteStyle, color: 'var(--warn-fg)' }}>
-        지금 쓰는 override를 아직 읽지 못해서, 복원하면 어떤 override가 지워지는지 알 수 없습니다.
+        지금 쓰는 공유 프롬프트를 아직 읽지 못해서, 복원하면 어떤 글이 기본 글로 돌아가는지 알 수 없습니다.
       </div>
     `}
     ${cleared.length > 0 && html`
       <div role="status" data-testid="preset-clears" style=${{ ...noteStyle, color: 'var(--warn-fg)' }}>
-        복원하면 지금 쓰는 override ${cleared.length}개를 지우고 파일 텍스트로 돌아갑니다: <span className="mono">${cleared.map(p => p.key).join(', ')}</span>
+        복원하면 지금 쓰는 고친 글 ${cleared.length}개를 지우고 기본 글로 돌아갑니다: <span className="mono">${cleared.map(p => p.key).join(', ')}</span>
       </div>
     `}
+  `
+  return html`
+    <${Section} title="고친 공유 프롬프트" count=${preset.prompt_overrides.length} note=${lost}>
+      ${preset.prompt_overrides.map(o => html`
+        <${Override} key=${o.key} override=${o} prompt=${prompts && (prompts.find(p => p.key === o.key) ?? null)} />
+      `)}
+    </${Section}>
   `
 }
 
@@ -381,19 +393,8 @@ function stepWords(step: PresetStep): string {
 function Body({ show, catalog }: { show: PresetShow; catalog: PresetDetailOverrides_catalog$key | null }) {
   const { preset } = show
   return html`
-    <${Overrides} preset=${preset} catalog=${catalog} />
-    <${Section} title="Keeper instructions · 다시 올릴 때 적용" count=${preset.instructions.length}>
-      ${preset.instructions.map(i => html`
-        <details key=${i.keeper_file}>
-          <summary style=${{ cursor: 'pointer' }}><span className="mono" style=${{ fontSize: 'var(--fs-12)' }}>${i.keeper_file}</span> <span style=${noteStyle}>${i.bytes} bytes</span></summary>
-          ${i.text === null
-            ? html`<div style=${noteStyle}>볼 권한이 없거나 이 서버에 등록되지 않은 Keeper라서 내용이 보이지 않습니다.</div>`
-            : html`<pre className="mono" style=${preStyle}>${i.text}</pre>`}
-        </details>
-      `)}
-    </${Section}>
-    <${Section} title="Runtime 배정" count=${preset.assignments.length}>
-      <div style=${noteStyle}>복원하면 runtime.toml의 배정을 이 목록으로 맞춥니다. 여기 없는 Keeper의 배정은 삭제합니다.</div>
+    <${Section} title="Keeper마다 쓰는 모델 순서" count=${preset.assignments.length}>
+      <div style=${noteStyle}>복원하면 Keeper마다 쓰는 순서를 이 목록으로 맞춥니다. 여기 없는 Keeper는 고른 순서를 지워 기본 순서를 씁니다.</div>
       <div style=${{ display: 'grid', gridTemplateColumns: 'minmax(8rem, max-content) 1fr', gap: 'var(--sp-0) var(--sp-3)', fontSize: 'var(--fs-12)' }}>
         ${preset.assignments.map(a => html`<${Fragment} key=${a.keeper}><span className="mono">${a.keeper}</span><span className="mono" style=${{ overflowWrap: 'anywhere' }}>${a.runtime}</span><//>`)}
       </div>
@@ -403,7 +404,8 @@ function Body({ show, catalog }: { show: PresetShow; catalog: PresetDetailOverri
       ${preset.lanes.map(l => html`
         <div key=${l.job} data-testid="preset-job" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-0)', fontSize: 'var(--fs-12)' }}>
           <div style=${{ display: 'flex', gap: 'var(--sp-1)', alignItems: 'center', flexWrap: 'wrap' }}>
-            <span className="mono">${l.job}</span>
+            <span>${resolveCopy(jobWords(l.job).name)}</span>
+            <span className="mono" style=${{ color: 'var(--fg-3)' }}>${l.job}</span>
             <${Chip} tone=${l.enabled ? 'ok' : 'neutral'}>${l.enabled ? '켜짐' : '꺼짐'}</${Chip}>
             ${l.max_output_tokens !== null && html`<${Chip} tone="neutral">출력 길이 ${l.max_output_tokens} 토큰</${Chip}>`}
           </div>
@@ -417,6 +419,18 @@ function Body({ show, catalog }: { show: PresetShow; catalog: PresetDetailOverri
         </div>
       `)}
     </${Section}>
+    <${Section} title="Keeper 지시문 · 다시 켤 때 적용" count=${preset.instructions.length}>
+      ${preset.instructions.map(i => html`
+        <details key=${i.keeper_file}>
+          <summary style=${{ cursor: 'pointer' }}><span className="mono" style=${{ fontSize: 'var(--fs-12)' }}>${i.keeper_file}</span> <span style=${noteStyle}>${i.bytes} bytes</span></summary>
+          ${i.text === null
+            ? html`<div style=${noteStyle}>볼 권한이 없거나 이 서버에 등록되지 않은 Keeper라서 내용이 보이지 않습니다.</div>`
+            : html`<pre className="mono" style=${preStyle}>${i.text}</pre>`}
+        </details>
+      `)}
+    </${Section}>
+    <${Overrides} preset=${preset} catalog=${catalog} />
+    <div style=${{ ...noteStyle, overflowWrap: 'anywhere' }}>저장한 곳: <span className="mono">${show.directory}</span></div>
   `
 }
 
@@ -442,7 +456,7 @@ function JobsBackToDefault({ jobs }: { jobs: PresetShow['jobs_back_to_default'] 
           <ul style=${{ margin: 0, paddingLeft: 'var(--sp-5)' }}>
             ${jobs.map(back => html`
               <li key=${back.job} style=${back.on_now && back.lacks === null ? undefined : { color: 'var(--warn-fg)' }}>
-                <span className="mono">${back.job}</span>: ${wordsOnceRestored(back)}
+                ${resolveCopy(jobWords(back.job).name)}: ${wordsOnceRestored(back)}
               </li>
             `)}
           </ul>
@@ -496,9 +510,8 @@ export function PresetDetail({ name, catalog, promptDrafts, canEdit, busy, onRes
           <div style=${{ display: 'flex', gap: 'var(--sp-1)', flexWrap: 'wrap', alignItems: 'center' }}>
             ${savedSettingsChip(show)}
             <${DefaultPromptsLine} defaults=${show.default_prompts} />
-            <span style=${noteStyle}>${show.preset.created_at}</span>
+            <span style=${noteStyle}><${TimeAgo} timestamp=${show.preset.created_at} /> 저장</span>
           </div>
-          <div className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)', overflowWrap: 'anywhere' }}>${show.directory}</div>
         `}
         ${obs.kind === 'failed' && html`<div role="alert" className="ap-error">프리셋을 읽지 못했습니다: ${obs.error.message}</div>`}
         ${obs.kind === 'loading' && html`<div className="dtable-absent">프리셋 불러오는 중…</div>`}
@@ -518,11 +531,11 @@ export function PresetDetail({ name, catalog, promptDrafts, canEdit, busy, onRes
           <div className="ap-inline-panel" data-testid="preset-restore-confirm" role="alert">
             <div style=${noteStyle}>
               지금 상태를 <span className="mono">${AUTOSAVE_PRESET}</span>에 저장하고(이전 <span className="mono">${AUTOSAVE_PRESET}</span>는 덮어씁니다) <span className="mono">${name}</span>을 적용합니다.
-              프롬프트 override, Runtime 배정, 내부 작업은 이 프리셋대로 맞추고, Keeper instructions는 각 Keeper를 다시 올릴 때 적용됩니다.
+              모델 순서, 내부 작업, 공유 프롬프트는 이 프리셋대로 맞추고, Keeper 지시문은 각 Keeper를 다시 켤 때 적용됩니다.
               ${show !== null && html`<${JobsBackToDefault} jobs=${show.jobs_back_to_default} />`}
-              ${isAutosave && html`<div>Keeper instructions는 이 프리셋에 있는 것만 다시 씁니다. 마지막 복원이 새로 준 instructions는 남습니다.</div>`}
+              ${isAutosave && html`<div>Keeper 지시문은 이 프리셋에 있는 것만 다시 씁니다. 마지막 복원이 새로 준 지시문은 남습니다.</div>`}
               ${promptDrafts.length > 0 && html`
-                <div data-testid="preset-restore-drafts">「공유 프롬프트」 화면에서 저장하지 않은 초안 ${promptDrafts.length}개는 그대로 남습니다(<span className="mono">${promptDrafts.join(', ')}</span>). 복원한 뒤 그 초안을 저장하면 복원한 override를 덮어씁니다.</div>
+                <div data-testid="preset-restore-drafts">「공유 프롬프트」 화면에서 저장하지 않은 초안 ${promptDrafts.length}개는 그대로 남습니다(<span className="mono">${promptDrafts.join(', ')}</span>). 복원한 뒤 그 초안을 저장하면 복원한 글을 덮어씁니다.</div>
               `}
             </div>
             <div style=${{ display: 'flex', gap: 'var(--sp-1)' }}>

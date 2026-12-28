@@ -614,7 +614,7 @@ describe('Runtime → Prompts', () => {
     ['player', () => makePlayerSession()],
     ['signed_out', () => makeSignedOutSession()],
   ] as const)(
-    'reads neither prompts nor presets for a %s session',
+    'reads no prompt for a %s session',
     async (_label, makeSession) => {
       authSession.value = makeSession()
       const fetchSpy = vi.fn(async () => jsonResponse({ error: 'not found' }, 404))

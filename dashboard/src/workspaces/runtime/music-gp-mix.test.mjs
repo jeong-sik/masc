@@ -3,7 +3,8 @@ import { expect, it } from 'vitest'
 import * as engine from '@coderline/alphatab'
 import * as zip from 'fflate'
 import { importMidiSource, midiSourcePattern, tempoEvent } from '../../../../tools/alphatex/midi-source.mjs'
-import { mixPath, performedSteps, stepped, stripAt } from '../../../../tools/alphatex/score-mix.mjs'
+import { mixPath, performedSteps, stepped, stripAt, tempoSteps } from '../../../../tools/alphatex/score-mix.mjs'
+import { scorePerformance } from '../../../../tools/alphatex/score-performance.mjs'
 import { openGpArchive } from '../../../../tools/alphatex/studio-web/gp-archive.mjs'
 import { writtenMusic } from '../../../../tools/alphatex/studio-web/gp-composition.mjs'
 import { writtenNote } from '../../../../tools/alphatex/studio-web/gp-composition-audition.mjs'
@@ -81,6 +82,35 @@ it('restores a held tempo when a repeat skips back to a bar with no tempo point'
   const bpm = tick => Math.round(changes.findLast(e => e.tick <= tick).value)
   expect(result.bars.map(b => bpm(b.tick))).toEqual([120, 120, 120, 120, 120])
   expect(result.bars.filter(b => b.index === 2).map(b => bpm(b.end - 1))).toEqual([140, 140])
+})
+
+it('plays the last of coincident imported tempo marks on both passes without rewriting them', () => {
+  const a = editor()
+  a.edit(setMeasure(at, { start: true }))
+  a.edit(setMeasure({ ...at, bar: 1 }, { times: 2 }))
+  const { score } = a.current
+  const marks = score.masterBars[1].tempoAutomations
+  for (const [position, bpm] of [[1.1, 100], [1.2, 150]])
+    marks.push(engine.model.Automation.buildTempoAutomation(false, position, bpm, 2))
+  const result = scorePerformance(engine, { score, settings: new engine.Settings() })
+  const changes = midiSourcePattern(result.midi).events.map(tempoEvent).filter(Boolean)
+  for (const bar of result.bars.filter(b => b.index === 1))
+    expect(changes.find(e => e.tick === bar.end - 1)?.value).toBeCloseTo(150)
+  expect(marks.slice(-2).map(p => p.ratioPosition)).toEqual([1.1, 1.2])
+  const written = [{ tick: 0, end: 3840 }]
+  expect(() => stepped([{ bar: 0, position: 0, value: 120 },
+    { bar: 0, position: 0.00001, value: 150 }], written)).toThrow(/MIDI/)
+})
+
+it('finishes a tempo ramp at the first coincident mark and starts the next at the last mark', () => {
+  const points = [[0, 100], [0.5, 140], [0.50001, 80], [0.75, 100]]
+    .map(([position, value]) => ({ bar: 0, position, value, linear: true }))
+  const changes = tempoSteps(points, [{ tick: 0, end: 3840 }])
+  const at = tick => changes.filter(change => change.tick === tick).map(change => change.value)
+  expect(at(960)).toEqual([120])
+  expect(at(1872)).toEqual([139])
+  expect(at(1920)).toEqual([80])
+  expect(at(2400)).toEqual([90])
 })
 
 it('honors progressive tempo without changing the time signature or copying stale values into the next pass', () => {

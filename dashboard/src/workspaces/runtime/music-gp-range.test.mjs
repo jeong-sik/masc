@@ -10,6 +10,7 @@ import { editPitch, noteAt, tieForward } from '../../../../tools/alphatex/studio
 import { copyTrack } from '../../../../tools/alphatex/studio-web/gp-track-copy.mjs'
 import { setTrack } from '../../../../tools/alphatex/studio-web/gp-track.mjs'
 import { setMark } from '../../../../tools/alphatex/studio-web/gp-marks.mjs'
+import { editMix } from '../../../../tools/alphatex/studio-web/gp-mix-edit.mjs'
 import { append, child, children, field, gpPlace, one, textOf } from '../../../../tools/alphatex/studio-web/gp-tree.mjs'
 
 const at = (bar, track = 0) => ({ track, staff: 0, bar, voice: 0, beat: 0, note: 0 })
@@ -57,6 +58,39 @@ it('keeps all tracks, voice slots and lyrics at copy time across edits, undo and
   editor.edit(pasteWritten(block, 0))
   editor.edit(editPitch(at(0), 'move', { string: 1, fret: 9 }))
   expect(frets(editor)[0]).toEqual([9, 2, 0, 7, 2, 3, 1, 2])
+})
+
+it('pastes a filtered ensemble twice without changing the clipboard, and undoes both at once', () => {
+  const editor = start()
+  editor.edit(setMeasure(at(1), { label: 'B', section: '중간' }))
+  editor.edit(setBeatText(at(1), 'soft', '음'))
+  editor.edit(setAutomation(at(1), 'Tempo', 0.5, 90, false, '2'))
+  editor.edit(editMix(null, { kind: 'pan', bar: 1, track: 0, position: 0.25, value: 96, linear: false }))
+  const clip = copyWritten(editor.current, 1, 1)
+  const original = frets(editor)
+  editor.edit(pasteWritten(clip, 4, { times: 2, exclude: ['text', 'section', 'master', 'track'] }))
+  expect(frets(editor)).toEqual([[0, 1, 2, 3, 1, 1], [3, 2, 1, 0, 2, 2]])
+  const filtered = reopen(editor).current
+  for (const i of [4, 5]) {
+    expect(noteAt(filtered.score, at(i)).beat.text).toBeFalsy()
+    expect(noteAt(filtered.score, at(i)).beat.lyrics).toEqual(['음'])
+    expect(filtered.score.masterBars[i].section).toBeFalsy()
+    expect(tempoAt(filtered.tree, i, 0.5).bpm).toBe('')
+  }
+  expect(filtered.mix).toHaveLength(1)
+  editor.undo()
+  expect(frets(editor)).toEqual(original)
+  const before = editor.current
+  for (const options of [{ times: 0 }, { times: 1.5 }, { exclude: ['unknown'] }])
+    expect(() => editor.edit(pasteWritten(clip, 4, options))).toThrow()
+  expect(editor.current).toBe(before)
+  expect(editor.canRedo).toBe(true)
+  editor.edit(pasteWritten(clip, 4))
+  const full = reopen(editor).current
+  expect(noteAt(full.score, at(4)).beat.text).toBe('soft')
+  expect(full.score.masterBars[4].section.text).toBe('중간')
+  expect(tempoAt(full.tree, 4, 0.5).bpm).toBe('90')
+  expect(full.mix.some(p => p.bar === 4 && p.position === 0.25 && p.value === 96)).toBe(true)
 })
 
 it('moves across either edge in original coordinates and undoes a whole deletion in one step', () => {

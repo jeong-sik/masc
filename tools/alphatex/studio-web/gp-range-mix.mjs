@@ -47,6 +47,10 @@ export function arrangeMix(tree, score, spans) {
   const result = []
   let offset = 0
   for (const { start, end, clip } of spans) {
+    if (clip?.omit?.has('track')) {
+      offset += end - start
+      continue
+    }
     for (const [index, lane] of lanes.entries()) {
       const part = clip ? clip.mix[index] : fragment(lane, start, end)
       const { initial, onDownbeat, rows } = part

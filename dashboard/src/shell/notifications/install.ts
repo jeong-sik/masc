@@ -103,13 +103,15 @@ export function installShellNotifications(): () => void {
   // is signed in on the server at this origin's root, this browser lets go of
   // one the server no longer has. The session itself is followed: a reload
   // goes from probing to signed in without a new epoch.
-  let devicesChecked = false
+  let devicesChecked: number | null = null
   const checkDevices = (): void => {
-    if (devicesChecked || !canAccessAdmin(authSession.peek()) || !workspaceReceivesPush()) return
-    devicesChecked = true
+    const epoch = sessionEpoch.peek()
+    if (devicesChecked === epoch || !canAccessAdmin(authSession.peek()) || !workspaceReceivesPush()) return
+    devicesChecked = epoch
     void forgetDroppedSubscription()
   }
-  const devicesFollows = [authSession.subscribe(checkDevices), activeWorkspaceId.subscribe(checkDevices), workspaceTargets.subscribe(checkDevices)]
+  const devicesFollows = [authSession, activeWorkspaceId, workspaceTargets, sessionEpoch]
+    .map(source => source.subscribe(checkDevices))
   const unsubscribeDevices = (): void => {
     for (const stop of devicesFollows) stop()
   }

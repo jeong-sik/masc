@@ -16,7 +16,7 @@
  */
 
 import { signal } from '@preact/signals-react'
-import { authSession, canAccessAdmin, resolveWorkspaceUrl } from '../../core/auth'
+import { authSession, canAccessAdmin, currentSessionEpoch, isEpochCurrent, resolveWorkspaceUrl } from '../../core/auth'
 import { randomUuid } from '../../lib/uuid'
 import { inBrowserOrder } from './browser-order'
 import type { ShellNotificationSeed } from './model'
@@ -110,11 +110,7 @@ function workerContainer(): ServiceWorkerContainer | null {
 export async function dashboardWorkerRegistration(): Promise<ServiceWorkerRegistration | null> {
   const container = workerContainer()
   if (container === null) return null
-  try {
-    return (await container.getRegistration(DASHBOARD_WORKER_SCOPE)) ?? null
-  } catch {
-    return null
-  }
+  return (await container.getRegistration(DASHBOARD_WORKER_SCOPE)) ?? null
 }
 
 /** Where a request to the workspace's server root goes when it is this
@@ -132,17 +128,23 @@ export function workspaceReceivesPush(): boolean {
  *  server at this origin's root has it: a workspace behind a path prefix keeps
  *  to the notices its own tab shows, so one workspace never closes another's. */
 async function waitNoticeRegistration(): Promise<ServiceWorkerRegistration | null> {
-  return workspaceReceivesPush() ? dashboardWorkerRegistration() : null
+  // Only delivery can fall back to the page on a failed browser read.
+  // Device changes need to distinguish that failure from an empty slot.
+  return workspaceReceivesPush() ? dashboardWorkerRegistration().catch(() => null) : null
 }
 
 /** The push subscription the registration holds, or null without one or
  *  without PushManager (Safari on iOS outside a Home Screen app). */
 export async function heldPushSubscription(registration: ServiceWorkerRegistration): Promise<PushSubscription | null> {
-  try {
-    return await registration.pushManager.getSubscription()
-  } catch {
-    return null
-  }
+  return registration.pushManager?.getSubscription() ?? null
+}
+
+// An unlisted subscription may belong to a save in another tab. Leave it
+// alone, but let this page tell waits until a successful check or save.
+let unconfirmedEpoch: number | null = null
+
+export function recordPushCheck(epoch: number, confirmed: boolean): void {
+  if (isEpochCurrent(epoch)) unconfirmedEpoch = confirmed ? null : epoch
 }
 
 /** A wait as a notice tells it. */
@@ -214,7 +216,8 @@ async function displayWait(
     wait.pushed
     && registration !== null
     && canAccessAdmin(authSession.peek())
-    && (await heldPushSubscription(registration)) !== null
+    && (await heldPushSubscription(registration).catch(() => null)) !== null
+    && unconfirmedEpoch !== currentSessionEpoch()
   ) {
     return false
   }

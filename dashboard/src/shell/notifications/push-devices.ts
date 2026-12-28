@@ -6,6 +6,7 @@
  */
 
 import { type ReactElement, type SyntheticEvent, useEffect, useState } from 'react'
+import { sessionEpoch } from '../../core/auth'
 import { formatRelativeTime } from '../../lib/format-time'
 import { html } from '../../lib/html'
 import type { Result } from '../../lib/result'
@@ -41,6 +42,10 @@ function pushServiceName(origin: string): string {
 }
 
 export function PushDevicesSection(): ReactElement | null {
+  return html`<${SessionDevices} key=${sessionEpoch.value} />`
+}
+
+function SessionDevices(): ReactElement | null {
   const unavailable = pushUnavailable()
   const [loaded, setLoaded] = useState<Loaded>({ kind: 'loading' })
   const [reload, setReload] = useState(0)
@@ -73,16 +78,20 @@ export function PushDevicesSection(): ReactElement | null {
       <p className="ap-muted ap-notif-push-note">받는 기기를 읽지 못했습니다: ${loaded.message}</p>
     </section>`
   }
-  const { key, devices, thisDevice } = loaded.value
+  const view = loaded.value
+  const { devices, browser } = view
+  const thisDevice = browser.kind === 'on' ? browser.device : null
   const stop = (device: PushDevice) => (event: SyntheticEvent) => {
     event.stopPropagation()
-    void act(() => stopReceiving(device, device.id === thisDevice?.id))
+    void act(() => stopReceiving(device, view))
   }
 
   return html`
     <section className="ap-notif-push-devices" data-testid="push-devices">
       ${unavailable !== null
         ? html`<p className="ap-muted ap-notif-push-note" data-testid="push-devices-unavailable">${UNAVAILABLE_TEXT[unavailable]}</p>`
+        : browser.kind === 'unknown' || browser.kind === 'cannot_register'
+          ? html`<p className="ap-muted ap-notif-push-note" role="alert">${browser.message}</p>`
         : thisDevice === null
           ? html`<p className="ap-muted ap-notif-push-note">
               이 기기는 지금 받지 않습니다.
@@ -93,7 +102,7 @@ export function PushDevicesSection(): ReactElement | null {
                 data-testid="push-devices-receive"
                 onClick=${(event: SyntheticEvent) => {
                   event.stopPropagation()
-                  void act(() => receiveOnThisDevice(key))
+                  void act(() => receiveOnThisDevice(view))
                 }}
               >이 기기에서도 받기</button>
             </p>`
@@ -113,7 +122,7 @@ export function PushDevicesSection(): ReactElement | null {
                 <span className="mono ap-muted tnum">${formatRelativeTime(device.savedAt)}</span>
               </span>
               <span className="ap-qpeek-card-text">${device.account}</span>
-              <button type="button" className="btn-ghost" disabled=${busy} onClick=${stop(device)}>지우기</button>
+              <button type="button" className="btn-ghost" disabled=${busy || browser.kind === 'unknown'} onClick=${stop(device)}>지우기</button>
             </li>
           `)}
         </ul>

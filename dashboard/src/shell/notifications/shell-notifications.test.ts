@@ -239,6 +239,8 @@ describe('shell notifications · feeds to badge to panel', () => {
       authSession.value = makeSignedInSession()
       await Promise.resolve()
       expect(getRegistration).toHaveBeenCalledOnce()
+      bumpSessionEpoch()
+      await vi.waitFor(() => expect(getRegistration).toHaveBeenCalledTimes(2))
     } finally {
       stop()
       Reflect.deleteProperty(navigator, 'serviceWorker')

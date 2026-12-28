@@ -475,31 +475,38 @@ let private_element_sources ~sw folder =
   let view = "https://example.org/repo/page.ml#L28" and behavior = "https://example.org/repo/action.js#L59" in
   let empty = `Assoc [] and one = `Assoc [ "view", string view ] in
   let both = `Assoc [ "view", string view; "behavior", string behavior ] in
-  let fields picture mark previous next =
-    [ "mark", string mark; "picture", string picture; "previous", previous; "next", next ] @ at_a_place in
-  let save mark previous next =
-    changes run Argument_shape.(closed nothing) "set_element_sources" (fields here mark previous next) in
-  let refused picture mark previous next =
-    let status, _, does_ = operates run (action "set_element_sources" (show (fields picture mark previous next))) in
+  let snapshot = Argument_shape.(closed (
+      let+ revision = need "revision" count and+ view = may "view" text and+ behavior = may "behavior" text in
+      revision, (view, behavior))) in
+  let fields picture mark revision next =
+    [ "mark", string mark; "picture", string picture; "revision", `Int revision; "next", next ] @ at_a_place in
+  let save mark revision next =
+    changes run snapshot "set_element_sources" (fields here mark revision next) in
+  let refused picture mark revision next =
+    let status, _, does_ = operates run (action "set_element_sources" (show (fields picture mark revision next))) in
     check "rejected" "failed_before_effect" status;
     is "did not write" true (does_ = Some Call.Reads_only) in
   let links run n mark =
-    reads run Argument_shape.anything "element_sources"
+    reads run snapshot "element_sources"
       (show [ "draft", `Int n; "mark", string mark ]) in
-  refused (Bytes.name "old drawing") "e2" empty one;
-  refused here "e3" empty one;
-  refused here "e2" empty (`Assoc [ "behavior", string "https://name:pass@example.org/action" ]);
-  is "unchanged" true (links run 1 "e2" = empty);
-  save "e2" empty one;
-  save "e2" empty one;
-  save "e2" one both;
-  refused here "e2" one empty;
+  let blank = 0, (None, None) in
+  refused (Bytes.name "old drawing") "e2" 0 one;
+  refused here "e3" 0 one;
+  refused here "e2" 0 (`Assoc [ "behavior", string "https://name:pass@example.org/action" ]);
+  is "unchanged" true (links run 1 "e2" = blank);
+  let first = save "e2" 0 one in
+  is "lost reply and retry do not append" true (fst first > 0 && save "e2" 0 one = first);
+  let wide = Bytes.name (Printf.sprintf "picture of %s at 1440" page) in
+  let edit = fields wide "e2" (fst first) both in
+  let second = changes run snapshot "set_element_sources" (("frame", string "1440") :: List.remove_assoc "frame" edit) in
+  is "the other frame edits the same links" true (fst second > fst first && snd second = (Some view, Some behavior));
+  refused here "e2" (fst first) empty;
   let restarted = start ~sw folder in
-  is "both roles survive a restart" true (links restarted 1 "e2" = both);
-  is "another draft" true (links restarted 2 "e2" = empty);
-  is "parent not linked by association" true (links run 1 "e1" = empty);
-  save "e1" empty one;
-  is "can link an ancestor" true (links run 1 "e1" = one);
+  is "both roles survive a restart" true (links restarted 1 "e2" = second);
+  is "another draft" true (links restarted 2 "e2" = blank);
+  is "parent not linked by association" true (links run 1 "e1" = blank);
+  let parent = save "e1" 0 one in
+  is "can link an ancestor" true (snd parent = (Some view, None) && links run 1 "e1" = parent);
   is "not the whole draft" true (List.for_all (fun (d : Board.draft) -> d.implementation = None) (story run).drafts);
   let at address = [ "of", string address ] in
   let private_button = at "slow-bread/1#e2" in
@@ -516,10 +523,12 @@ let private_element_sources ~sw folder =
   is "received the tar" true (public.files <> []);
   List.iter (fun (_, bytes) -> clean bytes) public.files;
   clean (does ~keeper:"stranger" run "design_read" (at "slow-bread@1.0.0#e2")).text;
-  save "e2" both empty;
-  is "unlink does not restore old links" true (links restarted 1 "e2" = empty);
+  let cleared = save "e2" (fst second) empty in
+  is "unlink is a new revision" true (fst cleared > fst second && snd cleared = (None, None));
+  refused here "e2" 0 one;
+  is "retry from the original tab cannot undo an unlink" true (links restarted 1 "e2" = cleared);
   clean (does run "design_read" private_button).text;
-  is "parent retained" true (links restarted 1 "e1" = one)
+  is "parent retained" true (links restarted 1 "e1" = parent)
 
 let a_refusal_is_an_answer ~sw folder =
   let run = two_drafts ~sw folder in

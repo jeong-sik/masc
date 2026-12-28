@@ -1,22 +1,16 @@
 import { address } from './gp-notation-beats.mjs'
 import { selectedStaff } from './gp-transpose-instrument.mjs'
-import { children, integer, one, textOf } from './gp-tree.mjs'
+import { children, integer, one, scoreText, textOf } from './gp-tree.mjs'
 
 export const verseCount = 5
 export const verseIndex = verse => integer(verse, 0, verseCount - 1, '가사 행')
 export const trackLines = (tree, track) =>
   children(one(tree.row('Tracks', tree.order[track]), 'Lyrics'), 'Line')
 
-export function lyricText(value) {
-  if (typeof value !== 'string' || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\ud800-\udfff\ufffe\uffff]/u.test(value))
-    throw new Error('악보에 기록할 수 없는 문자가 있습니다.')
-  return value.replace(/\r\n?/gu, '\n')
-}
-
 // A separator consumes one attack. An extra separator therefore holds
 // the previous syllable for one more attack without printing a second word.
 export function syllables(input) {
-  const text = lyricText(input).replace(/\n+|\t/gu, ' ')
+  const text = scoreText(input).replace(/\n+|\t/gu, ' ')
   const words = []
   let current = ''
   for (let i = 0; i < text.length; i++) {

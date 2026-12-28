@@ -7,6 +7,12 @@ export const words = text => text.trim() ? text.trim().split(/\s+/u) : []
 export const refs = (node, tag) => words(textOf(node, tag))
 export const attr = (node, name) => node?.getAttribute(name) ?? ''
 
+export function scoreText(value) {
+  if (typeof value !== 'string' || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\ud800-\udfff\ufffe\uffff]/u.test(value))
+    throw new Error('악보에 기록할 수 없는 문자가 있습니다.')
+  return value.replace(/\r\n?/gu, '\n')
+}
+
 // Some DOM implementations compare the shape of CDATA nodes without
 // their values. Compare each section separately, since adjacent fields
 // can change while the concatenated text of the document stays the same.

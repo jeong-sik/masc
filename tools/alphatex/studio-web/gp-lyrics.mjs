@@ -1,7 +1,7 @@
 import { beatIn } from './gp-beat-selection.mjs'
-import { lyricText, previewLyrics, trackLines, verseIndex } from './gp-lyrics-plan.mjs'
+import { previewLyrics, trackLines, verseIndex } from './gp-lyrics-plan.mjs'
 import { address, editableBeats } from './gp-notation-beats.mjs'
-import { append, child, children, field, one, textOf } from './gp-tree.mjs'
+import { append, child, children, field, one, scoreText, textOf } from './gp-tree.mjs'
 import { checkVoices, rhythm } from './gp-voice-assist-check.mjs'
 
 function writeText(node, value) {
@@ -111,7 +111,7 @@ function applyWords(tree, score, edits, writingLyrics) {
 
 export function setLyrics(pos, { verse, start, text }) {
   return (tree, score) => {
-    const input = { verse, start, text: text === null ? null : lyricText(text) }
+    const input = { verse, start, text: text === null ? null : scoreText(text) }
     const rows = previewLyrics(score, pos, input)
     const edits = new Map()
     for (const row of rows) if (row.before !== row.after) {
@@ -135,9 +135,9 @@ export function setBeatText(pos, text, lyric, verse = 0) {
     const beat = beatIn(score, pos)
     if (!beat || beat.isEmpty) throw new Error('가사나 지시를 적을 박을 선택하세요.')
     const patch = {}
-    if (text !== undefined && (beat.text ?? '') !== text) patch.text = lyricText(text) || null
+    if (text !== undefined && (beat.text ?? '') !== text) patch.text = scoreText(text) || null
     if (lyric !== undefined && (beat.lyrics?.[verse] ?? '') !== lyric)
-      patch.lyrics = changedWords(beat, verse, lyricText(lyric))
+      patch.lyrics = changedWords(beat, verse, scoreText(lyric))
     if (!Object.keys(patch).length) throw new Error('이 박에 바뀐 가사나 지시가 없습니다.')
     return applyWords(tree, score, new Map([[beat, patch]]), patch.lyrics !== undefined)
   }

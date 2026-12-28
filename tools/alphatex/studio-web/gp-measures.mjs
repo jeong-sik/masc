@@ -57,6 +57,13 @@ export function measureFields({ master, measure, bar }) {
   }
 }
 
+export function writeSection(master, { label, section }) {
+  if (!section && !label) return one(master, 'Section')?.remove()
+  const symbol = child(master, 'Section')
+  field(symbol, 'Letter', label)
+  field(symbol, 'Text', section)
+}
+
 // A repeat count includes the first pass. It does not duplicate any bars.
 export function setMeasure(pos, changes) {
   return (tree, score) => {
@@ -92,13 +99,7 @@ export function setMeasure(pos, changes) {
         throw new Error('이 보표의 음자리표를 확인하세요.')
       field(measure, 'Clef', values.clef)
     }
-    if ('label' in changes || 'section' in changes) {
-      if (values.section || values.label) {
-        const section = child(master, 'Section')
-        field(section, 'Letter', values.label)
-        field(section, 'Text', values.section)
-      } else one(master, 'Section')?.remove()
-    }
+    if ('label' in changes || 'section' in changes) writeSection(master, values)
     if ('free' in changes) flag(master, 'FreeTime', values.free)
     if ('pickup' in changes) {
       if (pos.bar !== 0 || typeof values.pickup !== 'boolean')
@@ -149,12 +150,32 @@ function insertAutomation(parent, type, bar, ratio) {
 
 export const tempoUnits = { 1: '8분음표', 2: '4분음표', 3: '점4분음표', 4: '2분음표', 5: '점2분음표' }
 
-export function tempoAt(tree, index, ratio = 0) {
-  const node = automation(one(tree.root, 'MasterTrack'), 'Tempo', index, ratio)
+export function checkedBpm(value) {
+  if (!Number.isFinite(value) || value < 10 || value > 999) throw new Error('BPM은 10부터 999까지 입력하세요.')
+  return value
+}
+
+export function readTempo(node) {
   const [bpm = '', unit] = words(textOf(node, 'Value'))
   // GPIF's single-value encoding uses an eighth note. A new marking
   // starts with a quarter note.
   return { bpm, unit: unit ?? (node ? '1' : '2'), linear: textOf(node, 'Linear').toLowerCase() === 'true' }
+}
+
+export function tempoAt(tree, index, ratio = 0) {
+  return readTempo(automation(one(tree.root, 'MasterTrack'), 'Tempo', index, ratio))
+}
+
+export function writeAutomation(node, type, bar, position, linear, visible) {
+  field(node, 'Type', type)
+  if (linear !== undefined) field(node, 'Linear', String(linear))
+  field(node, 'Bar', bar)
+  field(node, 'Position', position)
+  if (visible !== undefined) field(node, 'Visible', String(visible))
+}
+
+export function writeTempo(node, bpm, unit) {
+  field(node, 'Value', checkedBpm(bpm) + ' ' + unit)
 }
 
 export function pedalAt(place, index, ratio = 0) {
@@ -178,17 +199,12 @@ export function setAutomation(pos, type, ratio, value, linear, unit) {
     }
     const original = tempoAt(tree, pos.bar, ratio)
     const node = prior ?? insertAutomation(parent, type, pos.bar, ratio)
-    field(node, 'Type', type)
-    if (!prior || linear !== undefined) field(node, 'Linear', String(linear ?? false))
-    field(node, 'Bar', pos.bar)
-    field(node, 'Position', ratio)
-    if (!prior) field(node, 'Visible', 'true')
+    writeAutomation(node, type, pos.bar, ratio, prior ? linear : linear ?? false, prior ? undefined : true)
     if (type === 'Tempo') {
       const reference = unit ?? original.unit
       if (!Object.hasOwn(tempoUnits, reference) && reference !== original.unit)
         throw new Error('빠르기의 기준 음표를 확인하세요.')
-      if (!Number.isFinite(value) || value < 10 || value > 999) throw new Error('BPM은 10부터 999까지 입력하세요.')
-      field(node, 'Value', value + ' ' + reference)
+      writeTempo(node, value, reference)
     }
     else if (value === 'down' || value === 'up') field(node, 'Value', value === 'down' ? '0 1' : '0 3')
     else throw new Error('서스테인 페달 위치를 고르세요.')

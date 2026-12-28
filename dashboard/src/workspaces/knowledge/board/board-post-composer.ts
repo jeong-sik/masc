@@ -177,7 +177,7 @@ export function BoardPostComposer(props: {
         default: {
           const unnamed: '%other' = answer.__typename
           void unnamed
-          return uncertain('화면을 새로고침하세요.')
+          return uncertain(attempt ? '이 탭을 닫기 전에 전송 결과를 확인하세요.' : '화면을 새로고침하세요.')
         }
       }
     }

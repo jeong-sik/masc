@@ -3901,7 +3901,7 @@ describe('workspaces/work', () => {
   ] as const
 
   /** Opens the Inbox on two requests of one kind. */
-  function openWaitingPair({ kind, first, next }: (typeof waitingPairs)[number]) {
+  function openWaitingPair({ kind, first, next }: (typeof waitingPairs)[number], reply?: Promise<void>) {
     const answered: string[] = []
     let isReadHeld = false
     const waiting = (of: string) => kind === of ? [first, next].filter((id) => !answered.includes(id)) : []
@@ -3910,6 +3910,7 @@ describe('workspaces/work', () => {
       if (init?.method === 'POST' && !url.startsWith('/graphql')) {
         const body = JSON.parse(String(init.body)) as Record<string, unknown>
         answered.push(String(body.approval_id ?? body.id))
+        if (reply) await reply
         if (url === '/api/v1/dashboard/gate/resolve') {
           return jsonResponse({
             ok: true,
@@ -3949,15 +3950,34 @@ describe('workspaces/work', () => {
       return jsonResponse({ goals: [] })
     }) as typeof fetch
     authSession.value = makeSignedInSession({ role: 'admin' })
-    render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    const openInbox = () => render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    openInbox()
     const decide = () => [...container.querySelectorAll<HTMLButtonElement>('.md-detail button')]
       .find((button) => button.textContent?.trim() === '승인')
     const ready = (id: string) => vi.waitFor(() => {
       expect(container.querySelector('.md-detail .wk-heading')?.textContent).toBe(id)
       expect(decide()?.disabled).toBe(false)
     })
-    return { answered, decide, ready, holdReads: () => { isReadHeld = true } }
+    return { answered, decide, ready, openInbox, holdReads: () => { isReadHeld = true } }
   }
+
+  it.each(waitingPairs)('moves on when our $kind reply reaches an Inbox we have reopened', async (pair) => {
+    const clock = stillClock()
+    let deliver!: () => void
+    const reply = new Promise<void>((resolve) => { deliver = resolve })
+    const { answered, decide, ready, openInbox } = openWaitingPair(pair, reply)
+    await ready(pair.first)
+    clock.pass(500)
+    decide()!.click()
+    await vi.waitFor(() => expect(answered).toEqual([pair.first]))
+    render(null, { container })
+    openInbox()
+    await flushUi()
+    deliver()
+    await ready(pair.next)
+    expect(answered).toEqual([pair.first])
+    expect(container.querySelector('[data-testid="inbox-request-gone"]')).toBeNull()
+  })
 
   it.each(waitingPairs)('a second press does not answer the $kind request that took the place of the answered one', async (pair) => {
     const clock = stillClock()

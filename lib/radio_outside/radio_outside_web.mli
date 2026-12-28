@@ -17,3 +17,8 @@ val header : string -> reply -> string option
 
 val search : send -> Radio_search.Services.send
 (** For a search, which a person waits for. *)
+
+val metadata : send -> Radio_search.Services.send
+(** For the metadata reader's song notes and pictures. Reject forms
+    and caller-provided headers before sending. The station transport
+    supplies its own User-Agent. *)

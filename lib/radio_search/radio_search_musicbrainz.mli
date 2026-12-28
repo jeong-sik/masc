@@ -4,7 +4,8 @@ type t
 val create : mono:_ Eio.Time.Mono.t -> send:Radio_search_services.send -> t
 (** Share a reader for the station. All MusicBrainz requests, including
     retries and album pages, start at least 1.1 seconds apart. Use a
-    transport with an eight second timeout and no redirects. *)
+    transport with the station's User-Agent, an eight second timeout
+    and no redirects. *)
 
 type wikidata
 val item : wikidata -> string

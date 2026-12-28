@@ -3,6 +3,9 @@
 
 (** {1 Requests} *)
 
+val max_reply_bytes : int
+(** Upper bound on one catalogue or song metadata reply. *)
+
 type request = {
   url : string;
   headers : (string * string) list;  (** They hold the station's logins, so they are never logged. *)

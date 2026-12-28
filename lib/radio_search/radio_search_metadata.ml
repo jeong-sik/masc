@@ -4,10 +4,9 @@ module Services = Radio_search_services
 
 type issue = Unanswered of string | Malformed of string
 
-let request =
-  Services.get ~headers:[ "User-Agent", "MASC-Radio/1.0 (+https://github.com/jeong-sik/masc)" ]
-
-let max_bytes = 512 * 1024
+(* The station transport supplies its own User-Agent. Do not carry
+   headers from a catalogue login into the public metadata reader. *)
+let request url fields = Services.get url fields
 
 let decode result = Result.map_error (fun message -> Malformed message) result
 
@@ -16,7 +15,7 @@ let read (send : Services.send) request =
   | Error _ -> Error (Unanswered "No response from the metadata service")
   | Ok { status = 404; _ } -> Ok None
   | Ok { status = 200; body } ->
-    if String.length body > max_bytes then Error (Malformed "The metadata reply is too large")
+    if String.length body > Services.max_reply_bytes then Error (Malformed "The metadata reply is too large")
     else (
       match Json.of_string body with
       | Error _ -> Error (Malformed "The metadata reply is not JSON")

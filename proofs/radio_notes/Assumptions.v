@@ -13,3 +13,6 @@ Print Assumptions a_delayed_retry_is_still_pending.
 Print Assumptions a_malformed_answer_does_not_spin.
 Print Assumptions a_stale_reply_waits_for_the_next_attempt.
 Print Assumptions no_immediate_retry_after_a_slow_request.
+Print Assumptions all_sources_must_have_answered.
+Print Assumptions a_service_outage_survives_other_replies.
+Print Assumptions grouping_lookups_does_not_change_the_result.

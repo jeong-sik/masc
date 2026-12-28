@@ -88,3 +88,20 @@ let settle finished retry_at = function
 | Some deadline ->
   if (<=) deadline finished then Retry retry_at else Cached deadline
 | None -> Retry retry_at
+
+type 'a finding =
+| Collected
+| Deferred of 'a
+| Malformed of 'a
+
+(** val together : 'a1 finding -> 'a1 finding -> 'a1 finding **)
+
+let together first next =
+  match first with
+  | Collected -> next
+  | Deferred _ -> first
+  | Malformed _ ->
+    (match next with
+     | Collected -> first
+     | Deferred _ -> next
+     | Malformed _ -> first)

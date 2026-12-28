@@ -42,3 +42,10 @@ val due : int -> pause option -> bool
 val progress : bool -> int -> pause option -> activity
 
 val settle : int -> int -> int option -> pause
+
+type 'a finding =
+| Collected
+| Deferred of 'a
+| Malformed of 'a
+
+val together : 'a1 finding -> 'a1 finding -> 'a1 finding

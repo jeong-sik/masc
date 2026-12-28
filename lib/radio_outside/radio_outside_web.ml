@@ -19,6 +19,13 @@ let header name reply =
   let name = String.lowercase_ascii name in
   List.find_map (fun (other, value) -> if String.lowercase_ascii other = name then Some value else None) reply.headers
 
-let search (send : send) request =
-  let* reply = send ~seconds:6. ~most:(512 * 1024) request in
+let music ~seconds (send : send) request =
+  let* reply = send ~seconds ~most:Radio_search.Services.max_reply_bytes request in
   Ok ({ status = reply.status; body = reply.body } : Radio_search.Services.reply)
+
+let search = music ~seconds:6.
+
+let metadata send (request : Radio_search.Services.request) =
+  match request.form, request.headers with
+  | None, [] -> music ~seconds:8. send request
+  | Some _, _ | None, _ :: _ -> Error "Expected a public metadata request"

@@ -12,6 +12,8 @@ open Result.Syntax
 
 (* -- Requests. -- *)
 
+let max_reply_bytes = 512 * 1024
+
 type request = {
   url : string;
   headers : (string * string) list;

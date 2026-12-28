@@ -120,7 +120,8 @@ describe('the dashboard service worker', () => {
     expect(notices.map(notice => notice.close.mock.calls.length)).toEqual([0, 1, 0])
   })
 
-  it('reports a failed display to its event and still delivers the next push for that wait', async () => {
+  it.each(['shared', 'missing'])('reports a failed display once and delivers the next push with %s locks', async mode => {
+    if (mode === 'missing') vi.stubGlobal('navigator', {})
     const failure = new TypeError('cannot show')
     scope.registration.showNotification.mockRejectedValueOnce(failure)
     const first = fire('push', pushText(wait))

@@ -8,8 +8,8 @@
  * A wait for the operator is told in one place per browser (RFC
  * a-wait-reaches-the-operator-with-the-dashboard-closed, section 3.6): by
  * push where this browser receives them, else by one dashboard tab
- * (./notice-lead.ts). The page shows it under the tag and data the service
- * worker gives a pushed wait (./wait-notice.ts) and, where the worker is
+ * (./notice-lead.ts). The page and the service worker agree on the wait's
+ * address (./wait-notice.ts). The page shows it, where the worker is
  * registered, through the worker: only those notices can be found again from
  * another tab or after a reload. Other notifications use the page's own
  * `Notification` and show only while the dashboard is open.
@@ -18,13 +18,13 @@
 import { signal } from '@preact/signals-react'
 import { authSession, canAccessAdmin, resolveWorkspaceUrl } from '../../core/auth'
 import { randomUuid } from '../../lib/uuid'
+import { inBrowserOrder } from './browser-order'
 import type { ShellNotificationSeed } from './model'
 import { leadsWaitNotices } from './notice-lead'
 import {
   DASHBOARD_WORKER_SCOPE,
   WAIT_NOTICE_ICON,
   closeWaitNotices,
-  inWaitNoticeOrder,
   readOpenWaitMessage,
   readWaitNoticeData,
   waitNoticeData,
@@ -182,16 +182,28 @@ const pageWaitNotices = new Map<string, { readonly source: WaitSource; readonly 
 export async function showWaitNotification(wait: WaitNotification, stillWaits: () => boolean): Promise<boolean> {
   // Read now: another tab may have been granted it since this one last looked.
   if (syncPushPermission() !== 'granted' || !leadsWaitNotices()) return false
-  return inWaitNoticeOrder(wait.path, () => displayWait(wait, () => stillWaits() && leadsWaitNotices()))
+  const tag = waitNoticeTag(wait.path)
+  return inBrowserOrder(tag, scope => {
+    // A native replacement by tag comes before we can retract our own
+    // obsolete display. Never compete with a push outside its lock.
+    const pageNoticeId = randomUuid()
+    const displayTag = scope === 'origin' ? tag : `masc.wait.page:${pageNoticeId}`
+    return displayWait(wait, displayTag, pageNoticeId, () => stillWaits() && leadsWaitNotices())
+  })
 }
 
-async function displayWait(wait: WaitNotification, stillWaits: () => boolean): Promise<boolean> {
+async function displayWait(
+  wait: WaitNotification,
+  tag: string,
+  pageNoticeId: string,
+  stillWaits: () => boolean,
+): Promise<boolean> {
   if (!stillWaits()) return false
   const options: WaitNotificationOptions = {
     body: wait.body,
-    tag: waitNoticeTag(wait.path),
+    tag,
     icon: WAIT_NOTICE_ICON,
-    data: waitNoticeData(wait.source, wait.path),
+    data: { ...waitNoticeData(wait.source, wait.path), pageNoticeId },
     renotify: true,
   }
   const registration = await waitNoticeRegistration()
@@ -213,9 +225,7 @@ async function displayWait(wait: WaitNotification, stillWaits: () => boolean): P
     if (!stillWaits()) return false
     try {
       // A click reaches the worker, which brings a dashboard window forward.
-      const pageNoticeId = randomUuid()
-      const data = { ...options.data, pageNoticeId }
-      await registration.showNotification(wait.title, { ...options, data })
+      await registration.showNotification(wait.title, options)
       if (stillWaits()) return true
       // Another tab or a push may have replaced this display in the meantime.
       await closeWaitNotices(registration, wait.path, shown => shown.pageNoticeId === pageNoticeId)

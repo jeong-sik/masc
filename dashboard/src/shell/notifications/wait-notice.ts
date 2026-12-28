@@ -1,9 +1,7 @@
 /**
  * What a browser notice of one wait carries, whether the page shows it or the
- * service worker shows it for a push. Both use one tag per wait, so a later
- * notice of the wait replaces an earlier one instead of stacking (WHATWG
- * Notifications, "tag"; Safari keeps both, https://webkit.org/b/258922), and
- * one data shape, so a reopened page can find the notices of waits that ended.
+ * service worker shows it for a push. The address in the data lets a reopened
+ * page find all displays, even where the browser cannot coordinate tags.
  *
  * The path is the item's Inbox address. The server's push carries the same
  * address (`inbox_path` in lib/server/server_operator_waiting.ml) as the page's
@@ -97,22 +95,6 @@ export function readOpenWaitMessage(value: unknown): OpenWaitMessage | null {
 /** The notices one service worker registration shows, as the browser lists them. */
 export interface NoticeList {
   getNotifications(): Promise<readonly { readonly data: unknown; close(): void }[]>
-}
-
-// Each tab and the worker have their own pending browser operations. Replace
-// one address at a time, including the asynchronous close before each show.
-const lastDisplay = new Map<string, Promise<unknown>>()
-
-export async function inWaitNoticeOrder<T>(path: string, display: () => Promise<T>): Promise<T> {
-  const previous = lastDisplay.get(path) ?? Promise.resolve()
-  // A failure belongs to its own caller. The next display can still succeed.
-  const next = previous.then(display, display)
-  lastDisplay.set(path, next)
-  try {
-    return await next
-  } finally {
-    if (lastDisplay.get(path) === next) lastDisplay.delete(path)
-  }
 }
 
 /**

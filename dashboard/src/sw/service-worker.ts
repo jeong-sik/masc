@@ -7,7 +7,8 @@
  * type-checked with the WebWorker library (tsconfig.sw.json).
  */
 
-import { closeWaitNotices, inWaitNoticeOrder } from '../shell/notifications/wait-notice'
+import { inBrowserOrder } from '../shell/notifications/browser-order'
+import { closeWaitNotices } from '../shell/notifications/wait-notice'
 import { clickPlan, pushNoticePlan, readPushedWait } from './push-notice'
 
 declare const self: ServiceWorkerGlobalScope
@@ -32,11 +33,11 @@ async function windowClients(): Promise<readonly WindowClient[]> {
 async function showPush(text: string | null): Promise<void> {
   const plan = pushNoticePlan(readPushedWait(text))
   const path = plan.closeFirst
-  const show = () => self.registration.showNotification(plan.title, plan.options)
-  if (path === null) return show()
-  return inWaitNoticeOrder(path, async () => {
+  if (path === null) return self.registration.showNotification(plan.title, plan.options)
+  return inBrowserOrder(plan.options.tag, async scope => {
     await closeWaitNotices(self.registration, path)
-    await show()
+    const tag = scope === 'origin' ? plan.options.tag : `push.${plan.options.tag}`
+    await self.registration.showNotification(plan.title, { ...plan.options, tag })
   })
 }
 

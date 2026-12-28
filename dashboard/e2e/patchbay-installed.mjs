@@ -31,6 +31,31 @@ async function capture(name, fullPage = false) {
   const bytes = await page.screenshot({ path: `${output}/${name}.png`, fullPage })
   receipt.screenshots[name] = createHash('sha256').update(bytes).digest('hex')
 }
+// The installed local owner registers a real Keeper without assigning a Runtime.
+// No Board mutation is sent by the browser.
+async function directBoard(csrfToken) {
+  if (phase !== 'preset') return
+  stage = check = 'board-reader-fixture'
+  const name = 'east-checker'
+  const call = async (path, value) => page.evaluate(async ({ path, value, csrfToken }) => {
+    const answer = await fetch(path, {
+      method: 'POST', credentials: 'same-origin', redirect: 'error',
+      headers: { 'content-type': 'application/json', 'x-masc-csrf-token': csrfToken },
+      body: JSON.stringify(value),
+    })
+    return { status: answer.status, result: await answer.json() }
+  }, { path, value, csrfToken })
+  const response = await call('/api/v1/auth/keepers', { keeper_id: name, instructions: 'Count the boxes.' })
+  assert.ok([200, 201].includes(response.status))
+  assert.equal(response.result.record, 'made')
+  const known = await call('/graphql', { query: 'query ReadOwnKeepers { personalKeepers { keeperId engineName runtimeId } }' })
+  assert.equal(known.status, 200)
+  assert.deepEqual(known.result.errors ?? [], [])
+  const reader = known.result.data.personalKeepers.find(k => k.keeperId === name)
+  assert.equal(reader.runtimeId, null)
+  assert.ok(reader.engineName)
+  receipt.directFixture = reader.engineName
+}
 const query = `query A12Readback { patchbay {
   templates { templateId card { order } patch {
     id enabled cables { id fromJack toJack }
@@ -352,6 +377,7 @@ try {
     writeFileSync(`${output}/refusal-readback.json`, JSON.stringify(result, null, 2))
     Object.assign(receipt, { refusals: result.refusedPatches })
   }
+  await directBoard(csrfToken)
   receipt.passed = true
 } catch (error) {
   receipt.failure = { stage, check, kind: 'browser_check_failed' }

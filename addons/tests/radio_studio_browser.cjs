@@ -7,7 +7,7 @@ const dashboard = require("node:module").createRequire(path.resolve(__dirname, "
 const { chromium, firefox, webkit } = dashboard("playwright");
 const [origin, engine, screens] = process.argv.slice(2);
 
-async function capture(page, name) {
+async function capture(page, name, { compact = false } = {}) {
   const widths = await page.evaluate(() => {
     const html = document.documentElement;
     const outside = Array.from(document.querySelectorAll("button, a, select, canvas"), el => {
@@ -18,6 +18,9 @@ async function capture(page, name) {
   });
   if (screens) {
     await page.screenshot({ path: path.join(screens, name + ".png"), animations: "disabled", fullPage: !name.endsWith("receiver") });
+    if (compact) {
+      await page.screenshot({ path: path.join(screens, name + ".jpg"), quality: 78, animations: "disabled", fullPage: true });
+    }
   }
   assert(widths.page <= widths.visible + 1, JSON.stringify(widths));
   assert.deepEqual(widths.outside, []);
@@ -26,7 +29,8 @@ async function capture(page, name) {
 // Compare actual frames. A clock that advances while painting a still picture
 // must fail, as must a scene which changes while the playhead is stopped.
 async function scenes(page) {
-  const result = await page.evaluate(() => {
+  const result = await page.evaluate(async () => {
+    const { defaults, plain, paintFrame } = await import("/studio/layers.mjs");
     const canvas = document.createElement("canvas");
     const c = canvas.getContext("2d");
     const info = {
@@ -35,7 +39,7 @@ async function scenes(page) {
       byline: "진행자 Guest ".repeat(20), progress: null,
     };
     const render = (look, t, words) => {
-      RadioStudioArt.draw(c, look, t, words);
+      paintFrame(c, { plate: look }, { seconds: t, labels: words }, words ? defaults : plain, false);
       return canvas.toDataURL();
     };
     const different = [];

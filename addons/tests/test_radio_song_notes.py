@@ -421,6 +421,21 @@ class SongNotesPageTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status, 404)
         self.assertNotIn(JPEG.body, await response.read())
 
+    async def test_a_backwards_clock_does_not_extend_the_last_fractional_second(self):
+        self.keep()
+        address = song_notes.picture_path(song_notes.picture_key(PHOTO_URL))
+        read = self.shelf.picture
+        self.now += song_notes.KEEP_SECONDS - 0.5
+
+        def rewind(key, now):
+            result = read(key, now)
+            self.now -= 20
+            return result
+
+        with mock.patch.object(self.shelf, "picture", rewind):
+            response = await self.client.head(address)
+        self.assertEqual((response.status, response.headers["Cache-Control"]), (200, "public, max-age=0"))
+
     async def test_a_song_opens_its_story_its_artist_and_its_earlier_plays(self):
         self.keep()
         earlier = self.aired(SegmentKind.TRACK, self.now - 3000)

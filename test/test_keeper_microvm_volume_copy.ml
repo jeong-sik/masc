@@ -99,6 +99,39 @@ printf 'copied another\n' > .masc-volume-copy && printf z > lost+found/found|sh}
     Alcotest.(check string) "its files are left" "y" (read (Filename.concat target "alice/-dash")))
 ;;
 
+let test_only_volume_metadata_stays_behind () =
+  with_volumes (fun ~source ~target ~tools:_ ~run ->
+    let file root = Filename.concat root ".masc-volume-claims.json.backup" in
+    let notes root = Filename.concat root ".masc-volume-notes" in
+    let nested root = Filename.concat (notes root) ".masc-volume-claims.json" in
+    Unix.mkdir (notes source) 0o700;
+    write (file source) "work";
+    write (nested source) "nested";
+    let marker path = Filename.concat path ".masc-volume-claims.json.tmp" in
+    let departures path = Filename.concat path ".masc-volume-left" in
+    write (marker source) "pending";
+    Unix.mkdir (departures source) 0o700;
+    write (Filename.concat (departures source) "old.json") "left";
+    let result = run () in
+    Alcotest.(check int) "copied" 0 result.code;
+    Alcotest.(check string) "a similarly named file" "work" (read (file target));
+    Alcotest.(check string) "a nested file with a reserved basename" "nested" (read (nested target));
+    Alcotest.(check bool) "no pending claim on the copy" false (Sys.file_exists (marker target));
+    Alcotest.(check bool) "no departures on the copy" false (Sys.file_exists (departures target));
+    Alcotest.(check string) "the source keeps its pending claim" "pending" (read (marker source));
+    Alcotest.(check string) "and its departure" "left"
+      (read (Filename.concat (departures source) "old.json")))
+;;
+
+let test_a_missing_file_like_a_marker_prevents_completion () =
+  with_volumes (fun ~source ~target ~tools ~run ->
+    let notes root = Filename.concat root ".masc-volume-notes" in
+    write (notes source) "keep me";
+    cp_followed_by ~tools ("rm -f " ^ Filename.quote (notes target));
+    refused "missing file" ~target ~says:"the copy differs from the original\n" (run ());
+    Alcotest.(check string) "the source is unchanged" "keep me" (read (notes source)))
+;;
+
 let test_an_empty_volume_is_copied () =
   with_volumes (fun ~source:_ ~target:_ ~tools:_ ~run ->
     let result = run () in
@@ -123,6 +156,17 @@ let test_a_copy_that_differs_is_refused () =
     cp_followed_by ~tools
       (Printf.sprintf "printf SAME > %s && touch -r %s %s" copy original copy);
     refused "differs" ~target ~says:"the copy differs from the original\n" (run ()))
+;;
+
+let test_a_copy_with_changed_permissions_is_refused () =
+  with_volumes (fun ~source ~target ~tools ~run ->
+    let file root = Filename.concat root "private" in
+    write (file source) "same";
+    Unix.chmod (file source) 0o640;
+    cp_followed_by ~tools
+      (Printf.sprintf "chmod 644 %s" (Filename.quote (file target)));
+    refused "changed permissions" ~target ~says:"the copy differs from the original\n" (run ());
+    Alcotest.(check int) "original permissions remain" 0o640 (Unix.stat (file source)).st_perm)
 ;;
 
 let test_the_helper_cannot_write_the_original () =
@@ -546,6 +590,32 @@ let test_forgetting_one_copy_keeps_an_earlier_one () =
 
 let test_losing_the_original_during_a_copy () =
   with_machine (fun machine ->
+    let copy = copy_name ~base_path:machine.base_path 1 in
+    let lose_source machine ~timeout_sec argv =
+      let result = run machine ~timeout_sec argv in
+      (match argv with
+       | "container" :: "volume" :: "create" :: _ ->
+         machine.volumes <- List.filter (fun volume -> not (String.equal legacy volume)) machine.volumes
+       | _ -> ());
+      result
+    in
+    let no_mount _ = Alcotest.fail "the helper tried to mount a missing source" in
+    Alcotest.(check bool) "the source disappeared while creating the destination" true
+      (Result.is_error (copying_with ~run:lose_source ~run_helper:no_mount machine));
+    Alcotest.(check (list string)) "no automatic deletion" [] machine.deleted;
+    Alcotest.(check (list string)) "the destination remains" [ copy ] machine.volumes;
+    (match decide machine with
+     | Choice.Ask (Choice.Copy_unfinished { source; copy = pending; source_present = false; _ } as question) ->
+       Alcotest.(check string) "the recorded source" legacy source;
+       Alcotest.(check string) "the unfinished destination" copy pending;
+       Alcotest.(check bool) "neither retry nor keep is offered without the source" true
+         (Choice.answers question = [ Record.Start_empty ])
+     | _ -> Alcotest.fail "the next boot must ask about the missing source");
+    machine.volumes <- legacy :: machine.volumes;
+    let retried = ok (copying machine) in
+    Alcotest.(check bool) "a new attempt can finish once the source returns" true
+      (decide machine = Choice.Use retried));
+  with_machine (fun machine ->
     let base_path = machine.base_path in
     let copy = copy_name ~base_path 1 in
     let lose_source argv =
@@ -697,12 +767,16 @@ let test_a_workspace_that_left_is_known_until_it_returns () =
            (run (Scripts.apple_volume_claim_add_argv ~keeper_name ~volume_name ~image ~claimant)
               ~script:(Scripts.volume_claim_add_script_with ~marker))
        in
-       let leave claimant =
+       let leave ?(reason = "copy") claimant =
          Alcotest.(check string) "it says so" "left\n"
            (run
               (Scripts.apple_volume_leave_argv ~keeper_name ~volume_name ~image ~claimant
-                 ~reason:"copy" ~at:copied_at)
+                 ~reason ~at:copied_at)
               ~script:(Scripts.volume_leave_script_with ~marker))
+       in
+       let withdraw_gone claimant at =
+         run (Scripts.apple_volume_withdraw_gone_argv ~keeper_name ~volume_name ~image ~claimant ~at)
+           ~script:(Scripts.volume_withdraw_gone_script_with ~marker)
        in
        let workspaces label ~claimed ~left =
          let found =
@@ -727,6 +801,15 @@ let test_a_workspace_that_left_is_known_until_it_returns () =
        workspaces "both left" ~claimed:[ here; other ] ~left:(List.sort compare [ here; other ]);
        claim here;
        workspaces "one returned" ~claimed:[ here; other ] ~left:[ other ];
+       leave ~reason:"workspace_gone" here;
+       Alcotest.(check string) "a later confirmation stands" "changed\n"
+         (withdraw_gone here created_at);
+       Alcotest.(check string) "the missing folder returned" "withdrawn\n"
+         (withdraw_gone here copied_at);
+       Alcotest.(check string) "an explicit departure stands" "changed\n"
+         (withdraw_gone other copied_at);
+       workspaces "only the matching absence was withdrawn" ~claimed:[ here; other ] ~left:[ other ];
+       Alcotest.(check string) "neither claim was rewritten" before (read marker);
        write
          (Filename.concat root
             (Filename.concat ".masc-volume-left" (Scripts.volume_left_name ~claimant:here)))
@@ -965,11 +1048,17 @@ let () =
   Alcotest.run "keeper_microvm_volume_copy"
     [ ( "script"
       , [ Alcotest.test_case "everything is copied" `Quick test_everything_is_copied
+        ; Alcotest.test_case "only metadata at the root stays behind" `Quick
+            test_only_volume_metadata_stays_behind
+        ; Alcotest.test_case "a missing file like a marker prevents completion" `Quick
+            test_a_missing_file_like_a_marker_prevents_completion
         ; Alcotest.test_case "an empty volume is copied" `Quick test_an_empty_volume_is_copied
         ; Alcotest.test_case "an original that changes is refused" `Quick
             test_an_original_that_changes_is_refused
         ; Alcotest.test_case "a copy that differs is refused" `Quick
             test_a_copy_that_differs_is_refused
+        ; Alcotest.test_case "changed permissions alone prevent completion" `Quick
+            test_a_copy_with_changed_permissions_is_refused
         ] )
     ; ( "helper"
       , [ Alcotest.test_case "it cannot write the original" `Quick
@@ -990,7 +1079,7 @@ let () =
             test_a_finished_copy_needs_the_same_record
         ; Alcotest.test_case "forgetting one copy keeps an earlier one" `Quick
             test_forgetting_one_copy_keeps_an_earlier_one
-        ; Alcotest.test_case "losing the original during publication or retry preserves the copy" `Quick
+        ; Alcotest.test_case "losing the original during creation, publication or retry preserves the copy" `Quick
             test_losing_the_original_during_a_copy
         ; Alcotest.test_case "a Keeper whose removal stopped can copy" `Quick
             test_a_keeper_whose_removal_stopped_can_copy

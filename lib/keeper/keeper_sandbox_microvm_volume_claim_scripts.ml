@@ -20,6 +20,12 @@ let volume_claimant_env_var = "MASC_VOLUME_CLAIMANT"
    does not know, and a script writes or removes one file without reading
    another workspace's. *)
 let volume_left_dir_name = ".masc-volume-left"
+let marker_tmp_suffix = ".tmp"
+
+let claim_root_entries =
+  [ volume_claims_marker_name; volume_claims_marker_name ^ marker_tmp_suffix; volume_left_dir_name ]
+;;
+
 let volume_left_name_env_var = "MASC_VOLUME_LEFT_NAME"
 let volume_left_entry_env_var = "MASC_VOLUME_LEFT_ENTRY"
 
@@ -109,7 +115,7 @@ LC_ALL=C
 export LC_ALL
 marker=%s
 %s
-tmp=$marker.tmp
+tmp=$marker%s
 if ! command -v cmp >/dev/null 2>&1; then
   printf 'claims marker byte comparison is unavailable\n' >&2
   exit 1
@@ -159,7 +165,7 @@ printf ']\n' >> "$tmp"
 mv -f "$tmp" "$marker"
 forget_that_it_left
 printf 'added\n'|sh}
-    (Filename.quote marker) volume_claim_validate_script volume_left_dir_name
+    (Filename.quote marker) volume_claim_validate_script marker_tmp_suffix volume_left_dir_name
 ;;
 
 (* Reads [$marker]. *)
@@ -179,6 +185,22 @@ marker=%s
 %s
 printf 'left\n'|sh}
     (Filename.quote marker) write_left_entry_script
+;;
+
+(* The workspace may have left for a different reason since the inventory read
+   its entry. Only withdraw the exact missing-folder decision that was seen. *)
+let volume_withdraw_gone_script_with ~marker =
+  Printf.sprintf
+    {sh|set -eu
+marker=%s
+entry=$(dirname "$marker")/%s/$MASC_VOLUME_LEFT_NAME
+if ! printf '%%s\n' "$MASC_VOLUME_GONE_ENTRY" | cmp -s - "$entry"; then
+  printf 'changed\n'
+  exit 0
+fi
+rm "$entry"
+printf 'withdrawn\n'|sh}
+    (Filename.quote marker) volume_left_dir_name
 ;;
 
 (* One JSON object: the marker, or null when there is none, and what the
@@ -219,7 +241,7 @@ if [ ! -f "$marker" ]; then
   if left_before; then printf 'released-last\n'; else printf 'absent\n'; fi
   exit 0
 fi
-tmp=$marker.tmp
+tmp=$marker%s
 if ! validate_marker > "$tmp" || ! cmp -s "$marker" "$tmp"; then
   rm -f "$tmp"
   printf 'claims marker is not a complete supported array\n' >&2
@@ -260,7 +282,7 @@ mv -f "$tmp" "$marker"
 printf 'kept\n'
 cat "$marker"|sh}
     (Filename.quote marker) volume_claim_validate_script volume_left_dir_name
-    write_left_entry_script
+    marker_tmp_suffix write_left_entry_script
 ;;
 
 let volume_claims_read_script_with ~marker =
@@ -318,13 +340,27 @@ let apple_volume_claim_add_argv ~keeper_name ~volume_name ~image ~claimant =
     ~keeper_name ~volume_name ~image volume_claim_add_script
 ;;
 
-let left_entry_env ~claimant ~reason ~at =
+let left_entry ~claimant ~reason ~at =
   let entry =
     `Assoc [ "workspace", `String claimant; "reason", `String reason; "at", `String at ]
   in
+  Yojson.Safe.to_string entry
+;;
+
+let left_entry_env ~claimant ~reason ~at =
   [ volume_left_name_env_var, volume_left_name ~claimant
-  ; volume_left_entry_env_var, Yojson.Safe.to_string entry
+  ; volume_left_entry_env_var, left_entry ~claimant ~reason ~at
   ]
+;;
+
+let apple_volume_withdraw_gone_argv ~keeper_name ~volume_name ~image ~claimant ~at =
+  apple_volume_claim_run_argv
+    ~env:
+      [ volume_left_name_env_var, volume_left_name ~claimant
+      ; "MASC_VOLUME_GONE_ENTRY", left_entry ~claimant ~reason:"workspace_gone" ~at
+      ]
+    ~keeper_name ~volume_name ~image
+    (volume_withdraw_gone_script_with ~marker:volume_claim_marker_guest_path)
 ;;
 
 let apple_volume_leave_argv ~keeper_name ~volume_name ~image ~claimant ~reason ~at =

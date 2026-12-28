@@ -55,11 +55,34 @@ let workspace_of ~base_path =
   Keeper_sandbox_runtime_setup.normalize_base_path_for_hash base_path
 ;;
 
-let path ~base_path ~keeper_name =
-  Filename.concat
-    (Config_dir_resolver.microvm_volume_record_dir ~base_path
-       ~backend:(Keeper_microvm_backend.to_string Keeper_microvm_backend.Apple_container))
-    (keeper_name ^ ".json")
+let directory ~base_path =
+  Config_dir_resolver.microvm_volume_record_dir ~base_path
+    ~backend:(Keeper_microvm_backend.to_string Keeper_microvm_backend.Apple_container)
+;;
+
+let primary_suffix = ".json"
+let kept_suffix = ".kept"
+let path ~base_path ~keeper_name = Filename.concat (directory ~base_path) (keeper_name ^ primary_suffix)
+let kept_path ~base_path ~keeper_name = path ~base_path ~keeper_name ^ kept_suffix
+
+let recorded_keepers ~base_path =
+  let directory = directory ~base_path in
+  let keeper_name file =
+    let primary = Option.value (Filename.chop_suffix_opt ~suffix:kept_suffix file) ~default:file in
+    Filename.chop_suffix_opt ~suffix:primary_suffix primary
+  in
+  match Fs_compat.read_dir directory with
+  | files ->
+    Ok
+      (List.filter_map keeper_name files
+       |> List.filter Keeper_sandbox_microvm_work_volume.valid_volume_segment
+       |> List.sort_uniq String.compare)
+  | exception Sys_error detail ->
+    (* Sys.file_exists also returns false for inaccessible directories. *)
+    (match Unix.lstat directory with
+     | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok []
+     | exception Unix.Unix_error _ -> Error ("volume records: " ^ detail)
+     | _ -> Error ("volume records: " ^ detail))
 ;;
 
 (* ── File form ─────────────────────────────────────────────────── *)
@@ -416,11 +439,8 @@ let require_listed_work_volumes ~base_path ~keeper_name ~listed record =
          volume (path ~base_path ~keeper_name))
 ;;
 
-(* The first version of the record drops every later field when it writes, and
-   does not start on a copy. It never touches this second file, whose name no
-   Keeper's record can have: that ends in [.json]. *)
-let kept_path ~base_path ~keeper_name = path ~base_path ~keeper_name ^ ".kept"
-
+(* The first version drops later fields when it writes. It never touches
+   the preservation file. *)
 let written_by_first_version = function
   | `Assoc fields ->
     (match String_assoc.find "copying_to" fields with
@@ -506,7 +526,7 @@ let read_file path =
         | Error detail -> unreadable detail))
 ;;
 
-let load ~base_path ~keeper_name =
+let load_with_primary_volume ~base_path ~keeper_name =
   let open Result.Syntax in
   let primary = path ~base_path ~keeper_name in
   let* written = read_file primary in
@@ -529,16 +549,23 @@ let load ~base_path ~keeper_name =
     in
     let* () = absent (kept_path ~base_path ~keeper_name) in
     let+ () = absent primary in
-    None
-  | Some (record, false) -> Ok (Some record)
-  | Some (written, true) ->
-    let* kept = read_file (kept_path ~base_path ~keeper_name) in
-    (* A folder that was copied brought the other one's [kept] along. *)
-    (match of_this_folder ~base_path (Option.map fst kept) with
-     | None -> Ok (Some written)
-     | Some kept ->
-       let+ legacy_work = Keeper_sandbox_microvm_work_volume.work_volume_name ~keeper_name in
-       Some (after_first_version ~legacy_work ~kept written))
+    None, None
+  | Some (written, first_version) ->
+    let primary_volume = Option.map (fun used -> used.volume) written.used in
+    if not first_version
+    then Ok (Some written, primary_volume)
+    else (
+      let* kept = read_file (kept_path ~base_path ~keeper_name) in
+      (* A folder that was copied brought the other one's [kept] along. *)
+      match of_this_folder ~base_path (Option.map fst kept) with
+      | None -> Ok (Some written, primary_volume)
+      | Some kept ->
+        let+ legacy_work = Keeper_sandbox_microvm_work_volume.work_volume_name ~keeper_name in
+        Some (after_first_version ~legacy_work ~kept written), primary_volume)
+;;
+
+let load ~base_path ~keeper_name =
+  Result.map fst (load_with_primary_volume ~base_path ~keeper_name)
 ;;
 
 let store ~base_path ~keeper_name record =
@@ -846,16 +873,19 @@ let deleted ~volume =
   Option.map (fun record -> { record with leftovers = without volume record.leftovers })
 ;;
 
-let origin_gone ~volume =
+let mark_origin ~volume ~origin_gone =
   Option.map (fun record ->
     { record with
       leftovers =
         List.map
           (fun row ->
-             if String.equal row.left_volume volume then { row with origin_gone = true } else row)
+             if String.equal row.left_volume volume then { row with origin_gone } else row)
           record.leftovers
     })
 ;;
+
+let origin_gone ~volume = mark_origin ~volume ~origin_gone:true
+let origin_returned ~volume = mark_origin ~volume ~origin_gone:false
 
 let origin_seen ~base_path record =
   match of_this_folder ~base_path record with

@@ -33,18 +33,31 @@ let volume_claims_of_output output =
     | _ -> Claims_invalid "the claims marker is not a JSON array"
 ;;
 
+type missing_workspace =
+  { workspace : string
+  ; at : string
+  }
+
 type volume_workspaces =
   { claimed : string list
   ; left : string list
+  ; gone : missing_workspace list
   }
 
 let volume_workspaces_of_output output =
   let open Result.Syntax in
-  let workspace_of_entry = function
+  let departure (left, gone) = function
     | `Assoc fields ->
-      (match String_assoc.unique "workspace" fields with
-       | Some (`String workspace) when valid_volume_claimant workspace -> Ok workspace
-       | Some _ | None -> Error "an entry names no workspace")
+      (match String_assoc.unique "workspace" fields, String_assoc.unique "reason" fields with
+       | Some (`String workspace), Some (`String reason) when valid_volume_claimant workspace ->
+         (match reason with
+          | "copy" | "start_empty" | "keep" | "keeper_removed" -> Ok (workspace :: left, gone)
+          | "workspace_gone" ->
+            (match String_assoc.unique "at" fields with
+             | Some (`String at) when at <> "" -> Ok (left, { workspace; at } :: gone)
+             | Some _ | None -> Error "a missing workspace has no confirmation time")
+          | _ -> Error "unknown volume departure reason")
+       | _ -> Error "an entry needs a workspace and a reason")
     | _ -> Error "an entry is not an object"
   in
   match Yojson.Safe.from_string output with
@@ -60,19 +73,38 @@ let volume_workspaces_of_output output =
          | Claims_invalid detail -> Error detail)
       | None -> Error "the claims are missing"
     in
-    let+ left =
+    let* left, gone =
       match String_assoc.unique "left" fields with
       | Some (`List entries) ->
         List.fold_right
-          (fun entry rest ->
-             let* rest = rest in
-             let+ workspace = workspace_of_entry entry in
-             workspace :: rest)
-          entries (Ok [])
+          (fun entry rest -> Result.bind rest (fun seen -> departure seen entry))
+          entries (Ok ([], []))
       | Some _ | None -> Error "the workspaces that left are missing"
     in
-    { claimed; left }
+    let paths = List.map (fun entry -> entry.workspace) gone @ left in
+    if List.length (List.sort_uniq String.compare paths) <> List.length paths
+    then Error "a workspace has more than one departure"
+    else Ok { claimed; left; gone }
   | _ -> Error "the answer is not an object"
+;;
+
+(* A confirmation belongs to a claim. A 0.92 client can release the
+   claim without erasing the confirmation. Retire it before another
+   claim at that path could inherit it, even if the disk is absent. *)
+let departures ~base_path { claimed; left; gone } =
+  let module Record = Keeper_microvm_volume_record in
+  let open Result.Syntax in
+  List.fold_left
+    (fun result entry ->
+       let* departed, withdraw = result in
+       if not (List.mem entry.workspace claimed)
+       then Ok (departed, entry :: withdraw)
+       else (
+         match Record.at_path ~base_path entry.workspace with
+         | Record.No_folder -> Ok (entry.workspace :: departed, withdraw)
+         | Record.Another_folder | Record.This_folder -> Ok (departed, entry :: withdraw)
+         | Record.Not_known detail -> Error detail))
+    (Ok (left, [])) gone
 ;;
 
 (* The release helper's stdout protocol: one outcome word, and for [kept]
@@ -266,6 +298,54 @@ let leave_apple_volume ~run ~timeout_sec ~keeper_name ~volume_name ~image ~claim
     ~read:(function
       | "left\n" -> Ok ()
       | other -> Error (Printf.sprintf "microvm_volume_claim_helper_unrecognized: %S" other))
+;;
+
+let withdraw_gone_workspace ~run ~timeout_sec ~keeper_name ~volume_name ~image { workspace; at } =
+  run_volume_helper ~run ~timeout_sec ~keeper_name
+    (apple_volume_withdraw_gone_argv ~keeper_name ~volume_name ~image ~claimant:workspace ~at)
+    ~read:(function
+      | "withdrawn\n" -> Ok ()
+      | "changed\n" -> Error "the missing-folder decision could not be confirmed"
+      | other -> Error (Printf.sprintf "microvm_volume_claim_helper_unrecognized: %S" other))
+;;
+
+type observation_error =
+  | Claims_unreadable of string
+  | Withdrawal_failed of string
+
+(* A boot may be the only observation before a disk is disconnected or
+   a claim made again. Withdraw only the exact decision we read. *)
+let observe_apple_volume_workspaces ~run ~timeout_sec ~base_path ~keeper_name ~volume_name ~image =
+  let open Result.Syntax in
+  let unreadable detail = Claims_unreadable detail in
+  let read () =
+    read_apple_volume_workspaces ~run ~timeout_sec ~keeper_name ~volume_name ~image
+    |> Result.map_error unreadable
+  in
+  let withdraw entry =
+    match withdraw_gone_workspace ~run ~timeout_sec ~keeper_name ~volume_name ~image entry with
+    | Ok () -> None
+    | Error detail -> Some (Printf.sprintf "%s: %s" entry.workspace detail)
+  in
+  let rec observe observed =
+    let* departed, retired = departures ~base_path observed |> Result.map_error unreadable in
+    match retired with
+    | [] -> Ok { Keeper_microvm_volume_choice.paths = observed.claimed; departed }
+    | _ :: _ ->
+      (match List.filter_map withdraw retired with
+       | _ :: _ as failures -> Error (Withdrawal_failed (String.concat "; " failures))
+       | [] ->
+         (* Another disk can return while a helper runs. Check its path again
+            only after confirming that the marker lost exactly these entries.
+            Each pass removes at least one pending confirmation. *)
+         let gone = List.filter (fun entry -> not (List.mem entry retired)) observed.gone in
+         let* current = read () in
+         if current <> { observed with gone }
+         then Error (Claims_unreadable "the volume's claims changed during withdrawal")
+         else observe current)
+  in
+  let* observed = read () in
+  observe observed
 ;;
 
 type apple_volume_claim_release =

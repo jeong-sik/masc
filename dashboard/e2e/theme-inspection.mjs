@@ -147,3 +147,55 @@ export async function checkButton(button) {
   })
   assert.equal(alpha, 255, 'The illustration must not show through a button label')
 }
+
+export async function resizeDashboard(page, viewport) {
+  await page.setViewportSize(viewport)
+  await page.waitForFunction(({ width, height }) => {
+    const shell = document.querySelector('.ap-shell')
+    return innerWidth === width && innerHeight === height
+      && shell?.clientWidth === width && shell.clientHeight === height
+  }, viewport)
+}
+
+export async function setContrast(page, contrast) {
+  const high = contrast === 'more'
+  const probe = await page.evaluateHandle(() => {
+    const query = matchMedia('(prefers-contrast: more)')
+    const values = [query.matches]
+    const observe = event => values.push(event.matches)
+    query.addEventListener('change', observe)
+    const read = () => ({
+      light: matchMedia('(prefers-color-scheme: light)').matches,
+      fresh: matchMedia(query.media).matches, mounted: query.matches, events: values,
+    })
+    return { query, values, read, observe }
+  })
+  try {
+    // The Firefox protocol sets the colour scheme first when both values
+    // are sent at once. Apply contrast first so that its value is already
+    // present when the scheme change invalidates existing media queries.
+    const light = await page.evaluate(() => matchMedia('(prefers-color-scheme: light)').matches)
+    const paired = page.context().browser().browserType().name() === 'firefox'
+    const targetLight = paired ? !light : light
+    const options = paired ? { contrast, colorScheme: targetLight ? 'light' : 'dark' } : { contrast }
+    if (paired) {
+      await page.emulateMedia({ contrast })
+      assert.equal(await probe.evaluate(({ query }) => matchMedia(query.media).matches), high)
+    }
+    await page.emulateMedia(options)
+    // Reading the live query's matches property can update its cached value
+    // before the browser dispatches change. Observe the event first.
+    const change = await page.waitForFunction(({ values }) => values.length > 1, probe)
+    await change.dispose()
+    const result = await probe.evaluate(p => p.read())
+    assert.deepEqual(result, { light: targetLight, fresh: high, mounted: high, events: [!high, high] },
+      'Changing native contrast to ' + contrast + ': ' + JSON.stringify(result))
+    console.info('System display', options, result)
+  } catch (error) {
+    if (!page.isClosed()) console.error('Contrast transition failed', contrast, await probe.evaluate(p => p.read()))
+    throw error
+  } finally {
+    await probe.evaluate(({ query, observe }) => query.removeEventListener('change', observe))
+    await probe.dispose()
+  }
+}

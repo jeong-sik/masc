@@ -7,6 +7,7 @@ import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import * as alphaTab from '@coderline/alphatab'
 import { readScore } from '../score-reader.mjs'
+import { powerTabFixture } from './powertab-fixture.mjs'
 
 const bundler = fileURLToPath(new URL('../bundle-studio-package.mjs', import.meta.url))
 
@@ -33,7 +34,7 @@ function bundle(studio) {
 
 const value = answer => (assert.equal(answer.ok, true, answer.error), answer.value)
 
-test('the packaged command opens a Guitar Pro score', async t => {
+test('the packaged command opens Guitar Pro and PowerTab scores without node_modules', async t => {
   const { command } = await packaged(t)
   const { score } = readScore(String.raw`\title "Band" \track "Bass" :4 3.3 r r r | 5.3 r r r`)
   const data = Buffer.from(new alphaTab.exporter.Gp7Exporter().export(score)).toString('base64')
@@ -41,6 +42,18 @@ test('the packaged command opens a Guitar Pro score', async t => {
   assert.deepEqual(song.tracks.map(track => track.name), ['Bass'])
   assert.equal(song.tracks[0].notes.length, 2)
   assert.equal(value(command({ op: 'export', id: song.id, format: 'original' })).data, data)
+
+  const ptb = powerTabFixture({ guitar: { systems: [{ upper: [{ at: 0, duration: 4, notes: [{ packed: 0 }] }] }, {}] } })
+  const file = { name: 'Study.PTB', data: Buffer.from(ptb).toString('base64') }
+  const question = command({ op: 'import', ...file })
+  assert.deepEqual([question.ok, question.code, question.save_disposition], [false, 'PTB_FIRST_BAR', 'rejected'])
+  const imported = value(command({ op: 'import', ...file, firstBar: 'pickup' }))
+  const project = value(command({ op: 'open', id: imported.id }))
+  assert.deepEqual(project.source, file)
+  assert.equal(project.gpSource.name, 'Study.gp')
+  assert.equal(project.bars[1].tick, 960)
+  assert.equal(readScore(Buffer.from(project.gpSource.data, 'base64')).score.masterBars[0].isAnacrusis, true)
+  assert.equal(value(command({ op: 'list' })).projects.length, 2)
 })
 
 test('the packaged command answers a request it refuses', async t => {

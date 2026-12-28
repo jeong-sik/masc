@@ -64,7 +64,7 @@ if (values.help) {
     + '  --record opens audio/MIDI input selection; r begins recording, s saves WAV and UMP.\n'
     + '  --session directory opens a saved waveform/MIDI timeline; --session-root sets the take folder.\n'
     + '  --devices lists CoreAudio devices and CoreMIDI inputs/outputs on macOS.\n'
-    + '  --check validates; --render output.png, --audio output.wav and --export-midi output.mid export using alphaTab 1.8.4.\n'
+    + '  --check validates. --render output.png, --audio output.wav and --export-midi output.mid use alphaTab 1.9.0.\n'
     + '  --soundfont PATH makes --audio play that SoundFont with fluidsynth; without it alphaTab plays its own.\n'
     + '  --audio-max-bytes N stops --audio before the files of this export pass N bytes together and exits 73.')
   process.exit(0)

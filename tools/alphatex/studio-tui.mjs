@@ -286,8 +286,9 @@ export async function viewStudio(project, options) {
     const owner = { key, controller: new AbortController(), result: loopImages.get(number) }
     scoreOwner = owner
     if (owner.result) return owner
-    const job = studioWorker({ kind: 'score', source: current.source.data, sourceName: current.source.name, track: track.index, bar: number,
-      staff: mode, width }, owner.controller.signal).then(result => {
+    const file = current.gpSource ?? current.source
+    const job = studioWorker({ kind: 'score', source: file.data, sourceName: file.name, track: track.index, bar: number,
+      gpEncoding: file.gpEncoding, staff: mode, width }, owner.controller.signal).then(result => {
       owner.result = result
       if (loop && scoreOwner === owner) loopImages.set(number, result)
     },

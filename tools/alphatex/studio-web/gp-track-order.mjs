@@ -1,5 +1,6 @@
 import { attr, children, integer, one, refs } from './gp-tree.mjs'
 import { arrangeTrackViews, notationFlags } from './gp-track-views.mjs'
+import { sameNote } from './gp-voice-assist-check.mjs'
 
 // MasterTrack lists track IDs, but MasterBar lists one bar per staff. A
 // two-staff instrument must take both columns to its new position.
@@ -51,7 +52,7 @@ function sameBeat(beat, other) {
   return same(beat, other, rhythm)
     && sameList(beat.lyrics ?? [], other.lyrics ?? [], (a, b) => a === b)
     && sameList(beat.automations, other.automations, (a, b) => same(a, b, ['type', 'value', 'ratioPosition', 'isLinear']))
-    && sameList(beat.notes, other.notes, (a, b) => same(a, b, pitch))
+    && sameList(beat.notes, other.notes, (a, b) => sameNote(a, b, pitch))
 }
 
 function sameBar(source, actual) {

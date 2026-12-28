@@ -13,10 +13,10 @@ let lookup =
   Recipient_lookup.make (fun candidate ->
     Ok (Some (agent (Recipient_lookup.Candidate.to_string candidate))))
 
-let restart base =
+let restart ?(recipient_lookup = lookup) base =
   Board.reset_global_for_test ();
   Board_dispatch.reset_for_test ();
-  Result.get_ok (Board_dispatch.init_jsonl ~base_path:base ~recipient_lookup:lookup ())
+  Result.get_ok (Board_dispatch.init_jsonl ~base_path:base ~recipient_lookup ())
 
 let in_board test () =
   Eio_main.run @@ fun env ->
@@ -106,6 +106,45 @@ let separate_sends _base =
   check bool "same text can be sent again intentionally" false (number first = number intended);
   count 3
 
+let reassigned_name base =
+  let signals = ref [] in
+  let reopen_for owner =
+    let recipient_lookup = Recipient_lookup.make (fun candidate ->
+      Ok (if String.equal (Recipient_lookup.Candidate.to_string candidate) "desk"
+          then Some owner else None)) in
+    restart ~recipient_lookup base;
+    Board_dispatch.set_board_signal_hook (fun notice -> signals := notice :: !signals)
+  in
+  let address owner action = send ~body:"@desk original" ~confirmed_direct_targets:[owner] action in
+  let visible name =
+    Board_dispatch.list_posts ~reader:(Masc_board_handlers.Board_access.named name) ()
+    |> List.map (fun (post : Board.post) -> Board.Post_id.to_string post.id)
+  in
+  reopen_for alice;
+  let first = number (accepted (address alice (Send.Publish id))) in
+  reopen_for bob;
+  (* The old confirmation no longer matches @desk. The new one matches
+     @desk but cannot stand in for the audience on the saved receipt. *)
+  invalid (address alice (Send.Recover id));
+  invalid (address bob (Send.Recover id));
+  let second = number (accepted (address bob (Send.Publish next))) in
+  check string "the second receipt finds its own post" second
+    (number (accepted (address bob (Send.Recover next))));
+  reopen_for alice;
+  check string "the original receipt works again" first
+    (number (accepted (address alice (Send.Recover id))));
+  check (list string) "Alice reads only her delivery" [first] (visible "alice");
+  check (list string) "Bob reads only his delivery" [second] (visible "bob");
+  let delivery (notice : Board_dispatch.addressed_board_signal) =
+    match notice.audience with
+    | Board.Targets recipients -> notice.signal.post_id, List.map Board.Agent_id.to_string recipients
+    | Board.Broadcast | Board.Thread_participants | Board.Discoverable ->
+      fail "a Direct delivery lost its recipients"
+  in
+  check (list (pair string (list string))) "only the two publications notified their readers"
+    [first, ["alice"]; second, ["bob"]] (List.rev_map delivery !signals);
+  count 2
+
 let after_edit base =
   let post_id = number (accepted (send (Send.Publish id))) in
   let edited = "@bob @alice revised" in
@@ -158,6 +197,7 @@ let () =
     [ "send", [
         test_case "concurrent sends, alerts and restart" `Quick (in_board concurrent);
         test_case "author, intent and request identity" `Quick (in_board separate_sends);
+        test_case "a reassigned name cannot redirect a receipt" `Quick (in_board reassigned_name);
         test_case "edits preserve the original receipt" `Quick (in_board after_edit);
         test_case "a stale reader cannot confirm a deleted post" `Quick (in_board after_delete);
       ] ]

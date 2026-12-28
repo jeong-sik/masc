@@ -34,7 +34,7 @@ let answer db desk (kept : Script.kept) ~at (reply : Copy.answer) =
   match found with
   | Some asked when String.equal asked.ask.ak_channel kept.channel &&
                     String.equal asked.ask.ak_thread reply.in_thread ->
-    let* draft = Command.failed (Script.reply_draft db asked ~reader) in
+    let* draft = Command.failed (Script.reply_draft db asked ~reader:(Some reader)) in
     (match draft with
      | Some row when row.script = kept.script ->
        let* visible = desk.invitation asked in

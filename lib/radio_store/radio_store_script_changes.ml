@@ -113,7 +113,7 @@ let new_selection (ctx : context) req (song : Copy.song) ~changed =
              note = Some note; offer = None }
   | Some _, _ | None, _ -> invalid "Reselection needs a new song, introduction and private break_note"
 
-let selection ctx req change copy ~changed =
+let selection ctx req (change : Laws.adjustment) copy ~changed =
   let prior = Copy.song copy in
   let* listen_for = cue req (Option.bind prior (fun (s : Copy.song) -> s.listen_for)) in
   match change, prior with

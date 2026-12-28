@@ -47,6 +47,11 @@ let stop writer = Database.invitations writer Unread.clear
 
 type receipt = { script : string; revision : int; event : string }
 
+let independent_passage ~id ~editor = function
+  | Some (entry : Briefs.passage) ->
+    String.equal id entry.id && not (String.equal entry.prepared_by editor)
+  | None -> false
+
 let receipt (detail : Pages.detail) ~passage =
   let kept = detail.kept in
   match detail.reader, kept.version.event with
@@ -56,10 +61,7 @@ let receipt (detail : Pages.detail) ~passage =
     let writer = Option.map (fun (story : Copy.story) -> story.author) (Copy.story copy) in
     let independent = match copy with
       | Presents { about = { excerpt = Some id; _ }; _ } ->
-        (match passage with
-         | Some (entry : Briefs.passage) ->
-           String.equal id entry.id && not (String.equal entry.prepared_by editor)
-         | None -> false)
+        independent_passage ~id ~editor passage
       | Presents { about = { excerpt = None; _ }; _ } | Answers _ | Reads _ -> true in
     let script = kept.script in
     if Laws.read_copy detail.invited detail.latest script editor writer independent then

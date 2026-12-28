@@ -598,8 +598,7 @@ let says_something = function
   | Accepts { feedback } -> Option.is_some feedback
   | Wants_changes _ -> true
 
-let decide db id ~revision verdict ~by ~event ~at =
-  let* kept = in_turn db id ~revision in
+let assess kept verdict ~by ~event =
   let { copy; event = invited; _ } = kept.version in
   let writer = Option.map (fun (story : Copy.story) -> story.author) (Copy.story copy) in
   let* script = Option.to_result (Laws.decided (decision_of verdict) kept.script) ~none:stale in
@@ -607,7 +606,12 @@ let decide db id ~revision verdict ~by ~event ~at =
     Error "Only an independent Patchbay recipient for this revision can review it"
   else if not (possible copy verdict) then
     Error "Only a presenter song without a listener request can be reselected"
-  else if not (Laws.decides_anew (says_something verdict) kept.script) then Ok kept
+  else Ok script
+
+let decide db id ~revision verdict ~by ~event ~at =
+  let* kept = in_turn db id ~revision in
+  let* script = assess kept verdict ~by ~event in
+  if not (Laws.decides_anew (says_something verdict) kept.script) then Ok kept
   else
     let* () = note db kept verdict ~by ~at in
     let* () = Database.invitations db (Unread.remove id) in

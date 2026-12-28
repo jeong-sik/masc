@@ -7,7 +7,41 @@ const heard = midi => midiSourcePattern(midi).notes
   .map(({ start, duration, velocity, pitch, channel, port }) => [start, duration, velocity, pitch, channel, port])
   .sort(([a], [b]) => a - b)
 
+async function checkKeyboardExport(page, base) {
+  const result = await page.evaluate(async base => {
+    const engine = await import(base + 'alphaTab.mjs')
+    const zip = await import(base + 'fflate.mjs')
+    const { openGpArchive } = await import(base + 'studio-web/gp-archive.mjs')
+    const { editPitch, tieForward } = await import(base + 'studio-web/gp-pitches.mjs')
+    const { studioGp } = await import(base + 'studio-web/gp-staff-input.mjs')
+    const { setAutomation } = await import(base + 'studio-web/gp-measures.mjs')
+    const at = { track: 0, staff: 0, bar: 0, voice: 0, beat: 0, note: 0 }
+    const open = input => openGpArchive(input, { engine, zip })
+    const keys = open('\\staff {score} \\tuning piano \\instrument 0 :2 c4 c4')
+    keys.edit(setAutomation(at, 'Tempo', 0, 93.75, false, '2'))
+    keys.edit(tieForward(at))
+    keys.edit(editPitch({ ...at, beat: 1 }, 'add', { midi: 61 }))
+    const copy = studioGp(engine, zip, keys.current.score)
+    const raw = engine.importer.ScoreLoader.loadScoreFromBytes(copy, new engine.Settings())
+    const [first, second] = raw.tracks[0].staves[0].bars[0].voices[0].beats
+    const restored = open(copy)
+    const staff = restored.current.score.tracks[0].staves[0]
+    const midi = [...restored.performance().bytes]
+    keys.undo()
+    return { bpm: raw.masterBars[0].tempoAutomations[0].value, slots: new Set(second.notes.map(n => n.string)).size,
+      tied: first.notes[0].tieDestination === second.notes.find(n => n.isTieDestination), keys: !staff.isStringed,
+      undo: keys.current.score.tracks[0].staves[0].bars[0].voices[0].beats[1].notes.length, midi }
+  }, base)
+  const { midi, ...summary } = result
+  assert.deepEqual(summary, { bpm: 93.75, slots: 2, tied: true, keys: true, undo: 1 })
+  const notes = midiSourcePattern(importMidiSource(new Uint8Array(midi))).notes
+  assert.deepEqual(notes.map(n => [n.pitch, n.start, n.duration]), [[60, 0, 3840], [61, 1920, 1920]])
+  assert.equal(notes[1].seconds, 1.28)
+  console.info('GP keyboard tie, new note and fractional tempo', summary)
+}
+
 export async function checkPerformance(page, base, dialog, pick, action, field, download, directory, size) {
+  if (size === 'desktop') await checkKeyboardExport(page, base)
   const reopen = async gp => importMidiSource(new Uint8Array(await page.evaluate(async ({ base, encoded }) => {
     const engine = await import(base + 'alphaTab.mjs')
     const zip = await import(base + 'fflate.mjs')

@@ -127,6 +127,7 @@ function measureTools({ host, place, pos, apply, engine, score }) {
   form('조표와 박자', 'meter', [['key','조표 (♭ −7 ~ ♯ 7)'],['minor','단조'],
     ['clef','음자리표',{ G2: '높은음', F4: '낮은음', C3: '알토', C4: '테너', Neutral: '타악기' }],
     ['numerator','박 수'], ['denominator','기준 음가'], ['free','자유 박자'],
+    ...(pos.bar === 0 ? [['pickup','못갖춘마디 · 모든 트랙']] : []),
     ['feel','리듬',withNone(feels)], ['double','겹세로줄']])
   form('구간', 'section', [['label','구간 기호'], ['section','이름']])
   const edit = group(host, '모든 트랙')

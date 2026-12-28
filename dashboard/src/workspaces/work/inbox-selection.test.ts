@@ -32,7 +32,11 @@ const gateReceipt = (
 ) => json({ ok: true, id, decision, rule_id: null, rule_expires_at: null, audit_receipts: auditReceipts })
 
 /** The server: the tools and the gates that wait, longest first, how it answers a read and a decision, and what was decided. */
-let tools: string[]
+// A wait keeps the time the server gave it when another row leaves the queue.
+const issuedAt = { older: 1_699_999_999, build: 1_700_000_000, test: 1_700_000_002, deploy: 1_700_000_003 }
+type ToolName = keyof typeof issuedAt
+let tools: ToolName[]
+let toolTimes: typeof issuedAt
 let gates: string[]
 let decisionRoutes: Map<string, string | null>
 let gateReads: number
@@ -109,6 +113,7 @@ beforeEach(() => {
   }
   clock = stillClock()
   tools = ['build', 'test', 'deploy']
+  toolTimes = { ...issuedAt }
   gates = []
   decisionRoutes = new Map()
   gateReads = 0
@@ -127,8 +132,8 @@ beforeEach(() => {
     }
     if (isKeeperToolApprovalsRead(url)) {
       return answerRead({
-        data: keeperToolApprovalsData(tools.map((tool, place) => ({
-          approvalId: tool, toolCallId: `call-${tool}`, keeperName: 'sangsu', tool, askedAt: 1_700_000_000 + place,
+        data: keeperToolApprovalsData(tools.map(tool => ({
+          approvalId: tool, toolCallId: `call-${tool}`, keeperName: 'sangsu', tool, askedAt: toolTimes[tool],
         }))),
       })
     }
@@ -350,7 +355,7 @@ describe('what the Inbox says of a decision', () => {
 })
 
 describe.each(['tool', 'gate'] as const)('a %s decision across Inbox visits', kind => {
-  function queue(...names: string[]) {
+  function queue(...names: ToolName[]) {
     tools = kind === 'tool' ? names : []
     gates = kind === 'gate' ? names : []
   }
@@ -462,9 +467,18 @@ describe('the same tool approval in the Inbox and the quick strip', () => {
     }
     await vi.waitFor(() => expect(heading()).toBe('test'))
     expect(pendingApprovals.value.map(row => row.approvalId)).toEqual(['test'])
-    expect(quick().getByText('test')).toBeTruthy()
     expect(over()).toBeNull()
     expect(decided).toEqual(['build'])
+
+    expect(quick().getByText('test', { selector: 'code.ap-fast-tool' })).toBeTruthy()
+    // The same next request must be answerable without unlocking a changed revision.
+    expect(stripButton().disabled).toBe(false)
+    answerDecision = () => {
+      tools = []
+      return json({ settled: true })
+    }
+    await press(stripButton())
+    expect(decided).toEqual(['build', 'test'])
   })
 
   it('offers only a read in the Inbox after the strip lost its receipt and the recheck failed', async () => {
@@ -495,17 +509,20 @@ describe('the same tool approval in the Inbox and the quick strip', () => {
     await both()
     const answer = holdDecision()
     await press(approve())
-    // The tool list assigns its askedAt from the position in this fixture.
-    tools = ['earlier', 'build', 'test']
+    // Same id and position, new request. The previous receipt must not consume it.
+    toolTimes.build = issuedAt.build + 1
     await reread()
     await act(async () => { await refreshPendingHitl(undefined, { sources: ['approvals'] }) })
     const replacement = pendingApprovals.value.find(row => row.approvalId === 'build')
-    expect(replacement?.askedAt).toBe(1_700_000_001)
+    expect(replacement?.askedAt).toBe(toolTimes.build)
     await answer({ settled: true })
     expect(heading()).toBe('build')
     expect(over()).toBeNull()
     expect(rows()).toContain('build')
     expect(pendingApprovals.value).toContainEqual(replacement)
+    expect(stripButton().disabled).toBe(true)
+    clock.pass(500)
+    fireEvent.keyDown(window, { key: 'n', code: 'KeyN' })
     expect(decided).toEqual(['build'])
   })
 })

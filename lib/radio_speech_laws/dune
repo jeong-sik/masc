@@ -1,0 +1,7 @@
+(include_subdirs no)
+
+;; Presenter choices before the microphone or the review desk.
+(library
+ (name masc_radio_speech_laws)
+ (public_name masc.radio_speech_laws)
+ (wrapped false))

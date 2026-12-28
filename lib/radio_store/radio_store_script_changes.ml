@@ -2,7 +2,7 @@ module Command = Radio_store_command
 module Copy = Radio_store_copy
 module Fields = Radio_store_fields
 module Form = Radio_store_script_form
-module Json = Addon_records.Json
+module Introduction = Radio_store_introduction
 module Laws = Radio_scripts_laws
 module Script = Radio_store_script
 module Text = Radio_station.Text
@@ -72,7 +72,7 @@ let checked = function Ok value -> Ok value | Error why -> invalid why
 
 let words copy req =
   let* words = checked (Form.spoken copy req.words) in
-  if Json.contains words ~sub:"{song}" || Json.contains words ~sub:"{previous_song}" then
+  if Introduction.needs_label words then
     invalid "Write the artist and title out for the microphone"
   else Ok words
 

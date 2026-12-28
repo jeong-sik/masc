@@ -45,7 +45,8 @@
 }
 
 .dpv-card-thumb-btn:focus-visible {
-  outline: none;
+  outline: 2px solid transparent;
+  outline-offset: 2px;
   box-shadow: var(--focus-ring);
 }
 
@@ -140,7 +141,8 @@
 }
 
 .dpv-btn:focus-visible {
-  outline: none;
+  outline: 2px solid transparent;
+  outline-offset: 2px;
   box-shadow: var(--focus-ring);
 }
 
@@ -288,6 +290,7 @@
 .dpv-page-counter {
   font-family: var(--font-mono);
   font-size: var(--font-size-xs);
+  font-variant-numeric: tabular-nums;
   color: var(--color-fg-secondary);
   padding: 0 var(--sp-1);
 }
@@ -309,6 +312,7 @@
   flex: 1 1 auto;
   min-width: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: var(--sp-5);
   display: flex;
   flex-direction: column;
@@ -388,6 +392,7 @@
 .dpv-text-drawer-body {
   flex: 1 1 auto;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: var(--sp-3);
   margin: 0;
   font-family: var(--font-mono);

@@ -1513,7 +1513,7 @@ export function InboxTab(props: WorkspaceViewProps) {
               onClick=${() => pick(entry)}
             >
               <div className="wk-row-top">
-                <span className="wk-row-title">${title}</span>
+                <span className="wk-row-title" title=${title}>${title}</span>
                 <span className=${`wk-badge ${entry.kind === 'schedule_failure' ? 'wk-badge--err' : 'wk-badge--warn'}`}>${badgeLabel}</span>
               </div>
               <div className="wk-row-meta">

@@ -29,7 +29,7 @@
   overflow-wrap: anywhere;
 }
 .qo-now-turn-account { font-weight: 600; color: var(--fg-1); }
-.qo-now-turn-count { font-weight: 400; color: var(--fg-3); }
+.qo-now-turn-count { font-weight: 400; font-variant-numeric: tabular-nums; color: var(--fg-3); }
 .qo-now-turn-model { padding-left: var(--sp-3); color: var(--fg-2); }
 .qo-now-turn-rows {
   display: grid;
@@ -83,8 +83,8 @@
   .qo-now-turn-activity::before { background: CanvasText; }
 }
 
-.qo-now-turn-moved { color: var(--fg-2); white-space: nowrap; }
-.qo-now-turn-ago { color: var(--fg-3); }
+.qo-now-turn-moved { color: var(--fg-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.qo-now-turn-ago { color: var(--fg-3); font-variant-numeric: tabular-nums; }
 
 /* A narrow pane gives each turn its own block: the Keeper and what it does,
    then when it moved. */

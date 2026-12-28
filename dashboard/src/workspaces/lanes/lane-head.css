@@ -134,7 +134,6 @@
   font-size: var(--fs-12);
   font-weight: 700;
   color: var(--lh-pop-fg);
-  overflow-wrap: anywhere;
 }
 
 .lh-pop-close {
@@ -165,7 +164,6 @@
   border: 1px solid var(--lh-pop-line);
   font-size: var(--fs-11);
   color: var(--lh-pop-fg-soft);
-  overflow-wrap: anywhere;
 }
 
 .lh-pop-section {

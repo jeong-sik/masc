@@ -10,6 +10,7 @@
  */
 
 import { html } from '../../lib/html'
+import { isUnmodifiedKeyDown } from '../../lib/keyboard'
 import { useLayoutEffect, useState } from 'react'
 import type { ParsedModuleAddr } from '../../lib/patchbay-address'
 import {
@@ -513,7 +514,7 @@ export function PatchbayCablesSvg(props: PatchbayCablesSvgProps) {
                 props.onSelectCable(item.cable.id)
               }}
               onKeyDown=${(e: KeyboardEvent) => {
-                if (e.key === 'Enter' || e.key === ' ') {
+                if (isUnmodifiedKeyDown(e) && (e.key === 'Enter' || e.key === ' ')) {
                   e.preventDefault()
                   e.stopPropagation()
                   props.onSelectCable(item.cable.id)

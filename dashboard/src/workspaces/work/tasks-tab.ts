@@ -966,7 +966,7 @@ export function TasksTab(props: TasksTabProps) {
               onClick=${() => setSelectedTaskId(t.id)}
             >
               <div className="wk-row-top">
-                <span className="wk-row-title">${t.title}</span>
+                <span className="wk-row-title" title=${t.title}>${t.title}</span>
                 <span className=${`wk-badge wk-badge--${taskStatusTone(t.status)}`}>${TASK_STATUS_COPY[t.status].ko}</span>
                 <${TaskRejectionBadge} task=${t} />
                 <${TaskStateAge} task=${t} />

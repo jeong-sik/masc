@@ -215,6 +215,7 @@
   color: var(--fg-1);
   font-size: var(--fs-13);
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
   letter-spacing: -.035em;
   line-height: 1.4;
 }
@@ -226,6 +227,7 @@
   color: var(--fg-3);
   font-family: var(--font-mono);
   font-size: var(--fs-11);
+  font-variant-numeric: tabular-nums;
 }
 
 .wk-schedule-row .wk-schedule-clock-date { flex-direction: column; }

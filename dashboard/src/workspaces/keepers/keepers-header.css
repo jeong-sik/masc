@@ -202,6 +202,7 @@
   margin: var(--sp-2) var(--ws-pad, var(--sp-4));
   max-height: 30dvh;
   overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .kp-notice[data-tone="info"] { background: var(--info-soft); border-color: var(--info-border); color: var(--info-fg); }
@@ -555,6 +556,7 @@
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
+  user-select: none;
 }
 
 .kp-tab:hover {
@@ -562,7 +564,8 @@
 }
 
 .kp-tab:focus-visible {
-  outline: none;
+  outline: 2px solid transparent;
+  outline-offset: -2px;
   box-shadow: inset 0 0 0 2px var(--focus);
   border-radius: var(--radius-xs);
 }
@@ -585,6 +588,7 @@
 .kp-scroll-pane {
   flex: 1 1 auto;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: var(--ws-pad, var(--sp-4));
   display: flex;
   flex-direction: column;

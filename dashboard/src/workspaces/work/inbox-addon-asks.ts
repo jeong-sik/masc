@@ -32,12 +32,13 @@ export function AddonAskRow({ entry, place, selected, canAnswer, onGo }: {
 }) {
   const { item } = entry
   const prompt = item.questions[0]?.prompt
+  const rowTitle = prompt === undefined ? headline(item) : `${headline(item)} — ${prompt}`
   return html`
     <button type="button" role=${item.study ? undefined : 'link'} className="wk-row-btn" data-selected=${selected ? 'true' : 'false'}
       disabled=${item.study && (!canAnswer || progressOf(item).sending)}
       onClick=${() => item.study ? openQuestion(item) : onGo(place.path)}>
       <div className="wk-row-top">
-        <span className="wk-row-title">${prompt === undefined ? headline(item) : `${headline(item)} — ${prompt}`}</span>
+        <span className="wk-row-title" title=${rowTitle}>${rowTitle}</span>
         <span className="wk-badge wk-badge--warn">${item.study ? '퀴즈' : 'Add-on Ask'}</span>
       </div>
       <div className="wk-row-meta">

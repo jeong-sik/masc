@@ -90,7 +90,8 @@
 }
 
 .kp-companion-tab:focus-visible {
-  outline: none;
+  outline: 2px solid transparent;
+  outline-offset: -2px;
   box-shadow: inset 0 0 0 2px var(--focus);
 }
 
@@ -103,6 +104,7 @@
 .kp-companion-body {
   flex: 1 1 auto;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: var(--sp-3);
   display: flex;
   flex-direction: column;

@@ -102,7 +102,7 @@
 }
 
 .pb-quiet-input:focus-visible {
-  outline: none;
+  outline: 2px solid transparent;
   border-color: var(--focus);
   box-shadow: var(--focus-ring);
 }
@@ -144,6 +144,7 @@
   padding: var(--sp-3) var(--sp-4);
   max-height: 220px;
   overflow: auto;
+  overscroll-behavior: contain;
   background: var(--pb-surface);
   border: 1px solid var(--pb-hairline);
   border-radius: 6px;

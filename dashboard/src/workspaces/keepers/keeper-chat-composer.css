@@ -61,6 +61,7 @@
   gap: var(--sp-2);
   max-height: 30dvh;
   overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .kp-unsent {
@@ -114,6 +115,7 @@
    edge and a section bar that sticks there hides everything scrolled under it. */
 .ap-shell[data-mobile="true"] .kp-chat-list {
   padding-top: 0;
+  scroll-padding-top: 2.5rem;
 }
 
 /* On a phone the closed waiting strip is its summary row, and that row is already a full touch

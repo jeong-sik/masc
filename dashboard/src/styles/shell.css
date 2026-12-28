@@ -233,7 +233,8 @@
 }
 
 .ap-mobile-subtabs .ap-subtab:focus-visible {
-  outline: none;
+  outline: 2px solid transparent;
+  outline-offset: -2px;
   box-shadow: inset 0 0 0 2px var(--focus);
 }
 
@@ -339,6 +340,7 @@
   font-size: var(--fs-12);
   font-weight: 500;
   white-space: nowrap;
+  user-select: none;
   flex: none;
   transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
 }
@@ -416,7 +418,7 @@
 .ap-addon-menu > summary span { margin-left: var(--sp-2); color: var(--fg-2); font-weight: 450; }
 .ap-addon-menu > nav {
   display: grid; grid-template-columns: repeat(auto-fit, minmax(min(250px,100%), 1fr));
-  gap: var(--sp-3); max-height: min(42vh, 320px); overflow: auto; padding: var(--sp-3);
+  gap: var(--sp-3); max-height: min(42vh, 320px); overflow: auto; overscroll-behavior: contain; padding: var(--sp-3);
 }
 .ap-addon-group {
   display: flex;
@@ -463,6 +465,7 @@
   font-family: var(--chip-font-family);
   font-size: var(--chip-font-size);
   font-weight: var(--chip-font-weight);
+  font-variant-numeric: tabular-nums;
   line-height: var(--chip-h);
   white-space: nowrap;
 }
@@ -544,6 +547,7 @@
   background: var(--bg-1);
   font-family: var(--font-mono);
   font-size: var(--fs-10);
+  font-variant-numeric: tabular-nums;
 }
 
 /* Popovers */
@@ -613,7 +617,6 @@
   color: var(--fg-1);
   font-size: var(--fs-12);
   text-align: left;
-  overflow-wrap: anywhere;
   cursor: pointer;
 }
 
@@ -876,6 +879,7 @@
   max-height: 70dvh;
   overflow-y: auto;
   overscroll-behavior: contain;
+  scroll-padding-bottom: 4.5rem;
 }
 
 /* The side drawer that stands in the page has the right side. */
@@ -966,6 +970,7 @@
   background: var(--bg-1);
   border-right: 1px solid var(--line-1);
   overflow-y: auto;
+  overscroll-behavior: contain;
   min-width: 0;
   transition: width var(--t-fast) var(--ease), flex-basis var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
 }
@@ -1076,6 +1081,7 @@
   color: var(--fg-2);
   font-size: var(--fs-13);
   font-weight: 500;
+  user-select: none;
   min-width: 0;
   position: relative;
   transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
@@ -1153,6 +1159,7 @@
   font-family: var(--chip-font-family);
   font-size: var(--chip-font-size);
   font-weight: var(--chip-font-weight);
+  font-variant-numeric: tabular-nums;
   line-height: var(--chip-h);
   white-space: nowrap;
 }
@@ -1172,6 +1179,7 @@
   font-family: var(--font-mono);
   font-size: var(--fs-10);
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
   text-align: center;
 }
 
@@ -1205,6 +1213,10 @@
   overflow-y: auto;
   overflow-x: hidden;
   background: var(--bg-0);
+}
+
+.ap-shell:not([data-mobile="true"]) .ap-main {
+  scrollbar-gutter: stable;
 }
 
 /* WorkspaceHost adds this class, with aria-busy, while it keeps the screen that is left on display until
@@ -1300,7 +1312,6 @@ body:has(.ap-shell[data-mobile="true"]) :where(
   .pm-item,
   .ap-popover-item,
   .ap-addon-link,
-  .ap-more-item,
   .ap-disclosure-trigger,
   .ap-top-btn,
   .ap-switcher-trigger,
@@ -1513,6 +1524,7 @@ body:has(.ap-shell[data-mobile="true"]) :where(.pulse-pill-button) {
   gap: var(--sp-3);
   max-height: 75dvh;
   overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .ap-more-head {
@@ -1621,7 +1633,8 @@ body:has(.ap-shell[data-mobile="true"]) :where(.pulse-pill-button) {
 
 .ap-cmdk-dialog :focus-visible:not(.ap-cmdk-input),
 .ap-cmdk-list :focus-visible {
-  outline: none;
+  outline: 2px solid transparent;
+  outline-offset: -2px;
   box-shadow: inset 0 0 0 2px var(--focus);
 }
 
@@ -1776,6 +1789,7 @@ body:has(.ap-shell[data-mobile="true"]) :where(.pulse-pill-button) {
 .ap-mini-kpi-v {
   font-family: var(--font-mono);
   font-size: var(--fs-20);
+  font-variant-numeric: tabular-nums;
   color: var(--fg-1);
   min-width: 0;
   overflow: hidden;
@@ -1786,6 +1800,7 @@ body:has(.ap-shell[data-mobile="true"]) :where(.pulse-pill-button) {
 .ap-mini-kpi-sub {
   font-family: var(--font-mono);
   font-size: var(--fs-11);
+  font-variant-numeric: tabular-nums;
   color: var(--fg-3);
 }
 
@@ -1856,6 +1871,7 @@ body:has(.ap-shell[data-mobile="true"]) :where(.pulse-pill-button) {
 
 .ap-qpeek-card-meta {
   font-size: var(--fs-10);
+  font-variant-numeric: tabular-nums;
   color: var(--fg-3);
 }
 
@@ -2129,7 +2145,7 @@ body:has(.ap-shell[data-mobile="true"]) :where(.pulse-pill-button) {
 }
 
 .ap-input:focus-visible {
-  outline: none;
+  outline: 2px solid transparent;
   border-color: var(--input-border-focus);
   background-color: var(--input-bg-focus);
   box-shadow: var(--focus-ring);
@@ -2202,7 +2218,7 @@ body:has(.ap-shell[data-mobile="true"]) :where(.pulse-pill-button) {
 
 .ap-copy:focus-visible {
   box-shadow: var(--focus-ring);
-  outline: none;
+  outline: 2px solid transparent;
 }
 
 .ap-advanced {
@@ -2277,8 +2293,6 @@ body:has(.ap-shell[data-mobile="true"]) :where(.pulse-pill-button) {
   padding: var(--sp-1) var(--sp-2);
   border-radius: var(--radius-xs);
   background: var(--bg-0);
-  word-break: keep-all;
-  overflow-wrap: anywhere;
 }
 
 .ap-inline-alert {

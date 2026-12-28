@@ -37,8 +37,6 @@
     linear-gradient(90deg, var(--db-mat-fine) 1px, transparent 1px) 0 0 / 20px 20px,
     var(--db-mat);
   font-family: var(--font-sans);
-  word-break: keep-all;
-  overflow-wrap: anywhere;
   -webkit-tap-highlight-color: transparent;
 }
 
@@ -201,7 +199,6 @@
   font-size: calc(var(--fs-28) * 1.3);
   font-weight: 700;
   line-height: 1.2;
-  overflow-wrap: anywhere;
 }
 
 .db-table > .db-key {
@@ -346,7 +343,6 @@
   font-size: var(--fs-20);
   font-weight: 700;
   line-height: 1.35;
-  overflow-wrap: anywhere;
 }
 
 .db-bundle > .db-quiet {

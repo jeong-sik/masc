@@ -9,6 +9,7 @@ import { resourceCache } from '../../core/resource-cache'
 import { formatDateTimeKo } from '../../lib/format-time'
 import { decisionSourceBadge, gateDecisionLabel } from '../../lib/gate-approval-labels'
 import { html } from '../../lib/html'
+import { isDismissEscape } from '../../lib/keyboard'
 import { createPreloadableLazy } from '../../lib/lazy-component'
 import { parseModuleAddr } from '../../lib/patchbay-address'
 import {
@@ -258,7 +259,7 @@ export function PatchbayApprovalRoute(props: Props) {
   return html`
     <section className="pb-route" data-testid="pb-approval-route" aria-label="도구 승인 경로"
       onKeyDown=${(event: KeyboardEvent<HTMLElement>) => {
-        if (event.key === 'Escape' && viewing) {
+        if (isDismissEscape(event) && viewing) {
           event.stopPropagation()
           close()
         }

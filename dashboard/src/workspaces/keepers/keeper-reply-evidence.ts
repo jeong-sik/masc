@@ -1,5 +1,6 @@
 import './keeper-prompt-tab.css'
 import { html } from '../../lib/html'
+import { isDismissEscape } from '../../lib/keyboard'
 import {
   useEffect,
   useId,
@@ -462,7 +463,7 @@ export function KeeperReplyEvidence({
       aria-labelledby=${`${id}-heading`}
       data-testid="keeper-reply-evidence"
       onKeyDown=${(event: ReactKeyboardEvent) => {
-        if (event.key === 'Escape' && !event.defaultPrevented) {
+        if (isDismissEscape(event)) {
           event.preventDefault()
           onClose()
         }

@@ -737,7 +737,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
                     </div>
 
                     <div className="kp-hero-text">
-                      <h1 className=${compactChat ? 'kp-hero-name sr-only' : 'kp-hero-name'}>${activeKeeper.keeper_id}</h1>
+                      <h1 className=${compactChat ? 'kp-hero-name sr-only' : 'kp-hero-name'} title=${activeKeeper.keeper_id}>${activeKeeper.keeper_id}</h1>
                       <div className="kp-pill-row">
                         <span className="kp-pill" data-tone="info">개인 Keeper</span>
                         ${activeWords !== null && html`

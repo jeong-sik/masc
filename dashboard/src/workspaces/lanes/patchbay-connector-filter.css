@@ -26,7 +26,6 @@
   border: 1px solid var(--pb-hairline-strong);
   border-radius: 5px;
   cursor: pointer;
-  overflow-wrap: anywhere;
 }
 .pb-connector-filter label:has(:checked) { border-color: var(--pb-blue); }
 .pb-connector-filter label:has(:disabled) { cursor: default; }
@@ -41,4 +40,4 @@
 }
 .pb-connector-filter .pb-channel-choices .pb-seg-item { border: 1px solid var(--pb-hairline-strong); }
 .pb-connector-filter .pb-channel-choices .pb-seg-item[aria-pressed="true"] { border-color: var(--pb-blue); }
-.pb-connector-filter p { margin: var(--sp-1) 0 0; color: var(--pb-muted); overflow-wrap: anywhere; }
+.pb-connector-filter p { margin: var(--sp-1) 0 0; color: var(--pb-muted); }

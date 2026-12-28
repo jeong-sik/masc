@@ -17,7 +17,6 @@
   min-width: 0;
   font-size: var(--fs-12);
   color: var(--pb-muted);
-  overflow-wrap: anywhere;
 }
 
 /* As wide as a subject, a name, an outcome and a time need, so they read as one line however wide the

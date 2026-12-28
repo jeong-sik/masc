@@ -70,7 +70,7 @@ import {
   type WorldMemoryTopology,
   type WorldRelationSnapshot,
 } from './memory-graph-model'
-import { isDismissEscape, isImeComposing } from '../../lib/keyboard'
+import { isDismissEscape, isImeComposing, isUnmodifiedKeyDown } from '../../lib/keyboard'
 
 export type MemoryGraphTab = 'chronology' | 'browse' | 'matrix' | 'categories' | 'merge' | 'mermaid' | 'tree'
 
@@ -2000,7 +2000,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                           transform=${`translate(${node.x}, ${node.y})`}
                           onClick=${() => toggleNode(node)}
                           onKeyDown=${(ev: ReactKeyboardEvent) => {
-                            if (ev.key === 'Enter' || ev.key === ' ') {
+                            if (isUnmodifiedKeyDown(ev) && (ev.key === 'Enter' || ev.key === ' ')) {
                               ev.preventDefault()
                               toggleNode(node)
                             }

@@ -31,7 +31,7 @@
   cursor: pointer;
 }
 .mdl-way-head:hover { background: var(--button-ghost-bg); }
-.mdl-way-head:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--focus); }
+.mdl-way-head:focus-visible { outline: 2px solid transparent; outline-offset: -2px; box-shadow: inset 0 0 0 2px var(--focus); }
 .mdl-way-head > .ap-icon { flex: none; color: var(--fg-3); transition: transform var(--t-fast) var(--ease); }
 .mdl-way[data-open="true"] > .mdl-way-head > .ap-icon { transform: rotate(180deg); }
 .mdl-way-name { font-weight: 600; overflow-wrap: anywhere; }
@@ -75,7 +75,7 @@
 .mdl-code { font-size: var(--fs-14); font-weight: 650; letter-spacing: 0.04em; }
 .mdl-code-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); padding-block-start: var(--sp-1); }
 .mdl-login { display: flex; flex-direction: column; gap: var(--sp-2); outline: none; }
-.mdl-shown { max-block-size: 9em; overflow: auto; padding: var(--sp-2); border-radius: var(--radius-md); background: var(--bg-0); color: var(--fg-3); font-size: var(--fs-11); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.mdl-shown { max-block-size: 9em; overflow: auto; overscroll-behavior: contain; padding: var(--sp-2); border-radius: var(--radius-md); background: var(--bg-0); color: var(--fg-3); font-size: var(--fs-11); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 /* A screen comes whole, with its rows as they are. The list around it is what scrolls down. */
 .mdl-shown[data-screen="true"] { max-block-size: none; white-space: pre; overflow-wrap: normal; }
 /* A word as short as “Up” leaves too little to touch. */
@@ -86,7 +86,7 @@
 .mdl-result { display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3) var(--sp-3); line-height: 1.5; }
 /* These take the focus when what had it is gone. */
 :is(.mdl-result, .mdl-connect-list):focus { outline: none; }
-:is(.mdl-result, .mdl-connect-list):focus-visible { box-shadow: inset 0 0 0 2px var(--focus); }
+:is(.mdl-result, .mdl-connect-list):focus-visible { outline: 2px solid transparent; outline-offset: -2px; box-shadow: inset 0 0 0 2px var(--focus); }
 .mdl-result-head { font-weight: 600; }
 .mdl-verdict { display: flex; align-items: center; gap: var(--sp-2); }
 .mdl-verdict[data-tone="ok"] { color: var(--ok-fg); }

@@ -178,6 +178,8 @@
 
 .dtable-scroll {
   overflow: auto;
+  overscroll-behavior: contain;
+  scroll-padding-top: 2.5rem;
   max-height: 100%;
 }
 
@@ -246,7 +248,8 @@
 }
 
 .dtable tbody tr:focus-visible {
-  outline: none;
+  outline: 2px solid transparent;
+  outline-offset: -2px;
   box-shadow: inset 0 0 0 2px var(--focus);
 }
 
@@ -360,11 +363,16 @@
   min-width: 0;
   min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
   border: 1px solid var(--line-1);
   border-radius: var(--radius-xl);
   background: var(--bg-1);
   background-image: var(--look-panel, none);
   transition: border-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
+}
+
+.ap-shell:not([data-mobile="true"]) :is(.md-master, .md-detail) {
+  scrollbar-gutter: stable;
 }
 
 .md-master:focus-within,
@@ -644,12 +652,17 @@
 .qpeek-body {
   flex: 1 1 auto;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding:
     var(--sp-4)
     max(var(--sp-4), env(safe-area-inset-right, 0px))
     var(--sp-4)
     max(var(--sp-4), env(safe-area-inset-left, 0px));
   min-width: 0;
+}
+
+.ap-shell:not([data-mobile="true"]) .qpeek-body {
+  scrollbar-gutter: stable;
 }
 
 /* ── TargetLockedAction (HITL safety identity banner + revision/epoch fence) ── */
@@ -725,6 +738,7 @@
   font-size: var(--fs-12);
   font-weight: 500;
   line-height: 1.25;
+  user-select: none;
   cursor: pointer;
   transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease), opacity var(--t-fast) var(--ease);
 }
@@ -1163,6 +1177,7 @@
   max-width: min(320px, calc(100vw - var(--sp-4) * 2));
   max-height: min(60dvh, 360px);
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: var(--sp-1);
   border-radius: var(--radius-md);
   border: 1px solid var(--line-2);
@@ -1246,7 +1261,8 @@
 }
 
 .pm-item:focus-visible {
-  outline: none;
+  outline: 2px solid transparent;
+  outline-offset: -2px;
   box-shadow: inset 0 0 0 2px var(--focus);
   background: var(--bg-3);
 }
@@ -1363,7 +1379,8 @@
 }
 
 .ap-disclosure-trigger:focus-visible {
-  outline: none;
+  outline: 2px solid transparent;
+  outline-offset: -2px;
   box-shadow: inset 0 0 0 2px var(--focus);
 }
 
@@ -1614,6 +1631,7 @@
   max-width: 420px;
   margin-top: var(--sp-0);
   font-size: var(--fs-10);
+  font-variant-numeric: tabular-nums;
   color: var(--fg-3);
 }
 .att-figcaption {
@@ -1788,6 +1806,7 @@ select:not([multiple]):is(:not([size]), [size=""], [size="0"], [size="1"]) {
   font-size: var(--fs-12);
   font-weight: 500;
   white-space: nowrap;
+  user-select: none;
   cursor: pointer;
   transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
 }
@@ -1803,7 +1822,8 @@ select:not([multiple]):is(:not([size]), [size=""], [size="0"], [size="1"]) {
 }
 
 .ap-seg-btn:focus-visible {
-  outline: none;
+  outline: 2px solid transparent;
+  outline-offset: -2px;
   box-shadow: inset 0 0 0 2px var(--focus);
 }
 
@@ -1823,6 +1843,7 @@ select:not([multiple]):is(:not([size]), [size=""], [size="0"], [size="1"]) {
   max-width: min(440px, calc(100vw - var(--sp-4) * 2));
   max-height: min(48dvh, 300px);
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: var(--sp-1);
   border-radius: var(--radius-md);
   border: 1px solid var(--line-2);
@@ -1880,7 +1901,8 @@ select:not([multiple]):is(:not([size]), [size=""], [size="0"], [size="1"]) {
 }
 
 .ap-slash-item:focus-visible {
-  outline: none;
+  outline: 2px solid transparent;
+  outline-offset: -2px;
   box-shadow: inset 0 0 0 2px var(--focus);
 }
 

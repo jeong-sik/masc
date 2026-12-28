@@ -167,7 +167,7 @@
 }
 
 .pb-walk-form-instructions textarea:focus-visible {
-  outline: none;
+  outline: 2px solid transparent;
   border-color: var(--focus);
   box-shadow: var(--focus-ring);
 }

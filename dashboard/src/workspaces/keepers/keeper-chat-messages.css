@@ -75,9 +75,14 @@
 .kp-chat-list {
   flex: 1 1 auto;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: var(--ws-pad, var(--sp-4));
   min-width: 0;
   min-height: 0;
+}
+
+.ap-shell:not([data-mobile="true"]) .kp-chat-list {
+  scrollbar-gutter: stable;
 }
 
 .kp-chat-feed {
@@ -90,6 +95,7 @@
 .kp-msg-time {
   font-family: var(--font-mono);
   font-size: var(--fs-10);
+  font-variant-numeric: tabular-nums;
   color: var(--fg-3);
 }
 

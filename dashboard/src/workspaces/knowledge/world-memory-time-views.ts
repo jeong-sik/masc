@@ -506,7 +506,7 @@ function TimeSlicePlot({ slices, active, focus, daily, initialAngle, onAngleChan
   const radians = angle * Math.PI / 180
   const cos = Math.cos(radians)
   const sin = Math.sin(radians)
-  const centerX = width * 0.45
+  const centerX = width * 0.40
   const centerY = height * (slices.length > 1 ? 0.73 : 0.5)
   const levels = slices.map((_, index) => {
     const y = centerY - index * distance
@@ -519,7 +519,7 @@ function TimeSlicePlot({ slices, active, focus, daily, initialAngle, onAngleChan
     y: selectedLevel.y + SLICE_TILT * (-focus.point[0] * sin + focus.point[1] * cos),
     index: focus.index,
   } : null
-  const railX = width - 99
+  const railX = width - 130
   const changeAngle = (next: number) => {
     setAngle(next)
     onAngleChange?.(next)

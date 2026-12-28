@@ -50,10 +50,14 @@
   transition: border-color var(--t-fast) var(--ease);
 }
 
-.masc-media-trigger:hover,
+.masc-media-trigger:hover {
+  border-color: var(--line-3);
+}
+
 .masc-media-trigger:focus-visible {
   border-color: var(--line-3);
-  outline: none;
+  outline: 2px solid transparent;
+  outline-offset: 2px;
   box-shadow: 0 0 0 2px color-mix(in oklch, var(--focus) 45%, transparent);
 }
 
@@ -118,11 +122,16 @@
   transition: border-color var(--t-fast) var(--ease), background var(--t-fast) var(--ease);
 }
 
-.markdown-content a.masc-embed-card:hover,
+.markdown-content a.masc-embed-card:hover {
+  border-color: var(--info-border);
+  background: var(--bg-2);
+}
+
 .markdown-content a.masc-embed-card:focus-visible {
   border-color: var(--info-border);
   background: var(--bg-2);
-  outline: none;
+  outline: 2px solid transparent;
+  outline-offset: 2px;
   box-shadow: 0 0 0 2px color-mix(in oklch, var(--focus) 40%, transparent);
 }
 

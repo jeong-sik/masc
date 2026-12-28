@@ -14,7 +14,8 @@ article small { color:#d1e3fc }
 summary { margin-top:20px; padding:14px 0 0; border-top:1px solid #ffffff4d }
 table { margin-top:10px; width:100%; text-align:center; font-size:14px; font-variant-numeric:tabular-nums }
 section { background:white; margin:16px 0 }
-label { display:block; line-height:44px }
+.option { display:flex; align-items:center }
+label { line-height:44px }
 input { accent-color:#1856bd; width:18px; height:18px; margin:0 8px 0 0; vertical-align:middle }
 a { display:block; border-radius:12px; padding:15px; color:white; text-align:center; text-decoration:none; font-weight:700; background:#1856bd }
 strong { display:block; margin:4px 0 }
@@ -37,7 +38,7 @@ const draft = (body: string) => `<!doctype html><html lang="ko"><head>
 
 export const pages = [
   draft(`<h1>경기 결과</h1>${score}<section><strong>공유할 내용</strong>
-    <label><input type="checkbox" id="include">쿼터별 점수 포함</label></section>
+    <div class="option"><input type="checkbox" id="include"><label for="include">쿼터별 점수 포함</label></div></section>
     <a id="copy" href="https://outside.invalid/copy">경기 정보 복사</a>`),
   draft(`<h1>공유할 경기 정보</h1>${score}<section><aside>경기 정보를 복사했어요</aside>
     <strong>삼성생명 70 – 66 신한은행</strong>

@@ -20,7 +20,8 @@ export async function checkDesignFlow({ page, origin, size, capture }) {
     const picture = await sha256(image)
     const shot = { frame, width: 390, height: 844, picture, glance: picture }
     const bytes = Buffer.from(body.replace('</body>', `<script>parent.document.body.dataset.unsealed = 'yes'</script>
-      <img src="https://outside.invalid/image" hidden></body>`))
+      <img src="https://outside.invalid/image" hidden>
+      <div style="opacity:0"><button>보이지 않는 단추</button></div></body>`))
     const src = await sha256(bytes)
     files.set(picture, { bytes: image, type: 'image/png' })
     files.set(src, { bytes, type: 'text/html' })
@@ -52,7 +53,12 @@ export async function checkDesignFlow({ page, origin, size, capture }) {
   await hit('동작 보기')
   await hit('쿼터별 점수')
   await quarter.locator('table').waitFor()
-  await hit('쿼터별 점수 포함')
+  assert.equal(await board.getByRole('button', { name: '보이지 않는 단추' }).count(), 0)
+  // A click on the checkbox itself must work even outside its label.
+  await board.getByRole('button', { name: '쿼터별 점수 포함' }).scrollIntoViewIfNeeded()
+  const checkbox = await inside.locator('input').boundingBox()
+  assert(checkbox)
+  await page.mouse.click(checkbox.x + checkbox.width / 2, checkbox.y + checkbox.height / 2)
   assert(await inside.locator('input').isChecked())
   const comment = '선택한 쿼터를 복사할 문장에도 보여 주세요.'
   await note.fill(comment)

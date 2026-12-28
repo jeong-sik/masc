@@ -8,6 +8,7 @@ from collections.abc import Set
 from contextlib import contextmanager
 from enum import StrEnum
 from hashlib import sha256
+from http.client import HTTPException
 import json
 import logging
 from pathlib import Path
@@ -277,35 +278,43 @@ class Jobs:
             with self.changed:
                 if self.stopping:
                     return
-                rows = self.db.execute("SELECT * FROM jobs WHERE phase!=? ORDER BY rowid",
-                                       (Phase.FINISHED,)).fetchall()
-                reserved_cpus = sum(row["cpus"] for row in rows if row["phase"] != Phase.QUEUED)
-                reserved_memory = sum(row["memory_mib"] for row in rows if row["phase"] != Phase.QUEUED)
-                for row in rows:
-                    job = row["id"]
-                    if job in self.active:
-                        continue
-                    if row["phase"] == Phase.RELEASING:
-                        self.start(job, self.reclaim, row)
-                    elif row["phase"] == Phase.RUNNING:
-                        with self.db:
-                            self.db.execute("""
-                                UPDATE jobs SET phase=?,outcome=?,result=?,preserve_work=1,request=NULL
-                                WHERE id=?
-                            """, (Phase.RELEASING, Result.UNKNOWN,
-                                  canonical({"detail": "worker ended without a receipt"}), job))
-                    elif (row["phase"] == Phase.QUEUED
-                          and reserved_cpus + row["cpus"] <= self.max_cpus
-                          and reserved_memory + row["memory_mib"] <= self.max_memory_mib):
-                        with self.db:
-                            self.db.execute("UPDATE jobs SET phase=? WHERE id=?", (Phase.RUNNING, job))
-                        self.start(job, self.run, row)
-                        reserved_cpus += row["cpus"]
-                        reserved_memory += row["memory_mib"]
-                # A failed release stays charged and is retried against the
-                # same generation. A queue submission or completion also
-                # wakes the scheduler immediately.
-                self.changed.wait(timeout=2 if rows else None)
+                try:
+                    has_work = self.schedule_pending()
+                except sqlite3.Error:
+                    logging.exception("Cannot schedule compute jobs")
+                    self.changed.wait_for(lambda: self.stopping, timeout=2)
+                else:
+                    # A submission or worker completion can wake us immediately.
+                    self.changed.wait(timeout=2 if has_work else None)
+
+    def schedule_pending(self) -> bool:
+        rows = self.db.execute("SELECT * FROM jobs WHERE phase!=? ORDER BY rowid",
+                               (Phase.FINISHED,)).fetchall()
+        reserved_cpus = sum(row["cpus"] for row in rows if row["phase"] != Phase.QUEUED)
+        reserved_memory = sum(row["memory_mib"] for row in rows if row["phase"] != Phase.QUEUED)
+        for row in rows:
+            job = row["id"]
+            if job in self.active:
+                continue
+            if row["phase"] == Phase.RELEASING:
+                # This phase is visible only after the command receipt commits.
+                self.start(job, self.reclaim, row)
+            elif row["phase"] == Phase.RUNNING:
+                with self.db:
+                    self.db.execute("""
+                        UPDATE jobs SET phase=?,outcome=?,result=?,preserve_work=1,request=NULL
+                        WHERE id=?
+                    """, (Phase.RELEASING, Result.UNKNOWN,
+                          canonical({"detail": "worker ended without a receipt"}), job))
+            elif (row["phase"] == Phase.QUEUED
+                  and reserved_cpus + row["cpus"] <= self.max_cpus
+                  and reserved_memory + row["memory_mib"] <= self.max_memory_mib):
+                with self.db:
+                    self.db.execute("UPDATE jobs SET phase=? WHERE id=?", (Phase.RUNNING, job))
+                self.start(job, self.run, row)
+                reserved_cpus += row["cpus"]
+                reserved_memory += row["memory_mib"]
+        return bool(rows)
 
     def start(self, job: str, action, row: sqlite3.Row):
         cancellation = Cancellation()
@@ -368,23 +377,31 @@ class Jobs:
                     if self.stopping:
                         return
                     self.changed.wait(timeout=2)
-        # File bytes and command receipt were committed before touching the VM.
-        with self.changed:
-            released = self.db.execute("SELECT * FROM jobs WHERE id=?", (job,)).fetchone()
-        self.reclaim(released, cancellation)
 
     def reclaim(self, row: sqlite3.Row, _cancellation: Cancellation):
         job = row["id"]
+        cleanup_error = None
         try:
             self.backend.release(job, json.loads(row["guest"]) if row["guest"] is not None else None,
                                  preserve_work=bool(row["preserve_work"]))
-        except (OSError, Refusal):
+        except (OSError, Refusal, ValueError, HTTPException):
             logging.exception("Compute job %s release is unconfirmed", job)
-            with self.write():
-                self.db.execute("UPDATE jobs SET cleanup_error=? WHERE id=?",
-                                ("VM or disk release is unconfirmed", job))
+            cleanup_error = "VM or disk release is unconfirmed"
+
+        while True:
+            try:
+                with self.write():
+                    if cleanup_error is None:
+                        self.db.execute("UPDATE jobs SET phase=?,cleanup_error=NULL WHERE id=?",
+                                        (Phase.FINISHED, job))
+                    else:
+                        self.db.execute("UPDATE jobs SET cleanup_error=? WHERE id=?", (cleanup_error, job))
+                break
+            except sqlite3.Error:
+                logging.exception("Cannot persist compute release status %s", job)
+                with self.changed:
+                    if self.changed.wait_for(lambda: self.stopping, timeout=2):
+                        return
+        if cleanup_error is not None:
             with self.changed:
                 self.changed.wait_for(lambda: self.stopping, timeout=2)
-            return
-        with self.write():
-            self.db.execute("UPDATE jobs SET phase=?,cleanup_error=NULL WHERE id=?", (Phase.FINISHED, job))

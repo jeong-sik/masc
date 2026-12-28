@@ -134,6 +134,41 @@ class ComputeJobsTest(unittest.TestCase):
         self.backend.completed[b] = True
         self.phase(b, "finished")
 
+    def fail_next_phase_write(self, phase):
+        failed = Event()
+
+        def fail_once(next_phase):
+            if next_phase == phase and not failed.is_set():
+                failed.set()
+                return 1
+            return 0
+
+        with self.jobs.write():
+            self.jobs.db.create_function("fail_phase_write", 1, fail_once)
+            self.jobs.db.execute("""
+                CREATE TEMP TRIGGER fail_phase BEFORE UPDATE OF phase ON jobs
+                WHEN fail_phase_write(NEW.phase)
+                BEGIN SELECT RAISE(ABORT, 'fixture write failure'); END
+            """)
+        return failed
+
+    def test_scheduler_recovers_after_a_failed_assignment_write(self):
+        failed = self.fail_next_phase_write("running")
+        queued = self.submit("before-recovery")
+        self.assertTrue(failed.wait(4))
+        later = self.submit("during-recovery")
+        for job in (queued, later):
+            self.backend.completed[job] = True
+            self.assertEqual(self.phase(job, "finished")["outcome"], "succeeded")
+
+    def test_release_is_not_repeated_when_saving_its_status_fails(self):
+        failed = self.fail_next_phase_write("finished")
+        job = self.submit("release-status")
+        self.backend.completed[job] = True
+        self.assertTrue(failed.wait(4))
+        self.assertEqual(self.phase(job, "finished")["outcome"], "succeeded")
+        self.assertEqual(self.backend.attempts[job], 1)
+
     def test_restart_does_not_replay_an_unsettled_execution(self):
         job = self.submit("before-restart")
         until(lambda: job in self.backend.entered)

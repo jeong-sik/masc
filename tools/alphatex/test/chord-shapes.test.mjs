@@ -9,8 +9,19 @@ const guitar = neck(tunings.Guitar)
 const lowest = shape => Math.min(...shape.notes.map(n => n.pitch))
 const pitchClasses = notes => new Set(notes.map(n => n.pitch % 12))
 
+test('reads a compound extension before a bass and keeps alterations distinct from omitted frets', () => {
+  assert.deepEqual(readChord('F♯m6/9/C♯').notes.map(n => n.pc), [1, 6, 9, 3, 8])
+  assert.deepEqual(readChord('C7(b9,#11)').notes.map(n => n.name), ['C', 'E', 'G', 'Bb', 'Db', 'F#'])
+  const request = chordRequest('C7(b9,#11)/E', new Set([7, 4]))
+  assert.deepEqual(request.tones.map(n => n.pc), [0, 4, 10, 1, 6])
+  assert.deepEqual(request.missing.map(n => n.pc), [7])
+  assert.equal(request.bass.pc, 4)
+  for (const bad of ['C6/9/', 'C6/9/C/E', 'C(4)', 'C7(#9,b9)', 'C7(#5,b13)', 'label', 'C7()'])
+    assert.throws(() => readChord(bad))
+})
+
 test('each voicing covers the requested tones and puts the requested bass below all other strings', () => {
-  for (const symbol of ['C', 'F#7', 'Cmaj7/E', 'C/D', 'Bb9', 'Am7/G']) {
+  for (const symbol of ['C', 'F#7', 'Cmaj7/E', 'C/D', 'Bb9', 'Am7/G', 'C6/9/E', 'C7(b9)/E']) {
     const request = chordRequest(symbol)
     const shapes = chordShapes(guitar, request)
     assert.ok(shapes.length > 0, symbol)

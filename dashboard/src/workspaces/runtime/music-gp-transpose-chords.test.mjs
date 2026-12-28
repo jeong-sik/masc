@@ -34,7 +34,10 @@ it('keeps chord quality, spells a slash chord member in the new key and transpos
   expect(shiftedChord('Dbm7b5/F', 2)).toBe('Ebm7b5/G')
   expect(shiftedChord('C5/F', 2)).toBe('D5/G')
   expect(shiftedChord('C#maj7/B#', -12)).toBe('C#maj7/B#')
-  for (const bad of ['Custom', 'C7/', 'C/B/G', '', null]) expect(() => shiftedChord(bad, 2)).toThrow()
+  expect(shiftedChord('C6/9/E', 2)).toBe('D6/9/F#')
+  expect(shiftedChord('C7(b9,#11)/E', 2)).toBe('D7(b9,#11)/F#')
+  for (const bad of ['Custom', 'C7/', 'C/B/G', 'C6/9/9', 'Cm7(#9)', 'C7(#5,b13)', 'C7(9,b9)', '', null])
+    expect(() => shiftedChord(bad, 2)).toThrow()
   expect(() => shiftedChord('F', 0.5)).toThrow()
 })
 

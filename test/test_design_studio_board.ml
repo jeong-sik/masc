@@ -551,6 +551,66 @@ let private_element_sources ~sw folder =
   clean (does run "design_read" private_button).text;
   is "parent retained" true (links restarted 1 "e1" = parent)
 
+let drawing_before_flow ~fail ~sw folder =
+  let run = start ~sw folder in
+  ignore (does run "design_draw" first : told);
+  let from_one = get "flow" (get "flow" Board.example) in
+  let opening = List.hd (list_of (get "steps" from_one)) in
+  let replace key value obj =
+    `Assoc ((key, value) :: List.remove_assoc key (Yojson.Safe.Util.to_assoc obj)) in
+  let from_two = from_one |> replace "draft" (`Int 2) |> replace "steps" (`List [ opening ]) in
+  let change previous flow = [ "previous", `Int previous; "flow", flow ] in
+  let rejected fields =
+    let status, _, does_ = operates run (action "save_flow" fields) in
+    check "the board refuses before writing" "failed_before_effect" status;
+    is "the board reports no change" true (does_ = Some Call.Reads_only);
+    is "the same draft is unavailable to its owner" true (call run "design_flow" fields).refused in
+  let entries draft =
+    reads run Argument_shape.anything "flows" (show [ "draft", `Int draft ]) |> get "entries" |> list_of in
+  let absent () =
+    rejected (change 0 from_one);
+    rejected (change 0 from_two);
+    is "neither starting point gained a revision" true (entries 1 = [] && entries 2 = []) in
+  (* Stop at the drawing request, after the draft with its frame names was
+     committed. Only the engine's reply may make that draft playable. *)
+  let waiting, signal = Eio.Promise.create () in
+  let answer = run.played.reply in
+  run.played.reply <- (fun asked ->
+    if String.equal asked.ask "draw" then begin
+      run.played.reply <- answer;
+      Eio.Promise.resolve signal asked;
+      Waits
+    end else answer asked);
+  let response = Eio.Fiber.fork_promise ~sw (fun () ->
+    call run "design_draw" (("page", string "<p>새 장</p>") :: List.remove_assoc "page" first)) in
+  let asked = Eio.Promise.await waiting in
+  let state () = (List.hd (story run).drafts).state in
+  check "the second draft is still being drawn" "drawing" (state ());
+  absent ();
+  if fail then refuses run.played asked.id "too_heavy"
+  else (match answer asked with
+    | Answers drawn -> answers run.played asked.id drawn
+    | Refuses _ | Waits -> Alcotest.fail "the second page needs a drawing");
+  ignore (Eio.Promise.await_exn response : told);
+  if fail then begin
+    check "the second draft failed" "not_drawn" (state ());
+    absent ()
+  end else begin
+    check "the second draft is available" "drawn" (state ());
+    let save () = confirms Call.May_change run Argument_shape.anything "save_flow" (change 0 from_one) in
+    is "the first accepted save starts at one" true (get "revision" (save ()) = `Int 1);
+    ignore (does run "design_flow" (change 0 from_two) : told);
+    let changed = change 1 (replace "steps" (`List [ opening ]) from_one) in
+    let wide = drawing (Bytes.create (Filename.concat folder "drawn")) page [ "1440" ] in
+    ok (Store.write run.kit.store (fun db -> Store.add db "UPDATE drawings SET drawn = ?" [ Store.json wide ]));
+    texts "the board has a page but no phone shot" [ "1440" ] (List.hd (story run).drafts).frames;
+    rejected changed;
+    Fs_compat.remove_tree (Filename.concat folder "drawn");
+    is "a lost receipt survives eviction" true (get "revision" (save ()) = `Int 1);
+    rejected changed;
+    is "no new revision without the page" true (List.length (entries 1) = 1)
+  end
+
 let private_flows ~sw folder =
   let run = two_drafts ~sw folder in
   let example = get "flow" Board.example in
@@ -698,5 +758,7 @@ let () =
       test "can write a lot" the_longest_words_have_room;
       test "shares an implementation on one draft" implementation_belongs_to_one_draft;
       test "keeps product code links with their private element" private_element_sources;
+      test "a flow waits for a drawing at its start and destination" (drawing_before_flow ~fail:false);
+      test "a failed drawing cannot enter a saved flow" (drawing_before_flow ~fail:true);
       test "records private flow versions between the board and Keepers" private_flows;
       test "lets a Keeper in" a_keeper_is_let_in ] ]

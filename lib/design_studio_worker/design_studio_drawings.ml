@@ -91,13 +91,14 @@ let has_files studio made = List.for_all (Bytes.has studio.drawn) (files made)
 
 let can_be_read studio made = List.for_all (fun name -> Result.is_ok (file studio name)) (files made)
 
-let find studio what ~by ~unread =
+let find ?db studio what ~by ~unread =
   let asked, values = match by with
     | None -> "", []
     | Some maker -> "AND made_by = ? ", [ maker_text maker ] in
-  let found = Store.read studio.store (fun db ->
-      Store.first db (Printf.sprintf "SELECT made_by, drawn FROM drawings WHERE what = ? %sORDER BY seq DESC LIMIT 1" asked)
-        (Store.text what :: values) (of_row ~unread)) in
+  let lookup db =
+    Store.first db (Printf.sprintf "SELECT made_by, drawn FROM drawings WHERE what = ? %sORDER BY seq DESC LIMIT 1" asked)
+      (Store.text what :: values) (of_row ~unread) in
+  let found = match db with Some db -> lookup db | None -> Store.read studio.store lookup in
   (* The store writes down its own trouble, which names folders of this machine. *)
   Result.map_error (fun (_ : string) -> Records "the records of its drawings cannot be read") (Result.map Option.join found)
 
@@ -169,12 +170,12 @@ type state =
   | Not_drawn of trouble
   | Never_drawn
 
-let current studio asked =
+let current ?db studio asked =
   match subject studio asked with
   | Error trouble -> Error (Not_drawn trouble)
   | Ok { what; _ } ->
     (* One whose files are gone can be made again and is as good as none. *)
-    (match find studio what ~by:None ~unread:ignore, Jobs.state studio.jobs what with
+    (match find ?db studio what ~by:None ~unread:ignore, Jobs.state studio.jobs what with
      | Error trouble, _ -> Error (Not_drawn trouble)
      | Ok (Some made), _ when has_files studio made -> Ok made
      | Ok (Some _ | None), Some (Jobs.Ended (Ok made)) when has_files studio made -> Ok made
@@ -186,6 +187,11 @@ let state studio asked =
   match current studio asked with Ok made -> Drawn made.drawn | Error state -> state
 
 let latest studio asked = Result.to_option (current studio asked)
+
+let frame ?db studio asked name =
+  match current ?db studio asked with
+  | Error _ -> None
+  | Ok made -> List.find_opt (fun (shown : Protocol.shown) -> String.equal shown.frame name) made.drawn.shown
 
 (* -- Drawing while nobody waits. -- *)
 

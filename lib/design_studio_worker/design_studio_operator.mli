@@ -8,8 +8,10 @@ module S = Mcp_protocol.Mcp_types
 
 val tool : S.tool
 
-val fits_read : max_reply_bytes:int -> Yojson.Safe.t -> bool
-(** Can the board read this result in one reply, including the protocol envelope? *)
+val save_flow :
+  Kit.t -> keeper:string option -> max_reply_bytes:int -> Design_studio_flows.save ->
+  (Design_studio_flows.outcome, string) result
+(** The board and the Keeper must both be able to reopen what they save. *)
 
 val answer :
   ?id:Mcp_protocol.Jsonrpc.id -> max_reply_bytes:int -> Kit.t -> Yojson.Safe.t -> S.tool_result

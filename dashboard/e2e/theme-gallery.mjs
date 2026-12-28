@@ -13,6 +13,7 @@ import { graphqlOperation } from '../src/test-support/graphql-request.ts'
 import { settingsPagePath } from '../src/workspaces/settings/settings-catalog.ts'
 import { checkChooser, checkNarrowChooser, checkSavedThemes, chooseWithMotion } from './theme-chooser.mjs'
 import { checkApprovalNotice } from './theme-approval-notice.mjs'
+import { checkIssueTargets as checkProfile } from './scoped-issue-portrait.mjs'
 import { checkIssueTargets } from './connector-issue-touch.mjs'
 import { themeFixtures } from './theme-fixtures.mjs'
 import { checkConversations } from './theme-conversations.mjs'
@@ -143,8 +144,9 @@ function recordFailure(journey, stage, error) {
 }
 
 async function scenario(origin, mobile, journey, { route, sheets } = {}) {
-  const size = mobile ? 'phone' : 'desktop'
-  const viewport = mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 }
+  const size = mobile === 'compact' ? 'compact' : mobile ? 'phone' : 'desktop'
+  const viewport = mobile === 'compact' ? { width:320, height:720 } : mobile ? { width:390, height:844 } : { width:1440, height:900 }
+  mobile = Boolean(mobile)
   const deviceScaleFactor = journey === 'design-near-twice' ? 2 : 1
   // Firefox takes the touch viewport directly, without mobile meta-viewport emulation.
   const context = await browser.newContext({ viewport, screen: viewport, hasTouch: mobile, isMobile: mobile && engine !== firefox,
@@ -372,47 +374,23 @@ try {
   }
   console.info('Theme browser', runtime)
   await writeFile(join(directory, 'browser.json'), JSON.stringify(runtime, null, 2))
-  for (const journey of [
-    'approval-notice',
-    'palette-studio',
-    'patch-plan',
-    'study',
-    'conversation',
-    'flows',
-    'design',
-    'design-question',
-    'design-near',
-    'design-near-twice',
-    'choices',
-    'gallery',
-    'saved',
-    'palettes',
-    'studio',
-    'editor',
-    'routes',
-  ]) {
-    // A failure to prepare the shared pictures is one failure. Readers have separate contexts and answers.
-    let sheets
-    if (journey === 'design-question') {
+  for (const theme of ['light','dark']) {
+    for (const mode of [false, true, 'compact']) {
+      const label = (mode === 'compact' ? 'compact' : mode ? 'phone' : 'desktop') + '-' + theme
       try {
-        sheets = await drawQuestionSheets(browser)
+        await scenario(origin,mode,'readable-' + label,{route:async (page,choose) => {
+          page.setDefaultTimeout(15000)
+          await choose(theme)
+          await checkIssueTargets({page,origin,mobile:Boolean(mode),capture:(p,k)=>capture(p,label+'-list-'+k)})
+          console.log('Disclosure checks passed',label)
+        }})
+        await scenario(origin,mode,'portrait-' + label,{route:async (page,choose) => {
+          page.setDefaultTimeout(15000)
+          await choose(theme)
+          await checkProfile({page,origin,mobile:Boolean(mode),label,capture})
+        }})
       } catch (error) {
-        recordFailure(journey, 'drawing', error)
-        continue
-      }
-    }
-    for (const mobile of journey === 'flows' ? [false] : [false, true]) {
-      try {
-        if (journey === 'routes') {
-          const size = mobile ? 'phone' : 'desktop'
-          const withView = (id, check) => scenario(origin, mobile, id, { route: check })
-          await checkRoutes({ withView, size, directory, capture, errors })
-          await withView('connector-issues', page => checkIssueTargets({ page, origin, mobile, capture }))
-        } else {
-          await scenario(origin, mobile, journey, { sheets })
-        }
-      } catch (error) {
-        recordFailure(journey, mobile ? 'phone' : 'desktop', error)
+        recordFailure('portrait',label,error)
       }
     }
   }

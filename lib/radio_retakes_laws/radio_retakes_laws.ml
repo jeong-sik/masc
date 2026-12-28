@@ -107,7 +107,9 @@ type invitation =
 
 let announce asks review wired =
   if asks
-  then if wired then Prepare_now else if review then Missing_route else On_start
+  then if wired
+       then Prepare_now
+       else if review then Missing_route else On_start
   else No_invitation
 
 (** val note_return : bool -> bool -> bool -> bool **)

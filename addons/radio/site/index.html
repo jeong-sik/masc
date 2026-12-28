@@ -6,6 +6,7 @@
   <title>Live Radio Receiver</title>
   <link rel="icon" href="/mark.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/dial.css">
+  <link rel="stylesheet" href="/request_inbox.css">
   <link rel="stylesheet" href="/live.css">
 </head>
 <body>
@@ -159,10 +160,13 @@
         <div class="freq-tag" id="channel-freq">CH 1</div>
         <h2 id="show-title">Tuning...</h2>
         <p id="show-meta" class="muted"></p>
-        <div class="reactions" aria-label="Listener reactions">
-          <button type="button" class="chip" data-react="enjoy"><span id="react-enjoy">Nice</span> <span id="rc-enjoy">0</span></button>
-          <button type="button" class="chip" data-react="music"><span id="react-music">Track</span> <span id="rc-music">0</span></button>
-          <button type="button" class="chip" data-react="talk"><span id="react-talk">Talk</span> <span id="rc-talk">0</span></button>
+        <div class="show-actions">
+          <div class="reactions" aria-label="Listener reactions">
+            <button type="button" class="chip" data-react="enjoy"><span id="react-enjoy">Nice</span> <span id="rc-enjoy">0</span></button>
+            <button type="button" class="chip" data-react="music"><span id="react-music">Track</span> <span id="rc-music">0</span></button>
+            <button type="button" class="chip" data-react="talk"><span id="react-talk">Talk</span> <span id="rc-talk">0</span></button>
+          </div>
+          <button type="button" id="my-requests" class="chip" aria-controls="request-inbox" hidden>My requests</button>
         </div>
       </section>
       <div class="band-drawer">
@@ -303,6 +307,38 @@
               <span id="req-feedback" class="muted" role="status" aria-live="polite" tabindex="-1"></span>
             </div>
           </form>
+          <details id="request-inbox" class="card" hidden>
+            <summary id="inbox-heading">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                   stroke-width="1.65" stroke-linejoin="round" aria-hidden="true">
+                <path d="M2 14 6 4h12l4 10v5a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1Z"/>
+                <path d="M2 14h6l1.5 2h5l1.5-2h6M8 8h8M7 11h10"/>
+              </svg>
+              <span id="inbox-title">My requests</span>
+            </summary>
+            <div class="inbox-bar">
+              <span id="inbox-channel"></span>
+              <button type="button" id="inbox-refresh" class="btn-secondary" aria-controls="inbox-items">Refresh</button>
+            </div>
+            <p id="inbox-status" role="status" tabindex="-1"></p>
+            <ol id="inbox-items" class="rows" aria-labelledby="inbox-title"></ol>
+            <div class="inbox-bar" id="inbox-pages" hidden>
+              <button type="button" class="btn-secondary" id="inbox-newer">Newer</button>
+              <span id="inbox-page"></span>
+              <button type="button" class="btn-secondary" id="inbox-older">Older</button>
+            </div>
+            <div class="inbox-bar" id="inbox-footer" hidden>
+              <small id="inbox-local">Only this browser</small>
+              <button type="button" id="inbox-clear" aria-expanded="false" aria-controls="inbox-question">Clear history</button>
+            </div>
+            <div id="inbox-question" role="group" aria-labelledby="inbox-warning" hidden>
+              <p id="inbox-warning"></p>
+              <div class="inbox-bar">
+                <button type="button" id="inbox-cancel" class="btn-secondary">Cancel</button>
+                <button type="button" id="inbox-confirm" class="btn-primary">Clear</button>
+              </div>
+            </div>
+          </details>
         </section>
       </div>
 
@@ -441,6 +477,7 @@
   <script src="/live_preview.js" defer></script>
   <script src="/live_room.js" defer></script>
   <script src="/request_receipts.js" defer></script>
+  <script src="/request_inbox.js" defer></script>
   <script src="/app.js" defer></script>
 </body>
 </html>

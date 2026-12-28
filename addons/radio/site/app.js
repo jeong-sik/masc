@@ -270,6 +270,7 @@
 
   function syncUrlChannel(chId) {
     activeChannel = chId || "";
+    inbox?.configure();
     updateRequestState();
     const url = new URL(window.location.href);
     if (activeChannel) {
@@ -1312,6 +1313,7 @@
       }
       stationName = data.station?.name || stationName;
       stationZone = data.station?.timezone || stationZone;
+      inbox?.configure(selectedObj?.id === activeChannel ? selectedObj.name : undefined);
       renderSchedule(data.schedule, selectedObj ? selectedObj.schedule_mode : "");
       // A receiver that has kept no schedule cannot say the station has none.
       if (!data.continuity || data.schedule?.length) schedule = Array.isArray(data.schedule) ? data.schedule : [];
@@ -1715,6 +1717,13 @@
   let composing = false;
   let selection = null;
   const requestText = (en, ko) => koreanRequests ? ko : en;
+  const inbox = isMiniPopup ? null : window.RadioRequestInbox?.bind({
+    channel: () => activeChannel, t: requestText, replay,
+    date: (at, seconds) => airedAt(at, {
+      month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+      second: seconds ? "2-digit" : undefined,
+    }),
+  });
   let readingNow = false;
   let readingEpoch = 0;
   let refusedThrough = 0;
@@ -2187,6 +2196,7 @@
     } finally {
       sendingRequest = null;
       updateRequestState(outcome);
+      if (ticket) inbox?.changed(payload.channel);
     }
   }
   $("request-form").addEventListener("submit", ev => {

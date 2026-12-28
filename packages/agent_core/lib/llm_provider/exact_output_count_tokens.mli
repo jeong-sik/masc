@@ -22,13 +22,6 @@ type 'callback_error completion_request_dispatch_error =
   | Completion_request_failed of completion_request_error * measurement_transport_stage
   | Before_dispatch_failed of 'callback_error
 
-type 'callback_error measurement_dispatch_intent
-
-val create_measurement_dispatch_intent
-  :  commit_fence:(unit -> (unit, 'callback_error) result)
-  -> mark_dispatch_started:(unit -> unit)
-  -> 'callback_error measurement_dispatch_intent
-
 type exact_completion_measurement_request
 type exact_completion_artifact
 
@@ -50,10 +43,15 @@ val exact_completion_measurement_request
   :  exact_completion_artifact
   -> exact_completion_measurement_request
 
+(** Count the frozen request's input tokens with one POST. [before_dispatch]
+    runs before the connection is opened, once the request is known to be well
+    formed; an error from it sends nothing. [on_dispatch] runs on the open
+    connection, just before the request is written. *)
 val measure_exact_completion_request
   :  ?clock:_ Eio.Time.clock
   -> net:[ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t
-  -> dispatch_intent:'callback_error measurement_dispatch_intent
+  -> before_dispatch:(unit -> (unit, 'callback_error) result)
+  -> on_dispatch:(unit -> unit)
   -> exact_completion_measurement_request
   -> ( completion_request_measurement
        , 'callback_error completion_request_dispatch_error )

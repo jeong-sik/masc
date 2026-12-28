@@ -873,7 +873,6 @@
   test_exact_output_catalog_binding
   test_exact_output_declared_headers
   test_exact_output_generation_receipt
-  test_exact_output_measurement_transport
   test_exact_output_plan)
  (libraries agent_core_test_deps llm_provider alcotest eio_main))
 

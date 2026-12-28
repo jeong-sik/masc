@@ -675,6 +675,41 @@ let test_measurement_fence_nested_http_does_not_mark_outer_dispatch () =
   | _ -> fail "nested journal fixture lost terminal measurement evidence"
 ;;
 
+(* The guard a turn puts around its requests covers the count too. *)
+let test_a_refusing_guard_stops_the_measurement () =
+  let evidence, posts =
+    with_counted_server ~measurement_reply:(Measurement_tokens 1) ~response:"unused"
+    @@ fun ~sw:_ ~net ~clock ~base_url ->
+    with_catalog
+      [ catalog_entry
+          ~kind:"anthropic"
+          ~request_path:"/v1/messages"
+          ~serving_constraint:true
+          ~id:"measurement-guarded"
+          ~base_url
+          ~native:true
+          ~json:true
+          ()
+      ]
+    @@ fun snapshot ->
+    let flow = start_flow (frozen_flow snapshot [ "measurement-guarded" ]) in
+    (match
+       Http_client.with_post_guard
+         (fun () -> Error "the turn was stopped")
+         (fun () -> execute_ok ~net ~clock flow)
+     with
+     | Error _ -> ()
+     | Ok _ -> fail "a refused flow completed");
+    EO.flow_attempt_evidence flow
+  in
+  check int "no count is sent" 0 posts.measurement_posts;
+  check int "no generation is sent" 0 posts.generation_posts;
+  match evidence.measurements with
+  | [ receipt ] ->
+    check bool "the receipt says so" true (receipt.dispatch = EO.No_measurement_dispatch)
+  | [] | _ :: _ :: _ -> fail "the refused count lost its receipt"
+;;
+
 let test_measurement_terminal_callback_failure_blocks_generation () =
   let response =
     {|{"id":"msg-flow","type":"message","role":"assistant","model":"flow","content":[{"type":"text","text":"{\"name\":\"unused\"}"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}|}
@@ -1428,6 +1463,10 @@ let suites =
             "nested journal HTTP cannot mark measurement dispatch"
             `Quick
             test_measurement_fence_nested_http_does_not_mark_outer_dispatch
+      ; test_case
+            "a refusing guard stops the measurement"
+            `Quick
+            test_a_refusing_guard_stops_the_measurement
       ; test_case
             "measurement terminal callback blocks generation"
             `Quick

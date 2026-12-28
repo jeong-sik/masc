@@ -4,15 +4,6 @@ type 'callback_error completion_request_dispatch_error =
   | Completion_request_failed of completion_request_error * measurement_transport_stage
   | Before_dispatch_failed of 'callback_error
 
-type 'callback_error measurement_dispatch_intent =
-  'callback_error Exact_output_measurement_transport.dispatch_intent
-
-let create_measurement_dispatch_intent ~commit_fence ~mark_dispatch_started =
-  Exact_output_measurement_transport.create_dispatch_intent
-    ~commit_fence
-    ~mark_dispatch_started
-;;
-
 type exact_completion_measurement_request =
   { protocol : Input_token_count.protocol
   ; model_id : string
@@ -119,50 +110,38 @@ let exact_completion_measurement_request artifact = artifact.measurement_request
 let measure_exact_completion_request
       ?clock
       ~net
-      ~dispatch_intent
+      ~before_dispatch
+      ~on_dispatch
       (request : exact_completion_measurement_request)
   =
+  let measured answer =
+    Measurement_types.count_of_answer
+      ~protocol:request.protocol
+      ~model_id:request.model_id
+      answer
+    |> Result.map (fun input_count ->
+      { input_count; output_token_receipt = request.output_token_receipt })
+    |> Result.map_error (fun (error, stage) ->
+      Completion_request_failed (Input_count_failed error, stage))
+  in
   match
-    Exact_output_measurement_transport.post_sync_once
-      ?clock
-      ?connect_timeout_s:request.connect_timeout_s
-      ?body_timeout_s:request.body_timeout_s
-      ~net
+    Http_client.prepare_sync_request
       ~url:request.url
       ~headers:request.headers
       ~body:request.body
-      ~dispatch_intent
-      ()
   with
-  | Error (Exact_output_measurement_transport.Commit_failed cause) ->
-    Error (Before_dispatch_failed cause)
-  | Error (Exact_output_measurement_transport.Transport_failed transport_error) ->
-    let stage, error = transport_error_stage transport_error in
-    Error
-      (Completion_request_failed
-         (Input_count_failed (Input_token_count.Transport error), stage))
-  | Ok response ->
-    let response_body =
-      if response.status >= 200 && response.status < 300
-      then Ok response.body
-      else
-        Error
-          (Http_error.HttpError
-             { code = response.status
-             ; body =
-                 Http_error.refusal_body_of_response
-                   ~content_type:response.content_type
-                   (Http_error.Received response.body)
-             ; retry_after_header = response.retry_after_header
-             })
-    in
-    Input_token_count.decode_transport_result
-      ~protocol:request.protocol
-      ~model_id:request.model_id
-      response_body
-    |> Result.map_error (fun error ->
-      Completion_request_failed
-        (Input_count_failed error, Measurement_response_received response.status))
-    |> Result.map (fun input_count ->
-      { input_count; output_token_receipt = request.output_token_receipt })
+  | Error error -> measured (Error (Http_client.Before_dispatch_error error))
+  | Ok prepared ->
+    (match before_dispatch () with
+     | Error cause -> Error (Before_dispatch_failed cause)
+     | Ok () ->
+       Http_client.dispatch_sync_request
+         ~before_send:(fun () -> Ok (on_dispatch ()))
+         ?clock
+         ?connect_timeout_s:request.connect_timeout_s
+         ?body_timeout_s:request.body_timeout_s
+         ~net
+         prepared
+         ()
+       |> measured)
 ;;

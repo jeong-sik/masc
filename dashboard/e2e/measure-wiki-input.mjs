@@ -141,6 +141,23 @@ try {
           const layout = ms('LayoutDuration')
           const style = ms('RecalcStyleDuration')
           const script = ms('ScriptDuration')
+          const typing = await page.evaluate(() => ({
+            height: document.querySelector('.kn-diff-box').scrollHeight,
+            visibility: getComputedStyle(document.querySelector('.kn-diff-body pre > .kn-diff-added')).contentVisibility,
+            top: document.querySelector('textarea').getBoundingClientRect().top,
+          }))
+          const panel = page.locator('.kn-diff-box')
+          const reader = round % 2 === 1 ? 'pointer' : 'keyboard'
+          if (reader === 'pointer') await panel.hover()
+          else await panel.evaluate(region => region.focus({ preventScroll: true }))
+          const ready = await panel.evaluate(region => region.scrollHeight)
+          if (reader === 'keyboard') {
+            await page.keyboard.press('End')
+            await page.waitForFunction(() => {
+              const region = document.querySelector('.kn-diff-box')
+              return Math.abs(region.scrollHeight - region.clientHeight - region.scrollTop) <= 1
+            })
+          }
           const scroll = await page.evaluate(async () => {
             const region = document.querySelector('.kn-diff-box')
             const editor = document.querySelector('textarea')
@@ -150,8 +167,9 @@ try {
             const visibility = getComputedStyle(edited).contentVisibility
             const selection = window.getSelection()
             const render = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))
-            region.scrollTop = region.scrollHeight
+            if (document.activeElement !== region) region.scrollTop = region.scrollHeight
             await render()
+            const atEnd = Math.abs(region.scrollHeight - region.clientHeight - region.scrollTop) <= 1
             const bottom = region.scrollHeight
             // Only scroll the comparison. scrollIntoView also scrolls the
             // document, moving the textarea independently of diff layout.
@@ -165,7 +183,7 @@ try {
             selection.removeAllRanges()
             selection.addRange(range)
             const selected = selection.rangeCount === 1 && selection.getRangeAt(0).toString() === expected
-            return { height, bottom, visibility, top, after:region.scrollHeight,
+            return { height, bottom, visibility, top, after:region.scrollHeight, atEnd,
               editorAfter:editor.getBoundingClientRect().top,
               expectedSize:expected.length, selectedSize:selection.toString().length,
               width:region.clientWidth, contentWidth:region.scrollWidth,
@@ -174,7 +192,13 @@ try {
               editorAtRest:top===editor.getBoundingClientRect().top,
               changed:expected.includes('abcdefgh') }
           })
-          if (shape === 'one-paragraph') assert.equal(scroll.visibility, mode === 'before' ? 'visible' : 'auto')
+          if (shape === 'one-paragraph') assert.equal(typing.visibility, mode === 'before' ? 'visible' : 'auto')
+          assert.equal(scroll.visibility, 'visible')
+          assert.equal(scroll.atEnd, true)
+          assert.equal(scroll.top, typing.top)
+          assert.deepEqual([ready, scroll.height, scroll.bottom], Array(3).fill(scroll.after))
+          scroll.typing = typing
+          scroll.reader = reader
           await page.keyboard.press('Control+c')
           const reading = await page.evaluate(async () => {
             const source = document.querySelector('.kn-diff-body pre > .kn-diff-added').textContent
@@ -182,10 +206,10 @@ try {
           })
           const pair = JSON.stringify([shape, position, round])
           const other = readings.get(pair)
-          const matches = !other || (reading.source === other.source && reading.rendered === other.rendered
+          const matches = !other || (scroll.after === other.height && reading.source === other.source && reading.rendered === other.rendered
             && reading.clipboard === other.clipboard)
           if (other) readings.delete(pair)
-          else readings.set(pair, reading)
+          else readings.set(pair, { ...reading, height: scroll.after })
           // Keep the exact saved input check below. Separately compare the text
           // in the selected DOM Range, the visible selection, and Control+C.
           const { source, rendered, clipboard } = reading

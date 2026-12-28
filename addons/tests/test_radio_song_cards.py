@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
+import sqlite3
 import sys
 import unittest
 from unittest import mock
@@ -13,7 +14,8 @@ sys.path[:0] = [str(TESTS_DIR), str(TESTS_DIR.parent / "radio"), str(TESTS_DIR.p
 
 import song_cards  # noqa: E402
 from song_cards import CardState, SongCards  # noqa: E402
-from song_notes import NotesShelf, Song, look_up  # noqa: E402
+from song_notes import KEEP_SECONDS, NotesShelf, Song, look_up  # noqa: E402
+from song_sources import Unanswered, cover_url  # noqa: E402
 from models import SegmentKind, SegmentStatus, TrackSource  # noqa: E402
 from search import TrackSearcher  # noqa: E402
 from worker import RadioWorker  # noqa: E402
@@ -55,7 +57,7 @@ class SongCardTests(ScriptDeskCase):
         self.store.start_segment(seg["id"], at)
         self.store.finish_segment(seg["id"], status, at + 5)
 
-    async def looked_up(self, *, turns):
+    async def looked_up(self, *, turns, fetch=None, pictures=None):
         """Runs the station's loop for a number of rests. Each rest lasts one look."""
         rests = []
 
@@ -69,7 +71,8 @@ class SongCardTests(ScriptDeskCase):
                 mock.patch.object(song_cards, "paced", lambda fetch: fetch), \
                 self.assertRaises(asyncio.CancelledError):
             await song_cards.notes_loop(self.cards, languages=lambda: LANGUAGES, clock=lambda: self.now,
-                                        fetch=self.services, pictures=lambda _: notes.JPEG)
+                                        fetch=self.services if fetch is None else fetch,
+                                        pictures=(lambda _: notes.JPEG) if pictures is None else pictures)
         return rests
 
     async def test_a_search_collects_what_a_host_then_reads(self):
@@ -110,6 +113,80 @@ class SongCardTests(ScriptDeskCase):
         # Both songs ask once, wait out the minute, then ask once more.
         self.assertEqual((rests[0], rests[-2], rests[-1]), (2, 2, 4))
         self.assertEqual(self.cards.card(self.track["id"], self.now)["state"], CardState.LOOKING_UP)
+
+    async def test_a_slow_failure_leaves_a_minute_to_recover(self):
+        self.cards.look_for([self.track["id"]])
+        first = self.now
+        elapsed = song_cards.RETRY_SECONDS + 5
+        calls = []
+
+        def slow(url):
+            calls.append(self.now)
+            if len(calls) == 1:
+                self.now += elapsed
+                raise Unanswered("offline")
+            return self.services(url)
+
+        with self.assertLogs("radio.song_cards", "INFO"):
+            await self.looked_up(turns=song_cards.RETRY_SECONDS // song_cards.LOOK_SECONDS + 1, fetch=slow)
+        self.assertEqual(calls[:2], [first, first + elapsed + song_cards.RETRY_SECONDS])
+        self.assertEqual(self.cards.card(self.track["id"], self.now)["state"], CardState.READY)
+
+    async def test_a_busy_shelf_waits_from_the_end_of_the_write(self):
+        self.cards.look_for([self.track["id"]])
+        started = self.now
+        elapsed = 2 * song_cards.LOOK_SECONDS
+        written = []
+        keep = self.shelf.keep
+
+        def busy(*args, **kwargs):
+            written.append(self.now)
+            if len(written) == 1:
+                self.now += elapsed
+                raise sqlite3.OperationalError("busy")
+            return keep(*args, **kwargs)
+
+        with mock.patch.object(self.shelf, "keep", busy), self.assertLogs("radio.song_cards", "WARNING"):
+            await self.looked_up(turns=song_cards.RETRY_SECONDS // song_cards.LOOK_SECONDS + 1)
+        self.assertEqual(written[:2], [started, started + elapsed + song_cards.RETRY_SECONDS])
+
+    async def test_a_song_still_in_the_queue_renews_only_its_oldest_answers(self):
+        first = self.now
+        look_up(self.shelf, Song(None, notes.ISRC), LANGUAGES, first,
+                fetch=self.services, pictures=lambda _: notes.JPEG)
+        asked = len(self.services.asked)
+        self.now = first + KEEP_SECONDS - song_cards.LOOK_SECONDS
+        self.cards.look_for([self.track["id"]])
+        # A new cover must not extend the lifetime of existing credits.
+        self.assertIn("performer", self.cards.card(self.track["id"], self.now))
+        self.services.credits = []
+        pictures = mock.Mock(return_value=notes.JPEG)
+        rests = await self.looked_up(turns=2, pictures=pictures)
+        self.assertEqual(rests, [asked, asked + 1])
+        self.assertNotIn("performer", self.cards.card(self.track["id"], self.now))
+        pictures.assert_called_once_with(cover_url(notes.VIDEO))
+
+    async def test_an_answer_expiring_while_another_is_collected_does_not_spin(self):
+        first = self.now
+        look_up(self.shelf, Song(notes.VIDEO, None), LANGUAGES, first,
+                fetch=self.services, pictures=lambda _: notes.JPEG)
+        self.now = first + KEEP_SECONDS - song_cards.LOOK_SECONDS
+        self.cards.look_for([self.track["id"]])
+        covers = []
+
+        def advance(url):
+            if not self.services.asked:
+                self.now += song_cards.LOOK_SECONDS
+            return self.services(url)
+
+        def download(url):
+            if url == cover_url(notes.VIDEO):
+                covers.append(self.now)
+            return notes.JPEG
+
+        await self.looked_up(turns=song_cards.RETRY_SECONDS // song_cards.LOOK_SECONDS + 1,
+                             fetch=advance, pictures=download)
+        self.assertEqual(covers, [first + KEEP_SECONDS + song_cards.RETRY_SECONDS])
 
     async def test_an_answer_that_cannot_be_read_is_not_asked_again(self):
         self.services = OddServices()

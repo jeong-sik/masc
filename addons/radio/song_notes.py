@@ -73,12 +73,16 @@ class NotesShelf:
                 key TEXT PRIMARY KEY, kind TEXT NOT NULL, body BLOB NOT NULL, kept_at REAL NOT NULL)""")
             yield db
 
+    def retained(self, keys: list[str], since: float) -> dict[str, tuple[str, float]]:
+        """Each saved reply, including a JSON null, expires from its own write time."""
+        with self._open() as db:
+            return {key: (body, at + KEEP_SECONDS) for key, body, at in db.execute(
+                "SELECT key, body, kept_at FROM answers WHERE key IN (SELECT value FROM json_each(?)) AND kept_at > ?",
+                (json.dumps(keys), since))}
+
     def answers(self, keys: list[str], since: float) -> dict:
         """The kept answers by key. A service that had nothing left a None."""
-        with self._open() as db:
-            return {key: json.loads(body) for key, body in db.execute(
-                "SELECT key, body FROM answers WHERE key IN (SELECT value FROM json_each(?)) AND kept_at > ?",
-                (json.dumps(keys), since))}
+        return {key: json.loads(body) for key, (body, _) in self.retained(keys, since).items()}
 
     def keep(self, key: str, body: object, at: float) -> None:
         with self._open() as db:
@@ -102,16 +106,20 @@ class NotesShelf:
 
 
 def look_up(shelf: NotesShelf, song: Song, languages: tuple[str, ...], now: float, *,
-            fetch: Fetch, pictures: FetchPicture) -> None:
-    """Asks for what the shelf does not have yet. Raises Unanswered where a service was silent."""
+            fetch: Fetch, pictures: FetchPicture) -> float | None:
+    """Ask for missing answers and return the first expiry, or None for a song without a lookup key."""
     since = now - KEEP_SECONDS
+    expiries: list[float] = []
 
     def known[T](key: str, find: Callable[[], T]) -> T:
-        kept = shelf.answers([key], since)
-        if key not in kept:
-            kept[key] = find()
-            shelf.keep(key, kept[key], now)
-        return kept[key]
+        if saved := shelf.retained([key], since).get(key):
+            body, expires = saved
+            expiries.append(expires)
+            return json.loads(body)
+        answer = find()
+        shelf.keep(key, answer, now)
+        expiries.append(now + KEEP_SECONDS)
+        return answer
 
     def picture(url: str) -> str | None:
         found = pictures(url)
@@ -126,13 +134,13 @@ def look_up(shelf: NotesShelf, song: Song, languages: tuple[str, ...], now: floa
 
     if video := song.video:
         known(f"cover:{video}", lambda: picture(cover_url(video)))
-    if not (isrc := song.isrc):
-        return
-    made = known(f"recording:{isrc}", lambda: recording(fetch, isrc))
-    if work := made["work"]:
-        known(f"work:{work}", lambda: song_story(fetch, work, languages))
-    if artist := made["artist"]:
-        known(f"performer:{artist}", lambda: notes(artist))
+    if isrc := song.isrc:
+        made = known(f"recording:{isrc}", lambda: recording(fetch, isrc))
+        if work := made["work"]:
+            known(f"work:{work}", lambda: song_story(fetch, work, languages))
+        if artist := made["artist"]:
+            known(f"performer:{artist}", lambda: notes(artist))
+    return min(expiries, default=None)
 
 
 def covers(path: Path, shelf: NotesShelf, segments: list[str], now: float) -> dict[str, str]:

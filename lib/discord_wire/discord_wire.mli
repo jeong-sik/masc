@@ -9,5 +9,14 @@ module Snowflake : sig
   val is_valid : string -> bool
 end
 
+module Emoji : sig
+  val name_limit : int
+  (** Maximum characters in a component emoji name. *)
+
+  val valid : id:string option -> name:string -> bool
+  (** Outbound reactions and components use either a single Unicode emoji
+      sequence or a custom emoji name and ID. Discord owns availability. *)
+end
+
 val max_files_per_message : int
 (** Attachments on one Create Message request. *)

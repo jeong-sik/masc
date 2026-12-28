@@ -101,23 +101,6 @@ let is_canonical_snowflake = Discord_wire.Snowflake.is_valid
 
 type reaction_emoji = Reaction_emoji of string
 
-let custom_emoji_name_min = 2
-let custom_emoji_name_max = 32
-
-(* A Unicode emoji is at most a few code points joined; this bounds a string
-   that is not one before Discord is asked. *)
-let unicode_emoji_max_bytes = 64
-
-let is_custom_emoji_name name =
-  let length = String.length name in
-  length >= custom_emoji_name_min
-  && length <= custom_emoji_name_max
-  && String.for_all
-       (function
-         | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_' -> true
-         | _ -> false)
-       name
-
 let reaction_emoji_of_string source =
   let value = String.trim source in
   (* The form a message carries a server emoji in: <:name:id> or <a:name:id>. *)
@@ -136,22 +119,8 @@ let reaction_emoji_of_string source =
        <:name:id> form is accepted)"
   in
   match String.split_on_char ':' value with
-  | [ name; id ] ->
-    if is_custom_emoji_name name && is_canonical_snowflake id
-    then Ok (Reaction_emoji value)
-    else unusable
-  | [ _ ] ->
-    let ascii_letter_or_space = function
-      | 'a' .. 'z' | 'A' .. 'Z' | ' ' | '\t' | '\n' | '\r' | '<' | '>' -> true
-      | _ -> false
-    in
-    if value <> ""
-       && String.length value <= unicode_emoji_max_bytes
-       && String.is_valid_utf_8 value
-       && String.exists (fun c -> Char.code c >= 0x80) value
-       && not (String.exists ascii_letter_or_space value)
-    then Ok (Reaction_emoji value)
-    else unusable
+  | [ name; id ] when Discord_wire.Emoji.valid ~id:(Some id) ~name -> Ok (Reaction_emoji value)
+  | [ name ] when Discord_wire.Emoji.valid ~id:None ~name -> Ok (Reaction_emoji value)
   | _ -> unusable
 
 let reaction_emoji_to_string (Reaction_emoji value) = value

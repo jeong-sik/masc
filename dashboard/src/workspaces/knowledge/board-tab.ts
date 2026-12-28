@@ -12,6 +12,7 @@ import { createRelayEnvironment } from '../../core/relay-environment'
 import { useLiveQuery } from '../../core/relay-live-query'
 import { html } from '../../lib/html'
 import { boardFeedConnection, type BoardFeedPost, type OpenFeedPost } from './board/board-feed'
+import { forgetDirectPosts } from './board/board-direct'
 import './board/board-audience.css'
 import { BOARD_MOST_ROWS, OPENING_FILTERS, boardQuestion, type BoardFilters } from './board/board-filters'
 import { BoardList, boardListQuery, drawnFeeds } from './board/board-list'
@@ -131,7 +132,10 @@ function BoardScreen({ entityId, route, onDenied }: WorkspaceViewProps & { reado
  * also keeps a late answer from writing into the store the reader gets on retry. */
 function BoardSession(props: WorkspaceViewProps) {
   const [environment, setEnvironment] = useState<Environment | null>(createRelayEnvironment)
-  const onDenied = useCallback(() => setEnvironment(null), [])
+  const onDenied = useCallback(() => {
+    forgetDirectPosts()
+    setEnvironment(null)
+  }, [])
   if (environment === null) {
     return html`
       <div className="kn-detail-pad">

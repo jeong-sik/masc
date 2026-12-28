@@ -2293,11 +2293,14 @@ describe('a new post', () => {
     return leave.defaultPrevented
   }
 
-  async function returnToBoard() {
+  async function returnToBoard(open: 'new' | 'unresolved' = 'new') {
     resetRouterForTests('/knowledge/board')
     const view = renderInShell(html`<${RoutedScreen} screen=${BoardTab} />`)
     await list().findByRole('button', { name: /새 글/ })
-    openForm()
+    if (open === 'unresolved') {
+      expect(list().queryByRole('region', { name: '이전 글 전송 확인' })).toBeNull()
+      press(await list().findByRole('button', { name: /이전 글 전송 결과 확인/ }))
+    } else openForm()
     return view
   }
 
@@ -2320,8 +2323,9 @@ describe('a new post', () => {
       await recover()
     }
     view.unmount()
-    const back = await returnToBoard()
+    const back = await returnToBoard(when === 'after' ? 'unresolved' : 'new')
     if (when === 'before') {
+      expect(asksBeforeLeaving()).toBe(true)
       write(title(), 'For @a-team')
       write(body(), '@bob review these counts')
       shortcut()
@@ -2361,6 +2365,45 @@ describe('a new post', () => {
     act(() => { bumpSessionEpoch() })
     expect(asksBeforeLeaving()).toBe(false)
     await returnToBoard()
+    expect(list().queryByRole('region', { name: '이전 글 전송 확인' })).toBeNull()
+    expect(board.variablesOf(direct)).toHaveLength(1)
+  })
+
+  it('lets a successful send settle after navigation without closing the new draft', async () => {
+    const view = await composeDirect()
+    const release = hold(direct)
+    press(checkReaders())
+    press(await confirm())
+    await waitFor(() => expect(board.variablesOf(direct)).toHaveLength(1))
+    view.unmount()
+    await returnToBoard()
+    write(title(), 'A different post')
+    expect(asksBeforeLeaving()).toBe(true)
+    await release()
+    await waitFor(() => expect(asksBeforeLeaving()).toBe(false))
+    expect(board.posts).toHaveLength(2)
+    expect(title().value).toBe('A different post')
+    expect(list().queryByRole('region', { name: '이전 글 전송 확인' })).toBeNull()
+  })
+
+  it('drops unresolved sends when the Board refuses the same signed-in reader', async () => {
+    const reader = makeSignedInSession({ role: 'admin' })
+    authSession.value = reader
+    await composeDirect()
+    board.instead.set(direct, failing)
+    press(checkReaders())
+    press(await confirm())
+    await recover()
+    expect(asksBeforeLeaving()).toBe(true)
+    keepReader(reader)
+    board.instead.set('BoardListQuery', denied)
+    announce('p-2')
+    const retry = await screen.findByRole('button', { name: '다시 시도' })
+    expect(asksBeforeLeaving()).toBe(false)
+    board.instead.delete('BoardListQuery')
+    press(retry)
+    await screen.findByText('Body of p-1')
+    openForm()
     expect(list().queryByRole('region', { name: '이전 글 전송 확인' })).toBeNull()
     expect(board.variablesOf(direct)).toHaveLength(1)
   })

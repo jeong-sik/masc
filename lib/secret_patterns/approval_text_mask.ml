@@ -489,6 +489,7 @@ module Positions = Set.Make (Int)
    what is quoted. A token goes after [redact_text] has seen it whole, for a known secret can go
    on where a token ends. *)
 let redact ~redact_text text =
+  let text = Command.redact_http_login ~in_prose:false text in
   let headers = Prose.headers text in
   let bearers = Prose.bearers text in
   let reading = lazy (Command.read_quotes text) in

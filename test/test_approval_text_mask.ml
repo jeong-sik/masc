@@ -1391,6 +1391,55 @@ let test_an_approval_masks_a_named_value () =
   check string "a log is read as before" log (redact_text log)
 ;;
 
+(* Check what leaves the policy, before it reaches a terminal or a connector. *)
+let test_approval_and_question_keep_the_target () =
+  let module R = Masc.Keeper_secret_redaction in
+  let module Policy = Masc.Keeper_tool_approval_policy in
+  let redact_text = R.redact_approval_text R.empty in
+  let show value = Policy.printed_input ~redact_text (`Assoc [ value ]) in
+  let command text =
+    Yojson.Safe.from_string (show ("command", `String text))
+    |> Yojson.Safe.Util.member "command"
+    |> Yojson.Safe.Util.to_string
+  in
+  let request login =
+    "kubectl -n sk-prod get pod web-0; curl -H 'Cookie: sid=fake7secret9' -H 'X-Api-Key: abc' "
+    ^ login ^ " https://example.invalid/api/v2 && send-report"
+  in
+  let shown = command (request "-u demo:pretendPass") in
+  check string "only the values go"
+    ("kubectl -n sk-prod get pod web-0; curl -H 'Cookie: [REDACTED]' -H 'X-Api-Key: [REDACTED]' "
+     ^ "-u demo:[REDACTED] https://example.invalid/api/v2 && send-report") shown;
+  check string "another pass" shown (command shown);
+  check string "structured arguments" {|{"argv":["curl","-U","reader:[REDACTED]","--user=demo:[REDACTED]","host"]}|}
+    (show ("argv", `List (List.map (fun s -> `String s)
+                           [ "curl"; "-U"; "reader:one"; "--user=demo:two"; "host" ])));
+  let ask = R.redact_prose R.empty in
+  let prompt = "X-Api-Key: abc 와 curl -u demo:pretendPass 로 /api/v2 호출 시 403" in
+  let shown = ask prompt in
+  check string "the request and the status stay in the question"
+    "X-Api-Key: [REDACTED] 와 curl -u demo:[REDACTED] 로 /api/v2 호출 시 403" shown;
+  check string "a second reader" shown (ask shown);
+  List.iter
+    (fun (text, expected) -> check string text expected (command text))
+    [ "curl --user 'sam:plain text' host", "curl --user 'sam:[REDACTED]' host"
+    ; "curl -sSuuser:one:two host", "curl -sSuuser:[REDACTED] host"
+    ; "curl --proxy-user demo:pw -u admin:p host", "curl --proxy-user demo:[REDACTED] -u admin:[REDACTED] host"
+    ; "curl -u:pw host; curl -u demo:pw h", "curl -u:[REDACTED] host; curl -u demo:[REDACTED] h"
+    ];
+  List.iter (fun text -> check string text text (command text))
+    [ "docker run -u user:group image"
+    ; "docker run --user=1001:1001 image"
+    ; "other curl -u command:name"
+    ; "curl -u reader host"
+    ; "curl -- -u keep:this"
+    ; "curl -H -u keep:this"
+    ; "curl -u reader:$LOGIN host"
+    ; "curl -u reader:$(lookup) host"
+    ; "curl() { echo ok; }; curl -u show:target"
+    ]
+;;
+
 let () =
   run "approval_text_mask"
     [ ( "commands"
@@ -1423,5 +1472,7 @@ let () =
         ; test_case "a line of open lists takes no longer" `Quick
             test_a_line_of_open_lists_takes_no_longer
         ; test_case "an approval masks a named value" `Quick test_an_approval_masks_a_named_value
+        ; test_case "the request and password travel separately" `Quick
+            test_approval_and_question_keep_the_target
         ] )
     ]

@@ -48,6 +48,11 @@ val redact_command : string -> string
     colon goes: in [token: Authorization: Basic x], {!Secret_patterns.redact_text}
     finds [Basic x] by that name, also when it is the next argument. *)
 
+val redact_http_login : in_prose:bool -> string -> string
+(** The literal password portion of a curl login, leaving the user and
+    subsequent arguments in view. Only prose may mention a command after
+    arbitrary words. A program can use the same options for other purposes. *)
+
 (** {1 The quotes of a command} *)
 
 type reading

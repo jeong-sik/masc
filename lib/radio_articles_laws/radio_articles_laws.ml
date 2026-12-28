@@ -26,8 +26,8 @@ let quote size limit stop word =
   else if inside stop limit
        then Sentence stop
        else let room =
-              (fun a b -> if a <= b then 0 else a - b) limit
-                (Stdlib.Int.succ 0)
+              (fun a b -> if a <= b then 0 else a - b) limit (Stdlib.Int.succ
+                0)
             in
             Ellipsis (if inside word room then word else room)
 

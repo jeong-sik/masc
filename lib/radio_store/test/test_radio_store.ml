@@ -721,6 +721,17 @@ let () =
           using state (Radio_card_cases.replies ~directory:state));
         case "credit each source even when the work arrives after the recording" (fun ~state ~file:_ ->
           using state (Radio_card_cases.sources ~directory:state)) ];
+      "note lookups", [
+        case "new searches share a queue with playing and scheduled songs" (fun ~state ~file:_ ->
+          using state (Radio_lookup_cases.priority ~directory:state));
+        case "only expired answers and temporary failures are due again" (fun ~state ~file:_ ->
+          using state (Radio_lookup_cases.timing ~directory:state));
+        case "a slow failure leaves a full minute before retry" (fun ~state ~file:_ ->
+          using state (Radio_lookup_cases.slow_failure ~directory:state)) ];
+      "note pictures", [
+        case "a failed answer write rolls back its picture" (Radio_picture_cases.rollback ~change_file);
+        case "match the answer and the cover URL before writing" Radio_picture_cases.associations;
+        case "serve only matching bytes within the retention period" (Radio_picture_cases.page ~change_file) ];
       "panel recap", [
         station "a guest sees ready replies in playout order before the current question" test_guest_playout_order;
         station "a queued answer stays private until its own programme airs it" Radio_recap_cases.airtime;

@@ -209,7 +209,7 @@ def receive(stream: BinaryIO) -> Run:
 # The input tree is fresh and contains only regular files staged by the
 # worker. Export resolves the output inside the job tree and refuses links
 # outside it and devices or pipes before opening the file.
-_IMPORT = 'mkdir -p -- "$(dirname -- "$1")" && cat >"$1"'
+_IMPORT = 'case "$1" in */*) mkdir -p -- "${1%/*}" || exit 1;; esac; exec cat >"$1"'
 _EXPORT = (
     'p=$(realpath -e -- "$1") || exit 1; '
     'case "$p" in "$PWD"/*) ;; *) exit 1;; esac; '

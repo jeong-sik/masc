@@ -84,7 +84,7 @@ shim_source = {literal(source)}
 max_cpus = 2
 max_memory_mib = 1024
 max_queued = 8
-[profiles.arm]
+[profiles.linux]
 image = {literal(ref)}
 cpus = 1
 memory_mib = 512
@@ -165,7 +165,7 @@ UsePAM yes
         jobs = []
         for letter in "ab":
             submission = call("compute_submit", {
-                "request_id": letter, "profile": "arm",
+                "request_id": letter, "profile": "linux",
                 "argv": ["/bin/sh", "-c", "cat input > report && sleep 8"],
                 "inputs": [{"path": "input", "artifact": "fixture-" + letter}], "outputs": ["report"],
             }, {"fixture-" + letter: {"mime_type": "text/plain", "data": base64.b64encode(letter.encode()).decode()}})

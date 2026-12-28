@@ -225,14 +225,17 @@ class Jobs:
             return self.view(self.find(owner, job))
 
     def cancel(self, owner: str, job: str) -> dict:
-        with self.write():
-            row = self.find(owner, job)
-            phase = Phase(row["phase"])
-            if phase == Phase.QUEUED:
-                self.db.execute("UPDATE jobs SET phase=?, outcome=?, cancel_requested=1, request=NULL WHERE id=?",
-                                (Phase.FINISHED, Result.CANCELLED, job))
+        with self.changed:
+            with self.db:
+                row = self.find(owner, job)
+                phase = Phase(row["phase"])
+                if phase == Phase.QUEUED:
+                    self.db.execute("""
+                        UPDATE jobs SET phase=?,outcome=?,cancel_requested=1,request=NULL WHERE id=?
+                    """, (Phase.FINISHED, Result.CANCELLED, job))
+                if phase == Phase.RUNNING:
+                    self.db.execute("UPDATE jobs SET cancel_requested=1 WHERE id=?", (job,))
             if phase == Phase.RUNNING:
-                self.db.execute("UPDATE jobs SET cancel_requested=1 WHERE id=?", (job,))
                 cancellation = self.active.get(job)
                 if cancellation is not None:
                     cancellation.cancel()

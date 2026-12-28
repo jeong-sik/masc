@@ -199,7 +199,7 @@ try:
             value.mkdir(parents=True, exist_ok=True)
             env[key] = str(value)
         env.update(MASC_HOST='127.0.0.1',
-                   MASC_KEEPER_AUTONOMOUS_ENABLED='0', MASC_OTEL_ENABLED='0',
+                   MASC_KEEPER_AUTONOMOUS_ENABLED='1', MASC_OTEL_ENABLED='0',
                    PLAYWRIGHT_BROWSERS_PATH=str(args.browser_cache.resolve()))
         for relative in inputs:
             committed = run_owned(['git', '-C', str(repo), 'show',
@@ -227,8 +227,9 @@ try:
         # Reuse the established HTTP fixture's inert loopback provider; no host credentials.
         runtime.write_text((repo / 'test/fixtures/item-http/runtime.toml').read_text()
                            + '\n[transport]\nhost = \"127.0.0.1\"\nhttps_port = 0\n'
-                           + '\n[autonomous]\nenabled = false\n[reactive]\nenabled = false\n')
-        # A UI configuration test has no running Keepers or connector declarations.
+                           + '\n[autonomous]\nenabled = true\n[reactive]\nenabled = false\n')
+        # Only the on-demand operator created by the browser is admitted.
+        # Saving a declaration with bootstrap off does not register a target.
         for keeper in (config / 'keepers').glob('*.toml'):
             keeper.unlink()
         env['MASC_CONFIG_BOOTSTRAP'] = 'skip'

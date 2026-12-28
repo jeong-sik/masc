@@ -158,6 +158,174 @@ async function checkPanels(baseline, readback) {
     assert.deepEqual(after.patches, baseline.patches)
   })
 }
+// Use a new on-demand operator in each disposable workspace. The model
+// provider is inert. Shut down before the one-shot can fall due.
+async function checkScheduleNotes() {
+  const ledger = () => readFileSync(workspace + '/.masc/schedule_notes.jsonl', 'utf8')
+    .trim().split('\n').map(line => JSON.parse(line))
+  const title='Morning stock review'
+  const message='Compare the inventory totals'
+  const memo='Keep the original packing list'
+  const keeperId='sample-checker'
+  const details = { added: [], reads:0, saves:0 }
+  receipt.notes=details
+  const begin = name => { stage = check = 'notes-' + name }
+  const passed = name => receipt.checks.push('notes-' + name)
+  const button = (where,name) => where.getByRole('button',{ name,exact:true })
+  const posted = path => page.waitForResponse(response =>
+    new URL(response.url()).pathname === path && response.request().method() === 'POST')
+  const saved=[]
+  const panel=page.getByRole('region',{name:'예약 메모'})
+  const field=panel.getByRole('textbox',{name:'새 메모'})
+  const navigate=async()=>{
+    await page.evaluate(()=>{location.hash='#/work/schedules'})
+    await button(page,'+ 새 예약').waitFor()
+  }
+  const open=async()=>{
+    const row = page.locator('button.wk-schedule-row').filter({hasText:title})
+    await row.waitFor()
+    if (!(await panel.isVisible())) await row.click()
+    begin('show-notes')
+    await button(panel,'예약 메모 보기').click()
+    await field.waitFor()
+  }
+  page.setDefaultTimeout(18000)
+  await page.setViewportSize({width:1440,height:950})
+  if (phase === 'preset') {
+    begin('operator-keeper')
+    await page.goto(origin + '/dashboard/#/keepers', {waitUntil:'domcontentloaded'})
+    await button(page,'+ Keeper 만들기').click()
+    const editor = page.getByRole('dialog', {name:'새 Keeper 만들기',exact:true})
+    begin('operator-fields')
+    await editor.getByRole('textbox',{name:'이름',exact:true}).fill(keeperId)
+    const choice = name => editor.getByRole('combobox',{name,exact:true})
+    await choice('실행 환경').selectOption('docker')
+    await choice('샌드박스 이미지').selectOption('base')
+    await choice('언제 일하나').selectOption('on_demand')
+    await editor.getByRole('textbox',{name:'개별 지시문',exact:true}).fill('Count the recorded pallets.')
+    begin('register-operator')
+    const [response] = await Promise.all([posted('/api/v1/config/patch'),button(editor,'만들기').click()])
+    details.keeperStatus = response.status()
+    const data = (await response.json()).data
+    assert.equal(response.status(),200)
+    assert.equal(data.applied,true)
+    assert.equal(data.target,'keepers/' + keeperId + '.toml')
+    await editor.waitFor({state:'hidden'})
+    passed('operator-declared')
+  }
+  begin('open')
+  await navigate()
+  await page.route(origin+'/mcp',async route=>{
+    const req=route.request()
+    const rpc=req.method()==='POST'?req.postDataJSON()?.params:null
+    if (rpc?.name==='masc_schedule_notes_list')details.reads++
+    if (rpc?.name!=='masc_schedule_note_add')return route.fallback()
+    const args=rpc.arguments
+    const response=await route.fetch({maxRedirects:0,maxRetries:0})
+    details.saves++
+    saved.push(args)
+    details.added.push({status:response.status(),hasIdentity:typeof args?.submission_id==='string',same:args?.submission_id===saved[0]?.submission_id})
+    if (phase==='preset' && saved.length===1) return route.abort('failed')
+    return route.fulfill({response})
+  })
+  if(phase==='preset'){
+    begin('schedule')
+    await button(page,'+ 새 예약').click()
+    const form=page.getByRole('dialog').filter({has:page.locator('#schedule-keeper')})
+    begin('set-target')
+    await form.locator('#schedule-keeper').fill(keeperId)
+    await form.locator('#schedule-title').fill(title)
+    await form.locator('#schedule-prompt').fill(message)
+    begin('due-time')
+    await button(form,'3시간 뒤').click()
+    begin('submit-schedule')
+    const [scheduled] = await Promise.all([posted('/api/v1/tools/masc_schedule_create'),button(form,'예약 등록').click()])
+    details.createStatus = scheduled.status()
+    assert.equal(scheduled.request().postDataJSON().keeper_name,keeperId)
+    assert.equal(scheduled.request().postDataJSON().allow_unregistered_keeper,undefined)
+    const result = await scheduled.json()
+    assert.equal(result.ok,true)
+    assert.ok(result.data.schedule_id && result.data.schedule_instance_id)
+    begin('stored-schedule')
+    await form.waitFor({state:'hidden'})
+    begin('select-new-schedule')
+    await open()
+    await panel.getByText('남긴 메모가 없습니다.',{exact:true}).waitFor()
+    passed('created-and-read-empty')
+    begin('first-append')
+    await field.fill(memo)
+    await button(panel,'메모 남기기').click()
+    const again=button(panel,'같은 번호로 다시 보내기')
+    await again.waitFor()
+    assert.equal(saved.length,1)
+    assert.equal(await field.inputValue(),memo)
+    assert.ok(saved[0].submission_id && saved[0].expected_schedule_instance_id)
+    assert.equal(saved[0].schedule_id,result.data.schedule_id)
+    assert.equal(saved[0].expected_schedule_instance_id,result.data.schedule_instance_id)
+    const original=ledger()
+    assert.equal(original.length,1)
+    assert.equal(original[0].schedule_id,saved[0].schedule_id)
+    assert.equal(original[0].body,memo)
+    details.firstId=original[0].note_id
+    await again.scrollIntoViewIfNeeded()
+    await capture('memo-lost')
+    passed('dropped-committed-reply')
+    if(output.endsWith('/run-2')){
+      begin('return-from-wiki')
+      await page.evaluate(()=>{location.hash='#/knowledge/wiki'})
+      await page.getByLabel('Wiki 보기',{exact:true}).waitFor()
+      await panel.waitFor({state:'detached'})
+      await navigate()
+      await open()
+      await panel.getByText('저장을 확인하지 못한 메모',{exact:true}).click()
+      await button(panel,'메모 불러오기').click()
+      assert.equal(await field.inputValue(),memo)
+      assert.equal(saved.length,1)
+      passed('loaded-without-reposting')
+    }
+    begin('retry')
+    await again.click()
+    await panel.getByText('메모를 남겼습니다.',{exact:true}).waitFor()
+    await panel.locator('article').filter({hasText:memo}).waitFor()
+    assert.equal(await field.inputValue(),'')
+    assert.equal(saved.length,2)
+    assert.deepEqual(saved[0],saved[1])
+    assert.deepEqual(ledger(),original)
+    assert.equal(await panel.locator('article').count(),1)
+    passed('same-request-one-note')
+    await panel.locator('article').scrollIntoViewIfNeeded()
+    await capture('memo-verified')
+  }else{
+    begin('read-after-restart')
+    const before=JSON.parse(readFileSync(output+'/preset-result.json','utf8')).notes
+    await open()
+    await panel.locator('article').filter({hasText:memo}).waitFor()
+    const after=ledger()
+    assert.equal(after.length,1)
+    assert.equal(after[0].note_id,before.firstId)
+    assert.equal(after[0].body,memo)
+    assert.equal(saved.length,0)
+    details.reloadedId=after[0].note_id
+    passed('restarted-and-read-one')
+    await panel.locator('article').scrollIntoViewIfNeeded()
+    await capture('memo-restored')
+    begin('new-intent')
+    await field.fill(memo)
+    await button(panel,'메모 남기기').click()
+    await panel.locator('article').filter({hasText:memo}).nth(1).waitFor()
+    const both=ledger()
+    assert.equal(both.length,2)
+    assert.equal(both[0].note_id,before.firstId)
+    assert.notEqual(both[1].note_id,before.firstId)
+    assert.equal(both[1].body,memo)
+    assert.equal(saved.length,1)
+    details.freshId=both[1].note_id
+    passed('deliberate-second-note')
+  }
+  assert.ok(details.added.every(r=>r.hasIdentity&&r.status===200))
+  begin('complete')
+}
+
 try {
   const key = readFileSync(`${workspace}/.masc/auth/local-operator.key`, 'utf8').trim()
   const login = await context.request.post(`${origin}/api/v1/auth/local-login`, {
@@ -352,6 +520,7 @@ try {
     writeFileSync(`${output}/refusal-readback.json`, JSON.stringify(result, null, 2))
     Object.assign(receipt, { refusals: result.refusedPatches })
   }
+  await checkScheduleNotes()
   receipt.passed = true
 } catch (error) {
   receipt.failure = { stage, check, kind: 'browser_check_failed' }

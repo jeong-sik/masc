@@ -223,7 +223,7 @@ export function mountStudio(host, bridge) {
     future = [],
     score,
     view = 'roll'
-  let inspecting = false, waveEditor, cubaseView, gpEditor, waveExport, tabImport, textImport
+  let inspecting = false, waveEditor, cubaseView, gpEditor, waveExport, tabImport
   // Only beat copies can travel between projects opened by this Studio.
   // Closing the workspace releases its clipboard without a storage write.
   const gpClipboard = {}
@@ -2071,12 +2071,11 @@ export function mountStudio(host, bridge) {
     if (!active()) return
     stop(false)
     notePlayer.stop()
-    textImport = openGpText(host.firstElementChild, {
+    const textImport = openGpText(host.firstElementChild, {
       engine: bridge.notationEngine, signal: fileLifetime.signal, name, bytes, previous,
       accept: gpEncoding => open({ op: 'import', name, data: bridge.encode(bytes), gpEncoding }, { signal: fileLifetime.signal }),
     })
     await textImport.closed
-    textImport = null
   }
   listen(ui.gpTextCopy, () => operation(() => importGpText(song.source.name, decode(song.source.data), song.source)))
   ui.file.onchange = () => {
@@ -2435,7 +2434,6 @@ export function mountStudio(host, bridge) {
     proposals?.close()
     inputs.destroy()
     waveExport?.destroy()
-    textImport?.destroy()
     tabImport?.destroy()
     bridge.signal.removeEventListener('abort', closeImports)
     closeImports()

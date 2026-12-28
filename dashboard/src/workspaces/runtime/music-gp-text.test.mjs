@@ -55,3 +55,61 @@ it('reuses the saved choice but never imports a cancelled preview or a damaged f
   expect(broken.accept).not.toHaveBeenCalled()
   expect(broken.get('title')).toBeNull()
 })
+
+it.each([3, 4, 5])('looks beyond ASCII titles for GP%i text and discards the previous decoding', async version => {
+  const ascii = new TextEncoder().encode('Study')
+  const file = gpBinaryFixture(version, ascii, [0xc7, 0xd1, 0xb1, 0xdb])
+  const before = file.slice()
+  const { choose, get, closed, accept } = display({ name: 'Study.gp' + version, bytes: file })
+  expect(get('title').textContent).toBe('Study')
+  expect(get('section').textContent).not.toBe('A 한글')
+  choose('euc-kr')
+  expect(get('section').textContent).toBe('A 한글')
+  expect(get('instruction').textContent).toBe('B 한글')
+  expect(get('instruction').parentElement.textContent).toContain('1마디 · 트랙 1')
+  if (version === 3) expect(get('lyric')).toBeNull()
+  else expect(get('lyric').textContent).toBe('한글')
+  choose('windows-1252')
+  expect(get('cues').textContent).not.toContain('한글')
+  get('cancel').click()
+  await closed
+  expect(accept).not.toHaveBeenCalled()
+  expect(file).toEqual(before)
+})
+
+it('treats literal tags as text and clears all samples after a decoding error', async () => {
+  const bytes = gpBinaryFixture(3, [65], new TextEncoder().encode('<em>cue</em>'))
+  const { get, choose, closed, controller } = display({ name: 'Study.gp3', bytes })
+  expect(get('instruction').textContent).toBe('B <em>cue</em>')
+  expect(get('cues').querySelector('em')).toBeNull()
+  bytes.fill(0)
+  choose('euc-kr')
+  expect(get('cues').hidden).toBe(true)
+  expect(get('instruction')).toBeNull()
+  expect(get('accept').disabled).toBe(true)
+  controller.abort()
+  await closed
+})
+
+it.each(['success', 'failure'])('a late %s cannot close or replace the next GP import', async outcome => {
+  let finish
+  const pending = new Promise((resolve, reject) => {
+    finish = () => outcome === 'success' ? resolve() : reject(new Error('late'))
+  })
+  const first = display({ accept: vi.fn(() => pending) })
+  first.get('accept').click()
+  expect(first.get('cancel').disabled).toBe(true)
+  first.controller.abort()
+  await first.closed
+  expect(first.get('encoding')).toBeNull()
+  const second = display({ previous: { gpEncoding: 'euc-kr' } })
+  finish()
+  await Promise.resolve()
+  expect(first.accept).toHaveBeenCalledTimes(1)
+  expect(second.get('title').textContent).toBe('한글')
+  expect(second.get('problem').textContent).toBe('')
+  expect(second.get('accept').disabled).toBe(false)
+  second.get('cancel').click()
+  await second.closed
+  expect(second.accept).not.toHaveBeenCalled()
+})

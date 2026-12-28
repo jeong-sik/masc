@@ -6,6 +6,48 @@ export function gpTextOptions(select, encoding = defaultGpEncoding) {
   select.value = encoding
 }
 
+// Credits can be ASCII even when the lyrics use a local code page.
+// Follow score order, so a cue on track 2 in bar 1 precedes bar 2 on track 1.
+function previewCues(list, score) {
+  const fields = document.createDocumentFragment()
+  function add(key, name, where, text) {
+    const label = document.createElement('dt')
+    const item = document.createElement('dd')
+    const sample = document.createElement('bdi')
+    label.textContent = name
+    sample.dataset.gpText = key
+    sample.textContent = text
+    item.append(where + ' · ', sample)
+    fields.append(label, item)
+  }
+  const start = score.masterBars.find(bar => bar.section?.text.trim())
+  if (start) add('section', '구간', (start.index + 1) + '마디', start.section.text)
+  let lyric = false, instruction = false
+  measures: for (const { index } of score.masterBars) {
+    for (const track of score.tracks) for (const staff of track.staves) {
+      const bar = staff.bars[index]
+      if (!bar) continue
+      for (const voice of bar.voices) for (const beat of voice.beats) {
+        const line = !lyric && beat.lyrics?.find(value => value?.trim())
+        const cue = !instruction && beat.text?.trim()
+        if (!line && !cue) continue
+        const where = (index + 1) + '마디 · 트랙 ' + (track.index + 1)
+        if (line) {
+          add('lyric', '가사', where, line)
+          lyric = true
+        }
+        if (cue) {
+          add('instruction', '박에 적은 글', where, beat.text)
+          instruction = true
+        }
+        if (lyric && instruction) break measures
+      }
+    }
+  }
+  list.append(fields)
+  list.hidden = !list.firstChild
+}
+
 // A valid byte sequence can mean different things in two code pages.
 // Preview the actual reader's output before publishing a project.
 export function openGpText(host, { engine, signal, name, bytes, previous, accept }) {
@@ -22,6 +64,7 @@ export function openGpText(host, { engine, signal, name, bytes, previous, accept
       <dt>아티스트</dt><dd data-gp-text="artist" dir="auto"></dd>
       <dt>트랙</dt><dd><ol data-gp-text="tracks"></ol></dd>
     </dl>
+    <dl data-gp-text="cues" aria-live="polite" hidden></dl>
     <p data-gp-text="copy" hidden>원본에서 새 프로젝트를 만듭니다. 현재 편집 내용은 기존 프로젝트에 남습니다.</p>
     <output role="alert" data-gp-text="problem"></output>
     <footer>
@@ -41,9 +84,12 @@ export function openGpText(host, { engine, signal, name, bytes, previous, accept
     ui.accept.disabled = true
     ui.title.textContent = ui.artist.textContent = ui.problem.textContent = ''
     ui.tracks.replaceChildren()
+    ui.cues.hidden = true
+    ui.cues.replaceChildren()
     try {
       const input = scoreSource(name, bytes, { gpEncoding: ui.encoding.value })
       const { score } = input.read(engine)
+      previewCues(ui.cues, score)
       ui.title.textContent = score.title || '—'
       ui.artist.textContent = score.artist || '—'
       for (const track of score.tracks) {

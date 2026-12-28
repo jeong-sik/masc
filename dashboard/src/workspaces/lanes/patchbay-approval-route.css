@@ -50,11 +50,11 @@
   position: relative;
 }
 .pb-approval-branch { display: flex; min-width: 0; position: relative; }
-.pb-approval-branches[data-branch] { padding-inline-start: var(--sp-3); }
+.pb-approval-branches[data-branch] { grid-auto-rows: 1fr; padding-inline-start: var(--sp-3); }
 .pb-approval-branches[data-branch]::before {
   content: '';
   position: absolute;
-  inset: 25% auto 25% 0;
+  inset: calc(25% - var(--sp-2) / 4) auto calc(25% - var(--sp-2) / 4) 0;
   border-inline-start: 1.5px dashed var(--node-accent);
 }
 .pb-approval-branches[data-branch] > .pb-approval-branch::before {
@@ -190,7 +190,7 @@ a.pb-approval-node > [aria-hidden] { position: absolute; right: 8px; top: 5px; c
 }
 .pb-judge-setup ol { list-style: decimal; padding-inline-start: 1.6em; }
 .pb-route-detail h4 { font-size: inherit; color: var(--pb-ink); font-weight: 600; }
-.pb-route-links, .pb-route-outcomes, .pb-decision-identity {
+.pb-route-links, .pb-route-outcomes, .pb-decision-identity, .pb-route-reply {
   display: flex;
   align-items: baseline;
   flex-wrap: wrap;
@@ -227,6 +227,23 @@ a.pb-approval-node > [aria-hidden] { position: absolute; right: 8px; top: 5px; c
   .pb-shared-path, .pb-approval-branch { align-items: stretch; }
   .pb-approval-branch { flex-direction: column; }
   .pb-approval-branches { flex: auto; }
+  .pb-approval-branches[data-branch] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+    padding: var(--sp-2) 0 0;
+  }
+  .pb-approval-branches[data-branch]::before {
+    inset: 0 calc(25% - var(--sp-2) / 4) auto;
+    border-block-start: 1.5px dashed var(--node-accent);
+    border-inline-start: none;
+  }
+  .pb-approval-branches[data-branch] > .pb-approval-branch::before {
+    inset: calc(-1 * var(--sp-2)) auto auto 50%;
+    width: 0;
+    height: var(--sp-2);
+    border-inline-start: 1.5px dashed var(--node-accent);
+    border-block-start: none;
+  }
   .pb-node-path .pb-approval-node {
     flex: auto;
     flex-direction: row;
@@ -249,6 +266,7 @@ a.pb-approval-node > [aria-hidden] { position: absolute; right: 8px; top: 5px; c
 
 @container (max-width: 345px) {
   .pb-node-path .pb-approval-node { flex-direction: column; align-items: flex-start; gap: var(--sp-0); }
+  .pb-approval-branches[data-branch] .pb-approval-node { padding-inline: var(--sp-2); }
   .pb-node-value { text-align: start; }
   .pb-decision-path { grid-template-columns: minmax(0, 1fr); }
 }

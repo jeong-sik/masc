@@ -30,14 +30,16 @@ import { makeFixtureSnapshot } from './patchbay-snapshot.test-fixture'
 describe('the signals of a saved cable', () => {
   setUpRack()
 
-  it('opens the selected saved route from trace and cancels its read when another route is selected', async () => {
+  it('cancels a trace when the selected saved route or its visible scope changes', async () => {
     const snapshot = makeFixtureSnapshot()
     const patch = snapshot.patches[0]!
     const [previous, next] = patch.cables
+    const outsideGoal = 'g-unrelated'
     const read = vi.fn<NonNullable<PatchbayTransport['cablePassages']>>()
-      .mockImplementationOnce(() => new Promise(() => {}))
-      .mockResolvedValue(ok({ kind: 'lines', total: 0, newest: [], waiting: null, unreadQueues: [] }))
-    await mountRack(snapshot, { transport: { ...makeMockTransport([]), cablePassages: read } })
+      .mockImplementation(() => new Promise(() => {}))
+    await mountRack({ ...snapshot, goalThroughput: { linkedGoalIds: [outsideGoal] } }, {
+      transport: { ...makeMockTransport([]), cablePassages: read },
+    })
     const rack = within(container)
     await act(async () => { fireEvent.click(rack.getByRole('button', { name: '신호 추적' })) })
     const picker = rack.getByRole('combobox', { name: '통과 기록을 읽을 저장된 연결' })
@@ -48,6 +50,10 @@ describe('the signals of a saved cable', () => {
     await pick(next!.id)
     expect(read.mock.calls[0]![5]?.aborted).toBe(true)
     expect(read.mock.calls[1]!.slice(0, 4)).toEqual([patch.id, next!.id, next!.fromJack, next!.toJack])
+    await act(async () => { fireEvent.click(rack.getByTestId('pb-filter-menu-btn')) })
+    await act(async () => { fireEvent.click(rack.getByTestId(`pb-goal-chip-${outsideGoal}`)) })
+    expect(read.mock.calls[1]![5]?.aborted).toBe(true)
+    expect(rack.queryByTestId('pb-cable-passages')).toBeNull()
   })
 
   it('lights a cable from the turn that took its row until a read says the turn ended', async () => {

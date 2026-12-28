@@ -12,7 +12,7 @@ import { html } from '../../lib/html'
 import { createPreloadableLazy } from '../../lib/lazy-component'
 import { parseModuleAddr } from '../../lib/patchbay-address'
 import {
-  humanFilterLabel, parseInJack, parseOutJack, type PatchbayOutsideTextRule, type PatchbayPatch,
+  humanFilterLabel, parseInJack, parseOutJack, type PatchbayCable, type PatchbayOutsideTextRule, type PatchbayPatch,
 } from '../../patchbay/patchbay-model'
 import type { PatchbayTransport } from '../../patchbay/patchbay-relay'
 import { jobRunsPath, modelJobPath, patchbayPath, ROUTE, settingsSearchPath } from '../../routes/paths'
@@ -68,6 +68,8 @@ interface Props {
   readonly read: Read
   readonly refreshToken?: number
   readonly onShowRules?: () => void
+  readonly editsRules?: boolean
+  readonly replyAction?: (cable: PatchbayCable) => (() => void) | undefined
   readonly routeRef?: Ref<HTMLElement>
 }
 
@@ -258,6 +260,11 @@ export function PatchbayApprovalRoute(props: Props) {
     select(null)
     trigger.current?.focus()
   }
+  const showRules = props.onShowRules && html`
+    <button type="button" className="pb-btn" onClick=${props.onShowRules}>
+      ${props.editsRules ? '이 패치 규칙 편집' : '이 패치 규칙 보기'}
+    </button>
+  `
   const replies = props.patch.enabled && keepers.length ? props.patch.cables.flatMap(cable => {
     const from = parseOutJack(cable.fromJack)
     if (from?.port.kind !== 'connector_answer' || from.owner.kind !== 'keeper' || !keepers.includes(from.owner.name)) return []
@@ -320,13 +327,17 @@ export function PatchbayApprovalRoute(props: Props) {
               ${from ? html`<a href=${`#${patchbayPath(from.id)}`}>${from.name || from.id}</a>` : html`<span>이 패치</span>`}
               <p>${approvalSummary(rule)}</p>
             </div>`)}
-            ${props.onShowRules && html`<button type="button" className="pb-btn" onClick=${props.onShowRules}>이 패치 규칙 보기</button>`}
+            ${showRules}
             ${replies.length > 0 && html`
               <div className="pb-route-history">
                 <h4>별도 경로 · 채널 답변 → 채널로 답장</h4>
-                ${replies.map(({ keeper, cable }) => html`<p key=${cable.id}>
-                  ${keeper} · ${humanFilterLabel(cable.whenFilter)} · ${cable.review ? `답장 검토 ${cable.review}` : '답장 검토 없음'}
-                </p>`)}
+                ${replies.map(({ keeper, cable }) => {
+                  const open = props.replyAction?.(cable)
+                  return html`<div key=${cable.id} className="pb-route-reply">
+                    <p>${keeper} · ${humanFilterLabel(cable.whenFilter)} · ${cable.review ? `답장 검토 ${cable.review}` : '답장 검토 없음'}</p>
+                    ${open && html`<button type="button" className="pb-btn" onClick=${open}>이 답장 케이블 보기</button>`}
+                  </div>`
+                })}
                 <p>이 케이블은 턴의 마지막 답장을 보냅니다. 위 규칙은 도구를 호출할 때 적용됩니다.</p>
               </div>
             `}
@@ -356,7 +367,10 @@ export function PatchbayApprovalRoute(props: Props) {
               <${JudgeTemplate} />
             </div>
           `}
-          ${viewing === 'history' && readyRoute && lastReview(readyRoute.recent, keepers, props.isAdmin, refreshing)}
+          ${viewing === 'history' && readyRoute && html`
+            ${lastReview(readyRoute.recent, keepers, props.isAdmin, refreshing)}
+            ${showRules}
+          `}
         `}
       </div>
       ${retry && html`<button type="button" className="pb-btn pb-route-retry" onClick=${reload}>승인 방식 다시 읽기</button>`}

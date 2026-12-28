@@ -17,6 +17,7 @@ import {
   parseOutJack,
   type GateEvalContext,
   type PatchbayCable,
+  type PatchbayGateState,
   type PatchbaySignalKind,
   type PatchbayUtility,
 } from '../../patchbay/patchbay-model'
@@ -32,7 +33,7 @@ export interface SignalHop {
   readonly durationMs: number
   readonly kind: PatchbaySignalKind
   readonly targetModule: string | null
-  readonly blockedByGate: boolean
+  readonly gateState: PatchbayGateState
 }
 
 export interface SignalWave {
@@ -82,9 +83,10 @@ function downstreamCablesFromTarget(
     })
 
     if (util.kind === 'GATE') {
-      if (gateContext !== undefined && evaluateGateState(util.gate, gateContext) === 'closed') {
-        blockedUtilities.add(util.id)
-        return []
+      if (util.gate && gateContext) {
+        const state = evaluateGateState(util.gate, gateContext)
+        if (state === 'closed') blockedUtilities.add(util.id)
+        if (state !== 'open') return []
       }
       return leavingBy('utility_fire')
     }
@@ -126,6 +128,7 @@ function runWave(
   const durationMs = options.durationMs ?? PULSE_HOP_DURATION_MS
   const crossAsyncBoundaries = options.crossAsyncBoundaries ?? true
   const silentJacks = options.silentJacks ?? new Set<string>()
+  const gateContext: GateEvalContext | undefined = options.gateContext && { ...options.gateContext, approvalClear: 'dynamic' }
   const utilById = new Map(utilities.map((u) => [u.id, u]))
 
   const visitedCables = new Set<string>()
@@ -155,11 +158,7 @@ function runWave(
     const { cable, hopIndex } = current
     const parsedTo = parseInJack(cable.toJack)
     const targetModule = parsedTo !== null ? moduleAddrKey(parsedTo.target) : null
-    const cableGateClosed =
-      options.gateContext !== undefined
-      && cable.gate !== null
-      && cable.gate.trim().length > 0
-      && evaluateGateState(cable.gate, options.gateContext) === 'closed'
+    const gateState = cable.gate?.trim() && gateContext ? evaluateGateState(cable.gate, gateContext) : 'open'
 
     const delayMs = hopIndex * staggerMs
     const kind = classifyCableSignal(cable, utilities)
@@ -171,14 +170,14 @@ function runWave(
       durationMs,
       kind,
       targetModule,
-      blockedByGate: cableGateClosed,
+      gateState,
     })
 
     const endMs = delayMs + durationMs
     if (endMs > maxEndMs) maxEndMs = endMs
     reachedJacks.add(cable.fromJack)
 
-    if (cableGateClosed) continue
+    if (gateState !== 'open') continue
 
     reachedJacks.add(cable.toJack)
     if (targetModule !== null) reachedModules.add(targetModule)
@@ -187,7 +186,7 @@ function runWave(
       cable.toJack,
       cables,
       utilById,
-      options.gateContext,
+      gateContext,
       crossAsyncBoundaries,
       blockedUtilities,
     )

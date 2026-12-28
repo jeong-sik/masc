@@ -79,6 +79,7 @@ import {
   shortJackLabel,
   type PanelMemberKind,
   type PatchbayAddonPort,
+  type PatchbayCable,
   type PatchbayGroup,
   type PatchbayJudge,
   type PatchbayPatch,
@@ -244,7 +245,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const [guideAt, setGuideAt] = useState<string | null>(null)
   const [traceAt, setTraceAt] = useState<string | null>(null)
   const tracePickerRef = useRef<HTMLSelectElement>(null)
-  const traceFocus = useRef<string | null>(null)
+  const inspectorFocus = useRef<string | null>(null)
   const cableInspectorRef = useRef<HTMLElement>(null)
   const approvalRulesRef = useRef<HTMLDetailsElement>(null)
   const approvalRouteRef = useRef<HTMLElement>(null)
@@ -288,7 +289,8 @@ export function PatchbayRack(input: PatchbayRackProps) {
     draft, target, preset, inWalkthrough, practice, viewing, isAdmin, canWrite, patchesRead: snapshot !== null, loading,
   })
   const owned = rights.access?.owner != null
-  const canEditRules = isAdmin && !rights.shapeLocked && !owned && !inWalkthrough && snapshot?.outsideTextPolicy != null
+  const editsRules = isAdmin && !rights.readOnly && !owned && !inWalkthrough && snapshot?.outsideTextPolicy != null
+  const canEditRules = editsRules && !viewing
   const forms = useRackForms({
     isAdmin, draft, closePopover: menu.close,
     hasPendingRule: canEditRules && ruleEntry.pending !== undefined,
@@ -681,9 +683,25 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const showApprovalRules = () => {
     const details = approvalRulesRef.current
     if (details === null) return
+    if (viewing && editsRules) switchMode('edit')
     details.open = true
     details.querySelector('summary')?.focus()
   }
+  const showCableInspector = (id: string) => {
+    if (rackView === 'diagram') showRackView('shelf')
+    dropCable()
+    if (selectedCableId === id && cableInspectorRef.current) cableInspectorRef.current.focus()
+    else inspectorFocus.current = id
+    selectCable(id)
+  }
+  const showReply = (saved: PatchbayCable) => visibleCables.some(cable =>
+    cable.id === saved.id && cable.fromJack === saved.fromJack && cable.toJack === saved.toJack)
+    ? () => {
+        closeGuide()
+        setTraceAt(null)
+        showCableInspector(saved.id)
+      }
+    : undefined
   const naming = namingSteps({
     forms, draft, takenPatchIds, edit, putAwayBars: exits.putAwayBars, onRefused: setNotice,
   })
@@ -895,6 +913,29 @@ export function PatchbayRack(input: PatchbayRackProps) {
   // each edit and shows the loop of what it draws.
   const shelfLoop = rackView === 'shelf' && !edited ? loopOf(draft) : null
 
+  const traceChoices = useMemo(() => {
+    if (!tracing) return []
+    const savedById = new Map(wiring.savedCables.map(cable => [cable.id, cable]))
+    return visibleCables.flatMap(cable => {
+      const saved = savedById.get(cable.id)
+      return saved?.fromJack === cable.fromJack && saved.toJack === cable.toJack
+        ? [{ id: cable.id, label: describeCableFlow(cable, groupNameById, utilById) }]
+        : []
+    })
+  }, [tracing, wiring.savedCables, visibleCables, groupNameById, utilById])
+  const outsideTrace = tracing && selectedCableId !== null && !traceChoices.some(cable => cable.id === selectedCableId)
+  const selected = outsideTrace ? null : highlight.selectedCable
+  const inspecting = onLivePatch && !forms.naming && armedOutJack === null && selected !== null
+  useLayoutEffect(() => {
+    if (outsideTrace) {
+      inspectorFocus.current = null
+      selectCable(null)
+    } else if (inspecting && inspectorFocus.current === selected?.id) {
+      inspectorFocus.current = null
+      cableInspectorRef.current?.focus()
+    }
+  }, [outsideTrace, inspecting, selected?.id, selectCable])
+
   const practiceBar = practice === null ? null : html`
     <${PatchbayPracticeBar}
       practice=${practice}
@@ -1069,26 +1110,6 @@ export function PatchbayRack(input: PatchbayRackProps) {
     </header>
   `
 
-  const selected = highlight.selectedCable
-  const inspecting = onLivePatch && !forms.naming && armedOutJack === null && selected !== null
-  useLayoutEffect(() => {
-    if (!tracing) traceFocus.current = null
-    if (tracing && inspecting && traceFocus.current === selected?.id) {
-      traceFocus.current = null
-      cableInspectorRef.current?.focus()
-    }
-  }, [tracing, inspecting, selected?.id])
-  const traceChoices = useMemo(() => {
-    if (!tracing) return []
-    const savedById = new Map(wiring.savedCables.map(cable => [cable.id, cable]))
-    return visibleCables.flatMap(cable => {
-      const saved = savedById.get(cable.id)
-      return saved?.fromJack === cable.fromJack && saved.toJack === cable.toJack
-        ? [{ id: cable.id, label: describeCableFlow(cable, groupNameById, utilById) }]
-        : []
-    })
-  }, [tracing, wiring.savedCables, visibleCables, groupNameById, utilById])
-
   // A form, the cable in hand, the selected cable, or the flows on the rack.
   const secondBar = () => {
     if (forms.naming) {
@@ -1112,7 +1133,8 @@ export function PatchbayRack(input: PatchbayRackProps) {
         />
       `
     }
-    const { selectedCable, inspectedCable } = highlight
+    const { inspectedCable } = highlight
+    const selectedCable = selected
     if (selectedCable !== null) {
       const route = savedPassageRoute(wiring, selectedCable, epoch)
       return html`
@@ -1122,7 +1144,6 @@ export function PatchbayRack(input: PatchbayRackProps) {
           walks=${draft?.walks ?? []}
           judges=${draft?.judges ?? []}
           tools=${shelf.allTools}
-          gateContext=${gateContext}
           writers=${snapshot?.outsideTextPolicy?.writers ?? NO_NAMES}
           effects=${snapshot?.outsideTextPolicy?.effects ?? NO_NAMES}
           slackChannels=${slackChannels.get(ownerMentionKeeper(selectedCable) ?? '')}
@@ -1313,14 +1334,9 @@ export function PatchbayRack(input: PatchbayRackProps) {
             `}
             ${tracing && html`
               <${TracePicker} choices=${traceChoices}
-                picked=${traceChoices.some(cable => cable.id === selected?.id) ? selected?.id ?? null : null}
+                picked=${selected?.id ?? null}
                 pickerRef=${tracePickerRef}
-                onPick=${(id: string) => {
-                  if (rackView === 'diagram') showRackView('shelf')
-                  dropCable()
-                  traceFocus.current = id
-                  selectCable(id)
-                }}
+                onPick=${showCableInspector}
               />
             `}
             ${!inspecting && (!guiding || armedOutJack === null) && secondBar()}
@@ -1466,7 +1482,9 @@ export function PatchbayRack(input: PatchbayRackProps) {
                 read=${transport.approvalRoute}
                 refreshToken=${props.refreshToken}
                 routeRef=${approvalRouteRef}
-                onShowRules=${snapshot?.outsideTextPolicy && draft && (canEditRules
+                editsRules=${editsRules}
+                replyAction=${showReply}
+                onShowRules=${snapshot?.outsideTextPolicy && draft && (editsRules
                   || (draft.outsideText?.length ?? 0) > 0 || (snapshot.configuredKeeperNames?.length ?? 0) > 0)
                   ? showApprovalRules : undefined}
               />

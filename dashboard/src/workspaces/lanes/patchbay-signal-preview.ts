@@ -120,9 +120,9 @@ export function useRequestPreview(input: {
       : traceSignalFlow(source, lines, modules, options)
     play(wave, nextDraft?.id ?? patchId)
     if (progress !== null && !progress.allDone) {
-      const passed = wave.hops.filter((hop) => !hop.blockedByGate)
+      const passed = wave.hops.filter((hop) => hop.gateState === 'open')
       onPulsed(passed.map((hop) => hop.cableId))
-      if (passed.length !== wave.hops.length) {
+      if (wave.hops.some((hop) => hop.gateState === 'closed')) {
         pushShellToast('통과 조건에서 신호가 멈췄습니다. 케이블의 통과 조건을 확인하세요.', 'info')
       }
     }

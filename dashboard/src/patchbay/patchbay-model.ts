@@ -1458,6 +1458,8 @@ export function classifyCableSignal(
 export interface GateEvalContext {
   readonly groups: readonly PatchbayGroup[]
   readonly goalPhases?: ReadonlyMap<string, string>
+  /** Event previews have no approval receipt. */
+  readonly approvalClear?: PatchbayGateState
 }
 
 export function evaluateGateState(raw: string | null, ctx: GateEvalContext): PatchbayGateState {
@@ -1470,7 +1472,7 @@ function gateState(gate: Gate, ctx: GateEvalContext): PatchbayGateState {
     case 'const':
       return gate.open ? 'open' : 'closed'
     case 'approval_clear':
-      return 'open'
+      return ctx.approvalClear ?? 'open'
     case 'not': {
       const inner = gateState(gate.gate, ctx)
       if (inner === 'dynamic') return 'dynamic'

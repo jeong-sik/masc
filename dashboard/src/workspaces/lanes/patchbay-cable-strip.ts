@@ -2,11 +2,11 @@
 
 import { useId, useState, type SyntheticEvent } from 'react'
 import { html } from '../../lib/html'
+import { formatDateTimeKo } from '../../lib/format-time'
 import type { ReadCablePassages } from '../../patchbay/cable-passages'
 import { CablePassageLog } from './patchbay-cable-passages'
 import type { SavedPassageRoute } from './patchbay-rack-cables'
 import type { ChannelNames } from '../../patchbay/patchbay-channel-filter'
-import { gateLeaves } from '../../patchbay/patchbay-gate'
 import { ConnectorFilter } from './patchbay-connector-filter'
 import {
   bringsOwnerMentions,
@@ -15,7 +15,6 @@ import {
   carriesConnector,
   describeCableFlow,
   encodeFilterExpr,
-  evaluateGateState,
   formatCableRecordKo,
   humanToolName,
   isFusionSeat,
@@ -26,7 +25,6 @@ import {
   judgesToolCalls,
   wakeOptionsFor,
   type PatchbayCable,
-  type GateEvalContext,
   type PatchbayJudge,
   type PatchbayToolPort,
   type PatchbayUtility,
@@ -68,7 +66,6 @@ export interface CableStripProps {
   readonly slackChannels: SlackAppChannels | undefined
   readonly channelNames: ChannelNames
   readonly gateChoices: GateBuilderContext
-  readonly gateContext: GateEvalContext
   readonly groupNameById: ReadonlyMap<string, string>
   readonly utilById: ReadonlyMap<string, PatchbayUtility>
   readonly nowSec: number
@@ -204,8 +201,9 @@ export function CableStrip(props: CableStripProps) {
   const [preview, setPreview] = useState<{
     readonly route: string
     readonly result: 'blocked' | 'dynamic' | 'open' | 'quiet'
+    readonly at: number
   } | null>(null)
-  const previewResult = preview?.route === signature ? preview.result : null
+  const lastPreview = preview?.route === signature ? preview : null
   const previewLabels = {
     blocked: '통과 조건에서 멈춤',
     dynamic: '이 통과 조건은 실제 사건에서 확인합니다',
@@ -213,11 +211,8 @@ export function CableStrip(props: CableStripProps) {
     quiet: '이 연결에 미리보기 신호가 도착하지 않았습니다',
   } as const
   const previewCable = () => {
-    const hop = props.onPreview()?.hops.find((entry) => entry.cableId === cable.id)
-    const dynamic = cable.gate !== null && (evaluateGateState(cable.gate, props.gateContext) === 'dynamic'
-      || gateLeaves(cable.gate).some(({ kind }) => kind === 'approval_clear'))
-    setPreview({ route: signature,
-      result: !hop ? 'quiet' : hop.blockedByGate ? 'blocked' : dynamic ? 'dynamic' : 'open' })
+    const state = props.onPreview()?.hops.find((entry) => entry.cableId === cable.id)?.gateState
+    setPreview({ route: signature, result: state === 'closed' ? 'blocked' : state ?? 'quiet', at: props.nowSec })
   }
   const activityMeta = formatCableRecordKo(cable, props.nowSec)
   const targetAttr = (testId: string) => (walkthroughTarget === testId ? 'true' : undefined)
@@ -373,10 +368,11 @@ export function CableStrip(props: CableStripProps) {
           onClick=${props.onClose}
         >×</button>
       </div>
-      ${previewResult !== null && html`
-        <div className="pb-cable-trial" role="status" data-result=${previewResult}>
-          <strong>${previewLabels[previewResult]}</strong>
-          <span>통과 미리보기 · 사건별 필터와 실제 전달은 통과 기록에서 확인하세요.</span>
+      ${lastPreview !== null && html`
+        <div className="pb-cable-trial" role="status" data-result=${lastPreview.result}>
+          <span>최근 미리보기 · <time>${formatDateTimeKo(lastPreview.at)}</time></span>
+          <strong>${previewLabels[lastPreview.result]}</strong>
+          <span>사건별 필터와 실제 전달은 통과 기록에서 확인하세요.</span>
         </div>
       `}
     </div>

@@ -119,7 +119,7 @@
 .kn-embed-picker-item {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--sp-0);
   width: 100%;
   padding: var(--sp-1) var(--sp-2);
   border: 1px solid transparent;
@@ -131,15 +131,16 @@
   min-width: 0;
 }
 
-.kn-embed-picker-item:hover,
-.kn-embed-picker-item:focus-visible {
+.kn-embed-picker-item:hover {
   background: var(--bg-3);
   border-color: var(--line-2);
-  outline: none;
 }
 
 .kn-embed-picker-item:focus-visible {
-  box-shadow: var(--focus-ring);
+  background: var(--bg-3);
+  border-color: var(--focus);
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
 }
 
 .kn-embed-picker-title {
@@ -633,6 +634,7 @@
   background: var(--bg-2);
   color: var(--fg-2);
   font-size: var(--fs-12);
+  overflow-wrap: anywhere;
 }
 
 .kn-draft-comment-text {
@@ -640,6 +642,8 @@
   font-size: var(--fs-12);
   color: var(--fg-1);
   white-space: pre-wrap;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
 }
 
 .kn-draft-proposal {
@@ -719,6 +723,7 @@
   color: var(--fg-1);
   font-family: var(--font-mono);
   font-size: var(--fs-12);
+  overflow-wrap: anywhere;
   user-select: all;
 }
 

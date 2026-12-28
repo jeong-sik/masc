@@ -140,7 +140,7 @@
 }
 
 .mg-cat-btn--molt {
-  border-color: var(--warn-border);
+  border-color: var(--warn-fg);
 }
 
 .mg-zoom-bar {
@@ -208,7 +208,7 @@
   padding: 0.42rem 0.7rem;
   border-radius: var(--radius-md);
   background: color-mix(in oklch, var(--warn-fg) 11%, var(--bg-1));
-  border: 1px solid var(--warn-border);
+  border: 1px solid var(--warn-fg);
   font-size: 0.78rem;
   color: var(--warn-fg);
 }

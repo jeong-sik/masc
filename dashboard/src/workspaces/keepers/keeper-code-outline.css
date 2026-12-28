@@ -21,7 +21,7 @@
   max-height: 28rem;
   overflow: auto;
   border: 1px solid var(--line-1);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   background: var(--bg-1);
 }
 
@@ -36,7 +36,7 @@
   grid-template-columns: 1.25rem minmax(0, 1fr) auto;
   gap: var(--sp-1);
   width: 100%;
-  padding: 2px var(--sp-2) 2px calc(var(--sp-2) + var(--outline-depth, 0) * 0.9rem);
+  padding: var(--sp-0) var(--sp-2) var(--sp-0) calc(var(--sp-2) + var(--outline-depth, 0) * 0.9rem);
   border: 0;
   background: transparent;
   color: var(--fg-1);
@@ -47,7 +47,7 @@
 
 .kp-outline-row:hover:not(:disabled),
 .kp-outline-row.is-picked {
-  background: color-mix(in oklch, var(--accent-brass, var(--accent)) 14%, transparent);
+  background: color-mix(in oklch, var(--brass-1) 14%, transparent);
 }
 
 .kp-outline-row:disabled {
@@ -61,7 +61,7 @@
 
 .kp-outline-row[data-kind='function'] .kp-outline-mark,
 .kp-outline-row[data-kind='method'] .kp-outline-mark {
-  color: var(--accent-brass, var(--accent));
+  color: var(--brass-1);
 }
 
 .kp-outline-name {

@@ -195,7 +195,7 @@ a.pb-approval-node > [aria-hidden] { position: absolute; right: 8px; top: 5px; c
   }
   .pb-node-path .pb-node-title { flex: none; }
   .pb-node-value { text-align: end; min-width: 0; }
-  .pb-node-path a.pb-approval-node { padding-right: var(--sp-5); }
+  .pb-node-path a.pb-approval-node { padding-inline-end: max(24px, var(--sp-5)); }
   .pb-node-edge {
     flex-basis: 16px;
     border: none;

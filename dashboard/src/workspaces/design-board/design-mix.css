@@ -134,7 +134,7 @@
 .db-mix-origin {
   display: inline-flex;
   align-items: center;
-  padding: 2px var(--sp-2);
+  padding: var(--sp-0) var(--sp-2);
   border-radius: 999px;
   font-size: var(--fs-12);
   font-weight: 600;

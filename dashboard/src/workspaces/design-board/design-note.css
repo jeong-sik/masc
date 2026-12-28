@@ -1,7 +1,7 @@
 /* What opens a long note stands in its last line. It is as high as a finger, and the lines stay where they are. */
 .db-long-note > button {
-  margin-block: -10px;
-  padding-block: 10px;
+  margin-block: calc(-1 * var(--sp-3));
+  padding-block: var(--sp-3);
   color: var(--db-on-mat);
   font-weight: 600;
   text-decoration: underline 2px;

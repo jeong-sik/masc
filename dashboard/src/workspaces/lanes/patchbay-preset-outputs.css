@@ -5,7 +5,7 @@
   padding: var(--sp-3);
   border: 1px solid var(--pb-hairline-strong);
   border-radius: 8px;
-  font-size: 13px;
+  font-size: var(--fs-13);
   overflow-wrap: anywhere;
 }
 .pb-output-binding label {

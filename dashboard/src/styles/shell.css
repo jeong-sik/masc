@@ -605,6 +605,7 @@
   justify-content: space-between;
   gap: var(--sp-2);
   width: 100%;
+  min-width: 0;
   padding: var(--sp-2);
   border-radius: var(--radius-sm);
   border: 1px solid transparent;
@@ -612,11 +613,17 @@
   color: var(--fg-1);
   font-size: var(--fs-12);
   text-align: left;
+  overflow-wrap: anywhere;
   cursor: pointer;
 }
 
 .ap-popover-item:hover {
   background: var(--bg-3);
+}
+
+.ap-popover-item:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
 }
 
 .ap-popover-item.is-selected {
@@ -1116,6 +1123,7 @@
 
 .ap-rail-label {
   flex: 1 1 auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1290,6 +1298,9 @@ body:has(.ap-shell[data-mobile="true"]) :where(
   .ap-seg-btn,
   .md-switch-btn,
   .pm-item,
+  .ap-popover-item,
+  .ap-addon-link,
+  .ap-more-item,
   .ap-disclosure-trigger,
   .ap-top-btn,
   .ap-switcher-trigger,
@@ -1297,6 +1308,9 @@ body:has(.ap-shell[data-mobile="true"]) :where(
   .set-summary-open,
   .ap-touch-label,
   .ap-notif-filter,
+  .ap-notif-list .ap-notif-item,
+  .spv-collapsed-preview,
+  .error-card button,
   .wk-check-label,
   .ap-inc-toggle,
   .wc-views > button,
@@ -1329,6 +1343,9 @@ body:has(.ap-shell[data-mobile="true"]) :where(
 /* A native disclosure row keeps its marker, so it reaches the floor by padding:
    1lh is its own line, and the text stays centred. */
 body:has(.ap-shell[data-mobile="true"]) :where(
+  .ap-addon-menu > summary,
+  .addon-browser-history > summary,
+  .think-block > summary,
   .ln-flow-diagram > summary,
   .ln-flows-off > summary,
   .qo-fold > summary,
@@ -1444,6 +1461,10 @@ body:has(.ap-shell[data-mobile="true"]) :where(.pulse-pill-button) {
   color: var(--fg-3);
   font-size: var(--fs-10);
   cursor: pointer;
+}
+
+.ap-mobile-tab:focus-visible {
+  outline-offset: -2px;
 }
 
 .ap-mobile-label {
@@ -1705,12 +1726,17 @@ body:has(.ap-shell[data-mobile="true"]) :where(.pulse-pill-button) {
   }
   .ap-cmdk-dialog { max-height: 100%; }
   .ap-cmdk-input-row { padding: var(--sp-1) var(--sp-3); }
-  .ap-cmdk-close { min-width: 44px; min-height: 44px; }
+  .ap-cmdk-close {
+    min-width: var(--mobile-touch-target-min);
+    min-height: var(--mobile-touch-target-min);
+    touch-action: manipulation;
+  }
   .ap-cmdk-item {
     flex-direction: column;
     align-items: stretch;
     gap: var(--sp-1);
-    min-height: 44px;
+    min-height: var(--mobile-touch-target-min);
+    touch-action: manipulation;
   }
   .ap-cmdk-item-meta { justify-content: space-between; }
   .ap-cmdk-sub { max-width: none; }
@@ -2050,9 +2076,13 @@ body:has(.ap-shell[data-mobile="true"]) :where(.pulse-pill-button) {
 
 .ap-kv-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr));
   gap: var(--sp-3);
   margin: 0;
+}
+
+.ap-kv-grid > div {
+  min-width: 0;
 }
 
 .ap-kv-grid dt {
@@ -2242,10 +2272,13 @@ body:has(.ap-shell[data-mobile="true"]) :where(.pulse-pill-button) {
 }
 
 .ap-secret-value code {
+  min-width: 0;
+  max-width: 100%;
   padding: var(--sp-1) var(--sp-2);
   border-radius: var(--radius-xs);
   background: var(--bg-0);
-  word-break: break-all;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
 }
 
 .ap-inline-alert {

@@ -9,7 +9,7 @@
   grid-template-columns: auto auto minmax(0,1fr) auto auto;
   align-items: center;
   gap: var(--sp-2);
-  padding: 8px 0;
+  padding: var(--sp-2) 0;
   border-top: 1px solid var(--line-1);
   overflow-wrap: anywhere;
 }
@@ -27,7 +27,7 @@
 }
 .co-steps li > :is(svg,span) { color: var(--tone, var(--fg-2)); }
 .connector-meta [data-field="commit"] { font-family: var(--font-mono); }
-.co-caption { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 10px; }
+.co-caption { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--sp-0) var(--sp-3); }
 .co-caption span { font-size: var(--fs-12); color: var(--fg-2); }
 .co-histogram { position: relative; height: 3.5rem; margin-top: var(--sp-2); }
 .co-histogram [role="img"] {
@@ -54,9 +54,9 @@
   opacity: 0;
   cursor: ew-resize;
 }
-.co-histogram:focus-within { outline: 2px solid var(--info-fg); outline-offset: 2px; }
+.co-histogram:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }
 @container connector-list (max-width: 31rem) {
   .co-steps, .co-chart { grid-column: 1 / -1; }
-  .co-steps li { grid-template-columns: auto auto minmax(0,1fr) minmax(0,auto); gap: 1px 6px; }
+  .co-steps li { grid-template-columns: auto auto minmax(0,1fr) minmax(0,auto); gap: var(--sp-0) var(--sp-2); }
   .co-steps li > small:last-child { grid-column: 3 / -1; }
 }

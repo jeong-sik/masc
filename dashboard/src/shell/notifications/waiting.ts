@@ -156,9 +156,9 @@ export function watchWaitingNotifications(): WaitingNotifications {
     const before = seen.get(source)
     const now = new Map<string, string>()
     const arrived: ShellNotificationSeed[] = []
-    const pathOf = new Map<string, string>()
-    const pushedOf = new Map<string, boolean>()
-    for (const { key, path, seed, pushed } of items) {
+    const newlyWaiting = new Map<string, WaitingItem>()
+    for (const wait of items) {
+      const { key, seed } = wait
       const known = before?.get(key)
       let id = known
       if (id === undefined) {
@@ -167,17 +167,16 @@ export function watchWaitingNotifications(): WaitingNotifications {
         id = `${seed.id}#${nth}`
       }
       now.set(key, id)
-      pathOf.set(id, path)
-      pushedOf.set(id, pushed)
-      if (before !== undefined && known === undefined) arrived.push({ ...seed, id, waitSource: source })
+      if (before !== undefined && known === undefined) {
+        newlyWaiting.set(id, wait)
+        arrived.push({ ...seed, id, waitSource: source })
+      }
     }
     seen.set(source, now)
     const waitedBefore = waitingPaths.get(source)
     const waitingNow = new Set(items.map((item) => item.path))
     waitingPaths.set(source, waitingNow)
     const current = generation
-    const stillWaits = (path: string): boolean =>
-      current === generation && waitingPaths.get(source)?.has(path) === true
     // After the first read only a wait this page saw end is closed: a push
     // that landed while the list was being read is not in it yet.
     const endedPaths = waitedBefore === undefined
@@ -185,17 +184,21 @@ export function watchWaitingNotifications(): WaitingNotifications {
       : new Set([...waitedBefore].filter((path) => !waitingNow.has(path)))
     if (endedPaths === null || endedPaths.size > 0) {
       void closeEndedWaitNotifications(source, (path) =>
-        current === generation && !stillWaits(path) && (endedPaths === null || endedPaths.has(path)))
+        current === generation && !waitingPaths.get(source)?.has(path) && (endedPaths === null || endedPaths.has(path)))
     }
     const ended = before === undefined ? [] : [...before].filter(([key]) => !now.has(key))
     if (before === undefined) return
     // Answered, decided or timed out: it no longer asks for attention.
     for (const [, id] of ended) markShellNotificationRead(id)
     for (const item of addShellNotifications(arrived)) {
-      const path = pathOf.get(item.id)
-      if (!item.read && path !== undefined) {
-        const pushed = pushedOf.get(item.id) === true
-        void showWaitNotification({ source, path, title: item.title, body: item.body, pushed }, () => stillWaits(path))
+      const wait = newlyWaiting.get(item.id)
+      if (!item.read && wait !== undefined) {
+        // The same address can need a different decision, even the same
+        // phase again after a judge retry. Only this occurrence can show.
+        void showWaitNotification(
+          { source, path: wait.path, title: item.title, body: item.body, pushed: wait.pushed },
+          () => current === generation && seen.get(source)?.get(wait.key) === item.id,
+        )
       }
     }
   }
@@ -231,13 +234,14 @@ export function watchWaitingNotifications(): WaitingNotifications {
     }
   })
   const forgetInstallations = () => {
+    const current = generation
     const paths = waitingPaths.get('addon_asks')
     seen.delete('addon_asks')
     waitingPaths.delete('addon_asks')
     clearWaitNotifications('addon_asks')
     if (paths && paths.size > 0) {
       void closeEndedWaitNotifications('addon_asks', path =>
-        paths.has(path) && !waitingPaths.get('addon_asks')?.has(path))
+        current === generation && paths.has(path) && !waitingPaths.get('addon_asks')?.has(path))
     }
   }
   const stopAccess = authSession.subscribe(session => {
@@ -253,6 +257,7 @@ export function watchWaitingNotifications(): WaitingNotifications {
       waitingPaths.clear()
     },
     stop: () => {
+      generation += 1
       stopAccess()
       stopInstallations()
       stopInbox()

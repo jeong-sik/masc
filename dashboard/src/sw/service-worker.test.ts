@@ -1,5 +1,7 @@
 // @vitest-environment node
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { browserLocks } from '../test-support/browser-locks'
+import { waitNoticeTag } from '../shell/notifications/wait-notice'
 
 /**
  * The worker's wiring: what it does with the browser's events, against a
@@ -48,6 +50,7 @@ beforeAll(async () => {
 })
 
 beforeEach(() => {
+  vi.stubGlobal('navigator', { locks: browserLocks() })
   notices.length = 0
   shown.length = 0
   windows = []
@@ -73,6 +76,59 @@ describe('the dashboard service worker', () => {
       expect(shown).toHaveLength(1)
       expect(shown[0]!.options).toMatchObject({ tag: 'masc.wait:/work/inbox/ask-1', renotify: true, data: waitData('/work/inbox/ask-1') })
     }
+  })
+
+  it('waits for a page displaying the same address before closing and showing', async () => {
+    const locks = browserLocks()
+    vi.stubGlobal('navigator', { locks })
+    let release = () => {}
+    const held = new Promise<void>(resolve => { release = resolve })
+    const page = locks.request(waitNoticeTag(wait.path), () => held)
+    const pushed = fire('push', pushText(wait))
+    await fire('push', pushText({ ...wait, path: '/work/inbox/ask-2', body: 'Other' }))
+    const before = shown.map(item => item.options.body)
+    const older = { data: waitData(wait.path), close: vi.fn() }
+    notices.push(older)
+    release()
+    await Promise.all([page, pushed])
+    expect(before).toEqual(['Other'])
+    expect(older.close).toHaveBeenCalledOnce()
+    expect(shown.map(item => item.options.body)).toEqual(['Other', wait.body])
+  })
+
+  it('shows a push outside the shared tag if the worker cannot request a lock', async () => {
+    vi.stubGlobal('navigator', {})
+    await fire('push', pushText(wait))
+    expect(shown).toHaveLength(1)
+    expect(shown[0]!.options.tag).not.toEqual(waitNoticeTag(wait.path))
+    expect(shown[0]!.options.data).toEqual(waitData(wait.path))
+  })
+
+  it('finishes replacing a wait before its next push while another address can still show', async () => {
+    let finish = () => {}
+    scope.registration.getNotifications.mockImplementationOnce(() => new Promise<Notice[]>(resolve => {
+      finish = () => resolve([])
+    }))
+    const first = fire('push', pushText(wait))
+    const second = fire('push', pushText({ ...wait, body: 'Please decide' }))
+    await fire('push', pushText({ ...wait, path: '/work/inbox/ask-2', body: 'Other' }))
+    const before = shown.map(item => item.options.body)
+    finish()
+    await Promise.all([first, second])
+    expect(before).toEqual(['Other'])
+    expect(shown.map(item => item.options.body)).toEqual(['Other', wait.body, 'Please decide'])
+    expect(notices.map(notice => notice.close.mock.calls.length)).toEqual([0, 1, 0])
+  })
+
+  it.each(['shared', 'missing'])('reports a failed display once and delivers the next push with %s locks', async mode => {
+    if (mode === 'missing') vi.stubGlobal('navigator', {})
+    const failure = new TypeError('cannot show')
+    scope.registration.showNotification.mockRejectedValueOnce(failure)
+    const first = fire('push', pushText(wait))
+    const second = fire('push', pushText({ ...wait, body: 'Next decision' }))
+    await expect(first).rejects.toBe(failure)
+    await second
+    expect(shown.map(item => item.options.body)).toEqual(['Next decision'])
   })
 
   it('shows a notice for a push it cannot read, closing nothing', async () => {

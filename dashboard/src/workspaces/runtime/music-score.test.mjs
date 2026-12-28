@@ -123,6 +123,26 @@ it('retires an unfinished sheet when a project without notation clears the host'
   expect(host.childElementCount).toBe(0)
 })
 
+it('releases an idle preview when its page is cleared without scrolling or resizing', async () => {
+  const { host, draw, score, abort, resize } = setup()
+  const bars = drawWrittenScore(host, draw, score, 0, 'tab')
+  const destroy = vi.spyOn(engine.rendering.ScoreRenderer.prototype, 'destroy')
+  const render = vi.spyOn(engine.rendering.ScoreRenderer.prototype, 'renderResult')
+  const marker = document.createElement('span')
+  host.append(marker)
+  await Promise.resolve()
+  expect(destroy).not.toHaveBeenCalled()
+  host.replaceChildren(marker)
+  await Promise.resolve()
+  expect(destroy).toHaveBeenCalledTimes(1)
+  jump(host, bars.get(measures - 1))
+  resize()
+  abort.abort()
+  expect(render).not.toHaveBeenCalled()
+  expect(host.firstElementChild).toBe(marker)
+  expect(destroy).toHaveBeenCalledTimes(1)
+})
+
 it('keeps a working sheet if the replacement delivers no SVG for its first system', () => {
   const { host, draw, score } = setup()
   drawWrittenScore(host, draw, score, 0, 'tab')

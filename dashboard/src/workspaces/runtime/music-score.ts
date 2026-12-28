@@ -87,16 +87,22 @@ export function studioScoreRenderer(engine: AlphaTabModule, signal: AbortSignal)
       active.get(target)?.close()
       target.replaceChildren(next.page)
       if (remaining && resize) {
+        const ownsPage = () => target.isConnected && first?.parentElement === target
+        // Clearing a fixed-size preview need not resize or scroll it. Watch
+        // only the host, so painting a system never triggers this callback.
+        const children = new MutationObserver(() => {
+          if (!ownsPage()) close()
+        })
         const close = () => {
+          children.disconnect()
           resize.unobserve(target)
           target.removeEventListener('scroll', reveal)
           active.delete(target)
           sheet.destroy()
         }
         const reveal = () => {
-          // Loading a project with no written score clears the same host.
-          // No new draw call follows to retire the previous renderer.
-          if (!target.isConnected || first?.parentElement !== target) {
+          // A scroll can arrive before the mutation observer runs.
+          if (!ownsPage()) {
             close()
             return
           }
@@ -111,6 +117,7 @@ export function studioScoreRenderer(engine: AlphaTabModule, signal: AbortSignal)
           }
         }
         active.set(target, { reveal, close })
+        children.observe(target, { childList: true })
         target.addEventListener('scroll', reveal, { passive: true })
         resize.observe(target)
       } else sheet.destroy()

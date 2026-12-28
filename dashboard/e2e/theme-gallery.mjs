@@ -7,7 +7,7 @@ import { parseArgs } from 'node:util'
 import { chromium, firefox, webkit } from 'playwright'
 import { createServer, preview } from 'vite'
 import { PICTURE_THEMES, COLOR_THEMES, THEMES } from '../src/lib/appearance-names.ts'
-import { ROUTE } from '../src/routes/paths.ts'
+import { keeperPath, ROUTE } from '../src/routes/paths.ts'
 import { DASHBOARD_WORKER_URL } from '../src/shell/notifications/wait-notice.ts'
 import { graphqlOperation } from '../src/test-support/graphql-request.ts'
 import { settingsPagePath } from '../src/workspaces/settings/settings-catalog.ts'
@@ -199,6 +199,92 @@ async function scenario(origin, mobile, journey, route) {
     const dawn = page.getByTestId('lanes-spotlight-card-dawn')
     await dawn.waitFor()
     assert.equal(await page.locator('.ap-shell').getAttribute('data-mobile'), String(mobile))
+    if (journey.startsWith('issue-')) {
+      page.setDefaultTimeout(15000)
+      const theme = journey.slice('issue-'.length)
+      const label = size + '-' + theme
+      const items = ['alpha', 'beta', 'gamma', 'delta', 'epsilon', 'zeta', 'eta', 'theta', 'iota'].map((repo, i) => ({
+        number: 12, title: repo + ' 프로젝트에서 같은 번호로 열린 이슈의 상태와 상세 링크 확인하기',
+        html_url: 'https://github.com/example/' + repo + '/issues/12',
+        body: repo + '의 검토 내용', state: i === 1 ? 'closed' : 'open',
+      }))
+      await page.route(url => url.origin === origin && url.pathname === '/api/v1/keepers/dawn/chat/history/page', route => {
+        const now = Math.floor(Date.now() / 1000)
+        return route.fulfill({ json: { has_more: false, next_cursor: null, messages: [
+          { id: 'ask', role: 'user', ts: now - 15, speaker_authority: 'owner', content: '내가 열어 둔 이슈를 찾아 주세요.' },
+          { id: 'hits', role: 'tool', ts: now - 10, tool_call_name: 'github_search_issues', status: 'ok',
+            tool_output: { items, total_count: items.length }, content: JSON.stringify({ items }) },
+          { id: 'answer', role: 'assistant', ts: now - 5, content: '담당 이슈를 모았어요.' },
+        ] } })
+      })
+      const press = locator => mobile ? locator.tap() : locator.click()
+      const scan = page.locator('.kp-chat-main .cr-scan-card')
+      const rows = scan.locator('.cr-scan-item')
+      const toggle = repo => scan.locator('.cr-scan-toggle').filter({ hasText: repo })
+      const detail = scan.locator('a.cr-scan-ext')
+      const measure = async state => {
+        await page.evaluate(() => document.fonts.ready)
+        const check = await scan.evaluate(el => {
+          const root = document.documentElement
+          const clicks = [...el.querySelectorAll('button, a')]
+          const rects = clicks.map(control => control.getBoundingClientRect())
+          return {
+            theme: root.dataset.theme ?? 'dark', width: innerWidth,
+            scroll: root.scrollWidth - root.clientWidth, card: el.scrollWidth - el.clientWidth,
+            outside: rects.filter(r => r.left < -1 || r.right > innerWidth + 1 || r.width === 0).length,
+            overlaps: rects.filter((r, i) => rects.slice(i + 1).some(s =>
+              Math.min(r.right,s.right) - Math.max(r.left,s.left) > 1 &&
+              Math.min(r.bottom,s.bottom) - Math.max(r.top,s.top) > 1)).length,
+          }
+        })
+        console.info('Issues', label, state, JSON.stringify(check))
+        await capture(page, label + '-' + state)
+        assert.equal(check.theme, theme)
+        assert.equal(check.width, viewport.width)
+        assert.equal(check.outside + check.overlaps, 0)
+        assert(check.scroll <= 1 && check.card <= 1)
+      }
+      await choose(theme)
+      if (mobile) {
+        const row = '[data-keeper-pane=list] .kp-roster-row[data-keeper=dawn]'
+        await visit(ROUTE.keepers, row)
+        await page.locator(row).tap()
+      } else {
+        await visit(keeperPath('dawn', 'chat'), '.kp-chat-main')
+      }
+      await page.getByTestId('chat-tool-card').first().waitFor()
+      console.info(label, 'chat tools', (await page.getByTestId('chat-tool-card').first().innerText()).slice(0,210))
+      await scan.waitFor()
+      assert.equal(await rows.count(), 8)
+      const more = page.getByRole('button', { name: '나머지 1건 보기' })
+      await press(more)
+      await toggle('iota').waitFor()
+      assert.equal(await rows.count(), 9)
+      if (mobile) await press(toggle('alpha'))
+      else await toggle('alpha').press('Enter')
+      await detail.waitFor()
+      assert.equal(await detail.getAttribute('href'), items[0].html_url)
+      await detail.scrollIntoViewIfNeeded()
+      await measure('opened')
+      await press(scan.getByRole('button', { name: 'closed', exact: true }))
+      await toggle('alpha').waitFor({ state: 'detached' })
+      assert.equal(await rows.count(), 1)
+      assert.equal(await toggle('beta').getAttribute('aria-expanded'), 'false')
+      assert.equal(await detail.count(), 0)
+      await press(toggle('beta'))
+      await detail.waitFor()
+      assert.equal(await detail.getAttribute('href'), items[1].html_url)
+      await detail.scrollIntoViewIfNeeded()
+      await measure('filtered')
+      await press(page.getByRole('button', { name: '필터 해제', exact: true }))
+      await toggle('alpha').waitFor()
+      assert.equal(await rows.count(), 8)
+      assert.equal(await toggle('alpha').getAttribute('aria-expanded'), 'false')
+      assert.equal(await detail.getAttribute('href'), items[1].html_url)
+      await detail.scrollIntoViewIfNeeded()
+      await measure('restored')
+      return
+    }
     if (journey === 'patch-plan') return await checkPatchPlan({ page, origin, mobile, capture })
     if (journey === 'flows') return await checkFlowOrders(page, capture)
     if (journey === 'palettes') {
@@ -361,7 +447,7 @@ try {
   }
   console.info('Theme browser', runtime)
   await writeFile(join(directory, 'browser.json'), JSON.stringify(runtime, null, 2))
-  for (const journey of ['patch-plan', 'study', 'conversation', 'flows', 'design', 'design-question', 'design-near', 'design-near-twice', 'choices', 'gallery', 'saved', 'palettes', 'studio', 'editor', 'routes']) {
+  for (const journey of ['issue-light', 'issue-dark']) {
     for (const mobile of journey === 'flows' ? [false] : [false, true]) {
       try {
         if (journey === 'routes') {

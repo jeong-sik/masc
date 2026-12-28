@@ -107,6 +107,12 @@ acquire distributed lock`. Start the server again once the record has expired.
 
 ## A server that waits for its settings
 
+The deployment helper accepts the shipped `runtime.toml` before anyone connects a
+model. It prints the setup instructions and leaves the file unchanged. The server
+can open Settings at this point. Keepers wait for a model. A default that names
+an undeclared order, an unusable account that an order calls, and invalid Skill
+or Keeper settings still fail `validate-runtime-config`.
+
 A server that refuses the accounts or the orders of `runtime.toml` still takes the
 workspace and its port. It comes up without Keepers and logs why, and `/health` says
 `setup_required` in `startup.model_runtime` to a signed-in caller. The Keeper list on

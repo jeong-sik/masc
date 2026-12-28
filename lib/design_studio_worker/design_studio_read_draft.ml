@@ -66,7 +66,7 @@ let no_parts = "It has no parts."
 
 let losses lost = String.concat "\n" (Loss.whole lost)
 
-let text kit ({ design; draft; address } as seen : Kit.seen) ?find what ~from =
+let text kit ~keeper ({ design; draft; address } as seen : Kit.seen) ?find what ~from =
   let* words = Kit.words kit draft in
   let call from = Tools.to_read address ~what ?find ~from in
   let titled ?(under = Fun.const None) title text = match find with
@@ -81,6 +81,12 @@ let text kit ({ design; draft; address } as seen : Kit.seen) ?find what ~from =
     | Ok drawn -> read account drawn
     | Error trouble -> not_drawn address trouble in
   match what with
+  | Tools.Flows ->
+    let* entries = Kit.records kit (Design_studio_flows.for_keeper ~keeper ~design:draft.design ~draft:draft.n) in
+    (match entries with
+     | None -> Error (Kit.not_let_in design)
+     | Some "" -> only [ "No flows on " ^ address ^ "." ]
+     | Some text -> show "Flow revisions, one JSON object per line" text)
   | Tools.Page ->
     let* page = Kit.page kit words in
     (match page with
@@ -155,6 +161,7 @@ let whole (kit : Kit.t) ~keeper (design : Designs.t) (draft : Drafts.t) =
     @ Option.to_list (Option.map (fun link -> "Implementation link supplied by the operator: " ^ Links.text link)
                         implementation)
     @ named "Read these elements for their product code links" (List.map (Address.element address) linked)
+    @ [ "Read saved interactions and step comments with " ^ Tools.to_read address ~what:Tools.Flows ]
     @ named "It went out as" went_out
     @ named "Drafts that wear its foundation" (List.map Kit.address wearing)
     @ named "Its pictures" (List.map (fun (picture : Words.picture) -> picture.called) words.pictures)

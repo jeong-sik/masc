@@ -997,23 +997,7 @@ describe('Knowledge unified RBAC (Wiki & Memory)', () => {
         }))
       }
       if (isWorldMemoryGraphql(input)) {
-        return Promise.resolve(jsonResponse(worldMemoryGraphqlBody({
-          schema_version: 1,
-          instance_id: 'inst-1',
-          generated_at_unix: 1732430000,
-          data: {
-            source_kind: 'world_memory_db',
-            ledger_state: 'present',
-            claims_count: 0,
-            facts_count: 0,
-            conflicts_count: 0,
-            claims: [],
-            active_conflicts: [],
-            briefing: { status: 'missing', text: null, source_ids_count: 0 },
-            writers_mode: 'running',
-            writers: [],
-          },
-        })))
+        return Promise.resolve(jsonResponse(worldMemoryGraphqlBody({})))
       }
       if (log.asks(input, init)) return Promise.resolve(log.answer(input, init))
       return Promise.resolve(jsonResponse({}))

@@ -1,19 +1,10 @@
 open World_memory_types
 module Ids = Set_util.StringSet
 
-type conflict =
-  { from_fact_id : string
-  ; to_fact_id : string
-  ; reason : string
-  ; members : world_fact list
-  }
-
 type available =
   { facts : world_fact list
   ; edges : world_edge list
-  ; conflicts : conflict list
   ; digest : world_digest option
-  ; index_count : int
   ; last_committed_seq : (int, World_memory_db.error) result
   }
 
@@ -45,15 +36,6 @@ let contradictions ~facts edges =
   | _ :: _ as edges -> edges_between facts edges
 ;;
 
-let conflict ~facts (edge : world_edge) =
-  let member id = List.find_opt (fun (fact : world_fact) -> String.equal fact.fact_id id) facts in
-  { from_fact_id = edge.from_fact_id
-  ; to_fact_id = edge.to_fact_id
-  ; reason = edge.reason
-  ; members = List.filter_map member [ edge.from_fact_id; edge.to_fact_id ]
-  }
-;;
-
 (* The newest change that this reader gets, [0] when there is none. A change of
    a record that it may not read leaves the answer where it was. *)
 let last_seq_for_reader ~reads_keeper snapshot events =
@@ -69,12 +51,9 @@ let last_seq_for_reader ~reads_keeper snapshot events =
 
 let of_snapshot ~reads_keeper (snapshot : World_memory_snapshot.t) change_log =
   let facts = World_memory_snapshot.shared_facts ~reads_keeper snapshot.facts in
-  let reads_entry = index_entry_readable ~reads_keeper ~facts in
   { facts
   ; edges = edges_between facts snapshot.edges
-  ; conflicts = List.map (conflict ~facts) (contradictions ~facts snapshot.edges)
   ; digest = World_memory_digest.for_reader ~reads_keeper snapshot
-  ; index_count = List.length (List.filter reads_entry snapshot.entries)
   ; last_committed_seq = Result.map (last_seq_for_reader ~reads_keeper snapshot) change_log
   }
 ;;

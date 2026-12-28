@@ -501,13 +501,32 @@ let populated_model ~cols ~rows ~lang =
   let world_memory : Wire_world_memory.world_memory =
     {
       ledger_state = Wire_world_memory.World_ledger_available;
-      ledger_sha256 = Some "abc123";
-      claims_count = 1025;
-      facts_count = 1134;
-      conflicts_count = 2;
       claims = [];
       edges = [];
-      active_conflicts = [];
+      conflicts =
+        (let claim claim_id text : Wire_world_memory.world_claim =
+           {
+             claim_id;
+             claim = text;
+             stage = "consolidated";
+             supporting_keepers = [ "alpha" ];
+             support_count = 1;
+             category = "constraint";
+             scope = "workspace";
+           }
+         in
+         [
+           {
+             from_claim = claim "c-1" "CI runs every 30 minutes";
+             to_claim = claim "c-2" "CI runs on every push";
+             reason = "when CI runs";
+           };
+           {
+             from_claim = claim "c-3" "The port is 8935";
+             to_claim = claim "c-4" "The port is 8936";
+             reason = "two ports";
+           };
+         ]);
       briefing =
         {
           status = Wire_world_memory.Briefing_current;

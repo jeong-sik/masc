@@ -14,7 +14,6 @@ it('returns to the browsed category and page and follows a different shared memo
       stage: 'canonical',
       supportingKeepers: [],
       supportCount: 0,
-      hasSourceBound: false,
       scope: null,
       facets: [],
       revision: null,

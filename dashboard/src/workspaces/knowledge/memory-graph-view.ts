@@ -369,7 +369,6 @@ function FormationTreePane({
                         ${highlightedClaimIds && html`
                           <span className="kn-badge">${highlightedClaimIds.has(node.rawId) ? '직접 일치' : '연결된 기억'}</span>
                         `}
-                        ${node.hasSourceBound && html`<span className="kn-badge kn-badge--ok">근거 연결</span>`}
                         ${layout.mode === 'world' && node.keepers.slice(0, 3).map((k) => html`
                           <${KeeperBadge} key=${k} id=${k} />
                         `)}
@@ -396,57 +395,44 @@ function FormationTreePane({
 function MemoryEvidence({ node }: {
   readonly node: GraphNodeBox
 }) {
-  const evidence = node.evidence
+  const { evidence } = node
   if (!evidence) return null
 
+  const { basis } = evidence
   let sources
-  if (evidence.kind === 'keeper') {
-    const { basis } = evidence
-    switch (basis.kind) {
-      case 'observed_board': {
-        sources = html`<a href=${boardMemorySourceHref(basis)}>${basis.commentId ? 'Board 댓글 열기' : 'Board 게시물 열기'}</a>`
-        break
-      }
-      case 'derived':
-        sources = basis.derivations.map((derivation) => html`
-          <div key=${JSON.stringify([derivation.ruleId, ...derivation.premiseIds])}>
-            ${derivation.ruleId && html`<strong>${derivation.ruleId}</strong>`}
-            ${derivation.premiseIds.length > 0 && html`
-              <ul>${derivation.premiseIds.map((id) => html`<li key=${id}><code>${id}</code></li>`)}</ul>
-            `}
-          </div>
-        `)
-        break
-      case 'personal':
-        sources = html`
-          <div>${basis.scopeLabel}</div>
-          ${basis.messageIds.length > 0 && html`
-            <ul>${basis.messageIds.map((id) => html`<li key=${id}><code>${id}</code></li>`)}</ul>
-          `}
-        `
-        break
-      case 'observed':
-      case 'unknown':
-        if (!evidence.origin) return null
-        break
+  switch (basis.kind) {
+    case 'observed_board': {
+      sources = html`<a href=${boardMemorySourceHref(basis)}>${basis.commentId ? 'Board 댓글 열기' : 'Board 게시물 열기'}</a>`
+      break
     }
-  } else {
-    const { provenance } = evidence
-    const proposals = provenance.kind === 'proposed_by' ? [provenance] : provenance.proposals
-    sources = proposals.map((proposal) => html`
-      <div key=${proposal.keeperId}>
-        <span>제안 · <${KeeperBadge} id=${proposal.keeperId} /></span>
-        ${proposal.sourceFactIds.length > 0 && html`
-          <ul>${proposal.sourceFactIds.map((id) => html`<li key=${id}><code>${id}</code></li>`)}</ul>
+    case 'derived':
+      sources = basis.derivations.map((derivation) => html`
+        <div key=${JSON.stringify([derivation.ruleId, ...derivation.premiseIds])}>
+          ${derivation.ruleId && html`<strong>${derivation.ruleId}</strong>`}
+          ${derivation.premiseIds.length > 0 && html`
+            <ul>${derivation.premiseIds.map((id) => html`<li key=${id}><code>${id}</code></li>`)}</ul>
+          `}
+        </div>
+      `)
+      break
+    case 'personal':
+      sources = html`
+        <div>${basis.scopeLabel}</div>
+        ${basis.messageIds.length > 0 && html`
+          <ul>${basis.messageIds.map((id) => html`<li key=${id}><code>${id}</code></li>`)}</ul>
         `}
-      </div>
-    `)
+      `
+      break
+    case 'observed':
+    case 'unknown':
+      if (!evidence.origin) return null
+      break
   }
 
   return html`
     <section className="mg-evidence" aria-label="원본 근거">
       <h4>원본 근거</h4>
-      ${evidence.kind === 'keeper' && evidence.origin && html`<div>${evidence.origin}</div>`}
+      ${evidence.origin && html`<div>${evidence.origin}</div>`}
       ${sources}
     </section>
   `
@@ -2156,7 +2142,6 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
               <span className="kn-badge">${selectedNode.badge}</span>
               <span className="mono">${selectedNode.rawId}</span>
               ${selectedNode.revision !== null && html`<span className="mono">r${selectedNode.revision}</span>`}
-              ${selectedNode.hasSourceBound && html`<span className="kn-badge kn-badge--ok">근거 연결</span>`}
             </div>
             <div className="mg-zoom-bar">
               ${props.onTogglePinnedClaim && selectedNode.kind === 'claim' && html`
@@ -2214,7 +2199,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
       ` : atlasContext ? html`
         <aside className="mg-inspector mg-atlas-record mg-atlas-record--empty" aria-label="기억 상세">
           <h4>기억 상세</h4>
-          <p>지도에서 기억을 선택하면 원본 근거와 연결을 볼 수 있습니다.</p>
+          <p>지도에서 기억을 선택하면 지지한 Keeper와 연결을 볼 수 있습니다.</p>
         </aside>
       ` : interactive && !isAtlas && html`
         <aside className="mg-inspector mg-inspector--empty">기억을 선택하면 연결과 원본 근거가 표시됩니다.</aside>

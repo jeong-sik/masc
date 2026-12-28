@@ -54,19 +54,12 @@ type world_claim = {
   scope : string;
 }
 
-type competing_claim = {
-  keeper_id : string;
-  claim_sha256 : string;
-  claim : string;
-  origin : string;
-}
-
 type memory_conflict = {
-  conflict_id : string;
-  description : string;
-  member_count : int;
-  competing_claims : competing_claim list;
+  from_claim : world_claim;
+  to_claim : world_claim;
+  reason : string;
 }
+(** Two shared claims joined by a [World_edge_contradicts] edge. *)
 
 type snapshot_file_status =
   | Snapshot_file_present of { sha : string; bytes : int }
@@ -95,13 +88,9 @@ type world_briefing = {
 
 type world_memory = {
   ledger_state : world_ledger_state;
-  ledger_sha256 : string option;
-  claims_count : int;
-  facts_count : int;
-  conflicts_count : int;
   claims : world_claim list;
   edges : world_memory_edge list;
-  active_conflicts : memory_conflict list;
+  conflicts : memory_conflict list;
   briefing : world_briefing;
   librarian_writers : librarian_writers_section;
 }

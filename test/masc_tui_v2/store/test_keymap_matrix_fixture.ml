@@ -531,43 +531,38 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
       };
     ]
   in
+  let world_claim claim_id claim : Wire_world_memory.world_claim =
+    {
+      claim_id;
+      claim;
+      stage = "consolidated";
+      supporting_keepers = [ "alpha" ];
+      support_count = 1;
+      category = "uncategorized";
+      scope = "unreported";
+    }
+  in
+  let ttl_60 = world_claim "cl-1" "Cache TTL is 60s" in
   let conflicts : Wire_world_memory.memory_conflict list =
     [
       {
-        conflict_id = "conf-1";
-        description = "Cache TTL disagreement";
-        member_count = 2;
-        competing_claims = [];
+        from_claim = ttl_60;
+        to_claim = world_claim "cl-2" "Cache TTL is 300s";
+        reason = "Cache TTL disagreement";
       };
       {
-        conflict_id = "conf-2";
-        description = "Port binding preference";
-        member_count = 2;
-        competing_claims = [];
+        from_claim = world_claim "cl-3" "Bind to 127.0.0.1";
+        to_claim = world_claim "cl-4" "Bind to ::1";
+        reason = "Port binding preference";
       };
     ]
   in
   let world_memory : Wire_world_memory.world_memory =
     {
       ledger_state = Wire_world_memory.World_ledger_available;
-      ledger_sha256 = Some "deadbeef";
-      claims_count = 2;
-      facts_count = 10;
-      conflicts_count = 2;
-      claims =
-        [
-          {
-            claim_id = "cl-1";
-            claim = "Cache TTL is 60s";
-            stage = "accepted";
-            supporting_keepers = [ "alpha" ];
-            support_count = 1;
-            category = "uncategorized";
-            scope = "unreported";
-          };
-        ];
+      claims = [ ttl_60 ];
       edges = [];
-      active_conflicts = conflicts;
+      conflicts;
       briefing =
         {
           status = Wire_world_memory.Briefing_current;

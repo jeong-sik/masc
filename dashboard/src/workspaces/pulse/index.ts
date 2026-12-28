@@ -1228,16 +1228,16 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
                       <div className="pulse-kv-grid">
                         <div className="pulse-kv">
                           <span className="pulse-kv-k">주장</span>
-                          <span className="pulse-kv-v">${formatCompactCount(worldMemory.claims_count).short}</span>
+                          <span className="pulse-kv-v">${formatCompactCount(worldMemory.claims).short}</span>
                         </div>
                         <div className="pulse-kv">
                           <span className="pulse-kv-k">충돌</span>
-                          <span className="pulse-kv-v">${worldMemory.conflicts_count}</span>
+                          <span className="pulse-kv-v">${worldMemory.conflicts}</span>
                         </div>
                         <div className="pulse-kv">
                           <span className="pulse-kv-k">Wiki 페이지</span>
                           <span className="pulse-kv-v">
-                            ${worldMemory.wiki_count !== null ? worldMemory.wiki_count : '없음'}
+                            ${worldMemory.wikiPages ?? '없음'}
                           </span>
                         </div>
                       </div>

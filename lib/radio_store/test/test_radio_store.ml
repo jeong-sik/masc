@@ -867,6 +867,14 @@ let () =
         station "only the guest on the verified line can continue" Radio_invitation_cases.delivery;
         station "disconnects preserve receipts and speaker changes invalidate them" Radio_invitation_cases.answer;
         station "an answer must match the revision accepted in review" Radio_invitation_cases.reviewed ];
+      "panel retraction", [
+        station "the host closes an unheard question and its preview" Radio_retraction_cases.pending;
+        station "only a working queue transition can withdraw a guest answer" Radio_retraction_cases.guarded;
+        station "only a playing answer returns a stop instruction" Radio_retraction_cases.playing;
+        station "an aired answer loses the recording but keeps its airtime" Radio_retraction_cases.aired;
+        case "a late failure restores both the recording and notice after reopening" (fun ~state ~file:_ ->
+          let original = using state Radio_retraction_cases.fail_after_writes in
+          using state (Radio_retraction_cases.retry original)) ];
       "script material", [ station "the submission still matches the recording" test_submitted_recording;
                            station "a citation belongs to one authorised revision" test_script_citation ];
       "returned scripts", [

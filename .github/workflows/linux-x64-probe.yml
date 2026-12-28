@@ -630,7 +630,11 @@ jobs:
             --source "$CANDIDATE_SHA" --workflow-head "$GITHUB_SHA" \
             --run-id "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT"
           tar -xzf "$PROBE_OUT/dashboard-and-companions.tar.gz" -C "$inputs"
-          bash "$inputs/scripts/install-local-build.sh" --skip-build --machine-workers \
+          mv assets/dashboard "$RUNNER_TEMP/masc-dashboard-before-extraction"
+          mv "$inputs/assets/dashboard" assets/dashboard
+          # Keep checkout-dependent steps such as install-radio.py upgrade
+          # available on an existing workspace. Only build outputs come from CI.
+          bash scripts/install-local-build.sh --skip-build --machine-workers \
             --build-dir "$inputs/bin" --prefix "$prefix" --base-path "$RUNNER_TEMP/masc-install-check-workspace"
           test "$("$prefix/masc" build-commit)" = "$CANDIDATE_SHA"
           source scripts/lib/install-dashboard-beside-binary.sh

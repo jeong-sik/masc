@@ -321,3 +321,42 @@ type edit_board_post_mutation_input = {
 type edit_board_post_mutation_root = {
   edit_board_post <json name="editBoardPost"> : board_edit_result;
 }
+
+type direct_recipients = [
+  | NamedReaders <json name="BoardAudienceTargets"> of board_audience_targets
+  | UnknownReaders <json name="BoardDirectRecipientsUnavailable"> of board_write_failure
+] <ocaml repr="classic">
+
+type board_direct_recipients_query_variables = {
+  body : string;
+  title : string;
+}
+
+type board_direct_recipients_query_root = {
+  board_direct_recipients <json name="boardDirectRecipients"> : direct_recipients;
+}
+
+type direct_post_number = {
+  post_id <json name="postId"> : string;
+}
+
+type direct_post_created = {
+  post : direct_post_number;
+}
+
+type direct_post_result = [
+  | CreatedDirect <json name="BoardPostCreated"> of direct_post_created
+  | UnconfirmedDirect <json name="BoardPostCreationUnconfirmed"> of board_write_failure
+  | RefusedDirect <json name="BoardWriteFailed"> of board_write_failure
+] <ocaml repr="classic">
+
+type create_direct_board_post_mutation_input = {
+  body : string;
+  confirmed_targets <json name="confirmedTargets"> : string list;
+  hearth : string nullable;
+  title : string;
+}
+
+type create_direct_board_post_mutation_root = {
+  create_direct_board_post <json name="createDirectBoardPost"> : direct_post_result;
+}

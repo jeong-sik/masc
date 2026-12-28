@@ -106,7 +106,10 @@ design_flow {"previous":0,"flow":{"format":"masc.design-flow/v1","design":"slow-
 
 Use open or close for a summary, check or uncheck for a checkbox, check for a radio and go for a
 button or link. A go step has a destination draft number and motion cut, fade or slide. Each step can
-have a comment. The board can also address a control by its position in one exact page.
+have a comment. If the board recorded a target with kind control, keep its page hash and zero-based
+index together. The hash belongs to the rendered HTML. Do not guess the index from the source markup.
+The exported JSON wraps the flow with its revision. Keep the flow, including its comments, intact when
+passing a file on. JSON import does not write to the design until the person saves it.
 Read private revisions and their comments with design_read {"of":"slow-bread/1","what":"flows"}.
 Use the last revision for that name as previous to save an edit. Saving does not test the steps.
 Only the owner and invited Keepers can read or save these records. They stay out of releases.

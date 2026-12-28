@@ -553,14 +553,16 @@ let private_element_sources ~sw folder =
 
 let private_flows ~sw folder =
   let run = two_drafts ~sw folder in
-  let target = `Assoc [ "kind", string "id"; "id", string "menu" ] in
-  let name = "메뉴 선택" and words = "이 화면에 가격도 적어 주세요" in
+  let example = get "flow" Board.example in
+  let first = get "flow" example in
+  let name = text_of (get "name" first) and words = "이 화면에 가격도 적어 주세요" in
+  let target id = `Assoc [ "kind", string "id"; "id", string id ] in
   let body destination comment =
     `Assoc [ "format", string "masc.design-flow/v1"; "design", string "slow-bread";
              "draft", `Int 1; "frame", string "390"; "name", string name;
              "steps", `List [
-               `Assoc [ "kind", string "open"; "target", target; "label", string "펼치기" ];
-               `Assoc [ "kind", string "go"; "target", target; "label", string "고르기";
+               `Assoc [ "kind", string "open"; "target", target "menu"; "label", string "펼치기" ];
+               `Assoc [ "kind", string "go"; "target", target "loaf"; "label", string "고르기";
                         "to", `Int destination; "motion", string "slide"; "comment", string comment ] ] ] in
   let change previous flow = [ "previous", `Int previous; "flow", flow ] in
   let save previous flow =
@@ -570,7 +572,7 @@ let private_flows ~sw folder =
     let status, _, does_ = operates at (action "save_flow" fields) in
     check "rejected" "failed_before_effect" status;
     is "no effect" true (does_ = Some Call.Reads_only) in
-  let first = body 2 words and second = body 2 "가격은 이미 나옵니다" in
+  let second = body 2 "가격은 이미 나옵니다" in
   let narrow = start ~sw ~max_reply_bytes:1_000 folder in
   let oversized = change 0 (body 2 (String.make 1_000 'a')) in
   refused ~at:narrow oversized;
@@ -602,8 +604,9 @@ let private_flows ~sw folder =
   is "no writes from refusals or retries" true (List.map (get "revision") (index 1) = [ `Int 2; `Int 1 ]);
   let one revision =
     reads again Argument_shape.anything "flow"
-      (show [ "draft", `Int 1; "name", string name; "revision", `Int revision ]) |> get "flow" in
-  is "both revisions survive restart" true (one 1 = first && one 2 = second);
+      (show [ "draft", `Int 1; "name", string name; "revision", `Int revision ]) in
+  is "the file the dashboard imports survives a restart" true (Yojson.Safe.equal (one 1) example);
+  is "the Keeper revision is a separate file" true (Yojson.Safe.equal (get "flow" (one 2)) second);
   (* Read an old page as a collaborator saves another revision. *)
   let write previous =
     is "new revision" true (save previous (body 2 (string_of_int previous)) = `Int (previous + 1)) in

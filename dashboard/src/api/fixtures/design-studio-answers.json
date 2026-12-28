@@ -239,6 +239,20 @@
   },
   "picture": { "sha": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a", "type": "image/webp", "bytes": 1000000, "from": 0, "base64": "UklGRg==", "next": 786432 },
   "pin": { "id": 1, "draft": 2, "frame": "390", "picture": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a", "x": 195, "y": 40, "say": "더 크게", "at": 1798243560.5, "mark": "e1", "on": "h1 \"느린빵\"" },
+  "flow": {
+    "revision": 1,
+    "flow": {
+      "format": "masc.design-flow/v1", "design": "slow-bread", "draft": 1, "frame": "390", "name": "메뉴 선택",
+      "steps": [
+        { "kind": "open", "target": { "kind": "id", "id": "menu" }, "label": "펼치기" },
+        { "kind": "check", "target": { "kind": "id", "id": "slice" }, "label": "잘라 주세요" },
+        {
+          "kind": "go", "target": { "kind": "control", "page": "1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c", "index": 2 },
+          "label": "고르기", "to": 2, "motion": "slide", "comment": "이 화면에 가격도 적어 주세요"
+        }
+      ]
+    }
+  },
   "inspect": { "path": [
     { "mark": "e1", "tag": "main", "label": "", "x": 12, "y": 16, "width": 366, "height": 400, "fill": "#fafafa" },
     { "mark": "e2", "tag": "h1", "label": "느린빵", "part": "shop-title", "x": 32.5, "y": 28, "width": 250, "height": 42,

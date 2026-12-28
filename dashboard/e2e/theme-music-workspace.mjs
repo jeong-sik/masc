@@ -106,11 +106,21 @@ export async function checkWorkspace(page, app, dialog, pick, action, control, d
   assert(Math.abs(bounds.trackViewport - bounds.trackRows) <= 1 && bounds.trackOverflow <= 1, JSON.stringify(bounds))
   const grip = pick('overviewDivider')
   const height = () => grip.evaluate(node => Number(node.getAttribute('aria-valuenow')))
+  // The mixer test deliberately enlarged the inspector. On a phone this
+  // can keep the staff at its minimum while the inspector absorbs a resize.
+  await pick('divider').press('Enter')
+  const paperHeight = () => pick('paper').evaluate(async node => {
+    // The inner split gets its own resize after the outer panel changes.
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+    return node.clientHeight
+  })
+  const autoPaper = await paperHeight()
   const fitted = await height()
   await grip.press('Shift+ArrowUp')
   const enlarged = await height()
   assert(enlarged > fitted)
-  assert(await pick('paper').evaluate((node, before) => node.clientHeight < before - 1, bounds.paper))
+  const reduced = await paperHeight()
+  assert(reduced < autoPaper, JSON.stringify({ autoPaper, reduced }))
   await palette('durationEighth').click()
   await palette('PalmMuted').click()
   await pick('format').selectOption('gp')
@@ -235,6 +245,7 @@ export async function checkWorkspace(page, app, dialog, pick, action, control, d
   } finally {
     await divider.dispose()
   }
-  console.info(size, 'GP track heights after manual resize, copy, reset and undo', { fitted, enlarged, expanded })
+  console.info(size, 'GP track heights after manual resize, copy, reset and undo',
+    JSON.stringify({ fitted, enlarged, expanded, autoPaper, reduced }))
   console.info(size, 'GP workspace, reloaded eighth and mute, mixer, reverse drag, cursor, resume and measure keys passed')
 }

@@ -158,7 +158,17 @@ export function panelDivider(node, { size = '--gp-tools-height', heightLabel = '
   view.addEventListener('pointercancel', cancel, tracking)
   view.addEventListener('blur', () => finish(false), { signal })
 
-  const observer = new ResizeObserver(measure)
+  // A change in the sheet or scale strip resizes a shallower sibling
+  // (the main area or paper). Write the split after resize delivery so
+  // its observers receive the new geometry on the following layout.
+  let frame = null
+  const observer = new ResizeObserver(() => {
+    if (signal.aborted || frame !== null) return
+    frame = view.requestAnimationFrame(() => {
+      frame = null
+      measure()
+    })
+  })
   observer.observe(main)
   observer.observe(node)
   if (content) observer.observe(content)
@@ -170,6 +180,7 @@ export function panelDivider(node, { size = '--gp-tools-height', heightLabel = '
     if (signal.aborted) return
     events.abort()
     observer.disconnect()
+    if (frame !== null) view.cancelAnimationFrame(frame)
     deactivate()
     node.removeAttribute('aria-controls')
     if (generatedId) panel.removeAttribute('id')

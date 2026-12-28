@@ -4,6 +4,7 @@ import { shell } from '../../../../tools/alphatex/studio-web/gp-editor-ui.mjs'
 import { workspacePanels } from '../../../../tools/alphatex/studio-web/gp-workspace.mjs'
 
 function mount(sheetSize) {
+  vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] })
   const { dialog, ui } = shell(document.body)
   const observers = new Set()
   const rowsChanged = new Set()
@@ -37,11 +38,16 @@ function mount(sheetSize) {
   Object.defineProperty(ui.overviewDivider, 'offsetHeight', { get: () => ui.overview.hidden ? 0 : 18 })
   const commit = vi.fn(() => true), changed = vi.fn()
   const panels = workspacePanels(dialog, ui, { commit, changed, exitFocus: () => panels.reading(false) })
-  const layout = next => { Object.assign(size, next); for (const callback of observers) callback() }
+  const layout = next => {
+    Object.assign(size, next)
+    for (const callback of observers) callback()
+    vi.advanceTimersToNextFrame()
+  }
   layout({})
   onTestFinished(() => {
     panels.destroy()
     dialog.remove()
+    vi.useRealTimers()
     vi.unstubAllGlobals()
   })
   const visible = () => [!ui.palette.hidden, !ui.overview.hidden, !ui.inspector.hidden]
@@ -56,7 +62,10 @@ it('fits short track lists and the horizontal scrollbar until the musician sets 
   const keys = key => handle.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }))
   const resize = (rows, gutter) => {
     Object.assign(size, { rows, gutter })
+    const before = height()
     for (const callback of rowsChanged) callback()
+    expect(height()).toBe(before)
+    vi.advanceTimersToNextFrame()
   }
   expect(height()).toBe(73)
   resize(96, 0)

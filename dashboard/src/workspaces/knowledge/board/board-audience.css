@@ -32,3 +32,15 @@
   align-items: center;
   overflow-wrap: anywhere;
 }
+
+/* The virtual list has a fixed row height. The detail has room to show
+   both the person's name for a Keeper and its full address. */
+.kn-badge.kn-board-reader-compact {
+  flex-shrink: 1;
+}
+
+.kn-badge.kn-board-reader {
+  height: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

@@ -7,7 +7,6 @@ import { KeeperBadge } from '../../../components/keeper-badge'
 import { formatRelativeTime } from '../../../lib/format-time'
 import { html } from '../../../lib/html'
 import { BoardAudience } from './board-audience'
-import { BoardReaderLookup } from './board-personal-readers'
 import { BoardAuthorKarma, type AuthorKarma } from './board-author-karma'
 
 const headFragment = graphql`
@@ -52,7 +51,7 @@ export function BoardPostHead(props: {
             </span>
           `}
           ${post.hearth && html`<span className="kn-badge">#${post.hearth}</span>`}
-          <${BoardAudience} audience=${post.audience} />
+          <${BoardAudience} audience=${post.audience} lookup=${post.visibility === 'DIRECT'} />
           ${post.pinned && html`<span className="kn-badge kn-badge--info">고정됨</span>`}
           <span>${formatRelativeTime(post.createdAtIso)}</span>
           ${post.updatedAtIso !== post.createdAtIso && html`<span>· 수정 ${formatRelativeTime(post.updatedAtIso)}</span>`}
@@ -60,7 +59,6 @@ export function BoardPostHead(props: {
         <h2 className="kn-heading">${post.title}</h2>
         ${post.visibility === 'DIRECT' && html`
           <p className="kn-body-sm">작성자, 수신자와 해당 Keeper의 소유자가 글과 댓글을 읽습니다. 글을 고칠 때 수신자를 바꿀 수 없습니다.</p>
-          <${BoardReaderLookup} />
         `}
       </div>
       ${props.actions?.(post.author)}

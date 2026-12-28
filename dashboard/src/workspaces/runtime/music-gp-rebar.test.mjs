@@ -269,17 +269,92 @@ it('protects a double repeat that refers back to the last selected bar', () => {
   expect(status(archive, 0)).toBe('under')
 })
 
-it('leaves a complete voice, a grace group and a free-time bar unchanged', () => {
+for (const type of ['BeforeBeat', 'OnBeat']) {
+  it('moves a ' + type + ' group to the next measure with its principal and no extra metrical time', () => {
+    const archive = guitar(String.raw`\ts 2 4 :4 0.6 0.5 1.1 2.1 3.1 | :4 r`)
+    const reference = guitar(String.raw`\ts 2 4 :4 0.6 0.5 | :4 1.1 2.1 3.1 r`)
+    for (const beat of [0, 1]) {
+      archive.edit(setMark({ ...at, beat: beat + 2 }, 'GraceNotes', type))
+      reference.edit(setMark({ ...at, bar: 1, beat }, 'GraceNotes', type))
+    }
+    const before = archive.current.bytes.slice()
+    expect(status(archive, 0)).toBe('over')
+    archive.edit(rebarVoice(at, 0, 1))
+    const copy = reopen(archive)
+    expect([status(copy, 0), status(copy, 1)]).toEqual(['full', 'full'])
+    expect(beats(copy, 0)).toHaveLength(2)
+    const [a, b, main, rest] = beats(copy, 1)
+    expect([a, b, main].map(beat => beat.notes[0].fret)).toEqual([1, 2, 3])
+    expect([a.graceType, b.graceType]).toEqual([engine.model.GraceType[type], engine.model.GraceType[type]])
+    expect(main.graceGroup.beats[0]).toBe(a)
+    expect(main.graceGroup.beats[1]).toBe(b)
+    expect(rest.isRest).toBe(true)
+    const heard = played(copy)
+    expect(heard).toEqual(played(reference))
+    expect(heard.map(note => note[2])).toEqual([40, 45, 65, 66, 67])
+    const firstTick = heard[2][1], mainTick = heard[4][1]
+    if (type === 'BeforeBeat') {
+      expect(firstTick).toBeLessThan(2 * q)
+      expect(mainTick).toBe(2 * q)
+    } else {
+      expect(firstTick).toBe(2 * q)
+      expect(mainTick).toBeGreaterThan(2 * q)
+    }
+    archive.undo()
+    expect(archive.current.bytes).toEqual(before)
+    archive.redo()
+    expect(played(reopen(archive))).toEqual(heard)
+  })
+}
+
+it('puts an on-beat grace only on the attack of a note split across a barline', () => {
+  const archive = guitar(String.raw`\ts 2 4 :4 r 1.1 :2 2.1 | :4 r`)
+  archive.edit(setMark({ ...at, beat: 1 }, 'GraceNotes', 'OnBeat'))
+  archive.edit(rebarVoice(at, 0, 1))
+  const copy = reopen(archive)
+  const [, grace, main] = beats(copy, 0)
+  const [tail, rest] = beats(copy, 1)
+  expect(grace.graceType).toBe(engine.model.GraceType.OnBeat)
+  expect(main.graceGroup.beats[0]).toBe(grace)
+  expect(main.notes[0].tieDestination).toBe(tail.notes[0])
+  expect(tail.graceGroup).toBeFalsy()
+  expect(rest.isRest).toBe(true)
+  const attacks = played(copy)
+  expect(attacks.map(n => n[2])).toEqual([65, 66])
+  expect(attacks[0][1]).toBe(q)
+  expect(attacks[1][1] + attacks[1][3]).toBe(3 * q)
+})
+
+it('keeps orphaned and mixed ornaments out of the new voice, without losing a pending redo', () => {
+  const archive = guitar(':4 0.6 1.1 2.1')
+  archive.edit(setMark({ ...at, beat: 1 }, 'GraceNotes', 'BeforeBeat'))
+  archive.edit(setMark(at, 'GraceNotes', 'OnBeat'))
+  const mixed = archive.current
+  expect(() => archive.edit(rebarVoice(at, 0, 0))).toThrow(/통일/)
+  expect(archive.current).toBe(mixed)
+  const orphan = guitar(':4 0.6 1.1 | :1 2.1')
+  orphan.edit(setMark({ ...at, beat: 1 }, 'GraceNotes', 'BeforeBeat'))
+  orphan.edit(setMeasure(at, { double: true }))
+  orphan.undo()
+  const before = orphan.current
+  expect(() => orphan.edit(rebarVoice(at, 0, 1))).toThrow(/같은 마디/)
+  expect(orphan.current).toBe(before)
+  expect(orphan.canRedo).toBe(true)
+})
+
+it('leaves a complete voice, a grace before the start and a free-time bar unchanged', () => {
   const complete = guitar(':1 0.1')
-  const grace = guitar(':8 0.1{gr} 0.1')
+  const grace = guitar(':8 0.1 0.1')
+  grace.edit(setMark(at, 'GraceNotes', 'BeforeBeat'))
+  const opening = reopen(grace)
   const free = guitar(':4 0.1')
   free.edit(setMeasure(at, { free: true }))
-  for (const archive of [complete, grace, free]) {
+  for (const archive of [complete, opening, free]) {
     const before = archive.current
     expect(() => archive.edit(rebarVoice(at, 0, 0))).toThrow()
     expect(archive.current).toBe(before)
   }
-  expect(grace.canUndo).toBe(false)
+  expect(opening.canUndo).toBe(false)
   expect(status(free, 0)).toBe('free')
   expect(status(complete, 0)).toBe('full')
 })
@@ -297,7 +372,7 @@ it('checks the size of new measures and tied copies before making any GPIF rows'
       this.importer.maxDecodingBufferSize = size
     }
   }
-  const archive = openGpArchive(bytes, { engine: { importer: engine.importer, Settings }, zip })
+  const archive = openGpArchive(bytes, { engine: { ...engine, Settings }, zip })
   const before = archive.current
   let draft
   expect(() => archive.edit((tree, ...args) => {

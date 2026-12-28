@@ -83,6 +83,7 @@ export async function checkWorkspace(page, app, dialog, pick, action, control, d
   const bounds = await dialog.evaluate(el => {
     const box = selector => el.querySelector(selector).getBoundingClientRect()
     const top = box('[data-overview=corner]'), row = box('[data-overview=strip]')
+    const scroll = el.querySelector('[data-overview=scroll]')
     const left = box('[data-overview=mute]'), right = box('[data-overview=solo]')
     const primary = box('[data-palette=durationQuarter]'), other = box('[data-palette=durationEighth]')
     return {
@@ -94,11 +95,22 @@ export async function checkWorkspace(page, app, dialog, pick, action, control, d
       inspector: box('[data-gp=inspector]').height,
       palette: box('[data-gp=palette]').height,
       overview: box('[data-gp=overview]').height,
+      trackRows: box('[data-overview=sheet]').height,
+      trackViewport: scroll.clientHeight,
+      trackOverflow: scroll.scrollHeight - scroll.clientHeight,
       paper: box('[data-gp=paper]').height,
     }
   })
   console.info(size, 'GP panel measurements', JSON.stringify(bounds))
   assert(bounds.topFits && bounds.levelsFit && bounds.paletteFits && bounds.paper >= 100, JSON.stringify(bounds))
+  assert(Math.abs(bounds.trackViewport - bounds.trackRows) <= 1 && bounds.trackOverflow <= 1, JSON.stringify(bounds))
+  const grip = pick('overviewDivider')
+  const height = () => grip.evaluate(node => Number(node.getAttribute('aria-valuenow')))
+  const fitted = await height()
+  await grip.press('Shift+ArrowUp')
+  const enlarged = await height()
+  assert(enlarged > fitted)
+  assert(await pick('paper').evaluate((node, before) => node.clientHeight < before - 1, bounds.paper))
   await palette('durationEighth').click()
   await palette('PalmMuted').click()
   await pick('format').selectOption('gp')
@@ -116,6 +128,10 @@ export async function checkWorkspace(page, app, dialog, pick, action, control, d
   await control('copyName').fill('Second guitar')
   await action('duplicateTrack').click()
   assert.equal(await pick('track').locator('option').count(), 2)
+  assert.equal(await height(), enlarged)
+  await grip.press('Enter')
+  const expanded = await height()
+  assert(expanded > fitted && expanded < enlarged, JSON.stringify({ fitted, expanded, enlarged }))
   await strip('mute').click()
   assert.equal(await strip('mute').getAttribute('aria-pressed'), 'true')
   await strip('solo').click()
@@ -212,5 +228,13 @@ export async function checkWorkspace(page, app, dialog, pick, action, control, d
   await pick('undo').click()
   assert.equal(await pick('undo').isDisabled(), true)
   assert.equal(await pick('track').locator('option').count(), 1)
+  const divider = await grip.elementHandle()
+  try {
+    await page.waitForFunction(({ node, value }) => node.getAttribute('aria-valuenow') === value,
+      { node: divider, value: String(fitted) })
+  } finally {
+    await divider.dispose()
+  }
+  console.info(size, 'GP track heights after manual resize, copy, reset and undo', { fitted, enlarged, expanded })
   console.info(size, 'GP workspace, reloaded eighth and mute, mixer, reverse drag, cursor, resume and measure keys passed')
 }

@@ -118,6 +118,18 @@ function checkPart(row, part, actual, chains) {
     return
   }
   const original = source.beat, onset = part.index === 0
+  if (actual.graceType !== original.graceType ||
+      original.graceType && actual.playbackDuration !== original.playbackDuration)
+    problem(source, '다시 연 꾸밈음의 위치나 연주 길이가 바뀌었습니다.')
+  if (source.ornaments && onset) {
+    const group = actual.graceGroup
+    if (!group?.isComplete || group.beats.length !== source.ornaments.length ||
+        group.beats.some((grace, i) => grace !== actual.voice.beats[actual.index - group.beats.length + i]))
+      problem(source, '꾸밈음과 본음이 함께 옮겨지지 않았습니다.')
+    const prior = group.beats[0].previousBeat
+    if (group.beats[0].absolutePlaybackStart < 0 || actual.playbackDuration <= 0 || prior && prior.playbackDuration <= 0)
+      problem(source, '꾸밈음을 연주할 시간이 부족합니다.')
+  }
   const words = onset ? original.lyrics ?? [] : []
   if (actual.notes.length !== original.notes.length || actual.dynamics !== original.dynamics
       || (onset ? original.text !== actual.text || original.chordId !== actual.chordId : actual.text || actual.chordId)
@@ -179,7 +191,7 @@ function verify(score, next, { rows, stave, voice }) {
 export function rebarVoice(pos, first, last) {
   return (tree, score, _views, _archiveId, engine) => {
     const limit = new engine.Settings().importer.maxDecodingBufferSize
-    const plan = planRebar(tree, score, pos, first, last, limit)
+    const plan = planRebar(tree, score, pos, first, last, limit, engine.model.GraceType)
     for (const source of plan.sources) checkSplit(source)
     const extra = plan.rows.at(-1).pos.bar + 1 - tree.masters.length
     if (extra > 0) extend(tree, score, extra)

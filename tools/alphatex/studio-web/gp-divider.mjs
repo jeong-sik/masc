@@ -7,7 +7,7 @@ const toolRoom = 96
 let nextId = 0
 
 export function panelDivider(node, { size = '--gp-tools-height', heightLabel = '도구', initial = 0.5,
-  minimum = toolRoom, remaining = scoreRoom } = {}) {
+  minimum = toolRoom, remaining = scoreRoom, content } = {}) {
   const main = node.parentElement, panel = node.nextElementSibling
   const tabs = panel.querySelector(':scope > nav')
   // Only the inspector shares its available height with the score.
@@ -78,10 +78,15 @@ export function panelDivider(node, { size = '--gp-tools-height', heightLabel = '
     // inspector must still leave room for the staff when these rows open.
     const reserve = Math.max(1, Math.floor(room / 3))
     const paper = score ? Math.max(1, Math.floor(room / 2)) : reserve
+    // The sheet has its own intrinsic row height. The scroll viewport is
+    // constrained by this divider and includes any horizontal scrollbar.
+    const rows = content?.offsetHeight
+    const fit = rows ? rows + panel.offsetHeight - content.parentElement.clientHeight : room
+    const target = Math.round(room * (typeof initial === 'function' ? initial() : initial))
     limits = {
-      min: navigation + Math.min(minimum, reserve),
+      min: navigation + Math.min(minimum, reserve, fit),
       max: navigation + room - Math.min(remaining, paper),
-      initial: navigation + Math.round(room * (typeof initial === 'function' ? initial() : initial)),
+      initial: navigation + Math.min(target, fit),
     }
     node.tabIndex = 0
     node.setAttribute('aria-valuemin', String(limits.min))
@@ -156,6 +161,7 @@ export function panelDivider(node, { size = '--gp-tools-height', heightLabel = '
   const observer = new ResizeObserver(measure)
   observer.observe(main)
   observer.observe(node)
+  if (content) observer.observe(content)
   if (tabs) observer.observe(tabs)
   if (palette) observer.observe(palette)
   if (scales) observer.observe(scales)

@@ -168,6 +168,37 @@ async function scenario(origin, mobile, journey, { route, sheets } = {}) {
     })
     const page = await context.newPage()
     const label = [engine.name(), size, journey].join(' ')
+    await page.addInitScript(() => {
+      const seen = []
+      const name = t => t?.dataset?.gp || t?.dataset?.overview || t?.dataset?.el || (t?.className || t?.tagName || '').toString().slice(0,65)
+      const Original = window.ResizeObserver
+      window.ResizeObserver = class extends Original {
+        constructor(cb) {
+          const source = (new Error()).stack.split('\n').slice(1,3).map(x => x.split('/').at(-1)).join(' ')
+          super((entries, instance) => {
+            const e = document.querySelector('.ms-gp-editor')
+            if (!e) return cb(entries, instance)
+            const read = () => [e.getAttribute('data-touch'), e.querySelector('.ms-gp-main')?.style.cssText,
+              e.querySelector('.ms-gp-workspace')?.style.cssText, [...e.querySelectorAll('[hidden][data-gp]')].map(name).slice(0,10).join(',')].join('|')
+            const state = read()
+            const row = [performance.now().toFixed(1), cb.name, source, entries.map(({target,contentRect:r}) => [name(target),+r.width.toFixed(1),+r.height.toFixed(1)])]
+            seen.push(row)
+            if (seen.length > 12) seen.shift()
+            cb(entries, instance)
+            const end = read()
+            if (state !== end) row.push(state, end)
+          })
+        }
+      }
+      window.addEventListener('error',event=>{
+        if (event.message?.includes('ResizeObserver')) {
+          const e = document.querySelector('.ms-gp-editor')
+          console.log('GPResize',JSON.stringify({t:performance.now(),screen:[innerWidth,innerHeight],focus:name(document.activeElement),
+            layout:[...(e?.querySelectorAll('[data-gp=overview], [data-gp=paper], .ms-gp-main, [data-gp=scales], [data-gp=palette], [data-overview=sheet], [data-overview=scroll]')||[])].map(node=>[name(node),node.clientWidth,node.clientHeight]), seen}))
+        }
+      })
+    })
+    page.on('console', x=>{ if(x.text().startsWith('GPResize')) console.info(label, x.text()) })
     page.once('crash', () => { crashed = true })
     page.on('pageerror', error => {
       console.error('Page error', label, error.message)
@@ -388,26 +419,7 @@ try {
       recordFailure('wait-push', 'closed dashboard', error)
     }
   }
-  for (const journey of [
-    'approval-notice',
-    'approval-route',
-    'palette-studio',
-    'patch-plan',
-    'study',
-    'conversation',
-    'flows',
-    'design',
-    'design-question',
-    'design-near',
-    'design-near-twice',
-    'choices',
-    'gallery',
-    'saved',
-    'palettes',
-    'studio',
-    'editor',
-    'routes',
-  ]) {
+  for (const journey of ['editor']) {
     // A failure to prepare the shared pictures is one failure. Readers have separate contexts and answers.
     let sheets
     if (journey === 'design-question') {

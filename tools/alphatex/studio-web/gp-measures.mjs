@@ -41,12 +41,13 @@ export function setCredits(values) {
   }
 }
 
-export function measureFields({ master, measure }) {
+export function measureFields({ master, measure, bar }) {
   const repeat = one(master, 'Repeat'), key = one(master, 'Key'), section = one(master, 'Section')
   const [numerator, denominator] = textOf(master, 'Time').split('/').map(Number)
   return {
     numerator, denominator, clef: textOf(measure, 'Clef'), key: Number(textOf(key, 'AccidentalCount')),
     minor: textOf(key, 'Mode').toLowerCase() === 'minor', free: !!one(master, 'FreeTime'),
+    pickup: bar.masterBar.isAnacrusis,
     double: !!one(master, 'DoubleBar'), start: attr(repeat, 'start') === 'true',
     times: attr(repeat, 'end') === 'true' ? Number(attr(repeat, 'count')) : 0,
     endings: refs(master, 'AlternateEndings').join(', '),
@@ -99,6 +100,11 @@ export function setMeasure(pos, changes) {
       } else one(master, 'Section')?.remove()
     }
     if ('free' in changes) flag(master, 'FreeTime', values.free)
+    if ('pickup' in changes) {
+      if (pos.bar !== 0 || typeof values.pickup !== 'boolean')
+        throw new Error('첫 마디에서만 못갖춘마디를 지정하거나 해제할 수 있습니다.')
+      flag(one(tree.root, 'MasterTrack'), 'Anacrusis', values.pickup)
+    }
     if ('double' in changes) flag(master, 'DoubleBar', values.double)
     if ('feel' in changes) {
       if (values.feel && !Object.hasOwn(feels, values.feel)) throw new Error('리듬 종류를 선택하세요.')
@@ -113,6 +119,8 @@ export function setMeasure(pos, changes) {
     }
     return reopened => {
       const bar = reopened.score.masterBars[pos.bar]
+      if ('pickup' in changes && bar.isAnacrusis !== values.pickup)
+        throw new Error('못갖춘마디 설정을 다시 읽지 못했습니다.')
       if (('times' in changes && (bar.isRepeatEnd ? bar.repeatCount : 0) !== values.times)
         || ('start' in changes && bar.isRepeatStart !== values.start))
         throw new Error('도돌이표를 다시 읽지 못했습니다.')

@@ -1,7 +1,16 @@
 .ms-gp-main [data-gp=mix] {
   container: gp-mix / inline-size;
+  min-width:0; min-height:0; overflow:hidden; scrollbar-gutter:auto;
+  background:var(--bg-1); font-size:12px; color:var(--fg-2);
+}
+/* A sticky mode switch used to cover a graph point that had already
+   scrolled into view. Only the selected pane scrolls below the switch. */
+.ms-gp-main [data-gp=mix]:not([hidden]) {
+  display:grid; grid-template:min-content minmax(0,1fr) / minmax(0,1fr);
+}
+.ms-gp-main [data-gp=mix] > [data-mix] {
   min-width:0; min-height:0; overflow:auto; overscroll-behavior:contain;
-  background:var(--bg-1); font-size:12px; color:var(--fg-2); padding:0 10px 10px;
+  padding:8px 10px 10px; scrollbar-gutter:stable;
 }
 .ms-gp-main [data-gp=mix] [hidden] { display:none }
 .ms-mix-modes,.ms-master-toolbar,.ms-mix-toolbar,.ms-mix-fields {
@@ -9,9 +18,9 @@
 }
 .ms-mix-modes {
   border-bottom:1px solid var(--line-2); background:var(--bg-1);
-  padding:6px 0; margin-bottom:8px; position:sticky; top:0; z-index:2;
+  padding:6px 10px;
 }
-.ms-gp-mix-layout { display:grid; grid-template-columns:minmax(20rem,32%) minmax(0,1fr); gap:14px }
+.ms-gp-mix-layout { display:grid; grid-template-columns:minmax(20rem,32%) minmax(0,1fr); align-content:start; gap:14px }
 .ms-gp-mix-layout > [data-mix=tracks] {
   max-height:16rem; min-width:0; overflow:auto; scrollbar-gutter:stable;
 }

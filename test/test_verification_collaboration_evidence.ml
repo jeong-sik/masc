@@ -786,6 +786,36 @@ let test_goal_request_captures_only_selected_image () = with_fixture (fun config
   (match submit other [board_ref empty_post; image_ref empty_post] with
    | Tool_result.Failed _ -> ()
    | _ -> fail "an image outside the submitted thread was accepted");
+  let primary = Goal_verification.verifications_path config in
+  let evidence_dir = Filename.concat (Common.masc_dir_from_base_path
+      ~base_path:config.base_path) "evidence" in
+  let filed_requests () = Sys.readdir evidence_dir |> Array.to_list |> List.sort String.compare in
+  let before = filed_requests () in
+  let block_write path f =
+    let stage = Filename.concat (Filename.dirname path)
+        (Backend_file_key.staging_leaf (Filename.basename path) ~slot:0) in
+    Unix.mkdir stage 0o700;
+    Fun.protect ~finally:(fun () -> Unix.rmdir stage) f in
+  block_write primary (fun () ->
+    match submit other refs with
+    | Tool_result.Failed _ as result ->
+      check bool "request reached the failing primary write" true
+        (Astring.String.is_infix ~affix:"backend_set failed" (Tool_result.message result))
+    | _ -> fail "a failed primary write recorded a new request");
+  check (list string) "uncommitted snapshot removed" before (filed_requests ());
+  check bool "prior proof unchanged" true (captured = record goal_id);
+  check (option string) "Board original unchanged" (Some png)
+    (Attachment_store.get_bytes_by_sha256 store ~sha256:(Agent_core_sha256.digest_string png)
+     |> require "Board original");
+  let mirror = primary ^ ".last-good" in
+  let with_mirror_failure = make_goal "Image proof with unavailable recovery mirror" in
+  block_write mirror (fun () -> complete (submit with_mirror_failure refs));
+  (match List.find_opt (function Store.Evidence_artifact_binary _ -> true | _ -> false)
+      (record with_mirror_failure).submitted_evidence with
+   | Some item -> check string "primary commit keeps the image after mirror failure" png
+       (Store.read_binary_body_base64 ~base_path:config.base_path item
+        |> require "committed image" |> Base64.decode_exn)
+   | None -> fail "the primary commit did not retain the image manifest");
   complete (submit other [board_ref image_post]);
   check bool "another proof holds no unselected binary" false
     (List.exists (function Store.Evidence_artifact_binary _ -> true | _ -> false)

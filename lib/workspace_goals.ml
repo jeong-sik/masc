@@ -944,6 +944,25 @@ let mark_proof_pending ?request_id ?submitted_evidence config ~goal_id goal =
   |> Result.map_error (refuse Internal_error)
 ;;
 
+let remove_uncommitted_goal_images config ~goal_id ~request_id =
+  (* Re-read the primary after a write error. A committed request can still
+     need its files, and an unavailable ledger cannot prove it is absent. *)
+  let absent = match Goal_verification.get_record_authoritative config ~goal_id with
+    | Error _ -> false
+    | Ok None -> true
+    | Ok (Some record) ->
+      match record.completion with
+      | Completion_idle -> true
+      | Proof_pending pending -> pending.request_id <> request_id
+      | Proof_proven verdict | Proof_refuted verdict | Human_confirmed (verdict, _) ->
+        verdict.request_id <> request_id in
+  if absent then
+    match Workspace_verification_store.delete_filed_bodies
+        ~base_path:config.Workspace.base_path ~request_id with
+    | Ok () -> ()
+    | Error msg -> Log.Misc.warn "could not remove uncommitted Goal proof images: %s" msg
+;;
+
 (* A Verifying retry can wake the existing request, but replacing its source
    snapshot would create a new identity while the old review may still run. *)
 let preserve_pending_evidence config evidence_refs (record : Goal_verification.record) =
@@ -1038,8 +1057,12 @@ let request_current_proof_bound ?evidence_refs ?expected_verification config ~go
         | _ ->
           let+ items = capture_goal_evidence config evidence_refs in
           None, items in
-      let* record = mark_proof_pending ?request_id ?submitted_evidence config ~goal_id goal in
-      Ok ({ goal with phase }, record)
+      (match mark_proof_pending ?request_id ?submitted_evidence config ~goal_id goal with
+       | Ok record -> Ok ({ goal with phase }, record)
+       | Error _ as error ->
+         Option.iter (fun request_id -> remove_uncommitted_goal_images config ~goal_id ~request_id)
+           request_id;
+         error)
     | Ok (Goal_phase.Already Goal_phase.Verifying) ->
       Error (refuse Conflict "The Goal changed before this completion request; refresh before retrying")
     | Ok (Goal_phase.Move_to

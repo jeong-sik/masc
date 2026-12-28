@@ -53,6 +53,7 @@ class Transmission:
         self.advanced = asyncio.Event()
         self.ended = False
         self.confirmed = 0
+        self.screens: set[web.WebSocketResponse] = set()
 
     def invalidate(self) -> None:
         self.programme = None
@@ -104,6 +105,7 @@ class Transmission:
     async def watch(self, socket: web.WebSocketResponse) -> None:
         previous: Frame | None = None
         confirmed = False
+        self.screens.add(socket)
         try:
             while not self.ended and not socket.closed:
                 frame = self.picture
@@ -122,6 +124,7 @@ class Transmission:
                     self.confirmed += 1
                     confirmed = True
         finally:
+            self.screens.discard(socket)
             if confirmed:
                 self.confirmed -= 1
 
@@ -165,6 +168,10 @@ class Studios:
                     finally:
                         room.end()
                         del self.active[channel]
+                        # end() wakes screens waiting for a picture. Closing the
+                        # socket wakes a screen still waiting for its last ack.
+                        # A replacement publisher already owns a different room.
+                        await asyncio.gather(*(screen.close(drain=False) for screen in tuple(room.screens)))
             elif (room := self.active.get(channel)) is not None:
                 await room.watch(socket)
             else:

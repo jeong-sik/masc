@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_radio_receiver_version as receiver
 from aiohttp import ClientWebSocketResponse, WSMsgType, WSServerHandshakeError
 from models import SegmentKind
-from studio_stream import IN_USE, NOT_LIVE
+from studio_stream import IN_USE, NOT_LIVE, PICTURE_TIMEOUT
 
 SEND = "/studio/publish?ch="
 WATCH = "/studio/watch?ch="
@@ -104,6 +104,24 @@ class LocalStudio(receiver.StationCase):
             new = await self.connect(SEND + "main")
             self.assertEqual((await new.receive_json())["accepted"], 0)
             self.assertEqual((await other.receive_json())["accepted"], 1)
+
+    async def test_stopping_does_not_wait_for_the_last_screen_to_acknowledge(self) -> None:
+        async with asyncio.timeout(PICTURE_TIMEOUT / 2):
+            sender = await self.connect(SEND + "main")
+            await sender.receive_json()
+            paused = await self.connect(WATCH + "main")
+            await sender.send_bytes(FIRST)
+            self.assertEqual(await paused.receive_bytes(), FIRST)
+            await paused.send_str("shown")
+            await sender.receive_json()
+            await sender.send_bytes(SECOND)
+            self.assertEqual(await paused.receive_bytes(), SECOND)
+            # The last frame is still being drawn. No final "shown" is coming.
+            await sender.close()
+            closed = await paused.receive()
+            self.assertEqual((closed.type, closed.data), (WSMsgType.CLOSE, 1000))
+            next_sender = await self.connect(SEND + "main")
+            self.assertEqual((await next_sender.receive_json())["viewers"], 0)
 
     async def test_a_late_frame_is_dropped_and_video_does_not_change_the_station(self) -> None:
         async with asyncio.timeout(8):

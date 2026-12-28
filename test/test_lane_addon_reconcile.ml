@@ -295,8 +295,8 @@ let detach_lines id =
     String.equal entry.module_name "LaneAddon"
     && member "event" entry.details = `String "detach"
     && member "instance_id" entry.details = `String id)
-let await_ready clock config id =
-  await clock (fun () -> number "observation_seq" (instance config id) > 0)
+let has_observation config id () = number "observation_seq" (instance config id) > 0
+let await_ready clock config id = await clock (has_observation config id)
 let await_detached clock config id =
   await clock (fun () -> phase (instance config id) = "detached");
   (* Detached history remains in Inspect, while active rows are released only
@@ -1212,35 +1212,48 @@ let test_historical_recovery_failure_waits_for_maintenance () =
       | Recovery_requested (id, container_id) -> id = old_id && container_id = cid
       | _ -> false) !(state.events) |> List.length in
     let clock, manual, sleeps = service_clock () in
-    Lane_addon_configuration_pass.start_configuration_service ~config ~sw ~clock;
-    await_yield (fun () -> requests () >= 1);
-    await_yield (fun () -> phase (instance config old_id) = "failed");
-    let first_retry = Eio.Stream.take sleeps in
-    ignore (inspect config);
-    check int "historical failure does not nudge itself at startup" 1 (requests ());
-    check_application config "observer" "failed";
-    check bool "historical retry waits for a future beat" true
-      (first_retry > Eio.Time.now clock);
-    Eio_mock.Clock.set_time manual first_retry;
-    await_yield (fun () -> requests () >= 2);
-    await_yield (fun () -> phase (instance config old_id) = "failed");
-    let second_retry = Eio.Stream.take sleeps in
-    ignore (inspect config);
-    check int "persisted cleanup failure retries once on the virtual beat" 2 (requests ());
-    check bool "a second failure schedules another future beat" true
-      (second_retry > Eio.Time.now clock);
-    check int "unverified historical ownership prevents replacement" 1 (List.length (starts state));
-    state.cleanup_available := true;
-    Eio_mock.Clock.set_time manual second_retry;
-    await_yield (fun () -> List.mem (Recovery_completed (old_id, cid)) !(state.events));
-    await_yield (fun () -> List.length (starts state) = 2);
-    check int "cleanup was attempted only at startup and two virtual beats" 3 (requests ());
-    let id = declared_instance config "observer" |> text "instance_id" in
-    check bool "confirmed historical cleanup permits a fresh owner" true (id <> old_id);
-    await_ready real_clock config id;
-    check string "recovery preserves unchanged desired TOML" bytes
-      (In_channel.with_open_bin path In_channel.input_all);
-    detach real_clock config id)
+    (* Pulse can schedule its next sleep while cleanup is still publishing.
+       Inspect can yield to the store, so also catch changes during the read. *)
+    let changed = Eio.Condition.create () in
+    let observe ~base_path =
+      if String.equal base_path config.Workspace.base_path then Eio.Condition.broadcast changed in
+    let await_change predicate =
+      Eio.Condition.loop_no_mutex changed (fun () -> if predicate () then Some () else None) in
+    let after_failure attempt =
+      let deadline = Eio.Stream.take sleeps in
+      await_change (fun () -> requests () >= attempt && phase (instance config old_id) = "failed");
+      deadline in
+    Runtime.For_testing.with_change_observer observe (fun () ->
+      Lane_addon_configuration_pass.start_configuration_service ~config ~sw ~clock;
+      let first_retry = after_failure 1 in
+      check int "historical failure does not nudge itself at startup" 1 (requests ());
+      check_application config "observer" "failed";
+      check bool "historical retry waits for a future beat" true
+        (first_retry > Eio.Time.now clock);
+      Eio_mock.Clock.set_time manual first_retry;
+      let second_retry = after_failure 2 in
+      check int "persisted cleanup failure retries once on the virtual beat" 2 (requests ());
+      check bool "a second failure schedules another future beat" true
+        (second_retry > Eio.Time.now clock);
+      check int "unverified historical ownership prevents replacement" 1 (List.length (starts state));
+      state.cleanup_available := true;
+      Eio_mock.Clock.set_time manual second_retry;
+      await_change (fun () -> List.length (starts state) >= 2);
+      check int "cleanup was attempted only at startup and two virtual beats" 3 (requests ());
+      let id = declared_instance config "observer" |> text "instance_id" in
+      check bool "confirmed historical cleanup permits a fresh owner" true (id <> old_id);
+      await_change (has_observation config id);
+      check int "only one replacement started" 2 (List.length (starts state));
+      let handover = List.filter (function
+        | Started worker -> worker <> old_id
+        | Recovery_completed _ -> true
+        | Recovery_requested _ | Startup_failed _ | Stop_requested _ | Stopped _ -> false)
+        !(state.events) in
+      check bool "the original container was released before the replacement started" true
+        (List.rev handover = [Recovery_completed (old_id, cid); Started id]);
+      check string "recovery preserves unchanged desired TOML" bytes
+        (In_channel.with_open_bin path In_channel.input_all);
+      detach real_clock config id))
 
 (* An image that is not on the host is looked for before any worker exists.
    Each beat reports it on the declaration and creates nothing: no instance,

@@ -91,7 +91,7 @@ let duplicate db desk (kept : Script.kept) = function
     active pending
   | Presents _ | Answers _ | Reads _ -> Ok false
 
-let publish writer desk ~installation ~at ~fits ~mark_effect (kept : Script.kept) copy =
+let publish writer desk ~installation ~recover ~at ~fits ~mark_effect (kept : Script.kept) copy =
   let db = Database.reading writer in
   let id = kept.script.sc_id in
   mark_effect ();
@@ -99,7 +99,7 @@ let publish writer desk ~installation ~at ~fits ~mark_effect (kept : Script.kept
   let* valid = Command.failed (desk.actions.inputs.usable revised) in
   if not valid then Error (Command.Failed "This revision no longer has its turn")
   else
-    let* (_ : string) = Command.failed (Script.invite_the_editor writer ~installation revised ~at ()) in
+    let* (_ : string) = Command.failed (Script.invite_the_editor writer ~installation revised ~recover ~at ()) in
     let* () = match copy with
       | Answers _ -> Ok ()
       | Presents _ | Reads _ ->
@@ -134,4 +134,6 @@ let invoke db ~load ~installation ~actor ~now ~mark_effect ~fits request =
           let* copy = Command.failed (bind db ctx kept revised) in
           let* exists = Command.failed (duplicate db desk kept copy) in
           if exists then Command.refused "duplicate_script" "This story already has another pending draft"
-          else publish writer desk ~installation ~at ~fits ~mark_effect kept copy)
+          else
+            let recover = desk.actions.current_settings && station.recover_unread_reviews in
+            publish writer desk ~installation ~recover ~at ~fits ~mark_effect kept copy)

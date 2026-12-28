@@ -61,8 +61,12 @@
             </div>
             <button type="button" id="hear" class="btn-primary full" hidden>Unmute Audio</button>
             <div class="listen-bar">
-              <button type="button" id="preview-open" class="btn-secondary" aria-haspopup="dialog" hidden>Free preview</button>
-              <button type="button" id="live-open" class="btn-secondary" aria-haspopup="dialog" hidden>Talk to the station</button>
+              <div class="station-tools">
+                <button type="button" id="preview-open" class="btn-secondary" aria-haspopup="dialog" aria-controls="preview-room" hidden></button>
+                <button type="button" id="preview-open-script" class="btn-secondary" aria-haspopup="dialog" aria-controls="preview-room" hidden></button>
+                <button type="button" id="preview-open-check" class="btn-secondary" aria-haspopup="dialog" aria-controls="preview-room" hidden></button>
+                <button type="button" id="live-open" class="btn-secondary" aria-haspopup="dialog" aria-controls="live-room" hidden></button>
+              </div>
               <button type="button" id="preferred-player" class="btn-secondary" aria-expanded="false" aria-controls="player-panel">
                 <span id="player-caption">Player</span> <span id="player-current">Automatic</span>
               </button>
@@ -375,39 +379,41 @@
       <button type="button" id="live-listener" aria-pressed="true"></button>
       <button type="button" id="live-studio" aria-pressed="false"></button>
     </div>
-    <p id="live-about"></p>
-    <label id="live-topic" hidden>
-      <span id="live-topic-label"></span>
-      <textarea id="live-opening" rows="2" maxlength="160" aria-errormessage="live-call-state"></textarea>
-    </label>
-    <div class="call-state">
-      <strong id="live-call-state" role="status" tabindex="-1"></strong><span id="live-usage"></span>
-    </div>
-    <div id="live-lines" hidden>
-      <div><b id="live-left-name"></b><p id="live-left"></p></div>
-      <div><b id="live-right-name"></b><p id="live-right"></p></div>
-    </div>
-    <section id="live-facts" hidden>
-      <h3 id="live-programme"></h3>
-      <dl>
-        <dt id="live-current-label"></dt><dd id="live-current"></dd>
-        <dt id="live-previous-label"></dt><dd id="live-previous"></dd>
-      </dl>
-    </section>
-    <section id="live-draft" hidden>
-      <h3 id="live-draft-title"></h3>
-      <p id="live-song"></p><p id="live-message"></p>
-      <button class="btn-secondary" type="button" id="live-apply"></button>
-      <small id="live-review" role="status"></small>
-    </section>
-    <footer>
-      <p id="live-fee"></p>
-      <div class="call-controls">
-        <button type="button" id="live-start" class="btn-primary"></button>
-        <button type="button" id="live-mute" class="btn-secondary" aria-pressed="false" hidden></button>
-        <button type="button" id="live-stop" class="btn-primary" hidden></button>
+    <div id="live-body">
+      <p id="live-about"></p>
+      <label id="live-topic" hidden>
+        <span id="live-topic-label"></span>
+        <textarea id="live-opening" rows="2" maxlength="160" aria-errormessage="live-call-state"></textarea>
+      </label>
+      <div class="call-state">
+        <strong id="live-call-state" role="status" tabindex="-1"></strong><span id="live-usage"></span>
       </div>
-    </footer>
+      <div id="live-lines" hidden>
+        <div><b id="live-left-name"></b><p id="live-left"></p></div>
+        <div><b id="live-right-name"></b><p id="live-right"></p></div>
+      </div>
+      <section id="live-facts" hidden>
+        <h3 id="live-programme"></h3>
+        <dl>
+          <dt id="live-current-label"></dt><dd id="live-current"></dd>
+          <dt id="live-previous-label"></dt><dd id="live-previous"></dd>
+        </dl>
+      </section>
+      <section id="live-draft" hidden>
+        <h3 id="live-draft-title"></h3>
+        <p id="live-song"></p><p id="live-message"></p>
+        <button class="btn-secondary" type="button" id="live-apply"></button>
+        <small id="live-review" role="status"></small>
+      </section>
+      <footer>
+        <p id="live-fee"><strong id="live-cost"></strong><span id="live-terms"></span></p>
+        <div class="call-controls">
+          <button type="button" id="live-start" class="btn-primary" aria-describedby="live-fee"></button>
+          <button type="button" id="live-mute" class="btn-secondary" aria-pressed="false" hidden></button>
+          <button type="button" id="live-stop" class="btn-primary" hidden></button>
+        </div>
+      </footer>
+    </div>
   </dialog>
 
   <script src="/listening.js" defer></script>

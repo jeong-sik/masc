@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, expect, it, vi } from 'vitest'
 import { authSession, currentSessionEpoch, resetAuthStateForTests, resourceCache } from '../../core'
 import * as observer from '../../core/observer'
+import { workspaceTargets } from '../../core/auth'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { html } from '../../lib/html'
 import { patchbayPath } from '../../routes/paths'
@@ -194,8 +195,10 @@ it('links a declared page only while the current worker, applied revision and ob
     { kind: 'external', name: 'https://webhook.example.test/', detail: 'Webhook', effect: 'provided' },
   ] }))
   const card = () => within(screen.getByTestId('addon-impact'))
+  const overview = () => within(screen.getByTestId('addon-overview'))
   await screen.findByText('https://webhook.example.test/')
   expect(card().queryByRole('link')).toBeNull()
+  expect(overview().queryByRole('link')).toBeNull()
   const snapshot = resourceCache.peek<LaneAddonsPayload>(LANE_ADDONS_CACHE_KEY)
   if (snapshot?.kind !== 'value' || !snapshot.data.configuration) throw new Error('Missing rack data')
   const config = snapshot.data.configuration
@@ -224,12 +227,27 @@ it('links a declared page only while the current worker, applied revision and ob
   }
   await frame('a', url)
   expect(card().getByRole('link').getAttribute('href')).toBe(url)
+  expect(overview().getByRole('link').getAttribute('href')).toBe(url)
   await frame('a', next)
   expect(card().queryByRole('link')).toBeNull()
+  expect(overview().getByRole('link').getAttribute('href')).toBe(next)
   address = next
   await frame('b', next)
   expect(card().getByRole('link').getAttribute('href')).toBe(next)
   await frame('b', next, 'previous')
   expect(card().queryByRole('link')).toBeNull()
-  expect(requested).toEqual([first, first, first, first, first])
+  expect(overview().queryByRole('link')).toBeNull()
+  address = 'http://127.0.0.1:9012/'
+  await frame('c', address)
+  const direct = overview().getByRole('link')
+  expect(direct.getAttribute('href')).toBe(address)
+  expect(direct.getAttribute('target')).toBe('_blank')
+  expect(direct.getAttribute('rel')).toContain('noopener')
+  await act(async () => {
+    workspaceTargets.value = [{ id: 'default', label: 'Other station', baseUrl: 'https://station.example.test' }]
+  })
+  await frame('d', address)
+  expect(overview().queryByRole('link')).toBeNull()
+  expect(card().queryByRole('link')).toBeNull()
+  expect(requested).toEqual(Array(7).fill(first))
 })

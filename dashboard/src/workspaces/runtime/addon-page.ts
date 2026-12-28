@@ -33,15 +33,20 @@ export interface AddonPageReading {
   readonly address: string
 }
 
-export function AddonPage({ label, address, current }: AddonPageReading & { readonly current: boolean }) {
+export function AddonPage({ label, address, current, shortcut = false }: AddonPageReading & {
+  readonly current: boolean
+  readonly shortcut?: boolean
+}) {
   const url = pageAddress(address)
-  if (!url) return html`<span>페이지 주소를 확인할 수 없습니다.</span>`
+  if (!url) return shortcut ? null : html`<span>페이지 주소를 확인할 수 없습니다.</span>`
   const workspace = workspaceTargets.value.find(item => item.id === activeWorkspaceId.value)
   const direct = workspace !== undefined && !workspace.baseUrl
   const href = current ? pageHref(url, window.location.hostname, direct) : null
   const text = html`<bdi>${address}</bdi>`
-  if (!href) return text
-  return html`<a href=${href} target="_blank" rel="noopener noreferrer" aria-label=${`${label} · ${address}`}>
-    ${text} <span aria-hidden="true">↗</span>
+  if (!href) return shortcut ? null : text
+  return html`<a className=${shortcut ? 'btn-primary la-page-link' : undefined}
+    href=${href} target="_blank" rel="noopener noreferrer" aria-label=${`${label} · ${address}`}>
+    ${shortcut ? html`<bdi>${label}</bdi><small><bdi>${url.host}</bdi></small>` : text}
+    <span aria-hidden="true">↗</span>
   </a>`
 }

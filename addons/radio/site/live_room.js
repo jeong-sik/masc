@@ -64,6 +64,7 @@
 
     function select(duet) {
       studio = duet;
+      part("body").scrollTop = 0;
       clear();
       part("listener").setAttribute("aria-pressed", String(!studio));
       part("studio").setAttribute("aria-pressed", String(studio));
@@ -71,16 +72,17 @@
       put("left-name", studio ? t("AI host", "AI 진행자") : t("You", "나"));
       put("right-name", studio ? t("AI guest", "AI 패널") : t("AI guide", "AI 안내자"));
       put("about", studio
-        ? t("The AI host and guest hear each other. Only you hear the rehearsal. No microphone or broadcast.",
-            "두 AI가 서로의 목소리를 듣고 대화합니다. 이 탭에서만 들리고 마이크와 송출은 꺼져 있어요.")
-        : t("Ask what just played, or dictate a song request and a message. Only you hear the answer.",
-            "“방금 나온 곡이 뭐야?”라고 묻거나 신청곡과 사연을 말해 보세요. 답변은 나만 들어요."));
-      put("fee", studio
-        ? t("Two paid OpenAI Live sessions run until stopped. Your opening line is shared with OpenAI.",
-            "첫 멘트를 OpenAI에 보냅니다. 멈출 때까지 유료 음성 세션 2개가 동시에 실행됩니다.")
-        : t("This tab pauses the radio. OpenAI receives microphone audio and requested programme details. Voice time and backend usage are billed.",
-            "이 탭의 방송을 잠시 멈춥니다. 마이크 음성과 요청한 방송 정보를 OpenAI에 보내며 통화 시간과 도구 사용에 따라 요금이 듭니다."));
-      put("start", studio ? t("Start private rehearsal", "비공개 리허설 시작") : t("Start voice call", "마이크로 대화 시작"));
+        ? t("Listen to two AI voices in this tab. Your microphone stays off and nothing goes on air.",
+            "두 AI의 대화는 이 탭에서만 들려요. 마이크는 쓰지 않아요.")
+        : t("Ask what just played or dictate a song request. This tab pauses the radio while you talk.",
+            "방금 나온 곡을 묻거나 신청곡과 사연을 말해 보세요. 대화 중엔 이 탭의 방송만 멈춰요."));
+      put("cost", t("OpenAI API charges go to the station account", "OpenAI API 요금은 방송국 계정에 청구돼요"));
+      put("terms", studio
+        ? t("Starting sends your opening line to OpenAI. Each AI incurs its own connection time and model usage. End disconnects both.",
+            "시작하면 첫 멘트를 OpenAI로 보내요. 두 AI의 연결 시간과 모델 사용량을 각각 계산해요. 종료하면 둘 다 끊겨요.")
+        : t("Starting sends mic audio and requested programme details to OpenAI. Charges cover connection time and model usage. Muting keeps the meter running. Choose End to disconnect.",
+            "시작하면 내 음성과 요청한 방송 정보를 OpenAI로 보내요. 연결 시간과 모델 사용량에 따라 요금이 붙어요. 음소거 중에도 요금이 나가니 끝나면 종료를 눌러 주세요."));
+      put("start", studio ? t("Start AI rehearsal", "AI 리허설 시작") : t("Start with microphone", "마이크로 대화 시작"));
       const supported = window.isSecureContext && window.RTCPeerConnection && window.AudioContext &&
         window.RadioLivePeer && window.RadioLiveAudio && window.RadioLiveTools &&
         (studio || navigator.mediaDevices?.getUserMedia);
@@ -192,9 +194,9 @@
       if (availability !== "ready" || preview?.active() || !target || call || dialog.open) return;
       window.RadioListening?.closePanel();
       put("channel", target.name);
-      put("title", t("Talk to the station", "라디오와 대화"));
+      put("title", button.textContent);
       put("dismiss", t("Close", "닫기"));
-      put("listener", t("Listener", "청취자"));
+      put("listener", t("Talk to AI", "내가 말하기"));
       put("studio", t("AI rehearsal", "AI 리허설"));
       put("topic-label", t("Host’s opening line", "진행자의 첫 멘트"));
       part("opening").placeholder = t("What do you put on when you cook?", "집에서 요리할 때 어떤 음악을 틀어요?");
@@ -228,7 +230,7 @@
       call.mute(muted);
       part("mute").setAttribute("aria-pressed", String(muted));
       put("mute", muted ? t("Unmute mic", "마이크 켜기") : t("Mute mic", "마이크 끄기"));
-      status("connected", muted ? t("Microphone muted", "마이크 꺼짐") : t("Microphone on", "마이크 켜짐"));
+      status("connected", muted ? t("Muted · still connected", "음소거 · 연결 유지 중") : t("Microphone on", "마이크 켜짐"));
     });
     part("apply").addEventListener("click", () => {
       if (!draft || reading || draft.channel !== channel()) return;
@@ -251,7 +253,7 @@
         availability = state;
         target = next;
         button.hidden = !next || state !== "ready";
-        button.textContent = t("Voice call · Paid", "라디오와 대화 · 유료");
+        button.textContent = t("AI voice", "AI 음성 대화");
         preview?.configure(state, next);
       },
       busy: () => Boolean(call || preview?.busy()),

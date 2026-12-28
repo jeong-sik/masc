@@ -2032,6 +2032,9 @@ export function AddonsTab(props: WorkspaceViewProps) {
         <${AddonOverview} module=${selectedModule} rack=${rack} rows=${rows} stale=${!!rackError}
           title=${workerName} settings=${settingsFirst} actions=${!rackError && selectedInstance && html`
             <div className="la-toolbar">
+              ${serving && pages.map(({ label, address }, index) => html`
+                <${AddonPage} key=${JSON.stringify([address, index])} label=${label} address=${address} current shortcut />
+              `)}
               ${musicStudioAddress !== undefined && html`
                 <button type="button" className="btn-primary" onClick=${() => props.onNavigate(musicStudioPath(musicStudioAddress))}>Music Studio 열기</button>
               `}

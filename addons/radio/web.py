@@ -284,8 +284,18 @@ def site_files() -> dict[str, bytes]:
     return {name: body for name, _ in STATIC_FILES.values() if (body := _read_static_safe(name))}
 
 
+LOOPBACK = "127.0.0.1"
+HTTP_PORT = 80
+
+
+def _receiver_origin(port: int) -> str:
+    return f"http://{LOOPBACK}" if port == HTTP_PORT else f"http://{LOOPBACK}:{port}"
+
+
 def _normalize_origin(value: str) -> str:
-    return value.strip().lower().rstrip("/")
+    origin = value.strip().lower().rstrip("/")
+    # Browsers serialize the default port without its number.
+    return _receiver_origin(HTTP_PORT) if origin == f"http://{LOOPBACK}:{HTTP_PORT}" else origin
 
 
 def build_app(
@@ -379,17 +389,17 @@ def build_app(
 
     spotify_active = bool(local_only and spotify is not None)
     parsed_allowed = urlsplit(origin_norm)
-    local_live = local_only and parsed_allowed.hostname in ("127.0.0.1", "::1", "localhost")
+    local_live = local_only and parsed_allowed.hostname in (LOOPBACK, "::1", "localhost")
     allowed_hosts: set[str] = set()
     if parsed_allowed.netloc:
         allowed_hosts.add(parsed_allowed.netloc.lower())
         if parsed_allowed.port is None and parsed_allowed.hostname:
-            default_port = 443 if parsed_allowed.scheme == "https" else 80
+            default_port = 443 if parsed_allowed.scheme == "https" else HTTP_PORT
             host_fmt = f"[{parsed_allowed.hostname}]" if ":" in parsed_allowed.hostname else parsed_allowed.hostname
             allowed_hosts.add(f"{host_fmt.lower()}:{default_port}")
         if local_only:
             port_part = f":{parsed_allowed.port}" if parsed_allowed.port else ""
-            for alias in ("127.0.0.1", "localhost", "[::1]"):
+            for alias in (LOOPBACK, "localhost", "[::1]"):
                 allowed_hosts.add(f"{alias}{port_part}")
     req_limiter = RateLimiter(limit=10, window_seconds=60.0)
     react_limiter = RateLimiter(limit=30, window_seconds=60.0)
@@ -583,7 +593,7 @@ def build_app(
         return resp
 
     def direct_receiver(request: web.Request) -> bool:
-        return (local_live and request.remote in ("127.0.0.1", "::1")
+        return (local_live and request.remote in (LOOPBACK, "::1")
                 and not any(name in request.headers for name in (
                     "Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "CF-Connecting-IP",
                 )))
@@ -1920,11 +1930,12 @@ async def start_web_servers(
     runners: list[web.AppRunner] = []
     interval_checks = IntervalChecks()
     try:
-        parsed_origin = urlsplit(_normalize_origin(origin))
+        primary_origin = _normalize_origin(origin)
+        parsed_origin = urlsplit(primary_origin)
         primary_app = build_app(
             store, config, search, air,
             allowed_origin=origin,
-            local_only=parsed_origin.hostname in ("127.0.0.1", "localhost", "::1"),
+            local_only=parsed_origin.hostname in (LOOPBACK, "localhost", "::1"),
             hub=hub,
             apple_token_file=apple_token_file,
             spotify=spotify,
@@ -1935,11 +1946,14 @@ async def start_web_servers(
         primary_runner = web.AppRunner(primary_app, access_log=None, auto_decompress=False)
         await primary_runner.setup()
         runners.append(primary_runner)
-        await web.TCPSite(primary_runner, "127.0.0.1", port).start()
+        await web.TCPSite(primary_runner, LOOPBACK, port).start()
         LOG.info("Radio web receiver listening on 127.0.0.1:%d (origin=%s)", port, origin)
 
+        # A loopback bind alone is insufficient. Writes require the browser's
+        # exact Origin, and a public relay can use this same listener.
+        direct = primary_origin if port and primary_origin == _receiver_origin(port) else None
         if local_port and local_port != port:
-            local_origin = f"http://127.0.0.1:{local_port}"
+            local_origin = _receiver_origin(local_port)
             local_app = build_app(
                 store, config, search, air,
                 allowed_origin=local_origin,
@@ -1954,8 +1968,11 @@ async def start_web_servers(
             local_runner = web.AppRunner(local_app, access_log=None, auto_decompress=False)
             await local_runner.setup()
             runners.append(local_runner)
-            await web.TCPSite(local_runner, "127.0.0.1", local_port).start()
+            await web.TCPSite(local_runner, LOOPBACK, local_port).start()
+            direct = local_origin
             LOG.info("Radio local web mirror listening on 127.0.0.1:%d", local_port)
+        if receiver is not None and direct is not None:
+            receiver.local_page = direct + "/"
     except BaseException:
         try:
             for r in reversed(runners):
@@ -1965,6 +1982,8 @@ async def start_web_servers(
         raise
 
     async def shutdown():
+        if receiver is not None:
+            receiver.local_page = None
         try:
             for r in reversed(runners):
                 await r.cleanup()

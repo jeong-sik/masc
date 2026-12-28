@@ -810,27 +810,34 @@ and consent. A new receipt and independent review are required. Listener request
 
 ## Private voice on the local receiver
 
-On the Mac running the station, open its loopback receiver in a browser.
-Use the numeric `http://127.0.0.1:<local-port>` mirror when the primary
-origin is a public address. Keep this mirror private to the operator.
-The public receiver and proxied requests do not offer the preview or
-calls. No new service, ESP32 board or frontend API key is needed.
+On the Mac running the station, open the local MASC Dashboard. Choose
+**Lanes → Add-on → Radio · 라디오 방송국 → 이 기기에서 라디오 열기**.
+The shortcut opens the running receiver in a new tab. The address also
+appears under **기능과 연결 → 페이지**. A remote dashboard shows the
+address as text. Open it on the station computer.
 
-### Try the receiver without a key
+The worker reports `receiver_url` on `radio/air` once the local HTTP
+listener is bound. Use `--local-port` for the numeric loopback mirror if
+the primary origin is public. Without a mirror the primary origin must
+match `http://127.0.0.1:<web-port>`. The public receiver and proxied
+requests do not offer the local tools or AI voice. No new service,
+ESP32 board or frontend API key is needed.
 
-On the direct Python receiver, pick a channel and open **Free preview**.
-The preview never opens the microphone or sends a Live offer.
+### Use the station without an API key
 
-- **Songs** reads the station clock. Choose the current or previous song,
+Pick a channel. The three buttons below the volume control open separate
+tools. They use neither the microphone nor the OpenAI API.
+
+- **Songs & requests** reads the station clock. Choose the current or previous song,
   edit the title and message, then select **Review in request form**. Review
   or replace an existing draft there. Only **Send request** submits it.
   Use **Refresh** to check the channel again. A failed lookup or a reading
   prevents moving a draft.
-- **Rehearse** lets you edit a host line and a guest line. Step through them
+- **Read script** lets you edit a host line and a guest line. Step through them
   or choose **Listen on device**. The receiver uses only built-in voices
   for its language, reusing one voice if that is all the browser offers.
   Listening pauses this tab's radio. Hiding the tab stops the voices.
-- **Device** reports whether the private settings file is missing, unreadable
+- **Device check** reports whether the private settings file is missing, unreadable
   or parsed. **Check audio** sends a generated signal through the browser's
   audio stream and reads it back without a speaker or network connection.
   **Check connection** creates two WebRTC peers in the same tab. They share
@@ -845,7 +852,7 @@ The preview never opens the microphone or sends a Live offer.
   connections. Neither check tests microphone permission, speaker output,
   external routing or account access.
 
-### Enable paid calls
+### Enable AI voice
 
 To opt in, save `openai-live.toml` in the station's external `--data-dir`.
 Use a private file owned by the worker account with mode `0600`. The file
@@ -856,9 +863,10 @@ private key. Keep the file outside source control, published packages and
 browser storage. Reload the local page after changing it. Remove it to
 disable new calls. End existing calls in the browser.
 
-1. Choose the channel and **Voice call · Paid**. Opening the panel does
-   not request microphone access or start a paid call.
-2. Choose **Listener** and start a call. Use headphones. This tab stops
+1. Choose the channel and **AI voice**. Opening the panel or switching
+   modes does not request microphone access or create a Live session.
+   Read the cost and data sharing details beside the start button.
+2. Choose **Talk to AI** and **Start with microphone**. Use headphones. This tab stops
    playing the station while talking. The microphone goes to OpenAI. Ask
    what is on air or what played before it. The answer follows the station
    clock, so a buffered player can still be finishing the preceding song.
@@ -924,9 +932,10 @@ returns 404 (`receipt_not_found`) without creating anything.
 
 ### Voice sessions and costs
 
-The start buttons inside **Voice call · Paid** use paid [OpenAI Live](https://developers.openai.com/api/docs/guides/live)
-sessions. Voice time accumulates per session. Listener tools can incur
-additional Responses charges. Muting the mic keeps the session open.
+Starting **AI voice** uses the station's OpenAI API account.
+[Voice time and backend usage](https://developers.openai.com/api/docs/guides/voice-latency-cost)
+are billed separately. **Talk to AI** opens one voice session and **AI
+rehearsal** opens two. Muting the mic keeps the session open.
 Stop the call before leaving the tab. Hiding the tab ends the call too.
 An incomplete close leaves final usage unknown. The tab never reconnects
 automatically. The station does not save captions, audio or offers from

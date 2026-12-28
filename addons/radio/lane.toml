@@ -1,6 +1,6 @@
 id = "radio"
 revision = "0.2.0"
-title = "Multi-channel multimedia broadcast station"
+title = "Radio · 라디오 방송국"
 ui_category = "voice_media"
 runtime = "host_process"
 contributions = ["observe"]
@@ -67,7 +67,8 @@ lanes = ["radio/requests"]
 max_reply_bytes = 524288
 
 [interface]
-presentation = '''{"description":"여러 채널의 방송 편성과 출연자, 송출 상태를 확인합니다.","readings":[
+presentation = '''{"description":"방송을 듣고 신청곡과 사연을 보냅니다. 채널별 편성과 송출 상태를 확인합니다.","readings":[
+  {"lane_id":"radio/air","path":["receiver_url"],"label":"이 기기에서 라디오 열기","format":"url"},
   {"lane_id":"radio/air","path":["mode"],"label":"Mode","format":"text"},
   {"lane_id":"radio/air","path":["channels_active"],"label":"Active channels","format":"number"},
   {"lane_id":"radio/air","path":["playing_segments"],"label":"On air","format":"number"},

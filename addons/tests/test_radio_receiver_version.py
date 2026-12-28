@@ -2,13 +2,17 @@
 from __future__ import annotations
 
 import asyncio
+import importlib.util
+import json
 import os
 from pathlib import Path
 import shutil
 import sys
 import tempfile
 import time
+import tomllib
 from types import ModuleType
+from typing import TYPE_CHECKING
 import unittest
 from unittest.mock import patch
 
@@ -21,7 +25,7 @@ from receiver_version import (CODE_HEADER, FORWARDS, MAX_MODULE_NAME, MODULES_HE
 RADIO = Path(__file__).resolve().parents[1] / "radio"
 NOW = 1797210000.0
 
-try:
+if TYPE_CHECKING or importlib.util.find_spec("aiohttp") is not None:
     from aiohttp import ClientSession, ServerDisconnectedError, TCPConnector
     from aiohttp.test_utils import TestClient, TestServer, unused_port
     from air import AirEngine
@@ -34,9 +38,7 @@ try:
     from web import STATIC_FILES, build_app, site_files, start_web_servers
     import worker as radio_worker
     from worker import RadioWorker
-except ModuleNotFoundError as exc:
-    if exc.name != "aiohttp":
-        raise
+else:
     TestClient = None
 
 
@@ -186,6 +188,51 @@ class StationCase(unittest.IsolatedAsyncioTestCase):
 
 @unittest.skipIf(TestClient is None, "aiohttp required")
 class LiveReportTests(StationCase):
+    async def test_station_page_follows_the_bound_private_receiver(self):
+        package = tomllib.loads((RADIO / "lane.toml").read_text(encoding="utf-8"))
+        presentation = json.loads(package["interface"]["presentation"])
+        page_spec, = (spec for spec in presentation["readings"] if spec["format"] == "url")
+        search = TrackSearcher(self.store, allow_youtube=False)
+        watch = ReceiverWatch(RADIO)
+        self.worker = RadioWorker(self.store, self.config, search, self.air, receiver=watch)
+        self.assertNotIn("receiver_url", self.card())
+        async with ClientSession() as session:
+            for mirror in (False, True):
+                port = unused_port()
+                local = unused_port() if mirror else None
+                while local == port:
+                    local = unused_port()
+                origin = "https://radio.example" if mirror else f"http://127.0.0.1:{port}"
+                close = await start_web_servers(self.store, self.config, search, self.air,
+                                                port=port, origin=origin, local_port=local, receiver=watch)
+                try:
+                    row = self.worker.snapshot({"binding": {}, "sources": []})["rows"][0]
+                    self.assertEqual(row["lane_id"], page_spec["lane_id"])
+                    url = row["fields"][page_spec["path"][0]]
+                    self.assertEqual(url, f"http://127.0.0.1:{local or port}/")
+                    async with session.get(url) as page:
+                        self.assertEqual(page.status, 200)
+                        self.assertEqual(page.content_type, "text/html")
+                    async with session.get(url + "station") as station:
+                        self.assertEqual((await station.json())["capabilities"]["live_voice"], "preview")
+                    async with session.get(url + "live/context?ch=main") as context:
+                        self.assertEqual(context.status, 200)
+                finally:
+                    await close()
+                self.assertNotIn("receiver_url", self.card())
+
+    async def test_no_shortcut_for_a_public_or_mismatched_origin(self):
+        search = TrackSearcher(self.store, allow_youtube=False)
+        watch = ReceiverWatch(RADIO)
+        self.worker = RadioWorker(self.store, self.config, search, self.air, receiver=watch)
+        for origin in ("https://radio.example", "http://127.0.0.1:1"):
+            close = await start_web_servers(self.store, self.config, search, self.air,
+                                            port=unused_port(), origin=origin, receiver=watch)
+            try:
+                self.assertNotIn("receiver_url", self.card())
+            finally:
+                await close()
+
     async def test_a_receiver_from_this_package_reads_the_same_on_the_operator_card(self):
         await self.publish(RADIO)
         self.assertEqual((self.card()["receiver_site"], self.card()["receiver_code"]), ("unseen", "unseen"))

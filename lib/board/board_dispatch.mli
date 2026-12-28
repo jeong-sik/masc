@@ -244,6 +244,7 @@ val preview_direct_recipients :
 
 val create_post_with_unresolved :
   ?confirmed_direct_targets:Board.Agent_id.t list ->
+  ?submission:Board.Direct_submission.t ->
   author:string ->
   content:string ->
   ?title:string ->

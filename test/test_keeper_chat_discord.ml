@@ -1734,6 +1734,27 @@ let test_checkpoint_respects_keeper_pins () =
   check (list (list string)) "only the current Keeper's file, once" [["atlas.txt"]] !posted
 ;;
 
+let test_upload_caption_boundary () =
+  let module Media = Masc.Keeper_chat_discord_media in
+  let module Rest = Discord_rest_client in
+  with_saved_media @@ fun ~base_path ~store:_ ~save ->
+  Eio_main.run @@ fun _ ->
+  let filename = "report.txt" and media_type = "text/plain" and body = "table" in
+  let id = save Model_generated filename media_type body in
+  let media = Media.create ~destination:{ base_path; keeper_name = "atlas" } () in
+  let before = String.make (Rest.upload_description_limit - 1) 'x' in
+  let caption = Some (before ^ "\u{1112}\u{1161}\u{11ab}") in
+  Media.attachment media ~attachment_id:(sha256_of id) ~caption;
+  match Media.finish media ~reply_to_message_id:None with
+  | [Upload (file, [])] ->
+    check (option string) "the description ends before the syllable" (Some before) file.description;
+    let expected = Rest.upload_metadata ~filename ~media_type ~description:before
+      (String.length body) in
+    check bool "the prepared request carries the same description" true
+      (expected = Ok (Rest.metadata_of_upload file.upload))
+  | _ -> fail "expected one prepared upload"
+;;
+
 let test_uploads_resolve_at_the_keeper_boundary () =
   let module E = Masc.Keeper_chat_events in
   let module Rest = Discord_rest_client in
@@ -3563,6 +3584,8 @@ let () =
             test_generated_labels_and_metadata
         ; test_case "generated files stay scoped to the Keeper" `Quick
             test_uploads_resolve_at_the_keeper_boundary
+        ; test_case "file description keeps the last complete syllable" `Quick
+            test_upload_caption_boundary
         ; test_case "checkpoint uploads honor Keeper pins" `Quick test_checkpoint_respects_keeper_pins
         ; test_case "rich-only original reply reports delivery failure" `Quick
             test_rich_only_reply_reports_delivery_failure

@@ -223,6 +223,11 @@ let test_keepers_roster_and_named_row_live_roundtrip () =
     (Config_dir_resolver.keeper_toml_path_for_base_path ~base_path "delta")
     "[keeper]\ninstructions = \"Missing sandbox profile\"\n";
   ignore (seed_persisted_snapshot ~config "delta");
+  (* 4. The profile itself is readable even though its endpoint is missing. *)
+  write_file
+    (Config_dir_resolver.keeper_toml_path_for_base_path ~base_path "remote")
+    "[keeper]\nactivation_mode = \"on_demand\"\nsandbox_profile = \"remote_ssh\"\ninstructions = \"No endpoint\"\n";
+  ignore (seed_persisted_snapshot ~config "remote");
   (* Full roster read via Wire_keepers_roster.dashboard_keepers_path *)
   let roster_json =
     exec_get_path ~config ~observer_instance_id:owner
@@ -237,8 +242,9 @@ let test_keepers_roster_and_named_row_live_roundtrip () =
     (List.map (fun (k : Wire_keepers_roster.keeper_summary) -> k.name) roster.keepers);
   Alcotest.(check (list string)) "declared keeper names" [ "gamma" ]
     (List.map (fun (d : Wire_keepers_roster.declared_keeper) -> d.name) roster.declared);
-  Alcotest.(check (list string)) "unreadable keeper names" [ "delta" ]
-    (List.map (fun (u : Wire_keepers_roster.unreadable_keeper) -> u.name) roster.unreadable);
+  Alcotest.(check (list string)) "unreadable keeper names" [ "delta"; "remote" ]
+    (List.map (fun (u : Wire_keepers_roster.unreadable_keeper) -> u.name) roster.unreadable
+     |> List.sort String.compare);
   let alpha = List.hd roster.keepers in
   Alcotest.(check (option string)) "alpha group" (Some "ops") alpha.group;
   (match Masc_tui_core.Observed.to_option alpha.context with
@@ -259,13 +265,15 @@ let test_keepers_roster_and_named_row_live_roundtrip () =
     | None -> Alcotest.fail "missing roster extras"
     | Some extras -> extras
   in
-  Alcotest.(check (option int)) "roster_total = 3" (Some 3) extras.roster_total;
+  Alcotest.(check (option int)) "roster_total = 4" (Some 4) extras.roster_total;
   Alcotest.(check bool) "roster_truncated = false" false extras.roster_truncated;
   Alcotest.(check bool) "alpha sandbox_profile = docker" true
     (List.assoc_opt "alpha" extras.sandbox_profiles
      = Some Wire_keepers_roster.Profile_docker);
-  Alcotest.(check bool) "unreadable delta retains its persisted sandbox profile"
-    true (List.mem_assoc "delta" extras.sandbox_profiles);
+  Alcotest.(check bool) "no sandbox borrowed from a snapshot when the declaration omits it"
+    false (List.mem_assoc "delta" extras.sandbox_profiles);
+  Alcotest.(check bool) "an incomplete endpoint does not erase the declared SSH profile"
+    true (List.assoc_opt "remote" extras.sandbox_profiles = Some Wire_keepers_roster.Profile_remote_ssh);
   (* Named single-row reads via Wire_keepers_roster.dashboard_keeper_row_path *)
   let decode_named keeper =
     let json =
@@ -284,15 +292,20 @@ let test_keepers_roster_and_named_row_live_roundtrip () =
    | Wire_keepers_roster.Unreadable _ | Wire_keepers_roster.Declared_only _ | Wire_keepers_roster.Not_listed ->
        Alcotest.fail "expected Listed for alpha");
   (match fst (decode_named "gamma") with
-   | Wire_keepers_roster.Declared_only d ->
+   | Wire_keepers_roster.Declared_only (d, _) ->
        Alcotest.(check string) "named gamma" "gamma" d.name
    | Wire_keepers_roster.Listed _ | Wire_keepers_roster.Unreadable _ | Wire_keepers_roster.Not_listed ->
        Alcotest.fail "expected Declared_only for gamma");
-  (match fst (decode_named "delta") with
-   | Wire_keepers_roster.Unreadable u ->
-       Alcotest.(check string) "named delta" "delta" u.name
-   | Wire_keepers_roster.Listed _ | Wire_keepers_roster.Declared_only _ | Wire_keepers_roster.Not_listed ->
-       Alcotest.fail "expected Unreadable for delta");
+  List.iter
+    (fun name ->
+      match fst (decode_named name) with
+      | Wire_keepers_roster.Unreadable (u, row_extras) ->
+          Alcotest.(check string) "same unreadable Keeper" name u.name;
+          Alcotest.(check bool) ("same profile on refresh for " ^ name) true
+            (row_extras.sandbox_profile = List.assoc_opt name extras.sandbox_profiles)
+      | Wire_keepers_roster.Listed _ | Wire_keepers_roster.Declared_only _ | Wire_keepers_roster.Not_listed ->
+          Alcotest.failf "expected Unreadable for %s" name)
+    [ "delta"; "remote" ];
   (match fst (decode_named "no-such-keeper") with
    | Wire_keepers_roster.Not_listed -> ()
    | Wire_keepers_roster.Listed _ | Wire_keepers_roster.Declared_only _ | Wire_keepers_roster.Unreadable _ ->

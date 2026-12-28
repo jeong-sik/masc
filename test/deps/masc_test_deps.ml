@@ -801,6 +801,27 @@ let source_path rel =
   validate_source_relpath rel;
   Filename.concat (find_project_root ()) rel
 
+(* The runtime.toml that ships has no model. This is it once somebody connected
+   Claude Code. *)
+let with_a_model shipped =
+  let naming_the_default =
+    String.split_on_char '\n' shipped
+    |> List.concat_map (function
+      | "[runtime]" as table -> [ table; {|default = "main"|} ]
+      | line -> [ line ])
+    |> String.concat "\n"
+  in
+  naming_the_default
+  ^ {|
+[providers.claude-code]
+protocol = "claude-code"
+command = "claude"
+max-concurrent = 2
+
+[runtime.orders.main]
+steps = [{ service = "claude-code", model = "claude-opus-5-6", effort = "high" }]
+|}
+
 let read_file path =
   try
     let ic = open_in path in

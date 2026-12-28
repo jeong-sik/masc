@@ -14,13 +14,17 @@ export interface Trouble {
    * job, `jobs` about the internal jobs that need something, `waiting` about those that only wait for the default order.
    */
   readonly about: 'halt' | 'keepers' | 'unassigned' | 'jobs' | 'waiting'
-  /** `rest` may pass without anybody's help, `bad` waits for a person. */
-  readonly tone: 'rest' | 'bad'
+  /** `rest` may pass without anybody's help, `bad` waits for a person. `new` is a workspace where nothing has gone wrong and nothing is set up. */
+  readonly tone: 'new' | 'rest' | 'bad'
   readonly says: string
 }
 
-function haltWords(halt: Halt): string {
+function haltWords(halt: Halt, { services }: ModelSettings): string {
   switch (halt.kind) {
+    case 'no_model':
+      return services.length === 0
+        ? say('아직 모델이 없습니다. 구독이나 API 키를 하나 연결하면 Keeper가 응답합니다.', 'There is no model yet. Connect a subscription or an API key, and your Keepers can answer.')
+        : say('아직 모델 순서가 없습니다. 하나 만들면 Keeper가 응답합니다.', 'There is no model order yet. Make one, and your Keepers can answer.')
     case 'refused':
       return say('서버가 이 설정을 받지 않아서 Keeper가 응답하지 않습니다.', 'The server refuses these settings, so no Keeper answers.')
     case 'unread':
@@ -46,7 +50,7 @@ export function troublesOf(settings: ModelSettings): readonly Trouble[] {
   const undone = halt === null ? countToSettle(settings) : 0
   const waiting = halt === null ? countWaiting(settings) : 0
   const troubles: Trouble[] = []
-  if (halt !== null) troubles.push({ about: 'halt', tone: 'bad', says: haltWords(halt) })
+  if (halt !== null) troubles.push({ about: 'halt', tone: halt.kind === 'no_model' ? 'new' : 'bad', says: haltWords(halt, settings) })
   if (stuck > 0) {
     troubles.push({ about: 'keepers', tone: 'bad', says: say(
       `Keeper ${all}명 가운데 ${stuck}명은 지금 응답할 수 없습니다.`,

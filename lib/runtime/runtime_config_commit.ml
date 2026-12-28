@@ -85,27 +85,33 @@ let notify_config_commit_observers ~runtime_config_path =
   List.iter run (Atomic.get extra_config_commit_observers)
 ;;
 
-let commit_config_text_locked_attempt
-    ?catalog
-    ?(replace_file = Fs_compat.save_file_atomic_strict_staged)
-    ?called
-    ?order_names
-    ?key_files
-    ~runtime_config_path:path
+(* Nothing runs, and nothing starts with this text. *)
+let write_without_a_model ~replace_file ~observation ~path content =
+  let exact_output_registry = Exact_output_registry_unpublished { reason = None } in
+  match replace_file path content with
+  | Ok () ->
+    Runtime.note_config_text_visible ();
+    Ok
+      (Runtime_config_projection.committed_receipt ~observation ~durability:Durable ~exact_output_registry)
+  | Error (failure : Fs_compat.atomic_replace_failure) ->
+    let replacement_visible =
+      match failure.stage with
+      | Fs_compat.Before_rename -> false
+      | Fs_compat.After_rename -> true
+    in
+    if replacement_visible then Runtime.note_config_text_visible ();
+    runtime_config_atomic_failure ~replacement_visible ~observation ~exact_output_registry failure
+;;
+
+let write_and_run
+    ~check_catalog
+    ~replace_file
+    ~observation
+    ~path
+    ~loaded
+    ~exact_output_lanes
     content
   =
-  let check_catalog () =
-    match catalog with
-    | Some captured when not (Llm_provider.Catalog_snapshot.is_current captured) ->
-      Error (Config_commit_refused "The model catalog changed during the edit. Read it again.")
-    | None | Some _ -> Ok ()
-  in
-  let* () = check_catalog () in
-  let observation = config_observation ~path content in
-  let* (loaded : Runtime_config_load.materialized_config), exact_output_lanes =
-    Runtime_config_check.validate_save_text ~config_path:path ?called ?order_names ?key_files content
-    |> Result.map_error (fun detail -> Config_commit_refused detail)
-  in
   let previous_view = Runtime_exact_output_publication.exact_output_report_view () in
   (* Every branch below that leaves the new text visible ends here, with the
      registry settled. What waits for models reads that registry, so the wait
@@ -207,6 +213,34 @@ let commit_config_text_locked_attempt
        |> Result.map committed)
 ;;
 
+let commit_config_text_locked_attempt
+    ?catalog
+    ?(replace_file = Fs_compat.save_file_atomic_strict_staged)
+    ?called
+    ?order_names
+    ?key_files
+    ~runtime_config_path:path
+    content
+  =
+  let check_catalog () =
+    match catalog with
+    | Some captured when not (Llm_provider.Catalog_snapshot.is_current captured) ->
+      Error (Config_commit_refused "The model catalog changed during the edit. Read it again.")
+    | None | Some _ -> Ok ()
+  in
+  let* () = check_catalog () in
+  let observation = config_observation ~path content in
+  let* checked =
+    Runtime_config_check.validate_save_text ~config_path:path ?called ?order_names ?key_files content
+    |> Result.map_error (fun detail -> Config_commit_refused detail)
+  in
+  match checked with
+  | Runtime_config_check.No_model_yet ->
+    let* () = check_catalog () in
+    write_without_a_model ~replace_file ~observation ~path content
+  | Loads (loaded, exact_output_lanes) ->
+    write_and_run ~check_catalog ~replace_file ~observation ~path ~loaded ~exact_output_lanes content
+;;
 
 (* A failed commit can still have replaced the file (an atomic rename that
    lands before a later stage fails), so every attempt is reported. *)
@@ -348,19 +382,30 @@ let edit_config_text_if_changed ?runtime_config_path edit =
   | `Committed receipt -> Ok (Config_text_committed (Runtime_config_projection.attach_lock_warnings locked.Runtime_config_file.warnings receipt))
 ;;
 
+type prepared =
+  | Nothing_to_run
+  | To_run of
+      { loaded : Runtime_config_load.materialized_config
+      ; lanes : Runtime_schema.exact_output_lane_decl list
+      ; plan : Runtime_exact_output_publication.exact_output_commit_plan
+      }
+
 let prepare_config_text ?runtime_config_path ?called ?order_names ?key_files content =
   let* path = Runtime_config_file.runtime_config_path_result ?runtime_config_path () in
-  let* (loaded : Runtime_config_load.materialized_config), exact_output_lanes =
+  let* checked =
     Runtime_config_check.validate_save_text ~config_path:path ?called ?order_names ?key_files content
   in
-  let* plan =
-    Runtime_exact_output_publication.plan_exact_output_commit
-      ~config_path:path
-      ~runtimes:loaded.Runtime_config_load.runtimes
-      ~turned_off_ids:loaded.Runtime_config_load.turned_off_ids
-      ~lanes:exact_output_lanes
-  in
-  Ok (loaded, exact_output_lanes, plan)
+  match checked with
+  | Runtime_config_check.No_model_yet -> Ok Nothing_to_run
+  | Loads (loaded, lanes) ->
+    let+ plan =
+      Runtime_exact_output_publication.plan_exact_output_commit
+        ~config_path:path
+        ~runtimes:loaded.Runtime_config_load.runtimes
+        ~turned_off_ids:loaded.Runtime_config_load.turned_off_ids
+        ~lanes
+    in
+    To_run { loaded; lanes; plan }
 ;;
 
 let validate_config_text ?runtime_config_path ?called ?key_files content =
@@ -380,11 +425,11 @@ let unapplied_exact_lanes = function
 (* The preview judges the edited text alone: its runtimes, gaps and
    turned-off bindings, not the loaded file's. *)
 let preview_config_text ?runtime_config_path content =
-  let* (loaded : Runtime_config_load.materialized_config), lanes, plan =
-    prepare_config_text ?runtime_config_path content
-  in
-  let warnings =
-    match plan with
+  let+ prepared = prepare_config_text ?runtime_config_path content in
+  match prepared with
+  | Nothing_to_run -> []
+  | To_run { loaded; lanes; plan } ->
+    (match plan with
     | Runtime_exact_output_publication.Commit_with_registry { prepared; application = Exact_output_registry_replaced; gaps } ->
       (match Runtime_exact_output_registry.replacement_candidate prepared with
        | None -> []
@@ -404,9 +449,7 @@ let preview_config_text ?runtime_config_path content =
          (match first.left_out ~runtimes:loaded.Runtime_config_load.runtimes ~turned_off_ids:loaded.Runtime_config_load.turned_off_ids ~lanes with
           | Ok left_out -> left_out
           | Error reason ->
-            unapplied_exact_lanes (Exact_output_registry_unpublished { reason = Some reason })))
-  in
-  Ok warnings
+            unapplied_exact_lanes (Exact_output_registry_unpublished { reason = Some reason }))))
 ;;
 
 module For_testing = struct

@@ -13,10 +13,15 @@ val undeclared_seats :
   Runtime_config_error.exact_lane_cli_slot_seats_undeclared list
 
 val parse_and_validate_config_text :
-  config_path:string -> ?called:string -> ?order_names:(string * string) list -> string ->
+  config_path:string -> ?called:string -> string ->
   (Runtime_config_load.materialized_config * Runtime_schema.exact_output_lane_decl list, string) result
+
+type checked =
+  | Loads of Runtime_config_load.materialized_config * Runtime_schema.exact_output_lane_decl list
+  | No_model_yet
+      (** There is nothing to run, before the save as after it
+          ({!Runtime_schema.has_no_model_yet}). *)
 
 val validate_save_text :
   config_path:string -> ?called:string -> ?order_names:(string * string) list ->
-  ?key_files:key_files -> string ->
-  (Runtime_config_load.materialized_config * Runtime_schema.exact_output_lane_decl list, string) result
+  ?key_files:key_files -> string -> (checked, string) result

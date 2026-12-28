@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { makeAccount, makeCall, makeKeeper, makeOrder, makeService, makeSettings, makeStep } from '../../test-support/model-settings'
-import type { ModelAccount, ModelService, ModelStanding } from './model-types'
+import type { ModelAccount, ModelService, ModelSettings, ModelStanding } from './model-types'
 import { accountFor, accountWords, askedOf, outlookOf, stepState } from './standing-words'
 
 const NOW = 1_000
@@ -75,13 +75,15 @@ it('promises an answer only of an account that is ready', () => {
   expect(called({ state: 'UNVERIFIED', cause: null, until: null })).toBe('answers')
 })
 
-it('says that nothing calls an account only when the server runs the settings that would', () => {
+it('says that nothing calls an account unless the server has yet to read the settings that might', () => {
   const account = makeAccount('a', 0, { standing: null })
   const codex = makeService('codex', [account])
-  const words = (running: boolean) =>
-    accountWords(makeSettings({ running, services: [codex], keepers: [makeKeeper('planner', null)] }), codex, account, NOW).ko
-  expect(words(true)).toBe('호출하는 곳이 없습니다')
-  expect(words(false)).toBe('상태를 모릅니다')
+  const words = (file: Pick<ModelSettings, 'running' | 'changedRevision'>) =>
+    accountWords(makeSettings({ ...file, services: [codex], keepers: [makeKeeper('planner', null)] }), codex, account, NOW).ko
+  expect(words({ running: true, changedRevision: null })).toBe('호출하는 곳이 없습니다')
+  expect(words({ running: false, changedRevision: 'r2' })).toBe('상태를 모릅니다')
+  // No order is made yet.
+  expect(words({ running: false, changedRevision: null })).toBe('호출하는 곳이 없습니다')
 })
 
 it('asks for a login only of a client on a subscription, and for a key elsewhere', () => {

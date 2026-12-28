@@ -228,6 +228,7 @@ let last ~clock (keeper : keeper) =
           ])
 
 let halted : Models_rows.halt -> Models_sentence.t = function
+  | No_model -> on_no_order
   | Not_read_yet ->
       urgent ~ko:"서버가 설정 파일을 아직 불러오지 않아 응답하지 않습니다."
         ~en:"Cannot respond: the server has not loaded the settings file yet."

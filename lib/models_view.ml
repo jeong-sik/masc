@@ -112,6 +112,7 @@ type file =
   | Runs
   | Runs_another of Runtime_config_projection.config_source_revision
   | Would_run of Runtime_config_projection.config_source_revision
+  | No_model_yet
   | Refused of string
 
 type t =
@@ -701,11 +702,13 @@ let settings () =
 let file_of
       (snapshot : Runtime.dashboard_runtime_resolved_snapshot)
       (on_disk : (Runtime_config_projection.config_observation, string) result)
+      (shown : Runtime_schema.config)
   =
   match snapshot.rs_source, on_disk with
   | Some (revision, (_ : Runtime_schema.config)), Ok { source_revision; _ } ->
     if source_revision <> revision then Runs_another source_revision else Runs
   | Some _, Error (_ : string) -> Runs
+  | None, Ok _ when Runtime_schema.has_no_model_yet shown -> No_model_yet
   | None, Ok { source_text; source_revision; path } ->
     (match
        Runtime_config_commit.validate_config_text
@@ -788,7 +791,7 @@ let load ~now ~(config : Workspace.config) ~described ~asked ~patches =
   in
   Ok
     { revision
-    ; file = file_of snapshot on_disk
+    ; file = file_of snapshot on_disk settings
     ; context_cap = settings.orders.context_cap
     ; default_order = Option.bind settings.default_runtime_id named
     ; spare_order = spare

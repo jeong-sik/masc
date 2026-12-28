@@ -1536,84 +1536,146 @@ let test_a_server_that_waits_names_a_file_it_would_load () =
     (List.nth (given corrected) 1)
 ;;
 
-(* A person took the order out of the shipped file, or wrote its name wrong. The
-   screen opens on the file all the same, and one save on it is enough. *)
-let test_one_save_repairs_the_default_of_the_shipped_file () =
-  let shipped =
-    match Embedded_config.read "runtime.toml" with
-    | Some text -> text
-    | None -> fail "this build embeds no runtime.toml"
+let shipped_settings () =
+  match Embedded_config.read Shipped_runtime_toml.file with
+  | Some text -> text
+  | None -> fail "this build has no settings to ship"
+;;
+
+(* These saves start what waits for a model, the jobs inside the server too. *)
+let with_a_server_that_a_save_starts f =
+  with_a_server_that_waits
+  @@ fun ~config ~config_path ->
+  Fun.protect
+    ~finally:(fun () -> ignore (Runtime_exact_output_registry.unpublish () : (unit, _) result))
+    (fun () -> f ~config ~config_path)
+;;
+
+let saved ~config_path save =
+  let revision =
+    Runtime_config_projection.config_source_revision_of_text
+      (In_channel.with_open_bin config_path In_channel.input_all)
   in
-  let without_its_order =
-    match Astring.String.cut ~sep:"[runtime.orders.main]\n" shipped with
-    | None -> fail "the shipped file has no order called main"
-    | Some (before, order) ->
-      (match Astring.String.cut ~sep:"\n]\n" order with
-       | None -> fail "the steps of the shipped order do not end on a line of their own"
-       | Some (_, after) -> before ^ after)
+  match save ~runtime_config_path:config_path ~expected_source_revision:revision with
+  | Ok _ -> ()
+  | Error (Runtime_models_commit.Models_refused refusals) ->
+    failf "the save was refused: %s"
+      (String.concat "; " (List.map Runtime_models_wire.refusal_text refusals))
+  | Error (Models_edit_failed detail) -> failf "the save failed: %s" detail
+  | Error (Models_source_conflict _) -> fail "the file on disk is another"
+;;
+
+let orders_of settings =
+  settings |> member "orders" |> to_list
+  |> List.map (fun order -> order |> member "name" |> to_string)
+;;
+
+(* What the server says of its file: whether it runs one, and what else there is
+   to say of the file on disk. *)
+let file_state settings =
+  List.map (fun field -> member field settings) [ "running"; "changedRevision"; "refusal" ]
+;;
+
+(* A server of one's own names its models once it is connected, so its account
+   is saved before there is an order. *)
+let test_a_new_workspace_waits_for_its_first_model () =
+  with_a_server_that_a_save_starts
+  @@ fun ~config ~config_path ->
+  write config_path (shipped_settings ());
+  let nothing_wrong = [ `Bool false; `Null; `Null ] in
+  let fresh = settings config in
+  check (list json) "nothing runs, and nothing is wrong" nothing_wrong (file_state fresh);
+  check (list json) "no service is connected yet" [] (fresh |> member "services" |> to_list);
+  check (list string) "there is no order" [] (orders_of fresh);
+  check json "and no default" `Null (member "defaultOrder" fresh);
+  (* A limit alone does not make a job run. *)
+  check (list json) "a job with a limit, and one without"
+    [ `String "MODEL"; `String "MODEL" ]
+    (List.map
+       (fun name -> job_of fresh name |> member "lacks")
+       [ "librarian_memory"; "librarian_exact" ]);
+  let own_server config =
+    Runtime_new_account.of_address
+      config
+      ~address:"http://127.0.0.1:9/v1"
+      ~label:"Study PC"
+      Unstated
+    |> Result.map (fun account -> { Runtime_models_edit.account; call = None })
+    |> Result.map_error (fun message -> [ Runtime_models_edit.Invalid { path = ""; message } ])
   in
-  let step : Runtime_schema.order_step =
-    { service = Runtime_service.of_name "claude-code"
-    ; model = "claude-opus-5-6"
-    ; effort = None
-    ; thinking = None
-    ; accounts = None
-    ; request = []
-    }
+  saved ~config_path (fun ~runtime_config_path ~expected_source_revision ->
+    Runtime_models_commit.connect_accounts
+      ~runtime_config_path
+      ~expected_source_revision
+      [ own_server ]
+      []);
+  let connected = settings config in
+  check (list json) "an account alone starts nothing" nothing_wrong (file_state connected);
+  let service =
+    match connected |> member "services" |> to_list with
+    | [ service ] ->
+      check (list string) "only the account just connected belongs to the service"
+        [ "Study PC" ]
+        (service |> member "accounts" |> to_list
+         |> List.map (fun account -> account |> member "label" |> to_string));
+      Runtime_service.of_name (service |> member "name" |> to_string)
+    | services -> failf "expected one service, got %d" (List.length services)
   in
-  List.iter
-    (fun (label, text, names, refusal, changes) ->
-       with_a_server_that_waits
-       @@ fun ~config ~config_path ->
-       Fun.protect
-         ~finally:(fun () ->
-           ignore (Runtime_exact_output_registry.unpublish () : (unit, _) result))
-       @@ fun () ->
-       let names_of settings =
-         settings |> member "orders" |> to_list
-         |> List.map (fun order -> order |> member "name" |> to_string)
-       in
-       write config_path text;
-       let refused = settings config in
-       check (list string) (label ^ ": the orders there are") names (names_of refused);
-       check string (label ^ ": the default is what is wrong") refusal
-         (refused |> member "refusal" |> to_string);
-       (* A limit alone does not make a job run. *)
-       check (list json) (label ^ ": a job with a limit, and one without")
-         [ `String "MODEL"; `String "MODEL" ]
-         (List.map
-            (fun name -> job_of refused name |> member "lacks")
-            [ "librarian_memory"; "librarian_exact" ]);
-       (match
-          Runtime_models_commit.edit_models
-            ~runtime_config_path:config_path
-            ~expected_source_revision:(Runtime_config_projection.config_source_revision_of_text text)
-            changes
-        with
-        | Ok (_ : Runtime_models_commit.models_edit) -> ()
-        | Error (Runtime_models_commit.Models_refused refusals) ->
-          failf "%s: the save was refused: %s" label
-            (String.concat "; " (List.map Runtime_models_wire.refusal_text refusals))
-        | Error (Models_edit_failed detail) -> failf "%s: the save failed: %s" label detail
-        | Error (Models_source_conflict _) -> failf "%s: the file on disk is another" label);
-       let repaired = settings config in
-       check json (label ^ ": nothing is wrong any longer") `Null (member "refusal" repaired);
-       check json (label ^ ": every Keeper has an order") (`String "main")
-         (member "defaultOrder" repaired);
-       check (list string) (label ^ ": and it is the only one") [ "main" ] (names_of repaired))
-    [ ( "no order"
-      , without_its_order
-      , []
-      , {|runtime.toml: [runtime].default: no order is called "main"; the file declares none|}
-      , [ Runtime_models_edit.Set_order { id = "main"; steps = [ step ]; max_context = None }
-        ; Runtime_models_edit.Set_default "main"
-        ] )
-    ; ( "a name written wrong"
-      , with_part ~text:shipped {|default = "main"|} {|default = "mian"|}
-      , [ "main" ]
-      , {|runtime.toml: [runtime].default: no order is called "mian"; the orders are main|}
-      , [ Runtime_models_edit.Set_default "main" ] )
-    ]
+  saved ~config_path (fun ~runtime_config_path ~expected_source_revision ->
+    Runtime_models_commit.edit_models
+      ~runtime_config_path
+      ~expected_source_revision
+      [ Runtime_models_edit.Describe_model
+          { service
+          ; model = "tiny"
+          ; max_context = Some 32768
+          ; tools_support = Some true
+          ; efforts = None
+          ; images_support = None
+          }
+      ; Set_order
+          { id = "main"
+          ; steps =
+              [ { service
+                ; model = "tiny"
+                ; effort = None
+                ; thinking = None
+                ; accounts = None
+                ; request = []
+                }
+              ]
+          ; max_context = None
+          }
+      ; Set_default "main"
+      ]);
+  let started = settings config in
+  check (list json) "the first order starts it" [ `Bool true; `Null; `Null ] (file_state started);
+  check json "and every Keeper goes by it" (`String "main") (member "defaultOrder" started)
+;;
+
+(* A person wrote the name of the order wrong. The screen opens on the file all
+   the same, and one save on it is enough. *)
+let test_one_save_repairs_a_default_that_is_no_order () =
+  with_a_server_that_a_save_starts
+  @@ fun ~config ~config_path ->
+  write config_path
+    (with_part
+       ~text:(Masc_test_deps.with_a_model (shipped_settings ()))
+       {|default = "main"|}
+       {|default = "mian"|});
+  let refused = settings config in
+  check (list string) "the orders there are" [ "main" ] (orders_of refused);
+  check string "the default is what is wrong"
+    {|runtime.toml: [runtime].default: no order is called "mian"; the orders are main|}
+    (refused |> member "refusal" |> to_string);
+  saved ~config_path (fun ~runtime_config_path ~expected_source_revision ->
+    Runtime_models_commit.edit_models
+      ~runtime_config_path
+      ~expected_source_revision
+      [ Runtime_models_edit.Set_default "main" ]);
+  let repaired = settings config in
+  check (list json) "nothing is wrong any longer" [ `Bool true; `Null; `Null ] (file_state repaired);
+  check json "every Keeper has an order" (`String "main") (member "defaultOrder" repaired)
 ;;
 
 let test_only_the_operator_reads_it () =
@@ -1663,18 +1725,32 @@ let program folder name =
   Unix.chmod path 0o700
 ;;
 
-(* A workspace that was opened without [masc setup], on a computer that has
-   neither program the shipped settings call. *)
+(* The settings came from another computer, and this one has neither program. *)
 let test_an_account_whose_program_is_not_here_answers_nobody () =
   let computer = temp_dir () in
   let text =
-    match Embedded_config.read Shipped_runtime_toml.file with
-    | None -> fail "this build has no settings to ship"
-    | Some shipped ->
-      with_part
-        ~text:shipped
-        "\n[runtime.assignments]\n"
-        "\n[runtime.assignments]\nplanner = \"main\"\n"
+    {|[runtime]
+default = "main"
+
+[providers.claude-code]
+protocol = "claude-code"
+command = "claude"
+max-concurrent = 2
+
+[providers.codex]
+protocol = "codex-app-server"
+command = "codex"
+max-concurrent = 2
+
+[runtime.orders.main]
+steps = [
+  { service = "claude-code", model = "claude-opus-5-6", effort = "high" },
+  { service = "codex", model = "gpt-6.2-sol", effort = "medium" },
+]
+
+[runtime.assignments]
+planner = "main"
+|}
   in
   let set = Masc_test_deps.with_process_env in
   set "PATH" (Some computer)
@@ -2083,9 +2159,13 @@ let () =
             `Quick
             test_a_server_that_waits_names_a_file_it_would_load
         ; test_case
-            "one save repairs the default of the shipped file"
+            "a new workspace waits for its first model"
             `Quick
-            test_one_save_repairs_the_default_of_the_shipped_file
+            test_a_new_workspace_waits_for_its_first_model
+        ; test_case
+            "one save repairs a default that is no order"
+            `Quick
+            test_one_save_repairs_a_default_that_is_no_order
         ; test_case "only the operator reads it" `Quick test_only_the_operator_reads_it
         ] )
     ; ( "modelConnections"

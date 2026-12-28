@@ -38,6 +38,12 @@ it('tells the jobs that only wait for the default order from one with a reason o
   expect(about({ step: 0, account: 'a' })).toEqual(['jobs rest'])
 })
 
+it('finds nothing wrong with a workspace that has no model yet', () => {
+  const empty = makeSettings({ running: false, defaultOrder: null, keepers: [makeKeeper('planner', null)], jobs: [makeJob('new', [], { lacks: 'MODEL' })] })
+  expect(aboutsOf(empty)).toEqual(['halt new'])
+  expect(aboutsOf({ ...empty, changedRevision: 'by-hand' })).toEqual(['halt bad'])
+})
+
 it('blames the server alone while it runs no settings', () => {
   const luna = makeStep('codex', 'luna')
   const halted = calling('BLOCKED', { running: false, refusal: 'orders.main step 1', jobs: [makeJob('stuck', [luna])] })

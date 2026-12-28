@@ -82,12 +82,17 @@ let model_checks config_path =
        [Configure_models]]
   else match Runtime_config_load.load_as_server ~config_path with
   | Error failure ->
-    (* Setup repairs none of these: it changes nothing in a file it cannot
-       read, or whose default names no order. *)
     None, None,
-    [check Runtime_configuration Invalid
-       (Runtime_config_error.to_operator_text ~config_path failure)
-       [Inspect_configuration; Configure_models]]
+    [match Runtime_config_error.startup_reason ~config_path failure with
+     | No_model ->
+       check Runtime_configuration Needs_setup "No model is connected yet."
+         [Configure_models]
+     (* Setup repairs none of these: it changes nothing in a file it cannot
+        read, or whose default names no order. *)
+     | Config_missing | Config_unreadable _ | Config_invalid _ ->
+       check Runtime_configuration Invalid
+         (Runtime_config_error.to_operator_text ~config_path failure)
+         [Inspect_configuration; Configure_models]]
   | Ok ({ loaded = { default_runtime = (runtime : Runtime_instance.t); _ }; _ } as start) ->
     let loaded =
       check Runtime_configuration Satisfied

@@ -72,10 +72,12 @@ let wake (m : Model.t) =
 let arrived ~now result (m : Model.t) =
   match result with
   | Ok settings ->
-      act
-        (Models_store.arrived ~now:m.freshness.last_wall_unix ~observed_at:now settings
-           m.runtime.models)
-        m
+      let before = m.runtime.models in
+      let models, requests =
+        Models_store.arrived ~now:m.freshness.last_wall_unix ~observed_at:now settings before
+      in
+      let models, first = Models_connect_keys.at_the_first_read ~before settings models in
+      act (models, requests @ first) m
   | Error err ->
       let ko = "모델 설정 조회" and en = "Model settings fetch" in
       let failure = Msg.read_failure ~request:(Say.make ~ko ~en) ~at:now err in

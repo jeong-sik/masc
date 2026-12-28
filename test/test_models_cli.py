@@ -149,7 +149,7 @@ class Commands(unittest.TestCase):
             ['ENVIRONMENT', 'ZAI_API_KEY', None])
         self.assertEqual(found['default'], {
             'order': 'main', 'contextLimit': None, 'steps': [OPUS],
-            'calls': [dict(OPUS, accounts=['claude-code'])], 'firstAccounts': []})
+            'calls': [dict(OPUS, accounts=['claude-code'])]})
         services = {row['service']: row for row in found['services']}
         self.assertEqual(
             [services['claude-code'][key] for key in ('by', 'installed', 'signedIn', 'client', 'suggested')],
@@ -244,7 +244,8 @@ steps = [{ service = "own", model = "tiny" }]
             [[here[client][key] for key in ('source', 'login', 'variable')] for client in ('claude-code', 'codex')],
             [['OWN_LOGIN', None, 'ANTHROPIC_API_KEY'], ['OWN_LOGIN', None, None]])
         # The same key for the API spends the limit of that client.
-        self.assertEqual(here['claude']['sameLoginAs'], ['claude-code'])
+        self.assertEqual([here['claude'][key] for key in ('sameLoginAs', 'sameKeyAs')],
+                         [['claude-code'], ['Claude Code']])
 
     def test_a_refused_request_keeps_neither_the_settings_nor_the_key(self):
         refused = self.connect(

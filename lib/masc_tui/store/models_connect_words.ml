@@ -57,13 +57,10 @@ let connected = function
   | Known (Listed { connected; _ }) | Own_server { connected } -> connected
   | Known (Here _) -> 0
 
-(* The server saves no file without an order, and there is no model to begin one. *)
-let needs_an_order =
-  Say.make
-    ~ko:"설정 파일에 모델 순서가 없어 계정만 연결할 수 없습니다. 「새 순서」부터 만드세요."
-    ~en:
-      "The settings file has no model order, so an account alone cannot be connected. Create a \
-       new order first."
+(* Which models it has is known once it is connected, and a person picks the first. *)
+let then_an_order =
+  Say.make ~ko:"연결한 뒤 「새 순서」에서 모델을 고르면 Keeper가 응답합니다."
+    ~en:"After connecting, choose a model under New order, and your Keepers can respond."
 
 let will_be_called (settings : Wire_models.t) suggested service =
   let callers = List.map (fun (order : order) -> order.name) (callers settings service) in
@@ -81,7 +78,7 @@ let will_be_called (settings : Wire_models.t) suggested service =
           (Printf.sprintf "첫 순서를 %s 모델로 만듭니다. 모든 Keeper가 이 순서를 사용합니다." model.ko)
         ~en:
           (Printf.sprintf "%s starts the first order, and every Keeper uses it." model.en)
-  | [], [], None -> needs_an_order
+  | [], [], None -> then_an_order
   | [], _ :: _, _ ->
       Say.make ~ko:"새 계정을 호출하는 순서가 아직 없습니다. 연결한 뒤 순서에 추가하세요."
         ~en:"No order uses the new account yet. Add it to an order after connecting."
@@ -157,7 +154,7 @@ let about (settings : Wire_models.t) item (next : next) =
       Say.make ~ko:"직접 실행한 모델 서버를 주소로 연결합니다. OpenAI 호환 API를 지원해야 합니다."
         ~en:
           "Connect a self-hosted model server by URL. It must support an OpenAI-compatible API."
-      :: (if settings.orders = [] then [ needs_an_order ] else [])
+      :: (if settings.orders = [] then [ then_an_order ] else [])
   | Not_here { label; page = _ } ->
       [
         Say.make

@@ -17,6 +17,17 @@ from urllib.error import HTTPError, URLError
 
 BINARY = None
 
+# What the first save on the Models screen writes, or `masc setup`.
+MODEL = '''
+[providers.claude-code]
+protocol = "claude-code"
+command = "claude"
+max-concurrent = 2
+
+[runtime.orders.main]
+steps = [{ service = "claude-code", model = "claude-opus-5-6", effort = "high" }]
+'''
+
 # A line v0.89.0's shipped file carried and nothing reads any more.
 RETIRED = '[dashboard]\nexecution_timeout_sec = 120.0\n'
 
@@ -54,7 +65,8 @@ class OwnerWithoutModel(unittest.TestCase):
     def test_owner_auth_and_settings_survive_missing_or_invalid_runtime(self):
         invalid = '[runtime]\ndefault = "missing.model"\n'
         # The file at boot, and what the server lacks with it.
-        for contents, reason in [(None, 'config_missing'), (invalid, 'config_invalid'), ('shipped', None)]:
+        for boots_on, reason in [('nothing', 'config_missing'), ('invalid', 'config_invalid'),
+                                 ('shipped', 'no_model'), ('connected', None)]:
             with self.subTest(reason=reason), tempfile.TemporaryDirectory(prefix='masc-owner-no-model-') as tmp:
                 root = Path(tmp).resolve()
                 base = root / 'workspace'
@@ -75,7 +87,8 @@ class OwnerWithoutModel(unittest.TestCase):
                     'sandbox_image = "base"\ninstructions = "Answer the operator."\n')
                 runtime = base / '.masc/config/runtime.toml'
                 shipped = runtime.read_text()
-                if contents == 'shipped': contents = shipped
+                connected = shipped.replace('[runtime]\n', '[runtime]\ndefault = "main"\n', 1) + MODEL
+                contents = {'nothing': None, 'invalid': invalid, 'shipped': shipped, 'connected': connected}[boots_on]
                 if contents is None: runtime.unlink()
                 else: runtime.write_text(contents)
                 with socket.socket() as sock:
@@ -137,7 +150,7 @@ class OwnerWithoutModel(unittest.TestCase):
                             # a model, and the internal jobs with it. A retired
                             # setting in the file does not refuse the save.
                             raw = get('/api/v1/runtime/config/raw', session_get)[1]
-                            body = {'source_text': shipped.replace('[dashboard]\n', RETIRED, 1),
+                            body = {'source_text': connected.replace('[dashboard]\n', RETIRED, 1),
                                     'expected_source_revision': raw['source_revision'],
                                     'expected_source_path': raw['path']}
                             with urlopen(Request(url + '/api/v1/runtime/config/raw', data=json.dumps(body).encode(),
@@ -152,7 +165,7 @@ class OwnerWithoutModel(unittest.TestCase):
                         # Another process corrects the file, as the CLI wizard does.
                         # A save with no change loads it into this same owner, and
                         # what waited for a model starts with it.
-                        runtime.write_text(shipped)
+                        runtime.write_text(connected)
                         revision = get('/api/v1/runtime/config/raw', session_get)[1]['source_revision']
                         def save(headers):
                             body = json.dumps({'expected_revision': revision, 'changes': []}).encode()
@@ -172,7 +185,7 @@ class OwnerWithoutModel(unittest.TestCase):
                         # The jobs inside the server call models too: a warning
                         # here would say that they do not.
                         self.assertEqual((saved['ok'], saved['revision'], saved['warnings']), (True, revision, []))
-                        self.assertEqual(runtime.read_text(), shipped)
+                        self.assertEqual(runtime.read_text(), connected)
                         self.assertIsNone(process.poll(), 'the save must preserve the running workspace owner')
                         self.assertEqual(model_status(), 'available')
                     finally:

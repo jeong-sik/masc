@@ -185,10 +185,17 @@ val commit_runtime_config_text :
 (** The commit of {!save_config_text} without its lock: the caller already
     holds the config write lock of [path]. *)
 
+type prepared =
+  | Nothing_to_run  (** {!Runtime_config_check.No_model_yet} *)
+  | To_run of
+      { loaded : Runtime_config_load.materialized_config
+      ; lanes : Runtime_schema.exact_output_lane_decl list
+      ; plan : Runtime_exact_output_publication.exact_output_commit_plan
+      }
+
 val prepare_config_text :
   ?runtime_config_path:string -> ?called:string -> ?order_names:(string * string) list ->
-  ?key_files:Runtime_config_check.key_files -> string ->
-  (Runtime_config_load.materialized_config * Runtime_schema.exact_output_lane_decl list * Runtime_exact_output_publication.exact_output_commit_plan, string) result
+  ?key_files:Runtime_config_check.key_files -> string -> (prepared, string) result
 
 val unapplied_exact_lanes :
   Runtime_config_projection.exact_output_registry_application -> string list

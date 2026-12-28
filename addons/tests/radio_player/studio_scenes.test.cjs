@@ -41,6 +41,11 @@ test("station kind wins over title and a future or unknown cue cannot impersonat
   assert.equal(direct(frame({ state: "future" }), t), null);
   assert.notEqual(frame({ now: 19 }).labels.title, track.title);
   assert.notEqual(frame({ state: "off" }).labels.title, track.title);
+  for (const state of ["off", "off_schedule"]) {
+    const past = frame({ state, kind: null, start: null, end: null, until: track.now });
+    assert.equal(past.state, state);
+    assert.equal(past.labels.programme, "");
+  }
   assert.throws(() => frame({ channel: "cinema" }), RangeError);
   assert.throws(() => frame({ now: Infinity }), RangeError);
   assert.throws(() => frame({ end: track.start }), RangeError);

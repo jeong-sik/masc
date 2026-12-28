@@ -70,7 +70,7 @@ export function programmeClock(p, channel, requestedAt, t) {
   function at(now) {
     const moment = p.now + Math.max(0, now - requestedAt) / 1000;
     const expired = now >= cut;
-    const state = expired || (live && moment < p.start) ? "waiting" : p.state;
+    const state = live && (expired || moment < p.start) ? "waiting" : p.state;
     const playing = state === "live";
     const show = expired ? "" : p.programme;
     return {

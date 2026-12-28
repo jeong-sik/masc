@@ -75,6 +75,43 @@ async function watch(page) {
   };
 }
 
+// Let the clock reach a programme boundary while the next status read is
+// pending. The console must clear all previous credits without that reply.
+async function delayedCut(desk, origin) {
+  const page = await desk.newPage();
+  const release = Promise.withResolvers();
+  let first = true;
+  try {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.route("**/studio/status?*", async route => {
+      if (!first) {
+        await release.promise;
+        return route.abort();
+      }
+      first = false;
+      const response = await route.fetch();
+      const data = await response.json();
+      data.programme.until = data.programme.now + 2;
+      await route.fulfill({ response, json: data });
+    });
+    await page.goto(origin + "/studio?ch=main");
+    await page.waitForSelector("#air-state[data-live]");
+    const title = "다음 정류장, 바다";
+    assert((await page.textContent("#now")).includes(title));
+    assert(await page.textContent("#host"));
+    await page.waitForFunction(previous => {
+      const label = document.getElementById("preview").getAttribute("aria-label");
+      return label && !label.includes(previous);
+    }, title);
+    assert.equal(await page.textContent("#host"), "");
+    assert.equal(await page.textContent("#now"), "");
+    assert.equal(await page.getAttribute("#air-state", "data-live"), null);
+  } finally {
+    release.resolve();
+    await page.close();
+  }
+}
+
 module.exports = async function autoScenes({ browser, origin, capture }) {
   const pipe = readline.createInterface({ input: process.stdin });
   const replies = pipe[Symbol.asyncIterator]();
@@ -247,6 +284,7 @@ module.exports = async function autoScenes({ browser, origin, capture }) {
     await capture(small, "program-small");
     await small.close();
     await output.close();
+    await delayedCut(desk, origin);
     assert.deepEqual(sockets, ["/studio/publish", "/studio/watch", "/studio/publish"]);
     assert.deepEqual(writes, []);
     assert.deepEqual(media, []);

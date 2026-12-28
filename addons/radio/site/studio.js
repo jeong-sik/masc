@@ -34,9 +34,11 @@ import { scenePicker } from "./sources.mjs";
   let failedPreview = false;
   let lastPreview = -Infinity;
 
-  function updatePreview(now) {
+  function updatePreview(now, data = null) {
+    const crossedCut = clock && lastPreview < clock.cut && now >= clock.cut;
     lastPreview = now;
     const frame = clock?.at(now);
+    if (frame && (data || crossedCut)) showLineup(frame, now < clock.cut ? data : null);
     let scene = null;
     if (frame && !failedPreview) {
       try {
@@ -84,17 +86,18 @@ import { scenePicker } from "./sources.mjs";
     $("problem").hidden = !message;
   }
 
-  function receive(data, requestedAt) {
-    const now = performance.now();
-    clock = programmeClock(data, channel.value, requestedAt, t);
-    updatePreview(now);
-    const frame = clock.at(now);
+  function showLineup(frame, data) {
     $("air-state").textContent = airLabel(frame.state, t);
     $("air-state").toggleAttribute("data-live", frame.state === "live");
-    $("programme").textContent = frame.labels.programme || data.name;
-    $("host").textContent = now < clock.cut ? data.host || "" : "";
-    $("now").textContent = frame.state === "live" ? [data.title, data.byline].filter(Boolean).join(" · ") : "";
-    $("up-next").textContent = data.next[0]?.title || data.next_show || t("Not announced", "미정");
+    $("programme").textContent = frame.labels.programme || frame.labels.channel;
+    $("host").textContent = data?.host || "";
+    $("now").textContent = frame.state === "live" ? [frame.labels.title, frame.labels.byline].filter(Boolean).join(" · ") : "";
+    $("up-next").textContent = data?.next[0]?.title || data?.next_show || t("Not announced", "미정");
+  }
+
+  function receive(data, requestedAt) {
+    clock = programmeClock(data, channel.value, requestedAt, t);
+    updatePreview(performance.now(), data);
   }
 
   function controls() {

@@ -59,7 +59,7 @@ export function scenePicker(t, changed) {
 
   function describe(scene) {
     if (!automatic) return;
-    const label = scene ? (current === automatic ? scene.label : t("Follow the program", "방송에 맞춰 전환"))
+    const label = scene ? (current === automatic ? scene.label : t("Manual preview", "수동 미리보기"))
       : t("No scene", "장면 없음");
     if (summary.textContent !== label) summary.textContent = label;
   }

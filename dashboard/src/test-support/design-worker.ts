@@ -161,7 +161,7 @@ export function designStudio({ designs, files = new Map(), installation = 'desig
       case 'element_sources':
       case 'set_element_sources': {
         const key = JSON.stringify([action.design, action.draft, action.mark])
-        const previous = sources.get(key) ?? {}
+        const previous: ElementSources = sources.get(key) ?? {}
         if (action.kind === 'element_sources') return previous
         const links = (value: unknown): ElementSources => {
           if (!isRecord(value)) throw new Refused('코드 주소가 없습니다.')

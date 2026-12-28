@@ -100,12 +100,12 @@ let replace_sources store ~design ~draft ~mark ~previous next ~now =
       match found with
       | None -> Ok No_draft
       | Some _ ->
-      let* current = of_element db ~design ~draft ~mark in
-      if current = next then Ok Saved
-      else if current <> previous then Ok Changed
-      else
-        let+ () = Store.add db
-            "INSERT INTO element_sources(design, draft, mark, view_url, behavior_url, at) VALUES (?, ?, ?, ?, ?, ?)"
-            (source_key ~design ~draft ~mark
-             @ [ Store.text_or_null next.view; Store.text_or_null next.behavior; Store.real now ]) in
-        Saved)
+        let* current = of_element db ~design ~draft ~mark in
+        if current = next then Ok Saved
+        else if current <> previous then Ok Changed
+        else
+          let+ () = Store.add db
+              "INSERT INTO element_sources(design, draft, mark, view_url, behavior_url, at) VALUES (?, ?, ?, ?, ?, ?)"
+              (source_key ~design ~draft ~mark
+               @ [ Store.text_or_null next.view; Store.text_or_null next.behavior; Store.real now ]) in
+          Saved)

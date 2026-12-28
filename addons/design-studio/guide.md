@@ -84,6 +84,9 @@ faults that nothing looks for on any page: look for both yourself. e12 is the tw
 wrote, and day-row/e2 the second one in the part day-row: design_edit and design_read take both as places.
 Not counted are <body>, <style>, <br> and others that show nothing of their own, nor what stands inside
 an <svg>.
+When design_read lists elements with product code links, read the numbered element address it gives.
+Its view and behavior can live in different files. These addresses are private to the draft. Keep them
+out of the page and the release.
 After an edit read `also, not asked for` first: there an edit breaks what was right. When a promise
 breaks, change the page, not the promise. `what it shares with many pages` is no fault: models draw that
 whatever they are asked for. Keep of it what this subject asks for, and on a screen that exists all of it.

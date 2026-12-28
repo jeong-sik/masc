@@ -11,6 +11,7 @@ import zipfile
 import zlib
 
 HP = "{http://www.hancom.co.kr/hwpml/2011/paragraph}"
+HH = "{http://www.hancom.co.kr/hwpml/2011/head}"
 CHARTS = (("first.png", b"\xd2\x31\x44"), ("second.png", b"\x11\x77\x22"), ("third.png", b"\x14\x55\xc1"))
 
 
@@ -29,6 +30,50 @@ def paragraph_text(paragraph: ET.Element) -> str:
 
 
 class DraftRoundtrip(unittest.TestCase):
+    def check_styles(self, header: ET.Element, section: ET.Element, pictures: list[int]) -> None:
+        table, = header.iter(HH + "charProperties")
+        shapes = {s.attrib["id"]: s for s in table.findall(HH + "charPr")}
+        self.assertEqual(int(table.attrib["itemCnt"]), len(shapes))
+
+        def face(paragraph: ET.Element, text: str) -> tuple[bool, bool]:
+            node, = [
+                r for r in paragraph.findall(HP + "run")
+                if any(t.text == text for t in r.findall(HP + "t"))
+            ]
+            style = shapes[node.attrib["charPrIDRef"]]
+            return style.find(HH + "bold") is not None, style.find(HH + "italic") is not None
+
+        paragraphs = section.findall(HP + "p")
+        self.assertEqual(face(paragraphs[1], "요약"), (True, True))
+        self.assertEqual(face(paragraphs[pictures[1] - 1], "같은 설명"), (False, False))
+        self.assertEqual(face(paragraphs[pictures[1]], "같은 설명"), (True, False))
+        cells = [p for tc in section.iter(HP + "tc") for p in tc.iter(HP + "p")]
+        self.assertEqual(face(cells[2], "서울"), (True, False))
+        self.assertEqual(face(cells[3], "하나"), (False, True))
+        story = paragraphs[pictures[-1] + 1]
+        self.assertEqual(paragraph_text(story), "오늘 매출 증가 공식 자료")
+        self.assertEqual(face(story, "증가"), (True, True))
+        self.assertEqual(face(story, "자료"), (True, False))
+        ids: set[str] = set()
+        for host, expected_url, label in (
+            (cells[-1], r"https\://example.org/table;1;0;0;", "둘"),
+            (story, r"https\://example.org\:8443/a\;b?x=1&y=2\#part;1;0;0;", "공식 자료"),
+        ):
+            opened, = host.iter(HP + "fieldBegin")
+            closed, = host.iter(HP + "fieldEnd")
+            self.assertEqual(opened.get("type"), "HYPERLINK")
+            self.assertEqual(opened.attrib["id"], closed.attrib["beginIDRef"])
+            self.assertNotIn(opened.attrib["id"], ids)
+            ids.add(opened.attrib["id"])
+            param, = opened.iter(HP + "stringParam")
+            self.assertEqual((param.get("name"), param.text), ("Command", expected_url))
+            nodes = list(host.iter())
+            content = nodes[nodes.index(opened) + 1:nodes.index(closed)]
+            self.assertEqual("".join(t.text or "" for t in content if t.tag == HP + "t"), label)
+        self.assertEqual(len(list(section.iter(HP + "fieldBegin"))), 2)
+        print("HWPX styles checked on heading, repeated captions, table cells and prose.")
+        print("HWPX link fields point to distinct destinations and span exactly their labels.")
+
     def check_page(self, path: Path) -> None:
         width, height = struct.unpack_from(">II", path.read_bytes(), 16)
         pixels = subprocess.run(
@@ -57,6 +102,7 @@ class DraftRoundtrip(unittest.TestCase):
             text = (root / "reopened.md").read_text(encoding="utf-8")
             with zipfile.ZipFile(root / "result.hwpx") as document:
                 self.assertIsNone(document.testzip())
+                header = ET.fromstring(document.read("Contents/header.xml"))
                 section = ET.fromstring(document.read("Contents/section0.xml"))
             self.check_page(root / "page.png")
 
@@ -65,7 +111,7 @@ class DraftRoundtrip(unittest.TestCase):
         tables = [i for i, p in enumerate(paragraphs) if p.find(f"{HP}run/{HP}tbl") is not None]
         pictures = [i for i, p in enumerate(paragraphs) if p.find(f"{HP}run/{HP}pic") is not None]
         print(f"Top-level HWPX paragraphs {captions}, tables {tables}, pictures {pictures}")
-        self.assertEqual(captions[:2], ["한글 시험", "차례"])
+        self.assertEqual(captions[:2], ["한글 시험", "차례 요약"])
         self.assertEqual(len(tables), 2)
         self.assertEqual(len(pictures), 3)
         self.assertEqual([captions[i] for i in pictures], ["표 앞", "같은 설명", "끝 설명"])
@@ -78,7 +124,8 @@ class DraftRoundtrip(unittest.TestCase):
             self.assertLess(table, picture - 1)
             self.assertEqual(captions[picture - 1], captions[picture])
             self.assertNotIn(picture - 1, pictures)
-        for word in ("한글 시험", "서울", "부산", "끝 설명"):
+        self.check_styles(header, section, pictures)
+        for word in ("한글 시험", "서울", "부산", "끝 설명", "증가", "자료", "**그대로**", "[로컬](/relative)", "**코드**"):
             self.assertIn(word, text)
         print("Reopened the attachment through the renderer and read both Korean tables.")
 

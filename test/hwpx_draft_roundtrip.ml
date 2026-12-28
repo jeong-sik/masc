@@ -63,11 +63,14 @@ let run base_path =
   in
   let content =
     Printf.sprintf
-      "# 차례\n\n![표 앞](/api/v1/attachments/%s)\n\n\
-       | 항목 | 값 |\n| --- | --- |\n| 서울 | 하나 |\n\n\
-       같은 설명\n\n![같은 설명](/api/v1/attachments/%s)\n\n\
-       | 이름 | 수량 |\n| --- | --- |\n| 부산 | 둘 |\n\n\
-       끝 설명\n\n![끝 설명](/api/v1/attachments/%s)\n"
+      "# 차례 *요약*\n\n![표 앞](/api/v1/attachments/%s)\n\n\
+       | 항목 | 값 |\n| --- | --- |\n| **서울** | *하나* |\n\n\
+       같은 설명\n\n![**같은 설명**](/api/v1/attachments/%s)\n\n\
+       | 이름 | 수량 |\n| --- | --- |\n| 부산 | [둘](https://example.org/table) |\n\n\
+       끝 설명\n\n![끝 설명](/api/v1/attachments/%s)\n\n\
+       오늘 **매출 *증가*** [공식 **자료**](https://example.org:8443/a;b?x=1&y=2#part)\n\n\
+       `**그대로**` [로컬](/relative)\n\n\
+       ```txt\n**코드**\n```\n"
       (picture_id "first.png") (picture_id "second.png") (picture_id "third.png")
   in
   let doc = export ~base_path ~content in

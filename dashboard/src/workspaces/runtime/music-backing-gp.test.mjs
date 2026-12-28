@@ -237,6 +237,21 @@ it('converts the actual pickup fraction to full meter time and rejects a point p
   expect(() => embeddedBacking(saved, bars)).toThrow(/위치/)
 })
 
+it('keeps the leading grace before the first downbeat when converting an interior sync point', () => {
+  const { options } = fixture()
+  const song = open('\\track "Part" \\instrument 25 :4 0.1{gr} 0.2 1.2 r r | :1 0.1')
+  const { bars, lookup } = song.performance()
+  expect(lookup.shift).toBeGreaterThan(0)
+  const at = lookup.shift + 960
+  const markers = [{ bar: 1, seconds: 0 }, { bar: 1, position: at / bars[0].end, seconds: 0.5 }]
+  const saved = raw(embedBacking(song.current.bytes, { ...options, markers, bars }))
+  expect(saved.masterBars[0].syncPoints[1].ratioPosition).toBeCloseTo(0.25)
+  const clock = { timing: { bars }, maxTick: bars.at(-1).end }
+  expect(alignmentOf(clock, embeddedBacking(saved, bars).markers, 2)[1].tick).toBe(at)
+  markers[1].position = lookup.shift / (2 * bars[0].end)
+  expect(() => embedBacking(song.current.bytes, { ...options, markers, bars })).toThrow(/기보 구간/)
+})
+
 it('refuses missing starts, reversed points, collapsed GP frames and a stale performance before saving', () => {
   const { source, options, markers, bars } = fixture()
   const first = { bar: 1, seconds: 0 }

@@ -1,5 +1,5 @@
 import { alignmentOf, cursorAddress, decodeBacking, playingBar, waveform, waveWidth } from './backing-track-grid.mjs'
-import { compareMarkers, firstPoint, markerAddress, markerKey, markerLabel } from './backing-markers.mjs'
+import { compareMarkers, firstPoint, markerAddress, markerKey, markerLabel, percentOf } from './backing-markers.mjs'
 import { backingControls, initialVolume } from './backing-controls.mjs'
 import { backingWave } from './backing-wave.mjs'
 import { checkedSound, decodeAlignment, encodeAlignment, filteredClip,
@@ -8,7 +8,6 @@ import { embeddedAudio, embeddedBacking, embedBacking } from './backing-gp.mjs'
 import { downloadBlob } from './score-download.mjs'
 
 const origin = () => [{ bar: 1, seconds: 0 }]
-const percentOf = ({ position = 0 }) => position * 100
 const samePoints = (a, b) => a.length === b.length && a.every(({ tick, seconds }, i) =>
   tick === b[i].tick && seconds === b[i].seconds)
 const sameSound = (a, b) => Object.keys(a).every(key => a[key] === b[key])

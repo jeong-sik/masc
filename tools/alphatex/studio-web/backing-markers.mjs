@@ -12,7 +12,8 @@ export const firstPoint = ({ bar, position = 0 }) => bar === 1 && position === 0
 export const compareMarkers = ({ bar, position = 0 }, { bar: next, position: offset = 0 }) =>
   bar - next || position - offset
 
-const percent = new Intl.NumberFormat('ko-KR', { style: 'percent', maximumFractionDigits: 6 })
+const digits = 6
+export const percentOf = ({ position = 0 }) => Number((position * 100).toFixed(digits))
 export function markerLabel({ bar, position = 0 }) {
-  return bar + '마디' + (position ? ' ' + percent.format(position) : '')
+  return bar + '마디' + (position ? ' ' + percentOf({ position }) + '%' : '')
 }

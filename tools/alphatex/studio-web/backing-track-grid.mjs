@@ -27,7 +27,10 @@ export function cursorAddress(clock) {
 
 function markerTick(clock, point) {
   const { bar, position = 0 } = markerAddress(point)
-  if (firstPoint(point)) return 0
+  if (firstPoint(point)) {
+    if (!(clock.maxTick > 0)) throw new Error('반주를 맞출 악보의 길이를 확인하세요.')
+    return 0
+  }
   const row = visit(clock, bar)
   if (!Number.isSafeInteger(row?.startTick) || row.startTick >= clock.maxTick)
     throw new Error(bar + '마디의 시작 위치를 찾을 수 없습니다.')

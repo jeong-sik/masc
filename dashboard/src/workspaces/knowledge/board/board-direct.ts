@@ -82,7 +82,7 @@ export function useDirectPost() {
       setChecking(false)
     }
   }
-  return { commit, sending, preview, checking, recoveryFor, remember, forget: () => setLast(null) }
+  return { commit, sending, preview, checking, recoveryFor, remember, forget }
 }
 
 export function DirectRecovery({ recovery, busy, check, startOver }: {

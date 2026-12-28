@@ -21,6 +21,8 @@ WATCH = "/studio/watch?ch="
 STATUS = "/studio/status?ch=main"
 PROGRAM = "/studio/program?ch=main"
 PICTURE = "/studio/program/now?ch=main"
+LAYERS = "/studio/layers.mjs"
+WAVE = "/studio/wave.mjs"
 # Opaque frame boundaries for the wire tests. radio_studio_browser uses
 # real canvas JPEGs, decoded on a second browser context.
 FIRST = b"\xff\xd8\xffone\xff\xd9"
@@ -49,9 +51,13 @@ class LocalStudio(receiver.StationCase):
 
     async def test_console_never_crosses_a_proxy_even_when_its_authority_is_local(self) -> None:
         self.assertEqual((await self.local.get("/studio")).status, 200)
+        for path in (LAYERS, WAVE):
+            response = await self.local.get(path)
+            self.assertEqual(response.status, 200)
+            self.assertEqual(response.content_type, "application/javascript")
         for header in ("Forwarded", "X-Forwarded-Host", "X-Forwarded-For", "CF-Connecting-IP"):
             for path in ("/studio", "/studio/art.js", STATUS, SEND + "main", WATCH + "main",
-                         PROGRAM, PICTURE, "/studio/auto/director.mjs"):
+                         PROGRAM, PICTURE, "/studio/auto/director.mjs", LAYERS, WAVE):
                 self.assertEqual((await self.local.get(path, headers={header: "localhost"})).status, 404)
         relay = await self.start(receiver.build_receiver(
             origin=self.origin, port=self.port, data=self.home, serve_site=True,
@@ -60,12 +66,12 @@ class LocalStudio(receiver.StationCase):
         info = await (await relay.get("/station", headers=headers)).json()
         self.assertNotIn("studio", info["capabilities"])
         self.assertNotIn("live_voice", info["capabilities"])
-        for path in ("/studio", PROGRAM, PICTURE, "/studio/auto/booth.mjs"):
+        for path in ("/studio", PROGRAM, PICTURE, "/studio/auto/booth.mjs", LAYERS, WAVE):
             self.assertEqual((await relay.get(path, headers=headers)).status, 404)
         await self.publish(receiver.RADIO)
         public = receiver.TestClient(self.station)
         self.addAsyncCleanup(public.close)
-        for path in (STATUS, PROGRAM, PICTURE):
+        for path in (STATUS, PROGRAM, PICTURE, LAYERS, WAVE):
             self.assertEqual((await public.get(path, headers={"Host": "radio.example"})).status, 404)
 
     async def test_program_is_current_channel_only_and_cannot_claim_the_sender(self) -> None:
@@ -165,8 +171,8 @@ class LocalStudio(receiver.StationCase):
         self.assertIsNone(self.air.public_on_air("main")["playing"])
         self.assertTrue(self.store.interlude_cut_before_music(repeated))
 
-    async def test_absent_or_incomplete_scene_bundle_keeps_manual_publishing(self) -> None:
-        for omitted in ("auto_scenes", "booth.mjs"):
+    async def test_missing_optional_painters_leave_unrelated_video_controls_available(self) -> None:
+        for omitted in ("auto_scenes", "booth.mjs", "studio_wave.mjs"):
             root = self.root / omitted
             shutil.copytree(receiver.RADIO / "site", root, ignore=shutil.ignore_patterns(omitted))
             port = receiver.unused_port()
@@ -177,10 +183,12 @@ class LocalStudio(receiver.StationCase):
                     self.air, allowed_origin=origin, local_only=True,
                 )
                 async with receiver.TestClient(receiver.TestServer(app, port=port)) as client:
-                    self.assertFalse((await (await client.get(STATUS)).json())["auto_scenes"])
+                    has_director = omitted == "studio_wave.mjs"
+                    self.assertEqual((await (await client.get(STATUS)).json())["auto_scenes"], has_director)
                     for path in (PROGRAM, PICTURE, "/studio/auto/director.mjs"):
-                        self.assertEqual((await client.get(path)).status, 404)
-                    for path in ("/studio", "/studio/sources.mjs", "/studio/frame.mjs"):
+                        self.assertEqual((await client.get(path)).status, 200 if has_director else 404)
+                    self.assertEqual((await client.get(WAVE)).status, 404 if has_director else 200)
+                    for path in ("/studio", "/studio/sources.mjs", "/studio/frame.mjs", LAYERS):
                         self.assertEqual((await client.get(path)).status, 200)
                     async with client.ws_connect(SEND + "main", origin=origin) as sender:
                         await sender.receive_json()

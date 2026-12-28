@@ -93,11 +93,3 @@ export function clearPicture(context) {
   context.clearRect(0, 0, context.canvas.width, context.canvas.height);
   context.canvas.removeAttribute("aria-label");
 }
-
-export function paintFrame(context, plate, frame, reducedMotion) {
-  const seconds = reducedMotion ? 0 : frame.seconds;
-  window.RadioStudioArt.draw(context, plate, seconds, frame.labels);
-  const { station, channel, title, byline } = frame.labels;
-  const label = [station, channel, title, byline].filter(Boolean).join(" · ");
-  if (context.canvas.getAttribute("aria-label") !== label) context.canvas.setAttribute("aria-label", label);
-}

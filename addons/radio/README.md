@@ -840,6 +840,35 @@ current frame in memory. Slow screens skip old frames. A playout change
 invalidates a pending picture. This path does not capture the microphone,
 camera, player media or screen. It uses no external generation service.
 
+### Compose a picture
+
+Under **Layers** (레이어), try turning off **Background** and turning on
+**Light wave**. You will see a ribbon behind the current title. The receiver
+keeps the previous picture until you choose **Apply layers** (레이어 적용).
+If you also changed the scene, the switch button applies both changes together.
+The first JPEG sent after you apply the change uses the new layers. A frame
+already sent may still be on its way to a receiver.
+
+| Layer | What it draws |
+| --- | --- |
+| Background · 배경 | The selected manual scene or the current automatic scene. Turn it off for a dark backdrop. |
+| Logo · 로고 | The station mark, station name and channel at the top. |
+| Captions · 자막 | The public programme and item titles, presenter or artist, on-air badge and progress. It never receives a transcript. |
+| Light wave · 빛 물결 | An animated graphic driven by elapsed time. It uses no audio input. Reduced motion holds it still. |
+
+**Reset layers** restores the first three layers in the preview. An empty
+preview cannot start a recording, open a program window, or replace the
+sender's picture. You can still stop the sender. A clip records what you
+see in the preview, including layer edits during recording.
+
+The studio and program window share [the compositor](site/studio_layers.mjs).
+Each painter draws into a saved canvas state. The optional
+[wave](site/studio_wave.mjs) loads separately. Without it, the other
+controls still work. A window that explicitly requested the wave offers a
+retry if the import fails. It never silently adds missing credits.
+With the background off, no scene needs to match the current segment.
+The program window then opens without downloading the scene director.
+
 ### Dock automatic scenes
 
 Select **Auto scenes** (자동 연출) in the preview. Music uses the turntable,
@@ -854,8 +883,12 @@ selection running. Failure to draw the live selection itself stops local
 video without stopping the radio.
 
 **Open auto screen** (자동 방송 화면 열기) opens a separate silent 1920 × 1080
-canvas for the selected channel. This screen always follows the station.
-It keeps its channel if you retune or close the console. It reads the
+canvas for the selected channel. The window follows the station and keeps
+the layers you chose when opening it, even if you change the preview, send a
+different mix or close the console. Open another window to try a new mix.
+Its link carries only the channel, language and selected layer names.
+An omitted `layers` parameter selects the defaults. An empty, repeated or
+unknown selection stops before reading programme data. The window reads the
 current picture data at `/studio/program/now?ch=<channel>` without claiming
 the local sender. It clears a failed read, then rejoins the current item.
 Hiding the screen suspends its reads and drawing. Close it to disconnect.

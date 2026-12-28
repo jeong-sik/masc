@@ -3,11 +3,12 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
 const path = require("node:path");
 const autoScenes = require("./radio_auto_scenes.cjs");
+const { examinePicture } = require("./radio_compositor.cjs");
 const dashboard = require("node:module").createRequire(path.resolve(__dirname, "../../dashboard/package.json"));
 const { chromium, firefox, webkit } = dashboard("playwright");
 const [origin, engine, screens] = process.argv.slice(2);
 
-async function capture(page, name) {
+async function capture(page, name, { compact = false } = {}) {
   const widths = await page.evaluate(() => {
     const html = document.documentElement;
     const outside = Array.from(document.querySelectorAll("button, a, select, canvas"), el => {
@@ -18,6 +19,9 @@ async function capture(page, name) {
   });
   if (screens) {
     await page.screenshot({ path: path.join(screens, name + ".png"), animations: "disabled", fullPage: !name.endsWith("receiver") });
+    if (compact) {
+      await page.screenshot({ path: path.join(screens, name + ".jpg"), quality: 78, animations: "disabled", fullPage: true });
+    }
   }
   assert(widths.page <= widths.visible + 1, JSON.stringify(widths));
   assert.deepEqual(widths.outside, []);
@@ -26,7 +30,8 @@ async function capture(page, name) {
 // Compare actual frames. A clock that advances while painting a still picture
 // must fail, as must a scene which changes while the playhead is stopped.
 async function scenes(page) {
-  const result = await page.evaluate(() => {
+  const result = await page.evaluate(async () => {
+    const { defaults, plain, paintFrame } = await import("/studio/layers.mjs");
     const canvas = document.createElement("canvas");
     const c = canvas.getContext("2d");
     const info = {
@@ -35,7 +40,7 @@ async function scenes(page) {
       byline: "진행자 Guest ".repeat(20), progress: null,
     };
     const render = (look, t, words) => {
-      RadioStudioArt.draw(c, look, t, words);
+      paintFrame(c, { plate: look }, { seconds: t, labels: words }, words ? defaults : plain, false);
       return canvas.toDataURL();
     };
     const different = [];
@@ -60,7 +65,16 @@ async function scenes(page) {
 }
 
 async function clip(page) {
+  await page.evaluate(examinePicture);
+  await page.click("[data-layer=wave]");
+  await page.click("[data-layer=logo]");
+  await page.click("[data-layer=background]");
   await page.click("#record");
+  // Edit midway through the same recording, then decode both halves.
+  const started = await page.evaluate(() => performance.now());
+  await page.waitForFunction(start => performance.now() - start >= 5000, started);
+  await page.click("[data-layer=captions]");
+  assert.equal(await page.isVisible("#save"), false);
   await page.waitForSelector("#save:visible", { timeout: 25000 });
   const data = await page.evaluate(async () => {
     const url = document.getElementById("save").href;
@@ -70,28 +84,32 @@ async function clip(page) {
     document.body.append(video);
     await video.play();
     const stream = video.captureStream();
-    const frame = () => new Promise((resolve, reject) => {
+    const frame = after => new Promise((resolve, reject) => {
       const timeout = setTimeout(() => reject(new Error("No decoded video frame")), 5000);
-      video.requestVideoFrameCallback((_, meta) => {
+      video.requestVideoFrameCallback(function sample(_, meta) {
+        if (meta.mediaTime < after) return video.requestVideoFrameCallback(sample);
         clearTimeout(timeout);
         const copy = document.createElement("canvas");
         copy.width = 160;
         copy.height = 90;
         copy.getContext("2d").drawImage(video, 0, 0, copy.width, copy.height);
-        resolve({ mediaTime: meta.mediaTime, pixels: copy.toDataURL() });
+        resolve({ mediaTime: meta.mediaTime, pixels: copy.toDataURL(), layers: window.examinePicture(copy) });
       });
     });
-    const a = await frame();
-    const b = await frame();
+    const a = await frame(0.5);
+    const b = await frame(2);
     const out = {
       w: video.videoWidth, h: video.videoHeight,
       audioTracks: stream.getAudioTracks().length, videoTracks: stream.getVideoTracks().length,
       advancing: b.mediaTime > a.mediaTime && b.pixels !== a.pixels,
+      layers: [a.layers, b.layers],
     };
     // A live WebM need not carry a duration. Decode through the last picture
     // to catch exports that stopped immediately after the first few frames.
     video.playbackRate = 4;
-    await new Promise((resolve, reject) => {
+    const last = await frame(7);
+    out.layers.push(last.layers);
+    if (!video.ended) await new Promise((resolve, reject) => {
       const timeout = setTimeout(() => reject(new Error("Clip did not finish")), 15000);
       video.onended = () => { clearTimeout(timeout); resolve(); };
       video.onerror = () => { clearTimeout(timeout); reject(new Error("Clip could not be decoded")); };
@@ -106,6 +124,7 @@ async function clip(page) {
   assert.equal(data.videoTracks, 1);
   assert.equal(data.w, 960);
   assert.equal(data.h, 540);
+  assert.deepEqual(data.layers, ["wave,captions", "wave,captions", "wave"]);
   assert(data.advancing, JSON.stringify(data));
   assert(data.seconds >= 9 && data.seconds <= 11, JSON.stringify(data));
   const pending = page.waitForEvent("download");

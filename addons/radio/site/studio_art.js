@@ -1,9 +1,7 @@
 /* Original 16:9 plates for the radio studio. The station supplies the clock.
    Seeking, joining late and drawing a preview never advance a hidden timeline. */
-(function () {
-  "use strict";
-
-  const W = 960, H = 540;
+export const W = 960, H = 540;
+export const { drawPlate, drawLogo, drawCaptions } = (() => {
   const TAU = Math.PI * 2;
   const PAPER = "#fff8e7";
   const ACCENT = "#ffda90";
@@ -333,7 +331,6 @@
   }
 
   const MARGIN = 48;
-  const LABELS = ["station", "channel", "programme", "title", "byline", "tag"];
   const graphemes = typeof Intl.Segmenter === "function" ? new Intl.Segmenter() : null;
 
   function fit(ctx, text, limit, end = "…") {
@@ -349,15 +346,15 @@
     return chars.slice(0, left).join("").trimEnd() + end;
   }
 
-  function titles(ctx, info) {
-    function write(text, x, baseline, font, width, ink = PAPER) {
-      ctx.font = font + "px " + FONT;
-      ctx.fillStyle = ink;
-      const label = fit(ctx, text, width);
-      ctx.fillText(label, x, baseline);
-      return ctx.measureText(label).width;
-    }
+  function write(ctx, text, x, baseline, font, width) {
+    ctx.font = font + "px " + FONT;
+    ctx.fillStyle = PAPER;
+    const label = fit(ctx, text, width);
+    ctx.fillText(label, x, baseline);
+    return ctx.measureText(label).width;
+  }
 
+  function logo(ctx, info) {
     if (info.station || info.channel) {
       rectangle(ctx, wash(ctx, 0, 136, "#060718ad", "#06071800"), 0, 0, W, 136);
       const mast = MARGIN + 18;
@@ -372,16 +369,18 @@
       ctx.lineCap = "round";
       stroke(ctx, ACCENT, 3, signal);
       let x = mast + 34;
-      if (info.station) x += write(info.station, x, 64, "750 26", 375);
+      if (info.station) x += write(ctx, info.station, x, 64, "750 26", 375);
       if (info.channel) {
         if (info.station) {
           rectangle(ctx, "#fff8e789", x + 18, 44, 2, 22);
           x += 38;
         }
-        write(info.channel, x, 63, "550 23", W - MARGIN - x);
+        write(ctx, info.channel, x, 63, "550 23", W - MARGIN - x);
       }
     }
+  }
 
+  function captions(ctx, info) {
     if (!(info.tag || info.programme || info.title || info.byline)) return;
     rectangle(ctx, wash(ctx, 222, H, "#08071b00", "#09091dc4", "#060719ed"), 0, 222, W, H - 222);
     // Keep the water and the needle in the clear on the far right.
@@ -393,7 +392,7 @@
     ctx.globalCompositeOperation = "source-over";
     let baseline = 468;
     if (info.byline) {
-      write(info.byline, MARGIN, baseline, "500 27", 728);
+      write(ctx, info.byline, MARGIN, baseline, "500 27", 728);
       baseline -= 45;
     }
     if (info.title) {
@@ -410,10 +409,10 @@
         if (first.length < info.title.length && split > first.length * .7) first = first.slice(0, split);
         const rest = info.title.slice(first.length).trimStart();
         if (rest) {
-          write(rest, MARGIN, baseline, "750 46", width);
+          write(ctx, rest, MARGIN, baseline, "750 46", width);
           baseline -= 55;
         }
-        write(first, MARGIN, baseline, "750 46", width);
+        write(ctx, first, MARGIN, baseline, "750 46", width);
         baseline -= 59;
       }
     }
@@ -427,11 +426,11 @@
       ctx.fillText(label, x + 13, baseline);
       x += width + 17;
     }
-    if (info.programme) write(info.programme, x, baseline, "650 23", 704 - x);
+    if (info.programme) write(ctx, info.programme, x, baseline, "650 23", 704 - x);
   }
 
-  // One plate and one transparent title layer per output canvas. Each has its
-  // own pixel density, independent of the other thumbnails and the live output.
+  // Cache only the last still for this canvas. An offscreen surface for text
+  // keeps its transparency mask from cutting holes in the artwork underneath.
   const frames = new WeakMap();
 
   function layer(surface, paint) {
@@ -460,7 +459,7 @@
     }
   }
 
-  function draw(ctx, scene, seconds, info = null) {
+  function drawPlate(ctx, scene, seconds) {
     if (!Number.isFinite(seconds)) throw new RangeError("Invalid scene time");
     const { canvas } = ctx;
     let frame = frames.get(canvas);
@@ -469,28 +468,34 @@
       frames.set(canvas, frame);
     }
 
-    ctx.save();
-    try {
-      ctx.setTransform(canvas.width / W, 0, 0, canvas.height / H, 0, 0);
-      ctx.globalAlpha = 1;
-      ctx.globalCompositeOperation = "source-over";
-      ctx.drawImage(frame.still, 0, 0, W, H);
-      frame.motion(ctx, seconds);
-      if (info === null) return;
-      if (!frame.labels || LABELS.some(key => frame.labels[key] !== info[key])) {
-        frame.titles = layer(canvas, pen => titles(pen, info));
-        frame.labels = { ...info };
-      }
-      ctx.drawImage(frame.titles, 0, 0, W, H);
-      if (Number.isFinite(info.progress) && info.progress >= 0 && info.progress <= 1) {
-        const length = W - 2 * MARGIN;
-        rectangle(ctx, "#fff8e737", MARGIN, 499, length, 4);
-        rectangle(ctx, ACCENT, MARGIN, 499, length * info.progress, 4);
-      }
-    } finally {
-      ctx.restore();
-    }
+    ctx.drawImage(frame.still, 0, 0, W, H);
+    frame.motion(ctx, seconds);
   }
 
-  window.RadioStudioArt = { draw };
+  function overlay(paint, fields) {
+    const cache = new WeakMap();
+    return (ctx, info) => {
+      const { canvas } = ctx;
+      let entry = cache.get(canvas);
+      if (!entry || entry.image.width !== canvas.width || entry.image.height !== canvas.height
+          || fields.some(key => entry.labels[key] !== info[key])) {
+        const labels = Object.fromEntries(fields.map(key => [key, info[key]]));
+        entry = { image: layer(canvas, pen => paint(pen, labels)), labels };
+        cache.set(canvas, entry);
+      }
+      ctx.drawImage(entry.image, 0, 0, W, H);
+    };
+  }
+
+  const drawLogo = overlay(logo, ["station", "channel"]);
+  const titles = overlay(captions, ["programme", "title", "byline", "tag"]);
+  function drawCaptions(ctx, info) {
+    titles(ctx, info);
+    if (Number.isFinite(info.progress) && info.progress >= 0 && info.progress <= 1) {
+      const length = W - 2 * MARGIN;
+      rectangle(ctx, "#fff8e737", MARGIN, 499, length, 4);
+      rectangle(ctx, ACCENT, MARGIN, 499, length * info.progress, 4);
+    }
+  }
+  return { drawPlate, drawLogo, drawCaptions };
 })();

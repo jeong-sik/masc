@@ -1,5 +1,6 @@
-import { clearPicture, follow, paintFrame, programmeClock } from "../frame.mjs";
-import { direct } from "./director.mjs";
+import { clearPicture, follow, programmeClock } from "../frame.mjs";
+import { paintChoice, screenLayers } from "../layers.mjs";
+import { automaticSource } from "../sources.mjs";
 
 // This output has its own read lifetime. It never joins a publisher room,
 // starts audio, or accepts commands from the console that opened it.
@@ -15,6 +16,7 @@ const context = canvas.getContext("2d", { alpha: false });
 const notice = document.getElementById("notice");
 const reduced = matchMedia("(prefers-reduced-motion: reduce)");
 const frameMs = 1000 / 30;
+let choice;
 let clock;
 let stop;
 let animation;
@@ -30,9 +32,7 @@ function blank(text) {
 function draw(now) {
   try {
     const frame = clock.at(now);
-    const scene = direct(frame, t);
-    if (scene) {
-      paintFrame(context, scene.plate, frame, reduced.matches);
+    if (paintChoice(context, frame, choice, reduced.matches, t)) {
       notice.hidden = true;
     } else {
       blank(t("No scene for this broadcast", "이 방송에 맞는 장면이 없습니다"));
@@ -88,9 +88,33 @@ function detach() {
   reset("");
 }
 
-if (window.RadioStudioArt) {
+async function start() {
+  let mix;
+  try {
+    mix = await screenLayers(query);
+  } catch {
+    // Keep the reload link. Never substitute default layers on a screen
+    // whose operator deliberately omitted a caption or a station credit.
+    document.getElementById("load-error").textContent = t(
+      "Could not load Light wave.", "빛 물결을 불러오지 못했어요.");
+    return;
+  }
+  if (!mix) {
+    blank(t("Invalid layer selection. Reopen this screen from the console.",
+      "레이어를 확인할 수 없어요. 콘솔에서 화면을 다시 열어 주세요."));
+    return;
+  }
+  try {
+    const source = mix.background ? await automaticSource() : null;
+    choice = { source, mix };
+  } catch {
+    document.getElementById("load-error").textContent = t(
+      "Could not load auto scenes.", "자동 연출을 불러오지 못했어요.");
+    return;
+  }
   window.addEventListener("pagehide", detach);
   window.addEventListener("pageshow", open);
   document.addEventListener("visibilitychange", () => document.hidden ? detach() : open());
   open();
 }
+void start();

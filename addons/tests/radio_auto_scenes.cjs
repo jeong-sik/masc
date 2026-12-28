@@ -2,12 +2,14 @@
 // only process allowed to advance the temporary station.
 const assert = require("node:assert/strict");
 const readline = require("node:readline");
+const { assertBlank, examinePicture, mixLayers, checkScreenLinks } = require("./radio_compositor.cjs");
 
 // Build the reference colours once. The poll itself must be synchronous:
 // a promise is truthy even when it will resolve to false.
 async function preparePictures(page) {
   await page.evaluate(async () => {
     const { booth } = await import("/studio/auto/booth.mjs");
+    const { paintFrame, plain } = await import("/studio/layers.mjs");
     const small = document.createElement("canvas");
     small.width = 24;
     small.height = 6;
@@ -22,7 +24,7 @@ async function preparePictures(page) {
     reference.width = 480;
     reference.height = 270;
     const samples = Object.entries({ booth, vinyl: "vinyl", rain: "rain", tide: "tide" }).map(([name, scene]) => {
-      RadioStudioArt.draw(reference.getContext("2d"), scene, 0);
+      paintFrame(reference.getContext("2d"), { plate: scene }, { seconds: 0 }, plain, true);
       return { name, pixels: sample(reference) };
     });
     window.closestPlate = canvas => {
@@ -48,6 +50,7 @@ async function picture(page, id, expected, title) {
 // Decode real JPEGs from the station. Require a *new* frame after each
 // transition, so an unchanged canvas on a dead connection cannot pass.
 async function watch(page) {
+  await page.evaluate(examinePicture);
   await page.evaluate(() => {
     const target = new URL("/studio/watch?ch=main", location.origin);
     target.protocol = "ws:";
@@ -63,6 +66,7 @@ async function watch(page) {
       pen.drawImage(frame, 0, 0, canvas.width, canvas.height);
       frame.close();
       received.plate = window.closestPlate(canvas);
+      received.layers = window.examinePicture(canvas);
       received.count++;
       if (socket.readyState === WebSocket.OPEN) socket.send("shown");
     };
@@ -187,6 +191,7 @@ module.exports = async function autoScenes({ browser, origin, capture }) {
     await picture(page, "output", "vinyl", track);
     const received = await watch(page);
     await received("vinyl");
+    const layered = await mixLayers({ desk, page, capture, received, track });
     await page.click("#auto-toggle");
     await picture(page, "preview", "rain", track);
     await page.waitForSelector("#take:visible");
@@ -225,6 +230,7 @@ module.exports = async function autoScenes({ browser, origin, capture }) {
     assert.equal(new URL(await page.locator("#program-screen").evaluate(el => el.href)).searchParams.get("ch"), "cinema");
     await page.close();
 
+    await layered.verifyAfterClose(voice);
     await output.bringToFront();
     await picture(output, "picture", "booth", voice);
     await capture(output, "program-voice");
@@ -232,12 +238,7 @@ module.exports = async function autoScenes({ browser, origin, capture }) {
     // is kept and recovery needs neither the console nor a manual reconnect.
     failure = 503;
     await output.waitForSelector("#notice:visible");
-    assert.equal(await output.getAttribute("#picture", "aria-label"), null);
-    assert.equal(await output.evaluate(() => {
-      const c = document.getElementById("picture");
-      const data = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
-      return data.some((v, i) => i % 4 !== 3 && v);
-    }), false);
+    await assertBlank(output.locator("#picture"));
     await advance("next");
     failure = null;
     await picture(output, "picture", "vinyl", "다음 정류장, 바다");
@@ -253,14 +254,19 @@ module.exports = async function autoScenes({ browser, origin, capture }) {
     // A broken module download cannot own the preview or prevent publishing.
     const manual = await desk.newPage();
     await manual.route("**/studio/auto/director.mjs", route => route.abort());
+    await manual.route("**/studio/wave.mjs", route => route.abort());
     await manual.goto(origin + "/studio?ch=main");
     await manual.waitForSelector("#auto-toggle:visible:disabled");
     assert.equal(await manual.isVisible("#program-screen"), false);
+    await manual.click("[data-layer=background]");
+    assert(await manual.isVisible("#program-screen"));
+    await manual.click("#restore-layers");
     await manual.click("[data-scene=tide]");
     await manual.click("#toggle");
     await manual.waitForSelector("body[data-sending]");
     await preparePictures(manual);
     await picture(manual, "output", "tide", "다음 정류장, 바다");
+    assert.equal(await manual.locator("[data-layer=wave]").count(), 0);
     await manual.click("#toggle");
     await manual.waitForSelector("body:not([data-engaged])");
     await manual.unroute("**/studio/auto/director.mjs");
@@ -275,6 +281,13 @@ module.exports = async function autoScenes({ browser, origin, capture }) {
     await manual.waitForSelector("#preview-error:visible");
     assert(await manual.isDisabled("#toggle"));
     assert(await manual.isDisabled("#record"));
+    await manual.click("[data-layer=background]");
+    await manual.click("[data-layer=captions]");
+    await manual.evaluate(examinePicture);
+    assert.equal(await manual.evaluate(() => window.examinePicture(document.getElementById("preview"))), "logo");
+    assert(await manual.isEnabled("#toggle"));
+    await manual.click("#restore-layers");
+    await manual.waitForSelector("#preview-error:visible");
     await manual.click("[data-scene=rain]");
     await manual.waitForSelector("#toggle:enabled");
     await manual.close();
@@ -291,12 +304,13 @@ module.exports = async function autoScenes({ browser, origin, capture }) {
     await capture(small, "program-small");
     await small.close();
     await output.close();
+    await checkScreenLinks({ desk, origin, reads: () => reads, preparePictures });
     await delayedCut(desk, origin);
     assert.deepEqual(sockets, ["/studio/publish", "/studio/watch", "/studio/publish"]);
     assert.deepEqual(writes, []);
     assert.deepEqual(media, []);
     assert.deepEqual(errors, []);
-    console.log(JSON.stringify({ cuts: ["track", "voice", "track"], recoveredWithoutDesk: true, manualWithoutModule: true,
+    console.log(JSON.stringify({ layers: layered.report, cuts: ["track", "voice", "track"], recoveredWithoutDesk: true, manualWithoutModule: true,
       manualSurvivedPreviewFailure: true, recoveredModuleLoad: true,
       nativeScreen: [1920, 1080], sockets, writes, media, errors }));
   } catch (error) {

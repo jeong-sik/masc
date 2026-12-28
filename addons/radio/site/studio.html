@@ -6,7 +6,6 @@
   <title data-en="Station studio">방송국 콘솔</title>
   <link rel="icon" href="/mark.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/studio/style.css">
-  <script src="/studio/art.js" defer></script>
   <script src="/studio/clip.js" defer></script>
   <script type="module" src="/studio/console.js"></script>
 </head>
@@ -32,10 +31,18 @@
         <span class="technical">960 × 540 <span aria-hidden="true"> / </span> <span data-en="Silent">무음</span></span>
       </div>
       <div class="screen">
-        <canvas width="960" height="540" id="preview" aria-labelledby="preview-heading"></canvas>
+        <canvas width="960" height="540" id="preview" role="img"></canvas>
+        <div id="empty-layers" class="slate" role="status" hidden
+             data-en="Turn on a layer to preview this picture.">미리 보려면 레이어를 하나 이상 켜세요.</div>
         <div id="preview-error" class="slate" role="alert" hidden
              data-en="Preview unavailable. Choose another scene.">미리보기를 표시할 수 없어요. 다른 장면을 선택하세요.</div>
       </div>
+      <section class="layers" aria-labelledby="layers-title">
+        <h2 id="layers-title" data-en="Layers">레이어</h2>
+        <div id="layer-buttons" role="group" aria-labelledby="layers-title"></div>
+        <button type="button" id="restore-layers" disabled data-en="Reset layers">기본값 복원</button>
+        <p id="layer-tip" role="status" data-en="Light wave follows the station clock without sampling audio.">빛 물결은 소리를 수집하지 않고 방송 시간에 맞춰 움직입니다.</p>
+      </section>
       <div class="strip">
         <h2 id="look" data-en="Scene">장면</h2>
         <button class="text" id="take" type="button" hidden data-en="Switch to preview →">선택한 장면으로 전환 →</button>
@@ -50,7 +57,7 @@
         </button>
         <span id="auto-current" role="status"></span>
         <a id="program-screen" target="_blank" rel="noopener noreferrer" data-en="Open auto screen ↗">자동 방송 화면 열기 ↗</a>
-        <p data-en="The silent screen follows this channel even after you close the console.">별도 화면은 콘솔을 닫아도 이 채널을 따라갑니다. 소리는 나오지 않습니다.</p>
+        <p data-en="A new silent screen keeps this channel and these layers, even after the console closes.">새 무음 창은 열 때 고른 채널과 레이어를 유지합니다. 콘솔을 닫아도 계속 보입니다.</p>
       </section>
       <div class="choices" role="group" aria-labelledby="look">
         <button type="button" data-scene="rain" aria-pressed="true">
@@ -78,7 +85,7 @@
         <span id="state" role="status" data-en="Standby">대기</span>
       </div>
       <div class="screen monitor">
-        <canvas id="output" width="960" height="540" aria-labelledby="output-heading"></canvas>
+        <canvas id="output" width="960" height="540" role="img"></canvas>
         <div class="slate" id="idle">
           <svg width="38" height="34" viewBox="0 0 38 34" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7">
             <rect x="2" y="2" width="34" height="24" rx="4"/>
@@ -89,6 +96,7 @@
       </div>
       <div class="readouts">
         <span id="sending-scene" hidden></span>
+        <span id="sending-layers" hidden></span>
         <span><span data-en="Elapsed">송출 시간</span> <b id="elapsed">00:00</b></span>
         <span><span data-en="Screens confirmed">수신 확인</span> <b id="viewers">–</b></span>
       </div>

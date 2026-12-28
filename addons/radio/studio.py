@@ -22,6 +22,8 @@ FILES = MappingProxyType({
     "/studio/console.js": ("studio.js", "application/javascript"),
     "/studio/frame.mjs": ("studio_frame.mjs", "application/javascript"),
     "/studio/sources.mjs": ("studio_sources.mjs", "application/javascript"),
+    "/studio/layers.mjs": ("studio_layers.mjs", "application/javascript"),
+    "/studio/wave.mjs": ("studio_wave.mjs", "application/javascript"),
 })
 
 # This bundle is optional. Only its own fixed paths are mounted, never a

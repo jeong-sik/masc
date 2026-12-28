@@ -1,4 +1,5 @@
-import { airLabel, clearPicture, connectionMs, follow, paintFrame, programmeClock } from "./frame.mjs";
+import { airLabel, clearPicture, connectionMs, follow, programmeClock } from "./frame.mjs";
+import { paintChoice } from "./layers.mjs";
 import { scenePicker } from "./sources.mjs";
 
 (() => {
@@ -39,21 +40,21 @@ import { scenePicker } from "./sources.mjs";
     lastPreview = now;
     const frame = clock?.at(now);
     if (frame && (data || crossedCut)) showLineup(frame, now < clock.cut ? data : null);
-    let scene = null;
+    let label = null;
+    const { mix } = picker.current;
     if (frame && !failedPreview) {
       try {
-        scene = picker.current.select(frame);
-        if (scene) paintFrame(preview, scene.plate, frame, motion.matches);
+        label = paintChoice(preview, frame, picker.current, motion.matches, t);
       } catch {
         failedPreview = true;
-        scene = null;
       }
     }
-    if (!scene) clearPicture(preview);
-    picker.describe(scene);
-    $("preview-error").hidden = !frame || !!scene;
-    if (previewReady !== !!scene) {
-      previewReady = !!scene;
+    if (!label) clearPicture(preview);
+    picker.describe(label);
+    $("empty-layers").hidden = mix.layers.length > 0;
+    $("preview-error").hidden = !frame || !!label || !mix.layers.length;
+    if (previewReady !== !!label) {
+      previewReady = !!label;
       clip.ready(previewReady);
       controls();
     }
@@ -61,17 +62,18 @@ import { scenePicker } from "./sources.mjs";
 
   function sendPicture(choice, now) {
     const frame = clock.at(now);
-    let scene;
+    let sceneLabel;
     try {
-      scene = choice.select(frame);
-      if (!scene) return false;
-      paintFrame(output, scene.plate, frame, motion.matches);
+      sceneLabel = paintChoice(output, frame, choice, motion.matches, t);
+      if (!sceneLabel) return false;
     } catch {
       return false;
     }
     const mode = picker.isAutomatic(choice) ? t("Auto", "자동") : t("Manual", "수동");
-    const label = mode + " · " + scene.label;
+    const label = mode + " · " + sceneLabel;
     if ($("sending-scene").textContent !== label) $("sending-scene").textContent = label;
+    const layers = choice.mix.layers.map(layer => layer.label(t)).join(" · ");
+    if ($("sending-layers").textContent !== layers) $("sending-layers").textContent = layers;
     return true;
   }
 
@@ -118,11 +120,13 @@ import { scenePicker } from "./sources.mjs";
       : signal ? t("Cancel connection", "연결 취소") : t("Start local video", "이 기기에 송출 시작"),
       !signal && (busy || !previewReady || !window.WebSocket));
     $("idle").hidden = live;
-    $("take").hidden = !live || signal.scene === picker.current;
-    action($("take"), picker.isAutomatic(picker.current)
+    const sameSource = live && signal.scene.source === picker.current.source;
+    $("take").hidden = !live || (sameSource && signal.scene.mix.key === picker.current.mix.key);
+    action($("take"), sameSource ? t("Apply layers →", "레이어 적용 →") : picker.isAutomatic(picker.current)
       ? t("Take auto scenes →", "자동 연출로 전환 →") : t("Switch to preview →", "선택한 장면으로 전환 →"),
       !previewReady);
     $("sending-scene").hidden = !live;
+    $("sending-layers").hidden = !live;
     $("open-screen").hidden = !live;
   }
 
@@ -204,7 +208,7 @@ import { scenePicker } from "./sources.mjs";
     }
     deadline();
     socket.onclose = event => { if (signal === session) stop(failure(event.code)); };
-    socket.onmessage = event => {
+    socket.onmessage = async event => {
       if (signal !== session) return;
       try {
         const frame = JSON.parse(event.data);
@@ -220,21 +224,27 @@ import { scenePicker } from "./sources.mjs";
           $("elapsed").textContent = seconds(now - session.started);
         }
         deadline();
-        if (!sendPicture(session.scene, now)) {
-          stop(t("Cannot draw this scene. Video stopped.", "장면을 그릴 수 없어 영상 송출을 멈췄어요."));
-          return;
-        }
-        output.canvas.toBlob(blob => {
+        // A take can happen while the browser encodes a JPEG. Repaint for
+        // the same request so the next send never carries the old selection.
+        while (signal === session) {
+          const choice = session.scene;
+          if (!sendPicture(choice, performance.now())) {
+            stop(t("Cannot draw this scene. Video stopped.", "장면을 그릴 수 없어 영상 송출을 멈췄어요."));
+            return;
+          }
+          const blob = await new Promise(resolve => output.canvas.toBlob(resolve, "image/jpeg", jpegQuality));
           if (signal !== session || socket.readyState !== WebSocket.OPEN) return;
+          if (choice !== session.scene) continue;
           if (blob?.type !== "image/jpeg") {
             stop(t("Could not export the frame.", "화면을 영상으로 바꾸지 못했어요."));
             return;
           }
           requestedAt = performance.now();
           socket.send(blob);
-        }, "image/jpeg", jpegQuality);
+          return;
+        }
       } catch {
-        stop(failure());
+        if (signal === session) stop(failure());
       }
     };
   }

@@ -109,6 +109,7 @@ body[data-sending] .monitor::after { border: 2px solid var(--red); }
 .readouts { padding: 12px 0; flex-wrap: wrap; gap: 5px; }
 .readouts b { color: var(--ink); font: 600 1rem var(--digits); padding-left: 3px; }
 #sending-scene { flex-basis: 100%; color: var(--mint); font-weight: 650; }
+#sending-layers { flex-basis: 100%; font-size: .82rem; }
 #toggle, #open-screen { width: 100%; display: block; text-align: center; text-decoration: none; }
 #toggle { background: var(--gold); color: #231416; border-color: transparent; padding: 12px; }
 #toggle::before { height: 10px; width: 10px; background: #be391d; }
@@ -117,7 +118,48 @@ body[data-engaged] #toggle { background: #482326; border-color: var(--red); colo
 body[data-engaged] #toggle::before { border-radius: 1px; background: currentColor; }
 #open-screen { margin-top: 8px; color: var(--gold); }
 .note { margin-top: 10px; line-height: 1.55; }
-#take { border: 0; background: transparent; padding: 6px 0; color: var(--gold); font-size: .9rem; }
+#take { border-color: #836439; background: #33291c; color: var(--gold); padding: 6px 12px; font-size: .9rem; }
+.layers {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-areas: "heading toggles reset" "tip tip tip";
+  align-items: center;
+  gap: 8px 14px;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--edge);
+}
+.layers h2 { grid-area: heading; }
+#layer-buttons { grid-area: toggles; display: flex; flex-wrap: wrap; gap: 7px; }
+#layer-buttons button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 8px 11px;
+  font-size: .87rem;
+  color: var(--quiet);
+  background: var(--panel);
+  border-color: var(--edge);
+}
+#layer-buttons svg { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+#layer-buttons button::after {
+  content: "";
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  border: 1px solid #736a76;
+}
+#layer-buttons button[aria-pressed="true"] { color: var(--mint); background: #132824; border-color: #365950; }
+#layer-buttons button[aria-pressed="true"]::after {
+  background: var(--mint);
+  border-color: var(--mint);
+  clip-path: polygon(8% 48%, 22% 35%, 42% 56%, 80% 14%, 95% 26%, 43% 84%);
+}
+#layer-buttons button:hover { border-color: var(--gold); }
+#restore-layers { grid-area: reset; background: none; border: 0; padding: 0; font-size: .84rem; color: var(--quiet); }
+#restore-layers:enabled { color: var(--gold); }
+#restore-layers:enabled:hover { text-decoration: underline; }
+#layer-tip { grid-area: tip; color: var(--quiet); font-size: .83rem; }
 #auto-scenes {
   display: grid;
   align-items: center;
@@ -142,6 +184,7 @@ body[data-engaged] #toggle::before { border-radius: 1px; background: currentColo
 #auto-toggle[aria-pressed="true"] + #auto-current { color: var(--mint); }
 #program-screen { padding: 11px 0; font-weight: 650; text-decoration: none; }
 #program-screen:hover { text-decoration: underline; }
+#program-screen[aria-disabled="true"] { opacity: .5; text-decoration: none; }
 #auto-scenes p { grid-column: 1 / -1; font-size: .83rem; color: var(--quiet); }
 .choices { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: clamp(6px, 1.25vw, 18px); }
 .choices button {
@@ -176,6 +219,11 @@ body[data-engaged] #toggle::before { border-radius: 1px; background: currentColo
 #now { margin-top: 12px; color: var(--mint); }
 .next { display: grid; gap: 8px; grid-template-columns: auto 1fr; margin-top: 8px; align-items: baseline; }
 #up-next { color: var(--ink); }
+@media (min-width: 781px) and (max-width: 1100px), (max-width: 740px) {
+  .layers { grid-template-areas: "heading heading reset" "toggles toggles toggles" "tip tip tip"; gap: 6px; padding-top: 5px; }
+  #layer-buttons { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  #layer-buttons button { padding: 7px 4px; gap: 5px; }
+}
 @media (max-width: 780px) {
   .workbench { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-areas: "preview preview" "output radio"; }
   .lineup { border: 0; margin: 0; }
@@ -183,6 +231,9 @@ body[data-engaged] #toggle::before { border-radius: 1px; background: currentColo
   .titlebar { padding: 15px 0 4px; }
 }
 @media (max-width: 580px) {
+  #layer-buttons { grid-template-columns: 1fr 1fr; }
+  #layer-buttons button { padding-inline: 10px; gap: 8px; }
+  #layer-buttons button::after { margin-left: auto; }
   #auto-scenes { grid-template-columns: auto 1fr; gap: 4px 10px; }
   #program-screen { grid-column: 1 / -1; padding: 10px 0; }
   #auto-current { font-size: .84rem; text-align: right; }

@@ -55,14 +55,16 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  bumpSessionEpoch()
   vi.unstubAllGlobals()
   resetAuthStateForTests()
 })
 
-function openPanel() {
-  const view = render(html`<${ScheduleNotesPanel} epoch=${currentSessionEpoch()} scheduleId="meeting" instance="m1"
+function openPanel(instance = 'm1') {
+  const before = calls.length
+  const view = render(html`<${ScheduleNotesPanel} epoch=${currentSessionEpoch()} scheduleId="meeting" instance=${instance}
     current=${true} canWrite=${canWriteWorkspaceContent(authSession.peek())} targetStillCurrent=${() => true} />`)
-  expect(calls).toHaveLength(0)
+  expect(calls).toHaveLength(before)
   fireEvent.click(view.getByRole('button', { name: '예약 메모 보기' }))
   return view
 }
@@ -130,7 +132,7 @@ it('sends one append without claiming an author and rereads only after the match
   fireEvent.submit(form)
   await waitFor(() => expect(calls).toHaveLength(2))
   expect(calls[1]?.name).toBe('masc_schedule_note_add')
-  expect(calls[1]?.arguments).toEqual({ ...target, body: added.body })
+  expect(calls[1]?.arguments).toEqual({ ...target, body: added.body, submission_id: expect.any(String) })
   expect(input.value).toBe('  Next\nstep ')
   respond = () => ({ data: afterSave })
   await act(async () => finish({ data: saved }))
@@ -178,6 +180,76 @@ it.each([
   await view.findByRole('alert')
   expect(input.value).toBe(added.body)
   expect(calls.map(c => c.name)).toEqual(['masc_schedule_notes_list', 'masc_schedule_note_add'])
+})
+
+it('keeps the same submission after a lost reply, a refusal and a fresh read of the definition', async () => {
+  const writes: Record<string, unknown>[] = []
+  respond = call => {
+    if (call.name === 'masc_schedule_notes_list') return { data: latest }
+    writes.push(call.arguments)
+    if (writes.length === 1) return { data: { status: 'ok', note_count: 3 } }
+    if (writes.length === 2) return { data: { error: 'stale' }, error: true, failureClass: 'workflow_rejection' }
+    return { data: saved }
+  }
+  const first = openPanel()
+  await first.findByText(recent.body)
+  const text = first.getByRole('textbox')
+  fireEvent.change(text, { target: { value: added.body } })
+  fireEvent.click(first.getByRole('button', { name: '메모 남기기' }))
+  await first.findByRole('alert')
+  fireEvent.click(first.getByRole('button', { name: '같은 번호로 다시 보내기' }))
+  await first.findByRole('alert')
+  expect(writes).toHaveLength(2)
+  expect(writes[0]).toEqual({ ...target, body: added.body, submission_id: expect.any(String) })
+  expect(writes[1]).toEqual(writes[0])
+  first.unmount()
+
+  const next = openPanel('m2')
+  await next.findByText(recent.body)
+  fireEvent.click(next.getByText('저장을 확인하지 못한 메모'))
+  const restore = next.getByRole('button', { name: '메모 불러오기' })
+  const input = next.getByRole('textbox') as HTMLTextAreaElement
+  fireEvent.change(input, { target: { value: 'Another draft' } })
+  expect(restore.hasAttribute('disabled')).toBe(true)
+  fireEvent.change(input, { target: { value: '' } })
+  fireEvent.click(restore)
+  expect(input.value).toBe(added.body)
+  expect(writes).toHaveLength(2)
+  fireEvent.click(next.getByRole('button', { name: '같은 번호로 다시 보내기' }))
+  await waitFor(() => expect(input.value).toBe(''))
+  expect(writes[2]).toEqual({ ...writes[0], expected_schedule_instance_id: 'm2' })
+  await next.findByText(recent.body)
+  fireEvent.change(input, { target: { value: added.body } })
+  fireEvent.click(next.getByRole('button', { name: '메모 남기기' }))
+  await waitFor(() => expect(writes).toHaveLength(4))
+  await waitFor(() => expect(input.value).toBe(''))
+  expect(writes[3]?.submission_id).not.toBe(writes[2]?.submission_id)
+})
+
+it('recovers two unchecked sends independently and forgets both on session change', async () => {
+  respond = call => call.name === 'masc_schedule_notes_list' ? { data: latest } : { data: {} }
+  const view = openPanel()
+  await view.findByText(recent.body)
+  const text = view.getByRole('textbox')
+  for (const body of ['Packing list', 'Stock count', '  Packing list  ']) {
+    fireEvent.change(text, { target: { value: body } })
+    fireEvent.submit(text.closest('form')!)
+    await view.findByRole('alert')
+  }
+  const writes = calls.filter(call => call.name === 'masc_schedule_note_add').map(call => call.arguments)
+  expect(writes).toHaveLength(3)
+  expect(writes[1]?.submission_id).not.toBe(writes[0]?.submission_id)
+  expect(writes[2]).toEqual(writes[0])
+  view.unmount()
+  act(() => { bumpSessionEpoch() })
+  const back = openPanel()
+  await back.findByText(recent.body)
+  expect(back.queryByText('저장을 확인하지 못한 메모')).toBeNull()
+  const next = back.getByRole('textbox')
+  fireEvent.change(next, { target: { value: 'Packing list' } })
+  fireEvent.submit(next.closest('form')!)
+  await back.findByRole('alert')
+  expect(calls.at(-1)?.arguments.submission_id).not.toBe(writes[0]?.submission_id)
 })
 
 it('keeps a confirmed save distinct from a failed refresh', async () => {

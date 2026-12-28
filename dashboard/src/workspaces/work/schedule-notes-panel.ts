@@ -1,9 +1,12 @@
+import { signal } from '@preact/signals-react'
 import { useRef, useState, type ChangeEvent, type SyntheticEvent } from 'react'
 import { authSession, canAccessMemberWorkspace, canWriteWorkspaceContent, isEpochCurrent } from '../../core/auth'
 import { useUnnamedReads } from '../../core/followed-reads'
+import { holdUnsaved } from '../../core/unsaved'
 import { resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
 import { useLatestRead, useOneWrite } from '../../lib/use-request'
+import { uuidV7 } from '../../lib/uuid'
 import { scheduleTime, type ScheduleActorKind } from './schedule-observation'
 import { confirmsScheduleNote, readNotesPage, refusedScheduleNote, type ScheduleNotesPage } from './schedule-notes'
 import { callMcpToolViaCore } from './types'
@@ -13,6 +16,29 @@ const authorLabel: Record<ScheduleActorKind, string> = {
 }
 
 type SaveNotice = { readonly kind: 'saved' } | { readonly kind: 'refused' | 'unconfirmed'; readonly message: string }
+
+// A schedule keeps its notes across definition changes. Always authorize the
+// currently open definition, even when retrying one of its earlier sends.
+interface NoteSend {
+  readonly scheduleId: string
+  readonly body: string
+  readonly id: string
+  readonly phase: 'sending' | 'unconfirmed'
+}
+
+const outstanding = signal<readonly NoteSend[]>([])
+holdUnsaved({
+  isHeld: () => outstanding.peek().length > 0,
+  forget: () => { outstanding.value = [] },
+})
+
+function settle(send: NoteSend, keep: boolean) {
+  const entries = outstanding.peek()
+  if (!entries.includes(send)) return
+  outstanding.value = keep
+    ? entries.map(entry => entry === send ? { ...send, phase: 'unconfirmed' } : entry)
+    : entries.filter(entry => entry !== send)
+}
 
 export function ScheduleNotesPanel({ epoch, scheduleId, instance, current, canWrite, targetStillCurrent }: {
   readonly epoch: number
@@ -31,7 +57,9 @@ export function ScheduleNotesPanel({ epoch, scheduleId, instance, current, canWr
   const read = useLatestRead()
   const write = useOneWrite<'add'>()
   const target = { schedule_id: scheduleId, expected_schedule_instance_id: instance }
-  const busy = read.loading || write.running !== null
+  const pending = outstanding.value.filter(entry => entry.scheduleId === scheduleId)
+  const retry = pending.find(entry => entry.body === draft.trim())
+  const busy = read.loading || write.running !== null || retry?.phase === 'sending'
 
   function load(before: string | null) {
     if (!isEpochCurrent(epoch) || !canAccessMemberWorkspace(authSession.peek())) return
@@ -72,13 +100,22 @@ export function ScheduleNotesPanel({ epoch, scheduleId, instance, current, canWr
     }
     void write.run('add', async wanted => {
       setNotice(null)
-      const result = await callMcpToolViaCore('masc_schedule_note_add', { ...target, body })
+      const send: NoteSend = { scheduleId, body, id: retry?.id ?? uuidV7(), phase: 'sending' }
+      outstanding.value = retry
+        ? outstanding.peek().map(entry => entry === retry ? send : entry)
+        : [...outstanding.peek(), send]
+      const result = await callMcpToolViaCore('masc_schedule_note_add', { ...target, body, submission_id: send.id })
+      const saved = result.ok && confirmsScheduleNote(result.value.parsed, scheduleId, body)
+      // A refusal on a retry says nothing about the first write. A late reply
+      // can retire that send even if this panel is no longer mounted.
+      const refused = !result.ok && refusedScheduleNote(result.error)
+      settle(send, !saved && (!refused || retry !== undefined))
       if (!wanted()) return
       if (!result.ok) {
-        setNotice({ kind: refusedScheduleNote(result.error) ? 'refused' : 'unconfirmed', message: result.error.message })
+        setNotice({ kind: refused && !retry ? 'refused' : 'unconfirmed', message: result.error.message })
         return
       }
-      if (!confirmsScheduleNote(result.value.parsed, scheduleId, body)) {
+      if (!saved) {
         setNotice({ kind: 'unconfirmed', message: '메모 저장을 확인할 수 없습니다.' })
         return
       }
@@ -112,10 +149,22 @@ export function ScheduleNotesPanel({ epoch, scheduleId, instance, current, canWr
             </label>
             <div className="wk-actions">
               <button type="submit" className="wk-btn-ok"
-                disabled=${busy || !current || !draft.trim()}>메모 남기기</button>
+                disabled=${busy || !current || !draft.trim()}>
+                ${retry?.phase === 'unconfirmed' ? '같은 번호로 다시 보내기' : '메모 남기기'}
+              </button>
               <span className="wk-muted-sm">남긴 메모는 고치거나 지울 수 없습니다. Keeper에게 자동으로 전달되지 않습니다.</span>
             </div>
           </form>
+          ${current && page && pending.map(entry => entry !== retry && html`
+            <details key=${entry.id} className="wk-schedule-prompt">
+              <summary>${entry.phase === 'sending' ? '저장 중인 메모' : '저장을 확인하지 못한 메모'}</summary>
+              <p>${entry.body}</p>
+              ${entry.phase === 'unconfirmed' && html`
+                <button type="button" className="btn-ghost" disabled=${busy || draft !== ''}
+                  onClick=${() => { setDraft(entry.body); setNotice(null) }}>메모 불러오기</button>
+              `}
+            </details>
+          `)}
         `}
         ${notice?.kind === 'saved' && html`<span role="status">메모를 남겼습니다.</span>`}
         ${notice?.kind === 'refused' && html`
@@ -124,6 +173,7 @@ export function ScheduleNotesPanel({ epoch, scheduleId, instance, current, canWr
         ${notice?.kind === 'unconfirmed' && html`
           <div className="wk-notice wk-notice--err" role="alert">
             ${notice.message} 다시 보내기 전에 최근 메모를 확인해 주세요.
+            같은 번호로 다시 보내면 이미 저장한 메모는 한 번만 남습니다.
           </div>
         `}
         ${read.loading && html`<span role="status">메모를 읽고 있습니다.</span>`}

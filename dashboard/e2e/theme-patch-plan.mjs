@@ -111,6 +111,7 @@ async function measure(page, action, name, capture) {
   const result = await action.evaluate(button => {
     const body = button.closest('.pb-plan-sheet, .pb-header')
     const content = body.querySelector('.pb-plan-body')
+    const history = content?.querySelector('.pb-plan-history')
     const r = button.getBoundingClientRect()
     const b = body.getBoundingClientRect()
     const reachable = node => {
@@ -126,6 +127,19 @@ async function measure(page, action, name, capture) {
       range.selectNodeContents(port)
       return new Set(Array.from(range.getClientRects(), rect => rect.top)).size > 1
     })
+    // Check the rendered text against the scrollport, excluding any
+    // vertical scrollbar. A cut-off line can fit the outer sheet.
+    const historyFits = () => {
+      const left = content.getBoundingClientRect().left + content.clientLeft
+      const right = left + content.clientWidth
+      const text = document.createTreeWalker(history, NodeFilter.SHOW_TEXT)
+      const range = document.createRange()
+      while (text.nextNode()) {
+        range.selectNodeContents(text.currentNode)
+        if (Array.from(range.getClientRects()).some(rect => rect.width && (rect.left < left || rect.right > right))) return false
+      }
+      return content.scrollLeft === 0
+    }
     return {
       width: innerWidth, height: innerHeight, panel: body.clientWidth,
       overflow: body.scrollWidth - body.clientWidth, inside: b.left >= 0 && b.right <= innerWidth,
@@ -136,6 +150,7 @@ async function measure(page, action, name, capture) {
         gutter: content.offsetWidth - content.clientWidth,
         contentOverflow: content.scrollWidth - content.clientWidth,
         contentScroll: content.scrollHeight - content.clientHeight,
+        ...(history && { historyFits: historyFits() }),
         addresses: ports.length, wrappedAddresses: wrapped.length,
         ...(fields.length && {
           scrollTop: content.scrollTop, fields: fields.map(field => {
@@ -155,6 +170,7 @@ async function measure(page, action, name, capture) {
   assert.ok(result.inside && result.reachable)
   if ('contentOverflow' in result) {
     assert.equal(result.contentOverflow, 0)
+    if ('historyFits' in result) assert(result.historyFits, 'Read every history line without scrolling sideways')
     assert.ok(result.close && result.controls)
   }
   if (result.touchTarget !== null) assert.ok(result.actionHeight >= result.touchTarget)

@@ -15,7 +15,7 @@ import { checkInboxReturn } from './theme-inbox-reopen.mjs'
 import { themeFixtures } from './theme-fixtures.mjs'
 import { checkConversations } from './theme-conversations.mjs'
 import { checkDesignBoard } from './theme-design-board.mjs'
-import { checkDesignQuestion } from './theme-design-question.mjs'
+import { checkDesignQuestion, drawQuestionSheets } from './theme-design-question.mjs'
 import { checkDesignNear } from './theme-design-near.mjs'
 import { checkFlowOrders, withFlowReadings } from './theme-flow-orders.mjs'
 import { checkCustomPalettes } from './theme-palette-check.mjs'
@@ -35,6 +35,7 @@ const fixtures = await themeFixtures()
 process.env.MASC_DASHBOARD_PROXY_TARGET = fixtures.origin
 let vite
 let browser
+let questionSheets
 const errors = []
 
 async function capture(page, name) {
@@ -157,7 +158,11 @@ async function scenario(origin, size, journey) {
       return await checkInboxReturn({ page, origin, size, directory, capture, kind, late: late === 'late' })
     }
     if (journey === 'design') return await checkDesignBoard({ page, origin, size, capture })
-    if (journey === 'design-question') return await checkDesignQuestion({ page, origin, size, capture })
+    if (journey === 'design-question') {
+      // The pictures are shared. Each reader has its own context, studio and answers.
+      questionSheets ??= drawQuestionSheets(browser)
+      return await checkDesignQuestion({ page, origin, size, capture, sheets: await questionSheets })
+    }
     if (journey.startsWith('design-near')) return await checkDesignNear({ page, origin, size, journey, capture })
     const trigger = page.locator('.dl-trigger')
     const dialog = page.locator('[role=dialog].dl-gallery')

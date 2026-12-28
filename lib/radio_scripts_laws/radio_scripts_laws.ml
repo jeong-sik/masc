@@ -392,9 +392,11 @@ let history_for invitation older offered versions oldest =
        in
        Some (versions, cursor)
 
-(** val pending_answer : string option -> string -> string -> answer -> bool **)
+(** val pending_answer :
+    string option -> string -> string -> answer -> bool **)
 
 let pending_answer reader guest ask a =
   (&&)
     ((&&) ((&&) (equals guest reader) (on_shelf (Some guest) a.an_script))
-      (outstanding a.an_script)) ((=) a.an_ask ask)
+      (outstanding a.an_script))
+    ((=) a.an_ask ask)

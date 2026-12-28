@@ -939,8 +939,8 @@ type admission =
 
 (** val verify : string option -> string option -> admission **)
 
-let verify requested grant =
-  match requested with
+let verify requested0 grant =
+  match requested0 with
   | Some id ->
     (match grant with
      | Some given ->

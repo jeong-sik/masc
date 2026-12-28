@@ -19,6 +19,7 @@ export function scoreWorkspace(ui, bridge, actions) {
     revision: (id, signal) => bridge.command({ op: 'revision', id }, signal),
   })
   const compose = compositionPanel(ui.composition, {
+    listenScale: actions.listenScale,
     preview: actions.preview, insert: actions.insert, setSection: actions.setSection, message: actions.message,
     transition: actions.transition, compareHere: actions.compareHere, compareThere: actions.compareThere, stopSample: actions.stopSample,
     list: signal => bridge.command({ op: 'list' }, signal),

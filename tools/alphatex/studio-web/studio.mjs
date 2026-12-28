@@ -1,7 +1,7 @@
 import { bindArrangementPort } from './arrangement-port.mjs'
 import { arrangementPanel } from './arrangement-panel.mjs'
 import { barsSelection, selectionBar, selectionSpan, proposalAudition } from './proposal-audition.mjs'
-import { chordMidi, noteMidi, plainly } from './note-midi.mjs'
+import { chordMidi, noteMidi, plainly, scaleMidi } from './note-midi.mjs'
 import { keeperAccessPanel } from './keeper-access.mjs'
 import { applySourceEdits, fileSounds, lacksChannel, neutralSound, newPartSound, partLane, partSoundAt, performanceMidi, trackSoundAt, trackSounds, validatePartRoutes } from '../studio-performance.mjs'
 import { instrumentName, instrumentOptions } from './instruments.mjs'
@@ -722,6 +722,13 @@ export function mountStudio(host, bridge) {
       if (ids.length) previewNote(lead())
     },
     preview: note => previewNote({ velocity: insertionPoint().velocity, ...note }),
+    listenScale(pitches) {
+      const t = track()
+      if (!t || !audibleTrackIds().includes(t.id)) return message('음계를 들을 트랙의 음소거와 솔로를 확인하세요.')
+      const { tick, velocity } = insertionPoint()
+      const bytes = scaleMidi(timing, { pitches, channel: t.channel, tick, velocity }, soundAt(t, t, tick))
+      samples.listen(() => bytes, '음계 듣는 중')
+    },
     transition({ tick, pitch }) {
       if (busy || !writable()) return
       const song = timing, snapshot = draft, t = track(), mix = audibleTrackIds()

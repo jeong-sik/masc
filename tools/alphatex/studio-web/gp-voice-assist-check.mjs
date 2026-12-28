@@ -3,7 +3,7 @@ import { noteLinks } from './gp-transpose-fingering.mjs'
 export const rhythm = ['duration', 'dots', 'tupletNumerator', 'tupletDenominator', 'graceType',
   'playbackDuration', 'text', 'chordId', 'brushType', 'pickStroke', 'dynamics',
   'isLegatoOrigin', 'isLegatoDestination', 'slap', 'pop', 'vibrato', 'crescendo', 'fade', 'wahPedal']
-export const pitch = ['realValue', 'string', 'fret', 'percussionArticulation', 'harmonicType',
+export const pitch = ['realValue', 'string', 'fret', 'percussionArticulation', 'harmonicType', 'harmonicValue',
   'slideInType', 'slideOutType', 'isHammerPullOrigin', 'isTieOrigin', 'isTieDestination',
   'isDead', 'isStaccato', 'isLetRing', 'isPalmMute', 'isGhost', 'accentuated', 'vibrato',
   'ornament', 'leftHandFinger', 'rightHandFinger', 'showStringNumber']

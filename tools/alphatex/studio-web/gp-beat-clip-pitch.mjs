@@ -7,7 +7,7 @@ import { quarterLength } from './musicxml-note.mjs'
 
 const beatKeys = [...rhythm, 'playbackStart', 'hasRasgueado', 'hasWhammyBar', 'deadSlapped', 'tap']
 const noteKeys = [...pitch, 'isStringed', 'isPiano', 'realValueWithoutHarmonic', 'displayValueWithoutBend',
-  'isTrill', 'trillValue', 'harmonicValue', 'hasBend', 'isLeftHandTapped']
+  'isTrill', 'trillValue', 'hasBend', 'isLeftHandTapped']
 const kitKeys = ['elementType', 'staffLine', 'outputMidiNumber', 'noteHeadDefault',
   'noteHeadHalf', 'noteHeadWhole', 'techniqueSymbol', 'techniqueSymbolPlacement']
 const read = (source, keys) => Object.fromEntries(keys.map(key => [key, source[key]]))

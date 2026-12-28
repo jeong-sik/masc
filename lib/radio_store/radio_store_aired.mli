@@ -1,6 +1,9 @@
 (** Read finished microphone turns in start order. This internal module
     shares the exact same evidence with current scripts and past shifts. *)
 
+val in_full : finished:bool -> seconds:float -> started:float -> ended:float -> bool
+(** Completion from the immutable playout facts, independent of a later clock reading. *)
+
 val complete : finished:bool -> seconds:float -> started:float -> ended:float -> through:float -> bool
 (** Compare the actual end with the full duration at the time of recording. *)
 

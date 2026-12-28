@@ -63,5 +63,6 @@ module Show_songs = Radio_store_show_songs
 module Notes = Radio_store_notes
 module Credits = Radio_store_credits
 module Cards = Radio_store_cards
+module Song_page = Radio_store_song_page
 module Programme_page = Radio_store_programme_page
 module Clock = Radio_store_clock

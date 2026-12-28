@@ -37,8 +37,10 @@ let invite db ~review ~route =
   let event = ok (Signal.event ~installation ~output:(Signal.line notice) posted.id) in
   item, notice, event
 
-let receipt db notice event =
-  Alcotest.(check bool) "claimed" true (write db (fun writer -> Signals.claim writer notice));
+let claim db notice =
+  Alcotest.(check bool) "claimed" true (write db (fun writer -> Signals.claim writer notice))
+
+let deliver_event db (notice : Signal.kept) event =
   Alcotest.(check bool) "delivered" true
     (write db (fun writer -> Signals.delivered writer notice.id ~receipt:event ~at:99.))
 
@@ -66,6 +68,9 @@ let delivery db =
   refused "unexpected_delivery" (verify grant None);
   refused "invalid_caller" (read ~actor:None db event);
   refused "unauthorized_participant" (read ~actor:(Some "absent") db event);
+  (* Knowing the event before the sender has claimed the invitation is insufficient. *)
+  refused "unknown_invitation" (read ~outputs:[back] db event);
+  claim db notice;
   refused "unknown_invitation" (read ~actor:(Some "other") db event);
   refused "unknown_invitation" (read ~site:"another" db event);
   refused "unknown_invitation" (read db (ok (Signal.event ~installation ~output:panel notice.id)));
@@ -76,7 +81,7 @@ let delivery db =
       Alcotest.(check string) "invitation" item.ask.ak_id question.item.ask.ak_id;
       string_field (`Assoc question.summary) "output" back in
   pending ();
-  receipt db notice event;
+  deliver_event db notice event;
   pending ();
   let disconnected = final (read ~outputs:[] db event) in
   string_field disconnected "state" "open";
@@ -87,7 +92,8 @@ let delivery db =
 
 let answer db =
   let item, notice, event = invite db ~review:false ~route:None in
-  receipt db notice event;
+  claim db notice;
+  deliver_event db notice event;
   Recap.answer db ~thread item.ask.ak_id "answer" 101.;
   let confirmed () =
     let view = final (read ~outputs:[] db event) in
@@ -104,7 +110,8 @@ let answer db =
 
 let reviewed db =
   let item, notice, event = invite db ~review:true ~route:None in
-  receipt db notice event;
+  claim db notice;
+  deliver_event db notice event;
   let ask = item.ask.ak_id and id = require "review id" item.review in
   let copy words = Copy.Answers {
     words = Some words; reflection = None;

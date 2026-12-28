@@ -622,12 +622,22 @@ let test_task_history_connection () =
   Alcotest.(check (list int)) "endCursor walks every change" [ 4; 3; 2; 1 ] walked;
   Alcotest.(check int) "no empty page after the last change" 1 last_page_edges;
   let first_page = page 2 in
+  let legacy_cursor = Graphql_relay_connection.cursor_of_text ~prefix:"TaskHistory" "2" in
+  Alcotest.(check (list int)) "an existing integer cursor still resumes the page" [ 2; 1 ]
+    (history_changes (page ~after:legacy_cursor 2));
   write_ledger_day config ~day:7 [ transition ~task_id 5 ];
   Alcotest.(check (list int)) "a change recorded between two pages moves neither" [ 2; 1 ]
     (history_changes (page ?after:(history_end_cursor first_page) 2));
   Alcotest.(check (list string)) "a change keeps its cursor"
     (history_cursors all)
     (List.tl (history_cursors (page 100)));
+  write_ledger_day config ~day:5
+    [ transition ~task_id 1; transition ~task_id:"another-task" 100
+    ; transition ~task_id 2; transition ~task_id 6 ];
+  Alcotest.(check (list int)) "a restored row in an older day can still be paged in"
+    [ 6; 2; 1 ] (history_changes (page ?after:(history_end_cursor first_page) 10));
+  Alcotest.(check (option string)) "a restored older row leaves the current anchor intact"
+    (history_end_cursor first_page) (history_end_cursor (page 3));
   let is_refused label ?after first =
     match read_history ~config ~task_id ?after first with
     | Error [ _ ] -> ()

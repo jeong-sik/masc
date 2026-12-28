@@ -32,27 +32,38 @@ let drain ?(prepare = fun _ -> Ok ()) config ~accept =
       else
         let+ _ = Workspace_backlog.write_backlog_result config {backlog with patchbay_task_inputs} in ())
   in
-  let rec drain_batch () =
+  let next blocked =
     (* A normal history append runs under the backlog lock after the primary
        write. Wait for that attempt before repairing any row it staged. *)
-    let* snapshot = with_backlog (fun () -> Workspace_backlog.read_backlog_r config) in
-    match Patchbay_task_input.pending snapshot.patchbay_task_inputs with
-    | [] -> Ok ()
-    | rows -> visit Task_ids.empty None rows
-  and visit blocked first_error = function
-    | [] ->
-      (match first_error with None -> drain_batch () | Some detail -> Error detail)
-    | (row : Patchbay_task_input.committed) :: rest ->
-      let task_id = row.input.task_id in
-      if Task_ids.mem task_id blocked then visit blocked first_error rest
-      else
-        match prepare row with
-        | Error detail ->
-          let first_error = Some (Option.value ~default:detail first_error) in
-          visit (Task_ids.add task_id blocked) first_error rest
-        | Ok () ->
-          let* () = accept row in
-          let* () = acknowledge row in
-          visit blocked first_error rest
+    with_backlog (fun () ->
+      let+ snapshot = Workspace_backlog.read_backlog_r config in
+      Patchbay_task_input.pending snapshot.patchbay_task_inputs
+      |> List.find_opt (fun (row : Patchbay_task_input.committed) ->
+           not (Task_ids.mem row.input.task_id blocked)))
   in
-  drain_batch ()
+  let rec visit blocked first_error =
+    let* selected = next blocked in
+    match selected with
+    | None -> (match first_error with None -> Ok () | Some detail -> Error detail)
+    | Some row ->
+      let task_id = row.input.task_id in
+      (match prepare row with
+       | Error detail ->
+         let first_error = Some (Option.value ~default:detail first_error) in
+         visit (Task_ids.add task_id blocked) first_error
+       | Ok () ->
+         (* While a repair ran, a Goal edit may have frozen this row's links.
+            Use that committed row before crossing the delivery boundary. *)
+         let* current =
+           match row.input.goal_ids with
+           | Patchbay_task_input.Known _ -> Ok (Some row)
+           | Patchbay_task_input.Awaiting_index -> next blocked
+         in
+         match current with
+         | Some current when current.sequence = row.sequence ->
+           let* () = accept current in
+           let* () = acknowledge current in
+           visit blocked first_error
+         | Some _ | None -> visit blocked first_error)
+  in
+  visit Task_ids.empty None

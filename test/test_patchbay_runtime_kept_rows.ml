@@ -565,6 +565,51 @@ let test_recovered_submissions_resolve_their_own_handoffs
   Alcotest.(check bool) "a malformed ID never falls back to unfiltered history" false
     (Tool_result.is_success (query ~task_id (`Int 1)))
 
+let test_history_deferral_reads_frozen_links_on_the_next_task () =
+  with_workspace @@ fun ~base_path:_ ~config_root:_ ~config ->
+  let module Input = Patchbay_task_input in
+  let create_input task_id goal_ids : Input.intent =
+    { task_id; goal_ids; event_id = "submitted-" ^ task_id; observed_at = t0
+    ; work = Submitted; revision_digest = "digest"; actor = Some "builder-a"
+    ; owner = Some "builder-a"; submission_verification_id = None
+    ; verification_history = None; canonical_details = None; causes = []; turn_ref = None
+    }
+  in
+  let backlog = Workspace.read_backlog config in
+  let rows, _ =
+    List.fold_left
+      (fun (rows, sequence) input ->
+        let rows, _ = Input.record ~sequence input rows in
+        rows, sequence + 1)
+      (Input.empty, backlog.version + 1)
+      [ create_input "task-held" (Known []); create_input "task-other" (Known [])
+      ; create_input "task-frozen" Awaiting_index ]
+  in
+  Workspace_backlog.write_backlog config { backlog with patchbay_task_inputs = rows };
+  let prepare (row : Input.committed) =
+    if String.equal row.input.task_id "task-held" then Error "history unavailable" else Ok ()
+  in
+  let accepted = ref [] in
+  let accept (row : Input.committed) =
+    accepted := (row.input.task_id, row.input.goal_ids) :: !accepted;
+    if String.equal row.input.task_id "task-other" then (
+      let backlog = Workspace.read_backlog config in
+      let patchbay_task_inputs =
+        Input.resolve_links backlog.patchbay_task_inputs ~task_id:"task-frozen" ~goal_ids:["goal-1"]
+      in
+      Workspace_backlog.write_backlog config { backlog with patchbay_task_inputs });
+    Ok ()
+  in
+  Alcotest.(check (result unit string)) "only the affected Task is deferred"
+    (Error "history unavailable")
+    (Workspace_patchbay_task_outbox.drain ~prepare config ~accept);
+  Alcotest.(check bool) "delivery sees the links that changed during the earlier acceptance" true
+    (List.rev !accepted =
+     [ "task-other", Input.Known []; "task-frozen", Input.Known ["goal-1"] ]);
+  let retained = Input.pending (Workspace.read_backlog config).patchbay_task_inputs in
+  Alcotest.(check (list string)) "only the unresolved Task remains"
+    ["task-held"] (List.map (fun (row : Input.committed) -> row.input.task_id) retained)
+
 let suites =
   [ ( "kept rows"
     , [ Alcotest.test_case
@@ -595,6 +640,9 @@ let suites =
             "replay after the ledger append reuses normalized verification history"
             `Quick (test_recovered_submissions_resolve_their_own_handoffs
                       ~ledger_unavailable:false ~missed_verdict:true)
+      ; Alcotest.test_case
+            "history deferral reads frozen links before routing the next Task"
+            `Quick test_history_deferral_reads_frozen_links_on_the_next_task
       ; Alcotest.test_case
             "Korean operator summaries render in waiting inventory without altering prompts"
             `Quick test_operator_summary_and_waiting_inventory_ko

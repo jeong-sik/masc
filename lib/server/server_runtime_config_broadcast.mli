@@ -14,7 +14,8 @@
     [install ~sw ~base_path] forks a fiber on [sw] that waits for each move
     without polling, puts the values that hold without a restart in force
     ({!Keeper_runtime_config.apply_saved}, and the trigger policy of the Slack
-    and Discord gateways), sends
+    and Discord gateways), brings forward pending tick deadlines before
+    announcing the save ({!Keeper_keepalive_signal.advance_pending_ticks}), sends
     {!Runtime_config_changed_event} to the observers and wakes the Keepers that
     sleep on a longer interval ({!Server_keeper_cadence}). Commits that land
     together send one signal. An edit made to the file outside the server has no

@@ -2087,11 +2087,10 @@ let run_heartbeat_loop
            && pending_at_tick_stimulus_remains ~ctx ~keeper_name:m.name
              ~waiting_for_slack:turn_outcome.awaiting_slack
         then
-          let wall_now = Time_compat.now () in
-          Keeper_keepalive_signal.wait_with_pending_at_tick ~now:wall_now
-            ~next_tick:
-              (Keeper_keepalive_signal.next_turn_tick_opt ~now:wall_now
-                 ~keeper_name:m.name)
+          Keeper_keepalive_signal.prepare_pending_tick_wait
+            ~base_path:ctx.config.base_path
+            ~keeper_name:m.name
+            ~now:(Time_compat.now ())
             ~periodic_wait
         else periodic_wait
     in

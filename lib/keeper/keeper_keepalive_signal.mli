@@ -217,6 +217,16 @@ val notify_at_tick_pending :
     arrives so a long adaptive-idle sleep wakes at [next_turn_tick] without
     disk polling or an immediate wake storm. *)
 
+val prepare_pending_tick_wait :
+  base_path:string -> keeper_name:string -> now:float -> periodic_wait:float -> float
+(** Register the next tick of a row that survived the cycle and return the
+    shorter wait. With the tick off an old row must not rearm an immediate wake. *)
+
+val advance_pending_ticks : base_path:string -> now:float -> unit
+(** Bring this workspace's existing deadlines forward to an earlier saved
+    boundary, or to [now] if the tick was switched off. A save never delays
+    a wake or creates one for a Keeper without pending work. *)
+
 val at_tick_deadline_opt : base_path:string -> keeper_name:string -> float option
 val at_tick_due : base_path:string -> keeper_name:string -> now:float -> bool
 val clear_at_tick_pending : base_path:string -> keeper_name:string -> unit

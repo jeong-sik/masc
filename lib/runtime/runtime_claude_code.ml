@@ -1,7 +1,6 @@
 open Runtime_claude_error.Shared_json
 open Result.Syntax
 module Stderr = Runtime_official_client_json.Stderr
-module Input_attribution = Runtime_claude_input_attribution
 
 let stderr_chunk_bytes = 4096
 let stderr_tail_bytes = 4096
@@ -107,7 +106,7 @@ let rec await_terminal io ~mcp_session ~tools ~turn_tools ~assistant_usage
     ~expected_session_id
     ~subscription ~resumed ~rate_limits ~api_error_cause ~assistant_model ~assistant_texts
     ~native_tool_calls ~native_tool_attempted ~on_terminal_received ~on_turn_started ~on_stream_event
-    ~input_observer ~partial_stream ~stream_started ~response_emitted =
+    ~partial_stream ~stream_started ~response_emitted =
   let* json = io.Runtime_claude_tool_calls.receive () in
   let* kind, fields = Runtime_claude_frame.wire_fields json in
   match kind with
@@ -125,7 +124,7 @@ let rec await_terminal io ~mcp_session ~tools ~turn_tools ~assistant_usage
       io ~mcp_session ~tools ~turn_tools ~assistant_usage ~expected_session_id
       ~subscription ~resumed
       ~rate_limits ~api_error_cause ~assistant_model ~assistant_texts ~on_terminal_received ~on_turn_started
-      ~native_tool_calls ~native_tool_attempted ~on_stream_event ~input_observer ~partial_stream ~stream_started
+      ~native_tool_calls ~native_tool_attempted ~on_stream_event ~partial_stream ~stream_started
       ~response_emitted
   | Runtime_claude_frame.Frame_control_cancel_request ->
     let* () =
@@ -135,7 +134,7 @@ let rec await_terminal io ~mcp_session ~tools ~turn_tools ~assistant_usage
       io ~mcp_session ~tools ~turn_tools ~assistant_usage ~expected_session_id
       ~subscription ~resumed
       ~rate_limits ~api_error_cause ~assistant_model ~assistant_texts ~on_terminal_received ~on_turn_started
-      ~native_tool_calls ~native_tool_attempted ~on_stream_event ~input_observer ~partial_stream ~stream_started
+      ~native_tool_calls ~native_tool_attempted ~on_stream_event ~partial_stream ~stream_started
       ~response_emitted
   | Runtime_claude_frame.Frame_control_response ->
     Runtime_claude_error.protocol_error "turn" "received an unsolicited control response"
@@ -146,19 +145,14 @@ let rec await_terminal io ~mcp_session ~tools ~turn_tools ~assistant_usage
           Runtime_claude_partial_stream.partial_stream_event ~expected_session_id ~stream_started ~response_emitted
             ~on_stream_event partial_stream fields
       | Runtime_claude_frame.Child_response _ -> Runtime_claude_partial_stream.child_partial_stream_event ~expected_session_id fields in
-    Runtime_claude_partial_stream.observe_partial_input input_observer ~session_id:expected_session_id fields;
     await_terminal io ~mcp_session ~tools ~turn_tools ~assistant_usage
       ~expected_session_id ~subscription ~resumed ~rate_limits ~api_error_cause ~assistant_model
       ~assistant_texts ~native_tool_calls ~native_tool_attempted ~on_terminal_received ~on_turn_started
-      ~on_stream_event ~input_observer ~partial_stream ~stream_started ~response_emitted
+      ~on_stream_event ~partial_stream ~stream_started ~response_emitted
   | Runtime_claude_frame.Frame_assistant ->
     let* scope, origin, uuid, model, blocks, message_id, usage =
       Runtime_claude_frame.parse_assistant ~expected_session_id ~tools fields
     in
-    (match scope with
-     | Runtime_claude_frame.Root_response -> Runtime_claude_partial_stream.observe_input input_observer ~session_id:expected_session_id
-         ~frame:(Input_attribution.Assistant {uuid=Some uuid;message_id}) fields
-     | Runtime_claude_frame.Child_response _ -> ());
     (* The result frame is read with the cause of the root diagnostic
        envelope that ended the turn. A model response after a diagnostic
        means the client went on, so the earlier cause no longer describes
@@ -215,7 +209,7 @@ let rec await_terminal io ~mcp_session ~tools ~turn_tools ~assistant_usage
       ~rate_limits ~api_error_cause ~assistant_model
       ~assistant_texts:(assistant_texts @ texts)
       ~native_tool_calls ~native_tool_attempted ~on_terminal_received ~on_turn_started ~on_stream_event
-      ~input_observer ~partial_stream ~stream_started ~response_emitted
+      ~partial_stream ~stream_started ~response_emitted
   | Runtime_claude_frame.Frame_rate_limit_event ->
     let* rate_limit = Runtime_claude_frame.parse_rate_limit ~expected_session_id fields in
     (* The usage windows ride the same event. They are an observation of the
@@ -233,7 +227,7 @@ let rec await_terminal io ~mcp_session ~tools ~turn_tools ~assistant_usage
       ~subscription ~resumed
       ~rate_limits:(Runtime_claude_result.Turn_rate_limits.note_rate_limit rate_limit rate_limits) ~api_error_cause ~assistant_model ~assistant_texts
       ~native_tool_calls ~native_tool_attempted ~on_terminal_received ~on_turn_started ~on_stream_event
-      ~input_observer ~partial_stream ~stream_started ~response_emitted
+      ~partial_stream ~stream_started ~response_emitted
   | Runtime_claude_frame.Frame_result ->
     (* The result frame is the only place the turn's spend is reported, and
        it arrives on failures too (a quota refusal, a provider error after
@@ -284,17 +278,6 @@ let rec await_terminal io ~mcp_session ~tools ~turn_tools ~assistant_usage
         ~usage
         fields
     in
-    let outcome = match parsed_result with
-      | Ok _ -> Some Input_attribution.Provider_success
-      | Error (Runtime_claude_error.Quota_blocked _ | Runtime_claude_error.Context_window_exceeded _
-          | Runtime_claude_error.Turn_failed _ | Runtime_claude_error.Turn_failed_with_observation _) -> Some Input_attribution.Provider_error
-      | Error (Runtime_claude_error.Invalid_config _) | Error (Runtime_claude_error.Spawn_refused _) | Error (Runtime_claude_error.Protocol_error _)
-      | Error (Runtime_claude_error.Subscription_required _) | Error (Runtime_claude_error.Unsupported_control_request _)
-      | Error (Runtime_claude_error.Turn_transport_interrupted _) | Error (Runtime_claude_error.Startup_refused _)
-      | Error (Runtime_claude_error.Stopped_by_host _) | Error (Runtime_claude_error.Process_exited _)
-      | Error (Runtime_claude_error.Unhandled_exception _) | Error (Runtime_claude_error.Timeout _) -> None in
-    Runtime_claude_partial_stream.observe_input input_observer ~session_id:expected_session_id
-      ~frame:(Input_attribution.Result {uuid=Some turn_id;outcome}) fields;
     let* turn_id, result, usage =
       match parsed_result with
       | Error
@@ -362,7 +345,7 @@ let rec await_terminal io ~mcp_session ~tools ~turn_tools ~assistant_usage
       io ~mcp_session ~tools ~turn_tools ~assistant_usage ~expected_session_id
       ~subscription ~resumed
       ~rate_limits ~api_error_cause ~assistant_model ~assistant_texts ~native_tool_calls
-      ~native_tool_attempted ~on_terminal_received ~on_turn_started ~on_stream_event ~input_observer ~partial_stream ~stream_started
+      ~native_tool_attempted ~on_terminal_received ~on_turn_started ~on_stream_event ~partial_stream ~stream_started
       ~response_emitted
   | Runtime_claude_frame.Frame_system ->
     (* [compact_boundary] is the client's own record that it summarised the
@@ -381,7 +364,7 @@ let rec await_terminal io ~mcp_session ~tools ~turn_tools ~assistant_usage
       io ~mcp_session ~tools ~turn_tools ~assistant_usage ~expected_session_id
       ~subscription ~resumed
       ~rate_limits ~api_error_cause ~assistant_model ~assistant_texts ~on_terminal_received ~on_turn_started
-      ~native_tool_calls ~native_tool_attempted ~on_stream_event ~input_observer ~partial_stream ~stream_started
+      ~native_tool_calls ~native_tool_attempted ~on_stream_event ~partial_stream ~stream_started
       ~response_emitted
   | Runtime_claude_frame.Frame_tool_progress ->
     (* An observation cannot fail a healthy turn. Only the exact open root
@@ -401,7 +384,7 @@ let rec await_terminal io ~mcp_session ~tools ~turn_tools ~assistant_usage
       io ~mcp_session ~tools ~turn_tools ~assistant_usage ~expected_session_id
       ~subscription ~resumed
       ~rate_limits ~api_error_cause ~assistant_model ~assistant_texts ~on_terminal_received ~on_turn_started
-      ~native_tool_calls ~native_tool_attempted ~on_stream_event ~input_observer ~partial_stream ~stream_started
+      ~native_tool_calls ~native_tool_attempted ~on_stream_event ~partial_stream ~stream_started
       ~response_emitted
   | Runtime_claude_frame.Frame_command_lifecycle ->
     (* Claude Code reports the fate of a queued inbound command
@@ -413,7 +396,7 @@ let rec await_terminal io ~mcp_session ~tools ~turn_tools ~assistant_usage
       io ~mcp_session ~tools ~turn_tools ~assistant_usage ~expected_session_id
       ~subscription ~resumed
       ~rate_limits ~api_error_cause ~assistant_model ~assistant_texts ~on_terminal_received ~on_turn_started
-      ~native_tool_calls ~native_tool_attempted ~on_stream_event ~input_observer ~partial_stream ~stream_started
+      ~native_tool_calls ~native_tool_attempted ~on_stream_event ~partial_stream ~stream_started
       ~response_emitted
   | Runtime_claude_frame.Frame_other tag ->
     Runtime_claude_error.protocol_error
@@ -467,7 +450,7 @@ let terminate_spawned_process ~sw ~clock proc stdin_w =
 
 let run_protocol io ~native_posture ~dynamic_tools ~subscription ~session_mode ~session_id
     ~prompt ~images ~on_session_ready ~on_turn_starting ~on_terminal_received ~on_turn_started ~on_prompt_sent
-    ~on_stream_event ~on_input_observation ~turn_admitted =
+    ~on_prompt_delivery_unknown ~on_stream_event ~turn_admitted =
   let mcp_session = Runtime_official_client_mcp.create_session () in
   let initialize_id = Random_id.prefixed ~prefix:"masc-init-" ~bytes:12 in
   io.Runtime_claude_tool_calls.send (Runtime_claude_frame.initialize_request initialize_id);
@@ -488,24 +471,17 @@ let run_protocol io ~native_posture ~dynamic_tools ~subscription ~session_mode ~
     invoke_state_callback ~stage:"turn starting callback" (fun () ->
       on_turn_starting ~session_id)
   in
-  let input_observer =
-    { Runtime_claude_partial_stream.input_state = Input_attribution.create
-        ~receiver_generation:(Random_id.uuid_v7 ()) ~session_id
-        ~client_uuid:(Random_id.uuid_v7 ())
-    ; on_input_observation } in
-  Runtime_claude_partial_stream.emit_input_observation input_observer (Input_attribution.prepared input_observer.Runtime_claude_partial_stream.input_state);
   let writing = ref false in
   let failed_write exn =
     (* Encoding and the final authorization can be interrupted without
        touching the pipe. After a write starts its delivery is unknown. *)
-    if !writing then
-      Runtime_claude_partial_stream.emit_input_observation input_observer (Input_attribution.write_unknown input_observer.Runtime_claude_partial_stream.input_state);
+    if !writing then on_prompt_delivery_unknown ();
     raise exn in
   let* () =
     try
       let* () =
         try io.Runtime_claude_tool_calls.send_context ~on_write_start:(fun () -> writing := true)
-            (Input_attribution.user_message input_observer.Runtime_claude_partial_stream.input_state
+            (Runtime_claude_frame.user_message
                ~content:(List.map Runtime_claude_frame.image_block images @
                  [`Assoc ["type", `String "text"; "text", `String prompt]]))
         with exn -> failed_write exn
@@ -526,7 +502,6 @@ let run_protocol io ~native_posture ~dynamic_tools ~subscription ~session_mode ~
            })
   in
   let prompt_written_at_ms = Time_compat.now_ms () in
-  Runtime_claude_partial_stream.emit_input_observation input_observer (Input_attribution.written input_observer.Runtime_claude_partial_stream.input_state);
   let* () = invoke_state_callback ~stage:"prompt sent callback" (fun () ->
     on_prompt_sent (); Ok ()) in
   Runtime_claude_tool_calls.log_prompt_written
@@ -557,7 +532,6 @@ let run_protocol io ~native_posture ~dynamic_tools ~subscription ~session_mode ~
       ~on_terminal_received
       ~on_turn_started
       ~on_stream_event
-      ~input_observer
       ~partial_stream:{Runtime_claude_partial_stream.message_id=None; blocks=[]; completed_envelopes=Hashtbl.create 8}
       ~stream_started:(ref false)
       ~response_emitted:(ref false))
@@ -615,7 +589,7 @@ let with_system_prompt_file ~with_admission_timeout prompt use = match prompt wi
 let run_spawned ~on_protocol_result ?on_spawned ~authorize_input ~mgr ~clock ~cwd ~account config ~dynamic_tools
     ~reasoning_effort ~session_mode ~session_id ~subscription ~prompt ~images
     ~on_session_ready ~on_turn_starting ~on_terminal_received ~on_turn_started ~on_prompt_sent
-    ~on_stream_event ~on_input_observation =
+    ~on_prompt_delivery_unknown ~on_stream_event =
   let turn_admitted = ref false in
   let with_admission_timeout callback =
     with_idle_timeout clock config.Runtime_claude_command.admission_timeout_s callback
@@ -732,8 +706,8 @@ let run_spawned ~on_protocol_result ?on_spawned ~authorize_input ~mgr ~clock ~cw
           ~on_turn_started:(fun ~session_id ~turn_id ->
             with_admission_timeout (fun () -> on_turn_started ~session_id ~turn_id))
           ~on_prompt_sent
+          ~on_prompt_delivery_unknown
           ~on_stream_event
-          ~on_input_observation
           ~turn_admitted
         |> fun result ->
           on_protocol_result result;
@@ -835,11 +809,11 @@ let recording_usage ~account on_stream_event =
 
 let run_turn ?(on_protocol_result = ignore) ?(dynamic_tools = []) ?reasoning_effort
     ?(session_mode = Runtime_claude_turn.Start_unsaved) ?admitted_subscription ?on_spawned
-    ?(on_prompt_sent = fun () -> ()) ~mgr ~clock ~cwd
+    ?(on_prompt_sent = fun () -> ()) ?(on_prompt_delivery_unknown = fun () -> ()) ~mgr ~clock ~cwd
     ?(on_session_ready = fun ~session_id:_ -> Ok ())
     ?(on_turn_starting = fun ~session_id:_ -> Ok ()) ?authorize_input
     ?(on_turn_started = fun ~session_id:_ ~turn_id:_ -> Ok ())
-    ?(on_terminal_received = fun () -> ()) ?on_stream_event ?on_input_observation ~account config
+    ?(on_terminal_received = fun () -> ()) ?on_stream_event ~account config
     ~prompt ~images =
   let on_stream_event = recording_usage ~account on_stream_event in
   let result =
@@ -897,8 +871,8 @@ let run_turn ?(on_protocol_result = ignore) ?(dynamic_tools = []) ?reasoning_eff
         ~on_terminal_received
         ~on_turn_started
         ~on_prompt_sent
+        ~on_prompt_delivery_unknown
         ~on_stream_event
-        ~on_input_observation
     with
     | exn when Keeper_operator_interrupt.is_operator_interrupt exn -> raise exn
     | Eio.Cancel.Cancelled _ as exn -> raise exn

@@ -36,18 +36,3 @@ val complete_partial_text :
   response_emitted:bool ref -> channel:Runtime_claude_stream_event.content_channel ->
   message_id:string option -> uuid:string -> ordinal:int -> string ->
   (unit, Runtime_claude_error.error) result
-
-type input_observer =
-  { input_state : Runtime_claude_input_attribution.t
-  ; on_input_observation : (Runtime_claude_input_attribution.observation -> unit) option
-  }
-
-val emit_input_observation :
-  input_observer -> Runtime_claude_input_attribution.observation -> unit
-
-val observe_input :
-  input_observer -> session_id:string -> frame:Runtime_claude_input_attribution.frame ->
-  (string * Yojson.Safe.t) list -> unit
-
-val observe_partial_input :
-  input_observer -> session_id:string -> (string * Yojson.Safe.t) list -> unit

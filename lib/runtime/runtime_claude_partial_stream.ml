@@ -1,6 +1,5 @@
 open Runtime_claude_error.Shared_json
 open Result.Syntax
-module Input_attribution = Runtime_claude_input_attribution
 
 (* Partial SDK frames precede the complete assistant block. Keep the current
    text block so its later complete envelope contributes only missing bytes.
@@ -204,63 +203,4 @@ let complete_partial_text (partial : partial_stream) ~on_stream_event ~response_
           Ok () in
       Hashtbl.add partial.completed_envelopes envelope (channel, text);
       Ok ()
-;;
-
-type input_observer =
-  { input_state : Input_attribution.t
-  ; on_input_observation : (Input_attribution.observation -> unit) option
-  }
-
-let emit_input_observation observer observation =
-  match observer.on_input_observation with
-  | None -> ()
-  | Some emit ->
-      (try emit observation with
-       | exn when Keeper_operator_interrupt.is_operator_interrupt exn -> raise exn
-       | Eio.Cancel.Cancelled _ as exn -> raise exn
-       | exn -> Log.Runtime_agent.warn "Claude Code input observation callback raised (error=%s)"
-           (Printexc.to_string exn))
-;;
-
-let observe_input observer ~session_id ~frame fields =
-  match observer.on_input_observation with
-  | None -> ()
-  | Some _ ->
-      Option.iter (emit_input_observation observer)
-        (Input_attribution.observe observer.input_state ~session_id ~frame fields)
-;;
-
-let input_frame_uuid fields =
-  match List.assoc_opt "uuid" fields with Some (`String value) -> Some value | _ -> None
-;;
-
-let observe_partial_input observer ~session_id fields =
-  match observer.on_input_observation with
-  | None -> ()
-  | Some _ ->
-  let uuid = input_frame_uuid fields in
-  let frame = match List.assoc_opt "event" fields with
-    | Some (`Assoc event) ->
-        (match List.assoc_opt "type" event with
-         | Some (`String "message_start") ->
-             (match List.assoc_opt "message" event with
-              | Some (`Assoc message) ->
-                  (match List.assoc_opt "id" message with
-                   | Some (`String message_id) -> Some (Input_attribution.Partial_start {uuid;message_id})
-                   | _ -> None)
-              | _ -> None)
-         | Some (`String "message_stop") -> Some (Input_attribution.Partial_stop {uuid})
-         | Some (`String "ping") -> None
-         | Some (`String _) -> Some (Input_attribution.Partial_fragment {uuid})
-         | _ -> None)
-    | _ -> None in
-  (* Root ownership is explicit in the SDK envelope. The older content parser
-     accepts unscoped partial starts; those cannot leave an old root cursor
-     alive for the next unstamped fragment. No authored bytes are changed. *)
-  match Runtime_claude_frame.assistant_scope ~stage:"input attribution scope" fields, frame with
-  | Ok Runtime_claude_frame.Root_response, Some frame -> observe_input observer ~session_id ~frame fields
-  | (Ok (Runtime_claude_frame.Child_response _) | Error _), Some (Input_attribution.Partial_start {message_id;_}) ->
-      Input_attribution.unowned_response_start observer.input_state ~message_id
-  | (Ok (Runtime_claude_frame.Child_response _) | Error _), Some (Partial_fragment _ | Partial_stop _ | Assistant _ | Result _)
-  | (Ok Runtime_claude_frame.Root_response | Ok (Runtime_claude_frame.Child_response _) | Error _), None -> ()
 ;;

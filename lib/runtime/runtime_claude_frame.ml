@@ -183,6 +183,16 @@ let image_block (image : Runtime_claude_turn.image_input) =
     ]
 ;;
 
+let user_message ~content =
+  `Assoc
+    [ "uuid", `String (Random_id.uuid_v7 ())
+    ; "type", `String "user"
+    ; "message", `Assoc [ "role", `String "user"; "content", `List content ]
+    ; "parent_tool_use_id", `Null
+    ; "session_id", `String "default"
+    ]
+;;
+
 let parse_rate_limit ~expected_session_id fields =
   let stage = "rate_limit_event" in
   let* session_id = required_string stage "session_id" fields in

@@ -1507,23 +1507,6 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
     in
     let turn_result =
       Claim.run claim (fun () ->
-        let on_input_observation
-            (observation : Runtime_claude_input_attribution.observation) =
-          (* An interrupted user-message write has unknown delivery even when
-             its timeout escapes before [on_prompt_sent]. Under a posture whose
-             effects can bypass MASC ([Client_default]) that delivery is safety
-             evidence; under [Granted _] no mutating built-in can run without
-             MASC interception. *)
-          match observation.phase with
-          | Runtime_claude_input_attribution.Write_unknown ->
-            input_write_started := true;
-            note_uncertain_delivery ()
-          | Runtime_claude_input_attribution.Written
-          | Runtime_claude_input_attribution.Consumed
-          | Runtime_claude_input_attribution.Settled _ ->
-            input_write_started := true
-          | Runtime_claude_input_attribution.Prepared -> ()
-        in
         let observe_stream =
           claude_stream_callback ?on_client_event ?receipts
             ~keeper_name ~raw_trace_run ~turn_count
@@ -1566,12 +1549,20 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
                prompt_sent_at := Some (Mtime_clock.now ());
                note_uncertain_delivery ();
                report_transmitted_input ())
+             ~on_prompt_delivery_unknown:(fun () ->
+               (* An interrupted user-message write has unknown delivery even
+                  when its timeout escapes before [on_prompt_sent]. Under a
+                  posture whose effects can bypass MASC ([Client_default]) that
+                  delivery is safety evidence; under [Granted _] no mutating
+                  built-in can run without MASC interception. *)
+               input_write_started := true;
+               note_uncertain_delivery ())
              ~on_turn_starting:(Claim.mark_turn_starting claim)
              ~on_turn_started:(Claim.mark_turn_started claim)
              ~on_terminal_received:(fun () ->
                terminal_received_at := Some (Mtime_clock.now ());
                close_delivery_frontier ())
-             ?on_stream_event ~on_input_observation
+             ?on_stream_event
              ~account
              client_config
              ~prompt

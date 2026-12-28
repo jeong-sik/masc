@@ -75,7 +75,6 @@ type fixture_step =
     (* Read one line of stdin: the control response to that request id. *)
   | Emit_after_closing_input of string
   | Exit
-  | Bind_input_uuid
   | Expect_user_message_contains of string
     (* Assert against the user message the CLI actually received on stdin. The
        fixture exits 97 when the needle is absent, so a turn that loses a block
@@ -117,16 +116,6 @@ let fixture_script
     | Emit_after_closing_input line ->
       output_string output "exec 0<&-\n";
       output_string output ("emit " ^ shell_quote line ^ "\n")
-    | Bind_input_uuid ->
-      (* Parse the actual serialized outer envelope. No prompt echo or
-         fixture-generated replacement UUID can satisfy this assertion. *)
-      let validate =
-        "import json,sys,uuid; x=json.load(sys.stdin); u=x['uuid']; "
-        ^ "assert isinstance(u,str) and str(uuid.UUID(u))==u and uuid.UUID(u).version==7; "
-        ^ "assert x['type']=='user' and x['parent_tool_use_id'] is None; "
-        ^ "assert x['message']['role']=='user' and isinstance(x['message']['content'],list); print(u)" in
-      output_string output
-        ("input_uuid=$(printf '%s' \"$user_message\" | python3 -c " ^ shell_quote validate ^ ")\n")
     | Expect_user_message_contains needle ->
       output_string output
         (Printf.sprintf
@@ -167,7 +156,7 @@ let fixture_script
   output_string output "  esac\n";
   output_string output "done\n";
   output_string output "[ -n \"$session\" ] || exit 94\n";
-  output_string output "emit() { printf '%s\\n' \"$1\" | sed \"s/__SESSION__/$session/g; s/__INPUT_UUID__/${input_uuid-}/g\"; }\n";
+  output_string output "emit() { printf '%s\\n' \"$1\" | sed \"s/__SESSION__/$session/g\"; }\n";
   output_string output "IFS= read -r initialize\n";
   output_string output
     "request_id=$(printf '%s' \"$initialize\" | sed -n 's/.*\"request_id\":\"\\([^\"]*\\)\".*/\\1/p')\n";
@@ -230,7 +219,8 @@ let run_fixture ?(dynamic_tools = []) ?session_mode
     ?(native = Runtime_native_tools.claude_code_default)
     ?account_home ?(git_author_environment = [])
     ?(admission_timeout_s = 2.0) ?on_session_ready_delay_s
-    ?on_turn_started_delay_s ?on_stream_event ?on_input_observation ?on_prompt_sent ?on_spawned
+    ?on_turn_started_delay_s ?on_stream_event ?on_prompt_sent
+    ?on_prompt_delivery_unknown ?on_spawned
     ?authorize_input ?on_terminal_received
     ?(worker_pool = false)
     ?(prompt = "Return the fixture marker") ?(images = []) path =
@@ -275,8 +265,8 @@ let run_fixture ?(dynamic_tools = []) ?session_mode
       ?on_turn_started
       ?on_terminal_received
       ?on_stream_event
-      ?on_input_observation
       ?on_prompt_sent
+      ?on_prompt_delivery_unknown
       ?on_spawned
       ~account:(fixture_account ?account_home ())
       config

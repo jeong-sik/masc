@@ -6,6 +6,7 @@ import { err, ok, type Result } from '../../lib/result'
 import { isRecord } from '../../lib/type-guards'
 import { WireParseError } from '../../lib/wire-schema'
 import { readers, type ElementSources, type Facet, type Piece, type Results, type Word } from './design-answers'
+import type { FlowBody, FlowEntry } from './design-flow'
 
 export interface MixAmendEntry {
   readonly name: string
@@ -31,6 +32,8 @@ interface ComparisonSide {
 
 /** What can be read, by the worker's name for it. */
 export interface Readings {
+  readonly flows: { readonly design: string; readonly draft: number }
+  readonly flow: { readonly design: string; readonly draft: number } & FlowEntry
   readonly board: { readonly offset?: number }
   readonly design: { readonly design: string; readonly offset?: number }
   readonly release_files: { readonly design: string; readonly tar: string }
@@ -51,6 +54,7 @@ export interface Readings {
 
 /** What a person can do there. */
 export interface Acts {
+  readonly save_flow: { readonly previous: number; readonly flow: FlowBody }
   readonly pin: { readonly design: string } & Word
   readonly unpin: { readonly design: string; readonly id: number }
   readonly implementation: { readonly design: string; readonly draft: number; readonly previous?: string; readonly url: string }

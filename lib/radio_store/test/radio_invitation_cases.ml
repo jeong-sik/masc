@@ -1,4 +1,5 @@
 module Invitation = Radio_store.Invitation
+module Notices = Radio_store.Panel_notices
 module Panel = Radio_store.Panel
 module Script = Radio_store.Script
 module Copy = Radio_store.Copy
@@ -43,6 +44,91 @@ let claim db notice =
 let deliver_event db (notice : Signal.kept) event =
   Alcotest.(check bool) "delivered" true
     (write db (fun writer -> Signals.delivered writer notice.id ~receipt:event ~at:99.))
+
+let lines outputs : Notices.lines = { outputs; returns = Fun.const None }
+
+let queued db =
+  Recap.voice db ~thread ~panel:false "question" 95.;
+  let asked = write db (fun writer ->
+    Panel.ask writer ~question:"question" ~guest ~prompt:"Private question" ~review:false ~at:96.) in
+  asked.ask.ak_id
+
+let ask_now ?(current = true) ?(usable = true) db outputs at =
+  write db (fun writer ->
+      Notices.invite writer (lines outputs) ~channel:"main" ~question:"question" ~prepare:true
+        ~on_duty:(Fun.const (Ok current)) ~fits:(Fun.const (Ok usable)) ~at)
+
+let only_preview db =
+  match ok (Signals.due db ~busy:[] ~early:true ~most:2 ~now:97.) with
+  | [ notice ] -> notice
+  | notices -> Alcotest.failf "expected one preview, got %d" (List.length notices)
+
+let no_prompt (notice : Signal.kept) =
+  let keys = List.map fst notice.payload in
+  Alcotest.(check bool) "no private prompt" false (List.mem "prompt" keys || List.mem "text" keys)
+
+let preview_received db =
+  let ask = queued db in
+  let check = Alcotest.(check bool) in
+  check "no preview on a shared line" false (ask_now db [Signal.cue] 97.);
+  check "not this programme" false (ask_now ~current:false db [panel] 97.);
+  check "not usable" false (ask_now ~usable:false db [panel] 97.);
+  check "the guest can prepare" true (ask_now db [panel] 97.);
+  let preview = only_preview db in
+  no_prompt preview;
+  check "not due without preparation" false (ok (Signals.eligible db preview.id ~early:false ~now:97.));
+  let event = ok (Signal.event ~installation ~output:panel preview.id) in
+  claim db preview;
+  deliver_event db preview event;
+  Recap.air db "question" 1 100.;
+  check "no second invitation after delivery" false (ask_now db [Signal.cue] 101.);
+  check "no outstanding cue" true (due db = []);
+  let kept = require "missing receipt" (ok (Signal.find db preview.id)) in
+  Alcotest.(check (option string)) "the same receipt" (Some event) kept.receipt;
+  Alcotest.(check (option string)) "same question" (Some ask) (Signal.text_in kept.payload "ask_id")
+
+let preview_moved db =
+  let ask = queued db in
+  let check = Alcotest.(check bool) in
+  check "reserve the private line" true (ask_now db [panel] 97.);
+  let preview = only_preview db in
+  Recap.air db "question" 1 98.;
+  check "guest disconnected" true (ask_now db [Signal.cue] 99.);
+  let cue = next db in
+  Alcotest.(check string) "the shared line" Signal.cue cue.binding;
+  Alcotest.(check (option string)) "keeps the question" (Some ask) (Signal.text_in cue.payload "ask_id");
+  check "the cue is live" false (Signal.says cue.payload "prepare");
+  no_prompt cue;
+  check "the reserved copy cannot leave" false (write db (fun writer -> Signals.claim writer preview));
+  check "a reconnected guest gets no duplicate" false (ask_now db [panel] 100.);
+  Alcotest.(check string) "one pending delivery" cue.id (next db).id
+
+let guest_answer db =
+  let ask = queued db in
+  Recap.air db "question" 1 98.;
+  Recap.voice db ~thread ~panel:true "answer" 99.;
+  let mic = ok (Radio_station.Text.port "mic" "host") in
+  let answer writer =
+    let open Result.Syntax in
+    let* accepted = Panel.decide writer ask (Panel.Answers { reply = "answer"; callout = None; shared = false }) ~at:100. in
+    if not accepted then Error "the answer was already recorded"
+    else Notices.answered writer station (lines [mic]) ~ask ~at:100. in
+  let interrupted = Database.transaction db (fun writer ->
+      Result.bind (answer writer) (fun queued ->
+        Alcotest.(check bool) "notification prepared" true queued;
+        Error "stop before committing")) in
+  Alcotest.(check (result unit string)) "abort after notification" (Error "stop before committing") interrupted;
+  Alcotest.(check bool) "no notice escaped" true (due db = []);
+  Alcotest.(check bool) "record the answer and notify once" true (write db answer);
+  let notice = next db in
+  no_prompt notice;
+  Alcotest.(check string) "host only" mic notice.binding;
+  Alcotest.(check (option string)) "the queued segment" (Some "answer") (Signal.text_in notice.payload "reply_segment_id");
+  Alcotest.(check bool) "switching to a cue cannot duplicate the reply" false
+    (write db (fun writer -> Notices.answered writer station (lines [Signal.cue]) ~ask ~at:101.));
+  Recap.air db "answer" 2 102.;
+  Alcotest.(check bool) "no notice for an answer that has left the queue" true
+    (Result.is_error (Database.transaction db (fun writer -> Notices.answered writer station (lines [mic]) ~ask ~at:103.)))
 
 let read ?(actor = Some guest) ?(site = installation) ?(outputs = [panel]) db event =
   let delivery = accepted (Command.delivery ~requested:(Some event) ~grant:(Some event))

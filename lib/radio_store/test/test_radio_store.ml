@@ -853,6 +853,9 @@ let () =
         case "a private suggestion follows its recording through a handoff" (fun ~state ~file:_ ->
           using state (Radio_curation_cases.recommend ~home:state)) ];
       "invitation", [
+        station "a guest who received the preview is not invited again" Radio_invitation_cases.preview_received;
+        station "a pending preview moves to the cue only once" Radio_invitation_cases.preview_moved;
+        station "the answer and its notice commit together" Radio_invitation_cases.guest_answer;
         station "only the guest on the verified line can continue" Radio_invitation_cases.delivery;
         station "disconnects preserve receipts and speaker changes invalidate them" Radio_invitation_cases.answer;
         station "an answer must match the revision accepted in review" Radio_invitation_cases.reviewed ];

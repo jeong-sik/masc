@@ -18,7 +18,7 @@ import type { WebPushDeviceSaveMutation } from '../../__generated__/WebPushDevic
 import { DEFAULT_GET_TIMEOUT_MS, DEFAULT_POST_TIMEOUT_MS } from '../../config/constants'
 import { currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import { fetchRelaySnapshot, getRelayEnvironment } from '../../core/relay-environment'
-import { resolveCopy } from '../../lib/copy'
+import type { BilingualCopy } from '../../lib/copy'
 import { err, ok, type Result } from '../../lib/result'
 import { inBrowserOrder } from './browser-order'
 import { dashboardWorkerRegistration, heldPushSubscription, recordPushCheck, requestPushPermission, workspaceReceivesPush } from './push'
@@ -53,16 +53,19 @@ const deleteMutation = graphql`
 
 export type PushDevice = WebPushDeviceListQuery$data['webPushSubscriptions'][number]
 
-/** Why the list is not there: a server that has no such list, or a read that failed. */
+// Keep dashboard copy until render. A server or browser error is already text.
+export type PushDeviceError = BilingualCopy | string
+
+/** A session that no longer owns the read, a missing endpoint, or another read failure. */
 export type PushDevicesMissing =
   | { readonly kind: 'absent' }
-  | { readonly kind: 'failed'; readonly message: string }
+  | { readonly kind: 'not_found' | 'failed'; readonly message: string }
 
 type BrowserDevice =
   | { readonly kind: 'on'; readonly device: PushDevice }
   | { readonly kind: 'off' }
-  | { readonly kind: 'cannot_register'; readonly message: string }
-  | { readonly kind: 'unknown'; readonly message: string }
+  | { readonly kind: 'cannot_register'; readonly message: BilingualCopy }
+  | { readonly kind: 'unknown'; readonly message: BilingualCopy }
 
 export interface PushDevices {
   readonly epoch: number
@@ -86,32 +89,28 @@ export function pushUnavailable(): PushUnavailable | null {
 // automatic comparison in the middle of a save would remove that subscription.
 const DEVICE_LOCK = 'masc.web-push.subscription'
 
-function lockUnavailable(): string {
-  return resolveCopy({
-    ko: '탭 사이에서 기기 등록 순서를 확인할 수 없습니다. 다른 탭의 구독을 보호하기 위해 새 등록과 자동 해제를 멈췄습니다.',
-    en: 'This browser cannot coordinate tabs. New subscriptions and automatic removal are paused to protect changes in other tabs.',
-  })
+const LOCK_UNAVAILABLE: BilingualCopy = {
+  ko: '탭 사이에서 기기 등록 순서를 확인할 수 없습니다. 다른 탭의 구독을 보호하기 위해 새 등록과 자동 해제를 멈췄습니다.',
+  en: 'This browser cannot coordinate tabs. New subscriptions and automatic removal are paused to protect changes in other tabs.',
 }
 
 function forCurrentServer(epoch: number): boolean {
   return isEpochCurrent(epoch) && workspaceReceivesPush()
 }
 
-function changed(): string {
-  return resolveCopy({
-    ko: '계정이나 기기 구독이 바뀌었습니다. 새 목록에서 다시 선택하세요.',
-    en: 'The account or subscription changed. Choose the device again in the updated list.',
-  })
+const DEVICE_CHANGED: BilingualCopy = {
+  ko: '계정이나 기기 구독이 바뀌었습니다. 새 목록에서 다시 선택하세요.',
+  en: 'The account or subscription changed. Choose the device again in the updated list.',
 }
 
-type SubscriptionRead = Result<PushSubscription | null, string>
+type SubscriptionRead = Result<PushSubscription | null, BilingualCopy>
 
 async function currentSubscription(): Promise<SubscriptionRead> {
   try {
     const registration = await dashboardWorkerRegistration()
     return ok(registration === null ? null : await heldPushSubscription(registration))
   } catch {
-    return err(resolveCopy({ ko: '이 브라우저의 구독을 읽지 못했습니다.', en: 'Could not read this browser’s subscription.' }))
+    return err({ ko: '이 브라우저의 구독을 읽지 못했습니다.', en: 'Could not read this browser’s subscription.' })
   }
 }
 
@@ -158,8 +157,7 @@ async function readDevices(
   const result = await freshDevices(epoch, signal)
   if (!active()) return err({ kind: 'absent' })
   if (!result.ok) {
-    // The multi-account account server serves the dashboard but no GraphQL.
-    return err(result.error.kind === 'not_found' ? { kind: 'absent' } : { kind: 'failed', message: result.error.message })
+    return err({ kind: result.error.kind === 'not_found' ? 'not_found' : 'failed', message: result.error.message })
   }
   const { webPushKey: key, webPushSubscriptions: devices } = result.value
   const view = (browser: BrowserDevice) => {
@@ -171,21 +169,21 @@ async function readDevices(
   const subscription = held.value
   if (subscription === null) return view(scope === 'origin'
     ? { kind: 'off' }
-    : { kind: 'cannot_register', message: lockUnavailable() })
+    : { kind: 'cannot_register', message: LOCK_UNAVAILABLE })
   try {
     const digest = await endpointDigest(subscription.endpoint)
     if (!active()) return err({ kind: 'absent' })
     const device = devices.find(row => row.endpointDigest === digest)
     if (device && madeForKey(subscription, key) !== false) return view({ kind: 'on', device })
-    if (scope === 'local') return view({ kind: 'unknown', message: lockUnavailable() })
+    if (scope === 'local') return view({ kind: 'unknown', message: LOCK_UNAVAILABLE })
     await subscription.unsubscribe()
     if (!active()) return err({ kind: 'absent' })
     return view({ kind: 'off' })
   } catch {
-    return view({ kind: 'unknown', message: resolveCopy({
+    return view({ kind: 'unknown', message: {
       ko: '이 기기의 구독을 확인하지 못했습니다. 목록을 다시 열어 주세요.',
       en: 'Could not check this subscription. Reopen the device list.',
-    }) })
+    } })
   }
 }
 
@@ -237,12 +235,15 @@ function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
-function save(subscription: PushSubscription): Promise<Result<string, string>> {
+function save(subscription: PushSubscription): Promise<Result<string, PushDeviceError>> {
   const { endpoint, keys } = subscription.toJSON()
   const p256dh = keys?.['p256dh']
   const auth = keys?.['auth']
   if (endpoint === undefined || p256dh === undefined || auth === undefined) {
-    return Promise.resolve(err('브라우저가 구독 키를 주지 않았습니다.'))
+    return Promise.resolve(err({
+      ko: '브라우저가 구독 키를 주지 않았습니다.',
+      en: 'The browser did not provide the subscription keys.',
+    }))
   }
   return new Promise((resolve) => {
     commitMutation<WebPushDeviceSaveMutation>(getRelayEnvironment(), {
@@ -278,30 +279,30 @@ export async function forgetDroppedSubscription(): Promise<void> {
  * click: Safari counts only what follows a click as the person's request, so
  * the key is read before and nothing is fetched first.
  */
-export async function receiveOnThisDevice({ epoch, key, browser }: PushDevices): Promise<Result<string, string>> {
-  if (!forCurrentServer(epoch) || browser.kind !== 'off') return err(changed())
+export async function receiveOnThisDevice({ epoch, key, browser }: PushDevices): Promise<Result<string, PushDeviceError>> {
+  if (!forCurrentServer(epoch) || browser.kind !== 'off') return err(DEVICE_CHANGED)
   const permission = await requestPushPermission()
-  if (!forCurrentServer(epoch)) return err(changed())
-  if (permission !== 'granted') return err(resolveCopy({
+  if (!forCurrentServer(epoch)) return err(DEVICE_CHANGED)
+  if (permission !== 'granted') return err({
     ko: '브라우저 알림 권한이 없습니다. 사이트 설정에서 허용하세요.',
     en: 'Allow notifications in your browser’s site settings.',
-  }))
+  })
   try {
     const applicationServerKey = keyBytes(key)
     const registration = await navigator.serviceWorker.register(DASHBOARD_WORKER_URL, { scope: DASHBOARD_WORKER_SCOPE })
     await whenActive(registration)
     return await inBrowserOrder(DEVICE_LOCK, async scope => {
-      if (scope === 'local') return err(lockUnavailable())
-      if (!forCurrentServer(epoch)) return err(changed())
+      if (scope === 'local') return err(LOCK_UNAVAILABLE)
+      if (!forCurrentServer(epoch)) return err(DEVICE_CHANGED)
       // readDevices already removed obsolete subscriptions. A new one
       // belongs to whoever registered after this panel was drawn.
       const held = await registration.pushManager.getSubscription()
-      if (!forCurrentServer(epoch) || held !== null) return err(changed())
+      if (!forCurrentServer(epoch) || held !== null) return err(DEVICE_CHANGED)
       const subscription = await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey })
-      const saved = forCurrentServer(epoch) ? await save(subscription) : err(changed())
+      const saved = forCurrentServer(epoch) ? await save(subscription) : err(DEVICE_CHANGED)
       recordPushCheck(epoch, saved.ok)
       if (!saved.ok) await subscription.unsubscribe()
-      return forCurrentServer(epoch) ? saved : err(changed())
+      return forCurrentServer(epoch) ? saved : err(DEVICE_CHANGED)
     })
   } catch (error) {
     return err(errorText(error))
@@ -325,29 +326,29 @@ function forget(id: string): Promise<Result<boolean, string>> {
 
 /** Removes a saved subscription from the server; for this browser's own, the
  *  browser lets go of it too. */
-export async function stopReceiving(device: PushDevice, { epoch, browser }: PushDevices): Promise<Result<boolean, string>> {
+export async function stopReceiving(device: PushDevice, { epoch, browser }: PushDevices): Promise<Result<boolean, PushDeviceError>> {
   return inBrowserOrder(DEVICE_LOCK, async () => {
-    if (!forCurrentServer(epoch)) return err(changed())
+    if (!forCurrentServer(epoch)) return err(DEVICE_CHANGED)
     if (browser.kind === 'unknown') return err(browser.message)
     if (browser.kind === 'on' && device.id === browser.device.id) {
       const held = await currentSubscription()
       if (!held.ok) return err(held.error)
-      if (held.value === null) return err(changed())
+      if (held.value === null) return err(DEVICE_CHANGED)
       try {
         const digest = await endpointDigest(held.value.endpoint)
-        if (!forCurrentServer(epoch) || digest !== browser.device.endpointDigest) return err(changed())
+        if (!forCurrentServer(epoch) || digest !== browser.device.endpointDigest) return err(DEVICE_CHANGED)
         // Re-saving even the same endpoint replaces the server row.
         const latest = await freshDevices(epoch)
         if (!latest.ok) return err(latest.error.message)
         const selected = latest.value.webPushSubscriptions.some(row => row.id === device.id && row.endpointDigest === digest)
-        if (!forCurrentServer(epoch) || !selected) return err(changed())
+        if (!forCurrentServer(epoch) || !selected) return err(DEVICE_CHANGED)
         await held.value.unsubscribe()
       } catch (error) {
         return err(errorText(error))
       }
     }
-    if (!forCurrentServer(epoch)) return err(changed())
+    if (!forCurrentServer(epoch)) return err(DEVICE_CHANGED)
     const result = await forget(device.id)
-    return forCurrentServer(epoch) ? result : err(changed())
+    return forCurrentServer(epoch) ? result : err(DEVICE_CHANGED)
   })
 }

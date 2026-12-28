@@ -171,6 +171,33 @@ export function openGpArchive(source, { engine, zip, harmony = new Map() }) {
     source.pop()
     state = next
   }
+  // An edit only sees a private copy. Don't consume an undo slot or replace
+  // the redo chain until both the GP reader and the edit agree on the file.
+  function prepare(operation) {
+    const change = keepSimileSources(operation, engine.model)
+    const initialState = state
+    const draft = bindHarmony(gpTree(state.tree.doc.cloneNode(true)), harmonyOf(state.tree))
+    bindMix(draft, state.mix)
+    for (const [id, diagram] of state.tree.diagrams) draft.diagrams.set(id, diagram)
+    for (const [id, sound] of state.tree.noteSound) draft.noteSound.set(id, sound)
+    for (const [id, kit] of state.tree.drumMix) draft.drumMix.set(id, kit)
+    for (const [id, style] of state.tree.interpretation) draft.interpretation.set(id, style)
+    const views = trackViews(state.views, path)
+    const keys = measureKeys(draft, state.measureKeys)
+    const check = change(draft, state.score, views, archiveId, engine)
+    // A stylesheet or part flag can change without touching the GPIF.
+    // Retain its original declaration, CDATA and whitespace in that case.
+    const unchanged = sameGpXml(draft.doc, state.tree.doc)
+    const xml = unchanged ? state.gpif : bytesOf(draft.doc)
+    const next = candidate(xml, { id: serial + 1, modified: Date.now(), views, measureKeys: keys(),
+      savedXml: unchanged, input: unchanged ? state.input : undefined,
+      choices: harmonyOf(draft), mix: mixOf(draft), diagrams: scaleRows(draft), expression: expressionRows(draft) }, state)
+    check?.(next)
+    return () => {
+      if (state !== initialState) throw new Error('악보가 바뀌었습니다. 변경할 내용을 다시 확인하세요.')
+      commit(next)
+    }
+  }
   return {
     converted,
     get current() { return state },
@@ -187,29 +214,8 @@ export function openGpArchive(source, { engine, zip, harmony = new Map() }) {
       assignHarmony(span, choice)(tree)
       commit({ ...state, tree, id: serial + 1 })
     },
-    // An edit only sees a private copy. Don't consume an undo slot or replace
-    // the redo chain until both the GP reader and the edit agree on the file.
-    edit(operation) {
-      const change = keepSimileSources(operation, engine.model)
-      const draft = bindHarmony(gpTree(state.tree.doc.cloneNode(true)), harmonyOf(state.tree))
-      bindMix(draft, state.mix)
-      for (const [id, diagram] of state.tree.diagrams) draft.diagrams.set(id, diagram)
-      for (const [id, sound] of state.tree.noteSound) draft.noteSound.set(id, sound)
-      for (const [id, kit] of state.tree.drumMix) draft.drumMix.set(id, kit)
-      for (const [id, style] of state.tree.interpretation) draft.interpretation.set(id, style)
-      const views = trackViews(state.views, path)
-      const keys = measureKeys(draft, state.measureKeys)
-      const check = change(draft, state.score, views, archiveId, engine)
-      // A stylesheet or part flag can change without touching the GPIF.
-      // Retain its original declaration, CDATA and whitespace in that case.
-      const unchanged = sameGpXml(draft.doc, state.tree.doc)
-      const xml = unchanged ? state.gpif : bytesOf(draft.doc)
-      const next = candidate(xml, { id: serial + 1, modified: Date.now(), views, measureKeys: keys(),
-        savedXml: unchanged, input: unchanged ? state.input : undefined,
-        choices: harmonyOf(draft), mix: mixOf(draft), diagrams: scaleRows(draft), expression: expressionRows(draft) }, state)
-      check?.(next)
-      commit(next)
-    },
+    prepare,
+    edit(change) { prepare(change)() },
     performance({ listen = false, part, backing = false } = {}) {
       const score = playable(state.bytes, state.input)
       let tracks, lookup

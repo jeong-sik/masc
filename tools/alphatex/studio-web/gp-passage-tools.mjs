@@ -4,6 +4,7 @@ import { changeStrings, changeVoices } from './gp-voice-assist.mjs'
 import { rebarVoice } from './gp-rebar.mjs'
 import { selectedBars } from './gp-selection.mjs'
 import { writtenCapacity } from './gp-capacity.mjs'
+import { voiceExchange } from './gp-voice-panel.mjs'
 
 function option(text, value) {
   const item = document.createElement('option')
@@ -33,8 +34,9 @@ function scan(host, score, select) {
   else host.replaceChildren(...rows)
 }
 
-export function passageTools({ archive, clipboard, position, apply, select, refresh, report, fail, mode }) {
+export function passageTools({ archive, clipboard, position, apply, select, refresh, report, fail, mode, engine, zip, commit }) {
   const hasCopy = () => !!clipboard.beats
+  const exchange = voiceExchange({ archive, position, engine, zip, commit })
   function command(name, options) {
     const pos = position()
     const { first, last } = selectedBars(pos)
@@ -92,6 +94,7 @@ export function passageTools({ archive, clipboard, position, apply, select, refr
         <button data-gp-action="doubleBeats">선택 앞에 복제</button>
         <p>위의 ‘박 선택’ 모드에서 한 성부를 드래그하거나 Shift와 ← →로 고릅니다. 오려 낸 자리에는 쉼표가 남습니다.</p>
       </fieldset>
+      <fieldset data-passage="exchange"></fieldset>
       <fieldset>
         <legend>박 붙여넣기</legend>
         <label>방법<select data-gp-field="pasteMode">
@@ -127,6 +130,7 @@ export function passageTools({ archive, clipboard, position, apply, select, refr
     const field = id => host.querySelector('[data-gp-field=' + id + ']')
     const button = id => host.querySelector('[data-gp-action=' + id + ']')
     const value = id => field(id).valueAsNumber - 1
+    exchange(host.querySelector('[data-passage=exchange]'))
     button('chooseBeats').onclick = () => {
       const anchor = value('beatFromBar'), anchorBeat = value('beatFrom')
       const bar = value('beatToBar'), beat = value('beatTo')

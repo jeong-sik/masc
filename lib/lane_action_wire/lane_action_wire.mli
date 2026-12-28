@@ -32,6 +32,10 @@ val status_name : package_status -> string
 
 val status_json : package_status -> Yojson.Safe.t
 
+val required_output_marker : string
+(** An action input schema may name the Exact output it needs at the
+    root. Only the host knows the installation's selected outputs. *)
+
 val status_of_json : Yojson.Safe.t -> (package_status, string) result
 (** Only one of the three names, as a JSON string, reads. Any other value
     is an error: the host never guesses an outcome. *)

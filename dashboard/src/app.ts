@@ -102,6 +102,7 @@ import {
 } from './shell/shell-state'
 
 import { StudyHost } from './shell/study-host'
+import { PaletteContributions, type PaletteOfferProps } from './components/theme-choices'
 import { DocumentPageViewerHost } from './workspaces/knowledge/document-page-viewer-state'
 import { ROUTE, keeperPath } from './routes/paths'
 
@@ -113,6 +114,15 @@ const LazyStructuredPayloadView = createPreloadableLazy(async () => (await impor
 const LazyQueueContextOverlayBody = createPreloadableLazy(async () => (await import('./shell/queue-context-overlay')).QueueContextOverlayBody).Component
 const LazyIncidentsOverlayBody = createPreloadableLazy(async () => (await import('./shell/incidents-overlay')).IncidentsOverlayBody).Component
 const LazyNotificationsOverlayBody = createPreloadableLazy(async () => (await import('./shell/notifications-overlay')).NotificationsOverlayBody).Component
+const LazyStudioOffers = createPreloadableLazy(async () => (await import('./workspaces/runtime/theme-studio-offers')).ThemeStudioOffers).Component
+
+function WorkspacePalettes(props: PaletteOfferProps) {
+  return html`
+    <${ShellPart} name="팔레트" resetKey=${sessionEpoch.value}>
+      <${LazyStudioOffers} ...${props} />
+    <//>
+  `
+}
 
 /**
  * Pure predicate guarding the first `⌘K` / `Ctrl+K` Command Palette bootstrap shortcut
@@ -895,6 +905,7 @@ export function App(): ReactElement {
 
   return html`
     <${RelayEnvironmentProvider} environment=${relayEnvironment}>
+    <${PaletteContributions.Provider} value=${WorkspacePalettes}>
       <div
         className="ap-shell"
         data-workspace=${route.workspace}
@@ -931,6 +942,7 @@ export function App(): ReactElement {
           <//>
         `}
       </div>
+    <//>
     <//>
   `
 }

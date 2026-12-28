@@ -771,7 +771,8 @@ let carried_packages_are_complete_manifests () = with_directory (fun _root packa
                | Lane_addon_carried.Candle_appraiser | Lane_addon_carried.Webhook | Lane_addon_carried.Camera
                | Lane_addon_carried.Operator_quiz | Lane_addon_carried.Signal_triggers
                | Lane_addon_carried.Trpg_table | Lane_addon_carried.Vst_phrase
-               | Lane_addon_carried.Music_studio | Lane_addon_carried.Design_studio ->
+               | Lane_addon_carried.Music_studio | Lane_addon_carried.Design_studio
+               | Lane_addon_carried.Theme_studio ->
                    check string (name ^ " declares its own id") name package.id);
               (* Every install puts masc-addon-worker beside masc, so only the
                  packages it runs are written without --host-packages. *)
@@ -1654,6 +1655,29 @@ let declared_arguments () = with_directory (fun _root packages directory ->
   refused "a number" {|arguments = ["--port", 19500]|} "arguments requires an array of strings";
   refused "a blank word" {|arguments = [""]|} "non-blank";
   refused "a second state folder" ~package:"operator-quiz" {|arguments = ["{state_dir}"]|} "exactly one {state_dir}")
+
+let shipped_theme_studio_package () = with_directory (fun _root packages directory ->
+  ignore (place_carried packages Lane_addon_carried.Theme_studio);
+  let path = Filename.concat directory "theme-studio.toml" in
+  let source = In_channel.with_open_bin (repo_file "docs/examples/lane-addons/theme-studio.toml") In_channel.input_all in
+  write path source;
+  let installed = unwrap (load_declaration ~path) in
+  check (list string) "one Exact output under the installation"
+    ["palette"] (List.map (fun (output : Lane_addon_types.exact_output) -> output.name) installed.package.exact_outputs);
+  check bool "operator declaration" true (installed.authority = Config.Operator_marked);
+  let visibility = unwrap (Lane_addon_binding_visibility.declaration_desired_visibility [installed] [] installed) in
+  check bool "a shared reader cannot spend the model order" true (visibility = Lane_addon_visibility.Operator_only);
+  check int "no records granted" 0
+    (List.length (unwrap (Lane_addon_records.grants ~operator_owned:true installed.binding)));
+  check bool "manual attach cannot assume the declaration's authority" true
+    (Result.is_error (Lane_addon_records.grants ~operator_owned:false installed.binding));
+  let prefix = String.split_on_char '\n' source
+    |> List.filter (fun line -> line <> "records = []") |> String.concat "\n" in
+  List.iter (fun (label, extra) ->
+      write path (prefix ^ "\n" ^ extra);
+      check bool label true (Result.is_error (load_declaration ~path)))
+    [ "an installation with shared visibility is refused", "";
+      "a nonempty grant is refused", "[[binding.records]]\nsource_id = \"notes\"\nkind = \"wiki\"\n" ])
 
 (* The operator quiz example names the carried package too. Its worker keeps
    the quiz log in the state folder the host hands it, and the example's record
@@ -2556,6 +2580,7 @@ let () = run "Lane Add-on declarative composition"
      test_case "a manifest stands for its carried package" `Quick a_manifest_stands_for_its_carried_package;
      test_case "camera example names the carried package" `Quick shipped_camera_package;
      test_case "a declaration gives arguments" `Quick declared_arguments;
+     test_case "theme studio accepts only a private installation with no grants" `Quick shipped_theme_studio_package;
      test_case "operator quiz example names the carried package" `Quick shipped_operator_quiz_package;
      test_case "signal-triggers package installs through normal declaration and catalog" `Quick shipped_signal_triggers_package_and_catalog;
      test_case "the signal-triggers worker speaks the host contract" `Quick signal_triggers_worker_speaks_the_host_contract;

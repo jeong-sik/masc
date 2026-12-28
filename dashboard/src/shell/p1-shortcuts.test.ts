@@ -8,6 +8,9 @@ import { activeWorkspaceId, authSession, resetAuthStateForTests } from '../core/
 import { makeSignedInSession, makeSignedOutSession } from '../test-support/auth-session'
 import { makePendingAsk } from '../test-support/pending-ask'
 import { stillClock } from '../test-support/still-clock'
+import { StudyFeedback } from '../workspaces/runtime/study-feedback'
+import { readStudyRows } from '../workspaces/runtime/study-results'
+import { address, rows } from '../workspaces/runtime/study.test-fixture'
 import { App, cycleWorkspaceSubtab, focusCurrentSearchInput } from '../app'
 import { resetRouterForTests, currentRoute } from '../routes/router'
 import { useKeyboardListNav } from '../lib/use-keyboard-list-nav'
@@ -164,15 +167,16 @@ describe('P1 Dashboard shortcut & modal layering regressions', () => {
       useKeyboardListNav({ items: ['a', 'b'], initialIndex: 0, onActiveIndexChange: move, listenOnWindow: true })
       return html`<button>작업 목록</button>`
     }
-    const view = render(html`
+    const screen = (content: boolean) => html`
       <div>
         <${FastApprovalStrip} />
         <${Workspace} />
         <${DialogOverlay} modal=${false} labelledBy="quiz" onClose=${close}>
-          <h2 id="quiz">퀴즈</h2><button>복습</button>
+          <h2 id="quiz">퀴즈</h2>${content && html`<button>복습</button>`}
         <//>
       </div>
-    `)
+    `
+    const view = render(screen(true))
     clock.pass(1_000)
     const practice = view.getByRole('button', { name: '복습' })
     practice.focus()
@@ -182,13 +186,51 @@ describe('P1 Dashboard shortcut & modal layering regressions', () => {
     fireEvent.keyDown(practice, { key: 'ArrowDown' })
     expect(answered).toEqual([])
     expect(move).not.toHaveBeenCalled()
+    // A replacement reading can remove the control without a click.
+    view.rerender(screen(false))
+    const panel = view.getByRole('dialog')
+    await waitFor(() => expect(document.activeElement).toBe(panel))
+    fireEvent.keyDown(panel, { key: 'n', code: 'KeyN' })
+    expect(answered).toEqual([])
     const list = view.getByRole('button', { name: '작업 목록' })
     list.focus()
+    view.rerender(screen(true))
+    view.rerender(screen(false))
+    expect(document.activeElement).toBe(list)
     fireEvent.keyDown(list, { key: 'ArrowDown' })
     expect(move).toHaveBeenCalledWith(1)
     await act(async () => { fireEvent.keyDown(list, { key: 'y', code: 'KeyY' }) })
     expect(answered).toEqual(['appr-1 approve'])
     expect(close).not.toHaveBeenCalled()
+  })
+
+  it('keeps keys in the quiz when the last search action disappears and lets Escape close it', async () => {
+    const clock = stillClock()
+    const answered = threeWait()
+    const close = vi.fn()
+    const data = readStudyRows(rows, address)
+    const view = render(html`
+      <div>
+        <${FastApprovalStrip} />
+        <${DialogOverlay} modal=${false} labelledBy="history" onClose=${close}>
+          <h2 id="history">풀이</h2>
+          <${StudyFeedback} data=${data} askId=${null} onLeave=${vi.fn()} />
+        <//>
+      </div>
+    `)
+    clock.pass(1_000)
+    const search = view.getByRole('searchbox', { name: '풀이 검색' })
+    fireEvent.input(search, { target: { value: '기록에 없는 주제' } })
+    const clear = await view.findByRole('button', { name: '조건 지우기' })
+    clear.focus()
+    fireEvent.click(clear)
+    await waitFor(() => expect(clear.isConnected).toBe(false))
+    expect(document.activeElement).toBe(search)
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'y', code: 'KeyY' })
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'n', code: 'KeyN' })
+    expect(answered).toEqual([])
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
+    expect(close).toHaveBeenCalledTimes(1)
   })
 
   it.each([

@@ -1,4 +1,4 @@
-import { useDeferredValue, useMemo, useState, type SyntheticEvent } from 'react'
+import { useDeferredValue, useMemo, useRef, useState, type SyntheticEvent } from 'react'
 import { html } from '../../lib/html'
 import { entityPath, ROUTE } from '../../routes/paths'
 import { worldMemoryHash } from '../knowledge/world-memory-location'
@@ -142,6 +142,13 @@ export function AnswerList({ answers, review, history, onLeave, practice }: {
 }) {
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<Filter>('all')
+  const search = useRef<HTMLInputElement>(null)
+  const clearSearch = () => {
+    // The reset button disappears with the empty result.
+    search.current?.focus()
+    setQuery('')
+    setFilter('all')
+  }
   const needle = useDeferredValue(query.trim().toLowerCase())
   const available = useMemo(() => new Set(review.map(attemptKey)), [review])
   const visible = useMemo(() => answers.filter(entry => {
@@ -161,7 +168,7 @@ export function AnswerList({ answers, review, history, onLeave, practice }: {
   return html`
     ${history && html`
       <section className="study-search" aria-label="풀이 찾기">
-        <input type="search" className="ap-input" aria-label="풀이 검색" placeholder="주제, 문제, 답, 해설, 출처 검색"
+        <input ref=${search} type="search" className="ap-input" aria-label="풀이 검색" placeholder="주제, 문제, 답, 해설, 출처 검색"
           value=${query} onInput=${(e: SyntheticEvent<HTMLInputElement>) => setQuery(e.currentTarget.value)} />
         <div className="study-line">
           <div className="study-switch" role="group" aria-label="풀이 필터">
@@ -171,7 +178,7 @@ export function AnswerList({ answers, review, history, onLeave, practice }: {
         </div>
         ${!visible.length && html`<div className="study-line">
           <p>조건에 맞는 풀이가 없습니다.</p>
-          <button type="button" className="btn-ghost" onClick=${() => { setQuery(''); setFilter('all') }}>조건 지우기</button>
+          <button type="button" className="btn-ghost" onClick=${clearSearch}>조건 지우기</button>
         </div>`}
       </section>
       ${filter === 'all' && !needle && history.topics.length > 0 && html`

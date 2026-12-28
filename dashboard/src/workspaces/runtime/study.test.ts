@@ -169,8 +169,13 @@ describe('an operator in another workspace tab', () => {
         { question_id: 'q3', response: { kind: 'skipped' } },
       ] }])
       expect(inboxPendingCount.value).toBe(count)
+      fireEvent.click(view.getByRole('button', { name: '오답 복습 0' }))
+      outside.focus()
       graded = true
       await notice({ dataset: 'lane_addons', instance_id: 'live-7' })
+      await view.findByRole('progressbar', { name: '이번 복습' })
+      expect(document.activeElement).toBe(outside)
+      fireEvent.click(view.getByRole('button', { name: '이번 풀이' }))
       const total = await view.findByText('누적 정답')
       expect(total.nextElementSibling?.textContent).toBe('2 / 5')
       expect(view.getByRole('status', { name: '이번 회차' }).textContent).toContain('1 / 2')

@@ -58,6 +58,29 @@ function syncScrollLock() {
   }
 }
 
+// A live update can remove or disable a focused control. A keystroke
+// aimed at it would then go to the workspace's shortcuts on document.body.
+// Only recover a lost target while the operator is still in this panel.
+function watchSidePanelFocus(panel: HTMLElement) {
+  const doc = panel.ownerDocument
+  let target = panel.contains(doc.activeElement) ? doc.activeElement : null
+  const track = (event: Event) => {
+    target = event.target instanceof Element && panel.contains(event.target) ? event.target : null
+  }
+  const changes = new MutationObserver(() => {
+    if (!target || doc.activeElement !== doc.body || !panel.isConnected || topModal()) return
+    if (!target.isConnected || target.matches(':disabled')) panel.focus({ preventScroll: true })
+  })
+  changes.observe(panel, { subtree: true, childList: true, attributeFilter: ['disabled'] })
+  doc.addEventListener('focusin', track, true)
+  doc.addEventListener('pointerdown', track, true)
+  return () => {
+    changes.disconnect()
+    doc.removeEventListener('focusin', track, true)
+    doc.removeEventListener('pointerdown', track, true)
+  }
+}
+
 function registerDialog(panel: HTMLElement, parent: HTMLElement | null, initial: HTMLElement) {
   // If both mount in one commit, the child's effect runs first. Insert the
   // parent underneath it and preserve the original external return target.
@@ -155,6 +178,7 @@ export function DialogOverlay({
     if (openingSide && !topModal() && !entry.panel.contains(deepestActiveElement())) {
       (getInitialFocus() ?? entry.panel).focus()
     }
+    if (!modal) return watchSidePanelFocus(entry.panel)
   }, [modal, parentPanel])
 
   // Capture the return target above before the scope moves focus inside.

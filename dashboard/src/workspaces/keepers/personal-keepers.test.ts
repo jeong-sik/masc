@@ -309,7 +309,9 @@ describe('Multi-Account Personal Keepers wire decoders and validators', () => {
     expect(validatePersonalKeeperName('한글').ok).toBe(false)
     expect(validatePersonalKeeperName('  good_keeper-1.0  ')).toEqual({ ok: true, value: 'good_keeper-1.0' })
 
-    // Uppercase A-Z rejected explicitly (APFS/case-insensitive FS parity with #55074)
+    // An existing owner id is looked up as issued. New names are lowercase.
+    expect(validatePersonalKeeperName(' MyKeeper ', ['MyKeeper'])).toEqual({ ok: true, value: 'MyKeeper' })
+    expect(validatePersonalKeeperName('MyKeeper', ['mykeeper']).ok).toBe(false)
     for (const upper of ['Alpha', 'my-Keeper', 'BOT_1', 'aB']) {
       const res = validatePersonalKeeperName(upper)
       expect(res.ok).toBe(false)
@@ -333,7 +335,8 @@ describe('Multi-Account Personal Keepers wire decoders and validators', () => {
       expect((await fetchPersonalKeepersApi()).ok).toBe(false)
       expect((await fetchPersonalProviderAccountsApi()).ok).toBe(false)
       expect((await createPersonalKeeperApi('alpha', 'Private role', 'autonomous')).ok).toBe(false)
-      expect((await assignPersonalKeeperRuntimeApi('alpha', 'rt-1')).ok).toBe(false)
+      expect((await assignPersonalKeeperRuntimeApi('alpha', 'rt-1', 'change')).ok).toBe(false)
+      expect((await assignPersonalKeeperRuntimeApi('alpha', 'rt-1', 'initial')).ok).toBe(false)
       expect((await setPersonalKeeperReadersApi('alpha', 'shared_pool')).ok).toBe(false)
       expect((await fetchPersonalConversationApi('alpha')).ok).toBe(false)
       expect((await startPersonalConversationApi('alpha')).ok).toBe(false)
@@ -357,7 +360,7 @@ describe('Multi-Account Personal Keepers wire decoders and validators', () => {
       return jsonResponse({ keeper_id: 'alpha', runtime_id: 'rt-claude-sonnet', record: 'assigned' })
     }))
 
-    const assignRes = await assignPersonalKeeperRuntimeApi('alpha', 'rt-claude-sonnet')
+    const assignRes = await assignPersonalKeeperRuntimeApi('alpha', 'rt-claude-sonnet', 'change')
     expect(assignRes.ok).toBe(true)
     expect(captured).toEqual([
       {
@@ -638,7 +641,7 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
     expect(JSON.parse(made?.body ?? 'null')).toEqual({
       keeper_id: 'worker-bot', activation_mode: 'autonomous', instructions,
     })
-    expect(seenRequests.some((r) => r.method === 'POST' && r.url === '/api/v1/auth/keepers/assign' && r.body === '{"keeper_id":"worker-bot","runtime_id":"rt-claude-sonnet"}')).toBe(true)
+    expect(seenRequests.some((r) => r.method === 'POST' && r.url === '/api/v1/auth/keepers/assign' && r.body === '{"keeper_id":"worker-bot","runtime_id":"rt-claude-sonnet","if_unassigned":true}')).toBe(true)
 
     // 8. ZERO single-user 404 endpoints were ever called
     expect(seenRequests.some((r) =>
@@ -1874,6 +1877,84 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
     expect(writes.slice(1)).toEqual([status === 503 ? request : {
       ...request, body: { ...request.body, activation_mode: 'on_demand' },
     }])
+  })
+
+  it.each(['before', 'during'])('does not assign a model withdrawn %s creation', async (when) => {
+    authSession.value = makeMaSession('worker')
+    let providerReads = 0
+    let withdrawn = false
+    let events!: ReadableStreamDefaultController<Uint8Array>
+    const stream = new ReadableStream<Uint8Array>({ start(controller) { events = controller } })
+    let finish!: () => void
+    const pending = new Promise<void>(resolve => { finish = resolve })
+    const writes: string[] = []
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url === '/api/v1/auth/events') return new Response(stream, { headers: observerHeaders })
+      if (init?.method === 'POST') {
+        writes.push(url)
+        await pending
+        return jsonResponse({ keeper_id: 'tern', record: 'made', definition: 'written' })
+      }
+      const operation = graphqlOperation(url, init)
+      if (operation === 'PersonalKeepersWireListQuery') {
+        return jsonResponse({ data: { personalKeepers: [
+          { keeperId: 'heron', engineName: 'kp-heron', runtimeId: null, readers: 'OWNER_ONLY' },
+        ] } })
+      }
+      if (operation === 'PersonalKeepersWireProviderAccountsQuery') {
+        providerReads += 1
+        if (withdrawn && when === 'before') return jsonResponse({ error: 'Account list unavailable' }, 503)
+        const options = withdrawn ? { ...SAMPLE_PROVIDER_ACCOUNTS, runtimes: [] } : SAMPLE_PROVIDER_ACCOUNTS
+        return jsonResponse({ data: { providerAccounts: options } })
+      }
+      if (operation === 'IntegrationsReadQuery') return jsonResponse({ data: { personIntegrations: [] } })
+      if (url === '/api/v1/auth/keepers/conversation?keeper_id=heron') {
+        return jsonResponse({ keeper_id: 'heron', current_conversation_id: null, conversations: [], conversation_id: null, turns: [] })
+      }
+      throw new Error(`Unexpected request ${url}`)
+    }))
+    const watching = startObserverStream({ autoReconnect: false })
+    const go = vi.fn()
+    const view = render(html`<${RoutedScreen} screen=${KeepersWorkspace} subroute="" onNavigate=${go} onInspect=${vi.fn()} />`)
+    try {
+      await waitFor(() => expect(providerReads).toBeGreaterThanOrEqual(2))
+      const header = await view.findByTestId('ma-header-runtime-select')
+      const connect = view.getByTestId('ma-header-assign-btn')
+      if (!(connect instanceof HTMLButtonElement)) throw new Error('Expected the assignment button')
+      const select = (control: HTMLElement) => fireEvent.change(control, { target: { value: 'rt-claude-sonnet' } })
+      await waitFor(() => expect(header.querySelector('option[value="rt-claude-sonnet"]')).not.toBeNull())
+      select(header)
+      expect(connect.disabled).toBe(false)
+      fireEvent.click(view.getByTestId('ma-create-keeper-btn'))
+      fireEvent.input(view.getByLabelText('개인 Keeper 이름'), { target: { value: 'tern' } })
+      const model = view.getByLabelText('처음에 쓸 모델')
+      if (!(model instanceof HTMLSelectElement)) throw new Error('Expected a model list')
+      select(model)
+      expect(model.value).toBe('rt-claude-sonnet')
+      const submit = () => fireEvent.click(view.getByTestId('ma-create-keeper-submit'))
+      if (when === 'during') {
+        submit()
+        await waitFor(() => expect(writes).toEqual(['/api/v1/auth/keepers']))
+      }
+      withdrawn = true
+      act(() => {
+        events.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({
+          type: 'workspace_dataset_changed', dataset: 'dashboard_observation', topic: 'provider_accounts', scope: 'workspace',
+        })}\n\n`))
+      })
+      await waitFor(() => expect(model.value).toBe(''), { timeout: 2000 })
+      expect(connect.disabled).toBe(true)
+      if (when === 'before') submit()
+      finish()
+      await waitFor(() => expect(go).toHaveBeenCalledWith('/keepers/tern/chat?scope=personal'))
+      expect(writes).toEqual(['/api/v1/auth/keepers'])
+      expect(shellToasts.value.at(-1)?.tone).toBe(when === 'during' ? 'info' : 'success')
+    } finally {
+      finish()
+      events.close()
+      await watching
+    }
   })
 
   it('names a wrong character at the field and leaves a taken name to the server', async () => {

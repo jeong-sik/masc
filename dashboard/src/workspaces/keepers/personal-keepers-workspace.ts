@@ -68,7 +68,7 @@ import { INTEGRATIONS_KEY, loadIntegrations } from '../provider-credentials/inte
 import { useFollowedReads } from '../../core/followed-reads'
 import { PROVIDER_ACCOUNTS_READS } from '../account/provider-accounts-read'
 import type { MultiAccountIntegrationsResponse } from '../runtime/types'
-import { heldRuntime, menuChoices, runtimeList, type RuntimeMenu } from './personal-runtime-choices'
+import { heldRuntime, menuChoices, offeredRuntime, runtimeList, type RuntimeMenu } from './personal-runtime-choices'
 import { heldWords, menuWords } from './personal-runtime-words'
 import {
   assignPersonalKeeperRuntimeApi,
@@ -383,7 +383,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
     [props, loadKeepers],
   )
 
-  const handleAssignRuntime = async (keeperId: string, runtimeId: string) => {
+  const handleAssignRuntime = async (keeperId: string, runtimeId: string | null) => {
     if (assignBusy || !runtimeId || !isSignedInAccountMember(authSession.peek())) return
     assignAbortRef.current?.abort('superseded')
     const ctrl = new AbortController()
@@ -391,7 +391,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
     const startEpoch = currentSessionEpoch()
     setAssignBusy(true)
     setAssignErrorState(null)
-    const res = await assignPersonalKeeperRuntimeApi(keeperId, runtimeId, ctrl.signal)
+    const res = await assignPersonalKeeperRuntimeApi(keeperId, runtimeId, 'change', ctrl.signal)
     if (
       !mountedRef.current
       || !isEpochCurrent(startEpoch)
@@ -536,6 +536,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
   const renderRuntimeAssignmentSection = (keeper: PersonalKeeper, testIdPrefix: string) => {
     const held = heldWords(heldRuntime(keeper.runtime_id, runtimeView))
     const menu = menuWords(runtimeView.menu)
+    const choice = offeredRuntime(runtimeView.menu, selectedRuntimeDraft)
     return html`
     <div className="kp-ma-runtime-bar" data-testid=${`${testIdPrefix}-runtime-bar`}>
       <select
@@ -543,7 +544,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
         aria-label=${resolveCopy({ ko: '개인 Keeper의 모델', en: 'Model of the personal Keeper' })}
         data-testid=${`${testIdPrefix}-runtime-select`}
         disabled=${assignBusy || runtimeView.menu.kind === 'empty'}
-        value=${selectedRuntimeDraft}
+        value=${choice ?? (selectedRuntimeDraft === keeper.runtime_id ? selectedRuntimeDraft : '')}
         onChange=${(e: SyntheticEvent) => {
           setSelectedRuntimeDraft((e.currentTarget as HTMLSelectElement).value)
           if (assignErrorState) setAssignErrorState(null)
@@ -561,8 +562,8 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
         type="button"
         className="btn-primary"
         data-testid=${`${testIdPrefix}-assign-btn`}
-        disabled=${assignBusy || !selectedRuntimeDraft || selectedRuntimeDraft === (keeper.runtime_id ?? '')}
-        onClick=${() => void handleAssignRuntime(keeper.keeper_id, selectedRuntimeDraft)}
+        disabled=${assignBusy || choice === null || choice === keeper.runtime_id}
+        onClick=${() => void handleAssignRuntime(keeper.keeper_id, choice)}
       >
         ${assignBusy
           ? html`<${InlineSpinner} size="xs" /> 연결 중…`
@@ -1025,7 +1026,9 @@ function CreatePersonalKeeperModal(props: CreatePersonalKeeperModalProps) {
   const instructionBytes = utf8ByteLength(instructions)
   const tooLong = instructionBytes > PERSONAL_KEEPER_INSTRUCTIONS_MAX_BYTES
   const [runtimeId, setRuntimeId] = useState('')
-  const firstModel = listed ? '' : runtimeId
+  const firstModel = listed ? null : offeredRuntime(props.menu, runtimeId)
+  const menuRef = useRef(props.menu)
+  menuRef.current = props.menu
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [nameError, setNameError] = useState<string | null>(null)
@@ -1067,7 +1070,7 @@ function CreatePersonalKeeperModal(props: CreatePersonalKeeperModalProps) {
   const handleSubmit = async (event: SyntheticEvent) => {
     event.preventDefault()
     if (busy || tooLong || !isSignedInAccountMember(authSession.peek())) return
-    const check = validatePersonalKeeperName(keeperName)
+    const check = validatePersonalKeeperName(keeperName, props.existingIds)
     if (!check.ok) {
       setNameError(check.error)
       inputRef.current?.focus()
@@ -1105,9 +1108,17 @@ function CreatePersonalKeeperModal(props: CreatePersonalKeeperModalProps) {
       return
     }
 
-    let assignFailureMessage: string | null = null
-    if (madeRes.value.outcome === 'created' && firstModel) {
-      const assignRes = await assignPersonalKeeperRuntimeApi(madeRes.value.keeper_id, firstModel, ctrl.signal)
+    // The account list can change before creation finishes. A new roster
+    // entry alone need not cancel our choice, since it can be our own write.
+    const initial = madeRes.value.outcome === 'created' ? firstModel : null
+    let notice: string | null = null
+    if (initial !== null && offeredRuntime(menuRef.current, initial) === null) {
+      notice = resolveCopy({
+        ko: '선택한 모델이 목록에서 사라져 연결하지 않았습니다.',
+        en: 'The chosen model is no longer offered and was not connected.',
+      })
+    } else if (initial !== null) {
+      const assignRes = await assignPersonalKeeperRuntimeApi(madeRes.value.keeper_id, initial, 'initial', ctrl.signal)
       if (
         !mountedRef.current
         || !isEpochCurrent(startEpoch)
@@ -1116,23 +1127,21 @@ function CreatePersonalKeeperModal(props: CreatePersonalKeeperModalProps) {
       ) {
         return
       }
-      if (!assignRes.ok && assignRes.error.kind !== 'aborted' && assignRes.error.kind !== 'epoch_stale') {
-        assignFailureMessage = formatPersonalKeeperError(assignRes.error, 'assign')
+      if (!assignRes.ok) {
+        const reason = formatPersonalKeeperError(assignRes.error, 'assign')
+        notice = assignRes.error.code === 'runtime_already_assigned'
+          ? reason
+          : resolveCopy({
+              ko: `모델을 연결하지 못했습니다. ${reason}`,
+              en: `Could not connect the chosen model. ${reason}`,
+            })
       }
     }
 
     setBusy(false)
-    if (assignFailureMessage !== null) {
-      pushShellToast(
-        resolveCopy({
-          ko: `개인 Keeper "${madeRes.value.keeper_id}"를 만들었지만 모델을 연결하지 못했습니다: ${assignFailureMessage}`,
-          en: `The personal Keeper "${madeRes.value.keeper_id}" was made, but no model was connected: ${assignFailureMessage}`,
-        }),
-        'info',
-      )
-    } else {
-      pushShellToast(personalKeeperSaved(madeRes.value), 'success')
-    }
+    const saved = personalKeeperSaved(madeRes.value)
+    if (notice !== null) pushShellToast(`${saved} ${notice}`, 'info')
+    else pushShellToast(saved, 'success')
     props.onCreated(madeRes.value.keeper_id)
   }
 
@@ -1181,7 +1190,7 @@ function CreatePersonalKeeperModal(props: CreatePersonalKeeperModalProps) {
               className="kp-input"
               aria-label=${resolveCopy({ ko: '처음에 쓸 모델', en: 'First model' })}
               disabled=${busy || listed || props.menu.kind === 'empty'}
-              value=${firstModel}
+              value=${firstModel ?? ''}
               onChange=${(e: SyntheticEvent) => setRuntimeId((e.currentTarget as HTMLSelectElement).value)}
             >
               <option value="">${listed

@@ -211,7 +211,7 @@ describe('this browser and the server\'s list', () => {
     const held = subscription(ENDPOINT, KEY_BYTES)
     stubWorker(held)
     stubServer(() => ({ status: 404, body: {} }))
-    expect(await loadPushDevices()).toEqual({ ok: false, error: { kind: 'absent' } })
+    expect(await loadPushDevices()).toMatchObject({ ok: false, error: { kind: 'not_found', message: expect.any(String) } })
     resetRelayEnvironmentForTest()
     stubServer(() => ({ body: { errors: [{ message: 'forbidden: CanAdmin' }] } }))
     const failed = await loadPushDevices()

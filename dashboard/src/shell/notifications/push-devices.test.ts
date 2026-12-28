@@ -110,7 +110,7 @@ describe('the panel part about receiving with the dashboard closed', () => {
     expect(mutations).toHaveLength(1)
   })
 
-  it('keeps the permission refusal through a failed refresh and translates it without asking again', async () => {
+  it.each([200, 404])('keeps the refusal through a failed refresh (HTTP %i) without asking again', async status => {
     vi.stubGlobal('isSecureContext', true)
     vi.stubGlobal('PushManager', class {})
     const ask = vi.fn(async () => 'denied')
@@ -118,7 +118,7 @@ describe('the panel part about receiving with the dashboard closed', () => {
     Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: { getRegistration: async () => undefined } })
     const fetch = vi.fn()
       .mockResolvedValueOnce(json(200, { data: { webPushKey: 'key', webPushSubscriptions: [] } }))
-      .mockResolvedValueOnce(json(200, { errors: [{ message: 'devices offline' }] }))
+      .mockResolvedValueOnce(json(status, { errors: [{ message: 'devices offline' }] }))
       .mockResolvedValueOnce(json(200, { data: { webPushKey: 'key', webPushSubscriptions: devices } }))
     vi.stubGlobal('fetch', fetch)
     const ui = render(h(PushDevicesSection, {}), { container })

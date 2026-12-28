@@ -89,11 +89,14 @@ function SessionDevices(): ReactElement | null {
   }
 
   if (loaded.kind === 'loading' || loaded.kind === 'absent') return null
+  // The account server has no GraphQL endpoint. A 404 on a later read
+  // must still explain what happened to controls the user already saw.
+  if (loaded.kind === 'not_found' && reload === 0) return null
   const refusalNote = refusal !== null && html`
     <p className="ap-notif-push-note" role="alert" data-testid="push-devices-refusal">
       ${typeof refusal === 'string' ? refusal : refusal[lang]}
     </p>`
-  if (loaded.kind === 'failed') {
+  if (loaded.kind !== 'loaded') {
     return html`<section className="ap-notif-push-devices" data-testid="push-devices">
       ${refusalNote}
       <p className="ap-muted ap-notif-push-note" role="alert">

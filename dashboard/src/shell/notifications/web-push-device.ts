@@ -56,10 +56,10 @@ export type PushDevice = WebPushDeviceListQuery$data['webPushSubscriptions'][num
 // Keep dashboard copy until render. A server or browser error is already text.
 export type PushDeviceError = BilingualCopy | string
 
-/** Why the list is not there: a server that has no such list, or a read that failed. */
+/** A session that no longer owns the read, a missing endpoint, or another read failure. */
 export type PushDevicesMissing =
   | { readonly kind: 'absent' }
-  | { readonly kind: 'failed'; readonly message: string }
+  | { readonly kind: 'not_found' | 'failed'; readonly message: string }
 
 type BrowserDevice =
   | { readonly kind: 'on'; readonly device: PushDevice }
@@ -157,8 +157,7 @@ async function readDevices(
   const result = await freshDevices(epoch, signal)
   if (!active()) return err({ kind: 'absent' })
   if (!result.ok) {
-    // The multi-account account server serves the dashboard but no GraphQL.
-    return err(result.error.kind === 'not_found' ? { kind: 'absent' } : { kind: 'failed', message: result.error.message })
+    return err({ kind: result.error.kind === 'not_found' ? 'not_found' : 'failed', message: result.error.message })
   }
   const { webPushKey: key, webPushSubscriptions: devices } = result.value
   const view = (browser: BrowserDevice) => {

@@ -154,7 +154,7 @@ const overlaps = (range, note) => note.duration > 0 && note.tick < range.endTick
 const byPitch = (a, b) => a.pitch - b.pitch
 const pitchClasses = notes => new Set(notes.map(note => pc(note.pitch)))
 
-function analyze({ tracks, sections, writtenHarmony }, range, at) {
+export function harmonyAt({ tracks, sections, writtenHarmony }, range, at) {
   const selected = sections.find(section => contains(section, at))
   const notes = tracks.filter(track => track.channel !== drumChannel).flatMap(track =>
     track.notes.filter(note => note.channel !== drumChannel && overlaps(range, note))).sort(byPitch)
@@ -309,9 +309,9 @@ export function composition(state, style = 'jazz', evidence = null) {
   const lead = melody.find(note => note.id === lastPicked)
   const last = melody.reduce((end, n) => !end || n.tick > end.tick || n.tick === end.tick && n.pitch > end.pitch ? n : end, null)
   const at = [entry?.tick, lead?.tick, tick, range.startTick].find(t => contains(range, t))
-  const current = analyze(state, range, at)
+  const current = harmonyAt(state, range, at)
   const destination = state.nextTick ?? nextBar?.startTick ?? range.endTick
-  const next = nextBar ? analyze(state, nextBar, destination) : null
+  const next = nextBar ? harmonyAt(state, nextBar, destination) : null
   const borrowed = !next?.scale && !next?.chord && !!current.scale &&
     (!next || [...next.classes].every(p => current.scale.notes.some(tone => tone.pc === p)))
   const target = borrowed ? { scale: current.scale, scaleSource: current.scaleSource, selected: current.selected,

@@ -60,7 +60,13 @@ Proof. intros [] [] [] []; simpl; intuition congruence. Qed.
 Theorem only_one_of_two_replies : forall song choice,
     suggestion true true song choice = true <->
     (choice = Follow_up /\ song = false) \/ (choice = Sign_off /\ song = true).
-Proof. intros [] []; simpl; intuition congruence. Qed.
+Proof.
+  intros song choice. split.
+  - destruct song, choice; simpl; intro accepted; try discriminate.
+    + right. split; reflexivity.
+    + left. split; reflexivity.
+  - intros [[-> ->] | [-> ->]]; reflexivity.
+Qed.
 
 Theorem a_listener_keeps_the_chosen_recording : forall scripted song,
     substitution scripted song true = false.

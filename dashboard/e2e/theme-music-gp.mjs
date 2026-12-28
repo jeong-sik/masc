@@ -2,11 +2,12 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { importer } from '@coderline/alphatab'
+import { resizeDashboard } from './theme-inspection.mjs'
 import { checkWorkspace } from './theme-music-workspace.mjs'
 import { checkPassages } from './theme-music-passage.mjs'
+import { checkVoiceWindows } from './theme-music-voice.mjs'
 import { checkEngraving } from './theme-music-engraving.mjs'
 import { checkPerformance } from './theme-music-performance.mjs'
-import { resizeDashboard } from './theme-inspection.mjs'
 
 // Exercise real archive editing, renderer bounds and playback expansion with
 // an in-memory project. No library, hardware access or Keeper is involved.
@@ -40,9 +41,9 @@ function openGp(modules) {
   host.style.cssText = 'position:fixed;inset:0;z-index:var(--z-overlay);overflow:auto'
   document.body.append(host)
   const results = { imports: 0 }
+  const drawnWidths = new WeakMap()
   const transport = {}
   const comparisons = { projects: [], opened: [] }
-  const drawnWidths = new WeakMap()
   const close = mountStudio(host, {
     project: song.id, signal: new AbortController().signal, notationEngine: engine,
     loadScoreArchive: async () => zip, scoreFontUrl: base + 'Bravura.woff2',
@@ -313,6 +314,25 @@ async function checkWriting(page, studio, dialog, pick, action, control, directo
   console.info(size, 'GP fret entry, custom command, transpose, piano, track move and deletion passed')
 }
 
+async function checkSheetResize(page, app, selector) {
+  const original = page.viewportSize()
+  const widths = []
+  // Exercise both surfaces through their real layout. The scrollbar can
+  // change the usable width again when the renderer replaces its SVG.
+  for (const viewport of [null, { ...original, width: original.width < 800 ? 1280 : 800 }, original]) {
+    if (viewport) await resizeDashboard(page, viewport)
+    const frame = await page.waitForFunction(({ app, selector, previous }) => {
+      const sheet = app.host.querySelector(selector)
+      const width = sheet.clientWidth
+      return width && width !== previous && app.drawnWidths.get(sheet) === width
+        && sheet.querySelector('svg') && width
+    }, { app, selector, previous: widths.at(-1) })
+    try { widths.push(await frame.jsonValue()) }
+    finally { await frame.dispose() }
+  }
+  console.info('GP sheet widths', selector, widths)
+}
+
 // Send a constant half-scale signal through the browser's Web Audio graph.
 // Only the device provider is replaced. No real capture request is made.
 async function checkLineInput(page, dialog, path) {
@@ -424,40 +444,41 @@ async function checkMixer(page, app, dialog, pick, directory, size) {
   console.info(size, 'GP splitter, control points, instrument change, line input dismissal and speed training passed')
 }
 
-async function checkSheetResize(page, app, selector) {
-  const original = page.viewportSize()
-  const widths = []
-  // Exercise both surfaces through their real layout. The scrollbar can
-  // change the usable width again when the renderer replaces its SVG.
-  for (const viewport of [null, { ...original, width: original.width < 800 ? 1280 : 800 }, original]) {
-    if (viewport) await resizeDashboard(page, viewport)
-    const frame = await page.waitForFunction(({ app, selector, previous }) => {
-      const sheet = app.host.querySelector(selector)
-      const width = sheet.clientWidth
-      return width && width !== previous && app.drawnWidths.get(sheet) === width
-        && sheet.querySelector('svg') && width
-    }, { app, selector, previous: widths.at(-1) })
-    try { widths.push(await frame.jsonValue()) }
-    finally { await frame.dispose() }
-  }
-  console.info('GP sheet widths', selector, widths)
-}
-
-export async function checkGpEditor(page, url, directory, size) {
+async function openStudy(page, url) {
   const modules = await page.evaluateHandle(gpModules, url)
   let app
-  const studio = page.locator('.gp-test-host')
-  const pick = name => studio.locator('[data-gp="' + name + '"]')
-  const action = name => studio.locator('[data-gp-action="' + name + '"]')
-  const control = name => studio.locator('[data-gp-field="' + name + '"]')
+  async function close() {
+    try {
+      if (app) await app.evaluate(({ close }) => close())
+    } finally {
+      await modules.evaluate(({ host }) => host?.remove())
+      await app?.dispose()
+      await modules.dispose()
+    }
+  }
   try {
     app = await modules.evaluateHandle(openGp)
-    await page.waitForFunction(({ host, opened }) => {
+    const ready = await page.waitForFunction(({ host, opened }) => {
       const message = host.querySelector('[data-el=message]').textContent
       if (opened === 'original' && host.querySelector('[data-el=score] svg')) return true
       if (message) throw new Error('Opening Study.gp: ' + message)
       return false
     }, modules)
+    await ready.dispose()
+    return { app, close }
+  } catch (error) {
+    await close()
+    throw error
+  }
+}
+
+export async function checkGpEditor(page, url, directory, size, { prefix, serveScore }) {
+  const { app, close } = await openStudy(page, url)
+  const studio = page.locator('.gp-test-host')
+  const pick = name => studio.locator('[data-gp="' + name + '"]')
+  const action = name => studio.locator('[data-gp-action="' + name + '"]')
+  const control = name => studio.locator('[data-gp-field="' + name + '"]')
+  try {
     await checkSheetResize(page, app, '[data-el=score]')
     await studio.locator('[data-el=gpEditor]').click()
     const dialog = studio.locator('.ms-gp-editor[open]')
@@ -470,6 +491,7 @@ export async function checkGpEditor(page, url, directory, size) {
       const title = await dialog.locator('header strong').boundingBox()
       assert(title.y >= button.y && title.y < button.y + button.height)
     }
+    await checkVoiceWindows(page, { url, prefix, serveScore, openStudy, download, directory, size })
     for (const index of [1, 0]) {
       // Read the painted symbol, independently of the editor's hit boxes.
       const target = await app.evaluate(({ blackHead, host }, i) => {
@@ -534,13 +556,5 @@ export async function checkGpEditor(page, url, directory, size) {
     for (const type of ['svg', 'png']) await download(page, studio.locator('[data-print=' + type + ']'), type)
     await studio.locator('[data-print=close]').click()
     console.info(size, 'GP marks, undo, repeat playback, independent GP copy and SVG/PNG downloads passed')
-  } finally {
-    try {
-      if (app) await app.evaluate(({ close }) => close())
-    } finally {
-      await modules.evaluate(({ host }) => host?.remove())
-      await app?.dispose()
-      await modules.dispose()
-    }
-  }
+  } finally { await close() }
 }

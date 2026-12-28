@@ -194,7 +194,7 @@ export function openGpArchive(source, { engine, zip, harmony = new Map() }) {
     const next = candidate(xml, { id: serial + 1, modified: Date.now(), views, measureKeys: keys(),
       savedXml: unchanged, input: unchanged ? state.input : undefined,
       choices: harmonyOf(draft), mix: mixOf(draft), diagrams: scaleRows(draft), expression: expressionRows(draft) }, state)
-    checkPickup(state.score, next)
+    checkPickup(state, next)
     check?.(next)
     return () => {
       if (state !== initialState) throw new Error('악보가 바뀌었습니다. 변경할 내용을 다시 확인하세요.')

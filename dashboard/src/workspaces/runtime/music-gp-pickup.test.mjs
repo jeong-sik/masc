@@ -9,7 +9,7 @@ import { writtenCapacity } from '../../../../tools/alphatex/studio-web/gp-capaci
 import { writtenMusic } from '../../../../tools/alphatex/studio-web/gp-composition.mjs'
 import { gpInspector } from '../../../../tools/alphatex/studio-web/gp-inspector.mjs'
 import { setAutomation, setMeasure, tempoAt } from '../../../../tools/alphatex/studio-web/gp-measures.mjs'
-import { editBeat } from '../../../../tools/alphatex/studio-web/gp-rhythm.mjs'
+import { editBeat, editMeasure } from '../../../../tools/alphatex/studio-web/gp-rhythm.mjs'
 import { children, one } from '../../../../tools/alphatex/studio-web/gp-tree.mjs'
 
 const at = { track: 0, staff: 0, bar: 0, voice: 0, beat: 0, note: 0 }
@@ -86,6 +86,17 @@ it('rejects other bars, invalid flags, free time and overflow without spending a
 })
 
 for (const [type, value] of [['Tempo', 80], ['SustainPedal', 'down']]) {
+  it('checks new ' + type + ' points even when the opening is still two beats long', () => {
+    const archive = ensemble()
+    archive.edit(setMeasure(at, { pickup: true }))
+    archive.edit(setAutomation(second, type, 0.25, value))
+    const copy = open(archive.current.bytes)
+    const before = copy.current
+    expect(() => copy.edit(setAutomation(second, type, 0.5, value))).toThrow(/변화 지점/)
+    expect(copy.current).toBe(before)
+    expect(copy.canUndo).toBe(false)
+  })
+
   it('preserves the redo chain when a shorter opening would strand a ' + type + ' point', () => {
     const archive = ensemble()
     archive.edit(setAutomation(second, type, 0.5, value))
@@ -106,3 +117,17 @@ for (const [type, value] of [['Tempo', 80], ['SustainPedal', 'down']]) {
     expect(open(archive.current.bytes).current.score.masterBars[1].start).toBe(2 * quarter)
   })
 }
+
+it('deleting the pickup makes an equally short second measure ordinary, with its own tempo', () => {
+  const archive = open('\\track "A" \\instrument 25 :4 0.1 | :4 0.1 | :1 0.1')
+  archive.edit(setAutomation(next, 'Tempo', 0.75, 88))
+  archive.edit(setMeasure(at, { pickup: true }))
+  const before = archive.current.bytes.slice()
+  archive.edit(editMeasure(0, 'remove'))
+  const copy = open(archive.current.bytes)
+  expect(copy.current.score.masterBars[0].isAnacrusis).toBe(false)
+  expect(tempoAt(copy.current.tree, 0, 0.75).bpm).toBe('88')
+  expect(starts(copy)).toEqual([0, 4 * quarter])
+  archive.undo()
+  expect(archive.current.bytes).toEqual(before)
+})

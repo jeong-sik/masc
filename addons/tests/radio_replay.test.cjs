@@ -29,6 +29,8 @@ function page({ items = [song("s0", 1), talk("a", 2), song("s1", 3), talk("b", 4
     querySelector() { return this.children.find((node) => node.attributes.role === "status") ?? null; }
     addEventListener(name, fn) { this.listeners[name] = fn; }
     fire(name) { return this.listeners[name]?.(); }
+    focus() { this.focused = true; }
+    scrollIntoView() { this.scrolled = true; }
     get text() { return this.textContent + this.children.map((node) => node.text).join(" "); }
   }
   const audio = new Node("audio");
@@ -49,21 +51,21 @@ function page({ items = [song("s0", 1), talk("a", 2), song("s1", 3), talk("b", 4
   const replay = window.RadioReplay.create({
     parts: { audio, ...parts },
     words: {
-      replay: "Past", play: "Play", pause: "Pause", tap: "Tap", none: "None", failed: "Failed",
+      replay: "Past", reply: "Reply", play: "Play", pause: "Pause", tap: "Tap", none: "None", failed: "Failed",
       day: (at) => `day ${Math.floor(at / 86400)}`, clock: (at) => `${at / HOUR}h`, length: (s) => `${s / 60}m`,
       programme: (one) => one.title,
     },
     fetchJson: async (url) => {
       state.asked.push(url);
       if (state.down) throw new Error("down");
-      return url.startsWith("/replays?") ? { programmes } : { items };
+      return url.startsWith("/replays?") ? { programmes } : { channel: state.replyChannel ?? state.channel, items };
     },
     channel: () => state.channel, level: () => state.volume,
     fillRow: (row, { title, sub }) => { row.append(title); row.sub = sub; return row; },
     songRow: (row, item) => { row.textContent = item.title; return row; },
     face: () => null,
     onStart: () => { state.wasLive = state.live; state.live = false; },
-    onEnd: (rejoin) => { state.live = rejoin && state.wasLive; },
+    onEnd: (rejoin, tune) => { state.live = rejoin && (tune || state.wasLive); },
   });
   const settle = () => new Promise((done) => setImmediate(done));
   const openCard = async () => { parts.card.open = true; parts.card.fire("toggle"); await settle(); };
@@ -192,4 +194,72 @@ test("another channel starts from its own list and ends the replay", async () =>
   assert.equal(parts.card.open, false);
   await openCard();
   assert.equal(state.asked.at(-1), "/replays?ch=second");
+});
+
+const answer = { programme_id: "today", segment_id: "b" };
+
+test("the inbox plays just the linked answer and returns to the listening channel", async () => {
+  const { audio, state, replay, parts, play } = page();
+  assert.equal(await replay.reply(answer, new AbortController().signal), true);
+  assert.deepEqual(state.asked, ["/replays/today?ch=main"]);
+  assert.deepEqual(audio.played, ["/replays/voice/b.mp3"]);
+  assert.equal(parts.pause.focused, true);
+  assert.equal(parts.deck.scrolled, true);
+  assert.equal(parts.lines.children[0].attributes["aria-current"], "true");
+  assert.equal(parts.lines.children[0].text.includes("line b"), true);
+  assert.equal(parts.next.hidden, true);
+  assert.equal(state.live, false);
+  audio.fire("ended");
+  assert.equal(replay.active, false);
+  assert.equal(state.live, true);
+  assert.deepEqual(audio.played, ["/replays/voice/b.mp3"]);
+  await play();
+  assert.equal(parts.next.hidden, false);
+  assert.equal(audio.src, "/replays/voice/a.mp3");
+});
+
+test("a missing or mismatched answer never interrupts live or starts a different recording", async () => {
+  const selected = talk("b", 2);
+  const items = [talk("a", 1), selected, talk("c", 3)];
+  const { replay, audio, state } = page({ items });
+  const check = () => replay.reply(answer, new AbortController().signal);
+  state.replyChannel = "cinema";
+  assert.equal(await check(), false);
+  state.replyChannel = "main";
+  selected.audio_url = "/replays/voice/c.mp3";
+  assert.equal(await check(), false);
+  items.splice(1, 1);
+  assert.equal(await check(), false);
+  assert.equal(replay.active, false);
+  assert.equal(state.live, true);
+  assert.deepEqual(audio.played, []);
+});
+
+test("a channel switch, inbox dismissal or new playback supersedes a pending answer", async () => {
+  const { replay, state, audio } = page();
+  const scope = new AbortController();
+  const cancelled = replay.reply(answer, scope.signal);
+  scope.abort();
+  await cancelled;
+  const switched = replay.reply(answer, new AbortController().signal);
+  state.channel = "cinema";
+  replay.forget();
+  await switched;
+  const stopped = replay.reply(answer, new AbortController().signal);
+  replay.stop({ rejoin: false });
+  await stopped;
+  assert.equal(replay.active, false);
+  assert.deepEqual(audio.played, []);
+});
+
+test("withdrawing the file after opening the programme never advances to another speaker", async () => {
+  const { audio, parts, state, replay } = page({ live: false });
+  await replay.reply(answer, new AbortController().signal);
+  audio.fire("error");
+  assert.deepEqual(audio.played, ["/replays/voice/b.mp3"]);
+  assert.equal(parts.lines.children.length, 0);
+  assert.equal(parts.status.textContent, "Failed");
+  parts.close.fire("click");
+  assert.equal(state.live, true);
+  assert.equal(audio.src, "");
 });

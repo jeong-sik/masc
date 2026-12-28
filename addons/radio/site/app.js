@@ -429,6 +429,7 @@
     },
     words: {
       get replay() { return requestText("Past broadcasts", "지난 방송 다시 듣기"); },
+      get reply() { return requestText("Reply to my request", "내 사연에 대한 답변"); },
       get play() { return requestText("Play", "이어 듣기"); },
       get pause() { return requestText("Pause", "잠깐 멈춤"); },
       get tap() { return requestText("Press Play to start.", "이어 듣기를 눌러 주세요."); },
@@ -450,8 +451,8 @@
       liveBeforeReplay = window.RadioPlayer.isTuned();
       if (liveBeforeReplay) toggleListening();
     },
-    onEnd(rejoin) {
-      if (rejoin && liveBeforeReplay && !window.RadioPlayer.isTuned()) toggleListening();
+    onEnd(rejoin, tune) {
+      if (rejoin && (liveBeforeReplay || tune) && !window.RadioPlayer.isTuned()) toggleListening();
     },
   });
   if (replay) window.RadioReplay.session = replay;

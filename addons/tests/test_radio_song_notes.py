@@ -517,6 +517,26 @@ class SongNotesPageTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn(intro, [line["id"] for line in replay["items"]])
         self.assertIn(later, [line["id"] for line in replay["items"]])
 
+    async def test_replay_keeps_the_first_airtime_and_never_substitutes_a_new_recording(self):
+        self.keep()
+        opened = self.now - 80
+        first = self.aired(SegmentKind.VOICE, opened, words="First")
+        song = self.aired(SegmentKind.TRACK, self.now - 120)
+        self.aired(SegmentKind.TRACK, self.now - 70, status=SegmentStatus.SKIPPED)
+        last = self.aired(SegmentKind.VOICE, self.now - 100, words="Last")
+        listed = await (await self.client.get("/replays?ch=main")).json()
+        self.assertEqual(listed["programmes"][0]["started_at"], opened)
+        address = f"/replays/{'a' * 64}?ch=main"
+        replay = await (await self.client.get(address)).json()
+        self.assertEqual([item["id"] for item in replay["items"]], [first, song, last])
+        self.assertEqual(replay["items"][1]["track"]["id"], VIDEO)
+        self.assertIsNotNone(replay["items"][1]["cover"])
+        self.store.db.execute("UPDATE tracks SET title='Replacement' WHERE id=?", (VIDEO,))
+        replay = await (await self.client.get(address)).json()
+        marker = replay["items"][1]
+        self.assertEqual((marker["id"], marker["track"]), (song, None))
+        self.assertNotIn("cover", marker)
+
     async def test_a_listener_reads_only_what_is_kept(self):
         song = self.aired(SegmentKind.TRACK, self.now - 10)
         with mock.patch.object(song_sources._NO_REDIRECT_OPENER, "open") as opened:

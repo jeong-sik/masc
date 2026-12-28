@@ -19,7 +19,7 @@ import re
 import sqlite3
 
 from models import normalize_isrc
-from replay import SPOKEN, archive
+from replay import MATCHING_TRACK, PLAYED_TRACK, SPOKEN, archive
 from song_sources import (MAX_PICTURE_BYTES, Fetch, FetchPicture, Picture, artist_notes, cover_url,
                           picture_from_bytes, recording, song_story)
 
@@ -37,11 +37,7 @@ SONG = """COALESCE(l.isrc, t.isrc) AS isrc,
     END AS video"""
 LINKS = "LEFT JOIN recording_links l ON l.track_id=t.id"
 SONG_TABLES = f"segments s JOIN tracks t ON t.id=s.track_id {LINKS}"
-# The original credit survives removal. Only a matching catalogue entry can
-# lend an old broadcast its current recording link, cover or artist profile.
-AIRED_SONGS = f"""segments s JOIN track_air_credits c ON c.segment_id=s.id
-    LEFT JOIN tracks t ON t.id=s.track_id AND t.artist=c.artist AND t.title=c.title {LINKS}"""
-STARTED = "s.kind='track' AND s.status IN ('playing','finished') AND s.start_seq>0 AND s.started_at IS NOT NULL"
+AIRED_SONGS = f"segments s JOIN track_air_credits c ON c.segment_id=s.id {MATCHING_TRACK} {LINKS}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -226,8 +222,9 @@ def look_up(shelf: NotesShelf, song: Song, languages: tuple[str, ...], now: floa
 def covers(path: Path, shelf: NotesShelf, segments: list[str], now: float) -> dict[str, str]:
     """The address of each song's cover, for the segments that have one."""
     with archive(path) as db:
-        rows = db.execute(f"SELECT s.id, {SONG} FROM {AIRED_SONGS} WHERE {STARTED} AND s.id IN (SELECT value FROM json_each(?))",
-                          (json.dumps(segments),)).fetchall()
+        rows = db.execute(
+            f"SELECT s.id, {SONG} FROM {AIRED_SONGS} WHERE {PLAYED_TRACK} AND s.id IN (SELECT value FROM json_each(?))",
+            (json.dumps(segments),)).fetchall()
     asked = {row["id"]: video for row in rows if (video := Song.of(row).video)}
     images, _ = shelf.artwork(set(asked.values()), None, now)
     return {segment: images[video] for segment, video in asked.items() if video in images}
@@ -236,10 +233,9 @@ def covers(path: Path, shelf: NotesShelf, segments: list[str], now: float) -> di
 def read(path: Path, shelf: NotesShelf | None, segment: str, *, since: float, now: float) -> tuple[str, dict] | None:
     """The channel a song aired on, and what there is to read about it."""
     with archive(path) as db:
-        db.execute("BEGIN")
         row = db.execute(
             f"""SELECT s.channel, s.start_seq, c.artist, c.title, {SONG} FROM {AIRED_SONGS}
-                WHERE s.id=? AND {STARTED} AND s.started_at >= ?""", (segment, since)).fetchone()
+                WHERE s.id=? AND {PLAYED_TRACK} AND s.started_at >= ?""", (segment, since)).fetchone()
         if row is None:
             return None
         # The sequence orders actual starts even when the station clock went back.

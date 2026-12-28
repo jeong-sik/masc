@@ -78,7 +78,7 @@ function* groupsIn(all: Iterable<unknown>): Generator<Grouping> {
   }
 }
 
-function answerMedia(page: Document, screen: Screen): void {
+export function answerMedia(page: Document, screen: Screen): void {
   for (const { media } of groupsIn(page.styleSheets)) {
     if (media === undefined) continue
     const text = answered(media.mediaText, screen)
@@ -96,7 +96,7 @@ function fix(element: HTMLElement, styles: Readonly<Record<string, string>>): vo
 }
 
 /** What says that it comes both light and dark comes as its frame is. Chrome would ask the person's system, and not the iframe. */
-function chooseColours(view: Window, dark: boolean): void {
+export function chooseColours(view: Window, dark: boolean): void {
   const colours = dark ? 'dark' : 'light'
   const hasBoth = (said: string) => /\blight\b/.test(said) && /\bdark\b/.test(said)
   for (const meta of view.document.querySelectorAll<HTMLMetaElement>('meta[name="color-scheme" i]')) {

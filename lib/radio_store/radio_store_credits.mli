@@ -1,4 +1,23 @@
-(** The parts of a cached answer that can accompany a recording. *)
+(** Recording credits shared between the station and its metadata reader. *)
+
+val catalogue : string
+
+type recording = private {
+  artist : Radio_store_notes.entity option;
+  work : Radio_store_notes.entity option;
+  credits : (string * string list) list;
+}
+
+val unknown : recording
+val confirmed :
+  artist:Radio_store_notes.entity -> work:Radio_store_notes.entity option ->
+  credits:(string * string list) list -> recording
+
+val people_json : (string * string list) list -> Yojson.Safe.t
+(** Keep the order of first appearance for each name and each of their roles. *)
+
+val recording_json : recording -> Yojson.Safe.t
+val recording_of_json : Yojson.Safe.t -> (recording, string) result
 
 val read :
   whole:bool -> Radio_recording.isrc -> Radio_store_notes.reader ->

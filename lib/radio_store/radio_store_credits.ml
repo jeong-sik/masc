@@ -59,7 +59,7 @@ let people = Fields.need (Fields.as_list (Fields.as_object person)) "people"
 
 (* Credits are in first appearance order, including each person's
    different roles on the recording and the underlying work. *)
-let merged sources =
+let people_json credits =
   let names = Queue.create () and parts = Hashtbl.create 16 in
   let remember (name, roles) =
     let seen, ordered = match Hashtbl.find_opt parts name with
@@ -73,11 +73,11 @@ let merged sources =
       if not (Hashtbl.mem seen role) then (
         Hashtbl.add seen role ();
         Queue.add (text role) ordered)) roles in
-  List.iter (fun (_, group) -> List.iter remember group) sources;
+  List.iter remember credits;
   let show name =
     let _, roles = Hashtbl.find parts name in
     `Assoc [ "name", text name; "parts", `List (List.of_seq (Queue.to_seq roles)) ] in
-  List.map show (List.of_seq (Queue.to_seq names))
+  `List (List.map show (List.of_seq (Queue.to_seq names)))
 
 let byline sources =
   let sources = List.filter (fun (_, group) -> not (List.is_empty group)) sources in
@@ -85,7 +85,7 @@ let byline sources =
   | [] -> []
   | _ :: _ ->
     let names = List.map (fun (source, _) -> text source) sources in
-    [ "made_by", `Assoc [ "people", `List (merged sources); "sources", `List names ] ]
+    [ "made_by", `Assoc [ "people", people_json (List.concat_map snd sources); "sources", `List names ] ]
 
 type recording = {
   artist : Notes.entity option;
@@ -100,6 +100,15 @@ let recording fields =
   match artist, work, credits with
   | None, Some _, _ | None, None, _ :: _ -> Error "Credits without a unique recording artist"
   | Some _, _, _ | None, None, [] -> Ok { artist; work; credits }
+
+let unknown = { artist = None; work = None; credits = [] }
+let confirmed ~artist ~work ~credits = { artist = Some artist; work; credits }
+
+let recording_json made =
+  let id = Option.fold ~none:`Null ~some:(fun id -> text (Notes.name id)) in
+  `Assoc [ "artist", id made.artist; "work", id made.work; "people", people_json made.credits ]
+
+let recording_of_json = Fields.as_object recording "recording"
 
 let story id fields =
   let* credits = people fields in
@@ -125,7 +134,7 @@ let read ~whole code ask =
   | None -> Ok (true, [])
   | Some { Notes.body = `Null; _ } -> Ok (false, [])
   | Some (entry : Notes.entry) ->
-    let* made = Fields.as_object recording "recording" entry.body in
+    let* made = recording_of_json entry.body in
     let* needs_work, work = related ask (fun id -> Notes.Work id) story made.work in
     let recording = catalogue ^ "/isrc/" ^ Radio_recording.isrc_to_string code, made.credits in
     let sources, article = match work with

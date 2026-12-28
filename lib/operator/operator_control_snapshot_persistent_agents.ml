@@ -35,10 +35,6 @@ let persistent_agents_json ~keeper_names ~keeper_rows =
                  ; "status", field_or_null "status"
                  ; "turn_count", field_or_null "turn_count"
                  ; "runtime_id", field_or_null "runtime_id"
-                 ; "runtime_canonical", field_or_null "runtime_canonical"
-                 ; ( "selected_runtime_canonical"
-                   , field_or_null "selected_runtime_canonical" )
-                 ; "next_model_hint", field_or_null "next_model_hint"
                  ; "updated_at", field_or_null "updated_at"
                  ; "created_at", field_or_null "created_at"
                  ]

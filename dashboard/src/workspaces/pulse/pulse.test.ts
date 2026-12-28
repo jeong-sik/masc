@@ -112,6 +112,7 @@ function makeKeeper(overrides: Partial<PulseKeeperRow> = {}): PulseKeeperRow {
     last_failure: null,
     recent_turns: null,
     directory_issue: null,
+    boot_refusal: null,
     ...overrides,
   }
 }
@@ -292,13 +293,14 @@ describe('Pulse Workspace — Model & Formatters', () => {
         health: 'failing',
         attention: { state: 'blocked', summary: 'provider 429' },
         runtime_blocker_summary: 'provider 429',
-      })],
+      }), makeKeeper({ name: 'refused-keeper', boot_refusal: 'invalid keeper profile' })],
     })
 
-    expect(queue).toHaveLength(3)
+    expect(queue).toHaveLength(4)
+    expect(queue.find((q) => q.keeper === 'refused-keeper')?.detail).toBe('invalid keeper profile')
     expect(queue[0]!.severity).toBe('critical')
     expect(queue.find((q) => q.kind === 'approval')?.route).toBe('/work/inbox')
-    expect(queue.find((q) => q.kind === 'keeper_failure')?.route).toBe('/keepers/broken-keeper/chat')
+    expect(queue.find((q) => q.keeper === 'broken-keeper')?.route).toBe('/keepers/broken-keeper/chat')
   })
 
   it('lists, within a severity, the row that began earliest first and a row with no time last', () => {

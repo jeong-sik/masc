@@ -214,6 +214,7 @@ const pulseDataKeepersQuery = graphql`
             }
             runtimeBlockerSummary
             runtimeBlockerSignature
+            bootRefusal
             runtimePathRest {
               status
               runtimeId
@@ -255,6 +256,7 @@ const pulseDataKeepersQuery = graphql`
               state
               summary
             }
+            bootRefusal
           }
           ... on KeeperRosterUnreadable {
             keepaliveRunning
@@ -349,6 +351,7 @@ export function mapRelayPulseKeepers(
           last_failure: lastFailure,
           recent_turns: recentTurns,
           directory_issue: null,
+          boot_refusal: asNonEmptyString(item.bootRefusal),
         })
         break
       }
@@ -383,6 +386,7 @@ export function mapRelayPulseKeepers(
           last_failure: null,
           recent_turns: null,
           directory_issue: null,
+          boot_refusal: asNonEmptyString(item.bootRefusal),
         })
         break
       }
@@ -416,6 +420,7 @@ export function mapRelayPulseKeepers(
           last_failure: null,
           recent_turns: null,
           directory_issue: issue,
+          boot_refusal: null,
         })
         break
       }

@@ -50,6 +50,8 @@ export interface PulseKeeperRow {
   readonly last_failure: { readonly cause: string; readonly at_unix: number | null } | null
   readonly recent_turns: { readonly known_since: number; readonly slots: readonly ValidatedTurnSlot[] } | null
   readonly directory_issue?: string | null
+  /** Why the server did not start it, when it tried. */
+  readonly boot_refusal: string | null
 }
 
 export interface PulseShellSnapshot {

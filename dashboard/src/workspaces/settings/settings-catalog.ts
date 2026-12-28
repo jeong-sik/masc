@@ -229,7 +229,7 @@ export const SETTINGS_PAGES = [
       { id: 'log', title: { ko: '서버 로그', en: 'Server log' }, holds: ['debug', 'process_memory_log'] },
       { id: 'otel', title: { ko: '지표와 추적 보내기 (OpenTelemetry)', en: 'Sending metrics and traces (OpenTelemetry)' }, holds: ['otel'] },
       { id: 'board', title: { ko: 'Board 저장', en: 'Writing the Board' }, holds: ['board'], closed: true },
-      { id: 'size', title: { ko: '기록 파일을 쓰고 정리하기', en: 'Writing and cleaning up record files' }, holds: ['metrics', 'turn.crash_persist_drain_interval_sec', 'heartbeat.stage_timing_ring_size', 'maintenance'], closed: true },
+      { id: 'size', title: { ko: '기록 파일을 쓰고 정리하기', en: 'Writing and cleaning up record files' }, holds: ['metrics', 'heartbeat.stage_timing_ring_size', 'maintenance'], closed: true },
     ],
   },
   {

@@ -734,6 +734,9 @@ let () =
           using state (Radio_lookup_cases.slow_failure ~directory:state));
         case "an answer expiring as it arrives waits before retry" (fun ~state ~file:_ ->
           using state (Radio_lookup_cases.expired_on_arrival ~directory:state)) ];
+      "recording credits", [
+        case "artist and work must agree independently" Radio_credit_cases.credits;
+        case "publish only a complete, distinct set of album pages" Radio_credit_cases.albums ];
       "note pictures", [
         case "a failed answer write rolls back its picture" (Radio_picture_cases.rollback ~change_file);
         case "match the answer and the cover URL before writing" Radio_picture_cases.associations;

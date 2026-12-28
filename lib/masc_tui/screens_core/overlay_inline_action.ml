@@ -110,16 +110,22 @@ let inline_action_title ~lang ~knowledge ~board_draft (kind : Nav.inline_action_
       in
       Say.resolve lang label ^ " · " ^ post_id
   | Nav.Board_comment { post_id; parent_id } -> (
-      match Knowledge_board_store.comment_refusal ~post_id knowledge, parent_id with
-      | Some _, _ ->
+      match Knowledge_board_store.comment_action ~post_id knowledge, parent_id with
+      | Post_unavailable, _ ->
+          Say.resolve lang
+            (Say.make ~ko:("원글 조회 실패 · " ^ post_id) ~en:("Post unavailable · " ^ post_id))
+      | Check_closed_post, _ ->
           Say.resolve lang
             (Say.make ~ko:("글 닫힘 · " ^ post_id) ~en:("Closed post · " ^ post_id))
-      | None, Some pid ->
+      | Check_post_update, _ ->
+          Say.resolve lang
+            (Say.make ~ko:("원글 확인 · " ^ post_id) ~en:("Check post · " ^ post_id))
+      | Send_comment, Some pid ->
           Say.resolve lang
             (Say.make
                ~ko:(Printf.sprintf "답글 작성 · Enter 전송 (%s)" pid)
                ~en:(Printf.sprintf "Reply · Enter to send (%s)" pid))
-      | None, None ->
+      | Send_comment, None ->
           Say.resolve lang
             (Say.make
                ~ko:(Printf.sprintf "댓글 작성 · Enter 전송 (%s)" post_id)
@@ -424,13 +430,16 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     Discord_reply_draft.discord_reply_attempt model kind
     |> Option.map Discord_reply_store.status
   in
-  let review_rows =
-    let rows =
+  let review_rows, error_prefix =
+    let usual rows = rows, "" in
+    let rows, prefix =
       (match kind with
-       | Nav.Addon_detach_confirm { target; _ } -> detach_rows model target
+       | Nav.Board_comment _ ->
+           [], Say.resolve lang (Say.make ~ko:"지난 시도 · " ~en:"Last attempt · ")
+       | Nav.Addon_detach_confirm { target; _ } -> usual (detach_rows model target)
        | Nav.Board_author_form { action; _ } ->
            let say ~ko ~en = Say.resolve lang (Say.make ~ko ~en) in
-           (match action with
+           usual (match action with
             | Nav.Edit_board_post _ -> []
             | Nav.Close_board_post ->
                 [ `Hint, say ~ko:"닫은 글은 새 댓글을 받지 않습니다. 기존 댓글은 남습니다."
@@ -440,13 +449,13 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                     ~en:"Reopening clears the summary and next link, and allows comments." ])
        | Nav.Harness_overrule _ ->
            let say ~ko ~en = Say.resolve lang (Say.make ~ko ~en) in
-           [ `Warning, say ~ko:"저장하면 이 제출문 공유가 해제됩니다."
+           usual [ `Warning, say ~ko:"저장하면 이 제출문 공유가 해제됩니다."
                         ~en:"Saving stops sharing this submission note."
            ; `Hint, say ~ko:"제목과 판정은 예시로 쓰일 수 있습니다."
                       ~en:"Examples can still include the title and verdict." ]
-       | _ -> discord_reply_rows model kind modal) [@warning "-4"]
+       | _ -> usual (discord_reply_rows model kind modal)) [@warning "-4"]
     in
-    List.map (fun (tone, line) -> (tone, Chat_secrets.scrub_secrets_in_text line)) rows
+    List.map (fun (tone, line) -> (tone, Chat_secrets.scrub_secrets_in_text line)) rows, prefix
   in
   let focused_field = List.nth_opt modal.fields modal.active_field in
   let has_focused_help =
@@ -601,6 +610,22 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
             (Say.make ~ko:"[Enter] 다시 열기 · [Esc] 취소"
                ~en:"[Enter] Reopen · [Esc] Cancel")
       | Nav.Board_new_post -> Board_post_form.keys ~lang modal
+      | Nav.Board_comment { post_id; _ } when not modal.submitting ->
+          Say.resolve lang
+            (if String.equal (Modal_form.modal_field_value ~key:"content" modal) "" then
+               Say.make ~ko:"댓글 내용을 입력하세요 · [Esc] 취소"
+                 ~en:"Enter a comment · [Esc] Cancel"
+             else
+               match Knowledge_board_store.comment_action ~post_id model.knowledge with
+               | Post_unavailable ->
+                   Say.make ~ko:"[Ctrl+Y] 초안 복사 · [Esc] 취소"
+                     ~en:"[Ctrl+Y] Copy draft · [Esc] Cancel"
+               | Check_closed_post | Check_post_update ->
+                   Say.make ~ko:"[Ctrl+Y] 이 칸 복사 · [Enter] 글 상태 확인 · [Esc] 취소"
+                     ~en:"[Ctrl+Y] Copy field · [Enter] Check post · [Esc] Cancel"
+               | Send_comment ->
+                   Say.make ~ko:"[Ctrl+Y] 이 칸 복사 · [Enter] 전송 · [Esc] 취소"
+                     ~en:"[Ctrl+Y] Copy field · [Enter] Submit · [Esc] Cancel")
       | Nav.Board_author_form { action = (Nav.Edit_board_post _ | Nav.Close_board_post); _ }
       | Nav.Board_comment _ ->
           Say.resolve lang
@@ -1169,7 +1194,7 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                   (Cell_grid.put_text ~clip:sr grid ~x:padded.x ~y:sy
                      ~style:crit_st
                      (Grapheme.truncate_to_width ~max_width:padded.w
-                        (Glyph.to_utf8 Glyph.Live_failing ^ " " ^ clean_err)))
+                        (Glyph.to_utf8 Glyph.Live_failing ^ " " ^ error_prefix ^ clean_err)))
             | None when Option.is_some discord_status ->
                 Option.iter
                   (fun (state, label) ->

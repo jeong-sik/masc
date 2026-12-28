@@ -61,7 +61,7 @@ let matches_form form ~post_id = function
   | Nav.Addon_invoke_action _
   | Nav.Setup_login_input_form _ -> false
 
-let settle_form form ~post_id ~modal_submission_id result (m : Model.t) =
+let settle_if_pending form ~post_id ~modal_submission_id result (m : Model.t) =
   match m.inline_modal with
   | Some modal when modal.submitting && Int.equal modal.submission_id modal_submission_id
                     && matches_form form ~post_id modal.kind -> (
@@ -78,11 +78,15 @@ let settle_form form ~post_id ~modal_submission_id result (m : Model.t) =
                    | Nav.System_gate _)
             | None -> m.nav
           in
-          { m with nav; inline_modal = None }
+          Some { m with nav; inline_modal = None }
       | Error detail ->
-          { m with inline_modal = Some { modal with submitting = false;
-                                         error = Some detail } })
-  | Some _ | None -> m
+          let modal = { modal with submitting = false; error = Some detail } in
+          Some { m with inline_modal = Some modal })
+  | Some _ | None -> None
+
+let settle_form form ~post_id ~modal_submission_id result m =
+  settle_if_pending form ~post_id ~modal_submission_id result m
+  |> Option.value ~default:m
 
 let viewing_post ~post_id (m : Model.t) =
   Option.is_none (Model.active_inspector m)
@@ -194,16 +198,23 @@ let direct ~now ~modal_submission_id result (m : Model.t) =
       | Model.Recovering_direct ticket -> settle `Recover ticket
       | Model.Unconfirmed_direct _ | Model.Refused_direct _ -> m, []
 
-(* A close or edit notice may have been lost. Reading the visible post
-   never submits a draft on the operator's behalf. *)
-let recheck_post ~now ~post_id ((m, cmds) as outcome) =
+let invalidate_thread ~post_id (m : Model.t) =
+  let knowledge = m.knowledge in
+  if Knowledge_state.targets_post ~post_id knowledge then
+    { m with knowledge =
+        { knowledge with active_thread = Observed.invalidate knowledge.active_thread } }
+  else m
+
+(* A local check can share a pending read. A failed write needs a read
+   started after its reply. The executor queues one behind an older read. *)
+let read_visible_post ~after_write ~now ~post_id ((m, cmds) as outcome) =
   if not (viewing_post ~post_id m) then outcome else
   let waiting_or_refused =
     Knowledge_state.targets_post ~post_id m.knowledge
     && match m.knowledge.active_thread with
        | Observed.Loading read
        | Observed.Value { reading = Observed.Reading read; _ } ->
-           Observed.read_is_current ~epoch:m.epoch ~now read
+           not after_write && Observed.read_is_current ~epoch:m.epoch ~now read
        | Observed.Failed failure
        | Observed.Value { reading = Observed.Read_failed failure; _ } ->
            not failure.retryable
@@ -211,7 +222,11 @@ let recheck_post ~now ~post_id ((m, cmds) as outcome) =
        | Observed.Absent | Observed.Unreported -> false
   in
   if waiting_or_refused then outcome
-  else (m, refresh_thread ~post_id m :: cmds)
+  else
+    let m = if after_write then invalidate_thread ~post_id m else m in
+    m, refresh_thread ~post_id m :: cmds
+
+let recheck_post = read_visible_post ~after_write:false
 
 let failed ~now ~context err m =
   let next, cmds =
@@ -247,13 +262,7 @@ let author ~now ~post_id ~modal_submission_id result (m : Model.t) =
   in
   (* Even a transport failure may follow a committed write. A retry needs
      the current author revision, and never redirects a different thread. *)
-  let knowledge = next.knowledge in
-  let next =
-    if Knowledge_state.targets_post ~post_id knowledge then
-      { next with knowledge =
-          { knowledge with active_thread = Observed.invalidate knowledge.active_thread } }
-    else next
-  in
+  let next = invalidate_thread ~post_id next in
   let reads =
     if viewing_post ~post_id next then [ refresh_thread ~post_id next; refresh_feed next ]
     else [ refresh_feed next ]
@@ -261,14 +270,25 @@ let author ~now ~post_id ~modal_submission_id result (m : Model.t) =
   next, reads @ commands
 
 let comment ~now ~post_id ~modal_submission_id result m =
-  let m = settle_form Comment ~post_id ~modal_submission_id
-      (Result.map_error Msg.http_error_detail result) m in
+  let settled =
+    settle_if_pending Comment ~post_id ~modal_submission_id
+      (Result.map_error Msg.http_error_detail result) m
+  in
+  let m = Option.value ~default:m settled in
   match result with
   | Ok () ->
       let next = Model.with_toast ~now ~level:Model.Toast_success
           (Say.make ~ko:"댓글이 등록되었습니다" ~en:"Comment posted") m in
       next, [refresh_thread ~post_id next; refresh_feed next]
-  | Error err -> failed ~now ~context:(Say.make ~ko:"댓글 등록" ~en:"Board comment") err m
+  | Error err ->
+      let failure = failed ~now ~context:(Say.make ~ko:"댓글 등록" ~en:"Board comment") err m in
+      (* A generic refusal cannot tell us whether the post has closed.
+         Only the current submission can request a read for its draft. *)
+      match settled, err with
+      | None, _ | Some _, (Msg.Workspace_mismatch _ | Msg.Http_error { status = (401 | 403 | 429); _ }) ->
+          failure
+      | Some _, (Msg.Http_error _ | Msg.Transport _ | Msg.Decode_error _) ->
+          read_visible_post ~after_write:true ~now ~post_id failure
 
 let vote ~now ~post_id result m =
   match result with

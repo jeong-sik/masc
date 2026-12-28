@@ -272,6 +272,24 @@ let comment_refusal ~post_id (t : Knowledge_state.t) =
            ~en:"This post is closed to comments.")
   | Some { Wire_board.closed_by = None; _ } | None -> None
 
+type comment_action = Send_comment | Check_closed_post | Check_post_update | Post_unavailable
+
+let comment_action ~post_id t =
+  let thread =
+    if Knowledge_state.targets_post ~post_id t then t.active_thread
+    else Observed.unreported
+  in
+  (* A failed read drops the thread value. The old feed alone cannot tell
+     us whether a comment was saved or the post closed in the meantime. *)
+  match Observed.read_failure thread with
+  | Some { retryable = false; _ } -> Post_unavailable
+  | Some { retryable = true; _ } -> Check_post_update
+  | None ->
+      match comment_refusal ~post_id t with
+      | Some _ -> Check_closed_post
+      | None when Observed.is_loading thread || Observed.is_stale thread -> Check_post_update
+      | None -> Send_comment
+
 type board_space_effect =
   | Board_space_toggle_chain of string
   | Board_space_toggle_signal_only

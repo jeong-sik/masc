@@ -7,7 +7,7 @@ open Masc_tui_store
    follow-up both arrive, even if they finish before one UI drain. *)
 let publish t ~key (req : Cmd.get_request) msg =
   (match req with
-  | Get_planning | Get_keeper_turns | Get_tool_series _
+  | Get_planning | Get_keeper_turns | Get_tool_series _ | Get_board_thread _
   | Get_keeper_operator_note { modal_prefill_id = Some _; _ } ->
       Ui_bus.publish_stream_receipt t.Executor_state.bus msg
   | _ -> Ui_bus.publish_snapshot t.Executor_state.bus ~key msg)

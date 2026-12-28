@@ -82,18 +82,25 @@ let propose_goal form =
         })
 
 let comment (form : Form.t) ~post_id ~parent_id =
-  match Knowledge_board_store.comment_refusal ~post_id form.m.knowledge with
-  | Some _ ->
-      (* The post can reopen while the form stays mounted. Its state is
-         shown from the current read, separate from errors on the draft. *)
-      let message =
-        Say.make
-          ~ko:"댓글을 보내지 않았습니다. 글이 다시 열리면 Enter로 보내세요."
-          ~en:"Comment not sent. Press Enter to send once the post reopens."
-      in
-      let next = Model.with_toast ~now:form.now ~level:Model.Toast_warning message form.m in
-      Ok (Update_board_mutation.recheck_post ~now:form.now ~post_id (next, []))
-  | None ->
+  let check message =
+    let next = Model.with_toast ~now:form.now ~level:Model.Toast_warning message form.m in
+    Ok (Update_board_mutation.recheck_post ~now:form.now ~post_id (next, []))
+  in
+  match Knowledge_board_store.comment_action ~post_id form.m.knowledge with
+  | Post_unavailable ->
+      let message = Say.make
+          ~ko:"원글을 읽을 수 없어 보내지 않았습니다. Ctrl+Y로 초안을 복사할 수 있습니다."
+          ~en:"Post unavailable. Comment not sent. Copy your draft with Ctrl+Y." in
+      Ok (Model.with_toast ~now:form.now ~level:Model.Toast_warning message form.m, [])
+  | Check_closed_post ->
+      check (Say.make
+        ~ko:"댓글을 보내지 않았습니다. 글이 다시 열리면 Enter로 보내세요."
+        ~en:"Comment not sent. Press Enter to send once the post reopens.")
+  | Check_post_update ->
+      check (Say.make
+        ~ko:"원글을 확인하고 있습니다. 보낸 댓글이 있는지 확인한 뒤 전송하세요."
+        ~en:"Checking the post. Look for your comment before sending again.")
+  | Send_comment ->
       Form.post_numbered form (fun modal_submission_id ->
           Cmd.Post_board_comment
             {

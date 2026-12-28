@@ -463,7 +463,8 @@ let probe_stt ~account_request ~audio_file () =
 let public_config_json () =
   match Voice_config.load_detailed () with
   | Ok config -> Ok (Voice_config.public_json config)
-  | Error error ->
+  | Error Voice_config.Not_configured -> Ok Voice_config.unconfigured_public_json
+  | Error (Voice_config.Invalid _ as error) ->
     Error
       (Tool_args.error_assoc
          [ "message", `String (Voice_config.load_error_to_string error)

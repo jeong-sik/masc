@@ -544,11 +544,13 @@ let parse_capture json =
   | None | Some `Null -> Ok default_capture
   | Some other -> wrong_type "root.capture" "an object" other
 
+let default_local_playback = { enabled = false; agents = [] }
+
 let parse_local_playback json =
   match Json_util.assoc_member_opt "local_playback" json with
   | Some (`Assoc _ as local_json) ->
       let enabled =
-        Option.value ~default:false (Json_util.get_bool local_json "enabled")
+        Option.value ~default:default_local_playback.enabled (Json_util.get_bool local_json "enabled")
       in
       let agents =
         match Json_util.assoc_member_opt "agents" local_json with
@@ -556,7 +558,7 @@ let parse_local_playback json =
         | _ -> []
       in
       Ok { enabled; agents }
-  | None | Some `Null -> Ok { enabled = false; agents = [] }
+  | None | Some `Null -> Ok default_local_playback
   | Some other -> wrong_type "root.local_playback" "an object" other
 
 (* Absent, the Gate reviews every speak: nobody is exempt. *)
@@ -921,3 +923,10 @@ let public_json config =
             ("always_allow", `Bool config.gate.always_allow);
           ] );
     ]
+
+(* The same public fields as an empty voice section. Only the capability
+   read uses this projection. Speaking and recording still require a config. *)
+let unconfigured_public_json =
+  public_json
+    { tts = None; stt = None; session = default_session; capture = default_capture
+    ; local_playback = default_local_playback; gate = default_gate }

@@ -614,6 +614,38 @@ let failover_config_json =
 |}
 ;;
 
+let test_public_voice_when_unconfigured () =
+  let read () =
+    match Masc.Voice_bridge.public_config_json () with
+    | Ok (`Assoc fields as settings) -> fields, settings
+    | Ok _ -> fail "expected a voice capability object"
+    | Error _ -> fail "could not read voice capabilities"
+  in
+  remove_voice_config_file ();
+  let fields, empty = read () in
+  List.iter (fun key ->
+    check bool ("absent " ^ key) true (List.assoc_opt key fields = Some `Null))
+    [ "tts"; "stt" ];
+  let open Yojson.Safe.Util in
+  let enabled field = empty |> member field |> member "enabled" |> to_bool in
+  check bool "no session endpoint" false
+    (empty |> member "session" |> member "active_endpoint" |> member "configured" |> to_bool);
+  check bool "no playback" false (enabled "local_playback");
+  check bool "no exemption" false (empty |> member "gate" |> member "always_allow" |> to_bool);
+  check bool "reading created no config" false (Sys.file_exists (Voice_config.config_path ()));
+  with_voice_config_file "{}" (fun () ->
+    check bool "same as all sections absent" true (snd (read ()) = empty));
+  with_voice_config_file broken_config_json (fun () ->
+    check bool "broken config still fails" true (Result.is_error (Masc.Voice_bridge.public_config_json ())));
+  with_voice_config_file failover_config_json (fun () ->
+    let _, configured = read () in
+    List.iter (fun key ->
+      check bool (key ^ " enabled") true
+        (configured |> member key |> member "active_endpoint" |> member "enabled" |> to_bool))
+      [ "tts"; "stt" ]);
+  check bool "removing the file drops its capabilities" true (snd (read ()) = empty)
+;;
+
 let test_transcribe_invalid_config_surfaces_load_failure () =
   with_voice_config_file broken_config_json (fun () ->
     match
@@ -1069,6 +1101,8 @@ let () =
             "transcribe unconfigured is explicitly disabled"
             `Quick
             test_transcribe_unconfigured_is_explicitly_disabled
+        ; test_case "the public read distinguishes missing, invalid and configured voice" `Quick
+            test_public_voice_when_unconfigured
         ; test_case
             "transcribe failover surfaces each attempt"
             `Quick

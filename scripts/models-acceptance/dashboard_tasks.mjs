@@ -240,7 +240,7 @@ const tasks = {
     return found
   },
   /** A server of one's own names its models once it is connected, so the first order is made of what it names. */
-  'first-server': async ({ address, model, before }) => {
+  'first-server': async ({ address, model, before, window }) => {
     const row = await firstRow('내 서버')
     await type(address)
     await click(button('연결', row))
@@ -255,7 +255,13 @@ const tasks = {
     await page.screenshot({ path: before })
     const said = { result: (await read(page.getByTestId('connect-result'))).join(' '), form: (await read(form)).join(' ') }
     await click(option(model, form))
-    await save(() => click(button('만들기', form)))
+    const make = button('만들기', form)
+    const size = form.getByLabel(/^컨텍스트 크기/)
+    await size.waitFor()
+    if (!await make.isDisabled()) throw new Error('an unknown context size must be supplied before the first save')
+    await click(size)
+    await type(window)
+    await save(() => click(make))
     await page.getByTestId('models-order').first().waitFor({ timeout: ACTION_MS })
     return said
   },

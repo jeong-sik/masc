@@ -179,6 +179,7 @@ def connected(running: Running, asked: Mapping[str, object], keeper: str) -> Non
 PARTS: Mapping[str, Callable[[Tools], None]] = {
     "boot": boot, "connections": connections, "check": check, "efforts": efforts, "turn": turn, "restart": restart, "connect": connect,
     "dashboard": measure.dashboard, "tui": measure.tui, "faults": faults.planted, "refused": refused.one_press, "picture": measure.picture, "crowd": measure.crowd, "newcomer": newcomer.first_screens,
+    "first-server": newcomer.check_own_server,
 }
 
 

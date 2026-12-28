@@ -22,6 +22,7 @@ from server import Server, free_port
 
 SERVICE, KEY = "GLM Coding Plan", "stand-in-key-glm-new"
 OWN_MODEL = "Inkling-2-Mini"
+OWN_WINDOW = 128_000
 
 
 @contextmanager
@@ -108,25 +109,41 @@ def first_screens(tools: Tools) -> None:
         told("dashboard, a key", hand)
         ways["a key on the dashboard"] = runs(tools, server, hand, account="glm-new")
         print_log_problems(server)
-    with empty(tools, "newcomer-server") as (alone, server):
-        address = f"http://127.0.0.1:{tools.provider.port}/v1"
-        hand = browser.perform(server, "first-server", {"address": address, "model": OWN_MODEL, "before": str(alone.root / "first-server.png")},
-                               alone.root / "first-server-done.png", scale=2, fonts=tools.fonts)
-        told("dashboard, a server of one's own", hand)
-        ways["a server on the dashboard"] = runs(tools, server, hand, account="own")
-        stored = settings(server)
-        ways["save selected model"] = any(
-            order["name"] == stored["defaultOrder"] and order["steps"] and order["steps"][0]["model"] == OWN_MODEL
-            for order in stored["orders"])
-        print_log_problems(server)
-        for picture in alone.root.glob("*.png"):
-            shutil.copy2(picture, tools.out / "newcomer" / picture.name)
+    ways.update(own_server(tools))
     if tools.tui:
         with empty(tools, "newcomer-terminal") as (alone, server):
             hand = tui_tasks.perform(alone, server, tools.tui, "first-key", {"service": SERVICE, "key": KEY})
             told("terminal, a key", hand)
             ways["a key in the terminal"] = runs(tools, server, hand, account="glm-new")
             print_log_problems(server)
+    say(f"  ways: {ways}")
+    if not all(ways.values()):
+        raise RuntimeError(f"not every way ends with a model that runs: {ways}")
+
+
+def own_server(tools: Tools) -> dict[str, bool]:
+    ways: dict[str, bool] = {}
+    with empty(tools, "newcomer-server") as (alone, server):
+        address = f"http://127.0.0.1:{tools.provider.port}/v1"
+        hand = browser.perform(server, "first-server", {"address": address, "model": OWN_MODEL, "window": str(OWN_WINDOW),
+                                                       "before": str(alone.root / "first-server.png")},
+                               alone.root / "first-server-done.png", scale=2, fonts=tools.fonts)
+        told("dashboard, a server of one's own", hand)
+        ways["a server on the dashboard"] = runs(tools, server, hand, account="own")
+        stored = settings(server)
+        ways["save selected model"] = any(
+            order["name"] == stored["defaultOrder"] and bool(order["steps"])
+            and order["steps"][0]["model"] == OWN_MODEL and order["steps"][0]["window"] == OWN_WINDOW
+            for order in stored["orders"])
+        print_log_problems(server)
+        (tools.out / "newcomer").mkdir(exist_ok=True)
+        for picture in alone.root.glob("*.png"):
+            shutil.copy2(picture, tools.out / "newcomer" / picture.name)
+    return ways
+
+
+def check_own_server(tools: Tools) -> None:
+    ways = own_server(tools)
     say(f"  ways: {ways}")
     if not all(ways.values()):
         raise RuntimeError(f"not every way ends with a model that runs: {ways}")

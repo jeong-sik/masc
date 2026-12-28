@@ -26,7 +26,14 @@ vi.mock('./connections-read', async (original) => ({
 beforeEach(() => {
   modelsLine.clear()
   Element.prototype.scrollIntoView = vi.fn()
-  vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ models: [] }), { headers: { 'Content-Type': 'application/json' } })))
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input) => {
+    const { pathname } = new URL(input instanceof Request ? input.url : input, document.baseURI)
+    switch (pathname) {
+      case '/api/v1/setup/host-accounts/unused': return Response.json({ accounts: [] })
+      case '/api/v1/runtime/models/listed': return Response.json({ models: [] })
+      default: throw new Error(`Unexpected request to ${pathname}`)
+    }
+  }))
 })
 afterEach(() => {
   cleanup()
@@ -62,9 +69,9 @@ it('has what there is to connect on the page of a workspace without a model, unt
 
 const own = makeService('desk', [makeAccount('desk', 0, { billing: 'LOCAL', listsModels: true })], { kind: 'API' })
 
-function openOwnServer(service = own) {
+async function openOwnServer(service = own) {
   server.begin({ ...withoutModel, services: [service] })
-  render(html`<${Scene} />`)
+  await act(async () => { render(html`<${Scene} />`) })
   return within(screen.getByTestId('models-new-order'))
 }
 
@@ -74,7 +81,7 @@ it('asks the account on demand, then saves the first order after a failed lookup
     .mockResolvedValueOnce({ kind: 'listed', models: [
       { model: 'nova', window: 128_000, takesTools: true, takesImages: false, efforts: [], thinkingSwitch: false },
     ] })
-  const form = openOwnServer()
+  const form = await openOwnServer()
   const more = () => form.getByRole('option', { name: /계정에서 더 찾기/ })
   const noMatch = () => form.queryByText('맞는 모델이 없습니다.')
   expect(list).not.toHaveBeenCalled()
@@ -89,10 +96,15 @@ it('asks the account on demand, then saves the first order after a failed lookup
   fireEvent.click(more())
   fireEvent.click(await form.findByRole('option', { name: /^nova/ }))
   expect(list).toHaveBeenCalledTimes(2)
+  await saveFirstOrder(own)
+})
+
+async function saveFirstOrder(service: typeof own) {
+  const form = within(screen.getByTestId('models-new-order'))
   const nova = makeOffer('nova', { window: 128_000, takesImages: false, efforts: [], described: true })
   server.saves(makeSettings({
     revision: 'r2',
-    services: [{ ...own, offers: [nova] }],
+    services: [{ ...service, offers: [nova] }],
     orders: [makeOrder('main', [makeStep('desk', 'nova', { window: nova.window })], { answersNow: { step: 0, account: 'desk' } })],
   }))
   await act(async () => { fireEvent.click(form.getByRole('button', { name: /^만들기/ })) })
@@ -101,10 +113,10 @@ it('asks the account on demand, then saves the first order after a failed lookup
     { change: 'set_order', order: 'main', steps: [{ service: 'desk', model: 'nova' }] },
     { change: 'set_default', order: 'main' },
   ] }])
-})
+}
 
 it('shows an empty list only when the account returns one and still accepts a typed model', async () => {
-  const form = openOwnServer()
+  const form = await openOwnServer()
   fireEvent.click(form.getByRole('option', { name: /계정에서 더 찾기/ }))
   await within(form.getByRole('listbox')).findByText('이 계정에서 받은 모델 목록이 비어 있습니다.')
   expect(form.queryByText('맞는 모델이 없습니다.')).toBeNull()
@@ -114,11 +126,12 @@ it('shows an empty list only when the account returns one and still accepts a ty
   expect(server.sent).toHaveLength(0)
 })
 
-it('takes a name without asking a server that has no catalogue', () => {
+it('saves a typed name and context without asking a server that has no catalogue', async () => {
   const list = vi.spyOn(catalogue, 'listModels')
-  const form = openOwnServer(makeService('desk', [
+  const manual = makeService('desk', [
     makeAccount('desk', 0, { billing: 'LOCAL', listsModels: false }),
-  ], { kind: 'API' }))
+  ], { kind: 'API' })
+  const form = await openOwnServer(manual)
   expect(form.queryAllByRole('option')).toHaveLength(0)
   expect(form.queryByText('맞는 모델이 없습니다.')).toBeNull()
   const input = form.getByRole('combobox')
@@ -126,8 +139,11 @@ it('takes a name without asking a server that has no catalogue', () => {
   expect(form.getByRole('option', { name: /desk/ })).toBeTruthy()
   fireEvent.change(input, { target: { value: '' } })
   expect(form.queryAllByRole('option')).toHaveLength(0)
-  expect(list).not.toHaveBeenCalled()
   expect(server.sent).toHaveLength(0)
+  fireEvent.change(input, { target: { value: 'nova 128k' } })
+  fireEvent.click(form.getByRole('option', { name: /desk/ }))
+  await saveFirstOrder(manual)
+  expect(list).not.toHaveBeenCalled()
 })
 
 it('offers nothing to connect to somebody who may not change anything', () => {

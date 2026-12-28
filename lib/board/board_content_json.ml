@@ -89,6 +89,11 @@ let post_to_yojson (p : post) : Yojson.Safe.t =
     | None -> tail
   in
   let tail =
+    match p.direct_submission with
+    | None -> tail
+    | Some receipt -> ("direct_submission", Direct_submission.to_yojson receipt) :: tail
+  in
+  let tail =
     match p.author_change_id with
     | None -> tail
     | Some id -> ("author_change_id", `String (Author_change_id.to_string id)) :: tail
@@ -411,6 +416,7 @@ type raw_post_fields =
   ; mutable p_created_at : Yojson.Safe.t option
   ; mutable p_content_updated_at : Yojson.Safe.t option
   ; mutable p_author_change_id : Author_change_id.t option
+  ; mutable p_direct_submission : Direct_submission.receipt option
   ; mutable p_updated_at : Yojson.Safe.t option
   ; mutable p_expires_at : Yojson.Safe.t option
   ; mutable p_votes_up : Yojson.Safe.t option
@@ -438,6 +444,7 @@ let extract_post_fields fields =
     ; p_created_at = None
     ; p_content_updated_at = None
     ; p_author_change_id = None
+    ; p_direct_submission = None
     ; p_updated_at = None
     ; p_expires_at = None
     ; p_votes_up = None
@@ -511,6 +518,12 @@ let extract_post_fields fields =
           | None ->
             s.p_content_updated_at <- Some value;
             fill rest)
+       | "direct_submission" ->
+         (match s.p_direct_submission, Direct_submission.of_yojson value with
+          | None, Some receipt ->
+            s.p_direct_submission <- Some receipt;
+            fill rest
+          | Some _, _ | None, None -> None)
        | "author_change_id" ->
          (match s.p_author_change_id, value with
           | None, `String raw ->
@@ -676,6 +689,10 @@ let post_of_yojson (json : Yojson.Safe.t) : post decoded =
              , visibility_of_string vis_str
              , post_kind_opt )
            with
+           | Ok _, Some _, Some (Internal | Public | Unlisted), Some _
+             when Option.is_some s.p_direct_submission -> None
+           | Ok _, Some _, Some Direct, Some (Automation_post | System_post)
+             when Option.is_some s.p_direct_submission -> None
            | Ok id, Some author, Some visibility, Some post_kind ->
               let post =
                 { id
@@ -689,6 +706,7 @@ let post_of_yojson (json : Yojson.Safe.t) : post decoded =
                 ; created_at
                 ; content_updated_at
                 ; author_change_id = s.p_author_change_id
+                ; direct_submission = s.p_direct_submission
                 ; updated_at
                 ; expires_at
                 ; votes_up

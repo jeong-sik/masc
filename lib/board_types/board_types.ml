@@ -185,6 +185,49 @@ end = struct
   let to_string t = t
 end
 
+module Direct_submission = struct
+  module Hash = Digestif.SHA256
+
+  type id = string
+  let of_string = Random_id.parse_uuid_v7
+  type t = Publish of id | Recover of id
+  type receipt = { key : Hash.t; request : Hash.t }
+
+  let digest fields =
+    Hash.digest_string (Yojson.Safe.to_string (`List fields))
+
+  let receipt (Publish id | Recover id) ~author ~title ~body ~hearth ~targets =
+    let agent a = `String (Agent_id.to_string a) in
+    let key = digest [agent author; `String id] in
+    let board = match hearth with None -> `Null | Some name -> `String name in
+    let readers = List.sort_uniq Agent_id.compare targets |> List.map agent in
+    (* Bind the original text to this send even if the author edits it later.
+       The random id never has to travel in a post read response. *)
+    let request =
+      digest [`String (Hash.to_hex key); `String title; `String body; board; `List readers]
+    in
+    { key; request }
+
+  let same_key a b = Hash.equal a.key b.key
+  let same_request a b = same_key a b && Hash.equal a.request b.request
+
+  let to_yojson receipt : Yojson.Safe.t =
+    `List [`String (Hash.to_hex receipt.key); `String (Hash.to_hex receipt.request)]
+
+  let parse text =
+    match Hash.consistent_of_hex_opt text with
+    | Some hash when String.equal text (Hash.to_hex hash) -> Some hash
+    | Some _ | None -> None
+
+  let of_yojson (json : Yojson.Safe.t) =
+    match json with
+    | `List [`String key; `String request] ->
+      Option.bind (parse key) (fun key ->
+        Option.map (fun request -> { key; request }) (parse request))
+    | `Assoc _ | `List _ | `String _ | `Null | `Bool _ | `Int _ | `Float _ | `Intlit _ ->
+      None
+end
+
 (** {1 Types with Mandatory TTL} *)
 
 type visibility =
@@ -247,6 +290,7 @@ type post = {
   meta_json: Yojson.Safe.t option;
   visibility: visibility;
   audience: audience option; (* None means no recorded audience; never infer it on read. *)
+  direct_submission: Direct_submission.receipt option;
   created_at: float;
   content_updated_at: float; (* Last title, body or author change. *)
   author_change_id: Author_change_id.t option;
@@ -293,7 +337,10 @@ type comments_observation = {
   completeness : source_completeness;
 }
 
+type publication = Published | Recovered
+
 type post_creation = {
+  publication: publication;
   post: post;
   audience: audience;
   unresolved: string list;

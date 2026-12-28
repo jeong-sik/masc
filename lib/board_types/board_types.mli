@@ -118,6 +118,23 @@ module Agent_id : sig
   val compare : t -> t -> int
 end
 
+module Direct_submission : sig
+  type id
+  val of_string : string -> (id, string) result
+  type t = Publish of id | Recover of id
+
+  type receipt
+  (** Immutable identity of one author's send and its original request.
+      Recover can read this receipt but never create a missing post. *)
+  val receipt :
+    t -> author:Agent_id.t -> title:string -> body:string ->
+    hearth:string option -> targets:Agent_id.t list -> receipt
+  val same_key : receipt -> receipt -> bool
+  val same_request : receipt -> receipt -> bool
+  val to_yojson : receipt -> Yojson.Safe.t
+  val of_yojson : Yojson.Safe.t -> receipt option
+end
+
 (** {1 Visibility & Post Kinds} *)
 
 type visibility =
@@ -183,6 +200,7 @@ type post = {
   visibility : visibility;
   audience : audience option;
   (** Persisted write-boundary audience. [None] grants no recipient access. *)
+  direct_submission : Direct_submission.receipt option;
   created_at : float;
   content_updated_at: float; (* Last title, body or author change. *)
   author_change_id : Author_change_id.t option;
@@ -248,7 +266,10 @@ type comments_observation = {
     locks. Incomplete rows remain available for display; neither their absence
     nor their count establishes the contents of the complete thread. *)
 
+type publication = Published | Recovered
+
 type post_creation = {
+  publication : publication;
   post : post;
   audience : audience;
   unresolved : string list;

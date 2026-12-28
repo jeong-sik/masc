@@ -886,6 +886,7 @@ let create_post_with_audience
                 ; created_at = now
                 ; content_updated_at = now
                 ; author_change_id = None
+                ; direct_submission = None
                 ; updated_at = now
                 ; expires_at
                 ; votes_up = 0
@@ -902,7 +903,7 @@ let create_post_with_audience
       match staged with
       | Error _ as e -> e
       | Ok post ->
-        let creation = { post; audience; unresolved } in
+        let creation = { publication = Published; post; audience; unresolved } in
         with_persist_lock store (fun () ->
           (* Capture canonical policy authority before IO. Scoped creation
              retains Posts -> Policy locks through the append; same-store

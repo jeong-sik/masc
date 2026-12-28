@@ -107,6 +107,8 @@ describe('a song', () => {
     const full = midiFile(480, 1920, ...Array.from({ length: 256 }, (_, port) =>
       [said(0, 0xff, 0x21, 1, port), ...note(0, 120, 60)]))
     expect(() => songIn(full, { countIn: true })).toThrow(/MIDI/)
+    expect(() => songIn(full, { countBetween: true })).not.toThrow()
+    expect(() => songIn(full, { countBetween: true, repeat: { startTick: 0, endTick: 120 } })).toThrow(/MIDI/)
     expect(() => songIn(full, { metronome: true })).toThrow(/MIDI/)
     const original = songIn(full).song
     expect(heard(original.line)).toHaveLength(512)
@@ -116,6 +118,19 @@ describe('a song', () => {
     expect(muted.countIn.messages).toHaveLength(0)
     expect(muted.countIn.end).toBe(8 * RATE)
     expect(muted.countIn.pulses?.at(-1)?.value).toEqual({ counting: true, beat: 4, beats: 4, bar: 4, bars: 4 })
+  })
+
+  it('counts the loop at its first meter and tempo, independently of the opening seek', () => {
+    const file = midiFile(480, 2160, [meter(0, 3, 3), meter(1200, 2, 2), tempo(1200, 1_000_000)])
+    const { song } = songIn(file, { repeat: { startTick: 120, endTick: 2160 }, countIn: true,
+      countBetween: true, visualMetronome: true }, 1200)
+    expect(song.countIn.end).toBe(2 * RATE)
+    expect(song.repeat?.between?.end).toBe(3 * RATE / 4)
+    expect(song.repeat?.between?.pulses?.map(p => [p.at, p.value.beats])).toEqual([
+      [0, 3], [12_000, 3], [24_000, 3],
+    ])
+    expect(song.line.time).toHaveLength(0)
+    expect(song.line.end).toBe(1200 * 50 + 960 * 100)
   })
 
   it('shares frames between a two-bar count-in, tempo-aware clicks and the visible beat after a pickup', () => {

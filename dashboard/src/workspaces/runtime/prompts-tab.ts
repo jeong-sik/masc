@@ -126,7 +126,7 @@ export function usePromptCatalog() {
 }
 
 /** `title` is the heading of the settings page. */
-export function PromptsTab({ title }: { readonly title: ReactNode }) {
+export function PromptsTab({ title, linkedPrompt }: { readonly title: ReactNode; readonly linkedPrompt?: string }) {
   const session = authSession.value
   const epoch = sessionEpoch.value
   const canReadPrompts = canAccessMemberWorkspace(session)
@@ -137,7 +137,8 @@ export function PromptsTab({ title }: { readonly title: ReactNode }) {
   const [withFragments, setWithFragments] = useState(false)
   const [onlyOverrides, setOnlyOverrides] = useState(false)
   const [onlyAttention, setOnlyAttention] = useState(false)
-  const [pickedKey, setPickedKey] = useState<string | null>(null)
+  // A missing linked prompt must never open the first unrelated editor.
+  const [pickedKey, setPickedKey] = useState<string | null>(linkedPrompt?.trim() || null)
   const [kbdCursorIndex, setKbdCursorIndex] = useState<number | null>(null)
   const kbdCursorRef = useRef<number | null>(null)
   kbdCursorRef.current = kbdCursorIndex
@@ -334,6 +335,9 @@ export function PromptsTab({ title }: { readonly title: ReactNode }) {
   return html`
     <div ref=${rootRef} className="set-panel-fill" data-testid="settings-prompts">
       <header className="set-page-head">${title}</header>
+      ${catalog !== null && pickedKey !== null && selected === null && html`
+        <p role="status">선택한 프롬프트를 찾을 수 없습니다. 목록에서 다시 골라 주세요.</p>
+      `}
       ${!canEdit && html`
         <div className="wka-card" role="status" data-testid="prompts-admin-locked" style=${{ flexShrink: 0, fontSize: 'var(--fs-13)', color: 'var(--fg-2)' }}>
           읽을 수만 있습니다. 프롬프트는 관리자가 고칩니다.

@@ -131,9 +131,9 @@ describe('Runtime → Prompts', () => {
   })
 
   let clock: ReturnType<typeof stillClock>
-  const mount = () => {
+  const mount = (linkedPrompt?: string) => {
     clock = stillClock()
-    renderInShell(html`<${PromptsTab} title="공유 프롬프트" />`, { container })
+    renderInShell(html`<${PromptsTab} title="공유 프롬프트" linkedPrompt=${linkedPrompt} />`, { container })
   }
   const lastToast = () => shellToasts.value.at(-1)
   const listKeys = () => Array.from(container.querySelectorAll<HTMLElement>('[data-prompt-key]')).map(n => n.dataset.promptKey)
@@ -163,6 +163,25 @@ describe('Runtime → Prompts', () => {
     area.dispatchEvent(new Event('input', { bubbles: true }))
     await flushUi()
   }
+
+  it('opens the linked judge in the editor after the catalog arrives and still allows another selection', async () => {
+    const server = serve([prompt('keeper'), prompt('judge.effect', { category: 'judge', effective: 'review this action' })],
+      () => jsonResponse({}))
+    mount('judge.effect')
+    await vi.waitFor(() => expect(editor()?.value).toBe('review this action'))
+    await pick('keeper')
+    expect(editor()?.value).toBe(DEFAULT_TEXT)
+    expect(server.writes).toEqual([])
+  })
+
+  it('does not open the wrong editor when a prompt link no longer resolves', async () => {
+    serve([prompt('keeper')], () => jsonResponse({}))
+    mount('removed.prompt')
+    await vi.waitFor(() => expect(listKeys()).toContain('keeper'))
+    expect(editor()).toBeNull()
+    await pick('keeper')
+    expect(editor()?.value).toBe(DEFAULT_TEXT)
+  })
 
   it('lists the prompts an operator writes, and the fragments only when asked', async () => {
     serve([prompt('keeper.worldview'), prompt('keeper.world.active_goals.row', { operatorSurface: 'FRAGMENT' })], () => jsonResponse({}))

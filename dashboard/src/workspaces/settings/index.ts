@@ -799,7 +799,9 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   const panel = pageId === 'repositories' ? html`
       <${ReposTab} title=${pageTitle} actions=${openFields.length > 0 && !searching && keyPathToggle}
         onRefresh=${() => loadSchema('manual')} onInspect=${props.onInspect} />`
-    : pageId === 'prompts' ? html`<${PromptsTab} title=${pageTitle} />`
+    : pageId === 'prompts' ? html`
+        <${PromptsTab} key=${routeQuery.prompt ?? ''} title=${pageTitle} linkedPrompt=${routeQuery.prompt} />
+      `
     : pageId === 'presets' ? html`<${PresetsTab} title=${pageTitle} />`
       : pageId === 'connectors' ? html`
         <${ConnectorsPanel}

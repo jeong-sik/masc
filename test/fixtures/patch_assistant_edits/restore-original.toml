@@ -1,0 +1,34 @@
+catalog = ["domain:tasks", "keeper:logbook", "keeper:mist", "group:qa"]
+initial = ["log", "review"]
+
+routes = '''
+[patch]
+name = "진행 기록"
+enabled = true
+
+[[cables]]
+id = "log"
+from = "domain:tasks.out.task_started"
+to = "keeper:logbook.in.inbox"
+wake = "at_tick"
+
+[[cables]]
+id = "review"
+from = "domain:tasks.out.task_submitted"
+to = "group:qa.in.dispatch_one"
+gate = "group_has_idle:qa"
+exclude_actor = true
+
+[[cables]]
+id = "complete"
+from = "domain:tasks.out.task_done"
+to = "keeper:mist.in.inbox"
+'''
+
+[[turns]]
+request = "작업 시작을 다음 틱에 logbook에 기록하던 연결을 빼고, 완료하면 mist에게 바로 알려줘. 검토 연결은 유지해."
+expected = ["review", "complete"]
+
+[[turns]]
+request = "시작 기록은 원래 시점 그대로 다시 살려줘. 방금 추가한 완료 알림도 남겨줘."
+expected = ["log", "review", "complete"]

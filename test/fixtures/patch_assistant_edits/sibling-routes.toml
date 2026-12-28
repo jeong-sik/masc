@@ -1,0 +1,46 @@
+catalog = ["domain:tasks", "group:qa", "keeper:logbook", "keeper:dawn"]
+initial = ["qa", "log"]
+
+routes = '''
+[patch]
+name = "제출 검토"
+enabled = false
+
+[[cables]]
+id = "qa"
+from = "domain:tasks.out.task_submitted"
+to = "group:qa.in.dispatch_one"
+gate = "group_has_idle:qa"
+exclude_actor = true
+
+[[cables]]
+id = "log"
+from = "domain:tasks.out.task_submitted"
+to = "keeper:logbook.in.inbox"
+wake = "at_tick"
+
+[[cables]]
+id = "dawn"
+from = "domain:tasks.out.task_submitted"
+to = "keeper:dawn.in.inbox"
+exclude_actor = true
+
+[[cables]]
+id = "later"
+from = "domain:tasks.out.task_submitted"
+to = "keeper:dawn.in.inbox"
+exclude_actor = true
+wake = "at_tick"
+'''
+
+[[turns]]
+request = "같은 제출 사건을 dawn에게도 즉시 알려줘. 제출한 본인은 제외하고 기존 두 경로는 그대로 둬."
+expected = ["qa", "log", "dawn"]
+
+[[turns]]
+request = "제출 기록을 남기던 logbook 연결만 제거해 줘."
+expected = ["qa", "dawn"]
+
+[[turns]]
+request = "dawn만 다음 틱으로 미루고, 나머지 조건은 손대지 마."
+expected = ["qa", "later"]

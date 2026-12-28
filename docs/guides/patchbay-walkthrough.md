@@ -751,5 +751,6 @@ instructions = "실행할 방법과 그 방법이 성립하는 조건을 답하�
 
 ## 5. 관련 문서
 
+- [계획서 도우미의 단일 요청과 수정 대화 평가](patchbay-assistant-evaluation.md)
 - [대시보드 명세 (`10-dashboard.md`)](../spec/10-dashboard.md)
 - [설정 명세 (`14-configuration.md`)](../spec/14-configuration.md)

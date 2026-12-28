@@ -58,47 +58,87 @@ let exercise_example (case : Cases.case) (cable : Patchbay_signal.cable) =
      && List.exists (F.equal_module_addr jack.owner)
           (Patchbay_signal.heard_at ~groups_of_keeper:(fun _ -> []) envelope))
 
-let scenario name () =
-  let case = Cases.read name in
+(* Reproduce the reference edit through the tools. Only this scripted client
+   knows the answer. The next turn starts from the actual checked result,
+   including its assigned cable ids, never the reference document. *)
+let replay (case : Cases.case) history (active : Toml.patch_doc) (step : Cases.turn) ~prompt ~tools =
+  let input = Yojson.Safe.from_string prompt in
+  let lines = U.member "plan" input in
+  Alcotest.(check string) "the current request" step.request (Client.request_text lines);
+  Alcotest.(check (list (pair string string))) "continue through clarifications"
+    (List.map (fun (e : Plan.exchange) -> e.request, e.answer) history) (Client.previous_turns input);
+  let current = U.member "current_cables" input |> U.to_list |> List.map (fun row ->
+      U.member "id" row |> U.to_string, U.to_assoc row)
+  in
+  Alcotest.(check (slist string String.compare)) "address the last checked connections"
+    (List.map (fun (c : Patchbay_signal.cable) -> c.id) active.cables) (List.map fst current);
+  List.iter (fun (c : Patchbay_signal.cable) ->
+    let sent = List.assoc c.id current in
+    List.iter (fun (key, value) ->
+      if List.assoc_opt key sent <> Some value then
+        Alcotest.failf "the model cannot recover %s of %s from the current draft" key c.id)
+      (U.to_assoc (add c))) active.cables;
+  List.iter (fun address ->
+    let module_ = F.module_addr_to_string address in
+    Client.expect module_ true (Client.call tools "patchbay_catalog" (`Assoc ["module", `String module_])))
+    case.catalog;
+  match step.expected with
+  | Wiring patch ->
+      List.iter (exercise_example case) patch.cables;
+      let change = Patchbay_cable_changes.between ~before:active.cables ~after:patch.cables in
+      let remove = List.map (fun (c : Patchbay_signal.cable) -> `String c.id) change.removed in
+      let sources = [U.member "id" (U.index 0 lines) |> U.to_string] in
+      Client.expect "reference edit" true
+        (Client.propose tools ~sources ~remove (List.map add change.added));
+      Ok ""
+  | Reply_only _ ->
+      List.iter (fun jack ->
+        List.iter (fun address ->
+          match address with
+          | F.Mod_keeper name ->
+              Client.expect "silent port is ineligible" false
+                (Client.propose tools [Client.addition ~source:(F.out_jack_to_string jack) name])
+          | _ -> ()) case.catalog) case.silent_outputs;
+      Ok "answer pending human review"
+
+let scenario suite name () =
+  let case = Cases.read suite name in
   let offer = catalog case in
   let read () = Ok offer in
-  let parse text = Toml.parse_toml ~id:"example" text |> Result.map_error Toml.parse_error_to_string in
-  let validate draft = parse (Toml.to_toml_string draft) in
-  let initial = Test_server_login_http_fixture.get_ok (parse "[patch]\nname = \"Example\"\nenabled = false\n") in
-  let turn ~prompt ~tools =
-    let input = Yojson.Safe.from_string prompt in
-    Alcotest.(check string) "the case's request" case.request (U.member "plan" input |> Client.request_text);
-    List.iter (fun address ->
-      let module_ = F.module_addr_to_string address in
-      Client.expect module_ true (Client.call tools "patchbay_catalog" (`Assoc ["module", `String module_])))
-      case.catalog;
-    match case.expected with
-    | Wiring patch ->
-        List.iter (exercise_example case) patch.cables;
-        Client.expect "reference proposal" true (Client.propose tools (List.map add patch.cables));
-        Ok "checked"
-    | Reply_only _ ->
-        List.iter (fun jack ->
-          List.iter (fun address ->
-            match address with
-            | F.Mod_keeper name ->
-                Client.expect "silent port is ineligible" false
-                  (Client.propose tools [Client.addition ~source:(F.out_jack_to_string jack) name])
-            | _ -> ()) case.catalog) case.silent_outputs;
-        Ok "answer pending human review"
+  let check draft = Toml.parse_toml ~id:case.initial.id (Toml.to_toml_string draft)
+    |> Result.map_error Toml.parse_error_to_string in
+  let unwrap = function Ok value -> value | Error reason -> Alcotest.fail reason in
+  let rec play history preview = function
+    | [] -> []
+    | (step : Cases.turn) :: rest ->
+        let edit = match history with
+          | [] -> Plan.start case.initial
+          | _ :: _ ->
+              let cables = Option.map (fun (p : Toml.patch_doc) -> p.cables) preview in
+              unwrap (Plan.resume ~read ~check ~history ~preview:cables case.initial)
+        in
+        let active = Option.value ~default:case.initial preview in
+        let turn = replay case history active step in
+        let answer, shown, next =
+          match unwrap (Plan.ask ~read ~check ~turn ~plan:step.request edit) with
+          | Proposed {proposal; _} -> Cases.Proposed proposal.draft, proposal.explanation, Some proposal.draft
+          | Replied text -> Cases.Replied (text, Unreviewed), text, preview
+        in
+        let history = history @ [{Plan.request = step.request; answer = shown}] in
+        answer :: play history next rest
   in
-  match Plan.ask ~read ~check:validate ~turn ~plan:case.request (Plan.start initial) with
-  | Error why -> Alcotest.fail why
-  | Ok (Proposed {proposal; _}) ->
-      Alcotest.(check bool) "same routes after validation" true
-        (Cases.correct case.expected (Cases.Proposed proposal.draft))
-  | Ok (Replied text) ->
-      (match case.expected with
-       | Wiring _ -> Alcotest.fail "the proposed route was lost"
-       | Reply_only _ ->
-           Alcotest.(check bool) "no automatic credit for an unreviewed answer" false
-             (Cases.correct case.expected (Cases.Replied (text, Unreviewed))))
+  let answers = play [] None case.turns in
+  let pending = List.mapi (fun index (step : Cases.turn) ->
+      match step.expected with
+      | Wiring _ -> None
+      | Reply_only why -> Some (index + 1, Cases.Needs_review why)
+    ) case.turns |> List.filter_map Fun.id in
+  Alcotest.(check bool) "all edits match and no unreviewed reply gets credit"
+    true (Cases.problems case answers = pending)
 
 let suites =
-  ["Patch plan reference replay", List.map (fun name ->
-       Alcotest.test_case name `Quick (scenario name)) (Cases.names ())]
+  let tests suite = List.map (fun name ->
+      Alcotest.test_case name `Quick (scenario suite name)) (Cases.names suite)
+  in
+  ["Patch plan reference replay", tests Single;
+   "Patch plan edit replay", tests Edits]

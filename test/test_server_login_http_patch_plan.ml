@@ -123,19 +123,25 @@ let request_text lines =
   U.to_list lines |> List.map (fun line -> U.member "text" line |> U.to_string)
   |> String.concat "\n"
 
+let previous_turns prompt =
+  match U.member "previous_turns" prompt with
+  | `Null -> []
+  | turns -> U.to_list turns |> List.map (fun turn ->
+      request_text (U.member "request" turn), U.member "answer" turn |> U.to_string)
+
 let cite refs row =
   `Assoc (("sources", `List (List.map (fun id -> `String id) refs)) :: U.to_assoc row)
 
-let changes ?(remove=[]) ?(extra=[]) add =
+let changes ?(sources=["1.1"]) ?(remove=[]) ?(extra=[]) add =
   let cited row = match U.member "sources" row with
-    | `Null -> cite ["1.1"] row
+    | `Null -> cite sources row
     | _ -> row in
   let drop id = cited (`Assoc ["id", id]) in
   `Assoc (["add", `List (List.map cited add); "remove", `List (List.map drop remove);
            "explanation", `String "제출 시 알림"] @ extra)
 
-let propose tools ?remove ?extra add =
-  call tools "patchbay_propose" (changes ?remove ?extra add)
+let propose tools ?sources ?remove ?extra add =
+  call tools "patchbay_propose" (changes ?sources ?remove ?extra add)
 
 let save_patch router writer toml =
   M.saved_patch (M.tool_answer router writer "masc_my_patch_save"
@@ -230,11 +236,7 @@ to = "keeper:%s.in.inbox"
           let text = U.member "input" params |> U.index 0 |> U.member "text" |> U.to_string in
           let prompt = Yojson.Safe.from_string text in
           Alcotest.(check string) "user plan reaches exactly this turn" instruction (U.member "plan" prompt |> request_text);
-          let exchanges = match U.member "previous_turns" prompt with
-            | `Null -> []
-            | turns -> U.to_list turns |> List.map (fun turn ->
-                request_text (U.member "request" turn), U.member "answer" turn |> U.to_string)
-          in
+          let exchanges = previous_turns prompt in
           Alcotest.(check (list (pair string string))) "only explicitly continued exchanges"
             (if existing then ["완료도 알려줘", "다른 조건도 있나요?"] else []) exchanges;
           Alcotest.(check bool) "no previous document metadata" false (contains ~sub:"preview-only metadata" text);

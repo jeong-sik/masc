@@ -102,6 +102,20 @@ export async function checkPedalAndPulse(page, app, gp, wave, directory) {
   await phase('paused').waitFor()
   await transport('pause').click()
   await phase('playing').waitFor()
+  // Nothing is restarted here. Only a return to the chosen range can
+  // produce another count after disabling the opening count.
+  await practice('countIn').click()
+  await practice('countBetween').click()
+  assert.equal(await practice('countIn').getAttribute('aria-pressed'), 'false')
+  await phase('counting').waitFor()
+  assert.equal(await gp('transport').getAttribute('data-state'), 'playing')
+  assert.deepEqual(await position(), selected)
+  await page.waitForFunction(() => document.querySelector(
+    '.ms-gp-editor[open] [data-practice=pulse][data-phase=counting] [data-practice=phase]')?.textContent.includes('2/2'))
+  await panel.screenshot({ path: join(directory, 'desktop-gp-count-between.png') })
+  await phase('playing').waitFor()
+  await practice('countBetween').click()
+  assert.deepEqual(await position(), selected)
   await transport('stop').click()
   assert(await practice('pulse').isHidden())
   // Practice settings stay outside score history. Undo the two pedal
@@ -113,5 +127,5 @@ export async function checkPedalAndPulse(page, app, gp, wave, directory) {
   assert(!restored.events.some(e => e.kind === 'channel' && (e.bytes[0] & 0xf0) === 0xb0 && e.bytes[1] === 64))
   await gp('undo').click()
   assert(await gp('undo').isDisabled())
-  console.info('GP silent two-bar count, live worklet meter, tempo undo, pause, resume and stop passed')
+  console.info('GP silent opening and repeat counts, live worklet meter, tempo undo, pause, resume and stop passed')
 }

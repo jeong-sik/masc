@@ -90,15 +90,9 @@ jobs:
           mkdir -p "$HOME/.local/share/fonts"
           cp noto/usr/share/fonts/opentype/noto/NotoSansCJK-{Regular,Bold}.ttc "$HOME/.local/share/fonts/"
           fc-cache "$HOME/.local/share/fonts"
-      - name: Switch themes on desktop and phone with local fixtures
+      - name: Compare local notification support in the Chromium shell and full browser
         working-directory: dashboard
-        run: |
-          gallery=(pnpm exec tsx e2e/theme-gallery.mjs --built --browser "$DASHBOARD_BROWSER")
-          if [ "$DASHBOARD_BROWSER" = firefox ]; then
-            LIBGL_ALWAYS_SOFTWARE=1 xvfb-run --auto-servernum "${gallery[@]}" --headed
-          else
-            "${gallery[@]}"
-          fi
+        run: pnpm exec tsx e2e/inspect-notification-host.mjs
       - name: Upload the views reached before success or failure
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

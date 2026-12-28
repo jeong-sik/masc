@@ -7,6 +7,7 @@ import { ROUTE } from '../src/routes/paths.ts'
 
 async function register(page, origin) {
   const cdp = await page.context().newCDPSession(page)
+  cdp.on('ServiceWorker.workerErrorReported', ({ errorMessage }) => console.info('WPX worker-error', errorMessage.errorMessage))
   const scope = origin + DASHBOARD_WORKER_SCOPE
   let registrationId
   cdp.on('ServiceWorker.workerRegistrationUpdated', ({ registrations }) => {
@@ -24,6 +25,26 @@ async function register(page, origin) {
     return registration?.active?.state
   }, scope)).toBe('activated')
   assert.ok(registrationId, 'The local dashboard worker registered with Chromium')
+  const [worker] = page.context().serviceWorkers()
+  assert.ok(worker)
+  console.info('WPX capability', await worker.evaluate(() => {
+    self.seen = 0
+    self.addEventListener('push', () => { self.seen += 1 })
+    self.addEventListener('unhandledrejection', event => { self.pushError = String(event.reason) })
+    return [self.isSecureContext, self.Notification?.permission, typeof self.navigator.locks, self.registration.scope]
+  }))
+  console.info('WPX raw', JSON.stringify(await page.evaluate(async scope => {
+    const registration = await navigator.serviceWorker.getRegistration(scope)
+    try {
+      await registration.showNotification('control', { body: 'local', tag: 'local-check', lang: 'ko' })
+      const active = await registration.getNotifications()
+      const list = active.map(row => ({ title: row.title, lang: row.lang, tag: row.tag }))
+      active.forEach(row => row.close())
+      return { permission: Notification.permission, list }
+    } catch (error) {
+      return { permission: Notification.permission, error: String(error) }
+    }
+  }, scope)))
   return async message => {
     await cdp.send('ServiceWorker.deliverPushMessage', {
       origin, registrationId, data: JSON.stringify(message),
@@ -40,13 +61,18 @@ async function register(page, origin) {
         return { title, body, lang, data }
       }, { scope, tag })
       return shown
-    }, { message: 'The registered worker shows ' + tag }).not.toBeNull()
+    }, { message: 'The registered worker shows ' + tag }).not.toBeNull().catch(async error => {
+      console.info('WPX after push', JSON.stringify(await worker.evaluate(async () => ({
+        received: self.seen, error: self.pushError,
+        notices: (await self.registration.getNotifications()).map(n => [n.title, n.tag, n.lang]),
+      }))))
+      throw error
+    })
     return shown
   }
 }
 
-export async function checkClosedWaitPush(browser, origin) {
-  const context = await browser.newContext({ locale: 'en-GB' })
+export async function checkClosedWaitPush(context, origin) {
   try {
     const control = origin + '/observe-wait-push'
     const errors = []

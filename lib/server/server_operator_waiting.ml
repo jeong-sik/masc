@@ -19,6 +19,7 @@ type item =
       { approval_id : string
       ; keeper_name : string
       ; tool_name : string
+      ; reason : Keeper_gate_person.reason
       }
   | Goal_confirmation of
       { goal_id : string
@@ -129,20 +130,24 @@ let gate_requests ~base_path =
     Keeper_approval_queue.list_pending_entries_for_workspace ~base_path
     |> Result.map_error Keeper_approval_queue_result.storage_error_to_string
   in
-  let waits_for_person = Keeper_gate_person.waits_for_person ~base_path in
+  let waiting_reason = Keeper_gate_person.waiting_reason ~base_path in
   rows
+  |> List.map (fun row -> row, waiting_reason row)
   |> pushed_entries
-       ~wait:(fun (row : Keeper_approval_queue_rules_types.pending_approval) ->
+       ~wait:(fun ((row : Keeper_approval_queue_rules_types.pending_approval), reason) ->
          Operator_wait_push.Gate_request
-           { keeper_name = row.keeper_name; waits_for_person = waits_for_person row })
-       ~read:(fun (row : Keeper_approval_queue_rules_types.pending_approval) ->
-         [ Gate_request
-             { approval_id = row.id
-             ; keeper_name = row.keeper_name
-             ; tool_name =
-                 Keeper_gate_types.called_tool ~operation:row.tool_name ~input:row.input
-             }
-         ])
+           { keeper_name = row.keeper_name; waits_for_person = Option.is_some reason })
+       ~read:(fun ((row : Keeper_approval_queue_rules_types.pending_approval), reason) ->
+         match reason with
+         | None -> []
+         | Some reason ->
+           [ Gate_request
+               { approval_id = row.id
+               ; keeper_name = row.keeper_name
+               ; tool_name = Keeper_gate_types.called_tool ~operation:row.tool_name ~input:row.input
+               ; reason
+               }
+           ])
 ;;
 
 let goal_confirmations ~config =
@@ -177,7 +182,7 @@ let screen = function
     Dashboard_link.(Inbox_item (Questions, ask_id))
   | Held_tool_call { approval_id; keeper_name = (_ : string); tool_name = (_ : string) } ->
     Dashboard_link.(Inbox_item (Tool_approvals, approval_id))
-  | Gate_request { approval_id; keeper_name = (_ : string); tool_name = (_ : string) } ->
+  | Gate_request { approval_id; _ } ->
     Dashboard_link.(Inbox_item (Channel_gate, approval_id))
   | Goal_confirmation { goal_id; title = (_ : string) } ->
     Dashboard_link.(Inbox_item (Goal_confirmations, goal_id))
@@ -189,13 +194,30 @@ type change =
   | Began of item
   | Ended of item
 
+let gate_reason = function
+  | Gate_request { reason; _ } -> Some reason
+  | Question _ | Installation_question _ | Held_tool_call _ | Goal_confirmation _ -> None
+;;
+
 let changes ~before ~after =
-  let lacks items item =
+  (* A read can span several queue changes and miss the judge in flight.
+     The reason decides whether to announce again. The path alone decides
+     whether to withdraw, so a replacement never removes its own notice. *)
+  let at_same_path items item =
     let path = inbox_path item in
-    not (List.exists (fun other -> String.equal path (inbox_path other)) items)
+    List.find_opt (fun other -> String.equal path (inbox_path other)) items
   in
-  List.filter_map (fun item -> if lacks before item then Some (Began item) else None) after
-  @ List.filter_map (fun item -> if lacks after item then Some (Ended item) else None) before
+  let began item =
+    match at_same_path before item with
+    | Some old when gate_reason old = gate_reason item -> None
+    | Some _ | None -> Some (Began item)
+  in
+  let ended item =
+    match at_same_path after item with
+    | Some _ -> None
+    | None -> Some (Ended item)
+  in
+  List.filter_map began after @ List.filter_map ended before
 ;;
 
 let source_of_item = function
@@ -204,8 +226,7 @@ let source_of_item = function
     Questions
   | Held_tool_call { approval_id = (_ : string); keeper_name = (_ : string); tool_name = (_ : string) }
     -> Held_tool_calls
-  | Gate_request { approval_id = (_ : string); keeper_name = (_ : string); tool_name = (_ : string) } ->
-    Gate_requests
+  | Gate_request _ -> Gate_requests
   | Goal_confirmation { goal_id = (_ : string); title = (_ : string) } -> Goal_confirmations
 ;;
 
@@ -228,7 +249,7 @@ let subtitle = function
     "Question from " ^ keeper_name
   | Held_tool_call { keeper_name; approval_id = (_ : string); tool_name = (_ : string) } ->
     "Tool approval for " ^ keeper_name
-  | Gate_request { keeper_name; approval_id = (_ : string); tool_name = (_ : string) } ->
+  | Gate_request { keeper_name; _ } ->
     "Gate approval for " ^ keeper_name
   | Goal_confirmation { goal_id = (_ : string); title = (_ : string) } -> "Goal to confirm"
 ;;
@@ -237,9 +258,13 @@ let message = function
   | Installation_question { count; _ } -> Printf.sprintf "질문 %d개가 도착했어요." count
   | Question { prompts; ask_id = (_ : string); keeper_name = (_ : string) } ->
     String.concat " / " prompts
-  | Held_tool_call { tool_name; approval_id = (_ : string); keeper_name = (_ : string) }
-  | Gate_request { tool_name; approval_id = (_ : string); keeper_name = (_ : string) } ->
+  | Held_tool_call { tool_name; _ }
+  | Gate_request { tool_name; reason = Queued; _ } ->
     tool_name ^ " waits for your decision"
+  | Gate_request { tool_name; reason = Human_required; _ } ->
+    "The Auto Judge handed " ^ tool_name ^ " to you for review"
+  | Gate_request { tool_name; reason = Blocked; _ } ->
+    "Automatic review of " ^ tool_name ^ " is blocked. Check the Inbox."
   | Goal_confirmation { title; goal_id = (_ : string) } -> title
 ;;
 

@@ -31,6 +31,7 @@ type item =
       { approval_id : string
       ; keeper_name : string
       ; tool_name : string
+      ; reason : Keeper_gate_person.reason
       }
       (** A Gate row that {!Keeper_gate_person.waits_for_person}. A row the Auto
           Judge takes is listed once the judge hands it over or stops on it, and
@@ -53,7 +54,9 @@ val current : config:Workspace.config -> source -> (item list, string) result
     belongs to, cannot be read. *)
 
 type change =
-  | Began of item  (** a read holds a wait the read before did not *)
+  | Began of item
+      (** A wait began, or the same Gate request needs attention for a
+          different reason. A new notice replaces the same Inbox slot. *)
   | Ended of item  (** the read before held a wait this read does not *)
 
 val source_of_item : item -> source

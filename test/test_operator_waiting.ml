@@ -36,7 +36,7 @@ let change_name change =
       Printf.sprintf "question %s of %s: %s" ask_id keeper_name (String.concat "|" prompts)
     | Waiting.Held_tool_call { approval_id; keeper_name; tool_name } ->
       Printf.sprintf "tool call %s of %s: %s" approval_id keeper_name tool_name
-    | Waiting.Gate_request { approval_id; keeper_name; tool_name } ->
+    | Waiting.Gate_request { approval_id; keeper_name; tool_name; _ } ->
       Printf.sprintf "gate request %s of %s: %s" approval_id keeper_name tool_name
     | Waiting.Goal_confirmation { goal_id; title } -> Printf.sprintf "goal %s: %s" goal_id title
   in
@@ -244,7 +244,7 @@ let test_gate_wait_changes_at_the_same_address () =
   in
   let initial =
     match Waiting.current ~config Waiting.Gate_requests |> ok Fun.id with
-    | [ Waiting.Gate_request { approval_id; _ } as item ] when String.equal id approval_id ->
+    | [ Waiting.Gate_request { approval_id; reason = Queued; _ } as item ] when String.equal id approval_id ->
       Waiting.notice item
     | _ -> fail "expected a single manual wait"
   in
@@ -264,7 +264,7 @@ let test_gate_wait_changes_at_the_same_address () =
   check bool "the worker could not start" true stored;
   let blocked =
     match take () with
-    | Waiting.Began (Waiting.Gate_request { approval_id; _ } as item)
+    | Waiting.Began (Waiting.Gate_request { approval_id; reason = Blocked; _ } as item)
       when String.equal id approval_id -> Waiting.notice item
     | change -> failf "expected a replacement notice, got %s" (change_name change)
   in
@@ -534,7 +534,8 @@ let test_a_notice_opens_the_item_and_goes_when_the_wait_ends () =
   check string "a Gate request" (inbox ^ "one?source=channel_gate")
     (opened
        (Waiting.Gate_request
-          { approval_id = "one"; keeper_name = operator_keeper; tool_name = "identity_call" }));
+          { approval_id = "one"; keeper_name = operator_keeper; tool_name = "identity_call"
+          ; reason = Queued }));
   check string "a Goal" (inbox ^ "one?source=goal_confirmation")
     (opened (Waiting.Goal_confirmation { goal_id = "one"; title = "Ship it" }))
 ;;

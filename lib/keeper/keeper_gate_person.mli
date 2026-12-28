@@ -3,6 +3,12 @@
     The one answer the operator's desktop notices and the dashboard's
     notifications share. *)
 
+type reason = Queued | Human_required | Blocked
+
+val waiting_reason :
+  base_path:string -> Keeper_approval_queue_rules_types.pending_approval -> reason option
+(** The operator-facing phase of a row. [None] while the judge takes it. *)
+
 val waits_for_person :
   base_path:string -> Keeper_approval_queue_rules_types.pending_approval -> bool
 (** [waits_for_person ~base_path] reads the modes of both Gate lanes once; the

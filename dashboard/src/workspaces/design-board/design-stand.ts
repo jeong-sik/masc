@@ -1,5 +1,6 @@
 /** Which drafts stand before the person, and what brings another one there. */
 
+import { useSignal, type ReadonlySignal } from '@preact/signals-react'
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { isEditableTarget, isImeComposing } from '../../lib/keyboard'
 import { hasOpenModalDialog } from '../../lib/list-keyboard-shortcuts'
@@ -84,9 +85,9 @@ export interface Stand {
   /** `[compareIndex, primaryIndex]` while overlay mode is active, otherwise `null`. */
   readonly overlayPair: readonly [number, number] | null
   /** Curtain-wipe split percentage (`0` to `100`). */
-  readonly wipe: number
+  readonly wipe: ReadonlySignal<number>
   /** Onion-skin opacity percentage (`0` to `100`). */
-  readonly opacity: number
+  readonly opacity: ReadonlySignal<number>
   readonly pinsHidden: boolean
   readonly helpOpen: boolean
   /** The draft in each place, as the screen shows it now. */
@@ -134,8 +135,9 @@ export function useStand({ count, page, tall, chosen }: {
   const [{ outer, width, height }, setSize] = useState({ outer: 0, width: 0, height: 0 })
   const [viewChoice, setViewChoice] = useState<ViewMode>('beside')
   const [zoom, setZoom] = useState<ZoomMode>('fit')
-  const [wipe, setWipeState] = useState(DEFAULT_WIPE)
-  const [opacity, setOpacityState] = useState(DEFAULT_OPACITY)
+  // Only the curtain and its controls follow continuous slider input.
+  const wipe = useSignal(DEFAULT_WIPE)
+  const opacity = useSignal(DEFAULT_OPACITY)
   const [pinsHidden, setPinsHidden] = useState(false)
   const [helpOpen, setHelpOpen] = useState(false)
   const [lying, setLying] = useState<Lying>(() => asDrawn(count))
@@ -178,7 +180,10 @@ export function useStand({ count, page, tall, chosen }: {
   useLayoutEffect(() => {
     const node = stage.current
     if (node === null) return
-    const measure = () => setSize({ outer: node.offsetWidth, width: node.clientWidth, height: node.clientHeight })
+    const measure = () => {
+      const outer = node.offsetWidth, width = node.clientWidth, height = node.clientHeight
+      setSize(was => was.outer === outer && was.width === width && was.height === height ? was : { outer, width, height })
+    }
     measure()
     const watcher = new ResizeObserver(measure)
     watcher.observe(node)
@@ -216,8 +221,9 @@ export function useStand({ count, page, tall, chosen }: {
     const node = stage.current
     const was = drawn.current
     drawn.current = tall * scale
-    const head = node?.querySelector<HTMLElement>('.db-lying')?.offsetTop
-    if (node === null || head === undefined || was <= 0 || was === drawn.current || top.current <= head) return
+    if (node === null || was <= 0 || was === drawn.current || top.current === 0) return
+    const head = node.querySelector<HTMLElement>('.db-lying')?.offsetTop
+    if (head === undefined || top.current <= head) return
     node.scrollTop = head + (top.current - head) * (drawn.current / was)
   }, [tall, scale])
 
@@ -250,8 +256,8 @@ export function useStand({ count, page, tall, chosen }: {
   }
   const stepZoomIn = () => setZoom(current => zoomIn(current, fitScale))
   const stepZoomOut = () => setZoom(current => zoomOut(current, fitScale))
-  const setWipe = (percent: number) => setWipeState(clampPercent(percent))
-  const setOpacity = (percent: number) => setOpacityState(clampPercent(percent))
+  const setWipe = (percent: number) => { wipe.value = clampPercent(percent) }
+  const setOpacity = (percent: number) => { opacity.value = clampPercent(percent) }
   const swapOverlay = () => { if (count >= 2) setLying(was => swapped(was, 0, 1)) }
   const togglePins = () => setPinsHidden(hidden => !hidden)
   const toggleHelp = () => setHelpOpen(open => !open)

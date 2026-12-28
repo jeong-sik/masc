@@ -7,7 +7,7 @@ import { designBoardPath, designQuestionLink, designStoryLink, entityPath, ROUTE
 import { navigate } from '../../routes/router'
 import type { Card, Round } from './design-answers'
 import type { Board } from './design-board'
-import { faceOf, frameLike, framesOf, picturesIn, shotOf } from './design-frames'
+import { faceOf, frameLike, framesOf, shotOf } from './design-frames'
 import { Leaf, useNear, useTable } from './design-leaf'
 import { DesignStart } from './design-start'
 import { troubleIn } from './design-store'
@@ -104,11 +104,7 @@ export function DesignWaiting({ board }: { board: Board }) {
   useEffect(() => store.watchFront(), [store])
   const hasItems = waiting.length > 0 || designs.length > 0
   const filtered = filterWaiting(waiting, designs, cards, query, filter)
-  const near = useNear(table, [
-    ...filtered.waiting.flatMap(round => picturesIn(round, [firstFrame(round)])),
-    ...filtered.designs.flatMap(({ last }) => faceOf(last)?.picture ?? []),
-  ])
-  useEffect(() => shelf.want(near), [shelf, near.join()])
+  useNear(table, shelf)
   const activeFilter = query.trim() !== '' || filter !== 'all'
   const counts: Readonly<Record<WaitingFilter, number>> = {
     all: new Set([...designs.map(card => card.design), ...waiting.map(round => round.design)]).size,

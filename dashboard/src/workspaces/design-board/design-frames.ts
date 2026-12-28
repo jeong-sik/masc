@@ -41,7 +41,3 @@ export function whyNoPicture({ state, why = '' }: Draft): string | null {
     case 'not_drawn': return `그리지 못했습니다. ${why}`
   }
 }
-
-/** The pictures of these frames, all drafts of one frame before those of the next. */
-export const picturesIn = (lot: Lot, frames: readonly (Frame | undefined)[]): readonly string[] =>
-  frames.flatMap(frame => lot.order.flatMap(draft => (frame && shotOf(lot, draft, frame.name)?.picture) ?? []))

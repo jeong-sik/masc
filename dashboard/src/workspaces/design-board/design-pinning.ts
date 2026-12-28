@@ -104,7 +104,7 @@ function PinInHand({ shot, scale, at, onMove, measured }: {
 }) {
   const pin = useRef<HTMLButtonElement>(null)
   /** How far from the place the finger took it. */
-  const grip = useRef({ left: 0, top: 0 })
+  const grip = useRef<{ id: number; left: number; top: number } | null>(null)
   useEffect(() => {
     pin.current?.focus({ preventScroll: true })
   }, [at.x, at.y])
@@ -112,22 +112,47 @@ function PinInHand({ shot, scale, at, onMove, measured }: {
     // The beam has grown for the words, and may cover the place.
     pin.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }, [at.x, at.y, measured])
-  const page = () => pin.current!.parentElement!.getBoundingClientRect()
+  // Only the drop changes the inspected point. Moving the pin itself must
+  // not resize the inspector, scroll the page or enqueue worker requests.
+  const target = (event: PointerEvent<HTMLButtonElement>) => {
+    const held = grip.current
+    const box = event.currentTarget.parentElement?.getBoundingClientRect()
+    return box && held?.id === event.pointerId
+      ? placeOn(shot, box, event.clientX - held.left, event.clientY - held.top) : null
+  }
+  const release = (event: PointerEvent<HTMLButtonElement>) => {
+    if (grip.current?.id !== event.pointerId) return
+    event.currentTarget.style.transform = ''
+    grip.current = null
+  }
   return html`
     <button
       ref=${pin} type="button" className="db-pin" data-in-hand="true" aria-label="핀. 화살표 키로 옮기고 엔터로 말을 고릅니다"
       style=${{ left: at.x * scale, top: at.y * scale }}
       onPointerDown=${(event: PointerEvent<HTMLButtonElement>) => {
-        if (event.button !== 0) return
-        const box = page()
-        grip.current = { left: event.clientX - box.left - at.x * scale, top: event.clientY - box.top - at.y * scale }
+        if (event.button !== 0 || grip.current) return
+        const box = event.currentTarget.parentElement?.getBoundingClientRect()
+        if (!box?.width || !box.height) return
+        grip.current = {
+          id: event.pointerId,
+          left: event.clientX - box.left - at.x * box.width / shot.width,
+          top: event.clientY - box.top - at.y * box.height / shot.height,
+        }
         event.currentTarget.setPointerCapture(event.pointerId)
       }}
       onPointerMove=${(event: PointerEvent<HTMLButtonElement>) => {
-        if (!event.currentTarget.hasPointerCapture(event.pointerId)) return
-        const to = placeOn(shot, page(), event.clientX - grip.current.left, event.clientY - grip.current.top)
-        if (to !== null) onMove(to)
+        if (grip.current?.id !== event.pointerId) return
+        const to = target(event)
+        if (to) event.currentTarget.style.transform = `translate(${(to.x - at.x) * scale}px, ${(to.y - at.y) * scale}px)`
       }}
+      onPointerUp=${(event: PointerEvent<HTMLButtonElement>) => {
+        if (grip.current?.id !== event.pointerId) return
+        const to = target(event)
+        release(event)
+        if (to && (to.x !== at.x || to.y !== at.y)) onMove(to)
+      }}
+      onPointerCancel=${release}
+      onLostPointerCapture=${release}
       onKeyDown=${(event: KeyboardEvent<HTMLButtonElement>) => {
         const move = MOVES[event.key]
         if (move === undefined && event.key !== 'Enter') return

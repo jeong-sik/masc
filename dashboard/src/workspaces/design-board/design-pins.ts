@@ -2,7 +2,7 @@
  *  known to have it, this browser keeps it for that person alone (`Board.marksScope`): it is sent once more by itself, and
  *  must not go out as the word of whoever signs in next. */
 
-import { signal, type Signal } from '@preact/signals-react'
+import { computed, signal, type ReadonlySignal, type Signal } from '@preact/signals-react'
 import { readPersistedValue } from '../../lib/persisted-ui-signal'
 import { readWord, type Pin, type Word } from './design-answers'
 import type { Line } from './design-line'
@@ -109,12 +109,30 @@ export function openPins(scope: string, line: Line, store: DesignStore): Pins {
     return false
   }
 
+  // A pointer move or zoom does not change the server pins or the pending
+  // copies. Share this projection across the stage, history and revision form.
+  const byDesign = new Map<string, ReadonlySignal<readonly Left[]>>()
   function wordsOf(design: string): readonly Left[] {
+    let words = byDesign.get(design)
+    if (!words) {
+      words = computed(() => collect(design))
+      byDesign.set(design, words)
+    }
+    return words.value
+  }
+
+  function collect(design: string): readonly Left[] {
     const known = store.design(design).value
     const words = new Map<string, Left>()
-    for (const { word, way } of goingOf(design).value) words.set(keyOf(word), { ...word, key: keyOf(word), way })
+    for (const { word, way } of goingOf(design).value) {
+      const key = keyOf(word)
+      words.set(key, { ...word, key, way })
+    }
     if (known.kind !== 'known') return [...words.values()]
-    for (const pin of known.value.pins) words.set(keyOf(pin), { ...wordOf(pin), key: keyOf(pin), way: { kind: 'kept', pin } })
+    for (const pin of known.value.pins) {
+      const key = keyOf(pin)
+      words.set(key, { ...wordOf(pin), key, way: { kind: 'kept', pin } })
+    }
     return [...words.values()]
   }
 

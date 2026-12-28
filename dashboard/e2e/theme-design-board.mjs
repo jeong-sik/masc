@@ -392,6 +392,7 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
     }
     await properties.getByRole('button', { name: heading.reads, pressed: true }).waitFor()
     const drop = inspections.at(-1)
+    assert.equal(inspections.length - start, 1, 'Only the drop should issue an inspection')
     assert(Math.abs(drop.x - inspections[start - 1].x - distance / scale) < 2)
     console.info('DESIGN_PIN', JSON.stringify({ reads: inspections.length - start, x: drop.x, y: drop.y }))
     await press('그만두기')

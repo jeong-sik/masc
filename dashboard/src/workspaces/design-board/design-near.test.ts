@@ -59,7 +59,7 @@ afterEach(() => {
 
 let count = 0
 
-function watchCards() {
+function watchCards(table: HTMLElement) {
   const observed = new Set<Element>()
   type Change = Pick<IntersectionObserverEntry, 'target' | 'isIntersecting'>
   let notify: (changes: Change[]) => void
@@ -69,7 +69,16 @@ function watchCards() {
     unobserve(card: Element) { observed.delete(card) }
     disconnect() { observed.clear() }
   })
-  return { observed, notify: (changes: Change[]) => act(() => notify(changes)) }
+  const active = new Set<readonly unknown[]>()
+  const shelf: Pick<Shelf, 'want'> = {
+    want(files) {
+      active.add(files)
+      return () => { active.delete(files) }
+    },
+  }
+  const ref = { current: table }
+  const { unmount } = renderHook(() => useNear(ref, shelf))
+  return { observed, notify: (changes: Change[]) => act(() => notify(changes)), unmount, wanted: () => [...active].flat() }
 }
 
 it('drops work that scrolled away, keeping a shared picture until both cards leave', () => {
@@ -81,20 +90,19 @@ it('drops work that scrolled away, keeping a shared picture until both cards lea
     table.append(card)
     return card
   })
-  const { observed, notify } = watchCards()
-  const ref = { current: table }
-  const { result, unmount } = renderHook(() => useNear(ref, shas))
+  const { observed, notify, unmount, wanted } = watchCards(table)
   expect([...observed]).toEqual(cards)
-  expect(result.current).toEqual([])
+  expect(wanted()).toEqual([])
   notify(cards.map(target => ({ target, isIntersecting: true })))
-  expect(result.current).toEqual(['a', 'b'])
+  expect(wanted()).toEqual(['a', 'b'])
   notify([{ target: cards[0]!, isIntersecting: false }])
-  expect(result.current).toEqual(['a', 'b'])
+  expect(wanted()).toEqual(['b', 'a'])
   notify([{ target: cards[2]!, isIntersecting: false }])
-  expect(result.current).toEqual(['b'])
+  expect(wanted()).toEqual(['b'])
   notify([{ target: cards[0]!, isIntersecting: true }])
-  expect(result.current).toEqual(['a', 'b'])
+  expect(wanted()).toEqual(['a', 'b'])
   unmount()
+  expect(wanted()).toEqual([])
   expect(observed.size).toBe(0)
 })
 
@@ -110,21 +118,21 @@ it('follows a replacement card even when the picture list does not change', asyn
   const first = card()
   const next = card()
   table.append(first.link)
-  const { observed, notify } = watchCards()
-  const ref = { current: table }
-  const { result, rerender, unmount } = renderHook(() => useNear(ref, ['same-picture']))
+  const { observed, notify, unmount, wanted } = watchCards(table)
   expect([...observed]).toEqual([first.leaf])
   table.replaceChildren(next.link)
-  rerender()
   await waitFor(() => expect([...observed]).toEqual([next.leaf]))
   notify([{ target: first.leaf, isIntersecting: true }])
-  expect(result.current).toEqual([])
+  expect(wanted()).toEqual([])
   notify([{ target: next.leaf, isIntersecting: true }])
-  expect(result.current).toEqual(['same-picture'])
+  expect(wanted()).toEqual(['same-picture'])
+  next.leaf.dataset.sha = 'new-picture'
+  await waitFor(() => expect(wanted()).toEqual(['new-picture']))
   table.replaceChildren(first.link)
-  await waitFor(() => expect(result.current).toEqual([]))
+  await waitFor(() => expect(wanted()).toEqual([]))
   expect([...observed]).toEqual([first.leaf])
   unmount()
+  expect(wanted()).toEqual([])
   expect(observed.size).toBe(0)
 })
 

@@ -319,6 +319,31 @@ it('reads the picture behind a shuffled choice, highlights its parents and keeps
   expect(studio.answers).toHaveLength(0)
 })
 
+it('previews a pin locally, abandons a cancelled drag and inspects only the final drop', async () => {
+  const readings = openDraft()
+  await press('그림에 말 남기기')
+  await screen.findByRole('region', { name: '요소 속성' })
+  const pin = screen.getByRole('button', { name: /핀. 화살표/ })
+  const sheet = pin.parentElement!
+  vi.spyOn(sheet, 'getBoundingClientRect').mockReturnValue(new DOMRect(100, -100, 195, 450))
+  pin.setPointerCapture = vi.fn()
+  const start = { pointerId: 7, button: 0, clientX: 200, clientY: 160 }
+  fireEvent.pointerDown(pin, start)
+  fireEvent.pointerMove(pin, { ...start, clientX: 240 })
+  fireEvent.pointerCancel(pin, start)
+  fireEvent.pointerUp(pin, { ...start, clientX: 240 })
+  fireEvent.pointerDown(pin, start)
+  fireEvent.pointerMove(pin, { ...start, clientY: 180 })
+  fireEvent.pointerUp(pin, { ...start, pointerId: 8, clientY: 190 })
+  fireEvent.pointerMove(pin, { ...start, clientY: 200 })
+  fireEvent.pointerUp(pin, { ...start, clientX: 205, clientY: 170 })
+  await waitFor(() => expect(readings).toMatchObject([
+    { action: { x: 195, y: 550 } }, { action: { x: 205, y: 570 } },
+  ]))
+  await press('더 크게')
+  await waitFor(() => expect(sentPins()).toMatchObject([{ draft: 4, frame: '390', x: 205, y: 570 }]))
+})
+
 it('does not show a late answer for the previous spot or send superseded moves to the worker', async () => {
   let finish!: (response: Response) => void
   const readings: unknown[] = []

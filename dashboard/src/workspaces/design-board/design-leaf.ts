@@ -1,6 +1,6 @@
 /** A draft where it is small: one leaf of a bundle, or a sheet of its own. */
 
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { useEffect, useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react'
 import { html } from '../../lib/html'
 import type { Shot } from './design-answers'
 import type { Shelf } from './design-pictures'
@@ -28,51 +28,72 @@ export function useTable(name: string) {
   return { table, onScroll() { if (table.current !== null) places.set(name, table.current.scrollTop) } }
 }
 
-/** Which of these pictures the person has come near to, by less than a screen. */
-export function useNear(table: RefObject<HTMLElement | null>, shas: readonly string[]): readonly string[] {
-  const [near, setNear] = useState<ReadonlySet<string>>(new Set())
-  const all = shas.join()
+/** Scrolling changes the worker's queue, not the list of cards. The leaves
+ *  subscribe to their own picture, so a finished download paints just its copies. */
+export function useNear(table: RefObject<HTMLElement | null>, shelf: Pick<Shelf, 'want'>): void {
   useEffect(() => {
     const root = table.current
     if (!root) return
-    // A round and a design card can show the same picture. Stop asking for
-    // its remaining pieces only when the last visible copy has left.
-    const visible = new Map<Element, string>()
+    const visible = new Set<Element>()
+    let wanted: readonly string[] = []
+    let drop: (() => void) | undefined
     let active = true
-    const watcher = new IntersectionObserver((entries) => {
+    const update = () => {
+      // An earlier leaf can come back above a later one. Only order the
+      // nearby elements, without measuring them or walking the whole table.
+      const ordered = [...visible].sort((a, b) =>
+        a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1)
+      const next = [...new Set(ordered.flatMap(leaf => leaf.getAttribute('data-sha') ?? []))]
+      if (next.length === wanted.length && next.every((sha, i) => sha === wanted[i])) return
+      drop?.()
+      wanted = next
+      drop = next.length ? shelf.want(next) : undefined
+    }
+    const watcher = new IntersectionObserver(entries => {
       if (!active) return
       for (const { target, isIntersecting } of entries) {
-        if (!root.contains(target)) continue
-        const sha = target.getAttribute('data-sha')
-        if (isIntersecting && sha) visible.set(target, sha)
+        if (isIntersecting && root.contains(target) && target.hasAttribute('data-sha')) visible.add(target)
         else visible.delete(target)
       }
-      setNear(new Set(visible.values()))
+      update()
     }, { root, rootMargin: '100% 0px' })
-    // A filter can replace a keyed card with a different one carrying the
-    // same picture. IntersectionObserver follows the element, not its SHA.
     const leaves = (node: Node, visit: (leaf: Element) => void) => {
       if (!(node instanceof Element)) return
       if (node.hasAttribute('data-sha')) visit(node)
       for (const child of node.querySelectorAll('[data-sha]')) visit(child)
     }
     const watch = (leaf: Element) => watcher.observe(leaf)
-    const replacements = new MutationObserver(changes => {
+    // Filtering can replace a card with one showing the same picture.
+    // Conversely a new draft can replace the picture on the very same card.
+    const changes = new MutationObserver(records => {
+      if (!active) return
       let changed = false
       const forget = (leaf: Element) => {
-        if (root.contains(leaf)) return
         watcher.unobserve(leaf)
         if (visible.delete(leaf)) changed = true
       }
-      for (const change of changes) {
-        for (const node of change.removedNodes) leaves(node, forget)
-        for (const node of change.addedNodes) if (root.contains(node)) leaves(node, watch)
+      for (const record of records) {
+        if (record.type === 'attributes' && record.target instanceof Element) {
+          const leaf = record.target
+          if (!root.contains(leaf) || !leaf.hasAttribute('data-sha')) forget(leaf)
+          else if (visible.has(leaf)) changed = true
+          else watch(leaf)
+        }
+        for (const node of record.removedNodes) leaves(node, leaf => {
+          if (!root.contains(leaf)) forget(leaf)
+          else if (visible.has(leaf)) changed = true
+        })
+        for (const node of record.addedNodes) if (root.contains(node)) leaves(node, watch)
       }
-      if (changed) setNear(new Set(visible.values()))
+      if (changed) update()
     })
-    replacements.observe(root, { childList: true, subtree: true })
+    changes.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-sha'] })
     leaves(root, watch)
-    return () => { active = false; replacements.disconnect(); watcher.disconnect() }
-  }, [table, all])
-  return [...new Set(shas.filter(sha => near.has(sha)))]
+    return () => {
+      active = false
+      changes.disconnect()
+      watcher.disconnect()
+      drop?.()
+    }
+  }, [table, shelf])
 }

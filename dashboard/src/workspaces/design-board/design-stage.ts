@@ -88,8 +88,8 @@ function Earlier({ shelf, shot, scale }: { shelf: Shelf; shot: Shot; scale: numb
 }
 
 /** Comparison sheet laid directly over the primary sheet at the same scale, clipped by curtain wipe and opacity. */
-function OverlayLayer({ shelf, sheet, scale, wipe, opacity }: {
-  shelf: Shelf; sheet: Sheet; scale: number; wipe: number; opacity: number
+function OverlayLayer({ shelf, sheet, scale, stand }: {
+  shelf: Shelf; sheet: Sheet; scale: number; stand: Stand
 }) {
   let width: number
   let height: number
@@ -110,17 +110,23 @@ function OverlayLayer({ shelf, sheet, scale, wipe, opacity }: {
           <${Near} key=${sheet.shot.picture} shelf=${shelf} page=${sheet.page} shot=${sheet.shot} scale=${scale} />`}`
     }
   }
+  return html`<${Curtain} stand=${stand} width=${width * scale} height=${height * scale}>${content}<//>`
+}
+
+function Curtain({ stand, width, height, children }: {
+  stand: Stand; width: number; height: number; children: ReactNode
+}) {
+  const wipe = stand.wipe.value
   return html`
     <div
       className="db-overlay-layer" aria-hidden="true"
       style=${{
-        width: width * scale,
-        height: height * scale,
+        width, height,
         clipPath: `inset(0 ${100 - wipe}% 0 0)`,
-        opacity: opacity / 100,
+        opacity: stand.opacity.value / 100,
       }}
-    >${content}</div>
-    ${wipe > 0 && wipe < 100 && html`<i className="db-curtain-line" aria-hidden="true" style=${{ left: (width * scale * wipe) / 100 }} />`}`
+    >${children}</div>
+    ${wipe > 0 && wipe < 100 && html`<i className="db-curtain-line" aria-hidden="true" style=${{ left: (width * wipe) / 100 }} />`}`
 }
 
 /** Curtain-wipe and onion-skin controls shown while overlay comparison mode is active. */
@@ -129,16 +135,16 @@ function OverlayControls({ stand, compare, primary }: { stand: Stand; compare: S
     <div className="db-overlay-bar" role="group" aria-label="겹쳐 비교 조절">
       <span className="db-overlay-names">${compare.name} 위 · ${primary.name} 아래</span>
       <label className="db-overlay-slider">
-        <span>커튼 <b>${stand.wipe}%</b></span>
+        <span>커튼 <b>${stand.wipe.value}%</b></span>
         <input
-          type="range" min="0" max="100" value=${stand.wipe} aria-label="커튼 분할"
+          type="range" min="0" max="100" value=${stand.wipe.value} aria-label="커튼 분할"
           onChange=${({ currentTarget }: ChangeEvent<HTMLInputElement>) => stand.setWipe(Number(currentTarget.value))}
         />
       </label>
       <label className="db-overlay-slider">
-        <span>투명도 <b>${stand.opacity}%</b></span>
+        <span>투명도 <b>${stand.opacity.value}%</b></span>
         <input
-          type="range" min="0" max="100" value=${stand.opacity} aria-label="겹침 투명도"
+          type="range" min="0" max="100" value=${stand.opacity.value} aria-label="겹침 투명도"
           onChange=${({ currentTarget }: ChangeEvent<HTMLInputElement>) => stand.setOpacity(Number(currentTarget.value))}
         />
       </label>
@@ -193,13 +199,13 @@ function Pane({ shelf, sheet, paneWidth, left, inert, stand, pinning, overlay, c
               }}
             />
             ${overlay !== undefined && html`
-              <${OverlayLayer} shelf=${shelf} sheet=${overlay} scale=${scale} wipe=${stand.wipe} opacity=${stand.opacity} />`}
+              <${OverlayLayer} shelf=${shelf} sheet=${overlay} scale=${scale} stand=${stand} />`}
             ${before !== undefined && html`
               ${before.words.some(({ key }) => key === held) && html`<${Earlier} shelf=${shelf} shot=${before.shot} scale=${scale} />`}
               <${EarlierWords} words=${before.words} shot=${shot} scale=${scale} onHold=${hold} />`}
             <${DesignPins} pinning=${pinning} draft=${draft} shot=${shot} scale=${scale} />`}
             ${draft === null && overlay !== undefined && html`
-              <${OverlayLayer} shelf=${shelf} sheet=${overlay} scale=${scale} wipe=${stand.wipe} opacity=${stand.opacity} />`}
+              <${OverlayLayer} shelf=${shelf} sheet=${overlay} scale=${scale} stand=${stand} />`}
           </div>`}
       <div className="db-foot">${children}</div>
     </figure>`

@@ -28,6 +28,7 @@ export interface FakeComment extends Entry {
 
 export interface FakePost extends Entry {
   readonly postId: string
+  readonly visibility: 'INTERNAL' | 'DIRECT' | 'PUBLIC' | 'UNLISTED'
   readonly title: string
   readonly body: string
   readonly hearth: string | null
@@ -60,6 +61,7 @@ export const fakeComment = (commentId: string, over: Partial<FakeComment> = {}):
 export const fakePost = (postId: string, over: Partial<FakePost> = {}): FakePost => ({
   ...entry(),
   postId,
+  visibility: 'INTERNAL',
   title: `Title of ${postId}`,
   body: `Body of ${postId}`,
   hearth: null,
@@ -108,6 +110,7 @@ export function fakeBoard(posts: readonly FakePost[]) {
     /** Every write is refused with this. */
     refusal: null as string | null,
     unresolvedRecipients: [] as readonly string[],
+    directRecipients: [] as readonly string[],
     asked: [] as { readonly operation: string; readonly variables: Fields }[],
     faults: [] as string[],
     /** Answers one operation in the Board's place. `answer` gives what the Board would have said. */
@@ -161,7 +164,7 @@ export function fakeBoard(posts: readonly FakePost[]) {
     __typename: 'BoardPost',
     id: nodeId('BoardPost', post.postId),
     authorRevision: revision(post),
-    visibility: 'INTERNAL',
+    visibility: post.visibility,
     origin: post.turnRef === null ? null : { turnRef: post.turnRef },
     updatedAt: seconds(post.createdAtIso),
     updatedAtIso: post.createdAtIso,
@@ -199,6 +202,21 @@ export function fakeBoard(posts: readonly FakePost[]) {
     post.authorChanges++
     return { __typename: 'BoardEntryWritten', entry: postNode(post) }
   })
+  const createPost = (input: Fields, visibility: 'DIRECT' | 'INTERNAL') => write(input, () => {
+    const targets = board.directRecipients
+    const confirmed = input.confirmedTargets
+    if (visibility === 'DIRECT' && (!Array.isArray(confirmed) || targets.length === 0
+      || targets.length !== confirmed.length || targets.some((name, index) => name !== confirmed[index]))) {
+      return { __typename: 'BoardWriteFailed', detail: 'recipient list changed' }
+    }
+    const post = fakePost(`p-new-${board.posts.length}`, {
+      author: 'operator', title: String(input.title), body: String(input.body), visibility,
+      audience: visibility === 'DIRECT' ? { __typename: 'BoardAudienceTargets', targets } : null,
+      hearth: typeof input.hearth === 'string' ? input.hearth : null,
+    })
+    board.posts.unshift(post)
+    return { __typename: 'BoardPostCreated', post: postNode(post) }
+  })
   const root = {
     boardPosts: (asked: Fields) => ({
       ...connection(
@@ -232,14 +250,11 @@ export function fakeBoard(posts: readonly FakePost[]) {
       return row
     }),
     node: ({ id }: { id: string }) => entryById(id)?.node() ?? null,
-    createBoardPost: ({ input }: Input) => write(input, () => {
-      const post = fakePost(`p-new-${board.posts.length}`, {
-        author: 'operator', title: String(input.title), body: String(input.body),
-        hearth: typeof input.hearth === 'string' ? input.hearth : null,
-      })
-      board.posts.unshift(post)
-      return { __typename: 'BoardPostCreated', post: postNode(post) }
-    }),
+    boardDirectRecipients: () => board.directRecipients.length === 0
+      ? { __typename: 'BoardDirectRecipientsUnavailable', detail: 'no registered recipients' }
+      : { __typename: 'BoardAudienceTargets', targets: board.directRecipients },
+    createDirectBoardPost: ({ input }: Input) => createPost(input, 'DIRECT'),
+    createBoardPost: ({ input }: Input) => createPost(input, 'INTERNAL'),
     editBoardPost: ({ input }: Input) => write(postById(input.postId), (post) => {
       if (input.expectedAuthorRevision !== revision(post)) return { __typename: 'BoardWriteFailed', detail: 'post changed' }
       const edited = {

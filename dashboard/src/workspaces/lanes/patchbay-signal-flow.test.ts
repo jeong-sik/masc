@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { computeCableGeometry } from './patchbay-cables-svg'
 import type { PatchbayCable } from '../../patchbay/patchbay-model'
 import { traceCablePulse, traceSignalFlow } from './patchbay-signal-flow'
-import { makeFixtureSnapshot, makeUtilities } from './patchbay-snapshot.test-fixture'
+import { makeUtilities } from '../../patchbay/patchbay-model.test-fixture'
+import { makeFixtureSnapshot } from './patchbay-snapshot.test-fixture'
 
 describe('patchbay-signal-flow & catenary geometry', () => {
   it('traces multi-hop waves across utilities and terminates safely on feedback cycles', () => {

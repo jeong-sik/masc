@@ -279,7 +279,7 @@ function credits({ host, tree, apply }) {
 export const inspectorTabs = { effects: '주법', notes: '음표', performance: '발음', drums: '드럼 믹스',
   measures: '마디', notation: '기보', chord: '코드',
   scale: '음계도', text: '가사 · 템포', track: '트랙', transpose: '이조 · 조율', song: '곡' }
-export function gpInspector(host, page, { tree, score, archiveId, id: revision }, pos, apply, { engine, zip, stringCursor, live = apply } = {}) {
+export function gpInspector(host, page, { tree, score, archiveId, id: revision }, pos, apply, { engine, zip, stringCursor, live = apply, previewString } = {}) {
   const place = gpPlace(tree, score, pos)
   const render = { effects, notes: rhythmTools, measures: measureTools, text: annotations,
     performance(context) {
@@ -293,7 +293,7 @@ export function gpInspector(host, page, { tree, score, archiveId, id: revision }
   const focusKey = host.contains(focused) && (focused.dataset.gpAction ?? focused.dataset.gpField)
   host.replaceChildren()
   render[page]({ host, tree, score, revision, diagramSession: diagramSession(host, tree, archiveId),
-    place, pos, apply, live, engine, zip, stringCursor })
+    place, pos, apply, live, engine, zip, stringCursor, previewString })
   if (focusKey) host.querySelector('[data-gp-action="' + focusKey + '"], [data-gp-field="' + focusKey + '"]')?.focus({ preventScroll: true })
   host.scrollTop = previous
 }

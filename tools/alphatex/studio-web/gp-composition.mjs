@@ -6,7 +6,7 @@ import { isBeatRange, passageName, selectionKey } from './gp-beat-selection.mjs'
 import { writtenRange } from './gp-composition-range.mjs'
 import { soundingBars, writtenHarmony } from './gp-written-harmony.mjs'
 import { selectedStaff, writtenInstrument } from './gp-transpose-instrument.mjs'
-import { integer } from './gp-tree.mjs'
+import { integer, sameGpXml } from './gp-tree.mjs'
 import { drumChannel } from './harmony.mjs'
 import { busyPitches, meets } from './note-edits.mjs'
 import { fretAt } from './score-fingering.mjs'
@@ -170,7 +170,7 @@ function project(current) {
       archiveId, revision, pitch, tick, move,
       change(draft, original) {
         // Lead-in audition uses a separate archive of these same bytes.
-        if (original !== score && !draft.doc.isEqualNode(tree.doc))
+        if (original !== score && !sameGpXml(draft.doc, tree.doc))
           throw new Error('악보가 바뀌었습니다. 후보 음을 다시 선택하세요.')
         const verify = edit.change(draft, original)
         return reopened => {

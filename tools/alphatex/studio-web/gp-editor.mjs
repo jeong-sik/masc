@@ -10,6 +10,10 @@ import { exportMusicXml } from './musicxml-export.mjs'
 import { gpInspector, inspectorTabs } from './gp-inspector.mjs'
 import { showDiagrams } from './gp-scale-panel.mjs'
 import { pendingLyrics } from './gp-lyrics-panel.mjs'
+import { pendingTuning } from './gp-tuning-panel.mjs'
+import { compositionAudition } from './composition-audition.mjs'
+import { writtenNote } from './gp-composition-audition.mjs'
+import { writtenMusic } from './gp-composition.mjs'
 import { pendingDiagrams } from './gp-diagram-drafts.mjs'
 import { pendingPerformance } from './gp-performance-panel.mjs'
 import { pendingDrumMix } from './gp-drum-mix.mjs'
@@ -118,6 +122,9 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
   const rememberCursor = () => positions.set(archive.current.id, { ...pos, inputString: entry.state().string, unit: ui.unit.value })
   const repeatLabel = () => isBeatRange(pos) ? '선택 박 반복' : pos?.anchor !== pos?.bar ? '구간 반복' : '마디 반복'
   const commitInput = () => !pending && entry.commit()
+  const stringPlayer = compositionAudition(bridge, {
+    pause: () => stop(), status: (message, prior) => report(message, false, prior), failed: fail,
+  })
   const panels = workspacePanels(dialog, ui, {
     commit: commitInput, exitFocus: screen.exitFocus,
     paletteShown: updatePalette,
@@ -125,6 +132,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
       if (!visible) {
         soundDesk?.detach()
         composer?.stop()
+        stringPlayer.stop()
         updateComposer()
         updateInstrument()
       } else if (pos) inspect()
@@ -145,6 +153,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     stopPreview() {
       composer?.stop()
       instruments?.stop()
+      stringPlayer.stop()
     },
     mastering: () => mastering, repeatLabel, rangeOf: writtenRange, fail,
     highlight(index, tick, lookup) {
@@ -154,6 +163,18 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     },
   })
   const stop = rehearsal.stop
+  function previewString(pitch) {
+    if (!active() || pending || !selected() || page !== 'transpose') return
+    const snapshot = archive.current, at = pos
+    try {
+      const state = writtenMusic(snapshot).state(at)
+      stringPlayer.listen(() => {
+        if (!active() || archive.current !== snapshot || pos !== at || page !== 'transpose' || ui.inspector.hidden)
+          throw new Error('조율을 미리 듣던 위치가 바뀌었습니다.')
+        return writtenNote(snapshot, at, { pitch, tick: state.entry.tick }, state, archive)
+      }, '개방현 미리 듣는 중')
+    } catch (error) { fail(error) }
+  }
   function fail(error) {
     if (!active()) return
     stop()
@@ -196,6 +217,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     instruments.update({ position: pos, visible, busy: !!entry.state().digits, playing: rehearsal.playing })
   }
   function inspect() {
+    stringPlayer.stop()
     for (const node of ui.tabs.children) node.setAttribute('aria-pressed', String(node.dataset.panel === page))
     ui.span.setAttribute('aria-pressed', String(selected() && (pos.bar !== pos.anchor || isBeatRange(pos))))
     ui.span.textContent = !selected() ? '선택 없음' : pos.bar === pos.anchor && !isBeatRange(pos) ? '구간 선택' : passageName(pos)
@@ -240,7 +262,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     if (page === 'view') return screen.draw(ui.tools)
     if (page === 'range') return selection.draw(ui.tools)
     if (page === 'passage') return passage.draw(ui.tools)
-    gpInspector(ui.tools, page, archive.current, pos, apply, { engine, zip, stringCursor: entry.state().string, live: mix })
+    gpInspector(ui.tools, page, archive.current, pos, apply, { engine, zip, stringCursor: entry.state().string, live: mix, previewString })
   }
   function clear() {
     if (pending || !selected()) return false
@@ -449,6 +471,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     entry.cancel()
     palette.destroy()
     instruments?.destroy()
+    stringPlayer.close()
     composer?.destroy()
     soundDesk?.destroy()
     panels.destroy()
@@ -464,7 +487,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
   }
   function hasDrafts() {
     const { tree } = archive.current
-    return pendingLyrics(ui.tools, tree) || pendingDiagrams(ui.tools, tree) ||
+    return pendingTuning(ui.tools, tree) || pendingLyrics(ui.tools, tree) || pendingDiagrams(ui.tools, tree) ||
       pendingPerformance(ui.tools, tree) || pendingDrumMix(ui.tools, tree) || pendingInterpretation(ui.tools, tree)
   }
   function leave() {

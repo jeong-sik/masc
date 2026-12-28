@@ -4,7 +4,7 @@ import { importer } from '@coderline/alphatab'
 import { strFromU8, unzipSync } from 'fflate'
 import { checkInstrumentEntry } from './theme-music-instruments.mjs'
 import { checkTrackNotation } from './theme-music-notation.mjs'
-import { checkTransposition } from './theme-music-transpose.mjs'
+import { checkTransposition, checkTuning } from './theme-music-transpose.mjs'
 import { scalePath } from '../../tools/alphatex/studio-web/gp-scale-data.mjs'
 import { checkReferences } from './theme-music-comparison.mjs'
 import { checkDesign } from './theme-music-design.mjs'
@@ -129,6 +129,7 @@ export async function checkEngraving(page, app, studio, dialog, pick, action, co
   await checkTrackNotation(page, app, studio, dialog, pick, action, control, download, directory, size)
   await checkDesign(page, studio, dialog, pick, download, directory, size)
   await checkConcert(page, studio, dialog, pick, action, control, download, directory, size)
+  await checkTuning(page, app, dialog, pick, action, control, download, directory, size)
   await checkStylesheet(page, studio, dialog, pick, download, directory, size)
   await ensemble(page, app, dialog, pick, action, control, directory, size)
   await checkInstrumentEntry(page, dialog, pick, download, directory, size)

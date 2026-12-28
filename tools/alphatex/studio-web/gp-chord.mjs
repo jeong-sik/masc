@@ -1,4 +1,4 @@
-import { append, attr, child, children, field, gpPlace, one, property, textOf } from './gp-tree.mjs'
+import { append, attr, child, children, field, gpPlace, one, property, sameGpXml, textOf } from './gp-tree.mjs'
 import { checkedDiagram, diagramInstrument, fingerNames, fretRows, notesFor } from './gp-chord-shape.mjs'
 import { checkVoices, rhythm } from './gp-voice-assist-check.mjs'
 
@@ -132,7 +132,7 @@ function retire(place, pos, source, archiveId, selected) {
   for (const bar of place.staff.bars) for (const voice of bar.voices) {
     if (voice.beats.some(beat => beat !== source && beat.chordId === id && !selected?.has(beat))) return false
   }
-  for (const mirror of entry(owner, workingSet)) if (mirror.isEqualNode(item)) mirror.remove()
+  for (const mirror of entry(owner, workingSet)) if (sameGpXml(mirror, item)) mirror.remove()
   item.remove()
   return true
 }

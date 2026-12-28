@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { buildSchema, graphqlSync } from 'graphql'
 import type { PersonalKeepersWireListQuery$data } from '../__generated__/PersonalKeepersWireListQuery.graphql'
+import { isRecord } from '../lib/type-guards'
 import { graphqlText, parseGraphqlRequest } from './graphql-request'
 
 const schema = buildSchema(readFileSync(resolve(import.meta.dirname, '../../../schema.graphql'), 'utf8'))
@@ -101,6 +102,7 @@ function connection<T>(rows: readonly T[], key: (row: T) => string, node: (row: 
  */
 export function fakeBoard(posts: readonly FakePost[]) {
   const subBoards = new Map<string, Fields>()
+  const directSends = new Map<string, FakePost>()
   const board = {
     posts: [...posts],
     /** The total the server gives this reader, including posts off this page. */
@@ -211,12 +213,20 @@ export function fakeBoard(posts: readonly FakePost[]) {
       || targets.length !== confirmed.length || targets.some((name, index) => name !== confirmed[index]))) {
       return { __typename: 'BoardWriteFailed', detail: 'recipient list changed' }
     }
+    const submission = visibility === 'DIRECT' && isRecord(input.submission) ? input.submission : null
+    if (submission && typeof submission.id === 'string' && submission.mode === 'RECOVER') {
+      const previous = directSends.get(submission.id)
+      return previous && board.posts.includes(previous)
+        ? { __typename: 'BoardPostCreated', post: postNode(previous) }
+        : { __typename: 'BoardWriteFailed', detail: 'no retained post' }
+    }
     const post = fakePost(`p-new-${board.posts.length}`, {
       author: 'operator', title: String(input.title), body: String(input.body), visibility,
       audience: visibility === 'DIRECT' ? { __typename: 'BoardAudienceTargets', targets } : null,
       hearth: typeof input.hearth === 'string' ? input.hearth : null,
     })
     board.posts.unshift(post)
+    if (submission && typeof submission.id === 'string') directSends.set(submission.id, post)
     return { __typename: 'BoardPostCreated', post: postNode(post) }
   })
   const root = {

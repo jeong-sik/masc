@@ -89,7 +89,18 @@ let base_of kit ~keeper ({ design; from; _ } : Tools.draw) = match from with
 
 let usual_frames = [ "390"; "1440" ]
 let usual_lang = "ko"
-let first_or see frames = Option.value see ~default:(List.take 1 frames)
+
+(* The picture that comes with the answer, when the call does not say which. *)
+let first frames = List.take 1 frames
+
+(* A saved page is laid out for the screen that it was on. Made narrower, its
+   parts can lie over each other, and then nobody can hold it against that screen.
+   A frame begins with its width: 390, 1440 dark, 1080x1350. *)
+let widest frames =
+  let width frame = Scanf.sscanf_opt frame "%u" Fun.id in
+  first (List.stable_sort (fun one other -> Option.compare Int.compare (width other) (width one)) frames)
+
+let asked_or otherwise see = Option.fold ~none:otherwise ~some:Fun.const see
 
 (* The design that a page is for. *)
 type whose =
@@ -110,7 +121,7 @@ let whose kit ~keeper name brief =
 let once kit call whose ~see make =
   let* before = match whose with
     | New (_ : string) -> Ok None
-    | There design -> made_before kit design call ~see:(first_or see) in
+    | There design -> made_before kit design call ~see in
   match before with
   | Some answer -> Ok answer
   | None -> make ()
@@ -129,7 +140,7 @@ let brief_stays (design : Designs.t) = function
 (* As the engine calls the page itself. No name of a foundation looks like it. *)
 let page_itself = "<page>"
 
-let draw_anew kit ~keeper (asked : Tools.draw) call pictures fonts whose ~read_off =
+let draw_anew kit ~keeper (asked : Tools.draw) call pictures fonts whose ~see ~read_off =
   let* base = base_of kit ~keeper asked in
   (* What is left out is as in the draft that this one goes on from. *)
   let or_as_before given field otherwise = match given, base with
@@ -141,7 +152,7 @@ let draw_anew kit ~keeper (asked : Tools.draw) call pictures fonts whose ~read_o
     | Some frames -> Result.map Option.some (Kit.frames kit ~known:usual_frames frames) in
   let frames = or_as_before given_frames (fun base -> base.draft.frames)
       (of_the_design whose (fun design -> design.frames) usual_frames) in
-  let* see = seen kit (first_or asked.see frames) ~frames in
+  let* see = seen kit (see frames) ~frames in
   let* foundation, wears = match asked.foundation with
     | None -> Ok (or_as_before None (fun base -> base.words.foundation, base.draft.wears) (None, None))
     | Some (Written text) -> Result.map (fun read -> Some read, None) (Kit.ask kit (Protocol.foundation text))
@@ -181,8 +192,8 @@ let draw kit ~keeper ~files ((asked : Tools.draw), sent) =
   let shas =
     List.map (fun (picture : Words.picture) -> picture.bytes) (Option.value pictures ~default:[])
     @ List.map (fun (font : Words.font) -> font.bytes) (Option.value fonts ~default:[]) in
-  let call = call ~keeper Tools.draw_name sent shas in
-  once kit call whose ~see:asked.see (fun () -> draw_anew kit ~keeper asked call pictures fonts whose ~read_off:None)
+  let call = call ~keeper Tools.draw_name sent shas and see = asked_or first asked.see in
+  once kit call whose ~see (fun () -> draw_anew kit ~keeper asked call pictures fonts whose ~see ~read_off:None)
 
 (* -- What was made elsewhere. -- *)
 
@@ -206,13 +217,16 @@ let import kit ~keeper ~files ((asked : Tools.import), sent) =
   let* whose = whose kit ~keeper asked.design asked.brief in
   let* bytes = source kit ~files asked.given in
   let call = call ~keeper Tools.import_name sent [ bytes ] in
-  once kit call whose ~see:asked.see (fun () ->
+  let see = asked.see |> asked_or (match asked.source with
+      | Lift.Page -> widest
+      | Css | Tokens | Tailwind | Design_md -> first) in
+  once kit call whose ~see (fun () ->
       let* { Lift.foundation; sheet; told; lost } = lifted kit asked whose bytes in
       let page = {
         Tools.design = asked.design; page = sheet; brief = asked.brief;
         foundation = Some (Written foundation); parts = None; pictures = None; fonts = None; frames = asked.frames;
         lang = asked.lang; from = None; note = asked.note; see = asked.see } in
-      draw_anew kit ~keeper page call None None whose
+      draw_anew kit ~keeper page call None None whose ~see
         ~read_off:(Some { Imports.source = asked.source; bytes; told; lost }))
 
 (* -- A draft out of another one. -- *)

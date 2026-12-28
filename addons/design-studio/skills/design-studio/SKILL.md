@@ -60,10 +60,8 @@ along.
 | `design.md` | A `DESIGN.md` |
 | `picture` | A photograph, a poster or a screenshot, as an `artifact` or a `file`. No draft comes of it: the answer tells the colours that could be paper, ink and accent |
 
-Take a page as it stands after its scripts. `masc_browser_read` with `mode` `html` gives you that, and leaves out
-the rules of linked style sheets. JavaScript on the page reads those from `document.styleSheets`: `evaluate` in a
-`workflow` of `masc_browser_interact`. Put them into a `<style>` of the same text. A page without styles of its own
-is refused.
+Take a page as it stands after its scripts, with its styles and pictures in one file: `references/existing.md` says
+how, with a script of this skill. A page without styles of its own is refused.
 
 `page` gives you the page again. The next four give a foundation alone, which a page wears: `"foundation":
 "house/1"` in `design_draw`. `design_read` with `"of": "house/1"` and `"what": "losses"` lists all that did not
@@ -219,6 +217,7 @@ was measured and what you saw.
 
 | When | Read |
 |---|---|
+| A screen, a page or a repository is there already, and is to change | `references/existing.md` |
 | A line is refused, or you need a function or a promise | `references/foundation.md` |
 | Directions come out alike, a person turned everything down, or a picture is needed | `references/directions.md` |
 | Before the first drawing of a page that is more than text, and when a drawing is right and still plain | `references/craft.md` |

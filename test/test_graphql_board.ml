@@ -1471,6 +1471,46 @@ let test_confirming_direct_readers () =
   Alcotest.(check string) "admin rights do not grant access" "BoardPostNotFound"
     (text "__typename" (read ~caller:(Masc_test_deps.operator_caller ()) outside))
 
+let test_direct_submission () =
+  with_board_workspace @@ fun ~base_path ~config ->
+  let open Alcotest in
+  let submission = "019b13d8-d57b-7158-aeb4-9b2a00000001" in
+  let writer = member_reader "user-board-1" in
+  let publish ?caller ?(board_reader = writer) ?(id = submission)
+      ?(body = "@bob please check") mode =
+    write ~config ?caller ~board_reader "createDirectBoardPost"
+      (Printf.sprintf
+         {|title: "For @alice", body: %S, hearth: "ops", confirmedTargets: ["alice","bob"],
+           submission: { id: %S, mode: %s }|}
+         body id mode)
+      "... on BoardPostCreated { post { postId } } ... on BoardPostCreationUnconfirmed { detail }"
+  in
+  let feed () =
+    posts_page ~config ~board_reader:writer "first: 10, sortBy: RECENT" |> post_ids
+  in
+  let post answer =
+    check string "author received the post" "BoardPostCreated" (text "__typename" answer);
+    text "postId" (Yojson.Safe.Util.member "post" answer)
+  in
+  fails "reading a missing send never publishes" (publish "RECOVER");
+  fails "a malformed id does not become an unkeyed post" (publish ~id:"bad" "PUBLISH");
+  check (list string) "no posts yet" [] (feed ());
+  let original = post (publish "PUBLISH") in
+  open_board ~base_path;
+  check string "recover after losing the reply" original (post (publish "RECOVER"));
+  check string "repeated publish" original (post (publish "PUBLISH"));
+  fails "same id and different text" (publish ~body:"@bob changed" "PUBLISH");
+  fails "an unrelated reader cannot get the post"
+    (publish ~board_reader:(member_reader "carol") "RECOVER");
+  let second = "user-board-2" in
+  let caller = make_worker_caller ~actor:second ~narrowing:Auth.Unnarrowed () in
+  fails "another authenticated author cannot recover this send"
+    (publish ~caller ~board_reader:(member_reader second) "RECOVER");
+  check (list string) "exactly the original post" [original] (feed ());
+  damage_file ~base_path Board.persist_path;
+  check string "an incomplete file does not disprove an earlier write"
+    "BoardPostCreationUnconfirmed" (text "__typename" (publish "RECOVER"))
+
 let test_creating_a_sub_board () =
   with_board_workspace @@ fun ~base_path ~config ->
   let create ?(title = " Packing ") slug access members =
@@ -1958,6 +1998,10 @@ let test_who_may_ask () =
     ; create_sub_board
     ; preview_recipients
     ; create_direct
+    ; {|mutation { createDirectBoardPost(input: {
+        title: "For @bob", body: "Notes", confirmedTargets: ["bob"],
+        submission: { id: "019b13d8-d57b-7158-aeb4-9b2a00000001", mode: RECOVER }
+      }) { __typename } }|}
     ; {|{ boardPost(id: "p-missing") { __typename } }|}
     ; "{ boardPosts(first: 1, sortBy: RECENT) { pageInfo { hasNextPage } } }"
     ; "{ boardPostMemories { unreadableKeepers } }"
@@ -2189,6 +2233,7 @@ let () =
             test_creating_a_sub_board
         ; quick "confirm Direct readers and recheck access after restart"
             test_confirming_direct_readers
+        ; quick "recover a lost Direct response without publishing again" test_direct_submission
         ; quick "uploads stay with what names them"
             test_uploads_stay_with_what_names_them
         ; quick "votes and reactions come back" test_votes_and_reactions_come_back

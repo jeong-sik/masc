@@ -6,6 +6,7 @@ import { graphqlOperation } from '../src/test-support/graphql-request.ts'
 import { chatFrame, chatResponse, runStarted } from '../src/test-support/keeper-run-frames.ts'
 import { inspectAt, placeAt } from '../../tools/design/src/serve/place.ts'
 import { tar } from '../../tools/design/src/carry/tar.ts'
+import { readDesignArea } from './theme-design-near.mjs'
 
 // As long as a note of three directions gets.
 const NOTE = '세 방향을 두고 첫째를 그렸습니다. 첫째는 시각표입니다. 시작하는 시각을 맨 위에 가장 크게 두고, 대진과 장소를 그 아래 한 줄씩 놓습니다. '
@@ -434,7 +435,12 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   assert.deepEqual(await recipient.evaluate(picker => Array.from(picker.options, row => row.value).slice(0, 3)), ['', owner, 'mist'])
   const start = board.locator('.db-start')
   assert(await start.evaluate(panel => panel.scrollWidth <= panel.clientWidth + 1))
-  await capture(page, size + '-design-start')
+  const opened = await capture(page, size + '-design-start')
+  if (size === 'phone') {
+    // Opening the form pushes the thumbnail below the viewport. Its shadow
+    // used to cut a hole in the header above the form.
+    readDesignArea(opened, size + '-design-start', page.viewportSize(), await page.evaluate(() => devicePixelRatio))
+  }
   assert.equal(messages.length, 1)
   await press('요청 보내기')
   await board.getByText(/서버가 접수했습니다/).waitFor()

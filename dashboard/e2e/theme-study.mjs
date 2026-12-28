@@ -6,7 +6,7 @@ import { checkLandscape, checkStudyPlaces } from './theme-study-places.mjs'
 import assert from 'node:assert/strict'
 import { Buffer } from 'node:buffer'
 import { THEME_PRESETS, isPictureTheme } from '../src/lib/appearance-names.ts'
-import { checkButton, resizeDashboard, setContrast, waitForColours } from './theme-inspection.mjs'
+import { checkButton, checkRestoredPicture, resizeDashboard, setContrast, waitForColours } from './theme-inspection.mjs'
 import { useGalleryPalette } from './theme-palette-check.mjs'
 import { withStudyAccount } from './theme-study-setup.mjs'
 
@@ -322,6 +322,8 @@ async function answerAndReview({ page, mobile, size, choose, capture, notify }) 
         await panel.waitFor({ state: 'detached' })
       }
     }
+    const picture = await page.locator('html').getAttribute('data-dashboard-look')
+    assert(picture, 'The custom palette has a picture')
     await setContrast(page, 'more')
     await page.waitForFunction(() => !document.documentElement.hasAttribute('data-dashboard-look'))
     if (mobile) await resizeDashboard(page, smallPhone)
@@ -331,14 +333,14 @@ async function answerAndReview({ page, mobile, size, choose, capture, notify }) 
     const selected = panel.getByRole('button', { name: reading.choices[0].label, pressed: true })
     assert(await selected.evaluate(el => document.activeElement === el), 'Contrast changed the focused answer')
     await capture(page, size + '-study-contrast')
-    await reachable(panel.getByRole('button', { name: /다음 문제/ }))
+    const next = panel.getByRole('button', { name: /다음 문제/ })
+    await reachable(next)
     await setContrast(page, 'no-preference')
-    await page.waitForFunction(() => document.documentElement.hasAttribute('data-dashboard-look'))
-    await press(/다음 문제/)
+    await checkRestoredPicture(next, picture)
+    await next.click()
     const writingField = panel.getByRole('textbox')
     await writingField.fill(words)
-    const picture = await page.locator('html').getAttribute('data-dashboard-look')
-    assert(picture, 'The custom palette restored its picture')
+    assert.equal(await page.locator('html').getAttribute('data-dashboard-look'), picture)
     await checkGuidePrompt({ panel, picture, prompt: writing.prompt, pose: 'answer' })
     assert(await writingField.evaluate(el => document.activeElement === el))
     assert.equal(reads, 0, 'Opening a question or editing an answer fetched its solution')

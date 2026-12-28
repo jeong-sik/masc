@@ -123,7 +123,7 @@ export function mixer(host, actions) {
     detach()
     mode = next
     display()
-    host.scrollTop = 0
+    ui[mode].scrollTop = 0
   }
   return {
     update(current, position, shown) {

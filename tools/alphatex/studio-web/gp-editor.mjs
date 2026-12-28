@@ -127,6 +127,16 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
   const stringPlayer = compositionAudition(bridge, {
     pause: () => stop(), status: (message, prior) => report(message, false, prior), failed: fail,
   })
+  function openPanel(key) {
+    const tab = [...ui.tabs.children].find(node => node.dataset.panel === key)
+    if (!tab) throw new Error('기보 도구를 찾을 수 없습니다.')
+    tab.click()
+  }
+  const mix = (change, move) => commit(() => archive.edit(change), move, 'mix')
+  const actions = { engine, select, clear, apply, mix, openPanel, commit: commitInput, follow: () => screen.follow,
+    string: () => entry.state().string, focus: focusPaper, fail }
+  const tools = editingPalette(ui.palette, actions)
+  const overview = trackOverview(ui.overview, actions)
   const panels = workspacePanels(dialog, ui, {
     commit: commitInput, exitFocus: screen.exitFocus,
     paletteShown: updatePalette,
@@ -140,16 +150,6 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
       } else if (pos) inspect()
     },
   })
-  function openPanel(key) {
-    const tab = [...ui.tabs.children].find(node => node.dataset.panel === key)
-    if (!tab) throw new Error('기보 도구를 찾을 수 없습니다.')
-    tab.click()
-  }
-  const mix = (change, move) => commit(() => archive.edit(change), move, 'mix')
-  const actions = { engine, select, clear, apply, mix, openPanel, commit: commitInput, follow: () => screen.follow,
-    string: () => entry.state().string, focus: focusPaper, fail }
-  const tools = editingPalette(ui.palette, actions)
-  const overview = trackOverview(ui.overview, actions)
   const rehearsal = scorePlayback(ui, {
     bridge, archive, active, commit: commitInput, playbackChanged: updateInstrument,
     stopPreview() {

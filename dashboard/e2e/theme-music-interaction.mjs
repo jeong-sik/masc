@@ -77,9 +77,43 @@ async function sample(app, click) {
 
 async function wheel(page, target, amount) {
   await target.hover()
-  await page.mouse.wheel(0, amount)
-  return target.evaluate(element => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() =>
-    resolve([element.scrollTop, element.clientHeight, element.scrollHeight])))))
+  // Ignore scrolling caused by hover. A fractional distance to the edge
+  // can already round to zero while this wheel is still moving the list.
+  const view = await target.evaluateHandle((node, delta) => {
+    const controller = new AbortController()
+    const { signal } = controller
+    const motion = { node, from: node.scrollTop, settled: false, controller }
+    node.addEventListener('wheel', event => {
+      if (event.deltaY * delta <= 0) return
+      const edge = delta < 0 ? 0 : node.scrollHeight - node.clientHeight
+      // Scrolling outward at the edge produces no scrollend event.
+      if (motion.from === edge) motion.settled = true
+      else node.addEventListener('scrollend', () => {
+        motion.settled = (node.scrollTop - motion.from) * delta > 0
+      }, { signal })
+    }, { signal, capture: true, passive: true, once: true })
+    return motion
+  }, amount)
+  try {
+    await page.mouse.wheel(0, amount)
+    const reached = await page.waitForFunction(({ view: { node, from, settled }, amount }) => {
+      if (!node.isConnected) throw new Error('The scroller was replaced while scrolling')
+      if (!settled) return false
+      const { scrollTop: top, clientHeight: height, scrollHeight: length } = node
+      const end = length - height
+      if (from + amount <= 0) return top === 0
+      if (from + amount >= end) return Math.abs(end - top) < 1
+      return amount > 0 ? top > from : top < from
+    }, { view, amount })
+    await reached.dispose()
+    return await view.evaluate(({ node }) => [node.scrollTop, node.clientHeight, node.scrollHeight])
+  } finally {
+    try {
+      if (!page.isClosed()) await view.evaluate(({ controller }) => controller.abort())
+    } finally {
+      await view.dispose()
+    }
+  }
 }
 
 export async function checkInteraction(page, app, directory) {
@@ -97,7 +131,14 @@ export async function checkInteraction(page, app, directory) {
   }
   const last = rows.locator('.ms-track-row').last()
   assert(position.source[0] > 0 && position.down[0] > 0)
-  await last.locator('.ms-track-info button').first().click()
+  const track = await last.locator('.ms-track-info button').first().evaluate(button => {
+    const box = button.getBoundingClientRect()
+    const x = box.left + box.width / 2, y = box.top + box.height / 2
+    return { x, y, visible: button.contains(document.elementFromPoint(x, y)) }
+  })
+  assert(track.visible, 'The wheel must bring the last track under the pointer')
+  await page.mouse.click(track.x, track.y)
+  assert.equal(await el('trackName').innerText(), 'Part ' + tracks)
   position.afterTrack = await rows.evaluate(element => element.scrollTop)
   assert.equal(position.afterTrack, position.down[0])
   const lane = lanes.last()

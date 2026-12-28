@@ -1,7 +1,7 @@
 // @vitest-environment node
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
@@ -10,8 +10,11 @@ import { onTestFinished, test } from 'vitest'
 import { runToolSeriesBatch, SEOUL_OFFSET_MIN } from '../../e2e/tool-series-batch.mjs'
 import { toolSeriesStreamBody } from './tool-series-graphql.ts'
 
+const scriptName = 'harness_dashboard_tool_series_e2e.sh'
+const script = join(dirname(fileURLToPath(import.meta.url)), '../../../scripts', scriptName)
+
 async function temporary() {
-  const path = await mkdtemp(join(tmpdir(), 'tool series '))
+  const path = await mkdtemp(join(await realpath(tmpdir()), 'tool series '))
   onTestFinished(() => rm(path, { recursive: true, force: true }))
   return path
 }
@@ -93,9 +96,44 @@ test('a busy host stops the harness before pnpm or Vite starts', async () => {
   await mkdir(bin, { recursive: true })
   await writeFile(join(bin, 'agent-check'), '#!/bin/sh\nexit 75\n', { mode: 0o700 })
   await writeFile(join(bin, 'pnpm'), '#!/bin/sh\ntouch started\nexit 17\n', { mode: 0o700 })
-  const script = join(dirname(fileURLToPath(import.meta.url)), '../../../scripts/harness_dashboard_tool_series_e2e.sh')
   await assert.rejects(promisify(execFile)('bash', [script], {
     cwd: home, env: { HOME: home, PATH: `${bin}:/usr/bin:/bin` },
   }), { code: 75 })
   await assert.rejects(readFile(join(home, 'started')), { code: 'ENOENT' })
+})
+
+test('one admission covers all arguments and a failed replay shuts down its server', async () => {
+  const home = await temporary()
+  const bin = join(home, '.local/bin')
+  const scripts = join(home, 'scripts')
+  await mkdir(bin, { recursive: true })
+  await mkdir(join(scripts, 'harness/lib'), { recursive: true })
+  const harness = join(scripts, scriptName)
+  await copyFile(script, harness)
+  // The fixtures return before any package manager, network or browser access.
+  await writeFile(join(bin, 'agent-check'), `#!/bin/sh
+[ "$1" = -- ] && [ ! -e admitted ] || exit 64
+shift
+echo yes > admitted
+exec "$@"
+`, { mode: 0o700 })
+  await writeFile(join(scripts, 'harness/lib/dashboard_dev_server.sh'), `
+harness_dashboard_dev_server_start() { test -e admitted && echo yes > running; }
+harness_dashboard_dev_server_stop_on_exit() { mv running stopped; }
+`)
+  await writeFile(join(bin, 'pnpm'), `#!/bin/sh
+if [ "$4" = playwright ]; then exit 0; fi
+[ -e running ] || exit 65
+shift 5
+printf '%s\\n' "$TOOL_SERIES_ARTIFACT_DIR" "$@" > recorded
+exit 17
+`, { mode: 0o700 })
+  const paths = ['one input.json', 'another file.json']
+  for (const path of paths) await writeFile(join(home, path), '{}')
+  await assert.rejects(promisify(execFile)('bash', [harness, ...paths], {
+    cwd: home, env: { HOME: home, PATH: `${bin}:/usr/bin:/bin`, TOOL_SERIES_ARTIFACT_DIR: 'our output' },
+  }), { code: 17 })
+  assert.deepEqual((await readFile(join(home, 'recorded'), 'utf8')).trim().split('\n'),
+    ['our output', ...paths].map(path => join(home, path)))
+  await readFile(join(home, 'stopped'))
 })

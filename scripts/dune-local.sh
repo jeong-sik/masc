@@ -13,7 +13,8 @@ Usage: scripts/dune-local.sh [dune-subcommand] [args...]
 Use --share from the repository root for deterministic checks of committed
 inputs. Name the toolchain, dependency set and fixture in ENVIRONMENT.
 An earlier success or a busy host returns 75 without running Dune again.
-Do not use this mode if the caller needs files in its own build directory.
+Use the checkout's own build directory. Run without --share if the caller
+needs files in its own build directory.
 
 Local Dune wrapper for multi-agent development:
   - keeps Dune's per-worktree lock
@@ -144,31 +145,30 @@ _lock_busy_exit=75
 # linked worktrees the same command identity. Never redirect an outside wrapper
 # to a similarly named file in the caller's checkout.
 if [[ -n "$share" ]]; then
-  if [[ "$has_root" != 0 || "$PWD" != "$repo_root" ||
+  if [[ "$has_root" != 0 || -n "${DUNE_BUILD_DIR:-}" || "$PWD" != "$repo_root" ||
         "$script_path" != "$repo_root/scripts/dune-local.sh" ]]; then
-    echo '[dune-local] --share needs this checkout root and no root override' >&2
+    echo '[dune-local] --share needs this checkout root and its own build directory' >&2
     exit 64
   fi
-  if [[ "${MASC_DUNE_DRY_RUN:-0}" != 1 ]]; then
-    candidate="${HOME:?}/.local/bin/agent-check"
-    if [[ ! -f "$candidate" || ! -x "$candidate" ]]; then
-      echo '[dune-local] --share needs agent-check, deferring' >&2
-      exit "$_lock_busy_exit"
-    fi
-    export _MASC_DUNE_HOST_CHILD="$script_path"
-    exec "$candidate" --share "$share" -- ./scripts/dune-local.sh "$@"
-  fi
+  for arg in "$@"; do
+    case "$arg" in
+      --build-dir|--build-dir=*|--auto-promote|-w|--watch|--watch=*)
+        echo '[dune-local] --share only supports a one-shot test in the default build directory' >&2
+        exit 64
+        ;;
+    esac
+  done
 fi
 
 # Take the host slot before inspecting opam, locks or stale RPC sockets. The
 # private handoff follows this script through its worktree and switch leases.
 host_check=""
-if [[ "${RUNNER_ENVIRONMENT:-}" != github-hosted && "${MASC_DUNE_DRY_RUN:-0}" != 1 \
+if [[ ( "${RUNNER_ENVIRONMENT:-}" != github-hosted || -n "$share" ) && "${MASC_DUNE_DRY_RUN:-0}" != 1 \
       && ( "$_subcommand" != build || "${MASC_DUNE_OPERATIONAL_BUILD:-0}" != 1 ) ]]; then
   case "$_subcommand" in
     build|runtest|test|exec|utop)
       candidate="${HOME:?}/.local/bin/agent-check"
-      if [[ -e "$candidate" || -L "$candidate" ]]; then
+      if [[ -n "$share" || -e "$candidate" || -L "$candidate" ]]; then
         if [[ ! -f "$candidate" || ! -x "$candidate" ]]; then
           echo '[dune-local] agent-check is unavailable, deferring local verification' >&2
           exit "$_lock_busy_exit"
@@ -176,6 +176,9 @@ if [[ "${RUNNER_ENVIRONMENT:-}" != github-hosted && "${MASC_DUNE_DRY_RUN:-0}" !=
         host_check="$candidate"
         if [[ "${_MASC_DUNE_HOST_CHILD:-}" != "$script_path" ]]; then
           export _MASC_DUNE_HOST_CHILD="$script_path"
+          if [[ -n "$share" ]]; then
+            exec "$host_check" --share "$share" -- ./scripts/dune-local.sh "$@"
+          fi
           exec "$host_check" -- "$script_path" "$@"
         fi
       fi

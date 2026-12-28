@@ -1242,10 +1242,10 @@ class LocalBuildInstall(unittest.TestCase):
                               'called >> gates\nprintf "%s\\n" "$@" > request\n'
                               '[ "$1" = --share ] && [ "$3" = -- ] || exit 64\n'
                               'shift 3\nexec "$@"')
-            def invoke(repo: Path, *args: str):
+            def invoke(repo: Path, *args: str, **settings: str):
                 script = repo / "scripts/dune-local.sh"
                 return subprocess.run(["bash", str(script), "--share", "fixture-v2", *args],
-                                      cwd=repo, env=env, capture_output=True, timeout=10)
+                                      cwd=repo, env={**env, **settings}, capture_output=True, timeout=10)
 
             requests = []
             for name in ("one", "other checkout"):
@@ -1254,8 +1254,12 @@ class LocalBuildInstall(unittest.TestCase):
                 subprocess.run(["git", "init", "-q"], cwd=repo, env=env, check=True)
                 script = repo / "scripts/dune-local.sh"
                 shutil.copy2(REPO / "scripts/dune-local.sh", script)
-                self.assertEqual(invoke(repo, "build", "binary").returncode, 64)
-                self.assertEqual(invoke(repo, "test", "--root", "..").returncode, 64)
+                for args in (("build", "binary"), ("test", "--root", ".."),
+                             ("test", "--build-dir=../elsewhere"), ("runtest", "--watch"),
+                             ("runtest", "--auto-promote")):
+                    self.assertEqual(invoke(repo, *args).returncode, 64)
+                self.assertEqual(invoke(repo, "test", DUNE_ROOT="..").returncode, 64)
+                self.assertEqual(invoke(repo, "test", DUNE_BUILD_DIR="../elsewhere").returncode, 64)
                 self.assertFalse((repo / "launched").exists())
                 result = invoke(repo, "runtest", "test with spaces")
                 self.assertEqual(result.returncode, 17, result.stderr)
@@ -1264,7 +1268,8 @@ class LocalBuildInstall(unittest.TestCase):
                 self.assertEqual((repo / "gates").read_text().splitlines(), ["called"])
                 requests.append((repo / "request").read_text().splitlines())
             self.assertEqual(requests[0], requests[1])
-            self.assertEqual(requests[0][1], "fixture-v2")
+            self.assertEqual(requests[0], ["--share", "fixture-v2", "--", "./scripts/dune-local.sh",
+                                            "runtest", "test with spaces"])
             gate.write_text("#!/bin/sh\nexit 75\n")
             self.assertEqual(invoke(repo, "test").returncode, 75)
             env["HOME"] = str(root / "unconfigured")

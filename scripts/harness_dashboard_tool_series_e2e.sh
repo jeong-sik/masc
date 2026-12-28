@@ -5,6 +5,7 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 if [[ "${1:-}" == --help ]]; then
   echo "Usage: scripts/harness_dashboard_tool_series_e2e.sh [recording.json ...]"
   echo "Run one Chromium with a fresh context for each 24h tool series recording."
+  echo "Paths are relative to the caller. Omit files for a generated sample or set TOOL_SERIES_RECORDED_JSON for a single recording."
   exit 0
 fi
 
@@ -25,9 +26,13 @@ unset _MASC_TOOL_SERIES_CHILD
 
 # pnpm --dir changes the working directory. Resolve the caller's filenames first.
 if [[ "${1:-}" == -- ]]; then shift; fi
-if [[ $# -gt 0 && -n "${TOOL_SERIES_RECORDED_JSON:-}" ]]; then
-  echo "Pass recording files or TOOL_SERIES_RECORDED_JSON, not both" >&2
-  exit 64
+if [[ -n "${TOOL_SERIES_RECORDED_JSON:-}" ]]; then
+  if [[ $# -gt 0 ]]; then
+    echo "Choose either recording files or TOOL_SERIES_RECORDED_JSON" >&2
+    exit 64
+  fi
+  set -- "$TOOL_SERIES_RECORDED_JSON"
+  unset TOOL_SERIES_RECORDED_JSON
 fi
 recordings=()
 for file in "$@"; do
@@ -49,6 +54,7 @@ PROXY_TARGET="${MASC_DASHBOARD_PROXY_TARGET:-http://127.0.0.1:9}"
 APP_URL="http://${HOST}:${PORT}/dashboard/"
 SERVER_LOG="${TMPDIR:-/tmp}/masc-dashboard-tool-series-vite-${PORT}.log"
 ARTIFACT_DIR="${TOOL_SERIES_ARTIFACT_DIR:-${TMPDIR:-/tmp}}"
+if [[ "$ARTIFACT_DIR" != /* ]]; then ARTIFACT_DIR="$PWD/$ARTIFACT_DIR"; fi
 
 mkdir -p "${ARTIFACT_DIR}"
 

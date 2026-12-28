@@ -32,3 +32,14 @@ type capacity =
 val capacity_for : bool -> bool -> bool -> capacity
 
 val displaces : int -> int -> int option -> bool
+
+val reserve_guest : bool -> bool -> bool -> bool
+
+type placement =
+| In_place
+| Wait_for_queue
+| Cannot_finish
+| Guest_booked
+| Cuts_request
+
+val place : bool -> bool -> capacity -> placement

@@ -25,3 +25,6 @@ val exact : string -> float -> (int, string) result
 val duration : string -> float -> (int, string) result
 (** Convert a positive duration to the smallest number of parts that covers
     it. Against a deadline counted in parts this preserves the comparison. *)
+
+val advance : int -> int -> (int, string) result
+(** Add two nonnegative clock counts, refusing overflow. *)

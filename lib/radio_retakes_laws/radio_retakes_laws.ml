@@ -76,3 +76,23 @@ let capacity_for measured immediately = function
 let displaces without with_reply = function
 | Some stop -> (&&) ((<=) without stop) ((<) stop with_reply)
 | None -> false
+
+(** val reserve_guest : bool -> bool -> bool -> bool **)
+
+let reserve_guest answer buffer followup =
+  (&&) answer ((||) buffer followup)
+
+type placement =
+| In_place
+| Wait_for_queue
+| Cannot_finish
+| Guest_booked
+| Cuts_request
+
+(** val place : bool -> bool -> capacity -> placement **)
+
+let place booked cuts = function
+| Fits ->
+  if booked then Guest_booked else if cuts then Cuts_request else In_place
+| Wait_for_room -> Wait_for_queue
+| Too_long -> Cannot_finish

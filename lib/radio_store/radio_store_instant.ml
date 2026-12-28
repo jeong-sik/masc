@@ -24,3 +24,7 @@ let duration name seconds =
   if Float.is_finite units && units > 0. && units < float_of_int max_int
   then Ok (int_of_float units)
   else Error (name ^ " is not a positive duration of the station clock")
+
+let advance at span =
+  if at < 0 || span < 0 || at > max_int - span then Error "The end lies outside the station clock"
+  else Ok (at + span)

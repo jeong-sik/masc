@@ -59,6 +59,7 @@ module Date = Radio_store_date
 module Reserve_plan = Radio_store_reserve_plan
 module Retakes = Radio_store_retakes
 module Recording_window = Radio_store_recording_window
+module Recording_order = Radio_store_recording_order
 module Curation = Radio_store_curation
 module Excerpt = Radio_store_excerpt
 module Research = Radio_store_research

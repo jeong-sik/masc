@@ -149,7 +149,7 @@ export function BoardSubBoard(props: {
         <input className="kn-input" disabled=${sending} value=${draft.description}
           onInput=${(e: ChangeEvent<HTMLInputElement>) => change({ description: e.currentTarget.value })} />
       </label>
-      <div className="kn-field" role="radiogroup" aria-label="글과 댓글을 쓸 사람">
+      <div className="kn-field kn-board-scope" role="radiogroup" aria-label="글과 댓글을 쓸 사람">
         <span className="kn-field-label">글과 댓글을 쓸 사람</span>
         ${choice('OPEN', '모든 구성원')}
         ${choice('MEMBERS_ONLY', '나와 지정한 구성원')}

@@ -32,3 +32,17 @@
   align-items: center;
   overflow-wrap: anywhere;
 }
+
+/* The list has one line for metadata. Split the space left after the counts
+   and time, and let a short name give the other badge its unused space. */
+.kn-board-row .kn-row-meta:has(> .kn-board-reader-compact) > :is(.kb-chip, .kn-board-reader-compact) {
+  flex: 1 1 0;
+  max-width: max-content;
+}
+
+/* The detail can wrap a long address over several lines. */
+.kn-badge.kn-board-reader {
+  height: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

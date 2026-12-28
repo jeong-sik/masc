@@ -51,7 +51,7 @@ export function BoardPostHead(props: {
             </span>
           `}
           ${post.hearth && html`<span className="kn-badge">#${post.hearth}</span>`}
-          <${BoardAudience} audience=${post.audience} />
+          <${BoardAudience} audience=${post.audience} lookup=${post.visibility === 'DIRECT'} />
           ${post.pinned && html`<span className="kn-badge kn-badge--info">고정됨</span>`}
           <span>${formatRelativeTime(post.createdAtIso)}</span>
           ${post.updatedAtIso !== post.createdAtIso && html`<span>· 수정 ${formatRelativeTime(post.updatedAtIso)}</span>`}

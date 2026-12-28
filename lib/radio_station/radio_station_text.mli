@@ -70,3 +70,6 @@ val exactly : int -> (char -> bool) -> string -> bool
 
 val after : string -> string -> string option
 (** What follows a prefix, when the text starts with it. *)
+
+val https_address : string -> (string, string) result
+(** An HTTPS URL with a host. A numeric port must be in the range 1 to 65535. *)

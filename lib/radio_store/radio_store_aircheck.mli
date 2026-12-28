@@ -9,6 +9,12 @@ val recent :
 (** The authorized script reader sees the last complete turns of the
     current host. Only that host sees the editor's approval feedback. *)
 
+val heard :
+  Radio_store_database.t -> Radio_store_clock.context -> current:bool -> host:string -> string ->
+  (bool, string) result
+(** A new observation must concern a line the author can currently
+    see in [recent]. No private feedback leaves this check. *)
+
 val citation :
   Radio_store_database.t -> Radio_store_clock.context -> current:bool -> host:string -> segment:string ->
   (Yojson.Safe.t option, string) result

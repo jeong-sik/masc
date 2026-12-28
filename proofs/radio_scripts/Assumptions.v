@@ -50,3 +50,9 @@ Print Assumptions only_an_opening_question_starts_a_thread.
 Print Assumptions a_conversation_keeps_its_id.
 Print Assumptions release_keeps_the_approval.
 Print Assumptions release_rechecks_the_material.
+Print Assumptions a_listener_keeps_the_promised_song.
+Print Assumptions a_new_song_needs_a_reselection.
+Print Assumptions only_an_ordinary_rewrite_can_drop_the_song.
+Print Assumptions a_rewrite_needs_its_returned_version.
+Print Assumptions a_rewrite_needs_its_author.
+Print Assumptions a_note_stays_with_the_selection_and_guest.

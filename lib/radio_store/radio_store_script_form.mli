@@ -9,3 +9,13 @@ val optional :
 val spoken : Radio_store_copy.t -> string -> (string, string) result
 (** Limit the input before folding lines, then check the spoken words
     against the role of the original script. *)
+
+val private_note : string -> (string, string) result
+val reflection : Radio_store_fields.fields -> (Radio_store_copy.reflection, string) result
+val listening_cue : string -> (string, string) result
+
+type citation
+val report : Radio_store_fields.fields -> (citation, string) result
+val citation : today:Radio_store_date.t -> citation -> (Radio_store_copy.report, string) result
+(** Use the station's date inside the writer, including at local midnight.
+    This private reference is never fetched by the station. *)

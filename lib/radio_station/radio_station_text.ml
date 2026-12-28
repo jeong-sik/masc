@@ -186,3 +186,22 @@ let port prefix participant =
       let suffix = String.sub digest 0 10 in
       let room = max 1 (port_length - String.length prefix - String.length suffix - 2) in
       Ok (String.concat "-" [ prefix; String.sub folded 0 (min room (String.length folded)); suffix ])
+
+let most_ports = 65_535
+
+let has_a_place url =
+  let ends = function '/' | '?' | '#' -> true | _ -> false in
+  match Option.map String.to_seq (after "https://" (String.lowercase_ascii url)) with
+  | None -> false
+  | Some rest ->
+    match String.split_on_char ':' (String.of_seq (Seq.take_while (fun c -> not (ends c)) rest)) with
+    | [ host ] | [ host; "" ] -> host <> ""
+    | [ host; port ] ->
+      let digits = String.for_all (function '0' .. '9' -> true | _ -> false) port in
+      let number = if digits then int_of_string_opt port else None in
+      host <> "" && Option.fold number ~none:false ~some:(fun port -> 0 < port && port <= most_ports)
+    | _ -> false
+
+let https_address value =
+  let* url = https_url value in
+  if has_a_place url then Ok url else Error "An HTTPS address needs a host and a valid port"

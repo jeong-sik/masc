@@ -516,3 +516,44 @@ let release s verdict readable explained_now independent_song =
     ((&&) ((&&) ((&&) (to_record s) (accepts verdict)) readable)
       explained_now)
     independent_song
+
+type adjustment =
+| Keep_music
+| Drop_music
+| New_music
+| Refuse_music
+
+(** val adjust : bool -> bool -> bool -> bool -> decision -> adjustment **)
+
+let adjust song requested drop replacement = function
+| Approve -> Refuse_music
+| Revise ->
+  if replacement
+  then Refuse_music
+  else if drop
+       then if other_song_possible song requested
+            then Drop_music
+            else Refuse_music
+       else Keep_music
+| Reselect ->
+  if (&&) ((&&) (other_song_possible song requested) replacement) (negb drop)
+  then New_music
+  else Refuse_music
+
+(** val may_rewrite : string option -> int -> script -> bool **)
+
+let may_rewrite actor revision s =
+  (&&) ((&&) (equals s.sc_author actor) ((=) revision s.sc_revision))
+    (match s.sc_state with
+     | In_review -> false
+     | Sent_back -> true
+     | Queued -> false
+     | Cancelled -> false)
+
+(** val keep_observation : bool -> adjustment -> bool **)
+
+let keep_observation drops_guest = function
+| Keep_music -> negb drops_guest
+| Drop_music -> false
+| New_music -> false
+| Refuse_music -> false

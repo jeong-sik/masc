@@ -132,6 +132,7 @@ val recording_of : Radio_store_fields.fields -> (recording, string) result
 val reflection_json : reflection -> Yojson.Safe.t
 val reflection_of : Radio_store_fields.fields -> (reflection, string) result
 val offer_of_json : Yojson.Safe.t -> (offer, string) result
+val report_of : Radio_store_fields.fields -> (report, string) result
 val report_to_json : report -> Yojson.Safe.t
 val to_json : t -> Yojson.Safe.t
 val of_json : Yojson.Safe.t -> (t, string) result

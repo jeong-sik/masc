@@ -33,29 +33,14 @@ let most_in_a_name = 180
 let most_in_a_text = 300
 let most_in_a_market = 80
 let most_in_an_address = 2048
-let most_ports = 65_535
-
-(* [https_url] does not look at the port. *)
-let has_a_place url =
-  let ends = function '/' | '?' | '#' -> true | _ -> false in
-  match Option.map String.to_seq (Text.after "https://" (String.lowercase_ascii url)) with
-  | None -> false
-  | Some rest ->
-    match String.split_on_char ':' (String.of_seq (Seq.take_while (fun c -> not (ends c)) rest)) with
-    | [ host ] | [ host; "" ] -> host <> ""
-    | [ host; port ] ->
-      let digits = String.for_all (function '0' .. '9' -> true | _ -> false) port in
-      let number = if digits then int_of_string_opt port else None in
-      host <> "" && Option.fold number ~none:false ~some:(fun port -> 0 < port && port <= most_ports)
-    | _ -> false
-
 let address reading key fields =
   let* text = words reading most_in_an_address key fields in
   match reading with
   | Kept -> Ok text
   | New ->
-    let* url = Text.https_url text in
-    if has_a_place url then Ok url else refused key "an https address"
+    (match Text.https_address text with
+     | Ok url -> Ok url
+     | Error _ -> refused key "an https address")
 
 let page_fields = [ "artist"; "title"; "publisher"; "fact"; "url" ]
 

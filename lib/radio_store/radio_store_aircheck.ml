@@ -9,20 +9,21 @@ module Fields = Radio_store_fields
 module Laws = Radio_aircheck_laws
 module Presenters = Radio_store_presenters
 module Shifts = Radio_store_shifts
-module Text = Radio_station.Text
 
 open Result.Syntax
 
-let recent db ctx ~current ~host ~reader =
+let recent_turns db ctx ~current ~host ~author =
   let* active = Aired.live db ctx ~current ~host in
   match active with
-  | None -> Ok None
-  | Some span ->
-    let author = Option.equal String.equal reader (Some host) in
-    let+ turns = Aired.read db span ~author in
-    match turns with
-    | [] -> None
-    | _ :: _ -> Some (`Assoc (Aired.page turns))
+  | None -> Ok []
+  | Some span -> Aired.read db span ~author
+
+let recent db ctx ~current ~host ~reader =
+  let author = Option.equal String.equal reader (Some host) in
+  let+ turns = recent_turns db ctx ~current ~host ~author in
+  match turns with
+  | [] -> None
+  | _ :: _ -> Some (`Assoc (Aired.page turns))
 
 let citation db ctx ~current ~host ~segment =
   let* active = Aired.live db ctx ~current ~host in
@@ -163,14 +164,9 @@ let report db station ~current ~actor ~channel ~id ~at =
       [ "my_aircheck", `Assoc (call @ render view) ] in
   kept, fields
 
-let note fields =
-  let* () = Fields.only [ "voice_segment_id"; "observation"; "change" ] fields in
-  let* raw = Copy.reflection_of fields in
-  let* heard = Text.sha256 raw.heard in
-  let line = Text.plain ~most:2000 in
-  let* observation = line raw.observation in
-  let+ change = line raw.change in
-  { Copy.heard; observation; change }
+let heard db ctx ~current ~host id =
+  let+ turns = recent_turns db ctx ~current ~host ~author:true in
+  contains turns id
 
 type correction = { expected : int; text : Copy.reflection }
 
@@ -178,7 +174,7 @@ let correction fields =
   let* expected = Fields.need Fields.as_whole "reflection_revision" fields in
   if expected < 0 then Error "reflection_revision must be nonnegative"
   else
-    let+ text = Fields.need (Fields.as_object note) "self_review" fields in
+    let+ text = Fields.need (Fields.as_object Radio_store_script_form.reflection) "self_review" fields in
     { expected; text }
 
 let same (a : Copy.reflection) (b : Copy.reflection) =

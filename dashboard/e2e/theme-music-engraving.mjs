@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { importer } from '@coderline/alphatab'
 import { strFromU8, unzipSync } from 'fflate'
 import { scalePath } from '../../tools/alphatex/studio-web/gp-scale-data.mjs'
+import { checkReferences } from './theme-music-comparison.mjs'
 
 // Sample the pixels inside the TAB cursor. An opaque focus token used to
 // hide the entire digit. A string line by itself only spans a row or two.
@@ -150,8 +151,11 @@ export async function checkEngraving(page, app, studio, dialog, pick, action, co
   assert.match(await compose('detected').textContent(), /F major \(GP 조표\).*C\/E \(GP 코드\)/)
   await compose('detected').scrollIntoViewIfNeeded()
   await dialog.screenshot({ path: join(directory, size + '-gp-passage-advice.png') })
+  await checkReferences(app, dialog, compose, directory, size)
   await pick('paper').press('Shift+ArrowLeft')
   assert.equal(await compose('scope').textContent(), '1마디 1번째 박')
+  assert.equal(await dialog.locator('[data-continuation]').count(), 0)
+  assert(await dialog.locator('[data-compare=there]').isHidden())
   await pick('unit').selectOption('bars')
   await pick('undo').click()
   await tab('chord').click()

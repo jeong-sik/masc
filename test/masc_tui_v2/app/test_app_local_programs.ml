@@ -910,6 +910,34 @@ let test_wiki_acknowledges_only_the_submitted_draft () =
   let body, _, _ = edit ~types:"first" () in
   Alcotest.(check string) "late success cannot discard the second reader's refused draft" "same text" body
 
+let test_wiki_late_success_belongs_to_its_base () =
+  let received, arrive = Eio.Promise.create () in
+  let respond, finish = Eio.Promise.create () in
+  let answers page there =
+    [ (fun () ->
+          (* A different writer has already changed the saved page before
+             the first writer receives the answer to the old request. *)
+          there := page 4 "newer page";
+          Eio.Promise.resolve arrive ();
+          Eio.Promise.await respond;
+          wiki_success (page 3 "same edit"));
+      refused_wiki_save ]
+  in
+  with_wiki_editor ~answers @@ fun ~login:_ ~start ~edit ~reply ~opened:_ ~bus:_ ->
+  Eio.Switch.run (fun sw ->
+      start ~sw ~types:"same edit" ();
+      Eio.Promise.await received;
+      let _, _, sent = edit ~types:"same edit" () in
+      Alcotest.(check (option (pair string (option int)))) "the retry edited the new page"
+        (Some ("same edit", Some 4)) sent;
+      Eio.Promise.resolve finish ());
+  (match reply () with
+   | Msg.Reply_wiki_save { result = Ok (Masc_tui_protocol.Wire_wiki.Wiki_saved _); _ } -> ()
+   | _ -> Alcotest.fail "expected the late success");
+  let body, _, _ = edit ~types:"newer page" () in
+  Alcotest.(check string) "old success cannot forget a refusal over a different version"
+    "same edit" body
+
 let suites =
   [ ( "local_programs"
     , [ Alcotest.test_case
@@ -929,5 +957,7 @@ let suites =
             `Quick test_wiki_drafts_belong_to_each_reader
       ; Alcotest.test_case "wiki late success belongs to the submitted draft"
             `Quick test_wiki_acknowledges_only_the_submitted_draft
+      ; Alcotest.test_case "wiki late success belongs to the edited version"
+            `Quick test_wiki_late_success_belongs_to_its_base
       ] )
   ]

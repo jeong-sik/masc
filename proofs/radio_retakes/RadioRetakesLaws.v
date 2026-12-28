@@ -132,3 +132,44 @@ Qed.
 Theorem a_continuous_channel_has_no_such_conflict :
   forall without with_reply, displaces without with_reply None = false.
 Proof. reflexivity. Qed.
+
+(** Only a guest answer can be moved between an introduction and the
+    listener's song. Reservation checks also apply on an open channel. *)
+Definition reserve_guest (answer buffer followup : bool) : bool :=
+  answer && (buffer || followup).
+
+Inductive placement :=
+| In_place
+| Wait_for_queue
+| Cannot_finish
+| Guest_booked
+| Cuts_request.
+
+Definition place (booked cuts : bool) (room : capacity) : placement :=
+  match room with
+  | Fits =>
+    if booked then Guest_booked else if cuts then Cuts_request else In_place
+  | Wait_for_room => Wait_for_queue
+  | Too_long => Cannot_finish
+  end.
+
+Theorem the_station_only_reserves_a_held_guest : forall answer buffer followup,
+    reserve_guest answer buffer followup = true <->
+    answer = true /\ (buffer = true \/ followup = true).
+Proof.
+  intros. unfold reserve_guest. rewrite andb_true_iff, orb_true_iff. reflexivity.
+Qed.
+
+Theorem a_place_keeps_the_guest_and_the_listener_free : forall booked cuts room,
+    place booked cuts room = In_place <->
+    room = Fits /\ booked = false /\ cuts = false.
+Proof. intros [] [] []; simpl; intuition congruence. Qed.
+
+Theorem only_the_voice_can_be_too_long : forall booked cuts measured now later,
+    place booked cuts (capacity_for measured now later) = Cannot_finish ->
+    measured = true /\ now = false.
+Proof. intros [] [] [] [] []; simpl; intuition congruence. Qed.
+
+Theorem the_queue_cannot_revoke_an_approval : forall booked cuts measured,
+    place booked cuts (capacity_for measured true false) = Wait_for_queue.
+Proof. intros [] [] []; reflexivity. Qed.

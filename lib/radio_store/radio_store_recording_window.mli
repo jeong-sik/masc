@@ -13,6 +13,18 @@ type need =
 val duration : float -> float
 (** The queue gives each voice at least one second. *)
 
+val span : float -> (int, string) result
+(** Positive duration in clock parts, rounded up with the same floor as [duration]. *)
+
+val limit : float option -> (int option, string) result
+(** A deadline in clock parts. Reject imprecise instants. *)
+
+val at_position :
+  now:int -> start:int -> until:int option -> tick:float -> seconds:float option ->
+  need -> (Radio_retakes_laws.capacity, string) result
+(** Like [check], keeping a projected start and a deadline in clock parts.
+    The tick and measured length are still in seconds. *)
+
 val check :
   now:float -> start:float -> until:float option -> tick:float -> seconds:float option ->
   need -> (Radio_retakes_laws.capacity, string) result

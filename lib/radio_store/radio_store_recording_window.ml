@@ -18,11 +18,9 @@ let limit = function
 
 let finish at = Instant.exact "end of recording" at
 
-(* Instants are exact clock readings. A duration must cover even the
-   last fraction of a frame before we add it to either start time. *)
-let after at length =
-  if at > max_int - length then Error "The recording overflows the station clock"
-  else Ok (at + length)
+let span actual =
+  let+ measured = Instant.duration "measured piece" actual in
+  Int.max (Instant.parts minimum) measured
 
 let fits ~until ~tick need ends =
   match need with
@@ -30,36 +28,38 @@ let fits ~until ~tick need ends =
     let+ deadline = limit deadline in
     Laws.by_deadline ends until && Laws.by_deadline ends deadline
   | Conversation ->
-    let+ next = after ends tick in
+    let+ next = Instant.advance ends tick in
     Laws.room_to_speak next ends until
   | Introduction { song; requested } ->
     let* length = Instant.duration "song" (float_of_int song.recording.seconds) in
-    let* next = after ends tick in
-    let* heard = if requested then after ends length else Ok ends in
+    let* next = Instant.advance ends tick in
+    let* heard = if requested then Instant.advance ends length else Ok ends in
     let* promised = match song.offer with
       | None -> Ok true
       | Some offer ->
         let* deadline = Instant.exact "end of selection" (float_of_int offer.deadline) in
-        let+ last = after next length in
+        let+ last = Instant.advance next length in
         Laws.by_deadline last (Some deadline) in
     Ok (promised && Laws.room_to_speak next heard until)
 
-let check ~now ~start ~until ~tick ~seconds need =
-  let* at = Instant.exact "recording clock" now in
-  let* entry = Instant.exact "recording start" start in
+let at_position ~now ~start ~until ~tick ~seconds need =
   let* tick = Instant.duration "clock tick" tick in
-  let* until = limit until in
-  if entry < at then Error "The projected recording starts in the past"
+  if Option.fold ~none:false ~some:(fun t -> t < 0) until then Error "Invalid programme deadline"
+  else if now < 0 || start < now then Error "The projected recording starts in the past"
   else
     let* length = match seconds with
       | None -> Ok (Instant.parts minimum)
-      | Some actual ->
-        let+ measured = Instant.duration "measured voice" actual in
-        Int.max (Instant.parts minimum) measured in
-    let fits_at start = Result.bind (after start length) (fits ~until ~tick need) in
-    let* immediately = fits_at at in
-    let+ projected = fits_at entry in
+      | Some actual -> span actual in
+    let fits_at at = Result.bind (Instant.advance at length) (fits ~until ~tick need) in
+    let* immediately = fits_at now in
+    let+ projected = fits_at start in
     Laws.capacity_for (Option.is_some seconds) immediately projected
+
+let check ~now ~start ~until ~tick ~seconds need =
+  let* now = Instant.exact "recording clock" now in
+  let* start = Instant.exact "recording start" start in
+  let* until = limit until in
+  at_position ~now ~start ~until ~tick ~seconds need
 
 let displaces ~until ~without ~with_reply =
   let* limit = limit until in

@@ -98,12 +98,15 @@ let programme db { station; place; _ } ~stage =
     pr_booked = Option.is_some place.on_air.show; pr_reading = slot.sl_reads;
     pr_host = Option.is_some place.presenter }
 
+let programme_end ctx =
+  match ctx.place.channel.air.ch_shows with
+  | [] -> None
+  | _ :: _ -> Some (float_of_int ctx.place.on_air.ends)
+
 let deadline ctx (available : _ available) =
   let _, midnight = Schedule.broadcast_day ctx.station.zone (Instant.second ctx.at) in
   let* ending = Instant.exact "broadcast day" (float_of_int midnight) in
-  let* closing = match ctx.place.channel.air.ch_shows with
-    | [] -> Ok None
-    | _ :: _ -> optional (Instant.exact "programme end") (Some (float_of_int ctx.place.on_air.ends)) in
+  let* closing = optional (Instant.exact "programme end") (programme_end ctx) in
   let* timed = optional (Instant.exact "timed minute") available.next_minute in
   let+ window = optional (Instant.exact "answer deadline") available.answer_by in
   Laws.deadline ending closing timed window

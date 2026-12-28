@@ -57,6 +57,9 @@ val inspect :
     temporary channels, in the same transaction. The caller decides
     whether a disabled channel belongs in this operation. *)
 
+val programme_end : context -> float option
+(** A continuous channel has no programme boundary. *)
+
 val read :
   Radio_store_database.writing -> Radio_station.Config.t -> channel:string -> at:float ->
   observe:(context -> ('a available, string) result) ->

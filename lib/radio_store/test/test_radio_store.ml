@@ -904,6 +904,12 @@ let () =
         station "new curators and stricter review can each withhold a recording" Radio_release_cases.review;
         station "a follow-up keeps its conversation" Radio_release_cases.follow_up;
         station "a guest answers in the existing conversation" Radio_release_cases.guest;
+        case "a late handoff keeps the invitation for another attempt" (fun ~state ~file:_ ->
+          let answer = using state Radio_studio_cases.postpone in
+          using state (Radio_studio_cases.publish answer));
+        case "a failed withdrawal keeps the invitation and the approved answer" (fun ~state ~file:_ ->
+          let answer = using state Radio_studio_cases.refuse_withdrawal in
+          using state (Radio_studio_cases.withdraw answer));
         station "a wire copy must still be published and unchanged" Radio_release_cases.wire;
         station "a private copy expires from its original date" Radio_release_cases.private_copy ];
       "approved reading", [

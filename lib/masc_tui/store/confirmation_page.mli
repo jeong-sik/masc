@@ -1,6 +1,5 @@
-(** What a Goal confirmation shows in place of fields: the proof, why there is
-    none to confirm, or that it is still being read. A person confirms what
-    these rows say, so the rows that do not fit are reached by moving. *)
+(** Scrollable rows for a Goal proof or a Board recipient list. Drawing and
+    moving use the same wrapping and the same space inside the card. *)
 
 open Masc_tui_core
 

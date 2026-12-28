@@ -231,6 +231,14 @@ let post t ~epoch (req : Cmd.post_request) =
   | Post_keeper_turn_interrupt { keeper; target } ->
       let result = read Wire_turn_interrupt.decode_turn_interrupt_response in
       say (Reply_turn_interrupt { keeper; target; result })
+  | Post_board_direct { modal_submission_id; request } ->
+      (match request with
+       | Wire_board.Direct.Preview draft ->
+           let result = read (Wire_board.Direct.decode_preview draft) in
+           say (Reply_board_recipients { modal_submission_id; result })
+       | Wire_board.Direct.Publish _ ->
+           let result = read Wire_board.Direct.decode_receipt in
+           say (Reply_board_direct { modal_submission_id; result }))
   | Post_board_create { modal_submission_id; _ } ->
       say (Reply_board_create { modal_submission_id; result = ack () })
   | Post_board_comment { post_id; modal_submission_id; _ } ->

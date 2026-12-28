@@ -90,7 +90,7 @@ let submit (form : Form.t) =
   | Nav.Prompt_override_form { key } -> Runtime.override_prompt form ~key
   | Nav.Preset_create_form -> Runtime.create_preset form
 
-let submit_inline_modal ~now (m : Model.t) =
+let submit_with ~now send (m : Model.t) =
   match m.inline_modal with
   | None -> (m, [])
   | Some modal when modal.submitting || Option.is_some modal.note_prefill_id ->
@@ -104,6 +104,10 @@ let submit_inline_modal ~now (m : Model.t) =
           let form = { Form.now; modal; m } in
           let sent =
             let* () = Form.required_fields_filled form in
-            submit form
+            send form
           in
           Result.fold sent ~ok:Fun.id ~error:(Form.refuse form))
+
+let submit_inline_modal ~now m = submit_with ~now submit m
+
+let publish_direct ~now m = submit_with ~now Knowledge.publish_direct m

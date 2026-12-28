@@ -99,6 +99,76 @@ let refresh_feed (m : Model.t) =
 let refresh_thread ~post_id (m : Model.t) =
   Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_board_thread { post_id } }
 
+let sending_post ~modal_submission_id (m : Model.t) =
+  match m.inline_modal with
+  | Some modal when modal.submitting && Int.equal modal.submission_id modal_submission_id
+      && Nav.equal_inline_action_kind modal.kind Nav.Board_new_post -> Some modal
+  | Some _ | None -> None
+
+let settle_direct (m : Model.t) (modal : Model.inline_modal_state) board_draft error =
+  let nav = { m.nav with dialog_scroll_offset = 0 } in
+  { m with nav; inline_modal = Some { modal with board_draft; submitting = false; error } }
+
+let recipients ~modal_submission_id result (m : Model.t) =
+  match sending_post ~modal_submission_id m with
+  | Some ({ board_draft = Model.Direct_draft; _ } as modal) ->
+      let refuse detail =
+        let error = Chat_secrets.scrub_secrets_in_text detail |> Text_util.sanitize_single_line in
+        settle_direct m modal Model.Direct_draft (Some error)
+      in
+      let next =
+        match result with
+        | Ok (Wire_board.Direct.Readers checked) ->
+            settle_direct m modal (Model.Direct_review checked) None
+        | Ok (Wire_board.Direct.Unavailable detail) -> refuse detail
+        | Error err -> refuse (Msg.http_error_detail err)
+      in
+      next, []
+  | Some { board_draft = (Model.Direct_review _ | Model.Workspace_post _
+                         | Model.Attachment_conflict _); _ }
+  | None -> m, []
+
+let direct ~now ~modal_submission_id result (m : Model.t) =
+  let current =
+    Option.bind (sending_post ~modal_submission_id m) (fun modal ->
+      if Modal_form.reviewing_board modal then Some modal else None)
+  in
+  (* A lost reply may follow a durable write. Leave the text for the author,
+     forget the confirmation, and read the feed without sending it again. *)
+  let return_to_draft ~uncertain detail =
+    let detail = Chat_secrets.scrub_secrets_in_text detail |> Text_util.sanitize_single_line in
+    let why =
+      if uncertain then
+        Say.make ~ko:("게시 여부를 모릅니다. 다시 보내기 전에 목록을 확인하세요. " ^ detail)
+          ~en:("Post not confirmed. Check the list before sending again. " ^ detail)
+      else Say.make ~ko:("게시하지 않았습니다 · " ^ detail) ~en:("Not posted · " ^ detail)
+    in
+    let next =
+      match current with
+      | None -> m
+      | Some modal -> settle_direct m modal Model.Direct_draft (Some (Say.resolve m.lang why))
+    in
+    Model.with_toast ~now ~level:Model.Toast_warning why next,
+    (if uncertain then [refresh_feed next] else [])
+  in
+  match result with
+  | Ok (Wire_board.Direct.Created id) ->
+      let label = Say.make ~ko:("지정 글 게시 · " ^ id) ~en:("Direct post sent · " ^ id) in
+      let for_modal = Option.map (fun (modal : Model.inline_modal_state) -> modal.kind) current in
+      Update_action_ack.apply ~now ~label ~ack_scope:Msg.Ack_close_modal_and_refresh
+        ~for_modal (Ok ()) m
+  | Ok (Wire_board.Direct.Refused detail) -> return_to_draft ~uncertain:false detail
+  | Ok (Wire_board.Direct.Unconfirmed detail) -> return_to_draft ~uncertain:true detail
+  | Error err ->
+      (* A 2xx GraphQL envelope can itself report errors. An unreadable
+         receipt cannot tell us whether the mutation took effect. *)
+      let uncertain =
+        match Msg.write_outcome err with
+        | Msg.Write_refused -> false
+        | Msg.Write_applied | Msg.Write_unknown -> true
+      in
+      return_to_draft ~uncertain (Msg.http_error_detail err)
+
 (* A close or edit notice may have been lost. Reading the visible post
    never submits a draft on the operator's behalf. *)
 let recheck_post ~now ~post_id ((m, cmds) as outcome) =

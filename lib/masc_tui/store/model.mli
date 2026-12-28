@@ -161,13 +161,21 @@ type modal_form_field = {
   secret : bool;
 }
 
+type board_draft =
+  | Workspace_post of Drafts.board_attachments
+  | Attachment_conflict of Drafts.board_attachments
+      (** The author asked for Direct after attaching a file. Enter must
+          not publish the draft to the workspace in that case. *)
+  | Direct_draft
+  | Direct_review of Wire_board.Direct.checked
+
 type inline_modal_state = {
   kind : Nav.inline_action_kind;
   fields : modal_form_field list;
   active_field : int;
   submitting : bool;
   submission_id : int;
-  board_attachments : Drafts.board_attachments;
+  board_draft : board_draft;
   addon_preview_at_open : Wire_lane_addon_packages.addon_package_preview option;
   skill_target_at_open : Yojson.Safe.t option;
   (** Skill edit and delete bind to this source and revision when opened.

@@ -797,10 +797,18 @@ let step_raw ~now (m : Model.t) = function
           | Cmd.Upload_for_board { upload_id } ->
               (match m.inline_modal with
                | Some modal when Nav.equal_inline_action_kind modal.kind Nav.Board_new_post ->
-                   (match Drafts.finish_board_upload ~upload_id result modal.board_attachments with
-                    | Some board_attachments ->
-                        true, { m with inline_modal = Some { modal with board_attachments } }
-                    | None -> false, m)
+                   let finish attachments keep =
+                     match Drafts.finish_board_upload ~upload_id result attachments with
+                     | Some files ->
+                         let board_draft = keep files in
+                         true, { m with inline_modal = Some { modal with board_draft } }
+                     | None -> false, m
+                   in
+                   (match modal.board_draft with
+                    | Model.Workspace_post files -> finish files (fun f -> Model.Workspace_post f)
+                    | Model.Attachment_conflict files ->
+                        finish files (fun f -> Model.Attachment_conflict f)
+                    | Model.Direct_draft | Model.Direct_review _ -> false, m)
                | Some _ | None -> false, m)
           | Cmd.Upload_for_discord_reply { upload_id } ->
               Discord_reply_draft.finish_discord_reply_upload ~upload_id result m

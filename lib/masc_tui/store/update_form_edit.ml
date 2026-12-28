@@ -11,11 +11,17 @@ let show (modal : Model.inline_modal_state) (m : Model.t) =
   }
 
 let start_board_upload ~now ~notice ~upload (modal : Model.inline_modal_state) (m : Model.t) =
-  let upload_id, m = Model.next_modal_submission_id m in
-  let board_attachments = Drafts.begin_board_upload ~upload_id modal.board_attachments in
-  ( Model.with_toast ~now ~level:Model.Toast_info notice
-      { m with inline_modal = Some { modal with board_attachments } }
-  , [upload (Cmd.Upload_for_board { upload_id })] )
+  match modal.board_draft with
+  | Model.Direct_draft | Model.Direct_review _ | Model.Attachment_conflict _ ->
+      let reason = Say.make ~ko:"지정 글에는 파일을 첨부할 수 없습니다."
+          ~en:"Direct posts do not take attachments." in
+      Model.with_toast ~now ~level:Model.Toast_warning reason m, []
+  | Model.Workspace_post attachments ->
+      let upload_id, m = Model.next_modal_submission_id m in
+      let board_draft = Model.Workspace_post (Drafts.begin_board_upload ~upload_id attachments) in
+      ( Model.with_toast ~now ~level:Model.Toast_info notice
+          { m with inline_modal = Some { modal with board_draft } }
+      , [upload (Cmd.Upload_for_board { upload_id })] )
 
 let edit_active_field (m : Model.t) (modal : Model.inline_modal_state) edit =
   let before = Modal_form.modal_active_field_value modal in

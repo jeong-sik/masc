@@ -81,20 +81,21 @@ let move_inline_action ~delta (m : Model.t) (dir : Keymap.move_dir) =
         in
         match modal.kind with
         | Nav.Btw_query -> scroll ~max_scroll:(Chat_submit.btw_max_scroll m) ~by:delta
-        | Nav.Goal_confirm _ ->
+        | Nav.Board_new_post when not (Modal_form.reviewing_board modal) -> (m, [])
+        | Nav.Goal_confirm _ | Nav.Board_new_post ->
             let page =
-              Goal_proof_page.lay_out ~lang:m.lang
+              Confirmation_page.lay_out ~lang:m.lang
                 ~overlay:(Inline_card.overlay m) modal
             in
             let by =
               match dir with
-              | Keymap.Page_up -> -Goal_proof_page.rows_on_a_page page
-              | Keymap.Page_down -> Goal_proof_page.rows_on_a_page page
+              | Keymap.Page_up -> -Confirmation_page.rows_on_a_page page
+              | Keymap.Page_down -> Confirmation_page.rows_on_a_page page
               | Keymap.Up | Keymap.Down | Keymap.Left | Keymap.Right | Keymap.Home
               | Keymap.End ->
                   delta
             in
-            scroll ~max_scroll:(Goal_proof_page.max_scroll page) ~by
+            scroll ~max_scroll:(Confirmation_page.max_scroll page) ~by
         | Nav.Gate_reject _
         | Nav.Verification_reject _
         | Nav.Harness_overrule _
@@ -104,7 +105,6 @@ let move_inline_action ~delta (m : Model.t) (dir : Keymap.move_dir) =
         | Nav.Schedule_form
         | Nav.Connector_form
         | Nav.Repo_add_form
-        | Nav.Board_new_post
         | Nav.Board_goal_proposal
         | Nav.Memory_act_form
         | Nav.Wiki_edit_form

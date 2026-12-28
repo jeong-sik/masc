@@ -346,6 +346,10 @@ type post_request =
       keeper : string;
       target : keeper_turn_interrupt_target;
     }
+  | Post_board_direct of {
+      modal_submission_id : int;
+      request : Wire_board.Direct.request;
+    }
   | Post_board_create of {
       modal_submission_id : int;
       title : string;

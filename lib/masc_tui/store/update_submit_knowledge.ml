@@ -3,25 +3,35 @@ open Masc_tui_protocol
 open Result.Syntax
 module Form = Update_submit_form
 
+let direct_request form request =
+  Form.post_numbered form (fun modal_submission_id ->
+    Cmd.Post_board_direct { modal_submission_id; request })
+
 let post_to_board (form : Form.t) =
-  let attachments = form.modal.board_attachments in
-  if not (List.is_empty attachments.pending_uploads) then
-    Form.warn form
-      (Say.make ~ko:"첨부 파일 업로드가 완료될 때까지 기다려 주세요…"
-         ~en:"Waiting for attachment upload to finish...")
-  else
-    Form.post_numbered form (fun modal_submission_id ->
-        Cmd.Post_board_create
-          {
-            modal_submission_id;
-            title = Form.text form "title";
-            body = Form.text form "body";
-            hearth = Form.optional_text form "hearth";
-            attachment_ids =
-              List.map
-                (fun (a : Wire_attachment.t) -> a.attachment_id)
-                attachments.files;
-          })
+  let title = Form.text form "title" and body = Form.text form "body" in
+  let hearth = Form.optional_text form "hearth" in
+  match form.modal.board_draft with
+  | Model.Attachment_conflict _ | Model.Direct_review _ -> Ok (form.m, [])
+  | Model.Direct_draft ->
+      direct_request form (Wire_board.Direct.Preview { title; body; hearth })
+  | Model.Workspace_post attachments ->
+      if not (List.is_empty attachments.pending_uploads) then
+        Form.warn form
+          (Say.make ~ko:"첨부 파일 업로드가 완료될 때까지 기다려 주세요…"
+             ~en:"Waiting for attachment upload to finish...")
+      else
+        let attachment_ids =
+          List.map (fun (a : Wire_attachment.t) -> a.attachment_id) attachments.files
+        in
+        Form.post_numbered form (fun modal_submission_id ->
+          Cmd.Post_board_create { modal_submission_id; title; body; hearth; attachment_ids })
+
+let publish_direct (form : Form.t) =
+  match form.modal.board_draft with
+  | Model.Direct_review checked ->
+      direct_request form (Wire_board.Direct.Publish checked)
+  | Model.Workspace_post _ | Model.Attachment_conflict _ | Model.Direct_draft ->
+      Ok (form.m, [])
 
 let default_proposal_priority = 2
 

@@ -500,6 +500,14 @@ type http_reply =
         , http_error )
         result;
     }
+  | Reply_board_recipients of {
+      modal_submission_id : int;
+      result : (Wire_board.Direct.preview, http_error) result;
+    }
+  | Reply_board_direct of {
+      modal_submission_id : int;
+      result : (Wire_board.Direct.receipt, http_error) result;
+    }
   | Reply_board_create of { modal_submission_id : int; result : (unit, http_error) result }
   | Reply_goal_measure of {
       modal_submission_id : int;

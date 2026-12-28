@@ -11,13 +11,14 @@ type t = {
 
 (* The server's text is masked before it is wrapped, so a secret that spans two
    rows is masked too. *)
-let rows ~lang ~width (modal : Model.inline_modal_state) : (tone * string) list =
+let wrap ~width tone text : (tone * string) list =
+  Chat_secrets.scrub_secrets_in_text text
+  |> Chat_tool_output.wrap_plain_lines ~width
+  |> List.map (fun line -> (tone, line))
+
+let goal_rows ~lang ~width (modal : Model.inline_modal_state) =
   let say ~ko ~en = Say.resolve lang (Say.make ~ko ~en) in
-  let rows tone text =
-    Chat_secrets.scrub_secrets_in_text text
-    |> Chat_tool_output.wrap_plain_lines ~width
-    |> List.map (fun line -> (tone, line))
-  in
+  let rows = wrap ~width in
   let proof (p : Wire_goal_confirmation.proof) =
     rows `Hint
       (say
@@ -70,9 +71,29 @@ let rows ~lang ~width (modal : Model.inline_modal_state) : (tone * string) list 
   in
   failure @ standing
 
-let lay_out ~lang ~overlay modal =
+let reader_rows ~lang ~width (checked : Wire_board.Direct.checked) =
+  let rows = wrap ~width in
+  let say ~ko ~en = Say.resolve lang (Say.make ~ko ~en) in
+  let count = List.length checked.targets in
+  rows `Warning
+    (say ~ko:(Printf.sprintf "수신자 %d명 · 작성자와 해당 Keeper의 소유자도 읽습니다." count)
+       ~en:(Printf.sprintf "%d recipients. The author and Keeper owners can also read." count))
+  @ List.concat_map (fun name -> rows `Text ("@" ^ name)) checked.targets
+  @ (match checked.draft.hearth with
+     | Some hearth -> rows `Hint (say ~ko:"게시 위치 · " ~en:"Post in · " ^ hearth)
+     | None -> [])
+  @ rows `Text checked.draft.title
+  @ rows `Text checked.draft.body
+
+let lay_out ~lang ~overlay (modal : Model.inline_modal_state) =
   let w = Inline_card.width overlay in
-  let rows = rows ~lang ~width:(Inline_card.text ~w ~h:3).w modal in
+  let width = (Inline_card.text ~w ~h:3).w in
+  let rows =
+    match modal.board_draft with
+    | Model.Direct_review checked -> reader_rows ~lang ~width checked
+    | Model.Workspace_post _ | Model.Attachment_conflict _ | Model.Direct_draft ->
+        goal_rows ~lang ~width modal
+  in
   let card_h =
     Inline_card.height overlay ~wanted:(Int.max 7 (List.length rows + 2))
   in

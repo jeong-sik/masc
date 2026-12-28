@@ -270,9 +270,10 @@ let read_board ~submitted_evidence ~args = protect (fun () ->
        | Board.Comment_page.Offset_out_of_range { requested; total } ->
          Error (Invalid_request (Printf.sprintf
            "comment_offset %d names no comment: the submitted thread has %d" requested total))
-       | Board.Comment_page.Comment_not_found { comment_id; total } ->
+       | Board.Comment_page.Comment_not_found { anchor; comment_id; total } ->
          Error (Invalid_request (Printf.sprintf
-           "after_comment_id %s names no comment: the submitted thread has %d"
+           "%s %s names no comment: the submitted thread has %d"
+           (Board.Comment_page.anchor_name anchor)
            (Board.Comment_id.to_string comment_id) total))
        | Board.Comment_page.Page page ->
          page_source ~args ~select:(Some select) (`Assoc ["source", `String "board"; "post", post;

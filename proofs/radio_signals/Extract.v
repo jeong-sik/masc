@@ -2,7 +2,7 @@
     Attempts and seconds are nonnegative integers, so [nat] extracts to OCaml
     [int] with clamped subtraction. *)
 
-From Stdlib Require Import ExtrOcamlBasic.
+From Stdlib Require Import ExtrOcamlBasic ExtrOcamlNativeString.
 From MascRadioSignals Require Import RadioSignalsLaws.
 
 Extract Inductive nat => int [ "0" "Stdlib.Int.succ" ]
@@ -19,4 +19,4 @@ Extraction "radio_signals_laws.ml"
   priority live_call urgent requested added on_the_return needed
   answered_by_speaking due may_send settles failed still_unsent retries_now
   opened live moves_to_the_cue wakes cued watched interrupt presenter_line
-  trace waiting_since earlier_wait reconcile reminder pursue fresh_break.
+  trace waiting_since earlier_wait reconcile reminder pursue fresh_break verify.

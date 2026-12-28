@@ -199,3 +199,11 @@ type pursuit =
 val pursue : bool -> bool -> bool -> state option -> pursuit
 
 val fresh_break : bool -> bool -> bool
+
+type admission =
+| Ordinary
+| Attested of string
+| Unverified
+| Unasked
+
+val verify : string option -> string option -> admission

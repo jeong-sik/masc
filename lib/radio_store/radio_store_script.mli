@@ -233,6 +233,11 @@ type opening = {
 val opening : Radio_store_database.t -> channel:string -> thread:string -> (opening option, string) result
 (** The first question of a conversation. *)
 
+val reply_draft :
+  Radio_store_database.t -> Radio_store_ask.kept -> reader:string option -> (kept option, string) result
+(** Match the review, channel, invitation and guest. Only a guest
+    still awaiting a review or changes can resume this draft. *)
+
 val was_accepted :
   Radio_store_database.t -> Radio_store_ask.kept -> Radio_store_piece.kept -> (bool, string) result
 (** Whether this piece is the answer to the question, word for word as an editor

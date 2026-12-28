@@ -664,3 +664,32 @@ Proof.
   destruct (1 <? last) eqn:E; [| discriminate].
   apply Nat.ltb_lt in E. inversion H. subst. auto.
 Qed.
+
+(** A guest may resume their own answer. A related conversation
+    or a second invitation addressed to them cannot identify it. *)
+Definition pending_answer (reader : option string) (guest ask : string)
+    (a : answer) :=
+  equals guest reader && on_shelf (Some guest) (an_script a) &&
+  outstanding (an_script a) && String.eqb (an_ask a) ask.
+
+Theorem a_draft_belongs_to_the_reader_and_the_question :
+  forall reader guest ask a, pending_answer reader guest ask a = true ->
+    reader = Some guest /\ sc_author (an_script a) = guest /\
+    outstanding (an_script a) = true /\ an_ask a = ask.
+Proof.
+  intros [who |] guest ask a H; [| discriminate].
+  unfold pending_answer, equals, on_shelf in H.
+  rewrite !andb_true_iff, !String.eqb_eq in H.
+  destruct H as [[[R A] S] Q]. subst who.
+  split; [reflexivity |]. split; [symmetry; exact A |]. now split.
+Qed.
+
+Theorem only_a_pending_review_has_a_draft :
+  forall reader guest ask a, pending_answer reader guest ask a = true ->
+    sc_state (an_script a) = In_review \/ sc_state (an_script a) = Sent_back.
+Proof.
+  intros reader guest ask a H.
+  apply a_draft_belongs_to_the_reader_and_the_question in H.
+  destruct H as [_ [_ [O _]]]. unfold outstanding in O.
+  destruct (sc_state (an_script a)); try discriminate; auto.
+Qed.

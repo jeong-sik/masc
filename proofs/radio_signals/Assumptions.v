@@ -35,3 +35,5 @@ Print Assumptions a_song_reopens_only_a_new_break.
 Print Assumptions a_calendar_receipt_survives_replacement.
 Print Assumptions a_calendar_receipt_does_not_change_an_earlier_receipt.
 Print Assumptions a_newsroom_retry_requires_a_missing_notice.
+Print Assumptions an_attested_delivery_is_the_exact_nonempty_request.
+Print Assumptions a_delivery_cannot_turn_into_an_ordinary_request.

@@ -886,3 +886,51 @@ Proof.
   - unfold restorable. rewrite H. destruct why; intuition discriminate.
   - intuition discriminate.
 Qed.
+
+(** The host attests one delivery to a Keeper. A tool argument cannot
+    supply that authority, or omit it to open an entire collection. *)
+From Stdlib Require Import String.
+
+Inductive admission :=
+| Ordinary
+| Attested (event : string)
+| Unverified
+| Unasked.
+
+Definition verify (requested grant : option string) :=
+  match requested, grant with
+  | None, None => Ordinary
+  | None, Some _ => Unasked
+  | Some _, None => Unverified
+  | Some id, Some given =>
+      if negb (String.eqb id EmptyString) && String.eqb id given
+      then Attested given else Unverified
+  end.
+
+Theorem an_attested_delivery_is_the_exact_nonempty_request :
+  forall requested grant id, verify requested grant = Attested id <->
+    requested = Some id /\ grant = Some id /\ id <> EmptyString.
+Proof.
+  intros [request |] [given |] id; unfold verify.
+  - split.
+    + destruct (negb (String.eqb request EmptyString) && String.eqb request given) eqn:E;
+        [| discriminate].
+      intros H. injection H as H. subst id.
+      rewrite andb_true_iff, negb_true_iff, String.eqb_neq, String.eqb_eq in E.
+      destruct E as [N Same]. subst request. auto.
+    + intros [R [G N]]. injection R as R. injection G as G.
+      subst request given. apply String.eqb_neq in N.
+      now rewrite N, String.eqb_refl.
+  - split; [discriminate |]. intros [_ [G _]]. discriminate.
+  - split; [discriminate |]. intros [R _]. discriminate.
+  - split; [discriminate |]. intros [R _]. discriminate.
+Qed.
+
+Theorem a_delivery_cannot_turn_into_an_ordinary_request :
+  forall requested id, verify requested (Some id) <> Ordinary.
+Proof.
+  intros [request |] id; unfold verify.
+  - destruct (negb (String.eqb request EmptyString) && String.eqb request id);
+      discriminate.
+  - discriminate.
+Qed.

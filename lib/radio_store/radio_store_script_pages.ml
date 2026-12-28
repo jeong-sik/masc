@@ -9,14 +9,16 @@ module Text = Radio_station.Text
 
 open Result.Syntax
 
-type request = {
+type 'a form = {
   channel : string option;
   script : string option;
   archive : bool;
   before : string option;
   revision : int option;
-  event : string option;
+  event : 'a option;
 }
+
+type request = Command.delivery form
 
 let optional read fields name =
   if List.mem_assoc name fields then Result.map Option.some (Fields.need read name fields)
@@ -46,11 +48,8 @@ let request ~grant args =
   match Fields.as_object parse "radio_scripts" args with
   | Error why -> Command.refused "invalid_input" why
   | Ok form ->
-    match form.event, grant with
-    | None, None -> Ok form
-    | Some event, Some verified when event <> "" && String.equal event verified -> Ok form
-    | Some _, _ -> Command.refused "unverified_delivery" "Use the verified delivery of this invitation"
-    | None, Some _ -> Command.refused "unexpected_delivery" "No webhook event was requested"
+    let+ event = Command.delivery ~grant ~requested:form.event in
+    { form with event }
 
 type inputs = {
   current : Script.kept -> (bool, string) result;
@@ -186,7 +185,7 @@ let inspect db station context ~installation ~actor form =
       Command.failed (detail db context ~invited form kept page) in
   match form.event, actor, form.script with
   | Some event, Some actor, _ ->
-    let* kept, kind = delivered db context.inputs ~installation ~actor ~event in
+    let* kept, kind = delivered db context.inputs ~installation ~actor ~event:(Command.event event) in
     single ~invitation:(kind = Laws.Invitation) kept
   | Some _, None, _ -> stale ()
   | None, _, Some id ->

@@ -25,7 +25,7 @@ type keeper_toml_draft = {
 
 type wiki_editor_draft = {
   endpoint : Http_client.endpoint;
-  over_sha256 : string;
+  over : Wire_wiki.wiki_version;
   text : string;
 }
 
@@ -218,8 +218,14 @@ let keep_wiki_draft t ~page (draft : wiki_editor_draft) =
       :: List.filter (fun row -> not (owns_draft ~endpoint:draft.endpoint ~page row)) drafts)
 
 let forget_saved_wiki_draft t ~endpoint (save : Wire_wiki.wiki_save) =
-  change_wiki_drafts t (List.filter (fun ((_, draft) as row) ->
-      not (owns_draft ~endpoint ~page:save.slug row && String.equal draft.text save.body)))
+  match save.replaces with
+  | None -> ()
+  | Some over ->
+      change_wiki_drafts t (List.filter (fun ((_, draft) as row) ->
+          not (owns_draft ~endpoint ~page:save.slug row
+               && draft.over.revision = over.revision
+               && String.equal draft.over.sha256 over.sha256
+               && String.equal draft.text save.body)))
 
 let fork_safe t fn =
   if Atomic.get t.closed then ()

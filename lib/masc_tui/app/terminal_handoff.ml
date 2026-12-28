@@ -332,7 +332,7 @@ let wiki_text_to_edit t ~endpoint (detail : Wire_wiki.wiki_page_detail) =
         Executor_state.forget_wiki_draft t ~endpoint ~page;
         (as_it_is, None)
       end
-      else if String.equal draft.over_sha256 detail.sha256 then (draft.text, None)
+      else if String.equal draft.over.sha256 detail.sha256 then (draft.text, None)
       else (as_it_is, Some draft.text)
   | None -> (as_it_is, None)
 
@@ -499,17 +499,15 @@ let execute_editor_escape_hatch t target =
                                ~ko:("빈 글은 저장하지 않습니다: " ^ page)
                                ~en:("An empty page is not saved: " ^ page))
                       | Ok edited ->
+                          let over : Wire_wiki.wiki_version =
+                            { revision = detail.frontmatter.revision; sha256 = detail.sha256 }
+                          in
                           Executor_state.keep_wiki_draft t ~page
-                            { endpoint; over_sha256 = detail.sha256; text = edited };
+                            { endpoint; over; text = edited };
                           let save : Wire_wiki.wiki_save =
                             {
                               slug = page;
-                              replaces =
-                                Some
-                                  {
-                                    revision = detail.frontmatter.revision;
-                                    sha256 = detail.sha256;
-                                  };
+                              replaces = Some over;
                               title = detail.frontmatter.title;
                               summary = detail.frontmatter.summary;
                               source = detail.frontmatter.source;

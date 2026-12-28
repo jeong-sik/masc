@@ -28,7 +28,7 @@ type keeper_toml_draft = {
 
 type wiki_editor_draft = {
   endpoint : Http_client.endpoint;
-  over_sha256 : string;  (** The page the text was written over. *)
+  over : Wire_wiki.wiki_version;  (** The page the text was written over. *)
   text : string;
 }
 
@@ -114,6 +114,7 @@ val keep_wiki_draft : t -> page:string -> wiki_editor_draft -> unit
 val forget_wiki_draft : t -> endpoint:Http_client.endpoint -> page:string -> unit
 
 val forget_saved_wiki_draft : t -> endpoint:Http_client.endpoint -> Wire_wiki.wiki_save -> unit
-(** The page was saved. Its draft goes when it is the text that was saved. *)
+(** Forget only the submitted text over the submitted version. A later
+    attempt can contain the same text over a different page version. *)
 
 val fork_safe : t -> (unit -> unit) -> unit

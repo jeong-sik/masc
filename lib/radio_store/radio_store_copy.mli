@@ -107,9 +107,16 @@ val song : t -> song option
 val request : t -> string option
 val follows : t -> string option
 val report : t -> report option
+val excerpt : t -> string option
+
+val guest : t -> invitation option
+(** Includes an opening question, before a conversation has an id. *)
+
+val thread : t -> string option
+(** The conversation already named in a question, answer or return. *)
 
 val invitation : t -> (string * invitation) option
-(** The conversation in which it asks a guest, and whom. *)
+(** Only a question within an existing conversation, and whom it asks. *)
 
 (** {1 The news} *)
 

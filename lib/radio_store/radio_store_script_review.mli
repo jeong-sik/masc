@@ -17,6 +17,9 @@ type desk = {
 
 val needs_note : prepared:bool -> Radio_store_copy.t -> bool
 
+val independent : editor:string -> Radio_store_copy.offer option -> bool
+(** Recheck this at recording time with the then current curators. *)
+
 val invoke :
   Radio_store_database.t ->
   load:(Radio_store_database.t -> at:float -> (desk, Radio_store_command.trouble) result) ->

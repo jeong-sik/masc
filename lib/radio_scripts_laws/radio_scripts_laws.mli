@@ -167,3 +167,12 @@ val source_checked : decision -> bool -> bool -> bool -> bool
 val confirms : decision -> string option -> string option -> bool
 
 val other_picker : string -> string list -> bool
+
+type conversation =
+| No_thread
+| Start_thread
+| Stay_in of string
+
+val conversation_for : bool -> string option -> conversation
+
+val release : script -> decision -> bool -> bool -> bool -> bool

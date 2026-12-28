@@ -500,3 +500,15 @@ let as_aired names now whole checked corrected original =
         (one_of names original))
       checked)
     (negb corrected)
+
+type publication =
+| Retired_copy
+| Not_yet_published
+| May_read
+
+(** val for_script : bool -> bool -> state -> publication **)
+
+let for_script same published effective =
+  if (&&) same (undecided effective)
+  then if published then May_read else Not_yet_published
+  else Retired_copy

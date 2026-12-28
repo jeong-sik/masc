@@ -16,12 +16,12 @@ test("an earlier programme cut removes the song, the host and the previous show'
   const { programmeClock } = await studio;
   const { direct } = await scenes;
   const read = programmeClock(track, "main", 500, t);
-  const onAir = read(1500);
+  const onAir = read.at(1500);
   assert.equal(direct(onAir, t).plate, "vinyl");
   assert.equal(onAir.labels.progress, 6 / 20);
   const joined = programmeClock({ ...track, now: 26 }, "main", 9000, t);
-  assert.deepEqual(joined(9000), onAir);
-  const cut = read(5500);
+  assert.deepEqual(joined.at(9000), onAir);
+  const cut = read.at(5500);
   assert.equal(cut.state, "waiting");
   assert.equal(cut.labels.tag, "");
   assert.equal(cut.labels.byline, "");
@@ -34,7 +34,7 @@ test("an earlier programme cut removes the song, the host and the previous show'
 test("station kind wins over title and a future or unknown cue cannot impersonate a song", async () => {
   const { programmeClock } = await studio;
   const { direct } = await scenes;
-  const frame = fields => programmeClock({ ...track, ...fields }, "main", 0, t)(0);
+  const frame = fields => programmeClock({ ...track, ...fields }, "main", 0, t).at(0);
   assert.equal(direct(frame({ kind: "stage" }), t).plate, "rain");
   assert.equal(direct(frame({ kind: "spot" }), t).plate, "tide");
   assert.equal(direct(frame({ kind: "future" }), t), null);
@@ -44,6 +44,33 @@ test("station kind wins over title and a future or unknown cue cannot impersonat
   assert.throws(() => frame({ channel: "cinema" }), RangeError);
   assert.throws(() => frame({ now: Infinity }), RangeError);
   assert.throws(() => frame({ end: track.start }), RangeError);
+});
+
+test("a late response cannot reopen a cut that passed during transport", async context => {
+  const { follow, programmeClock } = await studio;
+  let time = 10;
+  context.mock.method(performance, "now", () => time);
+  context.mock.method(globalThis, "fetch", async () => ({
+    ok: true,
+    async json() {
+      time += 2000;
+      return { ...track, now: 29.9 };
+    },
+  }));
+  const arrived = Promise.withResolvers();
+  const detach = follow("/studio/program/now?ch=main", (data, requestedAt) => {
+    const clock = programmeClock(data, "main", requestedAt, t);
+    arrived.resolve(clock.at(performance.now()));
+    return data;
+  }, arrived.reject);
+  try {
+    const frame = await arrived.promise;
+    assert.equal(frame.state, "waiting");
+    assert.notEqual(frame.labels.title, track.title);
+    assert.equal(frame.labels.byline, "");
+  } finally {
+    detach();
+  }
 });
 
 test("disconnect drops even an old response that already started parsing", async context => {

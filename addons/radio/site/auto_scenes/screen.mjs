@@ -28,20 +28,24 @@ function blank(text) {
 }
 
 function draw(now) {
-  const frame = clock(now);
-  const scene = direct(frame, t);
-  if (scene) {
-    paintFrame(context, scene.plate, frame, reduced.matches);
-    notice.hidden = true;
-  } else {
-    blank(t("No scene for this broadcast", "이 방송에 맞는 장면이 없습니다"));
+  try {
+    const frame = clock.at(now);
+    const scene = direct(frame, t);
+    if (scene) {
+      paintFrame(context, scene.plate, frame, reduced.matches);
+      notice.hidden = true;
+    } else {
+      blank(t("No scene for this broadcast", "이 방송에 맞는 장면이 없습니다"));
+    }
+    last = now;
+  } catch {
+    end(t("Cannot draw this screen. Reload to retry.", "화면을 그리지 못했습니다. 새로고침해 주세요."));
   }
-  last = now;
 }
 
 function animate(now) {
-  if (now - last >= (reduced.matches ? 1000 : frameMs)) draw(now);
-  animation = requestAnimationFrame(animate);
+  if ((last < clock.cut && now >= clock.cut) || now - last >= (reduced.matches ? 1000 : frameMs)) draw(now);
+  if (clock) animation = requestAnimationFrame(animate);
 }
 
 function reset(text) {
@@ -53,24 +57,28 @@ function reset(text) {
 function open() {
   if (removed || stop || document.hidden) return;
   blank(t("Connecting", "연결 중"));
-  stop = follow("/studio/program/now?ch=" + encodeURIComponent(channel), p => {
+  stop = follow("/studio/program/now?ch=" + encodeURIComponent(channel), (p, requestedAt) => {
     const now = performance.now();
     const starting = !clock;
-    clock = programmeClock(p, channel, now, t);
+    clock = programmeClock(p, channel, requestedAt, t);
     draw(now);
-    if (starting) animation = requestAnimationFrame(animate);
+    if (starting && clock) animation = requestAnimationFrame(animate);
     return p;
   }, status => {
     // A closed channel or an unmounted module must not keep asking a new
     // installation for pictures. Only transient failures should reconnect.
     if (status === 400 || status === 404) {
-      detach();
-      removed = true;
-      blank(t("Screen disconnected", "방송 화면 연결이 종료됐습니다"));
+      end(t("Screen disconnected", "방송 화면 연결이 종료됐습니다"));
     } else {
       reset(t("Waiting for the station", "방송국 연결을 기다리고 있습니다"));
     }
   });
+}
+
+function end(text) {
+  detach();
+  removed = true;
+  blank(text);
 }
 
 function detach() {
@@ -80,7 +88,9 @@ function detach() {
   reset("");
 }
 
-window.addEventListener("pagehide", detach);
-window.addEventListener("pageshow", open);
-document.addEventListener("visibilitychange", () => document.hidden ? detach() : open());
-open();
+if (window.RadioStudioArt) {
+  window.addEventListener("pagehide", detach);
+  window.addEventListener("pageshow", open);
+  document.addEventListener("visibilitychange", () => document.hidden ? detach() : open());
+  open();
+}

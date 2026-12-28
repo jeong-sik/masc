@@ -11,6 +11,7 @@ export function follow(url, receive, unavailable) {
   let request;
   async function read() {
     request = new AbortController();
+    const requestedAt = performance.now();
     const timeout = setTimeout(() => request.abort(), connectionMs);
     let delay = pollMs;
     try {
@@ -21,9 +22,10 @@ export function follow(url, receive, unavailable) {
       }
       const data = await response.json();
       if (stopped) return;
-      const p = receive(data);
+      const p = receive(data, requestedAt);
       if (p.until !== null && p.until > p.now) {
-        delay = Math.min(delay, Math.ceil((p.until - p.now) * 1000));
+        const left = (p.until - p.now) * 1000 - (performance.now() - requestedAt);
+        delay = Math.min(delay, Math.max(0, Math.ceil(left)));
       }
     } catch {
       if (!stopped) unavailable(null);
@@ -50,7 +52,7 @@ export function airLabel(state, t) {
   }
 }
 
-export function programmeClock(p, channel, receivedAt, t) {
+export function programmeClock(p, channel, requestedAt, t) {
   if (p.channel !== channel || !Number.isFinite(p.now)
       || ![p.start, p.end, p.until].every(value => value === null || Number.isFinite(value))) {
     throw new RangeError("Invalid station clock");
@@ -60,10 +62,14 @@ export function programmeClock(p, channel, receivedAt, t) {
     throw new RangeError("Invalid broadcast interval");
   }
 
-  return now => {
-    const moment = p.now + Math.max(0, now - receivedAt) / 1000;
-    const expired = (p.until !== null && moment >= p.until)
-      || (p.end !== null && moment >= p.end);
+  // The server sampled the station sometime after the request started.
+  // Charging the whole round trip against the remaining time can end a
+  // caption slightly early, but a delayed response cannot extend its life.
+  const end = Math.min(p.until ?? Infinity, p.end ?? Infinity);
+  const cut = requestedAt + (end - p.now) * 1000;
+  function at(now) {
+    const moment = p.now + Math.max(0, now - requestedAt) / 1000;
+    const expired = now >= cut;
     const state = expired || (live && moment < p.start) ? "waiting" : p.state;
     const playing = state === "live";
     const show = expired ? "" : p.programme;
@@ -79,7 +85,8 @@ export function programmeClock(p, channel, receivedAt, t) {
         progress: playing && p.end !== null ? (moment - p.start) / (p.end - p.start) : null,
       },
     };
-  };
+  }
+  return { at, cut };
 }
 
 export function clearPicture(context) {
@@ -88,10 +95,6 @@ export function clearPicture(context) {
 }
 
 export function paintFrame(context, plate, frame, reducedMotion) {
-  if (!plate) {
-    clearPicture(context);
-    return;
-  }
   const seconds = reducedMotion ? 0 : frame.seconds;
   window.RadioStudioArt.draw(context, plate, seconds, frame.labels);
   const { station, channel, title, byline } = frame.labels;

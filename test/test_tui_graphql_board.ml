@@ -446,6 +446,59 @@ let test_a_thread_has_its_latest_comments () =
     (List.map (fun (comment : Wire_board.board_comment) -> comment.id) comments);
   Alcotest.(check int) "and says how many there are" 101 post.comment_count
 
+let ask_body ~config ~caller ~allow_mutations body =
+  let open Yojson.Safe.Util in
+  let query = body |> member "query" |> to_string in
+  let variables_json = body |> member "variables" in
+  let response =
+    Masc_test_graphql.handle_query ~config ~caller ~board_reader:Board_access.Operator
+      ~allow_mutations ~variables_json ~query ()
+  in
+  Yojson.Safe.from_string response.body
+
+let test_confirmed_readers () =
+  with_board_workspace @@ fun ~base_path ~config ->
+  let module D = Wire_board.Direct in
+  let post ~allow_mutations request =
+    D.post_body request
+    |> ask_body ~config ~caller:(Masc_test_deps.operator_caller ()) ~allow_mutations
+  in
+  let check draft =
+    post ~allow_mutations:false (D.Preview draft)
+    |> D.decode_preview draft |> expect_ok "recipient preview"
+  in
+  let draft : D.draft =
+    { title = "For @alice"; body = "@bob please check"; hearth = Some "ops" }
+  in
+  (match check { draft with body = "@@all" } with
+   | D.Unavailable _ -> ()
+   | D.Readers _ -> Alcotest.fail "preview accepted a broadcast");
+  let checked =
+    match check draft with
+    | D.Unavailable detail -> Alcotest.fail detail
+    | D.Readers checked -> checked
+  in
+  Alcotest.(check (list string)) "readers in both fields" ["alice"; "bob"] checked.targets;
+  Alcotest.(check (list string)) "no post while checking" [] (ids (feed ~config ()));
+  let id =
+    match post ~allow_mutations:true (D.Publish checked)
+          |> D.decode_receipt |> expect_ok "publication" with
+    | D.Created id -> id
+    | D.Refused detail | D.Unconfirmed detail -> Alcotest.fail detail
+  in
+  open_board ~base_path;
+  let read actor_id =
+    let board_reader = Board_access.Workspace_member { actor_id; owned_keeper_ids = [] } in
+    feed ~config ~board_reader ~hearth:"ops" ()
+  in
+  List.iter (fun actor ->
+    Alcotest.(check (list string)) "one durable post for this reader" [id] (ids (read actor)))
+    ["alice"; "bob"];
+  Alcotest.(check (list string)) "not a workspace post" [] (ids (read "carol"));
+  let saved, _ = expect_ok "author reads back" (thread ~config id) in
+  Alcotest.(check string) "same title" draft.title saved.title;
+  Alcotest.(check string) "same body" draft.body saved.body
+
 let test_writing_the_thread_we_read () =
   with_board_workspace @@ fun ~base_path ~config ->
   let operator = Masc_test_deps.operator_caller () in
@@ -459,16 +512,10 @@ let test_writing_the_thread_we_read () =
     | None -> Alcotest.fail "missing revision on the author's post"
   in
   let send ?(caller = operator) rev change =
-    let open Yojson.Safe.Util in
     let body = Wire_board.author_body rev change in
-    let query = body |> member "query" |> to_string in
-    let variables_json = body |> member "variables" in
-    let response =
-      Masc_test_graphql.handle_query ~config ~caller ~board_reader:Board_access.Operator
-        ~allow_mutations:true ~variables_json ~query ()
-    in
+    let response = ask_body ~config ~caller ~allow_mutations:true body in
     expect_ok "read mutation receipt"
-      (Wire_board.decode_author_change rev change (Yojson.Safe.from_string response.body))
+      (Wire_board.decode_author_change rev change response)
   in
   let saved what = function
     | Wire_board.Post_saved { unresolved_recipients = [] } -> ()
@@ -565,6 +612,7 @@ let () =
         ; quick "a file that cannot be given is told"
             test_a_file_that_cannot_be_given_is_told
         ; quick "the latest comments" test_a_thread_has_its_latest_comments
+        ; quick "confirm readers before sending a Direct post" test_confirmed_readers
         ; quick "author write round trip and stale closure" test_writing_the_thread_we_read
         ; quick "partial and mismatched write receipts" test_board_write_receipts
         ; quick "a thread that is not there"

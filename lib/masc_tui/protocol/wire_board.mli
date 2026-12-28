@@ -180,6 +180,20 @@ val author_body : author_version -> author_change -> Yojson.Safe.t
 val decode_author_change :
   author_version -> author_change -> Yojson.Safe.t -> (author_receipt, string) result
 
+module Direct : sig
+  type draft = { title : string; body : string; hearth : string option }
+  type checked = private { draft : draft; targets : string list }
+  type request = Preview of draft | Publish of checked
+  type preview = Readers of checked | Unavailable of string
+  type receipt = Created of string | Unconfirmed of string | Refused of string
+
+  val post_body : request -> Yojson.Safe.t
+  (** Both calls use the body of POST /graphql. Only a response for a
+      particular draft can supply the readers to publish it to. *)
+  val decode_preview : draft -> Yojson.Safe.t -> (preview, string) result
+  val decode_receipt : Yojson.Safe.t -> (receipt, string) result
+end
+
 type board_hearth_entry = {
   name : string;
   count : int;

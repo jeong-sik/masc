@@ -583,6 +583,52 @@ let decode_author_change (version : author_version) change json =
        | G.EditFailed { detail } -> Ok (Post_refused detail)
        | G.BoardPostEdited { post; unresolved_recipients } -> saved post unresolved_recipients)
 
+module Direct = struct
+  module J = Board_posts_graphql_j
+
+  type draft = { title : string; body : string; hearth : string option }
+  type checked = { draft : draft; targets : string list }
+  type request = Preview of draft | Publish of checked
+  type preview = Readers of checked | Unavailable of string
+  type receipt = Created of string | Unconfirmed of string | Refused of string
+
+  let post_body = function
+    | Preview { title; body; hearth = _ } ->
+        (* An unpublished title and body must not travel in a GET URL. *)
+        let module Q = Board_direct_recipients_graphql_query in
+        `Assoc
+          [ "query", `String Q.compact_query
+          ; "operationName", `String Q.operation_name
+          ; "variables", `Assoc [ "body", `String body; "title", `String title ]
+          ]
+    | Publish { draft = { title; body; hearth }; targets } ->
+        Create_direct_board_post_graphql_mutation.post_body ~body ~title
+          ~hearth ~confirmed_targets:targets
+
+  let decode_preview draft json =
+    let* root = read_answer "boardDirectRecipients"
+        J.board_direct_recipients_query_root_of_string json in
+    match root.board_direct_recipients with
+    | G.UnknownReaders { detail } -> Ok (Unavailable detail)
+    | G.NamedReaders { targets } ->
+        let invalid name =
+          String.equal name "" || not (String.equal name (String.trim name))
+        in
+        if List.is_empty targets || List.exists invalid targets then
+          Error "Board returned an empty or invalid recipient"
+        else Ok (Readers { draft; targets })
+
+  let decode_receipt json =
+    let* root = read_answer "createDirectBoardPost"
+        J.create_direct_board_post_mutation_root_of_string json in
+    match root.create_direct_board_post with
+    | G.CreatedDirect { post = { post_id } } ->
+        let* id = board_nonblank_str ~field:"postId" post_id in
+        Ok (Created id)
+    | G.UnconfirmedDirect { detail } -> Ok (Unconfirmed detail)
+    | G.RefusedDirect { detail } -> Ok (Refused detail)
+end
+
 type board_hearth_entry = {
   name : string;
   count : int;

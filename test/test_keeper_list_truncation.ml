@@ -571,8 +571,16 @@ let test_roster_keeps_the_error_row_of_an_unreadable_keeper () =
     (fun json ->
       check (list string) "the healthy Keeper's row is a roster row" roster_fields
         (field_names (item_row "alpha" json));
+      let broken = item_row "broken" json in
+      let open Yojson.Safe.Util in
       check bool "the unreadable Keeper's row still says why" true
-        (Yojson.Safe.Util.member "effective_meta_error" (item_row "broken" json) <> `Null))
+        (member "effective_meta_error" broken <> `Null);
+      check string "stored identity remains available" "broken"
+        (broken |> member "meta" |> member "name" |> to_string);
+      check bool "a runtime snapshot has no sandbox declaration" true
+        (broken |> member "meta" |> member "sandbox_profile" = `Null);
+      check bool "a runtime snapshot has no activation declaration" true
+        (member "activation_mode" broken = `Null))
 ;;
 
 (* A Keeper declared in config that has never started has no metadata and no
@@ -583,6 +591,26 @@ let write_declaration ~base_path name contents =
   mkdir_p keepers_dir;
   Out_channel.with_open_bin (Filename.concat keepers_dir (name ^ ".toml")) (fun oc ->
     output_string oc contents)
+;;
+
+let test_rejected_profile_keeps_only_its_declared_settings () =
+  let name = "remote" in
+  let check_row row =
+    let open Yojson.Safe.Util in
+    check string "missing endpoint prevents admission" "error"
+      (row |> member "status" |> to_string);
+    check string "the declared sandbox survives the missing endpoint" "remote_ssh"
+      (row |> member "meta" |> member "sandbox_profile" |> to_string);
+    check string "the activation did not come from the runtime snapshot" "on_demand"
+      (row |> member "activation_mode" |> to_string)
+  in
+  keeper_list ~names:[ name ] ~args:(`Assoc [])
+    ~before_list:(fun config ->
+      write_declaration ~base_path:config.Workspace.base_path name
+        "[keeper]\nactivation_mode = \"on_demand\"\nsandbox_profile = \"remote_ssh\"\ninstructions = \"No endpoint\"\n")
+    ~after_list_with_args:(fun _ read ->
+      check_row (roster_row name (read (named_args name))))
+    (fun json -> check_row (item_row name json))
 ;;
 
 let requirements row =
@@ -1301,6 +1329,8 @@ let () =
             test_named_compact_read_keeps_the_whole_row
         ; test_case "a roster keeps the error row of an unreadable Keeper" `Quick
             test_roster_keeps_the_error_row_of_an_unreadable_keeper
+        ; test_case "a rejected profile keeps only declared settings" `Quick
+            test_rejected_profile_keeps_only_its_declared_settings
         ; test_case "whole rows list a Keeper declared but never started" `Quick
             test_whole_rows_list_a_keeper_declared_but_never_started
         ] )

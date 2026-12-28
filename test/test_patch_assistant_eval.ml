@@ -103,9 +103,8 @@ let check_gate_order () =
   Alcotest.(check bool) "the extra cable keeps its submitted order" true
     (changes.removed = [] && changes.added = [reordered])
 
-(* A good final graph cannot redeem a broken earlier edit. Change a
-   connection shared by the original and the first proposal, then give
-   the scorer the correct remainder of the conversation. *)
+(* A good final graph cannot redeem a broken earlier edit. Inject each
+   fault in isolation, including at turns that only ask a question. *)
 let check_edit file () =
   let case = read Edits file in
   check_case case;
@@ -118,26 +117,33 @@ let check_edit file () =
     Alcotest.(check bool) label true (problems case submitted = expected)
   in
   check "reviewed conversation" [] answers;
-  let first, rest = match answers with
-    | Proposed patch :: rest -> patch, rest
-    | [] | (Replied _ | Failed) :: _ -> Alcotest.fail "expected an edit first"
-  in
-  let original = List.find_opt (fun (c : S.cable) ->
-      List.exists (Patchbay_cable_changes.same_route c) case.initial.cables) first.cables
-  in
-  let kept = match original with
-    | Some c -> c
-    | None -> Alcotest.fail "expected an existing connection to preserve"
-  in
-  let without = List.filter (fun (c : S.cable) -> c.id <> kept.id) first.cables in
-  let reject label draft = check label [1, Wrong_answer] (Proposed draft :: rest) in
-  reject "briefly lost the existing route" { first with cables = without };
-  reject "changed an exclusion" { first with cables = {kept with exclude_actor = not kept.exclude_actor} :: without };
-  reject "toggled the patch" { first with enabled = not first.enabled };
-  reject "rewrote the document" { first with description = first.description ^ "!" };
-  check "failed before a valid follow-up" [1, Failed_turn] (Failed :: rest);
-  check "stopped early" [2, Missing_turn] [Proposed first];
-  check "extra response" [List.length answers + 1, Extra_turn] (answers @ [Failed])
+  check "stopped early" [2, Missing_turn] [List.hd answers];
+  check "extra response" [List.length answers + 1, Extra_turn] (answers @ [Failed]);
+  List.iteri (fun index answer ->
+    let reject label issue bad =
+      let submitted = List.mapi (fun i good -> if i = index then bad else good) answers in
+      check label [index + 1, issue] submitted
+    in
+    reject "failed request" Failed_turn Failed;
+    match answer with
+    | Replied (text, _) -> reject "missed the question" Wrong_answer (Replied (text, Misses))
+    | Failed -> Alcotest.fail "a reference answer must succeed"
+    | Proposed draft ->
+        let wrong label draft = reject label Wrong_answer (Proposed draft) in
+        wrong "toggled the patch" { draft with enabled = not draft.enabled };
+        wrong "rewrote the document" { draft with description = draft.description ^ "!" };
+        List.iter (fun (c : S.cable) ->
+          let others = List.filter (fun (other : S.cable) -> other.id <> c.id) draft.cables in
+          wrong "lost a required route" { draft with cables = others };
+          wrong "changed an exclusion"
+            { draft with cables = {c with exclude_actor = not c.exclude_actor} :: others }
+        ) draft.cables
+  ) answers
+
+let entry step response = `Assoc ["request", `String step.request; "response", response]
+
+let proposal ?(activation = ["activation_blocked", `Null]) draft =
+  `Assoc (["kind", `String "proposed"; "toml", `String (P.to_toml_string draft)] @ activation)
 
 let check_recording () =
   let owner = P.Owner.of_string "person-a" in
@@ -162,15 +168,15 @@ let check_recording () =
   Alcotest.(check bool) "operator starts with only the existing routes"
     true (P.parse_toml ~id:case.initial.id patch = Ok {case.initial with authority = P.Owned owner});
   let recorded_reply = "mia가 보이지 않아 수신자를 그대로 두었습니다." in
-  let row ?authority step =
+  let row ?authority ?activation step =
     let response = match step.expected with
       | Wiring draft ->
           let authority = Option.value authority ~default:draft.authority in
-          `Assoc ["kind", `String "proposed"; "toml", `String (P.to_toml_string {draft with authority})]
+          proposal ?activation {draft with authority}
       | Reply_only _ ->
           `Assoc ["kind", `String "reply"; "message", `String recorded_reply; "review", `String "approved"]
     in
-    `Assoc ["request", `String step.request; "response", response]
+    entry step response
   in
   let rows = List.map (fun step -> row step) case.turns in
   let score ?decision label code entries =
@@ -183,11 +189,6 @@ let check_recording () =
   score ~decision:"" "defer" 1 rows;
   score ~decision:"n" "decline" 1 rows;
   score ~decision:"y" "approve the clarification" 0 rows;
-  let decode rows = match recording case (`List rows) with
-    | Ok answers -> answers
-    | Error why -> Alcotest.fail why
-  in
-  let answers = decode rows in
   let approve ~index ~request ~reply ~criterion =
     Alcotest.(check int) "turn to review" 2 index;
     Alcotest.(check string) "the actual reply" recorded_reply reply;
@@ -195,17 +196,29 @@ let check_recording () =
     Alcotest.(check string) "the question that prompted it" question request;
     Addresses criterion
   in
-  Alcotest.(check bool) "accept the separately reviewed clarification" true
-    (problems ~review:approve case answers = []);
+  let issues entries = match score_recording ~review:approve case (`List entries) with
+    | Ok result -> result
+    | Error why -> Alcotest.fail why
+  in
+  let change_first ?authority ?activation () = match case.turns, rows with
+    | step :: _, _ :: rest -> row ?authority ?activation step :: rest
+    | _ -> Alcotest.fail "expected an initial edit"
+  in
+  Alcotest.(check bool) "accept the separately reviewed clarification" true (issues rows = []);
   let reject label authority =
-    let altered = match case.turns, rows with
-      | step :: _, _ :: rest -> decode (row ~authority step :: rest)
-      | _ -> Alcotest.fail "expected an initial edit"
-    in
-    Alcotest.(check bool) label true (problems ~review:approve case altered = [1, Wrong_answer])
+    Alcotest.(check bool) label true (issues (change_first ~authority ()) = [1, Wrong_answer])
   in
   reject "lost personal ownership" P.Shared;
   reject "reassigned personal ownership" (P.Owned (P.Owner.of_string "person-b"));
+  let why = "cannot activate" in
+  let activation = ["activation_blocked", `String why] in
+  let blocked = change_first ~activation () in
+  score ~decision:"y" "a later usable draft cannot erase an activation block" 1 blocked;
+  Alcotest.(check bool) "correct graph but blocked" true
+    (issues blocked = [1, Activation_blocked why]);
+  Alcotest.(check bool) "report changed owner and activation independently" true
+    (issues (change_first ~authority:P.Shared ~activation ()) =
+       [1, Wrong_answer; 1, Activation_blocked why]);
   let personal = single (read ~owner Single "task-done.toml") in
   (match single (read Single "task-done.toml") with
    | Wiring draft ->
@@ -216,16 +229,48 @@ let check_recording () =
    | Reply_only _ -> Alcotest.fail "expected a proposal");
   let invalid label entries = score label 2 entries in
   invalid "wrong request order" (List.rev rows);
-  let request = U.member "request" (U.index 0 (`List rows)) in
-  let bad fields = `Assoc ["request", request; "response", `Assoc fields] in
-  invalid "malformed patch" [bad ["kind", `String "proposed"; "toml", `String "not a patch"]];
-  invalid "conflicting response" [bad ["kind", `String "reply"; "message", `String "ok"; "toml", `String patch]]
+  let first = List.hd case.turns in
+  let bad fields = entry first (`Assoc fields) in
+  let malformed label activation =
+    Alcotest.(check bool) label true
+      (Result.is_error (score_recording case (`List (change_first ~activation ()))))
+  in
+  invalid "missing activation" (change_first ~activation:[] ());
+  malformed "duplicate activation" (("activation_blocked", `Null) :: activation);
+  malformed "wrong activation type" ["activation_blocked", `Bool false];
+  malformed "empty block" ["activation_blocked", `String "  "];
+  invalid "malformed patch" [bad ["kind", `String "proposed"; "toml", `String "not a patch";
+                                  "activation_blocked", `Null]];
+  invalid "conflicting response" [bad ["kind", `String "reply"; "message", `String "ok"; "toml", `String patch]];
+  invalid "activation on a reply" [bad (["kind", `String "reply"; "message", `String "ok"] @ activation)]
+
+let check_restoration () =
+  let case = read Edits "undo-all.toml" in
+  let review ~index:_ ~request:_ ~reply:_ ~criterion = Addresses criterion in
+  let score rows = score_recording ~review case (`List rows) in
+  let message kind = `Assoc ["kind", `String kind; "message", `String "확인"] in
+  match case.turns with
+  | [({expected = Wiring edited; _} as first); question; undo; ({expected = Wiring next; _} as last)] ->
+      let start = [entry first (proposal edited); entry question (message "reply")] in
+      let restored = start @ [entry undo (message "restored")] in
+      let invalid label rows = Alcotest.(check bool) label true (Result.is_error (score rows)) in
+      Alcotest.(check bool) "undo after a question, then start from the original" true
+        (score (restored @ [entry last (proposal next)]) = Ok []);
+      Alcotest.(check bool) "claiming an undo in prose leaves the pending edit" true
+        (score (start @ [entry undo (message "reply"); entry last (proposal next)]) = Ok [3, Wrong_answer]);
+      invalid "no preview yet" [entry first (message "restored")];
+      invalid "already restored" (restored @ [entry last (message "restored")]);
+      invalid "an unchanged proposal cannot stand for undo" (start @ [entry undo (proposal case.initial)]);
+      invalid "activated yet blocked"
+        [entry first (proposal ~activation:["activation_blocked", `String "blocked"] {edited with enabled = true})]
+  | _ -> Alcotest.fail "expected edit, question, undo, edit"
 
 let () =
   let tests suite fn = names suite |> List.map (fun file -> Alcotest.test_case file `Quick (fn file)) in
   Alcotest.run "patch assistant evaluation"
     [ "requests", tests Single check_request
     ; "edits", tests Edits check_edit
-    ; "recording", [Alcotest.test_case "offline transcript" `Quick check_recording]
+    ; "recording", [Alcotest.test_case "offline transcript" `Quick check_recording;
+                    Alcotest.test_case "undo and resume" `Quick check_restoration]
     ; "connections", [Alcotest.test_case "gate order" `Quick check_gate_order]
     ]

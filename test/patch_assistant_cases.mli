@@ -20,7 +20,13 @@ val read : ?owner:Patchbay_toml.Owner.t -> suite -> string -> case
 (** A person supplies the review for a clarification. Model text does not. *)
 type review = Unreviewed | Addresses of string | Misses
 type answer = Proposed of Patchbay_toml.patch_doc | Replied of string * review | Failed
-type problem = Wrong_answer | Needs_review of string | Failed_turn | Missing_turn | Extra_turn
+type problem =
+  | Wrong_answer
+  | Needs_review of string
+  | Failed_turn
+  | Missing_turn
+  | Extra_turn
+  | Activation_blocked of string
 
 val correct : expected -> answer -> bool
 val problems :
@@ -32,7 +38,9 @@ val problems :
 val inputs : case -> Yojson.Safe.t
 (** Operator setup and requests, without reference edits or grading criteria. *)
 
-val recording :
-  case -> Yojson.Safe.t -> (answer list, string) result
-(** Decode requests paired with patch-plans responses. A recording cannot
-    award itself a human review. *)
+val score_recording :
+  ?review:(index:int -> request:string -> reply:string -> criterion:string -> review) ->
+  case -> Yojson.Safe.t -> ((int * problem) list, string) result
+(** Decode all requests and patch-plans responses before prompting a reviewer.
+    Report activation blocks separately from graph errors, including on an
+    intermediate turn. A recording cannot award itself a human review. *)

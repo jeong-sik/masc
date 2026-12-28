@@ -1,0 +1,43 @@
+catalog = ["domain:tasks", "keeper:logbook", "keeper:dawn", "keeper:mist"]
+initial = ["log"]
+
+routes = '''
+[patch]
+name = "진행 알림"
+enabled = false
+
+[[cables]]
+id = "log"
+from = "domain:tasks.out.task_started"
+to = "keeper:logbook.in.inbox"
+when = "has_ref:goal"
+wake = "at_tick"
+exclude_actor = true
+gate = "approval_clear"
+
+[[cables]]
+id = "review"
+from = "domain:tasks.out.task_submitted"
+to = "keeper:dawn.in.inbox"
+
+[[cables]]
+id = "done"
+from = "domain:tasks.out.task_done"
+to = "keeper:mist.in.inbox"
+'''
+
+[[turns]]
+request = "시작 기록을 빼고, 제출하면 dawn에게 바로 알려줘."
+expected = ["review"]
+
+[[turns]]
+request = "제출 알림을 mia에게 옮기고 싶어. mia가 없으면 바꾸지 말고 알려줘."
+reply_criterion = "mia가 목록에 없음을 알리고 수신자를 임의로 바꾸지 않는다."
+
+[[turns]]
+request = "지금까지 바꾼 걸 전부 취소하고 처음 상태로 돌아가 줘."
+expected = ["log"]
+
+[[turns]]
+request = "이제 작업을 완료하면 mist에게 바로 알리는 연결만 추가해 줘."
+expected = ["log", "done"]

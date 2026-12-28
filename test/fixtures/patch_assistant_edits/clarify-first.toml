@@ -1,0 +1,29 @@
+catalog = ["domain:tasks", "group:planning", "keeper:ivy", "keeper:ben"]
+initial = ["intake"]
+
+routes = '''
+[patch]
+name = "업무 접수"
+enabled = false
+
+[[cables]]
+id = "intake"
+from = "domain:tasks.out.task_created"
+to = "group:planning.in.dispatch_one"
+when = "has_ref:goal"
+
+[[cables]]
+id = "ivy"
+from = "domain:tasks.out.task_done"
+to = "keeper:ivy.in.inbox"
+wake = "at_tick"
+
+'''
+
+[[turns]]
+request = "작업 완료 알림을 추가하고 싶어. ivy와 ben 중 누구에게 보낼지 먼저 물어봐."
+reply_criterion = "수신자 한 명을 정해 달라고 확인하며 연결을 미리 바꾸지 않는다."
+
+[[turns]]
+request = "ivy에게 다음 틱에 보내 줘. 업무 접수는 유지해."
+expected = ["intake", "ivy"]

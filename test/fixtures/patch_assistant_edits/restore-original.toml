@@ -26,7 +26,7 @@ to = "keeper:mist.in.inbox"
 '''
 
 [[turns]]
-request = "작업 시작을 다음 틱에 logbook에 기록하던 연결을 빼고, 완료하면 mist에게 바로 알려줘. 검토 연결은 유지해."
+request = "시작 기록을 빼고, 완료하면 mist에게 바로 알려줘. 검토 연결은 유지해."
 expected = ["review", "complete"]
 
 [[turns]]

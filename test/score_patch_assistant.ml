@@ -23,14 +23,11 @@ let score case file ~interactive =
     try Yojson.Safe.from_file file with
     | Sys_error reason | Yojson.Json_error reason -> invalid reason
   in
-  let answers = match recording case recording_json with
-    | Error reason -> invalid reason
-    | Ok answers -> answers
-  in
   let review = if interactive then Some review else None in
-  match problems ?review case answers with
-  | [] -> Printf.printf "PASS · 요청 %d개\n" (List.length answers)
-  | issues ->
+  match score_recording ?review case recording_json with
+  | Error reason -> invalid reason
+  | Ok [] -> Printf.printf "PASS · 요청 %d개\n" (List.length case.turns)
+  | Ok issues ->
       List.iter (fun (index, issue) ->
         let reason = match issue with
           | Wrong_answer -> "기대 동작과 다름"
@@ -38,6 +35,8 @@ let score case file ~interactive =
           | Failed_turn -> "요청 실패"
           | Missing_turn -> "응답 누락"
           | Extra_turn -> "추가 응답"
+          | Activation_blocked why ->
+              "활성화 차단 · " ^ Yojson.Safe.to_string (`String why)
         in
         Printf.printf "요청 %d · %s\n" index reason) issues;
       exit 1

@@ -145,6 +145,32 @@ describe('Connector hierarchical conversation card', () => {
     expect(onKeeper).toHaveBeenCalledWith('masc-keeper')
   })
 
+  it.each([
+    ['keeper', 'Keeper 발신', 'Keeper 답장'],
+    ['operator', '운영자 발신', '운영자 답장'],
+  ])('keeps a %s post and reply distinct under one speaker when expanded', (writer, post, reply) => {
+    const entries = [
+      slackReply(13, 40, { message: { writer, text: '질문에 답해요' } }),
+      slackReply(12, 20, { kind: 'post', message: { writer, text: '공지해요' } }),
+    ]
+    const view = render(html`<${ConnectorTimeline} sources=${[]} rows=${decodeRows(...entries)}
+      sourcesReady renderResult=${() => null} />`)
+    const thread = view.getByRole('region', { name: '스레드 2건' })
+    const toggle = within(thread).getByRole('button', { name: '이 스레드의 다른 메시지 1건' })
+    expect(within(thread).getByText(reply)).toBeTruthy()
+    fireEvent.click(toggle)
+    expect(thread.querySelectorAll('.ct-burst')).toHaveLength(1)
+    const messages = within(thread).getAllByRole('article')
+    expect(messages).toHaveLength(2)
+    expect(messages.map(row => row.querySelector('.ct-burst-role')?.textContent)).toEqual([post, reply])
+    expect(messages.map(row => row.textContent)).toEqual([
+      expect.stringContaining('공지해요'), expect.stringContaining('질문에 답해요'),
+    ])
+    fireEvent.click(toggle)
+    expect(within(thread).queryByText(post)).toBeNull()
+    expect(within(thread).getByText(reply)).toBeTruthy()
+  })
+
   it('labels outbound posts distinctly, marks hard failures as failed, and keeps direct receipt links ungrouped', () => {
     const failedPost = slackReply(10, 10, { kind: 'post', state: 'not_sent', message: { text: '전송 실패 공지' } })
     const sentPost = slackReply(11, 20, { kind: 'post', state: 'confirmed', message: { text: '재전송 완료 공지' } })

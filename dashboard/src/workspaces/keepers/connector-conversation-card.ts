@@ -44,6 +44,15 @@ function speakerOf(row: ChatReceiptRow, keeperLabel: string): {
   return { name: row.flow === 'out' ? keeperLabel : '참여자', authorId: null, isOperator: false }
 }
 
+function deliveryRole(row: ChatReceiptRow, operator: boolean): string | null {
+  switch (row.receipt.kind) {
+    case 'post': return operator ? '운영자 발신' : 'Keeper 발신'
+    case 'reply': return operator ? '운영자 답장' : 'Keeper 답장'
+    case 'message':
+    case 'ambient': return null
+  }
+}
+
 interface SpeakerBurst {
   readonly key: string
   readonly speaker: string
@@ -52,18 +61,11 @@ interface SpeakerBurst {
   readonly isOperator: boolean
   readonly roleLabel: string | null
   readonly issue: 'failed' | 'unsettled' | undefined
-  readonly rows: ChatReceiptRow[]
+  readonly rows: [ChatReceiptRow, ...ChatReceiptRow[]]
 }
 
 function groupBursts(rows: readonly ChatReceiptRow[], keeperLabel: string): SpeakerBurst[] {
-  const grouped: {
-    readonly key: string
-    readonly speaker: string
-    readonly authorId: string | null
-    readonly flow: 'in' | 'out'
-    readonly isOperator: boolean
-    readonly rows: ChatReceiptRow[]
-  }[] = []
+  const grouped: Omit<SpeakerBurst, 'roleLabel' | 'issue'>[] = []
   for (const row of rows) {
     const { name, authorId, isOperator } = speakerOf(row, keeperLabel)
     const burstKey = JSON.stringify([row.flow, isOperator, authorId, name])
@@ -75,10 +77,9 @@ function groupBursts(rows: readonly ChatReceiptRow[], keeperLabel: string): Spea
     }
   }
   return grouped.map(burst => {
-    const isPost = burst.rows.every(row => row.receipt.kind === 'post')
-    const roleLabel = burst.flow === 'out'
-      ? (burst.isOperator ? (isPost ? '운영자 발신' : '운영자 답장') : (isPost ? 'Keeper 발신' : 'Keeper 답장'))
-      : null
+    const [first] = burst.rows
+    const roleLabel = burst.rows.every(row => row.receipt.kind === first.receipt.kind)
+      ? deliveryRole(first, burst.isOperator) : null
     const issue = burst.rows.some(row => row.outcome === 'failed') ? 'failed'
       : burst.rows.some(row => row.outcome !== 'succeeded') ? 'unsettled'
       : undefined
@@ -227,6 +228,7 @@ export function ConversationCard({
                 ${burst.rows.map(row => {
                   const r = row.receipt
                   const delivery = receiptDelivery(r)
+                  const rowRole = burst.roleLabel === null ? deliveryRole(row, burst.isOperator) : null
                   const showStatus = row.flow === 'out' || row.outcome !== 'succeeded'
                   const receiptTime = row.instant && byOccurrence && row.instant.getTime() !== new Date(r.ts * 1000).getTime()
                     ? new Date(r.ts * 1000) : null
@@ -236,6 +238,7 @@ export function ConversationCard({
                       data-tagged=${showStatus || undefined}>
                       ${showStatus && html`
                         <div className="ct-chat-msg-tags">
+                          ${rowRole && html`<span className="ct-burst-role">${rowRole}</span>`}
                           <span className="ct-outcome" data-state=${row.outcome}>${delivery.headline}</span>
                         </div>
                       `}

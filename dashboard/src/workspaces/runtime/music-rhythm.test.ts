@@ -758,6 +758,43 @@ it('keeps an unfinished question when a prompt is declined and separates drafts 
   expect(question).not.toHaveBeenCalled()
 })
 
+it('parks the question and replies on Escape without sending or quoting again on return', async () => {
+  const access = { list: async () => ({ items: ['keys'], next_offset: null }) }
+  const question = vi.fn(async (request: { text: string }) => request.text + ' 답변')
+  const { field, key } = await editor({ ...source, ticks: 3840 }, undefined, { question }, undefined, access)
+  const chat = field('document').querySelector<HTMLDetailsElement>('[data-el=coach]')!
+  const input = chat.querySelector('textarea')!
+  const tools = field('scoreTools')
+  const send = chat.querySelector<HTMLButtonElement>('[data-coach=send]')!
+  const choose = (bar: number) => {
+    tools.querySelector<HTMLInputElement>('[data-tool=from]')!.value = String(bar)
+    tools.querySelector<HTMLInputElement>('[data-tool=until]')!.value = String(bar)
+    tools.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+  }
+  chat.open = true
+  await vi.waitFor(() => expect(chat.querySelector('select')!.value).toBe('keys'))
+  input.value = '첫 마디'
+  input.dispatchEvent(new Event('input', { bubbles: true }))
+  chat.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+  await vi.waitFor(() => expect(chat.querySelector('li p + p')?.textContent).toBe('첫 마디 답변'))
+  chat.querySelector<HTMLButtonElement>('[data-follow]')!.click()
+  input.value = '다음 구간은?'
+  key('Escape')
+  expect(input.value).toBe('')
+  expect(send.disabled).toBe(true)
+  expect(chat.querySelector('li')).toBeNull()
+  chat.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+  choose(2)
+  expect(input.value).toBe('')
+  expect(chat.querySelector('li')).toBeNull()
+  choose(1)
+  expect(input.value).toBe('다음 구간은?')
+  expect(send.disabled).toBe(false)
+  expect(chat.querySelector('li p + p')?.textContent).toBe('첫 마디 답변')
+  expect(chat.querySelector<HTMLElement>('[data-coach=quote]')!.hidden).toBe(true)
+  expect(question).toHaveBeenCalledOnce()
+})
+
 it('reconnects the earlier interrupted question without overwriting the latest answer or the unsent draft', async () => {
   const access = { list: async () => ({ items: ['music-sensei'], next_offset: null }) }
   const question = vi.fn(async (request: { text: string }) => request.text + ' 답변')

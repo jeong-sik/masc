@@ -91,7 +91,6 @@ type ('a, 'b) replay_item =
 
 val has_speech : ('a1, 'a2) replay_item list -> bool
 
-val episode :
-  ('a1, 'a2) replay_item list -> ('a1, 'a2) replay_item list
+val episode : ('a1, 'a2) replay_item list -> ('a1, 'a2) replay_item list
 
 val release_sound : bool -> bool -> bool -> bool

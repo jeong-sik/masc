@@ -21,6 +21,7 @@ on:
           - radio-studio
           - radio-pair
           - radio-evidence
+          - radio-withdrawal
 
       radio_base:
         description: Source commit before the selected radio feature
@@ -186,6 +187,77 @@ jobs:
         with:
           name: ${{ inputs.target }}-${{ inputs.candidate_sha }}
           path: artifacts/views/
+          if-no-files-found: warn
+
+  radio-withdrawal:
+    if: inputs.target == 'radio-withdrawal'
+    name: Revoke a reply while its listener opens the recording
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    env:
+      BEFORE: e13b589d8bf05ace7cc9e3c6c337034f3c3b50d7
+      AFTER: 7f63387c9d1c56e4208e1b6079bb96be16defebc
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: probe
+          sparse-checkout: scripts/ci/radio-evidence
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: radio
+          ref: 7f63387c9d1c56e4208e1b6079bb96be16defebc
+          fetch-depth: 8
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - name: Request a song, read the linked reply, then retract it from a second SQLite connection
+        working-directory: radio
+        run: |
+          set -euo pipefail
+          out="$GITHUB_WORKSPACE/record"
+          mkdir "$out"
+          test "$(git rev-parse HEAD)" = "$AFTER"
+          git merge-base --is-ancestor "$BEFORE" "$AFTER"
+          git rev-parse "$BEFORE" "$AFTER" |tee "$out/source.txt"
+          git worktree add -q --detach "$RUNNER_TEMP/initial" "$BEFORE"
+          python3 -m venv "$RUNNER_TEMP/check"
+          py="$RUNNER_TEMP/check/bin/python"
+          "$py" -m pip install --quiet --disable-pip-version-check --no-deps --only-binary=:all: --require-hashes -r addons/tests/radio_ci_requirements.txt
+          script="$GITHUB_WORKSPACE/probe/scripts/ci/radio-evidence/test_receipt_withdrawal.py"
+          case_name=Withdrawal.test_the_receipt_never_loads_a_withdrawn_line
+          if (cd "$RUNNER_TEMP/initial" && "$py" -B "$script" "$case_name") > "$out/before.txt" 2>&1; then
+            echo 'Regression not observed on the original source'; exit 1
+          fi
+          cat "$out/before.txt"
+          python3 -c 'import sys; log=open(sys.argv[1]).read(); assert "AssertionError:" in log and "Removed answer text exposed=True" in log and "URL exposed=True" in log' "$out/before.txt"
+          "$py" -B "$script" "$case_name" 2>&1 |tee "$out/after.txt"
+          "$py" -B -I scripts/ci/run_tests_without_skips.py addons/tests/test_radio_request_status.py 2>&1 |tee "$out/status.txt"
+          "$py" -B -I scripts/ci/run_tests_without_skips.py addons/tests/test_radio_song_notes.py 2>&1 |tee "$out/notes.txt"
+      - name: Install the pinned browser
+        working-directory: radio/dashboard
+        run: |
+          corepack enable && corepack prepare pnpm@12.26.0 --activate
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install --with-deps chromium
+          cd "$RUNNER_TEMP"
+          apt-get download fonts-noto-cjk
+          dpkg-deb -x fonts-noto-cjk_*.deb noto
+          mkdir -p "$HOME/.local/share/fonts"
+          cp noto/usr/share/fonts/opentype/noto/NotoSansCJK-{Regular,Bold}.ttc "$HOME/.local/share/fonts/"
+          fc-cache "$HOME/.local/share/fonts"
+      - name: Exercise two inboxes and the private replay controls on the merged source
+        working-directory: radio
+        run: |
+          set -euo pipefail
+          out="$GITHUB_WORKSPACE/record"
+          "$RUNNER_TEMP/check/bin/python" -B addons/tests/radio_request_browser.py --screens "$out" |tee "$out/results.txt"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: radio-withdrawal-${{ github.run_id }}
+          path: record/
           if-no-files-found: warn
 
   radio-evidence:

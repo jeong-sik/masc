@@ -1,11 +1,12 @@
-import { arithmeticOf } from './arithmetic'
+import { arithmeticOf, type Arithmetic } from './arithmetic'
 import { backingParts, backingPath, includesBacking, recordingGain, type Backing, type BackingAudio } from './backing'
 import { PlayerCore } from './core'
 import { checkedMastering, MasterBus, type Mastering } from './mastering'
 import { OUTPUT_GAIN } from './protocol'
 import { RATE, FRAME_BYTES, HEADER_BYTES, header } from './audio-pcm'
 import { readSmf } from './smf'
-import { excerptClocks, includesPerformance, instrumentsOf, songForRange, TempoMap, type Instrument, type Song, type TickRange } from './song'
+import { excerptClocks, instrumentsOf, songForRange, TempoMap, type Instrument, type Song, type TickRange } from './song'
+import { WavePerformance } from './wave-performance'
 import { fadeAt, WaveRms } from './wave-rms'
 
 const RIFF_BYTES = 0xffff_ffff + 8 // the size field excludes the first eight bytes
@@ -61,6 +62,7 @@ export type WaveReply =
 interface Plan {
   readonly mastering: Mastering | null
   readonly normalize: boolean
+  readonly checkNotes: boolean
   readonly rmsDb?: number
   readonly stems: boolean
   readonly song: Song
@@ -108,14 +110,14 @@ function planFor({ bytes, range, maxBytes = RIFF_BYTES, mastering, normalize = t
   if (written > room) throw new Error('준비 박을 포함한 WAV 파일이 크기 한도를 넘습니다.')
   const instruments = instrumentsOf(song)
   if (!stems && !audio && !instruments.length) throw new Error('WAV로 만들 연주가 없습니다. 음표와 음소거 설정을 확인하세요.')
-  const tailOnly = from > 0 && !(audio && path && includesBacking(path, audio.clip, from, until))
-    && !includesPerformance(song, from)
+  const checkNotes = from > 0 && (normalize || rmsDb !== undefined) && !song.countIn.time.length
+    && !(audio && path && includesBacking(path, audio.clip, from, until))
   return { song, audio, instruments, from, written, room: stems ? written : room, mastering: settings, stems,
-    normalize: normalize && !tailOnly, rmsDb: tailOnly ? undefined : rmsDb }
+    normalize, rmsDb, checkNotes }
 }
 
-function ready(plan: Plan, sound: Sound, song: Song) {
-  const core = new PlayerCore(arithmeticOf(sound.program, RATE), RATE)
+function ready(plan: Plan, sound: Sound, song: Song, arithmetic: Arithmetic = arithmeticOf(sound.program, RATE)) {
+  const core = new PlayerCore(arithmetic, RATE)
   const instruments = song === plan.song ? plan.instruments : instrumentsOf(song)
   const loaded = new Set<string>()
   for (const [slot, instrument] of instruments.entries()) {
@@ -142,10 +144,10 @@ function ready(plan: Plan, sound: Sound, song: Song) {
 type Progress = (ratio: number) => void
 type Consume = (offset: number, left: Float32Array, right: Float32Array) => boolean
 
-function pass(plan: Plan, sound: Sound, limit: number, progress: Progress, consume: Consume) {
+function pass(plan: Plan, sound: Sound, limit: number, progress: Progress, consume: Consume, notes?: WavePerformance) {
   const count = plan.song.countIn.end
   const clocks = count && plan.from ? excerptClocks(plan.song) : null
-  const core = ready(plan, sound, clocks?.music ?? plan.song)
+  const core = ready(plan, sound, clocks?.music ?? plan.song, notes)
   const lead = clocks && ready(plan, sound, clocks.clicks)
   const master = plan.mastering?.enabled ? new MasterBus(RATE, 1 / OUTPUT_GAIN) : null
   master?.configure(plan.mastering)
@@ -164,7 +166,10 @@ function pass(plan: Plan, sound: Sound, limit: number, progress: Progress, consu
       // Start the recording at A on the score clock. No grains, reverb or
       // compressor history from the skipped audio enter the mix. The player
       // stops the recording at B while the instruments and bus can ring out.
-      if (plan.audio && frame === count + plan.from) core.tell({ kind: 'backing', audio: plan.audio })
+      if (frame === count + plan.from) {
+        notes?.start()
+        if (plan.audio) core.tell({ kind: 'backing', audio: plan.audio })
+      }
       player.render(l, r, true)
       if (lead && !prefix && !warm) {
         lead.render(tailL.subarray(0, size), tailR.subarray(0, size), true)
@@ -184,6 +189,7 @@ function pass(plan: Plan, sound: Sound, limit: number, progress: Progress, consu
 }
 
 function measure(plan: Plan, sound: Sound, progress: Progress) {
+  const notes = plan.checkNotes ? new WavePerformance(arithmeticOf(sound.program, RATE)) : undefined
   let peak = 0, keep = plan.written
   // Quiet detection ends on a block boundary, up to BLOCK frames late.
   const rms = plan.rmsDb === undefined ? null
@@ -198,16 +204,17 @@ function measure(plan: Plan, sound: Sound, progress: Progress) {
         if (offset >= plan.written && level > peak * TAIL) keep = offset + i + 1
       }
       return offset + left.length - keep < QUIET_FRAMES
-    })
+    }, notes)
   if (peak < SILENCE) {
     if (!plan.stems) throw new Error('선택 구간에서 소리가 나지 않습니다. 악기와 음량을 확인하세요.')
     return { frames: keep, fade: 0, gain: 0 }
   }
   const fade = plan.stems ? 0 : Math.min(FADE, Math.max(1, Math.floor(keep / 2)))
-  if (rms) return { frames: keep, fade, gain: rms.finish(keep, fade) }
+  const performed = !notes || notes.performed
+  if (rms && performed) return { frames: keep, fade, gain: rms.finish(keep, fade) }
   // When printing a mix at playback level, do not amplify quiet passages.
   // Apply the same attenuation to both channels only if PCM would clip.
-  return { frames: keep, fade, gain: plan.normalize ? TARGET / peak : Math.min(OUTPUT_GAIN, 1 / peak) }
+  return { frames: keep, fade, gain: plan.normalize && performed ? TARGET / peak : Math.min(OUTPUT_GAIN, 1 / peak) }
 }
 
 // Measure once, then replay from the same immutable inputs. This avoids

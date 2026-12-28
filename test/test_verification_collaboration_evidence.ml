@@ -820,12 +820,15 @@ let test_goal_request_captures_only_selected_image () = with_fixture (fun config
    | _ -> fail "an image outside the submitted thread was accepted");
   let primary = Goal_verification.verifications_path config in
   let evidence_dir = Filename.concat (Common.masc_dir_from_base_path
-      ~base_path:config.base_path) "evidence" in
+      ~base_path:config.base_path) Store.evidence_body_directory in
   let filed_requests () = Sys.readdir evidence_dir |> Array.to_list |> List.sort String.compare in
+  let other_record () =
+    Goal_verification.get_record_authoritative config ~goal_id:other
+    |> require "read the Goal whose write was refused" in
+  let other_before = other_record () in
   let before = filed_requests () in
   let block_write path f =
-    let stage = Filename.concat (Filename.dirname path)
-        (Backend_file_key.staging_leaf (Filename.basename path) ~slot:0) in
+    let stage = Masc_test_deps.write_stage path in
     Unix.mkdir stage 0o700;
     Fun.protect ~finally:(fun () -> Unix.rmdir stage) f in
   block_write primary (fun () ->
@@ -835,11 +838,14 @@ let test_goal_request_captures_only_selected_image () = with_fixture (fun config
         (Astring.String.is_infix ~affix:"backend_set failed" (Tool_result.message result))
     | _ -> fail "a failed primary write recorded a new request");
   check (list string) "uncommitted snapshot removed" before (filed_requests ());
+  check bool "the failed request is absent from the primary" true
+    (other_before = other_record ());
   check bool "prior proof unchanged" true (captured = record goal_id);
+  check_image (record goal_id).submitted_evidence;
   check (option string) "Board original unchanged" (Some png)
     (Attachment_store.get_bytes_by_sha256 store ~sha256:(Agent_core_sha256.digest_string png)
      |> require "Board original");
-  let mirror = primary ^ ".last-good" in
+  let mirror = primary ^ Common.recovery_mirror_suffix in
   let with_mirror_failure = make_goal "Image proof with unavailable recovery mirror" in
   block_write mirror (fun () -> complete (submit with_mirror_failure refs));
   (match List.find_opt (function Store.Evidence_artifact_binary _ -> true | _ -> false)

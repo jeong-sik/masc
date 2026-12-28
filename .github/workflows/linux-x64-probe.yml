@@ -98,6 +98,24 @@ jobs:
           python3 scripts/changelog-fragments.py check-files $(git diff --name-only "$BASE" HEAD -- changelog.d)
           python3 -m venv "$RUNNER_TEMP/radio"
           "$RUNNER_TEMP/radio/bin/python" -m pip install --quiet --disable-pip-version-check --no-deps --only-binary=:all: --require-hashes -r addons/tests/radio_ci_requirements.txt
+      - name: Compare an unacknowledged last frame to the previous studio implementation
+        if: inputs.target == 'radio-studio'
+        run: |
+          set -euo pipefail
+          initial=f437baccc68582bc3d5d3c182b093a441a3eaeb4
+          git merge-base --is-ancestor "$initial" HEAD
+          git worktree add --detach "$RUNNER_TEMP/old-studio" "$initial"
+          cp addons/tests/test_radio_studio.py "$RUNNER_TEMP/old-studio/addons/tests/"
+          before="$PWD/artifacts/views/unacknowledged-before.txt"
+          after="$PWD/artifacts/views/unacknowledged-after.txt"
+          case_name=test_radio_studio.LocalStudio.test_stopping_does_not_wait_for_the_last_screen_to_acknowledge
+          if (cd "$RUNNER_TEMP/old-studio/addons/tests" && "$RUNNER_TEMP/radio/bin/python" -B -m unittest -v "$case_name") > "$before" 2>&1; then
+            echo 'The previous code already passed the regression test'; exit 1
+          fi
+          cat "$before"
+          python3 -c 'import sys; assert any(s.startswith("TimeoutError") for s in open(sys.argv[1]))' "$before"
+          cd addons/tests
+          "$RUNNER_TEMP/radio/bin/python" -B -m unittest -v "$case_name" 2>&1 | tee "$after"
       - name: Open one Chromium process per receiver test
         working-directory: dashboard
         run: |

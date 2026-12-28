@@ -422,12 +422,13 @@ let station_music station = match find station "station_music" with
      | None, Some "on_failure" -> Ok On_failure
      | None, (Some _ | None) -> error "station.station_music must be true, false or \"on_failure\"")
 
+let delivery_of_string = function
+  | "ad_lib" -> Ok Ad_lib
+  | "scripted" -> Ok Scripted
+  | _ -> Error "must be \"ad_lib\" or \"scripted\""
+
 let script_delivery station =
-  let read = function
-    | "ad_lib" -> Ok Ad_lib
-    | "scripted" -> Ok Scripted
-    | _ -> Error "must be \"ad_lib\" or \"scripted\"" in
-  given_or Ad_lib read station "script_delivery"
+  given_or Ad_lib delivery_of_string station "script_delivery"
 
 let editor ~newsroom place name =
   if Laws.editor newsroom name then Ok () else error "%s: %s is not in participants.newsroom" place name

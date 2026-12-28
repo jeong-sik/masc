@@ -4,6 +4,8 @@
 
 type delivery = Scripted | Ad_lib
 
+val delivery_of_string : string -> (delivery, string) result
+
 type station_music = Always | Never | On_failure
 
 type voice_engine = {

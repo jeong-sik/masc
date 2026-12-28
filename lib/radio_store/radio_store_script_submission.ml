@@ -88,6 +88,11 @@ let first writer ~installation ~author (ctx : Clock.context) desk (programme : P
     let* saved = Script.find db id in
     Option.to_result saved ~none:"The submitted script disappeared"
 
+let check_follow desk (about : Copy.presenter) =
+  match about.continues with
+  | None -> Ok ()
+  | Some reply -> desk.follow about ~reply
+
 let submit writer (ctx : Clock.context) ~desk ~installation ~author ~scripted ~planned ~mark_effect ~fits
     (about : Copy.presenter) ~reflection ~words =
   let copy = Copy.Presents { about; words; reflection } in
@@ -104,7 +109,7 @@ let submit writer (ctx : Clock.context) ~desk ~installation ~author ~scripted ~p
     | Awaiting_revision ->
       Command.refused "pending_script" "Revise the returned introduction with drop_track and new consent"
     | New ->
-      let* () = match about.continues with None -> Ok () | Some reply -> desk.follow about ~reply in
+      let* () = check_follow desk about in
       let* () = check_note db ctx ~current:desk.actions.current_settings ~author reflection in
       let* () = music db ctx desk ~scripted ~planned about in
       let* () = request db desk ~channel about in
@@ -152,7 +157,9 @@ let present writer (ctx : Clock.context) ~desk ~installation ~author ~delivery ~
         (Form.spoken draft words) in
     let* about = Command.failed (Receipts.prepare db ctx ~author ~words ~reflection about) in
     match Laws.destination_for scripted offered (Option.is_some about.report) (Option.is_some about.repeats) with
-    | Microphone -> Ok No_review
+    | Microphone ->
+      let+ () = check_follow desk about in
+      No_review
     | Needs_script -> Command.refused "review_required" "An offered recording needs independent review"
     | Editor -> submit writer ctx ~desk ~installation ~author ~scripted ~planned ~mark_effect ~fits
         about ~reflection ~words

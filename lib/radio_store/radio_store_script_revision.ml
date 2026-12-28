@@ -53,8 +53,7 @@ let changes db desk (ctx : Clock.context) (kept : Script.kept) =
   let* today = Command.failed (Radio_store_date.at ctx.station.zone (Instant.second ctx.at)) in
   let choose ~prior track =
     let+ row = desk.replace kept ~prior track in
-    { Copy.track = row.id; artist = row.about.de_artist; title = row.about.de_title;
-      seconds = row.about.de_seconds } in
+    Copy.of_track row in
   let heard = Radio_store_aircheck.heard db ctx ~current:desk.actions.current_settings ~host in
   Ok { Changes.today; requires_choice = Config.music_choice_required ctx.station;
        choose; origin = desk.origin kept; heard; answer = answer db desk kept ~at:ctx.at }

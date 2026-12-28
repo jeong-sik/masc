@@ -7,6 +7,8 @@ type recording = {
   seconds : int;
 }
 
+val of_track : Radio_store_tracks.kept -> recording
+
 val matches : Radio_store_tracks.kept -> recording -> bool
 (** Same typed id, artist, title and duration as the submission. *)
 

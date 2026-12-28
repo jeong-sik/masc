@@ -1,0 +1,11 @@
+From MascRadioSpeech Require Import RadioSpeechLaws.
+
+Print Assumptions continuing_requires_a_choice.
+Print Assumptions a_prompt_needs_a_guest.
+Print Assumptions a_solo_line_cannot_invite.
+Print Assumptions a_new_question_names_a_guest.
+Print Assumptions the_choice_needs_a_versioned_presenter.
+Print Assumptions only_one_of_two_replies.
+Print Assumptions a_listener_keeps_the_chosen_recording.
+Print Assumptions reviewed_music_requires_an_introduction.
+Print Assumptions the_previous_track_must_be_adjacent.

@@ -16,12 +16,15 @@ let optional read fields name =
   if List.mem_assoc name fields then Result.map Option.some (Fields.need read name fields)
   else Ok None
 
-let spoken copy text =
+let input_length text =
   if not (String.is_valid_utf_8 text) || List.compare_length_with (Text.scalars text) 600 > 0 then
     Error "Use at most 600 characters"
-  else
-    let most = match copy with Radio_store_copy.Presents _ -> 600 | Answers _ | Reads _ -> 480 in
-    Text.spoken ~most text
+  else Ok ()
+
+let spoken copy text =
+  let* () = input_length text in
+  let most = match copy with Radio_store_copy.Presents _ -> 600 | Answers _ | Reads _ -> 480 in
+  Text.spoken ~most text
 
 let private_note text = Text.plain ~most:2000 text
 

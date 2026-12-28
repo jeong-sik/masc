@@ -52,6 +52,7 @@ module Script_release = Radio_store_script_release
 module Script_revision = Radio_store_script_revision
 module Script_programme = Radio_store_script_programme
 module Script_submission = Radio_store_script_submission
+module Speech = Radio_store_speech
 module Review_turns = Radio_store_review_turns
 module Invitation = Radio_store_invitation
 module Absence = Radio_store_absence

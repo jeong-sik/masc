@@ -186,8 +186,33 @@ async function directBoard(csrfToken) {
     passed('dropped-confirmed-response')
     await button(form,'취소').click()
     await list.getByRole('button',{name:/새 글/}).click()
-    begin('recover-closed-draft')
-    await button(form,'전송 결과 확인').click()
+    if (output.endsWith('/run-1')) {
+      begin('recover-closed-draft')
+      await button(form,'전송 결과 확인').click()
+    } else {
+      assert.ok(output.endsWith('/run-2'))
+      begin('recover-with-another-draft')
+      const nextTitle = 'Second count'
+      const nextBody = 'Leave the second draft here'
+      const caption = form.getByPlaceholder('제목',{exact:true})
+      const body = form.getByPlaceholder(/Markdown 본문/)
+      await caption.fill(nextTitle)
+      await body.fill(nextBody)
+      const history = form.getByRole('region',{name:'이전 글 전송 확인'})
+      await history.locator('summary').filter({hasText:title}).click()
+      const checkSend = button(history,title+' 전송 결과 확인')
+      await checkSend.scrollIntoViewIfNeeded()
+      assert.equal(await history.locator('p').textContent(),sentText)
+      assert.ok(await history.evaluate(box => box.scrollWidth <= box.clientWidth + 1))
+      await capture('direct-previous-send')
+      await checkSend.click()
+      await history.waitFor({state:'hidden'})
+      assert.equal(await caption.inputValue(),nextTitle)
+      assert.equal(await body.inputValue(),nextBody)
+      assert.ok(await form.getByRole('radio',{name:'지정한 수신자',exact:true}).isChecked())
+      await button(form,'취소').click()
+      passed('previous-send-kept-the-new-draft')
+    }
     await form.waitFor({ state:'hidden' })
     assert.equal(sent.length, 2)
     const recovered = sent[1]

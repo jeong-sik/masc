@@ -23,7 +23,7 @@ import threading
 import time
 import urllib.request
 import urllib.parse
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 ROWS, COLS = 55, 185
 CSI = re.compile(rb'\x1b\[[0-?]*[ -/]*[@-~]')
@@ -98,7 +98,8 @@ class Sent:
     post_id: str
 
 
-def missing_reply(port: int, seen: queue.SimpleQueue[Sent]) -> http.server.ThreadingHTTPServer:
+def missing_reply(port: int, seen: queue.SimpleQueue[Sent],
+                  counts: queue.SimpleQueue[str]) -> http.server.ThreadingHTTPServer:
     """Only between the owned Linux PTY and its verified loopback installation.
     Forward requests unchanged and close one response after the Board commits.
     Neither headers nor request bodies are added to the evidence.
@@ -106,6 +107,8 @@ def missing_reply(port: int, seen: queue.SimpleQueue[Sent]) -> http.server.Threa
     dropped = threading.Event()
 
     class BoardLink(http.server.BaseHTTPRequestHandler):
+        protocol_version = 'HTTP/1.1'
+
         def log_message(self, format: str, *args: object) -> None:
             return
 
@@ -122,6 +125,9 @@ def missing_reply(port: int, seen: queue.SimpleQueue[Sent]) -> http.server.Threa
                 require(self.rfile.read(2) == b'\r\n', 'invalid fixture request')
 
         def forward(self) -> None:
+            route = urllib.parse.urlsplit(self.path).path
+            label = route if route in {'/health', '/health/ready', '/graphql', '/api/v1/auth/whoami'} else 'other'
+            counts.put(label + ' received')
             payload = self.read_input()
             headers = {k: v for k, v in self.headers.items()
                        if k.lower() not in {'transfer-encoding', 'connection', 'content-length', 'accept-encoding'}}
@@ -130,14 +136,17 @@ def missing_reply(port: int, seen: queue.SimpleQueue[Sent]) -> http.server.Threa
             try:
                 tunnel.request(self.command, self.path, body=payload or None, headers=headers)
                 reply = tunnel.getresponse()
+                counts.put(label + ' ' + str(reply.status))
                 sent = None
-                if self.command == 'POST' and self.path == '/graphql':
+                if self.command == 'POST' and route == '/graphql':
                     req = as_object(json.loads(payload))
                     if req.get('operationName') == 'TuiCreateDirectBoardPostMutation':
                         sent = as_object(as_object(req['variables'])['input'])
-                response = None
+                streaming = reply.headers.get_content_type() == 'text/event-stream'
+                response = None if streaming else reply.read()
                 if sent is not None and reply.status == 200:
-                    response = reply.read()
+                    if response is None:
+                        raise TrialFailure('streamed direct mutation')
                     data = as_object(as_object(json.loads(response))['data'])
                     creation = as_object(data['createDirectBoardPost'])
                     require(creation['__typename'] == 'BoardPostCreated', 'expected a committed post')
@@ -153,15 +162,22 @@ def missing_reply(port: int, seen: queue.SimpleQueue[Sent]) -> http.server.Threa
                         return
                 self.send_response_only(reply.status)
                 for name, value in reply.getheaders():
-                    if name.lower() not in {'connection', 'transfer-encoding', 'keep-alive'}:
+                    if name.lower() not in {'connection', 'transfer-encoding', 'keep-alive', 'content-length'}:
                         self.send_header(name, value)
-                self.send_header('Connection', 'close')
+                # http.client has already removed framing from the upstream body.
+                # Keep the terminal pool's HTTP/1.1 connection between requests.
+                if response is None:
+                    self.send_header('Transfer-Encoding', 'chunked')
+                elif self.command != 'HEAD' and reply.status not in {204, 304}:
+                    self.send_header('Content-Length', str(len(response)))
                 self.end_headers()
                 if response is not None:
                     self.wfile.write(response)
                 else:
                     while chunk := reply.read1(65536):
-                        self.wfile.write(chunk)
+                        self.wfile.write(f'{len(chunk):x}\r\n'.encode() + chunk + b'\r\n')
+                    self.wfile.write(b'0\r\n\r\n')
+                counts.put(label + ' delivered')
             finally:
                 tunnel.close()
 
@@ -306,9 +322,13 @@ def main(trial: Trial) -> None:
     signal.signal(signal.SIGHUP, signal.SIG_IGN)
     fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
     seen: queue.SimpleQueue[Sent] = queue.SimpleQueue()
-    link = missing_reply(trial.port, seen)
+    counts: queue.SimpleQueue[str] = queue.SimpleQueue()
+    link = missing_reply(trial.port, seen, counts)
     listener = threading.Thread(target=link.serve_forever, daemon=True)
     listener.start()
+    proxied = replace(trial, port=link.server_port)
+    require(proxied.article(number) == trial.article(number), 'wrong Board instance on the trial link')
+    events.append('same-post-through-trial-link')
     command = [str(terminal), '--base-path', str(base), '--host', '127.0.0.1',
                '--port', str(link.server_port), '--lang', 'en', '--no-auto-start']
     env = dict(os.environ, TERM='xterm-256color', COLORTERM='truecolor', LANG='C.UTF-8')
@@ -516,6 +536,11 @@ def main(trial: Trial) -> None:
                 'Copyfield', 'Posttoworkspace', 'Noaccess', 'Accessdenied', 'Unauthorized',
                 'PrivateStockCheck', 'SharedStockCount')}
             info['exit'] = process.returncode
+            totals: dict[str, int] = {}
+            while not counts.empty():
+                label = counts.get_nowait()
+                totals[label] = totals.get(label, 0) + 1
+            info['loopback'] = totals
             mark('saved' if info['passed'] else 'interrupted')
 
 

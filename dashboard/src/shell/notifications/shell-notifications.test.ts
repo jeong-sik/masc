@@ -3,6 +3,7 @@ import { batch } from '@preact/signals-react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render } from '@testing-library/react'
 import { h } from '../../lib/html'
+import { initUserPrefs, updateUserPrefs, userPrefs } from '../../lib/user-prefs'
 import { activeWorkspaceId, authSession, bumpSessionEpoch, resetAuthStateForTests, workspaceTargets } from '../../core/auth'
 import { resourceCache } from '../../core/resource-cache'
 import { currentRoute, resetRouterForTests } from '../../routes/router'
@@ -364,6 +365,42 @@ describe('shell notifications · feeds to badge to panel', () => {
       fireEvent.click(container.querySelector('[data-testid="notifications-mark-all-read"]') as HTMLButtonElement)
     })
     expect(unreadNotificationCount.value).toBe(0)
+  })
+
+  it('keeps the active filter and read state when switching languages in the panel', async () => {
+    const previous = userPrefs.peek().language
+    const dispose = initUserPrefs()
+    authSession.value = makeSignedInSession({ role: 'worker' })
+    pushPermission.value = 'denied'
+    try {
+      updateUserPrefs({ language: 'en' })
+      addShellNotifications([
+        { id: 'decision', kind: 'approval', title: { ko: '도구 승인', en: 'Tool approval' },
+          body: '예산표.csv', at: 20, href: '/work/inbox/a?source=tool_approval' },
+        { id: 'question', kind: 'ask', title: 'Question', body: '건너뛸까요?', at: 10, href: '/work/inbox/q' },
+      ])
+      const ui = render(h(NotificationsOverlayBody, {}), { container })
+      expect(ui.getByRole('group', { name: 'Notification types' })).toBeTruthy()
+      expect(ui.queryByRole('button', { name: /Runtime/ })).toBeNull()
+      expect(ui.getByTestId('notifications-push-state').textContent).toContain('blocked')
+      fireEvent.click(ui.getByRole('button', { name: /Approvals/ }))
+      expect(ui.getAllByTestId('notification-item')).toHaveLength(1)
+      expect(ui.getByTestId('notification-item').getAttribute('aria-label')).toContain('unread')
+      fireEvent.click(ui.getByRole('button', { name: 'Mark all as read' }))
+      expect(unreadNotificationCount.value).toBe(0)
+      await act(async () => { updateUserPrefs({ language: 'ko' }) })
+      expect(ui.getByTestId('notifications-filter-approval').getAttribute('aria-pressed')).toBe('true')
+      const row = ui.getByTestId('notification-item')
+      expect(row.getAttribute('data-read')).toBe('true')
+      expect(row.getAttribute('aria-label')).toContain('도구 승인')
+      expect(row.textContent).toContain('예산표.csv')
+      fireEvent.click(row)
+      expect(currentRoute.value.path).toBe('/work/inbox/a')
+      expect(unreadNotificationCount.value).toBe(0)
+    } finally {
+      await act(async () => { updateUserPrefs({ language: previous }) })
+      dispose()
+    }
   })
 
   it('keeps the badge and the panel when the browser denied push', async () => {

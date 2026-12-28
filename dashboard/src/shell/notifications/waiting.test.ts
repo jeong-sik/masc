@@ -17,6 +17,7 @@ import {
 } from '../shell-state'
 import { activeWorkspaceId, authSession, resetAuthStateForTests, workspaceTargets } from '../../core/auth'
 import { inboxItemPath } from '../../routes/paths'
+import { initUserPrefs, updateUserPrefs, userPrefs } from '../../lib/user-prefs'
 import { LANE_ADDON_ASKS_KEY, readLaneAddonAsks } from '../../workspaces/runtime/addon-asks-read'
 import { resourceCache } from '../../core/resource-cache'
 import { makeSignedInSession } from '../../test-support/auth-session'
@@ -225,6 +226,54 @@ describe('what began to wait for a person', () => {
     const [told] = shellNotifications.value
     expect(`${told!.title} ${told!.body}`).toContain('tool_execute')
     expect(`${told!.title} ${told!.body}`).not.toContain('secret')
+  })
+
+  it('changes the language of waiting rows without replaying them or exposing a tool call', async () => {
+    const previous = userPrefs.peek().language
+    const dispose = initUserPrefs()
+    const worker = stubWorker([])
+    try {
+      updateUserPrefs({ language: 'en' })
+      grant()
+      readAsks()
+      readApprovals()
+      readGate()
+      readGoals()
+      readAsks(ask('question'))
+      readApprovals(approval('held'))
+      readGate(gate('same', 'blocked'))
+      readGoals(goal('goal', '2026-12-18T00:00:00Z'))
+      await settle()
+
+      const gateTag = waitNoticeTag(inboxItemPath('channel_gate', 'same'))
+      const approvalTag = waitNoticeTag(inboxItemPath('tool_approval', 'held'))
+      expect(worker.shown).toHaveLength(4)
+      expect(worker.shown.find(row => row.options.tag === gateTag)?.options.body).toContain('Auto Judge stopped')
+      expect(worker.shown.find(row => row.options.tag === approvalTag)?.title).toContain('Tool approval')
+      expect(worker.shown.some(row => row.options.body === ask('question').prompt)).toBe(true)
+      expect(worker.shown.some(row => row.options.body === '알림을 제대로')).toBe(true)
+      expect(JSON.stringify(worker.shown)).not.toContain('secret')
+      const identity = () => shellNotifications.value.map(({ id, href, read, at }) => ({ id, href, read, at }))
+      const before = identity()
+      updateUserPrefs({ language: 'ko' })
+      readGate(gate('same', 'blocked'))
+      await settle()
+      expect(identity()).toEqual(before)
+      expect(worker.shown).toHaveLength(4)
+      expect(shellNotifications.value.find(row => row.href === inboxItemPath('channel_gate', 'same'))?.body)
+        .toContain('자동 판정이 멈췄습니다')
+      expect(JSON.stringify(shellNotifications.value)).not.toContain('secret')
+
+      readGate(gate('same', 'human_required'))
+      await settle()
+      expect(worker.shown).toHaveLength(5)
+      expect(worker.shown.at(-1)?.options).toMatchObject({ tag: gateTag, body: expect.stringContaining('사람에게') })
+      expect(shellNotifications.value.filter(row => row.waitSource === 'gate' && !row.read).map(about))
+        .toEqual(['approval:gate:same:human_required'])
+    } finally {
+      updateUserPrefs({ language: previous })
+      dispose()
+    }
   })
 
   it('shows a browser notification whose click opens the item', async () => {

@@ -1,7 +1,7 @@
 import { readScaleRows, scalePath, scaleRows } from './gp-scale-data.mjs'
 import { refreshTimers } from './gp-notation-timer.mjs'
 import { measureKeys } from './gp-backing-time.mjs'
-import { gpTree } from './gp-tree.mjs'
+import { gpTree, sameGpXml } from './gp-tree.mjs'
 import { editPitched, writePitched } from './gp-pitched-xml.mjs'
 import { inputPath, restorePitched, studioGp } from './gp-staff-input.mjs'
 import { trackViews } from './gp-track-views.mjs'
@@ -196,7 +196,7 @@ export function openGpArchive(source, { engine, zip, harmony = new Map() }) {
       const check = change(draft, state.score, views, archiveId, engine)
       // A stylesheet or part flag can change without touching the GPIF.
       // Retain its original declaration, CDATA and whitespace in that case.
-      const unchanged = draft.doc.isEqualNode(state.tree.doc)
+      const unchanged = sameGpXml(draft.doc, state.tree.doc)
       const xml = unchanged ? state.gpif : bytesOf(draft.doc)
       const next = candidate(xml, { id: serial + 1, modified: Date.now(), views, measureKeys: keys(),
         savedXml: unchanged, input: unchanged ? state.input : undefined,

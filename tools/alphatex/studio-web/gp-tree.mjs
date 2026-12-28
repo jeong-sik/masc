@@ -6,6 +6,20 @@ export const textOf = (parent, tag) => one(parent, tag)?.textContent ?? ''
 export const words = text => text.trim() ? text.trim().split(/\s+/u) : []
 export const refs = (node, tag) => words(textOf(node, tag))
 export const attr = (node, name) => node?.getAttribute(name) ?? ''
+
+// Some DOM implementations compare the shape of CDATA nodes without
+// their values. Compare each section separately, since adjacent fields
+// can change while the concatenated text of the document stays the same.
+export function sameGpXml(a, b) {
+  if (!a.isEqualNode(b)) return false
+  const sections = root => (root.ownerDocument ?? root).createTreeWalker(root, NodeFilter.SHOW_CDATA_SECTION)
+  const left = sections(a), right = sections(b)
+  for (let node = left.nextNode(); node; node = left.nextNode()) {
+    if (node.data !== right.nextNode()?.data) return false
+  }
+  return !right.nextNode()
+}
+
 export function append(parent, tag, value) {
   const node = parent.ownerDocument.createElement(tag)
   if (value !== undefined) node.textContent = String(value)

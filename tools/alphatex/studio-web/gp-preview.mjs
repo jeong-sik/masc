@@ -51,7 +51,7 @@ function marker(host, name) {
   node.setAttribute('aria-hidden', 'true')
   host.append(node)
   return box => {
-    node.hidden = !box
+    if (node.hidden !== !box) node.hidden = !box
     if (box) Object.assign(node.style, { left: box.x + 'px', top: box.y + 'px',
       width: box.w + 'px', height: box.h + 'px' })
   }
@@ -120,11 +120,14 @@ export function previewSurface(host, render, select, { mode, moveString, string,
       if (box) return box
     }
   }
-  function highlight(pos, follow = false) {
-    position = pos
-    draw(pos, follow, string())
+  function viewport() {
+    return { x: host.scrollLeft, y: host.scrollTop, width: host.clientWidth, height: host.clientHeight }
   }
-  function draw(pos, follow, inputString) {
+  function highlight(pos, follow = false, area) {
+    position = pos
+    draw(pos, follow, string(), area)
+  }
+  function draw(pos, follow, inputString, area) {
     if (pos.selected === false) {
       for (const hide of [selectBar, selectSymbol, activeStaff, showString, targetString]) hide(null)
       while (visible) markers[--visible]()
@@ -171,14 +174,20 @@ export function previewSurface(host, render, select, { mode, moveString, string,
     }
     while (visible > slot) markers[--visible]()
     visible = slot
-    if (follow) reveal(line && (pos.note === -1 || profile === 'tab') ? line : symbol ?? measure)
+    if (follow) reveal(line && (pos.note === -1 || profile === 'tab') ? line : symbol ?? measure, area)
   }
-  function reveal(box) {
+  function reveal(box, area) {
     if (!box) return
-    const y = nearest(host.scrollTop, host.clientHeight, box.y, box.h)
-    const x = nearest(host.scrollLeft, host.clientWidth, box.x, box.w)
-    if (y !== host.scrollTop) host.scrollTop = y
-    if (x !== host.scrollLeft) host.scrollLeft = x
+    area ??= viewport()
+    const y = nearest(area.y, area.height, box.y, box.h)
+    const x = nearest(area.x, area.width, box.x, box.w)
+    if (x === area.x && y === area.y) {
+      left = x
+      top = y
+      return
+    }
+    if (y !== area.y) host.scrollTop = y
+    if (x !== area.x) host.scrollLeft = x
     rememberScroll()
   }
   function paint(score, pos, choice, follow = false) {
@@ -209,10 +218,10 @@ export function previewSurface(host, render, select, { mode, moveString, string,
     highlight(pos, follow)
     play(playing, time, timeline, true)
   }
-  function show(score, pos, choice, { redraw = false, reveal = true } = {}) {
+  function show(score, pos, choice, { redraw = false, reveal = true, area } = {}) {
     if (redraw || current !== score || choice !== profile || !view.tracks.includes(pos.track))
       paint(score, pos, choice, reveal)
-    else highlight(pos, reveal)
+    else highlight(pos, reveal, area)
   }
   function play(index, tick, lookup, repaint = false) {
     if (!bars) return
@@ -264,5 +273,5 @@ export function previewSurface(host, render, select, { mode, moveString, string,
     host.removeEventListener('scroll', scrolled)
     gesture.destroy()
   }
-  return { highlight, paint, show, play, playbackView, repaint, cancel: gesture.cancel, destroy }
+  return { viewport, highlight, paint, show, play, playbackView, repaint, cancel: gesture.cancel, destroy }
 }

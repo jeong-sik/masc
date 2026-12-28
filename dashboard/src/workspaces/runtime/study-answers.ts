@@ -1,4 +1,4 @@
-import { useDeferredValue, useMemo, useState, type SyntheticEvent } from 'react'
+import { useDeferredValue, useMemo, useRef, useState, type SyntheticEvent } from 'react'
 import { html } from '../../lib/html'
 import { entityPath, ROUTE } from '../../routes/paths'
 import { worldMemoryHash } from '../knowledge/world-memory-location'
@@ -7,6 +7,25 @@ import type { Citation, Feedback, StudyResults, Verdict } from './study-results'
 export const verdicts: Record<Verdict, string> = {
   correct: '✓ 맞혔어요', incorrect: '✗ 오답', skipped: '건너뜀',
   awaiting_judgment: '채점 대기', void: '무효 · 점수 제외',
+}
+
+// The source id is chosen by the operator. It can say "notes" for a Task
+// and "recent" for a memory, so show the recorded kind alongside it.
+function sourceKind({ kind }: Citation): string {
+  switch (kind) {
+    case 'world_fact': return '공유 기억'
+    case 'task': return '작업 · Task'
+    case 'goal': return '목표 · Goal'
+    case 'wiki_page': return 'Wiki'
+    case 'board_post': return 'Board 글'
+    case 'board_comment': return 'Board 댓글'
+    case 'artifact': return '게시된 Artifact'
+    case 'commit': return '커밋'
+    case 'repo_file': return '저장소 파일'
+    case 'pr': return 'PR'
+    case 'pr_comment': return 'PR 의견'
+    default: return kind
+  }
 }
 
 /** Only workspace routes have enough identity in a pin. A source_id is not
@@ -50,16 +69,21 @@ export function AnswerNote({ entry, onLeave, practice }: { entry: Feedback; onLe
       ${entry.grading && html`<p role="status">${entry.grading}</p>`}
       ${entry.rationale && html`<p><b>판정 이유</b> ${entry.rationale}</p>`}
       ${entry.explanation && html`<p><b>해설</b> ${entry.explanation}</p>`}
+      ${entry.sources.length > 0 && html`<strong>출제 당시 근거</strong>`}
       ${entry.sources.map((citation, i) => {
         const href = sourceLink(citation)
+        const kind = sourceKind(citation)
         return html`
-          <figure key=${i}>
+          <figure key=${JSON.stringify([citation.source, citation.pin, i])}>
+            <b>${kind}</b>
             <blockquote>${citation.quote}</blockquote>
             <figcaption>
-              ${href
-                ? html`<a href=${href} onClick=${onLeave}>${citation.source} 열기 ↗</a>`
-                : citation.source}
-              <code>${citation.pin}</code>
+              ${href && html`<a href=${href} onClick=${onLeave} aria-label=${`${kind} 원문 열기`}>원문 열기 ↗</a>`}
+              <details className="study-pin">
+                <summary>출처와 버전</summary>
+                <span>${citation.source}</span>
+                <code>${citation.pin}</code>
+              </details>
             </figcaption>
           </figure>
         `
@@ -83,7 +107,7 @@ function foundIn(entry: Answer, needle: string) {
   return has(entry.topic) || has(entry.prompt) || has(entry.response)
     || entry.expected?.some(has) || (entry.explanation !== null && has(entry.explanation))
     || (entry.rationale !== null && has(entry.rationale))
-    || entry.sources.some(ref => has(ref.source) || has(ref.pin) || has(ref.quote))
+    || entry.sources.some(ref => has(sourceKind(ref)) || has(ref.source) || has(ref.pin) || has(ref.quote))
 }
 
 // The archive may contain years of citations. Only mount their contents
@@ -118,6 +142,13 @@ export function AnswerList({ answers, review, history, onLeave, practice }: {
 }) {
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<Filter>('all')
+  const search = useRef<HTMLInputElement>(null)
+  const clearSearch = () => {
+    // The reset button disappears with the empty result.
+    search.current?.focus()
+    setQuery('')
+    setFilter('all')
+  }
   const needle = useDeferredValue(query.trim().toLowerCase())
   const available = useMemo(() => new Set(review.map(attemptKey)), [review])
   const visible = useMemo(() => answers.filter(entry => {
@@ -137,7 +168,7 @@ export function AnswerList({ answers, review, history, onLeave, practice }: {
   return html`
     ${history && html`
       <section className="study-search" aria-label="풀이 찾기">
-        <input type="search" className="ap-input" aria-label="풀이 검색" placeholder="주제, 문제, 답, 해설, 출처 검색"
+        <input ref=${search} type="search" className="ap-input" aria-label="풀이 검색" placeholder="주제, 문제, 답, 해설, 출처 검색"
           value=${query} onInput=${(e: SyntheticEvent<HTMLInputElement>) => setQuery(e.currentTarget.value)} />
         <div className="study-line">
           <div className="study-switch" role="group" aria-label="풀이 필터">
@@ -147,7 +178,7 @@ export function AnswerList({ answers, review, history, onLeave, practice }: {
         </div>
         ${!visible.length && html`<div className="study-line">
           <p>조건에 맞는 풀이가 없습니다.</p>
-          <button type="button" className="btn-ghost" onClick=${() => { setQuery(''); setFilter('all') }}>조건 지우기</button>
+          <button type="button" className="btn-ghost" onClick=${clearSearch}>조건 지우기</button>
         </div>`}
       </section>
       ${filter === 'all' && !needle && history.topics.length > 0 && html`

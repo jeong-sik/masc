@@ -11,7 +11,7 @@ import { html } from '../../lib/html'
 import type { PictureId } from '../../lib/picture-names'
 import { useDisplayedPicture, WorkspacePictureScope } from '../../lib/workspace-picture'
 import { StudyHost } from '../../shell/study-host'
-import { inboxPendingCount, resetShellStateForTests, shellToasts } from '../../shell/shell-state'
+import { inboxPendingCount, resetShellStateForTests, shellToasts, viewportWidth } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { loadStudy } from './study-results'
 import { address, rows, studyEvents } from './study.test-fixture'
@@ -106,7 +106,7 @@ describe('an operator in another workspace tab', () => {
     const { notice, close } = studyEvents()
     try {
       await waitFor(() => expect(observerConnected.value).toBe(true))
-      const view = render(html`<input aria-label="진행 중인 작업" /><${StudyHost} />`)
+      const view = render(html`<${StudyHost}><input aria-label="진행 중인 작업" /><//>`)
       await waitFor(() => expect(addonAsks.value.kind).toBe('value'))
       const count = inboxPendingCount.value
       const outside = view.getByLabelText('진행 중인 작업')
@@ -169,8 +169,13 @@ describe('an operator in another workspace tab', () => {
         { question_id: 'q3', response: { kind: 'skipped' } },
       ] }])
       expect(inboxPendingCount.value).toBe(count)
+      fireEvent.click(view.getByRole('button', { name: '오답 복습 0' }))
+      outside.focus()
       graded = true
       await notice({ dataset: 'lane_addons', instance_id: 'live-7' })
+      await view.findByRole('progressbar', { name: '이번 복습' })
+      expect(document.activeElement).toBe(outside)
+      fireEvent.click(view.getByRole('button', { name: '이번 풀이' }))
       const total = await view.findByText('누적 정답')
       expect(total.nextElementSibling?.textContent).toBe('2 / 5')
       expect(view.getByRole('status', { name: '이번 회차' }).textContent).toContain('1 / 2')
@@ -182,7 +187,18 @@ describe('an operator in another workspace tab', () => {
       fireEvent.click(view.getByRole('button', { name: '답과 근거 보기' }))
       const quote = view.container.querySelector('blockquote')
       expect(quote?.textContent).toBeTruthy()
-      expect(view.container.querySelector('figcaption a')?.getAttribute('href')).toMatch(/^#\//)
+      const readsBeforeLayout = reads
+      fireEvent.click(resumed.getByRole('button', { name: '사이드바에 고정' }))
+      fireEvent.click(resumed.getByRole('button', { name: '집중 모드' }))
+      fireEvent.click(resumed.getByRole('button', { name: '작업 화면으로 돌아가기' }))
+      expect(view.container.querySelector('blockquote')).toBe(quote)
+      expect(reads).toBe(readsBeforeLayout)
+      const reference = view.container.querySelector('figcaption a')
+      if (!(reference instanceof HTMLAnchorElement)) throw new Error('Expected a link to the original')
+      expect(reference.getAttribute('href')).toMatch(/^#\//)
+      reference.addEventListener('click', event => event.preventDefault())
+      fireEvent.click(reference)
+      expect(view.container.querySelector('blockquote')).toBe(quote)
       fireEvent.click(view.getByRole('button', { name: '전체 기록' }))
       expect(view.getAllByRole('progressbar').map(p => p.getAttribute('max'))).toEqual(['5', '5', '5', '5'])
       expect(sent).toHaveLength(1)
@@ -234,8 +250,85 @@ describe('an operator in another workspace tab', () => {
     const view = render(html`<${StudyHost} />`)
     fireEvent.click(await view.findByRole('button', { name: '답하기' }))
     const panel = await view.findByRole('dialog')
+    expect(panel.getAttribute('aria-modal')).toBe('true')
+    expect(within(panel).queryByRole('button', { name: '사이드바에 고정' })).toBeNull()
     expect(within(panel).getByRole('button', { name: '사실' })).toBeTruthy()
     expect(panel.querySelector('.study-landscape, .study-guide')).toBeNull()
+  })
+
+  it('keeps the same written answer, selection and working document through pinning, focus and a phone resize', async () => {
+    open = [{ ...quiz, questions: [quiz.questions[1]] }]
+    const view = render(html`<${StudyHost}><textarea aria-label="작업 메모" /><//>`)
+    const note = view.getByRole('textbox', { name: '작업 메모' })
+    if (!(note instanceof HTMLTextAreaElement)) throw new Error('Missing workspace note')
+    fireEvent.click(await view.findByRole('button', { name: '나중에' }))
+    fireEvent.click(view.getByRole('button', { name: '미룬 퀴즈 열기' }))
+    const panel = await view.findByRole('dialog')
+    const quizView = within(panel)
+    const press = (name: string) => fireEvent.click(quizView.getByRole('button', { name }))
+    const text = quizView.getByRole<HTMLTextAreaElement>('textbox')
+    expect(panel.hasAttribute('aria-modal')).toBe(false)
+    fireEvent.input(text, { target: { value: '기억과 작업을 연결' } })
+    press('사이드바에 고정')
+    note.focus()
+    fireEvent.input(note, { target: { value: '회의 메모' } })
+    expect(fireEvent.keyDown(note, { key: 'Escape' })).toBe(true)
+    expect(document.activeElement).toBe(note)
+    text.focus()
+    text.setSelectionRange(2, 5)
+    press('집중 모드')
+    expect(panel.getAttribute('aria-modal')).toBe('true')
+    expect(document.body.style.overflow).toBe('hidden')
+    press('작업 화면으로 돌아가기')
+    expect(document.body.style.overflow).toBe('')
+    expect(quizView.getByRole('button', { name: '고정 해제', pressed: true })).toBeTruthy()
+    act(() => { viewportWidth.value = 320 })
+    expect(panel.getAttribute('aria-modal')).toBe('true')
+    press('퀴즈 크게 보기')
+    expect(quizView.getByRole('button', { name: '퀴즈 줄이기', expanded: true })).toBeTruthy()
+    act(() => { viewportWidth.value = 1250 })
+    expect(panel.hasAttribute('aria-modal')).toBe(false)
+    expect(document.activeElement).toBe(text)
+    expect([text.selectionStart, text.selectionEnd]).toEqual([2, 5])
+    expect(quizView.getByRole('textbox')).toBe(text)
+    expect(view.getByLabelText('작업 메모')).toBe(note)
+    expect(note.value).toBe('회의 메모')
+    expect(fireEvent.keyDown(text, { key: 'Escape', isComposing: true })).toBe(true)
+    expect(studyWindow.value?.kind).toBe('question')
+    fireEvent.keyDown(text, { key: 'Escape' })
+    expect(view.queryByRole('dialog')).toBeNull()
+    const resume = view.getByRole('button', { name: '이어 풀기' })
+    expect(document.activeElement).toBe(resume)
+    fireEvent.click(resume)
+    const reopened = within(await view.findByRole('dialog'))
+    expect(reopened.getByRole<HTMLTextAreaElement>('textbox').value).toBe('기억과 작업을 연결')
+    expect(reads).toBe(0)
+    expect(sent).toEqual([])
+  })
+
+  it('does not take typing focus when the submitted answer is recorded in the drawer', async () => {
+    open = [{ ...quiz, questions: [quiz.questions[1]] }]
+    let finish!: () => void
+    record = () => new Promise<Response>(resolve => {
+      finish = () => {
+        open = []
+        resolve(json({ recorded: true, declaration_id: quiz.declaration_id, ask_id: quiz.ask_id, answer_count: 1 }))
+      }
+    })
+    const view = render(html`<${StudyHost}><input aria-label="작업" /><//>`)
+    fireEvent.click(await view.findByRole('button', { name: '바로 풀기' }))
+    const dialog = within(await view.findByRole('dialog'))
+    fireEvent.input(dialog.getByRole('textbox'), { target: { value: '작성한 답' } })
+    const submit = dialog.getByRole('button', { name: '제출하고 풀이 보기' })
+    fireEvent.click(submit)
+    fireEvent.click(dialog.getByRole('button', { name: '사이드바에 고정' }))
+    fireEvent.click(submit)
+    const outside = view.getByLabelText('작업')
+    outside.focus()
+    await act(async () => finish())
+    await dialog.findByRole('region', { name: '풀이와 복습' })
+    expect(document.activeElement).toBe(outside)
+    expect(sent).toHaveLength(1)
   })
 
   it('sends only the typed alternative after switching from a choice, closing and editing again', async () => {

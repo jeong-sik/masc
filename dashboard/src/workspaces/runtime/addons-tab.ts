@@ -1482,6 +1482,9 @@ export function AddonsTab(props: WorkspaceViewProps) {
       pendingRun=${selectedDeclaredRun !== null && selectedDeclaredRun !== selectedModule.runId ? selectedDeclaredRun : null} />
   `
 
+  // The operator can choose records before turning the quiz on. A past
+  // worker can still be on the rack but no longer holds a live grant.
+  const studyRecords = isRecord(inspected?.package?.presentation?.study) || (study?.kind === 'study' && serving)
   const declarationCard = selectionMatches && selectedModule !== null && rack !== null && selectedModule.sourcePath !== null && selectedModule.enabled !== null && canAdminAddons && html`
     <${AddonDeclarationCard}
       key=${declarationKey}
@@ -1490,6 +1493,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
       impactTarget=${target}
       impactKey=${impactKey}
       isWebhookPackage=${selectedModule.isWebhookPackage}
+      studyRecords=${studyRecords}
       guided=${true}
       settingsLink=${settingsLink}
       enabled=${selectedModule.enabled}
@@ -1506,7 +1510,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
         subscribers: subscribedKeepers((subscriptions ?? []).filter((link) => link.moduleId === selectedModule.id && !link.runUnknown)),
       }}
       inputs=${{
-        workerBinding: selectedModule.instance?.binding ?? null,
+        workerBinding: selectedModule.live ? selectedModule.instance?.binding ?? null : null,
         candidatesOf: (runId: string) => inputCandidatesOf(selectedModule.installationId, runId, rack),
         visibility: selectedModule.wiring !== null && selectedModule.wiring.ok ? selectedModule.wiring.value.visibility : null,
       }}

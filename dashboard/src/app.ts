@@ -907,14 +907,14 @@ export function App(): ReactElement {
         <${TopBar} />
         <${FastApprovalHost} />
         <${WorkspacePictureScope}>
-          <${StudyHost} />
-
-          <div className="ap-stage">
-            ${!mobile && html`<${NavRail} />`}
-            <${WorkspaceHost} />
-            <${QuickPeekPart} />
-            <${ShellToastHost} />
-          </div>
+          <${StudyHost}>
+            <div className="ap-stage">
+              ${!mobile && html`<${NavRail} />`}
+              <${WorkspaceHost} />
+              <${QuickPeekPart} />
+              <${ShellToastHost} />
+            </div>
+          <//>
         <//>
 
         ${mobile && !dive && html`<${MobileNav} />`}

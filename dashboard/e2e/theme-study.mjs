@@ -1,6 +1,7 @@
 // All requests in this round stay in the gallery's isolated browser context.
 // Observation events travel through the same stream as the dashboard.
 import { askAgain, checkGuidePrompt } from './theme-study-guide.mjs'
+import { checkStudyLayout } from './theme-study-layout.mjs'
 import { checkLandscape, checkStudyPlaces } from './theme-study-places.mjs'
 import assert from 'node:assert/strict'
 import { Buffer } from 'node:buffer'
@@ -38,6 +39,8 @@ const writing = {
 }
 const words = '지난 문제의 근거를 다시 쓰므로 새 자료를 읽지 않아요.'
 const wikiQuote = '퀴즈가 인용한 글은 출제 당시의 근거로 보관한다.'
+const memoryQuote = '문서가 바뀐 뒤에도 판단한 시점의 근거를 남긴다.'
+const taskQuote = 'Wiki 수정 뒤에도 출제할 때 인용한 문장이 남는지 확인했다.'
 const target = { declaration_id: installation, ask_id: askId }
 const answers = [
   { question_id: reading.question_id, response: { kind: 'chose', choice_ids: ['current'] } },
@@ -56,7 +59,11 @@ function feedback(graded, at) {
   const miss = {
     ...attempt(reading, answers[0]), verdict: 'incorrect', key: { kind: 'choices', choice_ids: ['pinned'] },
     explanation: '페이지 내용이 달라져도 그때의 판정을 확인할 수 있어요.',
-    sources: [{ kind: 'wiki_page', source_id: 'Wiki', pin: 'study-notes@3', quote: wikiQuote }],
+    sources: [
+      { kind: 'wiki_page', source_id: 'Wiki', pin: 'study-notes@3', quote: wikiQuote },
+      { kind: 'world_fact', source_id: 'recent', pin: 'claim-notes@' + 'a'.repeat(64), quote: memoryQuote },
+      { kind: 'task', source_id: 'work', pin: 'task-17@' + 'b'.repeat(64), quote: taskQuote },
+    ],
   }
   const score = graded ? { n: 1, d: 2 } : { n: 0, d: 1 }
   return [
@@ -156,15 +163,20 @@ export function checkStudy(context) {
   return withStudyAccount({ ...context, size, installation, address }, () => answerAndReview({ ...context, size }))
 }
 
+export function studyInvitation(at) {
+  return { ...target, title: '아침 퀴즈', asked_at: at, context: null, questions: [reading, writing], study: address }
+}
+
 async function answerAndReview({ page, mobile, size, choose, capture, notify }) {
   const at = Math.floor(Date.now() / 1000)
-  const ask = { ...target, title: '아침 퀴즈', asked_at: at, context: null, questions: [reading, writing] }
-  let study = address
+  const ask = studyInvitation(at)
+  let study = ask.study
   const announce = () => notify({ dataset: 'dashboard_observation', topic: 'installation_asks' })
   const posts = []
   const images = new Map()
   let upcoming = []
   let reads = 0
+  let published = mobile
   let graded = false
   const paged = gradedStudy(at)
   const onPages = url => url.pathname === '/api/v1/lane-addons/operator'
@@ -179,7 +191,7 @@ async function answerAndReview({ page, mobile, size, choose, capture, notify }) 
   })
   await page.route(onResults, route => {
     reads++
-    return route.fulfill({ json: { instances: [instance], rows: graded ? paged.summary : feedback(false, at) } })
+    return route.fulfill({ json: { instances: [instance], rows: !published ? [] : graded ? paged.summary : feedback(false, at) } })
   })
   try {
     await choose('cult')
@@ -244,6 +256,7 @@ async function answerAndReview({ page, mobile, size, choose, capture, notify }) 
         assert(await draft.evaluate(el => document.activeElement === el), 'A worker change interrupted the draft')
         await press('나중에 계속')
         await panel.waitFor({ state: 'detached' })
+        await start.and(page.locator(':focus')).waitFor()
         await openRound()
         await settings.click({ trial: true })
         assert.equal(await draft.inputValue(), alternative)
@@ -256,7 +269,8 @@ async function answerAndReview({ page, mobile, size, choose, capture, notify }) 
         await settings.waitFor({ state: 'detached' })
         // The link also disappears while a read is stale. Wait until the
         // shell can reopen this question from a fresh response.
-        await bar.locator('button.btn-primary:enabled').waitFor()
+        // The invitation is hidden while its question is already open.
+        await bar.locator('button.btn-primary:enabled').waitFor({ state: 'attached' })
         assert.equal(await draft.inputValue(), continued)
         assert(await draft.evaluate(el => document.activeElement === el), 'Restarting a quiz interrupted the draft')
         // The whole option, including the margin around its label, takes the choice.
@@ -284,7 +298,10 @@ async function answerAndReview({ page, mobile, size, choose, capture, notify }) 
       }
       await checkGuidePrompt({ panel, picture: palette?.base ?? theme, prompt: reading.prompt, pose: 'answer' })
       await checkLandscape(panel, palette?.base ?? theme, images)
-      if (theme === 'cult') await askAgain({ page, panel, picked, reading, capture, size })
+      if (theme === 'cult') {
+        await askAgain({ page, panel, picked, reading, capture, size })
+        await checkStudyLayout({ page, mobile, panel, picked, filter, capture, press })
+      }
       await capture(page, size + '-study-' + theme)
       if (palette) await picked.focus()
       else {
@@ -317,6 +334,16 @@ async function answerAndReview({ page, mobile, size, choose, capture, notify }) 
     await reachable(panel.getByRole('button', { name: '제출하고 풀이 보기' }))
     await capture(page, size + '-study-writing')
     await press('제출하고 풀이 보기')
+    if (!mobile) {
+      // A grade can arrive after the operator returned to the workspace.
+      await press('오답 복습 0')
+      await filter.fill('dawn')
+      published = true
+      notify({ dataset: 'lane_addons', instance_id: address.instance_id })
+      await panel.locator('.study-recall .study-options').waitFor()
+      assert(await filter.evaluate(el => document.activeElement === el), 'A late practice card took focus')
+      await press('이번 풀이')
+    }
     await panel.locator('[data-verdict=awaiting_judgment]').waitFor()
     await panel.locator('.study-round .study-guide[data-pose=waiting]').waitFor()
     await capture(page, size + '-study-waiting')
@@ -340,10 +367,17 @@ async function answerAndReview({ page, mobile, size, choose, capture, notify }) 
     await miss.waitFor({ state: 'detached' })
     assert.equal(await panel.locator('details[data-verdict=correct]').count(), 1)
     await press('복습할 문제')
-    await press('조건 지우기')
+    const reset = panel.getByRole('button', { name: '조건 지우기' })
+    await reset.press('Enter')
+    await reset.waitFor({ state: 'detached' })
+    assert(await search.evaluate(el => document.activeElement === el), 'The search lost focus when the reset disappeared')
+    await page.keyboard.press('y')
+    await page.keyboard.press('n')
+    assert.equal(await search.inputValue(), 'yn')
+    await search.fill('')
     await press('복습할 문제')
     await miss.waitFor()
-    assert.equal(await panel.locator('details').count(), 1)
+    assert.equal(await panel.locator('details[data-verdict]').count(), 1)
     await search.evaluate(el => el.scrollIntoView({ block: 'center' }))
     const close = panel.getByRole('button', { name: '닫기', exact: true })
     const results = panel.getByRole('region', { name: '풀이와 복습' })
@@ -359,11 +393,29 @@ async function answerAndReview({ page, mobile, size, choose, capture, notify }) 
     await checkLandscape(panel, picture, images)
     await capture(page, size + '-study-recall')
     assert.equal(await panel.getByText(wikiQuote, { exact: true }).count(), 0)
+    assert.equal(await practice.locator('blockquote').count(), 0)
     await press(reading.choices[1].label)
     await practice.locator('.study-guide[data-pose=answer]').waitFor()
     await press('답과 근거 보기')
     await practice.locator('.study-guide[data-pose=review]').waitFor()
     await panel.getByText(wikiQuote, { exact: true }).waitFor()
+    for (const [quote, link, pin] of [
+      [memoryQuote, '#/knowledge/memory?claim=claim-notes', 'claim-notes@' + 'a'.repeat(64)],
+      [taskQuote, '#/work/tasks/task-17', 'task-17@' + 'b'.repeat(64)],
+    ]) {
+      const citation = practice.locator('figure').filter({ hasText: quote })
+      assert.equal(await citation.getByRole('link').getAttribute('href'), link)
+      const disclosure = citation.locator('details')
+      const toggle = disclosure.locator('summary')
+      assert.equal(await disclosure.evaluate(el => el.open), false)
+      await toggle.click()
+      assert.equal(await disclosure.evaluate(el => el.open), true)
+      assert.equal(await disclosure.locator('code').textContent(), pin)
+      await fits(citation)
+      await toggle.click()
+    }
+    await practice.getByText(memoryQuote, { exact: true }).evaluate(el => el.scrollIntoView({ block: 'center' }))
+    await capture(page, size + '-study-context')
     await panel.getByRole('button', { name: '기억났어요' }).scrollIntoViewIfNeeded()
     await reachable(close)
     await fits(results)
@@ -374,7 +426,14 @@ async function answerAndReview({ page, mobile, size, choose, capture, notify }) 
     assert.equal(await progress.evaluate(el => el.value), 1)
     await practice.locator('.study-guide[data-pose=done]').waitFor()
     await capture(page, size + '-study-done')
-    await press('닫기')
+    if (mobile) await press('닫기')
+    else {
+      await press('전체 기록')
+      await search.fill('기록에 없는 주제')
+      await reset.press('Enter')
+      await reset.waitFor({ state: 'detached' })
+      await page.keyboard.press('Escape')
+    }
     await panel.waitFor({ state: 'detached' })
     assert.equal(page.url(), location)
     assert.equal(await filter.inputValue(), 'dawn')

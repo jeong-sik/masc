@@ -23,6 +23,8 @@ import {
   visibleMachineStreamSources,
 } from './addon-catalog'
 import { AddonsTab } from './addons-tab'
+import { SUBSCRIPTIONS_PATH } from './addon-subscriptions'
+import { address } from './study.test-fixture'
 import { machineStreamSources } from './machine-spectator'
 import type { LaneAddonAskRow, LaneAddonDeclaration, LaneAddonInstanceRow } from './types'
 
@@ -454,8 +456,51 @@ describe('AddonsTab 새 선언 만들기 (Layer 4)', () => {
     expect(id.value).toBe('report-host-2')
   })
 
+  it('offers the saved quiz sources before enabling it without treating a retained worker as connected', async () => {
+    const id = 'reading'
+    const source = makeDeclaration(id, '/cfg/reading.toml')
+    const binding = { sources: [], records: [{ kind: 'tasks', source_id: 'recent' }] }
+    const previous = makeInstance({
+      instance_id: 'finished', run_id: 'study', runtime_presence: 'retained',
+      configuration: { id, revision: source.desired_revision },
+    })
+    const saved = {
+      ...source, binding, enabled: false, application: { kind: 'inactive' }, run_id: 'study',
+      package: { ...previous.package, presentation: { description: null, readings: [], study: address } },
+      visibility: { kind: 'operator' },
+    }
+    serveCatalogPackages(quizPackage)
+    const serve = globalThis.fetch
+    const posts: { url: string; body: unknown }[] = []
+    globalThis.fetch = async (input, init) => {
+      const url = String(input)
+      if (isLaneAddonsRelayUrl(url)) return jsonRes(laneAddonsRelayData({
+        configuration: { directory: '/cfg', complete: true, issues: [], declarations: [saved] },
+        instances: [{ ...previous, binding, phase: { kind: 'retained' } }], rows: [], coverage: [],
+      }))
+      if (url.startsWith('/api/v1/lane-addons/declaration?')) return jsonRes({
+        file_name: 'reading.toml', source_path: source.source_path, installation_id: id,
+        source_revision: source.source_revision, source_text: 'id = "reading"\nenabled = false',
+        enabled: false, run_id: saved.run_id, binding, validation: { messages: [] },
+      })
+      if (url.startsWith('/api/v1/lane-addons/') && init?.method === 'POST') {
+        posts.push({ url, body: JSON.parse(String(init.body)) })
+      }
+      return serve(input, init)
+    }
+    const view = render(html`<${RoutedScreen} screen=${AddonsTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    const records = await view.findByTestId('addon-records')
+    expect(records.querySelector('[data-source-id="recent"]')?.getAttribute('data-standing')).toBe('file_only')
+    const select = within(records).getByRole('button', { name: 'World Memory 공유 항목 선택' })
+    await act(async () => { fireEvent.click(select) })
+    expect(document.activeElement).toBe(within(records).getByLabelText('기록 권한 종류'))
+    // Opening the installation reads subscriptions with a POST. No edit,
+    // grant, subscription change or worker command should accompany it.
+    expect(posts).toEqual([{ url: SUBSCRIPTIONS_PATH, body: { operation: 'inspect' } }])
+  })
+
   it('offers records only for the built-in quiz and never gives another package its grants', async () => {
-    serveCatalogPackages(quizPackage, {
+    const { writes } = serveCatalogPackages(quizPackage, {
       id: 'candle-appraiser', carried: 'candle-appraiser', title: 'Appraiser', revision: '1', manifest_path: '/appraiser/lane.toml',
     })
     const { container } = render(html`<${RoutedScreen} screen=${AddonsTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
@@ -468,12 +513,21 @@ describe('AddonsTab 새 선언 만들기 (Layer 4)', () => {
     expect(submit.disabled).toBe(true)
     fireEvent.click(view.getByLabelText('게시된 공유 Artifact'))
     fireEvent.click(view.getByLabelText('Wiki'))
-    fireEvent.click(view.getByLabelText('World Memory 공유 항목'))
+    const pick = view.getByRole<HTMLButtonElement>('button', { name: '공유 기억과 Task 함께 선택' })
+    fireEvent.click(pick)
+    expect(pick.disabled).toBe(true)
+    expect(view.getByLabelText<HTMLInputElement>('World Memory 공유 항목').checked).toBe(true)
+    expect(view.getByLabelText<HTMLInputElement>('Task').checked).toBe(true)
+    expect(view.getByLabelText<HTMLInputElement>('Goal').checked).toBe(false)
+    expect(writes).toEqual([])
     expect(submit.disabled).toBe(false)
-    expect(file.value).toContain('visibilities = ["shared"]')
-    expect(file.value).toContain('kind = "wiki"')
-    expect(file.value).toContain('kind = "world_memory"')
-    expect(file.value).not.toContain('private')
+    const wiki = { source_id: 'wiki', kind: 'wiki' }
+    const shared = { source_id: 'artifacts', kind: 'artifacts', visibilities: ['shared'] }
+    const memory = { source_id: 'world_memory', kind: 'world_memory' }
+    const tasks = { source_id: 'tasks', kind: 'tasks' }
+    expect(parseToml(file.value)).toMatchObject({ binding: { records: [wiki, shared, memory, tasks] } })
+    fireEvent.click(view.getByLabelText('Task'))
+    expect(parseToml(file.value)).toMatchObject({ binding: { records: [wiki, shared, memory] } })
     const timezone = view.getByLabelText('학습 기록 시간대')
     fireEvent.input(timezone, { target: { value: ' asia/seoul ' } })
     expect(submit.disabled).toBe(false)

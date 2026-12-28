@@ -59,6 +59,9 @@ function Recall({ entries, startAt, onLeave }: {
   const [shown, setShown] = useState<{ id: string; answer: string } | null>(null)
   const heading = useRef<HTMLHeadingElement>(null)
   const verdict = useRef<HTMLHeadingElement>(null)
+  // Opening practice and moving through cards are user actions. A later
+  // grade can replace the card while the operator is writing elsewhere.
+  const focusRequested = useRef(true)
   const pending = entries.filter(entry => !learned.has(attemptKey(entry)))
   const index = Math.max(0, pending.findIndex(entry => entry.item === item))
   const card = pending[index]
@@ -66,11 +69,14 @@ function Recall({ entries, startAt, onLeave }: {
   const revealed = shown !== null && shown.id === key
   const done = entries.length - pending.length
   useLayoutEffect(() => {
+    if (!focusRequested.current) return
+    focusRequested.current = false
     const target = revealed ? verdict : heading
     target.current?.focus()
   }, [key, revealed])
 
   const move = (offset: number) => {
+    focusRequested.current = true
     const next = pending[(index + offset + pending.length) % pending.length]
     setShown(null)
     setItem(next?.item ?? null)
@@ -80,7 +86,17 @@ function Recall({ entries, startAt, onLeave }: {
     setLearned(new Set(learned).add(key))
     move(1)
   }
-  const restart = () => { setLearned(new Set<string>()); setItem(entries[0]?.item ?? null); setShown(null) }
+  const restart = () => {
+    focusRequested.current = true
+    setLearned(new Set<string>())
+    setItem(entries[0]?.item ?? null)
+    setShown(null)
+  }
+  const reveal = (answer: string) => {
+    if (key === null) return
+    focusRequested.current = true
+    setShown({ id: key, answer })
+  }
 
   const prompt = (answered: boolean) => html`
     <h3 tabIndex=${-1} ref=${heading} aria-live="polite">
@@ -107,7 +123,7 @@ function Recall({ entries, startAt, onLeave }: {
           </div>
         ` : html`
           <${TryAgain} key=${key} card=${card} prompt=${prompt} canMove=${pending.length > 1} onMove=${move}
-            reveal=${(answer: string) => setShown({ id: key, answer })} />
+            reveal=${reveal} />
         `}
       ` : html`
         ${prompt(false)}

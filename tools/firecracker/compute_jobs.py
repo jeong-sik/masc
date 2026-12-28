@@ -1,0 +1,387 @@
+"""Durable, owner-scoped compute jobs on one Linux worker."""
+
+from __future__ import annotations
+
+import base64
+import binascii
+from collections.abc import Set
+from contextlib import contextmanager
+from enum import StrEnum
+from hashlib import sha256
+import json
+import logging
+from pathlib import Path
+import re
+import sqlite3
+from threading import Condition, Thread
+from typing import Protocol
+from uuid import uuid4
+
+from boot_plan import Refusal
+from compute_guest import (
+    Cancellation, Cancelled, GuestTransportError, MAX_FILES, MAX_FILE_BYTES,
+    Profile, encode, guest_path,
+)
+
+
+class Phase(StrEnum):
+    QUEUED = "queued"
+    RUNNING = "running"
+    RELEASING = "releasing"
+    FINISHED = "finished"
+
+
+class Result(StrEnum):
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+    UNKNOWN = "outcome_unknown"
+
+
+class Backend(Protocol):
+    def boot(self, job: str, profile: Profile) -> dict: ...
+    def execute(self, job: str, guest: dict, profile: Profile, request: dict,
+                cancellation: Cancellation) -> tuple[dict, dict[str, bytes]]: ...
+    def release(self, job: str, guest: dict | None, *, preserve_work: bool) -> None: ...
+
+
+def fields(value, required: Set[str], optional: Set[str] = frozenset()) -> dict:
+    if not isinstance(value, dict) or not required <= value.keys() <= required | optional:
+        raise Refusal("invalid or unknown request fields")
+    return value
+
+
+def label(value, field: str) -> str:
+    if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_.@:-]{1,128}", value):
+        raise Refusal("invalid " + field)
+    return value
+
+
+def canonical(value) -> str:
+    return json.dumps(value, sort_keys=True, ensure_ascii=True, separators=(",", ":"), allow_nan=False)
+
+
+def job_request(value) -> dict:
+    args = fields(value, {"request_id", "profile", "argv"}, {"inputs", "outputs"})
+    argv = args["argv"]
+    if (not isinstance(argv, list) or not argv or not argv[0]
+            or any(not isinstance(arg, str) or "\0" in arg for arg in argv)
+            or sum(len(arg.encode("utf-8")) + 1 for arg in argv) > 65536):
+        raise Refusal("use a nonempty argv with at most 65536 encoded bytes")
+    inputs = args.get("inputs", [])
+    outputs = args.get("outputs", [])
+    if not isinstance(inputs, list) or len(inputs) > MAX_FILES:
+        raise Refusal("too many input files")
+    if not isinstance(outputs, list) or len(outputs) > MAX_FILES:
+        raise Refusal("too many output files")
+    decoded = []
+    paths: set[str] = set()
+    total = 0
+    for entry in inputs:
+        item = fields(entry, {"path", "data"})
+        path = guest_path(item["path"])
+        if path in paths or not isinstance(item["data"], str):
+            raise Refusal("invalid or duplicate input file")
+        try:
+            data = base64.b64decode(item["data"], validate=True)
+        except (ValueError, binascii.Error) as error:
+            raise Refusal("invalid input file bytes") from error
+        total += len(data)
+        if total > MAX_FILE_BYTES:
+            raise Refusal("input files exceed the aggregate transfer limit")
+        paths.add(path)
+        decoded.append({"path": path, "data": encode(data)})
+    for path in paths:
+        prefix = path + "/"
+        if any(other.startswith(prefix) for other in paths):
+            raise Refusal("an input file cannot also be a directory")
+    outputs = [guest_path(path) for path in outputs]
+    if len(set(outputs)) != len(outputs):
+        raise Refusal("duplicate output file")
+    return {
+        "request_id": label(args["request_id"], "request ID"),
+        "profile": label(args["profile"], "profile"),
+        "argv": argv, "inputs": decoded, "outputs": outputs,
+    }
+
+
+class Jobs:
+    def __init__(self, state: Path, backend: Backend, profiles: dict[str, Profile],
+                 max_cpus: int, max_memory_mib: int, max_queued: int):
+        self.backend = backend
+        self.profiles = profiles
+        self.max_cpus = max_cpus
+        self.max_memory_mib = max_memory_mib
+        self.max_queued = max_queued
+        self.changed = Condition()
+        self.active: dict[str, Cancellation] = {}
+        self.stopping = False
+        self.db = sqlite3.connect(state / "jobs.sqlite3", check_same_thread=False)
+        self.db.row_factory = sqlite3.Row
+        self.db.execute("PRAGMA synchronous=FULL")
+        self.db.execute("PRAGMA foreign_keys=ON")
+        self.db.executescript("""
+            CREATE TABLE IF NOT EXISTS jobs (
+                id TEXT PRIMARY KEY,
+                owner TEXT NOT NULL,
+                request_id TEXT NOT NULL,
+                digest TEXT NOT NULL,
+                request TEXT,
+                profile TEXT NOT NULL,
+                profile_config TEXT NOT NULL,
+                cpus INTEGER NOT NULL,
+                memory_mib INTEGER NOT NULL,
+                phase TEXT NOT NULL,
+                cancel_requested INTEGER NOT NULL DEFAULT 0,
+                guest TEXT,
+                outcome TEXT,
+                result TEXT,
+                cleanup_error TEXT,
+                preserve_work INTEGER NOT NULL DEFAULT 0,
+                notify_retained INTEGER NOT NULL DEFAULT 0,
+                UNIQUE(owner, request_id)
+            );
+            CREATE TABLE IF NOT EXISTS files (
+                job TEXT NOT NULL REFERENCES jobs(id),
+                name TEXT NOT NULL,
+                data BLOB NOT NULL,
+                PRIMARY KEY (job, name)
+            );
+        """)
+        with self.db:
+            # A process could have stopped between submitting a command and
+            # saving its receipt. Observe the scoped VM and reclaim capacity.
+            self.db.execute("""
+                UPDATE jobs SET phase=?, outcome=?, result=?, preserve_work=1, request=NULL
+                WHERE phase=?
+            """, (Phase.RELEASING, Result.UNKNOWN,
+                  canonical({"detail": "Linux worker restarted before recording the result"}),
+                  Phase.RUNNING))
+        self.scheduler = Thread(target=self.schedule, name="compute-scheduler")
+        self.scheduler.start()
+
+    def close(self):
+        with self.changed:
+            self.stopping = True
+            for cancellation in self.active.values():
+                cancellation.cancel()
+            self.changed.notify_all()
+            self.changed.wait_for(lambda: not self.active)
+        self.scheduler.join()
+        self.db.close()
+
+    @contextmanager
+    def write(self):
+        with self.changed, self.db:
+            yield
+
+    def find(self, owner: str, job: str) -> sqlite3.Row:
+        row = self.db.execute("SELECT * FROM jobs WHERE owner=? AND id=?", (owner, job)).fetchone()
+        if row is None:
+            raise Refusal("no such job for this Keeper")
+        return row
+
+    def view(self, row: sqlite3.Row) -> dict:
+        return {
+            "job_id": row["id"], "request_id": row["request_id"], "profile": row["profile"],
+            "phase": row["phase"], "outcome": row["outcome"],
+            "cancel_requested": bool(row["cancel_requested"]),
+            "guest": json.loads(row["guest"])["generation"] if row["guest"] is not None else None,
+            "result": json.loads(row["result"]) if row["result"] is not None else None,
+            "cleanup_error": row["cleanup_error"],
+            "work_retained": bool(row["preserve_work"]),
+            "files": [dict(file) for file in self.db.execute(
+                "SELECT name, length(data) AS bytes FROM files WHERE job=? ORDER BY name", (row["id"],)
+            )],
+        }
+
+    def submit(self, owner: str, value: dict) -> dict:
+        request = job_request(value)
+        body = canonical(request)
+        digest = sha256(body.encode()).hexdigest()
+        with self.write():
+            row = self.db.execute(
+                "SELECT * FROM jobs WHERE owner=? AND request_id=?", (owner, request["request_id"])
+            ).fetchone()
+            if row is not None:
+                if row["digest"] != digest:
+                    raise Refusal("request ID was used for different work")
+                return self.view(row)
+            if self.stopping:
+                raise Refusal("compute worker is stopping")
+            profile = self.profiles.get(request["profile"])
+            if profile is None:
+                raise Refusal("unknown compute profile")
+            count = self.db.execute("SELECT count(*) FROM jobs WHERE phase=?", (Phase.QUEUED,)).fetchone()[0]
+            if count >= self.max_queued:
+                raise Refusal("compute queue is full")
+            job = uuid4().hex
+            self.db.execute("""
+                INSERT INTO jobs(id,owner,request_id,digest,request,profile,profile_config,cpus,memory_mib,phase)
+                VALUES(?,?,?,?,?,?,?,?,?,?)
+            """, (job, owner, request["request_id"], digest, body, request["profile"],
+                  canonical(vars(profile)), profile.cpus, profile.memory_mib, Phase.QUEUED))
+            self.changed.notify_all()
+            return self.view(self.find(owner, job))
+
+    def cancel(self, owner: str, job: str) -> dict:
+        with self.write():
+            row = self.find(owner, job)
+            phase = Phase(row["phase"])
+            if phase == Phase.QUEUED:
+                self.db.execute("UPDATE jobs SET phase=?, outcome=?, cancel_requested=1, request=NULL WHERE id=?",
+                                (Phase.FINISHED, Result.CANCELLED, job))
+            if phase == Phase.RUNNING:
+                self.db.execute("UPDATE jobs SET cancel_requested=1 WHERE id=?", (job,))
+                cancellation = self.active.get(job)
+                if cancellation is not None:
+                    cancellation.cancel()
+            self.changed.notify_all()
+            return self.view(self.find(owner, job))
+
+    def status(self, owner: str, job: str) -> dict:
+        with self.changed:
+            return self.view(self.find(owner, job))
+
+    def file(self, owner: str, job: str, name: str) -> dict:
+        with self.changed:
+            self.find(owner, job)
+            row = self.db.execute("SELECT data FROM files WHERE job=? AND name=?", (job, name)).fetchone()
+            if row is None:
+                raise Refusal("no such retained file for this job")
+            return {"name": name, "data": encode(row["data"])}
+
+    def completion(self, owner: str) -> dict:
+        with self.changed:
+            row = self.db.execute("""
+                SELECT id, request_id, outcome FROM jobs
+                WHERE owner=? AND phase=? AND notify_retained=0 ORDER BY rowid LIMIT 1
+            """, (owner, Phase.FINISHED)).fetchone()
+            if row is None:
+                return {"completion": None}
+            return {"completion": {"job_id": row["id"], "request_id": row["request_id"],
+                                   "outcome": row["outcome"]}}
+
+    def acknowledge(self, owner: str, job: str) -> dict:
+        with self.write():
+            if self.find(owner, job)["phase"] != Phase.FINISHED:
+                raise Refusal("job has no settled completion")
+            self.db.execute("UPDATE jobs SET notify_retained=1 WHERE id=?", (job,))
+            return {"retained": True}
+
+    def schedule(self):
+        while True:
+            with self.changed:
+                if self.stopping:
+                    return
+                rows = self.db.execute("SELECT * FROM jobs WHERE phase!=? ORDER BY rowid",
+                                       (Phase.FINISHED,)).fetchall()
+                reserved_cpus = sum(row["cpus"] for row in rows if row["phase"] != Phase.QUEUED)
+                reserved_memory = sum(row["memory_mib"] for row in rows if row["phase"] != Phase.QUEUED)
+                for row in rows:
+                    job = row["id"]
+                    if job in self.active:
+                        continue
+                    if row["phase"] == Phase.RELEASING:
+                        self.start(job, self.reclaim, row)
+                    elif row["phase"] == Phase.RUNNING:
+                        with self.db:
+                            self.db.execute("""
+                                UPDATE jobs SET phase=?,outcome=?,result=?,preserve_work=1,request=NULL
+                                WHERE id=?
+                            """, (Phase.RELEASING, Result.UNKNOWN,
+                                  canonical({"detail": "worker ended without a receipt"}), job))
+                    elif (row["phase"] == Phase.QUEUED
+                          and reserved_cpus + row["cpus"] <= self.max_cpus
+                          and reserved_memory + row["memory_mib"] <= self.max_memory_mib):
+                        with self.db:
+                            self.db.execute("UPDATE jobs SET phase=? WHERE id=?", (Phase.RUNNING, job))
+                        self.start(job, self.run, row)
+                        reserved_cpus += row["cpus"]
+                        reserved_memory += row["memory_mib"]
+                # A failed release stays charged and is retried against the
+                # same generation. A queue submission or completion also
+                # wakes the scheduler immediately.
+                self.changed.wait(timeout=2 if rows else None)
+
+    def start(self, job: str, action, row: sqlite3.Row):
+        cancellation = Cancellation()
+        self.active[job] = cancellation
+
+        def work():
+            try:
+                action(row, cancellation)
+            finally:
+                with self.changed:
+                    del self.active[job]
+                    self.changed.notify_all()
+
+        Thread(target=work, name="compute-" + job).start()
+
+    def run(self, row: sqlite3.Row, cancellation: Cancellation):
+        job = row["id"]
+        guest = None
+        files: dict[str, bytes] = {}
+        preserve = False
+        try:
+            cancellation.check()
+            profile = Profile(**json.loads(row["profile_config"]))
+            guest = self.backend.boot(job, profile)
+            with self.write():
+                self.db.execute("UPDATE jobs SET guest=? WHERE id=?", (canonical(guest), job))
+            cancellation.check()
+            result, files = self.backend.execute(job, guest, profile, json.loads(row["request"]), cancellation)
+            outcome = Result.SUCCEEDED if result["ok"] else Result.FAILED
+            if result.get("collection_cancelled"):
+                outcome = Result.CANCELLED if not self.stopping else Result.FAILED
+            preserve = bool(result["output_failures"])
+        except Cancelled:
+            outcome = Result.UNKNOWN if self.stopping else Result.CANCELLED
+            result = {"detail": "execution was interrupted before a receipt was captured"}
+            preserve = guest is not None
+        except GuestTransportError as error:
+            outcome, result = Result.UNKNOWN, {"detail": str(error)}
+            preserve = True
+        except Refusal as error:
+            outcome, result = Result.FAILED, {"detail": str(error)}
+            preserve = guest is not None
+        except (OSError, sqlite3.Error, ValueError):
+            logging.exception("Compute job %s failed", job)
+            outcome, result = Result.UNKNOWN, {"detail": "worker could not confirm the result"}
+            preserve = True
+
+        while True:
+            try:
+                with self.write():
+                    self.db.executemany("INSERT INTO files(job,name,data) VALUES(?,?,?)",
+                                        [(job, name, data) for name, data in files.items()])
+                    self.db.execute("""
+                        UPDATE jobs SET phase=?,outcome=?,result=?,request=NULL,preserve_work=? WHERE id=?
+                    """, (Phase.RELEASING, outcome, canonical(result), preserve, job))
+                break
+            except sqlite3.Error:
+                logging.exception("Cannot persist compute result %s", job)
+                with self.changed:
+                    if self.stopping:
+                        return
+                    self.changed.wait(timeout=2)
+        # File bytes and command receipt were committed before touching the VM.
+        with self.changed:
+            released = self.db.execute("SELECT * FROM jobs WHERE id=?", (job,)).fetchone()
+        self.reclaim(released, cancellation)
+
+    def reclaim(self, row: sqlite3.Row, _cancellation: Cancellation):
+        job = row["id"]
+        try:
+            self.backend.release(job, json.loads(row["guest"]) if row["guest"] is not None else None,
+                                 preserve_work=bool(row["preserve_work"]))
+        except (OSError, Refusal):
+            logging.exception("Compute job %s release is unconfirmed", job)
+            with self.write():
+                self.db.execute("UPDATE jobs SET cleanup_error=? WHERE id=?",
+                                ("VM or disk release is unconfirmed", job))
+            with self.changed:
+                self.changed.wait_for(lambda: self.stopping, timeout=2)
+            return
+        with self.write():
+            self.db.execute("UPDATE jobs SET phase=?,cleanup_error=NULL WHERE id=?", (Phase.FINISHED, job))

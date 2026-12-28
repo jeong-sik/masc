@@ -57,7 +57,7 @@ cat > "$temp/with-kvm" <<'RUNNER'
 #!/bin/bash
 set -euo pipefail
 case "${0##*/}:${1-}" in
-    masc-firecracker:check|masc-firecracker:ensure|firecracker:--id)
+    masc-firecracker:check|masc-firecracker:ensure|masc-firecracker:compute-serve|firecracker:--id)
         /usr/bin/udevadm settle --timeout=5
         if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then
             printf 'KVM ACL needed before %s %s (mode %s)\n' "${0##*/}" "$1" \
@@ -79,7 +79,7 @@ opam exec -- dune build -j 4 bin/main_eio.exe bin/masc_exec_shim.exe test/firecr
 root="$temp/root"
 mkdir -p "$root"/{etc,sbin,opt,usr/bin,usr/local/bin}
 ln -s usr/bin "$root/bin"
-for program in sh bash cat cmp mount ip stat mkdir id test readlink df git rg head tail env \
+for program in sh bash cat cmp mount ip stat mkdir id test readlink realpath df git rg head tail env sleep \
     mktemp flock chmod mv rm sha256sum curl; do
     install -m 0755 "$(type -P "$program")" "$root/usr/bin/$program"
 done
@@ -118,3 +118,5 @@ echo 'Firecracker PASS TAP owned by the runner with unassigned group -1'
 sudo -n ip address add "$gateway/30" dev "$tap"
 sudo -n ip link set dev "$tap" up
 bash scripts/firecracker/smoke.sh "$temp/vmlinux" "$temp/rootfs.ext4" "$tap" "$gateway" "$guest"
+python3 scripts/firecracker/compute-smoke.py \
+    "$temp/vmlinux" "$temp/rootfs.ext4" _build/default/bin/masc_exec_shim.exe

@@ -36,6 +36,7 @@ class Options(argparse.Namespace):
     generation: str | None
     owner_pid: int | None
     tail: int
+    compute_path: Path
 
 
 def arguments(argv: Sequence[str]) -> Options:
@@ -53,6 +54,9 @@ def arguments(argv: Sequence[str]) -> Options:
     remove.add_argument("--workspace", required=True, type=workspace_hash)
     remove.add_argument("--keeper", required=True)
     commands.add_parser("check")
+    for action in ("compute-serve", "compute-request"):
+        compute = commands.add_parser(action, allow_abbrev=False)
+        compute.add_argument("compute_path", type=Path)
     orphans = commands.add_parser("orphans", allow_abbrev=False)
     orphans.add_argument("--workspace", type=workspace_hash, required=True)
     boot = commands.add_parser("ensure", allow_abbrev=False, help="consume one Keeper boot request on stdin")
@@ -75,6 +79,16 @@ def arguments(argv: Sequence[str]) -> Options:
 
 
 def dispatch(args: Options) -> int:
+    if args.action == "compute-serve":
+        from compute_rpc import serve
+
+        serve(args.compute_path)
+        return 0
+    if args.action == "compute-request":
+        from compute_rpc import forward
+
+        forward(args.compute_path)
+        return 0
     if args.action == "check":
         check_host()
         print(json.dumps({"ready": True}))

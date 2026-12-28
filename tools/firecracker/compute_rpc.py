@@ -1,0 +1,181 @@
+"""Private Linux socket behind an operator-installed, forced OpenSSH command."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+import json
+import logging
+import os
+from pathlib import Path
+import signal
+import socket
+import socketserver
+import stat
+import sys
+from threading import Thread
+import tomllib
+
+from boot_plan import Refusal, positive, volume_bytes
+from compute_guest import Firecracker, MAX_WIRE_BYTES, Profile
+from compute_jobs import Jobs, canonical, fields, label
+from fc_store import decode, locked, private
+
+
+def dispatch(jobs: Jobs, worker_id: str, keepers: frozenset[str], request: Mapping) -> dict:
+    call = fields(dict(request), {"worker", "keeper", "operation", "arguments"})
+    if call["worker"] != worker_id or not isinstance(call["keeper"], str) or call["keeper"] not in keepers:
+        raise Refusal("this worker is not available to the requesting Keeper")
+    owner = call["keeper"]
+    args = call["arguments"]
+    match call["operation"]:
+        case "profiles":
+            fields(args, set())
+            return {"profiles": [{"name": name, **vars(profile)}
+                                 for name, profile in sorted(jobs.profiles.items())]}
+        case "submit":
+            return jobs.submit(owner, args)
+        case "status":
+            fields(args, {"job_id"})
+            return jobs.status(owner, label(args["job_id"], "job ID"))
+        case "cancel":
+            fields(args, {"job_id"})
+            return jobs.cancel(owner, label(args["job_id"], "job ID"))
+        case "file":
+            fields(args, {"job_id", "name"})
+            if not isinstance(args["name"], str):
+                raise Refusal("invalid file name")
+            return jobs.file(owner, label(args["job_id"], "job ID"), args["name"])
+        case "completion":
+            fields(args, set())
+            return jobs.completion(owner)
+        case "acknowledge":
+            fields(args, {"job_id"})
+            return jobs.acknowledge(owner, label(args["job_id"], "job ID"))
+        case _:
+            raise Refusal("unknown compute operation")
+
+
+def frame(stream) -> bytes:
+    line = stream.readline(MAX_WIRE_BYTES + 1)
+    if len(line) > MAX_WIRE_BYTES or not line.endswith(b"\n"):
+        raise Refusal("incomplete or oversized compute request")
+    return line
+
+
+def packet(value) -> bytes:
+    wire = canonical(value).encode("ascii") + b"\n"
+    if len(wire) > MAX_WIRE_BYTES:
+        raise Refusal("compute response exceeds transfer limit")
+    return wire
+
+
+class Server(socketserver.UnixStreamServer):
+    def __init__(self, path: Path, jobs: Jobs, worker_id: str, keepers: frozenset[str]):
+        self.jobs = jobs
+        self.worker_id = worker_id
+        self.keepers = keepers
+        super().__init__(str(path), Request)
+
+
+class Request(socketserver.StreamRequestHandler):
+    timeout = 10
+    server: Server
+
+    def handle(self):
+        try:
+            request = decode(frame(self.rfile).decode("utf-8"))
+            result = dispatch(self.server.jobs, self.server.worker_id, self.server.keepers, request)
+            response = packet({"ok": True, "result": result})
+        except Refusal as error:
+            response = packet({"ok": False, "error": str(error)})
+        except (UnicodeError, json.JSONDecodeError):
+            response = packet({"ok": False, "error": "invalid compute request"})
+        except OSError:
+            return
+        except Exception:
+            logging.exception("Compute request could not be settled")
+            response = packet({
+                "ok": False, "uncertain": True,
+                "error": "operation outcome unknown; inspect the job or repeat the same request ID",
+            })
+        self.wfile.write(response)
+
+
+def state_path(path: Path) -> Path:
+    if not path.is_absolute():
+        raise Refusal("compute state path must be absolute")
+    return private(path)
+
+
+def serve(config: Path) -> None:
+    if os.getuid() == 0 or os.getgid() == 0:
+        raise Refusal("compute needs a dedicated non-root account")
+    os.umask(0o077)
+    cfg = fields(tomllib.loads(config.read_text()), {
+        "worker_id", "state_dir", "shim_path", "shim_source", "keepers", "profiles",
+        "max_cpus", "max_memory_mib", "max_queued",
+    })
+    worker_id = label(cfg["worker_id"], "worker ID")
+    state = state_path(Path(cfg["state_dir"]))
+    shim = Path(cfg["shim_path"])
+    if not shim.is_absolute() or not isinstance(cfg["shim_source"], str):
+        raise Refusal("compute needs an absolute shim path and a source identity")
+    max_cpus = positive(cfg, "max_cpus")
+    max_memory = positive(cfg, "max_memory_mib")
+    max_queued = positive(cfg, "max_queued")
+    if not isinstance(cfg["keepers"], list) or not cfg["keepers"]:
+        raise Refusal("configure at least one allowed Keeper")
+    keepers = frozenset(label(keeper, "Keeper name") for keeper in cfg["keepers"])
+    if not isinstance(cfg["profiles"], dict) or not cfg["profiles"]:
+        raise Refusal("configure at least one compute profile")
+    profiles = {}
+    for name, profile in cfg["profiles"].items():
+        fields(profile, {"image", "cpus", "memory_mib", "work_size", "timeout_sec"})
+        if not isinstance(profile["image"], str) or not profile["image"]:
+            raise Refusal("profile image must name an imported image")
+        if not isinstance(profile["work_size"], str):
+            raise Refusal("profile work_size must name a volume size")
+        volume_bytes(profile["work_size"])
+        cpus = positive(profile, "cpus")
+        memory = positive(profile, "memory_mib")
+        if cpus > max_cpus or memory > max_memory:
+            raise Refusal("profile resources exceed the entire compute worker")
+        profiles[label(name, "profile")] = Profile(
+            profile["image"], cpus, memory, profile["work_size"], positive(profile, "timeout_sec"),
+        )
+    with locked(state):
+        path = state / "compute.sock"
+        if os.path.lexists(path):
+            if not stat.S_ISSOCK(path.lstat().st_mode):
+                raise Refusal("compute socket path contains another file")
+            path.unlink()
+        jobs = Jobs(state, Firecracker(state, shim, cfg["shim_source"]),
+                    profiles, max_cpus, max_memory, max_queued)
+        try:
+            with Server(path, jobs, worker_id, keepers) as server:
+                def shutdown(_signal, _frame):
+                    Thread(target=server.shutdown, daemon=True).start()
+
+                signal.signal(signal.SIGTERM, shutdown)
+                signal.signal(signal.SIGINT, shutdown)
+                server.serve_forever()
+        finally:
+            path.unlink(missing_ok=True)
+            jobs.close()
+
+
+def forward(state: Path):
+    # This process is the SSH key's forced command. It has no shell,
+    # profile switching or filesystem input selected by the SSH caller.
+    original = os.environ.get("SSH_ORIGINAL_COMMAND")
+    if original is not None and original != "masc-compute-v1":
+        raise Refusal("this SSH key only accepts masc-compute-v1")
+    path = state_path(state) / "compute.sock"
+    request = frame(sys.stdin.buffer)
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+        conn.settimeout(15)
+        conn.connect(str(path))
+        conn.sendall(request)
+        with conn.makefile("rb") as reply:
+            sys.stdout.buffer.write(frame(reply))
+            sys.stdout.buffer.flush()

@@ -1,0 +1,196 @@
+#!/usr/bin/env python3
+"""Verify the compute Lane over a forced SSH command and two real KVM guests."""
+
+from __future__ import annotations
+
+import argparse
+import base64
+from contextlib import ExitStack, contextmanager
+import getpass
+from hashlib import md5
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import shutil
+import socket
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import time
+from uuid import uuid4
+
+
+@contextmanager
+def process(argv, *, pipes=False):
+    with subprocess.Popen(argv, stdin=subprocess.PIPE if pipes else subprocess.DEVNULL,
+                          stdout=subprocess.PIPE if pipes else None, text=pipes,
+                          start_new_session=True) as child:
+        try:
+            yield child
+        finally:
+            if child.poll() is None:
+                # For sudo sshd, a SIGTERM sent via sudo reaches its root-owned daemon.
+                if argv[0] == "sudo":
+                    subprocess.run(["sudo", "-n", "kill", "-TERM", "--", str(-child.pid)], check=False)
+                else:
+                    child.terminate()
+                child.wait(timeout=30)
+
+
+def await_result(invoke, seconds=30):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        result = invoke()
+        if result:
+            return result
+        time.sleep(0.15)
+    raise AssertionError("compute smoke did not reach its expected state")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("kernel", type=Path)
+    parser.add_argument("rootfs", type=Path)
+    parser.add_argument("shim", type=Path)
+    args = parser.parse_args()
+    launcher = shutil.which("masc-firecracker")
+    if launcher is None:
+        raise SystemExit("masc-firecracker is required")
+    ref = "compute-smoke:" + uuid4().hex
+    subprocess.run([launcher, "image", "import", ref, "--kernel", str(args.kernel.resolve()),
+                    "--rootfs", str(args.rootfs.resolve())], check=True)
+    identities = set(re.findall(rb"MASC_SOURCE_IDENTITY=([0-9a-f]{40}/clean);", args.shim.read_bytes()))
+    assert len(identities) == 1, identities
+    source = identities.pop().decode()
+    root = Path(__file__).resolve().parents[2]
+    name = getpass.getuser()
+    with TemporaryDirectory(prefix="mfc-", dir=Path.home()) as scratch, ExitStack() as stack:
+        temp = Path(scratch)
+        state = temp / "state"
+        workspace = md5(os.fsencode(state), usedforsecurity=False).hexdigest()
+        config = temp / "compute.toml"
+
+        def literal(value):
+            return json.dumps(str(value))
+
+        config.write_text(f"""
+worker_id = "smoke"
+keepers = ["smoke-keeper"]
+state_dir = {literal(state)}
+shim_path = {literal(args.shim.resolve())}
+shim_source = {literal(source)}
+max_cpus = 2
+max_memory_mib = 1024
+max_queued = 8
+[profiles.arm]
+image = {literal(ref)}
+cpus = 1
+memory_mib = 512
+work_size = "80m"
+timeout_sec = 20
+        """)
+        server = stack.enter_context(process([launcher, "compute-serve", str(config)]))
+        await_result(lambda: (state / "compute.sock").is_socket() or
+                     (server.poll() is not None and sys.exit("compute server stopped")))
+
+        host_key = temp / "host_key"
+        key = temp / "keeper_key"
+        for path in (host_key, key):
+            subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(path)], check=True)
+        with socket.socket() as candidate:
+            candidate.bind(("127.0.0.1", 0))
+            port = candidate.getsockname()[1]
+        known_hosts = temp / "known_hosts"
+        known_hosts.write_text(f"[127.0.0.1]:{port} " + host_key.with_suffix(".pub").read_text())
+        forced = shlex.join([launcher, "compute-request", str(state)])
+        authorized = temp / "authorized_keys"
+        authorized.write_text(f'restrict,command="{forced}" ' + key.with_suffix(".pub").read_text())
+        authorized.chmod(0o600)
+        daemon = temp / "sshd_config"
+        daemon.write_text(f"""
+ListenAddress 127.0.0.1
+Port {port}
+HostKey {host_key}
+PidFile {temp / "sshd.pid"}
+AuthorizedKeysFile {authorized}
+AllowUsers {name}
+StrictModes yes
+PubkeyAuthentication yes
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitRootLogin no
+DisableForwarding yes
+PermitTTY no
+UsePAM yes
+        """)
+        subprocess.run(["sudo", "-n", "install", "-d", "-m", "0755", "/run/sshd"], check=True)
+        sshd = stack.enter_context(process(["sudo", "-n", "/usr/sbin/sshd", "-D", "-e", "-f", str(daemon)]))
+        await_result(lambda: sshd.poll() is not None and sys.exit("smoke sshd failed")
+                     or ssh_ready(port))
+        worker = stack.enter_context(process([
+            sys.executable, str(root / "addons/compute/worker.py"), "--host", "127.0.0.1",
+            "--user", name, "--port", str(port), "--identity", str(key),
+            "--known-hosts", str(known_hosts), "--worker-id", "smoke", "--max-reply-bytes", "4194304",
+        ], pipes=True))
+        seq = 0
+
+        def mcp(method, params):
+            nonlocal seq
+            seq += 1
+            assert worker.stdin is not None and worker.stdout is not None
+            worker.stdin.write(json.dumps({"jsonrpc": "2.0", "id": seq, "method": method, "params": params}) + "\n")
+            worker.stdin.flush()
+            response = json.loads(worker.stdout.readline())
+            assert response["id"] == seq and "result" in response, response
+            response = response["result"]
+            assert not response.get("isError"), response
+            return response
+
+        def call(tool, args, files=None):
+            wire = {"tool": tool, "arguments": args, "caller": {"kind": "keeper", "name": "smoke-keeper"}}
+            if files is not None:
+                wire["files"] = files
+            return mcp("tools/call", {"name": "lane_call", "arguments": wire})
+
+        def inventory():
+            return json.loads(subprocess.check_output([launcher, "list", "--workspace", workspace]))
+
+        mcp("initialize", {})
+        tools = mcp("tools/list", {})["tools"]
+        assert "compute_submit" in {tool["name"] for tool in tools}
+        call("compute_profiles", {})
+        assert not inventory()
+        jobs = []
+        for letter in "ab":
+            submission = call("compute_submit", {
+                "request_id": letter, "profile": "arm",
+                "argv": ["/bin/sh", "-c", "cat input > report && sleep 8"],
+                "inputs": [{"path": "input", "artifact": "fixture-" + letter}], "outputs": ["report"],
+            }, {"fixture-" + letter: {"mime_type": "text/plain", "data": base64.b64encode(letter.encode()).decode()}})
+            jobs.append(submission["structuredContent"]["job_id"])
+
+        guests = await_result(lambda: (rows if len(rows := inventory()) == 2
+                                       and all(row["status"]["state"] == "running" for row in rows) else None))
+        assert len({row["generation"] for row in guests}) == 2, guests
+        for job, letter in zip(jobs, "ab", strict=True):
+            status = await_result(lambda: (row if (row := call("compute_status", {
+                "job_id": job})["structuredContent"])["phase"] == "finished" else None))
+            assert status["outcome"] == "succeeded", status
+            result = call("compute_result_file", {"job_id": job, "name": "files/report"})
+            assert base64.b64decode(result["content"][1]["resource"]["blob"]) == letter.encode(), result
+        assert not inventory(), "compute VMs are still allocated"
+        print("Compute PASS: one Keeper, two isolated Firecracker jobs, forced SSH, retained output and release.")
+
+
+def ssh_ready(port: int) -> bool:
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=0.25) as conn:
+            return conn.recv(64).startswith(b"SSH-")
+    except OSError:
+        return False
+
+
+if __name__ == "__main__":
+    main()

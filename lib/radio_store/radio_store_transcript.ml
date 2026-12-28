@@ -38,14 +38,29 @@ let previous db ~programme ~told ~answer (a : Laws.ask) (question : Laws.piece) 
     let+ found = quoted db ~channel:a.ak_channel ~thread:a.ak_thread draft in
     Option.value found ~default:`Null
 
+let proposed ~author ~programme ~reference copy =
+  match Radio_store_copy.invitation copy, Radio_store_copy.words copy with
+  | Some (thread, invite), Some words ->
+    let prompt = Option.value invite.question ~default:words in
+    let draft = { Laws.df_host = author; df_guest = invite.guest; df_prompt = Some prompt;
+                  df_words = words; df_answer = None; df_programme = programme;
+                  df_ask = reference; df_before = None; df_told = [] } in
+    Some (thread, draft)
+  | None, _ | Some _, None -> None
+
+let prior db ~channel ~author ~programme copy =
+  match proposed ~author ~programme:(Some programme) ~reference:None copy with
+  | None -> Ok None
+  | Some (thread, draft) ->
+    let+ found = Talk.said_before db ~channel ~thread draft in
+    Option.map (fun (earlier : Ask.kept) -> earlier.ask.ak_id) found
+
 let repeated db ~channel ~author ~reference (copy : Radio_store_copy.t) =
   match copy with
-  | Presents { about = { repeats = Some id; invites = Some invite; thread = Some thread; _ }; words; _ }
-      when String.equal id reference ->
-    let prompt = Option.value invite.question ~default:words in
-    quoted db ~channel ~thread
-      { Laws.df_host = author; df_guest = invite.guest; df_prompt = Some prompt;
-        df_words = words; df_answer = None; df_programme = None; df_ask = Some id; df_before = None; df_told = [] }
+  | Presents { about = { repeats = Some id; _ }; _ } when String.equal id reference ->
+    (match proposed ~author ~programme:None ~reference:(Some id) copy with
+     | None -> Ok None
+     | Some (thread, draft) -> quoted db ~channel ~thread draft)
   | Presents _ | Reads _ | Answers _ -> Ok None
 
 let opening db ~channel ~thread ~told =

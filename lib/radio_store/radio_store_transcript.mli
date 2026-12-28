@@ -5,6 +5,12 @@ val aired :
   Radio_store_database.t -> channel:string -> thread:string -> words_only:bool ->
   (Radio_store_piece.kept list, string) result
 
+val prior :
+  Radio_store_database.t -> channel:string -> author:string -> programme:string ->
+  Radio_store_copy.t -> (string option, string) result
+(** Bind a new question to an exact completed exchange on this programme.
+    Use the resulting id with [repeated] when reviewing that copy. *)
+
 val repeated :
   Radio_store_database.t -> channel:string -> author:string -> reference:string ->
   Radio_store_copy.t -> (Yojson.Safe.t option, string) result

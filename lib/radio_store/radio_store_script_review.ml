@@ -9,7 +9,6 @@ module Laws = Radio_scripts_laws
 module Mode = Radio_store_mode
 module Pages = Radio_store_script_pages
 module Script = Radio_store_script
-module Text = Radio_station.Text
 module Turns = Radio_store_review_turns
 
 open Result.Syntax
@@ -35,7 +34,7 @@ let parse fields =
   let* decision = Option.to_result ~none:"Use approve, revise or reselect" (Script.decision_of_string name) in
   let note key value =
     let* text = Fields.as_text key value in
-    Text.plain ~most:2000 text in
+    Form.private_note text in
   let* feedback = Form.optional note fields "feedback" in
   let* suggestion = Form.optional Fields.as_text fields "suggestion" in
   let* confirmed = Form.optional Fields.as_token fields "verified_excerpt_id" in

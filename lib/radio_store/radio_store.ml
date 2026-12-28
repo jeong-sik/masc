@@ -49,6 +49,7 @@ module Script_form = Radio_store_script_form
 module Script_actions = Radio_store_script_actions
 module Script_review = Radio_store_script_review
 module Script_release = Radio_store_script_release
+module Script_revision = Radio_store_script_revision
 module Review_turns = Radio_store_review_turns
 module Invitation = Radio_store_invitation
 module Absence = Radio_store_absence

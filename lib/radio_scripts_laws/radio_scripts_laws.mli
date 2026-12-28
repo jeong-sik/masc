@@ -176,3 +176,15 @@ type conversation =
 val conversation_for : bool -> string option -> conversation
 
 val release : script -> decision -> bool -> bool -> bool -> bool
+
+type adjustment =
+| Keep_music
+| Drop_music
+| New_music
+| Refuse_music
+
+val adjust : bool -> bool -> bool -> bool -> decision -> adjustment
+
+val may_rewrite : string option -> int -> script -> bool
+
+val keep_observation : bool -> adjustment -> bool

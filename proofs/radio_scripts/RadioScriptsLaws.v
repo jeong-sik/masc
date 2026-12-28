@@ -952,3 +952,64 @@ Proof.
   intros s d readable note song H. unfold release in H.
   repeat rewrite andb_true_iff in H. tauto.
 Qed.
+
+(** A change of music belongs to an editor's decision, never to a
+    textual hint. Listener requests retain the song they reserved. *)
+Inductive adjustment := Keep_music | Drop_music | New_music | Refuse_music.
+
+Definition adjust (song requested drop replacement : bool) (d : decision) :=
+  match d with
+  | Approve => Refuse_music
+  | Revise =>
+    if replacement then Refuse_music
+    else if drop then
+      if other_song_possible song requested then Drop_music else Refuse_music
+    else Keep_music
+  | Reselect =>
+    if other_song_possible song requested && replacement && negb drop
+    then New_music else Refuse_music
+  end.
+
+Definition may_rewrite (actor : option string) (revision : nat) (s : script) :=
+  equals (sc_author s) actor && Nat.eqb revision (sc_revision s) &&
+  match sc_state s with Sent_back => true | _ => false end.
+
+Definition keep_observation (drops_guest : bool) (change : adjustment) :=
+  match change with Keep_music => negb drops_guest | _ => false end.
+
+Theorem a_listener_keeps_the_promised_song : forall song drop replacement d,
+    adjust song true drop replacement d = Keep_music \/
+    adjust song true drop replacement d = Refuse_music.
+Proof. intros [] [] [] []; simpl; auto. Qed.
+
+Theorem a_new_song_needs_a_reselection : forall song requested drop replacement d,
+    adjust song requested drop replacement d = New_music ->
+    d = Reselect /\ song = true /\ requested = false /\ drop = false /\ replacement = true.
+Proof. intros [] [] [] [] []; simpl; intuition congruence. Qed.
+
+Theorem only_an_ordinary_rewrite_can_drop_the_song : forall song requested drop replacement d,
+    adjust song requested drop replacement d = Drop_music ->
+    d = Revise /\ song = true /\ requested = false /\ drop = true /\ replacement = false.
+Proof. intros [] [] [] [] []; simpl; intuition congruence. Qed.
+
+Theorem a_rewrite_needs_its_returned_version : forall actor revision s,
+    may_rewrite actor revision s = true ->
+    sc_state s = Sent_back /\ sc_revision s = revision.
+Proof.
+  intros actor revision s H. unfold may_rewrite in H.
+  rewrite !andb_true_iff, Nat.eqb_eq in H.
+  destruct (sc_state s); intuition congruence.
+Qed.
+
+Theorem a_rewrite_needs_its_author : forall actor revision s,
+    may_rewrite actor revision s = true -> actor = Some (sc_author s).
+Proof.
+  intros actor revision s H. unfold may_rewrite in H.
+  rewrite !andb_true_iff in H. destruct H as [[H _] _].
+  destruct actor as [name|]; simpl in H; try discriminate.
+  apply String.eqb_eq in H. now subst.
+Qed.
+
+Theorem a_note_stays_with_the_selection_and_guest : forall drop change,
+    keep_observation drop change = true -> drop = false /\ change = Keep_music.
+Proof. intros [] []; simpl; intuition congruence. Qed.

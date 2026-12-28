@@ -22,3 +22,36 @@ let spoken copy text =
   else
     let most = match copy with Radio_store_copy.Presents _ -> 600 | Answers _ | Reads _ -> 480 in
     Text.spoken ~most text
+
+let private_note text = Text.plain ~most:2000 text
+
+let reflection fields =
+  let* () = Fields.only [ "voice_segment_id"; "observation"; "change" ] fields in
+  let* raw = Radio_store_copy.reflection_of fields in
+  let* heard = Text.sha256 raw.heard in
+  let* observation = private_note raw.observation in
+  let+ change = private_note raw.change in
+  { Radio_store_copy.heard; observation; change }
+
+type citation = Radio_store_date.t * Radio_store_copy.report
+
+let report fields =
+  let* () = Fields.only [ "publisher"; "published_on"; "url"; "fact" ] fields in
+  let* raw = Radio_store_copy.report_of fields in
+  let* publisher = Text.plain ~most:80 raw.publisher in
+  let* published_on = Text.plain ~most:10 raw.published_on in
+  let* day = Radio_store_date.of_string published_on in
+  let* href = Text.plain ~most:400 raw.url in
+  let* url = Text.https_address href in
+  if String.exists (function '<' | '>' | '\\' -> true | _ -> false) url then
+    Error "Use the HTTPS address of the original report"
+  else
+    let+ fact = Text.plain ~most:240 raw.fact in
+    day, { Radio_store_copy.publisher; published_on; url; fact }
+
+let citation ~today (published, report) =
+  if Radio_store_date.day published > Radio_store_date.day today then
+    Error "The publication date cannot be after today at the station"
+  else Ok report
+
+let listening_cue value = Text.spoken ~most:180 value

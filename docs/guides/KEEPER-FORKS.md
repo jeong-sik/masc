@@ -339,6 +339,28 @@ parent's intake order, replays every input and checks for extra work.
 to that last parent entry. This measures simulated worker latency, SQLite
 and intake. A real model, parent turn and playout need separate measurement.
 
+For a paired model comparison, build `test/test_keeper_fork_loopback.exe`
+and point it at the same local OpenAI-compatible endpoint for the entire run.
+The executable uses a temporary workspace and expects a model exposed as
+`local-fork`. An example with four sources and six trials follows.
+
+```sh
+_build/default/test/test_keeper_fork_loopback.exe 8765 4 6 --compare
+```
+
+Each trial presents the same codes to one request, serial forks sharing one
+resource, and independent forks. Six trials cover all six execution orders.
+A configuration completes the batch only if its full answer or every fork
+contains the expected codes. The CSV retains incorrect answers, provider
+failures and missing token counts. All configurations in a trial share the
+same run deadline. A timeout leaves an explicit row with unavailable metrics.
+Elapsed time ends at the last durable parent queue entry. Use complete batches
+as the outcome for paired comparison
+and keep rows with missing usage out of token rate calculations. This probe
+uses a fixed answer oracle and measures isolated requests plus queue intake.
+It does not measure a production Keeper turn, Task approval or independent
+source review.
+
 ### Exercise the station and parent queue together
 
 With the compiled timeline test, run this from the source root.

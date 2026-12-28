@@ -46,6 +46,12 @@ export async function checkSkillEditor(page, main, screenshot, wait) {
   const save = route => {
     const before = writes.length
     writes.push(route.request().postDataJSON())
+    if (before === versions.length - 1) {
+      return route.fulfill({ status: 500, json: {
+        ok: false, code: 'previous_body_not_saved', reason: 'archive_mismatch',
+        error: 'The archived text does not match its revision.',
+      } })
+    }
     return route.fulfill({ json: {
       status: 'saved_and_published', previous_body_root: 'workspace',
       previous_body_path: history(before), previous_content_revision: versions[before],
@@ -61,10 +67,11 @@ export async function checkSkillEditor(page, main, screenshot, wait) {
     await panel.locator('button[data-skill-key]').filter({ hasText: name }).click(wait)
     await panel.getByRole('button', { name: '원문', exact: true }).click(wait)
     const editor = panel.getByRole('textbox', { name: 'SKILL.md 원문' })
+    const submit = panel.getByRole('button', { name: '저장', exact: true })
     assert.equal(await editor.inputValue(wait), sources[0])
     for (const index of [0, 1]) {
       await editor.fill(sources[index + 1], wait)
-      await panel.getByRole('button', { name: '저장', exact: true }).click(wait)
+      await submit.click(wait)
       const kept = panel.getByText(history(index), { exact: true })
       await kept.waitFor(wait)
       assert.equal(await editor.inputValue(wait), sources[index + 1])
@@ -72,11 +79,25 @@ export async function checkSkillEditor(page, main, screenshot, wait) {
       if (index === 0) {
         await kept.evaluate(node => node.parentElement.scrollIntoView({ block: 'center' }))
         assert(await kept.evaluate(node => node.parentElement.scrollWidth <= node.parentElement.clientWidth))
+        assert(await submit.evaluate(button => {
+          const { x, y, width, height } = button.getBoundingClientRect()
+          return button.contains(button.ownerDocument.elementFromPoint(x + width / 2, y + height / 2))
+        }), 'the save result must not cover the next save')
         await screenshot('-skill')
       }
     }
     assert.deepEqual(reads, [{ reference: reference(0) }])
     assert.equal(writes.length, 2)
+    const unsaved = document('이전 원문과 보관본을 먼저 비교합니다.')
+    await editor.fill(unsaved, wait)
+    await submit.click(wait)
+    const refusal = panel.getByRole('alert').filter({ hasText: '두 파일을 그대로' })
+    await refusal.waitFor(wait)
+    assert.deepEqual(writes[2], { reference: reference(2), source_text: unsaved })
+    assert.equal(await editor.inputValue(wait), unsaved)
+    assert(await submit.isEnabled())
+    await refusal.scrollIntoViewIfNeeded(wait)
+    await screenshot('-skill-refused')
   } finally {
     await page.unroute(graph, catalog)
     await page.unroute(view, read)

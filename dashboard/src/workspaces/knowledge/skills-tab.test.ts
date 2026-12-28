@@ -233,10 +233,13 @@ describe('Knowledge › Skills', () => {
     if (status === 'saved_and_published') edit('my first edit')
     await save()
     await waitFor(() => expect(skillButtons()[0]!.textContent).toContain('71B'))
+    expect(shellToasts.value.filter(toast => toast.tone === 'success')).toEqual([])
     if (status === 'saved_and_published') {
+      expect(within(container).getByText('SKILL.md를 저장했습니다.').getAttribute('role')).toBe('status')
       expect(within(container).getByText('.masc/skill-history/r1.md')).toBeTruthy()
       fireEvent.input(editor(), { target: { value: 'my next edit' } })
     } else {
+      expect(within(container).getByText('SKILL.md에 이미 같은 내용이 있습니다.').getAttribute('role')).toBe('status')
       expect(within(container).queryByText('.masc/skill-history/r1.md')).toBeNull()
       edit('my next edit')
     }
@@ -282,8 +285,44 @@ describe('Knowledge › Skills', () => {
     first.answer(skillSave('saved_and_published', 'r1', 'second'))
     await answered()
     expect(editor().value).toBe('next draft')
+    expect(within(container).getByText(/아직 저장하지 않았습니다/).getAttribute('role')).toBe('status')
     await save()
     expect(inputs).toEqual([['r1', 'first'], ['second', 'next draft']])
+    expect(within(container).queryByText(/아직 저장하지 않았습니다/)).toBeNull()
+  })
+
+  it.each([
+    ['root_unavailable', '소스 폴더의 소유자'],
+    ['directory_unavailable', '보관 폴더를 만들 수 있는지'],
+    ['archive_unreadable', '읽기 권한'],
+    ['archive_not_private', '소유자 외에'],
+    ['archive_mismatch', '두 파일을 그대로'],
+    ['storage_failed', '남은 용량'],
+    ['unrecognised', '이유를 서버에서 확인'],
+  ])('keeps the draft and its original revision after a %s refusal', async (reason, help) => {
+    const attempts: Array<[string, string]> = []
+    installFetchMock({
+      onSkillSave: (revision, _name, source) => {
+        attempts.push([revision, source])
+        return attempts.length === 1
+          ? jsonResponse({ ok: false, code: 'previous_body_not_saved', reason, error: 'internal detail' }, 500)
+          : skillSave('saved_and_published', revision, 'written')
+      },
+    })
+    const { save, edit, editor } = await openFirstSkill()
+    edit('my revised text')
+    await save()
+    const view = within(container)
+    const warning = view.getByRole('alert')
+    expect(warning.textContent).toContain(help)
+    expect(warning.textContent).not.toContain('internal detail')
+    expect(editor().value).toBe('my revised text')
+    expect(attempts).toEqual([['r1', 'my revised text']])
+    expect(view.queryByText('.masc/skill-history/r1.md')).toBeNull()
+    await save()
+    expect(attempts[1]).toEqual(['r1', 'my revised text'])
+    expect(warning.isConnected).toBe(false)
+    expect(view.getByText('.masc/skill-history/r1.md')).toBeTruthy()
   })
 
   it.each([

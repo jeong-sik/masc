@@ -1211,8 +1211,8 @@ let modal_field_help ~key =
   | key when String.equal key personal_activation_key ->
       Some
         (Say.make
-           ~ko:"[←] 부를 때만 [→] 모델 연결 뒤 내 구독으로 스스로 시작 · 만든 뒤 변경 불가"
-           ~en:"[←] On demand [→] Automatic on your subscription once connected. Fixed at creation.")
+           ~ko:"[←] 부를 때만 [→] 연결 후 내 구독으로 자동 실행 · 변경 불가"
+           ~en:"[←] On demand [→] Auto uses your plan once linked. Choice is final.")
   | "ma_runtime_id" ->
       Some
         (Say.make

@@ -1,0 +1,18 @@
+id = "compute"
+revision = "0.1.0"
+title = "Compute jobs"
+ui_category = "execution_environment"
+contributions = ["observe"]
+runtime = "host_process"
+command = ["python3", "worker.py", "--max-reply-bytes", "{max_reply_bytes}"]
+
+[world.tools]
+invocation = "host_context"
+export = ["compute_profiles", "compute_submit", "compute_status", "compute_cancel", "compute_result_file"]
+
+[resources]
+max_reply_bytes = 4194304
+
+[interface]
+binding_schema = '{"type":"object","properties":{"sources":{"type":"array","maxItems":0,"items":{"type":"object","properties":{},"additionalProperties":false}}},"required":["sources"],"additionalProperties":false}'
+presentation = '{"description":"Keeps Firecracker off until a Keeper submits a compute job. Retains execution results after releasing the VM."}'

@@ -1,0 +1,336 @@
+"""Run a bounded job against the existing Firecracker launcher and guest shim."""
+
+from __future__ import annotations
+
+import base64
+from contextlib import contextmanager, suppress
+from dataclasses import dataclass
+from hashlib import md5
+import json
+import os
+from pathlib import Path
+import re
+import socket
+import struct
+import subprocess
+import sys
+from threading import Event, Lock
+import time
+from typing import BinaryIO
+
+from boot_plan import Refusal, Volume
+from fc_process import check_host
+from fc_runtime import delete_volume, inspect_guests, stop
+from fc_store import open_store, private
+
+MAX_FILE_BYTES = 2 * 1024 * 1024
+MAX_FILES = 16
+MAX_WIRE_BYTES = 4 * 1024 * 1024
+_IDENTITY = re.compile(r"(?:[a-f0-9]{40}|[a-f0-9]{64})/clean")
+_SEGMENT = re.compile(r"[A-Za-z0-9_.-]+")
+
+
+class Cancelled(Exception):
+    """The operator or Keeper requested cancellation of this job."""
+
+
+class GuestTransportError(Exception):
+    """A command outcome cannot be inferred from an incomplete exchange."""
+
+
+class GuestStreamEnded(GuestTransportError):
+    """The relay closed before sending a complete frame."""
+
+
+@dataclass(frozen=True)
+class Profile:
+    image: str
+    cpus: int
+    memory_mib: int
+    work_size: str
+    timeout_sec: int
+
+
+@dataclass(frozen=True)
+class Run:
+    stdout: bytes
+    stderr: bytes
+    trailer: dict
+    stdout_truncated: bool
+    stderr_truncated: bool
+
+    @property
+    def ok(self) -> bool:
+        return self.trailer["exit"] == 0 and not self.trailer["timed_out"]
+
+
+class Cancellation:
+    def __init__(self):
+        self.event = Event()
+        self.lock = Lock()
+        self.connection: socket.socket | None = None
+
+    def check(self):
+        if self.event.is_set():
+            raise Cancelled()
+
+    def cancel(self):
+        with self.lock:
+            self.event.set()
+            if self.connection is not None:
+                with suppress(OSError):
+                    self.connection.shutdown(socket.SHUT_RDWR)
+
+    @contextmanager
+    def connected(self, connection: socket.socket):
+        with self.lock:
+            self.check()
+            self.connection = connection
+        try:
+            yield
+        finally:
+            with self.lock:
+                self.connection = None
+
+
+def encode(data: bytes) -> str:
+    return base64.b64encode(data).decode("ascii")
+
+
+def guest_path(path: str) -> str:
+    if not isinstance(path, str) or not path or len(path) > 512 or not all(
+        _SEGMENT.fullmatch(part) and part not in {".", ".."} for part in path.split("/")
+    ):
+        raise Refusal("files must have a relative guest path without traversal")
+    return path
+
+
+def read_exact(stream: BinaryIO, size: int) -> bytes:
+    data = stream.read(size)
+    if len(data) != size:
+        raise GuestStreamEnded("guest response ended before a complete frame")
+    return data
+
+
+def chunk(stream: BinaryIO) -> tuple[int, bytes]:
+    kind, size = struct.unpack(">BI", read_exact(stream, 5))
+    if size > 65536:
+        raise GuestTransportError("guest frame exceeds the relay limit")
+    return kind, read_exact(stream, size)
+
+
+def read_trailer(stderr: bytes) -> tuple[int, dict]:
+    split = stderr.rsplit(b"\x1e", 2)
+    try:
+        before, payload, after = split
+        result = json.loads(payload)["masc_exec_result"]
+        if (after or result["v"] != 3 or type(result["timed_out"]) is not bool
+                or (result["exit"] is not None
+                    and (type(result["exit"]) is not int or not 0 <= result["exit"] <= 255))
+                or (result["signal"] is not None
+                    and (type(result["signal"]) is not int or result["signal"] <= 0))
+                or (result["shim_error"] is not None and not isinstance(result["shim_error"], str))
+                or sum(result[key] is not None for key in ("exit", "signal", "shim_error")) > 1
+                or (all(result[key] is None for key in ("exit", "signal", "shim_error"))
+                    and not result["timed_out"])):
+            raise ValueError("invalid trailer")
+    except (ValueError, UnicodeError, KeyError, TypeError) as error:
+        raise GuestTransportError("guest command has no valid completion trailer") from error
+    return len(before), result
+
+
+def run_on_guest(vsock: str, identity: str, cwd: str, argv: list[str], *,
+                 cancellation: Cancellation, timeout: int, stdin: bytes = b"") -> Run:
+    data = json.dumps({
+        "v": 3, "mode": "guest_local", "argv": [encode(arg.encode()) for arg in argv],
+        "env": [], "cwd": encode(cwd.encode()), "remote_root": encode(b"/masc-work"),
+        "stdin_len": len(stdin), "timeout_sec": timeout,
+    }, separators=(",", ":")).encode()
+
+    # Readiness retries end before any request byte is sent. A broken
+    # connection after submission never triggers a second command.
+    deadline = time.monotonic() + 25
+    while True:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn, cancellation.connected(conn):
+            conn.settimeout(2)
+            try:
+                conn.connect(vsock)
+                conn.sendall(b"CONNECT 1023\n")
+                with conn.makefile("rb") as stream:
+                    ack = stream.readline(32)
+                    if not ack:
+                        raise ConnectionError("guest relay is not listening yet")
+                    if not ack.startswith(b"OK "):
+                        raise GuestTransportError("vsock did not acknowledge the connection")
+                    try:
+                        kind, hello = chunk(stream)
+                    except GuestStreamEnded as error:
+                        raise ConnectionError("guest relay closed before hello") from error
+                    if kind != 1:
+                        raise GuestTransportError("missing guest hello")
+                    peer = json.loads(hello)
+                    if peer != {
+                        "relay_version": 2, "source_identity": identity, "root_read_only": True,
+                        "no_new_privs": True, "uid": os.getuid(), "gid": os.getgid(),
+                    }:
+                        raise GuestTransportError("guest shim or execution identity differs from the profile")
+                    cancellation.check()
+                    conn.settimeout(timeout + 10)
+                    try:
+                        conn.sendall(b"R" + struct.pack(">Q", len(data) + len(stdin)) + data + stdin)
+                        return receive(stream)
+                    except OSError as error:
+                        cancellation.check()
+                        raise GuestTransportError("guest connection interrupted during execution") from error
+            except GuestTransportError:
+                cancellation.check()
+                raise
+            except OSError as error:
+                cancellation.check()
+                if time.monotonic() >= deadline:
+                    raise GuestTransportError("guest socket did not become available") from error
+        cancellation.event.wait(0.25)
+
+
+def receive(stream: BinaryIO) -> Run:
+    output = bytearray()
+    errors = bytearray()
+    tail = b""
+    stdout_bytes = stderr_bytes = 0
+    while True:
+        kind, data = chunk(stream)
+        if kind == 4:
+            if len(data) != 5 or data[0] not in (0, 1) or data[0] == 1:
+                raise GuestTransportError("guest shim did not exit normally")
+            before, trailer = read_trailer(tail)
+            trailer_bytes = len(tail) - before
+            stderr_bytes -= trailer_bytes
+            if stderr_bytes < len(errors):
+                del errors[stderr_bytes:]
+            return Run(bytes(output), bytes(errors), trailer,
+                       stdout_bytes > len(output), stderr_bytes > len(errors))
+        if kind == 2:
+            stdout_bytes += len(data)
+            output.extend(data[:MAX_FILE_BYTES - len(output)])
+        elif kind == 3:
+            stderr_bytes += len(data)
+            errors.extend(data[:MAX_FILE_BYTES - len(errors)])
+            tail = (tail + data)[-65536:]
+        else:
+            raise GuestTransportError("unexpected guest relay frame")
+
+
+# The input tree is fresh and contains only regular files staged by the
+# worker. Export resolves the output inside the job tree and refuses links
+# outside it and devices or pipes before opening the file.
+_IMPORT = 'case "$1" in */*) mkdir -p -- "${1%/*}" || exit 1;; esac; exec cat >"$1"'
+_EXPORT = (
+    'p=$(realpath -e -- "$1") || exit 1; '
+    'case "$p" in "$PWD"/*) ;; *) exit 1;; esac; '
+    'test -f "$p" && exec head -c "$2" -- "$p"'
+)
+
+
+class Firecracker:
+    def __init__(self, state: Path, shim: Path, identity: str):
+        if not _IDENTITY.fullmatch(identity):
+            raise Refusal("compute requires a pinned clean shim source identity")
+        self.state = state
+        self.shim = shim
+        self.identity = identity
+        self.store = open_store()
+        check_host()
+        self.launcher = [sys.executable, "-I", str(Path(sys.argv[0]).resolve())]
+        self.workspace = md5(os.fsencode(state), usedforsecurity=False).hexdigest()
+        self.empty_identity = private(state / "empty-identity")
+        self.shim_config = state / "shim.conf"
+        # The service directory is private and locked before construction.
+        self.shim_config.write_text("remote_root=/masc-work\n", encoding="utf-8")
+
+    def boot(self, job: str, profile: Profile) -> dict:
+        name = "compute-" + job
+        labels = {
+            "component": "keeper-sandbox", "kind": "keeper-vm", "microvm_backend": "firecracker",
+            "base_path_hash": self.workspace, "keeper": name, "network": "none",
+            "owner_pid": str(os.getpid()), "started_at": str(time.time()),
+        }
+        plan = {
+            "name": name, "image": profile.image,
+            "labels": {"masc.mcp." + key: val for key, val in labels.items()},
+            "uid": os.getuid(), "gid": os.getgid(), "vcpu_count": profile.cpus,
+            "memory_mib": profile.memory_mib, "work_size": profile.work_size,
+            "shim_path": str(self.shim), "config_path": str(self.shim_config),
+            "identity_dir": str(self.empty_identity), "identity_revision": "compute",
+            "work_root": "/masc-work/" + name, "dns": None,
+        }
+        # The launcher manages signal masks while spawning Firecracker.
+        # A fresh process has its own main thread and signal disposition.
+        boot = subprocess.run(
+            [*self.launcher, "ensure"], input=json.dumps(plan), text=True,
+            stdout=subprocess.PIPE, check=False,
+        )
+        if boot.returncode != 0:
+            raise Refusal(f"Firecracker launcher exited with status {boot.returncode}")
+        rows = json.loads(boot.stdout)
+        if not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict):
+            raise Refusal("Firecracker launcher did not identify one compute guest")
+        guest = rows[0]
+        generation = guest.get("generation")
+        vsock = guest.get("vsock")
+        if (guest.get("id") != name or not isinstance(generation, str)
+                or not isinstance(vsock, str) or not Path(vsock).is_absolute()):
+            raise Refusal("Firecracker launcher answered with a different compute guest")
+        return {"id": name, "generation": generation, "vsock": vsock}
+
+    def execute(self, job: str, guest: dict, profile: Profile, request: dict,
+                cancellation: Cancellation) -> tuple[dict, dict[str, bytes]]:
+        def call(argv: list[str], stdin: bytes = b"") -> Run:
+            return run_on_guest(
+                guest["vsock"], self.identity, "/masc-work/compute-" + job, argv,
+                cancellation=cancellation, timeout=profile.timeout_sec, stdin=stdin,
+            )
+
+        for file in request["inputs"]:
+            path = guest_path(file["path"])
+            outcome = call(["/bin/sh", "-c", _IMPORT, "stage", path], base64.b64decode(file["data"], validate=True))
+            if not outcome.ok:
+                raise Refusal("could not stage " + path)
+
+        run = call(request["argv"])
+        saved = {"stdout": run.stdout, "stderr": run.stderr}
+        failures = []
+        cancelled = False
+        for path in request["outputs"]:
+            path = guest_path(path)
+            try:
+                output = call(["/bin/sh", "-c", _EXPORT, "collect", path, str(MAX_FILE_BYTES + 1)])
+            except (Cancelled, GuestTransportError):
+                cancelled = cancellation.event.is_set()
+                failures.append(path)
+                continue
+            if not output.ok or output.stdout_truncated:
+                failures.append(path)
+            else:
+                saved["files/" + path] = output.stdout
+        return {
+            "command": run.trailer, "stdout_truncated": run.stdout_truncated,
+            "stderr_truncated": run.stderr_truncated, "output_failures": failures,
+            "ok": run.ok and not failures, "collection_cancelled": cancelled,
+        }, saved
+
+    def release(self, job: str, guest: dict | None, *, preserve_work: bool):
+        name = "compute-" + job
+        rows = inspect_guests(self.store, self.workspace, name, keeper=name)
+        if rows:
+            current = rows[0]
+            generation = current["generation"]
+            if not isinstance(generation, str):
+                raise Refusal("Firecracker inventory has no compute guest generation")
+            if guest is not None and guest["generation"] != generation:
+                raise Refusal("compute guest generation changed")
+            stop(self.store, self.workspace, name, generation,
+                 keeper=name, owner_pid=os.getpid(), delete=True)
+            if inspect_guests(self.store, self.workspace, name, keeper=name):
+                raise Refusal("compute guest is still present after release")
+        if not preserve_work:
+            delete_volume(self.store, Volume(self.workspace, name))

@@ -230,17 +230,24 @@ let next_staggered_tick ~now ~keeper_name ~tick_interval_sec =
     if candidate <= now then candidate +. tick_interval_sec else candidate
 ;;
 
-(* The next tick boundary for [keeper_name] after [now], on the tick length
-   runtime.toml [heartbeat.turn_tick_sec] names: the Keeper wake RFC's
-   [n * T + offset(keeper)]. [None] when the tick is off: there is no boundary
-   to wait for. A file whose tick does not read is refused at boot and at save,
-   so [Config_error] here says the boot store was filled some other way. *)
-let next_turn_tick_opt ~now ~keeper_name =
+(* An invalid tick is refused at boot and on save. A [Config_error] here
+   means the in-memory store was populated some other way. *)
+let turn_tick_setting () =
   match Env_config_keeper.KeeperKeepalive.turn_tick_sec () with
   | Error detail -> raise (Env_config_core.Config_error detail)
-  | Ok Env_config_keeper.KeeperKeepalive.Off -> None
-  | Ok (Every seconds) ->
+  | Ok tick -> tick
+;;
+
+(* The Keeper wake RFC's [n * T + offset(keeper)] grid. When the tick is
+   off there is no boundary to wait for. *)
+let boundary ~now ~keeper_name = function
+  | Env_config_keeper.KeeperKeepalive.Off -> None
+  | Every seconds ->
       Some (next_staggered_tick ~now ~keeper_name ~tick_interval_sec:seconds)
+;;
+
+let next_turn_tick_opt ~now ~keeper_name =
+  boundary ~now ~keeper_name (turn_tick_setting ())
 ;;
 
 (* [next_turn_tick_opt] without the option: [now] when the tick is off, so an
@@ -273,16 +280,43 @@ let with_at_tick_lock f =
   Fun.protect ~finally:(fun () -> Stdlib.Mutex.unlock pending_at_tick_mu) f
 ;;
 
+let keep_earlier_locked key deadline =
+  let merged =
+    match Hashtbl.find_opt pending_at_tick_deadlines key with
+    | Some existing -> Float.min existing deadline
+    | None -> deadline
+  in
+  Hashtbl.replace pending_at_tick_deadlines key merged;
+  merged
+;;
+
+(* Read the in-memory setting under the deadline lock. A save that races
+   admission either sees this entry or supplies the tick it is given. *)
 let notify_at_tick_pending ~base_path ~keeper_name ~now () =
-  let deadline = next_turn_tick ~now ~keeper_name in
-  let key = base_path, keeper_name in
   with_at_tick_lock (fun () ->
-    let merged =
-      match Hashtbl.find_opt pending_at_tick_deadlines key with
-      | Some existing -> Float.min existing deadline
-      | None -> deadline
-    in
-    Hashtbl.replace pending_at_tick_deadlines key merged)
+    let deadline = next_turn_tick ~now ~keeper_name in
+    ignore (keep_earlier_locked (base_path, keeper_name) deadline : float))
+;;
+
+let prepare_pending_tick_wait ~base_path ~keeper_name ~now ~periodic_wait =
+  let next_tick =
+    with_at_tick_lock (fun () ->
+      next_turn_tick_opt ~now ~keeper_name
+      |> Option.map (keep_earlier_locked (base_path, keeper_name)))
+  in
+  wait_with_pending_at_tick ~now ~next_tick ~periodic_wait
+;;
+
+let advance_pending_ticks ~base_path ~now =
+  with_at_tick_lock (fun () ->
+    let tick = turn_tick_setting () in
+    Hashtbl.filter_map_inplace
+      (fun (root, keeper_name) deadline ->
+        if String.equal root base_path && deadline > now then
+          let next = boundary ~now ~keeper_name tick |> Option.value ~default:now in
+          Some (Float.min deadline next)
+        else Some deadline)
+      pending_at_tick_deadlines)
 ;;
 
 let at_tick_deadline_opt ~base_path ~keeper_name =

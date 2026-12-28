@@ -22,7 +22,9 @@ let apply_saved ~base_path =
   logged ~failed ~otherwise:None (fun () ->
     let previous_interval_s = interval_sec () in
     match Keeper_runtime_config.apply_saved ~base_path with
-    | Ok () -> Some previous_interval_s
+    | Ok () ->
+      Keeper_keepalive_signal.advance_pending_ticks ~base_path ~now:(Time_compat.now ());
+      Some previous_interval_s
     | Error failure ->
       Log.Server.error "%s: %s" failed (Keeper_runtime_config.load_failure_to_string failure);
       None)

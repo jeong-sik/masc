@@ -83,6 +83,30 @@ it('shows the drafts that were read beside the reason why the others are missing
   expect(screen.queryByRole('alert')).toBeNull()
 })
 
+it('fetches the selected draft first and leaves other screen sizes until chosen', async () => {
+  const frames = (phone: number, desktop: number) => [
+    ...shot(phone), { ...shot(desktop)[0]!, width: 1440, frame: '1440' },
+  ]
+  const design: KeptDesign = { ...bread, frames: ['390', '1440'], rounds: [],
+    drafts: [
+      aDraft(2, frames(2, 4), { from: 1, page: 'b'.repeat(64) }),
+      aDraft(1, frames(1, 3), { page: 'a'.repeat(64) }),
+    ],
+  }
+  const reads: unknown[] = []
+  between = (_, body) => {
+    const action = (body.arguments as { action?: { kind: string; sha?: string; draft?: number } } | undefined)?.action
+    if (action?.kind === 'picture') reads.push(action.sha)
+    if (action?.kind === 'page') reads.push(action.draft)
+    return undefined
+  }
+  openAt(designDraftLink(board, bread.design, 2, { frame: '390' }), design)
+  const phone = ['2'.repeat(64), '1'.repeat(64), 2, 1]
+  await waitFor(() => expect(reads).toEqual(phone))
+  fireEvent.click(screen.getByRole('button', { name: '넓은 화면 1440' }))
+  await waitFor(() => expect(reads).toEqual([...phone, '4'.repeat(64), '3'.repeat(64)]))
+})
+
 it('retries a partial draft list before opening a flow that links to a later page', async () => {
   // Happy DOM creates a new document for each srcdoc without a FontFaceSet.
   // The fixture has no web fonts. Resolve it before the frame's load handler.

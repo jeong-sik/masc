@@ -1,7 +1,7 @@
 // Whoever comes near a picture sees the page that it was taken of, and no other one.
 
 import { signal, type ReadonlySignal } from '@preact/signals-react'
-import { cleanup, render, waitFor } from '@testing-library/react'
+import { act, cleanup, render, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests, resourceCache } from '../../core'
 import { html } from '../../lib/html'
@@ -14,6 +14,7 @@ import { isLaneAddonsRelayUrl } from '../../test-support/lane-addons-graphql'
 import { RoutedScreen } from '../../test-support/routed-screen'
 import type { Shot } from './design-answers'
 import { DesignBoard } from './design-board'
+import { useNear } from './design-leaf'
 import { partsOf, shared } from './design-lie'
 import { Near } from './design-near'
 import type { Picture, Shelf } from './design-pictures'
@@ -56,6 +57,40 @@ afterEach(() => {
 })
 
 let count = 0
+
+it('drops work that scrolled away, keeping a shared picture until both cards leave', () => {
+  const table = document.createElement('div')
+  const shas = ['a', 'b', 'a']
+  const cards = shas.map(sha => {
+    const card = document.createElement('span')
+    card.dataset.sha = sha
+    table.append(card)
+    return card
+  })
+  const observed = new Set<Element>()
+  type Change = Pick<IntersectionObserverEntry, 'target' | 'isIntersecting'>
+  let notify: (changes: Change[]) => void
+  vi.stubGlobal('IntersectionObserver', class {
+    constructor(tell: typeof notify) { notify = tell }
+    observe(card: Element) { observed.add(card) }
+    disconnect() { observed.clear() }
+  })
+  const ref = { current: table }
+  const { result, unmount } = renderHook(() => useNear(ref, shas))
+  expect([...observed]).toEqual(cards)
+  expect(result.current).toEqual([])
+  act(() => notify(cards.map(target => ({ target, isIntersecting: true }))))
+  expect(result.current).toEqual(['a', 'b'])
+  act(() => notify([{ target: cards[0]!, isIntersecting: false }]))
+  expect(result.current).toEqual(['a', 'b'])
+  act(() => notify([{ target: cards[2]!, isIntersecting: false }]))
+  expect(result.current).toEqual(['b'])
+  act(() => notify([{ target: cards[0]!, isIntersecting: true }]))
+  expect(result.current).toEqual(['a', 'b'])
+  unmount()
+  expect(observed.size).toBe(0)
+})
+
 /** A picture of a phone with two points for each pixel, and its page, which is one and a half windows high. */
 function lay() {
   const [picture, sha] = [`picture-${count += 1}`, `page-${count}`]

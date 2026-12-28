@@ -44,6 +44,57 @@ export async function checkStudioPage(parent, { prefix, url, serveScore, directo
   })
   const origin = new URL(parent.url()).origin, errors = [], imports = [], fonts = []
   const page = await context.newPage()
+  // Keep the real AudioContext, processor, timestamps and UI assertions.
+  // Only count events and sample the clock in this isolated page.
+  page.on('console', event => {
+    if (event.text().startsWith('studio-observation ')) console.log(event.text())
+  })
+  await page.addInitScript(() => {
+    const start = performance.now()
+    const counts = {}
+    let last, first, high = 0
+    function report(phase, ctx) {
+      const cursor = document.querySelector('[data-backing=cursor]')
+      const x = cursor?.getAttribute('x1')
+      const visible = cursor?.getAttribute('visibility')
+      if (visible === 'visible') high = Math.max(high, Number(x))
+      const play = document.querySelector('[data-el=play]')
+      const at = ctx.getOutputTimestamp()
+      console.info('studio-observation ' + JSON.stringify({
+        phase, ms: Math.round(performance.now() - start), state: ctx.state,
+        sampleRate: ctx.sampleRate, time: ctx.currentTime, contextTime: at.contextTime,
+        latency: ctx.baseLatency, output: ctx.outputLatency,
+        mode: play?.getAttribute('data-mode'), x, high, visible, counts, first, last,
+        focus: document.hasFocus(), visibility: document.visibilityState,
+        alert: document.querySelector('[data-el=backing] [role=alert]')?.textContent?.slice(0, 120),
+      }))
+    }
+    window.AudioContext = class extends window.AudioContext {
+      constructor(...args) {
+        super(...args)
+        report('opened', this)
+        this.addEventListener('statechange', () => report('state', this))
+        for (const ms of [200, 500, 1000, 2000, 3000, 5000, 8000, 13000]) {
+          setTimeout(() => report('clock', this), ms)
+        }
+      }
+    }
+    window.AudioWorkletNode = class extends window.AudioWorkletNode {
+      constructor(...args) {
+        super(...args)
+        report('worklet', this.context)
+        this.addEventListener('processorerror', () => report('processorerror', this.context))
+        this.port.addEventListener('message', ({ data }) => {
+          counts[data.kind] = (counts[data.kind] ?? 0) + 1
+          if (data.kind === 'place') {
+            last = { frame: data.at, seconds: data.where.backing?.seconds }
+            first ??= last
+          }
+          if (counts[data.kind] === 1) report(data.kind, this.context)
+        })
+      }
+    }
+  })
   page.on('pageerror', error => errors.push(error.message))
   let song
   try {

@@ -1509,8 +1509,14 @@ station has kept, so nothing about a listener reaches those services. The
 Wikipedia text is the first paragraph, shown with its source and licence, and a
 photo appears only when its licence and maker can be named.
 
-Answers stay in `song-notes.sqlite3` in the data directory for 30 days. A service
-that does not answer is asked again after a minute. An artist whose recording
+Answers and pictures in `song-notes.sqlite3` are available for 30 days. The
+station saves each answer and its picture together. A browser may cache a picture
+for one day at most, up to the time it expires. While a song is still queued, the
+station checks again when the first answer expires and reuses the others. If a
+lookup fails or its answer has already expired, the next attempt is due one
+minute after the lookup finishes.
+
+An artist whose recording
 number names more than one artist, and an artist with more than 500 releases,
 gets no page or no album list instead of a wrong one. Delete the file to look
 everything up again.

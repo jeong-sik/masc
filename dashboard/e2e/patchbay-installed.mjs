@@ -31,6 +31,203 @@ async function capture(name, fullPage = false) {
   const bytes = await page.screenshot({ path: `${output}/${name}.png`, fullPage })
   receipt.screenshots[name] = createHash('sha256').update(bytes).digest('hex')
 }
+// Real personal Keeper registration and Board interaction in each isolated
+// installation. Do not assign a runtime or ask for a model turn.
+async function directBoard(csrfToken) {
+  const calls = { preview: 0, direct: 0, regular: 0, replies: 0, files: 0, errors: 0, limited: 0, roster: 0 }
+  receipt.directCalls = calls
+  const begin = task => {
+    stage = check = 'direct-' + task
+    writeFileSync(output + '/direct-' + phase + '-progress.json', JSON.stringify({
+      stage, calls, checks: receipt.checks.filter(c => c.startsWith('direct-')),
+    }))
+  }
+  const passed = id => receipt.checks.push('direct-' + id)
+  const call = async (path, value) => page.evaluate(async ({ path, value, csrfToken }) => {
+    const answer = await fetch(path, {
+      method:'POST', credentials:'same-origin', redirect:'error',
+      headers:{'content-type':'application/json', 'x-masc-csrf-token':csrfToken},
+      body: JSON.stringify(value),
+    })
+    return { status: answer.status, result: await answer.json() }
+  }, { path, value, csrfToken })
+  const query = async (query,variables = {}) => {
+    const answer = await call('/graphql', { query, variables })
+    assert.equal(answer.status,200)
+    assert.deepEqual(answer.result.errors??[],[])
+    return answer.result.data
+  }
+  const boardUrl = origin + '/dashboard/#/knowledge/board'
+  const button = (s,name)=>s.getByRole('button',{name,exact:true})
+  const list = page.getByLabel('게시글 목록',{exact:true})
+  const post = page.getByLabel('게시글 상세',{exact:true})
+  const form = list.getByRole('form',{name:'새 게시글 작성'})
+  const narrow = { width:390,height:844 }
+  page.setDefaultTimeout(15000)
+  page.on('pageerror',()=>{calls.errors++})
+  page.on('response',res=>{ if(res.status()===429) calls.limited++ })
+  const previews = []
+  receipt.diagnostic={ previews }
+  page.on('request',r=>{
+    const url=new URL(r.url())
+    if (url.origin!==origin) return
+    if(r.method()==='POST' && url.pathname==='/api/v1/attachments')calls.files++
+    if(url.pathname!=='/graphql')return
+    const body=r.method()==='POST'?r.postDataJSON():undefined
+    const operation=body?.operationName ?? url.searchParams.get('operationName')
+    switch(operation){
+      case 'PersonalKeepersWireListQuery': calls.roster++;break
+      case 'BoardDirectRecipientsQuery':
+        calls.preview++
+        previews.push({method:r.method(),emptyQuery:url.search==='',hasTitle:typeof body?.variables?.title==='string',hasBody:typeof body?.variables?.body==='string'})
+        break
+      case 'BoardDirectCreateMutation':calls.direct++;break
+      case 'BoardPostComposerCreateMutation':calls.regular++;break
+      case 'BoardCommentWriteMutation':calls.replies++;break
+    }
+  })
+  const mode=new Map([['run-1','empty'],['run-2','partial']]).get(output.split('/').at(-1))
+  assert.ok(mode)
+  const partial=mode==='partial'
+  const initial=partial?1:0
+  const title=partial?'두 창고 입고 수량 확인':'새 창고 입고 수량 확인'
+  const east='east-checker'
+  const west='west-checker'
+  const create=async keeper_id=>{
+    const answer=await call('/api/v1/auth/keepers',{keeper_id,instructions:'Count the inventory.'})
+    assert.ok([200,201].includes(answer.status))
+    assert.equal(answer.result.keeper_id,keeper_id)
+    assert.equal(answer.result.record,'made')
+  }
+  const own=async()=>{
+    const account=await query('query PersonalFixture { personalKeepers { keeperId engineName runtimeId } }')
+    return account.personalKeepers
+  }
+  const details=async id=>{
+    const {boardPost:v}=await query('query Stored($id:String!) { boardPost(id:$id) { __typename ... on BoardPost { postId visibility title body audience { __typename ... on BoardAudienceTargets { targets } } } } }',{id})
+    assert.equal(v.__typename,'BoardPost')
+    assert.equal(v.visibility,'DIRECT')
+    assert.equal(v.postId,id)
+    assert.equal(v.title,title)
+    assert.equal(v.audience.__typename,'BoardAudienceTargets')
+    assert.equal(v.body,body)
+    assert.deepEqual(v.audience.targets.slice().sort(),targets.slice().sort())
+    return {postId:id,visibility:v.visibility,targets:v.audience.targets,body:v.body}
+  }
+  const box=async locator=>{
+    await locator.scrollIntoViewIfNeeded()
+    return locator.evaluate(async el=>{
+      await document.fonts.ready
+      const b=el.getBoundingClientRect()
+      return {viewport:innerWidth,left:b.left,right:b.right,width:el.clientWidth,needed:el.scrollWidth,height:el.clientHeight,contentHeight:el.scrollHeight}
+    })
+  }
+  const fits=b=>assert.ok(b.viewport===390&&b.left>=0&&b.right<=b.viewport&&b.width>0&&b.height>0&&b.needed<=b.width&&b.contentHeight<=b.height)
+  receipt.diagnostic.mode=mode
+  begin('account')
+  await page.setViewportSize(narrow)
+  await page.goto(boardUrl,{waitUntil:'domcontentloaded'})
+  await button(list,'하위 게시판 만들기').waitFor()
+  assert.equal(calls.roster,0)
+  if(phase==='preset'){
+    if(partial)await create(east)
+    assert.equal((await own()).length,initial)
+    begin('read-in-advance')
+    await list.getByRole('button',{name:/새 글/}).click()
+    await form.getByRole('radio',{name:'지정한 수신자',exact:true}).check()
+    await button(form,'내 Keeper 고르기').click()
+    if(partial){
+      const picker=form.getByRole('combobox',{name:'내 Keeper 추가',exact:true})
+      await picker.waitFor()
+      assert.equal(await picker.getByRole('option',{name:east,exact:true}).count(),1)
+    }else{
+      await form.getByText('내가 만든 Keeper가 없습니다.',{exact:true}).waitFor()
+    }
+    assert.equal(calls.roster,1)
+    passed('initial-'+mode+'-list')
+    begin('change-outside-the-form')
+    await create(west)
+  }
+  const persons=await own()
+  assert.equal(persons.length,initial+1)
+  assert.ok(persons.every(k=>k.runtimeId===null))
+  const next=persons.find(k=>k.keeperId===west)
+  assert.ok(next?.engineName)
+  receipt.personalRows=persons
+  const targets=persons.map(k=>k.engineName)
+  const body=targets.map(t=>'@'+t).join(' ')+'\n실제 수량을 확인해 주세요.'
+  const lookup='내 Keeper 이름 확인'
+  const again='내 Keeper 이름 다시 확인'
+  const expected=k=>k.keeperId+' (@'+k.engineName+')'
+  const audience=post.locator('.kn-board-reader')
+  const visibleLabels=async()=> (await audience.allTextContents()).map(s=>s.trim()).sort()
+  if(phase==='preset'){
+    begin('typed-recipients')
+    await form.getByPlaceholder('제목',{exact:true}).fill(title)
+    await form.getByPlaceholder(/Markdown 본문/).fill(body)
+    await button(form,'수신자 확인').click()
+    await button(form,'이 수신자에게 게시').click()
+    await list.getByText(title,{exact:true}).waitFor()
+    const dismiss=page.locator('.ap-toast-close').first()
+    if(await dismiss.isVisible())await dismiss.click()
+    assert.deepEqual(previews,[{method:'POST',emptyQuery:true,hasTitle:true,hasBody:true}])
+    passed('typed-post-saved')
+  }
+  begin('open')
+  await list.getByText(title,{exact:true}).click()
+  const reference=post.locator('.kn-board-reference code')
+  await reference.waitFor()
+  const id=await reference.getAttribute('title')
+  assert.ok(id)
+  const saved=await details(id)
+  if(phase==='refusals'){
+    assert.deepEqual(saved,JSON.parse(readFileSync(output+'/preset-result.json','utf8')).directProof)
+    passed('saved-addresses-and-body-unchanged')
+  }
+  begin('before-refresh')
+  const old=persons.map(k=>phase==='preset'&&k.keeperId===east?expected(k):'@'+k.engineName).sort()
+  assert.deepEqual(await visibleLabels(),old)
+  const action=button(post,phase==='preset'?again:lookup)
+  await action.waitFor()
+  receipt.diagnostic.before=await box(action)
+  receipt.diagnostic.old=old
+  receipt.diagnostic.readsBefore=calls.roster
+  await capture('direct-before-'+phase)
+  begin('check-refresh-size')
+  fits(receipt.diagnostic.before)
+  assert.equal(calls.roster,phase==='preset'?1:0)
+  begin('one-new-read')
+  await action.click()
+  await post.getByText(expected(next),{exact:true}).waitFor()
+  const names=persons.map(expected).sort()
+  assert.deepEqual(await visibleLabels(),names)
+  receipt.diagnostic.names=names
+  receipt.diagnostic.sizes=[]
+  for(const node of await audience.all())receipt.diagnostic.sizes.push(await box(node))
+  await capture('direct-after-'+phase)
+  begin('check-fresh-addresses')
+  receipt.diagnostic.sizes.forEach(fits)
+  assert.equal(await button(post,again).count(),0)
+  assert.equal(await button(post,lookup).count(),0)
+  assert.equal(await reference.getAttribute('title'),id)
+  assert.deepEqual(await details(id),saved)
+  passed('same-post-and-readers')
+  begin('list-after-refresh')
+  await button(page,'게시글 목록').click()
+  const label=list.locator('.kn-board-reader-compact')
+  const full=(await label.getAttribute('title')).split(', ').sort()
+  assert.deepEqual(full,names)
+  begin('reopen-after-refresh')
+  await list.getByText(title,{exact:true}).click()
+  await reference.waitFor()
+  assert.equal(await reference.getAttribute('title'),id)
+  assert.deepEqual(await visibleLabels(),names)
+  const writes=phase==='preset'?1:0
+  assert.deepEqual(calls,{preview:writes,direct:writes,regular:0,replies:0,files:0,errors:0,limited:0,roster:writes+1})
+  passed('one-read-for-post-and-list')
+  receipt.directProof=saved
+  begin(phase+'-complete')
+}
 const query = `query A12Readback { patchbay {
   templates { templateId card { order } patch {
     id enabled cables { id fromJack toJack }
@@ -352,9 +549,15 @@ try {
     writeFileSync(`${output}/refusal-readback.json`, JSON.stringify(result, null, 2))
     Object.assign(receipt, { refusals: result.refusedPatches })
   }
+  await directBoard(csrfToken)
   receipt.passed = true
 } catch (error) {
   receipt.failure = { stage, check, kind: 'browser_check_failed' }
+  if(stage.startsWith('direct-')) {
+    receipt.failure.timeout=error?.name==='TimeoutError'
+    receipt.failure.assertion=error?.name==='AssertionError'
+    await capture('direct-interrupted')
+  }
   // The Python owner redirects this stream into private/, never CI/artifacts.
   console.error(error)
   process.exitCode = 1

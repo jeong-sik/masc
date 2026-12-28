@@ -374,19 +374,20 @@ type read_binary_error =
    can change, and the operator route sends a body's bytes to its caller, so a
    path of any other shape is refused rather than joined to the data
    directory. *)
-let filed_body_path relative =
+let filed_body_path ?expected_request_id relative =
   match String.split_on_char '/' relative with
   | [ directory; request_id; file ]
     when String.equal directory evidence_body_directory
          && is_plain_segment request_id
+         && Option.fold ~none:true ~some:(String.equal request_id) expected_request_id
          && is_plain_segment file
          && String.ends_with ~suffix:".bin" file -> true
   | _ -> false
 
-let read_binary_body_at_limit ~max_bytes ~base_path (item : submitted_evidence_item) =
+let read_binary_body_at_limit ?expected_request_id ~max_bytes ~base_path (item : submitted_evidence_item) =
   match item with
   | Evidence_artifact_binary { body = Some relative; bytes = expected_bytes; sha256 = expected_sha256; _ } ->
-    if not (filed_body_path relative)
+    if not (filed_body_path ?expected_request_id relative)
     then Error (Body_unreadable "body path is not under the evidence directory")
     else
     let ownership_root = Common.masc_dir_from_base_path ~base_path in
@@ -415,6 +416,10 @@ let read_binary_body_at_limit ~max_bytes ~base_path (item : submitted_evidence_i
   | Evidence_artifact_body _ -> Error Not_binary
   | Evidence_invalid_reference -> Error Not_binary
   | Evidence_artifact_unreadable _ -> Error Not_binary
+
+let read_request_binary_body ~base_path ~request_id item =
+  read_binary_body_at_limit ~expected_request_id:request_id
+    ~max_bytes:verification_evidence_max_bytes ~base_path item
 
 let read_binary_body_base64 ~base_path item =
   read_binary_body_at_limit ~max_bytes:verification_evidence_max_bytes ~base_path item

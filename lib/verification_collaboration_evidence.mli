@@ -48,6 +48,11 @@ val capture_goal :
     Image bodies are filed under [request_id] after checking their Board membership
     and attachment access. *)
 
+val goal_image_media_type :
+  format:Workspace_verification_store.binary_format -> string -> string option
+(** Only a complete Goal image matching its filed format has a media type
+    for delivery. Uses the same image reader as submission. *)
+
 val read_board : submitted_evidence:Workspace_verification_store.submitted_evidence_item list -> args:Yojson.Safe.t ->
   (Yojson.Safe.t, error) result
 val read_task : submitted_evidence:Workspace_verification_store.submitted_evidence_item list -> args:Yojson.Safe.t ->

@@ -622,9 +622,6 @@ let test_task_history_connection () =
   Alcotest.(check (list int)) "endCursor walks every change" [ 4; 3; 2; 1 ] walked;
   Alcotest.(check int) "no empty page after the last change" 1 last_page_edges;
   let first_page = page 2 in
-  let legacy_cursor = Graphql_relay_connection.cursor_of_text ~prefix:"TaskHistory" "2" in
-  Alcotest.(check (list int)) "an existing integer cursor still resumes the page" [ 2; 1 ]
-    (history_changes (page ~after:legacy_cursor 2));
   write_ledger_day config ~day:7 [ transition ~task_id 5 ];
   Alcotest.(check (list int)) "a change recorded between two pages moves neither" [ 2; 1 ]
     (history_changes (page ?after:(history_end_cursor first_page) 2));

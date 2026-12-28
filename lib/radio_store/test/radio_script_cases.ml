@@ -89,6 +89,33 @@ let send_back db invitation =
   write db (fun writing -> Script.tell_the_author writing returned ~queued:false ~at:103.);
   latest db
 
+let check_author db notice revision =
+  let module Desk = Radio_desk_fixture in
+  let module Field = Radio_store.Fields in
+  let module Pages = Radio_store.Script_pages in
+  let grant = event notice in
+  let request = Desk.accepted (Pages.request ~grant:(Some grant)
+      (`Assoc [ "webhook_event_id", `String grant ])) in
+  (* Keep the delivery and the script eligible in both snapshots. The only
+     difference that should decide this read is the current roster. *)
+  let context : Pages.context =
+    { inputs = { current = (fun _ -> Alcotest.fail "unexpected collection read");
+                 usable = (fun kept -> Ok (String.equal kept.script.sc_programme "show"));
+                 refusal = Fun.const None };
+      previous = (fun _ _ _ -> Alcotest.fail "no quoted exchange");
+      more = (fun detail ->
+        Alcotest.(check bool) "returning a decision is not an invitation" false detail.invited;
+        Ok []) } in
+  let read station author =
+    Pages.read db ~load:(fun _ -> Ok (station, context)) ~installation ~actor:(Some author)
+      ~fits:(Fun.const true) request in
+  let included = Radio_assignment_cases.settings "Second" in
+  let page = Desk.accepted (read included "rin") in
+  let actual = ok (Field.as_object (Field.need Field.as_whole "revision") "script" page) in
+  Alcotest.(check int) "current author can open the decision" revision actual;
+  Desk.refused "stale_script" (read included "sangsu");
+  Desk.refused "unauthorized_participant" (read (Radio_aircheck_cases.schedule "sangsu") "rin")
+
 let check_history db invitation =
   let module Pages = Radio_store.Script_pages in
   let module Field = Radio_store.Fields in
@@ -154,6 +181,7 @@ let revision db =
   Alcotest.(check string) "the presenter's script line" (ok (Radio_station.Text.port "script" "rin"))
     changes.binding;
   check_delivery db "the author needs to revise" changes (Some (draft, 1));
+  check_author db changes 1;
   let copy = ok (Copy.of_string {|{"text":"Back"}|}) in
   let revised = write db (fun writing -> Script.revise writing draft ~revision:1 copy ~at:104.) in
   check_delivery db "already revised, no newer notice yet" changes None;
@@ -169,7 +197,9 @@ let revision db =
      VALUES ('voice', 'voice', 'queued', 'rin', 'Back', 2, 107)" [];
   let queued = write db (fun writing -> Script.queue writing draft ~revision:2 ~voice:"voice" ()) in
   write db (fun writing -> Script.tell_the_author writing queued ~queued:true ~at:108.);
-  check_delivery db "the queue notice is for the recorded revision" (latest db) (Some (draft, 2))
+  let notice = latest db in
+  check_delivery db "the queue notice is for the recorded revision" notice (Some (draft, 2));
+  check_author db notice 2
 
 let guest db =
   let reply = Copy.Answers {

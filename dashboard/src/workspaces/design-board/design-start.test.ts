@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests, resourceCache } from '../../core'
 import { selectWorkspace } from '../../core/auth'
@@ -207,12 +207,23 @@ it('opens the existing revision on an explicit version and sends only its select
   expect(screen.queryByText(/다른 시안 메모/)).toBeNull()
   const edit = '검색 아래에 놓아 주세요.'
   fireEvent.input(screen.getByLabelText('수정할 내용'), { target: { value: edit } })
+  const share = () => screen.getByRole<HTMLButtonElement>('button', { name: '수정 요청 보내기' })
+  expect(keeper().value).toBe('')
+  expect(share().disabled).toBe(true)
+  fireEvent.click(share())
+  expect(messages).toEqual([])
+  await waitFor(() => expect(screen.getByRole<HTMLOptionElement>('option', { name: /artist/ }).disabled).toBe(false))
+  choose(keeper(), 'artist')
+  expect(share().disabled).toBe(false)
   choose(select(), '3')
   expect(screen.getByRole<HTMLTextAreaElement>('textbox').value).toBe('')
+  expect(keeper().value).toBe('')
+  expect(share().disabled).toBe(true)
   choose(select(), '1')
   await press('요청 접기')
   await press('새 디자인 요청')
   expect(screen.getByRole<HTMLTextAreaElement>('textbox').value).toBe(edit)
+  expect(keeper().value).toBe('artist')
   expect(messages).toEqual([])
   await press('수정 요청 보내기')
   await screen.findByText(/서버가 접수했습니다/)

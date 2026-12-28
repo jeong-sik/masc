@@ -227,6 +227,7 @@ describe('design-board UX interactions', () => {
   function setupBoard(designs: readonly KeptDesign[], options?: {
     readonly keepers?: readonly { readonly name: string }[]
     readonly onChat?: (body: Record<string, unknown>) => void
+    readonly chatReply?: () => Response
     readonly onUpload?: (body: unknown) => void
   }) {
     const installation = `ux-${serial += 1}`
@@ -257,6 +258,7 @@ describe('design-board UX interactions', () => {
       if (path === '/api/v1/keepers/chat/stream') {
         const body = JSON.parse(String(init?.body)) as Record<string, unknown>
         options?.onChat?.(body)
+        if (options?.chatReply) return options.chatReply()
         return chatResponse([chatFrame(runStarted({ operationId: String(body.request_id), state: 'Queued', queuedCount: 1 }))])
       }
       return await studio.fetch(url, init) ?? Response.json({})
@@ -340,7 +342,9 @@ describe('design-board UX interactions', () => {
     fireEvent.click(await screen.findByRole('button', { name: '수정 요청' }))
     expect(screen.queryByRole('button', { name: '확대 200%' })).toBeNull()
     const recipient = await screen.findByRole<HTMLSelectElement>('combobox', { name: '받는 Keeper' })
-    expect(recipient.value).toBe('bakery')
+    expect(recipient.value).toBe('')
+    await waitFor(() => expect(screen.getByRole<HTMLOptionElement>('option', { name: 'flour' }).disabled).toBe(false))
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: '수정 요청 보내기' }).disabled).toBe(true)
     expect(screen.getByRole('checkbox', { name: /header\.hero 「아침 빵」/ })).toBeTruthy()
     fireEvent.change(recipient, { target: { value: 'flour' } })
     const sendButton = screen.getByRole<HTMLButtonElement>('button', { name: '수정 요청 보내기' })
@@ -351,6 +355,30 @@ describe('design-board UX interactions', () => {
     expect(messages).toHaveLength(1)
     expect(messages[0]?.name).toBe('flour')
     expect(String(messages[0]?.message)).toContain('header.hero 「아침 빵」')
+  })
+
+  it('does not repeat an unconfirmed revision to a reader removed from this design', async () => {
+    const messages: Record<string, unknown>[] = []
+    const { installation } = setupBoard([draftWithReader()], {
+      onChat: body => messages.push(body), chatReply: () => chatResponse([]),
+    })
+    const draft = designDraftLink(installation, 'slow-bread', 2)
+    resetRouterForTests(draft)
+    render(html`<${RoutedScreen} screen=${DesignBoard} installationId=${installation} />`)
+    fireEvent.click(await screen.findByRole('button', { name: '수정 요청' }))
+    await waitFor(() => expect(screen.getByRole<HTMLOptionElement>('option', { name: 'flour' }).disabled).toBe(false))
+    fireEvent.change(screen.getByLabelText('받는 Keeper'), { target: { value: 'flour' } })
+    fireEvent.click(screen.getByRole('button', { name: '수정 요청 보내기' }))
+    const retry = () => screen.getByRole<HTMLButtonElement>('button', { name: '같은 요청 다시 보내기' })
+    await waitFor(() => expect(retry().disabled).toBe(false))
+    act(() => { navigate(designStoryLink(installation, 'slow-bread')) })
+    fireEvent.click(await screen.findByRole('button', { name: 'flour 빼기' }))
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'flour 빼기' })).toBeNull())
+    act(() => { navigate(draft) })
+    fireEvent.click(await screen.findByRole('button', { name: '수정 요청' }))
+    expect(retry().disabled).toBe(true)
+    fireEvent.click(retry())
+    expect(messages).toMatchObject([{ name: 'flour' }])
   })
 
   it('keeps a revision private until the writer replaces a removed recipient', async () => {
@@ -374,6 +402,7 @@ describe('design-board UX interactions', () => {
     fireEvent.click(screen.getByRole('button', { name: '가져오기' }))
     await screen.findByRole('button', { name: '참고 화면 변경' })
     fireEvent.click(screen.getByRole('button', { name: '수정 요청' }))
+    await waitFor(() => expect(screen.getByRole<HTMLOptionElement>('option', { name: 'flour' }).disabled).toBe(false))
     fireEvent.change(recipient(), { target: { value: 'flour' } })
     expect(recipient().value).toBe('flour')
     fireEvent.input(screen.getByLabelText('수정할 내용'), { target: { value: '위치를 옮겨 주세요' } })

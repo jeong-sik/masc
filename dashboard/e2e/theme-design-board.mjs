@@ -253,6 +253,11 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   if (size === 'phone') await press('참고 화면 보기')
   await press('수정 요청')
   await board.getByLabel('수정할 내용').fill('중계를 대진 옆에 놓아 주세요.')
+  const chooseAuthor = board.getByRole('combobox', { name: '받는 Keeper' })
+  assert.equal(await chooseAuthor.inputValue(), '')
+  assert(await board.getByRole('button', { name: '수정 요청 보내기' }).isDisabled())
+  assert.equal(await board.getByRole('link', { name: '대화 보기' }).count(), 0)
+  await chooseAuthor.selectOption(owner)
   await board.getByRole('button', { name: '수정 요청 보내기', disabled: false }).waitFor()
   assert.equal(messages.length, 0)
   const visible = await primary.evaluate(pane => {
@@ -313,6 +318,8 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   await board.getByRole('combobox', { name: '기준 시안' }).selectOption('2')
   const revision = board.getByLabel('수정할 내용')
   await revision.fill('두 번째 시안에서 날짜만 옮겨 주세요.')
+  assert.equal(await recipient.inputValue(), '')
+  assert(await board.getByRole('button', { name: '수정 요청 보내기' }).isDisabled())
   assert(await revision.evaluate(field => {
     const rect = field.getBoundingClientRect()
     const style = getComputedStyle(field)
@@ -327,6 +334,9 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   assert.equal(await board.getByRole('link', { name: '시안 2 보기' }).getAttribute('href'),
     '#' + designDraftLink(installation, design, 2))
   await capture(page, size + '-design-change')
+  await recipient.selectOption(owner)
+  await board.getByRole('button', { name: '수정 요청 보내기', disabled: false }).waitFor()
+  assert.equal(messages.length, 2)
   await press('기본 컴포넌트')
   const parts = '경기 카드와 복사 버튼의 기본, 눌림, 완료 상태를 보여 주세요.'
   const entry = board.getByRole('textbox', { name: /컴포넌트/ })
@@ -343,6 +353,8 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   assert(messages[2].message.includes(parts) && !messages[2].message.includes(goalId))
   await press('기존 시안 변경')
   assert.equal(await board.getByLabel('수정할 내용').inputValue(), '두 번째 시안에서 날짜만 옮겨 주세요.')
+  assert.equal(await recipient.inputValue(), owner)
+  console.info(size, 'explicit revision recipient on the board and on a draft passed')
   await press('새 화면')
   assert.equal(messages.length, 3)
   console.info(size, 'independent briefs for a new screen, a revision and components passed')

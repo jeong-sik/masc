@@ -158,6 +158,27 @@ it('rejects empty and out-of-range RMS targets before preparing the score, and a
     rmsDb: 0, onProgress: expect.any(Function) })
 })
 
+it('clears a rejected level while editing and exports the corrected stems on the first press', async () => {
+  const { get, choose, run, renderWave, downloads } = setup()
+  choose('track', 'stems')
+  choose('level', 'rms')
+  const level = get('rmsDb')
+  level.value = '2'
+  run()
+  expect(renderWave).not.toHaveBeenCalled()
+  expect(get('message').classList.contains('is-error')).toBe(true)
+  expect(level.getAttribute('aria-invalid')).toBe('true')
+
+  level.value = '-36'
+  level.dispatchEvent(new Event('input', { bubbles: true }))
+  expect(level.hasAttribute('aria-invalid')).toBe(false)
+  expect(get('message').textContent).toBe('')
+  run()
+  await vi.waitFor(() => expect(downloads).toHaveLength(1))
+  expect(downloads[0].name).toMatch(/\.zip$/)
+  expect(renderWave.mock.calls.map(([, , options]) => options.rmsDb)).toEqual([-36, -36])
+})
+
 it('renders each track by id, computes the selected range for each and packages only the encoded bytes', async () => {
   const { get, choose, run, renderWave, encodeAudio, performance, downloads, ranges } = setup()
   choose('track', 'stems')

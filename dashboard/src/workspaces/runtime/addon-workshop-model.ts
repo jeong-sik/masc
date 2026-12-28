@@ -1,6 +1,6 @@
 /** A worker opts into the question form through a closed action variant. No
  * installation names, prompt text or event-name guesses select a workflow. */
-import { followKind, journalAt, offersBrief, offersControls, readBrief, readControls, readOriginal, readPlans, sameAction, sameBrief, type Brief, type Controls, type Original, type Plans } from './addon-workshop-contract'
+import { followKind, journalAt, offersBrief, offersControls, readBrief, readControls, readOriginal, readPlans, replanSchema, replanScope, sameAction, sameBrief, type Brief, type Controls, type Original, type Plans } from './addon-workshop-contract'
 import { isRecord } from '../../lib/type-guards'
 import { hostRequest, modelWaits, type ModelWait } from './addon-host-wait'
 import type { LaneAddonInstanceRow } from './types'
@@ -320,8 +320,19 @@ function progressOf(fields: Json): (Progress & Pick<WorkshopRun, 'scope'>) | nul
   const suggested = isRecord(raw.journal) && raw.journal.suggested === true
   const offered = matchingDelivery && (raw.brief === undefined || brief)
     ? readControls(raw.controls) : undefined
+  // Only a written pause on an unselected proposal has a private opinion
+  // to edit. A skip, delivery failure or any live decision keeps its own UI.
+  const replanRevision = offered && !offered.inConversation && offered.operations.includes('show_plans')
+    && fields.stage === 'planning' && kind === 'waiting' && step === 'intake'
+    && local.saveAndPause && local.opinionSaved && plans?.choice === null && brief?.mode === 'propose'
+    && !('plan_id' in raw) && !('ask_id' in raw) && !('journal' in raw)
+    && delivery && !delivery.page && delivery.publication === 'none'
+    && isRecord(raw.replan) && raw.replan.schema === replanSchema && raw.replan.scope === replanScope
+    && raw.replan.sequence === offered.sequence
+    ? brief.revision : undefined
   const controls = offered && (journal === undefined || journal === offered.sequence)
-    ? { ...offered, ...(local.saveAndPause && raw.can_compare === true && { canCompare: true }) } : undefined
+    ? { ...offered, ...(local.saveAndPause && raw.can_compare === true && { canCompare: true }),
+      ...(replanRevision && { replanRevision }) } : undefined
   const request = kind === 'waiting' && !askId && !planId && !awaiting ? hostRequest(raw.host_request) : undefined
   return { ...local, hostRequest: request, headline: failure ?? headline, delivery, ...(askId || planId ? { askId: askId ?? planId! } : {}), controls, journal, suggested, plans, awaiting,
     detail: failure && !delivery ? `${detail} · ${headline}` : detail,

@@ -102,10 +102,11 @@ function attemptsOf(raw: unknown): raw is Attempt[] {
       && (round.kind === 'gate' || round.kind === 'review') && typeof round.ok === 'boolean'
       && Array.isArray(round.findings) && round.findings.every(text) && (!round.ok || !round.findings.length)))
 }
-async function inspect({ target: { epoch, instance }, run, sequence }: Props, signal: AbortSignal, frame?: Frame): Promise<Record<string, unknown> | Failure> {
+async function inspect({ target: { epoch, instance }, run, sequence }: Props, signal: AbortSignal, frame?: Frame | 'plan_opinion'): Promise<Record<string, unknown> | Failure> {
   const response = await callOperator(epoch, signal, { instance_id: instance.instance_id, expected_incarnation: instance.incarnation },
     { mode: 'invoke', arguments: { tool: 'workshop_journal_v1', arguments: {
-      run, expected_seq: sequence, ...(frame ? { operation: 'frame', key: frame.key } : { operation: 'inspect' }),
+      run, expected_seq: sequence, ...(frame && frame !== 'plan_opinion'
+        ? { operation: 'frame', key: frame.key } : { operation: frame ?? 'inspect' }),
     } } })
   if (!response || !isRecord(response.result)) return 'unavailable'
   const r = response.result
@@ -115,6 +116,12 @@ async function inspect({ target: { epoch, instance }, run, sequence }: Props, si
   }
   if (response.status !== 'confirmed') return 'unavailable'
   return r.run === run && r.schema === journalSchema && r.sequence === sequence ? r : 'invalid'
+}
+
+export async function readPlanOpinion(source: Pick<Props, 'target' | 'run' | 'sequence'>, signal: AbortSignal) {
+  const reply = await inspect(source, signal, 'plan_opinion')
+  if (typeof reply === 'string') return { error: reasons[reply] }
+  return text(reply.opinion) ? { opinion: reply.opinion } : { error: reasons.invalid }
 }
 
 // A picture is requested only on demand. The original digest and the PNG envelope must both agree.

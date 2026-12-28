@@ -5,6 +5,7 @@ import { ModelWaitNotice } from './addon-host-status'
 import { costNote, matchesQuestion, sameTopic, steps, submissionNote, workshopRuns, type Progress, type WorkshopRun } from './addon-workshop-model'
 import { BriefEditor, BriefSummary, PlanReader, briefProblem, freshBrief, preparedBrief } from './addon-workshop-brief'
 import { WorkshopFollowUp } from './addon-workshop-followup'
+import { HoldRunOrder } from './addon-workshop-replan'
 import { WorkshopJournal } from './addon-workshop-journal'
 import { catalogOf, sameBrief, type Brief, type Catalog } from './addon-workshop-contract'
 import { requestKey, useQuestionRequest, useWriting, type Draft, type QuestionTarget } from './addon-workshop-request'
@@ -150,6 +151,7 @@ function MoreForRun({ target, run, subject, progress }: { target: WorkshopTarget
     ${brief && html`<details><summary>맡긴 조건과 이해 목표</summary>
       <${BriefSummary} brief=${brief} catalog=${target.catalog ?? null} library=${target.library ?? null} /></details>`}
     <${WorkshopFollowUp} target=${target} run=${run} subject=${subject} controls=${controls} sameScope=${sameScope}
+      catalogRevision=${target.catalog?.revision}
       askKey=${askKey} journal=${journal} suggested=${progress.suggested} opinionSaved=${progress.opinionSaved} />
   `
 }
@@ -303,15 +305,24 @@ function RunList({ runs, target, numbers }: {
 }
 
 function RecentRuns({ runs, current, target }: { runs: readonly WorkshopRun[]; current: string | null; target: QuestionTarget }) {
+  const [held, setHeld] = useState<{ order: Map<string, number>; featured?: string; editors: number } | null>(null)
   const others = runs.filter(run => run.id !== current)
   if (!others.length) return null
+  if (held) others.sort((a, b) => (held.order.get(a.id) ?? Infinity) - (held.order.get(b.id) ?? Infinity))
   const numbers = workNumbers(others)
   const active = others.filter(run => run.progress.kind !== 'closed')
-  const featured = current === null ? active[0] ?? others[0] : null
+  const featured = current !== null ? null : held
+    ? others.find(run => run.id === held.featured) : active[0] ?? others[0]
+  function holdOrder() {
+    setHeld(previous => previous ? { ...previous, editors: previous.editors + 1 }
+      : { order: new Map(others.map((run, i) => [run.id, i])), featured: featured?.id, editors: 1 })
+    return () => setHeld(previous => previous && previous.editors > 1 ? { ...previous, editors: previous.editors - 1 } : null)
+  }
   const pending = active.filter(run => run !== featured)
   const closed = others.filter(run => run !== featured && run.progress.kind === 'closed')
   const saved = closed.filter(run => run.progress.preview).length
   return html`
+    <${HoldRunOrder.Provider} value=${holdOrder}>
     <div className="lw-recent">
       ${featured && html`
         <div className="lw-row">
@@ -336,6 +347,7 @@ function RecentRuns({ runs, current, target }: { runs: readonly WorkshopRun[]; c
         <//>
       `}
     </div>
+    <//>
   `
 }
 

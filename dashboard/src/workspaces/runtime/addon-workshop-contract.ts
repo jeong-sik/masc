@@ -19,6 +19,9 @@ const bounded = (x: unknown) => isRecord(x) && x.type === 'string' && x.minLengt
 
 export const briefSchema = 'masc.lane.workshop.brief.v1'
 export const followKind = 'workshop_followup_v1'
+export const replanKind = 'workshop_replan_v1'
+export const replanScope = 'external_review_planning'
+export const replanSchema = 'masc.lane.workshop.replan.v1'
 export const operations = ['revise', 'resume', 'reopen', 'show_plans', 'stop'] as const
 export type Operation = typeof operations[number]
 export function offersBrief(raw: unknown) {
@@ -144,6 +147,7 @@ export interface Controls {
   sequence: number
   operations: Operation[]
   canCompare?: boolean
+  replanRevision?: string
   noteLimit: number
   inConversation: boolean
 }

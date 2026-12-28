@@ -1,6 +1,6 @@
 import { signal } from '@preact/signals-react'
 import { resolveWorkspaceUrl, sessionEpoch, workspaceTargets } from '../../core/auth'
-import type { followKind, Operation } from './addon-workshop-contract'
+import type { followKind, Operation, replanKind, replanScope } from './addon-workshop-contract'
 import type { RevisionSource } from './addon-workshop-journal'
 import type { WorkshopOffer } from './addon-workshop-model'
 
@@ -9,14 +9,16 @@ export interface FollowUpRequest {
   instance_id: string
   expected_incarnation: string
   request_id: string
-  action: {
+  action: { run: string; expected_seq: number } & ({
     kind: typeof followKind
-    run: string
-    expected_seq: number
     operation: Operation
     note?: string
     confirm: WorkshopOffer['scope'] | 'confirm_action'
-  }
+  } | {
+    kind: typeof replanKind
+    note: string
+    confirm: typeof replanScope
+  })
 }
 export type FollowUpState = 'sending' | 'queued' | 'running' | 'unverified' | 'unknown' | 'confirmed' | 'rejected'
 export interface Ticket {

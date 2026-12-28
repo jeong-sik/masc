@@ -1,22 +1,26 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type SyntheticEvent } from 'react'
 import { apiGet, apiMutate, authSession, isEpochCurrent } from '../../core'
-import { canWriteWorkspaceContent, resolveWorkspaceUrl } from '../../core/auth'
+import { canManageWorkspaceContent, canWriteWorkspaceContent, resolveWorkspaceUrl, sessionEpoch } from '../../core/auth'
 import { DEFAULT_GET_TIMEOUT_MS, DEFAULT_POST_TIMEOUT_MS } from '../../config/constants'
 import { html } from '../../lib/html'
 import { isRecord } from '../../lib/type-guards'
 import { randomUuid } from '../../lib/uuid'
 import { answerInFlight } from './study-session'
-import { followKind, sameAction, type Controls, type Operation } from './addon-workshop-contract'
+import { followKind, replanKind, replanScope, sameAction, type Controls, type Operation } from './addon-workshop-contract'
 import { costNote } from './addon-workshop-model'
 import { currentAdmin } from './addon-operator'
 import { WorkshopJournal, type RevisionSource } from './addon-workshop-journal'
+import { ReplanEditor, replanOperation } from './addon-workshop-replan'
+import { isServingWorker } from './types'
 import {
   receipts, workshopActions as actions,
   type FollowUpRequest, type FollowUpState, type Ticket,
 } from './addon-workshop-receipts'
 import { requestKey, type QuestionTarget } from './addon-workshop-request'
 
-const actionLabels = { show_plans: '기획안 다시 열기', revise: '수정 요청', resume: '이어서 제작', reopen: '공개 여부 다시 선택', stop: '작업 중단' }
+type Command = Operation | 'replan'
+const command = (action: FollowUpRequest['action']): Command => action.kind === replanKind ? 'replan' : action.operation
+const actionLabels = { replan: '이 의견으로 다시 기획', show_plans: '기획안 다시 열기', revise: '수정 요청', resume: '이어서 제작', reopen: '공개 여부 다시 선택', stop: '작업 중단' }
 const impact = {
   show_plans: '이미 작성한 기획안의 선택 창을 다시 엽니다. 아직 제작하지 않습니다.',
   revise: '새 판을 만들고 이전 판의 공개 질문은 닫습니다.',
@@ -24,9 +28,9 @@ const impact = {
   reopen: '보관한 통과본의 공개 질문을 다시 엽니다. 지금은 새로 제작하거나 공개하지 않습니다.',
   stop: '진행 중인 작업을 중단합니다. 이미 보낸 기록은 남고 사용한 모델 비용은 취소되지 않습니다.',
 }
-const producing = (op: Operation) => op === 'revise' || op === 'resume'
+const producing = (op: Command) => op === 'revise' || op === 'resume'
 interface Draft {
-  operation: Operation
+  operation: Command
   sequence: number
   note: string
   sources: readonly RevisionSource[]
@@ -59,6 +63,7 @@ interface Props {
   askKey?: string
   subject: string
   controls?: Controls
+  catalogRevision?: string
   sameScope: boolean
   journal?: number
   suggested?: boolean
@@ -70,12 +75,12 @@ const ticketId = (target: Address, run: string, seq: number) => JSON.stringify([
 // original request for recovery without tying an uncertain outcome to the
 // next decision. A known in-flight revision still owns its question.
 function afterAdvance(ticket: Ticket): 'discard' | 'receipt' | 'pending' {
-  const { operation, note } = ticket.request.action
-  if (!producing(operation)) return 'discard'
+  const { action } = ticket.request
+  if (action.kind !== replanKind && !producing(action.operation)) return 'discard'
   switch (ticket.state) {
     case 'sending': case 'queued': case 'running': return 'pending'
     case 'unverified': case 'unknown': return 'receipt'
-    case 'rejected': return note ? 'receipt' : 'discard'
+    case 'rejected': return action.note ? 'receipt' : 'discard'
     case 'confirmed': return 'discard'
   }
 }
@@ -116,20 +121,25 @@ export function WorkshopFollowUp(props: Props) {
   return html`<${Actions} ...${props} controls=${controls} key=${JSON.stringify([identity, run])} />`
 }
 
-function Actions({ target, run, askKey, subject, controls, sameScope, journal, suggested, opinionSaved }: Props & { controls: Controls }) {
+function Actions({ target, run, askKey, subject, controls, sameScope, catalogRevision, journal, suggested, opinionSaved }: Props & { controls: Controls }) {
   const labels = controls.canCompare ? { ...actionLabels, reopen: '다른 방향·공개 여부 선택' } : actionLabels
   const ticket = ticketForRun(receipts.value, target, run, controls.sequence)
   const originalSequence = ticket?.request.action.expected_seq
   const previous = originalSequence !== undefined && originalSequence < controls.sequence
   const id = ticketId(target, run, originalSequence ?? controls.sequence)
-  const permitted = controls.operations.filter(op => sameScope || !producing(op))
+  const { epoch, instance, offer, enabled } = target
+  const admin = sessionEpoch.value === epoch && canManageWorkspaceContent(authSession.value) && currentAdmin(epoch)
+  const permitted: Command[] = controls.operations.filter(op => sameScope || !producing(op))
+  const replan = admin && isServingWorker(instance) && offer.planning && sameScope && !askKey && !journal
+    && controls.replanRevision && controls.replanRevision === catalogRevision
+  if (replan) permitted.unshift('replan')
   // A new stop is still available while an earlier paid request is being reconciled.
   const operations = ticket ? permitted.filter(op => previous && op === 'stop') : permitted
   // Opening a stop or publication decision must not replace a retained revision.
   const [revision, editRevision] = useState<Draft | null>(null)
   const [other, editOther] = useState<Draft | null>(null)
   const draft = other?.sequence === controls.sequence ? other : revision
-  function edit(op: Operation, next: Draft | null) {
+  function edit(op: Command, next: Draft | null) {
     if (producing(op)) {
       editOther(null)
       editRevision(next)
@@ -140,11 +150,10 @@ function Actions({ target, run, askKey, subject, controls, sameScope, journal, s
   const note = draft?.note ?? ''
   const kept = revision?.note.trim() ? revision : null
   const editor = useRef<HTMLElement>(null)
-  const triggers = useRef<Partial<Record<Operation, HTMLButtonElement | null>>>({})
-  const focus = useRef<'editor' | Operation | null>(null)
+  const triggers = useRef<Partial<Record<Command, HTMLButtonElement | null>>>({})
+  const focus = useRef<'editor' | Command | null>(null)
   const noteId = useId()
   const [read, again] = useState(0)
-  const { epoch, instance, offer, enabled } = target
   const seq = instance.observation_seq
   useLayoutEffect(() => {
     const next = focus.current
@@ -176,32 +185,49 @@ function Actions({ target, run, askKey, subject, controls, sameScope, journal, s
     })
     receipts.value = map
   }
-  function available(op: Operation) {
-    if (!allowed() || !operations.includes(op)) return false
+  function available(op: Command) {
+    if (!allowed() || !operations.includes(op) || (op === 'replan' && !currentAdmin(epoch))) return false
     const current = ticketForRun(receipts.peek(), target, run, controls.sequence)
     return !current || (op === 'stop' && current.request.action.expected_seq < controls.sequence)
   }
-  async function invoke(op: Operation) {
+  async function invoke(op: Command, input = note) {
     if (op !== choice || answering() || !available(op)
-      || (op === 'revise' && !note.trim()) || note.length > controls.noteLimit) return
+      || ((op === 'revise' || op === 'replan') && !input.trim()) || input.length > controls.noteLimit
+      || (op === 'replan' && !replan)) return
     const request: FollowUpRequest = {
       instance_id: instance.instance_id, expected_incarnation: instance.incarnation, request_id: 'follow-' + randomUuid(),
-      action: { kind: followKind, operation: op, run, expected_seq: controls.sequence,
-        ...(op !== 'reopen' && op !== 'show_plans' && note.trim() && { note: note.trim() }),
-        confirm: producing(op) ? offer.scope : 'confirm_action' },
+      action: op === 'replan'
+        ? { kind: replanKind, run, expected_seq: controls.sequence, note: input.trim(), confirm: replanScope }
+        : { kind: followKind, operation: op, run, expected_seq: controls.sequence,
+          ...(op !== 'reopen' && op !== 'show_plans' && input.trim() && { note: input.trim() }),
+          confirm: producing(op) ? offer.scope : 'confirm_action' },
     }
     set(request, 'sending')
     edit(op, null)
-    const outcome = await apiMutate<unknown>('POST', actions, request, { timeoutMs: DEFAULT_POST_TIMEOUT_MS })
-    const state = outcome.ok ? receipt(outcome.value, request)
-      : ['unauthorized', 'forbidden', 'csrf_rejected', 'validation'].includes(outcome.error.kind) ? 'rejected' : 'unverified'
-    set(request, state)
+    if (request.action.kind === replanKind) {
+      set(request, await replanOperation(epoch, request, 'request').catch(() => 'unverified' as const))
+    } else {
+      const outcome = await apiMutate<unknown>('POST', actions, request, { timeoutMs: DEFAULT_POST_TIMEOUT_MS })
+      const state = outcome.ok ? receipt(outcome.value, request)
+        : ['unauthorized', 'forbidden', 'csrf_rejected', 'validation'].includes(outcome.error.kind) ? 'rejected' : 'unverified'
+      set(request, state)
+    }
     if (isEpochCurrent(epoch) && resolveWorkspaceUrl(actions) === base) refresh.current()
   }
   const request = ticket?.request, state = ticket?.state
   useEffect(() => {
     if (!request || !isEpochCurrent(epoch) || (state !== 'queued' && state !== 'running' && state !== 'unverified' && state !== 'unknown')) return
     const control = new AbortController()
+    if (request.action.kind === replanKind) {
+      void replanOperation(epoch, request, 'receipt', control.signal).then(value => {
+        if (control.signal.aborted || receipts.peek().get(id)?.state !== state || !currentAdmin(epoch)) return
+        if (value === 'confirmed' || value === 'unknown' && state !== 'unknown') {
+          set(request, value)
+          refresh.current()
+        }
+      }, () => { /* Keep the original request available for lookup. */ })
+      return () => control.abort()
+    }
     const query = new URLSearchParams({ instance_id: request.instance_id, request_id: request.request_id })
     void apiGet<unknown>(actions + '?' + query, {
       signal: control.signal, cache: 'no-store', timeoutMs: DEFAULT_GET_TIMEOUT_MS,
@@ -216,7 +242,7 @@ function Actions({ target, run, askKey, subject, controls, sameScope, journal, s
     })
     return () => control.abort()
   }, [id, base, epoch, read, request, state, seq])
-  function open(op: Operation, suggestion?: { source: RevisionSource; text: string }) {
+  function open(op: Command, suggestion?: { source: RevisionSource; text: string }) {
     if (!available(op)) return
     const prior = producing(op) ? kept : null
     const sources = prior?.sources ?? []
@@ -230,6 +256,7 @@ function Actions({ target, run, askKey, subject, controls, sameScope, journal, s
   }
 
   function canRestore(action: FollowUpRequest['action']) {
+    if (action.kind === replanKind) return permitted.includes('replan') && action.expected_seq === controls.sequence
     return action.note && producing(action.operation) && permitted.includes(action.operation)
       && action.expected_seq <= controls.sequence
   }
@@ -241,19 +268,21 @@ function Actions({ target, run, askKey, subject, controls, sameScope, journal, s
     const map = new Map(receipts.peek())
     map.delete(id)
     receipts.value = map
-    focus.current = restore ? 'editor' : action.operation
-    edit(action.operation, restore ? {
-      operation: action.operation, sequence: controls.sequence, note: action.note ?? '',
+    const op = command(action)
+    focus.current = restore ? 'editor' : op
+    edit(op, restore ? {
+      operation: op, sequence: controls.sequence, note: action.note ?? '',
       sources: refused.sources,
     } : null)
   }
 
   function receiptView(sent: Ticket) {
     const { action, request_id } = sent.request
+    if (action.kind === replanKind && !admin) return null
     const rejected = sent.state === 'rejected'
     return html`<div className="lw-action">
       <div className="lw-editor-head">
-        <h3>${labels[action.operation]}</h3>
+        <h3>${labels[command(action)]}</h3>
         <span title=${subject}>${subject}</span>
       </div>
       <p role="status">${messages[sent.state]}</p>
@@ -277,6 +306,8 @@ function Actions({ target, run, askKey, subject, controls, sameScope, journal, s
 
   function buttons() {
     return html`
+      ${controls.replanRevision && admin && !ticket && offer.planning && catalogRevision !== controls.replanRevision
+        && html`<p className="lw-warning">의뢰할 때와 현재 기획 설정이 다릅니다. 기존 기획안은 다시 볼 수 있어요.</p>`}
       ${!sameScope && controls.operations.some(producing) && html`<p className="lw-warning">
         의뢰할 때와 제출 설정이 달라 수정하거나 이어서 제작할 수 없습니다.
       </p>`}
@@ -339,7 +370,12 @@ function Actions({ target, run, askKey, subject, controls, sameScope, journal, s
     } : undefined
   return html`
     ${ticket && !choice && receiptView(ticket)}
-    ${choice && draft ? form(choice, draft) : (!ticket || previous) && buttons()}
+    ${choice === 'replan' ? replan && html`<${ReplanEditor} key=${JSON.stringify([instance.run_id, controls.sequence])}
+      target=${target} run=${run} sequence=${controls.sequence} subject=${subject}
+      limit=${controls.noteLimit} restored=${draft?.note || undefined}
+      cancel=${() => { focus.current = 'replan'; edit('replan', null) }}
+      confirm=${(text: string) => void invoke('replan', text)} />`
+      : choice && draft ? form(choice, draft) : (!ticket || previous) && buttons()}
     ${journal && html`<${WorkshopJournal} target=${target} run=${run} sequence=${journal} suggested=${suggested} opinionSaved=${opinionSaved}
       applied=${kept?.sources} suggest=${suggest} />`}
   `

@@ -27,6 +27,13 @@ export function sanitizeHtml(raw: string, config?: Config): string {
   return activePurifier.sanitize(raw, config)
 }
 
+// Consumers that need real elements can adopt the cleaned nodes directly.
+// Escaped plaintext cannot supply the requested DOM, so fail closed.
+export function sanitizeFragment(raw: string): DocumentFragment | null {
+  const activePurifier = getPurifier()
+  return purifierPassedSmokeTest ? activePurifier.sanitize(raw, { RETURN_DOM_FRAGMENT: true }) : null
+}
+
 function purifierPassesSmokeTest(activePurifier: DOMPurify): boolean {
   if (!activePurifier.isSupported) return false
   const scriptOutput = activePurifier.sanitize('<p>ok<script>alert(1)</script></p>')

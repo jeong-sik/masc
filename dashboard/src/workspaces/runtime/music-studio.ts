@@ -1,6 +1,5 @@
 import '../../components/common/rich-code-preview.css'
 import scoreFontUrl from '@coderline/alphatab/font/Bravura.woff2?url'
-import type { rendering } from '@coderline/alphatab'
 import './music-studio.css'
 import { html } from '../../lib/html'
 import { useEffect, useRef, useState } from 'react'
@@ -16,15 +15,8 @@ import {
   useMusicInstallation,
   missingForMusic,
 } from '../../api/music'
-import { sanitizeHtml } from '../../lib/dompurify'
-import {
-  loadAlphaTab,
-  measureScoreRenderWidth,
-  renderScoreToSvgChunks,
-  resolveAlphaTabThemePalette,
-  type ScoreProfileChoice,
-  type ScoreView,
-} from '../../components/common/alphatab-score'
+import { loadAlphaTab } from '../../components/common/alphatab-score'
+import { studioScoreRenderer } from './music-score'
 import { resourceCache, type Observed } from '../../core/resource-cache'
 import { installationAddressOf, readLaneAddons } from './addon-address'
 import { LANE_ADDONS_CACHE_KEY, type LaneAddonsPayload } from './types'
@@ -168,31 +160,7 @@ export function MusicStudio({ route, installationId }: MusicStudioProps) {
             exportWave(bytes, fontWith, signal, options),
           loadScoreArchive: () => import('fflate'),
           score: (bytes: Uint8Array) => engine.importer.ScoreLoader.loadScoreFromBytes(bytes),
-          drawScore: (
-            target: HTMLElement,
-            score: ReturnType<typeof engine.importer.ScoreLoader.loadScoreFromBytes>,
-            track: number,
-            profile: ScoreProfileChoice,
-            onBeat?: (bounds: rendering.BeatBounds) => void,
-            onFragment?: (x: number, y: number) => void,
-            view?: ScoreView,
-          ) => {
-            const bars = new Map<number, { x: number; y: number; w: number; h: number }>()
-            const svg = renderScoreToSvgChunks(
-              engine,
-              score,
-              measureScoreRenderWidth(target),
-              profile,
-              resolveAlphaTabThemePalette(target),
-              track,
-              (index, box) => bars.set(index, box),
-              onBeat,
-              onFragment,
-              view,
-            )
-            target.innerHTML = sanitizeHtml(svg.join(''))
-            return bars
-          },
+          drawScore: studioScoreRenderer(engine, abort.signal),
           createPlayer: (listener: Listener) => new MusicPlayer(listener, fontWith),
         })
       })

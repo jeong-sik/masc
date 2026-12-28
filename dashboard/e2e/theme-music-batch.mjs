@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
+import { expect } from 'playwright/test'
 import * as engine from '@coderline/alphatab'
 import { unzipSync } from 'fflate'
 import { gpBinaryFixture } from '../../tools/alphatex/test/gp-binary-fixture.mjs'
@@ -18,11 +19,12 @@ async function download(page, button) {
 
 // Exercise the actual Music bridge and ZIP reader. All inputs are local
 // fixtures. The open Studio project and its revision must stay unchanged.
-export async function checkBatch(page, app, directory, source) {
+export async function checkBatch(page, app, directory, { id, source }) {
   const el = name => app.locator('[data-el="' + name + '"]')
   const ui = name => app.locator('[data-batch="' + name + '"]')
-  const options = () => el('library').inputValue()
-  const before = await options()
+  // The import dialog can close before the refreshed project list arrives.
+  const library = el('library')
+  await expect(library).toHaveValue(id)
   const original = Buffer.from(source.data, 'base64')
   const one = '\\title "Batch" \\track "Guitar" \\instrument 25 :1 0.1'
   const folder = await mkdtemp(join(tmpdir(), 'studio-scores-'))
@@ -78,7 +80,7 @@ export async function checkBatch(page, app, directory, source) {
     assert(await panel.evaluate(node => node.scrollWidth <= node.clientWidth))
     await panel.screenshot({ path: join(directory, 'phone-music-batch.png') })
     await ui('close').click()
-    assert.equal(await options(), before)
+    assert.equal(await library.inputValue(), id)
     assert(await el('save').isDisabled())
     console.info('Music batch reopens GP and MXL, keeps attachments and isolates failures', { titles, rows: report.results.length })
   } finally {

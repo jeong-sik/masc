@@ -150,7 +150,7 @@ async function studioSession(parent, { prefix, url, serveScore, directory }, exe
     assert.equal(imports[0].name, 'Single.gp')
     assert(!JSON.stringify(imports[0]).includes('12----------'))
     assert.deepEqual(song.tracks.flatMap(t => t.notes.map(note => note.pitch)), [77])
-    await checkBatch(page, app, directory, song.source)
+    await checkBatch(page, app, directory, song)
     assert.equal(imports.length, 1)
     await el('fileMenu').locator('summary').click()
     await el('exportWave').click()

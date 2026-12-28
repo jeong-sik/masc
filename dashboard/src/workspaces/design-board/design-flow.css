@@ -19,6 +19,10 @@
   font-size: var(--fs-16);
 }
 
+.db-flow-narrow {
+  display: none;
+}
+
 .db-flow-row {
   display: flex;
   gap: var(--sp-2);
@@ -202,12 +206,26 @@
 
   .db-flow > header {
     flex-wrap: nowrap;
-    overflow-x: auto;
     white-space: nowrap;
+    gap: var(--sp-1);
   }
 
-  .db-flow > header > * {
-    flex: none;
+  .db-flow > header :is(h1, span) {
+    display: none;
+  }
+
+  .db-flow-narrow {
+    display: inline;
+  }
+
+  .db-flow > header > :is(.db-key, select) {
+    padding-inline: var(--sp-2);
+  }
+
+  .db-flow > header select {
+    flex: 1;
+    min-width: 0;
+    max-width: none;
   }
 
   .db-flow > header,

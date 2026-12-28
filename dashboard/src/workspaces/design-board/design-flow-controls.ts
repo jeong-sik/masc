@@ -79,7 +79,7 @@ export function onPage(doc: Document, page: string): FlowControl[] {
     const shown = displayed(node)
     if (!shown) return []
     const { element, box, also } = shown
-    const label = node.getAttribute('aria-label')?.trim() || element.innerText?.trim() || node.id || `요소 ${index + 1}`
+    const label = node.getAttribute('aria-label')?.trim() || element.innerText?.trim() || node.id.trim() || `요소 ${index + 1}`
     const target: FlowTarget = node.id.trim() && ids.get(node.id) === 1
       ? { kind: 'id', id: node.id } : { kind: 'control', index, page }
     return [{ target, label, box, also, action: choice }]

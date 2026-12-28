@@ -102,6 +102,7 @@ export async function checkGpCursor(page, app, directory) {
   try { assert(await controls.evaluate(el => el.isConnected && !el.closest('[hidden]'))) }
   finally { await controls.dispose() }
   await checkTrackScroll(page, pick, directory)
+  await checkTabJump(editor, pick, directory)
   await pick('paper').press('Escape')
   assert.equal(await pick('paper').getAttribute('data-selected'), 'false')
   assert(await pick('undo').isDisabled())
@@ -110,6 +111,46 @@ export async function checkGpCursor(page, app, directory) {
   assert((await readFile(await file.path())).equals(original.buffer))
   await pick('close').click()
   await editor.waitFor({ state: 'detached' })
+}
+
+// Use the dashboard bridge, including its sanitizer. A distant measure must
+// be selectable before the browser has any glyphs for its row.
+async function checkTabJump(editor, pick, directory) {
+  const paper = pick('paper')
+  await editor.locator('[data-panel=view]').click()
+  await editor.locator('[data-view=layout]').selectOption('2')
+  await pick('profile').selectOption('tab')
+  const start = await paper.evaluate(root => {
+    const frames = [...root.querySelectorAll(':scope > svg')]
+    return { systems: frames.length, painted: frames.filter(el => el.childElementCount).length,
+      height: root.scrollHeight, viewport: root.clientHeight }
+  })
+  assert(start.painted > 0 && start.painted < start.systems, JSON.stringify(start))
+  const first = await paper.locator('svg text').first().elementHandle()
+  try {
+    for (const bar of [measures, 1]) {
+      await pick('bar').fill(String(bar))
+      await pick('bar').press('Tab')
+      const reading = await paper.evaluate(async root => {
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+        const area = root.getBoundingClientRect()
+        const selected = root.querySelector('.ms-gp-selected-bar').getBoundingClientRect()
+        const visible = [...root.querySelectorAll('svg text')].some(text => {
+          const digit = text.getBoundingClientRect()
+          const x = digit.x + digit.width / 2, y = digit.y + digit.height / 2
+          return text.textContent === '0' && x >= area.left && x <= area.right && y >= area.top && y <= area.bottom &&
+            x >= selected.left && x <= selected.right && y >= selected.top && y <= selected.bottom
+        })
+        return { visible, top: root.scrollTop, height: root.scrollHeight }
+      })
+      console.info('TAB_JUMP', JSON.stringify({ ...start, bar, reading }))
+      assert.equal(await editor.locator('[data-transport=bar]').innerText(), bar + '/' + measures)
+      assert(reading.visible)
+      assert.equal(reading.height, start.height)
+      if (bar === measures) await paper.screenshot({ path: join(directory, 'desktop-gp-tab-end.png') })
+    }
+    assert(await first.evaluate(node => node.isConnected))
+  } finally { await first.dispose() }
 }
 
 async function checkTrackScroll(page, pick, directory) {

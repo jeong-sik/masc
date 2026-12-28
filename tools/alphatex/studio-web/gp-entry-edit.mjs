@@ -1,7 +1,7 @@
 import { ordinaryRests, writtenCapacity } from './gp-capacity.mjs'
 import { editPitch } from './gp-pitches.mjs'
 import { durations, editBeat, editMeasure, rhythmicValue } from './gp-rhythm.mjs'
-import { gpPlace, gpTree, integer } from './gp-tree.mjs'
+import { gpPlace, integer } from './gp-tree.mjs'
 import { writtenInstrument } from './gp-transpose-instrument.mjs'
 import { quarterLength } from './musicxml-note.mjs'
 import { ticksPerQuarter } from '../score-performance.mjs'
@@ -132,9 +132,6 @@ export function putPitch(current, pos, input, replace = false) {
     move: { note: where.note },
     change(draft, original) {
       const verifyMeasure = append ? editMeasure(pos.bar - 1, 'insert')(draft, original) : null
-      // editMeasure keeps the old master list to verify the count. Read
-      // fresh GPIF links to address the new measure in this same draft.
-      if (append) draft = gpTree(draft.doc)
       for (const step of prepare) step(draft, original)
       const verifyPitch = write(draft, original)
       return reopened => {

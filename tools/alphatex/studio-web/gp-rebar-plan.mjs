@@ -14,7 +14,7 @@ const model = ({ duration, dots = 0, numerator = 1, denominator = 1 }) => ({
 
 // The model inserts an unwritten quarter in an empty voice. Keep explicit
 // rests, including a whole rest whose length is the original time signature.
-function readBar(tree, score, pos, sources, zone) {
+function readBar(tree, score, pos, sources, zone, graceType) {
   const { bar, measure, line, master } = gpPlace(tree, score, pos)
   const meter = writtenCapacity(score, pos)
   if (!measure || !bar || meter.status === 'invalid' || meter.status === 'free' || meter.status === 'simile')
@@ -26,6 +26,7 @@ function readBar(tree, score, pos, sources, zone) {
   const voice = bar.voices[pos.voice]
   const beats = !voice || voice.isEmpty ? [] : voice.beats
   if (ids.length !== beats.length) problem({ pos }, '파일과 악보의 박 수가 다릅니다.')
+  let ornaments = []
   for (const [i, beat] of beats.entries()) {
     const id = ids[i], pulse = tree.row('Beats', id)
     const heads = refs(pulse, 'Notes').filter(n => n !== '-1').map(n => tree.row('Notes', n))
@@ -34,12 +35,25 @@ function readBar(tree, score, pos, sources, zone) {
     if (!rhythm || heads.length !== beat.notes.length || fileReference(pulse, one(pulse, 'Rhythm')) || fileReference(rhythm))
       problem(source, '박의 음표와 길이를 확인할 수 없습니다.')
     checkRhythm(source)
-    if (beat.graceType) problem(source, '앞꾸밈음과 본음이 있는 박을 먼저 정리하세요.')
+    const mark = one(pulse, 'GraceNotes')
+    if (mark || beat.graceType) {
+      if (!mark || !['BeforeBeat', 'OnBeat'].includes(mark.textContent) ||
+          beat.graceType !== graceType[mark.textContent] || !beat.notes.length)
+        problem(source, '박 앞이나 박 위에 붙인 꾸밈음을 확인하세요.')
+      if (ornaments.length && beat.graceType !== ornaments[0].beat.graceType)
+        problem(source, '연속된 꾸밈음의 위치를 박 앞이나 박 위로 통일하세요.')
+      ornaments.push(source)
+    } else if (ornaments.length) {
+      if (!beat.notes.length) problem(source, '꾸밈음 뒤에는 본음이 필요합니다.')
+      source.ornaments = ornaments
+      ornaments = []
+    }
     if (beat.isLegatoOrigin || beat.isLegatoDestination || one(pulse, 'Legato'))
       problem(source, '레가토로 연결된 박을 먼저 분리하세요.')
     heads.forEach((head, j) => inspectNote(beat.notes[j], head, source))
     sources.push(source)
   }
+  if (ornaments.length) problem(ornaments[0], '같은 마디에 꾸밈음의 본음을 넣으세요.')
   return { pos, capacity, remaining: capacity, zone, ids, parts: [] }
 }
 
@@ -84,6 +98,13 @@ function place(row, source, amount, entire) {
   const previous = row.parts.at(-1) ?? source.parts.at(-1)
   const values = keep ? [null] : divide(source, amount, previous?.beat)
   const after = subRational(row.remaining, amount)
+  // The principal beat, not the grace's printed note value, consumes
+  // metrical time. Defer placement until its first fragment has a home.
+  if (source.ornaments && !source.parts.length) for (const grace of source.ornaments) {
+    const part = { source: grace, beat: grace.beat, length: [0n, 1n], index: 0 }
+    row.parts.push(part)
+    grace.parts.push(part)
+  }
   for (const value of values) {
     const beat = value ? model(value) : source.beat
     const part = { source, value, beat, length: lengthOf(beat), index: source.parts.length }
@@ -142,7 +163,7 @@ function checkExtension(tree, sources, first, left, [units, parts], limit) {
     problem(sources[first], '마디 ' + count + '개를 추가하면 악보 읽기 한도를 넘습니다. 음표 길이나 박자표를 확인하세요.')
 }
 
-export function planRebar(tree, score, { track, staff, voice }, first, last, limit) {
+export function planRebar(tree, score, { track, staff, voice }, first, last, limit, graceType) {
   const pos = { track, staff, voice, bar: first, beat: 0, note: 0 }
   const stave = selectedStaff(score, pos)
   integer(voice, 0, 3, '성부')
@@ -154,7 +175,7 @@ export function planRebar(tree, score, { track, staff, voice }, first, last, lim
   let zone = 0, startAt = 0
   for (let bar = first; bar <= last; bar++) {
     if (bar > first && jump(tree, score, bar)) zone++
-    const row = readBar(tree, score, { ...pos, bar }, sources, zone)
+    const row = readBar(tree, score, { ...pos, bar }, sources, zone, graceType)
     // A missing voice is silence in this measure, not an invitation to
     // pull the next phrase forward. Only earlier overflow can fill it.
     if (!row.ids.length) startAt = rows.length + 1
@@ -164,6 +185,7 @@ export function planRebar(tree, score, { track, staff, voice }, first, last, lim
   checkFollowingSimile(tree, staffSlot, last)
   let cursor = 0
   for (const [index, source] of sources.entries()) {
+    if (source.beat.graceType) continue
     cursor = Math.max(cursor, rows[source.pos.bar - first].startAt)
     let left = lengthOf(source.beat)
     if (left[0] <= 0n) problem(source, '길이가 있는 박을 선택하세요.')

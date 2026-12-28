@@ -19,6 +19,7 @@ function drawings(font) {
   const note = glyph(font.NoteQuarterUp, 21, 25, 10)
   const plus = path('M19 16H29M24 11V21'), minus = path('M19 16H29')
   const bar = path('M4 6V26M28 6V26M4 8H28M4 24H28')
+  const insert = path('M3 6V26M15 6V26M3 8H15M3 24H15') + plus
   const repeat = path('M13 5V27') + '<rect x="6" y="4" width="4" height="24"/>' + dot(21, 12) + dot(21, 20)
   const hairpin = path('M28 9L4 16L28 23')
   const slide = path('M11 19L21 13') + glyph(font.NoteheadBlack, 21, 21, 7) + glyph(font.NoteheadBlack, 21, 11, 25)
@@ -45,7 +46,7 @@ function drawings(font) {
     crescendo: hairpin, decrescendo: mirror(hairpin),
     PickStrokeUp: glyph(font.StringsUpBow, 32, 20), PickStrokeDown: glyph(font.StringsDownBow, 32, 20),
     BrushUp: brush, BrushDown: flip(brush), ArpeggioUp: arpeggio, ArpeggioDown: flip(arpeggio),
-    insertBar: bar + path('M11 16H21M16 11V21'), deleteBar: bar + path('M11 16H21'),
+    insertBeforeBar: mirror(insert), insertBar: insert, deleteBar: bar + path('M11 16H21'),
     copyBar: path('M5 21V6H23V10M10 12H28V26H10Z'),
     panelMeasures: glyph(font.TimeSig4, 24, 9) + glyph(font.TimeSig4, 24, 23),
     repeatStart: repeat, repeatEnd: mirror(repeat), doubleBar: path('M13 5V27M19 5V27'),

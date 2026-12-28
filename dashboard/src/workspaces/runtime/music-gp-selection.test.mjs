@@ -48,6 +48,34 @@ function editor({ command, project, player, renderWave, bytes = threeBars } = {}
   return { host, plays, current: () => current, field, pick, action, key, panel }
 }
 
+it('inserts several bars from the measure panel and one from search, landing at the first empty bar', () => {
+  const { host, field, action, pick, key, current, panel } = editor()
+  host.querySelector('[data-panel=measures]').click()
+  field('blankBars').value = '2'
+  action('insertBeforeBar').click()
+  const empty = () => current().tracks[0].staves[0].bars.map(b => b.isEmpty)
+  expect(empty()).toEqual([true, true, false, false, false])
+  expect(pick('bar').value).toBe('1')
+  pick('undo').click()
+  expect(empty()).toEqual([false, false, false])
+  expect(panel.dirty()).toBe(false)
+  pick('redo').click()
+  expect(empty()).toEqual([true, true, false, false, false])
+  pick('undo').click()
+  key('?')
+  const search = host.querySelector('[data-command=search]')
+  search.value = 'insert before measure'
+  search.dispatchEvent(new Event('input'))
+  search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+  expect(empty()).toEqual([true, false, false, false])
+  pick('undo').click()
+  host.querySelector('[data-panel=measures]').click()
+  field('blankBars').value = '2'
+  action('insertBar').click()
+  expect(pick('bar').value).toBe('2')
+  expect(empty()).toEqual([false, true, true, false, false])
+})
+
 it('enters an instrument chord at the selected GP beat, undoes the whole edit and saves only after redo', async () => {
   const command = vi.fn(async () => ({ id: 'saved', title: 'Copy' }))
   const { pick, key, panel, current, plays } = editor({ command })

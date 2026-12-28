@@ -227,9 +227,11 @@ it('clears all ranges and the fret timer on a blank click, blocks edits, then ac
   for (const name of ['Delete', 'Backspace', 'r', 'Insert', '3']) key(name)
   for (const name of ['x', 'd', 'v']) expect(key(name, { ctrlKey: true })).toBe(true)
   key('?')
-  const insert = host.querySelector('[data-command-id=insertBar]')
-  expect(insert.getAttribute('aria-disabled')).toBe('true')
-  insert.click()
+  for (const action of ['insertBar', 'insertBeforeBar']) {
+    const insert = host.querySelector('[data-command-id=' + action + ']')
+    expect(insert.getAttribute('aria-disabled')).toBe('true')
+    insert.click()
+  }
   host.querySelector('[data-command=close]').click()
   expect(panel.dirty()).toBe(false)
   expect(fret()).toBe(0)

@@ -15,6 +15,7 @@ import { interpretationTools } from './gp-interpretation-panel.mjs'
 import { box, button, element, group, number, withNone } from './gp-inspector-fields.mjs'
 import { effects, updateEffects } from './gp-effects-panel.mjs'
 import { durations, editBeat, editMeasure, freeVoice, rhythmicValue } from './gp-rhythm.mjs'
+import { insertActions, insertAtCursor, maxBlankBars } from './gp-insert-actions.mjs'
 import { editPitch, noteAt, tieForward } from './gp-pitches.mjs'
 import { editSimile } from './gp-simile.mjs'
 import { measureRepeats } from './musicxml-repeat.mjs'
@@ -131,7 +132,12 @@ function measureTools({ host, place, pos, apply, engine, score }) {
     ['feel','리듬',withNone(feels)], ['double','겹세로줄']])
   form('구간', 'section', [['label','구간 기호'], ['section','이름']])
   const edit = group(host, '모든 트랙')
-  for (const [action, name] of [['insert','다음에 빈 마디'],['duplicate','마디 복제'],['remove','마디 삭제']])
+  const count = box(edit, 'blankBars', '빈 마디 수', 1)
+  count.min = '1'
+  count.max = String(maxBlankBars)
+  for (const action of insertActions)
+    button(edit, action.id, action.label, () => insertAtCursor(action, pos.bar, apply, number(count)))
+  for (const [action, name] of [['duplicate','마디 복제'],['remove','마디 삭제']])
     button(edit, action + 'Bar', name, () =>
       apply(editMeasure(pos.bar, action), { bar: action === 'remove' ? pos.bar : pos.bar + 1, beat: 0, note: 0 }))
 }

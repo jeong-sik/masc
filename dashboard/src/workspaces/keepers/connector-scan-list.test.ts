@@ -66,15 +66,28 @@ describe('Connector 1-line scan rows and Feed subjects', () => {
     const result = decodeList('atlassian_searchJiraIssuesUsingJql', { issues })
     const view = render(html`<${ConnectorOutput} result=${result} inTimeline=${true}><pre>원문</pre><//>`)
 
-    // Defaults to scan mode with 8 rows and expand control.
+    // Defaults to scan mode with 8 rows, aligned breakdown tones, and focus-preserving expansion.
     expect(view.getByRole('radio', { name: '목록' }).getAttribute('aria-checked')).toBe('true')
     expect(view.container.querySelectorAll('.cr-scan-item')).toHaveLength(8)
+    const breakdownTone = (status: string) =>
+      view.getByRole('button', { name: new RegExp(`“${status}” \\d+건 표로 보기`) }).getAttribute('data-tone')
+    expect(breakdownTone('Closed')).toBe('ok')
+    expect(breakdownTone('Resolved')).toBe('resolved')
+    expect(breakdownTone('In Progress')).toBe('active')
+    expect(breakdownTone('Open')).toBe('quiet')
+    fireEvent.click(view.getByRole('button', { name: '나머지 3건 보기' }))
+    expect(view.container.querySelectorAll('.cr-scan-item')).toHaveLength(11)
+    expect(document.activeElement?.getAttribute('aria-label')).toContain('PK-43222')
+    fireEvent.click(view.getByRole('button', { name: '접기' }))
+    expect(view.container.querySelectorAll('.cr-scan-item')).toHaveLength(8)
+    expect(document.activeElement?.textContent).toBe('나머지 3건 보기')
     fireEvent.click(view.getByRole('button', { name: '나머지 3건 보기' }))
     expect(view.container.querySelectorAll('.cr-scan-item')).toHaveLength(11)
 
-    // Monospace code separation and stripped title prefix.
+    // Monospace code separation, no redundant scope pill on single-project list, and stripped title prefix.
     const firstRow = view.container.querySelector('.cr-scan-item')!
     expect(firstRow.querySelector('.cr-scan-code')?.textContent).toBe('PK-44879')
+    expect(firstRow.querySelector('.cr-scan-scope')).toBeNull()
     expect(firstRow.querySelector('.cr-scan-title')?.textContent).toBe('[BE][Chatbot] planner 모델 교체')
 
     // Distinct issue type marks.
@@ -124,12 +137,14 @@ describe('Connector 1-line scan rows and Feed subjects', () => {
     fireEvent.click(view.getByRole('button', { name: '사진 숨기기' }))
     expect(view.container.querySelector('img.cr-avatar')).toBeNull()
 
-    // Mode switching to cards, table, chart, and back to scan works.
+    // Mode switching to cards, table (with semantic status pills), chart, and back to scan works.
     fireEvent.click(view.getByRole('radio', { name: '카드' }))
     expect(view.container.querySelector('.ca-row')).toBeTruthy()
     expect(view.container.querySelector('.cr-scan-card')).toBeNull()
     fireEvent.click(view.getByRole('radio', { name: '표' }))
-    expect(view.getByRole('table')).toBeTruthy()
+    const table = view.getByRole('table')
+    const tableCats = new Set([...table.querySelectorAll('.cr-status-pill')].map(el => el.getAttribute('data-cat')))
+    expect(tableCats).toEqual(new Set(['done', 'resolved', 'progress', 'open']))
     fireEvent.click(view.getByRole('radio', { name: '차트' }))
     expect(view.container.querySelector('.connector-bars')).toBeTruthy()
     fireEvent.click(view.getByRole('radio', { name: '목록' }))
@@ -150,6 +165,9 @@ describe('Connector 1-line scan rows and Feed subjects', () => {
       return html`<${ConnectorOutput} result=${result} inTimeline=${true}><pre>원문</pre><//>`
     }
     const view = render(output([first, second]))
+    expect([...view.container.querySelectorAll('.cr-scan-scope')].map(el => el.textContent))
+      .toEqual(['example/first', 'example/second'])
+    expect(view.getByRole('button', { name: /example\/first · #12 · First repository.*여기서 보기/ })).toBeTruthy()
     fireEvent.click(view.getByRole('button', { name: /First repository.*여기서 보기/ }))
     view.rerender(output([second, first]))
     expect(view.getByRole('button', { name: /First repository.*접기/ }).getAttribute('aria-expanded')).toBe('true')
@@ -157,10 +175,11 @@ describe('Connector 1-line scan rows and Feed subjects', () => {
       .toBe(first.html_url)
     expect(view.getByRole('button', { name: /Second repository.*여기서 보기/ }).getAttribute('aria-expanded')).toBe('false')
 
-    // Filtering now moves the second issue into the first issue's old slot.
+    // Filtering keeps the repository scope badge visible and moves the second issue into the first slot.
     view.rerender(output([first, second]))
     fireEvent.click(view.getByRole('button', { name: 'closed' }))
     expect(view.queryByRole('button', { name: /First repository/ })).toBeNull()
+    expect(view.container.querySelector('.cr-scan-scope')?.textContent).toBe('example/second')
     expect(view.getByRole('button', { name: /Second repository.*여기서 보기/ }).getAttribute('aria-expanded')).toBe('false')
     expect(view.queryByRole('link', { name: /GitHub에서 열기/ })).toBeNull()
     fireEvent.click(view.getByRole('button', { name: '필터 해제' }))
@@ -185,11 +204,17 @@ describe('Connector 1-line scan rows and Feed subjects', () => {
         additions: 289, deletions: 194, head: { ref: 'feat/settings' }, base: { ref: 'main' },
         html_url: 'https://github.com/jeong-sik/masc/pull/64072', user: { login: 'jeong-sik' },
       },
+      {
+        number: 64099, title: 'chore: superseded experiment', state: 'closed', merged: false,
+        additions: 12, deletions: 8, head: { ref: 'chore/old' }, base: { ref: 'main' },
+        html_url: 'https://github.com/jeong-sik/masc/pull/64099', user: { login: 'jeong-sik' },
+      },
     ]
     const result = decodeList('github_list_pull_requests', prs)
     const view = render(html`<${ConnectorOutput} result=${result} inTimeline=${true}><pre>원문</pre><//>`)
 
     expect(view.getByText('#64186')).toBeTruthy()
+    expect(view.container.querySelector('.cr-scan-scope')).toBeNull()
     expect(view.getByText('+1298')).toBeTruthy()
     expect(view.getByText('−1204')).toBeTruthy()
     const pills = [...view.container.querySelectorAll<HTMLElement>('.cr-status-pill')]
@@ -197,7 +222,16 @@ describe('Connector 1-line scan rows and Feed subjects', () => {
       ['merged', 'merged'],
       ['draft', 'open'],
       ['open', 'open'],
+      ['closed', 'closed'],
     ])
+    expect(pills[3]!.querySelector('[data-icon="CircleX"], svg')).toBeTruthy()
+
+    fireEvent.click(view.getByRole('radio', { name: '표' }))
+    const tableClosed = [...view.getByRole('table').querySelectorAll<HTMLElement>('.cr-status-pill')]
+      .find(el => el.textContent?.trim() === 'closed')
+    expect(tableClosed?.getAttribute('data-cat')).toBe('closed')
+    expect(tableClosed?.getAttribute('title')).toBe('closed')
+    fireEvent.click(view.getByRole('radio', { name: '목록' }))
 
     fireEvent.click(view.getByRole('button', { name: /#64186 .* 여기서 보기/ }))
     const detail = view.container.querySelector<HTMLElement>('.cr-scan-detail')!

@@ -4,6 +4,7 @@ import { tCommon } from '../../lib/copy'
 import { html } from '../../lib/html'
 import { bylines, itemPortrait } from './connector-people'
 import { assigneeIdentity, columnNames, type ConnectorItem, type Dimension } from './connector-model'
+import { statusVisual } from './connector-scan-status'
 
 export type Group = {
   readonly field: Dimension
@@ -99,7 +100,7 @@ function columns(fields: readonly Dimension[], items: readonly ConnectorItem[]):
       id: 'timestamp', header: '시각 (UTC)', width: '12rem', sortable: true, accessor: (item: ConnectorItem) => item.timestamp,
     }] : []),
     ...fields.map(field => ({
-      id: field, header: columnNames[field], width: '8rem', sortable: true,
+      id: field, header: columnNames[field], width: field === 'status' ? '10rem' : '8rem', sortable: true,
       accessor: (item: ConnectorItem) => item.metadata[field],
       ...calendarSort(field, items),
       ...operationSort(field, items),
@@ -107,8 +108,20 @@ function columns(fields: readonly Dimension[], items: readonly ConnectorItem[]):
         sortValue: (item: ConnectorItem) => item.durationMs,
         sortUndefined: 'last' as const,
       }),
-      cell: (item: ConnectorItem) => bylines(item, field) ?? item.metadata[field]
-        ?? html`<span className="dtable-absent">${tCommon('empty')}</span>`,
+      cell: (item: ConnectorItem) => {
+        const people = bylines(item, field)
+        if (people) return people
+        const value = item.metadata[field]
+        if (value === undefined) return html`<span className="dtable-absent">${tCommon('empty')}</span>`
+        if (field === 'status' && (item.kind === 'issue' || item.kind === 'pull_request')) {
+          const visual = statusVisual(item)
+          return html`<span className="cr-status-pill" data-cat=${visual.category} title=${value}>
+            <${visual.icon} size=${13} aria-hidden="true" />
+            <span>${value}</span>
+          </span>`
+        }
+        return value
+      },
     })),
   ]
 }

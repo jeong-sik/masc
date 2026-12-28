@@ -4,28 +4,6 @@
   border: 0;
   border-radius: 0;
 }
-/* Double-framed surface around scannable 1-line lists in Light and Dark themes. */
-.connector-results[data-in-timeline]:has(.cr-scan-card) {
-  background: light-dark(color-mix(in oklch, var(--bg-0) 65%, var(--bg-1)), color-mix(in oklch, var(--bg-0) 55%, var(--bg-1)));
-  border: 1px solid var(--line-1);
-  border-radius: var(--radius-xl);
-  padding: var(--sp-3);
-}
-.connector-results[data-in-timeline]:has(.cr-scan-card) > .connector-controls:first-of-type {
-  margin-block-start: 0;
-}
-.connector-results[data-in-timeline]:has(.cr-scan-card) .cr-scan-controls:last-child {
-  margin-block-end: 0;
-}
-.connector-results[data-in-timeline]:has(.cr-scan-card) .cr-scan-card {
-  background: light-dark(#ffffff, var(--bg-1));
-  border: 1px solid var(--line-1);
-  border-radius: var(--radius-lg);
-}
-:where(:root:has(.ap-shell[data-mobile="true"])) .connector-results[data-in-timeline]:has(.cr-scan-card) {
-  padding: var(--sp-2);
-  border-radius: var(--radius-lg);
-}
 .connector-results[data-in-timeline] :is(.ca-row, .connector-row) {
   padding-inline: 0;
   border-color: var(--ct-rule);
@@ -136,6 +114,7 @@
   position: relative; padding-block: 12px 4px;
 }
 .ct-breakdown [data-tone="merged"] { --tone: var(--source-color); }
+.ct-breakdown [data-tone="resolved"] { --tone: light-dark(oklch(0.33 0.095 206), oklch(0.82 0.11 198)); }
 .ct-breakdown button:not([data-tone]):nth-child(3n+1) { --tone: var(--info-fg); }
 .ct-breakdown button:not([data-tone]):nth-child(3n+2) { --tone: var(--fg-2); }
 .ct-breakdown button {

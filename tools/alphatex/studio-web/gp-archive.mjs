@@ -13,6 +13,7 @@ import { decodeExpression, expressionPath, scoreExpression } from '../score-expr
 import { bindExpression, expressionRows } from './gp-expression.mjs'
 import { GpBinarySource, parseAlphaTex } from './score-formats.mjs'
 import { keepSimileSources } from './gp-simile-links.mjs'
+import { checkPickup } from './gp-pickup.mjs'
 import { hasXmlOpening, sourceHeadings } from './musicxml-header.mjs'
 import { scorePerformance } from '../score-performance.mjs'
 import { exportMidiSource } from '../midi-source.mjs'
@@ -193,6 +194,7 @@ export function openGpArchive(source, { engine, zip, harmony = new Map() }) {
     const next = candidate(xml, { id: serial + 1, modified: Date.now(), views, measureKeys: keys(),
       savedXml: unchanged, input: unchanged ? state.input : undefined,
       choices: harmonyOf(draft), mix: mixOf(draft), diagrams: scaleRows(draft), expression: expressionRows(draft) }, state)
+    checkPickup(state.score, next)
     check?.(next)
     return () => {
       if (state !== initialState) throw new Error('악보가 바뀌었습니다. 변경할 내용을 다시 확인하세요.')

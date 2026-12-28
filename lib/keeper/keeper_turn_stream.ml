@@ -2,17 +2,12 @@ module Events = Keeper_chat_events
 module Bridge = Keeper_chat_agent_core_stream_bridge
 module Calls = Keeper_stream_tool_accum
 module Held_text = Keeper_stream_text_redaction.Scoped
-module Child_journal = Keeper_child_content_journal
-module Task_journal = Keeper_native_task_journal
 
 type t =
   { base_path : string
-  ; keeper_name : string
   ; redact_text : string -> string
   ; held_text : Held_text.t
   ; calls : Calls.t
-  ; child_journal : Child_journal.t
-  ; task_journal : Task_journal.t
   ; stored_attachments : Ids.Execution_id.t -> Agent_core_sha256.t list
   ; publish_event : Events.keeper_chat_event -> unit
   ; mutex : Eio.Mutex.t
@@ -20,15 +15,12 @@ type t =
   ; mutable closed : bool
   }
 
-let create ~base_path ~keeper_name ~source ~redaction ~generation ~stored_attachments ~publish =
+let create ~base_path ~redaction ~generation ~stored_attachments ~publish =
   let redact_text = Keeper_secret_redaction.redact_text redaction in
   { base_path
-  ; keeper_name
   ; redact_text
   ; held_text = Held_text.create redaction
   ; calls = Calls.create ()
-  ; child_journal = Child_journal.create ~base_path ~keeper_name ~source ~redact_text
-  ; task_journal = Task_journal.create ~base_path ~keeper_name ~source ~redact_text
   ; stored_attachments
   ; publish_event = publish
   ; mutex = Eio.Mutex.create ()
@@ -142,18 +134,6 @@ let on_tool_result_ready t ~tool_call_id ~turn ~planned_index ~execution_id ~is_
 ;;
 
 let on_client_report t ~attempt : Keeper_client_event.t -> (unit, string) result = function
-  (* These two have journals of their own, which outlive the stream: they are
-     kept without the lock, and a cancelled turn still keeps them. *)
-  | Child_content observation ->
-    Eio.Cancel.protect (fun () ->
-      Child_journal.observe t.child_journal ~attempt observation
-      |> Child_journal.report ~keeper_name:t.keeper_name);
-    Ok ()
-  | Native_task bound ->
-    Eio.Cancel.protect (fun () ->
-      Task_journal.observe t.task_journal ~attempt bound
-      |> Task_journal.report ~keeper_name:t.keeper_name);
-    Ok ()
   | Provider_retry retry ->
     publish t (Events.Provider_retry_observed { attempt; retry });
     Ok ()

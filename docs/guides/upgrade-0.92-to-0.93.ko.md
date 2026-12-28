@@ -87,6 +87,7 @@ grep -rnE \
   -e '(goals/confirmation|goalConfirmation)' \
   -e '(keeper-memory-health|[kK]eeperMemoryHealth)' \
   -e '(selfChatGuid|self_chat_guid|gate/connector/status|fusionSeats)' \
+  -e '(keepers/[^/]+/(native-tasks|child-content)|keeper_(native_tasks|child_content)_appended)' \
   -e '(inputJson|outputExcerpt|PatchbayCheckRun|VerificationToolObservation)' \
   -e '(attached-tools|masc_operator_snapshot|masc_operator_digest|withheld_change_count)' \
   -e 'transition[_-]audit|decision_audit|schedule_runner' \
@@ -104,6 +105,11 @@ grep -rnE \
 `NOT_LOOKED_UP`이면 아직 조회하지 않았습니다. `UNREADABLE`이면 `reason`을 확인합니다.
 `GET /api/v1/gate/connector/status?name=imessage`에서는 `self_chat_guid` 대신 `self_chat`을 읽습니다.
 이 응답의 상태 이름은 소문자입니다. 설정을 읽는 `GateConnectorImessageConfig.selfChatGuid`는 남아 있습니다.
+
+**`GET /api/v1/keepers/<이름>/native-tasks/…`와 `…/child-content/…`가 없어집니다.** 새 기록을 알리던 사건
+`keeper_native_tasks_appended`와 `keeper_child_content_appended`도 함께 없어집니다. Claude Code Keeper의 하위 에이전트가
+한 말과 상태를 따로 적던 기록을 0.93.0은 남기지 않습니다. 대신할 주소는 없습니다. 하위 에이전트가 쓴 도구는 전처럼 그
+턴에서 봅니다.
 
 **패널에서 쓰는 모델은 패치에서 찾습니다** (#63588).
 `ModelOrder.fusionSeats`를 요청하던 쿼리에서 이 필드를 뺍니다.

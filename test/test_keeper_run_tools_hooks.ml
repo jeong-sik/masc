@@ -15,8 +15,7 @@ let with_temp_base_path f =
 let on_tool_result f = function
   | Masc.Keeper_client_event.Tool_result { block_index; tool_call_id; execution_id } ->
     f ~block_index ~tool_call_id ~execution_id
-  | Provider_retry _ | Child_content _ | Native_task _ | Native_tool_progress _
-  | Native_tool_completion _ -> fail "receipts report only tool results"
+  | Provider_retry _ | Native_tool_progress _ | Native_tool_completion _ -> fail "receipts report only tool results"
 ;;
 
 let sample_repo =

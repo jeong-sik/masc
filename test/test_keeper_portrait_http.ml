@@ -1498,11 +1498,7 @@ let test_keeper_reads_are_answered_on_a_worker () =
         "Server_dashboard_http_keeper_trace_reads.handle_raw_trace_get"
       ; "/items", 200, "Server_dashboard_http_keeper_items.handle_get"
       ; "/items?expected_workspace=/elsewhere", 409,
-        "Server_dashboard_http_keeper_items.handle_get"
-      ; "/child-content/receivers", 200,
-        "Server_dashboard_http_keeper_child_content.handle_get"
-      ; "/native-tasks/receivers", 200,
-        "Server_dashboard_http_keeper_native_tasks.handle_get" ])
+        "Server_dashboard_http_keeper_items.handle_get" ])
 
 let () =
   run "Keeper portrait HTTP"

@@ -5448,13 +5448,6 @@
  (modules test_machine_input_history)
  (libraries masc_test_deps masc.machine_input_history mcp_protocol eio_main yojson alcotest unix))
 
-(test
- (name test_runtime_native_tasks)
- (modules test_runtime_native_tasks)
- (libraries alcotest yojson masc.runtime))
-
-(include stanzas/test_native_task_http.inc)
-
 (include stanzas/test_keeper_memory_select.inc)
 
 (include stanzas/test_provider_connection_cache_wiring.inc)

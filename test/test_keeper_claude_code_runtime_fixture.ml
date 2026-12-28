@@ -101,7 +101,6 @@ let child_tool_result =
 
 type fixture_step =
   | Emit of string
-  | Emit_with_input of string
   | Emit_and_read of string
   | Close_transport
   | Pause of float
@@ -159,8 +158,6 @@ let fixture_script ?system_marker ?prompt_marker ?argv_marker ?cwd_marker ?(remo
   List.iter
     (function
       | Emit line -> output_string output ("emit " ^ shell_quote line ^ "\n")
-      | Emit_with_input _ ->
-        invalid_arg "Emit_with_input is unavailable before user_message"
       | Emit_and_read line ->
         output_string output ("emit " ^ shell_quote line ^ "\n");
         output_string output "IFS= read -r ignored_response\n"
@@ -189,11 +186,6 @@ let fixture_script ?system_marker ?prompt_marker ?argv_marker ?cwd_marker ?(remo
   List.iter
     (function
       | Emit line -> output_string output ("emit " ^ shell_quote line ^ "\n")
-      | Emit_with_input line ->
-        let stamp = "import json,sys; frame=json.loads(sys.argv[1]); " ^
-          "frame['user_message_uuid']=json.loads(sys.argv[2])['uuid']; print(json.dumps(frame))" in
-        output_string output ("emit \"$(python3 -c " ^ shell_quote stamp ^ " " ^
-          shell_quote line ^ " \"$user_message\")\"\n")
       | Emit_and_read line ->
         output_string output ("emit " ^ shell_quote line ^ "\n");
         output_string output "IFS= read -r ignored_response\n"

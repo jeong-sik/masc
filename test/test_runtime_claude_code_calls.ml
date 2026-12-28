@@ -128,31 +128,6 @@ let test_child_body_cannot_supply_root_reply () =
                check string "child body cannot satisfy missing root result"
                  "successful turn has no text" detail
            | Error error -> fail (Runtime_claude_error.error_to_string error));
-          let child_bodies = List.filter_map (function
-            | Runtime_claude_stream_event.Child_content_observed
-                {invocation=_; observation_id=_; parent_tool_use_id; parent_occurrence; message_id; model; block; channel; text} ->
-                check bool "no parent witness outside Native_full" true (Option.is_none parent_occurrence);
-                check string "reported child model preserved" "child-model" model;
-                Some (parent_tool_use_id, message_id, block, channel, text)
-            | _ -> None) (List.rev !events) in
-          (match child_bodies with
-           | [(parent, message, Runtime_claude_stream_event.Assistant_block {uuid; ordinal=1},
-               Runtime_claude_stream_event.Text_content, text);
-              (thinking_parent, thinking_message,
-               Runtime_claude_stream_event.Assistant_block {uuid=thinking_uuid; ordinal=2},
-               Runtime_claude_stream_event.Thinking_content, thinking);
-              (empty_parent, empty_message,
-               Runtime_claude_stream_event.Assistant_block {uuid=empty_uuid; ordinal=4},
-               Runtime_claude_stream_event.Text_content, "")] ->
-               List.iter (fun parent -> check string "literal child owner" "parent-agent" parent)
-                 [parent; thinking_parent; empty_parent];
-               List.iter (fun message -> check (option string) "literal child message"
-                   (Some "child-body-message") message) [message; thinking_message; empty_message];
-               List.iter (fun uuid -> check string "literal child envelope" "child-body" uuid)
-                 [uuid; thinking_uuid; empty_uuid];
-               check string "supplied child text preserved" "CHILD_ONLY" text;
-               check string "supplied child reasoning preserved" "CHILD_REASONING" thinking
-           | _ -> fail "child body lost its supplied payload or exact occurrence");
           check bool "no child text leaks through root text event" true
             (List.for_all (function
               | Runtime_claude_stream_event.Text_delta
@@ -688,127 +663,6 @@ let test_distinct_native_calls_are_not_replay () =
             ["native-call-1"; "native-call-2"] calls)
 ;;
 
-let test_task_telemetry_identity_and_counter_validation () =
-  let start = task_wire ~uuid:"valid-start" "task_started" task_start_payload in
-  let progress = task_wire ~uuid:"valid-progress" "task_progress" (task_progress_payload (`Int 0)) in
-  let duplicate_subtype subtype = match Yojson.Safe.from_string start with
-    | `Assoc fields -> Yojson.Safe.to_string (`Assoc (("subtype",`String subtype)::fields))
-    | _ -> fail "object fixture expected" in
-  let blank_identities = List.concat_map (fun key ->
-    List.map (fun blank -> replace_wire_field key (`String blank) start) ["";" \t\n"])
-    ["task_id";"run_id";"uuid";"tool_use_id";"parent_task_id";"session_id"] in
-  let check_frames frames expected =
-    let events = ref [] in
-    with_fixture (List.map (fun frame -> Emit frame) (frames @ [assistant;result])) (fun path ->
-      match run_fixture ~native:Runtime_native_tools.Native_full
-        ~on_stream_event:(fun event -> events := event :: !events) path with
-      | Error error -> fail (Runtime_claude_error.error_to_string error)
-      | Ok turn ->
-          check string "malformed task does not fail root turn" "MASC_CLAUDE_OK" turn.text;
-          check (list string) "only corrected telemetry publishes" expected
-            (task_observations (List.rev !events) |> List.map
-              (fun (o:Runtime_claude_native_work.native_task_observation) -> o.uuid))) in
-  List.iter (fun malformed ->
-    check_frames [parent_tool_assistant;malformed] [];
-    check_frames [parent_tool_assistant;malformed;start] ["valid-start"])
-    (duplicate_subtype "task_started" :: duplicate_subtype "task_progress" :: blank_identities);
-  List.iter (fun value ->
-    let malformed = replace_wire_field "awaited" value start in
-    check_frames [parent_tool_assistant;malformed] [];
-    check_frames [parent_tool_assistant;malformed;
-      replace_wire_field "awaited" (`Bool true) start] ["valid-start"])
-    [`Null;`String "true";`Int 1;`Assoc [];`List []];
-  let ended timestamp = task_wire ~uuid:"valid-end" "task_updated"
-    ["patch", `Assoc ["end_time", `Int timestamp]] in
-  check_frames [parent_tool_assistant;start;ended (-1)] ["valid-start"];
-  check_frames [parent_tool_assistant;start;ended (-1);ended 0]
-    ["valid-start";"valid-end"];
-  List.iter (fun key ->
-    let counts = ["total_tokens",`Int 0;"tool_uses",`Int 0;"duration_ms",`Int 0] in
-    let usage = `Assoc ((key,`Int (-1))::List.remove_assoc key counts) in
-    let malformed_progress = replace_wire_field "usage" usage progress in
-    let terminal = task_wire ~uuid:"valid-terminal" "task_notification"
-      (("usage",`Assoc counts)::task_terminal_payload "completed") in
-    let malformed_terminal = replace_wire_field "usage" usage terminal in
-    check_frames [parent_tool_assistant;start;malformed_progress;malformed_terminal]
-      ["valid-start"];
-    check_frames [parent_tool_assistant;start;malformed_progress;progress;
-      malformed_terminal;terminal] ["valid-start";"valid-progress";"valid-terminal"])
-    ["total_tokens";"tool_uses"]
-;;
-
-let test_task_clock_values_and_replay () =
-  let progress task_id uuid value = task_wire ~task_id ~uuid "task_progress"
-    ["description",`String "clock observation";"usage",`Assoc
-      ["total_tokens",`Int 3;"tool_uses",`Int 2;"duration_ms",value]] in
-  let pause task_id uuid value = task_wire ~task_id ~uuid "task_updated"
-    ["patch",`Assoc ["total_paused_ms",value]] in
-  let terminal task_id uuid value = task_wire ~task_id ~uuid "task_notification"
-    (("usage",`Assoc ["total_tokens",`Int 3;"tool_uses",`Int 2;"duration_ms",value])
-      :: task_terminal_payload "completed") in
-  let check_frames frames expected =
-    let events = ref [] in
-    with_fixture (List.map (fun frame -> Emit frame)
-      (parent_tool_assistant :: agent_launch_result "parent-agent" :: frames
-       @ [assistant;result_with_usage])) (fun path ->
-      match run_fixture ~native:Runtime_native_tools.Native_full
-        ~on_stream_event:(fun event -> events := event :: !events) path with
-      | Error error -> fail (Runtime_claude_error.error_to_string error)
-      | Ok turn ->
-          check string "task clocks preserve root body" "MASC_CLAUDE_OK" turn.text;
-          check string "task clocks preserve root model" "claude-fixture" turn.model;
-          check (option int) "task clocks preserve root usage" (Some 123456)
-            (Option.map (fun (u:Runtime_claude_turn.turn_usage) -> u.input_tokens) turn.usage.turn_total);
-          let actual = task_observations (List.rev !events) |> List.map
-            (fun (o:Runtime_claude_native_work.native_task_observation) ->
-              check string "clock keeps original native owner" "parent-agent" o.owner.call_id;
-              check string "clock keeps original envelope" "parent-assistant" o.owner.call_envelope_uuid;
-              let value = match o.event with
-                | Task_registered _ -> None
-                | Task_patched {total_paused_ms;_} -> total_paused_ms
-                | Task_progress_reported {usage;_}
-                | Task_terminal_reported {usage=Some usage;_} ->
-                    check int "clock does not replace token count" 3 usage.total_tokens;
-                    check int "clock does not replace tool count" 2 usage.tool_uses;
-                    Some usage.duration_ms
-                | Task_terminal_reported {usage=None;_} -> fail "clock usage missing" in
-              o.uuid,(value,o.boundary=Task_terminal_observed)) in
-          check (list (pair string (pair (option int) bool)))
-            "exact signed clock facts, replay and task boundary" expected actual;
-          check int "tasks do not reopen or finish the native call" 1
-            (List.length (List.filter (function Runtime_claude_stream_event.Native_tool_finished _ -> true | _ -> false) !events));
-          check int "only root result finishes the turn" 1
-            (List.length (List.filter (function Runtime_claude_stream_event.Turn_finished _ -> true | _ -> false) !events))) in
-  let cases = [`Int (-1),-1;`Float (-1.),-1;`Int 0,0;`Int 17,17;
-    `Int (-9_007_199_254_740_991),-9_007_199_254_740_991;
-    `Float (-9_007_199_254_740_991.),-9_007_199_254_740_991;
-    `Int 9_007_199_254_740_991,9_007_199_254_740_991] in
-  let frames, expected = List.mapi (fun index (value,clock) ->
-    let task = Printf.sprintf "signed-clock-%d" index in
-    let start = task^"-start" and p = task^"-progress" and u = task^"-pause"
-        and stop = task^"-terminal" in
-    [task_wire ~task_id:task ~uuid:start "task_started" task_start_payload;
-     progress task p value;progress task p value;progress task p (`Int 9);
-     pause task u value;pause task u value;pause task u (`Int 9);
-     terminal task stop value;terminal task stop value;terminal task stop (`Int 9);
-     progress task (task^"-after-terminal") (`Int (-1))],
-    [start,(None,false);p,(Some clock,false);u,(Some clock,false);stop,(Some clock,true)]) cases
-    |> List.split in
-  check_frames (List.concat frames) (List.concat expected);
-  let malformed = [`Int (-9_007_199_254_740_992);`Int 9_007_199_254_740_992;
-    `Float (-0.5);`Float 0.5;`String "-1";`Null] in
-  let frames, expected = List.mapi (fun index invalid ->
-    let task = Printf.sprintf "malformed-clock-%d" index in
-    let start = task^"-start" and p = task^"-progress" and u = task^"-pause"
-        and stop = task^"-terminal" in
-    [task_wire ~task_id:task ~uuid:start "task_started" task_start_payload;
-     progress task p invalid;pause task u invalid;terminal task stop invalid;
-     progress task p (`Int (-1));pause task u (`Int (-1));terminal task stop (`Int (-1))],
-    [start,(None,false);p,(Some (-1),false);u,(Some (-1),false);stop,(Some (-1),true)]) malformed
-    |> List.split in
-  check_frames (List.concat frames) (List.concat expected)
-;;
-
 let suites =
   [ ( "calls and usage"
     , [ test_case "calls sent together run together" `Quick
@@ -834,10 +688,6 @@ let suites =
       ; test_case "the read-only hint follows the declaration" `Quick
             test_read_only_hint_follows_the_declaration
       ; test_case "distinct native starts survive replay suppression" `Quick test_distinct_native_calls_are_not_replay
-      ; test_case "task identities and counters reject malformed telemetry" `Quick
-            test_task_telemetry_identity_and_counter_validation
-      ; test_case "task signed clocks preserve values and UUID replay" `Quick
-            test_task_clock_values_and_replay
       ; test_case "result usage is carried" `Quick test_result_usage_is_carried
       ; test_case "latest request input and result total both travel" `Quick
             test_latest_request_input_and_result_total_both_travel

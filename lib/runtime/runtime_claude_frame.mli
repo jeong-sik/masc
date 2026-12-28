@@ -2,12 +2,6 @@
 
 val agent_retry_fields : string list
 
-type task_frame_kind = Task_start | Task_update | Task_progress | Task_notification
-
-val task_kind : string -> task_frame_kind option
-
-val task_fields : task_frame_kind -> string list
-
 type frame_kind =
   | Frame_control_request
   | Frame_control_response

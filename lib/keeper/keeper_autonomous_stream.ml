@@ -76,8 +76,7 @@ let create ~sw ~base_path ~keeper_name ~turn_ref = Eio.Cancel.protect (fun () ->
         (Events.Run_started {run_id; thread_id = Ag_ui.keeper_thread_id keeper_name})
     | None -> 0 (* No journal or publication exists in this branch. *) in
   let stream =
-    Stream.create ~base_path ~keeper_name
-      ~source:(Keeper_native_task_journal.Autonomous_turn turn_ref) ~redaction
+    Stream.create ~base_path ~redaction
       ~generation:content_generation
       ~stored_attachments:(fun _ -> [])
       ~publish:(publish_to events)

@@ -8,39 +8,6 @@ let agent_retry_fields =
   ]
 ;;
 
-type task_frame_kind = Task_start | Task_update | Task_progress | Task_notification
-
-let task_kind = function
-  | "task_started" -> Some Task_start | "task_updated" -> Some Task_update
-  | "task_progress" -> Some Task_progress | "task_notification" -> Some Task_notification
-  | _ -> None
-;;
-
-let task_fields kind =
-  ["type"; "subtype"; "task_id"; "run_id"; "uuid"; "session_id"]
-  @ match kind with
-    | Task_start -> ["tool_use_id"; "description"; "subagent_type"; "is_backgrounded";
-        "spawn_depth"; "parent_task_id"; "task_type"; "workflow_name"; "prompt";
-        "skip_transcript"; "ambient"; "owned_by_subagent"; "awaited"]
-    | Task_update -> ["patch"]
-    | Task_progress -> ["tool_use_id"; "description"; "subagent_type"; "usage";
-        "last_tool_name"; "summary"; "workflow_progress"]
-    | Task_notification -> ["tool_use_id"; "status"; "reason"; "output_file"; "summary";
-        "usage"; "resource_links"; "handback"; "handback_report"; "skip_transcript"; "ambient"]
-;;
-
-let task_observation_candidate fields =
-  let subtypes = List.filter_map
-    (fun (key,value) -> if key="subtype" then Some value else None) fields in
-  (* Duplicate task discriminators are malformed telemetry too. Every value
-     must identify task telemetry; mixed root/system frames still fail closed. *)
-  let kinds = List.filter_map (function
-    | `String subtype -> task_kind subtype | _ -> None) subtypes in
-  kinds <> [] && List.length kinds = List.length subtypes
-  && List.for_all (fun (key,_) ->
-    List.exists (fun kind -> List.mem key (task_fields kind)) kinds) fields
-;;
-
 (* The retry notice's producer field set: what the strict decoder reads, plus
    the private error text it deliberately drops. This allowlist only decides
    which malformed (duplicate-key) frames reach that decoder instead of
@@ -54,8 +21,8 @@ let api_retry_fields =
 let api_retry_observation_candidate fields =
   let subtypes = List.filter_map
     (fun (key,value) -> if key="subtype" then Some value else None) fields in
-  (* Like task telemetry: every discriminator must name a retry notice, so
-     mixed frames still fail closed at the uniqueness gate. *)
+  (* Every discriminator must name a retry notice, so mixed frames still fail
+     closed at the uniqueness gate. *)
   subtypes <> []
   && List.for_all (function `String "api_retry" -> true | _ -> false) subtypes
   && List.for_all (fun (key,_) -> List.mem key api_retry_fields) fields
@@ -137,8 +104,7 @@ let parse_wire_line line =
                 && List.exists (function "tool_name", `String "Agent" -> true | _ -> false) fields
                 && List.mem_assoc "subagent_type" fields
                 && List.for_all (fun (key,_) -> List.mem key agent_retry_fields) fields)
-          | Frame_system ->
-            task_observation_candidate fields || api_retry_observation_candidate fields
+          | Frame_system -> api_retry_observation_candidate fields
           | Frame_control_request
           | Frame_control_response
           | Frame_control_cancel_request

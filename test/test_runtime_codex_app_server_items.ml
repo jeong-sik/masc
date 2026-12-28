@@ -536,7 +536,7 @@ let test_native_progress_reaches_tui () =
            | Eio.Cancel.Cancelled _ as exn -> raise exn
            | exn -> callback_failures := exn :: !callback_failures)
       | Native_tool_progress _ | Native_tool_completion _ | Provider_retry _
-      | Child_content _ | Native_task _ | Tool_result _ -> () in
+      | Tool_result _ -> () in
     with_fixture
       [init_result; account_chatgpt; thread_result; turn_result;
        output "before-start"; mcp "before-start";

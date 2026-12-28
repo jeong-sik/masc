@@ -367,7 +367,3 @@ let agent_launch_result call_id = replace_wire_field "message"
     "tool_use_id",`String call_id;"content",`String "background launch";"is_error",`Bool false]]])
   native_tool_result
 ;;
-
-let task_observations events = List.filter_map (function
-  | Runtime_claude_stream_event.Native_task_observed observation -> Some observation | _ -> None) events
-;;

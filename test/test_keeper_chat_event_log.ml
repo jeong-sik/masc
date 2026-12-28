@@ -94,7 +94,7 @@ let all_events : E.keeper_chat_event list =
   ; E.Continuation_checkpoint { message = "paused"; request_id = None }
   ; E.Agent_core_stream_connected
   ; E.Provider_retry_observed
-      { attempt = {Runtime_native_tasks.routing_run_id="routing-retry";
+      { attempt = {Runtime_attempt.routing_run_id="routing-retry";
           runtime_id="claude-fixture";lane_attempt_index=1};
         retry = {Runtime_claude_api_retry.observation_id="retry-fixture";
           attempt=1;max_retries=10;retry_delay_ms=615;error_status=None} }
@@ -1796,7 +1796,7 @@ let test_autonomous_turn_journal_is_live_and_replayable () =
         (Masc.Keeper_hooks_agent_core.Runtime_attempt_started
            {runtime_id="codex:late"; lane_attempt_index=2; checkpoint_owner=Runtime_execution.Official_client});
       let late_report event = Masc.Keeper_hooks_agent_core.Client_reported
-        {attempt={Runtime_native_tasks.routing_run_id="late-run"; runtime_id="codex:late"; lane_attempt_index=2};
+        {attempt={Runtime_attempt.routing_run_id="late-run"; runtime_id="codex:late"; lane_attempt_index=2};
          event} in
       Stream.on_tool_stream_observation stream
         (late_report (Native_tool_progress

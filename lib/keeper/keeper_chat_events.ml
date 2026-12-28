@@ -209,7 +209,7 @@ type keeper_chat_event =
   | Continuation_checkpoint of continuation_checkpoint
   | Agent_core_stream_connected
   | Provider_retry_observed of
-      { attempt : Runtime_native_tasks.attempt; retry : Runtime_claude_api_retry.t }
+      { attempt : Runtime_attempt.t; retry : Runtime_claude_api_retry.t }
   | Agent_core_runtime_attempt_started of
       { runtime_id : string option
       ; attempt_index : int option

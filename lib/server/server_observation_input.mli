@@ -8,8 +8,6 @@ type keeper_change =
   | Turn
   | Turn_preview
   | Chat
-  | Native_tasks
-  | Child_content
   | Async_requests
   | Asks
   | Tool_approval_waits

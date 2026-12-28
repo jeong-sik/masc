@@ -4,23 +4,6 @@ type content_block =
 
 type content_channel = Text_content | Thinking_content
 
-type complete_child_content =
-  { invocation : Runtime_claude_input_attribution.ticket
-  ; observation_id : string
-  ; parent_tool_use_id : string
-  ; parent_occurrence : Runtime_claude_native_work.native_agent_parent_witness option
-  ; message_id : string option
-  ; model : string
-  ; block : content_block
-  ; channel : content_channel
-  ; text : string
-  }
-
-type complete_content_scope =
-  | Root_model_content
-  | Child_model_content of { parent_tool_use_id : string; observation_id : string }
-  | Diagnostic_content
-
 type stream_event =
   | Turn_started of
       { turn_id : string
@@ -36,7 +19,6 @@ type stream_event =
       ; block : content_block
       ; text : string
       }
-  | Child_content_observed of complete_child_content
   | Content_block_stopped of { block : content_block; channel : content_channel }
   | Dynamic_tool_started of
       { call_id : string
@@ -50,7 +32,6 @@ type stream_event =
       { identity : Runtime_native_tools.action_identity
       ; progress : Runtime_native_tools.progress
       }
-  | Native_task_observed of Runtime_claude_native_work.native_task_observation
   | Usage_windows_reported of Runtime_provider_usage_window.report
   | Provider_retry_observed of Runtime_claude_api_retry.t
   | Conversation_compacted

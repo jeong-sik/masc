@@ -11,8 +11,8 @@ let can_change_the_reading : Input.t -> bool = function
   | Store Runtime_config -> true
   | Keeper
       { change =
-          ( Phase _ | Composite | Turn | Turn_preview | Chat | Native_tasks
-          | Child_content | Async_requests | Asks
+          ( Phase _ | Composite | Turn | Turn_preview | Chat
+          | Async_requests | Asks
           | Tool_approval_waits | Tool_approval_mode | Event_queue
           | Waiting_inventory _ )
       ; _

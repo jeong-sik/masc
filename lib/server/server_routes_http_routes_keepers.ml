@@ -227,26 +227,6 @@ let add_routes ~sw ~clock router =
              Keeper_shutdown_reconciliation.handle_get state req reqd target)
            request reqd
        | None ->
-       match Server_dashboard_http_keeper_child_content.route path with
-       | Some route ->
-         with_subpath_keeper_or_admin
-           ~scope:Server_auth_context.Private_read
-           ~path
-           ~permission:Server_dashboard_http_keeper_child_content.permission
-           (fun state _agent_name req reqd ->
-             Server_dashboard_http_keeper_child_content.handle_get state req reqd route)
-           request reqd
-       | None ->
-       match Server_dashboard_http_keeper_native_tasks.route path with
-       | Some route ->
-         with_subpath_keeper_or_admin
-           ~scope:Server_auth_context.Private_read
-           ~path
-           ~permission:Server_dashboard_http_keeper_native_tasks.permission
-           (fun state _agent_name req reqd ->
-             Server_dashboard_http_keeper_native_tasks.handle_get state req reqd route)
-           request reqd
-       | None ->
        match Server_dashboard_http_keeper_execution_history.route path with
        | Some route ->
          with_subpath_keeper_or_admin

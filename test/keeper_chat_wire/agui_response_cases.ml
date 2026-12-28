@@ -115,7 +115,7 @@ let turns case : (turn_context -> E.keeper_chat_event list) list =
         @ [ tool_result ~scope:1 ~id:"toolu_ls"
           ; E.Provider_retry_observed
               { attempt =
-                  { Runtime_native_tasks.routing_run_id = "routing-1"
+                  { Runtime_attempt.routing_run_id = "routing-1"
                   ; runtime_id = "claude-fixture"
                   ; lane_attempt_index = 1
                   }

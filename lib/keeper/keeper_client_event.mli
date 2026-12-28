@@ -4,14 +4,6 @@
 type t =
   | Provider_retry of Runtime_claude_api_retry.t
       (** The client's session asks its provider again. *)
-  | Child_content of Keeper_claude_task_binding.child_observation
-      (** The complete body of a native child, or why its parent is unknown. It
-          stays out of the turn's own content and usage. The text is the
-          client's own, with no secret redacted: whoever shows or stores it
-          redacts it first. *)
-  | Native_task of Keeper_claude_task_binding.bound
-      (** A native task, bound to the input that started it. It can arrive
-          after the call that spawned it closed. *)
   | Native_tool_progress of
       { block_index : int
       ; tool_call_id : string option

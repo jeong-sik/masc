@@ -22,8 +22,6 @@ let observations = function
       keeper name [`Keeper_turns; `Keeper_row; `Keeper_runtime_trace]
       @ workspace [`Telemetry; `Shell]
   | Keeper { change = Turn_preview; _ } -> []
-  | Keeper { keeper = name; change = Native_tasks | Child_content } ->
-      keeper name [`Keeper_runtime_trace; `Keeper_sandbox]
   | Keeper { keeper = name; change = Async_requests } ->
       keeper name [`Async_requests]
   (* The Keeper row reads none of these (Keeper_tool_surface_ops.keeper_row_json),

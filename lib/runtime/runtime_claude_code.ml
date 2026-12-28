@@ -182,42 +182,24 @@ let rec await_terminal io ~mcp_session ~tools ~turn_tools ~assistant_usage
           Runtime_claude_stream_event.emit_stream_event on_stream_event (Runtime_claude_stream_event.Turn_started { turn_id = uuid; model }));
         Some model
     in
-    let content_scope = match scope, origin with
-      | (Runtime_claude_frame.Root_response | Runtime_claude_frame.Child_response _), Runtime_claude_frame.Api_error_diagnostic _ -> Runtime_claude_stream_event.Diagnostic_content
-      | Runtime_claude_frame.Root_response, Runtime_claude_frame.Model_response -> Runtime_claude_stream_event.Root_model_content
-      | Runtime_claude_frame.Child_response parent_tool_use_id, Runtime_claude_frame.Model_response ->
-          Runtime_claude_stream_event.Child_model_content {parent_tool_use_id; observation_id=Random_id.hex ~bytes:16} in
+    (* A diagnostic envelope and a child's envelope are not what the root model
+       answered. Only their native tools are read. *)
+    let root_answer = match scope, origin with
+      | Runtime_claude_frame.Root_response, Runtime_claude_frame.Model_response -> true
+      | Runtime_claude_frame.Root_response, Runtime_claude_frame.Api_error_diagnostic _
+      | Runtime_claude_frame.Child_response _, (Runtime_claude_frame.Model_response | Runtime_claude_frame.Api_error_diagnostic _) -> false in
     let texts_rev = ref [] in
     let* () = List.fold_left (fun result (ordinal, block) ->
       let* () = result in
       match block with
-      | Runtime_claude_frame.Assistant_text text ->
-          (match content_scope with
-           | Runtime_claude_stream_event.Diagnostic_content -> Ok ()
-           | Runtime_claude_stream_event.Root_model_content ->
-               texts_rev := text :: !texts_rev;
-               Runtime_claude_partial_stream.complete_partial_text partial_stream ~on_stream_event ~response_emitted
-                 ~channel:Runtime_claude_stream_event.Text_content ~message_id ~uuid ~ordinal text
-           | Runtime_claude_stream_event.Child_model_content {parent_tool_use_id; observation_id} ->
-               let parent_occurrence = Runtime_claude_native_work.root_native_agent_parent native_tool_calls
-                 ~call_id:parent_tool_use_id in
-               Runtime_claude_stream_event.emit_stream_event on_stream_event
-                 (Runtime_claude_stream_event.Child_content_observed {Runtime_claude_stream_event.invocation=native_tool_calls.Runtime_claude_native_work.invocation; observation_id; parent_tool_use_id; parent_occurrence; message_id; model;
-                   block=Runtime_claude_stream_event.Assistant_block {uuid; ordinal}; channel=Runtime_claude_stream_event.Text_content; text});
-               Ok ())
-      | Runtime_claude_frame.Assistant_thinking text ->
-          (match content_scope with
-           | Runtime_claude_stream_event.Diagnostic_content -> Ok ()
-           | Runtime_claude_stream_event.Root_model_content ->
-               Runtime_claude_partial_stream.complete_partial_text partial_stream ~on_stream_event ~response_emitted
-                 ~channel:Runtime_claude_stream_event.Thinking_content ~message_id ~uuid ~ordinal text
-           | Runtime_claude_stream_event.Child_model_content {parent_tool_use_id; observation_id} ->
-               let parent_occurrence = Runtime_claude_native_work.root_native_agent_parent native_tool_calls
-                 ~call_id:parent_tool_use_id in
-               Runtime_claude_stream_event.emit_stream_event on_stream_event
-                 (Runtime_claude_stream_event.Child_content_observed {Runtime_claude_stream_event.invocation=native_tool_calls.Runtime_claude_native_work.invocation; observation_id; parent_tool_use_id; parent_occurrence; message_id; model;
-                   block=Runtime_claude_stream_event.Assistant_block {uuid; ordinal}; channel=Runtime_claude_stream_event.Thinking_content; text});
-               Ok ())
+      | Runtime_claude_frame.Assistant_text text when root_answer ->
+          texts_rev := text :: !texts_rev;
+          Runtime_claude_partial_stream.complete_partial_text partial_stream ~on_stream_event ~response_emitted
+            ~channel:Runtime_claude_stream_event.Text_content ~message_id ~uuid ~ordinal text
+      | Runtime_claude_frame.Assistant_thinking text when root_answer ->
+          Runtime_claude_partial_stream.complete_partial_text partial_stream ~on_stream_event ~response_emitted
+            ~channel:Runtime_claude_stream_event.Thinking_content ~message_id ~uuid ~ordinal text
+      | Runtime_claude_frame.Assistant_text _ | Runtime_claude_frame.Assistant_thinking _ -> Ok ()
       | Runtime_claude_frame.Assistant_native_tool observation ->
           native_tool_attempted := true;
           (match Runtime_claude_native_work.observe_native_start native_tool_calls ~scope ~uuid ~ordinal observation with
@@ -385,8 +367,7 @@ let rec await_terminal io ~mcp_session ~tools ~turn_tools ~assistant_usage
   | Runtime_claude_frame.Frame_system ->
     (* [compact_boundary] is the client's own record that it summarised the
        conversation: what the session held as sent before it is now a
-       summary. Exact task edge kinds have their own observation registry;
-       other system frames remain informational. *)
+       summary. Other system frames remain informational. *)
     let* subtype = optional_string "system message" "subtype" fields in
     (match subtype with
      | Some "init" -> warn_unconnected_mcp_servers fields
@@ -395,10 +376,6 @@ let rec await_terminal io ~mcp_session ~tools ~turn_tools ~assistant_usage
          (match Runtime_claude_api_retry.decode ~expected_session_id (`Assoc fields) with
           | Ok (Some retry) -> Runtime_claude_stream_event.emit_stream_event on_stream_event (Runtime_claude_stream_event.Provider_retry_observed retry)
           | Ok None | Error _ -> ())
-     | Some value when Option.is_some (Runtime_claude_frame.task_kind value) ->
-         Option.iter (fun observation ->
-           Runtime_claude_stream_event.emit_stream_event on_stream_event (Runtime_claude_stream_event.Native_task_observed observation))
-           (Runtime_claude_native_work.project_native_task native_tool_calls ~expected_session_id fields)
      | Some _ | None -> ());
     await_terminal
       io ~mcp_session ~tools ~turn_tools ~assistant_usage ~expected_session_id
@@ -574,9 +551,8 @@ let run_protocol io ~native_posture ~dynamic_tools ~subscription ~session_mode ~
       ~api_error_cause:None
       ~assistant_model:None
       ~assistant_texts:[]
-      ~native_tool_calls:{Runtime_claude_native_work.invocation=Input_attribution.ticket input_observer.Runtime_claude_partial_stream.input_state;
-        calls=Hashtbl.create 8;progress_uuids=Hashtbl.create 8;
-        retry_bindings=Hashtbl.create 8;task_runs=Hashtbl.create 8;native_posture}
+      ~native_tool_calls:{Runtime_claude_native_work.calls=Hashtbl.create 8;progress_uuids=Hashtbl.create 8;
+        retry_bindings=Hashtbl.create 8;native_posture}
       ~native_tool_attempted:(ref false)
       ~on_terminal_received
       ~on_turn_started
@@ -849,10 +825,10 @@ let recording_usage ~account on_stream_event =
       (match event with
        | Runtime_claude_stream_event.Usage_windows_reported report ->
          Runtime_provider_usage_window.record ~scope ~observed_at:(Time_compat.now ()) report
-       | Turn_started _ | Text_delta _ | Thinking_delta _ | Child_content_observed _
+       | Turn_started _ | Text_delta _ | Thinking_delta _
        | Content_block_stopped _ | Dynamic_tool_started _ | Dynamic_tool_finished _
        | Native_tool_started _ | Native_tool_finished _ | Native_tool_progress _
-       | Native_task_observed _ | Provider_retry_observed _ | Conversation_compacted
+       | Provider_retry_observed _ | Conversation_compacted
        | Usage_reported _ | Turn_finished _ -> ());
       Option.iter (fun observe -> observe event) on_stream_event)
 ;;

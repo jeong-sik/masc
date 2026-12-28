@@ -89,7 +89,7 @@ type tool_stream_observation =
       ; tool_source_map : Agent_core.Hooks.admitted_tool_source_map
       }
   | Client_reported of
-      { attempt : Runtime_native_tasks.attempt
+      { attempt : Runtime_attempt.t
       ; event : Keeper_client_event.t
       }
   | Turn_closed_without_sources of { turn : int }

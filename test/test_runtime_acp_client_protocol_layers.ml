@@ -577,8 +577,7 @@ let test_layer4_stream_projection_sse_framing_native_tools_and_zero_usage () =
         | Keeper_client_event.Native_tool_completion { block_index; tool_call_id; completion } ->
           native_completions_rev :=
             (block_index, tool_call_id, completion) :: !native_completions_rev
-        | Provider_retry _ | Child_content _ | Native_task _ | Native_tool_progress _
-        | Tool_result _ -> ())
+        | Provider_retry _ | Native_tool_progress _ | Tool_result _ -> ())
       ~on_usage_report:(fun report -> usage_reports_rev := report :: !usage_reports_rev)
       ~on_event:(fun ev -> events_rev := ev :: !events_rev)
       ~driver:Runtime_acp_driver.Antigravity
@@ -844,8 +843,7 @@ let test_anonymous_native_tool_oneshot_closes_and_empty_id_mcp_does_not_steal ()
         | Keeper_client_event.Native_tool_completion { block_index; tool_call_id; completion } ->
           native_completions_rev :=
             (block_index, tool_call_id, completion) :: !native_completions_rev
-        | Provider_retry _ | Child_content _ | Native_task _ | Native_tool_progress _
-        | Tool_result _ -> ())
+        | Provider_retry _ | Native_tool_progress _ | Tool_result _ -> ())
       ~on_event:(fun ev -> events_rev := ev :: !events_rev)
       ~driver:Runtime_acp_driver.Antigravity
       ~mcp_server_name:(bridge_name_of Runtime_acp_driver.Antigravity)
@@ -970,8 +968,8 @@ let hear_native_call ~on_block =
         | Keeper_client_event.Native_tool_completion
             { tool_call_id = Some "native"; completion; block_index = _ } ->
           hear (Runtime_native_tools.completion_to_json completion |> Yojson.Safe.to_string)
-        | Native_tool_completion _ | Provider_retry _ | Child_content _ | Native_task _
-        | Native_tool_progress _ | Tool_result _ -> ())
+        | Native_tool_completion _ | Provider_retry _ | Native_tool_progress _
+        | Tool_result _ -> ())
       ~on_event:(fun event ->
         on_block event;
         match[@warning "-4"] event with
@@ -1431,8 +1429,7 @@ for line in sys.stdin:
       ~on_effect_attempted:(fun () -> incr none_fenced)
       ~on_client_event:(function
         | Keeper_client_event.Native_tool_completion _ -> incr escalated_native_completions
-        | Provider_retry _ | Child_content _ | Native_task _ | Native_tool_progress _
-        | Tool_result _ -> ())
+        | Provider_retry _ | Native_tool_progress _ | Tool_result _ -> ())
       ~driver:Antigravity
       ~mcp_server_name:(bridge_name_of Runtime_acp_driver.Antigravity)
       ~model:"gemini-4-neon-medium"

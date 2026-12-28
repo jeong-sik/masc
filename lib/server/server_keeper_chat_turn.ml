@@ -546,9 +546,7 @@ let process_single_turn ~batch_binding ~user_row_origin ~submission ~state ~cloc
       ~surface:submission.surface ~conversation_id:submission.conversation_id
   in
   let stream =
-    Keeper_turn_stream.create ~base_path ~keeper_name
-      ~source:(Keeper_native_task_journal.Operation submission.operation_id) ~redaction
-      ~generation
+    Keeper_turn_stream.create ~base_path ~redaction ~generation
       ~stored_attachments:(fun execution_id ->
         tool_result_attachment_ids ~dated_store_root:(Workspace.dated_store_root config)
           ~keeper_name ~execution_id)

@@ -67,7 +67,7 @@ let attempt_started ~lane_attempt_index =
 let client_reported event =
   H.Client_reported
     { attempt =
-        { Runtime_native_tasks.routing_run_id = "loop-projection-run"
+        { Runtime_attempt.routing_run_id = "loop-projection-run"
         ; runtime_id = "fixture.runtime"
         ; lane_attempt_index = 0
         }

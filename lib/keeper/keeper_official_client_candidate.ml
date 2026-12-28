@@ -63,7 +63,7 @@ type turn =
        (Keeper_official_client_host.host_stop option, Agent_core.Error.t) result)
         option
   ; on_client_event :
-      (attempt:Runtime_native_tasks.attempt -> Keeper_client_event.t -> unit) option
+      (attempt:Runtime_attempt.t -> Keeper_client_event.t -> unit) option
   ; on_usage_report : (Keeper_client_usage_report.t -> unit) option
   }
 
@@ -101,7 +101,7 @@ let client_events turn candidate =
     (fun observe ->
        observe
          ~attempt:
-           { Runtime_native_tasks.routing_run_id = candidate.routing_run_id
+           { Runtime_attempt.routing_run_id = candidate.routing_run_id
            ; runtime_id = runtime_id candidate
            ; lane_attempt_index = candidate.lane_attempt_index
            })

@@ -149,10 +149,9 @@ let partial_stream_event ~expected_session_id ~stream_started ~response_emitted
 ;;
 
 (* A partial frame stamped with a child's [parent_tool_use_id] carries that
-   child's model output. The complete [Child_response] envelope publishes the
-   same body once as [Child_content_observed]; the partial copy must not open,
-   extend, or close root blocks, nor count as root response evidence. Frames
-   without the field keep the root reading this parser has always given them. *)
+   child's model output. It must not open, extend, or close root blocks, nor
+   count as root response evidence. Frames without the field keep the root
+   reading this parser has always given them. *)
 let partial_stream_scope fields =
   match List.assoc_opt "parent_tool_use_id" fields with
   | None -> Ok Runtime_claude_frame.Root_response

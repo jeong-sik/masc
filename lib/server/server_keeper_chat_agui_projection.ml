@@ -330,7 +330,7 @@ let project_event ?base_path ~seq ~timestamp ~redact_text state event =
   | Provider_retry_observed { attempt; retry } ->
       let state, closed = close_open_items ~timestamp state in
       state, closed @ [ custom ~timestamp state Keeper_chat_wire_t.Keeper_provider_retry
-        (`Assoc ["attempt", Runtime_native_tasks.attempt_to_json attempt;
+        (`Assoc ["attempt", Runtime_attempt.to_json attempt;
                  "retry", Runtime_claude_api_retry.to_json retry]) ]
   | Agent_core_stream_message_start { content_generation; stream_scope; provider_message_id; model; usage } ->
       let value =

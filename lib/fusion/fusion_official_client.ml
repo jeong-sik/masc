@@ -740,14 +740,12 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool)
                 claude_spend := Some (claude_usage usage)
               | Runtime_claude_stream_event.Conversation_compacted | Runtime_claude_stream_event.Turn_started _
               | Runtime_claude_stream_event.Text_delta _ | Runtime_claude_stream_event.Thinking_delta _
-              | Runtime_claude_stream_event.Child_content_observed _
               | Runtime_claude_stream_event.Content_block_stopped _
               | Runtime_claude_stream_event.Dynamic_tool_started _
               | Runtime_claude_stream_event.Dynamic_tool_finished _
               | Runtime_claude_stream_event.Native_tool_started _
               | Runtime_claude_stream_event.Native_tool_finished _
               | Runtime_claude_stream_event.Native_tool_progress _
-              | Runtime_claude_stream_event.Native_task_observed _
               | Runtime_claude_stream_event.Usage_windows_reported _
               | Runtime_claude_stream_event.Provider_retry_observed _ | Runtime_claude_stream_event.Turn_finished _ -> ())
             ~admitted_subscription

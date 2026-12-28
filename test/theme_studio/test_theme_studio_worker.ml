@@ -99,9 +99,15 @@ let replay state =
   let usage = Some { Exact.input_tokens = 100; output_tokens = 40 } in
   let settled = Exact.final_to_json (Exact.Call_final
       (Exact.Answered {output = unwrap (validate colours); slot = "fixture"; usage})) in
+  run state (fun client ->
+      (* A rejected first observation also ends the recovery window. *)
+      error client "lane_observe" (observation ["sources", `List []]);
+      no_requests "a rejected first binding blocks replay" client;
+      deliver ~accepted:false client id settled);
   let published = run state (fun client ->
       let owner = "reopened" in
-      ignore (observe ~owner client);
+      (* The initial host walk can finish before the first lane_observe. *)
+      refused client "new" (design "새 요청");
       check "the pending request survived a restart" true (pending = one (requests client));
       deliver ~accepted:false client "unknown" settled;
       deliver client id settled;
@@ -121,6 +127,9 @@ let replay state =
       equal "the subject matches the palette" (get "id" colours) (`String row.subject_id);
       row) in
   run state @@ fun client ->
+  let unavailable = page_reader client (`String "lagoon") in
+  equal "no gallery before the binding" (`String "palette_unavailable") (get "kind" unavailable);
+  no_requests "published results do not call the model on restart" client;
   ignore (observe client);
   Alcotest.(check string) "settled action replays without calling the model" id (submit client key brief);
   refused client key (design "different");
@@ -269,8 +278,8 @@ let failed_write state =
       check_status (observe client) ~state:"pending" ~pending:1 ~total:0 ~reason:`Null);
   fixture "DROP TRIGGER fail_delivery";
   run state @@ fun client ->
-  ignore (observe client);
   Alcotest.(check string) "failed publication left its original request" request (one (requests client)).request_id;
+  ignore (observe client);
   deliver client request output;
   check_status (observe client) ~state:"published" ~pending:0 ~total:1 ~reason:`Null
 

@@ -13,7 +13,10 @@ let options_of_args = function
       Ok { state; package }
   | _ -> Error usage
 
-type binding = Unbound | Active of Wire.context | Inactive of Wire.context
+(* The host can list and settle durable requests before the first observation
+   on restart. It has already opened this installation's own state directory.
+   Creating new work and reading the gallery require a valid observation. *)
+type binding = Recovering | Active of Wire.context | Inactive of Wire.context option
 
 type worker = {
   catalog : Catalog.t;
@@ -29,8 +32,10 @@ let observe worker frame args =
   (* A malformed replacement cannot retain the previous permission to
      deliver work. The first valid binding pins the connection's identity. *)
   let pinned = match worker.binding with
-    | Unbound -> None
-    | Active old | Inactive old -> worker.binding <- Inactive old; Some old in
+    | Recovering -> None
+    | Inactive old -> old
+    | Active old -> Some old in
+  worker.binding <- Inactive pinned;
   let* ((instance_id, _) as target) = Argument_shape.read Wire.observe "observation" args in
   let* () = match pinned with
     | Some old when old <> target -> Error "the worker belongs to another incarnation"
@@ -42,7 +47,7 @@ let observe worker frame args =
 
 let act worker frame args =
   match Argument_shape.read Wire.act "action" args, worker.binding with
-  | Error _, (Unbound | Inactive _ | Active _) ->
+  | Error _, (Recovering | Inactive _ | Active _) ->
       Wire.refused Not_attempted "invalid compose action or brief"
   | Ok (target, action_id, brief), Active ((instance_id, _) as current) when target = current ->
       let transfer, result = Catalog.compose worker.catalog ~now:(worker.now ()) ~action_id ~brief in
@@ -53,29 +58,30 @@ let act worker frame args =
            match Wire.observation frame ~instance_id (Wire.confirmed transfer id) view with
            | Ok reply -> reply
            | Error detail -> Wire.refused Completed detail)
-  | Ok _, (Unbound | Inactive _ | Active _) ->
+  | Ok _, (Recovering | Inactive _ | Active _) ->
       Wire.refused Not_attempted "compose requires this worker's operator binding"
 
 let listing worker frame args =
   let* after = Argument_shape.read Wire.listing "requests" args in
   let* waiting = match worker.binding with
-    | Unbound | Inactive _ -> Ok []
-    | Active _ -> Catalog.requests worker.catalog ~after |> Result.map_error unavailable in
+    | Inactive _ -> Ok []
+    | Recovering | Active _ -> Catalog.requests worker.catalog ~after |> Result.map_error unavailable in
   Wire.requests frame waiting
 
 let delivery worker args =
   let* request_id, result = Argument_shape.read Wire.delivery "delivery" args in
   let* accepted = match worker.binding with
-    | Unbound | Inactive _ -> Ok false
-    | Active _ -> Catalog.deliver worker.catalog ~now:(worker.now ()) ~request_id result
-                  |> Result.map_error unavailable in
+    | Inactive _ -> Ok false
+    | Recovering | Active _ ->
+        Catalog.deliver worker.catalog ~now:(worker.now ()) ~request_id result
+        |> Result.map_error unavailable in
   Ok (Wire.delivered accepted)
 
 let older worker frame args =
   let answer =
     let* before = Argument_shape.read Wire.older "palette page" args in
     let* page = match worker.binding with
-      | Unbound | Inactive _ -> Error "unbound"
+      | Recovering | Inactive _ -> Error "unbound"
       | Active _ -> Catalog.older worker.catalog ~before in
     Wire.page frame page in
   (* The private operator port treats an MCP error as an unknown effect and
@@ -102,7 +108,7 @@ module Server (T : Mcp_protocol.Transport.S) = struct
   let run { state; package } ~now ~transport =
     let max_reply_bytes = package.max_reply_bytes in
     Catalog.with_open ~state package @@ fun catalog ->
-    let worker = { catalog; now; binding = Unbound } in
+    let worker = { catalog; now; binding = Recovering } in
     Bounded.run ~name:"masc-theme-studio" ~version:package.revision
       ~max_reply_bytes ~tools:Wire.tools (answer worker ~max_reply_bytes) ~transport
 end

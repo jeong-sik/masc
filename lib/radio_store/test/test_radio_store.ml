@@ -895,6 +895,12 @@ let () =
       "presenter turns", [
         station "the answer changes during the recording" Radio_speech_cases.during_recording;
         station "using the same microphone turn twice rolls the question back" Radio_speech_cases.consumed_once;
+        station "a requested track finishes exactly at handover"
+          (fun db -> Radio_speech_cases.play_request db On_time);
+        station "an intervening piece pushes the requested track past handover"
+          (fun db -> Radio_speech_cases.play_request db Displaced);
+        station "the running order omits the requested track"
+          (fun db -> Radio_speech_cases.play_request db Missing);
         case "getting a receipt does not take another turn" (fun ~state ~file:_ ->
           let receipt = using state Radio_speech_cases.submit in
           using state (Radio_speech_cases.reconnect receipt)) ];
@@ -914,6 +920,8 @@ let () =
             using state (Radio_release_cases.reopened request));
         station "a handled withdrawal failure still rolls back" Radio_release_cases.failed_withdrawal;
         station "new curators and stricter review can each withhold a recording" Radio_release_cases.review;
+        station "one extra second delays an approved selection without losing the decision"
+          Radio_studio_cases.selection_deadline;
         station "a follow-up keeps its conversation" Radio_release_cases.follow_up;
         station "a guest answers in the existing conversation" Radio_release_cases.guest;
         case "a late handoff keeps the invitation for another attempt" (fun ~state ~file:_ ->

@@ -178,7 +178,7 @@ export function DialogOverlay({
     if (openingSide && !topModal() && !entry.panel.contains(deepestActiveElement())) {
       (getInitialFocus() ?? entry.panel).focus()
     }
-    if (!modal) return watchSidePanelFocus(entry.panel)
+    return modal ? undefined : watchSidePanelFocus(entry.panel)
   }, [modal, parentPanel])
 
   // Capture the return target above before the scope moves focus inside.

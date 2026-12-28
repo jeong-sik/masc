@@ -246,3 +246,17 @@ val latest_answer :
   string -> int -> int -> int -> int -> ask -> exchange list -> bool
 
 val reads_return : bool -> bool -> bool -> bool
+
+val before_question : string -> string list -> string list option
+
+val preview_for : string option -> exchange -> bool
+
+val own_turn : ask -> ask -> bool
+
+type preview =
+| Omit
+| Only_answer
+| Both_lines
+
+val prepared_lines :
+  ask -> string option -> exchange -> bool -> bool -> preview

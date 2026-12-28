@@ -8,39 +8,15 @@ module Db = Addon_database
 module Handover = Radio_store_handover
 module Instant = Radio_store_instant
 module Laws = Radio_panel_laws
-module Piece = Radio_store_piece
 module Presenters = Radio_store_presenters
 module Schedule = Radio_station.Schedule
 module Recap = Radio_store_recap
 module Talk = Radio_store_talk
+module Transcript = Radio_store_transcript
 
 open Result.Syntax
 
 let text s = `String s
-let stamp n = `Float (Instant.instant n)
-let optional f = Option.fold ~none:`Null ~some:f
-
-(* The presenter compares what listeners heard. A guest's private
-   prompt cannot be a search term or part of the result. *)
-let previous db ~programme (pair : Recap.pair) =
-  let a = pair.item.ask in
-  match pair.question.pc_words with
-  | None -> Ok `Null
-  | Some words ->
-    let draft =
-      { Laws.df_host = a.ak_host; df_guest = a.ak_guest; df_prompt = None;
-        df_words = words; df_answer = pair.answer.pc_words; df_programme = Some programme;
-        df_ask = None; df_before = Some a.ak_turn; df_told = [] } in
-    let+ found = Talk.said_before db ~channel:a.ak_channel ~thread:a.ak_thread draft in
-    match found with
-    | None -> `Null
-    | Some earlier ->
-      match Laws.quoted [] (Ask.exchange earlier) with
-      | None -> `Null
-      | Some (q, r) ->
-        `Assoc [ "ask_id", text earlier.ask.ak_id; "turn_index", `Int earlier.ask.ak_turn;
-                 "question", optional text q.pc_words; "answer", optional text r.pc_words;
-                 "asked_at", optional stamp q.pc_started; "answered_at", optional stamp r.pc_started ]
 
 type interval = {
   channel : string;
@@ -144,7 +120,8 @@ let for_presenter db (ctx : Clock.context) ~current ~actor ~matches (pair : Reca
       match held with
       | None -> Ok []
       | Some _ ->
-        let* earlier = previous db ~programme pair in
+        let* earlier = Transcript.previous db ~programme:(Some programme) ~told:[]
+            ~answer:pair.answer.pc_words a pair.question in
         let+ heard = match pair.answer.pc_ends with
           | Some ended when pair.answer.pc_status = Finished -> after_reply db ctx ~programme pair ended
           | Some _ | None -> Ok [] in
@@ -204,17 +181,6 @@ let exchange db (ctx : Clock.context) ~actor ~matches recap prior =
     (match current with None -> pickup db ctx ~actor ~matches | Some _ -> Ok (Some pair))
   | None, None -> pickup db ctx ~actor ~matches
 
-let opening db ~channel ~thread =
-  let+ first = Talk.opening db ~channel ~thread ~told:[] in
-  match first with
-  | None -> `Null
-  | Some pair ->
-    match Laws.quoted [] (Ask.exchange pair) with
-    | None -> `Null
-    | Some (q, r) ->
-      `Assoc [ "thread_id", text thread; "host", text pair.ask.ak_host; "guest", text pair.ask.ak_guest;
-               "question", optional text q.pc_words; "answer", optional text r.pc_words ]
-
 let read db (ctx : Clock.context) ~current ~actor ~matches ~show ~discussion =
   let place = ctx.place and now = ctx.at in
   let channel = place.channel.id in
@@ -226,9 +192,9 @@ let read db (ctx : Clock.context) ~current ~actor ~matches ~show ~discussion =
     | None -> Ok ([], `Null, [])
     | Some pair ->
       let thread = pair.item.ask.ak_thread in
-      let* entries = Piece.heard_in db ~channel ~thread ~words_only:false ~most:10 in
+      let* entries = Transcript.aired db ~channel ~thread ~words_only:false in
       let* lines = Masc_result_list.map show entries in
-      let* first = if List.is_empty entries then Ok `Null else opening db ~channel ~thread in
+      let* first = if List.is_empty entries then Ok `Null else Transcript.opening db ~channel ~thread ~told:[] in
       let+ details = if discussion then for_presenter db ctx ~current ~actor ~matches pair else Ok [] in
       lines, first, details in
   let fields =

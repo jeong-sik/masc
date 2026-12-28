@@ -18,4 +18,5 @@ Extraction "radio_panel_laws.ml"
   may_air context_holds stands belongs has_the_floor hands_back quoted
   said_before ended_by took_part returns_after decided_early called addressed duty_of standalone
   continues reported missed_turn shows_answer on_record mention
-  response_within recap_turn resume_from latest_answer reads_return.
+  response_within recap_turn resume_from latest_answer reads_return
+  before_question preview_for prepared_lines.

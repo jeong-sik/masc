@@ -4453,7 +4453,10 @@ let test_search_reads_a_reply_despite_a_matching_post () =
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   cleanup ();
   let post_id = create_post_with_comments ~count:2 in
-  let reply_id = add_comment_id ~post_id "산책 탭을 오른쪽으로 옮겼어요" in
+  let parent_text = "먼저 확인할 내용" in
+  let parent_id = add_comment_id ~post_id parent_text in
+  let reply_text = "산책 탭을 오른쪽으로 옮겼어요" in
+  let reply_id = add_comment_id ~post_id ~parent_id reply_text in
   let other =
     dispatch_result "masc_board_post"
       (make_args ["content", `String "산책 기록 탭"; "author", `String "search-writer"])
@@ -4471,6 +4474,19 @@ let test_search_reads_a_reply_despite_a_matching_post () =
       let response = find ["scope", `String "comments"; "compact", `Bool compact] in
       Alcotest.(check bool) "the reply belongs to the original thread" true
         (contains response post_id && contains response reply_id && not (contains response other_id));
+      let shown_id, shown_parent =
+        match List.rev (String.split_on_char '[' response) with
+        | details :: _ ->
+          Scanf.sscanf details "%[^,], reply to %[^,]," (fun id parent -> id, parent)
+        | [] -> Alcotest.fail "the search returned no reply"
+      in
+      Alcotest.(check (pair string string)) "the first id names the reply, the second its parent"
+        (reply_id, parent_id) (shown_id, shown_parent);
+      let exact = read_page ~result_boundary:official_client_lane ~label:"exact reply"
+          post_id ["comment_id", `String shown_id] in
+      Alcotest.(check int) "only the reply was requested" 1 exact.returned;
+      Alcotest.(check bool) "the hit opens the reply without the parent body" true
+        (contains exact.body reply_text && not (contains exact.body parent_text));
       let offset =
         match Str.split (Str.regexp_string "comment_offset=") response with
         | [_; rest] -> Scanf.sscanf rest "%d" Fun.id

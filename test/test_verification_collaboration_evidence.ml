@@ -537,27 +537,39 @@ let test_large_sources_survive_actual_bridge () = with_fixture (fun config ->
   let add_evidence content =
     Board_dispatch.add_comment ~reader:Masc_board_handlers.Board_access.Operator ~post_id:threaded_id
       ~author:"producer" ~content ~ttl_hours:0 () |> require "thread comment" in
-  let first_evidence = add_evidence "First evidence" in
-  let second_evidence = add_evidence "Second evidence" in
-  ignore (add_evidence "Third evidence");
+  List.iter (fun content -> ignore (add_evidence content))
+    ["First evidence"; "Second evidence"; "Third evidence"];
   let threaded_surface = VAT.create ~config ~producer:"producer"
     ~submitted_evidence:(capture config (Evidence.Task_producer "producer") [board_ref threaded])
     |> require "threaded snapshot surface" in
   let selected = `Assoc ["post_id", `String threaded_id; "comment_offset", `Int 0; "comment_limit", `Int 2] in
   let bare _ cursor = `Assoc ["post_id", `String threaded_id; "cursor", cursor] in
-  let exact (comment : Board.comment) =
-    `Assoc ["post_id", `String threaded_id; "comment_id", `String (Board.Comment_id.to_string comment.id)] in
+  (* Resolve the order in the submitted thread, including ties in creation time. *)
+  let pair, _ = reconstruct ~follow:bare threaded_surface "masc_board_post_get" selected in
+  let first_evidence, second_evidence = match member "comments" pair with
+    | `List [a; b] -> a, b
+    | _ -> fail "the submitted selection did not return two comments" in
+  let exact comment =
+    `Assoc ["post_id", `String threaded_id; "comment_id", member "id" comment] in
   let chosen, exact_cursor =
     reconstruct ~follow:bare threaded_surface "masc_board_post_get" (exact second_evidence) in
   check bool "an exact selection survives every source chunk" true
-    (member "comments" chosen = `List [Board.comment_to_yojson second_evidence]);
-  let selected_id = `String (Board.Comment_id.to_string second_evidence.id) in
+    (member "comments" chosen = `List [second_evidence]);
+  let selected_id = member "id" second_evidence in
   check bool "the cursor carries the requested id" true
     (member "select" exact_cursor = `Assoc ["comment_id", selected_id]);
   invalid_input threaded_surface "masc_board_post_get" (cursor_args (exact first_evidence) exact_cursor);
   invalid_input threaded_surface "masc_board_post_get"
     (cursor_args (`Assoc ["post_id", `String threaded_id;
                           "after_comment_id", selected_id; "comment_limit", `Int 1]) exact_cursor);
+  (* The page bytes are identical. Only the selection tells the requests apart. *)
+  let following = `Assoc ["post_id", `String threaded_id;
+                          "after_comment_id", member "id" first_evidence; "comment_limit", `Int 1] in
+  let same_reply, following_cursor = reconstruct threaded_surface "masc_board_post_get" following in
+  check bool "two selections return identical source bytes" true (same_reply = chosen);
+  invalid_input threaded_surface "masc_board_post_get" (cursor_args following exact_cursor);
+  invalid_input threaded_surface "masc_board_post_get"
+    (cursor_args (exact second_evidence) following_cursor);
   ignore (reconstruct threaded_surface "masc_board_post_get" (exact second_evidence));
   let without_select = function
     | `Assoc fields -> `Assoc (List.filter (fun (name, _) -> not (String.equal name "select")) fields)
@@ -570,7 +582,6 @@ let test_large_sources_survive_actual_bridge () = with_fixture (fun config ->
   check (list string) "the carried selection is the call's comment arguments"
     ["comment_limit"; "comment_offset"]
     (cursor |> member "select" |> keys |> List.sort String.compare);
-  ignore (reconstruct ~follow:bare threaded_surface "masc_board_post_get" selected);
   ignore (reconstruct threaded_surface "masc_board_post_get" selected);
   (* A cursor from before selections were carried is continued by the call's
      own arguments, as it always was. *)

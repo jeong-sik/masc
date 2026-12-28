@@ -19,3 +19,16 @@ val may_finish : stage -> bool -> bool
 val failures : int -> int -> int
 
 val pause : int -> int -> int -> int
+
+val by_deadline : int -> int option -> bool
+
+val room_to_speak : int -> int -> int option -> bool
+
+type capacity =
+| Fits
+| Wait_for_room
+| Too_long
+
+val capacity_for : bool -> bool -> bool -> capacity
+
+val displaces : int -> int -> int option -> bool

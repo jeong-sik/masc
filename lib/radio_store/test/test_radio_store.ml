@@ -777,6 +777,11 @@ let () =
                 case "a refused file" test_a_refused_file_stays_as_it_was;
                 case "a failed change" test_nothing_of_a_failed_change_is_kept;
                 case "a transaction that is over" test_a_transaction_that_is_over ];
+      "recording window", [
+        Alcotest.test_case "fractional frames on a small clock" `Quick Radio_window_cases.early_clock;
+        Alcotest.test_case "the minimum and the clock limit" `Quick Radio_window_cases.limits;
+        Alcotest.test_case "the last usable clock unit" `Quick Radio_window_cases.final_unit;
+        Alcotest.test_case "the request and the transition fit" `Quick Radio_window_cases.song ];
       "listener count", [
         case "a report crossing an hour can retry after rollback" (fun ~state ~file ->
           using state (Radio_tally_cases.retry ~change:(change_file file));

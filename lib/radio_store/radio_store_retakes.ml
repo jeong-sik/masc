@@ -135,20 +135,26 @@ let release attempt =
       attempt.ended <- true
     end)
 
-let finish attempt ~base ~at result =
-  let t = attempt.owner and id = key attempt.copy in
-  Mutex.protect t.guard (fun () ->
-    let slot = get t id in
-    let* () = match result with
-      | Ok Settled -> remove t id; Ok ()
-      | Ok (Retry _) | Error _ ->
-        if Laws.working slot.stage then
-          let reason = match result with Ok (Retry why) -> Some why | Ok Settled | Error _ -> None in
-          let+ waiting = postpone ~base ~at slot reason in
-          put t id waiting
-        else (remove t id; Ok ()) in
-    attempt.ended <- true;
-    Result.map (function Settled -> true | Retry _ -> false) result)
+let finish attempt ~retry_seconds ~now = function
+  | Ok Settled -> Ok true
+  | (Ok (Retry _) | Error _) as result ->
+    let t = attempt.owner and id = key attempt.copy in
+    let previous = Mutex.protect t.guard (fun () -> get t id) in
+    let* () =
+      if not (Laws.working previous.stage) then Ok ()
+      else
+        (* A settings read can yield. Never do it under the lock or
+           on a path that has no pause. A new decision may arrive
+           during the read, so check ownership again before saving. *)
+        let reason = match result with Ok (Retry why) -> Some why | Ok Settled | Error _ -> None in
+        let base = retry_seconds () in
+        let+ waiting = postpone ~base ~at:(now ()) previous reason in
+        Mutex.protect t.guard (fun () ->
+          if Laws.working (get t id).stage then begin
+            put t id waiting;
+            attempt.ended <- true
+          end) in
+    Result.map (Fun.const false) result
 
 let run t ~now ~retry_seconds copy record =
   let* chosen = claim t ~now copy in
@@ -157,4 +163,4 @@ let run t ~now ~retry_seconds copy record =
   | Some attempt ->
     Fun.protect ~finally:(fun () -> release attempt) (fun () ->
       let result = record attempt in
-      finish attempt ~base:(retry_seconds ()) ~at:(now ()) result)
+      finish attempt ~retry_seconds ~now result)

@@ -158,13 +158,16 @@ it('imports only flows for this draft, keeps work after a refusal and sends the 
   }
   const posts: object[] = []
   const entry = { name: flow.name, revision: 2 }
+  const earlier = { name: flow.name, revision: 1 }
   const line = openLine(async action => {
     posts.push(action)
     if (action.kind === 'save_flow') return ok({ status: 'failed_before_effect', result: { message: '3판이 있습니다.' } })
-    return ok({ status: 'confirmed', result: action.kind === 'flow' ? shared : { entries: [entry] } })
+    if (action.kind === 'flow') return ok({ status: 'confirmed', result: shared })
+    const result = action.before === 7 ? { entries: [earlier] } : { entries: [entry], next_before: 7 }
+    return ok({ status: 'confirmed', result })
   })
   const { result } = renderHook(() => useFlowLibrary(line, design, 1))
-  await waitFor(() => expect(result.current.entries).toEqual([entry]))
+  await waitFor(() => expect(result.current.entries).toEqual([entry, earlier]))
   await act(() => result.current.open(entry))
   expect(result.current.selection.loaded).toEqual(shared)
   const file = (value: unknown) => new File([JSON.stringify(value)], 'flow.json', { type: 'application/json' })

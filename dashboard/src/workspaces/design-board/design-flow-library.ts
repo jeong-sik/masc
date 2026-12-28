@@ -34,13 +34,25 @@ export function useFlowLibrary(line: Line, design: Design, draft: number) {
 
   useEffect(() => {
     let current = true
-    void line.readIfCurrent('flows', { design: design.design, draft }, () => current).then(reply => {
-      if (!current || !reply) return
-      if (reply.ok) {
-        setIndexError('')
-        setEntries(reply.value.entries)
-      } else setIndexError(reply.error)
-    })
+    async function read() {
+      const history: FlowEntry[] = []
+      let before: number | undefined
+      do {
+        const reply = await line.readIfCurrent('flows', { design: design.design, draft, before }, () => current)
+        if (!current || !reply) return
+        if (!reply.ok) { setIndexError(reply.error); return }
+        const { entries, next_before: earlier } = reply.value
+        if (earlier !== undefined && (!entries.length || before !== undefined && earlier >= before)) {
+          setIndexError('이전 판을 읽지 못했습니다. 목록을 갱신하세요.')
+          return
+        }
+        history.push(...entries)
+        before = earlier
+      } while (before !== undefined)
+      setIndexError('')
+      setEntries(history)
+    }
+    void read()
     return () => { current = false }
   }, [line, design.design, draft, refresh])
 

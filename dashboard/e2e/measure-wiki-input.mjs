@@ -19,6 +19,7 @@ const delay = 100
 const rounds = 6
 const workerPaths = new Map()
 const services = new Map()
+const failedReads = []
 const browser = await chromium.launch({ channel: 'chrome', headless: true })
 try {
   for (const mode of order) {
@@ -151,7 +152,9 @@ try {
             region.scrollTop = region.scrollHeight
             await render()
             const bottom = region.scrollHeight
-            edited.scrollIntoView({ block: 'start' })
+            // Only scroll the comparison. scrollIntoView also scrolls the
+            // document, moving the textarea independently of diff layout.
+            region.scrollTop += edited.getBoundingClientRect().top - region.getBoundingClientRect().top - region.clientTop
             await render()
             const box = region.getBoundingClientRect()
             const text = edited.getBoundingClientRect()
@@ -162,20 +165,23 @@ try {
             selection.addRange(range)
             const selected = selection.toString() === expected
             return { height, bottom, visibility, top, after:region.scrollHeight,
+              editorAfter:editor.getBoundingClientRect().top,
+              expectedSize:expected.length, selectedSize:selection.toString().length,
+              width:region.clientWidth, contentWidth:region.scrollWidth,
               reachable:text.top < box.bottom && text.bottom > box.top,
               wide:region.scrollWidth > region.clientWidth + 1, selected,
               editorAtRest:top===editor.getBoundingClientRect().top,
               changed:expected.includes('abcdefgh') }
           })
-          assert.ok(scroll.reachable && scroll.changed)
-          assert.ok(scroll.selected && scroll.editorAtRest && !scroll.wide)
           if (shape === 'one-paragraph') assert.equal(scroll.visibility, mode === 'before' ? 'visible' : 'auto')
           await page.keyboard.press('Control+c')
           const copied = await page.evaluate(async () => {
             const expected = document.querySelector('.kn-diff-body pre > .kn-diff-added').textContent
             return (await navigator.clipboard.readText()) === expected
           })
-          assert.ok(copied)
+          if (!scroll.reachable || !scroll.changed || !scroll.selected || !scroll.editorAtRest || scroll.wide || !copied) {
+            failedReads.push({ shape, position, round, mode, scroll, copied })
+          }
           await retry.click()
           const state = { times, ...await page.evaluate(() => ({
             request: window.receipt.submission, bytes: window.receipt.bytes,
@@ -198,6 +204,7 @@ try {
       }
     }
   }
+  assert.equal(failedReads.length, 0, JSON.stringify(failedReads.slice(0, 3)))
 } finally {
   await browser.close()
   for (const service of services.values()) await service.close()

@@ -67,7 +67,7 @@ function task(id: string, status: string, updatedAt: string): Record<string, unk
         : status === 'in_progress'
           ? { __typename: 'TaskInProgress', assigneeName: 'sangsu' }
           : status === 'awaiting_verification'
-            ? { __typename: 'TaskAwaitingVerification', assigneeName: 'sangsu' }
+            ? { __typename: 'TaskAwaitingVerification', assigneeName: 'sangsu', verificationId: `vrf-${id}` }
             : status === 'done'
               ? { __typename: 'TaskDone', assigneeName: 'sangsu' }
               : { __typename: 'TaskCancelled', cancelledBy: 'sangsu' }
@@ -163,8 +163,8 @@ describe('shell notifications · feeds to badge to panel', () => {
       'board:comment:p-1:2',
       'board:post:p-2',
       'schedule:run:sched-1:att-1:delivered',
+      'task:rejected:["task-9","vrf-task-9"]',
       `task:verdict:task-1:${T2}`,
-      `task:verdict:task-9:${T2}`,
     ])
     expect(shellNotifications.value.every((item) => !item.read)).toBe(true)
     expect(unreadNotificationCount.value).toBe(6)
@@ -175,6 +175,46 @@ describe('shell notifications · feeds to badge to panel', () => {
     // Reading the same world again adds nothing.
     await refreshShellNotifications('manual')
     expect(shellNotifications.value).toHaveLength(6)
+  })
+
+  it('notifies two submissions once each and keeps the Task when language and delivery change', async () => {
+    const previous = userPrefs.peek().language
+    const dispose = initUserPrefs()
+    const rejected = (verificationId: string, delivery: string) => ({
+      ...task('task-1', 'in_progress', T2),
+      unansweredRejection: { verificationId, committedAt: T1, delivery },
+    })
+    try {
+      updateUserPrefs({ language: 'en' })
+      await refreshShellNotifications('manual')
+      world.tasks = [rejected('vrf-a', 'AWAITING_DELIVERY')]
+      await refreshShellNotifications('manual')
+      expect(unreadNotificationCount.value).toBe(1)
+      const first = shellNotifications.value[0]!
+      expect(first.title).toBe('Task rejected · sangsu')
+      expect(first.at).toBe(Date.parse(T1))
+      world.tasks = [rejected('vrf-a', 'DELIVERED')]
+      await refreshShellNotifications('manual')
+      expect(unreadNotificationCount.value).toBe(1)
+      world.tasks = [rejected('vrf-b', 'DELIVERED')]
+      await refreshShellNotifications('manual')
+      expect(unreadNotificationCount.value).toBe(2)
+      expect(new Set(shellNotifications.value.map(item => item.id)).size).toBe(2)
+      await act(async () => { updateUserPrefs({ language: 'ko' }) })
+      await refreshShellNotifications('manual')
+      expect(shellNotifications.value).toHaveLength(2)
+      const ui = render(h(NotificationsOverlayBody, {}), { container })
+      const rows = ui.getAllByTestId('notification-item')
+      expect(rows).toHaveLength(2)
+      expect(rows[0]?.textContent).toContain('Task 반려')
+      expect(rows[0]?.textContent).toContain('작업 task-1')
+      fireEvent.click(rows[0]!)
+      expect(currentRoute.value.path).toBe('/work/tasks/task-1')
+      expect(unreadNotificationCount.value).toBe(1)
+    } finally {
+      await act(async () => { updateUserPrefs({ language: previous }) })
+      dispose()
+    }
   })
 
   it('shows the unread count on the pill, and the pill opens the panel', async () => {

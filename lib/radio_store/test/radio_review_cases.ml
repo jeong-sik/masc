@@ -58,9 +58,9 @@ let read db actor grant fields =
     Ok (station, context) in
   Pages.read db ~load ~installation:Scripts.installation ~actor ~fits:(Fun.const true) request
 
-let invited db notice =
+let invited ?(editor = "editor") db notice =
   let grant = Scripts.event notice in
-  read db (Some "editor") (Some grant) [ "webhook_event_id", `String grant ]
+  read db (Some editor) (Some grant) [ "webhook_event_id", `String grant ]
 
 let check label expected result =
   let page = accepted result in
@@ -76,6 +76,8 @@ let consent db =
   let shared = Some ("guest", "first") in
   check "read the answer beside this invitation" shared (invited db notice);
   let direct actor = read db actor None [ "script_id", `String Scripts.draft ] in
+  refused "unauthorized_participant" (direct (Some "visitor"));
+  check "the verified invitation admits an outside editor" shared (invited ~editor:"visitor" db notice);
   check "no guest draft on the author's shelf" None (direct (Some "host"));
   check "no guest draft on the operator's shelf" None (direct None);
   let mode value = write db (fun w -> Database.set_meta w "mode" value) in

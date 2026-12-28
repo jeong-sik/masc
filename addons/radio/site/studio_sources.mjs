@@ -50,7 +50,7 @@ export function scenePicker(t, changed) {
     } catch {
       // The plug-in can fail to load without disabling manual video.
       if (!available) return;
-      summary.textContent = t("Could not load automatic scenes.", "자동 연출을 불러오지 못했어요.");
+      summary.textContent = t("Could not load auto scenes. Reload to retry.", "자동 연출을 불러오지 못했어요. 새로고침해 주세요.");
       toggle.disabled = true;
       screen.hidden = true;
       slot.hidden = false;

@@ -848,6 +848,10 @@ uses the rainy city. A break clears the previous speaker and song. Select
 a thumbnail to return to manual preview, or turn the switch off to restore
 your last manual choice. While sending, **Switch to preview** commits either
 choice to the receivers. The live selection continues until you do that.
+If the preview cannot draw, select a manual scene. There is no picture to
+record or switch to in that state. A broken preview leaves another live
+selection running. Failure to draw the live selection itself stops local
+video without stopping the radio.
 
 **Open auto screen** (자동 방송 화면 열기) opens a separate silent 1920 × 1080
 canvas for the selected channel. This screen always follows the station.

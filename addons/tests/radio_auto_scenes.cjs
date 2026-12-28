@@ -45,6 +45,36 @@ async function picture(page, id, expected, title) {
   await matched.dispose();
 }
 
+// Decode real JPEGs from the station. Require a *new* frame after each
+// transition, so an unchanged canvas on a dead connection cannot pass.
+async function watch(page) {
+  await page.evaluate(() => {
+    const target = new URL("/studio/watch?ch=main", location.origin);
+    target.protocol = "ws:";
+    const socket = new WebSocket(target);
+    const canvas = document.createElement("canvas");
+    canvas.width = 480;
+    canvas.height = 270;
+    const pen = canvas.getContext("2d");
+    const received = { count: 0 };
+    window.received = received;
+    socket.onmessage = async event => {
+      const frame = await createImageBitmap(event.data);
+      pen.drawImage(frame, 0, 0, canvas.width, canvas.height);
+      frame.close();
+      received.plate = window.closestPlate(canvas);
+      received.count++;
+      if (socket.readyState === WebSocket.OPEN) socket.send("shown");
+    };
+    socket.onclose = () => { received.closed = true; };
+  });
+  return async expected => {
+    const before = await page.evaluate(() => window.received.count);
+    await page.waitForFunction(([count, plate]) => !window.received.closed
+      && window.received.count > count && window.received.plate === plate, [before, expected]);
+  };
+}
+
 module.exports = async function autoScenes({ browser, origin, capture }) {
   const pipe = readline.createInterface({ input: process.stdin });
   const replies = pipe[Symbol.asyncIterator]();
@@ -55,7 +85,7 @@ module.exports = async function autoScenes({ browser, origin, capture }) {
   }
   const errors = [], writes = [], sockets = [], media = [];
   const desk = await browser.newContext({
-    locale: "ko-KR", viewport: { width: 1440, height: 1050 }, serviceWorkers: "block",
+    locale: "ko-KR", viewport: { width: 1920, height: 1080 }, serviceWorkers: "block",
   });
   desk.setDefaultTimeout(15000);
   desk.on("page", page => {
@@ -98,7 +128,6 @@ module.exports = async function autoScenes({ browser, origin, capture }) {
     const opened = desk.waitForEvent("page");
     await page.click("#program-screen");
     output = await opened;
-    await output.setViewportSize({ width: 1920, height: 1080 });
     await output.waitForSelector("#picture[aria-label]");
     assert.equal(new URL(output.url()).searchParams.get("ch"), "main");
     assert.equal(await output.locator("button, a, select, audio, video").count(), 0);
@@ -112,6 +141,8 @@ module.exports = async function autoScenes({ browser, origin, capture }) {
     await page.click("#toggle");
     await page.waitForSelector("body[data-sending]");
     await picture(page, "output", "vinyl", track);
+    const received = await watch(page);
+    await received("vinyl");
     await page.click("#auto-toggle");
     await picture(page, "preview", "rain", track);
     await page.waitForSelector("#take:visible");
@@ -119,13 +150,29 @@ module.exports = async function autoScenes({ browser, origin, capture }) {
     await advance("voice");
     await picture(page, "output", "booth", voice);
     await picture(page, "preview", "rain", voice);
+    await received("booth");
     await capture(page, "auto-manual-preview");
     await page.click("#take");
     await picture(page, "output", "rain", voice);
+    await received("rain");
+    // Only the booth uses roundRect. A failed automatic preview must not
+    // stop the manual sender or let the broken plate go to air.
+    await page.evaluate(() => {
+      window.restoreRoundRect = CanvasRenderingContext2D.prototype.roundRect;
+      CanvasRenderingContext2D.prototype.roundRect = () => { throw new Error("Failed plate"); };
+    });
+    await page.click("#auto-toggle");
+    await page.waitForSelector("#preview-error:visible");
+    assert(await page.isDisabled("#take"));
+    assert(await page.isDisabled("#record"));
+    await received("rain");
+    await page.evaluate(() => { CanvasRenderingContext2D.prototype.roundRect = window.restoreRoundRect; });
+    await page.click("[data-scene=rain]");
     await page.click("#auto-toggle");
     await picture(page, "preview", "booth", voice);
     await page.click("#take");
     await picture(page, "output", "booth", voice);
+    await received("booth");
     await capture(page, "auto-studio");
     await page.setViewportSize({ width: 390, height: 844 });
     await capture(page, "auto-mobile");
@@ -151,8 +198,6 @@ module.exports = async function autoScenes({ browser, origin, capture }) {
     failure = null;
     await picture(output, "picture", "vinyl", "다음 정류장, 바다");
     await capture(output, "program-after-close");
-    await output.setViewportSize({ width: 320, height: 568 });
-    await capture(output, "program-small");
     // Closing the optional routes must release the subscription. If the
     // retry timer is still armed, the next call during the manual test fails.
     failure = 404;
@@ -174,14 +219,40 @@ module.exports = async function autoScenes({ browser, origin, capture }) {
     await picture(manual, "output", "tide", "다음 정류장, 바다");
     await manual.click("#toggle");
     await manual.waitForSelector("body:not([data-engaged])");
+    await manual.unroute("**/studio/auto/director.mjs");
+    await manual.route("**/studio/status?*", async route => {
+      const response = await route.fetch();
+      const data = await response.json();
+      data.programme.kind = "unknown";
+      await route.fulfill({ response, json: data });
+    });
+    await manual.reload();
+    await manual.click("#auto-toggle");
+    await manual.waitForSelector("#preview-error:visible");
+    assert(await manual.isDisabled("#toggle"));
+    assert(await manual.isDisabled("#record"));
+    await manual.click("[data-scene=rain]");
+    await manual.waitForSelector("#toggle:enabled");
     await manual.close();
     assert.equal(reads, disconnectedAt);
+    const small = await desk.newPage();
+    await small.setViewportSize({ width: 320, height: 568 });
+    await small.route("**/studio/auto/director.mjs", route => route.abort(), { times: 1 });
+    failure = null;
+    await small.goto(output.url());
+    await small.click("#notice a");
+    await small.waitForSelector("#picture[aria-label]");
+    await preparePictures(small);
+    await picture(small, "picture", "vinyl", "다음 정류장, 바다");
+    await capture(small, "program-small");
+    await small.close();
     await output.close();
-    assert.deepEqual(sockets, ["/studio/publish", "/studio/publish"]);
+    assert.deepEqual(sockets, ["/studio/publish", "/studio/watch", "/studio/publish"]);
     assert.deepEqual(writes, []);
     assert.deepEqual(media, []);
     assert.deepEqual(errors, []);
     console.log(JSON.stringify({ cuts: ["track", "voice", "track"], recoveredWithoutDesk: true, manualWithoutModule: true,
+      manualSurvivedPreviewFailure: true, recoveredModuleLoad: true,
       nativeScreen: [1920, 1080], sockets, writes, media, errors }));
   } catch (error) {
     console.error("Automatic studio failed", { errors, sockets, writes, media });

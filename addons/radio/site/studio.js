@@ -28,29 +28,54 @@ import { scenePicker } from "./sources.mjs";
     return [Math.floor(s / 60), s % 60].map(n => String(n).padStart(2, "0")).join(":");
   };
 
-  function paint(context, choice, now) {
-    if (!clock) {
-      clearPicture(context);
-      if (context === preview) picker.describe(null);
-      return;
+  // A missing or broken preview must never end a different live source.
+  // Retry a failed renderer only after the operator changes the selection.
+  let previewReady = false;
+  let failedPreview = false;
+  let lastPreview = -Infinity;
+
+  function updatePreview(now) {
+    lastPreview = now;
+    const frame = clock?.at(now);
+    let scene = null;
+    if (frame && !failedPreview) {
+      try {
+        scene = picker.current.select(frame);
+        if (scene) paintFrame(preview, scene.plate, frame, motion.matches);
+      } catch {
+        failedPreview = true;
+        scene = null;
+      }
     }
-    const frame = clock(now);
-    const scene = choice.select(frame);
-    if (context === preview) picker.describe(scene);
-    else {
-      const mode = picker.isAutomatic(choice) ? t("Auto", "자동") : t("Manual", "수동");
-      const label = scene ? mode + " · " + scene.label : t("No scene", "장면 없음");
-      if ($("sending-scene").textContent !== label) $("sending-scene").textContent = label;
+    if (!scene) clearPicture(preview);
+    picker.describe(scene);
+    $("preview-error").hidden = !frame || !!scene;
+    if (previewReady !== !!scene) {
+      previewReady = !!scene;
+      clip.ready(previewReady);
+      controls();
     }
-    paintFrame(context, scene?.plate, frame, motion.matches);
   }
 
-  let lastPreview = -Infinity;
-  function animate(now) {
-    if (now - lastPreview >= (motion.matches ? 1000 : previewPeriod)) {
-      paint(preview, picker.current, now);
-      lastPreview = now;
+  function sendPicture(choice, now) {
+    const frame = clock.at(now);
+    let scene;
+    try {
+      scene = choice.select(frame);
+      if (!scene) return false;
+      paintFrame(output, scene.plate, frame, motion.matches);
+    } catch {
+      return false;
     }
+    const mode = picker.isAutomatic(choice) ? t("Auto", "자동") : t("Manual", "수동");
+    const label = mode + " · " + scene.label;
+    if ($("sending-scene").textContent !== label) $("sending-scene").textContent = label;
+    return true;
+  }
+
+  function animate(now) {
+    if (clock && ((lastPreview < clock.cut && now >= clock.cut)
+        || now - lastPreview >= (motion.matches ? 1000 : previewPeriod))) updatePreview(now);
     requestAnimationFrame(animate);
   }
 
@@ -59,18 +84,17 @@ import { scenePicker } from "./sources.mjs";
     $("problem").hidden = !message;
   }
 
-  function receive(data) {
+  function receive(data, requestedAt) {
     const now = performance.now();
-    clock = programmeClock(data, channel.value, now, t);
-    paint(preview, picker.current, now);
-    lastPreview = now;
-    $("air-state").textContent = airLabel(data.state, t);
-    $("air-state").toggleAttribute("data-live", data.state === "live");
-    $("programme").textContent = data.programme || data.name;
-    $("host").textContent = data.host || "";
-    $("now").textContent = [data.title, data.byline].filter(Boolean).join(" · ");
+    clock = programmeClock(data, channel.value, requestedAt, t);
+    updatePreview(now);
+    const frame = clock.at(now);
+    $("air-state").textContent = airLabel(frame.state, t);
+    $("air-state").toggleAttribute("data-live", frame.state === "live");
+    $("programme").textContent = frame.labels.programme || data.name;
+    $("host").textContent = now < clock.cut ? data.host || "" : "";
+    $("now").textContent = frame.state === "live" ? [data.title, data.byline].filter(Boolean).join(" · ") : "";
     $("up-next").textContent = data.next[0]?.title || data.next_show || t("Not announced", "미정");
-    clip.ready(true);
   }
 
   function controls() {
@@ -82,8 +106,9 @@ import { scenePicker } from "./sources.mjs";
       : t("Standby", "대기");
     $("toggle").textContent = live ? t("Stop video", "영상 송출 종료")
       : signal ? t("Cancel connection", "연결 취소") : t("Start local video", "이 기기에 송출 시작");
-    $("toggle").disabled = !signal && (busy || !clock || !window.WebSocket);
+    $("toggle").disabled = !signal && (busy || !previewReady || !window.WebSocket);
     $("idle").hidden = live;
+    $("take").disabled = !previewReady;
     $("take").hidden = !live || signal.scene === picker.current;
     $("take").textContent = picker.isAutomatic(picker.current)
       ? t("Take auto scenes →", "자동 연출로 전환 →") : t("Switch to preview →", "선택한 장면으로 전환 →");
@@ -99,9 +124,9 @@ import { scenePicker } from "./sources.mjs";
   function read() {
     if (signal || disposed) return;
     cancelRead();
-    reading = follow("/studio/status?ch=" + encodeURIComponent(channel.value), data => {
+    reading = follow("/studio/status?ch=" + encodeURIComponent(channel.value), (data, requestedAt) => {
       const recovered = !clock;
-      receive(data.programme);
+      receive(data.programme, requestedAt);
       void picker.offer(data.auto_scenes === true);
       busy = data.occupied;
       $("viewers").textContent = busy ? String(data.viewers) : "–";
@@ -117,12 +142,11 @@ import { scenePicker } from "./sources.mjs";
 
   function clearProgramme() {
     clock = null;
-    clip.ready(false);
     busy = false;
     $("air-state").removeAttribute("data-live");
     $("air-state").textContent = airLabel(null, t);
     for (const id of ["programme", "host", "now", "up-next", "viewers"]) $(id).textContent = "";
-    paint(preview, picker.current, performance.now());
+    updatePreview(performance.now());
   }
 
   function stop(message = "") {
@@ -147,11 +171,13 @@ import { scenePicker } from "./sources.mjs";
   }
 
   function start() {
+    if (!previewReady) return;
     cancelRead();
     inform("");
     const url = new URL("/studio/publish", location.origin);
     url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
     url.searchParams.set("ch", channel.value);
+    let requestedAt = performance.now();
     let socket;
     try {
       socket = new WebSocket(url);
@@ -172,7 +198,7 @@ import { scenePicker } from "./sources.mjs";
       if (signal !== session) return;
       try {
         const frame = JSON.parse(event.data);
-        if (frame.programme) receive(frame.programme);
+        if (frame.programme) receive(frame.programme, requestedAt);
         const now = performance.now();
         if (frame.accepted && !session.live) {
           session.started = now;
@@ -184,13 +210,17 @@ import { scenePicker } from "./sources.mjs";
           $("elapsed").textContent = seconds(now - session.started);
         }
         deadline();
-        paint(output, session.scene, now);
+        if (!sendPicture(session.scene, now)) {
+          stop(t("Cannot draw this scene. Video stopped.", "장면을 그릴 수 없어 영상 송출을 멈췄어요."));
+          return;
+        }
         output.canvas.toBlob(blob => {
           if (signal !== session || socket.readyState !== WebSocket.OPEN) return;
           if (blob?.type !== "image/jpeg") {
             stop(t("Could not export the frame.", "화면을 영상으로 바꾸지 못했어요."));
             return;
           }
+          requestedAt = performance.now();
           socket.send(blob);
         }, "image/jpeg", jpegQuality);
       } catch {
@@ -204,6 +234,7 @@ import { scenePicker } from "./sources.mjs";
     history.replaceState(null, "", "/studio" + search);
     $("listen").href = "/" + search;
     $("open-screen").href = "/" + search + "&video=1";
+    failedPreview = false;
     picker.tune(channel.value);
     clip.reset();
     clearProgramme();
@@ -227,11 +258,12 @@ import { scenePicker } from "./sources.mjs";
       channel.disabled = false;
       clip = window.RadioStudioClip(preview.canvas, t);
       picker = scenePicker(t, () => {
-        paint(preview, picker.current, performance.now());
+        failedPreview = false;
+        updatePreview(performance.now());
         controls();
       });
       $("take").onclick = () => {
-        if (signal?.live) signal.scene = picker.current;
+        if (signal?.live && previewReady) signal.scene = picker.current;
         controls();
       };
       $("toggle").onclick = () => signal ? stop() : start();

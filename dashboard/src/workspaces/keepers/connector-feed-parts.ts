@@ -7,6 +7,7 @@ import { useState, type ComponentType, type Ref } from 'react'
 import { CalendarClock, CornerDownRight, ExternalLink, ListTodo, MessagesSquare } from 'lucide-react'
 import { html } from '../../lib/html'
 import { causeOf, postTime, subjectKey, type Cause, type FeedSubject, type FeedTurn } from './connector-feed-model'
+import { ServiceMark } from './connector-timeline-event'
 
 /** Subjects named under a post before the rest are asked for. */
 const SUBJECTS_IN_POST = 3
@@ -70,12 +71,16 @@ export function Subjects({ subjects, counts, onOpen }: {
       ${(all ? [...named, ...rest] : named).map(subject => {
         const key = subjectKey(subject)
         const count = counts.get(key)
-        const name = html`<b>${subject.label}</b><span>${!subject.opaque && subject.reference}</span>`
+        const name = html`
+          <${ServiceMark} id=${subject.providerId} label=${subject.label} />
+          <b>${subject.label}</b>
+          ${!subject.opaque && subject.reference && html`<span className="cf-subject-ref">${subject.reference}</span>`}
+        `
         const revealed = subject === rest[0]
         return html`<li key=${key} tabIndex=${revealed ? -1 : undefined} ref=${revealed ? goOnFrom : undefined}>
           ${count === undefined ? html`<span className="cf-subject">${name}</span>` : html`
             <button type="button" className="cf-subject" data-opens-detail="true" onClick=${() => onOpen(key)}>
-              ${name}<small>글 ${count}개</small>
+              ${name}<small className="cf-subject-count">글 ${count}개</small>
             </button>`}
           ${subject.url && html`<a href=${subject.url} target="_blank" rel="noopener noreferrer"
             aria-label=${`${subjectName(subject)} 새 창으로 열기`}><${ExternalLink} size=${14} aria-hidden="true" /></a>`}

@@ -62,8 +62,9 @@ export function githubItem(row: Row, field: 'issue' | 'pull_request', args: Row 
     : pull && row.draft === true && row.state === 'open' ? 'draft' : row.state
   const target = githubDiscussion(row, wrapper, args, field, number, collection)
   const href = target?.href ?? null
+  const code = '#' + number
   return {
-    kind, title: '#' + number + ' · ' + title,
+    kind, code, title: code + ' · ' + title,
     href, tags,
     people: [...(author ? [author] : []), ...reviewers, ...assignees],
     metadata: meta({

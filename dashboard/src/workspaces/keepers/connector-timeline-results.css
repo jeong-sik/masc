@@ -4,6 +4,28 @@
   border: 0;
   border-radius: 0;
 }
+/* Double-framed surface around scannable 1-line lists in Light and Dark themes. */
+.connector-results[data-in-timeline]:has(.cr-scan-card) {
+  background: light-dark(color-mix(in oklch, var(--bg-0) 65%, var(--bg-1)), color-mix(in oklch, var(--bg-0) 55%, var(--bg-1)));
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-xl);
+  padding: var(--sp-3);
+}
+.connector-results[data-in-timeline]:has(.cr-scan-card) > .connector-controls:first-of-type {
+  margin-block-start: 0;
+}
+.connector-results[data-in-timeline]:has(.cr-scan-card) .cr-scan-controls:last-child {
+  margin-block-end: 0;
+}
+.connector-results[data-in-timeline]:has(.cr-scan-card) .cr-scan-card {
+  background: light-dark(#ffffff, var(--bg-1));
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-lg);
+}
+:where(:root:has(.ap-shell[data-mobile="true"])) .connector-results[data-in-timeline]:has(.cr-scan-card) {
+  padding: var(--sp-2);
+  border-radius: var(--radius-lg);
+}
 .connector-results[data-in-timeline] :is(.ca-row, .connector-row) {
   padding-inline: 0;
   border-color: var(--ct-rule);

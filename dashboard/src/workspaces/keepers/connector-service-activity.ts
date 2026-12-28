@@ -124,7 +124,7 @@ function linearIssue(row: Row): ConnectorItem | null {
     avatar: portraitSource([assignee?.avatarUrl, assignee?.avatar_url], value => resultImage(value, 'uploads.linear.app')),
   }] : []
   return {
-    kind: 'issue', title: id + ' · ' + title,
+    kind: 'issue', code: id, title: id + ' · ' + title,
     href: serviceLink(row.url, 'linear.app'), tags, people,
     metadata: meta({
       status: publicDetail(row.state)?.name ?? row.status ?? row.state, assignee: people[0]?.name,
@@ -190,8 +190,9 @@ function ticket(row: Row): ConnectorItem | null {
   const subject = asString(row.subject)
   if (!id || !subject || !asString(row.status)) return null
   const tags = words(row.tags)
+  const code = '#' + id
   return {
-    kind: 'issue', title: '#' + id + ' · ' + subject, tags,
+    kind: 'issue', code, title: code + ' · ' + subject, tags,
     href: serviceLink(row.html_url, '.zendesk.com'),
     metadata: meta({ status: row.status, type: row.type, priority: row.priority,
       updated: date(row.updated_at), labels: tags.join(', ') }),

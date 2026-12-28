@@ -158,6 +158,7 @@ export interface ConnectorItem {
   readonly changes?: ChangeSet
   readonly agenda?: Agenda
   readonly mail?: Letter
+  readonly code?: string
   readonly title: string
   readonly href: string | null
   readonly metadata: Readonly<Partial<Record<Dimension, string>>>

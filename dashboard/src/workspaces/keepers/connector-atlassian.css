@@ -1,7 +1,9 @@
 .connector-results[data-service="atlassian"] > ul { background: var(--bg-1); }
-.ca-row {
+:is(.ca-row, .cr-scan-detail) {
   --ca-blue: light-dark(#1655bd, #91b9ff);
   --ca-soft: color-mix(in srgb, var(--ca-blue) 10%, var(--bg-1));
+}
+.ca-row {
   display: grid;
   gap: 9px;
   min-width: 0;
@@ -15,7 +17,7 @@
   min-width: 0;
   gap: 6px;
 }
-.ca-row svg { flex-shrink: 0; }
+:is(.ca-row, .cr-scan-detail) svg { flex-shrink: 0; }
 .ca-head, .ca-foot, .ca-tags, .ca-facts, .ca-path {
   flex-wrap: wrap;
   color: var(--fg-2);
@@ -36,20 +38,66 @@
   overflow: hidden;
   font-size: var(--fs-16);
 }
-.ca-row[data-kind="issue"] .ca-symbol { background: var(--ca-blue); color: var(--bg-1); }
+.ca-row[data-kind="issue"] .ca-symbol {
+  --ca-type: light-dark(oklch(0.48 0.12 292), oklch(0.76 0.11 295));
+  background: color-mix(in oklch, var(--ca-type) 14%, var(--bg-1));
+  color: var(--ca-type);
+}
+.ca-row[data-kind="issue"] .ca-symbol[data-issue-type="bug"] {
+  --ca-type: light-dark(oklch(0.55 0.19 25), oklch(0.73 0.17 24));
+}
+.ca-row[data-kind="issue"] .ca-symbol[data-issue-type="story"] {
+  --ca-type: light-dark(oklch(0.44 0.14 150), oklch(0.78 0.14 152));
+}
+.ca-row[data-kind="issue"] .ca-symbol[data-issue-type="task"] {
+  --ca-type: light-dark(oklch(0.48 0.15 248), oklch(0.78 0.13 245));
+}
 .ca-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   background: var(--bg-2);
   color: var(--fg-2);
+  border: 1px solid var(--line-1);
   font-size: var(--fs-12);
-  padding: 2px 7px;
+  line-height: 1.25;
+  padding: 2px 9px 2px 7px;
   margin-inline-start: auto;
-  font-weight: 700;
-  border-radius: 4px;
+  font-weight: 650;
+  border-radius: var(--radius-pill);
+  white-space: nowrap;
 }
-.ca-status[data-category="indeterminate"] { color: var(--ca-blue); background: var(--ca-soft); }
 .ca-status[data-category="done"] {
-  color: light-dark(#09604a, #84eac3);
-  background: light-dark(#daf7e9, #164a39);
+  border-color: transparent;
+  color: light-dark(oklch(0.32 0.095 134), var(--ok-fg));
+  background: light-dark(oklch(0.915 0.075 130), color-mix(in oklch, var(--ok-fg) 18%, var(--bg-1)));
+}
+.ca-status[data-category="resolved"] {
+  border-color: transparent;
+  color: light-dark(oklch(0.33 0.095 206), oklch(0.82 0.11 198));
+  background: light-dark(oklch(0.915 0.055 202), color-mix(in oklch, oklch(0.78 0.11 198) 18%, var(--bg-1)));
+}
+.ca-status[data-category="progress"],
+.ca-status[data-category="indeterminate"] {
+  border-color: transparent;
+  color: light-dark(oklch(0.34 0.125 252), var(--info-fg));
+  background: light-dark(oklch(0.915 0.055 248), color-mix(in oklch, var(--info-fg) 18%, var(--bg-1)));
+}
+.ca-status[data-category="merged"] {
+  border-color: transparent;
+  color: light-dark(oklch(0.36 0.14 302), var(--stalled-fg));
+  background: light-dark(oklch(0.92 0.055 302), color-mix(in oklch, var(--stalled-fg) 20%, var(--bg-1)));
+}
+.ca-status[data-category="warn"] {
+  border-color: transparent;
+  color: light-dark(oklch(0.38 0.115 72), var(--warn-fg));
+  background: light-dark(oklch(0.935 0.065 85), color-mix(in oklch, var(--warn-fg) 18%, var(--bg-1)));
+}
+.ca-status[data-category="open"],
+.ca-status[data-category="new"] {
+  background: var(--bg-2);
+  color: var(--fg-2);
+  border-color: var(--line-1);
 }
 .ca-title, .ca-title a { color: var(--fg-1); font-size: inherit; font-weight: 650; line-height: 1.45; }
 .ca-title { font-size: var(--fs-16); }
@@ -57,7 +105,7 @@
 .ca-title a { width: fit-content; max-width: 100%; text-decoration: none; }
 .ca-title a svg { color: var(--ca-blue); }
 .ca-title a:is(:hover,:focus-visible), .ca-body a { color: var(--ca-blue); text-decoration: underline; text-underline-offset: 3px; }
-.ca-row p { margin: 0; }
+:is(.ca-row, .cr-scan-detail) p { margin: 0; }
 .ca-excerpt {
   color: var(--fg-2);
   line-height: 1.65;
@@ -121,15 +169,15 @@
 }
 .ca-body :is(h1,h2,h3,h4,h5,h6) { margin: 1.1em 0 .4em; font-size: var(--fs-16); line-height: 1.45; }
 .ca-body :is(h1,h2,h3):first-child { margin-top: 0; }
-.ca-row .ca-body > * + * { margin-block-start: .75em; }
-.ca-row .ca-body :is(ul,ol) {
+:is(.ca-row, .cr-scan-detail) .ca-body > * + * { margin-block-start: .75em; }
+:is(.ca-row, .cr-scan-detail) .ca-body :is(ul,ol) {
   margin: .5em 0;
   padding: 0 0 0 1.6em;
   list-style: disc;
   background: none;
   border: 0;
 }
-.ca-row .ca-body ol { list-style: decimal; }
+:is(.ca-row, .cr-scan-detail) .ca-body ol { list-style: decimal; }
 .ca-body blockquote, .ca-body aside {
   border-inline-start: 3px solid var(--ca-blue);
   padding: 8px 12px;

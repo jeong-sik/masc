@@ -328,7 +328,7 @@ function jiraLink(row: Row, key: string, args: Row | null): string | null {
 function bareIssue(row: Row, args: Row | null): ConnectorItem | null {
   const key = asString(row.key)
   if (!key || !jiraProjectKey(key)) return null
-  return { kind: 'issue', title: key, href: jiraLink(row, key, args), metadata: meta({}) }
+  return { kind: 'issue', code: key, title: key, href: jiraLink(row, key, args), metadata: meta({}) }
 }
 
 function jiraSearch(value: unknown, envelope: Row | null, input?: unknown) {
@@ -442,7 +442,7 @@ function issue(row: Row, envelope: Row | null, args: Row | null): ConnectorItem 
   const body = richBody(fields.description, format)
   const comments = jiraComments(asRecord(fields.comment), base, format)
   return {
-    kind: 'issue', title: summary ? key + ' · ' + summary : key, href, people, files: media, body, comments,
+    kind: 'issue', code: key, title: summary ? key + ' · ' + summary : key, href, people, files: media, body, comments,
     tags: labels(fields.labels),
     statusCategory: jiraStatusCategory(status),
     parentTitle: asString(asRecord(asRecord(fields.parent)?.fields)?.summary),

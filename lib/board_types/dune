@@ -10,6 +10,7 @@
  ; source stays a string (Surface_ref.lane_label) because Surface_ref lives
  ; in the masc umbrella, which already depends on masc_board.
  (libraries
+  digestif
   yojson
   fs_compat
   re

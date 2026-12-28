@@ -563,7 +563,8 @@ let preview_direct_recipients ~title ~body =
     in
     Board.direct_recipients ~visibility:Board.Direct resolution
 
-let create_post_with_unresolved ?confirmed_direct_targets ~author ~content ?title ?body ~post_kind ?meta_json
+let create_post_with_unresolved ?confirmed_direct_targets ?submission
+    ~author ~content ?title ?body ~post_kind ?meta_json
     ?visibility ?ttl_hours ?hearth ?thread_id ?origin ?attachment_ids () =
   match resolve_post_dispatch_context () with
   | Error _ as error -> error
@@ -574,6 +575,7 @@ let create_post_with_unresolved ?confirmed_direct_targets ~author ~content ?titl
            store
            ~lookup
            ?confirmed_direct_targets
+           ?submission
            ~author
            ~content
            ?title
@@ -588,7 +590,8 @@ let create_post_with_unresolved ?confirmed_direct_targets ~author ~content ?titl
            ?attachment_ids
            ()
        with
-       | Ok creation -> notify_post_creation creation
+       | Ok ({ publication = Board.Published; _ } as creation) -> notify_post_creation creation
+       | Ok ({ publication = Board.Recovered; _ } as creation) -> Ok creation
        | Error _ as error -> error
      with
      | (Eio.Cancel.Cancelled _ | Eio.Time.Timeout | Out_of_memory

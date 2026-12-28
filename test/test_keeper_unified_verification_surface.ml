@@ -1408,6 +1408,7 @@ let sample_own_post : Masc.Board.post =
   ; created_at = 1_753_300_000.0
   ; content_updated_at = 1_753_300_000.0
   ; author_change_id = None
+  ; direct_submission = None
   ; updated_at = 1_753_300_100.0
   ; expires_at = 1_753_400_000.0
   ; votes_up = 0

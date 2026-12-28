@@ -306,6 +306,7 @@ val create_post_with_audience
   :  store
   -> lookup:Recipient_lookup.t
   -> ?confirmed_direct_targets:Agent_id.t list
+  -> ?submission:Direct_submission.t
   -> author:string
   -> content:string
   -> ?title:string
@@ -323,7 +324,8 @@ val create_post_with_audience
 (** Create a post only after its routing audience has been validated, and
     return the exact audience admitted with the write. When supplied,
     [confirmed_direct_targets] must match every resolved recipient of a
-    Direct post, with no unresolved names. Failures retain publication
+    Direct post, with no unresolved names. [submission] binds one such
+    Direct send to its author. Recovery never appends. Failures retain publication
     evidence and expose a receipt only after the state commit. Cancellation,
     [Eio.Time.Timeout], [Out_of_memory], [Stack_overflow] and [Sys.Break] propagate. *)
 

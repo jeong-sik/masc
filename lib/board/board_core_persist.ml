@@ -786,6 +786,7 @@ let create_post_with_audience
       store
       ~lookup
       ?confirmed_direct_targets
+      ?submission
       ~author
       ~content
       ?title
@@ -886,6 +887,7 @@ let create_post_with_audience
                 ; created_at = now
                 ; content_updated_at = now
                 ; author_change_id = None
+                ; direct_submission = None
                 ; updated_at = now
                 ; expires_at
                 ; votes_up = 0
@@ -902,17 +904,31 @@ let create_post_with_audience
       match staged with
       | Error _ as e -> e
       | Ok post ->
-        let creation = { post; audience; unresolved } in
+        let* send =
+          Board_direct_send.prepare submission ~confirmed_targets:confirmed_direct_targets
+            ~ttl_hours post
+        in
         with_persist_lock store (fun () ->
           (* Capture canonical policy authority before IO. Scoped creation
              retains Posts -> Policy locks through the append; same-store
              persistence alone cannot serialize another store's policy write. *)
-          match
+          let* policy =
             with_lock store (fun () ->
               Board_policy_admission.capture store ~author_id ~hearth)
-          with
-          | Error _ as error -> error
-          | Ok policy ->
+          in
+          let* () =
+            match submission with
+            | None -> Ok ()
+            | Some _ ->
+              require_model_reload_allowed store ~path:(Board_paths.persist_path store)
+              |> Result.map_error (fun _ -> Io_error "Board data is unavailable.")
+          in
+          let* decision = Board_direct_send.decide store ~policy send in
+          match decision with
+          | Board_direct_send.Existing post ->
+            Ok { publication = Recovered; post; audience; unresolved }
+          | Board_direct_send.Append post ->
+            let creation = { publication = Published; post; audience; unresolved } in
             phase := Append_started;
             let outcome = match policy with
               | None -> append_post store post

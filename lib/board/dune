@@ -5,6 +5,8 @@
  (public_name masc.board_handlers)
  (wrapped true)
  (private_modules
+  board_direct_send
+  board_source_check
   board_policy_admission
   board_comment_admission
   board_target_admission
@@ -33,6 +35,8 @@
   board_store_load
   board_store_lifecycle)
  (modules
+  board_direct_send
+  board_source_check
   board_policy_admission
   board_comment_admission
   board_target_admission

@@ -249,6 +249,7 @@ val create_post_with_audience :
   store ->
   lookup:Recipient_lookup.t ->
   ?confirmed_direct_targets:Agent_id.t list ->
+  ?submission:Direct_submission.t ->
   author:string ->
   content:string ->
   ?title:string ->

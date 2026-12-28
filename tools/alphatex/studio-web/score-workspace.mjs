@@ -5,6 +5,7 @@ import { scoreSurface } from './score-surface.mjs'
 import { scoreTools } from './score-tools.mjs'
 import { compositionPanel } from './composition-panel.mjs'
 import { scoreCoach } from './score-coach.mjs'
+import { updateControl, writeLabel } from './studio-labels.mjs'
 
 // Keep the playback cursor moving without re-engraving the score on each
 // player tick. A range selected for an edit or a question stays selected.
@@ -34,12 +35,16 @@ export function scoreWorkspace(ui, bridge, actions) {
       timing = { bars: song.bars, meters: song.meters, ppq: song.ppq, horizon }
       pages = scorePages(song, horizon, pageBars)
     }
-    ui.unavailable.hidden = !!pages && !pages.incomplete
-    if (!ui.unavailable.hidden) ui.unavailable.textContent = pages
+    updateControl(ui.unavailable, { hidden: !!pages && !pages.incomplete })
+    if (!ui.unavailable.hidden) writeLabel(ui.unavailable, pages
       ? '일부 마디선이 MIDI 틱 사이에 있어 해당 마디는 표시하지 않았습니다. 피아노 롤에서 확인하세요.'
-      : '이 곡의 마디 경계를 표시할 수 없습니다. 피아노 롤에서 편집하세요.'
-    ui.paper.hidden = !pages
+      : '이 곡의 마디 경계를 표시할 수 없습니다. 피아노 롤에서 편집하세요.')
+    updateControl(ui.paper, { hidden: !pages })
     if (pages) surface.draw({ ...current, pages })
+  }
+  function hideScore() {
+    updateControl(ui.paper, { hidden: true })
+    updateControl(ui.unavailable, { hidden: true })
   }
   function harmony(range, tick, playing) {
     if (!range) return compose.update(null)
@@ -56,7 +61,7 @@ export function scoreWorkspace(ui, bridge, actions) {
     sounding = undefined
     if (!state?.track) {
       current = null
-      ui.paper.hidden = ui.unavailable.hidden = true
+      hideScore()
       tools(null)
       compose.update(null)
       return
@@ -69,9 +74,8 @@ export function scoreWorkspace(ui, bridge, actions) {
     current = { ...state, canSetSection, canStructure, fretboard, instrument: fretboard.instrument,
       sections: sheet?.sections ?? emptySections, values: [...ui.snap.options] }
     tools(current)
-    ui.paper.hidden = view !== 'score'
-    ui.unavailable.hidden = true
     if (view === 'score') drawScore()
+    else hideScore()
     if (playing) position(tick, true)
     else harmony(state.range, tick, false)
   }

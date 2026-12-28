@@ -6,7 +6,7 @@ import { keeperAccessPanel } from './keeper-access.mjs'
 import { applySourceEdits, fileSounds, lacksChannel, neutralSound, newPartSound, partLane, partSoundAt, performanceMidi, trackSoundAt, trackSounds, validatePartRoutes } from '../studio-performance.mjs'
 import { instrumentName, instrumentOptions } from './instruments.mjs'
 import { pianoRoll, pitchName, arrangementView, observeStudioGestures, trackColor, studioPalette, rhythmTicks } from './piano-roll.mjs'
-import { writeLabel } from './studio-labels.mjs'
+import { updateControl, writeLabel } from './studio-labels.mjs'
 import { trackPanel } from './track-panel.mjs'
 import { editOverlaps, phraseOf, placed, portAt, quantized, shifted, stepOccupancy, stepPortProblem, tieTarget } from './note-edits.mjs'
 import { changedTracks, isSameState, stepsAfterSave, stepsOnTop, stepTo, takenIn } from './song-merge.mjs'
@@ -1219,7 +1219,8 @@ export function mountStudio(host, bridge) {
   function drawRoll() {
     if (!song || !track()) return
     const t = track(),
-      n = lead()
+      n = lead(),
+      editable = writable()
     roll.draw({
       ppq: song.ppq,
       trackIndex: all().indexOf(t),
@@ -1229,28 +1230,32 @@ export function mountStudio(host, bridge) {
       notes: t.notes,
       drum: t.channel === 9,
       picked: new Set(picked),
-      writable: writable(),
+      writable: editable,
       entry: n ? null : entry,
       step: step(),
       meter: (v) => meterAt(timing, v),
     })
     const at = n ?? insertionPoint(), chosen = pickedNotes()
     writeLabel(ui.noteName, picked.length > 1 ? picked.length + '개 음' : n || entry ? pitchName(at.pitch) : 'Note')
-    ui.pitch.value = at.pitch
-    ui.tick.value = at.tick / song.ppq
-    ui.velocity.value = at.velocity
-    ui.duration.value = (n?.duration ?? step()) / song.ppq
     // Where the picked notes differ, a field is empty until a value is typed for all.
     mixed = ['duration', 'velocity'].filter((field) => chosen.some((note) => note[field] !== n[field]))
-    for (const field of ['duration', 'velocity']) ui[field].placeholder = mixed.includes(field) ? '여러 값' : ''
-    for (const field of mixed) ui[field].value = ''
-    ui.apply.disabled = ui.delete.disabled = busy || !n || !writable()
-    ui.setLength.disabled = ui.apply.disabled || chosen.every((note) => note.duration === step())
-    ui.tie.disabled = ui.apply.disabled || picked.length > 1 || !tieTarget(draft, t, n)
-    ui.quantize.disabled = ui.repeatNotes.disabled = ui.apply.disabled
-    ui.copyNotes.disabled = busy || !n
-    ui.pasteNotes.disabled = busy || !phrase || !writable()
-    ui.insert.disabled = ui.rest.disabled = busy || !writable()
+    for (const field of ['duration', 'velocity']) {
+      const placeholder = mixed.includes(field) ? '여러 값' : ''
+      if (ui[field].placeholder !== placeholder) ui[field].placeholder = placeholder
+    }
+    ui.pitch.value = at.pitch
+    ui.tick.value = at.tick / song.ppq
+    ui.velocity.value = mixed.includes('velocity') ? '' : at.velocity
+    ui.duration.value = mixed.includes('duration') ? '' : (n?.duration ?? step()) / song.ppq
+    const locked = busy || !editable
+    const disabled = locked || !n
+    for (const button of [ui.apply, ui.delete, ui.quantize, ui.repeatNotes]) updateControl(button, { disabled })
+    updateControl(ui.setLength, { disabled: disabled || chosen.every((note) => note.duration === step()) })
+    updateControl(ui.tie, { disabled: disabled || picked.length > 1 || !tieTarget(draft, t, n) })
+    updateControl(ui.copyNotes, { disabled: busy || !n })
+    updateControl(ui.pasteNotes, { disabled: locked || !phrase })
+    updateControl(ui.insert, { disabled: locked })
+    updateControl(ui.rest, { disabled: locked })
     drawNotation()
   }
   let scoreWidth

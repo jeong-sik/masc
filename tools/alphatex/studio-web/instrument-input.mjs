@@ -128,10 +128,9 @@ export function instrumentInput(host, { preview, previewChord, insertChord }) {
     const picked = new Set(state?.picked.size ? state.track.notes.filter(n => state.picked.has(n.id)).map(n => n.pitch) : [])
     for (const key of ui.keys.querySelectorAll('button')) {
       const pitch = Number(key.dataset.keyPitch)
-      key.disabled = !!state?.busy
+      updateControl(key, { disabled: !!state?.busy, pressed: mode === 'stack' ? chord.has(pitch) : undefined })
       key.classList.toggle('ms-in-picked', picked.has(pitch))
-      if (mode === 'stack') key.setAttribute('aria-pressed', String(chord.has(pitch)))
-      else key.removeAttribute('aria-pressed')
+      if (mode !== 'stack') key.removeAttribute('aria-pressed')
     }
   }
   function resetChord() {

@@ -1,3 +1,5 @@
+import { updateControl, writeLabel } from './studio-labels.mjs'
+
 // The musician reviews the saved request and the Keeper's take in the same editor.
 export function arrangementPanel(panel, port, studio) {
   panel.innerHTML = `<summary>Keeper에게 구간 편곡 요청</summary><div class="ms-proposal-body">
@@ -20,6 +22,7 @@ export function arrangementPanel(panel, port, studio) {
     <p role="status" data-k="status"></p></div>`
   const el = Object.fromEntries([...panel.querySelectorAll('[data-k]')].map(node => [node.dataset.k, node]))
   const form = panel.querySelector('form')
+  const submit = form.querySelector('button')
   const keeper = form.elements.namedItem('keeper'), instruction = form.elements.namedItem('instruction')
   const states = { requested: '응답 대기', proposed: '제안 도착', applying: '적용 확인 중', applied: '적용됨', discarded: '버림' }
   let song, part, selection, dirty, editorBusy, working = false
@@ -96,40 +99,42 @@ export function arrangementPanel(panel, port, studio) {
   }
   el.fromBar.oninput = el.toBar.oninput = () => controls()
   function controls() {
-    const ready = song && !dirty && !editorBusy && !working
+    const ready = !!song && !dirty && !editorBusy && !working
     const compatible = ready && record?.expected_revision === song.revision
-    el.hint.textContent = dirty ? '현재 편집을 먼저 저장하세요.' : '이 곡에 권한을 받은 Keeper에게 보냅니다.'
-    el.barsRow.hidden = !audioSource()
-    const range = audioSource() ? barsRange() : selection, from = el.source.value === '' ? part : audioSource()
-    el.range.textContent = from && range ? (audioSource() ? '오디오 · ' : '') + from.name + ' · ' + range.firstBar + '–' + range.lastBar + '마디' : '트랙에서 편곡할 마디를 선택하세요.'
-    form.querySelector('button').disabled = !(ready && sourceReady() && from && range)
-    el.refresh.disabled = working
-    el.more.hidden = next === null
-    el.more.disabled = el.history.disabled = working
-    el.review.hidden = !record
+    writeLabel(el.hint, dirty ? '현재 편집을 먼저 저장하세요.' : '이 곡에 권한을 받은 Keeper에게 보냅니다.')
+    const source = audioSource()
+    updateControl(el.barsRow, { hidden: !source })
+    const range = source ? barsRange() : selection, from = el.source.value === '' ? part : source
+    writeLabel(el.range, from && range
+      ? (source ? '오디오 · ' : '') + from.name + ' · ' + range.firstBar + '–' + range.lastBar + '마디'
+      : '트랙에서 편곡할 마디를 선택하세요.')
+    updateControl(submit, { disabled: !(ready && sourceReady() && from && range) })
+    updateControl(el.refresh, { disabled: working })
+    updateControl(el.more, { hidden: next === null, disabled: working })
+    updateControl(el.history, { disabled: working })
+    updateControl(el.review, { hidden: !record })
     if (!record) return
     const rangeText = studio.rangeLabel(record)
-    el.detail.textContent = [states[record.state], record.keeper, sourceName(record), rangeText, record.instruction, record.new_part?.name].filter(Boolean).join(' · ')
+    const detail = [states[record.state], record.keeper, sourceName(record), rangeText, record.instruction, record.new_part?.name]
     const waiting = record.state === 'requested'
     const proposed = record.state === 'proposed'
     const checking = record.state === 'applying'
     const delivery = waiting && deliveryState?.id === record.request_id ? deliveryState.state : undefined
-    if (delivery === 'ended') el.detail.textContent += ' · Keeper 작업이 제안 없이 끝났습니다. 새 편곡 요청을 보내세요.'
-    if (delivery === 'undelivered') el.detail.textContent += ' · Keeper 접수 기록이 없습니다. 다시 전달하세요.'
-    el.notify.hidden = !waiting || delivery === 'ended'
-    el.notify.disabled = !compatible
-    el.original.hidden = el.take.hidden = el.stop.hidden = !proposed
-    el.original.disabled = el.take.disabled = !compatible
-    el.original.setAttribute('aria-pressed', String(listening === 'original'))
-    el.take.setAttribute('aria-pressed', String(listening === 'take'))
-    el.stop.disabled = listening === null
-    el.apply.hidden = !proposed && !checking && !(record.state === 'applied' && song.revision === record.expected_revision)
-    el.apply.textContent = checking || record.state === 'applied' ? '적용 결과 확인' : '곡에 적용'
-    el.apply.disabled = !ready || (proposed && !compatible)
-    el.discard.hidden = !waiting && !proposed
-    el.discard.disabled = working
+    if (delivery === 'ended') detail.push('Keeper 작업이 제안 없이 끝났습니다. 새 편곡 요청을 보내세요.')
+    if (delivery === 'undelivered') detail.push('Keeper 접수 기록이 없습니다. 다시 전달하세요.')
     if (proposed && !dirty && record.expected_revision !== song.revision)
-      el.detail.textContent += ' · 제안 이후 곡이 바뀌었습니다. 최신 구간으로 다시 요청하세요.'
+      detail.push('제안 이후 곡이 바뀌었습니다. 최신 구간으로 다시 요청하세요.')
+    writeLabel(el.detail, detail.filter(Boolean).join(' · '))
+    updateControl(el.notify, { hidden: !waiting || delivery === 'ended', disabled: !compatible })
+    updateControl(el.original, { hidden: !proposed, disabled: !compatible, pressed: listening === 'original' })
+    updateControl(el.take, { hidden: !proposed, disabled: !compatible, pressed: listening === 'take' })
+    updateControl(el.stop, { hidden: !proposed, disabled: listening === null })
+    updateControl(el.apply, {
+      hidden: !proposed && !checking && !(record.state === 'applied' && song.revision === record.expected_revision),
+      disabled: !ready || (proposed && !compatible),
+    })
+    writeLabel(el.apply, checking || record.state === 'applied' ? '적용 결과 확인' : '곡에 적용')
+    updateControl(el.discard, { hidden: !waiting && !proposed, disabled: working })
   }
   function menu(row) {
     let option = options.get(row.request_id)
@@ -321,7 +326,7 @@ export function arrangementPanel(panel, port, studio) {
       dirty = unsaved
       editorBusy = busy
       if (listening && (dirty || record?.expected_revision !== song?.revision)) studio.stopAudition()
-      panel.hidden = !nextSong
+      updateControl(panel, { hidden: !nextSong })
       controls()
     },
     listening(mode) {

@@ -1,0 +1,12 @@
+diff --git a/dist/alphaTab.core.mjs b/dist/alphaTab.core.mjs
+--- a/dist/alphaTab.core.mjs
++++ b/dist/alphaTab.core.mjs
+@@ -4579,4 +4579,4 @@
+-			"7b",
+-			"6b",
+-			"6#",
+-			"4b",
++			"7b",
++			"6b",
++			"5b",
++			"4b",

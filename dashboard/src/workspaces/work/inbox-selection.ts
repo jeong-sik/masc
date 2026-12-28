@@ -4,10 +4,34 @@
  * last read, until the reader goes on.
  */
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import { isEpochCurrent } from '../../core/auth'
 import { isEditableTarget } from '../../lib/keyboard'
 import { currentRoute, type ResolvedRoute } from '../../routes/router'
 import { lastInboxRequest } from '../../shell/shell-state'
 import type { InboxEntry, OpenInboxRequest } from './types'
+
+// A reply can outlive the component that sent it. Only the reader of this
+// session receives it. No key is kept after delivery: a later request can
+// reuse it, and a list update alone never means that we answered.
+type InboxReceipt = (epoch: number, key: string) => void
+const readers = new Set<InboxReceipt>()
+
+export function useInboxReceipts(epoch: number, receive: (key: string) => void) {
+  useLayoutEffect(() => {
+    const read: InboxReceipt = (owner, key) => {
+      if (owner === epoch) receive(key)
+    }
+    readers.add(read)
+    return () => { readers.delete(read) }
+  })
+
+  return (key: string) => {
+    if (!isEpochCurrent(epoch)) return
+    const left = lastInboxRequest.peek()
+    if (left?.epoch === epoch && left.entry.key === key) lastInboxRequest.value = null
+    for (const read of [...readers]) read(epoch, key)
+  }
+}
 
 export interface InboxSelection {
   readonly selectedKey: string | null
@@ -95,7 +119,6 @@ export function useInboxSelection({ route, epoch, canRead, waiting, listed, view
     goOn(decidedKey) {
       // The Inbox does not come back to it, also when the reader has left the Inbox or followed an address by now.
       const unlessDecided = (request: OpenInboxRequest | null) => request?.entry.key === decidedKey ? null : request
-      lastInboxRequest.value = unlessDecided(lastInboxRequest.peek())
       setOpen((before) => ({ ...before, picked: unlessDecided(before.picked) }))
       const shown = here()
       if (shown?.selectedKey !== decidedKey) return null

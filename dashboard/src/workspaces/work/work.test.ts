@@ -3972,14 +3972,17 @@ describe('workspaces/work', () => {
   /** Opens the Inbox on two requests of one kind. */
   function openWaitingPair({ kind, first, next }: (typeof waitingPairs)[number], reply?: Promise<void>) {
     const answered: string[] = []
+    const settled = new Set<string>()
     let isReadHeld = false
-    const waiting = (of: string) => kind === of ? [first, next].filter((id) => !answered.includes(id)) : []
+    const waiting = (of: string) => kind === of ? [first, next].filter((id) => !settled.has(id)) : []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (init?.method === 'POST' && !url.startsWith('/graphql')) {
         const body = JSON.parse(String(init.body)) as Record<string, unknown>
-        answered.push(String(body.approval_id ?? body.id))
+        const id = String(body.approval_id ?? body.id)
+        answered.push(id)
         if (reply) await reply
+        settled.add(id)
         if (url === '/api/v1/dashboard/gate/resolve') {
           return jsonResponse({
             ok: true,
@@ -4041,11 +4044,51 @@ describe('workspaces/work', () => {
     await vi.waitFor(() => expect(answered).toEqual([pair.first]))
     render(null, { container })
     openInbox()
-    await flushUi()
+    await vi.waitFor(() => expect(decide()?.disabled).toBe(true))
+    clock.pass(500)
+    decide()!.click()
+    expect(answered).toEqual([pair.first])
     deliver()
     await ready(pair.next)
     expect(answered).toEqual([pair.first])
-    expect(container.querySelector('[data-testid="inbox-request-gone"]')).toBeNull()
+    expect(container.querySelector('[data-testid="inbox-over"]')).toBeNull()
+  })
+
+  it('does not move the new session when a receipt for the same key arrives', async () => {
+    const clock = stillClock()
+    let deliver!: () => void
+    const reply = new Promise<void>((resolve) => { deliver = resolve })
+    const pair = waitingPairs[0]
+    const first = openWaitingPair(pair, reply)
+    await first.ready(pair.first)
+    clock.pass(500)
+    first.decide()!.click()
+    await vi.waitFor(() => expect(first.answered).toEqual([pair.first]))
+    render(null, { container })
+    act(() => { bumpSessionEpoch() })
+    const second = openWaitingPair(pair)
+    await second.ready(pair.first)
+    deliver()
+    await flushUi()
+    await second.ready(pair.first)
+    expect(second.answered).toEqual([])
+  })
+
+  it('leaves a decided item behind when the reader has opened the audit list', async () => {
+    const clock = stillClock()
+    const pair = waitingPairs[0]
+    const { ready, decide, openInbox, answered } = openWaitingPair(pair)
+    await ready(pair.first)
+    clock.pass(500)
+    decide()!.click()
+    const chip = (label: string) => [...container.querySelectorAll<HTMLButtonElement>('.wk-chip')]
+      .find((button) => button.textContent?.includes(label))
+    chip('24시간 결정')!.click()
+    await vi.waitFor(() => expect(chip('도구 승인')?.textContent).toContain('1'))
+    render(null, { container })
+    openInbox()
+    await ready(pair.next)
+    expect(answered).toEqual([pair.first])
   })
 
   it.each(waitingPairs)('a second press does not answer the $kind request that took the place of the answered one', async (pair) => {
@@ -4087,7 +4130,9 @@ describe('workspaces/work', () => {
     await vi.waitFor(() => expect(answered).toEqual([pair.first]))
   })
 
-  it('a second press does not send the answer picked for the next question', async () => {
+  it.each(['same', 'reopened'] as const)('keeps the next answer unsent in the %s Inbox', async (where) => {
+    let arrive!: () => void
+    const receipt = new Promise<void>((resolve) => { arrive = resolve })
     const clock = stillClock()
     const answered: string[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -4095,6 +4140,7 @@ describe('workspaces/work', () => {
       if (url === '/api/v1/keepers/ask-answer' && init?.method === 'POST') {
         const id = String((JSON.parse(String(init.body)) as Record<string, unknown>).ask_id)
         answered.push(id)
+        if (where === 'reopened') await receipt
         return jsonResponse({ ask_id: id, state: 'answered', recorded: true })
       }
       if (url === '/api/v1/lane-addons/asks') return Promise.resolve(jsonResponse({ asks: [] }))
@@ -4113,7 +4159,8 @@ describe('workspaces/work', () => {
       if (isDashboardGateRead(url)) return jsonResponse({ data: gqlDashboardGateData() })
       return jsonResponse({ goals: [] })
     }) as typeof fetch
-    render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    const openInbox = () => render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    openInbox()
     const press = async (selector: string, text: string) => {
       const target = () => [...container.querySelectorAll<HTMLButtonElement>(selector)].find((button) => button.textContent?.includes(text))
       await vi.waitFor(() => expect(target()).toBeDefined())
@@ -4128,6 +4175,13 @@ describe('workspaces/work', () => {
     clock.pass(500)
 
     await press('.md-detail button', '답변 제출')
+    if (where === 'reopened') {
+      await vi.waitFor(() => expect(answered).toEqual(['ask-a']))
+      render(null, { container })
+      openInbox()
+      await flushUi()
+      arrive()
+    }
     await vi.waitFor(() => expect(shownAsk()).toBe('ask-b'))
     await press('.md-detail button', '답변 제출')
     expect(answered).toEqual(['ask-a'])

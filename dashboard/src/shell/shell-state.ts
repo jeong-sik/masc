@@ -1096,6 +1096,9 @@ export const pendingAddonAsks = computed<readonly LaneAddonAskRow[]>(() => {
 export const visibleInboxAsk = signal<{ readonly askId: string; readonly epoch: number } | null>(null)
 /** The request that the Inbox had open last. The Inbox opens it again, not the first of the list, when the viewer comes back. */
 export const lastInboxRequest = signal<OpenInboxRequest | null>(null)
+/** Decisions belong to the signed-in session, including while the Inbox is closed.
+ * Null is the mode or rule change, which holds no individual request. */
+export const sendingInboxDecisions = signal<{ readonly epoch: number; readonly keys: ReadonlySet<string | null> } | null>(null)
 /** Set while a look on the Lanes screen shows every open question in this session. */
 export const asksOnStage = signal<{ readonly epoch: number } | null>(null)
 /** What is put down for the open questions, by ask id, in one session. `ask-progress.ts` reads and writes it. */
@@ -1919,6 +1922,7 @@ export function installShellObservers(fetchImpl?: typeof fetch): () => void {
     batch(() => {
       const overlay = activeOverlay.peek()
       if (overlay?.kind === 'inspect' && overlay.epoch !== epoch) activeOverlay.value = null
+      sendingInboxDecisions.value = null
       pendingApprovals.value = []
       pendingAsks.value = []
       resourceCache.clearKey(LANE_ADDON_ASKS_KEY)
@@ -2015,6 +2019,7 @@ export function resetShellStateForTests(): void {
     resourceCache.clearKey(LANE_ADDON_ASKS_KEY)
     visibleInboxAsk.value = null
     lastInboxRequest.value = null
+    sendingInboxDecisions.value = null
     asksOnStage.value = null
     askProgress.value = null
     recordedAsks.value = new Set()

@@ -343,8 +343,9 @@ export function arrangementView(root, ruler, palette, actions) {
       }
       updateControl(item.mute, { pressed: muted })
       updateControl(item.solo, { pressed: solo })
-      item.row.classList.toggle('is-muted', muted || (!!next.solo.size && !solo))
-      Object.assign(item, { track: t, index, selected })
+      const dimmed = muted || (next.solo.size > 0 && !solo)
+      if (item.dimmed !== dimmed) item.row.classList.toggle('is-muted', dimmed)
+      Object.assign(item, { track: t, index, selected, dimmed })
       if (list.children[index] !== item.row) list.insertBefore(item.row, list.children[index] ?? guide)
     })
     for (const [id, item] of rows)

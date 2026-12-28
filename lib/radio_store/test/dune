@@ -1,6 +1,7 @@
 (test
  (name test_radio_store)
- (modules test_radio_store radio_author_cases radio_break_cases radio_break_delivery_cases radio_relief_cases
+ (modules test_radio_store radio_author_cases radio_revision_cases
+  radio_break_cases radio_break_delivery_cases radio_relief_cases
   radio_music_context_cases radio_lookup_cases radio_picture_cases radio_replay_cases radio_credit_cases radio_tally_cases
   radio_recipient_cases radio_assignment_cases radio_script_cases radio_review_cases radio_unread_cases
   radio_invitation_cases radio_retake_cases radio_release_cases radio_newsroom_cases

@@ -133,16 +133,24 @@ async function checkScheduleReturn(page) {
   }
 }
 
+const dimensions = `
+  .dl-pictures { --columns: 3; --gap: var(--sp-3); }
+  @container (min-width:45rem) { .dl-pictures { --columns: 4; } }
+  @container (max-width:36rem) { .dl-pictures { --columns: 2; --gap: var(--sp-2); } }
+  @container (inline-size < 18em) { .dl-pictures { --columns: 1; } }
+`
+const flex = dimensions + '.dl-pictures {display:flex;flex-wrap:wrap} .dl-pictures>.up-theme-swatch{flex:0 0 calc((100% + var(--gap))/var(--columns) - var(--gap))}'
 const variants = {
-  base: '',
-  autoWidth: '.dl-print { width: auto; align-self: stretch; }',
-  flexNone: '.dl-print { flex: none; }',
-  minHeight: '.dl-print { min-block-size: 0; }',
-  contain: '.dl-pictures .up-theme-swatch { contain: inline-size; }',
-  gutter: '.dl-gallery-body { scrollbar-gutter: stable; }',
-  grid: '.dl-pictures .up-theme-swatch { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; }',
-  padding: '.dl-print { aspect-ratio: auto; padding-block-start: calc(100% / 3); flex-shrink: 0; }',
-  block: '.dl-pictures .up-theme-swatch { display: block; } .dl-print { margin-bottom: var(--sp-2); }',
+  flex,
+  flexWidth:dimensions + '.dl-pictures { display:flex; flex-wrap:wrap; } .dl-pictures>.up-theme-swatch{ width:calc((100% + var(--gap)) / var(--columns) - var(--gap)) }',
+  rowStart:'.dl-pictures { align-items:start; }',
+  rowMin:'.dl-pictures { grid-auto-rows:min-content; }',
+  rowMax:'.dl-pictures { grid-auto-rows:max-content; }',
+  container:'.dl-pictures { container-type:inline-size; }',
+  gridCqi:dimensions+'.dl-pictures {grid-template-columns:repeat(var(--columns),calc((100cqi + var(--gap)) / var(--columns) - var(--gap)));}',
+  printCqi:'@container (inline-size >= 18em){.dl-pictures .up-theme-swatch{container-type:inline-size}} .dl-pictures .dl-print {height:calc(100cqi / 3); aspect-ratio:auto; width:100%;}',
+  gridFlex:'.dl-pictures { grid-template-rows: none; align-items: start; } .dl-print { flex: none; }',
+  natural:'.dl-options { display: flow-root } .dl-pictures { align-items:baseline; }',
 }
 async function scenario(origin, mobile, journey, variant) {
   const size = mobile ? 'phone' : 'desktop'
@@ -224,7 +232,7 @@ async function scenario(origin, mobile, journey, variant) {
       const sample=btn.querySelector('.dl-print')
       const h=el=>el.getBoundingClientRect().height,w=el=>el.getBoundingClientRect().width
       return { y:el.getBoundingClientRect().y, scroll:host.scrollTop, grid:h(cards), width:w(cards),
-        bh:h(btn), bw:w(btn), ph:h(sample), pw:w(sample), focused:document.activeElement===el }
+        count:[...cards.children].filter(b=>b.getBoundingClientRect().top===btn.getBoundingClientRect().top).length, bh:h(btn), bw:w(btn), ph:h(sample), pw:w(sample), focused:document.activeElement===el }
     })
     const probe=async label=>{
       await field.fill('#ffc98a')

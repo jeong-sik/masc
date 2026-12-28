@@ -38,8 +38,8 @@ let identifier =
       if alphanumeric id.[0] && String.for_all allowed id then Ok id
       else Error "must be a lowercase slug beginning with a letter or digit")
 
-(* Model names are ordinary words and symbols. Reserve punctuation that
-   introduces markup, URLs or style declarations for the local file editor. *)
+(* A generated name is plain display text. Only punctuation used inside
+   names is admitted, excluding URL, markup and CSS delimiters. *)
 let name_character scalar =
   match Uucp.Gc.general_category scalar with
   | `Ll | `Lm | `Lo | `Lt | `Lu | `Mc | `Me | `Mn | `Nd | `Nl | `No | `Pd | `So | `Zs -> true
@@ -55,7 +55,10 @@ let display_name =
           if name_character (Uchar.utf_decode_uchar scalar)
           then read (index + Uchar.utf_decode_length scalar)
           else Error "must be a plain display name" in
-      read 0)
+      (* The dashboard trims names on import, then compares the imported
+         name to the row title. Keep both identical without rewriting it. *)
+      if Shape.blank_at_an_end name then Error "has a blank at one end"
+      else read 0)
 
 let srgb byte =
   let c = float_of_int byte /. 255. in

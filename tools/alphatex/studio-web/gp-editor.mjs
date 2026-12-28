@@ -94,7 +94,8 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
   // undo/redo. Only sound changes keep the running clock and selection.
   const liveEdits = new Set()
   const selection = writtenTools({ archive, position: () => pos, select, report, fail, apply, refresh: inspect })
-  const passage = passageTools({ archive, clipboard, position: () => pos, select, apply, refresh: inspect, report, fail, mode })
+  const passage = passageTools({ archive, clipboard, position: () => pos, select, apply, refresh: inspect, report, fail, mode,
+    engine, zip, commit })
   const entry = writtenEntry({
     archive, position: () => pos, profile: () => ui.profile.value, select, apply, report, fail,
     changed({ string, fret, digits }) {

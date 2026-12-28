@@ -1,12 +1,12 @@
 import { append, attr, field, gpTree, integer, one, refs } from './gp-tree.mjs'
 import { alignVoices, rest, writeRhythm } from './gp-rhythm.mjs'
-import { ordinaryRests } from './gp-capacity.mjs'
+import { ordinaryRests, writtenCapacity } from './gp-capacity.mjs'
 import { writtenDuration } from './gp-beat-check.mjs'
 import { quarterLength } from './musicxml-note.mjs'
 import { ticksPerQuarter } from '../score-performance.mjs'
 import { rowTransfer } from './gp-transfer.mjs'
 import { checkVoices, rhythm as rhythmFields } from './gp-voice-assist-check.mjs'
-import { spans, writtenRow } from './gp-beat-clip-links.mjs'
+import { meterOf, spans, writtenRow } from './gp-beat-clip-links.mjs'
 import { copyModel, partOf, pitchPlan, writePositions } from './gp-beat-clip-pitch.mjs'
 
 import { maxCopies as maxBeatCopies } from './gp-paste-options.mjs'
@@ -25,7 +25,9 @@ function rowSize() {
 }
 
 export function copyBeats({ tree, score }, start, end) {
-  const { selected, staff } = spans(tree, score, start, { end })
+  const { selected, staff, rows } = spans(tree, score, start, { end })
+  const bars = rows.every(row => row.selected.length === row.written.length)
+    ? rows.map(row => ({ ...meterOf(row.bar.masterBar), count: row.written.length })) : null
   const doc = tree.doc.implementation.createDocument(null, 'GPIF')
   field(append(doc.documentElement, 'MasterTrack'), 'Tracks', tree.order[start.track])
   append(append(doc.documentElement, 'MasterBars'), 'MasterBar')
@@ -39,7 +41,7 @@ export function copyBeats({ tree, score }, start, end) {
     return take('Beats', item.id)
   })
   const clip = Object.freeze({ length: ids.length })
-  clips.set(clip, { ids, bytes, tree: snapshot, part: partOf(tree, score, start, staff),
+  clips.set(clip, { ids, bytes, bars, tree: snapshot, part: partOf(tree, score, start, staff),
     beats: copyModel(selected.map(item => item.beat)) })
   return clip
 }
@@ -83,7 +85,7 @@ function repeatBeats(tree, clip, plan, rests, times, rows, model) {
   for (let pass = 0; pass < times; pass++) {
     const beats = rests ? clip.beats : copyModel(clip.beats)
     for (const [index, beat] of beats.entries()) {
-      const { bar, selected } = rows[row]
+      const { bar, selected, incoming = selected.length } = rows[row]
       const id = clip.ids[index]
       if (rests) {
         const ref = attr(one(clip.tree.row('Beats', id), 'Rhythm'), 'ref')
@@ -93,7 +95,7 @@ function repeatBeats(tree, clip, plan, rests, times, rows, model) {
         const next = adapt ? converted(tree, clip, take, plan, index, beat, bar) : take('Beats', id)
         items.push({ id: next, beat })
       }
-      if (selected.length && ++slot === selected.length) {
+      if (incoming && ++slot === incoming) {
         row++
         slot = 0
       }
@@ -155,7 +157,7 @@ function apply(tree, score, { rows, voice, retimed }, items, model) {
     return { ...row, measure, line: tree.at(measure, 'Voices', voice, true, counts) }
   })
   let offset = 0, align = false
-  for (const { measure, line, bar, written, first, selected, slots, ids } of edits) {
+  for (const { measure, line, bar, written, first, selected, slots, ids, incoming } of edits) {
     const target = line ?? tree.create('Voices')
     if (!line) {
       const links = refs(measure, 'Voices')
@@ -165,9 +167,11 @@ function apply(tree, score, { rows, voice, retimed }, items, model) {
       align = true
     }
     const count = selected.length
-    const added = count ? items.slice(offset, offset + count) : items
+    const added = items.slice(offset, offset + (incoming ?? (count || items.length)))
     let links = ids
-    if (count) {
+    if (incoming !== undefined) {
+      links = added.map(item => item.id)
+    } else if (count) {
       for (const [i, item] of added.entries()) ids[slots[first + i]] = item.id
     } else {
       const at = slots[first] ?? ids.length
@@ -195,22 +199,47 @@ export function cutBeats(start, end) {
   }
 }
 
+// Address each measure independently. A destination whole rest occupies
+// one GPIF slot whether the source contains one, four or sixteen attacks.
+export function pasteVoiceBars(block, pos) {
+  return paste(block, { ...pos, beat: 0, note: 0 }, { whole: true })
+}
+
 export function pasteBeats(block, pos, { mode = 'insert', times = 1 } = {}) {
+  return paste(block, pos, { mode, times })
+}
+
+function paste(block, pos, { whole = false, mode = 'insert', times = 1 }) {
   return (tree, score, _views, _id, engine) => {
     const clip = clips.get(block)
     if (!clip) throw new Error('붙여 넣을 박을 먼저 복사하세요.')
+    if (whole && !clip.bars) throw new Error('성부의 첫 박부터 마지막 박까지 마디 전체를 복사하세요.')
     if (!['insert', 'replace', 'rhythm'].includes(mode)) throw new Error('박을 붙여 넣는 방법을 선택하세요.')
     integer(times, 1, maxBeatCopies, '붙여 넣는 횟수')
     if (clip.bytes * times > new engine.Settings().importer.maxDecodingBufferSize)
       throw new Error('기보 엔진의 읽기 한도를 넘습니다. 박의 수나 붙이는 횟수를 줄이세요.')
     const count = mode === 'replace' ? block.length * times : 0
-    const range = spans(tree, score, pos, { count })
+    const range = spans(tree, score, pos, whole ? { bars: clip.bars } : { count })
     for (const item of range.selected) writtenRow(tree, item)
     const rests = mode === 'rhythm' || clip.part.drums !== range.staff.isPercussion
-    const plan = rests ? null : pitchPlan(clip, partOf(tree, score, pos, range.staff), pos, range.selected)
+    if (whole && rests) throw new Error('타악기와 선율 악기 사이에서 성부를 교체할 수 없습니다.')
+    const slots = whole ? range.rows.flatMap(({ bar, incoming }) =>
+      Array.from({ length: incoming }, (_, beat) => ({ pos: { ...pos, bar: bar.index, beat } }))) : range.selected
+    const plan = rests ? null : pitchPlan(clip, partOf(tree, score, pos, range.staff), pos, slots)
     if (clip.tree.diagrams.size && plan && !plan.same)
       throw new Error('음계도는 같은 조율과 카포의 보표로 옮기거나 리듬만 붙여 넣으세요.')
     const items = repeatBeats(tree, clip, plan, rests, times, range.rows, engine.model)
-    return apply(tree, score, range, items, engine.model)
+    const verify = apply(tree, score, range, items, engine.model)
+    if (!whole) return verify
+    return next => {
+      verify(next)
+      for (const { bar } of range.rows) {
+        const info = writtenCapacity(next.score, { ...pos, bar: bar.index })
+        if (!['full', 'under', 'pickup'].includes(info.status))
+          throw new Error((bar.index + 1) + '마디에 붙이지 못했습니다. ' + info.reason)
+        if (meterOf(bar.masterBar).pickup !== meterOf(next.score.masterBars[bar.index]).pickup)
+          throw new Error('못갖춘마디의 길이가 달라져 붙여넣기를 취소했습니다.')
+      }
+    }
   }
 }

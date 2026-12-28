@@ -1,0 +1,107 @@
+import { meter, checkTuning } from './ascii-tab-values.mjs'
+import { durations } from './gp-rhythm.mjs'
+import { integer } from './gp-tree.mjs'
+import { minStrings, maxStrings } from './gp-transpose-instrument.mjs'
+import { writtenDuration } from './gp-beat-check.mjs'
+
+// This is an explicitly pasted text fragment. Bound the input before
+// parsing it or expanding a beat into score objects and GPIF rows.
+export const maxPassageText = 1024 * 1024
+export const format = 'masc.gp.voice'
+export const version = 1
+const lengths = new Set(Object.keys(durations).map(writtenDuration))
+export const dynamics = ['PPP', 'PP', 'P', 'MP', 'MF', 'F', 'FF', 'FFF']
+
+function fields(value, keys) {
+  if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length !== keys.length ||
+      !keys.every(key => Object.hasOwn(value, key)))
+    throw new Error('복사한 악보의 항목이 빠졌거나 다른 내용이 섞였습니다.')
+}
+
+function list(value, min, max = maxPassageText) {
+  if (!Array.isArray(value) || value.length < min || value.length > max)
+    throw new Error('복사한 악보의 마디·박·음표 수를 확인하세요.')
+}
+
+function flags(value, names) {
+  if (names.some(key => typeof value[key] !== 'boolean')) throw new Error('주법과 붙임줄 표시를 확인하세요.')
+}
+
+const noteFlags = ['from', 'to', 'staccato', 'palmMute', 'ghost']
+function checkChord(beat, data, ties) {
+  const { tuning, capo, drums } = data
+  list(beat.notes, 0, tuning.length || 128)
+  const occupied = new Set(), next = new Map()
+  for (const note of beat.notes) {
+    fields(note, ['pitch', 'string', 'fret', ...noteFlags])
+    flags(note, noteFlags)
+    integer(note.pitch, 0, 127, '실음')
+    if (tuning.length) {
+      const string = integer(note.string, 1, tuning.length, '줄 번호')
+      integer(note.fret, 0, 127 - capo, '프렛')
+      if (tuning[string - 1] + capo + note.fret !== note.pitch)
+        throw new Error('복사한 음표의 줄과 프렛이 실음과 다릅니다.')
+    } else if (note.string !== 0 || note.fret !== 0 || note.palmMute)
+      throw new Error('이 악기에는 줄이나 프렛을 지정할 수 없습니다.')
+    if (drums && (note.from || note.to)) throw new Error('타악기의 붙임줄은 지원하지 않습니다.')
+    const key = tuning.length ? note.string : note.pitch
+    if (occupied.has(key)) throw new Error('한 박에 같은 줄이나 건반을 두 번 넣을 수 없습니다.')
+    occupied.add(key)
+    if (note.from) {
+      if (ties.get(key) !== note.pitch) throw new Error('붙임줄이 앞 박의 같은 음으로 이어지지 않습니다.')
+      ties.delete(key)
+    }
+    if (note.to) next.set(key, note.pitch)
+  }
+  if (ties.size) throw new Error('앞 박에서 이어진 붙임줄의 끝을 확인하세요.')
+  return next
+}
+
+function check(data) {
+  fields(data, ['format', 'version', 'unit', 'tuning', 'capo', 'drums', 'bars'])
+  if (data.format !== format || data.version !== version || !['beats', 'bars'].includes(data.unit))
+    throw new Error('이 창에서 읽을 수 있는 Studio 악보 조각을 붙여넣으세요.')
+  flags(data, ['drums'])
+  list(data.tuning, 0, maxStrings)
+  if (data.tuning.length && (data.drums || data.tuning.length < minStrings) ||
+      !data.tuning.length && data.capo !== 0) throw new Error('줄 수와 카포를 확인하세요.')
+  checkTuning(data.tuning.map(() => ''), data.tuning, data.capo)
+  list(data.bars, 1)
+  let ties = new Map()
+  for (const bar of data.bars) {
+    fields(bar, ['numerator', 'denominator', 'beats'])
+    meter(bar.numerator, bar.denominator)
+    list(bar.beats, 1)
+    for (const beat of bar.beats) {
+      fields(beat, ['duration', 'dots', 'num', 'den', 'dynamic', 'notes'])
+      if (!lengths.has(beat.duration) || !dynamics.includes(beat.dynamic))
+        throw new Error('음표 길이와 셈여림을 확인하세요.')
+      integer(beat.dots, 0, 3, '점 개수')
+      integer(beat.num, 1, 64, '잇단음표 수')
+      integer(beat.den, 1, 64, '기준 음표 수')
+      if (beat.num === beat.den && beat.num !== 1) throw new Error('잇단음표 비율을 확인하세요.')
+      ties = checkChord(beat, data, ties)
+    }
+  }
+  if (ties.size) throw new Error('붙임줄의 마지막 음까지 함께 복사하세요.')
+  return data
+}
+
+function size(text) {
+  if (typeof text !== 'string' || !text.trim()) throw new Error('복사한 악보를 붙여넣으세요.')
+  if (text.length > maxPassageText) throw new Error('악보 조각이 너무 큽니다. 구간을 나눠 복사하세요.')
+}
+
+export function passageText(data) {
+  const text = JSON.stringify(check(data))
+  size(text)
+  return text
+}
+
+export function passageData(text) {
+  size(text)
+  let data
+  try { data = JSON.parse(text) }
+  catch { throw new Error('Studio에서 복사한 악보 조각 전체를 붙여넣으세요.') }
+  return check(data)
+}

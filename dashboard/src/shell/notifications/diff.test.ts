@@ -69,7 +69,7 @@ describe('NotificationDiffer · Board', () => {
     expect(seeds[0]).toMatchObject({
       id: 'board:post:p-2',
       kind: 'board',
-      title: '새 글 · code-reviewer',
+      title: { ko: '새 글 · code-reviewer', en: 'New post · code-reviewer' },
       body: '둘째 글',
       href: '/knowledge/board/p-2',
       at: Date.parse('2026-12-11T07:01:00.000Z'),
@@ -87,10 +87,10 @@ describe('NotificationDiffer · Board', () => {
     expect(seeds[0]).toMatchObject({
       id: 'board:comment:p-1:2',
       kind: 'board',
-      title: '새 답글 · sangsu의 글',
+      title: { ko: '새 답글 · sangsu의 글', en: 'New reply · Post by sangsu' },
       href: '/knowledge/board/p-1',
     })
-    expect(seeds[0]?.body).toContain('답글이 2건 달렸습니다')
+    expect(seeds[0]?.body).toEqual({ ko: '「첫 글」에 답글이 2건 달렸습니다.', en: '2 replies to “첫 글”' })
     expect(differ.ingestBoard([replied], OBSERVED)).toEqual([])
   })
 
@@ -237,23 +237,43 @@ describe('askSeed', () => {
     expect(seed).toMatchObject({
       id: 'ask:answered:ask-9',
       kind: 'ask',
-      title: 'Ask 답변 도착 · sangsu',
+      title: { ko: 'Ask 답변 도착 · sangsu', en: 'Question answered · sangsu' },
       href: '/work/inbox',
       at: Date.parse('2026-12-11T07:00:00Z'),
     })
-    expect(seed.body).toContain('답변이 기록됐습니다')
+    expect(seed.body).toEqual({
+      ko: '릴리스 해도 됩니까 — 답변이 기록됐습니다.',
+      en: '릴리스 해도 됩니까 — An answer was recorded.',
+    })
   })
 
   it('names a withdrawal', () => {
     const seed = askSeed(row, { state: 'withdrawn', at: null, reason: '전제가 사라졌다' }, OBSERVED)
-    expect(seed).toMatchObject({ id: 'ask:withdrawn:ask-9', title: 'Ask 철회 · sangsu', at: OBSERVED })
-    expect(seed.body).toContain('전제가 사라졌다')
+    expect(seed).toMatchObject({
+      id: 'ask:withdrawn:ask-9',
+      title: { ko: 'Ask 철회 · sangsu', en: 'Question withdrawn · sangsu' },
+      at: OBSERVED,
+    })
+    const original = '릴리스 해도 됩니까 — 전제가 사라졌다'
+    expect(seed.body).toEqual({ ko: original, en: original })
   })
 
   it('says only that the ask left when the resolution could not be read', () => {
     const seed = askSeed(row, null, OBSERVED)
-    expect(seed).toMatchObject({ id: 'ask:settled:ask-9', title: 'Ask 처리됨 · sangsu', href: '/work/inbox' })
-    expect(seed.body).toContain('대기 목록에서 빠졌습니다')
+    expect(seed).toMatchObject({
+      id: 'ask:settled:ask-9',
+      title: { ko: '질문 대기 종료 · sangsu', en: 'Question no longer pending · sangsu' },
+      href: '/work/inbox',
+    })
+    expect(seed.body).toEqual({
+      ko: expect.stringContaining('대기 목록에서 빠졌습니다'),
+      en: expect.stringContaining('Check Inbox for details'),
+    })
+    const missing = askSeed({ ...row, promptSummary: null }, null, OBSERVED)
+    expect(missing.body).toEqual({
+      ko: expect.stringContaining('(질문 없음)'),
+      en: expect.stringContaining('(No question)'),
+    })
   })
 })
 
@@ -289,11 +309,14 @@ describe('NotificationDiffer · schedules', () => {
     expect(seeds[0]).toMatchObject({
       id: 'schedule:run:sched-1:att-1:delivered',
       kind: 'schedule',
-      title: '예약 실행 · sangsu',
+      title: { ko: '예약 실행 · sangsu', en: 'Scheduled run · sangsu' },
       href: '/work/schedules?keeper=sangsu&history=1',
       at: Date.parse('2026-12-11T07:00:00.000Z'),
     })
-    expect(seeds[0]?.body).toContain('매시 순찰 — 전달 성공 · 턴 확인 전')
+    expect(seeds[0]?.body).toEqual({
+      ko: '매시 순찰 — 전달 성공 · 턴 확인 전',
+      en: '매시 순찰 — Delivered · turn unconfirmed',
+    })
     expect(differ.ingestSchedules(schedules([ran]), OBSERVED)).toEqual([])
     // The next attempt is its own event.
     const next = differ.ingestSchedules(schedules([scheduleRow({ last_wake: wake({ attempt_id: 'att-2' }) })]), OBSERVED)
@@ -318,7 +341,11 @@ describe('NotificationDiffer · schedules', () => {
     })
     const first = differ.ingestSchedules(schedules([failedDispatch]), OBSERVED)
     expect(first.map((seed) => seed.id)).toEqual(['schedule:run:sched-1:att-2:failed'])
-    expect(first[0]?.title).toBe('예약 실행 실패 · sangsu')
+    expect(first[0]?.title).toEqual({ ko: '예약 실행 실패 · sangsu', en: 'Scheduled run failed · sangsu' })
+    expect(first[0]?.body).toEqual({
+      ko: '매시 순찰 — 전달 실패: runner refused',
+      en: '매시 순찰 — Delivery failed: runner refused',
+    })
 
     // A delivered attempt whose turn is observed failing afterwards is reported
     // once for the delivery and once for the failure.
@@ -337,7 +364,10 @@ describe('NotificationDiffer · schedules', () => {
     })
     const second = differ.ingestSchedules(schedules([turnFailed]), OBSERVED)
     expect(second.map((seed) => seed.id)).toEqual(['schedule:run:sched-1:att-3:failed'])
-    expect(second[0]?.body).toContain('Keeper 턴 실패')
+    expect(second[0]?.body).toEqual({
+      ko: expect.stringContaining('Keeper 턴 실패'),
+      en: expect.stringContaining('Keeper turn failed'),
+    })
     expect(differ.ingestSchedules(schedules([turnFailed]), OBSERVED)).toEqual([])
   })
 
@@ -354,8 +384,15 @@ describe('NotificationDiffer · schedules', () => {
     // Ended: absent, with no successor under its id.
     const seeds = differ.ingestSchedules(schedules([other]), OBSERVED)
     expect(seeds.map((seed) => seed.id)).toEqual(['schedule:end:sched-1:inst-2'])
-    expect(seeds[0]).toMatchObject({ kind: 'schedule', title: '예약 종료 · sangsu', href: '/work/schedules/sched-1?keeper=sangsu&history=1&instance=inst-2' })
-    expect(seeds[0]?.body).toContain('활성 예약에서 빠졌습니다')
+    expect(seeds[0]).toMatchObject({
+      kind: 'schedule',
+      title: { ko: '예약 종료 · sangsu', en: 'Schedule ended · sangsu' },
+      href: '/work/schedules/sched-1?keeper=sangsu&history=1&instance=inst-2',
+    })
+    expect(seeds[0]?.body).toEqual({
+      ko: expect.stringContaining('활성 예약에서 빠졌습니다'),
+      en: expect.stringContaining('No longer active'),
+    })
   })
 
   it('says Lane for a row with no keeper', () => {
@@ -363,7 +400,7 @@ describe('NotificationDiffer · schedules', () => {
     const lane = scheduleRow({ payload_keeper_name: null, payload_summary: 'lane 점검' })
     differ.ingestSchedules(schedules([lane]), OBSERVED)
     const seeds = differ.ingestSchedules(schedules([{ ...lane, last_wake: wake() }]), OBSERVED)
-    expect(seeds[0]?.title).toBe('예약 실행 · Lane')
+    expect(seeds[0]?.title).toEqual({ ko: '예약 실행 · Lane', en: 'Scheduled run · Lane' })
   })
 })
 
@@ -392,15 +429,38 @@ describe('NotificationDiffer · runtime alerts', () => {
     expect(seeds[0]).toMatchObject({
       id: 'runtime:open:inst-1:account:scope-a\u0000assignment:lane-a',
       kind: 'runtime',
-      title: '모델 알림 2건',
+      title: { ko: '모델 알림 2건', en: '2 model alerts' },
+      body: {
+        ko: expect.stringContaining('계정 확인 필요 · Own A'),
+        en: expect.stringContaining('Check your account · Own A'),
+      },
     })
     expect(read(differ, 'inst-1', [account, assignment])).toEqual([])
+  })
+
+  it('gives the billing reason on the opening list and when the alert returns', () => {
+    const differ = new NotificationDiffer()
+    const billing: RuntimeAlertRow = { ...account, cause: 'payment_refused' }
+    const opening = read(differ, 'inst-1', [billing])
+    expect(read(differ, 'inst-1', [billing], OBSERVED + 1)).toEqual([])
+    expect(read(differ, 'inst-1', [], OBSERVED + 2)).toHaveLength(1)
+    const again = read(differ, 'inst-1', [billing], OBSERVED + 3)
+    expect(again[0]?.id).not.toBe(opening[0]?.id)
+    for (const notice of [opening, again]) {
+      expect(notice).toHaveLength(1)
+      expect(notice[0]?.body).toEqual({
+        ko: expect.stringContaining('구독이나 결제 문제로 거절됐습니다'),
+        en: expect.stringContaining('refused the request because of a billing or subscription problem'),
+      })
+    }
   })
 
   it('primes silently on an empty first list', () => {
     const differ = new NotificationDiffer()
     expect(read(differ, 'inst-1', [])).toEqual([])
-    expect(read(differ, 'inst-1', [account]).map((seed) => seed.title)).toEqual(['계정 확인 필요 · Own A'])
+    expect(read(differ, 'inst-1', [account]).map((seed) => seed.title)).toEqual([
+      { ko: '계정 확인 필요 · Own A', en: 'Check your account · Own A' },
+    ])
   })
 
   it('tells an alert when it appears and when it goes, by its subject', () => {
@@ -410,12 +470,16 @@ describe('NotificationDiffer · runtime alerts', () => {
     expect(raised.map((seed) => [seed.id, seed.href])).toEqual([
       [`runtime:raised:inst-1:assignment:lane-a:${OBSERVED + 1}`, '/models'],
     ])
-    expect(raised[0]!.body).toContain('alpha, beta')
+    expect(raised[0]?.body).toEqual({
+      ko: expect.stringContaining('alpha, beta'),
+      en: expect.stringContaining('alpha, beta'),
+    })
     const moved: RuntimeAlertRow = { ...assignment, releaseAt: assignment.releaseAt + 60_000, keepers: ['alpha'] }
     const otherCause: RuntimeAlertRow = { ...account, cause: 'every_request_refused' }
     expect(read(differ, 'inst-1', [otherCause, moved], OBSERVED + 2)).toEqual([])
     expect(read(differ, 'inst-1', [moved], OBSERVED + 3).map((seed) => [seed.id, seed.title, seed.href])).toEqual([
-      [`runtime:cleared:inst-1:account:scope-a:${OBSERVED + 3}`, '계정 알림 풀림 · Own A', '/models'],
+      [`runtime:cleared:inst-1:account:scope-a:${OBSERVED + 3}`,
+        { ko: '계정 알림 풀림 · Own A', en: 'Account alert cleared · Own A' }, '/models'],
     ])
   })
 
@@ -444,7 +508,10 @@ describe('NotificationDiffer · runtime alerts', () => {
     expect(raised.map((seed) => [seed.id, seed.href])).toEqual([
       [`runtime:raised:inst-1:mac_login:${OBSERVED + 1}`, '/models'],
     ])
-    expect(raised[0]!.body).toContain('Claude A')
+    expect(raised[0]?.body).toEqual({
+      ko: expect.stringContaining('Claude A'),
+      en: expect.stringContaining('Claude A'),
+    })
     const more: RuntimeAlertRow = { kind: 'outside_mac_login', accounts: ['Claude A', 'Claude B'], runtimeIds: ['claude_a.model', 'claude_b.model'] }
     expect(read(differ, 'inst-1', [more], OBSERVED + 2)).toEqual([])
   })
@@ -474,11 +541,17 @@ describe('NotificationDiffer · runtime alerts', () => {
     expect(raised).toHaveLength(1)
     expect(raised[0]).toMatchObject({
       id: `runtime:raised:inst-1:verifier_lane:verifier_exact:${OBSERVED + 1}`,
-      title: '내부 작업 막힘 · 작업 검증',
+      title: { ko: '내부 작업 막힘 · 작업 검증', en: 'Internal job blocked · Work verification' },
       href: '/models',
     })
-    expect(raised[0]!.body).toContain('a (Claude), b (OpenAI)')
-    expect(raised[0]!.body).toContain('계정의 로그인과 한도, 모델의 도구 지원 설정, 공식 클라이언트의 업데이트를 확인하세요')
+    expect(raised[0]?.body).toEqual({
+      ko: expect.stringContaining('a (Claude), b (OpenAI)'),
+      en: expect.stringContaining('a (Claude), b (OpenAI)'),
+    })
+    expect(raised[0]?.body).toEqual({
+      ko: expect.stringContaining('계정의 로그인과 한도, 모델의 도구 지원 설정, 공식 클라이언트의 업데이트를 확인하세요'),
+      en: expect.stringContaining('No return time is known'),
+    })
     const withRelease: RuntimeAlertRow = {
       ...blocked,
       releaseAt: Date.parse('2026-12-22T09:00:00Z'),
@@ -486,9 +559,14 @@ describe('NotificationDiffer · runtime alerts', () => {
     }
     expect(read(differ, 'inst-1', [withRelease], OBSERVED + 2)).toEqual([])
     const openWithRelease = read(differ, 'inst-2', [withRelease], OBSERVED + 3)
-    expect(openWithRelease[0]!.body).toContain('먼저 풀리는 모델: a (Claude)')
+    expect(openWithRelease[0]?.body).toEqual({
+      ko: expect.stringContaining('먼저 풀리는 모델: a (Claude)'),
+      en: expect.stringContaining('a (Claude) is due back first'),
+    })
     const cleared = read(differ, 'inst-2', [], OBSERVED + 4)
-    expect(cleared.map((seed) => seed.title)).toEqual(['내부 작업 알림 풀림 · 작업 검증'])
+    expect(cleared.map((seed) => seed.title)).toEqual([
+      { ko: '내부 작업 알림 풀림 · 작업 검증', en: 'Internal job alert cleared · Work verification' },
+    ])
   })
 
   it('reads a list that says no account can check finished work', () => {

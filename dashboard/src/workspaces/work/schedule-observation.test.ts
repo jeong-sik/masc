@@ -1,6 +1,7 @@
 import { html } from '../../lib/html'
 import { render } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
+import { initUserPrefs, updateUserPrefs, userPrefs } from '../../lib/user-prefs'
 import lookup from '../../api/fixtures/scheduled-automation-lookup-found.json'
 import {
   decodeScheduleDetail, decodeScheduleFailures, decodeSchedulesResponse, runStatus, schedulePagePath,
@@ -226,6 +227,26 @@ describe('schedule run status labels', () => {
     const row = page.rows[0]!
     return runStatus(row.lastWake, row.queueStatus)
   }
+
+  it('keeps the same evidence, tone and unknown values when the language changes', () => {
+    const previous = userPrefs.peek().language
+    const dispose = initUserPrefs()
+    try {
+      updateUserPrefs({ language: 'en' })
+      expect(labelFor('read_error', 'matched_terminal_completed')).toEqual(['Queue item processed', 'ok'])
+      expect(labelFor('matched_turn_started', 'read_error')).toEqual(['Turn started', 'info'])
+      expect(labelFor('read_error', 'not_found')).toEqual(['Could not read the reaction record', 'warn'])
+      expect(labelFor(null, 'future_queue_value')).toEqual(['Unknown queue status · future_queue_value', 'warn'])
+      expect(labelFor('not_found', 'not_found')).toEqual(['Delivered · turn unconfirmed', 'info'])
+
+      updateUserPrefs({ language: 'ko' })
+      expect(labelFor('read_error', 'matched_terminal_completed')).toEqual(['대기열 처리 확인', 'ok'])
+      expect(labelFor(null, 'future_queue_value')).toEqual(['알 수 없는 대기열 상태 · future_queue_value', 'warn'])
+    } finally {
+      updateUserPrefs({ language: previous })
+      dispose()
+    }
+  })
 
   it('gives each reaction problem its own label instead of the success label', () => {
     const expected: ReadonlyArray<readonly [string, ScheduleLabel]> = [

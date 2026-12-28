@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import {
   authSession, bumpSessionEpoch, canWriteWorkspaceContent, currentSessionEpoch, resetAuthStateForTests,
@@ -87,6 +87,18 @@ function openPanel(instance = 'm1', scheduleId = 'meeting') {
   return view
 }
 
+// The draft can contain the same text. Only a returned history row has
+// the server's text and timestamp together, even on a multi-note page.
+async function expectAddedNote(view: ReturnType<typeof openPanel>) {
+  await waitFor(() => {
+    const rows = view.getAllByRole('article').filter(row =>
+      within(row).queryByText(added.body, { normalizer: text => text }) !== null)
+    expect(rows).toHaveLength(1)
+    const timestamp = rows[0]?.querySelector('time')?.getAttribute('datetime')
+    expect(timestamp).toBe(new Date(added.created_at * 1000).toISOString())
+  })
+}
+
 it('reads byte-limited pages using the exclusive anchor and offers no write in a shared view', async () => {
   authSession.value = makeSignedInSession({ contentAccess: 'shared_read_only' })
   respond = call => ({ data: call.arguments.before_note_id === '2' ? oldest : latest })
@@ -115,7 +127,7 @@ it('keeps a blank note as the page boundary and shows the readable notes on both
   const newest = { ...latest, total_count: 3, notes: [blank, added] }
   respond = call => ({ data: call.arguments.before_note_id === '2' ? { ...oldest, total_count: 3 } : newest })
   const view = openPanel()
-  await view.findByText('Next step')
+  await expectAddedNote(view)
   const rows = view.getAllByRole('article')
   expect(rows).toHaveLength(2)
   expect(rows[1]?.textContent).toContain('handoff')
@@ -157,7 +169,7 @@ it('sends one append without claiming an author and clears the input on a matchi
   expect(input.value).toBe('  Next\nstep ')
   respond = () => ({ data: afterSave })
   await act(async () => finish({ data: saved }))
-  await view.findByText('Next step')
+  await expectAddedNote(view)
   expect(input.value).toBe('')
   expect(calls.map(c => c.name)).toEqual(['masc_schedule_notes_list', 'masc_schedule_note_add', 'masc_schedule_notes_list'])
 })
@@ -184,7 +196,7 @@ it.each([
     expect(view.getByText(recent.body)).toBeTruthy()
     expect(calls).toHaveLength(2)
   } else {
-    await view.findByText('Next step')
+    await expectAddedNote(view)
     expect(calls[2]).toMatchObject({ name: 'masc_schedule_notes_list', arguments: target })
   }
   const next = view.getByRole('button', { name: refused ? '메모 남기기' : '같은 번호로 다시 보내기' })
@@ -212,7 +224,7 @@ it.each([
   fireEvent.change(input, { target: { value: added.body } })
   fireEvent.submit(input.closest('form')!)
   await view.findByRole('alert')
-  await view.findByText('Next step')
+  await expectAddedNote(view)
   expect(input.value).toBe(added.body)
   expect(calls.map(c => c.name)).toEqual(['masc_schedule_notes_list', 'masc_schedule_note_add', 'masc_schedule_notes_list'])
 })
@@ -315,7 +327,7 @@ it('drops the old page on a lost response and keeps the submission even when the
   expect(view.queryByRole('article')).toBeNull()
   expect(view.queryByText('전체 2건')).toBeNull()
   await act(async () => finish({ data: afterSave }))
-  await view.findByText('Next step')
+  await expectAddedNote(view)
   expect(input.value).toBe(added.body)
   expect(calls).toHaveLength(4)
   respond = call => ({ data: call.name === 'masc_schedule_note_add' ? saved : afterSave })
@@ -342,7 +354,7 @@ it('does not claim an empty history when both the send and the following read lo
   expect(input.value).toBe(added.body)
   respond = () => ({ data: afterSave })
   fireEvent.click(reread)
-  await view.findByText('Next step')
+  await expectAddedNote(view)
   expect(calls.filter(call => call.name === 'masc_schedule_note_add')).toHaveLength(1)
   expect(view.getByRole('button', { name: '같은 번호로 다시 보내기' })).toBeTruthy()
 })
@@ -366,7 +378,7 @@ it.each(['same', 'other', 'new session'])('refreshes only the still-open schedul
   respond = () => ({ data: afterSave })
   await act(async () => finish({ data: saved }))
   if (which === 'same') {
-    await back.findByText('Next step')
+    await expectAddedNote(back)
     expect(calls[3]?.arguments).toEqual({ ...target, expected_schedule_instance_id: 'm2' })
   } else {
     expect(calls).toHaveLength(3)

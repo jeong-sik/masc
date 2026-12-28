@@ -141,7 +141,7 @@ related: ["a-keeper-keeps-its-sandbox-and-names-another-endpoint-per-call", "sto
 | `ssh/redaction/<keeper>.token` | 그 이름의 Keeper 출력에서 토큰을 가린다 | 가릴 값으로만 쓰인다 | 이 삭제가 집 기기의 폴더를 비웠을 때만 지운다(§3.3). 아니면 남기고 삭제 기록에 적는다 |
 | 위 저장소의 `.lock` 파일, 삭제가 쥐는 선언 잠금 `config/keepers/<keeper>.toml.lock` | flock 만 잡는다. 빈 파일이다 | 내용이 없다 | 저장소와 같이 지운다. 선언 잠금은 놓은 뒤 `unlink_if_unheld` 로 지운다 |
 | `locks/agents/<keeper>.json.fence` | 그 Keeper 키의 lease 울타리다 | 내용이 없다 | 쥔 프로세스가 없을 때 지운다. 낡은 잠금 청소가 쓰는 `unlink_if_unheld` 와 같은 방식이다 |
-| `keeper_turn_events/<keeper>/` | 대시보드의 턴 상세. 턴 id 로 찾는다 | 아니다 | D1 |
+| `keeper_turn_events/<keeper>/` | 대시보드에 보이는 턴의 마지막 말. 턴 id 로 찾는다 | 아니다 | D1 |
 | `keeper_chat_events/<keeper>/` | 대시보드의 대화 다시 보기. operation id 로 찾는다 | 아니다 | D1 |
 | `trajectories/<keeper>/` | 대시보드의 도구 통계. 이름으로 기간 안의 파일을 모두 더한다 | 화면에서는 그렇다 | D1 |
 | `decision_audit/<keeper>/` | 파일을 읽는 코드가 없다. 새 Keeper 는 같은 날짜 파일에 이어 쓴다 | 아니다 | D1. 지울 때는 날짜별 저장소를 닫는 길(`Dated_jsonl.prepare_for_directory_removal`)을 거친다. 메트릭이 이미 그렇게 한다 |

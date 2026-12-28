@@ -17,8 +17,7 @@ let test_the_judged_keeper_is_the_served_keeper () =
     ; "/api/v1/keepers//alpha/chat/operations"
     ; "/api/v1/keepers/%20/alpha/chat/operations/kmsg-1"
     ; "/api/v1/keepers/%09/alpha/chat/direct-requests"
-    ; "/api/v1/keepers//alpha/chat/events"
-    ; "/api/v1/keepers/%0A/alpha/turns/turn-1/events"
+    ; "/api/v1/keepers/%0A/alpha/chat/events"
     ];
   List.iter
     (fun path ->
@@ -54,12 +53,6 @@ let test_exact_routes () =
    | Some (Api.Chat_events { keeper_name }) ->
      check string "events keeper" "alpha" keeper_name
    | Some _ | None -> fail "chat events route did not match");
-  let turn_ref = Ids.Turn_ref.make ~trace_id:"trace" ~absolute_turn:1 in
-  (match Api.get_route ("/api/v1/keepers/alpha/turns/" ^ Uri.pct_encode (Ids.Turn_ref.to_string turn_ref) ^ "/events") with
-   | Some (Api.Turn_events {keeper_name;raw_turn_ref}) ->
-       check string "turn journal keeper" "alpha" keeper_name;
-       check string "turn journal exact identity" (Ids.Turn_ref.to_string turn_ref) raw_turn_ref
-   | Some _ | None -> fail "autonomous turn events route did not match");
   List.iter
     (fun (action, expected) ->
        match
@@ -1116,35 +1109,31 @@ let test_http_journal_redacts_content_without_rewriting_native_identity () =
       |> List.mapi (fun seq event -> {L.seq;ts=1_762_300_000. +. float_of_int seq;event}) in
     let rows = rows_of entries in
     let page = served_page ~since_seq:L.Whole_turn ~limit:L.page_default_limit rows in
-    let turn_ref = Ids.Turn_ref.make ~trace_id:provider_id ~absolute_turn:1 in
-    List.iter (fun (label,serve) ->
-      let response = serve page in
-      let served = match field "events" response with
-        | `List values -> List.map (fun value -> match L.journaled_event_of_json value with
-          | Ok entry -> entry | Error error -> fail (label ^ ": " ^ L.decode_failure_to_string error)) values
-        | _ -> fail "events is not a list" in
-      List.iter2 (fun (before:L.journaled_event) (after:L.journaled_event) ->
-        check int (label ^ ": sequence unchanged") before.seq after.seq;
-        check (float 0.) (label ^ ": publish time unchanged") before.ts after.ts) entries served;
-      let check_native observed =
-        check bool (label ^ ": literal call and provider identities unchanged") true (observed=native) in
-      (match List.map (fun (entry:L.journaled_event) -> entry.event) served with
-       | [E.Native_tool_start start;
-          E.Native_tool_progress (progress,Runtime_native_tools.Heartbeat_reported {elapsed_seconds});
-          E.Text_delta {text=text; response=Server_text}; E.Agent_core_thinking_delta {response={response_generation=0;response_scope=0};index=0;delta=thinking};
-          E.Native_tool_progress (message,Runtime_native_tools.Message_reported {message=reported});
-          E.Native_tool_end (ended,completion)] ->
-           List.iter check_native [start;progress;message;ended];
-           check int (label ^ ": heartbeat remains decodable") 30 elapsed_seconds;
-           List.iter (fun content -> check string (label ^ ": content still redacted") redacted_body content)
-             [text;thinking;reported];
-           check bool (label ^ ": no success or receipt inference") true
-             (completion=Runtime_native_tools.end_observed)
-       | _ -> fail (label ^ ": typed event structure changed"));
-      check int (label ^ ": cursor follows original source bytes") (String.length rows)
-        (int_field "next_since_offset" response))
-      ["operation", Api.chat_events_page ~operation_id:call_id ~since_seq:L.Whole_turn ~redact_text;
-       "autonomous", Api.turn_events_page ~turn_ref ~turn_state:Api.Turn_ended ~since_seq:L.Whole_turn ~redact_text];
+    let response = Api.chat_events_page ~operation_id:call_id ~since_seq:L.Whole_turn ~redact_text page in
+    let served = match field "events" response with
+      | `List values -> List.map (fun value -> match L.journaled_event_of_json value with
+        | Ok entry -> entry | Error error -> fail (L.decode_failure_to_string error)) values
+      | _ -> fail "events is not a list" in
+    List.iter2 (fun (before:L.journaled_event) (after:L.journaled_event) ->
+      check int "sequence unchanged" before.seq after.seq;
+      check (float 0.) "publish time unchanged" before.ts after.ts) entries served;
+    let check_native observed =
+      check bool "literal call and provider identities unchanged" true (observed=native) in
+    (match List.map (fun (entry:L.journaled_event) -> entry.event) served with
+     | [E.Native_tool_start start;
+        E.Native_tool_progress (progress,Runtime_native_tools.Heartbeat_reported {elapsed_seconds});
+        E.Text_delta {text=text; response=Server_text}; E.Agent_core_thinking_delta {response={response_generation=0;response_scope=0};index=0;delta=thinking};
+        E.Native_tool_progress (message,Runtime_native_tools.Message_reported {message=reported});
+        E.Native_tool_end (ended,completion)] ->
+         List.iter check_native [start;progress;message;ended];
+         check int "heartbeat remains decodable" 30 elapsed_seconds;
+         List.iter (fun content -> check string "content still redacted" redacted_body content)
+           [text;thinking;reported];
+         check bool "no success or receipt inference" true
+           (completion=Runtime_native_tools.end_observed)
+     | _ -> fail "typed event structure changed");
+    check int "cursor follows original source bytes" (String.length rows)
+      (int_field "next_since_offset" response);
     check string "serving leaves original durable content untouched" rows (rows_of entries))
 ;;
 

@@ -366,7 +366,6 @@ let dashboard_bridge_rbac_and_sse_matrix () =
               ; "/chat/operations/op-1"
               ; "/chat/direct-requests"
               ; "/chat/events"
-              ; "/turns/turn-1/events"
               ]
             in
             let chat_mutations =

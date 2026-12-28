@@ -25,6 +25,23 @@ val read : t -> now:float -> (reader -> ('a, string) result) -> ('a, string) res
 (** Resolve dependent keys inside one read transaction. The callback
     must use the reader synchronously. Never wait on a service here. *)
 
-val keep : t -> key -> Yojson.Safe.t -> at:float -> (unit, string) result
+type picture = private { key : string; mime : string; data : string }
+
+val cover_url : string -> (string, string) result
+(** One address per video, used for both lookup and cache validation. *)
+
+val max_picture_bytes : int
+val image : url:string -> string -> (picture option, string) result
+(** The key is the SHA-256 of the HTTPS URL. Ignore an unrecognized
+    or oversized response. The media type comes from the bytes. *)
+
+val picture : t -> now:float -> string -> ((picture * float) option, string) result
+(** Read an unexpired picture and its expiry time. Check the stored
+    media type against the bytes before returning them. *)
+
+val keep : ?picture:picture -> t -> key -> Yojson.Safe.t -> at:float -> (unit, string) result
+(** When supplied, a cover or portrait must match the key in the
+    answer. Both rows are then committed or rolled back together. *)
+
 val forget : t -> now:float -> (unit, string) result
 (** Remove expired answers and pictures in the same transaction. *)

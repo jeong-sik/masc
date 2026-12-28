@@ -1,7 +1,7 @@
 (** When a radio presenter can rely on a song card. Cache misses,
     explicit empty answers and unreadable records are different facts. *)
 
-From Stdlib Require Import Bool.
+From Stdlib Require Import Bool Arith.
 
 Inductive activity := Unlisted | Waiting | Settled.
 
@@ -65,3 +65,46 @@ Theorem a_recent_song_has_its_own_credits :
     may_quote artist title material = true <->
     artist = true /\ title = true /\ material = true.
 Proof. intros [] [] []; cbn; intuition discriminate. Qed.
+
+(** A transient service failure has a retry time. An answer stays
+    current only up to the earliest expiry of its dependencies. A
+    malformed answer is not requested again while it stays on the list. *)
+Inductive pause :=
+| Retry (due_at : nat)
+| Cached (expires : nat)
+| Invalid.
+
+Definition due (now : nat) (prior : option pause) :=
+  match prior with
+  | None => true
+  | Some (Retry at_time) | Some (Cached at_time) => at_time <=? now
+  | Some Invalid => false
+  end.
+
+Definition progress (listed : bool) (now : nat) (prior : option pause) :=
+  if listed then
+    if due now prior then Waiting else
+    match prior with Some (Retry _) => Waiting | _ => Settled end
+  else Unlisted.
+
+Theorem a_failed_request_waits_until_its_retry :
+  forall now retry, due now (Some (Retry retry)) = true <-> retry <= now.
+Proof. intros. unfold due. apply Nat.leb_le. Qed.
+
+Theorem an_expired_answer_can_be_requested_again :
+  forall now expiry, expiry <= now ->
+    due now (Some (Cached expiry)) = true /\
+    progress true now (Some (Cached expiry)) = Waiting.
+Proof. intros. unfold progress, due. apply Nat.leb_le in H. rewrite H. auto. Qed.
+
+Theorem an_unlisted_song_never_promises_another_lookup :
+  forall now prior, progress false now prior = Unlisted.
+Proof. reflexivity. Qed.
+
+Theorem a_delayed_retry_is_still_pending :
+  forall now retry, progress true now (Some (Retry retry)) = Waiting.
+Proof. intros. unfold progress. destruct (due now (Some (Retry retry))); reflexivity. Qed.
+
+Theorem a_malformed_answer_does_not_spin :
+  forall now, due now (Some Invalid) = false /\ progress true now (Some Invalid) = Settled.
+Proof. intros. split; reflexivity. Qed.

@@ -35,10 +35,11 @@ type cache_slot =
   ; mutable last_used_seq : int
   }
 
+type profile_result = (Slack_rest_client.user_info_ok, Slack_rest_client.error) result
+
 type t =
-  { fetch :
-      user_id:string ->
-      (Slack_rest_client.user_info_ok, Slack_rest_client.error) result
+  { fetch : user_id:string -> profile_result
+  ; on_display_miss : (unit -> profile_result) -> profile_result option
   ; now : unit -> float
   ; config : config
   ; mu : Mutex.t
@@ -54,9 +55,10 @@ let validate_config config =
      invalid_arg "Slack_user_directory.create: Max_entries must be positive");
   config
 
-let create_with_config ~config ~fetch ~now () =
+let create_with_config ~config ?(on_display_miss = fun read -> Some (read ())) ~fetch ~now () =
   let config = validate_config config in
   { fetch
+  ; on_display_miss
   ; now
   ; config
   ; mu = Mutex.create ()
@@ -64,10 +66,10 @@ let create_with_config ~config ~fetch ~now () =
   ; next_seq = 0
   }
 
-let create ~success_ttl_sec ~failure_ttl_sec ?(capacity = Unbounded) ~fetch ~now () =
+let create ~success_ttl_sec ~failure_ttl_sec ?(capacity = Unbounded) ?on_display_miss ~fetch ~now () =
   create_with_config
     ~config:{ success_ttl_sec; failure_ttl_sec; capacity }
-    ~fetch ~now ()
+    ?on_display_miss ~fetch ~now ()
 
 let config t = t.config
 
@@ -167,8 +169,8 @@ let checked_profile ~user_id = function
     if String.equal info.user_id user_id then Ok info else Error Different_user
 ;;
 
-let fetch_and_store t ~user_id =
-  let fetched = checked_profile ~user_id (t.fetch ~user_id) in
+let store_response t ~user_id response =
+  let fetched = checked_profile ~user_id response in
   store_entry t ~user_id
     (match fetched with Ok info -> Known info | Error _ -> Fetch_failed);
   fetched
@@ -178,7 +180,7 @@ let fetch_and_store t ~user_id =
 let user_info t ~user_id =
   match live_entry t ~user_id with
   | Some (Known info) -> Ok info
-  | Some Fetch_failed | None -> fetch_and_store t ~user_id
+  | Some Fetch_failed | None -> store_response t ~user_id (t.fetch ~user_id)
 
 let user_info_for_display t ~user_id =
   (* Slack omits [user] on bot and system events, so an empty id reaches here.
@@ -192,10 +194,15 @@ let user_info_for_display t ~user_id =
     | Some (Known info) -> Some (Ok info)
     | Some Fetch_failed -> None
     | None ->
-      match fetch_and_store t ~user_id with
-      | Ok info -> Some (Ok info)
-      | Error Different_user -> None
-      | Error (Lookup_failed error) -> Some (Error error)
+      (* A message's deadline says nothing about this user. Only an
+         actual response may fill the failure cache. *)
+      match t.on_display_miss (fun () -> t.fetch ~user_id) with
+      | None -> None
+      | Some response ->
+        match store_response t ~user_id response with
+        | Ok info -> Some (Ok info)
+        | Error Different_user -> None
+        | Error (Lookup_failed error) -> Some (Error error)
 
 type display = { workspace : string option; label : string option }
 

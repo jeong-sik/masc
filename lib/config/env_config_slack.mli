@@ -64,10 +64,9 @@ val read_before_ack_toml_key : string
 
 (** Seconds Slack reads may take before the event they are for is
     acknowledged, from [slack_events.read_before_ack_sec] in runtime.toml
-    (more than zero, at most 3). All of a reaction's reads share it; a
-    message's writer read and channel-name read each get it, one after the
-    other. Slack sends an event again when no acknowledgement comes in 3
-    seconds. *)
+    (more than zero, at most 3). Reads for a message or reaction share
+    this time. Late identity checks require redelivery. Late display
+    lookups leave the original IDs or names already known. *)
 val read_before_ack_sec : unit -> float
 
 val user_info_ttl_store_name : string

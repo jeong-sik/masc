@@ -1,0 +1,33 @@
+.kn-diff-box[aria-busy="true"] .kn-diff-body {
+  min-block-size: var(--kn-comparison-height, 0px);
+}
+
+.kn-diff-progress {
+  position: sticky;
+  inset-block-start: 0;
+}
+
+.kn-diff-added {
+  display: block;
+  background: var(--ok-soft);
+  color: var(--ok-fg);
+}
+
+.kn-diff-removed {
+  display: block;
+  background: var(--err-soft);
+  color: var(--err-fg);
+}
+
+.kn-diff-equal {
+  display: block;
+  color: var(--fg-3);
+}
+
+/* A changed paragraph can sit entirely below the old text. Let the browser
+   defer wrapping it while typing. Only the last block can change its height
+   on reveal without shifting a later change under the reader. */
+.kn-diff-body pre > .kn-diff-added:last-child {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 1lh;
+}

@@ -4,4 +4,4 @@
 allowBuilds:
   esbuild: false
 patchedDependencies:
-  '@coderline/alphatab@1.9.0': alphatab-fifths.patch
+  '@coderline/alphatab@1.9.0': alphatab-studio.patch

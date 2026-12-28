@@ -131,6 +131,44 @@ function newParts({ tracks, stylesheet }) {
   return part
 }
 
+function checkStaffViews(tracks, reopened, selected, flags) {
+  for (const [i, source] of tracks.entries()) {
+    const actual = reopened.tracks[i]
+    if (actual?.staves.length !== source.staves.length
+      || actual.isVisibleOnMultiTrack !== source.isVisibleOnMultiTrack
+      || actual.staves.some((staff, j) => notationFlags(staff) !== (i === selected ? flags : notationFlags(source.staves[j]))))
+      throw new Error('다시 연 GP에서 보표 표시 설정이 달라져 변경을 취소했습니다.')
+  }
+}
+
+export function groupedRests(score, target) {
+  const style = score.stylesheet
+  return target === 'ensemble' ? style.multiTrackMultiBarRest === true : style.perTrackMultiBarRest?.has(target) === true
+}
+
+// PartConfiguration stores this flag before each view's group count, not
+// in the byte that controls the staff notation. Preserve the opaque tail.
+export function setGroupedRests(target, on) {
+  return (_tree, score, views) => {
+    const { tracks } = score
+    const ensemble = target === 'ensemble'
+    if (typeof on !== 'boolean' || !ensemble && (!Number.isInteger(target) || !tracks[target]))
+      throw new Error('여러 마디 쉼표를 바꿀 총보나 파트보를 선택하세요.')
+    const { part, singles } = readViews(views, tracks.length) ?? { part: newParts(score), singles: true }
+    if (!ensemble && !singles) throw new Error('이 파일에는 별도 파트보가 없어 총보의 쉼표만 바꿀 수 있습니다.')
+    part[ensemble ? countSize : flagsAt + tracks.length + target * singleSize] = on ? 1 : 0
+    views[partPath] = part
+    return ({ score: next }) => {
+      checkStaffViews(tracks, next)
+      for (const id of ['ensemble', ...tracks.keys()]) {
+        const expected = target === id ? on : groupedRests(score, id)
+        if (groupedRests(next, id) !== expected)
+          throw new Error('다시 연 GP의 여러 마디 쉼표 설정이 달라 변경을 취소했습니다.')
+      }
+    }
+  }
+}
+
 export function writeNotation(views, score, index, flags) {
   const { tracks } = score
   if (!Number.isInteger(index) || !tracks[index]) throw new Error('표기를 바꿀 트랙을 선택하세요.')
@@ -146,13 +184,5 @@ export function writeNotation(views, score, index, flags) {
 
   // alphaTab applies the full score's one byte per track to every staff.
   // Check the rest of the score too, including tracks inferred in a bare GP.
-  return reopened => {
-    for (const [i, source] of tracks.entries()) {
-      const actual = reopened.tracks[i]
-      if (actual?.staves.length !== source.staves.length
-        || actual.isVisibleOnMultiTrack !== source.isVisibleOnMultiTrack
-        || actual.staves.some((staff, j) => notationFlags(staff) !== (i === index ? flags : notationFlags(source.staves[j]))))
-        throw new Error('다시 연 GP에서 보표 표시 설정이 달라져 변경을 취소했습니다.')
-    }
-  }
+  return reopened => checkStaffViews(tracks, reopened, index, flags)
 }

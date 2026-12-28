@@ -40,8 +40,33 @@ async function checkKeyboardExport(page, base) {
   console.info('GP keyboard tie, new note and fractional tempo', summary)
 }
 
+async function checkPickupReturn(page, base) {
+  const result = await page.evaluate(async base => {
+    const engine = await import(base + 'alphaTab.mjs')
+    const zip = await import(base + 'fflate.mjs')
+    const { openGpArchive } = await import(base + 'studio-web/gp-archive.mjs')
+    const { setMeasure } = await import(base + 'studio-web/gp-measures.mjs')
+    const open = input => openGpArchive(input, { engine, zip })
+    const song = open('\\track "Pick" \\instrument 25 :8 0.1 | :1 1.1 | :1 2.1')
+    const at = bar => ({ track: 0, staff: 0, voice: 0, bar, beat: 0, note: 0 })
+    song.edit(setMeasure(at(0), { pickup: true }))
+    song.edit(setMeasure(at(1), { target: 'Fine' }))
+    song.edit(setMeasure(at(2), { jump: 'DaCapoAlFine' }))
+    const output = open(song.current.bytes).performance()
+    return { bars: output.bars.map(b => b.index), bytes: [...output.bytes] }
+  }, base)
+  const notes = midiSourcePattern(importMidiSource(Uint8Array.from(result.bytes))).notes
+  const attacks = notes.map(note => [note.start, note.pitch])
+  assert.deepEqual(result.bars, [0, 1, 2, 1])
+  assert.deepEqual(attacks, [[0, 64], [480, 65], [4320, 66], [8160, 65]])
+  console.info('GP pickup and D.C. al Fine', JSON.stringify({ bars: result.bars, attacks }))
+}
+
 export async function checkPerformance(page, base, dialog, pick, action, field, download, directory, size) {
-  if (size === 'desktop') await checkKeyboardExport(page, base)
+  if (size === 'desktop') {
+    await checkKeyboardExport(page, base)
+    await checkPickupReturn(page, base)
+  }
   const reopen = async gp => importMidiSource(new Uint8Array(await page.evaluate(async ({ base, encoded }) => {
     const engine = await import(base + 'alphaTab.mjs')
     const zip = await import(base + 'fflate.mjs')

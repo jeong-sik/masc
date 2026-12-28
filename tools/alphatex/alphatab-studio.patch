@@ -36,9 +36,13 @@ diff --git a/dist/alphaTab.core.mjs b/dist/alphaTab.core.mjs
 @@ -25049,1 +25060,1 @@
 -				case 2: bar.clefOttava = 4;
 +				case 2: bar.clefOttava = Ottavia._15ma;
-@@ -77244,1 +77255,1 @@
+@@ -46915,1 +46926,2 @@
+-			const targetIndex = target === null ? 0 : this._findJumpTarget(target, true);
++			const capo = this._score.masterBars[0].isAnacrusis ? 1 : 0;
++			const targetIndex = target === null ? capo : this._findJumpTarget(target, true);
+@@ -77244,1 +77256,1 @@
 -						if (assigner !== null) assigner.assign(beat);
 +						if (assigner !== null) assigner.assign(beat, !staff.isPercussion && beat.notes.some(note => note.isTieDestination || note.isTieOrigin));
-@@ -77794,1 +77805,1 @@
+@@ -77794,1 +77806,1 @@
 -				tempoAutomation.addElement("Value").innerText = `${automation.value | 0} 2`;
 +				tempoAutomation.addElement("Value").innerText = `${automation.value} 2`;

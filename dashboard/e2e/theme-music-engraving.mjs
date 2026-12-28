@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
-import { importer } from '@coderline/alphatab'
+import { importer, model } from '@coderline/alphatab'
 import { strFromU8, unzipSync } from 'fflate'
 import { checkInstrumentEntry } from './theme-music-instruments.mjs'
 import { checkTrackNotation } from './theme-music-notation.mjs'
@@ -70,6 +70,48 @@ async function visibleFret(page, dialog) {
   assert(visible.rows >= visible.height / 3, 'TAB digit under the cursor ' + JSON.stringify(visible))
 }
 
+async function checkGroupedRests(page, pick, view, directory, size) {
+  if (await pick('bar').inputValue() !== '1') await pick('before').click()
+  const paper = pick('paper')
+  const symbol = paper.locator('svg text').filter({ hasText: String.fromCodePoint(model.MusicFontSymbol.RestHBarLeft) })
+  await view('partRests').click()
+  assert.equal(await view('partRests').isChecked(), true)
+  assert.equal(await view('ensembleRests').isChecked(), false)
+  await symbol.first().waitFor({ state: 'visible' })
+  // The selected first measure occupies the left half of a two-bar rest.
+  // Pan its right half into view before pressing it on narrow screens.
+  const point = await paper.evaluate(el => {
+    const cursor = el.querySelector('.ms-gp-selected-bar')
+    const x = cursor.offsetLeft + cursor.offsetWidth * 1.5
+    const y = cursor.offsetTop + cursor.offsetHeight / 2
+    el.scrollLeft = x - el.clientWidth / 2
+    el.scrollTop = y - el.clientHeight / 2
+    const rect = el.getBoundingClientRect()
+    return { x: rect.x + el.clientLeft + x - el.scrollLeft, y: rect.y + el.clientTop + y - el.scrollTop }
+  })
+  if (size === 'desktop') await page.mouse.click(point.x, point.y)
+  else await page.touchscreen.tap(point.x, point.y)
+  assert.equal(await pick('bar').inputValue(), '2')
+  await paper.screenshot({ path: join(directory, size + '-gp-grouped-rest.png') })
+  await view('expandRests').click()
+  assert.equal(await symbol.count(), 0)
+  assert.equal(await pick('bar').inputValue(), '2')
+  await view('expandRests').click()
+  await symbol.first().waitFor({ state: 'visible' })
+  await view('flow').selectOption('row')
+  assert.equal(await view('partRests').isChecked(), true)
+  assert.equal(await view('expandRests').isDisabled(), true)
+  assert.equal(await symbol.count(), 0)
+  assert.equal(await pick('bar').inputValue(), '2')
+  await view('flow').selectOption('page')
+  await symbol.first().waitFor({ state: 'visible' })
+  assert.equal(await pick('bar').inputValue(), '2')
+  await pick('undo').click()
+  assert.equal(await view('partRests').isChecked(), false)
+  assert.equal(await symbol.count(), 0)
+  console.info(size, 'GP grouped keyboard rest, second bar, temporary expansion and undo passed')
+}
+
 async function ensemble(page, app, dialog, pick, action, control, directory, size) {
   const view = key => dialog.locator('[data-view="' + key + '"]')
   await dialog.locator('[data-panel=track]').click()
@@ -77,6 +119,7 @@ async function ensemble(page, app, dialog, pick, action, control, directory, siz
   await action('addTrack').click()
   await dialog.locator('[data-panel=view]').click()
   assert.equal(await view('track-0').isChecked(), false)
+  await checkGroupedRests(page, pick, view, directory, size)
   await view('track-0').click()
   assert.equal(await view('track-0').isChecked(), true)
   await pick('profile').selectOption('tab')

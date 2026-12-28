@@ -51,3 +51,54 @@ test('an instrument already attached to its own beat stays there in a pickup', (
   assert.deepEqual(output.programs(46), [480])
   assert.deepEqual(output.controls(64), [[0, 127], [960, 0]])
 })
+
+const direction = alphaTab.model.Direction
+
+test('da capo repeats the downbeat but not a pickup, including in MIDI events', () => {
+  for (const pickup of [true, false]) {
+    const written = readScore((pickup ? '\\ac ' : '') + '\\ts 2 4 :8 0.1 | :2 1.1 | :2 2.1')
+    written.score.masterBars[2].addDirection(direction.JumpDaCapo)
+    const { bars, notes } = hear(written)
+    const order = pickup ? [0, 1, 2, 1, 2] : [0, 1, 2, 0, 1, 2]
+    const times = pickup ? [0, 480, 2400, 4320, 6240] : [0, 1920, 3840, 5760, 7680, 9600]
+    assert.deepEqual(bars.map(b => b.index), order)
+    assert.deepEqual(notes.map(n => n.pitch), order.map(index => 64 + index))
+    assert.deepEqual(bars.map(b => b.tick), times)
+    assert.deepEqual(notes.map(n => n.start), times)
+    assert.equal(bars.at(-1).end, times.at(-1) + 1920)
+  }
+})
+
+for (const [name, jump, exit, target, expected] of [
+  ['Fine', direction.JumpDaCapoAlFine, direction.TargetFine, null, [0, 1, 2, 1]],
+  ['Coda', direction.JumpDaCapoAlCoda, direction.JumpDaCoda, direction.TargetCoda, [0, 1, 2, 1, 4]],
+  ['Double Coda', direction.JumpDaCapoAlDoubleCoda, direction.JumpDaDoubleCoda, direction.TargetDoubleCoda, [0, 1, 2, 1, 4]],
+]) {
+  test('da capo al ' + name + ' honours the return and exit around a pickup', () => {
+    const written = readScore('\\ac :4 0.1 | :1 1.1 | :1 2.1 | :1 3.1 | :1 4.1')
+    const bars = written.score.masterBars
+    bars[1].addDirection(exit)
+    bars[2].addDirection(jump)
+    if (target !== null) bars[4].addDirection(target)
+    const output = hear(written)
+    assert.deepEqual(output.bars.map(bar => bar.index), expected)
+    assert.deepEqual(output.notes.map(note => note.pitch), expected.map(i => 64 + i))
+  })
+}
+
+test('an explicitly targeted segno may still revisit a pickup', () => {
+  const written = readScore('\\ac :4 0.1 | :1 1.1 | :1 2.1')
+  written.score.masterBars[0].addDirection(direction.TargetSegno)
+  written.score.masterBars[2].addDirection(direction.JumpDalSegno)
+  const output = hear(written)
+  assert.deepEqual(output.bars.map(bar => bar.index), [0, 1, 2, 0, 1, 2])
+  assert.deepEqual(output.notes.map(note => note.pitch), [64, 65, 66, 64, 65, 66])
+})
+
+test('a lone pickup has no following measure to revisit on da capo', () => {
+  const written = readScore('\\ac :4 0.1')
+  written.score.masterBars[0].addDirection(direction.JumpDaCapo)
+  const output = hear(written)
+  assert.deepEqual(output.bars.map(bar => [bar.index, bar.tick, bar.end]), [[0, 0, 960]])
+  assert.equal(output.notes.length, 1)
+})

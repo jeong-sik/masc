@@ -127,6 +127,21 @@ describe('what began to wait for a person', () => {
     resetAuthStateForTests()
   })
 
+  it('shows the same whole-character question in the Inbox notice and browser', async () => {
+    authSession.value = makeSignedInSession()
+    const worker = stubWorker([])
+    grant()
+    readAsks()
+    const prefix = '질문 ' + '가'.repeat(135)
+    const question = { ...ask('unicode'), prompt: '질문\n  ' + '가'.repeat(135) + '👩🏽‍💻 확인' }
+    readAsks(question)
+    await settle()
+    const path = inboxItemPath('keeper_ask', 'unicode')
+    expect(shellNotifications.value).toMatchObject([{ href: path, body: prefix + '…' }])
+    expect(worker.shown).toMatchObject([{ options: { body: prefix + '…', tag: waitNoticeTag(path) } }])
+    expect(pendingAsks.value[0]?.prompt).toBe(question.prompt)
+  })
+
   it('tells nothing that was waiting already, then each new item once with a link to it', async () => {
     authSession.value = makeSignedInSession()
     readAsks(ask('ask-1'))

@@ -49,10 +49,29 @@ export interface ShellNotification extends ShellNotificationSeed {
   readonly read: boolean
 }
 
+const graphemes = typeof Intl.Segmenter === 'function'
+  ? new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+  : null
+
+/** The limit counts UTF-16 units. If the first omitted unit is inside
+ *  a grapheme, leave that entire character for the full message. */
+function excerptEnd(text: string, limit: number): number {
+  const segment = graphemes?.segment(text).containing(limit)
+  if (segment) return segment.index
+
+  // Older browsers without Segmenter can still keep surrogate pairs intact.
+  let end = 0
+  for (const point of text) {
+    if (end + point.length > limit) break
+    end += point.length
+  }
+  return end
+}
+
 /** Keeps display text on one line and bounded. */
 export function clipNotificationText(value: string, max = 140): string {
   const flat = value.replace(/\s+/g, ' ').trim()
-  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat
+  return flat.length > max ? `${flat.slice(0, excerptEnd(flat, max - 1))}…` : flat
 }
 
 /** `HH:MM` in the viewer's zone; the panel lists one day at most. */

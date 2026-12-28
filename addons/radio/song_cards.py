@@ -59,8 +59,8 @@ class SongCards:
         # Songs that someone searched for, the newest last.
         self._asked: list[Song] = []
         self._woken = asyncio.Event()
-        # When each song ahead may be looked up again. Leaving the list forgets it.
-        self.settled: dict[Song, float] = {}
+        # None means the song cannot be looked up again until it leaves the list.
+        self.settled: dict[Song, float | None] = {}
 
     def ahead(self, now: float) -> list[Song]:
         """The newest searches first, because their host is about to write. Then the songs
@@ -127,8 +127,8 @@ class SongCards:
         elif song not in self.ahead(now):
             state = CardState.NOT_LOOKED_UP
         else:
-            settled = self.settled.get(song) == float("inf")
-            state = CardState.UNREADABLE if settled else CardState.LOOKING_UP
+            unreadable = song in self.settled and self.settled[song] is None
+            state = CardState.UNREADABLE if unreadable else CardState.LOOKING_UP
         return state, card
 
     def _kept(self, isrc: str, now: float) -> tuple[dict, dict | None, dict | None, bool]:
@@ -184,21 +184,25 @@ async def notes_loop(cards: SongCards, *, languages: Callable[[], tuple[str, ...
         now = clock()
         songs = cards.ahead(now)
         cards.settled = {song: until for song, until in cards.settled.items() if song in songs}
-        song = next((one for one in songs if cards.settled.get(one, 0.0) <= now), None)
+        song = next((one for one in songs if (due := cards.settled.get(one, now)) is not None and due <= now), None)
         if song is None:
             await cards.rest()
             continue
-        until = float("inf")
         try:
-            await asyncio.to_thread(look_up, cards.shelf, song, languages(), now, fetch=ask, pictures=pictures)
+            until = await asyncio.to_thread(look_up, cards.shelf, song, languages(), now, fetch=ask, pictures=pictures)
         except Unanswered as exc:
-            until = now + RETRY_SECONDS
+            until = clock() + RETRY_SECONDS
             LOG.info("Song notes: %s did not answer. Asking again in %d s.", exc, RETRY_SECONDS)
         except sqlite3.OperationalError as exc:
-            until = now + RETRY_SECONDS
+            until = clock() + RETRY_SECONDS
             LOG.warning("Song notes could not be kept (%s). Trying again in %d s.", exc, RETRY_SECONDS)
         except (KeyError, IndexError, TypeError, ValueError) as exc:
+            until = None
             LOG.warning("Song notes: an answer had an unknown shape (%s).", type(exc).__name__)
+        else:
+            finished = clock()
+            if until is not None and until <= finished:
+                until = finished + RETRY_SECONDS
         cards.settled[song] = until
 
 

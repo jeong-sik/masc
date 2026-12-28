@@ -20,7 +20,8 @@ import sqlite3
 
 from models import normalize_isrc
 from replay import SPOKEN, archive
-from song_sources import (Fetch, FetchPicture, Picture, artist_notes, cover_url, recording, song_story)
+from song_sources import (MAX_PICTURE_BYTES, Fetch, FetchPicture, Picture, artist_notes, cover_url,
+                          picture_from_bytes, recording, song_story)
 
 LOG = logging.getLogger("radio.song_notes")
 
@@ -57,6 +58,12 @@ def picture_path(key: str) -> str:
     return f"/notes/pictures/{key}"
 
 
+@dataclass(frozen=True, slots=True)
+class _Answer[T]:
+    value: T
+    picture: tuple[str, Picture] | None = None
+
+
 class NotesShelf:
     """What the outside services answered, kept beside the station's settings. Each
     call opens its own connection, because calls come from several threads."""
@@ -73,27 +80,37 @@ class NotesShelf:
                 key TEXT PRIMARY KEY, kind TEXT NOT NULL, body BLOB NOT NULL, kept_at REAL NOT NULL)""")
             yield db
 
-    def answers(self, keys: list[str], since: float) -> dict:
-        """The kept answers by key. A service that had nothing left a None."""
+    def retained(self, keys: list[str], since: float) -> dict[str, tuple[str, float]]:
+        """Each saved reply, including a JSON null, expires from its own write time."""
         with self._open() as db:
-            return {key: json.loads(body) for key, body in db.execute(
-                "SELECT key, body FROM answers WHERE key IN (SELECT value FROM json_each(?)) AND kept_at > ?",
+            return {key: (body, at + KEEP_SECONDS) for key, body, at in db.execute(
+                "SELECT key, body, kept_at FROM answers WHERE key IN (SELECT value FROM json_each(?)) AND kept_at > ?",
                 (json.dumps(keys), since))}
 
-    def keep(self, key: str, body: object, at: float) -> None:
-        with self._open() as db:
-            db.execute("INSERT OR REPLACE INTO answers VALUES (?,?,?)", (key, json.dumps(body, ensure_ascii=False), at))
+    def answers(self, keys: list[str], since: float) -> dict:
+        """The kept answers by key. A service that had nothing left a None."""
+        return {key: json.loads(body) for key, (body, _) in self.retained(keys, since).items()}
 
-    def keep_picture(self, url: str, picture: Picture, at: float) -> str:
-        key = picture_key(url)
+    def keep(self, key: str, answer: _Answer[object], at: float) -> None:
+        """Publish an answer and its picture in one transaction, after both service calls."""
+        body = json.dumps(answer.value, ensure_ascii=False, allow_nan=False)
         with self._open() as db:
-            db.execute("INSERT OR REPLACE INTO pictures VALUES (?,?,?,?)", (key, picture.kind, picture.body, at))
-        return key
+            if answer.picture:
+                address, picture = answer.picture
+                db.execute("INSERT OR REPLACE INTO pictures VALUES (?,?,?,?)", (address, picture.kind, picture.body, at))
+            db.execute("INSERT OR REPLACE INTO answers VALUES (?,?,?)", (key, body, at))
 
-    def picture(self, key: str) -> Picture | None:
+    def picture(self, key: str, now: float) -> tuple[Picture, float] | None:
         with self._open() as db:
-            row = db.execute("SELECT kind, body FROM pictures WHERE key=?", (key,)).fetchone()
-        return Picture(*row) if row else None
+            row = db.execute("SELECT kind, body, kept_at FROM pictures WHERE key=? AND kept_at>? AND length(body)<=?",
+                             (key, now - KEEP_SECONDS, MAX_PICTURE_BYTES)).fetchone()
+        if row is None:
+            return None
+        kind, body, at = row
+        image = picture_from_bytes(body) if isinstance(body, bytes) else None
+        if image is None or image.kind != kind:
+            raise sqlite3.DataError("The stored song picture does not match its media type")
+        return image, at + KEEP_SECONDS
 
     def forget(self, before: float) -> None:
         with self._open() as db:
@@ -102,37 +119,50 @@ class NotesShelf:
 
 
 def look_up(shelf: NotesShelf, song: Song, languages: tuple[str, ...], now: float, *,
-            fetch: Fetch, pictures: FetchPicture) -> None:
-    """Asks for what the shelf does not have yet. Raises Unanswered where a service was silent."""
+            fetch: Fetch, pictures: FetchPicture) -> float | None:
+    """Ask for missing answers and return the first expiry, or None for a song without a lookup key."""
     since = now - KEEP_SECONDS
+    expiries: list[float] = []
 
-    def known[T](key: str, find: Callable[[], T]) -> T:
-        kept = shelf.answers([key], since)
-        if key not in kept:
-            kept[key] = find()
-            shelf.keep(key, kept[key], now)
-        return kept[key]
+    def known[T](key: str, find: Callable[[], _Answer[T]]) -> T:
+        if saved := shelf.retained([key], since).get(key):
+            body, expires = saved
+            expiries.append(expires)
+            return json.loads(body)
+        answer = find()
+        shelf.keep(key, answer, now)
+        expiries.append(now + KEEP_SECONDS)
+        return answer.value
 
-    def picture(url: str) -> str | None:
+    def illustrated[T](url: str, value: Callable[[str | None], T]) -> _Answer[T]:
         found = pictures(url)
-        return shelf.keep_picture(url, found, now) if found else None
+        if found is None:
+            return _Answer(value(None))
+        key = picture_key(url)
+        return _Answer(value(key), (key, found))
 
-    def notes(artist: str) -> dict:
+    def notes(artist: str) -> _Answer[dict]:
         found = artist_notes(fetch, artist, languages)
-        if (story := found["about"]) and (photo := story["photo"]):
-            key = picture(photo.pop("url"))
-            story["photo"] = {**photo, "key": key} if key else None
-        return found
+        story = found["about"]
+        if not story or not story["photo"]:
+            return _Answer(found)
+        photo = story["photo"]
+
+        def credited(key: str | None) -> dict:
+            shown = {"source": photo["source"], "credit": photo["credit"], "key": key} if key else None
+            return {**found, "about": {**story, "photo": shown}}
+
+        return illustrated(photo["url"], credited)
 
     if video := song.video:
-        known(f"cover:{video}", lambda: picture(cover_url(video)))
-    if not (isrc := song.isrc):
-        return
-    made = known(f"recording:{isrc}", lambda: recording(fetch, isrc))
-    if work := made["work"]:
-        known(f"work:{work}", lambda: song_story(fetch, work, languages))
-    if artist := made["artist"]:
-        known(f"performer:{artist}", lambda: notes(artist))
+        known(f"cover:{video}", lambda: illustrated(cover_url(video), lambda key: key))
+    if isrc := song.isrc:
+        made = known(f"recording:{isrc}", lambda: _Answer(recording(fetch, isrc)))
+        if work := made["work"]:
+            known(f"work:{work}", lambda: _Answer(song_story(fetch, work, languages)))
+        if artist := made["artist"]:
+            known(f"performer:{artist}", lambda: notes(artist))
+    return min(expiries, default=None)
 
 
 def covers(path: Path, shelf: NotesShelf, segments: list[str], now: float) -> dict[str, str]:

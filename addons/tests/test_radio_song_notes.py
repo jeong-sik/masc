@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from contextlib import closing
 from datetime import datetime
 from io import BytesIO
 import os
 from pathlib import Path
+import sqlite3
 import sys
 import tempfile
 import unittest
@@ -143,7 +145,7 @@ class SongNotesLookupTests(unittest.TestCase):
             },
             "albums": [{"title": "First", "year": 1977}, {"title": "Second", "year": 1978}],
         })
-        self.assertEqual(self.shelf.picture(self.kept(f"cover:{VIDEO}")), JPEG)
+        self.assertEqual(self.shelf.picture(self.kept(f"cover:{VIDEO}"), 1000.0), (JPEG, 1000.0 + song_notes.KEEP_SECONDS))
 
     def test_what_is_kept_is_not_asked_again_until_it_is_old(self):
         self.look_up()
@@ -153,9 +155,34 @@ class SongNotesLookupTests(unittest.TestCase):
         self.look_up(now=1001.0 + song_notes.KEEP_SECONDS)
         self.assertEqual((len(self.services.asked), len(self.pictures)), (asked * 2, 4))
         self.shelf.forget(1000.0 + song_notes.KEEP_SECONDS)
-        self.assertEqual(self.shelf.picture(song_notes.picture_key(PHOTO_URL)), JPEG)
+        when = 1001.0 + song_notes.KEEP_SECONDS
+        self.assertEqual(self.shelf.picture(song_notes.picture_key(PHOTO_URL), when), (JPEG, when + song_notes.KEEP_SECONDS))
         self.shelf.forget(1001.0 + song_notes.KEEP_SECONDS)
-        self.assertIsNone(self.shelf.picture(song_notes.picture_key(PHOTO_URL)))
+        self.assertIsNone(self.shelf.picture(song_notes.picture_key(PHOTO_URL), when))
+
+    def test_an_answer_rejected_by_sqlite_does_not_replace_its_picture(self):
+        song = Song(VIDEO, None)
+        self.look_up(song)
+        cover = self.kept(f"cover:{VIDEO}")
+        with closing(sqlite3.connect(self.shelf.path)) as db, db:
+            db.execute("""CREATE TRIGGER reject_answer BEFORE INSERT ON answers
+                          BEGIN SELECT RAISE(ABORT, 'cannot publish answer'); END""")
+        expired = 1000.0 + song_notes.KEEP_SECONDS
+        replacement = Picture("image/gif", b"GIF89a new")
+        with self.assertRaisesRegex(sqlite3.IntegrityError, "cannot publish answer"):
+            self.look_up(song, now=expired, picture=replacement)
+        self.assertEqual(self.shelf.picture(cover, expired - 1), (JPEG, expired))
+        self.assertIsNone(self.shelf.picture(cover, expired))
+        self.assertEqual(self.shelf.answers([f"cover:{VIDEO}"], 1000.0), {})
+
+    def test_a_missing_cover_is_an_answer_until_it_expires(self):
+        song = Song(VIDEO, None)
+        self.look_up(song, picture=None)
+        self.look_up(song, now=1001.0)
+        self.assertIsNone(self.kept(f"cover:{VIDEO}"))
+        self.assertEqual(self.pictures, [song_sources.cover_url(VIDEO)])
+        self.look_up(song, now=1000.0 + song_notes.KEEP_SECONDS)
+        self.assertEqual(self.kept(f"cover:{VIDEO}"), song_notes.picture_key(song_sources.cover_url(VIDEO)))
 
     def test_a_silent_service_leaves_its_own_answer_open_and_keeps_the_rest(self):
         self.services.silent = ("wikipedia.org",)
@@ -268,6 +295,10 @@ class SongNotesLookupTests(unittest.TestCase):
             opened.assert_not_called()
             opened.return_value = BytesIO(JPEG.body)
             self.assertEqual(song_sources.fetch_picture(cover), JPEG)
+            opened.return_value = BytesIO(b"GIF8")
+            self.assertIsNone(song_sources.fetch_picture(cover))
+            opened.return_value = BytesIO(b"GIF87a picture")
+            self.assertEqual(song_sources.fetch_picture(cover), Picture("image/gif", b"GIF87a picture"))
             opened.return_value = BytesIO(b"<svg onload=...>")
             self.assertIsNone(song_sources.fetch_picture(cover))
             opened.return_value = BytesIO(JPEG.body + b"x" * song_sources.MAX_PICTURE_BYTES)
@@ -339,7 +370,7 @@ class SongNotesPageTests(unittest.IsolatedAsyncioTestCase):
         pictures = mock.Mock(return_value=JPEG)
         song_notes.look_up(self.shelf, Song(VIDEO, ISRC), ("ko", "en"), self.now, fetch=services, pictures=pictures)
         pictures.assert_called_once_with(song_sources.cover_url(VIDEO))
-        self.assertIsNone(self.shelf.picture(song_notes.picture_key(PHOTO_URL)))
+        self.assertIsNone(self.shelf.picture(song_notes.picture_key(PHOTO_URL), self.now))
 
         song = self.aired(SegmentKind.TRACK, self.now - 10)
         page = await self.page(song)
@@ -347,6 +378,48 @@ class SongNotesPageTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(page["artist"]["about"]["photo"])
         cover = await self.client.get(page["cover"])
         self.assertEqual((cover.status, await cover.read()), (200, JPEG.body))
+
+    async def test_picture_cache_ends_at_expiry_even_without_a_sweep(self):
+        self.keep()
+        address = song_notes.picture_path(song_notes.picture_key(PHOTO_URL))
+        fresh = await self.client.head(address)
+        self.assertEqual((fresh.status, fresh.headers["Cache-Control"]), (200, "public, max-age=86400"))
+        self.now += song_notes.KEEP_SECONDS - 1.5
+        last = await self.client.get(address)
+        self.assertEqual((last.status, await last.read(), last.headers["Cache-Control"]),
+                         (200, JPEG.body, "public, max-age=1"))
+        self.now += 1.5
+        self.assertEqual((await self.client.head(address)).status, 404)
+        self.assertEqual((await self.client.get(address)).status, 404)
+
+    async def test_picture_reads_refuse_wrong_media_and_oversize_data(self):
+        self.keep()
+        key = song_notes.picture_key(PHOTO_URL)
+        address = song_notes.picture_path(key)
+        with closing(sqlite3.connect(self.shelf.path)) as db, db:
+            db.execute("UPDATE pictures SET kind='image/png' WHERE key=?", (key,))
+        with self.assertLogs("radio.web", "ERROR"):
+            wrong = await self.client.get(address)
+        self.assertEqual(wrong.status, 500)
+        self.assertNotIn(JPEG.body, await wrong.read())
+        with closing(sqlite3.connect(self.shelf.path)) as db, db:
+            db.execute("UPDATE pictures SET body=zeroblob(?) WHERE key=?", (song_sources.MAX_PICTURE_BYTES + 1, key))
+        self.assertEqual((await self.client.get(address)).status, 404)
+
+    async def test_an_image_expiring_during_the_read_is_not_sent(self):
+        self.keep()
+        address = song_notes.picture_path(song_notes.picture_key(PHOTO_URL))
+        read = self.shelf.picture
+
+        def slow(key, now):
+            result = read(key, now)
+            self.now += song_notes.KEEP_SECONDS
+            return result
+
+        with mock.patch.object(self.shelf, "picture", slow):
+            response = await self.client.get(address)
+        self.assertEqual(response.status, 404)
+        self.assertNotIn(JPEG.body, await response.read())
 
     async def test_a_song_opens_its_story_its_artist_and_its_earlier_plays(self):
         self.keep()

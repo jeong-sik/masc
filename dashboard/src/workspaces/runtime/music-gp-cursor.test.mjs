@@ -65,6 +65,45 @@ function editor() {
   return { host, pick, paper, panel, key, click, pointer, closed, drawScore, fret, view, tab }
 }
 
+it('applies a document style without a selected beat and never restores a stale proposal on undo', () => {
+  const { host, pick, paper, view, tab, drawScore, fret } = editor()
+  if (pick('inspector').hidden) pick('showInspector').click()
+  pick('clearSelection').click()
+  tab('view')
+  const style = id => host.querySelector('[data-gp-style="' + id + '"]')
+  const ink = () => drawScore.mock.calls.at(-1)[1].stylesheet.hideDynamics
+  const before = ink(), pitch = fret()
+  const disclosure = host.querySelector('.ms-gp-stylesheet')
+  disclosure.open = true
+  style('hideDynamics').click()
+  expect(style('apply').disabled).toBe(false)
+  expect(ink()).toBe(before)
+  expect(pick('undo').disabled).toBe(true)
+  view('numbers').click()
+  tab('mix')
+  tab('view')
+  expect(host.querySelector('.ms-gp-stylesheet')).toBe(disclosure)
+  expect(disclosure.open).toBe(true)
+  expect(style('hideDynamics').checked).toBe(!before)
+  style('apply').click()
+  expect(ink()).toBe(!before)
+  expect(fret()).toBe(pitch)
+  expect(style('apply').disabled).toBe(true)
+  expect(paper.dataset.selected).toBe('false')
+  style('extendBarLines').click()
+  pick('undo').click()
+  expect(ink()).toBe(before)
+  expect(pick('undo').disabled).toBe(true)
+  expect(style('apply').disabled).toBe(true)
+  expect(style('reset').disabled).toBe(false)
+  style('reset').click()
+  expect(style('hideDynamics').checked).toBe(before)
+  pick('redo').click()
+  expect(ink()).toBe(!before)
+  expect(style('hideDynamics').checked).toBe(!before)
+  expect(view('numbers').checked).toBe(false)
+})
+
 it('reuses mixer controls between beats, clears the grid and curve together and permits a direct mute', () => {
   const { host, pick, panel, paper, key, tab } = editor()
   if (pick('overview').hidden) pick('showOverview').click()

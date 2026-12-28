@@ -106,6 +106,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
   const focusPaper = () => ui.paper.focus({ preventScroll: true })
   const screen = scoreScreen(ui, dialog, {
     engine, current: () => archive.current, position: () => pos, fail, commit: entry.commit, apply,
+    applyStyle: change => commit(() => archive.edit(change), {}, 'score'),
     reading(on) { panels.reading(on) },
     redraw: (move = {}) => select({ inputString: entry.state().string, ...move }, { redraw: true, reveal: false }),
     playbackView: surface.playbackView,
@@ -134,7 +135,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     if (!tab) throw new Error('기보 도구를 찾을 수 없습니다.')
     tab.click()
   }
-  const mix = (change, move) => commit(() => archive.edit(change), move, true)
+  const mix = (change, move) => commit(() => archive.edit(change), move, 'mix')
   const actions = { engine, select, clear, apply, mix, openPanel, commit: commitInput, follow: () => screen.follow,
     string: () => entry.state().string, focus: focusPaper, fail }
   const tools = editingPalette(ui.palette, actions)
@@ -319,8 +320,9 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     }
     select(move, { redraw: previous.score !== next.score, reveal: !liveMix })
   }
-  function commit(write, move = {}, liveMix = false) {
-    if (pending || !liveMix && !selected()) return false
+  function commit(write, move = {}, target = 'selection') {
+    if (pending || target === 'selection' && !selected()) return false
+    const liveMix = target === 'mix'
     const before = archive.current
     try {
       if (!liveMix) stop()

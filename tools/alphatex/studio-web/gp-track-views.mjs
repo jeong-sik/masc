@@ -3,6 +3,7 @@
 // files have only the full score. Never guess how a custom part is grouped.
 const partPath = 'Content/PartConfiguration'
 const layoutPath = 'Content/LayoutConfiguration'
+export const stylePath = 'Content/BinaryStylesheet'
 const paths = [partPath, layoutPath]
 const basename = path => path.split(/[\\/]/u).at(-1).toLowerCase()
 const names = new Set(paths.map(basename))
@@ -22,6 +23,10 @@ export function trackViews(files, scorePath) {
   }
   const views = {}
   for (const path of paths) views[path] = files[path] && Uint8Array.from(files[path])
+  // A second possible stylesheet prevents style edits alone, without
+  // blocking tab or part changes. Draft bytes never alias an older edit.
+  const ambiguous = Object.keys(files).some(key => key !== stylePath && basename(key) === basename(stylePath))
+  views[stylePath] = ambiguous ? null : files[stylePath] && Uint8Array.from(files[stylePath])
   return Object.seal(views)
 }
 

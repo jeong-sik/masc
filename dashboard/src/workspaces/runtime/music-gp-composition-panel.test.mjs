@@ -8,7 +8,7 @@ import { compositionTools } from '../../../../tools/alphatex/studio-web/gp-compo
 import { writtenMusic } from '../../../../tools/alphatex/studio-web/gp-composition.mjs'
 import { setMeasure } from '../../../../tools/alphatex/studio-web/gp-measures.mjs'
 import { setChord } from '../../../../tools/alphatex/studio-web/gp-chord.mjs'
-import { tieForward } from '../../../../tools/alphatex/studio-web/gp-pitches.mjs'
+import { editPitch, tieForward } from '../../../../tools/alphatex/studio-web/gp-pitches.mjs'
 import { field, gpPlace } from '../../../../tools/alphatex/studio-web/gp-tree.mjs'
 
 const at = { bar: 0, beat: 0, staff: 0, track: 0, voice: 0, note: 0 }
@@ -110,6 +110,111 @@ it('selects the heard beats for a swing comparison but edits the full written me
   expect(Array.from(archive.current.bytes)).toEqual(Array.from(before.bytes))
   archive.redo()
   expect(Array.from(archive.current.bytes)).toEqual(Array.from(accepted))
+})
+
+it('compares the selected beats, hears a custom octave, then stages a choice for the full bar', async () => {
+  const archive = open(String.raw`\track "Lead" \instrument 25 :4 0.1 2.1 3.1 r | :1 r
+    \track "Other" \instrument 25 :1 0.6 | :1 r`)
+  const original = archive.current
+  const { host, field, update, command, player, setHarmony, apply, fail } = mount(archive)
+  const find = name => host.querySelector('[data-find="' + name + '"]')
+  const choose = (name, value) => {
+    find(name).value = value
+    find(name).dispatchEvent(new Event('change'))
+  }
+  update(pair)
+  const before = field('draft').textContent
+  for (const [key, text] of [['chord', 'Cmaj7'], ['label', 'A']]) {
+    field(key).value = text
+    field(key).dispatchEvent(new Event('input', { bubbles: true }))
+  }
+  field('find').open = true
+  await vi.waitFor(() => expect(find('matches').options.length).toBeGreaterThan(0))
+  const next = field('ideas').querySelector('[data-insert-idea]')
+  expect(next.disabled).toBe(true)
+  next.click()
+  const search = value => {
+    find('search').value = value
+    find('search').dispatchEvent(new Event('input'))
+  }
+  search('없는 음계')
+  expect(find('listen').disabled).toBe(true)
+  expect(find('use').disabled).toBe(true)
+  expect(find('intervals').hidden).toBe(true)
+  search('장음계')
+  choose('tonic', 'C')
+  const major = [...find('matches').options].find(row => row.textContent.endsWith(' · C major'))
+  choose('matches', major.value)
+  expect(find('summary').textContent).toContain('2/3')
+  expect(find('outside').textContent).toContain('F# 1회')
+  expect(field('write').disabled).toBe(true)
+  expect(field('apply').disabled).toBe(true)
+  const degree = name => host.querySelector('[data-degree="' + name + '"]')
+  for (const name of ['2', '3', '4', '5', '6', '7']) degree(name).click()
+  expect(find('use').disabled).toBe(true)
+  expect(find('listen').disabled).toBe(true)
+  degree('5').click()
+  expect(find('use').disabled).toBe(false)
+  expect(find('summary').textContent).toContain('C 1 5 ·')
+  expect(field('ideas').querySelector('[data-insert-idea]')).toBe(next)
+  choose('part', 'track')
+  choose('matches', [...find('matches').options].find(row => row.textContent.endsWith(' · C major')).value)
+  expect(find('summary').textContent).toContain('1/2')
+  host.querySelector('[data-degree="#4"]').click()
+  expect(find('summary').textContent).toContain('2/2')
+  expect(field('detected').textContent).toContain('1 2 3 4 #4 5 6 7')
+  expect(field('draft').textContent).toBe(before)
+  find('listen').click()
+  const audition = player.play.mock.lastCall[0]
+  const result = midiSourcePattern(importMidiSource(await audition()))
+  expect(result.notes.map(n => n.pitch)).toEqual([60, 62, 64, 65, 66, 67, 69, 71, 72])
+  expect(result.notes.every((n, i) => n.start === i * 480 && n.duration === 480)).toBe(true)
+  expect(command).not.toHaveBeenCalled()
+  expect(apply).not.toHaveBeenCalled()
+  expect(setHarmony).not.toHaveBeenCalled()
+  find('use').click()
+  expect(field('find').open).toBe(false)
+  expect(field('apply').disabled).toBe(false)
+  expect(field('ideas').querySelector('[data-insert-idea]').disabled).toBe(false)
+  expect(setHarmony).not.toHaveBeenCalled()
+  field('apply').form.dispatchEvent(new Event('submit', { cancelable: true }))
+  expect(setHarmony).toHaveBeenCalledWith({ first: 0, last: 0 },
+    { tonic: 'C', scale: '1 2 3 4 #4 5 6 7', chord: 'Cmaj7', label: 'A' })
+  update({ ...at, bar: 1 })
+  await expect(audition()).rejects.toThrow(/악보가 바뀌/)
+  expect(field('scale').querySelector('[data-formula]')).toBeNull()
+  expect(archive.current).toBe(original)
+  expect(fail).not.toHaveBeenCalled()
+})
+
+it('keeps the written tonic and recounts against the hand-built scale after a note changes', async () => {
+  const archive = open(':4 0.1 2.1 r r')
+  archive.setHarmony({ first: 0, last: 0 }, { tonic: 'C#', scale: 'minor', chord: null })
+  const { host, field, update, fail, setHarmony } = mount(archive)
+  update(pair)
+  field('find').open = true
+  const find = name => host.querySelector('[data-find="' + name + '"]')
+  const label = () => find('summary').textContent
+  await vi.waitFor(() => expect(label()).toContain('C# minor · 2/2'))
+  const search = find('search')
+  search.value = 'minor'
+  search.dispatchEvent(new Event('input'))
+  const minor = [...find('matches').options].find(row => row.textContent.endsWith(' · C# minor'))
+  find('matches').value = minor.value
+  find('matches').dispatchEvent(new Event('change'))
+  host.querySelector('[data-degree="#4"]').click()
+  expect(search.value).toBe('')
+  expect(label()).toContain('C# 1 2 b3 4 #4 5 b6 b7 · 2/2')
+  archive.edit(editPitch(at, 'move', { string: 1, fret: 1 }))
+  update(pair)
+  expect(label()).toContain('C# 1 2 b3 4 #4 5 b6 b7 · 1/2')
+  expect(find('outside').textContent).toContain('F 1회')
+  find('close').click()
+  await vi.waitFor(() => expect(field('apply').disabled).toBe(false))
+  expect(field('tonic').value).toBe('C#')
+  expect(field('scale').value).toBe('minor')
+  expect(setHarmony).not.toHaveBeenCalled()
+  expect(fail).not.toHaveBeenCalled()
 })
 
 it('keeps an idea out of the next beat of this measure, even for a single beat at the end of a project', () => {

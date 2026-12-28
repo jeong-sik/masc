@@ -3,7 +3,7 @@ import { compositionAudition, passageMidi } from './composition-audition.mjs'
 import { pitchName } from './piano-roll.mjs'
 import { writtenCoach } from './gp-coach.mjs'
 import { writtenMusic } from './gp-composition.mjs'
-import { passagePattern, passagePerformance, writtenNote, writtenPassage, writtenTransition } from './gp-composition-audition.mjs'
+import { passagePattern, passagePerformance, writtenNote, writtenPassage, writtenScale, writtenTransition } from './gp-composition-audition.mjs'
 import { fromPlayedBeats } from './gp-beat-selection.mjs'
 import { selectedBars } from './gp-selection.mjs'
 import { harmonySpans, mixedBars } from './gp-harmony.mjs'
@@ -36,6 +36,10 @@ export function compositionTools(host, { bridge, zip, archive, active, apply, se
     }, label)
   }
   const panel = compositionPanel(holder, {
+    listenScale(pitches) {
+      const snapshot = state
+      listen(() => writtenScale(current, pos, pitches, snapshot, archive), '음계 듣는 중')
+    },
     preview(note) {
       listen(() => writtenNote(current, pos, note, state, archive), pitchName(note.pitch) + ' 미리 듣는 중')
     },

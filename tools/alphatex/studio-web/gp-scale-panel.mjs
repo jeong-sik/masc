@@ -8,6 +8,7 @@ import { writtenInstrument } from './gp-transpose-instrument.mjs'
 import { integer } from './gp-tree.mjs'
 import { fretsOf, scaleNames, scaleOf, tonics } from './harmony.mjs'
 import { downloadBlob } from './score-download.mjs'
+import { selectScale } from './scale-finder-panel.mjs'
 
 const base = { symbol: 'dot', fill: '#214676', ink: '#ffffff' }
 const root = { symbol: 'diamond', fill: '#aa3423', ink: '#ffffff' }
@@ -110,7 +111,7 @@ export function scaleTools(context) {
   ui.tonic.append(...tonics.map(t => makeOption(t, t)))
   ui.scale.append(...scaleNames.map(s => makeOption(s, s)))
   ui.tonic.value = section?.tonic ?? 'C'
-  ui.scale.value = section?.scale ?? 'major'
+  selectScale(ui.scale, section?.scale ?? 'major')
   ui.symbol.append(...Object.entries(symbols).map(([key, label]) => makeOption(label, key)))
   ui.remove.disabled = !saved
   ui.selected.disabled = !picked.length
@@ -231,7 +232,8 @@ export function scaleTools(context) {
       } }
     },
     load({ value, current: active }) {
-      for (const key of ['name', 'first', 'frets', 'tonic', 'scale']) ui[key].value = value[key]
+      for (const key of ['name', 'first', 'frets', 'tonic']) ui[key].value = value[key]
+      selectScale(ui.scale, value.scale)
       for (const key of ['vertical', 'markers']) ui[key].checked = value[key]
       points = new Map(value.points.map(p => [pointId(p), p]))
       select(active)

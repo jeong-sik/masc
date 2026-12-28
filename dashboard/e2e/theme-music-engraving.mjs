@@ -11,6 +11,34 @@ import { checkDesign } from './theme-music-design.mjs'
 import { checkConcert } from './theme-music-concert.mjs'
 import { checkStylesheet } from './theme-music-style.mjs'
 
+async function checkScaleFinder(dialog, compose, directory, size) {
+  const finder = compose('find')
+  const field = name => finder.locator('[data-find="' + name + '"]')
+  const question = await compose('draft').textContent()
+  const previous = await compose('detected').textContent()
+  await finder.locator('summary').click()
+  await field('matches').locator('option').first().waitFor({ state: 'attached' })
+  await field('part').selectOption('track')
+  await field('tonic').selectOption('F')
+  await field('search').fill('major pentatonic')
+  assert.equal(await field('matches').locator('option').count(), 1)
+  assert.match(await compose('detected').textContent(), /F major pentatonic/)
+  assert.equal(await compose('apply').isDisabled(), true)
+  assert.equal(await compose('write').isDisabled(), true)
+  const minorThird = finder.locator('[data-degree=b3]')
+  await minorThird.click()
+  assert.equal(await minorThird.getAttribute('aria-pressed'), 'true')
+  assert.match(await field('summary').textContent(), /F 1 2 b3 3 5 6/)
+  assert.match(await field('gaps').textContent(), /2 → 1 → 1 → 3 → 2 → 3/)
+  assert.equal(await compose('draft').textContent(), question)
+  assert(await finder.evaluate(el => el.scrollWidth <= el.clientWidth))
+  await field('summary').scrollIntoViewIfNeeded()
+  await dialog.screenshot({ path: join(directory, size + '-gp-scale-finder.png') })
+  await field('close').click()
+  await dialog.locator('[data-compose=apply]:enabled').waitFor({ state: 'attached' })
+  assert.equal(await compose('detected').textContent(), previous)
+}
+
 // Sample the pixels inside the TAB cursor. An opaque focus token used to
 // hide the entire digit. A string line by itself only spans a row or two.
 async function visibleFret(page, dialog) {
@@ -163,6 +191,7 @@ export async function checkEngraving(page, app, studio, dialog, pick, action, co
   assert.match(await compose('detected').textContent(), /F major \(GP 조표\).*C\/E \(GP 코드\)/)
   await compose('detected').scrollIntoViewIfNeeded()
   await dialog.screenshot({ path: join(directory, size + '-gp-passage-advice.png') })
+  await checkScaleFinder(dialog, compose, directory, size)
   await checkReferences(app, dialog, compose, directory, size)
   await pick('paper').press('Shift+ArrowLeft')
   assert.equal(await compose('scope').textContent(), '1마디 1번째 박')

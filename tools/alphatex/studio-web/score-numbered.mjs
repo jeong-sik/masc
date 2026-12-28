@@ -1,5 +1,6 @@
 import { scoredPerformance } from '../studio-clock.mjs'
 import { scaleOf } from './harmony.mjs'
+import { customScale } from './scale-formula.mjs'
 
 // Key signatures in fifths, from seven flats to seven sharps.
 const roots = [
@@ -79,7 +80,8 @@ const parentScale = new Map([
   ['major pentatonic', 'major'], ['major blues', 'major'], ['whole tone', 'major'], ['altered', 'major'],
 ])
 function degreeKey({ tonic, scale }) {
-  const { notes } = scaleOf({ tonic, scale: parentScale.get(scale) ?? scale })
+  const reference = customScale(scale) ? 'major' : parentScale.get(scale) ?? scale
+  const { notes } = scaleOf({ tonic, scale: reference })
   const root = notes[0].pc
   const center = middleC + (tonic === 'Cb' ? -1 : tonic === 'B#' ? octave : root)
   const pitches = notes.map(note => center + (note.pc - root + octave) % octave)

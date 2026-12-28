@@ -11,7 +11,7 @@ import { playedSelection, selectedBars } from './gp-selection.mjs'
 import { selectedStaff } from './gp-transpose-instrument.mjs'
 import { integer } from './gp-tree.mjs'
 import { drumChannel } from './harmony.mjs'
-import { chordMidi } from './note-midi.mjs'
+import { chordMidi, scaleMidi } from './note-midi.mjs'
 
 // Each lookup retains a whole generator score. Keep just the active part
 // of a revision and parse its MIDI only when comparison or a note needs it.
@@ -100,9 +100,7 @@ export async function writtenNote(current, pos, { pitch, tick }, state, archive)
   return writtenChord(current, pos, { notes: [{ pitch, velocity: state?.entry?.velocity }], tick }, state, archive)
 }
 
-// Prepare all attacks together before a successful input moves the cursor.
-// Velocity affects this preview only. GP keeps the dynamics of the beat.
-export function writtenChord(current, pos, { notes, tick }, state, archive) {
+function sampleAt(current, pos, tick, state, archive) {
   sameRevision(current, state)
   const { staff, last } = selection(current, pos)
   const { song, track, range, entry, nextTick } = state
@@ -114,17 +112,30 @@ export function writtenChord(current, pos, { notes, tick }, state, archive) {
       || track.id !== 'gp-' + pos.track + '-' + pos.staff
       || entry.tick !== here || nextTick !== bars[last].end || Object.keys(expected).some(key => expected[key] !== range[key]))
     throw new Error('현재 보표와 선택 구간을 다시 확인하세요.')
-  if (!notes.length) throw new Error('미리 들을 음을 고르세요.')
-  const attacks = notes.map(({ pitch, velocity }) => ({
-    pitch: integer(pitch, 0, 127, 'MIDI 음높이'), velocity: integer(velocity, 1, 127, '셈여림'),
-  }))
   if (tick !== here && tick !== nextTick) throw new Error('선택한 박이나 다음 마디의 첫 박을 고르세요.')
   const cached = partOf(archive, pos)
   const time = noteTime(cached.performance, staff, pos, state, tick === nextTick)
   if (!Number.isSafeInteger(time.duration) || time.duration <= 0) throw new Error('미리 들을 음표의 길이를 확인하세요.')
   const played = cached.settings ??= noteSettings(passagePattern(archive, pos).events, pos.track)
   const channel = integer(track.channel, 0, 15, 'MIDI 채널')
-  return chordMidi(played, { ...time, channel, notes: attacks }, played.soundAt(time.tick))
+  return { played, time, channel, sound: played.soundAt(time.tick) }
+}
+
+// Prepare all attacks together before a successful input moves the cursor.
+// Velocity affects this preview only. GP keeps the dynamics of the beat.
+export function writtenChord(current, pos, { notes, tick }, state, archive) {
+  if (!notes.length) throw new Error('미리 들을 음을 고르세요.')
+  const attacks = notes.map(({ pitch, velocity }) => ({
+    pitch: integer(pitch, 0, 127, 'MIDI 음높이'), velocity: integer(velocity, 1, 127, '셈여림'),
+  }))
+  const { played, time, channel, sound } = sampleAt(current, pos, tick, state, archive)
+  return chordMidi(played, { ...time, channel, notes: attacks }, sound)
+}
+
+export function writtenScale(current, pos, pitches, state, archive) {
+  if (state.track.channel === drumChannel) throw new Error('음높이가 있는 트랙을 고르세요.')
+  const { played, time, channel, sound } = sampleAt(current, pos, state.entry.tick, state, archive)
+  return scaleMidi(played, { tick: time.tick, channel, pitches, velocity: state.entry.velocity }, sound)
 }
 
 export async function writtenPassage(archive, pos) {

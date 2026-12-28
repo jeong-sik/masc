@@ -148,10 +148,56 @@ let test_all_readers () =
   Alcotest.(check (list string)) "keeps every confirmed target" names
     (input |> member "confirmedTargets" |> to_list |> List.map to_string)
 
+let personal_keepers () =
+  Model.initial ~auth_session:Rbac.worker_session ~cols:120 ~rows:30 ()
+  |> type_key (char_key "@") |> type_key (char_key "p")
+
+let keeper_list rows m = fst (reply (Msg.Reply_auth_keepers (Ok rows)) m)
+
+let east : Wire_personal_keepers.personal_keeper =
+  { keeper_id = "counter"; engine_name = "kp-east"; runtime_id = None }
+
+let test_personal_address () =
+  let west : Wire_personal_keepers.personal_keeper =
+    { keeper_id = "stock"; engine_name = "kp-west"; runtime_id = Some "warehouse" }
+  in
+  let m = personal_keepers () |> keeper_list [west; east] |> type_key (char_key "j") in
+  let draft =
+    no_write "open without sending a chat or post" (char_key "B") m
+    |> paste "Recount" |> type_key tab |> paste "How many boxes?"
+    |> keeper_list [west] |> no_write "review before publication" (ctrl "p")
+  in
+  let ready = reviewed ~names:[east.engine_name] draft in
+  let _, _, fields = send ready in
+  let open Yojson.Safe.Util in
+  Alcotest.(check string) "kept the title" "Recount" (fields |> member "title" |> to_string);
+  Alcotest.(check string) "the address is part of the checked body"
+    "@kp-east\nHow many boxes?" (fields |> member "body" |> to_string);
+  Alcotest.(check (list string)) "neither the visible name nor the new selection"
+    [east.engine_name] (fields |> member "confirmedTargets" |> to_list |> List.map to_string)
+
+let test_personal_refusal () =
+  let cannot_open reason model =
+    let next = no_write reason (char_key "B") model in
+    Alcotest.(check bool) reason true (Option.is_none next.inline_modal)
+  in
+  let empty = personal_keepers () in
+  cannot_open "no Keeper" (keeper_list [] empty);
+  List.iter (fun engine_name ->
+    cannot_open "never substitute the display name or add an extra address"
+      (keeper_list [{ east with engine_name }] empty))
+    [""; "kp-east @elsewhere"; "@all"];
+  let selected = keeper_list [east] empty in
+  cannot_open "a service cannot use a person's selection"
+    { selected with auth_session = Rbac.service_worker };
+  cannot_open "a player cannot compose" { selected with auth_session = Rbac.player_session }
+
 let suites =
   let quick name = Alcotest.test_case name `Quick in
   [ "board_direct",
     [ quick "confirm the draft once and invalidate on edit" test_confirm
     ; quick "keep text on refusal and read back on uncertainty" test_uncertain
     ; quick "reject empty, late and previous-session replies" test_late
-    ; quick "scroll and send the full list of recipients" test_all_readers ] ]
+    ; quick "scroll and send the full list of recipients" test_all_readers
+    ; quick "choose a Keeper without a runtime before the list changes" test_personal_address
+    ; quick "no personal draft without an address and account access" test_personal_refusal ] ]

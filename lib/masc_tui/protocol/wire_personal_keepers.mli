@@ -41,6 +41,9 @@ val validate_turn_message : string -> (string, turn_message_error) result
 
 type personal_keeper = {
   keeper_id : string;
+  engine_name : string;
+  (** The Board address assigned by the server. The same keeper_id can
+      belong to different people. *)
   runtime_id : string option;
 }
 

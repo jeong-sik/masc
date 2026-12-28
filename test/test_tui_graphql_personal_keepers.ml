@@ -61,23 +61,29 @@ let test_live_roundtrip_via_atdgen () =
   | Error msg -> Alcotest.failf "decode_keepers_list failed: %s" msg
 
 (* A Keeper with no assignment yet has a null [runtimeId]; one with an
-   assignment names it. A body without [keeperId] fails the whole read. *)
+   assignment names it. Both identifiers come from the server. *)
 let test_rows_and_missing_field () =
   let decode s = Wire.decode_keepers_list (Yojson.Safe.from_string s) in
   (match
      decode
-       {|{"data":{"personalKeepers":[{"keeperId":"alpha","runtimeId":null},{"keeperId":"beta","runtimeId":"rt-1"}]}}|}
+       {|{"data":{"personalKeepers":[{"keeperId":"alpha","engineName":"kp-west","runtimeId":null},{"keeperId":"beta","engineName":"kp-east","runtimeId":"rt-1"}]}}|}
    with
    | Ok [ a; b ] ->
-       Alcotest.(check (pair string (option string)))
-         "no assignment yet" ("alpha", None) (a.keeper_id, a.runtime_id);
-       Alcotest.(check (pair string (option string)))
-         "assigned" ("beta", Some "rt-1") (b.keeper_id, b.runtime_id)
+       Alcotest.(check (triple string string (option string)))
+         "address before assignment" ("alpha", "kp-west", None)
+         (a.keeper_id, a.engine_name, a.runtime_id);
+       Alcotest.(check (triple string string (option string)))
+         "assigned" ("beta", "kp-east", Some "rt-1")
+         (b.keeper_id, b.engine_name, b.runtime_id)
    | Ok rows -> Alcotest.failf "expected two Keepers, got %d" (List.length rows)
    | Error msg -> Alcotest.failf "two Keepers should decode: %s" msg);
-  match decode {|{"data":{"personalKeepers":[{"runtimeId":null}]}}|} with
-  | Ok _ -> Alcotest.fail "a Keeper without keeperId should be rejected"
-  | Error _ -> ()
+  let missing field row =
+    match decode ({|{"data":{"personalKeepers":[|} ^ row ^ {|]}}|}) with
+    | Ok _ -> Alcotest.fail ("accepted a Keeper without " ^ field)
+    | Error _ -> ()
+  in
+  missing "keeperId" {|{"engineName":"kp-west","runtimeId":null}|};
+  missing "engineName" {|{"keeperId":"alpha","runtimeId":null}|}
 
 let () =
   let open Alcotest in
@@ -89,7 +95,7 @@ let () =
     ; ( "roundtrip"
       , [ test_case "live Graphql_api personalKeepers decodes via atdgen"
             `Quick test_live_roundtrip_via_atdgen
-        ; test_case "a null runtime is None and a missing keeperId is rejected"
+        ; test_case "both identities are required before and after assignment"
             `Quick test_rows_and_missing_field
         ] )
     ]

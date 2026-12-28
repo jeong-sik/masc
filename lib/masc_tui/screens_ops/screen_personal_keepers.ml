@@ -86,8 +86,11 @@ let render_left_pane ~model ~cache ~(rect : Rect.t) ~(theme : Theme.t) grid =
   in
   let hotkey =
     Say.resolve lang
-      (Say.make ~ko:"[n] 생성 · [a] 배정 · [r] 새로고침"
-         ~en:"[n] Create · [a] Assign · [r] Refresh")
+      (if List.is_empty keepers then
+         Say.make ~ko:"[n] 생성 · [r] 새로고침" ~en:"[n] Create · [r] Refresh"
+       else
+         Say.make ~ko:"[B] 지정 글 · [n] 생성 · [a] 배정 · [r] 새로고침"
+           ~en:"[B] Direct post · [n] Create · [a] Assign · [r] Refresh")
   in
   let inner =
     Card.draw ~cache grid ~rect ~theme

@@ -10,6 +10,7 @@
 import { graphql, readInlineData } from 'relay-runtime'
 import { patchPlanner, type PatchPlanner } from '../api/patchbay-plan-wire'
 import { fetchCablePassages } from '../api/patchbay-cable-passages'
+import { readApprovalRoute, type ApprovalRoute } from '../api/dashboard-gate-read'
 import type { PatchbayRelayCancelCheckRunMutation } from '../__generated__/PatchbayRelayCancelCheckRunMutation.graphql'
 import type { PatchbayDockQuery } from '../__generated__/PatchbayDockQuery.graphql'
 import type { PatchbayDockTargetsQuery } from '../__generated__/PatchbayDockTargetsQuery.graphql'
@@ -171,6 +172,8 @@ export interface PatchbayTransport {
   /** Available in personal sessions. Calling this client never saves a patch. */
   readonly planner?: PatchPlanner
   readonly loadSnapshot: (signal: AbortSignal) => Promise<Result<PatchbaySnapshot, ApiError>>
+  /** Shared Gate policy, independent of the patch document and its editable cables. */
+  readonly approvalRoute?: (signal: AbortSignal) => Promise<Result<ApprovalRoute, ApiError>>
   /** `createOnly` is true for a patch that was never saved: the server then
    *  refuses the save when the id is already used, and replaces nothing. */
   readonly savePatch: (id: string, toml: string, createOnly: boolean, expectedRevision?: string) => Promise<Result<SavePatchOutcome, ApiError>>
@@ -1243,6 +1246,7 @@ function mapRelaySnapshot(data: PatchbayRelayQuery['response']['patchbay']): Pat
 
 export const defaultPatchbayTransport: PatchbayTransport = {
   planner: patchPlanner,
+  approvalRoute: signal => readApprovalRoute({ signal }),
   async loadSnapshot(signal) {
     const res = await fetchRelayQuery<PatchbayRelayQuery>(
       patchbayRelayQuery,

@@ -27,6 +27,7 @@ import { checkWorkshopChoices } from './theme-workshop-choices.mjs'
 import { boardArticleSelector, checkRoutes } from './theme-routes.mjs'
 import { checkStudy } from './theme-study.mjs'
 import { checkPatchPlan } from './theme-patch-plan.mjs'
+import { checkApprovalRoute } from './theme-approval-route.mjs'
 import { checkExtension, inspect, checkButton, checkLanesControls, resizeDashboard, setContrast } from './theme-inspection.mjs'
 import { inspectSchedule } from './schedule-inspection.mjs'
 import { checkMusicScore } from './theme-music-score.mjs'
@@ -211,6 +212,7 @@ async function scenario(origin, mobile, journey, { route, sheets } = {}) {
     await dawn.waitFor()
     assert.equal(await page.locator('.ap-shell').getAttribute('data-mobile'), String(mobile))
     if (journey === 'patch-plan') return await checkPatchPlan({ page, origin, mobile, capture })
+    if (journey === 'approval-route') return await checkApprovalRoute({ page, origin, size, capture })
     if (journey === 'flows') return await checkFlowOrders(page, capture)
     if (journey === 'palettes') {
       // Start without toast notifications or saved files from the route tour.
@@ -374,6 +376,7 @@ try {
   await writeFile(join(directory, 'browser.json'), JSON.stringify(runtime, null, 2))
   for (const journey of [
     'approval-notice',
+    'approval-route',
     'palette-studio',
     'patch-plan',
     'study',

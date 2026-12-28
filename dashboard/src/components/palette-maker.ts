@@ -64,6 +64,27 @@ interface MakerProps {
   readonly onSchema: () => void
 }
 
+/** Keep the space while an input is incomplete. Only parsed colours reach the preview. */
+export function PaletteSample({ base, name, palette }: {
+  readonly base: PaletteBase
+  readonly name: string | null
+  readonly palette: LocalPalette | null
+}) {
+  if (contrastHidesArtwork.value) return null
+  return html`
+    <div className="dl-maker-sample" aria-hidden="true" data-palette-sample=${palette ? true : undefined}
+      style=${palette ? paletteVariables(palette) : undefined}
+      data-sample-accent=${userPrefs.value.accent} data-sample-scheme=${THEMES[base].scheme}>
+      ${isPictureTheme(base) && html`<span aria-hidden="true" data-illustration=${base}></span>`}
+      <div>
+        <strong><bdi>${name}</bdi></strong>
+        <span>${resolveCopy(THEMES[base].name)}</span>
+        <b>${resolveCopy(LABELS.action)}</b>
+      </div>
+    </div>
+  `
+}
+
 /** Drafts never write to the root element or to preferences. Each scheme
  * keeps its own colours so changing the base can't erase an edit. */
 export function PaletteMaker({ files, onInstall, onDownload, onSchema }: MakerProps) {
@@ -78,7 +99,6 @@ export function PaletteMaker({ files, onInstall, onDownload, onSchema }: MakerPr
   const existing = result.ok ? files.find(file => file.id === result.value.id) : undefined
   const duplicate = existing !== undefined
   const note = useId()
-  const { accent } = userPrefs.value
   const changeBase = (event: ChangeEvent<HTMLSelectElement>) => {
     const next = PALETTE_BASES.find(value => value === event.currentTarget.value)
     if (next) setBase(next)
@@ -145,18 +165,7 @@ export function PaletteMaker({ files, onInstall, onDownload, onSchema }: MakerPr
       <div className="dl-maker-colors">${PALETTE_COLORS.map(field)}</div>
       <div className="dl-maker-report" role="status" id=${note}>
         <div className="dl-maker-ready" aria-hidden=${!result.ok}>
-          ${!contrastHidesArtwork.value && html`
-            <div className="dl-maker-sample" aria-hidden="true" data-palette-sample=${result.ok || undefined}
-              style=${result.ok ? paletteVariables(result.value) : undefined}
-              data-sample-accent=${accent} data-sample-scheme=${scheme}>
-              ${isPictureTheme(base) && html`<span aria-hidden="true" data-illustration=${base}></span>`}
-              <div>
-                <strong><bdi>${previewName}</bdi></strong>
-                <span>${resolveCopy(THEMES[base].name)}</span>
-                <b>${resolveCopy(LABELS.action)}</b>
-              </div>
-            </div>
-          `}
+          <${PaletteSample} base=${base} name=${previewName} palette=${result.ok ? result.value : null} />
           <p>${status()}</p>
         </div>
         ${!result.ok && html`<p className="ap-error">${paletteIssue(result.error)}</p>`}

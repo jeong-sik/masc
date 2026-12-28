@@ -21,7 +21,7 @@ const ERRORS: Record<FileError, BilingualCopy> = {
   size: { ko: `${PALETTE_FILE_BYTES / 1024} KB 이하의 JSON 파일을 선택하세요.`, en: `Choose a JSON file up to ${PALETTE_FILE_BYTES / 1024} KB.` },
 }
 
-function describeError(reason: PaletteError): string {
+export function describePaletteError(reason: PaletteError): string {
   switch (reason) {
     case 'read': case 'size': case 'duplicate': case 'changed': case 'storage':
       return resolveCopy(ERRORS[reason])
@@ -61,7 +61,7 @@ function downloadJson(name: string, text: string): void {
   URL.revokeObjectURL(url)
 }
 
-function download(palette: PaletteFile): void {
+export function downloadPalette(palette: PaletteFile): void {
   if ('original' in palette) downloadJson('masc-unreadable.json', palette.original)
   else downloadJson(`masc-${palette.id}.json`, JSON.stringify(palette, null, 2))
 }
@@ -139,7 +139,7 @@ export function PaletteFiles() {
           ${selected && html`<strong>${resolveCopy({ ko: '선택됨', en: 'Selected' })}</strong>`}
         </span>
         <span className="dl-file-actions">
-          <button type="button" className="btn-ghost" onClick=${() => download(p)}>
+          <button type="button" className="btn-ghost" onClick=${() => downloadPalette(p)}>
             ${resolveCopy('original' in p ? { ko: '원본 받기', en: 'Download original' } : { ko: '내보내기', en: 'Export' })}
           </button>
           ${remove && samePaletteFile(remove, p) ? html`
@@ -166,7 +166,7 @@ export function PaletteFiles() {
         <label>${pick}
           <input type="file" ref=${fileInput} accept=".json,application/json" onChange=${read} />
         </label>
-        <button type="button" className="btn-ghost" onClick=${() => download(PALETTE_EXAMPLES.dark)}>
+        <button type="button" className="btn-ghost" onClick=${() => downloadPalette(PALETTE_EXAMPLES.dark)}>
           ${resolveCopy({ ko: '예제 받기', en: 'Download example' })}
         </button>
         <button type="button" className="btn-ghost" aria-expanded=${creating ?? false} aria-controls=${maker}
@@ -176,14 +176,14 @@ export function PaletteFiles() {
       </div>
       <div id=${maker} hidden=${!creating}>
         ${creating !== null && html`<${PaletteMaker} files=${files}
-          onInstall=${(value: LocalPalette) => install(value, true)} onDownload=${download}
+          onInstall=${(value: LocalPalette) => install(value, true)} onDownload=${downloadPalette}
           onSchema=${() => downloadJson('masc-palette-v1.schema.json', JSON.stringify(paletteSchema(), null, 2))} />`}
       </div>
       <p className="ap-muted">${resolveCopy({
         ko: '직접 만들거나 JSON 파일을 가져오세요. 팔레트는 이 브라우저에만 저장합니다.',
         en: 'Create a palette or import a JSON file. Palettes stay in this browser.',
       })}</p>
-      ${feedback?.kind === 'error' && html`<p role="alert" className="ap-error">${describeError(feedback.reason)}</p>`}
+      ${feedback?.kind === 'error' && html`<p role="alert" className="ap-error">${describePaletteError(feedback.reason)}</p>`}
       ${!paletteStorageAvailable.value && html`<p role="alert" className="ap-error">${resolveCopy({
         ko: '이 브라우저에서 저장한 팔레트를 읽을 수 없습니다.',
         en: 'Cannot read saved palettes in this browser.',

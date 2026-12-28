@@ -283,6 +283,72 @@ export async function checkInteraction(page, app, directory, fonts) {
     compose.push(result)
   }
   console.info('MUSIC_COMPOSER', JSON.stringify({ tracks, measures, compose }))
+  const switches=await page.evaluate(async()=>{
+    const el=s=>document.querySelector(s)
+    const root=el('.music-studio'), paper=el('[data-el=paper]'), summary=el('.ms-composition>summary')
+    const shell=el('[data-el=score]'), lines=el('.ms-arrangement'), composition=el('[data-el=composition]')
+    const node=()=>{const d=document.createElement('div');d.tabIndex=0;d.style='position:fixed;top:0;left:0;width:2px;height:2px;pointer-events:none;';document.body.append(d);return d}
+    const a=node(),b=node()
+    const raf=()=>new Promise(requestAnimationFrame)
+    const results=[]
+    const change=async (name,from=summary,to=paper) => {
+      await raf();await raf()
+      const force=node=>{node.focus({preventScroll:true});if(document.activeElement!==node)throw Error(name+' '+node.tagName)}
+      const measurements=[]
+      for(let j=0;j<6;j++) {
+        await raf()
+        const t=performance.now()
+        force(from)
+        const leave=performance.now()-t
+        await raf()
+        const start=performance.now()
+        force(to)
+        measurements.push([leave,performance.now()-start])
+      }
+      results.push({name,n:document.querySelectorAll('*').length,measurements})
+    }
+    const without=async(name,target,fn,detach=false)=>{
+      const children=detach?[target]:Array.from(target.childNodes)
+      const parent=children[0]?.parentNode,next=children.at(-1)?.nextSibling
+      children.forEach(x=>x.remove())
+      try {await fn(name)}
+      finally {for(const n of children)parent.insertBefore(n,next)}
+    }
+    const simple=name=>change(name,a,b)
+    const both=async name=>{await change(name);await simple(name+'Simple')}
+    await both('regular')
+    await without('source',shell,both)
+    await without('tracks',lines,both)
+    await without('notes',paper,both)
+    await without('composer',composition,async name=>{await change(name,a,paper);await simple(name+'Simple')})
+    const styles=Array.from(document.styleSheets)
+    const rules=[]
+    function findRules(style) {for(const rule of style.cssRules??[]) {
+      if(rule.selectorText&&rule.selectorText.includes('focus'))rules.push([rule,rule.selectorText])
+      if(rule.cssRules)findRules(rule)
+      if(rule.styleSheet)findRules(rule.styleSheet)
+    }}
+    for(const style of styles)try{findRules(style)}catch{}
+    for(const [rule] of rules)rule.selectorText='.unlikely-focus-selector-benchmark'
+    await both('noFocusRules')
+    for(const [rule,selector] of rules)rule.selectorText=selector
+    await both('restoreRules')
+    const style=document.createElement('style')
+    document.head.append(style)
+    style.textContent='.music-studio,.music-studio *{-webkit-user-select:none!important;user-select:none!important}'
+    await both('noSelection')
+    style.textContent='.music-studio{content-visibility:hidden!important}'
+    await simple('invisible')
+    style.textContent='.music-studio{display:none!important}'
+    await simple('hidden')
+    style.remove()
+    await without('studio',root,simple,true)
+    await both('final')
+    a.remove();b.remove()
+    return results
+  })
+  for(const data of switches)console.info('FOCUS_SWITCH',JSON.stringify(data))
+  return
   for(let round=0;round<3;round++) {
     const modes=['standard','settled','prefocused','skip','surface','layout','paint','noEffects','choices','standard']
     if (round===1) modes.reverse()

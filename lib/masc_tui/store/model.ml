@@ -292,6 +292,10 @@ type t = {
   incidents : Incidents.t;
   unknown_observation_topics : String_set.t;
   drafts : Drafts.t;
+  chat_origin : (Rbac.auth_session * Wire_common.workspace_identity option) option;
+  (** The identity under which these messages were written survives a health
+      probe. Only [auth_session] grants access. A restart changes the instance,
+      not the workspace. *)
   fleet : Fleet_state.t;
   keeper_context : Keeper_context_store.t;
   work : Work_store.t;
@@ -472,6 +476,7 @@ let initial ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_ko)
     incidents = Incidents.empty;
     unknown_observation_topics = String_set.empty;
     drafts = Drafts.empty;
+    chat_origin = (if Rbac.is_authenticated auth_session then Some (auth_session, None) else None);
     fleet = Fleet_roster.set_wall_unix last_wall_unix Fleet_state.empty;
     keeper_context = Keeper_context_store.empty;
     work = Work_store.empty;

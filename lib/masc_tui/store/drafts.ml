@@ -1075,6 +1075,18 @@ let fail_btw ~request_id ~reason t =
 let clear_btw t = { t with btw = Btw_idle }
 
 let detach_streams ~now t =
+  (* An upload reply belongs to the old epoch and can no longer settle a
+     draft. Keep the text and already completed attachments. *)
+  let by_keeper =
+    String_map.filter_map
+      (fun _ draft ->
+        if draft.uploading_count = 0 then Some draft
+        else
+          let draft = { draft with uploading_count = 0 } in
+          if draft_is_completely_empty draft then None else Some draft)
+      t.by_keeper
+  in
+  let t = { t with by_keeper } in
   let t =
     List.fold_left
       (fun acc (tx : pending_message) ->

@@ -322,7 +322,32 @@ let clear_auth_gate_overlay = function
       ov
   | None -> None
 
+let forget_chat (m : Model.t) =
+  (* Request numbers and outstanding voice cancellations belong to the
+     process, even after all messages for the departing identity are gone. *)
+  let previous = m.drafts in
+  let drafts =
+    { Drafts.empty with
+      next_request_seq = previous.next_request_seq;
+      voice_caps = previous.voice_caps;
+      voice_cancels_unanswered = previous.voice_cancels_unanswered }
+  in
+  let drafts, commands =
+    if Drafts.is_voice_active previous then
+      Drafts.voice_cancel drafts, [ Cmd.Voice_cmd Cmd.Cancel_ptt ]
+    else drafts, []
+  in
+  { m with drafts; chat_origin = None }, commands
+
 let purge_session_scoped_state (m : Model.t) : Model.t =
+  let viewer = Some (Nav.System_gate Nav.Media_viewer) in
+  let is_viewer = Option.equal Nav.equal_overlay viewer in
+  let nav =
+    if is_viewer m.nav.overlay then { m.nav with overlay = None; return_overlay = None }
+    else if is_viewer m.nav.return_overlay then { m.nav with return_overlay = None }
+    else m.nav
+  in
+  let m = { m with nav; image_inspector = None } in
   (* A draft belongs to the person who opened it, including when both
      people are admins. Replies from the old epoch can no longer settle
      a submitted form. A recheck of the same identity skips this purge. *)
@@ -383,6 +408,7 @@ let purge_session_scoped_state (m : Model.t) : Model.t =
   }
 
 let apply_runtime_token_swap ~now ~(token : string option) (m : Model.t) =
+  let m, stop = forget_chat m in
   let next_epoch = Epoch.next m.epoch in
   let account =
     let a0 =
@@ -434,9 +460,10 @@ let apply_runtime_token_swap ~now ~(token : string option) (m : Model.t) =
       Cmd.Http_get { epoch = next_epoch; req = Cmd.Get_health };
     ]
   in
-  (next, cmds)
+  (next, stop @ cmds)
 
 let revert_runtime_token_to_default ~now (m : Model.t) =
+  let m, stop = forget_chat m in
   let next_epoch = Epoch.next m.epoch in
   let account =
     m.account
@@ -480,9 +507,9 @@ let revert_runtime_token_to_default ~now (m : Model.t) =
       Cmd.Http_get { epoch = next_epoch; req = Cmd.Get_health };
     ]
   in
-  (next, cmds)
+  (next, stop @ cmds)
 
-let transition_auth_session ~server_starting ~now ~(next_session : Rbac.auth_session)
+let finish_auth_transition ~server_starting ~now ~(next_session : Rbac.auth_session)
     (m : Model.t) =
   let m = { m with server_starting } in
   let prev = m.auth_session in
@@ -576,6 +603,41 @@ let transition_auth_session ~server_starting ~now ~(next_session : Rbac.auth_ses
     in
     (next, sync_cmd :: View_fetches.bootstrap_fetches next)
   else ({ m with auth_session = next_session }, [])
+
+(* Health may already have replaced a signed-in session with Probing_identity.
+   Resolve who owns the drafts before any bootstrap read can use an operation id. *)
+let transition_auth_session ~server_starting ~now ~next_session (m : Model.t) =
+  let m, stop =
+    match next_session with
+    | Rbac.Signed_out _ -> forget_chat m
+    | Rbac.Auth_unavailable _ | Rbac.Probing_health | Rbac.Probing_identity _ -> m, []
+    | Rbac.Signed_in _ ->
+        let here =
+          Option.map
+            (fun (ws : Masc_tui_protocol.Wire_common.workspace_identity) ->
+              { ws with instance_id = None })
+            m.server_identity.workspace
+        in
+        let moved =
+          match m.chat_origin with
+          | None -> false
+          | Some (prev, workspace) ->
+              workspace <> here || Rbac.session_identity_changed ~prev ~next:next_session
+        in
+        let m, stop =
+          if not moved then m, []
+          else
+            let m, stop = forget_chat m in
+            (* A direct sign-in change already rotates the epoch and clears
+               the fleet in finish_auth_transition. A probe can hide that change. *)
+            if Rbac.session_identity_changed ~prev:m.auth_session ~next:next_session then m, stop
+            else
+              purge_session_scoped_state { m with epoch = Epoch.next m.epoch }, stop
+        in
+        { m with chat_origin = Some (next_session, here) }, stop
+  in
+  let next, commands = finish_auth_transition ~server_starting ~now ~next_session m in
+  next, stop @ commands
 
 let apply_auth_session_transition = transition_auth_session ~server_starting:None
 

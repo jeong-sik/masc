@@ -370,7 +370,11 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
     assert(await board.getByRole('button', { name: '수정 요청 보내기' }).isDisabled())
     assert.equal(await board.getByRole('link', { name: '대화 보기' }).count(), 0)
     if (size === 'phone') {
-      assert(await recipient.locator(author).isDisabled(), 'Wait for the roster before offering the author')
+      // isDisabled follows the enclosing label to its select. The select is
+      // enabled while the author option inside it is still unavailable.
+      await board.getByText('받을 Keeper를 확인하고 있습니다.', { exact: true }).waitFor()
+      assert(await recipient.locator(author).evaluate(option => option.disabled),
+        'Wait for the roster before offering the author')
       await capture(page, size + '-design-recipient-pending')
     }
   } finally {

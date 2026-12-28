@@ -1,0 +1,98 @@
+(** The manual suite supplies a disposable working directory and a PNG.
+    Use the actual attachment, export and rendition paths in both directions. *)
+module Image = Masc.Document_renderer_image
+module Renderer = Masc.Document_renderer
+module Drafts = Masc.Artifact_draft_store
+module Publications = Masc.Published_artifact_store
+
+let or_fail message = function
+  | Ok value -> value
+  | Error error -> failwith (message error)
+
+let refusal refusal = failwith (Yojson.Safe.to_string (Renderer.refusal_to_json refusal))
+let unavailable reason = failwith (Yojson.Safe.to_string (Renderer.unavailable_to_json reason))
+
+let export ~base_path ~content =
+  let actor = "example" in
+  let request =
+    Masc.Published_artifact.request_of_json
+      (`Assoc
+         [ "title", `String "한글 시험"
+         ; "summary", `String "표와 그림"
+         ; "format", `String "markdown"
+         ; "content", `String content
+         ])
+    |> or_fail Fun.id
+  in
+  let art, rev =
+    Publications.publish ~base_path ~author:actor request
+    |> or_fail Publications.error_message
+  in
+  let view =
+    Drafts.open_draft ~base_path ~actor ~artifact_id:art.id ~revision:rev.revision ()
+    |> or_fail Drafts.open_error_message
+  in
+  match
+    Drafts.export_draft ~base_path ~actor ~artifact_id:art.id
+      ~expected_generation:view.draft.target.generation ~format:Export_format.Hwpx ()
+  with
+  | Drafts.Exported { attachment; _ } -> attachment
+  | Drafts.Export_refused error -> refusal error
+  | Drafts.Export_unavailable error -> unavailable error
+  | Drafts.Unsupported_hwpx_export { reason } | Drafts.Export_invalid reason -> failwith reason
+  | Drafts.Export_store_unavailable error -> failwith (Drafts.store_unavailable_to_string error)
+  | Drafts.No_table -> failwith "unexpected spreadsheet export"
+  | Drafts.Export_missing -> failwith "missing draft"
+  | Drafts.Export_generation_changed _ -> failwith "unexpected generation change"
+
+let run base_path =
+  let path = Filename.concat base_path in
+  let save name bytes =
+    Out_channel.with_open_bin (path name) (fun oc -> output_string oc bytes)
+  in
+  let store = Attachment_store.create ~base_path in
+  let png =
+    Attachment_store.put store ~declared_mime:"image/png" ~filename:"chart.png"
+      ~origin:Attachment_store.User_upload ~created_by:"example"
+      ~retention:Attachment_store.Durable
+      ~bytes:(In_channel.with_open_bin (path "chart.png") In_channel.input_all)
+    |> or_fail Attachment_store.put_error_to_string
+  in
+  let content =
+    Printf.sprintf
+      "# 차례\n\n![표 앞](/api/v1/attachments/%s)\n\n\
+       | 항목 | 값 |\n| --- | --- |\n| 서울 | 하나 |\n\n\
+       같은 설명\n\n![같은 설명](/api/v1/attachments/%s)\n\n\
+       | 이름 | 수량 |\n| --- | --- |\n| 부산 | 둘 |\n\n\
+       끝 설명\n\n![끝 설명](/api/v1/attachments/%s)\n"
+      png.id png.id png.id
+  in
+  let doc = export ~base_path ~content in
+  let source_bytes =
+    match
+      Attachment_store.get_bytes_by_sha256 store ~sha256:doc.sha256
+      |> or_fail Attachment_store.get_error_to_string
+    with
+    | Some bytes -> bytes
+    | None -> failwith "missing exported attachment"
+  in
+  save "result.hwpx" source_bytes;
+  match
+    Renderer.get_extracted_text ~base_path ~source_sha256:doc.sha256
+      ~format:Document_format.Hwpx ~source_bytes ()
+  with
+  | Ok (text, _, _) -> save "reopened.md" text
+  | Error (Renderer.Text_refused reason) -> refusal reason
+  | Error (Renderer.Text_unavailable reason) -> unavailable reason
+  | Error Renderer.Pdf_uses_builtin_reader -> failwith "expected an HWPX attachment"
+
+let () =
+  match Sys.argv, Sys.getenv_opt "RUNNER_ENVIRONMENT" with
+  | [| _; base_path |], Some "github-hosted" ->
+    Image.setup () |> or_fail Image.setup_error_to_string |> Image.setup_outcome_to_string
+    |> Printf.printf "Document renderer %s\n%!";
+    Eio_main.run @@ fun env ->
+    Fs_compat.set_fs (Eio.Stdenv.fs env);
+    Process_eio.init ~cwd_default:env#cwd ~proc_mgr:env#process_mgr ~clock:env#clock;
+    run base_path
+  | _ -> failwith "This suite builds the renderer on a disposable GitHub-hosted runner."

@@ -2321,7 +2321,7 @@ describe('a new post', () => {
 
     const secondId = submissionId(1)
     expect(secondId).not.toBe(firstId)
-    board.directRecipients = ['carol']
+    board.directRecipients = ['alice', 'bob']
     write(title(), 'For @a-team')
     const check = await recover()
     press(check)
@@ -2335,6 +2335,7 @@ describe('a new post', () => {
     expect(board.posts).toHaveLength(3)
     expect(board.posts).toContain(first)
     if (secondReply === 'lost') {
+      board.directRecipients = ['bob', 'carol']
       openForm()
       press(list().getByRole('radio', { name: '지정한 수신자' }))
       write(title(), 'Second @a-team')
@@ -2349,6 +2350,34 @@ describe('a new post', () => {
       expect(board.variablesOf(preview)).toHaveLength(2)
       expect(board.posts).toHaveLength(3)
     }
+  })
+
+  it('retains a saved send when the current audience temporarily differs from the confirmed one', async () => {
+    await composeDirect()
+    board.instead.set(direct, answer => {
+      answer()
+      return failing()
+    })
+    press(checkReaders())
+    press(await confirm())
+    await recover()
+    const saved = board.posts[0]
+    const id = submissionId(0)
+    board.instead.delete(direct)
+    board.directRecipients = ['bob', 'carol']
+    press(await recover())
+    await list().findByRole('button', { name: '새 글로 작성' })
+    expect(title().value).toBe('For @a-team')
+    expect(board.posts[0]).toBe(saved)
+
+    board.directRecipients = ['alice', 'bob']
+    press(await recover())
+    await waitFor(() => expect(list().queryByPlaceholderText('제목')).toBeNull())
+    expect(board.variablesOf(direct)).toMatchObject(['PUBLISH', 'RECOVER', 'RECOVER'].map(mode =>
+      ({ input: { confirmedTargets: ['alice', 'bob'], submission: { mode, id } } })))
+    expect(board.variablesOf(preview)).toHaveLength(1)
+    expect(board.posts).toHaveLength(2)
+    expect(board.posts[0]).toBe(saved)
   })
 
   it('keeps recovery read-only until a missing post is explicitly started over', async () => {

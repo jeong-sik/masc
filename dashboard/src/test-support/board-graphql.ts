@@ -210,6 +210,11 @@ export function fakeBoard(posts: readonly FakePost[]) {
     const confirmed = input.confirmedTargets
     const sameTargets = (expected: unknown) => Array.isArray(expected) && Array.isArray(confirmed)
       && expected.length === confirmed.length && expected.every((name, index) => name === confirmed[index])
+    // The server checks the current audience before looking up a saved send.
+    const targets = board.directRecipients
+    if (visibility === 'DIRECT' && (targets.length === 0 || !sameTargets(targets))) {
+      return { __typename: 'BoardWriteFailed', detail: 'recipient list changed' }
+    }
     const submission = visibility === 'DIRECT' && isRecord(input.submission) ? input.submission : null
     if (submission && typeof submission.id === 'string' && submission.mode === 'RECOVER') {
       const previous = directSends.get(submission.id)
@@ -222,10 +227,6 @@ export function fakeBoard(posts: readonly FakePost[]) {
         return { __typename: 'BoardWriteFailed', detail: 'submission input changed' }
       }
       return { __typename: 'BoardPostCreated', post: postNode(previous.post) }
-    }
-    const targets = board.directRecipients
-    if (visibility === 'DIRECT' && (targets.length === 0 || !sameTargets(targets))) {
-      return { __typename: 'BoardWriteFailed', detail: 'recipient list changed' }
     }
     const post = fakePost(`p-new-${board.posts.length}`, {
       author: 'operator', title: String(input.title), body: String(input.body), visibility,

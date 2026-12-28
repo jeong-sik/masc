@@ -115,7 +115,7 @@ let move_to_the_cue db kept ~outputs ~returns ~at =
     let* () = save db { kept with stopped = Some rerouted } in
     let* ask = Option.to_result (text_in kept.payload "ask_id") ~none:"an invitation names no question" in
     Result.map Option.some
-      (post db ~binding:cue Laws.Panel_ask (List.remove_assoc "prepare" kept.payload) ~key:("ask:" ^ ask) ~returns
+      (post db ~binding:cue Laws.Panel_ask (List.remove_assoc "prepare" kept.payload) ~key:(question_key ask) ~returns
          ~at ())
 
 type opened = Not_early | Stays | Wakes

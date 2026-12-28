@@ -64,7 +64,7 @@ let question_of db ~guest ~binding (signal : Signal.kept) =
   match known with
   | None -> Ok None
   | Some kept ->
-    let* id = Signal.id ~binding Radio_signals_laws.Panel_ask ~key:("ask:" ^ kept.ask.ak_id) in
+    let* id = Signal.id ~binding Radio_signals_laws.Panel_ask ~key:(Signal.question_key kept.ask.ak_id) in
     let theirs = String.equal id signal.id && Laws.addressed guest (letter signal.payload) kept.ask in
     Ok (if theirs then Some kept else None)
 

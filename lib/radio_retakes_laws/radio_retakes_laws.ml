@@ -44,3 +44,35 @@ let failures limit previous =
 
 let pause base limit count =
   Stdlib.Int.min limit (( * ) count base)
+
+(** val by_deadline : int -> int option -> bool **)
+
+let by_deadline finish = function
+| Some t -> (<=) finish t
+| None -> true
+
+(** val room_to_speak : int -> int -> int option -> bool **)
+
+let room_to_speak after_tick song_end = function
+| Some t -> (&&) ((<) after_tick t) ((<=) song_end t)
+| None -> true
+
+type capacity =
+| Fits
+| Wait_for_room
+| Too_long
+
+(** val capacity_for : bool -> bool -> bool -> capacity **)
+
+let capacity_for measured immediately projected =
+  if projected
+  then Fits
+  else if measured
+       then if immediately then Wait_for_room else Too_long
+       else Wait_for_room
+
+(** val displaces : int -> int -> int option -> bool **)
+
+let displaces without with_reply = function
+| Some stop -> (&&) ((<=) without stop) ((<) stop with_reply)
+| None -> false

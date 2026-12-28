@@ -27,6 +27,7 @@ import { checkExtension, inspect, checkButton } from './theme-inspection.mjs'
 import { inspectSchedule } from './schedule-inspection.mjs'
 import { checkMusicScore } from './theme-music-score.mjs'
 import { checkMemoryBrush } from './theme-memory-brush.mjs'
+import { checkBoardSelection } from './theme-board-selection.mjs'
 
 const directory = join('..', 'artifacts', 'dashboard', 'looks', new Date().toISOString().replaceAll(':', '-'))
 await mkdir(directory, { recursive: true })
@@ -154,6 +155,7 @@ async function scenario(origin, size, journey) {
     const page = await context.newPage()
     page.on('pageerror', error => errors.push(String(error)))
     if (journey === 'memory') return await checkMemoryBrush({ page, origin, size, directory, capture })
+    if (journey === 'board-choice') return await checkBoardSelection({ page, origin, size, directory, capture })
     if (journey === 'design') return await checkDesignBoard({ page, origin, size, capture })
     if (journey === 'design-question') return await checkDesignQuestion({ page, origin, size, capture })
     if (journey.startsWith('design-near')) return await checkDesignNear({ page, origin, size, journey, capture })
@@ -314,8 +316,8 @@ try {
   }
   const origin = `http://127.0.0.1:${vite.httpServer.address().port}`
   browser = await chromium.launch()
-  for (const journey of ['memory', 'patch-plan', 'study', 'conversation', 'flows', 'design', 'design-question', 'design-near', 'design-near-twice', 'choices', 'gallery']) {
-    const sizes = journey === 'memory' ? Object.keys(viewports) : journey === 'flows' ? ['desktop'] : ['desktop', 'phone']
+  for (const journey of ['board-choice', 'memory', 'patch-plan', 'study', 'conversation', 'flows', 'design', 'design-question', 'design-near', 'design-near-twice', 'choices', 'gallery']) {
+    const sizes = ['board-choice', 'memory'].includes(journey) ? Object.keys(viewports) : journey === 'flows' ? ['desktop'] : ['desktop', 'phone']
     for (const size of sizes) {
       try {
         await scenario(origin, size, journey)

@@ -3,7 +3,7 @@ import type { PaletteOfferProps } from '../../components/theme-choices'
 import { describePaletteError, downloadPalette } from '../../components/palette-files'
 import { PaletteSample } from '../../components/palette-maker'
 import { authSession, canManageWorkspaceContent, sessionEpoch } from '../../core/auth'
-import { subscribeObserverReconnect } from '../../core/observer'
+import { extractObserverTopics, subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
 import { resourceCache } from '../../core/resource-cache'
 import { THEMES } from '../../lib/appearance-names'
 import { resolveCopy, type BilingualCopy } from '../../lib/copy'
@@ -17,7 +17,7 @@ import {
 import { readLaneAddons } from './addon-address'
 import { askOperator, currentAdmin } from './addon-operator'
 import { appendOlder, paletteStudios, type PalettePage, type PaletteRejection, type Studio } from './theme-studio-results'
-import { LANE_ADDONS_CACHE_KEY, type LaneAddonsPayload } from './types'
+import { LANE_ADDONS_CACHE_KEY, LANE_ADDONS_CACHE_OPTIONS, type LaneAddonsPayload } from './types'
 import './theme-studio-offers.css'
 
 const REJECTIONS: Record<PaletteRejection, BilingualCopy> = {
@@ -88,27 +88,30 @@ function Offer({ palette, epoch, onChoose }: PaletteOfferProps & { palette: Loca
 
 // Three rows at two columns. The server may fit more or fewer into a single reply.
 const PAGE_SIZE = 6
+const rackTopics: ReadonlySet<string> = new Set(LANE_ADDONS_CACHE_OPTIONS.topics)
 
 function Offers({ studio, epoch, onChoose }: LiveProps) {
   const { collection, address } = studio
   const [loaded, setLoaded] = useState<PalettePage | null>(null)
-  const [starts, setStarts] = useState<readonly number[]>([0])
-  const offset = starts.at(-1) ?? 0
+  const [{ starts, index }, navigate] = useState({ starts: [0], index: 0 })
+  const offset = starts[index]!
   const [fetching, setFetching] = useState<'ready' | 'loading' | 'failed'>('ready')
   const request = useRef<AbortController | null>(null)
   const panel = useRef<HTMLDivElement>(null)
   useEffect(() => () => { request.current?.abort() }, [])
   if (!collection) return null
   const page = loaded ?? collection
-  const end = Math.min(page.palettes.length, offset + PAGE_SIZE)
-  const move = (next: readonly number[]) => {
-    setStarts(next)
+  // A byte-limited reply may end partway through a grid. Keep every visited
+  // boundary so going back never borrows items from the following reply.
+  const end = starts[index + 1] ?? Math.min(page.palettes.length, offset + PAGE_SIZE)
+  const move = (next: number) => {
+    navigate({ starts: next === starts.length ? [...starts, end] : starts, index: next })
     setFetching('ready')
     panel.current?.focus()
   }
   const more = async () => {
     if (request.current || !currentAdmin(epoch)) return
-    if (end < page.palettes.length) return move([...starts, end])
+    if (end < page.palettes.length) return move(index + 1)
     if (page.before === null) return
     const controller = new AbortController()
     request.current = controller
@@ -121,7 +124,7 @@ function Offers({ studio, epoch, onChoose }: LiveProps) {
     const next = response?.ok && appendOlder(page, collection.total, response.value)
     if (!next) return setFetching('failed')
     setLoaded(next)
-    move([...starts, end])
+    move(index + 1)
   }
   return html`
     <div className="ts-pages" ref=${panel} tabIndex=${-1}>
@@ -133,7 +136,7 @@ function Offers({ studio, epoch, onChoose }: LiveProps) {
       ${(offset > 0 || end < collection.total) && html`
         <div className="ts-actions">
           <button type="button" className="btn-ghost" disabled=${!offset || fetching === 'loading'}
-            onClick=${() => move(starts.slice(0, -1))}>${resolveCopy({ ko: '이전', en: 'Previous' })}</button>
+            onClick=${() => move(index - 1)}>${resolveCopy({ ko: '이전', en: 'Previous' })}</button>
           <span role="status">${offset + 1}–${end} / ${collection.total}</span>
           <button type="button" className="btn-ghost" disabled=${end === collection.total || fetching === 'loading'}
             onClick=${more}>${resolveCopy(fetching === 'failed' ? { ko: '다시 읽기', en: 'Retry' }
@@ -187,11 +190,21 @@ export function ThemeStudioOffers({ onChoose }: PaletteOfferProps) {
   useEffect(() => {
     if (!allowed) return
     void readLaneAddons('mount')
-    return subscribeObserverReconnect(() => { void readLaneAddons('mount') })
+    const recover = () => {
+      if (currentAdmin(epoch)) void readLaneAddons('sse')
+    }
+    // Invalidation only marks an existing value stale. A failed or pending
+    // first read also needs the next installation event to start a new read.
+    const frames = subscribeObserverFrames(frame => {
+      if (extractObserverTopics(frame).some(topic => rackTopics.has(topic))) recover()
+    })
+    const reconnect = subscribeObserverReconnect(recover)
+    const resync = subscribeObserverResync(recover)
+    return () => { frames(); reconnect(); resync() }
   }, [allowed, epoch])
   useEffect(() => {
-    if (allowed && outdated) void readLaneAddons('mount')
-  }, [allowed, outdated, observed])
+    if (allowed && outdated && currentAdmin(epoch)) void readLaneAddons('sse')
+  }, [allowed, epoch, outdated, observed])
   if (!allowed || observed.kind !== 'value' || observed.refreshError) return null
   return paletteStudios(observed.data).map(studio => html`
     <${Shelf} key=${JSON.stringify([epoch, studio.installation, studio.address])} studio=${studio} epoch=${epoch} onChoose=${onChoose} />

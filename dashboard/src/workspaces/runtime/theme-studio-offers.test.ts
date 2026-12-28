@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { PaletteContributions, ThemeChoices } from '../../components/theme-choices'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests, resourceCache } from '../../core'
+import * as observer from '../../core/observer'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { html } from '../../lib/html'
 import { paletteLabel } from '../../lib/local-palettes'
@@ -10,11 +11,11 @@ import { PALETTE_EXAMPLES, type LocalPalette } from '../../lib/palette-format'
 import { initUserPrefs, installPalette, resetUserPrefs, updateUserPrefs, userPrefs } from '../../lib/user-prefs'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { parseGraphqlRequest } from '../../test-support/graphql-request'
-import { laneAddonsRelayData } from '../../test-support/lane-addons-graphql'
+import { laneAddonsRelayData, laneAddonsRelayUnavailable } from '../../test-support/lane-addons-graphql'
 import { ThemeStudioOffers } from './theme-studio-offers'
 import { appendOlder, paletteStudios } from './theme-studio-results'
 import { THEME_STUDIO_PACKAGE } from './theme-studio-contract'
-import type { LaneAddonsPayload } from './types'
+import { LANE_ADDONS_CACHE_KEY, type LaneAddonsPayload } from './types'
 
 const latest = PALETTE_EXAMPLES.dark
 const older = PALETTE_EXAMPLES.light
@@ -62,15 +63,19 @@ afterEach(() => {
   dispose()
   resetUserPrefs()
   vi.unstubAllGlobals()
+  vi.restoreAllMocks()
   resetRelayEnvironmentForTest()
   resetAuthStateForTests()
   resourceCache.clearAll()
 })
 
-function open(read: () => LaneAddonsPayload, olderPage?: (init?: RequestInit) => Promise<Response>) {
+function open(read: () => LaneAddonsPayload | null, olderPage?: (init?: RequestInit) => Promise<Response>) {
   const choose = vi.fn()
   const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-    if (parseGraphqlRequest(input, init)?.op === 'LaneAddonsRelayQuery') return Response.json(laneAddonsRelayData(read()))
+    if (parseGraphqlRequest(input, init)?.op === 'LaneAddonsRelayQuery') {
+      const snapshot = read()
+      return Response.json(snapshot ? laneAddonsRelayData(snapshot) : laneAddonsRelayUnavailable('unavailable'))
+    }
     if (olderPage && String(input).endsWith('/lane-addons/operator')) return olderPage(init)
     throw new Error('Unexpected request ' + String(input))
   })
@@ -88,6 +93,31 @@ async function expand() {
 }
 
 const group = (p: LocalPalette) => screen.findByRole('group', { name: paletteLabel(p) })
+
+it('recovers a failed read on the next installation notice without retrying on unrelated events', async () => {
+  const listeners = new Set<observer.ObserverListener>()
+  vi.spyOn(observer, 'subscribeObserverFrames').mockImplementation(listener => {
+    listeners.add(listener)
+    return () => { listeners.delete(listener) }
+  })
+  const notify = (dataset: string) => act(() => {
+    const data = { type: 'workspace_dataset_changed', dataset, instance_id: instance }
+    const frame = { event: 'message', data, id: null, raw: JSON.stringify(data) }
+    resourceCache.invalidateTopics(observer.extractObserverTopics(frame))
+    for (const listener of listeners) listener(frame)
+  })
+  let data: LaneAddonsPayload | null = null
+  const { fetch } = open(() => data)
+  await waitFor(() => expect(resourceCache.peek(LANE_ADDONS_CACHE_KEY)?.kind).toBe('failed'))
+  data = snapshot([latest])
+  notify('scheduled_automation')
+  expect(fetch).toHaveBeenCalledTimes(1)
+  notify('lane_addons')
+  await expand()
+  await group(latest)
+  expect(fetch).toHaveBeenCalledTimes(2)
+  expect(userPrefs.value.palettes).toHaveLength(0)
+})
 
 it('adds new suggestions to the open chooser, copies only a chosen one and keeps it across removal', async () => {
   let data = snapshot([])
@@ -146,6 +176,11 @@ it('paginates only on demand and does not show a rejected model reply as a new t
   })
   fireEvent.click(screen.getByRole('button', { name: '이전' }))
   await group(latest)
+  expect(screen.queryByRole('group', { name: paletteLabel(older) })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: '다음' }))
+  await group(older)
+  expect(screen.queryByRole('group', { name: paletteLabel(latest) })).toBeNull()
+  expect(operator).toHaveBeenCalledTimes(1)
   expect(userPrefs.value.palettes).toHaveLength(0)
 })
 

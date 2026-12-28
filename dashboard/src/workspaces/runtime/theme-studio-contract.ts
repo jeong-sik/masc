@@ -8,6 +8,11 @@ export const THEME_STUDIO_PACKAGE = 'theme-studio'
 export const THEME_STUDIO_OUTPUT = 'palette'
 export const THEME_BRIEF_LIMIT = 400
 
+export function canComposePalette(instance: LaneAddonInstanceRow): boolean {
+  const outputs = instance.package?.exact_outputs
+  return instance.package?.action_tool === 'lane_act' && isRecord(outputs) && isRecord(outputs[THEME_STUDIO_OUTPUT])
+}
+
 export function isPrivatePaletteSource({ binding, visibility }: Pick<LaneAddonInstanceRow, 'binding' | 'visibility'>): boolean {
   return isRecord(visibility) && visibility.kind === 'operator' && isRecord(binding)
     && Array.isArray(binding.sources) && binding.sources.length === 0

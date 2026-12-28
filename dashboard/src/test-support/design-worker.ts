@@ -15,7 +15,11 @@ export interface KeptDesign {
   readers?: readonly string[]
 }
 
-export interface KeptFile { readonly type: string; readonly bytes: Uint8Array }
+export interface KeptFile {
+  readonly type: string
+  readonly bytes: Uint8Array
+  readonly entries?: readonly import('../workspaces/design-board/design-answers').ReleasedFile[]
+}
 
 /** Words of a question that the host shows, by facet. */
 const FACET_LABELS: Readonly<Record<Facet, string>> = {
@@ -131,11 +135,11 @@ export function designStudio({ designs, files = new Map(), installation = 'desig
     return one
   }
 
-  function pieceOf(sha: unknown, start: unknown, orElse: string): Piece {
+  function pieceOf(sha: unknown, start: unknown, orElse: string, most?: unknown): Piece {
     const file = files.get(String(sha))
     if (file === undefined) throw new Refused(orElse)
     const from = Number(start ?? 0)
-    const part = file.bytes.subarray(from, from + piece)
+    const part = file.bytes.subarray(from, from + Math.min(piece, Number(most ?? piece)))
     const next = from + part.length
     return {
       sha: String(sha), type: file.type, bytes: file.bytes.length, from, base64: base64(part),
@@ -211,7 +215,13 @@ export function designStudio({ designs, files = new Map(), installation = 'desig
         one.readers = enabled ? [...others, keeper] : others
         return { readers: one.readers }
       }
-      case 'picture': return pieceOf(action.sha, action.from, '그런 그림이 없습니다.')
+      case 'release_files': {
+        const release = designOf(action.design).releases?.find(entry => entry.tar === action.tar)
+        const entries = release && files.get(release.tar)?.entries
+        if (!entries) throw new Refused('발행한 파일 목록을 읽지 못했습니다.')
+        return { tar: action.tar, files: entries }
+      }
+      case 'picture': return pieceOf(action.sha, action.from, '그런 그림이 없습니다.', action.most)
       case 'page': {
         const draft = designOf(action.design).drafts.find(({ n }) => n === action.draft)
         return pieceOf(draft?.page, action.from, '지금은 이 시안의 페이지가 없습니다.')

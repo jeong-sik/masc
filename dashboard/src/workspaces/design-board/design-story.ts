@@ -17,6 +17,7 @@ import { Note } from './design-note'
 import type { Shelf } from './design-pictures'
 import { glassOf } from './design-pinning'
 import { DesignReaders } from './design-readers'
+import { ReleaseFiles } from './design-release-files'
 import { troubleIn, type Design } from './design-store'
 
 /** What came later stands above. What came in the same second lies as the studio works: a draft, a question, a release. */
@@ -177,12 +178,12 @@ function Download({ shelf, tar, name }: { shelf: Shelf; tar: string; name: strin
     link.current?.click()
   }, [tries, here])
 
-  if (here) return html`<a ref=${link} className="db-key" href=${file.url} download=${name}>내려받기</a>`
+  if (here) return html`<a ref=${link} className="db-key db-whole" href=${file.url} download=${name}>전체 내려받기</a>`
   const coming = tries > 0 && file.kind === 'coming'
   return html`
     ${file.kind === 'failed' && html`<p role="alert">${file.say}</p>`}
-    <button type="button" className="db-key" aria-disabled=${coming} onClick=${() => { if (!coming) setTries(tries + 1) }}>
-      ${coming ? `내려받는 중 ${Math.floor(file.share * 100)}%` : '내려받기'}
+    <button type="button" className="db-key db-whole" aria-disabled=${coming} onClick=${() => { if (!coming) setTries(tries + 1) }}>
+      ${coming ? `내려받는 중 ${Math.floor(file.share * 100)}%` : '전체 내려받기'}
     </button>`
 }
 
@@ -193,11 +194,16 @@ function Out({ board, design, release }: { board: Board; design: string; release
   return html`
     <li className="db-across">
       <div className="db-swing">
-        <h2>${version}</h2>
+        <div className="db-version">
+          <h2>${version}</h2>
+          <a href=${`#${designDraftLink(installationId, design, draft)}`}>시안 ${draft} 비교</a>
+        </div>
         <p>${chosen === null ? '고른 사람 없음' : `고른 사람: ${personOf(chosen.who)} · ${formatRelativeTime(chosen.at)}`}</p>
         <p className="db-quiet">${who} · ${formatRelativeTime(at)} 내보냄 · ${formatBytes(bytes)}</p>
-        <a className="db-key db-soft" href=${`#${designDraftLink(installationId, design, draft)}`}>시안 ${draft} 비교</a>
-        <${Download} shelf=${shelf} tar=${tar} name=${`${design}-${version}.tar`} />
+        <div className="db-file-actions" key=${tar}>
+          <${ReleaseFiles} line=${board.line} design=${design} release=${release} />
+          <${Download} shelf=${shelf} tar=${tar} name=${`${design}-${version}.tar`} />
+        </div>
       </div>
     </li>`
 }

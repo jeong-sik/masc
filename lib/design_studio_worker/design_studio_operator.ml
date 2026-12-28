@@ -31,7 +31,8 @@ type comparison_side = { draft : int; render : string }
 type reading =
   | Front of { from : int }
   | Design of { design : string; from : int }
-  | Picture of { sha : string; from : int }
+  | Release_files of { design : string; tar : string }
+  | Picture of { sha : string; from : int; most : int option }
   | Page of { design : string; draft : int; from : int }
   | Inspect of { design : string; place : Pins.place; picture : string }
   | Sources of { design : string; draft : int; mark : string }
@@ -97,7 +98,9 @@ let kinds = Argument_shape.(
          design, base_draft, base_render, donor_design, donor_draft, donor_render, facets, amend, note) in [
       "board", reads (let+ from = from "offset" in Front { from });
       "design", reads (let+ design = design and+ from = from "offset" in Design { design; from });
-      "picture", reads (let+ sha = need "sha" Words.sha and+ from = from "from" in Picture { sha; from });
+      "release_files", reads (let+ design = design and+ tar = need "tar" Words.sha in Release_files { design; tar });
+      "picture", reads (let+ sha = need "sha" Words.sha and+ from = from "from" and+ most = may "most" from_one in
+                        Picture { sha; from; most });
       "page", reads (let+ design = design and+ draft = need "draft" from_one and+ from = from "from" in
                      Page { design; draft; from });
       "inspect", reads (let+ design = design and+ place = place and+ picture = need "picture" Words.sha in
@@ -198,16 +201,32 @@ let picture (kit : Kit.t) sha ~from =
   | None -> refused Invalid "그림이 아닙니다."
   | Some format -> piece_of sha (Image_format.wire_mime format) bytes ~from
 
-(* It can have tens of MiB, so that nothing but the piece is read. The board
-   compares the whole with its name. *)
-let tar (kit : Kit.t) sha ~from =
+(* Only the index request reads the entire archive. File names never become
+   paths on the host. The board checks the selected bytes against this index. *)
+let release_files (kit : Kit.t) ~design ~tar =
+  let* went_out = was_read (Store.read kit.store (fun db -> Releases.has_tar ~design db tar)) in
+  if not went_out then refused Missing "이 디자인에서 내보낸 파일 묶음이 아닙니다."
+  else
+    let* bytes = shown tar ~none:"내보낸 파일을 읽지 못했습니다." (Bytes.get kit.kept tar) in
+    let+ files = shown tar ~none:"발행한 파일 목록을 읽지 못했습니다." (Carried.index ~design bytes) in
+    let describe ({ path; offset; contents } : Carried.member) =
+      `Assoc [ "path", `String path; "from", `Int offset; "bytes", `Int (String.length contents);
+               "sha", `String (Bytes.name contents); "text", `Bool (Carried.is_text contents) ] in
+    `Assoc [ "tar", `String tar; "files", `List (List.map describe files) ]
+
+(* The last piece of a single file ends before the padding in the archive. *)
+let tar (kit : Kit.t) sha ~from ~most =
+  let most = Int.min bytes_of_a_piece (Option.value most ~default:bytes_of_a_piece) in
   let* bytes, whole =
-    shown sha ~none:"내보낸 파일을 읽지 못했습니다." (Bytes.part kit.kept sha ~from ~most:bytes_of_a_piece) in
+    shown sha ~none:"내보낸 파일을 읽지 못했습니다." (Bytes.part kit.kept sha ~from ~most) in
   piece sha Carried.media bytes ~from ~whole
 
-let file (kit : Kit.t) sha ~from =
+let file (kit : Kit.t) sha ~from ~most =
   let* went_out = was_read (Store.read kit.store (fun db -> Releases.has_tar db sha)) in
-  if went_out then tar kit sha ~from else picture kit sha ~from
+  match went_out, most with
+  | true, _ -> tar kit sha ~from ~most
+  | false, None -> picture kit sha ~from
+  | false, Some _ -> refused Invalid "발행한 파일만 읽을 범위를 지정할 수 있습니다."
 
 (* Asked for by the draft: whoever has only the name of some bytes gets a picture. *)
 let page (kit : Kit.t) name n ~from =
@@ -371,7 +390,8 @@ let read kit = function
   | Design { design; from } ->
     let* design = design_called kit design in
     was_read (Board.design kit design ~from)
-  | Picture { sha; from } -> file kit sha ~from
+  | Release_files { design; tar } -> release_files kit ~design ~tar
+  | Picture { sha; from; most } -> file kit sha ~from ~most
   | Page { design; draft; from } -> page kit design draft ~from
   | Inspect { design; place; picture } -> Result.map snd (inspect kit design place picture)
   | Sources { design; draft; mark } ->

@@ -228,6 +228,7 @@
 /* A tag of kraft board with an eyelet. The mat shows through the hole. */
 .db-swing {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   justify-items: start;
   max-width: 560px;
   padding: var(--sp-4) var(--sp-5) var(--sp-4) 76px;
@@ -237,7 +238,29 @@
   line-height: 1.5;
 }
 
-.db-swing > h2 {
+.db-version, .db-file-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  max-width: 100%;
+  gap: var(--sp-2);
+}
+
+.db-version {
+  column-gap: var(--sp-4);
+}
+
+.db-version a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+.db-version h2 {
   font-size: calc(var(--fs-28) * 1.4);
   font-weight: 700;
   line-height: 1.15;
@@ -253,11 +276,22 @@
   font-weight: 400;
 }
 
-.db-swing > .db-key {
+.db-file-actions {
   margin-top: var(--sp-3);
+}
+
+.db-file-actions .db-key {
+  flex-grow: 1;
+  padding-inline: var(--sp-3);
   color: #ffffff;
   background: var(--db-metal);
   font-variant-numeric: tabular-nums;
+}
+
+.db-file-actions .db-whole {
+  color: inherit;
+  background: transparent;
+  border: 1px solid currentColor;
 }
 
 /* ── Every design there is, below the questions ── */
@@ -283,15 +317,6 @@
   margin-top: var(--sp-3);
   font-size: var(--fs-16);
   overflow-wrap: anywhere;
-}
-
-@container db-room (width >= 720px) {
-  .db-swing > .db-key {
-    grid-area: 1 / 2 / span 3;
-    align-self: center;
-    justify-self: end;
-    margin-top: 0;
-  }
 }
 
 @container db-room (width >= 860px) {

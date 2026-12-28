@@ -90,7 +90,7 @@ let of_release kit release =
 
 (* -- One file of it. -- *)
 
-let is_text bytes = Option.is_none (Text_format.body_fault bytes)
+let is_text = Carried.is_text
 
 let media bytes = match Image_format.of_bytes bytes with
   | Some format -> Image_format.wire_mime format

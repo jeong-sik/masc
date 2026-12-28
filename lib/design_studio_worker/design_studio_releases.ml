@@ -82,9 +82,12 @@ let newest_of_each db =
   Store.rows db (select "WHERE releases.seq IN (SELECT MAX(seq) FROM releases GROUP BY design) \
                          ORDER BY releases.seq DESC") [] of_row
 
-let has_tar db name =
+let has_tar ?design db name =
+  let where, fields = match design with
+    | None -> "tar = ?", [ Store.text name ]
+    | Some design -> "tar = ? AND design = ?", [ Store.text name; Store.text design ] in
   Result.map Option.is_some
-    (Store.first db "SELECT 1 FROM releases WHERE tar = ? LIMIT 1" [ Store.text name ] (fun _ -> Ok ()))
+    (Store.first db ("SELECT 1 FROM releases WHERE " ^ where ^ " LIMIT 1") fields (fun _ -> Ok ()))
 
 (* -- The next one. -- *)
 

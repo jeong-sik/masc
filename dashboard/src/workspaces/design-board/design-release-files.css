@@ -1,0 +1,90 @@
+.db-files-overlay {
+  position: fixed;
+  z-index: var(--z-modal);
+  inset: 0;
+  display: grid;
+  place-items: center;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  padding: var(--sp-4);
+  background: var(--dialog-overlay-bg);
+}
+
+.db-files-panel {
+  width: min(100%, 50rem);
+  max-height: 100%;
+  overflow: auto;
+  overscroll-behavior: contain;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto auto auto minmax(0, 1fr);
+  gap: var(--sp-3);
+  padding: clamp(var(--sp-4), 3vw, var(--sp-6));
+  background: var(--dialog-panel-bg);
+  color: var(--fg-1);
+  border: 1px solid var(--dialog-panel-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-3);
+  font-size: var(--fs-14);
+}
+
+.db-files-panel header,
+.db-file-details {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+
+.db-files-panel h2 {
+  font-size: var(--fs-20);
+  margin: 0;
+}
+
+.db-files-panel select,
+.db-files-panel button,
+.db-file-details a {
+  min-height: 44px;
+  padding-inline: var(--sp-3);
+  background: var(--bg-2);
+  color: var(--fg-1);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+}
+
+.db-files-panel select {
+  width: 100%;
+  min-width: 0;
+  font-size: var(--fs-16);
+  text-overflow: ellipsis;
+  border: 1px solid var(--line-1);
+}
+
+.db-file-details a {
+  display: inline-flex;
+  align-items: center;
+  font-weight: 650;
+  background: var(--fg-1);
+  color: var(--bg-1);
+}
+
+.db-files-panel pre {
+  margin: 0;
+  max-height: 56dvh;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: var(--sp-4);
+  background: var(--bg-1);
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-md);
+  font-family: var(--font-mono);
+  line-height: 1.65;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 2;
+}
+
+.db-files-panel [role="alert"] {
+  color: var(--err);
+}

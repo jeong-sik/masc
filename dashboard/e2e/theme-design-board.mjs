@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
+import { buffer } from 'node:stream/consumers'
 import { designBoardPath, designDraftLink, designStoryLink, keeperPath } from '../src/routes/paths.ts'
 import { aDraft, designStudio, sha256 } from '../src/test-support/design-worker.ts'
 import { graphqlOperation } from '../src/test-support/graphql-request.ts'
 import { chatFrame, chatResponse, runStarted } from '../src/test-support/keeper-run-frames.ts'
 import { inspectAt, placeAt } from '../../tools/design/src/serve/place.ts'
+import { tar } from '../../tools/design/src/carry/tar.ts'
 
 // As long as a note of three directions gets.
 const NOTE = '세 방향을 두고 첫째를 그렸습니다. 첫째는 시각표입니다. 시작하는 시각을 맨 위에 가장 크게 두고, 대진과 장소를 그 아래 한 줄씩 놓습니다. '
@@ -67,6 +69,69 @@ async function dragProposal(page, size, grip, shift) {
   }
 }
 
+async function checkPublishedFiles({ page, size, capture, studio, files, kept }) {
+  const component = 'components/Schedule.tsx'
+  const sources = new Map([
+    [component, `import './Schedule.css'
+
+export function Schedule() {
+  return (
+    <article className="game">
+      <h1>오후 2시</h1>
+      <p>새벽 vs 노을</p>
+    </article>
+  )
+}
+`],
+    ['components/Schedule.css', '.game { background: var(--night); color: white; }'],
+    ['tokens.json', JSON.stringify({ night: { $type: 'color', $value: { colorSpace: 'srgb', components: [0.08, 0.16, 0.26] } } })],
+  ])
+  const parts = Array.from(sources, ([path, value]) => ({ name: kept.design + '/' + path, data: Buffer.from(value) }))
+  const bytes = tar(parts), sha = await sha256(bytes)
+  const entries = await Promise.all(parts.map(async ({ name, data }) => ({
+    path: name.slice(kept.design.length + 1), from: bytes.indexOf(data), bytes: data.length, sha: await sha256(data), text: true,
+  })))
+  entries.sort((a, b) => a.from - b.from)
+  files.set(sha, { type: 'application/x-tar', bytes, entries })
+  kept.releases = [{ version: '1.0.0', draft: 1, kind: 'first', at: kept.drafts[0].at + 1, who: kept.owner, chosen: null, tar: sha, bytes: bytes.length }]
+  await page.reload()
+  const open = page.getByRole('button', { name: '파일 보기', exact: true })
+  await open.scrollIntoViewIfNeeded()
+  await capture(page, size + '-design-published')
+  assert(!studio.calls.some(action => action.kind === 'release_files'))
+  await open.click()
+  const dialog = page.getByRole('dialog', { name: '1.0.0 파일' })
+  const select = dialog.getByRole('combobox', { name: '파일 선택' })
+  await select.waitFor()
+  assert(!studio.calls.some(action => action.sha === sha))
+  for (const [path, source] of sources) {
+    await select.selectOption(path)
+    const save = dialog.getByRole('link', { name: '이 파일 받기' })
+    await save.waitFor()
+    assert.equal(await dialog.locator('pre').textContent(), source)
+    assert(await dialog.evaluate(panel => panel.scrollWidth <= panel.clientWidth + 1))
+    if (path === component) await capture(page, size + '-design-release-files')
+    const downloaded = page.waitForEvent('download')
+    await save.click()
+    const file = await downloaded
+    assert.equal(file.suggestedFilename(), path.split('/').at(-1))
+    assert.deepEqual(await buffer(await file.createReadStream()), Buffer.from(source))
+  }
+  await page.keyboard.press('Escape')
+  await dialog.waitFor({ state: 'hidden' })
+  assert.equal(studio.calls.filter(action => action.sha === sha).reduce((sum, action) => sum + action.most, 0),
+    parts.reduce((sum, part) => sum + part.data.length, 0))
+  const bundled = page.waitForEvent('download')
+  await page.getByRole('button', { name: '전체 내려받기', exact: true }).click()
+  const archive = await bundled
+  assert.equal(archive.suggestedFilename(), kept.design + '-1.0.0.tar')
+  assert.deepEqual(await buffer(await archive.createReadStream()), bytes)
+  await page.getByRole('link', { name: '시안 1 비교', exact: true }).click()
+  await page.locator('figure[data-draft="1"] img.db-page[src]').first().evaluate(image => image.decode())
+  console.info(size, 'release files opened and downloaded with identical React, CSS and token bytes')
+  console.info(size, 'release files, full archive and draft comparison were all reachable')
+}
+
 export async function checkDesignBoard({ page, origin, size, capture }) {
   const installation = 'studio', design = 'neighbourhood', owner = 'dawn'
   const cards = [await card(page, '#152942', '오후 2시'), await card(page, '#155445', '토요일 경기')]
@@ -77,10 +142,11 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
     const hit = placeAt(facts, x, y)
     return { mark: hit.mark, on: hit.say }
   }
-  const studio = designStudio({ installation, files, pinTarget, designs: [{
+  const kept = {
     design, owner, brief: '동네 리그 일정', rounds: [], frames: [cards[0].shot.frame],
     drafts: cards.map(({ shot }, index) => aDraft(index + 1, [shot], { who: owner, note: index === 0 ? NOTE : '' })).reverse(),
-  }] })
+  }
+  const studio = designStudio({ installation, files, pinTarget, designs: [kept] })
   const messages = []
   const goalId = 'weekend-league'
   await page.route(url => url.origin === origin && url.pathname === '/graphql', route => {
@@ -331,6 +397,7 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   await page.goto(origin + '/dashboard/#' + designStoryLink(installation, design))
   await board.locator('.db-leaf img').first().evaluate(image => image.decode())
   await capture(page, size + '-design-story')
+  await checkPublishedFiles({ page, size, capture, studio, files, kept })
   await page.goto(origin + '/dashboard/#' + designBoardPath(installation))
   await board.locator('.db-leaf img').first().evaluate(image => image.decode())
   assert.equal(await board.getByRole('textbox').count(), 0)

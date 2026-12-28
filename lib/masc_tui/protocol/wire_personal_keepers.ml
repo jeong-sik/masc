@@ -71,6 +71,7 @@ let validate_turn_message raw =
 
 type personal_keeper = {
   keeper_id : string;
+  engine_name : string;
   runtime_id : string option;
 }
 
@@ -315,7 +316,7 @@ let decode_keepers_list json =
   Ok
     (List.map
        (fun (k : Personal_keepers_graphql_t.keeper) : personal_keeper ->
-         { keeper_id = k.keeper_id; runtime_id = k.runtime_id })
+         { keeper_id = k.keeper_id; engine_name = k.engine_name; runtime_id = k.runtime_id })
        root.personal_keepers)
 
 let decode_made_keeper ~expected_keeper_id json =

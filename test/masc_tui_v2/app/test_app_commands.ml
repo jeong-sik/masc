@@ -1418,7 +1418,7 @@ let test_ma_personal_keepers_loopback_http () =
                            Masc_tui_protocol.Wire_personal_keepers.keepers_list_path ->
                       ( 200
                       , "OK"
-                      , {|{"data":{"personalKeepers":[{"keeperId":"alpha","runtimeId":"rt-1"}]}}|} )
+                      , {|{"data":{"personalKeepers":[{"keeperId":"alpha","engineName":"kp-west","runtimeId":"rt-1"}]}}|} )
                   | "POST", "/api/v1/auth/keepers" ->
                       seen_create_body := Some (Yojson.Safe.from_string req_body);
                       (200, "OK", {|{"keeper_id":"alpha","record":"made","definition":"written"}|})
@@ -1514,7 +1514,8 @@ let test_ma_personal_keepers_loopback_http () =
             (Cmd.Http_get { epoch = ep; req = Cmd.Get_auth_keepers });
           Alcotest.(check bool) "GET personal keepers (GraphQL) ok" true
             (match await_reply () with
-            | Msg.Reply_auth_keepers (Ok [ { keeper_id = "alpha"; runtime_id = Some "rt-1" } ]) ->
+            | Msg.Reply_auth_keepers
+                (Ok [ { keeper_id = "alpha"; engine_name = "kp-west"; runtime_id = Some "rt-1" } ]) ->
                 true
             | _ -> false);
           let text = "  첫 줄\n다음 줄  " in

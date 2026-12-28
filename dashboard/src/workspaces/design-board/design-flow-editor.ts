@@ -25,7 +25,7 @@ function Transport({ player: p, hasSteps, busy }: { player: Player; hasSteps: bo
     <button type="button" className="db-key db-soft" onClick=${() => p.back(0)}
       disabled=${busy || !hasSteps && !p.error && !p.pending}>처음</button>
     <button type="button" className="db-key db-soft" aria-label="이전 단계"
-      disabled=${busy || p.cursor === 0} onClick=${() => p.back(p.cursor - 1)}>이전</button>
+      disabled=${busy || !p.pending && p.cursor === 0} onClick=${p.previous}>이전</button>
     <button type="button" className="db-key" disabled=${busy || !hasSteps || !playing && (!!p.pending || !p.loaded && !p.error)}
       onClick=${p.play}>${playing ? '멈춤' : p.ended ? '다시 재생' : '재생'}</button>
     <button type="button" className="db-key db-soft" aria-label="다음 단계" disabled=${busy || p.ended || !p.loaded}
@@ -111,7 +111,10 @@ function Room({ config, library: lib }: { config: Props; library: Library }) {
         <option value="">저장한 동작 (${entries.length})</option>
         ${entries.map((e, i) => html`<option key=${i} value=${i}>${e.name} · ${e.revision}판</option>`)}
       </select>
-      <button type="button" className="db-key db-soft" disabled=${busy} onClick=${lib.reload}>목록 갱신</button>
+      <button type="button" className="db-key db-soft" aria-label="목록 갱신" title="목록 갱신"
+        disabled=${busy} onClick=${lib.reload}>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8 8 0 1 0-1.2 6M20 4v6h-6" /></svg>
+      </button>
       <button type="button" className="db-key db-soft" disabled=${busy}
         onClick=${() => { if (discard()) lib.replace() }}>새 기록</button>
     </header>
@@ -123,7 +126,8 @@ function Room({ config, library: lib }: { config: Props; library: Library }) {
     />` : html`<div className="db-alone" role="alert">시안 ${p.page}에서 ${frame} 화면을 열 수 없습니다.</div>`}
     <aside className="db-flow-desk">
       <${Transport} player=${p} hasSteps=${!!first} busy=${busy} />
-      <p role="status">${recording ? '기록 중' : playing ? '재생 중' : p.ended ? '끝' : '멈춤'} · ${p.cursor} / ${steps.length}
+      <p role="status"><span className="db-flow-narrow">시안 ${p.page} · ${frame} · </span>
+        ${recording ? '기록 중' : playing ? '재생 중' : p.ended ? '끝' : '멈춤'} · ${p.cursor} / ${steps.length}
         ${!dirty && lib.message ? ` · ${lib.message}` : ''}</p>
       ${[p.error, lib.problem, lib.indexError].map((say, i) => say && html`<p key=${i} role="alert">${say}</p>`)}
       ${p.link ? html`<${NextDraft} player=${p} drafts=${pages.map(d => d.n)} busy=${busy} />` : html`
@@ -145,7 +149,7 @@ function Room({ config, library: lib }: { config: Props; library: Library }) {
         ${steps.map((step, i) => html`<li key=${i}>
           <button type="button" disabled=${locked || !p.loaded} aria-current=${i + 1 === p.cursor ? 'step' : undefined}
             onClick=${() => p.seek(i + 1)}>${i + 1}. ${step.label} · ${outcome(step)}
-            ${step.comment && html`<small>${step.comment}</small>`}</button>
+            ${step.comment && (playing || p.pending || i + 1 !== p.cursor) && html`<small>${step.comment}</small>`}</button>
         </li>`)}
       </ol>
       <div className="db-flow-row">

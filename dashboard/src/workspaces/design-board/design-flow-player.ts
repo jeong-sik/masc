@@ -134,6 +134,8 @@ export function useFlowPlayer(start: number, steps: readonly FlowStep[], append:
     loaded: display !== undefined,
     select, play, forward, connect, ready, fail, setSpeed, seek,
     cancelLink: () => setLink(undefined),
+    // An unopened destination did not consume a step. Undo only the trip.
+    previous: () => reset(pending ? cursor : Math.max(0, cursor - 1), 'paused'),
     back: (at: number) => reset(at, 'paused'),
     record: () => { setError(''); setMode('recording') },
     pause: () => { setLink(undefined); setMode('paused') },

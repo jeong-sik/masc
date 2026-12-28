@@ -125,6 +125,20 @@ it('stops at the last successful step on a mismatched state, invisible control o
   expect(press(shown.doc, page, go).ok).toBe(false)
 })
 
+it('returns from a failed trip without undoing the last successful interaction', () => {
+  const shown = fixture()
+  const { result } = renderHook(() => useFlowPlayer(1, [open, go], vi.fn()))
+  act(() => result.current.ready(shown))
+  act(() => result.current.forward())
+  act(() => result.current.forward())
+  act(() => result.current.fail('시안 2를 열 수 없습니다.'))
+  act(() => result.current.previous())
+  expect(result.current.page).toBe(1)
+  expect(result.current.cursor).toBe(1)
+  expect(result.current.restoring).toEqual([open])
+  expect(result.current.pending).toBeUndefined()
+})
+
 it('rejects an unknown format, executable instructions, malformed targets and incomplete transitions', () => {
   expect(readFlowFile(JSON.parse(JSON.stringify(shared)))).toEqual(shared)
   for (const bad of [

@@ -551,7 +551,19 @@ let resolve_post_dispatch_context () =
       (Board.Post_publication_failure.before_effect
          (Board.Post_publication_failure.Raised exn))
 
-let create_post_with_unresolved ~author ~content ?title ?body ~post_kind ?meta_json
+let preview_direct_recipients ~title ~body =
+  let open Result.Syntax in
+  let title = String.trim title and content = String.trim body in
+  if String.equal title "" || String.equal content "" then
+    Error (Board.Validation_error "A post needs both a title and a body.")
+  else
+    let* resolution =
+      Board.audience_for_post ~lookup:(recipient_lookup ()) ~visibility:Board.Direct
+        ~post_kind:Board.Human_post ~title ~content
+    in
+    Board.direct_recipients ~visibility:Board.Direct resolution
+
+let create_post_with_unresolved ?confirmed_direct_targets ~author ~content ?title ?body ~post_kind ?meta_json
     ?visibility ?ttl_hours ?hearth ?thread_id ?origin ?attachment_ids () =
   match resolve_post_dispatch_context () with
   | Error _ as error -> error
@@ -561,6 +573,7 @@ let create_post_with_unresolved ~author ~content ?title ?body ~post_kind ?meta_j
          Board.create_post_with_audience
            store
            ~lookup
+           ?confirmed_direct_targets
            ~author
            ~content
            ?title
@@ -1134,13 +1147,16 @@ let require_readable_reply_target ~reader ~post_id ~parent_id ~promotes_attachme
       store (Reply (post_id, parent_id)) in
   let* post = readable_reaction_target ~reader ~target_type:Board.Reaction_post ~target_id:post_id in
   match parent_id with
-  | None -> Ok ()
+  | None -> Ok post.visibility
   | Some raw ->
     let* parent = Board.Comment_id.of_string raw in
-    Board.with_persist_lock store (fun () ->
-      let* () = Board_comments_source.require_readable store in
-      Board.with_lock store (fun () ->
-        Board_comments.require_reply_parent_unlocked store post.id (Some parent)))
+    let* () =
+      Board.with_persist_lock store (fun () ->
+        let* () = Board_comments_source.require_readable store in
+        Board.with_lock store (fun () ->
+          Board_comments.require_reply_parent_unlocked store post.id (Some parent)))
+    in
+    Ok post.visibility
 
 let emit_reaction_board_signal store (toggled : Board.reaction_toggle_result) =
   match

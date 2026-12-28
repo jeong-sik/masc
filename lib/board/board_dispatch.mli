@@ -237,7 +237,13 @@ val create_post :
   unit ->
   (Board.post, Board.Post_publication_failure.t) Result.t
 
+val preview_direct_recipients :
+  title:string -> body:string -> (Board.Agent_id.t list, Board.board_error) result
+(** Resolve every name in the proposed title and body without publishing.
+    The result is a preview. A subsequent write resolves the names again. *)
+
 val create_post_with_unresolved :
+  ?confirmed_direct_targets:Board.Agent_id.t list ->
   author:string ->
   content:string ->
   ?title:string ->
@@ -252,7 +258,9 @@ val create_post_with_unresolved :
   ?attachment_ids:string list ->
   unit ->
   (Board.post_creation, Board.Post_publication_failure.t) Result.t
-(** The canonical creation receipt includes the resolved audience and names
+(** A supplied [confirmed_direct_targets] requires a Direct post addressed
+    to exactly those recipients. A mismatch is refused before publication.
+    The canonical creation receipt includes the resolved audience and names
     that look like addresses but no Keeper declares. A failure retains the
     store's publication evidence, including a committed receipt if subsequent
     notification work fails. The new failure boundaries propagate cancellation,
@@ -676,8 +684,9 @@ val get_post_and_comments_unchecked :
   (Board.post * Board.comment list, Board.board_error) Result.t
 
 val require_readable_reply_target : reader:Board_access.reader -> post_id:string ->
-  parent_id:string option -> promotes_attachments:bool -> (unit, Board.board_error) result
-(** Check the reply's parent before the tool handler can promote attachments.
+  parent_id:string option -> promotes_attachments:bool -> (Board.visibility, Board.board_error) result
+(** Check the reply's parent and return the visibility of that same post
+    before the caller can promote attachments.
     An unseen post or comment may already be durable in this workspace. *)
 
 val require_readable_target : reader:Board_access.reader -> target_type:Board.reaction_target_type -> target_id:string -> (unit, Board.board_error) result

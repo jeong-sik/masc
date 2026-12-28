@@ -149,8 +149,8 @@ function metered(tree, ids, written, bar, model) {
   return { links, beats }
 }
 
-function apply(tree, score, { rows, voice, retimed }, items, model) {
-  const counts = new Map(), changes = new Map()
+function apply(tree, { rows, voice, replacing }, items, model, changes) {
+  const counts = new Map()
   // Detach all shared bars and voices before replacing any of their links.
   const edits = rows.map(row => {
     const measure = tree.at(tree.masters[row.bar.index], 'Bars', row.staffSlot, true, counts)
@@ -177,15 +177,16 @@ function apply(tree, score, { rows, voice, retimed }, items, model) {
       const at = slots[first] ?? ids.length
       links = ids.slice(0, at).concat(added.map(item => item.id), ids.slice(at))
     }
-    const voices = bar.voices.slice()
+    const edit = changes.get(bar) ?? { voices: bar.voices.slice(), retimed: new Set() }
+    if (edit.retimed.has(voice)) throw new Error('같은 마디와 성부에 두 번 붙일 수 없습니다.')
     const result = metered(tree, links, written.slice(0, first).concat(added.map(item => item.beat), written.slice(first + count)), bar, model)
     tree.setLinks(target, 'Beats', result.links)
-    voices[voice] = { beats: result.beats }
-    changes.set(bar, { voices, retimed })
+    edit.voices[voice] = { beats: result.beats }
+    if (replacing) edit.retimed.add(voice)
+    changes.set(bar, edit)
     offset += added.length
   }
   if (align) alignVoices(tree, rows[0].staffSlot)
-  return checkVoices(score, { changes })
 }
 
 export function cutBeats(start, end) {
@@ -195,45 +196,65 @@ export function cutBeats(start, end) {
       const { rhythm } = writtenRow(tree, item)
       return silent(tree, attr(rhythm, 'id'), item.beat, engine.model)
     })
-    return apply(tree, score, range, rests, engine.model)
+    const changes = new Map()
+    apply(tree, range, rests, engine.model, changes)
+    return checkVoices(score, { changes })
   }
 }
 
 // Address each measure independently. A destination whole rest occupies
 // one GPIF slot whether the source contains one, four or sixteen attacks.
+export function pasteVoiceParts(parts) {
+  if (!parts.length) throw new Error('붙여 넣을 성부를 선택하세요.')
+  return paste(parts.map(({ block, pos }) => ({ block, pos: { ...pos, beat: 0, note: 0 } })), { whole: true })
+}
+
 export function pasteVoiceBars(block, pos) {
-  return paste(block, { ...pos, beat: 0, note: 0 }, { whole: true })
+  return pasteVoiceParts([{ block, pos }])
 }
 
 export function pasteBeats(block, pos, { mode = 'insert', times = 1 } = {}) {
-  return paste(block, pos, { mode, times })
+  return paste([{ block, pos }], { mode, times })
 }
 
-function paste(block, pos, { whole = false, mode = 'insert', times = 1 }) {
+function placePart(tree, score, model, changes, { clip, pos, whole, mode, times }) {
+  const count = mode === 'replace' ? clip.ids.length * times : 0
+  const range = spans(tree, score, pos, whole ? { bars: clip.bars } : { count })
+  for (const item of range.selected) writtenRow(tree, item)
+  const rests = mode === 'rhythm' || clip.part.drums !== range.staff.isPercussion
+  if (whole && rests) throw new Error('타악기와 선율 악기 사이에서 성부를 교체할 수 없습니다.')
+  const slots = whole ? range.rows.flatMap(({ bar, incoming }) =>
+    Array.from({ length: incoming }, (_, beat) => ({ pos: { ...pos, bar: bar.index, beat } }))) : range.selected
+  const plan = rests ? null : pitchPlan(clip, partOf(tree, score, pos, range.staff), pos, slots)
+  if (clip.tree.diagrams.size && plan && !plan.same)
+    throw new Error('음계도는 같은 조율과 카포의 보표로 옮기거나 리듬만 붙여 넣으세요.')
+  const items = repeatBeats(tree, clip, plan, rests, times, range.rows, model)
+  apply(tree, range, items, model, changes)
+  return range.rows
+}
+
+function paste(parts, { whole = false, mode = 'insert', times = 1 }) {
   return (tree, score, _views, _id, engine) => {
-    const clip = clips.get(block)
-    if (!clip) throw new Error('붙여 넣을 박을 먼저 복사하세요.')
-    if (whole && !clip.bars) throw new Error('성부의 첫 박부터 마지막 박까지 마디 전체를 복사하세요.')
     if (!['insert', 'replace', 'rhythm'].includes(mode)) throw new Error('박을 붙여 넣는 방법을 선택하세요.')
     integer(times, 1, maxBeatCopies, '붙여 넣는 횟수')
-    if (clip.bytes * times > new engine.Settings().importer.maxDecodingBufferSize)
-      throw new Error('기보 엔진의 읽기 한도를 넘습니다. 박의 수나 붙이는 횟수를 줄이세요.')
-    const count = mode === 'replace' ? block.length * times : 0
-    const range = spans(tree, score, pos, whole ? { bars: clip.bars } : { count })
-    for (const item of range.selected) writtenRow(tree, item)
-    const rests = mode === 'rhythm' || clip.part.drums !== range.staff.isPercussion
-    if (whole && rests) throw new Error('타악기와 선율 악기 사이에서 성부를 교체할 수 없습니다.')
-    const slots = whole ? range.rows.flatMap(({ bar, incoming }) =>
-      Array.from({ length: incoming }, (_, beat) => ({ pos: { ...pos, bar: bar.index, beat } }))) : range.selected
-    const plan = rests ? null : pitchPlan(clip, partOf(tree, score, pos, range.staff), pos, slots)
-    if (clip.tree.diagrams.size && plan && !plan.same)
-      throw new Error('음계도는 같은 조율과 카포의 보표로 옮기거나 리듬만 붙여 넣으세요.')
-    const items = repeatBeats(tree, clip, plan, rests, times, range.rows, engine.model)
-    const verify = apply(tree, score, range, items, engine.model)
+    let remaining = new engine.Settings().importer.maxDecodingBufferSize
+    const writes = parts.map(({ block, pos }) => {
+      const clip = clips.get(block)
+      if (!clip) throw new Error('붙여 넣을 박을 먼저 복사하세요.')
+      if (whole && !clip.bars) throw new Error('성부의 첫 박부터 마지막 박까지 마디 전체를 복사하세요.')
+      remaining -= clip.bytes * times
+      if (remaining < 0) throw new Error('기보 엔진의 읽기 한도를 넘습니다. 박의 수나 붙이는 횟수를 줄이세요.')
+      return { clip, pos, whole, mode, times }
+    })
+    // All replacements share one draft and one expected score, including
+    // two different voices that write into the same measure.
+    const changes = new Map()
+    const ranges = writes.map(write => ({ pos: write.pos, rows: placePart(tree, score, engine.model, changes, write) }))
+    const verify = checkVoices(score, { changes })
     if (!whole) return verify
     return next => {
       verify(next)
-      for (const { bar } of range.rows) {
+      for (const { pos, rows } of ranges) for (const { bar } of rows) {
         const info = writtenCapacity(next.score, { ...pos, bar: bar.index })
         if (!['full', 'under', 'pickup'].includes(info.status))
           throw new Error((bar.index + 1) + '마디에 붙이지 못했습니다. ' + info.reason)

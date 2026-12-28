@@ -67,7 +67,7 @@ export function spans(tree, score, start, { end, count, bars, cut = false }) {
   // its endpoints can extend the tie even if it inserts only more rests.
   if (replacing) connected(staff.bars.slice(0, start.bar).flatMap(b => b.voices[voice]?.beats ?? [])
     .concat(rows[0].written.slice(0, start.beat)))
-  return { rows, selected, voice, staff, retimed: replacing ? voice : undefined }
+  return { rows, selected, voice, staff, replacing }
 }
 
 export function meterOf(master) {

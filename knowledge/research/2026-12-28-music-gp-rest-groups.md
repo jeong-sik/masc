@@ -21,3 +21,11 @@ Studio가 쓰는 alphaTab 1.9.0의 구현을 확인했다.
 
 화면과 인쇄에서 마디 수를 지정해 조판할 때는 기보한 마디 수를 센다.
 실제 악보의 음표·쉼표, 도돌이표, 녹음 시각은 바꾸지 않는다.
+
+## 가로 한 줄의 좌표
+
+[가로 배치 코드](https://github.com/CoderLine/alphaTab/blob/v1.9.0/packages/alphatab/src/rendering/layout/HorizontalScreenLayout.ts#L98-L122)는
+묶을 마디를 첫 칸에 넘긴 뒤에도 입력을 한 마디씩 순회한다.
+[6마디로 확인한 결과](https://github.com/jeong-sik/masc/actions/runs/52276157020/job/161665145216)
+2~5마디가 쉬면 여러 단 보기에서 칸 3개를 얻고 가로 한 줄에서는 6개를 얻었다.
+가로에서는 연주할 마디마다 한 칸과 한 기호가 대응해야 한다.

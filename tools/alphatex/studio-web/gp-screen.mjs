@@ -80,10 +80,10 @@ export function screenView(engine, current, index, profile, options, cache = {})
   // Zoom, layout and theme redraws can reuse this window's last projection.
   // A fresh score (also after undo), filter or part selection replaces it.
   const source = current.score
-  // The file counts written measures. A combined rest occupies one
-  // renderer column, so expand it on this projection before applying counts.
+  // Horizontal layout advances one column per written measure even after
+  // drawing a grouped rest. Give it and explicit row counts one bar per column.
   const grouped = groupsEnabled(source, tracks)
-  const expandRests = grouped && (options.expandRests || !horizontal && options.layout !== 'auto' ||
+  const expandRests = grouped && (options.expandRests || horizontal || options.layout !== 'auto' ||
     hasRestCues(tracks.map(i => source.tracks[i]), 0, source.masterBars.length))
   const concert = options.concert === true
   if (cache.source !== source || cache.profile !== profile || cache.expandRests !== expandRests || cache.concert !== concert ||
@@ -281,12 +281,13 @@ export function scoreScreen(ui, dialog, { engine, current, position, redraw, pla
     }
     const mode = shown.size === 1 ? '현재 파트보' : '총보'
     const grouped = groupsEnabled(score, [...shown])
-    el('expandRests').disabled = !grouped
+    const automatic = state.flow === 'page' && state.layout === 'auto'
+    el('expandRests').disabled = !grouped || !automatic
     el('restHint').textContent = mode + ' 기준입니다. ' + (!grouped
       ? '연속된 쉼표를 마디별로 표시합니다.'
-      : state.flow !== 'row' && state.layout !== 'auto'
-        ? '단별 마디 수를 맞추기 위해 펼칩니다. 폭에 맞춤에서 묶어 보세요.'
-        : '반복 기호나 지시가 적힌 쉼표는 펼칩니다. 파일의 연주 길이는 유지합니다.')
+      : !automatic
+        ? '마디별로 펼칩니다. 여러 단으로 보기에서 폭에 맞춤을 고르면 다시 묶을 수 있습니다.'
+        : '반복 기호나 지시가 적힌 쉼표가 있으면 이 보기에서는 모두 펼칩니다.')
     el('in').onclick = () => zoomBy(1)
     el('out').onclick = () => zoomBy(-1)
     el('in').disabled = state.zoom === zooms.at(-1)

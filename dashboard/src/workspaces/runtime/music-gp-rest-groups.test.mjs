@@ -29,6 +29,12 @@ function render(view) {
   let failure
   renderer.error.on(error => { failure = error })
   const boxes = new Map(), beats = []
+  const grouped = String.fromCodePoint(engine.model.MusicFontSymbol.RestHBarLeft)
+  let hasGroup = false
+  renderer.partialRenderFinished.on(event => {
+    const svg = new DOMParser().parseFromString(event.renderResult, 'image/svg+xml')
+    if (svg.documentElement.textContent.includes(grouped)) hasGroup = true
+  })
   try {
     renderer.renderScore(view.score, view.tracks)
     if (failure) throw failure
@@ -39,7 +45,7 @@ function render(view) {
         for (const bar of bounds.bars) beats.push(...bar.beats)
       }
     }
-    return { boxes, beats }
+    return { boxes, beats, hasGroup }
   } finally { renderer.destroy() }
 }
 
@@ -76,7 +82,14 @@ it('keeps attacks on other staves, written row counts and cues visible', () => {
   const all = [0, 1, 2, 3, 4, 5]
   archive.edit(setGroupedRests(0, true))
   expect(indices({})).toEqual([0, 1, 5])
-  expect(indices({ flow: 'row' })).toEqual([0, 1, 5])
+  const projected = project(archive, { flow: 'row' })
+  expect(projected.groupedRests).toBe(false)
+  expect(groupedRests(projected.score, 0)).toBe(false)
+  expect(groupedRests(archive.current.score, 0)).toBe(true)
+  const row = render(projected)
+  expect([...row.boxes.keys()]).toEqual(all)
+  expect(row.hasGroup).toBe(false)
+  expect(render(project(archive)).hasGroup).toBe(true)
   expect(indices({ expandRests: true })).toEqual(all)
   expect(indices({ layout: '2' })).toEqual(all)
   expect(indices({ parts: 'all' })).toEqual(all)
@@ -150,6 +163,18 @@ it('applies the selected part and full score separately and expands the screen w
   expect(archive.current).toBe(applied)
   control('expandRests').click()
   expect(render(screen.plan(pos, 'score')).boxes.size).toBe(3)
+  const flow = value => {
+    control('flow').value = value
+    control('flow').dispatchEvent(new Event('change'))
+  }
+  flow('row')
+  expect(control('partRests').checked).toBe(true)
+  expect(control('expandRests').disabled).toBe(true)
+  expect(render(screen.plan(pos, 'score')).boxes.size).toBe(6)
+  flow('page')
+  expect(control('expandRests').disabled).toBe(false)
+  expect(render(screen.plan(pos, 'score')).boxes.size).toBe(3)
+  expect(archive.current).toBe(applied)
   control('all').click()
   control('ensembleRests').click()
   expect(grouped(archive.current.score)).toEqual([true, true, false])

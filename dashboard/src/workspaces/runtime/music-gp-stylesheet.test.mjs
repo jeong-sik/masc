@@ -55,9 +55,10 @@ it('loads just the style, rejects a malformed or late file and edits the archive
   const archive = open(guitar)
   const initial = archive.current, original = notationStyle(initial.score)
   const proposed = { ...original, hideDynamics: !original.hideDynamics }
-  const show = stylesheetPanel({ current: () => archive.current, commit: () => true,
+  const style = stylesheetPanel({ current: () => archive.current, commit: () => true,
     applyStyle(change) { archive.edit(change); return true } })
-  const panel = show()
+  const panel = style.draw()
+  expect(style.pending()).toBe(false)
   const ui = key => panel.querySelector('[data-gp-style="' + key + '"]')
   const load = async (text, size = 256) => {
     const file = ui('file')
@@ -68,6 +69,7 @@ it('loads just the style, rejects a malformed or late file and edits the archive
     JSON.stringify({ ...proposed, hideDynamics: 1 })]) {
     await load(async () => value)
     expect(ui('status').classList.contains('is-error')).toBe(true)
+    expect(style.pending()).toBe(false)
     expect(ui('apply').disabled).toBe(true)
     expect(archive.current).toBe(initial)
   }
@@ -76,26 +78,38 @@ it('loads just the style, rejects a malformed or late file and edits the archive
   expect(read).toBe(false)
   const late = Promise.withResolvers()
   const first = load(() => late.promise)
+  expect(style.pending()).toBe(true)
   await load(async () => JSON.stringify(proposed))
   late.resolve(JSON.stringify(original))
   await first
   expect(ui('hideDynamics').checked).toBe(proposed.hideDynamics)
+  expect(style.pending()).toBe(true)
   expect(archive.canUndo).toBe(false)
   ui('apply').click()
+  expect(style.pending()).toBe(false)
   expect(notationStyle(archive.current.score)).toEqual(proposed)
   archive.undo()
   expect(archive.canUndo).toBe(false)
-  show()
+  style.draw()
   const moved = Promise.withResolvers()
   const pending = load(() => moved.promise)
   archive.redo()
-  show()
+  style.draw()
   moved.resolve(JSON.stringify(original))
   await pending
+  expect(style.pending()).toBe(false)
   expect(ui('status').classList.contains('is-error')).toBe(true)
   expect(ui('apply').disabled).toBe(true)
   expect(ui('hideDynamics').checked).toBe(proposed.hideDynamics)
   expect(notationStyle(archive.current.score)).toEqual(proposed)
+  const abandoned = Promise.withResolvers()
+  const opening = load(() => abandoned.promise)
+  expect(style.pending()).toBe(true)
+  style.destroy()
+  abandoned.resolve(JSON.stringify(original))
+  await opening
+  expect(style.pending()).toBe(false)
+  expect(ui('hideDynamics').checked).toBe(proposed.hideDynamics)
 })
 
 it('creates a missing stylesheet and reopens every setting in alphaTab for both part and score', () => {

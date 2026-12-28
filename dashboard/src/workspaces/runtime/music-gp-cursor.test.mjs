@@ -104,6 +104,35 @@ it('applies a document style without a selected beat and never restores a stale 
   expect(view('numbers').checked).toBe(false)
 })
 
+it('keeps an unapplied style when closing from another panel is cancelled, and closes after reset', () => {
+  const { host, pick, panel, closed, tab } = editor()
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+  onTestFinished(() => confirm.mockRestore())
+  if (pick('inspector').hidden) pick('showInspector').click()
+  tab('view')
+  const control = key => host.querySelector('[data-gp-style="' + key + '"]')
+  host.querySelector('.ms-gp-stylesheet').open = true
+  const original = control('hideDynamics').checked
+  expect(panel.dirty()).toBe(false)
+  control('hideDynamics').click()
+  expect(panel.dirty()).toBe(true)
+  tab('effects')
+  expect(control('hideDynamics')).toBeNull()
+  pick('close').click()
+  expect(confirm).toHaveBeenCalledOnce()
+  expect(closed).not.toHaveBeenCalled()
+  expect(panel.dirty()).toBe(true)
+  tab('view')
+  expect(control('hideDynamics').checked).toBe(!original)
+  expect(pick('undo').disabled).toBe(true)
+  control('reset').click()
+  expect(control('hideDynamics').checked).toBe(original)
+  expect(panel.dirty()).toBe(false)
+  pick('close').click()
+  expect(confirm).toHaveBeenCalledOnce()
+  expect(closed).toHaveBeenCalledOnce()
+})
+
 it('reuses mixer controls between beats, clears the grid and curve together and permits a direct mute', () => {
   const { host, pick, panel, paper, key, tab } = editor()
   if (pick('overview').hidden) pick('showOverview').click()

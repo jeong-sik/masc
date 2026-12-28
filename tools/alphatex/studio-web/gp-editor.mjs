@@ -482,13 +482,14 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     rehearsal.destroy()
     waveExport?.destroy()
     printing?.destroy()
+    screen.destroy()
     surface.destroy()
     dialog.remove()
     closed()
   }
   function hasDrafts() {
     const { tree } = archive.current
-    return pendingTuning(ui.tools, tree) || pendingLyrics(ui.tools, tree) || pendingDiagrams(ui.tools, tree) ||
+    return screen.pending() || pendingTuning(ui.tools, tree) || pendingLyrics(ui.tools, tree) || pendingDiagrams(ui.tools, tree) ||
       pendingPerformance(ui.tools, tree) || pendingDrumMix(ui.tools, tree) || pendingInterpretation(ui.tools, tree)
   }
   function leave() {

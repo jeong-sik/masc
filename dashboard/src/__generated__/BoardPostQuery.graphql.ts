@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<5080008687c238acee6d82ff63581958>>
- * @relayHash d543f57deb7791c4dbc4b5023e8c8c36
+ * @generated SignedSource<<5a8aee9a81416d487ee2a6dc347b2a6f>>
+ * @relayHash 78e2b76ad05b2f0b8a2b16267c968524
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID bfdf9c36191fed7781085eaae3f9339349e0dfafd79f87fbac79ae6753309786
+// @relayRequestID 000a74ed8e38ebc441e87311983d36d8c0066fbd99e3b7737bbbf3b4de3ac3a2
 
 import { ConcreteRequest } from 'relay-runtime';
 import { FragmentRefs } from "relay-runtime";
@@ -269,28 +269,35 @@ v23 = {
   "name": "name",
   "storageKey": null
 },
-v24 = [
+v24 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "visibility",
+  "storageKey": null
+},
+v25 = [
   {
     "kind": "Variable",
     "name": "first",
     "variableName": "count"
   }
 ],
-v25 = {
+v26 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "createdAt",
   "storageKey": null
 },
-v26 = {
+v27 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "commentId",
   "storageKey": null
 },
-v27 = {
+v28 = {
   "alias": null,
   "args": null,
   "concreteType": "BoardComment",
@@ -300,21 +307,21 @@ v27 = {
   "selections": (v20/*:: as any*/),
   "storageKey": null
 },
-v28 = {
+v29 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "content",
   "storageKey": null
 },
-v29 = {
+v30 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "createdAtIso",
   "storageKey": null
 },
-v30 = {
+v31 = {
   "alias": null,
   "args": null,
   "concreteType": null,
@@ -358,7 +365,7 @@ v30 = {
   ],
   "storageKey": null
 },
-v31 = {
+v32 = {
   "kind": "InlineFragment",
   "selections": [
     {
@@ -432,28 +439,28 @@ v31 = {
   "type": "BoardEntry",
   "abstractKey": "__isBoardEntry"
 },
-v32 = {
+v33 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "hearth",
   "storageKey": null
 },
-v33 = {
+v34 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "pinned",
   "storageKey": null
 },
-v34 = {
+v35 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "updatedAtIso",
   "storageKey": null
 },
-v35 = {
+v36 = {
   "alias": null,
   "args": null,
   "concreteType": "BoardPostOrigin",
@@ -652,6 +659,7 @@ return {
                 ],
                 "storageKey": null
               },
+              (v24/*:: as any*/),
               {
                 "alias": null,
                 "args": null,
@@ -661,7 +669,7 @@ return {
               },
               {
                 "alias": null,
-                "args": (v24/*:: as any*/),
+                "args": (v25/*:: as any*/),
                 "concreteType": "BoardCommentConnection",
                 "kind": "LinkedField",
                 "name": "comments",
@@ -691,16 +699,16 @@ return {
                         "plural": false,
                         "selections": [
                           (v12/*:: as any*/),
-                          (v25/*:: as any*/),
-                          (v6/*:: as any*/),
                           (v26/*:: as any*/),
+                          (v6/*:: as any*/),
                           (v27/*:: as any*/),
                           (v28/*:: as any*/),
                           (v29/*:: as any*/),
                           (v30/*:: as any*/),
+                          (v31/*:: as any*/),
                           (v22/*:: as any*/),
                           (v5/*:: as any*/),
-                          (v31/*:: as any*/)
+                          (v32/*:: as any*/)
                         ],
                         "storageKey": null
                       }
@@ -737,7 +745,7 @@ return {
               },
               {
                 "alias": null,
-                "args": (v24/*:: as any*/),
+                "args": (v25/*:: as any*/),
                 "filters": [],
                 "handle": "connection",
                 "key": "BoardComments_comments",
@@ -767,12 +775,13 @@ return {
                     "storageKey": null
                   },
                   (v6/*:: as any*/),
-                  (v32/*:: as any*/),
+                  (v24/*:: as any*/),
                   (v33/*:: as any*/),
-                  (v29/*:: as any*/),
                   (v34/*:: as any*/),
                   (v30/*:: as any*/),
                   (v35/*:: as any*/),
+                  (v31/*:: as any*/),
+                  (v36/*:: as any*/),
                   (v12/*:: as any*/)
                 ],
                 "storageKey": null
@@ -788,23 +797,24 @@ return {
                   (v8/*:: as any*/),
                   (v13/*:: as any*/),
                   (v6/*:: as any*/),
-                  (v32/*:: as any*/),
+                  (v24/*:: as any*/),
                   (v33/*:: as any*/),
-                  (v29/*:: as any*/),
                   (v34/*:: as any*/),
                   (v30/*:: as any*/),
                   (v35/*:: as any*/),
+                  (v31/*:: as any*/),
+                  (v36/*:: as any*/),
                   (v12/*:: as any*/)
                 ],
                 "storageKey": null
               },
-              (v32/*:: as any*/),
               (v33/*:: as any*/),
-              (v29/*:: as any*/),
               (v34/*:: as any*/),
               (v30/*:: as any*/),
               (v35/*:: as any*/),
               (v31/*:: as any*/),
+              (v36/*:: as any*/),
+              (v32/*:: as any*/),
               {
                 "condition": "linked",
                 "kind": "Condition",
@@ -819,13 +829,13 @@ return {
                     "plural": false,
                     "selections": [
                       (v12/*:: as any*/),
-                      (v25/*:: as any*/),
-                      (v6/*:: as any*/),
                       (v26/*:: as any*/),
+                      (v6/*:: as any*/),
                       (v27/*:: as any*/),
                       (v28/*:: as any*/),
                       (v29/*:: as any*/),
                       (v30/*:: as any*/),
+                      (v31/*:: as any*/),
                       (v22/*:: as any*/),
                       {
                         "alias": null,
@@ -836,19 +846,19 @@ return {
                         "plural": true,
                         "selections": [
                           (v12/*:: as any*/),
-                          (v25/*:: as any*/),
-                          (v6/*:: as any*/),
                           (v26/*:: as any*/),
+                          (v6/*:: as any*/),
                           (v27/*:: as any*/),
                           (v28/*:: as any*/),
                           (v29/*:: as any*/),
                           (v30/*:: as any*/),
+                          (v31/*:: as any*/),
                           (v22/*:: as any*/),
-                          (v31/*:: as any*/)
+                          (v32/*:: as any*/)
                         ],
                         "storageKey": null
                       },
-                      (v31/*:: as any*/)
+                      (v32/*:: as any*/)
                     ],
                     "storageKey": null
                   }
@@ -867,12 +877,12 @@ return {
     ]
   },
   "params": {
-    "cacheID": "d543f57deb7791c4dbc4b5023e8c8c36",
-    "id": "bfdf9c36191fed7781085eaae3f9339349e0dfafd79f87fbac79ae6753309786",
+    "cacheID": "78e2b76ad05b2f0b8a2b16267c968524",
+    "id": "000a74ed8e38ebc441e87311983d36d8c0066fbd99e3b7737bbbf3b4de3ac3a2",
     "metadata": {},
     "name": "BoardPostQuery",
     "operationKind": "query",
-    "text": "query BoardPostQuery(\n  $postId: String!\n  $commentId: String!\n  $linked: Boolean!\n  $count: Int!\n) {\n  boardPost(id: $postId) {\n    __typename\n    ... on BoardPost {\n      author\n      ...BoardPost_post_yu5n1\n      comment(id: $commentId) @include(if: $linked) {\n        ...BoardComments_focus\n        id\n      }\n    }\n    ... on BoardPostNotFound {\n      postId\n    }\n    ... on BoardPostUnavailable {\n      detail\n    }\n    ... on Node {\n      __isNode: __typename\n      id\n    }\n  }\n}\n\nfragment AttachmentNodes_attachments on AttachmentResult {\n  __isAttachmentResult: __typename\n  __typename\n  ... on Attachment {\n    attachmentId\n    sha256\n    url\n    mimeType\n    kind\n    bytes\n    width\n    height\n    filename\n    origin\n  }\n  ... on AttachmentUnavailable {\n    attachmentId\n    detail\n  }\n}\n\nfragment BoardAudience_audience on BoardAudience {\n  __isBoardAudience: __typename\n  __typename\n  ... on BoardAudienceTargets {\n    targets\n  }\n  ... on BoardAudienceBroadcast {\n    broadcast\n  }\n}\n\nfragment BoardAuthorKarma_entry on BoardEntry {\n  __isBoardEntry: __typename\n  authorKarma\n  unreadableKarmaSources\n}\n\nfragment BoardComment_comment on BoardComment {\n  id\n  commentId\n  parent {\n    id\n  }\n  author\n  content\n  createdAtIso\n  audience {\n    __typename\n    ...BoardAudience_audience\n  }\n  attachments {\n    __typename\n    ...AttachmentNodes_attachments\n    ... on Node {\n      __isNode: __typename\n      id\n    }\n  }\n  ...BoardReactions_entry\n  ...BoardVotes_entry\n}\n\nfragment BoardComments_focus on BoardComment {\n  id\n  createdAt\n  author\n  ...BoardAuthorKarma_entry\n  ...BoardComment_comment\n  ancestors {\n    id\n    createdAt\n    author\n    ...BoardAuthorKarma_entry\n    ...BoardComment_comment\n  }\n}\n\nfragment BoardComments_post_yu5n1 on BoardPost {\n  id\n  author\n  ...BoardAuthorKarma_entry\n  replyCount\n  comments(first: $count) {\n    edges {\n      cursor\n      node {\n        id\n        createdAt\n        author\n        ...BoardAuthorKarma_entry\n        ...BoardComment_comment\n        __typename\n      }\n    }\n    pageInfo {\n      endCursor\n      hasNextPage\n    }\n  }\n}\n\nfragment BoardPostChain_post on BoardPost {\n  predecessors {\n    postId\n    title\n    closed {\n      summary\n    }\n    ...BoardPostHead_post\n    id\n  }\n  successor {\n    postId\n    title\n    ...BoardPostHead_post\n    id\n  }\n}\n\nfragment BoardPostHead_post on BoardPost {\n  title\n  author\n  hearth\n  pinned\n  createdAtIso\n  updatedAtIso\n  audience {\n    __typename\n    ...BoardAudience_audience\n  }\n  origin {\n    turnRef\n  }\n}\n\nfragment BoardPostModeration_post on BoardPost {\n  id\n  pinned\n}\n\nfragment BoardPost_post_yu5n1 on BoardPost {\n  id\n  postId\n  author\n  authorRevision\n  title\n  ...BoardAuthorKarma_entry\n  body\n  closed {\n    closedBy\n    summary\n  }\n  attachments {\n    __typename\n    ...AttachmentNodes_attachments\n    ... on Node {\n      __isNode: __typename\n      id\n    }\n  }\n  media {\n    __typename\n    ...BoardTypedMedia_media\n  }\n  ...BoardComments_post_yu5n1\n  ...BoardPostChain_post\n  ...BoardPostHead_post\n  ...BoardPostModeration_post\n  ...BoardReactions_entry\n  ...BoardVotes_entry\n}\n\nfragment BoardReactions_entry on BoardEntry {\n  __isBoardEntry: __typename\n  id\n  reactions {\n    emoji\n    count\n    reacted\n  }\n  supportedReactionEmojis\n}\n\nfragment BoardTypedMedia_media on BoardPostMedia {\n  __isBoardPostMedia: __typename\n  __typename\n  ... on BoardPostMediaArtifact {\n    kind\n    name\n    sha256\n    bytes\n  }\n  ... on BoardPostMediaUrl {\n    kind\n    name\n    url\n  }\n}\n\nfragment BoardVotes_entry on BoardEntry {\n  __isBoardEntry: __typename\n  id\n  votes\n  currentVote\n}\n"
+    "text": "query BoardPostQuery(\n  $postId: String!\n  $commentId: String!\n  $linked: Boolean!\n  $count: Int!\n) {\n  boardPost(id: $postId) {\n    __typename\n    ... on BoardPost {\n      author\n      ...BoardPost_post_yu5n1\n      comment(id: $commentId) @include(if: $linked) {\n        ...BoardComments_focus\n        id\n      }\n    }\n    ... on BoardPostNotFound {\n      postId\n    }\n    ... on BoardPostUnavailable {\n      detail\n    }\n    ... on Node {\n      __isNode: __typename\n      id\n    }\n  }\n}\n\nfragment AttachmentNodes_attachments on AttachmentResult {\n  __isAttachmentResult: __typename\n  __typename\n  ... on Attachment {\n    attachmentId\n    sha256\n    url\n    mimeType\n    kind\n    bytes\n    width\n    height\n    filename\n    origin\n  }\n  ... on AttachmentUnavailable {\n    attachmentId\n    detail\n  }\n}\n\nfragment BoardAudience_audience on BoardAudience {\n  __isBoardAudience: __typename\n  __typename\n  ... on BoardAudienceTargets {\n    targets\n  }\n  ... on BoardAudienceBroadcast {\n    broadcast\n  }\n}\n\nfragment BoardAuthorKarma_entry on BoardEntry {\n  __isBoardEntry: __typename\n  authorKarma\n  unreadableKarmaSources\n}\n\nfragment BoardComment_comment on BoardComment {\n  id\n  commentId\n  parent {\n    id\n  }\n  author\n  content\n  createdAtIso\n  audience {\n    __typename\n    ...BoardAudience_audience\n  }\n  attachments {\n    __typename\n    ...AttachmentNodes_attachments\n    ... on Node {\n      __isNode: __typename\n      id\n    }\n  }\n  ...BoardReactions_entry\n  ...BoardVotes_entry\n}\n\nfragment BoardComments_focus on BoardComment {\n  id\n  createdAt\n  author\n  ...BoardAuthorKarma_entry\n  ...BoardComment_comment\n  ancestors {\n    id\n    createdAt\n    author\n    ...BoardAuthorKarma_entry\n    ...BoardComment_comment\n  }\n}\n\nfragment BoardComments_post_yu5n1 on BoardPost {\n  id\n  author\n  visibility\n  ...BoardAuthorKarma_entry\n  replyCount\n  comments(first: $count) {\n    edges {\n      cursor\n      node {\n        id\n        createdAt\n        author\n        ...BoardAuthorKarma_entry\n        ...BoardComment_comment\n        __typename\n      }\n    }\n    pageInfo {\n      endCursor\n      hasNextPage\n    }\n  }\n}\n\nfragment BoardPostChain_post on BoardPost {\n  predecessors {\n    postId\n    title\n    closed {\n      summary\n    }\n    ...BoardPostHead_post\n    id\n  }\n  successor {\n    postId\n    title\n    ...BoardPostHead_post\n    id\n  }\n}\n\nfragment BoardPostHead_post on BoardPost {\n  title\n  author\n  visibility\n  hearth\n  pinned\n  createdAtIso\n  updatedAtIso\n  audience {\n    __typename\n    ...BoardAudience_audience\n  }\n  origin {\n    turnRef\n  }\n}\n\nfragment BoardPostModeration_post on BoardPost {\n  id\n  pinned\n}\n\nfragment BoardPost_post_yu5n1 on BoardPost {\n  id\n  postId\n  author\n  authorRevision\n  title\n  ...BoardAuthorKarma_entry\n  body\n  closed {\n    closedBy\n    summary\n  }\n  attachments {\n    __typename\n    ...AttachmentNodes_attachments\n    ... on Node {\n      __isNode: __typename\n      id\n    }\n  }\n  media {\n    __typename\n    ...BoardTypedMedia_media\n  }\n  ...BoardComments_post_yu5n1\n  ...BoardPostChain_post\n  ...BoardPostHead_post\n  ...BoardPostModeration_post\n  ...BoardReactions_entry\n  ...BoardVotes_entry\n}\n\nfragment BoardReactions_entry on BoardEntry {\n  __isBoardEntry: __typename\n  id\n  reactions {\n    emoji\n    count\n    reacted\n  }\n  supportedReactionEmojis\n}\n\nfragment BoardTypedMedia_media on BoardPostMedia {\n  __isBoardPostMedia: __typename\n  __typename\n  ... on BoardPostMediaArtifact {\n    kind\n    name\n    sha256\n    bytes\n  }\n  ... on BoardPostMediaUrl {\n    kind\n    name\n    url\n  }\n}\n\nfragment BoardVotes_entry on BoardEntry {\n  __isBoardEntry: __typename\n  id\n  votes\n  currentVote\n}\n"
   }
 };
 })();

@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<0baf4b44534935f635dfa627eb902fca>>
+ * @generated SignedSource<<697cf0876685fb78038aad4bc12c9d37>>
  * @lightSyntaxTransform
  */
 
@@ -8,6 +8,7 @@
 // @ts-nocheck
 
 import { ReaderFragment } from 'relay-runtime';
+export type BoardVisibility = "DIRECT" | "INTERNAL" | "PUBLIC" | "UNLISTED" | "%future added value";
 import { FragmentRefs } from "relay-runtime";
 export type BoardComments_post$data = {
   readonly author: string;
@@ -28,6 +29,7 @@ export type BoardComments_post$data = {
   };
   readonly id: string;
   readonly replyCount: number;
+  readonly visibility: BoardVisibility;
   readonly " $fragmentSpreads": FragmentRefs<"BoardAuthorKarma_entry">;
   readonly " $fragmentType": "BoardComments_post";
 };
@@ -110,6 +112,13 @@ return {
   "selections": [
     (v0/*:: as any*/),
     (v1/*:: as any*/),
+    {
+      "alias": null,
+      "args": null,
+      "kind": "ScalarField",
+      "name": "visibility",
+      "storageKey": null
+    },
     (v2/*:: as any*/),
     {
       "alias": null,
@@ -211,6 +220,6 @@ return {
 };
 })();
 
-(node as any).hash = "a3d344b3cfd1aa47700f26b7745cb6c8";
+(node as any).hash = "80b41e27b19bd37e4dffe6e19ea07664";
 
 export default node;

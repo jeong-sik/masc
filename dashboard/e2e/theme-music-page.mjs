@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
-import { join, parse } from 'node:path'
+import { join } from 'node:path'
 import { checkInteraction } from './theme-music-interaction.mjs'
 import * as engine from '@coderline/alphatab'
 import { checkMeasureRepeats } from './theme-music-measure-repeats.mjs'
@@ -9,7 +9,7 @@ import { checkMidiScore } from './theme-music-midi-score.mjs'
 import { DASHBOARD_WORKER_URL } from '../src/shell/notifications/wait-notice.ts'
 import { checkAudioFiles } from './theme-music-audio.mjs'
 import { checkPedalAndPulse } from './theme-music-pulse.mjs'
-import { checkPowerTab } from './theme-music-powertab.mjs'
+import { checkPowerTab, powerTabProject } from './theme-music-powertab.mjs'
 import { graphqlOperation } from '../src/test-support/graphql-request.ts'
 import { checkBatch } from './theme-music-batch.mjs'
 import { checkMidiOutput } from './theme-music-midi-output.mjs'
@@ -17,7 +17,6 @@ import { laneAddonsRelayData } from '../src/test-support/lane-addons-graphql.ts'
 import { scorePerformance } from '../../tools/alphatex/score-performance.mjs'
 import { describePerformance } from '../../tools/alphatex/studio-performance.mjs'
 import { inspectAsciiTab } from '../../tools/alphatex/studio-web/ascii-tab.mjs'
-import { isPowerTab, powerTabCopy } from '../../tools/alphatex/studio-web/score-formats.mjs'
 import { checkBacking } from './theme-music-backing.mjs'
 import { checkGpBacking } from './theme-music-gp-backing.mjs'
 
@@ -38,13 +37,12 @@ const inventory = laneAddonsRelayData({
 
 function project({ name, data, firstBar }, id) {
   const bytes = new Uint8Array(Buffer.from(data, 'base64'))
-  const copy = isPowerTab(name) ? powerTabCopy(engine, bytes, { firstBar }) : null
+  const copy = powerTabProject(name, bytes, firstBar)
   const score = copy ? copy.score : engine.importer.ScoreLoader.loadScoreFromBytes(bytes)
   const { midi, bars } = scorePerformance(engine, { score, settings: new engine.Settings() }, { preserveSilentTracks: !!copy })
   const info = { kind: 'gp', bars, trackNames: score.tracks.map(t => t.name) }
   return { id, revision, title: score.title, parts: [], midi, source: { name, data },
-    ...(copy && { firstBar, warnings: copy.warnings,
-      gpSource: { name: parse(name).name + '.gp', data: Buffer.from(copy.bytes).toString('base64') } }),
+    ...copy?.details,
     ...info, ...describePerformance(info, midi) }
 }
 

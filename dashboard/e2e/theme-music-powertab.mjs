@@ -1,11 +1,19 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { join, parse } from 'node:path'
 import * as engine from '@coderline/alphatab'
 import { unzipSync } from 'fflate'
 import { powerTabFixture } from '../../tools/alphatex/test/powertab-fixture.mjs'
 import { scorePerformance } from '../../tools/alphatex/score-performance.mjs'
 import { midiSourcePattern } from '../../tools/alphatex/midi-source.mjs'
+import { isPowerTab, powerTabCopy } from '../../tools/alphatex/studio-web/score-formats.mjs'
+
+export function powerTabProject(name, source, firstBar) {
+  if (!isPowerTab(name)) return null
+  const { score, bytes, warnings } = powerTabCopy(engine, source, { firstBar })
+  const gpSource = { name: parse(name).name + '.gp', data: Buffer.from(bytes).toString('base64') }
+  return { score, details: { firstBar, warnings, gpSource } }
+}
 
 const file = (name, bytes) => ({ name, mimeType: 'application/octet-stream', buffer: Buffer.from(bytes) })
 const capo = 2, openB = 59, openE = 64

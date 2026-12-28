@@ -54,20 +54,20 @@ function summary({ pitches, positions, sample, staves, first, last, chords, keys
   return text
 }
 
-export function actions(area, key, title, prepare, apply) {
-  function run(save) {
-    let plan
-    try { plan = prepare() }
-    catch (error) {
-      output.textContent = error.message
-      output.classList.add('is-error')
-      output.hidden = false
-      return
-    }
-    if (save) return apply(plan.change)
-    output.textContent = summary(plan)
-    output.classList.remove('is-error')
+export function actions(area, key, title, prepare, apply, afterWrite) {
+  function rejected(error) {
+    output.textContent = error.message
+    output.classList.add('is-error')
     output.hidden = false
+  }
+  function run(save) {
+    try {
+      const plan = prepare()
+      if (save) return apply(plan.change, {}, afterWrite, rejected)
+      output.textContent = summary(plan)
+      output.classList.remove('is-error')
+      output.hidden = false
+    } catch (error) { rejected(error) }
   }
   const show = button(area, key + 'Preview', '미리 보기', () => run(false))
   show.setAttribute('aria-label', title + ' 미리 보기')

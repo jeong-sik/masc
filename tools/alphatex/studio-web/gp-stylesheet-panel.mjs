@@ -44,7 +44,8 @@ export function stylesheetPanel({ current, commit, applyStyle }) {
   const group = panel.querySelector('fieldset')
   const inputs = fields.map(field)
   const read = () => checkedStyle(Object.fromEntries(inputs.map(control => [control.key, control.value()])))
-  let base, reading = 0
+  let base, loading
+  const hasChanges = () => !!base && inputs.some(control => control.value() !== base[control.key])
   function report(message, error = false) {
     status.textContent = message
     status.classList.toggle('is-error', error)
@@ -66,7 +67,7 @@ export function stylesheetPanel({ current, commit, applyStyle }) {
     try {
       const saved = notationStyle(current().score)
       group.disabled = false
-      if (discard || !base || equal(base, read())) {
+      if (discard || !hasChanges() || equal(saved, read())) {
         base = saved
         show(saved)
         update()
@@ -83,9 +84,9 @@ export function stylesheetPanel({ current, commit, applyStyle }) {
   }
   for (const control of inputs) {
     apply.before(control.row)
-    control.input.onchange = () => { reading++; refresh() }
+    control.input.onchange = () => { loading = null; refresh() }
   }
-  reset.onclick = () => { reading++; refresh(true) }
+  reset.onclick = () => { loading = null; refresh(true) }
   at('save').onclick = () => {
     try {
       const json = JSON.stringify(read(), null, 2) + '\n'
@@ -97,23 +98,26 @@ export function stylesheetPanel({ current, commit, applyStyle }) {
     const selected = file.files[0]
     file.value = ''
     if (!selected) return
-    const request = ++reading, snapshot = current()
+    const request = { snapshot: current() }
+    loading = request
     try {
       if (selected.size > maxPresetBytes) throw new Error('64 KiB 이하의 악보 스타일 파일을 선택하세요.')
       const text = await selected.text()
-      if (request !== reading) return
-      if (current() !== snapshot) throw new Error('파일을 읽는 동안 악보가 바뀌었습니다. 스타일을 다시 열어 주세요.')
+      if (request !== loading) return
+      if (current() !== request.snapshot) throw new Error('파일을 읽는 동안 악보가 바뀌었습니다. 스타일을 다시 열어 주세요.')
       const proposal = checkedStyle(JSON.parse(text))
-      base = notationStyle(snapshot.score)
+      base = notationStyle(request.snapshot.score)
       show(proposal)
       update()
       if (apply.disabled) report('현재 악보와 같은 스타일입니다.')
     } catch (error) {
-      if (request === reading) report(error instanceof SyntaxError ? '스타일 파일의 JSON을 읽을 수 없습니다.' : error.message, true)
+      if (request === loading) report(error instanceof SyntaxError ? '스타일 파일의 JSON을 읽을 수 없습니다.' : error.message, true)
+    } finally {
+      if (request === loading) loading = null
     }
   }
   apply.onclick = () => {
-    reading++
+    loading = null
     if (!commit()) return
     refresh()
     if (apply.disabled || group.disabled) return
@@ -122,5 +126,9 @@ export function stylesheetPanel({ current, commit, applyStyle }) {
       report('악보 스타일을 적용했습니다.')
     }
   }
-  return () => refresh()
+  return {
+    draw: () => refresh(),
+    pending: () => !!loading || hasChanges(),
+    destroy() { loading = null },
+  }
 }

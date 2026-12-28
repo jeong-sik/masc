@@ -66,7 +66,7 @@ export function tuningPanel({ host, tree, score, pos, apply, instrument, preview
   const read = () => ({ tuning: selected().map(({ input }, i) => readString(input, i)), capo: capo.valueAsNumber,
     frets: frets.valueAsNumber, keep: keep.value, label: label.value })
   const retune = actions(tuning, 'retune', '조율 적용', () => planTuning(tree, score, pos, read()),
-    change => apply(change, {}, () => drafts.delete(pos.staff)))
+    apply, () => drafts.delete(pos.staff))
 
   function openPitch(input, index) {
     const last = integer(frets.valueAsNumber, 1, 127, '마지막 프렛')

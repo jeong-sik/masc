@@ -289,13 +289,15 @@ export function scoreScreen(ui, dialog, { engine, current, position, redraw, pla
       }
     }
     stylesheet ??= stylesheetPanel({ current, commit, applyStyle })
-    host.append(stylesheet())
+    host.append(stylesheet.draw())
     if (prior) el(prior)?.focus({ preventScroll: true })
     host.scrollTop = scroll
     controls.set(host.firstElementChild, { snapshot, state, track: pos.track, bar: pos.bar })
   }
   return {
     draw, handle, exitFocus, exitDesign, tracks, plan,
+    pending: () => stylesheet?.pending() ?? false,
+    destroy() { stylesheet?.destroy() },
     get concert() { return state.concert },
     get follow() { return state.follow },
   }

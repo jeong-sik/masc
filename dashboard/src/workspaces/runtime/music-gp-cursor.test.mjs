@@ -9,7 +9,7 @@ const parts = '\\track "One" \\instrument 25 :4 0.1 r r r | 0.2 r r r ' +
 
 // Provide deterministic note bounds to the real editor. music-gp-screen
 // separately exercises the engine's SVG bounds on mixed staves.
-function editor() {
+function editor(archiveZip = zip) {
   const host = document.createElement('section')
   document.body.append(host)
   const modal = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, 'showModal')
@@ -38,7 +38,7 @@ function editor() {
     return boxes
   })
   const bridge = { notationEngine: engine, signal: new AbortController().signal, drawScore }
-  const panel = showGpEditor(host, { bridge, zip, bytes: parts, title: 'Two', position: {}, saved() {}, closed })
+  const panel = showGpEditor(host, { bridge, zip: archiveZip, bytes: parts, title: 'Two', position: {}, saved() {}, closed })
   onTestFinished(() => {
     panel.destroy()
     host.remove()
@@ -102,6 +102,77 @@ it('applies a document style without a selected beat and never restores a stale 
   expect(ink()).toBe(!before)
   expect(style('hideDynamics').checked).toBe(!before)
   expect(view('numbers').checked).toBe(false)
+})
+
+it('keeps an unapplied style when closing from another panel is cancelled, and closes after reset', () => {
+  const { host, pick, panel, closed, tab } = editor()
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+  onTestFinished(() => confirm.mockRestore())
+  if (pick('inspector').hidden) pick('showInspector').click()
+  tab('view')
+  const control = key => host.querySelector('[data-gp-style="' + key + '"]')
+  host.querySelector('.ms-gp-stylesheet').open = true
+  const original = control('hideDynamics').checked
+  expect(panel.dirty()).toBe(false)
+  control('hideDynamics').click()
+  expect(panel.dirty()).toBe(true)
+  tab('effects')
+  expect(control('hideDynamics')).toBeNull()
+  pick('close').click()
+  expect(confirm).toHaveBeenCalledOnce()
+  expect(closed).not.toHaveBeenCalled()
+  expect(panel.dirty()).toBe(true)
+  tab('view')
+  expect(control('hideDynamics').checked).toBe(!original)
+  expect(pick('undo').disabled).toBe(true)
+  control('reset').click()
+  expect(control('hideDynamics').checked).toBe(original)
+  expect(panel.dirty()).toBe(false)
+  pick('close').click()
+  expect(confirm).toHaveBeenCalledOnce()
+  expect(closed).toHaveBeenCalledOnce()
+})
+
+it('keeps tuning inputs and undo history when reopening a proposed GP fails, then retries in place', () => {
+  let corrupt = false
+  const { host, pick, panel, tab, drawScore, fret } = editor({
+    ...zip, zipSync(files, options) {
+      return corrupt ? zip.zipSync({ ...files, 'Content/score.gpif': zip.strToU8('<GPIF>') }, options)
+        : zip.zipSync(files, options)
+    },
+  })
+  if (pick('inspector').hidden) pick('showInspector').click()
+  tab('transpose')
+  const field = () => host.querySelector('[data-gp-field=tuningLabel]')
+  const input = field(), submit = host.querySelector('[data-gp-action=retune]')
+  const output = input.form.querySelector('output')
+  const original = fret(), drawings = drawScore.mock.calls.length
+  input.value = 'Stage setup'
+  input.dispatchEvent(new Event('input', { bubbles: true }))
+  host.querySelector('[data-gp-action=retunePreview]').click()
+  expect(output.hidden).toBe(false)
+  expect(output.classList.contains('is-error')).toBe(false)
+  corrupt = true
+  submit.focus()
+  submit.click()
+  expect(field()).toBe(input)
+  expect(document.activeElement).toBe(submit)
+  expect(input.value).toBe('Stage setup')
+  expect(output.classList.contains('is-error')).toBe(true)
+  expect(output.hidden).toBe(false)
+  expect(output.textContent).toBe(pick('message').textContent)
+  expect(drawScore).toHaveBeenCalledTimes(drawings)
+  expect(fret()).toBe(original)
+  expect(pick('undo').disabled).toBe(true)
+  expect(panel.dirty()).toBe(true)
+  corrupt = false
+  submit.click()
+  expect(field().value).toBe('Stage setup')
+  expect(pick('undo').disabled).toBe(false)
+  pick('undo').click()
+  expect(field().value).not.toBe('Stage setup')
+  expect(panel.dirty()).toBe(false)
+  expect(fret()).toBe(original)
 })
 
 it('reuses mixer controls between beats, clears the grid and curve together and permits a direct mute', () => {

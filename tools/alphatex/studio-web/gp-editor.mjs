@@ -324,11 +324,11 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     select({ unit, bar: pos.bar, beat: pos.beat, selected: pos.selected, ...move })
     focusPaper()
   }
-  function apply(change, move = {}, afterWrite) {
+  function apply(change, move = {}, afterWrite, rejected) {
     return commit(() => {
       archive.edit(change)
       afterWrite?.()
-    }, move)
+    }, move, 'selection', rejected)
   }
   // A temporary screen filter can hide the very notation just enabled.
   // Return to the saved view on that change, including undo and redo.
@@ -343,7 +343,7 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     }
     select(move, { redraw: previous.score !== next.score, reveal: !liveMix })
   }
-  function commit(write, move = {}, target = 'selection') {
+  function commit(write, move = {}, target = 'selection', rejected) {
     if (pending || target === 'selection' && !selected()) return false
     const liveMix = target === 'mix'
     const before = archive.current
@@ -362,7 +362,10 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     } catch (error) {
       if (liveMix && archive.current === before) report(error.message, true)
       else fail(error)
-      inspect()
+      // A rejected copy never replaced the score. Keep the form, focus
+      // and its typed values when the caller can display the error there.
+      if (rejected && archive.current === before) rejected(error)
+      else inspect()
       return false
     }
   }
@@ -482,13 +485,14 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     rehearsal.destroy()
     waveExport?.destroy()
     printing?.destroy()
+    screen.destroy()
     surface.destroy()
     dialog.remove()
     closed()
   }
   function hasDrafts() {
     const { tree } = archive.current
-    return pendingTuning(ui.tools, tree) || pendingLyrics(ui.tools, tree) || pendingDiagrams(ui.tools, tree) ||
+    return screen.pending() || pendingTuning(ui.tools, tree) || pendingLyrics(ui.tools, tree) || pendingDiagrams(ui.tools, tree) ||
       pendingPerformance(ui.tools, tree) || pendingDrumMix(ui.tools, tree) || pendingInterpretation(ui.tools, tree)
   }
   function leave() {

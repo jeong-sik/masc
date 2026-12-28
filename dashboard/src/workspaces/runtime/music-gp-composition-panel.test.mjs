@@ -112,6 +112,60 @@ it('selects the heard beats for a swing comparison but edits the full written me
   expect(Array.from(archive.current.bytes)).toEqual(Array.from(accepted))
 })
 
+it('compares the selected beats, hears a custom octave, then stages a choice for the full bar', async () => {
+  const archive = open(String.raw`\track "Lead" \instrument 25 :4 0.1 2.1 3.1 r | :1 r
+    \track "Other" \instrument 25 :1 0.6 | :1 r`)
+  const original = archive.current
+  const { host, field, update, command, player, setHarmony, apply, fail } = mount(archive)
+  const find = name => host.querySelector('[data-find="' + name + '"]')
+  const choose = (name, value) => {
+    find(name).value = value
+    find(name).dispatchEvent(new Event('change'))
+  }
+  update(pair)
+  const before = field('draft').textContent
+  for (const [key, text] of [['chord', 'Cmaj7'], ['label', 'A']]) {
+    field(key).value = text
+    field(key).dispatchEvent(new Event('input', { bubbles: true }))
+  }
+  field('find').open = true
+  await vi.waitFor(() => expect(find('matches').options.length).toBeGreaterThan(0))
+  choose('tonic', 'C')
+  const major = [...find('matches').options].find(row => row.textContent.endsWith(' · C major'))
+  choose('matches', major.value)
+  expect(find('summary').textContent).toContain('2/3')
+  expect(find('outside').textContent).toContain('F# 1회')
+  expect(field('write').disabled).toBe(true)
+  expect(field('apply').disabled).toBe(true)
+  choose('part', 'track')
+  choose('matches', [...find('matches').options].find(row => row.textContent.endsWith(' · C major')).value)
+  expect(find('summary').textContent).toContain('1/2')
+  host.querySelector('[data-degree="#4"]').click()
+  expect(find('summary').textContent).toContain('2/2')
+  expect(field('detected').textContent).toContain('1 2 3 4 #4 5 6 7')
+  expect(field('draft').textContent).toBe(before)
+  find('listen').click()
+  const audition = player.play.mock.lastCall[0]
+  const result = midiSourcePattern(importMidiSource(await audition()))
+  expect(result.notes.map(n => n.pitch)).toEqual([60, 62, 64, 65, 66, 67, 69, 71, 72])
+  expect(result.notes.every((n, i) => n.start === i * 480 && n.duration === 480)).toBe(true)
+  expect(command).not.toHaveBeenCalled()
+  expect(apply).not.toHaveBeenCalled()
+  expect(setHarmony).not.toHaveBeenCalled()
+  find('use').click()
+  expect(field('find').open).toBe(false)
+  expect(field('apply').disabled).toBe(false)
+  expect(setHarmony).not.toHaveBeenCalled()
+  field('apply').form.dispatchEvent(new Event('submit', { cancelable: true }))
+  expect(setHarmony).toHaveBeenCalledWith({ first: 0, last: 0 },
+    { tonic: 'C', scale: '1 2 3 4 #4 5 6 7', chord: 'Cmaj7', label: 'A' })
+  update({ ...at, bar: 1 })
+  await expect(audition()).rejects.toThrow(/악보가 바뀌/)
+  expect(field('scale').querySelector('[data-formula]')).toBeNull()
+  expect(archive.current).toBe(original)
+  expect(fail).not.toHaveBeenCalled()
+})
+
 it('keeps an idea out of the next beat of this measure, even for a single beat at the end of a project', () => {
   const archive = open(':4 0.1 r r r')
   const pos = { ...pair, anchorBeat: 0 }

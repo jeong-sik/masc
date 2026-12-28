@@ -26,7 +26,7 @@ afterEach(() => { close?.(); close = undefined; document.body.replaceChildren();
 
 interface Performance {
   ticks: number
-  notes: { id: string; port: number; channel: number; pitch: number; velocity: number }[]
+  notes: { id: string; start: number; port: number; channel: number; pitch: number; velocity: number }[]
   events: { id?: string; kind: string; port: number; bytes: number[] }[]
 }
 
@@ -267,6 +267,32 @@ it.each(['Enter', 'r'])('continues on the selected TAB string after %s even if a
     op: 'save', sheet: expect.objectContaining({ staves: [{ id: part.id, instrument,
       positions: [...positions, { id: expect.any(String), string: 2 }] }] }),
   })))
+})
+
+it('plays the chosen scale on the active Studio track without changing its MIDI or sections', async () => {
+  const midi = midiSourceFromTracks([[{ tick: 0, kind: 'meta', type: 0x2f, data: [] }]], { ppq: 480 })
+  const part = { name: 'Lead', id: 'lead', channel: 0, program: 27, notes: [
+    { id: 'a', tick: 0, pitch: 66, velocity: 90, duration: 240 },
+  ] }
+  const sheet = { endTick: 1920, clock: null, staves: [], sections: [
+    { startTick: 0, endTick: 1920, tonic: 'C', scale: '1 3 5 b7', chord: null },
+  ] }
+  const { host, field, files } = await studio({ id: 'scale', title: 'Intervals', revision: 'r1', kind: 'phrase',
+    midi, ...describePerformance({ kind: 'phrase', sheet }, midi), tracks: [], parts: [part], sheet }, 'Lead')
+  field('scoreView').click()
+  host.querySelector<HTMLDetailsElement>('.ms-composition')!.open = true
+  const finder = host.querySelector<HTMLDetailsElement>('[data-compose=find]')!
+  finder.open = true
+  await vi.waitFor(() => expect(finder.querySelector('[data-find=summary]')!.textContent).toContain('1 3 5 b7'))
+  finder.querySelector<HTMLButtonElement>('[data-find=listen]')!.click()
+  await vi.waitFor(() => expect(files.length).toBe(1))
+  expect(files[0]!.notes.map(note => note.pitch % 12)).toEqual([0, 4, 7, 10, 0])
+  expect(files[0]!.notes.map(note => note.start)).toEqual([0, 240, 480, 720, 960])
+  expect(soundOf(files[0]!).program).toBe(27)
+  finder.querySelector<HTMLButtonElement>('[data-find=close]')!.click()
+  expect(field('save').disabled).toBe(true)
+  expect(part.notes.map(n => n.pitch)).toEqual([66])
+  expect(sheet.sections[0]!.scale).toBe('1 3 5 b7')
 })
 
 it('auditions the next note with its lead-in before committing it at the next bar line', async () => {

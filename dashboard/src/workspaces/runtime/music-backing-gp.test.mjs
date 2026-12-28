@@ -170,7 +170,7 @@ it('adds the GP8 audio lane to a GP7 copy while retaining the container and priv
   expect(textOf(open(old).current.tree.root, 'GPVersion')).toBe('7.5.0')
 })
 
-it('rejects unrepresentable native points without changing the extracted audio', () => {
+it('reads a native point inside a measure and rejects invalid visits without changing the extracted audio', () => {
   const { source, options, bars } = fixture(), score = raw(source)
   score.backingTrack = new engine.model.BackingTrack()
   score.backingTrack.rawAudioFile = options.bytes
@@ -178,7 +178,10 @@ it('rejects unrepresentable native points without changing the extracted audio',
   const later = { ...first, barIndex: 1, millisecondOffset: 1000 }
   score.applyFlatSyncPoints([first, { ...later, barPosition: 0.25 }])
   const midBar = raw(write(score))
-  expect(() => embeddedBacking(midBar, bars)).toThrow(/첫 박/)
+  const { markers } = embeddedBacking(midBar, bars)
+  expect(markers).toEqual([{ bar: 1, seconds: 0 }, { bar: 2, position: 0.25, seconds: 1 }])
+  expect(alignmentOf({ timing: { bars }, maxTick: bars.at(-1).end }, markers, 2))
+    .toEqual([{ tick: 0, seconds: 0 }, { tick: 1200, seconds: 1 }])
   const download = embeddedAudio(midBar)
   expect(download.name).toBe('backing-track.wav')
   expect(download.bytes).toEqual(options.bytes)
@@ -196,11 +199,55 @@ it('rejects unrepresentable native points without changing the extracted audio',
   expect(score.backingTrack.rawAudioFile).toEqual(pulse())
 })
 
+it('keeps multiple points on one visit distinct from points on later visits to the same bar', () => {
+  const { source, options, bars } = fixture()
+  const before = source.slice()
+  const markers = [
+    { bar: 1, seconds: -0.25 },
+    { bar: 1, position: 0.25, seconds: 0 },
+    { bar: 1, position: 0.5, seconds: 0.25 },
+    { bar: 2, position: 0.25, seconds: 0.5 },
+    { bar: 3, position: 0.75, seconds: 1 },
+    { bar: 4, position: 0.25, seconds: 1.25 },
+    { bar: 5, seconds: 1.5 },
+  ]
+  const copy = embedBacking(source, { ...options, markers })
+  const restored = embeddedBacking(raw(copy), bars)
+  expect(restored.markers).toEqual(markers)
+  expect(restored.bytes).toEqual(options.bytes)
+  expect(source).toEqual(before)
+  const points = alignmentOf({ timing: { bars }, maxTick: bars.at(-1).end }, restored.markers, 2)
+  expect(points.map(point => point.tick)).toEqual([0, 240, 480, 1200, 2640, 3120, 3840])
+  const master = raw(copy).masterBars[0]
+  expect(master.syncPoints.map(point => [point.syncPointValue.barOccurence, point.ratioPosition]))
+    .toEqual([[0, 0], [0, 0.25], [0, 0.5], [1, 0.75]])
+})
+
+it('converts the actual pickup fraction to full meter time and rejects a point past the pickup', () => {
+  const { options } = fixture()
+  const song = open('\\track "Part" \\instrument 25 \\ac \\ts 4 4 :4 0.1 0.1 | :1 0.1')
+  const { bars } = song.performance()
+  expect(bars[0].end).toBe(1920)
+  const markers = [{ bar: 1, seconds: 0 }, { bar: 1, position: 0.5, seconds: 0.5 }, { bar: 2, seconds: 1 }]
+  const copy = embedBacking(song.current.bytes, { ...options, markers, bars })
+  const saved = raw(copy)
+  expect(saved.masterBars[0].syncPoints[1].ratioPosition).toBe(0.25)
+  expect(embeddedBacking(saved, bars).markers).toEqual(markers)
+  saved.masterBars[0].syncPoints[1].ratioPosition = 0.625
+  expect(() => embeddedBacking(saved, bars)).toThrow(/위치/)
+})
+
 it('refuses missing starts, reversed points, collapsed GP frames and a stale performance before saving', () => {
   const { source, options, markers, bars } = fixture()
   const first = { bar: 1, seconds: 0 }
   const changes = [
     { markers: [] }, { markers: markers.slice(1) }, { markers: [first, first] },
+    { markers: [{ ...first, position: 0.5 }] },
+    ...[-0.01, 0.00001, 0.99999, 1, NaN, null, '0.5'].map(position => ({
+      markers: [first, { bar: 1, position, seconds: 1 }],
+    })),
+    { markers: [first, { bar: 1, position: 0.5, seconds: 0.2 }, { bar: 1, position: 0.50001, seconds: 0.3 }] },
+    { markers: [first, { bar: 1, position: 0.5, seconds: 0.2 }, { bar: 1, position: 0.75, seconds: 0.200001 }] },
     { markers: [{ bar: 1, seconds: -1000000 }] },
     { markers: [first, { bar: 6, seconds: 1 }] }, { markers: [first, { bar: 2, seconds: 0.000001 }] },
     { markers: [first, { bar: 2, seconds: Infinity }] }, { markers: [markers[0], { bar: 2, seconds: -0.01 }] },

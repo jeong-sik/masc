@@ -24,49 +24,68 @@ let read (value : Yojson.Safe.t) =
        | _ -> bad)
   | _ -> bad
 
-let choices (draft : Patchbay_toml.patch_doc) (changes : Patchbay_cable_changes.t) =
+(* The chooser and the run resolve a port through the same catalogue rules.
+   At run time the catalogue is fresh, so a revoked recipient stays hidden.
+   Never send the event or the schedule's recipient to the browser. *)
+type choice = {
+  context : string;
+  build : t -> (Producer.t, string) result;
+}
+
+let choice (catalog : Plan.catalog) (source : FC.out_jack) =
+  let* () = Plan.require_source catalog source in
+  let invalid = Error "Choose a concrete event and its required inputs." in
+  let fixed signal =
+    Ok {context = "fixed"; build = function
+      | {actor = None; goal = None; _} -> Ok signal
+      | _ -> invalid}
+  in
+  match Producer.example source with
+  | None -> invalid
+  | Some (Fixed signal) -> fixed signal
+  | Some (For_schedule make) ->
+      (match Option.bind (FC.schedule_id_of_module_addr source.owner)
+               (fun id -> Option.join (List.assoc_opt id catalog.schedules)) with
+       | Some keeper_name when Option.is_some (catalog.at (FC.Mod_keeper keeper_name)) ->
+           fixed (make ~keeper_name)
+       | _ -> Error "The schedule has no available recipient.")
+  | Some (For_task make) ->
+      Ok {context = "task"; build = fun {actor; goal; _} -> Ok (make ~actor ~goal)}
+  | Some (For_goal make) ->
+      Ok {context = "goal"; build = function
+        | {actor = None; goal = Some goal_id; _} -> Ok (make ~goal_id)
+        | _ -> invalid}
+  | Some (For_check make) ->
+      Ok {context = "check"; build = function
+        | {actor = Some keeper_name; goal = None; _} -> Ok (make ~keeper_name)
+        | _ -> invalid}
+
+let choices ~catalog (draft : Patchbay_toml.patch_doc) (changes : Patchbay_cable_changes.t) =
   let module Seen = Set.Make (String) in
   let collect (seen, rows) (c : Patchbay_signal.cable) =
     let address = FC.out_jack_to_string c.from_jack in
     if Seen.mem address seen then seen, rows
     else
       let seen = Seen.add address seen in
-      match Producer.example c.from_jack with
-      | None -> seen, rows
-      | Some example ->
-          let context = match example with
-            | Fixed _ | For_schedule _ -> "fixed"
-            | For_task _ -> "task"
-            | For_goal _ -> "goal"
-            | For_check _ -> "check"
-          in
+      match choice catalog c.from_jack with
+      | Error _ -> seen, rows
+      | Ok {context; _} ->
           seen, `Assoc ["from", `String address; "context", `String context] :: rows
   in
+  (* A removed source is useful for checking that it no longer delivers. *)
   let _, rows = List.fold_left collect (Seen.empty, []) (draft.cables @ changes.removed) in
   `List (List.rev rows)
 
-let event (catalog : Plan.catalog) {source; actor; goal} =
-  let* () = Plan.require_source catalog source in
+let event (catalog : Plan.catalog) input =
+  let* example = choice catalog input.source in
   let visible = function
     | None -> Ok ()
     | Some address when Option.is_some (catalog.at address) -> Ok ()
     | Some _ -> Error "Choose an available Keeper or Goal."
   in
-  let* () = visible (Option.map (fun name -> FC.Mod_keeper name) actor) in
-  let* () = visible (Option.map (fun id -> FC.Mod_goal (Specific_goal id)) goal) in
-  match Producer.example source, actor, goal with
-  | Some (Fixed event), None, None -> Ok event
-  | Some (For_task make), _, _ -> Ok (make ~actor ~goal)
-  | Some (For_goal make), None, Some goal_id -> Ok (make ~goal_id)
-  | Some (For_check make), Some keeper_name, None -> Ok (make ~keeper_name)
-  | Some (For_schedule make), None, None ->
-      (match Option.bind (FC.schedule_id_of_module_addr source.owner)
-               (fun id -> Option.join (List.assoc_opt id catalog.schedules)) with
-       | Some keeper_name when Option.is_some (catalog.at (FC.Mod_keeper keeper_name)) ->
-           Ok (make ~keeper_name)
-       | _ -> Error "The schedule has no available recipient.")
-  | (Some (Fixed _ | For_goal _ | For_check _ | For_schedule _) | None), _, _ ->
-      Error "Choose a concrete event and its required inputs."
+  let* () = visible (Option.map (fun name -> FC.Mod_keeper name) input.actor) in
+  let* () = visible (Option.map (fun id -> FC.Mod_goal (Specific_goal id)) input.goal) in
+  example.build input
 
 let projected (decision : Engine.dispatched_effect) =
   let kind = match decision with

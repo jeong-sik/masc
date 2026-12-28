@@ -191,7 +191,7 @@ let with_draft ~base_path ~current ~patch_id ~expected_revision ~draft_toml deci
     in
     match answer with
     | `Turn (Plan.Replied message) -> Ok ["kind", `String "reply"; "message", `String message]
-    | `Turn (Plan.Proposed {proposal = {draft; changes; since_previous; explanation; evidence}; note}) ->
+    | `Turn (Plan.Proposed {proposal = {draft; changes; since_previous; explanation; evidence}; note; catalog}) ->
         let* _, fields = checked_fields draft changes in
         let since_previous = match since_previous with
           | None -> `Null
@@ -200,7 +200,7 @@ let with_draft ~base_path ~current ~patch_id ~expected_revision ~draft_toml deci
         Ok (["kind", `String "proposed"; "explanation", `String explanation;
              "note", (match note with None -> `Null | Some note -> `String note);
              "evidence", Server_patch_plan_sources.to_json evidence;
-             "examples", Sample.choices draft changes;
+             "examples", Sample.choices ~catalog draft changes;
              "since_previous", since_previous] @ fields)
     | `Selection (draft, changes, sample) ->
         let* activation, fields = checked_fields draft changes in

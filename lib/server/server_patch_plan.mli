@@ -1,6 +1,13 @@
 (** A model may inspect the caller's catalogue and propose a change of
     connections. It has no save, enable, roster or instruction operation. *)
 
+type catalog = {
+  index : Yojson.Safe.t;
+  schedules : (string * string option) list;
+  finished_goals : Patchbay_first_class.module_addr list;
+  at : Patchbay_first_class.module_addr -> Patchbay_offered_in_jacks.jacks option;
+}
+
 type proposal = {
   draft : Patchbay_toml.patch_doc;
   changes : Patchbay_cable_changes.t;
@@ -12,8 +19,9 @@ type proposal = {
 }
 
 type answer =
-  | Proposed of { proposal : proposal; note : string option }
-      (** A final explanation or question can qualify a partial proposal. *)
+  | Proposed of { proposal : proposal; note : string option; catalog : catalog }
+      (** [catalog] is the last validation snapshot, for deriving available
+          event examples only. It is never returned to the browser. *)
   | Replied of string
 
 type exchange = { request : string; answer : string }
@@ -23,13 +31,6 @@ type exchange = { request : string; answer : string }
 type edit
 
 val start : Patchbay_toml.patch_doc -> edit
-
-type catalog = {
-  index : Yojson.Safe.t;
-  schedules : (string * string option) list;
-  finished_goals : Patchbay_first_class.module_addr list;
-  at : Patchbay_first_class.module_addr -> Patchbay_offered_in_jacks.jacks option;
-}
 
 val require_source : catalog -> Patchbay_first_class.out_jack -> (unit, string) result
 (** The same visible and actively produced output for proposing and previewing. *)

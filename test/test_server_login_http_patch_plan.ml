@@ -510,7 +510,39 @@ let schedule_targets () =
   in
   let initial = get_ok (P.parse_toml ~id:patch_id draft) in
   match get_ok (Plan.ask ~read ~check:Result.ok ~turn ~plan:instruction (Plan.start initial)) with
-  | Plan.Proposed _ -> ()
+  | Plan.Proposed {proposal; catalog; _} ->
+      let module Sample = Server_patch_plan_sample in
+      let module Changes = Patchbay_cable_changes in
+      let source = "schedule:digest.out.tick" in
+      let sample = get_ok (Sample.read (`Assoc
+          ["from", `String source; "actor", `Null; "goal_id", `Null])) in
+      let available catalog draft changes =
+        Sample.choices ~catalog draft changes |> U.to_list
+        |> List.map (fun row -> U.member "from" row |> U.to_string)
+      in
+      let check = Alcotest.(check (list string)) in
+      check "a visible schedule is testable" [source]
+        (available catalog proposal.draft proposal.changes);
+      let removal = Changes.between ~before:proposal.draft.cables ~after:[] in
+      check "can test that removing the last connection stops delivery" [source]
+        (available catalog initial removal);
+      let recipient catalog =
+        match get_ok (Sample.event catalog sample) with
+        | Patchbay_producer.Schedule_due {keeper_name; _} -> keeper_name
+        | _ -> Alcotest.fail "expected the schedule's event"
+      in
+      Alcotest.(check string) "use the scheduled Keeper" "alice" (recipient catalog);
+      Alcotest.(check string) "resolve a reassigned schedule at trial time" "bob"
+        (recipient {catalog with schedules = ["digest", Some "bob"]});
+      List.iter (fun unavailable ->
+        check "no untestable choice" [] (available unavailable proposal.draft proposal.changes);
+        check "removed sources must still be available" [] (available unavailable initial removal);
+        Alcotest.(check bool) "a stale picker cannot bypass the check" true
+          (Result.is_error (Sample.event unavailable sample)))
+        [{catalog with schedules = []};
+         {catalog with schedules = ["digest", None]};
+         {catalog with schedules = ["digest", Some "hidden"]};
+         {catalog with at = (fun addr -> if F.equal_module_addr addr schedule then None else at addr)}]
   | Replied _ -> Alcotest.fail "expected the repaired proposal"
 
 let proposal () =

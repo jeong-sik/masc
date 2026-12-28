@@ -74,6 +74,7 @@ function checkedEdit(
     return declared.size === ids.length && ids.length === cables.length && cables.every((cable) => declared.has(cable.id))
   }
   if (base.id !== projected.id || !unchanged || base.enabled !== projected.enabled
+    || (projected.enabled && proposal.activationBlocked !== null)
     || before.size !== base.cables.length || after.size !== projected.cables.length
     || !matches(proposal.added, added) || !matches(proposal.removed, removed)
     || (added.length === 0 && removed.length === 0)) {
@@ -90,9 +91,11 @@ function applyChanges(base: PatchbayPatch, added: readonly PatchbayCable[], remo
   return { ...next, toml: renderPatchToml(next) }
 }
 
-export function selectedDraft(plan: CheckedPlan, selected: ReadonlySet<string>): PatchbayPatch {
+export function selectedDraft(plan: CheckedPlan, selected: ReadonlySet<string>) {
   const keep = (cable: PatchbayCable) => selected.has(cable.id)
-  return applyChanges(plan.base, plan.added.filter(keep), plan.removed.filter(keep))
+  const added = plan.added.filter(keep)
+  const removed = plan.removed.filter(keep)
+  return { added, removed, patch: applyChanges(plan.base, added, removed) }
 }
 
 /** Server-issued references name positions in the person's messages.

@@ -124,10 +124,15 @@ describe('planning a patch', () => {
     const sheet = within(view.getByRole('dialog'))
     fireEvent.click(sheet.getByRole('button', { name: '전체 해제' }))
     expect(sheet.getByRole('button', { name: '선택 검사' })).toHaveProperty('disabled', true)
+    expect(sheet.getByRole('button', { name: '사건 시험' })).toHaveProperty('disabled', true)
     fireEvent.click(sheet.getByRole('checkbox', { name: /작업 완료/ }))
+    fireEvent.click(sheet.getByRole('button', { name: '사건 시험' }))
+    expect(review).not.toHaveBeenCalled()
+    expect(sheet.getByRole('button', { name: '시험하기' })).toHaveProperty('disabled', true)
+    expect(sheet.getByRole('option', { name: /작업 제출.*직접 연결 없음/ })).toHaveProperty('value', cable.fromJack)
     fireEvent.change(sheet.getByLabelText('시험할 사건'), { target: { value: done.fromJack } })
     expect(sheet.queryByRole('button', { name: '초안에 반영' })).toBeNull()
-    await act(async () => { fireEvent.click(sheet.getByRole('button', { name: '사건 시험' })) })
+    await act(async () => { fireEvent.click(sheet.getByRole('button', { name: '시험하기' })) })
     expect(review).toHaveBeenCalledExactlyOnceWith(signed.accountId, {
       patchId: 'work', draftToml: renderPatchToml(saved), selectionToml: single,
       runtimeId: runtime.id, expectedRevision: saved.revision,
@@ -182,7 +187,7 @@ describe('planning a patch', () => {
     const view = render(h(PatchPlanAction, props))
     await begin(view, [requestLine.text, omitted.text].join('\n'))
     fireEvent.click(view.getByRole('button', { name: /계획 대조/ }))
-    fireEvent.click(view.getByText(/선택한 변경에 인용되지/))
+    fireEvent.click(view.getByText(/인용 안 된 원문/))
     fireEvent.click(view.getByRole('button', { name: '수정 요청에 담기' }))
     expect(view.getByLabelText('답변 또는 수정 요청')).toHaveProperty('value', omitted.text)
     expect(view.getByRole('button', { name: '초안에 반영' })).toHaveProperty('disabled', true)
@@ -207,13 +212,85 @@ describe('planning a patch', () => {
       }))
       await begin(view)
       fireEvent.click(view.getByRole('button', { name: /계획 대조/ }))
+      fireEvent.click(view.getByRole('button', { name: '사건 시험' }))
       fireEvent.change(view.getByLabelText('시험할 사건'), { target: { value: cable.fromJack } })
-      await act(async () => { fireEvent.click(view.getByRole('button', { name: '사건 시험' })) })
+      await act(async () => { fireEvent.click(view.getByRole('button', { name: '시험하기' })) })
       expect(view.getByRole('alert')).toBeTruthy()
       expect(view.queryByRole('button', { name: '초안에 반영' })).toBeNull()
+      fireEvent.click(view.getByRole('button', { name: '다시 선택' }))
       expect(view.getByRole('checkbox')).toHaveProperty('checked', true)
       expect(props.apply).not.toHaveBeenCalled()
     })
+
+  it('keeps conditions when repeating a trial but never sends them in a plain check', async () => {
+    const props = inputs()
+    const review = vi.fn<PatchPlanner['review']>(async (_, request) => ok({
+      ...proposal, sample: request.sample && { ...request.sample, effects: [] },
+    }))
+    const view = render(h(PatchPlanAction, { ...props, planner: { ...props.planner, review } }))
+    await begin(view)
+    const click = (name: string | RegExp) => fireEvent.click(view.getByRole('button', { name }))
+    click(/계획 대조/)
+    click('사건 시험')
+    fireEvent.change(view.getByLabelText('시험할 사건'), { target: { value: cable.fromJack } })
+    fireEvent.change(view.getByLabelText('행위자'), { target: { value: 'review' } })
+    await act(async () => { click('시험하기') })
+    expect(review.mock.calls[0]?.[1].sample).toEqual({ from: cable.fromJack, actor: 'review', goalId: null })
+    click('다른 사건')
+    expect(view.getByLabelText('행위자')).toHaveProperty('value', 'review')
+    expect(view.queryByRole('button', { name: '초안에 반영' })).toBeNull()
+    click('다시 선택')
+    expect(review).toHaveBeenCalledTimes(1)
+    await act(async () => { click('선택 검사') })
+    expect(review.mock.calls[1]?.[1]).toEqual({ ...review.mock.calls[0]?.[1], sample: null })
+    expect(view.queryByRole('region', { name: '가상 사건 결과' })).toBeNull()
+    expect(props.planner.ask).toHaveBeenCalledTimes(1)
+    expect(props.apply).not.toHaveBeenCalled()
+  })
+
+  it('distinguishes a trial blocked at activation from one with no deliveries', async () => {
+    const props = inputs()
+    const review = vi.fn<PatchPlanner['review']>(async () => ok({
+      ...proposal, activationBlocked: 'activation unavailable', sample: null,
+    }))
+    const view = render(h(PatchPlanAction, { ...props, planner: { ...props.planner, review } }))
+    await begin(view)
+    fireEvent.click(view.getByRole('button', { name: /계획 대조/ }))
+    fireEvent.click(view.getByRole('button', { name: '사건 시험' }))
+    fireEvent.change(view.getByLabelText('시험할 사건'), { target: { value: cable.fromJack } })
+    await act(async () => { fireEvent.click(view.getByRole('button', { name: '시험하기' })) })
+    expect(review.mock.calls[0]?.[1].sample?.from).toBe(cable.fromJack)
+    expect(view.getByRole('alert').textContent).toContain('activation unavailable')
+    expect(view.queryByRole('region', { name: '가상 사건 결과' })).toBeNull()
+    expect(view.queryByRole('button', { name: '다른 사건' })).toBeNull()
+    expect(props.apply).not.toHaveBeenCalled()
+    fireEvent.click(view.getByRole('button', { name: '초안에 반영' }))
+    expect(props.apply).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ enabled: false, cables: [cable] }))
+  })
+
+  it('discards a late trial if the writer has returned to the connection list', async () => {
+    const props = inputs()
+    let finish!: (answer: ReviewedSelection) => void
+    const pending = new Promise<ReviewedSelection>(resolve => { finish = resolve })
+    const review = vi.fn<PatchPlanner['review']>(async () => ok(await pending))
+    const view = render(h(PatchPlanAction, { ...props, planner: { ...props.planner, review } }))
+    await begin(view)
+    fireEvent.click(view.getByRole('button', { name: /계획 대조/ }))
+    fireEvent.click(view.getByRole('button', { name: '사건 시험' }))
+    fireEvent.change(view.getByLabelText('시험할 사건'), { target: { value: cable.fromJack } })
+    fireEvent.click(view.getByRole('button', { name: '시험하기' }))
+    fireEvent.click(view.getByRole('button', { name: '다시 선택' }))
+    expect(review.mock.calls[0]?.[2].aborted).toBe(true)
+    fireEvent.click(view.getByRole('checkbox'))
+    await act(async () => {
+      finish({ ...proposal, sample: { from: cable.fromJack, actor: null, goalId: null, effects: [] } })
+      await pending
+    })
+    expect(view.getByRole('checkbox')).toHaveProperty('checked', false)
+    expect(view.queryByRole('button', { name: '초안에 반영' })).toBeNull()
+    expect(props.view).toHaveBeenCalledTimes(1)
+    expect(props.apply).not.toHaveBeenCalled()
+  })
 
   it('aborts a pending selection when the stored revision changes', async () => {
     const props = inputs()
@@ -798,6 +875,8 @@ describe('planning a patch', () => {
     })
     expect(answer.ok && answer.value.patch.editBase).toBe(origin.editBase)
     expect(reviewedConnections(origin, { ...candidate, enabled: true }, proposal).ok).toBe(false)
+    expect(reviewedConnections({ ...saved, enabled: true }, { ...candidate, enabled: true },
+      { ...proposal, activationBlocked: 'conflict' }).ok).toBe(false)
     expect(reviewedConnections(origin, candidate, { ...proposal, added: ['elsewhere'] }).ok).toBe(false)
     const extra = { ...cable, id: 'different', gate: 'approval_clear' }
     expect(reviewedConnections(candidate,

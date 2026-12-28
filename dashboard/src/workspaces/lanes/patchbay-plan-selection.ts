@@ -76,13 +76,20 @@ function TrialResult({ checked, groups }: {
   `
 }
 
+type Step =
+  | { page: 'choose' }
+  | { page: 'trial'; selection: ReturnType<typeof selectedDraft> }
+  | { page: 'result'; checked: CheckedSelection; requested: PlanSample | null }
+
 export function PlanSelection(props: SelectionProps) {
   const { plan, keepers, goals, groups, problem } = props
   const [selected, select] = useState(() => new Set(plan.sources.keys()))
   const [from, pick] = useState('')
   const [actor, setActor] = useState('')
   const [goal, setGoal] = useState('')
-  const [checked, confirm] = useState<CheckedSelection | null>(null)
+  const [step, move] = useState<Step>({ page: 'choose' })
+  const checked = step.page === 'result' ? step.checked : null
+  const trial = step.page === 'trial'
   const [error, report] = useState<string | null>(null)
   const content = useRef<HTMLDivElement>(null)
   const { run, drop, loading } = useLatestRead()
@@ -90,19 +97,20 @@ export function PlanSelection(props: SelectionProps) {
   useEffect(() => {
     if (problem !== null) {
       drop()
-      confirm(null)
+      move({ page: 'choose' })
     }
   }, [drop, problem])
   useEffect(() => {
     if (!content.current) return
     content.current.scrollTop = 0
     content.current.focus({ preventScroll: true })
-  }, [checked])
+  }, [step])
 
-  const chosen = plan.examples.find(choice => choice.from === from)
+  const direct = new Set<string>(step.page === 'trial' ? step.selection.patch.cables.map(c => c.fromJack) : [])
+  const chosen = trial ? plan.examples.find(choice => choice.from === from) : undefined
   const context = chosen?.context
-  const complete = (actor ? keepers.includes(actor) : context !== 'check')
-    && (goal ? goals.some(g => g.id === goal) : context !== 'goal')
+  const complete = !trial || (!!chosen && (actor ? keepers.includes(actor) : context !== 'check')
+    && (goal ? goals.some(g => g.id === goal) : context !== 'goal'))
   const all = selected.size === plan.sources.size
   const used = new Set<string>()
   const cited = new Set<string>()
@@ -125,9 +133,19 @@ export function PlanSelection(props: SelectionProps) {
     drop()
     props.cancel()
   }
+  const choose = () => {
+    drop()
+    report(null)
+    move({ page: 'choose' })
+  }
+  const prepare = () => {
+    if (locked || !selected.size) return
+    report(null)
+    move({ page: 'trial', selection: selectedDraft(plan, selected) })
+  }
   const check = () => {
-    if (locked || !selected.size || !complete) return
-    const selection = selectedDraft(plan, selected)
+    if (locked || !selected.size || !complete || step.page === 'result') return
+    const selection = (step.page === 'trial' ? step.selection : selectedDraft(plan, selected)).patch
     const sample: PlanSample | null = chosen ? { from: chosen.from, actor: actor || null, goalId: goal || null } : null
     report(null)
     const fail = (cause: ApiError | string) => {
@@ -146,7 +164,7 @@ export function PlanSelection(props: SelectionProps) {
         const verified = await readCheckedSelection(props.view, plan.base, selection, sample, answer.value, signal)
         if (!wanted()) return
         if (!verified.ok) return fail(verified.error)
-        confirm(verified.value)
+        move({ page: 'result', checked: verified.value, requested: sample })
       } catch {
         if (wanted()) report('선택을 검사할 수 없습니다. 연결을 확인한 뒤 다시 시도하세요.')
       }
@@ -154,7 +172,7 @@ export function PlanSelection(props: SelectionProps) {
   }
   const remaining = missing.length > 0 && html`
     <details className="pb-plan-missing">
-      <summary>선택한 변경에 인용되지 않은 원문 ${missing.length}줄</summary>
+      <summary>인용 안 된 원문 ${missing.length}줄</summary>
       ${missing.map(line => html`
         <div key=${line.id}>
           <p><b>요청 ${line.id}</b> ${line.text}</p>
@@ -171,13 +189,63 @@ export function PlanSelection(props: SelectionProps) {
     <div ref=${content} tabIndex=${-1} className="pb-plan-body">
       ${checked ? html`
         <strong role="status">검사한 변경 · 추가 ${checked.added.length}개 · 제거 ${checked.removed.length}개</strong>
-        ${checked.activationBlocked && html`<p role="alert">지금은 패치를 켜거나 시험할 수 없습니다. ${checked.activationBlocked}</p>`}
+        ${checked.activationBlocked && html`
+          <p role="alert">
+            ${step.page === 'result' && step.requested
+              ? shortJackLabel(step.requested.from, groups) + ' 사건은 시험하지 않았습니다. ' : ''}
+            이 패치를 켤 수 없습니다. ${checked.activationBlocked}
+          </p>
+        `}
         <${TrialResult} checked=${checked} groups=${groups} />
         ${remaining}
         <${ConnectionChanges} before=${plan.base} ...${checked} groups=${groups} />
-        <p className="pb-plan-note">${checked.patch.enabled
+        ${!checked.activationBlocked && html`<p className="pb-plan-note">${checked.patch.enabled
           ? '켜진 패치입니다. 저장한 뒤 다음 신호부터 적용됩니다.'
-          : '꺼진 패치입니다. 랙에서 켜고 저장해야 전달됩니다.'}</p>
+          : '꺼진 패치입니다. 랙에서 켜고 저장해야 전달됩니다.'}</p>`}
+      ` : step.page === 'trial' ? html`
+        <strong role="status">선택한 변경 ${selected.size}개로 사건 시험</strong>
+        <section className="pb-plan-trial" aria-label="가상 사건">
+          <label>시험할 사건
+            <select disabled=${locked} value=${from} onChange=${(e: ChangeEvent<HTMLSelectElement>) => {
+              report(null); pick(e.currentTarget.value); setActor(''); setGoal('')
+            }}>
+              <option value="">사건을 선택하세요</option>
+              ${plan.examples.map(example => html`<option key=${example.from} value=${example.from}>
+                ${shortJackLabel(example.from, groups)}${direct.has(example.from) ? '' : ' · 직접 연결 없음'}
+              </option>`)}
+            </select>
+          </label>
+          ${(context === 'task' || context === 'check' || context === 'goal') && html`
+            <div className="pb-plan-trial-fields">
+              ${(context === 'task' || context === 'check') && html`
+                <label>${context === 'check' ? '검사를 시작한 Keeper' : '행위자'}
+                  <select disabled=${locked} value=${actor}
+                    onChange=${(e: ChangeEvent<HTMLSelectElement>) => { report(null); setActor(e.currentTarget.value) }}>
+                    <option value="">${context === 'check' ? 'Keeper 선택' : 'Keeper 지정 안 함'}</option>
+                    ${keepers.map(name => html`<option key=${name} value=${name}>${name}</option>`)}
+                  </select>
+                </label>
+              `}
+              ${(context === 'task' || context === 'goal') && html`
+                <label>${context === 'goal' ? '사건이 생긴 Goal' : '연결된 Goal'}
+                  <select disabled=${locked} value=${goal}
+                    onChange=${(e: ChangeEvent<HTMLSelectElement>) => { report(null); setGoal(e.currentTarget.value) }}>
+                    <option value="">${context === 'goal' ? 'Goal 선택' : '연결 없음'}</option>
+                    ${goals.map(item => html`<option key=${item.id} value=${item.id}>${item.title} · ${item.id}</option>`)}
+                  </select>
+                </label>
+              `}
+            </div>
+          `}
+          ${chosen && !direct.has(chosen.from) && html`
+            <p className="pb-plan-note">이 출력의 직접 연결은 뺐습니다. 같은 사건을 받는 다른 연결도 확인합니다.</p>
+          `}
+        </section>
+        <p className="pb-plan-note">이 초안만 켠 상태에서 담당자와 전달 기록이 없는 새 사건 한 건을 시험합니다.</p>
+        <details className="pb-plan-missing">
+          <summary>선택한 변경 보기</summary>
+          <${ConnectionChanges} before=${plan.base} ...${step.selection} groups=${groups} />
+        </details>
       ` : html`
         <div className="pb-plan-counts">
           <strong role="status">변경 ${selected.size}개 선택</strong>
@@ -190,39 +258,7 @@ export function PlanSelection(props: SelectionProps) {
         ${remaining}
         <${ConnectionChanges} before=${plan.base} ...${plan} groups=${groups}
           pick=${{ selected, sources: plan.sources, disabled: locked, toggle }} />
-        ${plan.examples.length ? html`
-          <section className="pb-plan-trial" aria-label="가상 사건">
-            <label>시험할 사건
-              <select disabled=${locked} value=${from} onChange=${(e: ChangeEvent<HTMLSelectElement>) => {
-                report(null); pick(e.currentTarget.value); setActor(''); setGoal('')
-              }}>
-                <option value="">연결만 검사</option>
-                ${plan.examples.map(example => html`<option key=${example.from} value=${example.from}>
-                  ${shortJackLabel(example.from, groups)}
-                </option>`)}
-              </select>
-            </label>
-            ${(context === 'task' || context === 'check') && html`
-              <label>${context === 'check' ? '검사를 시작한 Keeper' : '행위자'}
-                <select disabled=${locked} value=${actor}
-                  onChange=${(e: ChangeEvent<HTMLSelectElement>) => { report(null); setActor(e.currentTarget.value) }}>
-                  <option value="">${context === 'check' ? 'Keeper 선택' : 'Keeper 지정 안 함'}</option>
-                  ${keepers.map(name => html`<option key=${name} value=${name}>${name}</option>`)}
-                </select>
-              </label>
-            `}
-            ${(context === 'task' || context === 'goal') && html`
-              <label>${context === 'goal' ? '사건이 생긴 Goal' : '연결된 Goal'}
-                <select disabled=${locked} value=${goal}
-                  onChange=${(e: ChangeEvent<HTMLSelectElement>) => { report(null); setGoal(e.currentTarget.value) }}>
-                  <option value="">${context === 'goal' ? 'Goal 선택' : '연결 없음'}</option>
-                  ${goals.map(item => html`<option key=${item.id} value=${item.id}>${item.title} · ${item.id}</option>`)}
-                </select>
-              </label>
-            `}
-            ${chosen && html`<p className="pb-plan-note">담당자와 이전 전달 기록이 없는 새 사건을 이 초안에서만 시험합니다.</p>`}
-          </section>
-        ` : html`<p className="pb-plan-note">시험할 수 있는 개별 사건이 없습니다. 연결만 검사할 수 있습니다.</p>`}
+        ${!plan.examples.length && html`<p className="pb-plan-note">시험할 수 있는 개별 사건이 없습니다. 연결만 검사할 수 있습니다.</p>`}
       `}
     </div>
     <footer>
@@ -231,18 +267,28 @@ export function PlanSelection(props: SelectionProps) {
         ${loading ? html`<p role="status">선택한 연결을 검사하고 있습니다.</p>`
           : checked ? html`<p>${props.writing ? '선택으로 돌아가 취소한 뒤 작성 중인 글을 보내거나 비워 주세요.'
             : '검사한 변경만 초안으로 옮깁니다. 저장은 랙에서 따로 합니다.'}</p>`
-          : html`<p>${!selected.size ? '검사할 변경을 선택하세요.' : !complete
-            ? '사건에 필요한 Keeper나 Goal을 선택하세요.' : '검사에는 모델을 호출하지 않습니다. 실제 신호도 보내지 않습니다.'}</p>`}
+          : html`<p>${!selected.size ? '검사할 변경을 선택하세요.'
+            : trial && !chosen ? '시험할 사건을 선택하세요. 실제 신호는 보내지 않습니다.'
+            : !complete ? '사건에 필요한 Keeper나 Goal을 선택하세요.'
+            : '모델을 호출하거나 실제 신호를 보내지 않습니다.'}</p>`}
       </div>
       ${checked ? html`
-        <button type="button" className="pb-btn" onClick=${() => confirm(null)}>다시 선택</button>
+        <button type="button" className="pb-btn" onClick=${choose}>다시 선택</button>
+        ${!checked.activationBlocked && plan.examples.length > 0 && html`
+          <button type="button" className="pb-btn" disabled=${locked} onClick=${prepare}>
+            ${checked.sample ? '다른 사건' : '사건 시험'}
+          </button>
+        `}
         <button type="button" className="pb-btn pb-btn--primary"
           disabled=${locked || props.writing} onClick=${() => props.apply(checked.patch)}>초안에 반영</button>
       ` : html`
-        <button type="button" className="pb-btn" onClick=${cancel}>선택 취소</button>
+        <button type="button" className="pb-btn" onClick=${trial ? choose : cancel}>${trial ? '다시 선택' : '선택 취소'}</button>
+        ${!trial && plan.examples.length > 0 && html`
+          <button type="button" className="pb-btn" disabled=${locked || !selected.size} onClick=${prepare}>사건 시험</button>
+        `}
         <button type="button" className="pb-btn pb-btn--primary"
           disabled=${locked || !selected.size || !complete} onClick=${check}>
-          ${loading ? '검사 중…' : chosen ? '사건 시험' : '선택 검사'}
+          ${loading ? '검사 중…' : trial ? '시험하기' : '선택 검사'}
         </button>
       `}
     </footer>

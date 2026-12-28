@@ -386,6 +386,8 @@ function PlanSheet(props: SheetProps) {
             ${operation.running === 'ask' ? html`<p role="status">연결을 검토하고 있습니다. 닫아도 이미 보낸 요청은 계속될 수 있습니다.</p>`
               : page === 'history' ? html`<p>내 글만 다시 편집하면 AI의 답과 제안을 지우고 계정을 다시 고릅니다.</p>`
                 : page === 'difference' ? html`<p>초안에 반영할 모든 연결은 전체 변경에서 확인하세요.</p>`
+                : reviewing && !text.trim() && !later.length
+                  ? html`<p>전체 변경을 초안에 옮깁니다. 일부만 쓰려면 계획 대조에서 고르세요.</p>`
                 : last && runtime ? html`<p>${later.length
                   ? '이 제안까지의 문답과 연결만 보냅니다. 새 답을 받으면 이 제안 뒤의 기존 대화는 지워집니다.'
                   : '이어서 요청하면 이 창의 문답과 연결을 보냅니다.'} ${runtime.model} 계정 사용량이 발생합니다.</p>`

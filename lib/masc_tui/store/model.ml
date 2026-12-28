@@ -149,6 +149,7 @@ type modal_form_field = {
 
 type board_draft =
   | Workspace_post of Drafts.board_attachments
+  | Attachment_conflict of Drafts.board_attachments
   | Direct_draft
   | Direct_review of Wire_board.Direct.checked
 

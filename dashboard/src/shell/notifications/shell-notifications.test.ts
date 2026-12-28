@@ -8,6 +8,7 @@ import { activeWorkspaceId, authSession, bumpSessionEpoch, resetAuthStateForTest
 import { resourceCache } from '../../core/resource-cache'
 import { currentRoute, resetRouterForTests } from '../../routes/router'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { setDocumentHidden } from '../../test-support/document-hidden'
 import { parseGraphqlRequest } from '../../test-support/graphql-request'
 import {
   gqlKeeperAskFromRest,
@@ -21,7 +22,7 @@ import { activeOverlay, hitlSourceStatus, pendingAsks, resetShellStateForTests }
 import { TopBar } from '../top-bar'
 import { resetNotificationEngine } from './engine'
 import { installShellNotifications, refreshShellNotifications } from './install'
-import { pushPermission } from './push'
+import { pushPermission, showPushNotification } from './push'
 import {
   addShellNotifications,
   clearShellNotifications,
@@ -87,6 +88,17 @@ function ask(askId: string): Record<string, unknown> {
     asked_at: 1_796_960_000,
     questions: [{ question_id: 'q1', header: '결정', prompt: '이 대로 갈까요', mode: 'single', choices: [] }],
   }
+}
+
+function captureBrowserNotices() {
+  const shown: { onclick: (() => void) | null; close: () => void }[] = []
+  vi.stubGlobal('Notification', class {
+    static permission = 'granted'
+    onclick: (() => void) | null = null
+    close = vi.fn()
+    constructor() { shown.push(this) }
+  })
+  return shown
 }
 
 describe('shell notifications · feeds to badge to panel', () => {
@@ -325,10 +337,11 @@ describe('shell notifications · feeds to badge to panel', () => {
     const stop = installShellNotifications()
     try {
       await act(async () => {
+        // Initial sign-in on the default workspace does not advance the epoch.
         authSession.value = makeSignedInSession()
-        bumpSessionEpoch()
         addShellNotifications([
           { id: 'b', kind: 'board', title: '새 글', body: '', at: 1, href: null },
+          { id: 't', kind: 'task', title: 'Task', body: '', at: 3, href: null },
           { id: 'r', kind: 'runtime', title: '모델 알림', body: '', at: 2, href: null },
         ])
         render(h('div', {}, h(TopBar, {}), h(NotificationsOverlayBody, {})), { container })
@@ -339,17 +352,17 @@ describe('shell notifications · feeds to badge to panel', () => {
         runtime()!.click()
         bumpSessionEpoch()
       })
-      expect(badge()).toBe('2')
+      expect(badge()).toBe('3')
       expect(runtime()?.getAttribute('aria-pressed')).toBe('true')
       await act(async () => {
         authSession.value = makeSignedInSession({ role: 'worker' })
         bumpSessionEpoch()
       })
-      expect(shellNotifications.value.map(item => item.id)).toEqual(['b'])
-      expect(badge()).toBe('1')
+      expect(shellNotifications.value.map(item => item.id)).toEqual(['t', 'b'])
+      expect(badge()).toBe('2')
       expect(runtime()).toBeNull()
       expect(container.querySelector('[data-testid="notifications-filter-all"]')?.getAttribute('aria-pressed')).toBe('true')
-      expect(container.querySelector('[data-testid="notification-item"]')?.textContent).toContain('새 글')
+      expect(container.querySelector('[data-testid="notification-item"]')?.textContent).toContain('Task')
     } finally {
       stop()
     }
@@ -375,6 +388,102 @@ describe('shell notifications · feeds to badge to panel', () => {
       readAsks('ask-2', 'ask-3', 'ask-4')
       expect(shellNotifications.value.map((item) => item.href)).toEqual(['/work/inbox/ask-4'])
     } finally {
+      stop()
+    }
+  })
+
+  it('does not reopen a page notification after leaving and returning to its workspace', () => {
+    const shown = captureBrowserNotices()
+    authSession.value = makeSignedInSession({ role: 'worker' })
+    const stop = installShellNotifications()
+    const initial = activeWorkspaceId.peek()
+    try {
+      pushPermission.value = 'granted'
+      const row = { id: 't1', kind: 'task', title: 'Task', body: '검토', at: 1, href: '/work/tasks/task-1' } as const
+      addShellNotifications([row])
+      expect(showPushNotification(row)).toBe(true)
+      batch(() => { activeWorkspaceId.value = 'elsewhere'; bumpSessionEpoch() })
+      expect(shellNotifications.value).toEqual([])
+      batch(() => { activeWorkspaceId.value = initial; bumpSessionEpoch() })
+      addShellNotifications([row])
+      const beforeClick = currentRoute.value.path
+      expect(beforeClick).not.toBe(row.href)
+      shown[0]!.onclick?.()
+      expect(shown[0]!.close).toHaveBeenCalledOnce()
+      expect(currentRoute.value.path).toBe(beforeClick)
+      expect(unreadNotificationCount.value).toBe(1)
+
+      // A new notification for that same event belongs to the current visit.
+      expect(showPushNotification(row)).toBe(true)
+      shown[1]!.onclick?.()
+      expect(shown[1]!.close).toHaveBeenCalledOnce()
+      expect(currentRoute.value.path).toBe(row.href)
+      expect(unreadNotificationCount.value).toBe(0)
+    } finally {
+      stop()
+      activeWorkspaceId.value = initial
+    }
+  })
+
+  it('offers a browser click for a Task that arrived while the panel showed only Board', async () => {
+    const notifications = captureBrowserNotices()
+    authSession.value = { kind: 'probing' }
+    const stop = installShellNotifications()
+    try {
+      authSession.value = makeSignedInSession({ role: 'worker' })
+      pushPermission.value = 'granted'
+      await refreshShellNotifications('manual', { feeds: ['tasks'] })
+      activeOverlay.value = { kind: 'notifications' }
+      const ui = render(h(NotificationsOverlayBody, {}), { container })
+      fireEvent.click(ui.getByTestId('notifications-filter-board'))
+      world.tasks = [task('task-1', 'done', T2)]
+      await act(async () => { await refreshShellNotifications('manual', { feeds: ['tasks'] }) })
+      expect(ui.queryByTestId('notification-item')).toBeNull()
+      expect(unreadNotificationCount.value).toBe(1)
+      expect(notifications).toHaveLength(1)
+      await act(async () => { notifications[0]!.onclick?.() })
+      expect(currentRoute.value.path).toBe('/work/tasks/task-1')
+      expect(notifications[0]!.close).toHaveBeenCalled()
+      expect(activeOverlay.value).toBeNull()
+      expect(unreadNotificationCount.value).toBe(0)
+    } finally {
+      stop()
+    }
+  })
+
+  it('only reads new rows that the active panel actually lists in a visible tab', async () => {
+    authSession.value = makeSignedInSession({ role: 'worker' })
+    const stop = installShellNotifications()
+    const arrive = async (id: string, kind: 'task' | 'board' | 'approval') => {
+      await act(async () => {
+        addShellNotifications([{ id, kind, title: id, body: 'details', at: Date.parse(T1), href: null }])
+      })
+    }
+    try {
+      setDocumentHidden(false)
+      activeOverlay.value = { kind: 'notifications' }
+      await arrive('before-mount', 'board')
+      const ui = render(h(NotificationsOverlayBody, {}), { container })
+      fireEvent.click(ui.getByTestId('notifications-filter-board'))
+      await arrive('visible', 'board')
+      await arrive('filtered-task', 'task')
+      await arrive('filtered-wait', 'approval')
+      expect(ui.getAllByTestId('notification-item')).toHaveLength(2)
+      expect(unreadNotificationCount.value).toBe(3)
+      setDocumentHidden(true)
+      await arrive('hidden', 'board')
+      setDocumentHidden(false)
+      fireEvent.click(ui.getByTestId('notifications-filter-task'))
+      expect(ui.getByTestId('notification-item').getAttribute('data-read')).toBe('false')
+      await arrive('visible-task', 'task')
+      ui.rerender(h('div', {}))
+      await arrive('after-unmount', 'task')
+      const seen = shellNotifications.value.filter(row => row.read).map(row => row.id).sort()
+      expect(seen).toEqual(['visible', 'visible-task'])
+      expect(unreadNotificationCount.value).toBe(5)
+    } finally {
+      setDocumentHidden(false)
+      activeOverlay.value = null
       stop()
     }
   })

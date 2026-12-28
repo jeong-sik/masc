@@ -1,5 +1,7 @@
 // @vitest-environment happy-dom
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { activeWorkspaceId, authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
+import { makeSignedInSession } from '../../test-support/auth-session'
 import { activeOverlay } from '../shell-state'
 import { formatNotificationBadge } from './model'
 import {
@@ -15,7 +17,7 @@ import {
   clearShellNotifications,
   markAllShellNotificationsRead,
   markShellNotificationRead,
-  setNotificationPanelOpenPredicate,
+  observeNotificationPanel,
   shellNotifications,
   unreadNotificationCount,
 } from './store'
@@ -33,7 +35,6 @@ const seed = (id: string, at = 1_000, over: Partial<Parameters<typeof addShellNo
 describe('shell notification store', () => {
   afterEach(() => {
     clearShellNotifications()
-    setNotificationPanelOpenPredicate(() => false)
   })
 
   it('adds an event once, newest first, and counts what is unread', () => {
@@ -69,12 +70,28 @@ describe('shell notification store', () => {
     expect(shellNotifications.value.at(-1)?.id).toBe('n10')
   })
 
+  it('still offers earlier events for delivery when the open list has no room for them', () => {
+    const leave = observeNotificationPanel(() => true)
+    try {
+      const batch = Array.from({ length: MAX_SHELL_NOTIFICATIONS + 1 }, (_, i) => seed(`in-${i}`, i + 1))
+      const arriving = addShellNotifications(batch)
+      expect(arriving.filter(row => !row.read).map(row => row.id)).toEqual(['in-0'])
+      const late = addShellNotifications([seed('earlier', 0)])
+      expect(late[0]).toMatchObject({ id: 'earlier', read: false })
+      expect(shellNotifications.value.some(row => row.id === 'earlier')).toBe(false)
+      expect(shellNotifications.value.every(row => row.read)).toBe(true)
+    } finally {
+      leave()
+    }
+  })
+
   it('reads at once what arrives while the panel is on screen, and only that', () => {
-    setNotificationPanelOpenPredicate(() => activeOverlay.peek()?.kind === 'notifications')
+    const leave = observeNotificationPanel(() => activeOverlay.peek()?.kind === 'notifications')
     addShellNotifications([seed('closed', 1_000)])
     activeOverlay.value = { kind: 'notifications' }
     addShellNotifications([seed('open', 2_000)])
     activeOverlay.value = null
+    leave()
     addShellNotifications([seed('after', 3_000)])
     expect(shellNotifications.value.map((item) => [item.id, item.read])).toEqual([
       ['after', false],
@@ -85,7 +102,13 @@ describe('shell notification store', () => {
 })
 
 describe('shell notification push', () => {
+  beforeEach(() => {
+    authSession.value = makeSignedInSession()
+  })
+
   afterEach(() => {
+    clearShellNotifications()
+    resetAuthStateForTests()
     vi.unstubAllGlobals()
     pushPermission.value = 'unsupported'
     setPushOpener(() => {})
@@ -111,7 +134,7 @@ describe('shell notification push', () => {
     return FakeNotification
   }
 
-  const item = { id: 'board:post:p-1', title: '새 글', body: '본문', href: '/knowledge/board/p-1' }
+  const item = { id: 'board:post:p-1', kind: 'board', title: '새 글', body: '본문', href: '/knowledge/board/p-1' } as const
 
   it('shows nothing without permission granted', () => {
     stubNotification('default')
@@ -139,6 +162,39 @@ describe('shell notification push', () => {
     Fake.instances[0]!.onclick?.()
     expect(open).toHaveBeenCalledWith('/knowledge/board/p-1')
     expect(Fake.instances[0]!.close).toHaveBeenCalled()
+  })
+
+  it('reads just the clicked event when two notifications open the same Task', () => {
+    const Fake = stubNotification('granted')
+    pushPermission.value = 'granted'
+    const open = vi.fn()
+    setPushOpener(open)
+    const task = { kind: 'task', href: '/work/tasks/t1' } as const
+    const fresh = addShellNotifications([seed('first', 1, task), seed('second', 2, task)])
+    for (const row of fresh) expect(showPushNotification(row)).toBe(true)
+    bumpSessionEpoch()
+    Fake.instances[0]!.onclick?.()
+    expect(open).toHaveBeenCalledWith(task.href)
+    expect(shellNotifications.value.map(row => [row.id, row.read])).toEqual([['second', false], ['first', true]])
+    expect(unreadNotificationCount.value).toBe(1)
+  })
+
+  it.each(['account', 'workspace', 'role'])('ignores an old click after a change of %s', change => {
+    const Fake = stubNotification('granted')
+    pushPermission.value = 'granted'
+    const open = vi.fn()
+    setPushOpener(open)
+    const old = { ...item, id: 'runtime:previous', kind: 'runtime', href: '/models' } as const
+    expect(showPushNotification(old)).toBe(true)
+    if (change === 'account') authSession.value = makeSignedInSession({ accountId: 'other' })
+    if (change === 'workspace') activeWorkspaceId.value = 'another-workspace'
+    if (change === 'role') authSession.value = makeSignedInSession({ role: 'worker' })
+    bumpSessionEpoch()
+    addShellNotifications([{ ...old, at: 10 }])
+    Fake.instances[0]!.onclick?.()
+    expect(Fake.instances[0]!.close).toHaveBeenCalled()
+    expect(open).not.toHaveBeenCalled()
+    expect(unreadNotificationCount.value).toBe(1)
   })
 
   it('asks only when asked to, and reports what the browser decided', async () => {

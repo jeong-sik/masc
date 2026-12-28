@@ -32,11 +32,15 @@ export const unreadNotificationCount = computed<number>(
   () => items.value.filter((item) => !item.read).length,
 )
 
-let isPanelOpen: () => boolean = () => false
+type Listed = (kind: ShellNotificationKind) => boolean
+let listed: Listed | null = null
 
-/** An event that arrives while the panel is on screen has been seen. */
-export function setNotificationPanelOpenPredicate(predicate: () => boolean): void {
-  isPanelOpen = predicate
+/** The mounted panel owns the filter. Opening the overlay alone displays no rows. */
+export function observeNotificationPanel(shows: Listed): () => void {
+  listed = shows
+  return () => {
+    if (listed === shows) listed = null
+  }
 }
 
 /**
@@ -47,21 +51,25 @@ export function addShellNotifications(seeds: readonly ShellNotificationSeed[]): 
   if (seeds.length === 0) return []
   const known = new Set<string>()
   for (const item of items.peek()) known.add(item.id)
-  const panelOpen = isPanelOpen()
-  const fresh: StoredNotification[] = []
+  const fresh = new Map<string, StoredNotification>()
   for (const seed of seeds) {
-    if (known.has(seed.id)) continue
-    known.add(seed.id)
-    fresh.push({ ...seed, read: panelOpen })
+    if (known.has(seed.id) || fresh.has(seed.id)) continue
+    fresh.set(seed.id, { ...seed, read: false })
   }
-  if (fresh.length === 0) return []
-  const merged = [...items.peek(), ...fresh]
+  if (fresh.size === 0) return []
+  const merged = [...items.peek(), ...fresh.values()]
   // Event time, not arrival: a late read of an older event lists where it happened.
   merged.sort((a, b) => b.at - a.at || (a.id < b.id ? -1 : 1))
-  items.value = merged.slice(0, MAX_SHELL_NOTIFICATIONS)
+  // An arrival older than the retained page cannot have been seen there.
+  items.value = merged.slice(0, MAX_SHELL_NOTIFICATIONS).map(item => {
+    if (!fresh.has(item.id) || listed === null || !listed(item.kind)) return item
+    const read = { ...item, read: true }
+    fresh.set(item.id, read)
+    return read
+  })
   // Only the panel follows language changes. Deliver once, without making
   // the language a dependency of the effects that watch the Inbox lists.
-  return present(fresh, untracked(currentUiLang))
+  return present([...fresh.values()], untracked(currentUiLang))
 }
 
 export function markShellNotificationRead(id: string): void {

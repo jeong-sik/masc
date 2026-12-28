@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { activeWorkspaceId, authSession, bumpSessionEpoch, currentSessionEpoch, resetAuthStateForTests, workspaceTargets } from '../../core/auth'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { browserLocks } from '../../test-support/browser-locks'
+import { randomUuid } from '../../lib/uuid'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { closeEndedWaitNotifications, pushPermission, showWaitNotification } from './push'
 import { forgetDroppedSubscription, loadPushDevices, receiveOnThisDevice, stopReceiving, type PushDevices } from './web-push-device'
@@ -44,7 +45,9 @@ function pageDelivery() {
     constructor() { shown() }
   })
   const path = '/work/inbox/q'
-  const tell = () => showWaitNotification({ source: 'asks', path, title: 'Question', body: 'Which?', pushed: true }, () => true)
+  const tell = () => showWaitNotification({
+    source: 'asks', pageNoticeId: randomUuid(), path, title: 'Question', body: 'Which?', pushed: true,
+  }, () => true)
   return { shown, tell, close: () => closeEndedWaitNotifications('asks', candidate => candidate === path) }
 }
 

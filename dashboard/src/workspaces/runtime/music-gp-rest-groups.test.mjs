@@ -188,8 +188,9 @@ it('uses the same engraved rest for click, drag and playback at the original mea
 
 it('applies the selected part and full score separately and expands the screen without making an edit', () => {
   const archive = open(), { ui, dialog } = shell(document.body)
+  let selected = pos
   const screen = scoreScreen(ui, dialog, {
-    engine, current: () => archive.current, position: () => pos, commit: () => true,
+    engine, current: () => archive.current, position: () => selected, commit: () => true,
     fail(error) { throw error }, reading() {}, redraw: () => screen.draw(ui.tools),
     applyStyle(change) {
       archive.edit(change)
@@ -224,6 +225,17 @@ it('applies the selected part and full score separately and expands the screen w
   control('ensembleRests').click()
   expect(grouped(archive.current.score)).toEqual([true, true, false])
   expect(render(screen.plan(pos, 'score')).boxes.size).toBe(5)
+  selected = { ...pos, track: 1 }
+  screen.draw(ui.tools)
+  const part = control('partRests')
+  expect(control('restHint').textContent).toContain('총보')
+  expect(part.labels[0].textContent).toContain('2번 트랙')
+  expect(part.checked).toBe(false)
+  part.labels[0].click()
+  expect(grouped(open(archive.current.bytes).current.score)).toEqual([true, true, true])
+  expect(render(screen.plan(selected, 'score')).boxes.size).toBe(5)
+  archive.undo()
+  expect(grouped(archive.current.score)).toEqual([true, true, false])
 })
 
 it('refuses unknown view groupings without losing the original or creating an undo step', () => {

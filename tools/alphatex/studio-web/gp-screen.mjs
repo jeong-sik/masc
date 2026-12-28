@@ -207,6 +207,7 @@ export function scoreScreen(ui, dialog, { engine, current, position, redraw, pla
     if (mounted?.snapshot === snapshot && mounted.state === state && mounted.track === pos.track &&
         (!state.design || mounted.bar === pos.bar)) return
     const { score, tree } = snapshot, shown = new Set(tracks())
+    const part = (pos.track + 1) + '번 트랙 파트보'
     const scroll = host.scrollTop
     const prior = host.contains(document.activeElement) && document.activeElement.dataset.view
     host.innerHTML = `
@@ -234,7 +235,7 @@ export function scoreScreen(ui, dialog, { engine, current, position, redraw, pla
       <fieldset data-design="panel" hidden></fieldset>
       <fieldset>
         <legend>여러 마디 쉼표</legend>
-        <label>현재 파트보에 저장<input data-view="partRests" type="checkbox"></label>
+        <label>${part}에 저장<input data-view="partRests" type="checkbox"></label>
         <label>총보에 저장<input data-view="ensembleRests" type="checkbox"></label>
         <label>이 창에서만 펼치기<input data-view="expandRests" type="checkbox"></label>
         <p data-view="restHint"></p>
@@ -276,7 +277,7 @@ export function scoreScreen(ui, dialog, { engine, current, position, redraw, pla
         if (!commit() || !applyStyle(setGroupedRests(target, box.checked))) box.checked = saved
       }
     }
-    const mode = shown.size === 1 ? '현재 파트보' : '총보'
+    const mode = shown.size === 1 ? part : '총보'
     const grouped = groupsEnabled(score, [...shown])
     const automatic = state.flow === 'page' && state.layout === 'auto'
     el('expandRests').disabled = !grouped || !automatic

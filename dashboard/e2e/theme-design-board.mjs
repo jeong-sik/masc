@@ -45,12 +45,39 @@ async function card(page, colour, title) {
   return { bytes, shot: { width, height, picture, glance: picture, frame: String(width) }, facts, heading }
 }
 
+async function dragProposal(page, size, grip, shift) {
+  await grip.click({ trial: true })
+  const box = await grip.boundingBox()
+  const x = Math.round(box.x + box.width / 2), y = Math.round(box.y + box.height / 2)
+  if (size === 'phone' && page.context().browser().browserType().name() === 'chromium') {
+    const finger = await page.context().newCDPSession(page)
+    const touch = (type, ...touchPoints) => finger.send('Input.dispatchTouchEvent', { type, touchPoints })
+    try {
+      await touch('touchStart', { x, y })
+      await touch('touchMove', { x: x + shift.x, y: y + shift.y })
+      await touch('touchEnd')
+    } finally {
+      await finger.detach()
+    }
+  } else {
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await page.mouse.move(x + shift.x, y + shift.y, { steps: 4 })
+    await page.mouse.up()
+  }
+}
+
 export async function checkDesignBoard({ page, origin, size, capture }) {
   const installation = 'studio', design = 'neighbourhood', owner = 'dawn'
   const cards = [await card(page, '#152942', '오후 2시'), await card(page, '#155445', '토요일 경기')]
   const reference = await card(page, '#713d24', '토요일 오후 2시')
   const files = new Map(cards.map(({ shot, bytes }) => [shot.picture, { type: 'image/png', bytes }]))
-  const studio = designStudio({ installation, files, designs: [{
+  const pinTarget = (shot, x, y) => {
+    const { facts } = cards.find(card => card.shot.picture === shot.picture)
+    const hit = placeAt(facts, x, y)
+    return { mark: hit.mark, on: hit.say }
+  }
+  const studio = designStudio({ installation, files, pinTarget, designs: [{
     design, owner, brief: '동네 리그 일정', rounds: [], frames: [cards[0].shot.frame],
     drafts: cards.map(({ shot }, index) => aDraft(index + 1, [shot], { who: owner, note: index === 0 ? NOTE : '' })).reverse(),
   }] })
@@ -150,7 +177,8 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   const { heading, shot } = cards[0]
   const picture = primary.locator('img.db-page')
   const scale = (await picture.boundingBox()).width / shot.width
-  await picture.click({ position: { x: (heading.x + heading.w / 2) * scale, y: (heading.y + heading.h / 2) * scale } })
+  const point = { x: (heading.x + heading.w / 2) * scale, y: (heading.y + heading.h / 2) * scale }
+  await picture.click({ position: point })
   const properties = board.getByRole('region', { name: '요소 속성' })
   await properties.getByRole('button', { name: heading.reads, pressed: true }).waitFor()
   assert((await properties.innerText()).includes(heading.size + 'px'))
@@ -189,6 +217,36 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   await savedPin.click()
   await properties.getByRole('button', { name: heading.reads, pressed: true }).waitFor()
   assert.deepEqual(studio.calls.filter(action => action.kind === 'pin').map(action => action.picture), [shot.picture])
+  await press('빼기')
+  await savedPin.waitFor({ state: 'detached' })
+  await picture.click({ position: point })
+  await press('배치·부품 제안')
+  const grip = primary.getByRole('button', { name: '선택한 요소 이동' })
+  const proposed = board.getByRole('button', { name: '제안 남기기' })
+  assert(await proposed.isDisabled())
+  const zoom = (await picture.boundingBox()).width / shot.width
+  const shift = { x: Math.round(12 * zoom), y: Math.round(16 * zoom) }
+  await dragProposal(page, size, grip, shift)
+  const where = await outline.boundingBox()
+  const preview = await primary.locator('.db-move-box').boundingBox()
+  assert(Math.abs(preview.x - where.x - shift.x) < 1 && Math.abs(preview.y - where.y - shift.y) < 1,
+    'the proposed position follows the pointer without moving the original outline')
+  await board.getByRole('combobox', { name: '그룹과 겹치는 순서' }).selectOption('front')
+  await board.getByRole('checkbox', { name: '부품으로 만들기' }).check()
+  await board.getByLabel('직접 쓰기').fill('더 크게')
+  const suggestion = await board.getByRole('group', { name: '배치와 부품 제안' }).getByRole('status').innerText()
+  assert(suggestion.includes(heading.reads) && suggestion.includes('한 단계 앞으로') && suggestion.includes('부품'))
+  assert.equal(studio.calls.filter(action => action.kind === 'pin').length, 1)
+  assert.equal(messages.length, 0)
+  await capture(page, size + '-design-arrange')
+  await proposed.click()
+  await savedPin.waitFor()
+  const [original, moved] = studio.calls.filter(action => action.kind === 'pin')
+  for (const key of ['draft', 'frame', 'picture', 'x', 'y']) assert.equal(moved[key], original[key])
+  assert.equal(moved.say, suggestion + '\n더 크게')
+  assert.equal(messages.length, 0)
+  await savedPin.click()
+  await properties.getByRole('button', { name: heading.reads, pressed: true }).waitFor()
   await press('그만두기')
   await properties.waitFor({ state: 'hidden' })
   assert(await board.getByRole('button', { name: '더 보기', exact: true }).isVisible())
@@ -209,11 +267,18 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   const overflow = await board.locator('.db-versions, .db-hand, .db-bar').evaluateAll(nodes =>
     nodes.filter(node => node.scrollWidth > node.clientWidth + 1).map(node => node.className))
   assert.deepEqual(overflow, [])
+  await press('요청 접기')
+  await board.getByRole('button', { name: '자세히', exact: true }).waitFor()
+  await board.getByRole('button', { name: '섞기', exact: true }).waitFor()
+  await press('수정 요청')
+  assert.equal(await board.getByLabel('수정할 내용').inputValue(), '중계를 대진 옆에 놓아 주세요.')
   await press('수정 요청 보내기')
   await board.getByText(/서버가 접수했습니다/).waitFor()
   assert.equal(messages.length, 1)
   assert.equal(messages[0].name, owner)
   assert(messages[0].message.includes(design + '/1') && messages[0].message.includes('더 크게'))
+  assert(messages[0].message.includes(suggestion) && messages[0].message.includes(heading.mark))
+  console.info(size, 'placement proposal at original pin and explicit revision passed')
   assert(!messages[0].message.includes(url) && !messages[0].message.includes(built) && !messages[0].attachments)
   assert.equal(studio.answers.length, 0)
   console.info(size, 'design comparison, import and revision passed')

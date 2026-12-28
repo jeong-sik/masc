@@ -89,13 +89,14 @@ export type Between = (path: string, body: Record<string, unknown>) => Promise<R
  * the contract between the board and the worker. `calls` lists what the worker was asked and `answers` what the host was
  * told, oldest first.
  */
-export function designStudio({ designs, files = new Map(), installation = 'design-studio', piece = 48 * 1024, between = () => undefined }: {
+export function designStudio({ designs, files = new Map(), installation = 'design-studio', piece = 48 * 1024, between = () => undefined, pinTarget }: {
   readonly designs: readonly KeptDesign[]
   readonly files?: ReadonlyMap<string, KeptFile>
   readonly installation?: string
   /** The most bytes of a file in one answer. */
   readonly piece?: number
   between?: Between
+  pinTarget?: (shot: Shot, x: number, y: number) => Pick<Pin, 'mark' | 'on'>
 }) {
   const calls: Readonly<Record<string, unknown>>[] = []
   const answers: { readonly ask_id: string; readonly answers: readonly Submission[] }[] = []
@@ -160,7 +161,7 @@ export function designStudio({ designs, files = new Map(), installation = 'desig
         const { draft, frame, picture, x, y, say } = action as unknown as Pin
         const shot = one.drafts.find(({ n }) => n === draft)?.shots.find(shown => shown.frame === frame)
         if (shot === undefined || x >= shot.width || y >= shot.height) throw new Refused('그런 자리가 없습니다.')
-        const pin: Pin = { id: lastPin += 1, draft, frame, picture, x, y, say, on: '매일 아침 7시', at: Date.now() / 1000 }
+        const pin: Pin = { id: lastPin += 1, draft, frame, picture, x, y, say, ...pinTarget?.(shot, x, y), at: Date.now() / 1000 }
         one.pins = [...one.pins ?? [], pin]
         return pin
       }

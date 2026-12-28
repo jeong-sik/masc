@@ -1,0 +1,95 @@
+.db-ancestors .db-arrange-toggle {
+  flex: none;
+  margin-inline-start: auto;
+  padding-inline: var(--sp-3);
+  background: var(--db-soft);
+  border-radius: 6px;
+  color: var(--db-ink);
+  font-size: var(--fs-14);
+}
+
+.db-ancestors button:disabled {
+  cursor: default;
+}
+
+.db-arrange,
+.db-arrange + .db-say {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+
+.db-arrange {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1) var(--sp-4);
+  align-items: center;
+  font-size: var(--fs-14);
+}
+
+.db-arrange p {
+  width: 100%;
+  color: var(--db-focus);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.db-arrange label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-height: 40px;
+  cursor: pointer;
+}
+
+.db-arrange input {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--db-focus);
+}
+
+.db-arrange select {
+  max-width: 100%;
+  min-height: 40px;
+  padding-inline: var(--sp-2);
+  background: var(--db-soft);
+  color: var(--db-ink);
+  border-radius: 4px;
+}
+
+/* A second outline follows the handle. Keep the original selection and page under it. */
+.db-move-preview {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.db-move-box {
+  position: absolute;
+  background: rgb(255 210 74 / 0.16);
+  border: 2px dashed #ffce47;
+  box-shadow: 0 0 0 1px #251600, inset 0 0 0 1px #251600;
+}
+
+.db-move-grip {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  translate: -50% -50%;
+  width: 44px;
+  height: 44px;
+  border: 2px solid #ffffff;
+  border-radius: 50%;
+  background: #ffce47;
+  color: #251600;
+  box-shadow: 0 0 0 1px #251600, 0 2px 8px rgb(0 0 0 / 0.32);
+  scroll-margin-block: 28px 96px;
+  cursor: grab;
+  touch-action: none;
+  pointer-events: auto;
+}
+
+.db-move-grip:active {
+  cursor: grabbing;
+}

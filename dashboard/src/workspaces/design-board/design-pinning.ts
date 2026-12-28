@@ -1,7 +1,7 @@
 /** Leaving a word at a place of a picture: the pins in the page, and what the beam offers for the place pointed at. */
 
 import { computed, type ReadonlySignal } from '@preact/signals-react'
-import { useEffect, useMemo, useState, type KeyboardEvent, type PointerEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
 import './design-pinning.css'
 import { formatRelativeTime } from '../../lib/format-time'
 import { html } from '../../lib/html'

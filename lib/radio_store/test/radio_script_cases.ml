@@ -11,20 +11,23 @@ let installation = "station"
 let draft = String.make 64 'd'
 let presenter () = ok (Copy.of_string {|{"text":"Back to the studio"}|})
 
-let latest db =
-  match ok (Script.last_message db draft) with
+let latest_for db id =
+  match ok (Script.last_message db id) with
   | None -> Alcotest.fail "missing script notice"
   | Some sent -> sent.signal
+
+let latest db = latest_for db draft
 
 let event (notice : Signal.kept) =
   ok (Signal.event ~installation ~output:notice.binding notice.id)
 
-let submit db ~author copy =
+let submit ?recover ?(id = draft) ?(programme = "show") db ~author copy =
   let script = write db (fun writing ->
-    Script.add writing ~id:draft ~channel:"main" ~author ~programme:"show" ~context:[] copy ~at:100.) in
-  let id = write db (fun writing -> Script.invite_the_editor writing ~installation script ~at:101. ()) in
-  let invitation = latest db in
-  Alcotest.(check string) "the editor's invitation" id invitation.id;
+    Script.add writing ~id ~channel:"main" ~author ~programme ~context:[] copy ~at:100.) in
+  let message = write db (fun writing ->
+    Script.invite_the_editor writing ~installation script ?recover ~at:101. ()) in
+  let invitation = latest_for db id in
+  Alcotest.(check string) "the editor's invitation" message invitation.id;
   invitation
 
 (* The sender reads inside the reservation transaction. A valid notice must
@@ -89,20 +92,23 @@ let send_back db invitation =
   write db (fun writing -> Script.tell_the_author writing returned ~queued:false ~at:103.);
   latest db
 
-let check_history db invitation =
+let read_page db ~more actor grant fields =
   let module Pages = Radio_store.Script_pages in
-  let module Field = Radio_store.Fields in
   let module Desk = Radio_desk_fixture in
   let station = Radio_assignment_cases.settings "Second" in
   let context : Pages.context =
     { inputs = { current = (fun _ -> Alcotest.fail "unexpected collection read");
                  usable = (fun _ -> Ok true); refusal = Fun.const None };
       previous = (fun _ _ _ -> Alcotest.fail "no quoted exchange");
-      more = (fun _ -> Ok []) } in
-  let read actor grant fields =
-    let request = Desk.accepted (Pages.request ~grant (`Assoc fields)) in
-    Pages.read db ~load:(fun _ -> Ok (station, context)) ~installation ~actor
-      ~fits:(Fun.const true) request in
+      more } in
+  let request = Desk.accepted (Pages.request ~grant (`Assoc fields)) in
+  Pages.read db ~load:(fun _ -> Ok (station, context)) ~installation ~actor
+    ~fits:(Fun.const true) request
+
+let check_history db invitation =
+  let module Field = Radio_store.Fields in
+  let module Desk = Radio_desk_fixture in
+  let read = read_page db ~more:(fun _ -> Ok []) in
   let check label expected result =
     let page = ok (Field.as_object Result.ok "script" (Desk.accepted result)) in
     let version = Field.as_object (fun fields ->

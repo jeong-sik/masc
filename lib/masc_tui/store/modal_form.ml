@@ -1,6 +1,8 @@
 open Masc_tui_core
 open Masc_tui_protocol
 
+let personal_activation_key = "ma_keeper_activation"
+
 let inline_modal_for kind =
   let fields =
     match kind with
@@ -320,6 +322,13 @@ let inline_modal_for kind =
             label = Say.make ~ko:"지시문 (선택)" ~en:"Instructions (optional)";
             value = "";
             required = false;
+            secret = false;
+          };
+          {
+            Model.key = personal_activation_key;
+            label = Say.make ~ko:"실행 방식" ~en:"When to run";
+            value = Wire_personal_keepers.Activation.(to_string On_demand);
+            required = true;
             secret = false;
           };
         ]
@@ -1199,6 +1208,11 @@ let modal_field_help ~key =
            ~en:
              (Printf.sprintf "Personal chat requires Claude Code. Leave blank for default (max %d bytes)."
                 max_bytes))
+  | key when String.equal key personal_activation_key ->
+      Some
+        (Say.make
+           ~ko:"[←] 부를 때만 [→] 연결 후 내 구독으로 자동 실행 · 변경 불가"
+           ~en:"[←] On demand [→] Auto uses your plan once linked. Choice is final.")
   | "ma_runtime_id" ->
       Some
         (Say.make

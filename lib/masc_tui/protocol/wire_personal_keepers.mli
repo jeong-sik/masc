@@ -29,6 +29,16 @@ val delete_timeout_sec : float
 
 module Instructions = Shared_types.Personal_keeper_instructions
 
+(** The two choices accepted by the account server for a personal Keeper.
+    Manual start is reserved for operator-managed Keepers. *)
+module Activation : sig
+  type t = On_demand | Autonomous
+
+  val all : t list
+  val to_string : t -> string
+  val of_string : string -> t option
+end
+
 val validate_authz_id : field:string -> string -> (string, string) result
 
 type turn_message_error =
@@ -151,8 +161,11 @@ type deleted_conversation = {
 (** {1 Exact Request Encoders} *)
 
 val encode_make_keeper :
-  keeper_id:string -> instructions:Instructions.t option -> Yojson.Safe.t
-(** With [None], send only [keeper_id] so the server chooses the default. *)
+  keeper_id:string -> instructions:Instructions.t option -> activation:Activation.t ->
+  Yojson.Safe.t
+(** Send the selected mode even for on-demand creation. The server checks
+    this against existing definitions only if the field is present.
+    [instructions = None] requests the server's default role. *)
 
 val encode_assign_keeper :
   keeper_id:string -> runtime_id:string -> Yojson.Safe.t

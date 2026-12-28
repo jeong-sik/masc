@@ -32,7 +32,9 @@ let edit_active_field (m : Model.t) (modal : Model.inline_modal_state) edit =
   let nav = { m.nav with modal_edit_cursor = cursor } in
   match List.nth_opt modal.fields modal.active_field with
   | Some _ | None when String.equal text before -> ({ m with nav }, [])
-  | Some field when Account_check_form.is_field field.key -> (m, [])
+  | Some field when Account_check_form.is_field field.key
+                    || String.equal field.key Modal_form.personal_activation_key ->
+      (m, [])
   | Some _ | None ->
       let runtime =
         if Nav.equal_inline_action_kind modal.kind Nav.Skill_create_form then

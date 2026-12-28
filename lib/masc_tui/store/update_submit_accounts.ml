@@ -123,9 +123,18 @@ let create_keeper form =
         in
         Error (Say.resolve form.m.lang reason)
   in
+  let* activation =
+    match Wire_personal_keepers.Activation.of_string
+            (Form.raw_text form Modal_form.personal_activation_key) with
+    | Some selected -> Ok selected
+    | None ->
+        Error (Say.resolve form.m.lang
+          (Say.make ~ko:"실행 방식을 좌우 화살표로 고르세요."
+             ~en:"Choose when to run with the left or right arrow."))
+  in
   let keeper_id = Keeper_id.Keeper_name.to_string keeper_name in
   Form.post_numbered form (fun modal_submission_id ->
-      Cmd.Post_auth_keeper_create { keeper_id; instructions; modal_submission_id })
+      Cmd.Post_auth_keeper_create { keeper_id; instructions; activation; modal_submission_id })
 
 let connect_model form ~keeper_id =
   let* runtime_id =

@@ -6,6 +6,14 @@ open Result.Syntax
 
 module Instructions = Shared_types.Personal_keeper_instructions
 
+module Activation = struct
+  type t = On_demand | Autonomous
+
+  let all = [ On_demand; Autonomous ]
+  let to_string = function On_demand -> "on_demand" | Autonomous -> "autonomous"
+  let of_string text = List.find_opt (fun mode -> String.equal text (to_string mode)) all
+end
+
 let keepers_path = "/api/v1/auth/keepers"
 let keepers_list_path = Personal_keepers_graphql_query.get_path
 let assign_path = "/api/v1/auth/keepers/assign"
@@ -233,13 +241,16 @@ type deleted_conversation = {
 
 (* ---- Strict Encoders ---- *)
 
-let encode_make_keeper ~keeper_id ~instructions =
+let encode_make_keeper ~keeper_id ~instructions ~activation =
   let fields =
     match instructions with
     | None -> []
     | Some text -> [ ("instructions", `String (Instructions.to_string text)) ]
   in
-  `Assoc (("keeper_id", `String (String.trim keeper_id)) :: fields)
+  `Assoc
+    (("keeper_id", `String (String.trim keeper_id))
+     :: ("activation_mode", `String (Activation.to_string activation))
+     :: fields)
 
 let encode_assign_keeper ~keeper_id ~runtime_id =
   (* Strict server key order: keeper_id first, runtime_id second. *)

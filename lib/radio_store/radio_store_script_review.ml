@@ -81,9 +81,7 @@ let explain desk (kept : Script.kept) request =
   let required = needs_note ~prepared:desk.prepared copy in
   let fresh = Option.is_some request.feedback in
   let saved = Option.bind kept.version.review (fun (r : Script.review) -> r.feedback) in
-  let report = match copy with
-    | Presents { about; _ } -> Option.is_some about.report
-    | Answers _ | Reads _ -> false in
+  let report = Option.is_some (Copy.report copy) in
   if not (Laws.explained required fresh (Option.is_some saved)) then
     Command.refused "missing_feedback" "Explain what the question opens or what the answer adds"
   else if not (Laws.source_checked request.decision report request.source fresh) then

@@ -69,7 +69,14 @@ let song ctx ~handoff ~id ~requested order =
     if line.piece.pc_sort <> Track then Error "Expected a queued song"
     else Ok (Laws.song_fits requested start finish until))
 
-let place db (ctx : Clock.context) ~handoff ~tick ~voice need order =
+let introduced_fits ctx ~handoff ~id ~requested ~deadline order =
+  locate ctx ~handoff ~id order (fun line ~now:_ ~start ~finish ~until _ ->
+    if line.piece.pc_sort <> Track then Error "Expected a queued song"
+    else
+      let+ deadline = Window.limit (Option.map float_of_int deadline) in
+      Laws.song_fits requested start finish until && Laws.by_deadline finish deadline)
+
+let place ?introduced db (ctx : Clock.context) ~handoff ~tick ~voice need order =
   locate ctx ~handoff ~id:voice order (fun line ~now ~start ~finish ~until tail ->
     if line.piece.pc_sort = Track then Error "The recorded voice cannot be a song"
     else
@@ -78,8 +85,15 @@ let place db (ctx : Clock.context) ~handoff ~tick ~voice need order =
       (* Read only the facts that [place] can still consult. A broken
          later request cannot turn an impossible slot into a retry. *)
       let* busy = if Laws.check_booking room then booked db ctx line ~start ~finish else Ok false in
-      let+ lost =
+      let* lost =
         if Laws.check_requests room busy line.piece.pc_panel then
           cuts_request db ~channel:ctx.place.channel.id ~until ~start ~finish tail
         else Ok false in
-      Laws.place busy lost room)
+      match Laws.place busy lost room, introduced with
+      | In_place, Some (id, requested, deadline) ->
+        if not (List.exists (fun (piece : Piece.kept) -> String.equal piece.piece.pc_id id) tail)
+        then Ok Laws.Wait_for_queue
+        else
+          let+ fits = introduced_fits ctx ~handoff ~id ~requested ~deadline order in
+          if fits then Laws.In_place else Laws.Wait_for_queue
+      | place, _ -> Ok place)

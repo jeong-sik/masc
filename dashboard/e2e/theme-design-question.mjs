@@ -105,13 +105,15 @@ async function reachLastSentence(page, row, sentences) {
   const engine = page.context().browser().browserType().name()
   const before = await row.evaluate(node => node.scrollLeft)
   const hidden = !(await inSight(sentences.last()))
+  // macOS WebKit sends Tab to text fields. Option-Tab visits buttons too.
+  const next = engine === 'webkit' && process.platform === 'darwin' ? 'Alt+Tab' : 'Tab'
   if (engine === 'chromium') {
     await swipeToTheEnd(page, row)
   } else {
     await sentences.first().focus()
     const count = await sentences.count()
     for (let i = 1; i < count; i++) {
-      await page.keyboard.press('Tab')
+      await page.keyboard.press(next)
       await sentences.nth(i).and(page.locator(':focus')).waitFor()
     }
   }
@@ -124,7 +126,7 @@ async function reachLastSentence(page, row, sentences) {
   }
   const after = await row.evaluate(node => node.scrollLeft)
   if (hidden) assert(after > before, 'The row must reveal the last sentence before it is tapped')
-  console.info('Design sentence row', engine, engine === 'chromium' ? 'swipe' : 'Tab', { before, after })
+  console.info('Design sentence row', engine, engine === 'chromium' ? 'swipe' : next, { before, after })
 }
 
 export async function checkDesignQuestion({ page, origin, size, capture }) {

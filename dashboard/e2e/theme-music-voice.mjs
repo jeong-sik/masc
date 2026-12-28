@@ -14,10 +14,71 @@ function controls(page, download) {
   return { editor, pick, action, field, bytes }
 }
 
-function attacks(bytes) {
+function attacks(bytes, track = 0) {
   const score = importer.ScoreLoader.loadScoreFromBytes(new Uint8Array(bytes))
-  return score.tracks[0].staves[0].bars.map(bar =>
+  return score.tracks[track].staves[0].bars.map(bar =>
     bar.voices[0].beats.flatMap(beat => beat.notes.map(note => [beat.playbackStart, note.realValue])))
+}
+
+async function checkTwoParts(sender, target, directory, size) {
+  async function duplicate(window, name) {
+    await window.editor.locator('[data-panel=track]').click()
+    await window.editor.locator('[data-gp-field=copyName]').fill(name)
+    await window.editor.locator('[data-gp-action=duplicateTrack]').click()
+    assert.equal(await window.pick('track').inputValue(), '1')
+  }
+  await duplicate(sender, 'Source name')
+  await duplicate(target, 'Local name')
+  await sender.editor.locator('[data-panel=notes]').click()
+  await sender.pick('bar').fill('1')
+  await sender.pick('bar').press('Tab')
+  await sender.pick('beat').selectOption('0')
+  await sender.editor.locator('[data-gp-field=fret]').fill('3')
+  await sender.editor.locator('[data-gp-action=move]').click()
+  const from = await sender.bytes()
+  assert.deepEqual(attacks(from, 1)[0], [[0, 67], [960, 64]])
+  await sender.editor.locator('[data-panel=passage]').click()
+  const parts = sender.editor.locator('[data-send-parts]')
+  await parts.locator('summary').click()
+  await parts.locator('[data-copy-all]').check()
+  await sender.action('parts').click()
+  await sender.field('outgoing').waitFor()
+  const text = await sender.field('outgoing').inputValue()
+  assert.deepEqual(JSON.parse(text).tracks.map(t => t.number), [1, 2])
+  assert(!text.includes('Source name'))
+  await target.pick('track').selectOption('0')
+  await target.pick('bar').fill('2')
+  await target.pick('bar').press('Tab')
+  await target.editor.locator('[data-panel=passage]').click()
+  const before = await target.bytes()
+  await target.field('incoming').fill(text)
+  await target.action('review').click()
+  const status = target.editor.locator('[data-passage=exchange] output')
+  assert(await target.action('apply').isEnabled(), await status.textContent())
+  await target.editor.locator('[data-receive-track="1"]').selectOption('1')
+  assert(await target.action('apply').isDisabled())
+  await target.action('review').click()
+  assert(await target.action('apply').isDisabled())
+  await target.editor.locator('[data-receive-track="2"]').selectOption('0')
+  await target.action('review').click()
+  assert(await target.action('apply').isEnabled(), await status.textContent())
+  assert.deepEqual(await target.bytes(), before)
+  await target.action('apply').scrollIntoViewIfNeeded()
+  await target.editor.screenshot({ path: join(directory, size + '-gp-part-transfer.png') })
+  await target.action('apply').click()
+  const saved = await target.bytes()
+  for (const track of [0, 1]) {
+    assert.deepEqual(attacks(saved, track)[0], attacks(before, track)[0])
+    assert.deepEqual(attacks(saved, track)[1], attacks(from, 1 - track)[0])
+  }
+  assert.equal(importer.ScoreLoader.loadScoreFromBytes(new Uint8Array(saved)).tracks[1].name, 'Local name')
+  assert.deepEqual(await sender.bytes(), from)
+  await target.pick('undo').click()
+  assert.deepEqual(await target.bytes(), before)
+  await target.pick('undo').click()
+  await sender.pick('undo').click()
+  await sender.pick('undo').click()
+  console.info(size, 'GP mapped two tracks in reverse order, restored both received voices together and kept local names')
 }
 
 // Own a second page in this isolated gallery context. The browser under
@@ -97,6 +158,9 @@ export async function checkVoiceWindows(page, { url, prefix, serveScore, openStu
     assert.deepEqual(await target.bytes(), original)
     assert.deepEqual(await sender.bytes(), from)
     console.info(size, 'GP two-window voice copy, changed selection, reopened attacks, original bytes and undo passed', shown)
+    await checkTwoParts(sender, target, directory, size)
+    assert.deepEqual(await target.bytes(), original)
+    assert.deepEqual(await sender.bytes(), from)
   } finally {
     try {
       if (restore) {

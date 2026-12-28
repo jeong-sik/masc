@@ -23,5 +23,19 @@ let read ?verification_id (config : Workspace_core.config) ~task_id =
   Dated_jsonl.iter_all_entries_result ledger (function
     | Dated_jsonl.Parsed row -> if matches row then changes := row :: !changes
     | Dated_jsonl.Malformed_json _ -> incr unreadable_rows)
-  |> Result.map (fun () -> { changes = !changes; unreadable_rows = !unreadable_rows })
+  |> Result.map (fun () ->
+    let changes =
+      match verification_id with
+      | None -> !changes
+      | Some _ ->
+        (* A replay can append the submission after its verdict. The verdict
+           of a verification is causally later, even with that file order. *)
+        let verdicts, submissions =
+          List.partition (fun row ->
+            Safe_ops.json_string_opt Workspace_task_loop_event.Key.event_type row
+            = Some Workspace_task_loop_event.verdict_type) !changes
+        in
+        verdicts @ submissions
+    in
+    { changes; unreadable_rows = !unreadable_rows })
 ;;

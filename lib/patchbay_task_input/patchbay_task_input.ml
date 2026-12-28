@@ -255,10 +255,12 @@ let resolve_links state ~task_id ~goal_ids =
   Option.value ~default:state (freeze_pending_links state ~lookup)
 
 let head state = List.nth_opt state.pending 0
+let pending state = state.pending
 
-let acknowledge row state = match state.pending with
-  | first :: pending when first = row -> { state with pending }
-  | [] | _ :: _ -> state
+let acknowledge row state =
+  if List.mem row state.pending then
+    { state with pending = List.filter (fun pending -> pending <> row) state.pending }
+  else state
 
 let public_to_yojson state =
   let pending = List.filter_map (fun row ->

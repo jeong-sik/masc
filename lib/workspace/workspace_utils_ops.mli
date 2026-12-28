@@ -285,6 +285,9 @@ exception Event_log_append_failed of
     not raised. *)
 val log_event : config -> Yojson.Safe.t -> unit
 
+val log_event_at : config -> at:float -> Yojson.Safe.t -> unit
+(** The original Task write appends without a reconciliation scan. *)
+
 val log_verification_event :
   config -> Patchbay_task_input.verification_history -> (unit, string) result
 (** Recover an exact submission or verdict in its original day file. Checks

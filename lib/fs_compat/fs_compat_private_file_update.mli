@@ -56,6 +56,7 @@ type 'kept private_jsonl_rows_from_cursor =
 
 val update_private_jsonl_after_cursor_durable_locked_result :
   ?create:bool ->
+  ?confirm_existing:bool ->
   string ->
   after:(private_jsonl_locked_file -> (private_jsonl_rows_end * 'kept) option) ->
   ('kept private_jsonl_rows_from_cursor -> string option * 'a) ->

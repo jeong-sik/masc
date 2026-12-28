@@ -794,11 +794,11 @@ let () =
               "; cleanup: " ^ Fs_compat.private_jsonl_operation_failure_to_string failure))
     | _ -> None)
 
-let log_event config event_json =
+let log_event_at config ~at event_json =
   (* Two gmtime calls used to pick the month and the day, so a midnight
      between them filed the last day of one month under the next one's
      directory. [Jsonl_writer] runs one call behind both (#27143). *)
-  let dated = Dated_jsonl.Store.dated_path_now (task_ledger config) in
+  let dated = Dated_jsonl.Store.dated_path (task_ledger config) ~ts:at in
   let path = dated.Dated_jsonl.Store.path in
   (* A server that died inside an append leaves bytes after the last newline;
      this append cuts them under the file's lock, so the new row never joins
@@ -817,6 +817,8 @@ let log_event config event_json =
   | Fs_compat.Private_file_failed_with_cleanup_failure { error; cleanup_failure } ->
     raise
       (Event_log_append_failed { path; error; cleanup_failure = Some cleanup_failure })
+
+let log_event config event_json = log_event_at config ~at:(Time_compat.now ()) event_json
 
 let log_verification_event config (history : Patchbay_task_input.verification_history) =
   let path = (Dated_jsonl.Store.dated_path (task_ledger config)
@@ -843,7 +845,7 @@ let log_verification_event config (history : Patchbay_task_input.verification_hi
   in
   match
     Fs_compat.update_private_jsonl_after_cursor_durable_locked_result
-      path ~after:(fun _ -> None) decide
+      ~confirm_existing:true path ~after:(fun _ -> None) decide
   with
   | Fs_compat.Private_file_succeeded result -> result
   | Fs_compat.Private_file_succeeded_with_cleanup_failure { value; cleanup_failure } ->

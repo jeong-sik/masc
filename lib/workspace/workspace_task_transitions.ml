@@ -51,13 +51,8 @@ type verification_submission =
     superseded_verification_id : string option
   }
 
-let log_committed_verification config ~task_id history =
-  match Workspace_utils_ops.log_verification_event config history with
-  | Ok () -> ()
-  | Error detail ->
-    Log.TaskState.error
-      "verification committed but Task history append failed task_id=%s detail=%s"
-      task_id detail
+let log_committed_verification config (history : Patchbay_task_input.verification_history) =
+  Workspace_utils_ops.log_event_at config ~at:history.recorded_at history.entry
 ;;
 
 (* Workspace-visible wording for a committed transition, or [None] when the
@@ -751,7 +746,7 @@ let perform_task_transition
               run_post_commit "transition_log" (fun () ->
               match verification_history with
               | None -> log_event config transition_entry
-              | Some (_, history) -> log_committed_verification config ~task_id history);
+              | Some (_, history) -> log_committed_verification config history);
               run_post_commit "activity" (fun () ->
               (match new_status with
                | Masc_domain.Claimed _ ->
@@ -1375,7 +1370,7 @@ let commit_verdict_r
                 steps after this lock can take minutes, and a server that stops
                 during them would leave a decided Task without either. *)
              run_post_commit ~authority_actor "verdict_audit" (fun () ->
-               log_committed_verification config ~task_id history);
+               log_committed_verification config history);
              run_post_commit ~authority_actor "task_activity" (fun () ->
                let event_kind =
                  match verdict with

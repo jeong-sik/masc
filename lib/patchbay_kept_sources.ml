@@ -389,11 +389,6 @@ let route_task_row ~config (row : Patchbay_task_input.committed) =
   let open Result.Syntax in
   let* rejection = Patchbay_task_input.rejection row in
   let input = row.input in
-  let* () =
-    match input.verification_history with
-    | None -> Ok ()
-    | Some history -> Workspace_utils_ops.log_verification_event config history
-  in
   let goals =
     match input.goal_ids with
     | Patchbay_task_input.Known linked -> Patchbay_producer.Goals_linked linked
@@ -457,7 +452,15 @@ let coalesced_drain ~label drain =
 
 let drain_task_rows =
   coalesced_drain ~label:"Task moves" (fun ~config ->
+      let prepare (row : Patchbay_task_input.committed) =
+        match row.input.verification_history with
+        | None -> Ok ()
+        | Some history ->
+          Workspace_utils_ops.log_verification_event config history
+          |> Result.map_error (Printf.sprintf "Task %s history: %s" row.input.task_id)
+      in
       Workspace_patchbay_task_outbox.drain config
+        ~prepare
         ~accept:(route_task_row ~config))
 
 let drain_webhook_rows =

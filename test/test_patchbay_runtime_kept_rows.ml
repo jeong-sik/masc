@@ -407,12 +407,14 @@ let test_a_queue_storage_failure_keeps_the_task_outbox_row () =
     "the shutdown-refused event was not queued" 1
     (List.length (queued_events ~config "watcher"))
 
-let test_recovered_submissions_resolve_their_own_handoffs () =
+let test_recovered_submissions_resolve_their_own_handoffs ~missed_verdict () =
   let open Yojson.Safe.Util in
   with_workspace @@ fun ~base_path ~config_root ~config ->
   write_carry_patch ~config_root ~name:"handoff"
     [ carry_cable ~id:"submitted" ~from:"domain:tasks.out.task_submitted"
         ~to_:"keeper:reviewer.in.inbox"
+    ; carry_cable ~id:"created" ~from:"keeper:coordinator.out.task_created"
+        ~to_:"keeper:watcher.in.inbox"
     ];
   let queue_path =
     Filename.concat
@@ -450,9 +452,17 @@ let test_recovered_submissions_resolve_their_own_handoffs () =
         in
         Alcotest.(check bool) "a superseded submission cannot be approved" true
           (Result.is_error stale_decision);
-        decide_task config ~task_id ~verification_id:final ~verdict:Masc_domain.Verdict_approved;
         first, final)
   in
+  let decide () =
+    with_installed_runtime ~config (fun () ->
+      decide_task config ~task_id ~verification_id:final ~verdict:Masc_domain.Verdict_approved)
+  in
+  if missed_verdict then decide ();
+  with_installed_runtime ~config (fun () ->
+      ignore (create_one ~created_by:"coordinator" config "Independent work" : string));
+  Alcotest.(check int) "an unrelated Task is delivered while history is unavailable"
+    1 (List.length (queued_events ~config "watcher"));
   Alcotest.(check bool) "submissions use distinct identities" true
     (not (String.equal first final));
   let pending () =
@@ -476,6 +486,7 @@ let test_recovered_submissions_resolve_their_own_handoffs () =
        public_rows);
   Unix.unlink ledger;
   Unix.rename saved_ledger ledger;
+  if not missed_verdict then decide ();
   with_installed_runtime ~config (fun () ->
       Patchbay_kept_sources.recover_sources ~config);
   Alcotest.(check bool) "queue refusal after history repair keeps the submission pending"
@@ -488,9 +499,9 @@ let test_recovered_submissions_resolve_their_own_handoffs () =
     List.filter_map
       (fun (line : Patchbay_passage.t) ->
         match line.outcome with
-        | Patchbay_passage.Delivered _ ->
+        | Patchbay_passage.Delivered _ when String.equal line.cable_id "submitted" ->
             Some (line.envelope.event_id, S.verification_id line.envelope)
-        | Patchbay_passage.Already_held _ | Patchbay_passage.Refused _
+        | Patchbay_passage.Delivered _ | Patchbay_passage.Already_held _ | Patchbay_passage.Refused _
         | Patchbay_passage.Not_delivered _ -> None)
       (passage_lines ~config)
   in
@@ -562,8 +573,11 @@ let suites =
             "a queue storage failure keeps the Task outbox row until recovered"
             `Quick test_a_queue_storage_failure_keeps_the_task_outbox_row
       ; Alcotest.test_case
-            "recovered submissions resolve their own handoffs"
-            `Quick test_recovered_submissions_resolve_their_own_handoffs
+            "recovered submissions and verdict resolve their own handoffs"
+            `Quick (test_recovered_submissions_resolve_their_own_handoffs ~missed_verdict:true)
+      ; Alcotest.test_case
+            "a verdict stays newer than its recovered submission"
+            `Quick (test_recovered_submissions_resolve_their_own_handoffs ~missed_verdict:false)
       ; Alcotest.test_case
             "Korean operator summaries render in waiting inventory without altering prompts"
             `Quick test_operator_summary_and_waiting_inventory_ko

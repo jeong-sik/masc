@@ -2402,9 +2402,13 @@ type 'kept private_jsonl_rows_from_cursor =
     change below it that keeps the device, the inode, at least the length and
     a row start at the end is seen only by an [after] that reads those bytes.
     [after] and [decide] run in the same blocking worker and must not perform
-    Eio effects. *)
+    Eio effects.
+
+    [confirm_existing] fsyncs the held file before a no-suffix result
+    returns. The default leaves no-suffix updates read-only. *)
 val update_private_jsonl_after_cursor_durable_locked_result :
   ?create:bool ->
+  ?confirm_existing:bool ->
   string ->
   after:(private_jsonl_locked_file -> (private_jsonl_rows_end * 'kept) option) ->
   ('kept private_jsonl_rows_from_cursor -> string option * 'a) ->

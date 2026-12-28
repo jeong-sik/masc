@@ -101,10 +101,11 @@ val freeze_pending_links : t -> lookup:(task_id:string -> string list option) ->
     [None] from [lookup] leaves that Task alone. No changes yield [None]. *)
 
 val head : t -> committed option
+val pending : t -> committed list
 
 val acknowledge : committed -> t -> t
-(** Removes the row when it is the head. For any other row the state comes
-    back as it was given: another pass already took that row off. *)
+(** Removes the exact accepted row. Rows of another Task may settle while
+    one Task is waiting for its verification ledger. *)
 
 val committed_to_yojson : committed -> Yojson.Safe.t
 val of_yojson : Yojson.Safe.t -> (t, string) result

@@ -3475,6 +3475,7 @@ describe('workspaces/work', () => {
 
   it('loads all Inbox schedule failures in one request and opens the selected dispatch', async () => {
     const scheduleReads: string[] = []
+    const onNavigate = vi.fn()
     const failure = (scheduleId: string, error: string) => ({
       schedule_id: scheduleId,
       schedule_instance_id: `${scheduleId}-instance`,
@@ -3514,7 +3515,7 @@ describe('workspaces/work', () => {
       return Promise.resolve(jsonResponse({}))
     })
 
-    render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="inbox" onNavigate=${onNavigate} onInspect=${vi.fn()} />`, { container })
     await flushUi()
 
     expect(scheduleReads).toEqual(['/api/v1/dashboard/scheduled-automation/failures'])
@@ -3529,10 +3530,14 @@ describe('workspaces/work', () => {
     expect(container.querySelector('.wk-detail-pad')?.textContent).toContain('operator-quiz-0830')
     expect(container.querySelector('.wk-detail-pad')?.textContent).toContain('lane_act declaration_missing')
     expect(container.querySelector('.wk-detail-pad')?.textContent).toContain('예약 실패')
+    container.querySelector<HTMLButtonElement>('[data-testid="inbox-schedule-history"]')!.click()
+    expect(onNavigate).toHaveBeenLastCalledWith('/work/schedules/operator-quiz-0830?history=1&instance=operator-quiz-0830-instance')
   })
 
   it('updates the open Inbox after a scheduled Keeper turn fails', async () => {
     let failedTurn = false
+    let instance = 'scheduled-instance'
+    const onNavigate = vi.fn()
     let scheduleReads = 0
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
@@ -3548,7 +3553,7 @@ describe('workspaces/work', () => {
         return jsonResponse({
           schema: 'masc.dashboard.schedule_failures.v1',
           status: 'ok', schedule_store_known: true, requests: failedTurn ? [{
-            schedule_id: 'scheduled-turn', schedule_instance_id: 'scheduled-instance',
+            schedule_id: 'scheduled-turn', schedule_instance_id: instance,
             status: 'succeeded', payload_target: 'keeper:scheduled-keeper',
             last_wake: { attempt_id: 'scheduled-attempt', status: 'succeeded', finished_at: 1200 },
             keeper_reaction_evidence: {
@@ -3570,28 +3575,52 @@ describe('workspaces/work', () => {
     try {
       await flushUi()
       expect(observerConnected.value).toBe(true)
-      render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+      render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="inbox" onNavigate=${onNavigate} onInspect=${vi.fn()} />`, { container })
       await flushUi()
       expect(scheduleReads).toBe(1)
       expect(container.textContent).not.toContain('scheduled-turn')
 
       failedTurn = true
-      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-      const notice = {
-        type: 'workspace_dataset_changed', dataset: 'dashboard_observation',
-        topic: 'scheduled_automation', scope: 'workspace', ts_unix: 1235,
+      const reread = async (at: number) => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+        const notice = {
+          type: 'workspace_dataset_changed', dataset: 'dashboard_observation',
+          topic: 'scheduled_automation', scope: 'workspace', ts_unix: at,
+        }
+        events.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(notice)}\n\n`))
+        await Promise.resolve()
+        await Promise.resolve()
+        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+        await vi.advanceTimersByTimeAsync(450)
+        vi.useRealTimers()
+        await flushUi()
       }
-      events.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(notice)}\n\n`))
-      await Promise.resolve()
-      await Promise.resolve()
-      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
-      await vi.advanceTimersByTimeAsync(450)
-      vi.useRealTimers()
-      await flushUi()
-
+      await reread(1235)
       expect(scheduleReads).toBe(2)
       expect(container.textContent).toContain('scheduled-turn')
       expect(container.textContent).toContain('Keeper 턴 실패')
+      const row = () => [...container.querySelectorAll<HTMLButtonElement>('.wk-row-btn')]
+        .find(button => button.textContent?.includes('scheduled-turn'))!
+      const history = () => container.querySelector<HTMLButtonElement>('[data-testid="inbox-schedule-history"]')!
+      row().click()
+      await flushUi()
+      const alert = container.querySelector('[data-testid="inbox-schedule-error"]')!
+      expect(alert.querySelector('strong')?.textContent).toBe('Keeper 턴 실패')
+      expect(alert.querySelector('[data-testid="inbox-schedule-reason"]')).toBeNull()
+
+      // The next read has the same schedule name under a new registration.
+      // Until the reader picks that row, the detail still belongs to the old one.
+      instance = 'later & separate'
+      await reread(1250)
+      expect(scheduleReads).toBe(3)
+      expect(container.querySelector('[data-testid="inbox-over"]')).not.toBeNull()
+      history().click()
+      expect(onNavigate).toHaveBeenLastCalledWith('/work/schedules/scheduled-turn?history=1&instance=scheduled-instance')
+      row().click()
+      await flushUi()
+      expect(container.querySelector('[data-testid="inbox-over"]')).toBeNull()
+      history().click()
+      expect(onNavigate).toHaveBeenLastCalledWith('/work/schedules/scheduled-turn?history=1&instance=later+%26+separate')
     } finally {
       vi.useRealTimers()
       events.close()

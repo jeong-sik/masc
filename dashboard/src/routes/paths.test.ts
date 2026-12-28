@@ -5,6 +5,14 @@ import { entityPath, inboxItemPath, KEEPER_ENTITY_TABS, keeperPath, keeperToolsP
 import { resolveRoute, ROUTE_MANIFEST, WORKSPACE_NAV } from './router'
 
 describe('routes/paths', () => {
+  it('keeps the registration separate from the reusable schedule name in an Inbox link', () => {
+    const path = inboxItemPath('schedule_failure', 'quiz / run', 'early & late')
+    expect(resolveRoute(path)).toMatchObject({
+      entityId: 'quiz / run',
+      query: { source: 'schedule_failure', instance: 'early & late' },
+    })
+  })
+
   it('retains the selected setup choice and intended recipient on separate axes', () => {
     const query = (path: string) => Object.fromEntries(new URL(path, 'https://local.test').searchParams)
     const selected = { tab: 'wizard' as const, choiceId: 'github', installationId: 'acme', keeper: 'bob' }

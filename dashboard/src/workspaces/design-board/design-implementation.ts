@@ -30,7 +30,7 @@ export function ImplementationEditor({ board, design, draft, hidden, onClose }: 
 }) {
   const [previous] = useState(draft.implementation)
   const [input, setInput] = useState(previous ?? '')
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<{ target: string | null; say: string } | null>(null)
   const [saving, setSaving] = useState(false)
   const form = useRef<HTMLFormElement>(null)
   const pending = useRef(false)
@@ -39,17 +39,21 @@ export function ImplementationEditor({ board, design, draft, hidden, onClose }: 
   const disabled = saving || changed
   const canSave = !disabled && link !== null && link.href !== previous
 
-  const save = async (target: string | null) => {
+  const update = async (target: string | null, mode: 'save' | 'reread') => {
     if (pending.current || changed) return
     pending.current = true
     setSaving(true)
     setError(null)
     try {
-      const id = { design, draft: draft.n }
-      const result = target !== null
-        ? await board.line.act('implementation', { ...id, previous, url: target })
-        : previous && await board.line.act('unlink_implementation', { ...id, previous })
-      if (!result) return
+      let say = '현재 링크를 확인하지 못했습니다. 다시 읽어 주세요.'
+      if (mode === 'save') {
+        const id = { design, draft: draft.n }
+        const result = target !== null
+          ? await board.line.act('implementation', { ...id, previous, url: target })
+          : previous && await board.line.act('unlink_implementation', { ...id, previous })
+        if (!result) return
+        if (result.kind !== 'done') say = result.say
+      }
       // The write may have arrived even if its reply was lost. Do not show
       // a link as saved or removed until the next read confirms its value.
       await board.store.readDesign(design)
@@ -60,7 +64,7 @@ export function ImplementationEditor({ board, design, draft, hidden, onClose }: 
       const current = read.kind === 'known' && !troubleIn(read) && read.whole
         ? read.value.drafts.find(item => item.n === draft.n) : undefined
       if (current && (current.implementation ?? null) === target) onClose()
-      else setError(result.kind === 'done' ? '현재 링크를 확인하지 못했습니다. 다시 읽어 주세요.' : result.say)
+      else setError({ target, say })
     } finally {
       pending.current = false
       setSaving(false)
@@ -70,7 +74,7 @@ export function ImplementationEditor({ board, design, draft, hidden, onClose }: 
   return html`
     <form ref=${form} hidden=${hidden} className="db-hand db-reference" aria-label="구현 링크 편집" onSubmit=${(event: FormEvent) => {
       event.preventDefault()
-      if (canSave) void save(link.href)
+      if (canSave) void update(link.href, 'save')
     }}>
       <strong>시안 ${draft.n} · 구현 링크</strong>
       <p>보드와 이 시안을 읽을 수 있는 Keeper에게 공유됩니다. 공개해도 되는 주소만 입력하세요.</p>
@@ -82,13 +86,13 @@ export function ImplementationEditor({ board, design, draft, hidden, onClose }: 
       ${!saving && changed && html`<p role="alert">구현 링크가 바뀌었습니다. 편집을 닫고 최신 주소를 확인해 주세요.</p>`}
       ${!changed && input.trim() && !link && html`
         <p role="alert">사용자 정보가 없는 HTTP 또는 HTTPS 주소를 입력하세요. 최대 ${MAX_LINK}자입니다.</p>`}
-      ${!changed && error && html`<p role="alert">${error}
-        <button type="button" disabled=${saving} onClick=${board.refresh}>다시 읽기</button>
+      ${!changed && error && html`<p role="alert">${error.say}
+        <button type="button" disabled=${saving} onClick=${() => { void update(error.target, 'reread') }}>다시 읽기</button>
       </p>`}
       <div className="db-reference-row">
         <button type="submit" className="db-key" disabled=${!canSave}>${saving ? '확인 중' : '링크 저장'}</button>
         ${previous && html`<button type="button" className="db-key db-soft" disabled=${disabled}
-          onClick=${() => { void save(null) }}>연결 해제</button>`}
+          onClick=${() => { void update(null, 'save') }}>연결 해제</button>`}
         <button type="button" className="db-key db-soft" disabled=${saving} onClick=${onClose}>닫기</button>
       </div>
     </form>`

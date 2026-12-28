@@ -97,6 +97,12 @@ async function ask() {
 
 const implementation = () => screen.queryByRole('link', { name: /구현 화면/ })
 
+function actionOf(init: RequestInit | undefined) {
+  if (typeof init?.body !== 'string') return undefined
+  const body = JSON.parse(init.body) as { arguments?: { action?: { kind?: string } } }
+  return body.arguments?.action?.kind
+}
+
 it('shares a link on just the named draft without fetching, pinning or sending it', async () => {
   openDraft()
   await press('구현 링크 추가')
@@ -153,10 +159,7 @@ it('keeps a reopened implementation draft when the first save is acknowledged', 
   const send = studio.fetch.bind(studio)
   vi.spyOn(studio, 'fetch').mockImplementation(async (url, init) => {
     const response = await send(url, init)
-    if (typeof init?.body === 'string') {
-      const body = JSON.parse(init.body) as { arguments?: { action?: { kind?: string } } }
-      if (body.arguments?.action?.kind === 'implementation') await receipt
-    }
+    if (actionOf(init) === 'implementation') await receipt
     return response
   })
 
@@ -177,6 +180,28 @@ it('keeps a reopened implementation draft when the first save is acknowledged', 
   expect(screen.getByLabelText<HTMLInputElement>('구현 화면 주소').value).toBe(next)
   expect(screen.getByRole<HTMLButtonElement>('button', { name: '링크 저장' }).disabled).toBe(true)
   expect(writes()).toHaveLength(1)
+})
+
+it('confirms a saved link after a failed read without writing it twice', async () => {
+  openDraft()
+  await press('구현 링크 추가')
+  enter('구현 화면 주소', original)
+  let miss = true
+  const send = studio.fetch.bind(studio)
+  vi.spyOn(studio, 'fetch').mockImplementation(async (url, init) => {
+    if (miss && actionOf(init) === 'design') {
+      miss = false
+      return Response.json({ status: 'failed_before_effect', result: { message: 'offline' } })
+    }
+    return send(url, init)
+  })
+  await press('링크 저장')
+  await screen.findByText(/현재 링크를 확인하지 못했습니다/)
+  expect(implementation()).toBeNull()
+  await press('다시 읽기')
+  await waitFor(() => expect(implementation()?.getAttribute('href')).toBe(original))
+  await waitFor(() => expect(screen.queryByLabelText('구현 화면 주소')).toBeNull())
+  expect(studio.calls.filter(action => action.kind === 'implementation')).toHaveLength(1)
 })
 
 it('does not overwrite a link another operator just saved', async () => {

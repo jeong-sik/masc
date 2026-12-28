@@ -106,12 +106,21 @@ let board_key ~now (m : Model.t) (modal : Model.inline_modal_state) norm =
         show ~error:(Say.resolve m.lang message) (Model.Attachment_conflict attachments)
   in
   match modal.board_draft with
-  | Model.Direct_review _ ->
+  | Model.Direct_review (Model.Confirm_readers _) ->
       if ctrl "p" then Update_nav_submit.publish_direct ~now m
       else if Update_key_text.is_plain_escape norm
               || Keymap.Input.equal_key norm.key Keymap.Input.Tab
       then show Model.Direct_draft
       else if Keymap.Input.equal_key norm.key Keymap.Input.Enter then (m, [])
+      else read_text ~now m norm
+  | Model.Direct_review (Model.Check_submission _) ->
+      if ctrl "p" then Update_nav_submit.publish_direct ~now m
+      else if ctrl "n" && not modal.submitting then
+        let next, commands = show Model.Direct_draft in
+        { next with direct_attempt = None }, commands
+      else if ctrl "n" || ctrl "o" || ctrl "d"
+              || Keymap.Input.equal_key norm.key Keymap.Input.Tab
+              || Keymap.Input.equal_key norm.key Keymap.Input.Enter then (m, [])
       else read_text ~now m norm
   | Model.Direct_draft when ctrl "o" ->
       show (Model.Workspace_post Drafts.empty_board_attachments)
@@ -125,7 +134,8 @@ let board_key ~now (m : Model.t) (modal : Model.inline_modal_state) norm =
 
 let press ~now (m : Model.t) modal (norm : Keymap.Input.key_event) =
   if starts_new_line norm then new_line m modal
-  else if is_kind Nav.Board_new_post modal && not modal.submitting then
+  else if is_kind Nav.Board_new_post modal
+          && (not modal.submitting || Modal_form.reviewing_board modal) then
     board_key ~now m modal norm
   else if
     is_kind Nav.Skill_create_form modal

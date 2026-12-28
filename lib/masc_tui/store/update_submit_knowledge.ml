@@ -3,17 +3,15 @@ open Masc_tui_protocol
 open Result.Syntax
 module Form = Update_submit_form
 
-let direct_request form request =
-  Form.post_numbered form (fun modal_submission_id ->
-    Cmd.Post_board_direct { modal_submission_id; request })
-
 let post_to_board (form : Form.t) =
   let title = Form.text form "title" and body = Form.text form "body" in
   let hearth = Form.optional_text form "hearth" in
   match form.modal.board_draft with
   | Model.Attachment_conflict _ | Model.Direct_review _ -> Ok (form.m, [])
   | Model.Direct_draft ->
-      direct_request form (Wire_board.Direct.Preview { title; body; hearth })
+      let request = Wire_board.Direct.Preview { title; body; hearth } in
+      Form.post_numbered form (fun modal_submission_id ->
+        Cmd.Post_board_direct { modal_submission_id; request })
   | Model.Workspace_post attachments ->
       if not (List.is_empty attachments.pending_uploads) then
         Form.warn form
@@ -27,9 +25,36 @@ let post_to_board (form : Form.t) =
           Cmd.Post_board_create { modal_submission_id; title; body; hearth; attachment_ids })
 
 let publish_direct (form : Form.t) =
+  let module D = Wire_board.Direct in
+  let send submission mode =
+    (* Each HTTP reply has its own ticket. Only a new publication gets
+       a new server-side submission id. *)
+    let modal_submission_id, m = Model.next_modal_submission_id form.m in
+    let status, request =
+      match mode with
+      | `Publish -> Model.Publishing_direct modal_submission_id, D.Publish submission
+      | `Recover -> Model.Recovering_direct modal_submission_id, D.Recover submission
+    in
+    let direct_attempt = Some {
+      Model.submission; status; draft_fields = form.modal.fields;
+      draft_focus = form.modal.active_field
+    } in
+    let m, modal = Model.resume_direct form.modal { m with direct_attempt } in
+    let req = Cmd.Post_board_direct { modal_submission_id; request } in
+    Ok ({ m with inline_modal = Some modal }, [Cmd.Http_post { epoch = m.epoch; req }])
+  in
   match form.modal.board_draft with
-  | Model.Direct_review checked ->
-      direct_request form (Wire_board.Direct.Publish checked)
+  | Model.Direct_review (Model.Confirm_readers checked) ->
+      if Option.is_none form.m.direct_attempt then send (D.new_submission checked) `Publish
+      else Ok (form.m, [])
+  | Model.Direct_review (Model.Check_submission reviewed) -> (
+      match form.m.direct_attempt with
+      | Some { status = Model.Unconfirmed_direct _; submission; _ } ->
+          if String.equal submission.id reviewed.id then send submission `Recover
+          else Ok (form.m, [])
+      | Some { status = (Model.Publishing_direct _ | Model.Recovering_direct _
+                        | Model.Refused_direct _); _ }
+      | None -> Ok (form.m, []))
   | Model.Workspace_post _ | Model.Attachment_conflict _ | Model.Direct_draft ->
       Ok (form.m, [])
 

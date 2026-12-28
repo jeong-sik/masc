@@ -3834,6 +3834,16 @@
 
 (include stanzas/test_keeper_create_cli_exit.inc)
 
+; Manual proof branch only. Use the Docker image already prepared by Test.
+(rule
+ (alias runtest-test_keeper_casebook_browser)
+ (deps test_keeper_casebook_browser.py ../bin/main_eio.exe
+       ../scripts/keeper-first-turn-smoke.py ../scripts/fixtures/release-evidence/runtime.toml
+       ../scripts/lib/mcp_http_wire.py)
+ (action
+  (run python3 %{dep:test_keeper_casebook_browser.py}
+   %{dep:../bin/main_eio.exe} %{dep:../scripts/keeper-first-turn-smoke.py})))
+
 (test
  (name test_tui_server_lifecycle)
  (modules test_tui_server_lifecycle)

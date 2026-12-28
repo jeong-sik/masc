@@ -11,6 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path, PurePosixPath
+from select import select
 import signal
 import socket
 import shutil
@@ -103,6 +104,8 @@ class ModelFixture:
         self.error = None
         self.lock = threading.Lock()
         self.call_id = 'first-turn-proof-call'
+        self.model_name = 'deepseek-v4.1-flash'
+        self.model_list_reads = 0
         self.final = 'FIRST_KEEPER_TURN_COMPLETED_' + marker
         self.filename = 'first-turn-proof.json'
 
@@ -128,7 +131,7 @@ class ModelFixture:
                         raise SmokeError('installed Keeper offered no Execute tool')
                     self.search_requested = True
                     return {'id': 'fixture-discovery', 'object': 'chat.completion',
-                            'model': 'deepseek-v4.1-flash', 'choices': [{'index': 0,
+                            'model': self.model_name, 'choices': [{'index': 0,
                             'message': {'role': 'assistant', 'content': None, 'tool_calls': [{
                                 'id': 'first-turn-discovery', 'type': 'function', 'function': {
                                     'name': 'keeper_tool_search',
@@ -150,12 +153,12 @@ class ModelFixture:
     def record(self, request):
         self.requests.append(request)
         (self.output / 'model-requests.json').write_text(json.dumps(self.requests, indent=2))
-        if request.get('model') != 'deepseek-v4.1-flash':
+        if request.get('model') != self.model_name:
             raise SmokeError('unexpected auxiliary model request: ' + str(request.get('model')))
 
     def completion(self, message, finish):
         return {'id': 'fixture-' + str(len(self.requests)), 'object': 'chat.completion',
-                'model': 'deepseek-v4.1-flash', 'choices': [{'index': 0, 'message': message,
+                'model': self.model_name, 'choices': [{'index': 0, 'message': message,
                 'finish_reason': finish}], 'usage': {'prompt_tokens': 1, 'completion_tokens': 1,
                                                     'total_tokens': 2}}
 
@@ -164,6 +167,21 @@ class ModelFixture:
         class Handler(BaseHTTPRequestHandler):
             def log_message(self, *_args):
                 pass
+
+            def do_GET(self):
+                if self.path != '/v1/models':
+                    self.send_error(404)
+                    return
+                with fixture.lock:
+                    fixture.model_list_reads += 1
+                listing = {'object': 'list', 'data': [
+                    {'id': fixture.model_name, 'object': 'model', 'created': 0, 'owned_by': 'stand-in'}]}
+                body = json.dumps(listing).encode()
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/json')
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
 
             def do_POST(self):
                 try:
@@ -734,6 +752,42 @@ def prove_remote_workspace(args, fixture, base, output, server, url, credential,
     print(json.dumps(receipt))
 
 
+def model_settings(url, credential):
+    query = """query FirstAccount {
+      modelSettings { defaultOrder orders { name steps { model window } } services { accounts { name } } }
+    }"""
+    data = json.loads(request(url + '/graphql', credential, {'query': query}))
+    if data.get('errors'):
+        raise SmokeError('could not read first account and order')
+    return data['data']['modelSettings']
+
+
+def open_first_conversation(driver, base, url, keeper, role, question, final, endpoint, model):
+    declaration = base / '.masc/config/keepers' / (keeper + '.toml')
+    if declaration.exists():
+        raise SmokeError('expected a fresh declaration')
+    assert driver.stdin is not None and driver.stdout is not None
+    driver.stdin.write(json.dumps({'origin': url, 'workspace': str(base), 'keeper': keeper,
+                                   'role': role, 'question': question, 'final': final,
+                                   'endpoint': endpoint, 'model': model}) + '\n')
+    driver.stdin.flush()
+    if not select([driver.stdout], [], [], 125)[0]:
+        raise SmokeError('did not receive the browser save result')
+    line = driver.stdout.readline()
+    if not line:
+        raise SmokeError('the browser stopped before saving')
+    digest = json.loads(line)['digest']
+    if digest != file_sha256(declaration):
+        raise SmokeError('the dashboard receipt is for a different file')
+    settings = tomllib.loads(declaration.read_text())['keeper']
+    if settings['instructions'] != role or settings['activation_mode'] != 'on_demand':
+        raise SmokeError('role or activation mode did not persist')
+    if not (base / '.masc/keepers' / (keeper + '.json')).is_file():
+        raise SmokeError('missing initial Keeper snapshot')
+    print('CHAT_PROOF file_hash=matched role=saved mode=on_demand initial_snapshot=present', flush=True)
+    return digest
+
+
 def run(args):
     binary = str(Path(args.binary).resolve(strict=True))
     output = Path(args.output_dir).resolve()
@@ -822,7 +876,17 @@ def run(args):
                 raise SmokeError('release runtime fixture endpoint contract changed')
             content = content.replace('http://127.0.0.1:9/v1', model_endpoint)
             content = content.replace('streaming = true', 'streaming = false')
-            (config / 'runtime.toml').write_text(content if not ssh else content + '\n' + ssh_config)
+            if args.browser_journey:
+                # Use the config seeded by this exact binary, including the empty order.
+                fixture.model_name = 'Inkling-2-Mini'
+                if not (config / 'runtime.toml').is_file():
+                    raise SmokeError('init did not seed the runtime file')
+                # Preserve any init examples in the trial's private home.
+                for example in (config / 'keepers').glob('*.toml'):
+                    example.rename(home / ('example-' + example.name))
+                env['MASC_CONFIG_BOOTSTRAP'] = 'skip'
+            else:
+                (config / 'runtime.toml').write_text(content if not ssh else content + '\n' + ssh_config)
             if ssh and args.ssh_disk_free_min_kib is not None:
                 command([binary, 'config', 'set', '--base-path', str(base),
                          f'{SSH_DISK_RESERVE_KEY}={args.ssh_disk_free_min_kib}'], env)
@@ -843,6 +907,7 @@ def run(args):
             command([binary, 'login', '--base-path', str(base), '--port', str(port)], env)
             credential = {'Cookie': '__Host-masc_session='
                           + (base / '.masc/auth/local-operator.session').read_text().strip()}
+            driver = None
             with (output / 'server.log').open('w') as log:
                 server = subprocess.Popen([binary, 'start', '--base-path', str(base), '--host',
                                            '127.0.0.1', '--port', str(port)], env=env, stdout=log, stderr=log, cwd=base)
@@ -868,7 +933,41 @@ def run(args):
                     manifest = {'name': keeper, 'sandbox_profile': profile,
                                 'skills': {'names': []}, 'activation_mode': 'manual',
                                 'instructions': 'Execute the isolated first-turn proof and report its actual result.'}
-                    if ssh:
+                    if args.browser_journey:
+                        startup = json.loads(request(url + '/health?full=1', credential))['startup']
+                        readiness = startup['model_runtime']
+                        settings = model_settings(url, credential)
+                        print('CHAT_PROOF before_connection=' + json.dumps({
+                            'ready': startup['state_ready'],
+                            'awaiting_first_model': readiness.get('reason') == 'no_model',
+                            'accounts': sum(len(s['accounts']) for s in settings['services']),
+                            'orders': len(settings['orders']),
+                            'has_default': settings['defaultOrder'] is not None}), flush=True)
+                        if not (startup['state_ready'] and readiness['status'] == 'setup_required'
+                                and readiness['reason'] == 'no_model' and settings['defaultOrder'] is None
+                                and not settings['orders'] and not any(s['accounts'] for s in settings['services'])):
+                            raise SmokeError('init did not leave a ready server with no configured account or order')
+                        print('CHAT_PROOF fresh_workspace=ready no_model accounts=0 orders=0', flush=True)
+                        manifest['instructions'] = '첫 점검에서 실제 명령의 결과를 보고하세요.\n담당 번호 ' + uuid.uuid4().hex
+                        question = '첫 작업 ' + uuid.uuid4().hex + '을 점검하고 결과를 알려주세요.'
+                        driver = subprocess.Popen(['node', args.browser_journey], env=env,
+                                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+                        creation = open_first_conversation(driver, base, url, keeper, manifest['instructions'],
+                                                           question, fixture.final, model_endpoint, fixture.model_name)
+                        stored = model_settings(url, credential)
+                        main = [o for o in stored['orders'] if o['name'] == 'main']
+                        accounts = sum(len(s['accounts']) for s in stored['services'])
+                        print('CHAT_PROOF after_connection=' + json.dumps({
+                            'accounts': accounts, 'local_model_lists': fixture.model_list_reads,
+                            'default_is_main': stored['defaultOrder'] == 'main', 'orders': len(stored['orders']),
+                            'steps': sum(len(o['steps']) for o in main)}), flush=True)
+                        if not (fixture.model_list_reads and accounts == 1 and stored['defaultOrder'] == 'main'
+                                and len(main) == 1 and main[0]['steps'] == [
+                                    {'model': fixture.model_name, 'window': 128_000}]):
+                            raise SmokeError('first account and model order did not match the dashboard choice')
+                        print('CHAT_PROOF connection=read_back accounts=1 default_order=main '
+                              'model=Inkling-2-Mini window=128000', flush=True)
+                    elif ssh:
                         creation = request(up_url, credential,
                             {**manifest, 'remote_endpoint': endpoint_name, 'network_mode': 'inherit'},
                             timeout=args.startup_timeout).decode()
@@ -910,14 +1009,29 @@ def run(args):
                         prove_remote_workspace(args, fixture, base, output, server, url, credential, endpoint_name,
                                                ssh_endpoint)
                         return
-                    chat_request(url + '/api/v1/keepers/chat/stream', credential,
-                        {'name': keeper, 'message': 'Run the isolated ' + args.backend + ' proof once, then report completion.',
-                         'request_id': 'kmsg-' + marker}, output / 'chat-stream.txt',
-                        expected_reply=fixture.final)
+                    if driver is not None:
+                        driver.communicate('send\n', timeout=265)
+                        if driver.returncode:
+                            print('CHAT_PROOF stopped=' + json.dumps({
+                                'model_calls': len(fixture.requests), 'tool_invoked': fixture.tool_name is not None,
+                                'model_rejected': fixture.error is not None, 'tool_returned': fixture.proof is not None}),
+                                flush=True)
+                            raise SmokeError('the browser failed to read the first answer')
+                    else:
+                        chat_request(url + '/api/v1/keepers/chat/stream', credential,
+                            {'name': keeper, 'message': 'Run the isolated ' + args.backend + ' proof once, then report completion.',
+                             'request_id': 'kmsg-' + marker}, output / 'chat-stream.txt',
+                            expected_reply=fixture.final)
                     if fixture.error:
                         raise SmokeError(fixture.error)
                     if fixture.proof is None or len(fixture.requests) != (3 if fixture.search_requested else 2):
                         raise SmokeError('expected exactly tool-request then actual ToolResult/final response')
+                    if driver is not None:
+                        first = json.dumps(fixture.requests[0]['messages'], ensure_ascii=False)
+                        if any(json.dumps(value, ensure_ascii=False)[1:-1] not in first
+                               for value in (manifest['instructions'], question)):
+                            raise SmokeError('first model call lost the role or the first user message')
+                        print('CHAT_PROOF first_model_input=role_and_question_received', flush=True)
                     if args.backend == 'nerdctl_kata':
                         container_id, checkpoint, data = kata_proof(
                             args, fixture, base, output, docker_env, server)
@@ -969,8 +1083,12 @@ def run(args):
                             'model_projected': 'tool-proof-model-projected.json',
                             'raw_guest_after_recreation': 'volume-recreated-proof.json'}
                     (output / 'receipt.json').write_text(json.dumps(receipt, indent=2) + '\n')
-                    print(json.dumps(receipt))
+                    if driver is None:
+                        print(json.dumps(receipt))
                 finally:
+                    if driver is not None and driver.poll() is None:
+                        driver.terminate()
+                        driver.wait(timeout=15)
                     stop_server(server)
                     if runtime is not None:
                         ids = command([runtime, 'ps', '-aq', '--filter',
@@ -990,6 +1108,7 @@ def run(args):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--browser-journey', type=Path)
     parser.add_argument('--backend', choices=('docker', 'nerdctl_kata', 'remote_ssh'), default='docker')
     parser.add_argument('--guest-shim', help='Static Linux release shim (Kata also needs its .sha256 sidecar)')
     parser.add_argument('--binary', required=True)
@@ -1029,6 +1148,9 @@ def main(argv=None):
     except (SmokeError, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
         Path(args.output_dir).mkdir(parents=True, exist_ok=True)
         (Path(args.output_dir) / 'failure.txt').write_text(str(error) + '\n')
+        if args.browser_journey:
+            reason = str(error) if isinstance(error, SmokeError) else type(error).__name__
+            raise SystemExit('CHAT_PROOF failed: ' + reason.split(':')[0][:90])
         raise SystemExit('first Keeper turn: FAIL: ' + str(error))
 
 

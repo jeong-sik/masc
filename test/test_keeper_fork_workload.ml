@@ -31,7 +31,59 @@ let mixed () =
   int "no reported usage" 4 failed.missing_usage
 ;;
 
+let compared_batches () =
+  Eio_main.run @@ fun env ->
+  let sources = [| "first evidence"; "second evidence" |] in
+  let batch = String.concat "\n" (Array.to_list sources) in
+  let model_for mode =
+    let wanted index =
+      match mode with
+      | Single_request -> batch
+      | Serial_forks | Independent_forks -> sources.(index)
+    in
+    let question index (input : F.input) = { input with context = wanted index } in
+    let compute ~base_path:_ (row : S.row) =
+      let text, input_tokens =
+        match mode with
+        | Independent_forks when row.input.context = sources.(1) -> "stale evidence", None
+        | Single_request | Serial_forks | Independent_forks -> row.input.context, Some 10
+      in
+      Ok F.{ text; runtime = "fixture"; input_tokens; output_tokens = Some 1 }
+    in
+    let correct (row : S.row) (answer : F.draft) =
+      match row.input.source with
+      | Thought { call; _ } -> String.equal answer.text (wanted (int_of_string call))
+      | Dialogue _ | Panel _ | Panel_delivery _ -> false
+    in
+    { source = `Fixture; question; compute; correct }
+  in
+  let results = ref [] in
+  let record ~position ~mode ~requests result =
+    results := (position, mode, requests, result) :: !results
+  in
+  compare_trial ~record ~model_for env ~sources:(Array.length sources) ~trial:2;
+  (match List.rev !results with
+   | [ (1, Serial_forks, serial_requests, serial)
+     ; (2, Independent_forks, independent_requests, independent)
+     ; (3, Single_request, single_requests, single)
+     ] ->
+       let int = Alcotest.(check int) and bool = Alcotest.(check bool) in
+       int "serial references" 2 serial_requests;
+       int "parallel references" 2 independent_requests;
+       int "one request saw the full reference set" 1 single_requests;
+       int "serial forks shared one resource" 1 serial.peak_active;
+       int "all parallel results joined, including an incorrect one" 2 independent.joined;
+       int "one parallel response used the wrong evidence" 1 independent.wrong;
+       int "one parallel response lacked usage" 1 independent.missing_usage;
+       bool "serial batch is correct" true (all_requests_correct ~requests:serial_requests serial);
+       bool "parallel batch with the stale answer fails" false
+         (all_requests_correct ~requests:independent_requests independent);
+       bool "one full request is correct" true (all_requests_correct ~requests:single_requests single)
+   | _ -> Alcotest.fail "the trial did not record all three configurations in order")
+;;
+
 let () =
   Alcotest.run "fork metrics" ["outcomes",[
-    Alcotest.test_case "durable settlement and answer quality" `Quick mixed]]
+    Alcotest.test_case "durable settlement and answer quality" `Quick mixed;
+    Alcotest.test_case "matched modes grade all joined evidence" `Quick compared_batches]]
 ;;

@@ -82,6 +82,8 @@ type model =
 
 type result_counts =
   { joined : int
+  ; elapsed_ms : float
+  ; peak_active : int
   ; answered : int
   ; correct : int
   ; wrong : int
@@ -231,7 +233,8 @@ let run ?(emit=print_endline) ?model env ~jobs ~delay ~spacing ~varied ~trial de
       | Existing _ | Created _ -> failwith "replay lost the committed receipt") requests;
     if ok (S.owners db) <> [] then failwith "replay queued another job";
     let answered = jobs - !errors in
-    let result = {joined=List.length rows;answered;correct= !correct;wrong=answered - !correct;
+    let result = {joined=List.length rows;elapsed_ms=elapsed;peak_active= !peak;
+                  answered;correct= !correct;wrong=answered - !correct;
                   failed= !errors;input_tokens= !prompt;output_tokens= !output;missing_usage= !unreported} in
     let rate n = float n *. 1000. /. elapsed in
     let workload = match model with
@@ -249,4 +252,46 @@ let run ?(emit=print_endline) ?model env ~jobs ~delay ~spacing ~varied ~trial de
 
 let print_header () =
   Printf.printf "dependencies,requests,delay_ms,elapsed_ms,p95_wait_ms,peak,runner_io_calls,joined,trial,spacing_ms,varied,p50_wait_ms,peak_queue,queue_ms,mean_queue,jobs_s,p95_service_ms,p50_parent_ms,p95_parent_ms,p95_submit_lag_ms,overtaken,replays,cpu_ms,p95_scheduled_to_parent_ms,p95_claim_call_ms,correct,model_failures,input_tokens,output_tokens,missing_usage,answered,wrong,answered_s,correct_s,workload\n%!"
+;;
+
+type comparison_mode = Single_request | Serial_forks | Independent_forks
+
+let mode_name = function
+  | Single_request -> "single-request"
+  | Serial_forks -> "serial-forks"
+  | Independent_forks -> "independent-forks"
+;;
+
+let all_requests_correct ~requests result =
+  result.joined = requests && result.correct = requests
+;;
+
+(* Cycle through all orders to place each configuration in each position
+   equally often at the same endpoint. *)
+let comparison_orders =
+  [| [ Single_request; Serial_forks; Independent_forks ]
+   ; [ Serial_forks; Independent_forks; Single_request ]
+   ; [ Independent_forks; Single_request; Serial_forks ]
+   ; [ Independent_forks; Serial_forks; Single_request ]
+   ; [ Serial_forks; Single_request; Independent_forks ]
+   ; [ Single_request; Independent_forks; Serial_forks ]
+   |]
+;;
+
+let compare_trial ~record ~model_for env ~sources ~trial =
+  let run_mode position mode =
+    let jobs, dependencies =
+      match mode with
+      | Single_request -> 1, Independent
+      | Serial_forks -> sources, Serial
+      | Independent_forks -> sources, Independent
+    in
+    let result =
+      run ~emit:ignore ~model:(model_for mode) env ~jobs ~delay:0. ~spacing:0.
+        ~varied:false ~trial dependencies
+    in
+    record ~position:(position + 1) ~mode ~requests:jobs result
+  in
+  let order = comparison_orders.((trial - 1) mod Array.length comparison_orders) in
+  List.iteri run_mode order
 ;;

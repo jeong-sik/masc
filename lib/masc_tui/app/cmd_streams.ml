@@ -313,6 +313,7 @@ let follow_for_models t ~epoch ~attempt ~path ~body ~decode ~told ~ended =
 let execute_post_stream t ~epoch req =
   match req with
   | Cmd.Stream_keeper_chat { request; is_btw } ->
+      let submitted_to = Executor_state.current_endpoint t in
       Executor_state.fork_safe t (fun () ->
           (* Written from the stream's chunk callback, read between attempts. *)
           let acceptance = Atomic.make None in
@@ -434,7 +435,6 @@ let execute_post_stream t ~epoch req =
               ep ~path:Wire_chat_submit.keeper_chat_stream_path
             |> Result.map_error Executor_http.msg_error_of_http
           in
-          let submitted_to = Executor_state.current_endpoint t in
           let rec run ep ~reattaches ~since_seq =
             let result = attempt ep ~since_seq in
             match
@@ -444,16 +444,15 @@ let execute_post_stream t ~epoch req =
             | None -> result
             | Some delay_s ->
                 Eio.Time.sleep t.Executor_state.clock delay_s;
-                let current = Executor_state.current_endpoint t in
-                if
-                  Epoch.equal (Atomic.get t.Executor_state.stream_epoch) epoch
-                  && chat_reattach_same_instance
+                let retry current =
+                  if chat_reattach_same_instance
                        ~submitted_to:submitted_to.Http_client.guard
                        current.Http_client.guard
-                then
-                  run current ~reattaches:(reattaches + 1)
-                    ~since_seq:(resume_seq ())
-                else result
+                  then run current ~reattaches:(reattaches + 1) ~since_seq:(resume_seq ())
+                  else result
+                in
+                Option.value ~default:result
+                  (Executor_state.with_sender t ~epoch ~sender:submitted_to retry)
           in
           let result =
             run_chat_stream_result (fun () ->

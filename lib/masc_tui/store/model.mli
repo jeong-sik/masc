@@ -319,6 +319,10 @@ type t = {
           the name is not put there again. Every notice with one still reads
           the screen again. *)
   drafts : Drafts.t;
+  chat_origin : (Rbac.auth_session * Wire_common.workspace_identity option) option;
+  (** The identity under which these messages were written survives a health
+      probe. Only [auth_session] grants access. A restart changes the instance,
+      not the workspace. *)
   fleet : Fleet_state.t;
   keeper_context : Keeper_context_store.t;
   work : Work_store.t;

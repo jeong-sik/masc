@@ -678,9 +678,9 @@ let edit_or_export_access (m : Model.t) : Rbac.route_access =
       | Nav.Keepers -> (
           match m.fleet.keeper_dive_tab with
           | Nav.Keeper_memory -> Rbac.Workspace_read
+          | Nav.Keeper_chat -> Rbac.Workspace_write
           | Nav.Keeper_work_sandbox
           | Nav.Keeper_config
-          | Nav.Keeper_chat
           | Nav.Keeper_trace
           | Nav.Keeper_identity ->
               Rbac.Admin_only)

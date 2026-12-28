@@ -232,6 +232,35 @@ let build_stream_rows ~(theme : Theme.t) ~(model : Model.t) ~keeper_name ~width
   | None -> ());
   List.rev !rows
 
+(* The keys that take a message that did not go. The letters do not reach the
+   chat while they are typed somewhere, and [Up] moves the cursor once something
+   is written in the message box. *)
+let unsent_keys ~(model : Model.t) ~keeper (tx : Drafts.pending_message) =
+  let is_next =
+    Option.exists
+      (fun (next : Drafts.pending_message) -> String.equal next.request_id tx.request_id)
+      (Drafts.newest_unsent ~keeper model.drafts)
+  in
+  let box_is_free =
+    Drafts.is_focused model.drafts
+    && (not (Drafts.has_non_empty_draft model.drafts))
+    && Option.equal String.equal (Model.target_keeper model) (Some keeper)
+  in
+  let take_back key =
+    if is_next then
+      [ Ops_common.say model
+          ~ko:(Printf.sprintf "[%s] 입력칸으로" key)
+          ~en:(Printf.sprintf "[%s] edit again" key) ]
+    else []
+  in
+  String.concat " · "
+    (if box_is_free then take_back "↑"
+     else if
+       Pane_focus.is_text_capture_active model
+       || Sidebar_layout.sidebar_has_focus model
+     then []
+     else take_back "e" @ [ Ops_common.say model ~ko:"[X] 닫기" ~en:"[X] dismiss" ])
+
 let build_pending_tx_rows ~(theme : Theme.t) ~(model : Model.t) ~keeper ~width
     (items : Chat_transcript.pending_tx_projection list) =
   let base_bg = theme.surface_2 in
@@ -241,40 +270,35 @@ let build_pending_tx_rows ~(theme : Theme.t) ~(model : Model.t) ~keeper ~width
   List.concat_map
     (fun (item : Chat_transcript.pending_tx_projection) ->
       let tx = item.tx in
+      let state_fg =
+        match tx.state with
+        | Drafts.No_operation_record -> theme.status_attention
+        | Drafts.Failed_retryable _ -> theme.status_critical
+        | Drafts.Queued | Drafts.Sending | Drafts.Interrupting ->
+            theme.status_attention
+        | Drafts.Pending_processing | Drafts.Confirming_delivery ->
+            theme.status_active
+        | Drafts.Delivered -> theme.status_ok
+      in
+      let notice_row ?right_meta ~prefix text =
+        Keeper_transcript_rows.single_span_row ~rail_rgb:state_fg ~prefix
+          ~prefix_fg:state_fg ~prefix_attrs:Attr.bold ~text ~text_fg:state_fg
+          ?right_meta ~right_meta_fg:theme.text_muted ~bg_rgb:theme.surface_1 ()
+      in
+      let notice = Chat_transcript.unsent_notice_lines ~model ~width item in
       if item.notice_only then
-        let notice, tone = match tx.state with
-          | Drafts.No_operation_record -> Say.resolve model.lang (Drafts.absence_notice tx), theme.status_attention
-          | Drafts.Failed_retryable { reason } ->
-              Ops_common.say model ~ko:("전송 실패: " ^ reason) ~en:("Send failed: " ^ reason), theme.status_critical
-          | Queued | Sending | Pending_processing | Confirming_delivery | Interrupting | Delivered ->
-              "", theme.text_muted in
-        [
-          Keeper_transcript_rows.single_span_row ~rail_rgb:tone
-            ~prefix:(if tx.state = Drafts.No_operation_record then "· " else Glyph.to_utf8 Glyph.Live_failing ^ " ")
-            ~prefix_fg:tone ~prefix_attrs:Attr.bold
-            ~text:(Grapheme.truncate_to_width ~max_width:(Int.max 12 (width - 22)) notice)
-            ~text_fg:tone ~attrs:Attr.bold
-            ~right_meta:(Ops_common.say model ~ko:"[X] 닫기" ~en:"[X] dismiss")
-            ~right_meta_fg:theme.text_muted ~right_meta_attrs:Attr.italic
-            ~bg_rgb:theme.surface_1 ();
-        ]
+        let mark =
+          if Drafts.equal_tx_state tx.state Drafts.No_operation_record then "·"
+          else Glyph.to_utf8 Glyph.Live_failing
+        in
+        List.mapi
+          (fun row line ->
+            if row = 0 then
+              notice_row ~prefix:(mark ^ " ")
+                ~right_meta:(unsent_keys ~model ~keeper tx) line
+            else notice_row ~prefix:"  " line)
+          notice
       else
-        let state_str =
-          if tx.state = Drafts.No_operation_record then Say.resolve model.lang (Drafts.absence_notice tx)
-          else match Drafts.tx_state_label tx.state with
-            | Some state_say -> Say.resolve model.lang state_say
-            | None -> ""
-        in
-        let state_fg =
-          match tx.state with
-          | Drafts.No_operation_record -> theme.status_attention
-          | Drafts.Failed_retryable _ -> theme.status_critical
-          | Drafts.Queued | Drafts.Sending | Drafts.Interrupting ->
-              theme.status_attention
-          | Drafts.Pending_processing | Drafts.Confirming_delivery ->
-              theme.status_active
-          | Drafts.Delivered -> theme.status_ok
-        in
         let mode_tag =
           match tx.mode with
           | Drafts.Mode_direct -> None
@@ -288,43 +312,30 @@ let build_pending_tx_rows ~(theme : Theme.t) ~(model : Model.t) ~keeper ~width
             String.concat " " (List.map Wire_attachment.format_chip tx.attachments)
           else tx.body
         in
-        let body_preview =
-          Grapheme.truncate_to_width
-            ~max_width:(Int.max 12 (width - 30))
-            (String.map (function '\n' | '\r' -> ' ' | c -> c) raw_body)
-        in
-        let detail =
+        let pill =
           match tx.state with
-          | Drafts.Failed_retryable { reason } ->
-              Printf.sprintf "%s (%s)" body_preview reason
-          | Drafts.No_operation_record
+          | Drafts.No_operation_record | Drafts.Failed_retryable _ ->
+              unsent_keys ~model ~keeper tx
           | Drafts.Queued
           | Drafts.Sending
           | Drafts.Pending_processing
           | Drafts.Confirming_delivery
           | Drafts.Interrupting
           | Drafts.Delivered ->
-              body_preview
+              [ Option.map (Say.resolve model.lang) (Drafts.tx_state_label tx.state); mode_tag ]
+              |> List.filter_map Fun.id |> String.concat " · "
         in
-        let pill =
-          match tx.state with
-          | Drafts.No_operation_record | Drafts.Failed_retryable _ ->
-              Printf.sprintf "%s · %s" state_str
-                (Ops_common.say model ~ko:"[X] 닫기" ~en:"[X] dismiss")
-          | Drafts.Queued
-          | Drafts.Sending
-          | Drafts.Pending_processing
-          | Drafts.Confirming_delivery
-          | Drafts.Interrupting
-          | Drafts.Delivered -> (
-              match mode_tag with
-              | Some mt -> Printf.sprintf "%s · %s" state_str mt
-              | None -> state_str)
+        let beside_pill =
+          width - Chat_transcript.row_margin_cells - Grapheme.display_width pill - 2
+        in
+        let body_preview =
+          Grapheme.truncate_to_width ~max_width:(Int.max 12 beside_pill)
+            (String.map (function '\n' | '\r' -> ' ' | c -> c) raw_body)
         in
         let header =
           Keeper_transcript_rows.single_span_row ~rail_rgb:state_fg
             ~prefix:(Glyph.to_utf8 Glyph.Prompt_caret ^ " ")
-            ~prefix_fg:state_fg ~prefix_attrs:Attr.bold ~text:detail
+            ~prefix_fg:state_fg ~prefix_attrs:Attr.bold ~text:body_preview
             ~text_fg:theme.text_primary ~right_meta:pill ~right_meta_fg:state_fg
             ~right_meta_attrs:Attr.bold ~bg_rgb:base_bg ~full_bleed_bg:true ()
         in
@@ -342,7 +353,8 @@ let build_pending_tx_rows ~(theme : Theme.t) ~(model : Model.t) ~keeper ~width
                      ~prefix_fg:theme.text_muted ~bg_rgb:base_bg
                      ?image_part:line.image_part line.spans)
         in
-        header :: att_rows)
+        (header :: List.map (fun line -> notice_row ~prefix:"  " line) notice)
+        @ att_rows)
     items
 
 let format_elapsed_since ~(model : Model.t) since_unix =

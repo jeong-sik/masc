@@ -495,6 +495,51 @@ let test_setup_login_stream_output_auth_url_input_ready_and_oauth_tick_gate () =
     due_now;
   Alcotest.(check (option int64)) "elapsed oauth deadline consumed" None dl_now
 
+let test_suspended_chat_send () =
+  let posted = ref [] in
+  let exchange ~meth ~path ~request_body =
+    Alcotest.(check string) "attachment POST" "POST" meth;
+    Alcotest.(check string) "upload path" "/api/v1/attachments" path;
+    posted := request_body :: !posted;
+    Some (200, `Assoc [ "id", `String "picture"; "kind", `String "image";
+                       "mime_type", `String "image/png"; "bytes", `Int (String.length request_body) ])
+  in
+  with_loopback_exchange ~exchange @@ fun clock _ exec ->
+  let token c = Cmd_executor.execute exec (Cmd.Set_bearer_token (Some (String.make 16 c))) in
+  let workspace name =
+    Cmd_executor.execute exec (Cmd.Update_workspace_guard
+        { instance_id = Some "same-process"; workspace_sha256 = Some name })
+  in
+  let pause () =
+    let sender = Executor_state.current_endpoint exec in
+    let epoch = Atomic.get exec.Executor_state.stream_epoch in
+    fun bytes ->
+      Executor_state.with_sender exec ~epoch ~sender (fun endpoint ->
+        Http_client.upload_attachment ~io:exec.io ~clock ~filename:"clipboard.png"
+          ~bytes endpoint)
+  in
+  workspace "here";
+  token 'a';
+  let first = pause () in
+  token 'b';
+  Alcotest.(check bool) "no upload to the replacement login" true
+    (Option.is_none (first "old picture"));
+  let second = pause () in
+  workspace "elsewhere";
+  Alcotest.(check bool) "no upload to the replacement workspace" true
+    (Option.is_none (second "other picture"));
+  let third = pause () in
+  Cmd_executor.execute exec
+    (Cmd.Sync_streams { epoch = Epoch.next (Atomic.get exec.stream_epoch); streams = [] });
+  Alcotest.(check bool) "an old connection cannot resume" true
+    (Option.is_none (third "late picture"));
+  (match pause () "my picture" with
+   | Some (Ok item) -> Alcotest.(check string) "upload returned" "picture" item.attachment_id
+   | Some (Error err) -> Alcotest.fail (Http_client.http_error_to_string err)
+   | None -> Alcotest.fail "the current sender could not upload");
+  Alcotest.(check (list string)) "only the current sender reached the receiver"
+    [ "my picture" ] (List.rev !posted)
+
 let test_chat_reattach_decision () =
   let delay ?(acceptance = Some Keeper_chat_operation.State_name.Running)
       ?(terminal_seen = false) ?(reattaches = 0) result =
@@ -686,6 +731,8 @@ let suites =
             `Quick test_setup_login_interruption_closes_owned_input
       ; Alcotest.test_case "setup login stream output/auth_url/device_code/input_ready & OAuth tick gate"
             `Quick test_setup_login_stream_output_auth_url_input_ready_and_oauth_tick_gate
+      ; Alcotest.test_case "a suspended chat send stays with its sender" `Quick
+            test_suspended_chat_send
       ; Alcotest.test_case "chat stream reattach decision" `Quick
             test_chat_reattach_decision
       ; Alcotest.test_case "github login stream catches non-cancel exceptions and emits done"

@@ -7,6 +7,7 @@ let () =
        ; Test_store_command_mutations.suites
        ; Test_store_reads.suites
        ; Test_store_connection.suites
+       ; Test_store_chat_session.suites
        ; Test_store_work.suites
        ; Test_store_approvals.suites
        ; Test_store_keepers.suites
@@ -17,6 +18,7 @@ let () =
        ; Test_store_chat_observer.suites
        ; Test_store_chat_turn.suites
        ; Test_store_chat_transcript.suites
+       ; Test_store_chat_unsent.suites
        ; Test_store_memory.suites
        ; Test_store_board_author.suites
        ; Test_store_board_copy.suites

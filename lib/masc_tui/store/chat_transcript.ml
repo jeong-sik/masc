@@ -34,6 +34,20 @@ type transcript_section =
   | Section_pending of pending_tx_projection list
   | Section_stream of stream_projection
 
+let row_margin_cells = 4
+let unsent_keys_cells = 30
+
+let unsent_notice_lines ~(model : Model.t) ~width item =
+  match Drafts.unsent_notice item.tx with
+  | None -> []
+  | Some notice ->
+      let taken =
+        row_margin_cells + if item.notice_only then unsent_keys_cells else 0
+      in
+      Chat_tool_output.wrap_prefixed_lines
+        ~width:(Int.max 12 (width - taken))
+        ~prefix:"" (Say.resolve model.lang notice)
+
 let project_transcript ~(model : Model.t) ~keeper =
   let hist_msgs = Chat_live_phase.history_msgs_for_keeper ~model ~keeper in
   let all_pending = Drafts.pending_txs_for_keeper ~keeper model.drafts in
@@ -606,16 +620,17 @@ let count_transcript_rows ~(model : Model.t) ~keeper ~width =
           | Section_pending txs ->
               List.fold_left
                 (fun sum (item : pending_tx_projection) ->
-                  let att_rows =
+                  let own_rows =
                     if item.notice_only then 0
                     else
                       List.fold_left
                         (fun a att ->
                           let img = Wire_chat_history.retained_image_of_attachment att in
                           a + Chat_media.retained_item_row_count ~height:retained_height img)
-                        0 item.tx.attachments
+                        1 item.tx.attachments
                   in
-                  sum + 1 + att_rows)
+                  sum + own_rows
+                  + List.length (unsent_notice_lines ~model ~width item))
                 0 txs
           | Section_stream sp -> count_stream sp
         in

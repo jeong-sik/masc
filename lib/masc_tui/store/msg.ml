@@ -258,7 +258,8 @@ type write_outcome =
   | Write_applied
   | Write_unknown
 
-let write_outcome = function
+let write_outcome err =
+  match err with
   (* Only a 2xx answer is decoded. *)
   | Decode_error _ -> Write_applied
   | Workspace_mismatch _
@@ -268,7 +269,10 @@ let write_outcome = function
           { phase = Health.Timeout_connect | Health.Timeout_connect_cooldown; _ } )
     ->
       Write_refused
-  | Http_error { status; _ } when status >= 400 && status < 500 -> Write_refused
+  | Http_error { status; _ }
+    when (status >= 400 && status < 500)
+         || Option.is_some (server_starting_of_error err) ->
+      Write_refused
   (* A proxy may have written a 5xx. *)
   | Http_error _
   | Transport

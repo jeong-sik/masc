@@ -154,18 +154,20 @@ let chat_status ~now ~keeper ~operation_id ~(requested_at : Clock.Mono.t)
        | None -> (m, [])
        | Some tx ->
            let request_id = tx.request_id in
+           let accepted = Drafts.mark_accepted ~now ~request_id ~operation_id:(Some operation_id) in
            let drafts = match operation.state with
              | Keeper_chat_operation.State_name.Succeeded ->
                  Drafts.mark_delivered ~now ~request_id ~keeper ~body:tx.body m.drafts
              | Failed ->
                  let reason = Option.value operation.failure_detail ~default:"Operation failed" in
-                 Drafts.mark_failed_retryable ~now ~request_id ~reason m.drafts
+                 Drafts.mark_failed_retryable ~now ~request_id ~reason (accepted m.drafts)
              | Cancelled ->
-                 Drafts.mark_failed_retryable ~now ~request_id ~reason:"Operation cancelled" m.drafts
+                 Drafts.mark_failed_retryable ~now ~request_id ~reason:"Operation cancelled"
+                   (accepted m.drafts)
              | Queued | Running when tx.state = Drafts.No_operation_record &&
                                      Clock.Mono.compare requested_at tx.updated_at < 0 -> m.drafts
              | Queued -> Drafts.mark_queued ~now ~request_id ~operation_id:(Some operation_id) m.drafts
-             | Running -> Drafts.mark_accepted ~now ~request_id ~operation_id:(Some operation_id) m.drafts in
+             | Running -> accepted m.drafts in
            let drafts =
              match operation.batch_execution_id with
              | Some id when String.equal operation_id (Keeper_chat_operation.Operation_id.to_string operation.id) ->

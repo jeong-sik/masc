@@ -1002,7 +1002,7 @@ let bindings : binding list =
       bind ~scope:Unfocused_nav ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Edit_or_export ~key_display:"e"
         ~hint_label:(Say.make ~ko:"편집/내보내기" ~en:"Edit/Export")
-        ~help_desc:(Say.make ~ko:"Board 글·Goal·Wiki·스킬·프롬프트·파라미터·Keeper·샌드박스·Add-on 편집 / 도구 실행 / 산출물 내보내기 / 기억 변천" ~en:"Edit a Board post, Goal, Wiki, skill, prompt, param, Keeper, sandbox or Add-on, execute tool, export artifact, or Memory Evolution")
+        ~help_desc:(Say.make ~ko:"Board 글·Goal·Wiki·스킬·프롬프트·파라미터·Keeper·샌드박스·Add-on 편집 / 못 보낸 메시지를 입력칸으로 / 도구 실행 / 산출물 내보내기 / 기억 변천" ~en:"Edit a Board post, Goal, Wiki, skill, prompt, param, Keeper, sandbox or Add-on, take back an unsent message, execute tool, export artifact, or Memory Evolution")
         ~footer_priority:0 (bare_char 'e');
       bind ~scope:Unfocused_nav ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Delete_selected ~key_display:"d"

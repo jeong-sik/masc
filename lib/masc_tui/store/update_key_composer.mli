@@ -17,4 +17,5 @@ val press :
   Keymap.Input.key_event ->
   Model.t * Cmd.t list
 (** What is left to the box after the keymap: writing, and paging the chat
-    above it. *)
+    above it. In an empty box [Up] brings back the last message that did not
+    go. *)

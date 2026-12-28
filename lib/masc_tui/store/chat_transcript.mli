@@ -39,6 +39,15 @@ type transcript_section =
   | Section_pending of pending_tx_projection list
   | Section_stream of stream_projection
 
+val row_margin_cells : int
+(** The rail and the mark in front of the text of a row. *)
+
+val unsent_notice_lines :
+  model:Model.t -> width:int -> pending_tx_projection -> string list
+(** {!Drafts.unsent_notice} in full, one row a line. They stand under the
+    message. With [notice_only] they stand alone, and the first of them leaves
+    room at its right for the keys. *)
+
 val project_transcript :
   model:Model.t -> keeper:string -> transcript_section list
 (** Single-source-of-truth chronological transcript projection consumed

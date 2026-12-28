@@ -24,6 +24,12 @@ type tx_state =
   | Delivered
   | Failed_retryable of { reason : string }
 
+type returned_message = {
+  request_id : string;
+  body : string;
+  files : Wire_attachment.t list;
+}
+
 type pending_message = {
   request_id : string;
   keeper : string;
@@ -45,6 +51,10 @@ type keeper_draft = {
   preferred_mode : delivery_mode;
   attachments : Wire_attachment.t list;
   uploading_count : int;
+  returned : returned_message option;
+      (** The message that {!take_back} put here, as it was. While nobody
+          changes it, sending it again is the same request, so the server
+          cannot run it twice. *)
 }
 
 type voice_phase =
@@ -116,6 +126,11 @@ val empty : t
 val equal_delivery_mode : delivery_mode -> delivery_mode -> bool
 val equal_tx_state : tx_state -> tx_state -> bool
 val absence_notice : pending_message -> Say.t
+
+val unsent_notice : pending_message -> Say.t option
+(** What became of a message that nobody works on any more: why it failed, or
+    that the server has no status record of it. *)
+
 val tx_state_label : tx_state -> Say.t option
 (** Pending-turn label for a draft transmission state. Delegates shared states
     to {!Masc_tui_ui.Composer.pending_tx_label} (SSOT) and defines only the
@@ -152,6 +167,7 @@ val clear_current_draft_all : t -> t
     (preserving [uploading_count] so in-flight uploads remain tracked). Use
     only for explicit [/clear] or full draft consumption. *)
 val set_keeper_draft_slot :
+  ?returned:returned_message ->
   keeper:string ->
   text:string ->
   cursor:int ->
@@ -159,9 +175,10 @@ val set_keeper_draft_slot :
   uploading_count:int ->
   t ->
   t
-(** Atomically set a keeper's draft text, cursor, attachments, and upload count
-    while preserving [preferred_mode]. Used by [@keeper msg] routing to move
-    sender attachments without losing the target keeper's existing draft. *)
+(** Atomically set a keeper's draft text, cursor, attachments, upload count and
+    the message it is, while preserving [preferred_mode]. Used by [@keeper msg]
+    routing to move sender attachments without losing the target keeper's
+    existing draft. *)
 
 val add_attachment : keeper:string -> Wire_attachment.t -> t -> t
 val remove_last_attachment : t -> t * Wire_attachment.t option
@@ -189,7 +206,8 @@ val enqueue_submission :
   t ->
   (t * pending_message) option
 (** Atomically consume the non-blank draft for [keeper] and create a
-    {!Queued} transmission record with a monotonic [request_id]. Returns [None]
+    {!Queued} transmission record. Its [request_id] is a new one, or the one the
+    message had when it comes back unchanged from {!take_back}. Returns [None]
     when the draft is blank. *)
 
 val mark_sending : now:Clock.Mono.t -> request_id:string -> t -> t
@@ -264,6 +282,13 @@ val remove_tx : request_id:string -> t -> t
 
 val dismiss_notices_for_keeper : keeper:string -> t -> t * int
 (** Dismiss failure and absent-status notices for the Keeper and return their count. *)
+
+val newest_unsent : keeper:string -> t -> pending_message option
+(** The Keeper's last message with an {!unsent_notice}. *)
+
+val take_back : keeper:string -> t -> t option
+(** Puts {!newest_unsent} into the Keeper's message box, in front of what is
+    written there, and drops its notice. [None] when there is no such message. *)
 
 val active_tx_for_keeper : keeper:string -> t -> pending_message option
 (** Return the oldest executing transmission for [keeper] prioritized by

@@ -372,7 +372,7 @@ it('checks the size of new measures and tied copies before making any GPIF rows'
       this.importer.maxDecodingBufferSize = size
     }
   }
-  const archive = openGpArchive(bytes, { engine: { importer: engine.importer, Settings }, zip })
+  const archive = openGpArchive(bytes, { engine: { ...engine, Settings }, zip })
   const before = archive.current
   let draft
   expect(() => archive.edit((tree, ...args) => {

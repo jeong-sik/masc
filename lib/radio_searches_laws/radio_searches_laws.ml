@@ -197,7 +197,8 @@ let candidates pair songs =
      then Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
             (Stdlib.Int.succ (Stdlib.Int.succ 0)))))
      else Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-            (Stdlib.Int.succ 0))))) songs
+            (Stdlib.Int.succ 0)))))
+    songs
 
 (** val alternating : 'a1 list -> 'a1 list -> 'a1 list **)
 

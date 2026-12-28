@@ -123,8 +123,10 @@ let gaps (page : Find.found) =
 let describe airplay (item : Find.choice) =
   let* airplay = airplay item.song.id in
   let original = Song.from_catalog item.song in
-  let song = { original with album = Some (Option.value item.album ~default:"");
-                             year = item.year; isrc = item.isrc } in
+  let song = { original with album = item.album; year = item.year; isrc = item.isrc } in
+  (* The search response always names both fields. A missing album is
+     the empty string on the wire. A missing recording number is null. *)
+  let album = match item.album with None -> [ "album", text "" ] | Some _ -> [] in
   let isrc = match item.isrc with None -> [ "isrc", `Null ] | Some _ -> [] in
   let sources =
     List.map (fun (provider, track) -> Track.source_to_string provider, text (Track.to_string track))
@@ -135,7 +137,7 @@ let describe airplay (item : Find.choice) =
       "recordings", `Assoc sources; "recently_played", `Bool item.rests;
       "auto_sources", `List (List.map (fun service -> text (Track.source_to_string service)) item.automatic);
       "airplay", airplay ] in
-  Ok (`Assoc (Song.keeper_fields song ~tags:item.song.about.de_tags @ isrc @ fields))
+  Ok (`Assoc (Song.keeper_fields song ~tags:item.song.about.de_tags @ album @ isrc @ fields))
 
 type reply = { fields : Fields.fields; notes : Track.t list }
 

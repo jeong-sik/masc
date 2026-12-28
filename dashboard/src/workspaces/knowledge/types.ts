@@ -6,6 +6,8 @@
  * - World Memory & Librarian: Reads `world_memory.db` answers (`#36`) and all 5 Librarian Recovery Acts.
  */
 
+import type { MemoryRecoveryAct } from '../../lib/memory-recovery'
+
 export type { WorkspaceInspectPayload, WorkspaceViewProps } from '../types'
 
 export type KnowledgeSubroute = 'board' | 'wiki' | 'artifacts' | 'memory' | 'skills'
@@ -83,14 +85,24 @@ export interface WorldClaimRow {
   readonly revision: number | null
 }
 
+export type MemoryWriterState = 'booting' | 'retired' | 'idle' | 'asking' | 'resting' | 'refused_at_bottom' | 'stopped'
+
 export interface LibrarianWriterRow {
   readonly keeper: string
-  readonly state: string
+  readonly state: MemoryWriterState
   readonly stopReason: string | null
-  readonly availableActs: readonly string[]
+  /** What the server would do now if asked. */
+  readonly availableActs: readonly MemoryRecoveryAct[]
   readonly snapshotSha: string | null
   readonly snapshotBytes: number | null
   readonly snapshotFault: string | null
 }
 
+export interface LibrarianWriters {
+  readonly errorCount: number
+  readonly warnCount: number
+  readonly keepers: readonly LibrarianWriterRow[]
+}
+
 export { buildMemoryRecoveryPayload } from '../../lib/memory-recovery'
+export type { MemoryRecoveryAct }

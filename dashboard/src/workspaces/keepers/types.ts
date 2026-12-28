@@ -624,8 +624,6 @@ export type SourceBoundMemoryBranch =
       readonly invalidations: readonly SourceBoundInvalidation[]
     }
 
-export type { MemoryRecoveryActPayload as MemoryActPayload } from '../../lib/memory-recovery'
-
 // ── Portrait & Candle (#36) ───────────────────────────────────────────────
 
 export type { PortraitSlot }

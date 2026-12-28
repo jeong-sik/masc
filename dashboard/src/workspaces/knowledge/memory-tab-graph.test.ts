@@ -9,6 +9,7 @@ import { rereadMountedViews } from '../../core/observer'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
 import { resetTimeWindowForTests, setTimeWindow, timeWindow, type TimeWindow } from '../../core/time-window'
+import { MEMORY_JOB_PATH } from '../../routes/paths'
 import { currentRoute, navigate, resetRouterForTests } from '../../routes/router'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { graphqlOperation, graphqlVariables } from '../../test-support/graphql-request'
@@ -766,22 +767,15 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     const fetchMock = serveWorld(() => ({
       writers: {
         errorCount: 1, warnCount: 0,
-        keepers: [{ keeper: 'atlas', state: 'STOPPED', stopReason: null, availableActs: [], snapshotFile: null }],
+        keepers: [{ keeper: 'atlas', state: 'STOPPED', stopReason: null, availableActs: ['RESUME'], snapshotFile: null }],
       },
     }), fakeWorldLog())
 
     await renderDive(container)
-    const writersTab = () => [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
-      .find((button) => button.textContent?.includes('Librarian Writers'))
-    await vi.waitFor(() => expect(writersTab()).toBeDefined())
-    writersTab()!.click()
-
-    const writers = () => container.querySelector('section[aria-label="사서 기록기 상태 및 복구"]')
+    act(() => { navigate(MEMORY_JOB_PATH) })
+    const writers = () => container.querySelector('section[aria-label="기억 정리"]')
     await vi.waitFor(() => expect(writers()?.textContent).toContain('atlas'))
-    expect(writers()?.textContent).toContain('조회 전용')
-    expect([...writers()!.querySelectorAll('button')].some((button) => (
-      button.textContent?.trim() === 'resume' || button.textContent?.trim() === '고급 복구…'
-    ))).toBe(false)
+    expect(writers()!.querySelector('tbody button')).toBeNull()
     expect(fetchMock.mock.calls.some(([input]) => String(input).endsWith('/memory/act'))).toBe(false)
   })
 

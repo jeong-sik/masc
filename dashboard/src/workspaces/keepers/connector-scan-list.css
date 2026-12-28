@@ -134,10 +134,10 @@
 
 .cr-scan-id {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 3px 6px;
   min-width: 0;
-  overflow: hidden;
 }
 
 .cr-scan-code {
@@ -156,9 +156,8 @@
 
 .cr-scan-scope {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
   padding: 1px 6px;
   border-radius: var(--radius-sm);
   background: var(--bg-2);
@@ -348,6 +347,15 @@ button.cr-status-pill:focus-visible {
 }
 
 @container connector-list (max-width: 31rem) {
+  /* Different repositories can have the same issue number and title.
+     Give the name its own line inside the disclosure, clear of the filter. */
+  .cr-scan-toggle:has(.cr-scan-scope) {
+    grid-template-rows: auto auto auto;
+    .cr-scan-id { display: contents; }
+    .cr-scan-code { grid-column: 2; grid-row: 1; }
+    .cr-scan-scope { grid-column: 1 / -1; grid-row: 2; justify-self: start; }
+    .cr-scan-title { grid-row: 3; }
+  }
   .cr-scan-row,
   .cr-scan-row[data-has-diff="true"] {
     grid-template-columns: 20px minmax(0, 1fr) auto;

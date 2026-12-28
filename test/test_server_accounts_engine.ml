@@ -344,10 +344,13 @@ let test_the_engine_comes_up_on_the_access_of_the_installation () =
     (Keeper_types_profile_toml.keeper_toml_files
        (Config_dir_resolver.keepers_dir_for_base_path ~base_path:base)
      = Ok []);
-  Alcotest.(check bool)
-    "Runtime.source_config retains parsed configuration after boot"
-    true
-    (Option.is_some (Runtime.source_config ()));
+  let module Startup = Runtime_startup_state in
+  Alcotest.(check bool) "the engine is waiting for its first model" true
+    Startup.(get () = Setup_required No_model);
+  Alcotest.(check bool) "no default is published before the first order" true
+    (Option.is_none (Runtime.get_default_runtime ()));
+  Alcotest.(check (list string)) "no model account appeared during boot" []
+    (Runtime.get_runtime_ids ());
   Alcotest.(check bool)
     "Runtime_account_access.engine_keeper_admission rejects unknown keeper in multi-account"
     true

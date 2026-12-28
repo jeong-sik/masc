@@ -154,6 +154,36 @@ type schedule_note =
   ; body : string
   }
 
+(* The dashboard reads an entire page of notes with String.prototype.trim.
+   ECMAScript includes BOM and excludes NEXT LINE from Unicode White_Space.
+   Do not trim a nonblank body here. Indentation and line breaks are evidence. *)
+let blank_note_text text =
+  let rec scan offset =
+    if offset >= String.length text then true
+    else
+      let decoded = String.get_utf_8_uchar text offset in
+      let scalar = Uchar.utf_decode_uchar decoded in
+      let blank =
+        match Uchar.to_int scalar with
+        | 0xfeff -> true
+        | 0x85 -> false
+        | _ -> Uucp.White.is_white_space scalar
+      in
+      blank && scan (offset + Uchar.utf_decode_length decoded)
+  in
+  scan 0
+;;
+
+let note_body_for_publication ~author_id ~body =
+  let author = Safe_ops.sanitize_text_utf8 author_id in
+  if not (String.equal author author_id) || blank_note_text author then
+    Error "schedule note requires a nonblank author that can be recorded unchanged"
+  else
+    let stored = Safe_ops.sanitize_text_utf8 body in
+    if blank_note_text stored then Error "schedule note body cannot be blank"
+    else Ok stored
+;;
+
 let schedule_note_to_yojson (note : schedule_note) : Yojson.Safe.t =
   `Assoc
     [ "note_id", `String note.note_id

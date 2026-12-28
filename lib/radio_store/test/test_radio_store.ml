@@ -870,6 +870,13 @@ let () =
                    station "lost, refused and recalled invitations" Radio_script_cases.retry;
                    station "feedback expires when the author revises" Radio_script_cases.revision;
                    station "a guest receives feedback on the original panel line" Radio_script_cases.guest ];
+      "approved recordings", [
+        station "a failed decision preserves the recording delay" Radio_retake_cases.deadline;
+        station "the late result cannot overwrite an identical approval" Radio_retake_cases.superseded;
+        case "reopening the station retains approval but not the retry delay" (fun ~state ~file:_ ->
+          using state Radio_retake_cases.before_reopen;
+          using state Radio_retake_cases.reopened);
+        station "return the draft and accept only its new invitation" Radio_retake_cases.returned ];
       "unread invitations", [
         station "one replacement after a delayed receipt and a late read" Radio_unread_cases.once;
         station "the host received the editor's read" Radio_unread_cases.read;

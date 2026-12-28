@@ -18,19 +18,23 @@ type state =
 | No_notes
 | Ready
 
-(** val state_of : bool -> bool -> bool -> bool -> activity -> state **)
+type evidence =
+| Unnumbered
+| Broken
+| Partial of activity
+| Complete of bool
 
-let state_of number readable missing material work =
-  if negb number
-  then No_number
-  else if negb readable
-       then Unreadable
-       else if missing
-            then (match work with
-                  | Unlisted -> Not_looked_up
-                  | Waiting -> Looking_up
-                  | Settled -> Unreadable)
-            else if material then Ready else No_notes
+(** val state_of : evidence -> state **)
+
+let state_of = function
+| Unnumbered -> No_number
+| Broken -> Unreadable
+| Partial work ->
+  (match work with
+   | Unlisted -> Not_looked_up
+   | Waiting -> Looking_up
+   | Settled -> Unreadable)
+| Complete material -> if material then Ready else No_notes
 
 (** val include_artist : bool -> bool -> bool **)
 

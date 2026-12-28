@@ -1,0 +1,137 @@
+module Fields = Radio_store_fields
+module Laws = Radio_notes_laws
+module Notes = Radio_store_notes
+module Text = Radio_station.Text
+
+open Result.Syntax
+
+(* Keep only fields the presenter may read. An artist's picture,
+   the short biography and the storage keys belong to the receiver. *)
+let text value = `String value
+let words = Fields.need Fields.as_text
+let texts = Fields.need (Fields.as_list Fields.as_text)
+
+let nullable read key = function
+  | `Null -> Ok None
+  | value -> Result.map Option.some (read key value)
+
+let entity key value = Result.bind (Fields.as_text key value) Notes.entity
+
+let section fields =
+  let* heading = words "heading" fields in
+  let* body = words "text" fields in
+  let+ whole = Fields.need Fields.as_choice "whole" fields in
+  `Assoc [ "heading", text heading; "text", text body; "whole", `Bool whole ]
+
+let article fields =
+  let* title = words "title" fields in
+  let* language = words "language" fields in
+  let* source = Result.bind (words "source" fields) Text.https_url in
+  let* licence = words "licence" fields in
+  let* sections = Fields.need (Fields.as_list (Fields.as_object section)) "sections" fields in
+  let+ omitted = texts "left_out" fields in
+  `Assoc [ "title", text title; "language", text language; "source", text source; "licence", text licence;
+           "sections", `List sections; "left_out", `List (List.map text omitted) ]
+
+let album fields =
+  let* title = words "title" fields in
+  let+ year = Fields.need Fields.as_whole "year" fields in
+  `Assoc [ "title", text title; "year", `Int year ]
+
+let optional_article = Fields.need (nullable (Fields.as_object article)) "article"
+
+let catalogue = "https://musicbrainz.org"
+
+let performer id ~include_article fields =
+  let* name = words "name" fields in
+  let* albums = Fields.need (Fields.as_list (Fields.as_object album)) "albums" fields in
+  let+ article = if include_article then optional_article fields else Ok None in
+  let source = catalogue ^ "/artist/" ^ Notes.name id in
+  let extra = Option.fold ~none:[] ~some:(fun value -> [ "article", value ]) article in
+  `Assoc ([ "name", text name; "albums", `List albums; "source", text source ] @ extra)
+
+let person fields =
+  let* name = words "name" fields in
+  let+ roles = texts "parts" fields in
+  name, roles
+
+let people = Fields.need (Fields.as_list (Fields.as_object person)) "people"
+
+(* Credits are in first appearance order, including each person's
+   different roles on the recording and the underlying work. *)
+let merged sources =
+  let names = Queue.create () and parts = Hashtbl.create 16 in
+  let remember (name, roles) =
+    let seen, ordered = match Hashtbl.find_opt parts name with
+      | Some previous -> previous
+      | None ->
+        let entry = Hashtbl.create 4, Queue.create () in
+        Hashtbl.add parts name entry;
+        Queue.add name names;
+        entry in
+    List.iter (fun role ->
+      if not (Hashtbl.mem seen role) then (
+        Hashtbl.add seen role ();
+        Queue.add (text role) ordered)) roles in
+  List.iter (fun (_, group) -> List.iter remember group) sources;
+  let show name =
+    let _, roles = Hashtbl.find parts name in
+    `Assoc [ "name", text name; "parts", `List (List.of_seq (Queue.to_seq roles)) ] in
+  List.map show (List.of_seq (Queue.to_seq names))
+
+let byline sources =
+  let sources = List.filter (fun (_, group) -> not (List.is_empty group)) sources in
+  match sources with
+  | [] -> []
+  | _ :: _ ->
+    let names = List.map (fun (source, _) -> text source) sources in
+    [ "made_by", `Assoc [ "people", `List (merged sources); "sources", `List names ] ]
+
+type recording = {
+  artist : Notes.entity option;
+  work : Notes.entity option;
+  credits : (string * string list) list;
+}
+
+let recording fields =
+  let* artist = Fields.need (nullable entity) "artist" fields in
+  let* work = Fields.need (nullable entity) "work" fields in
+  let* credits = people fields in
+  match artist, work, credits with
+  | None, Some _, _ | None, None, _ :: _ -> Error "Credits without a unique recording artist"
+  | Some _, _, _ | None, None, [] -> Ok { artist; work; credits }
+
+let story id fields =
+  let* credits = people fields in
+  let+ article = optional_article fields in
+  (catalogue ^ "/work/" ^ Notes.name id, credits), article
+
+(* None for an unrequested dependency and a missing row must not
+   collapse into one another. A stored null is a completed lookup. *)
+let related ask key decode = function
+  | None -> Ok (false, None)
+  | Some id ->
+    let* entry = ask (key id) in
+    match entry with
+    | None -> Ok (true, None)
+    | Some { Notes.body = `Null; _ } -> Ok (false, None)
+    | Some (entry : Notes.entry) ->
+      let+ result = Fields.as_object (decode id) "song material" entry.body in
+      false, Some result
+
+let read ~whole code ask =
+  let* entry = ask (Notes.Recording code) in
+  match entry with
+  | None -> Ok (true, [])
+  | Some { Notes.body = `Null; _ } -> Ok (false, [])
+  | Some (entry : Notes.entry) ->
+    let* made = Fields.as_object recording "recording" entry.body in
+    let* needs_work, work = related ask (fun id -> Notes.Work id) story made.work in
+    let recording = catalogue ^ "/isrc/" ^ Radio_recording.isrc_to_string code, made.credits in
+    let sources, article = match work with
+      | None -> [ recording ], None
+      | Some (work, article) -> [ recording; work ], article in
+    let artist id = performer id ~include_article:(Laws.include_artist whole (Option.is_some article)) in
+    let+ needs_artist, profile = related ask (fun id -> Notes.Performer id) artist made.artist in
+    let item name = Option.fold ~none:[] ~some:(fun value -> [ name, value ]) in
+    needs_work || needs_artist, byline sources @ item "song_article" article @ item "performer" profile

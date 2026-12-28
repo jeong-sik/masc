@@ -13,39 +13,37 @@ Inductive state :=
 | No_notes
 | Ready.
 
-Definition state_of (number readable missing material : bool) (work : activity) :=
-  if negb number then No_number
-  else if negb readable then Unreadable
-  else if missing then
-    match work with
-    | Unlisted => Not_looked_up
-    | Waiting => Looking_up
-    | Settled => Unreadable
-    end
-  else if material then Ready else No_notes.
+Inductive evidence :=
+| Unnumbered
+| Broken
+| Partial (work : activity)
+| Complete (material : bool).
+
+Definition state_of (seen : evidence) :=
+  match seen with
+  | Unnumbered => No_number
+  | Broken => Unreadable
+  | Partial Unlisted => Not_looked_up
+  | Partial Waiting => Looking_up
+  | Partial Settled => Unreadable
+  | Complete material => if material then Ready else No_notes
+  end.
 
 Theorem ready_requires_a_complete_answer_with_material :
-  forall number readable missing material work,
-    state_of number readable missing material work = Ready <->
-    number = true /\ readable = true /\ missing = false /\ material = true.
-Proof. intros [] [] [] [] []; cbn; intuition discriminate. Qed.
+  forall seen, state_of seen = Ready <-> seen = Complete true.
+Proof. intros [| | [] | []]; cbn; intuition discriminate. Qed.
 
 Theorem no_notes_is_a_definitive_answer :
-  forall number readable missing material work,
-    state_of number readable missing material work = No_notes <->
-    number = true /\ readable = true /\ missing = false /\ material = false.
-Proof. intros [] [] [] [] []; cbn; intuition discriminate. Qed.
+  forall seen, state_of seen = No_notes <-> seen = Complete false.
+Proof. intros [| | [] | []]; cbn; intuition discriminate. Qed.
 
 Theorem only_a_pending_search_can_promise_more :
-  forall number readable missing material work,
-    state_of number readable missing material work = Looking_up <->
-    number = true /\ readable = true /\ missing = true /\ work = Waiting.
-Proof. intros [] [] [] [] []; cbn; intuition discriminate. Qed.
+  forall seen, state_of seen = Looking_up <-> seen = Partial Waiting.
+Proof. intros [| | [] | []]; cbn; intuition discriminate. Qed.
 
 Theorem no_number_does_not_claim_an_empty_search :
-  forall readable missing material work,
-    state_of false readable missing material work = No_number.
-Proof. reflexivity. Qed.
+  forall seen, state_of seen = No_number <-> seen = Unnumbered.
+Proof. intros [| | [] | []]; cbn; intuition discriminate. Qed.
 
 (** The desk gives the song itself priority. A person asking for
     the whole card can read both articles. *)

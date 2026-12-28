@@ -131,3 +131,7 @@ let station ~state ~durable =
 let broadcast ~state =
   open_file ~state ~name:"broadcast.sqlite3" ~schema:Radio_store_ddl.broadcast ~durable:true
     ~initialize:(fun _ -> Ok ())
+
+let notes ~directory =
+  open_file ~state:directory ~name:"song-notes.sqlite3" ~schema:Radio_store_ddl.notes ~durable:false
+    ~initialize:(fun _ -> Ok ())

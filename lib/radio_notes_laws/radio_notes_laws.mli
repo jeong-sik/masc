@@ -14,7 +14,13 @@ type state =
 | No_notes
 | Ready
 
-val state_of : bool -> bool -> bool -> bool -> activity -> state
+type evidence =
+| Unnumbered
+| Broken
+| Partial of activity
+| Complete of bool
+
+val state_of : evidence -> state
 
 val include_artist : bool -> bool -> bool
 

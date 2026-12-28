@@ -11,7 +11,8 @@
   hidden behind a name in bold or in JSON (`{"Cookie": "a=b"}`) and in a printed request with a
   written `\r\n`. In prose, an API key header hides the word directly after its colon
   even if it contains only letters. This can also hide an ordinary word.
-- In an approval or a Keeper question, `curl -u user:password` shows the username
-  and masks the literal password. A Docker user and group remain visible.
+- In an approval, a Keeper question, saved tool arguments and the execution
+  log, `curl -u user:password` shows the username and masks the literal
+  password. A Docker user and group remain visible in the same pipeline.
 - `masc_ask` refuses a question when two of its choices read the same after their secrets are
   masked.

@@ -52,7 +52,7 @@ export function isEditableTarget(target: EventTarget | null): boolean {
 }
 
 /** True for a key that is pressed with nothing but Shift, or without it. */
-const isAtMostShifted = (event: KeyEvent): boolean =>
+export const isAtMostShifted = (event: KeyEvent): boolean =>
   !event.defaultPrevented && !isImeComposing(event) && !event.altKey && !event.ctrlKey && !event.metaKey
 
 export function isUnmodifiedKeyDown(event: KeyEvent): boolean {

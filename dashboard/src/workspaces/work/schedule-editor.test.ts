@@ -196,7 +196,11 @@ describe('ScheduleActionDialog', () => {
       due_at_iso: new Date(2026, 11, 24, 21, 20).toISOString(),
     })
     fireEvent.keyDown(view.getByRole('slider', { name: '반복 간격' }), { key: 'ArrowRight' })
-    expect((view.getByRole('spinbutton', { name: '반복 간격' }) as HTMLInputElement).value).toBe('5')
+    const amount = view.getByRole('spinbutton', { name: '반복 간격' }) as HTMLInputElement
+    expect(amount.value).toBe('5')
+    fireEvent.change(amount, { target: { value: '10' } })
+    fireEvent.keyDown(view.getByRole('slider', { name: '반복 간격' }), { key: 'ArrowRight', shiftKey: true })
+    expect(amount.value).toBe('15')
     repeat('요일마다')
     fireEvent.submit(form)
     expect(sent()).toMatchObject({ recurrence_cron: '13 13 * * 1-5' })

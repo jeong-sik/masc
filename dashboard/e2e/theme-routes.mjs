@@ -8,6 +8,7 @@ import { ROUTE_MANIFEST } from '../src/routes/router.ts'
 import { graphqlOperation } from '../src/test-support/graphql-request.ts'
 import { boardSearch, missingPortraits, reviewedSubmission, searchTerm } from './theme-fixtures.mjs'
 import { waitForColours } from './theme-inspection.mjs'
+import { checkDefaultCard } from './theme-chooser.mjs'
 import { documentId, documentReaderUrl } from './theme-route-fixtures.mjs'
 import { checkLegibility } from './theme-legibility.mjs'
 import { checkKeeperLimits } from './theme-keeper-limits.mjs'
@@ -162,13 +163,67 @@ async function readBrowserTabs(page, main) {
   }
 }
 
+// Starting every route in picker order only tests neighbouring pictures.
+// Walk out from a different tile on each route by 0, +1, -1, +2, -2, ...
+// Each directed gap occurs once for an even set. For an odd set the
+// reversed walks supply the missing gaps. Keep extra routes in picker order.
+function pictureOrder(index) {
+  const count = PICTURE_THEMES.length
+  const walks = count % 2 === 0 ? count : 2 * count
+  if (index >= walks) return PICTURE_THEMES
+  const order = PICTURE_THEMES.map((_, step) => {
+    const offset = step % 2 === 0 ? -step / 2 : (step + 1) / 2
+    return PICTURE_THEMES[(index + count + offset) % count]
+  })
+  return index < count ? order : order.reverse()
+}
+
+// Count only choices actually observed on a complete visit, including
+// the card restored at the end. A planned order alone proves no switch.
+function checkTransitions(results, size) {
+  const presets = ['dark', ...PICTURE_THEMES]
+  const observed = new Map(presets.map(id => [id, new Set()]))
+  for (const result of results) {
+    if (!result.returned) continue
+    let previous = result.initial
+    for (const { selected } of Object.values(result.themes)) {
+      observed.get(previous).add(selected)
+      previous = selected
+    }
+    observed.get(previous).add(result.returned.preset)
+  }
+  let distinct = 0
+  for (const [id, next] of observed) {
+    assert.deepEqual(next, new Set(presets.filter(other => other !== id)), 'Transitions from ' + id)
+    distinct += next.size
+  }
+  console.info(size, 'distinct directed theme transitions', distinct)
+}
+
+// A locator resolves again after every change. Hold the original element
+// so that replacing an editor and copying just its text cannot pass.
+async function visitPictures(target, result, order, visit) {
+  const original = await target.elementHandle(wait)
+  try {
+    result.initial = await original.evaluate(el => el.ownerDocument.documentElement.dataset.themePreset)
+    assert.equal(result.initial, 'dark')
+    for (const id of order) {
+      result.current = id
+      await visit(id, original)
+    }
+    delete result.current
+  } finally {
+    await original.dispose()
+  }
+}
+
 // Use the real foreground and fill of the mounted content. A root attribute
 // and an inherited custom property alone cannot distinguish an unstyled page.
-async function measure(target) {
+async function measure(target, original) {
   await target.evaluate(element => element.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' }),
     undefined, wait)
   await waitForColours(target)
-  return target.evaluate(element => {
+  return target.evaluate((element, first) => {
     const rect = element.getBoundingClientRect()
     const left = Math.max(0, rect.left)
     const top = Math.max(0, rect.top)
@@ -183,6 +238,7 @@ async function measure(target) {
     const parent = getComputedStyle(element.parentElement)
     return {
       selected: root.dataset.dashboardLook,
+      retained: element === first,
       visible: left < right && top < bottom && element.contains(hit),
       hit: hit && [hit.tagName, ...hit.classList].join('.'),
       inherits: foreground !== '' && foreground === theme.getPropertyValue('--fg-1').trim(),
@@ -191,7 +247,7 @@ async function measure(target) {
       shadow: style.boxShadow !== 'none',
       chassis: token('--pb-chassis-bg') === token('--bg-0'),
     }
-  }, undefined, wait)
+  }, original, wait)
 }
 
 async function copyDocumentLink(page, main, screenshot) {
@@ -341,8 +397,10 @@ async function checkHarness(page, main, screenshot) {
   const reason = '일지 뒷장에 같은 날짜의 자료가 있습니다.'
   await dialog.getByRole('textbox', { name: /판정 이유/ }).fill(reason, wait)
   assert(await submit.isEnabled(wait))
+  assert(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth), 'The selected task overflows the dialog')
   await dialog.locator('details').evaluate(node => { node.open = true })
   assert(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth), 'Submission identity overflows the dialog')
+  await screenshot('-harness-identity')
   await dialog.locator('details').evaluate(node => { node.open = false })
   await dialog.evaluate(node => { node.scrollTop = 0 })
   await screenshot('-harness')
@@ -353,6 +411,7 @@ async function checkHarness(page, main, screenshot) {
   assert.equal(await dialog.locator('blockquote').textContent(), reviewedSubmission.note)
   await page.keyboard.press('Tab')
   assert(await share.evaluate(node => node === document.activeElement), 'Tab should reach the sharing checkbox from the preview')
+  assert.equal(await share.isChecked(), false, 'Moving focus must not opt in to sharing')
   await page.keyboard.press('Space')
   assert(await share.isChecked())
   assert(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth), 'Preview overflows the dialog')
@@ -409,7 +468,7 @@ async function checkCalendarChoice(page, main, screenshot) {
   await drawer.waitFor({ ...wait, state: 'hidden' })
 }
 
-async function checkView(page, choose, view, result, captureTheme, screenshot) {
+async function checkView(page, choose, view, result, index, screenshot) {
   const { workspace, path, selector } = view
   assert(selector, 'A manifest entry needs a content selector for ' + path)
   await page.evaluate(address => { location.hash = address }, path)
@@ -424,11 +483,12 @@ async function checkView(page, choose, view, result, captureTheme, screenshot) {
   if (edit && !board) await target.fill(draft, wait)
   if (path === ROUTE.workTasks) await target.selectOption('todo', wait)
   const colours = new Set()
-  for (const id of PICTURE_THEMES) {
-    result.current = id
+  const captureTheme = PICTURE_THEMES[index % PICTURE_THEMES.length]
+  await visitPictures(target, result, pictureOrder(index), async (id, original) => {
     await choose(id)
-    const sample = await measure(target)
+    const sample = await measure(target, original)
     assert.equal(sample.selected, id)
+    assert(sample.retained, selector + ' was replaced while switching to ' + id)
     assert(sample.visible, selector + ' is off-screen or covered by ' + sample.hit)
     assert(sample.inherits, selector + ' lost the dashboard foreground')
     if (edit) assert.equal(await target.inputValue(wait), draft)
@@ -453,8 +513,7 @@ async function checkView(page, choose, view, result, captureTheme, screenshot) {
       await screenshot()
       result.capture = id
     }
-  }
-  delete result.current
+  })
   assert.equal(colours.size, PICTURE_THEMES.length, 'Content colours must change with each theme')
   if (view.id === 'document') await copyDocumentLink(page, main, screenshot)
   if (path === ROUTE.workTasks) {
@@ -527,40 +586,54 @@ function recordFailedReads(page, result) {
   }
 }
 
-export async function checkRoutes({ page, choose, size, directory, capture, errors }) {
+export async function checkRoutes({ withView, size, directory, capture, errors }) {
   const folder = join('routes', size)
   await mkdir(join(directory, folder), { recursive: true })
   const manifest = ROUTE_MANIFEST.map(route => ({ ...route, selector: targets[route.path] }))
   const results = []
+  let viewport = null
   for (const [index, view] of [...manifest, ...additionalViews].entries()) {
     const { id, path, selector } = view
     const result = { id, path, selector, themes: {} }
     results.push(result)
-    const captureTheme = PICTURE_THEMES[index % PICTURE_THEMES.length]
-    const finish = recordFailedReads(page, result)
-    let recovered = null
+    // Each route gets its own storage, pointer and page. Keep the same
+    // mounted content across all choices and the return to Lanes.
     try {
-      recovered = await checkView(page, choose, view, result, captureTheme, (suffix = '') => capture(page, join(folder, id + suffix)))
+      await withView(id, async (page, choose) => {
+        viewport ??= page.viewportSize()
+        assert.deepEqual(page.viewportSize(), viewport, 'All visits in a report use the same viewport')
+        const finish = recordFailedReads(page, result)
+        let recovered = null
+        const alerts = () => page.locator('.ap-main [role=alert]:visible').allTextContents()
+        try {
+          recovered = await checkView(page, choose, view, result, index, (suffix = '') => capture(page, join(folder, id + suffix)))
+          result.alerts = await alerts()
+          await choose('dark')
+          await page.evaluate(address => { location.hash = address }, ROUTE.lanes)
+          await page.locator(targets[ROUTE.lanes]).waitFor(wait)
+          result.returned = await checkDefaultCard(page)
+        } catch (error) {
+          try { result.alerts ??= await alerts() }
+          catch (readError) { result.alertError = String(readError) }
+          throw error
+        } finally {
+          finish(recovered)
+        }
+      })
     } catch (error) {
       result.error = String(error)
       const failure = [size, path, id, result.current, result.error].join(' ')
       errors.push(failure)
       console.error(failure)
-      await capture(page, join(folder, id + '-failure'))
-    } finally {
-      finish(recovered)
     }
-    if (result.failedReads.length) errors.push(size + ' ' + id + ': ' + result.failedReads.join(', '))
-    result.alerts = await page.locator('.ap-main [role=alert]:visible').allTextContents()
+    if (result.failedReads?.length) errors.push(size + ' ' + id + ': ' + result.failedReads.join(', '))
     console.info(size, id, path, Object.keys(result.themes), { alerts: result.alerts, failedReads: result.failedReads })
   }
   const routes = results.slice(0, manifest.length)
   const extras = results.slice(manifest.length)
   const passed = routes.filter(result => !result.error).length
-  const report = { viewport: page.viewportSize(), routes, extras }
+  const report = { viewport, routes, extras }
   await writeFile(join(directory, folder, 'coverage.json'), JSON.stringify(report, null, 2))
   console.info(size, 'manifest routes checked under every picture theme', passed, '/', routes.length)
-  await choose('dark')
-  await page.evaluate(address => { location.hash = address }, ROUTE.lanes)
-  await page.locator(targets[ROUTE.lanes]).waitFor(wait)
+  checkTransitions(results, size)
 }

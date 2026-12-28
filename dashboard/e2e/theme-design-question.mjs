@@ -5,6 +5,7 @@ import { designQuestionLink } from '../src/routes/paths.ts'
 import { aDraft, aRound, designStudio, sha256 } from '../src/test-support/design-worker.ts'
 import { graphqlOperation } from '../src/test-support/graphql-request.ts'
 import { FACETS } from '../src/workspaces/design-board/design-answers.ts'
+import { resizeDashboard } from './theme-inspection.mjs'
 
 // 200 characters are the most that `design_show` takes, of a question and of the reason for it.
 const LONGEST_QUESTION = '경기 안내를 동네 게시판에 붙이고 휴대폰으로도 보냅니다. 게시판은 지나가면서 멀리서 보고, '
@@ -60,12 +61,13 @@ async function drawn(browser, sheets) {
 
 /** All of it is in the window, and nothing lies on it or cuts it off. This is asked before a click, since Playwright
  *  scrolls to what it clicks and a person has to do that by hand. */
-const inSight = target => target.evaluate(element => {
+function fullyVisible(element) {
   const { left, right, top, bottom } = element.getBoundingClientRect()
   const [x, y] = [(left + right) / 2, (top + bottom) / 2]
   return [[x, top + 1], [x, bottom - 1], [left + 1, y], [right - 1, y]]
     .every(([at, down]) => element.contains(document.elementFromPoint(at, down)))
-})
+}
+const inSight = target => target.evaluate(fullyVisible)
 
 /** A strap cuts off what of its label stands out over the edge. */
 const wholeLabel = strap => strap.evaluate(element => {
@@ -76,7 +78,7 @@ const wholeLabel = strap => strap.evaluate(element => {
 })
 
 /** A finger pushes the row to the left, again as long as that moves it. */
-async function pushToTheEnd(page, row) {
+async function swipeToTheEnd(page, row) {
   const finger = await page.context().newCDPSession(page)
   const touch = (type, ...touchPoints) => finger.send('Input.dispatchTouchEvent', { type, touchPoints })
   const push = async () => {
@@ -90,8 +92,41 @@ async function pushToTheEnd(page, row) {
     return row.evaluate(element => new Promise(resolve =>
       requestAnimationFrame(() => requestAnimationFrame(() => resolve(element.scrollLeft)))))
   }
-  for (let before = 0, now = await push(); now > before; now = await push()) before = now
-  await finger.detach()
+  try {
+    for (let before = 0, now = await push(); now > before; now = await push()) before = now
+  } finally {
+    await finger.detach()
+  }
+}
+
+// Only Chromium exposes a touch-drag session. In the other engines,
+// follow the native tab order and check the last target before tapping.
+async function reachLastSentence(page, row, sentences) {
+  const engine = page.context().browser().browserType().name()
+  const before = await row.evaluate(node => node.scrollLeft)
+  const hidden = !(await inSight(sentences.last()))
+  // macOS WebKit sends Tab to text fields. Option-Tab visits buttons too.
+  const next = engine === 'webkit' && process.platform === 'darwin' ? 'Alt+Tab' : 'Tab'
+  if (engine === 'chromium') {
+    await swipeToTheEnd(page, row)
+  } else {
+    await sentences.first().focus()
+    const count = await sentences.count()
+    for (let i = 1; i < count; i++) {
+      await page.keyboard.press(next)
+      await sentences.nth(i).and(page.locator(':focus')).waitFor()
+    }
+  }
+  const last = await sentences.last().elementHandle()
+  try {
+    const ready = await page.waitForFunction(fullyVisible, last)
+    await ready.dispose()
+  } finally {
+    await last.dispose()
+  }
+  const after = await row.evaluate(node => node.scrollLeft)
+  if (hidden) assert(after > before, 'The row must reveal the last sentence before it is tapped')
+  console.info('Design sentence row', engine, engine === 'chromium' ? 'swipe' : next, { before, after })
 }
 
 export async function checkDesignQuestion({ page, origin, size, capture }) {
@@ -176,7 +211,7 @@ export async function checkDesignQuestion({ page, origin, size, capture }) {
     await press(scale)
     await press(sentences.first())
     if (size === 'phone') {
-      await pushToTheEnd(page, row)
+      await reachLastSentence(page, row, sentences)
       await keep('pushed')
     }
     const last = sentences.last()
@@ -191,10 +226,10 @@ export async function checkDesignQuestion({ page, origin, size, capture }) {
     if (size === 'phone') {
       // The browser of a phone keeps a part of the screen for its own bars.
       const screen = page.viewportSize()
-      await page.setViewportSize(devices['iPhone 14'].viewport)
+      await resizeDashboard(page, devices['iPhone 14'].viewport)
       assert(await inSight(handIn), 'A short window must keep the button that hands them in, too')
       await keep('short')
-      await page.setViewportSize(screen)
+      await resizeDashboard(page, screen)
     }
     console.info(size, 'design question', what, { room: Math.round(room), ready: ready[what],
       hand: await hand.evaluate(({ scrollHeight, clientHeight }) => ({ scrollHeight, clientHeight })) })

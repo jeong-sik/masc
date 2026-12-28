@@ -34,6 +34,9 @@ const pageWith = (head, body) => `<!doctype html>
 
 /** How far the colours of two pictures are apart in each field of so many points, the furthest last. In a field the edges of letters weigh little, and a thing at another place much. */
 function apart([one, other], field) {
+  assert(Number.isInteger(field) && field > 0, 'Compare whole device pixels')
+  assert.equal(other.width, one.width)
+  assert.equal(other.height, one.height)
   const fields = []
   for (let top = 0; top + field <= one.height; top += field) {
     for (let left = 0; left + field <= one.width; left += field) {
@@ -47,6 +50,7 @@ function apart([one, other], field) {
       fields.push(Math.max(...sums.map(Math.abs)) / field ** 2)
     }
   }
+  assert(fields.length > 0 && fields.every(Number.isFinite), 'Compare every sampled field')
   return fields.sort((a, b) => a - b)
 }
 
@@ -61,9 +65,8 @@ function pointsAcross(picture) {
   return share.findIndex(part => part > 0.9) - share.findIndex(part => part > 0.1)
 }
 
-export async function checkDesignNear({ page, origin, size, journey, capture }) {
+export async function checkDesignNear({ page, origin, size, journey, capture, deviceScaleFactor }) {
   const label = `${size}-${journey}`
-  const dots = await page.evaluate(() => devicePixelRatio)
   const installation = 'studio', design = 'slow-bread', owner = 'bakery'
   const [frame, drawnIn, setTo] = size === 'phone' ? ['390', 'light', 'dark'] : ['1440 dark', 'dark', 'light']
   await page.emulateMedia({ colorScheme: drawnIn, reducedMotion: 'no-preference' })
@@ -100,6 +103,11 @@ export async function checkDesignNear({ page, origin, size, journey, capture }) 
   const stage = board.locator('.db-stage')
   const drawn = board.locator('figure[data-draft="1"] img.db-page')
   await drawn.evaluate(image => image.decode())
+  // The blank page in mobile WebKit still fits a wide desktop viewport.
+  // Read the ratio only after the dashboard has applied its viewport meta.
+  const dots = await page.evaluate(() => window.devicePixelRatio)
+  console.info(label, 'device pixels per CSS pixel', dots)
+  assert.equal(dots, deviceScaleFactor)
   /** The page lies over a draft that fits only where the screen has more points than the picture. */
   const fitting = () => page.waitForFunction(isSharp => (document.querySelector('.db-near') !== null) === isSharp, dots > 1)
   await fitting()
@@ -120,18 +128,42 @@ export async function checkDesignNear({ page, origin, size, journey, capture }) 
     const at = await middle()
     // A pointer is at a whole pixel, and the letter up to one beside it.
     const pointer = { x: Math.round(at.x), y: Math.round(at.y) }
-    await page.mouse.move(pointer.x, pointer.y)
-    await page.keyboard.down('Control')
     const off = []
     let now = at
-    while (now.scale < 4 && off.length < 40) {
-      await page.mouse.wheel(0, -20)
-      await settled()
-      now = await middle()
-      const grown = now.scale / at.scale
-      off.push(Math.hypot(now.x - pointer.x - (at.x - pointer.x) * grown, now.y - pointer.y - (at.y - pointer.y) * grown))
+    const wheel = await stage.evaluateHandle(node => {
+      const turns = []
+      const record = e => turns.push([e.deltaY, e.ctrlKey, e.metaKey, e.defaultPrevented])
+      node.addEventListener('wheel', record, { passive: true })
+      return { turns, stop: () => node.removeEventListener('wheel', record) }
+    })
+    let turns
+    try {
+      while (now.scale < 4 && off.length < 40) {
+        // mouse.wheel returns before the browser has delivered the event.
+        // Keep the modifier down until the stage has received this turn.
+        await page.keyboard.down('ControlOrMeta')
+        try {
+          await page.mouse.move(pointer.x, pointer.y)
+          await page.mouse.wheel(0, -20)
+          const delivered = await page.waitForFunction(
+            ({ wheel, before }) => wheel.turns.length > before, { wheel, before: off.length })
+          await delivered.dispose()
+          await settled()
+        } finally {
+          await page.keyboard.up('ControlOrMeta')
+        }
+        now = await middle()
+        const grown = now.scale / at.scale
+        off.push(Math.hypot(now.x - pointer.x - (at.x - pointer.x) * grown, now.y - pointer.y - (at.y - pointer.y) * grown))
+      }
+    } finally {
+      turns = await wheel.evaluate(({ stop, turns }) => { stop(); return turns })
+      console.info(label, 'wheel delta, Control, Meta, consumed', JSON.stringify(turns), 'scale', now.scale)
+      await wheel.dispose()
     }
-    await page.keyboard.up('Control')
+    assert.equal(turns.length, off.length)
+    assert(turns.every(([, control, meta, consumed]) => (control || meta) && consumed),
+      'Each modified wheel turn must zoom the stage')
     console.info(label, 'a letter under the pointer is off by', off.map(by => by.toFixed(1)).join(', '), 'pixels, turn by turn')
     assert(now.scale >= 4, 'The wheel must bring the draft near')
     assert(Math.max(...off) < 2, `The letter must stay under the pointer, and was ${Math.max(...off)} pixels off`)
@@ -149,16 +181,37 @@ export async function checkDesignNear({ page, origin, size, journey, capture }) 
     }
     return to >= Math.min(view.bottom, sheet.bottom) - 1
   })
+  /** Sample the same document rectangle as the original full-page picture.
+   * A missing part of a viewport snapshot is transparent, not black ink. */
+  const sample = async (clip, layer) => {
+    const pixels = readPng(await page.screenshot({ fullPage: true, clip, caret: 'initial' }))
+    assert.equal(pixels.width, clip.width * dots)
+    assert.equal(pixels.height, clip.height * dots)
+    if (pixels.channels === 4) {
+      let missing = 0
+      for (let i = 3; i < pixels.data.length; i += 4) {
+        if (pixels.data[i] === 0) missing++
+      }
+      assert.equal(missing, 0, `${label}: ${layer} is missing ${missing} pixels in ${JSON.stringify(clip)}`)
+    }
+    return pixels
+  }
   /** A part of the screen with the page, and with the picture alone. */
   const pictured = async (...sides) => {
     // A part that begins between two points of the screen comes out soft.
-    const [x, y, width, height] = sides.map(Math.round)
-    const clip = { x, y, width, height }
-    const near = await page.screenshot({ clip })
-    const away = await page.addStyleTag({ content: '.db-near { opacity: 0 }' })
-    const far = await page.screenshot({ clip })
-    await away.evaluate(style => style.remove())
-    return [readPng(near), readPng(far)]
+    const clip = await page.evaluate(([x, y, width, height]) => ({
+      x: Math.round(x + scrollX), y: Math.round(y + scrollY),
+      width: Math.round(width), height: Math.round(height),
+    }), sides)
+    const near = await sample(clip, 'page')
+    const away = await page.addStyleTag({ content: '.db-near { visibility: hidden }' })
+    try {
+      await settled()
+      return [near, await sample(clip, 'picture')]
+    } finally {
+      await away.evaluate(style => style.remove())
+      await away.dispose()
+    }
   }
 
   await covered()

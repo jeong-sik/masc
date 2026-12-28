@@ -89,7 +89,7 @@ export function SubmissionNote({ note, onOpen, disabled, previouslyShared }: Not
       ${expanded && html`
         <blockquote id=${quoteId} className="whitespace-pre-wrap rounded-[var(--r-2)] border p-2" dir="auto">${preview.text}</blockquote>
         <label className="inline-flex items-center gap-2 py-2">
-          <input type="checkbox" checked=${preview.shared} disabled=${disabled}
+          <input type="checkbox" tabIndex=${0} checked=${preview.shared} disabled=${disabled}
             aria-describedby=${quoteId + ' ' + hintId}
             onChange=${(event: ChangeEvent<HTMLInputElement>) => note.choose(event.currentTarget.checked)} />
           이 글을 다음 심사 예시에 함께 보내기

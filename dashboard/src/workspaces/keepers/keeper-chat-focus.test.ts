@@ -176,7 +176,7 @@ it('keeps keyboard focus and scroll when a new destination arrives before the sc
   expect(list.scrollTop).toBe(list.scrollHeight)
 })
 
-it('follows a return across a draft resize but lets the reader interrupt it by one pixel', () => {
+it.each(['before', 'after', 'replacement'])('keeps the end on a draft edit (%s) but respects one pixel of reading', timing => {
   let resized: () => void
   vi.stubGlobal('ResizeObserver', class {
     constructor(callback: () => void) { resized = callback }
@@ -190,6 +190,7 @@ it('follows a return across a draft resize but lets the reader interrupt it by o
       <div role="log" tabIndex=${0} ref=${scroll.listRef} onScroll=${scroll.onScroll}>
         <div ref=${scroll.feedRef}>${turn}</div>
       </div>
+      <textarea ref=${scroll.composerRef} />
       ${scroll.latest && html`<button onClick=${scroll.latest.go}>Latest</button>`}
     `
   }
@@ -206,7 +207,19 @@ it('follows a return across a draft resize but lets the reader interrupt it by o
   fireEvent.scroll(list)
   fireEvent.click(screen.getByRole('button'))
   expect(list.scrollTop).toBe(187)
+  const field = screen.getByRole('textbox')
+  if (timing !== 'before') fireEvent.scroll(list)
+  if (timing === 'replacement') {
+    fireEvent(field, new InputEvent('beforeinput', { bubbles: true }))
+    // Removing the selection frees a line. The browser now clamps the
+    // old position before inserting the replacement and reporting scroll.
+    height += 32
+    list.scrollTop = top
+    expect(list.scrollTop).toBe(155)
+  }
   height = 193
+  if (timing === 'replacement') fireEvent.input(field, { target: { value: 'one\ntwo\nthree' } })
+  // The delayed notification sees the smaller list.
   fireEvent.scroll(list)
   act(() => resized())
   expect(list.scrollTop).toBe(284)
@@ -215,7 +228,9 @@ it('follows a return across a draft resize but lets the reader interrupt it by o
 
   // A different position before the next notification belongs to the reader.
   list.scrollTop -= 1
+  if (timing === 'replacement') fireEvent(field, new InputEvent('beforeinput', { bubbles: true }))
   height -= 10
+  if (timing === 'replacement') fireEvent.input(field, { target: { value: 'one\ntwo\nthree\nfour' } })
   fireEvent.scroll(list)
   act(() => resized())
   view.rerender(html`<${Feed} turn=${2} />`)

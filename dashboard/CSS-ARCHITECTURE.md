@@ -105,9 +105,55 @@ document independent.
 ## Browser check
 
 Run `gh workflow run linux-x64-probe.yml --ref <branch> -f target=dashboard-looks`
-on a ref containing the probe. It builds that ref, launches Chromium with
-fixture responses, and uploads the desktop and phone captures under
-`dashboard-looks-<commit>`. Screenshots illustrate the run. Interaction,
+on a ref containing the probe. Each manual run builds that ref and launches
+one browser with local fixtures. Chromium is the default. Add
+`-f dashboard_browser=firefox` or `-f dashboard_browser=webkit` on Ubuntu.
+Use `-f dashboard_browser=webkit-macos` for the same WebKit scenarios on
+a GitHub-hosted macOS runner. Chromium and WebKit run headless. Each WebKit job has
+60 minutes for the full route sweep. The others have 30 minutes.
+On Ubuntu the probe gives Firefox a virtual display with software rendering
+for WebGL 2. Firefox uses a touch viewport for the phone layout. Playwright's
+[WebKit build](https://playwright.dev/docs/browsers#webkit) runs on both hosts.
+Check Safari and physical devices separately. All three engines check print
+layout. Only Chromium also writes a PDF.
+
+The score toolbar test checks which control receives a hit after the music
+font loads. On the phone it changes the note value at 320px, restores it
+and selects a bar's notes after returning to 390px. The separate Studio
+playback check requires a running browser audio clock. A working virtual
+display alone does not establish that the clock advances. If playback
+stays in the loading state, check the audio context and worklet separately
+from the saved themes and route results. The job still fails in that case.
+
+All three engines reload the saved picture with increased system contrast
+and again without it. For live changes, Chromium and WebKit switch contrast
+alone. In Playwright Firefox 151 the contrast override updated a new media
+query but left a mounted one unchanged. When both overrides arrive together,
+[the Firefox handler](https://github.com/microsoft/playwright/blob/v1.61.1/browser_patches/firefox/juggler/protocol/PageHandler.js#L270-L275)
+sets the colour scheme first. The Firefox run applies contrast, checks the
+new query, then changes the colour scheme. All engines require a native
+contrast event on the original query before the UI checks continue.
+
+Chromium uploads the desktop and phone captures under `dashboard-looks-<commit>`.
+The other runs append `-firefox`, `-webkit` or `-webkit-macos`. Each archive includes
+the engine, platform and architecture in `browser.json` and the choices in `desktop-saved.json` and
+`phone-saved.json`. The picker has to restore the chosen option and the
+rendered colours after reloading without a theme in the URL.
+The six colour choices have matching Lanes captures such as
+`phone-saved-dark.png`. System follows the simulated light preference
+and must match explicit light. The other palettes must remain distinct.
+Dark and light high-contrast captures use the colours in the design source.
+The extension reports (`desktop-extension.json` and `phone-extension.json`)
+compare the rendered panel, title font and button colours inside a late
+shadow root with those of a shared card for every built-in choice.
+Each route starts at Lanes with fresh storage. The test follows the same
+element through every picture and returns to the default theme. The first
+routes vary the order so that each viewport covers every directed pair of
+pictures, including switches to and from the default. Remaining routes use
+picker order. Each visit still selects each picture once. The report records
+the starting preset in `initial`, the observed choices in `themes`, element
+identity in `retained` and the restored card colours in `returned`.
+Screenshots illustrate the run. Interaction,
 image loading, computed contrast and selection persistence are checked in
 [the browser scenario](e2e/theme-gallery.mjs). The route tour also opens
 an installed example add-on, the Patchbay and an opted-in HTML document.
@@ -125,4 +171,5 @@ to exercise secondary text near the 7:1 limit.
 
 For a focused run against the Vite development server, run
 `agent-check -- pnpm exec tsx e2e/theme-gallery.mjs` from `dashboard/` on the
-shared Mac. The scenario starts and stops both local servers itself.
+shared Mac. Append `--browser firefox` or `--browser webkit` to select an
+installed engine. The scenario starts and stops both local servers itself.

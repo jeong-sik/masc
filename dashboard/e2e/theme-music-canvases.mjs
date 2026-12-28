@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import { join } from 'node:path'
+import { resizeDashboard } from './theme-inspection.mjs'
 
 async function openStudio(base) {
   const { mountStudio } = await import(base + 'studio-web/studio.mjs')
@@ -56,7 +58,26 @@ async function cycle({ host }, { selectors, palettes }) {
   return { before, samples, restored: read(), preset: root.dataset.themePreset }
 }
 
-export async function checkStudioCanvases(page, url, size) {
+// A music glyph can intercept the row above even when the two rectangles
+// are disjoint. Check the actual targets after loading the notation font.
+async function checkScoreControls(studio) {
+  const toolbar = studio.locator('[data-el=scoreTools]')
+  await toolbar.locator('[data-tool=palette] button').first().waitFor()
+  await toolbar.scrollIntoViewIfNeeded()
+  const hits = await toolbar.evaluate(async node => {
+    await document.fonts.ready
+    const controls = node.querySelectorAll('[data-tool=pick], [data-tool=palette] button')
+    const blocked = [...controls].filter(control => {
+      const { left, top, width, height } = control.getBoundingClientRect()
+      return !control.contains(document.elementFromPoint(left + width / 2, top + height / 2))
+    })
+    return { width: innerWidth, controls: controls.length, blocked: blocked.map(button => button.title || button.dataset.tool) }
+  })
+  console.info('Score controls', JSON.stringify(hits))
+  assert.deepEqual(hits.blocked, [], 'Reach the score controls at ' + hits.width + 'px')
+}
+
+export async function checkStudioCanvases(page, url, size, directory) {
   // Use distinct solid colours at the add-on boundary so that a real
   // canvas pixel can be compared to the supplied colour without rounding.
   const style = await page.addStyleTag({ content: `
@@ -75,9 +96,28 @@ export async function checkStudioCanvases(page, url, size) {
     const studio = page.locator('.studio-canvas-host')
     await studio.locator('.ms-track-lane canvas').waitFor()
     await studio.locator('[data-el=scoreView]').click()
+    await checkScoreControls(studio)
+    if (size === 'phone') {
+      const viewport = page.viewportSize()
+      await resizeDashboard(page, { width: 320, height: 568 })
+      await checkScoreControls(studio)
+      const palette = studio.locator('[data-tool=palette]')
+      const initial = await palette.locator('[aria-pressed=true]').getAttribute('aria-label')
+      assert(initial)
+      const eighth = palette.getByRole('button', { name: '8분음표', exact: true })
+      assert.equal(await eighth.getAttribute('aria-pressed'), 'false')
+      await eighth.tap()
+      assert.equal(await eighth.getAttribute('aria-pressed'), 'true')
+      await page.screenshot({ path: join(directory, 'small-score-controls.png') })
+      await palette.getByRole('button', { name: initial, exact: true }).tap()
+      assert.equal(await palette.locator('[aria-pressed=true]').getAttribute('aria-label'), initial)
+      await resizeDashboard(page, viewport)
+      await checkScoreControls(studio)
+    }
     await studio.locator('[data-tool=pick]').click()
     const picked = studio.locator('[data-part=staff].is-picked')
     assert.equal(await picked.getAttribute('data-note-id'), 'open')
+    await page.screenshot({ path: join(directory, size + '-score-controls.png') })
     await studio.locator('[data-el=rollView]').click()
     const roll = await app.evaluate(cycle, { selectors: ['.ms-roll canvas', '.ms-track-lane canvas'], palettes })
     assert.equal(roll.preset, 'dark')

@@ -2,16 +2,24 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { importer } from '@coderline/alphatab'
+import { resizeDashboard } from './theme-inspection.mjs'
 
 // Exercise real archive editing, renderer bounds and playback expansion with
 // an in-memory project. No library, hardware access or Keeper is involved.
-async function openGp(base) {
+async function gpModules(base) {
   const engine = await import(base + 'alphaTab.mjs')
   const zip = await import(base + 'fflate.mjs')
   const { mountStudio } = await import(base + 'studio-web/studio.mjs')
   const { describePerformance } = await import(base + 'studio-performance.mjs')
   const { scorePerformance } = await import(base + 'score-performance.mjs')
   const { importMidiSource, midiSourcePattern } = await import(base + 'midi-source.mjs')
+  return { base, engine, zip, mountStudio, describePerformance, scorePerformance, importMidiSource, midiSourcePattern }
+}
+
+// Keep a handle to the host before mounting. The editor returns its cleanup
+// synchronously, but opens the initial project in a separate operation.
+function openGp(modules) {
+  const { base, engine, zip, mountStudio, describePerformance, scorePerformance, importMidiSource, midiSourcePattern } = modules
   const tex = new engine.importer.AlphaTexImporter()
   tex.initFromString(String.raw`\track "Guitar" \instrument 25 :4 0.1 0.1 r r | 0.1 r r r`, new engine.Settings())
   const bytes = new engine.exporter.Gp7Exporter().export(tex.readScore())
@@ -23,14 +31,16 @@ async function openGp(base) {
   const song = { id: 'original', revision: 'a', kind: 'gp', title: 'Study', parts: [], midi, source,
     ...describePerformance({ kind: 'gp', trackNames: ['Guitar'], bars }, midi) }
   const host = document.createElement('div')
+  modules.host = host
   host.className = 'gp-test-host'
   host.style.cssText = 'position:fixed;inset:0;z-index:var(--z-overlay);overflow:auto'
   document.body.append(host)
   const results = { imports: 0 }
+  const drawnWidths = new WeakMap()
   const close = mountStudio(host, {
     project: song.id, signal: new AbortController().signal, notationEngine: engine,
     loadScoreArchive: async () => zip, scoreFontUrl: base + 'Bravura.woff2',
-    score: load, encode, remember() {}, recall() {},
+    score: load, encode, remember(id) { modules.opened = id }, recall() {},
     createPlayer(listener) {
       return {
         async play(make, wish) {
@@ -63,7 +73,8 @@ async function openGp(base) {
         settings.display.resources[role] = new engine.model.Color(...ctx.getImageData(0, 0, 1, 1).data)
       }
       const renderer = new engine.rendering.ScoreRenderer(settings)
-      renderer.width = Math.max(target.clientWidth, 360)
+      const width = target.clientWidth
+      renderer.width = Math.max(width, 360)
       target.replaceChildren()
       const boxes = new Map()
       const draw = event => {
@@ -85,6 +96,7 @@ async function openGp(base) {
           boxes.set(bar.index, bounds.visualBounds)
           if (visit) for (const staff of bounds.bars) for (const beat of staff.beats) visit(beat)
         }
+        drawnWidths.set(target, width)
         return boxes
       } finally { renderer.destroy() }
     },
@@ -102,7 +114,7 @@ async function openGp(base) {
       return { id: 'copy', title: 'Copy' }
     },
   })
-  return { host, close, results, blackHead: String.fromCodePoint(engine.model.MusicFontSymbol.NoteheadBlack) }
+  return { host, close, results, drawnWidths, blackHead: String.fromCodePoint(engine.model.MusicFontSymbol.NoteheadBlack) }
 }
 
 async function download(page, button, extension) {
@@ -153,8 +165,8 @@ async function checkPublication(page, studio, directory, size) {
   assert.deepEqual(bounds.slice(0, 2), ['svg', '0 1'])
   assert(bounds[2] > 0 && bounds[3] > 0)
   if (size === 'desktop') {
-    // Hold the system print dialog while Chromium prints the actual batch
-    // into a PDF using the app's print-media styles.
+    // Keep the batch mounted while checking the print stylesheet. Playwright
+    // also exposes the generated PDF in headless Chromium.
     const print = await page.evaluateHandle(() => {
       const original = window.print
       window.print = () => {}
@@ -162,13 +174,23 @@ async function checkPublication(page, studio, directory, size) {
     })
     try {
       await output('print').click()
-      await page.locator('body > .ms-print-batch > svg[data-tracks="0 1"]').first().waitFor({ state: 'attached' })
-      const pdf = await page.pdf({ path: join(directory, 'gp-parts.pdf'), preferCSSPageSize: true })
-      assert.equal(pdf.subarray(0, 5).toString(), '%PDF-')
+      const printed = page.locator('body > .ms-print-batch > svg[data-tracks="0 1"]').first()
+      await printed.waitFor({ state: 'attached' })
+      assert.equal(await printed.isVisible(), false)
+      await page.emulateMedia({ media: 'print' })
+      await printed.waitFor()
+      assert.equal(await panel.isVisible(), false)
+      if (page.context().browser().browserType().name() === 'chromium') {
+        const pdf = await page.pdf({ path: join(directory, 'gp-parts.pdf'), preferCSSPageSize: true })
+        assert.equal(pdf.subarray(0, 5).toString(), '%PDF-')
+      }
     } finally {
+      await page.emulateMedia({ media: 'screen' })
       await print.evaluate(original => { window.print = original; window.dispatchEvent(new Event('afterprint')) })
       await print.dispose()
     }
+    await panel.waitFor()
+    await page.locator('body > .ms-print-batch').waitFor({ state: 'detached' })
   }
   await output('close').click()
   await pick('undo').click()
@@ -272,17 +294,46 @@ async function checkWriting(page, studio, dialog, pick, action, control, directo
   console.info(size, 'GP fret entry, custom command, transpose, piano, track move and deletion passed')
 }
 
+async function checkSheetResize(page, app, selector) {
+  const original = page.viewportSize()
+  const widths = []
+  // Exercise both surfaces through their real layout. The scrollbar can
+  // change the usable width again when the renderer replaces its SVG.
+  for (const viewport of [null, { ...original, width: original.width < 800 ? 1280 : 800 }, original]) {
+    if (viewport) await resizeDashboard(page, viewport)
+    const frame = await page.waitForFunction(({ app, selector, previous }) => {
+      const sheet = app.host.querySelector(selector)
+      const width = sheet.clientWidth
+      return width && width !== previous && app.drawnWidths.get(sheet) === width
+        && sheet.querySelector('svg') && width
+    }, { app, selector, previous: widths.at(-1) })
+    try { widths.push(await frame.jsonValue()) }
+    finally { await frame.dispose() }
+  }
+  console.info('GP sheet widths', selector, widths)
+}
+
 export async function checkGpEditor(page, url, directory, size) {
-  const app = await page.evaluateHandle(openGp, url)
+  const modules = await page.evaluateHandle(gpModules, url)
+  let app
   const studio = page.locator('.gp-test-host')
   const pick = name => studio.locator('[data-gp="' + name + '"]')
   const action = name => studio.locator('[data-gp-action="' + name + '"]')
   const control = name => studio.locator('[data-gp-field="' + name + '"]')
   try {
+    app = await modules.evaluateHandle(openGp)
+    await page.waitForFunction(({ host, opened }) => {
+      const message = host.querySelector('[data-el=message]').textContent
+      if (opened === 'original' && host.querySelector('[data-el=score] svg')) return true
+      if (message) throw new Error('Opening Study.gp: ' + message)
+      return false
+    }, modules)
+    await checkSheetResize(page, app, '[data-el=score]')
     await studio.locator('[data-el=gpEditor]').click()
     const dialog = studio.locator('.ms-gp-editor[open]')
     await dialog.locator('[data-gp=paper] svg').first().waitFor()
     await dialog.locator('.ms-gp-selected-note').waitFor()
+    await checkSheetResize(page, app, '[data-gp=paper]')
     for (const key of ['save', 'close']) {
       const button = await pick(key).boundingBox()
       assert(button.x >= 0 && button.x + button.width <= page.viewportSize().width)
@@ -348,7 +399,12 @@ export async function checkGpEditor(page, url, directory, size) {
     await studio.locator('[data-print=close]').click()
     console.info(size, 'GP marks, undo, repeat playback, independent GP copy and SVG/PNG downloads passed')
   } finally {
-    await app.evaluate(({ host, close }) => { close(); host.remove() })
-    await app.dispose()
+    try {
+      if (app) await app.evaluate(({ close }) => close())
+    } finally {
+      await modules.evaluate(({ host }) => host?.remove())
+      await app?.dispose()
+      await modules.dispose()
+    }
   }
 }

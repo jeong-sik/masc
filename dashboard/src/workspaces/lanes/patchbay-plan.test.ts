@@ -515,9 +515,15 @@ describe('planning a patch', () => {
     expect(submit.hasAttribute('disabled')).toBe(true)
     fireEvent.change(await view.findByLabelText('내 런타임'), { target: { value: runtime.id } })
     const selected = view.getByText(runtime.id).closest('details')!
+    const summary = within(selected).getByText('선택한 런타임 ID 확인')
+    const reveal = vi.spyOn(selected, 'scrollIntoView')
     expect(selected.open).toBe(false)
-    fireEvent.click(selected.querySelector('summary')!)
+    fireEvent.click(summary)
     expect(selected.open).toBe(true)
+    expect(reveal).toHaveBeenCalledExactlyOnceWith({ block: 'nearest', inline: 'nearest' })
+    fireEvent.click(summary)
+    expect(selected.open).toBe(false)
+    expect(reveal).toHaveBeenCalledTimes(1)
     expect(props.planner.ask).not.toHaveBeenCalled()
     await act(async () => { fireEvent.click(submit) })
     expect(props.planner.ask).toHaveBeenCalledExactlyOnceWith(

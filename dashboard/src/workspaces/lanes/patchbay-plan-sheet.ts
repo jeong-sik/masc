@@ -298,7 +298,7 @@ function PlanSheet(props: SheetProps) {
             reject=${reject} cancel=${() => show('review')} apply=${apply}
             reuse=${(line: string) => { append(line); show('review') }} />
         ` : html`
-        <div ref=${content} className="pb-plan-body">
+        <div ref=${content} className="pb-plan-body"><div className="pb-plan-flow">
           ${last && runtime ? html`
             <${PlanConversation} turns=${turns} draft=${draft} groups=${groups}
               runtime=${runtime} revision=${origin.revision} disabled=${busy || stale} writing=${!!text.trim()}
@@ -360,7 +360,10 @@ function PlanSheet(props: SheetProps) {
                       </select>
                     </label>
                     ${runtime && html`
-                      <details className="pb-plan-note">
+                      <details className="pb-plan-note" onToggle=${({ currentTarget }: SyntheticEvent<HTMLDetailsElement>) => {
+                        // Only the summary was in view before the identifier wrapped.
+                        if (currentTarget.open) currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+                      }}>
                         <summary>선택한 런타임 ID 확인</summary>
                         <code>${runtime.id}</code>
                       </details>
@@ -378,7 +381,7 @@ function PlanSheet(props: SheetProps) {
               `}
             </div>
           `}
-        </div>
+        </div></div>
         <footer>
           <div className="pb-plan-caption">
             ${error && html`<p role="alert">${error}</p>`}

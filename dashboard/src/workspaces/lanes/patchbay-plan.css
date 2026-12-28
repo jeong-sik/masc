@@ -36,18 +36,24 @@
    the current proposal stay within reach even with a long plan. */
 .pb-plan-sheet > .pb-plan-body {
   flex: 1 1 auto;
+  min-width: 0;
   min-height: var(--mobile-touch-target-min);
-  display: flex;
-  flex-direction: column;
-  gap: inherit;
-  overflow-y: auto;
+  /* Reserve the vertical track before a disclosure opens. WebKit can
+     otherwise keep the original grid width when the scrollbar appears. */
+  overflow-y: scroll;
   overscroll-behavior: contain;
   margin: calc(-1 * var(--sp-1));
-  padding: var(--sp-1);
+  gap: inherit;
 }
 
-.pb-plan-body > * {
-  flex: none;
+/* The scrollport supplies the available width, including on platforms
+   with overlay scrollbars. Keep focus-ring padding inside that width. */
+.pb-plan-flow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: max-content;
+  gap: inherit;
+  padding: var(--sp-1);
 }
 
 .pb-plan-sheet > footer {
@@ -78,6 +84,10 @@
 
 .pb-plan-sheet details {
   min-width: 0;
+}
+
+.pb-plan-fields details[open] {
+  scroll-margin-block: var(--sp-1);
 }
 
 .pb-plan-sheet summary {
@@ -410,12 +420,10 @@
   grid-column: 1 / -1;
 }
 
-.ap-shell[data-mobile="true"] .pb-plan-history {
-  padding-inline: var(--sp-2);
-}
-
-.ap-shell[data-mobile="true"] .pb-plan-history .pb-plan-diff {
-  margin-inline: calc(-1 * var(--sp-2));
+/* Share the inset between the history and its nested changes. */
+.ap-shell[data-mobile="true"] .pb-plan-history,
+.ap-shell[data-mobile="true"] .pb-plan-history .pb-plan-diff li {
+  padding-inline: var(--sp-1);
 }
 
 .ap-shell[data-mobile="true"] .pb-plan-sheet :is(button, select, input:not([type="checkbox"]), a.pb-btn) {

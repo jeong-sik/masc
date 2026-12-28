@@ -6,6 +6,7 @@ import { ACCENT_IDS } from '../src/lib/user-prefs.ts'
 import { checkStudioCanvases } from './theme-music-canvases.mjs'
 import { checkGpEditor } from './theme-music-gp.mjs'
 import { checkStudioPage } from './theme-music-page.mjs'
+import { setContrast } from './theme-inspection.mjs'
 
 // The gallery has no running Music lane. Give its page the same editor
 // modules and styles without a project, player or model connection.
@@ -100,7 +101,7 @@ function sample({ paper, selected }) {
     stroke: bar.stroke === 'none' ? null : rgba(bar.stroke), widths: [bar, head, cursor].map(item => item.strokeWidth) }
 }
 
-export async function checkMusicScore(page, choose, directory, size) {
+export async function checkMusicScore(page, choose, directory, size, journey) {
   const prefix = new URL(base, page.url()).href
   const url = prefix + 'tools/alphatex/'
   await page.route(prefix + '**', serveScore)
@@ -136,6 +137,7 @@ export async function checkMusicScore(page, choose, directory, size) {
     console.info(size, initial.preset, 'Music Studio bar number, notehead and playhead follow account accents', accents)
   }
   try {
+    if (journey === 'editor') return await checkGpEditor(page, url, directory, size)
     for (const id of THEME_PRESETS) {
       await choose(id)
       const result = await read()
@@ -147,7 +149,7 @@ export async function checkMusicScore(page, choose, directory, size) {
       assert.equal(result.stroke, null)
       if (id === 'dark' || id === 'light') await checkAccents(result)
     }
-    await page.emulateMedia({ contrast: 'more' })
+    await setContrast(page, 'more')
     await page.waitForFunction(() => !document.documentElement.hasAttribute('data-dashboard-look'))
     const high = await read()
     await capture('high-contrast')
@@ -160,7 +162,8 @@ export async function checkMusicScore(page, choose, directory, size) {
     assert(forced.stroke)
     assert.notDeepEqual(forced.stroke, forced.actual.range)
     assert.deepEqual(forced.widths, ['2px', '2px', '2px'])
-    await page.emulateMedia({ forcedColors: 'none', contrast: 'no-preference' })
+    await page.emulateMedia({ forcedColors: 'none' })
+    await setContrast(page, 'no-preference')
     await page.waitForFunction(() => document.documentElement.hasAttribute('data-dashboard-look'))
     const restored = await read()
     assert(restored.selected)
@@ -168,8 +171,7 @@ export async function checkMusicScore(page, choose, directory, size) {
     assert.deepEqual(restored.actual, restored.expected)
     console.info(size, 'Music Studio staff, TAB, selected bar and entry cursor', THEME_PRESETS)
     await choose('dark')
-    await checkStudioCanvases(page, url, size)
-    await checkGpEditor(page, url, directory, size)
+    await checkStudioCanvases(page, url, size, directory)
     if (size === 'desktop') await checkStudioPage(page, { prefix, url, serveScore, directory })
   } finally {
     await score.evaluate(({ host, surface, face }) => {

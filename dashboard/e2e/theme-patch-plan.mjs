@@ -2,9 +2,10 @@
 // patch writes in this scenario end here, without a runtime or a real store.
 import assert from 'node:assert/strict'
 import { parse as parseToml } from 'smol-toml'
-import { inJack, outJack } from '../src/lib/patchbay-address.ts'
+import { inJack, outJack, splitOutJack } from '../src/lib/patchbay-address.ts'
 import { createEmptyPatch, renderPatchToml } from '../src/patchbay/patchbay-model.ts'
 import { parseGraphqlRequest } from '../src/test-support/graphql-request.ts'
+import { resizeDashboard } from './theme-inspection.mjs'
 
 const runtime = 'a'.repeat(64) + '.example'
 const id = 'review'
@@ -105,12 +106,32 @@ async function fixtures(page, origin) {
   return { requests, reviews, saves, question, initial, revised }
 }
 
+// A long identifier must be readable in both the open disclosure and the
+// history. Count text lines inside the scrollport, excluding either scrollbar.
+function planTextInView(element) {
+  const body = element.closest('.pb-plan-body')
+  const pane = body.getBoundingClientRect()
+  const left = pane.left + body.clientLeft
+  const top = pane.top + body.clientTop
+  const range = document.createRange()
+  range.selectNodeContents(element)
+  const lines = Array.from(range.getClientRects())
+  const inside = lines.length > 0 && body.scrollLeft === 0 && lines.every(line =>
+    line.left >= left && line.right <= left + body.clientWidth &&
+    line.top >= top && line.bottom <= top + body.clientHeight)
+  return inside && {
+    lines: lines.length, top: body.scrollTop,
+    below: top + body.clientHeight - Math.max(...lines.map(line => line.bottom)),
+  }
+}
+
 async function measure(page, action, name, capture) {
   await action.waitFor()
   await page.evaluate(() => document.fonts.ready)
   const result = await action.evaluate(button => {
     const body = button.closest('.pb-plan-sheet, .pb-header')
     const content = body.querySelector('.pb-plan-body')
+    const history = content?.querySelector('.pb-plan-history')
     const r = button.getBoundingClientRect()
     const b = body.getBoundingClientRect()
     const reachable = node => {
@@ -126,14 +147,31 @@ async function measure(page, action, name, capture) {
       range.selectNodeContents(port)
       return new Set(Array.from(range.getClientRects(), rect => rect.top)).size > 1
     })
+    // Check the rendered text against the scrollport, excluding any
+    // vertical scrollbar. A cut-off line can fit the outer sheet.
+    const historyFits = () => {
+      const left = content.getBoundingClientRect().left + content.clientLeft
+      const right = left + content.clientWidth
+      const text = document.createTreeWalker(history, NodeFilter.SHOW_TEXT)
+      const range = document.createRange()
+      while (text.nextNode()) {
+        range.selectNodeContents(text.currentNode)
+        if (Array.from(range.getClientRects()).some(rect => rect.width && (rect.left < left || rect.right > right))) return false
+      }
+      return content.scrollLeft === 0
+    }
     return {
       width: innerWidth, height: innerHeight, panel: body.clientWidth,
       overflow: body.scrollWidth - body.clientWidth, inside: b.left >= 0 && b.right <= innerWidth,
       reachable: reachable(button), actionHeight: r.height,
       touchTarget: touch ? parseFloat(getComputedStyle(button).getPropertyValue('--mobile-touch-target-min')) : null,
       ...(content && {
+        contentWidth: content.clientWidth,
+        flowWidth: content.querySelector('.pb-plan-flow').offsetWidth,
+        gutter: content.offsetWidth - content.clientWidth,
         contentOverflow: content.scrollWidth - content.clientWidth,
         contentScroll: content.scrollHeight - content.clientHeight,
+        ...(history && { historyFits: historyFits() }),
         addresses: ports.length, wrappedAddresses: wrapped.length,
         ...(fields.length && {
           scrollTop: content.scrollTop, fields: fields.map(field => {
@@ -153,6 +191,8 @@ async function measure(page, action, name, capture) {
   assert.ok(result.inside && result.reachable)
   if ('contentOverflow' in result) {
     assert.equal(result.contentOverflow, 0)
+    assert(result.flowWidth <= result.contentWidth, 'Keep the proposal clear of the scrollbar')
+    if ('historyFits' in result) assert(result.historyFits, 'Read every history line without scrolling sideways')
     assert.ok(result.close && result.controls)
   }
   if (result.touchTarget !== null) assert.ok(result.actionHeight >= result.touchTarget)
@@ -172,7 +212,7 @@ export async function checkPatchPlan({ page, origin, mobile, capture }) {
   const open = page.getByTestId('pb-plan-open')
   await page.getByTestId('lanes-view-patchbay').click()
   await measure(page, open, name + 'entry', capture)
-  if (mobile) await page.setViewportSize({ width: 320, height: 720 })
+  if (mobile) await resizeDashboard(page, { width: 320, height: 720 })
   await open.click()
   const sheet = page.getByRole('dialog', { name: 'AI로 연결' })
   const button = label => sheet.getByRole('button', { name: label, exact: true })
@@ -194,6 +234,31 @@ export async function checkPatchPlan({ page, origin, mobile, capture }) {
   assert.equal(requests.length, 0)
   await account.selectOption(runtime)
   await shot('request', submit)
+  const details = sheet.locator('details.pb-plan-note')
+  const reveal = details.locator('summary')
+  if (mobile) await reveal.tap()
+  else await reveal.click()
+  const fullId = details.locator('code')
+  await fullId.waitFor()
+  // The disclosure must reveal its own last line. A test-driven scroll
+  // would mask a summary pinned immediately above the footer.
+  const expanded = await fullId.elementHandle()
+  try {
+    const shown = await page.waitForFunction(planTextInView, expanded)
+    await shown.dispose()
+  } finally {
+    await expanded.dispose()
+  }
+  assert.equal(await fullId.textContent(), runtime)
+  await shot('runtime', submit)
+  const title = await reveal.evaluate(planTextInView)
+  const identifier = await fullId.evaluate(planTextInView)
+  console.info('Plan disclosure', name, JSON.stringify({ title, identifier }))
+  assert(title, 'Keep the summary in reach when the identifier opens')
+  assert(identifier, 'Show the full runtime ID when expanded')
+  await reveal.click()
+  await fullId.waitFor({ state: 'hidden' })
+  assert.equal(await account.inputValue(), runtime)
   await submit.click()
   await sheet.getByText(question, { exact: true }).waitFor()
   const answer = sheet.getByLabel('답변 또는 수정 요청')
@@ -235,6 +300,22 @@ export async function checkPatchPlan({ page, origin, mobile, capture }) {
   await earlier.scrollIntoViewIfNeeded()
   await shot('history', earlier)
   assert.equal(await apply.count(), 0)
+  const sourceAddress = sheet.locator('.pb-plan-history .pb-plan-diff code > span').first()
+  const port = splitOutJack(first.fromJack).port
+  const address = await sourceAddress.evaluate((element, name) => {
+    const range = document.createRange()
+    range.selectNodeContents(element)
+    const copied = range.toString()
+    const end = element.lastChild
+    range.setStart(end, end.length - name.length)
+    range.setEnd(end, end.length)
+    return { copied, port: range.toString(), lines: new Set(Array.from(range.getClientRects(), r => r.top)).size }
+  }, port)
+  assert.deepEqual(address, { copied: first.fromJack, port, lines: 1 })
+  const historyId = sheet.locator('.pb-plan-history').getByText(runtime, { exact: true })
+  await historyId.scrollIntoViewIfNeeded()
+  assert(await historyId.evaluate(planTextInView), 'Read the complete runtime ID in history without horizontal scrolling')
+  await capture(page, name + 'history-runtime')
   await earlier.click()
   await changes.getByText(first.toJack, { exact: false }).waitFor()
   assert.equal(requests.length, 3)
@@ -249,10 +330,10 @@ export async function checkPatchPlan({ page, origin, mobile, capture }) {
   await shot('retry', retry)
   if (mobile) {
     const normal = page.viewportSize()
-    await page.setViewportSize({ width: 320, height: 568 })
+    await resizeDashboard(page, { width: 320, height: 568 })
     await answer.click()
     await shot('short', retry)
-    await page.setViewportSize(normal)
+    await resizeDashboard(page, normal)
   }
   assert.equal(requests.length, 4)
   await retry.click()
@@ -304,9 +385,9 @@ export async function checkPatchPlan({ page, origin, mobile, capture }) {
   await shot('event', trial)
   if (mobile) {
     const normal = page.viewportSize()
-    await page.setViewportSize({ width: 320, height: 568 })
+    await resizeDashboard(page, { width: 320, height: 568 })
     await shot('event-short', trial)
-    await page.setViewportSize(normal)
+    await resizeDashboard(page, normal)
   }
   assert.equal(reviews.length, 0)
   await trial.click()

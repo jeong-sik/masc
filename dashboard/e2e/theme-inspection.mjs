@@ -1,4 +1,87 @@
 import assert from 'node:assert/strict'
+import { PICTURE_THEMES, THEME_PRESETS, isPictureTheme } from '../src/lib/appearance-names.ts'
+
+// WebKit can report the new innerWidth while the shell still paints the
+// previous frame. Read control bounds only after both surfaces have resized.
+export async function resizeDashboard(page, viewport) {
+  await page.setViewportSize(viewport)
+  await page.waitForFunction(({ width, height }) => {
+    const shell = document.querySelector('.ap-shell')
+    return innerWidth === width && innerHeight === height
+      && shell?.clientWidth === width && shell.clientHeight === height
+  }, viewport)
+}
+
+export async function checkLanesControls(page, { singleRow }) {
+  const toolbar = page.locator('.ln-hero')
+  await toolbar.getByTestId('lanes-open-practice').waitFor()
+  const layout = await toolbar.evaluate(async bar => {
+    await document.fonts.ready
+    const bounds = bar.getBoundingClientRect()
+    const minimum = parseFloat(getComputedStyle(bar).getPropertyValue('--mobile-touch-target-min'))
+    const controls = [...bar.querySelectorAll('a,button')]
+    const boxes = controls.map(el => el.getBoundingClientRect())
+    const reachable = boxes.every((rect, index) =>
+      rect.width >= minimum && rect.height >= minimum && rect.left >= 0 && rect.right <= innerWidth
+      && controls[index].contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)))
+    const overlap = boxes.some((a, i) => boxes.slice(i + 1).some(b =>
+      a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom))
+    return {
+      choice: document.documentElement.dataset.themePreset, viewport: innerWidth, height: bounds.height,
+      count: boxes.length, reachable, overlap, overflow: bar.scrollWidth - bar.clientWidth,
+      oneRow: Math.max(...boxes.map(r => r.top)) < Math.min(...boxes.map(r => r.bottom)),
+    }
+  })
+  console.info('Lanes controls', JSON.stringify(layout))
+  assert.equal(layout.count, 4, 'Patchbay, list, practice and refresh')
+  assert(layout.reachable && !layout.overlap && layout.overflow <= 0, JSON.stringify(layout))
+  if (singleRow) assert(layout.oneRow, 'The view switch and actions have room to share a row')
+}
+
+// A fresh media query can match even when the already mounted document
+// received no change event. Check both before measuring the themed UI.
+export async function setContrast(page, contrast) {
+  const high = contrast === 'more'
+  const probe = await page.evaluateHandle(() => {
+    const query = matchMedia('(prefers-contrast: more)')
+    const values = [query.matches]
+    const observe = event => values.push(event.matches)
+    query.addEventListener('change', observe)
+    const read = () => ({
+      light: matchMedia('(prefers-color-scheme: light)').matches,
+      fresh: matchMedia(query.media).matches, mounted: query.matches, events: values,
+    })
+    return { query, values, read, observe }
+  })
+  try {
+    // The Firefox protocol sets the colour scheme first when both values
+    // are sent at once. Apply contrast first so that its value is already
+    // present when the scheme change invalidates existing media queries.
+    const light = await page.evaluate(() => matchMedia('(prefers-color-scheme: light)').matches)
+    const paired = page.context().browser().browserType().name() === 'firefox'
+    const targetLight = paired ? !light : light
+    const options = paired ? { contrast, colorScheme: targetLight ? 'light' : 'dark' } : { contrast }
+    if (paired) {
+      await page.emulateMedia({ contrast })
+      assert.equal(await probe.evaluate(({ query }) => matchMedia(query.media).matches), high)
+    }
+    await page.emulateMedia(options)
+    // Reading the live query's matches property can update its cached value
+    // before the browser dispatches change. Observe the event first.
+    const change = await page.waitForFunction(({ values }) => values.length > 1, probe)
+    await change.dispose()
+    const result = await probe.evaluate(p => p.read())
+    assert.deepEqual(result, { light: targetLight, fresh: high, mounted: high, events: [!high, high] },
+      'Changing native contrast to ' + contrast + ': ' + JSON.stringify(result))
+    console.info('System display', options, result)
+  } catch (error) {
+    if (!page.isClosed()) console.error('Contrast transition failed', contrast, await probe.evaluate(p => p.read()))
+    throw error
+  } finally {
+    await probe.evaluate(({ query, observe }) => query.removeEventListener('change', observe))
+    await probe.dispose()
+  }
+}
 
 // Replacing a transition cancels its finished promise. Read the frame
 // after all current transitions on the sampled nodes have settled.
@@ -80,7 +163,7 @@ export async function inspect(page, mobile) {
 
 // This view arrives after the theme was selected. No route, name, plug-in
 // registration or theme script connects its shadow root to the dashboard.
-export async function checkExtension(page, choose, pictures) {
+export async function checkExtension(page, choose) {
   const extension = await page.evaluateHandle(() => {
     const mount = document.createElement('aside')
     mount.inert = true
@@ -89,7 +172,9 @@ export async function checkExtension(page, choose, pictures) {
     card.className = 'ap-card'
     const heading = document.createElement('h2')
     heading.className = 'ap-card-title'
-    card.append(heading)
+    const action = document.createElement('button')
+    action.className = 'btn-primary'
+    card.append(heading, action)
     const host = document.createElement('section')
     const shadow = host.attachShadow({ mode: 'open' })
     const panel = document.createElement('article')
@@ -97,44 +182,60 @@ export async function checkExtension(page, choose, pictures) {
     const title = document.createElement('h2')
     title.style.fontFamily = 'var(--look-heading, inherit)'
     title.textContent = 'Extension'
-    panel.append(title)
+    const button = document.createElement('button')
+    button.style.cssText = 'background: var(--cta-bg); color: var(--cta-fg)'
+    panel.append(title, button)
     shadow.append(panel)
     mount.append(card, host)
     document.body.append(mount)
-    return { mount, card, panel, title, heading }
+    return { mount, card, panel, title, heading, action, button }
   })
   try {
     const sample = async () => {
       await waitForColours(extension)
-      return extension.evaluate(({ card, panel, title, heading }) => {
-        const read = (node, label) => {
+      return extension.evaluate(({ card, panel, title, heading, action, button }) => {
+        const read = (node, label, control) => {
           const style = getComputedStyle(node)
+          const paint = getComputedStyle(control)
           return { fill: style.backgroundColor, texture: style.backgroundImage,
-            shadow: style.boxShadow, font: getComputedStyle(label).fontFamily }
+            shadow: style.boxShadow, font: getComputedStyle(label).fontFamily,
+            action: paint.backgroundColor, ink: paint.color }
         }
-        return { shared: read(card, heading), custom: read(panel, title) }
+        return { selected: document.documentElement.dataset.dashboardLook ?? null,
+          shared: read(card, heading, action), custom: read(panel, title, button) }
       })
     }
     const before = await sample()
     assert.deepEqual(before.custom, before.shared)
     assert.notEqual(before.custom.texture, 'none')
-    await choose('dark')
-    const plain = await sample()
-    assert.equal(plain.custom.texture, 'none')
-    assert.equal(plain.custom.shadow, 'none')
-    assert.notEqual(plain.custom.fill, before.custom.fill)
-    for (const picture of pictures) {
-      await choose(picture)
-      const { custom, shared } = await sample()
-      assert.deepEqual(custom, shared, 'Shadow root must inherit the ' + picture + ' surface')
-      assert.notEqual(custom.texture, 'none')
+    const results = []
+    const surfaces = new Set()
+    for (const id of THEME_PRESETS) {
+      await choose(id)
+      const { selected, custom, shared } = await sample()
+      const illustrated = isPictureTheme(id)
+      assert.equal(selected, illustrated ? id : null)
+      assert.deepEqual(custom, shared, 'Shadow root must inherit the ' + id + ' surface')
+      assert.notEqual(custom.action, custom.ink)
+      assert.notEqual(custom.action, 'rgba(0, 0, 0, 0)')
+      if (illustrated) {
+        assert.notEqual(custom.texture, 'none')
+        surfaces.add(JSON.stringify([custom.fill, custom.texture, custom.shadow, custom.font]))
+      } else {
+        assert.equal(custom.texture, 'none')
+        assert.equal(custom.shadow, 'none')
+        if (id === 'dark') assert.notEqual(custom.fill, before.custom.fill)
+      }
+      results.push({ id, selected, custom, shared })
     }
+    assert.equal(surfaces.size, PICTURE_THEMES.length, 'Each illustration must reach the mounted card')
+    if (before.selected !== THEME_PRESETS.at(-1)) await choose(before.selected)
     assert.deepEqual(await sample(), before)
+    return results
   } finally {
     await extension.evaluate(({ mount }) => mount.remove())
     await extension.dispose()
   }
-  console.info('Late-mounted shadow root and shared card follow the same themes', pictures)
 }
 
 export async function checkButton(button) {

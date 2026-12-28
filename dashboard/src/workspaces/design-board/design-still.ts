@@ -40,12 +40,14 @@ const TALLEST = 16_000
 const AWAY = 'data-db-away'
 
 /** What the engine tells its browser for every page (`drawAll` in rest.ts and the flags in browser.ts), and what `showFrom` needs. */
+// A preview window is positioned by showFrom, never by the visitor. Keep
+// script scrolling available, without a second wheel target over the stage.
 const AT_REST = `
   *:not([hidden]) { content-visibility: visible !important }
   *, ::before, ::after, ::backdrop { animation-trigger: none !important; scrollbar-width: none !important }
   :root {
     image-animation: stopped !important; -webkit-text-size-adjust: 100% !important;
-    scroll-behavior: auto !important; scroll-snap-type: none !important;
+    overflow: hidden !important; scroll-behavior: auto !important; scroll-snap-type: none !important;
   }
   [${AWAY}] { opacity: 0 !important; transition: none !important }`
 

@@ -75,6 +75,32 @@ describe('the dashboard service worker', () => {
     }
   })
 
+  it('finishes replacing a wait before its next push while another address can still show', async () => {
+    let finish = () => {}
+    scope.registration.getNotifications.mockImplementationOnce(() => new Promise<Notice[]>(resolve => {
+      finish = () => resolve([])
+    }))
+    const first = fire('push', pushText(wait))
+    const second = fire('push', pushText({ ...wait, body: 'Please decide' }))
+    await fire('push', pushText({ ...wait, path: '/work/inbox/ask-2', body: 'Other' }))
+    const before = shown.map(item => item.options.body)
+    finish()
+    await Promise.all([first, second])
+    expect(before).toEqual(['Other'])
+    expect(shown.map(item => item.options.body)).toEqual(['Other', wait.body, 'Please decide'])
+    expect(notices.map(notice => notice.close.mock.calls.length)).toEqual([0, 1, 0])
+  })
+
+  it('reports a failed display to its event and still delivers the next push for that wait', async () => {
+    const failure = new TypeError('cannot show')
+    scope.registration.showNotification.mockRejectedValueOnce(failure)
+    const first = fire('push', pushText(wait))
+    const second = fire('push', pushText({ ...wait, body: 'Next decision' }))
+    await expect(first).rejects.toBe(failure)
+    await second
+    expect(shown.map(item => item.options.body)).toEqual(['Next decision'])
+  })
+
   it('shows a notice for a push it cannot read, closing nothing', async () => {
     const kept = { data: waitData('/work/inbox/ask-1'), close: vi.fn() }
     notices.push(kept)

@@ -174,7 +174,7 @@ describe('what began to wait for a person', () => {
       for (const owner of ['one', 'two']) {
         const path = destination(owner)
         expect(worker.shown).toContainEqual({ title: 'Course', options: expect.objectContaining({
-          tag: waitNoticeTag(path), data: { kind: 'wait', source: 'addon_asks', path },
+          tag: waitNoticeTag(path), data: expect.objectContaining({ kind: 'wait', source: 'addon_asks', path }),
         }) })
       }
       expect(JSON.stringify(worker.shown)).not.toContain('private')
@@ -303,6 +303,60 @@ describe('what began to wait for a person', () => {
     ])
     // Closed so the new one sounds where tags are ignored; the new one stays.
     expect(notices.map((notice) => vi.mocked(notice.close).mock.calls.length)).toEqual([1, 0])
+  })
+
+  it('keeps only the current Gate decision when an earlier list arrives late', async () => {
+    const notices: WorkerNotice[] = []
+    const worker = stubWorker(notices)
+    grant()
+    readGate()
+    await settle()
+    let finish = () => {}
+    worker.registration.getNotifications.mockImplementationOnce(() => new Promise<WorkerNotice[]>((resolve) => {
+      finish = () => resolve([...notices])
+    }))
+    readGate(gate('g', 'queued'))
+    await settle()
+    readGate(gate('g', 'blocked'))
+    await settle()
+    finish()
+    await settle()
+    const current = shellNotifications.value.find(item => !item.read)
+    expect(unread()).toEqual(['approval:gate:g:blocked'])
+    expect(worker.shown.map(item => item.options.body)).toEqual([current?.body])
+    expect(notices).toHaveLength(1)
+    expect(notices[0]!.close).not.toHaveBeenCalled()
+  })
+
+  it('drops superseded waits even when a Gate returns to the original phase', async () => {
+    const worker = stubWorker([])
+    grant()
+    readGate()
+    readGate(gate('g', 'queued'))
+    readGate(gate('g', 'blocked'))
+    readGate(gate('g', 'queued'))
+    await settle()
+    expect(unread()).toEqual(['approval:gate:g:queued'])
+    expect(worker.shown).toHaveLength(1)
+  })
+
+  it.each(['reset', 'stop'] as const)('does not close a new account’s notice on a late list after %s', async action => {
+    const worker = stubWorker([])
+    grant()
+    readAsks()
+    await settle()
+    const next = waitNotice('asks', '/work/inbox/ask-1')
+    let finish = () => {}
+    worker.registration.getNotifications.mockImplementationOnce(() => new Promise<WorkerNotice[]>((resolve) => {
+      finish = () => resolve([next])
+    }))
+    readAsks(ask('ask-1'))
+    await settle()
+    waiting[action]()
+    finish()
+    await settle()
+    expect(next.close).not.toHaveBeenCalled()
+    expect(worker.shown).toHaveLength(0)
   })
 
   it('shows from the page while the worker is still installing', async () => {
@@ -486,7 +540,7 @@ describe('what began to wait for a person', () => {
     expect(notice.close).not.toHaveBeenCalled()
   })
 
-  it('closes the notice it was showing when the wait ended meanwhile', async () => {
+  it('closes only its own late notice when a push arrived for the same address', async () => {
     const notices: WorkerNotice[] = []
     const worker = stubWorker(notices)
     let finish = () => {}
@@ -502,10 +556,13 @@ describe('what began to wait for a person', () => {
     await settle()
     readAsks()
     await settle()
+    const pushed = waitNotice('asks', '/work/inbox/ask-5')
+    notices.push(pushed)
     finish()
     await settle()
-    expect(notices).toHaveLength(1)
-    expect(notices[0]!.close).toHaveBeenCalledOnce()
+    expect(notices).toHaveLength(2)
+    expect(notices[1]!.close).toHaveBeenCalledOnce()
+    expect(pushed.close).not.toHaveBeenCalled()
   })
 
   it('keeps the notice of a wait that began again while the browser listed notices', async () => {

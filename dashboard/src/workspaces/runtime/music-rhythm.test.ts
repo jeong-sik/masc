@@ -419,6 +419,61 @@ function drag(target: EventTarget, from: [number, number], to: [number, number])
 }
 const savedBy = (command: ReturnType<typeof vi.fn>) => command.mock.calls.map(([r]) => r).filter(r => r.op === 'save').at(-1)
 
+it('paints the latest drag position in a frame and commits the drop even before the next frame', async () => {
+  const { roll, field, clickNote, command } = await editor()
+  const frames = new Map<number, FrameRequestCallback>()
+  let id = 0
+  vi.stubGlobal('requestAnimationFrame', (fn: FrameRequestCallback) => { frames.set(++id, fn); return id })
+  vi.stubGlobal('cancelAnimationFrame', (key: number) => frames.delete(key))
+  const strokes: number[] = []
+  const ctx = {
+    setTransform() {}, clearRect() { strokes.length = 0 }, fillText() {}, save() {}, beginPath() {},
+    rect() {}, clip() {}, restore() {}, fillRect() {},
+    strokeRect(_x: number, y: number) { strokes.push(y) },
+  }
+  vi.mocked(roll.getContext).mockReturnValue(ctx as unknown as CanvasRenderingContext2D)
+  clickNote(68)
+  const before = strokes[0]!
+  pointer(roll, 'pointermove', 68, 140)
+  pointer(roll, 'pointermove', 68, 130)
+  expect(frames.size).toBe(1)
+  const [preview] = frames.values()
+  frames.clear()
+  preview!(0)
+  expect(strokes[0]).toBe(before - 20)
+  pointer(roll, 'pointermove', 68, 120)
+  pointer(roll, 'pointercancel', 68, 120)
+  expect(frames.size).toBe(0)
+  expect(strokes[0]).toBe(before)
+  expect(field('save').disabled).toBe(true)
+  clickNote(68)
+  pointer(roll, 'pointermove', 68, 140)
+  pointer(roll, 'pointerup', 68, 120)
+  expect(frames.size).toBe(0)
+  expect(strokes[0]).toBe(before - 30)
+  field('save').click()
+  expect(savedBy(command)).toMatchObject({ edits: [{ id: 'a', pitch: 63 }] })
+})
+
+it('hits a sustained note on the next roll page and refreshes its position after undo', async () => {
+  const track = source.tracks[0]!
+  const held = { ...track.notes[0]!, duration: 5 * source.ppq }
+  const { roll, field, clickNote, key } = await editor({
+    ...source, ticks: 8 * source.ppq, tracks: [{ ...track, notes: [held] }],
+  })
+  field('seek').value = String(4 * source.ppq)
+  field('seek').dispatchEvent(new Event('input'))
+  clickNote(68)
+  pointer(roll, 'pointerup', 68, 150)
+  expect(Number(field('tick').value)).toBe(0)
+  expect(Number(field('duration').value)).toBe(5)
+  key('ArrowUp')
+  expect(Number(field('pitch').value)).toBe(61)
+  field('undo').click()
+  expect(Number(field('pitch').value)).toBe(60)
+  expect(field('save').disabled).toBe(true)
+})
+
 it('moves, stretches and strengthens the notes inside a drawn frame as one edit', async () => {
   const { roll, field, key, command, select } = await editor()
   select('snap', '16')

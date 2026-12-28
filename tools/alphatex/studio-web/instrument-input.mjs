@@ -1,3 +1,4 @@
+import { noteById, notesFor } from './note-index.mjs'
 import { scoreFretboard } from './score-fingering.mjs'
 import { drumChannel } from './harmony.mjs'
 import { blackKey, drumNames, pitchName } from './piano-roll.mjs'
@@ -125,7 +126,7 @@ export function instrumentInput(host, { preview, previewChord, insertChord }) {
       updateControl(ui[id], { pressed: id === mode, disabled: id !== 'listen' && !editable() })
     }
     if (!host.open) return
-    const picked = new Set(state?.picked.size ? state.track.notes.filter(n => state.picked.has(n.id)).map(n => n.pitch) : [])
+    const picked = new Set(state ? notesFor(state.track.notes, state.picked).map(n => n.pitch) : [])
     for (const key of ui.keys.querySelectorAll('button')) {
       const pitch = Number(key.dataset.keyPitch)
       updateControl(key, { disabled: !!state?.busy, pressed: mode === 'stack' ? chord.has(pitch) : undefined })
@@ -223,7 +224,7 @@ export function instrumentInput(host, { preview, previewChord, insertChord }) {
     const { track, song } = state
     const lead = [...state.picked].at(-1)
     const before = point
-    point = (lead && track.notes.find(n => n.id === lead)) ?? state.entry ?? { tick: state.tick }
+    point = (lead && noteById(track.notes, lead)) ?? state.entry ?? { tick: state.tick }
     writeLabel(ui.point, '시작 ' + beats.format(point.tick / song.ppq) + '박 · 길이 ' + beats.format(state.step / song.ppq) + '박')
     const drums = track.channel === drumChannel
     const base = Number(ui.octave.value)

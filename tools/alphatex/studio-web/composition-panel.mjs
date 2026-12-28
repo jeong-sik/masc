@@ -1,3 +1,4 @@
+import { notesFor } from './note-index.mjs'
 import { makeOption } from './gp-option.mjs'
 import { updateControl, writeLabel } from './studio-labels.mjs'
 import { avoidTones, checkedHarmony, composition, drumChannel, fretsOf, hearingAt, scaleNames, styles, tonics } from './harmony.mjs'
@@ -345,7 +346,7 @@ export function compositionPanel(host, actions) {
     updateControl(ui.write, { disabled: busy || !writable })
     if (!writable) setWriting(false)
     const pitches = ahead ? new Set(analysis.ideas.map(idea => idea.pitch)) :
-      new Set(track.notes.filter(note => picked.has(note.id)).map(note => note.pitch))
+      new Set(notesFor(track.notes, picked).map(note => note.pitch))
     if (!ahead && !pitches.size && entry?.pitch !== undefined) pitches.add(entry.pitch)
     writeLabel(ui.mark, !pitches.size ? '' : ahead ? '◎ 추천 음높이' : '◎ 선택 음높이')
     const suggested = ahead && state.fretboard.stringed ? new Map(analysis.ideas.map(idea => [idea.pitch, idea.string])) : null

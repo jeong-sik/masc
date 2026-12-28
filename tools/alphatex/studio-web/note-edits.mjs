@@ -50,15 +50,6 @@ function byKey(song, notesOf = track => track.notes) {
   }
   return keys
 }
-// The notes of a song that sound on the same key as a note of the track.
-function onKey(song, track, note) {
-  const key = keyIn(song, track)(note)
-  return [...song.tracks, ...song.parts].flatMap(other => {
-    const keyOf = keyIn(song, other)
-    return other.notes.filter(n => n.pitch === note.pitch && keyOf(n) === key)
-  })
-}
-
 // The notes of one key by their time, to look only at those that a note can meet, and the place of each in the list.
 function byTime(notes) {
   const ordered = notes.toSorted((a, b) => a.tick - b.tick), places = new Map(notes.map((note, place) => [note, place])), ends = []
@@ -152,15 +143,31 @@ export function stepOccupancy(song, track, note) {
   return { kind: laterAttack ? 'overlap' : 'free' }
 }
 
-// The note of the track that a tie would join to this one.
+// Ties are checked on every single-note selection. Look for a candidate
+// on the selected track first. Lane membership can change independently
+// of the notes, so check the current routes only for the matching pitch.
+const pitches = new WeakMap()
+function atPitch(notes, pitch) {
+  let groups = pitches.get(notes)
+  if (!groups) {
+    groups = Map.groupBy(notes, note => note.pitch)
+    pitches.set(notes, groups)
+  }
+  return groups.get(pitch) ?? []
+}
+
 export function tieTarget(song, track, first) {
   if (!first || first.duration <= 0) return null
-  const end = endOf(first), here = onKey(song, track, first), own = new Set(track.notes)
-  const second = here.find(n => n.tick === end && n.duration > 0 && own.has(n))
+  const end = endOf(first), key = keyIn(song, track), lane = key(first)
+  const second = atPitch(track.notes, first.pitch).find(n => n.tick === end && n.duration > 0 && key(n) === lane)
   if (!second || !Number.isSafeInteger(endOf(second))) return null
   // An overlapping attack on this key would leave the intended release ambiguous.
   const overlaps = n => n !== first && n !== second && n.tick < endOf(second) && (endOf(n) > first.tick || n.tick === first.tick)
-  return here.some(overlaps) ? null : second
+  for (const other of [...song.tracks, ...song.parts]) {
+    const route = keyIn(song, other)
+    if (atPitch(other.notes, first.pitch).some(n => overlaps(n) && route(n) === lane)) return null
+  }
+  return second
 }
 
 // Moves, stretches or strengthens notes together. They go no further than the

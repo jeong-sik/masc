@@ -1,3 +1,4 @@
+import { noteById, notesFor } from './note-index.mjs'
 import { atTick, paintScore } from './score-engraving.mjs'
 import { watchScoreWidth } from './score-width.mjs'
 import { degreeOf, fretAt, pitchAt, scoreLayout, staffSpace, staffY, stringSpace, stringY, tickAt, xAt } from './score-layout.mjs'
@@ -61,7 +62,7 @@ export function scoreSurface(host, actions) {
   function lead() {
     if (!state.picked.size) return null
     const id = [...state.picked].at(-1)
-    return state.track.notes.find(n => n.id === id)
+    return noteById(state.track.notes, id)
   }
   const fingerOf = note => note.string ?? page.fingers.get(note.id)?.string ?? firstString(state.instrument, note.pitch)
   function cursor() {
@@ -242,11 +243,11 @@ export function scoreSurface(host, actions) {
     e.preventDefault()
     typed = click = undefined
     const hit = e.target.closest('[data-note-id]')
-    const note = hit && state.track.notes.find(n => n.id === hit.dataset.noteId)
+    const note = hit && noteById(state.track.notes, hit.dataset.noteId)
     const members = !note ? [] : hit.dataset.part === 'slash'
       ? page.compact.groups.get(Number(hit.dataset.onset)) : [note]
     const selected = note && members.every(n => state.picked.has(n.id))
-    const notes = selected ? state.track.notes.filter(n => state.picked.has(n.id)) : members
+    const notes = selected ? notesFor(state.track.notes, state.picked) : members
     const ids = selected ? [...state.picked].filter(id => id !== note.id).concat(note.id) : members.map(n => n.id)
     drag = { ...p, part: hit?.dataset.part ?? p.part, note, notes, ids, members, selected,
       id: e.pointerId, x: e.clientX, y: e.clientY, shift: e.shiftKey, multi: e.metaKey || e.ctrlKey || e.shiftKey }

@@ -25,11 +25,14 @@ let theirs result = Result.map_error (Reply.problem 400) result
 let page_size query usual =
   Option.to_result ~none:"Invalid limit" (Laws.page_size usual 60 (Query.count (query "limit")))
 
+let names (credit : History.credit option) ~fallback =
+  match credit with
+  | Some issued -> text issued.title, text issued.performer
+  | None -> optional text fallback, `Null
+
 let song covers (played : History.song) =
   let segment = played.piece and piece = played.piece.piece in
-  let title, performer = match played.credit with
-    | Some credit -> text credit.title, text credit.performer
-    | None -> optional text segment.title, `Null in
+  let title, performer = names played.credit ~fallback:segment.title in
   let cover = match List.assoc_opt piece.pc_id covers with
     | Some path -> [ "cover", text path ]
     | None -> [] in

@@ -419,3 +419,47 @@ Proof.
   intros replay presenter same earlier H. unfold introduces in H.
   repeat rewrite andb_true_iff in H. tauto.
 Qed.
+
+(** Songs mark their places between spoken lines. A list with only
+    those markers is not a replay of a programme. *)
+Inductive replay_item (A B : Type) :=
+| Speech (take : A)
+| Music (marker : B).
+Arguments Speech {A B} _.
+Arguments Music {A B} _.
+
+Fixpoint has_speech {A B} (items : list (replay_item A B)) : bool :=
+  match items with
+  | [] => false
+  | Speech _ :: _ => true
+  | Music _ :: rest => has_speech rest
+  end.
+
+Definition episode {A B} (items : list (replay_item A B)) :=
+  if has_speech items then items else [].
+
+Theorem an_episode_preserves_playout_order :
+  forall A B (items : list (replay_item A B)),
+    has_speech items = true -> episode items = items.
+Proof. intros. unfold episode. now rewrite H. Qed.
+
+Theorem a_replay_has_a_spoken_line :
+  forall A B (items : list (replay_item A B)),
+    episode items <> [] -> exists take, In (Speech take) items.
+Proof.
+  intros A B items H. unfold episode in H.
+  destruct (has_speech items) eqn:Heard; [|contradiction].
+  clear H. revert Heard. induction items as [|[take|marker] rest IH]; cbn; intros Heard.
+  - discriminate.
+  - exists take. now left.
+  - destruct (IH Heard) as [take InRest]. exists take. now right.
+Qed.
+
+Definition release_sound (enabled same_take same_file : bool) :=
+  enabled && same_take && same_file.
+
+Theorem a_retracted_or_replaced_take_stays_private :
+  forall enabled take file,
+    release_sound enabled take file = true ->
+    enabled = true /\ take = true /\ file = true.
+Proof. intros. unfold release_sound in H. rewrite !andb_true_iff in H. tauto. Qed.

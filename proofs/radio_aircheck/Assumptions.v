@@ -40,3 +40,6 @@ Print Assumptions a_cut_turn_is_not_replayable.
 Print Assumptions no_news_is_replayed.
 Print Assumptions a_replay_requires_the_sound_and_the_words.
 Print Assumptions the_introduction_belongs_to_the_played_song.
+Print Assumptions an_episode_preserves_playout_order.
+Print Assumptions a_replay_has_a_spoken_line.
+Print Assumptions a_retracted_or_replaced_take_stays_private.

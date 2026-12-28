@@ -1,14 +1,11 @@
-module Aired = Radio_store_aired
 module Cards = Radio_store_cards
 module Credits = Radio_store_credits
-module Column = Radio_store_column
 module Database = Radio_store_database
 module Db = Addon_database
 module Instant = Radio_store_instant
-module Json = Addon_records.Json
-module Laws = Radio_aircheck_laws
 module Notes = Radio_store_notes
 module Piece = Radio_store_piece
+module Replay = Radio_store_replay
 
 open Result.Syntax
 
@@ -21,37 +18,9 @@ type t = {
   recent : play list;
 }
 
-let introduction db ~now (song : Cards.airing) =
-  let read row =
-    let* found = Piece.read row 0 in
-    let* planned = Db.real_at row Piece.width in
-    let* news = Column.flag_at row (Piece.width + 1) in
-    match found with
-    | None -> Ok None
-    | Some kept ->
-      let turn = kept.piece in
-      match kept.started_at, kept.ends_at, turn.pc_words with
-      | Some started, Some ended, Some words ->
-        let whole = Aired.in_full ~finished:(turn.pc_status = Radio_panel_laws.Finished)
-            ~seconds:planned ~started ~ended in
-        let recent = Instant.parts started >= Piece.oldest ~now in
-        let recorded = turn.pc_sort = Radio_panel_laws.Voice && turn.pc_recorded in
-        let replay = Laws.replayable whole recent recorded (Option.is_some turn.pc_programme)
-            (not (Json.is_blank words)) news in
-        let presenter = match turn.pc_speaker with
-          | None | Some "" | Some "station" -> false
-          | Some _ -> true in
-        let before = turn.pc_order > 0 && turn.pc_order < song.sequence in
-        if Laws.introduces replay presenter (String.equal turn.pc_channel song.channel) before
-        then Ok (Some { speaker = kept.speaker_name; words }) else Ok None
-      | None, _, _ | Some _, None, _ | Some _, Some _, None -> Ok None in
-  let* rows = Database.rows db
-      ("SELECT " ^ Piece.columns "s" ^ ",s.duration, \
-         EXISTS (SELECT 1 FROM newsroom_items n WHERE n.aired_segment_id=s.id) OR \
-         EXISTS (SELECT 1 FROM newsroom_host_reads r WHERE r.segment_id=s.id) \
-       FROM track_intros i JOIN segments s ON s.id=i.intro_segment_id \
-       WHERE i.track_segment_id=?") [ Db.text song.segment ] read in
-  match rows with [] -> Ok None | _ :: _ -> Db.only rows
+let introduction db ~now song =
+  let+ found = Replay.introduction db ~now song in
+  Option.map (fun (take : Replay.take) -> { speaker = take.speaker; words = take.words }) found
 
 let previous db (song : Cards.airing) =
   let recent_plays = 5 in

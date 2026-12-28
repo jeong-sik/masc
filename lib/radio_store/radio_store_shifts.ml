@@ -92,6 +92,10 @@ let at_place db ~channel ~start =
 
 let most_coming = 100
 
+let retained db ~channel ~since ~through =
+  found db "channel = ? AND slot_end > ? AND slot_start <= ?"
+    [ Db.text channel; Db.real since; Db.real through ]
+
 let coming db ~channel ~now =
   found db "channel = ? AND slot_end > ? ORDER BY slot_start LIMIT ?"
     [ Db.text channel; Db.real now; Db.number most_coming ]

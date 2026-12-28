@@ -218,6 +218,8 @@ jobs:
       # Manual branch runs also serve isolated runtime/TUI experiments. Keep
       # their compiled bytes even when a later unrelated release check fails.
       # The release job downloads only masc-*; these are never release assets.
+      # Keep the probe outside the checkout so the later shim build sees the
+      # same source tree as the server build.
       - name: Record runtime probe binaries
         if: github.event_name == 'workflow_dispatch'
         env:
@@ -227,7 +229,7 @@ jobs:
           python3 - <<'PYCODE'
           import hashlib, json, os, shutil
           from pathlib import Path
-          out = Path('runtime-probe')
+          out = Path(os.environ['RUNNER_TEMP']) / 'masc-runtime-probe'
           out.mkdir()
           files = {}
           for name in ('main_eio', 'masc_tui'):
@@ -247,7 +249,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: runtime-probe-${{ matrix.arch }}-${{ github.sha }}-attempt-${{ github.run_attempt }}
-          path: runtime-probe/
+          path: ${{ runner.temp }}/masc-runtime-probe/
           if-no-files-found: error
           retention-days: 7
 
@@ -681,6 +683,8 @@ jobs:
           # COPYRIGHT, and nothing else, and name the sha256 of the shim
           # published beside it.
           python3 scripts/package-exec-shim-notices.py verify --dist release-assets
+          python3 scripts/ci/verify-release-shim-source.py \
+            --dist release-assets --source-commit "$GITHUB_SHA"
 
       - name: Generate release checksums
         run: |

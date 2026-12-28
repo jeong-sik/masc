@@ -63,6 +63,7 @@ jobs:
             scripts/ci/tests/test_pr_source_changes.py \
             scripts/ci/tests/test_pr_targeted_suites.py \
             scripts/ci/tests/test_release_publication.py \
+            scripts/ci/tests/test_release_shim_source.py \
             scripts/ci/tests/test_rocq_composition.py \
             scripts/ci/tests/test_rocq_inventory.py \
             scripts/ci/tests/test_rocq_report.py \

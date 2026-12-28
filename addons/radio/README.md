@@ -840,6 +840,32 @@ current frame in memory. Slow screens skip old frames. A playout change
 invalidates a pending picture. This path does not capture the microphone,
 camera, player media or screen. It uses no external generation service.
 
+### Dock automatic scenes
+
+Select **Auto scenes** (자동 연출) in the preview. Music uses the turntable,
+speech uses the radio booth, station spots use the coast, and a stage cue
+uses the rainy city. A break clears the previous speaker and song. Select
+a thumbnail to return to manual preview, or turn the switch off to restore
+your last manual choice. While sending, **Switch to preview** commits either
+choice to the receivers. The live selection continues until you do that.
+
+**Open auto screen** (자동 방송 화면 열기) opens a separate silent 1920 × 1080
+canvas for the selected channel. This screen always follows the station.
+It keeps its channel if you retune or close the console. It reads the
+current picture data at `/studio/program/now?ch=<channel>` without claiming
+the local sender. It clears a failed read, then rejoins the current item.
+Hiding the screen suspends its reads and drawing. Close it to disconnect.
+The station's local HTTP service must remain running.
+
+The optional bundle lives in [site/auto_scenes](site/auto_scenes). The
+private studio registers its routes together at startup. A package without
+the complete bundle offers only manual scenes. The director receives the
+current broadcast state and segment kind and selects a background. It
+cannot advance the station clock. The studio draws public captions and
+clips the current item at the earlier of its end and the programme boundary.
+The program screen receives no upcoming queue or script. Neither opening
+it nor switching scenes starts a public stream.
+
 For a disposable station and two isolated browser profiles, install the
 radio web test dependencies and dashboard Playwright with Chromium. Run
 `python3 -B addons/tests/radio_studio_browser.py --screens <directory>`.

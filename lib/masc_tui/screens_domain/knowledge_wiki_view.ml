@@ -340,10 +340,18 @@ let draw_wiki_preview ~show_inline_rail ~zoomed ~scroll ~grid ~cache
                        ~scroll s.summary)
             | None ->
                 let content = H.pad_content ~bp inner in
-                match slug with
-                | Some _ ->
+                match slug, page_obs with
+                | Some slug, Observed.Absent ->
+                    H.draw_empty_notice ~grid ~rect:content ~theme
+                      (Say.resolve lang
+                         (Say.make
+                            ~ko:("이 이름의 Wiki 문서가 없습니다: " ^ slug)
+                            ~en:("No Wiki page has this name: " ^ slug)))
+                | ( Some _
+                  , ( Observed.Loading _ | Observed.Value _ | Observed.Unreported
+                    | Observed.Failed _ ) ) ->
                     H.draw_observed_placeholder ~grid ~rect:content ~theme ~lang page_obs
-                | None ->
+                | None, _ ->
                     H.draw_observed_placeholder ~grid ~rect:content ~theme ~lang k.wiki_index))
 
 (* The name of a lint kind. *)

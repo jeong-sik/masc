@@ -26,11 +26,11 @@ let wiki_page_error = function
     Gql_field_error.Failed (Wiki_detail_page.error_message refused)
 
 
+(* Reads every page file, for the backlinks and the lint. *)
 let load_wiki_page_node ~base_path slug =
   match
-    Domain_pool_ref.submit_io_or_inline
-      ~name:"Graphql_api.node.wiki_page_lookup" (fun () ->
-        Wiki_detail_page.read ~base_path ~slug)
+    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+      Wiki_detail_page.read ~base_path ~slug)
   with
   | Ok page ->
       Graphql_node_ref.Found
@@ -1023,11 +1023,6 @@ let make_bundle (type ctx)
         ; Schema.enum_value "UPDATED" ~value:Save_wiki_updated
         ]
 
-  type save_wiki_validation = {
-    field : string option;
-    message : string;
-  }
-
   let save_wiki_page_success_typ =
     Schema.obj "SaveWikiPageSuccess"
       ~fields:
@@ -1038,28 +1033,22 @@ let make_bundle (type ctx)
               match saved.Wiki_page_save.action with
               | Wiki_page_save.Created -> Save_wiki_created
               | Wiki_page_save.Updated -> Save_wiki_updated)
-        ; Schema.field "slug"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (saved, _) -> saved.Wiki_page_save.slug)
         ; Schema.field "revision"
             ~typ:(Schema.non_null Schema.int)
             ~args:Arg.[]
             ~resolve:(fun _ (saved, _) -> saved.Wiki_page_save.revision)
         ; Schema.field "sha256"
+            ~doc:"Of the text this save wrote. The next save of that text sends it."
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
             ~resolve:(fun _ (saved, _) -> Agent_core_sha256.to_hex saved.Wiki_page_save.sha256)
         ; Schema.field "warnings"
+            ~doc:"What went wrong beside the page, which is written."
             ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
             ~args:Arg.[]
             ~resolve:(fun _ (saved, _) -> saved.Wiki_page_save.warnings)
-        ; Schema.field "missingMediaRefs"
-            ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
-            ~args:Arg.[]
-            ~resolve:(fun _ (saved, _) ->
-              List.map Agent_core_sha256.to_hex saved.Wiki_page_save.missing_media_refs)
         ; Schema.field "page"
+            ~doc:"The page as it was written. Null when it could not be read back."
             ~typ:wiki_page_typ
             ~args:Arg.[]
             ~resolve:(fun _ (_, page) -> page)
@@ -1068,27 +1057,21 @@ let make_bundle (type ctx)
   let save_wiki_page_conflict_typ =
     Schema.obj "SaveWikiPageConflict"
       ~fields:
-        [ Schema.field "message"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (conflict, _) -> conflict.Wiki_page_save.message)
-        ; Schema.field "page"
+        [ Schema.field "page"
+            ~doc:
+              "The page that is there now. Null when the page this save was to replace is gone."
             ~typ:wiki_page_typ
             ~args:Arg.[]
-            ~resolve:(fun _ (_, page) -> page)
+            ~resolve:(fun _ page -> page)
         ]
 
   let save_wiki_page_validation_failure_typ =
     Schema.obj "SaveWikiPageValidationFailure"
       ~fields:
-        [ Schema.field "field"
-            ~typ:Schema.string
-            ~args:Arg.[]
-            ~resolve:(fun _ (failure : save_wiki_validation) -> failure.field)
-        ; Schema.field "message"
+        [ Schema.field "message"
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
-            ~resolve:(fun _ (failure : save_wiki_validation) -> failure.message)
+            ~resolve:(fun _ message -> message)
         ]
 
   let save_wiki_page_unavailable_typ =
@@ -1112,16 +1095,10 @@ let make_bundle (type ctx)
   let save_wiki_page_as_unavailable =
     Schema.add_type save_wiki_page_result_typ save_wiki_page_unavailable_typ
 
-  let save_wiki_detail_error = function
-    | Wiki_detail_page.Invalid_slug message
-    | Wiki_detail_page.Not_found message
-    | Wiki_detail_page.Unreadable message
-    | Wiki_detail_page.Unavailable message -> message
-
   let save_wiki_page_view ~base_path slug =
     match Wiki_detail_page.read ~base_path ~slug with
     | Ok page -> Ok { wiki_base_path = base_path; wiki_value = Wiki_page_detail page }
-    | Error error -> Error (save_wiki_detail_error error)
+    | Error error -> Error (Wiki_detail_page.error_message error)
 
   let save_wiki_page_mutation_fields =
     [ Schema.io_field "saveWikiPage"
@@ -1145,9 +1122,7 @@ let make_bundle (type ctx)
             | Error (_ : Agent_core_sha256.hex_error) ->
               Ok
                 (save_wiki_page_as_validation_failure
-                   { field = Some "expectedSha256"
-                   ; message = "expectedSha256 must be 64 lowercase hex characters"
-                   })
+                   "expectedSha256 must be 64 lowercase hex characters")
             | Ok expected_sha256 ->
             let request =
               { Wiki_page_save.expected_sha256
@@ -1169,18 +1144,17 @@ let make_bundle (type ctx)
                       client reads the detail itself. Unavailable would tell the
                       editor the save failed, and its retry would conflict with
                       its own write. *)
-                   (match save_wiki_page_view ~base_path saved.slug with
+                   (match save_wiki_page_view ~base_path input.input_slug with
                     | Ok page -> save_wiki_page_as_success (saved, Some page)
                     | Error (_ : string) -> save_wiki_page_as_success (saved, None))
-                 | Wiki_page_save.Conflict_cas conflict ->
-                   (match conflict.current_revision with
-                    | None -> save_wiki_page_as_conflict (conflict, None)
-                    | Some _ ->
-                      (match save_wiki_page_view ~base_path input.input_slug with
-                       | Ok page -> save_wiki_page_as_conflict (conflict, Some page)
-                       | Error message -> save_wiki_page_as_unavailable message))
-                 | Wiki_page_save.Validation_failed { field; message; _ } ->
-                   save_wiki_page_as_validation_failure { field; message }
+                 | Wiki_page_save.Conflict_cas Wiki_page_save.No_page ->
+                   save_wiki_page_as_conflict None
+                 | Wiki_page_save.Conflict_cas Wiki_page_save.Other_page ->
+                   (match save_wiki_page_view ~base_path input.input_slug with
+                    | Ok page -> save_wiki_page_as_conflict (Some page)
+                    | Error message -> save_wiki_page_as_unavailable message)
+                 | Wiki_page_save.Validation_failed message ->
+                   save_wiki_page_as_validation_failure message
                  | Wiki_page_save.Unavailable message ->
                    save_wiki_page_as_unavailable message)))
     ]
@@ -1257,33 +1231,15 @@ let make_bundle (type ctx)
                      Error
                        (Gql_field_error.Failed ("wiki lint unavailable: " ^ msg))))
       ; Schema.io_field "wikiPage"
-          ~typ:(Schema.non_null wiki_page_typ)
+          ~doc:"One Wiki page. Null when no page has that slug."
+          ~typ:wiki_page_typ
           ~args:Arg.[ Arg.arg "slug" ~typ:(Arg.non_null Arg.string) ]
           ~resolve:(fun info () slug ->
             match authorize info.ctx ~parent:"Query" ~field:"wikiPage" with
             | Error msg -> Error msg
             | Ok auth ->
-                let base_path = auth.config.base_path in
-                (* Reads every page file, for the backlinks and the lint. *)
-                (match
-                   Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
-                     (fun () -> Wiki_detail_page.read ~base_path ~slug)
-                 with
-                 | Ok page ->
-                     Ok
-                       { wiki_base_path = base_path
-                       ; wiki_value = Wiki_page_detail page
-                       }
-                 | Error (Wiki_detail_page.Unavailable detail) ->
-                     Error
-                       (Gql_field_error.Failed ("wiki page unavailable: " ^ detail))
-                 | Error
-                     (( Wiki_detail_page.Invalid_slug _
-                      | Wiki_detail_page.Not_found _
-                      | Wiki_detail_page.Unreadable _ ) as refused) ->
-                     Error
-                       (Gql_field_error.Failed
-                          (Wiki_detail_page.error_message refused))))
+                Graphql_node_ref.answer_one
+                  (load_wiki_page_node ~base_path:auth.config.base_path slug))
       ; Schema.io_field "wikiSearch"
           ~typ:(Schema.non_null wiki_search_typ)
           ~args:

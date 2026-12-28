@@ -3,9 +3,8 @@ import { Fragment } from 'react'
 import { graphql } from 'relay-runtime'
 import { usePreloadedQuery, useFragment, type PreloadedQuery } from 'react-relay'
 import type { WikiTabLintQuery } from '../../__generated__/WikiTabLintQuery.graphql'
-import type { WikiLintPanel_lint$data, WikiLintPanel_lint$key } from '../../__generated__/WikiLintPanel_lint.graphql'
-import { wikiLintCountLabel, wikiLintCountTone, wikiLintKindLabel, wikiLintKindTone } from './wiki-lint-kind'
-import type { WikiLintFinding } from './types'
+import type { WikiLintPanel_lint$key } from '../../__generated__/WikiLintPanel_lint.graphql'
+import { wikiLintKindLabel, wikiLintKindTone } from './wiki-lint-kind'
 import { WikiAnswer, useWikiRead } from './wiki-read'
 
 const wikiTabLintQuery = graphql`
@@ -36,51 +35,24 @@ const wikiLintPanelFragment = graphql`
       kind
       subject
       page
-      file
       line
       target
-      form
       reason
     }
   }
 `
 
-type RelayLintKind = WikiLintPanel_lint$data['counts'][number]['kind']
-
-function lintKind(kind: RelayLintKind): string {
-  switch (kind) {
-    case 'BROKEN_LINK': return 'broken_link'
-    case 'UNSUPPORTED_LINK': return 'unsupported_link'
-    case 'BROKEN_MEDIA_EMBED': return 'broken_media_embed'
-    case 'BROKEN_WIKI_EMBED': return 'broken_wiki_embed'
-    case 'BROKEN_ARTIFACT_EMBED': return 'broken_artifact_embed'
-    case 'INVALID_EMBED': return 'invalid_embed'
-    case 'UNSUPPORTED_EMBED': return 'unsupported_embed'
-    case 'ORPHAN': return 'orphan'
-    case 'ORPHAN_UNCONFIRMED': return 'orphan_unconfirmed'
-    case 'MISSING_SOURCES': return 'missing_sources'
-    case 'HEARSAY_ONLY': return 'hearsay_only'
-    case 'UNREADABLE_PAGE': return 'unreadable_page'
-    case 'REVISION_LOG_GAP': return 'revision_log_gap'
-    case 'REVISION_LOG_HOLE': return 'revision_log_hole'
-    default: {
-      const unnamed: '%future added value' = kind
-      return String(unnamed).toLowerCase()
-    }
-  }
-}
-
-function lintFinding(finding: WikiLintPanel_lint$data['findings'][number]): WikiLintFinding {
-  return {
-    kind: lintKind(finding.kind),
-    subject: finding.subject,
-    ...(finding.page != null ? { page: finding.page } : {}),
-    ...(finding.file != null ? { file: finding.file } : {}),
-    ...(finding.line != null ? { line: finding.line } : {}),
-    ...(finding.target != null ? { target: finding.target } : {}),
-    ...(finding.form != null ? { form: finding.form } : {}),
-    ...(finding.reason != null ? { reason: finding.reason } : {}),
-  }
+function WikiLintCount(props: {
+  readonly label: string
+  readonly title?: string
+  readonly tone: 'info' | 'warn'
+  readonly count: number
+}) {
+  return html`
+    <span className=${`kn-badge ${props.count > 0 ? `kn-badge--${props.tone}` : 'kn-badge--ok'}`} title=${props.title}>
+      ${props.label}: ${props.count}
+    </span>
+  `
 }
 
 function WikiLintAnswer(props: {
@@ -89,17 +61,11 @@ function WikiLintAnswer(props: {
 }) {
   const lintRef = usePreloadedQuery<WikiTabLintQuery>(wikiTabLintQuery, props.queryRef).wikiIndex.lint
   const lint = useFragment<WikiLintPanel_lint$key>(wikiLintPanelFragment, lintRef)
-  const findings = lint.findings.map(lintFinding)
-  const counts: Record<string, number> = {
-    duplicate_title_candidates: lint.duplicateTitleCandidates.length,
-  }
-  for (const row of lint.counts) counts[lintKind(row.kind)] = row.count
   return html`<${Fragment}>
     <div className="kn-chips">
-      ${Object.entries(counts).map(([kind, count]) => html`
-        <span key=${kind} className=${`kn-badge ${count > 0 ? `kn-badge--${wikiLintCountTone(kind)}` : 'kn-badge--ok'}`} title=${kind}>
-          ${wikiLintCountLabel(kind)}: ${count}
-        </span>
+      <${WikiLintCount} label="중복 제목 후보" tone="info" count=${lint.duplicateTitleCandidates.length} />
+      ${lint.counts.map(({ kind, count }) => html`
+        <${WikiLintCount} key=${kind} label=${wikiLintKindLabel(kind)} title=${kind} tone=${wikiLintKindTone(kind)} count=${count} />
       `)}
     </div>
     ${lint.duplicateTitleCandidates.length > 0 && html`
@@ -107,9 +73,9 @@ function WikiLintAnswer(props: {
         중복 제목 후보 ${lint.duplicateTitleCandidates.length}쌍 감지됨
       </div>
     `}
-    ${findings.length === 0 && lint.duplicateTitleCandidates.length === 0
+    ${lint.findings.length === 0 && lint.duplicateTitleCandidates.length === 0
       ? html`<div className="kn-notice kn-notice--ok">Lint 경고가 없습니다 (0).</div>`
-      : findings.map((finding, index) => html`
+      : lint.findings.map((finding, index) => html`
           <button
             key=${`${finding.kind}-${finding.subject}-${index}`}
             type="button"

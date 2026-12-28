@@ -483,11 +483,13 @@ describe('workspaces/knowledge', () => {
     })
 
     const master = container.querySelector('.md-master')!
-    expect(master.querySelector('.kn-chips [title="unsupported_link"]')?.className).toContain('kn-badge--info')
-    expect(master.querySelector('.kn-chips [title="duplicate_title_candidates"]')?.className).toContain('kn-badge--info')
-    expect(master.querySelector('.kn-chips [title="broken_link"]')?.className).toContain('kn-badge--warn')
-    expect(master.querySelector('.kn-card-row [title="unsupported_link"]')?.className).toContain('kn-badge--info')
-    expect(master.querySelector('.kn-card-row [title="broken_link"]')?.className).toContain('kn-badge--warn')
+    const similarTitles = [...master.querySelectorAll('.kn-chips .kn-badge')]
+      .find((chip) => chip.textContent?.includes('중복 제목 후보'))
+    expect(similarTitles?.className).toContain('kn-badge--info')
+    expect(master.querySelector('.kn-chips [title="UNSUPPORTED_LINK"]')?.className).toContain('kn-badge--info')
+    expect(master.querySelector('.kn-chips [title="BROKEN_LINK"]')?.className).toContain('kn-badge--warn')
+    expect(master.querySelector('.kn-card-row [title="UNSUPPORTED_LINK"]')?.className).toContain('kn-badge--info')
+    expect(master.querySelector('.kn-card-row [title="BROKEN_LINK"]')?.className).toContain('kn-badge--warn')
     expect(master.querySelector('.kn-notice--info')?.textContent).toContain('중복 제목 후보 3쌍')
     expect(master.querySelector('.kn-notice--warn')).toBeNull()
     expect(operations).toContain('WikiTabLintQuery')
@@ -591,7 +593,6 @@ describe('workspaces/knowledge', () => {
             data: {
               saveWikiPage: {
                 __typename: 'SaveWikiPageConflict',
-                message: 'expected_sha256 mismatch',
                 currentPage: makePage(2, 'sha-v2', serverBody),
               },
             },
@@ -602,11 +603,9 @@ describe('workspaces/knowledge', () => {
             saveWikiPage: {
               __typename: 'SaveWikiPageSuccess',
               action: 'UPDATED',
-              slug: 'arch-notes',
               revision: 3,
               sha256: 'sha-v3',
               warnings: [],
-              missingMediaRefs: [],
               savedPage: makePage(3, 'sha-v3', resolved),
             },
           },
@@ -1191,14 +1190,7 @@ describe('workspaces/knowledge', () => {
       if (gql?.op === 'WikiPageDetailQuery' && typeof gql.vars.slug === 'string') {
         return slugs.includes(gql.vars.slug)
           ? gqlWikiPage(gql.vars.slug, { title: `Title of ${gql.vars.slug}` })
-          : jsonResponse({ errors: [{ message: 'no such page' }] })
-      }
-      if (gql?.op === 'WikiTabLinkedPageQuery' && typeof gql.vars.slug === 'string') {
-        return jsonResponse({
-          data: {
-            wikiPages: slugs.includes(gql.vars.slug) ? [gqlWikiRow(gql.vars.slug)] : [null],
-          },
-        })
+          : jsonResponse({ data: { wikiPage: null } })
       }
       return jsonResponse({})
     }) as typeof fetch
@@ -1233,10 +1225,22 @@ describe('workspaces/knowledge', () => {
       expect(container.querySelector('.md-split')!.getAttribute('data-pane')).toBe('detail')
       const absent = detail().querySelector('[data-testid="linked-item-absent"]')
       expect(absent?.textContent?.replace(/\s+/g, ' ').trim()).toBe('이 링크가 가리키는 Wiki 페이지(page-gone)가 목록에 없습니다.')
-      // Why the page could not be read stays beside it.
-      expect(detail().querySelector('[role="alert"]')).not.toBeNull()
+      expect(detail().querySelector('[role="alert"]')).toBeNull()
       expect(detail().textContent).not.toContain('Body of page-a')
       expect(selectedRows()).toHaveLength(0)
+    })
+
+    it('Wiki does not say that a linked page is absent when it could not be read', async () => {
+      const pages = wikiFetch(['page-a'])
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+        parseGraphqlRequest(input, init)?.op === 'WikiPageDetailQuery'
+          ? jsonResponse({ errors: [{ message: 'the page file cannot be read' }] })
+          : pages(input, init)) as typeof fetch
+      render(html`<${RoutedScreen} screen=${KnowledgeWorkspace} subroute="wiki" entityId="page-b" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+      await flushUi()
+
+      expect(detail().querySelector('[role="alert"]')?.textContent).toContain('the page file cannot be read')
+      expect(detail().querySelector('[data-testid="linked-item-absent"]')).toBeNull()
     })
 
     it('Wiki keeps the page picked after a link when the index is read again', async () => {

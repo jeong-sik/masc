@@ -11,7 +11,16 @@ let start db =
   Radio_author_cases.received db notice;
   Retakes.create db, notice
 
-let decide ?(actor = Some "editor") ?(usable = true) ?(revision = 1)
+let desk ?(usable = true) ?(prepared = false)
+    ?(origin = fun _ _ -> Alcotest.fail "no song") station : Review.desk = {
+  inputs = { current = (fun _ -> Alcotest.fail "not a shelf lookup");
+             usable = (fun _ -> Ok usable); refusal = Retakes.refusal station };
+  prepared;
+  passage = (fun _ _ -> Alcotest.fail "no excerpt");
+  origin;
+}
+
+let decide ?(actor = Some "editor") ?usable ?origin ?(revision = 1)
     ?feedback ?(decision = "approve") ?(fits = Fun.const true) station notice at =
   let event = Draft.event notice in
   let fields = ("decision", `String decision) :: ("webhook_event_id", `String event)
@@ -20,13 +29,7 @@ let decide ?(actor = Some "editor") ?(usable = true) ?(revision = 1)
     | None -> fields
     | Some words -> ("feedback", `String words) :: fields) in
   let request = accepted (Review.request ~grant:(Some event) args) in
-  let desk : Review.desk = {
-    inputs = { current = (fun _ -> Alcotest.fail "not a shelf lookup");
-               usable = (fun _ -> Ok usable); refusal = Retakes.refusal station };
-    prepared = false;
-    passage = (fun _ _ -> Alcotest.fail "no excerpt");
-    origin = (fun _ _ -> Alcotest.fail "no song");
-  } in
+  let desk = desk ?usable ?origin station in
   Retakes.decide station (fun db ->
     Review.invoke db ~load:(fun _ ~at:_ -> Ok desk) ~actor ~now:(fun () -> at)
       ~mark_effect:ignore ~fits request)

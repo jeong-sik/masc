@@ -285,7 +285,10 @@ class SongNotesLookupTests(unittest.TestCase):
             return song_sources.albums(fetch, ARTIST)
 
         complete: dict[str, object] = {"release-group-count": 2, "release-group-offset": 1, "release-groups": [second]}
-        self.assertEqual(collect(complete), [{"title": "Same", "year": 2009}, {"title": "Same", "year": 2010}])
+        expected = [{"title": "Same", "year": 2009}, {"title": "Same", "year": 2010}]
+        self.assertEqual(collect(complete), expected)
+        self.assertEqual(collect({**complete, "release-group-offset": None}), expected)
+        self.assertEqual(collect({k: v for k, v in complete.items() if k != "release-group-offset"}), expected)
         for reason, change in (
             ("repeated id with a different title", {"release-groups": [{**first, "title": "New title"}]}),
             ("missing id", {"release-groups": [{k: v for k, v in second.items() if k != "id"}]}),
@@ -298,10 +301,10 @@ class SongNotesLookupTests(unittest.TestCase):
         ):
             with self.subTest(reason=reason):
                 self.assertEqual(collect({**complete, **change}), [])
-        with self.assertRaises(ValueError):
-            collect({**complete, "release-group-count": "2"})
-        with self.assertRaises(ValueError):
-            collect({**complete, "release-groups": [{**second, "title": None}]})
+        for malformed in ({"release-group-count": "2"}, {"release-group-offset": False},
+                          {"release-groups": [None]}, {"release-groups": [{**second, "title": None}]}):
+            with self.subTest(malformed=malformed), self.assertRaises(ValueError):
+                collect({**complete, **malformed})
 
     def test_the_opening_ends_with_a_whole_sentence(self):
         self.assertEqual(song_sources.opening("One.  Two.\nThree.", 40), "One. Two.")

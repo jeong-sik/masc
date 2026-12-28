@@ -134,11 +134,13 @@ def albums(fetch: Fetch, artist: str) -> list[dict[str, str | int]]:
         page = _ask(fetch, f"{MUSICBRAINZ}/release-group", artist=artist, type="album",
                     limit=MUSICBRAINZ_PAGE, offset=offset, fmt="json")
         count = page.get("release-group-count")
-        start = page.get("release-group-offset", offset)
+        start = page.get("release-group-offset")
         rows = page.get("release-groups")
-        if type(count) is not int or type(start) is not int or not isinstance(rows, list):
+        if type(count) is not int or (start is not None and type(start) is not int) or not isinstance(rows, list):
             raise ValueError("Invalid release group page")
-        if start != offset or len(rows) > MUSICBRAINZ_PAGE or offset + len(rows) > count:
+        if not all(isinstance(row, dict) for row in rows):
+            raise ValueError("Invalid release group")
+        if (start is not None and start != offset) or len(rows) > MUSICBRAINZ_PAGE or offset + len(rows) > count:
             return []
         if total is not None and count != total:
             return []

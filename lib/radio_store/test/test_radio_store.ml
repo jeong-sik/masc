@@ -323,6 +323,51 @@ let test_standby_after_restart ~state ~file:_ =
   let ids = using state Radio_relief_cases.reserve in
   using state (Radio_relief_cases.after_restart ids)
 
+let test_relief_history db =
+  let module Air = Radio_aircheck_cases in
+  let module Standby = Radio_store.Standby in
+  let module Field = Radio_store.Fields in
+  let station = ok (Config.of_toml Radio_relief_cases.settings) in
+  let ctx = Radio_assignment_cases.context db station 120. in
+  let programme = Radio_desk_fixture.require "programme" ctx.programme in
+  let slot = ctx.place.on_air in
+  let invite slot_start at = Radio_desk_fixture.write db (fun writer ->
+    Standby.offer writer ~channel:"main" ~slot_start ~primary:Air.host ~relief:"park"
+      ~programme:ctx.programme ~expires_at:150. ~at) in
+  let cover seq slot_start words duration =
+    let at = 100. +. float_of_int seq in
+    let offer = invite slot_start (at -. 1.) in
+    Air.line db programme seq;
+    Air.change db "UPDATE segments SET speaker='park',text=?,duration=? WHERE id=?"
+      [ Db.text words; Db.real duration; Db.text (Air.id seq) ];
+    Alcotest.(check bool) "the substitute accepted" true (Radio_desk_fixture.write db (fun writer ->
+      Standby.settle writer offer.id (Standby.Covered (Air.id seq)) ~at)) in
+  Air.line db programme 1;
+  cover 2 slot.starts "complete" 1.;
+  cover 3 slot.ends "accepted for a different slot" 1.;
+  (* Each recording played for one second, even the last, two-second take. *)
+  cover 4 slot.starts "cut short" 2.;
+  let pending = invite slot.starts 110. in
+  let read actor = ok (Database.snapshot db (fun reading ->
+    Radio_store.Aircheck.for_relief reading ctx ~current:true ~actor ~history:true
+      ~busy:(fun _ -> Ok false) ~closing:(fun () -> Ok false) ~room:(fun () -> Ok true) pending.id)) in
+  let check host_ended spoke =
+    let _, fields = Radio_desk_fixture.require "missing invitation" (read (Some "park")) in
+    let ended = Field.as_object (Field.need Field.as_real "ended_at") in
+    Alcotest.(check (float 0.)) "last complete presenter turn" host_ended
+      (Air.field ended "last_host_line" (`Assoc fields));
+    let previous = Air.field (Field.as_object Result.ok) "previous_relief" (`Assoc fields) in
+    Alcotest.(check string) "only the complete turn accepted for this slot" "complete"
+      (ok (Field.need Field.as_text "text" previous));
+    Alcotest.(check bool) "the presenter spoke after the accepted turn" spoke
+      (ok (Field.need Field.as_choice "primary_spoke_since" previous)) in
+  check 102. false;
+  Air.line db programme 5;
+  check 106. true;
+  let _, public = Radio_desk_fixture.require "operator sees the offer" (read None) in
+  Alcotest.(check bool) "no private history for the operator" true (List.is_empty public);
+  Alcotest.(check bool) "not invited" true (Option.is_none (read (Some "lee")))
+
 let test_recipient_after_restart ~state ~file:_ =
   let id = using state Radio_recipient_cases.preparation in
   using state (Radio_recipient_cases.recheck id)
@@ -587,6 +632,7 @@ let () =
         station "the decision time places a carried question in one slot" Radio_recap_cases.decisions;
         station "a later turn cannot reopen its thread after a stop" Radio_recap_cases.restart ];
       "aircheck", [
+        station "a substitute sees only complete turns accepted for this slot" test_relief_history;
         station "a closed microphone clears recent citations" Radio_aircheck_cases.interruption;
         station "no private report without both start numbers" Radio_aircheck_cases.incomplete;
         station "zero is a boundary but corrupt numbers are storage errors" Radio_aircheck_cases.corrupt;

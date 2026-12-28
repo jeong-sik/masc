@@ -71,22 +71,28 @@ let previous db (song : Cards.airing) =
   | [] -> Ok (0, [])
   | (count, _) :: _ -> Ok (count, List.map snd rows)
 
-let read db ~now ~enabled id =
+let airing db ~now ~enabled id =
   let* _ = Instant.exact "song history" now in
+  let* songs = Cards.airings db [ id ] in
+  match songs with
+  | [] -> Ok None
+  | _ :: _ ->
+    let* broadcast = Db.only songs in
+    let start = Instant.parts broadcast.started in
+    (* A positive start sequence establishes that it aired, even if
+       the wall clock moved behind that start. Only expiry uses now. *)
+    if start < Piece.oldest ~now || not (enabled broadcast.channel) then Ok None
+    else Ok (Some broadcast)
+
+let read db ~now ~enabled id =
   Database.snapshot db (fun db ->
-    let* songs = Cards.airings db [ id ] in
-    match songs with
-    | [] -> Ok None
-    | _ :: _ ->
-      let* broadcast = Db.only songs in
-      let start = Instant.parts broadcast.started in
-      (* A positive start sequence establishes that it aired, even if
-         the wall clock moved behind that start. Only expiry uses now. *)
-      if start < Piece.oldest ~now || not (enabled broadcast.channel) then Ok None
-      else
-        let* introduction = introduction db ~now broadcast in
-        let+ count, recent = previous db broadcast in
-        Some { broadcast; introduction; count; recent })
+    let* found = airing db ~now ~enabled id in
+    match found with
+    | None -> Ok None
+    | Some broadcast ->
+      let* introduction = introduction db ~now broadcast in
+      let+ count, recent = previous db broadcast in
+      Some { broadcast; introduction; count; recent })
 
 type path = string -> (string, string) result
 

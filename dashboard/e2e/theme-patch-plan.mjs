@@ -106,6 +106,21 @@ async function fixtures(page, origin) {
   return { requests, reviews, saves, question, initial, revised }
 }
 
+// A long identifier must be readable in both the open disclosure and the
+// history. Count text lines inside the scrollport, excluding either scrollbar.
+function identifierInView(code) {
+  const body = code.closest('.pb-plan-body')
+  const pane = body.getBoundingClientRect()
+  const left = pane.left + body.clientLeft
+  const top = pane.top + body.clientTop
+  const range = document.createRange()
+  range.selectNodeContents(code)
+  const lines = Array.from(range.getClientRects())
+  return lines.length > 0 && body.scrollLeft === 0 && lines.every(line =>
+    line.left >= left && line.right <= left + body.clientWidth &&
+    line.top >= top && line.bottom <= top + body.clientHeight)
+}
+
 async function measure(page, action, name, capture) {
   await action.waitFor()
   await page.evaluate(() => document.fonts.ready)
@@ -148,6 +163,7 @@ async function measure(page, action, name, capture) {
       touchTarget: touch ? parseFloat(getComputedStyle(button).getPropertyValue('--mobile-touch-target-min')) : null,
       ...(content && {
         contentWidth: content.clientWidth,
+        flowWidth: content.querySelector('.pb-plan-flow').offsetWidth,
         gutter: content.offsetWidth - content.clientWidth,
         contentOverflow: content.scrollWidth - content.clientWidth,
         contentScroll: content.scrollHeight - content.clientHeight,
@@ -171,6 +187,7 @@ async function measure(page, action, name, capture) {
   assert.ok(result.inside && result.reachable)
   if ('contentOverflow' in result) {
     assert.equal(result.contentOverflow, 0)
+    assert(result.flowWidth <= result.contentWidth, 'Keep the proposal clear of the scrollbar')
     if ('historyFits' in result) assert(result.historyFits, 'Read every history line without scrolling sideways')
     assert.ok(result.close && result.controls)
   }
@@ -221,6 +238,7 @@ export async function checkPatchPlan({ page, origin, mobile, capture }) {
   await fullId.scrollIntoViewIfNeeded()
   assert.equal(await fullId.textContent(), runtime)
   await shot('runtime', submit)
+  assert(await fullId.evaluate(identifierInView), 'Show the full runtime ID when expanded')
   await reveal.click()
   await fullId.waitFor({ state: 'hidden' })
   assert.equal(await account.inputValue(), runtime)
@@ -279,17 +297,7 @@ export async function checkPatchPlan({ page, origin, mobile, capture }) {
   assert.deepEqual(address, { copied: first.fromJack, port, lines: 1 })
   const historyId = sheet.locator('.pb-plan-history').getByText(runtime, { exact: true })
   await historyId.scrollIntoViewIfNeeded()
-  assert(await historyId.evaluate(code => {
-    const body = code.closest('.pb-plan-body')
-    const pane = body.getBoundingClientRect()
-    const start = pane.left + body.clientLeft
-    const range = document.createRange()
-    range.selectNodeContents(code)
-    const lines = Array.from(range.getClientRects())
-    return lines.length > 0 && body.scrollLeft === 0 && lines.every(line =>
-      line.left >= start && line.right <= start + body.clientWidth &&
-      line.top >= pane.top && line.bottom <= pane.bottom)
-  }), 'Read the complete runtime ID in history without horizontal scrolling')
+  assert(await historyId.evaluate(identifierInView), 'Read the complete runtime ID in history without horizontal scrolling')
   await capture(page, name + 'history-runtime')
   await earlier.click()
   await changes.getByText(first.toJack, { exact: false }).waitFor()

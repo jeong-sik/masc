@@ -298,7 +298,7 @@ function PlanSheet(props: SheetProps) {
             reject=${reject} cancel=${() => show('review')} apply=${apply}
             reuse=${(line: string) => { append(line); show('review') }} />
         ` : html`
-        <div ref=${content} className="pb-plan-body">
+        <div ref=${content} className="pb-plan-body"><div className="pb-plan-flow">
           ${last && runtime ? html`
             <${PlanConversation} turns=${turns} draft=${draft} groups=${groups}
               runtime=${runtime} revision=${origin.revision} disabled=${busy || stale} writing=${!!text.trim()}
@@ -378,7 +378,7 @@ function PlanSheet(props: SheetProps) {
               `}
             </div>
           `}
-        </div>
+        </div></div>
         <footer>
           <div className="pb-plan-caption">
             ${error && html`<p role="alert">${error}</p>`}

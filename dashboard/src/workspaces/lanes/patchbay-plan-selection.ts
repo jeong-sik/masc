@@ -186,7 +186,7 @@ export function PlanSelection(props: SelectionProps) {
     </details>
   `
   return html`
-    <div ref=${content} tabIndex=${-1} className="pb-plan-body">
+    <div ref=${content} tabIndex=${-1} className="pb-plan-body"><div className="pb-plan-flow">
       ${checked ? html`
         <strong role="status">검사한 변경 · 추가 ${checked.added.length}개 · 제거 ${checked.removed.length}개</strong>
         ${checked.activationBlocked && html`
@@ -260,7 +260,7 @@ export function PlanSelection(props: SelectionProps) {
           pick=${{ selected, sources: plan.sources, disabled: locked, toggle }} />
         ${!plan.examples.length && html`<p className="pb-plan-note">시험할 수 있는 개별 사건이 없습니다. 연결만 검사할 수 있습니다.</p>`}
       `}
-    </div>
+    </div></div>
     <footer>
       <div className="pb-plan-caption">
         ${(problem || error) && html`<p role="alert">${problem || error}</p>`}

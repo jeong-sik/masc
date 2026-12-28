@@ -36,18 +36,23 @@
    the current proposal stay within reach even with a long plan. */
 .pb-plan-sheet > .pb-plan-body {
   flex: 1 1 auto;
+  min-width: 0;
   min-height: var(--mobile-touch-target-min);
-  /* Size the single track inside the scrollport. With a column flexbox
-     WebKit kept the width from before the history gained a scrollbar. */
+  /* Reserve the vertical track before a disclosure opens. WebKit can
+     otherwise keep the original grid width when the scrollbar appears. */
+  overflow-y: scroll;
+  overscroll-behavior: contain;
+  margin: calc(-1 * var(--sp-1));
+  gap: inherit;
+}
+
+/* The scrollport supplies the available width, including on platforms
+   with overlay scrollbars. Keep focus-ring padding inside that width. */
+.pb-plan-flow {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   grid-auto-rows: max-content;
-  align-content: start;
   gap: inherit;
-  overflow-y: auto;
-  scrollbar-gutter: stable;
-  overscroll-behavior: contain;
-  margin: calc(-1 * var(--sp-1));
   padding: var(--sp-1);
 }
 

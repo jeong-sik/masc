@@ -16,7 +16,7 @@ import { isLaneAddonsRelayUrl } from '../../test-support/lane-addons-graphql'
 import { RoutedScreen } from '../../test-support/routed-screen'
 import type { Card, Pin, Shot } from './design-answers'
 import { DesignBoard } from './design-board'
-import { scaleFor, zoomIn, zoomOut } from './design-lie'
+import { revisionScrollTop, scaleFor, zoomIn, zoomOut } from './design-lie'
 import { frameLabel, frameName, zoomLabel } from './design-look'
 import { messageOf as revisionMessageOf, pinContext, pinLabel, revisionRecipients } from './design-revision'
 import { stageHotkeyOf } from './design-stand'
@@ -47,6 +47,16 @@ afterEach(() => {
 })
 
 describe('design-board pure UX logic', () => {
+  it('moves only as far as a short draft needs after the revision panel opens', () => {
+    // The compact heading takes 60px. At 390px the example card is 299px tall.
+    expect(revisionScrollTop(67, 60, 299, 356)).toBe(60)
+    expect(revisionScrollTop(0, 60, 299, 356)).toBe(3)
+    expect(revisionScrollTop(24, 60, 299, 356)).toBe(24)
+    expect(revisionScrollTop(0, 60, 299.25, 356)).toBe(4)
+    expect(revisionScrollTop(120, 60, 844, 356)).toBe(120)
+    expect(revisionScrollTop(120, 60, 299, 0)).toBe(120)
+  })
+
   it('computes explicit zoom scales and stepping without breaking fit scaling', () => {
     expect(scaleFor(390, 390)).toBe(1)
     expect(scaleFor(300, 390, 'fit')).toBeCloseTo(300 / 390)

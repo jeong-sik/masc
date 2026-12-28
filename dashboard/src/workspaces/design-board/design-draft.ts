@@ -1,6 +1,6 @@
 /** A draft beside its parent or another version of the same design. */
 
-import { useEffect, useState, type ChangeEvent } from 'react'
+import { useEffect, useLayoutEffect, useState, type ChangeEvent } from 'react'
 import './design-draft.css'
 import { formatRelativeTime } from '../../lib/format-time'
 import { html } from '../../lib/html'
@@ -13,6 +13,7 @@ import { DesignDifference } from './design-difference'
 import { whyNoPicture } from './design-frames'
 import { ImplementationEditor, ImplementationLink } from './design-implementation'
 import { DesignAlone, DesignFrames, DesignHelpToggle, DesignPinToggle, DesignThumbs, DesignZoom } from './design-look'
+import { revisionScrollTop, scaleFor } from './design-lie'
 import { DesignMix } from './design-mix'
 import { Note } from './design-note'
 import { DesignWord } from './design-pinning'
@@ -73,6 +74,19 @@ function Beside({ board, design, draft, before, compare, reference, image, onUse
   const displayed = draft.shots.find(shot => shot.frame === frame)
   const previous = before?.shots.find(shot => shot.frame === frame)
   const missing = whyNoPicture(draft)
+  // Bringing the draft from beside a reference preserves the vertical
+  // offset, but opening the request shortens both the heading and the stage.
+  const { stage, height, pane, zoom } = stand
+  useLayoutEffect(() => {
+    if (open !== 'revision' || zoom !== 'fit' || !displayed) return
+    const view = stage.current
+    const start = view?.querySelector<HTMLElement>('.db-lying')?.offsetTop
+    if (!view || start === undefined) return
+    const drawing = displayed.height * scaleFor(pane, displayed.width)
+    const next = revisionScrollTop(view.scrollTop, start, drawing, height)
+    if (next !== view.scrollTop) view.scrollTop = next
+  }, [open, stage, displayed, height, pane, zoom])
+
   const picked = (n: number) => design.rounds.some(({ answer }) => answer?.answer === 'this' && answer.draft === n)
   const foot = (index: number) => {
     const { draft: n, name } = sheets[index]!

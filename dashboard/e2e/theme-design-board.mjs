@@ -269,14 +269,19 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   await chooseAuthor.selectOption(owner)
   await board.getByRole('button', { name: '수정 요청 보내기', disabled: false }).waitFor()
   assert.equal(messages.length, 0)
-  const visible = await primary.evaluate(pane => {
+  const margins = await primary.evaluate(pane => {
     const picture = pane.querySelector('img.db-page').getBoundingClientRect()
     const clip = pane.querySelector('.db-clip').getBoundingClientRect()
     const stage = pane.closest('.db-stage').getBoundingClientRect()
-    return picture.top >= stage.top && picture.bottom <= stage.bottom + 1
-      && picture.left >= stage.left - 1 && picture.right <= stage.right + 1 && clip.top >= picture.bottom
+    return {
+      above: picture.top - stage.top, below: stage.bottom - picture.bottom,
+      left: picture.left - stage.left, right: stage.right - picture.right,
+      clip: clip.top - picture.bottom,
+    }
   })
-  assert(visible, 'The example game time, location and broadcast must be visible while writing the request')
+  console.info(size, 'design revision margins', JSON.stringify(margins))
+  assert(margins.above >= 0 && margins.below >= -1 && margins.left >= -1 && margins.right >= -1 && margins.clip >= 0,
+    'The example game time, location and broadcast must be visible while writing the request')
   await capture(page, size + '-design-request')
   const overflow = await board.locator('.db-versions, .db-hand, .db-bar').evaluateAll(nodes =>
     nodes.filter(node => node.scrollWidth > node.clientWidth + 1).map(node => node.className))

@@ -55,6 +55,14 @@ export function scaleFor(pane: number, page: number, zoom: ZoomMode = 'fit'): nu
   return pane < page * NEARLY ? pane / page : 1
 }
 
+/** When a revision opens, keep the entire drawing in view if it fits.
+ * A tall drawing stays at the place the reader is describing. */
+export function revisionScrollTop(current: number, start: number, drawing: number, available: number): number {
+  if (drawing <= 0 || drawing > available) return current
+  const first = Math.max(0, Math.ceil(start + drawing - available))
+  return Math.min(start, Math.max(first, current))
+}
+
 /** The next larger step. `fitScale` is how large the pages are when they fit. */
 export function zoomIn(current: ZoomMode, fitScale: number): ZoomMode {
   const scale = current === 'fit' ? fitScale : current

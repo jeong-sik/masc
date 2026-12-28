@@ -1878,13 +1878,25 @@ module Curl_login = struct
         | _ -> next Outside)
   ;;
 
+  let is_curl word = Filename.basename word = "curl"
+
   let read position word =
     match position with
-    | Program -> (if Filename.basename word = "curl" then Options else Outside), None
+    | Program -> (if is_curl word then Options else Outside), None
     | Outside -> Outside, None
     | Consume -> Options, None
     | Login -> Options, userinfo word 0
     | Options -> option word
+  ;;
+
+  let mask_word position word =
+    let next, password = read position word in
+    let shown =
+      match password with
+      | None -> word
+      | Some first -> String.sub word 0 first ^ mask
+    in
+    next, shown
   ;;
 
   (* Keep quotes and all instructions. A password with an expansion or
@@ -1927,6 +1939,12 @@ module Curl_login = struct
     if Names.mem "curl" !names || Names.mem "alias" !names then [] else scan Program [] tokens
   ;;
 end
+
+let redact_http_arguments = function
+  | program :: args when Curl_login.is_curl program ->
+    program :: snd (List.fold_left_map Curl_login.mask_word Curl_login.Options args)
+  | argv -> argv
+;;
 
 let redact_http_login =
   let curl = Re.(compile (str "curl")) in
@@ -2302,7 +2320,7 @@ let mapping text ~cut ~reading i =
         else None))
 ;;
 
-let mask_command ~cut text =
+let mask_flags_and_assignments ~cut text =
   let reading = lazy (read_quotes text) in
   let len = String.length text in
   let first_quote =
@@ -2349,6 +2367,12 @@ let mask_command ~cut text =
   Buffer.contents out
 ;;
 
+(* A string under a command key and a command refused before execution
+   carry the same shell words. In argv the caller has split them already. *)
+let mask_command ~cut text =
+  redact_http_login ~in_prose:false text |> mask_flags_and_assignments ~cut
+;;
+
 let redact_command = mask_command ~cut:false
 
 (* An argument is one word already, and a quote sign in it is a character. What is in
@@ -2368,7 +2392,7 @@ let redact_argument ~cut arg =
   | Some i when is_secret_flag (String.sub arg 0 i) ->
     String.sub arg 0 (i + 1)
     ^ redact_argument_value (String.sub arg (i + 1) (String.length arg - i - 1))
-  | Some _ | None -> mask_command ~cut arg
+  | Some _ | None -> mask_flags_and_assignments ~cut arg
 ;;
 
 let command_keys = [ "argv"; "command"; "cmd"; "args" ]
@@ -2437,13 +2461,8 @@ and mask_arguments ~cut arguments =
        match argument with
        | `String arg ->
          after_flag := is_secret_flag arg;
-         let next, password = Curl_login.read !position arg in
+         let next, arg = Curl_login.mask_word !position arg in
          position := next;
-         let arg =
-           match password with
-           | None -> arg
-           | Some first -> String.sub arg 0 first ^ mask
-         in
          `String
            (if is_value && not (String.starts_with ~prefix:"-" arg)
             then redact_argument_value arg
@@ -2575,7 +2594,7 @@ let redact_printed_arguments ~redact_text text =
       mask_strings ~redact_text:mask_private_keys json |> print ~added |> redact_text
   in
   match parse one_line with
-  | None -> one_line
+  | None -> redact_http_login ~in_prose:false one_line
   | Some (json, added) ->
     (* A quote that closes the JSON says that a text of it is cut off. *)
     let cut = String.starts_with ~prefix:"\"" added in

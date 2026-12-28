@@ -900,6 +900,18 @@ let test_printed_arguments_hide_more_and_never_less () =
   let log = Secret_patterns.redact_text in
   let shown = Command_secret_mask.redact_printed_arguments ~redact_text:log in
   let print command = Yojson.Safe.to_string (`Assoc [ "command", `String command ]) in
+  let login = "curl -u 'reader:fake' https://example.invalid && report" in
+  let safe = "curl -u 'reader:[REDACTED]' https://example.invalid && report" in
+  check string "before the executor has parsed the command" safe
+    (Command_secret_mask.redact_command login);
+  check string "a command on a non-JSON line" safe (shown login);
+  check string "a printed command" (print safe) (shown (print login));
+  check string "cut during the password"
+    {|{"command":"curl -u reader:[REDACTED]|} (shown {|{"command":"curl -u reader:fake|});
+  let argument = {|{"argv":["echo","curl -u label:example"]}|} in
+  check string "data in one argv word" argument (shown argument);
+  check string "other programs have their own user option"
+    (print "docker run -u user:group image") (shown (print "docker run -u user:group image"));
   check string "a flag and a variable" (print "tool --password [REDACTED] && DB_PASSWORD=[REDACTED] run1")
     (shown (print "tool --password fake1 && DB_PASSWORD=fake2 run1"));
   check string "a list" {|{"argv":["tool","--password","[REDACTED]"]}|}

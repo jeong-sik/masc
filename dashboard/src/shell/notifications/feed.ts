@@ -21,13 +21,12 @@ import type { FeedTasksQuery } from '../../__generated__/FeedTasksQuery.graphql'
 import type { ScheduleRow } from '../../workspaces/work/schedule-observation'
 import { fetchScheduledAutomationFeedPage } from '../../workspaces/work/schedule-relay'
 import { taskTopics } from '../../workspaces/work/task-sources'
-import type { RejectionDelivery, TaskStatus, UnansweredRejection } from '../../workspaces/work/types'
 import type {
   AskResolutionFeed, BoardFeedPost, NonEmptyNames, OpenAskFeedRow, RuntimeAccountCause, RuntimeAlertRow,
   RuntimeAlertsFeed,
   TaskFeedItem,
 } from './diff'
-import { isRecord, isStringArray } from '../../lib/type-guards'
+import { isNonBlank, isRecord, isStringArray } from '../../lib/type-guards'
 
 /** Refresh triggers may arrive several times a second; reads may not. */
 export const NOTIFICATION_FEED_TTL_MS = 15_000
@@ -81,6 +80,7 @@ const feedTasksQuery = graphql`
             }
             ... on TaskAwaitingVerification {
               assigneeName
+              verificationId
             }
             ... on TaskDone {
               assigneeName
@@ -90,8 +90,8 @@ const feedTasksQuery = graphql`
             }
           }
           unansweredRejection {
+            verificationId
             committedAt
-            delivery
           }
         }
       }
@@ -264,23 +264,25 @@ type RelayTaskRow = Extract<
   { readonly __typename: 'TasksSnapshot' }
 >['currentTasks'][number]
 
-function mapTaskLifecycle(lifecycle: RelayTaskRow['lifecycle']): {
-  readonly status: TaskStatus
-  readonly assignee: string | null
-} | null {
+function mapTaskLifecycle(
+  lifecycle: RelayTaskRow['lifecycle'],
+): Pick<TaskFeedItem, 'status' | 'assignee' | 'verificationId'> | null {
   switch (lifecycle.__typename) {
     case 'TaskTodo':
-      return { status: 'Todo', assignee: null }
+      return { status: 'Todo', assignee: null, verificationId: null }
     case 'TaskClaimed':
-      return { status: 'Claimed', assignee: lifecycle.assigneeName.trim() || null }
+      return { status: 'Claimed', assignee: lifecycle.assigneeName.trim() || null, verificationId: null }
     case 'TaskInProgress':
-      return { status: 'InProgress', assignee: lifecycle.assigneeName.trim() || null }
+      return { status: 'InProgress', assignee: lifecycle.assigneeName.trim() || null, verificationId: null }
     case 'TaskAwaitingVerification':
-      return { status: 'AwaitingVerification', assignee: lifecycle.assigneeName.trim() || null }
+      return {
+        status: 'AwaitingVerification', assignee: lifecycle.assigneeName.trim() || null,
+        verificationId: lifecycle.verificationId,
+      }
     case 'TaskDone':
-      return { status: 'Done', assignee: lifecycle.assigneeName.trim() || null }
+      return { status: 'Done', assignee: lifecycle.assigneeName.trim() || null, verificationId: null }
     case 'TaskCancelled':
-      return { status: 'Cancelled', assignee: null }
+      return { status: 'Cancelled', assignee: null, verificationId: null }
     default: {
       const unnamed: '%other' = lifecycle.__typename
       void unnamed
@@ -291,26 +293,13 @@ function mapTaskLifecycle(lifecycle: RelayTaskRow['lifecycle']): {
 
 function mapTaskUnansweredRejection(
   raw: RelayTaskRow['unansweredRejection'],
-): UnansweredRejection | null {
-  if (raw == null) return null
-  const committedAtMs = readInstantMs(raw.committedAt.trim() || null)
-  let delivery: RejectionDelivery | null
-  switch (raw.delivery) {
-    case 'AWAITING_DELIVERY':
-      delivery = 'awaiting_delivery'
-      break
-    case 'DELIVERED':
-      delivery = 'delivered'
-      break
-    default: {
-      const unnamed: '%future added value' = raw.delivery
-      void unnamed
-      delivery = null
-      break
-    }
+): Result<TaskFeedItem['unansweredRejection'], ApiError> {
+  if (raw == null) return ok(null)
+  const committedAtMs = readInstantMs(raw.committedAt)
+  if (!isNonBlank(raw.verificationId) || committedAtMs === null) {
+    return err(decodeFailed('Task 반려의 검증 ID와 시각을 확인할 수 없습니다.'))
   }
-  if (committedAtMs === null || delivery === null) return { kind: 'unreadable' }
-  return { kind: 'read', committedAtMs, delivery }
+  return ok({ verificationId: raw.verificationId, committedAtMs })
 }
 
 function mapTasksFeedResponse(data: FeedTasksQuery['response']): Result<readonly TaskFeedItem[], ApiError> {
@@ -329,13 +318,17 @@ function mapTasksFeedResponse(data: FeedTasksQuery['response']): Result<readonly
         const title = row.title.trim()
         const lifecycle = mapTaskLifecycle(row.lifecycle)
         if (!id || !title || !lifecycle) continue
+        if (lifecycle.status === 'AwaitingVerification' && !isNonBlank(lifecycle.verificationId)) {
+          return err(decodeFailed('검증을 기다리는 Task의 검증 ID를 확인할 수 없습니다.'))
+        }
+        const rejection = mapTaskUnansweredRejection(row.unansweredRejection)
+        if (!rejection.ok) return rejection
         tasks.push({
           id,
           title,
-          status: lifecycle.status,
-          assignee: lifecycle.assignee,
+          ...lifecycle,
           updatedAt: row.lastTransitionAt.trim() || null,
-          unansweredRejection: mapTaskUnansweredRejection(row.unansweredRejection),
+          unansweredRejection: rejection.value,
         })
       }
       return ok(tasks)

@@ -14,7 +14,7 @@
  * - a failed read leaves the baseline untouched. A partial schedule page
  *   updates only the rows it actually observed.
  * - every seed id is derived from the source's own identity (post id + comment
- *   count, task id + verdict stamp, ask id, schedule key + attempt id), so
+ *   count, Task and rejected submission, ask id, schedule key + attempt id), so
  *   re-observing the same event yields the same id and the store drops it.
  *
  * Only transitions the feeds can actually prove are reported. A Task verdict is
@@ -40,8 +40,19 @@ import { clipNotificationText, type ShellNotificationSeed } from './model'
 export type BoardFeedPost = FeedBoardPostsQuery$data['boardPosts']['edges'][number]['node']
 
 export type TaskFeedItem = Pick<
-  TaskItem, 'id' | 'title' | 'status' | 'assignee' | 'updatedAt' | 'unansweredRejection'
->
+  TaskItem, 'id' | 'title' | 'status' | 'assignee' | 'updatedAt' | 'verificationId'
+> & {
+  readonly unansweredRejection: {
+    readonly verificationId: string
+    readonly committedAtMs: number
+  } | null
+}
+
+interface TaskBaseline {
+  readonly status: TaskStatus
+  readonly verificationId: string | null
+  readonly lastNotifiedReviewId: string | null
+}
 
 /** An ask as the open-asks feed shows it. */
 export interface OpenAskFeedRow {
@@ -59,12 +70,12 @@ export type AskResolutionFeed =
   | { readonly state: 'answered'; readonly at: number | null }
   | { readonly state: 'withdrawn'; readonly at: number | null; readonly reason: string | null }
 
-const STATUSES_THAT_MAY_END_IN_VERDICT: ReadonlySet<string> = new Set<TaskStatus>([
+const STATUSES_THAT_MAY_END_IN_VERDICT: ReadonlySet<TaskStatus> = new Set<TaskStatus>([
   'Claimed', 'InProgress', 'AwaitingVerification',
 ])
 
 /** Statuses a Task returns to when the completion authority rejects it. */
-const STATUSES_AFTER_REJECTION: ReadonlySet<string> = new Set<TaskStatus>([
+const STATUSES_AFTER_REJECTION: ReadonlySet<TaskStatus> = new Set<TaskStatus>([
   'Todo', 'Claimed', 'InProgress',
 ])
 
@@ -129,9 +140,21 @@ function epochMs(iso: string | null | undefined, fallback: number): number {
   return Number.isFinite(parsed) ? parsed : fallback
 }
 
-function taskWho(task: TaskFeedItem): string {
+function taskNotice(task: TaskFeedItem, event: 'approved' | 'rejected' | 'returned'): Pick<ShellNotificationSeed, 'title' | 'body'> {
   const assignee = task.assignee?.trim()
-  return assignee ? assignee : '미배정'
+  const description = clipNotificationText(task.title, 100)
+  return {
+    title: event === 'returned'
+      ? { ko: '검증 대기에서 돌아온 Task', en: 'Task back from review' }
+      : {
+          ko: `Task ${event === 'approved' ? '승인' : '반려'} · ${assignee || '미배정'}`,
+          en: `Task ${event} · ${assignee || 'Unassigned'}`,
+        },
+    body: description ? `[${task.id}] ${description}` : {
+      ko: `[${task.id}] (제목 없음)`,
+      en: `[${task.id}] (Untitled)`,
+    },
+  }
 }
 
 interface ScheduleRunBaseline {
@@ -226,8 +249,7 @@ export class NotificationDiffer {
   /** The replies of each post, by post id. `null` where they were never counted. */
   private board: Map<string, number | null> | null = null
   private boardNewestCreatedAt = 0
-  private tasks: Map<string, string> | null = null
-  private taskRejections: Map<string, boolean> | null = null
+  private tasks: Map<string, TaskBaseline> | null = null
   private asks: Map<string, OpenAskFeedRow> | null = null
   private schedules: Map<string, ScheduleBaseline> | null = null
   private runtime: { readonly instanceId: string; readonly alerts: Map<string, RuntimeAlertRow> } | null = null
@@ -237,7 +259,6 @@ export class NotificationDiffer {
     this.board = null
     this.boardNewestCreatedAt = 0
     this.tasks = null
-    this.taskRejections = null
     this.asks = null
     this.schedules = null
     this.runtime = null
@@ -345,44 +366,47 @@ export class NotificationDiffer {
 
   ingestTasks(tasks: readonly TaskFeedItem[], observedAt: number): ShellNotificationSeed[] {
     const seeds: ShellNotificationSeed[] = []
-    const next = new Map<string, string>()
-    const nextRejections = new Map<string, boolean>()
+    const next = new Map<string, TaskBaseline>()
     for (const task of tasks) {
-      next.set(task.id, task.status)
-      const rejected = task.unansweredRejection !== null && task.unansweredRejection !== undefined
-      nextRejections.set(task.id, rejected)
-      if (this.tasks === null || this.taskRejections === null) continue
-      const prevStatus = this.tasks.get(task.id)
-      if (prevStatus === undefined) continue
-      const wasRejected = this.taskRejections.get(task.id) ?? false
+      const previous = this.tasks?.get(task.id)
+      // A resubmission can be rejected between reads. Delivery and a new
+      // assignee do not change which submission received the verdict.
+      const rejection = task.unansweredRejection
+      // A release can retire the rejection before this read. The review
+      // we saw end identifies that transition only. A different submission
+      // could have replaced it, and a different person could own the Task.
+      const endedWait = previous?.status === 'AwaitingVerification' && STATUSES_AFTER_REJECTION.has(task.status)
+        ? previous.verificationId : null
+      const reviewId = rejection?.verificationId ?? endedWait
+      next.set(task.id, {
+        status: task.status,
+        verificationId: task.verificationId,
+        lastNotifiedReviewId: reviewId ?? previous?.lastNotifiedReviewId ?? null,
+      })
+      if (previous === undefined) continue
       const href = entityPath(ROUTE.workTasks, task.id)
-      const what = `[${task.id}] ${clipNotificationText(task.title, 100) || '(제목 없음)'}`
-      if (prevStatus !== 'Done' && task.status === 'Done' && STATUSES_THAT_MAY_END_IN_VERDICT.has(prevStatus)) {
+      if (task.status === 'Done' && STATUSES_THAT_MAY_END_IN_VERDICT.has(previous.status)) {
         seeds.push({
           id: `task:verdict:${task.id}:${task.updatedAt ?? 'done'}`,
           kind: 'task',
-          title: `Task 승인 · ${taskWho(task)}`,
-          body: what,
+          ...taskNotice(task, 'approved'),
           at: epochMs(task.updatedAt, observedAt),
           href,
         })
         continue
       }
-      const returnedFromVerification = prevStatus === 'AwaitingVerification'
-        && STATUSES_AFTER_REJECTION.has(task.status)
-      if (returnedFromVerification || (!wasRejected && rejected)) {
+      if (reviewId !== null && reviewId !== previous.lastNotifiedReviewId) {
+        const event = rejection === null ? 'returned' : 'rejected'
         seeds.push({
-          id: `task:verdict:${task.id}:${task.updatedAt ?? 'rejected'}`,
+          id: `task:${event}:${JSON.stringify([task.id, reviewId])}`,
           kind: 'task',
-          title: `Task 반려 · ${taskWho(task)}`,
-          body: what,
-          at: epochMs(task.updatedAt, observedAt),
+          ...taskNotice(task, event),
+          at: rejection?.committedAtMs ?? epochMs(task.updatedAt, observedAt),
           href,
         })
       }
     }
     this.tasks = next
-    this.taskRejections = nextRejections
     return seeds
   }
 

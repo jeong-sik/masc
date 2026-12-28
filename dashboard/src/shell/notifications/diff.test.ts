@@ -136,11 +136,11 @@ describe('NotificationDiffer · Tasks', () => {
     ], OBSERVED)
     expect(seeds.map((seed) => seed.id)).toEqual([
       'task:verdict:task-a:2026-12-11T07:02:00.000Z',
-      'task:rejected:["task-b","vrf-pending"]',
+      'task:returned:["task-b","vrf-pending"]',
     ])
     expect(seeds[0]).toMatchObject({ kind: 'task', title: { ko: 'Task 승인 · sangsu', en: 'Task approved · sangsu' }, href: '/work/tasks/task-a' })
     expect(seeds[0]?.body).toBe('[task-a] 알림 기능 구현')
-    expect(seeds[1]).toMatchObject({ kind: 'task', title: { ko: 'Task 반려 · code-reviewer', en: 'Task rejected · code-reviewer' } })
+    expect(seeds[1]).toMatchObject({ kind: 'task', title: { ko: '검증 대기에서 돌아온 Task', en: 'Task back from review' } })
     expect(differ.ingestTasks([
       task({ id: 'task-a', status: 'Done', updatedAt: '2026-12-11T07:02:00.000Z' }),
       task({ id: 'task-b', status: 'InProgress', assignee: 'code-reviewer', updatedAt: '2026-12-11T07:03:00.000Z' }),
@@ -185,9 +185,13 @@ describe('NotificationDiffer · Tasks', () => {
   it('does not repeat an observed return when its rejection details appear later', () => {
     const differ = new NotificationDiffer()
     differ.ingestTasks([task({ status: 'AwaitingVerification', verificationId: 'vrf-a' })], OBSERVED)
-    expect(differ.ingestTasks([task()], OBSERVED)).toHaveLength(1)
+    const returnedToWork = differ.ingestTasks([task({ assignee: 'next-owner' })], OBSERVED)
+    expect(returnedToWork).toHaveLength(1)
+    expect(returnedToWork[0]?.title).toEqual({ ko: '검증 대기에서 돌아온 Task', en: 'Task back from review' })
     const returned = task({ unansweredRejection: { verificationId: 'vrf-a', committedAtMs: OBSERVED } })
     expect(differ.ingestTasks([returned], OBSERVED)).toEqual([])
+    const later = task({ unansweredRejection: { verificationId: 'vrf-b', committedAtMs: OBSERVED } })
+    expect(differ.ingestTasks([later], OBSERVED)).toHaveLength(1)
   })
 
   it('reports no verdict where the feeds show none', () => {

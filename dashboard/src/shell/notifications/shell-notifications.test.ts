@@ -163,7 +163,7 @@ describe('shell notifications · feeds to badge to panel', () => {
       'board:comment:p-1:2',
       'board:post:p-2',
       'schedule:run:sched-1:att-1:delivered',
-      'task:rejected:["task-9","vrf-task-9"]',
+      'task:returned:["task-9","vrf-task-9"]',
       `task:verdict:task-1:${T2}`,
     ])
     expect(shellNotifications.value.every((item) => !item.read)).toBe(true)
@@ -194,6 +194,10 @@ describe('shell notifications · feeds to badge to panel', () => {
       expect(first.title).toBe('Task rejected · sangsu')
       expect(first.at).toBe(Date.parse(T1))
       world.tasks = [rejected('vrf-a', 'DELIVERED')]
+      await refreshShellNotifications('manual')
+      expect(unreadNotificationCount.value).toBe(1)
+      // A failed read cannot establish a different submission.
+      world.tasks = [rejected('　', 'DELIVERED')]
       await refreshShellNotifications('manual')
       expect(unreadNotificationCount.value).toBe(1)
       world.tasks = [rejected('vrf-b', 'DELIVERED')]

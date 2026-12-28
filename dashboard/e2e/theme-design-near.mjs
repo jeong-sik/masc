@@ -34,6 +34,9 @@ const pageWith = (head, body) => `<!doctype html>
 
 /** How far the colours of two pictures are apart in each field of so many points, the furthest last. In a field the edges of letters weigh little, and a thing at another place much. */
 function apart([one, other], field) {
+  assert(Number.isInteger(field) && field > 0, 'Compare whole device pixels')
+  assert.equal(other.width, one.width)
+  assert.equal(other.height, one.height)
   const fields = []
   for (let top = 0; top + field <= one.height; top += field) {
     for (let left = 0; left + field <= one.width; left += field) {
@@ -47,6 +50,7 @@ function apart([one, other], field) {
       fields.push(Math.max(...sums.map(Math.abs)) / field ** 2)
     }
   }
+  assert(fields.length > 0 && fields.every(Number.isFinite), 'Compare every sampled field')
   return fields.sort((a, b) => a - b)
 }
 
@@ -61,9 +65,8 @@ function pointsAcross(picture) {
   return share.findIndex(part => part > 0.9) - share.findIndex(part => part > 0.1)
 }
 
-export async function checkDesignNear({ page, origin, size, journey, capture }) {
+export async function checkDesignNear({ page, origin, size, journey, capture, deviceScaleFactor }) {
   const label = `${size}-${journey}`
-  const dots = await page.evaluate(() => devicePixelRatio)
   const installation = 'studio', design = 'slow-bread', owner = 'bakery'
   const [frame, drawnIn, setTo] = size === 'phone' ? ['390', 'light', 'dark'] : ['1440 dark', 'dark', 'light']
   await page.emulateMedia({ colorScheme: drawnIn, reducedMotion: 'no-preference' })
@@ -100,6 +103,11 @@ export async function checkDesignNear({ page, origin, size, journey, capture }) 
   const stage = board.locator('.db-stage')
   const drawn = board.locator('figure[data-draft="1"] img.db-page')
   await drawn.evaluate(image => image.decode())
+  // The blank page in mobile WebKit still fits a wide desktop viewport.
+  // Read the ratio only after the dashboard has applied its viewport meta.
+  const dots = await page.evaluate(() => window.devicePixelRatio)
+  console.info(label, 'device pixels per CSS pixel', dots)
+  assert.equal(dots, deviceScaleFactor)
   /** The page lies over a draft that fits only where the screen has more points than the picture. */
   const fitting = () => page.waitForFunction(isSharp => (document.querySelector('.db-near') !== null) === isSharp, dots > 1)
   await fitting()
@@ -120,18 +128,36 @@ export async function checkDesignNear({ page, origin, size, journey, capture }) 
     const at = await middle()
     // A pointer is at a whole pixel, and the letter up to one beside it.
     const pointer = { x: Math.round(at.x), y: Math.round(at.y) }
-    await page.mouse.move(pointer.x, pointer.y)
-    await page.keyboard.down('Control')
     const off = []
     let now = at
-    while (now.scale < 4 && off.length < 40) {
-      await page.mouse.wheel(0, -20)
-      await settled()
-      now = await middle()
-      const grown = now.scale / at.scale
-      off.push(Math.hypot(now.x - pointer.x - (at.x - pointer.x) * grown, now.y - pointer.y - (at.y - pointer.y) * grown))
+    const wheel = await stage.evaluateHandle(node => {
+      const turns = []
+      const record = e => turns.push([e.deltaY, e.ctrlKey, e.metaKey, e.defaultPrevented])
+      node.addEventListener('wheel', record, { passive: true })
+      return { turns, stop: () => node.removeEventListener('wheel', record) }
+    })
+    try {
+      while (now.scale < 4 && off.length < 40) {
+        // Each wheel turn is a complete chord at the same point, using
+        // Command on macOS and Control elsewhere, even after a frame mounts.
+        await page.keyboard.down('ControlOrMeta')
+        try {
+          await page.mouse.move(pointer.x, pointer.y)
+          await page.mouse.wheel(0, -20)
+          await settled()
+        } finally {
+          await page.keyboard.up('ControlOrMeta')
+        }
+        now = await middle()
+        const grown = now.scale / at.scale
+        off.push(Math.hypot(now.x - pointer.x - (at.x - pointer.x) * grown, now.y - pointer.y - (at.y - pointer.y) * grown))
+      }
+      const turns = await wheel.evaluate(({ turns }) => turns)
+      console.info(label, 'wheel delta, Control, Meta, consumed', JSON.stringify(turns), 'scale', now.scale)
+    } finally {
+      await wheel.evaluate(({ stop }) => stop())
+      await wheel.dispose()
     }
-    await page.keyboard.up('Control')
     console.info(label, 'a letter under the pointer is off by', off.map(by => by.toFixed(1)).join(', '), 'pixels, turn by turn')
     assert(now.scale >= 4, 'The wheel must bring the draft near')
     assert(Math.max(...off) < 2, `The letter must stay under the pointer, and was ${Math.max(...off)} pixels off`)

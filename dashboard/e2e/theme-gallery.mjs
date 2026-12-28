@@ -136,9 +136,10 @@ async function checkScheduleReturn(page) {
 async function scenario(origin, mobile, journey, route) {
   const size = mobile ? 'phone' : 'desktop'
   const viewport = mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 }
+  const deviceScaleFactor = journey === 'design-near-twice' ? 2 : 1
   // Firefox takes the touch viewport directly, without mobile meta-viewport emulation.
   const context = await browser.newContext({ viewport, screen: viewport, hasTouch: mobile, isMobile: mobile && engine !== firefox,
-    deviceScaleFactor: journey === 'design-near-twice' ? 2 : 1,
+    deviceScaleFactor,
     reducedMotion: mobile ? 'reduce' : 'no-preference', timezoneId: 'Asia/Seoul' })
   let crashed = false
   try {
@@ -173,7 +174,7 @@ async function scenario(origin, mobile, journey, route) {
     }
     if (journey === 'design') return await checkDesignBoard({ page, origin, size, capture })
     if (journey === 'design-question') return await checkDesignQuestion({ page, origin, size, capture })
-    if (journey.startsWith('design-near')) return await checkDesignNear({ page, origin, size, journey, capture })
+    if (journey.startsWith('design-near')) return await checkDesignNear({ page, origin, size, journey, capture, deviceScaleFactor })
     const trigger = page.locator('.dl-trigger')
     const dialog = page.locator('[role=dialog].dl-gallery')
     const option = id => dialog.locator(`[data-theme-option="${id}"]`)

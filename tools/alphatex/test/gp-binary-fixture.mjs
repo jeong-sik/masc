@@ -1,6 +1,6 @@
 // A single whole note on the first guitar string. Build the fields read by
 // Gp3To5Importer so the fixture contains no third-party score or encoder.
-export function gpBinaryFixture(version = 5, text = [0xc7, 0xd1, 0xb1, 0xdb]) {
+export function gpBinaryFixture(version = 5, text = [0xc7, 0xd1, 0xb1, 0xdb], cues) {
   const data = [], gp5 = version === 5
   const fill = (size, byte = 0) => data.push(...Array(size).fill(byte))
   const integer = value => data.push(value, value >>> 8, value >>> 16, value >>> 24)
@@ -22,10 +22,11 @@ export function gpBinaryFixture(version = 5, text = [0xc7, 0xd1, 0xb1, 0xdb]) {
   if (!gp5) data.push(0) // triplet feel
   if (version >= 4) {
     integer(1) // lyrics on the first track, starting in the first bar
+    const lyrics = cues ?? text
     for (let verse = 0; verse < 5; verse++) {
       integer(1)
-      integer(verse ? 0 : text.length)
-      if (!verse) data.push(...text)
+      integer(verse ? 0 : lyrics.length)
+      if (!verse) data.push(...lyrics)
     }
   }
   if (gp5) {
@@ -49,7 +50,11 @@ export function gpBinaryFixture(version = 5, text = [0xc7, 0xd1, 0xb1, 0xdb]) {
   }
   integer(1) // bar
   integer(1) // track
-  data.push(3, 4, 4) // meter present, 4/4
+  data.push(cues ? 0x23 : 3, 4, 4) // meter present, optional section, 4/4
+  if (cues) {
+    field([0x41, 0x20, ...cues])
+    fill(4) // section color
+  }
   if (gp5) fill(4 + 3) // beam groups, endings, feel and padding
   data.push(gp5 ? 8 : 0)
   fixed(40, text)
@@ -65,7 +70,9 @@ export function gpBinaryFixture(version = 5, text = [0xc7, 0xd1, 0xb1, 0xdb]) {
     data.push(0) // bar padding
   }
   integer(1) // first voice, one beat
-  data.push(0, 0xfe, 0x40, 0x20, 1, 3) // whole note, high E string, fret 3
+  data.push(cues ? 4 : 0, 0xfe) // whole note
+  if (cues) field([0x42, 0x20, ...cues])
+  data.push(0x40, 0x20, 1, 3) // high E string, fret 3
   if (gp5) {
     fill(1 + 2) // accidental and beaming flags
     integer(0) // empty second voice

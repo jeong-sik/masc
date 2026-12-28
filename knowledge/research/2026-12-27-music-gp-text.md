@@ -16,3 +16,15 @@ GP7·8은 UTF-8로 읽으므로 전체 판독기의 설정을 바꾸면 안 된�
 
 잘못 선택한 문자셋으로도 읽을 수 있는 바이트열이 있다.
 자동으로 알아냈다고 표시하지 않고 사용자가 미리 보고 고르게 한다.
+
+## 제목에 한글이 없을 때
+
+2026-12-28에 같은 판독기의 소스와 대조했다.
+트랙과 제목이 영문이어도 다음 항목으로 문자셋을 구별할 수 있다.
+
+- [가사](https://github.com/CoderLine/alphaTab/blob/9f1aa10460df1b326123d28a2222f7b20d081e61/packages/alphatab/src/importer/Gp3To5Importer.ts#L335-L348)와 [구간 이름](https://github.com/CoderLine/alphaTab/blob/9f1aa10460df1b326123d28a2222f7b20d081e61/packages/alphatab/src/importer/Gp3To5Importer.ts#L534-L545)도 파일의 문자셋을 쓴다.
+- [박에 적은 글](https://github.com/CoderLine/alphaTab/blob/9f1aa10460df1b326123d28a2222f7b20d081e61/packages/alphatab/src/importer/Gp3To5Importer.ts#L977-L998)은 기본 설정에서 `beat.text`로 읽는다.
+  [beatTextAsLyrics](https://alphatab.net/docs/reference/settings/importer/beattextaslyrics)를 켜면 가사로 읽을 수 있다.
+
+파일에서 글자를 따로 추출하면 가사와 박에 적은 글을 구별하는 로직이 중복된다.
+가져올 때 쓰는 판독기가 악보에 남긴 값을 확인한다.

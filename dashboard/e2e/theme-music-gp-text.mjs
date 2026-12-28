@@ -40,7 +40,8 @@ export async function checkGpText(page, app, directory, imports) {
   try {
     for (const [label, version, width, height] of [['desktop', 5, 1440, 900], ['phone', 3, 390, 844]]) {
       await page.setViewportSize({ width, height })
-      const name = 'input.GP' + version, buffer = Buffer.from(gpBinaryFixture(version))
+      const name = 'input.GP' + version
+      const buffer = Buffer.from(gpBinaryFixture(version, undefined, [0xc7, 0xd1, 0xb1, 0xdb]))
       const pick = () => el('file').setInputFiles({ name, mimeType: 'application/octet-stream', buffer })
       const before = imports.length
       const project = await el('library').inputValue()
@@ -57,6 +58,10 @@ export async function checkGpText(page, app, directory, imports) {
       assert.equal(await text('title').innerText(), '한글')
       assert.equal(await text('artist').innerText(), '한글 A')
       assert.equal(await text('tracks').locator('li').innerText(), '한글')
+      assert.equal(await text('section').innerText(), 'A 한글')
+      assert.equal(await text('instruction').innerText(), 'B 한글')
+      if (version >= 4) assert.equal(await text('lyric').innerText(), '한글')
+      else assert.equal(await text('lyric').count(), 0)
       assert(await modal.evaluate(node => node.scrollWidth <= node.clientWidth))
       await modal.screenshot({ path: join(directory, label + '-music-gp-text.png') })
       await text('accept').click()
@@ -69,6 +74,7 @@ export async function checkGpText(page, app, directory, imports) {
         await el('fileMenu').locator('summary').click()
         await el('gpTextCopy').click()
         assert.equal(await text('encoding').inputValue(), 'euc-kr')
+        assert.equal(await text('lyric').innerText(), '한글')
         await page.keyboard.press('Escape')
         await modal.waitFor({ state: 'detached' })
         assert.equal(imports.length, before + 1)

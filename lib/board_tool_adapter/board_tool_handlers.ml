@@ -115,8 +115,7 @@ let handle_stats ~reader ~tool_name ~start_time _args : Tool_result.result =
   Tool_result.make_ok ~tool_name ~start_time ~data:stats ()
 ;;
 
-(* A search does not read threads; the stored count is its only source for how
-   many replies each post has. *)
+(* A post hit gets its reply count from the post. *)
 let post_text (post : Board.post) =
   Board_tool_format.format_post
     ~replies:post.reply_count
@@ -129,6 +128,18 @@ let post_row (post : Board.post) =
     ~replies:post.reply_count
     ~intake:(Board.comment_intake post)
     post
+;;
+
+let post_reference (post : Board.post) =
+  let id = Board.Post_id.to_string post.id in
+  match Board.comment_intake post with
+  | Board.Takes_comments -> id
+  | Board.Closed_to_comments _ -> id ^ " [closed]"
+;;
+
+let comment_reference ({ post; comment; offset } : Board_dispatch.comment_hit) =
+  Printf.sprintf "%s comment_offset=%d [%s]"
+    (post_reference post) offset (Board.Comment_id.to_string comment.id)
 ;;
 
 (* A row shows 80 bytes of a comment. The line that holds a word of the query is
@@ -171,9 +182,8 @@ let search_scope args =
   | Some _ -> Error "scope must be auto, posts or comments"
 ;;
 
-(** Search the requested part of the board. With compact=false
-    the first hits are full and the rest one line each once the full text would
-    pass the call's inline ceiling. *)
+(** Share the caller's byte budget between results, retaining a way back to
+    each post and comment even if the one-line previews are too large. *)
 let handle_search ~reader ~result_boundary ~tool_name ~start_time args : Tool_result.result =
   let query = get_string args "query" "" |> String.trim in
   let limit = get_int args "limit" 20 |> max 1 |> min 100 in
@@ -188,7 +198,7 @@ let handle_search ~reader ~result_boundary ~tool_name ~start_time args : Tool_re
       ~start_time
       "query required"
   | Ok scope ->
-    let listing ~found ~more ~row ~full hits =
+    let listing ~found ~more ~row ~reference ~full hits =
       let header =
         Printf.sprintf
           "'%s' %s (%d개%s):\n\n"
@@ -197,20 +207,15 @@ let handle_search ~reader ~result_boundary ~tool_name ~start_time args : Tool_re
           (List.length hits)
           (if more then ", 더 있음" else "")
       in
-      if compact
-      then header ^ String.concat "\n" (List.map row hits)
-      else
-        Board_tool_format.join_search_hits
-          ~max_bytes:(Tool_output.result_ceiling_bytes result_boundary)
-          ~header
-          (List.map
-             (fun hit -> { Board_tool_format.full = full hit; one_line = row hit })
-             hits)
+      Board_tool_format.join_search_hits
+        ~max_bytes:(Tool_output.result_ceiling_bytes result_boundary)
+        ~header ~full:(if compact then None else Some full) ~one_line:row ~reference hits
     in
     let answer text = Tool_result.make_ok ~tool_name ~start_time ~data:(`String text) () in
     match Board_dispatch.search ~reader ~scope ~query ~limit with
     | Ok (Board_dispatch.In_posts { posts; more }) ->
-      answer (listing ~found:"검색 결과" ~more ~row:post_row ~full:post_text posts)
+      answer (listing ~found:"검색 결과" ~more ~row:post_row
+                ~reference:post_reference ~full:post_text posts)
     | Ok (Board_dispatch.In_comments { comments; more }) ->
       let found =
         match scope with
@@ -224,7 +229,7 @@ let handle_search ~reader ~result_boundary ~tool_name ~start_time args : Tool_re
            ~row:
              (comment_line ~shown:(fun text ->
                 Board.derive_post_title (from_the_match ~query text)))
-           ~full:(comment_line ~shown:Fun.id)
+           ~reference:comment_reference ~full:(comment_line ~shown:Fun.id)
            comments)
     | Ok Board_dispatch.Nowhere ->
       let where =

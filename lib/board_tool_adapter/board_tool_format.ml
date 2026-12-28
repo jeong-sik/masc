@@ -289,70 +289,64 @@ let format_post_compact ~replies ~intake (p : Board.post) =
     replies
 ;;
 
-type search_hit =
-  { full : string
-  ; one_line : string
-  }
-
-let search_hit_separator = "\n---\n"
-
-(* A search with compact=false joins every hit in full. Past the ceiling the
-   caller's lane carries inline, that text is stored as a blob and the model
-   reads a 200-character preview of the first post. In the 240 hours to
-   2026-11-11 10:30 KST, 43 of 3,232 calls were over 16,384 bytes, all with
-   compact=false, and none was read back. The first hits whose full text fits
-   stay full; the rest shrink to the one-line rows a compact search returns,
-   and each row starts with the post_id that masc_board_post_get reads. The row
-   of a comment also holds its comment_offset, without which that tool reads the
-   newest comments of the post. *)
-let join_search_hits ~max_bytes ~header hits =
-  let total = List.length hits in
-  let full_lengths = Array.of_list (List.map (fun hit -> String.length hit.full) hits) in
-  let row_lengths = Array.of_list (List.map (fun hit -> String.length hit.one_line) hits) in
-  let separator_length = String.length search_hit_separator in
-  let note shown =
-    Printf.sprintf
-      "(본문은 앞의 %d개만 실었습니다. 나머지 %d개는 결과 크기 상한 때문에 한 줄로 줄였습니다. \
-       본문은 post_id로 masc_board_post_get을 호출해 읽으세요. 줄에 comment_offset이 있으면 \
-       함께 넘기세요.)"
-      shown
-      (total - shown)
-  in
-  let sum lengths ~from ~until =
-    let acc = ref 0 in
-    for i = from to until - 1 do
-      acc := !acc + lengths.(i)
-    done;
-    !acc
-  in
-  (* Bytes of the text that shows the first [shown] hits in full. *)
-  let length_with shown =
-    let fulls =
-      sum full_lengths ~from:0 ~until:shown
-      + if shown > 0 then (shown - 1) * separator_length else 0
+(* Keep a prefix at the requested detail and shorten whole results from the
+   end. The divider and the notice are part of the same byte budget. Counting
+   down also works when a short comment is smaller than the notice itself. *)
+let search_prefix ~max_bytes ~header ~separator ~note ~render ~shorten hits =
+  let rev = List.rev_map (fun hit -> hit, render hit) hits in
+  let count = List.length rev in
+  let bytes = List.fold_left (fun n (_, text) -> n + String.length text) 0 rev in
+  let rec choose kept kept_bytes rest rest_bytes rev =
+    let notice = if kept = count then "" else note kept (count - kept) in
+    let dividers = if kept = count then Int.max 0 (kept - 1) else kept in
+    let length =
+      String.length header + kept_bytes + dividers * String.length separator
+      + String.length notice + rest_bytes
     in
-    if shown = total
-    then String.length header + fulls
-    else (
-      let rows = sum row_lengths ~from:shown ~until:total + (total - shown - 1) in
-      let lead = if shown > 0 then separator_length else 0 in
-      String.length header + fulls + lead + String.length (note shown) + 1 + rows)
+    match rev with
+    | (hit, text) :: previous when length > max_bytes ->
+        let row = shorten hit in
+        choose (kept - 1) (kept_bytes - String.length text) (row :: rest)
+          (rest_bytes + 1 + String.length row) previous
+    | [] | _ :: _ ->
+        let prefix = List.rev_map snd rev in
+        let pieces =
+          match rest with
+          | [] -> prefix
+          | _ :: _ -> prefix @ [String.concat "\n" (notice :: rest)]
+        in
+        header ^ String.concat separator pieces
   in
-  let rec largest_fitting shown =
-    if shown = 0 || length_with shown <= max_bytes then shown else largest_fitting (shown - 1)
-  in
-  let shown = largest_fitting total in
-  let fulls = List.filteri (fun i _ -> i < shown) hits |> List.map (fun hit -> hit.full) in
-  let rows = List.filteri (fun i _ -> i >= shown) hits |> List.map (fun hit -> hit.one_line) in
-  match rows with
-  | [] -> header ^ String.concat search_hit_separator fulls
-  | _ :: _ ->
-    let lead =
-      match fulls with
-      | [] -> ""
-      | _ :: _ -> String.concat search_hit_separator fulls ^ search_hit_separator
+  choose count bytes [] 0 rev
+;;
+
+let join_search_hits ~max_bytes ~header ~full ~one_line ~reference hits =
+  (* Even the one-line summaries of 100 comment hits can exceed the wire
+     ceiling. A reference keeps the thread, comment id and read position. *)
+  let rows header =
+    let note _ count =
+      Printf.sprintf
+        "(뒤의 %d개는 번호만 표시합니다. masc_board_post_get에 post_id와 표시된 comment_offset을 넘기세요.)"
+        count
     in
-    String.concat "" [ header; lead; note shown; "\n"; String.concat "\n" rows ]
+    search_prefix ~max_bytes ~header ~separator:"\n" ~note ~render:one_line
+      ~shorten:reference hits
+  in
+  match hits, full with
+  | [], _ -> header
+  | _ :: _, None -> rows header
+  | _ :: _, Some render ->
+      let note shown shortened =
+        Printf.sprintf
+          "(본문은 앞의 %d개만 실었습니다. 나머지 %d개는 결과 크기 상한 때문에 한 줄로 줄였습니다. \
+           본문은 post_id로 masc_board_post_get을 호출해 읽으세요. 줄에 comment_offset이 있으면 \
+           함께 넘기세요.)"
+          shown shortened
+      in
+      let text = search_prefix ~max_bytes ~header ~separator:"\n---\n" ~note
+          ~render ~shorten:one_line hits in
+      if String.length text <= max_bytes then text
+      else rows (header ^ "(크기 한도 때문에 본문을 생략했습니다.)\n")
 ;;
 
 let format_comment ?(indent = 0) ?viewer_vote ?reply_to (c : Board.comment) =

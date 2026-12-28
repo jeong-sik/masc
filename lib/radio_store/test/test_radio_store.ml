@@ -858,6 +858,11 @@ let () =
         station "an answer must match the revision accepted in review" Radio_invitation_cases.reviewed ];
       "script material", [ station "the submission still matches the recording" test_submitted_recording;
                            station "a citation belongs to one authorised revision" test_script_citation ];
+      "author actions", [
+        station "withdrawal and the next invitation commit together" Radio_author_cases.cancel_and_advance;
+        station "a past programme cannot invite its next writer" Radio_author_cases.out_of_slot;
+        station "a receipt for another channel cannot reissue this script" Radio_author_cases.unrelated_delivery;
+        station "only the latest finished delivery can be replaced" Radio_author_cases.redispatch ];
       "scripts", [ station "only the invited editor reads a still shared answer" Radio_review_cases.consent;
                    station "neither the invitation nor the answer can be substituted" Radio_review_cases.replacement;
                    station "a quoted exchange and a private queued answer" Radio_review_cases.broadcast;

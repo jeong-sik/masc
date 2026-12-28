@@ -3,7 +3,8 @@ import { batch } from '@preact/signals-react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render } from '@testing-library/react'
 import { h } from '../../lib/html'
-import { initUserPrefs, updateUserPrefs, userPrefs } from '../../lib/user-prefs'
+import type { UiLang } from '../../lib/ui-language'
+import { USER_PREFS_STORAGE_KEY, initUserPrefs, savedUiLanguage, updateUserPrefs, userPrefs, userPrefsSaved } from '../../lib/user-prefs'
 import { activeWorkspaceId, authSession, bumpSessionEpoch, resetAuthStateForTests, workspaceTargets } from '../../core/auth'
 import { resourceCache } from '../../core/resource-cache'
 import { currentRoute, resetRouterForTests } from '../../routes/router'
@@ -23,6 +24,7 @@ import { TopBar } from '../top-bar'
 import { resetNotificationEngine } from './engine'
 import { installShellNotifications, refreshShellNotifications } from './install'
 import { pushPermission, showPushNotification } from './push'
+import { pushLanguage, sharePushLanguage } from './push-language'
 import {
   addShellNotifications,
   clearShellNotifications,
@@ -583,6 +585,85 @@ describe('shell notifications · feeds to badge to panel', () => {
       fireEvent.click(container.querySelector('[data-testid="notifications-mark-all-read"]') as HTMLButtonElement)
     })
     expect(unreadNotificationCount.value).toBe(0)
+  })
+
+  it('shares only a saved language with the worker, including changes and removal in another tab', async () => {
+    const previous = userPrefs.peek()
+    const dispose = initUserPrefs()
+    const stored = new Map<string, string>()
+    const cache = {
+      match: async (key: string) => stored.has(key) ? new Response(stored.get(key)) : undefined,
+      put: async (key: string, value: Response) => { stored.set(key, await value.text()) },
+      delete: async (key: string) => stored.delete(key),
+    }
+    vi.stubGlobal('caches', { open: async () => cache, match: cache.match })
+    updateUserPrefs({ language: 'en', inputDeviceId: 'microphone-in-this-browser' })
+    const stop = installShellNotifications()
+    const storage = window.localStorage
+    const getItem = vi.fn((key: string) => storage.getItem(key))
+    const setItem = vi.fn((key: string, value: string) => storage.setItem(key, value))
+    const access = vi.spyOn(window, 'localStorage', 'get').mockReturnValue({
+      getItem, setItem,
+      removeItem: (key: string) => storage.removeItem(key),
+      key: (index: number) => storage.key(index),
+      clear: () => storage.clear(),
+      get length() { return storage.length },
+    })
+    try {
+      await vi.waitFor(() => expect([...stored.values()]).toEqual(['en']))
+      updateUserPrefs({ language: 'ko' })
+      await vi.waitFor(() => expect([...stored.values()]).toEqual(['ko']))
+      await expect(pushLanguage()).resolves.toBe('ko')
+      setItem.mockClear().mockImplementation((key, value) => {
+        if (key === USER_PREFS_STORAGE_KEY) throw new DOMException('write denied', 'SecurityError')
+        storage.setItem(key, value)
+      })
+      await act(async () => { updateUserPrefs({ language: 'en' }) })
+      expect(setItem).toHaveBeenCalledWith(USER_PREFS_STORAGE_KEY, expect.any(String))
+      expect(userPrefsSaved.peek()).toBe(false)
+      expect(userPrefs.peek().language).toBe('en')
+      expect(savedUiLanguage()).toBe('ko')
+      await expect(pushLanguage()).resolves.toBe('ko')
+      setItem.mockImplementation((key, value) => storage.setItem(key, value))
+      storage.setItem(USER_PREFS_STORAGE_KEY, JSON.stringify({ language: 'en' }))
+      window.dispatchEvent(new StorageEvent('storage', { key: USER_PREFS_STORAGE_KEY }))
+      await vi.waitFor(() => expect([...stored.values()]).toEqual(['en']))
+      getItem.mockImplementation(key => {
+        if (key === USER_PREFS_STORAGE_KEY) throw new DOMException('read denied', 'SecurityError')
+        return storage.getItem(key)
+      })
+      await sharePushLanguage(savedUiLanguage)
+      expect(stored.size).toBe(0)
+      getItem.mockImplementation(key => storage.getItem(key))
+      expect(savedUiLanguage()).toBe('en')
+      await sharePushLanguage(savedUiLanguage)
+      expect([...stored.values()]).toEqual(['en'])
+      window.localStorage.removeItem(USER_PREFS_STORAGE_KEY)
+      window.dispatchEvent(new StorageEvent('storage', { key: USER_PREFS_STORAGE_KEY }))
+      await vi.waitFor(() => expect(stored.size).toBe(0))
+    } finally {
+      access.mockRestore()
+      stop()
+      updateUserPrefs(previous)
+      dispose()
+    }
+  })
+
+  it('keeps the latest saved language if a different tab writes during a slow put without locks', async () => {
+    let saved: UiLang = 'ko'
+    let cached: string | null = null
+    const cache = {
+      match: async () => undefined,
+      put: async (_key: string, response: Response) => {
+        const language = await response.text()
+        saved = 'en'
+        cached = language
+      },
+    }
+    vi.stubGlobal('navigator', {})
+    vi.stubGlobal('caches', { open: async () => cache })
+    await sharePushLanguage(() => saved)
+    expect(cached).toBe('en')
   })
 
   it('keeps the active filter and read state when switching languages in the panel', async () => {

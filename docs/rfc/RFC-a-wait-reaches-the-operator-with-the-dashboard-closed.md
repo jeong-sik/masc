@@ -173,7 +173,7 @@ Keeper 가 질문을 하거나 승인을 기다리면, 지금은 두 곳에 알�
 ### 3.4 본문
 
 - 평문은 JSON 하나다: `{ "source", "path", "title", "body" }`.
-  - `source` 는 목록 이름이다(`approvals`, `asks`, `gate`, `planning`). 대시보드의 `WaitingSource` 와 같은 말을 쓴다.
+  - `source` 는 목록 이름이다(`approvals`, `asks`, `addon_asks`, `gate`, `planning`). 대시보드의 `WaitingSource` 와 같은 말을 쓴다.
   - `path` 는 `inbox_path item` 이다. `title`·`body` 는 데스크톱 알림과 같다.
 - [평문 한도](https://www.rfc-editor.org/rfc/rfc8291.html#section-4)는 JSON으로 쓴 뒤 3,993바이트다. 빈 `body`를 넣은 크기를 빼면 본문에 쓸 수 있는 양이 남는다.
   [JSON 이스케이프 규칙](https://www.rfc-editor.org/rfc/rfc8259.html#section-7)에 따라 따옴표와 줄바꿈은 원문보다 더 커진다.
@@ -190,6 +190,40 @@ Keeper 가 질문을 하거나 승인을 기다리면, 지금은 두 곳에 알�
 브라우저의 [`Intl.Segmenter`](https://tc39.es/ecma402/#sec-%intlsegmentsprototype%.containing)가 해당 칸을 포함한 글자의 첫 위치를 알려 준다.
 이 기능이 없는 브라우저에서는 코드 포인트까지만 보존한다.
 알림을 누를 때 열리는 주소와 서버의 전송 크기 한도는 바뀌지 않는다.
+
+#### 대시보드를 닫은 뒤의 알림 언어
+
+같은 서버에서 보낸 질문을 한 기기에서는 한국어로, 다른 기기에서는 영어로 안내할 수 있다.
+질문, Goal 제목, 설치에서 보낸 제목은 번역하지 않는다.
+대시보드와 서비스 워커는 같은 문구 함수에서 안내를 고른다.
+서버가 Mac에 직접 띄우는 알림은 별개다.
+
+- [앱의 메시지 키와 인수](https://firebase.google.com/docs/cloud-messaging/customize-messages/localize-messages)처럼
+  웹에서도 목록 이름으로 문구를 고른다. 영어 문장을 잘라 이름을 알아내지 않는다.
+  질문은 Keeper 이름, 설치의 질문은 개수, 승인은 Keeper와 도구 이름을 `labels`에 담는다.
+  Gate는 `queued`, `human_required`, `blocked` 중 한 단계만 더 담는다.
+  도구 인수와 승인 요청의 질문은 보내지 않는다. Goal은 목록 이름만 있으면 된다.
+- 원래 네 필드를 먼저 담는다. 본문을 더 잘라야 하면 `labels`를 넣지 않는다.
+  읽을 수 있는 원문과 클릭 주소는 표시 정보가 없거나 잘못되어도 그대로 남긴다.
+- [서비스 워커는 localStorage를 읽지 못한다](https://developer.mozilla.org/en-US/docs/Web/API/Service_Worker_API/Using_Service_Workers).
+  대시보드는 실제 저장한 언어 코드 `ko` 또는 `en`만 같은 출처의 전용 CacheStorage에 복사한다.
+  설정을 지우거나 읽기 권한을 잃으면 그 복사본을 지운다. 쓰기만 거절되면 마지막으로 저장한 값을 쓴다.
+  다른 기기와 공유하거나 구독에 붙이지 않는다.
+  캐시가 없거나 읽을 수 없으면 [브라우저 언어](https://developer.mozilla.org/en-US/docs/Web/API/WorkerNavigator/language)를 보고
+  지원하는 언어가 아니면 대시보드 기본값을 쓴다.
+- 저장된 설정은 [쓰기 순서를 잡은 뒤](https://developer.mozilla.org/en-US/docs/Web/API/Web_Locks_API) 다시 읽는다.
+  알림은 받은편지함 주소별로 순서를 잡은 다음 언어를 읽는다.
+  이전 단계의 느린 읽기가 뒤에 온 중단 안내를 지우지 않게 한다.
+  [알림의 언어](https://developer.mozilla.org/en-US/docs/Web/API/ServiceWorkerRegistration/showNotification)는 선택한 문구와 함께 지정한다.
+  표시할 때 쓰는 인수는 클릭 데이터에 넣지 않는다.
+
+빌드한 대시보드의 Chromium 시험은 [전체 브라우저](https://playwright.dev/docs/browsers#chromium-headless-shell)를 한 번 띄운다.
+[같은 워커를 비교한 실행](https://github.com/jeong-sik/masc/actions/runs/52243118231/job/161556946074)에서
+기본 셸은 푸시를 받았지만 알림 표시 권한을 거절했다.
+별도 컨텍스트에서 로컬 시험 주소에만 알림을 허용한다. 실제 권한을 확인하고 서비스 워커를 등록한다.
+언어를 바꾸고 대시보드 창을 닫은 뒤 [DevTools의 합성 푸시](https://github.com/ChromeDevTools/devtools-protocol/blob/master/pdl/domains/ServiceWorker.pdl)를 그 등록에 보낸다.
+화면을 다시 열기 전에 [표시한 알림](https://developer.mozilla.org/en-US/docs/Web/API/ServiceWorkerRegistration/getNotifications)의 언어, 본문과 주소를 확인한다.
+세 단계에서 비동기 조회가 끝난 뒤 그 결과를 확인한다. 실제 푸시 서비스와 기기 전달은 이 시험 범위 밖이다.
 
 ### 3.5 끝난 기다림
 

@@ -284,29 +284,85 @@ let push_question ~keeper_name prompt =
   Waiting.Question { ask_id = "ask-2"; keeper_name; prompts = [ prompt ] }
 ;;
 
+let receive ~dir item =
+  let requests, post = recording () in
+  teller ~dir post (Waiting.Began item);
+  match !requests with
+  | [ request ] ->
+    let text = decrypt request.body in
+    let size = String.length text in
+    Alcotest.(check bool) "fits one push" true (size <= Web_push_encryption.max_plaintext_bytes);
+    size, Yojson.Safe.from_string text
+  | sent -> Alcotest.failf "%d requests, expected one" (List.length sent)
+;;
+
+let test_display_arguments () =
+  in_dir
+  @@ fun ~env:(_ : Eio_unix.Stdenv.base) dir ->
+  let (_ : Web_push_subscription.t) = save ~dir () in
+  let check_notice item expected =
+    let _, json = receive ~dir item in
+    let notice = Waiting.notice item in
+    let field name = Yojson.Safe.Util.(to_string (member name json)) in
+    Alcotest.(check string) "same path" notice.path (field "path");
+    Alcotest.(check string) "same title" notice.title (field "title");
+    Alcotest.(check string) "same body" notice.body (field "body");
+    let labels = Yojson.Safe.Util.member "labels" json in
+    Alcotest.(check bool) "only the display arguments" true (Yojson.Safe.equal expected labels)
+  in
+  check_notice question (`Assoc [ "keeper", `String "keeper-a" ]);
+  check_notice
+    (Waiting.Installation_question { declaration_id = "test"; ask_id = "two"; title = "회의"; count = 2 })
+    (`Assoc [ "count", `Int 2 ]);
+  let approval_id = "held" and keeper_name = "윤" and tool_name = "publish" in
+  let tool = [ "keeper", `String keeper_name; "tool", `String tool_name ] in
+  check_notice (Waiting.Held_tool_call { approval_id; keeper_name; tool_name }) (`Assoc tool);
+  List.iter
+    (fun (reason, phase) ->
+      check_notice (Waiting.Gate_request { approval_id; keeper_name; tool_name; reason })
+        (`Assoc (("phase", `String phase) :: tool)))
+    [ Masc.Keeper_gate_person.Queued, "queued"
+    ; Masc.Keeper_gate_person.Human_required, "human_required"
+    ; Masc.Keeper_gate_person.Blocked, "blocked"
+    ];
+  check_notice (Waiting.Goal_confirmation { goal_id = "goal"; title = "요약" }) `Null
+;;
+
+let test_labels_do_not_displace_the_question () =
+  in_dir
+  @@ fun ~env:(_ : Eio_unix.Stdenv.base) dir ->
+  let (_ : Web_push_subscription.t) = save ~dir () in
+  let send prompt = receive ~dir (push_question ~keeper_name:"keeper-a" prompt) in
+  let size, empty = send "" in
+  let labels json = Yojson.Safe.Util.member "labels" json in
+  let room = Web_push_encryption.max_plaintext_bytes - size in
+  let prompt = String.make (room - String.length "한") 'a' ^ "한" in
+  let full, exact = send prompt in
+  Alcotest.(check int) "fits exactly with labels" Web_push_encryption.max_plaintext_bytes full;
+  Alcotest.(check bool) "labels fit" true (Yojson.Safe.equal (labels empty) (labels exact));
+  let longer = prompt ^ "b" in
+  let _, plain = send longer in
+  Alcotest.(check bool) "no room for labels" true (Yojson.Safe.equal `Null (labels plain));
+  Alcotest.(check bool) "keep every character" true
+    (String.equal longer Yojson.Safe.Util.(to_string (member "body" plain)))
+;;
+
 let with_body_budget run_case =
   in_dir
   @@ fun ~env:(_ : Eio_unix.Stdenv.base) dir ->
   let (_ : Web_push_subscription.t) = save ~dir () in
   let send prompt =
-    let item = push_question ~keeper_name:"keeper-a" prompt in
-    let requests, post = recording () in
-    teller ~dir post (Waiting.Began item);
-    match !requests with
-    | [ request ] ->
-      let text = decrypt request.body in
-      let size = String.length text in
-      Alcotest.(check bool) "fits one push" true (size <= Web_push_encryption.max_plaintext_bytes);
-      let json = Yojson.Safe.from_string text in
-      let field name = Yojson.Safe.Util.(to_string (member name json)) in
-      Alcotest.(check string) "source" "asks" (field "source");
-      Alcotest.(check string) "path" "/work/inbox/ask-2" (field "path");
-      Alcotest.(check string) "title" "Question from keeper-a" (field "title");
-      size, field "body"
-    | sent -> Alcotest.failf "%d requests, expected one" (List.length sent)
+    let _, json = receive ~dir (push_question ~keeper_name:"keeper-a" prompt) in
+    let field name = Yojson.Safe.Util.(to_string (member name json)) in
+    Alcotest.(check string) "source" "asks" (field "source");
+    Alcotest.(check string) "path" "/work/inbox/ask-2" (field "path");
+    Alcotest.(check string) "title" "Question from keeper-a" (field "title");
+    json, field "body"
   in
-  let overhead, empty = send "" in
+  let empty_notice, empty = send "" in
   Alcotest.(check string) "empty" "" empty;
+  let required = List.remove_assoc "labels" (Yojson.Safe.Util.to_assoc empty_notice) in
+  let overhead = String.length (Yojson.Safe.to_string (`Assoc required)) in
   let expect label prompt expected =
     let _, body = send prompt in
     Alcotest.(check bool) (label ^ " is valid UTF-8") true (String.is_valid_utf_8 body);
@@ -389,6 +445,9 @@ let () =
             test_a_long_body_is_cut_on_a_character
         ; Alcotest.test_case "escaped text fills the available space" `Quick test_json_escapes
         ; Alcotest.test_case "unusable notices are refused" `Quick test_unusable_notice
+        ; Alcotest.test_case "each wait carries only its display arguments" `Quick test_display_arguments
+        ; Alcotest.test_case "labels never displace the question" `Quick
+            test_labels_do_not_displace_the_question
         ] )
     ; ( "http"
       , [ Alcotest.test_case "a local endpoint is never connected" `Quick

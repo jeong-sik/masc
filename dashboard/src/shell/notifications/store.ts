@@ -32,11 +32,15 @@ export const unreadNotificationCount = computed<number>(
   () => items.value.filter((item) => !item.read).length,
 )
 
-let isPanelOpen: () => boolean = () => false
+type Listed = (kind: ShellNotificationKind) => boolean
+let listed: Listed | null = null
 
-/** An event that arrives while the panel is on screen has been seen. */
-export function setNotificationPanelOpenPredicate(predicate: () => boolean): void {
-  isPanelOpen = predicate
+/** The mounted panel owns the filter. Opening the overlay alone displays no rows. */
+export function observeNotificationPanel(shows: Listed): () => void {
+  listed = shows
+  return () => {
+    if (listed === shows) listed = null
+  }
 }
 
 /**
@@ -47,12 +51,11 @@ export function addShellNotifications(seeds: readonly ShellNotificationSeed[]): 
   if (seeds.length === 0) return []
   const known = new Set<string>()
   for (const item of items.peek()) known.add(item.id)
-  const panelOpen = isPanelOpen()
   const fresh: StoredNotification[] = []
   for (const seed of seeds) {
     if (known.has(seed.id)) continue
     known.add(seed.id)
-    fresh.push({ ...seed, read: panelOpen })
+    fresh.push({ ...seed, read: listed !== null && listed(seed.kind) })
   }
   if (fresh.length === 0) return []
   const merged = [...items.peek(), ...fresh]

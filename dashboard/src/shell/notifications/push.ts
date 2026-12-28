@@ -16,11 +16,15 @@
  */
 
 import { signal } from '@preact/signals-react'
-import { authSession, canAccessAdmin, currentSessionEpoch, isEpochCurrent, resolveWorkspaceUrl } from '../../core/auth'
+import {
+  activeWorkspaceId, authSession, canAccessAdmin, canAccessMemberWorkspace,
+  currentSessionEpoch, isEpochCurrent, resolveWorkspaceUrl,
+} from '../../core/auth'
 import { randomUuid } from '../../lib/uuid'
 import { inBrowserOrder } from './browser-order'
 import type { ShellNotification } from './model'
 import { leadsWaitNotices } from './notice-lead'
+import { markShellNotificationRead } from './store'
 import {
   DASHBOARD_WORKER_SCOPE,
   WAIT_NOTICE_ICON,
@@ -73,26 +77,42 @@ export async function requestPushPermission(): Promise<PushPermission> {
 
 let openRoute: (href: string) => void = () => {}
 
+/** A credential refresh for the same account and workspace keeps the rows. */
+export function notificationScopeIdentity(): string {
+  const session = authSession.peek()
+  const account = 'accountId' in session ? session.accountId : session.kind
+  return `${activeWorkspaceId.peek()}\u0000${account}`
+}
+
 /** Where a click on a push lands. Set once by the shell installer. */
 export function setPushOpener(open: (href: string) => void): void {
   openRoute = open
 }
 
 /** Shows one push when permitted. False when it was not shown, for any reason. */
-export function showPushNotification(item: Pick<ShellNotification, 'id' | 'title' | 'body' | 'href'>): boolean {
+export function showPushNotification(item: Pick<ShellNotification, 'id' | 'kind' | 'title' | 'body' | 'href'>): boolean {
   if (pushPermission.peek() !== 'granted') return false
   const api = notificationApi()
   if (api === null) return false
   try {
+    const owner = notificationScopeIdentity()
+    const open = openRoute
     const shown = new api(item.title, {
       body: item.body,
       // One row per event: a re-observation replaces instead of stacking.
       tag: `masc.shell.notification:${item.id}`,
     })
     shown.onclick = () => {
-      globalThis.focus()
-      if (item.href !== null) openRoute(item.href)
-      shown.close()
+      try {
+        const session = authSession.peek()
+        if (open !== openRoute || owner !== notificationScopeIdentity() || !canAccessMemberWorkspace(session)) return
+        if (item.kind === 'runtime' && !canAccessAdmin(session)) return
+        globalThis.focus()
+        markShellNotificationRead(item.id)
+        if (item.href !== null) open(item.href)
+      } finally {
+        shown.close()
+      }
     }
     return true
   } catch {

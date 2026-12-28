@@ -8,11 +8,11 @@
  */
 
 import { html } from '../lib/html'
-import { type ReactElement, useState, type SyntheticEvent } from 'react'
+import { type ReactElement, useLayoutEffect, useState, type SyntheticEvent } from 'react'
 import { authSession, canAccessAdmin } from '../core/auth'
 import { currentUiLang, type BilingualCopy, type UiLang } from '../lib/copy'
 import { navigate } from '../routes/router'
-import { closeActiveOverlay } from './shell-state'
+import { activeOverlay, closeActiveOverlay } from './shell-state'
 import {
   SHELL_NOTIFICATION_KINDS,
   SHELL_NOTIFICATION_KIND_LABELS,
@@ -25,11 +25,16 @@ import { pushPermission, requestPushPermission, workspaceReceivesPush, type Push
 import {
   markAllShellNotificationsRead,
   markShellNotificationRead,
+  observeNotificationPanel,
   shellNotifications,
   unreadNotificationCount,
 } from './notifications/store'
 
 type NotificationFilter = 'all' | ShellNotificationKind
+
+function matchesFilter(filter: NotificationFilter, kind: ShellNotificationKind): boolean {
+  return filter === 'all' || filter === kind
+}
 
 const NOTICE_STATE: Record<Exclude<PushPermission, 'default'>, BilingualCopy> = {
   unsupported: {
@@ -65,7 +70,11 @@ export function NotificationsOverlayBody(): ReactElement {
 
   const counts = new Map<ShellNotificationKind, number>()
   for (const item of items) counts.set(item.kind, (counts.get(item.kind) ?? 0) + 1)
-  const shown = filter === 'all' ? items : items.filter((item) => item.kind === filter)
+  const shown = items.filter(item => matchesFilter(filter, item.kind))
+  useLayoutEffect(() => observeNotificationPanel(kind =>
+    activeOverlay.peek()?.kind === 'notifications' && document.visibilityState === 'visible'
+    && matchesFilter(filter, kind),
+  ), [filter])
 
   const open = (item: ShellNotification): void => {
     markShellNotificationRead(item.id)

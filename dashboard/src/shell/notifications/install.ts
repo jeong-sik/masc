@@ -12,11 +12,9 @@ import { activeWorkspaceId, authSession, canAccessAdmin, canAccessMemberWorkspac
 import { extractObserverTopics, subscribeObserverFrames } from '../../core/observer'
 import type { FetchReason } from '../../core/resource-cache'
 import { navigate } from '../../routes/router'
-import { activeOverlay } from '../shell-state'
-import { listenForWorkerOpens, setPushOpener, syncPushPermission, workspaceReceivesPush } from './push'
-import {
-  clearShellNotifications, setNotificationPanelOpenPredicate,
-} from './store'
+import { activeOverlay, closeActiveOverlay } from '../shell-state'
+import { listenForWorkerOpens, notificationScopeIdentity, setPushOpener, syncPushPermission, workspaceReceivesPush } from './push'
+import { clearShellNotifications } from './store'
 import { leadWaitNotices } from './notice-lead'
 import { watchWaitingNotifications } from './waiting'
 import { forgetDroppedSubscription } from './web-push-device'
@@ -84,17 +82,10 @@ export function refreshShellNotifications(
     .catch(() => undefined)
 }
 
-/** Whose data the rows describe: the account and the workspace together. */
-function notificationScopeIdentity(): string {
-  const session = authSession.peek()
-  const account = 'accountId' in session ? session.accountId : session.kind
-  return `${activeWorkspaceId.peek()}\u0000${account}`
-}
-
 export function installShellNotifications(): () => void {
-  setNotificationPanelOpenPredicate(() => activeOverlay.peek()?.kind === 'notifications')
   setPushOpener((href) => {
     navigate(href)
+    if (activeOverlay.peek()?.kind === 'notifications') closeActiveOverlay()
   })
   const stopWorkerOpens = listenForWorkerOpens()
   const stopLead = leadWaitNotices()
@@ -187,12 +178,10 @@ export function installShellNotifications(): () => void {
     if (debounce !== null) clearTimeout(debounce)
     pendingFeeds.clear()
     clearInterval(interval)
-    setNotificationPanelOpenPredicate(() => false)
     setPushOpener(() => {})
   }
 }
 
 export function resetShellNotificationsForTests(): void {
-  setNotificationPanelOpenPredicate(() => false)
   setPushOpener(() => {})
 }

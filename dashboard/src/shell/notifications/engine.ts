@@ -85,8 +85,7 @@ export async function refreshNotifications(
     if (schedules !== null) seeds.push(...differ.ingestSchedules(schedules.rows, observedAt, schedules.complete))
     if (runtime !== null) seeds.push(...differ.ingestRuntimeAlerts(runtime, observedAt))
     const fresh = addShellNotifications(seeds)
-    // A push is for what arrived unseen; an event that landed while the panel
-    // was on screen was already seen there.
+    // A filtered-out row still needs its browser notification.
     for (const item of fresh) {
       if (!item.read) showPushNotification(item)
     }

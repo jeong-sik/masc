@@ -42,6 +42,7 @@
   masc.shared_types
   masc.time_codec
   unix
+  uucp
   yojson
   masc.json_encode
   masc.result_list)

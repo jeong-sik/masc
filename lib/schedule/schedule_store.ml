@@ -1552,6 +1552,10 @@ let append_note ?expected_instance_id config ~schedule_id ~author_id ~author_kin
     | None -> Error Schedule_not_found
     | Some request ->
       let* () = check_expected_instance expected_instance_id request in
+      let* body =
+        Schedule_domain.note_body_for_publication ~author_id ~body
+        |> Result.map_error (fun message -> Persistence_failed message)
+      in
       let* notes_idx = notes_for_mutation config in
       mark_attempted ();
       let next_numeric_id = max (state.version + 1) (notes_idx.max_numeric_id + 1) in

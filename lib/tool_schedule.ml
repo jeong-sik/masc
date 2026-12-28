@@ -2019,7 +2019,11 @@ let handle_note_add ~keeper_caller ~tool_name ~start_time ctx args =
       caller_actor ctx
         ~instead:"call with an agent name or a credential that names one"
     in
-    Ok (schedule_id, body, author)
+    let* stored =
+      plain (Schedule_domain.note_body_for_publication ~author_id:author.id ~body)
+    in
+    if String.equal body stored then Ok (schedule_id, body, author)
+    else Error (Refusal "schedule note body contains characters that cannot be recorded unchanged")
   with
   | Error refusal -> refusal_result ~tool_name ~start_time refusal
   | Ok (schedule_id, body, author) ->

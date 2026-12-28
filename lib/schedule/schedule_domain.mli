@@ -146,6 +146,10 @@ type schedule_note =
   ; body : string
   }
 
+val note_body_for_publication : author_id:string -> body:string -> (string, string) result
+(** The body as the ledger would store it. Refuse a changed author or a
+    blank author or body before appending. Reading existing notes is separate. *)
+
 val schedule_note_to_yojson : schedule_note -> Yojson.Safe.t
 
 val schedule_note_of_yojson : Yojson.Safe.t -> (schedule_note, string) result

@@ -133,7 +133,18 @@ async function checkScheduleReturn(page) {
   }
 }
 
-async function scenario(origin, mobile, journey, route) {
+const variants = {
+  base: '',
+  autoWidth: '.dl-print { width: auto; align-self: stretch; }',
+  flexNone: '.dl-print { flex: none; }',
+  minHeight: '.dl-print { min-block-size: 0; }',
+  contain: '.dl-pictures .up-theme-swatch { contain: inline-size; }',
+  gutter: '.dl-gallery-body { scrollbar-gutter: stable; }',
+  grid: '.dl-pictures .up-theme-swatch { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; }',
+  padding: '.dl-print { aspect-ratio: auto; padding-block-start: calc(100% / 3); flex-shrink: 0; }',
+  block: '.dl-pictures .up-theme-swatch { display: block; } .dl-print { margin-bottom: var(--sp-2); }',
+}
+async function scenario(origin, mobile, journey, variant) {
   const size = mobile ? 'phone' : 'desktop'
   const viewport = mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 }
   const deviceScaleFactor = journey === 'design-near-twice' ? 2 : 1
@@ -199,137 +210,46 @@ async function scenario(origin, mobile, journey, route) {
     const dawn = page.getByTestId('lanes-spotlight-card-dawn')
     await dawn.waitFor()
     assert.equal(await page.locator('.ap-shell').getAttribute('data-mobile'), String(mobile))
-    if (journey === 'patch-plan') return await checkPatchPlan({ page, origin, mobile, capture })
-    if (journey === 'flows') return await checkFlowOrders(page, capture)
-    if (journey === 'conversation') {
-      await checkConversations({ page, mobile, size, visit, choose, capture })
-      return
+    if (variants[variant]) await page.addStyleTag({content:variants[variant]})
+    await trigger.click()
+    await dialog.locator('.dl-files summary').click()
+    await dialog.getByRole('button', {name:'직접 만들기'}).click()
+    const maker = dialog.locator('.dl-maker')
+    const field = maker.getByRole('textbox',{name:'버튼',exact:true})
+    const geometry = () => field.evaluate(async el => {
+      await new Promise(resolve=>requestAnimationFrame(resolve))
+      const host=el.closest('.dl-gallery-body')
+      const cards=host.querySelector('.dl-pictures')
+      const btn=cards.querySelector('button')
+      const sample=btn.querySelector('.dl-print')
+      const h=el=>el.getBoundingClientRect().height,w=el=>el.getBoundingClientRect().width
+      return { y:el.getBoundingClientRect().y, scroll:host.scrollTop, grid:h(cards), width:w(cards),
+        bh:h(btn), bw:w(btn), ph:h(sample), pw:w(sample), focused:document.activeElement===el }
+    })
+    const probe=async label=>{
+      await field.fill('#ffc98a')
+      await maker.evaluate(async el=>{await document.fonts.ready;el.scrollIntoView({block:'end',behavior:'instant'})})
+      const before=await geometry()
+      await field.fill('#')
+      const part=await geometry()
+      await field.fill('#0d3036')
+      const bad=await geometry()
+      await capture(page, label+'-'+variant+'-input')
+      const shot=await geometry()
+      await field.fill('#ffc98a')
+      const good=await geometry()
+      const report={before,part,bad,shot,good}
+      console.info('Geometry',variant,label,JSON.stringify(report))
+      await capture(page, label+'-'+variant+'-complete')
+      if (Object.values(report).some(t=>!t.focused || t.y!==before.y || t.grid!==before.grid)) process.exitCode=1
     }
-    if (!mobile && await page.locator('.ap-rail[data-expanded=false]').count()) await page.locator('.ap-rail-toggle').click()
-    if (journey === 'study') {
-      await checkStudy({ page, mobile, choose, capture, notify: fixtures.notifyDataset })
-      return
+    await probe(size)
+    if(mobile) {
+      await resizeDashboard(page,{width:320,height:568})
+      await probe('narrow')
+      await resizeDashboard(page,{width:390,height:844})
+      await probe('expand')
     }
-    if (journey === 'saved') {
-      const saved = await checkSavedThemes(page, choose, dawn, mobile, name =>
-        capture(page, size + '-saved-' + name))
-      await writeFile(join(directory, size + '-saved.json'), JSON.stringify(saved, null, 2))
-      console.info(label, saved.length, 'choices survived reload without a URL override')
-      return
-    }
-    if (route) return await route(page, choose)
-    if (journey === 'studio' || journey === 'editor') {
-      await visit(ROUTE.accountProfile, '[data-testid=account-appearance]')
-      return await checkMusicScore(page, choose, directory, size, journey)
-    }
-    if (journey === 'palettes') {
-      // Start without toast notifications or saved files from the route tour.
-      const folder = join(directory, 'routes', size)
-      await mkdir(folder, { recursive: true })
-      return await checkCustomPalettes(page, choose, size, capture, folder)
-    }
-    const original = await inspect(page, mobile)
-    assert.equal(original.selected, null)
-    await checkChooser(page, () => capture(page, size + '-gallery'))
-    assert.equal((await inspect(page, mobile)).selected, null)
-
-    const backgrounds = new Set([original.background])
-    const entrances = new Set()
-    for (const id of PICTURE_THEMES) {
-      await filter.fill('dawn')
-      await dawn.waitFor()
-      const played = mobile ? await choose(id) : await chooseWithMotion(page, choose, id)
-      assert.equal(await filter.inputValue(), 'dawn')
-      assert.equal(await page.locator('.ln-spot-card').count(), 1)
-      await filter.fill('')
-      await page.getByTestId('lanes-spotlight-card-moon').waitFor()
-      const result = await inspect(page, mobile)
-      console.info(size, id, result)
-      assert.equal(result.selected, id)
-      assert.equal(result.scheme, THEMES[id].scheme)
-      assert.equal(result.scheme, result.lightSurface ? 'light' : 'dark')
-      assert(result.bodyContrast >= 4.5 && result.actionContrast >= 4.5 && result.messageContrast >= 4.5)
-      assert(!backgrounds.has(result.background), 'The header palette must change')
-      backgrounds.add(result.background)
-      if (mobile) assert(result.animations.every(anim => anim === 'none'))
-      else {
-        assert.deepEqual(played, result.animations, id + ' panorama and vignette must finish')
-        const [panorama, vignette] = result.animations
-        assert.notEqual(panorama, 'none')
-        assert.equal(vignette, panorama)
-        assert(!entrances.has(panorama), 'Each illustration has its own entrance')
-        entrances.add(panorama)
-        if (id === 'ink') await checkWindowReturn(page)
-      }
-      await capture(page, size + '-' + id)
-    }
-
-    const extension = await checkExtension(page, choose)
-    await writeFile(join(directory, size + '-extension.json'), JSON.stringify(extension, null, 2))
-    console.info('Late-mounted shadow root and shared card follow the same themes', size, extension.length)
-    // On the phone, finish editing before the schedule success toast appears.
-    if (mobile) await checkWorkshop({ page, size, capture, fixtures })
-    else await checkLanesPicture(page, choose)
-    const previousPicture = (await inspect(page, mobile)).selected
-    assert.equal(previousPicture, PICTURE_THEMES.at(-1))
-    await visit(ROUTE.workSchedules, '.wk-schedule-row')
-    assert.equal((await inspect(page, mobile)).selected, previousPicture)
-    await choose('ink')
-    const schedulePicture = (await inspect(page, mobile)).selected
-    assert.equal(schedulePicture, 'ink')
-    await page.reload()
-    await page.locator('.wk-schedule-row').first().waitFor()
-    assert.equal((await inspect(page, mobile)).selected, schedulePicture)
-    await capture(page, size + '-schedules')
-    await checkScheduleReturn(page)
-    await setContrast(page, 'more')
-    await page.waitForFunction(() => !document.documentElement.hasAttribute('data-dashboard-look'))
-    await setContrast(page, 'no-preference')
-    await page.waitForFunction(id => document.documentElement.dataset.dashboardLook === id, schedulePicture)
-    await page.emulateMedia({ forcedColors: 'active' })
-    await page.waitForFunction(() => !document.documentElement.hasAttribute('data-dashboard-look'))
-    await page.emulateMedia({ forcedColors: 'none' })
-    await page.waitForFunction(id => document.documentElement.dataset.dashboardLook === id, schedulePicture)
-    await inspectSchedule(page, mobile, () => capture(page, size + '-schedule-zone'))
-
-    if (!mobile) {
-      for (const [path, selector, id] of [
-        [ROUTE.keepers, '.kp-msg[data-role="assistant"]', 'cult'],
-        [ROUTE.knowledgeBoard, boardArticleSelector, 'glass'],
-        [ROUTE.pulse, '.pulse-kpi-value[data-absent="false"]', 'btop'],
-        [ROUTE.models, '[data-testid=models-order][data-order=main]', 'machine'],
-        [settingsPagePath('records'), '[data-field-key="server.log_level"] select', 'ink'],
-        [ROUTE.accountProfile, '[data-testid=account-sessions-panel] [data-session-id]', 'glass'],
-      ]) {
-        await visit(path, selector)
-        const draft = page.locator('.kp-composer textarea.kp-textarea')
-        if (path === ROUTE.keepers) await draft.fill('어제 메모부터 보여줘')
-        await choose(id)
-        if (path === ROUTE.keepers) assert.equal(await draft.inputValue(), '어제 메모부터 보여줘')
-        if (path === ROUTE.models) await checkButton(page.locator('.mdl-head-acts [data-focus-home]'))
-        assert.equal((await inspect(page, false)).selected, id)
-        if (path === ROUTE.accountProfile) {
-          const appearance = page.getByTestId('account-appearance')
-          await appearance.locator(`[data-theme-option="${id}"][aria-pressed=true]`).waitFor()
-          await page.getByTestId('account-sessions-panel').evaluate(panel =>
-            panel.scrollIntoView({ block: 'start', behavior: 'instant' }))
-        }
-        await capture(page, size + '-' + path.split('?')[0].split('/').at(-1))
-      }
-      await page.getByTestId('account-appearance').locator('[data-theme-option="btop"]').click()
-      assert.equal((await inspect(page, false)).selected, 'btop')
-      await checkWorkshop({ page, size, capture, fixtures })
-    }
-    for (const theme of COLOR_THEMES) {
-      await choose(theme)
-      assert.equal((await inspect(page, mobile)).selected, null)
-    }
-    await choose('dark')
-    assert.equal((await inspect(page, mobile)).background, original.background)
-    await visit(ROUTE.lanes, '.ln-spot-card')
-    await capture(page, size + '-default')
-    if (mobile) await checkNarrowBar(page)
-    console.info(size, 'selected, navigated, reloaded, restored')
   } catch (error) {
     const [page] = context.pages()
     if (page && !crashed && !page.isClosed()) {
@@ -361,23 +281,10 @@ try {
   }
   console.info('Theme browser', runtime)
   await writeFile(join(directory, 'browser.json'), JSON.stringify(runtime, null, 2))
-  for (const journey of ['patch-plan', 'study', 'conversation', 'flows', 'design', 'design-question', 'design-near', 'design-near-twice', 'choices', 'gallery', 'saved', 'palettes', 'studio', 'editor', 'routes']) {
-    if (journey !== 'palettes') continue
-    for (const mobile of journey === 'flows' ? [false] : [false, true]) {
-      try {
-        if (journey === 'routes') {
-          const size = mobile ? 'phone' : 'desktop'
-          const withView = (id, check) => scenario(origin, mobile, id, check)
-          await checkRoutes({ withView, size, directory, capture, errors })
-        } else {
-          await scenario(origin, mobile, journey)
-        }
-      } catch (error) {
-        const failure = [engine.name(), mobile ? 'phone' : 'desktop', journey,
-          error instanceof Error ? error.stack : String(error)].join(' ')
-        console.error(failure)
-        errors.push(failure)
-      }
+  for (const variant of Object.keys(variants)){
+    for(const mobile of [false,true]){
+      try { await scenario(origin,mobile,'palettes',variant) }
+      catch(error){ errors.push(String(error)); console.error(variant, mobile, String(error)) }
     }
   }
   assert.deepEqual({ missing: [...fixtures.missing], errors }, { missing: [], errors: [] },

@@ -11,6 +11,10 @@ val read : 'a t -> string -> Yojson.Safe.t -> ('a, string) result
 val told : string -> 'a t -> 'a t
 (** With these words about it in its schema. *)
 
+val marked : string * Yojson.Safe.t -> 'a t -> 'a t
+(** With this member in its schema, for whoever passes the value on. Nothing is
+    checked by it. *)
+
 val text : string t
 (** Not blank, and UTF-8. *)
 

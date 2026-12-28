@@ -14,10 +14,16 @@ let house ?(from = "page") given =
 let a_page = "text", string page
 let a_file = "file", string "house.css"
 
+(* What masc keeps of these bytes: as the call names it, and as it comes along. *)
+let a_stored bytes = "artifact", string (Bytes.name bytes)
+let along bytes = [ Bytes.name bytes, bytes ]
+
+let more_than_a_page_may_have = String.make (1024 * 1024 + 1) 'a'
+
 let drafts run = ok (Store.read run.kit.store (fun db -> Drafts.of_design db "house"))
 let made run = List.map (fun (draft : Drafts.t) -> draft.n) (drafts run)
 let lifts run = List.length (List.filter (fun asked -> String.equal asked.ask "lift") run.played.heard)
-let imports run arguments = does run "design_import" arguments
+let imports ?files run arguments = does ?files run "design_import" arguments
 
 let a_page_becomes_a_draft ~sw folder =
   let run = start ~sw folder in
@@ -58,10 +64,20 @@ let a_file_is_what_is_in_it ~sw folder =
   import ":root { --paper: #eee }";
   numbers "another text is another one" [ 2; 1 ] (made run)
 
+let a_stored_file_comes_with_the_call ~sw folder =
+  let run = start ~sw folder in
+  let import () = ignore (imports run ~files:(along page) (house [ a_stored page ]) : told) in
+  import ();
+  has (does run "design_read" [ "of", string "house/1"; "what", string "page" ]).text page;
+  import ();
+  numbers "the same call is the same draft" [ 1 ] (made run)
+
 let a_picture_makes_no_draft ~sw folder =
   let run, hands_over = with_a_shared_folder ~sw folder in
+  let tells ?files given = has (imports ?files run (house ~from:"picture" [ given ])).text "For paper: #f3ead9" in
   hands_over "points";
-  has (imports run (house ~from:"picture" [ a_file ])).text "For paper: #f3ead9";
+  tells a_file;
+  tells ~files:(along more_than_a_page_may_have) (a_stored more_than_a_page_may_have);
   is "a text is none" true (call run "design_import" (house ~from:"picture" [ a_page ])).refused;
   numbers "nothing is kept" [] (made run)
 
@@ -79,13 +95,16 @@ let a_slow_one_is_read_once ~sw folder =
 
 let a_refusal_keeps_nothing ~sw folder =
   let run = start ~sw folder in
-  let refused what given =
-    is what true (call run "design_import" (house given)).refused;
+  let refused ?files what given =
+    is what true (call ?files run "design_import" (house given)).refused;
     numbers "nothing is kept" [] (made run) in
   refused "neither a text nor a file" [];
   refused "both of them" [ a_page; a_file ];
+  refused "a text and a stored file" [ a_page; a_stored page ];
+  refused "a stored file that masc did not send along" [ a_stored page ];
   refused "a file, and no folder is shared" [ a_file ];
-  refused "more than the engine can hand back" [ "text", string (String.make (1024 * 1024 + 1) 'a') ];
+  refused "more than the engine can hand back" [ "text", string more_than_a_page_may_have ];
+  refused "a stored one that has more" ~files:(along more_than_a_page_may_have) [ a_stored more_than_a_page_may_have ];
   let knows = run.played.reply in
   run.played.reply <- (fun asked -> if String.equal asked.ask "lift" then Refuses "unreadable" else knows asked);
   refused "what the engine cannot read" [ a_page ];
@@ -101,6 +120,7 @@ let () =
       test "becomes a draft" a_page_becomes_a_draft;
       test "can come without a page" a_foundation_comes_without_a_page;
       test "is known by what is in the file" a_file_is_what_is_in_it;
+      test "comes out of a file that masc keeps" a_stored_file_comes_with_the_call;
       test "gives colours alone when it is a picture" a_picture_makes_no_draft;
       test "is read once" a_slow_one_is_read_once;
       test "is not kept when it is refused" a_refusal_keeps_nothing ] ]

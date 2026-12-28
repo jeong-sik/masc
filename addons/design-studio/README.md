@@ -94,7 +94,13 @@ meanwhile waits for one of them at most.
 
 A change to a screen that exists begins with its page. It becomes the first
 draft, and what is to be otherwise is an edit of it. `design_import` takes the
-text itself, or a file of the shared folder, of 1 MiB at most:
+text itself, a file that masc keeps, or a file of the shared folder, of 1 MiB at
+most. masc keeps finished downloads, long tool results, what a Keeper exported
+from its workspace, and attachments. The Keeper names one by its SHA-256 or its
+id, and masc hands it over. masc itself refuses only what has more than 32 MiB,
+so that a picture can come this way. It does so before anybody is asked for an
+approval, and Design Studio refuses a page that is too large afterwards. `from`
+says what it is:
 
 | `from` | What it is |
 | --- | --- |
@@ -103,7 +109,7 @@ text itself, or a file of the shared folder, of 1 MiB at most:
 | `tokens` | Design tokens as JSON. |
 | `tailwind` | A style sheet with a `@theme`, as Tailwind 4 has it. |
 | `design.md` | A `DESIGN.md`. |
-| `picture` | A photograph or a poster. It comes as a file, and can be larger. |
+| `picture` | A photograph or a poster. It comes as a file, and can have more than 1 MiB. |
 
 Its colours, letters and sizes become lines of a foundation. A page comes along,
 with these names in the place of its values. It is drawn with them and held

@@ -11,7 +11,7 @@ spoil what is there.
 | Step | Call |
 |---|---|
 | See how to write, and your designs | `design_read` without arguments |
-| Begin a change to a screen that exists | `design_import` with `design`, `brief`, `from`, and `text` or `file` |
+| Begin a change to a screen that exists | `design_import` with `design`, `brief`, `from`, and `artifact` or `text` |
 | First drawing of a design | `design_draw` with `design`, `brief`, `foundation`, `page` |
 | A foundation before there is a page | `design_draw` without `page`; see `references/foundation.md` |
 | Every change after that | `design_edit`; it answers with the measured difference |
@@ -27,7 +27,8 @@ know the screen that they use, and see at once when whoever drew the new one nev
    at the screenshot that came with the request. Take it as full as it is on an ordinary day. With no rows in it,
    a list is the same in every draft, and nobody can say which one reads better.
 2. If you cannot get at it, because there is no address, it wants a sign-in or you have no browser, say so
-   before you draw, and ask for the page as a file or for a screenshot. Do not make up what you could not see.
+   before you draw, and ask for the address, the sign-in or a screenshot. An HTML file cannot be attached to a
+   chat. Do not make up what you could not see.
 3. Bring its page in: `design_import` with `"from": "page"`. The draft that comes of it is the screen as it is,
    and its colours, letters and sizes have names in a foundation. Hold its picture against the screen, and read
    what did not come along. The next family of its list draws for a font that does not come by its name, such as
@@ -36,7 +37,11 @@ know the screen that they use, and see at once when whoever drew the new one nev
 4. Go on from that draft with `design_edit`: what nobody asked you to change stays. Put it before the person
    together with the new ones, so that they see what they would give up.
 
-`design_import` takes the whole `text`, or a `file` in the shared folder, of 1 MiB at most:
+`design_import` takes one of three: as `artifact`, the `sha256` of a file that masc keeps, such as a finished download,
+or the id of an attachment; the whole `text`; or a `file` in the shared folder. Do not write out as `text` what is a
+file already: `keeper_artifact_transfer` with `export` gives you the `artifact` of one in your workspace. It can have
+1 MiB, and a picture 32 MiB. Look at the size of a page first, since a larger one is refused only after somebody has
+approved the call. `from` says what it is:
 
 | `from` | What it is |
 |---|---|
@@ -45,7 +50,7 @@ know the screen that they use, and see at once when whoever drew the new one nev
 | `tokens` | Design tokens as JSON |
 | `tailwind` | A style sheet with a `@theme` |
 | `design.md` | A `DESIGN.md` |
-| `picture` | A photograph, a poster or a screenshot, as a `file`, which can be larger. No draft comes of it: the answer tells the colours that could be paper, ink and accent |
+| `picture` | A photograph, a poster or a screenshot, as an `artifact` or a `file`. No draft comes of it: the answer tells the colours that could be paper, ink and accent |
 
 Take a page as it stands after its scripts. `masc_browser_read` with `mode` `html` gives you that, and leaves out
 the rules of linked style sheets. JavaScript on the page reads those from `document.styleSheets`: `evaluate` in a

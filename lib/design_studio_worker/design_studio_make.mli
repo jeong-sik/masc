@@ -12,6 +12,9 @@ type 'a sent := 'a * (string * Yojson.Safe.t) list
 val draw : Kit.t -> keeper:string -> Tools.draw sent -> (Reply.answer, Reply.refusal) result
 val edit : Kit.t -> keeper:string -> Tools.edit sent -> (Reply.answer, Reply.refusal) result
 
-val import : Kit.t -> keeper:string -> Tools.import sent -> (Reply.answer, Reply.refusal) result
+val import :
+  Kit.t -> keeper:string -> files:(string * Lane_addon_call_context.file) list -> Tools.import sent ->
+  (Reply.answer, Reply.refusal) result
 (** A draft out of something that was made elsewhere. What did not come along is
-    kept with it. Where that had no page, the draft holds a foundation alone. *)
+    kept with it. Where that had no page, the draft holds a foundation alone.
+    [files] as in {!Design_studio_shared.handed_over}. *)

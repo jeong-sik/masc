@@ -75,9 +75,12 @@ type show =
 
 type release = { draft : at_draft; note : string }
 
-type given =
-  | Written_here of string
-  | In_file of string  (** Of the shared folder. *)
+(** A file that is there already. *)
+type a_file =
+  | Stored of string  (** What masc calls it. Its bytes come with the call. *)
+  | In_folder of string  (** Its path in the shared folder. *)
+
+type given = Written_here of string | A_file of a_file
 
 (** Something that was made elsewhere. *)
 type import = {
@@ -100,7 +103,7 @@ type asked =
   | Show of show
   | Release of release
   | Import of import * (string * Yojson.Safe.t) list
-  | Colours of { design : string; file : string }  (** Of a picture, for whoever begins this design. *)
+  | Colours of { design : string; picture : a_file }  (** For whoever begins this design. *)
 
 val what_text : what -> string
 

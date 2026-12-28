@@ -238,6 +238,21 @@ let test_a_mark_this_host_does_not_know () =
   (* No mark can stand on it, and no turn can offer the tool. *)
   check bool "an argument that is no schema" false (starts (`String "string"))
 
+let test_the_import_of_design_studio () =
+  let open Design_studio_worker in
+  let exported = List.map (fun (export : Exports.t) -> export.name) Exports.all in
+  let marked (tool : Mcp_protocol.Mcp_types.tool) =
+    match Lane_addon_tool_hooks.prepare ~hooks:[ Lane_addon_types.Validate_input ] tool with
+    | Ok hooks ->
+      List.map (fun (mark : Lane_addon_stored_file.mark) -> tool.name, mark.property)
+        (Lane_addon_tool_hooks.stored_files hooks)
+    | Error why -> fail why
+  in
+  check (list (pair string string)) "this host reads the tools of the package that it carries"
+    [ "design_import", "artifact" ]
+    (List.filter (fun (tool : Mcp_protocol.Mcp_types.tool) -> List.mem tool.name exported) Ports.all
+     |> List.concat_map marked)
+
 let () =
   run "A stored file as an argument of an Add-on"
     [ "host",
@@ -247,5 +262,6 @@ let () =
       ; test_case "a file over the bound goes nowhere" `Quick test_a_file_over_the_bound
       ; test_case "a package without a mark" `Quick test_a_package_without_a_mark
       ; test_case "a mark that this host does not know" `Quick test_a_mark_this_host_does_not_know
+      ; test_case "Design Studio marks the file of an import" `Quick test_the_import_of_design_studio
       ]
     ]

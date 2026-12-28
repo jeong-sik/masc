@@ -63,10 +63,31 @@ let of_json json =
 let schema_keys = ["type"; "properties"; "required"; "additionalProperties"; "items";
   "enum"; "const"; "description"; "title"; "oneOf"] @ Tool_input_bounds.keyword_names
 type object_policy = Closed_objects | Declared_objects
-let rec schema_node ~object_policy schema =
+type stored_file_scope = Disallowed | Root_container | In_member
+let validate_stored_file_marker ~stored_file_scope ~kind fields =
+  match List.assoc_opt Lane_addon_call_context.stored_file_marker fields, stored_file_scope with
+  | None, (Disallowed | Root_container | In_member) -> Ok ()
+  | Some (_ : Yojson.Safe.t), (Disallowed | Root_container) ->
+      Error (Printf.sprintf "action schema declares an unsupported JSON Schema keyword %S"
+        Lane_addon_call_context.stored_file_marker)
+  | Some value, In_member ->
+      (match kind, value with
+       | "string", `Assoc [ "max_bytes", `Int max_bytes ]
+         when 1 <= max_bytes && max_bytes <= Tool_blob_store.max_served_bytes ->
+           Ok ()
+       | _, (`Assoc _ | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _) ->
+           Error (Printf.sprintf {|%s goes on a string, as {"max_bytes": N} with N from 1 to %d|}
+             Lane_addon_call_context.stored_file_marker Tool_blob_store.max_served_bytes))
+let rec schema_node ~object_policy ~stored_file_scope schema =
   let* fields = object_ schema in let* () = unique fields in
+  let allowed_key key =
+    List.mem key schema_keys
+    || (match stored_file_scope with
+        | In_member -> String.equal key Lane_addon_call_context.stored_file_marker
+        | Disallowed | Root_container -> false)
+  in
   let* () =
-    match List.find_opt (fun (key, _) -> not (List.mem key schema_keys)) fields with
+    match List.find_opt (fun (key, _) -> not (allowed_key key)) fields with
     | None -> Ok ()
     | Some (key, _) ->
       Error (Printf.sprintf "action schema declares an unsupported JSON Schema keyword %S" key)
@@ -85,13 +106,18 @@ let rec schema_node ~object_policy schema =
         let rec check index = function
           | [] -> Ok ()
           | branch :: rest ->
-            (match schema_node ~object_policy branch with
+            (match schema_node ~object_policy ~stored_file_scope:Disallowed branch with
              | Error detail -> Error (Printf.sprintf "oneOf[%d]: %s" index detail)
              | Ok () -> check (index + 1) rest)
         in
         check 0 branches
     | Some _ -> Error "schema oneOf requires a nonempty array of supported schemas" in
   let* kind = text fields "type" in
+  let* () = validate_stored_file_marker ~stored_file_scope ~kind fields in
+  let member_scope = match stored_file_scope with
+    | Disallowed -> Disallowed
+    | Root_container | In_member -> In_member
+  in
   match kind with
   | "object" when List.mem_assoc "oneOf" fields && not (List.mem_assoc "properties" fields) ->
       if List.mem_assoc "additionalProperties" fields || List.mem_assoc "required" fields
@@ -115,18 +141,18 @@ let rec schema_node ~object_policy schema =
             else Error "duplicate schema required member"
         | _ -> Error "schema required must be an array" in
       Masc_result_list.iter (fun (key, schema) ->
-        match schema_node ~object_policy schema with
+        match schema_node ~object_policy ~stored_file_scope:member_scope schema with
         | Ok () -> Ok ()
         | Error detail -> Error (Printf.sprintf "property %S: %s" key detail)) properties
   | "array" -> (match List.assoc_opt "items" fields with
       | Some schema -> Result.map_error (fun detail -> "items: " ^ detail)
-                         (schema_node ~object_policy schema)
+                         (schema_node ~object_policy ~stored_file_scope:member_scope schema)
       | None -> Error "action array schema requires items")
   | "string" | "integer" | "number" | "boolean" -> Ok ()
   | _ -> Error "unsupported action schema type"
 let validate_schema schema =
   let* _ = canonical schema in
-  let* () = schema_node ~object_policy:Closed_objects schema in
+  let* () = schema_node ~object_policy:Closed_objects ~stored_file_scope:Disallowed schema in
   let shape = Tool_input_contract.schema_shape schema in
   if shape.errors <> [] then Error (String.concat "; " shape.errors)
   else if List.sort String.compare shape.properties <> ["action"; "context"; "request_id"]
@@ -283,7 +309,7 @@ and nested_constraints ~name fields value =
 
 let validate_value_schema schema =
   let* _ = canonical schema in
-  schema_node ~object_policy:Declared_objects schema
+  schema_node ~object_policy:Declared_objects ~stored_file_scope:Root_container schema
 let validate_input ~schema ~name input =
   let* input = canonical input in
   let* () = validate_node ~name schema input in Ok input

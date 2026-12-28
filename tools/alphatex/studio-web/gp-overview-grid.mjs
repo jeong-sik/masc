@@ -144,7 +144,8 @@ export function overviewGrid(scroll, corner, strip, signal, follow) {
     const focused = doc.activeElement
     // Scroll events also arrive after our own reveals. Reuse the cells
     // while the viewport, focus and selection still describe the same grid.
-    const frame = [score, cursor, pos, playing, left, right, top, bottom, focused]
+    const frame = [score, cursor.track, selected, first, last, shared, pos.track, pos.bar,
+      pos.selected !== false, playing, left, right, top, bottom, focused]
     if (painted && frame.every((value, i) => value === painted[i])) return
     painted = frame
     for (const { node, cells, index, name } of [head, ...rows]) {

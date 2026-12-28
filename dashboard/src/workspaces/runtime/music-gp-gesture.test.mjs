@@ -67,6 +67,47 @@ it('keeps the exact hit for a stationary click and checks a moved viewport befor
   gesture.destroy()
 })
 
+it('paints a held press, but not a released or cancelled press or an old anchor over a new drag', () => {
+  const host = document.createElement('div')
+  const select = vi.fn(), preview = vi.fn(), frames = []
+  const schedule = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(fn => frames.push(fn))
+  const cancel = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {})
+  const gesture = scoreGesture(host, {
+    hit: e => ({ ...at, bar: e.clientX }), position: () => at, mode: () => 'bars', select, preview,
+  })
+  const point = (type, x) => host['onpointer' + type]({
+    pointerId: 1, button: 0, isPrimary: true, clientX: x, clientY: 1, preventDefault() {},
+  })
+  try {
+    point('down', 1)
+    point('up', 1)
+    expect(select.mock.lastCall[0]).toMatchObject({ bar: 1, anchor: 1 })
+    expect(cancel).toHaveBeenCalledWith(1)
+    point('down', 2)
+    frames[0]()
+    expect(preview).not.toHaveBeenCalled()
+    frames[1]()
+    expect(preview.mock.lastCall[0]).toMatchObject({ bar: 2 })
+    point('cancel', 2)
+    expect(preview.mock.lastCall).toEqual([])
+    point('down', 4)
+    point('move', 2)
+    frames[2]()
+    expect(preview.mock.lastCall[0]).toMatchObject({ anchor: 4, bar: 2 })
+    point('up', 2)
+    expect(select.mock.lastCall[0]).toMatchObject({ anchor: 4, bar: 2 })
+    point('down', 5)
+    gesture.destroy()
+    frames[3]()
+    expect(preview.mock.lastCall).toEqual([])
+    expect(select).toHaveBeenCalledTimes(2)
+  } finally {
+    gesture.destroy()
+    schedule.mockRestore()
+    cancel.mockRestore()
+  }
+})
+
 it('previews a multi-staff drag without committing intermediate positions and cancels before release', () => {
   const host = document.createElement('div')
   const select = vi.fn(), clear = vi.fn(), preview = vi.fn()

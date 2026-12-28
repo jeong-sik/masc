@@ -38,9 +38,10 @@ function mount(data = source, follow = () => true) {
   function locateBar(change = {}) {
     if (change.unit) ui.unit.value = change.unit
     const score = editor.current.score
+    const area = overview.viewport()
     const cursor = locate(ui, score, { ...pos, ...change, anchor: change.anchor ?? change.bar ?? pos.anchor })
     pos = withBeatAnchor(score, cursor, pos, change, ui.unit.value)
-    overview.update(editor.current, pos)
+    overview.update(editor.current, pos, area)
   }
   const write = (change, move) => {
     editor.edit(change)
@@ -351,4 +352,29 @@ it('shows a lower-staff attack when the mixer scrolls vertically and selects tha
   expect(cell(2, 1).dataset.filled).toBe('false')
   click(cell(2, 0))
   expect(position()).toMatchObject(lower)
+})
+
+it('does not nudge a partially scrolled visible column and reveals it again after the next resize', () => {
+  const { cell, layout, scroll, locateBar, position, overview } = mount()
+  const step = parseFloat(scroll.style.getPropertyValue('--step'))
+  const corner = 200
+  layout({ width: corner + 3 * step, corner })
+  let x = step / 2
+  const moves = []
+  Object.defineProperty(scroll, 'scrollLeft', {
+    get: () => x, set: value => { moves.push(value); x = value },
+  })
+  scroll.dispatchEvent(new Event('scroll'))
+  locateBar({ bar: 2 })
+  expect(selected(cell(0, 2))).toBe(true)
+  expect(scroll.scrollLeft).toBe(step / 2)
+  expect(moves).toEqual([])
+  layout({ width: corner + step })
+  locateBar({ bar: 3 })
+  expect(scroll.scrollLeft).toBe(3 * step)
+  expect(selected(cell(0, 3))).toBe(true)
+  expect(position().bar).toBe(3)
+  overview.play(0)
+  expect(scroll.scrollLeft).toBe(0)
+  expect(position().bar).toBe(3)
 })

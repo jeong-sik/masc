@@ -28,11 +28,19 @@ type found = {
 
 type batch
 
+val page_limit : int
+
 val collect :
   Radio_store.Database.t -> Radio_search_services.t -> by:string option -> station -> wanted ->
   most:int -> string list -> (batch, string) result
 (** Contact the stores outside a transaction. No catalogue entry is written here.
     Keep the batch with the station and request that started the search. *)
+
+val verify :
+  batch -> Radio_store.Database.t -> by:string option -> station ->
+  (unit, Radio_store.Command.trouble) result
+(** Keep the same open catalogue handle, caller and market through
+    registration and the final read after linking. *)
 
 val publish :
   batch -> now:(unit -> float) ->

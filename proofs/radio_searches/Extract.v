@@ -14,4 +14,4 @@ Unset Extraction Optimize.
 Set Extraction Output Directory ".".
 Extraction Language OCaml.
 Extraction "radio_searches_laws.ml" asked listed choices first_known
-  chart_page chart_song numbered.
+  chart_page chart_song numbered candidates alternating unchanged same_queue.

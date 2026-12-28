@@ -579,3 +579,62 @@ Proof.
   - reflexivity.
   - rewrite IH. reflexivity.
 Qed.
+
+(** Spend the cross-service lookup budget on the first five results
+    of a single search, or the first six across a comparison. Clip
+    before filtering by service or removing duplicates. *)
+Definition candidates {A : Type} (pair : bool) (songs : list A) :=
+  firstn (if pair then 6 else 5) songs.
+
+Theorem linked_songs_are_from_the_front :
+  forall A pair (songs : list A),
+    length (candidates pair songs) <= (if pair then 6 else 5).
+Proof. intros. unfold candidates. apply firstn_le_length. Qed.
+
+Theorem a_later_page_cannot_displace_the_first_choices :
+  forall A (pair : bool) (head rest : list A),
+    (if pair then 6 else 5) <= length head ->
+    candidates pair (head ++ rest) = candidates pair head.
+Proof.
+  intros A pair head rest H. unfold candidates.
+  rewrite firstn_app.
+  assert (E : (if pair then 6 else 5) - length head = 0) by lia.
+  rewrite E. cbn. apply app_nil_r.
+Qed.
+
+(** The library can collect notes for the first choice of each
+    page before reading the second choices. *)
+Fixpoint alternating {A : Type} (first second : list A) : list A :=
+  match first, second with
+  | [], _ => second
+  | _, [] => first
+  | x :: xs, y :: ys => x :: y :: alternating xs ys
+  end.
+
+Theorem lookup_keeps_all_choices :
+  forall A (first second : list A),
+    Permutation (first ++ second) (alternating first second).
+Proof.
+  intros A first. induction first as [| x xs IH]; intros [| y ys]; cbn.
+  - reflexivity.
+  - reflexivity.
+  - rewrite app_nil_r. reflexivity.
+  - apply perm_skip. eapply Permutation_trans.
+    + apply Permutation_sym. apply Permutation_middle.
+    + apply perm_skip. apply IH.
+Qed.
+
+Definition unchanged (identity artist title duration file : bool) :=
+  identity && artist && title && duration && file.
+
+Theorem a_changed_recording_cannot_be_confirmed :
+  forall identity artist title duration file,
+    unchanged identity artist title duration file = true <->
+    identity = true /\ artist = true /\ title = true /\ duration = true /\ file = true.
+Proof. intros. unfold unchanged. rewrite !andb_true_iff. tauto. Qed.
+
+Definition same_queue (specified equal : bool) := negb specified || equal.
+
+Theorem a_queue_revision_is_binding :
+  forall equal, same_queue true equal = equal.
+Proof. reflexivity. Qed.

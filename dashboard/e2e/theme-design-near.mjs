@@ -8,10 +8,12 @@ import { graphqlOperation } from '../src/test-support/graphql-request.ts'
 // All that goes by the window: a first screen of its height, a bar that sticks to its top and one that is fixed to its
 // bottom. What a person can have set otherwise than the browser that draws. And lines whose height is left to the letters,
 // which come out higher or lower where a page is laid out in other points.
+// Use the bakery fixture's grayscale glyph edges in both the full-page
+// picture and the scaled frame. The two layers can be composited differently.
 const looks = `
   :root { color-scheme: light dark }
   * { box-sizing: border-box; margin: 0 }
-  body { font: 16px/1.5 sans-serif; color: #17211d; background: #f6f1e4 }
+  body { font: 16px/1.5 sans-serif; -webkit-font-smoothing: antialiased; color: #17211d; background: #f6f1e4 }
   nav { position: sticky; top: 0; height: 56px; padding: 16px; color: #ffffff; background: light-dark(#0b5d4b, #37206b) }
   header { height: 100vh; padding: 64px 24px; background: #f2b84b }
   h1 { font-size: 72px; line-height: 1.2 }
@@ -212,6 +214,17 @@ export async function checkDesignNear({ page, origin, size, journey, capture, de
   })
   const sample = async (clip, layer) => readDesignArea(
     await page.screenshot({ fullPage: true, clip, caret: 'initial' }), `${label}: ${layer}`, clip, dots)
+  const pictureOnly = async read => {
+    const away = await page.addStyleTag({ content: '.db-near { visibility: hidden }' })
+    try {
+      await settled()
+      return await read()
+    } finally {
+      await away.evaluate(style => style.remove())
+      await away.dispose()
+      await settled()
+    }
+  }
   /** A part of the screen with the page, and with the picture alone. */
   const pictured = async (...sides) => {
     // A part that begins between two points of the screen comes out soft.
@@ -220,14 +233,7 @@ export async function checkDesignNear({ page, origin, size, journey, capture, de
       width: Math.round(width), height: Math.round(height),
     }), sides)
     const near = await sample(clip, 'page')
-    const away = await page.addStyleTag({ content: '.db-near { visibility: hidden }' })
-    try {
-      await settled()
-      return [near, await sample(clip, 'picture')]
-    } finally {
-      await away.evaluate(style => style.remove())
-      await away.dispose()
-    }
+    return [near, await pictureOnly(() => sample(clip, 'picture'))]
   }
 
   await covered()
@@ -252,7 +258,10 @@ export async function checkDesignNear({ page, origin, size, journey, capture, de
       const fields = apart(await pictured(view.x, view.y, view.width, view.height), 40 * dots)
       const most = fields.at(-1), nearly = fields[Math.floor(fields.length * 0.95)]
       console.info(label, `${Math.round((await middle()).scale * 100)}%, ${Math.round(share * 100)}% down: the colours of ${fields.length} fields are at most ${most} apart, and 95% of them ${nearly}`)
-      assert(nearly < 8 && most < 48, 'The page must lie on its picture')
+      const aligned = nearly < 8 && most < 48
+      // Pair the failure screenshot with its picture at the same scroll offset.
+      if (!aligned) await pictureOnly(() => capture(page, label + '-picture'))
+      assert(aligned, 'The page must lie on its picture')
     }
   }
   await compare()

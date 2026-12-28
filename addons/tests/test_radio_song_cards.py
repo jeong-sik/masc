@@ -175,6 +175,42 @@ class SongCardTests(ScriptDeskCase):
         self.assertEqual([one["started_at"] for one in self.cards.recent("main", self.now)], [self.now - 100, self.now - 200])
         self.assertEqual(self.cards.recent("cinema", self.now), [])
 
+    async def test_the_desk_does_not_replace_a_removed_song_with_an_older_one(self):
+        self.collect()
+        self.aired(self.track, self.now - 300)
+        self.aired(self.other, self.now - 200)
+        self.aired(self.track, self.now - 100)
+        with self.store.transaction():
+            self.store.db.execute("DELETE FROM tracks WHERE id=?", (self.other["id"],))
+        ref = await self.draft(track_id=None, text="방금 들은 곡을 소개할게요.")
+        page = await self.call(EDITOR, "radio_scripts", script_id=ref["script_id"], grant=self.event(ref))
+        song, = page["recent_songs"]
+        self.assertEqual(song["started_at"], self.now - 100)
+        self.assertTrue(song["untrusted_content"])
+        self.assertNotIn("isrc", song)
+        self.assertNotIn("video", song)
+
+    async def test_a_clock_correction_does_not_turn_an_old_start_into_the_latest(self):
+        self.collect()
+        for ago in (100, 300, 200):
+            self.aired(self.track, self.now - ago)
+        recent = self.cards.recent("main", self.now)
+        self.assertEqual([song["started_at"] for song in recent], [self.now - 200, self.now - 300])
+
+    async def test_a_catalogue_edit_applies_only_to_the_next_start(self):
+        self.collect()
+        self.aired(self.track, self.now - 300)
+        renamed = self.store.upsert_track(
+            track_id=self.track["id"], source=TrackSource.YOUTUBE, artist=self.track["artist"],
+            title="Another title", seconds=self.track["seconds"], isrc=notes.ISRC)
+        self.assertEqual(self.cards.recent("main", self.now), [])
+        self.aired(renamed, self.now - 200)
+        self.assertEqual([song["title"] for song in self.cards.recent("main", self.now)], ["Another title"])
+        self.store.upsert_track(
+            track_id=renamed["id"], source=TrackSource.YOUTUBE, artist="Another artist",
+            title=renamed["title"], seconds=renamed["seconds"], isrc=notes.ISRC)
+        self.assertEqual(self.cards.recent("main", self.now), [])
+
     async def test_notes_that_arrive_late_do_not_take_a_question_back(self):
         self.air.wired_outputs.add("return-guest-c")
         self.store.configure_returns(self.cfg_live.station, self.air.wired_outputs)

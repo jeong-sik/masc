@@ -424,52 +424,6 @@ let test_settings_leave_models_to_the_models_screen () =
       : string)
 
 let test_tui_memory_os_and_runtime_setup_codecs () =
-  (* 1. Writer health canonical stop + snapshot_file + available_acts *)
-  let diff_json =
-    parse_json
-      {|{
-        "schema_version": 1, "instance_id": "srv-1", "generated_at_unix": 1795252092.0,
-        "data": {
-          "scope": { "kind": "keeper", "keeper": "alpha" },
-          "range": { "window": "24h", "from_rev": null, "to_rev": 1, "from_unix": 1795165692.0, "to_unix": 1795252092.0 },
-          "counts": {
-            "total_facts_now": 2, "added": 0, "updated": 0, "retracted": 0,
-            "invalidated": 0, "journal_failures_in_window": 0,
-            "journal_quarantines_in_window": 0, "undecodable_journal_lines": 0
-          },
-          "retrieval_heat": { "status": "complete", "hot": 0, "warm": 0, "cold": 0, "never_retrieved": 2, "total_events": 0, "unreadable_event_lines": 0 },
-          "revisions": [], "added": [], "updated": [], "retracted": [], "invalidated": [],
-          "writer_status": {
-            "kind": "writer",
-            "row": {
-              "state": "stopped",
-              "stop": "store_stopped_log_unreadable",
-              "alarms": ["E1"],
-              "available_acts": ["adopt", "restart_reading"],
-              "snapshot_file": { "sha": "abcdef0123456789", "bytes": 512 }
-            }
-          }
-        }
-      }|}
-  in
-  let decoded_diff = expect_ok "memory diff with canonical stop & snapshot_file"
-      (Wire_memory_diff.decode_memory_diff diff_json) in
-  (match decoded_diff.body with
-  | Wire_memory_diff.Keeper_diff
-      {
-        writer_status =
-          Some
-            (Wire_memory_diff.Keeper_writer_active
-               { state; available_act_tokens; snapshot_file });
-        _;
-      } ->
-      Alcotest.(check bool) "state decodes canonical stop field" true
-        (state = Wire_world_memory.Writer_stopped "store_stopped_log_unreadable");
-      Alcotest.(check (list string)) "available_acts decoded"
-        [ "adopt"; "restart_reading" ] available_act_tokens;
-      Alcotest.(check bool) "snapshot_file present decoded" true
-        (snapshot_file = Some (Wire_world_memory.Snapshot_file_present { sha = "abcdef0123456789"; bytes = 512 }))
-  | _ -> Alcotest.fail "expected Keeper_diff with Keeper_writer_active");
   (* 2. decode_memory_os_internals *)
   let internals_json =
     parse_json

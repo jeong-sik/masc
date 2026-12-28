@@ -6,14 +6,12 @@ import {
   pendingApprovals,
   pendingAsks,
   pendingGateApprovals,
-  pendingGoalConfirmations,
   resetShellStateForTests,
   type HitlSourceKey,
   type HitlSourceState,
   type PendingApprovalItem,
   type PendingAskItem,
   type PendingGateItem,
-  type PendingGoalConfirmItem,
 } from '../shell-state'
 import { activeWorkspaceId, authSession, resetAuthStateForTests, workspaceTargets } from '../../core/auth'
 import { inboxItemPath } from '../../routes/paths'
@@ -21,12 +19,14 @@ import { initUserPrefs, updateUserPrefs, userPrefs } from '../../lib/user-prefs'
 import { LANE_ADDON_ASKS_KEY, readLaneAddonAsks } from '../../workspaces/runtime/addon-asks-read'
 import { resourceCache } from '../../core/resource-cache'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { gqlAwaitingGoal, readAwaitingGoals } from '../../test-support/awaiting-goals'
 import { browserLocks } from '../../test-support/browser-locks'
 import { makePendingAsk } from '../../test-support/pending-ask'
 import type { ShellNotification } from './model'
 import { leadWaitNotices } from './notice-lead'
-import { pushPermission, setPushOpener } from './push'
-import { waitNoticeTag } from './wait-notice'
+import { listenForWorkerOpens, pushPermission, setPushOpener } from './push'
+import { clickPlan } from '../../sw/push-notice'
+import { readWaitNoticeData, waitNoticeTag } from './wait-notice'
 import { shellNotifications } from './store'
 import { watchWaitingNotifications, type WaitingNotifications } from './waiting'
 
@@ -49,9 +49,8 @@ function gate(id: string, phase: string, waitsForPerson = true): PendingGateItem
   return { id, keeper: 'sangsu', toolName: 'jira_write', phase, waitsForPerson, waitingSec: 3, requestedAt: ASKED_AT, workspaceId: WORKSPACE, pushedToOperator: true }
 }
 
-function goal(goalId: string, updatedAt: string): PendingGoalConfirmItem {
-  return { goalId, title: '알림을 제대로', updatedAt, workspaceId: WORKSPACE, pushedToOperator: true }
-}
+const goal = (goalId: string, updatedAt: string, pushedToOperator: boolean | null = true) =>
+  gqlAwaitingGoal(goalId, { title: '알림을 제대로', updatedAt, pushedToOperator })
 
 /** Commits one read of a list the way the shell does: its rows with its state. */
 function read(source: HitlSourceKey, set: () => void, state: HitlSourceState = { kind: 'ok' }): void {
@@ -64,7 +63,6 @@ function read(source: HitlSourceKey, set: () => void, state: HitlSourceState = {
 const readAsks = (...rows: PendingAskItem[]) => read('asks', () => { pendingAsks.value = rows })
 const readApprovals = (...rows: PendingApprovalItem[]) => read('approvals', () => { pendingApprovals.value = rows })
 const readGate = (...rows: PendingGateItem[]) => read('gate', () => { pendingGateApprovals.value = rows })
-const readGoals = (...rows: PendingGoalConfirmItem[]) => read('planning', () => { pendingGoalConfirmations.value = rows })
 
 /** What a notification is about, without the number that tells two waits of one item apart. */
 const about = (item: ShellNotification) => item.id.split('#')[0]
@@ -88,11 +86,14 @@ function stubWorker(notices: WorkerNotice[], active: object | null = {}) {
     }),
     getNotifications: vi.fn(() => listing()),
   }
-  Object.defineProperty(navigator, 'serviceWorker', {
-    configurable: true,
-    value: { getRegistration: vi.fn(async () => registration) },
-  })
-  return { shown, registration, listWith: (next: () => Promise<WorkerNotice[]>) => { listing = next } }
+  const container = Object.assign(new EventTarget(), { getRegistration: vi.fn(async () => registration) })
+  Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: container })
+  const click = (data: unknown) => {
+    const plan = clickPlan(data, [{ url: 'https://masc.example/dashboard/' }])
+    if (plan.kind !== 'focus') throw new Error('The open dashboard did not receive a click')
+    container.dispatchEvent(new MessageEvent('message', { data: plan.message }))
+  }
+  return { shown, registration, click, listWith: (next: () => Promise<WorkerNotice[]>) => { listing = next } }
 }
 
 /** Notifications permitted, as the browser says it: the page reads the
@@ -126,17 +127,18 @@ describe('what began to wait for a person', () => {
     resetAuthStateForTests()
   })
 
-  it('tells nothing that was waiting already, then each new item once with a link to it', () => {
+  it('tells nothing that was waiting already, then each new item once with a link to it', async () => {
+    authSession.value = makeSignedInSession()
     readAsks(ask('ask-1'))
     readApprovals(approval('ap-1'))
     readGate(gate('gate-1', 'queued'))
-    readGoals(goal('goal-1', '2026-12-17T10:00:00Z'))
+    await readAwaitingGoals(goal('goal-1', '2026-12-17T10:00:00Z'))
     expect(ids()).toEqual([])
 
     readAsks(ask('ask-1'), ask('ask-2'))
     readApprovals(approval('ap-1'), approval('ap-2'))
     readGate(gate('gate-1', 'queued'), gate('gate-2', 'queued'))
-    readGoals(goal('goal-1', '2026-12-17T10:00:00Z'), goal('goal-2', '2026-12-17T11:00:00Z'))
+    await readAwaitingGoals(goal('goal-1', '2026-12-17T10:00:00Z'), goal('goal-2', '2026-12-17T11:00:00Z'))
     const links = () => Object.fromEntries(shellNotifications.value.map((item) => [item.href, [item.kind, item.at]]))
     const told = {
       '/work/inbox/ask-2': ['ask', ASKED_AT * 1000],
@@ -229,6 +231,7 @@ describe('what began to wait for a person', () => {
   })
 
   it('changes the language of waiting rows without replaying them or exposing a tool call', async () => {
+    authSession.value = makeSignedInSession()
     const previous = userPrefs.peek().language
     const dispose = initUserPrefs()
     const worker = stubWorker([])
@@ -238,11 +241,11 @@ describe('what began to wait for a person', () => {
       readAsks()
       readApprovals()
       readGate()
-      readGoals()
+      await readAwaitingGoals()
       readAsks(ask('question'))
       readApprovals(approval('held'))
       readGate(gate('same', 'blocked'))
-      readGoals(goal('goal', '2026-12-18T00:00:00Z'))
+      await readAwaitingGoals(goal('goal', '2026-12-18T00:00:00Z'))
       await settle()
 
       const gateTag = waitNoticeTag(inboxItemPath('channel_gate', 'same'))
@@ -268,7 +271,7 @@ describe('what began to wait for a person', () => {
       await settle()
       expect(worker.shown).toHaveLength(5)
       expect(worker.shown.at(-1)?.options).toMatchObject({ tag: gateTag, body: expect.stringContaining('사람에게') })
-      expect(shellNotifications.value.filter(row => row.waitSource === 'gate' && !row.read).map(about))
+      expect(shellNotifications.value.filter(row => row.wait?.source === 'gate' && !row.read).map(about))
         .toEqual(['approval:gate:same:human_required'])
     } finally {
       updateUserPrefs({ language: previous })
@@ -294,8 +297,67 @@ describe('what began to wait for a person', () => {
     // One tag per Inbox item, as the worker gives a pushed wait: other tabs and
     // pushes replace this notice instead of adding theirs.
     expect(shown[0]!.options).toMatchObject({ tag: 'masc.wait:/work/inbox/ap-1?source=tool_approval', renotify: true })
+    expect(unread()).toHaveLength(1)
     shown[0]!.onclick?.()
     expect(open).toHaveBeenCalledWith('/work/inbox/ap-1?source=tool_approval')
+    expect(unread()).toEqual([])
+    expect(shown[0]!.close).toHaveBeenCalledOnce()
+
+    readApprovals()
+    readApprovals(approval('ap-1'))
+    await settle()
+    expect(shown).toHaveLength(2)
+    const nextVisit = vi.fn()
+    setPushOpener(nextVisit)
+    shown[1]!.onclick?.()
+    expect(shown[1]!.close).toHaveBeenCalledOnce()
+    expect(nextVisit).not.toHaveBeenCalled()
+    expect(open).toHaveBeenCalledOnce()
+    expect(unread()).toHaveLength(1)
+  })
+
+  it('reads one worker display, never a later wait for the same decision or a different tab’s row', async () => {
+    const worker = stubWorker([])
+    const stop = listenForWorkerOpens()
+    const open = vi.fn()
+    setPushOpener(open)
+    const path = inboxItemPath('channel_gate', 'again')
+    try {
+      grant()
+      readGate()
+      readGate(gate('again', 'human_required'))
+      await settle()
+      const first: unknown = worker.shown[0]?.options.data
+      readGate()
+      await settle()
+      readGate(gate('again', 'human_required'), gate('other', 'queued'), gate('other', 'queued'))
+      await settle()
+      const pending = pendingGateApprovals.peek().map(row => ({ ...row }))
+      expect(pending).toHaveLength(3)
+      const display = worker.shown.slice(1).find(row => row.options.tag === waitNoticeTag(path))
+      const current = readWaitNoticeData(display?.options.data)
+      expect(worker.shown).toHaveLength(3)
+      expect(current).toMatchObject({ path, pageNoticeId: expect.any(String) })
+      expect(current).not.toEqual(first)
+      const both = ['approval:gate:again:human_required', 'approval:gate:other:queued']
+      expect(unread().sort()).toEqual(both)
+      worker.click(first)
+      worker.click({ kind: 'wait', source: 'gate', path })
+      worker.click({ kind: 'wait', source: 'gate', path, pageNoticeId: 'another-tab' })
+      expect(open.mock.calls).toEqual([[path], [path], [path]])
+      worker.click({ ...current, path: inboxItemPath('channel_gate', 'other') })
+      expect(unread().sort()).toEqual(both)
+      worker.click(current)
+      expect(open).toHaveBeenLastCalledWith(path)
+      expect(unread()).toEqual(['approval:gate:other:queued'])
+      expect(pendingGateApprovals.peek()).toEqual(pending)
+      readGate(...pending)
+      await settle()
+      expect(worker.shown).toHaveLength(3)
+      expect(unread()).toEqual(['approval:gate:other:queued'])
+    } finally {
+      stop()
+    }
   })
 
   it('shows a wait through the dashboard worker where it is registered', async () => {
@@ -492,13 +554,13 @@ describe('what began to wait for a person', () => {
     readAsks()
     readApprovals()
     readGate()
-    readGoals()
+    await readAwaitingGoals()
     // In each list a wait the server pushes, and one of a person's Keeper or
     // one whose Keeper the server cannot name.
     readAsks(ask('ask-pushed'), { ...ask('ask-of-a-person'), pushedToOperator: false })
     readApprovals(approval('ap-pushed'), { ...approval('ap-unsaid'), pushedToOperator: null })
     readGate(gate('gate-pushed', 'queued'), { ...gate('gate-of-a-person', 'queued'), pushedToOperator: false })
-    readGoals(goal('goal-pushed', '2026-12-18T00:00:00Z'), { ...goal('goal-unsaid', '2026-12-18T00:00:00Z'), pushedToOperator: null })
+    await readAwaitingGoals(goal('goal-pushed', '2026-12-18T00:00:00Z'), goal('goal-unsaid', '2026-12-18T00:00:00Z', null))
     await settle()
     expect(worker.shown.map((item) => item.options.tag).sort()).toEqual([
       waitNoticeTag(inboxItemPath('keeper_ask', 'ask-of-a-person')),
@@ -707,14 +769,15 @@ describe('what began to wait for a person', () => {
     expect(unread()).toEqual(['approval:gate:gate-1:blocked'])
   })
 
-  it('tells a Goal once per wait, not per edit while it waits', () => {
-    readGoals()
-    readGoals(goal('goal-1', '2026-12-17T10:00:00Z'))
-    readGoals(goal('goal-1', '2026-12-17T10:30:00Z'))
+  it('tells a Goal once per wait, not per edit while it waits', async () => {
+    authSession.value = makeSignedInSession()
+    await readAwaitingGoals()
+    await readAwaitingGoals(goal('goal-1', '2026-12-17T10:00:00Z'))
+    await readAwaitingGoals(goal('goal-1', '2026-12-17T10:30:00Z'))
     expect(ids()).toHaveLength(1)
-    readGoals()
+    await readAwaitingGoals()
     expect(unread()).toEqual([])
-    readGoals(goal('goal-1', '2026-12-17T12:00:00Z'))
+    await readAwaitingGoals(goal('goal-1', '2026-12-17T12:00:00Z'))
     expect(unread()).toEqual(['approval:goal:goal-1'])
     expect(ids()).toHaveLength(2)
   })

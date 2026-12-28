@@ -17,6 +17,7 @@ import type {
   KeeperGraphFact,
   KeeperGraphInvalidation,
 } from '../knowledge/memory-graph-model'
+import type { MemoryRecoveryAct } from '../../lib/memory-recovery'
 import type { SourceBoundMemoryBranch } from './types'
 
 export interface RichOrdinaryMemoryFact {
@@ -99,7 +100,7 @@ export interface KeeperMemoryInternalsLive {
     readonly writer_state: string | null
     readonly pending_molt: unknown
     readonly pending_molt_categories: readonly string[]
-    readonly available_acts: readonly string[]
+    readonly available_acts: readonly MemoryRecoveryAct[]
   }
 }
 

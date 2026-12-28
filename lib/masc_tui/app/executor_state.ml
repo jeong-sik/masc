@@ -23,6 +23,12 @@ type keeper_toml_draft = {
   edited : string;
 }
 
+type wiki_editor_draft = {
+  endpoint : Http_client.endpoint;
+  over : Wire_wiki.wiki_version;
+  text : string;
+}
+
 type pending_editor =
   | Local_editor of (unit -> unit)
   | Music_editor of string option * (unit -> unit)
@@ -57,6 +63,7 @@ type t = {
   runtime_editor_draft : runtime_editor_draft option Atomic.t;
   keeper_toml_drafts : (string * keeper_toml_draft) list Atomic.t;
   wiki_editor_gen : int Atomic.t;
+  wiki_editor_drafts : (string * wiki_editor_draft) list Atomic.t;
   editor_active : bool Atomic.t;
   in_flight_gets : (Epoch.t * Cmd.get_request) Coalesced_reads.t;
   on_editor_ready : unit -> unit;
@@ -163,6 +170,7 @@ let create ~sw ~io ~worker ~clock ~cli ~bus ?credential ?bearer_token
     runtime_editor_draft = Atomic.make None;
     keeper_toml_drafts = Atomic.make [];
     wiki_editor_gen;
+    wiki_editor_drafts = Atomic.make [];
     editor_active;
     in_flight_gets;
     on_editor_ready;
@@ -172,12 +180,52 @@ let create ~sw ~io ~worker ~clock ~cli ~bus ?credential ?bearer_token
 
 let current_endpoint t = Account_connection.endpoint t.account
 
+let sender_is_current t ~epoch ~sender =
+  not (Atomic.get t.closed)
+  && Epoch.equal (Atomic.get t.stream_epoch) epoch
+  && current_endpoint t = sender
+
 let with_sender t ~epoch ~sender send =
-  if not (Atomic.get t.closed)
-     && Epoch.equal (Atomic.get t.stream_epoch) epoch
-     && current_endpoint t = sender
-  then Some (send sender)
-  else None
+  if sender_is_current t ~epoch ~sender then Some (send sender) else None
+
+let same_editor_workspace (previous : Http_client.endpoint)
+    (current : Http_client.endpoint) =
+  previous = current
+  || (String.equal (Http_client.build_origin previous) (Http_client.build_origin current)
+      && Http_client.equal_credential previous.credential current.credential
+      && match previous.guard.expected_workspace, current.guard.expected_workspace with
+         | Some a, Some b -> String.equal a b
+         | Some _, None | None, Some _ | None, None -> false)
+
+let owns_draft ~endpoint ~page (slug, (draft : wiki_editor_draft)) =
+  String.equal page slug && same_editor_workspace draft.endpoint endpoint
+
+let wiki_draft t ~endpoint ~page =
+  List.find_opt (owns_draft ~endpoint ~page) (Atomic.get t.wiki_editor_drafts)
+  |> Option.map snd
+
+let rec change_wiki_drafts t change =
+  let old = Atomic.get t.wiki_editor_drafts in
+  if not (Atomic.compare_and_set t.wiki_editor_drafts old (change old)) then
+    change_wiki_drafts t change
+
+let forget_wiki_draft t ~endpoint ~page =
+  change_wiki_drafts t (List.filter (fun row -> not (owns_draft ~endpoint ~page row)))
+
+let keep_wiki_draft t ~page (draft : wiki_editor_draft) =
+  change_wiki_drafts t (fun drafts ->
+      (page, draft)
+      :: List.filter (fun row -> not (owns_draft ~endpoint:draft.endpoint ~page row)) drafts)
+
+let forget_saved_wiki_draft t ~endpoint (save : Wire_wiki.wiki_save) =
+  match save.replaces with
+  | None -> ()
+  | Some over ->
+      change_wiki_drafts t (List.filter (fun ((_, draft) as row) ->
+          not (owns_draft ~endpoint ~page:save.slug row
+               && draft.over.revision = over.revision
+               && String.equal draft.over.sha256 over.sha256
+               && String.equal draft.text save.body)))
 
 let fork_safe t fn =
   if Atomic.get t.closed then ()

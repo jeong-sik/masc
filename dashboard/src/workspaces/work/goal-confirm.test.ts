@@ -2,12 +2,12 @@ import { act, fireEvent, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_POST_TIMEOUT_MS } from '../../config/constants'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
-import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
+import { getRelayEnvironment, resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
 import { READ_ONLY_DECISION_LOCKED } from '../../lib/gate-approval-labels'
 import { ROUTE } from '../../routes/paths'
 import { resetRouterForTests } from '../../routes/router'
-import { refreshPendingHitl, resetShellStateForTests, shellToasts } from '../../shell/shell-state'
+import { inboxPendingCount, refreshPendingHitl, resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { gqlDashboardGateData, gqlKeeperAsksListData } from '../../test-support/gate-graphql'
 import { parseGraphqlRequest } from '../../test-support/graphql-request'
@@ -16,7 +16,8 @@ import { GoalsTab } from '../../test-support/ready-goals-tab'
 import { renderInShell as render } from '../../test-support/relay-shell'
 import { routed } from '../../test-support/routed-screen'
 import { stillClock } from '../../test-support/still-clock'
-import { refreshGoalList } from './goals-tab-reads'
+import { refreshWorkflowsGraphql } from '../lanes/workflows-tab-reads'
+import { goalsTabOperation, refreshGoalList } from './goals-tab-reads'
 import { inboxGoalsRead } from './inbox-goals'
 import { InboxTab } from './inbox-tab'
 
@@ -59,7 +60,9 @@ const confirmed = (goalId: string): Fixture => ({
   verdict: verdict(goalId),
 })
 
-function goal(goalId: string, phase: 'EXECUTING' | 'PAUSED' | 'AWAITING_CONFIRMATION' | 'COMPLETED', completion: Fixture): Fixture {
+type Phase = 'EXECUTING' | 'PAUSED' | 'AWAITING_CONFIRMATION' | 'COMPLETED'
+
+function goal(goalId: string, phase: Phase, completion: Fixture) {
   return {
     __typename: 'Goal',
     id: nodeId(goalId),
@@ -99,7 +102,7 @@ const unreadableStore: Fixture = {
  * made when it is asked for, and `hold` says what it waits for before it leaves.
  */
 function serve(
-  goals: readonly Fixture[],
+  goals: readonly ReturnType<typeof goal>[],
   answer: () => Fixture,
   { hold = () => null, storeReadable = () => true, areAway = () => false }: {
     readonly hold?: (operation: string) => Promise<void> | null
@@ -109,6 +112,8 @@ function serve(
   } = {},
 ) {
   const confirmations: unknown[] = []
+  const planning = (listed: readonly Fixture[]) =>
+    ({ planning: storeReadable() ? { __typename: 'PlanningSnapshot', goals: listed } : unreadableStore })
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     if (String(input) === '/api/v1/lane-addons/asks') return Response.json({ asks: [] })
     const asked = parseGraphqlRequest(input, init)
@@ -123,8 +128,8 @@ function serve(
     switch (asked?.op) {
       case 'GoalsTabGoalsQuery': return reply({ goals: { __typename: 'GoalsSnapshot', goals } })
       case 'InboxGoalsQuery':
-      case 'ShellPlanningAwaitingGoalsQuery':
-        return reply({ planning: storeReadable() ? { __typename: 'PlanningSnapshot', goals } : unreadableStore })
+        return reply(planning(goals.filter(({ phase }) => phase.kind === 'AWAITING_CONFIRMATION')))
+      case 'WorkflowsTabQuery': return reply(planning(goals))
       case 'KeeperToolApprovalsQuery': return reply(keeperToolApprovalsData())
       case 'KeeperAsksOpenQuery': return reply(gqlKeeperAsksListData())
       case 'DashboardGateQuery': return reply(gqlDashboardGateData())
@@ -189,6 +194,13 @@ const rereadInbox = () => act(async () => {
   inboxGoalsRead.invalidate()
   await inboxGoalsRead.refresh('sse')
 })
+
+/** Another screen's read of the Goals ends, with an answer the server made earlier. */
+function goalsTabReads(...goals: readonly Fixture[]) {
+  act(() => {
+    getRelayEnvironment().commitPayload(goalsTabOperation, { goals: { __typename: 'GoalsSnapshot', goals } })
+  })
+}
 
 function gate() {
   let open!: () => void
@@ -364,6 +376,22 @@ describe('confirming a proven Goal', () => {
     expect(inbox.row('Goal b')).toBeDefined()
   })
 
+  it('lowers the count the Shell shows with the answer, without another request', async () => {
+    serve(
+      [goal('a', 'AWAITING_CONFIRMATION', proven('a')), goal('b', 'AWAITING_CONFIRMATION', proven('b'))],
+      () => ({ __typename: 'GoalConfirmed', goal: goal('a', 'COMPLETED', confirmed('a')) }),
+    )
+    const inbox = await openInbox(2)
+    await act(async () => { await refreshPendingHitl(undefined, { sources: ['planning'] }) })
+    expect(inboxPendingCount.value).toBe(2)
+    fireEvent.click(inbox.row('Goal a')!)
+
+    vi.mocked(fetch).mockClear()
+    await act(async () => inbox.press())
+    await waitFor(() => expect(inboxPendingCount.value).toBe(1))
+    expect(vi.mocked(fetch).mock.calls.map(([input, init]) => parseGraphqlRequest(input, init)?.op)).toEqual(['GoalConfirmMutation'])
+  })
+
   it('lets a second Goal be confirmed before the first answers, keeping each decision with its Goal', async () => {
     const first = gate()
     const second = gate()
@@ -424,7 +452,7 @@ describe('confirming a proven Goal', () => {
     expect(confirmations).toHaveLength(2)
   })
 
-  it('opens the next request when the person comes back to an Inbox they left before the answer', async () => {
+  it.each(['after', 'before'] as const)('opens the next request when the person comes back %s confirmation', async (when) => {
     const answer = gate()
     const goals = [goal('a', 'AWAITING_CONFIRMATION', proven('a')), goal('b', 'AWAITING_CONFIRMATION', proven('b'))]
     serve(goals, () => {
@@ -435,10 +463,11 @@ describe('confirming a proven Goal', () => {
     fireEvent.click(left.row('Goal a')!)
     left.press()
     left.view.unmount()
-    await act(async () => answer.open())
-    const back = await openInbox(1)
+    if (when === 'after') await act(async () => answer.open())
+    const back = await openInbox(when === 'after' ? 1 : 2)
+    if (when === 'before') await act(async () => answer.open())
+    await waitFor(() => expect(back.detail().textContent).toContain('Rows of b counted'))
     expect(back.over()).toBeNull()
-    expect(back.detail().textContent).toContain('Rows of b counted')
   })
 
   it('is not called over while its answer is on the way, though a list read has it completed by then', async () => {
@@ -457,6 +486,26 @@ describe('confirming a proven Goal', () => {
     expect(inbox.over()).toBeNull()
     await act(async () => answer.open())
     await waitFor(() => expect(inbox.detail().textContent).toContain('Rows of b counted'))
+  })
+
+  it('shows that this Goal is being confirmed after a return, then allows a retry on refusal', async () => {
+    const answer = gate()
+    const goals = [goal('a', 'AWAITING_CONFIRMATION', proven('a'))]
+    const confirmations = serve(goals, () => ({ __typename: 'GoalConfirmationFailed', detail: 'read it again' }), {
+      hold: (operation) => operation === 'GoalConfirmMutation' ? answer.opened : null,
+    })
+    const left = await openInbox(1)
+    await act(async () => left.press())
+    left.view.unmount()
+    const back = await openInbox(1)
+    const pending = within(back.detail()).getByRole('button', { name: '확정 중…' })
+    expect(pending).toMatchObject({ disabled: true })
+    fireEvent.click(pending)
+    expect(confirmations).toHaveLength(1)
+    await act(async () => answer.open())
+    await waitFor(() => expect(back.button().disabled).toBe(false))
+    expect(back.detail().textContent).toContain('Rows of a counted')
+    expect(back.over()).toBeNull()
   })
 
   it('cannot be given for a Goal that somebody else confirmed, whose proof stays until the person goes on', async () => {
@@ -487,42 +536,28 @@ describe('the Goals the Inbox lists', () => {
     expect(rows().map((each) => within(each).queryByTestId('inbox-row-wait'))).not.toContain(null)
   })
 
-  it('stay, with the open card, while the Shell is the first to read a new Goal', async () => {
-    const goals = [goal('a', 'AWAITING_CONFIRMATION', proven('a')), goal('b', 'AWAITING_CONFIRMATION', proven('b'))]
-    const later = gate()
-    let holding = false
-    serve(goals, () => ({}), {
-      hold: (operation) => (holding && operation === 'InboxGoalsQuery' ? later.opened : null),
-    })
-    const inbox = await openInbox(2)
-    fireEvent.click(inbox.row('Goal b')!)
-
-    holding = true
-    goals.push(goal('new', 'EXECUTING', idle))
+  it('stay as they were read when an answer from before the proof ends later', async () => {
+    serve([goal('a', 'AWAITING_CONFIRMATION', proven('a'))], () => ({}))
+    const inbox = await openInbox(1)
     await act(async () => { await refreshPendingHitl(undefined, { sources: ['planning'] }) })
+    goalsTabReads(goal('a', 'EXECUTING', proven('a')))
     expect(inbox.row('Goal a')).toBeDefined()
-    expect(inbox.detail().textContent).toContain('Rows of b counted')
-    await act(async () => later.open())
+    expect(inboxPendingCount.value).toBe(1)
   })
 
-  it('leave the Goals tab its rows when one of them was paused since', async () => {
-    const goals = [goal('a', 'AWAITING_CONFIRMATION', proven('a')), goal('b', 'EXECUTING', idle)]
-    const later = gate()
-    let holding = false
-    serve(goals, () => ({}), {
-      hold: (operation) => (holding && operation === 'GoalsTabGoalsQuery' ? later.opened : null),
-    })
-    const closed = await openGoalsTab('a')
-    closed.view.unmount()
-
-    goals[1] = goal('b', 'PAUSED', idle)
-    const inbox = await openInbox(1)
-    inbox.view.unmount()
-    // The tab opens on what the store holds of its Goals, the phase the Inbox read last among it.
-    holding = true
-    const { view } = await openGoalsTab('a')
-    expect(within(view.getByRole('list', { name: '목표 목록' })).getByText('Goal b')).toBeTruthy()
-    await act(async () => later.open())
+  it('do not take a confirmed Goal back when an answer from before the confirmation ends later', async () => {
+    serve(
+      [goal('a', 'AWAITING_CONFIRMATION', proven('a')), goal('b', 'AWAITING_CONFIRMATION', proven('b'))],
+      () => ({ __typename: 'GoalConfirmed', goal: goal('a', 'COMPLETED', confirmed('a')) }),
+    )
+    const inbox = await openInbox(2)
+    await act(async () => { await refreshPendingHitl(undefined, { sources: ['planning'] }) })
+    fireEvent.click(inbox.row('Goal a')!)
+    await act(async () => inbox.press())
+    await waitFor(() => expect(inbox.row('Goal a')).toBeUndefined())
+    goalsTabReads(goal('a', 'AWAITING_CONFIRMATION', proven('a')))
+    expect(inbox.row('Goal a')).toBeUndefined()
+    expect(inboxPendingCount.value).toBe(1)
   })
 
   it('are read again when the Inbox reopens after the Goal store could not be read', async () => {
@@ -534,5 +569,53 @@ describe('the Goals the Inbox lists', () => {
     readable = true
     const reopened = await openInbox(1)
     expect(reopened.row('Goal a')).toBeDefined()
+  })
+})
+
+describe('the Goals tab, while it is open', () => {
+  it('reads its Goals again when a slower answer sets one back to waiting', async () => {
+    const goals = [goal('a', 'AWAITING_CONFIRMATION', proven('a'))]
+    const slow = gate()
+    serve(goals, () => ({}), { hold: (operation) => (operation === 'InboxGoalsQuery' ? slow.opened : null) })
+    const { view } = await openGoalsTab('a')
+    const waiting = () => view.queryByRole('region', { name: '목표 최종 완료 확인' })
+    const shellRead = inboxGoalsRead.refresh('mount')
+
+    // Another browser confirms the Goal while the Shell's answer is on its way.
+    goals[0] = goal('a', 'COMPLETED', confirmed('a'))
+    await act(async () => {
+      resourceCache.invalidateTopic('goals')
+      await refreshGoalList('sse')
+    })
+    expect(waiting()).toBeNull()
+    await act(async () => {
+      slow.open()
+      await shellRead
+    })
+    await waitFor(() => expect(waiting()).toBeNull())
+  })
+})
+
+describe('the Goals tab, opened again', () => {
+  it.each([
+    ['the Shell was the first to read that a Goal was proven', goal('b', 'AWAITING_CONFIRMATION', proven('b')), () => inboxGoalsRead.refresh('manual')],
+    ['the Lanes were the first to read that a Goal was paused', goal('b', 'PAUSED', idle), () => refreshWorkflowsGraphql('manual')],
+  ])('shows its rows after %s', async (_, since, readElsewhere) => {
+    const goals = [goal('a', 'AWAITING_CONFIRMATION', proven('a')), goal('b', 'EXECUTING', idle)]
+    const later = gate()
+    let holding = false
+    serve(goals, () => ({}), {
+      hold: (operation) => (holding && operation === 'GoalsTabGoalsQuery' ? later.opened : null),
+    })
+    const closed = await openGoalsTab('a')
+    closed.view.unmount()
+
+    goals[1] = since
+    await act(async () => { await readElsewhere() })
+    // The tab opens on what the store holds of its Goals.
+    holding = true
+    const { view } = await openGoalsTab('a')
+    expect(within(view.getByRole('list', { name: '목표 목록' })).getByText('Goal b')).toBeTruthy()
+    await act(async () => later.open())
   })
 })

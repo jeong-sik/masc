@@ -1,19 +1,16 @@
-(** Shared typed temporal memory diff projection for both
-    [GET /api/v1/memory/diff] and GraphQL [Query.memoryDiff].
+(** What changed in memory over a range: in the World Memory every Keeper
+    shares, and in the Memory of one Keeper.
 
-    Owns the warm-read {!File_version_cache} tables for fleet retrieval heat,
-    the World and Keeper balance computations, and the strongly-typed diff
-    projections without depending on [masc.server]. *)
-
-type diff_scope =
-  | Scope_world
-  | Scope_keeper of string
+    Both reads open files or a database and block. Neither depends on the
+    HTTP server or on GraphQL. *)
 
 type diff_window =
   | Window_24h
   | Window_7d
   | Window_30d
+[@@deriving enumerate]
 
+(** [to_rev = None] is up to the newest revision. *)
 type diff_range =
   | Range_window of diff_window
   | Range_revs of
@@ -21,330 +18,197 @@ type diff_range =
       ; to_rev : int option
       }
 
-type retrieval_heat =
-  | Heat_hot
-  | Heat_warm
-  | Heat_cold
-  | Heat_never
-
-val window_seconds : diff_window -> float
-val window_to_string : diff_window -> string
-val window_of_string : string -> diff_window option
-val retrieval_heat_to_string : retrieval_heat -> string
-
-val classify_retrieval_heat :
-  now:float -> retrieved_count:int -> last_retrieved_at:float option -> retrieval_heat
-
-val parse_diff_query :
-  scope:string option ->
-  keeper:string option ->
-  window:string option ->
-  from_rev:string option ->
-  to_rev:string option ->
-  (diff_scope * diff_range, string * string) result
-
-(** The active shared facts this reader gets now, and how many they were at the
-    end of [range], or [None] when the retained history does not prove it or
-    [range] goes past the changes this reader gets. The history is read with the
-    same [reads_fact] ({!World_memory_changes.read_balance_snapshot}). *)
-val world_balance_counts :
-  reads_fact:(World_memory_types.world_fact -> bool) ->
-  range:Librarian_history_window.range ->
-  World_memory_changes.balance_snapshot ->
-  int * int option
-
-val keeper_balance :
-  snapshot:(Keeper_memory_os_current.t * string) option ->
-  range:Librarian_history_window.range ->
-  history:Librarian_history_window.t ->
-  diff:Librarian_history_diff.t ->
-  formation:Librarian_history_window.formation option ->
-  int option
-
-type retrieval_heat_summary =
-  | Heat_complete of
-      { hot : int
-      ; warm : int
-      ; cold : int
-      ; never_retrieved : int
-      ; total_events : int
-      ; unreadable_event_lines : int
-      }
-  | Heat_incomplete of
-      { inventory_unavailable : bool
-      ; failed_event_sources : int
-      ; failed_snapshots : int
-      ; unreadable_event_lines : int
-      }
-
-val retrieval_heat_summary_to_json : retrieval_heat_summary -> Yojson.Safe.t
-
-val fleet_retrieval_heat :
-  now:float ->
-  reads_keeper:(string -> bool) ->
-  keepers_dir:string ->
-  retrieval_heat_summary
-(** Warm-cached retrieval heat summary across the Keepers in [keepers_dir] that
-    this reader may read. *)
-
+(** The range that was read. [end_total] is the number of facts at its end,
+    and [None] when the history cannot prove it. *)
 type diff_range_view =
-  { window : diff_window option
-  ; end_total : int option
+  { end_total : int option
   ; from_rev : int option
   ; to_rev : int option
   ; from_unix : float option
   ; to_unix : float option
   }
 
-type world_diff_op =
-  | World_op_added
-  | World_op_updated
-  | World_op_retracted
-  | World_op_edge_added
-  | World_op_index_upserted
-  | World_op_digest_committed
+(** {1 Retrieval heat} *)
 
-type world_replacement_endpoint =
-  { fact_id : string
+type retrieval_heat =
+  | Heat_hot
+  | Heat_warm
+  | Heat_cold
+  | Heat_never
+[@@deriving enumerate]
+
+type fact_retrieval =
+  { count : int
+  ; heat : retrieval_heat
+  }
+
+(** Current facts by heat, and the retrievals they were counted from. *)
+type heat_counts =
+  { hot : int
+  ; warm : int
+  ; cold : int
+  ; never_retrieved : int
+  ; total_events : int
+  }
+
+(** {1 World Memory} *)
+
+type claim_change_kind =
+  | Added
+  | Updated
+  | Retracted
+[@@deriving enumerate]
+
+(** In every change, [recorded_at] is [None] when the stored time is not a
+    date. *)
+type world_claim_change =
+  { seq : int
+  ; recorded_at : float option
+  ; kind : claim_change_kind
+  ; fact_id : string
+  ; revision : int  (** The version of the fact this change wrote. *)
+  ; actor : string
+  ; summary : string
   ; claim : string
+  ; previous_claim : string option
   }
 
-type world_replacement =
-  { predecessor : world_replacement_endpoint
-  ; successor : world_replacement_endpoint
-  }
-
-type world_revision =
-  { rev : int
-  ; batch_id : string
-  ; fact_id : string
-  ; recorded_at : string
-  ; op : world_diff_op
-  ; replacement : world_replacement option
-  }
-
-type world_change_entry =
+type world_added_edge =
   { seq : int
-  ; fact_id : string
-  ; claim_id : string
-  ; summary : string
-  ; recorded_at : string
-  ; claim_text : string
-  ; before_text : string option
-  ; author_keeper : string
-  ; ts : float option
-  ; batch_id : string
-  ; payload_json : string
-  ; current_revision : int
-  ; current_lifecycle : string
+  ; recorded_at : float option
+  ; from_fact_id : string
+  ; replacement : World_memory_changes.public_replacement option
   }
 
-type world_updated_entry =
+type world_updated_index =
   { seq : int
-  ; fact_id : string
-  ; claim_id : string
-  ; summary : string
-  ; recorded_at : string
-  ; claim_text : string
-  ; before_text : string option
-  ; author_keeper : string
-  ; ts : float option
-  ; after_json : string
-  ; current_revision : int
-  ; current_lifecycle : string
+  ; recorded_at : float option
+  ; target_id : string
   }
 
-type world_diff_counts =
-  { total_claims_now : int
-  ; added : int
-  ; updated : int
-  ; retracted : int
-  ; incomplete_batches : int
-  ; aborted_batches : int
-  }
-
-type world_diff_history =
-  { edge_changes : int
-  ; index_updates : int
-  ; digest_commits : int
-  ; missing_evidence : int
-  ; retained_from_seq : int option
-  }
+type world_change =
+  | World_claim of world_claim_change
+  | World_edge of world_added_edge
+  | World_index of world_updated_index
 
 type world_diff =
-  { source : string
-  ; observed_rev : int
+  { observed_rev : int  (** The newest change this reader gets, [0] for none. *)
   ; range : diff_range_view
-  ; counts : world_diff_counts
-  ; history : world_diff_history
-  ; retrieval_heat : retrieval_heat_summary
-  ; revisions : world_revision list
-  ; added : world_change_entry list
-  ; updated : world_updated_entry list
-  ; retracted : world_change_entry list
-  ; unparseable_timestamps : int
+  ; total_claims_now : int
+  ; retrieval_heat : unit -> heat_counts option
+      (** Over the Keepers this reader may read, read when it is asked for.
+          [None] when a log or a snapshot did not read. *)
+  ; missing_evidence : int
+      (** Changes in the range that are not listed, because nothing says
+          whether they may be shown. *)
+  ; retained_from_seq : int option  (** The first retained change this reader gets. *)
+  ; changes : world_change list  (** Oldest first. *)
   }
 
-type keeper_limit_cause =
-  | Cause_live_rows
-  | Cause_live_bytes
-  | Cause_archive_rows
-  | Cause_archive_bytes
-  | Cause_result_rows
-  | Cause_result_bytes
+val read_world :
+  ?now:float ->
+  reads_keeper:(string -> bool) ->
+  config:Workspace.config ->
+  range:diff_range ->
+  unit ->
+  (world_diff, string) result
+(** What a reader of the Keepers that [reads_keeper] accepts may be told
+    ({!World_memory_types.fact_readable}): a write to a fact it may not read
+    leaves the answer as it was. No database is a history without changes.
+    [Error] says why it did not read. *)
 
-type keeper_folded_history =
-  { through_seq : int
-  ; min_revision : int
-  ; max_revision : int
-  ; min_at : float
-  ; max_at : float
-  }
+(** {1 One Keeper's Memory} *)
 
-type keeper_sequence_gap =
-  { first : int
-  ; last : int
-  }
+(** The limit that left a part of the history out. *)
+type limit_cause =
+  | Live_rows
+  | Live_bytes
+  | Archive_rows
+  | Archive_bytes
+  | Result_rows
+  | Result_bytes
+[@@deriving enumerate]
 
-type keeper_coverage_status =
-  | Coverage_complete
-  | Coverage_partial
-
-type keeper_diff_coverage =
-  { status : keeper_coverage_status
-  ; folded_detail : keeper_folded_history option
-  ; retention_applies : bool
-  ; input_limited : bool
-  ; output_limited : bool
-  ; limit_causes : keeper_limit_cause list
-  ; row_limit : int
-  ; byte_limit : int
+type partial_history =
+  { folded_through_seq : int option
+      (** Changes up to here are only counted, and some are in the range. *)
+  ; limit_causes : limit_cause list
+  ; archive_inconsistent : bool
+      (** The archive does not hold the rows its own summary counts. *)
   ; conflicting_sequences : int
-  ; unsequenced_in_window : int
-  ; unplaced_in_revision_range : int
-  ; missing_sequences : keeper_sequence_gap list
+  ; missing_sequences : Librarian_history_diff.gap list
+  ; unreadable_lines : int
+  ; unplaced_changes : int
+      (** Changes of an old log that carry no place in its order. *)
+  ; unresolved_successors : int
+      (** Facts replaced by one that is no longer known. *)
   ; snapshot_ahead : bool
   ; snapshot_behind : bool
-  ; unreadable_lines : int
-  ; unresolved_successors : int
   }
 
-type keeper_diff_counts =
-  { total_facts_now : int
-  ; added : int
-  ; updated : int
-  ; retracted : int
-  ; invalidated : int
-  ; journal_failures_in_window : int
-  ; journal_quarantines_in_window : int
-  ; undecodable_journal_lines : int
-  }
-
-type keeper_diff_fact =
+type keeper_fact =
   { memory_id : string
   ; category : string
-  ; origin : string
-  ; text : string
-  ; first_seen_unix : float
-  ; last_seen_unix : float
-  ; retrieval_count : int option
-  ; last_retrieved_at_unix : float option
-  ; heat : retrieval_heat option
+  ; origin : Keeper_memory_os_types.origin_kind
+  ; claim : string
+  ; first_seen : float
+  ; retrieval : fact_retrieval option  (** [None] when the log did not read. *)
   }
 
-type keeper_diff_added =
-  { order : int
-  ; seq : int option
-  ; at_unix : float
-  ; added_at_rev : int option
-  ; fact : keeper_diff_fact
-  }
-
-type keeper_diff_updated =
-  { order : int
-  ; seq : int option
-  ; at_unix : float
-  ; relation : Librarian_history_diff.relation
+type keeper_updated_fact =
+  { relation : Librarian_history_diff.relation
   ; at_rev : int option
-  ; before : keeper_diff_fact
-  ; after : keeper_diff_fact
+  ; recorded_at : float
+  ; before : keeper_fact
+  ; after : keeper_fact
   ; after_source : Librarian_history_diff.body_source
   }
 
-type keeper_diff_retracted =
-  { order : int
-  ; seq : int option
-  ; at_unix : float
-  ; memory_id : string
+(** [missing_premise_ids] is there when the fact went because what it was
+    derived from went. Then there is no [reason]. *)
+type keeper_retracted_fact =
+  { memory_id : string
   ; category : string
-  ; text : string
-  ; removed_at_rev : int option
-  ; removed_by : string option
-  ; drop_reason : string option
-  }
-
-type keeper_diff_invalidated =
-  { order : int
-  ; seq : int option
-  ; at_unix : float
-  ; memory_id : string
-  ; text : string
+  ; claim : string
   ; at_rev : int option
-  ; missing_premise_ids : string list
+  ; recorded_at : float
+  ; removed_by : Keeper_memory_os_current.source_kind option
+  ; reason : string option
+  ; missing_premise_ids : string list option
   }
 
-type keeper_diff_unresolved =
-  { order : int
-  ; seq : int option
-  ; at_unix : float
-  ; before_id : string
-  ; after_id : string
-  ; relation : Librarian_history_diff.relation
-  ; at_rev : int option
-  }
+type keeper_change =
+  | Fact_added of keeper_fact
+  | Fact_updated of keeper_updated_fact
+  | Fact_retracted of keeper_retracted_fact
 
-type keeper_diff_revision =
-  { seq : int
-  ; rev : int
-  ; at_unix : float
-  ; source : string
+type keeper_revision =
+  { rev : int
+  ; recorded_at : float
   ; added : int
   ; removed : int
-  ; invalidated : int
   }
 
 type keeper_diff =
   { keeper : string
   ; range : diff_range_view
-  ; coverage : keeper_diff_coverage
-  ; counts : keeper_diff_counts
-  ; retrieval_heat : retrieval_heat_summary
-  ; revisions : keeper_diff_revision list
-  ; added : keeper_diff_added list
-  ; updated : keeper_diff_updated list
-  ; retracted : keeper_diff_retracted list
-  ; invalidated : keeper_diff_invalidated list
-  ; unresolved_links : keeper_diff_unresolved list
+  ; total_facts_now : int
+  ; retrieval_heat : heat_counts option
+      (** [None] when the retrieval log did not read whole. *)
+  ; partial_history : partial_history option
+      (** What the range is missing. [None] when the history covers it. *)
+  ; revisions : keeper_revision list  (** Oldest first. *)
+  ; changes : keeper_change list  (** Oldest first. *)
   ; writer_status : Keeper_memory_writer_health.keeper_writer
   }
 
-type diff_result =
-  | World_diff of world_diff
-  | Keeper_diff of keeper_diff
-
-val read_diff :
+val read_keeper :
   ?now:float ->
-  reads_keeper:(string -> bool) ->
   config:Workspace.config ->
-  scope:diff_scope ->
+  keeper_id:string ->
   range:diff_range ->
   unit ->
-  (diff_result, string) result
-(** Read the World or Keeper memory diff for [scope] and [range]. Returns
-    [Error detail] when the backing SQLite database, Keeper snapshot, or
-    memory history log is unavailable.
-
-    The World diff holds the changes of the facts whose Keepers [reads_keeper]
-    accepts, and its counts, revisions and retrieval heat are over those. A
-    Keeper diff is one Keeper's own memory: the caller judges that Keeper before
-    the call, and [reads_keeper] is not asked. *)
+  (keeper_diff, string) result
+(** Lists at most {!Librarian_archive.max_detailed_rows} changes and
+    revisions, the newest first to be kept. [Error] says why the snapshot or
+    the history did not read. The caller judges who may read this Keeper. *)

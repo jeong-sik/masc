@@ -1,22 +1,21 @@
 /**
  * Pure multi-node Memory Graph, Merge Pipeline, Category Distribution,
- * Mermaid export, and structured Temporal Diff projection engine.
+ * and Mermaid export.
  *
  * Consumes strict wire payloads from:
  * - Keeper Memory OS (`Query.keeperMemoryFacts`, `Query.keeperMemoryJournal` with activity)
- * - World Memory MVCC (`Query.worldMemory`, `/api/v1/memory/diff?scope=world`)
+ * - World Memory MVCC (`Query.worldMemory`)
  *
  * Edges come strictly from persisted provenance (`basis.derivations`,
  * `revised_from`, `merged_from`, `support_invalidations`, activity
- * `before -> event -> after`, and MVCC `world_edge` / `active_conflicts`).
+ * `before -> event -> after`, and the `edges` of World Memory).
  * Never infers relationships by claim similarity or timestamp proximity.
  */
 
 import { memoryDateKey, memoryInstant } from './memory-time'
 import type uPlot from 'uplot'
 import type { UPlotBrushRange } from '../../components/primitives/uplot-chart'
-import type { MemoryConflictRow, WorldClaimProvenance, WorldClaimRow } from './types'
-import { asFiniteNumber, asNonEmptyString } from '../../lib/json-coerce'
+import type { WorldClaimRow } from './types'
 
 export type ActivityEventKind =
   | 'created'
@@ -64,8 +63,6 @@ export interface WorldMemoryEdge {
   readonly kind: WorldEdgeKind
   readonly reason: string
   readonly createdSeq: number | null
-  readonly createdAt: number | null
-  readonly actor: string | null
 }
 
 export interface FactDerivationLink {
@@ -153,13 +150,10 @@ export interface GraphNode {
   readonly revision: number | null
   readonly recordedAt: number | null
   readonly retrievedCount: number | null
-  readonly basisLabel: string | null
   readonly mergedFrom: readonly string[]
   readonly revisedFrom: readonly string[]
-  readonly hasSourceBound: boolean
-  readonly evidence?:
-    | { readonly kind: 'keeper'; readonly origin: string | null; readonly basis: KeeperFactBasis }
-    | { readonly kind: 'world'; readonly provenance: WorldClaimProvenance }
+  /** What a Keeper's own memory rests on. */
+  readonly evidence?: { readonly origin: string | null; readonly basis: KeeperFactBasis }
 }
 
 export interface GraphNodeBox extends GraphNode {
@@ -222,20 +216,6 @@ export interface WorldMemoryTopology extends Omit<MemoryGraphLayout, 'mode' | 'e
   readonly edges: readonly GraphEdge[]
 }
 
-export interface WorldDiffStructuredEntry {
-  readonly key: string
-  readonly kind: 'added' | 'updated' | 'retracted'
-  readonly factId: string | null
-  readonly summary: string
-  readonly beforeText: string | null
-  readonly afterText: string | null
-  readonly authorKeeper: string | null
-  readonly recordedAt: string | null
-  readonly timestampSec: number | null
-  readonly seq: number | null
-  readonly rawJson: string
-}
-
 const LAYOUT_PAD = 24
 const CLUSTER_PAD_X = 16
 const CLUSTER_HEAD_H = 44
@@ -249,12 +229,6 @@ const MERGE_COL_W = 272
 const MERGE_EVENT_W = 244
 const MERGE_COL_GAP = 68
 const MERGE_ROW_GAP = 16
-
-function asRecord(v: unknown): Record<string, unknown> | null {
-  return v !== null && typeof v === 'object' && !Array.isArray(v)
-    ? (v as Record<string, unknown>)
-    : null
-}
 
 export function normalizeCategory(raw: string): string {
   const clean = raw.replace(/[\r\n\t]+/g, ' ').trim()
@@ -691,11 +665,9 @@ export function buildKeeperCategoryGraphLayout(input: {
       revision: input.revision,
       recordedAt: memoryInstant(f.lastSeen),
       retrievedCount: f.retrievedCount,
-      basisLabel: formatBasisLabel(f.basis),
       mergedFrom: f.mergedFrom,
       revisedFrom: f.revisedFrom,
-      hasSourceBound: false,
-      evidence: { kind: 'keeper', origin: f.origin, basis: f.basis },
+      evidence: { origin: f.origin, basis: f.basis },
     }
   }
 
@@ -752,10 +724,8 @@ export function buildKeeperCategoryGraphLayout(input: {
         revision: null,
         recordedAt: null,
         retrievedCount: null,
-        basisLabel: null,
         mergedFrom: [],
         revisedFrom: [],
-        hasSourceBound: false,
       })),
     })
   }
@@ -785,10 +755,8 @@ export function buildKeeperCategoryGraphLayout(input: {
         revision: input.revision,
         recordedAt: null,
         retrievedCount: null,
-        basisLabel: '누락 전제',
         mergedFrom: [],
         revisedFrom: [],
-        hasSourceBound: false,
       })),
     })
   }
@@ -1010,10 +978,8 @@ export function buildKeeperMergePipelineLayout(input: {
       revision: null,
       recordedAt: null,
       retrievedCount: null,
-      basisLabel: null,
       mergedFrom: [],
       revisedFrom: [],
-      hasSourceBound: false,
       x,
       y,
       w: MERGE_COL_W,
@@ -1062,10 +1028,8 @@ export function buildKeeperMergePipelineLayout(input: {
       revision: ev.revision,
       recordedAt: memoryInstant(ev.recordedAt),
       retrievedCount: null,
-      basisLabel: null,
       mergedFrom: ev.before.map((b) => b.memoryId),
       revisedFrom: [],
-      hasSourceBound: false,
       x: colCenterX,
       y: LAYOUT_PAD + CLUSTER_HEAD_H + i * (CARD_H + MERGE_ROW_GAP),
       w: MERGE_EVENT_W,
@@ -1183,7 +1147,6 @@ export function buildKeeperMergePipelineLayout(input: {
 export interface WorldRelationSnapshot {
   readonly claims: readonly WorldClaimRow[]
   readonly edges: readonly WorldMemoryEdge[]
-  readonly activeConflicts: readonly MemoryConflictRow[]
 }
 
 export function worldAtlasGraphNode(c: WorldClaimRow, ordinal: number, cat = normalizeCategory(c.category ?? 'fact')): GraphNode {
@@ -1202,7 +1165,7 @@ export function worldAtlasGraphNode(c: WorldClaimRow, ordinal: number, cat = nor
     category: cat,
     tag: `W${ordinal}`,
     title: worldAtlasClaimTitle(c.claim),
-    subtitle: `${c.scope ?? 'workspace'} · 지지 ${c.supportCount}${c.hasSourceBound ? ' · Source-Bound' : ''}`,
+    subtitle: `${c.scope ?? 'workspace'} · 지지 ${c.supportCount}`,
     fullClaim: c.claim,
     status,
     tone,
@@ -1211,11 +1174,8 @@ export function worldAtlasGraphNode(c: WorldClaimRow, ordinal: number, cat = nor
     revision: c.revision,
     recordedAt: null,
     retrievedCount: null,
-    basisLabel: c.hasSourceBound ? 'Source-Bound' : 'Ordinary',
     mergedFrom: [],
     revisedFrom: [],
-    hasSourceBound: c.hasSourceBound,
-    evidence: c.provenance ? { kind: 'world', provenance: c.provenance } : undefined,
   }
 }
 
@@ -1297,21 +1257,15 @@ export interface WorldAtlasPlacementTopology {
 
 type WorldAtlasClaim = Pick<WorldClaimRow, 'claimId' | 'category'> & { readonly title: string }
 type WorldRelationInput = Pick<WorldMemoryEdge, 'kind' | 'fromFactId' | 'toFactId' | 'createdSeq'>
-type WorldConflictInput = Pick<MemoryConflictRow, 'conflictId'>
 
 export interface WorldAtlasGeometrySnapshot {
   readonly claims: readonly WorldAtlasClaim[]
   readonly edges: readonly WorldRelationInput[]
-  readonly activeConflicts: readonly WorldConflictInput[]
 }
 
 function encodeWorldNodeId(claimId: string): EncodedWorldNodeId {
   const id = `wc:${claimId}`
   return { id, quoted: JSON.stringify(id) }
-}
-
-function worldConflictKey(from: EncodedWorldNodeId, to: EncodedWorldNodeId): string {
-  return from.id < to.id ? `[${from.quoted},${to.quoted}]` : `[${to.quoted},${from.quoted}]`
 }
 
 function worldRelationKey(from: EncodedWorldNodeId, to: EncodedWorldNodeId, kind: WorldEdgeKind): string {
@@ -1337,21 +1291,6 @@ function worldRecordedEdge(
   }
 }
 
-function worldArchivedConflict(
-  conflict: MemoryConflictRow, from: EncodedWorldNodeId, to: EncodedWorldNodeId, key: string,
-): GraphEdge {
-  return {
-    id: `we-cf:${key}`,
-    fromId: from.id,
-    toId: to.id,
-    kind: 'contradicts',
-    label: '충돌',
-    reason: conflict.description || undefined,
-    dashed: true,
-    tone: 'err',
-  }
-}
-
 function relationSourceId(relation: WorldRelationInput): string {
   return relation.kind === 'contradicts' ? relation.fromFactId : relation.toFactId
 }
@@ -1360,23 +1299,17 @@ function relationTargetId(relation: WorldRelationInput): string {
   return relation.kind === 'contradicts' ? relation.toFactId : relation.fromFactId
 }
 
-function archivedConflictEndpoints(conflict: WorldConflictInput) {
-  return conflict.conflictId.split(':')
-}
-
-/** A nonnegative ordinal addresses a recorded relation. A negative one addresses a fallback conflict. */
 export function readWorldAtlasRelation(
   snapshot: WorldRelationSnapshot, ordinal: number, fromClaimId: string, toClaimId: string,
 ): GraphEdge {
   const from = encodeWorldNodeId(fromClaimId)
   const to = encodeWorldNodeId(toClaimId)
-  if (ordinal < 0) return worldArchivedConflict(snapshot.activeConflicts[-ordinal - 1]!, from, to, worldConflictKey(from, to))
   const relation = snapshot.edges[ordinal]!
   return worldRecordedEdge(relation, from, to, worldRelationKey(from, to, relation.kind))
 }
 
 function admitWorldRelationPlan<Relation>(
-  { claims, edges: relations, activeConflicts }: Omit<WorldAtlasGeometrySnapshot, 'claims'>
+  { claims, edges: relations }: Omit<WorldAtlasGeometrySnapshot, 'claims'>
     & { readonly claims: readonly Pick<WorldAtlasClaim, 'claimId'>[] },
   edge: (ordinal: number, from: EncodedWorldNodeId, to: EncodedWorldNodeId, key: string, kind: WorldEdgeKind) => Relation,
 ) {
@@ -1385,7 +1318,6 @@ function admitWorldRelationPlan<Relation>(
   const claimsById = new Map(claims.map(({ claimId }) => [claimId, encodeWorldNodeId(claimId)]))
   const plan: Relation[] = []
   const seen = new Set<string>()
-  const declaredConflicts = new Set<string>()
   let conflictsCount = 0
 
   const sourceOrder = relations.map((_, ordinal) => ordinal)
@@ -1400,7 +1332,6 @@ function admitWorldRelationPlan<Relation>(
   })
   for (const ordinal of sourceOrder) {
     const e = relations[ordinal]!
-    const isConflict = e.kind === 'contradicts'
     // World records which fact refines or supersedes another.
     // The map points from the earlier/source fact to the resulting fact.
     const from = claimsById.get(relationSourceId(e))
@@ -1409,34 +1340,16 @@ function admitWorldRelationPlan<Relation>(
     const key = worldRelationKey(from, to, e.kind)
     if (seen.has(key)) continue
     seen.add(key)
-    if (isConflict) {
-      declaredConflicts.add(worldConflictKey(from, to))
-      conflictsCount += 1
-    }
+    if (e.kind === 'contradicts') conflictsCount += 1
     plan.push(edge(ordinal, from, to, key, e.kind))
-  }
-
-  // Fallback for legacy ledgers without MVCC edges: link competing claims from activeConflicts
-  for (const [ordinal, conflict] of activeConflicts.entries()) {
-    const [fromId, toId] = archivedConflictEndpoints(conflict)
-    if (!fromId || !toId) continue
-    const from = claimsById.get(fromId)
-    const to = claimsById.get(toId)
-    if (!from || !to) continue
-    const key = worldConflictKey(from, to)
-    if (declaredConflicts.has(key)) continue
-    declaredConflicts.add(key)
-    conflictsCount += 1
-    plan.push(edge(-ordinal - 1, from, to, key, 'contradicts'))
   }
 
   return { plan, conflictsCount }
 }
 
 function admitWorldRelations(snapshot: WorldRelationSnapshot) {
-  const { plan: edges, conflictsCount } = admitWorldRelationPlan(snapshot, (ordinal, from, to, key) => ordinal < 0
-    ? worldArchivedConflict(snapshot.activeConflicts[-ordinal - 1]!, from, to, key)
-    : worldRecordedEdge(snapshot.edges[ordinal]!, from, to, key))
+  const { plan: edges, conflictsCount } = admitWorldRelationPlan(snapshot, (ordinal, from, to, key) =>
+    worldRecordedEdge(snapshot.edges[ordinal]!, from, to, key))
   return { edges, conflictsCount }
 }
 
@@ -1616,122 +1529,4 @@ export function generateMemoryMermaid(layout: MemoryGraphLayout | WorldMemoryTop
   }
 
   return lines.join('\n')
-}
-
-export function parseStructuredDiffEntry(
-  raw: unknown,
-  kind: 'added' | 'updated' | 'retracted',
-  idx: number,
-): WorldDiffStructuredEntry {
-  const rawJson = JSON.stringify(raw, null, 2) ?? String(raw)
-  if (typeof raw === 'string') {
-    const text = raw.trim()
-    return {
-      key: `${kind}:${idx}`,
-      kind,
-      factId: null,
-      summary: text || `항목 #${idx + 1}`,
-      beforeText: kind === 'retracted' ? text : null,
-      afterText: kind === 'retracted' ? null : text,
-      authorKeeper: null,
-      recordedAt: null,
-      timestampSec: null,
-      seq: null,
-      rawJson,
-    }
-  }
-
-  const rec = asRecord(raw)
-  if (!rec) {
-    return {
-      key: `${kind}:${idx}`,
-      kind,
-      factId: null,
-      summary: `항목 #${idx + 1}`,
-      beforeText: null,
-      afterText: null,
-      authorKeeper: null,
-      recordedAt: null,
-      timestampSec: null,
-      seq: null,
-      rawJson,
-    }
-  }
-
-  const factId = asNonEmptyString(rec.fact_id) ?? asNonEmptyString(rec.claim_id) ?? asNonEmptyString(rec.id)
-  const beforeRec = asRecord(rec.before)
-  const afterRec = asRecord(rec.after)
-  const beforeText = asNonEmptyString(rec.before_text)
-    ?? asNonEmptyString(rec.previous_claim)
-    ?? (beforeRec ? asNonEmptyString(beforeRec.claim) ?? asNonEmptyString(beforeRec.text) : asNonEmptyString(rec.before))
-  const afterText = asNonEmptyString(rec.claim_text)
-    ?? asNonEmptyString(rec.claim)
-    ?? (afterRec ? asNonEmptyString(afterRec.claim) ?? asNonEmptyString(afterRec.text) : asNonEmptyString(rec.after))
-  const authorKeeper = asNonEmptyString(rec.author_keeper) ?? asNonEmptyString(rec.keeper) ?? asNonEmptyString(rec.actor)
-  const recordedAt = asNonEmptyString(rec.recorded_at)
-  let timestampSec = asFiniteNumber(rec.ts) ?? asFiniteNumber(rec.recorded_at_unix)
-  if (timestampSec === null && recordedAt) {
-    const ms = Date.parse(recordedAt)
-    if (Number.isFinite(ms)) timestampSec = ms / 1000
-  }
-  const seq = asFiniteNumber(rec.seq)
-  const summaryNote = asNonEmptyString(rec.summary) ?? asNonEmptyString(rec.title)
-  const primary = afterText ?? beforeText ?? summaryNote ?? factId ?? `항목 #${idx + 1}`
-  const summary = summaryNote && afterText && summaryNote !== afterText
-    ? `${summaryNote} · ${truncateText(afterText, 92)}`
-    : truncateText(primary, 120)
-
-  return {
-    key: `${kind}:${factId ?? idx}:${seq ?? idx}`,
-    kind,
-    factId,
-    summary,
-    beforeText: kind === 'retracted' ? (beforeText ?? afterText) : beforeText,
-    afterText: kind === 'retracted' ? null : afterText,
-    authorKeeper,
-    recordedAt,
-    timestampSec,
-    seq,
-    rawJson,
-  }
-}
-
-/**
- * Computes the exact time-bucket size (seconds) used by `buildMemoryFlowSeries`
- * (`types.ts:1049-1050`: 6h for >3d, 1h for >=2h, 1m otherwise), or `null` when
- * there are no valid revision timestamps.
- */
-export function computeWorldFlowBucketSizeSec(
-  revisions: readonly { readonly recordedAt: string }[],
-): number | null {
-  let minTs = Infinity
-  let maxTs = -Infinity
-  for (const r of revisions) {
-    const ts = Math.floor((Date.parse(r.recordedAt) || 0) / 1000)
-    if (ts > 0) {
-      if (ts < minTs) minTs = ts
-      if (ts > maxTs) maxTs = ts
-    }
-  }
-  if (!Number.isFinite(minTs) || !Number.isFinite(maxTs)) return null
-  const spanSec = maxTs - minTs
-  return spanSec > 3 * 86_400 ? 21_600 : spanSec >= 7200 ? 3600 : 60
-}
-
-/**
- * Filters a structured World Diff entry against a chart brush range using the
- * exact same bucket start key (`floor(floor(ts) / bucketSize) * bucketSize`)
- * plotted by `buildMemoryFlowSeries`. Entries without a timestamp stay visible.
- */
-export function matchesWorldFlowBrushRange(
-  timestampSec: number | null,
-  brushRange: UPlotBrushRange | null,
-  bucketSizeSec: number | null,
-): boolean {
-  if (!brushRange || timestampSec === null) return true
-  const sec = Math.floor(timestampSec)
-  const key = bucketSizeSec && bucketSizeSec > 0
-    ? Math.floor(sec / bucketSizeSec) * bucketSizeSec
-    : sec
-  return key >= brushRange.fromSec && key <= brushRange.toSec
 }

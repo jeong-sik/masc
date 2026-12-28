@@ -506,17 +506,19 @@ let test_every_request_refused () =
         (List.filteri (fun index _ -> index >= 5) (asked ()));
       check int "the new fact is set aside too" 4 (set_aside base_path);
       after_pass ~clock base_path (fun () ->
+        let key = Prompt_names.workspace_memory_curator in
+        let prompt = Option.get (Prompt_registry.find_prompt key) in
         match
-          Server_prompt_override_mutation.apply ~base_path
-            (Server_prompt_override_request.Set
-               { key = Prompt_names.workspace_memory_curator
-               ; value = "Classify each new fact.\n\n{{workspace_memory_changes}}"
-               })
+          Prompt_override_write.write
+            ~refresh_curator:Curator.request ~base_path ~revision:prompt.revision key
+            (Some "Classify each new fact.\n\n{{workspace_memory_changes}}")
         with
-        | Ok applied ->
+        | Ok (Prompt_override_write.Written { curator_refresh }) ->
           check bool "the saved prompt reaches the curator" true
-            (applied.curator_refresh = Some Curator.Queued)
-        | Error (Validation detail | Persistence detail) -> fail detail);
+            (curator_refresh = Some Curator.Queued)
+        | Ok Prompt_override_write.Moved -> fail "nobody else wrote this prompt"
+        | Error (Prompt_override_write.Validation detail | Prompt_override_write.Persistence detail) ->
+          fail detail);
       check int "the new prompt is asked about the four facts in 2N - 1" 13
         (List.length (asked ()));
       check int "they are set aside again" 4 (set_aside base_path)))

@@ -12,6 +12,15 @@ export type MemoryRecoveryActPayload =
     }
   | { readonly action: 'skip_line'; readonly offset: number }
 
+export type MemoryRecoveryAct = MemoryRecoveryActPayload['action']
+
+/** The acts by the names the server gives them (`Keeper_memory_writer_health.act_token`). */
+const ACTS: readonly MemoryRecoveryAct[] = ['resume', 'adopt', 'restart_reading', 'skip_item', 'skip_line']
+
+export function memoryRecoveryAct(name: string): MemoryRecoveryAct | null {
+  return ACTS.find((act) => act === name) ?? null
+}
+
 function readIndex(value: string | number | undefined): number | null | undefined {
   if (value === undefined) return undefined
   if (typeof value === 'string') {
@@ -24,7 +33,7 @@ function readIndex(value: string | number | undefined): number | null | undefine
 }
 
 export function buildMemoryRecoveryPayload(input: {
-  action: 'resume' | 'adopt' | 'restart_reading' | 'skip_item' | 'skip_line'
+  action: MemoryRecoveryAct
   observed?: string
   turnLog?: string
   line?: string | number

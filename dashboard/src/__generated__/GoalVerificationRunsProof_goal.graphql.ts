@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<a8d290e32f9a15db377b1dea2bc853db>>
+ * @generated SignedSource<<581f730a29d5c389c6913da149afe4fb>>
  * @lightSyntaxTransform
  */
 
@@ -90,13 +90,6 @@ v1 = [
           {
             "alias": null,
             "args": null,
-            "kind": "ScalarField",
-            "name": "verificationRunId",
-            "storageKey": null
-          },
-          {
-            "alias": null,
-            "args": null,
             "concreteType": null,
             "kind": "LinkedField",
             "name": "verificationRun",
@@ -106,13 +99,6 @@ v1 = [
               {
                 "kind": "InlineFragment",
                 "selections": [
-                  {
-                    "alias": null,
-                    "args": null,
-                    "kind": "ScalarField",
-                    "name": "runId",
-                    "storageKey": null
-                  },
                   {
                     "fragment": {
                       "kind": "InlineFragment",

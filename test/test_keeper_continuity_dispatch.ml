@@ -128,18 +128,16 @@ let request_messages server = Fixture.request_bodies server |> List.hd
 let has_content rows text = List.exists (fun row -> U.member "content" row = `String text) rows
 
 (* Where the latest request started against the writer's read end, as the
-   writer's status carries it (RFC librarian-call-only-proposes §11.3, §12.2
-   W2): its row's [request] and whether W2 is on, or the status itself when
-   the process makes no row. *)
-let request_start ~(config : Workspace.config) =
-  let binding = Keeper_memory_writers.binding ~base_path:config.base_path in
-  let writer =
-    Keeper_memory_writer_health.(
-      keeper_writer ~config binding keeper_name |> keeper_writer_to_json)
-  in
-  match U.member "row" writer with
-  | `Null -> Yojson.Safe.to_string writer
-  | row ->
+   health section carries it (RFC librarian-call-only-proposes §11.3, §12.2
+   W2): the Keeper's [request] and whether W2 is on, or the section itself
+   when it has no row for the Keeper. *)
+let request_start ~config =
+  let section = Keeper_memory_writer_health.section_json ~config in
+  let rows = Option.value ~default:[] (U.to_option U.to_list (U.member "keepers" section)) in
+  match List.find_opt (fun entry -> U.member "keeper" entry = `String keeper_name) rows with
+  | None -> Yojson.Safe.to_string section
+  | Some entry ->
+    let row = U.member "row" entry in
     Printf.sprintf "%s, W2 %s"
       (Yojson.Safe.to_string (U.member "request" row))
       (if List.mem (`String "W2") (U.to_list (U.member "alarms" row)) then "on" else "off")
@@ -257,7 +255,7 @@ let test_without_a_memory_writer_the_turn_starts_at_the_turn_start () =
   let (_ : (string * Agent_core.Error.t) list) = dispatch ~sw ~net ~base_path () in
   check_dispatched_from_the_turn_start ~accepted;
   check string "with no writer in the process no row says where the request started"
-    {|{"kind":"none_in_process"}|} (request_start ~config)
+    {|{"writers":"none_in_process"}|} (request_start ~config)
 ;;
 
 (* A writer whose store holds no read has a view that names no place, and

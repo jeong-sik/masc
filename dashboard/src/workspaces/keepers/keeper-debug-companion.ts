@@ -1,13 +1,12 @@
 import { useManualTabs } from '../../components/primitives/use-manual-tabs'
 import './keeper-prompt-tab.css'
-import { buildMemoryRecoveryPayload } from '../../lib/memory-recovery'
 /**
  * On-demand Debug Companion pane (`⌘.`)
  * with 4 tabs:
  * 1. `Trace`: Turn/Tool Gantt Waterfall (`/turn-records?limit=60`), paginated `/tool-calls?limit=50`, `/raw-traces` + `/raw-trace`
  * 2. `Context`: 60-turn Context Fill and Cache Hit charts, recorded compaction epochs,
  *    request cache breakdown, prompt captures, provider input and checkpoints.
- * 3. `Memory`: Quick `Query.keeperMemoryFacts` + `Query.keeperMemoryJournal` + `memory/act` recovery (`resume|adopt|restart_reading|skip_item|skip_line`)
+ * 3. `Memory`: Quick `Query.keeperMemoryFacts` + `Query.keeperMemoryJournal`
  * 4. `Config Diff`: Quick Keeper CAS schema dry-run diff
  */
 
@@ -18,11 +17,14 @@ import type uPlot from 'uplot'
 import {
   activeWorkspaceId,
   authSession,
+  canManageWorkspaceContent,
   currentSessionEpoch,
   isEpochCurrent,
   sessionEpoch,
 } from '../../core/auth'
 import type { ApiError } from '../../core/transport'
+import { keeperPath, MEMORY_JOB_PATH } from '../../routes/paths'
+import { say } from '../models/words'
 import { KeeperConfigComparison } from './keeper-config-comparison'
 import { UPlotChart, type UPlotSeriesSpec } from '../../components/primitives/uplot-chart'
 import { RefreshButton } from '../../components/primitives/refresh-button'
@@ -42,7 +44,6 @@ import { USAGE_SCOPE_LABELS } from '../../components/common/turn-usage-scope'
 import { turnContextWindow } from '../../lib/turn-context-window'
 import { recordedToolOutcomeTone } from '../../lib/recorded-tool-outcome'
 import { clearKeeperHistoryAction, resetKeeperAction } from './keeper-lifecycle-api'
-import { postKeeperMemoryAct } from './keeper-memory-actions-api'
 import {
   fetchKeeperCheckpointsApi,
   fetchKeeperProviderInputApi,
@@ -274,10 +275,6 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
   const [memFacts, setMemFacts] = useState<KeeperMemoryFactsGraphData | null>(null)
   const [memJournal, setMemJournal] = useState<KeeperMemoryJournalGraphData | null>(null)
   const [memError, setMemError] = useState<string | null>(null)
-  const [memActKind, setMemActKind] = useState<'resume' | 'adopt' | 'restart_reading' | 'skip_line' | 'skip_item'>('resume')
-  const [memActObserved, setMemActObserved] = useState('')
-  const [memActOffset, setMemActOffset] = useState('0')
-  const [memActStatus, setMemActStatus] = useState<string | null>(null)
 
   const bodyRef = useRef<HTMLDivElement>(null)
 
@@ -329,7 +326,6 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
     setMemFacts(null)
     setMemJournal(null)
     setMemError(null)
-    setMemActStatus(null)
   }, [keeperName])
 
   const session = authSession.value
@@ -570,7 +566,6 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
       setMemFacts(null)
       setMemJournal(null)
       setMemError(null)
-      setMemActStatus(null)
     }
     if (tab !== 'trace') traceSeqRef.current += 1
     if (tab !== 'context') contextSeqRef.current += 1
@@ -689,34 +684,6 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
     setSelectedTurnRef(null)
     void loadContext()
     props.onMutated?.()
-  }
-
-  const handleMemoryAct = async () => {
-    const cur = authSession.peek()
-    if (!canAccessKeeperPrivateContent(ownership, cur)) return
-    const targetKeeper = keeperName
-    const startEpoch = currentSessionEpoch()
-    setMemActStatus(null)
-    const parsedPayload = buildMemoryRecoveryPayload({
-      action: memActKind,
-      observed: memActObserved,
-      turnLog: memActObserved,
-      line: memActOffset,
-      offset: memActOffset,
-    })
-    if (!parsedPayload.ok) {
-      setMemActStatus(`오류: ${parsedPayload.error}`)
-      return
-    }
-    const payload = parsedPayload.value
-    const res = await postKeeperMemoryAct(targetKeeper, payload)
-    if (!mountedRef.current || activeKeeperRef.current !== targetKeeper || !isEpochCurrent(startEpoch)) return
-    if (!res.ok) {
-      setMemActStatus(`오류: ${res.error.message}`)
-      return
-    }
-    setMemActStatus(`memory/act (${memActKind}) 적용 완료`)
-    void loadMemory()
   }
 
   const memUnread: Unread = memError ? 'failed' : 'loading'
@@ -1133,45 +1100,9 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
             </div>
           </div>
 
-          <div className="kp-card">
-            <div className="kp-card-head">
-              <h3>기억 복구</h3>
-            </div>
-            <select
-              className="kp-input"
-              aria-label="memory/act 액션"
-              value=${memActKind}
-              onChange=${(e: SyntheticEvent) => setMemActKind((e.currentTarget as HTMLSelectElement).value as typeof memActKind)}
-            >
-              <option value="resume">resume</option>
-              <option value="adopt">adopt (sha256)</option>
-              <option value="restart_reading">restart_reading (turn_log id)</option>
-              <option value="skip_line">skip_line (offset)</option>
-              <option value="skip_item">skip_item (unreadable_unit)</option>
-            </select>
-            ${(memActKind === 'adopt' || memActKind === 'restart_reading' || memActKind === 'skip_item') && html`
-              <input
-                type="text"
-                className="kp-input"
-                placeholder=${memActKind === 'adopt' ? 'observed sha256 hex' : 'turn_log id'}
-                value=${memActObserved}
-                onInput=${(e: SyntheticEvent) => setMemActObserved((e.currentTarget as HTMLInputElement).value)}
-              />
-            `}
-            ${(memActKind === 'skip_line' || memActKind === 'skip_item') && html`
-              <input
-                type="number"
-                className="kp-input"
-                placeholder="line offset"
-                value=${memActOffset}
-                onInput=${(e: SyntheticEvent) => setMemActOffset((e.currentTarget as HTMLInputElement).value)}
-              />
-            `}
-            <button type="button" className="btn-primary" onClick=${() => void handleMemoryAct()}>
-              memory/act 실행
-            </button>
-            ${memActStatus && html`<div className="kp-pill" data-tone="info">${memActStatus}</div>`}
-          </div>
+          <a className="btn-ghost" href=${`#${canManageWorkspaceContent(session) ? MEMORY_JOB_PATH : keeperPath(keeperName, 'memory')}`}>
+            ${say('기억 정리가 막혔는지 보기 →', 'See whether the memory job is stuck →')}
+          </a>
         `)}
 
         ${adminLocked

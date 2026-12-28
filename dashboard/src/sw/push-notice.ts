@@ -129,8 +129,11 @@ export function clickPlan<Window extends { readonly url: string }>(
   data: unknown,
   windows: readonly Window[],
 ): ClickPlan<Window> {
-  const path = readWaitNoticeData(data)?.path ?? ROUTE.workInbox
+  const notice = readWaitNoticeData(data)
+  const path = notice?.path ?? ROUTE.workInbox
   const url = `${DASHBOARD_WORKER_SCOPE}#${path}`
   const window = windows.find((candidate) => isDashboardWindow(candidate.url))
-  return window === undefined ? { kind: 'open', url } : { kind: 'focus', window, message: openWaitMessage(path), url }
+  return window === undefined
+    ? { kind: 'open', url }
+    : { kind: 'focus', window, message: openWaitMessage(path, notice?.pageNoticeId), url }
 }

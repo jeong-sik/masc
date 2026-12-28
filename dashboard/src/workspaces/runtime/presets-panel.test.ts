@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import { graphqlOperation } from '../../test-support/graphql-request'
+import { resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
 import { render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -8,7 +9,10 @@ import { authSession, bumpSessionEpoch, resetAuthStateForTests, resourceCache } 
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { runtimeTomlSourceGeneration } from '../../lib/runtime-toml-source-generation'
 import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
-import { makeSignedInSession } from '../../test-support/auth-session'
+import { makePlayerSession, makeSignedInSession, makeSignedOutSession } from '../../test-support/auth-session'
+import { renderInShell } from '../../test-support/relay-shell'
+import { jobWords } from '../models/words'
+import { PresetsTab } from './presets-tab'
 import { PromptsTab } from './prompts-tab'
 import { decodePresetShow } from './presets-wire'
 import { committedRuntime, listing, manifest, restored, show } from './presets-wire.test-fixture'
@@ -17,27 +21,29 @@ function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
 }
 
+const jobName = (id: string) => resolveCopy(jobWords(id).name)
+
 async function flushUi(ms = 25): Promise<void> {
   await new Promise(resolve => setTimeout(resolve, ms))
 }
 
 function prompt(key: string, effective: string, source: 'FILE' | 'OVERRIDE' = 'FILE') {
+  const revision = `${source} ${effective}`
   return {
+    id: `prompt:${key}`,
     key,
-    overrideDefaultMoved: false,
     category: 'keeper',
     operatorSurface: 'PRIMARY',
     authoringIssues: [],
     description: `${key} 설명`,
     effective,
-    fileValue: effective,
-    overrideValue: source === 'OVERRIDE' ? effective : null,
-    filePath: '/workspace/.masc/config/prompts/keeper.md',
-    fileExists: true,
     source,
-    hasOverride: source === 'OVERRIDE',
-    charCount: effective.length,
-    requiredFile: false,
+    fileValue: effective,
+    filePath: '/workspace/.masc/config/prompts/keeper.md',
+    override: source === 'OVERRIDE'
+      ? { id: `text:${key}`, key, value: effective, heldBackReason: null, defaultMoved: false, revision }
+      : null,
+    revision,
     templateVariables: [],
   }
 }
@@ -123,6 +129,7 @@ interface Post { readonly url: string; readonly body: unknown }
 
 interface Serve {
   readonly answer: (url: string, body: unknown) => Response | Promise<Response>
+  /** The shared prompts; `null` when they cannot be read. */
   readonly catalog?: unknown
   readonly unreadable?: readonly unknown[]
   readonly showOf?: (name: string) => Response | Promise<Response>
@@ -146,8 +153,8 @@ function serve(options: Serve | Serve['answer']) {
     }
     const op = graphqlOperation(url, init)
     if (op === 'PromptsTabCatalogQuery') {
-      reads.push('/api/v1/prompts')
-      return jsonResponse({ data: { prompts: catalog } })
+      reads.push(op)
+      return catalog === null ? jsonResponse({}, 500) : jsonResponse({ data: { prompts: catalog } })
     }
     if (op === 'PresetsPanelListingQuery') {
       reads.push('/api/v1/presets')
@@ -165,7 +172,7 @@ function serve(options: Serve | Serve['answer']) {
   return { posts, reads: (url: string) => reads.filter(r => r === url).length }
 }
 
-/** Over `serve`: once a write was sent, every read of `url` fails with no answer. */
+/** Over `serve`: once a write was sent, every read of `url` fails with no answer. A read by operation is named by it. */
 function failReadsAfterWrite(url: string) {
   const served = globalThis.fetch
   let wrote = false
@@ -178,7 +185,7 @@ function failReadsAfterWrite(url: string) {
       : undefined
     const matches =
       raw === url
-      || (url === '/api/v1/prompts' && op === 'PromptsTabCatalogQuery')
+      || url === op
       || (url === '/api/v1/presets' && op === 'PresetsPanelListingQuery')
       || (presetShowName !== undefined && url === `/api/v1/presets/show?name=${encodeURIComponent(presetShowName)}`)
     if (wrote && matches) throw new TypeError('Failed to fetch')
@@ -188,7 +195,7 @@ function failReadsAfterWrite(url: string) {
 
 const SHOW_DEFAULT = '/api/v1/presets/show?name=default'
 
-describe('Runtime → Prompts → 프리셋', () => {
+describe('Settings → presets', () => {
   let container: HTMLDivElement
   let originalFetch: typeof globalThis.fetch
 
@@ -228,12 +235,10 @@ describe('Runtime → Prompts → 프리셋', () => {
     row.click()
     await flushUi()
   }
-  const mount = () => {
-    render(html`<${PromptsTab} title="공유 프롬프트" />`, { container })
-    click('[data-section="presets"]')
-  }
+  const openPresets = () => { renderInShell(html`<${PresetsTab} title="프리셋" />`, { container }) }
+  const openPrompts = () => { renderInShell(html`<${PromptsTab} title="공유 프롬프트" />`, { container }) }
   const open = async (name: string) => {
-    mount()
+    openPresets()
     await pick(name)
     await vi.waitFor(() => expect(container.querySelector('[data-testid="preset-override"]')).not.toBeNull())
   }
@@ -290,7 +295,7 @@ describe('Runtime → Prompts → 프리셋', () => {
         ? jsonResponse({ data: { preset: { __typename: 'PresetDetailUnavailable', name, reason: 'manifest names night, directory is default' } } })
         : jsonResponse({ data: { preset: { __typename: 'PresetDetailNotFound', name } } }),
     })
-    mount()
+    openPresets()
     await pick('default')
     await vi.waitFor(() => expect(container.querySelector('[data-testid="preset-absent"]')).not.toBeNull())
     await pick('night')
@@ -316,24 +321,24 @@ describe('Runtime → Prompts → 프리셋', () => {
     await vi.waitFor(() => expect(server.reads(SHOW_DEFAULT)).toBeGreaterThan(showReads))
   })
 
-  it('keeps a taken name to replace after leaving the Presets view before the 409 arrives', async () => {
+  it('keeps a taken name to replace after leaving the page before the 409 arrives', async () => {
     let release: (r: Response) => void = () => {}
     const server = serve((url) => url === '/api/v1/presets/create'
       ? new Promise<Response>(resolve => { release = resolve })
       : jsonResponse({ ok: true, preset: manifest('default') }))
-    mount()
+    openPresets()
     await vi.waitFor(() => expect(container.querySelector('[data-testid="preset-save-form"]')).not.toBeNull())
     await typeInto('새 프리셋 이름', 'default')
     await typeInto('새 프리셋 설명', 'night shift')
     click('[data-testid="preset-save"]')
     await vi.waitFor(() => expect(server.posts).toHaveLength(1))
-    click('[data-section="prompts"]')
+    openPrompts()
     await flushUi()
     release(jsonResponse({ ok: false, error: 'preset default already exists' }, 409))
     await vi.waitFor(() => expect(shellToasts.value.at(-1)?.tone).toBe('warning'))
     expect(shellToasts.value.at(-1)?.message).toContain('default')
     expect(container.querySelector('[data-testid="preset-write-pending"]')).toBeNull()
-    click('[data-section="presets"]')
+    openPresets()
     await vi.waitFor(() => expect(container.querySelector('[data-testid="preset-taken"]')?.textContent).toContain('default'))
     click('[data-testid="preset-replace"]')
     await vi.waitFor(() => expect(server.posts).toHaveLength(2))
@@ -342,7 +347,7 @@ describe('Runtime → Prompts → 프리셋', () => {
 
   it('closes the replace offer when the description changes after a 409', async () => {
     const server = serve(() => jsonResponse({ ok: false, error: 'preset default already exists' }, 409))
-    mount()
+    openPresets()
     await vi.waitFor(() => expect(container.querySelector('[data-testid="preset-save-form"]')).not.toBeNull())
     await typeInto('새 프리셋 이름', 'default')
     await typeInto('새 프리셋 설명', 'night shift')
@@ -384,7 +389,7 @@ describe('Runtime → Prompts → 프리셋', () => {
     await vi.waitFor(() => expect(container.querySelector('[data-testid="preset-refusal"]')).toBeNull())
   })
 
-  it('reads the preset picked after returning to the Presets view when an earlier write answers', async () => {
+  it('reads the preset picked after returning to the page when an earlier write answers', async () => {
     let release: (r: Response) => void = () => {}
     const server = serve(() => new Promise<Response>(resolve => { release = resolve }))
     await open('default')
@@ -392,9 +397,9 @@ describe('Runtime → Prompts → 프리셋', () => {
     await flushUi()
     click('[data-testid="preset-restore-go"]')
     await flushUi()
-    click('[data-section="prompts"]')
+    openPrompts()
     await flushUi()
-    click('[data-section="presets"]')
+    openPresets()
     await pick('night')
     // The detail's own first read runs after paint; count from after it.
     await vi.waitFor(() => expect(container.querySelector('[data-testid="preset-override"]')).not.toBeNull())
@@ -405,7 +410,7 @@ describe('Runtime → Prompts → 프리셋', () => {
   })
 
   it('says it cannot tell what a restore clears while the prompt catalog is unread', async () => {
-    serve({ answer: () => jsonResponse({}), catalog: { unexpected: true } })
+    serve({ answer: () => jsonResponse({}), catalog: null })
     await open('default')
     expect(container.querySelector('[data-testid="preset-clears-unknown"]')).not.toBeNull()
     expect(container.querySelector('[data-testid="preset-clears"]')).toBeNull()
@@ -414,27 +419,27 @@ describe('Runtime → Prompts → 프리셋', () => {
   it('reads the list, the preset on screen and the prompt catalog again on refresh, and the preset when its row is clicked again', async () => {
     const server = serve(() => jsonResponse({}))
     await open('default')
-    const before = [server.reads('/api/v1/presets'), server.reads(SHOW_DEFAULT), server.reads('/api/v1/prompts')]
+    const before = [server.reads('/api/v1/presets'), server.reads(SHOW_DEFAULT), server.reads('PromptsTabCatalogQuery')]
     const refresh = Array.from(container.querySelectorAll<HTMLButtonElement>('.refresh-btn'))
       .find(b => b.closest('.wka-card')?.querySelector('[aria-label="프리셋 목록"]') != null)
     expect(refresh).toBeDefined()
     refresh!.click()
-    await vi.waitFor(() => expect([server.reads('/api/v1/presets'), server.reads(SHOW_DEFAULT), server.reads('/api/v1/prompts')]
+    await vi.waitFor(() => expect([server.reads('/api/v1/presets'), server.reads(SHOW_DEFAULT), server.reads('PromptsTabCatalogQuery')]
       .every((n, i) => n > before[i]!)).toBe(true))
     const showReads = server.reads(SHOW_DEFAULT)
     await pick('default')
     await vi.waitFor(() => expect(server.reads(SHOW_DEFAULT)).toBeGreaterThan(showReads))
   })
 
-  it('names the Prompts view drafts the restore leaves, in its confirm', async () => {
+  it('names the drafts of shared prompts the restore leaves, in its confirm', async () => {
     serve(() => jsonResponse({}))
-    render(html`<${PromptsTab} title="공유 프롬프트" />`, { container })
+    openPrompts()
     await pick('keeper.worldview')
     const area = container.querySelector<HTMLTextAreaElement>('textarea')!
     area.value = '<world>unsaved</world>'
     area.dispatchEvent(new Event('input', { bubbles: true }))
     await flushUi()
-    click('[data-section="presets"]')
+    openPresets()
     await pick('default')
     await vi.waitFor(() => expect(container.querySelector('[data-testid="preset-restore"]')?.hasAttribute('disabled')).toBe(false))
     click('[data-testid="preset-restore"]')
@@ -444,7 +449,7 @@ describe('Runtime → Prompts → 프리셋', () => {
 
   it('reads the lists again when a save answers 2xx without the preset', async () => {
     const server = serve(() => jsonResponse({ ok: true }))
-    mount()
+    openPresets()
     await vi.waitFor(() => expect(container.querySelector('[data-testid="preset-save-form"]')).not.toBeNull())
     await typeInto('새 프리셋 이름', 'night')
     const listingReads = server.reads('/api/v1/presets')
@@ -491,7 +496,7 @@ describe('Runtime → Prompts → 프리셋', () => {
 
   it('says in the success toast when the prompt catalog read after a restore fails', async () => {
     serve(() => jsonResponse(restored('default')))
-    failReadsAfterWrite('/api/v1/prompts')
+    failReadsAfterWrite('PromptsTabCatalogQuery')
     await open('default')
     click('[data-testid="preset-restore"]')
     await flushUi()
@@ -523,13 +528,13 @@ describe('Runtime → Prompts → 프리셋', () => {
     expect(container.querySelector('[data-testid="preset-restore-confirm"]')?.textContent).toContain('_autosave')
     const jobs = [...container.querySelectorAll('[data-testid="preset-jobs-back-to-default"] li')].map(li => li.textContent?.trim())
     expect(jobs).toEqual([
-      'hitl_auto_judge: 기본 순서를 따릅니다.',
-      'candle_appraiser: 지금 꺼져 있고, 복원하면 다시 켜집니다.',
-      'librarian_memory: 출력 길이 한도가 없어 돌지 않습니다.',
-      'verifier_exact: 기본 순서에 이 일을 할 수 있는 계정이 없어 돌지 않습니다.',
+      `${jobName('hitl_auto_judge')}: 기본 순서를 따릅니다.`,
+      `${jobName('candle_appraiser')}: 지금 꺼져 있고, 복원하면 다시 켜집니다.`,
+      `${jobName('librarian_memory')}: 출력 길이 한도가 없어 돌지 않습니다.`,
+      `${jobName('verifier_exact')}: 기본 순서에 이 일을 할 수 있는 계정이 없어 돌지 않습니다.`,
     ])
     expect(server.posts).toEqual([])
-    const catalogReads = server.reads('/api/v1/prompts')
+    const catalogReads = server.reads('PromptsTabCatalogQuery')
     const showReads = server.reads(SHOW_DEFAULT)
     click('[data-testid="preset-restore-go"]')
     await vi.waitFor(() => expect(container.querySelector('[data-testid="preset-restore-report"]')).not.toBeNull())
@@ -539,11 +544,13 @@ describe('Runtime → Prompts → 프리셋', () => {
     expect(report).toContain('keeper TOML not found')
     expect(report).toContain('일부만 복원했습니다')
     expect(shellToasts.value.at(-1)?.tone).toBe('warning')
-    await vi.waitFor(() => expect(server.reads('/api/v1/prompts')).toBe(catalogReads + 1))
+    await vi.waitFor(() => expect(server.reads('PromptsTabCatalogQuery')).toBe(catalogReads + 1))
     await vi.waitFor(() => expect(server.reads(SHOW_DEFAULT)).toBeGreaterThan(showReads))
     await pick('night')
     expect(container.querySelector('[data-testid="preset-restore-report"]')?.textContent).toContain('default')
-    click('[data-section="prompts"]')
+    openPrompts()
+    await flushUi()
+    openPresets()
     await vi.waitFor(() => expect(container.querySelector('[data-testid="preset-restore-report"]')?.textContent).toContain('default'))
     click('[data-testid="preset-restore-report"] button')
     await vi.waitFor(() => expect(container.querySelector('[data-testid="preset-restore-report"]')).toBeNull())
@@ -569,7 +576,7 @@ describe('Runtime → Prompts → 프리셋', () => {
     await vi.waitFor(() => expect(go()?.disabled).toBe(false))
   })
 
-  it('prevents another preset write after selection or view changes and shows why a restore was refused', async () => {
+  it('prevents another preset write after the selection or the page changes and shows why a restore was refused', async () => {
     let release: (r: Response) => void = () => {}
     const server = serve(() => new Promise<Response>(resolve => { release = resolve }))
     await open('default')
@@ -581,7 +588,9 @@ describe('Runtime → Prompts → 프리셋', () => {
     await vi.waitFor(() => expect(container.querySelector<HTMLButtonElement>('[data-testid="preset-restore"]')?.disabled).toBe(true))
     click('[data-testid="preset-restore"]')
     expect(server.posts).toHaveLength(1)
-    click('[data-section="prompts"]')
+    openPrompts()
+    await flushUi()
+    openPresets()
     await vi.waitFor(() => expect(container.querySelector('[data-testid="preset-write-pending"]')?.textContent).toContain('default'))
     release(jsonResponse({ error: 'no order is called "gone"', code: 'model_settings_refused', refusals: [] }, 422))
     await vi.waitFor(() => expect(container.querySelector('[data-testid="preset-refusal"]')?.textContent).toContain('no order is called "gone"'))
@@ -589,7 +598,7 @@ describe('Runtime → Prompts → 프리셋', () => {
     expect(container.querySelector('[data-testid="preset-write-pending"]')).toBeNull()
   })
 
-  it('keeps a refused delete visible after leaving the Presets view', async () => {
+  it('shows a refused delete when the page is opened again', async () => {
     let release: (r: Response) => void = () => {}
     serve(() => new Promise<Response>(resolve => { release = resolve }))
     await open('default')
@@ -597,11 +606,12 @@ describe('Runtime → Prompts → 프리셋', () => {
     await flushUi()
     click('[data-testid="preset-delete-go"]')
     await flushUi()
-    click('[data-section="prompts"]')
+    openPrompts()
     await flushUi()
     release(jsonResponse({ ok: false, error: 'preset default not found' }, 404))
+    await vi.waitFor(() => expect(shellToasts.value.at(-1)?.tone).toBe('error'))
+    openPresets()
     await vi.waitFor(() => expect(container.querySelector('[data-testid="preset-refusal"]')?.textContent).toContain('preset default not found'))
-    expect(shellToasts.value.at(-1)?.tone).toBe('error')
   })
 
   it('deletes a readable-named unreadable preset once, and offers nothing for a name the server refuses', async () => {
@@ -613,7 +623,7 @@ describe('Runtime → Prompts → 프리셋', () => {
         { name: 'my preset', reason: 'invalid preset name' },
       ],
     })
-    mount()
+    openPresets()
     await vi.waitFor(() => expect(container.querySelectorAll('[data-testid="preset-unreadable-delete"]')).toHaveLength(1))
     click('[data-testid="preset-unreadable-delete"]')
     await flushUi()
@@ -647,9 +657,23 @@ describe('Runtime → Prompts → 프리셋', () => {
     expect(server.posts).toEqual([])
   })
 
+  it.each([
+    ['player', () => makePlayerSession()],
+    ['signed_out', () => makeSignedOutSession()],
+  ] as const)('reads neither presets nor prompts for a %s session', async (_label, makeSession) => {
+    authSession.value = makeSession()
+    const fetchSpy = vi.fn(async () => jsonResponse({ error: 'not found' }, 404))
+    globalThis.fetch = fetchSpy as typeof fetch
+    openPresets()
+    await flushUi(40)
+    expect(container.querySelector('[data-testid="presets-mode-notice"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="preset-save-form"]')).toBeNull()
+    expect(fetchSpy).not.toHaveBeenCalled()
+  })
+
   it('focuses the preset filter on /, narrows rows, clears and blurs on Escape, and ignores IME/modals', async () => {
     serve(() => jsonResponse({}))
-    mount()
+    openPresets()
     await vi.waitFor(() => expect(container.querySelectorAll('[data-preset-row]')).toHaveLength(3))
     const input = container.querySelector<HTMLInputElement>('[data-testid="preset-filter-input"]')!
     expect(input.getAttribute('data-shortcut-search')).toBe('true')
@@ -692,7 +716,7 @@ describe('Runtime → Prompts → 프리셋', () => {
 
   it('steps across saved presets with IME-safe KeyJ/KeyK and loads PresetDetail', async () => {
     const server = serve(() => jsonResponse({}))
-    mount()
+    openPresets()
     await vi.waitFor(() => expect(container.querySelectorAll('[data-preset-row]')).toHaveLength(3))
 
     const current = () => container.querySelector('[data-preset-row][aria-current="true"]')?.getAttribute('data-preset-row') ?? null

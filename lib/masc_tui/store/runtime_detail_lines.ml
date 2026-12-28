@@ -104,7 +104,9 @@ let runtime_pp_detail_lines ~width (m : Model.t) : Detail_text.styled_line list 
           push_kv ~prefix:"Key: "
             (Printf.sprintf "%s · Source: %s%s" p.key
                (Wire_prompts.prompt_source_text p.source)
-               (if p.override_default_moved then " [DEFAULT MOVED]" else ""));
+               (match Runtime_prompts_store.saved_text_in_force p with
+               | Some { default_moved = true; _ } -> " [DEFAULT MOVED]"
+               | Some { default_moved = false; _ } | None -> ""));
           push_kv ~prefix:"Category: "
             (Printf.sprintf "%s · Surface: %s · Vars: %s" p.category
                p.operator_surface vars);

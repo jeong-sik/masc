@@ -169,9 +169,6 @@ describe('Wiki detail, search, Log and embed Relay reads', () => {
       if (call.op === 'WikiTabIndexQuery') {
         return Promise.resolve(jsonResponse({ data: { wikiIndex: index(['page-a', 'page-b']) } }))
       }
-      if (call.op === 'WikiTabLinkedPageQuery') {
-        return Promise.resolve(jsonResponse({ data: { wikiPages: [page(String(call.variables.slug))] } }))
-      }
       if (call.op === 'WikiPageDetailQuery') {
         return call.variables.slug === 'page-a'
           ? responseA
@@ -195,7 +192,7 @@ describe('Wiki detail, search, Log and embed Relay reads', () => {
     expect(calls.some((call) => call.op === 'WikiPageDetailQuery')).toBe(true)
   })
 
-  it('runs search only when submitted and keeps the result on the canonical page', async () => {
+  it('says that a page picked from the list is no longer there, after one question', async () => {
     const calls: GraphqlCall[] = []
     globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const call = parseGraphql(input, init)
@@ -204,8 +201,28 @@ describe('Wiki detail, search, Log and embed Relay reads', () => {
       if (call.op === 'WikiTabIndexQuery') {
         return Promise.resolve(jsonResponse({ data: { wikiIndex: index(['page-a']) } }))
       }
-      if (call.op === 'WikiTabLinkedPageQuery') {
-        return Promise.resolve(jsonResponse({ data: { wikiPages: [page(String(call.variables.slug))] } }))
+      if (call.op === 'WikiPageDetailQuery') {
+        return Promise.resolve(jsonResponse({ data: { wikiPage: null } }))
+      }
+      return Promise.resolve(jsonResponse({ data: {} }))
+    }) as typeof fetch
+
+    await mount()
+    const pane = container.querySelector('.md-detail')!
+    expect(pane.querySelector('[role="status"]')?.textContent).toContain('page-a')
+    expect(pane.querySelector('[role="alert"]')).toBeNull()
+    expect([...pane.querySelectorAll('button')].some((button) => button.textContent === '편집')).toBe(false)
+    expect(calls.map((call) => call.op)).toEqual(['WikiTabIndexQuery', 'WikiPageDetailQuery'])
+  })
+
+  it('runs search only when submitted and keeps the result on the canonical page', async () => {
+    const calls: GraphqlCall[] = []
+    globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const call = parseGraphql(input, init)
+      if (!call) return Promise.resolve(jsonResponse({}))
+      calls.push(call)
+      if (call.op === 'WikiTabIndexQuery') {
+        return Promise.resolve(jsonResponse({ data: { wikiIndex: index(['page-a']) } }))
       }
       if (call.op === 'WikiPageDetailQuery') {
         return Promise.resolve(jsonResponse({ data: { wikiPage: detail('page-a') } }))
@@ -256,9 +273,6 @@ describe('Wiki detail, search, Log and embed Relay reads', () => {
       calls.push(call)
       if (call.op === 'WikiTabIndexQuery') {
         return Promise.resolve(jsonResponse({ data: { wikiIndex: index(['page-a']) } }))
-      }
-      if (call.op === 'WikiTabLinkedPageQuery') {
-        return Promise.resolve(jsonResponse({ data: { wikiPages: [page(String(call.variables.slug))] } }))
       }
       if (call.op === 'WikiPageDetailQuery') {
         return Promise.resolve(jsonResponse({ data: { wikiPage: detail('page-a') } }))
@@ -336,9 +350,6 @@ describe('Wiki detail, search, Log and embed Relay reads', () => {
       if (call.op === 'WikiTabIndexQuery') {
         return Promise.resolve(jsonResponse({ data: { wikiIndex: index(['page-a']) } }))
       }
-      if (call.op === 'WikiTabLinkedPageQuery') {
-        return Promise.resolve(jsonResponse({ data: { wikiPages: [page(String(call.variables.slug))] } }))
-      }
       if (call.op === 'WikiPageDetailQuery') {
         return Promise.resolve(jsonResponse({ data: { wikiPage: detail('page-a') } }))
       }
@@ -381,18 +392,13 @@ describe('Wiki detail, search, Log and embed Relay reads', () => {
   it('saves once through GraphQL and updates the canonical page without a detail refetch', async () => {
     const calls: GraphqlCall[] = []
     let saveInput: Fixture | undefined
-    let putCalled = false
     const updatedPage = { ...detail('page-a', 'Updated server body'), revision: 2, sha256: 'sha-page-a-2' }
     globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
-      if (init?.method === 'PUT' && String(input) === '/api/v1/wiki/page-a') putCalled = true
       const call = parseGraphql(input, init)
       if (!call) return Promise.resolve(jsonResponse({}))
       calls.push(call)
       if (call.op === 'WikiTabIndexQuery') {
         return Promise.resolve(jsonResponse({ data: { wikiIndex: index(['page-a']) } }))
-      }
-      if (call.op === 'WikiTabLinkedPageQuery') {
-        return Promise.resolve(jsonResponse({ data: { wikiPages: [page('page-a')] } }))
       }
       if (call.op === 'WikiPageDetailQuery') {
         return Promise.resolve(jsonResponse({ data: { wikiPage: detail('page-a') } }))
@@ -404,11 +410,9 @@ describe('Wiki detail, search, Log and embed Relay reads', () => {
             saveWikiPage: {
               __typename: 'SaveWikiPageSuccess',
               action: 'UPDATED',
-              slug: 'page-a',
               revision: 2,
               sha256: 'sha-page-a-2',
               warnings: [],
-              missingMediaRefs: [],
               savedPage: updatedPage,
             },
           },
@@ -445,7 +449,6 @@ describe('Wiki detail, search, Log and embed Relay reads', () => {
       expectedSha256: 'sha-page-a',
       expectedRevision: 1,
     })
-    expect(putCalled).toBe(false)
     expect(container.textContent).toContain('Updated server body')
     expect(calls.filter((call) => call.op === 'WikiPageDetailQuery')).toHaveLength(detailReadsBeforeSave)
     expect(calls.filter((call) => call.op === 'WikiTabIndexQuery')).toHaveLength(2)

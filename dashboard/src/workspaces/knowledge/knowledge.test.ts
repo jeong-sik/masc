@@ -22,16 +22,20 @@ vi.mock('uplot', () => {
   }
   return { default: MockUPlot }
 })
-import { decodeWorldDiff } from './types'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
 import * as observer from '../../core/observer'
 import { resetObserverStateForTests } from '../../core/observer'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
 import { resetTimeWindowForTests, setTimeWindow } from '../../core/time-window'
+import { MEMORY_JOB_PATH } from '../../routes/paths'
+import { navigate, resetRouterForTests } from '../../routes/router'
 import { normalizeWikiGraphqlFixture } from '../../test-support/wiki-graphql'
+import { memoryActAnswer } from '../../test-support/memory-act'
 import { makePlayerSession, makeSignedInSession } from '../../test-support/auth-session'
-import { isWorldMemoryGraphql, worldMemoryGraphqlBody } from '../../test-support/world-memory-graphql'
+import { renderInShell } from '../../test-support/relay-shell'
+import { claimChange, fakeWorldLog } from '../../test-support/world-log-graphql'
+import { isWorldMemoryGraphql, type WorldMemorySaid, worldMemoryGraphqlBody } from '../../test-support/world-memory-graphql'
 import {
   isPublishedArtifactDetailGqlUrl,
   isPublishedArtifactsListGqlUrl,
@@ -42,9 +46,7 @@ import {
 import { RoutedScreen } from '../../test-support/routed-screen'
 import {
   KnowledgeWorkspace,
-  buildMemoryFlowSeries,
   buildMemoryRecoveryPayload,
-  buildWorldMemoryDiffUrl,
   preloadKnowledgeSubroute,
 } from './index'
 
@@ -231,24 +233,6 @@ async function flushUi(rounds = 6): Promise<void> {
 }
 
 describe('workspaces/knowledge', () => {
-  it('keeps the world diff when its retrieval history cannot be observed', () => {
-    const counts = { added: 2 }
-    const unavailable = decodeWorldDiff({
-      counts,
-      retrieval_heat: { status: 'incomplete', failed_event_sources: 1 },
-    })
-    expect(unavailable).toMatchObject({
-      ok: true, value: { counts: { added: 2 }, retrievalHeat: null },
-    })
-    const complete = decodeWorldDiff({
-      counts,
-      retrieval_heat: { status: 'complete', hot: 0, warm: 0, cold: 0, never_retrieved: 2, total_events: 0 },
-    })
-    expect(complete).toMatchObject({
-      ok: true, value: { retrievalHeat: { neverRetrieved: 2, totalEvents: 0 } },
-    })
-  })
-
   let container: HTMLDivElement
   const origFetch = globalThis.fetch
   const readState = () => container.querySelector<HTMLElement>('[data-testid="read-state"]')
@@ -300,6 +284,7 @@ describe('workspaces/knowledge', () => {
     resetTimeWindowForTests('24h')
     resetAuthStateForTests()
     resetObserverStateForTests()
+    resetRouterForTests()
   })
 
   it('Artifacts reads a published document for a signed-in worker member', async () => {
@@ -502,11 +487,13 @@ describe('workspaces/knowledge', () => {
     })
 
     const master = container.querySelector('.md-master')!
-    expect(master.querySelector('.kn-chips [title="unsupported_link"]')?.className).toContain('kn-badge--info')
-    expect(master.querySelector('.kn-chips [title="duplicate_title_candidates"]')?.className).toContain('kn-badge--info')
-    expect(master.querySelector('.kn-chips [title="broken_link"]')?.className).toContain('kn-badge--warn')
-    expect(master.querySelector('.kn-card-row [title="unsupported_link"]')?.className).toContain('kn-badge--info')
-    expect(master.querySelector('.kn-card-row [title="broken_link"]')?.className).toContain('kn-badge--warn')
+    const similarTitles = [...master.querySelectorAll('.kn-chips .kn-badge')]
+      .find((chip) => chip.textContent?.includes('중복 제목 후보'))
+    expect(similarTitles?.className).toContain('kn-badge--info')
+    expect(master.querySelector('.kn-chips [title="UNSUPPORTED_LINK"]')?.className).toContain('kn-badge--info')
+    expect(master.querySelector('.kn-chips [title="BROKEN_LINK"]')?.className).toContain('kn-badge--warn')
+    expect(master.querySelector('.kn-card-row [title="UNSUPPORTED_LINK"]')?.className).toContain('kn-badge--info')
+    expect(master.querySelector('.kn-card-row [title="BROKEN_LINK"]')?.className).toContain('kn-badge--warn')
     expect(master.querySelector('.kn-notice--info')?.textContent).toContain('중복 제목 후보 3쌍')
     expect(master.querySelector('.kn-notice--warn')).toBeNull()
     expect(operations).toContain('WikiTabLintQuery')
@@ -610,7 +597,6 @@ describe('workspaces/knowledge', () => {
             data: {
               saveWikiPage: {
                 __typename: 'SaveWikiPageConflict',
-                message: 'expected_sha256 mismatch',
                 currentPage: makePage(2, 'sha-v2', serverBody),
               },
             },
@@ -621,11 +607,9 @@ describe('workspaces/knowledge', () => {
             saveWikiPage: {
               __typename: 'SaveWikiPageSuccess',
               action: 'UPDATED',
-              slug: 'arch-notes',
               revision: 3,
               sha256: 'sha-v3',
               warnings: [],
-              missingMediaRefs: [],
               savedPage: makePage(3, 'sha-v3', resolved),
             },
           },
@@ -785,51 +769,8 @@ describe('workspaces/knowledge', () => {
     expect(container.querySelector('[data-testid="artifact-action-metadata"]')).not.toBeNull()
   })
 
-  it('uses the World window end count and keeps dated changes when totals are unavailable', () => {
-    const ticks = [
-      { rev: 1, fact_id: 'a', recorded_at: '2026-12-01T01:00:00Z', op: 'added' },
-      { rev: 2, fact_id: 'b', recorded_at: '2026-12-01T03:00:00Z', op: 'added' },
-    ]
-    const flow = (range: Record<string, unknown>, revisions = ticks, missing = 0) => {
-      const decoded = decodeWorldDiff({
-        source: 'world_memory_db', observed_rev: 3,
-        range: { window: '24h', from_unix: Date.UTC(2026, 11, 1) / 1000, to_unix: Date.UTC(2026, 11, 2) / 1000, ...range },
-        history: { missing_evidence: missing }, unparseable_timestamps: 0,
-        counts: { total_claims_now: 3, incomplete_batches: 0, aborted_batches: 0 },
-        revisions,
-      })
-      if (!decoded.ok) throw new Error(decoded.error)
-      return buildMemoryFlowSeries(decoded.value)
-    }
-    expect(flow({ end_total: 2 }).netTotal).toEqual([1, 2])
-    expect(flow({ end_total: 0 }, [ticks[0]!, { ...ticks[1]!, op: 'retracted' }]).netTotal).toEqual([1, 0])
-    for (const range of [{}, { end_total: null }, { end_total: -1 }, { end_total: 1.5 }, { end_total: '2' }]) {
-      expect(flow(range).netTotal).toBeNull()
-      expect(flow(range).added).toEqual([1, 1])
-    }
-    expect(flow({ end_total: 2 }, ticks, 1).netTotal).toBeNull()
-    expect(flow({ end_total: 2 }, [ticks[0]!, { ...ticks[1]!, recorded_at: '' }]).netTotal).toBeNull()
-    expect(flow({ end_total: 2 }, [ticks[0]!, { ...ticks[1]!, rev: 1 }]).netTotal).toBeNull()
-    expect(flow({ end_total: 2 }, [ticks[0]!, { ...ticks[1]!, op: 'unknown' }]).netTotal).toBeNull()
-    expect(flow({ end_total: 1 }).netTotal).toBeNull()
-    expect(flow({ end_total: 2, from_unix: null }).netTotal).toBeNull()
-    expect(flow({ end_total: 2, to_unix: Date.UTC(2026, 11, 1, 2) / 1000 }).netTotal).toBeNull()
-    expect(flow({ end_total: 2, from_unix: Date.UTC(2026, 11, 1, 1) / 1000 + 0.75 }).netTotal).toEqual([1, 2])
-    // A zero net change within one bucket can hide an impossible interim balance.
-    const sameBucket = flow({ end_total: 0 }, [
-      { ...ticks[0]!, op: 'retracted' }, { ...ticks[1]!, recorded_at: '2026-12-01T01:00:05Z' },
-    ])
-    expect(sameBucket.netTotal).toBeNull()
-    expect(sameBucket.added).toEqual([1])
-    expect(sameBucket.retracted).toEqual([-1])
-  })
-
-  it('World Memory passes scope=world synced to timeWindow, shows read-only conflicts, and executes Librarian recovery acts', async () => {
-    // 1. Always includes scope=world
-    expect(buildWorldMemoryDiffUrl('24h')).toBe('/api/v1/memory/diff?scope=world&window=24h')
-    expect(buildWorldMemoryDiffUrl('30d')).toBe('/api/v1/memory/diff?scope=world&window=30d')
-
-    // 2. All 5 Librarian Recovery Act payloads
+  it('World Memory follows the time window, shows read-only conflicts, and executes Librarian recovery acts', async () => {
+    // 1. All 5 Librarian Recovery Act payloads
     expect(buildMemoryRecoveryPayload({ action: 'resume' })).toEqual({ ok: true, value: { action: 'resume' } })
     expect(buildMemoryRecoveryPayload({ action: 'adopt', observed: 'abc123' })).toEqual({ ok: true, value: { action: 'adopt', observed: 'abc123' } })
     expect(buildMemoryRecoveryPayload({ action: 'restart_reading', observed: 'log-1' })).toEqual({ ok: true, value: { action: 'restart_reading', observed: 'log-1' } })
@@ -852,73 +793,35 @@ describe('workspaces/knowledge', () => {
       value: { action: 'skip_line', offset: 128 },
     })
 
-    // 3. Memory Flow series builder
-    const flow = buildMemoryFlowSeries({
-      window: '24h', rangeEndTotal: 12,
-      rangeStartSec: Date.UTC(2026, 10, 24) / 1000, rangeEndSec: Date.UTC(2026, 10, 25) / 1000,
-      counts: { totalClaimsNow: 12, added: 2, updated: 0, retracted: 1, incompleteBatches: 0, abortedBatches: 0 },
-      retrievalHeat: { hot: 2, warm: 3, cold: 1, neverRetrieved: 6, totalEvents: 10 },
-      revisions: [
-        { rev: 1, batchId: 'b1', factId: 'f1', recordedAt: '2026-11-24T01:00:00Z', op: 'added' },
-        { rev: 2, batchId: 'b1', factId: 'f2', recordedAt: '2026-11-24T01:10:00Z', op: 'added' },
-        { rev: 3, batchId: 'b2', factId: 'f3', recordedAt: '2026-11-24T03:00:00Z', op: 'retracted' },
-      ],
-      added: [],
-      updated: [],
-      retracted: [],
-    })
-    expect(flow.added).toEqual([2, 0])
-    expect(flow.retracted).toEqual([0, -1])
-    expect(flow.netTotal).toEqual([13, 12])
-
-    // 4. Mounted World Memory UI integration: scope=world sync + conflicts read-only + 1-click recovery act
+    // 2. Mounted World Memory UI integration: time window + conflicts read-only + 1-click recovery act
+    const log = fakeWorldLog([
+      claimChange({ seq: 1, at: '2026-12-02T06:00:00Z', kind: 'ADDED', claimId: 'c-1', claim: 'main is squash-only' }),
+    ])
     const fetchedUrls: string[] = []
     const actPosts: { url: string; body: unknown }[] = []
     let failSevenDayRead!: (response: Response) => void
     let worldAvailable = true
 
-    const mvccWorld = {
-      schema_version: 1,
-      instance_id: 'inst-1',
-      generated_at_unix: 1732430000,
-      data: {
-        source: 'world_memory_db',
-        ledger_state: 'available',
-        inventory: { ledger_sha256: 'mvcc-sha-1', claims_count: 1, facts_count: 4, conflicts_count: 1, excluded_count: 0 },
-        world_mvcc: { digest_revision: 19, digest_sha256: 'dig-1', edges_count: 8, index_count: 4, canonical_count: 3, wiki_count: 2, artifact_count: 1, resource_count: 0 },
-        claims: [
-          { claim_id: 'c-1', claim: 'main is squash-only', stage: 'canonical', supporting_keepers: ['sangsu'], support_count: 3, has_source_bound: true },
-        ],
-        active_conflicts: [
-          {
-            conflict_id: 'cf-1',
-            description: 'Competing port numbers',
-            member_count: 2,
-            competing_claims: [
-              { store_kind: 'source_bound', keeper_id: 'sangsu', path: 'docs/a.md', claim_sha256: 'aaa111', resolved: false, claim: 'Port is 8935' },
-              { store_kind: 'ordinary', keeper_id: 'dreamer', path: null, claim_sha256: 'bbb222', resolved: false, claim: 'Port is 8080' },
-            ],
-          },
-        ],
-        briefing: { status: 'current', text: 'System healthy.', source_ids_count: 1 },
-        recent_batches: { status: 'available', error: null, last_committed_seq: 10, committed_changes_count: 2, incomplete_batches_count: 0, aborted_batches_count: 0, recent_changes: [] },
-        librarian_writers: {
-          writers: 'running',
-          error: 1,
-          warn: 0,
-          keepers: [
-            {
-              keeper: 'sangsu',
-              row: {
-                state: 'stopped',
-                stop: 'snapshot_mismatch',
-                available_acts: ['resume', 'adopt'],
-                snapshot_file: { sha: 'snapsha999', bytes: 2048 },
-              },
-            },
-          ],
-        },
+    const world: WorldMemorySaid = {
+      digest: { text: 'System healthy.', factCount: 1, digestRevision: 19 },
+      claims: [
+        { claimId: 'c-1', claim: 'main is squash-only', supportingKeepers: ['sangsu'] },
+        { claimId: 'port-a', claim: 'Port is 8935', supportingKeepers: ['sangsu', 'atlas'] },
+        { claimId: 'port-b', claim: 'Port is 8080', supportingKeepers: ['dreamer'] },
+      ],
+      edges: [
+        { fromFactId: 'port-a', toFactId: 'port-b', kind: 'CONTRADICTS', reason: 'Competing port numbers' },
+        { fromFactId: 'port-a', toFactId: 'c-1', kind: 'REFINES', reason: 'Names the port' },
+      ],
+      writers: {
+        errorCount: 1,
+        warnCount: 0,
+        keepers: [{
+          keeper: 'sangsu', state: 'STOPPED', stopReason: 'snapshot_mismatch', availableActs: ['RESUME', 'ADOPT'],
+          snapshotFile: { kind: 'PRESENT', sha: 'snapsha999', bytes: 2048 },
+        }],
       },
+      log: { __typename: 'WorldMemoryLogAvailable', lastCommittedSeq: 10 },
     }
 
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -926,36 +829,22 @@ describe('workspaces/knowledge', () => {
       fetchedUrls.push(url)
       if (isWorldMemoryGraphql(input)) {
         return worldAvailable
-          ? jsonResponse(worldMemoryGraphqlBody(mvccWorld))
+          ? jsonResponse(worldMemoryGraphqlBody(world))
           : jsonResponse({ error: 'world unavailable' }, 500)
       }
-      if (url.startsWith('/api/v1/memory/diff')) {
-        if (url.includes('window=7d')) return new Promise(resolve => { failSevenDayRead = resolve })
-        return jsonResponse({
-          schema_version: 1,
-          instance_id: 'inst-1',
-          generated_at_unix: 1732430000,
-          data: {
-            scope: { kind: 'world' },
-            range: { window: url.includes('7d') ? '7d' : '24h', from_rev: 1, to_rev: 3, from_unix: null, to_unix: null },
-            counts: { total_claims_now: 1, added: 1, updated: 0, retracted: 0, incomplete_batches: 0, aborted_batches: 0 },
-            retrieval_heat: { status: 'complete', hot: 1, warm: 0, cold: 0, never_retrieved: 0, total_events: 1, unreadable_event_lines: 0 },
-            revisions: [],
-            added: [{ fact_id: 'c-1' }],
-            updated: [],
-            retracted: [],
-            unparseable_timestamps: 0,
-          },
-        })
+      if (log.asks(input, init)) {
+        const answer = log.answer(input, init)
+        return log.asked.at(-1)?.window === 'WINDOW_7D' ? new Promise(resolve => { failSevenDayRead = resolve }) : answer
       }
       if (url === '/api/v1/keepers/sangsu/memory/act' && init?.method === 'POST') {
-        actPosts.push({ url, body: JSON.parse(String(init.body)) })
-        return jsonResponse({ outcome: 'acted', store: 'open' })
+        const body: unknown = JSON.parse(String(init.body))
+        actPosts.push({ url, body })
+        return jsonResponse(memoryActAnswer(url, body, { store: 'open' }))
       }
       return jsonResponse({})
     }) as typeof fetch
 
-    render(
+    renderInShell(
       html`<${RoutedScreen} screen=${KnowledgeWorkspace} subroute="memory" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
       { container },
     )
@@ -963,13 +852,13 @@ describe('workspaces/knowledge', () => {
 
     within(container).getByText('관계와 상세', { selector: 'button' }).click()
     await flushUi()
-    expect(fetchedUrls).toContain('/api/v1/memory/diff?scope=world&window=24h')
+    expect(log.askedPeriods()).toEqual(['WINDOW_24H'])
     expect(container.textContent).toContain('main is squash-only')
 
-    // Changing global timeWindow automatically re-fetches /api/v1/memory/diff?scope=world&window=7d
+    // Another period is read, and the map is not.
     setTimeWindow('7d')
     await flushUi()
-    expect(fetchedUrls).toContain('/api/v1/memory/diff?scope=world&window=7d')
+    expect(log.askedPeriods()).toEqual(['WINDOW_24H', 'WINDOW_7D'])
     expect(fetchedUrls.filter(url => isWorldMemoryGraphql(url))).toHaveLength(1)
     expect(readState()?.textContent).toContain('불러오는 중')
     expect(container.textContent).not.toContain('+1 / ~0 / -0')
@@ -991,29 +880,25 @@ describe('workspaces/knowledge', () => {
     await vi.waitFor(() => expect(readState()).toBeNull())
     expect(container.textContent).toContain('main is squash-only')
 
-    // Active Conflicts tab shows side-by-side claims + honest read-only notice
-    const conflictsTab = [...container.querySelectorAll('button[role="tab"]')].find((b) =>
-      b.textContent?.includes('충돌'),
-    ) as HTMLButtonElement
-    conflictsTab.click()
-    await flushUi(2)
-    expect(container.textContent).toContain('읽기 전용 충돌 비교')
-    expect(container.textContent).toContain('Port is 8935')
-    expect(container.textContent).toContain('Port is 8080')
+    // The one contradiction, with both memories and every Keeper behind each.
+    within(container).getByRole('tab', { name: '충돌' }).click()
+    const conflicts = within(await within(container).findByRole('region', { name: '활성 충돌 비교' }))
+    await conflicts.findByText('Competing port numbers')
+    const [portA, portB, ...others] = conflicts.getAllByRole('article').map((card) => card.textContent)
+    expect(others).toEqual([])
+    for (const said of ['Port is 8935', 'sangsu', 'atlas', 'port-a']) expect(portA).toContain(said)
+    for (const said of ['Port is 8080', 'dreamer', 'port-b']) expect(portB).toContain(said)
 
-    // Librarian Writers tab: 1-click resume & adopt fire exact POST /api/v1/keepers/sangsu/memory/act
-    const writersTab = [...container.querySelectorAll('button[role="tab"]')].find((b) =>
-      b.textContent?.includes('Librarian Writers'),
-    ) as HTMLButtonElement
-    writersTab.click()
+    // The memory job of each Keeper: trying again and taking the file as it is fire exact POST /api/v1/keepers/sangsu/memory/act
+    act(() => { navigate(MEMORY_JOB_PATH) })
     await flushUi(2)
 
-    const resumeBtn = [...container.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'resume') as HTMLButtonElement
+    const resumeBtn = [...container.querySelectorAll('button')].find((b) => b.textContent?.trim() === '다시 시도') as HTMLButtonElement
     resumeBtn.click()
     await flushUi()
     expect(actPosts[0]).toEqual({ url: '/api/v1/keepers/sangsu/memory/act', body: { action: 'resume' } })
 
-    const adoptBtn = [...container.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'adopt') as HTMLButtonElement
+    const adoptBtn = [...container.querySelectorAll('button')].find((b) => b.textContent?.trim() === '지금 파일 그대로 쓰기') as HTMLButtonElement
     adoptBtn.click()
     await flushUi()
     expect(actPosts[1]).toEqual({
@@ -1023,8 +908,10 @@ describe('workspaces/knowledge', () => {
   })
 
   it('keeps Wiki filters and links compact and shares the Memory time window', async () => {
+    const log = fakeWorldLog([claimChange({
+      seq: 1, at: '2026-12-02T06:00:00Z', kind: 'ADDED', claimId: 'c-1', claim: 'Compact UI saves vertical space',
+    })])
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input)
       const gql = parseGraphqlRequest(input, init)
       if ((gql?.op === 'WikiTabIndexQuery' || gql?.op === 'WikiTabLintQuery')) {
         return gqlWikiIndex([
@@ -1057,37 +944,9 @@ describe('workspaces/knowledge', () => {
         })
       }
       if (isWorldMemoryGraphql(input)) {
-        return jsonResponse(worldMemoryGraphqlBody({
-          schema_version: 1,
-          instance_id: 'inst-1',
-          generated_at_unix: 1732430000,
-          data: {
-            source_kind: 'world_memory_db',
-            inventory: { ledger_sha256: 'sha-world', claims_count: 1, facts_count: 1, conflicts_count: 0, excluded_count: 0 },
-            claims: [],
-            active_conflicts: [],
-            briefing: { status: 'current', text: 'Briefing', source_ids_count: 1 },
-            writers: { mode: 'running', error_count: 0, warn_count: 0, rows: [] },
-          },
-        }))
+        return jsonResponse(worldMemoryGraphqlBody({}))
       }
-      if (url.startsWith('/api/v1/memory/diff')) {
-        return jsonResponse({
-          schema_version: 1,
-          instance_id: 'inst-1',
-          generated_at_unix: 1732430000,
-          data: {
-            range: { window: '24h', from_rev: 1, to_rev: 2, from_unix: null, to_unix: null },
-            counts: { added: 1, updated: 0, retracted: 0, incomplete_batches: 0, aborted_batches: 0 },
-            retrieval_heat: { status: 'complete', hot: 1, warm: 0, cold: 0, never_retrieved: 0, total_events: 1, unreadable_event_lines: 0 },
-            added: [{ claim_id: 'c-1', claim: 'Compact UI saves vertical space' }],
-            updated: [],
-            retracted: [],
-            ticks: [],
-          },
-        })
-      }
-      return jsonResponse({})
+      return log.asks(input, init) ? log.answer(input, init) : jsonResponse({})
     }) as typeof fetch
 
     render(html`<${RoutedScreen} screen=${KnowledgeWorkspace} subroute="wiki" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
@@ -1106,10 +965,10 @@ describe('workspaces/knowledge', () => {
     expect(linksDisclosure?.open).toBe(false)
     expect(linksDisclosure?.querySelector('summary')?.textContent).toContain('Backlinks 1 · Outgoing 1')
 
-    // Memory tab collapses Temporal Diff raw JSON
+    // Memory tab collapses each change of the Temporal Diff
     render(null, { container })
     resourceCache.clearAll()
-    render(html`<${RoutedScreen} screen=${KnowledgeWorkspace} subroute="memory" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    renderInShell(html`<${RoutedScreen} screen=${KnowledgeWorkspace} subroute="memory" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi(3)
 
     // One switch on screen picks the period, in the list and in the details.
@@ -1287,40 +1146,22 @@ describe('workspaces/knowledge', () => {
       frameListeners.add(listener)
       return () => { frameListeners.delete(listener) }
     })
-    const envelope = { schema_version: 1, instance_id: 'inst-1', generated_at_unix: 1732430000 }
-    // Bodies that decode, so the reads hold values and a re-read must get past the cache.
-    const world = { ...envelope, data: {
-      source: 'world_memory_db',
-      ledger_state: 'available',
-      inventory: { ledger_sha256: 'mvcc-sha-1', claims_count: 1, facts_count: 1, conflicts_count: 0, excluded_count: 0 },
-      world_mvcc: { digest_revision: 1, digest_sha256: 'dig-1', edges_count: 0, index_count: 1, canonical_count: 1, wiki_count: 0, artifact_count: 0, resource_count: 0 },
-      claims: [{ claim_id: 'c-1', claim: 'main is squash-only', stage: 'canonical', supporting_keepers: ['sangsu'], support_count: 1, has_source_bound: true }],
-      active_conflicts: [],
-      briefing: { status: 'current', text: 'System healthy.', source_ids_count: 1 },
-      recent_batches: { status: 'available', error: null, last_committed_seq: 1, committed_changes_count: 0, incomplete_batches_count: 0, aborted_batches_count: 0, recent_changes: [] },
-      librarian_writers: { writers: 'running', error: 0, warn: 0, keepers: [] },
-    } }
-    const diff = { ...envelope, data: {
-      scope: { kind: 'world' },
-      range: { window: '24h', from_rev: 1, to_rev: 1, from_unix: null, to_unix: null },
-      counts: { total_claims_now: 1, added: 0, updated: 0, retracted: 0, incomplete_batches: 0, aborted_batches: 0 },
-      retrieval_heat: { status: 'complete', hot: 0, warm: 0, cold: 0, never_retrieved: 1, total_events: 0, unreadable_event_lines: 0 },
-      revisions: [], added: [], updated: [], retracted: [], unparseable_timestamps: 0,
-    } }
-    const fetchedUrls: string[] = []
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input)
-      fetchedUrls.push(url)
-      if (isWorldMemoryGraphql(input)) return jsonResponse(worldMemoryGraphqlBody(world))
-      if (url.startsWith('/api/v1/memory/diff')) return jsonResponse(diff)
-      return jsonResponse({})
+    const world: WorldMemorySaid = {
+      claims: [{ claimId: 'c-1', claim: 'main is squash-only', supportingKeepers: ['sangsu'] }],
+      log: { __typename: 'WorldMemoryLogAvailable', lastCommittedSeq: 1 },
+    }
+    const log = fakeWorldLog()
+    let worldReads = 0
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (log.asks(input, init)) return log.answer(input, init)
+      if (!isWorldMemoryGraphql(input)) return jsonResponse({})
+      worldReads += 1
+      return jsonResponse(worldMemoryGraphqlBody(world))
     }) as typeof fetch
-    const worldReads = () => fetchedUrls.filter(url => isWorldMemoryGraphql(url)).length
-    const reads = (path: string) => fetchedUrls.filter(url => url.startsWith(path)).length
 
-    render(html`<${RoutedScreen} screen=${KnowledgeWorkspace} subroute="memory" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    renderInShell(html`<${RoutedScreen} screen=${KnowledgeWorkspace} subroute="memory" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi()
-    expect([worldReads(), reads('/api/v1/memory/diff')]).toEqual([1, 1])
+    expect([worldReads, log.asked.length]).toEqual([1, 1])
     expect(container.textContent).not.toContain('조회 실패')
     expect(reconnectListeners.size).toBeGreaterThan(0)
 
@@ -1328,7 +1169,7 @@ describe('workspaces/knowledge', () => {
     resourceCache.invalidateAll()
     for (const listener of reconnectListeners) listener()
     await flushUi()
-    expect([worldReads(), reads('/api/v1/memory/diff')]).toEqual([2, 2])
+    expect([worldReads, log.asked.length]).toEqual([2, 2])
 
     // The server names the shared memory twice at once. One more read answers both.
     resourceCache.invalidateTopic('world_memory')
@@ -1337,9 +1178,9 @@ describe('workspaces/knowledge', () => {
         listener({ event: 'message', id: null, data: { type: 'workspace_dataset_changed', dataset: 'world_memory' }, raw: '' })
       }
     }
-    await vi.waitFor(() => expect([worldReads(), reads('/api/v1/memory/diff')]).toEqual([3, 3]))
+    await vi.waitFor(() => expect([worldReads, log.asked.length]).toEqual([3, 3]))
     await flushUi()
-    expect([worldReads(), reads('/api/v1/memory/diff')]).toEqual([3, 3])
+    expect([worldReads, log.asked.length]).toEqual([3, 3])
   })
 
   describe('a link to one item, and the list read again', () => {
@@ -1351,14 +1192,7 @@ describe('workspaces/knowledge', () => {
       if (gql?.op === 'WikiPageDetailQuery' && typeof gql.vars.slug === 'string') {
         return slugs.includes(gql.vars.slug)
           ? gqlWikiPage(gql.vars.slug, { title: `Title of ${gql.vars.slug}` })
-          : jsonResponse({ errors: [{ message: 'no such page' }] })
-      }
-      if (gql?.op === 'WikiTabLinkedPageQuery' && typeof gql.vars.slug === 'string') {
-        return jsonResponse({
-          data: {
-            wikiPages: slugs.includes(gql.vars.slug) ? [gqlWikiRow(gql.vars.slug)] : [null],
-          },
-        })
+          : jsonResponse({ data: { wikiPage: null } })
       }
       return jsonResponse({})
     }) as typeof fetch
@@ -1393,10 +1227,22 @@ describe('workspaces/knowledge', () => {
       expect(container.querySelector('.md-split')!.getAttribute('data-pane')).toBe('detail')
       const absent = detail().querySelector('[data-testid="linked-item-absent"]')
       expect(absent?.textContent?.replace(/\s+/g, ' ').trim()).toBe('이 링크가 가리키는 Wiki 페이지(page-gone)가 목록에 없습니다.')
-      // Why the page could not be read stays beside it.
-      expect(detail().querySelector('[role="alert"]')).not.toBeNull()
+      expect(detail().querySelector('[role="alert"]')).toBeNull()
       expect(detail().textContent).not.toContain('Body of page-a')
       expect(selectedRows()).toHaveLength(0)
+    })
+
+    it('Wiki does not say that a linked page is absent when it could not be read', async () => {
+      const pages = wikiFetch(['page-a'])
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+        parseGraphqlRequest(input, init)?.op === 'WikiPageDetailQuery'
+          ? jsonResponse({ errors: [{ message: 'the page file cannot be read' }] })
+          : pages(input, init)) as typeof fetch
+      render(html`<${RoutedScreen} screen=${KnowledgeWorkspace} subroute="wiki" entityId="page-b" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+      await flushUi()
+
+      expect(detail().querySelector('[role="alert"]')?.textContent).toContain('the page file cannot be read')
+      expect(detail().querySelector('[data-testid="linked-item-absent"]')).toBeNull()
     })
 
     it('Wiki keeps the page picked after a link when the index is read again', async () => {
@@ -1740,20 +1586,14 @@ describe('workspaces/knowledge', () => {
 
   it('lets an Admin and a Worker read Artifacts and Memory, and a Player neither', async () => {
     const seenUrls: string[] = []
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    const log = fakeWorldLog()
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       seenUrls.push(url)
       if (isWorldMemoryGraphql(input)) {
         return jsonResponse({ error: { code: 'not_found', message: 'not found' } }, 404)
       }
-      if (url.startsWith('/api/v1/memory/diff')) {
-        return jsonResponse({
-          schema_version: 2,
-          instance_id: 'i1',
-          generated_at_unix: 1,
-          data: { scope: 'world', window: '24h', buckets: [], summary: { promoted: 0, retracted: 0, net_total: 0 } },
-        })
-      }
+      if (log.asks(input, init)) return log.answer(input, init)
       if (isPublishedArtifactsListGqlUrl(url)) {
         return jsonResponse(makePublishedArtifactsListingGqlEnvelope({ artifacts: [], diagnostics: [] }))
       }
@@ -1768,7 +1608,7 @@ describe('workspaces/knowledge', () => {
 
     render(null, { container })
     resourceCache.clearAll()
-    render(html`<${RoutedScreen} screen=${KnowledgeWorkspace} subroute="memory" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    renderInShell(html`<${RoutedScreen} screen=${KnowledgeWorkspace} subroute="memory" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi(8)
     expect(seenUrls.some((u) => isWorldMemoryGraphql(u))).toBe(true)
 
@@ -1793,7 +1633,7 @@ describe('workspaces/knowledge', () => {
 
     render(null, { container })
     resourceCache.clearAll()
-    render(html`<${RoutedScreen} screen=${KnowledgeWorkspace} subroute="memory" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    renderInShell(html`<${RoutedScreen} screen=${KnowledgeWorkspace} subroute="memory" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi(10)
     expect(seenUrls).toEqual([])
 

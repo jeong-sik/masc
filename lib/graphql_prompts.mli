@@ -1,12 +1,13 @@
 (** The prompt catalog and the captured prompt blocks. *)
 
-type prompt_catalog = {
-  pc_prompts : Prompt_registry.listed_prompt list;
-  pc_held_back : (Prompt_override_persistence.entry * string) list;
-}
+val prompt_item_typ :
+  (Graphql_request_context.ctx, Prompt_registry.listed_prompt option) Gql_field_error.Schema.typ
+
+val prompt_override_typ :
+  (Graphql_request_context.ctx, Prompt_registry.saved_override option) Gql_field_error.Schema.typ
 
 val prompt_catalog_typ :
-  (Graphql_request_context.ctx, prompt_catalog option) Gql_field_error.Schema.typ
+  (Graphql_request_context.ctx, Prompt_registry.catalog option) Gql_field_error.Schema.typ
 
 val prompt_capture_index_typ :
   (Graphql_request_context.ctx, Keeper_prompt_capture.index_page option) Gql_field_error.Schema.typ

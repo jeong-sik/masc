@@ -569,8 +569,11 @@ type post_request =
     }
   | Post_skills_refresh
   | Post_prompt_override of {
-      key : string;
-      value : string option;
+      write : Wire_prompts.write;
+      modal_submission_id : int option;
+    }
+  | Post_wiki_page of {
+      save : Wire_wiki.wiki_save;
       modal_submission_id : int option;
     }
   | Post_preset_save of { name : string; description : string }
@@ -622,7 +625,6 @@ type post_request =
     }
 
 type put_request =
-  | Put_wiki_page of { page : string; request : Wire_wiki.wiki_put_request }
   | Put_ma_setup_account_key of {
       provider_account_id : string;
       key : string;
@@ -818,15 +820,15 @@ let get_request_path = function
       Wire_artifacts.published_artifact_detail_path ~id ?revision ()
   | Get_artifact_checks -> Wire_artifacts.published_artifact_checks_read_path
   | Get_world_memory -> Wire_world_memory.world_memory_path
-  | Get_memory_diff { keeper; window } -> (
-      match window with
-      | Knowledge_state.Window_revs { from_rev; to_rev } ->
-          Wire_memory_diff.memory_diff_path ~keeper ~from_rev ~to_rev ()
-      | Knowledge_state.Window_24h
-      | Knowledge_state.Window_7d
-      | Knowledge_state.Window_30d ->
-          let window = Knowledge_state.memory_diff_window_query window in
-          Wire_memory_diff.memory_diff_path ~keeper ?window ())
+  | Get_memory_diff { keeper; window } ->
+      let window, from_rev, to_rev =
+        match window with
+        | Knowledge_state.Window_24h -> (Some World_memory_graphql_t.Window_24h, None, None)
+        | Knowledge_state.Window_7d -> (Some World_memory_graphql_t.Window_7d, None, None)
+        | Knowledge_state.Window_30d -> (Some World_memory_graphql_t.Window_30d, None, None)
+        | Knowledge_state.Window_revs { from_rev; to_rev } -> (None, Some from_rev, Some to_rev)
+      in
+      Wire_memory_diff.memory_diff_path ~keeper ~window ~from_rev ~to_rev
   | Get_keeper_memory_os_internals { keeper } ->
       Wire_keeper_memory_journal.keeper_memory_os_internals_path ~keeper
   | Get_keeper_memory_facts { keeper } ->
@@ -983,7 +985,8 @@ let post_request_path = function
   | Post_tool_approval _ -> Wire_approvals.keeper_tool_approval_path
   | Post_gate_resolution { via; _ } -> Wire_gate.decision_path via
   | Post_goal_transition _ -> "/api/v1/tools/masc_goal_transition"
-  | Post_goal_confirmation _ | Post_board_author _ | Post_board_direct _ -> "/graphql"
+  | Post_goal_confirmation _ | Post_board_author _ | Post_board_direct _
+  | Post_prompt_override _ | Post_wiki_page _ -> "/graphql"
   | Post_verification_verdict _ -> Wire_verification.verification_verdict_path
   | Post_memory_act { keeper; _ } ->
       Wire_world_memory.keeper_memory_act_path ~keeper
@@ -1085,7 +1088,6 @@ let post_request_path = function
   | Post_skill_editor_preview _ -> Wire_skills.skill_editor_preview_path
   | Post_skill_editor_save _ -> Wire_skills.skill_editor_save_path
   | Post_skills_refresh -> Wire_skills.skills_refresh_path
-  | Post_prompt_override _ -> Wire_prompts.prompts_path
   | Post_preset_save _ -> Wire_presets.presets_path
   | Post_preset_create _ -> Wire_presets.preset_create_path
   | Post_preset_restore _ -> Wire_presets.preset_restore_path
@@ -1115,6 +1117,7 @@ let mcp_tool_name_of_post_request = function
   | Post_skill_editor_preview _
   | Post_skill_editor_save _
   | Post_prompt_override _
+  | Post_wiki_page _
   | Post_preset_save _
   | Post_preset_create _
   | Post_preset_restore _
@@ -1439,10 +1442,8 @@ let post_request_body = function
   | Post_skill_editor_save { reference_json; source_text; _ } ->
       Wire_skills.encode_skill_preview_or_save_body ~reference_json ~source_text
   | Post_skills_refresh -> `Assoc []
-  | Post_prompt_override { key; value = Some value; _ } ->
-      Wire_prompts.encode_prompt_set ~key ~value
-  | Post_prompt_override { key; value = None; _ } ->
-      Wire_prompts.encode_prompt_clear ~key
+  | Post_prompt_override { write; _ } -> Wire_prompts.write_body write
+  | Post_wiki_page { save; _ } -> Wire_wiki.wiki_save_body save
   | Post_preset_save { name; description }
   | Post_preset_create { name; description } ->
       Wire_presets.encode_preset_save ~name ~description
@@ -1477,12 +1478,10 @@ let post_request_body = function
         ?expected_url ~action ?selector ?text ?x ?y ()
 
 let put_request_path = function
-  | Put_wiki_page { page; _ } -> Wire_wiki.wiki_put_path ~page
   | Put_ma_setup_account_key { provider_account_id; _ } ->
       Wire_account.setup_accounts_key_entry_path ~provider_account_id
 
 let put_request_body = function
-  | Put_wiki_page { request; _ } -> Wire_wiki.encode_wiki_put_request request
   | Put_ma_setup_account_key { key; _ } -> Wire_account.encode_key_replace ~key
 
 let delete_request_path = function
@@ -1738,6 +1737,7 @@ let wait_for_post : post_request -> post_wait = function
   | Post_skill_editor_save _
   | Post_skills_refresh
   | Post_prompt_override _
+  | Post_wiki_page _
   | Post_preset_save _
   | Post_preset_create _
   | Post_preset_restore _
@@ -1871,6 +1871,7 @@ let request_answered_by : post_request -> Answer_guard.request option = function
   | Post_skill_editor_save _
   | Post_skills_refresh
   | Post_prompt_override _
+  | Post_wiki_page _
   | Post_preset_save _
   | Post_preset_create _
   | Post_preset_restore _

@@ -1,13 +1,9 @@
 open Result.Syntax
 open Json_decode_fields
-open Wire_common
 
 let wiki_index_path = Wiki_index_graphql_query.get_path
 
 let wiki_page_path ~page = Wiki_page_graphql_query.get_path ~slug:page
-
-(* The write goes to the REST route; only the read is GraphQL. *)
-let wiki_put_path ~page = "/api/v1/wiki/" ^ percent_encode page
 
 let wiki_log_path ~limit =
   Wiki_log_graphql_query.get_path ~limit:(max 1 limit)
@@ -289,9 +285,14 @@ type wiki_lint_report = {
   log_unreadable_line : int;
 }
 
-type wiki_put_request = {
-  expected_revision : int option;
-  expected_sha256 : string option;
+type wiki_version = {
+  revision : int;
+  sha256 : string;
+}
+
+type wiki_save = {
+  slug : string;
+  replaces : wiki_version option;
   title : string;
   summary : string;
   source : wiki_source;
@@ -299,12 +300,6 @@ type wiki_put_request = {
   body : string;
   note : string;
 }
-
-let wiki_source_to_string = function
-  | Source_direct_experience -> "direct_experience"
-  | Source_research -> "research"
-  | Source_experiment -> "experiment"
-  | Source_observation -> "observation"
 
 let decode_wiki_log_entry (row : Wiki_log_graphql_t.entry) =
   let nonblank field value =
@@ -901,17 +896,7 @@ let decode_wiki_page_embed (row : Wiki_page_graphql_t.embed) =
   let* raw = wiki_page_nonblank "embeds[].raw" row.raw in
   Ok ({ target; label = row.label; syntax; raw } : wiki_embed)
 
-let decode_wiki_page_detail json =
-  let* data = Planning_graphql_normalize.extract_normalized_data json in
-  let* (root : Wiki_page_graphql_t.query_root) =
-    try
-      Ok (Wiki_page_graphql_j.query_root_of_string (Yojson.Safe.to_string data))
-    with
-    | Atdgen_runtime.Oj_run.Error msg ->
-        Error ("wikiPage GraphQL decode failed: " ^ msg)
-    | Yojson.Json_error msg -> Error ("wikiPage GraphQL JSON error: " ^ msg)
-  in
-  let page = root.Wiki_page_graphql_t.wiki_page in
+let decode_wiki_page_row (page : Wiki_page_graphql_t.page) =
   let detail = page.detail in
   let* slug = wiki_page_nonblank "slug" page.slug in
   let* file = wiki_page_nonblank "file" page.file in
@@ -951,50 +936,75 @@ let decode_wiki_page_detail json =
       lint_findings;
     }
 
-let encode_wiki_put_request req =
-  let rev_field =
-    match req.expected_revision with
-    | None -> []
-    | Some r -> [ ("expected_revision", `Int r) ]
-  in
-  let sha_field =
-    match req.expected_sha256 with
-    | None -> []
-    | Some s -> [ ("expected_sha256", `String s) ]
-  in
-  `Assoc
-    (rev_field @ sha_field
-    @ [
-        ("title", `String req.title);
-        ("summary", `String req.summary);
-        ("source", `String (wiki_source_to_string req.source));
-        ("tags", `List (List.map (fun t -> `String t) req.tags));
-        ("body", `String req.body);
-        ("note", `String req.note);
-      ])
+let decode_wiki_page_opt = function
+  | None -> Ok None
+  | Some page -> Result.map Option.some (decode_wiki_page_row page)
 
-(* [PUT /api/v1/wiki/:slug] answers in the v2 envelope with the action it
-   took, the revision it wrote, and the journal or index writes that failed
-   after the page itself was saved ([put_page_json] in
-   server_dashboard_http_wiki.ml). It carries no rendered page. *)
-type wiki_put_action =
+let read_wiki_page_answer of_string json =
+  let* data = Planning_graphql_normalize.extract_normalized_data json in
+  match of_string (Yojson.Safe.to_string data) with
+  | answer -> Ok answer
+  | exception Atdgen_runtime.Oj_run.Error msg ->
+      Error ("wikiPage GraphQL decode failed: " ^ msg)
+  | exception Yojson.Json_error msg ->
+      Error ("wikiPage GraphQL JSON error: " ^ msg)
+
+let decode_wiki_page json =
+  let* (root : Wiki_page_graphql_t.query_root) =
+    read_wiki_page_answer Wiki_page_graphql_j.query_root_of_string json
+  in
+  decode_wiki_page_opt root.wiki_page
+
+let wiki_save_body (save : wiki_save) =
+  let source =
+    match save.source with
+    | Source_direct_experience -> Wiki_page_graphql_t.Source_direct_experience
+    | Source_research -> Wiki_page_graphql_t.Source_research
+    | Source_experiment -> Wiki_page_graphql_t.Source_experiment
+    | Source_observation -> Wiki_page_graphql_t.Source_observation
+  in
+  Save_wiki_page_graphql_mutation.post_body ~slug:save.slug ~title:save.title
+    ~summary:save.summary ~source ~tags:save.tags ~body:save.body
+    ~note:save.note
+    ~expected_revision:
+      (Option.map (fun (page : wiki_version) -> page.revision) save.replaces)
+    ~expected_sha256:
+      (Option.map (fun (page : wiki_version) -> page.sha256) save.replaces)
+
+type wiki_save_action =
   | Wiki_page_created
   | Wiki_page_updated
 
-type wiki_put_result = {
-  action : wiki_put_action;
+type wiki_saved = {
+  action : wiki_save_action;
   revision : int;
   warnings : string list;
+  page : wiki_page_detail option;
 }
 
-let wiki_put_action_of_string = function
-  | "created" -> Some Wiki_page_created
-  | "updated" -> Some Wiki_page_updated
-  | _ -> None
+type wiki_save_outcome =
+  | Wiki_saved of wiki_saved
+  | Wiki_moved of wiki_page_detail option
+  | Wiki_refused of string
 
-let decode_wiki_put_result json =
-  let* _, body = unwrap_v2_or_raw json in
-  let* action = decode_enum ~field:"action" wiki_put_action_of_string body in
-  let* revision = required_nonnegative_int_field body "revision" in
-  let* warnings = required_string_list body "warnings" in
-  Ok { action; revision; warnings }
+let decode_wiki_save json =
+  let* (root : Wiki_page_graphql_t.save_wiki_page_mutation_root) =
+    read_wiki_page_answer
+      Wiki_page_graphql_j.save_wiki_page_mutation_root_of_string json
+  in
+  match root.save_wiki_page with
+  | Wiki_page_graphql_t.SaveWikiPageSuccess saved ->
+      let action =
+        match saved.action with
+        | Wiki_page_graphql_t.Created -> Wiki_page_created
+        | Wiki_page_graphql_t.Updated -> Wiki_page_updated
+      in
+      let* revision = wiki_page_nonnegative "revision" saved.revision in
+      let* page = decode_wiki_page_opt saved.page in
+      Ok (Wiki_saved { action; revision; warnings = saved.warnings; page })
+  | Wiki_page_graphql_t.SaveWikiPageConflict { page } ->
+      let* page = decode_wiki_page_opt page in
+      Ok (Wiki_moved page)
+  | Wiki_page_graphql_t.SaveWikiPageValidationFailure { message }
+  | Wiki_page_graphql_t.SaveWikiPageUnavailable { message } ->
+      Ok (Wiki_refused message)

@@ -598,68 +598,59 @@ let skill ~now (m : Model.t) (act : Slash.skill_action) =
           Nav_forms.open_inline_modal m
             (Nav.Skill_delete_confirm { reference = ref_s }))
 
+(* A write says what it replaces, so it needs the list that shows it. *)
+let in_prompts ~now (m : Model.t) found ~none act =
+  match found, Observed.to_option m.runtime.prompts_catalog with
+  | Some found, _ -> act found
+  | None, Some _ -> (Model.with_toast ~now ~level:Model.Toast_warning none m, [])
+  | None, None ->
+      ( Model.with_toast ~now ~level:Model.Toast_warning
+          (Say.make
+             ~ko:"프롬프트 목록을 읽는 중입니다. 읽은 뒤 다시 하십시오."
+             ~en:"Reading the prompt list. Try again once it is here.")
+          m
+      , [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_prompts } ] )
+
 let prompt ~now (m : Model.t) (act : Slash.prompt_action) =
-  let prefill_field ~key ~value (m_in : Model.t) =
-    match m_in.inline_modal with
-    | None -> m_in
-    | Some modal ->
-        let fields =
-          List.map
-            (fun (f : Model.modal_form_field) ->
-              if String.equal f.key key then { f with value } else f)
-            modal.fields
-        in
-        { m_in with inline_modal = Some { modal with fields } }
+  let in_prompt key act =
+    in_prompts ~now m
+      (Runtime_prompts_store.find_prompt ~key m.runtime)
+      ~none:
+        (Say.make ~ko:("없는 프롬프트입니다: " ^ key) ~en:("No such prompt: " ^ key))
+      act
+  in
+  let send write ~ko ~en =
+    let key = Wire_prompts.write_key write in
+    ( Model.with_toast ~now ~level:Model.Toast_info
+        (Say.make ~ko:(ko ^ ": " ^ key) ~en:(en ^ ": " ^ key))
+        m
+    , [
+        Cmd.Http_post
+          {
+            epoch = m.epoch;
+            req = Cmd.Post_prompt_override { write; modal_submission_id = None };
+          };
+      ] )
   in
   match act with
   | Slash.Prompt_set { key; value = None } ->
-      let m1, cmds =
-        Nav_forms.open_inline_modal m (Nav.Prompt_override_form { key })
-      in
-      let current_val =
-        match Observed.to_option m.runtime.prompts_catalog with
-        | Some cat -> (
-            match
-              List.find_opt
-                (fun (p : Wire_prompts.prompt_item) ->
-                  String.equal p.key key)
-                cat.prompts
-            with
-            | Some p -> Some p.effective
-            | None -> None)
-        | None -> None
-      in
-      let m2 =
-        match current_val with
-        | Some v ->
-            prefill_field ~key:"value" ~value:v m1
-        | None -> m1
-      in
-      (m2, cmds)
-  | Slash.Prompt_set { key; value = Some v } ->
-      ( Model.with_toast ~now ~level:Model.Toast_info
-          (Say.make ~ko:("프롬프트 오버라이드 저장 중: " ^ key)
-             ~en:("Saving prompt override: " ^ key))
-          m
-      , [
-          Cmd.Http_post
-            {
-              epoch = m.epoch;
-              req = Cmd.Post_prompt_override { key; value = Some v; modal_submission_id = None };
-            };
-        ] )
+      in_prompt key (fun (_ : Wire_prompts.prompt_item) ->
+          Nav_forms.open_inline_modal m (Nav.Prompt_override_form { key }))
+  | Slash.Prompt_set { key; value = Some value } ->
+      in_prompt key (fun prompt ->
+          send
+            (Wire_prompts.Save { prompt; value })
+            ~ko:"프롬프트 오버라이드 저장 중" ~en:"Saving prompt override")
   | Slash.Prompt_clear key ->
-      ( Model.with_toast ~now ~level:Model.Toast_info
-          (Say.make ~ko:("프롬프트 오버라이드 해제 중: " ^ key)
-             ~en:("Clearing prompt override: " ^ key))
-          m
-      , [
-          Cmd.Http_post
-            {
-              epoch = m.epoch;
-              req = Cmd.Post_prompt_override { key; value = None; modal_submission_id = None };
-            };
-        ] )
+      in_prompts ~now m
+        (Runtime_prompts_store.find_saved_text ~key m.runtime)
+        ~none:
+          (Say.make
+             ~ko:("저장된 오버라이드가 없습니다: " ^ key)
+             ~en:("No override is saved: " ^ key))
+        (fun saved ->
+          send (Wire_prompts.Clear saved) ~ko:"프롬프트 오버라이드 해제 중"
+            ~en:"Clearing prompt override")
 
 let preset ~now (m : Model.t) (act : Slash.preset_action) =
   let jump_to_presets (m_in : Model.t) =

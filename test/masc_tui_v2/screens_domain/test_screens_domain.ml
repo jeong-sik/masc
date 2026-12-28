@@ -500,10 +500,6 @@ let make_rich_model ~lang ~cols ~rows =
   let world_memory : Wire_world_memory.world_memory =
     {
       ledger_state = Wire_world_memory.World_ledger_available;
-      ledger_sha256 = Some "9f86d081884c";
-      claims_count = 1025;
-      facts_count = 1134;
-      conflicts_count = 2;
       claims =
         [
           {
@@ -517,27 +513,30 @@ let make_rich_model ~lang ~cols ~rows =
           };
         ];
       edges = [];
-      active_conflicts =
+      conflicts =
         [
           {
-            conflict_id = "conf-01";
-            description = "main CI trigger policy mismatch";
-            member_count = 2;
-            competing_claims =
-              [
-                {
-                  keeper_id = "e-masc-the-leader";
-                  claim_sha256 = "1111aaaa";
-                  claim = "cron-minimal every 30m only";
-                  origin = "derived:board:p-1";
-                };
-                {
-                  keeper_id = "ci-watcher";
-                  claim_sha256 = "2222bbbb";
-                  claim = "full PR trigger on push";
-                  origin = "derived:board:p-2";
-                };
-              ];
+            from_claim =
+              {
+                claim_id = "1111aaaa";
+                claim = "cron-minimal every 30m only";
+                stage = "consolidated";
+                supporting_keepers = [ "e-masc-the-leader"; "code-reviewer" ];
+                support_count = 2;
+                category = "constraint";
+                scope = "workspace";
+              };
+            to_claim =
+              {
+                claim_id = "2222bbbb";
+                claim = "full PR trigger on push";
+                stage = "working";
+                supporting_keepers = [ "ci-watcher" ];
+                support_count = 1;
+                category = "constraint";
+                scope = "workspace";
+              };
+            reason = "main CI trigger policy mismatch";
           };
         ];
       briefing =
@@ -570,130 +569,55 @@ let make_rich_model ~lang ~cols ~rows =
           };
     }
   in
-  let fact_added : Wire_memory_diff.memory_fact_entry =
-    {
-      event_order = None;
-      added_at_rev = Some 3828;
-      memory_id = "mem-101";
-      category = "constraint";
-      origin = "derived:board:p-ead334";
-      text = "Check full stack approval before ready transition";
-      first_seen_unix = now_unix -. 7200.0;
-      last_seen_unix = Some (now_unix -. 600.0);
-      retrieval = Some { retrieval_count = 12; last_retrieved_at_unix = Some (now_unix -. 120.0); heat = Wire_memory_diff.Heat_hot };
-    }
-  in
-  let fact_before : Wire_memory_diff.memory_fact_entry =
-    {
-      fact_added with
-      memory_id = "mem-102";
-      category = "lesson";
-      text = "Run full dune build before push";
-      retrieval = Some { retrieval_count = 4;
-                         last_retrieved_at_unix = Some (now_unix -. 120.0);
-                         heat = Wire_memory_diff.Heat_warm };
-    }
-  in
-  let fact_after : Wire_memory_diff.memory_fact_entry =
-    {
-      fact_before with
-      text = "Use targeted minimal check; skip full local sweep";
-    }
-  in
-  let keeper_diff : Wire_memory_diff.memory_diff =
-    {
-      scope = Wire_memory_diff.Scope_keeper "e-masc-the-leader";
-      range =
-        {
-          window = Some "24h";
-          from_rev = Some 3794;
-          to_rev = Some 3828;
-          end_total = None;
-          from_unix = Some (now_unix -. 86400.0);
-          to_unix = Some now_unix;
-        };
-      retrieval_heat =
-        Some {
-          hot = 14;
-          warm = 28;
-          cold = 90;
-          never_retrieved = 12;
-          total_events = 1186;
-          unreadable_event_lines = 0;
-        };
-      body =
-        Wire_memory_diff.Keeper_diff
+  let keeper_diff =
+    let open Tui_memory_diff_fixture in
+    let fact ~id ~category ~heat ~hits =
+      fact ~category ~id
+        ~first_seen_unix:(now_unix -. 7200.0)
+        ~retrieval:{ Wire_memory_diff.retrieval_count = hits; heat }
+    in
+    let lesson = fact ~category:"lesson" ~heat:Wire_memory_diff.Heat_warm ~hits:4 in
+    keeper_diff
+      ~range:
+        (range ~from_rev:3794 ~to_rev:3828
+           ~from_unix:(now_unix -. 86400.0)
+           ~to_unix:now_unix ())
+      ~retrieval_heat:
+        (heat ~warm:28 ~cold:90 ~never_retrieved:12 ~total_events:1186 14)
+      ~total_facts_now:313
+      ~revisions:[ { rev = 3828; at_unix = now_unix -. 300.0; added = 1; removed = 1 } ]
+      ~writer_status:
+        (Wire_memory_diff.Keeper_writer_active
+           {
+             keeper = "e-masc-the-leader";
+             state = Wire_world_memory.Writer_idle;
+             available_act_tokens = [ "resume"; "adopt" ];
+             snapshot_file = None;
+           })
+      [
+        Wire_memory_diff.Fact_retracted
+          (retraction ~id:"mem-099" ~at_rev:3825
+             ~removed_by:Wire_memory_diff.Removed_by_librarian
+             ~drop_reason:"superseded" "Legacy serve binding active");
+        Wire_memory_diff.Fact_retracted
+          (retraction ~id:"mem-098" ~at_rev:3826 ~missing_premise_ids:[ "mem-010" ]
+             "Stale premise fact");
+        Wire_memory_diff.Fact_updated
           {
-            counts =
-              {
-                total_facts_now = 313;
-                added = 1;
-                updated = 1;
-                retracted = 1;
-                invalidated = 1;
-                journal_failures_in_window = 0;
-                journal_quarantines_in_window = 0;
-                undecodable_journal_lines = 0;
-                history_coverage = None;
-              };
-            revisions =
-              [
-                {
-                  rev = 3828;
-                  at_unix = now_unix -. 300.0;
-                  source = "turn:3588";
-                  added = 1;
-                  removed = 1;
-                  invalidated = 0;
-                };
-              ];
-            added = [ fact_added ];
-            updated =
-              [
-                {
-                  relation = Wire_memory_diff.Revision;
-                  after_source = None;
-                  event_order = None;
-                  at_rev = Some 3827;
-                  at_unix = None;
-                  before = fact_before;
-                  after = fact_after;
-                };
-              ];
-            retracted =
-              [
-                {
-                  memory_id = "mem-099";
-                  category = "fact";
-                  text = "Legacy serve binding active";
-                  event_order = None;
-                  removed_at_rev = Some 3825;
-                  at_unix = None;
-                  removed_by = Some "librarian";
-                  drop_reason = Some "superseded";
-                };
-              ];
-            invalidated =
-              [
-                {
-                  memory_id = "mem-098";
-                  text = "Stale premise fact";
-                  event_order = None;
-                  at_rev = Some 3826;
-                  at_unix = None;
-                  missing_premise_ids = [ "mem-010" ];
-                };
-              ];
-            writer_status =
-              Some
-                (Wire_memory_diff.Keeper_writer_active
-                   {
-                     state = Wire_world_memory.Writer_idle;
-                     available_act_tokens = [ "resume"; "adopt" ];
-                     snapshot_file = None;
-                   });
+            relation = Wire_memory_diff.Revision;
+            after_source = Wire_memory_diff.Same_commit;
+            at_rev = Some 3827;
+            at_unix = now_unix -. 900.0;
+            before = lesson ~id:"mem-102" "Run full dune build before push";
+            after = lesson ~id:"mem-103" "Use targeted minimal check; skip full local sweep";
           };
-    }
+        Wire_memory_diff.Fact_added
+          {
+            fact =
+              fact ~id:"mem-101" ~category:"constraint" ~heat:Wire_memory_diff.Heat_hot
+                ~hits:12 "Check full stack approval before ready transition";
+          };
+      ]
   in
   let knowledge =
     m0.knowledge
@@ -1441,84 +1365,23 @@ let test_knowledge_all_tabs_and_dives () =
                    assert_grid_invariants ~label:(lbl ^ "/Artifacts") grid
                | Nav.Knowledge_memory ->
                    (* Also test World_diff variant *)
-                   let world_diff : Wire_memory_diff.memory_diff =
-                     {
-                       scope = Wire_memory_diff.Scope_world;
-                       range =
-                         {
-                           window = Some "7d";
-                           from_rev = Some 100;
-                           to_rev = Some 105;
-                           end_total = None;
-                           from_unix = None;
-                           to_unix = None;
-                         };
-                       retrieval_heat =
-                         Some {
-                           hot = 3;
-                           warm = 5;
-                           cold = 2;
-                           never_retrieved = 1;
-                           total_events = 40;
-                           unreadable_event_lines = 0;
-                         };
-                       body =
-                         Wire_memory_diff.World_diff
-                           {
-                             counts =
-                               {
-                                 total_claims_now = 1025;
-                                 added = 1;
-                                 updated = 1;
-                                 retracted = 1;
-                                 incomplete_batches = 0;
-                                 aborted_batches = 0;
-                               };
-                             history = None;
-                             unparseable_timestamps = 0;
-                             revisions = [];
-                             added =
-                               [
-                                 {
-                                   seq = 1;
-                                   batch_id = "b1";
-                                   fact_id = "f-add-1";
-                                   summary = "Added world claim";
-                                   recorded_at = "2026-11-21T18:00:00Z";
-                                   claim_id = None; author_keeper = None;
-                                   claim_text = None;
-                                   payload = `Assoc [ ("claim", `String "ok") ];
-                                 };
-                               ];
-                             updated =
-                               [
-                                 {
-                                   seq = 2;
-                                   fact_id = "f-upd-2";
-                                   summary = "Updated world claim";
-                                   recorded_at = "2026-11-21T19:00:00Z";
-                                   before_text = None;
-                                   claim_id = None; author_keeper = None;
-                                   claim_text = None;
-                                   before = `Assoc [ ("ttl", `Int 30) ];
-                                   after = `Assoc [ ("ttl", `Int 300) ];
-                                 };
-                               ];
-                             retracted =
-                               [
-                                 {
-                                   seq = 3;
-                                   batch_id = "b2";
-                                   fact_id = "f-ret-3";
-                                   summary = "Retracted stale claim";
-                                   recorded_at = "2026-11-21T19:30:00Z";
-                                   claim_id = None; author_keeper = None;
-                                   claim_text = None;
-                                   payload = `Null;
-                                 };
-                               ];
-                           };
-                     }
+                   let world_diff =
+                     let open Tui_memory_diff_fixture in
+                     let change ?before_text seq kind id text =
+                       Wire_memory_diff.Claim_changed
+                         (claim_change ?before_text ~seq ~kind ~id text)
+                     in
+                     world_diff
+                       ~range:(range ~from_rev:100 ~to_rev:105 ())
+                       ~retrieval_heat:
+                         (heat ~warm:5 ~cold:2 ~never_retrieved:1 ~total_events:40 3)
+                       ~total_claims_now:1025
+                       [
+                         change 1 Claim_added "f-add-1" "Added world claim";
+                         change 2 Claim_updated "f-upd-2" "Updated world claim"
+                           ~before_text:"World claim";
+                         change 3 Claim_retracted "f-ret-3" "Retracted stale claim";
+                       ]
                    in
                    let m_wd =
                      {
@@ -1567,6 +1430,28 @@ let test_knowledge_all_tabs_and_dives () =
             ])
         langs)
     sizes
+
+let test_a_competing_claim_names_who_supports_it () =
+  let conflict ~cols ~rows =
+    let m = make_rich_model ~lang:Say.Lang_en ~cols ~rows in
+    let model =
+      {
+        m with
+        knowledge = Knowledge_store.set_tab Nav.Knowledge_memory m.knowledge;
+      }
+    in
+    render_into ~cols ~rows (fun ~cache ~rect g ->
+        Screen_knowledge.render ~model ~cache ~rect g)
+    |> grid_all_text
+  in
+  Alcotest.(check bool) "every Keeper where a claim has a line of its own" true
+    (contains_sub ~needle:"A · @e-masc-the-leader · @code-reviewer"
+       ~haystack:(conflict ~cols:140 ~rows:40));
+  let narrow = conflict ~cols:90 ~rows:28 in
+  Alcotest.(check bool) "the first one and how many more beside the claim" true
+    (contains_sub ~needle:"A · @e-masc-the-leader +1: cron-minimal" ~haystack:narrow);
+  Alcotest.(check bool) "and the only one" true
+    (contains_sub ~needle:"B · @ci-watcher: full PR trigger" ~haystack:narrow)
 
 let test_infra_all_tabs_and_dives () =
   let sizes = [ (140, 40); (90, 28) ] in
@@ -2457,23 +2342,38 @@ let test_wave2_tools_artifacts_board_renders () =
            prompts =
              [
                {
+                 node_id = "prompt-1";
                  key = "keeper.system";
                  category = "keeper";
                  operator_surface = "tui";
                  description = "Keeper prompt";
                  effective = "Line1\nLine2";
-                 file_value = Some "Default";
-                 override_value = Some "Line1\nLine2";
-                 file_path = None;
                  source = Prompts_graphql_t.OVERRIDE;
-                 has_override = true;
-                 override_default_moved = false;
-                 char_count = 11;
+                 saved =
+                   Some
+                     {
+                       node_id = "text-1";
+                       key = "keeper.system";
+                       value = "Line1\nLine2";
+                       held_back_reason = None;
+                       default_moved = false;
+                       revision = "r-1";
+                     };
+                 revision = "r-1";
                  template_variables = [ "keeper" ];
                };
              ];
            held_back =
-             [ { key = "bad.prompt"; bytes = 99999; reason = "size limit" } ];
+             [
+               {
+                 node_id = "text-2";
+                 key = "bad.prompt";
+                 value = String.make 99999 'x';
+                 held_back_reason = Some "size limit";
+                 default_moved = true;
+                 revision = "r-2";
+               };
+             ];
          }
     |> Runtime_prompts_store.apply_presets_listing ~observed_at:now_mono
          {
@@ -3744,6 +3644,8 @@ let () =
       , [
           Alcotest.test_case "4 sub-tabs + 4 dives at 140x40 & 90x28 (KO/EN)"
             `Quick test_knowledge_all_tabs_and_dives;
+          Alcotest.test_case "Memory: a competing claim names who supports it"
+            `Quick test_a_competing_claim_names_who_supports_it;
           Alcotest.test_case "Studio tab opens the workbench" `Quick
             test_studio_navigation_renders_workbench;
           Alcotest.test_case "Layer 3: Repos PRs/git drift invariants, undisplayed-pull diff scroll"

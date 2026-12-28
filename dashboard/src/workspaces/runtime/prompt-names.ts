@@ -8,7 +8,7 @@
 
 import { currentUiLang, resolveCopy, type BilingualCopy, type UiLang } from '../../lib/copy'
 import { PROMPT_USED_FROM } from '../keepers/keeper-config-copy'
-import type { PromptEntry } from './prompts-wire'
+import type { PromptOperatorSurface } from '../../__generated__/PromptsTabPrompt_prompt.graphql'
 
 interface PromptGroupSpec {
   readonly title: BilingualCopy
@@ -127,27 +127,38 @@ const ORDER: ReadonlyMap<string, number> = new Map(NAMED_PROMPT_KEYS.map((key, i
 
 const PIECES: BilingualCopy = { ko: '조각', en: 'Pieces' }
 
-function placeInList(entry: PromptEntry): number {
-  return ORDER.get(entry.key) ?? (entry.operator_surface === 'primary' ? ORDER.size : ORDER.size + 1)
+/** What the server says of a prompt that decides where it stands and what it is called. */
+interface PromptToName {
+  readonly key: string
+  readonly category: string
+  readonly description: string
+  readonly operatorSurface: PromptOperatorSurface
 }
 
-function groupTitle(entry: PromptEntry, lang: UiLang): string {
+function placeInList(entry: PromptToName): number {
+  return ORDER.get(entry.key) ?? (entry.operatorSurface === 'FRAGMENT' ? ORDER.size + 1 : ORDER.size)
+}
+
+function groupTitle(entry: PromptToName, lang: UiLang): string {
   const place = PLACES.get(entry.key)
   if (place) return resolveCopy(place.group.title, lang)
-  return entry.operator_surface === 'primary' ? entry.category : `${resolveCopy(PIECES, lang)} · ${entry.category}`
+  return entry.operatorSurface === 'FRAGMENT' ? `${resolveCopy(PIECES, lang)} · ${entry.category}` : entry.category
 }
 
-export interface NamedPrompt {
-  readonly entry: PromptEntry
+export interface PromptWords {
   /** Undefined where the key is the only name. */
   readonly name: string | undefined
   readonly about: string
   readonly usedFrom: string | undefined
 }
 
-export interface PromptGroup {
+export interface NamedPrompt<P> extends PromptWords {
+  readonly entry: P
+}
+
+export interface PromptGroup<P> {
   readonly title: string
-  readonly prompts: readonly NamedPrompt[]
+  readonly prompts: readonly NamedPrompt<P>[]
 }
 
 /** The name of a prompt, or its key where it has none. */
@@ -155,17 +166,17 @@ export function promptName(key: string, lang: UiLang = currentUiLang()): string 
   return (lang === 'ko' ? PLACES.get(key)?.name : undefined) ?? key
 }
 
-export function namedPrompt(entry: PromptEntry, lang: UiLang): NamedPrompt {
-  const place = lang === 'ko' ? PLACES.get(entry.key) : undefined
-  return { entry, name: place?.name, about: place?.about ?? entry.description, usedFrom: place?.group.usedFrom }
+export function promptWords(prompt: Pick<PromptToName, 'key' | 'description'>, lang: UiLang): PromptWords {
+  const place = lang === 'ko' ? PLACES.get(prompt.key) : undefined
+  return { name: place?.name, about: place?.about ?? prompt.description, usedFrom: place?.group.usedFrom }
 }
 
 /** The prompts under the group of each, in the order of this list. What it leaves out follows, by the server's category. */
-export function groupPrompts(entries: readonly PromptEntry[], lang: UiLang): readonly PromptGroup[] {
-  const groups = new Map<string, NamedPrompt[]>()
+export function groupPrompts<P extends PromptToName>(entries: readonly P[], lang: UiLang): readonly PromptGroup<P>[] {
+  const groups = new Map<string, NamedPrompt<P>[]>()
   for (const entry of [...entries].sort((a, b) => placeInList(a) - placeInList(b))) {
     const title = groupTitle(entry, lang)
-    groups.set(title, [...(groups.get(title) ?? []), namedPrompt(entry, lang)])
+    groups.set(title, [...(groups.get(title) ?? []), { entry, ...promptWords(entry, lang) }])
   }
   return [...groups].map(([title, prompts]) => ({ title, prompts }))
 }

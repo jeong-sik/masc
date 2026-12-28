@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<b43d01b27868fd5f616976d8e62984c2>>
+ * @generated SignedSource<<66ae56aecc051b60d3d98ae79f0d8e45>>
  * @lightSyntaxTransform
  */
 
@@ -37,7 +37,9 @@ export type InboxGoalsAwaiting_query$data = {
         readonly resumePhase: GoalResumablePhase | null | undefined;
       };
       readonly procedure: string;
+      readonly pushedToOperator: boolean | null | undefined;
       readonly title: string;
+      readonly updatedAt: string;
       readonly verification: {
         readonly completion?: {
           readonly timing?: {
@@ -87,7 +89,13 @@ return {
           "selections": [
             {
               "alias": null,
-              "args": null,
+              "args": [
+                {
+                  "kind": "Literal",
+                  "name": "phase",
+                  "value": "AWAITING_CONFIRMATION"
+                }
+              ],
               "concreteType": "Goal",
               "kind": "LinkedField",
               "name": "goals",
@@ -105,6 +113,20 @@ return {
                   "args": null,
                   "kind": "ScalarField",
                   "name": "title",
+                  "storageKey": null
+                },
+                {
+                  "alias": null,
+                  "args": null,
+                  "kind": "ScalarField",
+                  "name": "updatedAt",
+                  "storageKey": null
+                },
+                {
+                  "alias": null,
+                  "args": null,
+                  "kind": "ScalarField",
+                  "name": "pushedToOperator",
                   "storageKey": null
                 },
                 {
@@ -289,7 +311,7 @@ return {
                   "name": "GoalConfirm_goal"
                 }
               ],
-              "storageKey": null
+              "storageKey": "goals(phase:\"AWAITING_CONFIRMATION\")"
             }
           ],
           "type": "PlanningSnapshot",
@@ -364,6 +386,6 @@ return {
 };
 })();
 
-(node as any).hash = "87e6e64408bc6d89ff5175a157304595";
+(node as any).hash = "61cef1d561d159135cf9af20cffb9560";
 
 export default node;

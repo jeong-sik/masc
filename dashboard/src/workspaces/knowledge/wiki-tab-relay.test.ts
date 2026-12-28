@@ -152,10 +152,8 @@ function lintPayload(broken: readonly string[]): Fixture {
         kind: 'BROKEN_LINK',
         subject: slug,
         page: slug,
-        file: `${slug}.md`,
         line: 1,
         target: `gone-from-${slug}`,
-        form: 'link',
         reason: `broken link in ${slug}`,
       })),
     },
@@ -298,7 +296,7 @@ describe('WikiTab Relay index', () => {
 
     const source = container.querySelector<HTMLSelectElement>('select[aria-label="출처 필터"]')!
     act(() => {
-      source.value = 'research'
+      source.value = 'RESEARCH'
       source.dispatchEvent(new Event('change', { bubbles: true }))
     })
     await settle()
@@ -309,7 +307,7 @@ describe('WikiTab Relay index', () => {
 
     const sort = container.querySelector<HTMLSelectElement>('select[aria-label="페이지 정렬"]')!
     act(() => {
-      sort.value = 'title'
+      sort.value = 'TITLE'
       sort.dispatchEvent(new Event('change', { bubbles: true }))
     })
     await settle()
@@ -377,7 +375,7 @@ describe('WikiTab Relay index', () => {
 
     const source = container.querySelector<HTMLSelectElement>('select[aria-label="출처 필터"]')!
     act(() => {
-      source.value = 'research'
+      source.value = 'RESEARCH'
       source.dispatchEvent(new Event('change', { bubbles: true }))
     })
     await settle()
@@ -613,7 +611,7 @@ describe('WikiTab Relay index', () => {
 
     const source = container.querySelector<HTMLSelectElement>('select[aria-label="출처 필터"]')!
     act(() => {
-      source.value = 'research'
+      source.value = 'RESEARCH'
       source.dispatchEvent(new Event('change', { bubbles: true }))
     })
     await settle(2)
@@ -704,27 +702,27 @@ describe('WikiTab Relay index', () => {
   })
 
   const savedEdit = {
-    __typename: 'SaveWikiPageSuccess', action: 'UPDATED', slug: 'page-001',
-    revision: 2, sha256: 'sha-page-001-2', warnings: [], missingMediaRefs: [],
+    __typename: 'SaveWikiPageSuccess', action: 'UPDATED',
+    revision: 2, sha256: 'sha-page-001-2', warnings: [],
     savedPage: wikiDetail('page-001', { revision: 2, sha256: 'sha-page-001-2' }),
   }
   it.each([
     { outcome: 'saved', result: savedEdit, tone: 'success', detail: 'rev 2' },
     {
       outcome: 'saved with a warning', tone: 'warning', detail: 'image missing',
-      result: { ...savedEdit, warnings: ['image missing'], missingMediaRefs: ['rack.png'] },
+      result: { ...savedEdit, warnings: ['image missing'] },
     },
     {
       outcome: 'refused', tone: 'error', detail: 'invalid edit',
-      result: { __typename: 'SaveWikiPageValidationFailure', field: 'tags', message: 'invalid edit' },
+      result: { __typename: 'SaveWikiPageValidationFailure', message: 'invalid edit' },
     },
     {
       outcome: 'unavailable', tone: 'error', detail: 'save unavailable',
       result: { __typename: 'SaveWikiPageUnavailable', message: 'save unavailable' },
     },
     {
-      outcome: 'in conflict', tone: 'error', detail: 'another revision',
-      result: { __typename: 'SaveWikiPageConflict', message: 'another revision', currentPage: savedEdit.savedPage },
+      outcome: 'in conflict', tone: 'error', detail: '다른 수정본',
+      result: { __typename: 'SaveWikiPageConflict', currentPage: savedEdit.savedPage },
     },
   ])('preserves edits made while the earlier Wiki save was $outcome', async ({ result, tone, detail }) => {
     let saveCalls = 0
@@ -836,7 +834,7 @@ describe('WikiTab Relay index', () => {
         await pending
         if (next === 'after refusal') {
           return jsonResponse({ data: { saveWikiPage: {
-            __typename: 'SaveWikiPageValidationFailure', field: 'tags', message: 'bad tag',
+            __typename: 'SaveWikiPageValidationFailure', message: 'bad tag',
           } } })
         }
         saved = true
@@ -847,7 +845,7 @@ describe('WikiTab Relay index', () => {
         } } })
       }
       return jsonResponse({ data: { saveWikiPage: {
-        __typename: 'SaveWikiPageConflict', message: 'changed by someone else',
+        __typename: 'SaveWikiPageConflict',
         currentPage: next === 'change address' ? wikiDetail(slug) : later,
       } } })
     }
@@ -950,6 +948,64 @@ describe('WikiTab Relay index', () => {
     }
   })
 
+  it.each([
+    { next: 'waits for the reply', typesOn: false },
+    { next: 'types on', typesOn: true },
+  ])('makes a Wiki page again that the server no longer has, when the writer $next', async ({ typesOn }) => {
+    const inputs: unknown[] = []
+    const replies: Array<() => void> = []
+    globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+      const call = parseGraphql(input, init)
+      if (call?.op === 'WikiTabIndexQuery') return jsonResponse({ data: { wikiIndex: indexPayload([wikiPage(1)], false) } })
+      if (call?.op === 'WikiPageDetailQuery') return jsonResponse({ data: { wikiPage: wikiDetail('page-001') } })
+      if (call?.op !== 'WikiTabSaveMutation') return jsonResponse({ data: {} })
+      const attempt = inputs.push(call.variables.input)
+      await new Promise<void>(resolve => { replies.push(resolve) })
+      return jsonResponse({ data: { saveWikiPage: attempt === 1
+        ? { __typename: 'SaveWikiPageConflict', currentPage: null }
+        : {
+          ...savedEdit, action: 'CREATED', revision: 1, sha256: 'sha-remade',
+          savedPage: wikiDetail('page-001', { sha256: 'sha-remade' }),
+        } } })
+    }
+
+    await mount()
+    const view = within(container)
+    const click = (name: string) => fireEvent.click(view.getByRole('button', { name }))
+    const editor = () => view.getByLabelText('Markdown 본문 편집기')
+    const fill = (value: string) => fireEvent.input(editor(), { target: { value } })
+    const answer = async (attempt: number) => {
+      const reply = replies[attempt - 1]
+      if (!reply) throw new Error(`save ${attempt} was not sent`)
+      reply()
+      await settle()
+    }
+    click('편집')
+    fill('First text')
+    click('저장')
+    await settle()
+    const latest = typesOn ? 'First text, typed on' : 'First text'
+    if (typesOn) fill(latest)
+    await answer(1)
+    expect(view.getByDisplayValue(latest)).toBe(editor())
+    expect(container.querySelector('.kn-conflict-box')).toBeNull()
+    expect(typesOn ? shellToasts.value.at(-1)?.message : view.getByRole('alert').textContent).toContain('서버에 없습니다')
+
+    click('저장')
+    await settle()
+    expect(inputs[1]).toMatchObject({
+      slug: 'page-001', body: latest, source: 'OBSERVATION', expectedRevision: null, expectedSha256: null,
+    })
+    fill('Text for the page that was made again')
+    await answer(2)
+    click('저장')
+    await settle()
+    expect(inputs[2]).not.toHaveProperty('source')
+    expect(inputs[2]).toMatchObject({
+      body: 'Text for the page that was made again', expectedRevision: 1, expectedSha256: 'sha-remade',
+    })
+  })
+
   it.each(['finish', 'unavailable', 'cancel', 'same text', 'another revision'])('only retries the compared Wiki draft when input outruns comparison (%s)', async mode => {
     const jobs: Array<{ pair: WikiComparisonRequest; finish: () => void; fail: () => void }> = []
     const terminate = vi.fn()
@@ -979,7 +1035,7 @@ describe('WikiTab Relay index', () => {
       if (call?.op !== 'WikiTabSaveMutation') return jsonResponse({ data: {} })
       inputs.push(call.variables.input)
       const conflict = {
-        __typename: 'SaveWikiPageConflict', message: 'another revision',
+        __typename: 'SaveWikiPageConflict',
         currentPage: wikiDetail('page-001', { revision: 2, sha256: 'sha-other' }),
       }
       if (mode === 'another revision' && inputs.length === 2) {
@@ -1147,7 +1203,6 @@ describe('WikiTab Relay index', () => {
             data: {
               saveWikiPage: {
                 __typename: 'SaveWikiPageConflict',
-                message: 'another writer created this slug',
                 currentPage: wikiDetail('page-001', { revision: 3, sha256: 'sha-server-3' }),
               },
             },
@@ -1158,11 +1213,9 @@ describe('WikiTab Relay index', () => {
             saveWikiPage: {
               __typename: 'SaveWikiPageSuccess',
               action: 'UPDATED',
-              slug: 'page-001',
               revision: 4,
               sha256: 'sha-local-4',
               warnings: [],
-              missingMediaRefs: [],
               savedPage: wikiDetail('page-001', { revision: 4, sha256: 'sha-local-4' }),
             },
           },
@@ -1187,7 +1240,7 @@ describe('WikiTab Relay index', () => {
     const body = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Markdown 본문 편집기"]')!
     const source = container.querySelector<HTMLSelectElement>('#wiki-source')!
     expect(source.disabled).toBe(false)
-    fireEvent.change(source, { target: { value: 'research' } })
+    fireEvent.change(source, { target: { value: 'RESEARCH' } })
     act(() => {
       slug.value = 'page-001'
       slug.dispatchEvent(new Event('input', { bubbles: true }))
@@ -1248,7 +1301,7 @@ describe('WikiTab Relay index', () => {
       expect(within(container).getByDisplayValue('Another paragraph')).toBe(within(container).getByLabelText('Markdown 본문 편집기'))
       const committedSource = container.querySelector<HTMLSelectElement>('#wiki-source')!
       expect(committedSource.disabled).toBe(true)
-      expect(committedSource.value).toBe('observation')
+      expect(committedSource.value).toBe('OBSERVATION')
       expect(container.querySelector('.kn-conflict-box')).toBeNull()
     }
   })
@@ -1292,10 +1345,8 @@ describe('WikiTab Relay index', () => {
                       kind: 'UNSUPPORTED_LINK',
                       subject: 'page-001',
                       page: 'page-001',
-                      file: 'page-001.md',
                       line: 1,
                       target: 'raw:before-save',
-                      form: 'link',
                       reason: 'before-save unsupported link',
                     }]
                   : [],
@@ -1311,11 +1362,9 @@ describe('WikiTab Relay index', () => {
             saveWikiPage: {
               __typename: 'SaveWikiPageSuccess',
               action: 'UPDATED',
-              slug: 'page-001',
               revision: 2,
               sha256: 'sha-page-001-2',
               warnings: [],
-              missingMediaRefs: [],
               savedPage: wikiDetail('page-001', { revision: 2, sha256: 'sha-page-001-2' }),
             },
           },

@@ -187,6 +187,64 @@ let entity_graph : entity_graph_types =
                 tcan_reason = reason;
               }
       in
+      let eg_verification_run_typ =
+        recurse.obj
+          (Graphql_node_ref.type_name Graphql_node_ref.Verification_run_node)
+          ~fields:(fun self ->
+            [ Schema.field "id"
+                ~typ:(Schema.non_null Schema.guid)
+                ~args:Arg.[]
+                ~resolve:(fun _ (r : Verification_run_registry.run) ->
+                  Graphql_node_ref.encode
+                    (Graphql_node_ref.Verification_run r.verification_id))
+            ; Schema.field "verificationId"
+                ~typ:(Schema.non_null Schema.string)
+                ~args:Arg.[]
+                ~resolve:(fun _ (r : Verification_run_registry.run) ->
+                  r.verification_id)
+            ; Schema.field "taskId"
+                ~typ:(Schema.non_null Schema.string)
+                ~args:Arg.[]
+                ~resolve:(fun _ (r : Verification_run_registry.run) -> r.task_id)
+            ; Schema.field "authorityActor"
+                ~typ:(Schema.non_null Schema.string)
+                ~args:Arg.[]
+                ~resolve:(fun _ (r : Verification_run_registry.run) ->
+                  r.authority_actor)
+            ; Schema.field "state"
+                ~typ:(Schema.non_null Graphql_verification_runs.verification_run_state_typ)
+                ~args:Arg.[]
+                ~resolve:(fun _ (r : Verification_run_registry.run) ->
+                  match r.status with
+                  | Verification_run_registry.Running -> Graphql_verification_runs.vr_state_as_running ()
+                  | Verification_run_registry.Completed
+                      { outcome; evaluator_runtime; _ } ->
+                      Graphql_verification_runs.vr_state_as_completed
+                        {
+                          Graphql_verification_runs.vr_outcome = outcome;
+                          vr_evaluator_runtime = evaluator_runtime;
+                        })
+            ; Schema.io_field "task"
+                ~typ:self.eg_task.Graphql_nodes.typ
+                ~args:Arg.[]
+                ~resolve:(fun info (r : Verification_run_registry.run) ->
+                  match
+                    self.eg_task.Graphql_nodes.authorize info.ctx
+                  with
+                  | Error msg -> Error msg
+                  | Ok live ->
+                      (match Graphql_request_context.consume_entity_edge_budget live 1 with
+                       | Error msg -> Error msg
+                       | Ok () ->
+                           Graphql_node_ref.answer_one
+                             (self.eg_task.Graphql_nodes.load live r.task_id)))
+            ])
+      in
+      let verification_run_connection_typ =
+        Graphql_connections.make_connection_typ ~prefix:"VerificationRun"
+          ~total_count_doc:Graphql_verification_runs.verification_run_total_count_doc
+          eg_verification_run_typ
+      in
       let eg_task_typ =
         recurse.obj
           (Graphql_node_ref.type_name Graphql_node_ref.Task_node)
@@ -317,6 +375,40 @@ let entity_graph : entity_graph_types =
                             ~config:live.Graphql_request_context.workspace_config ~task_id:t.id ~first
                             ~after)
                       |> Result.map_error Gql_field_error.failed))
+            ; Schema.io_field
+                ~doc:
+                  "Relay cursor connection over this Task's review runs that \
+                   the verification-run registry still holds, newest start \
+                   first, then larger verificationId first. Null, with a \
+                   field error, when the registry cannot be read."
+                "verificationRuns"
+                ~typ:verification_run_connection_typ
+                ~args:
+                  Arg.
+                    [ Arg.arg "first" ~typ:Arg.int
+                    ; Arg.arg "after" ~typ:Arg.string
+                    ]
+                ~resolve:(fun info (t : Masc_domain.task) first after ->
+                  match
+                    self.eg_verification_run.Graphql_nodes.authorize info.ctx
+                  with
+                  | Error error -> Error error
+                  | Ok live ->
+                      Result.bind
+                        (Graphql_nodes.read_verification_runs live
+                         |> Result.map_error Gql_field_error.failed)
+                        (fun held ->
+                          Result.bind
+                            (Graphql_relay_connection.slice_by_key
+                               ~codec:Graphql_verification_runs.verification_run_key_codec
+                               ~key_of:Graphql_verification_runs.verification_run_key ?first
+                               ?after
+                               (Graphql_verification_runs.task_review_runs held ~task_id:t.id)
+                             |> Result.map_error Gql_field_error.failed)
+                            (fun conn ->
+                              Graphql_request_context.consume_entity_edge_budget live
+                                (List.length conn.Graphql_relay_connection.edges)
+                              |> Result.map (fun () -> Some conn))))
             ])
       in
       let eg_goal_verification_review_run_typ =
@@ -836,86 +928,6 @@ let entity_graph : entity_graph_types =
                        Operator_wait_push.Goal_confirmation))
             ])
       in
-      let eg_verification_run_typ =
-        recurse.obj
-          (Graphql_node_ref.type_name Graphql_node_ref.Verification_run_node)
-          ~fields:(fun self ->
-            [ Schema.field "id"
-                ~typ:(Schema.non_null Schema.guid)
-                ~args:Arg.[]
-                ~resolve:(fun _ (r : Verification_run_registry.run) ->
-                  Graphql_node_ref.encode
-                    (Graphql_node_ref.Verification_run r.verification_id))
-            ; Schema.field "verificationId"
-                ~typ:(Schema.non_null Schema.string)
-                ~args:Arg.[]
-                ~resolve:(fun _ (r : Verification_run_registry.run) ->
-                  r.verification_id)
-            ; Schema.field "taskId"
-                ~typ:(Schema.non_null Schema.string)
-                ~args:Arg.[]
-                ~resolve:(fun _ (r : Verification_run_registry.run) -> r.task_id)
-            ; Schema.field "producer"
-                ~typ:(Schema.non_null Schema.string)
-                ~args:Arg.[]
-                ~resolve:(fun _ (r : Verification_run_registry.run) ->
-                  r.producer)
-            ; Schema.io_field "authorityKind"
-                ~typ:(Schema.non_null Graphql_goal_fields.completion_authority_kind_typ)
-                ~args:Arg.[]
-                ~resolve:(fun _ (r : Verification_run_registry.run) ->
-                  Graphql_goal_fields.authority_kind_of_stored_string
-                    (Verification_run_registry.authority_kind_to_string
-                       r.authority_kind))
-            ; Schema.field "authorityActor"
-                ~typ:(Schema.non_null Schema.string)
-                ~args:Arg.[]
-                ~resolve:(fun _ (r : Verification_run_registry.run) ->
-                  r.authority_actor)
-            ; Schema.field "startedAt"
-                ~typ:(Schema.non_null Schema.float)
-                ~args:Arg.[]
-                ~resolve:(fun _ (r : Verification_run_registry.run) ->
-                  r.started_at)
-            ; Schema.field "state"
-                ~typ:(Schema.non_null Graphql_verification_runs.verification_run_state_typ)
-                ~args:Arg.[]
-                ~resolve:(fun info (r : Verification_run_registry.run) ->
-                  match r.status with
-                  | Verification_run_registry.Running -> Graphql_verification_runs.vr_state_as_running ()
-                  | Verification_run_registry.Completed
-                      { outcome; evaluator_runtime; elapsed_s; tools } ->
-                      let live = Graphql_request_context.require_live info.ctx in
-                      (* The verifier of a Task reads the files of the Keeper
-                         that did the work. *)
-                      let words_readable =
-                        live.Graphql_request_context.sources.reads_keeper r.producer
-                      in
-                      Graphql_verification_runs.vr_state_as_completed
-                        {
-                          Graphql_verification_runs.vr_outcome = outcome;
-                          vr_evaluator_runtime = evaluator_runtime;
-                          vr_elapsed_seconds = elapsed_s;
-                          vr_tools =
-                            Graphql_verification_runs.tool_calls ~words_readable
-                              tools;
-                        })
-            ; Schema.io_field "task"
-                ~typ:self.eg_task.Graphql_nodes.typ
-                ~args:Arg.[]
-                ~resolve:(fun info (r : Verification_run_registry.run) ->
-                  match
-                    self.eg_task.Graphql_nodes.authorize info.ctx
-                  with
-                  | Error msg -> Error msg
-                  | Ok live ->
-                      (match Graphql_request_context.consume_entity_edge_budget live 1 with
-                       | Error msg -> Error msg
-                       | Ok () ->
-                           Graphql_node_ref.answer_one
-                             (self.eg_task.Graphql_nodes.load live r.task_id)))
-            ])
-      in
       let verification_run_as_result =
         Schema.add_type Graphql_verification_runs.verification_run_result_typ eg_verification_run_typ
       in
@@ -965,7 +977,6 @@ let entity_graph : entity_graph_types =
 
 let goal_typ = entity_graph.eg_goal.Graphql_nodes.typ
 let task_typ = entity_graph.eg_task.Graphql_nodes.typ
-let verification_run_typ = entity_graph.eg_verification_run.Graphql_nodes.typ
 
 let keeper_edge : (Graphql_request_context.ctx, Graphql_keepers.keeper) Graphql_node_ref.pointed =
   { typ = entity_graph.eg_keeper.Graphql_nodes.typ

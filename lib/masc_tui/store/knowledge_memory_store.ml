@@ -347,74 +347,65 @@ let toggle_memory_flow_mode t =
     Knowledge_state.memory_flow_mode = Masc_tui_ui.Memory_flow.toggle_mode t.Knowledge_state.memory_flow_mode;
   }
 
+(* A change with no date keeps its delta at time zero: the flow leaves it out,
+   and a total needs every change. *)
+let world_revision_tick (change : Wire_memory_diff.world_change) :
+    Masc_tui_ui.Memory_flow.revision_tick =
+  let tick ?(added = 0) ?(removed = 0) rev at_unix =
+    { Masc_tui_ui.Memory_flow.rev; at_unix = Option.value ~default:0. at_unix; added; removed }
+  in
+  match change with
+  | Claim_changed { kind = Claim_added; seq; at_unix; _ } -> tick ~added:1 seq at_unix
+  | Claim_changed { kind = Claim_retracted; seq; at_unix; _ } -> tick ~removed:1 seq at_unix
+  | Claim_changed { kind = Claim_updated; seq; at_unix; _ } -> tick seq at_unix
+  | Edge_added { seq; at_unix } | Index_updated { seq; at_unix } -> tick seq at_unix
+
 let memory_flow_input_of_diff (diff : Wire_memory_diff.memory_diff)
     (window : Knowledge_state.memory_diff_window) : Masc_tui_ui.Memory_flow.input =
-  let endpoint complete =
-    if complete && Knowledge_memory_reading.verified_window window diff.range then diff.range.end_total else None
+  let revisions, is_world =
+    match diff.body with
+    | Wire_memory_diff.Keeper_diff { revisions; _ } ->
+        ( List.map
+            (fun (r : Wire_memory_diff.memory_revision_tick) ->
+              {
+                Masc_tui_ui.Memory_flow.rev = r.rev;
+                at_unix = r.at_unix;
+                added = r.added;
+                (* The server counts support loss within removals. *)
+                removed = r.removed;
+              })
+            revisions
+        , false )
+    | Wire_memory_diff.World_diff { changes; _ } ->
+        (List.map world_revision_tick changes, true)
   in
-  match diff.body with
-  | Wire_memory_diff.Keeper_diff { counts; revisions; _ } ->
+  {
+    Masc_tui_ui.Memory_flow.revisions;
+    from_unix = diff.range.from_unix;
+    to_unix = diff.range.to_unix;
+    end_total = diff.range.end_total;
+    is_world;
+    window;
+  }
+
+let memory_diff_rev_bounds (diff : Wire_memory_diff.memory_diff) =
+  match diff.range.from_rev, diff.range.to_rev with
+  | Some a, Some b when b >= a && b > 0 -> Some (a, b)
+  | (Some _ | None), (Some _ | None) -> (
       let revs =
-        List.map
-          (fun (r : Wire_memory_diff.memory_revision_tick) ->
-            {
-              Masc_tui_ui.Memory_flow.rev = r.rev;
-              at_unix = r.at_unix;
-              added = r.added;
-              (* The Keeper endpoint counts support loss within removals. *)
-              removed = r.removed;
-            })
-          revisions
+        match diff.body with
+        | Wire_memory_diff.Keeper_diff { revisions; _ } ->
+            List.map (fun (r : Wire_memory_diff.memory_revision_tick) -> r.rev) revisions
+        | Wire_memory_diff.World_diff { changes; _ } ->
+            List.map
+              (fun change ->
+                (world_revision_tick change).Masc_tui_ui.Memory_flow.rev)
+              changes
       in
-      {
-        Masc_tui_ui.Memory_flow.revisions = revs;
-        from_unix = diff.range.from_unix;
-        to_unix = diff.range.to_unix;
-        end_total = endpoint
-          (counts.undecodable_journal_lines = 0 &&
-           match counts.history_coverage with
-           | Some (Complete_history | Complete_with_retention _) -> true
-           | None | Some (Partial_history _) -> false);
-        is_world = false;
-        window;
-      }
-  | Wire_memory_diff.World_diff { counts; history; unparseable_timestamps; revisions; _ } ->
-      let recognized (row : Wire_memory_diff.world_revision_tick) =
-        match row.op with
-        | World_op_added | World_op_updated | World_op_retracted
-        | World_op_edge_added | World_op_index_upserted | World_op_digest_committed -> true
-        | World_op_other _ -> false
-      in
-      let revs =
-        List.map
-          (fun (r : Wire_memory_diff.world_revision_tick) ->
-            (* Keep the delta when a legacy server has an unreadable date.
-               Flow can still use other rows. Total needs every change. *)
-            let at_unix =
-              Result.value ~default:0. (Wire_common.parse_rfc3339_unix r.recorded_at)
-            in
-            let added, removed =
-              match r.op with
-              | World_op_added -> (1, 0)
-              | World_op_retracted -> (0, 1)
-              | World_op_updated | World_op_edge_added | World_op_index_upserted
-              | World_op_digest_committed | World_op_other _ -> (0, 0)
-            in
-            { Masc_tui_ui.Memory_flow.rev = r.rev; at_unix; added; removed })
-          revisions
-      in
-      {
-        Masc_tui_ui.Memory_flow.revisions = revs;
-        from_unix = diff.range.from_unix;
-        to_unix = diff.range.to_unix;
-        end_total = endpoint
-          (counts.incomplete_batches = 0 && counts.aborted_batches = 0
-           && unparseable_timestamps = 0 && List.for_all recognized revisions
-           && Option.exists (fun (h : Wire_memory_diff.world_change_history) ->
-                h.missing_evidence = 0) history);
-        is_world = true;
-        window;
-      }
+      match revs with
+      | [] -> None
+      | first :: rest ->
+          Some (List.fold_left Int.min first rest, List.fold_left Int.max first rest))
 
 let memory_diff_matches_filter t text =
   let q = String.trim t.Knowledge_state.filter_query in
@@ -423,7 +414,7 @@ let memory_diff_matches_filter t text =
 let filtered_memory_conflicts t =
   let all =
     match Observed.to_option t.Knowledge_state.world_memory with
-    | Some w -> w.active_conflicts
+    | Some w -> w.conflicts
     | None -> []
   in
   let q = String.trim t.Knowledge_state.filter_query in
@@ -431,13 +422,14 @@ let filtered_memory_conflicts t =
   else
     List.filter
       (fun (c : Wire_world_memory.memory_conflict) ->
-        Text_util.contains_ci ~needle:q c.conflict_id
-        || Text_util.contains_ci ~needle:q c.description
+        Text_util.contains_ci ~needle:q c.reason
         || List.exists
-             (fun (cl : Wire_world_memory.competing_claim) ->
-               Text_util.contains_ci ~needle:q cl.keeper_id
-               || Text_util.contains_ci ~needle:q cl.claim)
-             c.competing_claims)
+             (fun (claim : Wire_world_memory.world_claim) ->
+               Text_util.contains_ci ~needle:q claim.claim_id
+               || Text_util.contains_ci ~needle:q claim.claim
+               || List.exists (Text_util.contains_ci ~needle:q)
+                    claim.supporting_keepers)
+             [ c.from_claim; c.to_claim ])
       all
 
 let filtered_librarian_writers t =
@@ -649,42 +641,28 @@ let move_memory_facts ~keeper ?viewport_rows ~delta t =
   { t with Knowledge_state.selected_fact_index; facts_scroll_offset }
 
 let world_stories t =
-  let record map item claim_id fact_id seq recorded_at body summary actor =
-    let id = Option.value ~default:fact_id claim_id in
-    let claim = Option.value ~default:summary body in
-    Knowledge_state.String_map.update id (fun previous ->
+  let record map (change : Wire_memory_diff.world_claim_change) =
+    Knowledge_state.String_map.update change.claim_id (fun previous ->
       let authors = match previous with None -> Knowledge_state.String_set.empty | Some s -> s.Knowledge_state.authors in
-      let authors = match actor with Some name -> Knowledge_state.String_set.add name authors | None -> authors in
+      let authors = Knowledge_state.String_set.add change.actor authors in
       let changes = match previous with None -> 1 | Some s -> s.Knowledge_state.changes + 1 in
       match previous with
-      | Some {Knowledge_state.seq = Some old; _} as prev when old > seq ->
+      | Some {Knowledge_state.seq = Some old; _} as prev when old > change.seq ->
           Option.map (fun s -> {s with Knowledge_state.changes; authors}) prev
       | None | Some _ ->
-          Some {Knowledge_state.current_claim = None; latest = item; seq = Some seq; claim; recorded_at = Some recorded_at; changes; authors}) map in
-  let change to_item map (e : Wire_memory_diff.world_change_entry) =
-    let item = to_item e in
-    let unsupported_addition = match t.Knowledge_state.world_order with
-      | Knowledge_state.World_recent | Knowledge_state.World_contributors -> false
-      | Knowledge_state.World_changes ->
-          (match item with
-           | Knowledge_state.World_added _ -> Option.is_none (Knowledge_memory_reading.world_support_change item)
-           | Knowledge_state.Keeper_added _ | Knowledge_state.Keeper_updated _ | Knowledge_state.Keeper_retracted _ | Knowledge_state.Keeper_invalidated _
-           | Knowledge_state.World_current _ | Knowledge_state.World_updated _ | Knowledge_state.World_retracted _ -> false) in
-    if unsupported_addition then map
-    else record map item e.claim_id e.fact_id e.seq e.recorded_at e.claim_text e.summary e.author_keeper in
+          Some {Knowledge_state.current_claim = None; latest = Knowledge_state.World_changed change; seq = Some change.seq;
+                claim = change.text; at_unix = change.at_unix; changes; authors}) map in
+  (* A claim that was only added has not changed since. *)
+  let counted (change : Wire_memory_diff.world_claim_change) =
+    match t.Knowledge_state.world_order, change.kind with
+    | Knowledge_state.World_changes, Claim_added -> false
+    | Knowledge_state.World_changes, (Claim_updated | Claim_retracted)
+    | (Knowledge_state.World_recent | Knowledge_state.World_contributors), (Claim_added | Claim_updated | Claim_retracted) -> true in
   let changes = match Observed.to_option (memory_diff_for ~keeper:None ~window:t.Knowledge_state.memory_diff_window t) with
-    | None -> Knowledge_state.String_map.empty
-    | Some {scope; body; _} ->
-        (match scope, body with
-         | Wire_memory_diff.Scope_world, Wire_memory_diff.World_diff {added; updated; retracted; _} ->
-             let map = List.fold_left (change (fun e -> Knowledge_state.World_added e)) Knowledge_state.String_map.empty added in
-             let map = List.fold_left (fun map (e : Wire_memory_diff.world_updated_entry) ->
-               record map (Knowledge_state.World_updated e) e.claim_id e.fact_id e.seq e.recorded_at e.claim_text e.summary e.author_keeper)
-               map updated in
-             List.fold_left (change (fun e -> Knowledge_state.World_retracted e)) map retracted
-         | Wire_memory_diff.Scope_world, Wire_memory_diff.Keeper_diff _
-         | Wire_memory_diff.Scope_keeper _, (Wire_memory_diff.World_diff _ | Wire_memory_diff.Keeper_diff _) ->
-             Knowledge_state.String_map.empty) in
+    | None | Some {body = Wire_memory_diff.Keeper_diff _; _} -> Knowledge_state.String_map.empty
+    | Some {body = Wire_memory_diff.World_diff {changes; _}; _} ->
+        List.filter counted (Wire_memory_diff.world_claim_changes changes)
+        |> List.fold_left record Knowledge_state.String_map.empty in
   let map = match Observed.to_option t.Knowledge_state.world_memory with
     | None -> changes
     | Some world ->
@@ -693,7 +671,7 @@ let world_stories t =
           Knowledge_state.String_map.update c.claim_id (function
             | Some story -> Some {story with Knowledge_state.current_claim = Some c}
             | None -> Some {Knowledge_state.current_claim = Some c; latest = Knowledge_state.World_current c; seq = None; claim = c.claim;
-                            recorded_at = None; changes = 0; authors = Knowledge_state.String_set.empty}) map)
+                            at_unix = None; changes = 0; authors = Knowledge_state.String_set.empty}) map)
           changes world.claims in
   let participants story =
     Option.fold ~none:[] ~some:(fun (c : Wire_world_memory.world_claim) ->
@@ -714,112 +692,53 @@ let world_stories t =
          | Knowledge_state.World_contributors -> Int.compare (List.length (participants b)) (List.length (participants a)) in
        if first = 0 then Option.compare Int.compare b.Knowledge_state.seq a.Knowledge_state.seq else first)
 
+(* A fact that left because its support was gone takes two items: that it left,
+   and what it had lost. *)
+let keeper_change_items : Wire_memory_diff.keeper_change -> Knowledge_state.memory_diff_item list = function
+  | Fact_added { fact } -> [ Knowledge_state.Keeper_added fact ]
+  | Fact_updated fact -> [ Knowledge_state.Keeper_updated fact ]
+  | Fact_retracted ({ missing_premise_ids = None; _ } as fact) ->
+      [ Knowledge_state.Keeper_retracted fact ]
+  | Fact_retracted ({ missing_premise_ids = Some missing_premise_ids; _ } as fact) ->
+      [ Knowledge_state.Keeper_retracted fact
+      ; Knowledge_state.Keeper_invalidated { fact; missing_premise_ids }
+      ]
+
+let memory_diff_items (diff : Wire_memory_diff.memory_diff) =
+  match diff.body with
+  | Wire_memory_diff.Keeper_diff { changes; _ } ->
+      List.concat_map keeper_change_items changes
+  | Wire_memory_diff.World_diff { changes; _ } ->
+      List.map
+        (fun change -> Knowledge_state.World_changed change)
+        (Wire_memory_diff.world_claim_changes changes)
+
+let memory_diff_item_search_text = function
+  | Knowledge_state.Keeper_added f ->
+      [ f.category; Wire_memory_diff.fact_origin_to_string f.origin; f.text ]
+  | Knowledge_state.Keeper_updated u -> [ u.after.category; u.before.text; u.after.text ]
+  | Knowledge_state.Keeper_retracted r ->
+      [ r.category; Knowledge_memory_reading.memory_remover r; r.text ]
+  | Knowledge_state.Keeper_invalidated { fact; missing_premise_ids } ->
+      fact.text :: missing_premise_ids
+  | Knowledge_state.World_current c -> [ c.claim_id; c.claim ]
+  | Knowledge_state.World_changed e -> [ e.claim_id; e.summary ]
+
 let filtered_memory_diff_items_for ~keeper_opt t =
   if Option.is_none keeper_opt && Option.is_none t.Knowledge_state.world_chart then
     List.map (fun s -> s.Knowledge_state.latest) (world_stories t)
   else
-  match
-    ( keeper_opt,
+    match
       Observed.to_option
-        (memory_diff_for ~keeper:keeper_opt ~window:t.Knowledge_state.memory_diff_window t) )
-  with
-  | _, None -> []
-  | ( Some kp
-    , Some
-        {
-          scope = Wire_memory_diff.Scope_keeper k;
-          body =
-            Wire_memory_diff.Keeper_diff
-              { added; updated; retracted; invalidated; _ };
-          _;
-        } )
-    when String.equal kp k ->
-      let a =
-        List.filter_map
-          (fun (f : Wire_memory_diff.memory_fact_entry) ->
-            if
-              memory_diff_matches_filter t
-                (f.category ^ " " ^ f.origin ^ " " ^ f.text)
-            then Some (Knowledge_state.Keeper_added f)
-            else None)
-          added
-      in
-      let u =
-        List.filter_map
-          (fun (uf : Wire_memory_diff.memory_updated_fact) ->
-            if
-              memory_diff_matches_filter t
-                (uf.after.category ^ " " ^ uf.before.text ^ " " ^ uf.after.text)
-            then Some (Knowledge_state.Keeper_updated uf)
-            else None)
-          updated
-      in
-      let r =
-        List.filter_map
-          (fun (rf : Wire_memory_diff.memory_retracted_fact) ->
-            if
-              memory_diff_matches_filter t
-                (rf.category ^ " " ^ Option.value ~default:"" rf.removed_by ^ " " ^ rf.text)
-            then Some (Knowledge_state.Keeper_retracted rf)
-            else None)
-          retracted
-      in
-      let inv =
-        List.filter_map
-          (fun (iv : Wire_memory_diff.memory_invalidated_fact) ->
-            if
-              memory_diff_matches_filter t
-                (iv.text ^ " " ^ String.concat " " iv.missing_premise_ids)
-            then Some (Knowledge_state.Keeper_invalidated iv)
-            else None)
-          invalidated
-      in
-      let order = function
-        | Knowledge_state.Keeper_added x -> x.Wire_memory_diff.event_order
-        | Knowledge_state.Keeper_updated x -> x.event_order | Knowledge_state.Keeper_retracted x -> x.event_order
-        | Knowledge_state.Keeper_invalidated x -> x.event_order
-        | Knowledge_state.World_current _ | Knowledge_state.World_added _ | Knowledge_state.World_updated _ | Knowledge_state.World_retracted _ -> None in
-      List.stable_sort (fun x y -> Option.compare Int.compare (order x) (order y)) (a @ u @ r @ inv)
-  | ( None
-    , Some
-        {
-          scope = Wire_memory_diff.Scope_world;
-          body = Wire_memory_diff.World_diff { added; updated; retracted; _ };
-          _;
-        } ) ->
-      let a =
-        List.filter_map
-          (fun (e : Wire_memory_diff.world_change_entry) ->
-            if memory_diff_matches_filter t (e.fact_id ^ " " ^ e.summary) then
-              Some (Knowledge_state.World_added e)
-            else None)
-          added
-      in
-      let u =
-        List.filter_map
-          (fun (ue : Wire_memory_diff.world_updated_entry) ->
-            if memory_diff_matches_filter t (ue.fact_id ^ " " ^ ue.summary) then
-              Some (Knowledge_state.World_updated ue)
-            else None)
-          updated
-      in
-      let r =
-        List.filter_map
-          (fun (e : Wire_memory_diff.world_change_entry) ->
-            if memory_diff_matches_filter t (e.fact_id ^ " " ^ e.summary) then
-              Some (Knowledge_state.World_retracted e)
-            else None)
-          retracted
-      in
-      a @ u @ r
-  | ( (Some _ | None)
-    , Some
-        {
-          scope = Wire_memory_diff.Scope_world | Wire_memory_diff.Scope_keeper _;
-          body = Wire_memory_diff.Keeper_diff _ | Wire_memory_diff.World_diff _;
-          _;
-        } ) ->
-      []
+        (memory_diff_for ~keeper:keeper_opt ~window:t.Knowledge_state.memory_diff_window t)
+    with
+    | None -> []
+    | Some diff ->
+        List.filter
+          (fun item ->
+            memory_diff_matches_filter t
+              (String.concat " " (memory_diff_item_search_text item)))
+          (memory_diff_items diff)
 
 let filtered_memory_diff_items t =
   filtered_memory_diff_items_for ~keeper_opt:t.Knowledge_state.memory_diff_keeper t
@@ -870,30 +789,11 @@ let keeper_memory_diff_line_count ~name t =
     Observed.to_option
       (memory_diff_for ~keeper:(Some name) ~window:t.Knowledge_state.memory_diff_window t)
   with
-  | Some
-      {
-        scope = Wire_memory_diff.Scope_keeper k;
-        body =
-          Wire_memory_diff.Keeper_diff
-            { added; updated; retracted; invalidated; _ };
-        _;
-      }
-    when String.equal k name ->
-      let total =
-        (List.length added * 2)
-        + (List.length updated * 3)
-        + (List.length retracted * 2)
-        + (List.length invalidated * 2)
-      in
-      if total = 0 then 1 else total
-  | Some
-      {
-        scope = Wire_memory_diff.Scope_world | Wire_memory_diff.Scope_keeper _;
-        body = Wire_memory_diff.Keeper_diff _ | Wire_memory_diff.World_diff _;
-        _;
-      }
-  | None ->
-      0
+  | None -> 0
+  | Some diff ->
+      memory_diff_items diff
+      |> List.fold_left (fun lines item -> lines + Knowledge_memory_reading.memory_diff_item_lines item) 0
+      |> Int.max 1
 
 let set_memory_subview memory_subview t =
   { t with memory_subview; Knowledge_state.memory_subview_scroll = 0; Knowledge_state.diff_scroll_offset = 0 }

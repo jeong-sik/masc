@@ -935,7 +935,7 @@ let test_other_roots_execute_on_the_pool () =
     [ "patchbay { patches { id revision authority { __typename editable } } templates { templateId } }"
     ; "laneAddons { __typename ... on LaneAddonsSnapshot { instances { instanceId } rows { rowId } } }"
     ; "scheduledAutomation { __typename ... on ScheduledAutomationPage { requestCount } }"
-    ; "worldMemory { state indexCount claims { claimId claim facets proposals { keeperId } } writers { errorCount } }"
+    ; "worldMemory { state claims { claimId claim facets supportingKeepers } writers { errorCount } }"
     ; "runtimeResolved { runtimes { runtimeId credentialState } lanes { laneId runtimeIds } exactLanes { __typename } assignments { keeper resolved { __typename } } }"
     ; "keeperMemoryHealthFleet { keeperName ageBins factsByHour { facts } alerts { code } }"
     ; "keeperMemoryHealth(keeper: \"alpha\") { keeperName ageBins factsByHour { facts } alerts { code } }"
@@ -1417,13 +1417,13 @@ let test_screens_execute_on_the_pool () =
           currentTasks {
             taskId goalId goal { title }
             unansweredRejection { delivery }
+            verificationRuns { totalCount }
             lifecycle { ... on TaskClaimed { assignee { name } assigneeName } }
           } } } }|}
     ; {|{ dashboardShell { status { project } counts { tasks keepers } }
           hostDisk { status }
           planning { ... on PlanningSnapshot { taskBacklog { claimed done } goals { title } } }
           keeperGroups { ... on KeeperGroupsSnapshot { configuredKeeperNames } }
-          verificationRuns { ... on VerificationRunsSnapshot { runs { verificationId } } }
           verificationRocq { status }
           mcpClients { clients { name keeper { name } } }
           keeperToolApprovals { approvalId }

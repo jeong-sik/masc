@@ -42,7 +42,7 @@ val wiki_index :
 val wiki_page :
   now:Clock.Mono.t ->
   page:string ->
-  (Wire_wiki.wiki_page_detail, Msg.http_error) result ->
+  (Wire_wiki.wiki_page_detail option, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list
 
@@ -61,13 +61,6 @@ val wiki_search :
 val wiki_lint :
   now:Clock.Mono.t ->
   (Wire_wiki.wiki_lint_report, Msg.http_error) result ->
-  Model.t ->
-  Model.t * Cmd.t list
-
-val wiki_put :
-  now:Clock.Mono.t ->
-  page:string ->
-  (Wire_wiki.wiki_put_result, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list
 
@@ -115,7 +108,7 @@ val memory_diff :
   now:Clock.Mono.t ->
   keeper:(string option) ->
   window:Knowledge_state.memory_diff_window ->
-  (Wire_memory_diff.memory_diff, Msg.http_error) result ->
+  (Wire_memory_diff.memory_diff_read, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list
 

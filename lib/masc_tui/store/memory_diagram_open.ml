@@ -570,13 +570,11 @@ let open_memory_diagram ~now ~kind (m : Model.t) =
                   | Some _ as t -> t
                   | None -> by_id u.before.memory_id)
               | Some (Knowledge_state.Keeper_retracted r) -> by_id r.memory_id
-              | Some (Knowledge_state.Keeper_invalidated inv) ->
-                  by_id inv.memory_id
+              | Some (Knowledge_state.Keeper_invalidated { fact; _ }) ->
+                  by_id fact.memory_id
               | Some
-                  ( Knowledge_state.World_current _
-                  | Knowledge_state.World_added _
-                  | Knowledge_state.World_updated _
-                  | Knowledge_state.World_retracted _ ) ->
+                  (Knowledge_state.World_current _ | Knowledge_state.World_changed _)
+                ->
                   None
               | None -> selected_event_target ()
             in
@@ -945,25 +943,8 @@ let pin_memory_diff_range (m : Model.t) =
       ~window:m.knowledge.memory_diff_window m.knowledge
   in
   let rev_bounds =
-    match Observed.to_option diff_obs with
-    | None -> None
-    | Some diff -> (
-        match diff.range.from_rev, diff.range.to_rev with
-        | Some a, Some b when b >= a && b > 0 -> Some (a, b)
-        | Some _, Some _
-        | Some _, None
-        | None, Some _
-        | None, None -> (
-            match diff.body with
-            | Wire_memory_diff.Keeper_diff { revisions = first :: rest; _ } ->
-                let last = List.fold_left (fun _ r -> r) first rest in
-                Some (min first.rev last.rev, max first.rev last.rev)
-            | Wire_memory_diff.World_diff { revisions = first :: rest; _ } ->
-                let last = List.fold_left (fun _ r -> r) first rest in
-                Some (min first.rev last.rev, max first.rev last.rev)
-            | Wire_memory_diff.Keeper_diff { revisions = []; _ }
-            | Wire_memory_diff.World_diff { revisions = []; _ } ->
-                None))
+    Option.bind (Observed.to_option diff_obs)
+      Knowledge_memory_store.memory_diff_rev_bounds
   in
   match rev_bounds with
   | Some (from_rev, to_rev) ->

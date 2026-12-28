@@ -249,7 +249,13 @@ Keeper 가 질문을 하거나 승인을 기다리면, 지금은 두 곳에 알�
   - `push`: 본문을 읽고, 같은 `path` 의 기다림 알림을 닫은 뒤 `showNotification(title, { body, tag, data, renotify: true })` 를 반드시 부른다(§3.6). 대시보드 창이 열려 있어도 같다. 이 브라우저의 페이지는 서버가 push 하는 기다림을 알리지 않는다(§3.6). 본문을 못 읽어도 「masc: 확인할 일이 있습니다」 알림을 띄운다. Safari 가 권한을 거두지 않게 하려는 것이다.
   - `pushsubscriptionchange` 는 처리하지 않는다. 브라우저가 구독을 바꾸면 서버 목록에 새 구독이 없다. 다음에 대시보드가 열릴 때 페이지가 버튼을 보인다(아래).
   - `notificationclick`: `clients.matchAll({ type: 'window', includeUncontrolled: true })` 가 돌려준 창 가운데 URL 경로가 `/dashboard` 이거나 `/dashboard/` 로 시작하는 창을 대시보드 창으로 센다. `/` 와 로그인은 `/dashboard` 로 보낸다.
-    - 있으면 그 창을 앞으로 가져오고 `postMessage({ kind: 'open-wait', path })` 를 보낸다. 페이지가 hash 를 `path` 로 바꾼다. 창을 앞으로 가져오지 못하면 새 창을 연다.
+    - 열려 있으면 그 창을 앞으로 가져와 [메시지](https://www.w3.org/TR/service-workers/#client-postmessage)로 `kind: 'open-wait'` 와 `path` 를 보낸다.
+      페이지가 만든 알림이면 [알림 데이터](https://notifications.spec.whatwg.org/#dom-notification-data)의 `pageNoticeId` 도 돌려준다.
+      페이지에서 바로 띄운 알림도 같은 방식으로 연다.
+    - 같은 주소에서 승인을 다시 기다릴 수 있다. 주소와 표시 번호가 모두 맞는 행만 읽음으로 바꾼다.
+      서버가 보낸 푸시에는 이 번호가 없다. 다른 탭이나 새로 연 창에도 해당 행이 없을 수 있다.
+      이때는 받은편지함만 열고 다른 행은 읽지 않는다. 표시 번호를 URL에 넣지 않는다.
+    - 창을 앞으로 가져오지 못하면 새 창을 연다.
     - 없으면 `/dashboard/#` 뒤에 `path` 를 붙여 새 창을 연다.
     - `path` 는 Inbox 경로(`/work/inbox` 와 그 아래)만 받는다.
 - 알림 패널의 「이 기기에서도 받기」 버튼:

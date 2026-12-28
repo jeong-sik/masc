@@ -66,11 +66,12 @@ type memory_diff_item =
   | Keeper_added of Wire_memory_diff.memory_fact_entry
   | Keeper_updated of Wire_memory_diff.memory_updated_fact
   | Keeper_retracted of Wire_memory_diff.memory_retracted_fact
-  | Keeper_invalidated of Wire_memory_diff.memory_invalidated_fact
+  | Keeper_invalidated of {
+      fact : Wire_memory_diff.memory_retracted_fact;
+      missing_premise_ids : string list;
+    }
   | World_current of Wire_world_memory.world_claim
-  | World_added of Wire_memory_diff.world_change_entry
-  | World_updated of Wire_memory_diff.world_updated_entry
-  | World_retracted of Wire_memory_diff.world_change_entry
+  | World_changed of Wire_memory_diff.world_claim_change
 
 type world_memory_order = World_recent | World_changes | World_contributors
 
@@ -79,7 +80,7 @@ type world_story = {
   latest : memory_diff_item;
   seq : int option;
   claim : string;
-  recorded_at : string option;
+  at_unix : float option;
   changes : int;
   authors : String_set.t;
 }
@@ -173,8 +174,7 @@ type memory_diagram_state = {
 
 type wiki_edit_base = {
   slug : string;
-  revision : int;
-  sha256 : string;
+  replaces : Wire_wiki.wiki_version option;
   source : Wire_wiki.wiki_source;
   tags : string list;
 }
@@ -429,12 +429,6 @@ let equal_vote_target a b =
   | Vote_comment x, Vote_comment y ->
       String.equal x.post_id y.post_id && String.equal x.comment_id y.comment_id
   | Vote_post _, Vote_comment _ | Vote_comment _, Vote_post _ -> false
-let memory_diff_window_query = function
-  | Window_24h -> Some "24h"
-  | Window_7d -> Some "7d"
-  | Window_30d -> Some "30d"
-  | Window_revs _ -> None
-
 let equal_memory_diff_window a b =
   match a, b with
   | Window_24h, Window_24h | Window_7d, Window_7d | Window_30d, Window_30d ->

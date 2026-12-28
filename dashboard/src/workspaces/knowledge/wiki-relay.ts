@@ -6,24 +6,21 @@ export const wikiTabSaveMutation = graphql`
       __typename
       ... on SaveWikiPageSuccess {
         action
-        slug
         revision
         sha256
         warnings
-        missingMediaRefs
         savedPage: page {
           ...WikiPageDetail_page
+          ...WikiUnsavedDrafts_page
         }
       }
       ... on SaveWikiPageConflict {
-        message
         currentPage: page {
           ...WikiPageDetail_page
-          ...WikiPageDetail_inline
+          ...WikiUnsavedDrafts_page
         }
       }
       ... on SaveWikiPageValidationFailure {
-        field
         message
       }
       ... on SaveWikiPageUnavailable {

@@ -1,9 +1,10 @@
-(* TUI read model for GraphQL [Query.wikiPage].
+(* TUI read model for GraphQL [Query.wikiPage], and what an operator saves for a
+   page with [Mutation.saveWikiPage]. A save answers with the page, so the TUI
+   does not read it again.
 
    Source of truth for the fields TUI selects from [schema.graphql].
    Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
-   regenerate [wiki_page_graphql_query.ml] and
-   [wiki_page_graphql_query.mli].
+   regenerate the [*_graphql_query] and [*_graphql_mutation] modules.
 
    [query_variables] are the arguments of the one field of [query_root]: the
    generator declares each as a required variable and builds
@@ -100,7 +101,7 @@ type detail = {
   lint_findings <json name="lintFindings"> : finding list;
 }
 
-type page = {
+type page <graphql fragment="WikiPage"> = {
   slug : string;
   file : string;
   title : string;
@@ -120,5 +121,48 @@ type query_variables = {
 }
 
 type query_root = {
-  wiki_page <json name="wikiPage"> : page;
+  wiki_page <json name="wikiPage"> : page nullable;
+}
+
+type save_action = [
+  | Created <json name="CREATED">
+  | Updated <json name="UPDATED">
+] <ocaml repr="classic">
+
+type saved = {
+  action : save_action;
+  revision : int;
+  warnings : string list;
+  page : page nullable;
+}
+
+type moved = {
+  page : page nullable;
+}
+
+type refused = {
+  message : string;
+}
+
+type save_result = [
+  | SaveWikiPageSuccess <json name="SaveWikiPageSuccess"> of saved
+  | SaveWikiPageConflict <json name="SaveWikiPageConflict"> of moved
+  | SaveWikiPageValidationFailure <json name="SaveWikiPageValidationFailure"> of refused
+  | SaveWikiPageUnavailable <json name="SaveWikiPageUnavailable"> of refused
+] <ocaml repr="classic">
+
+type save_wiki_page_mutation_root = {
+  save_wiki_page <json name="saveWikiPage"> : save_result;
+}
+
+type save_wiki_page_mutation_input = {
+  slug : string;
+  title : string;
+  summary : string;
+  source : wiki_source;
+  tags : string list;
+  body : string;
+  note : string;
+  expected_revision <json name="expectedRevision"> : int nullable;
+  expected_sha256 <json name="expectedSha256"> : string nullable;
 }

@@ -25,11 +25,17 @@ const WAIT_TAG_PREFIX = 'masc.wait:'
 const WAIT_KIND = 'wait'
 const OPEN_WAIT_KIND = 'open-wait'
 
+/** A single occurrence in the tab that issued the notification. */
+export interface PageWaitDisplay {
+  readonly source: WaitSource
+  readonly pageNoticeId: string
+}
+
 export interface WaitNoticeData {
   readonly kind: typeof WAIT_KIND
   readonly source: WaitSource
   readonly path: string
-  /** Only a page that has to retract its own late display needs this id. */
+  /** Present only on a display issued by a page. A server push has no local row. */
   readonly pageNoticeId?: string
 }
 
@@ -37,6 +43,7 @@ export interface WaitNoticeData {
 export interface OpenWaitMessage {
   readonly kind: typeof OPEN_WAIT_KIND
   readonly path: string
+  readonly pageNoticeId?: string
 }
 
 export function waitNoticeTag(path: string): string {
@@ -47,8 +54,9 @@ export function waitNoticeData(source: WaitSource, path: string): WaitNoticeData
   return { kind: WAIT_KIND, source, path }
 }
 
-export function openWaitMessage(path: string): OpenWaitMessage {
-  return { kind: OPEN_WAIT_KIND, path }
+export function openWaitMessage(path: string, pageNoticeId?: string): OpenWaitMessage {
+  const message: OpenWaitMessage = { kind: OPEN_WAIT_KIND, path }
+  return pageNoticeId === undefined ? message : { ...message, pageNoticeId }
 }
 
 function field(value: unknown, name: string): unknown {
@@ -75,6 +83,11 @@ function isDotSegment(segment: string): boolean {
   return plain === '.' || plain === '..'
 }
 
+function readDisplayId(value: unknown): string | undefined {
+  const id = field(value, 'pageNoticeId')
+  return typeof id === 'string' && id.length > 0 ? id : undefined
+}
+
 /** A notice's data when it is a wait's, else null: other notices keep theirs. */
 export function readWaitNoticeData(value: unknown): WaitNoticeData | null {
   if (field(value, 'kind') !== WAIT_KIND) return null
@@ -82,14 +95,14 @@ export function readWaitNoticeData(value: unknown): WaitNoticeData | null {
   const path = readWaitPath(field(value, 'path'))
   if (source === null || path === null) return null
   const data = waitNoticeData(source, path)
-  const pageNoticeId = field(value, 'pageNoticeId')
-  return typeof pageNoticeId === 'string' ? { ...data, pageNoticeId } : data
+  const pageNoticeId = readDisplayId(value)
+  return pageNoticeId === undefined ? data : { ...data, pageNoticeId }
 }
 
 export function readOpenWaitMessage(value: unknown): OpenWaitMessage | null {
   if (field(value, 'kind') !== OPEN_WAIT_KIND) return null
   const path = readWaitPath(field(value, 'path'))
-  return path === null ? null : openWaitMessage(path)
+  return path === null ? null : openWaitMessage(path, readDisplayId(value))
 }
 
 /** The notices one service worker registration shows, as the browser lists them. */

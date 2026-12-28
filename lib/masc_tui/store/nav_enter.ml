@@ -346,32 +346,10 @@ let enter_plan (m : Model.t) : enter_plan =
           | Nav.Knowledge_memory -> (
               let diff_plan () =
                 let rev_bounds =
-                  match
-                    Observed.to_option
-                      (Knowledge_memory_store.current_memory_diff m.knowledge)
-                  with
-                  | None -> None
-                  | Some diff -> (
-                      match diff.range.from_rev, diff.range.to_rev with
-                      | Some a, Some b when b >= a && b > 0 -> Some (a, b)
-                      | Some _, Some _
-                      | Some _, None
-                      | None, Some _
-                      | None, None -> (
-                          match diff.body with
-                          | Wire_memory_diff.Keeper_diff { revisions = first :: rest; _ } ->
-                              let last =
-                                List.fold_left (fun _ r -> r) first rest
-                              in
-                              Some (min first.rev last.rev, max first.rev last.rev)
-                          | Wire_memory_diff.World_diff { revisions = first :: rest; _ } ->
-                              let last =
-                                List.fold_left (fun _ r -> r) first rest
-                              in
-                              Some (min first.rev last.rev, max first.rev last.rev)
-                          | Wire_memory_diff.Keeper_diff { revisions = []; _ }
-                          | Wire_memory_diff.World_diff { revisions = []; _ } ->
-                              None))
+                  Option.bind
+                    (Observed.to_option
+                       (Knowledge_memory_store.current_memory_diff m.knowledge))
+                    Knowledge_memory_store.memory_diff_rev_bounds
                 in
                 match rev_bounds with
                 | Some (from_rev, to_rev) ->

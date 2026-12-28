@@ -119,14 +119,16 @@ let parse_rfc3339_unix raw =
   |> Result.map_error (fun Time_codec.Invalid_rfc3339 ->
          Printf.sprintf "invalid RFC3339 timestamp %S" raw)
 
-let on_local_clock ~tz_offset_sec raw =
+let unix_on_local_clock ~tz_offset_sec at =
   let open Option.Syntax in
-  let* at = Result.to_option (parse_rfc3339_unix raw) in
   let+ written =
     Result.to_option
       (Time_codec.rfc3339_of_unix_checked (at +. Float.of_int tz_offset_sec))
   in
   (String.sub written 0 10, String.sub written 11 8)
+
+let on_local_clock ~tz_offset_sec raw =
+  Option.bind (Result.to_option (parse_rfc3339_unix raw)) (unix_on_local_clock ~tz_offset_sec)
 
 let decode_timestamp_unix json key =
   match required_member json key with

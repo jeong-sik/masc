@@ -87,12 +87,12 @@ jobs:
           python3 scripts/changelog-fragments.py check-files $(git diff --name-only "$BASE" HEAD -- changelog.d)
           python3 -m venv "$RUNNER_TEMP/radio"
           "$RUNNER_TEMP/radio/bin/python" -m pip install --quiet --disable-pip-version-check --no-deps --only-binary=:all: --require-hashes -r addons/tests/radio_ci_requirements.txt
-      - name: Open one Chromium process per receiver test
+      - name: Install the dashboard Playwright browsers
         working-directory: dashboard
         run: |
           corepack enable && corepack prepare pnpm@12.26.0 --activate
           pnpm install --frozen-lockfile
-          pnpm exec playwright install --with-deps chromium
+          pnpm exec playwright install --with-deps chromium firefox webkit
       - name: Provide Korean fonts for the screenshots
         working-directory: ${{ runner.temp }}
         run: |
@@ -107,7 +107,16 @@ jobs:
           umask 077
           out="$PWD/artifacts/views"
           scenario=addons/tests/radio_studio_browser.py
-          "$RUNNER_TEMP/radio/bin/python" -B "$scenario" --screens "$out" |tee "$out/results.txt"
+          result=0
+          for engine in chromium firefox webkit; do
+            case "$engine" in
+              chromium) target="$out" ;;
+              firefox|webkit) target="$out/$engine" ;;
+            esac
+            mkdir -p "$target"
+            timeout 160 "$RUNNER_TEMP/radio/bin/python" -B "$scenario" --browser "$engine" --screens "$target" 2>&1 | tee "$target/results.txt" || result=1
+          done
+          exit "$result"
       - name: Compare Python diagnostics before and after the feature
         if: ${{ !cancelled() }}
         run: |

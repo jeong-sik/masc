@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { keeperPath, patchbayPath, ROUTE } from '../src/routes/paths.ts'
-import { resizeDashboard, setContrast, waitForColours } from './theme-inspection.mjs'
+import { checkRestoredPicture, resizeDashboard, setContrast, waitForColours } from './theme-inspection.mjs'
 import { checkMadePalette, draftPalette } from './theme-palette-maker.mjs'
 import { checkAccentPreviews } from './theme-accent-previews.mjs'
 
@@ -206,6 +206,7 @@ export async function checkCustomPalettes(page, choose, size, capture, directory
   await profile.locator('[data-theme-option="' + palette.base + '"][aria-pressed=true]').waitFor()
   assert.equal(await page.locator('html[data-local-palette]').count(), 0)
   assert.equal(await swatch.count(), 0)
+  await checkRestoredPicture(page.locator('.dl-trigger'), palette.base)
   await choose('dark')
   const save = file => capture(page, 'routes/' + size + '/' + file)
   await checkRecovery(page, details, example, () => save('palette-recovery'))

@@ -154,6 +154,7 @@ async function scenario(origin, mobile, journey, { route, sheets } = {}) {
     deviceScaleFactor,
     reducedMotion: mobile ? 'reduce' : 'no-preference', timezoneId: 'Asia/Seoul' })
   let crashed = false
+  let closing = false
   try {
     // Playwright's serviceWorkers:block injects a navigator.serviceWorker
     // read even into sandboxed srcdoc frames. Keep those opaque and stop
@@ -169,7 +170,13 @@ async function scenario(origin, mobile, journey, { route, sheets } = {}) {
     })
     const page = await context.newPage()
     const label = [engine.name(), size, journey].join(' ')
-    page.once('crash', () => { crashed = true })
+    page.once('crash', () => {
+      crashed = true
+      errors.push(label + ' crashed at ' + new Date().toISOString())
+    })
+    page.once('close', () => {
+      if (!closing) errors.push(label + ' closed before teardown at ' + new Date().toISOString())
+    })
     page.on('pageerror', error => {
       console.error('Page error', label, error.message)
       errors.push(label + ': ' + error)
@@ -358,6 +365,7 @@ async function scenario(origin, mobile, journey, { route, sheets } = {}) {
     }
     throw error
   } finally {
+    closing = true
     await context.close()
   }
 }

@@ -77,9 +77,24 @@ async function sample(app, click) {
 
 async function wheel(page, target, amount) {
   await target.hover()
-  await page.mouse.wheel(0, amount)
-  return target.evaluate(element => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() =>
-    resolve([element.scrollTop, element.clientHeight, element.scrollHeight])))))
+  // A wheel can keep scrolling past the next two frames. For an overshoot
+  // measure at the requested edge, before a click can reveal the target.
+  const view = await target.evaluateHandle(node => ({ node, from: node.scrollTop }))
+  try {
+    await page.mouse.wheel(0, amount)
+    const reached = await page.waitForFunction(({ view: { node, from }, amount }) => {
+      if (!node.isConnected) throw new Error('The scroller was replaced while scrolling')
+      const { scrollTop: top, clientHeight: height, scrollHeight: length } = node
+      const end = length - height
+      if (from + amount <= 0) return top === 0
+      if (from + amount >= end) return Math.abs(end - top) < 1
+      return amount > 0 ? top > from : top < from
+    }, { view, amount })
+    await reached.dispose()
+    return await view.evaluate(({ node }) => [node.scrollTop, node.clientHeight, node.scrollHeight])
+  } finally {
+    await view.dispose()
+  }
 }
 
 export async function checkInteraction(page, app, directory) {
@@ -97,7 +112,14 @@ export async function checkInteraction(page, app, directory) {
   }
   const last = rows.locator('.ms-track-row').last()
   assert(position.source[0] > 0 && position.down[0] > 0)
-  await last.locator('.ms-track-info button').first().click()
+  const track = await last.locator('.ms-track-info button').first().evaluate(button => {
+    const box = button.getBoundingClientRect()
+    const x = box.left + box.width / 2, y = box.top + box.height / 2
+    return { x, y, visible: button.contains(document.elementFromPoint(x, y)) }
+  })
+  assert(track.visible, 'The wheel must bring the last track under the pointer')
+  await page.mouse.click(track.x, track.y)
+  assert.equal(await el('trackName').innerText(), 'Part ' + tracks)
   position.afterTrack = await rows.evaluate(element => element.scrollTop)
   assert.equal(position.afterTrack, position.down[0])
   const lane = lanes.last()

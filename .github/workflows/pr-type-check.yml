@@ -498,6 +498,41 @@ jobs:
             > "$checker/pr_committed_secrets.py"
           python3 -I "$checker/pr_committed_secrets.py" --git-dir "$work" --merge "$GITHUB_SHA"
 
+      # A dashboard edit can still change a file named by a Dune rule. Read
+      # those declarations first. Only an explicit empty selection lets us
+      # omit the full checkout, and only when no build or radio job needs it.
+      - name: Read Dune declarations for non-build changes
+        id: declarations
+        if: >-
+          steps.filter.outputs.suite_since != '' && steps.filter.outputs.src == 'false'
+          && steps.filter.outputs.radio_web == 'false'
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: suite-declarations
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            dune
+            *.inc
+            /scripts/ci/
+
+      - name: Check whether declarations rule out all Dune suites
+        id: probe
+        if: steps.declarations.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 1
+        working-directory: suite-declarations
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          result="$(python3 scripts/ci/pr_targeted_suites.py --probe-empty < "$RUNNER_TEMP/pr-paths")"
+          if [[ "$result" == empty=true ]]; then
+            echo "empty=true" >> "$GITHUB_OUTPUT"
+          fi
+
       # The fifth thing this required job answers: do the radio add-on's
       # receiver, installer and operator CLI tests pass? No workflow ran
       # addons/tests/test_radio_web.py, so a change that broke them merged
@@ -513,7 +548,10 @@ jobs:
       # `type-check` is then skipped until a push fixes it.
       - name: Check out the merge tree for suite selection and the radio tests
         id: source
-        if: steps.filter.outputs.suite_since != '' || steps.filter.outputs.radio_web == 'true'
+        if: >-
+          steps.filter.outputs.radio_web == 'true' ||
+          (steps.filter.outputs.suite_since != '' &&
+            (steps.probe.outcome != 'success' || steps.probe.outputs.empty != 'true'))
         continue-on-error: ${{ steps.filter.outputs.radio_web != 'true' }}
         timeout-minutes: 2
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -562,19 +600,29 @@ jobs:
       # when the radio tests did not need the source tree.
       - name: Select Dune suites
         id: select
-        if: steps.filter.outputs.suite_since != '' && steps.source.outcome == 'success'
+        if: steps.filter.outputs.suite_since != ''
         continue-on-error: true
         timeout-minutes: 2
+        env:
+          PROVEN_EMPTY: ${{ steps.probe.outcome == 'success' && steps.probe.outputs.empty == 'true' }}
+          SOURCE_OUTCOME: ${{ steps.source.outcome }}
         shell: bash
         run: |
           set -euo pipefail
-          suites="$(python3 scripts/ci/pr_targeted_suites.py < "$RUNNER_TEMP/pr-paths")"
+          if [[ "$PROVEN_EMPTY" == true ]]; then
+            echo "Dune declarations select no suites."
+            suites=""
+          else
+            test "$SOURCE_OUTCOME" = success
+            suites="$(python3 scripts/ci/pr_targeted_suites.py < "$RUNNER_TEMP/pr-paths")"
+          fi
           printf 'suites=%s\n' "$suites" >> "$GITHUB_OUTPUT"
 
       # pr_first_run.py checks this step before relying on an OCaml job.
       # A failed selection still queues a test job to report the failure.
       - name: Check for duplicate optional tests
         id: share
+        working-directory: ${{ steps.source.outcome == 'success' && '.' || 'suite-declarations' }}
         if: >-
           steps.select.outcome == 'success' && github.run_attempt == '1'
           && (steps.select.outputs.suites != '' || steps.filter.outputs.dashboard_since != ''

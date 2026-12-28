@@ -4,6 +4,7 @@
 import argparse
 import os
 from pathlib import Path
+import subprocess
 import sys
 
 from ocaml_module_references import module_references, references_in
@@ -129,8 +130,30 @@ def _build_reverse_caller_index(repo_root, excluded_files):
     return rev, owning_dir, wrapper_of_dir
 
 
+def selection_inputs(repo_root: Path, changed: set[Path]) -> dict[str, set[str]] | None:
+    """None only when the declarations alone rule out every suite."""
+    named = suites_naming(repo_root, [path.as_posix() for path in changed])
+    if named or any(path.suffix in OCAML_SUFFIXES for path in changed):
+        return named
+    return None
+
+
+def require_declarations(repo_root: Path) -> None:
+    # A sparse checkout can omit a directory altogether. Discovery by walking
+    # it would then silently miss even a rule naming a deleted input.
+    listed = subprocess.check_output(
+        ["git", "ls-files", "-z", "--", "dune", "*/dune"], cwd=repo_root,
+    )
+    paths = {Path(os.fsdecode(path)) for path in listed.split(b"\0") if path}
+    if Path("test/dune") not in paths or not all((repo_root / path).is_file() for path in paths):
+        raise StanzaError("incomplete Dune declarations")
+
+
 def select_suites(repo_root, changed_paths):
     changed = set(changed_paths)
+    named = selection_inputs(repo_root, changed)
+    if named is None:
+        return {}
     module_paths = {
         path
         for path in changed
@@ -138,11 +161,6 @@ def select_suites(repo_root, changed_paths):
         and SHARED_FIXTURES not in path.parents
     }
     modules = {changed_module(path) for path in module_paths}
-    ocaml_changed = any(path.suffix in OCAML_SUFFIXES for path in changed)
-    named = suites_naming(repo_root, [path.as_posix() for path in changed])
-    if not ocaml_changed and not named:
-        return {}
-
     suite_sources = enumerate_suite_sources(repo_root, system="linux")
     declared = {}
     for module in modules:
@@ -241,8 +259,15 @@ def select_suites(repo_root, changed_paths):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo-root", type=Path, default=Path("."))
+    parser.add_argument("--probe-empty", action="store_true",
+                        help="report only selections proved empty without source files")
     args = parser.parse_args()
     paths = [Path(os.fsdecode(path)) for path in sys.stdin.buffer.read().split(b"\0") if path]
+    if args.probe_empty:
+        require_declarations(args.repo_root)
+        if paths and selection_inputs(args.repo_root, set(paths)) is None:
+            print("empty=true")
+        return
     selected = select_suites(args.repo_root, paths)
     outside_scope = sorted({
         path for path in paths

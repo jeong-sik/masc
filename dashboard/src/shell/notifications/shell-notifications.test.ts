@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render } from '@testing-library/react'
 import { h } from '../../lib/html'
 import type { UiLang } from '../../lib/ui-language'
-import { USER_PREFS_STORAGE_KEY, initUserPrefs, savedUiLanguage, updateUserPrefs, userPrefs } from '../../lib/user-prefs'
+import { USER_PREFS_STORAGE_KEY, initUserPrefs, savedUiLanguage, updateUserPrefs, userPrefs, userPrefsSaved } from '../../lib/user-prefs'
 import { activeWorkspaceId, authSession, bumpSessionEpoch, resetAuthStateForTests, workspaceTargets } from '../../core/auth'
 import { resourceCache } from '../../core/resource-cache'
 import { currentRoute, resetRouterForTests } from '../../routes/router'
@@ -599,26 +599,50 @@ describe('shell notifications · feeds to badge to panel', () => {
     vi.stubGlobal('caches', { open: async () => cache, match: cache.match })
     updateUserPrefs({ language: 'en', inputDeviceId: 'microphone-in-this-browser' })
     const stop = installShellNotifications()
+    const storage = window.localStorage
+    const getItem = vi.fn((key: string) => storage.getItem(key))
+    const setItem = vi.fn((key: string, value: string) => storage.setItem(key, value))
+    const access = vi.spyOn(window, 'localStorage', 'get').mockReturnValue({
+      getItem, setItem,
+      removeItem: (key: string) => storage.removeItem(key),
+      key: (index: number) => storage.key(index),
+      clear: () => storage.clear(),
+      get length() { return storage.length },
+    })
     try {
       await vi.waitFor(() => expect([...stored.values()]).toEqual(['en']))
       updateUserPrefs({ language: 'ko' })
       await vi.waitFor(() => expect([...stored.values()]).toEqual(['ko']))
       await expect(pushLanguage()).resolves.toBe('ko')
-      const denied = vi.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(() => {
-        throw new DOMException('storage denied', 'SecurityError')
+      setItem.mockClear().mockImplementation((key, value) => {
+        if (key === USER_PREFS_STORAGE_KEY) throw new DOMException('write denied', 'SecurityError')
+        storage.setItem(key, value)
       })
       await act(async () => { updateUserPrefs({ language: 'en' }) })
-      denied.mockRestore()
+      expect(setItem).toHaveBeenCalledWith(USER_PREFS_STORAGE_KEY, expect.any(String))
+      expect(userPrefsSaved.peek()).toBe(false)
       expect(userPrefs.peek().language).toBe('en')
       expect(savedUiLanguage()).toBe('ko')
       await expect(pushLanguage()).resolves.toBe('ko')
-      window.localStorage.setItem(USER_PREFS_STORAGE_KEY, JSON.stringify({ language: 'en' }))
+      setItem.mockImplementation((key, value) => storage.setItem(key, value))
+      storage.setItem(USER_PREFS_STORAGE_KEY, JSON.stringify({ language: 'en' }))
       window.dispatchEvent(new StorageEvent('storage', { key: USER_PREFS_STORAGE_KEY }))
       await vi.waitFor(() => expect([...stored.values()]).toEqual(['en']))
+      getItem.mockImplementation(key => {
+        if (key === USER_PREFS_STORAGE_KEY) throw new DOMException('read denied', 'SecurityError')
+        return storage.getItem(key)
+      })
+      await sharePushLanguage(savedUiLanguage)
+      expect(stored.size).toBe(0)
+      getItem.mockImplementation(key => storage.getItem(key))
+      expect(savedUiLanguage()).toBe('en')
+      await sharePushLanguage(savedUiLanguage)
+      expect([...stored.values()]).toEqual(['en'])
       window.localStorage.removeItem(USER_PREFS_STORAGE_KEY)
       window.dispatchEvent(new StorageEvent('storage', { key: USER_PREFS_STORAGE_KEY }))
       await vi.waitFor(() => expect(stored.size).toBe(0))
     } finally {
+      access.mockRestore()
       stop()
       updateUserPrefs(previous)
       dispose()

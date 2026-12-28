@@ -29,3 +29,6 @@ Print Assumptions an_invitation_cannot_page_back.
 Print Assumptions a_history_cursor_requires_an_earlier_version.
 Print Assumptions a_draft_belongs_to_the_reader_and_the_question.
 Print Assumptions only_a_pending_review_has_a_draft.
+Print Assumptions only_the_invited_editor_sees_the_current_notes.
+Print Assumptions only_the_same_shared_turn_is_opened.
+Print Assumptions a_withdrawn_share_cannot_be_reopened.

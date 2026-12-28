@@ -18,7 +18,7 @@ type inputs = {
   (** Most recent recording refusal for this exact revision only. *)
 }
 
-type detail = {
+type detail = private {
   kept : Script.kept;
   invited : bool; (** Verified invitation to an editor other than the author. *)
   latest : bool; (** No earlier-version cursor. *)

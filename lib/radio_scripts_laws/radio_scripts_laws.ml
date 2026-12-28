@@ -400,3 +400,24 @@ let pending_answer reader guest ask a =
     ((&&) ((&&) (equals guest reader) (on_shelf (Some guest) a.an_script))
       (outstanding a.an_script))
     ((=) a.an_ask ask)
+
+(** val editing : bool -> bool -> script -> bool **)
+
+let editing invited latest s =
+  match s.sc_state with
+  | In_review -> (&&) invited latest
+  | Sent_back -> false
+  | Queued -> false
+  | Cancelled -> false
+
+(** val review_turn :
+    bool -> bool -> bool -> script -> string option -> string option -> string
+    option **)
+
+let review_turn invited latest live s stored shared =
+  match stored with
+  | Some id ->
+    if (&&) ((&&) (editing invited latest s) live) (equals id shared)
+    then Some id
+    else None
+  | None -> None

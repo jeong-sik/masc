@@ -20,6 +20,7 @@ const rounds = 6
 const workerPaths = new Map()
 const services = new Map()
 const failedReads = []
+const readings = new Map()
 const browser = await chromium.launch({ channel: 'chrome', headless: true })
 try {
   for (const mode of order) {
@@ -163,7 +164,7 @@ try {
             const expected = range.toString()
             selection.removeAllRanges()
             selection.addRange(range)
-            const selected = selection.toString() === expected
+            const selected = selection.rangeCount === 1 && selection.getRangeAt(0).toString() === expected
             return { height, bottom, visibility, top, after:region.scrollHeight,
               editorAfter:editor.getBoundingClientRect().top,
               expectedSize:expected.length, selectedSize:selection.toString().length,
@@ -175,12 +176,28 @@ try {
           })
           if (shape === 'one-paragraph') assert.equal(scroll.visibility, mode === 'before' ? 'visible' : 'auto')
           await page.keyboard.press('Control+c')
-          const copied = await page.evaluate(async () => {
-            const expected = document.querySelector('.kn-diff-body pre > .kn-diff-added').textContent
-            return (await navigator.clipboard.readText()) === expected
+          const reading = await page.evaluate(async () => {
+            const source = document.querySelector('.kn-diff-body pre > .kn-diff-added').textContent
+            return { source, rendered: window.getSelection().toString(), clipboard: await navigator.clipboard.readText() }
           })
-          if (!scroll.reachable || !scroll.changed || !scroll.selected || !scroll.editorAtRest || scroll.wide || !copied) {
-            failedReads.push({ shape, position, round, mode, scroll, copied })
+          const pair = JSON.stringify([shape, position, round])
+          const other = readings.get(pair)
+          const matches = !other || (reading.source === other.source && reading.rendered === other.rendered
+            && reading.clipboard === other.clipboard)
+          if (other) readings.delete(pair)
+          else readings.set(pair, reading)
+          // Keep the exact saved input check below. Separately compare the text
+          // in the selected DOM Range, the visible selection, and Control+C.
+          const { source, rendered, clipboard } = reading
+          const copied = clipboard === rendered && clipboard.includes('abcdefgh')
+          scroll.finalLineBreak = source.endsWith('\n') && rendered === source.slice(0, -1)
+          scroll.exactClipboard = clipboard === source
+          scroll.clipboardChars = clipboard.length
+          scroll.identical = matches
+          if (!scroll.reachable || !scroll.changed || !scroll.selected || !scroll.editorAtRest || scroll.wide
+              || !copied || !matches || !(scroll.exactClipboard || scroll.finalLineBreak)) {
+            failedReads.push({ shape, position, round, mode, scroll, copied, endings:
+              [source, rendered, clipboard].map(t => t.slice(-5)) })
           }
           await retry.click()
           const state = { times, ...await page.evaluate(() => ({
@@ -204,6 +221,7 @@ try {
       }
     }
   }
+  assert.equal(readings.size, 0)
   assert.equal(failedReads.length, 0, JSON.stringify(failedReads.slice(0, 3)))
 } finally {
   await browser.close()

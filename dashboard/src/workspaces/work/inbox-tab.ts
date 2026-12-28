@@ -57,7 +57,7 @@ import { useLateRead } from '../../core/late-read'
 import type { StoreReadReceipt } from '../../core/relay-store-read'
 import { resourceCache, type FetchReason, type Observed } from '../../core/resource-cache'
 import { apiGet, apiMutate } from '../../core/transport'
-import { decodeScheduleFailures, scheduleFailuresPath } from './schedule-observation'
+import { decodeScheduleFailures, scheduleFailuresPath, scheduleTime } from './schedule-observation'
 import { JUDGE_READS_MORE } from '../settings/judge-reading-name'
 import { askProgressOf, sendPutDown, toastOutcome } from '../../shell/ask-progress'
 import {
@@ -136,6 +136,7 @@ import {
   type WorkspaceViewProps,
 } from './types'
 import { ROUTE, entityPath, inboxItemPath } from '../../routes/paths'
+import { scheduleHistoryRoute } from '../../routes/work-tasks-view'
 import { isRecord } from '../../lib/type-guards'
 import { asFiniteNumber, asNonEmptyString, asSafeInt } from '../../lib/json-coerce'
 
@@ -143,6 +144,7 @@ type InboxSource = InboxEntry['kind']
 type DirectInboxSource = Exclude<InboxSource, 'goal_confirmation' | 'addon_ask'>
 type InboxFilter = 'all' | InboxSource | 'audit'
 const allInboxSources: readonly InboxSource[] = ['tool_approval', 'keeper_ask', 'addon_ask', 'channel_gate', 'goal_confirmation', 'schedule_failure']
+const SCHEDULE_FAILURE_LABEL = { ko: '예약 실패', en: 'Schedule failure' } as const
 // One array for every render: the load and the effects below are keyed on which sources a
 // session may read, and a new empty array each render would start them again without end.
 const noInboxSources: readonly InboxSource[] = []
@@ -517,7 +519,7 @@ const inboxReads: Readonly<Record<InboxSource, { readonly key: string; readonly 
   addon_ask: { key: LANE_ADDON_ASKS_KEY, label: 'Add-on 질문' },
   channel_gate: { key: 'work:inbox:channel-gate', label: '채널 Gate 대기열', writeTopics: [] },
   goal_confirmation: { key: inboxGoalsRead.key, label: 'Goal 완료 확인' },
-  schedule_failure: { key: 'work:inbox:schedule-failures', label: '예약 전달 실패', writeTopics: ['schedules'] },
+  schedule_failure: { key: 'work:inbox:schedule-failures', label: SCHEDULE_FAILURE_LABEL.ko, writeTopics: ['schedules'] },
 }
 
 export function gatePhaseLabel(phase: ApprovalQueuePhase | null): string {
@@ -578,7 +580,7 @@ const keyPrefixBySource: Readonly<Record<InboxSource, string>> = {
 /** What an Inbox link that names an item no longer waiting says it pointed at. */
 const linkedItemKind: Readonly<Record<InboxSource, string>> = {
   tool_approval: '도구 승인', keeper_ask: 'Keeper 질문', addon_ask: 'Add-on 질문', channel_gate: 'Gate 승인',
-  goal_confirmation: 'Goal 완료 확인', schedule_failure: '예약 실패',
+  goal_confirmation: 'Goal 완료 확인', schedule_failure: SCHEDULE_FAILURE_LABEL.ko,
 }
 
 /** The list an Inbox link's item is from: a link that names none is to a
@@ -588,14 +590,20 @@ function linkedInboxSource(source: string | undefined): InboxSource | null {
   return allInboxSources.find((known) => known === source) ?? null
 }
 
-function inboxEntryId(entry: InboxEntry): string {
+// A replacement can appear on the next read under the same schedule name.
+// A link without an instance must not select that replacement either.
+function scheduleFailureKey(id: string, instance: string | undefined): string {
+  return `${keyPrefixBySource.schedule_failure}:${JSON.stringify([id, instance])}`
+}
+
+function inboxEntryPath(entry: InboxEntry): string {
   switch (entry.kind) {
-    case 'tool_approval': return entry.item.approvalId
-    case 'keeper_ask': return entry.item.askId
-    case 'addon_ask': return addonAskKey(entry.item)
-    case 'channel_gate': return entry.item.id
-    case 'goal_confirmation': return entry.goal.id
-    case 'schedule_failure': return entry.item.scheduleId
+    case 'tool_approval': return inboxItemPath(entry.kind, entry.item.approvalId)
+    case 'keeper_ask': return inboxItemPath(entry.kind, entry.item.askId)
+    case 'addon_ask': return inboxItemPath(entry.kind, addonAskKey(entry.item))
+    case 'channel_gate': return inboxItemPath(entry.kind, entry.item.id)
+    case 'goal_confirmation': return inboxItemPath(entry.kind, entry.goal.id)
+    case 'schedule_failure': return inboxItemPath(entry.kind, entry.item.scheduleId, entry.item.scheduleInstanceId)
   }
 }
 
@@ -652,7 +660,7 @@ function canDecideInboxEntry(entry: InboxEntry, session: AuthSession): boolean {
     case 'channel_gate':
       return gateDecisionPath(entry.item.decisionRoute, session) !== null
     case 'schedule_failure':
-      return canAccessAdmin(session)
+      return false // A failure has a history to read and no decision to submit.
   }
 }
 
@@ -745,9 +753,11 @@ function inboxEntryMatchesSearch(entry: InboxEntry, normalizedSearch: string): b
         entry.item.summary,
         entry.item.target,
         entry.item.error,
-        entry.item.failureLabel,
-        'schedule failure',
-        '예약 전달 실패',
+        entry.item.failureLabel.ko,
+        entry.item.failureLabel.en,
+        SCHEDULE_FAILURE_LABEL.en,
+        SCHEDULE_FAILURE_LABEL.ko,
+        `예약 ${entry.item.failureLabel.ko}`,
         'schedule_runner',
       ], normalizedSearch)
   }
@@ -845,7 +855,11 @@ export function InboxTab(props: WorkspaceViewProps) {
   }
   const [requestedFilter, setFilter] = useState<InboxFilter>('all')
   const linkedSource = canReadMember && props.entityId ? linkedInboxSource(props.route.query.source) : null
-  const linkedKey = linkedSource ? `${keyPrefixBySource[linkedSource]}:${props.entityId}` : null
+  const linkedKey = linkedSource && props.entityId
+    ? linkedSource === 'schedule_failure'
+      ? scheduleFailureKey(props.entityId, props.route.query.instance)
+      : `${keyPrefixBySource[linkedSource]}:${props.entityId}`
+    : null
   const filter = linkedSource ?? requestedFilter
   const filterCurrent = filter === 'all' ? availableSources.every((source) => current[source]) : current[filter]
   // What the list shows. The cache marks a value stale while a re-read of it
@@ -997,7 +1011,7 @@ export function InboxTab(props: WorkspaceViewProps) {
     }
     for (const item of scheduleFailures) {
       list.push({
-        kind: 'schedule_failure', key: `schedule:${item.scheduleId}`,
+        kind: 'schedule_failure', key: scheduleFailureKey(item.scheduleId, item.scheduleInstanceId),
         waitingSinceMs: item.failedAt === null ? null : Date.parse(item.failedAt), item,
       })
     }
@@ -1043,7 +1057,7 @@ export function InboxTab(props: WorkspaceViewProps) {
     view: `${requestedFilter} ${normalizedSearch}`,
     linkedKey,
     isLinkInView: requestedFilter === 'all' || requestedFilter === linkedSource,
-    openLinked: (entry) => props.onNavigate(entry === null ? ROUTE.workInbox : inboxItemPath(entry.kind, inboxEntryId(entry))),
+    openLinked: (entry) => props.onNavigate(entry === null ? ROUTE.workInbox : inboxEntryPath(entry)),
   })
   const isDeciding = sending.has(selectedKey) || (selectedEntry?.kind === 'keeper_ask' && askProgressOf(selectedEntry.item.askId).sending)
   // Only a list that was read tells that an item left it.
@@ -1321,7 +1335,7 @@ export function InboxTab(props: WorkspaceViewProps) {
     { id: 'addon_ask', label: 'Add-on 질문', count: countOf('addon_ask'), ready: shown.addon_ask },
     { id: 'channel_gate', label: '채널 게이트', count: countOf('channel_gate'), ready: shown.channel_gate },
     { id: 'goal_confirmation', label: '목표 확정', count: countOf('goal_confirmation'), ready: shown.goal_confirmation },
-    { id: 'schedule_failure', label: '예약 실패', count: countOf('schedule_failure'), ready: shown.schedule_failure },
+    { id: 'schedule_failure', label: resolveCopy(SCHEDULE_FAILURE_LABEL), count: countOf('schedule_failure'), ready: shown.schedule_failure },
     { id: 'audit', label: '24시간 결정', count: audit.length, ready: shown.audit && !gate?.auditPartial },
   ]
   const areGateSettingsSending = sending.has(null)
@@ -1373,7 +1387,7 @@ export function InboxTab(props: WorkspaceViewProps) {
 
   const accessNotice = !canReadMember
     ? html`<div className="wk-notice wk-notice--info" data-testid="inbox-member-locked" role="status">작업 공간 구성원만 승인과 질문을 볼 수 있습니다.</div>`
-    : selectedEntry !== null && !canDecideInboxEntry(selectedEntry, session)
+    : selectedEntry !== null && selectedEntry.kind !== 'schedule_failure' && !canDecideInboxEntry(selectedEntry, session)
       ? html`<div className="wk-notice wk-notice--info" data-testid="inbox-answer-locked" role="status">${decisionLockedReason(selectedEntry, session)}</div>`
       : null
 
@@ -1485,7 +1499,7 @@ export function InboxTab(props: WorkspaceViewProps) {
                 ? '채널 Gate'
                 : entry.kind === 'goal_confirmation'
                   ? 'Goal 확인'
-                  : '예약 실패'
+                  : resolveCopy(SCHEDULE_FAILURE_LABEL)
           const title = entry.kind === 'tool_approval'
             ? `${entry.item.tool} — ${entry.item.question || '도구 실행 승인'}`
             : entry.kind === 'keeper_ask'
@@ -1494,7 +1508,7 @@ export function InboxTab(props: WorkspaceViewProps) {
                 ? `${heldToolName(entry.item)} · ${gateRowPhase(entry.item).label}`
                 : entry.kind === 'goal_confirmation'
                   ? entry.goal.title
-                  : `${entry.item.scheduleId} — ${entry.item.error}`
+                  : `${entry.item.scheduleId} — ${entry.item.error ?? resolveCopy(entry.item.failureLabel)}`
           const keeper = entry.kind === 'tool_approval'
             ? entry.item.keeper
             : entry.kind === 'keeper_ask'
@@ -1742,26 +1756,32 @@ export function InboxTab(props: WorkspaceViewProps) {
           ${selectedEntry.kind === 'schedule_failure' && html`
             <div className="wk-section-head">
               <div className="wk-min-w-0">
-                <span className="wk-badge wk-badge--err">예약 실패</span>
+                <span className="wk-badge wk-badge--err">${resolveCopy(SCHEDULE_FAILURE_LABEL)}</span>
                 <h2 ref=${headingRef} tabIndex=${-1} className="wk-heading">${selectedEntry.item.scheduleId}</h2>
               </div>
-              <${KeeperBadge} id="schedule_runner" variant="persona" portrait=${true} />
+              <div className="wk-actions">
+                <${KeeperBadge} id="schedule_runner" variant="persona" portrait=${true} />
+                <button type="button" className="btn-ghost" data-testid="inbox-schedule-history"
+                  onClick=${() => props.onNavigate(scheduleHistoryRoute(null, selectedEntry.item))}
+                >${resolveCopy({ ko: '예약 기록 열기', en: 'Open schedule history' })}</button>
+              </div>
             </div>
             <div className="wk-notice wk-notice--err" role="alert" data-testid="inbox-schedule-error">
-              <strong>${selectedEntry.item.failureLabel}</strong> · ${selectedEntry.item.error}
+              <strong>${resolveCopy(selectedEntry.item.failureLabel)}</strong>
+              ${selectedEntry.item.error !== null && html`<span data-testid="inbox-schedule-reason"> · ${selectedEntry.item.error}</span>`}
             </div>
             <div className="wk-kv-grid">
               ${selectedEntry.item.summary && html`
-                <div className="wk-kv"><span className="wk-kv-k">예약</span><span className="wk-kv-v">${selectedEntry.item.summary}</span></div>
+                <div className="wk-kv"><span className="wk-kv-k">${resolveCopy({ ko: '예약', en: 'Schedule' })}</span><span className="wk-kv-v">${selectedEntry.item.summary}</span></div>
               `}
               ${selectedEntry.item.target && html`
-                <div className="wk-kv"><span className="wk-kv-k">전달 대상</span><span className="wk-kv-v mono">${selectedEntry.item.target}</span></div>
+                <div className="wk-kv"><span className="wk-kv-k">${resolveCopy({ ko: '전달 대상', en: 'Target' })}</span><span className="wk-kv-v mono">${selectedEntry.item.target}</span></div>
               `}
               ${selectedEntry.item.failedAt && html`
-                <div className="wk-kv"><span className="wk-kv-k">실패 시각</span><span className="wk-kv-v tnum">${formatRelativeTime(selectedEntry.item.failedAt)}</span></div>
+                <div className="wk-kv"><span className="wk-kv-k">${resolveCopy({ ko: '실패 시각', en: 'Failed at' })}</span><span className="wk-kv-v tnum">${scheduleTime(selectedEntry.item.failedAt)}</span></div>
               `}
               ${selectedEntry.item.attemptId && html`
-                <div className="wk-kv"><span className="wk-kv-k">시도 ID</span><span className="wk-kv-v mono">${selectedEntry.item.attemptId}</span></div>
+                <div className="wk-kv"><span className="wk-kv-k">${resolveCopy({ ko: '시도 ID', en: 'Attempt ID' })}</span><span className="wk-kv-v mono">${selectedEntry.item.attemptId}</span></div>
               `}
             </div>
           `}

@@ -127,6 +127,7 @@ minutes.
 | Answer pending approvals/questions, manage Tasks, or track Goals | **Work → Inbox, Tasks, or Goals** |
 | Chat with a Keeper, inspect its memory, or edit its configuration | **Keepers → Chat, Memory, or Settings** |
 | Browse discussions, Wiki pages, or [published artifacts](docs/design/report-artifacts.md#user-flow) | **Knowledge → Board, Wiki, or Artifacts** |
+| [Export a shared draft to HWPX (Korean guide)](docs/guides/draft-hwpx-export.ko.md) | **Knowledge → Artifacts → 공동 편집 (Draft) → 내보내기 (Export) → HWPX** |
 | Check fleet pulse, usage and quotas, tools, or sandboxes and logs | **Observability → Pulse, Usage & Quotas, Tools, or Infra** |
 | Connect model accounts and arrange model orders | **Models** |
 | Edit workspace defaults and tracked repositories | **Settings → Git repositories** |

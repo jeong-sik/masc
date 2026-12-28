@@ -562,6 +562,86 @@ class SongNotesPageTests(unittest.IsolatedAsyncioTestCase):
         removed = await (await self.client.get(address)).json()
         self.assertEqual(removed["items"][1], marker)
 
+    def during_artwork(self, change):
+        artwork = self.shelf.artwork
+
+        def switched(*args):
+            result = artwork(*args)
+            # The receiver reads on a worker thread. Commit the change through
+            # a second station connection before the shelf returns.
+            with closing(sqlite3.connect(self.store.db_path)) as db, db:
+                change(db)
+            return result
+
+        return mock.patch.object(self.shelf, "artwork", switched)
+
+    async def test_a_retraction_while_loading_the_cover_removes_only_that_speech(self):
+        self.keep()
+        first = self.aired(SegmentKind.VOICE, self.now - 30, words="Taken back")
+        song = self.aired(SegmentKind.TRACK, self.now - 20)
+        last = self.aired(SegmentKind.VOICE, self.now - 10, words="Still public")
+        address = f"/replays/{'a' * 64}?ch=main"
+        with self.during_artwork(lambda db: db.execute("UPDATE segments SET text=NULL WHERE id=?", (first,))):
+            response = await self.client.get(address)
+        self.assertEqual(response.status, 200)
+        items = (await response.json())["items"]
+        self.assertEqual([item["id"] for item in items], [song, last])
+        self.assertEqual(items[0]["cover"], (await self.page(song))["cover"])
+        self.assertEqual((items[1]["text"], items[1]["audio_url"]), ("Still public", f"/replays/voice/{last}.mp3"))
+        with self.during_artwork(lambda db: db.execute("UPDATE segments SET text=NULL WHERE id=?", (last,))):
+            self.assertEqual((await self.client.get(address)).status, 404)
+
+    async def test_a_song_does_not_repeat_an_introduction_retracted_during_artwork(self):
+        self.keep()
+        first = self.aired(SegmentKind.VOICE, self.now - 20, words="Withdrawn")
+        song = self.aired(SegmentKind.TRACK, self.now - 10)
+        self.store.attach_intro(song, first)
+        with self.during_artwork(lambda db: db.execute("UPDATE segments SET text=NULL WHERE id=?", (first,))):
+            page = await self.page(song)
+        self.assertIsNone(page["story"])
+        self.assertIsNotNone(page["cover"])
+        self.assertEqual(page["artist"]["name"], "The Jam")
+
+    async def test_the_shelf_cannot_extend_or_rewind_the_recording_window(self):
+        first = self.aired(SegmentKind.VOICE, self.now - 20, words="Expires first")
+        song = self.aired(SegmentKind.TRACK, self.now - 10)
+        self.store.attach_intro(song, first)
+        address = f"/replays/{'a' * 64}?ch=main"
+        start = self.now
+
+        def expire_intro(_db):
+            self.now = start + self.store.AUDIO_RETENTION_SECONDS - 15
+
+        def rewind(_db):
+            self.now = start
+
+        with self.during_artwork(expire_intro):
+            self.assertIsNone((await self.page(song))["story"])
+        with self.during_artwork(rewind):
+            self.assertIsNone((await self.page(song))["story"])
+        with self.during_artwork(expire_intro):
+            self.assertEqual((await self.client.get(address)).status, 404)
+        with self.during_artwork(rewind):
+            self.assertEqual((await self.client.get(address)).status, 404)
+
+    async def test_changed_catalogue_credits_cannot_inherit_an_old_cover_or_artist(self):
+        self.keep()
+        self.aired(SegmentKind.VOICE, self.now - 20, words="Still public")
+        song = self.aired(SegmentKind.TRACK, self.now - 10)
+
+        def replace(db):
+            db.execute("UPDATE tracks SET title='Replacement' WHERE id=?", (VIDEO,))
+
+        with self.during_artwork(replace):
+            page = await self.page(song)
+        self.assertEqual((page["title"], page["cover"], page["artist"]), ("Town Called Malice", None, None))
+        self.store.db.execute("UPDATE tracks SET title='Town Called Malice' WHERE id=?", (VIDEO,))
+        with self.during_artwork(replace):
+            response = await self.client.get(f"/replays/{'a' * 64}?ch=main")
+        marker = (await response.json())["items"][1]
+        self.assertEqual((marker["id"], marker["track"]), (song, None))
+        self.assertNotIn("cover", marker)
+
     async def test_a_listener_reads_only_what_is_kept(self):
         song = self.aired(SegmentKind.TRACK, self.now - 10)
         with mock.patch.object(song_sources._NO_REDIRECT_OPENER, "open") as opened:

@@ -134,8 +134,9 @@ async function checkScheduleReturn(page) {
 }
 
 async function scenario(origin, mobile, journey, route) {
-  const size = mobile ? 'phone' : 'desktop'
-  const viewport = mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 }
+  const size = mobile === 'compact' ? 'compact' : mobile ? 'phone' : 'desktop'
+  const viewport = mobile === 'compact' ? {width:320,height:720} : mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 }
+  mobile = Boolean(mobile)
   const deviceScaleFactor = journey === 'design-near-twice' ? 2 : 1
   // Firefox takes the touch viewport directly, without mobile meta-viewport emulation.
   const context = await browser.newContext({ viewport, screen: viewport, hasTouch: mobile, isMobile: mobile && engine !== firefox,
@@ -206,6 +207,7 @@ async function scenario(origin, mobile, journey, route) {
       const items = ['alpha', 'beta', 'gamma', 'delta', 'epsilon', 'zeta', 'eta', 'theta', 'iota'].map((repo, i) => ({
         number: 12, title: repo + ' 프로젝트에서 같은 번호로 열린 이슈의 상태와 상세 링크 확인하기',
         html_url: 'https://github.com/example/' + repo + '/issues/12',
+        ...(i === 2 ? { user: { login: 'example', avatar_url: 'https://avatars.githubusercontent.com/u/10?v=4' } } : {}),
         body: repo + '의 검토 내용', state: i === 1 ? 'closed' : 'open',
       }))
       await page.route(url => url.origin === origin && url.pathname === '/api/v1/keepers/dawn/chat/history/page', route => {
@@ -256,6 +258,57 @@ async function scenario(origin, mobile, journey, route) {
       console.info(label, 'chat tools', (await page.getByTestId('chat-tool-card').first().innerText()).slice(0,210))
       await scan.waitFor()
       assert.equal(await rows.count(), 8)
+      if (mobile) {
+        const title = toggle('alpha').locator('.cr-scan-title')
+        const hit = async () => {
+          await title.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
+          await page.evaluate(() => document.fonts.ready)
+          return title.evaluate(el => {
+            const bounds = el.getBoundingClientRect()
+            const range = document.createRange()
+            range.selectNodeContents(el.firstElementChild)
+            const text = range.getClientRects()[0]
+            let other = 0, misplaced = null
+            const own = el.closest('button')
+            const y = Math.ceil(Math.max(text.top,bounds.top)) + 1
+            for (let x = Math.floor(Math.min(text.right,bounds.right))-2; x > Math.max(text.left,bounds.left); x--) {
+              const found = document.elementFromPoint(x,y)?.closest('button')
+              if (found !== own) {
+                other++
+                if (!misplaced) misplaced = {x, y, button:found?.className}
+              }
+            }
+            return {other, misplaced, sample:{x: Math.floor(Math.min(text.right,bounds.right))-2,y}}
+          })
+        }
+        // Recreate only the previous mobile grid positions, then remove them.
+        const old = await page.addStyleTag({content: `
+          .ap-shell[data-mobile=true] .cr-scan-toggle {grid-column:1 / -1}
+          .ap-shell[data-mobile=true] .cr-scan-row :is(.cr-status-pill,.cr-scan-person) {grid-row:1;z-index:1}
+          .ap-shell[data-mobile=true] .cr-scan-row :is(.cr-status-pill,.cr-scan-person) {min-width:auto}
+        `})
+        const before = await hit()
+        if (before.misplaced) {
+          await page.touchscreen.tap(before.misplaced.x, before.misplaced.y)
+          const action = await page.evaluate(() => ({
+            disclosure: !!document.querySelector('.cr-scan-detail'),
+            filter: !!document.querySelector('.cr-scan-filter'),
+          }))
+          console.info('Previous grid touch', label, JSON.stringify({before,action}))
+          if (action.filter) await press(page.getByRole('button', {name:'필터 해제',exact:true}))
+          if (action.disclosure) await press(toggle('alpha'))
+        } else console.info('Previous grid hit', label, JSON.stringify(before))
+        await old.evaluate(el=>el.remove())
+        const after = await hit()
+        console.info('Product grid hit',label, JSON.stringify(after))
+        assert.equal(after.other,0)
+        await page.touchscreen.tap(after.sample.x, after.sample.y)
+        await detail.waitFor()
+        assert.equal(await detail.getAttribute('href'), items[0].html_url)
+        assert.equal(await page.locator('.cr-scan-filter').count(), 0)
+        await press(toggle('alpha'))
+        await detail.waitFor({ state: 'detached' })
+      }
       const more = page.getByRole('button', { name: '나머지 1건 보기' })
       await press(more)
       await toggle('iota').waitFor()
@@ -448,7 +501,7 @@ try {
   console.info('Theme browser', runtime)
   await writeFile(join(directory, 'browser.json'), JSON.stringify(runtime, null, 2))
   for (const journey of ['issue-light', 'issue-dark']) {
-    for (const mobile of journey === 'flows' ? [false] : [false, true]) {
+    for (const mobile of [false, true, 'compact']) {
       try {
         if (journey === 'routes') {
           const size = mobile ? 'phone' : 'desktop'

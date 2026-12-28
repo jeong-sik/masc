@@ -2,11 +2,12 @@ import { resetAuthStateForTests } from '../core/auth'
 import { resetObserverStateForTests } from '../core/observer'
 import { resourceCache } from '../core/resource-cache'
 import { resetPortraitCacheForTests } from '../lib/portrait-cache'
+import { ROUTE } from '../routes/paths'
 import { resetRouterForTests } from '../routes/router'
 import { resetShellStateForTests } from '../shell/shell-state'
 import { makeSignedInSession, type SignedInSession } from './auth-session'
 
-export function resetPersonalKeeperPage(path = '/keepers?scope=personal') {
+export function resetPersonalKeeperPage(path = `${ROUTE.keepers}?scope=personal`) {
   resetAuthStateForTests()
   resetObserverStateForTests()
   resetPortraitCacheForTests()

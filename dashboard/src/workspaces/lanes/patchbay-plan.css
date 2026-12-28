@@ -86,6 +86,10 @@
   min-width: 0;
 }
 
+.pb-plan-fields details[open] {
+  scroll-margin-block: var(--sp-1);
+}
+
 .pb-plan-sheet summary {
   cursor: pointer;
 }

@@ -108,17 +108,21 @@ async function fixtures(page, origin) {
 
 // A long identifier must be readable in both the open disclosure and the
 // history. Count text lines inside the scrollport, excluding either scrollbar.
-function identifierInView(code) {
-  const body = code.closest('.pb-plan-body')
+function planTextInView(element) {
+  const body = element.closest('.pb-plan-body')
   const pane = body.getBoundingClientRect()
   const left = pane.left + body.clientLeft
   const top = pane.top + body.clientTop
   const range = document.createRange()
-  range.selectNodeContents(code)
+  range.selectNodeContents(element)
   const lines = Array.from(range.getClientRects())
-  return lines.length > 0 && body.scrollLeft === 0 && lines.every(line =>
+  const inside = lines.length > 0 && body.scrollLeft === 0 && lines.every(line =>
     line.left >= left && line.right <= left + body.clientWidth &&
     line.top >= top && line.bottom <= top + body.clientHeight)
+  return inside && {
+    lines: lines.length, top: body.scrollTop,
+    below: top + body.clientHeight - Math.max(...lines.map(line => line.bottom)),
+  }
 }
 
 async function measure(page, action, name, capture) {
@@ -232,13 +236,26 @@ export async function checkPatchPlan({ page, origin, mobile, capture }) {
   await shot('request', submit)
   const details = sheet.locator('details.pb-plan-note')
   const reveal = details.locator('summary')
-  await reveal.click()
+  if (mobile) await reveal.tap()
+  else await reveal.click()
   const fullId = details.locator('code')
   await fullId.waitFor()
-  await fullId.scrollIntoViewIfNeeded()
+  // The disclosure must reveal its own last line. A test-driven scroll
+  // would mask a summary pinned immediately above the footer.
+  const expanded = await fullId.elementHandle()
+  try {
+    const shown = await page.waitForFunction(planTextInView, expanded)
+    await shown.dispose()
+  } finally {
+    await expanded.dispose()
+  }
   assert.equal(await fullId.textContent(), runtime)
   await shot('runtime', submit)
-  assert(await fullId.evaluate(identifierInView), 'Show the full runtime ID when expanded')
+  const title = await reveal.evaluate(planTextInView)
+  const identifier = await fullId.evaluate(planTextInView)
+  console.info('Plan disclosure', name, JSON.stringify({ title, identifier }))
+  assert(title, 'Keep the summary in reach when the identifier opens')
+  assert(identifier, 'Show the full runtime ID when expanded')
   await reveal.click()
   await fullId.waitFor({ state: 'hidden' })
   assert.equal(await account.inputValue(), runtime)
@@ -297,7 +314,7 @@ export async function checkPatchPlan({ page, origin, mobile, capture }) {
   assert.deepEqual(address, { copied: first.fromJack, port, lines: 1 })
   const historyId = sheet.locator('.pb-plan-history').getByText(runtime, { exact: true })
   await historyId.scrollIntoViewIfNeeded()
-  assert(await historyId.evaluate(identifierInView), 'Read the complete runtime ID in history without horizontal scrolling')
+  assert(await historyId.evaluate(planTextInView), 'Read the complete runtime ID in history without horizontal scrolling')
   await capture(page, name + 'history-runtime')
   await earlier.click()
   await changes.getByText(first.toJack, { exact: false }).waitFor()

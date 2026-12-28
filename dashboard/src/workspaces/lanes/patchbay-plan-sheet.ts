@@ -360,7 +360,10 @@ function PlanSheet(props: SheetProps) {
                       </select>
                     </label>
                     ${runtime && html`
-                      <details className="pb-plan-note">
+                      <details className="pb-plan-note" onToggle=${({ currentTarget }: SyntheticEvent<HTMLDetailsElement>) => {
+                        // Only the summary was in view before the identifier wrapped.
+                        if (currentTarget.open) currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+                      }}>
                         <summary>선택한 런타임 ID 확인</summary>
                         <code>${runtime.id}</code>
                       </details>

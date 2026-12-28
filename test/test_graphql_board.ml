@@ -1420,13 +1420,14 @@ let preview_recipients =
 let test_confirming_direct_readers () =
   with_board_workspace @@ fun ~base_path ~config ->
   let open Yojson.Safe.Util in
+  let targets row = rows "targets" row |> List.map to_string in
   let writer = member_reader "user-board-1" in
   let preview =
     ask ~config ~board_reader:writer preview_recipients "boardDirectRecipients"
   in
   let expected = ["alice"; "bob"] in
   Alcotest.(check (list string)) "both the title and the body"
-    expected (texts "targets" preview);
+    expected (targets preview);
   let submit targets =
     write ~config "createDirectBoardPost"
       (Printf.sprintf
@@ -1460,7 +1461,7 @@ let test_confirming_direct_readers () =
       Alcotest.(check (triple string string string)) "same author, visibility and hearth"
         ("user-board-1", "DIRECT", "ops") (text "author" post, text "visibility" post, text "hearth" post);
       Alcotest.(check (list string)) "confirmed targets persisted"
-        expected (texts "targets" (member "audience" post));
+        expected (targets (member "audience" post));
       Alcotest.(check (list string)) "the post is in this feed" [id] (feed reader))
     [writer; member_reader "alice"; owner];
   let outside = member_reader "carol" in

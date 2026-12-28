@@ -90,4 +90,10 @@ val create :
 
 val current_endpoint : t -> Http_client.endpoint
 
+val with_sender :
+  t -> epoch:Epoch.t -> sender:Http_client.endpoint ->
+  (Http_client.endpoint -> 'a) -> 'a option
+(** Resume a suspended send only on its original connection and credential.
+    A credential can change before the store receives the new identity. *)
+
 val fork_safe : t -> (unit -> unit) -> unit

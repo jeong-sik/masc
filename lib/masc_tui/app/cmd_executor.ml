@@ -24,6 +24,12 @@ let inspector_fetch_path ~(probe : Probe.observation) ~term_program ~in_tmux
 
 let remove_midi_temp_quietly path =
   try Sys.remove path with Sys_error _ -> ()
+
+let upload_for_sender t ~epoch ~sender upload =
+  match Executor_state.with_sender t ~epoch ~sender upload with
+  | None -> Error "The chat account or connection changed before upload"
+  | Some result -> Result.map_error Http_client.http_error_to_string result
+
 let execute t = function
   | Cmd.Http_get { epoch; req } -> Cmd_reads.execute_get t ~epoch req
   | Cmd.Http_post { epoch; req } -> Cmd_writes.execute_post t ~epoch req
@@ -280,19 +286,17 @@ let execute t = function
                              };
                        })))
   | Cmd.Upload_attachment_file { epoch; target; path } ->
+      let sender = Executor_state.current_endpoint t in
       Executor_state.fork_safe t (fun () ->
-          let ep = Executor_state.current_endpoint t in
           let fname = Some (Filename.basename path) in
           let res =
-            match
-              Http_client.upload_attachment_file ~io:t.Executor_state.io ~clock:t.Executor_state.clock ~path ep
-            with
-            | Ok att -> Ok att
-            | Error err -> Error (Http_client.http_error_to_string err)
+            upload_for_sender t ~epoch ~sender (fun ep ->
+              Http_client.upload_attachment_file ~io:t.Executor_state.io ~clock:t.Executor_state.clock ~path ep)
           in
           Ui_bus.publish_stream_receipt t.Executor_state.bus
             (Msg.Attachment_uploaded { epoch; target; filename = fname; result = res }))
   | Cmd.Paste_clipboard_image { epoch; target } ->
+      let sender = Executor_state.current_endpoint t in
       Executor_state.fork_safe t (fun () ->
           let res =
             match
@@ -301,14 +305,10 @@ let execute t = function
             with
             | None -> Error "clipboard read cancelled"
             | Some (Error err) -> Error (Clipboard.error_to_string err)
-            | Some (Ok bytes) -> (
-                let ep = Executor_state.current_endpoint t in
-                match
+            | Some (Ok bytes) ->
+                upload_for_sender t ~epoch ~sender (fun ep ->
                   Http_client.upload_attachment ~io:t.Executor_state.io ~clock:t.Executor_state.clock
-                    ~filename:"clipboard.png" ~bytes ep
-                with
-                | Ok att -> Ok att
-                | Error err -> Error (Http_client.http_error_to_string err))
+                    ~filename:"clipboard.png" ~bytes ep)
           in
           Ui_bus.publish_stream_receipt t.Executor_state.bus
             (Msg.Attachment_uploaded

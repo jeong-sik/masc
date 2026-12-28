@@ -172,6 +172,13 @@ let create ~sw ~io ~worker ~clock ~cli ~bus ?credential ?bearer_token
 
 let current_endpoint t = Account_connection.endpoint t.account
 
+let with_sender t ~epoch ~sender send =
+  if not (Atomic.get t.closed)
+     && Epoch.equal (Atomic.get t.stream_epoch) epoch
+     && current_endpoint t = sender
+  then Some (send sender)
+  else None
+
 let fork_safe t fn =
   if Atomic.get t.closed then ()
   else begin

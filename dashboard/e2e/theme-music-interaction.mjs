@@ -17,6 +17,53 @@ function project(title = 'Track scroll') {
 // Compare a real pointer's dispatch and two frame callbacks in the same
 // browser. Durations are diagnostic. Count replaced staff pages and lane
 // repaints separately so slow or busy CI hosts don't decide correctness.
+// Temporary CI measurements for the main Studio selection fixture.
+async function profilePicks(page) {
+  const { SourceMap } = await import('node:module')
+  const { readFileSync, existsSync } = await import('node:fs')
+  const maps = new Map()
+  const session = await page.context().newCDPSession(page)
+  await session.send('Profiler.enable')
+  await session.send('Profiler.setSamplingInterval', { interval: 200 })
+  await session.send('Performance.enable')
+  const metrics = async () => new Map((await session.send('Performance.getMetrics')).metrics.map(m => [m.name, m.value]))
+  let before
+  function location(frame) {
+    const { url, functionName, lineNumber, columnNumber } = frame
+    if (!url) return functionName || 'unknown'
+    const source = url.split('/').at(-1).split('?')[0]
+    if (!maps.has(source)) {
+      const path = join(process.cwd(), '../assets/dashboard/assets', source + '.map')
+      maps.set(source, existsSync(path) ? new SourceMap(JSON.parse(readFileSync(path, 'utf8'))) : null)
+    }
+    const entry = maps.get(source)?.findEntry(lineNumber, columnNumber)
+    return entry?.originalSource ? entry.originalSource.split('/').at(-1) + ':' + (entry.originalLine + 1)
+      : source.slice(-21) + ':' + lineNumber + ':' + functionName
+  }
+  return {
+    async start() {
+      before = await metrics()
+      await session.send('Profiler.start')
+    },
+    async end(label) {
+      const { profile } = await session.send('Profiler.stop')
+      const after = await metrics()
+      const counts = Object.create(null)
+      const add = (name, value) => { counts[name] = (counts[name] || 0) + value }
+      const walk = (id, caller) => {
+        const node = profile.nodes[id - 1]
+        const here = location(node.callFrame)
+        if (node.hitCount) add(here + ' from ' + caller, node.hitCount)
+        for (const i of node.children || []) walk(i, here)
+      }
+      if (profile.nodes.every((n, i) => n.id === i + 1)) walk(1, '')
+      const elapsed = Object.fromEntries(['LayoutCount','RecalcStyleCount','ScriptDuration','LayoutDuration','RecalcStyleDuration','TaskDuration','JSHeapUsedSize'].map(k => [k, after.get(k) - before.get(k)]))
+      const rows = Object.entries(counts).sort((a,b) => b[1] - a[1]).slice(0,26)
+      console.info('MUSIC_PROFILE_' + label, JSON.stringify({ elapsed, rows }))
+    },
+    async close() { await session.detach() },
+  }
+}
 async function sample(app, click) {
   const pending = await app.evaluateHandle(root => {
     const source = root.querySelector('[data-el=score]')
@@ -32,8 +79,21 @@ async function sample(app, click) {
       const clear = ctx.clearRect
       ctx.clearRect = function (...args) { frames.lanes++; return clear.apply(this, args) }
     }
+    const writes = Object.create(null)
+    const changes = new MutationObserver(records => {
+      for (const record of records) {
+        const el = record.target.nodeType === 1 ? record.target : record.target.parentElement
+        const key = el?.getAttribute('data-el') || el?.getAttribute('data-tool') || el?.getAttribute('data-compose') ||
+          String(el?.getAttribute('class') || el?.nodeName).split(' ')[0]
+        const name = key + '/' + (record.attributeName || record.type)
+        writes[name] = (writes[name] || 0) + 1
+      }
+    })
     let start
-    const begin = () => { start = performance.now() }
+    const begin = () => {
+      changes.observe(root, {attributes:true, childList:true, characterData:true, subtree:true})
+      start = performance.now()
+    }
     const end = () => {
       frames.event = performance.now() - start
     }
@@ -44,7 +104,8 @@ async function sample(app, click) {
       root.removeEventListener('pointerdown', begin, true)
       root.removeEventListener('click', end)
       for (const ctx of contexts) delete ctx.clearRect
-      resolve({ ...frames, frames: performance.now() - start })
+      changes.disconnect()
+      resolve({ ...frames, frames: performance.now() - start, writes: Object.entries(writes).sort((a,b) => b[1]-a[1]).slice(0,14) })
     })))
   })
   try {
@@ -82,8 +143,11 @@ export async function checkInteraction(page, app, directory) {
   assert.equal(position.afterTrack, position.down[0])
   const lane = lanes.last()
   const width = (await lane.boundingBox()).width
+  const cpu = await profilePicks(page)
+  await cpu.start()
   for (const fraction of [0.08, 0.22, 0.42])
     meter.push(await sample(app, () => lane.click({ position: { x: width * fraction, y: 16 } })))
+  await cpu.end('LANES')
   await app.screenshot({ path: join(directory, 'desktop-music-scroll.png') })
   const height = () => source.evaluate(element => element.clientHeight)
   const initial = await height()
@@ -116,6 +180,7 @@ export async function checkInteraction(page, app, directory) {
   await paper.press('Home')
   const notes = paper.locator('[data-part=staff][data-note-id]')
   const clicks = []
+  await cpu.start()
   for (const index of [0, 1, 2, 3, 0]) {
     const note = notes.nth(index)
     const id = await note.getAttribute('data-note-id')
@@ -123,6 +188,8 @@ export async function checkInteraction(page, app, directory) {
     assert.equal(await el('paper').locator('[data-part=staff].is-picked').first().getAttribute('data-note-id'), id)
   }
   await page.keyboard.press('Escape')
+  await cpu.end('NOTES')
+  await cpu.close()
   position.afterEscape = {
     notes: await el('paper').locator('.is-picked').count(),
     range: await el('paper').locator('[data-bar].is-selected').count(),

@@ -1,5 +1,8 @@
 import { busyPitches, stepPortProblem } from './note-edits.mjs'
 import { customScale, minorModes } from './scale-formula.mjs'
+import { chordFormula, chordSuffixes } from './chord-formula.mjs'
+
+export { chordSuffixes }
 
 // The package, the Studio command and the standalone Dashboard all read the
 // same choices. Spell by scale degree so that, for instance, F major has Bb.
@@ -56,40 +59,40 @@ for (const name of ['harmonic minor', 'melodic minor']) {
 }
 export const scaleNames = [...scales.keys()]
 
-const chords = new Map([
-  ['', '1 3 5'], ['m', '1 b3 5'], ['maj7', '1 3 5 7'], ['m7', '1 b3 5 b7'], ['7', '1 3 5 b7'],
-  ['sus2', '1 2 5'], ['sus4', '1 4 5'], ['7sus4', '1 4 5 b7'], ['dim', '1 b3 b5'], ['aug', '1 3 #5'],
-  ['dim7', '1 b3 b5 bb7'], ['m7b5', '1 b3 b5 b7'], ['mMaj7', '1 b3 5 7'],
-  ['6', '1 3 5 6'], ['m6', '1 b3 5 6'], ['add9', '1 3 5 2'], ['madd9', '1 b3 5 2'],
-  ['9', '1 3 5 b7 2'], ['m9', '1 b3 5 b7 2'], ['maj9', '1 3 5 7 2'],
-  ['11', '1 3 5 b7 2 4'], ['m11', '1 b3 5 b7 2 4'], ['13', '1 3 5 b7 2 6'],
-  ['7b9', '1 3 5 b7 b2'], ['7#9', '1 3 5 b7 #2'], ['maj7#11', '1 3 5 7 #4'],
-  ['7#11', '1 3 5 b7 #4'], ['7b5', '1 3 b5 b7'], ['7#5', '1 3 #5 b7'], ['5', '1 5'],
-].map(([name, formula]) => [name, shape(formula)]))
-export const chordSuffixes = [...chords.keys()]
-const chordSymbols = new Map(tonics.flatMap(tonic =>
-  [...chords].map(([name, intervals]) => [tonic + name, { tonic, intervals }])))
+const chords = new Map(chordSuffixes.map(suffix => [suffix,
+  chordFormula('C' + suffix).tones.map(key => degrees.get(key))]))
 
-// GP diagrams may have arbitrary names. Leave an unfamiliar label intact
-// for the musician without interpreting it as a different chord.
-export function chordNamed(symbol) {
-  if (typeof symbol !== 'string') return null
-  const [name, bass, extra] = symbol.split('/')
-  const found = chordSymbols.get(name)
-  if (!found || extra !== undefined || bass !== undefined && !tones.has(bass)) return null
-  let notes = spell(found.tonic, found.intervals)
+// GP diagrams can have free names. Only the parsed formula may supply
+// the notes, the editable degrees and the actual (possibly separate) bass.
+function definition(symbol) {
+  const parts = chordFormula(symbol)
+  if (!parts) return null
+  const { tonic, quality, name, alterations, bass } = parts
+  const intervals = alterations.size ? parts.tones.map(key => degrees.get(key)) : chords.get(quality)
+  const notes = spell(tonic, intervals)
+  if (new Set(notes.map(tone => tone.pc)).size !== notes.length) return null
+  const core = { symbol: name, tonic, bass: tonic, notes }
+  let sounding = notes
   if (bass) {
     const { pitch, delta } = tones.get(bass)
-    notes = [{ name: bass, pc: pitch, delta }, ...notes.filter(tone => tone.pc !== pitch)]
+    sounding = [{ name: bass, pc: pitch, delta }, ...notes.filter(tone => tone.pc !== pitch)]
   }
-  return { symbol, tonic: found.tonic, bass: bass ?? found.tonic, notes }
+  return { parts, core, chord: { symbol, tonic, bass: bass ?? tonic, notes: sounding } }
+}
+
+export function chordNamed(symbol) {
+  return definition(symbol)?.chord ?? null
+}
+
+export function readChordDefinition(symbol) {
+  if (typeof symbol !== 'string') throw new Error('코드 이름을 입력하거나 비워 두세요.')
+  const found = definition(symbol)
+  if (!found) throw new Error('코드 기호와 겹친 음을 확인하세요. C6/9, G/B, C7(b9,#11)처럼 입력하세요.')
+  return found
 }
 
 export function readChord(symbol) {
-  if (typeof symbol !== 'string') throw new Error('코드 이름을 입력하거나 비워 두세요.')
-  const chord = chordNamed(symbol)
-  if (!chord) throw new Error('코드 기호를 확인하세요. 예를 들어 Cmaj7, F#m7, G/B를 쓸 수 있어요.')
-  return chord
+  return readChordDefinition(symbol).chord
 }
 
 export function checkedHarmony({ tonic, scale, chord, label }) {

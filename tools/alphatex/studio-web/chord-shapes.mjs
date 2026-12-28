@@ -1,4 +1,4 @@
-import { chordIn, fretsOf, hearingAt, readChord, tonics } from './harmony.mjs'
+import { chordIn, fretsOf, hearingAt, readChordDefinition, tonics } from './harmony.mjs'
 
 const octave = 12
 const handWidth = 4
@@ -9,12 +9,12 @@ const byFret = (a, b) => a.fret - b.fret || byString(a, b)
 const bit = note => 1 << tone(note)
 
 export function chordRequest(symbol, omit = new Set()) {
-  const bass = readChord(symbol).notes[0]
-  const chord = readChord(symbol.split('/')[0])
+  const { parts, core: chord, chord: played } = readChordDefinition(symbol)
+  const bass = played.notes[0]
   const missing = chord.notes.filter(n => n.pc !== bass.pc && omit.has(n.pc))
   const tones = chord.notes.filter(n => !missing.includes(n))
   if (!tones.some(n => n.pc === bass.pc)) tones.push(bass)
-  return { symbol, chord, tones, missing, bass }
+  return { symbol, chord, tones, missing, bass, parts }
 }
 
 // A lower fret, including an open string, breaks a barre. A higher

@@ -46,6 +46,25 @@ function open(update = {}) {
   return { host, state, preview, previewChord, insertChord }
 }
 
+it('keeps 6/9 intact when choosing the bass and adjusting the ninth', () => {
+  const { previewChord, insertChord } = open()
+  submit('C6/9')
+  expect(control('quality').value).toBe('6/9')
+  select('bass', 'E')
+  expect(control('symbol').value).toBe('C6/9/E')
+  const ninth = control('degrees').querySelector('[data-chord-degree="9"]')
+  ninth.value = 'b'
+  ninth.dispatchEvent(new Event('change'))
+  expect(control('symbol').value).toBe('C6/9(b9)/E')
+  ninth.value = 'base'
+  ninth.dispatchEvent(new Event('change'))
+  control('play').click()
+  const [{ notes }] = previewChord.mock.calls.at(-1)
+  expect(Math.min(...notes.map(n => n.pitch)) % 12).toBe(4)
+  expect(new Set(notes.map(n => n.pitch % 12))).toEqual(new Set([0, 4, 7, 9, 2]))
+  expect(insertChord).not.toHaveBeenCalled()
+})
+
 it('auditions the chosen inversion, then submits the exact string layout at the entry cursor', () => {
   const { previewChord, insertChord } = open()
   input('velocity').value = '82'

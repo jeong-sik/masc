@@ -1,4 +1,5 @@
 import { chordBoard } from './chord-board.mjs'
+import { degreeFields } from './chord-degree-fields.mjs'
 import { chordRequest, chordShapes, fretSequence, inspectShape } from './chord-shapes.mjs'
 import { chordSuffixes, readChord, tonics } from './harmony.mjs'
 import { pitchName } from './piano-roll.mjs'
@@ -20,6 +21,7 @@ function controls(host) {
       <label>코드 이름<input data-gp-chord="name" placeholder="Dm7 또는 G/B" autocomplete="off"></label>
       <label hidden>읽지 못한 운지 교체 허용<input type="checkbox" data-gp-chord="replace"></label>
       <button type="button" data-gp-chord="search">운지 찾기</button>
+      <button type="button" data-gp-chord="preview" disabled>운지 듣기</button>
       <button type="button" class="ms-primary" data-gp-chord="save">이 박에 적용</button>
       <button type="button" data-gp-chord="remove">이 박에서 지우기</button>
       <p>연주할 음표는 그대로 두고 기호만 바꿉니다.</p>
@@ -30,6 +32,7 @@ function controls(host) {
       <label>근음<select data-gp-chord="root"></select></label>
       <label>종류<select data-gp-chord="quality"></select></label>
       <label>베이스<select data-gp-chord="bass"></select></label>
+      <details data-gp-chord="degrees"></details>
       <div class="ms-gp-flags" data-gp-chord="tones" role="group" aria-label="포함할 구성음"></div>
       <div class="ms-gp-chord-checks">
         <label><input type="checkbox" data-gp-chord="open" checked>개방현</label>
@@ -106,6 +109,10 @@ function diagramEditor(ui, instrument, beat, initial) {
     ui.name.value = symbol
     syncName()
   }
+  const showDegrees = degreeFields(ui.degrees, name => run(() => {
+    setName(name + (ui.bass.selectedIndex > 0 ? '/' + ui.bass.value : ''))
+    find()
+  }))
 
   function syncName() {
     missing.clear()
@@ -118,7 +125,8 @@ function diagramEditor(ui, instrument, beat, initial) {
       catch (error) { say(error.message + ' 자유 이름도 그대로 저장할 수 있습니다.') }
     }
     ui.root.value = request?.chord.tonic ?? ''
-    ui.quality.value = request ? request.chord.symbol.slice(request.chord.tonic.length) : ''
+    ui.quality.value = request?.parts.quality ?? ''
+    showDegrees(request?.parts)
     ui.bass.disabled = ui.quality.disabled = !request
     if (request) setupBass(ui.bass, request)
     else ui.bass.replaceChildren()
@@ -138,7 +146,8 @@ function diagramEditor(ui, instrument, beat, initial) {
     request = chordRequest(ui.name.value.trim(), missing)
     setupBass(ui.bass, request)
     ui.root.value = request.chord.tonic
-    ui.quality.value = request.chord.symbol.slice(request.chord.tonic.length)
+    ui.quality.value = request.parts.quality
+    showDegrees(request.parts)
     ui.bass.disabled = ui.quality.disabled = false
     ui.tones.replaceChildren(...request.chord.notes.map(n => {
       const control = document.createElement('button')
@@ -205,6 +214,7 @@ function diagramEditor(ui, instrument, beat, initial) {
 
   function draw() {
     const { notes, symbol, bass, omitted } = shape
+    ui.preview.disabled = !notes.length
     const first = ui.first.valueAsNumber
     let groups = []
     ui.save.disabled = !ready(ui)
@@ -244,7 +254,8 @@ function diagramEditor(ui, instrument, beat, initial) {
   }
   ui.quality.onchange = ui.root.onchange = ui.bass.onchange = event => run(() => {
     const slash = event.target === ui.bass && ui.bass.selectedIndex > 0 ? '/' + ui.bass.value : ''
-    setName(ui.root.value ? ui.root.value + ui.quality.value + slash : '')
+    const core = event.target === ui.bass ? request.chord.symbol : ui.root.value + ui.quality.value
+    setName(ui.root.value ? core + slash : '')
     if (request) find()
   })
   ui.search.onclick = ui.open.onchange = ui.double.onchange = () => run(find)
@@ -277,6 +288,7 @@ function diagramEditor(ui, instrument, beat, initial) {
   const visibility = () => ({ showName: ui.showName.checked, showDiagram: ui.showDiagram.checked,
     showFingering: ui.showFingering.checked })
   return {
+    pitches: () => shape.notes.map(n => n.pitch),
     value: () => shape.notes.length
       ? { strings: strings(), fingers: [...fingers], firstFret: ui.first.valueAsNumber, ...visibility() } : {},
     read: () => ({
@@ -346,8 +358,11 @@ export function chordTools(context) {
     ui.replace.parentElement.hidden = !beat.chord?.strings.length
   }
   ui.find.hidden = ui.diagram.hidden = ui.search.hidden = !instrument
-  if (instrument) diagram = diagramEditor(ui, instrument, beat, initial)
-  else {
+  ui.preview.hidden = !instrument || !context.previewVoicing
+  if (instrument) {
+    diagram = diagramEditor(ui, instrument, beat, initial)
+    ui.preview.onclick = () => context.previewVoicing?.(diagram.pitches())
+  } else {
     ui.replace.onchange = ui.name.oninput = () => { ui.save.disabled = !ready(ui) }
     ui.name.oninput()
   }

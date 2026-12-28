@@ -3,7 +3,7 @@ import { checkedDiagram, checkWindow, diagramInstrument, fingerGroups, fretRows,
   notesFor, positionsOf, suggestedFingers } from './gp-chord-shape.mjs'
 import { chordFingers, chordItem } from './gp-chord.mjs'
 import { attr, children, one } from './gp-tree.mjs'
-import { hearingAt, readChord } from './harmony.mjs'
+import { hearingAt, readChordDefinition } from './harmony.mjs'
 
 const tone = pitch => hearingAt({ tensions: [] }, pitch)
 const lowest = notes => Math.min(...notes.map(note => note.pitch))
@@ -70,7 +70,7 @@ function sounding(notes, step) {
 // Use the actual strings, including omissions and a non-root bass. A new
 // shape may use another octave, but cannot invent or drop a pitch class.
 function refinger(instrument, name, { tones, bottom, count }) {
-  const request = { chord: readChord(name.split('/')[0]), missing: [], tones: [...tones.values()], bass: tone(bottom) }
+  const request = { chord: readChordDefinition(name).core, missing: [], tones: [...tones.values()], bass: tone(bottom) }
   const choices = chordShapes(instrument, request, { double: count > tones.size })
   const distance = shape => Math.abs(lowest(shape.notes) - bottom)
   const difference = shape => Math.abs(shape.notes.length - count)

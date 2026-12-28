@@ -59,6 +59,8 @@ export function fakeWorldLog(changes: readonly LoggedChange[] = [], now = '2026-
     now,
     /** The log's last change at the time of the read. */
     observedRev: Math.max(0, ...changes.map(({ seq }) => seq)),
+    /** The nullable GraphQL field is projected after selecting events by log time or revision. */
+    recordedAt: (change: LoggedChange): number | null => change.recordedAt,
     endTotal: null as number | null,
     missingEvidence: 0,
     retainedFromSeq: null as number | null,
@@ -99,7 +101,8 @@ export function fakeWorldLog(changes: readonly LoggedChange[] = [], now = '2026-
         retainedFromSeq: log.retainedFromSeq,
         changes: log.changes.filter(({ seq, recordedAt }) => start === null
           ? seq >= (fromRev ?? 0) && seq <= (toRev ?? log.observedRev)
-          : recordedAt >= start && recordedAt <= end),
+          : recordedAt >= start && recordedAt <= end)
+          .map(change => ({ ...change, recordedAt: log.recordedAt(change) })),
       }
     },
   }

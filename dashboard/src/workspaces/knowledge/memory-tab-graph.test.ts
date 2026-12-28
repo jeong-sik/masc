@@ -1666,19 +1666,23 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
   })
 
   it.each([
-    { endTotal: null, retrievalHeat: null, heat: '기록을 다 읽지 못함' },
-    { endTotal: 2, retrievalHeat: { hot: 4, warm: 3, cold: 2, neverRetrieved: 1, totalEvents: 16 }, heat: '4/3/2/1' },
+    { endTotal: null, retrievalHeat: null, heat: '기록을 다 읽지 못함', undated: true },
+    { endTotal: 2, retrievalHeat: { hot: 4, warm: 3, cold: 2, neverRetrieved: 1, totalEvents: 16 }, heat: '4/3/2/1', undated: false },
   ])('counts the World flow back from the end count $endTotal, and a brush over its bars filters the Temporal Diff', async ({
-    endTotal, retrievalHeat, heat,
+    endTotal, retrievalHeat, heat, undated,
   }) => {
+    const middle = claimChange({ seq: 2, at: '2026-12-01T10:20:00Z', kind: 'ADDED', claimId: 'wf-10', claim: 'Item at 10:20' })
+    const third = claimChange({ seq: 3, at: '2026-12-01T11:45:00Z', kind: 'ADDED', claimId: 'wf-11', claim: 'Third item' })
     const log = fakeWorldLog([
       claimChange({ seq: 1, at: '2026-12-01T09:10:00Z', kind: 'ADDED', claimId: 'wf-09', claim: 'Item at 09:10' }),
-      claimChange({ seq: 2, at: '2026-12-01T10:20:00Z', kind: 'ADDED', claimId: 'wf-10', claim: 'Item at 10:20' }),
-      claimChange({ seq: 3, at: '2026-12-01T11:45:00Z', kind: 'ADDED', claimId: 'wf-11', claim: 'Item at 11:45' }),
+      middle,
+      third,
       claimChange({ seq: 4, at: '2026-12-01T11:50:00Z', kind: 'RETRACTED', claimId: 'wf-08', claim: 'Item withdrawn at 11:50' }),
     ], '2026-12-02T08:00:00Z')
     log.endTotal = endTotal
     log.retrievalHeat = retrievalHeat
+    // Exercise a nullable wire date without changing the log's period selection.
+    if (undated) log.recordedAt = change => change.seq === third.seq ? null : change.recordedAt
     serveWorld(() => ({ claims: [
       { claimId: 'wf-1', claim: 'Claim A', supportingKeepers: ['atlas'], category: 'constraint' },
       { claimId: 'wf-2', claim: 'Claim B', stage: 'CONSOLIDATED', supportingKeepers: ['atlas'], category: 'fact' },
@@ -1698,7 +1702,13 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     const diffTab = [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
       .find((b) => b.textContent?.includes('바뀐 기억'))!
     diffTab.click()
-    await vi.waitFor(() => expect(container.querySelectorAll('[data-testid="memory-diff-entry"]')).toHaveLength(3))
+    const entries = () => [...container.querySelectorAll<HTMLDetailsElement>('[data-testid="memory-diff-entry"]')]
+    await vi.waitFor(() => expect(entries()).toHaveLength(3))
+    const entryFor = (claim: string) => entries().find(entry => within(entry).queryByText(claim, { selector: 'p' }))!
+    const selected = entryFor(middle.claim)
+    const last = entryFor(third.claim)
+    expect(last.querySelector('time') === null).toBe(undated)
+    last.open = true
     expect(container.querySelector('.wm-totals')?.textContent).toContain(heat)
 
     const over = container.querySelector<HTMLElement>('.u-over')!
@@ -1709,7 +1719,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
 
     // The legend reads the last bar until the pointer is on an earlier one.
     const readings = () => [...chart.querySelectorAll('.u-legend .u-value')].slice(1).map((value) => value.textContent)
-    expect(readings()).toEqual(endTotal === null ? ['1', '-1'] : ['1', '-1', '2'])
+    expect(readings()).toEqual(endTotal === null ? ['0', '-1'] : ['1', '-1', '2'])
     over.dispatchEvent(new MouseEvent('mouseenter', { clientX: 1, clientY: 20, bubbles: true }))
     over.dispatchEvent(new MouseEvent('mousemove', { clientX: 1, clientY: 20, bubbles: true }))
     expect(readings()).toEqual(endTotal === null ? ['1', '0'] : ['1', '0', '1'])
@@ -1723,17 +1733,22 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
       document.dispatchEvent(new MouseEvent('mouseup', { button: 0, clientX: x2, clientY: 20, bubbles: true }))
     }
 
-    // 1) Full-chart drag across [09:00, 11:00] retains ALL 3 items (including 11:45 in the last bucket)
+    // A full-width selection keeps all three additions even when one has no bar.
     dragFraction(0, 1)
     await vi.waitFor(() => expect(container.querySelector('[data-testid="uplot-brush-active"]')).not.toBeNull())
-    expect(container.querySelectorAll('[data-testid="memory-diff-entry"]')).toHaveLength(3)
+    expect(entries()).toHaveLength(3)
     // Unfiltered World Graph MUST NOT show '차트 시간 범위 필터 적용 중' banner
     expect(container.querySelector('[data-testid="world-mg-shell"] [data-testid="mg-brush-banner"]')).toBeNull()
 
-    // 2) Tight drag around the middle 10:00 point (~09:50..10:10) keeps ONLY the 10:20 item
+    // A narrow selection keeps the middle bar and any change the chart cannot place.
     dragFraction(0.42, 0.58)
-    await vi.waitFor(() => expect(container.querySelectorAll('[data-testid="memory-diff-entry"]')).toHaveLength(1))
-    expect(container.querySelector('[data-testid="memory-diff-entry"]')?.textContent).toContain('Item at 10:20')
+    await vi.waitFor(() => expect(entries()).toHaveLength(undated ? 2 : 1))
+    expect(selected.isConnected).toBe(true)
+    expect(last.isConnected).toBe(undated)
+    if (undated) expect(last.open).toBe(true)
     expect(container.querySelector('[data-testid="world-mg-shell"] [data-testid="mg-brush-banner"]')).toBeNull()
+    fireEvent.click(within(container).getByRole('button', { name: '필터 해제' }))
+    await vi.waitFor(() => expect(entries()).toHaveLength(3))
+    expect(log.faults).toEqual([])
   })
 })

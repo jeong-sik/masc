@@ -1229,12 +1229,20 @@ let test_world_timestamps () = with_base @@ fun base_path ->
 
 let test_world_unrepresentable_time () = with_base @@ fun base_path ->
   let a = publish ~base_path 101. "first" in
-  change_history_fixture ~base_path "UPDATE world_change_log SET recorded_at=1e999";
+  let b = publish ~base_path 102. "second" in
+  change_history_fixture ~base_path
+    (Printf.sprintf "UPDATE world_change_log SET recorded_at=1e999 WHERE seq=%d" a.updated_seq);
   let diff = world_changes ~base_path (world_range a.updated_seq a.updated_seq) in
   check_endpoint "no date" None diff;
   Alcotest.(check int) "undated fact remains readable" 1 (claims_changed Added diff);
   Alcotest.(check (list (option (float 0.)))) "an endless time is no time" [ None ]
-    (change_dates diff)
+    (change_dates diff);
+  let both = world_changes ~base_path (world_range a.updated_seq b.updated_seq) in
+  Alcotest.(check (list (option (float 0.)))) "a revision range keeps both changes"
+    [ None; Some 102. ] (change_dates both);
+  let period = world_changes ~base_path ~now:103. (Range_window Window_24h) in
+  Alcotest.(check (list (option (float 0.)))) "a time window selects only the dated change"
+    [ Some 102. ] (change_dates period)
 
 let () = Alcotest.run "workspace memory ledger view"
   [ "world window",

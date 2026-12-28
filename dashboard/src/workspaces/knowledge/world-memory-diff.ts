@@ -239,7 +239,9 @@ export function WorldMemoryDiffChanges(props: {
     return diff.changes.flatMap((change) => {
       if (change.__typename !== 'WorldMemoryDiffClaimChange' || change.kind !== kind) return []
       const start = barStart(change, seconds)
-      return brushRange === null || (start !== null && start >= brushRange.fromSec && start <= brushRange.toSec) ? [change] : []
+      // Only a change with a bar can be outside the selected bars.
+      if (brushRange && start !== null && (start < brushRange.fromSec || start > brushRange.toSec)) return []
+      return [change]
     })
   }, [diff, kind, brushRange])
   return html`

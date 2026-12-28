@@ -38,6 +38,7 @@ import type { LanesGoal } from './lanes-model'
 import { addonCard, addonSummary } from './patchbay-addon-strip'
 import { useAiCover } from './patchbay-ai-cover'
 import { ApprovalRules, useApprovalEntry } from './patchbay-approval-rules'
+import { PatchbayApprovalRoute, savedApprovalPath } from './patchbay-approval-route'
 import { useCableConnection } from './patchbay-cable-connection'
 import { useCableFocus } from './patchbay-cable-focus'
 import { useCableHighlight } from './patchbay-cable-highlight'
@@ -263,6 +264,8 @@ export function PatchbayRack(input: PatchbayRackProps) {
   })
   const wiring = useRackCables({ desk, preset, inSandbox: sandbox.chosen, patches, lastRead: store.lastRead, epoch })
   const { savedPatchId, cables } = wiring
+  const stored = onLivePatch && store.lastRead.epoch === epoch ? wiring.savedPatch : null
+  const approvalPath = useMemo(() => stored && savedApprovalPath(stored, patches), [stored, patches])
   // A newer read can change permissions while the rack holds a dirty draft. Keep the
   // revision it started from, but use the latest authority for that saved patch.
   const target = savedPatchId === null ? null : storedTarget(wiring.savedPatch)
@@ -1155,6 +1158,20 @@ export function PatchbayRack(input: PatchbayRackProps) {
 
       ${shelfLoop !== null && draft !== null && html`
         <${LoopNotice} patch=${draft} steps=${shelfLoop} groupNameById=${groupNameById} />
+      `}
+
+      ${stored && approvalPath && transport.approvalRoute && html`
+        <${PatchbayApprovalRoute}
+          key=${JSON.stringify([epoch, stored.id])}
+          sources=${approvalPath.sources}
+          partial=${snapshot !== null && (snapshot.refusedPatches.length > 0 || (snapshot.outsideTextPolicy?.problems.length ?? 0) > 0)}
+          state=${loading ? 'loading' : loadError !== null || !snapshot?.outsideTextPolicy?.readable
+            ? 'unreadable' : approvalPath.enabled ? 'enabled' : 'off'}
+          edited=${dirty}
+          isAdmin=${isAdmin}
+          read=${transport.approvalRoute}
+          refreshToken=${props.refreshToken}
+        />
       `}
 
       ${!inWalkthrough && draft && snapshot?.outsideTextPolicy && html`

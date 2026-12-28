@@ -216,6 +216,11 @@ Keeper 가 질문을 하거나 승인을 기다리면, 지금은 두 곳에 알�
   [알림의 언어](https://developer.mozilla.org/en-US/docs/Web/API/ServiceWorkerRegistration/showNotification)는 선택한 문구와 함께 지정한다.
   표시할 때 쓰는 인수는 클릭 데이터에 넣지 않는다.
 
+빌드한 대시보드의 Chromium 시험은 별도 브라우저 컨텍스트에 서비스 워커를 등록한다.
+언어를 바꾸고 대시보드 창을 닫은 뒤 [DevTools의 합성 푸시](https://github.com/ChromeDevTools/devtools-protocol/blob/master/pdl/domains/ServiceWorker.pdl)를 그 등록에 보낸다.
+화면을 다시 열기 전에 [표시한 알림](https://developer.mozilla.org/en-US/docs/Web/API/ServiceWorkerRegistration/getNotifications)의 언어, 본문과 주소를 확인한다.
+실제 푸시 서비스와 기기 전달은 이 시험 범위 밖이다.
+
 ### 3.5 끝난 기다림
 
 - 기다림의 끝은 push 로 보내지 않는다. Safari 는 알림 없는 push 를 받으면 권한을 거두고, Chrome 은 경고 알림을 띄운다(§2).

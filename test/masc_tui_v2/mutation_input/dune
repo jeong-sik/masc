@@ -1,0 +1,19 @@
+(rule
+ (targets input_fixture_graphql_t.ml input_fixture_graphql_t.mli)
+ (deps input_fixture_graphql.atd)
+ (action (run atdgen -t %{deps})))
+
+(rule
+ (targets input_fixture_graphql_mutation.ml input_fixture_graphql_mutation.mli)
+ (action
+  (run python3 -I -S %{dep:../../../scripts/gen_tui_graphql_query.py}
+   --atd %{dep:input_fixture_graphql.atd}
+   --operation-name TuiInputFixtureMutation
+   --description "nested mutation input"
+   --ml input_fixture_graphql_mutation.ml
+   --mli input_fixture_graphql_mutation.mli)))
+
+(test
+ (name test_nested_mutation_input)
+ (modules test_nested_mutation_input input_fixture_graphql_t input_fixture_graphql_mutation)
+ (libraries alcotest yojson))

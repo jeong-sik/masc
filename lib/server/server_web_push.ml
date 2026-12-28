@@ -61,13 +61,37 @@ let body_prefix ~bytes text =
   String.sub text 0 kept
 ;;
 
+(* Pass only the arguments needed to fill in the worker's translated
+   labels. The question and the Goal title are already in the body. *)
+let labels : Waiting.item -> Yojson.Safe.t option =
+  let approval ~keeper_name ~tool_name extra =
+    Some (`Assoc (("keeper", `String keeper_name) :: ("tool", `String tool_name) :: extra))
+  in
+  function
+  | Waiting.Question { keeper_name; _ } -> Some (`Assoc [ "keeper", `String keeper_name ])
+  | Waiting.Installation_question { count; _ } -> Some (`Assoc [ "count", `Int count ])
+  | Waiting.Held_tool_call { keeper_name; tool_name; _ } -> approval ~keeper_name ~tool_name []
+  | Waiting.Gate_request { keeper_name; tool_name; reason; _ } ->
+    let module Queue = Keeper_approval_queue_rules_types in
+    let phase =
+      match reason with
+      | Keeper_gate_person.Queued -> Queue.Phase_queued
+      | Keeper_gate_person.Human_required -> Queue.Phase_human_required
+      | Keeper_gate_person.Blocked -> Queue.Phase_blocked
+    in
+    approval ~keeper_name ~tool_name [ "phase", Queue.approval_queue_phase_to_yojson phase ]
+  | Waiting.Goal_confirmation _ -> None
+;;
+
 let plaintext item =
   let { Waiting.path; title; body; topic = (_ : string) } = Waiting.notice item in
   let source = Waiting.dashboard_source (Waiting.source_of_item item) in
-  let encode body =
-    Yojson.Safe.to_string
-      (`Assoc
-          [ "source", `String source; "path", `String path; "title", `String title; "body", `String body ])
+  let encode ?labels body =
+    let fields =
+      [ "source", `String source; "path", `String path; "title", `String title; "body", `String body ]
+    in
+    let fields = match labels with None -> fields | Some value -> ("labels", value) :: fields in
+    Yojson.Safe.to_string (`Assoc fields)
   in
   let limit = Web_push_encryption.max_plaintext_bytes in
   (* JSON never shortens a UTF-8 string. Look one scalar past the limit so
@@ -78,7 +102,14 @@ let plaintext item =
   then Error "the notice contains invalid UTF-8"
   else
     match Web_push_encryption.plaintext json with
-    | Ok plaintext -> Ok plaintext
+    | Ok plaintext ->
+      (* Never drop even one character to make room for a translation. *)
+      (match labels item with
+       | None -> Ok plaintext
+       | Some labels ->
+         (match Web_push_encryption.plaintext (encode ~labels body) with
+          | Ok localized -> Ok localized
+          | Error (Web_push_encryption.Too_long _) -> Ok plaintext))
     | Error (Web_push_encryption.Too_long _) ->
       let fixed = String.length (encode "") in
       if fixed > limit

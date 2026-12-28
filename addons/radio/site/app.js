@@ -270,6 +270,7 @@
 
   function syncUrlChannel(chId) {
     activeChannel = chId || "";
+    inbox?.configure();
     updateRequestState();
     const url = new URL(window.location.href);
     if (activeChannel) {
@@ -429,6 +430,7 @@
     },
     words: {
       get replay() { return requestText("Past broadcasts", "지난 방송 다시 듣기"); },
+      get reply() { return requestText("Reply to my request", "내 사연에 대한 답변"); },
       get play() { return requestText("Play", "이어 듣기"); },
       get pause() { return requestText("Pause", "잠깐 멈춤"); },
       get tap() { return requestText("Press Play to start.", "이어 듣기를 눌러 주세요."); },
@@ -450,8 +452,8 @@
       liveBeforeReplay = window.RadioPlayer.isTuned();
       if (liveBeforeReplay) toggleListening();
     },
-    onEnd(rejoin) {
-      if (rejoin && liveBeforeReplay && !window.RadioPlayer.isTuned()) toggleListening();
+    onEnd(rejoin, tune) {
+      if (rejoin && (liveBeforeReplay || tune) && !window.RadioPlayer.isTuned()) toggleListening();
     },
   });
   if (replay) window.RadioReplay.session = replay;
@@ -1311,6 +1313,7 @@
       }
       stationName = data.station?.name || stationName;
       stationZone = data.station?.timezone || stationZone;
+      inbox?.configure(selectedObj?.id === activeChannel ? selectedObj.name : undefined);
       renderSchedule(data.schedule, selectedObj ? selectedObj.schedule_mode : "");
       // A receiver that has kept no schedule cannot say the station has none.
       if (!data.continuity || data.schedule?.length) schedule = Array.isArray(data.schedule) ? data.schedule : [];
@@ -1714,6 +1717,13 @@
   let composing = false;
   let selection = null;
   const requestText = (en, ko) => koreanRequests ? ko : en;
+  const inbox = isMiniPopup ? null : window.RadioRequestInbox?.bind({
+    channel: () => activeChannel, t: requestText, replay,
+    date: (at, seconds) => airedAt(at, {
+      month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+      second: seconds ? "2-digit" : undefined,
+    }),
+  });
   let readingNow = false;
   let readingEpoch = 0;
   let refusedThrough = 0;
@@ -2108,7 +2118,7 @@
       }
       if (!ticket && action === "submit") {
         try {
-          ticket = await window.RadioRequestReceipts.reserve(key);
+          ticket = await window.RadioRequestReceipts.reserve(key, payload.channel);
         } catch {
           outcome = requestText("Not sent. Check site storage permissions and reload the receiver.",
             "신청 번호를 확인하지 못해 보내지 않았어요. 사이트 저장 권한을 확인하고 새로고침해 주세요.");
@@ -2122,6 +2132,8 @@
       }
       const resp = await fetch("/request", {
         method: "POST",
+        mode: "same-origin",
+        redirect: "error",
         headers: { "Content-Type": "application/json" },
         credentials: "same-origin",
         body: JSON.stringify({ ...payload, submission_id: ticket.id, receipt_only: checking || undefined }),
@@ -2184,6 +2196,7 @@
     } finally {
       sendingRequest = null;
       updateRequestState(outcome);
+      if (ticket) inbox?.changed(payload.channel);
     }
   }
   $("request-form").addEventListener("submit", ev => {

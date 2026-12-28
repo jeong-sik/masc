@@ -36,6 +36,7 @@ type t = {
   seconds : unit -> float;
   searches : Visits.t;
   requests : Visits.t;
+  receipts : Visits.t;
   clicks : Visits.t;
   reports : Visits.t;
   pages : Visits.t;
@@ -54,7 +55,7 @@ let create ?notes ~mono station live =
   let pictures = Radio_web_pictures.create ~mono ~now:station.now ~warn:station.warn notes in
   { station; live; notes; pictures; pages = Visits.create ();
     seconds = (fun () -> Visits.seconds mono); searches = Visits.create ();
-    requests = Visits.create (); clicks = Visits.create (); reports = Visits.create ();
+    requests = Visits.create (); receipts = Visits.create (); clicks = Visits.create (); reports = Visits.create ();
     searching = Eio.Semaphore.make most_searching;
     tally = Tally.create station.records ~config:station.config ~now:station.now }
 
@@ -123,6 +124,7 @@ let discover t (asked : Server.asked) =
 (* -- Asking for one. -- *)
 
 let requests_a_minute = 10
+let inquiries_a_minute = 30
 let somebody = "Listener"
 let longest_name = 40
 let longest_note = 240
@@ -367,6 +369,11 @@ let page t path : Server.page =
     Shown (fun asked -> Radio_web_history.scripts t.station.records (t.station.config ()) ~warn:t.station.warn asked)
   | [ "discover" ] -> Shown (discover t)
   | [ "request" ] -> Changed { allows = allows t t.requests ~most:requests_a_minute; take = ask t }
+  | [ "request"; "status" ] ->
+    Changed
+      { allows = allows t t.receipts ~most:inquiries_a_minute;
+        take = (fun _ sent ->
+          Radio_web_history.request_status t.station.records (t.station.config ()) ~warn:t.station.warn sent) }
   | [ "react" ] -> Changed { allows = allows t t.clicks ~most:clicks_a_minute; take = react t }
   | [ "listening" ] ->
     (match (t.station.config ()).listener_counts with

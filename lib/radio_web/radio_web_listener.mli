@@ -22,6 +22,6 @@ val tally : t -> Radio_store.Tally.t
 
 val page : t -> string list -> Radio_web_server.page
 (** [/playlist], [/notes/:segment], [/notes/pictures/:key], [/scripts],
-    [/discover], [/request], [/react] and [/listening]. A request is written
-    together with the signal that tells the presenter of it. The last page is
-    there only while the station counts its listeners. *)
+    [/discover], [/request], [/request/status], [/react] and [/listening].
+    A request is written together with the signal that tells the presenter of it.
+    Reading its status does neither. The last page is there only while the station counts its listeners. *)

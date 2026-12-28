@@ -2,6 +2,7 @@
   "web": [
     "addons/tests/test_radio_web.py",
     "addons/tests/test_radio_receiver_version.py",
+    "addons/tests/test_radio_request_status.py",
     "addons/tests/test_radio_build_version.py",
     "addons/tests/test_radio_publication.py",
     "addons/tests/test_radio_song_notes.py",

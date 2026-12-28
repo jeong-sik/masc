@@ -18,6 +18,7 @@ type kept = {
 val sort_to_string : Laws.sort -> string
 val sort_of_string : string -> Laws.sort option
 val status_to_string : Laws.status -> string
+val status_of_string : string -> Laws.status option
 
 val expired : string
 (** The reason recorded against a question or script that waited too long. *)

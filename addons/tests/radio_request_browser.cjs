@@ -1,9 +1,11 @@
 // Launched by radio_request_browser.py against the disposable receiver.
 const assert = require('node:assert/strict')
 const path = require('node:path')
+const readline = require('node:readline')
+const checkInbox = require('./radio_inbox_browser.cjs')
 const dashboard = require('node:module').createRequire(path.resolve(__dirname, '../../dashboard/package.json'))
 const { chromium } = dashboard('playwright')
-const [origin, viewports, screens] = process.argv.slice(2)
+const [viewports, screens] = process.argv.slice(2)
 
 async function measure(page, submit, phase) {
   await page.evaluate(() => document.fonts.ready)
@@ -20,19 +22,20 @@ async function measure(page, submit, phase) {
     }
   })
   const name = page.viewportSize().width + '-' + phase
-  console.info(name, JSON.stringify(state))
+  console.error(name, JSON.stringify(state))
   if (screens) await page.screenshot({ path: path.join(screens, name + '.png'), animations: 'disabled' })
   assert.equal(state.overflow, false)
   assert(state.reachable)
   return state
 }
 
-async function exercise(browser, { width, height, mobile }) {
+async function exercise(browser, { width, height, mobile, origin }, advance) {
   const viewport = { width, height }
-  const context = await browser.newContext({
+  const options = {
     viewport, screen: viewport, isMobile: mobile, hasTouch: mobile,
     locale: 'ko-KR', timezoneId: 'Asia/Seoul', serviceWorkers: 'block', reducedMotion: 'reduce',
-  })
+  }
+  const context = await browser.newContext(options)
   const page = await context.newPage()
   const errors = []
   page.on('pageerror', error => errors.push(error))
@@ -80,6 +83,7 @@ async function exercise(browser, { width, height, mobile }) {
     await page.waitForFunction(() => !document.querySelector('#req-query').value)
     assert.equal(requests.length, 2)
     assert.deepEqual(requests[1], requests[0])
+    await checkInbox({ browser, first: page, origin, options, advance, screens })
     assert.deepEqual(errors, [])
   } finally {
     refusal.resolve()
@@ -89,9 +93,19 @@ async function exercise(browser, { width, height, mobile }) {
 
 async function run() {
   const browser = await chromium.launch()
+  const pipe = readline.createInterface({ input: process.stdin })
+  const replies = pipe[Symbol.asyncIterator]()
   try {
-    for (const viewport of JSON.parse(viewports)) await exercise(browser, viewport)
+    for (const viewport of JSON.parse(viewports)) {
+      await exercise(browser, viewport, async step => {
+        process.stdout.write(`${viewport.width} ${step}\n`)
+        const reply = await replies.next()
+        assert(!reply.done)
+        return reply.value
+      })
+    }
   } finally {
+    pipe.close()
     await browser.close()
   }
 }

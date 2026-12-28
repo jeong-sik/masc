@@ -63,12 +63,34 @@ val inbox :
 (** As a presenter reads them. Scripts under review answer the ones in
     [prepared]. *)
 
-(** {1 Changes} *)
+(** {1 A listener's own requests} *)
 
 type submission
 val submission : string -> (submission, string) result
 (** The listener chooses a random 16-byte value before sending. The same
     attempt keeps it across pages. A separate request gets a new value. *)
+
+type answer = Song | Speech
+
+type progress =
+  | Received
+  | Declined
+  | Answered
+  | Waiting of answer
+  | On_air of answer * float
+  | Completed of answer * float * float
+  | Interrupted of answer * float * float
+  | Unknown
+
+type receipt = { requested : string; received_at : float; progress : progress }
+
+val follow :
+  Radio_store_database.t -> channel:string -> submission list -> (receipt option list, string) result
+(** One read in submission order. Only the linked piece gives airtime.
+    A submission on another channel and a missing one both give [None].
+    Does not read listener names, notes, script text or audio file names. *)
+
+(** {1 Changes} *)
 
 type added =
   | Added of kept

@@ -54,6 +54,7 @@ from models import (
 )
 from receiver_version import PAGE_HEADER, ReceiverWatch, package_headers, site_digest
 import replay
+import request_inbox
 import song_notes
 from search import Gaps, TrackSearcher
 from site_routes import STATIC_FILES
@@ -402,6 +403,7 @@ def build_app(
             for alias in (LOOPBACK, "localhost", "[::1]"):
                 allowed_hosts.add(f"{alias}{port_part}")
     req_limiter = RateLimiter(limit=10, window_seconds=60.0)
+    inbox_limiter = RateLimiter(limit=30, window_seconds=60.0)
     react_limiter = RateLimiter(limit=30, window_seconds=60.0)
     discover_limiter = RateLimiter(limit=20, window_seconds=60.0)
     replay_limiter = RateLimiter(limit=30, window_seconds=60.0)
@@ -1729,6 +1731,24 @@ def build_app(
             receipt["repeated"] = result.repeated
         return web.json_response(receipt, status=201)
 
+    async def handle_request_status(request: web.Request) -> web.Response:
+        # A read uses POST so submission IDs stay out of URLs and access logs.
+        check_write_origin(request)
+        if not inbox_limiter.allow(client_ip(request)):
+            return web.json_response({"error": "Slow down"}, status=429)
+        body = await read_json_body(request)
+        channel, submissions = body.get("channel"), body.get("submission_ids")
+        if (body.keys() != {"channel", "submission_ids"} or not isinstance(channel, str) or not channel
+                or not isinstance(submissions, list)):
+            raise ValueError("Expected a channel and a list of submission IDs")
+        cid = resolve_channel_id(channel, require_enabled=True)
+        keys = request_inbox.request_ids(submissions)
+        items = await asyncio.to_thread(
+            request_inbox.read, store.db_path, store.audio_dir, cid, keys, replay_since(),
+        )
+        resolve_channel_id(cid, require_enabled=True)
+        return web.json_response({"channel": cid, "items": items})
+
     async def handle_react(request: web.Request) -> web.Response:
         check_write_origin(request)
         ip = client_ip(request)
@@ -1901,6 +1921,7 @@ def build_app(
     app.router.add_get("/songs", handle_songs)
     app.router.add_get("/discover", handle_discover)
     app.router.add_post("/request", handle_request)
+    app.router.add_post("/request/status", handle_request_status)
     app.router.add_post("/react", handle_react)
     app.router.add_post("/listening", handle_listening)
     app.router.add_get("/voice/{name}", handle_voice)

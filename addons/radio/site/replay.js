@@ -35,6 +35,7 @@
       if (!run) return;
       title.textContent = words.programme(run.programme);
       pause.textContent = audio.paused ? words.play : words.pause;
+      back.hidden = next.hidden = run.reply;
       back.disabled = run.at <= 0 || spoken(run.at - 1, -1) < 0;
       next.disabled = spoken(run.at + 1, 1) < 0;
       run.rows.forEach((row, i) => {
@@ -79,7 +80,7 @@
       else Promise.resolve(audio.play()).catch(() => { status.textContent = words.tap; });
     }
 
-    function stop({ rejoin = true } = {}) {
+    function stop({ rejoin = true, tune = false } = {}) {
       asked += 1;
       if (!run) return;
       run = null;
@@ -89,7 +90,7 @@
       lines.replaceChildren();
       setMediaKeys(null);
       show();
-      onEnd(rejoin);
+      onEnd(rejoin, tune);
     }
 
     // The live player leaves these keys alone while a replay runs.
@@ -127,6 +128,15 @@
       return li;
     }
 
+    function play(programme, items, reply = false) {
+      const wasOn = Boolean(run);
+      run = { programme, items, at: -1, rows: items.map(row), reply };
+      misses = 0;
+      lines.replaceChildren(...run.rows);
+      if (!wasOn) onStart();
+      start(spoken(0, 1));
+    }
+
     async function open(programme) {
       const mine = ++asked;
       let items;
@@ -137,12 +147,23 @@
         return;
       }
       if (mine !== asked) return;
-      const wasOn = Boolean(run);
-      run = { programme, items, at: -1, rows: items.map(row) };
-      misses = 0;
-      lines.replaceChildren(...run.rows);
-      if (!wasOn) onStart();
-      start(spoken(0, 1));
+      play(programme, items);
+    }
+
+    // The inbox selects one public line. A withdrawn answer may have vanished
+    // since the last status check, even when its programme is still available.
+    async function reply({ programme_id, segment_id }, signal) {
+      const mine = ++asked;
+      const from = channel();
+      const page = await fetchJson(`/replays/${programme_id}${query()}`, signal);
+      if (signal.aborted || mine !== asked || channel() !== from) return;
+      const answer = page.channel === from && page.items.find(item =>
+        item.id === segment_id && item.kind === "voice" && item.audio_url === `/replays/voice/${segment_id}.mp3`);
+      if (!answer) return false;
+      play({ title: words.reply, started_at: answer.started_at }, [answer], true);
+      pause.focus({ preventScroll: true });
+      deck.scrollIntoView({ block: "start" });
+      return true;
     }
 
     function say(text) {
@@ -232,6 +253,14 @@
     audio.addEventListener("pause", show);
     audio.addEventListener("error", () => {
       if (!run) return;
+      if (run.reply) {
+        // The station checks a second time when it serves the recording.
+        // Never substitute an adjacent line or leave a withdrawn script up.
+        lines.replaceChildren();
+        status.textContent = words.failed;
+        pause.textContent = words.play;
+        return;
+      }
       misses += 1;
       if (misses < MISSES) return move(1);
       status.textContent = words.failed;
@@ -240,12 +269,12 @@
     pause.addEventListener("click", toggle);
     back.addEventListener("click", () => move(-1));
     next.addEventListener("click", () => move(1));
-    close.addEventListener("click", () => stop());
+    close.addEventListener("click", () => stop({ tune: run?.reply === true }));
     card.addEventListener("toggle", () => { if (card.open) fill(); });
 
     return {
       get active() { return run !== null; },
-      stop, relevel, pick,
+      stop, relevel, pick, reply,
       // Another channel has its own past.
       forget() {
         stop();

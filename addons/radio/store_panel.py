@@ -41,6 +41,13 @@ class ListenerReceipt:
     repeated: bool
 
 
+def request_id_for_submission(submission_id: object) -> str:
+    """Only the browser keeps the random submission ID. The station stores its derived key."""
+    if not isinstance(submission_id, str) or not re.fullmatch(r"[0-9a-f]{32}", submission_id):
+        raise ValueError("submission_id must be 32 lowercase hexadecimal digits")
+    return identity("radio-request-submission-v1", submission_id)
+
+
 @dataclass(frozen=True, slots=True)
 class ListenerSubmission:
     channel: str
@@ -840,9 +847,7 @@ class PanelStoreMixin(StoreSession):
         if submission_id is None:
             req_id = identity("radio-req-v2", cid, submission.listener, submission.query, now, os.urandom(8).hex())
         else:
-            if not re.fullmatch(r"[0-9a-f]{32}", submission_id):
-                raise ValueError("submission_id must be 32 lowercase hexadecimal digits")
-            req_id = identity("radio-request-submission-v1", submission_id)
+            req_id = request_id_for_submission(submission_id)
         with self.transaction():
             if submission_id is not None:
                 previous = self.get_listener_request(req_id)

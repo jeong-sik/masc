@@ -376,6 +376,27 @@ describe('AddonsTab 새 선언 만들기 (Layer 4)', () => {
     })
   })
 
+  it('registers an operator-only palette worker from preview without attaching it manually', async () => {
+    const { writes } = serveCatalogPackages({
+      id: 'theme-studio', title: 'Theme Studio', revision: '1', carried: 'theme-studio',
+      manifest_path: '/pkg/theme-studio/lane.toml',
+    })
+    const view = render(html`<${RoutedScreen} screen=${AddonsTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    fireEvent.click(await view.findByRole('button', { name: '패키지 탐색' }))
+    fireEvent.click(await view.findByRole('button', { name: '미리보기' }))
+    const register = await view.findByTestId('addon-preview-create-declaration')
+    expect(view.queryByTestId('addon-attach-binding')).toBeNull()
+    expect(view.queryByRole('button', { name: '등록 없이 실행' })).toBeNull()
+    fireEvent.click(register)
+    expect(writes).toEqual([])
+    fireEvent.click(view.getByTestId('addon-create-declaration-submit'))
+    await view.findByTestId('addon-create-declaration-error')
+    expect(writes).toHaveLength(1)
+    expect(parseToml(writes[0]!)).toMatchObject({
+      package: 'theme-studio', operator_authority: true, binding: { sources: [], records: [] },
+    })
+  })
+
   const quizPackage = {
     manifest_path: '/pkg/quiz/lane.toml', id: 'operator-quiz',
     title: 'Operator quiz', revision: '0.8.0', carried: 'operator-quiz',
@@ -383,6 +404,7 @@ describe('AddonsTab 새 선언 만들기 (Layer 4)', () => {
   it.each([
     { name: 'music-studio', args: ['--project-root', '/data/music'] },
     { name: 'trpg-table', args: [] },
+    { name: 'theme-studio', args: [] },
   ])('isolates the Quiz grants from the $name starter settings in both directions', async ({ name, args }) => {
     const { writes } = serveCatalogPackages({
       id: name, title: name, revision: '1', carried: name, manifest_path: `/pkg/${name}/lane.toml`,
@@ -396,6 +418,10 @@ describe('AddonsTab 새 선언 만들기 (Layer 4)', () => {
     const draft = () => parseToml((view.getByTestId('addon-create-declaration-toml') as HTMLTextAreaElement).value)
     const starter = draft()
     expect(starter).toMatchObject({ package: name, run_id: name, binding: { sources: [] } })
+    if (name === 'theme-studio') {
+      expect(starter.operator_authority).toBe(true)
+      expect(starter.binding).toEqual({ sources: [], records: [] })
+    } else expect(starter.binding).not.toHaveProperty('records')
     expect(starter.arguments).toEqual(args.length ? args : undefined)
     select('operator-quiz')
     fireEvent.click(view.getByLabelText('Wiki'))

@@ -119,6 +119,8 @@
  (deps
   (sandbox always)
   ../../addons/theme-studio/lane.toml
+  ../../addons/theme-studio/bases.json
+  ../../addons/theme-studio/prompts/palette.md
   (glob_files ../../addons/theme-studio/schemas/*.json))
  (action
   (with-stdout-to
